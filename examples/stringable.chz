@@ -4,19 +4,23 @@
 # it works as a generic bound.
 
 import Stringable from std.string
-struct Point(Stringable):
+struct Point(Stringable) {
     x: int
     y: int
-    fn str(self) -> str:
+    fn str(self) -> str {
         return "({self.x}, {self.y})"
+    }
+}
 
-struct Bare:
+struct Bare {
     a: int
     b: int
+}
 
 # A generic bound proves `Stringable` is a real, prebuilt protocol.
-fn show[T: Stringable](v: T) -> str:
+fn show[T: Stringable](v: T) -> str {
     return v.str()
+}
 
 p := Point(1, 2)
 print(p)                            # dispatches to Point.str

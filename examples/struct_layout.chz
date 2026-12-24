@@ -3,18 +3,21 @@
 # struct == (equal, unequal-by-value, unequal-by-type), Display/interpolation, nested structs,
 # a generic struct with two monomorphs sharing one layout, and a named-field constructor.
 
-struct Point:
+struct Point {
     x: int
     y: int
+}
 
-struct Line:
+struct Line {
     start: Point
     end: Point
+}
 
-struct Box[T]:
+struct Box[T] {
     item: T
+}
 
-fn main():
+fn main() {
     # field read + write (positional indices must be stable in declaration order)
     p := Point(1, 2)
     print(p.x)                 # 1
@@ -52,5 +55,6 @@ fn main():
     print(r.x)                 # 1
     print(r.y)                 # 2
     print(r)                   # Point(x=1, y=2)
+}
 
 main()

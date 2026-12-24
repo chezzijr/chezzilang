@@ -2,7 +2,7 @@
 # strip_suffix, each with a normal case plus the total/edge cases (absent, empty arg, no match).
 
 
-fn main():
+fn main() {
     # ends_with: hit, miss, empty suffix (always true), suffix longer than s (false).
     print("report.txt".ends_with(".txt"))
     print("report.txt".ends_with(".csv"))
@@ -72,5 +72,6 @@ fn main():
     print("|".join("  a  b ".split_whitespace()))
     print("".split_whitespace().len())
     print("|".join("one\ttwo\nthree".split_whitespace()))
+}
 
 main()

@@ -5,12 +5,14 @@
 type UserId = int
 type Score = Map[str, int]
 
-struct User:
+struct User {
     id: UserId          # alias in a field type
     name: str
+}
 
-fn label(u: User) -> str:
+fn label(u: User) -> str {
     return "{u.name}#{u.id}"
+}
 
 uid: UserId = 42        # alias in a let annotation
 n: int = uid            # transparent: UserId and int are the same type

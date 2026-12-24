@@ -10,17 +10,20 @@
 # `send` wakes its receiver first.)
 # A partial deadlock (some task still awake, the rest stuck) hangs, as in Go.
 
-fn waiter(c: Channel[int]):
+fn waiter(c: Channel[int]) {
     print("waiting")
     c.recv()
     print("got it")          # never reached — no producer
+}
 
-fn main():
+fn main() {
     a := Channel[int]()
     b := Channel[int]()
-    parallel:
+    parallel {
         spawn waiter(a)
         spawn waiter(b)
+    }
     print("done")            # never reached — the nursery deadlocks
+}
 
 main()

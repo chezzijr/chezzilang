@@ -29,9 +29,9 @@ fn int_overflow_is_error_not_wrap() {
 #[test]
 fn int_min_neg_and_div_overflow() {
     // The two other unrepresentable results: -i64::MIN and i64::MIN / -1. Both must error.
-    let neg = "fn main():\n    x := -9223372036854775807 - 1\n    print(-x)\nmain()\n";
+    let neg = "fn main() {\n    x := -9223372036854775807 - 1\n    print(-x)\n}\nmain()\n";
     assert!(run_err(neg).contains("integer overflow"));
-    let div = "fn main():\n    x := -9223372036854775807 - 1\n    print(x / -1)\nmain()\n";
+    let div = "fn main() {\n    x := -9223372036854775807 - 1\n    print(x / -1)\n}\nmain()\n";
     assert!(run_err(div).contains("integer overflow"));
 }
 
@@ -93,7 +93,7 @@ fn arithmetic_type_error_message() {
 #[test]
 fn superinstruction_loop_sum_correct() {
     // `i < 5` → BinLocalConst{Lt}; `total += i` → BinLocalLocal{Add}+SetLocal; `i += 1` → IncLocal.
-    let src = "fn main():\n    total := 0\n    i := 0\n    while i < 5:\n        total += i\n        i += 1\n    print(total)\nmain()";
+    let src = "fn main() {\n    total := 0\n    i := 0\n    while i < 5 {\n        total += i\n        i += 1\n    }\n    print(total)\n}\nmain()";
     assert_eq!(run(src), "10\n");
 }
 
@@ -101,7 +101,7 @@ fn superinstruction_loop_sum_correct() {
 fn compound_assign_lowers_to_inc_local_end_to_end() {
     // `x OP= v` lowers through the plain binary opcode, so `i += 1` fuses to `Op::IncLocal` and
     // `total += i` fuses to `Op::BinLocalLocal{Add}` (the M19 superinstructions).
-    let src = "fn main():\n    total := 0\n    i := 0\n    while i < 5:\n        total += i\n        i += 1\n    print(total)\nmain()";
+    let src = "fn main() {\n    total := 0\n    i := 0\n    while i < 5 {\n        total += i\n        i += 1\n    }\n    print(total)\n}\nmain()";
     let module = parser::parse(lexer::tokenize(src).unwrap()).unwrap();
     let program = crate::compiler::compile_module_standalone(&module).unwrap();
     let main_proto = program
@@ -134,11 +134,11 @@ fn compound_assign_lowers_to_inc_local_end_to_end() {
 fn superinstruction_div_mod_by_zero_via_locals() {
     // BinLocalLocal fast path must raise the same message as `arith`.
     assert_eq!(
-        run_err("fn main():\n    x := 1\n    y := 0\n    print(x / y)\nmain()"),
+        run_err("fn main() {\n    x := 1\n    y := 0\n    print(x / y)\n}\nmain()"),
         "division by zero"
     );
     assert_eq!(
-        run_err("fn main():\n    x := 1\n    y := 0\n    print(x % y)\nmain()"),
+        run_err("fn main() {\n    x := 1\n    y := 0\n    print(x % y)\n}\nmain()"),
         "modulo by zero"
     );
 }
@@ -147,12 +147,12 @@ fn superinstruction_div_mod_by_zero_via_locals() {
 fn superinstruction_overflow_via_inc_and_mul() {
     // IncLocal overflow.
     assert!(
-        run_err("fn main():\n    i := 9223372036854775807\n    i += 1\n    print(i)\nmain()")
+        run_err("fn main() {\n    i := 9223372036854775807\n    i += 1\n    print(i)\n}\nmain()")
             .contains("integer overflow in Add")
     );
     // BinLocalConst Mul overflow.
     assert!(
-        run_err("fn main():\n    x := 9223372036854775807\n    print(x * 2)\nmain()")
+        run_err("fn main() {\n    x := 9223372036854775807\n    print(x * 2)\n}\nmain()")
             .contains("integer overflow in Mul")
     );
 }
@@ -160,7 +160,7 @@ fn superinstruction_overflow_via_inc_and_mul() {
 #[test]
 fn superinstructions_run_under_parallel_engine() {
     // Drives BinLocalConst / BinLocalLocal / IncLocal through the M:N engine (reduction path).
-    let out = run_capture("fn main():\n    total := 0\n    i := 0\n    while i < 1000:\n        total += i\n        i += 1\n    print(total)\nmain()").unwrap();
+    let out = run_capture("fn main() {\n    total := 0\n    i := 0\n    while i < 1000 {\n        total += i\n        i += 1\n    }\n    print(total)\n}\nmain()").unwrap();
     assert_eq!(out, "499500\n");
 }
 
@@ -201,9 +201,10 @@ fn list_display() {
 #[test]
 fn struct_display_in_declaration_order() {
     let src = "\
-struct Point:
+struct Point {
     x: int
     y: int
+}
 print(Point(3, 4))";
     assert_eq!(run(src), "Point(x=3, y=4)\n");
 }
@@ -211,9 +212,10 @@ print(Point(3, 4))";
 #[test]
 fn enum_display_nullary_and_payload() {
     let src = "\
-enum Shape:
+enum Shape {
     Circle(int)
     Dot
+}
 print(Shape.Circle(2))
 print(Shape.Dot)";
     assert_eq!(run(src), "Circle(2)\nDot\n");
@@ -262,10 +264,12 @@ fn print_only_end_keeps_default_space_sep() {
 #[test]
 fn nested_calls_and_return() {
     let src = "\
-fn add(a: int, b: int) -> int:
+fn add(a: int, b: int) -> int {
     return a + b
-fn main():
+}
+fn main() {
     print(add(add(1, 2), 3))
+}
 main()";
     assert_eq!(run(src), "6\n");
 }
@@ -274,10 +278,12 @@ main()";
 fn forward_reference_between_top_level_fns() {
     // `main` is defined before `helper`; hoisting must make the forward ref resolve.
     let src = "\
-fn main():
+fn main() {
     print(helper(21))
-fn helper(n: int) -> int:
+}
+fn helper(n: int) -> int {
     return n * 2
+}
 main()";
     assert_eq!(run(src), "42\n");
 }
@@ -285,10 +291,12 @@ main()";
 #[test]
 fn infinite_recursion_hits_depth_limit() {
     let src = "\
-fn loop(n: int) -> int:
+fn loop(n: int) -> int {
     return loop(n + 1)
-fn main():
+}
+fn main() {
     print(loop(0))
+}
 main()";
     assert!(run_err(src).contains("maximum call depth"));
 }
@@ -296,24 +304,27 @@ main()";
 /// M10-G1: a self-referential `Stringable` `str` must hit the depth guard, not loop forever.
 #[test]
 fn self_referential_stringable_hits_depth_limit() {
-    let src = "import Stringable from std.string\nstruct Loop(Stringable):\n    n: int\n    fn str(self) -> str:\n        return \"{self}\"\nprint(Loop(1))\n";
+    let src = "import Stringable from std.string\nstruct Loop(Stringable) {\n    n: int\n    fn str(self) -> str {\n        return \"{self}\"\n    }\n}\nprint(Loop(1))\n";
     assert!(run_err(src).contains("maximum call depth"));
 }
 
 #[test]
 fn if_elif_else() {
     let src = "\
-fn classify(n: int) -> str:
-    if n < 0:
+fn classify(n: int) -> str {
+    if n < 0 {
         return \"neg\"
-    elif n == 0:
+    } elif n == 0 {
         return \"zero\"
-    else:
+    } else {
         return \"pos\"
-fn main():
+    }
+}
+fn main() {
     print(classify(-1))
     print(classify(0))
     print(classify(5))
+}
 main()";
     assert_eq!(run(src), "neg\nzero\npos\n");
 }
@@ -321,13 +332,15 @@ main()";
 #[test]
 fn while_loop_with_compound_assign() {
     let src = "\
-fn main():
+fn main() {
     i := 0
     total := 0
-    while i < 5:
+    while i < 5 {
         total += i
         i += 1
+    }
     print(total)
+}
 main()";
     assert_eq!(run(src), "10\n");
 }
@@ -347,14 +360,16 @@ fn closure_shares_captured_binding() {
     // after the closure was created IS visible when the closure later runs (`n = 20` → `x + 20`).
     // (Under the old value-semantics rule this snapshotted `n = 10` and printed `15`.)
     let src = "\
-fn make() -> fn(int) -> int:
+fn make() -> fn(int) -> int {
     n := 10
     f := fn(x: int) -> int: x + n
     n = 20
     return f
-fn main():
+}
+fn main() {
     g := make()
     print(g(5))
+}
 main()";
     assert_eq!(run(src), "25\n");
 }
@@ -362,13 +377,15 @@ main()";
 #[test]
 fn closure_captures_distinct_environments() {
     let src = "\
-fn adder(n: int) -> fn(int) -> int:
+fn adder(n: int) -> fn(int) -> int {
     return fn(x: int) -> int: x + n
-fn main():
+}
+fn main() {
     add10 := adder(10)
     add100 := adder(100)
     print(add10(1))
     print(add100(1))
+}
 main()";
     assert_eq!(run(src), "11\n101\n");
 }
@@ -378,13 +395,16 @@ main()";
 #[test]
 fn try_unwraps_ok() {
     let src = "\
-fn safe_div(a: int, b: int) -> int!:
-    if b == 0:
+fn safe_div(a: int, b: int) -> int! {
+    if b == 0 {
         return !\"divide by zero\"
+    }
     return ?(a / b)
-fn main():
+}
+fn main() {
     r := safe_div(10, 2)?
     print(r)
+}
 main()";
     assert_eq!(run(src), "5\n");
 }
@@ -392,17 +412,22 @@ main()";
 #[test]
 fn try_propagates_err_to_caller() {
     let src = "\
-fn safe_div(a: int, b: int) -> int!:
-    if b == 0:
+fn safe_div(a: int, b: int) -> int! {
+    if b == 0 {
         return !\"zero\"
+    }
     return ?(a / b)
-fn use() -> int!:
+}
+fn use() -> int! {
     r := safe_div(1, 0)?
     return ?(r + 1)
-fn main():
-    match use():
+}
+fn main() {
+    match use() {
         ?v: print(\"ok {v}\")
         !e: print(\"err {e}\")
+    }
+}
 main()";
     assert_eq!(run(src), "err zero\n");
 }
@@ -410,12 +435,13 @@ main()";
 #[test]
 fn try_on_non_result_is_error() {
     let src = "\
-fn f() -> int:
+fn f() -> int {
     x := (5)?
-    return x";
+    return x
+}";
     // Reaching `?` on an int is a runtime error.
     assert!(
-        run_err(&format!("{src}\nfn main():\n    print(f())\nmain()"))
+        run_err(&format!("{src}\nfn main() {{\n    print(f())\n}}\nmain()"))
             .contains("'?' expects a `T?` or `T!E` value, found int")
     );
 }
@@ -436,9 +462,9 @@ fn top_level_try_err_renders_a_one_tuple_with_trailing_comma() {
 #[test]
 fn top_level_try_err_reports_real_line() {
     // The `?` is on line 3 — report there, not at a hard-coded line 1.
-    let e = run_capture("fn d() -> int!:\n    return !\"x\"\nx := d()?\n").unwrap_err();
+    let e = run_capture("fn d() -> int! {\n    return !\"x\"\n}\nx := d()?\n").unwrap_err();
     assert_eq!(e.message, "unhandled error: x");
-    assert_eq!(e.span.line, 3, "expected the `?` line, got {}", e.span.line);
+    assert_eq!(e.span.line, 4, "expected the `?` line, got {}", e.span.line);
 }
 
 #[test]
@@ -448,8 +474,9 @@ fn bare_discarded_result_call_at_top_level_does_not_abort() {
     // ignored `Result` — warn (checker, not asserted here) and keep running, rc=0 — not abort
     // the program. It currently aborts with `unhandled error`.
     let src = "\
-fn g() -> int!str:
+fn g() -> int!str {
     return !\"boom\"
+}
 g()
 print(\"after\")";
     assert_eq!(run_capture(src).unwrap(), "after\n");
@@ -460,12 +487,12 @@ print(\"after\")";
 /// that a `recover:`-wrapped call yields `Err("x")`.
 #[test]
 fn inline_panic_body_faults() {
-    let src = "fn boom(): panic(\"x\")\nfn main():\n    print(\"start\")\n    boom()\nmain()\n";
+    let src = "fn boom(): panic(\"x\")\nfn main() {\n    print(\"start\")\n    boom()\n}\nmain()\n";
     let (out, res) = run_program(src);
     assert_eq!(out, "start\n");
     assert_eq!(res.unwrap_err().message, "x");
     // A `recover:` around the call catches it as `Err("x")` — recoverable.
-    let rec = "fn boom(): panic(\"x\")\nfn main():\n    r := recover:\n        boom()\n        0\n    match r:\n        ?v: print(\"ok {v}\")\n        !e: print(\"caught {e.error()}\")\nmain()\n";
+    let rec = "fn boom(): panic(\"x\")\nfn main() {\n    r := recover {\n        boom()\n        0\n    }\n    match r {\n        ?v: print(\"ok {v}\")\n        !e: print(\"caught {e.error()}\")\n    }\n}\nmain()\n";
     assert_eq!(run_capture(rec).unwrap(), "caught x\n");
 }
 
@@ -474,11 +501,13 @@ fn inline_panic_body_faults() {
 #[test]
 fn for_range_sums() {
     let src = "\
-fn main():
+fn main() {
     total := 0
-    for i in 0..1000:
+    for i in 0..1000 {
         total += i
+    }
     print(total)
+}
 main()";
     assert_eq!(run(src), "499500\n");
 }
@@ -488,12 +517,15 @@ fn for_range_is_lazy_not_materialized() {
     // A billion-element range would exhaust memory if materialized; the lazy counting loop
     // returns on the first iteration instantly.
     let src = "\
-fn first() -> int:
-    for i in 0..1000000000:
+fn first() -> int {
+    for i in 0..1000000000 {
         return i
+    }
     return -1
-fn main():
+}
+fn main() {
     print(first())
+}
 main()";
     assert_eq!(run(src), "0\n");
 }
@@ -501,18 +533,20 @@ main()";
 #[test]
 fn for_over_list() {
     let src = "\
-fn main():
+fn main() {
     total := 0
-    for x in [10, 20, 30]:
+    for x in [10, 20, 30] {
         total += x
+    }
     print(total)
+}
 main()";
     assert_eq!(run(src), "60\n");
 }
 
 #[test]
 fn for_over_non_iterable_errors() {
-    assert!(run_err("for x in 5:\n    print(x)").contains("cannot iterate over int"));
+    assert!(run_err("for x in 5 {\n    print(x)\n}").contains("cannot iterate over int"));
 }
 
 // ----- match -----
@@ -520,16 +554,20 @@ fn for_over_non_iterable_errors() {
 #[test]
 fn match_binds_payload() {
     let src = "\
-enum Shape:
+enum Shape {
     Circle(int)
     Square(int)
-fn area(s: Shape) -> int:
-    match s:
-        Shape.Circle(r): return r * r * 3
-        Shape.Square(n): return n * n
-fn main():
+}
+fn area(s: Shape) -> int {
+    match s {
+        Shape.Circle(r) { return r * r * 3 }
+        Shape.Square(n) { return n * n }
+    }
+}
+fn main() {
     print(area(Shape.Circle(2)))
     print(area(Shape.Square(3)))
+}
 main()";
     assert_eq!(run(src), "12\n9\n");
 }
@@ -537,16 +575,20 @@ main()";
 #[test]
 fn match_no_arm_is_error() {
     let src = "\
-enum Color:
+enum Color {
     Red
     Green
     Blue
-fn name(c: Color) -> str:
-    match c:
-        Color.Red: return \"r\"
-        Color.Green: return \"g\"
-fn main():
+}
+fn name(c: Color) -> str {
+    match c {
+        Color.Red { return \"r\" }
+        Color.Green { return \"g\" }
+    }
+}
+fn main() {
     print(name(Color.Blue))
+}
 main()";
     assert_eq!(run_err(src), "no match arm for variant 'Blue'");
 }
@@ -556,9 +598,11 @@ fn match_bare_ident_on_non_enum_binds_value() {
     // A bare top-level identifier against a non-enum value is a binding capturing the whole
     // value (the checker permits this only for literal scrutinees) — not an enum-match error.
     let src = "\
-fn main():
-    match 5:
+fn main() {
+    match 5 {
         x: print(x)
+    }
+}
 main()";
     assert_eq!(run(src), "5\n");
 }
@@ -568,15 +612,19 @@ main()";
 #[test]
 fn struct_match_binds_fields() {
     let src = "\
-struct Point:
+struct Point {
     x: int
     y: int
-fn main():
+}
+fn main() {
     p := Point(1, 2)
-    match p:
-        Point(a, b):
+    match p {
+        Point(a, b) {
             print(a)
             print(b)
+        }
+    }
+}
 main()
 ";
     assert_mc_parity(src, "1\n2\n");
@@ -586,20 +634,26 @@ main()
 fn struct_match_generic_and_nested() {
     // Generic field (`Box[T]` → `v:int`) + nested struct field (`Line(Point(x,y), _)`) both bind.
     let src = "\
-struct Box[T]:
+struct Box[T] {
     v: T
-struct Point:
+}
+struct Point {
     x: int
     y: int
-struct Line:
+}
+struct Line {
     a: Point
     b: Point
-fn main():
-    match Box(7):
+}
+fn main() {
+    match Box(7) {
         Box(v): print(v)
+    }
     l := Line(Point(3, 4), Point(5, 6))
-    match l:
+    match l {
         Line(Point(x, y), _): print(x + y)
+    }
+}
 main()
 ";
     assert_mc_parity(src, "7\n7\n");
@@ -609,16 +663,20 @@ main()
 fn struct_match_literal_field_refutable() {
     // A literal-field arm `Point(0, y)` is refutable → needs a trailing `_`.
     let src = "\
-struct Point:
+struct Point {
     x: int
     y: int
-fn describe(p: Point) -> str:
-    match p:
-        Point(0, y): return \"on-y-axis\"
-        _: return \"off-axis\"
-fn main():
+}
+fn describe(p: Point) -> str {
+    match p {
+        Point(0, y) { return \"on-y-axis\" }
+        _ { return \"off-axis\" }
+    }
+}
+fn main() {
     print(describe(Point(0, 5)))
     print(describe(Point(3, 5)))
+}
 main()
 ";
     assert_mc_parity(src, "on-y-axis\noff-axis\n");
@@ -630,15 +688,19 @@ fn struct_match_generic_catchall_keeps_targs() {
     // whole-value catch-all `rest:` — the catch-all binding must keep the scrutinee's type args so
     // `rest.v` resolves to the INSTANTIATED field type `int`, not the unsubstituted param `T`.
     let src = "\
-struct Box[T]:
+struct Box[T] {
     v: T
-fn f(b: Box[int]) -> int:
-    match b:
-        Box(0): return 100
-        rest: return rest.v + 1
-fn main():
+}
+fn f(b: Box[int]) -> int {
+    match b {
+        Box(0) { return 100 }
+        rest { return rest.v + 1 }
+    }
+}
+fn main() {
     print(f(Box(0)))
     print(f(Box(41)))
+}
 main()
 ";
     assert_mc_parity(src, "100\n42\n");
@@ -650,19 +712,24 @@ fn struct_match_catchall_name_shadows_struct() {
     // in-scope struct (`Node`) must bind the whole scrutinee — not be mis-lowered as a zero-field
     // struct destructure that binds nothing (which panicked the compiler: `global has no slot`).
     let src = "\
-struct Point:
+struct Point {
     x: int
     y: int
-struct Node:
+}
+struct Node {
     v: int
-fn describe(p: Point) -> str:
-    match p:
-        Point(1, y): return \"one-{y}\"
-        Node: return \"other-{Node.x}\"
+}
+fn describe(p: Point) -> str {
+    match p {
+        Point(1, y) { return \"one-{y}\" }
+        Node { return \"other-{Node.x}\" }
+    }
     return \"\"
-fn main():
+}
+fn main() {
     print(describe(Point(1, 2)))
     print(describe(Point(3, 4)))
+}
 main()
 ";
     assert_mc_parity(src, "one-2\nother-3\n");
@@ -701,9 +768,10 @@ fn index_compound_assign() {
 fn compound_assign_all_ops_all_targets_parity() {
     // Every compound op across ident / index / field / map-key targets, against a literal golden.
     let src = "\
-struct P:
+struct P {
     f: int
-fn main():
+}
+fn main() {
     x := 100
     x *= 3
     x /= 2
@@ -726,6 +794,7 @@ fn main():
     m[\"k\"] |= 4
     m[\"k\"] *= 2
     print(m[\"k\"])
+}
 main()";
     // x: 100*3=300 /2=150 %40=30 &12=12 |1=13 ^5=8 <<2=32 >>1=16, hand-computed under Chezzi's
     // OWN int semantics (`/` truncates by design, docs/reference/syntax/) — NOT CPython-verified:
@@ -739,7 +808,7 @@ main()";
 fn membership_in_runtime_parity() {
     // list / set / map-key / substring, true + false, against a literal golden.
     let src = "\
-fn main():
+fn main() {
     print(2 in [1, 2, 3])
     print(9 in [1, 2, 3])
     s := {10, 20, 30}
@@ -750,6 +819,7 @@ fn main():
     print(\"z\" in m)
     print(\"ell\" in \"hello\")
     print(\"xyz\" in \"hello\")
+}
 main()";
     let vm_out = run_capture(src).expect("vm");
     assert_eq!(
@@ -763,10 +833,11 @@ fn tuple_swap_runtime_parity() {
     // vars, list elements (same indices appear on both sides → proves RHS-first eval),
     // and struct fields, against a literal golden.
     let src = "\
-struct P:
+struct P {
     x: int
     y: int
-fn main():
+}
+fn main() {
     a := 1
     b := 2
     a, b = b, a
@@ -779,6 +850,7 @@ fn main():
     p.x, p.y = p.y, p.x
     print(p.x)
     print(p.y)
+}
 main()";
     let vm_out = run_capture(src).expect("vm");
     assert_eq!(vm_out, "2\n1\n[30, 20, 10]\n9\n7\n");
@@ -795,14 +867,16 @@ fn index_assign_out_of_bounds_errors() {
 #[test]
 fn field_assign_mutates_in_place() {
     let src = "\
-struct P:
+struct P {
     x: int
     y: int
-fn main():
+}
+fn main() {
     p := P(1, 2)
     p.x = 9
     print(p.x)
     print(p.y)
+}
 main()";
     assert_eq!(run(src), "9\n2\n");
 }
@@ -810,13 +884,15 @@ main()";
 #[test]
 fn field_compound_assign() {
     let src = "\
-struct P:
+struct P {
     x: int
-fn main():
+}
+fn main() {
     p := P(10)
     p.x += 5
     p.x -= 3
     print(p.x)
+}
 main()";
     assert_eq!(run(src), "12\n");
 }
@@ -824,13 +900,15 @@ main()";
 #[test]
 fn field_access_and_unknown_field() {
     let src = "\
-struct P:
+struct P {
     x: int
     y: int
-fn main():
+}
+fn main() {
     p := P(1, 2)
     print(p.x)
     print(p.y)
+}
 main()";
     assert_eq!(run(src), "1\n2\n");
 }
@@ -838,13 +916,16 @@ main()";
 #[test]
 fn struct_method_call_binds_self() {
     let src = "\
-struct Counter:
+struct Counter {
     n: int
-    fn doubled(self) -> int:
+    fn doubled(self) -> int {
         return self.n * 2
-fn main():
+    }
+}
+fn main() {
     c := Counter(21)
     print(c.doubled())
+}
 main()";
     assert_eq!(run(src), "42\n");
 }
@@ -860,7 +941,7 @@ fn method_len() {
 #[test]
 fn bytes_len_method() {
     assert_eq!(
-        run("fn main():\n    b := b\"\\x01\\x02\\x03\"\n    print(b.len())\nmain()\n"),
+        run("fn main() {\n    b := b\"\\x01\\x02\\x03\"\n    print(b.len())\n}\nmain()\n"),
         "3\n"
     );
 }
@@ -924,11 +1005,13 @@ fn builtin_casts() {
 #[test]
 fn struct_arity_error() {
     let src = "\
-struct Point:
+struct Point {
     x: int
     y: int
-fn main():
+}
+fn main() {
     p := Point(1)
+}
 main()";
     assert!(run_err(src).contains("struct 'Point' expects 2 field(s), got 1"));
 }
@@ -936,7 +1019,7 @@ main()";
 #[test]
 fn variant_arity_error() {
     assert!(
-        run_err("enum E:\n    A(int)\nfn main():\n    x := E.A(1, 2)\nmain()")
+        run_err("enum E {\n    A(int)\n}\nfn main() {\n    x := E.A(1, 2)\n}\nmain()")
             .contains("variant 'A' expects 1 value(s), got 2")
     );
 }
@@ -945,11 +1028,13 @@ fn variant_arity_error() {
 fn nullary_variant_used_as_value() {
     assert_eq!(run("print(None)"), "None\n");
     let src = "\
-enum Light:
+enum Light {
     On
     Off
-fn main():
+}
+fn main() {
     print(Light.Off)
+}
 main()";
     assert_eq!(run(src), "Off\n");
 }
@@ -959,9 +1044,10 @@ main()";
 #[test]
 fn interpolation_and_literal_braces() {
     let src = "\
-fn main():
+fn main() {
     name := \"chezzi\"
     print(\"hi {name}, {{not interpolated}}\")
+}
 main()";
     assert_eq!(run(src), "hi chezzi, {not interpolated}\n");
 }
@@ -971,7 +1057,7 @@ main()";
 /// A literal or-pattern (`1 | 2 | 3`) routes any alternative to the body.
 #[test]
 fn vm_or_pattern_literals() {
-    let src = "fn f(n: int) -> str:\n    return match n:\n        1 | 2 | 3: \"low\"\n        _: \"high\"\nprint(f(2))\nprint(f(5))\n";
+    let src = "fn f(n: int) -> str {\n    return match n {\n        1 | 2 | 3: \"low\"\n        _: \"high\"\n    }\n}\nprint(f(2))\nprint(f(5))\n";
     let out = run(src);
     assert_eq!(out, "low\nhigh\n");
 }
@@ -979,7 +1065,7 @@ fn vm_or_pattern_literals() {
 /// A 3-variant enum or-pattern is exhaustive and matches each alternative.
 #[test]
 fn vm_or_pattern_enum_variants() {
-    let src = "enum Color:\n    Red\n    Green\n    Blue\nfn name(c: Color) -> str:\n    return match c:\n        Color.Red | Color.Green | Color.Blue: \"primary\"\nprint(name(Color.Green))\nprint(name(Color.Blue))\n";
+    let src = "enum Color {\n    Red\n    Green\n    Blue\n}\nfn name(c: Color) -> str {\n    return match c {\n        Color.Red | Color.Green | Color.Blue: \"primary\"\n    }\n}\nprint(name(Color.Green))\nprint(name(Color.Blue))\n";
     let out = run(src);
     assert_eq!(out, "primary\nprimary\n");
 }
@@ -987,7 +1073,7 @@ fn vm_or_pattern_enum_variants() {
 /// A binding or-pattern (`A(a) | B(a)`) writes `a` into the same slot regardless of alternative.
 #[test]
 fn vm_or_pattern_binding() {
-    let src = "enum E:\n    A(int)\n    B(int)\nfn val(e: E) -> int:\n    return match e:\n        E.A(a) | E.B(a): a\nprint(val(E.A(7)))\nprint(val(E.B(9)))\n";
+    let src = "enum E {\n    A(int)\n    B(int)\n}\nfn val(e: E) -> int {\n    return match e {\n        E.A(a) | E.B(a): a\n    }\n}\nprint(val(E.A(7)))\nprint(val(E.B(9)))\n";
     let out = run(src);
     assert_eq!(out, "7\n9\n");
 }
@@ -995,7 +1081,7 @@ fn vm_or_pattern_binding() {
 /// A guard on an or-pattern: `p | q if cond:` falls through to the next arm when the guard fails.
 #[test]
 fn vm_or_pattern_with_guard() {
-    let src = "fn f(n: int) -> str:\n    return match n:\n        1 | 2 | 3 if n == 2: \"two\"\n        _: \"other\"\nprint(f(2))\nprint(f(1))\n";
+    let src = "fn f(n: int) -> str {\n    return match n {\n        1 | 2 | 3 if n == 2: \"two\"\n        _: \"other\"\n    }\n}\nprint(f(2))\nprint(f(1))\n";
     let out = run(src);
     assert_eq!(out, "two\nother\n");
 }
@@ -1007,7 +1093,7 @@ fn vm_nested_nullary_variant() {
     // only the inner-none case; everything else falls to `_`. A single outer `Some` arm + `_` keeps
     // this CLI-valid (the checker allows one arm per outer variant), so the test reflects a program
     // a user can actually run, not just the checker-skipping runtime harness.
-    let src = "fn f(oo: int??) -> str:\n    return match oo:\n        ?None: \"inner-none\"\n        _: \"other\"\nx: int?? = ?None\ny: int?? = ?(?5)\nprint(f(x))\nprint(f(y))\n";
+    let src = "fn f(oo: int??) -> str {\n    return match oo {\n        ?None: \"inner-none\"\n        _: \"other\"\n    }\n}\nx: int?? = ?None\ny: int?? = ?(?5)\nprint(f(x))\nprint(f(y))\n";
     let out = run(src);
     assert_eq!(out, "inner-none\nother\n");
 }
@@ -1017,7 +1103,7 @@ fn vm_nested_nullary_variant() {
 /// Milestone: a 3-yield counting generator drives a `for` loop, printing each value.
 #[test]
 fn vm_generator_basic_for_loop() {
-    let src = "fn count() -> Iterator[int]:\n    yield 1\n    yield 2\n    yield 3\nfn main():\n    for x in count():\n        print(x)\nmain()\n";
+    let src = "fn count() -> Iterator[int] {\n    yield 1\n    yield 2\n    yield 3\n}\nfn main() {\n    for x in count() {\n        print(x)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "1\n2\n3\n");
 }
 
@@ -1032,14 +1118,14 @@ fn golden_generators_chz() {
 /// Driving a generator by explicit `.next()` yields `Some(v)` per yield, then `None` forever.
 #[test]
 fn vm_generator_explicit_next() {
-    let src = "fn two() -> Iterator[int]:\n    yield 10\n    yield 20\nfn main():\n    g := two()\n    print(g.next())\n    print(g.next())\n    print(g.next())\n    print(g.next())\nmain()\n";
+    let src = "fn two() -> Iterator[int] {\n    yield 10\n    yield 20\n}\nfn main() {\n    g := two()\n    print(g.next())\n    print(g.next())\n    print(g.next())\n    print(g.next())\n}\nmain()\n";
     assert_eq!(run(src), "10\n20\nNone\nNone\n");
 }
 
 /// A generator whose `yield` is never reached drains immediately: the `for` body never runs.
 #[test]
 fn vm_generator_never_yields() {
-    let src = "fn empty() -> Iterator[int]:\n    if false:\n        yield 1\nfn main():\n    print(\"before\")\n    for x in empty():\n        print(x)\n    print(\"after\")\nmain()\n";
+    let src = "fn empty() -> Iterator[int] {\n    if false {\n        yield 1\n    }\n}\nfn main() {\n    print(\"before\")\n    for x in empty() {\n        print(x)\n    }\n    print(\"after\")\n}\nmain()\n";
     assert_eq!(run(src), "before\nafter\n");
 }
 
@@ -1047,7 +1133,7 @@ fn vm_generator_never_yields() {
 /// — drives a `for` loop and RUNS, not just type-checks.
 #[test]
 fn vm_generator_inferred_no_annotation() {
-    let src = "fn count() -> Iterator[int]:\n    yield 1\n    yield 2\n    yield 3\nfn main():\n    for x in count():\n        print(x)\nmain()\n";
+    let src = "fn count() -> Iterator[int] {\n    yield 1\n    yield 2\n    yield 3\n}\nfn main() {\n    for x in count() {\n        print(x)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "1\n2\n3\n");
     assert_eq!(run_capture(src).unwrap(), "1\n2\n3\n");
 }
@@ -1056,7 +1142,7 @@ fn vm_generator_inferred_no_annotation() {
 /// `each` generator method infers `Iterator[int]` and drives a `for`.
 #[test]
 fn vm_generator_inferred_struct_method() {
-    let src = "struct Box:\n    n: int\n    fn each(self) -> Iterator[int]:\n        i := 0\n        while i < self.n:\n            yield i\n            i = i + 1\nfn main():\n    b := Box(3)\n    for x in b.each():\n        print(x)\nmain()\n";
+    let src = "struct Box {\n    n: int\n    fn each(self) -> Iterator[int] {\n        i := 0\n        while i < self.n {\n            yield i\n            i = i + 1\n        }\n    }\n}\nfn main() {\n    b := Box(3)\n    for x in b.each() {\n        print(x)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "0\n1\n2\n");
     assert_eq!(run_capture(src).unwrap(), "0\n1\n2\n");
 }
@@ -1076,13 +1162,17 @@ fn golden_generators_inferred_chz() {
 #[test]
 fn generator_passed_to_spawn_crosses_by_value() {
     let src = concat!(
-        "fn gen() -> Iterator[int]:\n",
+        "fn gen() -> Iterator[int] {\n",
         "    yield 1\n",
-        "fn work(g: Iterator[int]):\n",
+        "}\n",
+        "fn work(g: Iterator[int]) {\n",
         "    print(\"hi\")\n",
-        "fn main():\n",
-        "    parallel:\n",
+        "}\n",
+        "fn main() {\n",
+        "    parallel {\n",
         "        spawn work(gen())\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).expect("run"), "hi\n");
@@ -1093,13 +1183,17 @@ fn generator_passed_to_spawn_crosses_by_value() {
 #[test]
 fn generator_in_list_arg_to_spawn_crosses_by_value() {
     let src = concat!(
-        "fn gen() -> Iterator[int]:\n",
+        "fn gen() -> Iterator[int] {\n",
         "    yield 1\n",
-        "fn work(g: List[Iterator[int]]):\n",
+        "}\n",
+        "fn work(g: List[Iterator[int]]) {\n",
         "    print(\"hi\")\n",
-        "fn main():\n",
-        "    parallel:\n",
+        "}\n",
+        "fn main() {\n",
+        "    parallel {\n",
         "        spawn work([gen()])\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).expect("run"), "hi\n");
@@ -1111,11 +1205,13 @@ fn generator_in_list_arg_to_spawn_crosses_by_value() {
 fn generator_into_shared_crosses_by_value() {
     let src = concat!(
         "import Shared from std.concurrency\n",
-        "fn gen() -> Iterator[int]:\n",
+        "fn gen() -> Iterator[int] {\n",
         "    yield 1\n",
-        "fn main():\n",
+        "}\n",
+        "fn main() {\n",
         "    s := Shared(gen())\n",
         "    print(\"stored\")\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).expect("run"), "stored\n");
@@ -1126,11 +1222,13 @@ fn generator_into_shared_crosses_by_value() {
 fn generator_into_atomic_crosses_by_value() {
     let src = concat!(
         "import Atomic from std.concurrency\n",
-        "fn gen() -> Iterator[int]:\n",
+        "fn gen() -> Iterator[int] {\n",
         "    yield 1\n",
-        "fn main():\n",
+        "}\n",
+        "fn main() {\n",
         "    a := Atomic(gen())\n",
         "    print(\"stored\")\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).expect("run"), "stored\n");
@@ -1142,13 +1240,15 @@ fn generator_into_atomic_crosses_by_value() {
 fn generator_captured_in_executor_submit_crosses_by_value() {
     let src = concat!(
         "import Executor from std.concurrency.executor\n",
-        "fn gen() -> Iterator[int]:\n",
+        "fn gen() -> Iterator[int] {\n",
         "    yield 1\n",
-        "fn main():\n",
+        "}\n",
+        "fn main() {\n",
         "    g := gen()\n",
         "    ex := Executor.new(1)\n",
         "    ex.submit(fn(_): print(g.next()))\n",
         "    ex.shutdown()\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).expect("M:N"), "1\n");
@@ -1160,14 +1260,17 @@ fn generator_captured_in_executor_submit_crosses_by_value() {
 fn generator_returned_from_executor_task_crosses_by_value() {
     let src = concat!(
         "import Executor from std.concurrency.executor\n",
-        "fn gen() -> Iterator[int]:\n",
+        "fn gen() -> Iterator[int] {\n",
         "    yield 1\n",
-        "fn make() -> Iterator[int]:\n",
+        "}\n",
+        "fn make() -> Iterator[int] {\n",
         "    return gen()\n",
-        "fn main():\n",
+        "}\n",
+        "fn main() {\n",
         "    ex := Executor.new(1)\n",
         "    ex.submit(fn(_): make())\n",
         "    ex.shutdown()\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).expect("M:N"), "");
@@ -1178,12 +1281,14 @@ fn generator_returned_from_executor_task_crosses_by_value() {
 #[test]
 fn generator_into_channel_crosses_by_value() {
     let src = concat!(
-        "fn gen() -> Iterator[int]:\n",
+        "fn gen() -> Iterator[int] {\n",
         "    yield 1\n",
-        "fn main():\n",
+        "}\n",
+        "fn main() {\n",
         "    ch := Channel[Iterator[int]]()\n",
         "    ch.send(gen())\n",
         "    print(\"sent\")\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).expect("run"), "sent\n");
@@ -1192,7 +1297,7 @@ fn generator_into_channel_crosses_by_value() {
 /// Captured args mutate across yields; an infinite generator terminates via `break`.
 #[test]
 fn vm_generator_captured_args_and_break() {
-    let src = "fn count_from(n: int) -> Iterator[int]:\n    while true:\n        yield n\n        n = n + 1\nfn main():\n    for x in count_from(10):\n        if x > 13:\n            break\n        print(x)\nmain()\n";
+    let src = "fn count_from(n: int) -> Iterator[int] {\n    while true {\n        yield n\n        n = n + 1\n    }\n}\nfn main() {\n    for x in count_from(10) {\n        if x > 13 {\n            break\n        }\n        print(x)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "10\n11\n12\n13\n");
 }
 
@@ -1200,7 +1305,7 @@ fn vm_generator_captured_args_and_break() {
 /// suspended context. Proves the private-context swap + host-rooting compose under recursion.
 #[test]
 fn vm_generator_nested() {
-    let src = "fn inner(n: int) -> Iterator[int]:\n    yield n\n    yield n * 10\nfn outer() -> Iterator[int]:\n    for a in inner(1):\n        yield a\n    for b in inner(2):\n        yield b\nfn main():\n    for x in outer():\n        print(x)\nmain()\n";
+    let src = "fn inner(n: int) -> Iterator[int] {\n    yield n\n    yield n * 10\n}\nfn outer() -> Iterator[int] {\n    for a in inner(1) {\n        yield a\n    }\n    for b in inner(2) {\n        yield b\n    }\n}\nfn main() {\n    for x in outer() {\n        print(x)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "1\n10\n2\n20\n");
 }
 
@@ -1209,7 +1314,7 @@ fn vm_generator_nested() {
 /// the body inline, poisoning the host with a stray `gen_yielding`).
 #[test]
 fn vm_generator_struct_method() {
-    let src = "struct C:\n    n: int\n    fn items(self) -> Iterator[int]:\n        yield self.n\n        yield self.n + 1\nfn main():\n    c := C(5)\n    for x in c.items():\n        print(x)\nmain()\n";
+    let src = "struct C {\n    n: int\n    fn items(self) -> Iterator[int] {\n        yield self.n\n        yield self.n + 1\n    }\n}\nfn main() {\n    c := C(5)\n    for x in c.items() {\n        print(x)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "5\n6\n");
 }
 
@@ -1217,7 +1322,7 @@ fn vm_generator_struct_method() {
 /// the suspended frames + yielded objects must stay rooted across collections.
 #[test]
 fn vm_generator_survives_gc_stress() {
-    let src = "fn words() -> Iterator[str]:\n    yield \"alpha\"\n    yield \"beta\"\n    yield \"gamma\"\nfn main():\n    for w in words():\n        print(w)\nmain()\n";
+    let src = "fn words() -> Iterator[str] {\n    yield \"alpha\"\n    yield \"beta\"\n    yield \"gamma\"\n}\nfn main() {\n    for w in words() {\n        print(w)\n    }\n}\nmain()\n";
     assert_eq!(run_capture_stress(src), "alpha\nbeta\ngamma\n");
 }
 
@@ -1250,7 +1355,7 @@ fn consteval_matches_vm_arith() {
     let mut src = String::new();
     for (i, (_, sym)) in ops.iter().enumerate() {
         src += &format!(
-            "fn t{i}(a: int, b: int):\n    r := recover: a {sym} b\n    match r:\n        ?v: print(\"{{v}}\")\n        !e: print(\"F \" + e.error())\n"
+            "fn t{i}(a: int, b: int) {{\n    r := recover: a {sym} b\n    match r {{\n        ?v: print(\"{{v}}\")\n        !e: print(\"F \" + e.error())\n    }}\n}}\n"
         );
     }
     let mut want = Vec::new();
@@ -1520,7 +1625,7 @@ fn int_fault_one_message_per_op_at_every_site() {
         red.push(format!("legal forms rejected: {legal:?}"));
     }
     let mut defs = String::from(
-        "import Atomic, AtomicInt from std.concurrency\nimport std.math\nfn id(v: int) -> int:\n    return v\n",
+        "import Atomic, AtomicInt from std.concurrency\nimport std.math\nfn id(v: int) -> int {\n    return v\n}\n",
     );
     let mut calls = String::new();
     let mut want: Vec<(String, &str)> = Vec::new();
@@ -1567,11 +1672,11 @@ fn int_fault_one_message_per_op_at_every_site() {
         }
         for body in bodies {
             let i = want.len();
-            defs += &format!("fn c{i}(a: int, b: int):\n    r := recover:\n");
+            defs += &format!("fn c{i}(a: int, b: int) {{\n    r := recover {{\n");
             for line in body.split("; ") {
                 defs += &format!("        {line}\n");
             }
-            defs += "    match r:\n        ?v: print(\"{v}\")\n        !e: print(e.error())\n";
+            defs += "    }\n    match r {\n        ?v: print(\"{v}\")\n        !e: print(e.error())\n    }\n}\n";
             calls += &format!("c{i}({a}, {b})\n");
             want.push((g.clone(), body));
         }

@@ -15,7 +15,7 @@ fn plain_value_at_carrier_slot_names_the_fix() {
     let fix2 = " — write ??x (a plain value is never wrapped on its own)";
     let cases: &[(&str, String)] = &[
         (
-            "fn f() -> int?:\n    return 5\nprint(f())\n",
+            "fn f() -> int? {\n    return 5\n}\nprint(f())\n",
             format!("expected return type int?, found int{fix}"),
         ),
         (
@@ -23,7 +23,7 @@ fn plain_value_at_carrier_slot_names_the_fix() {
             format!("cannot assign int to variable of type int!str{fix}"),
         ),
         (
-            "fn g(x: int?):\n    print(x)\ng(5)\n",
+            "fn g(x: int?) {\n    print(x)\n}\ng(5)\n",
             format!("argument 1 of 'g': expected int?, found int{fix}"),
         ),
         (
@@ -51,12 +51,12 @@ fn plain_value_at_carrier_slot_names_the_fix() {
                 .to_string(),
         ),
         (
-            "fn s() -> None!str:\n    return ?None\nprint(s())\n",
+            "fn s() -> None!str {\n    return ?None\n}\nprint(s())\n",
             "'?' has no value to wrap here: a None!E function succeeds with a bare `return`"
                 .to_string(),
         ),
         (
-            "fn f[T](a: T, x: T? = None):\n    print(a)\nf(\"s\", 2)\n",
+            "fn f[T](a: T, x: T? = None) {\n    print(a)\n}\nf(\"s\", 2)\n",
             "argument to 'f' has type int, expected str?".to_string(),
         ),
     ];
@@ -77,11 +77,11 @@ fn plain_value_at_carrier_slot_names_the_fix() {
 #[test]
 fn plain_value_names_the_fix_at_every_message_shape() {
     let fix = " — write ?x (a plain value is never wrapped on its own)";
-    let o2 = "import From from std.convert\nstruct O2(From[int?], From[str]):\n    n: int\n    fn from(x: int?) -> O2:\n        return O2(x ?? -1)\n    \
-              fn from(x: str) -> O2:\n        return O2(x.len())\n";
-    let clo = "struct Box[T]:\n    v: T\nfn upd[T](b: Box[T], f: fn(T) -> T):\n    b.v = f(b.v)\n\
-               fn take(f: fn(int?) -> int?):\n    print(f(None))\nfn h(x: int?) -> int:\n    \
-               return 1\n";
+    let o2 = "import From from std.convert\nstruct O2(From[int?], From[str]) {\n    n: int\n    fn from(x: int?) -> O2 {\n        return O2(x ?? -1)\n    }\n    \
+              fn from(x: str) -> O2 {\n        return O2(x.len())\n    }\n}\n";
+    let clo = "struct Box[T] {\n    v: T\n}\nfn upd[T](b: Box[T], f: fn(T) -> T) {\n    b.v = f(b.v)\n}\n\
+               fn take(f: fn(int?) -> int?) {\n    print(f(None))\n}\nfn h(x: int?) -> int {\n    \
+               return 1\n}\n";
     let cases: &[(String, String)] = &[
         (
             "xs: List[int?] = []\nxs.push(7)\nprint(xs)\n".to_string(),
@@ -113,7 +113,7 @@ fn plain_value_names_the_fix_at_every_message_shape() {
             "argument 1 of 'take': expected fn(int?) -> int?, found fn(int?) -> int".to_string(),
         ),
         (
-            "struct B[T]:\n    v: T\nb: B[int?] = B(1)\nprint(b.v)\n".to_string(),
+            "struct B[T] {\n    v: T\n}\nb: B[int?] = B(1)\nprint(b.v)\n".to_string(),
             "cannot assign B[int] to variable of type B[int?]".to_string(),
         ),
         (
@@ -169,14 +169,14 @@ fn a_plain_closure_at_a_fn_slot_names_the_fix_at_a_binding_and_an_assignment() {
 /// optional-parameter wrap is gone. `?x` and the default still work.
 #[test]
 fn plain_int_at_an_optional_parameter_is_rejected() {
-    let got = messages("fn f(t: int? = None):\n    print(t)\nf(5)\n");
+    let got = messages("fn f(t: int? = None) {\n    print(t)\n}\nf(5)\n");
     assert_eq!(
         got,
         [
             "argument 1 of 'f': expected int?, found int — write ?x (a plain value is never wrapped on its own)"
         ]
     );
-    assert!(messages("fn f(t: int? = None):\n    print(t)\nf(?5)\nf()\n").is_empty());
+    assert!(messages("fn f(t: int? = None) {\n    print(t)\n}\nf(?5)\nf()\n").is_empty());
 }
 
 /// A wrong-typed provider default reports once, at the parameter's default (the decl-site check),
@@ -186,11 +186,11 @@ fn a_wrong_provider_default_reports_once() {
     let fix = " — write ?x (a plain value is never wrapped on its own)";
     let cases: &[(&str, String)] = &[
         (
-            "fn g() -> int:\n    return 1\nfn f(x: int? = g()):\n    print(x)\nf()\n",
+            "fn g() -> int {\n    return 1\n}\nfn f(x: int? = g()) {\n    print(x)\n}\nf()\n",
             format!("default value for parameter 'x': expected int?, found int{fix}"),
         ),
         (
-            "fn h() -> str:\n    return \"s\"\nfn f(x: int = h()):\n    print(x)\nf()\n",
+            "fn h() -> str {\n    return \"s\"\n}\nfn f(x: int = h()) {\n    print(x)\n}\nf()\n",
             "default value for parameter 'x': expected int, found str".to_string(),
         ),
     ];

@@ -11,35 +11,44 @@
 early := recover: read_x()
 x := 3
 
-fn read_x() -> int:
+fn read_x() -> int {
     return x
+}
 
 # The body sits above `y`; the call runs after `y := 4`.
-fn late() -> int:
+fn late() -> int {
     return y
+}
 
 y := 4
 
-fn set_z():
+fn set_z() {
     z = 9
+}
 
-fn get_z() -> int:
+fn get_z() -> int {
     return z
+}
 
 # The write initializes `z`, and `z := 1` then rebinds it.
 set_z()
 z := 1
 
-test fn a_body_reads_a_global_declared_below_it():
+test fn a_body_reads_a_global_declared_below_it() {
     assert late() == 4, "late() = {late()}"
+}
 
-test fn a_body_reads_a_global_after_its_let_runs():
+test fn a_body_reads_a_global_after_its_let_runs() {
     assert read_x() == 3, "read_x() = {read_x()}"
+}
 
-test fn a_read_before_the_let_runs_faults():
-    match early:
-        ?v: assert false, "expected a fault, got {v}"
-        !e: assert e.error().contains("is read before its initialization"), "got {e.error()}"
+test fn a_read_before_the_let_runs_faults() {
+    match early {
+        ?v { assert false, "expected a fault, got {v}" }
+        !e { assert e.error().contains("is read before its initialization"), "got {e.error()}" }
+    }
+}
 
-test fn the_let_rebinds_a_global_an_earlier_write_initialized():
+test fn the_let_rebinds_a_global_an_earlier_write_initialized() {
     assert get_z() == 1, "get_z() = {get_z()}"
+}

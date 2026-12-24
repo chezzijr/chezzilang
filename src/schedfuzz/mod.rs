@@ -144,7 +144,7 @@ pub fn known_target(t: &Target) -> Option<&'static KnownTarget> {
 /// waste seed budget on single-fiber programs a scheduler choice can never perturb.
 const CONCURRENCY_KEYWORDS: &[&str] = &[
     "spawn",
-    "parallel:",
+    "parallel {",
     "Channel[",
     "Shared[",
     "Atomic",
@@ -471,7 +471,11 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let target_path = dir.join("prog.chz");
-        std::fs::write(&target_path, b"parallel:\n    spawn:\n        print(1)\n").unwrap();
+        std::fs::write(
+            &target_path,
+            b"parallel {\n    spawn {\n        print(1)\n    }\n}\n",
+        )
+        .unwrap();
         std::fs::write(target_path.with_extension("expected"), b"1\n").unwrap();
         let t = target_for(&target_path);
         let _ = std::fs::remove_dir_all(&dir);

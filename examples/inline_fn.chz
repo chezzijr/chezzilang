@@ -11,10 +11,11 @@ fn answer() -> int: 42
 # Usable as a value / a `.map` argument (the whole point of inline-only choice A).
 fn dbl(x: int): x * 2
 
-fn main():
+fn main() {
     print(ten())
     print(answer())
     print([1, 2, 3].map(dbl))
     x: int = ten()
     print(x + answer())
+}
 main()

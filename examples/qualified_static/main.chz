@@ -1,6 +1,6 @@
 import counter
 
-fn main():
+fn main() {
     # Qualified TYPE used as a static-method receiver: `module.Type.static_method()`.
     c := counter.Counter.zero()
     print(c.n)
@@ -9,5 +9,6 @@ fn main():
     # Qualified ENUM used as a static-method receiver (NOT a variant).
     col := counter.Color.first()
     print(col)
+}
 
 main()

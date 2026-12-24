@@ -141,7 +141,6 @@ impl Checker {
                 StmtKind::Return(None)
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Struct { .. }
                 | StmtKind::Protocol { .. }
                 | StmtKind::Enum { .. }
@@ -318,7 +317,7 @@ impl Checker {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::Ident(_)
             | ExprKind::OptChain { .. }
             | ExprKind::NullCoalesce { .. }

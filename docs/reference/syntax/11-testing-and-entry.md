@@ -27,21 +27,25 @@ a `test fn name(self)` method makes its struct a **suite**:
 
 ```chezzi
 # math_test.chz — independent tests
-test fn parses_int():
+test fn parses_int() {
     assert to_int("42") == 42
+}
 
 # a suite — a struct with test methods, optional lifecycle hooks, and a shared fixture
-struct DbTests:
+struct DbTests {
     db: Db = connect()              # built ONCE for the suite (a default field expr)
     fn before_each(self): self.db.begin()
     fn after_each(self): self.db.rollback()
     fn after_all(self): self.db.close()
 
-    test fn empty(self):
+    test fn empty(self) {
         assert self.db.count() == 0
-    test fn insert(self):
+    }
+    test fn insert(self) {
         self.db.insert("x")
         assert self.db.count() == 1
+    }
+}
 ```
 
 The lifecycle hooks `before_all`, `after_all`, `before_each`, `after_each` are found by name and are
@@ -85,8 +89,9 @@ A program runs **top-to-bottom**. `main` is an ordinary function. Run a file dir
 top level runs, so call `main` yourself:
 
 ```chezzi
-fn main():
+fn main() {
     print("hello")
+}
 
 main()        # running this FILE directly needs the call; nothing runs main for you
 ```

@@ -80,12 +80,16 @@ fn bodied_native_struct_method_runs() {
         &format!(
             "import std.io\n\
              r := io.open(\"{}\")\n\
-             match r:\n\
-            \x20   ?f:\n\
-            \x20       for l in f.lines():\n\
+             match r {{\n\
+            \x20   ?f {{\n\
+            \x20       for l in f.lines() {{\n\
             \x20           print(l)\n\
-            \x20   !e:\n\
-            \x20       print(\"err\")\n",
+            \x20       }}\n\
+            \x20   }}\n\
+            \x20   !e {{\n\
+            \x20       print(\"err\")\n\
+            \x20   }}\n\
+            }}\n",
             data.display()
         ),
     );
@@ -102,10 +106,12 @@ fn native_file_can_import_another_module() {
     let mut src = std::fs::read_to_string(&math).unwrap();
     src.push_str(
         "\nimport std.binary as b\n\
-         fn word(n: int) -> str:\n\
-        \x20   if n % 2 == 0:\n\
+         fn word(n: int) -> str {\n\
+        \x20   if n % 2 == 0 {\n\
         \x20       return b.hex(b\"even\")\n\
-        \x20   return b.hex(b\"odd\")\n",
+        \x20   }\n\
+        \x20   return b.hex(b\"odd\")\n\
+        }\n",
     );
     std::fs::write(&math, src).unwrap();
 
@@ -164,7 +170,7 @@ fn ill_typed_module_level_bodied_fn_is_rejected() {
     // Append a bodied fn whose body violates its declared return type.
     let math = stddir.0.join("math.chz");
     let mut src = std::fs::read_to_string(&math).unwrap();
-    src.push_str("\nfn spike_bad() -> int:\n    return \"not an int\"\n");
+    src.push_str("\nfn spike_bad() -> int {\n    return \"not an int\"\n}\n");
     std::fs::write(&math, src).unwrap();
 
     let t = TmpDir::new();
@@ -186,7 +192,7 @@ fn ill_typed_bodied_native_struct_method_is_rejected() {
     // Corrupt `Reader.lines`: yield an int under its `-> Iterator[str]` declaration.
     let io = stddir.0.join("io.chz");
     let src = std::fs::read_to_string(&io).unwrap();
-    let bad = src.replace("?l: yield l", "?l: yield 42");
+    let bad = src.replace("?l { yield l }", "?l { yield 42 }");
     assert_ne!(bad, src, "test fixture did not patch Reader.lines");
     std::fs::write(&io, bad).unwrap();
 
@@ -234,7 +240,7 @@ const BOUND_ONCE: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "io.chz",
-        "\nfn Reader() -> int:\n    return 1\n",
+        "\nfn Reader() -> int {\n    return 1\n}\n",
         "io",
         "type 'Reader' is already defined",
     ),
@@ -246,7 +252,7 @@ const BOUND_ONCE: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "prelude.chz",
-        "\nfn Option() -> int:\n    return 1\n",
+        "\nfn Option() -> int {\n    return 1\n}\n",
         "math",
         "type 'Option' is already defined",
     ),

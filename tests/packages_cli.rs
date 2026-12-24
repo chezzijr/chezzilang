@@ -67,7 +67,7 @@ fn path_dep_add_and_run_binds_both_names() {
     t.write("greeter/chezzi.toml", "[project]\nname = \"greeter\"\n");
     t.write(
         "greeter/hello.chz",
-        "fn hi():\n    print(\"hello from greeter\")\n",
+        "fn hi() {\n    print(\"hello from greeter\")\n}\n",
     );
     let app = init_app(&t);
 
@@ -77,7 +77,7 @@ fn path_dep_add_and_run_binds_both_names() {
 
     t.write(
         "app/src/main.chz",
-        "import greeter.hello\n\nfn main():\n    hello.hi()\n    greeter.hello.hi()\n",
+        "import greeter.hello\n\nfn main() {\n    hello.hi()\n    greeter.hello.hi()\n}\n",
     );
     let (out, err, ok) = run(&app, &["run"]);
     assert!(ok, "run failed:\n{err}");
@@ -95,7 +95,7 @@ fn git_dep_from_a_local_repository() {
         &t,
         "greeter",
         "[project]\nname = \"greeter\"\n",
-        "fn hi():\n    print(\"hello from git\")\n",
+        "fn hi() {\n    print(\"hello from git\")\n}\n",
     );
     let app = init_app(&t);
 
@@ -108,7 +108,7 @@ fn git_dep_from_a_local_repository() {
 
     t.write(
         "app/src/main.chz",
-        "import greeter.hello\n\nfn main():\n    hello.hi()\n",
+        "import greeter.hello\n\nfn main() {\n    hello.hi()\n}\n",
     );
     let (out, err, ok) = run(&app, &["run"]);
     assert!(ok, "run failed:\n{err}");
@@ -122,14 +122,14 @@ fn missing_checkout_asks_for_fetch_then_fetch_restores() {
         &t,
         "greeter",
         "[project]\nname = \"greeter\"\n",
-        "fn hi():\n    print(\"again\")\n",
+        "fn hi() {\n    print(\"again\")\n}\n",
     );
     let app = init_app(&t);
     let spec = format!("{}@v0.1.0", file_url(&repo));
     assert!(run(&app, &["add", &spec]).2);
     t.write(
         "app/src/main.chz",
-        "import greeter.hello\n\nfn main():\n    hello.hi()\n",
+        "import greeter.hello\n\nfn main() {\n    hello.hi()\n}\n",
     );
     std::fs::remove_dir_all(app.join(".chezzi")).unwrap();
 
@@ -148,9 +148,12 @@ fn missing_checkout_asks_for_fetch_then_fetch_restores() {
 fn add_from_a_subdirectory_writes_a_root_relative_path() {
     let t = TmpDir::new();
     t.write("greeter/chezzi.toml", "[project]\nname = \"greeter\"\n");
-    t.write("greeter/hello.chz", "fn hi():\n    print(\"from src\")\n");
+    t.write(
+        "greeter/hello.chz",
+        "fn hi() {\n    print(\"from src\")\n}\n",
+    );
     let app = init_app(&t);
-    t.write("app/src/main.chz", "fn main():\n    pass\n");
+    t.write("app/src/main.chz", "fn main() {}\n");
 
     // From app/src, the sibling greeter is `../../greeter`; the manifest needs `../greeter`.
     let (_, err, ok) = run(&app.join("src"), &["add", "../../greeter"]);
@@ -163,7 +166,7 @@ fn add_from_a_subdirectory_writes_a_root_relative_path() {
 
     t.write(
         "app/src/main.chz",
-        "import greeter.hello\n\nfn main():\n    hello.hi()\n",
+        "import greeter.hello\n\nfn main() {\n    hello.hi()\n}\n",
     );
     let (out, err, ok) = run(&app, &["run"]);
     assert!(ok, "run failed:\n{err}");
@@ -177,7 +180,7 @@ fn a_failed_add_restores_the_manifest() {
         &t,
         "greeter",
         "[project]\nname = \"greeter\"\n",
-        "fn hi():\n    print(\"x\")\n",
+        "fn hi() {\n    print(\"x\")\n}\n",
     );
     let app = init_app(&t);
     let before = std::fs::read_to_string(app.join("chezzi.toml")).unwrap();
@@ -199,14 +202,14 @@ fn vendor_runs_without_the_cache() {
         &t,
         "greeter",
         "[project]\nname = \"greeter\"\n",
-        "fn hi():\n    print(\"vendored\")\n",
+        "fn hi() {\n    print(\"vendored\")\n}\n",
     );
     let app = init_app(&t);
     let spec = format!("{}@v0.1.0", file_url(&repo));
     assert!(run(&app, &["add", &spec]).2);
     t.write(
         "app/src/main.chz",
-        "import greeter.hello\n\nfn main():\n    hello.hi()\n",
+        "import greeter.hello\n\nfn main() {\n    hello.hi()\n}\n",
     );
     assert!(app.join("vendor/.chezzi-vendor").exists() || run(&app, &["vendor"]).2);
     std::fs::remove_dir_all(app.join(".chezzi")).unwrap();
@@ -223,7 +226,7 @@ fn locked_fetch_rejects_a_modified_checkout() {
         &t,
         "greeter",
         "[project]\nname = \"greeter\"\n",
-        "fn hi():\n    print(\"x\")\n",
+        "fn hi() {\n    print(\"x\")\n}\n",
     );
     let app = init_app(&t);
     let spec = format!("{}@v0.1.0", file_url(&repo));
@@ -236,7 +239,11 @@ fn locked_fetch_rejects_a_modified_checkout() {
         .unwrap()
         .unwrap()
         .path();
-    std::fs::write(dir.join("hello.chz"), "fn hi():\n    print(\"tampered\")\n").unwrap();
+    std::fs::write(
+        dir.join("hello.chz"),
+        "fn hi() {\n    print(\"tampered\")\n}\n",
+    )
+    .unwrap();
 
     let (_, err, ok) = run(&app, &["fetch", "--locked"]);
     assert!(!ok, "locked fetch must fail on a dirty checkout");
@@ -250,7 +257,7 @@ fn transitive_dependency_is_not_importable_from_the_app() {
         &t,
         "util",
         "[project]\nname = \"util\"\n",
-        "fn u():\n    print(\"util\")\n",
+        "fn u() {\n    print(\"util\")\n}\n",
     );
     let core_manifest = format!(
         "[project]\nname = \"core\"\n\n[dependencies]\nb = {{ git = \"{}\", tag = \"v0.1.0\" }}\n",
@@ -260,7 +267,7 @@ fn transitive_dependency_is_not_importable_from_the_app() {
         &t,
         "core",
         &core_manifest,
-        "import b.hello\n\nfn c():\n    b.hello.u()\n",
+        "import b.hello\n\nfn c() {\n    b.hello.u()\n}\n",
     );
     let app = init_app(&t);
     let spec = format!("{}@v0.1.0", file_url(&core));
@@ -268,7 +275,7 @@ fn transitive_dependency_is_not_importable_from_the_app() {
 
     t.write(
         "app/src/main.chz",
-        "import core.hello\n\nfn main():\n    core.hello.c()\n",
+        "import core.hello\n\nfn main() {\n    core.hello.c()\n}\n",
     );
     let (out, err, ok) = run(&app, &["run"]);
     assert!(
@@ -279,7 +286,7 @@ fn transitive_dependency_is_not_importable_from_the_app() {
 
     t.write(
         "app/src/main.chz",
-        "import b.hello\n\nfn main():\n    b.hello.u()\n",
+        "import b.hello\n\nfn main() {\n    b.hello.u()\n}\n",
     );
     let (_, err, ok) = run(&app, &["run"]);
     assert!(!ok, "a transitive dep is not mounted in the app");

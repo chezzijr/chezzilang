@@ -145,7 +145,7 @@ pub fn expr_source(expr: &Expr) -> String {
         ExprKind::RawStr(s) => format!("r\"{s}\""),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::NoneLit => "None".to_string(),
-        ExprKind::Pass => "pass".to_string(),
+        ExprKind::Void => "{}".to_string(),
         ExprKind::Ident(name) => name.clone(),
         ExprKind::Unary { op, expr } => {
             let inner = expr_source(expr);

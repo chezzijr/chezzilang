@@ -1,5 +1,7 @@
 # rule: protocolDecl
-# expect: expected end of line
-protocol P:
-    pass:
+# expect: a protocol body holds only `fn` signatures
+protocol P {
+    pass {
         return 1
+    }
+}

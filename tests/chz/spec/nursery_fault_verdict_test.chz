@@ -5,74 +5,103 @@
 import Iterator from std.iter
 import Shared from std.concurrency
 
-test fn owner_parked_recv_reports_the_child_fault():
+test fn owner_parked_recv_reports_the_child_fault() {
     ch := Channel[int]()
-    r := recover:
-        parallel:
-            spawn:
+    r := recover {
+        parallel {
+            spawn {
                 panic("task died")
+            }
             _ := ch.recv()
-    match r:
-        ?_: assert false, "expected the child fault, got Ok"
-        !e: assert e.error() == "task died", "got: {e.error()}"
+        }
+    }
+    match r {
+        ?_ { assert false, "expected the child fault, got Ok" }
+        !e { assert e.error() == "task died", "got: {e.error()}" }
+    }
+}
 
-test fn owner_parked_wait_reports_the_child_fault():
+test fn owner_parked_wait_reports_the_child_fault() {
     ch := Channel[int]()
-    r := recover:
-        parallel:
-            spawn:
+    r := recover {
+        parallel {
+            spawn {
                 panic("task died")
-            wait:
+            }
+            wait {
                 v := ch.recv(): print(v)
-    match r:
-        ?_: assert false, "expected the child fault, got Ok"
-        !e: assert e.error() == "task died", "got: {e.error()}"
+            }
+        }
+    }
+    match r {
+        ?_ { assert false, "expected the child fault, got Ok" }
+        !e { assert e.error() == "task died", "got: {e.error()}" }
+    }
+}
 
-test fn owner_blocked_bounded_send_reports_the_child_fault():
+test fn owner_blocked_bounded_send_reports_the_child_fault() {
     ch := Channel[int](1)
-    r := recover:
-        parallel:
-            spawn:
+    r := recover {
+        parallel {
+            spawn {
                 panic("task died")
+            }
             ch.send(1)
             ch.send(2)
-    match r:
-        ?_: assert false, "expected the child fault, got Ok"
-        !e: assert e.error() == "task died", "got: {e.error()}"
+        }
+    }
+    match r {
+        ?_ { assert false, "expected the child fault, got Ok" }
+        !e { assert e.error() == "task died", "got: {e.error()}" }
+    }
+}
 
 # Receive inside a callback: the `else` form needs a statement, so the callback calls this.
-fn take(ch: Channel[int]) -> int:
+fn take(ch: Channel[int]) -> int {
     v := ch.recv() else: panic("ch closed")
     return v
+}
 
-test fn main_recv_in_a_native_map_callback_with_a_live_sender():
+test fn main_recv_in_a_native_map_callback_with_a_live_sender() {
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn: ch.send(66)
         assert [1].map(fn(x: int) -> int: x + take(ch)) == [67]
+    }
+}
 
-test fn main_recv_in_a_shared_update_closure_with_a_live_sender():
+test fn main_recv_in_a_shared_update_closure_with_a_live_sender() {
     ch := Channel[int]()
     s := Shared(0)
-    parallel:
+    parallel {
         spawn: ch.send(7)
         s.update(fn(x: int) -> int: x + take(ch))
+    }
     assert s.get() == 7
+}
 
-test fn main_recv_in_a_generator_resume_with_live_sender():
+test fn main_recv_in_a_generator_resume_with_live_sender() {
     ch := Channel[int]()
-    fn g() -> Iterator[int]:
-        while true:
+    fn g() -> Iterator[int] {
+        while true {
             v := ch.recv() else: panic("ch closed")
-            if v < 0:
+            if v < 0 {
                 return
+            }
             yield v
+        }
+    }
     out: List[int] = []
-    parallel:
-        spawn:
-            for i in 0..3:
+    parallel {
+        spawn {
+            for i in 0..3 {
                 ch.send(i)
+            }
             ch.send(-1)
-        for x in g():
+        }
+        for x in g() {
             out.push(x)
+        }
+    }
     assert out == [0, 1, 2]
+}

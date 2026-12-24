@@ -8,8 +8,9 @@
 # A module-global const, and a const initialized from a runtime call.
 PI: const float = 3.14159
 
-fn compute() -> int:
+fn compute() -> int {
     return 6 * 7
+}
 
 ANSWER: const int = compute()      # runtime init is fine — const ≠ constexpr
 
@@ -28,9 +29,10 @@ xs[0] = 9
 print(xs)                          # [9, 2, 3]
 
 # A const local inside a function.
-fn area(r: int) -> int:
+fn area(r: int) -> int {
     factor: const int = 3          # crude pi
     return factor * r * r
+}
 
 print(area(2))                     # 12
 

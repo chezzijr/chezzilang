@@ -76,19 +76,24 @@ labels), for user and built-in protocols. A call through a protocol binds named 
 protocol's names, so a method conforms only with the same names in the same positions:
 
 ```chezzi
-protocol Rep:
+protocol Rep {
     fn replace(self, old: str, new: str) -> str
+}
 
-struct Doc:
+struct Doc {
     text: str
-    fn replace(self, new: str, old: str) -> str:   # before: accepted, and p.replace(old="a", new="b")
+    fn replace(self, new: str, old: str) -> str {   # before: accepted, and p.replace(old="a", new="b")
         return self.text.replace(old, new)         #   swapped the two arguments
+    }
+}
 # ERROR: type Doc does not satisfy Rep (method 'replace' parameter 1 is named 'new', but Rep declares 'old')
 
-struct Doc2(Rep):
+struct Doc2(Rep) {
     text: str
-    fn replace(self, old: str, new: str) -> str:   # after: listed and same names, conforms
+    fn replace(self, old: str, new: str) -> str {   # after: listed and same names, conforms
         return self.text.replace(old, new)
+    }
+}
 ```
 
 - Built-in protocols take their names from `std/prelude.chz`: `compare`/`eq` and the operator methods
@@ -117,18 +122,21 @@ it is `unknown type 'Self'`.
 ### Ordering: `Comparable`
 
 ```chezzi
-protocol Comparable(Eq):             # std protocol — this is its declaration in std/cmp.chz, where
+protocol Comparable(Eq) {             # std protocol — this is its declaration in std/cmp.chz, where
                                      # `Eq` needs no import; a program imports it from std.cmp.
                                      # `(Eq)`: its parent, ordered ⇒ equatable (Rust's `Ord: Eq`)
     fn compare(self, other: Self) -> int
+}
 
-struct Point(Comparable):            # lists the protocol; `Point` is Comparable.
+struct Point(Comparable) {            # lists the protocol; `Point` is Comparable.
     x: int
     y: int
-    fn compare(self, other: Point) -> int:
+    fn compare(self, other: Point) -> int {
         return (self.x + self.y) - (other.x + other.y)
+    }
     # `Eq` is free: `==` is structural. To override it, write `eq` (listing Point as
     # Comparable is enough — the parent chain grants Eq's hook), keeping compare and eq in agreement.
+}
 
 print(max(Point(1, 2), Point(3, 0)).x)   # works: Point is Comparable
 ```
@@ -158,11 +166,13 @@ print(Point(1, 1) < Point(5, 5))     # true  — `<` calls Point.compare
 ```
 
 ```chezzi
-struct Ver(Comparable):
+struct Ver(Comparable) {
     maj: int
-    fn compare(self, other: Ver) -> int:
+    fn compare(self, other: Ver) -> int {
         return self.maj - other.maj
+    }
     # no `eq` needed — Ver lists Comparable, and without one `==` stays structural
+}
 ```
 
 ### Equality: `Eq`
@@ -199,13 +209,16 @@ function value, a protocol-typed (existential) value, and every handle (`Channel
 - A bare `T` with no bound is outside the grant.
 
 ```chezzi
-struct Ver:
+struct Ver {
     maj: int
     pre: str
-    fn compare(self, other: Ver) -> int:
+    fn compare(self, other: Ver) -> int {
         return self.maj - other.maj
-    fn eq(self, other: Ver) -> bool:                 # `==` asks THIS, not the fields
+    }
+    fn eq(self, other: Ver) -> bool {                 # `==` asks THIS, not the fields
         return self.maj == other.maj
+    }
+}
 
 print(Ver(1, "alpha") == Ver(1, "beta"))         # true  — `pre` differs, `eq` says equal
 print(Ver(1, "alpha") != Ver(1, "beta"))         # false — `!=` is the same dispatch, negated
@@ -219,20 +232,24 @@ The operator dispatches only to the exact signature `fn eq(self, other: Self) ->
 arity, a concrete non-`Self` operand or a non-`bool` return is rejected at the declaration:
 
 ```chezzi
-struct A:
+struct A {
     v: int
-    fn eq(self) -> bool:      # type error: 'eq' … must take exactly one operand
+    fn eq(self) -> bool {      # type error: 'eq' … must take exactly one operand
         return true
+    }
+}
 ```
 
 A **generic** operand is legal: it is an ordinary method that shares the name, and `==` stays structural:
 
 ```chezzi
-enum Opt[T]:
+enum Opt[T] {
     Has(T)
     Empty
-    fn eq(self, x: T) -> bool:               # an ordinary method, NOT the Eq hook
+    fn eq(self, x: T) -> bool {               # an ordinary method, NOT the Eq hook
         return true
+    }
+}
 
 print(Opt[int].Has(1).eq(7))                 # true  — the method still works
 print(Opt[int].Has(1) == Opt[int].Has(2))    # false — `==` stays structural
@@ -245,13 +262,16 @@ print(Opt[int].Has(1) == Opt[int].Has(2))    # false — `==` stays structural
 ```chezzi
 import Eq from std.cmp
 
-struct Key:
+struct Key {
     n: int
-    fn eq[U](self, o: U) -> bool:            # an ordinary method, NOT the Eq hook
+    fn eq[U](self, o: U) -> bool {            # an ordinary method, NOT the Eq hook
         return true
+    }
+}
 
-fn eqm[T: Eq](a: T, b: T) -> bool:
+fn eqm[T: Eq](a: T, b: T) -> bool {
     return a.eq(b)
+}
 
 print(Key(1).eq(Key(2)))                     # true  — concrete receiver: the ordinary method
 print(Key(1) == Key(2))                      # false — `==` stays structural
@@ -265,11 +285,12 @@ A user `eq` reaches every equality site: `Map`/`Set` key lookup (`m[k]`, `contai
 compares inside `==` on a container:
 
 ```chezzi
-struct K:
+struct K {
     a: int
     b: str
-    fn hash(self) -> int: return self.a
-    fn eq(self, other: K) -> bool: return self.a == o.a
+    fn hash(self) -> int { return self.a }
+    fn eq(self, other: K) -> bool { return self.a == o.a }
+}
 
 x := K(1, "x")
 y := K(1, "y")
@@ -294,10 +315,11 @@ print([x] == [y])      # true — the recursion reaches the element's `eq`
   the identity check cannot help:
 
   ```chezzi
-  struct Never:
+  struct Never {
       a: int
-      fn hash(self) -> int: return self.a
-      fn eq(self, other: Never) -> bool: return false     # never reflexive — a bug, not a feature
+      fn hash(self) -> int { return self.a }
+      fn eq(self, other: Never) -> bool { return false }     # never reflexive — a bug, not a feature
+  }
 
   x := Never(1)
   s: Set[Never] = {x}
@@ -368,15 +390,19 @@ other: Self) -> Self` for `+ - * / %`) and **`Neg`** (`neg(self) -> Self` for un
 satisfy all six. `/` truncates and `%` is the int remainder, so `Div`/`Mod` are `Self -> Self`.
 
 ```chezzi
-struct Vec2:
+struct Vec2 {
     x: int
     y: int
-    fn add(self, other: Vec2) -> Vec2:
+    fn add(self, other: Vec2) -> Vec2 {
         return Vec2(self.x + other.x, self.y + other.y)
-    fn div(self, other: Vec2) -> Vec2:
+    }
+    fn div(self, other: Vec2) -> Vec2 {
         return Vec2(self.x / other.x, self.y / other.y)
-    fn neg(self) -> Vec2:
+    }
+    fn neg(self) -> Vec2 {
         return Vec2(-self.x, -self.y)
+    }
+}
 
 print((Vec2(1, 2) + Vec2(3, 4)).x)   # 4    — `+` calls Vec2.add
 print((Vec2(6, 8) / Vec2(2, 4)).y)   # 2    — `/` calls Vec2.div
@@ -422,26 +448,33 @@ is a bundle; list its parts*): `struct V(Add, Sub, Mul, Div):` lists the parts, 
 ```chezzi
 import Arithmetic, Neg, Num from std.ops   # protocol Arithmetic(Add, Sub, Mul, Div) (std/ops.chz)
 
-protocol VectorSpace(Arithmetic, Neg):   # two parents, and its own requirement
+protocol VectorSpace(Arithmetic, Neg) {   # two parents, and its own requirement
     fn dot(self, o: Self) -> int
+}
 
-fn combine[T: Arithmetic](a: T, b: T) -> T:   # +, -, *, / all available on T
+fn combine[T: Arithmetic](a: T, b: T) -> T {   # +, -, *, / all available on T
     return (a + b) * (a - b) / b
+}
 
-fn twice[T: Num](x: T) -> T:   # int or float, never a mix
+fn twice[T: Num](x: T) -> T {   # int or float, never a mix
     return x + x
+}
 
-protocol Named:
+protocol Named {
     fn name(self) -> str
+}
 
-protocol Person(Named):     # Named is its parent; it adds its own requirement
+protocol Person(Named) {     # Named is its parent; it adds its own requirement
     fn age(self) -> int
+}
 
-fn only_named(n: Named) -> str:
+fn only_named(n: Named) -> str {
     return n.name()
+}
 
-fn show(p: Person) -> str:       # an INTERFACE VALUE, not a bound
+fn show(p: Person) -> str {       # an INTERFACE VALUE, not a bound
     return p.name() + " " + only_named(p)   # embedded method; Person satisfies Named
+}
 ```
 
 **A witness method may not be generic.** `fn show[U](self) -> str` cannot satisfy a requirement:
@@ -481,22 +514,27 @@ are recovered at the call site.
 ```chezzi
 import Index from std.ops
 
-struct Ring:
+struct Ring {
     data: List[int]
-    fn index(self, k: int) -> int:
+    fn index(self, k: int) -> int {
         return self.data[k % self.data.len()]
-    fn set_index(self, k: int, v: int):
+    }
+    fn set_index(self, k: int, v: int) {
         self.data[k % self.data.len()] = v
-    fn slice(self, r: Range) -> List[int]:
+    }
+    fn slice(self, r: Range) -> List[int] {
         return self.data[r]
+    }
+}
 
 r := Ring([10, 20, 30])
 print(r[3])            # 10   — wraps; `index` dispatched
 r[1] = 99              # `set_index` dispatched
 print(r[0..2])         # [10, 99]   — `slice` dispatched
 
-fn first[C: Index[int, V], V](c: C) -> V:   # works over a list OR a Ring
+fn first[C: Index[int, V], V](c: C) -> V {   # works over a list OR a Ring
     return c[0]
+}
 ```
 
 **Membership (`in`)** uses the prebuilt **`Contains[Item]`** (Python's `__contains__`): a type with
@@ -504,10 +542,12 @@ fn first[C: Index[int, V], V](c: C) -> V:   # works over a list OR a Ring
 element/substring membership and `map` tests key membership.
 
 ```chezzi
-struct Bag:
+struct Bag {
     items: List[int]
-    fn contains(self, item: int) -> bool:
+    fn contains(self, item: int) -> bool {
         return item in self.items
+    }
+}
 
 b := Bag([1, 2, 3])
 print(2 in b)          # true   — `contains` dispatched
@@ -520,11 +560,13 @@ A protocol may take type parameters (`protocol Container[T]:`). A bound supplies
 type satisfies it with them substituted:
 
 ```chezzi
-protocol Container[T]:
+protocol Container[T] {
     fn get(self, i: int) -> T
+}
 
-fn first[X: Container[int]](c: X) -> int:   # T pinned to int; c.get(0) is int
+fn first[X: Container[int]](c: X) -> int {   # T pinned to int; c.get(0) is int
     return c.get(0)
+}
 ```
 
 - The number of args must match the arity (a bare protocol takes none).
@@ -537,8 +579,9 @@ fn first[X: Container[int]](c: X) -> int:   # T pinned to int; c.get(0) is int
   value type has unbound params, so a struct with a concrete-typed method does not conform; supply the args.
 
 ```chezzi
-fn first(c: Container[int]) -> int:   # existential value slot
+fn first(c: Container[int]) -> int {   # existential value slot
     return c.get(0) + 1               # c.get(0) recovers to int
+}
 ```
 
 #### A parameterized protocol keys overloads
@@ -553,15 +596,19 @@ one declaration or several: `W.parse[str]("ab")` runs the `str` overload, `r.int
 protocol is too:
 
 ```chezzi
-protocol Parse[S]:
+protocol Parse[S] {
     fn parse(x: S) -> Self
+}
 
-struct W(Parse[int], Parse[str]):
+struct W(Parse[int], Parse[str]) {
     n: int
-    fn parse(x: int) -> W:
+    fn parse(x: int) -> W {
         return W(x)
-    fn parse(x: str) -> W:
+    }
+    fn parse(x: str) -> W {
         return W(x.len())
+    }
+}
 
 a := W.parse(3)       # the int overload
 b := W.parse("ab")    # the str overload

@@ -172,7 +172,6 @@ impl Construct {
             | StmtKind::Yield(_)
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)

@@ -13,22 +13,25 @@ import std.fs
 import std.io
 import std.os
 
-test fn new_takes_a_str_like_every_other_path_fn():
+test fn new_takes_a_str_like_every_other_path_fn() {
     assert path.Path.new("/a/b") == path.Path(b"/a/b")
     assert path.Path.new("/a/b").str() == "/a/b"
     assert path.Path.new("/a/b").bytes() == b"/a/b"
     assert path.is_abs(path.Path.new("/a/b"))
     assert path.Path.new(path.Path.new("/a/b")).bytes() == b"/a/b"
+}
 
-test fn path_bytes_is_exact():
+test fn path_bytes_is_exact() {
     assert path.Path(b"A\xffB.txt").bytes() == b"A\xffB.txt"
     assert path.Path(b"ok").bytes() == b"ok"
+}
 
-test fn path_decode_is_exact_and_names_the_bad_byte():
+test fn path_decode_is_exact_and_names_the_bad_byte() {
     assert path.Path(b"ok/dir").decode() == ?"ok/dir"
     assert path.Path(b"A\xffB").decode() == !"decode: invalid UTF-8 at byte 1 (0xff)"
+}
 
-test fn path_str_is_lossy_and_never_faults():
+test fn path_str_is_lossy_and_never_faults() {
     # ASCII round-trips unchanged.
     assert path.Path(b"ok/dir").str() == "ok/dir"
     # A lone 0xff is not valid UTF-8 — substituted with U+FFFD (ef bf bd), no fault. Compared as
@@ -38,35 +41,43 @@ test fn path_str_is_lossy_and_never_faults():
     assert s.encode() == b"A\xef\xbf\xbdB"
     # Valid multi-byte UTF-8 survives the lossy path intact.
     assert path.Path(b"\xc3\xa9").str().encode() == b"\xc3\xa9"
+}
 
 # `Path` satisfies `Stringable`, so interpolation reaches the lossy display.
-test fn path_is_stringable():
+test fn path_is_stringable() {
     p := path.Path(b"A\xffB")
     assert "{p}" == p.str()
+}
 
 # ---- the NON-BREAKING fence: a bare `str` literal, no annotation, no turbofish ----
 
-test fn path_fns_still_take_a_bare_str_literal():
+test fn path_fns_still_take_a_bare_str_literal() {
     assert fs.exists("/")
     assert fs.is_dir("/")
     assert not fs.is_file("/")
     assert not fs.exists("/definitely/not/here/w78")
-    match io.read_file("/definitely/not/here/w78"):
-        ?_: assert false, "a missing file must Err"
-        !e: pass
+    match io.read_file("/definitely/not/here/w78") {
+        ?_ { assert false, "a missing file must Err" }
+        !e {}
+    }
+}
 
-test fn path_fns_take_bytes_and_path_too():
+test fn path_fns_take_bytes_and_path_too() {
     assert fs.exists(b"/")
     assert fs.exists(bytearray.from_iter(b"/"))
     assert fs.exists(path.Path(b"/"))
     assert fs.is_dir(path.Path(b"/"))
+}
 
 # `os.getcwd()` is `Path!` — NO type argument, NO turbofish.
-test fn getcwd_returns_a_path():
-    match os.getcwd():
-        ?p:
+test fn getcwd_returns_a_path() {
+    match os.getcwd() {
+        ?p {
             assert p.bytes().len() > 0
             # On a normal (UTF-8) cwd the exact and the lossy conversion agree.
             assert p.decode() == ?p.str()
             assert fs.is_dir(p)
-        !e: assert false, "getcwd: " + e.error()
+        }
+        !e { assert false, "getcwd: " + e.error() }
+    }
+}

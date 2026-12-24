@@ -1,3 +1,2 @@
 # rule: structDecl, structBody
-struct S:
-    pass
+struct S {}

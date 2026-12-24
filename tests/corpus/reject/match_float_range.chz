@@ -1,6 +1,8 @@
 # rule: pattern
 # expect: float
-fn classify(x: float) -> str:
-    match x:
-        1.5..2.5: return "in"
-        _: return "other"
+fn classify(x: float) -> str {
+    match x {
+        1.5..2.5 { return "in" }
+        _ { return "other" }
+    }
+}

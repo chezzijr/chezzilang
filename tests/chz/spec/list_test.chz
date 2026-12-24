@@ -14,29 +14,35 @@ import std.time
 
 # ---- first / last / reversed (non-mutating) ----
 
-test fn first_last_reversed():
+test fn first_last_reversed() {
     xs := [3, 1, 2]
-    match xs.first():
-        ?v: assert v == 3
-        None: assert false, "first of non-empty"
-    match xs.last():
-        ?v: assert v == 2
-        None: assert false, "last of non-empty"
+    match xs.first() {
+        ?v { assert v == 3 }
+        None { assert false, "first of non-empty" }
+    }
+    match xs.last() {
+        ?v { assert v == 2 }
+        None { assert false, "last of non-empty" }
+    }
     assert xs.reversed() == [2, 1, 3]
     assert xs == [3, 1, 2], "reversed() does not mutate"
+}
 
-test fn first_last_empty_none():
+test fn first_last_empty_none() {
     empty: List[int] = []
-    match empty.first():
-        ?_: assert false, "empty first must be None"
-        None: assert true
-    match empty.last():
-        ?_: assert false, "empty last must be None"
-        None: assert true
+    match empty.first() {
+        ?_ { assert false, "empty first must be None" }
+        None { assert true }
+    }
+    match empty.last() {
+        ?_ { assert false, "empty last must be None" }
+        None { assert true }
+    }
+}
 
 # ---- insert / remove (Python-clamp / Python-relative) ----
 
-test fn insert_remove():
+test fn insert_remove() {
     xs := [1, 2, 3]
     xs.insert(0, 9)
     assert xs == [9, 1, 2, 3]
@@ -50,20 +56,22 @@ test fn insert_remove():
     assert xs == [1, 8, 2, 3, 5, 7]
     assert xs.remove(-1) == 7, "negative index removes from the end"
     assert xs == [1, 8, 2, 3, 5]
+}
 
 # ---- min / max ----
 
-test fn min_max_scalar():
+test fn min_max_scalar() {
     assert [3, 1, 2].min() == ?1
     assert [3, 1, 2].max() == ?3
     assert [1.5, 0.5, 2.5].min() == ?0.5
     assert [1.5, 0.5, 2.5].max() == ?2.5
     assert ["pear", "apple", "kiwi"].min() == ?"apple"
     assert ["pear", "apple", "kiwi"].max() == ?"pear"
+}
 
 # Empty is `None`, NOT a fault — the whole family (`min`/`max`/`min_by`/`max_by`) matches its
 # `first`/`last`/`pop` siblings (Rust's `Iterator::min`), so no `recover:` is needed.
-test fn min_max_empty_is_none():
+test fn min_max_empty_is_none() {
     xs: List[int] = []
     assert xs.min() == None
     assert xs.max() == None
@@ -78,9 +86,10 @@ test fn min_max_empty_is_none():
     # `??` is the terse caller spelling (there is no `.unwrap()` by design)
     assert (xs.min() ?? -1) == -1
     assert (xs.max_by(fn(x: int) -> int: x) ?? -2) == -2
+}
 
 # `min_by`/`max_by` return the ELEMENT whose key is extremal, wrapped in `?v`; first-seen ties.
-test fn min_max_by_scalar():
+test fn min_max_by_scalar() {
     xs := [3, 1, 2]
     assert xs.min_by(fn(x: int) -> int: -x) == ?3
     assert xs.max_by(fn(x: int) -> int: -x) == ?1
@@ -88,78 +97,98 @@ test fn min_max_by_scalar():
     ys := ["bb", "aa", "cc"]
     assert ys.min_by(fn(s: str) -> int: s.len()) == ?"bb"
     assert ys.max_by(fn(s: str) -> int: s.len()) == ?"bb"
+}
 
-struct P(Comparable, Eq):
+struct P(Comparable, Eq) {
     k: int
     tag: str
-    fn compare(self, other: P) -> int:
+    fn compare(self, other: P) -> int {
         return self.k - other.k
-    fn eq(self, other: P) -> bool:
+    }
+    fn eq(self, other: P) -> bool {
         return self.k == other.k
+    }
+}
 
-test fn min_max_comparable_struct():
+test fn min_max_comparable_struct() {
     # first-seen tie-break for equal minima (P(1,"b") before P(1,"c"))
     xs := [P(2, "a"), P(1, "b"), P(1, "c"), P(3, "d")]
-    match xs.min():
-        ?p: assert p.tag == "b"
-        None: assert false, "min of a non-empty list is Some"
-    match xs.max():
-        ?p: assert p.tag == "d"
-        None: assert false, "max of a non-empty list is Some"
+    match xs.min() {
+        ?p { assert p.tag == "b" }
+        None { assert false, "min of a non-empty list is Some" }
+    }
+    match xs.max() {
+        ?p { assert p.tag == "d" }
+        None { assert false, "max of a non-empty list is Some" }
+    }
     # …and a Comparable-struct element list that IS empty still answers None, no fault
     es: List[P] = []
     assert es.min() == None
     assert es.max() == None
+}
 
 # TICKET-104: a Comparable ENUM (compare()+eq() implemented like P above) must order the same way
 # a Comparable struct does — sort() must not silently no-op, and min()/max()/sort_by_key() must not
 # fault with "not comparable".
-enum Rank(Comparable, Eq):
+enum Rank(Comparable, Eq) {
     Low
     Mid
     High
-    fn compare(self, other: Rank) -> int:
+    fn compare(self, other: Rank) -> int {
         return self.ord() - other.ord()
-    fn eq(self, other: Rank) -> bool:
+    }
+    fn eq(self, other: Rank) -> bool {
         return self.ord() == other.ord()
-    fn ord(self) -> int:
-        match self:
-            Rank.Low: return 0
-            Rank.Mid: return 1
-            Rank.High: return 2
+    }
+    fn ord(self) -> int {
+        match self {
+            Rank.Low { return 0 }
+            Rank.Mid { return 1 }
+            Rank.High { return 2 }
+        }
+    }
+}
 
-test fn sort_min_max_comparable_enum():
+test fn sort_min_max_comparable_enum() {
     xs := [Rank.High, Rank.Low, Rank.Mid]
     xs.sort()
     assert xs == [Rank.Low, Rank.Mid, Rank.High], "sort() must use the enum's compare()"
-    match [Rank.High, Rank.Low, Rank.Mid].min():
-        ?r: assert r == Rank.Low
-        None: assert false, "min of a non-empty list is Some"
-    match [Rank.High, Rank.Low, Rank.Mid].max():
-        ?r: assert r == Rank.High
-        None: assert false, "max of a non-empty list is Some"
+    match [Rank.High, Rank.Low, Rank.Mid].min() {
+        ?r { assert r == Rank.Low }
+        None { assert false, "min of a non-empty list is Some" }
+    }
+    match [Rank.High, Rank.Low, Rank.Mid].max() {
+        ?r { assert r == Rank.High }
+        None { assert false, "max of a non-empty list is Some" }
+    }
+}
 
 # TICKET-104 / DEC-015: an enum sort re-enters user code too, so a mutating compare must fault.
 w104_es := [Rank104M.B, Rank104M.A]
 
-enum Rank104M(Comparable, Eq):
+enum Rank104M(Comparable, Eq) {
     A
     B
-    fn compare(self, other: Rank104M) -> int:
+    fn compare(self, other: Rank104M) -> int {
         w104_es.push(Rank104M.A)
         return 0
-    fn eq(self, other: Rank104M) -> bool:
+    }
+    fn eq(self, other: Rank104M) -> bool {
         return true
+    }
+}
 
-test fn sort_rejects_mutation_from_an_enum_compare():
+test fn sort_rejects_mutation_from_an_enum_compare() {
     r := recover: w104_es.sort()
-    match r:
-        ?_: assert false, "enum sort with a mutating compare did not fault"
-        !e: assert e.error().contains("list modified during 'sort'"), e.error()
+    match r {
+        ?_ { assert false, "enum sort with a mutating compare did not fault" }
+        !e { assert e.error().contains("list modified during 'sort'"), e.error() }
+    }
+}
 
 # ---- unique / dedup ----
 
-test fn unique_dedup():
+test fn unique_dedup() {
     assert [3, 1, 3, 2, 1].unique() == [3, 1, 2]
     assert [1, 1, 2, 2, 2, 1, 3, 3].dedup() == [1, 2, 1, 3]
     empty: List[int] = []
@@ -169,8 +198,9 @@ test fn unique_dedup():
     xs := [3, 1, 3, 2, 1]
     u := xs.unique()
     assert xs == [3, 1, 3, 2, 1], "unique() does not mutate"
+}
 
-test fn unique_agrees_with_element_equality():
+test fn unique_agrees_with_element_equality() {
     assert [3, 1, 3, 2, 1].unique() == [3, 1, 2], "first-seen order"
     assert ["a", "b", "a"].unique() == ["a", "b"]
     assert [true, false, true].unique() == [true, false]
@@ -180,78 +210,91 @@ test fn unique_agrees_with_element_equality():
     assert [big, near, big].unique() == [big, near], "two ints that collide as f64 stay distinct"
     nested: List[List[int]] = [[1], [1], [2]]
     assert nested.unique().len() == 2, "a non-hashable element falls back to the scan"
+}
 
 # ---- chunk / windows ----
 
-test fn chunk_windows():
+test fn chunk_windows() {
     assert [1, 2, 3, 4, 5].chunk(2) == [[1, 2], [3, 4], [5]]
     assert [1, 2, 3].chunk(3) == [[1, 2, 3]]
     assert [1, 2].chunk(5) == [[1, 2]], "chunk > len yields one short chunk"
     assert [1, 2, 3, 4].windows(2) == [[1, 2], [2, 3], [3, 4]]
     assert [1, 2].windows(5) == [], "window > len yields empty"
+}
 
 # ---- take_while / drop_while ----
 
-test fn take_drop_while():
+test fn take_drop_while() {
     lt3 := fn(x: int) -> bool: x < 3
     assert [1, 2, 3, 4, 1].take_while(lt3) == [1, 2]
     assert [1, 2, 3, 4, 1].drop_while(lt3) == [3, 4, 1]
     assert [5, 1].take_while(lt3) == [], "empty prefix"
     assert [5, 1].drop_while(lt3) == [5, 1]
+}
 
 # ---- count / position ----
 
-test fn count_position():
+test fn count_position() {
     is2 := fn(x: int) -> bool: x == 2
     assert [1, 2, 3, 2, 1].count(is2) == 2
     assert [1, 2, 3].count(fn(x: int) -> bool: false) == 0
-    match [1, 2, 3, 2].position(is2):
-        ?i: assert i == 1, "position is first-hit-wins"
-        None: assert false, "should find a match"
-    match [1, 3].position(is2):
-        ?_: assert false, "no match must be None"
-        None: assert true
+    match [1, 2, 3, 2].position(is2) {
+        ?i { assert i == 1, "position is first-hit-wins" }
+        None { assert false, "should find a match" }
+    }
+    match [1, 3].position(is2) {
+        ?_ { assert false, "no match must be None" }
+        None { assert true }
+    }
+}
 
 # ---- pop / contains / index_of / sum / reverse ----
 
-test fn pop():
+test fn pop() {
     xs := [1, 2, 3]
-    match xs.pop():
-        ?v: assert v == 3
-        None: assert false, "pop non-empty"
+    match xs.pop() {
+        ?v { assert v == 3 }
+        None { assert false, "pop non-empty" }
+    }
     assert xs.len() == 2
     ys := [1]
     _ := ys.pop()
-    match ys.pop():
-        ?_: assert false, "pop empty must be None"
-        None: assert true
+    match ys.pop() {
+        ?_ { assert false, "pop empty must be None" }
+        None { assert true }
+    }
+}
 
-test fn contains_index_of_sum():
+test fn contains_index_of_sum() {
     assert [1, 2, 3].contains(2) == true
     assert [1, 2, 3].contains(9) == false
     assert [10, 20, 30].index_of(20) == 1
     assert [1, 2].index_of(9) == -1, "not found is -1"
     assert [1, 2, 3, 4].sum() == 10
+}
 
-test fn empty_float_list_sum_is_float():
+test fn empty_float_list_sum_is_float() {
     ef: List[float] = []
     s := ef.sum()
     assert "{s}" == "0.0", "empty List[float].sum() must be float 0.0, not int 0"
+}
 
-test fn sum_of_a_filter_that_emptied_a_float_list():
+test fn sum_of_a_filter_that_emptied_a_float_list() {
     prices := [10.0, 20.0, 25.0]
     disc := prices.filter(fn(p: float) -> bool: p > 100.0)
     assert "{disc.sum()}" == "0.0", "a filtered-empty List[float] must still sum to float"
     assert "{prices.sum()}" == "55.0"
+}
 
-test fn reverse_mutates():
+test fn reverse_mutates() {
     xs := [3, 1, 2]
     xs.reverse()
     assert xs == [2, 1, 3], "reverse() mutates in place (unlike reversed())"
+}
 
 # ---- sort / sort_by ----
 
-test fn sort():
+test fn sort() {
     xi := [3, 1, 2]
     xi.sort()
     assert xi == [1, 2, 3]
@@ -261,23 +304,26 @@ test fn sort():
     xf := [3.5, 1.1, 2.2]
     xf.sort()
     assert xf == [1.1, 2.2, 3.5]
+}
 
-test fn sort_by():
+test fn sort_by() {
     xs := ["ccc", "a", "dd", "b"]
     xs.sort_by(fn(a: str, b: str) -> int: a.len() - b.len())
     assert xs == ["a", "b", "dd", "ccc"], "stable sort by length"
     ns := [[3, 0], [1, 0], [2, 0]]
     ns.sort_by(fn(a: List[int], b: List[int]) -> int: a[0] - b[0])
     assert ns == [[1, 0], [2, 0], [3, 0]]
+}
 
 # ---- map / filter / fold ----
 
-test fn map_filter_fold():
+test fn map_filter_fold() {
     assert [1, 2, 3].map(fn(x: int) -> int: x * 2) == [2, 4, 6]
     assert [1, 2, 3].map(fn(x: int) -> str: "n{x}") == ["n1", "n2", "n3"]
     assert [1, 2, 3, 4].filter(fn(x: int) -> bool: x % 2 == 0) == [2, 4]
     assert ["a", "b", "c"].fold("", fn(a: str, x: str) -> str: a + x) == "abc"
     assert [1, 2, 3, 4].fold(0, fn(a: int, x: int) -> int: a + x) == 10
+}
 
 # ---- a bare GENERIC fn passed as a higher-order argument ----
 #
@@ -290,24 +336,30 @@ test fn map_filter_fold():
 # (`undetermined_generic_fn_value_rejected_in_argument_position`) — they never reach a runtime.
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-fn gid[T](x: T) -> T:
+fn gid[T](x: T) -> T {
     return x
+}
 
-fn gsecond[T](a: T, b: T) -> T:
+fn gsecond[T](a: T, b: T) -> T {
     return b
+}
 
-fn geven[T](x: T) -> bool:
+fn geven[T](x: T) -> bool {
     return true
+}
 
-struct Applier:
+struct Applier {
     n: int
     # the fn slot BEFORE the argument that pins it — the order no builtin can spell
-    fn fn_first[U](self, f: fn(U) -> U, x: U) -> U:
+    fn fn_first[U](self, f: fn(U) -> U, x: U) -> U {
         return f(x)
-    fn fn_last[U](self, x: U, f: fn(U) -> U) -> U:
+    }
+    fn fn_last[U](self, x: U, f: fn(U) -> U) -> U {
         return f(x)
+    }
+}
 
-test fn a_generic_fn_as_a_higher_order_argument():
+test fn a_generic_fn_as_a_higher_order_argument() {
     # pinned by the RECEIVER's element type
     assert [1, 2, 3].map(gid) == [1, 2, 3]
     assert ["a", "b"].map(gid) == ["a", "b"]
@@ -329,12 +381,15 @@ test fn a_generic_fn_as_a_higher_order_argument():
     assert [].fold(0, gsum) == 0
     assert [].fold("", gsecond) == ""
     assert [1, 2, 3].fold(0, gsum) == 6
+}
 
-fn empty_of[T](n: int) -> List[T]:
+fn empty_of[T](n: int) -> List[T] {
     return []
+}
 
-fn gsum[T: Add](a: T, b: T) -> T:
+fn gsum[T: Add](a: T, b: T) -> T {
     return a + b
+}
 
 # ---- …and when the HOF is itself GENERIC ----
 #
@@ -349,28 +404,35 @@ fn gsum[T: Add](a: T, b: T) -> T:
 # point of the tests: a widening that type-checks but yields a value of unresolved type would be far
 # worse than the false reject it replaces, so every assert below pins the VALUE.
 
-fn applyg[U](f: fn(U) -> U, n: U) -> U:
+fn applyg[U](f: fn(U) -> U, n: U) -> U {
     return f(n)
+}
 
-fn applyr[U](n: U, f: fn(U) -> U) -> U:
+fn applyr[U](n: U, f: fn(U) -> U) -> U {
     return f(n)
+}
 
-fn twop[A, B](f: fn(A) -> B, a: A) -> B:
+fn twop[A, B](f: fn(A) -> B, a: A) -> B {
     return f(a)
+}
 
-fn gtext[T](x: T) -> str:
+fn gtext[T](x: T) -> str {
     return "{x}"
+}
 
-fn gfirst[T, S](a: T, b: S) -> T:
+fn gfirst[T, S](a: T, b: S) -> T {
     return a
+}
 
-fn app2[U](f: fn(U, U) -> U, a: U) -> U:
+fn app2[U](f: fn(U, U) -> U, a: U) -> U {
     return f(a, a)
+}
 
-fn mklist[U](f: fn(U) -> U) -> List[U]:
+fn mklist[U](f: fn(U) -> U) -> List[U] {
     return []
+}
 
-test fn a_generic_fn_argument_to_a_generic_hof():
+test fn a_generic_fn_argument_to_a_generic_hof() {
     # the callee's `U` comes from a LATER argument, then pins `gid`'s `T`
     assert applyg(gid, 5) == 5
     assert applyg(gid, "s") == "s"
@@ -396,63 +458,76 @@ test fn a_generic_fn_argument_to_a_generic_hof():
     assert applyg(gid, 5) * 2 == 10
     assert applyg(gid, "s").upper() == "S"
     assert twop(gtext, 5).upper() == "5"
+}
 
 # ---- U15 (TICKET-258): `+=` rebinds; an in-place append is `extend`, which every alias sees ----
 
-test fn extend_mutates_through_a_parameter():
-    fn add(xs: List[int]):
+test fn extend_mutates_through_a_parameter() {
+    fn add(xs: List[int]) {
         xs.extend([9])
         xs.push(7)
+    }
     ys := [1]
     add(ys)
     assert ys == [1, 9, 7], "extend must mutate the caller's list"
+}
 
 # ---- W8-4: a sort_by_key callback that mutates the list being sorted must fault, not vanish ----
 
-test fn sort_by_key_rejects_mutation_during_sort():
+test fn sort_by_key_rejects_mutation_during_sort() {
     w := [3, 1, 2]
-    fn bump(x: int) -> int:
+    fn bump(x: int) -> int {
         w.push(100)
         return x
+    }
     r := recover: w.sort_by_key(bump)
-    match r:
-        ?_: assert false, "sort_by_key silently dropped a mutation during sort instead of faulting"
-        !_: assert true
+    match r {
+        ?_ { assert false, "sort_by_key silently dropped a mutation during sort instead of faulting" }
+        !_ { assert true }
+    }
+}
 
 # ---- W8-4 follow-up coverage: extend through more alias shapes, and sort faulting on
 # both a plain element write and a struct's compare re-entering a mutation ----
 
 w84_ns := [W84N(2), W84N(1)]
 
-struct W84Box:
+struct W84Box {
     xs: List[int]
+}
 
-struct W84N(Comparable, Eq):
+struct W84N(Comparable, Eq) {
     n: int
-    fn compare(self, other: W84N) -> int:
+    fn compare(self, other: W84N) -> int {
         w84_ns.push(W84N(0))
         return self.n - other.n
-    fn eq(self, other: W84N) -> bool:
+    }
+    fn eq(self, other: W84N) -> bool {
         return self.n == other.n
+    }
+}
 
-test fn extend_through_a_map_value():
+test fn extend_through_a_map_value() {
     inner := [1]
     m := {"k": inner}
     m["k"].extend([2])
     assert inner == [1, 2], "map value"
+}
 
-test fn extend_through_a_struct_field():
+test fn extend_through_a_struct_field() {
     inner := [1]
     b := W84Box(inner)
     b.xs.extend([2])
     assert inner == [1, 2], "field"
+}
 
-test fn compound_assign_self_extend_terminates():
+test fn compound_assign_self_extend_terminates() {
     xs := [1, 2]
     xs += xs
     assert xs == [1, 2, 1, 2]
+}
 
-test fn compound_assign_on_scalars_and_str_is_unchanged():
+test fn compound_assign_on_scalars_and_str_is_unchanged() {
     i := 1
     i += 2
     assert i == 3
@@ -462,40 +537,49 @@ test fn compound_assign_on_scalars_and_str_is_unchanged():
     a := [1]
     b := a + [2]
     assert a == [1]
+}
 
-test fn sort_by_rejects_an_element_write_during_sort():
+test fn sort_by_rejects_an_element_write_during_sort() {
     xs := [3, 1, 2]
-    fn cmp(a: int, b: int) -> int:
+    fn cmp(a: int, b: int) -> int {
         xs[0] = 100
         return a - b
+    }
     r := recover: xs.sort_by(cmp)
-    match r:
-        ?_: assert false, "element write during sort_by did not fault"
-        !e: assert e.error().contains("list modified during 'sort_by'"), e.error()
+    match r {
+        ?_ { assert false, "element write during sort_by did not fault" }
+        !e { assert e.error().contains("list modified during 'sort_by'"), e.error() }
+    }
+}
 
-test fn sort_rejects_mutation_from_a_struct_compare():
+test fn sort_rejects_mutation_from_a_struct_compare() {
     r := recover: w84_ns.sort()
-    match r:
-        ?_: assert false, "struct sort with a mutating compare did not fault"
-        !e: assert e.error().contains("list modified during 'sort'"), e.error()
+    match r {
+        ?_ { assert false, "struct sort with a mutating compare did not fault" }
+        !e { assert e.error().contains("list modified during 'sort'"), e.error() }
+    }
+}
 
 # `extend` mutates through a loop variable and a `const` binding; `+=` rebinds, so the checker rejects
 # it there (`checker::tests::list_plus_equals_rejected_*`).
-test fn extend_mutates_through_a_loop_variable():
+test fn extend_mutates_through_a_loop_variable() {
     lst := [[1], [2]]
-    for row in lst:
+    for row in lst {
         row.extend([0])
+    }
     assert "{lst}" == "[[1, 0], [2, 0]]"
+}
 
-test fn extend_mutates_through_a_const_binding():
+test fn extend_mutates_through_a_const_binding() {
     xs: const List[int] = [1]
     alias := xs
     xs.extend([3])
     assert "{alias}" == "[1, 3]"
+}
 
 # `xs.repeat(n)` is the one list repeat (owner decision 2026-11-03: `*` means multiply only; Rust
 # `vec.repeat(n)`, the rules of `str.repeat`). `n <= 0` gives `[]`; the receiver is not changed.
-test fn list_repeat_builds_a_new_list():
+test fn list_repeat_builds_a_new_list() {
     xs := [1, 2]
     assert xs.repeat(3) == [1, 2, 1, 2, 1, 2]
     assert xs.repeat(1) == [1, 2]
@@ -505,27 +589,31 @@ test fn list_repeat_builds_a_new_list():
     rows := [[0]].repeat(2)
     assert rows == [[0], [0]]
     assert ["a"].repeat(2) == ["a", "a"]
+}
 
 # W13-10: an empty-source repeat once looped `n` times (each iteration extends nothing), so
 # the cost is O(n) instead of O(1) — CPython's `[] * (2**63-1)` returns instantly. A huge `n`
 # (e.g. `i64::MAX`) hangs the process (rc=124); this bound is wall-clock but hugely discriminating
 # (same convention as string_test.chz's `replace_large_input_is_not_quadratic`): measured ~0.91s
 # pre-fix for n=2_000_000_000 on this branch, vs a correct O(1) empty-source repeat.
-test fn empty_list_repeat_is_constant_time():
+test fn empty_list_repeat_is_constant_time() {
     e: List[int] = []
     t0 := time.monotonic()
     r := e.repeat(2000000000)
     d := time.monotonic() - t0
     assert r.len() == 0
     assert d < 0.1, "[].repeat(2000000000) took {d}s, expected < 0.1s"
+}
 
 # The early return must land AFTER the `n <= 0` arm and BEFORE the capacity guard: it must not
 # change the non-empty-source contract, including the capacity-overflow fault.
-test fn non_empty_list_repeat_contract_unchanged():
+test fn non_empty_list_repeat_contract_unchanged() {
     assert [1, 2].repeat(3).len() == 6
     assert [1, 2].repeat(0).len() == 0
     assert [1, 2].repeat(-5).len() == 0
     r := recover: [1].repeat(100000000000)
-    match r:
-        ?_: assert false, "expected a capacity fault"
-        !e: assert e.error() == "list repeat capacity overflow"
+    match r {
+        ?_ { assert false, "expected a capacity fault" }
+        !e { assert e.error() == "list repeat capacity overflow" }
+    }
+}

@@ -8,7 +8,7 @@ use crate::lexer::Token;
 
 const EMPTY_ENUM: &str = "empty enums are not supported; an enum needs at least one variant";
 const PROTOCOL_BODY_LINE: &str = "a protocol body holds only `fn` signatures; name the protocols \
-     it builds on in its header: `protocol P(Q, R):`";
+     it builds on in its header: `protocol P(Q, R) { … }`";
 const EMPTY_PROTOCOL_LIST: &str =
     "a protocol list needs at least one protocol; drop the `()` to list none";
 
@@ -23,6 +23,19 @@ impl Parser {
         let mut decl = self.parse_fn(allow_defaults, member)?;
         decl.is_test = true;
         Ok(decl)
+    }
+
+    /// A fn's body, whether it is `:` and one expression, which is what the fn returns (as in a
+    /// closure `fn(x): expr`), and whether it is a generator's.
+    fn parse_fn_body(&mut self) -> PResult<(Block, bool, bool)> {
+        let inline = self.check(&Token::Colon);
+        let body = if inline {
+            vec![self.parse_colon_body(ValueSite::FnBody)?]
+        } else {
+            self.parse_block()?
+        };
+        let is_generator = body_contains_yield(&body);
+        Ok((body, inline && !is_generator, is_generator))
     }
 
     /// `member` is true for a method in a struct, enum or native-struct body: its name may be `from`.
@@ -49,23 +62,7 @@ impl Parser {
         // Optional `where T: Bound, …` clause after the return type (before the body colon). The
         // checker merges these bounds into the matching `type_params` entry.
         let where_bounds = self.parse_where_bounds()?;
-        // The body opens with a `:`; an INLINE body (`: <stmt>` on the same line) has a non-`Newline`
-        // token immediately after that colon (an indented block is `Colon Newline Indent …`). `peek`
-        // is the body `Colon` here, so `peek_at(1)` is the token right after it.
-        let inline = self.peek() == &Token::Colon && self.peek_at(1) != &Token::Newline;
-        // An inline body is one statement; a body that starts with `if` or `match` is an expression
-        // statement (`parse_stmt_in`), and the first body token starts a whole value.
-        if inline {
-            self.open_value(ValueSite::FnBody, self.pos + 1);
-        }
-        let body = self.parse_block()?;
-        let is_generator = body_contains_yield(&body);
-        // An inline body whose single statement is a bare expression implicitly returns that
-        // expression (mirroring a closure `fn(x): expr`). Inline non-expr statements (`: x = 5`,
-        // `: return e`) stay as-is; a generator never implicitly returns its expr.
-        let inline_expr_body = inline
-            && !is_generator
-            && matches!(body.as_slice(), [s] if matches!(s.kind, StmtKind::Expr(_)));
+        let (body, inline_expr_body, is_generator) = self.parse_fn_body()?;
         Ok(FnDecl {
             name,
             attrs: Vec::new(),
@@ -214,23 +211,14 @@ impl Parser {
         } else {
             None
         };
-        // A method may carry a default body: `fn describe(self) -> str: return "…"`.
-        // The inline form is one statement on the same line, so `peek_at(1)` is what follows the
-        // body `:` (mirrors [`parse_fn`]).
-        let (body, inline_expr_body, is_generator) = if self.check(&Token::Colon) {
-            let inline = self.peek_at(1) != &Token::Newline;
-            if inline {
-                self.open_value(ValueSite::FnBody, self.pos + 1);
-            }
-            let block = self.parse_block()?;
-            let is_generator = body_contains_yield(&block);
-            let inline_expr_body = inline
-                && !is_generator
-                && matches!(block.as_slice(), [s] if matches!(s.kind, StmtKind::Expr(_)));
-            (Some(block), inline_expr_body, is_generator)
-        } else {
-            (None, false, false)
-        };
+        // A method may carry a default body: `fn describe(self) -> str: "…"`.
+        let (body, inline_expr_body, is_generator) =
+            if self.check(&Token::Colon) || self.check(&Token::BlockOpen) {
+                let (block, inline_expr_body, is_generator) = self.parse_fn_body()?;
+                (Some(block), inline_expr_body, is_generator)
+            } else {
+                (None, false, false)
+            };
         Ok(MethodSig {
             name,
             attrs: Vec::new(),
@@ -259,7 +247,7 @@ impl Parser {
             .into_iter()
             .map(|e| e.bound)
             .collect();
-        if !embeds.is_empty() && !self.check(&Token::Colon) {
+        if !embeds.is_empty() && self.at_line_end() {
             self.expect_stmt_end()?;
             return Ok(StmtKind::Protocol {
                 name,
@@ -273,47 +261,20 @@ impl Parser {
         self.open_block()?;
         let mut methods = Vec::new();
         self.skip_newlines();
-        // A sole `pass` line = an empty protocol body (zero methods, zero embeds): an accept-all top
-        // type (structural ⇒ satisfied by every type, like Go's `any`). `pass` must be the ONLY line:
-        // a following method/embed OR a second `pass` is a parse error (modeled as the body being
-        // exactly `pass NEWLINE DEDENT`).
-        if self.check(&Token::Pass) {
-            self.advance();
-            self.expect_stmt_end()?;
-            self.skip_newlines();
-            if !self.check(&Token::Dedent) {
-                return Err(
-                    self.err("`pass` must be the only line in an empty protocol body".to_string())
-                );
-            }
-            self.expect(&Token::Dedent)?;
-            return Ok(StmtKind::Protocol {
-                name,
-                name_span,
-                type_params,
-                methods,
-                embeds,
-                doc,
-            });
-        }
         // A protocol body line is an `fn` signature (required or a default body).
         // The protocols it builds on go in the header, never in the body.
-        while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+        while !self.check(&Token::BlockClose) && !self.check(&Token::Eof) {
             if !self.check(&Token::Fn) && !self.at_attribute() {
                 return Err(self.err(PROTOCOL_BODY_LINE.to_string()));
             }
             let attrs = self.parse_attrs()?;
             let mut sig = self.parse_fn_sig()?;
             sig.attrs = attrs;
-            // A default body owns its terminator (an inline statement's NEWLINE or the block's
-            // DEDENT); only a body-less signature still needs the line ending.
-            if sig.body.is_none() {
-                self.expect_stmt_end()?;
-            }
+            self.expect_stmt_end()?;
             methods.push(sig);
             self.skip_newlines();
         }
-        self.expect(&Token::Dedent)?;
+        self.expect(&Token::BlockClose)?;
         Ok(StmtKind::Protocol {
             name,
             name_span,
@@ -494,31 +455,7 @@ impl Parser {
         let mut methods = Vec::new();
         let mut bodied_methods = Vec::new();
         self.skip_newlines();
-        // A sole `pass` line is an empty native struct body (for an intrinsic-only type such as
-        // `bool`), with the same only-line rule as a user struct's empty body.
-        if self.check(&Token::Pass) {
-            self.advance();
-            self.expect_stmt_end()?;
-            self.skip_newlines();
-            if !self.check(&Token::Dedent) {
-                return Err(self.err(
-                    "`pass` must be the only line in an empty native struct body".to_string(),
-                ));
-            }
-            self.expect(&Token::Dedent)?;
-            return Ok(StmtKind::NativeStruct {
-                name,
-                name_span,
-                type_params,
-                protocols,
-                fields,
-                methods,
-                bodied_methods,
-                span,
-                doc,
-            });
-        }
-        while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+        while !self.check(&Token::BlockClose) && !self.check(&Token::Eof) {
             // Phase 4c — a body-less `native fn` inside the struct body is a METHOD sig, harvested into
             // the native type's method table. Its runtime dispatch stays native (name-keyed).
             if self.check(&Token::Native) {
@@ -538,6 +475,7 @@ impl Parser {
             // via a `yield` in the body) parses it into `bodied_methods`. A `test fn` stays rejected.
             if self.check(&Token::Fn) {
                 bodied_methods.push(self.parse_fn(true, true)?);
+                self.expect_stmt_end()?;
                 self.skip_newlines();
                 continue;
             }
@@ -570,7 +508,7 @@ impl Parser {
             });
             self.skip_newlines();
         }
-        self.expect(&Token::Dedent)?;
+        self.expect(&Token::BlockClose)?;
         Ok(StmtKind::NativeStruct {
             name,
             name_span,
@@ -611,7 +549,7 @@ impl Parser {
         let mut methods = Vec::new();
         let mut bodied_methods = Vec::new();
         self.skip_newlines();
-        while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+        while !self.check(&Token::BlockClose) && !self.check(&Token::Eof) {
             // A body-less `native fn` inside the enum body is a METHOD sig (leading bare `self`).
             if self.check(&Token::Native) {
                 let StmtKind::Native(decl) = self.parse_native(true)? else {
@@ -629,6 +567,7 @@ impl Parser {
                 let decl = self.parse_fn(true, true)?;
                 self.require_native_enum_self(&decl.params, decl.name_span)?;
                 bodied_methods.push(decl);
+                self.expect_stmt_end()?;
                 self.skip_newlines();
                 continue;
             }
@@ -667,7 +606,7 @@ impl Parser {
             });
             self.skip_newlines();
         }
-        self.expect(&Token::Dedent)?;
+        self.expect(&Token::BlockClose)?;
         self.require_variant(name_span, &variants)?;
         Ok(StmtKind::NativeEnum {
             name,
@@ -697,19 +636,19 @@ impl Parser {
 
     /// `extern "lib":` then an INDENT block of body-less C function signatures. Mirrors
     /// [`parse_protocol`]: the library name is a string literal, the body is `open_block` + a loop of
-    /// `parse_extern_fn` until `Dedent`.
+    /// `parse_extern_fn` until the `}`.
     pub(super) fn parse_extern(&mut self) -> PResult<StmtKind> {
         self.expect(&Token::Extern)?;
         let lib = self.expect_str()?;
         self.open_block()?;
         let mut fns = Vec::new();
         self.skip_newlines();
-        while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+        while !self.check(&Token::BlockClose) && !self.check(&Token::Eof) {
             fns.push(self.parse_extern_fn()?);
             self.expect_stmt_end()?;
             self.skip_newlines();
         }
-        self.expect(&Token::Dedent)?;
+        self.expect(&Token::BlockClose)?;
         Ok(StmtKind::Extern { lib, fns })
     }
 
@@ -867,30 +806,7 @@ impl Parser {
         let mut methods = Vec::new();
         let mut seen_default = false;
         self.skip_newlines();
-        // A sole `pass` line = an empty struct body (zero fields, zero methods): the ctor `S()` takes
-        // no args. `pass` must be the ONLY line — a following field/method OR a second `pass` errors.
-        if self.check(&Token::Pass) {
-            self.advance();
-            self.expect_stmt_end()?;
-            self.skip_newlines();
-            if !self.check(&Token::Dedent) {
-                return Err(
-                    self.err("`pass` must be the only line in an empty struct body".to_string())
-                );
-            }
-            self.expect(&Token::Dedent)?;
-            return Ok(StmtKind::Struct {
-                name,
-                name_span,
-                type_params,
-                protocols,
-                fields,
-                methods,
-                doc,
-                attrs: Vec::new(),
-            });
-        }
-        while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+        while !self.check(&Token::BlockClose) && !self.check(&Token::Eof) {
             let attrs = if self.at_attribute() {
                 self.parse_attrs()?
             } else {
@@ -902,11 +818,13 @@ impl Parser {
                 let mut method = self.parse_fn(true, true)?;
                 method.attrs = attrs;
                 methods.push(method);
+                self.expect_stmt_end()?;
             } else if self.check(&Token::Test) {
                 // `test fn name(self)` — a suite test method.
                 let mut method = self.parse_test_fn(true, true)?;
                 method.attrs = attrs;
                 methods.push(method);
+                self.expect_stmt_end()?;
             } else {
                 let fname_span = self.cur_span();
                 let fdoc = self.doc_above(fname_span.line);
@@ -942,7 +860,7 @@ impl Parser {
             }
             self.skip_newlines();
         }
-        self.expect(&Token::Dedent)?;
+        self.expect(&Token::BlockClose)?;
         Ok(StmtKind::Struct {
             name,
             name_span,
@@ -971,9 +889,9 @@ impl Parser {
         })
     }
 
-    /// An enum needs at least one variant (`struct S:` + `pass` is the empty type). The one check
+    /// An enum needs at least one variant (`struct S {}` is the empty type). The one check
     /// for `enum` and `native enum`, on the variant list after the body, so every body with no
-    /// variant (`pass`, methods only, `test` blocks only, any mix) gets this error at the name.
+    /// variant (`{}`, methods only, `test` blocks only, any mix) gets this error at the name.
     fn require_variant(&self, name_span: Span, variants: &[Variant]) -> PResult<()> {
         if variants.is_empty() {
             return Err(ParseError {
@@ -994,27 +912,23 @@ impl Parser {
         self.open_block()?;
         let mut variants = Vec::new();
         let mut methods = Vec::new();
-        // The first `pass` or `test` member's error. It waits for the body's end, so a body with
+        // The first `test` member's error. It waits for the body's end, so a body with
         // no variant reports `require_variant` instead.
         let mut misplaced = None;
         self.skip_newlines();
-        while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+        while !self.check(&Token::BlockClose) && !self.check(&Token::Eof) {
             let attrs = if self.at_attribute() {
                 self.parse_attrs()?
             } else {
                 Vec::new()
             };
-            if self.check(&Token::Pass) {
-                // Unlike struct/protocol, a sole `pass` is not an empty enum body.
-                misplaced.get_or_insert(self.err(EMPTY_ENUM.to_string()));
-                self.advance();
-                self.expect_stmt_end()?;
-            } else if self.check(&Token::Fn) {
+            if self.check(&Token::Fn) {
                 // Methods accept default params (like free fns / struct methods); the desugar pass
                 // fills omitted args / reorders named args at method call sites by method name.
                 let mut method = self.parse_fn(true, true)?;
                 method.attrs = attrs;
                 methods.push(method);
+                self.expect_stmt_end()?;
             } else if self.check(&Token::Test) {
                 // Enum test *suites* are not supported: the compiler/test-runner build SuiteInfo +
                 // discovery only for structs, so an enum `test fn` would silently never run (a
@@ -1025,6 +939,7 @@ impl Parser {
                     ),
                 );
                 self.parse_test_fn(true, true)?;
+                self.expect_stmt_end()?;
             } else {
                 // Variants must precede methods: a variant after a method is a structuring error.
                 if !methods.is_empty() {
@@ -1058,7 +973,7 @@ impl Parser {
             }
             self.skip_newlines();
         }
-        self.expect(&Token::Dedent)?;
+        self.expect(&Token::BlockClose)?;
         self.require_variant(name_span, &variants)?;
         if let Some(e) = misplaced {
             return Err(e);

@@ -16,14 +16,14 @@ fn sibling_send_wakes_receiver_in_a_deeper_nursery_at_eight_workers() {
         std::fs::write(
             &path,
             "ch := Channel[int](0)\n\
-             fn f():\n    \
-                 parallel:\n        \
-                     spawn:\n            \
-                         print(\"got {ch.recv()}\")\n\
-             parallel:\n    \
+             fn f() {\n    \
+                 parallel {\n        \
+                     spawn {\n            \
+                         print(\"got {ch.recv()}\")\n        }\n    }\n}\n\
+             parallel {\n    \
                  spawn f()\n    \
-                 spawn:\n        \
-                     ch.send(42)\n",
+                 spawn {\n        \
+                     ch.send(42)\n    }\n}\n",
         )
         .expect("write sibling-nursery repro fixture");
 
@@ -113,15 +113,15 @@ fn an_ancestor_send_wakes_a_receiver_parked_in_a_deeper_nursery() {
             &path,
             "import std.time\n\
              ch := Channel[int](0)\n\
-             fn feed(c: Channel[int]):\n    \
+             fn feed(c: Channel[int]) {\n    \
                  time.sleep_ms(300)\n    \
-                 c.send(1)\n\
-             parallel:\n    \
+                 c.send(1)\n}\n\
+             parallel {\n    \
                  spawn feed(ch)\n    \
-                 spawn:\n        \
-                     parallel:\n            \
-                         spawn:\n                \
-                             print(\"inner got \" + \"{ch.recv()}\")\n",
+                 spawn {\n        \
+                     parallel {\n            \
+                         spawn {\n                \
+                             print(\"inner got \" + \"{ch.recv()}\")\n            }\n        }\n    }\n}\n",
         )
         .expect("write ancestor-send repro fixture");
 

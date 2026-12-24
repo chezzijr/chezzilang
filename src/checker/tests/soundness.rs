@@ -12,7 +12,7 @@ use super::*;
 fn self_type_in_struct_method_sig() {
     // `-> Self` and a `Self` param resolve to the enclosing struct.
     entry_ok(
-        "struct P:\n    x: int\n    fn dup(self) -> Self:\n        return self\n    fn add(self, other: Self) -> Self:\n        return P(self.x + other.x)\nfn main():\n    print(P(5).dup().x)\n    print(P(1).add(P(2)).x)\nmain()\n",
+        "struct P {\n    x: int\n    fn dup(self) -> Self {\n        return self\n    }\n    fn add(self, other: Self) -> Self {\n        return P(self.x + other.x)\n    }\n}\nfn main() {\n    print(P(5).dup().x)\n    print(P(1).add(P(2)).x)\n}\nmain()\n",
     );
 }
 
@@ -20,7 +20,7 @@ fn self_type_in_struct_method_sig() {
 fn self_type_in_enum_method_sig() {
     // An enum method returning `Self` resolves to the enclosing enum.
     entry_ok(
-        "enum Money:\n    Cents(int)\n    fn double(self) -> Self:\n        match self:\n            Money.Cents(c): return Money.Cents(c * 2)\nfn main():\n    m := Money.Cents(50).double()\n    match m:\n        Money.Cents(c): print(c)\nmain()\n",
+        "enum Money {\n    Cents(int)\n    fn double(self) -> Self {\n        match self {\n            Money.Cents(c) { return Money.Cents(c * 2) }\n        }\n    }\n}\nfn main() {\n    m := Money.Cents(50).double()\n    match m {\n        Money.Cents(c): print(c)\n    }\n}\nmain()\n",
     );
 }
 
@@ -28,16 +28,16 @@ fn self_type_in_enum_method_sig() {
 fn self_type_rejected_outside_method() {
     // Free-fn param `Self` — no enclosing type → still unknown.
     entry_rejects(
-        "fn f(x: Self) -> int:\n    return 0\nfn main():\n    pass\nmain()\n",
+        "fn f(x: Self) -> int {\n    return 0\n}\nfn main() {}\nmain()\n",
         "unknown type 'Self'",
     );
     // DEC-302: a struct field typed `Self` names the enclosing struct (a recursive field).
     entry_ok(
-        "struct P:\n    y: int\n    next: Self?\nfn main():\n    p := P(1, ?P(2, None))\n    pass\nmain()\n",
+        "struct P {\n    y: int\n    next: Self?\n}\nfn main() {\n    p := P(1, ?P(2, None))\n}\nmain()\n",
     );
     // Top-level variable annotation `Self`.
     entry_rejects(
-        "fn main():\n    x: Self = 0\nmain()\n",
+        "fn main() {\n    x: Self = 0\n}\nmain()\n",
         "unknown type 'Self'",
     );
 }
@@ -46,7 +46,7 @@ fn self_type_rejected_outside_method() {
 fn self_type_enforced_as_concrete_enclosing_type() {
     // `-> Self` is the concrete enclosing struct; returning a different struct is a type error.
     entry_rejects(
-        "struct A:\n    x: int\nstruct B:\n    y: int\n    fn make(self) -> Self:\n        return A(1)\nfn main():\n    pass\nmain()\n",
+        "struct A {\n    x: int\n}\nstruct B {\n    y: int\n    fn make(self) -> Self {\n        return A(1)\n    }\n}\nfn main() {}\nmain()\n",
         "return",
     );
 }
@@ -55,7 +55,7 @@ fn self_type_enforced_as_concrete_enclosing_type() {
 fn self_type_protocol_behavior_unchanged() {
     // A protocol method using `Self` still checks (its `Self` is `Ty::Param`, unchanged path).
     entry_ok(
-        "protocol Dottable:\n    fn dot(self, o: Self) -> int\nstruct V:\n    x: int\n    fn dot(self, o: Self) -> int:\n        return self.x * o.x\nfn main():\n    print(V(2).dot(V(3)))\nmain()\n",
+        "protocol Dottable {\n    fn dot(self, o: Self) -> int\n}\nstruct V {\n    x: int\n    fn dot(self, o: Self) -> int {\n        return self.x * o.x\n    }\n}\nfn main() {\n    print(V(2).dot(V(3)))\n}\nmain()\n",
     );
 }
 
@@ -63,7 +63,7 @@ fn self_type_protocol_behavior_unchanged() {
 fn self_type_generic_struct_method() {
     // Generic struct: `-> Self` carries the struct's own type args, so `return self` type-checks.
     entry_ok(
-        "struct Box[T]:\n    v: T\n    fn same(self) -> Self:\n        return self\nfn main():\n    b := Box(5).same()\n    print(b.v)\nmain()\n",
+        "struct Box[T] {\n    v: T\n    fn same(self) -> Self {\n        return self\n    }\n}\nfn main() {\n    b := Box(5).same()\n    print(b.v)\n}\nmain()\n",
     );
 }
 
@@ -75,7 +75,7 @@ fn self_type_generic_struct_method() {
 fn compound_assign_struct_overload() {
     // `a += V(10)` accepted exactly when `a = a + V(10)` is (V has an `add` overload).
     entry_ok(
-        "import Add from std.ops\nimport Stringable from std.string\nstruct V(Add, Stringable):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn str(self) -> str:\n        return \"V({self.x})\"\nfn main():\n    a := V(1)\n    a = a + V(10)\n    a += V(10)\n    print(a)\nmain()\n",
+        "import Add from std.ops\nimport Stringable from std.string\nstruct V(Add, Stringable) {\n    x: int\n    fn add(self, other: V) -> V {\n        return V(self.x + other.x)\n    }\n    fn str(self) -> str {\n        return \"V({self.x})\"\n    }\n}\nfn main() {\n    a := V(1)\n    a = a + V(10)\n    a += V(10)\n    print(a)\n}\nmain()\n",
     );
 }
 
@@ -83,7 +83,7 @@ fn compound_assign_struct_overload() {
 fn compound_assign_enum_sub_overload() {
     // `-=` on an enum with a matching `sub` overload.
     entry_ok(
-        "import Sub from std.ops\nenum Cnt(Sub):\n    N(int)\n    fn amt(self) -> int:\n        match self:\n            Cnt.N(a): return a\n    fn sub(self, other: Cnt) -> Cnt:\n        return Cnt.N(self.amt() - other.amt())\nfn main():\n    c := Cnt.N(10)\n    c -= Cnt.N(3)\n    print(c.amt())\nmain()\n",
+        "import Sub from std.ops\nenum Cnt(Sub) {\n    N(int)\n    fn amt(self) -> int {\n        match self {\n            Cnt.N(a) { return a }\n        }\n    }\n    fn sub(self, other: Cnt) -> Cnt {\n        return Cnt.N(self.amt() - other.amt())\n    }\n}\nfn main() {\n    c := Cnt.N(10)\n    c -= Cnt.N(3)\n    print(c.amt())\n}\nmain()\n",
     );
 }
 
@@ -91,7 +91,7 @@ fn compound_assign_enum_sub_overload() {
 fn compound_assign_rejected_no_overload() {
     // Struct with no `add` → `a += W(..)` rejected (mirrors `a = a + W(..)` failing).
     entry_rejects(
-        "struct W:\n    x: int\nfn main():\n    a := W(1)\n    a += W(2)\nmain()\n",
+        "struct W {\n    x: int\n}\nfn main() {\n    a := W(1)\n    a += W(2)\n}\nmain()\n",
         "cannot apply + to",
     );
 }
@@ -100,7 +100,7 @@ fn compound_assign_rejected_no_overload() {
 fn compound_assign_rejected_heterogeneous() {
     // `V += int` where `V + int` is a type error → still rejected.
     entry_rejects(
-        "import Add from std.ops\nimport Stringable from std.string\nstruct V(Add, Stringable):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn main():\n    a := V(1)\n    a += 5\nmain()\n",
+        "import Add from std.ops\nimport Stringable from std.string\nstruct V(Add, Stringable) {\n    x: int\n    fn add(self, other: V) -> V {\n        return V(self.x + other.x)\n    }\n}\nfn main() {\n    a := V(1)\n    a += 5\n}\nmain()\n",
         "cannot apply + to",
     );
 }
@@ -109,13 +109,13 @@ fn compound_assign_rejected_heterogeneous() {
 fn compound_assign_existing_forms_still_work() {
     // Regression: the pre-existing accepted forms must all still check.
     entry_ok(
-        "fn main():\n    i := 1\n    i += 1\n    s := \"a\"\n    s += \"b\"\n    l := [1]\n    l += [2]\n    st := {1, 2}\n    st -= {1}\n    print(i)\nmain()\n",
+        "fn main() {\n    i := 1\n    i += 1\n    s := \"a\"\n    s += \"b\"\n    l := [1]\n    l += [2]\n    st := {1, 2}\n    st -= {1}\n    print(i)\n}\nmain()\n",
     );
 }
 
 // ----- B1: qualified generic turbofish in expression position -----
 
-const B1_SHAPES: &str = "enum Tree[T]:\n    Leaf(T)\n    Branch(Tree[T], Tree[T])\n    fn first(self) -> T:\n        match self:\n            Tree.Leaf(x): return x\n            Tree.Branch(l, r): return l.first()\n\nstruct Box[T]:\n    v: T\n    fn make(x: T) -> Box[T]:\n        return Box(x)\n";
+const B1_SHAPES: &str = "enum Tree[T] {\n    Leaf(T)\n    Branch(Tree[T], Tree[T])\n    fn first(self) -> T {\n        match self {\n            Tree.Leaf(x) { return x }\n            Tree.Branch(l, r) { return l.first() }\n        }\n    }\n}\n\nstruct Box[T] {\n    v: T\n    fn make(x: T) -> Box[T] {\n        return Box(x)\n    }\n}\n";
 
 #[test]
 fn qualified_turbofish_variant_and_static_ok() {
@@ -123,7 +123,7 @@ fn qualified_turbofish_variant_and_static_ok() {
         ("shapes.chz", B1_SHAPES),
         (
             "main.chz",
-            "import shapes\nfn main():\n    x := shapes.Tree[int].Leaf(9)\n    b := shapes.Box[int].make(5)\n    print(x.first() + b.v)\nmain()\n",
+            "import shapes\nfn main() {\n    x := shapes.Tree[int].Leaf(9)\n    b := shapes.Box[int].make(5)\n    print(x.first() + b.v)\n}\nmain()\n",
         ),
     ]);
 }
@@ -136,7 +136,7 @@ fn qualified_turbofish_regressions_ok() {
         ("shapes.chz", B1_SHAPES),
         (
             "main.chz",
-            "import shapes\nfn mk() -> List[int]:\n    return [1, 2, 3]\nfn main():\n    a := shapes.Tree.Leaf(1)\n    y: shapes.Tree[int] = shapes.Tree.Leaf(2)\n    z := mk()[0]\n    print(z)\nmain()\n",
+            "import shapes\nfn mk() -> List[int] {\n    return [1, 2, 3]\n}\nfn main() {\n    a := shapes.Tree.Leaf(1)\n    y: shapes.Tree[int] = shapes.Tree.Leaf(2)\n    z := mk()[0]\n    print(z)\n}\nmain()\n",
         ),
     ]);
 }
@@ -149,7 +149,7 @@ fn qualified_not_a_type_turbofish_clean_error() {
             ("shapes.chz", B1_SHAPES),
             (
                 "main.chz",
-                "import shapes\nfn main():\n    x := shapes.NotAType[int].Leaf(9)\n    print(x)\nmain()\n",
+                "import shapes\nfn main() {\n    x := shapes.NotAType[int].Leaf(9)\n    print(x)\n}\nmain()\n",
             ),
         ],
         "no member",
@@ -164,7 +164,7 @@ fn qualified_not_a_type_turbofish_clean_error() {
 #[test]
 fn defer_block_rejects_return() {
     entry_rejects(
-        "fn f() -> int!:\n    defer:\n        return !\"hijack\"\n    return ?1\nprint(f())\n",
+        "fn f() -> int! {\n    defer {\n        return !\"hijack\"\n    }\n    return ?1\n}\nprint(f())\n",
         "'return' is not allowed inside a defer block",
     );
 }
@@ -172,7 +172,7 @@ fn defer_block_rejects_return() {
 #[test]
 fn defer_block_rejects_bare_return() {
     entry_rejects(
-        "fn f() -> int:\n    defer:\n        return\n    return 1\nprint(f())\n",
+        "fn f() -> int {\n    defer {\n        return\n    }\n    return 1\n}\nprint(f())\n",
         "'return' is not allowed inside a defer block",
     );
 }
@@ -180,7 +180,7 @@ fn defer_block_rejects_bare_return() {
 #[test]
 fn spawn_block_rejects_return() {
     entry_rejects(
-        "fn f() -> int:\n    parallel:\n        spawn:\n            return 7\n    return 1\nprint(f())\n",
+        "fn f() -> int {\n    parallel {\n        spawn {\n            return 7\n        }\n    }\n    return 1\n}\nprint(f())\n",
         "'return' is not allowed inside a spawn block",
     );
 }
@@ -192,20 +192,22 @@ fn defer_block_allows_return_in_nested_fn() {
     // A nested `fn` declared inside the block has its own control flow — its `return` returns from
     // IT, so it stays legal (the guard stops at `StmtKind::Fn`).
     entry_ok(
-        "fn f() -> int:\n    defer:\n        fn g() -> int:\n            return 5\n        print(g())\n    return 1\nprint(f())\n",
+        "fn f() -> int {\n    defer {\n        fn g() -> int {\n            return 5\n        }\n        print(g())\n    }\n    return 1\n}\nprint(f())\n",
     );
 }
 
 #[test]
 fn spawn_block_allows_return_in_nested_fn() {
     entry_ok(
-        "fn f() -> int:\n    parallel:\n        spawn:\n            fn g() -> int:\n                return 5\n            print(g())\n    return 1\nprint(f())\n",
+        "fn f() -> int {\n    parallel {\n        spawn {\n            fn g() -> int {\n                return 5\n            }\n            print(g())\n        }\n    }\n    return 1\n}\nprint(f())\n",
     );
 }
 
 #[test]
 fn parallel_body_still_allows_return() {
-    entry_ok("fn f() -> int:\n    parallel:\n        return 7\n    return 1\nprint(f())\n");
+    entry_ok(
+        "fn f() -> int {\n    parallel {\n        return 7\n    }\n    return 1\n}\nprint(f())\n",
+    );
 }
 
 /// TICKET-274 — the `defer:`-block `?` diagnostic.
@@ -218,7 +220,7 @@ fn defer_block_q_rejects_whatever_the_enclosing_frame_returns() {
     // `Drop::drop`, a Go deferred func cannot return an error to its caller). Before TICKET-274
     // every cell checked clean and the fired error was dropped. A `spawn:` OUTSIDE the `defer:`
     // does not win: the `defer:` is the inner boundary, so its message is the one reported.
-    let head = "import std.concurrency\nfn g() -> int!:\n    return !\"x\"\nfn o() -> int?:\n    return None\nfn s() -> str!:\n    return !\"x\"\n";
+    let head = "import std.concurrency\nfn g() -> int! {\n    return !\"x\"\n}\nfn o() -> int? {\n    return None\n}\nfn s() -> str! {\n    return !\"x\"\n}\n";
     let tries = [
         "v := g()?",
         "v := o()?",
@@ -228,23 +230,23 @@ fn defer_block_q_rejects_whatever_the_enclosing_frame_returns() {
     for t in tries {
         let frames = [
             format!(
-                "fn f() -> int!:\n    defer:\n        {t}\n        print(v)\n    return ?1\nprint(f())\n"
+                "fn f() -> int! {{\n    defer {{\n        {t}\n        print(v)\n    }}\n    return ?1\n}}\nprint(f())\n"
             ),
             format!(
-                "fn f() -> int?:\n    defer:\n        {t}\n        print(v)\n    return ?1\nprint(f())\n"
+                "fn f() -> int? {{\n    defer {{\n        {t}\n        print(v)\n    }}\n    return ?1\n}}\nprint(f())\n"
             ),
             format!(
-                "fn f() -> int:\n    defer:\n        {t}\n        print(v)\n    return 7\nprint(f())\n"
+                "fn f() -> int {{\n    defer {{\n        {t}\n        print(v)\n    }}\n    return 7\n}}\nprint(f())\n"
             ),
             format!(
-                "fn f():\n    defer:\n        {t}\n        print(v)\n    print(\"body\")\nf()\n"
+                "fn f() {{\n    defer {{\n        {t}\n        print(v)\n    }}\n    print(\"body\")\n}}\nf()\n"
             ),
-            format!("defer:\n    {t}\n    print(v)\nprint(\"top\")\n"),
+            format!("defer {{\n    {t}\n    print(v)\n}}\nprint(\"top\")\n"),
             format!(
-                "fn f() -> int!:\n    r := recover:\n        defer:\n            {t}\n            print(v)\n        1\n    print(r)\n    return ?1\nprint(f())\n"
+                "fn f() -> int! {{\n    r := recover {{\n        defer {{\n            {t}\n            print(v)\n        }}\n        1\n    }}\n    print(r)\n    return ?1\n}}\nprint(f())\n"
             ),
             format!(
-                "fn f():\n    spawn:\n        defer:\n            {t}\n            print(v)\n        print(\"body\")\nf()\n"
+                "fn f() {{\n    spawn {{\n        defer {{\n            {t}\n            print(v)\n        }}\n        print(\"body\")\n    }}\n}}\nf()\n"
             ),
         ];
         for frame in frames {
@@ -267,13 +269,13 @@ fn q_inside_a_defer_block_keeps_its_own_target() {
     // The neighbours of the TICKET-274 reject stay legal: a `recover:`, a nested `fn` or a closure
     // declared in the block is the `?`'s own target, and the call form evaluates its argument in
     // the enclosing frame at the `defer` point.
-    let head = "fn g() -> int!:\n    return !\"x\"\n";
+    let head = "fn g() -> int! {\n    return !\"x\"\n}\n";
     for body in [
-        "fn f():\n    defer:\n        r := recover: g()?\n        match r:\n            ?v: print(v)\n            !e: print(\"cleanup failed: {e}\")\n    print(\"body\")\nf()\n",
-        "fn f():\n    defer:\n        fn inner() -> int!:\n            return ?(g()? + 1)\n        print(inner())\n    print(\"body\")\nf()\n",
-        "fn f():\n    defer:\n        c := fn() -> int!: ?(g()? + 1)\n        print(c())\n    print(\"body\")\nf()\n",
-        "fn f():\n    defer:\n        print(g() ?? 0)\n    print(\"body\")\nf()\n",
-        "fn f() -> int!:\n    defer print(g()?)\n    return ?1\nprint(f())\n",
+        "fn f() {\n    defer {\n        r := recover: g()?\n        match r {\n            ?v: print(v)\n            !e: print(\"cleanup failed: {e}\")\n        }\n    }\n    print(\"body\")\n}\nf()\n",
+        "fn f() {\n    defer {\n        fn inner() -> int! {\n            return ?(g()? + 1)\n        }\n        print(inner())\n    }\n    print(\"body\")\n}\nf()\n",
+        "fn f() {\n    defer {\n        c := fn() -> int!: ?(g()? + 1)\n        print(c())\n    }\n    print(\"body\")\n}\nf()\n",
+        "fn f() {\n    defer {\n        print(g() ?? 0)\n    }\n    print(\"body\")\n}\nf()\n",
+        "fn f() -> int! {\n    defer print(g()?)\n    return ?1\n}\nprint(f())\n",
     ] {
         entry_ok(&format!("{head}{body}"));
     }
@@ -283,7 +285,7 @@ fn q_inside_a_defer_block_keeps_its_own_target() {
 fn defer_block_q_still_rejects_non_sum_operand() {
     // The no-caller arm must still reject a `?` on a non-Result/Option operand.
     let errs = check_entry(
-        "fn f():\n    defer:\n        v := (1 + 2)?\n        print(v)\n    print(\"b\")\nf()\n",
+        "fn f() {\n    defer {\n        v := (1 + 2)?\n        print(v)\n    }\n    print(\"b\")\n}\nf()\n",
     );
     assert!(
         errs.iter()
@@ -297,7 +299,7 @@ fn fn_declared_in_defer_block_gets_own_q_context() {
     // `in_defer_block` must reset across the fn boundary: a nil-returning fn DECLARED inside a defer
     // block still rejects `?` (it is not itself a defer block), while a Result-returning one accepts.
     let errs = check_entry(
-        "fn g() -> int!:\n    return !\"x\"\nfn f():\n    defer:\n        fn inner():\n            v := g()?\n            print(v)\n        inner()\n    print(\"b\")\nf()\n",
+        "fn g() -> int! {\n    return !\"x\"\n}\nfn f() {\n    defer {\n        fn inner() {\n            v := g()?\n            print(v)\n        }\n        inner()\n    }\n    print(\"b\")\n}\nf()\n",
     );
     assert!(
         errs.iter().any(|e| e
@@ -306,7 +308,7 @@ fn fn_declared_in_defer_block_gets_own_q_context() {
         "a None fn declared inside a defer block must still reject `?`, got: {errs:?}"
     );
     entry_ok(
-        "fn src() -> int!:\n    return ?5\nfn f():\n    defer:\n        fn inner() -> int!:\n            return ?(src()? + 1)\n        print(\"in {inner()}\")\n    print(\"b\")\nf()\n",
+        "fn src() -> int! {\n    return ?5\n}\nfn f() {\n    defer {\n        fn inner() -> int! {\n            return ?(src()? + 1)\n        }\n        print(\"in {inner()}\")\n    }\n    print(\"b\")\n}\nf()\n",
     );
 }
 
@@ -317,7 +319,7 @@ fn spawn_block_in_defer_reports_the_spawn_q() {
     // `spawn: v := g()?` — NOT the enclosing defer's message. (Regression for the leak the F1 flag
     // introduced.) Both the defer-wrapped and the bare spawn form must reject identically.
     let wrapped = check_entry(
-        "import std.concurrency\nfn g() -> int!:\n    return !\"x\"\nfn f():\n    defer:\n        spawn:\n            v := g()?\n            print(v)\n    print(\"b\")\nf()\n",
+        "import std.concurrency\nfn g() -> int! {\n    return !\"x\"\n}\nfn f() {\n    defer {\n        spawn {\n            v := g()?\n            print(v)\n        }\n    }\n    print(\"b\")\n}\nf()\n",
     );
     assert!(
         wrapped.iter().any(|e| e.message.contains(SPAWN_Q)),
@@ -336,7 +338,7 @@ const SPAWN_Q: &str = "'?' is not allowed inside a spawn block";
 fn q_inside_a_spawn_block_is_rejected_whatever_the_enclosing_fn_returns() {
     let prog = |ret: &str, tail: &str| {
         format!(
-            "import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\nfn g() -> int!str:\n    return !\"x\"\nfn main() -> {ret}:\n    spawn:\n        v := g()?\n        print(v)\n    {tail}\nprint(main())\n"
+            "import Atomic, AtomicInt, Executor, RwShared, Shared from std.concurrency\nfn g() -> int!str {{\n    return !\"x\"\n}}\nfn main() -> {ret} {{\n    spawn {{\n        v := g()?\n        print(v)\n    }}\n    {tail}\n}}\nprint(main())\n"
         )
     };
     // Enclosing `-> Result` — pre-fix `ok: no type errors` (the swallow).
@@ -346,24 +348,24 @@ fn q_inside_a_spawn_block_is_rejected_whatever_the_enclosing_fn_returns() {
     rejects_entry(&prog("int?", "return ?0"), SPAWN_Q);
     // The `?.` spelling (W7-43) lowers to a real `Try`, so it inherits the gate.
     rejects_entry(
-        "import std.concurrency\nfn s() -> str!str:\n    return ?\"hi\"\nfn main() -> int!str:\n    spawn:\n        n := s()?.len()\n        print(n)\n    return ?0\nprint(main())\n",
+        "import std.concurrency\nfn s() -> str!str {\n    return ?\"hi\"\n}\nfn main() -> int!str {\n    spawn {\n        n := s()?.len()\n        print(n)\n    }\n    return ?0\n}\nprint(main())\n",
         SPAWN_Q,
     );
     // Module top level (no enclosing fn) — pre-fix `ok`, because `!in_fn_body` let `Nil` accept.
     rejects_entry(
-        "import std.concurrency\nfn g() -> int!str:\n    return !\"x\"\nspawn:\n    v := g()?\n    print(v)\n",
+        "import std.concurrency\nfn g() -> int!str {\n    return !\"x\"\n}\nspawn {\n    v := g()?\n    print(v)\n}\n",
         SPAWN_Q,
     );
     // Nil-returning enclosing fn — pre-fix rejected by luck, with the enclosing-fn wording.
     rejects_entry(
-        "import std.concurrency\nfn g() -> int!str:\n    return !\"x\"\nfn main():\n    spawn:\n        v := g()?\n        print(v)\nmain()\n",
+        "import std.concurrency\nfn g() -> int!str {\n    return !\"x\"\n}\nfn main() {\n    spawn {\n        v := g()?\n        print(v)\n    }\n}\nmain()\n",
         SPAWN_Q,
     );
     // The second hole: a `recover:` OUTSIDE the spawn used to catch the `?` via `recover_depth`, so
     // the whole shape checked clean and the recover reported `Ok(nil)` at runtime while the error
     // vanished. The task boundary now zeroes `recover_depth`, so this falls through to the gate.
     rejects_entry(
-        "import std.concurrency\nfn g() -> int!str:\n    return !\"x\"\nfn main() -> int!str:\n    r := recover:\n        parallel:\n            spawn:\n                v := g()?\n                print(v)\n    print(r)\n    return ?0\nprint(main())\n",
+        "import std.concurrency\nfn g() -> int!str {\n    return !\"x\"\n}\nfn main() -> int!str {\n    r := recover {\n        parallel {\n            spawn {\n                v := g()?\n                print(v)\n            }\n        }\n    }\n    print(r)\n    return ?0\n}\nprint(main())\n",
         SPAWN_Q,
     );
 }
@@ -372,27 +374,27 @@ fn q_inside_a_spawn_block_is_rejected_whatever_the_enclosing_fn_returns() {
 /// propagate to, and every one runs correctly today.
 #[test]
 fn q_next_to_a_spawn_block_stays_legal() {
-    let head = "import std.concurrency\nfn g() -> int!str:\n    return ?7\n";
+    let head = "import std.concurrency\nfn g() -> int!str {\n    return ?7\n}\n";
     // A `parallel:` body runs in the PARENT frame — its `?` targets the enclosing fn.
     entry_ok(&format!(
-        "{head}fn main() -> int!str:\n    parallel:\n        v := g()?\n        print(v)\n    return ?0\nprint(main())\n"
+        "{head}fn main() -> int!str {{\n    parallel {{\n        v := g()?\n        print(v)\n    }}\n    return ?0\n}}\nprint(main())\n"
     ));
     // A nested fn DECLARED inside a spawn block has its own caller.
     entry_ok(&format!(
-        "{head}fn main() -> int!str:\n    spawn:\n        fn inner() -> int!str:\n            return ?(g()? + 1)\n        print(inner())\n    return ?0\nprint(main())\n"
+        "{head}fn main() -> int!str {{\n    spawn {{\n        fn inner() -> int!str {{\n            return ?(g()? + 1)\n        }}\n        print(inner())\n    }}\n    return ?0\n}}\nprint(main())\n"
     ));
     // Same for a closure declared inside the spawn block (`infer_closure`'s reset).
     entry_ok(&format!(
-        "{head}fn main() -> int!str:\n    spawn:\n        c := fn() -> int!str: ?(g()? + 1)\n        print(c())\n    return ?0\nprint(main())\n"
+        "{head}fn main() -> int!str {{\n    spawn {{\n        c := fn() -> int!str: ?(g()? + 1)\n        print(c())\n    }}\n    return ?0\n}}\nprint(main())\n"
     ));
     // `SpawnTarget::Call` — the argument evaluates in the PARENT frame before the task starts.
     entry_ok(&format!(
-        "{head}fn h(n: int):\n    print(n)\nfn main() -> int!str:\n    spawn h(g()?)\n    return ?0\nprint(main())\n"
+        "{head}fn h(n: int) {{\n    print(n)\n}}\nfn main() -> int!str {{\n    spawn h(g()?)\n    return ?0\n}}\nprint(main())\n"
     ));
     // A `recover:` INSIDE the spawn: its boundary is in the same frame as the `?`, so
     // short-circuiting to it is correct.
     entry_ok(&format!(
-        "{head}fn main() -> int!str:\n    spawn:\n        r := recover:\n            v := g()?\n            print(v)\n        print(r)\n    return ?0\nprint(main())\n"
+        "{head}fn main() -> int!str {{\n    spawn {{\n        r := recover {{\n            v := g()?\n            print(v)\n        }}\n        print(r)\n    }}\n    return ?0\n}}\nprint(main())\n"
     ));
 }
 
@@ -404,7 +406,7 @@ fn q_next_to_a_spawn_block_stays_legal() {
 #[test]
 fn spawn_block_return_does_not_claim_the_enclosing_fn_returns_nothing() {
     let errs = check_entry(
-        "import std.concurrency\nfn main() -> int:\n    spawn:\n        return 5\n    return 1\nprint(main())\n",
+        "import std.concurrency\nfn main() -> int {\n    spawn {\n        return 5\n    }\n    return 1\n}\nprint(main())\n",
     );
     assert!(
         errs.iter().any(|e| e
@@ -424,7 +426,7 @@ fn spawn_block_return_does_not_claim_the_enclosing_fn_returns_nothing() {
 #[test]
 fn q_on_a_non_carrier_in_a_spawn_block_still_reports_the_type() {
     let errs = check_entry(
-        "import std.concurrency\nfn main() -> int!str:\n    spawn:\n        v := 5?\n        print(v)\n    return ?0\nprint(main())\n",
+        "import std.concurrency\nfn main() -> int!str {\n    spawn {\n        v := 5?\n        print(v)\n    }\n    return ?0\n}\nprint(main())\n",
     );
     assert!(
         errs.iter().any(|e| e
@@ -438,7 +440,7 @@ fn q_on_a_non_carrier_in_a_spawn_block_still_reports_the_type() {
     );
     // An operand whose type is already `Unknown` (its own error was reported) must not cascade.
     let cascade = check_entry(
-        "import std.concurrency\nfn main() -> int!str:\n    spawn:\n        v := nope()?\n        print(v)\n    return ?0\nprint(main())\n",
+        "import std.concurrency\nfn main() -> int!str {\n    spawn {\n        v := nope()?\n        print(v)\n    }\n    return ?0\n}\nprint(main())\n",
     );
     assert_eq!(
         cascade.len(),
@@ -453,7 +455,7 @@ fn q_on_a_non_carrier_in_a_spawn_block_still_reports_the_type() {
 #[test]
 fn defer_block_rejects_return_in_wait_arm() {
     entry_rejects(
-        "fn f() -> int!:\n    ch := Channel[int]()\n    ch.send(9)\n    defer:\n        wait:\n            v := ch.recv():\n                return !\"hijack {v}\"\n    return ?1\nprint(f())\n",
+        "fn f() -> int! {\n    ch := Channel[int]()\n    ch.send(9)\n    defer {\n        wait {\n            v := ch.recv() {\n                return !\"hijack {v}\"\n            }\n        }\n    }\n    return ?1\n}\nprint(f())\n",
         "'return' is not allowed inside a defer block",
     );
 }
@@ -461,7 +463,7 @@ fn defer_block_rejects_return_in_wait_arm() {
 #[test]
 fn defer_block_rejects_return_in_wait_else() {
     entry_rejects(
-        "fn f() -> int!:\n    ch := Channel[int]()\n    defer:\n        wait:\n            v := ch.recv():\n                print(v)\n            else:\n                return !\"hijack\"\n    return ?1\nprint(f())\n",
+        "fn f() -> int! {\n    ch := Channel[int]()\n    defer {\n        wait {\n            v := ch.recv() {\n                print(v)\n            }\n            else {\n                return !\"hijack\"\n            }\n        }\n    }\n    return ?1\n}\nprint(f())\n",
         "'return' is not allowed inside a defer block",
     );
 }
@@ -469,7 +471,7 @@ fn defer_block_rejects_return_in_wait_else() {
 #[test]
 fn spawn_block_rejects_return_in_wait_arm() {
     entry_rejects(
-        "fn f() -> int:\n    ch := Channel[int]()\n    ch.send(9)\n    parallel:\n        spawn:\n            wait:\n                v := ch.recv():\n                    return v\n    return 1\nprint(f())\n",
+        "fn f() -> int {\n    ch := Channel[int]()\n    ch.send(9)\n    parallel {\n        spawn {\n            wait {\n                v := ch.recv() {\n                    return v\n                }\n            }\n        }\n    }\n    return 1\n}\nprint(f())\n",
         "'return' is not allowed inside a spawn block",
     );
 }
@@ -477,7 +479,7 @@ fn spawn_block_rejects_return_in_wait_arm() {
 #[test]
 fn recover_block_rejects_return_in_wait_arm() {
     entry_rejects(
-        "fn f() -> int!:\n    ch := Channel[int]()\n    ch.send(9)\n    r := recover:\n        wait:\n            v := ch.recv():\n                return ?v\n        7\n    return r\nprint(f())\n",
+        "fn f() -> int! {\n    ch := Channel[int]()\n    ch.send(9)\n    r := recover {\n        wait {\n            v := ch.recv() {\n                return ?v\n            }\n        }\n        7\n    }\n    return r\n}\nprint(f())\n",
         "'return' is not allowed inside a recover block",
     );
 }
@@ -488,7 +490,7 @@ fn recover_block_rejects_return_in_wait_arm() {
 #[test]
 fn return_in_spawn_nested_in_defer_reports_spawn_only() {
     let errs = check_entry(
-        "fn f() -> int:\n    defer:\n        parallel:\n            spawn:\n                return 7\n    return 1\nprint(f())\n",
+        "fn f() -> int {\n    defer {\n        parallel {\n            spawn {\n                return 7\n            }\n        }\n    }\n    return 1\n}\nprint(f())\n",
     );
     let flow: Vec<_> = errs
         .iter()
@@ -504,7 +506,7 @@ fn return_in_spawn_nested_in_defer_reports_spawn_only() {
 #[test]
 fn return_in_spawn_nested_in_recover_reports_spawn_only() {
     let errs = check_entry(
-        "fn f() -> int:\n    x := recover:\n        parallel:\n            spawn:\n                return 7\n        1\n    return 1\nprint(f())\n",
+        "fn f() -> int {\n    x := recover {\n        parallel {\n            spawn {\n                return 7\n            }\n        }\n        1\n    }\n    return 1\n}\nprint(f())\n",
     );
     let flow: Vec<_> = errs
         .iter()
@@ -530,7 +532,7 @@ const WIDEN_NOTE: &str = "write 1.0 (or x.to_float())";
 #[test]
 fn widen_v1_nonconst_int_element_in_float_list_param_rejected() {
     entry_rejects(
-        "fn f(xs: List[float]) -> float:\n    return xs[0] / 2\nfn main():\n    a := 1\n    print(f([a, 2.5]))\n",
+        "fn f(xs: List[float]) -> float {\n    return xs[0] / 2\n}\nfn main() {\n    a := 1\n    print(f([a, 2.5]))\n}\n",
         "list element: expected float, found int",
     );
 }
@@ -539,7 +541,7 @@ fn widen_v1_nonconst_int_element_in_float_list_param_rejected() {
 #[test]
 fn widen_v2_unannotated_mixed_nonliteral_float_rejected() {
     entry_rejects(
-        "fn main():\n    f := 2.5\n    xs := [1, f]\n    print(xs[0] / 2)\n",
+        "fn main() {\n    f := 2.5\n    xs := [1, f]\n    print(xs[0] / 2)\n}\n",
         "list elements differ: int vs float",
     );
 }
@@ -549,17 +551,19 @@ fn widen_v2_unannotated_mixed_nonliteral_float_rejected() {
 #[test]
 fn d3_widen_annotated_list_const_int_with_float_var_rejected() {
     entry_rejects(
-        "fn main():\n    f := 2.5\n    xs: List[float] = [1, f]\n    print(xs[0] / 2)\n",
+        "fn main() {\n    f := 2.5\n    xs: List[float] = [1, f]\n    print(xs[0] / 2)\n}\n",
         "write 1.0",
     );
-    entry_ok("fn main():\n    f := 2.5\n    xs: List[float] = [1.0, f]\n    print(xs[0] / 2)\n");
+    entry_ok(
+        "fn main() {\n    f := 2.5\n    xs: List[float] = [1.0, f]\n    print(xs[0] / 2)\n}\n",
+    );
 }
 
 /// V3 — a non-const int in a `Map[str, float]` VALUE position.
 #[test]
 fn widen_v3_nonconst_int_map_value_rejected() {
     entry_rejects(
-        "fn f(m: Map[str, float]) -> float:\n    return m[\"k\"] / 2\nfn main():\n    a := 1\n    print(f({\"k\": a, \"j\": 2.5}))\n",
+        "fn f(m: Map[str, float]) -> float {\n    return m[\"k\"] / 2\n}\nfn main() {\n    a := 1\n    print(f({\"k\": a, \"j\": 2.5}))\n}\n",
         "map value: expected float, found int",
     );
 }
@@ -568,7 +572,7 @@ fn widen_v3_nonconst_int_map_value_rejected() {
 #[test]
 fn widen_nonconst_int_element_in_float_list_return_rejected() {
     entry_rejects(
-        "fn mk() -> List[float]:\n    a := 1\n    return [a, 2.5]\nfn main():\n    print(mk())\n",
+        "fn mk() -> List[float] {\n    a := 1\n    return [a, 2.5]\n}\nfn main() {\n    print(mk())\n}\n",
         "list element: expected float, found int",
     );
 }
@@ -577,7 +581,7 @@ fn widen_nonconst_int_element_in_float_list_return_rejected() {
 #[test]
 fn widen_nonconst_int_element_in_float_list_field_rejected() {
     entry_rejects(
-        "struct P:\n    v: List[float]\nfn main():\n    a := 1\n    p := P([a, 2.5])\n    print(p.v)\n",
+        "struct P {\n    v: List[float]\n}\nfn main() {\n    a := 1\n    p := P([a, 2.5])\n    print(p.v)\n}\n",
         "list element: expected float, found int",
     );
 }
@@ -587,7 +591,7 @@ fn widen_nonconst_int_element_in_float_list_field_rejected() {
 #[test]
 fn widen_nonconst_int_into_float_channel_rejected() {
     entry_rejects(
-        "fn main():\n    ch := Channel[List[float]]()\n    a := 1\n    ch.send([a, 2.5])\n    print(ch.recv())\n",
+        "fn main() {\n    ch := Channel[List[float]]()\n    a := 1\n    ch.send([a, 2.5])\n    print(ch.recv())\n}\n",
         "list element: expected float, found int",
     );
 }
@@ -597,7 +601,7 @@ fn widen_nonconst_int_into_float_channel_rejected() {
 #[test]
 fn widen_proof_int_overflow_under_float_rejected() {
     entry_rejects(
-        "fn main():\n    a := 9223372036854775807\n    xs := [a, 1.5]\n    print(xs[0] + xs[0])\n",
+        "fn main() {\n    a := 9223372036854775807\n    xs := [a, 1.5]\n    print(xs[0] + xs[0])\n}\n",
         "list elements differ: int vs float",
     );
 }
@@ -606,7 +610,7 @@ fn widen_proof_int_overflow_under_float_rejected() {
 #[test]
 fn widen_proof_unsorted_float_list_rejected() {
     entry_rejects(
-        "fn mk() -> List[float]:\n    a := 1\n    return [a, 2.5, 0.5]\nfn main():\n    xs := mk()\n    xs.sort()\n    print(xs)\n",
+        "fn mk() -> List[float] {\n    a := 1\n    return [a, 2.5, 0.5]\n}\nfn main() {\n    xs := mk()\n    xs.sort()\n    print(xs)\n}\n",
         "list element: expected float, found int",
     );
 }
@@ -616,32 +620,32 @@ fn widen_proof_unsorted_float_list_rejected() {
 #[test]
 fn widen_typed_int_at_scalar_sinks_rejected() {
     entry_rejects(
-        "fn main():\n    i := 1\n    x: float = i\n    print(x)\n",
+        "fn main() {\n    i := 1\n    x: float = i\n    print(x)\n}\n",
         WIDEN_NOTE,
     );
     entry_rejects(
-        "fn main():\n    i := 1\n    x: float = i + 1\n    print(x)\n",
+        "fn main() {\n    i := 1\n    x: float = i + 1\n    print(x)\n}\n",
         WIDEN_NOTE,
     );
     // a fn RESULT is a TYPED int, even with constant args (correct Go)
     entry_rejects(
-        "import std.cmp\nfn main():\n    x: float = cmp.max(1, 2)\n    print(x)\n",
+        "import std.cmp\nfn main() {\n    x: float = cmp.max(1, 2)\n    print(x)\n}\n",
         WIDEN_NOTE,
     );
     // param sink
     entry_rejects(
-        "fn f(z: float):\n    print(z)\nfn main():\n    a := 3\n    f(a)\n",
+        "fn f(z: float) {\n    print(z)\n}\nfn main() {\n    a := 3\n    f(a)\n}\n",
         WIDEN_NOTE,
     );
     // return sink
     entry_rejects(
-        "fn g(n: int) -> float:\n    return n + 1\nfn main():\n    print(g(2))\n",
+        "fn g(n: int) -> float {\n    return n + 1\n}\nfn main() {\n    print(g(2))\n}\n",
         WIDEN_NOTE,
     );
     // native float param — the CHECKER rejects an int VARIABLE exactly like a user fn (the runtime
     // `Host::arg_float` leniency stays as defence-in-depth, but it is no longer reachable this way).
     entry_rejects(
-        "import std.math\nfn main():\n    i := 4\n    print(math.sqrt(i))\n",
+        "import std.math\nfn main() {\n    i := 4\n    print(math.sqrt(i))\n}\n",
         WIDEN_NOTE,
     );
 }
@@ -650,21 +654,21 @@ fn widen_typed_int_at_scalar_sinks_rejected() {
 #[test]
 fn d3_widen_untyped_int_literal_rejected() {
     for src in [
-        "fn main():\n    x: float = 1\n    print(x)\n",
-        "fn main():\n    x: float = -5\n    print(x)\n",
-        "fn main():\n    x: float = 1 + 2\n    print(x)\n",
-        "fn main():\n    x: float = 2 * 3\n    print(x)\n",
-        "fn f(z: float):\n    print(z)\nfn main():\n    f(7)\n    f(1 + 2)\n",
-        "fn f() -> float:\n    return 1 + 2\nfn main():\n    print(f())\n",
-        "struct P:\n    v: float\nfn main():\n    p := P(3)\n    print(p.v)\n",
-        "fn g(a: float = 3) -> float:\n    return a\nfn main():\n    print(g())\n",
-        "fn main():\n    xs: List[float] = [1, 2.3]\n    print(xs)\n",
-        "fn main():\n    m: Map[str, float] = {\"a\": 1, \"b\": 2.3}\n    print(m)\n",
-        "fn main():\n    xs := [1, 2.5]\n    print(xs[0])\n",
-        "fn main():\n    xs := [1 + 1, 2.5]\n    print(xs[0])\n",
-        "fn main():\n    xs := [1, -2.5]\n    print(xs[0])\n",
-        "import std.math\nfn main():\n    print(math.floor(2))\n",
-        "fn main():\n    ch := Channel[List[float]]()\n    ch.send([1, 2.5])\n    print(ch.recv())\n",
+        "fn main() {\n    x: float = 1\n    print(x)\n}\n",
+        "fn main() {\n    x: float = -5\n    print(x)\n}\n",
+        "fn main() {\n    x: float = 1 + 2\n    print(x)\n}\n",
+        "fn main() {\n    x: float = 2 * 3\n    print(x)\n}\n",
+        "fn f(z: float) {\n    print(z)\n}\nfn main() {\n    f(7)\n    f(1 + 2)\n}\n",
+        "fn f() -> float {\n    return 1 + 2\n}\nfn main() {\n    print(f())\n}\n",
+        "struct P {\n    v: float\n}\nfn main() {\n    p := P(3)\n    print(p.v)\n}\n",
+        "fn g(a: float = 3) -> float {\n    return a\n}\nfn main() {\n    print(g())\n}\n",
+        "fn main() {\n    xs: List[float] = [1, 2.3]\n    print(xs)\n}\n",
+        "fn main() {\n    m: Map[str, float] = {\"a\": 1, \"b\": 2.3}\n    print(m)\n}\n",
+        "fn main() {\n    xs := [1, 2.5]\n    print(xs[0])\n}\n",
+        "fn main() {\n    xs := [1 + 1, 2.5]\n    print(xs[0])\n}\n",
+        "fn main() {\n    xs := [1, -2.5]\n    print(xs[0])\n}\n",
+        "import std.math\nfn main() {\n    print(math.floor(2))\n}\n",
+        "fn main() {\n    ch := Channel[List[float]]()\n    ch.send([1, 2.5])\n    print(ch.recv())\n}\n",
     ] {
         entry_rejects(src, "write 1.0");
     }
@@ -677,12 +681,12 @@ fn widen_let_hint_does_not_leak_into_nested_literal() {
     // the ANNOTATED let licenses `xs`'s own elements — NOT the list literal nested inside a call
     // argument (the compiler `take()`s its hint at the same point, so it would not coerce there).
     entry_rejects(
-        "fn g(ys: List[float]) -> float:\n    return ys[0]\nfn main():\n    a := 1\n    xs: List[float] = [g([a, 2.5]), 1.0]\n    print(xs)\n",
+        "fn g(ys: List[float]) -> float {\n    return ys[0]\n}\nfn main() {\n    a := 1\n    xs: List[float] = [g([a, 2.5]), 1.0]\n    print(xs)\n}\n",
         "list element: expected float, found int",
     );
     // a nested collection literal keeps its own (un-licensed) inference
     entry_rejects(
-        "fn main():\n    a := 1\n    xs: List[List[float]] = [[a, 2.5]]\n    print(xs)\n",
+        "fn main() {\n    a := 1\n    xs: List[List[float]] = [[a, 2.5]]\n    print(xs)\n}\n",
         "list element: expected float, found int",
     );
 }
@@ -695,21 +699,21 @@ fn widen_let_hint_does_not_leak_into_nested_literal() {
 #[test]
 fn widen_through_fn_value_rejected() {
     entry_rejects(
-        "fn id[T](x: T) -> T:\n    return x\nfn main():\n    f := id[float]\n    print(f(1) / 2)\n",
+        "fn id[T](x: T) -> T {\n    return x\n}\nfn main() {\n    f := id[float]\n    print(f(1) / 2)\n}\n",
         "expected float, found int",
     );
     entry_rejects(
-        "fn id[T](x: T) -> T:\n    return x\nfn main():\n    f: fn(float) -> float = id[float]\n    print(f(1) / 2)\n",
+        "fn id[T](x: T) -> T {\n    return x\n}\nfn main() {\n    f: fn(float) -> float = id[float]\n    print(f(1) / 2)\n}\n",
         "expected float, found int",
     );
     // …and a plain (non-generic) fn reached through a VALUE is strict too (the checker cannot tell
     // the two apart from the `Ty::Func` alone).
     entry_rejects(
-        "fn h(z: float) -> float:\n    return z\nfn main():\n    f := h\n    print(f(1))\n",
+        "fn h(z: float) -> float {\n    return z\n}\nfn main() {\n    f := h\n    print(f(1))\n}\n",
         "expected float, found int",
     );
     entry_ok(
-        "fn id[T](x: T) -> T:\n    return x\nfn main():\n    f := id[float]\n    print(f(1.0) / 2)\n",
+        "fn id[T](x: T) -> T {\n    return x\n}\nfn main() {\n    f := id[float]\n    print(f(1.0) / 2)\n}\n",
     );
 }
 
@@ -718,11 +722,11 @@ fn widen_through_fn_value_rejected() {
 #[test]
 fn d3_widen_through_float_alias_rejected() {
     entry_rejects(
-        "type F = float\nfn g(z: F) -> F:\n    return z\nstruct P:\n    v: F\nfn main():\n    x: F = 1\n    xs: List[F] = [1, 2]\n    print(x / 2)\n    print(g(3) / 2)\n    print(P(3).v / 2)\n    print(xs)\n",
+        "type F = float\nfn g(z: F) -> F {\n    return z\n}\nstruct P {\n    v: F\n}\nfn main() {\n    x: F = 1\n    xs: List[F] = [1, 2]\n    print(x / 2)\n    print(g(3) / 2)\n    print(P(3).v / 2)\n    print(xs)\n}\n",
         "write 1.0",
     );
     entry_ok(
-        "type F = float\nfn g(z: F) -> F:\n    return z\nstruct P:\n    v: F\nfn main():\n    x: F = 1.0\n    xs: List[F] = [1.0, 2.0]\n    print(x / 2)\n    print(g(3.0) / 2)\n    print(P(3.0).v / 2)\n    print(xs)\n",
+        "type F = float\nfn g(z: F) -> F {\n    return z\n}\nstruct P {\n    v: F\n}\nfn main() {\n    x: F = 1.0\n    xs: List[F] = [1.0, 2.0]\n    print(x / 2)\n    print(g(3.0) / 2)\n    print(P(3.0).v / 2)\n    print(xs)\n}\n",
     );
 }
 
@@ -731,7 +735,7 @@ fn d3_widen_through_float_alias_rejected() {
 /// the sink does not widen at all — telling the user "a typed int never widens" would be a lie.
 #[test]
 fn d3_untyped_const_send_carries_the_float_fix_note() {
-    let errs = check_entry("fn main():\n    ch := Channel[float]()\n    ch.send(1)\n");
+    let errs = check_entry("fn main() {\n    ch := Channel[float]()\n    ch.send(1)\n}\n");
     assert!(
         errs.iter()
             .any(|e| e.message.contains("expected float, found int")),
@@ -748,11 +752,11 @@ fn d3_untyped_const_send_carries_the_float_fix_note() {
 #[test]
 fn d3_widen_annotated_all_int_collection_rejected() {
     entry_rejects(
-        "fn main():\n    xs: List[float] = [1, 2]\n    print(xs)\n",
+        "fn main() {\n    xs: List[float] = [1, 2]\n    print(xs)\n}\n",
         "write 1.0",
     );
     entry_rejects(
-        "fn main():\n    m: Map[str, float] = {\"a\": 1}\n    print(m)\n",
+        "fn main() {\n    m: Map[str, float] = {\"a\": 1}\n    print(m)\n}\n",
         "write 1.0",
     );
 }
@@ -765,12 +769,12 @@ fn d3_widen_annotated_all_int_collection_rejected() {
 #[test]
 fn widen_generic_method_param_at_float_rejected() {
     entry_rejects(
-        "struct Box[T]:\n    v: T\n\n    fn set(self, x: T):\n        self.v = x\n\nb := Box[float](1.0)\nb.set(1)\n",
+        "struct Box[T] {\n    v: T\n\n    fn set(self, x: T) {\n        self.v = x\n    }\n}\n\nb := Box[float](1.0)\nb.set(1)\n",
         "expected float, found int",
     );
     // enum method, same shape
     entry_rejects(
-        "enum Opt[T]:\n    Some(T)\n    Nothing\n\n    fn eq(self, x: T) -> bool:\n        return true\n\no := Opt[float].Some(1.0)\nprint(o.eq(1))\n",
+        "enum Opt[T] {\n    Some(T)\n    Nothing\n\n    fn eq(self, x: T) -> bool {\n        return true\n    }\n}\n\no := Opt[float].Some(1.0)\nprint(o.eq(1))\n",
         "expected float, found int",
     );
 }
@@ -798,14 +802,14 @@ fn d3_widen_collection_alias_annotation_rejects() {
 #[test]
 fn d3_widen_variadic_float_param_int_consts_rejected() {
     entry_rejects(
-        "fn f(...zs: float):\n    print(zs)\nf(1, 2)\n",
+        "fn f(...zs: float) {\n    print(zs)\n}\nf(1, 2)\n",
         "list element: expected float, found int",
     );
     entry_rejects(
-        "fn f(...zs: float):\n    print(zs)\nf(1, 2.5)\n",
+        "fn f(...zs: float) {\n    print(zs)\n}\nf(1, 2.5)\n",
         "write 1.0",
     );
-    entry_ok("fn f(...zs: float):\n    print(zs)\nf(1.0, 2.5)\n");
+    entry_ok("fn f(...zs: float) {\n    print(zs)\n}\nf(1.0, 2.5)\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -819,10 +823,12 @@ fn d3_widen_variadic_float_param_int_consts_rejected() {
 // ---------------------------------------------------------------------------
 
 const METH_S: &str = "\
-struct S:
+struct S {
     n: int
-    fn get(self) -> int:
+    fn get(self) -> int {
         return self.n
+    }
+}
 ";
 
 #[test]
@@ -839,10 +845,12 @@ fn bound_method_as_value_rejected() {
 fn static_method_is_a_value_on_a_local_struct() {
     // TICKET-204: a static method read through its type head is a fn value (Rust `S::zero`).
     const STATIC_S: &str = "\
-struct S:
+struct S {
     n: int
-    fn zero() -> S:
+    fn zero() -> S {
         return S(0)
+    }
+}
 ";
     entry_ok(&format!("{STATIC_S}h := S.zero\nprint(h().n)\n"));
 }
@@ -851,10 +859,12 @@ struct S:
 fn static_method_is_a_value_through_an_import() {
     // TICKET-204: the two import-qualified static-head spellings are fn values too.
     const LIB: &str = "\
-struct Cnt:
+struct Cnt {
     n: int
-    fn zero() -> Cnt:
+    fn zero() -> Cnt {
         return Cnt(0)
+    }
+}
 ";
     files_ok(&[
         ("lib/types.chz", LIB),
@@ -877,10 +887,12 @@ fn instance_method_through_the_type_head_is_a_value() {
     // TICKET-204: an INSTANCE method read through the TYPE head is a fn value that takes the
     // receiver first (Rust `S::get`).
     const S: &str = "\
-struct S:
+struct S {
     n: int
-    fn get(self) -> int:
+    fn get(self) -> int {
         return self.n
+    }
+}
 ";
     entry_ok(&format!("{S}h := S.get\nprint(h(S(1)))\n"));
 }
@@ -891,15 +903,18 @@ fn conditional_method_value_enforces_its_receiver_where_bound() {
     // call form enforces (Rust rejects `Bx::<P>::total`, E0599). Each position must reject.
     const S: &str = "\
 import Add from std.ops
-struct Bx[T]:
+struct Bx[T] {
     v: T
-    fn total(self, o: Bx[T]) -> T where T: Add:
+    fn total(self, o: Bx[T]) -> T where T: Add {
         return self.v + o.v
-struct P:
+    }
+}
+struct P {
     n: int
+}
 ";
-    const AP: &str = "fn ap(f: fn(Bx[P], Bx[P]) -> P) -> int:\n    return 0\n";
-    const AP2: &str = "fn ap2[X](f: fn(Bx[P], X) -> P, x: X) -> int:\n    return 0\n";
+    const AP: &str = "fn ap(f: fn(Bx[P], Bx[P]) -> P) -> int {\n    return 0\n}\n";
+    const AP2: &str = "fn ap2[X](f: fn(Bx[P], X) -> P, x: X) -> int {\n    return 0\n}\n";
     for tail in [
         "f := Bx[P].total\n".to_string(),
         "g: fn(Bx[P], Bx[P]) -> P = Bx.total\n".to_string(),
@@ -925,13 +940,15 @@ fn type_head_member_value_keeps_its_decline_neighbours() {
     // W12-22 scope fence: a shadowing parameter keeps `type int has no field`, and an unknown
     // member on a real struct head names the miss (wave 24 F4).
     const S: &str = "\
-struct S:
+struct S {
     n: int
-    fn zero() -> S:
+    fn zero() -> S {
         return S(0)
+    }
+}
 ";
     entry_rejects(
-        &format!("{S}fn f(S: int) -> int:\n    return S.zero\n"),
+        &format!("{S}fn f(S: int) -> int {{\n    return S.zero\n}}\n"),
         "type int has no field 'zero'",
     );
     entry_rejects(
@@ -948,7 +965,7 @@ fn bound_method_launder_rejected() {
         format!("{METH_S}s := S(5)\ng := s.get\nprint(g(s))\n"),
         format!("{METH_S}s := S(5)\ng := s.get\nprint(g(\"anything\"))\n"),
         format!(
-            "{METH_S}fn apply(f: fn(S) -> int, v: S) -> int:\n    return f(v)\ns := S(5)\nprint(apply(s.get, s))\n"
+            "{METH_S}fn apply(f: fn(S) -> int, v: S) -> int {{\n    return f(v)\n}}\ns := S(5)\nprint(apply(s.get, s))\n"
         ),
     ] {
         let errs = check_entry(&src);
@@ -986,7 +1003,7 @@ fn bound_method_launder_rejected() {
 #[test]
 fn bound_method_via_self_rejected() {
     entry_rejects(
-        "struct S:\n    n: int\n    fn get(self) -> int:\n        return self.n\n    fn leak(self) -> int:\n        g := self.get\n        return g(self)\ns := S(5)\nprint(s.leak())\n",
+        "struct S {\n    n: int\n    fn get(self) -> int {\n        return self.n\n    }\n    fn leak(self) -> int {\n        g := self.get\n        return g(self)\n    }\n}\ns := S(5)\nprint(s.leak())\n",
         "has no field 'get'",
     );
 }
@@ -995,7 +1012,7 @@ fn bound_method_via_self_rejected() {
 fn bound_method_on_generic_struct_rejected() {
     // The error path on a GENERIC receiver still renders (no panic on the shape lookup).
     entry_rejects(
-        "struct Box[T]:\n    v: T\n    fn get(self) -> T:\n        return self.v\nb := Box[int](1)\ng := b.get\n",
+        "struct Box[T] {\n    v: T\n    fn get(self) -> T {\n        return self.v\n    }\n}\nb := Box[int](1)\ng := b.get\n",
         "has no field 'get'",
     );
 }
@@ -1005,19 +1022,19 @@ fn method_neighbors_still_ok() {
     // NO-OVER-REJECTION guards -- everything adjacent to the bound-method reject keeps working.
     // 1. a normal call, a chained call, a call on a nested field.
     entry_ok(
-        "struct Inner:\n    n: int\n    fn get(self) -> int:\n        return self.n\nstruct Outer:\n    i: Inner\n    fn inner(self) -> Inner:\n        return self.i\no := Outer(Inner(5))\nprint(o.i.get())\nprint(o.inner().get())\n",
+        "struct Inner {\n    n: int\n    fn get(self) -> int {\n        return self.n\n    }\n}\nstruct Outer {\n    i: Inner\n    fn inner(self) -> Inner {\n        return self.i\n    }\n}\no := Outer(Inner(5))\nprint(o.i.get())\nprint(o.inner().get())\n",
     );
     // 2. THE closest neighbor -- a genuinely fn-TYPED field. Both `h.f(3)` and `g := h.f; g(3)`.
     entry_ok(
-        "struct H:\n    f: fn(int) -> int\nfn dbl(x: int) -> int:\n    return x * 2\nh := H(dbl)\nprint(h.f(3))\ng := h.f\nprint(g(3))\n",
+        "struct H {\n    f: fn(int) -> int\n}\nfn dbl(x: int) -> int {\n    return x * 2\n}\nh := H(dbl)\nprint(h.f(3))\ng := h.f\nprint(g(3))\n",
     );
     // 3. a fn-typed FIELD whose name collides with a method-ish name -- the field still wins.
     entry_ok(
-        "struct C:\n    get: fn(int) -> int\n    fn other(self) -> int:\n        return 1\nfn dbl(x: int) -> int:\n    return x * 2\nc := C(dbl)\nprint(c.get(3))\nprint(c.other())\n",
+        "struct C {\n    get: fn(int) -> int\n    fn other(self) -> int {\n        return 1\n    }\n}\nfn dbl(x: int) -> int {\n    return x * 2\n}\nc := C(dbl)\nprint(c.get(3))\nprint(c.other())\n",
     );
     // 4. a static/associated CALL (a bare `P.make` is a fn value too, TICKET-204).
     entry_ok(
-        "struct P:\n    n: int\n    fn make(n: int) -> P:\n        return P(n)\np := P.make(3)\nprint(p.n)\n",
+        "struct P {\n    n: int\n    fn make(n: int) -> P {\n        return P(n)\n    }\n}\np := P.make(3)\nprint(p.n)\n",
     );
 }
 
@@ -1032,12 +1049,15 @@ fn method_neighbors_still_ok() {
 
 /// index -> str, but set_index takes an int val. Incoherent: not an `IndexSet[int, V]`.
 const INCOHERENT_V: &str = "\
-struct S:
+struct S {
     d: List[str]
-    fn index(self, k: int) -> str:
+    fn index(self, k: int) -> str {
         return self.d[k]
-    fn set_index(self, k: int, v: int):
+    }
+    fn set_index(self, k: int, v: int) {
         print(\"set {v}\")
+    }
+}
 s := S([\"a\", \"b\"])
 ";
 
@@ -1057,12 +1077,12 @@ fn index_set_incoherent_rejected() {
     );
     // A coherent listed pair with a mismatched KEY is a declaration error on the listing.
     entry_rejects(
-        "import Index, IndexSet from std.ops\nstruct S(Index[int, str], IndexSet[int, str]):\n    d: List[str]\n    fn index(self, k: int) -> str:\n        return self.d[k]\n    fn set_index(self, k: str, v: str):\n        print(\"set {v}\")\n",
+        "import Index, IndexSet from std.ops\nstruct S(Index[int, str], IndexSet[int, str]) {\n    d: List[str]\n    fn index(self, k: int) -> str {\n        return self.d[k]\n    }\n    fn set_index(self, k: str, v: str) {\n        print(\"set {v}\")\n    }\n}\n",
         "does not satisfy",
     );
     // An unlisted non-int key use is rejected the same way.
     let errs = check_entry(
-        "struct M:\n    d: Map[str, str]\n    fn index(self, k: str) -> str:\n        return self.d[k]\n    fn set_index(self, k: str, v: int):\n        print(\"set {v}\")\nm := M({\"a\": \"x\"})\nm[\"a\"] += 1\n",
+        "struct M {\n    d: Map[str, str]\n    fn index(self, k: str) -> str {\n        return self.d[k]\n    }\n    fn set_index(self, k: str, v: int) {\n        print(\"set {v}\")\n    }\n}\nm := M({\"a\": \"x\"})\nm[\"a\"] += 1\n",
     );
     assert!(
         !errs.is_empty(),
@@ -1080,7 +1100,7 @@ fn index_set_incoherent_rejected() {
 #[test]
 fn index_set_split_pair_compound_equals_its_desugar() {
     // A coherent listed pair: the compound form equals its desugar.
-    let pair = "import Index, IndexSet from std.ops\nstruct S(Index[int, int], IndexSet[int, int]):\n    f: int\n    fn index(self, k: int) -> int:\n        return self.f\n    fn set_index(self, k: int, v: int):\n        self.f = v\n";
+    let pair = "import Index, IndexSet from std.ops\nstruct S(Index[int, int], IndexSet[int, int]) {\n    f: int\n    fn index(self, k: int) -> int {\n        return self.f\n    }\n    fn set_index(self, k: int, v: int) {\n        self.f = v\n    }\n}\n";
     entry_ok(&format!("{pair}s := S(1)\ns[0] = s[0] + 1\nprint(s.f)\n"));
     entry_ok(&format!("{pair}s := S(1)\ns[0] += 1\nprint(s.f)\n"));
 }
@@ -1089,16 +1109,16 @@ fn index_set_split_pair_compound_equals_its_desugar() {
 // return-only type parameter pins from the slot in both forms.
 #[test]
 fn compound_rhs_gets_the_slot_hint_like_its_desugar() {
-    let mk = "fn mk[T]() -> List[T]:\n    return []\n";
+    let mk = "fn mk[T]() -> List[T] {\n    return []\n}\n";
     ok(&format!(
-        "{mk}fn main():\n    xs: List[int] = [1]\n    xs = xs + mk()\n    print(xs)\nmain()\n"
+        "{mk}fn main() {{\n    xs: List[int] = [1]\n    xs = xs + mk()\n    print(xs)\n}}\nmain()\n"
     ));
     ok(&format!(
-        "{mk}fn main():\n    xs: List[int] = [1]\n    xs += mk()\n    print(xs)\nmain()\n"
+        "{mk}fn main() {{\n    xs: List[int] = [1]\n    xs += mk()\n    print(xs)\n}}\nmain()\n"
     ));
     rejects(
         &format!(
-            "{mk}fn main():\n    xs: List[int] = [1]\n    xs += mk()\n    xs += [\"a\"]\nmain()\n"
+            "{mk}fn main() {{\n    xs: List[int] = [1]\n    xs += mk()\n    xs += [\"a\"]\n}}\nmain()\n"
         ),
         "list element: expected int, found str",
     );
@@ -1127,10 +1147,10 @@ fn index_set_asymmetric_plain_write_still_ok() {
     // NOMINAL: indexing needs the declared list. A coherent `Index`/`IndexSet` pair works; an
     // unlisted `index`/`set_index` is an ordinary method, so `x[0]` is rejected.
     entry_ok(
-        "import Index, IndexSet from std.ops\nstruct T(Index[int, int], IndexSet[int, int]):\n    d: Map[int, int]\n    fn index(self, k: int) -> int:\n        return self.d[k]\n    fn set_index(self, k: int, v: int):\n        self.d[k] = v\nt := T({})\nt[0] = 9\nprint(t[0])\n",
+        "import Index, IndexSet from std.ops\nstruct T(Index[int, int], IndexSet[int, int]) {\n    d: Map[int, int]\n    fn index(self, k: int) -> int {\n        return self.d[k]\n    }\n    fn set_index(self, k: int, v: int) {\n        self.d[k] = v\n    }\n}\nt := T({})\nt[0] = 9\nprint(t[0])\n",
     );
     entry_rejects(
-        "struct T2:\n    d: Map[int, int]\n    fn index(self, k: int) -> int:\n        return self.d[k]\n    fn set_index(self, k: int, v: int):\n        self.d[k] = v\nt := T2({})\nt[0] = 9\n",
+        "struct T2 {\n    d: Map[int, int]\n    fn index(self, k: int) -> int {\n        return self.d[k]\n    }\n    fn set_index(self, k: int, v: int) {\n        self.d[k] = v\n    }\n}\nt := T2({})\nt[0] = 9\n",
         "cannot index-assign into T2",
     );
 }
@@ -1140,11 +1160,11 @@ fn index_set_missing_method_messages_unchanged() {
     // The vague wording is PRESERVED for the missing-method cases; only a disagreeing PAIR gets the
     // new coherence message.
     entry_rejects(
-        "import Index from std.ops\nstruct RO(Index[int, int]):\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\nb := RO([1, 2, 3])\nb[0] = 9\n",
+        "import Index from std.ops\nstruct RO(Index[int, int]) {\n    xs: List[int]\n    fn index(self, k: int) -> int {\n        return self.xs[k]\n    }\n}\nb := RO([1, 2, 3])\nb[0] = 9\n",
         "cannot index-assign into RO",
     );
     entry_rejects(
-        "struct WO:\n    xs: List[int]\n    fn set_index(self, k: int, v: int):\n        self.xs[k] = v\nb := WO([1, 2, 3])\nb[0] = 9\n",
+        "struct WO {\n    xs: List[int]\n    fn set_index(self, k: int, v: int) {\n        self.xs[k] = v\n    }\n}\nb := WO([1, 2, 3])\nb[0] = 9\n",
         "cannot index-assign into WO",
     );
 }
@@ -1153,11 +1173,11 @@ fn index_set_missing_method_messages_unchanged() {
 fn index_set_coherent_still_ok() {
     // NO-OVER-REJECTION: a coherent pair -- read / write / compound / negative index.
     entry_ok(
-        "import Index, IndexSet from std.ops\nstruct S(Index[int, str], IndexSet[int, str]):\n    d: List[str]\n    fn index(self, k: int) -> str:\n        return self.d[k]\n    fn set_index(self, k: int, v: str):\n        self.d[k] = v\ns := S([\"a\", \"b\"])\nprint(s[0])\ns[0] = \"x\"\ns[1] += \"y\"\nprint(s[-1])\n",
+        "import Index, IndexSet from std.ops\nstruct S(Index[int, str], IndexSet[int, str]) {\n    d: List[str]\n    fn index(self, k: int) -> str {\n        return self.d[k]\n    }\n    fn set_index(self, k: int, v: str) {\n        self.d[k] = v\n    }\n}\ns := S([\"a\", \"b\"])\nprint(s[0])\ns[0] = \"x\"\ns[1] += \"y\"\nprint(s[-1])\n",
     );
     // A GENERIC coherent pair must survive EVERY instantiation (the compare happens AFTER the
     // struct param substitution).
-    let g = "import Index, IndexSet from std.ops\nstruct Buf[T](Index[int, T], IndexSet[int, T]):\n    xs: List[T]\n    fn index(self, k: int) -> T:\n        return self.xs[k]\n    fn set_index(self, k: int, v: T):\n        self.xs[k] = v\n";
+    let g = "import Index, IndexSet from std.ops\nstruct Buf[T](Index[int, T], IndexSet[int, T]) {\n    xs: List[T]\n    fn index(self, k: int) -> T {\n        return self.xs[k]\n    }\n    fn set_index(self, k: int, v: T) {\n        self.xs[k] = v\n    }\n}\n";
     entry_ok(&format!(
         "{g}b := Buf[int]([1, 2])\nb[0] = 9\nb[1] += 1\nprint(b[0])\n"
     ));
@@ -1166,7 +1186,7 @@ fn index_set_coherent_still_ok() {
     ));
     // Builtin index/field targets must not regress.
     entry_ok(
-        "struct F:\n    n: int\nm := {\"a\": 1}\nm[\"a\"] += 1\nxs := [1, 2]\nxs[0] += 1\nf := F(1)\nf.n += 1\nprint(m[\"a\"] + xs[0] + f.n)\n",
+        "struct F {\n    n: int\n}\nm := {\"a\": 1}\nm[\"a\"] += 1\nxs := [1, 2]\nxs[0] += 1\nf := F(1)\nf.n += 1\nprint(m[\"a\"] + xs[0] + f.n)\n",
     );
 }
 
@@ -1176,44 +1196,44 @@ fn index_set_coherent_still_ok() {
 /// type cannot do is still an error. The grid of `tests/range_value_grid.rs` runs the accepted cells.
 #[test]
 fn range_in_value_position_is_a_value() {
-    entry_ok("fn main():\n    x := 0..3\n    print(x)\nmain()\n");
+    entry_ok("fn main() {\n    x := 0..3\n    print(x)\n}\nmain()\n");
     entry_ok(
-        "fn main():\n    y := List.from_iter(0..3)\n    z := Set.from_iter(0..3)\n    print(y)\n    print(z)\nmain()\n",
+        "fn main() {\n    y := List.from_iter(0..3)\n    z := Set.from_iter(0..3)\n    print(y)\n    print(z)\n}\nmain()\n",
     );
-    entry_ok("fn main():\n    n := (0..5).len()\n    print(n)\nmain()\n");
+    entry_ok("fn main() {\n    n := (0..5).len()\n    print(n)\n}\nmain()\n");
     entry_ok(
-        "fn main():\n    xs := [0..3, 5..6]\n    m := {\"a\": 0..3}\n    print(xs)\n    print(m)\nmain()\n",
-    );
-    entry_ok(
-        "import Iterable from std.iter\nfn total(xs: Iterable[int]) -> int:\n    s := 0\n    for x in xs:\n        s = s + x\n    return s\nfn main():\n    print(total(0..4))\nmain()\n",
+        "fn main() {\n    xs := [0..3, 5..6]\n    m := {\"a\": 0..3}\n    print(xs)\n    print(m)\n}\nmain()\n",
     );
     entry_ok(
-        "import Iterable from std.iter\nfn first_or[S: Iterable[int]](xs: S, d: int) -> int:\n    for x in xs:\n        return x\n    return d\nfn main():\n    print(first_or(0..3, 9))\nmain()\n",
+        "import Iterable from std.iter\nfn total(xs: Iterable[int]) -> int {\n    s := 0\n    for x in xs {\n        s = s + x\n    }\n    return s\n}\nfn main() {\n    print(total(0..4))\n}\nmain()\n",
+    );
+    entry_ok(
+        "import Iterable from std.iter\nfn first_or[S: Iterable[int]](xs: S, d: int) -> int {\n    for x in xs {\n        return x\n    }\n    return d\n}\nfn main() {\n    print(first_or(0..3, 9))\n}\nmain()\n",
     );
     // What a `Range` is not.
     entry_rejects(
-        "fn main():\n    (0..3).push(7)\nmain()\n",
+        "fn main() {\n    (0..3).push(7)\n}\nmain()\n",
         "no method 'push'",
     );
     entry_rejects(
-        "fn main():\n    y := (0..3) + [7]\n    print(y)\nmain()\n",
+        "fn main() {\n    y := (0..3) + [7]\n    print(y)\n}\nmain()\n",
         "Range",
     );
     entry_rejects(
-        "fn main():\n    b := (0..3) == [0, 1, 2]\n    print(b)\nmain()\n",
+        "fn main() {\n    b := (0..3) == [0, 1, 2]\n    print(b)\n}\nmain()\n",
         "Range",
     );
     // A list parameter does not take a range; the old laundering as `List[int]` is gone.
     entry_rejects(
-        "fn total(xs: List[int]) -> int:\n    return 0\nfn main():\n    print(total(0..4))\nmain()\n",
+        "fn total(xs: List[int]) -> int {\n    return 0\n}\nfn main() {\n    print(total(0..4))\n}\nmain()\n",
         "Range",
     );
     entry_rejects(
-        "fn main():\n    y: str = 0..3\n    print(y)\nmain()\n",
+        "fn main() {\n    y: str = 0..3\n    print(y)\n}\nmain()\n",
         "Range",
     );
     // No `r[i]`, no `r[a..b]` (owner answer 4).
-    entry_rejects("fn main():\n    print((0..10)[2])\nmain()\n", "Range");
+    entry_rejects("fn main() {\n    print((0..10)[2])\n}\nmain()\n", "Range");
 }
 
 /// The sanctioned positions — the ONLY three places a `Range` expr reaches the compiler
@@ -1223,32 +1243,32 @@ fn range_in_value_position_is_a_value() {
 #[test]
 fn range_sanctioned_positions_still_check() {
     // for-iterable: literal bounds, a call in the bound, parens, expression bounds.
-    entry_ok("fn main():\n    for i in 0..10:\n        print(i)\nmain()\n");
+    entry_ok("fn main() {\n    for i in 0..10 {\n        print(i)\n    }\n}\nmain()\n");
     entry_ok(
-        "fn main():\n    xs := [1, 2, 3]\n    for i in 0..xs.len():\n        print(xs[i])\nmain()\n",
+        "fn main() {\n    xs := [1, 2, 3]\n    for i in 0..xs.len() {\n        print(xs[i])\n    }\n}\nmain()\n",
     );
-    entry_ok("fn main():\n    for i in (0..3):\n        print(i)\nmain()\n");
+    entry_ok("fn main() {\n    for i in (0..3) {\n        print(i)\n    }\n}\nmain()\n");
     entry_ok(
-        "fn main():\n    a := 1\n    b := a + 4\n    for i in a..b:\n        print(i)\nmain()\n",
+        "fn main() {\n    a := 1\n    b := a + 4\n    for i in a..b {\n        print(i)\n    }\n}\nmain()\n",
     );
     // comprehension-clause iterable: plain, guarded, nested, map- and set-comprehension.
-    entry_ok("fn main():\n    print([i for i in 0..3])\nmain()\n");
-    entry_ok("fn main():\n    print([i for i in 0..10 if i % 2 == 0])\nmain()\n");
+    entry_ok("fn main() {\n    print([i for i in 0..3])\n}\nmain()\n");
+    entry_ok("fn main() {\n    print([i for i in 0..10 if i % 2 == 0])\n}\nmain()\n");
     entry_ok(
-        "fn main():\n    print([x * y for x in 1..4 if x % 2 == 1 for y in [10, 20]])\nmain()\n",
+        "fn main() {\n    print([x * y for x in 1..4 if x % 2 == 1 for y in [10, 20]])\n}\nmain()\n",
     );
-    entry_ok("fn main():\n    print({i: i * i for i in 0..3})\nmain()\n");
-    entry_ok("fn main():\n    print({i % 3 for i in 0..9})\nmain()\n");
+    entry_ok("fn main() {\n    print({i: i * i for i in 0..3})\n}\nmain()\n");
+    entry_ok("fn main() {\n    print({i % 3 for i in 0..9})\n}\nmain()\n");
     // match range PATTERNS (`Pattern::Range`, never reaches `infer_kind`), incl. negative bounds.
     entry_ok(
-        "fn grade(n: int) -> str:\n    match n:\n        0..60: return \"F\"\n        60..90: return \"B\"\n        _: return \"A\"\nfn main():\n    print(grade(70))\nmain()\n",
+        "fn grade(n: int) -> str {\n    match n {\n        0..60 { return \"F\" }\n        60..90 { return \"B\" }\n        _ { return \"A\" }\n    }\n}\nfn main() {\n    print(grade(70))\n}\nmain()\n",
     );
     entry_ok(
-        "fn side(n: int) -> str:\n    match n:\n        -10..-5: return \"lo\"\n        _: return \"hi\"\nfn main():\n    print(side(-7))\nmain()\n",
+        "fn side(n: int) -> str {\n    match n {\n        -10..-5 { return \"lo\" }\n        _ { return \"hi\" }\n    }\n}\nfn main() {\n    print(side(-7))\n}\nmain()\n",
     );
     // the documented escape hatch: `range(a, b)` really does materialize a `List[int]`.
     entry_ok(
-        "fn main():\n    xs: List[int] = List.from_iter(0..3)\n    print(Set.from_iter(0..3).len() + xs.len())\nmain()\n",
+        "fn main() {\n    xs: List[int] = List.from_iter(0..3)\n    print(Set.from_iter(0..3).len() + xs.len())\n}\nmain()\n",
     );
 }
 
@@ -1265,7 +1285,7 @@ fn bytes_native_seam_takes_bytes_only_bytearray_needs_an_explicit_convert() {
         ("io.write_bytes(\"/dev/null\", ba)", "write_bytes"),
     ] {
         let errs = check_entry(&format!(
-            "import std.crypto\nimport std.encoding\nimport std.io\n\nfn main():\n    ba := bytearray.from_iter(b\"hi\")\n    print({call})\nmain()\n"
+            "import std.crypto\nimport std.encoding\nimport std.io\n\nfn main() {{\n    ba := bytearray.from_iter(b\"hi\")\n    print({call})\n}}\nmain()\n"
         ));
         assert!(
             errs.iter()
@@ -1275,7 +1295,7 @@ fn bytes_native_seam_takes_bytes_only_bytearray_needs_an_explicit_convert() {
     }
     // Socket.write_bytes too (the same rule on the VM-intercepted method sig).
     let errs = check_entry(
-        "import std.net\n\nfn go(sock: net.Socket) -> int!:\n    ba := bytearray.from_iter(b\"hi\")\n    n := sock.write_bytes(ba)?\n    return ?n\n\nfn main():\n    pass\nmain()\n",
+        "import std.net\n\nfn go(sock: net.Socket) -> int! {\n    ba := bytearray.from_iter(b\"hi\")\n    n := sock.write_bytes(ba)?\n    return ?n\n}\n\nfn main() {}\nmain()\n",
     );
     assert!(
         errs.iter()
@@ -1284,10 +1304,10 @@ fn bytes_native_seam_takes_bytes_only_bytearray_needs_an_explicit_convert() {
     );
     // …and `bytes(ba)` is the documented convert — it type-checks everywhere the seam takes bytes.
     entry_ok(
-        "import std.crypto\nimport std.encoding\nimport std.io\n\nfn main():\n    ba := bytearray.from_iter(b\"hi\")\n    print(crypto.sha256_bytes(bytes.from_iter(ba)))\n    print(encoding.base64_encode_bytes(bytes.from_iter(ba)))\n    match io.write_bytes(\"/dev/null\", bytes.from_iter(ba)):\n        ?_: pass\n        !e: print(e.error())\nmain()\n",
+        "import std.crypto\nimport std.encoding\nimport std.io\n\nfn main() {\n    ba := bytearray.from_iter(b\"hi\")\n    print(crypto.sha256_bytes(bytes.from_iter(ba)))\n    print(encoding.base64_encode_bytes(bytes.from_iter(ba)))\n    match io.write_bytes(\"/dev/null\", bytes.from_iter(ba)) {\n        ?_ {}\n        !e: print(e.error())\n    }\n}\nmain()\n",
     );
     entry_ok(
-        "import std.net\n\nfn go(sock: net.Socket) -> int!:\n    ba := bytearray.from_iter(b\"hi\")\n    n := sock.write_bytes(bytes.from_iter(ba))?\n    return ?n\n\nfn main():\n    pass\nmain()\n",
+        "import std.net\n\nfn go(sock: net.Socket) -> int! {\n    ba := bytearray.from_iter(b\"hi\")\n    n := sock.write_bytes(bytes.from_iter(ba))?\n    return ?n\n}\n\nfn main() {}\nmain()\n",
     );
 }
 
@@ -1298,7 +1318,7 @@ fn bytes_native_seam_takes_bytes_only_bytearray_needs_an_explicit_convert() {
 #[test]
 fn contains_protocol_struct_ok() {
     ok(
-        "import Contains from std.ops\nstruct Bag(Contains[int]):\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn main():\n    b := Bag([1])\n    print(2 in b)\nmain()\n",
+        "import Contains from std.ops\nstruct Bag(Contains[int]) {\n    xs: List[int]\n    fn contains(self, item: int) -> bool {\n        return false\n    }\n}\nfn main() {\n    b := Bag([1])\n    print(2 in b)\n}\nmain()\n",
     );
 }
 
@@ -1306,7 +1326,7 @@ fn contains_protocol_struct_ok() {
 #[test]
 fn contains_item_type_mismatch_rejects() {
     rejects(
-        "import Contains from std.ops\nstruct Bag(Contains[int]):\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn main():\n    b := Bag([1])\n    print(\"s\" in b)\nmain()\n",
+        "import Contains from std.ops\nstruct Bag(Contains[int]) {\n    xs: List[int]\n    fn contains(self, item: int) -> bool {\n        return false\n    }\n}\nfn main() {\n    b := Bag([1])\n    print(\"s\" in b)\n}\nmain()\n",
         "membership",
     );
 }
@@ -1316,7 +1336,7 @@ fn contains_item_type_mismatch_rejects() {
 #[test]
 fn contains_missing_method_rejects_with_hint() {
     rejects(
-        "struct NoC:\n    n: int\nfn main():\n    print(2 in NoC(0))\nmain()\n",
+        "struct NoC {\n    n: int\n}\nfn main() {\n    print(2 in NoC(0))\n}\nmain()\n",
         "contains",
     );
 }
@@ -1326,7 +1346,7 @@ fn contains_missing_method_rejects_with_hint() {
 #[test]
 fn contains_wrong_return_rejects_with_hint() {
     rejects(
-        "struct Bag:\n    n: int\n    fn contains(self, item: int) -> int:\n        return 0\nfn main():\n    print(2 in Bag(0))\nmain()\n",
+        "struct Bag {\n    n: int\n    fn contains(self, item: int) -> int {\n        return 0\n    }\n}\nfn main() {\n    print(2 in Bag(0))\n}\nmain()\n",
         "contains",
     );
 }
@@ -1338,10 +1358,10 @@ fn contains_generic_struct_substitutes_item() {
     // `Box[T]`'s own `contains` body compares `x == self.v`, both `T` — W7-53 requires `T: Eq` at
     // the struct's OWN declaration, same as a generic fn.
     ok(
-        "import Eq from std.cmp\nimport Contains from std.ops\nstruct Box[T: Eq](Contains[T]):\n    v: T\n    fn contains(self, item: T) -> bool:\n        return item == self.v\nfn main():\n    print(2 in Box[int](5))\nmain()\n",
+        "import Eq from std.cmp\nimport Contains from std.ops\nstruct Box[T: Eq](Contains[T]) {\n    v: T\n    fn contains(self, item: T) -> bool {\n        return item == self.v\n    }\n}\nfn main() {\n    print(2 in Box[int](5))\n}\nmain()\n",
     );
     rejects(
-        "import Eq from std.cmp\nimport Contains from std.ops\nstruct Box[T: Eq](Contains[T]):\n    v: T\n    fn contains(self, item: T) -> bool:\n        return item == self.v\nfn main():\n    print(\"s\" in Box[int](5))\nmain()\n",
+        "import Eq from std.cmp\nimport Contains from std.ops\nstruct Box[T: Eq](Contains[T]) {\n    v: T\n    fn contains(self, item: T) -> bool {\n        return item == self.v\n    }\n}\nfn main() {\n    print(\"s\" in Box[int](5))\n}\nmain()\n",
         "membership",
     );
 }
@@ -1352,10 +1372,10 @@ fn contains_generic_struct_substitutes_item() {
 #[test]
 fn contains_through_bound_ok_and_item_mismatch_rejects() {
     ok(
-        "import Contains from std.ops\nstruct Bag(Contains[int]):\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn has[C: Contains[int]](c: C, n: int) -> bool:\n    return n in c\nfn main():\n    print(has(Bag([1]), 1))\nmain()\n",
+        "import Contains from std.ops\nstruct Bag(Contains[int]) {\n    xs: List[int]\n    fn contains(self, item: int) -> bool {\n        return false\n    }\n}\nfn has[C: Contains[int]](c: C, n: int) -> bool {\n    return n in c\n}\nfn main() {\n    print(has(Bag([1]), 1))\n}\nmain()\n",
     );
     rejects(
-        "import Contains from std.ops\nstruct Bag(Contains[int]):\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return false\nfn has[C: Contains[int]](c: C, s: str) -> bool:\n    return s in c\nfn main():\n    print(has(Bag([1]), \"x\"))\nmain()\n",
+        "import Contains from std.ops\nstruct Bag(Contains[int]) {\n    xs: List[int]\n    fn contains(self, item: int) -> bool {\n        return false\n    }\n}\nfn has[C: Contains[int]](c: C, s: str) -> bool {\n    return s in c\n}\nfn main() {\n    print(has(Bag([1]), \"x\"))\n}\nmain()\n",
         "membership",
     );
 }
@@ -1369,12 +1389,12 @@ fn contains_through_bound_ok_and_item_mismatch_rejects() {
 #[test]
 fn channel_of_any_protocol_existential_is_sendable() {
     entry_ok(
-        "protocol Drawable:\n    fn draw(self) -> str\nc := Channel[Drawable]()\nprint(\"x\")\n",
+        "protocol Drawable {\n    fn draw(self) -> str\n}\nc := Channel[Drawable]()\nprint(\"x\")\n",
     );
     entry_ok("import std.concurrency\nc := Channel[int!]()\nprint(\"x\")\n");
     entry_ok("import std.concurrency\nc := Channel[Error]()\nprint(\"x\")\n");
     entry_ok(
-        "import std.concurrency\nprotocol NS:\n    fn tag(self) -> int\nc := Channel[NS]()\nprint(\"x\")\n",
+        "import std.concurrency\nprotocol NS {\n    fn tag(self) -> int\n}\nc := Channel[NS]()\nprint(\"x\")\n",
     );
 }
 
@@ -1385,15 +1405,15 @@ fn channel_of_any_protocol_existential_is_sendable() {
 fn protocol_existential_crosses_tasks() {
     // Bare `Channel[UserProto]()` type-checks.
     entry_ok(
-        "protocol Drawable:\n    fn draw(self) -> str\nc := Channel[Drawable]()\nprint(\"x\")\n",
+        "protocol Drawable {\n    fn draw(self) -> str\n}\nc := Channel[Drawable]()\nprint(\"x\")\n",
     );
     // A protocol-typed struct field carried as a channel element type-checks.
     entry_ok(
-        "protocol Drawable:\n    fn draw(self) -> str\nstruct H:\n    f: Drawable\nc := Channel[H]()\nprint(\"x\")\n",
+        "protocol Drawable {\n    fn draw(self) -> str\n}\nstruct H {\n    f: Drawable\n}\nc := Channel[H]()\nprint(\"x\")\n",
     );
     // A protocol-typed spawn arg type-checks.
     entry_ok(
-        "protocol Drawable:\n    fn draw(self) -> str\nstruct Sq(Drawable):\n    fn draw(self) -> str:\n        return \"sq\"\nfn use_it(d: Drawable):\n    print(d.draw())\nfn main():\n    parallel:\n        spawn use_it(Sq())\nmain()\n",
+        "protocol Drawable {\n    fn draw(self) -> str\n}\nstruct Sq(Drawable) {\n    fn draw(self) -> str {\n        return \"sq\"\n    }\n}\nfn use_it(d: Drawable) {\n    print(d.draw())\n}\nfn main() {\n    parallel {\n        spawn use_it(Sq())\n    }\n}\nmain()\n",
     );
 }
 
@@ -1406,7 +1426,7 @@ fn protocol_existential_crosses_tasks() {
 #[test]
 fn channel_send_sendable_error_literal_ok() {
     entry_ok(
-        "import std.concurrency\nprotocol Odd:\n    fn tag(self) -> int\nstruct Impl(Odd):\n    fn tag(self) -> int:\n        return 1\nstruct GErr(Error):\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nc := Channel[int!]()\nc.send(!GErr(Impl()))\n",
+        "import std.concurrency\nprotocol Odd {\n    fn tag(self) -> int\n}\nstruct Impl(Odd) {\n    fn tag(self) -> int {\n        return 1\n    }\n}\nstruct GErr(Error) {\n    w: Odd\n    fn error(self) -> str {\n        return \"x\"\n    }\n}\nc := Channel[int!]()\nc.send(!GErr(Impl()))\n",
     );
 }
 
@@ -1418,7 +1438,7 @@ fn channel_send_sendable_error_literal_ok() {
 #[test]
 fn recover_try_sendable_error_ok() {
     entry_ok(
-        "protocol Odd:\n    fn tag(self) -> int\nstruct Impl(Odd):\n    fn tag(self) -> int:\n        return 1\nstruct GErr(Error):\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nfn bar(x: int) -> int!GErr:\n    if x == 0:\n        return ?1\n    return !GErr(Impl())\nfn main():\n    r := recover: bar(1)?\n    print(\"unreached\")\nmain()\n",
+        "protocol Odd {\n    fn tag(self) -> int\n}\nstruct Impl(Odd) {\n    fn tag(self) -> int {\n        return 1\n    }\n}\nstruct GErr(Error) {\n    w: Odd\n    fn error(self) -> str {\n        return \"x\"\n    }\n}\nfn bar(x: int) -> int!GErr {\n    if x == 0 {\n        return ?1\n    }\n    return !GErr(Impl())\n}\nfn main() {\n    r := recover: bar(1)?\n    print(\"unreached\")\n}\nmain()\n",
     );
 }
 
@@ -1429,7 +1449,7 @@ fn recover_try_sendable_error_ok() {
 #[test]
 fn explicit_bang_annotation_over_sendable_error_ok() {
     entry_ok(
-        "protocol Odd:\n    fn tag(self) -> int\nstruct Impl(Odd):\n    fn tag(self) -> int:\n        return 1\nstruct GErr(Error):\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nfn f(x: int) -> int!:\n    if x == 0:\n        return ?1\n    return !GErr(Impl())\nprint(\"x\")\n",
+        "protocol Odd {\n    fn tag(self) -> int\n}\nstruct Impl(Odd) {\n    fn tag(self) -> int {\n        return 1\n    }\n}\nstruct GErr(Error) {\n    w: Odd\n    fn error(self) -> str {\n        return \"x\"\n    }\n}\nfn f(x: int) -> int! {\n    if x == 0 {\n        return ?1\n    }\n    return !GErr(Impl())\n}\nprint(\"x\")\n",
     );
 }
 
@@ -1441,7 +1461,7 @@ fn explicit_bang_annotation_over_sendable_error_ok() {
 #[test]
 fn generic_fn_sendable_err_instantiation_ok_at_channel_send() {
     entry_ok(
-        "import std.concurrency\nprotocol Odd:\n    fn tag(self) -> int\nstruct Impl(Odd):\n    fn tag(self) -> int:\n        return 1\nstruct GErr(Error):\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nfn wrap[E: Error](e: E) -> int!E:\n    return !e\nc := Channel[int!]()\nc.send(wrap(GErr(Impl())))\nprint(\"x\")\n",
+        "import std.concurrency\nprotocol Odd {\n    fn tag(self) -> int\n}\nstruct Impl(Odd) {\n    fn tag(self) -> int {\n        return 1\n    }\n}\nstruct GErr(Error) {\n    w: Odd\n    fn error(self) -> str {\n        return \"x\"\n    }\n}\nfn wrap[E: Error](e: E) -> int!E {\n    return !e\n}\nc := Channel[int!]()\nc.send(wrap(GErr(Impl())))\nprint(\"x\")\n",
     );
 }
 
@@ -1454,7 +1474,7 @@ fn generic_fn_sendable_err_instantiation_ok_at_channel_send() {
 #[test]
 fn three_branch_mixed_error_inference_ok() {
     entry_ok(
-        "protocol Odd:\n    fn tag(self) -> int\nstruct Impl(Odd):\n    fn tag(self) -> int:\n        return 1\nstruct GErr(Error):\n    w: Odd\n    fn error(self) -> str:\n        return \"x\"\nstruct EA(Error):\n    fn error(self) -> str:\n        return \"a\"\nstruct EB(Error):\n    fn error(self) -> str:\n        return \"b\"\nfn f(x: int) -> int!:\n    if x == 0:\n        return ?1\n    elif x == 1:\n        return !EA()\n    elif x == 2:\n        return !GErr(Impl())\n    else:\n        return !EB()\nprint(\"x\")\n",
+        "protocol Odd {\n    fn tag(self) -> int\n}\nstruct Impl(Odd) {\n    fn tag(self) -> int {\n        return 1\n    }\n}\nstruct GErr(Error) {\n    w: Odd\n    fn error(self) -> str {\n        return \"x\"\n    }\n}\nstruct EA(Error) {\n    fn error(self) -> str {\n        return \"a\"\n    }\n}\nstruct EB(Error) {\n    fn error(self) -> str {\n        return \"b\"\n    }\n}\nfn f(x: int) -> int! {\n    if x == 0 {\n        return ?1\n    } elif x == 1 {\n        return !EA()\n    } elif x == 2 {\n        return !GErr(Impl())\n    } else {\n        return !EB()\n    }\n}\nprint(\"x\")\n",
     );
 }
 
@@ -1463,16 +1483,16 @@ fn three_branch_mixed_error_inference_ok() {
 #[test]
 fn generic_fn_over_native_handles_infers_param() {
     entry_ok(
-        "import Shared from std.concurrency\nfn peek[T](s: Shared[T]) -> T:\n    return s.get()\nx := peek(Shared(9))\nprint(x)\n",
+        "import Shared from std.concurrency\nfn peek[T](s: Shared[T]) -> T {\n    return s.get()\n}\nx := peek(Shared(9))\nprint(x)\n",
     );
     entry_ok(
-        "import std.concurrency\nfn first[T](c: Channel[T]) -> T:\n    v := c.recv() else: panic(\"c closed\")\n    return v\nch := Channel[int]()\nch.send(1)\nprint(first(ch))\n",
+        "import std.concurrency\nfn first[T](c: Channel[T]) -> T {\n    v := c.recv() else: panic(\"c closed\")\n    return v\n}\nch := Channel[int]()\nch.send(1)\nprint(first(ch))\n",
     );
     entry_ok(
-        "import Atomic, StructuralEq from std.concurrency\nfn look[T: StructuralEq](a: Atomic[T]) -> T:\n    return a.load()\nprint(look(Atomic(3)))\n",
+        "import Atomic, StructuralEq from std.concurrency\nfn look[T: StructuralEq](a: Atomic[T]) -> T {\n    return a.load()\n}\nprint(look(Atomic(3)))\n",
     );
     entry_ok(
-        "import RwShared from std.concurrency\nfn peekrw[T](s: RwShared[T]) -> T:\n    return s.get()\nprint(peekrw(RwShared(4)))\n",
+        "import RwShared from std.concurrency\nfn peekrw[T](s: RwShared[T]) -> T {\n    return s.get()\n}\nprint(peekrw(RwShared(4)))\n",
     );
 }
 
@@ -1481,7 +1501,7 @@ fn generic_fn_over_native_handles_infers_param() {
 #[test]
 fn generic_wrapper_struct_holding_channel_substitutes() {
     entry_ok(
-        "import std.concurrency\nstruct Box[T]:\n    ch: Channel[T]\nfn main():\n    b := Box(Channel[int]())\n    b.ch.send(7)\n    x: int = b.ch.recv() else: panic(\"ch closed\")\n    print(x)\nmain()\n",
+        "import std.concurrency\nstruct Box[T] {\n    ch: Channel[T]\n}\nfn main() {\n    b := Box(Channel[int]())\n    b.ch.send(7)\n    x: int = b.ch.recv() else: panic(\"ch closed\")\n    print(x)\n}\nmain()\n",
     );
 }
 
@@ -1501,7 +1521,7 @@ fn atomic_add_mismatch_no_collection_hint() {
     );
     // Set.insert's collection hint STILL fires (a Set first-use-pinned to int, mismatched later insert).
     rejects(
-        "fn main():\n    s := Set()\n    s.insert(1)\n    s.insert(\"x\")\nmain()\n",
+        "fn main() {\n    s := Set()\n    s.insert(1)\n    s.insert(\"x\")\n}\nmain()\n",
         "argument 1 of 'insert': expected int, found str",
     );
 }
@@ -1523,9 +1543,9 @@ fn ref_surface_removed_fails_to_compile() {
         }
     }
     for src in [
-        "import std.ref\nfn main():\n    print(1)\nmain()\n",
-        "fn main():\n    x: ref int = 0\n    print(x)\nmain()\n",
-        "fn main():\n    x: Ref[int] = 0\n    print(x)\nmain()\n",
+        "import std.ref\nfn main() {\n    print(1)\n}\nmain()\n",
+        "fn main() {\n    x: ref int = 0\n    print(x)\n}\nmain()\n",
+        "fn main() {\n    x: Ref[int] = 0\n    print(x)\n}\nmain()\n",
     ] {
         let msg = compile_fails(src);
         assert!(!msg.is_empty(), "expected a compile error for: {src:?}");
@@ -1561,17 +1581,19 @@ fn rwshared_readview_fold_turbofish_ok() {
     entry_ok(
         "import std.concurrency\n\
          import ConcurrentList, ConcurrentMap from std.concurrency.collection\n\
-         fn main():\n\
+         fn main() {\n\
          \x20   rw := ConcurrentList(concurrency.RwShared([1, 2, 3]))\n\
          \x20   print(rw.fold[int](0, fn(a, x): a + x))\n\
+         }\n\
          main()\n",
     );
     entry_ok(
         "import std.concurrency\n\
          import ConcurrentList, ConcurrentMap from std.concurrency.collection\n\
-         fn main():\n\
+         fn main() {\n\
          \x20   m := ConcurrentMap(concurrency.RwShared({\"a\": 1}))\n\
          \x20   print(m.fold_entries[int](0, fn(a, k, v): a + v))\n\
+         }\n\
          main()\n",
     );
 }
@@ -1582,9 +1604,10 @@ fn rwshared_readview_fold_turbofish_ok() {
 fn rwshared_readview_nongeneric_method_turbofish_rejected() {
     rejects(
         "import RwShared from std.concurrency\n\
-         fn main():\n\
+         fn main() {\n\
          \x20   rw := RwShared([1, 2, 3])\n\
          \x20   print(rw.len[int]())\n\
+         }\n\
          main()\n",
         "takes no type argument(s)",
     );
@@ -1597,11 +1620,12 @@ fn rwshared_readview_nongeneric_method_turbofish_rejected() {
 fn executor_bodied_generic_method_infers_from_closure() {
     entry_ok(
         "import Executor from std.concurrency.executor\n\
-         fn main():\n\
+         fn main() {\n\
          \x20   ex := Executor.new(1)\n\
          \x20   t := ex.submit(fn(_) -> int: 5)\n\
          \x20   ex.shutdown()\n\
          \x20   print(t.get())\n\
+         }\n\
          main()\n",
     );
 }
@@ -1614,7 +1638,7 @@ fn executor_bodied_generic_method_infers_from_closure() {
 #[test]
 fn module_global_of_fn_type_is_callable_qualified() {
     files_ok(&[
-        ("k.chz", "fn one() -> int:\n    return 1\n"),
+        ("k.chz", "fn one() -> int {\n    return 1\n}\n"),
         ("l.chz", "import k\nBARE := k.one\n"),
         (
             "main.chz",
@@ -1629,7 +1653,7 @@ fn module_global_of_fn_type_is_callable_qualified() {
 fn module_global_fn_value_call_still_checks_args() {
     files_reject(
         &[
-            ("k.chz", "fn one() -> int:\n    return 1\n"),
+            ("k.chz", "fn one() -> int {\n    return 1\n}\n"),
             ("l.chz", "import k\nBARE := k.one\n"),
             ("main.chz", "import l\nprint(l.BARE(5))\n"),
         ],
@@ -1637,7 +1661,7 @@ fn module_global_fn_value_call_still_checks_args() {
     );
     files_reject(
         &[
-            ("k.chz", "fn twice(n: int) -> int:\n    return n * 2\n"),
+            ("k.chz", "fn twice(n: int) -> int {\n    return n * 2\n}\n"),
             ("l.chz", "import k\nTW := k.twice\n"),
             ("main.chz", "import l\nprint(l.TW(\"x\"))\n"),
         ],
@@ -1647,7 +1671,10 @@ fn module_global_fn_value_call_still_checks_args() {
     // declared-fn spelling of the same call below: no int ever widens into a `float` slot.
     files_reject(
         &[
-            ("k.chz", "fn half(x: float) -> float:\n    return x / 2.0\n"),
+            (
+                "k.chz",
+                "fn half(x: float) -> float {\n    return x / 2.0\n}\n",
+            ),
             ("l.chz", "import k\nFL := k.half\n"),
             ("main.chz", "import l\nprint(l.FL(2))\n"),
         ],
@@ -1655,13 +1682,19 @@ fn module_global_fn_value_call_still_checks_args() {
     );
     files_reject(
         &[
-            ("k.chz", "fn half(x: float) -> float:\n    return x / 2.0\n"),
+            (
+                "k.chz",
+                "fn half(x: float) -> float {\n    return x / 2.0\n}\n",
+            ),
             ("main.chz", "import k\nprint(k.half(2))\n"),
         ],
         "write 1.0",
     );
     files_ok(&[
-        ("k.chz", "fn half(x: float) -> float:\n    return x / 2.0\n"),
+        (
+            "k.chz",
+            "fn half(x: float) -> float {\n    return x / 2.0\n}\n",
+        ),
         ("main.chz", "import k\nprint(k.half(2.0))\n"),
     ]);
 }
@@ -1672,7 +1705,7 @@ fn module_global_fn_value_call_still_checks_args() {
 #[test]
 fn module_unknown_typed_member_call_does_not_cascade() {
     let errs = check_files(&[
-        ("k.chz", "fn one() -> int:\n    return 1\n"),
+        ("k.chz", "fn one() -> int {\n    return 1\n}\n"),
         ("l.chz", "import k\nX := k.nope\n"),
         ("main.chz", "import l\nprint(l.X())\n"),
     ]);
@@ -1717,11 +1750,11 @@ fn protocol_reachable_via_qualified_path() {
     files_ok(&[
         (
             "shapes.chz",
-            "protocol Drawable:\n    fn draw(self) -> str\n",
+            "protocol Drawable {\n    fn draw(self) -> str\n}\n",
         ),
         (
             "main.chz",
-            "import shapes\nfn describe(d: shapes.Drawable) -> str:\n    return d.draw()\n",
+            "import shapes\nfn describe(d: shapes.Drawable) -> str {\n    return d.draw()\n}\n",
         ),
     ]);
 }
@@ -1732,11 +1765,11 @@ fn protocol_reachable_via_named_import() {
     files_ok(&[
         (
             "shapes.chz",
-            "protocol Drawable:\n    fn draw(self) -> str\n",
+            "protocol Drawable {\n    fn draw(self) -> str\n}\n",
         ),
         (
             "main.chz",
-            "import Drawable from shapes\nfn describe(d: Drawable) -> str:\n    return d.draw()\n",
+            "import Drawable from shapes\nfn describe(d: Drawable) -> str {\n    return d.draw()\n}\n",
         ),
     ]);
 }
@@ -1747,11 +1780,11 @@ fn protocol_named_import_alias_binds_the_protocol() {
     files_ok(&[
         (
             "shapes.chz",
-            "protocol Drawable:\n    fn draw(self) -> str\n",
+            "protocol Drawable {\n    fn draw(self) -> str\n}\n",
         ),
         (
             "main.chz",
-            "import Drawable as D from shapes\nfn describe(d: D) -> str:\n    return d.draw()\n",
+            "import Drawable as D from shapes\nfn describe(d: D) -> str {\n    return d.draw()\n}\n",
         ),
     ]);
 }
@@ -1762,20 +1795,20 @@ fn protocol_named_import_alias_binds_the_protocol() {
 fn protocol_generic_qualified_arity_mirrors_the_bare_form() {
     let shapes = (
         "shapes.chz",
-        "protocol Container[T]:\n    fn get(self) -> T\n",
+        "protocol Container[T] {\n    fn get(self) -> T\n}\n",
     );
     files_ok(&[
         shapes,
         (
             "main.chz",
-            "import shapes\nfn f(c: shapes.Container[int]) -> int:\n    return c.get()\n",
+            "import shapes\nfn f(c: shapes.Container[int]) -> int {\n    return c.get()\n}\n",
         ),
     ]);
     files_ok(&[
         shapes,
         (
             "main.chz",
-            "import shapes\nfn f(c: shapes.Container) -> int:\n    return 1\n",
+            "import shapes\nfn f(c: shapes.Container) -> int {\n    return 1\n}\n",
         ),
     ]);
     files_reject(
@@ -1783,7 +1816,7 @@ fn protocol_generic_qualified_arity_mirrors_the_bare_form() {
             shapes,
             (
                 "main.chz",
-                "import shapes\nfn f(c: shapes.Container[int, str]) -> int:\n    return 1\n",
+                "import shapes\nfn f(c: shapes.Container[int, str]) -> int {\n    return 1\n}\n",
             ),
         ],
         "expects 1 type argument(s), got 2",
@@ -1797,11 +1830,11 @@ fn protocol_with_a_static_method_stays_bound_only_when_qualified() {
         &[
             (
                 "shapes.chz",
-                "protocol Maker:\n    fn make(x: int) -> int\n",
+                "protocol Maker {\n    fn make(x: int) -> int\n}\n",
             ),
             (
                 "main.chz",
-                "import shapes\nfn f(m: shapes.Maker) -> int:\n    return 1\n",
+                "import shapes\nfn f(m: shapes.Maker) -> int {\n    return 1\n}\n",
             ),
         ],
         "has a static method and can only be used as a bound",
@@ -1813,7 +1846,7 @@ fn protocol_with_a_static_method_stays_bound_only_when_qualified() {
 fn protocol_export_does_not_widen_a_missing_member() {
     let shapes = (
         "shapes.chz",
-        "protocol Drawable:\n    fn draw(self) -> str\n",
+        "protocol Drawable {\n    fn draw(self) -> str\n}\n",
     );
     files_reject(
         &[shapes, ("main.chz", "import Nope from shapes\n")],
@@ -1824,7 +1857,7 @@ fn protocol_export_does_not_widen_a_missing_member() {
             shapes,
             (
                 "main.chz",
-                "import shapes\nfn f(x: shapes.Nope) -> int:\n    return 1\n",
+                "import shapes\nfn f(x: shapes.Nope) -> int {\n    return 1\n}\n",
             ),
         ],
         "module 'shapes' has no type 'Nope'",
@@ -1838,7 +1871,7 @@ fn protocol_is_still_not_a_value() {
         &[
             (
                 "shapes.chz",
-                "protocol Drawable:\n    fn draw(self) -> str\n",
+                "protocol Drawable {\n    fn draw(self) -> str\n}\n",
             ),
             ("main.chz", "import shapes\nd := shapes.Drawable(1)\n"),
         ],
@@ -1853,8 +1886,14 @@ fn protocol_is_still_not_a_value() {
 #[test]
 fn same_protocol_name_in_two_modules_does_not_conflict() {
     files_ok(&[
-        ("a.chz", "protocol Drawable:\n    fn draw(self) -> str\n"),
-        ("b.chz", "protocol Drawable:\n    fn draw(self) -> str\n"),
+        (
+            "a.chz",
+            "protocol Drawable {\n    fn draw(self) -> str\n}\n",
+        ),
+        (
+            "b.chz",
+            "protocol Drawable {\n    fn draw(self) -> str\n}\n",
+        ),
         ("main.chz", "import a\nimport b\nprint(1)\n"),
     ]);
 }
@@ -1864,16 +1903,21 @@ fn same_protocol_name_in_two_modules_does_not_conflict() {
 /// and rejected against a bound importing `b`'s `Drawable` (which additionally requires `paint`).
 #[test]
 fn two_modules_same_protocol_name_are_distinct_types() {
-    let a = ("a.chz", "protocol Drawable:\n    fn draw(self) -> str\n");
-    let b = ("b.chz", "protocol Drawable:\n    fn paint(self) -> str\n");
-    let dot =
-        "struct Dot(Drawable):\n    n: int\n    fn draw(self) -> str:\n        return \"dot\"\n";
+    let a = (
+        "a.chz",
+        "protocol Drawable {\n    fn draw(self) -> str\n}\n",
+    );
+    let b = (
+        "b.chz",
+        "protocol Drawable {\n    fn paint(self) -> str\n}\n",
+    );
+    let dot = "struct Dot(Drawable) {\n    n: int\n    fn draw(self) -> str {\n        return \"dot\"\n    }\n}\n";
     files_ok(&[
         a,
         (
             "main.chz",
             &format!(
-                "import Drawable from a\n{dot}\nfn show[T: Drawable](x: T):\n    print(x.draw())\nshow(Dot(1))\n"
+                "import Drawable from a\n{dot}\nfn show[T: Drawable](x: T) {{\n    print(x.draw())\n}}\nshow(Dot(1))\n"
             ),
         ),
     ]);
@@ -1883,7 +1927,7 @@ fn two_modules_same_protocol_name_are_distinct_types() {
             (
                 "main.chz",
                 &format!(
-                    "import Drawable from b\n{dot}\nfn show[T: Drawable](x: T):\n    print(x.draw())\nshow(Dot(1))\n"
+                    "import Drawable from b\n{dot}\nfn show[T: Drawable](x: T) {{\n    print(x.draw())\n}}\nshow(Dot(1))\n"
                 ),
             ),
         ],
@@ -1898,10 +1942,13 @@ fn two_modules_same_protocol_name_are_distinct_types() {
 fn protocol_is_not_visible_bare_without_an_import() {
     files_reject(
         &[
-            ("a.chz", "protocol Drawable:\n    fn draw(self) -> str\n"),
+            (
+                "a.chz",
+                "protocol Drawable {\n    fn draw(self) -> str\n}\n",
+            ),
             (
                 "main.chz",
-                "import a\nfn f(d: Drawable) -> str:\n    return d.draw()\n",
+                "import a\nfn f(d: Drawable) -> str {\n    return d.draw()\n}\n",
             ),
         ],
         "unknown type 'Drawable'",
@@ -1915,7 +1962,7 @@ fn same_module_duplicate_protocol_is_still_an_error() {
     files_reject(
         &[(
             "main.chz",
-            "protocol Drawable:\n    fn draw(self) -> str\n\nprotocol Drawable:\n    fn draw(self) -> str\n",
+            "protocol Drawable {\n    fn draw(self) -> str\n}\n\nprotocol Drawable {\n    fn draw(self) -> str\n}\n",
         )],
         "protocol 'Drawable' is already defined",
     );
@@ -1928,11 +1975,11 @@ fn std_protocol_import_in_two_modules_names_one_protocol() {
     files_ok(&[
         (
             "a.chz",
-            "import Eq from std.cmp\nfn pick[T: Eq](x: T, y: T) -> T:\n    return x\n",
+            "import Eq from std.cmp\nfn pick[T: Eq](x: T, y: T) -> T {\n    return x\n}\n",
         ),
         (
             "b.chz",
-            "import Eq from std.cmp\nfn pick[T: Eq](x: T, y: T) -> T:\n    return x\n",
+            "import Eq from std.cmp\nfn pick[T: Eq](x: T, y: T) -> T {\n    return x\n}\n",
         ),
         ("main.chz", "import a\nimport b\nprint(1)\n"),
     ]);
@@ -1951,7 +1998,7 @@ fn qualified_embed_static_requirement_stays_bound_only() {
             ),
             (
                 "main.chz",
-                "import shapes\nfn f(m: shapes.MakeInt) -> int:\n    return 1\n",
+                "import shapes\nfn f(m: shapes.MakeInt) -> int {\n    return 1\n}\n",
             ),
         ],
         "has a static method and can only be used as a bound",
@@ -1964,13 +2011,13 @@ fn qualified_embed_static_requirement_stays_bound_only() {
 fn imported_generic_struct_with_a_user_protocol_bound_still_checks() {
     let lib = (
         "lib.chz",
-        "protocol Describable:\n    fn describe(self) -> str\n\nstruct Box[T: Describable]:\n    v: T\n",
+        "protocol Describable {\n    fn describe(self) -> str\n}\n\nstruct Box[T: Describable] {\n    v: T\n}\n",
     );
     files_ok(&[
         lib,
         (
             "main.chz",
-            "import Box, Describable from lib\n\nstruct Dot(Describable):\n    n: int\n    fn describe(self) -> str:\n        return \"dot\"\n\nfn main():\n    b := Box[Dot](Dot(1))\n    print(b.v.describe())\nmain()\n",
+            "import Box, Describable from lib\n\nstruct Dot(Describable) {\n    n: int\n    fn describe(self) -> str {\n        return \"dot\"\n    }\n}\n\nfn main() {\n    b := Box[Dot](Dot(1))\n    print(b.v.describe())\n}\nmain()\n",
         ),
     ]);
     files_reject(
@@ -1978,7 +2025,7 @@ fn imported_generic_struct_with_a_user_protocol_bound_still_checks() {
             lib,
             (
                 "main.chz",
-                "import Box from lib\n\nstruct Dot:\n    n: int\n\nfn main():\n    b := Box[Dot](Dot(1))\n    print(b.v.n)\nmain()\n",
+                "import Box from lib\n\nstruct Dot {\n    n: int\n}\n\nfn main() {\n    b := Box[Dot](Dot(1))\n    print(b.v.n)\n}\nmain()\n",
             ),
         ],
         "does not satisfy Describable",
@@ -1991,13 +2038,13 @@ fn imported_generic_struct_with_a_user_protocol_bound_still_checks() {
 fn imported_generic_enum_with_a_user_protocol_bound_still_checks() {
     let lib = (
         "lib.chz",
-        "protocol Describable:\n    fn describe(self) -> str\n\nenum Eb[T: Describable]:\n    Empty\n    Has(T)\n",
+        "protocol Describable {\n    fn describe(self) -> str\n}\n\nenum Eb[T: Describable] {\n    Empty\n    Has(T)\n}\n",
     );
     files_ok(&[
         lib,
         (
             "main.chz",
-            "import Eb, Describable from lib\n\nstruct Dot(Describable):\n    n: int\n    fn describe(self) -> str:\n        return \"dot\"\n\nfn main():\n    e: Eb[Dot] = Eb.Has(Dot(1))\n    print(1)\nmain()\n",
+            "import Eb, Describable from lib\n\nstruct Dot(Describable) {\n    n: int\n    fn describe(self) -> str {\n        return \"dot\"\n    }\n}\n\nfn main() {\n    e: Eb[Dot] = Eb.Has(Dot(1))\n    print(1)\n}\nmain()\n",
         ),
     ]);
     files_reject(
@@ -2005,7 +2052,7 @@ fn imported_generic_enum_with_a_user_protocol_bound_still_checks() {
             lib,
             (
                 "main.chz",
-                "import Eb from lib\n\nstruct Dot:\n    n: int\n\nfn main():\n    e: Eb[Dot] = Eb.Has(Dot(1))\n    print(1)\nmain()\n",
+                "import Eb from lib\n\nstruct Dot {\n    n: int\n}\n\nfn main() {\n    e: Eb[Dot] = Eb.Has(Dot(1))\n    print(1)\n}\nmain()\n",
             ),
         ],
         "does not satisfy Describable",
@@ -2019,10 +2066,10 @@ fn imported_generic_enum_with_a_user_protocol_bound_still_checks() {
 /// error inside a string while the identical call outside one type-checked.
 #[test]
 fn interpolation_fragment_call_args_are_normalized() {
-    ok_desugared("fn f(a: int, b: int = 2) -> int:\n    return a + b\nprint(\"{f(1)}\")\n");
-    ok_desugared("fn s(x: int, y: int) -> int:\n    return x - y\nprint(\"{s(y=1, x=10)}\")\n");
-    ok_desugared("fn v(...xs: int) -> int:\n    return xs.len()\nprint(\"{v(1, 2, 3)}\")\n");
-    ok_desugared("struct P:\n    x: int\n    y: int = 5\nprint(\"{P(x=1).y}\")\n");
+    ok_desugared("fn f(a: int, b: int = 2) -> int {\n    return a + b\n}\nprint(\"{f(1)}\")\n");
+    ok_desugared("fn s(x: int, y: int) -> int {\n    return x - y\n}\nprint(\"{s(y=1, x=10)}\")\n");
+    ok_desugared("fn v(...xs: int) -> int {\n    return xs.len()\n}\nprint(\"{v(1, 2, 3)}\")\n");
+    ok_desugared("struct P {\n    x: int\n    y: int = 5\n}\nprint(\"{P(x=1).y}\")\n");
 }
 
 /// …and the rule did not go permissive: a genuinely wrong-arity fragment call is still rejected,
@@ -2031,11 +2078,11 @@ fn interpolation_fragment_call_args_are_normalized() {
 #[test]
 fn interpolation_fragment_wrong_arity_still_rejected_with_real_count() {
     rejects_desugared(
-        "fn f(a: int, b: int) -> int:\n    return a + b\nprint(\"{f(1)}\")\n",
+        "fn f(a: int, b: int) -> int {\n    return a + b\n}\nprint(\"{f(1)}\")\n",
         "expects 2 argument(s), got 1",
     );
     rejects_desugared(
-        "fn f(a: int, b: int) -> int:\n    return a + b\nprint(\"{f(1, 2, 3)}\")\n",
+        "fn f(a: int, b: int) -> int {\n    return a + b\n}\nprint(\"{f(1, 2, 3)}\")\n",
         "expects 2 argument(s), got 3",
     );
 }
@@ -2046,7 +2093,7 @@ fn interpolation_fragment_wrong_arity_still_rejected_with_real_count() {
 #[test]
 fn interpolation_fragment_unknown_named_arg_rejected_by_the_checker() {
     rejects(
-        "fn f(a: int, b: int = 2) -> int:\n    return a + b\nprint(\"{f(nope=1)}\")\n",
+        "fn f(a: int, b: int = 2) -> int {\n    return a + b\n}\nprint(\"{f(nope=1)}\")\n",
         "unknown named argument 'nope'",
     );
 }
@@ -2057,7 +2104,7 @@ fn interpolation_fragment_unknown_named_arg_rejected_by_the_checker() {
 #[test]
 fn interpolation_fragment_respects_local_shadowing() {
     ok_desugared(
-        "fn f(a: int, b: int = 2) -> int:\n    return a + b\nfn g():\n    f := fn(a: int) -> int: a * 100\n    print(\"{f(1)}\")\ng()\n",
+        "fn f(a: int, b: int = 2) -> int {\n    return a + b\n}\nfn g() {\n    f := fn(a: int) -> int: a * 100\n    print(\"{f(1)}\")\n}\ng()\n",
     );
 }
 
@@ -2074,7 +2121,7 @@ fn question_mark_in_defer_block_is_rejected() {
     // A `defer:` block has no caller to take a fired error, as a `spawn:` block has none. The
     // checker used to type `?` against a discarding context and drop the error with no trace.
     rejects(
-        "fn g() -> int!:\n    return !\"bad\"\nfn h() -> int!:\n    defer:\n        g()?\n    return 1\nprint(h())\n",
+        "fn g() -> int! {\n    return !\"bad\"\n}\nfn h() -> int! {\n    defer {\n        g()?\n    }\n    return 1\n}\nprint(h())\n",
         "'?' is not allowed inside a defer block",
     );
 }

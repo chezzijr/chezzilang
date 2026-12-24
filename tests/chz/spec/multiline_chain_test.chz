@@ -2,54 +2,62 @@
 # line must be indented deeper than the line the chain started on, and a binary operator's operand
 # never continues (`a + b` newline `.foo` ends the statement).
 
-test fn a_leading_dot_continues_on_a_deeper_line():
+test fn a_leading_dot_continues_on_a_deeper_line() {
     xs := [1, 2, 3]
     ys := xs
         .map(fn(x: int) -> int: x * 2)
         .filter(fn(x: int) -> bool: x > 2)
     assert ys == [4, 6]
+}
 
-test fn a_trailing_dot_continues_on_the_next_line():
+test fn a_trailing_dot_continues_on_the_next_line() {
     xs := [1, 2, 3]
     ys := xs.
         map(fn(x: int) -> int: x + 1)
     assert ys == [2, 3, 4]
+}
 
-test fn an_optional_chain_continues_with_a_leading_dot():
+test fn an_optional_chain_continues_with_a_leading_dot() {
     x: int? = ?5
     y := x
         ?.to_float()
     assert y == ?5.0
+}
 
-test fn an_optional_chain_continues_with_a_trailing_dot():
+test fn an_optional_chain_continues_with_a_trailing_dot() {
     x: int? = ?5
     y := x?.
         to_float()
     assert y == ?5.0
+}
 
-test fn a_chain_continues_after_a_block_bodied_closure_argument():
+test fn a_chain_continues_after_a_block_bodied_closure_argument() {
     xs := [1, 2, 3]
-    ys := xs.map(fn(x: int) -> int:
+    ys := xs.map(fn(x: int) -> int {
         return x * 2
-    )
-        .filter(fn(x: int) -> bool:
+    })
+        .filter(fn(x: int) -> bool {
             return x > 2
-        )
+        })
     assert ys == [4, 6]
+}
 
-test fn a_chain_mixes_both_dot_forms():
+test fn a_chain_mixes_both_dot_forms() {
     xs := ["a", "b"]
     ys := xs.
         map(fn(s: str) -> str: s + "!")
         .map(fn(s: str) -> str: s + "?")
     assert ys == ["a!?", "b!?"]
+}
 
-test fn int_then_dot_still_calls_a_method():
+test fn int_then_dot_still_calls_a_method() {
     assert 1.to_float() == 1.0
+}
 
-test fn a_chain_inside_brackets_after_a_binary_operand_still_parses():
+test fn a_chain_inside_brackets_after_a_binary_operand_still_parses() {
     # A bracket already joins the lines into one logical expression, so the dot keeps the ordinary
     # postfix reading of the operand (`1 + 2.to_float()`); there is no statement boundary to protect.
     n := (1 + 2
         .to_float())
     assert n == 3.0
+}

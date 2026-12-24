@@ -3,14 +3,17 @@
 # prices that index. Prints 2000000.
 import Shared from std.concurrency
 
-fn main():
+fn main() {
     m: Map[int, int] = {}
-    for i in 0..10000:
+    for i in 0..10000 {
         m[i] = i
+    }
     box := Shared(m)
     s := 0
-    for _ in 0..200:
+    for _ in 0..200 {
         box.set(m)
         s = s + box.get().len()
+    }
     print(s)
+}
 main()

@@ -2,107 +2,130 @@
 
 import std.meta
 
-fn _twice(n: int) -> int:
+fn _twice(n: int) -> int {
     return n * 2
+}
 
 LIMIT := 100
 
-fn text_of(e: std.meta.Expr) -> std.meta.Expr:
+fn text_of(e: std.meta.Expr) -> std.meta.Expr {
     return std.meta.Expr(e.span, std.meta.ExprKind.Str(e.to_source()))
+}
 
 @macro
-fn _more(e: std.meta.Expr) -> std.meta.Expr:
+fn _more(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: $(e) + 1
+}
 
 # Not imported by the test, which has a macro of this name.
 @macro
-fn step(e: std.meta.Expr) -> std.meta.Expr:
+fn step(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: _twice($(e))
+}
 
 @macro
-fn both(e: std.meta.Expr) -> std.meta.Expr:
+fn both(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: @step(@_more($(e)))
+}
 
 @macro
-fn callers_step(e: std.meta.Expr) -> std.meta.Expr:
+fn callers_step(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: @only_the_caller($(e))
+}
 
 @macro
-fn count(e: std.meta.Expr) -> std.meta.Expr:
-    match e.kind:
-        std.meta.ExprKind.Int(n) if n > 0:
+fn count(e: std.meta.Expr) -> std.meta.Expr {
+    match e.kind {
+        std.meta.ExprKind.Int(n) if n > 0 {
             less := std.meta.Expr(e.span, std.meta.ExprKind.Int(n - 1))
             return @quote: 1 + @count($(less))
-        _: return @quote: 0
+        }
+        _ { return @quote: 0 }
+    }
+}
 
 @macro
-fn text(e: std.meta.Expr) -> std.meta.Expr:
+fn text(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: ($(text_of(e)), $(e))
+}
 
 # What `text` gets has code of this quote around the hole's.
 @macro
-fn text_around(e: std.meta.Expr) -> std.meta.Expr:
+fn text_around(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: @text([_twice(x) for x in $(e)] + [LIMIT])
+}
 
 @macro
-fn text_of_option(e: std.meta.Expr) -> std.meta.Expr:
+fn text_of_option(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: @text(($(e) ?? 0) + (fn(n: int) -> int: n * $(e).unwrap())(2))
+}
 
 @macro
-fn everywhere(e: std.meta.Expr) -> std.meta.Expr:
+fn everywhere(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: (
         "{@_more($(e))}",
         [@_more(x) for x in 0..2],
         (fn(t: int) -> int: @_more(t + $(e)))(10),
         (fn(a: int, b: int) -> int: a * 10 + b)($(e), @_more($(e))),
     )
+}
 
 # The same quote again inside its own local's scope: each level has its own `t`.
 @macro
-fn nest(e: std.meta.Expr, depth: std.meta.Expr) -> std.meta.Expr:
-    match depth.kind:
-        std.meta.ExprKind.Int(n) if n > 0:
+fn nest(e: std.meta.Expr, depth: std.meta.Expr) -> std.meta.Expr {
+    match depth.kind {
+        std.meta.ExprKind.Int(n) if n > 0 {
             less := std.meta.Expr(depth.span, std.meta.ExprKind.Int(n - 1))
             return @quote: (fn(t: int) -> int: @nest(t * 10 + $(e), $(less)))(1)
-        _: return e
+        }
+        _ { return e }
+    }
+}
 
-enum Held:
+enum Held {
     Full(int)
+}
 
 # `match Held.Full(value): Held.Full(name): body`
-fn hold(name: std.meta.Expr, value: std.meta.Expr, body: std.meta.Expr) -> std.meta.Expr:
-    bound := match name.kind:
+fn hold(name: std.meta.Expr, value: std.meta.Expr, body: std.meta.Expr) -> std.meta.Expr {
+    bound := match name.kind {
         std.meta.ExprKind.Ident(n): n
         _: "x"
+    }
     arm := std.meta.Arm(std.meta.Pat.Variant("Held", "Full", [bound]), body)
     held := @quote: Held.Full($(value))
     return std.meta.Expr(name.span, std.meta.ExprKind.Match(held, [arm]))
+}
 
 # Each run of a macro starts its `gensym` names at 1, so both runs below get the same one.
 @macro
-fn hold_50(e: std.meta.Expr) -> std.meta.Expr:
+fn hold_50(e: std.meta.Expr) -> std.meta.Expr {
     own := std.meta.gensym("v")
     value := @quote: 50
     body := @quote: $(own) * 100 + $(e)
     return hold(own, value, body)
+}
 
 @macro
-fn hold_3(e: std.meta.Expr) -> std.meta.Expr:
+fn hold_3(e: std.meta.Expr) -> std.meta.Expr {
     own := std.meta.gensym("v")
     value := @quote: 3
     body := @quote: @hold_50($(own) + $(e))
     return hold(own, value, body)
+}
 
 @macro
-fn arms(e: std.meta.Expr) -> std.meta.Expr:
-    count := match e.kind:
+fn arms(e: std.meta.Expr) -> std.meta.Expr {
+    count := match e.kind {
         std.meta.ExprKind.Match(_, arms): arms.len()
         _: 0
+    }
     return @quote: ($(std.meta.Expr(e.span, std.meta.ExprKind.Int(count))), $(text_of(e)), $(e))
+}
 
 # `arms` gets a `match` that no source has: as the whole argument, and inside code of this quote.
 @macro
-fn arms_of_built(e: std.meta.Expr) -> std.meta.Expr:
+fn arms_of_built(e: std.meta.Expr) -> std.meta.Expr {
     full := std.meta.Arm(std.meta.Pat.Variant("Held", "Full", ["n"]), std.meta.ident("n"))
     value := @quote: Held.Full($(e))
     held := std.meta.Expr(e.span, std.meta.ExprKind.Match(value, [full]))
@@ -111,44 +134,57 @@ fn arms_of_built(e: std.meta.Expr) -> std.meta.Expr:
     key := std.meta.Expr(e.span, std.meta.ExprKind.Str("a"))
     built := std.meta.Expr(e.span, std.meta.ExprKind.Match(key, [named, other]))
     return @quote: (@arms($(built)), @text([x + 1 for x in [$(held)]]))
+}
 
 @macro
-fn hold_as(name: std.meta.Expr, e: std.meta.Expr) -> std.meta.Expr:
+fn hold_as(name: std.meta.Expr, e: std.meta.Expr) -> std.meta.Expr {
     own := std.meta.gensym("v")
     three := @quote: 3
     fifty := @quote: 50
     body := @quote: $(own) * 100 + $(e)
     return hold(name, three, hold(own, fifty, body))
+}
 
 @macro
-fn hold_shared(e: std.meta.Expr) -> std.meta.Expr:
+fn hold_shared(e: std.meta.Expr) -> std.meta.Expr {
     own := std.meta.gensym("v")
     return @quote: @hold_as($(own), $(own) + $(e))
+}
 
 # ----- results that are no expression -----
 
-protocol Described:
+protocol Described {
     @generated_by(derive_describe)
     fn describe(self) -> str
+}
 
 @macro
-fn derive_describe(sig: std.meta.Member, item: std.meta.Item) -> List[std.meta.Member]:
+fn derive_describe(sig: std.meta.Member, item: std.meta.Item) -> List[std.meta.Member] {
     labels: List[str] = []
-    match item:
-        std.meta.Item.Struct(s):
-            for a in s.attrs:
+    match item {
+        std.meta.Item.Struct(s) {
+            for a in s.attrs {
                 labels.extend(a.args)
-        _: pass
+            }
+        }
+        _ {}
+    }
     all := std.meta.Expr(sig.span, std.meta.ExprKind.Str("; ".join(labels)))
-    return @quote:
-        fn total(self, by: int = @_more(1)) -> int:
+    return @quote {
+        fn total(self, by: int = @_more(1)) -> int {
             total := 0
-            for i in 0..@_more(2):
+            for i in 0..@_more(2) {
                 total += @step(i) * by
+            }
             return total
-        fn describe(self) -> str:
+        }
+        fn describe(self) -> str {
             return "{@step(self.x)} " + $(all)
+        }
+    }
+}
 
 @macro
-fn label(e: std.meta.Expr) -> std.meta.Attr:
+fn label(e: std.meta.Expr) -> std.meta.Attr {
     return std.meta.Attr("label", [e.to_source(), "@count(2) * 2", "[@step(x) for x in [1]]"])
+}

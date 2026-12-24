@@ -101,30 +101,30 @@ fn a_ping_pong_in_an_executor_job_does_not_wake_the_main_scheds_idle_workers() {
         format!(
             "\
 import Executor from std.concurrency.executor\n\n\
-fn pp():\n    \
+fn pp() {{\n    \
     ping := Channel[int](0)\n    \
     pong := Channel[int](0)\n    \
-    parallel:\n        \
-        spawn:\n            \
-            for i in 0..{n}:\n                \
+    parallel {{\n        \
+        spawn {{\n            \
+            for i in 0..{n} {{\n                \
                 ping.send(i)\n                \
-                n := pong.recv() else: panic(\"pong closed\")\n        \
-        spawn:\n            \
-            for i in 0..{n}:\n                \
+                n := pong.recv() else: panic(\"pong closed\")\n            }}\n        }}\n        \
+        spawn {{\n            \
+            for i in 0..{n} {{\n                \
                 v := ping.recv() else: panic(\"ping closed\")\n                \
-                pong.send(v)\n\n\
-fn pp_then(done: Channel[int]):\n    \
+                pong.send(v)\n            }}\n        }}\n    }}\n}}\n\n\
+fn pp_then(done: Channel[int]) {{\n    \
     pp()\n    \
-    done.send(1)\n\n\
-fn main():\n    \
+    done.send(1)\n}}\n\n\
+fn main() {{\n    \
     done := Channel[int](0)\n    \
     ex := Executor.new(1)\n    \
     ex.submit(fn(_): pp_then(done))\n    \
-    parallel:\n        \
-        spawn:\n            \
-            _ := done.recv()\n    \
+    parallel {{\n        \
+        spawn {{\n            \
+            _ := done.recv()\n        }}\n    }}\n    \
     ex.shutdown()\n    \
-    print(\"done\")\n\n\
+    print(\"done\")\n}}\n\n\
 main()\n",
             n = ROUND_TRIPS
         ),

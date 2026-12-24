@@ -254,7 +254,7 @@ pub(super) fn is_content(tok: &crate::lexer::Tok) -> bool {
     use crate::lexer::Token;
     !matches!(
         tok.kind,
-        Token::Newline | Token::Indent | Token::Dedent | Token::Eof
+        Token::Newline | Token::BlockOpen | Token::BlockClose | Token::Eof
     )
 }
 

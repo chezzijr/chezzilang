@@ -32,7 +32,7 @@ fn golden_ffi_qualified_chz_via_run_file() {
 /// against a literal golden.
 #[test]
 fn struct_div_mod_neg_runs() {
-    let src = "import Div, Mod, Neg from std.ops\nstruct V(Div, Mod, Neg):\n    n: int\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n    fn mod(self, other: V) -> V:\n        return V(self.n % other.n)\n    fn neg(self) -> V:\n        return V(-self.n)\nfn main():\n    a := V(7)\n    b := V(2)\n    print((a / b).n)\n    print((a % b).n)\n    print((-a).n)\nmain()\n";
+    let src = "import Div, Mod, Neg from std.ops\nstruct V(Div, Mod, Neg) {\n    n: int\n    fn div(self, other: V) -> V {\n        return V(self.n / other.n)\n    }\n    fn mod(self, other: V) -> V {\n        return V(self.n % other.n)\n    }\n    fn neg(self) -> V {\n        return V(-self.n)\n    }\n}\nfn main() {\n    a := V(7)\n    b := V(2)\n    print((a / b).n)\n    print((a % b).n)\n    print((-a).n)\n}\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(vm_out, "3\n1\n-7\n");
 }
@@ -42,7 +42,7 @@ fn struct_div_mod_neg_runs() {
 /// byte-identical.
 #[test]
 fn raw_string_as_match_pattern_runs() {
-    let src = "fn classify(s: str) -> str:\n    return match s:\n        r\"{}\": \"braces\"\n        _: \"other\"\nfn main():\n    print(classify(r\"{}\"))\n    print(classify(\"x\"))\nmain()\n";
+    let src = "fn classify(s: str) -> str {\n    return match s {\n        r\"{}\": \"braces\"\n        _: \"other\"\n    }\n}\nfn main() {\n    print(classify(r\"{}\"))\n    print(classify(\"x\"))\n}\nmain()\n";
     assert_eq!(run_parity(src), "braces\nother\n");
 }
 
@@ -56,7 +56,7 @@ fn raw_string_as_match_pattern_runs() {
 #[test]
 fn struct_positional_layout_no_per_instance_names() {
     let tokens = lexer::tokenize(
-        "struct Point:\n    x: int\n    y: int\nfn main():\n    print(0)\nmain()\n",
+        "struct Point {\n    x: int\n    y: int\n}\nfn main() {\n    print(0)\n}\nmain()\n",
     )
     .expect("lex");
     let module = parser::parse(tokens).expect("parse");
@@ -96,7 +96,7 @@ fn struct_positional_layout_no_per_instance_names() {
 #[test]
 fn enum_variant_id_stamped_at_construction() {
     let tokens = lexer::tokenize(
-        "enum Color:\n    Red\n    Green\n    Blue\nfn main():\n    print(0)\nmain()\n",
+        "enum Color {\n    Red\n    Green\n    Blue\n}\nfn main() {\n    print(0)\n}\nmain()\n",
     )
     .expect("lex");
     let module = parser::parse(tokens).expect("parse");
@@ -137,7 +137,7 @@ fn enum_variant_id_stamped_at_construction() {
 #[test]
 fn native_result_option_have_fixed_variant_ids() {
     use crate::base::op::{VID_ERR, VID_NONE_VARIANT, VID_OK, VID_SOME};
-    let tokens = lexer::tokenize("fn main():\n    print(0)\nmain()\n").expect("lex");
+    let tokens = lexer::tokenize("fn main() {\n    print(0)\n}\nmain()\n").expect("lex");
     let module = parser::parse(tokens).expect("parse");
     let program = crate::compiler::compile_module_standalone(&module).expect("compile");
     let vid = |e: &str, v: &str| {
@@ -171,7 +171,7 @@ fn native_result_option_have_fixed_variant_ids() {
 /// (user variant shadowed `variants["Some"]`, so native construction stamped the user's id).
 #[test]
 fn user_variant_shadow_does_not_collapse_native_option_equality() {
-    let src = "enum Foo:\n    Some(int)\n    Bar\nfn opt() -> int?:\n    return [5].pop()\nfn main():\n    a := opt()\n    b := Foo.Some(5)\n    print(a == b)\nmain()\n";
+    let src = "enum Foo {\n    Some(int)\n    Bar\n}\nfn opt() -> int? {\n    return [5].pop()\n}\nfn main() {\n    a := opt()\n    b := Foo.Some(5)\n    print(a == b)\n}\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(
         vm_out, "false\n",
@@ -184,7 +184,7 @@ fn user_variant_shadow_does_not_collapse_native_option_equality() {
 /// `variant_id`s).
 #[test]
 fn shared_variant_name_dispatches_per_enum() {
-    let src = "enum Color:\n    Red\n    Blue\nenum Light:\n    Red\n    Green\nfn cname(c: Color) -> str:\n    return match c:\n        Color.Red: \"c-red\"\n        Color.Blue: \"c-blue\"\nfn lname(l: Light) -> str:\n    return match l:\n        Light.Red: \"l-red\"\n        Light.Green: \"l-green\"\nfn main():\n    print(cname(Color.Red))\n    print(lname(Light.Red))\n    print(cname(Color.Blue))\nmain()\n";
+    let src = "enum Color {\n    Red\n    Blue\n}\nenum Light {\n    Red\n    Green\n}\nfn cname(c: Color) -> str {\n    return match c {\n        Color.Red: \"c-red\"\n        Color.Blue: \"c-blue\"\n    }\n}\nfn lname(l: Light) -> str {\n    return match l {\n        Light.Red: \"l-red\"\n        Light.Green: \"l-green\"\n    }\n}\nfn main() {\n    print(cname(Color.Red))\n    print(lname(Light.Red))\n    print(cname(Color.Blue))\n}\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(vm_out, "c-red\nl-red\nc-blue\n");
 }
@@ -195,7 +195,7 @@ fn shared_variant_name_dispatches_per_enum() {
 /// fix the VM faulted with `'?' expects a `T?` or `T!E` value, found enum`.
 #[test]
 fn try_operator_works_on_native_option_under_variant_shadow() {
-    let src = "enum Foo:\n    Some(int)\n    Bar\nfn first(xs: List[int]) -> int?:\n    v := xs.pop()?\n    return ?v\nfn main():\n    match first([10, 20]):\n        ?v:\n            print(\"first {v + 0}\")\n        None:\n            print(\"none\")\nmain()\n";
+    let src = "enum Foo {\n    Some(int)\n    Bar\n}\nfn first(xs: List[int]) -> int? {\n    v := xs.pop()?\n    return ?v\n}\nfn main() {\n    match first([10, 20]) {\n        ?v {\n            print(\"first {v + 0}\")\n        }\n        None {\n            print(\"none\")\n        }\n    }\n}\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(
         vm_out, "first 20\n",
@@ -208,7 +208,7 @@ fn try_operator_works_on_native_option_under_variant_shadow() {
 /// the emitted op for a `match` on a user enum carries the dense id, not VID_NONE.
 #[test]
 fn match_arm_dispatches_by_variant_id() {
-    let src = "enum Color:\n    Red\n    Green\n    Blue\nfn pick(c: Color) -> int:\n    match c:\n        Color.Red: return 0\n        Color.Green: return 1\n        Color.Blue: return 2\nfn main():\n    print(pick(Color.Green))\nmain()\n";
+    let src = "enum Color {\n    Red\n    Green\n    Blue\n}\nfn pick(c: Color) -> int {\n    match c {\n        Color.Red { return 0 }\n        Color.Green { return 1 }\n        Color.Blue { return 2 }\n    }\n}\nfn main() {\n    print(pick(Color.Green))\n}\nmain()\n";
     let tokens = lexer::tokenize(src).expect("lex");
     let module = parser::parse(tokens).expect("parse");
     let program = crate::compiler::compile_module_standalone(&module).expect("compile");
@@ -236,8 +236,8 @@ fn enum_with_hash_is_usable_as_map_set_key() {
     // Regression: an enum defining `hash(self) -> int` satisfies Hashable at the CHECKER, so
     // `Set[E]`/`Map[E,V]` type-check — but the runtime must also DISPATCH the enum's hash at
     // runtime (previously they raised "enum is not hashable", crashing a check-clean program).
-    let src = "import Hashable from std.cmp\nenum Color(Hashable):\n    Red\n    Green\n    Blue\n\
-                   \n    fn hash(self) -> int:\n        match self:\n            Color.Red: return 1\n            Color.Green: return 2\n            Color.Blue: return 3\n\
+    let src = "import Hashable from std.cmp\nenum Color(Hashable) {\n    Red\n    Green\n    Blue\n\
+                   \n    fn hash(self) -> int {\n        match self {\n            Color.Red { return 1 }\n            Color.Green { return 2 }\n            Color.Blue { return 3 }\n        }\n    }\n}\n\
                    s := {Color.Red, Color.Green, Color.Red}\n\
                    print(s.len())\n\
                    m := {Color.Blue: \"b\"}\n\
@@ -249,7 +249,7 @@ fn enum_with_hash_is_usable_as_map_set_key() {
 /// the original string.
 #[test]
 fn encode_decode_roundtrip_multibyte() {
-    let src = "fn main():\n    s := \"héllo\"\n    print(s.encode().decode())\n    print(s.encode().decode() == ?s)\nmain()\n";
+    let src = "fn main() {\n    s := \"héllo\"\n    print(s.encode().decode())\n    print(s.encode().decode() == ?s)\n}\nmain()\n";
     let out = run(src);
     assert_eq!(out, "héllo\ntrue\n");
 }
@@ -257,7 +257,7 @@ fn encode_decode_roundtrip_multibyte() {
 /// `bytearray.decode()` mirrors `bytes.decode()` exactly (decode the current buffer).
 #[test]
 fn bytearray_decode_matches_bytes() {
-    let src = "fn main():\n    print(bytearray.from_iter([104, 105]).decode())\n    print(b\"hi\".decode())\nmain()\n";
+    let src = "fn main() {\n    print(bytearray.from_iter([104, 105]).decode())\n    print(b\"hi\".decode())\n}\nmain()\n";
     let out = run(src);
     assert_eq!(out, "hi\nhi\n");
 }
@@ -265,7 +265,7 @@ fn bytearray_decode_matches_bytes() {
 /// Invalid UTF-8 `decode()` gives an error that names the bad byte, not a fault.
 #[test]
 fn invalid_utf8_decode_is_an_error() {
-    let src = "fn main():\n    match b\"\\xff\\xfe\".decode():\n        ?v: print(v)\n        !e: print(e)\n    print(b\"\\xff\".decode())\nmain()\n";
+    let src = "fn main() {\n    match b\"\\xff\\xfe\".decode() {\n        ?v: print(v)\n        !e: print(e)\n    }\n    print(b\"\\xff\".decode())\n}\nmain()\n";
     let out = run(src);
     assert_eq!(
         out,
@@ -277,7 +277,7 @@ fn invalid_utf8_decode_is_an_error() {
 /// golden. The map last-wins on a duplicate key mirrors the `{k: v}` literal.
 #[test]
 fn constructors_over_user_iterator_and_dupkey() {
-    let src = "import Iterator from std.iter\nstruct C(Iterator[int]):\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    print(List.from_iter(C(0, 4)).sum())\n    print(Set.from_iter(C(0, 4)).len())\n    m := Map.from_iter([(1, \"a\"), (1, \"b\")])\n    print(m.len())\n    print(m[1])\nmain()\n";
+    let src = "import Iterator from std.iter\nstruct C(Iterator[int]) {\n    n: int\n    limit: int\n    fn next(self) -> int? {\n        if self.n >= self.limit {\n            return None\n        }\n        v := self.n\n        self.n = self.n + 1\n        return ?v\n    }\n}\nfn main() {\n    print(List.from_iter(C(0, 4)).sum())\n    print(Set.from_iter(C(0, 4)).len())\n    m := Map.from_iter([(1, \"a\"), (1, \"b\")])\n    print(m.len())\n    print(m[1])\n}\nmain()\n";
     let out = run(src);
     assert_eq!(out, "6\n4\n1\nb\n");
 }
@@ -286,8 +286,7 @@ fn constructors_over_user_iterator_and_dupkey() {
 /// `Enum.Variant` (the checker and VM ignore functions in the precedence gate).
 #[test]
 fn qualified_variant_not_shadowed_by_function_parity() {
-    let src =
-        "enum Color:\n    Red\n    Green\nfn Color() -> int:\n    return 5\nprint(Color.Red)\n";
+    let src = "enum Color {\n    Red\n    Green\n}\nfn Color() -> int {\n    return 5\n}\nprint(Color.Red)\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(vm_out, "Red\n");
 }
@@ -297,7 +296,7 @@ fn qualified_variant_not_shadowed_by_function_parity() {
 /// file-backed.
 #[test]
 fn golden_timer_selective_import() {
-    let src = "import timer from std.time\nfn main():\n    print(timer(20).recv())\nmain()\n";
+    let src = "import timer from std.time\nfn main() {\n    print(timer(20).recv())\n}\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(vm_out, "true\n");
 }
@@ -309,8 +308,8 @@ fn golden_timer_selective_import() {
 /// async-delivery path + the deadlock veto + the park/wake on the timer channel's key.
 #[test]
 fn parallel_timer_wakes_blocked_recv() {
-    let src = "import timer from std.time\nfn waiter(t: Channel[bool]):\n    print(t.recv())\n\
-                   fn main():\n    parallel:\n        spawn waiter(timer(20))\nmain()\n";
+    let src = "import timer from std.time\nfn waiter(t: Channel[bool]) {\n    print(t.recv())\n}\n\
+                   fn main() {\n    parallel {\n        spawn waiter(timer(20))\n    }\n}\nmain()\n";
     assert_eq!(run_capture(src).expect("parallel"), "true\n");
 }
 
@@ -367,7 +366,7 @@ fn pathological_width_rejected() {
 /// value path returned `Ok`, an uncaught `p(...)` would fall through instead of faulting.
 #[test]
 fn panic_as_value_uncaught_raises() {
-    let src = "fn main():\n    p := panic\n    p(\"boom\")\nmain()\n";
+    let src = "fn main() {\n    p := panic\n    p(\"boom\")\n}\nmain()\n";
     let vm_err = run_capture(src).expect_err("vm: panic value must fault");
     assert_eq!(vm_err.message, "boom");
 }
@@ -375,8 +374,7 @@ fn panic_as_value_uncaught_raises() {
 /// `ord`/`chr` as VALUES (`f := ord`) called back yield the same result as a direct call.
 #[test]
 fn ord_chr_as_value() {
-    let src =
-        "fn main():\n    f := ord\n    g := chr\n    print(f(\"a\"))\n    print(g(66))\nmain()\n";
+    let src = "fn main() {\n    f := ord\n    g := chr\n    print(f(\"a\"))\n    print(g(66))\n}\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(vm_out, "97\nB\n");
 }
@@ -389,13 +387,13 @@ fn ord_chr_as_value() {
 #[test]
 fn user_binding_shadows_firstclass_builtin() {
     // parameter shadow
-    let a = "fn f(ord: int):\n    print(ord)\nf(42)\n";
+    let a = "fn f(ord: int) {\n    print(ord)\n}\nf(42)\n";
     assert_eq!(run_capture(a).expect("vm"), "42\n");
     // top-level global (`:=`) shadow, read in value position
     let b = "chr := \"hello\"\nx := chr\nprint(x)\n";
     assert_eq!(run_capture(b).expect("vm"), "hello\n");
     // loop-variable shadow
-    let c = "for chr in [\"a\", \"b\"]:\n    print(chr)\n";
+    let c = "for chr in [\"a\", \"b\"] {\n    print(chr)\n}\n";
     assert_eq!(run_capture(c).expect("vm"), "a\nb\n");
 }
 
@@ -407,7 +405,7 @@ fn user_binding_shadows_firstclass_builtin() {
 /// a mismatch, and list-element recursion.
 #[test]
 fn builtin_value_equality() {
-    let src = "fn main():\n    f := ord\n    g := ord\n    print(f == g)\n    print(ord == ord)\n    print(chr == ord)\n    print([print] == [print])\nmain()\n";
+    let src = "fn main() {\n    f := ord\n    g := ord\n    print(f == g)\n    print(ord == ord)\n    print(chr == ord)\n    print([print] == [print])\n}\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(vm_out, "true\ntrue\nfalse\ntrue\n");
 }
@@ -416,7 +414,7 @@ fn builtin_value_equality() {
 /// into a spawned task reaches the task and runs, against a literal golden.
 #[test]
 fn builtin_value_crosses_tasks() {
-    let src = "import std.concurrency\nfn main():\n    f := ord\n    p := print\n    parallel:\n        spawn:\n            p(f(\"a\"))\nmain()\n";
+    let src = "import std.concurrency\nfn main() {\n    f := ord\n    p := print\n    parallel {\n        spawn {\n            p(f(\"a\"))\n        }\n    }\n}\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(vm_out, "97\n");
 }
@@ -429,7 +427,7 @@ fn builtin_value_crosses_tasks() {
 /// callable by handle, classified by `Vm::callable`).
 #[test]
 fn spawn_builtin_fn_value_as_call_callee() {
-    let src = "import std.concurrency\nfn main():\n    g := print\n    parallel:\n        spawn g(\"from-task\")\nmain()\n";
+    let src = "import std.concurrency\nfn main() {\n    g := print\n    parallel {\n        spawn g(\"from-task\")\n    }\n}\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(vm_out, "from-task\n");
 }
@@ -440,7 +438,7 @@ fn spawn_builtin_fn_value_as_call_callee() {
 /// The checker gate accepts it (parity-perf-0 fix); runtime prints identically.
 #[test]
 fn spawn_bare_builtin_print() {
-    let src = "fn main():\n    parallel:\n        spawn print(\"hi\")\nmain()\n";
+    let src = "fn main() {\n    parallel {\n        spawn print(\"hi\")\n    }\n}\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
     assert_eq!(vm_out, "hi\n");
 }
@@ -452,8 +450,8 @@ fn spawn_bare_builtin_print() {
 /// fixed 1-arg function; the direct call keeps the variadic/`sep=`/`end=` surface.)
 #[test]
 fn print_as_value_arg_rooted_under_gc_stress() {
-    let src = "import Stringable from std.string\nstruct Loud(Stringable):\n    n: int\n    fn str(self) -> str:\n        return \"L{self.n}\"\n\
-                   fn main():\n    f := print\n    f(Loud(7))\nmain()\n";
+    let src = "import Stringable from std.string\nstruct Loud(Stringable) {\n    n: int\n    fn str(self) -> str {\n        return \"L{self.n}\"\n    }\n}\n\
+                   fn main() {\n    f := print\n    f(Loud(7))\n}\nmain()\n";
     let stressed = run_capture_stress(src);
     assert_eq!(stressed, "L7\n");
 }
@@ -462,7 +460,7 @@ fn print_as_value_arg_rooted_under_gc_stress() {
 /// as the direct call does. The base build refused the call with `'closure' expects 3 argument(s), got 5`.
 #[test]
 fn a_c_variadic_extern_value_takes_its_varargs() {
-    let src = "import std.ffi\nimport int32 from std.ffi\nextern \"libc\":\n    fn snprintf(buf: ffi.ptr, n: int, fmt: str, ...) -> int32\nbuf := ffi.alloc(64)\nf := snprintf\nprint(f(buf, 64, \"%s-%ld\", \"x\", 42))\nprint(ffi.load_str(buf))\nffi.free(buf)\n";
+    let src = "import std.ffi\nimport int32 from std.ffi\nextern \"libc\" {\n    fn snprintf(buf: ffi.ptr, n: int, fmt: str, ...) -> int32\n}\nbuf := ffi.alloc(64)\nf := snprintf\nprint(f(buf, 64, \"%s-%ld\", \"x\", 42))\nprint(ffi.load_str(buf))\nffi.free(buf)\n";
     assert_eq!(run(src), "4\nx-42\n");
 }
 

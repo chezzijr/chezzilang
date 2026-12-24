@@ -7,13 +7,16 @@
 import std.concurrency
 import std.concurrency.collection
 
-fn main():
+fn main() {
     # --- ConcurrentCounter: race-free RMW. 100 tasks each increment the same key once -> exactly 100.
     ctr: collection.ConcurrentCounter[str] = collection.ConcurrentCounter(concurrency.RwShared({}))
-    parallel:
-        for i in 0..100:
-            spawn:
+    parallel {
+        for i in 0..100 {
+            spawn {
                 ctr.increment("hits")
+            }
+        }
+    }
     print(ctr.count("hits"))            # 100  (single-write-lock RMW; no lost updates)
     print(ctr.total())                  # 100
 
@@ -26,15 +29,20 @@ fn main():
 
     # --- ConcurrentMap: each task writes its OWN key i -> i*i. Order-independent; parent reads all.
     m: collection.ConcurrentMap[int, int] = collection.ConcurrentMap(concurrency.RwShared({}))
-    parallel:
-        for i in 0..10:
-            spawn:
+    parallel {
+        for i in 0..10 {
+            spawn {
                 _ := m.insert(i, i * i)
+            }
+        }
+    }
     s := 0
-    for i in 0..10:
-        match m.get(i):
-            ?v: s = s + v
-            None: s = s - 1
+    for i in 0..10 {
+        match m.get(i) {
+            ?v { s = s + v }
+            None { s = s - 1 }
+        }
+    }
     print(s)                            # 285  (sum of i*i, i in 0..10)
     print(m.len())                      # 10
 
@@ -45,5 +53,6 @@ fn main():
     _ := m.remove(100)
     print(m.contains(100))              # false
     print(m.snapshot().len())           # 10  (back to the 10 own-key entries)
+}
 
 main()

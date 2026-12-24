@@ -21,11 +21,11 @@ fn genuine_deadlock_two_nurseries_deep_faults_instead_of_hanging() {
         std::fs::write(
             &path,
             "ch := Channel[int](0)\n\
-             parallel:\n    \
-                 spawn:\n        \
-                     parallel:\n            \
-                         spawn:\n                \
-                             print(\"inner got \" + \"{ch.recv()}\")\n",
+             parallel {\n    \
+                 spawn {\n        \
+                     parallel {\n            \
+                         spawn {\n                \
+                             print(\"inner got \" + \"{ch.recv()}\")\n            }\n        }\n    }\n}\n",
         )
         .expect("write genuine two-deep-nursery deadlock fixture");
 

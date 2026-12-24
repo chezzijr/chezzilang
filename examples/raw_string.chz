@@ -3,7 +3,7 @@
 # and NO escape processing (`\n` is backslash-n, `\` is a literal backslash). Its type is plain `str`.
 # This is the escape hatch for the always-on `{...}` interpolation in normal strings.
 
-fn main():
+fn main() {
     # 1. Literal braces — the exact thing that needed `{{}}` in a normal string.
     print(r"{}")
 
@@ -22,5 +22,6 @@ fn main():
 
     # 6. Side by side: raw keeps `{x}` literal, normal expands it.
     print(r"{x}")
+}
 
 main()

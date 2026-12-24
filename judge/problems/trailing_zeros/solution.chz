@@ -2,16 +2,19 @@
 # Stresses: integer-division loop with i64 (n up to 1e9, p grows past 1e9 before the loop ends).
 import std.io
 
-fn main():
+fn main() {
     n := 0
-    match io.read_line():
-        ?l: n = l.trim().to_int() ?? panic("input is not an int")
-        None:    return
+    match io.read_line() {
+        ?l { n = l.trim().to_int() ?? panic("input is not an int") }
+        None { return }
+    }
     zeros := 0
     p := 5
-    while p <= n:
+    while p <= n {
         zeros = zeros + n / p
         p = p * 5
+    }
     io.print("{zeros}")
+}
 
 main()

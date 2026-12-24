@@ -26,18 +26,18 @@ fn min_max_empty_is_none() {
 /// (first-seen tie).
 #[test]
 fn list_min_max_by_parity() {
-    let src = "struct P:\n    k: int\n    tag: str\n\
+    let src = "struct P {\n    k: int\n    tag: str\n}\n\
                xs := [P(2, \"a\"), P(1, \"b\"), P(1, \"c\"), P(3, \"d\")]\n\
-               fn key(p: P) -> int:\n    return p.k\n\
-               match xs.min_by(key):\n    ?lo: print(lo.tag)\n    None: print(\"none\")\n\
-               match xs.max_by(key):\n    ?hi: print(hi.tag)\n    None: print(\"none\")\n";
+               fn key(p: P) -> int {\n    return p.k\n}\n\
+               match xs.min_by(key) {\n    ?lo: print(lo.tag)\n    None: print(\"none\")\n}\n\
+               match xs.max_by(key) {\n    ?hi: print(hi.tag)\n    None: print(\"none\")\n}\n";
     assert_mc_parity(src, "b\nd\n");
 }
 
 /// …and `min_by`/`max_by` on an empty list answer `None` too, with no fault.
 #[test]
 fn min_max_by_empty_is_none() {
-    let src = "xs: List[int] = []\nfn key(x: int) -> int:\n    return x\nprint(\"before\")\nprint(xs.min_by(key) == None)\nprint(xs.max_by(key) ?? -1)\n";
+    let src = "xs: List[int] = []\nfn key(x: int) -> int {\n    return x\n}\nprint(\"before\")\nprint(xs.min_by(key) == None)\nprint(xs.max_by(key) ?? -1)\n";
     assert_mc_parity(src, "before\ntrue\n-1\n");
 }
 
@@ -48,14 +48,14 @@ fn min_max_by_empty_is_none() {
 fn min_max_shrinking_comparator_no_panic() {
     // `compare` shrinks the module-global list it is invoked on (the receiver) each comparison; the
     // snapshot scan still visits all three original elements → min by x = 1,.
-    let min_src = "import Comparable, Eq from std.cmp\nstruct Point(Comparable, Eq):\n    x: int\n    fn compare(self, other: Point) -> int:\n        pts.remove(0)\n        return self.x - other.x\n    fn eq(self, other: Point) -> bool:\n        return self.x == other.x\n\
+    let min_src = "import Comparable, Eq from std.cmp\nstruct Point(Comparable, Eq) {\n    x: int\n    fn compare(self, other: Point) -> int {\n        pts.remove(0)\n        return self.x - other.x\n    }\n    fn eq(self, other: Point) -> bool {\n        return self.x == other.x\n    }\n}\n\
                pts: List[Point] = [Point(3), Point(1), Point(2)]\n\
-               match pts.min():\n    ?p: print(p.x)\n    None: print(\"none\")\n";
+               match pts.min() {\n    ?p: print(p.x)\n    None: print(\"none\")\n}\n";
     assert_mc_parity(min_src, "1\n");
     // Same for `max` (same `list_reduce_extreme` scan, is_max flipped) → max by x = 3.
-    let max_src = "import Comparable, Eq from std.cmp\nstruct Q(Comparable, Eq):\n    x: int\n    fn compare(self, other: Q) -> int:\n        qs.remove(0)\n        return self.x - other.x\n    fn eq(self, other: Q) -> bool:\n        return self.x == other.x\n\
+    let max_src = "import Comparable, Eq from std.cmp\nstruct Q(Comparable, Eq) {\n    x: int\n    fn compare(self, other: Q) -> int {\n        qs.remove(0)\n        return self.x - other.x\n    }\n    fn eq(self, other: Q) -> bool {\n        return self.x == other.x\n    }\n}\n\
                qs: List[Q] = [Q(3), Q(1), Q(2)]\n\
-               match qs.max():\n    ?q: print(q.x)\n    None: print(\"none\")\n";
+               match qs.max() {\n    ?q: print(q.x)\n    None: print(\"none\")\n}\n";
     assert_mc_parity(max_src, "3\n");
 }
 
@@ -78,13 +78,13 @@ fn list_chunk_windows_bad_n_faults() {
 #[test]
 fn list_predicate_shrinking_no_panic() {
     // count: pred pops the receiver on the first element; snapshot still visits all 4 → all x>0 → 4.
-    let c = "xs := [1, 2, 3, 4]\nfn f(x: int) -> bool:\n    if x == 1:\n        xs.pop()\n    return x > 0\nprint(xs.count(f))\n";
+    let c = "xs := [1, 2, 3, 4]\nfn f(x: int) -> bool {\n    if x == 1 {\n        xs.pop()\n    }\n    return x > 0\n}\nprint(xs.count(f))\n";
     assert_mc_parity(c, "4\n");
     // position: pred shrinks the receiver; snapshot scan finds index 2 without OOB.
-    let p = "xs := [1, 2, 3, 4]\nfn f(x: int) -> bool:\n    xs.pop()\n    return x == 3\nfn showpos(o: int?) -> int:\n    match o:\n        ?i: return i\n        None: return -1\nprint(showpos(xs.position(f)))\n";
+    let p = "xs := [1, 2, 3, 4]\nfn f(x: int) -> bool {\n    xs.pop()\n    return x == 3\n}\nfn showpos(o: int?) -> int {\n    match o {\n        ?i { return i }\n        None { return -1 }\n    }\n}\nprint(showpos(xs.position(f)))\n";
     assert_mc_parity(p, "2\n");
     // take_while: pred shrinks the receiver; snapshot scan is unaffected.
-    let t = "xs := [1, 2, 3, 4]\nfn f(x: int) -> bool:\n    xs.pop()\n    return x < 3\nprint(xs.take_while(f))\n";
+    let t = "xs := [1, 2, 3, 4]\nfn f(x: int) -> bool {\n    xs.pop()\n    return x < 3\n}\nprint(xs.take_while(f))\n";
     assert_mc_parity(t, "[1, 2]\n");
 }
 
@@ -95,7 +95,7 @@ fn list_predicate_shrinking_no_panic() {
 /// interpreter, comprehensions, and Python `map`. Regression for the OOB at list_hof's index.
 #[test]
 fn map_shrinking_callback_no_panic() {
-    let src = "xs := [1, 2, 3, 4, 5]\nfn f(x: int) -> int:\n    xs.pop()\n    return x * 2\nys := xs.map(f)\nprint(ys)\n";
+    let src = "xs := [1, 2, 3, 4, 5]\nfn f(x: int) -> int {\n    xs.pop()\n    return x * 2\n}\nys := xs.map(f)\nprint(ys)\n";
     assert_eq!(run(src), "[2, 4, 6, 8, 10]\n");
 }
 
@@ -103,7 +103,7 @@ fn map_shrinking_callback_no_panic() {
 /// element. Original 1..5 → evens kept → `[2, 4]`.
 #[test]
 fn filter_shrinking_callback_no_panic() {
-    let src = "xs := [1, 2, 3, 4, 5]\nfn p(x: int) -> bool:\n    xs.pop()\n    return x % 2 == 0\nprint(xs.filter(p))\n";
+    let src = "xs := [1, 2, 3, 4, 5]\nfn p(x: int) -> bool {\n    xs.pop()\n    return x % 2 == 0\n}\nprint(xs.filter(p))\n";
     assert_eq!(run(src), "[2, 4]\n");
 }
 
@@ -111,7 +111,7 @@ fn filter_shrinking_callback_no_panic() {
 /// elements. Sum of 1..5 = 15.
 #[test]
 fn fold_shrinking_callback_no_panic() {
-    let src = "xs := [1, 2, 3, 4, 5]\nfn g(acc: int, x: int) -> int:\n    xs.pop()\n    return acc + x\nprint(xs.fold(0, g))\n";
+    let src = "xs := [1, 2, 3, 4, 5]\nfn g(acc: int, x: int) -> int {\n    xs.pop()\n    return acc + x\n}\nprint(xs.fold(0, g))\n";
     assert_eq!(run(src), "15\n");
 }
 
@@ -207,7 +207,7 @@ fn interned_literal_repeated_pushes_render_identically() {
     // The same literal op pushed many times must render identically — interning must not change
     // the observed value (no identity operator exists, so aliasing is invisible).
     assert_eq!(
-        run("i := 0\nwhile i < 3:\n    print(\"hi\")\n    i = i + 1\n"),
+        run("i := 0\nwhile i < 3 {\n    print(\"hi\")\n    i = i + 1\n}\n"),
         "hi\nhi\nhi\n"
     );
 }
@@ -216,7 +216,7 @@ fn interned_literal_repeated_pushes_render_identically() {
 fn interned_fstring_literal_parts_in_loop() {
     // Interpolation literal chunks (`n=` / `!`) are ConstStr pushes repeated per iteration.
     assert_eq!(
-        run("i := 0\nwhile i < 3:\n    print(\"n={i}!\")\n    i = i + 1\n"),
+        run("i := 0\nwhile i < 3 {\n    print(\"n={i}!\")\n    i = i + 1\n}\n"),
         "n=0!\nn=1!\nn=2!\n"
     );
 }
@@ -225,7 +225,9 @@ fn interned_fstring_literal_parts_in_loop() {
 fn interned_literal_as_map_key_repeated() {
     // A literal reused as a map key: aliasing must preserve structural (by-content) map lookup.
     assert_eq!(
-        run("m := {}\ni := 0\nwhile i < 3:\n    m[\"k\"] = i\n    i = i + 1\nprint(m[\"k\"])\n"),
+        run(
+            "m := {}\ni := 0\nwhile i < 3 {\n    m[\"k\"] = i\n    i = i + 1\n}\nprint(m[\"k\"])\n"
+        ),
         "2\n"
     );
 }
@@ -234,7 +236,7 @@ fn interned_literal_as_map_key_repeated() {
 fn interned_strings_survive_gc_stress() {
     // Proves interned ConstStr objects are GC-rooted: collect-before-every-instruction must not
     // sweep a cached literal out from under a later push of the same op.
-    let src = "i := 0\nout := \"\"\nwhile i < 50:\n    out = out + \"x\"\n    i = i + 1\nprint(out.len())\n";
+    let src = "i := 0\nout := \"\"\nwhile i < 50 {\n    out = out + \"x\"\n    i = i + 1\n}\nprint(out.len())\n";
     assert_eq!(run_capture_stress(src), run(src));
     assert_eq!(run(src), "50\n");
 }
@@ -244,7 +246,7 @@ fn path_values_survive_gc_stress() {
     // TICKET-215: the `fn_values` memo is a GC root — collect-before-every-instruction must not sweep
     // the one `P.mk` object, or the reused slot (here `xs` / `ys`) answers a later read. The
     // value goes through a helper so no local keeps it alive (`(P.mk)(i)` lowers to a direct call).
-    let src = "struct P:\n    n: int\n    fn mk(n: int) -> P:\n        return P(n)\nenum E:\n    A(int)\n    B\nfn mkn(f: fn(int) -> P, n: int) -> int:\n    return f(n).n\nfn len1(f: fn(int) -> E, n: int) -> int:\n    return [f(n)].len()\ni := 0\ntotal := 0\nwhile i < 20:\n    a := mkn(P.mk, i)\n    xs := [i, i + 1]\n    b := len1(fn(n: int) -> E: E.A(n), i)\n    ys := [i]\n    total = total + a + xs[0] + b + ys.len() - 1\n    i = i + 1\nprint(total)\n";
+    let src = "struct P {\n    n: int\n    fn mk(n: int) -> P {\n        return P(n)\n    }\n}\nenum E {\n    A(int)\n    B\n}\nfn mkn(f: fn(int) -> P, n: int) -> int {\n    return f(n).n\n}\nfn len1(f: fn(int) -> E, n: int) -> int {\n    return [f(n)].len()\n}\ni := 0\ntotal := 0\nwhile i < 20 {\n    a := mkn(P.mk, i)\n    xs := [i, i + 1]\n    b := len1(fn(n: int) -> E: E.A(n), i)\n    ys := [i]\n    total = total + a + xs[0] + b + ys.len() - 1\n    i = i + 1\n}\nprint(total)\n";
     assert_eq!(run_capture_stress(src), "400\n");
 }
 
@@ -253,12 +255,12 @@ fn per_char_sites_render_unchanged() {
     // `for c in str`, string indexing, `chars()`, and `chr()` all build 1-char strs via the
     // single-allocation helper — output must stay byte-identical (same UTF-8).
     assert_eq!(
-        run("for c in \"héllo\":\n    print(c)\n"),
+        run("for c in \"héllo\" {\n    print(c)\n}\n"),
         "h\né\nl\nl\no\n"
     );
     assert_eq!(run("s := \"héllo\"\nprint(s[1])\n"), "é\n");
     assert_eq!(
-        run("for c in \"abc\".chars():\n    print(c)\n"),
+        run("for c in \"abc\".chars() {\n    print(c)\n}\n"),
         "a\nb\nc\n"
     );
     assert_eq!(run("print(chr(233))\n"), "é\n");
@@ -272,9 +274,9 @@ fn per_char_sites_render_unchanged() {
 fn fxhash_map_int_keys_insert_lookup_remove() {
     // Int keys hash straight to f64 bits, so this exercises only the index BuildHasher. Insert,
     // read, remove (rebuilds the index), then re-insert — all must agree with the interpreter.
-    let src = "m := {}\ni := 0\nwhile i < 50:\n    m[i] = i * 2\n    i = i + 1\n\
+    let src = "m := {}\ni := 0\nwhile i < 50 {\n    m[i] = i * 2\n    i = i + 1\n}\n\
                    m.remove(10)\nm.remove(20)\nm[10] = 999\n\
-                   acc := 0\nfor k in m.keys():\n    acc = acc + m[k]\nprint(acc)\nprint(m.len())\n";
+                   acc := 0\nfor k in m.keys() {\n    acc = acc + m[k]\n}\nprint(acc)\nprint(m.len())\n";
     // sum(2i, i in 0..50) = 2450; drop 20→-40, drop10 then re-add 10→999: 2450-20-40+999 = 3389
     assert_eq!(run_parity(src), "3389\n49\n");
 }
@@ -285,13 +287,16 @@ fn fxhash_map_str_keys() {
     // BuildHasher (changed). Repeated-key updates must still land in the same entry.
     let src = concat!(
         "counts := {}\n",
-        "for w in [\"a\", \"b\", \"a\", \"c\", \"a\", \"b\"]:\n",
-        "    if counts.contains(w):\n",
+        "for w in [\"a\", \"b\", \"a\", \"c\", \"a\", \"b\"] {\n",
+        "    if counts.contains(w) {\n",
         "        counts[w] = counts[w] + 1\n",
-        "    else:\n",
+        "    } else {\n",
         "        counts[w] = 1\n",
-        "for k in counts.keys():\n",
+        "    }\n",
+        "}\n",
+        "for k in counts.keys() {\n",
         "    print(\"{k}={counts[k]}\")\n",
+        "}\n",
     );
     assert_eq!(run_parity(src), "a=3\nb=2\nc=1\n");
 }
@@ -300,8 +305,8 @@ fn fxhash_map_str_keys() {
 fn fxhash_constant_hash_collision_still_resolves() {
     // A struct key whose hash() is constant forces every key into ONE index bucket. The probe
     // must still find the right entry via structural ==, regardless of the bucket hasher.
-    let src = "import Hashable from std.cmp\nstruct K(Hashable):\n    v: int\n    fn hash(self) -> int:\n        return 7\n\
-                   m := {}\ni := 0\nwhile i < 30:\n    m[K(i)] = i\n    i = i + 1\n\
+    let src = "import Hashable from std.cmp\nstruct K(Hashable) {\n    v: int\n    fn hash(self) -> int {\n        return 7\n    }\n}\n\
+                   m := {}\ni := 0\nwhile i < 30 {\n    m[K(i)] = i\n    i = i + 1\n}\n\
                    print(m[K(7)])\nprint(m[K(29)])\nprint(m.contains(K(30)))\nprint(m.len())\n";
     assert_eq!(run_parity(src), "7\n29\nfalse\n30\n");
 }
@@ -312,7 +317,7 @@ fn dense_index_collision_upgrade_parity() {
     // dense index must UPGRADE that bucket from a single inline position to hold BOTH positions
     // (the `Many` path) so each key reads back distinctly, and an absent third constant-hash key
     // still misses. A One-only / single-slot index would drop the second key and diverge.
-    let src = "import Hashable from std.cmp\nstruct K(Hashable):\n    v: int\n    fn hash(self) -> int:\n        return 42\n\
+    let src = "import Hashable from std.cmp\nstruct K(Hashable) {\n    v: int\n    fn hash(self) -> int {\n        return 42\n    }\n}\n\
                    m := {}\nm[K(1)] = \"one\"\nm[K(2)] = \"two\"\n\
                    print(m[K(1)])\nprint(m[K(2)])\nprint(m.contains(K(3)))\nprint(m.len())\n";
     assert_eq!(run_parity(src), "one\ntwo\nfalse\n2\n");
@@ -407,7 +412,7 @@ fn idxspec_non_int_map_keys_via_fallback() {
 fn idxspec_struct_index_protocol_via_fallback() {
     // THE TRAP: an Int key on a struct receiver must dispatch the `index`/`set_index` protocol,
     // NOT the List/Map Int fast path. The receiver kind (Struct) gates the fast path, not the key.
-    let src = "import Index, IndexSet from std.ops\nstruct Buf(Index[int, int], IndexSet[int, int]):\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\n    fn set_index(self, k: int, v: int):\n        self.xs[k] = v\n\
+    let src = "import Index, IndexSet from std.ops\nstruct Buf(Index[int, int], IndexSet[int, int]) {\n    xs: List[int]\n    fn index(self, k: int) -> int {\n        return self.xs[k]\n    }\n    fn set_index(self, k: int, v: int) {\n        self.xs[k] = v\n    }\n}\n\
                    b := Buf([10, 20, 30])\nprint(b[0])\nb[1] = 99\nprint(b[1])\n";
     idx_parity(src, Ok("10\n99\n"));
 }
@@ -452,11 +457,13 @@ fn nan_format_spec_sign_parity() {
 fn neg_int_pattern_runtime_parity() {
     // A negative int literal pattern matches the negative value and nothing else; a
     // negative-bounded range pattern is half-open (`-10 <= v < -5`). byte-identical against the golden.
-    let src = "fn classify(x: int) -> str:\n\
-                   \x20   match x:\n\
-                   \x20       -3: return \"neg3\"\n\
-                   \x20       -10..-5: return \"lo\"\n\
-                   \x20       _: return \"other\"\n\
+    let src = "fn classify(x: int) -> str {\n\
+                   \x20   match x {\n\
+                   \x20       -3 { return \"neg3\" }\n\
+                   \x20       -10..-5 { return \"lo\" }\n\
+                   \x20       _ { return \"other\" }\n\
+                   \x20   }\n\
+                   }\n\
                    print(classify(-3))\n\
                    print(classify(-7))\n\
                    print(classify(-5))\n\
@@ -468,11 +475,13 @@ fn neg_int_pattern_runtime_parity() {
 #[test]
 fn neg_pattern_with_guard_and_or_parity() {
     // Negatives compose with guards and or-patterns; this holds.
-    let src = "fn f(x: int, flag: bool) -> str:\n\
-                   \x20   match x:\n\
-                   \x20       -3 if flag: return \"g\"\n\
-                   \x20       -1 | -2: return \"or\"\n\
-                   \x20       _: return \"_\"\n\
+    let src = "fn f(x: int, flag: bool) -> str {\n\
+                   \x20   match x {\n\
+                   \x20       -3 if flag { return \"g\" }\n\
+                   \x20       -1 | -2 { return \"or\" }\n\
+                   \x20       _ { return \"_\" }\n\
+                   \x20   }\n\
+                   }\n\
                    print(f(-3, true))\n\
                    print(f(-3, false))\n\
                    print(f(-1, false))\n\
@@ -485,9 +494,9 @@ fn neg_pattern_with_guard_and_or_parity() {
 fn ic_deep_field_read() {
     // Read the LAST field of a 6-field struct in a loop: exercises the IC hit path past five
     // would-be name-probes. Cached idx must point at `f` every iteration.
-    let src = "struct S:\n    a: int\n    b: int\n    c: int\n    d: int\n    e: int\n    f: int\n\
+    let src = "struct S {\n    a: int\n    b: int\n    c: int\n    d: int\n    e: int\n    f: int\n}\n\
                    s := S(1, 2, 3, 4, 5, 6)\n\
-                   i := 0\nacc := 0\nwhile i < 5:\n    acc = acc + s.f\n    i = i + 1\nprint(acc)\n";
+                   i := 0\nacc := 0\nwhile i < 5 {\n    acc = acc + s.f\n    i = i + 1\n}\nprint(acc)\n";
     assert_eq!(run_parity(src), "30\n");
 }
 
@@ -495,9 +504,9 @@ fn ic_deep_field_read() {
 fn ic_field_write_then_read() {
     // SetField IC: mutate `x` (plain) and `y` (compound) in a loop, then read both back. The
     // write cache and the read cache must agree on the field index.
-    let src = "struct P:\n    x: int\n    y: int\n\
+    let src = "struct P {\n    x: int\n    y: int\n}\n\
                    p := P(0, 0)\n\
-                   i := 0\nwhile i < 4:\n    p.x = p.x + 2\n    p.y += 3\n    i = i + 1\n\
+                   i := 0\nwhile i < 4 {\n    p.x = p.x + 2\n    p.y += 3\n    i = i + 1\n}\n\
                    print(p.x)\nprint(p.y)\n";
     assert_eq!(run_parity(src), "8\n12\n");
 }
@@ -507,9 +516,9 @@ fn ic_distinct_layouts() {
     // Two structs whose shared field names sit at DIFFERENT indices (A{x,y} vs B{y,x}), read at
     // their own sites in one loop. A bug that confused per-site IC cells (bad id allocation, or a
     // hit that skipped the name re-verify) would return a wrong field; the verify keeps it sound.
-    let src = "struct A:\n    x: int\n    y: int\nstruct B:\n    y: int\n    x: int\n\
+    let src = "struct A {\n    x: int\n    y: int\n}\nstruct B {\n    y: int\n    x: int\n}\n\
                    a := A(1, 2)\nb := B(3, 4)\n\
-                   i := 0\ns := 0\nwhile i < 3:\n    s = s + a.x + a.y + b.x + b.y\n    i = i + 1\nprint(s)\n";
+                   i := 0\ns := 0\nwhile i < 3 {\n    s = s + a.x + a.y + b.x + b.y\n    i = i + 1\n}\nprint(s)\n";
     // per iter: a.x=1 a.y=2 b.x=4 b.y=3 => 10; *3 = 30
     assert_eq!(run_parity(src), "30\n");
 }
@@ -517,9 +526,9 @@ fn ic_distinct_layouts() {
 #[test]
 fn ic_self_field_method() {
     // `self.field` reads inside a method called in a loop — the hot OO path the IC targets.
-    let src = "struct Counter:\n    n: int\n\n    fn get(self) -> int:\n        return self.n\n\
+    let src = "struct Counter {\n    n: int\n\n    fn get(self) -> int {\n        return self.n\n    }\n}\n\
                    c := Counter(7)\n\
-                   i := 0\nacc := 0\nwhile i < 5:\n    acc = acc + c.get()\n    i = i + 1\nprint(acc)\n";
+                   i := 0\nacc := 0\nwhile i < 5 {\n    acc = acc + c.get()\n    i = i + 1\n}\nprint(acc)\n";
     assert_eq!(run_parity(src), "35\n");
 }
 
@@ -527,9 +536,9 @@ fn ic_self_field_method() {
 fn ic_struct_under_parallel_engine() {
     // The IC lives on each worker `Vm` too; field-heavy code run on worker threads must
     // produce the literal golden (the caches are per-Vm, self-verifying).
-    let src = "struct Pt:\n    x: int\n    y: int\n\n    fn sum(self) -> int:\n        return self.x + self.y\n\
+    let src = "struct Pt {\n    x: int\n    y: int\n\n    fn sum(self) -> int {\n        return self.x + self.y\n    }\n}\n\
                    p := Pt(3, 4)\n\
-                   acc := 0\ni := 0\nwhile i < 100:\n    acc = acc + p.sum()\n    p.x = p.x + 1\n    i = i + 1\n\
+                   acc := 0\ni := 0\nwhile i < 100 {\n    acc = acc + p.sum()\n    p.x = p.x + 1\n    i = i + 1\n}\n\
                    print(acc)\nprint(p.x)\n";
     // Hand-derived: p.x reads 3, 4, 5, .., 102 across the 100 iterations (incremented AFTER each
     // sum), so acc = sum_{k=0..99} ((3+k)+4) = 100*7 + (0+..+99) = 700 + 4950 = 5650; p.x ends at
@@ -541,9 +550,9 @@ fn ic_struct_under_parallel_engine() {
 fn ic_gc_stress_fields() {
     // Field reads under collect-before-every-instruction: cached indices stay valid because GC
     // never reorders a struct's `fields` Vec (and the IC holds indices, not GcRefs).
-    let src = "struct V:\n    a: int\n    b: int\n    c: int\n\
+    let src = "struct V {\n    a: int\n    b: int\n    c: int\n}\n\
                    v := V(10, 20, 30)\n\
-                   i := 0\nacc := 0\nwhile i < 30:\n    acc = acc + v.a + v.b + v.c\n    i = i + 1\nprint(acc)\n";
+                   i := 0\nacc := 0\nwhile i < 30 {\n    acc = acc + v.a + v.b + v.c\n    i = i + 1\n}\nprint(acc)\n";
     assert_eq!(run_capture_stress(src), run(src));
     assert_eq!(run_parity(src), "1800\n");
 }
@@ -559,12 +568,12 @@ fn typeid_guard_distinct_layouts_keep_distinct_values() {
     // each per-type site caches (tid, idx); a guard that ignored type identity (or stamped a
     // shared tid) would read the wrong slot. Values asserted, not just a sum, to pin the layout.
     let src = concat!(
-        "struct A:\n    v: int\n    w: int\n",
-        "struct B:\n    w: int\n    v: int\n",
+        "struct A {\n    v: int\n    w: int\n}\n",
+        "struct B {\n    w: int\n    v: int\n}\n",
         "a := A(1, 2)\n",
         "b := B(3, 4)\n",
         "i := 0\nout := 0\n",
-        "while i < 4:\n    out = out + a.v * 1000 + a.w * 100 + b.v * 10 + b.w\n    i = i + 1\n",
+        "while i < 4 {\n    out = out + a.v * 1000 + a.w * 100 + b.v * 10 + b.w\n    i = i + 1\n}\n",
         // per iter: a.v=1,a.w=2,b.v=4,b.w=3 -> 1000+200+40+3 = 1243 ; *4 = 4972
         "print(out)\n",
     );
@@ -576,10 +585,10 @@ fn typeid_guard_struct_round_trips_through_channel() {
     // A struct sent across a Channel reaches the receiver by handle (M3.2), with its `tid`, so
     // the receiver's field IC stays sound.
     let src = concat!(
-        "struct Pt:\n    x: int\n    y: int\n",
-        "fn worker(ch: Channel[Pt]):\n    p := ch.recv() else: panic(\"ch closed\")\n    print(\"{p.x} {p.y}\")\n",
-        "fn sender(ch: Channel[Pt]):\n    ch.send(Pt(10, 20))\n",
-        "fn main():\n    ch := Channel[Pt]()\n    parallel:\n        spawn worker(ch)\n        spawn sender(ch)\n",
+        "struct Pt {\n    x: int\n    y: int\n}\n",
+        "fn worker(ch: Channel[Pt]) {\n    p := ch.recv() else: panic(\"ch closed\")\n    print(\"{p.x} {p.y}\")\n}\n",
+        "fn sender(ch: Channel[Pt]) {\n    ch.send(Pt(10, 20))\n}\n",
+        "fn main() {\n    ch := Channel[Pt]()\n    parallel {\n        spawn worker(ch)\n        spawn sender(ch)\n    }\n}\n",
         "main()\n",
     );
     assert_eq!(run(src), "10 20\n");
@@ -596,7 +605,7 @@ fn typeid_guard_struct_round_trips_through_channel() {
 fn free_test_fn_is_tagged_and_recorded() {
     // A free `test fn` is recorded in `program.tests` and its proto is tagged `is_test`; an
     // ordinary `fn` is neither.
-    let src = "test fn t():\n    assert true\nfn helper():\n    return\n";
+    let src = "test fn t() {\n    assert true\n}\nfn helper() {\n    return\n}\n";
     let module = parser::parse(lexer::tokenize(src).unwrap()).unwrap();
     let program = crate::compiler::compile_module_standalone(&module).unwrap();
     assert_eq!(program.tests.len(), 1, "exactly one free test recorded");
@@ -616,7 +625,7 @@ fn free_test_fn_is_tagged_and_recorded() {
 #[test]
 fn suite_is_discovered_with_thunk_and_methods() {
     // A struct with a `test fn` method is a suite with a `$new_` thunk + recorded test methods.
-    let src = "struct S:\n    n: int = 7\n    test fn a(self):\n        assert self.n == 7\n    fn before_each(self):\n        return\n";
+    let src = "struct S {\n    n: int = 7\n    test fn a(self) {\n        assert self.n == 7\n    }\n    fn before_each(self) {\n        return\n    }\n}\n";
     let module = parser::parse(lexer::tokenize(src).unwrap()).unwrap();
     let program = crate::compiler::compile_module_standalone(&module).unwrap();
     assert_eq!(program.suites.len(), 1, "one suite discovered");
@@ -644,7 +653,7 @@ fn quicken_table_presized_and_based() {
     // White-box wiring: the per-`Vm` quicken side table has one state byte per program
     // instruction, and `quicken_base` is the prefix sum of per-proto code lengths so a site is
     // `quicken_base[pid] + ip` (mirrors `field_ic_sites`/`field_ic` presizing).
-    let src = "i := 0\ntotal := 0\nwhile i < 5:\n    total = total + i * i\n    i = i + 1\nprint(total)\n";
+    let src = "i := 0\ntotal := 0\nwhile i < 5 {\n    total = total + i * i\n    i = i + 1\n}\nprint(total)\n";
     let tokens = lexer::tokenize(src).unwrap();
     let module = parser::parse(tokens).unwrap();
     let program = crate::compiler::compile_module_standalone(&module).unwrap();
@@ -676,16 +685,16 @@ fn quicken_eq_uses_exact_i64_semantics() {
     // ints (they'd collide only under the old lossy `as_f64` compare), so `==` is FALSE and `!=` is
     // TRUE. Run it in a hot loop so the site warms past Cold into the specialized Int state — this
     // guards that the specialized path stays exact, not just the generic one.
-    let src = "i := 0\nhits := 0\nwhile i < 3:\n    if 9007199254740992 == 9007199254740993:\n        hits = hits + 1\n    i = i + 1\nprint(hits)\n";
+    let src = "i := 0\nhits := 0\nwhile i < 3 {\n    if 9007199254740992 == 9007199254740993 {\n        hits = hits + 1\n    }\n    i = i + 1\n}\nprint(hits)\n";
     assert_eq!(run_parity(src), "0\n");
-    let src2 = "i := 0\nmiss := 0\nwhile i < 3:\n    if 9007199254740992 != 9007199254740993:\n        miss = miss + 1\n    i = i + 1\nprint(miss)\n";
+    let src2 = "i := 0\nmiss := 0\nwhile i < 3 {\n    if 9007199254740992 != 9007199254740993 {\n        miss = miss + 1\n    }\n    i = i + 1\n}\nprint(miss)\n";
     assert_eq!(run_parity(src2), "3\n");
 }
 
 #[test]
 fn quicken_eq_small_ints_exact() {
     // Small ints (within f64 exact range) compare normally; loop warms the site to Int state.
-    let src = "i := 0\nc := 0\nwhile i < 6:\n    if i == 3:\n        c = c + 100\n    if i != 3:\n        c = c + 1\n    i = i + 1\nprint(c)\n";
+    let src = "i := 0\nc := 0\nwhile i < 6 {\n    if i == 3 {\n        c = c + 100\n    }\n    if i != 3 {\n        c = c + 1\n    }\n    i = i + 1\n}\nprint(c)\n";
     // i==3 once (+100), i!=3 five times (+5) = 105
     assert_eq!(run_parity(src), "105\n");
 }
@@ -695,7 +704,7 @@ fn quicken_deopt_int_then_float_then_str() {
     // A single generic `+` site reached first with ints (warms to Int), then floats, then strings
     // (string concat) — each must deopt cleanly to the generic path and stay correct. The `+` of
     // two CALL results is a stack-operand Add (un-fused), exactly the quickening target.
-    let src = "fn add2[T](a: T, b: T) -> T:\n    return a + b\n\
+    let src = "fn add2[T](a: T, b: T) -> T {\n    return a + b\n}\n\
                    print(add2(add2(2, 3), add2(4, 5)))\n\
                    print(add2(1.5, 2.5))\n\
                    print(add2(\"ab\", \"cd\"))\n";
@@ -708,8 +717,8 @@ fn quicken_stack_arith_and_compare_int_fast_path() {
     // Stack-operand arith + ordered compare on ints (the un-fused generic arms). `(a*b) - (c+d)`
     // pushes intermediate results then operates on them — not a `local⊕local`/`local⊕const`
     // window, so it never fuses to a superinstruction and rides the quickened path instead.
-    let src = "fn f(a: int, b: int, c: int, d: int) -> int:\n    return (a * b) - (c + d)\n\
-                   i := 0\nacc := 0\nwhile i < 4:\n    if f(i + 2, i + 3, i, 1) > 0:\n        acc = acc + f(i + 2, i + 3, i, 1)\n    i = i + 1\nprint(acc)\n";
+    let src = "fn f(a: int, b: int, c: int, d: int) -> int {\n    return (a * b) - (c + d)\n}\n\
+                   i := 0\nacc := 0\nwhile i < 4 {\n    if f(i + 2, i + 3, i, 1) > 0 {\n        acc = acc + f(i + 2, i + 3, i, 1)\n    }\n    i = i + 1\n}\nprint(acc)\n";
     // f = (i+2)(i+3) - (i+1): i=0:6-1=5; i=1:12-2=10; i=2:20-3=17; i=3:30-4=26 ; all >0 => 58
     assert_eq!(run_parity(src), "58\n");
 }
@@ -718,10 +727,10 @@ fn quicken_stack_arith_and_compare_int_fast_path() {
 fn quicken_overflow_and_divzero_errors_match_generic() {
     // The quickened int fast path reuses `fast_int_bin`, so overflow / div-by-zero must raise the
     // SAME error as the generic `arith` path. Warm the site, then trip it.
-    let dz = "i := 0\nwhile i < 1:\n    print(10 / (i - i))\n    i = i + 1\n";
+    let dz = "i := 0\nwhile i < 1 {\n    print(10 / (i - i))\n    i = i + 1\n}\n";
     let err = run_capture(dz).unwrap_err().to_string();
     assert!(err.contains("division by zero"), "got: {err}");
-    let mz = "i := 0\nwhile i < 1:\n    print(10 % (i - i))\n    i = i + 1\n";
+    let mz = "i := 0\nwhile i < 1 {\n    print(10 % (i - i))\n    i = i + 1\n}\n";
     let err2 = run_capture(mz).unwrap_err().to_string();
     assert!(err2.contains("modulo by zero"), "got: {err2}");
 }
@@ -736,7 +745,7 @@ fn quicken_overflow_and_divzero_errors_match_generic() {
 fn method_ic_sites_allocated_and_vm_presized() {
     // White-box wiring: a program with struct-method calls allocates ≥1 method-IC site, and the
     // VM pre-sizes its per-`Vm` `method_ic` vector to match (mirrors `field_ic_sites`/`field_ic`).
-    let src = "struct C:\n    n: int\n\n    fn g(self) -> int:\n        return self.n\nc := C(5)\nprint(c.g())\n";
+    let src = "struct C {\n    n: int\n\n    fn g(self) -> int {\n        return self.n\n    }\n}\nc := C(5)\nprint(c.g())\n";
     let tokens = lexer::tokenize(src).unwrap();
     let module = parser::parse(tokens).unwrap();
     let program = crate::compiler::compile_module_standalone(&module).unwrap();
@@ -753,8 +762,8 @@ fn method_ic_sites_allocated_and_vm_presized() {
 fn method_ic_monomorphic_hot_loop() {
     // A struct method called in a hot loop — the IC hit path. The method DISPATCH (not a field
     // read) is what the method IC caches; the cached proto must be re-used every iteration.
-    let src = "struct Acc:\n    n: int\n\n    fn add(self, k: int) -> int:\n        return self.n + k\n\
-                   a := Acc(10)\ni := 0\nout := 0\nwhile i < 5:\n    out = out + a.add(i)\n    i = i + 1\nprint(out)\n";
+    let src = "struct Acc {\n    n: int\n\n    fn add(self, k: int) -> int {\n        return self.n + k\n    }\n}\n\
+                   a := Acc(10)\ni := 0\nout := 0\nwhile i < 5 {\n    out = out + a.add(i)\n    i = i + 1\n}\nprint(out)\n";
     // per iter: 10 + i -> 10,11,12,13,14 = 60
     assert_eq!(run_parity(src), "60\n");
 }
@@ -764,11 +773,11 @@ fn method_ic_polymorphic_one_site_via_protocol() {
     // A protocol-bounded generic fn has ONE `CallMethod` site (type-erased body) reached by two
     // distinct struct types. A method-IC hit that ignored type identity would dispatch a stale
     // proto (Sq.area on a Rect); the `tid` guard forces a re-resolve on the type switch.
-    let src = "protocol Shape:\n    fn area(self) -> int\n\
-                   struct Sq(Shape):\n    s: int\n\n    fn area(self) -> int:\n        return self.s * self.s\n\
-                   struct Rect(Shape):\n    w: int\n    h: int\n\n    fn area(self) -> int:\n        return self.w * self.h\n\
-                   fn describe[S: Shape](x: S) -> int:\n    return x.area()\n\
-                   i := 0\nout := 0\nwhile i < 4:\n    out = out + describe(Sq(3)) + describe(Rect(2, 5))\n    i = i + 1\nprint(out)\n";
+    let src = "protocol Shape {\n    fn area(self) -> int\n}\n\
+                   struct Sq(Shape) {\n    s: int\n\n    fn area(self) -> int {\n        return self.s * self.s\n    }\n}\n\
+                   struct Rect(Shape) {\n    w: int\n    h: int\n\n    fn area(self) -> int {\n        return self.w * self.h\n    }\n}\n\
+                   fn describe[S: Shape](x: S) -> int {\n    return x.area()\n}\n\
+                   i := 0\nout := 0\nwhile i < 4 {\n    out = out + describe(Sq(3)) + describe(Rect(2, 5))\n    i = i + 1\n}\nprint(out)\n";
     // per iter: 9 + 10 = 19 ; *4 = 76
     assert_eq!(run_parity(src), "76\n");
 }
@@ -777,8 +786,8 @@ fn method_ic_polymorphic_one_site_via_protocol() {
 fn method_ic_under_parallel_engine() {
     // The method IC lives on each worker `Vm`; method-heavy code on worker threads must
     // match the literal golden (caches are per-Vm, tid-guarded, self-verifying).
-    let src = "struct Pt:\n    x: int\n    y: int\n\n    fn sum(self) -> int:\n        return self.x + self.y\n\
-                   p := Pt(3, 4)\nacc := 0\ni := 0\nwhile i < 100:\n    acc = acc + p.sum()\n    p.x = p.x + 1\n    i = i + 1\n\
+    let src = "struct Pt {\n    x: int\n    y: int\n\n    fn sum(self) -> int {\n        return self.x + self.y\n    }\n}\n\
+                   p := Pt(3, 4)\nacc := 0\ni := 0\nwhile i < 100 {\n    acc = acc + p.sum()\n    p.x = p.x + 1\n    i = i + 1\n}\n\
                    print(acc)\nprint(p.x)\n";
     // Same arithmetic as `ic_struct_under_parallel_engine` (identical Pt(3,4)/sum/100-iter loop):
     // acc = 700 + 4950 = 5650, p.x ends at 103.
@@ -789,8 +798,8 @@ fn method_ic_under_parallel_engine() {
 fn method_ic_gc_stress() {
     // Method dispatch under collect-before-every-instruction: the cached proto/module_idx stay
     // valid because they hold no GcRef and GC never reorders a struct's identity.
-    let src = "struct Box:\n    v: int\n\n    fn doubled(self) -> int:\n        return self.v * 2\n\
-                   b := Box(21)\ni := 0\nacc := 0\nwhile i < 30:\n    acc = acc + b.doubled()\n    i = i + 1\nprint(acc)\n";
+    let src = "struct Box {\n    v: int\n\n    fn doubled(self) -> int {\n        return self.v * 2\n    }\n}\n\
+                   b := Box(21)\ni := 0\nacc := 0\nwhile i < 30 {\n    acc = acc + b.doubled()\n    i = i + 1\n}\nprint(acc)\n";
     assert_eq!(run_capture_stress(src), run(src));
     assert_eq!(run_parity(src), "1260\n");
 }
@@ -799,9 +808,9 @@ fn method_ic_gc_stress() {
 fn method_ic_function_typed_field_not_cached() {
     // `recv.f(args)` where `f` is a function-typed FIELD (not a method) must keep dispatching via
     // `invoke_value` — the method IC must never cache it as a method proto.
-    let src = "struct H:\n    op: fn(int) -> int\n\
+    let src = "struct H {\n    op: fn(int) -> int\n}\n\
                    double := fn(x: int) -> int: x * 2\nh := H(double)\n\
-                   i := 0\nout := 0\nwhile i < 3:\n    out = out + h.op(i + 1)\n    i = i + 1\nprint(out)\n";
+                   i := 0\nout := 0\nwhile i < 3 {\n    out = out + h.op(i + 1)\n    i = i + 1\n}\nprint(out)\n";
     // per iter: (i+1)*2 -> 2,4,6 = 12
     assert_eq!(run_parity(src), "12\n");
 }
@@ -811,8 +820,8 @@ fn method_ic_struct_method_shadowing_hof_name() {
     // The IC fast path sits BEFORE the list-HOF / core-type guards in `do_method_call`. A struct
     // whose own method is named `map` (a built-in list HOF name) must dispatch the STRUCT method,
     // never the list HOF — the `Obj::Struct` tid guard makes the collision impossible, this pins it.
-    let src = "struct Grid:\n    n: int\n\n    fn map(self, k: int) -> int:\n        return self.n + k\n\
-                   g := Grid(100)\ni := 0\nacc := 0\nwhile i < 3:\n    acc = acc + g.map(i)\n    i = i + 1\nprint(acc)\n";
+    let src = "struct Grid {\n    n: int\n\n    fn map(self, k: int) -> int {\n        return self.n + k\n    }\n}\n\
+                   g := Grid(100)\ni := 0\nacc := 0\nwhile i < 3 {\n    acc = acc + g.map(i)\n    i = i + 1\n}\nprint(acc)\n";
     // 100+0 + 100+1 + 100+2 = 303
     assert_eq!(run_parity(src), "303\n");
 }
@@ -821,9 +830,9 @@ fn method_ic_struct_method_shadowing_hof_name() {
 fn method_ic_flattened_method_with_defer_in_loop() {
     // A flattened method's `do_return` must drain the frame's `defer`s on the IC-hit path, every
     // iteration, AFTER the return value is captured (Go order) — pinned across repeated hits.
-    let src = "fn note(id: int):\n    print(\"d{id}\")\n\
-                   struct Logger:\n    id: int\n\n    fn work(self, n: int) -> int:\n        defer note(self.id)\n        return n * 2\n\
-                   l := Logger(7)\ni := 0\nacc := 0\nwhile i < 3:\n    acc = acc + l.work(i)\n    i = i + 1\nprint(acc)\n";
+    let src = "fn note(id: int) {\n    print(\"d{id}\")\n}\n\
+                   struct Logger {\n    id: int\n\n    fn work(self, n: int) -> int {\n        defer note(self.id)\n        return n * 2\n    }\n}\n\
+                   l := Logger(7)\ni := 0\nacc := 0\nwhile i < 3 {\n    acc = acc + l.work(i)\n    i = i + 1\n}\nprint(acc)\n";
     // each call: prints d7 (defer), returns n*2 -> 0,2,4 = 6
     assert_eq!(run_parity(src), "d7\nd7\nd7\n6\n");
 }
@@ -833,7 +842,7 @@ fn method_ic_uncaught_fault_on_hit_path() {
     // Warm the IC with a good call, then fault on a cached hit. The flattened/cached path must
     // produce the SAME uncaught-fault behavior (message + that the program errors) as a fresh
     // resolve (run_err asserts the VM error).
-    let src = "struct Bomb:\n    n: int\n\n    fn blow(self, d: int) -> int:\n        return self.n / d\n\
+    let src = "struct Bomb {\n    n: int\n\n    fn blow(self, d: int) -> int {\n        return self.n / d\n    }\n}\n\
                    b := Bomb(10)\nprint(b.blow(2))\nprint(b.blow(0))\n";
     let vm_err = run_err(src);
     assert_eq!(vm_err, "division by zero", "the IC-hit-path fault message");
@@ -848,10 +857,10 @@ fn method_ic_survives_fiber_park_under_parallel() {
     // The per-`Vm` `method_ic` must stay intact across a `swap_ctx` (a fiber parks on `recv`, another
     // runs, the parked fiber resumes and makes a CACHED method call). The central liveness claim:
     // the cell holds no `GcRef`, so a context swap can't invalidate it. VM == `--parallel`.
-    let src = "struct Acc:\n    base: int\n\n    fn fold_in(self, k: int) -> int:\n        return self.base + k\n\
-                   fn consumer(ch: Channel[int]):\n    a := Acc(1000)\n    total := 0\n    i := 0\n    while i < 4:\n        v := ch.recv() else: panic(\"ch closed\")\n        total = total + a.fold_in(v)\n        i = i + 1\n    print(total)\n\
-                   fn producer(ch: Channel[int]):\n    i := 0\n    while i < 4:\n        ch.send(i)\n        i = i + 1\n\
-                   fn main():\n    ch := Channel[int]()\n    parallel:\n        spawn consumer(ch)\n        spawn producer(ch)\nmain()\n";
+    let src = "struct Acc {\n    base: int\n\n    fn fold_in(self, k: int) -> int {\n        return self.base + k\n    }\n}\n\
+                   fn consumer(ch: Channel[int]) {\n    a := Acc(1000)\n    total := 0\n    i := 0\n    while i < 4 {\n        v := ch.recv() else: panic(\"ch closed\")\n        total = total + a.fold_in(v)\n        i = i + 1\n    }\n    print(total)\n}\n\
+                   fn producer(ch: Channel[int]) {\n    i := 0\n    while i < 4 {\n        ch.send(i)\n        i = i + 1\n    }\n}\n\
+                   fn main() {\n    ch := Channel[int]()\n    parallel {\n        spawn consumer(ch)\n        spawn producer(ch)\n    }\n}\nmain()\n";
     // total = 4*1000 + (0+1+2+3) = 4006
     assert_eq!(run(src), "4006\n");
 }
@@ -869,14 +878,14 @@ fn mega_dispatch_correctness_parity() {
     // A `Shape` protocol with `.area()` on FOUR distinct struct types (distinct layouts/tids).
     // A heterogeneous `List[Shape]` is walked at ONE call site, repeatedly (each type hit many
     // times). The right body must dispatch per type across repeated calls; byte-identical against the golden.
-    let src = "protocol Shape:\n    fn area(self) -> int\n\
-                   struct Sq(Shape):\n    s: int\n\n    fn area(self) -> int:\n        return self.s * self.s\n\
-                   struct Rect(Shape):\n    w: int\n    h: int\n\n    fn area(self) -> int:\n        return self.w * self.h\n\
-                   struct Tri:\n    b: int\n    hh: int\n\n    fn area(self) -> int:\n        return self.b * self.hh / 2\n\
-                   struct Circ:\n    r: int\n\n    fn area(self) -> int:\n        return self.r + self.r\n\
-                   fn total(shapes: List[Shape]) -> int:\n    acc := 0\n    for s in shapes:\n        acc = acc + s.area()\n    return acc\n\
+    let src = "protocol Shape {\n    fn area(self) -> int\n}\n\
+                   struct Sq(Shape) {\n    s: int\n\n    fn area(self) -> int {\n        return self.s * self.s\n    }\n}\n\
+                   struct Rect(Shape) {\n    w: int\n    h: int\n\n    fn area(self) -> int {\n        return self.w * self.h\n    }\n}\n\
+                   struct Tri {\n    b: int\n    hh: int\n\n    fn area(self) -> int {\n        return self.b * self.hh / 2\n    }\n}\n\
+                   struct Circ {\n    r: int\n\n    fn area(self) -> int {\n        return self.r + self.r\n    }\n}\n\
+                   fn total(shapes: List[Shape]) -> int {\n    acc := 0\n    for s in shapes {\n        acc = acc + s.area()\n    }\n    return acc\n}\n\
                    shapes := []\nshapes.push(Sq(3))\nshapes.push(Rect(2, 4))\nshapes.push(Tri(4, 5))\nshapes.push(Circ(3))\n\
-                   out := 0\ni := 0\nwhile i < 8:\n    out = out + total(shapes)\n    i = i + 1\nprint(out)\n";
+                   out := 0\ni := 0\nwhile i < 8 {\n    out = out + total(shapes)\n    i = i + 1\n}\nprint(out)\n";
     // per pass: 9 + 8 + 10 + 6 = 33 ; *8 = 264
     assert_eq!(run_parity(src), "264\n");
 }
@@ -887,14 +896,14 @@ fn poly_ic_all_ways_distinct_bodies() {
     // Every way fills, then each type is re-called: each must still return its OWN body's value,
     // not a stale neighbour way's. A broken way-match (compare only way[0].tid) returns way-0's
     // body for the 2nd/3rd/4th types → wrong sum → this fails.
-    let src = "protocol Tag:\n    fn id(self) -> int\n\
-                   struct A:\n    n: int\n\n    fn id(self) -> int:\n        return 1\n\
-                   struct B:\n    n: int\n\n    fn id(self) -> int:\n        return 2\n\
-                   struct C:\n    n: int\n\n    fn id(self) -> int:\n        return 4\n\
-                   struct D:\n    n: int\n\n    fn id(self) -> int:\n        return 8\n\
-                   fn sum(xs: List[Tag]) -> int:\n    acc := 0\n    for x in xs:\n        acc = acc + x.id()\n    return acc\n\
+    let src = "protocol Tag {\n    fn id(self) -> int\n}\n\
+                   struct A {\n    n: int\n\n    fn id(self) -> int {\n        return 1\n    }\n}\n\
+                   struct B {\n    n: int\n\n    fn id(self) -> int {\n        return 2\n    }\n}\n\
+                   struct C {\n    n: int\n\n    fn id(self) -> int {\n        return 4\n    }\n}\n\
+                   struct D {\n    n: int\n\n    fn id(self) -> int {\n        return 8\n    }\n}\n\
+                   fn sum(xs: List[Tag]) -> int {\n    acc := 0\n    for x in xs {\n        acc = acc + x.id()\n    }\n    return acc\n}\n\
                    xs := []\nxs.push(A(0))\nxs.push(B(0))\nxs.push(C(0))\nxs.push(D(0))\n\
-                   out := 0\ni := 0\nwhile i < 5:\n    out = out + sum(xs)\n    i = i + 1\nprint(out)\n";
+                   out := 0\ni := 0\nwhile i < 5 {\n    out = out + sum(xs)\n    i = i + 1\n}\nprint(out)\n";
     // per pass 1+2+4+8 = 15 ; *5 = 75 (a stale-way bug would smear the bits)
     assert_eq!(run_parity(src), "75\n");
 }
@@ -904,16 +913,16 @@ fn poly_ic_overflow_goes_sticky_generic() {
     // FIVE+ distinct struct types at ONE site overflow the N(=4)-way cache. The 5th+ must resolve
     // via the slow path (sticky-generic), never a wrong way. All five bodies must still dispatch
     // correctly across repeated calls; byte-identical against the golden.
-    let src = "protocol Tag:\n    fn id(self) -> int\n\
-                   struct A:\n    n: int\n\n    fn id(self) -> int:\n        return 1\n\
-                   struct B:\n    n: int\n\n    fn id(self) -> int:\n        return 10\n\
-                   struct C:\n    n: int\n\n    fn id(self) -> int:\n        return 100\n\
-                   struct D:\n    n: int\n\n    fn id(self) -> int:\n        return 1000\n\
-                   struct E:\n    n: int\n\n    fn id(self) -> int:\n        return 10000\n\
-                   struct F:\n    n: int\n\n    fn id(self) -> int:\n        return 100000\n\
-                   fn sum(xs: List[Tag]) -> int:\n    acc := 0\n    for x in xs:\n        acc = acc + x.id()\n    return acc\n\
+    let src = "protocol Tag {\n    fn id(self) -> int\n}\n\
+                   struct A {\n    n: int\n\n    fn id(self) -> int {\n        return 1\n    }\n}\n\
+                   struct B {\n    n: int\n\n    fn id(self) -> int {\n        return 10\n    }\n}\n\
+                   struct C {\n    n: int\n\n    fn id(self) -> int {\n        return 100\n    }\n}\n\
+                   struct D {\n    n: int\n\n    fn id(self) -> int {\n        return 1000\n    }\n}\n\
+                   struct E {\n    n: int\n\n    fn id(self) -> int {\n        return 10000\n    }\n}\n\
+                   struct F {\n    n: int\n\n    fn id(self) -> int {\n        return 100000\n    }\n}\n\
+                   fn sum(xs: List[Tag]) -> int {\n    acc := 0\n    for x in xs {\n        acc = acc + x.id()\n    }\n    return acc\n}\n\
                    xs := []\nxs.push(A(0))\nxs.push(B(0))\nxs.push(C(0))\nxs.push(D(0))\nxs.push(E(0))\nxs.push(F(0))\n\
-                   out := 0\ni := 0\nwhile i < 6:\n    out = out + sum(xs)\n    i = i + 1\nprint(out)\n";
+                   out := 0\ni := 0\nwhile i < 6 {\n    out = out + sum(xs)\n    i = i + 1\n}\nprint(out)\n";
     // per pass 111111 ; *6 = 666666
     assert_eq!(run_parity(src), "666666\n");
 }
@@ -923,13 +932,13 @@ fn poly_ic_site_latches_sticky_on_5th_type() {
     // White-box: after a 5-type megamorphic site runs, the site's 4 ways are all occupied AND the
     // `sticky` latch is set (so further calls skip way-probing — the anti-thrash guarantee). Pins
     // the deopt mechanism directly, not just the output. A monomorphic site stays non-sticky.
-    let src = "protocol Tag:\n    fn id(self) -> int\n\
-                   struct A:\n    n: int\n\n    fn id(self) -> int:\n        return 1\n\
-                   struct B:\n    n: int\n\n    fn id(self) -> int:\n        return 2\n\
-                   struct C:\n    n: int\n\n    fn id(self) -> int:\n        return 3\n\
-                   struct D:\n    n: int\n\n    fn id(self) -> int:\n        return 4\n\
-                   struct E:\n    n: int\n\n    fn id(self) -> int:\n        return 5\n\
-                   fn sum(xs: List[Tag]) -> int:\n    acc := 0\n    for x in xs:\n        acc = acc + x.id()\n    return acc\n\
+    let src = "protocol Tag {\n    fn id(self) -> int\n}\n\
+                   struct A {\n    n: int\n\n    fn id(self) -> int {\n        return 1\n    }\n}\n\
+                   struct B {\n    n: int\n\n    fn id(self) -> int {\n        return 2\n    }\n}\n\
+                   struct C {\n    n: int\n\n    fn id(self) -> int {\n        return 3\n    }\n}\n\
+                   struct D {\n    n: int\n\n    fn id(self) -> int {\n        return 4\n    }\n}\n\
+                   struct E {\n    n: int\n\n    fn id(self) -> int {\n        return 5\n    }\n}\n\
+                   fn sum(xs: List[Tag]) -> int {\n    acc := 0\n    for x in xs {\n        acc = acc + x.id()\n    }\n    return acc\n}\n\
                    xs := []\nxs.push(A(0))\nxs.push(B(0))\nxs.push(C(0))\nxs.push(D(0))\nxs.push(E(0))\n\
                    print(sum(xs))\n";
     let tokens = lexer::tokenize(src).unwrap();
@@ -965,17 +974,17 @@ fn structdef_clone_free_slow_path_parity() {
     // A megamorphic site (>4 types → sticky-generic slow path) PLUS a function-typed FIELD call
     // `recv.f(args)` (the fields-fallback arm that previously read the cloned Obj). Removing the
     // per-miss StructDef clone must not break either. byte-identical against the golden.
-    let src = "protocol Tag:\n    fn id(self) -> int\n\
-                   struct A:\n    n: int\n\n    fn id(self) -> int:\n        return 1\n\
-                   struct B:\n    n: int\n\n    fn id(self) -> int:\n        return 2\n\
-                   struct C:\n    n: int\n\n    fn id(self) -> int:\n        return 3\n\
-                   struct D:\n    n: int\n\n    fn id(self) -> int:\n        return 4\n\
-                   struct E:\n    n: int\n\n    fn id(self) -> int:\n        return 5\n\
-                   struct H:\n    op: fn(int) -> int\n\
-                   fn sum(xs: List[Tag]) -> int:\n    acc := 0\n    for x in xs:\n        acc = acc + x.id()\n    return acc\n\
+    let src = "protocol Tag {\n    fn id(self) -> int\n}\n\
+                   struct A {\n    n: int\n\n    fn id(self) -> int {\n        return 1\n    }\n}\n\
+                   struct B {\n    n: int\n\n    fn id(self) -> int {\n        return 2\n    }\n}\n\
+                   struct C {\n    n: int\n\n    fn id(self) -> int {\n        return 3\n    }\n}\n\
+                   struct D {\n    n: int\n\n    fn id(self) -> int {\n        return 4\n    }\n}\n\
+                   struct E {\n    n: int\n\n    fn id(self) -> int {\n        return 5\n    }\n}\n\
+                   struct H {\n    op: fn(int) -> int\n}\n\
+                   fn sum(xs: List[Tag]) -> int {\n    acc := 0\n    for x in xs {\n        acc = acc + x.id()\n    }\n    return acc\n}\n\
                    xs := []\nxs.push(A(0))\nxs.push(B(0))\nxs.push(C(0))\nxs.push(D(0))\nxs.push(E(0))\n\
                    double := fn(x: int) -> int: x * 2\nh := H(double)\n\
-                   out := 0\ni := 0\nwhile i < 3:\n    out = out + sum(xs) + h.op(i)\n    i = i + 1\nprint(out)\n";
+                   out := 0\ni := 0\nwhile i < 3 {\n    out = out + sum(xs) + h.op(i)\n    i = i + 1\n}\nprint(out)\n";
     // per pass sum=15 ; h.op(i)=2*i -> i=0:15+0, i=1:15+2, i=2:15+4 => 45+6 = 51
     assert_eq!(run_parity(src), "51\n");
 }
@@ -986,9 +995,9 @@ fn inlined_hot_ops_path_matches_step() {
     // Jump/JumpIfFalse, Call/Return) inline and delegates the tail to `step`. This hammers every
     // inlined op in one program (locals + `a+b`/`a+const`/`i+=1` superinstrs + a conditional +
     // a call + a return) and pins the result.
-    let src = "fn f(a: int, b: int) -> int:\n    return a + b\n\
+    let src = "fn f(a: int, b: int) -> int {\n    return a + b\n}\n\
                    i := 0\nacc := 0\n\
-                   while i < 20:\n    x := i * 2\n    if x % 3 == 0:\n        acc = acc + f(x, i)\n    else:\n        acc = acc + 1\n    i = i + 1\nprint(acc)\n";
+                   while i < 20 {\n    x := i * 2\n    if x % 3 == 0 {\n        acc = acc + f(x, i)\n    } else {\n        acc = acc + 1\n    }\n    i = i + 1\n}\nprint(acc)\n";
     // x=0,3*?: i=0 x=0 x%3==0 acc+=f(0,0)=0; i=1 x=2 no acc+=1; i=2 x=4 no +1; i=3 x=6 yes +f(6,3)=9;
     // i=4 x=8 no +1; i=5 x=10 no +1; i=6 x=12 yes +f(12,6)=18; ... acc=202 (verified against CPython).
     assert_eq!(run(src), "202\n");
@@ -999,7 +1008,7 @@ fn method_call_flatten_deep_recursion_on_small_stack() {
     // Phase 6b: a recursive struct method must not consume host stack (frames live in the heap
     // `frames` Vec, executed by the running `run_until` — not a per-call Rust recursion). Survives
     // a host stack far below production `VM_STACK_BYTES`, like the plain-call flatten guarantee.
-    let src = "struct R:\n    base: int\n\n    fn down(self, n: int) -> int:\n        if n == 0:\n            return self.base\n        return self.down(n - 1)\n\
+    let src = "struct R {\n    base: int\n\n    fn down(self, n: int) -> int {\n        if n == 0 {\n            return self.base\n        }\n        return self.down(n - 1)\n    }\n}\n\
                    r := R(99)\nprint(r.down(8000))\n";
     assert_eq!(
         run_capture_on_stack(src, 256 * 1024).expect("deep method recursion on small stack"),
@@ -1014,28 +1023,28 @@ fn calls_preserve_arg_order_nesting_and_result_slot() {
     // callee slot left under the result, or a misplaced return value in a larger expression.
     // Non-commutative op catches arg-order swaps; the nested/expression forms catch slot drift.
     assert_eq!(
-        run("fn sub(a: int, b: int) -> int:\n    return a - b\nprint(sub(10, 3))\n"),
+        run("fn sub(a: int, b: int) -> int {\n    return a - b\n}\nprint(sub(10, 3))\n"),
         "7\n"
     );
     assert_eq!(
         run(
-            "fn sub(a: int, b: int) -> int:\n    return a - b\nprint(sub(sub(20, 5), sub(8, 3)))\n"
+            "fn sub(a: int, b: int) -> int {\n    return a - b\n}\nprint(sub(sub(20, 5), sub(8, 3)))\n"
         ),
         "10\n"
     );
     assert_eq!(
-        run("fn sub(a: int, b: int) -> int:\n    return a - b\nprint(sub(10, 3) * 2 + 1)\n"),
+        run("fn sub(a: int, b: int) -> int {\n    return a - b\n}\nprint(sub(10, 3) * 2 + 1)\n"),
         "15\n"
     );
     // Zero-arg call returning a value; result used in an expression.
     assert_eq!(
-        run("fn five() -> int:\n    return 5\nprint(five() + 1)\n"),
+        run("fn five() -> int {\n    return 5\n}\nprint(five() + 1)\n"),
         "6\n"
     );
     // Recursion through the call path.
     assert_eq!(
         run(
-            "fn fib(n: int) -> int:\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\nprint(fib(10))\n"
+            "fn fib(n: int) -> int {\n    if n < 2 {\n        return n\n    }\n    return fib(n - 1) + fib(n - 2)\n}\nprint(fib(10))\n"
         ),
         "55\n"
     );
@@ -1054,7 +1063,7 @@ fn calls_preserve_arg_order_nesting_and_result_slot() {
     // `defer` inside a called fn runs at that fn's exit (LIFO), not the caller's.
     assert_eq!(
         run(
-            "fn log(s: str):\n    print(s)\nfn f():\n    defer log(\"a\")\n    defer log(\"b\")\n    log(\"body\")\nf()\nlog(\"after\")\n"
+            "fn log(s: str) {\n    print(s)\n}\nfn f() {\n    defer log(\"a\")\n    defer log(\"b\")\n    log(\"body\")\n}\nf()\nlog(\"after\")\n"
         ),
         "body\nb\na\nafter\n"
     );
@@ -1079,19 +1088,19 @@ fn fstring_and_str_render_all_value_shapes() {
     assert_eq!(run("s: Set[int] = Set()\nprint(\"{s}\")\n"), "Set()\n");
     // Struct default repr + a multi-part f-string mixing literal text and several holes.
     assert_eq!(
-        run("struct P:\n    x: int\n    y: int\nprint(\"p={P(3, 4)} end\")\n"),
+        run("struct P {\n    x: int\n    y: int\n}\nprint(\"p={P(3, 4)} end\")\n"),
         "p=P(x=3, y=4) end\n"
     );
     // `str(self)` protocol hook overrides the default repr inside interpolation.
     assert_eq!(
         run(
-            "import Stringable from std.string\nstruct Pt(Stringable):\n    x: int\n    fn str(self) -> str:\n        return \"<{self.x}>\"\nprint(\"v={Pt(7)}\")\n"
+            "import Stringable from std.string\nstruct Pt(Stringable) {\n    x: int\n    fn str(self) -> str {\n        return \"<{self.x}>\"\n    }\n}\nprint(\"v={Pt(7)}\")\n"
         ),
         "v=<7>\n"
     );
     // Enum nullary + payload variants.
     assert_eq!(
-        run("enum E:\n    A\n    B(int, int)\nprint(\"{E.A} {E.B(1, 2)}\")\n"),
+        run("enum E {\n    A\n    B(int, int)\n}\nprint(\"{E.A} {E.B(1, 2)}\")\n"),
         "A B(1, 2)\n"
     );
 }
@@ -1166,20 +1175,24 @@ fn vm_nested_set_and_map_comprehension() {
 fn comprehension_stateful_struct_iterator_lazy_parity() {
     let src = "\
 import Iterator from std.iter
-struct Counter(Iterator[int]):
+struct Counter(Iterator[int]) {
     n: int
-    fn next(self) -> int?:
+    fn next(self) -> int? {
         v := self.n
         self.n = self.n + 1
-        if v >= 3:
+        if v >= 3 {
             return None
+        }
         return ?v
+    }
+}
 
-fn main():
+fn main() {
     c := Counter(0)
     print([x * 100 + c.n for x in c])
     c2 := Counter(0)
     print([x * 100 + c2.n for x in c2 for y in [0, 1]])
+}
 
 main()
 ";

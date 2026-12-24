@@ -1,6 +1,7 @@
 # rule: cmpExpr, cmpOp, assignStmt
-fn main():
+fn main() {
     xs := [1, 2, 3]
     b := 2 in xs
     print(b)
     print("a" in "cat")
+}

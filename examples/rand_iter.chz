@@ -5,7 +5,7 @@
 import std.iter
 import std.rand
 
-fn main():
+fn main() {
     nums := [1, 2, 3, 4, 5, 6, 7, 8]
 
     rand.seed(7)
@@ -16,19 +16,22 @@ fn main():
     print(nums)
 
     print("choice:")
-    match iter.choice(nums):
+    match iter.choice(nums) {
         ?v: print(v)
         None: print("none")
+    }
 
     empty: List[int] = []
     print("choice empty:")
-    match iter.choice(empty):
+    match iter.choice(empty) {
         ?v: print(v)
         None: print("none")
+    }
 
     print("sample 3:")
     print(iter.sample(nums, 3))
     print("sample clamped (k > len):")
     print(iter.sample(nums, 99))
+}
 
 main()

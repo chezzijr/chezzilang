@@ -5,18 +5,22 @@
 # inline on the owner would block sequentially. Keep them as siblings at the same level.
 # `b.send(x)` never waits (`Channel[int]()` is unbounded), so `O got 1` and `I got 1` print in either
 # order; `.expected` records one valid `chezzi run` order. See concurrency.md §"Output ordering".
-fn main():
+fn main() {
     a := Channel[int]()
     b := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             x := a.recv() else: panic("a closed")
             b.send(x)
             print("O got {x}")
-        spawn:
+        }
+        spawn {
             a.send(1)
             y := b.recv() else: panic("b closed")
             print("I got {y}")
+        }
+    }
     print("done")
+}
 
 main()

@@ -1,4 +1,5 @@
 # rule: block
-# expect: indented
-fn g(ch: Channel[int]): wait:
+# expect: a statement needs a block
+fn g(ch: Channel[int]): wait {
     x := ch.recv(): print(x)
+}

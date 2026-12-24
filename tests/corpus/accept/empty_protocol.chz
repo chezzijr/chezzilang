@@ -1,3 +1,2 @@
 # rule: protocolDecl, protoBody
-protocol Foo:
-    pass
+protocol Foo {}

@@ -1,8 +1,9 @@
 xs := [1, 2, 3]
 last := xs.pop()
-match last:
+match last {
     ?v: print("popped {v}")
     None: print("empty")
+}
 print(xs.len())
 
 ys := [3, 1, 2]
@@ -23,28 +24,34 @@ print([1.0, 2.5, 0.5].sum())
 print([3, 1, 2].min() ?? 0)
 print([3, 1, 2].max() ?? 0)
 empties: List[int] = []
-match empties.min():
+match empties.min() {
     ?v: print("min {v}")
     None: print("min of []: none")
+}
 
-struct Item:
+struct Item {
     weight: int
     name: str
+}
 items := [Item(3, "box"), Item(1, "pin"), Item(2, "cup")]
-match items.min_by(fn(it: Item) -> int: it.weight):
+match items.min_by(fn(it: Item) -> int: it.weight) {
     ?it: print(it.name)
     None: print("none")
-match items.max_by(fn(it: Item) -> int: it.weight):
+}
+match items.max_by(fn(it: Item) -> int: it.weight) {
     ?it: print(it.name)
     None: print("none")
+}
 
 zs := [10, 20, 30]
-match zs.first():
+match zs.first() {
     ?v: print("first {v}")
     None: print("none")
-match zs.last():
+}
+match zs.last() {
     ?v: print("last {v}")
     None: print("none")
+}
 
 # reversed() returns a NEW list; the original is untouched
 print(zs.reversed())
@@ -74,9 +81,11 @@ print([1, 2, 3, 4, 1].drop_while(fn(x: int) -> bool: x < 3))
 print([5, 1].take_while(fn(x: int) -> bool: x < 3))
 print([1, 2].drop_while(fn(x: int) -> bool: true))
 print([1, 2, 3, 2, 1].count(fn(x: int) -> bool: x == 2))
-match [1, 2, 3, 2].position(fn(x: int) -> bool: x == 2):
+match [1, 2, 3, 2].position(fn(x: int) -> bool: x == 2) {
     ?i: print("pos {i}")
     None: print("nopos")
-match [1, 3].position(fn(x: int) -> bool: x == 2):
+}
+match [1, 3].position(fn(x: int) -> bool: x == 2) {
     ?i: print("pos {i}")
     None: print("nopos")
+}

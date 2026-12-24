@@ -28,14 +28,17 @@ print({1, 2, 3} == {3, 2, 1})     # true
 seen := Set.from_iter(["red", "green", "red", "blue", "green"])
 print(seen.len())                 # 3
 order := ""
-for c in seen:
+for c in seen {
     order = order + c + " "
+}
 print(order.trim())               # red green blue
 
 # A tiny "unique words" count.
-fn count_unique(text: str) -> int:
+fn count_unique(text: str) -> int {
     seen: Set[str] = Set()
-    for w in text.split(" "):
+    for w in text.split(" ") {
         seen.insert(w)
+    }
     return seen.len()
+}
 print(count_unique("the cat the dog the bird"))   # 4

@@ -11,13 +11,15 @@ import std.time
 
 # a type alias + a struct over a QUALIFIED builtin type
 type IntBox = concurrency.Shared[int]
-struct Counter[T]:
+struct Counter[T] {
     s: concurrency.Shared[T]
+}
 
-fn show(b: IntBox):
+fn show(b: IntBox) {
     print(b.get())
+}
 
-fn main():
+fn main() {
     s := concurrency.Shared(1)        # qualified constructor
     s.set(s.get() + 4)
     show(s)                            # 5  — also exercises the `type IntBox = concurrency.Shared[int]` alias
@@ -40,5 +42,6 @@ fn main():
     ex := Executor.new(1)              # imported pool (a std struct, not a native ctor)
     _ := ex.submit(fn(_): print("job ran"))
     ex.shutdown()                      # waits for the job -> job ran (its last output)
+}
 
 main()

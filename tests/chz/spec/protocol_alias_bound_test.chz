@@ -1,38 +1,49 @@
 import W1216N from protocol_alias_bound_lib
 
-protocol Tagged:
+protocol Tagged {
     fn name(self) -> str
+}
 
 type TagAlias = Tagged
 
-protocol Mk:
+protocol Mk {
     fn make() -> Self
+}
 
 type MkAlias = Mk
 
-struct PA(Tagged, Mk, W1216N):
+struct PA(Tagged, Mk, W1216N) {
     v: int
 
-    fn name(self) -> str:
+    fn name(self) -> str {
         return "pa"
+    }
 
-    fn make() -> PA:
+    fn make() -> PA {
         return PA(4)
+    }
+}
 
-fn show_local[T: TagAlias](x: T) -> str:
+fn show_local[T: TagAlias](x: T) -> str {
     return x.name()
+}
 
-fn show_imported[T: W1216N](x: T) -> str:
+fn show_imported[T: W1216N](x: T) -> str {
     return x.name()
+}
 
-fn build[T: MkAlias]() -> T:
+fn build[T: MkAlias]() -> T {
     return T.make()
+}
 
-test fn a_local_protocol_alias_is_a_valid_bound():
+test fn a_local_protocol_alias_is_a_valid_bound() {
     assert show_local(PA(1)) == "pa", "got {show_local(PA(1))}"
+}
 
-test fn an_imported_protocol_alias_is_a_valid_bound():
+test fn an_imported_protocol_alias_is_a_valid_bound() {
     assert show_imported(PA(1)) == "pa", "got {show_imported(PA(1))}"
+}
 
-test fn a_protocol_alias_bound_satisfies_a_static_requirement():
+test fn a_protocol_alias_bound_satisfies_a_static_requirement() {
     assert build[PA]().v == 4, "got {build[PA]().v}"
+}

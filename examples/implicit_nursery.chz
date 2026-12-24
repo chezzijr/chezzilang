@@ -2,29 +2,35 @@
 # as with Go's `go f()`: nothing waits for it, and it dies when `main` ends without running its
 # `defer`s. Only a channel can wait for a daemon, so this output has one order under every sink.
 
-fn report(label: str, out: Channel[str]):
+fn report(label: str, out: Channel[str]) {
     out.send("{label} ran")
+}
 
-fn worker(label: str):
+fn worker(label: str) {
     print("{label} ran")
+}
 
-fn parked(never: Channel[int]):
+fn parked(never: Channel[int]) {
     _ := never.recv()
     print("never printed")
+}
 
 # A daemon: `start` returns while the task may still be running.
-fn start(out: Channel[str]) -> int:
+fn start(out: Channel[str]) -> int {
     spawn report("daemon", out)
     print("start body")
     return 0
+}
 
 # A `parallel:` block: its task has finished when the block ends.
-fn joined():
-    parallel:
+fn joined() {
+    parallel {
         spawn worker("joined")
+    }
     print("after parallel")
+}
 
-fn main():
+fn main() {
     out := Channel[str](1)
     n := start(out)
     print("start returned {n}")
@@ -34,5 +40,6 @@ fn main():
     # Parked forever: `main`'s end kills it, and that is not a deadlock.
     spawn parked(Channel[int]())
     print("done")
+}
 
 main()

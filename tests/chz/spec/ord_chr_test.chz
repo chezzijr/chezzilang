@@ -5,41 +5,51 @@
 # with rc=0, the defect class this suite exists to catch.
 # Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-test fn ord_accepts_exactly_one_character():
+test fn ord_accepts_exactly_one_character() {
     assert ord("a") == 97
     assert ord("é") == 233, "one CHARACTER, two bytes — the count is codepoints, not bytes"
     assert ord(chr(1114111)) == 1114111, "the top of the Unicode range is still one character"
+}
 
-test fn ord_faults_on_anything_but_one_character():
+test fn ord_faults_on_anything_but_one_character() {
     # CPython: TypeError: ord() expected a character, but string of length 2 found. The multi-BYTE
     # spelling ("éa" — 3 bytes, 2 characters) must fault the same way: the count is codepoints.
     cases := [("ab", 2), ("éa", 2), ("abc", 3)]
-    for s, n in cases:
+    for s, n in cases {
         r := recover: ord(s)
-        match r:
-            ?_:  assert false, "a multi-character str must fault, not return the first codepoint"
-            !e: assert e.error() == "ord() expects a 1-character str, got {n} characters"
+        match r {
+            ?_ { assert false, "a multi-character str must fault, not return the first codepoint" }
+            !e { assert e.error() == "ord() expects a 1-character str, got {n} characters" }
+        }
+    }
     # The empty case was already guarded; it keeps its own message.
     re := recover: ord("")
-    match re:
-        ?_:  assert false, "expected a fault"
-        !e: assert e.error() == "ord() of an empty string"
+    match re {
+        ?_ { assert false, "expected a fault" }
+        !e { assert e.error() == "ord() of an empty string" }
+    }
+}
 
-test fn chr_round_trips_ord():
+test fn chr_round_trips_ord() {
     assert chr(97) == "a"
     assert chr(233) == "é"
     assert ord(chr(1114111)) == 1114111
+}
 
-test fn chr_faults_outside_the_unicode_codepoint_span():
+test fn chr_faults_outside_the_unicode_codepoint_span() {
     # CPython: ValueError: chr() arg not in the range 0..0x110000 for both.
-    for bad in [-1, 1114112]:
+    for bad in [-1, 1114112] {
         r := recover: chr(bad)
-        match r:
-            ?_:  assert false, "chr() must reject a codepoint outside the range 0..0x110000"
-            !e: assert e.error().contains("not a valid Unicode codepoint")
+        match r {
+            ?_ { assert false, "chr() must reject a codepoint outside the range 0..0x110000" }
+            !e { assert e.error().contains("not a valid Unicode codepoint") }
+        }
+    }
     # DIVERGENCE, recorded not fixed (std fault table): CPython returns a lone surrogate here,
     # Chezzi faults — `str` is UTF-8 and cannot hold one. A loud fault, not a wrong value.
     rs := recover: chr(55296)
-    match rs:
-        ?_:  assert false, "a lone surrogate has no UTF-8 encoding"
-        !e: assert e.error().contains("55296")
+    match rs {
+        ?_ { assert false, "a lone surrogate has no UTF-8 encoding" }
+        !e { assert e.error().contains("55296") }
+    }
+}

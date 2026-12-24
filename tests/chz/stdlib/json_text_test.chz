@@ -5,10 +5,12 @@
 import std.json
 import std.math
 
-fn show(doc: str) -> str:
-    match json.parse(doc):
-        ?j: return json.stringify(j)
-        !e: return "!" + e.error()
+fn show(doc: str) -> str {
+    match json.parse(doc) {
+        ?j { return json.stringify(j) }
+        !e { return "!" + e.error() }
+    }
+}
 
 # (document, its `stringify(parse(...))`, or `!` and the parse error)
 TABLE := [
@@ -133,93 +135,115 @@ TABLE := [
     ("[\n\"é\", 1.x]", "!invalid number: digits required after '.' at line 2 column 7 (char 8)"),
 ]
 
-test fn parse_and_stringify_golden_table():
-    for doc, want in TABLE:
+test fn parse_and_stringify_golden_table() {
+    for doc, want in TABLE {
         got := show(doc)
         assert got == want, "{json.escape(doc)}: got {got}, want {want}"
+    }
+}
 
-test fn numbers_keep_their_kind():
+test fn numbers_keep_their_kind() {
     assert json.parse("9223372036854775807") == ?json.Json.Int(9223372036854775807)
     assert json.parse("-9223372036854775808") == ?json.Json.Int(math.MIN_INT)
     assert json.parse("9223372036854775808") == ?json.Json.Num(9223372036854775808.0)
     assert json.parse("1.0") == ?json.Json.Num(1.0)
+}
 
-test fn depth_cap_is_two_thousand():
-    for open, close in [("[", "]"), ("{{\"k\":", "}}")]:
+test fn depth_cap_is_two_thousand() {
+    for open, close in [("[", "]"), ("{{\"k\":", "}}")] {
         ok := open.repeat(1999) + open[0] + close.repeat(2000)
         assert show(ok) == ok
         deep := open.repeat(2000) + open[0] + close.repeat(2001)
         assert show(deep) == "!exceeded max depth"
+    }
     # The cap is met before the input's own error.
     assert show("[".repeat(100000)) == "!exceeded max depth"
+}
 
-test fn escape_golden():
+test fn escape_golden() {
     assert json.escape("") == "\"\""
     assert json.escape("é日😀/") == "\"é日😀/\""
     assert json.escape("a\"\\\n\t\r\u{8}\u{c}\u{0}\u{1f}\u{7f}z") == "\"a\\\"\\\\\\n\\t\\r\\b\\f\\u0000\\u001f\u{7f}z\""
+}
 
-struct Row:
+struct Row {
     id: int
     tag: str?
     pair: (int, float)
     by: Map[str, List[bool]]
+}
 
-enum Color:
+enum Color {
     Red
+}
 
-fn fault(f: fn() -> str) -> str:
+fn fault(f: fn() -> str) -> str {
     r := recover: f()
-    match r:
-        ?s: return "no fault: " + s
-        !e: return e.error()
+    match r {
+        ?s { return "no fault: " + s }
+        !e { return e.error() }
+    }
+}
 
-test fn encode_golden():
+test fn encode_golden() {
     row := Row(4611686018427387904, ?"a\"b", (1, 2.0), {"é\n": [true, false], "": []})
     assert json.encode(row) == "{{\"id\":4611686018427387904,\"tag\":\"a\\\"b\",\"pair\":[1,2.0],\"by\":{{\"é\\n\":[true,false],\"\":[]}}}}"
     assert json.encode([None, ?1]) == "[null,1]"
     assert json.encode({"j": json.Json.Arr([json.Json.Null, json.Json.Obj({"k": json.Json.Num(1.0)})])}) == "{{\"j\":[null,{{\"k\":1.0}}]}}"
+}
 
-test fn encode_faults():
+test fn encode_faults() {
     assert fault(fn() -> str: json.encode({1: 2})) == "json.encode: object keys must be str, found int"
     assert fault(fn() -> str: json.encode([Color.Red])).starts_with("json.encode: cannot encode enum ")
     assert fault(fn() -> str: json.encode(b"x")) == "json.encode: cannot encode bytes"
     assert fault(fn() -> str: json.encode([math.NAN])) == "cannot serialize non-finite float to JSON"
+}
 
 # A part that cannot be encoded wins over an earlier text fault.
-test fn encode_reports_the_unencodable_part_first():
+test fn encode_reports_the_unencodable_part_first() {
     both: (float, bytes) = (math.INF, b"x")
     assert fault(fn() -> str: json.encode(both)) == "json.encode: cannot encode bytes"
     j := json.Json.Arr([json.Json.Num(math.INF), json.Json.Null])
     mixed: (json.Json, bytes) = (j, b"x")
     assert fault(fn() -> str: json.encode(mixed)) == "json.encode: cannot encode bytes"
     assert fault(fn() -> str: json.encode((j, 1))) == "cannot serialize non-finite float to JSON"
+}
 
 # A `Json` part counts from the outermost container of the whole value.
-test fn encode_depth_counts_through_a_json_part():
+test fn encode_depth_counts_through_a_json_part() {
     j := json.Json.Arr([])
-    for _ in 1..1999:
+    for _ in 1..1999 {
         j = json.Json.Arr([j])
+    }
     assert json.encode([j]).len() == 4000
     assert fault(fn() -> str: json.encode([[j]])) == "json.stringify: exceeded max depth"
+}
 
-test fn a_cycle_faults_at_the_depth_cap():
+test fn a_cycle_faults_at_the_depth_cap() {
     xs: List[json.Json] = []
     j := json.Json.Arr(xs)
     xs.push(j)
     xs.push(j)
     assert fault(fn() -> str: json.stringify(j)) == "json.stringify: exceeded max depth"
+}
 
-fn parse_many(seed: int) -> bool:
-    for i in 0..200:
+fn parse_many(seed: int) -> bool {
+    for i in 0..200 {
         doc := "{{\"s\":\"task {seed} item {i} with a long text\",\"n\":[{i}.5,{seed}]}}"
-        if show(doc) != doc:
+        if show(doc) != doc {
             return false
+        }
+    }
     return true
+}
 
 # Each parse builds its tree while other tasks allocate and collect.
-test fn parse_under_many_tasks():
+test fn parse_under_many_tasks() {
     done: List[bool] = [false].repeat(16)
-    parallel:
-        for t in 0..16:
-            spawn: done[t] = parse_many(t)
+    parallel {
+        for t in 0..16 {
+            spawn { done[t] = parse_many(t) }
+        }
+    }
     assert done == [true].repeat(16)
+}

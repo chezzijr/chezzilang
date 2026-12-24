@@ -37,14 +37,17 @@ fn chezzi(tag: &str, cmd: &str, src: &str) -> (bool, String) {
 /// The sources every accept cell can read.
 const PRELUDE: &str = "\
 import Iterator from std.iter
-fn g() -> Iterator[int]:
+fn g() -> Iterator[int] {
     yield 1
     yield 2
-fn gb() -> Iterator[int]:
+}
+fn gb() -> Iterator[int] {
     yield 104
     yield 105
-fn gp() -> Iterator[(str, int)]:
+}
+fn gp() -> Iterator[(str, int)] {
     yield (\"a\", 1)
+}
 m := {\"a\": 1, \"b\": 2}
 ba := bytearray()
 ba.push(104)
@@ -356,7 +359,7 @@ const ONE_ERROR: &[&str] = &[
     "print(Set[int].from_iter([1.5]))",
     "print(Map.from_iter([1]))",
     "print(List[int?].from_iter([5]))",
-    "import Iterable from std.iter\nfn f[S: Iterable[int]](xs: S) -> int:\n    return 1\nprint(f([\"a\"]))",
+    "import Iterable from std.iter\nfn f[S: Iterable[int]](xs: S) -> int {\n    return 1\n}\nprint(f([\"a\"]))",
 ];
 
 #[test]
@@ -416,7 +419,7 @@ const FAULT: &[(&str, &str)] = &[
         "bytes.from_iter() element 300 out of range (must be 0..=255)",
     ),
     (
-        "import Iterator from std.iter\nfn g() -> Iterator[int]:\n    yield 300\nprint(bytes.from_iter(g()))",
+        "import Iterator from std.iter\nfn g() -> Iterator[int] {\n    yield 300\n}\nprint(bytes.from_iter(g()))",
         "bytes.from_iter() element 300 out of range (must be 0..=255)",
     ),
     (

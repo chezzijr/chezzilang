@@ -1,3 +1,4 @@
 # rule: primary
-fn main():
+fn main() {
     t := (1,)
+}

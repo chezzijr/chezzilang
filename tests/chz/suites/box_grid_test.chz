@@ -7,27 +7,33 @@
 import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 import Stringable from std.string
 
-struct NS:
+struct NS {
     id: int
     box: Shared[NS?]
+}
 
-struct NR:
+struct NR {
     id: int
     box: RwShared[NR?]
+}
 
-struct NA:
+struct NA {
     id: int
     box: Atomic[NA?]
+}
 
-struct NL:
+struct NL {
     box: Shared[List[NL]]
+}
 
-struct P(Stringable):
+struct P(Stringable) {
     x: int
-    fn str(self) -> str:
+    fn str(self) -> str {
         return "P<{self.x}>"
+    }
+}
 
-test fn display_shared_holding_itself_through_a_struct_terminates():
+test fn display_shared_holding_itself_through_a_struct_terminates() {
     b: Shared[NS?] = Shared(None)
     n := NS(1, b)
     b.set(?n)
@@ -35,8 +41,9 @@ test fn display_shared_holding_itself_through_a_struct_terminates():
     assert "{n}" == "{n}"
     assert "{b}" == "Shared(NS(id=1, box=Shared(...)))"
     print(n)
+}
 
-test fn display_rwshared_holding_itself_through_a_struct_terminates():
+test fn display_rwshared_holding_itself_through_a_struct_terminates() {
     b: RwShared[NR?] = RwShared(None)
     n := NR(1, b)
     b.set(?n)
@@ -44,8 +51,9 @@ test fn display_rwshared_holding_itself_through_a_struct_terminates():
     assert "{n}" == "{n}"
     assert "{b}" == "RwShared(NR(id=1, box=RwShared(...)))"
     print(n)
+}
 
-test fn display_atomic_holding_itself_through_a_struct_terminates():
+test fn display_atomic_holding_itself_through_a_struct_terminates() {
     b: Atomic[NA?] = Atomic(None)
     n := NA(1, b)
     b.store(?n)
@@ -53,23 +61,26 @@ test fn display_atomic_holding_itself_through_a_struct_terminates():
     assert "{n}" == "{n}"
     assert "{b}" == "Atomic(NA(id=1, box=Atomic(...)))"
     print(n)
+}
 
-test fn display_box_holding_itself_through_a_list_terminates():
+test fn display_box_holding_itself_through_a_list_terminates() {
     b: Shared[List[NL]] = Shared([])
     b.set([NL(b)])
     assert "{b}" == "Shared([NL(box=Shared(...))])"
     assert "{b}" == "{b}"
     print(b)
+}
 
 # Pin of today's output: a box renders its contents structurally and runs no user `str` hook,
 # while a plain list does run it.
-test fn display_box_contents_are_structural_no_user_str_hook():
+test fn display_box_contents_are_structural_no_user_str_hook() {
     assert "{Shared(P(1))}" == "Shared(P(x=1))"
     assert "{RwShared([P(2)])}" == "RwShared([P(x=2)])"
     assert "{Atomic(P(3))}" == "Atomic(P(x=3))"
     assert "{[P(4)]}" == "[P<4>]"
     s := Shared(P(1))
     assert "{s}" == "Shared(P(x=1))"
+}
 
 # ---- Section Shared: the box holds one value by handle, behind one guard (M3.3) ----
 #
@@ -78,95 +89,114 @@ test fn display_box_contents_are_structural_no_user_str_hook():
 # (the closure runs in the caller's task: captures and globals are the caller's) and the self
 # re-entry cells follow.
 
-fn msg_of[T](r: T!Error, where_: str) -> str:
-    match r:
-        ?_: assert false, where_ + " must fault"
-        !e: return e.error()
+fn msg_of[T](r: T!Error, where_: str) -> str {
+    match r {
+        ?_ { assert false, where_ + " must fault" }
+        !e { return e.error() }
+    }
     return ""
+}
 
-struct Acc:
+struct Acc {
     n: int
     log: List[int]
-    fn add(self, k: int) -> Acc:
+    fn add(self, k: int) -> Acc {
         self.n += k
         self.log.push(k)
         return self
+    }
+}
 
-struct Outer:
+struct Outer {
     acc: Acc
     tag: str
+}
 
-struct Holder:
+struct Holder {
     f: fn(int) -> int
     calls: int
+}
 
-fn inc(x: int) -> int:
+fn inc(x: int) -> int {
     return x + 1
+}
 
-fn keep(xs: List[int], x: int) -> int:
+fn keep(xs: List[int], x: int) -> int {
     xs.push(x)
     return x
+}
 
-fn push_one(xs: List[int]) -> List[int]:
+fn push_one(xs: List[int]) -> List[int] {
     xs.push(1)
     return xs
+}
 
-fn show_self(s: Shared[int], x: int) -> int:
+fn show_self(s: Shared[int], x: int) -> int {
     print(s)
     return x
+}
 
-fn put(d: Map[str, int], k: str, v: int) -> Map[str, int]:
+fn put(d: Map[str, int], k: str, v: int) -> Map[str, int] {
     d[k] = v
     return d
+}
 
-fn add_to(s: Set[int], v: int) -> Set[int]:
+fn add_to(s: Set[int], v: int) -> Set[int] {
     s.insert(v)
     return s
+}
 
-fn set_n(a: Acc, n: int) -> Acc:
+fn set_n(a: Acc, n: int) -> Acc {
     a.n = n
     return a
+}
 
-fn bump_outer(o: Outer) -> Outer:
+fn bump_outer(o: Outer) -> Outer {
     o.acc.add(1)
     return o
+}
 
-fn call_holder(h: Holder) -> Holder:
+fn call_holder(h: Holder) -> Holder {
     h.calls = h.f(h.calls)
     return h
+}
 
-fn fault_after_push(xs: List[int]) -> List[int]:
+fn fault_after_push(xs: List[int]) -> List[int] {
     xs.push(1)
     z := 0
     xs.push(1 / z)
     return xs
+}
 
-fn push_first(xss: List[List[int]]) -> List[List[int]]:
+fn push_first(xss: List[List[int]]) -> List[List[int]] {
     xss[0].push(1)
     return xss
+}
 
 K := 7
 DEFAULTS: List[int] = [5, 6]
 EARLY := Shared(1)
 LATE := Shared(10)
 
-test fn shared_int_update_read_get_set():
+test fn shared_int_update_read_get_set() {
     s := Shared(1)
     s.update(fn(x): x + 1)
     assert s.get() == 2
     assert s.read(fn(x): x * 10) == 20
     s.set(5)
     assert s.get() == 5
+}
 
-test fn shared_str_update_read_get_set():
+test fn shared_str_update_read_get_set() {
     s := Shared("a")
     s.update(fn(x): x + "b")
     assert s.get() == "ab"
     assert s.read(fn(x): x.len()) == 2
     s.set("z")
     assert s.get() == "z"
+}
 
-test fn shared_list_push_in_place_persists():
+test fn shared_list_push_in_place_persists() {
     s: Shared[List[int]] = Shared([1])
     s.update(fn(xs): push_one(xs))
     s.update(fn(xs): push_one(xs))
@@ -174,8 +204,9 @@ test fn shared_list_push_in_place_persists():
     assert s.read(fn(xs): xs.len()) == 3
     s.set([9])
     assert s.get() == [9]
+}
 
-test fn shared_map_and_set_in_place_persist():
+test fn shared_map_and_set_in_place_persist() {
     m: Shared[Map[str, int]] = Shared({"a": 1})
     m.update(fn(d): put(d, "b", 2))
     assert m.get() == {"a": 1, "b": 2}
@@ -184,70 +215,87 @@ test fn shared_map_and_set_in_place_persist():
     st.update(fn(x): add_to(x, 2))
     assert st.read(fn(x): x.len()) == 2
     assert st.get() == {1, 2}
+}
 
-test fn shared_struct_mutating_method_and_field_assign_persist():
+test fn shared_struct_mutating_method_and_field_assign_persist() {
     s := Shared(Acc(1, []))
     s.update(fn(a): a.add(5))
     s.update(fn(a): set_n(a, a.n + 100))
     assert s.get().n == 106
     assert s.get().log == [5]
     assert s.read(fn(a): a.n) == 106
+}
 
-test fn shared_nested_struct_in_place_persists():
+test fn shared_nested_struct_in_place_persists() {
     s := Shared(Outer(Acc(0, []), "t"))
     s.update(fn(o): bump_outer(o))
     s.update(fn(o): bump_outer(o))
     assert s.get().acc.n == 2
     assert s.get().acc.log == [1, 1]
     assert s.read(fn(o): o.tag) == "t"
+}
 
-test fn shared_value_holding_a_closure():
+test fn shared_value_holding_a_closure() {
     s := Shared(Holder(inc, 0))
     s.update(fn(h): call_holder(h))
     assert s.get().calls == 1
     assert s.read(fn(h): h.f(41)) == 42
     g := s.get()
     assert g.f(1) == 2
+}
 
-test fn shared_update_returning_a_new_value_replaces_the_state():
+test fn shared_update_returning_a_new_value_replaces_the_state() {
     s: Shared[List[int]] = Shared([1, 2, 3])
     s.update(fn(xs): [xs.len()])
     assert s.get() == [3]
+}
 
-test fn shared_eight_callers_lose_no_update():
+test fn shared_eight_callers_lose_no_update() {
     s := Shared(Acc(0, []))
     n: Shared[int] = Shared(0)
-    parallel:
-        for i in 0..8:
-            spawn:
-                for j in 0..50:
+    parallel {
+        for i in 0..8 {
+            spawn {
+                for j in 0..50 {
                     s.update(fn(a): a.add(1))
                     n.update(fn(x): x + 1)
+                }
+            }
+        }
+    }
     assert s.get().n == 400
     assert s.read(fn(a): a.log.len()) == 400
     assert n.get() == 400
+}
 
 # A reader under the guard sees a whole value. M3.3: `get()` returns the live value, so a read of
 # it outside the guard races the writers (the user's bug, as in Go); the row reads under `read`.
-test fn shared_eight_readers_see_a_whole_value():
+test fn shared_eight_readers_see_a_whole_value() {
     s := Shared(Acc(3, [1, 2, 3]))
     bad: Shared[int] = Shared(0)
-    parallel:
-        for i in 0..8:
-            spawn:
-                for j in 0..20:
-                    if s.read(fn(a): a.n - a.log.len()) != 0:
+    parallel {
+        for i in 0..8 {
+            spawn {
+                for j in 0..20 {
+                    if s.read(fn(a): a.n - a.log.len()) != 0 {
                         bad.update(fn(x): x + 1)
+                    }
                     s.update(fn(a): a.add(1))
+                }
+            }
+        }
+    }
     assert bad.get() == 0
     assert s.get().n == 3 + 160
+}
 
-test fn shared_read_closure_mutation_persists():
+test fn shared_read_closure_mutation_persists() {
     s: Shared[List[int]] = Shared([1])
     assert s.read(fn(xs): push_one(xs).len()) == 2
     assert s.get() == [1, 1]
+}
 
-test fn shared_fault_inside_update_is_caught_and_the_box_keeps_serving():
+test fn shared_fault_inside_update_is_caught_and_the_box_keeps_serving() {
     s: Shared[List[int]] = Shared([1])
     r := recover: s.update(fn(xs): fault_after_push(xs))
     assert msg_of(r, "update") == "division by zero"
@@ -255,37 +303,43 @@ test fn shared_fault_inside_update_is_caught_and_the_box_keeps_serving():
     assert s.get() == [1, 1]
     s.update(fn(xs): push_one(xs))
     assert s.get() == [1, 1, 1]
+}
 
-test fn shared_closure_sees_a_box_bound_after_it():
+test fn shared_closure_sees_a_box_bound_after_it() {
     EARLY.set(1)
     EARLY.update(fn(x): x + LATE.get())
     assert EARLY.get() == 11
+}
 
-test fn shared_closure_calls_a_top_level_fn_and_reads_a_scalar_global():
+test fn shared_closure_calls_a_top_level_fn_and_reads_a_scalar_global() {
     s := Shared(1)
     s.update(fn(x): inc(x) + K)
     assert s.get() == 9
+}
 
-test fn shared_closure_reads_an_aggregate_global():
+test fn shared_closure_reads_an_aggregate_global() {
     s := Shared(1)
     s.update(fn(x): x + DEFAULTS.len())
     assert s.get() == 3
+}
 
 # M3.3: the closure runs in the caller's task, so a write to a capture lands (Go: a closure that
 # appends to a captured slice under `mu.Lock()`).
-test fn shared_captured_local_write_through_a_callee_lands():
+test fn shared_captured_local_write_through_a_callee_lands() {
     s := Shared(10)
     seen: List[int] = []
     s.update(fn(x): keep(seen, x))
     assert seen == [10]
     assert s.get() == 10
+}
 
-test fn shared_captured_local_read_is_fine():
+test fn shared_captured_local_read_is_fine() {
     s := Shared(10)
     ks := [1, 2, 3]
     s.update(fn(x): x + ks.len())
     assert s.get() == 13
     assert s.read(fn(x): x + ks[0]) == 14
+}
 
 # A re-entry of the box's own guard (`get`, `read`, `set`, `update` inside `update`/`read`) blocks,
 # so the run ends in the one fatal deadlock report (plan 2026-11-17): `recover:` cannot catch it, so
@@ -293,13 +347,14 @@ test fn shared_captured_local_read_is_fine():
 
 # M3.3: a print reads the box's one slot and takes no guard (Go's `fmt` takes no lock), so a box
 # prints inside its own `update`.
-test fn shared_print_of_itself_inside_its_own_update_prints_the_value():
+test fn shared_print_of_itself_inside_its_own_update_prints_the_value() {
     s := Shared(10)
     s.update(fn(x): show_self(s, x))
     assert s.get() == 10
+}
 
 # M3.3: `get` and `read` return the live value (Go `handle/main.go`: `shared_get_write 2`).
-test fn shared_get_result_is_the_live_value():
+test fn shared_get_result_is_the_live_value() {
     s: Shared[List[int]] = Shared([1])
     g := s.get()
     g.push(2)
@@ -308,26 +363,32 @@ test fn shared_get_result_is_the_live_value():
     r := s.read(fn(xs): xs)
     r.push(3)
     assert s.get() == [1, 2, 3]
+}
 
-struct Ctr:
+struct Ctr {
     inc: fn() -> None
     get: fn() -> int
+}
 
-fn make_ctr() -> Ctr:
+fn make_ctr() -> Ctr {
     n := 0
-    fn inc():
+    fn inc() {
         n = n + 1
-    fn get() -> int:
+    }
+    fn get() -> int {
         return n
+    }
     return Ctr(inc, get)
+}
 
-fn bump_ctr(c: Ctr) -> Ctr:
+fn bump_ctr(c: Ctr) -> Ctr {
     c.inc()
     return c
+}
 
 # A value holding closures over ONE captured cell. M3.3: the box holds it by handle, so `get` /
 # `read` hand out the same closures and a write through them lands on the one cell.
-test fn shared_closure_over_a_cell_is_one_binding_for_every_holder():
+test fn shared_closure_over_a_cell_is_one_binding_for_every_holder() {
     s := Shared(make_ctr())
     s.update(fn(c): bump_ctr(c))
     s.update(fn(c): bump_ctr(c))
@@ -342,25 +403,29 @@ test fn shared_closure_over_a_cell_is_one_binding_for_every_holder():
     s.set(make_ctr())
     s.update(fn(c): bump_ctr(c))
     assert s.get().get() == 1
+}
 
-fn bump_other(b: Shared[int], x: int) -> int:
+fn bump_other(b: Shared[int], x: int) -> int {
     b.update(fn(y): y + K)
     return x + b.read(fn(y): y)
+}
 
 # `Shared.read` nested with `update`, both ways: the inner closure sees the caller's globals.
-test fn shared_read_nested_in_update_sees_the_callers_globals():
+test fn shared_read_nested_in_update_sees_the_callers_globals() {
     a := Shared(1)
     b := Shared(2)
     a.update(fn(x): x + b.read(fn(y): y + K + DEFAULTS.len() + inc(0)))
     assert a.get() == 13
     assert b.get() == 2
+}
 
-test fn shared_update_nested_in_read_persists_in_the_other_box():
+test fn shared_update_nested_in_read_persists_in_the_other_box() {
     a := Shared(1)
     b := Shared(2)
     assert a.read(fn(x): bump_other(b, x)) == 10
     assert a.get() == 1
     assert b.get() == 9
+}
 
 # Owner note 1 (2026-10-11): a module global stored into the state, as the whole result and
 # nested inside it, then written in place by a later call. M3.1: the box closure reads the run's
@@ -370,37 +435,41 @@ DEF_A: List[int] = [5, 6]
 DEF_B: List[int] = [5, 6]
 DEF_C: List[int] = [5, 6]
 
-test fn shared_global_stored_as_the_state_is_the_global():
+test fn shared_global_stored_as_the_state_is_the_global() {
     s: Shared[List[int]] = Shared([])
     s.update(fn(_): DEF_A)
     s.update(fn(xs): push_one(xs))
     assert s.get() == [5, 6, 1]
     assert DEF_A == [5, 6, 1]
+}
 
-test fn shared_global_stored_nested_in_the_state_is_the_global():
+test fn shared_global_stored_nested_in_the_state_is_the_global() {
     s: Shared[List[List[int]]] = Shared([])
     s.update(fn(_): [DEF_B])
     s.update(fn(xss): push_first(xss))
     assert s.get() == [[5, 6, 1]]
     assert DEF_B == [5, 6, 1]
+}
 
 # The way to keep the box's own value: store a copy.
-test fn shared_global_copy_stored_with_copy_is_the_boxes_own_value():
+test fn shared_global_copy_stored_with_copy_is_the_boxes_own_value() {
     s: Shared[List[int]] = Shared([])
     s.update(fn(_): DEF_C.copy())
     s.update(fn(xs): push_one(xs))
     assert s.get() == [5, 6, 1]
     assert DEF_C == [5, 6]
+}
 
 # A CAPTURE stored into the state is the caller's object itself (M3.3, by handle): a later write
 # through the box changes it. Store `ks.copy()` to keep a box's own value.
-test fn shared_capture_stored_into_the_state_is_the_captured_object():
+test fn shared_capture_stored_into_the_state_is_the_captured_object() {
     s: Shared[List[int]] = Shared([])
     ks := [1, 2]
     s.update(fn(_): ks)
     s.update(fn(xs): push_one(xs))
     assert s.get() == [1, 2, 1]
     assert ks == [1, 2, 1]
+}
 
 # ---- Section RwShared: the same core, many readers or one writer ----
 #
@@ -408,29 +477,32 @@ test fn shared_capture_stored_into_the_state_is_the_captured_object():
 # `get()` take the read guard and work on the live value: a mutation inside `read` reaches the box,
 # and a `write` nested in it blocks: the one fatal deadlock report (M3.3, Q2; plan 2026-11-17).
 
-fn rshow_self(s: RwShared[int], x: int) -> int:
+fn rshow_self(s: RwShared[int], x: int) -> int {
     print(s)
     return x
+}
 
 RLATE := RwShared(10)
 
-test fn rwshared_int_write_read_get_set():
+test fn rwshared_int_write_read_get_set() {
     s := RwShared(1)
     s.write(fn(x): x + 1)
     assert s.get() == 2
     assert s.read(fn(x): x * 10) == 20
     s.set(5)
     assert s.get() == 5
+}
 
-test fn rwshared_str_write_read_get_set():
+test fn rwshared_str_write_read_get_set() {
     s := RwShared("a")
     s.write(fn(x): x + "b")
     assert s.get() == "ab"
     assert s.read(fn(x): x.len()) == 2
     s.set("z")
     assert s.get() == "z"
+}
 
-test fn rwshared_list_map_set_in_place_persist():
+test fn rwshared_list_map_set_in_place_persist() {
     s: RwShared[List[int]] = RwShared([1])
     s.write(fn(xs): push_one(xs))
     s.write(fn(xs): push_one(xs))
@@ -444,8 +516,9 @@ test fn rwshared_list_map_set_in_place_persist():
     assert st.get() == {1, 2}
     s.set([9])
     assert s.get() == [9]
+}
 
-test fn rwshared_struct_nested_struct_and_closure_holder_persist():
+test fn rwshared_struct_nested_struct_and_closure_holder_persist() {
     s := RwShared(Acc(1, []))
     s.write(fn(a): a.add(5))
     s.write(fn(a): set_n(a, a.n + 100))
@@ -459,69 +532,87 @@ test fn rwshared_struct_nested_struct_and_closure_holder_persist():
     h.write(fn(v): call_holder(v))
     assert h.get().calls == 1
     assert h.read(fn(v): v.f(41)) == 42
+}
 
-test fn rwshared_write_returning_a_new_value_replaces_the_state():
+test fn rwshared_write_returning_a_new_value_replaces_the_state() {
     s: RwShared[List[int]] = RwShared([1, 2, 3])
     s.write(fn(xs): [xs.len()])
     assert s.get() == [3]
+}
 
-test fn rwshared_eight_writers_lose_no_update():
+test fn rwshared_eight_writers_lose_no_update() {
     s := RwShared(Acc(0, []))
-    parallel:
-        for i in 0..8:
-            spawn:
-                for j in 0..50:
+    parallel {
+        for i in 0..8 {
+            spawn {
+                for j in 0..50 {
                     s.write(fn(a): a.add(1))
+                }
+            }
+        }
+    }
     assert s.get().n == 400
     assert s.read(fn(a): a.log.len()) == 400
+}
 
 # The RwShared twin: the read guard gives a whole value.
-test fn rwshared_eight_readers_see_a_whole_value():
+test fn rwshared_eight_readers_see_a_whole_value() {
     s := RwShared(Acc(3, [1, 2, 3]))
     bad := AtomicInt(0)
-    parallel:
-        for i in 0..8:
-            spawn:
-                for j in 0..20:
-                    if s.read(fn(a): a.n - a.log.len()) != 0:
+    parallel {
+        for i in 0..8 {
+            spawn {
+                for j in 0..20 {
+                    if s.read(fn(a): a.n - a.log.len()) != 0 {
                         bad.add(1)
+                    }
                     s.write(fn(a): a.add(1))
+                }
+            }
+        }
+    }
     assert bad.load() == 0
     assert s.get().n == 3 + 160
+}
 
 # M3.3: the reader closure runs on the live value: its mutation reaches the box (a race with other
 # readers is the user's bug, as under Go's `RLock`).
-test fn rwshared_read_closure_mutation_reaches_the_box():
+test fn rwshared_read_closure_mutation_reaches_the_box() {
     s: RwShared[List[int]] = RwShared([1])
     assert s.read(fn(xs): push_one(xs).len()) == 2
     assert s.get() == [1, 1]
+}
 
-test fn rwshared_fault_inside_write_is_caught_and_the_box_keeps_serving():
+test fn rwshared_fault_inside_write_is_caught_and_the_box_keeps_serving() {
     s: RwShared[List[int]] = RwShared([1])
     r := recover: s.write(fn(xs): fault_after_push(xs))
     assert msg_of(r, "write") == "division by zero"
     assert s.get() == [1, 1]
     s.write(fn(xs): push_one(xs))
     assert s.get() == [1, 1, 1]
+}
 
-test fn rwshared_write_closure_sees_later_bindings_and_globals():
+test fn rwshared_write_closure_sees_later_bindings_and_globals() {
     s := RwShared(1)
     s.write(fn(x): inc(x) + K + DEFAULTS.len() + RLATE.get())
     assert s.get() == 21
+}
 
-test fn rwshared_captured_local_write_through_a_callee_lands():
+test fn rwshared_captured_local_write_through_a_callee_lands() {
     s := RwShared(10)
     seen: List[int] = []
     s.write(fn(x): keep(seen, x))
     assert seen == [10]
     assert s.get() == 10
+}
 
 # The reader closure runs in the reader's task: a captured write is an ordinary write.
-test fn rwshared_read_closure_writes_its_capture():
+test fn rwshared_read_closure_writes_its_capture() {
     s := RwShared(10)
     seen: List[int] = []
     assert s.read(fn(x): keep(seen, x)) == 10
     assert seen == [10]
+}
 
 # Q2 (M3.3): a `write` inside the same task's `read` is a certain deadlock (Go `readwrite/main.go`):
 # it blocks and the run ends in the one fatal report; `tests/cut_release_grid.rs` holds it. A read nested in a read is Go's
@@ -529,12 +620,13 @@ test fn rwshared_read_closure_writes_its_capture():
 
 # A print takes no guard, so a `RwShared` prints inside its own `write` (kept from the deleted
 # `rwshared_get_read_set_write_inside_its_own_write_fault`).
-test fn rwshared_print_of_itself_inside_its_own_write_prints_the_value():
+test fn rwshared_print_of_itself_inside_its_own_write_prints_the_value() {
     s := RwShared(10)
     s.write(fn(x): rshow_self(s, x))
     assert s.get() == 10
+}
 
-test fn rwshared_get_result_is_the_live_value():
+test fn rwshared_get_result_is_the_live_value() {
     s: RwShared[List[int]] = RwShared([1])
     g := s.get()
     g.push(2)
@@ -542,8 +634,9 @@ test fn rwshared_get_result_is_the_live_value():
     r := s.read(fn(xs): xs)
     r.push(3)
     assert s.get() == [1, 2, 3]
+}
 
-test fn rwshared_closure_over_a_cell_is_one_binding_for_every_holder():
+test fn rwshared_closure_over_a_cell_is_one_binding_for_every_holder() {
     s := RwShared(make_ctr())
     s.write(fn(c): bump_ctr(c))
     s.write(fn(c): bump_ctr(c))
@@ -552,11 +645,13 @@ test fn rwshared_closure_over_a_cell_is_one_binding_for_every_holder():
     d.inc()
     assert d.get() == 3
     assert s.read(fn(c): c.get()) == 3
+}
 
-test fn rwshared_capture_stored_into_the_state_is_the_captured_object():
+test fn rwshared_capture_stored_into_the_state_is_the_captured_object() {
     s: RwShared[List[int]] = RwShared([])
     ks := [1, 2]
     s.write(fn(_): ks)
     s.write(fn(xs): push_one(xs))
     assert s.get() == [1, 2, 1]
     assert ks == [1, 2, 1]
+}

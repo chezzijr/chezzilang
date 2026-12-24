@@ -5,17 +5,20 @@
 
 import Shared from std.concurrency
 
-fn bump(s: Shared[int]):
+fn bump(s: Shared[int]) {
     s.update(fn(x): x + 1)
+}
 
-fn main():
+fn main() {
     s := Shared(0)
-    parallel:
+    parallel {
         spawn bump(s)            # each task gets the handle; every task reaches the same box
         spawn bump(s)
         spawn bump(s)
         spawn bump(s)
         spawn bump(s)
+    }
     print(s.get())               # 5 — serialised writes, no torn-write race even on real threads
+}
 
 main()

@@ -285,9 +285,11 @@ fn element_lines(site: Site, shape: Shape, ty: &str) -> Vec<String> {
         Site::Wait => vec![
             format!("c := Channel[{ty}](1)"),
             "c.send(e)".to_string(),
-            "wait:".to_string(),
-            format!("    {} := c.recv():", shape.target()),
+            "wait {".to_string(),
+            format!("    {} := c.recv() {{", shape.target()),
             format!("        {print}"),
+            "    }".to_string(),
+            "}".to_string(),
         ],
         Site::WaitAssign => {
             let mut lines: Vec<String> =
@@ -295,16 +297,20 @@ fn element_lines(site: Site, shape: Shape, ty: &str) -> Vec<String> {
             lines.extend([
                 format!("w := Channel[{ty}](1)"),
                 "w.send(e)".to_string(),
-                "wait:".to_string(),
-                format!("    {} = w.recv():", shape.target()),
+                "wait {".to_string(),
+                format!("    {} = w.recv() {{", shape.target()),
                 format!("        {print}"),
+                "    }".to_string(),
+                "}".to_string(),
             ]);
             lines
         }
         Site::Match => vec![
-            "match e:".to_string(),
-            format!("    {}:", shape.pattern()),
+            "match e {".to_string(),
+            format!("    {} {{", shape.pattern()),
             format!("        {print}"),
+            "    }".to_string(),
+            "}".to_string(),
         ],
         Site::For | Site::Comp => unreachable!("a loop site iterates the source"),
     }
@@ -314,8 +320,9 @@ fn element_lines(site: Site, shape: Shape, ty: &str) -> Vec<String> {
 fn loop_lines(site: Site, shape: Shape, src: &str) -> Vec<String> {
     match site {
         Site::For => vec![
-            format!("for {} in {src}:", shape.target()),
+            format!("for {} in {src} {{", shape.target()),
             format!("    print({})", shape.vars().join(", ")),
+            "}".to_string(),
         ],
         Site::Comp => vec![format!(
             "print([{} for {} in {src}][0])",
@@ -333,12 +340,13 @@ fn site_lines(site: Site, shape: Shape, source: Source, src: &str, ty: &str) -> 
     if site.is_loop() {
         return loop_lines(site, shape, src);
     }
-    let mut lines = vec![format!("for e in {src}:")];
+    let mut lines = vec![format!("for e in {src} {{")];
     lines.extend(
         element_lines(site, shape, ty)
             .into_iter()
             .map(|l| format!("    {l}")),
     );
+    lines.push("}".to_string());
     let _ = source;
     lines
 }
@@ -347,11 +355,13 @@ fn indent(lines: &[String], by: &str) -> String {
     lines.iter().map(|l| format!("{by}{l}\n")).collect()
 }
 
-const DECLS: &str = "struct P:
+const DECLS: &str = "struct P {
     a: int
     b: int
-enum E:
+}
+enum E {
     V(int, int)
+}
 ";
 
 fn program(site: Site, shape: Shape, source: Source) -> String {
@@ -380,7 +390,9 @@ fn program(site: Site, shape: Shape, source: Source) -> String {
             main_lines.extend(site_lines(site, shape, source, "{1: (2, 3)}", ty));
         }
         Source::Generator => {
-            out.push_str(&format!("fn gen() -> Iterator[{ty}]:\n    yield {value}\n"));
+            out.push_str(&format!(
+                "fn gen() -> Iterator[{ty}] {{\n    yield {value}\n}}\n"
+            ));
             main_lines.extend(site_lines(site, shape, source, "gen()", ty));
         }
         Source::Channel => {
@@ -392,7 +404,7 @@ fn program(site: Site, shape: Shape, source: Source) -> String {
         Source::ParamBound => {
             let body = site_lines(site, shape, source, "xs", ty);
             out.push_str(&format!(
-                "fn run[S: Iterable[{ty}]](xs: S):\n{}",
+                "fn run[S: Iterable[{ty}]](xs: S) {{\n{}}}\n",
                 indent(&body, "    ")
             ));
             main_lines.push(format!("run([{value}])"));
@@ -400,14 +412,14 @@ fn program(site: Site, shape: Shape, source: Source) -> String {
         Source::IterableAnn => {
             let body = site_lines(site, shape, source, "xs", ty);
             out.push_str(&format!(
-                "fn run(xs: Iterable[{ty}]):\n{}",
+                "fn run(xs: Iterable[{ty}]) {{\n{}}}\n",
                 indent(&body, "    ")
             ));
             main_lines.push(format!("run([{value}])"));
         }
         Source::IterHook => {
             out.push_str(&format!(
-                "struct Bag(Iterable[{ty}]):\n    xs: List[{ty}]\n    fn iter(self) -> Iterator[{ty}]:\n        return self.xs.iter()\n"
+                "struct Bag(Iterable[{ty}]) {{\n    xs: List[{ty}]\n    fn iter(self) -> Iterator[{ty}] {{\n        return self.xs.iter()\n    }}\n}}\n"
             ));
             main_lines.extend(site_lines(
                 site,
@@ -419,7 +431,7 @@ fn program(site: Site, shape: Shape, source: Source) -> String {
         }
         Source::NextHook => {
             out.push_str(&format!(
-                "struct Once(Iterator[{ty}]):\n    done: bool\n    v: {ty}\n    fn next(self) -> {ty}?:\n        if self.done:\n            return None\n        self.done = true\n        x := self.v\n        return ?x\n"
+                "struct Once(Iterator[{ty}]) {{\n    done: bool\n    v: {ty}\n    fn next(self) -> {ty}? {{\n        if self.done {{\n            return None\n        }}\n        self.done = true\n        x := self.v\n        return ?x\n    }}\n}}\n"
             ));
             main_lines.extend(site_lines(
                 site,
@@ -430,9 +442,9 @@ fn program(site: Site, shape: Shape, source: Source) -> String {
             ));
         }
     }
-    out.push_str("fn main():\n");
+    out.push_str("fn main() {\n");
     out.push_str(&indent(&main_lines, "    "));
-    out.push_str("main()\n");
+    out.push_str("}\nmain()\n");
     out
 }
 
@@ -535,7 +547,7 @@ fn shape_of(p: &Pattern) -> Option<Shape> {
 #[test]
 fn shape_axis_matches_the_parser() {
     for shape in Shape::ALL {
-        let src = format!("match e:\n    {}:\n        pass\n", shape.pattern());
+        let src = format!("match e {{\n    {} {{}}\n}}\n", shape.pattern());
         let parsed = chezzi::parser::parse(chezzi::lexer::tokenize(&src).unwrap());
         let want = match shape {
             Shape::NestedGroup => Some(Shape::Nested),
@@ -593,93 +605,94 @@ fn bare_tuple_ends_a_statement() {
         &[
             cell(
                 "return",
-                "fn f(a: int, b: int) -> (int, int):\n    return a / b, a % b\nfn main():\n    print(f(7, 2))",
+                "fn f(a: int, b: int) -> (int, int) {\n    return a / b, a % b\n}\nfn main() {\n    print(f(7, 2))\n}",
                 "(3, 1)",
             ),
             cell(
                 "walrus",
-                "fn main():\n    x := 1, 2\n    print(x)",
+                "fn main() {\n    x := 1, 2\n    print(x)\n}",
                 "(1, 2)",
             ),
             cell(
                 "typed walrus",
-                "fn main():\n    x: (int, int) = 1, 2\n    print(x)",
+                "fn main() {\n    x: (int, int) = 1, 2\n    print(x)\n}",
                 "(1, 2)",
             ),
             cell(
                 "yield",
-                "import Iterator from std.iter\nfn g() -> Iterator[(int, int)]:\n    yield 1, 2\nfn main():\n    for p in g():\n        print(p)",
+                "import Iterator from std.iter\nfn g() -> Iterator[(int, int)] {\n    yield 1, 2\n}\nfn main() {\n    for p in g() {\n        print(p)\n    }\n}",
                 "(1, 2)",
             ),
             cell(
                 "assign",
-                "fn main():\n    x := (0, 0)\n    x = 3, 4\n    print(x)",
+                "fn main() {\n    x := (0, 0)\n    x = 3, 4\n    print(x)\n}",
                 "(3, 4)",
             ),
             cell(
                 "grouped name takes a value list",
-                "fn main():\n    (y) := 1, 2\n    print(y)",
+                "fn main() {\n    (y) := 1, 2\n    print(y)\n}",
                 "(1, 2)",
             ),
             cell(
                 "grouped for target",
-                "fn main():\n    for (z) in [1]:\n        print(z)",
+                "fn main() {\n    for (z) in [1] {\n        print(z)\n    }\n}",
                 "1",
             ),
             cell(
                 "grouped comprehension target",
-                "fn main():\n    print([z for (z) in [1]])",
+                "fn main() {\n    print([z for (z) in [1]])\n}",
                 "[1]",
             ),
             cell(
                 "destructure value list",
-                "fn main():\n    a, b := 1, 2\n    print(a, b)",
+                "fn main() {\n    a, b := 1, 2\n    print(a, b)\n}",
                 "1 2",
             ),
             cell(
                 "tuple assign value list",
-                "fn main():\n    a := 0\n    b := 0\n    a, b = 1, 2\n    a, b = b, a\n    print(a, b)",
+                "fn main() {\n    a := 0\n    b := 0\n    a, b = 1, 2\n    a, b = b, a\n    print(a, b)\n}",
                 "2 1",
             ),
             Cell {
                 name: "destructure value list arity".to_string(),
                 files: vec![(
                     "main.chz".to_string(),
-                    "fn main():\n    a, b := 1, 2, 3\n    print(a, b)\nmain()\n".to_string(),
+                    "fn main() {\n    a, b := 1, 2, 3\n    print(a, b)\n}\nmain()\n".to_string(),
                 )],
                 expect: Expect::Rejects("tuple pattern has 2 element(s), but the value has 3"),
             },
             // U9: a multi-name target takes no outer parentheses, at every site.
             reject_cell(
                 "outer parens at :=",
-                "fn main():\n    (a, b) := (1, 2)",
+                "fn main() {\n    (a, b) := (1, 2)\n}",
                 "left side of ':=' must be a name",
             ),
             reject_cell(
                 "outer parens at =",
-                "fn main():\n    a := 0\n    b := 0\n    (a, b) = (1, 2)",
+                "fn main() {\n    a := 0\n    b := 0\n    (a, b) = (1, 2)\n}",
                 "invalid assignment target",
             ),
             reject_cell(
                 "outer parens at for",
-                "fn main():\n    for (a, b) in [(1, 2)]:\n        pass",
+                "fn main() {\n    for (a, b) in [(1, 2)] {}\n}",
                 "takes no outer parentheses",
             ),
             reject_cell(
                 "outer parens in a comprehension",
-                "fn main():\n    print([a for (a, b) in [(1, 2)]])",
+                "fn main() {\n    print([a for (a, b) in [(1, 2)]])\n}",
                 "takes no outer parentheses",
             ),
             reject_cell(
                 "outer parens in a wait arm",
-                "fn main():\n    ch := Channel[(int, int)](1)\n    ch.send((1, 2))\n    wait:\n        (a, b) := ch.recv():\n            pass",
+                "fn main() {\n    ch := Channel[(int, int)](1)\n    ch.send((1, 2))\n    wait {\n        (a, b) := ch.recv() {}\n    }\n}",
                 "left side of ':=' in a wait arm must be a name",
             ),
             Cell {
                 name: "value list takes no else guard".to_string(),
                 files: vec![(
                     "main.chz".to_string(),
-                    "fn main():\n    a, b := 1, 2 else:\n        return\nmain()\n".to_string(),
+                    "fn main() {\n    a, b := 1, 2 else {\n        return\n    }\n}\nmain()\n"
+                        .to_string(),
                 )],
                 expect: Expect::Rejects("expected end of line, found 'else'"),
             },

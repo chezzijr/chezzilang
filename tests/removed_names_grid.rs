@@ -71,11 +71,11 @@ fn chz_files() -> Vec<PathBuf> {
 #[test]
 fn each_name_is_an_ordinary_unknown_name() {
     let positions = [
-        ("type", "fn f(x: NAME) -> None:\n    pass\n"),
+        ("type", "fn f(x: NAME) -> None {}\n"),
         ("expression", "x := NAME(1)\nprint(x)\n"),
         (
             "pattern",
-            "match 1:\n    NAME(v): print(v)\n    _: print(0)\n",
+            "match 1 {\n    NAME(v): print(v)\n    _: print(0)\n}\n",
         ),
         ("hole", "print(\"{NAME(1)}\")\n"),
     ];
@@ -113,12 +113,12 @@ fn a_member_named_like_a_removed_name_still_runs() {
     let cells = [
         (
             "variant",
-            "enum Shadow:\n    Some(int)\n    Nope\nx := Shadow.Some(5)\nmatch x:\n    Shadow.Some(v): print(v)\n    Shadow.Nope: print(0)\n",
+            "enum Shadow {\n    Some(int)\n    Nope\n}\nx := Shadow.Some(5)\nmatch x {\n    Shadow.Some(v): print(v)\n    Shadow.Nope: print(0)\n}\n",
             "5\n",
         ),
         (
             "field",
-            "struct S:\n    Ok: int\ns := S(1)\nprint(s.Ok)\n",
+            "struct S {\n    Ok: int\n}\ns := S(1)\nprint(s.Ok)\n",
             "1\n",
         ),
     ];
@@ -145,7 +145,7 @@ fn the_prelude_parses_for_every_reader() {
 fn a_user_native_enum_is_no_escape() {
     let dir = scratch(
         "native",
-        "native enum Option[T]:\n    Some(T)\n    None\nx: Option[int] = None\n",
+        "native enum Option[T] {\n    Some(T)\n    None\n}\nx: Option[int] = None\n",
     );
     let out = chezzi(&["check", "main.chz"], &dir);
     assert!(
@@ -212,10 +212,10 @@ fn carrier_alias_heads_are_rejected() {
         format!("{o}x: O = O.None\nprint(x)\n"),
         format!("{r}x := R.Err(\"a\")\nprint(x)\n"),
         format!(
-            "{o}fn f(x: int?) -> int:\n    match x:\n        O.{some}(v): return v\n        O.None: return 0\nprint(f(3))\n"
+            "{o}fn f(x: int?) -> int {{\n    match x {{\n        O.{some}(v) {{ return v }}\n        O.None {{ return 0 }}\n    }}\n}}\nprint(f(3))\n"
         ),
         format!(
-            "{r}fn f(x: int!str) -> int:\n    match x:\n        R.Ok(v): return v\n        R.Err(e): return 0\nprint(f(3))\n"
+            "{r}fn f(x: int!str) -> int {{\n    match x {{\n        R.Ok(v) {{ return v }}\n        R.Err(e) {{ return 0 }}\n    }}\n}}\nprint(f(3))\n"
         ),
     ];
     for (i, src) in programs.iter().enumerate() {
@@ -226,7 +226,7 @@ fn carrier_alias_heads_are_rejected() {
     }
     let dir = scratch(
         "alias-user",
-        "enum E:\n    A(int)\n    B\ntype F = E\nfn f(x: E) -> int:\n    match x:\n        F.A(v): return v\n        F.B: return 0\nprint(f(F.A(1)))\n",
+        "enum E {\n    A(int)\n    B\n}\ntype F = E\nfn f(x: E) -> int {\n    match x {\n        F.A(v) { return v }\n        F.B { return 0 }\n    }\n}\nprint(f(F.A(1)))\n",
     );
     let out = chezzi(&["run", "main.chz"], &dir);
     assert_eq!(

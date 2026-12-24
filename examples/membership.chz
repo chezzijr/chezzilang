@@ -23,8 +23,9 @@ print("xyz" in "hello")  # false
 print("" in "hello")     # true — the empty string is a substring of everything
 
 # Usable directly as a condition.
-if 4 in xs:
+if 4 in xs {
     print("found 4")
+}
 
 # Combines with boolean operators.
 print(1 in xs and 9 in xs)   # false

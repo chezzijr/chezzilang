@@ -8,17 +8,20 @@
 import Iterator from std.iter
 
 # A finite user iterator (NOT a generator).
-struct Counter(Iterator[int]):
+struct Counter(Iterator[int]) {
     n: int
     limit: int
-    fn next(self) -> int?:
-        if self.n >= self.limit:
+    fn next(self) -> int? {
+        if self.n >= self.limit {
             return None
+        }
         v := self.n
         self.n = self.n + 1
         return ?v
+    }
+}
 
-fn main():
+fn main() {
     # --- str.encode() -> bytes / bytes.decode() -> str round-trip (multi-byte char) ---
     s := "héllo"
     enc := s.encode()
@@ -31,9 +34,10 @@ fn main():
     print(ba.decode())         # hi
 
     # --- invalid UTF-8: decode() gives an error that names the byte ---
-    match b"\xff\xfe".decode():
+    match b"\xff\xfe".decode() {
         ?v: print(v)
         !e: print(e)               # decode: invalid UTF-8 at byte 0 (0xff)
+    }
 
     # --- List.from_iter(it) over every for-iterable shape; sum to stay order-independent ---
     print(List.from_iter([10, 20, 30]).sum())        # 60 (from a list)
@@ -55,5 +59,6 @@ fn main():
     print(m.len())                         # 2 (key 1 deduped)
     print(m[1])                            # c (last-wins)
     print(m[2])                            # b
+}
 
 main()

@@ -3,41 +3,53 @@
 
 import Add from std.ops
 
-struct P(Add):
+struct P(Add) {
     x: int
     # `-> Self` returns the enclosing struct.
-    fn dup(self) -> Self:
+    fn dup(self) -> Self {
         return self
+    }
     # `Self` as a parameter type.
-    fn add(self, other: Self) -> Self:
+    fn add(self, other: Self) -> Self {
         return P(self.x + other.x)
+    }
+}
 
 # Generic struct: `Self` carries the struct's own type args.
-struct Box[T]:
+struct Box[T] {
     v: T
-    fn same(self) -> Self:
+    fn same(self) -> Self {
         return self
+    }
+}
 
 # Enum method returning a NEW variant typed `Self`.
-enum Money:
+enum Money {
     Cents(int)
-    fn amount(self) -> int:
-        match self:
-            Money.Cents(c): return c
-    fn double(self) -> Self:
+    fn amount(self) -> int {
+        match self {
+            Money.Cents(c) { return c }
+        }
+    }
+    fn double(self) -> Self {
         return Money.Cents(self.amount() * 2)
+    }
+}
 
 # A one-field struct's method returning `Self`.
-struct Meters:
+struct Meters {
     v: float
-    fn twice(self) -> Self:
+    fn twice(self) -> Self {
         return Meters(self.v * 2.0)
+    }
+}
 
-fn main():
+fn main() {
     print(P(5).dup().x)              # 5
     print(P(1).add(P(2)).x)         # 3
     print(Box(7).same().v)          # 7
     print(Money.Cents(50).double().amount())  # 100
     print(Meters(3.0).twice().v)              # 6.0
+}
 
 main()

@@ -1,4 +1,5 @@
 # rule: structDecl, field
-struct P:
+struct P {
     x: int
     y: int = 0
+}

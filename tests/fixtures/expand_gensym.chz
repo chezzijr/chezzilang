@@ -6,19 +6,24 @@
 import std.meta
 import Expr, Span, ExprKind, Pat, Arm from std.meta
 
-enum Choice:
+enum Choice {
     A(int)
     B
+}
 
-fn gensym_name(prefix: str) -> str:
-    match std.meta.gensym(prefix).kind:
-        ExprKind.Ident(n):
+fn gensym_name(prefix: str) -> str {
+    match std.meta.gensym(prefix).kind {
+        ExprKind.Ident(n) {
             return n
-        _:
+        }
+        _ {
             return prefix
+        }
+    }
+}
 
 @macro
-fn m(scrut: Expr, hole: Expr) -> Expr:
+fn m(scrut: Expr, hole: Expr) -> Expr {
     bind := gensym_name("v")
     body := @quote: $(std.meta.ident(bind)) + $(hole)
     zero := @quote: 0
@@ -27,6 +32,7 @@ fn m(scrut: Expr, hole: Expr) -> Expr:
         Arm(Pat.Variant("Choice", "B", []), zero)
     ]
     return Expr(Span(0, 0), ExprKind.Match(scrut, arms))
+}
 
 x := @m(Choice.A(1), 2)
 y := @m(Choice.A(1), 2)

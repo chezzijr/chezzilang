@@ -10,51 +10,70 @@
 done := Channel[bool]()
 
 # Send the sequence 2, 3, 4, ... to channel 'ch'.
-fn generate(ch: Channel[int]):  # Go: func Generate(ch chan<- int)
+fn generate(ch: Channel[int]) {  # Go: func Generate(ch chan<- int)
     i := 2
-    while true:  # Go: for i := 2; ; i++ {
-        wait:
-            ch.send(i): pass  # Send 'i' to channel 'ch'.  Go: ch <- i
-            _ := done.recv(): return
+    while true {  # Go: for i := 2; ; i++ {
+        wait {
+            ch.send(i) {  # Send 'i' to channel 'ch'.  Go: ch <- i
+            }
+            _ := done.recv() { return }
+        }
         i += 1
+    }
+}
 
 # Copy the values from channel 'in' to channel 'out',
 # removing those divisible by 'prime'.
-fn filter(inp: Channel[int], out: Channel[int], prime: int):  # Go: func Filter(in <-chan int, out chan<- int, prime int)
-    while true:  # Go: for i := range in { // Loop over values received from 'in'.
-        wait:
-            r := inp.recv():
-                i := r else: return  # Go: the range loop ends when 'in' is closed
-                if i % prime != 0:
-                    wait:
-                        out.send(i): pass  # Send 'i' to channel 'out'.  Go: out <- i
-                        _ := done.recv(): return
-            _ := done.recv(): return
+fn filter(inp: Channel[int], out: Channel[int], prime: int) {  # Go: func Filter(in <-chan int, out chan<- int, prime int)
+    while true {  # Go: for i := range in { // Loop over values received from 'in'.
+        wait {
+            r := inp.recv() {
+                i := r else { return }  # Go: the range loop ends when 'in' is closed
+                if i % prime != 0 {
+                    wait {
+                        out.send(i) {  # Send 'i' to channel 'out'.  Go: out <- i
+                        }
+                        _ := done.recv() { return }
+                    }
+                }
+            }
+            _ := done.recv() { return }
+        }
+    }
+}
 
 # The prime sieve: Daisy-chain Filter processes together.
-fn sieve(primes: Channel[int]):  # Go: func Sieve(primes chan<- int)
+fn sieve(primes: Channel[int]) {  # Go: func Sieve(primes chan<- int)
     ch := Channel[int](0)  # Create a new channel.
     spawn generate(ch)  # Start Generate() as a subprocess.
-    while true:  # Go: for {
+    while true {  # Go: for {
         # Note that ch is different on each iteration.
         prime := 0
-        wait:
-            r := ch.recv():  # Go: prime := <-ch
+        wait {
+            r := ch.recv() {  # Go: prime := <-ch
                 p := r else: panic("ch closed")
                 prime = p
-            _ := done.recv(): return
-        wait:
-            primes.send(prime): pass  # Go: primes <- prime
-            _ := done.recv(): return
+            }
+            _ := done.recv() { return }
+        }
+        wait {
+            primes.send(prime) {  # Go: primes <- prime
+            }
+            _ := done.recv() { return }
+        }
         ch1 := Channel[int](0)
         spawn filter(ch, ch1, prime)
         ch = ch1
+    }
+}
 
-test fn main_():
+test fn main_() {
     primes := Channel[int](0)
     spawn sieve(primes)
     a := [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97]
-    for i in 0..a.len():
+    for i in 0..a.len() {
         x := primes.recv() else: panic("primes closed")
         assert x == a[i], "{x} != {a[i]}"  # Go: println(x, " != ", a[i]); panic("fail")
+    }
     done.trip()
+}

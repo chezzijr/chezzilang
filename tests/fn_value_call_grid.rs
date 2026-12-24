@@ -111,7 +111,7 @@ struct Callee {
 fn fn_text(name: &str, tag: &str, ps: &PSet, indent: &str, recv: &str) -> String {
     let ret = ps.ret.replace("TAG", tag);
     format!(
-        "{indent}fn {name}({recv}{}) -> str:\n{indent}    return {ret}\n",
+        "{indent}fn {name}({recv}{}) -> str {{\n{indent}    return {ret}\n}}\n",
         ps.params
     )
 }
@@ -250,7 +250,7 @@ fn callees() -> Vec<Callee> {
         n.lib_ok = false;
         v.push(n);
         let decls = format!(
-            "struct S:\n    x: int\n{}",
+            "struct S {{\n    x: int\n{}}}\n",
             fn_text("mk", "s", ps, "    ", "")
         );
         v.push(user("static_method", ps, decls, "S.mk", "mk"));
@@ -264,7 +264,7 @@ fn callees() -> Vec<Callee> {
     let mut inst = user(
         "instance_method",
         &ONE,
-        "struct S:\n    x: int\n    fn k(self, a: int) -> str:\n        return \"k:{a}\"\n"
+        "struct S {\n    x: int\n    fn k(self, a: int) -> str {\n        return \"k:{a}\"\n    }\n}\n"
             .to_string(),
         "S(0).k",
         "k",
@@ -274,7 +274,7 @@ fn callees() -> Vec<Callee> {
     let mut ctor = user(
         "ctor",
         &ONE,
-        "struct P:\n    a: int\n".to_string(),
+        "struct P {\n    a: int\n}\n".to_string(),
         "P",
         "P",
     );
@@ -331,7 +331,7 @@ fn callees() -> Vec<Callee> {
     v.push(Callee {
         id: "extern_snprintf/-".to_string(),
         imports: "import std.ffi\n".to_string(),
-        decls: "extern \"libc\":\n    fn snprintf(buf: ffi.ptr, n: int, fmt: str, ...) -> int\nBUF := ffi.alloc(64)\n"
+        decls: "extern \"libc\" {\n    fn snprintf(buf: ffi.ptr, n: int, fmt: str, ...) -> int\n}\nBUF := ffi.alloc(64)\n"
             .to_string(),
         nested: String::new(),
         callee: "snprintf".to_string(),
@@ -419,14 +419,14 @@ fn program(c: &Callee, lib: Option<&str>, module_extra: &str, body: &str) -> Vec
         main.push_str(&c.decls);
     }
     main.push_str(module_extra);
-    main.push_str("fn main():\n");
+    main.push_str("fn main() {\n");
     main.push_str(&c.nested);
     for l in body.lines() {
         main.push_str("    ");
         main.push_str(l);
         main.push('\n');
     }
-    main.push_str("main()\n");
+    main.push_str("}\nmain()\n");
     let mut files = vec![("main.chz".to_string(), main)];
     if let Some(lib) = lib {
         files.push(("lib.chz".to_string(), lib.to_string()));
@@ -505,7 +505,7 @@ fn cells() -> Vec<Cell> {
                             "return ".to_string()
                         };
                         (
-                            format!("fn ap(k: {ty}){ret_sig}:\n    {ret}k({args})\n"),
+                            format!("fn ap(k: {ty}){ret_sig} {{\n    {ret}k({args})\n}}\n"),
                             if c.stmt {
                                 format!("ap({callee})")
                             } else {
@@ -515,7 +515,7 @@ fn cells() -> Vec<Cell> {
                         )
                     }
                     CallPath::Field => (
-                        format!("struct W:\n    f: {ty}\n"),
+                        format!("struct W {{\n    f: {ty}\n}}\n"),
                         emit(&c, &format!("W({callee}).f({args})")),
                         None,
                     ),
@@ -525,7 +525,7 @@ fn cells() -> Vec<Cell> {
                         Some(format!("{}{}G := {callee}\n", c.imports, c.decls)),
                     ),
                     CallPath::CallResult => (
-                        format!("fn mk() -> {ty}:\n    return {callee}\n"),
+                        format!("fn mk() -> {ty} {{\n    return {callee}\n}}\n"),
                         emit(&c, &format!("mk()({args})")),
                         None,
                     ),
@@ -544,7 +544,7 @@ fn cells() -> Vec<Cell> {
                     CallPath::Spawn => (
                         String::new(),
                         format!(
-                            "h := {callee}\nparallel:\n    spawn {}",
+                            "h := {callee}\nparallel {{\n    spawn {}\n}}",
                             if c.stmt {
                                 format!("h({args})")
                             } else {
@@ -705,14 +705,18 @@ fn fn_value_pinned_red_belongs_to_the_families() {
 /// order and in every container, only when those parameters match. The error shows them.
 #[test]
 fn keyword_only_params_are_part_of_the_fn_type() {
-    const DECLS: &str = "fn g(...xs: int, sep: str) -> str:
+    const DECLS: &str = "fn g(...xs: int, sep: str) -> str {
     return sep
-fn k(...xs: int) -> str:
+}
+fn k(...xs: int) -> str {
     return \"k\"
-fn h(...xs: int, sep: str) -> str:
+}
+fn h(...xs: int, sep: str) -> str {
     return \"h\" + sep
-fn d(...xs: int, sep: str = \"-\") -> str:
+}
+fn d(...xs: int, sep: str = \"-\") -> str {
     return sep
+}
 ";
     const DIFFER: &str = "fn(...int, str) -> str";
     let rows: [(&str, &str, Expect); 12] = [

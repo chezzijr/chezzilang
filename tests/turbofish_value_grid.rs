@@ -13,101 +13,137 @@ mod grid_cell;
 
 use grid_cell::{Cell, Expect, run_grid};
 
-const LIB: &str = "fn idt[A](a: A) -> A:
+const LIB: &str = "fn idt[A](a: A) -> A {
     return a
-fn pair[A, B](a: A, b: B) -> (A, B):
+}
+fn pair[A, B](a: A, b: B) -> (A, B) {
     return (a, b)
-fn tri[A, B, C](a: A, b: B, c: C) -> (A, B, C):
+}
+fn tri[A, B, C](a: A, b: B, c: C) -> (A, B, C) {
     return (a, b, c)
-struct Box[T]:
+}
+struct Box[T] {
     v: T
-    fn make1[U](x: U) -> U:
+    fn make1[U](x: U) -> U {
         return x
-    fn make2[U, V](x: U, y: V) -> (U, V):
+    }
+    fn make2[U, V](x: U, y: V) -> (U, V) {
         return (x, y)
-    fn make3[U, V, W](x: U, y: V, z: W) -> (U, V, W):
+    }
+    fn make3[U, V, W](x: U, y: V, z: W) -> (U, V, W) {
         return (x, y, z)
-    fn m1[U](self, x: U) -> U:
+    }
+    fn m1[U](self, x: U) -> U {
         return x
-    fn m2[U, V](self, x: U, y: V) -> (U, V):
+    }
+    fn m2[U, V](self, x: U, y: V) -> (U, V) {
         return (x, y)
-    fn m3[U, V, W](self, x: U, y: V, z: W) -> (U, V, W):
+    }
+    fn m3[U, V, W](self, x: U, y: V, z: W) -> (U, V, W) {
         return (x, y, z)
+    }
+}
 ";
 
-const OLIB: &str = "struct Box[T]:
+const OLIB: &str = "struct Box[T] {
     v: T
-    fn mk[U](x: U) -> U:
+    fn mk[U](x: U) -> U {
         return x
-struct Pr[A, B]:
+    }
+}
+struct Pr[A, B] {
     a: A
     b: B
-    fn mk(a: A, b: B) -> Pr[A, B]:
+    fn mk(a: A, b: B) -> Pr[A, B] {
         return Pr(a=a, b=b)
-enum R1[T]:
+    }
+}
+enum R1[T] {
     L(T)
     N
-enum R2[T, U]:
+}
+enum R2[T, U] {
     L(T)
     R(U)
     N
+}
 ";
 
-const PLIB: &str = "enum Pair[T, U]:
+const PLIB: &str = "enum Pair[T, U] {
     Both(T, U)
     Neither
+}
 ";
 
-const VLIB: &str = "fn pair[A, B](a: A, b: B) -> (A, B):
+const VLIB: &str = "fn pair[A, B](a: A, b: B) -> (A, B) {
     return (a, b)
-struct Bx[T]:
+}
+struct Bx[T] {
     v: T
-    fn make(v: T) -> Bx[T]:
+    fn make(v: T) -> Bx[T] {
         return Bx(v=v)
-    fn get(self) -> T:
+    }
+    fn get(self) -> T {
         return self.v
-    fn put[U](self, u: U) -> (T, U):
+    }
+    fn put[U](self, u: U) -> (T, U) {
         return (self.v, u)
-struct Pt:
+    }
+}
+struct Pt {
     x: int
-    fn origin() -> Pt:
+    fn origin() -> Pt {
         return Pt(x=0)
-    fn getx(self) -> int:
+    }
+    fn getx(self) -> int {
         return self.x
-enum R1[T]:
+    }
+}
+enum R1[T] {
     L(T)
     N
-enum R2[T, U]:
+}
+enum R2[T, U] {
     L(T)
     R(U)
     N
-enum Col:
+}
+enum Col {
     Red
     Rgb(int, int, int)
-protocol Show:
+}
+protocol Show {
     fn show(self) -> str
+}
 ";
 
-const ALIB: &str = "enum R1[T]:
+const ALIB: &str = "enum R1[T] {
     L(T)
     N
-struct Bx[T]:
+}
+struct Bx[T] {
     v: T
-    fn make(v: T) -> Bx[T]:
+    fn make(v: T) -> Bx[T] {
         return Bx(v=v)
-    fn get(self) -> T:
+    }
+    fn get(self) -> T {
         return self.v
-    fn put[U](self, u: U) -> (T, U):
+    }
+    fn put[U](self, u: U) -> (T, U) {
         return (self.v, u)
+    }
+}
 type A = R1[int]
 type B = Bx[int]
 ";
 
-const QLIB: &str = "enum E[T]:
+const QLIB: &str = "enum E[T] {
     V(T)
     N
-    fn mk() -> E[int]:
+    fn mk() -> E[int] {
         return E.V(9)
+    }
+}
 ";
 
 fn prints(s: &str) -> Expect {
@@ -146,7 +182,7 @@ fn with_lib(name: String, lib: (&str, &str), main: String, expect: Expect) -> Ce
 /// The channel block that runs `send` inside a `spawn:` and prints what it sent.
 fn spawn_block(send: &str) -> String {
     format!(
-        "r := Channel[str](1)\nparallel:\n    spawn:\n        r.send('{{{send}}}')\nprint(r.recv())"
+        "r := Channel[str](1)\nparallel {{\n    spawn {{\n        r.send('{{{send}}}')\n    }}\n}}\nprint(r.recv())"
     )
 }
 
@@ -195,15 +231,19 @@ fn arity_cells(out: &mut Vec<Cell>) {
                 ("typed", format!("p: {ft} = {v}\nprint(p({args}))")),
                 (
                     "hof",
-                    format!("fn ap(f: {ft}) -> str:\n    return '{{f({args})}}'\nprint(ap({v}))"),
+                    format!(
+                        "fn ap(f: {ft}) -> str {{\n    return '{{f({args})}}'\n}}\nprint(ap({v}))"
+                    ),
                 ),
                 (
                     "ret",
-                    format!("fn g() -> {ft}:\n    return {v}\nprint(g()({args}))"),
+                    format!("fn g() -> {ft} {{\n    return {v}\n}}\nprint(g()({args}))"),
                 ),
                 (
                     "default",
-                    format!("fn g(f: {ft} = {v}) -> str:\n    return '{{f({args})}}'\nprint(g())"),
+                    format!(
+                        "fn g(f: {ft} = {v}) -> str {{\n    return '{{f({args})}}'\n}}\nprint(g())"
+                    ),
                 ),
                 ("called", format!("print({v}({args}))")),
                 (
@@ -352,7 +392,7 @@ fn owner_cells(out: &mut Vec<Cell>) {
     }
     out.push(main_only(
         "own/fn_named",
-        "fn pair[A, B](a: A, b: B) -> (A, B):\n    return (a, b)\nprint(pair[str, int](b=1, a=\"a\"))",
+        "fn pair[A, B](a: A, b: B) -> (A, B) {\n    return (a, b)\n}\nprint(pair[str, int](b=1, a=\"a\"))",
         prints("('a', 1)"),
     ));
 }
@@ -383,7 +423,7 @@ fn type_head_cells(out: &mut Vec<Cell>) {
 /// Fixed neighbour cells: subscripts keep working, and the multi-arg form rejects cleanly
 /// wherever it is not a fn value.
 fn neighbour_cells(out: &mut Vec<Cell>) {
-    let pair = "fn pair[A, B](a: A, b: B) -> (A, B):\n    return (a, b)\n";
+    let pair = "fn pair[A, B](a: A, b: B) -> (A, B) {\n    return (a, b)\n}\n";
     out.push(main_only(
         "idx_list",
         "xs := [10, 20]\ni := 1\nprint(xs[i])",
@@ -448,13 +488,13 @@ fn neighbour_cells(out: &mut Vec<Cell>) {
     ));
     out.push(main_only(
         "bound_viol",
-        "import Add from std.ops\nfn add2[A: Add, B](a: A, b: B) -> A:\n    return a + a\np := add2[bool, int]",
+        "import Add from std.ops\nfn add2[A: Add, B](a: A, b: B) -> A {\n    return a + a\n}\np := add2[bool, int]",
         Expect::Rejects("type bool does not satisfy Add"),
     ));
     // A conditional method read as a value keeps its receiver `where` bound (Rust E0599 on
     // `Bx::<P>::total`), in every position that pins the head.
-    let wbx = "import Add from std.ops\nstruct Bx[T]:\n    v: T\n    fn total(self, o: Bx[T]) -> T where T: Add:\n        return self.v + o.v\nstruct P:\n    n: int\n";
-    let ap2 = "fn ap2[X](f: fn(Bx[P], X) -> P, x: X) -> int:\n    return 0\n";
+    let wbx = "import Add from std.ops\nstruct Bx[T] {\n    v: T\n    fn total(self, o: Bx[T]) -> T where T: Add {\n        return self.v + o.v\n    }\n}\nstruct P {\n    n: int\n}\n";
+    let ap2 = "fn ap2[X](f: fn(Bx[P], X) -> P, x: X) -> int {\n    return 0\n}\n";
     for (name, tail) in [
         ("where_let", "f := Bx[P].total".to_string()),
         (
@@ -485,7 +525,7 @@ fn neighbour_cells(out: &mut Vec<Cell>) {
     ));
     out.push(main_only(
         "nongeneric",
-        "fn f(a: int, b: int) -> int:\n    return a\np := f[int, str]",
+        "fn f(a: int, b: int) -> int {\n    return a\n}\np := f[int, str]",
         Expect::Rejects("a subscript takes one index, found 2"),
     ));
     out.push(with_lib(
@@ -507,7 +547,7 @@ fn neighbour_cells(out: &mut Vec<Cell>) {
     ));
     out.push(main_only(
         "type_member_miss",
-        "struct S:\n    n: int\nh := S.nosuch",
+        "struct S {\n    n: int\n}\nh := S.nosuch",
         // A struct path's miss names the missing method (wave 24 F4).
         Expect::Rejects("type 'S' has no method 'nosuch'"),
     ));
@@ -541,21 +581,21 @@ fn path_value_cells(out: &mut Vec<Cell>) {
             (
                 "var_hof",
                 format!(
-                    "fn ap(f: fn(int) -> {q}R1[int]) -> str:\n    return '{{f(3)}}'\nprint(ap({q}R1.L))"
+                    "fn ap(f: fn(int) -> {q}R1[int]) -> str {{\n    return '{{f(3)}}'\n}}\nprint(ap({q}R1.L))"
                 ),
                 Expect::Rejects("is a type, not a value"),
             ),
             (
                 "var_ret",
                 format!(
-                    "fn g() -> fn(int) -> {q}R2[int, str]:\n    return {q}R2[int, str].L\nprint(g()(4))"
+                    "fn g() -> fn(int) -> {q}R2[int, str] {{\n    return {q}R2[int, str].L\n}}\nprint(g()(4))"
                 ),
                 Expect::Rejects("is a type, not a value"),
             ),
             (
                 "var_default",
                 format!(
-                    "fn g(f: fn(int) -> {q}R1[int] = {q}R1[int].L) -> str:\n    return '{{f(5)}}'\nprint(g())"
+                    "fn g(f: fn(int) -> {q}R1[int] = {q}R1[int].L) -> str {{\n    return '{{f(5)}}'\n}}\nprint(g())"
                 ),
                 Expect::Rejects("is a type, not a value"),
             ),
@@ -592,7 +632,7 @@ fn path_value_cells(out: &mut Vec<Cell>) {
             (
                 "static_hof",
                 format!(
-                    "fn ap(f: fn(int) -> {q}Bx[int]) -> int:\n    return f(3).get()\nprint(ap({q}Bx.make))"
+                    "fn ap(f: fn(int) -> {q}Bx[int]) -> int {{\n    return f(3).get()\n}}\nprint(ap({q}Bx.make))"
                 ),
                 prints("3"),
             ),
@@ -629,7 +669,7 @@ fn path_value_cells(out: &mut Vec<Cell>) {
             (
                 "tmeth_ret",
                 format!(
-                    "fn g() -> fn({q}Pt) -> int:\n    return {q}Pt.getx\nprint(g()({q}Pt(x=4)))"
+                    "fn g() -> fn({q}Pt) -> int {{\n    return {q}Pt.getx\n}}\nprint(g()({q}Pt(x=4)))"
                 ),
                 prints("4"),
             ),
@@ -692,7 +732,7 @@ fn alias_cells(out: &mut Vec<Cell>) {
             format!("{m}.")
         };
         let ap2 = format!(
-            "fn ap2[X](f: fn({q}Bx[int], X) -> (int, X), x: X) -> (int, X):\n    return f({q}Bx(v=1), x)"
+            "fn ap2[X](f: fn({q}Bx[int], X) -> (int, X), x: X) -> (int, X) {{\n    return f({q}Bx(v=1), x)\n}}"
         );
         let rows: Vec<(&str, String, Expect)> = vec![
             (
@@ -740,7 +780,7 @@ fn alias_cells(out: &mut Vec<Cell>) {
             (
                 "alias_hof",
                 format!(
-                    "fn ap(f: fn({q}Bx[int], str) -> (int, str)) -> str:\n    return '{{f({q}Bx(v=1), \"a\")}}'\nprint(ap({q}B.put))"
+                    "fn ap(f: fn({q}Bx[int], str) -> (int, str)) -> str {{\n    return '{{f({q}Bx(v=1), \"a\")}}'\n}}\nprint(ap({q}B.put))"
                 ),
                 prints("(1, 'a')"),
             ),
@@ -793,7 +833,7 @@ fn native_cells(out: &mut Vec<Cell>) {
     // method is no longer a subject here; `native_io`/`native_net` keep the native-method case.
     out.push(main_only(
         "native_hof",
-        "import std.io\nfn ap(f: fn(io.Reader) -> None!) -> int:\n    return 0\nprint(ap(io.Reader.close))",
+        "import std.io\nfn ap(f: fn(io.Reader) -> None!) -> int {\n    return 0\n}\nprint(ap(io.Reader.close))",
         not_value(),
     ));
     out.push(main_only(
@@ -819,7 +859,7 @@ fn native_cells(out: &mut Vec<Cell>) {
 
 /// Qualified-enum rows: green on base, they pin the `qualified_type_head` folds.
 fn qenum_cells(out: &mut Vec<Cell>) {
-    let clash = "enum E:\n    V(str)\n";
+    let clash = "enum E {\n    V(str)\n}\n";
     let rows: Vec<(&str, String, Expect)> = vec![
         (
             "qenum_call",
@@ -834,22 +874,22 @@ fn qenum_cells(out: &mut Vec<Cell>) {
         ),
         (
             "qenum_defer",
-            "fn f():\n    defer qlib.E.V(1)\n    print(\"a\")\nf()".to_string(),
+            "fn f() {\n    defer qlib.E.V(1)\n    print(\"a\")\n}\nf()".to_string(),
             Expect::Rejects("defer requires a function or method call"),
         ),
         (
             "qenum_defer_applied",
-            "fn f():\n    defer qlib.E[int].V(1)\n    print(\"a\")\nf()".to_string(),
+            "fn f() {\n    defer qlib.E[int].V(1)\n    print(\"a\")\n}\nf()".to_string(),
             Expect::Rejects("defer requires a function or method call"),
         ),
         (
             "qenum_defer_clash",
-            format!("{clash}fn f():\n    defer qlib.E.V(1)\n    print(\"a\")\nf()"),
+            format!("{clash}fn f() {{\n    defer qlib.E.V(1)\n    print(\"a\")\n}}\nf()"),
             Expect::Rejects("defer requires a function or method call"),
         ),
         (
             "qenum_defer_static",
-            "fn f():\n    defer qlib.E.mk()\n    print(\"a\")\nf()".to_string(),
+            "fn f() {\n    defer qlib.E.mk()\n    print(\"a\")\n}\nf()".to_string(),
             prints("a"),
         ),
         (
@@ -873,41 +913,57 @@ fn qenum_cells(out: &mut Vec<Cell>) {
     }
 }
 
-const BLIB: &str = "fn idt[T](x: T) -> T:
+const BLIB: &str = "fn idt[T](x: T) -> T {
     return x
-struct P:
+}
+struct P {
     x: int
-struct Bx[T]:
+}
+struct Bx[T] {
     v: T
-    fn make(v: T) -> Bx[T]:
+    fn make(v: T) -> Bx[T] {
         return Bx(v=v)
-    fn get(self) -> T:
+    }
+    fn get(self) -> T {
         return self.v
-enum E[T]:
+    }
+}
+enum E[T] {
     A(T)
     N
+}
 ";
 
 const BPRE: &str = "import std.json
 import std.math
 import lib
 import Bx, E from lib
-fn okv[T](r: T!) -> T:
-    match r:
-        ?v:
+fn okv[T](r: T!) -> T {
+    match r {
+        ?v {
             return v
-        !e:
+        }
+        !e {
             panic(e.error())
-fn un[T](e: E[T]) -> T:
-    match e:
-        E.A(v):
+        }
+    }
+}
+fn un[T](e: E[T]) -> T {
+    match e {
+        E.A(v) {
             return v
-        E.N:
+        }
+        E.N {
             panic('N')
-fn yes[A](a: A) -> bool:
+        }
+    }
+}
+fn yes[A](a: A) -> bool {
     return true
-fn inc(x: int) -> int:
+}
+fn inc(x: int) -> int {
     return x + 1
+}
 ";
 
 /// TICKET-222: type-argument shape x head x position. `head[X]` is one bracket whose `X` is read
@@ -949,7 +1005,7 @@ fn bracket_grid_cells(out: &mut Vec<Cell>) {
     let heads = [
         "local", "from", "mod", "full", "json", "abs", "make", "get", "variant", "nullary", "alias",
     ];
-    let idt = "fn idt[T](x: T) -> T:\n    return x\n";
+    let idt = "fn idt[T](x: T) -> T {\n    return x\n}\n";
     for (sk, x, v, jv, show, want) in shapes {
         for head in heads {
             // (prelude, path value, its type, argument, wrapper around a result before `show`)
@@ -1074,12 +1130,14 @@ fn bracket_grid_cells(out: &mut Vec<Cell>) {
                     ("paren", format!("print(({f}))")),
                     (
                         "default",
-                        format!("fn k(e: {ft} = {f}) -> str:\n    return '{{e}}'\nprint(k())"),
+                        format!(
+                            "fn k(e: {ft} = {f}) -> str {{\n    return '{{e}}'\n}}\nprint(k())"
+                        ),
                     ),
                     (
                         "guard",
                         format!(
-                            "match 1:\n    1 if yes({f}):\n        print({f})\n    _:\n        print('no')"
+                            "match 1 {{\n    1 if yes({f}) {{\n        print({f})\n    }}\n    _ {{\n        print('no')\n    }}\n}}"
                         ),
                     ),
                 ];
@@ -1099,7 +1157,7 @@ fn bracket_grid_cells(out: &mut Vec<Cell>) {
                 (
                     "hof",
                     format!(
-                        "fn ap[A, B](h: fn(A) -> B, a: A) -> B:\n    return h(a)\nr := ap({f}, {arg})\n{}",
+                        "fn ap[A, B](h: fn(A) -> B, a: A) -> B {{\n    return h(a)\n}}\nr := ap({f}, {arg})\n{}",
                         pr("r")
                     ),
                 ),
@@ -1108,28 +1166,28 @@ fn bracket_grid_cells(out: &mut Vec<Cell>) {
                 (
                     "spawn_target",
                     format!(
-                        "parallel:\n    spawn {f}({arg})\nr := {f}({arg})\n{}",
+                        "parallel {{\n    spawn {f}({arg})\n}}\nr := {f}({arg})\n{}",
                         pr("r")
                     ),
                 ),
                 (
                     "spawn_capture",
                     format!(
-                        "c := Channel[str](1)\nparallel:\n    spawn:\n        y := {f}({arg})\n        c.send('{{{}}}')\nprint(c.recv())",
+                        "c := Channel[str](1)\nparallel {{\n    spawn {{\n        y := {f}({arg})\n        c.send('{{{}}}')\n    }}\n}}\nprint(c.recv())",
                         shr("y")
                     ),
                 ),
                 (
                     "default",
                     format!(
-                        "fn k(h: {ft} = {f}) -> str:\n    y := h({arg})\n    return '{{{}}}'\nprint(k())",
+                        "fn k(h: {ft} = {f}) -> str {{\n    y := h({arg})\n    return '{{{}}}'\n}}\nprint(k())",
                         shr("y")
                     ),
                 ),
                 (
                     "guard",
                     format!(
-                        "match 1:\n    1 if yes({f}):\n        r := {f}({arg})\n        {}\n    _:\n        print('no')",
+                        "match 1 {{\n    1 if yes({f}) {{\n        r := {f}({arg})\n        {}\n    }}\n    _ {{\n        print('no')\n    }}\n}}",
                         pr("r")
                     ),
                 ),
@@ -1153,7 +1211,7 @@ fn bracket_grid_cells(out: &mut Vec<Cell>) {
     }
     // A value head keeps the index reading (TICKET-210), a parameter named like a type indexes,
     // and a type-only or multi-type bracket on a value is rejected by name.
-    let fs = "fn a(x: int) -> int:\n    return x + 1\nfn b(x: int) -> int:\n    return x * 2\nfs := [a, b]\n";
+    let fs = "fn a(x: int) -> int {\n    return x + 1\n}\nfn b(x: int) -> int {\n    return x * 2\n}\nfs := [a, b]\n";
     let rows: Vec<(&str, String, Expect)> = vec![
         (
             "shadow/local_k",
@@ -1162,7 +1220,7 @@ fn bracket_grid_cells(out: &mut Vec<Cell>) {
         ),
         (
             "shadow/param_int",
-            "fn q(int: List[int]) -> int:\n    return int[0]\nprint(q([4, 5]))".to_string(),
+            "fn q(int: List[int]) -> int {\n    return int[0]\n}\nprint(q([4, 5]))".to_string(),
             prints("4"),
         ),
         (

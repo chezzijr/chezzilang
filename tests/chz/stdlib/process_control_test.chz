@@ -8,157 +8,213 @@ import std.os
 import std.signal
 import std.time
 
-test fn one_shot_stdin_is_written_then_closed():
-    match process.run("cat", stdin=b"hi\n"):
-        ?r:
+test fn one_shot_stdin_is_written_then_closed() {
+    match process.run("cat", stdin=b"hi\n") {
+        ?r {
             assert r.stdout == b"hi\n", "cat must echo the fed stdin"
             assert r.code == 0, "cat exits 0"
-        !e: assert false, "run: " + e.error()
+        }
+        !e { assert false, "run: " + e.error() }
+    }
+}
 
-test fn one_shot_cwd_is_the_child_working_directory():
+test fn one_shot_cwd_is_the_child_working_directory() {
     want := os.temp_dir().str()
-    match process.run("pwd", cwd=want):
-        ?r: assert r.stdout.decode_lossy().trim() == want, "pwd: " + r.stdout.decode_lossy()
-        !e: assert false, "run: " + e.error()
+    match process.run("pwd", cwd=want) {
+        ?r { assert r.stdout.decode_lossy().trim() == want, "pwd: " + r.stdout.decode_lossy() }
+        !e { assert false, "run: " + e.error() }
+    }
+}
 
-test fn one_shot_env_is_the_whole_environment():
+test fn one_shot_env_is_the_whole_environment() {
     env := Map.from_iter([("CHZ_P1", "yes")])
-    match process.run("sh -c 'printf %s $CHZ_P1'", env=env):
-        ?r: assert r.stdout == b"yes", "child env: " + r.stdout.decode_lossy()
-        !e: assert false, "run: " + e.error()
+    match process.run("sh -c 'printf %s $CHZ_P1'", env=env) {
+        ?r { assert r.stdout == b"yes", "child env: " + r.stdout.decode_lossy() }
+        !e { assert false, "run: " + e.error() }
+    }
     assert os.env("CHZ_P1") == None, "a child env must not leak into the parent"
+}
 
-test fn one_shot_timeout_is_prompt_and_recoverable():
-    match process.run_args("sleep", ["5"], timeout_ms=50):
-        ?_: assert false, "sleep 5 must time out"
-        !e: assert e.error() == "timeout", "got: " + e.error()
+test fn one_shot_timeout_is_prompt_and_recoverable() {
+    match process.run_args("sleep", ["5"], timeout_ms=50) {
+        ?_ { assert false, "sleep 5 must time out" }
+        !e { assert e.error() == "timeout", "got: " + e.error() }
+    }
     # A SHELL child leaves a grandchild (`true` forces one; a bare `sh -c 'sleep 5'` may be exec'd)
     # holding the inherited drain pipes. A bounded call must return at the deadline, not when that
     # grandchild finally closes them.
     t0 := time.monotonic()
-    match process.run("sh -c 'sleep 5; true'", timeout_ms=50):
-        ?_: assert false, "sh -c 'sleep 5; true' must time out"
-        !e: assert e.error() == "timeout", "got: " + e.error()
+    match process.run("sh -c 'sleep 5; true'", timeout_ms=50) {
+        ?_ { assert false, "sh -c 'sleep 5; true' must time out" }
+        !e { assert e.error() == "timeout", "got: " + e.error() }
+    }
     assert time.monotonic() - t0 < 2.0, "timeout_ms must not wait for the drained pipes to close"
+}
 
-test fn child_streams_write_read_wait():
-    match process.spawn_child("cat"):
-        ?c:
+test fn child_streams_write_read_wait() {
+    match process.spawn_child("cat") {
+        ?c {
             assert c.pid() > 0, "pid"
-            match c.write_stdin(b"x"):
-                ?n: assert n == 1, "write count"
-                !e: assert false, "write_stdin: " + e.error()
+            match c.write_stdin(b"x") {
+                ?n { assert n == 1, "write count" }
+                !e { assert false, "write_stdin: " + e.error() }
+            }
             _ := c.close_stdin()
-            match c.read_stdout(1):
-                ?b: assert b == b"x", "read_stdout"
-                !e: assert false, "read_stdout: " + e.error()
-            match c.wait_child():
-                ?r: assert r.code == 0, "wait code"
-                !e: assert false, "wait_child: " + e.error()
-        !e: assert false, "spawn_child: " + e.error()
+            match c.read_stdout(1) {
+                ?b { assert b == b"x", "read_stdout" }
+                !e { assert false, "read_stdout: " + e.error() }
+            }
+            match c.wait_child() {
+                ?r { assert r.code == 0, "wait code" }
+                !e { assert false, "wait_child: " + e.error() }
+            }
+        }
+        !e { assert false, "spawn_child: " + e.error() }
+    }
+}
 
-test fn child_kill_is_reaped_not_an_error():
-    match process.spawn_child("sleep", ["60"]):
-        ?c:
+test fn child_kill_is_reaped_not_an_error() {
+    match process.spawn_child("sleep", ["60"]) {
+        ?c {
             _ := c.kill()
-            match c.wait_child():
-                ?r: assert r.code != 0, "a killed child has no zero exit"
-                !e: assert false, "wait_child after kill: " + e.error()
-        !e: assert false, "spawn_child: " + e.error()
+            match c.wait_child() {
+                ?r { assert r.code != 0, "a killed child has no zero exit" }
+                !e { assert false, "wait_child after kill: " + e.error() }
+            }
+        }
+        !e { assert false, "spawn_child: " + e.error() }
+    }
+}
 
-fn must(r: None!):
-    match r:
-        ?_: pass
-        !e: assert false, e.error()
+fn must(r: None!) {
+    match r {
+        ?_ {}
+        !e { assert false, e.error() }
+    }
+}
 
-test fn child_signal_ends_a_child_and_is_fine_after_the_end():
-    match process.spawn_child("sleep", ["60"]):
-        ?c:
+test fn child_signal_ends_a_child_and_is_fine_after_the_end() {
+    match process.spawn_child("sleep", ["60"]) {
+        ?c {
             must(c.signal(signal.TERM))
-            match c.wait_child():
-                ?r: assert r.code == -1, "TERM must end the sleep: {r.code}"
-                !e: assert false, "wait_child after signal: " + e.error()
+            match c.wait_child() {
+                ?r { assert r.code == -1, "TERM must end the sleep: {r.code}" }
+                !e { assert false, "wait_child after signal: " + e.error() }
+            }
             must(c.signal(signal.TERM))
             must(c.kill())
-        !e: assert false, "spawn_child: " + e.error()
+        }
+        !e { assert false, "spawn_child: " + e.error() }
+    }
+}
 
-test fn child_signal_is_the_signal_the_child_gets():
-    match process.spawn_child("sh", ["-c", "trap 'exit 9' USR1; echo ready; while :; do sleep 0.02; done"]):
-        ?c:
+test fn child_signal_is_the_signal_the_child_gets() {
+    match process.spawn_child("sh", ["-c", "trap 'exit 9' USR1; echo ready; while :; do sleep 0.02; done"]) {
+        ?c {
             assert c.read_stdout(6) == ?b"ready\n"
             must(c.signal(signal.USR1))
-            match c.wait_child():
-                ?r: assert r.code == 9, "code: {r.code}"
-                !e: assert false, "wait_child: " + e.error()
-        !e: assert false, "spawn_child: " + e.error()
+            match c.wait_child() {
+                ?r { assert r.code == 9, "code: {r.code}" }
+                !e { assert false, "wait_child: " + e.error() }
+            }
+        }
+        !e { assert false, "spawn_child: " + e.error() }
+    }
+}
 
 # A task that waits for the child must not hold back the one that ends it.
-fn wait_into(c: process.Child, timeout_ms: int, out: List[int]):
-    match c.wait_child(timeout_ms):
+fn wait_into(c: process.Child, timeout_ms: int, out: List[int]) {
+    match c.wait_child(timeout_ms) {
         ?r: out.push(r.code)
         !e: out.push(-99)
+    }
+}
 
-test fn a_waiting_task_does_not_block_kill_or_signal():
-    for timeout_ms in [0, 20000]:
-        for by_kill in [true, false]:
-            match process.spawn_child("sleep", ["20"]):
-                ?c:
+test fn a_waiting_task_does_not_block_kill_or_signal() {
+    for timeout_ms in [0, 20000] {
+        for by_kill in [true, false] {
+            match process.spawn_child("sleep", ["20"]) {
+                ?c {
                     codes := List[int]()
                     t0 := time.monotonic()
-                    parallel:
+                    parallel {
                         spawn: wait_into(c, timeout_ms, codes)
                         spawn: wait_into(c, timeout_ms, codes)
-                        spawn:
+                        spawn {
                             time.sleep_ms(100)
-                            if by_kill:
+                            if by_kill {
                                 must(c.kill())
-                            else:
+                            } else {
                                 must(c.signal(signal.TERM))
+                            }
+                        }
+                    }
                     assert codes == [-1, -1], "{codes}"
                     assert time.monotonic() - t0 < 10.0, "the kill waited for the child's own end"
-                !e: assert false, "spawn_child: " + e.error()
+                }
+                !e { assert false, "spawn_child: " + e.error() }
+            }
+        }
+    }
+}
 
-test fn child_wait_timeout_kills():
-    match process.spawn_child("sleep", ["60"]):
-        ?c:
-            match c.wait_child(50):
-                ?_: assert false, "wait_child(50) must time out"
-                !e: assert e.error() == "timeout", "got: " + e.error()
-        !e: assert false, "spawn_child: " + e.error()
+test fn child_wait_timeout_kills() {
+    match process.spawn_child("sleep", ["60"]) {
+        ?c {
+            match c.wait_child(50) {
+                ?_ { assert false, "wait_child(50) must time out" }
+                !e { assert e.error() == "timeout", "got: " + e.error() }
+            }
+        }
+        !e { assert false, "spawn_child: " + e.error() }
+    }
+}
 
 # Each pipe has its own lock: a reader blocked with no data must not stop a sibling from feeding the
 # child (the interactive `cat`/REPL pattern), and the writer must not block the reader. One lock for
 # the whole handle deadlocked both ways: the reader held it across `read`, the writer waited for it.
-fn feed_stdin(c: process.Child, data: bytes, out: List[int]):
-    match c.write_stdin(data):
+fn feed_stdin(c: process.Child, data: bytes, out: List[int]) {
+    match c.write_stdin(data) {
         ?n: out.push(n)
         !e: out.push(-1)
+    }
+}
 
 # Read until `want` bytes or EOF; `read_stdout` is one `read(2)`, so a loop is the caller's job.
-fn drain_stdout(c: process.Child, want: int, out: List[int]):
+fn drain_stdout(c: process.Child, want: int, out: List[int]) {
     total := 0
-    while total < want:
-        match c.read_stdout(65536):
-            ?b:
-                if b.len() == 0:
+    while total < want {
+        match c.read_stdout(65536) {
+            ?b {
+                if b.len() == 0 {
                     break
+                }
                 total = total + b.len()
-            !e: break
+            }
+            !e { break }
+        }
+    }
     out.push(total)
+}
 
-test fn a_blocked_pipe_op_does_not_block_the_other_pipe():
+test fn a_blocked_pipe_op_does_not_block_the_other_pipe() {
     data := "x".repeat(200000).encode()
-    match process.spawn_child("cat"):
-        ?c:
+    match process.spawn_child("cat") {
+        ?c {
             wrote := List[int]()
             got := List[int]()
-            parallel:
+            parallel {
                 spawn: feed_stdin(c, data, wrote)
                 spawn: drain_stdout(c, data.len(), got)
+            }
             _ := c.close_stdin()
-            match c.wait_child():
-                ?r: assert r.code == 0, "wait: {r.code}"
-                !e: assert false, "wait: " + e.error()
+            match c.wait_child() {
+                ?r { assert r.code == 0, "wait: {r.code}" }
+                !e { assert false, "wait: " + e.error() }
+            }
             assert wrote.len() == 1 and wrote[0] == data.len(), "write: {wrote}"
             assert got.len() == 1 and got[0] == data.len(), "read: {got}"
-        !e: assert false, "spawn_child: " + e.error()
+        }
+        !e { assert false, "spawn_child: " + e.error() }
+    }
+}

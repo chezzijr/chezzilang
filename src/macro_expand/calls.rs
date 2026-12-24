@@ -240,7 +240,7 @@ pub(super) fn expand_calls(
                 Decoded::Block(_) => {
                     return Err(err(
                         span,
-                        "an expression macro's result must be one expression; a `@quote:` block \
+                        "an expression macro's result must be one expression; a `@quote` block \
                          is only legal as a `@generated_by` member body"
                             .to_string(),
                     ));
@@ -296,18 +296,18 @@ mod tests {
 
     /// The macros of the tests; no caller sees `_` ones.
     const LIB: &str = "import std.meta\n\
-        @macro\nfn _one() -> std.meta.Expr:\n    return @quote: 1\n\
-        @macro\nfn one() -> std.meta.Expr:\n    return @quote: @_one()\n\
-        @macro\nfn forever(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: @forever($(e))\n\
-        @macro\nfn many() -> std.meta.Expr:\n    xs: List[std.meta.Expr] = []\n    \
-            one := @quote: @_one()\n    for i in 0..10001:\n        xs.push(one)\n    \
-            return @quote: [$(xs...)]\n\
-        @macro\nfn _block() -> std.meta.Expr:\n    return @quote:\n        a := 1\n        a\n\
-        @macro\nfn block() -> std.meta.Expr:\n    return @quote: 1 + @_block()\n\
-        @macro\nfn lost() -> std.meta.Expr:\n    return @quote: 1 + @nowhere()\n\
-        protocol P:\n    @generated_by(derive)\n    fn p(self) -> int\n\
-        @macro\nfn derive(sig: std.meta.Member, item: std.meta.Item) -> std.meta.Expr:\n    \
-            return @quote: @many()\n";
+        @macro\nfn _one() -> std.meta.Expr {\n    return @quote: 1\n}\n\
+        @macro\nfn one() -> std.meta.Expr {\n    return @quote: @_one()\n}\n\
+        @macro\nfn forever(e: std.meta.Expr) -> std.meta.Expr {\n    return @quote: @forever($(e))\n}\n\
+        @macro\nfn many() -> std.meta.Expr {\n    xs: List[std.meta.Expr] = []\n    \
+            one := @quote: @_one()\n    for i in 0..10001 {\n        xs.push(one)\n    }\n    \
+            return @quote: [$(xs...)]\n}\n\
+        @macro\nfn _block() -> std.meta.Expr {\n    return @quote {\n        a := 1\n        a\n    }\n}\n\
+        @macro\nfn block() -> std.meta.Expr {\n    return @quote: 1 + @_block()\n}\n\
+        @macro\nfn lost() -> std.meta.Expr {\n    return @quote: 1 + @nowhere()\n}\n\
+        protocol P {\n    @generated_by(derive)\n    fn p(self) -> int\n}\n\
+        @macro\nfn derive(sig: std.meta.Member, item: std.meta.Item) -> std.meta.Expr {\n    \
+            return @quote: @many()\n}\n";
 
     /// The error of `main`, which can import from `lib.chz`: its file, its line and its message.
     fn error(main: &str) -> (String, u32, String) {
@@ -336,7 +336,7 @@ mod tests {
                 "macro `@_one` expands to more than 10000 further macro calls",
             ),
             (
-                "import P from lib\n\nstruct S(P):\n    x: int\nprint(S(1).p())\n",
+                "import P from lib\n\nstruct S(P) {\n    x: int\n}\nprint(S(1).p())\n",
                 3,
                 "macro `@_one` expands to more than 10000 further macro calls",
             ),
@@ -366,20 +366,20 @@ mod tests {
         for (label, code) in [
             (
                 "its body",
-                "@macro\nfn m() -> std.meta.Expr:\n    n := @one()\n    return @quote: 1\n",
+                "@macro\nfn m() -> std.meta.Expr {\n    n := @one()\n    return @quote: 1\n}\n",
             ),
             (
                 "its default",
-                "@macro\nfn m(n: int = @one()) -> std.meta.Expr:\n    return @quote: 1\n",
+                "@macro\nfn m(n: int = @one()) -> std.meta.Expr {\n    return @quote: 1\n}\n",
             ),
             (
                 "a helper",
-                "@macro\nfn m() -> std.meta.Expr:\n    return h()\n\
-                 fn h() -> std.meta.Expr:\n    n := @one()\n    return @quote: 1\n",
+                "@macro\nfn m() -> std.meta.Expr {\n    return h()\n}\n\
+                 fn h() -> std.meta.Expr {\n    n := @one()\n    return @quote: 1\n}\n",
             ),
             (
                 "a binding",
-                "@macro\nfn m() -> std.meta.Expr:\n    n := K\n    return @quote: 1\nK := @one()\n",
+                "@macro\nfn m() -> std.meta.Expr {\n    n := K\n    return @quote: 1\n}\nK := @one()\n",
             ),
         ] {
             let (_, _, message) = error(&format!("{one}{call}{code}"));

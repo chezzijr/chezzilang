@@ -85,7 +85,7 @@ fn golden_file_entry(files: &[(&str, &str)], entry: &str) -> String {
 
 /// Wrap a `main()` body in `import std.cancel` + run it through the module graph, return stdout.
 fn run_cancel_snippet(tag: &str, body: &str) -> String {
-    let src = format!("import std.cancel\n\nfn main():\n{body}\nmain()\n");
+    let src = format!("import std.cancel\n\nfn main() {{\n{body}\n}}\nmain()\n");
     run_cancel_src(tag, &src)
 }
 

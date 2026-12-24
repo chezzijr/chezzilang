@@ -65,21 +65,17 @@ impl Parser {
     /// Parse the tokens of one hole (or one nested spec field) as exactly one expression, on this
     /// parser: `depth` and `fold_depth` carry on, so a hole counts against the same bounds as the
     /// code around it. The hole's tokens stand in for the module's while it parses; token-indexed
-    /// state (`if_line`, `bang_eq`) belongs to the module's tokens and is set aside.
+    /// state (`value_start`, `bang_eq`) belongs to the module's tokens and is set aside.
     fn parse_hole(&mut self, tokens: Vec<Tok>) -> PResult<Expr> {
         self.hole_parsed = true;
         let outer_toks = std::mem::replace(&mut self.toks, tokens);
         let outer_pos = std::mem::replace(&mut self.pos, 0);
-        let outer_if_line = self.if_line.take();
         let outer_value = self.value_start.take();
-        let outer_inline = std::mem::replace(&mut self.stmt_inline, false);
         let outer_bang = self.bang_eq.take();
         let result = self.hole_expr();
         self.toks = outer_toks;
         self.pos = outer_pos;
-        self.if_line = outer_if_line;
         self.value_start = outer_value;
-        self.stmt_inline = outer_inline;
         self.bang_eq = outer_bang;
         result
     }
@@ -97,7 +93,7 @@ impl Parser {
         Ok(expr)
     }
 
-    /// `fn(params) [-> ret]: expr` — the `fn` keyword has already been consumed.
+    /// `fn(params) [-> ret]: expr` or `fn(params) -> ret { … }` — the `fn` keyword has already been consumed.
     pub(super) fn parse_closure(&mut self, span: Span) -> PResult<Expr> {
         self.expect(&Token::LParen)?;
         let params = self.parse_params(false)?;
@@ -107,23 +103,23 @@ impl Parser {
         } else {
             None
         };
-        self.expect(&Token::Colon)?;
-        let colon = self.pos - 1;
-        let body = if self.check(&Token::Pass) {
-            let pass_span = self.cur_span();
-            let start = self.cur_start();
-            self.advance();
-            let id = crate::ast::NodeId::fresh();
-            self.note_expr(id, start);
-            ClosureBody::Expr(Box::new(Expr {
-                id,
-                kind: ExprKind::Pass,
-                span: pass_span,
-            }))
-        } else if self.request_layout(colon)? {
-            ClosureBody::Block(self.parse_block_after_colon()?)
+        let body = if self.eat(&Token::Colon) {
+            ClosureBody::Expr(Box::new(self.parse_colon_value(ValueSite::Lambda)?))
         } else {
-            ClosureBody::Expr(Box::new(self.parse_value(ValueSite::Lambda)?))
+            let (open_span, start) = (self.cur_span(), self.cur_start());
+            self.open_block()?;
+            if self.eat(&Token::BlockClose) {
+                // `fn() {}` does nothing: no `return` to type, so it needs no `-> T`
+                let id = crate::ast::NodeId::fresh();
+                self.note_expr(id, start);
+                ClosureBody::Expr(Box::new(Expr {
+                    id,
+                    kind: ExprKind::Void,
+                    span: open_span,
+                }))
+            } else {
+                ClosureBody::Block(self.parse_block_rest()?)
+            }
         };
         Ok(Expr {
             id: crate::ast::NodeId::fresh(),

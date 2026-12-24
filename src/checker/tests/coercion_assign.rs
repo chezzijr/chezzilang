@@ -16,39 +16,39 @@ fn d3_widen_int_to_float_let_rejected() {
 /// D3: neither an int CONSTANT nor a typed int variable passed into a `float` parameter widens.
 #[test]
 fn d3_widen_int_arg_into_float_param_rejected() {
-    rejects("fn f(z: float):\n    print(z)\nf(7)\n", "write 1.0");
-    rejects("fn f(z: float):\n    print(z)\nf(1 + 2)\n", "write 1.0");
-    rejects("fn f(z: float):\n    print(z)\nf(-1)\n", "write 1.0");
-    ok("fn f(z: float):\n    print(z)\nf(7.0)\n");
+    rejects("fn f(z: float) {\n    print(z)\n}\nf(7)\n", "write 1.0");
+    rejects("fn f(z: float) {\n    print(z)\n}\nf(1 + 2)\n", "write 1.0");
+    rejects("fn f(z: float) {\n    print(z)\n}\nf(-1)\n", "write 1.0");
+    ok("fn f(z: float) {\n    print(z)\n}\nf(7.0)\n");
     rejects(
-        "fn f(z: float):\n    print(z)\na := 3\nf(a)\n",
+        "fn f(z: float) {\n    print(z)\n}\na := 3\nf(a)\n",
         "write 1.0 (or x.to_float())",
     );
-    ok("fn f(z: float):\n    print(z)\na := 3\nf(a.to_float())\n");
+    ok("fn f(z: float) {\n    print(z)\n}\na := 3\nf(a.to_float())\n");
 }
 
 /// D3: an int returned from a `-> float` function never widens, constant or typed.
 #[test]
 fn d3_widen_int_return_into_float_ret_rejected() {
     rejects(
-        "fn g() -> float:\n    return 1 + 2\nprint(g())\n",
+        "fn g() -> float {\n    return 1 + 2\n}\nprint(g())\n",
         "write 1.0",
     );
     rejects(
-        "fn g(n: int) -> float:\n    return n + 1\nprint(g(2))\n",
+        "fn g(n: int) -> float {\n    return n + 1\n}\nprint(g(2))\n",
         "write 1.0 (or x.to_float())",
     );
-    ok("fn g(n: int) -> float:\n    return (n + 1).to_float()\nprint(g(2))\n");
+    ok("fn g(n: int) -> float {\n    return (n + 1).to_float()\n}\nprint(g(2))\n");
 }
 
 /// D3: an int never widens into a `float` struct field.
 #[test]
 fn d3_widen_int_into_float_struct_field_rejected() {
     rejects_desugared(
-        "struct P:\n    v: float\np := P(3)\nprint(p.v)\n",
+        "struct P {\n    v: float\n}\np := P(3)\nprint(p.v)\n",
         "write 1.0",
     );
-    ok_desugared("struct P:\n    v: float\np := P(3.0)\nprint(p.v)\n");
+    ok_desugared("struct P {\n    v: float\n}\np := P(3.0)\nprint(p.v)\n");
 }
 
 /// D3: an annotated `List[float]` / `Map[_, float]` rejects int elements. (Float is not Hashable, so
@@ -69,8 +69,11 @@ fn d3_widen_int_elems_into_annotated_float_collection_rejected() {
 /// it. The reverse (float default into an int param) stays a lossy type error.
 #[test]
 fn d3_widen_int_default_into_float_param_rejected() {
-    rejects("fn g(a: float = 3) -> float:\n    return a\n", "write 1.0");
-    ok("fn g(a: float = 3.0) -> float:\n    return a\n");
+    rejects(
+        "fn g(a: float = 3) -> float {\n    return a\n}\n",
+        "write 1.0",
+    );
+    ok("fn g(a: float = 3.0) -> float {\n    return a\n}\n");
 }
 
 /// No implicit wrap: a bare success value at a declared `T?` return sink is a type error that
@@ -78,26 +81,26 @@ fn d3_widen_int_default_into_float_param_rejected() {
 #[test]
 fn bare_value_never_coerces_at_option_sink() {
     rejects(
-        "fn f() -> int?:\n    return 1\nfn main():\n    pass\n",
+        "fn f() -> int? {\n    return 1\n}\nfn main() {}\n",
         &format!("expected return type int?, found int{CARRIER_FIX_NOTE}"),
     );
-    ok("fn f() -> int?:\n    return ?1\nfn main():\n    pass\n");
+    ok("fn f() -> int? {\n    return ?1\n}\nfn main() {}\n");
 }
 
 /// The same on the `T!E` side of a declared sink.
 #[test]
 fn bare_value_never_coerces_at_result_sink() {
     rejects(
-        "fn f() -> int!:\n    return 1\nfn main():\n    pass\n",
+        "fn f() -> int! {\n    return 1\n}\nfn main() {}\n",
         &format!("expected return type int!, found int{CARRIER_FIX_NOTE}"),
     );
-    ok("fn f() -> int!:\n    return ?1\nfn main():\n    pass\n");
+    ok("fn f() -> int! {\n    return ?1\n}\nfn main() {}\n");
 }
 
 /// W8-21 — a bare `return` at a `Result[nil, E]` sink coerces to DEC-017's zero-arg `Ok()`.
 #[test]
 fn bare_return_coerces_at_result_nil_sink() {
-    ok("fn f() -> None!str:\n    return\nfn main():\n    pass\n");
+    ok("fn f() -> None!str {\n    return\n}\nfn main() {}\n");
 }
 
 /// No wrap at a closure's declared return sink either, both for a closure literal and for a fn's own
@@ -120,11 +123,11 @@ fn bare_value_never_coerces_at_a_closure_sink() {
 #[test]
 fn success_coercion_never_rewraps_a_carrier() {
     rejects(
-        "fn have(n: int) -> int?:\n    return n\nfn f() -> int??:\n    return have(1)\n",
+        "fn have(n: int) -> int? {\n    return n\n}\nfn f() -> int?? {\n    return have(1)\n}\n",
         "expected return type",
     );
     rejects(
-        "fn f() -> int?!str:\n    return None\n",
+        "fn f() -> int?!str {\n    return None\n}\n",
         "expected return type",
     );
 }
@@ -132,14 +135,17 @@ fn success_coercion_never_rewraps_a_carrier() {
 /// W8-21 exclusion — the coercion never chains onto the separate int->float widen.
 #[test]
 fn success_coercion_does_not_chain_onto_int_float() {
-    rejects("fn f() -> float?:\n    return 1\n", "expected return type");
+    rejects(
+        "fn f() -> float? {\n    return 1\n}\n",
+        "expected return type",
+    );
 }
 
 /// W8-21 exclusion — a sink mentioning a type param declines (rule c: `ty_fully_concrete`).
 #[test]
 fn success_coercion_declines_a_generic_sink() {
     rejects(
-        "fn f[T](x: T) -> T?:\n    return x\n",
+        "fn f[T](x: T) -> T? {\n    return x\n}\n",
         "expected return type",
     );
 }
@@ -148,7 +154,7 @@ fn success_coercion_declines_a_generic_sink() {
 #[test]
 fn success_coercion_keeps_explicit_carriers() {
     ok(
-        "fn a() -> int?:\n    return None\nfn b() -> int?:\n    return ?2\nfn c() -> int!str:\n    return !\"x\"\nfn main():\n    pass\n",
+        "fn a() -> int? {\n    return None\n}\nfn b() -> int? {\n    return ?2\n}\nfn c() -> int!str {\n    return !\"x\"\n}\nfn main() {}\n",
     );
 }
 
@@ -161,30 +167,30 @@ fn success_coercion_wraps_at_no_typed_slot() {
         &format!("cannot assign int to variable of type int?{CARRIER_FIX_NOTE}"),
     );
     rejects(
-        "fn t(x: int?) -> int:\n    return 0\nt(1)\n",
+        "fn t(x: int?) -> int {\n    return 0\n}\nt(1)\n",
         &format!("argument 1 of 't': expected int?, found int{CARRIER_FIX_NOTE}"),
     );
     rejects(
-        "struct S:\n    n: int? = 1\nfn main():\n    pass\n",
+        "struct S {\n    n: int? = 1\n}\nfn main() {}\n",
         &format!("default value for field 'n': expected int?, found int{CARRIER_FIX_NOTE}"),
     );
     rejects(
-        "fn f(x: int? = 1) -> int:\n    return 0\n",
+        "fn f(x: int? = 1) -> int {\n    return 0\n}\n",
         &format!("default value for parameter 'x': expected int?, found int{CARRIER_FIX_NOTE}"),
     );
     rejects(
-        "fn f(x: float? = 1) -> int:\n    return 0\n",
+        "fn f(x: float? = 1) -> int {\n    return 0\n}\n",
         "default value for parameter",
     );
     // A sum is one plain value: it is rejected as a whole; `?(1 + 2)` wraps it once.
     rejects(
-        "fn main():\n    x: int? = 1 + 2\n    print(x)\n",
+        "fn main() {\n    x: int? = 1 + 2\n    print(x)\n}\n",
         &format!("cannot assign int to variable of type int?{CARRIER_FIX_NOTE}"),
     );
-    ok("fn main():\n    x: int? = ?(1 + 2)\n    print(x)\n");
+    ok("fn main() {\n    x: int? = ?(1 + 2)\n    print(x)\n}\n");
     // An existing carrier is never re-wrapped into a deeper slot.
     rejects(
-        "fn have(n: int) -> int?:\n    return n\nx: int?? = have(5)\n",
+        "fn have(n: int) -> int? {\n    return n\n}\nx: int?? = have(5)\n",
         "cannot assign int? to variable of type int??",
     );
 }
@@ -194,10 +200,10 @@ fn success_coercion_wraps_at_no_typed_slot() {
 #[test]
 fn success_coercion_wraps_in_no_default_provider() {
     rejects(
-        "fn g() -> int:\n    return 5\nfn f(x: int? = g()) -> int:\n    return 0\nf()\n",
+        "fn g() -> int {\n    return 5\n}\nfn f(x: int? = g()) -> int {\n    return 0\n}\nf()\n",
         &format!("default value for parameter 'x': expected int?, found int{CARRIER_FIX_NOTE}"),
     );
-    ok("fn g() -> int:\n    return 5\nfn f(x: int? = ?g()) -> int:\n    return 0\nf()\n");
+    ok("fn g() -> int {\n    return 5\n}\nfn f(x: int? = ?g()) -> int {\n    return 0\n}\nf()\n");
 }
 
 /// W8-21 regression — a nested ANNOTATED fn inside an un-annotated one is body-checked on every
@@ -210,7 +216,7 @@ fn success_coercion_wraps_in_no_default_provider() {
 #[test]
 fn success_coercion_survives_a_speculative_return_inference_pass() {
     let out = crate::compiler::run_for_tests::run_capture(
-        "fn outer():\n    fn g() -> int?:\n        return ?h()\n    match g():\n        ?v:\n            print(\"some {v + 0}\")\n        None:\n            print(\"none\")\n\nfn h(): 1\n\nouter()\n",
+        "fn outer() {\n    fn g() -> int? {\n        return ?h()\n    }\n    match g() {\n        ?v {\n            print(\"some {v + 0}\")\n        }\n        None {\n            print(\"none\")\n        }\n    }\n}\n\nfn h(): 1\n\nouter()\n",
     )
     .expect("should run clean, not hit the return-coercion table conflict");
     assert_eq!(out, "some 1\n");
@@ -228,22 +234,25 @@ fn a_one_tuple_type_prints_with_its_comma() {
         "x: (int,) = 1\n",
         "cannot assign int to variable of type (int,)",
     );
-    ok("fn one() -> (int,):\n    return (1,)\na, := one()\nb: (int) = a\nprint(b)\n");
+    ok("fn one() -> (int,) {\n    return (1,)\n}\na, := one()\nb: (int) = a\nprint(b)\n");
 }
 
 /// Lossy / wrong-direction conversions MUST stay type errors (the widen arm is one-way Float←Int only).
 #[test]
 fn widen_float_into_int_still_rejected() {
     rejects("y: int = 2.3\nprint(y)\n", "cannot assign");
-    rejects("fn h(p: int):\n    print(p)\nh(2.3)\n", "expected");
-    rejects("fn f() -> int:\n    return 2.3\n", "expected return type");
+    rejects("fn h(p: int) {\n    print(p)\n}\nh(2.3)\n", "expected");
+    rejects(
+        "fn f() -> int {\n    return 2.3\n}\n",
+        "expected return type",
+    );
     rejects(
         "zs: List[int] = [1, 2.3]\nprint(zs)\n",
         "list element: expected int, found float",
     );
     rejects("n: int = 0\nn = 2.3\nprint(n)\n", "cannot assign");
     rejects(
-        "fn k(a: int = 2.3):\n    print(a)\nk()\n",
+        "fn k(a: int = 2.3) {\n    print(a)\n}\nk()\n",
         "default value for parameter",
     );
 }
@@ -277,7 +286,7 @@ fn widen_compound_float_positions_rejected() {
     );
     // A non-literal RHS (a fn returning List[int]) into List[float]: no literal to coerce → reject.
     rejects(
-        "fn f() -> List[int]:\n    return [1]\nxs: List[float] = f()\nprint(xs)\n",
+        "fn f() -> List[int] {\n    return [1]\n}\nxs: List[float] = f()\nprint(xs)\n",
         "cannot assign",
     );
 }
@@ -295,7 +304,7 @@ fn d3_widen_reassign_int_to_float_local_rejects_untyped_constant() {
 #[test]
 fn d3_widen_field_index_assign_targets_reject_untyped_constant() {
     rejects_desugared(
-        "struct P:\n    x: float\np := P(1.0)\np.x = 3\nprint(p.x)\n",
+        "struct P {\n    x: float\n}\np := P(1.0)\np.x = 3\nprint(p.x)\n",
         "write 1.0",
     );
     rejects(
@@ -362,9 +371,9 @@ fn interpolation_spec_valid_and_generic_ok() {
     ok("n: int = 3\nprint(\"{n:d}\")\n");
     ok("s: str = \"hi\"\nprint(\"{s}\")\n");
     ok("s: str = \"hello\"\nprint(\"{s:.3}\")\n"); // string precision truncates — allowed
-    ok("struct P:\n    a: int\np := P(1)\nprint(\"{p}\")\n");
+    ok("struct P {\n    a: int\n}\np := P(1)\nprint(\"{p}\")\n");
     // Generic body: v: T is Param → NOT statically rejected.
-    ok("fn show[T](v: T) -> str:\n    return \"{v:.2f}\"\nfn main():\n    pass\n");
+    ok("fn show[T](v: T) -> str {\n    return \"{v:.2f}\"\n}\nfn main() {}\n");
 }
 
 #[test]
@@ -530,18 +539,18 @@ print("{s:*^{w}}|{s:<{w + 2}}|{s:>{s.len()}}")
 
 #[test]
 fn compound_arith_assign_ok() {
-    ok("fn main():\n    x := 5\n    x *= 2\n    x /= 2\n    x %= 3\n    print(x)\nmain()\n");
+    ok("fn main() {\n    x := 5\n    x *= 2\n    x /= 2\n    x %= 3\n    print(x)\n}\nmain()\n");
 }
 
 #[test]
 fn compound_bitor_int_only() {
     // `&= |= ^= <<= >>=` require int operands.
     rejects(
-        "fn main():\n    x := 1.0\n    x |= 2\nmain()\n",
+        "fn main() {\n    x := 1.0\n    x |= 2\n}\nmain()\n",
         "requires int",
     );
     ok(
-        "fn main():\n    x := 5\n    x |= 2\n    x &= 3\n    x ^= 1\n    x <<= 1\n    x >>= 1\n    print(x)\nmain()\n",
+        "fn main() {\n    x := 5\n    x |= 2\n    x &= 3\n    x ^= 1\n    x <<= 1\n    x >>= 1\n    print(x)\n}\nmain()\n",
     );
 }
 
@@ -549,7 +558,7 @@ fn compound_bitor_int_only() {
 fn compound_div_rejects_float_into_int_slot() {
     // `/=` inherits the true-division rule: `int /= float` would widen to float — rejected for an int slot.
     rejects(
-        "fn main():\n    x: int = 5\n    x /= 2.0\nmain()\n",
+        "fn main() {\n    x: int = 5\n    x /= 2.0\n}\nmain()\n",
         "cannot assign float to int",
     );
 }
@@ -557,7 +566,7 @@ fn compound_div_rejects_float_into_int_slot() {
 #[test]
 fn compound_mul_rejects_str() {
     rejects(
-        "fn main():\n    s := \"a\"\n    s *= 2\nmain()\n",
+        "fn main() {\n    s := \"a\"\n    s *= 2\n}\nmain()\n",
         "cannot apply",
     );
 }
@@ -566,13 +575,15 @@ fn compound_mul_rejects_str() {
 
 #[test]
 fn tuple_swap_checks() {
-    ok("fn main():\n    a := 1\n    b := 2\n    a, b = b, a\n    print(a)\n    print(b)\nmain()\n");
+    ok(
+        "fn main() {\n    a := 1\n    b := 2\n    a, b = b, a\n    print(a)\n    print(b)\n}\nmain()\n",
+    );
 }
 
 #[test]
 fn tuple_swap_list_elements_check() {
     ok(
-        "fn main():\n    data := [1, 2, 3]\n    data[0], data[2] = data[2], data[0]\n    print(data)\nmain()\n",
+        "fn main() {\n    data := [1, 2, 3]\n    data[0], data[2] = data[2], data[0]\n    print(data)\n}\nmain()\n",
     );
 }
 
@@ -580,7 +591,7 @@ fn tuple_swap_list_elements_check() {
 fn tuple_swap_type_mismatch_rejected() {
     // swapping an int var with a str var is a type error.
     rejects(
-        "fn main():\n    a := 1\n    b := \"x\"\n    a, b = b, a\nmain()\n",
+        "fn main() {\n    a := 1\n    b := \"x\"\n    a, b = b, a\n}\nmain()\n",
         "cannot assign",
     );
 }
@@ -589,38 +600,41 @@ fn tuple_swap_type_mismatch_rejected() {
 
 #[test]
 fn in_operator_types() {
-    ok("fn main():\n    print(1 in [1, 2, 3])\nmain()\n");
-    ok("fn main():\n    print('k' in {'k': 1})\nmain()\n");
-    ok("fn main():\n    print('b' in 'abc')\nmain()\n");
-    ok("fn main():\n    s := {1, 2, 3}\n    print(2 in s)\nmain()\n");
+    ok("fn main() {\n    print(1 in [1, 2, 3])\n}\nmain()\n");
+    ok("fn main() {\n    print('k' in {'k': 1})\n}\nmain()\n");
+    ok("fn main() {\n    print('b' in 'abc')\n}\nmain()\n");
+    ok("fn main() {\n    s := {1, 2, 3}\n    print(2 in s)\n}\nmain()\n");
 }
 
 #[test]
 fn in_operator_result_is_bool() {
     // Result of `in` must be usable where a Bool is expected.
-    ok("fn main():\n    if 1 in [1, 2]:\n        print(\"yes\")\nmain()\n");
+    ok("fn main() {\n    if 1 in [1, 2] {\n        print(\"yes\")\n    }\n}\nmain()\n");
 }
 
 #[test]
 fn in_substring_requires_str_lhs() {
-    rejects("fn main():\n    print(1 in \"abc\")\nmain()\n", "in");
+    rejects("fn main() {\n    print(1 in \"abc\")\n}\nmain()\n", "in");
 }
 
 #[test]
 fn in_list_elem_type_mismatch() {
-    rejects("fn main():\n    print(\"x\" in [1, 2, 3])\nmain()\n", "in");
+    rejects(
+        "fn main() {\n    print(\"x\" in [1, 2, 3])\n}\nmain()\n",
+        "in",
+    );
 }
 
 #[test]
 fn in_rejects_non_container() {
-    rejects("fn main():\n    print(1 in 5)\nmain()\n", "in");
+    rejects("fn main() {\n    print(1 in 5)\n}\nmain()\n", "in");
 }
 
 #[test]
 fn in_takes_a_range_rhs() {
     // TICKET-253: a range is a value that satisfies `Contains[int]`.
-    ok("fn main():\n    print(5 in 1..10)\nmain()\n");
-    ok("fn main():\n    r := 1..10\n    print(5 in r)\nmain()\n");
+    ok("fn main() {\n    print(5 in 1..10)\n}\nmain()\n");
+    ok("fn main() {\n    r := 1..10\n    print(5 in r)\n}\nmain()\n");
     rejects(
         "x := \"a\" in 1..10\n",
         "cannot test membership of str in Range",

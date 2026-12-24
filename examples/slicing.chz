@@ -31,14 +31,18 @@ print(xs[4])           # 50
 # (write), and `slice`. A `Ring` wraps its index around the backing list. The `slice` protocol
 # takes the `Range` value: `slice(self, r: Range) -> R`, so the body hands it straight to the
 # backing list, which resolves the bounds, the step and a negative bound.
-struct Ring(Index[int, int], IndexSet[int, int], Slice[List[int]]):
+struct Ring(Index[int, int], IndexSet[int, int], Slice[List[int]]) {
     data: List[int]
-    fn index(self, k: int) -> int:
+    fn index(self, k: int) -> int {
         return self.data[k % self.data.len()]
-    fn set_index(self, k: int, v: int):
+    }
+    fn set_index(self, k: int, v: int) {
         self.data[k % self.data.len()] = v
-    fn slice(self, r: Range) -> List[int]:
+    }
+    fn slice(self, r: Range) -> List[int] {
         return self.data[r]
+    }
+}
 
 r := Ring([10, 20, 30])
 print(r[0])            # 10
@@ -51,8 +55,9 @@ print(r[(..).by(-1)])  # [30, 99, 10]
 
 # A generic bounded by `Index[int, V]` works over the built-in list AND the user struct,
 # recovering `V` from each argument.
-fn first[C: Index[int, V], V](c: C) -> V:
+fn first[C: Index[int, V], V](c: C) -> V {
     return c[0]
+}
 
 print(first(xs))       # 1
 print(first(r))        # 10

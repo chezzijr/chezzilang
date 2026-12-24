@@ -33,11 +33,13 @@ const WORKER_COUNTS: [Option<&str>; 3] = [Some("1"), Some("2"), None];
 #[test]
 fn fatal_deadlock_runs_no_defer() {
     let src = [
-        "fn main():",
-        "    defer:",
+        "fn main() {",
+        "    defer {",
         "        print(\"main defer ran\")",
+        "    }",
         "    ch := Channel[int]()",
         "    print(ch.recv())",
+        "}",
         "main()",
         "",
     ];
@@ -59,18 +61,23 @@ fn fatal_deadlock_runs_no_defer() {
 #[test]
 fn nursery_verdict_deadlock_runs_no_defer() {
     let src = [
-        "fn worker(ch: Channel[int]):",
-        "    defer:",
+        "fn worker(ch: Channel[int]) {",
+        "    defer {",
         "        print(\"worker defer ran\")",
+        "    }",
         "    print(ch.recv())",
-        "fn main():",
-        "    defer:",
+        "}",
+        "fn main() {",
+        "    defer {",
         "        print(\"main defer ran\")",
+        "    }",
         "    ch := Channel[int]()",
-        "    parallel:",
+        "    parallel {",
         "        spawn: worker(ch)",
         "        spawn: worker(ch)",
+        "    }",
         "    print(\"after\")",
+        "}",
         "main()",
         "",
     ];
@@ -81,9 +88,9 @@ fn nursery_verdict_deadlock_runs_no_defer() {
         assert!(
             stderr.contains(HEADER)
                 && stderr.contains("task 1: waiting for a nursery join at ")
-                && stderr.contains("nursery_verdict.chz:9:5\n")
+                && stderr.contains("nursery_verdict.chz:12:5\n")
                 && stderr.contains("task 3: recv() on an empty channel at ")
-                && stderr.contains("nursery_verdict.chz:4:11\n"),
+                && stderr.contains("nursery_verdict.chz:5:11\n"),
             "threads={threads:?} stderr: {stderr}"
         );
         assert_eq!(
@@ -96,11 +103,13 @@ fn nursery_verdict_deadlock_runs_no_defer() {
 #[test]
 fn an_ordinary_uncaught_fault_still_runs_its_defer() {
     let src = [
-        "fn main():",
-        "    defer:",
+        "fn main() {",
+        "    defer {",
         "        print(\"main defer ran\")",
+        "    }",
         "    xs := [1]",
         "    print(xs[9])",
+        "}",
         "main()",
         "",
     ];

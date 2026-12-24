@@ -1,5 +1,5 @@
 # rule: expr, orExpr, andExpr, cmpExpr, cmpOp, addExpr, mulExpr, unary, coalesceExpr, notExpr
-fn main():
+fn main() {
     a := 1 + 2 * 3
     b := x and y or z
     c := not done
@@ -8,3 +8,4 @@ fn main():
     f := a ?? 0 + 1
     g := not x in xs
     h := -n ?? 2 * 3
+}

@@ -49,20 +49,21 @@ import std.path
 import Signal from std.signal._names
 
 # The captured outcome of a finished child: raw `stdout` and `stderr` bytes and the exit `code`.
-native struct ProcResult:
+native struct ProcResult {
     # raw bytes written to stdout
     stdout: bytes
     # raw bytes written to stderr
     stderr: bytes
     # process exit code (0 on success)
     code: int
+}
 
 # A running child with piped stdin/stdout/stderr, produced by `spawn_child`. Every stream is RAW
 # BYTES; `read_stdout`/`read_stderr` return `b""` at EOF (and at most `n`). The pipes can be read
 # while the child runs; a child that writes more than a pipe buffer holds is only safe when the
 # caller drains it. `wait_child` does NOT drain the streams, so a caller that never reads a chatty
 # child should use `run`/`run_args` instead.
-native struct Child(Eq, Stringable):
+native struct Child(Eq, Stringable) {
     # the OS process id
     native fn pid(self) -> int
     # write `data` to the child's stdin, returning the byte count (`!e` on a closed/broken pipe)
@@ -81,24 +82,28 @@ native struct Child(Eq, Stringable):
     native fn kill(self) -> None!
     # send `s` of `std.signal` to the child, such as `signal.TERM` to ask it to end. A child that has ended is no
     # error, as for `kill`. `!e` if the signal fails.
-    fn signal(self, s: Signal) -> None!:
+    fn signal(self, s: Signal) -> None! {
         return self._signal("{s}")
+    }
     # `signal` by the name of the signal
     native fn _signal(self, name: str) -> None!
+}
 
 # run `command` through the shell and return its stdout, or `!e` on a non-zero exit
 native fn cmd(command: str) -> str!
 
 # run `command` through the shell, capturing both streams and the exit code
 fn run(command: str, stdin: bytes = b"", env: Map[str, str] = {}, cwd: PathLike = "",
-       timeout_ms: int = 0, extra_env: Map[str, str] = {}) -> ProcResult!:
+       timeout_ms: int = 0, extra_env: Map[str, str] = {}) -> ProcResult! {
     return _run(command, stdin, env, extra_env, cwd.as_path(), timeout_ms)
+}
 
 # run `command` with `args` (no shell), capturing both streams and the exit code
 fn run_args(command: str, args: List[str], stdin: bytes = b"", env: Map[str, str] = {},
             cwd: PathLike = "", timeout_ms: int = 0,
-            extra_env: Map[str, str] = {}) -> ProcResult!:
+            extra_env: Map[str, str] = {}) -> ProcResult! {
     return _run_args(command, args, stdin, env, extra_env, cwd.as_path(), timeout_ms)
+}
 
 # run `command` with `args` (no shell) on the program's own stdin, stdout and stderr, wait for it,
 # and return its exit code (-1 when a signal ended it). Use it for a program that the user sees or
@@ -108,14 +113,16 @@ fn run_args(command: str, args: List[str], stdin: bytes = b"", env: Map[str, str
 # the child handles it, the program goes on. A program that called `signal.notify` or
 # `signal.ignore` for `INT` always goes on.
 fn call(command: str, args: List[str] = [], env: Map[str, str] = {},
-        extra_env: Map[str, str] = {}, cwd: PathLike = "") -> int!:
+        extra_env: Map[str, str] = {}, cwd: PathLike = "") -> int! {
     return _call(command, args, env, extra_env, cwd.as_path())
+}
 
 # spawn `command` with `args` (no shell) and piped stdin/stdout/stderr. Named `spawn_child`
 # because `spawn` is a language keyword.
 fn spawn_child(command: str, args: List[str] = [], env: Map[str, str] = {},
-               cwd: PathLike = "", extra_env: Map[str, str] = {}) -> Child!:
+               cwd: PathLike = "", extra_env: Map[str, str] = {}) -> Child! {
     return _spawn(command, args, env, extra_env, cwd.as_path())
+}
 
 # Internal: W6-4 — stdout-only byte capture on success. `ProcResult` carries both streams
 # byte-exactly, so this is the no-status-channel convenience: any failed child is `!e` (stderr as

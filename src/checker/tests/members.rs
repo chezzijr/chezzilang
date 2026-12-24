@@ -22,7 +22,7 @@ fn names(c: &Checker, ty: &Ty) -> Vec<String> {
 #[test]
 fn members_of_a_struct_are_its_fields_and_methods_sorted() {
     let c = checker_for(
-        "struct P:\n    y: str\n    x: int\n    fn go(self, n: int) -> int:\n        return n\n",
+        "struct P {\n    y: str\n    x: int\n    fn go(self, n: int) -> int {\n        return n\n    }\n}\n",
     );
     let ty = Ty::Struct("main::P".to_string(), Vec::new());
     assert_eq!(
@@ -41,8 +41,9 @@ fn members_of_a_struct_are_its_fields_and_methods_sorted() {
 
 #[test]
 fn members_substitute_a_generic_structs_type_arguments() {
-    let c =
-        checker_for("struct Box[T]:\n    v: T\n    fn get(self) -> T:\n        return self.v\n");
+    let c = checker_for(
+        "struct Box[T] {\n    v: T\n    fn get(self) -> T {\n        return self.v\n    }\n}\n",
+    );
     let ty = Ty::Struct("main::Box".to_string(), vec![Ty::Int]);
     let members = c.members_of_ty(&ty);
     let v = members.iter().find(|m| m.name == "v").unwrap();
@@ -103,7 +104,7 @@ fn members_of_a_type_with_no_member_table_are_empty() {
 #[test]
 fn members_of_a_local_struct_omit_private_names() {
     let c = checker_for(
-        "struct H:\n    _secret: int\n    open: int\n    fn _hide(self) -> int:\n        return 1\n",
+        "struct H {\n    _secret: int\n    open: int\n    fn _hide(self) -> int {\n        return 1\n    }\n}\n",
     );
     assert_eq!(
         names(&c, &Ty::Struct("main::H".to_string(), Vec::new())),
@@ -114,7 +115,7 @@ fn members_of_a_local_struct_omit_private_names() {
 #[test]
 fn members_of_an_enum_value_are_its_methods_and_of_its_type_the_variants_too() {
     let c = checker_for(
-        "enum Col:\n    Red\n    Blue\n    fn label(self) -> str:\n        return \"c\"\n",
+        "enum Col {\n    Red\n    Blue\n    fn label(self) -> str {\n        return \"c\"\n    }\n}\n",
     );
     assert_eq!(
         names(&c, &Ty::Enum("main::Col".to_string(), Vec::new())),

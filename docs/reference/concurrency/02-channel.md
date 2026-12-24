@@ -64,8 +64,9 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
 
   ```chezzi
   ch := Channel[int]()
-  spawn:
+  spawn {
       ch.send(1)
+  }
   print(ch.recv())     # 1
   ```
 
@@ -75,12 +76,16 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
 
   ```chezzi
   ch := Channel[int]()
-  r := recover:
-      parallel:
-          spawn:
+  r := recover {
+      parallel {
+          spawn {
               v := ch.recv()
-          spawn:
+          }
+          spawn {
               v := ch.recv()
+          }
+      }
+  }
   print("unreachable")   # the `recover:` never binds `r`; rc=1
   ```
 
@@ -148,22 +153,26 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   `v, ok := <-ch` → zero, `false`. Handle it like any `T!E`:
 
   ```chezzi
-  fn take(ch: Channel[int]) -> int!RecvError:
+  fn take(ch: Channel[int]) -> int!RecvError {
       v := ch.recv()?              # pass the close up
       return v * 2
+  }
 
-  fn drain(ch: Channel[int]) -> int:
+  fn drain(ch: Channel[int]) -> int {
       n := 0
-      while true:
-          v := ch.recv() else: break   # leave on close
+      while true {
+          v := ch.recv() else { break }   # leave on close
           n += v
+      }
       return n
+  }
 
   done := Channel[bool](1)
   done.close()
-  match done.recv():
+  match done.recv() {
       ?v: print("got", v)
       !e: print(e.error())       # receiving on a closed channel
+  }
   _ := done.recv()                 # wait for a signal (a close also ends the wait)
   ```
 
@@ -178,9 +187,10 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   ```chezzi
   done := Channel[bool](0)
   done.close()
-  wait:
+  wait {
       _ := done.recv(): print("closed")   # picked: a closed arm is ready
-      _ := Channel[int](0).recv(): pass
+      _ := Channel[int](0).recv() {}
+  }
   ```
 - `try_recv` reads a closed channel as `None`; `try_send` returns `false`.
 - A `Channel[T]` is an `Iterable[T]`: `for v in ch`, a comprehension and `List.from_iter(ch)` / `Set.from_iter(ch)` drain
@@ -247,8 +257,9 @@ continues with the oldest value still held (tokio `RecvError::Lagged(n)`):
 ```chezzi
 b := Broadcast[int].new(2)
 rx := b.subscribe()
-for i in 1..6:
+for i in 1..6 {
     b.send(i)
+}
 print(rx.recv())     # !Lagged(Lagged(missed=3))
 print(rx.recv())     # 4
 b.close()

@@ -1,15 +1,17 @@
 # Named + default arguments on struct constructors (fields act as the constructor's params).
 
-struct Server:
+struct Server {
     host: str
     port: int = 8080
     tls: bool = false
 
-    fn url(self) -> str:
+    fn url(self) -> str {
         scheme := if self.tls: "https" else: "http"
         return scheme + "://" + self.host + ":{self.port}"
+    }
+}
 
-fn main():
+fn main() {
     a := Server("localhost")                  # port=8080, tls=false
     print(a.url())                            # http://localhost:8080
 
@@ -19,5 +21,6 @@ fn main():
     # all named, reordered; tls defaults
     c := Server(port=9000, host="db")
     print(c.url())                            # http://db:9000
+}
 
 main()

@@ -112,23 +112,27 @@ the left operand.
 ## 5. Functions
 
 ```chezzi
-fn add(a: int, b: int) -> int:     # param types REQUIRED; '-> T' optional
+fn add(a: int, b: int) -> int {     # param types REQUIRED; '-> T' optional
     return a + b
+}
 
 fn double(x: int): x * 2           # inline expression body, no '-> T' → the expression's type (int)
 
-fn log(msg: str):                  # block body, no '-> T' → returns nothing ('None')
+fn log(msg: str) {                  # block body, no '-> T' → returns nothing ('None')
     print(msg)
+}
 
 # closures / anonymous functions — body after ':'
 twice := fn(x: int) -> int: x * 2
 nums.map(fn(x): x * 2)             # param/return types inferred in closures
 
 # a closure may take an indented statement block; it declares its return type
-parse := fn(s: str) -> int:
-    n := s.to_int() else e:
+parse := fn(s: str) -> int {
+    n := s.to_int() else e {
         panic("Not an int: {e}")
+    }
     return n
+}
 ```
 
 **A closure body is one expression or an indented statement block.** An expression body
@@ -190,15 +194,19 @@ type each pin the called generic's type parameters, which then fix dependent clo
 argument and recovers `R` from `IntProducer.produce`'s return type:
 
 ```
-protocol Produces[R]:
+protocol Produces[R] {
     fn produce(self) -> R
+}
 
-struct IntProducer:
-    fn produce(self) -> int:
+struct IntProducer {
+    fn produce(self) -> int {
         return 7
+    }
+}
 
-fn produce_as[R, T: Produces[R]](x: T) -> R:
+fn produce_as[R, T: Produces[R]](x: T) -> R {
     return x.produce()
+}
 
 x := produce_as(IntProducer())   # R = int
 ```
@@ -215,9 +223,11 @@ x := produce_as(IntProducer())   # R = int
   'produce_as'; add a result annotation or explicit type arguments`, and both escapes work.
 
 ```
-struct W:
-    fn take[R, T: Popper[R]](self, x: T) -> R:
+struct W {
+    fn take[R, T: Popper[R]](self, x: T) -> R {
         return x.pop()
+    }
+}
 
 v := W().take([1, 2, 3])        # 3 — inferred
 v2: int? = W().take([1, 2, 3])  # 3 — or pinned by the annotation
@@ -236,8 +246,9 @@ satisfies `P[X]` only through its own bound `P[X]` for the same `X` (as in Rust 
 **A return-only type parameter must be pinnable** (Rust's `E0282`):
 
 ```
-fn empty[T]() -> List[T]:
+fn empty[T]() -> List[T] {
     return []
+}
 
 xs := empty()              # cannot infer type parameter T for 'empty';
                            # add a result annotation or explicit type arguments
@@ -349,11 +360,13 @@ Methods follow the same rules. A method's return type reaches call sites and pro
 value on every path:
 
 ```chezzi
-fn a() -> int:             # ERROR: function 'a' has return type int but can fall off the end
+fn a() -> int {             # ERROR: function 'a' has return type int but can fall off the end
     10                     #   without returning a value (a multiline 1-stmt body does NOT
                            #   implicitly return)
-fn a() -> int:
+}
+fn a() -> int {
     return 10              # fix: an explicit `return`
+}
 fn a() -> int: 10          # OK: an inline-expr body implicitly returns its expression
 ```
 
@@ -408,18 +421,20 @@ expression that does not reference another parameter (`= 10`, `= 1 + 2`, `= GLOB
 Callers may pass arguments **by name**:
 
 ```chezzi
-fn greet(name: str, greeting: str = "Hello", punct: str = "!") -> str:
+fn greet(name: str, greeting: str = "Hello", punct: str = "!") -> str {
     return greeting + ", " + name + punct
+}
 
 greet("Ada")                       # "Hello, Ada!"  — both defaults
 greet("Ada", "Hi")                 # "Hi, Ada!"     — override one positionally
 greet("Ada", punct="?")            # "Hello, Ada?"  — name an arg, skip a middle default
 greet(punct=".", name="Bo", greeting="Hey")        # all named, any order
 
-struct Server:
+struct Server {
     host: str
     port: int = 8080               # default field
     tls: bool = false
+}
 
 Server("localhost")                # port=8080, tls=false
 Server("db", port=9000)            # named field; tls defaults
@@ -500,11 +515,13 @@ sum_all(3, 4))`), before the variadic and in the keyword-only tail, as in CPytho
 A parameter `...xs: T` collects the surplus trailing positional arguments into a fresh `List[T]`:
 
 ```chezzi
-fn sum_all(...xs: int) -> int:
+fn sum_all(...xs: int) -> int {
     total := 0
-    for x in xs:                 # `xs` is a `List[int]`
+    for x in xs {                 # `xs` is a `List[int]`
         total = total + x
+    }
     return total
+}
 
 sum_all(1, 2, 3)                 # 6
 sum_all()                        # 0  — zero args → empty list

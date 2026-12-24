@@ -7,31 +7,37 @@
 
 import RwShared from std.concurrency
 
-fn put(r: RwShared[Map[str, int]], k: str, v: int):
+fn put(r: RwShared[Map[str, int]], k: str, v: int) {
     # exclusive write guard: read-modify-write the map, inserting this task's own key
     r.write(fn(m): insert(m, k, v))
+}
 
-fn insert(m: Map[str, int], k: str, v: int) -> Map[str, int]:
+fn insert(m: Map[str, int], k: str, v: int) -> Map[str, int] {
     m[k] = v
     return m
+}
 
-fn total(r: RwShared[Map[str, int]]) -> int:
+fn total(r: RwShared[Map[str, int]]) -> int {
     # SHARED read guard: snapshot the map and sum its values, returning the computed result
     return r.read(fn(m): sum_values(m))
+}
 
-fn sum_values(m: Map[str, int]) -> int:
+fn sum_values(m: Map[str, int]) -> int {
     s := 0
-    for k in m.keys():
+    for k in m.keys() {
         s = s + m[k]
+    }
     return s
+}
 
-fn main():
+fn main() {
     r := RwShared[Map[str, int]]({"seed": 0})
-    parallel:
+    parallel {
         spawn put(r, "a", 1)
         spawn put(r, "b", 2)
         spawn put(r, "c", 3)
         spawn put(r, "d", 4)
+    }
     # after the join: every distinct key landed, sum is order-independent (0 + 1 + 2 + 3 + 4)
     print(total(r))                 # 10
 
@@ -39,5 +45,6 @@ fn main():
     print(r.read(fn(m): m.len()))   # 5 keys: seed, a, b, c, d
     r.set({"x": 7})                 # exclusive replace
     print(total(r))                 # 7
+}
 
 main()

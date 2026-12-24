@@ -5,27 +5,34 @@
 # sends a). This exercises the deadlock-predicate race the single-task case A could not: with >1 inner
 # task, helper workers exist, so the early-enlist of O MUST happen before any worker can run an inner
 # fiber to a park — else the global deadlock predicate fires before O is enlisted.
-fn inner(a: Channel[int], b: Channel[int], c: Channel[int]):
-    parallel:
-        spawn:
+fn inner(a: Channel[int], b: Channel[int], c: Channel[int]) {
+    parallel {
+        spawn {
             a.send(1)
             y := b.recv() else: panic("b closed")
             print("I1 got {y}")
-        spawn:
+        }
+        spawn {
             z := c.recv() else: panic("c closed")
             print("I2 got {z}")
+        }
+    }
+}
 
-fn main():
+fn main() {
     a := Channel[int]()
     b := Channel[int]()
     c := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             x := a.recv() else: panic("a closed")
             b.send(x)
             c.send(99)
             print("O got {x}")
+        }
         inner(a, b, c)
+    }
     print("done")
+}
 
 main()

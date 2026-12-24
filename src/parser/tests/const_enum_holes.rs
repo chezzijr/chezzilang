@@ -30,13 +30,13 @@ fn const_without_type_rejected() {
 
 #[test]
 fn enum_two_variants_on_one_line_is_a_parse_error() {
-    let e = parse_err("enum E:\n    A B\n");
+    let e = parse_err("enum E {\n    A B\n}\n");
     assert!(e.message.contains("expected newline"), "got: {}", e.message);
 }
 
 #[test]
 fn enum_variant_then_method_on_one_line_is_a_parse_error() {
-    let e = parse_err("enum E:\n    A(int) fn f(self) -> int:\n        return 1\n");
+    let e = parse_err("enum E {\n    A(int) fn f(self) -> int {\n        return 1\n    }\n}\n");
     assert!(
         e.message
             .contains("expected newline after enum variant 'A', found 'fn'"),
@@ -47,7 +47,9 @@ fn enum_variant_then_method_on_one_line_is_a_parse_error() {
 
 #[test]
 fn enum_static_fn_does_not_declare_a_phantom_variant() {
-    let e = parse_err("enum Lv:\n    Lo\n    static fn zero() -> Lv:\n        return Lv.Lo\n");
+    let e = parse_err(
+        "enum Lv {\n    Lo\n    static fn zero() -> Lv {\n        return Lv.Lo\n    }\n}\n",
+    );
     assert!(
         e.message
             .contains("expected newline after enum variant 'static', found 'fn'"),
@@ -58,7 +60,7 @@ fn enum_static_fn_does_not_declare_a_phantom_variant() {
 
 #[test]
 fn enum_variant_before_a_packed_method_beats_the_ordering_error() {
-    let e = parse_err("enum E:\n    A fn f(self) -> int:\n        return 1\n    B\n");
+    let e = parse_err("enum E {\n    A fn f(self) -> int {\n        return 1\n    }\n    B\n}\n");
     assert!(
         e.message
             .contains("expected newline after enum variant 'A', found 'fn'"),
@@ -69,7 +71,7 @@ fn enum_variant_before_a_packed_method_beats_the_ordering_error() {
 
 #[test]
 fn struct_two_fields_on_one_line_is_a_parse_error() {
-    let e = parse_err("struct S:\n    x: int y: int\n");
+    let e = parse_err("struct S {\n    x: int y: int\n}\n");
     assert!(
         e.message
             .contains("expected newline after struct field 'x', found identifier 'y'"),
@@ -80,7 +82,7 @@ fn struct_two_fields_on_one_line_is_a_parse_error() {
 
 #[test]
 fn struct_two_defaulted_fields_on_one_line_is_a_parse_error() {
-    let e = parse_err("struct S:\n    x: int = 1 y: int = 2\n");
+    let e = parse_err("struct S {\n    x: int = 1 y: int = 2\n}\n");
     assert!(
         e.message
             .contains("expected newline after struct field 'x', found identifier 'y'"),
@@ -91,7 +93,7 @@ fn struct_two_defaulted_fields_on_one_line_is_a_parse_error() {
 
 #[test]
 fn native_enum_two_variants_on_one_line_is_a_parse_error() {
-    let e = parse_err("native enum E:\n    A B\n");
+    let e = parse_err("native enum E {\n    A B\n}\n");
     assert!(
         e.message
             .contains("expected newline after enum variant 'A', found identifier 'B'"),
@@ -102,7 +104,7 @@ fn native_enum_two_variants_on_one_line_is_a_parse_error() {
 
 #[test]
 fn native_enum_method_packed_onto_a_variant_line_is_a_parse_error() {
-    let e = parse_err("native enum E:\n    A(int) native fn m(self) -> int\n");
+    let e = parse_err("native enum E {\n    A(int) native fn m(self) -> int\n}\n");
     assert!(
         e.message
             .contains("expected newline after enum variant 'A', found 'native'"),
@@ -113,7 +115,7 @@ fn native_enum_method_packed_onto_a_variant_line_is_a_parse_error() {
 
 #[test]
 fn native_struct_two_fields_on_one_line_is_a_parse_error() {
-    let e = parse_err("native struct S:\n    x: int y: int\n");
+    let e = parse_err("native struct S {\n    x: int y: int\n}\n");
     assert!(
         e.message
             .contains("expected newline after native struct field 'x', found identifier 'y'"),
@@ -124,8 +126,9 @@ fn native_struct_two_fields_on_one_line_is_a_parse_error() {
 
 #[test]
 fn a_block_valued_field_default_still_ends_its_line() {
-    let kind =
-        only("struct S:\n    x: int = match 1:\n        1: 10\n        _: 20\n    y: int = 3\n");
+    let kind = only(
+        "struct S {\n    x: int = match 1 {\n        1: 10\n        _: 20\n    }\n    y: int = 3\n}\n",
+    );
     let StmtKind::Struct { fields, .. } = kind else {
         panic!("expected a struct");
     };
@@ -136,7 +139,7 @@ fn a_block_valued_field_default_still_ends_its_line() {
 
 #[test]
 fn a_trailing_comment_after_a_variant_still_ends_its_line() {
-    let kind = only("enum E:\n    A(int)   # payload\n    B        # unit\n");
+    let kind = only("enum E {\n    A(int)   # payload\n    B        # unit\n}\n");
     let StmtKind::Enum { variants, .. } = kind else {
         panic!("expected an enum");
     };
@@ -145,7 +148,8 @@ fn a_trailing_comment_after_a_variant_still_ends_its_line() {
 
 #[test]
 fn native_struct_two_methods_on_one_line_is_a_parse_error() {
-    let e = parse_err("native struct S:\n    native fn a(self) -> int native fn b(self) -> int\n");
+    let e =
+        parse_err("native struct S {\n    native fn a(self) -> int native fn b(self) -> int\n}\n");
     assert!(
         e.message
             .contains("expected newline after native method 'a', found 'native'"),
@@ -156,8 +160,9 @@ fn native_struct_two_methods_on_one_line_is_a_parse_error() {
 
 #[test]
 fn native_enum_two_methods_on_one_line_is_a_parse_error() {
-    let e =
-        parse_err("native enum E:\n    A\n    native fn m(self) -> int native fn n(self) -> int\n");
+    let e = parse_err(
+        "native enum E {\n    A\n    native fn m(self) -> int native fn n(self) -> int\n}\n",
+    );
     assert!(
         e.message
             .contains("expected newline after native method 'm', found 'native'"),
@@ -168,7 +173,7 @@ fn native_enum_two_methods_on_one_line_is_a_parse_error() {
 
 #[test]
 fn protocol_two_method_sigs_on_one_line_is_a_parse_error() {
-    let e = parse_err("protocol P:\n    fn a(self) -> int fn b(self) -> int\n");
+    let e = parse_err("protocol P {\n    fn a(self) -> int fn b(self) -> int\n}\n");
     assert!(
         e.message.contains("expected end of line, found 'fn'"),
         "got: {}",
@@ -178,7 +183,7 @@ fn protocol_two_method_sigs_on_one_line_is_a_parse_error() {
 
 #[test]
 fn extern_two_fn_sigs_on_one_line_is_a_parse_error() {
-    let e = parse_err("extern \"libc\":\n    fn getpid() -> int fn getppid() -> int\n");
+    let e = parse_err("extern \"libc\" {\n    fn getpid() -> int fn getppid() -> int\n}\n");
     assert!(
         e.message.contains("expected end of line, found 'fn'"),
         "got: {}",
@@ -210,67 +215,66 @@ fn a_one_arg_call_bracket_keeps_its_expression_reading() {
 /// (a closure literal and `spawn <call>` included) is legal, every compound start is refused.
 #[test]
 fn inline_body_is_exactly_a_simple_stmt() {
-    const NESTED: &str = "a nested block must be indented, not written inline after ':'";
     let mut bad = Vec::new();
     for src in [
-        "fn a(): return\n",
-        "fn b(): pass\n",
-        "fn c(n: int): assert n > 0\n",
-        "fn d(): x = 1\n",
-        "fn e(): x := 1\n",
-        "fn g(): yield 1\n",
+        "fn a() { return }\n",
+        "fn b() {}\n",
+        "fn c(n: int) { assert n > 0 }\n",
+        "fn d() { x = 1 }\n",
+        "fn e() { x := 1 }\n",
+        "fn g() { yield 1 }\n",
         "fn h(): f()\n",
-        "if true: spawn w()\n",
-        "parallel: spawn w()\n",
-        "for i in xs: spawn w(i)\n",
-        "for i in xs: continue\n",
-        "while true: break\n",
+        "if true { spawn w() }\n",
+        "parallel { spawn w() }\n",
+        "for i in xs { spawn w(i) }\n",
+        "for i in xs { continue }\n",
+        "while true { break }\n",
         "fn m(): fn(x: int) -> int: x\n",
         "if true: fn(x: int) -> int: x\n",
         "fn(x: int) -> int: x\n",
-        "match 1:\n    1: fn(x: int) -> int: x\n    2: spawn w()\n    _: pass\n",
+        "match 1 {\n    1: fn(x: int) -> int: x\n    2 { spawn w() }\n    _ {}\n}\n",
     ] {
         if let Err(e) = parse(crate::lexer::tokenize(src).unwrap()) {
             bad.push(format!("{src:?} must parse: {}", e.message));
         }
     }
     for src in [
-        "fn outer(): fn inner(): pass\n",
+        "fn outer(): fn inner() {}\n",
         "fn o(): parallel: spawn w()\n",
         "fn outer(): defer print(1)\n",
-        "if true: spawn:\n    w()\n",
+        "if true: spawn {\n    w()\n}\n",
         "if true: defer print(1)\n",
-        "fn g(ch: Channel[int]): wait:\n    x := ch.recv(): print(x)\n",
-        "parallel: spawn:\n    print(1)\n",
-        "if a: for i in xs: pass\n",
-        "if a: while b: pass\n",
+        "fn g(ch: Channel[int]): wait {\n    x := ch.recv(): print(x)\n}\n",
+        "parallel: spawn {\n    print(1)\n}\n",
+        "if a: for i in xs {}\n",
+        "if a: while b {}\n",
     ] {
         match parse(crate::lexer::tokenize(src).unwrap()) {
             Ok(_) => bad.push(format!("{src:?} must be rejected, parsed")),
-            Err(e) if e.message != NESTED => bad.push(format!(
-                "{src:?} must give the nested-block text: {}",
+            Err(e) if e.message != COLON_STATEMENT => bad.push(format!(
+                "{src:?} must give the statement text: {}",
                 e.message
             )),
             Err(_) => {}
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
-    // `if` and `match` after an inline `:` are expression statements (U8): the one-line `if`
-    // needs its `else`, and a multi-line `match` is no whole value there
+    // `if` and `match` after a `:` are expressions (U8): the one-line `if` needs its `else`, and
+    // a `match` gives a value
     assert!(
         parse_err("if a: if b: x = 1\n")
             .message
             .contains("expected 'else'")
     );
     assert_eq!(
-        parse_err("if a: match b:\n    _: pass\n").message,
-        BLOCK_VALUE
+        parse_err("if a: match b {\n    _ {}\n}\n").message,
+        VALUE_ARM_BLOCK
     );
     assert_eq!(
-        parse_err("fn g(): struct A:\n    x: int\n").message,
+        parse_err("fn g(): struct A {\n    x: int\n}\n").message,
         "struct must be a top-level declaration"
     );
-    let spawn = parse_err("parallel:\n    spawn 1\n").message;
+    let spawn = parse_err("parallel {\n    spawn 1\n}\n").message;
     assert!(
         spawn.starts_with("spawn requires a function or method call"),
         "{spawn}"
@@ -308,7 +312,7 @@ fn fused_bang_eq_is_bang_then_assign() {
     for src in [
         "y: const int!= 6\n",
         "fn f(a: int!=5): a\n",
-        "struct P:\n    a: int!= 5\n",
+        "struct P {\n    a: int!= 5\n}\n",
         "x: bool!= a != b\n",
         "x: bool! = a != b\n",
         "print(xs[a != b])\n",
@@ -320,7 +324,7 @@ fn fused_bang_eq_is_bang_then_assign() {
     }
     for (src, want) in [
         ("y: int!== 6\n", "unexpected '=' in expression"),
-        ("fn f() -> int!= 5\n", "expected ':', found '!='"),
+        ("fn f() -> int!= 5\n", "expected '{', found '!='"),
         ("type X = int!= 5\n", "expected end of line, found '!='"),
     ] {
         let got = parse_err(src).message;
@@ -343,7 +347,8 @@ fn type_postfix_accepts_fused_bang_eq() {
 /// bare call. Assignment, compound assignment and `return` refuse it with one text.
 #[test]
 fn else_guard_binds_only_on_a_let_or_a_bare_call() {
-    let StmtKind::Fn(g) = only("fn g():\n    a, b := f() else e:\n        return\n") else {
+    let StmtKind::Fn(g) = only("fn g() {\n    a, b := f() else e {\n        return\n    }\n}\n")
+    else {
         panic!("expected a fn");
     };
     match &g.body[0].kind {
@@ -355,7 +360,7 @@ fn else_guard_binds_only_on_a_let_or_a_bare_call() {
     }
     let mut bad = Vec::new();
     let mut expect = |stmt: &str, want: &str| {
-        let src = format!("fn g():\n    {stmt}\n        return\n");
+        let src = format!("fn g() {{\n    {stmt}\n        return\n    }}\n}}\n");
         match parse(lexer::tokenize(&src).unwrap()) {
             Ok(_) => bad.push(format!("{stmt:?} must be rejected, parsed")),
             Err(e) if e.message != want => {
@@ -365,29 +370,32 @@ fn else_guard_binds_only_on_a_let_or_a_bare_call() {
         }
     };
     for stmt in [
-        "x = f() else e:",
-        "x += f() else e:",
-        "a, b = f() else e:",
-        "self.f = f() else e:",
-        "xs[0] = f() else e:",
-        "return f() else e:",
+        "x = f() else e {",
+        "x += f() else e {",
+        "a, b = f() else e {",
+        "self.f = f() else e {",
+        "xs[0] = f() else e {",
+        "return f() else e {",
     ] {
         expect(stmt, ELSE_GUARD_PLACE);
     }
-    expect("a, b := 1, 2 else:", "expected end of line, found 'else'");
-    expect("(a, b) := f() else e:", "left side of ':=' must be a name");
+    expect("a, b := 1, 2 else {", "expected end of line, found 'else'");
+    expect("(a, b) := f() else e {", "left side of ':=' must be a name");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
-    parse_ok("fn g(n: int) -> int:\n    return if n > 0: 1 else: 2\n");
+    parse_ok("fn g(n: int) -> int {\n    return if n > 0: 1 else: 2\n}\n");
 }
 
 #[test]
 fn else_guard_on_destructuring_binding() {
     parse_ok(
-        "fn f() -> (int, int)!str:
+        "fn f() -> (int, int)!str {
     return (1, 2)
-fn g():
-    a, b := f() else e:
+}
+fn g() {
+    a, b := f() else e {
         return
+    }
+}
 ",
     );
 }
@@ -468,15 +476,15 @@ fn one_line_if_statement_is_the_if_expression() {
     let (branches, else_block) = stmt_if(only("if c: print(1)\nelse: print(2)\n"));
     assert_eq!(branches.len(), 1);
     assert!(else_block.is_some());
-    let (branches, else_block) = stmt_if(only("if c: return\nelse: print(2)\n"));
+    let (branches, else_block) = stmt_if(only("if c { return }\nelse: print(2)\n"));
     assert!(matches!(branches[0].1[0].kind, StmtKind::Return(None)));
     assert!(else_block.is_some());
     let (branches, _) = stmt_if(only(
-        "if c: x := match n:\n    1: 10\n    _: 20\nelif d:\n    print(2)\n",
+        "if c { x := match n {\n    1: 10\n    _: 20\n} }\nelif d {\n    print(2)\n}\n",
     ));
     assert_eq!(branches.len(), 2);
     let (branches, else_block) = stmt_if(only(
-        "if c: x := match n:\n    1: 10\n    _: 20\nelse:\n    return\n",
+        "if c { x := match n {\n    1: 10\n    _: 20\n} }\nelse {\n    return\n}\n",
     ));
     assert_eq!(branches.len(), 1);
     assert!(else_block.is_some());
@@ -486,7 +494,7 @@ fn one_line_if_statement_is_the_if_expression() {
     ));
 
     // `else e:` stays a guard on the body's statement
-    let (branches, else_block) = stmt_if(only("if c: g() else e: return\n"));
+    let (branches, else_block) = stmt_if(only("if c { g() else e { return } }\n"));
     assert!(else_block.is_none());
     assert!(guard_on_call(&branches[0].1[0]));
 
@@ -497,29 +505,34 @@ fn one_line_if_statement_is_the_if_expression() {
         Err(e) => assert!(e.message.contains(want), "{src:?}: {}", e.message),
     };
     let one_line = "takes an expression in each branch";
-    rejects("if true: r := recover: g() else: return\n", one_line);
+    rejects("if true: r := recover: g() else: return\n", COLON_STATEMENT);
     rejects("if true: recover: g() else: return\n", one_line);
-    rejects("if true: _ := recover: g() else: panic(\"p\")\n", one_line);
     rejects(
-        "if false: print(1)\nelif true: r := recover: g() else: panic(\"p\")\n",
-        "an `elif` body ends its line",
+        "if true: _ := recover: g() else: panic(\"p\")\n",
+        COLON_STATEMENT,
     );
     rejects(
-        "if true: v := match n:\n    1: recover: g() else: panic(\"p\")\n    _: recover: 1\n",
+        "if false: print(1)\nelif true: r := recover: g() else: panic(\"p\")\n",
+        COLON_STATEMENT,
+    );
+    rejects(
+        "if true { v := match n {\n    1: recover: g() else: panic(\"p\")\n    _: recover: 1\n} }\n",
         "expected end of line, found 'else'",
     );
     // in an indented body the `else:` is a guard on the `:=` value
-    let (branches, _) = stmt_if(only("if true:\n    r := recover: g() else: panic(\"p\")\n"));
+    let (branches, _) = stmt_if(only(
+        "if true {\n    r := recover: g() else: panic(\"p\")\n}\n",
+    ));
     let ExprKind::ElseGuard { value, .. } = &value_of(&branches[0].1[0]).kind else {
         panic!("expected a guard");
     };
     assert!(matches!(value.kind, ExprKind::Recover(..)));
     // a block-form `recover:` keeps a guard on its own indented line
     let (branches, _) = stmt_if(only(
-        "if true: r := recover:\n    g() else: panic(\"p\")\nelif true:\n    print(1)\n",
+        "if true { r := recover {\n    g() else: panic(\"p\")\n} }\nelif true {\n    print(1)\n}\n",
     ));
     assert!(guarded_recover(value_of(&branches[0].1[0])));
-    let (branches, _) = stmt_if(only("if true: k() else e: g() else: return\n"));
+    let (branches, _) = stmt_if(only("if true { k() else e { g() else { return } } }\n"));
     let ExprKind::ElseGuard { body, .. } = &value_of(&branches[0].1[0]).kind else {
         panic!("expected a guard");
     };
@@ -554,44 +567,49 @@ fn one_line_if_statement_is_the_if_expression() {
             Err(_) => {}
         };
     for src in [
+        "x := if c: return 1 else: return 2\n",
         "if c: print(1) else: x = 2\n",
         "if c: print(1) else: x := 2\n",
         "if c: print(1) else: return 2\n",
         "if i == 0: print(1) else: break\n",
         "if c: print(1) else: print(2) print(3)\n",
         "if c: print(1) else: print(2) else e: return\n",
-        "if c: return 1 else: return 2\n",
-        "if c: x = 1 else: x = 2\n",
-        "if i == 0: break else: continue\n",
         "if c: print(1) else: return\n",
         "if true: g() else: return\n",
-        "if true: v := g() else: return\n",
-        "x := if c: return 1 else: return 2\n",
-        "if true: f := fn(): g() else: return\n",
         "if c: print(1) elif d: print(2) else: print(3) else: return\n",
-        "fn f(c: bool):\n    if c: return else: print(2)\n",
-        "fn f(c: bool):\n    if c: return else: return\n",
     ] {
         expect(src, IF_BRANCH, true);
     }
+    // a statement right after the first `:`
     for src in [
-        "if a:\n    print(0)\nelif b: print(1) else: print(2)\n",
+        "if c: return 1 else: return 2\n",
+        "if c: x = 1 else: x = 2\n",
+        "if i == 0: break else: continue\n",
+        "if true: v := g() else: return\n",
+        "if true: f := fn(): g() else: return\n",
+        "fn f(c: bool) {\n    if c: return else: print(2)\n}\n",
+        "fn f(c: bool) {\n    if c: return else: return\n}\n",
+        "fn f(c: bool) {\n    if c: print(1)\n    elif c: return else: return\n}\n",
+    ] {
+        expect(src, COLON_STATEMENT, true);
+    }
+    for src in [
+        "if a {\n    print(0)\n} elif b: print(1) else: print(2)\n",
         "if a: print(0)\nelif b: print(1) else: print(2)\n",
         "if a: print(0)\nelif b: print(1) elif true: print(2)\n",
         "if false: print(0)\nelif true: g() else: return\n",
-        "fn f(c: bool):\n    if c: print(1)\n    elif c: return else: return\n",
     ] {
         expect(src, ELIF_LINE, true);
     }
     for src in [
-        "fn f[T]() where T: return\n",
-        "fn f[T]() where T:\n    pass\n",
-        "fn f[T, U]() where T, U: Eq:\n    pass\n",
+        "fn f[T]() where T {\n    return\n}\n",
+        "fn f[T]() where T {}\n",
+        "fn f[T, U]() where T, U: Eq {}\n",
     ] {
         expect(src, WHERE_BOUND, true);
     }
     expect(
-        "fn f[T](x: T) where T: None:\n    pass\n",
+        "fn f[T](x: T) where T: None {}\n",
         "reserved keyword 'None'",
         false,
     );
@@ -613,15 +631,15 @@ fn one_line_if_statement_is_the_if_expression() {
         "x := (if c: recover: 1 else: 2)\n",
         "if c: print(if d: recover: 1 else: 2)\n",
         "x := (recover: 1, 2)\n",
-        "if c: y := if d: recover: 1 else: 2\n",
+        "if c { y := if d: recover: 1 else: 2 }\n",
         "x := if c: recover: 1 else: 2\n",
     ] {
         parse_ok(src);
     }
     expect(
         "if c: x := (if d: recover: 1 else: 2) else: print(3)\n",
-        "takes an expression in each branch",
-        false,
+        COLON_STATEMENT,
+        true,
     );
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
@@ -631,7 +649,7 @@ fn one_line_if_statement_is_the_if_expression() {
 #[test]
 fn block_value_param_default_spans_lines() {
     let StmtKind::Fn(decl) =
-        only("fn f(x: int = match 1:\n    1: 5\n    _: 6) -> int:\n    return x\n")
+        only("fn f(x: int = match 1 {\n    1: 5\n    _: 6 }) -> int {\n    return x\n}\n")
     else {
         panic!("expected a fn");
     };
@@ -644,7 +662,7 @@ fn block_value_param_default_spans_lines() {
 /// A multi-line `match` is a lambda body inside a call's parentheses.
 #[test]
 fn block_value_lambda_body_in_call_spans_lines() {
-    let StmtKind::Expr(call) = only("print(map_all(fn(x): match x:\n    1: 5\n    _: 6\n))\n")
+    let StmtKind::Expr(call) = only("print(map_all(fn(x): match x {\n    1: 5\n    _: 6\n}))\n")
     else {
         panic!("expected a call statement");
     };
@@ -677,33 +695,33 @@ fn map_literal_line_end_colon_is_unchanged() {
 #[test]
 fn block_expr_outside_a_value_reports_block_value() {
     for src in [
-        "a := 1 + match n:\n    1: 2\n    _: 3\n",
-        "print(match n:\n    1: 2\n    _: 3\n)\n",
-        "xs := [match n:\n    1: 2\n    _: 3\n]\n",
-        "x := (match n:\n    1: 2\n    _: 3\n)\n",
-        "x := -match n:\n    1: 2\n    _: 3\n",
-        "assert match n:\n    1: 2\n    _: 3\n",
-        "x += match n:\n    1: 2\n    _: 3\n",
-        "a := 1 + recover:\n    pass\n",
-        "print(recover:\n    pass\n)\n",
-        "if c: recover:\n    pass\n",
-        "y := \"{f(match n: _: 1)}\"\n",
+        "a := 1 + match n {\n    1: 2\n    _: 3\n}\n",
+        "print(match n {\n    1: 2\n    _: 3\n}\n)\n",
+        "xs := [match n {\n    1: 2\n    _: 3\n}\n]\n",
+        "x := (match n {\n    1: 2\n    _: 3\n}\n)\n",
+        "x := -match n {\n    1: 2\n    _: 3\n}\n",
+        "assert match n {\n    1: 2\n    _: 3\n}\n",
+        "x += match n {\n    1: 2\n    _: 3\n}\n",
+        "a := 1 + recover {}\n",
+        "print(recover {}\n)\n",
+        "y := \"{f(match n { _: 1 })}\"\n",
     ] {
         let e = parse(crate::lexer::tokenize(src).unwrap())
             .expect_err(&format!("{src:?} must be rejected"));
         assert_eq!(e.message, BLOCK_VALUE, "{src:?}");
     }
     for src in [
-        "a := match n:\n    1: 2\n    _: 3\n",
-        "a: int = match n:\n    1: 2\n    _: 3\n",
-        "a = match n:\n    1: 2\n    _: 3\n",
-        "a, b := match n:\n    1: (2, 3)\n    _: (4, 5)\n",
-        "a, b = match n:\n    1: (2, 3)\n    _: (4, 5)\n",
-        "fn f() -> int:\n    return match n:\n        1: 2\n        _: 3\n",
-        "fn g() -> int: match n:\n    1: 2\n    _: 3\n",
-        "f := fn(): match n:\n    1: 2\n    _: 3\n",
-        "r := recover:\n    pass\n",
-        "recover:\n    pass\n",
+        "a := match n {\n    1: 2\n    _: 3\n}\n",
+        "a: int = match n {\n    1: 2\n    _: 3\n}\n",
+        "a = match n {\n    1: 2\n    _: 3\n}\n",
+        "a, b := match n {\n    1: (2, 3)\n    _: (4, 5)\n}\n",
+        "a, b = match n {\n    1: (2, 3)\n    _: (4, 5)\n}\n",
+        "fn f() -> int {\n    return match n {\n        1: 2\n        _: 3\n    }\n}\n",
+        "fn g() -> int: match n {\n    1: 2\n    _: 3\n}\n",
+        "f := fn(): match n {\n    1: 2\n    _: 3\n}\n",
+        "r := recover {}\n",
+        "recover {}\n",
+        "if c: recover {}\n",
     ] {
         parse_ok(src);
     }
@@ -921,7 +939,7 @@ fn open_and_inclusive_range_forms_parse() {
         );
     }
     // An open end closes at `)`, `]`, `,` and `:`.
-    parse_ok("f(2.., 3)\nxs[2..]\nfor i in 5..:\n    pass\n");
+    parse_ok("f(2.., 3)\nxs[2..]\nfor i in 5.. {}\n");
 }
 
 /// TICKET-253 -- a range has two bounds; the step lives in `.by(step)`.

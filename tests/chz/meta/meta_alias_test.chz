@@ -3,8 +3,10 @@
 
 import meta from std
 
-fn quoted() -> meta.Expr:
+fn quoted() -> meta.Expr {
     return @quote: 1 + 2
+}
 
-test fn the_std_namespace_import_names_the_quote_types():
+test fn the_std_namespace_import_names_the_quote_types() {
     assert quoted().to_source() == "1 + 2"
+}

@@ -132,21 +132,27 @@ fn rendezvous_wait_recv_arms_do_not_wake_each_other() {
 #[test]
 fn rendezvous_send_blocks_until_a_receiver_arrives() {
     let src = "\
-fn main():
+fn main() {
     ch := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             i := 0
-            while i < 3:
+            while i < 3 {
                 ch.send(i)
                 print(\"sent {i}\")
                 i = i + 1
-        spawn:
+            }
+        }
+        spawn {
             i := 0
-            while i < 3:
+            while i < 3 {
                 v := ch.recv()
                 print(\"got {v}\")
                 i = i + 1
+            }
+        }
+    }
+}
 
 main()
 ";
@@ -704,7 +710,7 @@ fn mn_park_wait_one_closed_one_live_requeues_to_take_the_closed_arm() {
 /// RED without the fix. It is a RATE, not a fixed count; quote the range, not a single number.
 #[test]
 fn wait_park_close_race_no_spurious_deadlock_parallel() {
-    let src = "fn w(a: Channel[int]):\n    r := recover:\n        wait:\n            v := a.recv(): print(\"got\", v)\n    print(\"waiter done\")\nfn main():\n    a := Channel[int]()\n    parallel:\n        spawn w(a)\n        spawn: a.close()\n    print(\"end\")\nmain()\n";
+    let src = "fn w(a: Channel[int]) {\n    r := recover {\n        wait {\n            v := a.recv(): print(\"got\", v)\n        }\n    }\n    print(\"waiter done\")\n}\nfn main() {\n    a := Channel[int]()\n    parallel {\n        spawn w(a)\n        spawn: a.close()\n    }\n    print(\"end\")\n}\nmain()\n";
     let mut failures = Vec::new();
     for i in 0..200 {
         match run_capture(src) {

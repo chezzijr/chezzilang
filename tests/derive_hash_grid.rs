@@ -39,55 +39,57 @@ fn derive_hash_grid() {
     for (tag, src, want) in [
         (
             "ok_struct",
-            format!("{HEAD}struct U(Hashable):\n    id: int\nprint(U(1).hash())\n"),
+            format!("{HEAD}struct U(Hashable) {{\n    id: int\n}}\nprint(U(1).hash())\n"),
             Want::Ok,
         ),
         (
             "ok_tuple",
-            format!("{HEAD}struct U(Hashable):\n    t: (int, str)\nprint(U((1, \"a\")).hash())\n"),
+            format!(
+                "{HEAD}struct U(Hashable) {{\n    t: (int, str)\n}}\nprint(U((1, \"a\")).hash())\n"
+            ),
             Want::Ok,
         ),
         (
             "ok_bounded_generic",
-            format!("{HEAD}struct U[T: Hashable](Hashable):\n    v: T\nprint(U(1).hash())\n"),
+            format!("{HEAD}struct U[T: Hashable](Hashable) {{\n    v: T\n}}\nprint(U(1).hash())\n"),
             Want::Ok,
         ),
         (
             "reject_float",
-            format!("{HEAD}struct U(Hashable):\n    x: float\nprint(U(1.5).hash())\n"),
+            format!("{HEAD}struct U(Hashable) {{\n    x: float\n}}\nprint(U(1.5).hash())\n"),
             Want::Err("field 'x' is not Hashable"),
         ),
         (
             "reject_list",
-            format!("{HEAD}struct U(Hashable):\n    x: List[int]\nprint(U([1]).hash())\n"),
+            format!("{HEAD}struct U(Hashable) {{\n    x: List[int]\n}}\nprint(U([1]).hash())\n"),
             Want::Err("field 'x' is not Hashable"),
         ),
         (
             "reject_optional",
-            format!("{HEAD}struct U(Hashable):\n    x: int?\nprint(U(?1).hash())\n"),
+            format!("{HEAD}struct U(Hashable) {{\n    x: int?\n}}\nprint(U(?1).hash())\n"),
             Want::Err("field 'x' is not Hashable"),
         ),
         (
             "reject_unbounded_generic",
-            format!("{HEAD}struct U[T](Hashable):\n    v: T\nprint(U(1).hash())\n"),
+            format!("{HEAD}struct U[T](Hashable) {{\n    v: T\n}}\nprint(U(1).hash())\n"),
             Want::Err("field 'v' is not Hashable"),
         ),
         (
             "reject_enum",
-            format!("{HEAD}enum U(Hashable):\n    A(int)\n    B\nprint(U.A(1).hash())\n"),
+            format!("{HEAD}enum U(Hashable) {{\n    A(int)\n    B\n}}\nprint(U.A(1).hash())\n"),
             Want::Err("missing method 'hash'"),
         ),
         (
             "reject_custom_eq",
             format!(
-                "{HEAD}struct U(Hashable):\n    x: int\n    fn eq(self, other: U) -> bool:\n        return self.x == other.x\nprint(U(1).hash())\n"
+                "{HEAD}struct U(Hashable) {{\n    x: int\n    fn eq(self, other: U) -> bool {{\n        return self.x == other.x\n    }}\n}}\nprint(U(1).hash())\n"
             ),
             Want::Err("a custom `eq` needs a custom `hash`"),
         ),
         (
             "ok_custom_eq_and_hash",
             format!(
-                "{HEAD}struct U(Hashable):\n    x: int\n    fn eq(self, other: U) -> bool:\n        return self.x == other.x\n    fn hash(self) -> int:\n        return self.x\nprint(U(1).hash())\n"
+                "{HEAD}struct U(Hashable) {{\n    x: int\n    fn eq(self, other: U) -> bool {{\n        return self.x == other.x\n    }}\n    fn hash(self) -> int {{\n        return self.x\n    }}\n}}\nprint(U(1).hash())\n"
             ),
             Want::Ok,
         ),

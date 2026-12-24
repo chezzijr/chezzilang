@@ -5,43 +5,54 @@
 import Iterator from std.iter
 
 # A finite iterator: yields 0, 1, 2, 3, 4.
-struct Counter(Iterator[int]):
+struct Counter(Iterator[int]) {
     n: int
     limit: int
-    fn next(self) -> int?:
-        if self.n >= self.limit:
+    fn next(self) -> int? {
+        if self.n >= self.limit {
             return None
+        }
         v := self.n
         self.n = self.n + 1
         return ?v
+    }
+}
 
 # An INFINITE iterator: the Fibonacci sequence. Only a `break` stops it — proof that
 # iteration is lazy (next() is called per step, never materialized up front).
-struct Fib(Iterator[int]):
+struct Fib(Iterator[int]) {
     a: int
     b: int
-    fn next(self) -> int?:
+    fn next(self) -> int? {
         v := self.a
         nb := self.a + self.b
         self.a = self.b
         self.b = nb
         return ?v
+    }
+}
 
-fn main():
+fn main() {
     print("counter:")
-    for x in Counter(0, 5):
+    for x in Counter(0, 5) {
         print(x)
+    }
 
     print("evens (continue):")
-    for x in Counter(0, 6):
-        if x % 2 == 1:
+    for x in Counter(0, 6) {
+        if x % 2 == 1 {
             continue
+        }
         print(x)
+    }
 
     print("fib < 50 (break):")
-    for f in Fib(0, 1):
-        if f >= 50:
+    for f in Fib(0, 1) {
+        if f >= 50 {
             break
+        }
         print(f)
+    }
+}
 
 main()

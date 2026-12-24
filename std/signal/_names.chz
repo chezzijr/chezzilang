@@ -4,7 +4,7 @@
 # with the rest of `std.signal` (measured: 1.5 ms of startup, not 7).
 
 # An OS signal. Each value has a short name too: `signal.INT` is `signal.Signal.INT`.
-enum Signal:
+enum Signal {
     # the terminal is gone
     HUP
     # Ctrl-C
@@ -27,6 +27,7 @@ enum Signal:
     CONT
     # Ctrl-Z
     TSTP
+}
 
 # `Signal.HUP`
 HUP: const Signal = Signal.HUP

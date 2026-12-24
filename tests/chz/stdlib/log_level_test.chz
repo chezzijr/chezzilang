@@ -2,18 +2,22 @@
 
 import std.log
 
-test fn levels_sort_from_debug_to_error():
+test fn levels_sort_from_debug_to_error() {
     want := [log.Level.Debug, log.Level.Info, log.Level.Warn, log.Level.Error]
     assert [want[3], want[0], want[2], want[1]].sorted() == want
     assert log.Level.Debug < log.Level.Info and not (log.Level.Error < log.Level.Warn)
+}
 
-test fn a_level_prints_as_its_log_name():
+test fn a_level_prints_as_its_log_name() {
     assert "{log.Level.Error}" == "ERROR"
     assert log.format_line(log.Level.Warn, "x") == "WARN x"
+}
 
-test fn a_level_is_a_map_key():
+test fn a_level_is_a_map_key() {
     counts := {log.Level.Info: 1, log.Level.Warn: 2}
     assert counts[log.Level.Warn] == 2
+}
 
-test fn the_default_minimum_is_info():
+test fn the_default_minimum_is_info() {
     assert log.new().min_level == log.Level.Info
+}

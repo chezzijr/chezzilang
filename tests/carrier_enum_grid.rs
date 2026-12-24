@@ -14,12 +14,14 @@ mod grid_cell;
 use grid_cell::{Cell, Expect, run_grid};
 
 /// The two user enums, shaped like the prelude's carriers.
-const ENUMS: &str = "enum Opt1[T]:
+const ENUMS: &str = "enum Opt1[T] {
     Som(T)
     Non
-enum Res2[T, E]:
+}
+enum Res2[T, E] {
     Okk(T)
     Errr(E)
+}
 ";
 
 /// The two variant imports, shaped like the prelude's.
@@ -194,14 +196,14 @@ fn carrier_enum_grid() {
         c,
         // U10 (TICKET-259): the read is rejected as a type before any pin.
         "C7 not pinned by a later use",
-        "fn main():\n    f := Som\n    print(f(3))\nmain()\n",
+        "fn main() {\n    f := Som\n    print(f(3))\n}\nmain()\n",
         None,
         Rejects("is a type, not a value"),
     );
     twin(
         c,
         "C8 unpinned value",
-        "fn main():\n    f := Som\n    print(1)\nmain()\n",
+        "fn main() {\n    f := Som\n    print(1)\n}\nmain()\n",
         None,
         Rejects("is a type, not a value"),
     );
@@ -210,29 +212,29 @@ fn carrier_enum_grid() {
     twin(
         c,
         "C9 bare pattern",
-        "v: Opt1[int] = Som(3)\nmatch v:\n    Som(n): print(n)\n    Non: print(0)\n",
-        Some("v: int? = ?3\nmatch v:\n    ?n: print(n)\n    None: print(0)\n"),
+        "v: Opt1[int] = Som(3)\nmatch v {\n    Som(n): print(n)\n    Non: print(0)\n}\n",
+        Some("v: int? = ?3\nmatch v {\n    ?n: print(n)\n    None: print(0)\n}\n"),
         Prints("3"),
     );
     twin(
         c,
         "C10 qualified pattern",
-        "v: Opt1[int] = Som(3)\nmatch v:\n    Opt1.Som(n): print(n)\n    Opt1.Non: print(0)\n",
+        "v: Opt1[int] = Som(3)\nmatch v {\n    Opt1.Som(n): print(n)\n    Opt1.Non: print(0)\n}\n",
         None,
         Prints("3"),
     );
     twin(
         c,
         "C11 two-parameter pattern",
-        "r: Res2[int, str] = Errr(\"e\")\nmatch r:\n    Okk(n): print(n)\n    Errr(e): print(e)\n",
-        Some("r: int!str = !\"e\"\nmatch r:\n    ?n: print(n)\n    !e: print(e)\n"),
+        "r: Res2[int, str] = Errr(\"e\")\nmatch r {\n    Okk(n): print(n)\n    Errr(e): print(e)\n}\n",
+        Some("r: int!str = !\"e\"\nmatch r {\n    ?n: print(n)\n    !e: print(e)\n}\n"),
         Prints("e"),
     );
     twin(
         c,
         "C12 exhaustiveness",
-        "v: Opt1[int] = Som(3)\nmatch v:\n    Som(n): print(n)\n",
-        Some("v: int? = ?3\nmatch v:\n    ?n: print(n)\n"),
+        "v: Opt1[int] = Som(3)\nmatch v {\n    Som(n): print(n)\n}\n",
+        Some("v: int? = ?3\nmatch v {\n    ?n: print(n)\n}\n"),
         RejectsAs(
             "non-exhaustive match on Opt1: missing Non",
             "non-exhaustive match on int?: missing None",
@@ -241,8 +243,8 @@ fn carrier_enum_grid() {
     twin(
         c,
         "C13 exhaustiveness, two parameters",
-        "r: Res2[int, str] = Okk(1)\nmatch r:\n    Okk(n): print(n)\n",
-        Some("r: int!str = ?1\nmatch r:\n    ?n: print(n)\n"),
+        "r: Res2[int, str] = Okk(1)\nmatch r {\n    Okk(n): print(n)\n}\n",
+        Some("r: int!str = ?1\nmatch r {\n    ?n: print(n)\n}\n"),
         RejectsAs(
             "non-exhaustive match on Res2: missing Errr",
             "non-exhaustive match on int!str: missing !_",
@@ -251,9 +253,9 @@ fn carrier_enum_grid() {
     twin(
         c,
         "C14 nested",
-        "w: Opt1[Opt1[int]] = Som(Non)\nmatch w:\n    Som(Non): print(1)\n    Som(Som(n)): print(n)\n    Non: print(0)\n",
+        "w: Opt1[Opt1[int]] = Som(Non)\nmatch w {\n    Som(Non): print(1)\n    Som(Som(n)): print(n)\n    Non: print(0)\n}\n",
         Some(
-            "w: int?? = ?None\nmatch w:\n    ?None: print(1)\n    ?(?n): print(n)\n    None: print(0)\n",
+            "w: int?? = ?None\nmatch w {\n    ?None: print(1)\n    ?(?n): print(n)\n    None: print(0)\n}\n",
         ),
         Prints("1"),
     );
@@ -287,7 +289,7 @@ fn carrier_enum_grid() {
         c,
         "C18 the payload hint is a seed only",
         "x: Opt1[Opt1[int]] = Som(5)\n",
-        Some("fn have(n: int) -> int?:\n    return ?n\nx: int?? = have(5)\n"),
+        Some("fn have(n: int) -> int? {\n    return ?n\n}\nx: int?? = have(5)\n"),
         RejectsAs(
             "cannot assign Opt1[int] to variable of type Opt1[Opt1[int]]",
             "cannot assign int? to variable of type int??",
@@ -304,8 +306,8 @@ fn carrier_enum_grid() {
     twin(
         c,
         "C19 nested witness",
-        "w: Opt1[Opt1[int]] = Som(Non)\nmatch w:\n    Som(Som(n)): print(n)\n    Non: print(0)\n",
-        Some("w: int?? = ?None\nmatch w:\n    ?(?n): print(n)\n    None: print(0)\n"),
+        "w: Opt1[Opt1[int]] = Som(Non)\nmatch w {\n    Som(Som(n)): print(n)\n    Non: print(0)\n}\n",
+        Some("w: int?? = ?None\nmatch w {\n    ?(?n): print(n)\n    None: print(0)\n}\n"),
         RejectsAs(
             "pattern `Som(Non)` is not covered",
             "pattern `?None` is not covered",
@@ -314,8 +316,8 @@ fn carrier_enum_grid() {
     twin(
         c,
         "C20 nested witness, two parameters",
-        "r: Res2[Res2[int, str], str] = Okk(Errr(\"x\"))\nmatch r:\n    Okk(Okk(n)): print(n)\n    Errr(e): print(e)\n",
-        Some("r: (int!str)!str = ?(!\"x\")\nmatch r:\n    ?(?n): print(n)\n    !e: print(e)\n"),
+        "r: Res2[Res2[int, str], str] = Okk(Errr(\"x\"))\nmatch r {\n    Okk(Okk(n)): print(n)\n    Errr(e): print(e)\n}\n",
+        Some("r: (int!str)!str = ?(!\"x\")\nmatch r {\n    ?(?n): print(n)\n    !e: print(e)\n}\n"),
         RejectsAs(
             "pattern `Okk(Errr(_))` is not covered",
             "pattern `?(!_)` is not covered",
@@ -340,7 +342,7 @@ fn carrier_enum_grid() {
     twin(
         c,
         "C23 alias pattern",
-        "type F = Opt1[int]\nv: F = Opt1.Som(3)\nmatch v:\n    F.Som(n): print(n)\n    F.Non: print(0)\n",
+        "type F = Opt1[int]\nv: F = Opt1.Som(3)\nmatch v {\n    F.Som(n): print(n)\n    F.Non: print(0)\n}\n",
         None,
         Prints("3"),
     );
@@ -369,22 +371,22 @@ fn carrier_enum_grid() {
         c,
         "C27 module-qualified alias",
         "type Tone = Opt1[int]\n",
-        "import lib\nprint(lib.Tone.Som(1), lib.Tone.Non)\nv: lib.Tone = lib.Tone.Som(3)\nmatch v:\n    lib.Tone.Som(n): print(n)\n    lib.Tone.Non: print(0)\n",
+        "import lib\nprint(lib.Tone.Som(1), lib.Tone.Non)\nv: lib.Tone = lib.Tone.Som(3)\nmatch v {\n    lib.Tone.Som(n): print(n)\n    lib.Tone.Non: print(0)\n}\n",
         PrintsAs("Som(1) Non\n3", "1 None\n3"),
     );
     twin_lib(
         c,
         "C28 from-imported alias",
         "type Tone = Opt1[int]\n",
-        "import Tone from lib\nprint(Tone.Som(1), Tone.Non)\nv: Tone = Tone.Som(3)\nmatch v:\n    Tone.Som(n): print(n)\n    Tone.Non: print(0)\n",
+        "import Tone from lib\nprint(Tone.Som(1), Tone.Non)\nv: Tone = Tone.Som(3)\nmatch v {\n    Tone.Som(n): print(n)\n    Tone.Non: print(0)\n}\n",
         PrintsAs("Som(1) Non\n3", "1 None\n3"),
     );
     twin(
         c,
         "C29 a protocol-bound miss reads the method table",
-        "protocol Default:\n    fn default() -> Self\nfn mk[T: Default]() -> T:\n    return T.default()\nx := mk[Opt1[int]]()\n",
+        "protocol Default {\n    fn default() -> Self\n}\nfn mk[T: Default]() -> T {\n    return T.default()\n}\nx := mk[Opt1[int]]()\n",
         Some(
-            "protocol Default:\n    fn default() -> Self\nfn mk[T: Default]() -> T:\n    return T.default()\nx := mk[int?]()\n",
+            "protocol Default {\n    fn default() -> Self\n}\nfn mk[T: Default]() -> T {\n    return T.default()\n}\nx := mk[int?]()\n",
         ),
         Rejects("does not satisfy Default"),
     );
@@ -392,7 +394,7 @@ fn carrier_enum_grid() {
     // --- variant import (user enums only) -----------------------------------------------------
     let pre = |body: &str| format!("{ENUMS}{IMPORTS}{body}");
     let enums = |body: &str| format!("{ENUMS}{body}");
-    const COLOR: &str = "enum Color:\n    Red\n    Green\n";
+    const COLOR: &str = "enum Color {\n    Red\n    Green\n}\n";
     only(
         c,
         "V1 a variant that is not imported stays qualified",
@@ -404,7 +406,7 @@ fn carrier_enum_grid() {
         "V2 a variant import and a same-named fn clash",
         &[(
             "main.chz",
-            &enums("import Som from Opt1\nfn Som(x: int) -> int:\n    return x\n"),
+            &enums("import Som from Opt1\nfn Som(x: int) -> int {\n    return x\n}\n"),
         )],
         Rejects("'Som' is already imported"),
     );
@@ -413,7 +415,7 @@ fn carrier_enum_grid() {
         "V3 a local shadows an imported variant",
         &[(
             "main.chz",
-            &pre("fn main():\n    Non := 5\n    print(Non)\nmain()\n"),
+            &pre("fn main() {\n    Non := 5\n    print(Non)\n}\nmain()\n"),
         )],
         Prints("5"),
     );
@@ -434,7 +436,7 @@ fn carrier_enum_grid() {
         "V5 unknown variant",
         &[(
             "main.chz",
-            "enum Color:\n    Red\nimport Purple from Color\n",
+            "enum Color {\n    Red\n}\nimport Purple from Color\n",
         )],
         Rejects("enum 'Color' has no variant 'Purple'"),
     );
@@ -443,14 +445,14 @@ fn carrier_enum_grid() {
         "V6 an aliased variant import",
         &[(
             "main.chz",
-            "enum Color:\n    Red\nimport Red as R from Color\nprint(R)\n",
+            "enum Color {\n    Red\n}\nimport Red as R from Color\nprint(R)\n",
         )],
         Prints("Red"),
     );
     only(
         c,
         "V7 a struct is not an import source",
-        &[("main.chz", "struct S:\n    n: int\nimport X from S\n")],
+        &[("main.chz", "struct S {\n    n: int\n}\nimport X from S\n")],
         Rejects("cannot find module 'S'"),
     );
     only(
@@ -461,8 +463,8 @@ fn carrier_enum_grid() {
                 "main.chz",
                 "import geo from lib\nimport Point from geo\nprint(geo(), Point(x=2).x)\n",
             ),
-            ("lib.chz", "fn geo() -> int:\n    return 1\n"),
-            ("geo.chz", "struct Point:\n    x: int\n"),
+            ("lib.chz", "fn geo() -> int {\n    return 1\n}\n"),
+            ("geo.chz", "struct Point {\n    x: int\n}\n"),
         ],
         Prints("1 2"),
     );
@@ -472,10 +474,10 @@ fn carrier_enum_grid() {
         &[
             (
                 "main.chz",
-                "a: int? = ?1\nb: int? = None\nc: int!str = ?2\nd: int!str = !\"x\"\nprint(a, b, c, d)\nv: int? = ?3\nmatch v:\n    ?n: print(n)\n    None: print(0)\n",
+                "a: int? = ?1\nb: int? = None\nc: int!str = ?2\nd: int!str = !\"x\"\nprint(a, b, c, d)\nv: int? = ?3\nmatch v {\n    ?n: print(n)\n    None: print(0)\n}\n",
             ),
-            ("Option.chz", "fn helper() -> int:\n    return 7\n"),
-            ("Result.chz", "fn helper() -> int:\n    return 8\n"),
+            ("Option.chz", "fn helper() -> int {\n    return 7\n}\n"),
+            ("Result.chz", "fn helper() -> int {\n    return 8\n}\n"),
         ],
         Prints("1 None 2 !x\n3"),
     );
@@ -484,7 +486,7 @@ fn carrier_enum_grid() {
         "V10 a user fn named like a removed name is an ordinary fn (only keywords are reserved)",
         &[(
             "main.chz",
-            "fn Some(x: int) -> int:\n    return x + 1\nprint(Some(1))\n",
+            "fn Some(x: int) -> int {\n    return x + 1\n}\nprint(Some(1))\n",
         )],
         Prints("2"),
     );
@@ -493,7 +495,7 @@ fn carrier_enum_grid() {
         "V11 nothing shadows None",
         &[(
             "main.chz",
-            "None := 5\nprint(None)\nfn main():\n    None := 3\n    print(None)\nmain()\n",
+            "None := 5\nprint(None)\nfn main() {\n    None := 3\n    print(None)\n}\nmain()\n",
         )],
         Rejects("reserved keyword"),
     );
@@ -502,7 +504,7 @@ fn carrier_enum_grid() {
         "V12 a user variant named like a carrier variant stays qualified",
         &[(
             "main.chz",
-            "enum E:\n    Some(int)\n    Other\nprint(E.Some(1))\nv: int? = ?2\nprint(v)\n",
+            "enum E {\n    Some(int)\n    Other\n}\nprint(E.Some(1))\nv: int? = ?2\nprint(v)\n",
         )],
         Prints("Some(1)\n2"),
     );
@@ -511,7 +513,7 @@ fn carrier_enum_grid() {
         "V13 an explicit import may bind a removed name",
         &[(
             "main.chz",
-            "enum Mine:\n    Some(int)\n    Nada\nimport Some, Nada from Mine\nmatch Some(4):\n    Some(n): print(n)\n    Nada: print(0)\n",
+            "enum Mine {\n    Some(int)\n    Nada\n}\nimport Some, Nada from Mine\nmatch Some(4) {\n    Some(n): print(n)\n    Nada: print(0)\n}\n",
         )],
         Prints("4"),
     );
@@ -522,7 +524,7 @@ fn carrier_enum_grid() {
             ("main.chz", "import f from lib\nprint(f(), f(?2))\n"),
             (
                 "lib.chz",
-                "fn f(x: int? = None) -> int:\n    return x ?? 7\n",
+                "fn f(x: int? = None) -> int {\n    return x ?? 7\n}\n",
             ),
         ],
         Prints("7 2"),
@@ -532,7 +534,7 @@ fn carrier_enum_grid() {
         "V15 None stays an inline default",
         &[(
             "main.chz",
-            "fn conv[T](a: int, b: T? = None, c: int = 0) -> int:\n    return a + c\nprint(conv[int](1, c=2), conv[int](1))\n",
+            "fn conv[T](a: int, b: T? = None, c: int = 0) -> int {\n    return a + c\n}\nprint(conv[int](1, c=2), conv[int](1))\n",
         )],
         Prints("3 1"),
     );
@@ -544,7 +546,7 @@ fn carrier_enum_grid() {
                 "main.chz",
                 &format!("{COLOR}import Red from lib\nimport Red, Green from Color\n"),
             ),
-            ("lib.chz", "fn Red() -> int:\n    return 1\n"),
+            ("lib.chz", "fn Red() -> int {\n    return 1\n}\n"),
         ],
         Rejects("'Red' is already imported"),
     );
@@ -562,7 +564,7 @@ fn carrier_enum_grid() {
         "V18 an alias named after a builtin fn shadows it",
         &[(
             "main.chz",
-            "enum Color:\n    Red\nimport Red as print from Color\nx := print\nmatch x:\n    Color.Red: panic(\"red\")\n",
+            "enum Color {\n    Red\n}\nimport Red as print from Color\nx := print\nmatch x {\n    Color.Red: panic(\"red\")\n}\n",
         )],
         Rejects("red"),
     );
@@ -581,7 +583,7 @@ fn carrier_enum_grid() {
         &[(
             "main.chz",
             &enums(
-                "w: Opt1[Opt1[int]] = Opt1.Som(Opt1.Non)\nmatch w:\n    Opt1.Som(Opt1.Som(n)): print(n)\n    Opt1.Non: print(0)\n",
+                "w: Opt1[Opt1[int]] = Opt1.Som(Opt1.Non)\nmatch w {\n    Opt1.Som(Opt1.Som(n)): print(n)\n    Opt1.Non: print(0)\n}\n",
             ),
         )],
         Rejects("pattern `Opt1.Som(Opt1.Non)` is not covered"),
@@ -592,7 +594,7 @@ fn carrier_enum_grid() {
         &[(
             "main.chz",
             &enums(
-                "import Non from Opt1\nw: Opt1[Opt1[int]] = Opt1.Som(Non)\nmatch w:\n    Opt1.Som(Opt1.Som(n)): print(n)\n    Non: print(0)\n",
+                "import Non from Opt1\nw: Opt1[Opt1[int]] = Opt1.Som(Non)\nmatch w {\n    Opt1.Som(Opt1.Som(n)): print(n)\n    Non: print(0)\n}\n",
             ),
         )],
         Rejects("pattern `Opt1.Som(Opt1.Non)` is not covered"),

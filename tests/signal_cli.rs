@@ -132,14 +132,16 @@ const WAIT_ONE: &str = r#"
 import std.io
 import std.signal
 
-fn main():
+fn main() {
     ch := signal.notify([signal.INT, signal.TERM])
     defer print("cleanup")
     print("ready")
     io.flush()
-    match ch.recv():
+    match ch.recv() {
         ?s: print("got {s}")
         !e: print(e.error())
+    }
+}
 main()
 "#;
 
@@ -189,9 +191,10 @@ _ := signal.notify([signal.USR1]).recv()
 import std.io
 import std.signal
 r := recover: signal.ignore([signal.INT, signal.KILL])
-match r:
+match r {
     ?_: panic("no fault")
-    !_: pass
+    !_ {}
+}
 print("ready")
 io.flush()
 _ := signal.notify([signal.USR1]).recv()
@@ -215,16 +218,18 @@ fn a_signal_from_another_process_before_reset_is_delivered() {
 import std.os
 import std.process
 import std.signal
-fn spin():
+fn spin() {
     x := 0
-    while true: x = (x + 1) % 1000003
-for _ in 0..32: spawn spin()
+    while true { x = (x + 1) % 1000003 }
+}
+for _ in 0..32 { spawn spin() }
 got := 0
-for _ in 0..100:
+for _ in 0..100 {
     ch := signal.notify([signal.TERM])
     _ := process.run("kill -TERM $PPID")
     signal.reset([signal.TERM])
     got += [s for s in ch].len()
+}
 print(got >= 95)
 os.exit(0)
 "#;
@@ -260,26 +265,33 @@ import std.io
 import std.net
 import std.signal
 
-fn hello(q: http.Request) -> http.Response:
+fn hello(q: http.Request) -> http.Response {
     return http.text(200, "hello " + q.path)
+}
 
-fn stop(l: net.Listener, ch: Channel[signal.Signal]):
+fn stop(l: net.Listener, ch: Channel[signal.Signal]) {
     _ := ch.recv()
     l.close()
+}
 
-fn main():
-    match net.listen("127.0.0.1:0"):
-        ?l:
+fn main() {
+    match net.listen("127.0.0.1:0") {
+        ?l {
             ch := signal.notify([signal.TERM])
             spawn stop(l, ch)
-            match l.addr():
+            match l.addr() {
                 ?a: print(a)
                 !e: print(e.error())
+            }
             io.flush()
-            match http.serve(l, hello):
+            match http.serve(l, hello) {
                 ?_: print("closed")
                 !e: print("serve: " + e.error())
+            }
+        }
         !e: print(e.error())
+    }
+}
 main()
 "#;
     for threads in ["1", "4"] {
@@ -308,13 +320,16 @@ import std.process
 import std.signal
 _ := signal.notify([signal.USR1])
 signal.ignore([signal.HUP])
-for s in ["USR1", "HUP"]:
-    match process.run("kill -{s} $$; echo alive"):
+for s in ["USR1", "HUP"] {
+    match process.run("kill -{s} $$; echo alive") {
         ?r: print(s, r.code, r.stdout.decode_lossy().trim())
         !e: print(e.error())
-match process.run("kill -HUP $PPID"):
+    }
+}
+match process.run("kill -HUP $PPID") {
     ?_: print("end")
     !e: print(e.error())
+}
 "#;
     let (out, err, status) = start(src, "4").end();
     assert_eq!(
@@ -334,12 +349,14 @@ fn calls_program(before: &str, program: &str, args: &[&str]) -> String {
         r#"
 import std.process
 import std.signal
-fn main():
+fn main() {{
     {before}
-    match process.call({program:?}, {args:?}):
+    match process.call({program:?}, {args:?}) {{
         ?n: print("returned {{n}}")
         !e: print(e.error())
+    }}
     print("after")
+}}
 main()
 "#
     )
@@ -377,9 +394,10 @@ import std.io
 import std.process
 print("ready")
 io.flush()
-match process.call("sleep", ["2"], extra_env={"PATH": "/usr/bin:/bin"}):
+match process.call("sleep", ["2"], extra_env={"PATH": "/usr/bin:/bin"}) {
     ?n: print("returned {n}")
     !e: print(e.error())
+}
 "#;
     for i in 0..40 {
         let mut p = start(src, "1");
@@ -477,15 +495,19 @@ fn two_calls_at_once_share_the_rule() {
         format!(
             r#"
 import std.process
-fn run(script: str):
-    match process.call("sh", ["-c", script]):
+fn run(script: str) {{
+    match process.call("sh", ["-c", script]) {{
         ?n: print("returned {{n}}")
         !e: print(e.error())
-fn main():
-    parallel:
+    }}
+}}
+fn main() {{
+    parallel {{
         spawn: run("exit 0")
         spawn: run("sleep 0.3; {second}")
+    }}
     print("after")
+}}
 main()
 "#
         )

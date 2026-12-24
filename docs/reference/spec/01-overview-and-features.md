@@ -235,37 +235,46 @@ compile-time error or run-time fault guards it.
 ### Syntax sketch
 
 ```chezzi
-fn add(a: int, b: int) -> int:        # explicit params; '-> T' optional (inferred from body)
+fn add(a: int, b: int) -> int {        # explicit params; '-> T' optional (inferred from body)
     return a + b
+}
 
 name := "chezzi"
 print("hi {name}")                     # interpolation
 
-struct Point:
+struct Point {
     x: int
     y: int
-    fn dist(self) -> float:            # struct method (needs: import std.math)
+    fn dist(self) -> float {            # struct method (needs: import std.math)
         return math.sqrt((self.x*self.x + self.y*self.y).to_float())
+    }
+}
 
-enum Shape:
+enum Shape {
     Circle(int)
     Square(int)
+}
 
-fn area(s: Shape) -> float:
-    match s:                           # pattern matching, exhaustive
-        Circle(r): return 3.14 * r * r
-        Square(n): return (n * n).to_float()
+fn area(s: Shape) -> float {
+    match s {                           # pattern matching, exhaustive
+        Circle(r) { return 3.14 * r * r }
+        Square(n) { return (n * n).to_float() }
+    }
+}
 
-fn safe_div(a: int, b: int) -> int!:
-    if b == 0:
+fn safe_div(a: int, b: int) -> int! {
+    if b == 0 {
         return !"divide by zero"
+    }
     return ?(a / b)
+}
 
-fn main() -> int!:                     # must return `T!E` or `T?` to use `?` — no `fn main` exception
+fn main() -> int! {                     # must return `T!E` or `T?` to use `?` — no `fn main` exception
     r := safe_div(10, 2)?              # ? propagates the error to main's return
     nums := [x * 10 for x in [1, 2, 3, 4] if x % 2 == 0]   # list comprehension: [20, 40]
     print(nums)
     return ?0
+}
 
 main()                                 # no auto-entry — `main` is a normal fn you call yourself
                                        #   (its returned error would auto-raise at top level, rc=1)

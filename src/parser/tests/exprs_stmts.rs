@@ -20,11 +20,11 @@ fn in_expr_parses_as_binary() {
 #[test]
 fn for_in_still_parses() {
     // `in` as an operator must NOT break `for x in xs:` or `for x in 0..3:`.
-    match only("for x in xs:\n    print(x)\n") {
+    match only("for x in xs {\n    print(x)\n}\n") {
         StmtKind::For { .. } => {}
         other => panic!("expected For, got {other:?}"),
     }
-    match only("for x in 0..3:\n    print(x)\n") {
+    match only("for x in 0..3 {\n    print(x)\n}\n") {
         StmtKind::For { .. } => {}
         other => panic!("expected For, got {other:?}"),
     }
@@ -54,7 +54,7 @@ fn compound_assign_parses() {
 #[test]
 fn parses_extern_block() {
     match only(
-        "extern \"libm.so.6\":\n    fn cos(x: float) -> float\n    fn sqrt(x: float) -> float\n",
+        "extern \"libm.so.6\" {\n    fn cos(x: float) -> float\n    fn sqrt(x: float) -> float\n}\n",
     ) {
         StmtKind::Extern { lib, fns } => {
             assert_eq!(lib, "libm.so.6");
@@ -72,7 +72,7 @@ fn parses_extern_block() {
 
 #[test]
 fn parses_extern_void_return() {
-    match only("extern \"libc.so.6\":\n    fn srand(seed: int)\n") {
+    match only("extern \"libc.so.6\" {\n    fn srand(seed: int)\n}\n") {
         StmtKind::Extern { lib, fns } => {
             assert_eq!(lib, "libc.so.6");
             assert_eq!(fns.len(), 1);
@@ -84,20 +84,20 @@ fn parses_extern_void_return() {
 }
 
 #[test]
-fn extern_braces_is_error() {
-    // Chezzi has no brace blocks; `extern "x" {` must not parse.
-    parse_err("extern \"libc.so.6\" {\n    fn strlen(s: str) -> int\n}\n");
+fn extern_colon_block_is_error() {
+    // Blocks use braces; the old `extern "x":` form must not parse.
+    parse_err("extern \"libc.so.6\":\n    fn strlen(s: str) -> int\n");
 }
 
 #[test]
 fn extern_requires_string_lib() {
-    parse_err("extern libc:\n    fn strlen(s: str) -> int\n");
+    parse_err("extern libc {\n    fn strlen(s: str) -> int\n}\n");
 }
 
 /// TICKET-217: a bare `...` as the last extern param marks a C variadic function.
 #[test]
 fn extern_bare_ellipsis_parses() {
-    match only("extern \"libc\":\n    fn printf(fmt: str, ...) -> int\n") {
+    match only("extern \"libc\" {\n    fn printf(fmt: str, ...) -> int\n}\n") {
         StmtKind::Extern { fns, .. } => {
             assert_eq!(fns[0].params.len(), 1);
             assert!(fns[0].c_variadic);
@@ -108,7 +108,7 @@ fn extern_bare_ellipsis_parses() {
 
 #[test]
 fn bare_ellipsis_rejected_outside_extern() {
-    let e = parse_err("fn f(a: int, ...):\n    pass\n");
+    let e = parse_err("fn f(a: int, ...) {}\n");
     assert!(
         e.to_string()
             .contains("only allowed as the last parameter of an extern fn"),
@@ -118,7 +118,7 @@ fn bare_ellipsis_rejected_outside_extern() {
 
 #[test]
 fn bare_ellipsis_must_be_last_in_extern() {
-    let e = parse_err("extern \"libc\":\n    fn g(..., a: int)\n");
+    let e = parse_err("extern \"libc\" {\n    fn g(..., a: int)\n}\n");
     assert!(
         e.to_string()
             .contains("must be the last parameter of an extern fn"),
@@ -128,7 +128,7 @@ fn bare_ellipsis_must_be_last_in_extern() {
 
 #[test]
 fn parses_parallel_with_spawn_call() {
-    match only("parallel:\n    spawn worker(1)\n    spawn worker(2)\n") {
+    match only("parallel {\n    spawn worker(1)\n    spawn worker(2)\n}\n") {
         StmtKind::Parallel { body } => {
             assert_eq!(body.len(), 2);
             assert!(matches!(
@@ -146,7 +146,7 @@ fn parses_parallel_with_spawn_call() {
 
 #[test]
 fn parses_spawn_block_form() {
-    match only("parallel:\n    spawn:\n        x := 1\n        f(x)\n") {
+    match only("parallel {\n    spawn {\n        x := 1\n        f(x)\n    }\n}\n") {
         StmtKind::Parallel { body } => match &body[0].kind {
             StmtKind::Spawn(SpawnTarget::Block(b)) => assert_eq!(b.len(), 2),
             other => panic!("{other:?}"),
@@ -158,7 +158,7 @@ fn parses_spawn_block_form() {
 #[test]
 fn spawn_non_call_form1_rejected() {
     assert!(
-        parse_err("parallel:\n    spawn x + 1\n")
+        parse_err("parallel {\n    spawn x + 1\n}\n")
             .message
             .contains("spawn requires a function or method call")
     );
@@ -166,7 +166,7 @@ fn spawn_non_call_form1_rejected() {
 
 #[test]
 fn parses_yield_statement() {
-    match only("fn g() -> Iterator[int]:\n    yield 1\n") {
+    match only("fn g() -> Iterator[int] {\n    yield 1\n}\n") {
         StmtKind::Fn(d) => {
             assert!(d.is_generator, "fn with yield must be a generator");
             assert!(matches!(d.body[0].kind, StmtKind::Yield(_)));
@@ -177,7 +177,7 @@ fn parses_yield_statement() {
 
 #[test]
 fn yield_in_nested_block_marks_generator() {
-    match only("fn g() -> Iterator[int]:\n    for i in 0..3:\n        yield i\n") {
+    match only("fn g() -> Iterator[int] {\n    for i in 0..3 {\n        yield i\n    }\n}\n") {
         StmtKind::Fn(d) => assert!(d.is_generator),
         other => panic!("{other:?}"),
     }
@@ -188,7 +188,7 @@ fn yield_inside_recover_block_marks_generator() {
     // A `yield` reachable only through a `recover:` expression block still makes the fn a
     // generator (the detection walk descends into recover blocks).
     match only(
-        "fn g() -> Iterator[int]:\n    x := recover:\n        yield 1\n        1\n    print(x)\n",
+        "fn g() -> Iterator[int] {\n    x := recover {\n        yield 1\n        1\n    }\n    print(x)\n}\n",
     ) {
         StmtKind::Fn(d) => assert!(
             d.is_generator,
@@ -200,7 +200,7 @@ fn yield_inside_recover_block_marks_generator() {
 
 #[test]
 fn fn_without_yield_is_not_generator() {
-    match only("fn f() -> int:\n    return 1\n") {
+    match only("fn f() -> int {\n    return 1\n}\n") {
         StmtKind::Fn(d) => assert!(!d.is_generator),
         other => panic!("{other:?}"),
     }
@@ -209,8 +209,7 @@ fn fn_without_yield_is_not_generator() {
 #[test]
 fn yield_in_nested_fn_does_not_mark_outer() {
     // The inner `fn` owns its yield; the outer must NOT be flagged a generator.
-    let src =
-        "fn outer() -> int:\n    fn inner() -> Iterator[int]:\n        yield 1\n    return 0\n";
+    let src = "fn outer() -> int {\n    fn inner() -> Iterator[int] {\n        yield 1\n    }\n    return 0\n}\n";
     match only(src) {
         StmtKind::Fn(d) => {
             assert!(!d.is_generator, "outer fn must not be a generator");
@@ -225,7 +224,7 @@ fn yield_in_nested_fn_does_not_mark_outer() {
 
 #[test]
 fn parses_wait_with_bind_assign_discard_and_else() {
-    let src = "wait:\n    v := orders.recv(): handle(v)\n    result = cancels.recv(): result = 1\n    _ := timer(500).recv(): on_timeout()\n    else: poll_miss()\n";
+    let src = "wait {\n    v := orders.recv(): handle(v)\n    result = cancels.recv() { result = 1 }\n    _ := timer(500).recv(): on_timeout()\n    else: poll_miss()\n}\n";
     match only(src) {
         StmtKind::Wait { arms, else_block } => {
             assert_eq!(arms.len(), 3);
@@ -254,7 +253,7 @@ fn parses_wait_with_bind_assign_discard_and_else() {
 fn parses_wait_bare_send_arm() {
     // A bare `ch.send(v):` arm (no `:=`/`=`) parses to `Send{chan, value}`: the parser decides
     // the shape.
-    let src = "wait:\n    v := ch.recv(): use(v)\n    out.send(7): done()\n";
+    let src = "wait {\n    v := ch.recv(): use(v)\n    out.send(7): done()\n}\n";
     match only(src) {
         StmtKind::Wait { arms, else_block } => {
             assert_eq!(arms.len(), 2);
@@ -274,7 +273,7 @@ fn parses_wait_bare_send_arm() {
 
 #[test]
 fn parses_wait_indented_arm_bodies() {
-    let src = "wait:\n    v := ch.recv():\n        print(v)\n        f(v)\n";
+    let src = "wait {\n    v := ch.recv() {\n        print(v)\n        f(v)\n    }\n}\n";
     match only(src) {
         StmtKind::Wait { arms, else_block } => {
             assert_eq!(arms.len(), 1);
@@ -288,7 +287,7 @@ fn parses_wait_indented_arm_bodies() {
 #[test]
 fn wait_arm_non_recv_rhs_rejected() {
     assert!(
-        parse_err("wait:\n    v := f(): g()\n")
+        parse_err("wait {\n    v := f(): g()\n}\n")
             .message
             .contains("a wait arm must be a recv (`v := ch.recv():`), a send (`ch.send(v):`)")
     );
@@ -298,22 +297,22 @@ fn wait_arm_non_recv_rhs_rejected() {
 fn wait_arm_send_shape_is_a_parse_error() {
     for (src, want) in [
         (
-            "wait:\n    ch.send(): g()\n",
+            "wait {\n    ch.send(): g()\n}\n",
             "`send` in a wait arm takes one argument",
         ),
         (
-            "wait:\n    ch.send(1, 2): g()\n",
+            "wait {\n    ch.send(1, 2): g()\n}\n",
             "`send` in a wait arm takes one argument",
         ),
         (
-            "wait:\n    ch.send(v=1): g()\n",
+            "wait {\n    ch.send(v=1): g()\n}\n",
             "`send` in a wait arm takes one argument",
         ),
         (
-            "wait:\n    ch.try_send(1): g()\n",
+            "wait {\n    ch.try_send(1): g()\n}\n",
             "a wait arm must be a recv",
         ),
-        ("wait:\n    f(): g()\n", "a wait arm must be a recv"),
+        ("wait {\n    f(): g()\n}\n", "a wait arm must be a recv"),
     ] {
         let msg = parse_err(src).message;
         assert!(msg.contains(want), "{src:?}: {msg}");
@@ -322,17 +321,15 @@ fn wait_arm_send_shape_is_a_parse_error() {
 
 #[test]
 fn defer_non_call_rejected() {
-    assert!(
-        parse_err("defer x + 1\n").message.contains(
-            "defer requires a function or method call (`defer f(x)`) or a block (`defer:`)"
-        )
-    );
+    assert!(parse_err("defer x + 1\n").message.contains(
+        "defer requires a function or method call (`defer f(x)`) or a block (`defer { … }`)"
+    ));
 }
 
 #[test]
 fn wait_arm_recv_with_args_rejected() {
     assert!(
-        parse_err("wait:\n    v := ch.recv(5): g()\n")
+        parse_err("wait {\n    v := ch.recv(5): g()\n}\n")
             .message
             .contains("takes no arguments")
     );
@@ -342,7 +339,7 @@ fn wait_arm_recv_with_args_rejected() {
 fn parses_wait_arm_guards() {
     // `if <expr>` after the arm head: recv `:=`, `=`, `_ :=` and send arms. The guard is the
     // whole expression after `if`; the channel expr stops before it.
-    let src = "wait:\n    v := a.recv() if not paused: f(v)\n    n = b.recv() if ok: g()\n    _ := c.recv() if x > 1: h()\n    out.send(v) if ready: k()\n    w := d.recv(): m()\n";
+    let src = "wait {\n    v := a.recv() if not paused: f(v)\n    n = b.recv() if ok: g()\n    _ := c.recv() if x > 1: h()\n    out.send(v) if ready: k()\n    w := d.recv(): m()\n}\n";
     match only(src) {
         StmtKind::Wait { arms, else_block } => {
             assert_eq!(arms.len(), 5);
@@ -385,7 +382,7 @@ fn parses_wait_arm_guards() {
 #[test]
 fn wait_else_takes_no_guard() {
     assert!(
-        parse_err("wait:\n    v := a.recv(): f(v)\n    else if c: g()\n")
+        parse_err("wait {\n    v := a.recv(): f(v)\n    else if c: g()\n}\n")
             .message
             .contains("expected")
     );
@@ -394,7 +391,7 @@ fn wait_else_takes_no_guard() {
 #[test]
 fn wait_else_must_be_last() {
     assert!(
-        parse_err("wait:\n    else: a()\n    v := ch.recv(): b()\n")
+        parse_err("wait {\n    else: a()\n    v := ch.recv(): b()\n}\n")
             .message
             .contains("must be the last arm")
     );
@@ -403,7 +400,7 @@ fn wait_else_must_be_last() {
 #[test]
 fn wait_requires_at_least_one_arm() {
     assert!(
-        parse_err("wait:\n    else: a()\n")
+        parse_err("wait {\n    else: a()\n}\n")
             .message
             .contains("at least one `recv` or `send` arm")
     );
@@ -609,7 +606,7 @@ fn null_coalesce_op_span_is_the_operator_token_not_the_lhs() {
 
 #[test]
 fn generic_fn_decl_with_bound() {
-    match only("fn max[T: Comparable](a: T, b: T) -> T:\n    return a\n") {
+    match only("fn max[T: Comparable](a: T, b: T) -> T {\n    return a\n}\n") {
         StmtKind::Fn(f) => {
             assert_eq!(f.name, "max");
             assert_eq!(f.type_params.len(), 1);
@@ -631,7 +628,7 @@ fn generic_fn_decl_with_bound() {
 #[test]
 fn generic_fn_decl_parameterized_bound() {
     // `S: Iterator[T]` — a parameterized protocol bound records the bound name + its type args.
-    match only("fn collect[S: Iterator[T], T](xs: S) -> T:\n    return xs\n") {
+    match only("fn collect[S: Iterator[T], T](xs: S) -> T {\n    return xs\n}\n") {
         StmtKind::Fn(f) => {
             assert_eq!(f.type_params.len(), 2);
             assert_eq!(f.type_params[0].name, "S");
@@ -652,7 +649,8 @@ fn generic_fn_decl_parameterized_bound() {
 #[test]
 fn qualified_bound_parses_as_a_dotted_name() {
     // TICKET-173: `m.P` in a bound keeps its dotted source spelling; the checker resolves it.
-    match only("fn f[T: m.P + Q, S: m.Box[int]](x: T, s: S) -> T where T: m.R:\n    return x\n") {
+    match only("fn f[T: m.P + Q, S: m.Box[int]](x: T, s: S) -> T where T: m.R {\n    return x\n}\n")
+    {
         StmtKind::Fn(f) => {
             let names: Vec<&str> = f.type_params[0]
                 .bounds
@@ -688,7 +686,7 @@ fn qualified_protocol_embed_parses_as_a_dotted_name() {
 fn a_three_level_bound_path_parses_as_a_dotted_name() {
     // The parser reads any dotted path; the CHECKER refuses a 3+ segment bound with the
     // two-level hint (TICKET-173), so multi-level module paths only change resolution.
-    match only("fn f[T: a.b.C](x: T) -> T:\n    return x\n") {
+    match only("fn f[T: a.b.C](x: T) -> T {\n    return x\n}\n") {
         StmtKind::Fn(f) => assert_eq!(f.type_params[0].bounds[0].name, "a.b.C"),
         other => panic!("{other:?}"),
     }
@@ -697,27 +695,27 @@ fn a_three_level_bound_path_parses_as_a_dotted_name() {
 #[test]
 fn duplicate_type_param_rejected() {
     assert!(
-        parse_err("fn f[T, T](a: T) -> T:\n    return a\n")
+        parse_err("fn f[T, T](a: T) -> T {\n    return a\n}\n")
             .message
             .contains("duplicate type parameter")
     );
     assert!(
-        parse_err("struct S[T, T]:\n    x: T\n")
+        parse_err("struct S[T, T] {\n    x: T\n}\n")
             .message
             .contains("duplicate type parameter")
     );
     assert!(
-        parse_err("enum E[T, T]:\n    A(T)\n")
+        parse_err("enum E[T, T] {\n    A(T)\n}\n")
             .message
             .contains("duplicate type parameter")
     );
     // distinct names still parse fine
-    parse_ok("fn f[T, U](a: T, b: U) -> T:\n    return a\n");
+    parse_ok("fn f[T, U](a: T, b: U) -> T {\n    return a\n}\n");
 }
 
 #[test]
 fn generic_fn_decl_multi_param_unbounded() {
-    match only("fn pair[A, B](a: A, b: B):\n    print(a)\n") {
+    match only("fn pair[A, B](a: A, b: B) {\n    print(a)\n}\n") {
         StmtKind::Fn(f) => {
             assert_eq!(f.type_params.len(), 2);
             assert_eq!(f.type_params[0].name, "A");
@@ -730,7 +728,7 @@ fn generic_fn_decl_multi_param_unbounded() {
 
 #[test]
 fn generic_struct_decl() {
-    match only("struct Pair[A, B]:\n    first: A\n    second: B\n") {
+    match only("struct Pair[A, B] {\n    first: A\n    second: B\n}\n") {
         StmtKind::Struct {
             name,
             type_params,
@@ -749,7 +747,7 @@ fn generic_struct_decl() {
 
 #[test]
 fn protocol_decl_collects_method_sigs() {
-    match only("protocol Comparable:\n    fn compare(self, other: Self) -> int\n") {
+    match only("protocol Comparable {\n    fn compare(self, other: Self) -> int\n}\n") {
         StmtKind::Protocol { name, methods, .. } => {
             assert_eq!(name, "Comparable");
             assert_eq!(methods.len(), 1);
@@ -764,8 +762,7 @@ fn protocol_decl_collects_method_sigs() {
 
 #[test]
 fn method_param_default_parses() {
-    let src =
-        "struct P:\n    n: int\n    fn add(self, x: int = 5) -> int:\n        return self.n + x\n";
+    let src = "struct P {\n    n: int\n    fn add(self, x: int = 5) -> int {\n        return self.n + x\n    }\n}\n";
     match only(src) {
         StmtKind::Struct { methods, .. } => {
             assert_eq!(methods.len(), 1);
@@ -778,7 +775,7 @@ fn method_param_default_parses() {
 
 #[test]
 fn parameterized_protocol_decl_collects_type_params() {
-    match only("protocol Container[T]:\n    fn get(self, i: int) -> T\n") {
+    match only("protocol Container[T] {\n    fn get(self, i: int) -> T\n}\n") {
         StmtKind::Protocol {
             name,
             type_params,
@@ -797,7 +794,7 @@ fn parameterized_protocol_decl_collects_type_params() {
 
 #[test]
 fn protocol_with_multiple_method_sigs() {
-    let src = "protocol Shape:\n    fn area(self) -> float\n    fn name(self) -> str\n";
+    let src = "protocol Shape {\n    fn area(self) -> float\n    fn name(self) -> str\n}\n";
     match only(src) {
         StmtKind::Protocol { methods, .. } => assert_eq!(methods.len(), 2),
         other => panic!("{other:?}"),
@@ -808,7 +805,7 @@ fn protocol_with_multiple_method_sigs() {
 /// `fn` sigs, order-free. The embeds collect into `embeds`, the methods into `methods`.
 #[test]
 fn protocol_with_embed_lines_parses() {
-    let src = "protocol Vector(Add, Sub, Mul):\n    fn dot(self, o: Self) -> float\n    fn norm(self) -> float\n";
+    let src = "protocol Vector(Add, Sub, Mul) {\n    fn dot(self, o: Self) -> float\n    fn norm(self) -> float\n}\n";
     match only(src) {
         StmtKind::Protocol {
             name,
@@ -864,7 +861,7 @@ fn break_and_continue_stmts() {
 #[test]
 fn break_continue_inline_in_loop() {
     // `for i in 0..3: break` — inline block body is a single simple statement.
-    let m = parse_ok("for i in 0..3: break\n");
+    let m = parse_ok("for i in 0..3 { break }\n");
     assert_eq!(m.stmts.len(), 1);
     match &m.stmts[0].kind {
         StmtKind::For { body, .. } => assert_eq!(body[0].kind, StmtKind::Break),
@@ -913,7 +910,7 @@ fn assign_ops() {
 
 #[test]
 fn fn_decl_with_and_without_return() {
-    match only("fn add(a: int, b: int) -> int:\n    return a + b\n") {
+    match only("fn add(a: int, b: int) -> int {\n    return a + b\n}\n") {
         StmtKind::Fn(f) => {
             assert_eq!(f.name, "add");
             assert_eq!(f.params.len(), 2);
@@ -922,7 +919,7 @@ fn fn_decl_with_and_without_return() {
         }
         other => panic!("{other:?}"),
     }
-    match only("fn log(msg: str):\n    print(msg)\n") {
+    match only("fn log(msg: str) {\n    print(msg)\n}\n") {
         StmtKind::Fn(f) => assert!(f.ret.is_none()),
         other => panic!("{other:?}"),
     }
@@ -931,7 +928,7 @@ fn fn_decl_with_and_without_return() {
 #[test]
 fn struct_with_field_and_method() {
     match only(
-        "struct Point:\n    x: int\n    y: int\n\n    fn dist(self) -> float:\n        return self.x\n",
+        "struct Point {\n    x: int\n    y: int\n\n    fn dist(self) -> float {\n        return self.x\n    }\n}\n",
     ) {
         StmtKind::Struct {
             name,
@@ -952,7 +949,7 @@ fn struct_with_field_and_method() {
 
 #[test]
 fn enum_with_and_without_payload() {
-    match only("enum Shape:\n    Circle(int)\n    Point\n") {
+    match only("enum Shape {\n    Circle(int)\n    Point\n}\n") {
         StmtKind::Enum {
             name,
             type_params,
@@ -972,7 +969,7 @@ fn enum_with_and_without_payload() {
 
 #[test]
 fn generic_enum_parses_type_params() {
-    match only("enum Tree[T]:\n    Leaf\n    Node(T, Tree[T], Tree[T])\n") {
+    match only("enum Tree[T] {\n    Leaf\n    Node(T, Tree[T], Tree[T])\n}\n") {
         StmtKind::Enum {
             name,
             type_params,
@@ -992,7 +989,9 @@ fn generic_enum_parses_type_params() {
 
 #[test]
 fn if_elif_else() {
-    match only("if x > 0:\n    print(1)\nelif x == 0:\n    print(2)\nelse:\n    print(3)\n") {
+    match only(
+        "if x > 0 {\n    print(1)\n} elif x == 0 {\n    print(2)\n} else {\n    print(3)\n}\n",
+    ) {
         StmtKind::If {
             branches,
             else_block,
@@ -1005,26 +1004,26 @@ fn if_elif_else() {
 }
 
 /// `else if` is no longer valid syntax — `elif` is the one obvious way. The else-block's
-/// `parse_block` expects `:` and hits the `if` keyword instead.
+/// `parse_block` expects `{` and hits the `if` keyword instead.
 #[test]
 fn rejects_bare_else_if_stmt() {
     assert!(
-        parse_err("if a:\n    f()\nelse if b:\n    g()\n")
+        parse_err("if a {\n    f()\n} else if b {\n    g()\n}\n")
             .message
-            .contains(':')
+            .contains("expected '{', found 'if'")
     );
 }
 
 #[test]
 fn for_over_range_and_list() {
-    match only("for i in 0..10:\n    print(i)\n") {
+    match only("for i in 0..10 {\n    print(i)\n}\n") {
         StmtKind::For { target, iter, .. } => {
             assert_eq!(target.binder_names(), vec!["i".to_string()]);
             assert!(matches!(iter.kind, ExprKind::Range { .. }));
         }
         other => panic!("{other:?}"),
     }
-    match only("for item in items:\n    print(item)\n") {
+    match only("for item in items {\n    print(item)\n}\n") {
         StmtKind::For { iter, .. } => assert!(matches!(iter.kind, ExprKind::Ident(_))),
         other => panic!("{other:?}"),
     }
@@ -1033,7 +1032,7 @@ fn for_over_range_and_list() {
 #[test]
 fn while_loop() {
     assert!(matches!(
-        only("while cond:\n    cond = step()\n"),
+        only("while cond {\n    cond = step()\n}\n"),
         StmtKind::While { .. }
     ));
 }
@@ -1106,7 +1105,7 @@ fn is_int_free_range(e: &Expr) -> bool {
 #[test]
 fn dotdot_still_range_outside_subscript() {
     // for-loop iterable stays a Range
-    match only("for i in 0..10:\n    print(i)\n") {
+    match only("for i in 0..10 {\n    print(i)\n}\n") {
         StmtKind::For { iter, .. } => assert!(matches!(iter.kind, ExprKind::Range { .. })),
         other => panic!("{other:?}"),
     }
@@ -1114,7 +1113,7 @@ fn dotdot_still_range_outside_subscript() {
     assert!(
         parse(
             lexer::tokenize(
-                "fn f(x: int):\n    match x:\n        0..10: print(1)\n        _: print(2)\n"
+                "fn f(x: int) {\n    match x {\n        0..10: print(1)\n        _: print(2)\n    }\n}\n"
             )
             .unwrap()
         )
@@ -1142,8 +1141,9 @@ fn fns_index_then_call_still_parses() {
 
 #[test]
 fn match_inline_arms() {
-    match only("match s:\n    Circle(r): return r\n    Square(n): return n\n    Point: return 0\n")
-    {
+    match only(
+        "match s {\n    Circle(r) { return r }\n    Square(n) { return n }\n    Point { return 0 }\n}\n",
+    ) {
         StmtKind::Match { arms, .. } => {
             assert_eq!(arms.len(), 3);
             match &arms[0].pattern {
@@ -1172,7 +1172,7 @@ fn match_inline_arms() {
 #[test]
 fn match_literal_and_wildcard_patterns() {
     match only(
-        "match n:\n    0: return 1\n    \"a\": return 2\n    true: return 3\n    _: return 4\n",
+        "match n {\n    0 { return 1 }\n    \"a\" { return 2 }\n    true { return 3 }\n    _ { return 4 }\n}\n",
     ) {
         StmtKind::Match { arms, .. } => {
             assert_eq!(arms.len(), 4);
@@ -1190,13 +1190,13 @@ fn match_literal_and_wildcard_patterns() {
 
 #[test]
 fn return_with_and_without_value() {
-    assert!(matches!(only("fn f():\n    return\n"), StmtKind::Fn(_)));
+    assert!(matches!(only("fn f() {\n    return\n}\n"), StmtKind::Fn(_)));
     // dig into the body of `fn f(): return`
-    let StmtKind::Fn(f) = only("fn f():\n    return\n") else {
+    let StmtKind::Fn(f) = only("fn f() {\n    return\n}\n") else {
         panic!()
     };
     assert!(matches!(f.body[0].kind, StmtKind::Return(None)));
-    let StmtKind::Fn(g) = only("fn g():\n    return 1\n") else {
+    let StmtKind::Fn(g) = only("fn g() {\n    return 1\n}\n") else {
         panic!()
     };
     assert!(matches!(g.body[0].kind, StmtKind::Return(Some(_))));
@@ -1204,7 +1204,7 @@ fn return_with_and_without_value() {
 
 #[test]
 fn defer_parses_call_in_fn_body() {
-    let StmtKind::Fn(f) = only("fn f():\n    defer cleanup()\n    defer obj.close(1)\n") else {
+    let StmtKind::Fn(f) = only("fn f() {\n    defer cleanup()\n    defer obj.close(1)\n}\n") else {
         panic!()
     };
     assert!(matches!(f.body[0].kind, StmtKind::Defer(_)));
@@ -1227,7 +1227,8 @@ fn defer_parses_call_in_fn_body() {
 
 #[test]
 fn defer_parses_block_form() {
-    let StmtKind::Fn(f) = only("fn f():\n    defer:\n        foo()\n        bar()\n") else {
+    let StmtKind::Fn(f) = only("fn f() {\n    defer {\n        foo()\n        bar()\n    }\n}\n")
+    else {
         panic!()
     };
     let StmtKind::Defer(DeferTarget::Block(body)) = &f.body[0].kind else {
@@ -1305,7 +1306,7 @@ fn closure_expr() {
 /// A closure body inside brackets opens its layout up to the matching `)`.
 #[test]
 fn closure_block_body_inside_a_call() {
-    let StmtKind::Expr(call) = only("xs.map(fn(x: int) -> int:\n    return x\n)\n") else {
+    let StmtKind::Expr(call) = only("xs.map(fn(x: int) -> int {\n    return x\n})\n") else {
         panic!("expected a call statement");
     };
     let ExprKind::Call { args, .. } = call.kind else {
@@ -1838,13 +1839,13 @@ fn question_run_position_grid() {
         ("v: int?? = None\n", opt2),
         ("v: int??=None\n", opt2),
         ("xs: List[int??]=[]\n", opt2),
-        ("fn f() -> int??:\n    pass\n", opt2),
+        ("fn f() -> int?? {}\n", opt2),
         (
-            "fn f(a: int??) -> int??:\n    return a\n",
+            "fn f(a: int??) -> int?? {\n    return a\n}\n",
             Ok(&[("Option", 4), ("Try(", 0)]),
         ),
         (
-            "match o:\n    ??v: print(v)\n",
+            "match o {\n    ??v: print(v)\n}\n",
             Ok(&[("Present", 2), ("NullCoalesce", 0)]),
         ),
         ("y := a ??b\n", Err("same spacing on both sides")),
@@ -1927,20 +1928,20 @@ fn an_optional_chain_continues_with_either_dot_form() {
 
 #[test]
 fn a_chain_continues_after_a_block_bodied_closure_argument() {
-    let src = "xs := [1]\nys := xs.map(fn(x: int) -> int:\n    return x\n)\n    .filter(fn(x: int) -> bool:\n        return x > 0\n    )\n";
+    let src = "xs := [1]\nys := xs.map(fn(x: int) -> int {\n    return x\n})\n    .filter(fn(x: int) -> bool {\n        return x > 0\n    })\n";
     let e = let_value(&src.replace("xs := [1]\n", ""));
     assert_eq!(last_link(&e), ("filter".to_string(), false));
 }
 
 #[test]
 fn a_same_indent_leading_dot_is_not_a_continuation() {
-    let e = parse_err("fn f():\n    xs := [1]\n    ys := xs\n    .map(fn(x: int) -> int: x)\n");
+    let e = parse_err("fn f() {\n    xs := [1]\n    ys := xs\n    .map(fn(x: int) -> int: x)\n}\n");
     assert!(e.message.contains("unexpected '.'"), "got: {e}");
 }
 
 #[test]
 fn a_dedented_leading_dot_is_not_a_continuation() {
-    let e = parse_err("fn f():\n    xs := [1]\n    ys := xs\n.map(fn(x: int) -> int: x)\n");
+    let e = parse_err("fn f() {\n    xs := [1]\n    ys := xs\n}\n.map(fn(x: int) -> int: x)\n");
     assert!(e.message.contains("unexpected '.'"), "got: {e}");
 }
 

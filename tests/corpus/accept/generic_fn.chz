@@ -1,9 +1,12 @@
 # rule: fnDecl, typeParams, typeParam
 import Comparable from std.cmp
-fn max[T: Comparable](a: T, b: T) -> T:
-    if a < b:
+fn max[T: Comparable](a: T, b: T) -> T {
+    if a < b {
         return b
+    }
     return a
+}
 
-fn first[A, B](a: A, b: B) -> A:
+fn first[A, B](a: A, b: B) -> A {
     return a
+}

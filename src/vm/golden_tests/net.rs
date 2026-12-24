@@ -13,32 +13,39 @@ fn read_timeout_returns_err() {
 import std.net
 import std.time
 
-fn server(listener: net.Listener) -> int!:
+fn server(listener: net.Listener) -> int! {
     conn := listener.accept()?
     time.sleep_ms(400)
     conn.close()
     listener.close()
     return ?0
+}
 
-fn client(addr: str):
+fn client(addr: str) {
     sock := net.connect(addr)?
-    match sock.read(64, ?100):
+    match sock.read(64, ?100) {
         ?s: print(\"GOT:\" + s)
         !e: print(\"ERR:\" + e.error())
+    }
     sock.close()
+}
 
-fn run() -> int!:
+fn run() -> int! {
     listener := net.listen(\"127.0.0.1:0\")?
     addr := listener.addr()?
-    parallel:
+    parallel {
         spawn server(listener)
         spawn client(addr)
+    }
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print(\"\")
         !e: print(\"RUN-ERR:\" + e.error())
+    }
+}
 
 main()
 ";
@@ -62,37 +69,45 @@ fn net_read_reassembles_split_codepoint_over_parallel() {
     let src = "\
 import std.net
 
-fn serve(server: net.Listener) -> int!:
+fn serve(server: net.Listener) -> int! {
     conn := server.accept()?
     conn.write(\"héllo\")?
     conn.close()
     server.close()
     return ?0
+}
 
-fn client(addr: str) -> int!:
+fn client(addr: str) -> int! {
     sock := net.connect(addr)?
     acc := \"\"
-    while true:
+    while true {
         chunk := sock.read(1)?
-        if chunk == \"\":
+        if chunk == \"\" {
             break
+        }
         acc = acc + chunk
+    }
     print(\"GOT:\" + acc)
     sock.close()
     return ?0
+}
 
-fn run() -> int!:
+fn run() -> int! {
     server := net.listen(\"127.0.0.1:0\")?
     addr := server.addr()?
-    parallel:
+    parallel {
         spawn serve(server)
         spawn client(addr)
+    }
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print(\"done\")
         !e: print(\"net error: \" + e.error())
+    }
+}
 
 main()
 ";
@@ -134,26 +149,33 @@ fn net_read_invalid_utf8_errs_not_replacement_chars() {
         "\
 import std.net
 
-fn client() -> int!:
+fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
     i := 0
-    while i < 3:
-        match sock.read(64):
+    while i < 3 {{
+        match sock.read(64) {{
             ?s: print(\"GOT:[\" + s + \"]\")
             !e: print(\"ERR:\" + e.error())
+        }}
         i = i + 1
+    }}
     sock.close()
     return ?0
+}}
 
-fn run() -> int!:
-    parallel:
+fn run() -> int! {{
+    parallel {{
         spawn client()
+    }}
     return ?0
+}}
 
-fn main():
-    match run():
+fn main() {{
+    match run() {{
         ?_: print(\"done\")
         !e: print(\"net error: \" + e.error())
+    }}
+}}
 
 main()
 "
@@ -199,23 +221,29 @@ fn net_read_zero_on_closed_socket_errs() {
         "\
 import std.net
 
-fn client() -> int!:
+fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
     sock.close()
-    match sock.read(0):
+    match sock.read(0) {{
         ?s: print(\"OK:[\" + s + \"]\")
         !e: print(\"ERR:\" + e.error())
+    }}
     return ?0
+}}
 
-fn run() -> int!:
-    parallel:
+fn run() -> int! {{
+    parallel {{
         spawn client()
+    }}
     return ?0
+}}
 
-fn main():
-    match run():
+fn main() {{
+    match run() {{
         ?_: print(\"done\")
         !e: print(\"net error: \" + e.error())
+    }}
+}}
 
 main()
 "
@@ -256,34 +284,45 @@ fn net_read_poll_once_mid_codepoint_errs_incomplete_not_timeout() {
         "\
 import std.net
 
-fn client() -> int!:
+fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
     acc := \"\"
     seen := 0
-    while true:
-        match sock.read(8, ?0):
-            ?s:
-                if s == \"\":
+    while true {{
+        match sock.read(8, ?0) {{
+            ?s {{
+                if s == \"\" {{
                     break
+                }}
                 acc = acc + s
-            !e:
+            }}
+            !e {{
                 m := e.error()
-                if m != \"timeout\" and seen == 0:
+                if m != \"timeout\" and seen == 0 {{
                     print(\"ERR:\" + m)
                     seen = 1
+                }}
+            }}
+        }}
+    }}
     print(\"ACC:\" + acc)
     sock.close()
     return ?0
+}}
 
-fn run() -> int!:
-    parallel:
+fn run() -> int! {{
+    parallel {{
         spawn client()
+    }}
     return ?0
+}}
 
-fn main():
-    match run():
+fn main() {{
+    match run() {{
         ?_: print(\"done\")
         !e: print(\"net error: \" + e.error())
+    }}
+}}
 
 main()
 "
@@ -327,27 +366,34 @@ fn net_read_timeout_bounds_the_in_callback_demote_path() {
         "\
 import std.net
 
-fn grab(s: net.Socket) -> str:
-    match s.read(8, ?200):
-        ?v: return \"GOT:\" + v
-        !e: return \"ERR:\" + e.error()
+fn grab(s: net.Socket) -> str {{
+    match s.read(8, ?200) {{
+        ?v {{ return \"GOT:\" + v }}
+        !e {{ return \"ERR:\" + e.error() }}
+    }}
+}}
 
-fn client() -> int!:
+fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
     outs := [sock].map(grab)
     print(outs[0])
     sock.close()
     return ?0
+}}
 
-fn run() -> int!:
-    parallel:
+fn run() -> int! {{
+    parallel {{
         spawn client()
+    }}
     return ?0
+}}
 
-fn main():
-    match run():
+fn main() {{
+    match run() {{
         ?_: print(\"done\")
         !e: print(\"net error: \" + e.error())
+    }}
+}}
 
 main()
 "
@@ -429,7 +475,7 @@ fn accept_from_main_blocks() {
         "\
 import std.net
 
-fn serve() -> int!:
+fn serve() -> int! {{
     l := net.listen(\"{addr}\")?
     print(\"listening\")
     conn := l.accept()?
@@ -439,11 +485,14 @@ fn serve() -> int!:
     conn.close()
     l.close()
     return ?0
+}}
 
-fn main():
-    match serve():
+fn main() {{
+    match serve() {{
         ?_: print(\"done\")
         !e: print(\"ERR:\" + e.error())
+    }}
+}}
 
 main()
 "
@@ -467,7 +516,7 @@ fn read_bytes_from_main_blocks_instead_of_erroring() {
         "\
 import std.net
 
-fn serve() -> int!:
+fn serve() -> int! {{
     l := net.listen(\"{addr}\")?
     print(\"listening\")
     conn := l.accept()?
@@ -477,11 +526,14 @@ fn serve() -> int!:
     conn.close()
     l.close()
     return ?0
+}}
 
-fn main():
-    match serve():
+fn main() {{
+    match serve() {{
         ?_: print(\"done\")
         !e: print(\"ERR:\" + e.error())
+    }}
+}}
 
 main()
 "
@@ -513,29 +565,39 @@ fn net_read_incomplete_tail_at_eof_errs() {
         "\
 import std.net
 
-fn client() -> int!:
+fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
-    while true:
-        match sock.read(8):
-            ?s:
-                if s == \"\":
+    while true {{
+        match sock.read(8) {{
+            ?s {{
+                if s == \"\" {{
                     break
+                }}
                 print(\"GOT:\" + s)
-            !e:
+            }}
+            !e {{
                 print(\"ERR:\" + e.error())
                 break
+            }}
+        }}
+    }}
     sock.close()
     return ?0
+}}
 
-fn run() -> int!:
-    parallel:
+fn run() -> int! {{
+    parallel {{
         spawn client()
+    }}
     return ?0
+}}
 
-fn main():
-    match run():
+fn main() {{
+    match run() {{
         ?_: print(\"done\")
         !e: print(\"net error: \" + e.error())
+    }}
+}}
 
 main()
 "
@@ -564,14 +626,15 @@ fn net_read_zero_with_pending_carry_returns_empty_not_spin() {
     let src = "\
 import std.net
 
-fn serve(server: net.Listener) -> int!:
+fn serve(server: net.Listener) -> int! {
     conn := server.accept()?
     conn.write(\"héllo\")?
     conn.close()
     server.close()
     return ?0
+}
 
-fn client(addr: str) -> int!:
+fn client(addr: str) -> int! {
     sock := net.connect(addr)?
     first := sock.read(2)?          # \"h\" — the 0xC3 lead byte of \"é\" is carried
     print(\"FIRST:\" + first)
@@ -581,19 +644,24 @@ fn client(addr: str) -> int!:
     print(\"REST:\" + rest)
     sock.close()
     return ?0
+}
 
-fn run() -> int!:
+fn run() -> int! {
     server := net.listen(\"127.0.0.1:0\")?
     addr := server.addr()?
-    parallel:
+    parallel {
         spawn serve(server)
         spawn client(addr)
+    }
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print(\"done\")
         !e: print(\"net error: \" + e.error())
+    }
+}
 
 main()
 ";
@@ -622,55 +690,70 @@ fn net_read_shared_socket_two_fibers_decode_in_wire_order() {
 import std.net
 import Shared from std.concurrency
 
-fn serve(server: net.Listener) -> int!:
+fn serve(server: net.Listener) -> int! {
     conn := server.accept()?
     i := 0
-    while i < 300:
+    while i < 300 {
         conn.write(\"é\")?
         i = i + 1
+    }
     conn.close()
     server.close()
     return ?0
+}
 
-fn drain(sock: net.Socket, seen: Shared[int], bad: Shared[int]) -> int!:
-    while seen.get() < 300 and bad.get() == 0:
-        match sock.read(3, ?0):
-            ?s:
+fn drain(sock: net.Socket, seen: Shared[int], bad: Shared[int]) -> int! {
+    while seen.get() < 300 and bad.get() == 0 {
+        match sock.read(3, ?0) {
+            ?s {
                 got := s.chars().len()
-                if got > 0:
+                if got > 0 {
                     seen.update(fn(v: int) -> int: v + got)
-            !e:
+                }
+            }
+            !e {
                 # \"timeout\" (nothing ready) and \"incomplete utf-8\" (this poll took a partial
                 # codepoint — retained, the next read finishes it) are both benign poll-once retry
                 # signals. \"invalid utf-8\" is THE bug this test guards: valid text mis-decoded
                 # because two fibers took bytes out of wire order.
-                if e.error().starts_with(\"invalid utf-8\"):
+                if e.error().starts_with(\"invalid utf-8\") {
                     print(\"ERR:\" + e.error())
                     bad.update(fn(v: int) -> int: v + 1)
+                }
+            }
+        }
+    }
     return ?0
+}
 
-fn run() -> int!:
+fn run() -> int! {
     server := net.listen(\"127.0.0.1:0\")?
     addr := server.addr()?
     seen := Shared(0)
     bad := Shared(0)
-    parallel:
+    parallel {
         spawn serve(server)
-        spawn:
+        spawn {
             sock := net.connect(addr)?
-            parallel:
+            parallel {
                 spawn drain(sock, seen, bad)
                 spawn drain(sock, seen, bad)
+            }
             sock.close()
             return ?0
+        }
+    }
     print(\"SEEN:\" + \"{seen.get()}\")
     print(\"BAD:\" + \"{bad.get()}\")
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print(\"done\")
         !e: print(\"net error: \" + e.error())
+    }
+}
 
 main()
 ";
@@ -717,23 +800,29 @@ fn net_read_timeout_bounds_whole_call_across_codepoint_parks() {
         "\
 import std.net
 
-fn client() -> int!:
+fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
-    match sock.read(64, ?400):
+    match sock.read(64, ?400) {{
         ?s: print(\"GOT:\" + s)
         !e: print(\"ERR:\" + e.error())
+    }}
     sock.close()
     return ?0
+}}
 
-fn run() -> int!:
-    parallel:
+fn run() -> int! {{
+    parallel {{
         spawn client()
+    }}
     return ?0
+}}
 
-fn main():
-    match run():
+fn main() {{
+    match run() {{
         ?_: print(\"done\")
         !e: print(\"net error: \" + e.error())
+    }}
+}}
 
 main()
 "
@@ -764,38 +853,47 @@ fn net_write_timeout_when_buffer_full() {
 import std.net
 import std.time
 
-fn server(listener: net.Listener) -> int!:
+fn server(listener: net.Listener) -> int! {
     _ := listener.accept()?
     time.sleep_ms(3000)
     listener.close()
     return ?0
+}
 
-fn client(addr: str):
+fn client(addr: str) {
     sock := net.connect(addr)?
     payload := \"x\".repeat(4000000)
     total := 0
     i := 0
-    while i < 200:
-        match sock.write(payload, ?300):
-            ?n: total = total + n
-            !e:
+    while i < 200 {
+        match sock.write(payload, ?300) {
+            ?n { total = total + n }
+            !e {
                 print(\"ERR:\" + e.error())
                 break
+            }
+        }
         i = i + 1
+    }
     sock.close()
+}
 
-fn run() -> int!:
+fn run() -> int! {
     listener := net.listen(\"127.0.0.1:0\")?
     addr := listener.addr()?
-    parallel:
+    parallel {
         spawn server(listener)
         spawn client(addr)
+    }
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print(\"done\")
         !e: print(\"net error:\" + e.error())
+    }
+}
 
 main()
 ";
@@ -834,26 +932,33 @@ fn net_read_partial_timeout_then_clean_timeout_is_not_incomplete() {
         "\
 import std.net
 
-fn client() -> int!:
+fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
-    match sock.read(8, ?200):
+    match sock.read(8, ?200) {{
         ?s: print(\"A-OK:\" + s)
         !e: print(\"A:\" + e.error())
-    match sock.read(8, ?200):
+    }}
+    match sock.read(8, ?200) {{
         ?s: print(\"B-OK:\" + s)
         !e: print(\"B:\" + e.error())
+    }}
     sock.close()
     return ?0
+}}
 
-fn run() -> int!:
-    parallel:
+fn run() -> int! {{
+    parallel {{
         spawn client()
+    }}
     return ?0
+}}
 
-fn main():
-    match run():
+fn main() {{
+    match run() {{
         ?_: print(\"done\")
         !e: print(\"net error:\" + e.error())
+    }}
+}}
 
 main()
 "
@@ -882,22 +987,28 @@ fn accept_timeout_returns_err() {
     let src = "\
 import std.net
 
-fn server(listener: net.Listener):
-    match listener.accept(?100):
+fn server(listener: net.Listener) {
+    match listener.accept(?100) {
         ?_: print(\"ACCEPTED\")
         !e: print(\"ERR:\" + e.error())
+    }
     listener.close()
+}
 
-fn run() -> int!:
+fn run() -> int! {
     listener := net.listen(\"127.0.0.1:0\")?
-    parallel:
+    parallel {
         spawn server(listener)
+    }
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print(\"done\")
         !e: print(\"RUN-ERR:\" + e.error())
+    }
+}
 
 main()
 ";
@@ -923,33 +1034,40 @@ fn read_without_timeout_still_parks_forever() {
 import std.net
 import std.time
 
-fn server(listener: net.Listener) -> int!:
+fn server(listener: net.Listener) -> int! {
     conn := listener.accept()?
     time.sleep_ms(300)
     conn.write(\"late\")?
     conn.close()
     listener.close()
     return ?0
+}
 
-fn client(addr: str):
+fn client(addr: str) {
     sock := net.connect(addr)?
-    match sock.read(64):
+    match sock.read(64) {
         ?s: print(\"GOT:\" + s)
         !e: print(\"ERR:\" + e.error())
+    }
     sock.close()
+}
 
-fn run() -> int!:
+fn run() -> int! {
     listener := net.listen(\"127.0.0.1:0\")?
     addr := listener.addr()?
-    parallel:
+    parallel {
         spawn server(listener)
         spawn client(addr)
+    }
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print(\"\")
         !e: print(\"RUN-ERR:\" + e.error())
+    }
+}
 
 main()
 ";
@@ -974,25 +1092,31 @@ main()
 fn net_faulting_sibling_aborts_accept_parked_peer() {
     let src = r#"import std.net
 
-fn faulter(z: int) -> int!:
+fn faulter(z: int) -> int! {
     return ?(10 / z)
+}
 
-fn acceptor(server: net.Listener) -> int!:
+fn acceptor(server: net.Listener) -> int! {
     conn := server.accept()?
     conn.close()
     return ?0
+}
 
-fn run() -> int!:
+fn run() -> int! {
     server := net.listen("127.0.0.1:0")?
-    parallel:
+    parallel {
         spawn acceptor(server)
         spawn faulter(0)
+    }
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print("joined ok")
         !e: print("caught: " + e.error())
+    }
+}
 
 main()
 "#;
@@ -1019,24 +1143,30 @@ main()
 fn net_connect_parks_and_is_drained_on_fault() {
     let src = r#"import std.net
 
-fn faulter(z: int) -> int!:
+fn faulter(z: int) -> int! {
     return ?(10 / z)
+}
 
-fn dialer() -> int!:
+fn dialer() -> int! {
     sock := net.connect("192.0.2.1:9")?
     sock.close()
     return ?0
+}
 
-fn run() -> int!:
-    parallel:
+fn run() -> int! {
+    parallel {
         spawn dialer()
         spawn faulter(0)
+    }
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print("joined ok")
         !e: print("caught: " + e.error())
+    }
+}
 
 main()
 "#;
@@ -1076,7 +1206,7 @@ fn net_connect_top_level_dead_port_errors_not_hangs() {
         l.local_addr().unwrap()
     };
     let src = format!(
-        "import std.net\nfn main():\n    match net.connect(\"{dead}\"):\n        ?_: print(\"connected\")\n        !e: print(\"ERR: {{e.error()}}\")\nmain()\n"
+        "import std.net\nfn main() {{\n    match net.connect(\"{dead}\") {{\n        ?_: print(\"connected\")\n        !e: print(\"ERR: {{e.error()}}\")\n    }}\n}}\nmain()\n"
     );
     let want = "connect failed: ";
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1111,38 +1241,47 @@ fn net_echo_server_services_more_conns_than_workers() {
     let src = r#"import std.net
 import AtomicInt from std.concurrency
 
-fn acceptor(server: net.Listener, n: int) -> int!:
-    for _ in 0..n:
+fn acceptor(server: net.Listener, n: int) -> int! {
+    for _ in 0..n {
         conn := server.accept()?
         msg := conn.read(64)?
         conn.write("echo:" + msg)?
         conn.close()
+    }
     server.close()
     return ?0
+}
 
-fn client(addr: str, served: AtomicInt) -> int!:
+fn client(addr: str, served: AtomicInt) -> int! {
     sock := net.connect(addr)?
     sock.write("ping")?
     reply := sock.read(64)?
     sock.close()
-    if reply == "echo:ping":
+    if reply == "echo:ping" {
         served.add(1)
+    }
     return ?0
+}
 
-fn run(n: int) -> int!:
+fn run(n: int) -> int! {
     server := net.listen("127.0.0.1:0")?
     addr := server.addr()?
     served := AtomicInt(0)
-    parallel:
+    parallel {
         spawn acceptor(server, n)
-        for _ in 0..n:
+        for _ in 0..n {
             spawn client(addr, served)
+        }
+    }
     return ?served.load()
+}
 
-fn main():
-    match run(100):
+fn main() {
+    match run(100) {
         ?served: print("all served: {served}")
         !e: print("error: " + e.error())
+    }
+}
 
 main()
 "#;
@@ -1175,43 +1314,54 @@ fn net_echo_server_spawns_handler_per_connection() {
     let src = r#"import std.net
 import AtomicInt from std.concurrency
 
-fn handle(conn: net.Socket) -> int!:
+fn handle(conn: net.Socket) -> int! {
     msg := conn.read(64)?
     conn.write("echo:" + msg)?
     conn.close()
     return ?0
+}
 
-fn acceptor(server: net.Listener, n: int) -> int!:
-    parallel:
-        for _ in 0..n:
+fn acceptor(server: net.Listener, n: int) -> int! {
+    parallel {
+        for _ in 0..n {
             conn := server.accept()?
             spawn handle(conn)
+        }
+    }
     server.close()
     return ?0
+}
 
-fn client(addr: str, served: AtomicInt) -> int!:
+fn client(addr: str, served: AtomicInt) -> int! {
     sock := net.connect(addr)?
     sock.write("ping")?
     reply := sock.read(64)?
     sock.close()
-    if reply == "echo:ping":
+    if reply == "echo:ping" {
         served.add(1)
+    }
     return ?0
+}
 
-fn run(n: int) -> int!:
+fn run(n: int) -> int! {
     server := net.listen("127.0.0.1:0")?
     addr := server.addr()?
     served := AtomicInt(0)
-    parallel:
+    parallel {
         spawn acceptor(server, n)
-        for _ in 0..n:
+        for _ in 0..n {
             spawn client(addr, served)
+        }
+    }
     return ?served.load()
+}
 
-fn main():
-    match run(100):
+fn main() {
+    match run(100) {
         ?served: print("all served: {served}")
         !e: print("error: " + e.error())
+    }
+}
 
 main()
 "#;
@@ -1249,43 +1399,54 @@ fn net_echo_sequential_client_needs_concurrent_handlers() {
     let src = r#"import std.net
 import AtomicInt from std.concurrency
 
-fn handle(conn: net.Socket) -> int!:
+fn handle(conn: net.Socket) -> int! {
     msg := conn.read(64)?
     conn.write("echo:" + msg)?
     conn.close()
     return ?0
+}
 
-fn acceptor(server: net.Listener, n: int) -> int!:
-    parallel:
-        for _ in 0..n:
+fn acceptor(server: net.Listener, n: int) -> int! {
+    parallel {
+        for _ in 0..n {
             conn := server.accept()?
             spawn handle(conn)
+        }
+    }
     server.close()
     return ?0
+}
 
-fn client(addr: str, n: int, served: AtomicInt) -> int!:
-    for _ in 0..n:
+fn client(addr: str, n: int, served: AtomicInt) -> int! {
+    for _ in 0..n {
         sock := net.connect(addr)?
         sock.write("ping")?
         reply := sock.read(64)?
         sock.close()
-        if reply == "echo:ping":
+        if reply == "echo:ping" {
             served.add(1)
+        }
+    }
     return ?0
+}
 
-fn run(n: int) -> int!:
+fn run(n: int) -> int! {
     server := net.listen("127.0.0.1:0")?
     addr := server.addr()?
     served := AtomicInt(0)
-    parallel:
+    parallel {
         spawn acceptor(server, n)
         spawn client(addr, n, served)
+    }
     return ?served.load()
+}
 
-fn main():
-    match run(8):
+fn main() {
+    match run(8) {
         ?served: print("all served: {served}")
         !e: print("error: " + e.error())
+    }
+}
 
 main()
 "#;
@@ -1322,44 +1483,55 @@ fn net_echo_handler_fault_cancels_acceptor() {
     }
     let src = r#"import std.net
 
-fn handle(conn: net.Socket, i: int) -> int!:
+fn handle(conn: net.Socket, i: int) -> int! {
     msg := conn.read(64)?
-    if i == 0:
+    if i == 0 {
         conn.close()
         boom := [1]
         return ?boom[10]
+    }
     conn.write("echo:" + msg)?
     conn.close()
     return ?0
+}
 
-fn acceptor(server: net.Listener, n: int) -> int!:
-    parallel:
-        for i in 0..n:
+fn acceptor(server: net.Listener, n: int) -> int! {
+    parallel {
+        for i in 0..n {
             conn := server.accept()?
             spawn handle(conn, i)
+        }
+    }
     server.close()
     return ?0
+}
 
-fn client(addr: str) -> int!:
+fn client(addr: str) -> int! {
     sock := net.connect(addr)?
     sock.write("ping")?
     reply := sock.read(64)?
     sock.close()
     return ?1
+}
 
-fn run(n: int) -> int!:
+fn run(n: int) -> int! {
     server := net.listen("127.0.0.1:0")?
     addr := server.addr()?
-    parallel:
+    parallel {
         spawn acceptor(server, n)
-        for _ in 0..n:
+        for _ in 0..n {
             spawn client(addr)
+        }
+    }
     return ?0
+}
 
-fn main():
-    match run(6):
+fn main() {
+    match run(6) {
         ?_: print("all served")
         !e: print("error: " + e.error())
+    }
+}
 
 main()
 "#;
@@ -1389,7 +1561,7 @@ fn eager_nursery_with_zero_spawns_completes() {
     {
         return;
     }
-    let src = "fn worker():\n    parallel:\n        print(\"eager body, no spawn\")\n    print(\"worker done\")\nfn main():\n    parallel:\n        spawn worker()\nmain()\n";
+    let src = "fn worker() {\n    parallel {\n        print(\"eager body, no spawn\")\n    }\n    print(\"worker done\")\n}\nfn main() {\n    parallel {\n        spawn worker()\n    }\n}\nmain()\n";
     let (out, _e, res, _c) = run_parallel_watchdog(src);
     assert!(
         res.is_ok(),
@@ -1422,49 +1594,63 @@ fn net_concurrent_eager_servers_do_not_exhaust_pool() {
     let src = r#"import std.net
 import AtomicInt from std.concurrency
 
-fn handle(conn: net.Socket) -> int!:
+fn handle(conn: net.Socket) -> int! {
     msg := conn.read(64)?
     conn.write("echo:" + msg)?
     conn.close()
     return ?0
+}
 
-fn server_loop(server: net.Listener, n: int) -> int!:
-    parallel:
-        for _ in 0..n:
+fn server_loop(server: net.Listener, n: int) -> int! {
+    parallel {
+        for _ in 0..n {
             conn := server.accept()?
             spawn handle(conn)
+        }
+    }
     server.close()
     return ?0
+}
 
-fn pinger(addr: str, served: AtomicInt) -> int!:
+fn pinger(addr: str, served: AtomicInt) -> int! {
     sock := net.connect(addr)?
     sock.write("ping")?
     reply := sock.read(64)?
     sock.close()
-    if reply == "echo:ping":
+    if reply == "echo:ping" {
         served.add(1)
+    }
     return ?0
+}
 
-fn one_server(n: int, served: AtomicInt) -> int!:
+fn one_server(n: int, served: AtomicInt) -> int! {
     server := net.listen("127.0.0.1:0")?
     addr := server.addr()?
-    parallel:
+    parallel {
         spawn server_loop(server, n)
-        for _ in 0..n:
+        for _ in 0..n {
             spawn pinger(addr, served)
+        }
+    }
     return ?0
+}
 
-fn run(servers: int, conns: int) -> int!:
+fn run(servers: int, conns: int) -> int! {
     served := AtomicInt(0)
-    parallel:
-        for _ in 0..servers:
+    parallel {
+        for _ in 0..servers {
             spawn one_server(conns, served)
+        }
+    }
     return ?served.load()
+}
 
-fn main():
-    match run(4, 12):
+fn main() {
+    match run(4, 12) {
         ?served: print("all servers done: {served}")
         !e: print("error: " + e.error())
+    }
+}
 
 main()
 "#;
@@ -1485,14 +1671,14 @@ main()
 /// dropping the finished task from the live count makes `blocked == live`, so the survivor faults.
 #[test]
 fn parallel_finished_task_leaves_sibling_deadlocked() {
-    let src = "fn waiter(c: Channel[int]):\n    c.recv()\nfn quick():\n    print(\"quick\")\nfn main():\n    c := Channel[int]()\n    parallel:\n        spawn waiter(c)\n        spawn quick()\nmain()\n";
+    let src = "fn waiter(c: Channel[int]) {\n    c.recv()\n}\nfn quick() {\n    print(\"quick\")\n}\nfn main() {\n    c := Channel[int]()\n    parallel {\n        spawn waiter(c)\n        spawn quick()\n    }\n}\nmain()\n";
     let (out, _e, res, _c) = run_parallel_watchdog(src);
     let err = res.expect_err("a finished sibling that strands a recv-blocked task is a deadlock");
     // Go twin: fatal, all asleep once `quick` ends; main at its join, the waiter at its `recv`.
     super::tests::assert_deadlock(
         &err,
         &[
-            ("waiting for a nursery join", 7),
+            ("waiting for a nursery join", 9),
             ("recv() on an empty channel", 2),
         ],
     );

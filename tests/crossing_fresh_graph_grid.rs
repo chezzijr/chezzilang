@@ -146,93 +146,118 @@ impl Wrapper {
         match self {
             Plain | Submit | SubmitResult | SubmitTask => "",
             ExplicitOpt => {
-                "fn w_@S(r: Channel[str], tag: str, d: int, x: @T?):
-    match x:
+                "fn w_@S(r: Channel[str], tag: str, d: int, x: @T?) {
+    match x {
         ?v: poke_@S(r, tag, d, v)
         None: r.send(tag + \" none\")
+    }
+}
 "
             }
             Result => {
-                "fn w_@S(r: Channel[str], tag: str, d: int, x: @T!str):
-    match x:
+                "fn w_@S(r: Channel[str], tag: str, d: int, x: @T!str) {
+    match x {
         ?v: poke_@S(r, tag, d, v)
         !_: r.send(tag + \" err\")
+    }
+}
 "
             }
             NestedOpt => {
-                "fn w_@S(r: Channel[str], tag: str, d: int, x: @T??):
-    match x:
+                "fn w_@S(r: Channel[str], tag: str, d: int, x: @T??) {
+    match x {
         ??v: poke_@S(r, tag, d, v)
         _: r.send(tag + \" none\")
+    }
+}
 "
             }
             StructField => {
-                "struct Box_@S:
+                "struct Box_@S {
     v: @T
-fn w_@S(r: Channel[str], tag: str, d: int, x: Box_@S):
+}
+fn w_@S(r: Channel[str], tag: str, d: int, x: Box_@S) {
     poke_@S(r, tag, d, x.v)
+}
 "
             }
             NestedStruct => {
-                "struct Box_@S:
+                "struct Box_@S {
     v: @T
-struct Outer_@S:
+}
+struct Outer_@S {
     b: Box_@S
-fn w_@S(r: Channel[str], tag: str, d: int, x: Outer_@S):
+}
+fn w_@S(r: Channel[str], tag: str, d: int, x: Outer_@S) {
     poke_@S(r, tag, d, x.b.v)
+}
 "
             }
             ListElem => {
-                "fn w_@S(r: Channel[str], tag: str, d: int, x: List[@T]):
+                "fn w_@S(r: Channel[str], tag: str, d: int, x: List[@T]) {
     poke_@S(r, tag, d, x[0])
+}
 "
             }
             MapValue => {
-                "fn w_@S(r: Channel[str], tag: str, d: int, x: Map[str, @T]):
+                "fn w_@S(r: Channel[str], tag: str, d: int, x: Map[str, @T]) {
     poke_@S(r, tag, d, x[\"a\"])
+}
 "
             }
             TupleElem => {
-                "fn w_@S(r: Channel[str], tag: str, d: int, x: (@T, int)):
+                "fn w_@S(r: Channel[str], tag: str, d: int, x: (@T, int)) {
     poke_@S(r, tag, d, x.0)
+}
 "
             }
             Variant => {
-                "enum E_@S:
+                "enum E_@S {
     V(@T)
-fn w_@S(r: Channel[str], tag: str, d: int, x: E_@S):
-    match x:
+}
+fn w_@S(r: Channel[str], tag: str, d: int, x: E_@S) {
+    match x {
         E_@S.V(v): poke_@S(r, tag, d, v)
+    }
+}
 "
             }
             InlineDefault => {
-                "fn w_lit(r: Channel[str], tag: str, d: int, x: List[List[List[int]]]? = ?[[[0]]]):
-    match x:
+                "fn w_lit(r: Channel[str], tag: str, d: int, x: List[List[List[int]]]? = ?[[[0]]]) {
+    match x {
         ?v: poke_l(r, tag, d, v)
         None: r.send(tag + \" none\")
-fn w_call(r: Channel[str], tag: str, d: int, x: List[List[List[int]]]? = ?mk_l()):
-    match x:
+    }
+}
+fn w_call(r: Channel[str], tag: str, d: int, x: List[List[List[int]]]? = ?mk_l()) {
+    match x {
         ?v: poke_l(r, tag, d, v)
         None: r.send(tag + \" none\")
+    }
+}
 "
             }
             Pack => {
-                "fn w_@S(r: Channel[str], tag: str, d: int, ...xs: @T):
+                "fn w_@S(r: Channel[str], tag: str, d: int, ...xs: @T) {
     poke_@S(r, tag, d, xs[0])
+}
 "
             }
             Receiver => {
-                "struct Box_@S:
+                "struct Box_@S {
     v: @T
-    fn go(self, r: Channel[str], tag: str, d: int):
+    fn go(self, r: Channel[str], tag: str, d: int) {
         poke_@S(r, tag, d, self.v)
+    }
+}
 "
             }
             GenFrame => "",
             ChannelSend => {
-                "fn w_@S(r: Channel[str], tag: str, d: int, ch: Channel[@T]):
+                "fn w_@S(r: Channel[str], tag: str, d: int, ch: Channel[@T]) {
     got_ch := ch.recv() else: panic(\"ch closed\")
     poke_@S(r, tag, d, got_ch)
+}
 "
             }
         }
@@ -270,57 +295,71 @@ fn expect(_w: Wrapper, _i: Inner, _d: usize) -> &'static str {
 const PRELUDE: &str =
     "import std.concurrency\nimport Iterator from std.iter\nimport Executor from std.concurrency.executor
 
-struct N:
+struct N {
     kids: List[List[int]]
-    fn copy(self) -> N:
+    fn copy(self) -> N {
         return N(self.kids)
-fn verdict(r: Channel[str], tag: str, res: None!):
-    match res:
+    }
+}
+fn verdict(r: Channel[str], tag: str, res: None!) {
+    match res {
         ?_: r.send(tag + \" runs\")
         !e: r.send(tag + \" other \" + e.error())
-fn poke_l(r: Channel[str], tag: str, d: int, v: List[List[List[int]]]):
-    res := recover:
-        if d == 0:
+    }
+}
+fn poke_l(r: Channel[str], tag: str, d: int, v: List[List[List[int]]]) {
+    res := recover {
+        if d == 0 {
             v.push([[1]])
-        elif d == 1:
+        } elif d == 1 {
             v[0].push([1])
-        else:
+        } else {
             v[0][0].push(1)
+        }
+    }
     verdict(r, tag, res)
-fn poke_n(r: Channel[str], tag: str, d: int, v: N):
-    res := recover:
-        if d == 0:
+}
+fn poke_n(r: Channel[str], tag: str, d: int, v: N) {
+    res := recover {
+        if d == 0 {
             v.kids = [[9]]
-        elif d == 1:
+        } elif d == 1 {
             v.kids.push([1])
-        else:
+        } else {
             v.kids[0].push(1)
+        }
+    }
     verdict(r, tag, res)
-fn mk_l() -> List[List[List[int]]]:
+}
+fn mk_l() -> List[List[List[int]]] {
     return [[[0]]]
-fn drive(r: Channel[str], tag: str, g: Iterator[int]):
-    res := recover:
-        for _v in g:
-            pass
+}
+fn drive(r: Channel[str], tag: str, g: Iterator[int]) {
+    res := recover {
+        for _v in g {}
+    }
     verdict(r, tag, res)
+}
 ";
 
 const WRITE_L: &str = "    yield 0
-    if d == 0:
+    if d == 0 {
         @V.push([[1]])
-    elif d == 1:
+    } elif d == 1 {
         @V[0].push([1])
-    else:
+    } else {
         @V[0][0].push(1)
+    }
     yield 1
 ";
 const WRITE_N: &str = "    yield 0
-    if d == 0:
+    if d == 0 {
         @V.kids = [[9]]
-    elif d == 1:
+    } elif d == 1 {
         @V.kids.push([1])
-    else:
+    } else {
         @V.kids[0].push(1)
+    }
     yield 1
 ";
 
@@ -331,49 +370,50 @@ fn gen_decls() -> String {
     for (name, head, v, is_n) in [
         (
             "lit",
-            "(d: int) -> Iterator[int]:\n    buf: List[List[List[int]]] = [[[0]]]\n",
+            "(d: int) -> Iterator[int] {\n    buf: List[List[List[int]]] = [[[0]]]\n",
             "buf",
             false,
         ),
         (
             "comp",
-            "(d: int) -> Iterator[int]:\n    buf: List[List[List[int]]] = [[[0]] for _i in 0..1]\n",
+            "(d: int) -> Iterator[int] {\n    buf: List[List[List[int]]] = [[[0]] for _i in 0..1]\n",
             "buf",
             false,
         ),
         (
             "struct",
-            "(d: int) -> Iterator[int]:\n    buf: N = N([[0]])\n",
+            "(d: int) -> Iterator[int] {\n    buf: N = N([[0]])\n",
             "buf",
             true,
         ),
         (
             "named",
-            "(d: int, p: List[List[List[int]]]) -> Iterator[int]:\n",
+            "(d: int, p: List[List[List[int]]]) -> Iterator[int] {\n",
             "p",
             false,
         ),
         (
             "call",
-            "(d: int) -> Iterator[int]:\n    buf: List[List[List[int]]] = mk_l()\n",
+            "(d: int) -> Iterator[int] {\n    buf: List[List[List[int]]] = mk_l()\n",
             "buf",
             false,
         ),
         (
             "copy",
-            "(d: int, p: List[List[List[int]]]) -> Iterator[int]:\n    buf: List[List[List[int]]] = p.copy()\n",
+            "(d: int, p: List[List[List[int]]]) -> Iterator[int] {\n    buf: List[List[List[int]]] = p.copy()\n",
             "buf",
             false,
         ),
         (
             "scopy",
-            "(d: int, p: N) -> Iterator[int]:\n    buf: N = p.copy()\n",
+            "(d: int, p: N) -> Iterator[int] {\n    buf: N = p.copy()\n",
             "buf",
             true,
         ),
     ] {
         s += &format!("fn gen_{name}{head}");
         s += &(if is_n { WRITE_N } else { WRITE_L }).replace("@V", v);
+        s += "}\n";
     }
     s
 }
@@ -460,20 +500,21 @@ fn program(w: Wrapper, cells: &[(Inner, usize)]) -> (String, String) {
         }
         want.push(format!("{i:?} {d} {}", expect(w, i, d)));
     }
-    src += "fn main():\n    named: List[List[List[int]]] = [[[0]]]\n    nn := N([[0]])\n";
+    src += "fn main() {\n    named: List[List[List[int]]] = [[[0]]]\n    nn := N([[0]])\n";
     src += "    r := Channel[str](64)\n    ex := Executor.new(2)\n";
     src += &pre;
     if !par.is_empty() {
-        src += "    parallel:\n";
+        src += "    parallel {\n";
         src += &par;
+        src += "    }\n";
     }
     src += &post;
     src += "    ex.shutdown()\n    out: List[str] = []\n";
     src += &format!(
-        "    for _i in 0..{}:\n        got_r := r.recv() else: panic(\"r closed\")\n        out.push(got_r)\n",
+        "    for _i in 0..{} {{\n        got_r := r.recv() else: panic(\"r closed\")\n        out.push(got_r)\n    }}\n",
         cells.len()
     );
-    src += "    out.sort()\n    for s in out:\n        print(s)\n    print(\"parent\", named, nn)\nmain()\n";
+    src += "    out.sort()\n    for s in out {\n        print(s)\n    }\n    print(\"parent\", named, nn)\n}\nmain()\n";
     want.sort();
     want.push("parent [[[0]]] N(kids=[[0]])".to_string());
     (src, want.join("\n") + "\n")
@@ -526,27 +567,33 @@ fn fresh_graph_cells_run() {
     // The fresh sibling of a named value is writable, at either position (the named side is the
     // `mixed-siblings` cell of `reachable_cells_land`).
     let src = format!(
-        "{PRELUDE}fn w2(r: Channel[str], tag: str, x: List[List[int]], k: int):
-    res := recover:
+        "{PRELUDE}fn w2(r: Channel[str], tag: str, x: List[List[int]], k: int) {{
+    res := recover {{
         x[k].push(7)
+    }}
     verdict(r, tag, res)
-fn wtup(r: Channel[str], tag: str, t: (List[int], List[int])):
-    res := recover:
+}}
+fn wtup(r: Channel[str], tag: str, t: (List[int], List[int])) {{
+    res := recover {{
         t.1.push(7)
+    }}
     verdict(r, tag, res)
-fn main():
+}}
+fn main() {{
     xs := [0]
     r := Channel[str](4)
-    parallel:
+    parallel {{
         spawn w2(r, \"list last\", [xs, []], 1)
         spawn w2(r, \"list first\", [[], xs], 0)
         spawn wtup(r, \"tuple\", (xs, []))
+    }}
     r1 := r.recv() else: panic(\"r closed\")
     r2 := r.recv() else: panic(\"r closed\")
     r3 := r.recv() else: panic(\"r closed\")
     out := [r1, r2, r3]
     out.sort()
     print(out, xs)
+}}
 main()
 "
     );
@@ -571,27 +618,32 @@ fn controls_hold() {
     // lands in the parent's Box (one Box per task: no two tasks write one value). Go, a copied
     // struct holding a slice pointer: `Box(v=[[[0]], [[1]]]) Box(v=[[[0], [1]]]) Box(v=[[[0, 1]]])`.
     let src = format!(
-        "{PRELUDE}struct Box:
+        "{PRELUDE}struct Box {{
     v: List[List[List[int]]]
-    fn copy(self) -> Box:
+    fn copy(self) -> Box {{
         return Box(self.v)
-    fn go(self, r: Channel[str], tag: str, d: int):
+    }}
+    fn go(self, r: Channel[str], tag: str, d: int) {{
         poke_l(r, tag, d, self.v)
-fn main():
+    }}
+}}
+fn main() {{
     b0 := Box([[[0]]])
     b1 := Box([[[0]]])
     b2 := Box([[[0]]])
     r := Channel[str](4)
-    parallel:
+    parallel {{
         spawn b0.copy().go(r, \"d0\", 0)
         spawn b1.copy().go(r, \"d1\", 1)
         spawn b2.copy().go(r, \"d2\", 2)
+    }}
     r1 := r.recv() else: panic(\"r closed\")
     r2 := r.recv() else: panic(\"r closed\")
     r3 := r.recv() else: panic(\"r closed\")
     out := [r1, r2, r3]
     out.sort()
     print(out, b0, b1, b2)
+}}
 main()
 "
     );
@@ -609,20 +661,26 @@ main()
 }
 
 const KEY: &str = "import Eq, Hashable from std.cmp
-struct Key(Eq, Hashable):
+struct Key(Eq, Hashable) {
     id: int
     log: List[int]
 
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.id
+    }
 
-    fn eq(self, other: Key) -> bool:
+    fn eq(self, other: Key) -> bool {
         return self.id == other.id
-fn w(r: Channel[str], m: Map[Key, List[int]]):
-    res := recover:
-        for key in m.keys():
+    }
+}
+fn w(r: Channel[str], m: Map[Key, List[int]]) {
+    res := recover {
+        for key in m.keys() {
             key.log.push(1)
+        }
+    }
     verdict(r, \"key\", res)
+}
 ";
 
 /// Every cell where the parent CAN still reach the object: `(name, program body, stdout)`. Each
@@ -632,32 +690,38 @@ fn w(r: Channel[str], m: Map[Key, List[int]]):
 /// its key by value with no task at all (BASE prints `[]` for `k.log` after `{k: [0]}` and a
 /// `keys()` write), so those three key rows print `[]`; a write through the param itself lands.
 fn reachable_cells() -> Vec<(&'static str, String, &'static str)> {
-    let lists = "fn w(r: Channel[str], x: List[List[int]]):
-    res := recover:
+    let lists = "fn w(r: Channel[str], x: List[List[int]]) {
+    res := recover {
         x[0].push(7)
+    }
     verdict(r, \"w\", res)
+}
 ";
     vec![
         (
             "gen-yields-child",
-            "fn gen() -> Iterator[List[int]]:
+            "fn gen() -> Iterator[List[int]] {
     buf := [[0]]
     yield buf[0]
     buf[0].push(1)
     yield buf[0]
-fn drain(r: Channel[str], g: Iterator[List[int]]):
-    res := recover:
-        for _v in g:
-            pass
+}
+fn drain(r: Channel[str], g: Iterator[List[int]]) {
+    res := recover {
+        for _v in g {}
+    }
     verdict(r, \"gen\", res)
-fn main():
+}
+fn main() {
     g := gen()
     held := g.next()
     r := Channel[str](1)
-    parallel:
+    parallel {
         spawn drain(r, g)
+    }
     got_r := r.recv() else: panic(\"r closed\")
     print(got_r, held)
+}
 main()
 "
             .to_string(),
@@ -665,21 +729,24 @@ main()
         ),
         (
             "gen-pushes-param",
-            "fn gen(p: List[int]) -> Iterator[int]:
+            "fn gen(p: List[int]) -> Iterator[int] {
     buf := [[0]]
     buf.push(p)
     yield 0
     buf[1].push(1)
     yield 1
-fn main():
+}
+fn main() {
     named := [0]
     g := gen(named)
     g.next()
     r := Channel[str](1)
-    parallel:
+    parallel {
         spawn drive(r, \"gen\", g)
+    }
     got_r := r.recv() else: panic(\"r closed\")
     print(got_r, named)
+}
 main()
 "
             .to_string(),
@@ -687,27 +754,33 @@ main()
         ),
         (
             "gen-yields-match-binder",
-            "fn gen() -> Iterator[List[int]]:
+            "fn gen() -> Iterator[List[int]] {
     buf: List[int]? = ?[]
-    match buf:
-        ?a:
+    match buf {
+        ?a {
             yield a
             a.push(1)
             yield a
-        None: pass
-fn drain(r: Channel[str], g: Iterator[List[int]]):
-    res := recover:
-        for _v in g:
-            pass
+        }
+        None {}
+    }
+}
+fn drain(r: Channel[str], g: Iterator[List[int]]) {
+    res := recover {
+        for _v in g {}
+    }
     verdict(r, \"gen\", res)
-fn main():
+}
+fn main() {
     g := gen()
     held := g.next()
     r := Channel[str](1)
-    parallel:
+    parallel {
         spawn drain(r, g)
+    }
     got_r := r.recv() else: panic(\"r closed\")
     print(got_r, held)
+}
 main()
 "
             .to_string(),
@@ -715,21 +788,24 @@ main()
         ),
         (
             "gen-reverse-moves-param",
-            "fn gen(p: List[int]) -> Iterator[int]:
+            "fn gen(p: List[int]) -> Iterator[int] {
     buf := [p, []]
     buf.reverse()
     yield 0
     buf[1].push(1)
     yield 1
-fn main():
+}
+fn main() {
     named := [0]
     g := gen(named)
     g.next()
     r := Channel[str](1)
-    parallel:
+    parallel {
         spawn drive(r, \"gen\", g)
+    }
     got_r := r.recv() else: panic(\"r closed\")
     print(got_r, named)
+}
 main()
 "
             .to_string(),
@@ -737,20 +813,25 @@ main()
         ),
         (
             "struct-named-arg-reordered",
-            "struct S:
+            "struct S {
     a: List[int]
     b: List[int]
-fn w(r: Channel[str], s: S):
-    res := recover:
+}
+fn w(r: Channel[str], s: S) {
+    res := recover {
         s.a.push(7)
+    }
     verdict(r, \"w\", res)
-fn main():
+}
+fn main() {
     named := [0]
     r := Channel[str](1)
-    parallel:
+    parallel {
         spawn w(r, S(b=[], a=named))
+    }
     got_r := r.recv() else: panic(\"r closed\")
     print(got_r, named)
+}
 main()
 "
             .to_string(),
@@ -758,17 +839,21 @@ main()
         ),
         (
             "map-duplicate-key",
-            "fn w(r: Channel[str], m: Map[str, List[int]]):
-    res := recover:
+            "fn w(r: Channel[str], m: Map[str, List[int]]) {
+    res := recover {
         m[\"a\"].push(7)
+    }
     verdict(r, \"w\", res)
-fn main():
+}
+fn main() {
     named := [0]
     r := Channel[str](1)
-    parallel:
+    parallel {
         spawn w(r, {\"a\": [], \"a\": named})
+    }
     got_r := r.recv() else: panic(\"r closed\")
     print(got_r, named)
+}
 main()
 "
             .to_string(),
@@ -777,18 +862,21 @@ main()
         (
             "named-in-fresh-list",
             format!(
-                "{lists}fn main():
+                "{lists}fn main() {{
     named := [[0]]
     r := Channel[str](2)
-    parallel:
+    parallel {{
         spawn w(r, [named[0]])
+    }}
     got_r := r.recv() else: panic(\"r closed\")
     print(got_r, named)
     xs := [0]
-    parallel:
+    parallel {{
         spawn w(r, [xs])
+    }}
     got_r2 := r.recv() else: panic(\"r closed\")
     print(got_r2, xs)
+}}
 main()
 "
             ),
@@ -799,29 +887,40 @@ main()
         // `fresh_graph_cells_run`.
         (
             "mixed-siblings",
-            r#"fn w2(r: Channel[str], tag: str, x: List[List[int]], k: int):
-    res := recover:
+            r#"fn w2(r: Channel[str], tag: str, x: List[List[int]], k: int) {
+    res := recover {
         x[k].push(7)
+    }
     verdict(r, tag, res)
-fn wopt(r: Channel[str], tag: str, x: List[int]? = None):
-    match x:
-        ?v:
-            res := recover:
+}
+fn wopt(r: Channel[str], tag: str, x: List[int]? = None) {
+    match x {
+        ?v {
+            res := recover {
                 v.push(7)
+            }
             verdict(r, tag, res)
+        }
         None: r.send(tag + " none")
-fn wmap(r: Channel[str], tag: str, m: Map[str, List[int]], k: str):
-    res := recover:
+    }
+}
+fn wmap(r: Channel[str], tag: str, m: Map[str, List[int]], k: str) {
+    res := recover {
         m[k].push(7)
+    }
     verdict(r, tag, res)
-fn wtup(r: Channel[str], tag: str, t: (List[int], List[int]), k: int):
-    res := recover:
-        if k == 0:
+}
+fn wtup(r: Channel[str], tag: str, t: (List[int], List[int]), k: int) {
+    res := recover {
+        if k == 0 {
             t.0.push(7)
-        else:
+        } else {
             t.1.push(7)
+        }
+    }
     verdict(r, tag, res)
-fn main():
+}
+fn main() {
     xa := [0]
     xc := [0]
     xd := [0]
@@ -832,7 +931,7 @@ fn main():
     xi := [0]
     xk := [0]
     r := Channel[str](32)
-    parallel:
+    parallel {
         spawn w2(r, "a named-first 0", [xa, []], 0)
         spawn w2(r, "c comp-named 0", [xc for _i in 0..2], 0)
         spawn w2(r, "d alias-twice 1", [xd, xd], 1)
@@ -842,14 +941,18 @@ fn main():
         spawn wmap(r, "h map-mixed b", {"a": xh, "b": []}, "b")
         spawn wtup(r, "i tuple 0", (xi, []), 0)
         spawn w2(r, "k copy-child 0", [xk].copy(), 0)
+    }
     out: List[str] = []
-    for _i in 0..9:
+    for _i in 0..9 {
         got_r := r.recv() else: panic("r closed")
         out.push(got_r)
+    }
     out.sort()
-    for s in out:
+    for s in out {
         print(s)
+    }
     print(xa, xc, xd, opt, xf, xg, xh, xi, xk)
+}
 main()
 "#
             .to_string(),
@@ -868,13 +971,15 @@ k copy-child 0 runs
         (
             "key-literal",
             format!(
-                "{KEY}fn main():
+                "{KEY}fn main() {{
     k := Key(1, [])
     r := Channel[str](1)
-    parallel:
+    parallel {{
         spawn w(r, {{k: []}})
+    }}
     got_r := r.recv() else: panic(\"r closed\")
     print(got_r, k.log)
+}}
 main()
 "
             ),
@@ -883,14 +988,16 @@ main()
         (
             "key-comprehension",
             format!(
-                "{KEY}fn main():
+                "{KEY}fn main() {{
     k := Key(1, [])
     ks := [k]
     r := Channel[str](1)
-    parallel:
+    parallel {{
         spawn w(r, {{x: [] for x in ks}})
+    }}
     got_r := r.recv() else: panic(\"r closed\")
     print(got_r, k.log)
+}}
 main()
 "
             ),
@@ -899,21 +1006,24 @@ main()
         (
             "key-gen-store-then-param-write",
             format!(
-                "{KEY}fn gen(p: Key) -> Iterator[int]:
+                "{KEY}fn gen(p: Key) -> Iterator[int] {{
     buf: Map[Key, List[int]] = {{}}
     buf[p] = []
     yield 1
     p.log.push(1)
     yield 2
-fn main():
+}}
+fn main() {{
     k := Key(1, [])
     g := gen(k)
     g.next()
     r := Channel[str](1)
-    parallel:
+    parallel {{
         spawn drive(r, \"key\", g)
+    }}
     got_r := r.recv() else: panic(\"r closed\")
     print(got_r, k.log)
+}}
 main()
 "
             ),
@@ -922,22 +1032,26 @@ main()
         (
             "key-gen-store-then-keys-write",
             format!(
-                "{KEY}fn gen(p: Key) -> Iterator[int]:
+                "{KEY}fn gen(p: Key) -> Iterator[int] {{
     buf: Map[Key, List[int]] = {{}}
     buf[p] = []
     yield 1
-    for key in buf.keys():
+    for key in buf.keys() {{
         key.log.push(1)
+    }}
     yield 2
-fn main():
+}}
+fn main() {{
     k := Key(1, [])
     g := gen(k)
     g.next()
     r := Channel[str](1)
-    parallel:
+    parallel {{
         spawn drive(r, \"key\", g)
+    }}
     got_r := r.recv() else: panic(\"r closed\")
     print(got_r, k.log)
+}}
 main()
 "
             ),
@@ -963,13 +1077,16 @@ fn reachable_cells_land() {
             }
         }
     }
-    let src = "fn w(xs: List[int]):
+    let src = "fn w(xs: List[int]) {
     xs.push(7)
-fn main():
+}
+fn main() {
     named := [0]
-    parallel:
+    parallel {
         spawn w(named)
+    }
     print(named)
+}
 main()
 ";
     for t in THREADS {

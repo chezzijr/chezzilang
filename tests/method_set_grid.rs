@@ -36,48 +36,69 @@ fn chezzi(tag: &str, cmd: &str, src: &str) -> (bool, String) {
 const PRELUDE: &str = "\
 import Stringable from std.string
 import Eq, Comparable, Hashable from std.cmp
-protocol Show:
+protocol Show {
     fn str(self) -> str
-protocol Same:
+}
+protocol Same {
     fn eq(self, other: Self) -> bool
-protocol Keyed:
+}
+protocol Keyed {
     fn hash(self) -> int
-protocol Ord3:
+}
+protocol Ord3 {
     fn compare(self, other: Self) -> int
-protocol Up:
+}
+protocol Up {
     fn upper(self) -> str
-protocol Dup:
+}
+protocol Dup {
     fn copy(self) -> Self
-struct P:
+}
+struct P {
     x: int
-struct U(Show, Stringable):
+}
+struct U(Show, Stringable) {
     x: int
-    fn str(self) -> str:
+    fn str(self) -> str {
         return \"U!\"
-struct D(Dup):
+    }
+}
+struct D(Dup) {
     x: int
-    fn copy(self) -> D:
+    fn copy(self) -> D {
         return D(self.x + 1)
-fn show[T: Show](v: T) -> str:
+    }
+}
+fn show[T: Show](v: T) -> str {
     return v.str()
-fn same[T: Same](a: T, b: T) -> bool:
+}
+fn same[T: Same](a: T, b: T) -> bool {
     return a.eq(b)
-fn keyed[T: Keyed](v: T) -> int:
+}
+fn keyed[T: Keyed](v: T) -> int {
     return v.hash()
-fn ord3[T: Ord3](a: T, b: T) -> int:
+}
+fn ord3[T: Ord3](a: T, b: T) -> int {
     return a.compare(b)
-fn up[T: Up](v: T) -> str:
+}
+fn up[T: Up](v: T) -> str {
     return v.upper()
-fn twice[T: Dup](v: T) -> T:
+}
+fn twice[T: Dup](v: T) -> T {
     return v.copy()
-fn sshow[T: Stringable](v: T) -> str:
+}
+fn sshow[T: Stringable](v: T) -> str {
     return v.str()
-fn ssame[T: Eq](a: T, b: T) -> bool:
+}
+fn ssame[T: Eq](a: T, b: T) -> bool {
     return a.eq(b)
-fn skeyed[T: Hashable](v: T) -> int:
+}
+fn skeyed[T: Hashable](v: T) -> int {
     return v.hash()
-fn sord[T: Comparable](a: T, b: T) -> int:
+}
+fn sord[T: Comparable](a: T, b: T) -> int {
     return a.compare(b)
+}
 ";
 
 /// (statements, expected stdout). Each cell runs after [`PRELUDE`].
@@ -134,11 +155,11 @@ const ACCEPT: &[(&str, &str)] = &[
     // method of the same name wins. `Eq` is imported by `PRELUDE`.
     ("print((1).ne(2), \"a\".ne(\"a\"))", "true false"),
     (
-        "struct E2(Eq):\n    n: int\n    fn eq(self, other: E2) -> bool:\n        return self.n == other.n\nprint(E2(1).ne(E2(2)))",
+        "struct E2(Eq) {\n    n: int\n    fn eq(self, other: E2) -> bool {\n        return self.n == other.n\n    }\n}\nprint(E2(1).ne(E2(2)))",
         "true",
     ),
     (
-        "struct NE(Eq):\n    n: int\n    fn eq(self, other: NE) -> bool:\n        return true\n    fn ne(self, other: NE) -> bool:\n        return true\nprint(NE(1).ne(NE(1)))",
+        "struct NE(Eq) {\n    n: int\n    fn eq(self, other: NE) -> bool {\n        return true\n    }\n    fn ne(self, other: NE) -> bool {\n        return true\n    }\n}\nprint(NE(1).ne(NE(1)))",
         "true",
     ),
     // `Sized.is_empty` inherited by a builtin and a listing struct.
@@ -147,7 +168,7 @@ const ACCEPT: &[(&str, &str)] = &[
         "true false",
     ),
     (
-        "import Sized from std.collections\nstruct Z(Sized):\n    n: int\n    fn len(self) -> int:\n        return self.n\nprint(Z(0).is_empty(), Z(3).is_empty())",
+        "import Sized from std.collections\nstruct Z(Sized) {\n    n: int\n    fn len(self) -> int {\n        return self.n\n    }\n}\nprint(Z(0).is_empty(), Z(3).is_empty())",
         "true false",
     ),
     ("it := [1].iter()\nprint(it.eq(it))", "true"),
@@ -171,21 +192,21 @@ const ACCEPT: &[(&str, &str)] = &[
         "0 1",
     ),
     // A field named like an intrinsic method stays a field; the call still reaches the method.
-    ("struct F:\n    str: int\nprint(F(3).str)", "3"),
-    ("struct F:\n    str: int\nprint(F(3).str())", "F(str=3)"),
+    ("struct F {\n    str: int\n}\nprint(F(3).str)", "3"),
+    ("struct F {\n    str: int\n}\nprint(F(3).str())", "F(str=3)"),
     // Function values compare by identity everywhere.
     ("f := fn(x: int) -> int: x\ng := f\nprint(f == g)", "true"),
     ("f := fn(x: int) -> int: x\nprint([f].contains(f))", "true"),
     (
-        "fn mk() -> fn(int) -> int:\n    return fn(x: int) -> int: x\nprint(mk() == mk())",
+        "fn mk() -> fn(int) -> int {\n    return fn(x: int) -> int: x\n}\nprint(mk() == mk())",
         "false",
     ),
     (
-        "import std.concurrency\nstruct Tag:\n    f: fn(int) -> int\nt := Tag(fn(x): x)\na := concurrency.Atomic(t)\nprint(a.cas(t, t))",
+        "import std.concurrency\nstruct Tag {\n    f: fn(int) -> int\n}\nt := Tag(fn(x): x)\na := concurrency.Atomic(t)\nprint(a.cas(t, t))",
         "true",
     ),
     (
-        "import std.concurrency\nstruct Tag:\n    f: fn(int) -> int\nt := Tag(fn(x): x)\na := concurrency.Atomic(t)\nprint(a.cas(Tag(fn(x): x), t))",
+        "import std.concurrency\nstruct Tag {\n    f: fn(int) -> int\n}\nt := Tag(fn(x): x)\na := concurrency.Atomic(t)\nprint(a.cas(Tag(fn(x): x), t))",
         "false",
     ),
     (
@@ -239,7 +260,7 @@ const REJECT: &[(&str, &str)] = &[
     ("print(P(1).eqq(P(1)))", "help: did you mean 'eq'?"),
     // An intrinsic method is only as wide as its protocol's grant.
     (
-        "struct H:\n    x: int\nprint(H(1).hash())",
+        "struct H {\n    x: int\n}\nprint(H(1).hash())",
         "type H has no method 'hash'",
     ),
     (
@@ -280,15 +301,15 @@ const REJECT: &[(&str, &str)] = &[
         "sum() requires a numeric list, found List[P]",
     ),
     (
-        "struct Q:\n    x: int\nstruct Bx[T](Eq):\n    v: T\n    fn eq(self, other: Bx[T]) -> bool where T: Comparable:\n        return true\nprint([Bx(Q(1))].contains(Bx(Q(1))))",
+        "struct Q {\n    x: int\n}\nstruct Bx[T](Eq) {\n    v: T\n    fn eq(self, other: Bx[T]) -> bool where T: Comparable {\n        return true\n    }\n}\nprint([Bx(Q(1))].contains(Bx(Q(1))))",
         "Bx[Q]'s `eq` requires Q: Comparable",
     ),
     (
-        "struct Q:\n    x: int\nstruct Bx[T](Eq):\n    v: T\n    fn eq(self, other: Bx[T]) -> bool where T: Comparable:\n        return true\nn := [Bx(Q(1))].index_of(Bx(Q(1)))",
+        "struct Q {\n    x: int\n}\nstruct Bx[T](Eq) {\n    v: T\n    fn eq(self, other: Bx[T]) -> bool where T: Comparable {\n        return true\n    }\n}\nn := [Bx(Q(1))].index_of(Bx(Q(1)))",
         "type Bx[Q] does not satisfy Eq",
     ),
     (
-        "fn g[T](xs: List[T], v: T) -> int:\n    return xs.index_of(v)",
+        "fn g[T](xs: List[T], v: T) -> int {\n    return xs.index_of(v)\n}",
         "type T does not satisfy Eq",
     ),
     // A BUILT-IN never matches a USER protocol (nominal conformance).

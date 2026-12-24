@@ -20,7 +20,7 @@ use super::*;
 fn cancel_child_polls_parent_cancel() {
     let out = run_cancel_snippet(
         "cancel_child_polls_parent",
-        "    p := cancel.manual()\n    c := p.derive()\n    print(\"c before: {c.cancelled()}\")\n    p.cancel()\n    print(\"c after: {c.cancelled()}\")\n    match c.reason():\n        ?r: print(\"c reason: {r}\")\n        None:    print(\"c reason: none\")\n",
+        "    p := cancel.manual()\n    c := p.derive()\n    print(\"c before: {c.cancelled()}\")\n    p.cancel()\n    print(\"c after: {c.cancelled()}\")\n    match c.reason() {\n        ?r: print(\"c reason: {r}\")\n        None:    print(\"c reason: none\")\n    }\n",
     );
     assert_eq!(out, "c before: false\nc after: true\nc reason: cancelled\n");
 }
@@ -30,7 +30,7 @@ fn cancel_child_polls_parent_cancel() {
 fn cancel_child_cancel_does_not_touch_parent() {
     let out = run_cancel_snippet(
         "cancel_child_one_directional",
-        "    p := cancel.manual()\n    c := p.derive()\n    c.cancel()\n    print(\"c: {c.cancelled()}\")\n    print(\"p: {p.cancelled()}\")\n    match p.reason():\n        ?r: print(\"p reason: {r}\")\n        None:    print(\"p reason: none\")\n",
+        "    p := cancel.manual()\n    c := p.derive()\n    c.cancel()\n    print(\"c: {c.cancelled()}\")\n    print(\"p: {p.cancelled()}\")\n    match p.reason() {\n        ?r: print(\"p reason: {r}\")\n        None:    print(\"p reason: none\")\n    }\n",
     );
     assert_eq!(out, "c: true\np: false\np reason: none\n");
 }
@@ -40,7 +40,7 @@ fn cancel_child_cancel_does_not_touch_parent() {
 fn cancel_transitive_grandchild() {
     let out = run_cancel_snippet(
         "cancel_transitive_grandchild",
-        "    p := cancel.manual()\n    c := p.derive()\n    g := c.derive()\n    p.cancel()\n    print(\"g: {g.cancelled()}\")\n    match g.reason():\n        ?r: print(\"g reason: {r}\")\n        None:    print(\"g reason: none\")\n",
+        "    p := cancel.manual()\n    c := p.derive()\n    g := c.derive()\n    p.cancel()\n    print(\"g: {g.cancelled()}\")\n    match g.reason() {\n        ?r: print(\"g reason: {r}\")\n        None:    print(\"g reason: none\")\n    }\n",
     );
     assert_eq!(out, "g: true\ng reason: cancelled\n");
 }
@@ -50,7 +50,7 @@ fn cancel_transitive_grandchild() {
 fn cancel_child_done_ready_after_parent_cancel() {
     let out = run_cancel_snippet(
         "cancel_child_done_fanout",
-        "    p := cancel.manual()\n    c := p.derive()\n    p.cancel()\n    match c.done().try_recv():\n        ?v: print(\"done: {v}\")\n        None:    print(\"not done\")\n",
+        "    p := cancel.manual()\n    c := p.derive()\n    p.cancel()\n    match c.done().try_recv() {\n        ?v: print(\"done: {v}\")\n        None:    print(\"not done\")\n    }\n",
     );
     assert_eq!(out, "done: true\n");
 }
@@ -62,7 +62,7 @@ fn cancel_child_done_ready_after_parent_cancel() {
 fn cancel_grandchild_done_ready_after_grandparent_cancel() {
     let out = run_cancel_snippet(
         "cancel_grandchild_done_fanout",
-        "    gp := cancel.manual()\n    mid := gp.derive()\n    leaf := mid.derive()\n    gp.cancel()\n    match leaf.done().try_recv():\n        ?v: print(\"done: {v}\")\n        None:    print(\"not done\")\n",
+        "    gp := cancel.manual()\n    mid := gp.derive()\n    leaf := mid.derive()\n    gp.cancel()\n    match leaf.done().try_recv() {\n        ?v: print(\"done: {v}\")\n        None:    print(\"not done\")\n    }\n",
     );
     assert_eq!(out, "done: true\n");
 }
@@ -73,7 +73,7 @@ fn cancel_grandchild_done_ready_after_grandparent_cancel() {
 fn cancel_great_grandchild_done_ready_after_root_cancel() {
     let out = run_cancel_snippet(
         "cancel_ggchild_done_fanout",
-        "    root := cancel.manual()\n    a := root.derive()\n    b := a.derive()\n    leaf := b.derive()\n    root.cancel()\n    match leaf.done().try_recv():\n        ?v: print(\"done: {v}\")\n        None:    print(\"not done\")\n",
+        "    root := cancel.manual()\n    a := root.derive()\n    b := a.derive()\n    leaf := b.derive()\n    root.cancel()\n    match leaf.done().try_recv() {\n        ?v: print(\"done: {v}\")\n        None:    print(\"not done\")\n    }\n",
     );
     assert_eq!(out, "done: true\n");
 }
@@ -84,7 +84,7 @@ fn cancel_great_grandchild_done_ready_after_root_cancel() {
 fn cancel_child_inherits_tightest_deadline() {
     let out = run_cancel_snippet(
         "cancel_child_tightest_deadline",
-        "    p := cancel.timeout(0)\n    c := p.derive()\n    print(\"c cancelled: {c.cancelled()}\")\n    match c.reason():\n        ?r: print(\"c reason: {r}\")\n        None:    print(\"c reason: none\")\n    match c.done().try_recv():\n        ?v: print(\"c done: {v}\")\n        None:    print(\"c not done\")\n    print(\"deadline match: {c.deadline_at() == p.deadline_at()}\")\n",
+        "    p := cancel.timeout(0)\n    c := p.derive()\n    print(\"c cancelled: {c.cancelled()}\")\n    match c.reason() {\n        ?r: print(\"c reason: {r}\")\n        None:    print(\"c reason: none\")\n    }\n    match c.done().try_recv() {\n        ?v: print(\"c done: {v}\")\n        None:    print(\"c not done\")\n    }\n    print(\"deadline match: {c.deadline_at() == p.deadline_at()}\")\n",
     );
     assert_eq!(
         out,
@@ -100,7 +100,7 @@ fn cancel_child_inherits_tightest_deadline() {
 /// the already-flipped flag.
 #[test]
 fn cancel_token_sendable_with_parent() {
-    let src = "import Shared from std.concurrency\nimport std.cancel\n\nfn watch(c: cancel.Token, seen: Shared[bool]):\n    if c.cancelled():\n        seen.set(true)\n\nfn main():\n    p := cancel.manual()\n    c := p.derive()\n    seen := Shared(false)\n    p.cancel()\n    parallel:\n        spawn watch(c, seen)\n    print(\"observed cancel: {seen.get()}\")\n\nmain()\n";
+    let src = "import Shared from std.concurrency\nimport std.cancel\n\nfn watch(c: cancel.Token, seen: Shared[bool]) {\n    if c.cancelled() {\n        seen.set(true)\n    }\n}\n\nfn main() {\n    p := cancel.manual()\n    c := p.derive()\n    seen := Shared(false)\n    p.cancel()\n    parallel {\n        spawn watch(c, seen)\n    }\n    print(\"observed cancel: {seen.get()}\")\n}\n\nmain()\n";
     let out = run_cancel_src("cancel_token_sendable_parent", src);
     assert_eq!(out, "observed cancel: true\n");
 }
@@ -124,27 +124,34 @@ fn cancel_derive_free_fn_form() {
 fn cancel_cascade_crosses_tasks() {
     let src = "import std.cancel\n\
                    import std.time\n\
-                   fn waiter(c: cancel.Token, out: Channel[bool]):\n\
+                   fn waiter(c: cancel.Token, out: Channel[bool]) {\n\
                    \x20   gk := c.derive()\n\
-                   \x20   wait:\n\
+                   \x20   wait {\n\
                    \x20       _ := gk.done().recv(): out.send(true)\n\
-                   fn canceller(root: cancel.Token):\n\
+                   \x20   }\n\
+                   }\n\
+                   fn canceller(root: cancel.Token) {\n\
                    \x20   time.sleep_ms(5)\n\
                    \x20   root.cancel()\n\
-                   fn main():\n\
+                   }\n\
+                   fn main() {\n\
                    \x20   out := Channel[bool]()\n\
                    \x20   n := 20\n\
-                   \x20   for i in 0..n:\n\
+                   \x20   for i in 0..n {\n\
                    \x20       root := cancel.manual()\n\
                    \x20       kid := root.derive()\n\
-                   \x20       parallel:\n\
+                   \x20       parallel {\n\
                    \x20           spawn waiter(kid, out)\n\
                    \x20           spawn canceller(root)\n\
+                   \x20       }\n\
+                   \x20   }\n\
                    \x20   seen := 0\n\
-                   \x20   for _ in 0..n:\n\
+                   \x20   for _ in 0..n {\n\
                    \x20       out.recv()\n\
                    \x20       seen = seen + 1\n\
+                   \x20   }\n\
                    \x20   print(seen)\n\
+                   }\n\
                    main()\n";
     let (out, _e, res, _c) = run_parallel_watchdog(src);
     assert!(
@@ -279,13 +286,16 @@ fn flag_parse_value_and_eq_form_parity() {
          fs := flag.new()\n\
          name := fs.str(\"name\", \"def\", \"the name\")\n\
          count := fs.int(\"count\", 0, \"how many\")\n\
-         match fs.parse([\"--name\", \"alice\", \"--count=3\", \"pos1\"]):\n\
-         \x20   ?p:\n\
+         match fs.parse([\"--name\", \"alice\", \"--count=3\", \"pos1\"]) {\n\
+         \x20   ?p {\n\
          \x20       print(name.value)\n\
          \x20       print(count.value)\n\
          \x20       print(p[0])\n\
-         \x20   !e:\n\
-         \x20       print(e.error())\n",
+         \x20   }\n\
+         \x20   !e {\n\
+         \x20       print(e.error())\n\
+         \x20   }\n\
+         }\n",
     );
     assert_eq!(out, "alice\n3\npos1\n");
 }
@@ -297,12 +307,15 @@ fn flag_bool_presence_and_terminator_parity() {
         "import std.flag\n\
          fs := flag.new()\n\
          verbose := fs.bool(\"verbose\", false, \"v\")\n\
-         match fs.parse([\"--verbose\", \"--\", \"--notaflag\", \"x\"]):\n\
-         \x20   ?p:\n\
+         match fs.parse([\"--verbose\", \"--\", \"--notaflag\", \"x\"]) {\n\
+         \x20   ?p {\n\
          \x20       print(verbose.value)\n\
          \x20       print(\" \".join(fs.positionals()))\n\
-         \x20   !e:\n\
-         \x20       print(e.error())\n",
+         \x20   }\n\
+         \x20   !e {\n\
+         \x20       print(e.error())\n\
+         \x20   }\n\
+         }\n",
     );
     assert_eq!(out, "true\n--notaflag x\n");
 }
@@ -313,9 +326,10 @@ fn flag_error_paths_parity() {
     let unknown = golden_entry(
         "import std.flag\n\
          fs := flag.new()\n\
-         match fs.parse([\"--nope\"]):\n\
+         match fs.parse([\"--nope\"]) {\n\
          \x20   ?p: print(\"ok\")\n\
-         \x20   !e: print(e.error())\n",
+         \x20   !e: print(e.error())\n\
+         }\n",
     );
     assert_eq!(unknown, "unknown flag --nope\n");
 
@@ -323,9 +337,10 @@ fn flag_error_paths_parity() {
         "import std.flag\n\
          fs := flag.new()\n\
          _ := fs.str(\"name\", \"\", \"n\")\n\
-         match fs.parse([\"--name\"]):\n\
+         match fs.parse([\"--name\"]) {\n\
          \x20   ?p: print(\"ok\")\n\
-         \x20   !e: print(e.error())\n",
+         \x20   !e: print(e.error())\n\
+         }\n",
     );
     assert_eq!(missing, "flag --name: missing value\n");
 
@@ -333,9 +348,10 @@ fn flag_error_paths_parity() {
         "import std.flag\n\
          fs := flag.new()\n\
          _ := fs.int(\"count\", 0, \"c\")\n\
-         match fs.parse([\"--count\", \"abc\"]):\n\
+         match fs.parse([\"--count\", \"abc\"]) {\n\
          \x20   ?p: print(\"ok\")\n\
-         \x20   !e: print(\"errored\")\n",
+         \x20   !e: print(\"errored\")\n\
+         }\n",
     );
     assert_eq!(badint, "errored\n");
 }
@@ -403,15 +419,18 @@ fn reduce_empty_is_recoverable_and_nonempty_still_works() {
     let src = r#"
 import std.iter as iter
 
-fn main():
+fn main() {
     e: List[int] = []
-    r := recover:
+    r := recover {
         iter.reduce(e, fn(a: int, b: int) -> int: a + b)
-    match r:
+    }
+    match r {
         ?v: print("no fault {v}")
         !err: print("caught: {err.error()}")
+    }
     print(iter.reduce([1, 2, 3], fn(a: int, b: int) -> int: a + b))
     print(iter.reduce([7], fn(a: int, b: int) -> int: a + b))
+}
 main()
 "#;
     let out = golden_entry(src);
@@ -434,12 +453,12 @@ main()
 fn test_lazy_count_take_terminates() {
     // Infinite count() → take prefix of 5. Must terminate.
     let out = golden_entry(
-        "import std.iter\nfn main():\n  out:=[]\n  for x in iter.take(iter.count(), 5): out.push(x)\n  print(out)\nmain()\n",
+        "import std.iter\nfn main() {\n  out:=[]\n  for x in iter.take(iter.count(), 5): out.push(x)\n  print(out)\n}\nmain()\n",
     );
     assert_eq!(out, "[0, 1, 2, 3, 4]\n");
     // count(start, step) arithmetic + stop<=0 = empty.
     let out2 = golden_entry(
-        "import std.iter\nfn main():\n  a:=[]\n  for x in iter.take(iter.count(10, 3), 4): a.push(x)\n  b:=[]\n  for x in iter.take(iter.count(), 0): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
+        "import std.iter\nfn main() {\n  a:=[]\n  for x in iter.take(iter.count(10, 3), 4): a.push(x)\n  b:=[]\n  for x in iter.take(iter.count(), 0): b.push(x)\n  print(a)\n  print(b)\n}\nmain()\n",
     );
     assert_eq!(out2, "[10, 13, 16, 19]\n[]\n");
 }
@@ -450,7 +469,7 @@ fn test_lazy_take_consumes_exactly_n() {
     // stop+1. Slice 3 off a live count(), then slice 2 more off the SAME generator: exact ⇒ [0,1,2]
     // then [3,4]; over-consuming by one would leave the source at 4 ⇒ [4,5].
     let out = golden_entry(
-        "import std.iter\nfn main():\n  g:=iter.count()\n  a:=[]\n  for x in iter.take(g, 3): a.push(x)\n  b:=[]\n  for x in iter.take(g, 2): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
+        "import std.iter\nfn main() {\n  g:=iter.count()\n  a:=[]\n  for x in iter.take(g, 3): a.push(x)\n  b:=[]\n  for x in iter.take(g, 2): b.push(x)\n  print(a)\n  print(b)\n}\nmain()\n",
     );
     assert_eq!(out, "[0, 1, 2]\n[3, 4]\n");
 }
@@ -460,7 +479,7 @@ fn test_lazy_take_consumes_exactly_n() {
 #[test]
 fn string_count_empty_substring_matches_python() {
     let out = golden_entry(
-        "fn main():\n  print(\"abc\".count(\"\"))\n  print(\"hello\".count(\"\"))\n  print(\"\".count(\"\"))\n  print(\"abc\".count(\"b\"))\nmain()\n",
+        "fn main() {\n  print(\"abc\".count(\"\"))\n  print(\"hello\".count(\"\"))\n  print(\"\".count(\"\"))\n  print(\"abc\".count(\"b\"))\n}\nmain()\n",
     );
     // Python: "abc".count("")==4, "hello".count("")==6, "".count("")==1, "abc".count("b")==1.
     assert_eq!(out, "4\n6\n1\n1\n");
@@ -469,7 +488,7 @@ fn string_count_empty_substring_matches_python() {
 #[test]
 fn test_lazy_repeat() {
     let out = golden_entry(
-        "import std.iter\nfn main():\n  a:=[]\n  for x in iter.take(iter.repeat(7), 3): a.push(x)\n  b:=[]\n  for x in iter.repeat(9, 2): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
+        "import std.iter\nfn main() {\n  a:=[]\n  for x in iter.take(iter.repeat(7), 3): a.push(x)\n  b:=[]\n  for x in iter.repeat(9, 2): b.push(x)\n  print(a)\n  print(b)\n}\nmain()\n",
     );
     assert_eq!(out, "[7, 7, 7]\n[9, 9]\n");
 }
@@ -477,7 +496,7 @@ fn test_lazy_repeat() {
 #[test]
 fn test_lazy_cycle_and_empty() {
     let out = golden_entry(
-        "import std.iter\nfn main():\n  a:=[]\n  for x in iter.take(iter.cycle([1,2,3]), 7): a.push(x)\n  b:=[]\n  e: List[int]=[]\n  for x in iter.cycle(e): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
+        "import std.iter\nfn main() {\n  a:=[]\n  for x in iter.take(iter.cycle([1,2,3]), 7): a.push(x)\n  b:=[]\n  e: List[int]=[]\n  for x in iter.cycle(e): b.push(x)\n  print(a)\n  print(b)\n}\nmain()\n",
     );
     // cycle of empty list terminates to [] (not an infinite spin).
     assert_eq!(out, "[1, 2, 3, 1, 2, 3, 1]\n[]\n");
@@ -486,7 +505,7 @@ fn test_lazy_cycle_and_empty() {
 #[test]
 fn test_lazy_chain_order() {
     let out = golden_entry(
-        "import std.iter\nfn main():\n  out:=[]\n  for x in iter.chain([1,2],[3,4]): out.push(x)\n  print(out)\nmain()\n",
+        "import std.iter\nfn main() {\n  out:=[]\n  for x in iter.chain([1,2],[3,4]): out.push(x)\n  print(out)\n}\nmain()\n",
     );
     assert_eq!(out, "[1, 2, 3, 4]\n");
 }
@@ -495,7 +514,7 @@ fn test_lazy_chain_order() {
 fn test_lazy_map_filter_compose() {
     // Lazy map/filter over an infinite count(), sliced — must compose and terminate.
     let out = golden_entry(
-        "import std.iter\nfn double(x:int)->int: return x*2\nfn is_even(x:int)->bool: return x%2==0\nfn main():\n  a:=[]\n  for x in iter.take(iter.map(iter.count(1), double), 4): a.push(x)\n  b:=[]\n  for x in iter.take(iter.filter(iter.count(), is_even), 3): b.push(x)\n  print(a)\n  print(b)\nmain()\n",
+        "import std.iter\nfn double(x:int)->int { return x*2 }\nfn is_even(x:int)->bool { return x%2==0 }\nfn main() {\n  a:=[]\n  for x in iter.take(iter.map(iter.count(1), double), 4): a.push(x)\n  b:=[]\n  for x in iter.take(iter.filter(iter.count(), is_even), 3): b.push(x)\n  print(a)\n  print(b)\n}\nmain()\n",
     );
     assert_eq!(out, "[2, 4, 6, 8]\n[0, 2, 4]\n");
 }
@@ -538,7 +557,7 @@ fn stack_trace_reports_call_chain() {
     assert_eq!(names, vec!["divide", "compute", "main"]);
     // Call-site lines, innermost first.
     let lines: Vec<u32> = e.trace.iter().map(|f| f.span.line).collect();
-    assert_eq!(lines, vec![15, 18, 20]);
+    assert_eq!(lines, vec![16, 20, 23]);
     // The rendered trace names each file relative to the working directory, so its literal golden
     // is `examples/stack_trace.expected`, which `tests/examples_golden.rs` runs from the repo root.
 }
@@ -549,7 +568,7 @@ fn stack_trace_reports_call_chain() {
 /// holds both.
 #[test]
 fn generator_fault_trace_includes_driver_frames() {
-    let src = "fn h() -> int:\n    xs: List[int] = []\n    return xs[3]\nfn g() -> Iterator[int]:\n    yield h()\nfn drive():\n    for x in g():\n        print(x)\nfn main():\n    drive()\nmain()\n";
+    let src = "fn h() -> int {\n    xs: List[int] = []\n    return xs[3]\n}\nfn g() -> Iterator[int] {\n    yield h()\n}\nfn drive() {\n    for x in g() {\n        print(x)\n    }\n}\nfn main() {\n    drive()\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("u02.chz");
@@ -566,7 +585,7 @@ fn generator_fault_trace_includes_driver_frames() {
 /// the faulting one; CPython's traceback names line 11.
 #[test]
 fn generator_fault_trace_names_the_faulting_drain_site() {
-    let src = "fn inner() -> Iterator[int]:\n    yield 1\n    xs := [1]\n    yield xs[5]\nfn outer() -> Iterator[int]:\n    for v in inner():\n        yield v * 2\nfn main():\n    g := outer()\n    print(g.next())\n    print(List.from_iter(g))\nmain()\n";
+    let src = "fn inner() -> Iterator[int] {\n    yield 1\n    xs := [1]\n    yield xs[5]\n}\nfn outer() -> Iterator[int] {\n    for v in inner() {\n        yield v * 2\n    }\n}\nfn main() {\n    g := outer()\n    print(g.next())\n    print(List.from_iter(g))\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("gf2.chz");
@@ -584,10 +603,10 @@ fn generator_fault_trace_names_the_faulting_drain_site() {
     };
     assert_eq!(
         line_of("outer"),
-        11,
+        14,
         "outer is called at the faulting List.from_iter(g)"
     );
-    assert_eq!(line_of("inner"), 6, "inner is driven by outer's for loop");
+    assert_eq!(line_of("inner"), 7, "inner is driven by outer's for loop");
 }
 
 /// W14-35c: a `T.from_iter(g)` drain resumes `g` once per item; a fault on a later resume still
@@ -596,7 +615,7 @@ fn generator_fault_trace_names_the_faulting_drain_site() {
 fn generator_fault_trace_names_from_iter_on_a_later_resume() {
     for ty in ["List", "Set"] {
         let src = format!(
-            "fn g() -> Iterator[int]:\n    yield 1\n    yield 2\n    x := [1][4]\nfn main():\n    s := {ty}.from_iter(g())\n    print(s)\nmain()\n"
+            "fn g() -> Iterator[int] {{\n    yield 1\n    yield 2\n    x := [1][4]\n}}\nfn main() {{\n    s := {ty}.from_iter(g())\n    print(s)\n}}\nmain()\n"
         );
         let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
         std::fs::create_dir_all(&dir).unwrap();
@@ -609,7 +628,7 @@ fn generator_fault_trace_names_from_iter_on_a_later_resume() {
             .iter()
             .find(|f| f.function == "g")
             .unwrap_or_else(|| panic!("no frame named g: {:?}", e.trace));
-        assert_eq!(g.span.line, 6, "{ty}.from_iter: g is called at the drain");
+        assert_eq!(g.span.line, 7, "{ty}.from_iter: g is called at the drain");
     }
 }
 
@@ -617,7 +636,7 @@ fn generator_fault_trace_names_from_iter_on_a_later_resume() {
 /// `main` must keep `main`'s own frame instead of losing it to the generator's frames.
 #[test]
 fn generator_fault_trace_keeps_the_driver_when_main_drives() {
-    let src = "fn h() -> int:\n    xs: List[int] = []\n    return xs[3]\nfn g() -> Iterator[int]:\n    yield h()\nfn main():\n    for x in g():\n        print(x)\nmain()\n";
+    let src = "fn h() -> int {\n    xs: List[int] = []\n    return xs[3]\n}\nfn g() -> Iterator[int] {\n    yield h()\n}\nfn main() {\n    for x in g() {\n        print(x)\n    }\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("y18.chz");
@@ -633,7 +652,7 @@ fn generator_fault_trace_keeps_the_driver_when_main_drives() {
 /// `for`-loop driver path (`src/vm/stmt.rs`).
 #[test]
 fn generator_fault_trace_includes_driver_frames_for_explicit_next() {
-    let src = "fn h() -> int:\n    xs: List[int] = []\n    return xs[3]\nfn g() -> Iterator[int]:\n    yield h()\nfn drive():\n    it := g()\n    print(it.next())\nfn main():\n    drive()\nmain()\n";
+    let src = "fn h() -> int {\n    xs: List[int] = []\n    return xs[3]\n}\nfn g() -> Iterator[int] {\n    yield h()\n}\nfn drive() {\n    it := g()\n    print(it.next())\n}\nfn main() {\n    drive()\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("u09.chz");
@@ -648,7 +667,7 @@ fn generator_fault_trace_includes_driver_frames_for_explicit_next() {
 /// W13-20: a generator driving another generator must report every frame in the chain.
 #[test]
 fn nested_generator_fault_trace_lists_every_frame() {
-    let src = "fn h() -> int:\n    xs: List[int] = []\n    return xs[3]\nfn inner() -> Iterator[int]:\n    yield h()\nfn outer() -> Iterator[int]:\n    for v in inner():\n        yield v\nfn drive():\n    for x in outer():\n        print(x)\nfn main():\n    drive()\nmain()\n";
+    let src = "fn h() -> int {\n    xs: List[int] = []\n    return xs[3]\n}\nfn inner() -> Iterator[int] {\n    yield h()\n}\nfn outer() -> Iterator[int] {\n    for v in inner() {\n        yield v\n    }\n}\nfn drive() {\n    for x in outer() {\n        print(x)\n    }\n}\nfn main() {\n    drive()\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("nested.chz");
@@ -664,7 +683,7 @@ fn nested_generator_fault_trace_lists_every_frame() {
 /// prefix behind to decorate a later, unrelated fault.
 #[test]
 fn a_generator_fault_caught_by_the_driver_leaves_no_frames_behind() {
-    let src = "fn h() -> int:\n    xs: List[int] = []\n    return xs[3]\nfn g() -> Iterator[int]:\n    yield h()\nfn drive() -> int:\n    r := recover:\n        for x in g():\n            print(x)\n    print(\"caught\")\n    ys: List[int] = []\n    return ys[7]\nfn main():\n    print(drive())\nmain()\n";
+    let src = "fn h() -> int {\n    xs: List[int] = []\n    return xs[3]\n}\nfn g() -> Iterator[int] {\n    yield h()\n}\nfn drive() -> int {\n    r := recover {\n        for x in g() {\n            print(x)\n        }\n    }\n    print(\"caught\")\n    ys: List[int] = []\n    return ys[7]\n}\nfn main() {\n    print(drive())\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("caught.chz");
@@ -682,7 +701,7 @@ fn a_generator_fault_caught_by_the_driver_leaves_no_frames_behind() {
 /// its own trace; it must be cleared when the OUTER fault is caught instead.
 #[test]
 fn a_deferred_generator_fault_does_not_leak_its_prefix_to_a_later_fault() {
-    let src = "fn h() -> int:\n    xs: List[int] = []\n    return xs[3]\nfn g() -> Iterator[int]:\n    yield h()\nfn f():\n    it := g()\n    defer it.next()\n    ys: List[int] = []\n    print(ys[5])\nfn main():\n    r := recover:\n        f()\n    print(\"caught\")\n    zs: List[int] = []\n    print(zs[9])\nmain()\n";
+    let src = "fn h() -> int {\n    xs: List[int] = []\n    return xs[3]\n}\nfn g() -> Iterator[int] {\n    yield h()\n}\nfn f() {\n    it := g()\n    defer it.next()\n    ys: List[int] = []\n    print(ys[5])\n}\nfn main() {\n    r := recover {\n        f()\n    }\n    print(\"caught\")\n    zs: List[int] = []\n    print(zs[9])\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("deferred_leak.chz");
@@ -700,7 +719,7 @@ fn a_deferred_generator_fault_does_not_leak_its_prefix_to_a_later_fault() {
 /// survived to decorate the next uncaught fault.
 #[test]
 fn a_defer_inside_the_recover_block_does_not_leak_its_prefix_to_a_later_fault() {
-    let src = "fn h() -> int:\n    xs: List[int] = []\n    return xs[3]\nfn g() -> Iterator[int]:\n    yield h()\nfn main():\n    it := g()\n    r := recover:\n        defer it.next()\n        ys: List[int] = []\n        print(ys[5])\n    print(\"caught\")\n    zs: List[int] = []\n    print(zs[9])\nmain()\n";
+    let src = "fn h() -> int {\n    xs: List[int] = []\n    return xs[3]\n}\nfn g() -> Iterator[int] {\n    yield h()\n}\nfn main() {\n    it := g()\n    r := recover {\n        defer it.next()\n        ys: List[int] = []\n        print(ys[5])\n    }\n    print(\"caught\")\n    zs: List[int] = []\n    print(zs[9])\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("defer_in_recover_leak.chz");
@@ -717,7 +736,7 @@ fn a_defer_inside_the_recover_block_does_not_leak_its_prefix_to_a_later_fault() 
 /// all — the same leak shape as the `recover:`-catch path, one level lower.
 #[test]
 fn a_defer_inside_a_recover_scoped_question_mark_does_not_leak_its_prefix() {
-    let src = "fn h() -> int:\n    xs: List[int] = []\n    return xs[3]\nfn g() -> Iterator[int]:\n    yield h()\nfn maybe() -> int!str:\n    return !\"boom\"\nfn main():\n    it := g()\n    r := recover:\n        defer it.next()\n        maybe()?\n    print(\"caught\")\n    zs: List[int] = []\n    print(zs[9])\nmain()\n";
+    let src = "fn h() -> int {\n    xs: List[int] = []\n    return xs[3]\n}\nfn g() -> Iterator[int] {\n    yield h()\n}\nfn maybe() -> int!str {\n    return !\"boom\"\n}\nfn main() {\n    it := g()\n    r := recover {\n        defer it.next()\n        maybe()?\n    }\n    print(\"caught\")\n    zs: List[int] = []\n    print(zs[9])\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("defer_in_question_mark_recover_leak.chz");
@@ -739,7 +758,7 @@ fn a_recover_block_defer_callback_fault_does_not_leak_its_trace() {
         ("try", "maybe()?"),
     ] {
         let src = format!(
-            "fn h() -> int:\n    xs: List[int] = []\n    return xs[3]\nfn k(x: int) -> int:\n    return h()\nfn maybe() -> int!str:\n    return !\"boom\"\nfn main():\n    r := recover:\n        defer [1].map(k)\n        {body}\n    print(\"caught\")\n    zs: List[int] = []\n    print(zs[9])\nmain()\n"
+            "fn h() -> int {{\n    xs: List[int] = []\n    return xs[3]\n}}\nfn k(x: int) -> int {{\n    return h()\n}}\nfn maybe() -> int!str {{\n    return !\"boom\"\n}}\nfn main() {{\n    r := recover {{\n        defer [1].map(k)\n        {body}\n    }}\n    print(\"caught\")\n    zs: List[int] = []\n    print(zs[9])\n}}\nmain()\n"
         );
         let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
         std::fs::create_dir_all(&dir).unwrap();
@@ -771,7 +790,7 @@ fn a_recover_in_an_unwinding_defer_keeps_the_outer_trace_for_every_call_kind() {
     ];
     for (tag, body) in kinds {
         let src = format!(
-            "import Eq, Hashable from std.cmp\nimport Stringable from std.string\nstruct P(Eq, Hashable, Stringable):\n    x: int\n    fn hash(self) -> int:\n        panic(\"inner\")\n    fn eq(self, other: P) -> bool:\n        panic(\"inner\")\n    fn str(self) -> str:\n        panic(\"inner\")\nfn k(x: int) -> int:\n    panic(\"inner\")\nfn g():\n    panic(\"inner\")\nfn h():\n    defer:\n        r := recover:\n            {body}\n        print(r)\n    panic(\"X\")\nfn main():\n    h()\nmain()\n"
+            "import Eq, Hashable from std.cmp\nimport Stringable from std.string\nstruct P(Eq, Hashable, Stringable) {{\n    x: int\n    fn hash(self) -> int {{\n        panic(\"inner\")\n    }}\n    fn eq(self, other: P) -> bool {{\n        panic(\"inner\")\n    }}\n    fn str(self) -> str {{\n        panic(\"inner\")\n    }}\n}}\nfn k(x: int) -> int {{\n    panic(\"inner\")\n}}\nfn g() {{\n    panic(\"inner\")\n}}\nfn h() {{\n    defer {{\n        r := recover {{\n            {body}\n        }}\n        print(r)\n    }}\n    panic(\"X\")\n}}\nfn main() {{\n    h()\n}}\nmain()\n"
         );
         let dir = std::env::temp_dir().join("chezzi_gen_trace_test");
         std::fs::create_dir_all(&dir).unwrap();
@@ -790,8 +809,7 @@ fn a_recover_in_an_unwinding_defer_keeps_the_outer_trace_for_every_call_kind() {
 /// hits `MAX_CALL_DEPTH` → a `recursion limit exceeded` fault with a ~10_000-frame raw trace.
 #[cfg(test)]
 fn deep_recursion_fixture(tag: &str) -> std::path::PathBuf {
-    let src =
-        "fn rec(n: int) -> int:\n    return rec(n + 1)\nfn main():\n    print(rec(0))\nmain()\n";
+    let src = "fn rec(n: int) -> int {\n    return rec(n + 1)\n}\nfn main() {\n    print(rec(0))\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_deep_recursion_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     // Unique per-test filename so concurrently-running tests never truncate each other's source
@@ -931,7 +949,7 @@ fn format_trace_cap_never_orphans_collapse_marker() {
 /// its own chain, not the recovered call.
 #[test]
 fn recovered_fault_does_not_pollute_later_trace() {
-    let src = "fn boom() -> int:\n    return 1 / 0\nfn safe() -> int:\n    r := recover:\n        boom()\n    return 7\nfn deeper() -> int:\n    xs := [1, 2]\n    return xs[9]\nfn main():\n    print(safe())\n    print(deeper())\nmain()\n";
+    let src = "fn boom() -> int {\n    return 1 / 0\n}\nfn safe() -> int {\n    r := recover {\n        boom()\n    }\n    return 7\n}\nfn deeper() -> int {\n    xs := [1, 2]\n    return xs[9]\n}\nfn main() {\n    print(safe())\n    print(deeper())\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_recover_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("rt.chz");
@@ -951,7 +969,7 @@ fn recovered_fault_does_not_pollute_later_trace() {
 /// not the original body fault's chain.
 #[test]
 fn deferred_fault_trace_supersedes() {
-    let src = "fn boom() -> int:\n    return 1 / 0\nfn worker() -> int:\n    defer boom()\n    xs := [1, 2]\n    return xs[9]\nfn main():\n    print(worker())\nmain()\n";
+    let src = "fn boom() -> int {\n    return 1 / 0\n}\nfn worker() -> int {\n    defer boom()\n    xs := [1, 2]\n    return xs[9]\n}\nfn main() {\n    print(worker())\n}\nmain()\n";
     let dir = std::env::temp_dir().join("chezzi_defer_trace_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("dt.chz");
@@ -989,7 +1007,7 @@ fn executor_task_fault_trace_matches() {
 
     // Executor.submit path (TICKET-289): the job's fault is its Task's outcome. The run does not
     // fault and `t.get()` gives the message.
-    let ex_src = "import Executor from std.concurrency.executor\nfn boom():\n    panic(\"kaboom\")\nfn main():\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): boom())\n    ex.shutdown()\n    match t.get():\n        ?_: print(\"value\")\n        !e: print(\"task {e.error()}\")\nmain()\n";
+    let ex_src = "import Executor from std.concurrency.executor\nfn boom() {\n    panic(\"kaboom\")\n}\nfn main() {\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): boom())\n    ex.shutdown()\n    match t.get() {\n        ?_: print(\"value\")\n        !e: print(\"task {e.error()}\")\n    }\n}\nmain()\n";
     let ex_path = dir.join("ex.chz");
     std::fs::write(&ex_path, ex_src).unwrap();
     let (so, _e, se, _) = run_file(&ex_path);
@@ -997,7 +1015,7 @@ fn executor_task_fault_trace_matches() {
     assert_eq!(so, "task kaboom\n", "the fault is in the Task");
 
     // Neighbor guard: a plain nursery-task panic (non-Executor) prints the child's frames too.
-    let nu_src = "fn boom():\n    panic(\"kaboom\")\nfn main():\n    parallel:\n        spawn: boom()\nmain()\n";
+    let nu_src = "fn boom() {\n    panic(\"kaboom\")\n}\nfn main() {\n    parallel {\n        spawn: boom()\n    }\n}\nmain()\n";
     let nu_path = dir.join("nu.chz");
     std::fs::write(&nu_path, nu_src).unwrap();
     let (_o, _e, nse, _) = run_file(&nu_path);
@@ -1011,7 +1029,7 @@ fn executor_task_fault_trace_matches() {
 
     // B4 review edge 1 (TICKET-289): IMPLICIT end-of-program drain (no `ex.shutdown()`). The drain
     // joins the executor and raises no job fault, so the run ends clean.
-    let im_src = "import Executor from std.concurrency.executor\nfn boom():\n    panic(\"kaboom\")\nfn main():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\nmain()\n";
+    let im_src = "import Executor from std.concurrency.executor\nfn boom() {\n    panic(\"kaboom\")\n}\nfn main() {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\n}\nmain()\n";
     let im_path = dir.join("implicit.chz");
     std::fs::write(&im_path, im_src).unwrap();
     let (_o, _e, ise, _) = run_file(&im_path);
@@ -1019,7 +1037,7 @@ fn executor_task_fault_trace_matches() {
 
     // B4 review edge 2 (TICKET-289): `defer ex.shutdown()` while `main` is unwinding from an outer
     // panic. The dropped job's fault stays in its Task, so `main`'s own fault is the report.
-    let df_src = "import Executor from std.concurrency.executor\nfn boom():\n    panic(\"kaboom\")\nfn main():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\n    defer ex.shutdown()\n    panic(\"outer\")\nmain()\n";
+    let df_src = "import Executor from std.concurrency.executor\nfn boom() {\n    panic(\"kaboom\")\n}\nfn main() {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\n    defer ex.shutdown()\n    panic(\"outer\")\n}\nmain()\n";
     let df_path = dir.join("defer_unwind.chz");
     std::fs::write(&df_path, df_src).unwrap();
     let (_o, _e, dse, _) = run_file(&df_path);
@@ -1027,7 +1045,7 @@ fn executor_task_fault_trace_matches() {
     assert_eq!(dse.message, "outer", "main's fault is the report");
     assert_eq!(
         (dse.span.line, dse.span.col),
-        (8, 5),
+        (9, 5),
         "the fault is at main's own `panic`"
     );
 }

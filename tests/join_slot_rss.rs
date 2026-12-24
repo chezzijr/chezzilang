@@ -16,12 +16,12 @@ const SLACK_KB: i64 = 16 * 1024;
 #[cfg(unix)]
 fn program(name: &str, body: &str, nested: bool) -> std::path::PathBuf {
     let call = if nested {
-        "parallel:\n    spawn main()\n"
+        "parallel {\n    spawn main()\n}\n"
     } else {
         "main()\n"
     };
     let src = format!(
-        "import Atomic from std.concurrency\n\nfn main():\n    a := Atomic[int](0)\n{body}    print(a.load())\n\n{call}"
+        "import Atomic from std.concurrency\n\nfn main() {{\n    a := Atomic[int](0)\n{body}    print(a.load())\n}}\n\n{call}"
     );
     let dir = std::env::temp_dir().join(format!("chezzi-join-rss-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -50,8 +50,8 @@ fn min_rss(path: &std::path::Path) -> i64 {
 #[cfg(unix)]
 #[test]
 fn a_hundred_thousand_task_join_copies_no_slots() {
-    const ONE: &str = "    parallel:\n        for _ in 0..100000:\n            spawn a.add(1)\n";
-    const CHUNKED: &str = "    for _ in 0..100:\n        parallel:\n            for _ in 0..1000:\n                spawn a.add(1)\n";
+    const ONE: &str = "    parallel {\n        for _ in 0..100000 {\n            spawn a.add(1)\n        }\n    }\n";
+    const CHUNKED: &str = "    for _ in 0..100 {\n        parallel {\n            for _ in 0..1000 {\n                spawn a.add(1)\n            }\n        }\n    }\n";
     for nested in [false, true] {
         let tag = if nested { "nested" } else { "main" };
         let one = min_rss(&program(&format!("one-{tag}"), ONE, nested));

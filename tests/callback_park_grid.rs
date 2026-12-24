@@ -98,8 +98,8 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "update_contend",
         fix: Fix::Parks(5),
-        prelude: "s := Shared[int](0)\nheld := Channel[int](1)\n\nfn hold(v: int) -> int:\n    held.send(1)\n    return v + w()",
-        act: "parallel:\n    spawn:\n        _ := held.recv()\n        s.update(fn(v: int) -> int: v + 1)\n    s.update(hold)\nprint(s.get())",
+        prelude: "s := Shared[int](0)\nheld := Channel[int](1)\n\nfn hold(v: int) -> int {\n    held.send(1)\n    return v + w()\n}",
+        act: "parallel {\n    spawn {\n        _ := held.recv()\n        s.update(fn(v: int) -> int: v + 1)\n    }\n    s.update(hold)\n}\nprint(s.get())",
         out: "8\n",
         fault: None,
     },
@@ -164,7 +164,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "from_iter",
         fix: Fix::Task(3),
-        prelude: "struct It(Iterator[int]):\n    n: int\n    fn next(self) -> int?:\n        if self.n == 0:\n            return None\n        self.n -= 1\n        return ?(self.n + w() - 7)",
+        prelude: "struct It(Iterator[int]) {\n    n: int\n    fn next(self) -> int? {\n        if self.n == 0 {\n            return None\n        }\n        self.n -= 1\n        return ?(self.n + w() - 7)\n    }\n}",
         act: "print(List.from_iter(It(1)))",
         out: "[0]\n",
         fault: None,
@@ -173,7 +173,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "fstr",
         fix: Fix::Task(2),
-        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
         act: "print(\"v={T(1)}\")",
         out: "v=s7\n",
         fault: None,
@@ -181,7 +181,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "fstr_fmt",
         fix: Fix::Task(2),
-        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
         act: "print(\"v={T(1):>4}\")",
         out: "v=  s7\n",
         fault: None,
@@ -199,7 +199,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "sort_by_key_cmp",
         fix: Fix::Task(4),
-        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq) {\n    n: int\n    fn eq(self, other: K) -> bool { return self.n == other.n }\n    fn compare(self, other: K) -> int { return self.n - other.n + w() - 7 }\n}",
         act: "xs := [2, 1]\nxs.sort_by_key(fn(v: int) -> K: K(v))\nprint(xs)",
         out: "[1, 2]\n",
         fault: None,
@@ -207,7 +207,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "sort",
         fix: Fix::Task(4),
-        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq) {\n    n: int\n    fn eq(self, other: K) -> bool { return self.n == other.n }\n    fn compare(self, other: K) -> int { return self.n - other.n + w() - 7 }\n}",
         act: "ks := [K(2), K(1)]\nks.sort()\nprint(ks)",
         out: "[K(n=1), K(n=2)]\n",
         fault: None,
@@ -217,7 +217,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "sort_stable",
         fix: Fix::Task(4),
-        prelude: "struct P:\n    k: int\n    tag: str",
+        prelude: "struct P {\n    k: int\n    tag: str\n}",
         act: "ps := [P(2, \"a\"), P(1, \"b\"), P(2, \"c\"), P(1, \"d\"), P(1, \"e\")]\nps.sort_by(fn(a: P, b: P) -> int: a.k - b.k + w() - 7)\nprint(ps.map(fn(p: P) -> str: p.tag))",
         out: "['b', 'd', 'e', 'a', 'c']\n",
         fault: None,
@@ -226,7 +226,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "min_struct",
         fix: Fix::Task(4),
-        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq) {\n    n: int\n    fn eq(self, other: K) -> bool { return self.n == other.n }\n    fn compare(self, other: K) -> int { return self.n - other.n + w() - 7 }\n}",
         act: "print([K(2), K(1)].min())",
         out: "K(n=1)\n",
         fault: None,
@@ -236,7 +236,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "binop",
         fix: Fix::Task(2),
-        prelude: "struct A(Add):\n    n: int\n    fn add(self, other: A) -> A: return A(self.n + other.n + w())",
+        prelude: "struct A(Add) {\n    n: int\n    fn add(self, other: A) -> A { return A(self.n + other.n + w()) }\n}",
         act: "print((A(1) + A(2)).n)",
         out: "10\n",
         fault: None,
@@ -244,7 +244,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "neg",
         fix: Fix::Task(2),
-        prelude: "struct A(Neg):\n    n: int\n    fn neg(self) -> A: return A(w() - self.n)",
+        prelude: "struct A(Neg) {\n    n: int\n    fn neg(self) -> A { return A(w() - self.n) }\n}",
         act: "print((-A(1)).n)",
         out: "6\n",
         fault: None,
@@ -252,7 +252,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "index",
         fix: Fix::Task(2),
-        prelude: "struct I(Index[int, int]):\n    n: int\n    fn index(self, k: int) -> int: return k + w()",
+        prelude: "struct I(Index[int, int]) {\n    n: int\n    fn index(self, k: int) -> int { return k + w() }\n}",
         act: "print(I(1)[2])",
         out: "9\n",
         fault: None,
@@ -260,7 +260,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "set_index",
         fix: Fix::Task(2),
-        prelude: "struct I(Index[int, int], IndexSet[int, int]):\n    n: int\n    fn index(self, k: int) -> int: return k\n    fn set_index(self, k: int, v: int) -> None:\n        self.n = k + v + w()",
+        prelude: "struct I(Index[int, int], IndexSet[int, int]) {\n    n: int\n    fn index(self, k: int) -> int { return k }\n    fn set_index(self, k: int, v: int) -> None {\n        self.n = k + v + w()\n    }\n}",
         act: "x := I(1)\nx[2] = 3\nprint(x.n)",
         out: "12\n",
         fault: None,
@@ -268,7 +268,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "slice",
         fix: Fix::Task(2),
-        prelude: "struct I(Slice[int]):\n    n: int\n    fn slice(self, r: Range) -> int: return w()",
+        prelude: "struct I(Slice[int]) {\n    n: int\n    fn slice(self, r: Range) -> int { return w() }\n}",
         act: "print(I(1)[0..2])",
         out: "7\n",
         fault: None,
@@ -276,7 +276,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "contains",
         fix: Fix::Task(2),
-        prelude: "struct I(Contains[int]):\n    n: int\n    fn contains(self, item: int) -> bool: return item == w()",
+        prelude: "struct I(Contains[int]) {\n    n: int\n    fn contains(self, item: int) -> bool { return item == w() }\n}",
         act: "print(7 in I(1))",
         out: "true\n",
         fault: None,
@@ -284,7 +284,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "lt",
         fix: Fix::Task(2),
-        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq) {\n    n: int\n    fn eq(self, other: K) -> bool { return self.n == other.n }\n    fn compare(self, other: K) -> int { return self.n - other.n + w() - 7 }\n}",
         act: "print(K(1) < K(2))",
         out: "true\n",
         fault: None,
@@ -292,7 +292,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "eq",
         fix: Fix::Task(2),
-        prelude: "struct E(Eq):\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
+        prelude: "struct E(Eq) {\n    n: int\n    fn eq(self, other: E) -> bool { return self.n == other.n + w() - 7 }\n}",
         act: "print(E(1) == E(1))",
         out: "true\n",
         fault: None,
@@ -300,7 +300,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "str_hook",
         fix: Fix::Task(3),
-        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
         act: "print(T(1))",
         out: "s7\n",
         fault: None,
@@ -309,7 +309,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "print_sep",
         fix: Fix::Task(3),
-        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
         act: "print(1, T(1), sep=\"-\")",
         out: "1-s7\n",
         fault: None,
@@ -317,8 +317,8 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "iter_hook",
         fix: Fix::Task(2),
-        prelude: "struct IT(Iterable[int]):\n    n: int\n    fn iter(self) -> Iterator[int]: return [self.n + w()].iter()",
-        act: "for v in IT(1):\n    print(v)",
+        prelude: "struct IT(Iterable[int]) {\n    n: int\n    fn iter(self) -> Iterator[int] { return [self.n + w()].iter() }\n}",
+        act: "for v in IT(1) {\n    print(v)\n}",
         out: "8\n",
         fault: None,
     },
@@ -326,8 +326,8 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "generator",
         fix: Fix::Task(6),
-        prelude: "fn gen() -> Iterator[int]:\n    yield w()",
-        act: "for v in gen():\n    print(v)",
+        prelude: "fn gen() -> Iterator[int] {\n    yield w()\n}",
+        act: "for v in gen() {\n    print(v)\n}",
         out: "7\n",
         fault: None,
     },
@@ -335,8 +335,8 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "gen_park_twice",
         fix: Fix::Task(6),
-        prelude: "fn gen() -> Iterator[int]:\n    yield w()\n    yield w() + 1",
-        act: "for v in gen():\n    print(v)",
+        prelude: "fn gen() -> Iterator[int] {\n    yield w()\n    yield w() + 1\n}",
+        act: "for v in gen() {\n    print(v)\n}",
         out: "7\n8\n",
         fault: None,
     },
@@ -344,15 +344,15 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "gen_nested",
         fix: Fix::Task(6),
-        prelude: "fn inner() -> Iterator[int]:\n    yield w()\nfn outer() -> Iterator[int]:\n    for v in inner():\n        yield v + 1",
-        act: "for v in outer():\n    print(v)",
+        prelude: "fn inner() -> Iterator[int] {\n    yield w()\n}\nfn outer() -> Iterator[int] {\n    for v in inner() {\n        yield v + 1\n    }\n}",
+        act: "for v in outer() {\n    print(v)\n}",
         out: "8\n",
         fault: None,
     },
     Kind {
         name: "gen_from_iter",
         fix: Fix::Task(6),
-        prelude: "fn gen() -> Iterator[int]:\n    yield w()\n    yield 2",
+        prelude: "fn gen() -> Iterator[int] {\n    yield w()\n    yield 2\n}",
         act: "print(List.from_iter(gen()))",
         out: "[7, 2]\n",
         fault: None,
@@ -360,7 +360,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "gen_next",
         fix: Fix::Task(6),
-        prelude: "fn gen() -> Iterator[int]:\n    yield w()",
+        prelude: "fn gen() -> Iterator[int] {\n    yield w()\n}",
         act: "g := gen()\nprint(g.next())\nprint(g.next())",
         out: "7\nNone\n",
         fault: None,
@@ -371,7 +371,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "defer",
         fix: Fix::Drain(2),
-        prelude: "fn viadefer():\n    defer:\n        print(w())\n    pass",
+        prelude: "fn viadefer() {\n    defer {\n        print(w())\n    }\n}",
         act: "viadefer()",
         out: "7\n",
         fault: None,
@@ -380,7 +380,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "defer_return",
         fix: Fix::Drain(2),
-        prelude: "fn viadefer() -> int:\n    defer:\n        print(w())\n    return 5",
+        prelude: "fn viadefer() -> int {\n    defer {\n        print(w())\n    }\n    return 5\n}",
         act: "print(viadefer())",
         out: "7\n5\n",
         fault: None,
@@ -389,8 +389,8 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "defer_fault",
         fix: Fix::Drain(3),
-        prelude: "fn boom():\n    defer:\n        print(w())\n    x := 0\n    print(1 / x)",
-        act: "r := recover:\n    boom()\nmatch r:\n    ?_: print(\"none\")\n    !e: print(\"caught: {e}\")",
+        prelude: "fn boom() {\n    defer {\n        print(w())\n    }\n    x := 0\n    print(1 / x)\n}",
+        act: "r := recover {\n    boom()\n}\nmatch r {\n    ?_: print(\"none\")\n    !e: print(\"caught: {e}\")\n}",
         out: "7\ncaught: division by zero\n",
         fault: None,
     },
@@ -399,7 +399,7 @@ const KINDS: &[Kind] = &[
         name: "defer_recover",
         fix: Fix::Drain(3),
         prelude: "",
-        act: "r := recover:\n    defer:\n        print(w())\n    x := 0\n    print(1 / x)\nmatch r:\n    ?_: print(\"none\")\n    !e: print(\"caught: {e}\")",
+        act: "r := recover {\n    defer {\n        print(w())\n    }\n    x := 0\n    print(1 / x)\n}\nmatch r {\n    ?_: print(\"none\")\n    !e: print(\"caught: {e}\")\n}",
         out: "7\ncaught: division by zero\n",
         fault: None,
     },
@@ -407,7 +407,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "defer_method",
         fix: Fix::Drain(2),
-        prelude: "struct C:\n    n: int\n    fn close(self):\n        print(self.n + w())\n\nfn viadefer():\n    c := C(1)\n    defer c.close()\n    pass",
+        prelude: "struct C {\n    n: int\n    fn close(self) {\n        print(self.n + w())\n    }\n}\n\nfn viadefer() {\n    c := C(1)\n    defer c.close()\n}",
         act: "viadefer()",
         out: "8\n",
         fault: None,
@@ -416,7 +416,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "defer_native",
         fix: Fix::Drain(2),
-        prelude: "fn viadefer():\n    defer ch.recv()\n    print(1)",
+        prelude: "fn viadefer() {\n    defer ch.recv()\n    print(1)\n}",
         act: "viadefer()",
         out: "1\n",
         fault: None,
@@ -429,7 +429,7 @@ const KINDS: &[Kind] = &[
         name: "defer_cancel",
         fix: Fix::Drain(3),
         prelude: "ready := Channel[int](0)\ngate := Channel[int](0)",
-        act: "r := recover:\n    parallel:\n        spawn:\n            defer:\n                print(w())\n            ready.send(1)\n            _ := gate.recv()\n        spawn:\n            _ := ready.recv()\n            x := 0\n            print(1 / x)\nmatch r:\n    ?_: print(\"none\")\n    !e: print(\"caught: {e}\")",
+        act: "r := recover {\n    parallel {\n        spawn {\n            defer {\n                print(w())\n            }\n            ready.send(1)\n            _ := gate.recv()\n        }\n        spawn {\n            _ := ready.recv()\n            x := 0\n            print(1 / x)\n        }\n    }\n}\nmatch r {\n    ?_: print(\"none\")\n    !e: print(\"caught: {e}\")\n}",
         out: "7\ncaught: division by zero\n",
         fault: None,
     },
@@ -440,7 +440,7 @@ const KINDS: &[Kind] = &[
         name: "defer_return_cancel",
         fix: Fix::Drain(2),
         prelude: "ready := Channel[int](0)",
-        act: "r := recover:\n    parallel:\n        spawn:\n            defer:\n                print(w())\n            ready.send(1)\n        spawn:\n            _ := ready.recv()\n            x := 0\n            print(1 / x)\nmatch r:\n    ?_: print(\"none\")\n    !e: print(\"caught: {e}\")",
+        act: "r := recover {\n    parallel {\n        spawn {\n            defer {\n                print(w())\n            }\n            ready.send(1)\n        }\n        spawn {\n            _ := ready.recv()\n            x := 0\n            print(1 / x)\n        }\n    }\n}\nmatch r {\n    ?_: print(\"none\")\n    !e: print(\"caught: {e}\")\n}",
         out: "7\ncaught: division by zero\n",
         fault: None,
     },
@@ -450,7 +450,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_eq",
         fix: Fix::Walk,
-        prelude: "struct E(Eq):\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
+        prelude: "struct E(Eq) {\n    n: int\n    fn eq(self, other: E) -> bool { return self.n == other.n + w() - 7 }\n}",
         act: "print([E(1)] == [E(1)])",
         out: "true\n",
         fault: None,
@@ -458,7 +458,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "unique",
         fix: Fix::Walk,
-        prelude: "struct E(Eq):\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
+        prelude: "struct E(Eq) {\n    n: int\n    fn eq(self, other: E) -> bool { return self.n == other.n + w() - 7 }\n}",
         act: "print([E(1), E(1)].unique().len())",
         out: "1\n",
         fault: None,
@@ -467,7 +467,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "list_contains",
         fix: Fix::Walk,
-        prelude: "struct E(Eq):\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
+        prelude: "struct E(Eq) {\n    n: int\n    fn eq(self, other: E) -> bool { return self.n == other.n + w() - 7 }\n}",
         act: "print(E(1) in [E(1)])\nprint([E(1)].contains(E(1)))",
         out: "true\ntrue\n",
         fault: None,
@@ -475,7 +475,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "index_of",
         fix: Fix::Walk,
-        prelude: "struct E(Eq):\n    n: int\n    fn eq(self, other: E) -> bool: return self.n == other.n + w() - 7",
+        prelude: "struct E(Eq) {\n    n: int\n    fn eq(self, other: E) -> bool { return self.n == other.n + w() - 7 }\n}",
         act: "print([E(2), E(1)].index_of(E(1)))",
         out: "1\n",
         fault: None,
@@ -486,7 +486,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_str",
         fix: Fix::Walk,
-        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
         act: "print([T(1)])",
         out: "[s7]\n",
         fault: None,
@@ -494,7 +494,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_fstr",
         fix: Fix::Walk,
-        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
         act: "print(\"{[T(1)]}\")",
         out: "[s7]\n",
         fault: None,
@@ -502,7 +502,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_fstr_fmt",
         fix: Fix::Walk,
-        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
         act: "print(\"{[T(1)]:>8}\")",
         out: "    [s7]\n",
         fault: None,
@@ -510,7 +510,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_str_method",
         fix: Fix::Walk,
-        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
         act: "print([T(1)].str())",
         out: "[s7]\n",
         fault: None,
@@ -520,7 +520,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "assert_text",
         fix: Fix::Walk,
-        prelude: "struct T(Stringable):\n    n: int\n    fn str(self) -> str: return \"s{w()}\"",
+        prelude: "struct T(Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
         act: "assert [T(1)] == [T(2)]",
         out: "",
         fault: Some("assertion failed: [s7] == [s7]"),
@@ -528,7 +528,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "key_text",
         fix: Fix::Walk,
-        prelude: "struct K(Eq, Hashable, Stringable):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn hash(self) -> int: return self.n\n    fn str(self) -> str: return \"k{w()}\"",
+        prelude: "struct K(Eq, Hashable, Stringable) {\n    n: int\n    fn eq(self, other: K) -> bool { return self.n == other.n }\n    fn hash(self) -> int { return self.n }\n    fn str(self) -> str { return \"k{w()}\" }\n}",
         act: "m := {K(1): 2}\nprint(m[K(2)])",
         out: "",
         fault: Some("key not found: k7"),
@@ -539,7 +539,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_lt",
         fix: Fix::Walk,
-        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq) {\n    n: int\n    fn eq(self, other: K) -> bool { return self.n == other.n }\n    fn compare(self, other: K) -> int { return self.n - other.n + w() - 7 }\n}",
         act: "print([K(1)] < [K(2)])",
         out: "true\n",
         fault: None,
@@ -547,7 +547,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "sort_key",
         fix: Fix::Walk,
-        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq) {\n    n: int\n    fn eq(self, other: K) -> bool { return self.n == other.n }\n    fn compare(self, other: K) -> int { return self.n - other.n + w() - 7 }\n}",
         act: "xs := [K(2), K(1)]\nxs.sort_by_key(fn(k: K) -> List[K]: [k])\nprint(xs)",
         out: "[K(n=1), K(n=2)]\n",
         fault: None,
@@ -555,7 +555,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_min",
         fix: Fix::Walk,
-        prelude: "struct K(Comparable, Eq):\n    n: int\n    fn eq(self, other: K) -> bool: return self.n == other.n\n    fn compare(self, other: K) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct K(Comparable, Eq) {\n    n: int\n    fn eq(self, other: K) -> bool { return self.n == other.n }\n    fn compare(self, other: K) -> int { return self.n - other.n + w() - 7 }\n}",
         act: "print([[K(2)], [K(1)]].min())",
         out: "[K(n=1)]\n",
         fault: None,
@@ -564,7 +564,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "nested_compare_method",
         fix: Fix::Walk,
-        prelude: "struct S(Comparable):\n    n: int\n    fn compare(self, other: S) -> int: return self.n - other.n + w() - 7",
+        prelude: "struct S(Comparable) {\n    n: int\n    fn compare(self, other: S) -> int { return self.n - other.n + w() - 7 }\n}",
         act: "print([S(1)].compare([S(2)]))",
         out: "-1\n",
         fault: None,
@@ -611,7 +611,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "drain_iter_hook",
         fix: Fix::Walk,
-        prelude: "struct IT(Iterable[int]):\n    n: int\n    fn iter(self) -> Iterator[int]: return [self.n + w()].iter()",
+        prelude: "struct IT(Iterable[int]) {\n    n: int\n    fn iter(self) -> Iterator[int] { return [self.n + w()].iter() }\n}",
         act: "print(List.from_iter(IT(1)))",
         out: "[8]\n",
         fault: None,
@@ -620,7 +620,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "gen_next_off_loop",
         fix: Fix::Walk,
-        prelude: "fn gen() -> Iterator[int]:\n    yield w()\n    yield 2\nstruct G(Iterable[int]):\n    n: int\n    fn iter(self) -> Iterator[int]: return gen()",
+        prelude: "fn gen() -> Iterator[int] {\n    yield w()\n    yield 2\n}\nstruct G(Iterable[int]) {\n    n: int\n    fn iter(self) -> Iterator[int] { return gen() }\n}",
         act: "print(Set.from_iter(G(0)))",
         out: "{7, 2}\n",
         fault: None,
@@ -630,8 +630,8 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "json_default",
         fix: Fix::Walk,
-        prelude: "import std.json\nfn mk() -> int:\n    n := w()\n    print(\"mk {n}\")\n    return n\nstruct Cfg:\n    name: str\n    v: int = mk()",
-        act: "match json.decode[Cfg](r'{\"name\":\"x\"}'):\n    ?c: print(c)\n    !e: print(e)",
+        prelude: "import std.json\nfn mk() -> int {\n    n := w()\n    print(\"mk {n}\")\n    return n\n}\nstruct Cfg {\n    name: str\n    v: int = mk()\n}",
+        act: "match json.decode[Cfg](r'{\"name\":\"x\"}') {\n    ?c: print(c)\n    !e: print(e)\n}",
         out: "mk 7\nCfg(name='x', v=7)\n",
         fault: None,
     },
@@ -639,7 +639,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "map_key_hash",
         fix: Fix::Residual,
-        prelude: "struct H(Eq, Hashable):\n    n: int\n    fn eq(self, other: H) -> bool: return self.n == other.n\n    fn hash(self) -> int: return self.n + w() - 7",
+        prelude: "struct H(Eq, Hashable) {\n    n: int\n    fn eq(self, other: H) -> bool { return self.n == other.n }\n    fn hash(self) -> int { return self.n + w() - 7 }\n}",
         act: "m := {H(1): 2}\nprint(m[H(1)])",
         out: "2\n",
         fault: None,
@@ -655,10 +655,12 @@ import Stringable from std.string
 
 ch := Channel[int](0)
 
-fn w() -> int:
-    match ch.recv():
-        ?v: return v
-        !_: return 7
+fn w() -> int {
+    match ch.recv() {
+        ?v { return v }
+        !_ { return 7 }
+    }
+}
 ";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -695,30 +697,30 @@ fn indent(text: &str, n: usize) -> String {
 
 /// The sibling that feeds `w()`: one send, then a close so any later `w()` returns at once.
 fn sibling(n: usize) -> String {
-    indent("spawn:\n    ch.send(7)\n    ch.close()", n)
+    indent("spawn {\n    ch.send(7)\n    ch.close()\n}", n)
 }
 
 fn program(kind: &Kind, caller: Caller, live: bool) -> String {
     let sib = |n| if live { sibling(n) } else { String::new() };
     let body = match caller {
         Caller::Main => format!(
-            "fn main():\n    parallel:\n{}{}main()\n",
+            "fn main() {{\n    parallel {{\n{}{}    }}\n}}\nmain()\n",
             sib(8),
             indent(kind.act, 8)
         ),
         Caller::Helper => format!(
-            "fn helper():\n{}fn main():\n    parallel:\n{}        helper()\nmain()\n",
+            "fn helper() {{\n{}}}\nfn main() {{\n    parallel {{\n{}        helper()\n    }}\n}}\nmain()\n",
             indent(kind.act, 4),
             sib(8)
         ),
-        Caller::Toplevel => format!("parallel:\n{}{}", sib(4), indent(kind.act, 4)),
+        Caller::Toplevel => format!("parallel {{\n{}{}}}\n", sib(4), indent(kind.act, 4)),
         Caller::Spawn => format!(
-            "fn main():\n    parallel:\n        spawn:\n{}{}main()\n",
+            "fn main() {{\n    parallel {{\n        spawn {{\n{}        }}\n{}    }}\n}}\nmain()\n",
             indent(kind.act, 12),
             sib(8)
         ),
         Caller::TestFn => format!(
-            "test fn t():\n    parallel:\n{}{}",
+            "test fn t() {{\n    parallel {{\n{}{}    }}\n}}\n",
             sib(8),
             indent(kind.act, 8)
         ),
@@ -976,39 +978,51 @@ fn generator_fault_after_park() {
 
 ch := Channel[int](0)
 
-fn w() -> int:
-    match ch.recv():
-        ?v: return v
-        !_: return 7
+fn w() -> int {
+    match ch.recv() {
+        ?v { return v }
+        !_ { return 7 }
+    }
+}
 
-fn boom(n: int) -> int:
+fn boom(n: int) -> int {
     return 10 / n
+}
 
-fn gen(n: int) -> Iterator[int]:
+fn gen(n: int) -> Iterator[int] {
     yield w()
     yield boom(n)
+}
 
-fn drive():
-    r := recover:
-        for v in gen(0):
+fn drive() {
+    r := recover {
+        for v in gen(0) {
             print(v)
-    match r:
+        }
+    }
+    match r {
         ?_: print("no fault")
         !e: print("caught: {e}")
-    for v in gen(0):
+    }
+    for v in gen(0) {
         print(v)
+    }
+}
 
-fn main():
-    parallel:
-        spawn:
+fn main() {
+    parallel {
+        spawn {
             ch.send(7)
             ch.send(8)
+        }
         drive()
+    }
+}
 
 main()
 "#;
     const OUT: &str = "7\ncaught: division by zero\n8\n";
-    const ERR: &str = "runtime error (main.chz:11:12): division by zero\n  at boom (called at main.chz:15:11)\n  at gen (called at main.chz:24:5)\n  at drive (called at main.chz:32:9)\n  at main (called at main.chz:34:1)\n";
+    const ERR: &str = "runtime error (main.chz:13:12): division by zero\n  at boom (called at main.chz:18:11)\n  at gen (called at main.chz:31:5)\n  at drive (called at main.chz:42:9)\n  at main (called at main.chz:46:1)\n";
     for t in ["1", "4"] {
         let got = run("gen-fault", SRC, false, t, Duration::from_secs(10));
         assert_eq!(got, Some((1, OUT.to_string(), ERR.to_string())), "T={t}");
@@ -1022,24 +1036,29 @@ fn generator_done_after_cut() {
     const SRC: &str = r#"import Iterator from std.iter
 ch := Channel[int](0)
 
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
     n := ch.recv() ?? 0
     yield n
+}
 
 g := gen()
 
-test fn a_deadlocks():
+test fn a_deadlocks() {
     assert g.next() == ?1
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             _ := g.next()
+        }
+    }
     assert true
+}
 
-test fn b_uses_gen():
+test fn b_uses_gen() {
     r := g.next()
     print(r)
     assert r == None
+}
 "#;
     for t in ["1", "2", "4"] {
         let got = run("gen-cut", SRC, true, t, Duration::from_secs(10));
@@ -1065,20 +1084,25 @@ test fn b_uses_gen():
 fn a_stuck_defer_after_a_fault_is_the_deadlock_across_a_yield() {
     const SRC: &str = r#"import std.time
 stuck := Channel[int](0)
-fn boomer():
+fn boomer() {
     time.sleep_ms(50)
     print("boomer panics")
     panic("boom")
-fn kid_stuck():
-    defer:
+}
+fn kid_stuck() {
+    defer {
         print("kid defer")
         print(stuck.recv())
+    }
     time.sleep_ms(1)
     print("kid returns")
-fn sib_nursery():
-    parallel:
+}
+fn sib_nursery() {
+    parallel {
         spawn kid_stuck()
         spawn boomer()
+    }
+}
 sib_nursery()
 "#;
     let dir = std::env::temp_dir().join(format!("chz-cbpark-defercut-{}", std::process::id()));
@@ -1095,8 +1119,8 @@ sib_nursery()
             .expect("run chezzi");
         let err = String::from_utf8_lossy(&out.stderr);
         if !err.starts_with(
-            "runtime error (main.chz:14:5): deadlock: every task is blocked\n  \
-             task 1: waiting for a nursery join at main.chz:14:5\n",
+            "runtime error (main.chz:17:5): deadlock: every task is blocked\n  \
+             task 1: waiting for a nursery join at main.chz:17:5\n",
         ) || err.contains("boom")
         {
             misses.push(format!("seed={seed}: {err}"));
@@ -1119,42 +1143,42 @@ fn stuck_cleanup_is_the_deadlock_on_every_former_verdict_path() {
         // a cancelled task's defer sleeps, then waits forever
         (
             "sleep",
-            "import std.time\nstuck := Channel[int](0)\nready := Channel[int](0)\nfn kid():\n    defer:\n        time.sleep_ms(30)\n        print(\"slept\")\n        print(stuck.recv())\n    ready.send(1)\n    _ := stuck.recv()\nfn boomer():\n    _ := ready.recv()\n    panic(\"boom\")\nfn main():\n    r := recover:\n        parallel:\n            spawn kid()\n            spawn boomer()\n    print(\"caught {r}\")\nmain()\n",
+            "import std.time\nstuck := Channel[int](0)\nready := Channel[int](0)\nfn kid() {\n    defer {\n        time.sleep_ms(30)\n        print(\"slept\")\n        print(stuck.recv())\n    }\n    ready.send(1)\n    _ := stuck.recv()\n}\nfn boomer() {\n    _ := ready.recv()\n    panic(\"boom\")\n}\nfn main() {\n    r := recover {\n        parallel {\n            spawn kid()\n            spawn boomer()\n        }\n    }\n    print(\"caught {r}\")\n}\nmain()\n",
             1,
             "slept\n",
-            "runtime error (main.chz:16:9): deadlock: every task is blocked\n",
+            "runtime error (main.chz:19:9): deadlock: every task is blocked\n",
         ),
         // a cancelled task's defer joins a nursery whose child waits forever
         (
             "join",
-            "stuck := Channel[int](0)\nready := Channel[int](0)\nfn waiter():\n    print(stuck.recv())\nfn kid():\n    defer:\n        parallel:\n            spawn waiter()\n    ready.send(1)\n    _ := stuck.recv()\nfn boomer():\n    _ := ready.recv()\n    panic(\"boom\")\nfn main():\n    r := recover:\n        parallel:\n            spawn kid()\n            spawn boomer()\n    print(\"caught {r}\")\nmain()\n",
+            "stuck := Channel[int](0)\nready := Channel[int](0)\nfn waiter() {\n    print(stuck.recv())\n}\nfn kid() {\n    defer {\n        parallel {\n            spawn waiter()\n        }\n    }\n    ready.send(1)\n    _ := stuck.recv()\n}\nfn boomer() {\n    _ := ready.recv()\n    panic(\"boom\")\n}\nfn main() {\n    r := recover {\n        parallel {\n            spawn kid()\n            spawn boomer()\n        }\n    }\n    print(\"caught {r}\")\n}\nmain()\n",
             1,
             "",
-            "runtime error (main.chz:16:9): deadlock: every task is blocked\n",
+            "runtime error (main.chz:21:9): deadlock: every task is blocked\n",
         ),
         // a cancelled leaf nursery, its child's return-path defer waits forever
         (
             "leaf",
-            "stuck := Channel[int](0)\nready := Channel[int](0)\nfn kid():\n    defer:\n        print(stuck.recv())\n    ready.send(1)\nfn boomer():\n    _ := ready.recv()\n    panic(\"boom\")\nfn inner():\n    parallel:\n        spawn kid()\n        spawn boomer()\nfn main():\n    r := recover:\n        parallel:\n            spawn inner()\n    print(\"caught {r}\")\nmain()\n",
+            "stuck := Channel[int](0)\nready := Channel[int](0)\nfn kid() {\n    defer {\n        print(stuck.recv())\n    }\n    ready.send(1)\n}\nfn boomer() {\n    _ := ready.recv()\n    panic(\"boom\")\n}\nfn inner() {\n    parallel {\n        spawn kid()\n        spawn boomer()\n    }\n}\nfn main() {\n    r := recover {\n        parallel {\n            spawn inner()\n        }\n    }\n    print(\"caught {r}\")\n}\nmain()\n",
             1,
             "",
-            "runtime error (main.chz:16:9): deadlock: every task is blocked\n",
+            "runtime error (main.chz:21:9): deadlock: every task is blocked\n",
         ),
         // an owner cut by its child's fault joins, inside its defer, a child that waits forever
         (
             "joinown",
-            "stuck := Channel[int](0)\nfn waiter():\n    print(stuck.recv())\nfn faulty():\n    panic(\"boom\")\nfn owner():\n    defer:\n        parallel:\n            spawn waiter()\n    parallel:\n        spawn faulty()\nfn main():\n    parallel:\n        spawn owner()\nmain()\n",
+            "stuck := Channel[int](0)\nfn waiter() {\n    print(stuck.recv())\n}\nfn faulty() {\n    panic(\"boom\")\n}\nfn owner() {\n    defer {\n        parallel {\n            spawn waiter()\n        }\n    }\n    parallel {\n        spawn faulty()\n    }\n}\nfn main() {\n    parallel {\n        spawn owner()\n    }\n}\nmain()\n",
             1,
             "",
-            "runtime error (main.chz:13:5): deadlock: every task is blocked\n",
+            "runtime error (main.chz:19:5): deadlock: every task is blocked\n",
         ),
         // an owner in a joined leaf, cut by its child's fault, whose defer waits forever
         (
             "leafown",
-            "stuck := Channel[int](0)\nfn faulty():\n    panic(\"boom\")\nfn owner():\n    defer:\n        print(stuck.recv())\n    parallel:\n        spawn faulty()\nfn inner():\n    parallel:\n        spawn owner()\nfn main():\n    parallel:\n        spawn inner()\nmain()\n",
+            "stuck := Channel[int](0)\nfn faulty() {\n    panic(\"boom\")\n}\nfn owner() {\n    defer {\n        print(stuck.recv())\n    }\n    parallel {\n        spawn faulty()\n    }\n}\nfn inner() {\n    parallel {\n        spawn owner()\n    }\n}\nfn main() {\n    parallel {\n        spawn inner()\n    }\n}\nmain()\n",
             1,
             "",
-            "runtime error (main.chz:13:5): deadlock: every task is blocked\n",
+            "runtime error (main.chz:19:5): deadlock: every task is blocked\n",
         ),
     ];
     let mut misses = Vec::new();
@@ -1183,12 +1207,12 @@ fn stuck_cleanup_is_the_deadlock_on_every_former_verdict_path() {
 /// `--errors=json` adds only the checker's `[]` line, so this one golden owns both.
 #[test]
 fn a_stuck_defer_is_listed_with_its_own_wait() {
-    let src = "fn worker(ch: Channel[int]):\n    defer ch.recv()\n    print(\"body\")\n\nfn main():\n    ch := Channel[int](0)\n    parallel:\n        spawn worker(ch)\n\nmain()\n";
-    let err = "runtime error (main.chz:7:5): deadlock: every task is blocked\n  \
-               task 1: waiting for a nursery join at main.chz:7:5\n    \
-               at main (called at main.chz:10:1)\n  \
+    let src = "fn worker(ch: Channel[int]) {\n    defer ch.recv()\n    print(\"body\")\n}\n\nfn main() {\n    ch := Channel[int](0)\n    parallel {\n        spawn worker(ch)\n    }\n}\n\nmain()\n";
+    let err = "runtime error (main.chz:8:5): deadlock: every task is blocked\n  \
+               task 1: waiting for a nursery join at main.chz:8:5\n    \
+               at main (called at main.chz:13:1)\n  \
                task 2: recv() on an empty channel at main.chz:2:11\n    \
-               at worker (called at main.chz:8:15)\n";
+               at worker (called at main.chz:9:15)\n";
     let mut misses = Vec::new();
     for t in ["1", "2", "4"] {
         let got = run("stuckdefer", src, false, t, Duration::from_secs(10));

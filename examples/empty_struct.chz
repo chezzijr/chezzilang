@@ -1,13 +1,11 @@
 # An empty struct (`struct S:\n    pass`) has zero fields: the constructor `S()` takes no args. It
 # prints as `S()`, and two instances compare equal (structural equality over zero fields). It is no
 # Set element or Map key on its own: a zero-field struct needs `hash` and `eq` like any struct.
-struct S:
-    pass
+struct S {}
 
-struct T:
-    pass
+struct T {}
 
-fn main():
+fn main() {
     a := S()
     b := S()
     # Zero-field structural equality: two `S()` are equal.
@@ -21,5 +19,6 @@ fn main():
     u: Any = a
     v: Any = T()
     print(u == v)
+}
 
 main()

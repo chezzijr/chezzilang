@@ -6,15 +6,18 @@
 # `??` takes both carriers: on a `T?` value it unwraps `?v` to `v`; on a `T!E` value it unwraps
 # `?v` to `v` and DISCARDS the `!e` payload (Rust's `unwrap_or`, not `?`).
 
-struct Profile:
+struct Profile {
     name: str
     age: int
+}
 
-struct User:
+struct User {
     profile: Profile
 
-    fn display(self) -> str:
+    fn display(self) -> str {
         return self.profile.name
+    }
+}
 
 # --- null-coalescing: pick the inner value, or the fallback on None ---
 some_name: str? = ?"alice"
@@ -47,18 +50,22 @@ fallback := "nobody"
 print("name={u?.profile?.name ?? fallback}, age={none_user?.profile?.age ?? -1}")  # name=bob, age=-1
 
 # --- optional chaining on a `T!E` value: `?` then `.` ---
-fn fetch(ok: bool) -> str!str:
-    if ok:
+fn fetch(ok: bool) -> str!str {
+    if ok {
         return ?"payload"
+    }
     return !"offline"
+}
 
 # In a `T!E`-returning fn, `fetch(ok)?.len()` propagates the error, then `.len()`s the unwrapped str.
-fn size(ok: bool) -> int!str:
+fn size(ok: bool) -> int!str {
     return ?(fetch(ok)?.len())
+}
 
 # The SPACED spelling is the same program — same value, same bytecode, same diagnostics.
-fn size_spaced(ok: bool) -> int!str:
+fn size_spaced(ok: bool) -> int!str {
     return ?(fetch(ok)? .len())
+}
 
 print(size(true))          # 7
 print(size(false))         # !offline   — the `?` propagated, `.len()` never ran
@@ -66,16 +73,18 @@ print(size_spaced(true))   # 7
 print(size_spaced(false))  # !offline
 
 # `?.` also carries method ARGS through a `T!E` value.
-fn shout(ok: bool) -> bool!str:
+fn shout(ok: bool) -> bool!str {
     return ?(fetch(ok)?.starts_with("pay"))
+}
 
 print(shout(true))         # true
 
 # `?.` on a `T!E` value still propagates with `?`, while `??` discards: `fetch(true)?.len() ?? 0` is
 # still an error, because `fetch(true)?.len()` is already an int, not a carrier.
-match fetch(false):
+match fetch(false) {
     ?s:  print(s.len())
     !e: print("fell back: {e}")   # fell back: offline
+}
 
 # `??` on a `T!E` value: unwrap success, or discard the error and fall back.
 print(fetch(true) ?? "none")   # payload

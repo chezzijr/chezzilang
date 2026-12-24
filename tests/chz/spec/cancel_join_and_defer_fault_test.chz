@@ -6,46 +6,58 @@ import Executor from std.concurrency.executor
 import std.time
 
 
-fn cleanup_fails(started: Channel[int]):
-    defer:
+fn cleanup_fails(started: Channel[int]) {
+    defer {
         panic("cleanup failed")
+    }
     started.send(1)
     time.sleep_ms(5000)
+}
 
-fn escape(started: Channel[int]):
-    parallel:
+fn escape(started: Channel[int]) {
+    parallel {
         spawn cleanup_fails(started)
         _ := started.recv()
         return
+    }
+}
 
-test fn cancelled_child_defer_panic_is_a_fault():
+test fn cancelled_child_defer_panic_is_a_fault() {
     started := Channel[int](1)
     r := recover: escape(started)
     assert "{r}" == "!cleanup failed"
+}
 
 
-fn inner(ran: Shared[int], started: Channel[int]):
-    parallel:
-        spawn:
+fn inner(ran: Shared[int], started: Channel[int]) {
+    parallel {
+        spawn {
             started.send(1)
             time.sleep_ms(3000)
+        }
+    }
     ran.set(1)
+}
 
-test fn cancelled_owner_does_not_run_code_after_nursery_join():
+test fn cancelled_owner_does_not_run_code_after_nursery_join() {
     ran := Shared(0)
     started := Channel[int](1)
-    r := recover:
-        parallel:
+    r := recover {
+        parallel {
             spawn inner(ran, started)
-            spawn:
+            spawn {
                 _ := started.recv()
                 panic("boom")
+            }
+        }
+    }
     assert "{r}".starts_with("!")
     assert ran.get() == 0
+}
 
 
 # Executor twin of the first test: `ex.cancel()` cuts the parked job; its defer fault lands in its Task.
-test fn cancel_keeps_a_cancelled_jobs_defer_fault_in_its_task():
+test fn cancel_keeps_a_cancelled_jobs_defer_fault_in_its_task() {
     started := Channel[int](1)
     ex := Executor.new(1)
     t := ex.submit(fn(_): cleanup_fails(started))
@@ -53,14 +65,17 @@ test fn cancel_keeps_a_cancelled_jobs_defer_fault_in_its_task():
     ex.cancel()
     ex.shutdown()
     assert "{t.get()}" == "!cleanup failed"
+}
 
 
-fn owner(started: Channel[int], hold: Channel[int]):
-    parallel:
+fn owner(started: Channel[int], hold: Channel[int]) {
+    parallel {
         spawn cleanup_fails(started)
         _ := hold.recv()
+    }
+}
 
-test fn cancel_keeps_a_nested_childs_defer_fault_in_its_task():
+test fn cancel_keeps_a_nested_childs_defer_fault_in_its_task() {
     started := Channel[int](1)
     hold := Channel[int]()
     ex := Executor.new(1)
@@ -69,73 +84,92 @@ test fn cancel_keeps_a_nested_childs_defer_fault_in_its_task():
     ex.cancel()
     ex.shutdown()
     assert "{t.get()}" == "!cleanup failed"
+}
 
 
 # The other escape routes (`break`, `?`) abort the nursery through the same path as `return`: the
 # cancelled child's defer fault surfaces, it is not dropped.
-fn break_out(started: Channel[int]):
-    for i in 0..1:
-        parallel:
+fn break_out(started: Channel[int]) {
+    for i in 0..1 {
+        parallel {
             spawn cleanup_fails(started)
             _ := started.recv()
             break
+        }
+    }
+}
 
-test fn a_break_out_of_a_nursery_surfaces_a_cancelled_childs_defer_fault():
+test fn a_break_out_of_a_nursery_surfaces_a_cancelled_childs_defer_fault() {
     started := Channel[int](1)
     r := recover: break_out(started)
     assert "{r}" == "!cleanup failed"
+}
 
 
-fn fails() -> int!str:
+fn fails() -> int!str {
     return !"try failed"
+}
 
-fn try_out(started: Channel[int]) -> int!str:
-    parallel:
+fn try_out(started: Channel[int]) -> int!str {
+    parallel {
         spawn cleanup_fails(started)
         _ := started.recv()
         v := fails()?
         return ?v
+    }
     return ?0
+}
 
-test fn a_try_out_of_a_nursery_surfaces_a_cancelled_childs_defer_fault():
+test fn a_try_out_of_a_nursery_surfaces_a_cancelled_childs_defer_fault() {
     started := Channel[int](1)
     r := recover: try_out(started)
     assert "{r}" == "!cleanup failed"
+}
 
 
 # Must still pass: a `defer` is never cancelled, so a nursery join INSIDE a cancelled task's defer body
 # is not a cancellation point, and the cleanup after it runs.
-fn cleanup_with_nursery(ran: Shared[int], started: Channel[int], hold: Channel[int]):
-    defer:
-        parallel:
+fn cleanup_with_nursery(ran: Shared[int], started: Channel[int], hold: Channel[int]) {
+    defer {
+        parallel {
             spawn ran.set(1)
+        }
         ran.update(fn(n: int) -> int: n + 10)
+    }
     started.send(1)
     _ := hold.recv()
+}
 
-fn escape_ok(ran: Shared[int], started: Channel[int], hold: Channel[int]):
-    parallel:
+fn escape_ok(ran: Shared[int], started: Channel[int], hold: Channel[int]) {
+    parallel {
         spawn cleanup_with_nursery(ran, started, hold)
         _ := started.recv()
         return
+    }
+}
 
-test fn a_nursery_join_inside_a_defer_is_not_a_cancel_point():
+test fn a_nursery_join_inside_a_defer_is_not_a_cancel_point() {
     ran := Shared(0)
     started := Channel[int](1)
     hold := Channel[int]()
     r := recover: escape_ok(ran, started, hold)
     assert "{r}" == "None"
     assert ran.get() == 11
+}
 
 
 # Ranking pin: a cancelled sibling's defer fault is a consequence of the root cause, so it ranks
 # BELOW every ordinary fault (asyncio TaskGroup lists ['boom', 'cleanup failed']).
-test fn a_sibling_fault_outranks_a_cancelled_siblings_defer_fault():
+test fn a_sibling_fault_outranks_a_cancelled_siblings_defer_fault() {
     started := Channel[int](1)
-    r := recover:
-        parallel:
+    r := recover {
+        parallel {
             spawn cleanup_fails(started)
-            spawn:
+            spawn {
                 _ := started.recv()
                 panic("boom")
+            }
+        }
+    }
     assert "{r}" == "!boom"
+}

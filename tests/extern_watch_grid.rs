@@ -59,38 +59,45 @@ fn lib() -> Option<&'static PathBuf> {
 const PRELUDE: &str = "import std.time
 import Executor from std.concurrency.executor
 
-extern \"libc\":
+extern \"libc\" {
     fn usleep(us: int) -> int
     fn labs(x: int) -> int
+}
 
-extern \"{LIB}\":
+extern \"{LIB}\" {
     fn slow_cb(us: int, f: fn(int) -> int) -> int
     fn now_cb(x: int, f: fn(int) -> int) -> int
+}
 
-fn boom():
+fn boom() {
     time.sleep_ms(50)
     panic(\"boom\")
+}
 
-fn ticker(g: Channel[int]):
+fn ticker(g: Channel[int]) {
     _ := g.recv()
     print(\"tick\")
+}
 
-fn late(h: Channel[int]):
+fn late(h: Channel[int]) {
     _ := h.recv()
     print(\"late\")
+}
 
-fn feed(d: Channel[int]):
+fn feed(d: Channel[int]) {
     time.sleep_ms(50)
     d.send(1)
+}
 
-fn pass_():
-    pass
+fn pass_() {}
 
-fn runner(g: Channel[int], h: Channel[int], d: Channel[int]):
+fn runner(g: Channel[int], h: Channel[int], d: Channel[int]) {
     _ := work(g, h, d)
+}
 
-fn runner_cb(g: Channel[int], h: Channel[int], d: Channel[int]):
+fn runner_cb(g: Channel[int], h: Channel[int], d: Channel[int]) {
     _ := [0].map(fn(i: int) -> int: work(g, h, d))
+}
 
 ";
 
@@ -118,7 +125,7 @@ fn work_body(var: &str) -> &'static str {
             "    g.send(1)\n    v := op()\n    print(\"r {v}\")\n    return 0\n"
         }
         "halt" => {
-            "    parallel:\n        spawn boom()\n        v := op()\n        print(\"after {v}\")\n    return 0\n"
+            "    parallel {\n        spawn boom()\n        v := op()\n        print(\"after {v}\")\n    }\n    return 0\n"
         }
         "dead" => "    v := op()\n    print(\"r {v}\")\n    _ := d.recv()\n    return 0\n",
         "live" => {
@@ -133,12 +140,12 @@ fn work_body(var: &str) -> &'static str {
 fn ctx_lines(ctx: &str) -> &'static str {
     match ctx {
         "main" => "    _ := work(g, h, d)\n",
-        "task" => "    parallel:\n        spawn runner(g, h, d)\nSIB",
-        "body" => "    parallel:\nSIB        spawn pass_()\n        _ := work(g, h, d)\n",
+        "task" => "    parallel {\n        spawn runner(g, h, d)\nSIB    }\n",
+        "body" => "    parallel {\nSIB        spawn pass_()\n        _ := work(g, h, d)\n    }\n",
         "job" => {
-            "    jx := Executor.new(1)\n    t := jx.submit(fn(_) -> int: work(g, h, d))\n    match t.get():\n        ?_: pass\n        !e: print(\"e {e.error()}\")\n"
+            "    jx := Executor.new(1)\n    t := jx.submit(fn(_) -> int: work(g, h, d))\n    match t.get() {\n        ?_ {}\n        !e: print(\"e {e.error()}\")\n    }\n"
         }
-        "cb" => "    parallel:\n        spawn runner_cb(g, h, d)\nSIB",
+        "cb" => "    parallel {\n        spawn runner_cb(g, h, d)\nSIB    }\n",
         other => panic!("no context {other}"),
     }
 }
@@ -149,11 +156,11 @@ fn program(lib: &str, call: &str, ctx: &str, var: &str) -> String {
     let sib = var == "order" && matches!(ctx, "task" | "body" | "cb");
     let mut p = PRELUDE.replace("{LIB}", lib);
     p.push_str(&format!(
-        "fn op() -> int:\n{}\nfn work(g: Channel[int], h: Channel[int], d: Channel[int]) -> int:\n{}\n",
+        "fn op() -> int {{\n{}\n}}\nfn work(g: Channel[int], h: Channel[int], d: Channel[int]) -> int {{\n{}\n}}\n",
         op_body(call).0,
         work_body(var)
     ));
-    p.push_str("fn main():\n    g := Channel[int](1)\n    h := Channel[int](1)\n    d := Channel[int](1)\n    fx := Executor.new(1)\n");
+    p.push_str("fn main() {\n    g := Channel[int](1)\n    h := Channel[int](1)\n    d := Channel[int](1)\n    fx := Executor.new(1)\n");
     if var == "order_job" || (var == "order" && !sib) {
         p.push_str("    _ := fx.submit(fn(_): ticker(g))\n");
     }
@@ -161,7 +168,7 @@ fn program(lib: &str, call: &str, ctx: &str, var: &str) -> String {
         p.push_str("    _ := fx.submit(fn(_): late(h))\n    _ := fx.submit(fn(_): feed(d))\n");
     }
     p.push_str(&ctx_lines(ctx).replace("SIB", if sib { "        spawn ticker(g)\n" } else { "" }));
-    p.push_str("    fx.shutdown()\n    print(\"end\")\nmain()\n");
+    p.push_str("    fx.shutdown()\n    print(\"end\")\n}\nmain()\n");
     p
 }
 

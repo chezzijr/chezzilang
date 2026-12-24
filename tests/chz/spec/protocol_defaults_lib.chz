@@ -3,13 +3,17 @@
 
 suffix: const str = "!"
 
-protocol Named:
+protocol Named {
     fn name(self) -> str
-    fn greet(self) -> str:
+    fn greet(self) -> str {
         return "hello {self.name()}{suffix}"
+    }
+}
 
 # A static default is compiled here too, so a call through an importing type must read THIS
 # module's globals (not the importing type's).
-protocol Tagged:
-    fn tag() -> str:
+protocol Tagged {
+    fn tag() -> str {
         return "tag{suffix}"
+    }
+}

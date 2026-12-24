@@ -1,5 +1,5 @@
 # W12-17
-test fn a_walrus_binds_a_value_list_positionally():
+test fn a_walrus_binds_a_value_list_positionally() {
     a, b := 1, 2
     assert a == 1, "got {a}"
     assert b == 2, "got {b}"
@@ -10,3 +10,4 @@ test fn a_walrus_binds_a_value_list_positionally():
     p, q := b, a
     assert p == 2, "got {p}"
     assert q == 1, "got {q}"
+}

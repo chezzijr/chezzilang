@@ -3,42 +3,53 @@
 # four distinct layout `tid`s in rotation — a genuinely megamorphic CallMethod site (the M19
 # N-way method-IC target). ~4M method calls. Prints 34000000.
 
-protocol Shape:
+protocol Shape {
     fn area(self) -> int
+}
 
-struct Sq(Shape):
+struct Sq(Shape) {
     s: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.s * self.s
+    }
+}
 
-struct Rect(Shape):
+struct Rect(Shape) {
     w: int
     h: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.w * self.h
+    }
+}
 
-struct Tri(Shape):
+struct Tri(Shape) {
     b: int
     hh: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.b * self.hh / 2
+    }
+}
 
-struct Circ(Shape):
+struct Circ(Shape) {
     r: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.r + self.r + 1
+    }
+}
 
-fn total_area(shapes: List[Shape]) -> int:
+fn total_area(shapes: List[Shape]) -> int {
     acc := 0
-    for s in shapes:
+    for s in shapes {
         acc = acc + s.area()
+    }
     return acc
+}
 
-fn main():
+fn main() {
     shapes: List[Shape] = []
     shapes.push(Sq(3))      # 9
     shapes.push(Rect(2, 4)) # 8
@@ -46,9 +57,11 @@ fn main():
     shapes.push(Circ(3))    # 7
     total := 0
     i := 0
-    while i < 1000000:
+    while i < 1000000 {
         total = total + total_area(shapes)
         i += 1
+    }
     print(total)
+}
 
 main()

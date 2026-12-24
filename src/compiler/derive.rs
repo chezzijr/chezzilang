@@ -50,20 +50,20 @@ pub(super) fn synthesize(method: DerivedMethod, fields: &[String]) -> Result<FnD
 }
 
 fn struct_hash(fields: &[String]) -> String {
-    let mut out = String::from("fn hash(self) -> int:\n    h := 0\n");
+    let mut out = String::from("fn hash(self) -> int {\n    h := 0\n");
     for f in fields {
         out.push_str(&format!("    h = h ^ self.{f}.hash()\n"));
     }
-    out.push_str("    return h\n");
+    out.push_str("    return h\n}\n");
     out
 }
 
 fn struct_compare(fields: &[String]) -> String {
-    let mut out = String::from("fn compare(self, other: Self) -> int:\n");
+    let mut out = String::from("fn compare(self, other: Self) -> int {\n");
     for f in fields {
         out.push_str(&format!("    c := self.{f}.compare(other.{f})\n"));
-        out.push_str("    if c != 0:\n        return c\n");
+        out.push_str("    if c != 0 { return c }\n");
     }
-    out.push_str("    return 0\n");
+    out.push_str("    return 0\n}\n");
     out
 }

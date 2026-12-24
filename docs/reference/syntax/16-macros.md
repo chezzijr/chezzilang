@@ -9,8 +9,9 @@ hole inside a quotation.
 import std.meta
 
 @macro
-fn twice(e: std.meta.Expr) -> std.meta.Expr:
+fn twice(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: $(e) + $(e)
+}
 
 print(@twice(21))          # the program contains `21 + 21`; prints 42
 ```
@@ -54,9 +55,10 @@ in the module that writes it, so a module imports the macro it uses:
 import Schema, Decoder, Encoder, rename, rename_all from std.codec
 
 @rename_all("camelCase")
-struct Profile(Schema):
+struct Profile(Schema) {
     @rename("id")
     user_name: str
+}
 ```
 
 Without the import, `@rename` is `unknown macro '@rename'`: a user cannot invent an attribute, and a
@@ -99,12 +101,15 @@ wherever an expression fits, also inside a string's `{…}`: `@quote: "v={$(e)}"
 ```chezzi
 @quote: [x * 2 for x in $(e)]
 @quote: "v={$(e)}"
-@quote:
-    fn total(self) -> int:
+@quote {
+    fn total(self) -> int {
         t := 0
-        for x in $(e):
+        for x in $(e) {
             t += x
+        }
         return t
+    }
+}
 ```
 
 `$(xs...)` works in a list, tuple, set, map or call argument list. A hole that is a whole statement
@@ -121,8 +126,9 @@ parameters, the error of an `else` guard) is hidden from all other code. A hole 
 
 ```chezzi
 @macro
-fn scaled(e: std.meta.Expr) -> std.meta.Expr:
+fn scaled(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: (fn(t: int) -> int: t * 100 + $(e))(2)
+}
 
 t := 7
 print(@scaled(t))   # 207: the caller's `t`, not the parameter
@@ -146,18 +152,21 @@ declares or imports the name at its top level, the spliced code uses that one, w
 # lib.chz
 import std.meta
 
-fn _twice(n: int) -> int:
+fn _twice(n: int) -> int {
     return n * 2
+}
 
 @macro
-fn double(e: std.meta.Expr) -> std.meta.Expr:
+fn double(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: _twice($(e))
+}
 
 # main.chz
 import double from lib
 
-fn show(_twice: int) -> int:
+fn show(_twice: int) -> int {
     return @double(_twice)     # lib's `_twice`, called with the parameter
+}
 ```
 
 - The caller imports only the macro. This holds for functions, bindings, types, variants, modules and
@@ -186,12 +195,14 @@ A macro call can stand in an argument of another one, and in a quotation:
 import std.meta
 
 @macro
-fn next(e: std.meta.Expr) -> std.meta.Expr:
+fn next(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: $(e) + 1
+}
 
 @macro
-fn next_two(e: std.meta.Expr) -> std.meta.Expr:
+fn next_two(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: @next(@next($(e)))
+}
 
 print(@next(@next(4)))      # 6
 print(@next_two(4))         # 6
@@ -226,13 +237,15 @@ import std.meta
 import Item from std.meta
 import describe from vendor.derive
 
-protocol Described:
+protocol Described {
     @generated_by(describe)
     fn describe(self) -> str
+}
 
-struct Point(Described):
+struct Point(Described) {
     x: int
     y: int
+}
 
 print(Point(1, 2).describe())    # "struct Point"
 ```
@@ -269,17 +282,20 @@ derive copy:
 import std.json
 import Schema, Decoder, Encoder from std.codec
 
-struct User(Schema):
+struct User(Schema) {
     id: int
     name: str
+}
 
-struct Team(Schema):
+struct Team(Schema) {
     users: List[User]
     lead: User?
     title: str = "untitled"
+}
 
-fn load(text: str) -> Team!:
+fn load(text: str) -> Team! {
     return json.decode[Team](text)    # runs the generated `Team.read`
+}
 
 json.encode(Team([User(1, "ann")], None))
 # {"users":[{"id":1,"name":"ann"}],"lead":null,"title":"untitled"}
@@ -313,17 +329,20 @@ token): `Team.read(Decoder(MySource(doc)))` and `team.write(Encoder(MySink()))` 
 `Team`. A hand-written member works on the same `Decoder` and `Encoder`:
 
 ```chezzi
-struct Pair(Schema):
+struct Pair(Schema) {
     at: (int, int)
 
-    fn read(decoder: Decoder) -> Pair!:
+    fn read(decoder: Decoder) -> Pair! {
         return ?Pair((decoder.elem(0, 2)?.int()?, decoder.elem(1, 2)?.int()?))
+    }
 
-    fn write(self, encoder: Encoder):
+    fn write(self, encoder: Encoder) {
         encoder.out.begin_list()
         encoder.out.int(self.at.0)
         encoder.out.int(self.at.1)
         encoder.out.end_list()
+    }
+}
 ```
 
 `Shaped` generates `shape()`, a description of the declaration as data:
@@ -331,8 +350,9 @@ struct Pair(Schema):
 ```chezzi
 import Shaped, Shape from std.codec
 
-struct Point(Shaped):
+struct Point(Shaped) {
     x: int
+}
 
 Point.shape().to_source()      # "Point(x: int)"
 ```
@@ -367,9 +387,10 @@ A macro is reached by name through an ordinary import, as in Rust's `use` or Eli
 import derive_shape from std.codec    # a dependency (here, std) module
 import twice as double from helpers        # alias: @double(1)
 
-protocol Shaped:
+protocol Shaped {
     @generated_by(derive_shape)
     fn shape() -> Shape
+}
 ```
 
 Resolution: the macro's **definition** may live anywhere in the module graph (a sibling file, a
@@ -393,8 +414,9 @@ run `chezzi expand` on that module.
 ```chezzi
 import Schema, Decoder, Encoder from std.codec
 
-struct User(Schema):
+struct User(Schema) {
     id: int
+}
 ```
 
 ```text
@@ -464,20 +486,23 @@ import std.meta
 import std.doc
 import Item from std.meta
 
-protocol Documented:
+protocol Documented {
     @generated_by(derive_markdown)
     # Render this declaration as Markdown.
     fn markdown() -> str
+}
 
 # A documented user record.
-struct Profile(Documented):
+struct Profile(Documented) {
     # The profile id.
     id: int
+}
 
 @macro
-fn derive_markdown(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+fn derive_markdown(sig: std.meta.Member, item: Item) -> std.meta.Expr {
     text := std.doc.item(item) + "\n\n" + std.doc.member(sig)
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(text))
+}
 ```
 
 `Profile.markdown()` then returns the declaration's doc, a ``- `id: int` — The profile id.`` bullet,

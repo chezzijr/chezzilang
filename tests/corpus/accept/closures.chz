@@ -1,5 +1,6 @@
 # rule: closure
-fn main():
+fn main() {
     double := fn(x: int) -> int: x * 2
     apply := fn(x): x
-    noop := fn(): pass
+    noop := fn() {}
+}

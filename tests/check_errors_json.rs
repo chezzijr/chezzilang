@@ -246,7 +246,7 @@ fn worst_accepted_nesting_never_signal_crashes() {
             s = format!("f(g({s}){})", "+1".repeat(folds));
         }
         format!(
-            "fn f(a: int) -> int:\n    return a\nfn g(a: int) -> int:\n    return a\nprint({s})\n"
+            "fn f(a: int) -> int {{\n    return a\n}}\nfn g(a: int) -> int {{\n    return a\n}}\nprint({s})\n"
         )
     };
     // Bisect the largest level count the binary actually accepts, so the fixture cannot silently go
@@ -472,8 +472,8 @@ fn composed_interp_depth_is_bounded_globally() {
     let splice = t.write(
         "interp_default_splice.chz",
         &format!(
-            "fn g(a: int = \"{{ 1{f1} }}\".len()) -> int:\n    return a\n\n\
-             fn h(b: int = g()) -> int:\n    return b\n\n\
+            "fn g(a: int = \"{{ 1{f1} }}\".len()) -> int {{\n    return a\n}}\n\n\
+             fn h(b: int = g()) -> int {{\n    return b\n}}\n\n\
              x := h(){f2}\nprint(x)\n",
             f1 = "+1".repeat(f),
             f2 = "+1".repeat(f),
@@ -590,7 +590,7 @@ fn unused_local_warning_is_a_warning_in_json_and_run_still_prints_zero() {
     let t = TmpDir::new();
     let src = t.write(
         "total.chz",
-        "fn total(xs: List[int]) -> int:\n    total := 0\n    for x in xs:\n        total := total + x\n    return total\nprint(total([1,2,3]))\n",
+        "fn total(xs: List[int]) -> int {\n    total := 0\n    for x in xs {\n        total := total + x\n    }\n    return total\n}\nprint(total([1,2,3]))\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["run", "--errors=json", src.to_str().unwrap()])
@@ -897,7 +897,7 @@ fn unclosed_bracket_points_at_the_opener() {
 #[test]
 fn a_closed_paren_keeps_the_expected_message() {
     let t = TmpDir::new();
-    let p = t.write("v2.chz", "fn main():\n    print(1 2)\n");
+    let p = t.write("v2.chz", "fn main() {\n    print(1 2)\n}\n");
 
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["check", p.to_str().unwrap()])
@@ -939,7 +939,7 @@ fn import_from_member_miss_suggests_and_spans_the_member() {
     let t = TmpDir::new();
     t.write(
         "pkg/mathx.chz",
-        "fn double(x: int) -> int:\n    return x * 2\n",
+        "fn double(x: int) -> int {\n    return x * 2\n}\n",
     );
     let entry = t.write(
         "e1.chz",
@@ -980,7 +980,7 @@ fn check_source(src: &str, extra: &[&str]) -> (String, String) {
 
 #[test]
 fn match_arm_variant_typo_reports_one_error() {
-    let src = "enum E:\n    Alpha\n    Beta\n\ne := E.Alpha\nmatch e:\n    E.Alpah: print(1)\n    E.Beta: print(2)\n";
+    let src = "enum E {\n    Alpha\n    Beta\n}\n\ne := E.Alpha\nmatch e {\n    E.Alpah: print(1)\n    E.Beta: print(2)\n}\n";
     let (stdout, stderr) = check_source(src, &["--errors=json"]);
     let n = stdout.matches("\"severity\":\"error\"").count();
     assert_eq!(
@@ -1019,7 +1019,7 @@ fn error_count(stdout: &str) -> usize {
 
 #[test]
 fn variant_typo_outside_a_match_reports_one_error() {
-    let src = "enum E:\n    Alpha\n    Beta\n\ne := E.Alpah\n";
+    let src = "enum E {\n    Alpha\n    Beta\n}\n\ne := E.Alpah\n";
     let (stdout, stderr) = check_source(src, &["--errors=json"]);
     assert_eq!(error_count(&stdout), 1, "stdout={stdout} stderr={stderr}");
     assert!(
@@ -1031,7 +1031,8 @@ fn variant_typo_outside_a_match_reports_one_error() {
 
 #[test]
 fn a_genuine_non_exhaustive_match_still_reports() {
-    let src = "enum E:\n    Alpha\n    Beta\n\ne := E.Alpha\nmatch e:\n    E.Beta: print(2)\n";
+    let src =
+        "enum E {\n    Alpha\n    Beta\n}\n\ne := E.Alpha\nmatch e {\n    E.Beta: print(2)\n}\n";
     let (stdout, stderr) = check_source(src, &["--errors=json"]);
     assert_eq!(error_count(&stdout), 1, "stdout={stdout} stderr={stderr}");
     assert!(
@@ -1042,7 +1043,7 @@ fn a_genuine_non_exhaustive_match_still_reports() {
 
 #[test]
 fn a_nested_pattern_variant_typo_reports_one_error() {
-    let src = "enum P:\n    Pair(int, int)\n\nenum Q:\n    One(P)\n\nq := Q.One(P.Pair(1,2))\nmatch q:\n    Q.One(P.Pari(a, b)): print(a)\n";
+    let src = "enum P {\n    Pair(int, int)\n}\n\nenum Q {\n    One(P)\n}\n\nq := Q.One(P.Pair(1,2))\nmatch q {\n    Q.One(P.Pari(a, b)): print(a)\n}\n";
     let (stdout, stderr) = check_source(src, &["--errors=json"]);
     assert_eq!(
         error_count(&stdout),
@@ -1073,7 +1074,7 @@ fn assert_non_exhaustive_plus(src: &str, other: &str) {
 #[test]
 fn a_non_exhaustive_match_with_an_arm_body_error_still_reports() {
     assert_non_exhaustive_plus(
-        "enum E:\n    Alpha\n    Beta\n\ne := E.Alpha\nmatch e:\n    E.Beta: print(nope)\n",
+        "enum E {\n    Alpha\n    Beta\n}\n\ne := E.Alpha\nmatch e {\n    E.Beta: print(nope)\n}\n",
         "unknown name 'nope'",
     );
 }
@@ -1081,7 +1082,7 @@ fn a_non_exhaustive_match_with_an_arm_body_error_still_reports() {
 #[test]
 fn a_non_exhaustive_match_with_a_bad_guard_still_reports() {
     assert_non_exhaustive_plus(
-        "enum E:\n    Alpha\n    Beta\n\ne := E.Alpha\nmatch e:\n    E.Alpha if 3: print(1)\n    E.Beta: print(2)\n",
+        "enum E {\n    Alpha\n    Beta\n}\n\ne := E.Alpha\nmatch e {\n    E.Alpha if 3: print(1)\n    E.Beta: print(2)\n}\n",
         "match guard must be bool, found int",
     );
 }
@@ -1089,7 +1090,7 @@ fn a_non_exhaustive_match_with_a_bad_guard_still_reports() {
 #[test]
 fn a_non_exhaustive_match_expression_with_an_arm_body_error_still_reports() {
     assert_non_exhaustive_plus(
-        "enum E:\n    Alpha\n    Beta\n\ne := E.Alpha\nv := match e:\n    E.Beta: nope\nprint(v)\n",
+        "enum E {\n    Alpha\n    Beta\n}\n\ne := E.Alpha\nv := match e {\n    E.Beta: nope\n}\nprint(v)\n",
         "unknown name 'nope'",
     );
 }
@@ -1097,7 +1098,7 @@ fn a_non_exhaustive_match_expression_with_an_arm_body_error_still_reports() {
 #[test]
 fn a_non_exhaustive_recover_tail_match_with_an_arm_body_error_still_reports() {
     assert_non_exhaustive_plus(
-        "enum E:\n    Alpha\n    Beta\n\nfn pick() -> E:\n    return E.Alpha\n\nr := recover:\n    match pick():\n        E.Beta: nope\nprint(r)\n",
+        "enum E {\n    Alpha\n    Beta\n}\n\nfn pick() -> E {\n    return E.Alpha\n}\n\nr := recover {\n    match pick() {\n        E.Beta: nope\n    }\n}\nprint(r)\n",
         "unknown name 'nope'",
     );
 }
@@ -1210,7 +1211,7 @@ fn near_miss_help_names_no_removed_spelling() {
 #[test]
 fn plain_value_at_carrier_slot_carries_the_fix_it() {
     let t = TmpDir::new();
-    let bad = t.write("bad.chz", "fn f() -> int?:\n    return 5\nprint(f())\n");
+    let bad = t.write("bad.chz", "fn f() -> int? {\n    return 5\n}\nprint(f())\n");
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["check", "--errors=json", bad.to_str().unwrap()])
         .output()

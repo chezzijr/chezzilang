@@ -40,51 +40,55 @@ fn derive_cmp_grid() {
         (
             "ok_struct",
             format!(
-                "{HEAD}struct V(Comparable):\n    x: int\n    y: int\nprint(V(1, 2) < V(1, 3))\n"
+                "{HEAD}struct V(Comparable) {{\n    x: int\n    y: int\n}}\nprint(V(1, 2) < V(1, 3))\n"
             ),
             Want::Ok,
         ),
         (
             "ok_float",
-            format!("{HEAD}struct V(Comparable):\n    x: float\nprint(V(1.5) < V(2.5))\n"),
+            format!("{HEAD}struct V(Comparable) {{\n    x: float\n}}\nprint(V(1.5) < V(2.5))\n"),
             Want::Ok,
         ),
         (
             "ok_list_field",
-            format!("{HEAD}struct V(Comparable):\n    xs: List[int]\nprint(V([1]) < V([2]))\n"),
+            format!(
+                "{HEAD}struct V(Comparable) {{\n    xs: List[int]\n}}\nprint(V([1]) < V([2]))\n"
+            ),
             Want::Ok,
         ),
         (
             "ok_bounded_generic",
-            format!("{HEAD}struct V[T: Comparable](Comparable):\n    v: T\nprint(V(1) < V(2))\n"),
+            format!(
+                "{HEAD}struct V[T: Comparable](Comparable) {{\n    v: T\n}}\nprint(V(1) < V(2))\n"
+            ),
             Want::Ok,
         ),
         (
             "reject_optional",
-            format!("{HEAD}struct V(Comparable):\n    x: int?\nprint(V(?1) < V(?2))\n"),
+            format!("{HEAD}struct V(Comparable) {{\n    x: int?\n}}\nprint(V(?1) < V(?2))\n"),
             Want::Err("field 'x' is not Comparable"),
         ),
         (
             "reject_unbounded_generic",
-            format!("{HEAD}struct V[T](Comparable):\n    v: T\nprint(V(1) < V(2))\n"),
+            format!("{HEAD}struct V[T](Comparable) {{\n    v: T\n}}\nprint(V(1) < V(2))\n"),
             Want::Err("field 'v' is not Comparable"),
         ),
         (
             "reject_enum",
-            format!("{HEAD}enum V(Comparable):\n    A(int)\n    B\nprint(V.A(1) < V.B)\n"),
+            format!("{HEAD}enum V(Comparable) {{\n    A(int)\n    B\n}}\nprint(V.A(1) < V.B)\n"),
             Want::Err("missing method 'compare'"),
         ),
         (
             "reject_custom_eq",
             format!(
-                "{HEAD}struct V(Comparable):\n    x: int\n    fn eq(self, other: V) -> bool:\n        return self.x == other.x\nprint(V(1) < V(2))\n"
+                "{HEAD}struct V(Comparable) {{\n    x: int\n    fn eq(self, other: V) -> bool {{\n        return self.x == other.x\n    }}\n}}\nprint(V(1) < V(2))\n"
             ),
             Want::Err("a custom `eq` needs a custom `compare`"),
         ),
         (
             "ok_custom_eq_and_compare",
             format!(
-                "{HEAD}struct V(Comparable):\n    x: int\n    fn eq(self, other: V) -> bool:\n        return self.x == other.x\n    fn compare(self, other: V) -> int:\n        return self.x.compare(other.x)\nprint(V(1) < V(2))\n"
+                "{HEAD}struct V(Comparable) {{\n    x: int\n    fn eq(self, other: V) -> bool {{\n        return self.x == other.x\n    }}\n    fn compare(self, other: V) -> int {{\n        return self.x.compare(other.x)\n    }}\n}}\nprint(V(1) < V(2))\n"
             ),
             Want::Ok,
         ),

@@ -8,14 +8,17 @@ name := fs.str("name", "world", "who to greet")
 count := fs.int("count", 1, "how many times")
 verbose := fs.bool("verbose", false, "chatty output")
 
-match fs.parse(["--name", "alice", "--count=3", "--verbose", "--", "--extra", "pos"]):
-    ?pos:
+match fs.parse(["--name", "alice", "--count=3", "--verbose", "--", "--extra", "pos"]) {
+    ?pos {
         print("name    = {name.value}")
         print("count   = {count.value}")
         print("verbose = {verbose.value}")
         print("pos     = {" ".join(pos)}")
-    !e:
+    }
+    !e {
         print("parse failed: {e.error()}")
+    }
+}
 
 # `.value` is the LIVE value; usage() prints the registered default
 print("live name = {name.value}")   # still "alice" after the parse above
@@ -23,32 +26,37 @@ print("live name = {name.value}")   # still "alice" after the parse above
 # bool `=`-form accepts the Go strconv.ParseBool set (1/t/T/TRUE/True, 0/f/F/FALSE/False).
 v1 := flag.new()
 loud1 := v1.bool("verbose", false, "v")
-match v1.parse(["--verbose=1"]):
+match v1.parse(["--verbose=1"]) {
     ?p: print("verbose=1 -> {loud1.value}")
     !e: print("err: {e.error()}")
+}
 v0 := flag.new()
 loud0 := v0.bool("verbose", true, "v")
-match v0.parse(["--verbose=F"]):
+match v0.parse(["--verbose=F"]) {
     ?p: print("verbose=F -> {loud0.value}")
     !e: print("err: {e.error()}")
+}
 
 # ----- error paths (a clean an error, never a fault) -----
 u := flag.new()
-match u.parse(["--nope"]):
+match u.parse(["--nope"]) {
     ?p: print("unexpected ok")
     !e: print("err: {e.error()}")
+}
 
 m := flag.new()
 _ := m.str("name", "", "n")
-match m.parse(["--name"]):
+match m.parse(["--name"]) {
     ?p: print("unexpected ok")
     !e: print("err: {e.error()}")
+}
 
 b := flag.new()
 _ := b.int("count", 0, "c")
-match b.parse(["--count", "abc"]):
+match b.parse(["--count", "abc"]) {
     ?p: print("unexpected ok")
     !e: print("err: {e.error()}")
+}
 
 # ----- usage() -----
 print("--- usage ---")
@@ -58,6 +66,7 @@ print(fs.usage())
 h := flag.new()
 _ := h.str("name", "world", "who to greet")
 print("--- help ---")
-match h.parse(["--help"]):
+match h.parse(["--help"]) {
     ?p: print("unexpected ok")
     !e: print(e.error())
+}

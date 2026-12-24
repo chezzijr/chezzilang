@@ -21,18 +21,24 @@ use super::*;
 fn a_map_key_or_set_element_must_be_eq_not_merely_hashable() {
     const COND: &str = "\
 import Comparable, Eq, Hashable from std.cmp
-struct Tag:
+struct Tag {
     n: int
-struct Box[T](Comparable, Eq, Hashable):
+}
+struct Box[T](Comparable, Eq, Hashable) {
     val: T
-    fn compare(self, other: Self) -> int where T: Comparable:
-        if self.val < other.val:
+    fn compare(self, other: Self) -> int where T: Comparable {
+        if self.val < other.val {
             return -1
+        }
         return 0
-    fn eq(self, other: Self) -> bool where T: Comparable:
+    }
+    fn eq(self, other: Self) -> bool where T: Comparable {
         return self.compare(other) == 0
-    fn hash(self) -> int:
+    }
+    fn hash(self) -> int {
         return 1
+    }
+}
 a := Box(Tag(1))
 b := Box(Tag(2))
 ";
@@ -55,7 +61,7 @@ b := Box(Tag(2))
         "s: Set[Box[Tag]] = Set.from_iter([])\nprint(s.len())\n", // Set annotation
         "m: Map[Box[Tag], int] = {}\nprint(m.len())\n", // Map annotation
         "s: Set[Box[Tag]] = Set.from_iter([])\ns2 := s.union(s)\n", // set algebra
-        "struct W:\n    s: Set[Box[Tag]]\nprint(W(Set.from_iter([a])).s.len())\n", // a struct FIELD's type
+        "struct W {\n    s: Set[Box[Tag]]\n}\nprint(W(Set.from_iter([a])).s.len())\n", // a struct FIELD's type
         "print(Set.from_iter([(a, 1)]).len())\n", // a tuple key holding the bad element
         "print({(1, a): 1}.len())\n",             // a tuple map key holding the bad element
     ] {
@@ -81,7 +87,7 @@ b := Box(Tag(2))
     // The Hashable half still reports the Hashable text — the new conjunct does not swallow it, and
     // a type that fails BOTH reports only the first (`Hashable` is checked first, as before).
     rejects(
-        "struct Bare:\n    a: int\ns: Set[Bare] = Set()\n",
+        "struct Bare {\n    a: int\n}\ns: Set[Bare] = Set()\n",
         "Set element type must implement Hashable",
     );
 
@@ -89,7 +95,7 @@ b := Box(Tag(2))
 
     // Ordinary key types, at the literal / comprehension / ctor / annotation / index sites.
     entry_ok(
-        "import Eq, Hashable from std.cmp\nstruct H(Eq, Hashable):\n    n: int\n    fn hash(self) -> int:\n        return self.n\n    fn eq(self, other: H) -> bool:\n        return self.n == other.n\nprint(Set.from_iter([1]).len())\nprint(Set.from_iter([\"s\"]).len())\nprint(Set.from_iter([true]).len())\nprint(Set.from_iter([b\"a\"]).len())\nprint(Set.from_iter([H(1)]).len())\nprint({\"k\": 1}.len())\nprint({x for x in [1]}.len())\nprint({x: 1 for x in [1]}.len())\nxs := [1, 2]\nprint(Set.from_iter(xs).len())\nm := {\"k\": 1}\nprint(m[\"k\"])\nm[\"j\"] = 2\n",
+        "import Eq, Hashable from std.cmp\nstruct H(Eq, Hashable) {\n    n: int\n    fn hash(self) -> int {\n        return self.n\n    }\n    fn eq(self, other: H) -> bool {\n        return self.n == other.n\n    }\n}\nprint(Set.from_iter([1]).len())\nprint(Set.from_iter([\"s\"]).len())\nprint(Set.from_iter([true]).len())\nprint(Set.from_iter([b\"a\"]).len())\nprint(Set.from_iter([H(1)]).len())\nprint({\"k\": 1}.len())\nprint({x for x in [1]}.len())\nprint({x: 1 for x in [1]}.len())\nxs := [1, 2]\nprint(Set.from_iter(xs).len())\nm := {\"k\": 1}\nprint(m[\"k\"])\nm[\"j\"] = 2\n",
     );
     // The SATISFIED instantiation of the very same conditional-`eq` struct, everywhere.
     entry_ok(&format!(
@@ -107,19 +113,19 @@ b := Box(Tag(2))
     // measured: the `Holder`-shaped ordinary-`eq`-method escape hatch still checks and runs), so
     // `[T: Hashable]` alone licenses the body, and `[T: Hashable + Eq]` still checks.
     entry_ok(
-        "import Eq, Hashable from std.cmp\nfn h[T: Hashable + Eq](xs: Set[T]) -> int:\n    return xs.len()\nfn k[T: Hashable + Eq](m: Map[T, int]) -> int:\n    return m.len()\nfn s2[T: Hashable + Eq](x: T) -> int:\n    s := Set.from_iter([x])\n    s.insert(x)\n    m := {x: 1}\n    return s.len() + m.len()\nprint(h(Set.from_iter([1])) + k({1: 2}) + s2(1))\n",
+        "import Eq, Hashable from std.cmp\nfn h[T: Hashable + Eq](xs: Set[T]) -> int {\n    return xs.len()\n}\nfn k[T: Hashable + Eq](m: Map[T, int]) -> int {\n    return m.len()\n}\nfn s2[T: Hashable + Eq](x: T) -> int {\n    s := Set.from_iter([x])\n    s.insert(x)\n    m := {x: 1}\n    return s.len() + m.len()\n}\nprint(h(Set.from_iter([1])) + k({1: 2}) + s2(1))\n",
     );
     rejects(
-        "fn h[T](xs: Set[T]) -> int:\n    return xs.len()\n",
+        "fn h[T](xs: Set[T]) -> int {\n    return xs.len()\n}\n",
         "Set element type must implement Hashable",
     );
     // W7-53's third measured instance: a `Set.from_iter(xs)` construction inside a body whose `T` has no
     // `Hashable` bound is rejected at ITS OWN definition. `[T: Hashable]` alone now checks.
     rejects(
-        "fn f[T](xs: List[T]) -> int:\n    return Set.from_iter(xs).len()\n",
+        "fn f[T](xs: List[T]) -> int {\n    return Set.from_iter(xs).len()\n}\n",
         "type T does not satisfy Hashable",
     );
     entry_ok(
-        "import Hashable from std.cmp\nfn f[T: Hashable](xs: List[T]) -> int:\n    return Set.from_iter(xs).len()\nprint(f([1, 1]))\n",
+        "import Hashable from std.cmp\nfn f[T: Hashable](xs: List[T]) -> int {\n    return Set.from_iter(xs).len()\n}\nprint(f([1, 1]))\n",
     );
 }

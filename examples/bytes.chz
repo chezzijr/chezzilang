@@ -3,7 +3,7 @@
 # reverse / step / negative bounds), for-loop -> int, len, == / !=, an out-of-range index
 # under recover:, plus Display / interpolation (the b'...' repr).
 
-fn main():
+fn main() {
     b := b"\x01\x02\x03\xFF"
 
     # Display / interpolation — Python b'...' repr (\xHH for non-printable / >=0x80).
@@ -25,8 +25,9 @@ fn main():
 
     # for x in b -> int: sum the bytes.
     total := 0
-    for x in b:
+    for x in b {
         total = total + x
+    }
     print(total)
 
     # len(b) = byte count.
@@ -44,8 +45,10 @@ fn main():
 
     # An out-of-range index faults recoverably (catchable by recover:).
     r := recover: b[99]
-    match r:
+    match r {
         ?v: print(v)
         !e: print("caught out-of-range")
+    }
+}
 
 main()

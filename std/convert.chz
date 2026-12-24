@@ -8,21 +8,25 @@
 # convert a pair. `Into` and `TryInto` are not allowed as bounds yet.
 
 # A type that can be built from a value of type `S` with `Target.from(src)`.
-protocol From[S]:
+protocol From[S] {
     # Build `Self` from `x`.
     fn from(x: S) -> Self
+}
 
 # A type that can fallibly be built from a value of type `S` with `Target.try_from(src)`.
-protocol TryFrom[S]:
+protocol TryFrom[S] {
     # Build `Self` from `x`, or return an error.
     fn try_from(x: S) -> Self!
+}
 
 # A source type that can convert itself into `T` with `x.into[T]()`.
-protocol Into[T]:
+protocol Into[T] {
     # Convert `self` into `T`.
     fn into(self) -> T
+}
 
 # A source type that can fallibly convert itself into `T` with `x.try_into[T]()`.
-protocol TryInto[T]:
+protocol TryInto[T] {
     # Convert `self` into `T`, or return an error.
     fn try_into(self) -> T!
+}

@@ -1,7 +1,9 @@
 # rule: structDecl, field, fnDecl
-struct Point:
+struct Point {
     x: int
     y: int
 
-    fn dist(self) -> float:
+    fn dist(self) -> float {
         return (self.x * self.x + self.y * self.y).to_float()
+    }
+}

@@ -487,7 +487,6 @@ impl Checker {
                     | StmtKind::Wait { .. }
                     | StmtKind::Break
                     | StmtKind::Continue
-                    | StmtKind::Pass
                     | StmtKind::Import(_)
                     | StmtKind::Extern { .. }
                     | StmtKind::Native(_)
@@ -629,7 +628,6 @@ pub(super) fn declared_type_name(kind: &StmtKind) -> Option<&str> {
         | StmtKind::Wait { .. }
         | StmtKind::Break
         | StmtKind::Continue
-        | StmtKind::Pass
         | StmtKind::Import(_)
         | StmtKind::Extern { .. }
         | StmtKind::Native(_)

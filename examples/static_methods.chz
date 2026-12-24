@@ -6,72 +6,92 @@
 # Deterministic golden — byte-identical at every worker count, no time-dependent behavior.
 
 # A named/alternative ctor: `Rect.square(s)` builds a Rect — the positional ctor can't name itself.
-struct Rect:
+struct Rect {
     w: int
     h: int
-    fn square(s: int) -> Rect:
+    fn square(s: int) -> Rect {
         return Rect(s, s)
-    fn area(self) -> int:        # an ordinary INSTANCE method coexists with the static ones
+    }
+    fn area(self) -> int {        # an ordinary INSTANCE method coexists with the static ones
         return self.w * self.h
+    }
+}
 
 # A VALIDATING ctor returning a `T!E` value: parse may fail (a thing the positional ctor cannot do).
-struct Email:
+struct Email {
     addr: str
-    fn parse(s: str) -> Email!str:
-        if "@" in s:
+    fn parse(s: str) -> Email!str {
+        if "@" in s {
             return ?Email(s)
+        }
         return !"missing @"
+    }
+}
 
 # An enum with a `from_str` static ctor returning a `T?` value — and a variant (Red) that always wins
 # over any static-method name (variant/static disjointness is enforced at declaration time).
-enum Color:
+enum Color {
     Red
     Green
     Blue
-    fn from_str(s: str) -> Color?:
-        if s == "red":
+    fn from_str(s: str) -> Color? {
+        if s == "red" {
             return ?Color.Red
-        if s == "green":
+        }
+        if s == "green" {
             return ?Color.Green
-        if s == "blue":
+        }
+        if s == "blue" {
             return ?Color.Blue
+        }
         return None
+    }
+}
 
 # A generic struct with a generic static ctor reached via the type-level turbofish `Box[int].empty()`
 # (the type arg sits on the TYPE — `[int]` — because the param comes from the enclosing generic type).
-struct Box[T]:
+struct Box[T] {
     items: List[T]
-    fn empty() -> Box[T]:
+    fn empty() -> Box[T] {
         return Box([])
-    fn len(self) -> int:
+    }
+    fn len(self) -> int {
         return self.items.len()
+    }
+}
 
-fn color_name(c: Color) -> str:
-    match c:
-        Color.Red: return "red"
-        Color.Green: return "green"
-        Color.Blue: return "blue"
+fn color_name(c: Color) -> str {
+    match c {
+        Color.Red { return "red" }
+        Color.Green { return "green" }
+        Color.Blue { return "blue" }
+    }
+}
 
-fn main():
+fn main() {
     # named ctor + an instance method on the result
     r := Rect.square(5)
     print(r.w, r.h, r.area())          # 5 5 25
 
     # validating ctor: success path + error path
-    match Email.parse("a@b.com"):
+    match Email.parse("a@b.com") {
         ?e: print("ok", e.addr)     # ok a@b.com
         !m: print("err", m)
-    match Email.parse("nope"):
+    }
+    match Email.parse("nope") {
         ?e: print("ok", e.addr)
         !m: print("err", m)        # err missing @
+    }
 
     # enum static ctor: a value + None
-    match Color.from_str("green"):
+    match Color.from_str("green") {
         ?c: print("some", color_name(c))  # some green
         None: print("none")
-    match Color.from_str("octarine"):
+    }
+    match Color.from_str("octarine") {
         ?c: print("some", color_name(c))
         None: print("none")            # none
+    }
 
     # the variant ALWAYS wins over a static method name
     print(Color.Red == Color.Red)      # true
@@ -79,5 +99,6 @@ fn main():
     # generic static via type-level turbofish
     b := Box[int].empty()
     print(b.len())                     # 0
+}
 
 main()

@@ -112,105 +112,141 @@ struct Cell {
     round: Option<&'static str>,
 }
 
-const DECLS: &str = "import Iterator from std.iter\nimport Add, Neg, Index, Contains from std.ops\nimport Comparable, Eq, Hashable from std.cmp\nimport Stringable from std.string\nimport Iterable from std.iter\nstruct PA(Add, Neg):
+const DECLS: &str = "import Iterator from std.iter\nimport Add, Neg, Index, Contains from std.ops\nimport Comparable, Eq, Hashable from std.cmp\nimport Stringable from std.string\nimport Iterable from std.iter\nstruct PA(Add, Neg) {
     x: int
-    fn add(self, other: Self) -> Self:
+    fn add(self, other: Self) -> Self {
         return PA(self.x + other.x)
-    fn neg(self) -> Self:
+    }
+    fn neg(self) -> Self {
         return PA(-self.x)
+    }
+}
 
-struct PK(Comparable):
+struct PK(Comparable) {
     x: int
-    fn compare(self, other: Self) -> int:
+    fn compare(self, other: Self) -> int {
         return self.x - other.x
+    }
+}
 
-struct PE(Eq):
+struct PE(Eq) {
     x: int
-    fn eq(self, other: PE) -> bool:
+    fn eq(self, other: PE) -> bool {
         return self.x == other.x
+    }
+}
 
-struct PH(Eq, Hashable):
+struct PH(Eq, Hashable) {
     x: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.x
-    fn eq(self, other: PH) -> bool:
+    }
+    fn eq(self, other: PH) -> bool {
         return self.x == other.x
+    }
+}
 
-struct PS(Stringable):
+struct PS(Stringable) {
     x: int
-    fn str(self) -> str:
+    fn str(self) -> str {
         return \"P\"
+    }
+}
 
-struct PI(Index[int, int], Contains[int]):
+struct PI(Index[int, int], Contains[int]) {
     x: int
-    fn index(self, k: int) -> int:
+    fn index(self, k: int) -> int {
         return self.x + k
-    fn contains(self, item: int) -> bool:
+    }
+    fn contains(self, item: int) -> bool {
         return item == self.x
+    }
+}
 
-struct PT(Iterable[int]):
+struct PT(Iterable[int]) {
     xs: List[int]
-    fn iter(self) -> Iterator[int]:
+    fn iter(self) -> Iterator[int] {
         return self.xs.iter()
+    }
+}
 
-enum EH(Eq, Hashable):
+enum EH(Eq, Hashable) {
     A(int)
-    fn hash(self) -> int:
-        match self:
-            EH.A(x): return x
-    fn eq(self, other: EH) -> bool:
+    fn hash(self) -> int {
+        match self {
+            EH.A(x) { return x }
+        }
+    }
+    fn eq(self, other: EH) -> bool {
         return self.hash() == other.hash()
+    }
+}
 
-fn gen(v: int) -> Iterator[int]:
+fn gen(v: int) -> Iterator[int] {
     yield v
+}
 
-fn take(c: Channel[int]) -> int:
+fn take(c: Channel[int]) -> int {
     v := c.recv() else: panic(\"closed\")
     return v
+}
 
-fn block_in(held: Channel[int], hold: Channel[int]) -> int:
+fn block_in(held: Channel[int], hold: Channel[int]) -> int {
     held.send(1)
     return take(hold)
+}
 
-fn hold_s(s: Shared[int], held: Channel[int], hold: Channel[int]):
+fn hold_s(s: Shared[int], held: Channel[int], hold: Channel[int]) {
     s.update(fn(x: int) -> int: x + block_in(held, hold))
+}
 
-fn hold_w(w: RwShared[int], held: Channel[int], hold: Channel[int]):
+fn hold_w(w: RwShared[int], held: Channel[int], hold: Channel[int]) {
     w.write(fn(x: int) -> int: x + block_in(held, hold))
+}
 
-fn keep(m: Map[int, int], held: Channel[int], hold: Channel[int]) -> Map[int, int]:
+fn keep(m: Map[int, int], held: Channel[int], hold: Channel[int]) -> Map[int, int] {
     _ := block_in(held, hold)
     return m
+}
 
-fn hold_m(wm: RwShared[Map[int, int]], held: Channel[int], hold: Channel[int]):
+fn hold_m(wm: RwShared[Map[int, int]], held: Channel[int], hold: Channel[int]) {
     wm.write(fn(m: Map[int, int]) -> Map[int, int]: keep(m, held, hold))
+}
 
-fn keep_l(xs: List[int], held: Channel[int], hold: Channel[int]) -> List[int]:
+fn keep_l(xs: List[int], held: Channel[int], hold: Channel[int]) -> List[int] {
     _ := block_in(held, hold)
     return xs
+}
 
-fn hold_l(wl: RwShared[List[int]], held: Channel[int], hold: Channel[int]):
+fn hold_l(wl: RwShared[List[int]], held: Channel[int], hold: Channel[int]) {
     wl.write(fn(xs: List[int]) -> List[int]: keep_l(xs, held, hold))
+}
 
-fn keep_t(xs: Set[int], held: Channel[int], hold: Channel[int]) -> Set[int]:
+fn keep_t(xs: Set[int], held: Channel[int], hold: Channel[int]) -> Set[int] {
     _ := block_in(held, hold)
     return xs
+}
 
-fn hold_t(ws: RwShared[Set[int]], held: Channel[int], hold: Channel[int]):
+fn hold_t(ws: RwShared[Set[int]], held: Channel[int], hold: Channel[int]) {
     ws.write(fn(xs: Set[int]) -> Set[int]: keep_t(xs, held, hold))
+}
 
-fn some_or(o: int?, d: int) -> int:
-    match o:
-        ?x: return x
-        None: return d
+fn some_or(o: int?, d: int) -> int {
+    match o {
+        ?x { return x }
+        None { return d }
+    }
+}
 
-fn fault(gate: Channel[int]):
+fn fault(gate: Channel[int]) {
     gate.send(7)
     panic(\"boom\")
+}
 
-fn child(gate: Channel[int]):
+fn child(gate: Channel[int]) {
     _ := gate.recv()
     panic(\"boom\")
+}
 ";
 
 const PARAMS: &str = "out: Channel[int], src: Channel[int], got: AtomicInt, s: Shared[int], w: \
@@ -247,7 +283,7 @@ fn holder_args(h: &str) -> &'static str {
 
 fn act_fn(c: &Cell) -> String {
     format!(
-        "fn act(v: int, {PARAMS}):\n{}    after.add(1)\n",
+        "fn act(v: int, {PARAMS}) {{\n{}    after.add(1)\n}}\n",
         indent(c.act, 4)
     )
 }
@@ -256,7 +292,7 @@ fn act_fn(c: &Cell) -> String {
 fn run_src(c: &Cell) -> String {
     let rounds = if c.waits { 2 } else { 20 };
     let main = format!(
-        "bad := 0\nfor _ in 0..{rounds}:\n    if not round():\n        bad += 1\nprint(\"bad={{bad}}\")\n"
+        "bad := 0\nfor _ in 0..{rounds} {{\n    if not round() {{\n        bad += 1\n    }}\n}}\nprint(\"bad={{bad}}\")\n"
     );
     if let Some(r) = c.round {
         return format!(
@@ -267,13 +303,13 @@ fn run_src(c: &Cell) -> String {
         Halt::Cancel => (
             format!("_ := recover: run(gate, {ARGS})"),
             format!(
-                "fn run(gate: Channel[int], {PARAMS}):\n    parallel:\n        spawn: act(take(gate), {ARGS})\n        spawn: fault(gate)\n"
+                "fn run(gate: Channel[int], {PARAMS}) {{\n    parallel {{\n        spawn: act(take(gate), {ARGS})\n        spawn: fault(gate)\n    }}\n}}\n"
             ),
         ),
         Halt::ChildFault => (
             format!("_ := recover: run(gate, {ARGS})"),
             format!(
-                "fn run(gate: Channel[int], {PARAMS}):\n    parallel:\n        spawn: child(gate)\n        gate.send(7)\n        act(7, {ARGS})\n"
+                "fn run(gate: Channel[int], {PARAMS}) {{\n    parallel {{\n        spawn: child(gate)\n        gate.send(7)\n        act(7, {ARGS})\n    }}\n}}\n"
             ),
         ),
         Halt::Timeout => unreachable!("--timeout cells run as a test file"),
@@ -291,7 +327,7 @@ fn run_src(c: &Cell) -> String {
     }
     body += &format!("return {}\n", c.done);
     format!(
-        "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap, ConcurrentList, ConcurrentSet from std.concurrency.collection\n\n{DECLS}\n{}\n{extra}\nfn round() -> bool:\n{}\n{main}",
+        "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap, ConcurrentList, ConcurrentSet from std.concurrency.collection\n\n{DECLS}\n{}\n{extra}\nfn round() -> bool {{\n{}\n}}\n{main}",
         act_fn(c),
         indent(&body, 4)
     )
@@ -303,14 +339,14 @@ fn timeout_src(c: &Cell) -> String {
     if c.holder.is_some() {
         body += "hold := Channel[int](0)\n";
     }
-    body += &format!("{}\nparallel:\n", c.prefill);
+    body += &format!("{}\nparallel {{\n", c.prefill);
     body += "    spawn: time.sleep_ms(5000)\n";
     if let Some(h) = c.holder {
         body += &format!("    spawn: {h}({})\n", holder_args(h));
     }
-    body += &format!("    act(7, {ARGS})\n");
+    body += &format!("    act(7, {ARGS})\n}}\n");
     format!(
-        "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap, ConcurrentList, ConcurrentSet from std.concurrency.collection\nimport std.time\n\n{DECLS}\n{}\ntest fn cell():\n{}",
+        "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap, ConcurrentList, ConcurrentSet from std.concurrency.collection\nimport std.time\n\n{DECLS}\n{}\ntest fn cell() {{\n{}\n}}",
         act_fn(c),
         indent(&body, 4)
     )
@@ -372,12 +408,12 @@ fn ops() -> Vec<Op> {
             out: "Channel[int](1)",
             ready: Some((
                 "src.send(7)",
-                "match src.try_recv():\n    ?x: got.add(x)\n    None: pass",
+                "match src.try_recv() {\n    ?x: got.add(x)\n    None {}\n}",
                 "got.load() == 7",
             )),
             wait: Some((
                 "",
-                "match src.try_recv():\n    ?x: got.add(x)\n    None: pass",
+                "match src.try_recv() {\n    ?x: got.add(x)\n    None {}\n}",
                 "after.load() == 1",
                 None,
             )),
@@ -385,10 +421,10 @@ fn ops() -> Vec<Op> {
         Op {
             name: "wait: send arm",
             out: "Channel[int](1)",
-            ready: Some(("", "wait:\n    out.send(v): pass", "out.len() == 1")),
+            ready: Some(("", "wait {\n    out.send(v) {}\n}", "out.len() == 1")),
             wait: Some((
                 "out.send(0)",
-                "wait:\n    out.send(v): pass",
+                "wait {\n    out.send(v) {}\n}",
                 "after.load() == 0",
                 None,
             )),
@@ -398,12 +434,12 @@ fn ops() -> Vec<Op> {
             out: "Channel[int](1)",
             ready: Some((
                 "src.send(7)",
-                "wait:\n    r := src.recv():\n        x := r else: panic(\"src closed\")\n        got.add(x)",
+                "wait {\n    r := src.recv() {\n        x := r else: panic(\"src closed\")\n        got.add(x)\n    }\n}",
                 "got.load() == 7",
             )),
             wait: Some((
                 "",
-                "wait:\n    r := src.recv():\n        x := r else: panic(\"src closed\")\n        got.add(x)",
+                "wait {\n    r := src.recv() {\n        x := r else: panic(\"src closed\")\n        got.add(x)\n    }\n}",
                 "after.load() == 0",
                 None,
             )),
@@ -413,12 +449,12 @@ fn ops() -> Vec<Op> {
             out: "Channel[int](1)",
             ready: Some((
                 "src.send(7)\nsrc.close()",
-                "for x in src:\n    got.add(x)",
+                "for x in src {\n    got.add(x)\n}",
                 "got.load() == 7",
             )),
             wait: Some((
                 "",
-                "for x in src:\n    got.add(x)",
+                "for x in src {\n    got.add(x)\n}",
                 "after.load() == 0",
                 None,
             )),
@@ -543,7 +579,7 @@ fn box_guard_ops() -> Vec<Op> {
         ),
         (
             "ConcurrentMap.contains",
-            "if not ConcurrentMap(wm).contains(1):\n    got.add(v)",
+            "if not ConcurrentMap(wm).contains(1) {\n    got.add(v)\n}",
             "got.load() == 7",
             "hold_m",
         ),
@@ -603,7 +639,7 @@ fn box_guard_ops() -> Vec<Op> {
         ),
         (
             "ConcurrentSet.contains",
-            "if not ConcurrentSet(ws).contains(1):\n    got.add(v)",
+            "if not ConcurrentSet(ws).contains(1) {\n    got.add(v)\n}",
             "got.load() == 7",
             "hold_t",
         ),
@@ -646,22 +682,25 @@ fn box_guard_ops() -> Vec<Op> {
 const HOOKS: [(&str, &str); 12] = [
     ("+ (struct_arith)", "got.add((PA(v) + PA(0)).x)"),
     ("unary - (neg)", "got.add(0 - (-PA(v)).x)"),
-    ("> (struct_compare)", "if PK(v) > PK(0):\n    got.add(7)"),
-    ("== (eq hook)", "if PE(v) == PE(7):\n    got.add(7)"),
+    (
+        "> (struct_compare)",
+        "if PK(v) > PK(0) {\n    got.add(7)\n}",
+    ),
+    ("== (eq hook)", "if PE(v) == PE(7) {\n    got.add(7)\n}"),
     ("[] (index)", "got.add(PI(v)[0])"),
-    ("in (op_contains)", "if 7 in PI(v):\n    got.add(7)"),
+    ("in (op_contains)", "if 7 in PI(v) {\n    got.add(7)\n}"),
     (
         "struct hash",
         "m: Map[PH, int] = {}\nm[PH(v)] = v\ngot.add(m.len() * 7)",
     ),
-    ("str hook", "if \"{PS(v)}\" == \"P\":\n    got.add(7)"),
+    ("str hook", "if \"{PS(v)}\" == \"P\" {\n    got.add(7)\n}"),
     (
         "generator .next()",
-        "g := gen(v)\nmatch g.next():\n    ?x: got.add(x)\n    None: pass",
+        "g := gen(v)\nmatch g.next() {\n    ?x: got.add(x)\n    None {}\n}",
     ),
     (
         "for x in struct iter()",
-        "for x in PT([v]):\n    got.add(x)",
+        "for x in PT([v]) {\n    got.add(x)\n}",
     ),
     (
         "enum hash",
@@ -670,11 +709,12 @@ const HOOKS: [(&str, &str); 12] = [
     ("RwShared.read", "got.add(w.read(fn(x: int) -> int: x + v))"),
 ];
 
-const SUBMIT_ROUND: &str = "fn take(c: Channel[int]) -> int:
+const SUBMIT_ROUND: &str = "fn take(c: Channel[int]) -> int {
     v := c.recv() else: panic(\"closed\")
     return v
+}
 
-fn round() -> bool:
+fn round() -> bool {
     gate := Channel[int](0)
     ex := Executor.new(1)
     o := ex.submit(fn(_) -> int: take(gate))
@@ -682,10 +722,12 @@ fn round() -> bool:
     ex.cancel()
     ex.shutdown()
     ok := false
-    match o.get():
-        ?x: ok = x == 7
-        !_: pass
+    match o.get() {
+        ?x { ok = x == 7 }
+        !_ {}
+    }
     return ok
+}
 ";
 
 const BLANK: Cell = Cell {

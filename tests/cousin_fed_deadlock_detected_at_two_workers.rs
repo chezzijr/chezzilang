@@ -14,28 +14,28 @@ use std::process::Command;
 
 #[test]
 fn cousin_fed_recovered_deadlock_is_fatal_not_a_hang_at_two_and_four_workers() {
-    let program = "fn main():\n    \
+    let program = "fn main() {\n    \
         never := Channel[int](0)\n    \
         x := Channel[int](0)\n    \
         y := Channel[int](0)\n    \
-        parallel:\n        \
-            spawn:\n            \
-                r := recover:\n                \
-                    parallel:\n                        \
-                        spawn:\n                            \
-                            _ := never.recv()\n            \
-                match r:\n                \
+        parallel {\n        \
+            spawn {\n            \
+                r := recover {\n                \
+                    parallel {\n                        \
+                        spawn {\n                            \
+                            _ := never.recv()\n                        }\n                }\n            }\n            \
+                match r {\n                \
                     ?_: print(\"inner ok\")\n                \
-                    !e: print(\"inner err\")\n            \
-                x.send(1)\n        \
-            spawn:\n            \
-                parallel:\n                \
-                    spawn:\n                    \
+                    !e: print(\"inner err\")\n            }\n            \
+                x.send(1)\n        }\n        \
+            spawn {\n            \
+                parallel {\n                \
+                    spawn {\n                    \
                         got_x := x.recv() else: panic(\"x closed\")\n                    \
-                        y.send(got_x + 1)\n                \
+                        y.send(got_x + 1)\n                }\n                \
                     got_y := y.recv() else: panic(\"y closed\")\n                \
-                    print(\"F got {got_y}\")\n    \
-        print(\"done\")\n\
+                    print(\"F got {got_y}\")\n            }\n        }\n    }\n    \
+        print(\"done\")\n}\n\
         main()\n";
 
     for threads in ["2", "4"] {
@@ -96,9 +96,9 @@ fn cousin_fed_recovered_deadlock_is_fatal_not_a_hang_at_two_and_four_workers() {
             "task 3: recv() on an empty channel at ",
             "cousin_fed.chz:10:34\n",
             "task 4: recv() on an empty channel at ",
-            "cousin_fed.chz:20:26\n",
+            "cousin_fed.chz:26:26\n",
             "task 5: recv() on an empty channel at ",
-            "cousin_fed.chz:18:30\n",
+            "cousin_fed.chz:23:30\n",
         ];
         let mut rest = stderr.as_str();
         let in_order = listing.iter().all(|needle| match rest.find(needle) {

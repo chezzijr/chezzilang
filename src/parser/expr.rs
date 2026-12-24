@@ -215,7 +215,6 @@ impl Parser {
             | Token::In
             | Token::Break
             | Token::Continue
-            | Token::Pass
             | Token::Struct
             | Token::Enum
             | Token::Protocol
@@ -286,8 +285,8 @@ impl Parser {
             | Token::DotDotEq
             | Token::DotDotDot
             | Token::Newline
-            | Token::Indent
-            | Token::Dedent
+            | Token::BlockOpen
+            | Token::BlockClose
             | Token::At
             | Token::Dollar
             | Token::Eof => None,
@@ -498,7 +497,6 @@ impl Parser {
                 | Token::In
                 | Token::Break
                 | Token::Continue
-                | Token::Pass
                 | Token::Struct
                 | Token::Enum
                 | Token::Protocol
@@ -567,8 +565,8 @@ impl Parser {
                 | Token::DotDotEq
                 | Token::DotDotDot
                 | Token::Newline
-                | Token::Indent
-                | Token::Dedent
+                | Token::BlockOpen
+                | Token::BlockClose
                 | Token::At
                 | Token::Dollar
                 | Token::Eof => break,
@@ -1010,7 +1008,6 @@ impl Parser {
             | other @ Token::In
             | other @ Token::Break
             | other @ Token::Continue
-            | other @ Token::Pass
             | other @ Token::Struct
             | other @ Token::Enum
             | other @ Token::Protocol
@@ -1075,8 +1072,8 @@ impl Parser {
             | other @ Token::DotDotEq
             | other @ Token::DotDotDot
             | other @ Token::Newline
-            | other @ Token::Indent
-            | other @ Token::Dedent
+            | other @ Token::BlockOpen
+            | other @ Token::BlockClose
             | other @ Token::Eof => {
                 return Err(ParseError {
                     message: format!("unexpected {} in expression", describe_unexpected(&other)),
@@ -1122,7 +1119,7 @@ fn token_ends_range(t: &Token) -> bool {
             | Token::Comma
             | Token::Newline
             | Token::Eof
-            | Token::Dedent
+            | Token::BlockOpen
             | Token::And
             | Token::Or
             | Token::Assign
@@ -1203,7 +1200,6 @@ fn infix_op(tok: &Token) -> Option<(InfixOp, u8, u8)> {
         | Token::While
         | Token::Break
         | Token::Continue
-        | Token::Pass
         | Token::Struct
         | Token::Enum
         | Token::Protocol
@@ -1256,8 +1252,8 @@ fn infix_op(tok: &Token) -> Option<(InfixOp, u8, u8)> {
         | Token::Dot
         | Token::DotDotDot
         | Token::Newline
-        | Token::Indent
-        | Token::Dedent
+        | Token::BlockOpen
+        | Token::BlockClose
         | Token::At
         | Token::Dollar
         | Token::Eof => return None,

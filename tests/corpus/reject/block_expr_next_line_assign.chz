@@ -1,6 +1,7 @@
 # rule: value
 # expect: unexpected '=' in expression
 n := 1
-recover:
+recover {
     n
+}
 = 5

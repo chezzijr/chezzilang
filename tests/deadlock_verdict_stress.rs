@@ -15,19 +15,22 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const PROG: &str = r#"import Shared from std.concurrency
-fn hold(x: int, ready: Channel[int], c: Channel[int]) -> int:
+fn hold(x: int, ready: Channel[int], c: Channel[int]) -> int {
     ready.send(1)
     got_c := c.recv() else: panic("c closed")
     return x + got_c
-fn main():
+}
+fn main() {
     s := Shared(0)
     c := Channel[int](0)
     ready := Channel[int](1)
-    parallel:
+    parallel {
         spawn: s.update(fn(x: int) -> int: hold(x, ready, c))
         _ := ready.recv()
         s.update(fn(x: int) -> int: x + 1)
         print("AFTER")
+    }
+}
 main()
 "#;
 

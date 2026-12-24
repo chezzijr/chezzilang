@@ -1,7 +1,9 @@
-enum Box[T]:
+enum Box[T] {
     Full(T)
     Empty
+}
 
-enum Plain:
+enum Plain {
     A
     B
+}

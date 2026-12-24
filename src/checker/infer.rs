@@ -45,7 +45,7 @@ pub(super) fn child_hint(kind: &ExprKind) -> ChildHint {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Ident(_)
         | ExprKind::Range { .. }
         | ExprKind::Field { .. }
@@ -290,7 +290,7 @@ impl Checker {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::Ident(_)
             | ExprKind::List(..)
             | ExprKind::Tuple(_)
@@ -475,7 +475,7 @@ impl Checker {
             ExprKind::Bytes(_) => Ty::Bytes,
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::NoneLit => self.infer_ident(expr, crate::lexer::NONE, expr.span),
-            ExprKind::Pass => Ty::Nil,
+            ExprKind::Void => Ty::Nil,
             // M1 has no `std.meta` types yet: the macro surface is parsed but typed as the unknown
             // (dynamic) type until M2 supplies the real meta view types and lowers the quote.
             ExprKind::Quote(_) | ExprKind::Hole { .. } | ExprKind::MacroCall { .. } => Ty::Unknown,
@@ -752,7 +752,7 @@ impl Checker {
             ExprKind::Field { name_span, .. } => {
                 self.hover_record_at(*name_span, ty, HoverKind::Field, None);
             }
-            ExprKind::Pass | ExprKind::List(..) | ExprKind::Tuple(_) | ExprKind::Map(_) | ExprKind::Set(_) | ExprKind::Comprehension { .. } | ExprKind::Unary { .. } | ExprKind::Binary { .. } | ExprKind::Compare { .. } | ExprKind::Range { .. } | ExprKind::Call { .. } | ExprKind::Index { .. } | ExprKind::Try(_) | ExprKind::OptChain { .. } | ExprKind::NullCoalesce { .. } | ExprKind::Closure { .. } | ExprKind::Match { .. } | ExprKind::IfElse { .. } | ExprKind::Recover(..) | ExprKind::Quote(_) | ExprKind::Hole { .. } | ExprKind::MacroCall { .. } | ExprKind::ElseGuard { .. } => {}
+            ExprKind::Void | ExprKind::List(..) | ExprKind::Tuple(_) | ExprKind::Map(_) | ExprKind::Set(_) | ExprKind::Comprehension { .. } | ExprKind::Unary { .. } | ExprKind::Binary { .. } | ExprKind::Compare { .. } | ExprKind::Range { .. } | ExprKind::Call { .. } | ExprKind::Index { .. } | ExprKind::Try(_) | ExprKind::OptChain { .. } | ExprKind::NullCoalesce { .. } | ExprKind::Closure { .. } | ExprKind::Match { .. } | ExprKind::IfElse { .. } | ExprKind::Recover(..) | ExprKind::Quote(_) | ExprKind::Hole { .. } | ExprKind::MacroCall { .. } | ExprKind::ElseGuard { .. } => {}
         }
     }
 

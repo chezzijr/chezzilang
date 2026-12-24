@@ -40,7 +40,7 @@ fn assert_rows(what: &str, mut bad: Vec<String>) {
 }
 
 fn m(sig: &str, body: &str) -> String {
-    format!("    fn {sig}:\n        {body}\n")
+    format!("    fn {sig} {{\n        {body}\n    }}\n")
 }
 
 const SHAPES: [&str; 6] = ["conf", "gen", "static", "wrongret", "extra", "generic"];
@@ -118,8 +118,8 @@ fn hooks() -> Vec<Hook> {
                 m("iter(self, z: int) -> Iterator[int]", "return [z].iter()"),
                 m("iter[U](self) -> Iterator[int]", "return [1].iter()"),
             ],
-            op: "for q in x:\n    print(q)\n",
-            slot: "for q in v:\n        print(q)",
+            op: "for q in x {\n    print(q)\n}\n",
+            slot: "for q in v {\n        print(q)\n    }",
             intr: "print(List.from_iter(x.iter()))\n",
             call: "print(List.from_iter(v.iter()))",
         },
@@ -137,8 +137,8 @@ fn hooks() -> Vec<Hook> {
                 m("next(self, z: int) -> int?", "return None"),
                 m("next[U](self) -> int?", "return None"),
             ],
-            op: "for q in x:\n    print(q)\nprint(\"done\")\n",
-            slot: "for q in v:\n        print(q)\n    print(\"done\")",
+            op: "for q in x {\n    print(q)\n}\nprint(\"done\")\n",
+            slot: "for q in v {\n        print(q)\n    }\n    print(\"done\")",
             intr: "print(x.next())\n",
             call: "print(v.next())",
         },
@@ -369,24 +369,24 @@ fn owner(kind: &str, methods: &str) -> String {
     owner_listed(kind, methods, None)
 }
 
-/// [`owner`] with `list` written after the name/type params (`struct X(P):`).
+/// [`owner`] with `list` written after the name/type params (`struct X(P) {`).
 fn owner_listed(kind: &str, methods: &str, list: Option<&str>) -> String {
     let list = list.map(|p| format!("({p})")).unwrap_or_default();
     let fieldless = methods
         .replace("self.n = v", "print(\"set\", v)")
         .replace("return self.n", "return 3");
     match kind {
-        "struct" => format!("struct X{list}:\n    n: int\n{methods}x := X(1)\ny := X(2)\n"),
-        "enum" => format!("enum X{list}:\n    A(int)\n{fieldless}x := X.A(1)\ny := X.A(2)\n"),
+        "struct" => format!("struct X{list} {{\n    n: int\n{methods}}}\nx := X(1)\ny := X(2)\n"),
+        "enum" => format!("enum X{list} {{\n    A(int)\n{fieldless}}}\nx := X.A(1)\ny := X.A(2)\n"),
         "gstruct" => {
-            format!("struct X[T]{list}:\n    n: T\n{fieldless}x := X(1)\ny := X(2)\n")
+            format!("struct X[T]{list} {{\n    n: T\n{fieldless}}}\nx := X(1)\ny := X(2)\n")
         }
         "genum" => {
             format!(
-                "enum X[T]{list}:\n    A(T)\n{fieldless}x: X[int] = X.A(1)\ny: X[int] = X.A(2)\n"
+                "enum X[T]{list} {{\n    A(T)\n{fieldless}}}\nx: X[int] = X.A(1)\ny: X[int] = X.A(2)\n"
             )
         }
-        _ => format!("struct X{list}:\n{fieldless}x := X()\ny := X()\n"),
+        _ => format!("struct X{list} {{\n{fieldless}}}\nx := X()\ny := X()\n"),
     }
 }
 
@@ -489,14 +489,14 @@ fn uses(hook: &Hook, proto: &str, decl: &str, listed: bool) -> [(&'static str, S
         (
             "bbody",
             format!(
-                "{bound_head}{decl}fn bb[C: {proto}](v: C):\n    {}\nbb(x)\n",
+                "{bound_head}{decl}fn bb[C: {proto}](v: C) {{\n    {}\n}}\nbb(x)\n",
                 hook.call
             ),
         ),
         (
             "sbody",
             format!(
-                "{slot_head}{decl}fn sb(v: {slot_ty}):\n    {}\nsb(x)\n",
+                "{slot_head}{decl}fn sb(v: {slot_ty}) {{\n    {}\n}}\nsb(x)\n",
                 hook.call
             ),
         ),
@@ -506,12 +506,14 @@ fn uses(hook: &Hook, proto: &str, decl: &str, listed: bool) -> [(&'static str, S
         ),
         (
             "bound",
-            format!("{bound_head}{decl}fn b[C: {proto}](c: C):\n    print(\"bound ok\")\nb(x)\n"),
+            format!(
+                "{bound_head}{decl}fn b[C: {proto}](c: C) {{\n    print(\"bound ok\")\n}}\nb(x)\n"
+            ),
         ),
         (
             "slot",
             format!(
-                "{slot_head}{decl}fn s(v: {slot_ty}):\n    {}\ns(x)\n",
+                "{slot_head}{decl}fn s(v: {slot_ty}) {{\n    {}\n}}\ns(x)\n",
                 hook.slot
             ),
         ),
@@ -634,8 +636,8 @@ fn iter_call_failures() -> Vec<String> {
             "return [\"a\", \"b\"].iter()",
         );
     for (kind, head, mk) in [
-        ("struct", "struct C:\n    n: int\n", "c := C(2)\n"),
-        ("enum", "enum C:\n    A(int)\n", "c := C.A(2)\n"),
+        ("struct", "struct C {\n    n: int\n", "c := C(2)\n"),
+        ("enum", "enum C {\n    A(int)\n", "c := C.A(2)\n"),
     ] {
         for (row, imports, methods, body, needle) in [
             (
@@ -662,7 +664,7 @@ fn iter_call_failures() -> Vec<String> {
         ] {
             let (ok, text) = check(
                 &format!("conc_{kind}_{row}"),
-                &format!("{imports}{head}{methods}{mk}{body}"),
+                &format!("{imports}{head}{methods}}}\n{mk}{body}"),
             );
             if ok || !text.contains(needle) {
                 bad.push(format!(
@@ -671,7 +673,7 @@ fn iter_call_failures() -> Vec<String> {
             }
         }
     }
-    let slot = "import Iterable from std.iter\nfn g(s: Iterable[int]) -> List[int]:\n    return List.from_iter(s.iter())\nprint(g([1, 2]))\nprint(g(Set.from_iter([3])))\n";
+    let slot = "import Iterable from std.iter\nfn g(s: Iterable[int]) -> List[int] {\n    return List.from_iter(s.iter())\n}\nprint(g([1, 2]))\nprint(g(Set.from_iter([3])))\n";
     let (ok, text) = check("slot_builtin", slot);
     if !ok {
         bad.push(format!("s.iter() on an Iterable[int] slot: {text}"));
@@ -692,7 +694,7 @@ fn eq_failures() -> Vec<String> {
             ""
         };
         format!(
-            "{import}protocol MyEq:\n    fn eq(self, {operand}: Self) -> bool\nstruct P(MyEq{eq}):\n    v: int\n    fn eq(self, {operand}: P) -> bool:\n        return true\nfn f[T: MyEq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(f(P(1), P(2)), P(1) == P(2))\n"
+            "{import}protocol MyEq {{\n    fn eq(self, {operand}: Self) -> bool\n}}\nstruct P(MyEq{eq}) {{\n    v: int\n    fn eq(self, {operand}: P) -> bool {{\n        return true\n    }}\n}}\nfn f[T: MyEq](a: T, b: T) -> bool {{\n    return a.eq(b)\n}}\nprint(f(P(1), P(2)), P(1) == P(2))\n"
         )
     };
     for (row, src, want) in [
@@ -705,7 +707,7 @@ fn eq_failures() -> Vec<String> {
         // A conditional method is the hook for every instantiation the checker admits.
         (
             "conditional_hooks",
-            "import Comparable, Eq from std.cmp\nstruct Box[T](Comparable, Eq):\n    v: T\n    fn compare(self, other: Box[T]) -> int where T: Comparable:\n        return self.v.compare(other.v)\n    fn eq(self, other: Box[T]) -> bool where T: Eq:\n        print(\"eq hook\")\n        return self.v == other.v\nprint(Box(1) < Box(2))\nprint(Box(1) == Box(1))\n"
+            "import Comparable, Eq from std.cmp\nstruct Box[T](Comparable, Eq) {\n    v: T\n    fn compare(self, other: Box[T]) -> int where T: Comparable {\n        return self.v.compare(other.v)\n    }\n    fn eq(self, other: Box[T]) -> bool where T: Eq {\n        print(\"eq hook\")\n        return self.v == other.v\n    }\n}\nprint(Box(1) < Box(2))\nprint(Box(1) == Box(1))\n"
                 .to_string(),
             "true\neq hook\ntrue\nEND\n",
         ),
@@ -719,8 +721,8 @@ fn eq_failures() -> Vec<String> {
     // A type with the `eq` hook does not satisfy it. A type whose `eq` is not the hook does, and
     // then `==` and `cas` give the same answer.
     for (kind, decl, one, two) in [
-        ("struct", "struct P:\n    v: int", "P(1)", "P(2)"),
-        ("enum", "enum P:\n    A(int)", "P.A(1)", "P.A(2)"),
+        ("struct", "struct P{LIST} {\n    v: int\n", "P(1)", "P(2)"),
+        ("enum", "enum P{LIST} {\n    A(int)\n", "P.A(1)", "P.A(2)"),
     ] {
         for (shape, sig, hook, listed) in [
             ("conforming", "fn eq(self, other: P) -> bool", true, true),
@@ -745,14 +747,14 @@ fn eq_failures() -> Vec<String> {
             // `eq` is the hook when its parameter TYPES match `Eq.eq` (a listing is optional); the
             // other shapes leave it an ordinary method and stay structurally equal.
             let list = if listed { "(Eq)" } else { "" };
-            let head = decl.replacen(':', &format!("{list}:"), 1);
+            let head = decl.replace("{LIST}", list);
             let eq_import = if listed {
                 "import Eq from std.cmp\n"
             } else {
                 ""
             };
             let src = format!(
-                "import Atomic, StructuralEq from std.concurrency\n{eq_import}{head}\n    {sig}:\n        return true\nfn mk[T: StructuralEq](v: T) -> Atomic[T]:\n    return Atomic(v)\na := mk({one})\nprint(a.load() == {two}, a.cas({two}, {two}))\n"
+                "import Atomic, StructuralEq from std.concurrency\n{eq_import}{head}    {sig} {{\n        return true\n    }}\n}}\nfn mk[T: StructuralEq](v: T) -> Atomic[T] {{\n    return Atomic(v)\n}}\na := mk({one})\nprint(a.load() == {two}, a.cas({two}, {two}))\n"
             );
             let got = run(&format!("eq_structural_{kind}_{shape}"), &src, &mut bad);
             let right = if hook {
@@ -787,7 +789,7 @@ fn conditional_hook_failures(hook: &Hook) -> Vec<String> {
             .sum();
         let (imports, rest) = src.split_at(imports_len);
         format!(
-            "{imports}struct N:\n    w: int\n{}",
+            "{imports}struct N {{\n    w: int\n}}\n{}",
             rest.replace("X(1)", "X(N(1))")
                 .replace("X(2)", "X(N(2))")
                 .replace("X.A(1)", "X.A(N(1))")
@@ -803,9 +805,9 @@ fn conditional_hook_failures(hook: &Hook) -> Vec<String> {
         // Every method of the shape carries the bound (`set_index` comes with an `index`).
         let cond_methods: String = hook.shapes[0]
             .lines()
-            .map(|line| match line.strip_suffix(':') {
+            .map(|line| match line.strip_suffix(" {") {
                 Some(sig) if line.starts_with("    fn ") => {
-                    format!("{sig} where T: Comparable:\n")
+                    format!("{sig} where T: Comparable {{\n")
                 }
                 _ => format!("{line}\n"),
             })
@@ -925,20 +927,20 @@ fn declaration_verdict_hook_failures(hook: &Hook) -> Vec<String> {
         for (kind, head, mk) in [
             (
                 "gstruct",
-                "struct X[T]:\n    n: T\n    fn get(self) -> T:\n        return self.n\n",
+                "struct X[T] {\n    n: T\n    fn get(self) -> T {\n        return self.n\n    }\n",
                 "X",
             ),
             (
                 "genum",
-                "enum X[T]:\n    A(T)\n    fn get(self) -> T:\n        match self:\n            X.A(v): return v\n",
+                "enum X[T] {\n    A(T)\n    fn get(self) -> T {\n        match self {\n            X.A(v) { return v }\n        }\n    }\n",
                 "X.A",
             ),
         ] {
             let method = m(&sig, &format!("print(\"HOOK RAN\")\n        {body}")).replace("MK", mk);
             for (inst, (ty, arg)) in [("conf", conf), ("other", other)] {
                 let vals = format!("x: X[{ty}] = {mk}({arg})\ny: X[{ty}] = {mk}({arg})\n");
-                let with = format!("{head}{method}{vals}");
-                let without = format!("{head}{vals}");
+                let with = format!("{head}{method}}}\n{vals}");
+                let without = format!("{head}}}\n{vals}");
                 for ((u, src), (_, src_none)) in uses(hook, hook.proto, &with, false)
                     .into_iter()
                     .zip(uses(hook, hook.proto, &without, false))
@@ -1036,7 +1038,7 @@ fn every_grid_hook_has_a_test() {
 fn every_iterand_source_feeds_every_consumer() {
     const E: &str = "(int, int)";
     let decls = format!(
-        "import Iterator, Iterable from std.iter\nstruct Bag(Iterable[{E}]):\n    xs: List[{E}]\n    fn iter(self) -> Iterator[{E}]:\n        return self.xs.iter()\nstruct Cur(Iterable[{E}], Iterator[{E}]):\n    i: int\n    fn next(self) -> {E}?:\n        if self.i >= 2:\n            return None\n        self.i += 1\n        return ?(self.i, self.i * 10)\n    fn iter(self) -> Iterator[{E}]:\n        i := 0\n        while i < 2:\n            i += 1\n            yield (i, i * 10)\nfn drain[S: Iterable[T], T](s: S) -> List[T]:\n    return [q for q in s]\n"
+        "import Iterator, Iterable from std.iter\nstruct Bag(Iterable[{E}]) {{\n    xs: List[{E}]\n    fn iter(self) -> Iterator[{E}] {{\n        return self.xs.iter()\n    }}\n}}\nstruct Cur(Iterable[{E}], Iterator[{E}]) {{\n    i: int\n    fn next(self) -> {E}? {{\n        if self.i >= 2 {{\n            return None\n        }}\n        self.i += 1\n        return ?(self.i, self.i * 10)\n    }}\n    fn iter(self) -> Iterator[{E}] {{\n        i := 0\n        while i < 2 {{\n            i += 1\n            yield (i, i * 10)\n        }}\n    }}\n}}\nfn drain[S: Iterable[T], T](s: S) -> List[T] {{\n    return [q for q in s]\n}}\n"
     );
     const BAG: &str = "Bag([(1, 10), (2, 20)])";
     // (source, wrapper header or "" for a top-level use, the value the consumer iterates)
@@ -1045,17 +1047,17 @@ fn every_iterand_source_feeds_every_consumer() {
         ("struct with next", String::new(), "Cur(0)"),
         (
             "S: Iterable[T]",
-            format!("fn w[S: Iterable[{E}]](s: S):\n"),
+            format!("fn w[S: Iterable[{E}]](s: S) {{\n"),
             BAG,
         ),
         (
             "S: Iterator[T]",
-            format!("fn w[S: Iterator[{E}]](s: S):\n"),
+            format!("fn w[S: Iterator[{E}]](s: S) {{\n"),
             "Cur(0)",
         ),
         (
             "Iterable[T]-typed value",
-            format!("fn w(s: Iterable[{E}]):\n"),
+            format!("fn w(s: Iterable[{E}]) {{\n"),
             BAG,
         ),
     ];
@@ -1063,7 +1065,7 @@ fn every_iterand_source_feeds_every_consumer() {
     let consumers: [(&str, String, &str); 6] = [
         (
             "for",
-            format!("t: List[{E}] = []\nfor q in SRC:\n    t.push(q)\nprint(t)\n"),
+            format!("t: List[{E}] = []\nfor q in SRC {{\n    t.push(q)\n}}\nprint(t)\n"),
             list,
         ),
         (
@@ -1095,7 +1097,7 @@ fn every_iterand_source_feeds_every_consumer() {
                     .lines()
                     .map(|l| format!("    {l}\n"))
                     .collect();
-                format!("{decls}{wrapper}{inner}w({value})\n")
+                format!("{decls}{wrapper}{inner}}}\nw({value})\n")
             };
             let got = run(&format!("iterand_{si}_{ci}"), &src, &mut bad);
             if got.stdout != format!("{want}END\n") {
@@ -1149,7 +1151,7 @@ fn every_hook_consumer_gives_the_same_failure_path() {
         ("add", "op", "print((V + V).n)"),
         ("add", "call", "print(V.add(V).n)"),
     ];
-    // (cell, declarations ending in `fn use_it():`, the line before the consumer, the receiver,
+    // (cell, declarations ending in `fn use_it() {`, the line before the consumer, the receiver,
     //  the consumers it skips, the golden of each hook as (hook, golden))
     type Cell = (
         &'static str,
@@ -1159,19 +1161,19 @@ fn every_hook_consumer_gives_the_same_failure_path() {
         &'static [&'static str],
         [(&'static str, &'static str); 3],
     );
-    let fault_decl = "import Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nstruct Bad(Iterator[int], Eq, Add):\n    n: int\n    fn next(self) -> int?:\n        xs := [1]\n        return ?xs[5]\n    fn eq(self, other: Bad) -> bool:\n        xs := [1]\n        return xs[5] == 0\n    fn add(self, other: Bad) -> Bad:\n        xs := [1]\n        return Bad(xs[5])\nfn use_it():\n";
-    let depth_decl = "import Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nstruct R(Iterator[int], Eq, Add):\n    n: int\n    fn next(self) -> int?:\n        return self.next()\n    fn eq(self, other: R) -> bool:\n        return self == other\n    fn add(self, other: R) -> R:\n        return self + other\nfn use_it():\n";
-    let feed_decl = "import Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nfn take(c: Channel[int]) -> int:\n    v := c.recv() else: panic(\"c closed\")\n    return v\nstruct Feed(Iterator[int], Eq, Add):\n    c: Channel[int]\n    n: int\n    fn next(self) -> int?:\n        if self.n == 0:\n            return None\n        self.n = self.n - 1\n        return ?take(self.c)\n    fn eq(self, other: Feed) -> bool:\n        return take(self.c) + take(self.c) + take(self.c) == 3\n    fn add(self, other: Feed) -> Feed:\n        return Feed(self.c, take(self.c) + take(self.c) + take(self.c))\nc := Channel[int](0)\nfn use_it():\n";
-    let slow_decl = "import std.time\nimport Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nstruct Slow(Iterator[int], Eq, Add):\n    n: int\n    fn next(self) -> int?:\n        time.sleep_ms(200)\n        print(\"step\")\n        return None\n    fn eq(self, other: Slow) -> bool:\n        time.sleep_ms(200)\n        print(\"step\")\n        return true\n    fn add(self, other: Slow) -> Slow:\n        time.sleep_ms(200)\n        print(\"step\")\n        return self\nfn boom():\n    time.sleep_ms(50)\n    xs := [1]\n    print(xs[5])\nfn use_it():\n";
+    let fault_decl = "import Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nstruct Bad(Iterator[int], Eq, Add) {\n    n: int\n    fn next(self) -> int? {\n        xs := [1]\n        return ?xs[5]\n    }\n    fn eq(self, other: Bad) -> bool {\n        xs := [1]\n        return xs[5] == 0\n    }\n    fn add(self, other: Bad) -> Bad {\n        xs := [1]\n        return Bad(xs[5])\n    }\n}\nfn use_it() {\n";
+    let depth_decl = "import Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nstruct R(Iterator[int], Eq, Add) {\n    n: int\n    fn next(self) -> int? {\n        return self.next()\n    }\n    fn eq(self, other: R) -> bool {\n        return self == other\n    }\n    fn add(self, other: R) -> R {\n        return self + other\n    }\n}\nfn use_it() {\n";
+    let feed_decl = "import Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nfn take(c: Channel[int]) -> int {\n    v := c.recv() else: panic(\"c closed\")\n    return v\n}\nstruct Feed(Iterator[int], Eq, Add) {\n    c: Channel[int]\n    n: int\n    fn next(self) -> int? {\n        if self.n == 0 {\n            return None\n        }\n        self.n = self.n - 1\n        return ?take(self.c)\n    }\n    fn eq(self, other: Feed) -> bool {\n        return take(self.c) + take(self.c) + take(self.c) == 3\n    }\n    fn add(self, other: Feed) -> Feed {\n        return Feed(self.c, take(self.c) + take(self.c) + take(self.c))\n    }\n}\nc := Channel[int](0)\nfn use_it() {\n";
+    let slow_decl = "import std.time\nimport Iterator from std.iter\nimport Eq from std.cmp\nimport Add from std.ops\nstruct Slow(Iterator[int], Eq, Add) {\n    n: int\n    fn next(self) -> int? {\n        time.sleep_ms(200)\n        print(\"step\")\n        return None\n    }\n    fn eq(self, other: Slow) -> bool {\n        time.sleep_ms(200)\n        print(\"step\")\n        return true\n    }\n    fn add(self, other: Slow) -> Slow {\n        time.sleep_ms(200)\n        print(\"step\")\n        return self\n    }\n}\nfn boom() {\n    time.sleep_ms(50)\n    xs := [1]\n    print(xs[5])\n}\nfn use_it() {\n";
     let depth = |hook: &str, line: usize| -> String {
         format!(
-            "runtime error ({line}:16): maximum call depth (10000) exceeded (infinite recursion?)\n  at {hook} (called at {line})\n  … (× 9998 more identical frames) …\n  at use_it (called at 15)\n"
+            "runtime error ({line}:16): maximum call depth (10000) exceeded (infinite recursion?)\n  at {hook} (called at {line})\n  … (× 9998 more identical frames) …\n  at use_it (called at 20)\n"
         )
     };
     let depth_next = depth("next", 7);
-    let depth_eq = depth("eq", 9);
-    let depth_add = depth("add", 11);
-    let boom = "runtime error (22:11): index 5 out of bounds (len 1)\n  at boom (called at 25)\n";
+    let depth_eq = depth("eq", 10);
+    let depth_add = depth("add", 13);
+    let boom = "runtime error (26:11): index 5 out of bounds (len 1)\n  at boom (called at 30)\n";
     let cells: [Cell; 4] = [
         (
             "fault",
@@ -1182,15 +1184,15 @@ fn every_hook_consumer_gives_the_same_failure_path() {
             [
                 (
                     "next",
-                    "before\nruntime error (8:17): index 5 out of bounds (len 1)\n  at next (called at 17)\n  at use_it (called at 18)\n",
+                    "before\nruntime error (8:17): index 5 out of bounds (len 1)\n  at next (called at 21)\n  at use_it (called at 23)\n",
                 ),
                 (
                     "eq",
-                    "before\nruntime error (11:16): index 5 out of bounds (len 1)\n  at eq (called at 17)\n  at use_it (called at 18)\n",
+                    "before\nruntime error (12:16): index 5 out of bounds (len 1)\n  at eq (called at 21)\n  at use_it (called at 23)\n",
                 ),
                 (
                     "add",
-                    "before\nruntime error (14:20): index 5 out of bounds (len 1)\n  at add (called at 17)\n  at use_it (called at 18)\n",
+                    "before\nruntime error (16:20): index 5 out of bounds (len 1)\n  at add (called at 21)\n  at use_it (called at 23)\n",
                 ),
             ],
         ),
@@ -1220,7 +1222,7 @@ fn every_hook_consumer_gives_the_same_failure_path() {
         (
             "channel",
             feed_decl,
-            "    parallel:\n        spawn:\n            for i in 0..3:\n                c.send(i)\n",
+            "    parallel {\n        spawn {\n            for i in 0..3 {\n                c.send(i)\n            }\n        }\n",
             "Feed(c, 3)",
             &["next|call"],
             [
@@ -1234,7 +1236,7 @@ fn every_hook_consumer_gives_the_same_failure_path() {
         (
             "cancel",
             slow_decl,
-            "    parallel:\n        spawn boom()\n",
+            "    parallel {\n        spawn boom()\n",
             "Slow(1)",
             &[],
             [("next", boom), ("eq", boom), ("add", boom)],
@@ -1251,7 +1253,7 @@ fn every_hook_consumer_gives_the_same_failure_path() {
                 .find(|(h, _)| *h == hook)
                 .map(|(_, g)| *g)
                 .unwrap_or_else(|| panic!("cell {cell} has no golden for {hook}"));
-            let indent = if before.contains("parallel:") {
+            let indent = if before.contains("parallel {") {
                 "        "
             } else {
                 "    "
@@ -1261,8 +1263,13 @@ fn every_hook_consumer_gives_the_same_failure_path() {
             } else {
                 String::new()
             };
+            let end = if before.contains("parallel {") {
+                "    }\n}\n"
+            } else {
+                "}\n"
+            };
             let src = format!(
-                "{decl}{before}{indent}{}\n{after}use_it()\n",
+                "{decl}{before}{indent}{}\n{after}{end}use_it()\n",
                 stmt.replace('V', value)
             );
             let tag = format!("hookpath_{cell}_{hook}_{consumer}");
@@ -1284,22 +1291,30 @@ fn every_hook_consumer_gives_the_same_failure_path() {
 fn a_default_method_is_not_a_hook() {
     let src = r#"import Eq, Comparable from std.cmp
 import Sized from std.collections
-struct S(Eq, Comparable, Sized):
+struct S(Eq, Comparable, Sized) {
     n: int
-    fn eq(self, other: S) -> bool:
+    fn eq(self, other: S) -> bool {
         return self.n == other.n
-    fn compare(self, other: S) -> int:
-        if self.n < other.n:
+    }
+    fn compare(self, other: S) -> int {
+        if self.n < other.n {
             return -1
-        if other.n < self.n:
+        }
+        if other.n < self.n {
             return 1
+        }
         return 0
-    fn len(self) -> int:
+    }
+    fn len(self) -> int {
         return self.n
-    fn ne(self, other: S) -> bool:
+    }
+    fn ne(self, other: S) -> bool {
         return true
-    fn is_empty(self) -> bool:
+    }
+    fn is_empty(self) -> bool {
         return true
+    }
+}
 print(S(1) == S(1))
 print(S(1) != S(1))
 print(S(1) < S(2))

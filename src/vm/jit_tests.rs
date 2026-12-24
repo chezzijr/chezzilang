@@ -87,10 +87,12 @@ fn compiles(src: &str, name: &str) -> bool {
 #[test]
 fn fib_is_byte_identical_to_the_interpreter() {
     let src = "\
-fn fib(n: int) -> int:
-    if n < 2:
+fn fib(n: int) -> int {
+    if n < 2 {
         return n
+    }
     return fib(n - 1) + fib(n - 2)
+}
 
 print(fib(20))
 ";
@@ -112,8 +114,9 @@ print(fib(20))
 #[test]
 fn a_compiled_call_chain_raises_the_same_depth_error() {
     let src = "\
-fn down(n: int) -> int:
+fn down(n: int) -> int {
     return down(n + 1)
+}
 
 print(down(0))
 ";
@@ -139,60 +142,63 @@ fn every_lowered_op_family_compiles_and_matches() {
     for (family, src) in [
         (
             "add/sub/mul",
-            "fn op(a: int, b: int) -> int:\n    return a + b * 2 - 1\nprint(op(3, 4))\n",
+            "fn op(a: int, b: int) -> int {\n    return a + b * 2 - 1\n}\nprint(op(3, 4))\n",
         ),
         (
             "div",
-            "fn op(a: int, b: int) -> int:\n    return a / b\nprint(op(-7, 2))\n",
+            "fn op(a: int, b: int) -> int {\n    return a / b\n}\nprint(op(-7, 2))\n",
         ),
         (
             "mod",
-            "fn op(a: int, b: int) -> int:\n    return a % b\nprint(op(-7, 2))\n",
+            "fn op(a: int, b: int) -> int {\n    return a % b\n}\nprint(op(-7, 2))\n",
         ),
         (
             "lt",
-            "fn op(a: int, b: int) -> bool:\n    return a < b\nprint(op(3, 5))\n",
+            "fn op(a: int, b: int) -> bool {\n    return a < b\n}\nprint(op(3, 5))\n",
         ),
         (
             "lte",
-            "fn op(a: int, b: int) -> bool:\n    return a <= b\nprint(op(5, 5))\n",
+            "fn op(a: int, b: int) -> bool {\n    return a <= b\n}\nprint(op(5, 5))\n",
         ),
         (
             "gt",
-            "fn op(a: int, b: int) -> bool:\n    return a > b\nprint(op(5, 3))\n",
+            "fn op(a: int, b: int) -> bool {\n    return a > b\n}\nprint(op(5, 3))\n",
         ),
         (
             "gte",
-            "fn op(a: int, b: int) -> bool:\n    return a >= b\nprint(op(5, 5))\n",
+            "fn op(a: int, b: int) -> bool {\n    return a >= b\n}\nprint(op(5, 5))\n",
         ),
         (
             "eq",
-            "fn op(a: int, b: int) -> bool:\n    return a == b\nprint(op(4, 4))\n",
+            "fn op(a: int, b: int) -> bool {\n    return a == b\n}\nprint(op(4, 4))\n",
         ),
         (
             "as_bool/inc_local/back-edge",
-            "fn op(n: int) -> int:\n    i := 0\n    while i < n:\n        i += 1\n    return i\nprint(op(7))\n",
+            "fn op(n: int) -> int {\n    i := 0\n    while i < n {\n        i += 1\n    }\n    return i\n}\nprint(op(7))\n",
         ),
         (
             "set_local/true/false/jump_if_false",
-            "fn op(a: int) -> bool:\n    x := a > 0\n    if x:\n        return true\n    return false\nprint(op(1))\nprint(op(-1))\n",
+            "fn op(a: int) -> bool {\n    x := a > 0\n    if x {\n        return true\n    }\n    return false\n}\nprint(op(1))\nprint(op(-1))\n",
         ),
-        ("call_print/pop", "fn op(a: int):\n    print(a)\nop(9)\n"),
+        (
+            "call_print/pop",
+            "fn op(a: int) {\n    print(a)\n}\nop(9)\n",
+        ),
         (
             "list push/len",
-            "fn op(n: int) -> int:\n    xs: List[int] = []\n    i := 0\n    while i < n:\n        xs.push(i)\n        i += 1\n    return xs.len()\n_m := {1: 2}\nprint(op(5))\n",
+            "fn op(n: int) -> int {\n    xs: List[int] = []\n    i := 0\n    while i < n {\n        xs.push(i)\n        i += 1\n    }\n    return xs.len()\n}\n_m := {1: 2}\nprint(op(5))\n",
         ),
         (
             "list for",
-            "fn op(xs: List[int]) -> int:\n    total := 0\n    for x in xs:\n        total += x\n    return total\n_m := {1: 2}\nprint(op([1, 2, 3]))\n",
+            "fn op(xs: List[int]) -> int {\n    total := 0\n    for x in xs {\n        total += x\n    }\n    return total\n}\n_m := {1: 2}\nprint(op([1, 2, 3]))\n",
         ),
         (
             "interpolation",
-            "fn op(i: int) -> int:\n    s := \"item-{i}\"\n    return s.len()\n_m := {1: 2}\nprint(op(7))\n",
+            "fn op(i: int) -> int {\n    s := \"item-{i}\"\n    return s.len()\n}\n_m := {1: 2}\nprint(op(7))\n",
         ),
         (
             "cross-proto call",
-            "fn inc(a: int) -> int:\n    return a + 1\nfn op() -> int:\n    return inc(41)\nprint(op())\n",
+            "fn inc(a: int) -> int {\n    return a + 1\n}\nfn op() -> int {\n    return inc(41)\n}\nprint(op())\n",
         ),
     ] {
         let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
@@ -221,13 +227,15 @@ fn every_lowered_op_family_compiles_and_matches() {
 #[test]
 fn a_native_method_resolves_once_per_call() {
     let src = "\
-fn op(n: int) -> int:
+fn op(n: int) -> int {
     xs: List[int] = []
     i := 0
-    while i < n:
+    while i < n {
         xs.push(i)
         i += 1
+    }
     return xs.len()
+}
 print(op(5))
 ";
     let (out, runs, bails, calls) = run_counted(src);
@@ -249,29 +257,36 @@ print(op(5))
 #[test]
 fn a_megamorphic_method_site_resolves_once_per_shape() {
     let src = "\
-protocol Shape:
+protocol Shape {
     fn area(self) -> int
+}
 
-struct Sq(Shape):
+struct Sq(Shape) {
     s: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.s * self.s
+    }
+}
 
-struct Rect(Shape):
+struct Rect(Shape) {
     w: int
     h: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.w * self.h
+    }
+}
 
-fn pair(a: Shape, b: Shape) -> int:
+fn pair(a: Shape, b: Shape) -> int {
     return a.area() + b.area()
+}
 
-fn op() -> int:
+fn op() -> int {
     a: Shape = Sq(3)
     b: Shape = Rect(2, 4)
     return pair(a, b) + pair(b, a)
+}
 
 print(op())
 ";
@@ -294,12 +309,14 @@ print(op())
 #[test]
 fn a_callee_that_mutates_a_parameter_is_restored_on_a_deopt() {
     let src = "\
-fn bump(a: int) -> int:
+fn bump(a: int) -> int {
     a += 100
     return 4611686018427387904 + a
+}
 
-fn caller() -> int:
+fn caller() -> int {
     return bump(5)
+}
 
 print(caller())
 ";
@@ -319,12 +336,14 @@ print(caller())
 #[test]
 fn a_printing_callee_is_not_direct_called_after_it_deopts() {
     let src = "\
-fn g(a: int) -> int:
+fn g(a: int) -> int {
     print(1)
     return 4611686018427387904 + a
+}
 
-fn h() -> int:
+fn h() -> int {
     return g(5)
+}
 
 print(h())
 ";
@@ -342,8 +361,9 @@ print(h())
 #[test]
 fn a_non_int_argument_deopts_at_the_op() {
     let src = "\
-fn add_one(x) -> int:
+fn add_one(x) -> int {
     return x + 1
+}
 
 print(add_one(1.5))
 ";
@@ -361,14 +381,18 @@ print(add_one(1.5))
 fn non_int_arguments_flow_through_compiled_code() {
     let src = "\
 big := 4611686018427387904
-fn idf(x: float) -> float:
+fn idf(x: float) -> float {
     return x
-fn ids(x: str) -> str:
+}
+fn ids(x: str) -> str {
     return x
-fn idn(x: int?) -> int?:
+}
+fn idn(x: int?) -> int? {
     return x
-fn idi(x: int) -> int:
+}
+fn idi(x: int) -> int {
     return x
+}
 
 print(idf(1.5))
 print(ids(\"hi\"))
@@ -394,9 +418,10 @@ print(idi(big))
 #[test]
 fn the_defer_drain_trampoline_is_refused() {
     let src = "\
-fn f():
+fn f() {
     defer print(\"d\")
     print(\"b\")
+}
 
 f()
 ";
@@ -414,14 +439,17 @@ f()
 #[test]
 fn one_module_serves_every_vm_of_the_run() {
     let src = "\
-fn fib(n: int) -> int:
-    if n < 2:
+fn fib(n: int) -> int {
+    if n < 2 {
         return n
+    }
     return fib(n - 1) + fib(n - 2)
+}
 
-fn uses_set() -> int:
+fn uses_set() -> int {
     s := {1, 2}
     return s.len()
+}
 
 print(fib(10))
 ";
@@ -476,10 +504,12 @@ print(fib(10))
 #[test]
 fn two_threads_compile_one_proto_once() {
     let src = "\
-fn fib(n: int) -> int:
-    if n < 2:
+fn fib(n: int) -> int {
+    if n < 2 {
         return n
+    }
     return fib(n - 1) + fib(n - 2)
+}
 
 print(fib(10))
 ";
@@ -517,18 +547,21 @@ print(fib(10))
 #[test]
 fn a_map_loop_compiles_with_zero_bails() {
     let src = "\
-fn fill(n: int) -> int:
+fn fill(n: int) -> int {
     m: Map[int, int] = {}
     i := 0
-    while i < n:
+    while i < n {
         m[i] = i * 2
         i += 1
+    }
     total := 0
     j := 0
-    while j < n:
+    while j < n {
         total += m[j]
         j += 1
+    }
     return total + m[0]
+}
 
 print(fill(1000))
 ";
@@ -550,8 +583,9 @@ print(fill(1000))
 #[test]
 fn a_missing_map_key_deopts_to_the_same_fault() {
     let src = "\
-fn lookup(m: Map[int, int], k: int) -> int:
+fn lookup(m: Map[int, int], k: int) -> int {
     return m[k]
+}
 
 print(lookup({1: 2}, 9))
 ";
@@ -566,18 +600,21 @@ print(lookup({1: 2}, 9))
 #[test]
 fn a_string_key_map_runs_compiled_and_matches() {
     let src = "\
-fn op(n: int) -> int:
+fn op(n: int) -> int {
     m: Map[str, int] = {}
     i := 0
-    while i < n:
+    while i < n {
         m[\"k{i}\"] = i
         i += 1
+    }
     total := 0
     j := 0
-    while j < n:
+    while j < n {
         total += m[\"k{j}\"]
         j += 1
+    }
     return total
+}
 print(op(6))
 ";
     let (interpreted, _, _) = run(src, false);
@@ -587,10 +624,11 @@ print(op(6))
     assert_eq!(compiled, b"15\n");
 
     let miss = "\
-fn op() -> int:
+fn op() -> int {
     m: Map[str, int] = {}
     m[\"a\"] = 1
     return m[\"b\"]
+}
 print(op())
 ";
     let (interpreted, _) = run_err(miss, false);
@@ -604,12 +642,14 @@ print(op())
 #[test]
 fn a_map_literal_callee_is_direct_called() {
     let src = "\
-fn build(k: int, v: int) -> Map[int, int]:
+fn build(k: int, v: int) -> Map[int, int] {
     return {k: v}
+}
 
-fn use() -> int:
+fn use() -> int {
     m := build(7, 9)
     return m[7]
+}
 
 print(use())
 ";
@@ -627,38 +667,47 @@ print(use())
 #[test]
 fn poly_method_compiles_with_zero_bails() {
     let src = "\
-protocol Shape:
+protocol Shape {
     fn area(self) -> int
+}
 
-struct Sq(Shape):
+struct Sq(Shape) {
     s: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.s * self.s
+    }
+}
 
-struct Rect(Shape):
+struct Rect(Shape) {
     w: int
     h: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.w * self.h
+    }
+}
 
-fn total_area(shapes: List[Shape]) -> int:
+fn total_area(shapes: List[Shape]) -> int {
     acc := 0
-    for s in shapes:
+    for s in shapes {
         acc = acc + s.area()
+    }
     return acc
+}
 
-fn main():
+fn main() {
     shapes: List[Shape] = []
     shapes.push(Sq(3))
     shapes.push(Rect(2, 4))
     total := 0
     i := 0
-    while i < 10000:
+    while i < 10000 {
         total = total + total_area(shapes)
         i += 1
+    }
     print(total)
+}
 
 main()
 ";
@@ -685,42 +734,53 @@ main()
 #[test]
 fn a_pure_method_site_inlines_with_zero_deopts() {
     let src = "\
-protocol Shape:
+protocol Shape {
     fn area(self) -> int
+}
 
-struct Sq(Shape):
+struct Sq(Shape) {
     s: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.s * self.s
+    }
+}
 
-struct Rect(Shape):
+struct Rect(Shape) {
     w: int
     h: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.w * self.h
+    }
+}
 
-struct Tri(Shape):
+struct Tri(Shape) {
     b: int
     hh: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.b * self.hh / 2
+    }
+}
 
-struct Circ(Shape):
+struct Circ(Shape) {
     r: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.r + self.r + 1
+    }
+}
 
-fn total_area(shapes: List[Shape]) -> int:
+fn total_area(shapes: List[Shape]) -> int {
     acc := 0
-    for s in shapes:
+    for s in shapes {
         acc = acc + s.area()
+    }
     return acc
+}
 
-fn main():
+fn main() {
     shapes: List[Shape] = []
     shapes.push(Sq(3))
     shapes.push(Rect(2, 4))
@@ -728,10 +788,12 @@ fn main():
     shapes.push(Circ(3))
     total := 0
     i := 0
-    while i < 2000:
+    while i < 2000 {
         total = total + total_area(shapes)
         i += 1
+    }
     print(total)
+}
 
 main()
 ";
@@ -761,20 +823,25 @@ main()
 #[test]
 fn a_not_equal_body_inlines_with_zero_deopts() {
     let src = "\
-struct P:
+struct P {
     n: int
 
-    fn differ(self, k: int) -> bool:
+    fn differ(self, k: int) -> bool {
         return self.n != k
+    }
+}
 
-fn count(p: P, limit: int) -> int:
+fn count(p: P, limit: int) -> int {
     total := 0
     i := 0
-    while i < limit:
-        if p.differ(i):
+    while i < limit {
+        if p.differ(i) {
             total += 1
+        }
         i += 1
+    }
     return total
+}
 
 print(count(P(500), 1000))
 ";
@@ -802,18 +869,22 @@ print(count(P(500), 1000))
 #[test]
 fn a_faulting_field_in_an_inlined_body_deopts_to_the_call() {
     let src = "\
-struct D:
+struct D {
     n: int
 
-    fn div(self, k: int) -> int:
+    fn div(self, k: int) -> int {
         return self.n / k
+    }
+}
 
-fn call(d: D, k: int) -> int:
+fn call(d: D, k: int) -> int {
     return d.div(k)
+}
 
-fn main():
+fn main() {
     print(call(D(6), 2))
     print(call(D(6), 0))
+}
 
 main()
 ";
@@ -840,26 +911,32 @@ main()
 #[test]
 fn a_shape_outside_the_inline_set_bails_and_matches() {
     let src = "\
-struct Box:
+struct Box {
     n: int
 
-    fn len(self) -> int:
+    fn len(self) -> int {
         return self.n
+    }
+}
 
-fn box_len(b: Box) -> int:
+fn box_len(b: Box) -> int {
     return b.len()
+}
 
-fn str_len(s: str) -> int:
+fn str_len(s: str) -> int {
     return s.len()
+}
 
-fn main():
+fn main() {
     total := 0
     i := 0
-    while i < 100:
+    while i < 100 {
         total = total + box_len(Box(2))
         i += 1
+    }
     print(total)
     print(str_len(\"abc\"))
+}
 
 main()
 ";
@@ -886,20 +963,24 @@ main()
 #[test]
 fn a_spent_budget_yields_at_an_inlined_call() {
     let src = "\
-struct C:
+struct C {
     n: int
 
-    fn plus(self, k: int) -> int:
+    fn plus(self, k: int) -> int {
         return self.n + k
+    }
+}
 
-fn main():
+fn main() {
     c := C(1)
     total := 0
     i := 0
-    while i < 50000:
+    while i < 50000 {
         total = total + c.plus(2)
         i += 1
+    }
     print(total)
+}
 
 main()
 ";
@@ -933,14 +1014,17 @@ main()
 #[test]
 fn deep_recursion_through_a_method_still_errors() {
     let src = "\
-struct Node:
+struct Node {
     n: int
 
-    fn down(self, k: int) -> int:
+    fn down(self, k: int) -> int {
         return self.down(k + 1)
+    }
+}
 
-fn main():
+fn main() {
     print(Node(0).down(0))
+}
 
 main()
 ";
@@ -967,19 +1051,24 @@ main()
 #[test]
 fn a_pure_method_at_the_depth_cap_matches_the_interpreter() {
     let src = "\
-struct D:
+struct D {
     n: int
 
-    fn probe(self) -> int:
+    fn probe(self) -> int {
         return self.n
+    }
+}
 
-fn call_probe(d: D) -> int:
+fn call_probe(d: D) -> int {
     return d.probe()
+}
 
-fn rec(k: int) -> int:
-    if not (k > 0):
+fn rec(k: int) -> int {
+    if not (k > 0) {
         return call_probe(D(7))
+    }
     return rec(k - 1)
+}
 
 print(rec(9998))
 ";
@@ -1007,20 +1096,24 @@ print(rec(9998))
 #[test]
 fn a_printing_method_deopts_and_prints_once() {
     let src = "\
-struct P:
+struct P {
     n: int
 
-    fn show(self) -> int:
+    fn show(self) -> int {
         print(\"show {self.n}\")
         return self.n
+    }
+}
 
-fn run(p: P, n: int) -> int:
+fn run(p: P, n: int) -> int {
     total := 0
     i := 0
-    while i < n:
+    while i < n {
         total += p.show()
         i += 1
+    }
     return total
+}
 
 print(run(P(3), 2))
 ";
@@ -1037,14 +1130,17 @@ print(run(P(3), 2))
 #[test]
 fn a_struct_method_fault_deopts_and_matches_the_interpreter() {
     let src = "\
-struct D:
+struct D {
     n: int
 
-    fn div(self, k: int) -> int:
+    fn div(self, k: int) -> int {
         return self.n / k
+    }
+}
 
-fn call(d: D, k: int) -> int:
+fn call(d: D, k: int) -> int {
     return d.div(k)
+}
 
 print(call(D(1), 0))
 ";
@@ -1060,23 +1156,28 @@ print(call(D(1), 0))
 #[test]
 fn a_call_site_with_two_callees_calls_the_right_one() {
     let src = "\
-fn inc(x: int) -> int:
+fn inc(x: int) -> int {
     return x + 1
+}
 
-fn dec(x: int) -> int:
+fn dec(x: int) -> int {
     return x - 1
+}
 
-fn apply(f: fn(int) -> int, x: int) -> int:
+fn apply(f: fn(int) -> int, x: int) -> int {
     return f(x)
+}
 
-fn main():
+fn main() {
     total := 0
     i := 0
-    while i < 10000:
+    while i < 10000 {
         total += apply(inc, i)
         total += apply(dec, i)
         i += 1
+    }
     print(total)
+}
 
 main()
 ";
@@ -1131,23 +1232,27 @@ fn the_hot_benches_compile() {
 #[test]
 fn struct_fields_run_compiled_and_match() {
     let src = "\
-struct Point:
+struct Point {
     x: int
     y: int
+}
 
-fn shift(n: int) -> int:
+fn shift(n: int) -> int {
     p := Point(1, 2)
     total := 0
     i := 0
-    while i < n:
+    while i < n {
         total = total + p.x + p.y
         p.x = p.y
         p.y = total % 7
         i += 1
+    }
     return total
+}
 
-fn diff(a: Point, b: Point) -> int:
+fn diff(a: Point, b: Point) -> int {
     return a.x - b.x
+}
 
 # The two helpers below are the subject: `shift` and `diff` must compile as whole bodies. The
 # top-level proto's own eligibility is not what this test pins.
@@ -1176,20 +1281,24 @@ print(diff(Point(3, 2), Point(1, 9)))
 #[test]
 fn a_direct_called_callee_that_wrote_a_field_does_not_replay() {
     let src = "\
-struct Counter:
+struct Counter {
     n: int
+}
 
-fn bump(c: Counter, step: int) -> int:
+fn bump(c: Counter, step: int) -> int {
     c.n = c.n + 1
     return c.n + step
+}
 
-fn outer(c: Counter, step: int) -> int:
+fn outer(c: Counter, step: int) -> int {
     return bump(c, step)
+}
 
-fn main():
+fn main() {
     c := Counter(0)
     print(outer(c, 4611686018427387903))
     print(c.n)
+}
 
 main()
 ";
@@ -1212,13 +1321,15 @@ fn a_struct_field_fault_deopts_and_matches_the_interpreter() {
     let src = "\
 import int8 from std.ffi
 
-struct Narrow:
+struct Narrow {
     a: int8
+}
 
-fn write(n: int) -> int:
+fn write(n: int) -> int {
     x := Narrow(0)
     x.a = n
     return x.a
+}
 
 write(300)
 ";
@@ -1232,13 +1343,15 @@ write(300)
 #[test]
 fn a_mutable_local_loop_runs_compiled_and_matches() {
     let src = "\
-fn f(n: int) -> int:
+fn f(n: int) -> int {
     total := 0
     i := 0
-    while i < n:
+    while i < n {
         total += i
         i += 1
+    }
     return total
+}
 
 print(f(1000))
 ";
@@ -1257,14 +1370,16 @@ print(f(1000))
 #[test]
 fn a_bail_after_a_mutated_local_deopts_without_replaying() {
     let src = "\
-fn f() -> int:
+fn f() -> int {
     total := 0
     i := 0
-    while i < 5:
+    while i < 5 {
         total += i
         i += 1
+    }
     total += 4611686018427387904
     return total
+}
 
 print(f())
 ";
@@ -1283,12 +1398,14 @@ print(f())
 #[test]
 fn a_deopt_does_not_replay_earlier_output() {
     let src = "\
-fn f() -> int:
+fn f() -> int {
     i := 0
-    while i < 3:
+    while i < 3 {
         print(i)
         i += 1
+    }
     return 4611686018427387904
+}
 
 f()
 print(\"done\")
@@ -1305,13 +1422,15 @@ print(\"done\")
 #[test]
 fn a_loop_past_the_reduction_budget_still_returns_compiled() {
     let src = "\
-fn f(n: int) -> int:
+fn f(n: int) -> int {
     total := 0
     i := 0
-    while i < n:
+    while i < n {
         total += i
         i += 1
+    }
     return total
+}
 
 print(f(10000))
 ";
@@ -1331,16 +1450,18 @@ print(f(10000))
 #[test]
 fn a_printing_loop_mutates_locals_across_a_stack_growth() {
     let src = "\
-fn f(n: int) -> int:
+fn f(n: int) -> int {
     total := 0
     i := 0
-    while i < n:
+    while i < n {
         total += i
         print(total)
         print()
         i += 1
+    }
     total += 4611686018427387904
     return total
+}
 
 print(f(5))
 ";
@@ -1363,12 +1484,14 @@ print(f(5))
 #[test]
 fn a_mixed_ssa_and_stack_operand_deopt_restores_both() {
     let src = "\
-fn one(a: int) -> int:
+fn one(a: int) -> int {
     return a
+}
 
-fn f() -> int:
+fn f() -> int {
     x := 4611686018427387903
     return one(-4611686018427387903) - x
+}
 
 print(f())
 ";
@@ -1390,11 +1513,13 @@ print(f())
 #[test]
 fn a_two_stack_operand_deopt_restores_both_in_order() {
     let src = "\
-fn one(a: int) -> int:
+fn one(a: int) -> int {
     return a
+}
 
-fn f() -> int:
+fn f() -> int {
     return one(-4611686018427387903) - one(4611686018427387903)
+}
 
 print(f())
 ";
@@ -1416,10 +1541,12 @@ print(f())
 #[test]
 fn a_spent_budget_yields_and_reenters_the_call_chain() {
     let src = "\
-fn fib(n: int) -> int:
-    if n < 2:
+fn fib(n: int) -> int {
+    if n < 2 {
         return n
+    }
     return fib(n - 1) + fib(n - 2)
+}
 
 print(fib(25))
 ";
@@ -1443,21 +1570,25 @@ print(fib(25))
 #[test]
 fn a_nested_loop_back_edge_yields_instead_of_evicting_the_caller() {
     let src = "\
-fn helper(n: int) -> int:
+fn helper(n: int) -> int {
     total := 0
     i := 0
-    while i < n:
+    while i < n {
         total = total + i
         i += 1
+    }
     return total
+}
 
-fn run_all() -> int:
+fn run_all() -> int {
     acc := 0
     i := 0
-    while i < 300:
+    while i < 300 {
         acc = acc + helper(40)
         i += 1
+    }
     return acc
+}
 
 print(run_all())
 ";
@@ -1484,15 +1615,19 @@ fn a_sibling_job_runs_while_a_recursion_spins() {
     let src = "\
 import Executor from std.concurrency.executor
 
-fn spin(flag: List[int], n: int) -> int:
-    if flag[0] == 1:
+fn spin(flag: List[int], n: int) -> int {
+    if flag[0] == 1 {
         return 1
-    if n > 25:
+    }
+    if n > 25 {
         return 1
+    }
     return spin(flag, n + 1) + spin(flag, n + 1) + 1
+}
 
-fn flip(flag: List[int]):
+fn flip(flag: List[int]) {
     flag[0] = 1
+}
 
 flag := [0]
 ex := Executor.new(1)
@@ -1518,10 +1653,12 @@ print(spin(flag, 0) < 20000000)
 #[test]
 fn a_static_call_lowers_to_call_proto() {
     let src = "\
-fn fib(n: int) -> int:
-    if n < 2:
+fn fib(n: int) -> int {
+    if n < 2 {
         return n
+    }
     return fib(n - 1) + fib(n - 2)
+}
 
 print(fib(20))
 ";
@@ -1546,8 +1683,9 @@ print(fib(20))
     assert_eq!(String::from_utf8(compiled).unwrap(), "6765\n");
 
     let hof = "\
-fn first(fs: List[fn(int) -> int], x: int) -> int:
+fn first(fs: List[fn(int) -> int], x: int) -> int {
     return fs[0](x)
+}
 
 print(first([fn(a: int): a + 1], 4))
 ";
@@ -1570,11 +1708,13 @@ print(first([fn(a: int): a + 1], 4))
 #[test]
 fn a_static_call_deopt_reruns_with_the_args_stack() {
     let src = "\
-fn add(a: int, b: int) -> int:
+fn add(a: int, b: int) -> int {
     return a + b
+}
 
-fn f() -> int:
+fn f() -> int {
     return add(4611686018427387903, 4611686018427387901)
+}
 
 print(f())
 ";
@@ -1597,10 +1737,12 @@ print(f())
 #[test]
 fn a_static_call_runs_compiled_with_zero_bails() {
     let src = "\
-fn fib(n: int) -> int:
-    if n < 2:
+fn fib(n: int) -> int {
+    if n < 2 {
         return n
+    }
     return fib(n - 1) + fib(n - 2)
+}
 
 print(fib(25))
 ";

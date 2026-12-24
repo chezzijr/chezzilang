@@ -1,27 +1,39 @@
-fn pick(a: Channel[str], b: Channel[str]) -> str:
-    wait:
-        v := a.recv():
+fn pick(a: Channel[str], b: Channel[str]) -> str {
+    wait {
+        v := a.recv() {
             x := v else: panic("a closed")
             return x
-        w := b.recv():
+        }
+        w := b.recv() {
             y := w else: panic("b closed")
             return y
-fn main():
+        }
+    }
+}
+fn main() {
     a := Channel[str]()
     b := Channel[str](1)
     res := Channel[str](4)
-    parallel:
-        for i in 0..4:
-            spawn:
-                for j in 0..3:
-                    if i % 2 == 0:
+    parallel {
+        for i in 0..4 {
+            spawn {
+                for j in 0..3 {
+                    if i % 2 == 0 {
                         a.send("a{i}.{j}")
-                    else:
+                    } else {
                         b.send("b{i}.{j}")
-        for c in 0..2:
-            spawn:
+                    }
+                }
+            }
+        }
+        for c in 0..2 {
+            spawn {
                 got := [0, 1, 2, 3, 4, 5].map(fn(k: int) -> str: pick(a, b))
                 res.send("c{c}:" + " ".join(got))
+            }
+        }
+    }
     print(res.recv())
     print(res.recv())
+}
 main()

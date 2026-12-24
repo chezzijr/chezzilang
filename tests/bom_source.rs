@@ -87,7 +87,10 @@ fn check_text_caret_is_aligned_on_a_bom_prefixed_file() {
 fn an_imported_module_with_a_bom_resolves() {
     let t = TmpDir::new();
     let main = t.write("main.chz", "import helper\nprint(helper.answer())\n");
-    t.write("helper.chz", "\u{feff}fn answer() -> int:\n    return 7\n");
+    t.write(
+        "helper.chz",
+        "\u{feff}fn answer() -> int {\n    return 7\n}\n",
+    );
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["run", main.to_str().unwrap()])
         .output()
@@ -105,7 +108,7 @@ fn chezzi_test_runs_a_bom_prefixed_test_file() {
     let t = TmpDir::new();
     t.write(
         "x_test.chz",
-        "\u{feff}test fn passes():\n    assert 1 == 1\n",
+        "\u{feff}test fn passes() {\n    assert 1 == 1\n}\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["test", t.0.to_str().unwrap()])
@@ -149,7 +152,7 @@ fn manifest_with_a_leading_bom_runs_the_entrypoint() {
         "chezzi.toml",
         "\u{feff}[project]\nname = \"bomproj\"\nentrypoint = \"src.main:main\"\n",
     );
-    t.write("src/main.chz", "fn main():\n    print(7)\n");
+    t.write("src/main.chz", "fn main() {\n    print(7)\n}\n");
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
         .current_dir(&t.0)

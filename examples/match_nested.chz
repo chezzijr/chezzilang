@@ -3,25 +3,30 @@
 # Before: every step down a tree/tuple needed a flat `match` then field access. Now an arm can
 # destructure a tuple `(a, b)`, a nested variant `?(x, y)`, or mix in literals `(1, n)`.
 
-enum Tree:
+enum Tree {
     Leaf
     Node(int, Tree, Tree)
+}
 
-fn sum(t: Tree) -> int:
-    match t:
-        Tree.Leaf: return 0
-        Tree.Node(v, l, r): return v + sum(l) + sum(r)
+fn sum(t: Tree) -> int {
+    match t {
+        Tree.Leaf { return 0 }
+        Tree.Node(v, l, r) { return v + sum(l) + sum(r) }
+    }
+}
 
 t := Tree.Node(1, Tree.Node(2, Tree.Leaf, Tree.Leaf), Tree.Node(3, Tree.Leaf, Tree.Leaf))
 print(sum(t))
 
 # Tuple pattern with a literal-guarded first arm.
-fn describe(p: (int, int)) -> str:
-    return match p:
+fn describe(p: (int, int)) -> str {
+    return match p {
         (0, 0): "origin"
         (0, y): "on y at {y}"
         (x, 0): "on x at {x}"
         (x, y): "point {x},{y}"
+    }
+}
 
 print(describe((0, 0)))
 print(describe((0, 5)))
@@ -30,6 +35,7 @@ print(describe((3, 4)))
 
 # Nested variant + tuple: (?(a, b)).
 o: (int, int)? = ?(10, 20)
-match o:
+match o {
     None: print("none")
     ?(a, b): print("pair {a} {b}")
+}

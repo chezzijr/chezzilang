@@ -22,8 +22,8 @@ fn extern_qualified_width_alias_param_collision_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import core.w3\nimport int8 from std.ffi\n\ntype Len = int8\n\nextern \"libc.so.6\":\n    \
-             fn abs(n: w3.Len) -> w3.Len\n\nprint(abs(-300))\n",
+        "import core.w3\nimport int8 from std.ffi\n\ntype Len = int8\n\nextern \"libc.so.6\" {\n    \
+             fn abs(n: w3.Len) -> w3.Len\n}\n\nprint(abs(-300))\n",
     )
     .unwrap();
     let (vm_out, _e, vm_res, _) = run_file(&entry);
@@ -58,8 +58,8 @@ fn extern_qualified_width_alias_chain_depth2_collision_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
             &entry,
-            "import core.w3\nimport int8 from std.ffi\n\ntype Inner = int8\n\nextern \"libc.so.6\":\n    \
-             fn abs(n: w3.Len) -> w3.Len\n\nprint(abs(-300))\n",
+            "import core.w3\nimport int8 from std.ffi\n\ntype Inner = int8\n\nextern \"libc.so.6\" {\n    \
+             fn abs(n: w3.Len) -> w3.Len\n}\n\nprint(abs(-300))\n",
         )
         .unwrap();
     let (vm_out, _e, vm_res, _) = run_file(&entry);
@@ -92,8 +92,8 @@ fn extern_qualified_width_alias_chain_depth3_collision_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
             &entry,
-            "import core.w3\nimport int8 from std.ffi\n\ntype A = int8\ntype B = int8\n\nextern \"libc.so.6\":\n    \
-             fn abs(n: w3.Len) -> w3.Len\n\nprint(abs(-300))\n",
+            "import core.w3\nimport int8 from std.ffi\n\ntype A = int8\ntype B = int8\n\nextern \"libc.so.6\" {\n    \
+             fn abs(n: w3.Len) -> w3.Len\n}\n\nprint(abs(-300))\n",
         )
         .unwrap();
     let (vm_out, _e, vm_res, _) = run_file(&entry);
@@ -123,7 +123,7 @@ fn extern_qualified_alias_cycle_is_clean_error() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import core.w3\n\nextern \"libc.so.6\":\n    fn abs(n: w3.A) -> w3.A\n\nprint(0)\n",
+        "import core.w3\n\nextern \"libc.so.6\" {\n    fn abs(n: w3.A) -> w3.A\n}\n\nprint(0)\n",
     )
     .unwrap();
     let (_vm_out, _e, vm_res, _) = run_file(&entry);
@@ -149,11 +149,15 @@ fn extern_non_marshallable_qualified_is_clean_error() {
     let dir = std::env::temp_dir().join(format!("chezzi_vm_ffi_qbad_{}", std::process::id()));
     let core = dir.join("core");
     std::fs::create_dir_all(&core).unwrap();
-    std::fs::write(core.join("bag.chz"), "struct Bag:\n    items: List[int]\n").unwrap();
+    std::fs::write(
+        core.join("bag.chz"),
+        "struct Bag {\n    items: List[int]\n}\n",
+    )
+    .unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import core.bag\n\nextern \"libc.so.6\":\n    fn use_it(b: bag.Bag) -> int\n\nprint(0)\n",
+        "import core.bag\n\nextern \"libc.so.6\" {\n    fn use_it(b: bag.Bag) -> int\n}\n\nprint(0)\n",
     )
     .unwrap();
     let (_vm_out, _e, vm_res, _) = run_file(&entry);
@@ -195,8 +199,8 @@ fn extern_qualified_width_alias_named_import_hop_collision_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import core.w3\nimport int8 from std.ffi\n\ntype W = int8\n\nextern \"libc.so.6\":\n    \
-             fn abs(n: w3.Len) -> w3.Len\n\nprint(abs(-300))\n",
+        "import core.w3\nimport int8 from std.ffi\n\ntype W = int8\n\nextern \"libc.so.6\" {\n    \
+             fn abs(n: w3.Len) -> w3.Len\n}\n\nprint(abs(-300))\n",
     )
     .unwrap();
     let (vm_out, _e, vm_res, _) = run_file(&entry);
@@ -227,14 +231,14 @@ fn extern_qualified_return_struct_aliased_field_runs() {
     std::fs::create_dir_all(&core).unwrap();
     std::fs::write(
             core.join("cdefs.chz"),
-            "import int32 from std.ffi\n\ntype Half = int32\n\nstruct DivT:\n    quot: Half\n    rem: Half\n",
+            "import int32 from std.ffi\n\ntype Half = int32\n\nstruct DivT {\n    quot: Half\n    rem: Half\n}\n",
         )
         .unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
             &entry,
-            "import core.cdefs\nimport int32 from std.ffi\n\nextern \"libc.so.6\":\n    \
-             fn div(numer: int32, denom: int32) -> cdefs.DivT\n\nr := div(17, 5)\nprint(r.quot)\nprint(r.rem)\n",
+            "import core.cdefs\nimport int32 from std.ffi\n\nextern \"libc.so.6\" {\n    \
+             fn div(numer: int32, denom: int32) -> cdefs.DivT\n}\n\nr := div(17, 5)\nprint(r.quot)\nprint(r.rem)\n",
         )
         .unwrap();
     let (vm_out, _e, vm_res, _) = run_file(&entry);
@@ -290,8 +294,8 @@ fn extern_qualified_width_alias_mixed_chain_collision_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
             &entry,
-            "import mid\nimport int8 from std.ffi\n\ntype Outer = int8\ntype ImpW = int8\ntype Base = int8\n\nextern \"libc.so.6\":\n    \
-             fn abs(n: mid.Outer) -> mid.Outer\n\nprint(abs(-300))\n",
+            "import mid\nimport int8 from std.ffi\n\ntype Outer = int8\ntype ImpW = int8\ntype Base = int8\n\nextern \"libc.so.6\" {\n    \
+             fn abs(n: mid.Outer) -> mid.Outer\n}\n\nprint(abs(-300))\n",
         )
         .unwrap();
     let (vm_out, _e, vm_res, _) = run_file(&entry);
@@ -316,21 +320,28 @@ fn extern_qualified_width_alias_mixed_chain_collision_runs() {
 #[test]
 fn d3_preemption_prevents_cpu_hog_starvation() {
     let src = "import Shared from std.concurrency\n\
-fn hog(s: Shared[int], k: int):
-    while s.get() < k:
+fn hog(s: Shared[int], k: int) {
+    while s.get() < k {
         continue
+    }
+}
 
-fn short(s: Shared[int]):
+fn short(s: Shared[int]) {
     s.update(fn(x): x + 1)
+}
 
-fn main():
+fn main() {
     s := Shared(0)
-    parallel:
-        for _ in 0..64:
+    parallel {
+        for _ in 0..64 {
             spawn hog(s, 50)
-        for _ in 0..50:
+        }
+        for _ in 0..50 {
             spawn short(s)
+        }
+    }
     print(s.get())
+}
 
 main()
 ";
@@ -360,30 +371,37 @@ main()
 #[test]
 fn d3_yield_unwinds_through_nested_calls() {
     let src = "\
-fn inner(n: int) -> int:
+fn inner(n: int) -> int {
     return n * 2
+}
 
-fn middle(n: int) -> int:
+fn middle(n: int) -> int {
     return inner(n) + 1
+}
 
-fn work(lo: int, hi: int, out: Channel[int]):
+fn work(lo: int, hi: int, out: Channel[int]) {
     acc := 0
     i := lo
-    while i < hi:
+    while i < hi {
         acc += middle(i)
         i += 1
+    }
     out.send(acc)
+}
 
-fn main():
+fn main() {
     out := Channel[int]()
-    parallel:
+    parallel {
         spawn work(0, 50000, out)
         spawn work(50000, 100000, out)
+    }
     total := 0
-    for _ in 0..2:
+    for _ in 0..2 {
         got := out.recv() else: panic(\"out closed\")
         total += got
+    }
     print(total)
+}
 
 main()
 ";
@@ -829,20 +847,26 @@ fn mnsched_scope_cancel_requeues_parked() {
 #[test]
 fn mn_many_blocked_consumers_complete_without_starving() {
     let src = "import Shared from std.concurrency\n\
-fn producer(ch: Channel[int], i: int):
+fn producer(ch: Channel[int], i: int) {
     ch.send(i)
-fn consumer(ch: Channel[int], acc: Shared[int]):
+}
+fn consumer(ch: Channel[int], acc: Shared[int]) {
     v := ch.recv() else: panic(\"ch closed\")
     acc.update(fn(x): x + v)
-fn main():
+}
+fn main() {
     ch := Channel[int]()
     acc := Shared(0)
-    parallel:
-        for i in 0..64:
+    parallel {
+        for i in 0..64 {
             spawn consumer(ch, acc)
-        for i in 0..64:
+        }
+        for i in 0..64 {
             spawn producer(ch, i)
+        }
+    }
     print(acc.get())
+}
 main()
 ";
     assert_eq!(run_capture(src).unwrap(), "2016\n"); // sum 0..64
@@ -854,22 +878,28 @@ main()
 #[test]
 fn mn_thousand_fiber_pipeline_completes() {
     let src = "import Shared from std.concurrency\n\
-fn producer(ch: Channel[int], i: int):
+fn producer(ch: Channel[int], i: int) {
     ch.send(i)
-fn consumer(ch: Channel[int], acc: Shared[int]):
+}
+fn consumer(ch: Channel[int], acc: Shared[int]) {
     total := 0
-    for _ in 0..1000:
+    for _ in 0..1000 {
         got := ch.recv() else: panic(\"ch closed\")
         total = total + got
+    }
     acc.update(fn(x): x + total)
-fn main():
+}
+fn main() {
     ch := Channel[int]()
     acc := Shared(0)
-    parallel:
+    parallel {
         spawn consumer(ch, acc)
-        for i in 0..1000:
+        for i in 0..1000 {
             spawn producer(ch, i)
+        }
+    }
     print(acc.get())
+}
 main()
 ";
     assert_eq!(run_capture(src).unwrap(), "499500\n"); // sum 0..1000

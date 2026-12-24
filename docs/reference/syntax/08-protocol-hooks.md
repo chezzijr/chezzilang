@@ -15,11 +15,13 @@ the return type. Recovery unifies structurally, so `Iterable[(A, B)]`, `Iterable
 ```chezzi
 import Iterable from std.iter
 
-fn to_list[S: Iterable[T], T](xs: S) -> List[T]:
+fn to_list[S: Iterable[T], T](xs: S) -> List[T] {
     out: List[T] = []
-    for x in xs:            # x : T
+    for x in xs {            # x : T
         out.push(x)
+    }
     return out
+}
 to_list("ab")              # ["a", "b"]   (T = str)
 ```
 
@@ -43,13 +45,14 @@ instantiation.
 ```
 import Iterator from std.iter
 
-struct Both:
+struct Both {
     n: int
-    fn next(self) -> int?: return None
-    fn iter(self) -> Iterator[str]: return ["a", "b"].iter()
+    fn next(self) -> int? { return None }
+    fn iter(self) -> Iterator[str] { return ["a", "b"].iter() }
+}
 
 for q in Both(2): print(q)                 # a, b: `iter` wins
-fn first[S: Iterator[T], T](s: S) -> T?: return s.next()
+fn first[S: Iterator[T], T](s: S) -> T? { return s.next() }
 first(Both(2))
 # error: type Both does not satisfy Iterator ('next' yields int, 'iter' yields str); ...
 ```
@@ -125,11 +128,13 @@ value prints with the default repr, `print` never calls the method, and `obj.str
 work as written. The checker decides this once.
 
 ```chezzi
-struct Point:
+struct Point {
     x: int
     y: int
-    fn str(self) -> str:
+    fn str(self) -> str {
         return "({self.x}, {self.y})"
+    }
+}
 
 print(Point(1, 2))            # (1, 2)        — not Point(x=1, y=2)
 print("here: {Point(3, 4)}")  # here: (3, 4)
@@ -222,13 +227,16 @@ mutating your original after the insert cannot corrupt the stored key.
   (`for k in m.keys(): k.x = 9`) corrupts the collection. Do not mutate keys you get from iteration.
 
 ```chezzi
-struct Point:
+struct Point {
     x: int
     y: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.x * 31 + self.y
-    fn eq(self, other: Point) -> bool:
+    }
+    fn eq(self, other: Point) -> bool {
         return self.x == other.x and self.y == other.y
+    }
+}
 
 label: Map[Point, str] = {}
 label[Point(1, 2)] = "here"      # struct key — hashed via Point.hash

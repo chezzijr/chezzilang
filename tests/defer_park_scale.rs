@@ -27,18 +27,24 @@ fn program(wait: &str) -> String {
         "import time from std
 ch := Channel[int](0)
 
-fn f():
+fn f() {{
     {wait}
     print(\"x\")
+}}
 
-fn main():
-    parallel:
-        for _ in 0..{TASKS}:
+fn main() {{
+    parallel {{
+        for _ in 0..{TASKS} {{
             spawn f()
-        spawn:
+        }}
+        spawn {{
             time.sleep_ms(200)
-            for _ in 0..{TASKS}:
+            for _ in 0..{TASKS} {{
                 ch.send(1)
+            }}
+        }}
+    }}
+}}
 main()
 "
     )
@@ -51,25 +57,35 @@ fn eq_program() -> String {
 import Eq from std.cmp
 ch := Channel[int](0)
 
-struct E(Eq):
+struct E(Eq) {{
     n: int
-    fn eq(self, other: E) -> bool:
-        match ch.recv():
-            ?v: return self.n == other.n + v - 1
-            !_: return false
+    fn eq(self, other: E) -> bool {{
+        match ch.recv() {{
+            ?v {{ return self.n == other.n + v - 1 }}
+            !_ {{ return false }}
+        }}
+    }}
+}}
 
-fn f():
-    if [E(1)] == [E(1)]:
+fn f() {{
+    if [E(1)] == [E(1)] {{
         print(\"x\")
+    }}
+}}
 
-fn main():
-    parallel:
-        for _ in 0..{TASKS}:
+fn main() {{
+    parallel {{
+        for _ in 0..{TASKS} {{
             spawn f()
-        spawn:
+        }}
+        spawn {{
             time.sleep_ms(200)
-            for _ in 0..{TASKS}:
+            for _ in 0..{TASKS} {{
                 ch.send(1)
+            }}
+        }}
+    }}
+}}
 main()
 "
     )

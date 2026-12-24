@@ -5,18 +5,21 @@
 
 import Shared from std.concurrency
 
-fn bump(s: Shared[int]):
+fn bump(s: Shared[int]) {
     s.update(fn(x): x + 1)
+}
 
-fn main():
+fn main() {
     s := Shared[int](0)          # one owner holds the value (turbofish optional, checked vs value)
-    parallel:
+    parallel {
         spawn bump(s)            # each task gets the handle: all three reach the same box
         spawn bump(s)
         spawn bump(s)
+    }
     print(s.get())               # 3 — every increment landed (writes are serialised)
 
     s.set(10)                    # overwrite
     print(s.get())               # 10
+}
 
 main()

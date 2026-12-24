@@ -10,26 +10,35 @@ mod grid_cell;
 use grid_cell::{Cell, Expect, run_grid};
 
 const LIB: &str = "import std.os
-fn o(n: int) -> int?:
-    if n > 0:
+fn o(n: int) -> int? {
+    if n > 0 {
         return ?n
+    }
     return None
-fn r(n: int) -> int!str:
-    if n > 0:
+}
+fn r(n: int) -> int!str {
+    if n > 0 {
         return ?n
+    }
     return !\"bad\"
-fn save(n: int) -> None!str:
-    if n > 0:
+}
+fn save(n: int) -> None!str {
+    if n > 0 {
         return
+    }
     return !\"full\"
-fn deep(n: int) -> int?!str:
-    if n > 1:
+}
+fn deep(n: int) -> int?!str {
+    if n > 1 {
         x: int? = ?n
         return ?x
-    if n == 1:
+    }
+    if n == 1 {
         y: int? = None
         return ?y
+    }
     return !\"deep\"
+}
 ";
 
 const MUST_LEAVE: &str = "else block must leave (return, break, continue, panic)";
@@ -56,160 +65,160 @@ fn else_guard_grid() {
         // ---- fn position, each carrier, `return`.
         prints(
             "fn T!E return",
-            "fn f(n: int) -> int:\n    v := r(n) else e:\n        print(e)\n        return -1\n    return v\nprint(f(1))\nprint(f(0))",
+            "fn f(n: int) -> int {\n    v := r(n) else e {\n        print(e)\n        return -1\n    }\n    return v\n}\nprint(f(1))\nprint(f(0))",
             "1\nbad\n-1",
         ),
         prints(
             "fn T? return",
-            "fn f(n: int) -> int:\n    v := o(n) else:\n        return -1\n    return v\nprint(f(4))\nprint(f(0))",
+            "fn f(n: int) -> int {\n    v := o(n) else {\n        return -1\n    }\n    return v\n}\nprint(f(4))\nprint(f(0))",
             "4\n-1",
         ),
         prints(
             "fn T!E else without a name ignores the error",
-            "fn f(n: int) -> int:\n    v := r(n) else:\n        return -1\n    return v\nprint(f(4))\nprint(f(0))",
+            "fn f(n: int) -> int {\n    v := r(n) else {\n        return -1\n    }\n    return v\n}\nprint(f(4))\nprint(f(0))",
             "4\n-1",
         ),
         prints(
             "fn T!E return !e, inline block",
-            "fn f(n: int) -> int!str:\n    v := r(n) else e: return !e\n    return ?(v + 1)\nmatch f(0):\n    ?v:\n        print(v)\n    !e:\n        print(e)\nmatch f(1):\n    ?v:\n        print(v)\n    !e:\n        print(e)",
+            "fn f(n: int) -> int!str {\n    v := r(n) else e { return !e }\n    return ?(v + 1)\n}\nmatch f(0) {\n    ?v {\n        print(v)\n    }\n    !e {\n        print(e)\n    }\n}\nmatch f(1) {\n    ?v {\n        print(v)\n    }\n    !e {\n        print(e)\n    }\n}",
             "bad\n2",
         ),
         prints(
             "fn typed let",
-            "fn f(n: int) -> int:\n    v: int = r(n) else e:\n        return 0\n    return v\nprint(f(3))\nprint(f(0))",
+            "fn f(n: int) -> int {\n    v: int = r(n) else e {\n        return 0\n    }\n    return v\n}\nprint(f(3))\nprint(f(0))",
             "3\n0",
         ),
         prints(
             "fn None!E statement form",
-            "fn f(n: int) -> str:\n    save(n) else e:\n        return e\n    return \"saved\"\nprint(f(1))\nprint(f(0))",
+            "fn f(n: int) -> str {\n    save(n) else e {\n        return e\n    }\n    return \"saved\"\n}\nprint(f(1))\nprint(f(0))",
             "saved\nfull",
         ),
         prints(
             "fn None!E discard form",
-            "fn f(n: int) -> str:\n    _ := save(n) else e:\n        return e\n    return \"saved\"\nprint(f(1))\nprint(f(0))",
+            "fn f(n: int) -> str {\n    _ := save(n) else e {\n        return e\n    }\n    return \"saved\"\n}\nprint(f(1))\nprint(f(0))",
             "saved\nfull",
         ),
         prints(
             "fn int?!E binds int?",
-            "fn f(n: int) -> str:\n    v := deep(n) else e:\n        return e\n    match v:\n        ?x:\n            return \"some\"\n        None:\n            return \"none\"\nprint(f(2))\nprint(f(1))\nprint(f(0))",
+            "fn f(n: int) -> str {\n    v := deep(n) else e {\n        return e\n    }\n    match v {\n        ?x {\n            return \"some\"\n        }\n        None {\n            return \"none\"\n        }\n    }\n}\nprint(f(2))\nprint(f(1))\nprint(f(0))",
             "some\nnone\ndeep",
         ),
         // ---- the other leave statements.
         prints(
             "panic leaves",
-            "fn f(n: int) -> int:\n    v := r(n) else e:\n        panic(e)\n    return v\nprint(f(2))\nres := recover: f(0)\nmatch res:\n    ?v:\n        print(v)\n    !e:\n        print(e.error())",
+            "fn f(n: int) -> int {\n    v := r(n) else e {\n        panic(e)\n    }\n    return v\n}\nprint(f(2))\nres := recover: f(0)\nmatch res {\n    ?v {\n        print(v)\n    }\n    !e {\n        print(e.error())\n    }\n}",
             "2\nbad",
         ),
         prints(
             "os.exit leaves",
-            "fn f(n: int) -> int:\n    v := r(n) else e:\n        os.exit(3)\n        panic(\"unreachable\")\n    return v\nprint(f(2))",
+            "fn f(n: int) -> int {\n    v := r(n) else e {\n        os.exit(3)\n        panic(\"unreachable\")\n    }\n    return v\n}\nprint(f(2))",
             "2",
         ),
         rejects(
             "os.exit runs on failure",
-            "fn f(n: int) -> int:\n    v := r(n) else e:\n        os.exit(3)\n        panic(\"unreachable\")\n    return v\nprint(f(0))",
+            "fn f(n: int) -> int {\n    v := r(n) else e {\n        os.exit(3)\n        panic(\"unreachable\")\n    }\n    return v\n}\nprint(f(0))",
             "",
         ),
         prints(
             "if/else whose every branch leaves",
-            "fn f(n: int) -> int:\n    v := r(n) else e:\n        if e == \"bad\":\n            return -1\n        else:\n            panic(e)\n    return v\nprint(f(0))",
+            "fn f(n: int) -> int {\n    v := r(n) else e {\n        if e == \"bad\" {\n            return -1\n        } else {\n            panic(e)\n        }\n    }\n    return v\n}\nprint(f(0))",
             "-1",
         ),
         prints(
             "match whose every arm leaves",
-            "fn f(n: int) -> int:\n    v := r(n) else e:\n        match e:\n            \"bad\":\n                return -1\n            _:\n                return -2\n    return v\nprint(f(0))",
+            "fn f(n: int) -> int {\n    v := r(n) else e {\n        match e {\n            \"bad\" {\n                return -1\n            }\n            _ {\n                return -2\n            }\n        }\n    }\n    return v\n}\nprint(f(0))",
             "-1",
         ),
         // ---- loop position: break, continue, and a capture of `e` and the loop variable.
         prints(
             "loop continue and break",
-            "fn main():\n    for i in [1, 0, 2, -1, 3]:\n        if i < 0:\n            v := o(i) else:\n                break\n            print(v)\n        v := r(i) else e:\n            print(e)\n            continue\n        print(v)\nmain()",
+            "fn main() {\n    for i in [1, 0, 2, -1, 3] {\n        if i < 0 {\n            v := o(i) else {\n                break\n            }\n            print(v)\n        }\n        v := r(i) else e {\n            print(e)\n            continue\n        }\n        print(v)\n    }\n}\nmain()",
             "1\nbad\n2",
         ),
         prints(
             "loop capture",
-            "fn main():\n    for i in [0, 1]:\n        v := r(i) else e:\n            g := fn() -> str: \"{e}{i}\"\n            print(g())\n            continue\n        h := fn() -> int: v + i\n        print(h())\nmain()",
+            "fn main() {\n    for i in [0, 1] {\n        v := r(i) else e {\n            g := fn() -> str: \"{e}{i}\"\n            print(g())\n            continue\n        }\n        h := fn() -> int: v + i\n        print(h())\n    }\n}\nmain()",
             "bad0\n2",
         ),
         // ---- nested fn position: `return` leaves the nested fn only.
         prints(
             "nested fn",
-            "fn main():\n    base := 10\n    fn inner(n: int) -> int:\n        v := r(n) else e:\n            return base\n        return v\n    print(inner(0))\n    print(inner(5))\nmain()",
+            "fn main() {\n    base := 10\n    fn inner(n: int) -> int {\n        v := r(n) else e {\n            return base\n        }\n        return v\n    }\n    print(inner(0))\n    print(inner(5))\n}\nmain()",
             "10\n5",
         ),
         // ---- top level: no `return` there.
         prints(
             "top level panic and binding",
-            "v := r(7) else e:\n    panic(e)\nprint(v)",
+            "v := r(7) else e {\n    panic(e)\n}\nprint(v)",
             "7",
         ),
         prints(
             "top level loop",
-            "for i in [0, 3]:\n    v := o(i) else:\n        continue\n    print(v)",
+            "for i in [0, 3] {\n    v := o(i) else {\n        continue\n    }\n    print(v)\n}",
             "3",
         ),
         rejects(
             "top level return",
-            "v := r(7) else e:\n    return\nprint(v)",
+            "v := r(7) else e {\n    return\n}\nprint(v)",
             "'return' outside a function",
         ),
         // ---- generator: `return` ends it.
         prints(
             "generator",
-            "import Iterator from std.iter\nfn gen() -> Iterator[int]:\n    for i in [1, 2, 0, 4]:\n        v := r(i) else e:\n            return\n        yield v\nfor x in gen():\n    print(x)",
+            "import Iterator from std.iter\nfn gen() -> Iterator[int] {\n    for i in [1, 2, 0, 4] {\n        v := r(i) else e {\n            return\n        }\n        yield v\n    }\n}\nfor x in gen() {\n    print(x)\n}",
             "1\n2",
         ),
         // ---- spawn and defer blocks: the statement that leaves the block decides.
         rejects(
             "spawn block return",
-            "fn main():\n    parallel:\n        spawn:\n            v := r(1) else e:\n                return\n            print(v)\nmain()",
+            "fn main() {\n    parallel {\n        spawn {\n            v := r(1) else e {\n                return\n            }\n            print(v)\n        }\n    }\n}\nmain()",
             "'return' is not allowed inside a spawn block: a spawned task has no caller to return to",
         ),
         prints(
             "defer block panic",
-            "fn main():\n    defer:\n        v := r(1) else e:\n            panic(e)\n        print(v)\nmain()",
+            "fn main() {\n    defer {\n        v := r(1) else e {\n            panic(e)\n        }\n        print(v)\n    }\n}\nmain()",
             "1",
         ),
         // ---- the block must leave, and never produces a value.
         rejects(
             "falls through",
-            "fn f(n: int) -> int:\n    v := r(n) else e:\n        print(e)\n    return v\nprint(f(1))",
+            "fn f(n: int) -> int {\n    v := r(n) else e {\n        print(e)\n    }\n    return v\n}\nprint(f(1))",
             MUST_LEAVE,
         ),
         rejects(
             "produces a value",
-            "fn f(n: int) -> int:\n    v := r(n) else e: 5\n    return v\nprint(f(1))",
+            "fn f(n: int) -> int {\n    v := r(n) else e: 5\n    return v\n}\nprint(f(1))",
             MUST_LEAVE,
         ),
         rejects(
             "if without else falls through",
-            "fn f(n: int) -> int:\n    v := r(n) else e:\n        if n == 0:\n            return 0\n    return v\nprint(f(1))",
+            "fn f(n: int) -> int {\n    v := r(n) else e {\n        if n == 0 {\n            return 0\n        }\n    }\n    return v\n}\nprint(f(1))",
             MUST_LEAVE,
         ),
         rejects(
             "None!E call still must leave",
-            "fn f(n: int):\n    save(n) else e:\n        print(e)\nf(1)",
+            "fn f(n: int) {\n    save(n) else e {\n        print(e)\n    }\n}\nf(1)",
             MUST_LEAVE,
         ),
         rejects(
             "top level falls through",
-            "v := o(1) else:\n    print(0)\nprint(v)",
+            "v := o(1) else {\n    print(0)\n}\nprint(v)",
             MUST_LEAVE,
         ),
         // ---- the operand and the binder must fit.
         rejects(
             "None!E success bound to a name",
-            "fn f(n: int) -> int:\n    v := save(n) else e:\n        return 0\n    return 1\nprint(f(1))",
+            "fn f(n: int) -> int {\n    v := save(n) else e {\n        return 0\n    }\n    return 1\n}\nprint(f(1))",
             "expression returns no value (None) and cannot be used as a value",
         ),
         rejects(
             "else e on T?",
-            "fn f(n: int) -> int:\n    v := o(n) else e:\n        return 0\n    return v\nprint(f(1))",
+            "fn f(n: int) -> int {\n    v := o(n) else e {\n        return 0\n    }\n    return v\n}\nprint(f(1))",
             "`else e:` needs an error to bind, and int? has none; write `else:`",
         ),
         rejects(
             "else on int",
-            "fn f(n: int) -> int:\n    v := n else:\n        return 0\n    return v\nprint(f(1))",
+            "fn f(n: int) -> int {\n    v := n else {\n        return 0\n    }\n    return v\n}\nprint(f(1))",
             "`else` needs a `T?` or `T!E` value, found int",
         ),
     ];
@@ -217,14 +226,18 @@ fn else_guard_grid() {
 }
 
 /// The tuple carriers of the destructuring rows, appended to [`LIB`].
-const LIB2: &str = "fn o2(n: int) -> (int, int)?:
-    if n > 0:
+const LIB2: &str = "fn o2(n: int) -> (int, int)? {
+    if n > 0 {
         return ?(n, n + 1)
+    }
     return None
-fn r2(n: int) -> (int, int)!str:
-    if n > 0:
+}
+fn r2(n: int) -> (int, int)!str {
+    if n > 0 {
         return ?(n, n + 1)
+    }
     return !\"bad\"
+}
 ";
 
 const NO_VALUE: &str = "expression returns no value (None) and cannot be used as a value";
@@ -245,9 +258,9 @@ fn else_guard_binding_form_grid() {
     use Want::{Rejects, Runs};
     // (carrier, one-value call, pair call, guard head)
     let carriers = [
-        ("T?", "o(n)", "o2(n)", "else:"),
-        ("T!E", "r(n)", "r2(n)", "else e:"),
-        ("None!E", "save(n)", "save(n)", "else e:"),
+        ("T?", "o(n)", "o2(n)", "else {"),
+        ("T!E", "r(n)", "r2(n)", "else e {"),
+        ("None!E", "save(n)", "save(n)", "else e {"),
     ];
     // (form, setup line, statement head, takes the pair call, value returned on success,
     //  verdict per carrier in the order above)
@@ -397,7 +410,7 @@ fn else_guard_binding_form_grid() {
                 head.to_string()
             };
             let body = format!(
-                "{LIB2}fn f(n: int) -> int:\n{setup}    {head}{call} {guard}\n        return -1\n    return {result}\nprint(f(3))\nprint(f(0))"
+                "{LIB2}fn f(n: int) -> int {{\n{setup}    {head}{call} {guard}\n        return -1\n    }}\n    return {result}\n}}\nprint(f(3))\nprint(f(0))"
             );
             let name = format!("{form} x {carrier}");
             cells.push(match want {

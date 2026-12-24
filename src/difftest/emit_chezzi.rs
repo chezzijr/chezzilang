@@ -41,17 +41,19 @@ impl Emitter {
         }
         self.out.push_str(") -> ");
         self.out.push_str(&ty_str(&f.ret));
-        self.out.push_str(":\n");
-        self.block(&f.body, 1);
+        self.body(&f.body, 0);
+        self.out.push('\n');
+    }
+
+    /// ` { … }` around the statements of `b`; the `}` stands at `depth`.
+    fn body(&mut self, b: &Block, depth: usize) {
+        self.out.push_str(" {\n");
+        self.block(b, depth + 1);
+        self.indent(depth);
+        self.out.push('}');
     }
 
     fn block(&mut self, b: &Block, depth: usize) {
-        if b.is_empty() {
-            // Chezzi needs a body; `pass`-equivalent is an empty print? Use a no-op.
-            self.indent(depth);
-            self.out.push_str("_ := 0\n");
-            return;
-        }
         for s in b {
             self.stmt(s, depth);
         }
@@ -86,19 +88,18 @@ impl Emitter {
             Stmt::If { cond, then, els } => {
                 self.out.push_str("if ");
                 self.expr(cond);
-                self.out.push_str(":\n");
-                self.block(then, depth + 1);
+                self.body(then, depth);
                 if let Some(els) = els {
-                    self.indent(depth);
-                    self.out.push_str("else:\n");
-                    self.block(els, depth + 1);
+                    self.out.push_str(" else");
+                    self.body(els, depth);
                 }
+                self.out.push('\n');
             }
             Stmt::While { cond, body } => {
                 self.out.push_str("while ");
                 self.expr(cond);
-                self.out.push_str(":\n");
-                self.block(body, depth + 1);
+                self.body(body, depth);
+                self.out.push('\n');
             }
             Stmt::ForRange {
                 var,
@@ -112,8 +113,9 @@ impl Emitter {
                 self.expr(start);
                 self.out.push_str(")..(");
                 self.expr(end);
-                self.out.push_str("):\n");
-                self.block(body, depth + 1);
+                self.out.push(')');
+                self.body(body, depth);
+                self.out.push('\n');
             }
             Stmt::Print(args) => {
                 self.out.push_str("print(");

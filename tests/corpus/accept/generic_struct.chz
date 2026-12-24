@@ -1,7 +1,9 @@
 # rule: structDecl, typeParams
-struct Pair[A, B]:
+struct Pair[A, B] {
     first: A
     second: B
+}
 
-struct Stack[T]:
+struct Stack[T] {
     items: List[T]
+}

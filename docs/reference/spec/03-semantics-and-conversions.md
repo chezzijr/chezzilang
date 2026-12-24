@@ -97,15 +97,19 @@ Full sink list: `syntax.md` §3.
   distinct-type idiom:
 
 ```chezzi
-struct UserId:
+struct UserId {
     id: int
-    fn is_admin(self) -> bool:
+    fn is_admin(self) -> bool {
         return self.id < 100
+    }
+}
 
-struct Meters:
+struct Meters {
     v: float
-    fn add(self, other: Meters) -> Meters:
+    fn add(self, other: Meters) -> Meters {
         return Meters(self.v + other.v)
+    }
+}
 ```
 
 - **Static methods** ("no self ⇒ static"): a struct/enum method whose first parameter is not `self` is
@@ -366,13 +370,16 @@ type picks the overload:
 ```chezzi
 import From from std.convert
 
-struct Rat(From[int], From[str]):
+struct Rat(From[int], From[str]) {
     n: int
     d: int
-    fn from(x: int) -> Rat:
+    fn from(x: int) -> Rat {
         return Rat(x, 1)
-    fn from(x: str) -> Rat:
+    }
+    fn from(x: str) -> Rat {
         return Rat(x.len(), 3)
+    }
+}
 
 a := Rat.from(3)       # the int overload: Rat(3, 1)
 b := Rat.from("ab")    # the str overload: Rat(2, 3)
@@ -443,17 +450,22 @@ target:
 ```chezzi
 import Into, TryInto from std.convert
 
-struct Rat(Into[float], Into[str], TryInto[int]):
+struct Rat(Into[float], Into[str], TryInto[int]) {
     n: int
     d: int
-    fn into(self) -> float:
+    fn into(self) -> float {
         return self.n.to_float() / self.d.to_float()
-    fn into(self) -> str:
+    }
+    fn into(self) -> str {
         return "{self.n}/{self.d}"
-    fn try_into(self) -> int!:
-        if self.d != 1:
+    }
+    fn try_into(self) -> int! {
+        if self.d != 1 {
             return !"{self.n}/{self.d} is not an int"
+        }
         return ?self.n
+    }
+}
 
 r := Rat(1, 2)
 x := r.into[float]()       # 0.5

@@ -19,252 +19,314 @@ import std.time as time
 # ---- the Duration value (access as duration.Duration) ----
 
 # A signed time span stored as a whole number of milliseconds.
-struct Duration(Add, Sub, Comparable, Hashable, Stringable):
+struct Duration(Add, Sub, Comparable, Hashable, Stringable) {
     # Milliseconds in the span; sub-millisecond values are unrepresentable.
     ms: int
 
     # Whole milliseconds (the exact stored value).
-    fn as_millis(self) -> int:
+    fn as_millis(self) -> int {
         return self.ms
+    }
 
     # Seconds as a float.
-    fn as_seconds(self) -> float:
+    fn as_seconds(self) -> float {
         return self.ms.to_float() / 1000.0
+    }
 
     # Minutes as a float.
-    fn as_minutes(self) -> float:
+    fn as_minutes(self) -> float {
         return self.ms.to_float() / 60000.0
+    }
 
     # Hours as a float.
-    fn as_hours(self) -> float:
+    fn as_hours(self) -> float {
         return self.ms.to_float() / 3600000.0
+    }
 
     # self + other.
-    fn add(self, other: Duration) -> Duration:
+    fn add(self, other: Duration) -> Duration {
         return Duration(self.ms + other.ms)
+    }
 
     # self - other.
-    fn sub(self, other: Duration) -> Duration:
+    fn sub(self, other: Duration) -> Duration {
         return Duration(self.ms - other.ms)
+    }
 
     # Negative, zero or positive as this span is shorter than, equal to or longer than `other`.
-    fn compare(self, other: Duration) -> int:
+    fn compare(self, other: Duration) -> int {
         return self.ms.compare(other.ms)
+    }
 
     # self scaled by an integer factor.
-    fn scale(self, k: int) -> Duration:
+    fn scale(self, k: int) -> Duration {
         return Duration(self.ms * k)
+    }
 
     # Go time.Duration.String() shape: "0s", "250ms", "1.5s", "1m30s", "1h0m0s", negatives prefixed "-".
-    fn str(self) -> str:
-        if self.ms == 0:
+    fn str(self) -> str {
+        if self.ms == 0 {
             return "0s"
-        if self.ms == -9223372036854775807 - 1:
+        }
+        if self.ms == -9223372036854775807 - 1 {
             # -i64::MIN is unrepresentable (the one magnitude _fmt_pos can't receive); this literal
             # is _fmt_pos's own output for it.
             return "-2562047788015h12m55.808s"
-        if self.ms < 0:
+        }
+        if self.ms < 0 {
             return "-" + _fmt_pos(-self.ms)
+        }
         return _fmt_pos(self.ms)
+    }
+}
 
 # ---- constructors (free fns, like Go's time.Millisecond * n idiom) ----
 
 # A span of `n` milliseconds.
-fn millis(n: int) -> Duration:
+fn millis(n: int) -> Duration {
     return Duration(n)
+}
 
 # A span of `n` seconds.
-fn seconds(n: int) -> Duration:
+fn seconds(n: int) -> Duration {
     return Duration(n * 1000)
+}
 
 # A span of `n` minutes.
-fn minutes(n: int) -> Duration:
+fn minutes(n: int) -> Duration {
     return Duration(n * 60000)
+}
 
 # A span of `n` hours.
-fn hours(n: int) -> Duration:
+fn hours(n: int) -> Duration {
     return Duration(n * 3600000)
+}
 
 # ---- str helpers ----
 
 # Strip trailing zeros from a fractional-digit string, keeping at least one char. "500"->"5",
 # "050"->"05", "005"->"005". Callers only pass a non-all-zero string (rem==0 is handled separately),
 # so this never empties.
-fn _trim_trailing_zeros(x: str) -> str:
+fn _trim_trailing_zeros(x: str) -> str {
     end := x.len()
-    while end > 1 and x[end - 1..end] == "0":
+    while end > 1 and x[end - 1..end] == "0" {
         end = end - 1
+    }
     return x[0..end]
+}
 
 # Format a strictly-positive ms count (sign handled by the caller).
-fn _fmt_pos(ms: int) -> str:
-    if ms < 1000:
+fn _fmt_pos(ms: int) -> str {
+    if ms < 1000 {
         return "{ms}ms"
+    }
     total := ms / 1000            # whole seconds
     rem := ms % 1000              # leftover millis (0..999)
     h := total / 3600
     m := (total % 3600) / 60
     sec := total % 60
     out := ""
-    if h > 0:
+    if h > 0 {
         out = out + "{h}h"
-    if h > 0 or m > 0:
+    }
+    if h > 0 or m > 0 {
         out = out + "{m}m"
-    if rem == 0:
+    }
+    if rem == 0 {
         out = out + "{sec}s"
-    else:
+    } else {
         frac := _trim_trailing_zeros("{rem}".pad_left(3, "0"))
         out = out + "{sec}." + frac + "s"
+    }
     return out
+}
 
 # ---- parse (inverse of `str`; also accepts Go's looser forms) ----
 
 # ASCII digits -> non-negative int. Caller MUST `is_digit`-guard first.
-fn _to_uint(x: str) -> int:
+fn _to_uint(x: str) -> int {
     n := 0
-    for c in x:
+    for c in x {
         n = n * 10 + (ord(c) - 48)
+    }
     return n
+}
 
 # ASCII digits -> the NEGATED int (accumulates on the negative side of i64, the only side that
 # reaches magnitude 2^63), clean an error instead of an i64-overflow fault. Caller MUST _all_digits-guard
 # first. An oversized digit string (e.g. 24 nines) must not fault `n * 10 - d`. The constants are
 # i64::MIN split as `n * 10 - d`: `-922337203685477580` is `i64::MIN / 10`, `8` is `-i64::MIN % 10`
 # (W12-20d).
-fn _to_neg_checked(x: str) -> int!:
+fn _to_neg_checked(x: str) -> int! {
     n := 0
-    for c in x:
+    for c in x {
         d := ord(c) - 48
-        if n < -922337203685477580 or (n == -922337203685477580 and d > 8):
+        if n < -922337203685477580 or (n == -922337203685477580 and d > 8) {
             return !("duration out of range '" + x + "'")
+        }
         n = n * 10 - d
+    }
     return ?n
+}
 
 # Convert one magnitude token ("1", "1.5", ".5", "0.25") in the given unit (ms per unit) to SIGNED
 # millis (the sign the caller already parsed), flooring any sub-ms fraction. Clean an error on malformed
 # input or i64-overflow-sized magnitudes. The magnitude is accumulated on the negative side of i64
 # (`_to_neg_checked`), the only side that reaches 2^63, so a magnitude of exactly i64::MIN ms is
 # representable (W12-20d).
-fn _num_ms(numstr: str, unit_ms: int, neg: bool) -> int!:
+fn _num_ms(numstr: str, unit_ms: int, neg: bool) -> int! {
     i64_min := -9223372036854775807 - 1
     parts := numstr.split(".")
     intpart := parts[0]
     frac := ""
-    if parts.len() == 2:
+    if parts.len() == 2 {
         frac = parts[1]
-    elif parts.len() != 1:
+    } elif parts.len() != 1 {
         return !("malformed number '" + numstr + "'")
+    }
     # A bare dot, or a trailing dot ("1."), is malformed.
-    if intpart == "" and frac == "":
+    if intpart == "" and frac == "" {
         return !("malformed number '" + numstr + "'")
-    if parts.len() == 2 and frac == "":
+    }
+    if parts.len() == 2 and frac == "" {
         return !("malformed number '" + numstr + "'")
-    if intpart != "":
-        if not intpart.is_digit():
+    }
+    if intpart != "" {
+        if not intpart.is_digit() {
             return !("malformed number '" + numstr + "'")
+        }
+    }
     whole := 0
-    if intpart != "":
+    if intpart != "" {
         # Bound the VALUE (not the digit count) against i64 ms, per unit: `/` truncates toward zero,
         # so `i64_min / unit_ms` is the least `v` with `v * unit_ms >= i64_min`.
         v := _to_neg_checked(intpart)?
-        if v < i64_min / unit_ms:
+        if v < i64_min / unit_ms {
             return !("duration out of range '" + numstr + "'")
+        }
         whole = v * unit_ms
+    }
     frac_ms := 0
-    if frac != "":
-        if not frac.is_digit():
+    if frac != "" {
+        if not frac.is_digit() {
             return !("malformed number '" + numstr + "'")
+        }
         # Cap fractional precision at 9 digits (below 1ms floors to 0 anyway); keeps the product
         # unit_ms * frac_num (<= 3_600_000 * 1e9 = 3.6e15) inside i64.
         fd := frac
-        if fd.len() > 9:
+        if fd.len() > 9 {
             fd = fd[0..9]
+        }
         denom := 1
-        for _c in fd:
+        for _c in fd {
             denom = denom * 10
+        }
         frac_ms = unit_ms * _to_uint(fd) / denom
-    if whole < i64_min + frac_ms:
+    }
+    if whole < i64_min + frac_ms {
         return !("duration out of range '" + numstr + "'")
+    }
     mag := whole - frac_ms
-    if neg:
+    if neg {
         return ?mag
-    if mag == i64_min:
+    }
+    if mag == i64_min {
         return !("duration out of range '" + numstr + "'")
+    }
     return ?(-mag)
+}
 
 # Parse a Go-style duration string into a Duration. Accepts an optional leading '+'/'-', one or
 # more `<number><unit>` groups (units h/m/s/ms, unordered and summed), decimal magnitudes ("1.5h",
 # ".5s"), and a bare "0". Sub-ms units (us/ns/µs) and anything malformed are clean errors.
-fn parse(input: str) -> Duration!:
-    if input.len() == 0:
+fn parse(input: str) -> Duration! {
+    if input.len() == 0 {
         return !"empty duration string"
+    }
     cs := input.chars()      # O(n) index; never re-slice per char (the pure-Chezzi O(n^2) trap)
     n := cs.len()
     i := 0
     neg := false
-    if cs[0] == "-" or cs[0] == "+":
+    if cs[0] == "-" or cs[0] == "+" {
         neg = cs[0] == "-"
         i = 1
-    if i >= n:
+    }
+    if i >= n {
         return !("no digits in duration '" + input + "'")
+    }
     # Go accepts a lone "0" (no unit).
-    if input[i..] == "0":
+    if input[i..] == "0" {
         return ?Duration(0)
+    }
     total := 0
     i64_max := 9223372036854775807   # i64::MAX — the ms range ceiling (Chezzi has no int-max const)
     i64_min := -9223372036854775807 - 1   # i64::MIN — unrepresentable via a positive negate
-    while i < n:
+    while i < n {
         # 1. magnitude: ASCII digits and at most one '.'
         start := i
         dots := 0
-        while i < n and ((cs[i] >= "0" and cs[i] <= "9") or cs[i] == "."):
-            if cs[i] == ".":
+        while i < n and ((cs[i] >= "0" and cs[i] <= "9") or cs[i] == ".") {
+            if cs[i] == "." {
                 dots = dots + 1
+            }
             i = i + 1
-        if i == start:
+        }
+        if i == start {
             return !("expected a number in '" + input + "'")
-        if dots > 1:
+        }
+        if dots > 1 {
             return !("malformed number in '" + input + "'")
+        }
         numstr := input[start..i]
         # 2. unit: lowercase ASCII letters (µ in µs is not a-z, so us/µs/ns all fall through to an error)
         ustart := i
-        while i < n and cs[i] >= "a" and cs[i] <= "z":
+        while i < n and cs[i] >= "a" and cs[i] <= "z" {
             i = i + 1
+        }
         unit := input[ustart..i]
         unit_ms := 0
-        if unit == "ms":
+        if unit == "ms" {
             unit_ms = 1
-        elif unit == "s":
+        } elif unit == "s" {
             unit_ms = 1000
-        elif unit == "m":
+        } elif unit == "m" {
             unit_ms = 60000
-        elif unit == "h":
+        } elif unit == "h" {
             unit_ms = 3600000
-        elif unit == "":
+        } elif unit == "" {
             return !("missing unit in '" + input + "'")
-        else:
+        } else {
             return !("unknown unit '" + unit + "' in '" + input + "'")
+        }
         # `part` carries the SIGN (`_num_ms` applies it), and `total` shares that sign across every
         # group in this call, so the two bounds below can never overflow themselves.
         part := _num_ms(numstr, unit_ms, neg)?
-        if neg:
-            if part < i64_min - total:
+        if neg {
+            if part < i64_min - total {
                 return !("duration out of range '" + input + "'")
-        else:
-            if part > i64_max - total:
+            }
+        } else {
+            if part > i64_max - total {
                 return !("duration out of range '" + input + "'")
+            }
+        }
         total = total + part
+    }
     return ?Duration(total)
+}
 
 # ---- clock convenience (imports native std.time; NOT part of the deterministic round-trip surface) ----
 
 # Elapsed Duration since a `time.monotonic()` reading (seconds, float). Floors to whole ms.
-fn since(start: float) -> Duration:
+fn since(start: float) -> Duration {
     # A NaN or infinite `start` is no clock reading, so the span has no ms count: fault.
-    ms := ((time.monotonic() - start) * 1000.0).to_int() else:
+    ms := ((time.monotonic() - start) * 1000.0).to_int() else {
         panic("since(): start {start} is not a monotonic reading")
+    }
     return Duration(ms)
+}
 
 # Sleep for the given Duration (delegates to native sleep_ms; sub-ms already unrepresentable).
-fn sleep(d: Duration):
+fn sleep(d: Duration) {
     time.sleep_ms(d.ms)
+}

@@ -27,43 +27,50 @@ import std.concurrency
 
 # The error a receive returns when the receiver fell behind: `missed` values were dropped before
 # the value the next receive returns.
-struct Lagged(Error):
+struct Lagged(Error) {
     # Number of values dropped before the next value.
     missed: int
 
     # The error text shown for a lagged receiver.
-    fn error(self) -> str:
+    fn error(self) -> str {
         return "receiver lagged by {self.missed} values"
+    }
+}
 
 # The error `Receiver.recv` returns (tokio `broadcast::error::RecvError`): `Closed` once the broadcast
 # is closed and the receiver drained, on every later receive too; `Lagged(l)` when `l.missed` values
 # were dropped before the value the next receive returns.
-enum BroadcastError(Error):
+enum BroadcastError(Error) {
     # The broadcast is closed and the receiver is drained.
     Closed
     # The receiver fell behind by the given count.
     Lagged(Lagged)
 
     # The error text for the broadcast error.
-    fn error(self) -> str:
-        match self:
-            BroadcastError.Closed: return "receiving on a closed channel"
-            BroadcastError.Lagged(l): return l.error()
+    fn error(self) -> str {
+        match self {
+            BroadcastError.Closed { return "receiving on a closed channel" }
+            BroadcastError.Lagged(l) { return l.error() }
+        }
         return ""
+    }
+}
 
 # One value in a receiver's mailbox, with its send number.
-struct _Stamped[T]:
+struct _Stamped[T] {
     seq: int
     v: T
+}
 
 # The hub state inside `Broadcast._hub`: the next send number, the close flag, every mailbox.
-struct _Hub[T]:
+struct _Hub[T] {
     seq: int
     closed: bool
     subs: List[Channel[_Stamped[T]]]
+}
 
 # A subscriber's receive handle for one Broadcast.
-struct Receiver[T](Iterable[T!Lagged]):
+struct Receiver[T](Iterable[T!Lagged]) {
     _ch: Channel[_Stamped[T]]
     # The send number this receiver expects next.
     _next: concurrency.AtomicInt
@@ -76,124 +83,161 @@ struct Receiver[T](Iterable[T!Lagged]):
     # Block until a value arrives: `?v`, or `!BroadcastError.Lagged(l)` when values were dropped
     # before it. On a closed and drained broadcast it gives `!BroadcastError.Closed`, with no fault,
     # as `Channel.recv` gives `!RecvError`.
-    fn recv(self) -> T!BroadcastError:
-        match self._step(true):
-            ?r:
-                match r:
-                    ?v: return ?v
-                    !l: return !BroadcastError.Lagged(l)
-            None: return !BroadcastError.Closed
+    fn recv(self) -> T!BroadcastError {
+        match self._step(true) {
+            ?r {
+                match r {
+                    ?v { return ?v }
+                    !l { return !BroadcastError.Lagged(l) }
+                }
+            }
+            None { return !BroadcastError.Closed }
+        }
         return !BroadcastError.Closed
+    }
 
     # Never blocks: `None` when no value waits, when another task is inside a receive on this
     # receiver, or when the broadcast is closed and drained; else what `recv` returns.
-    fn try_recv(self) -> (T!Lagged)?:
+    fn try_recv(self) -> (T!Lagged)? {
         return self._step(false)
+    }
 
     # `for r in rx:` gives what `recv` gives, one value per step, and ends once the broadcast is
     # closed and drained (tokio-stream `BroadcastStream`).
-    fn iter(self) -> Iterator[T!Lagged]:
+    fn iter(self) -> Iterator[T!Lagged] {
         return _drain(self)
+    }
 
     # The one receive step: the held value, else one mailbox value and its cursor update, all
     # under the token. `park` false takes the token and the value with `try_recv` and gives
     # `None` when either is missing. `park` true parks for both and gives `None` only on a closed
     # and drained broadcast. The `defer` returns the token on every exit, a cancel included.
-    fn _step(self, park: bool) -> (T!Lagged)?:
+    fn _step(self, park: bool) -> (T!Lagged)? {
         tok := 0
-        if park:
+        if park {
             t := self._lock.recv() else: panic("broadcast lock closed")
             tok = t
-        else:
-            match self._lock.try_recv():
-                ?t: tok = t
-                None: return None
-        defer:
+        } else {
+            match self._lock.try_recv() {
+                ?t { tok = t }
+                None { return None }
+            }
+        }
+        defer {
             self._lock.send(tok)
-        match self._held.get():
-            ?v:
+        }
+        match self._held.get() {
+            ?v {
                 self._held.set(None)
                 return ?(?v)
-            None: pass
-        if park:
-            for s in self._ch:
+            }
+            None {}
+        }
+        if park {
+            for s in self._ch {
                 return ?self._accept(s)
+            }
             return None
-        match self._ch.try_recv():
-            ?s: return ?self._accept(s)
-            None: return None
+        }
+        match self._ch.try_recv() {
+            ?s { return ?self._accept(s) }
+            None { return None }
+        }
+    }
 
-    fn _accept(self, s: _Stamped[T]) -> T!Lagged:
+    fn _accept(self, s: _Stamped[T]) -> T!Lagged {
         missed := s.seq - self._next.exchange(s.seq + 1)
-        if missed > 0:
+        if missed > 0 {
             self._held.set(?s.v)
             return !Lagged(missed)
+        }
         return ?s.v
+    }
+}
 
 # Each step takes and returns the token, so a `for` that stops early holds nothing.
-fn _drain[T](rx: Receiver[T]) -> Iterator[T!Lagged]:
-    while true:
-        match rx._step(true):
-            ?r: yield r
-            None: return
+fn _drain[T](rx: Receiver[T]) -> Iterator[T!Lagged] {
+    while true {
+        match rx._step(true) {
+            ?r { yield r }
+            None { return }
+        }
+    }
+}
 
 # A pub/sub channel; each receiver gets every value sent after it subscribes.
-struct Broadcast[T]:
+struct Broadcast[T] {
     _cap: int
     _hub: concurrency.Shared[_Hub[T]]
 
     # A broadcast whose receivers each hold at most `cap` values. A `cap` below 1 faults.
-    fn new(cap: int) -> Broadcast[T]:
-        if cap < 1:
+    fn new(cap: int) -> Broadcast[T] {
+        if cap < 1 {
             panic("Broadcast capacity must be at least 1, got {cap}")
+        }
         return Broadcast(_cap=cap, _hub=concurrency.Shared(_Hub(seq=0, closed=false, subs=[])))
+    }
 
     # A receiver for every value sent after this call. After `close` it is closed and empty.
-    fn subscribe(self) -> Receiver[T]:
+    fn subscribe(self) -> Receiver[T] {
         ch := Channel[_Stamped[T]](self._cap)
         next := concurrency.AtomicInt(0)
         self._hub.update(fn(h): _join(h, ch, next))
         lock := Channel[int](1)
         lock.send(0)
         return Receiver(_ch=ch, _next=next, _held=concurrency.Shared(None), _lock=lock)
+    }
 
     # Give every receiver `v`, by handle, as a channel send does: every receiver gets
     # the same object, so a write to it is seen by all. Does not wait for receivers: a
     # full mailbox drops its oldest value. It waits for the hub guard while another
     # `send`, `subscribe` or `close` holds it. With no receiver the value is dropped.
     # After `close` it faults `send on a closed Broadcast`.
-    fn send(self, v: T):
+    fn send(self, v: T) {
         self._hub.update(fn(h): _publish(h, v))
+    }
 
     # Close every mailbox: each receiver's `for` ends after the values already sent. Idempotent.
-    fn close(self):
+    fn close(self) {
         self._hub.update(fn(h): _close(h))
+    }
+}
 
-fn _join[T](h: _Hub[T], ch: Channel[_Stamped[T]], next: concurrency.AtomicInt) -> _Hub[T]:
-    if h.closed:
+fn _join[T](h: _Hub[T], ch: Channel[_Stamped[T]], next: concurrency.AtomicInt) -> _Hub[T] {
+    if h.closed {
         ch.close()
+    }
     next.store(h.seq)
     h.subs.push(ch)
     return h
+}
 
-fn _publish[T](h: _Hub[T], v: T) -> _Hub[T]:
-    if h.closed:
+fn _publish[T](h: _Hub[T], v: T) -> _Hub[T] {
+    if h.closed {
         panic("send on a closed Broadcast")
+    }
     s := _Stamped(seq=h.seq, v=v)
     h.seq += 1
-    for ch in h.subs:
-        while not ch.try_send(s):
-            match ch.try_recv():
-                ?_: pass
-                None:
+    for ch in h.subs {
+        while not ch.try_send(s) {
+            match ch.try_recv() {
+                ?_ {}
+                None {
                     # The receiver drained its mailbox after the failed `try_send`: send once
                     # more. It fails only on a closed mailbox, so the loop still ends.
                     _ := ch.try_send(s)
                     break
+                }
+            }
+        }
+    }
     return h
+}
 
-fn _close[T](h: _Hub[T]) -> _Hub[T]:
+fn _close[T](h: _Hub[T]) -> _Hub[T] {
     h.closed = true
-    for ch in h.subs:
+    for ch in h.subs {
         ch.close()
+    }
     return h
+}

@@ -11,45 +11,57 @@ import double from xmod_lib
 ANON := "anon"
 START, STEP := (@double(5), 2)
 
-fn next_level() -> int:
+fn next_level() -> int {
     return START + STEP
+}
 
-struct User(Schema, Shaped):
+struct User(Schema, Shaped) {
     @rename("userId")
     id: int
     name: str = ANON
     level: int = next_level()
+}
 
-enum Color(Schema, Shaped):
+enum Color(Schema, Shaped) {
     Red
     Custom(str)
+}
 
 # Its own `read` and `write` win over the derive.
-struct Celsius(Schema):
+struct Celsius(Schema) {
     degrees: int
 
-    fn read(decoder: Decoder) -> Celsius!:
+    fn read(decoder: Decoder) -> Celsius! {
         return ?Celsius(decoder.int()?)
+    }
 
-    fn write(self, encoder: Encoder):
+    fn write(self, encoder: Encoder) {
         encoder.out.int(self.degrees)
+    }
+}
 
 # Two spellings of one type name: the test file declares its own `Point`.
-struct Point(Schema):
+struct Point(Schema) {
     x: int
+}
 
-fn four() -> int:
+fn four() -> int {
     return @double(2)
+}
 
 @macro
-fn _triple(e: std.meta.Expr) -> std.meta.Expr:
+fn _triple(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: 3 * $(e)
+}
 
-fn nine() -> int:
+fn nine() -> int {
     return @_triple(3)
+}
 
-struct Counter:
+struct Counter {
     n: int = @double(4)
 
-    fn twice(self) -> int:
+    fn twice(self) -> int {
         return @double(self.n)
+    }
+}

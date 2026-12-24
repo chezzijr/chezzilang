@@ -3,7 +3,7 @@
 
 import std.iter
 
-fn main():
+fn main() {
     nums := [1, 2, 3, 4, 5]
 
     # take: first n, clamp n > len -> all, clamp n <= 0 -> [].
@@ -23,12 +23,14 @@ fn main():
     print(iter.all(nums, fn(x: int) -> bool: x > 2))
 
     # find: ?(first match) and None.
-    match iter.find(nums, fn(x: int) -> bool: x > 3):
+    match iter.find(nums, fn(x: int) -> bool: x > 3) {
         ?v: print(v)
         None: print("none")
-    match iter.find(nums, fn(x: int) -> bool: x > 99):
+    }
+    match iter.find(nums, fn(x: int) -> bool: x > 99) {
         ?v: print(v)
         None: print("none")
+    }
 
     # flatten: one level of nesting, order-preserving.
     print(List.from_iter(iter.flatten([[1, 2], [3], [4, 5]])))
@@ -37,5 +39,6 @@ fn main():
     words := ["apple", "banana", "cherry"]
     print(iter.any(words, fn(w: str) -> bool: w.starts_with("b")))
     print(iter.all(words, fn(w: str) -> bool: w.len() > 3))
+}
 
 main()

@@ -15,7 +15,7 @@ use grid_cell::{Cell, Expect, run_grid};
 
 const CONC: &str =
     "import std.concurrency\nimport Atomic, AtomicInt, RwShared, Shared from std.concurrency\n";
-const DECLS: &str = "import Eq from std.cmp\nimport Sized from std.collections\nstruct P:\n    x: int\n    f: fn(int) -> int\n    fn get(self) -> int:\n        return self.x\nenum E:\n    A\n    B\n    fn name(self) -> str:\n        return \"e\"\nfn dbl(x: int) -> int:\n    return x * 2\nfn noop():\n    pass\nfn ho() -> int?:\n    return ?1\nfn hr() -> int!str:\n    return ?1\nimport Iterator from std.iter\nfn gen() -> Iterator[int]:\n    yield 1\n    yield 2\nfn probe_origin() -> Location?:\n    return \"x\".origin()\nfn probe_defaults() -> bool:\n    return (1).ne(2) and \"\".is_empty()\n";
+const DECLS: &str = "import Eq from std.cmp\nimport Sized from std.collections\nstruct P {\n    x: int\n    f: fn(int) -> int\n    fn get(self) -> int {\n        return self.x\n    }\n}\nenum E {\n    A\n    B\n    fn name(self) -> str {\n        return \"e\"\n    }\n}\nfn dbl(x: int) -> int {\n    return x * 2\n}\nfn noop() {}\nfn ho() -> int? {\n    return ?1\n}\nfn hr() -> int!str {\n    return ?1\n}\nimport Iterator from std.iter\nfn gen() -> Iterator[int] {\n    yield 1\n    yield 2\n}\nfn probe_origin() -> Location? {\n    return \"x\".origin()\n}\nfn probe_defaults() -> bool {\n    return (1).ne(2) and \"\".is_empty()\n}\n";
 
 /// The kind of an `Obj`, by the name its cells use. Every variant is named; the inline scalars
 /// (`int`, `float`, `bool`, `None`) have no `Obj` and are listed in [`KINDS`] beside these.
@@ -140,7 +140,7 @@ fn receivers() -> Vec<(&'static str, &'static str, &'static str)> {
 
 fn program(setup: &str, body: &str) -> String {
     format!(
-        "{CONC}import std.io\nimport std.net\nimport std.math\n{DECLS}fn main():\n{setup}    r := {body}\n    print(r)\nmain()\n"
+        "{CONC}import std.io\nimport std.net\nimport std.math\n{DECLS}fn main() {{\n{setup}    r := {body}\n    print(r)\n}}\nmain()\n"
     )
 }
 
@@ -356,7 +356,7 @@ fn default_methods_answer() {
             out,
         ));
     }
-    run_grid("method-dispatch", &cells, &[]);
+    run_grid("method-default", &cells, &[]);
 }
 
 /// The text a miss faults with, per kind: `a.nope()` compiled without the checker.
@@ -465,7 +465,7 @@ fn every_granted_method_has_a_table_entry() {
     std::fs::write(
         &entry,
         format!(
-            "{CONC}import std.io\n{DECLS}fn names(x: P):\n{named}w: int? = ?1\nprint(w.unwrap())\n"
+            "{CONC}import std.io\n{DECLS}fn names(x: P) {{\n{named}}}\nw: int? = ?1\nprint(w.unwrap())\n"
         ),
     )
     .unwrap();

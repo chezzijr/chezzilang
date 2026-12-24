@@ -6,15 +6,19 @@
 #   Box[int].make[str]("hi")  — COMBINED: enclosing T + method U (index over the member access)
 #   Box.make[str]("bare")     — bare member-side carrier (the steal: <postfix> DOT IDENT [typeList] (...))
 #   p.first[int, str](1, "x") — instance method multi type-arg + multi value-arg turbofish
-struct Box[T]:
+struct Box[T] {
     val: T
-    fn make[U](x: U) -> Box[U]:
+    fn make[U](x: U) -> Box[U] {
         return Box(x)
+    }
+}
 
-struct Pair:
+struct Pair {
     tag: int
-    fn first[A, B](self, x: A, y: B) -> A:
+    fn first[A, B](self, x: A, y: B) -> A {
         return x
+    }
+}
 
 a := Box[int].make(5)
 b := Box[int].make[str]("hi")

@@ -35,30 +35,37 @@ const PRELUDE: &str = "import std.io as io
 import std.time as time
 import Executor from std.concurrency.executor
 
-fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
+    }
+}
 
-fn close_it(w: io.Writer):
-    match w.close():
-        ?_: pass
+fn close_it(w: io.Writer) {
+    match w.close() {
+        ?_ {}
         !e: panic(e.error())
+    }
+}
 
-fn churn(n: int) -> int:
+fn churn(n: int) -> int {
     s := 0
-    for i in 0..n:
+    for i in 0..n {
         xs := [i, i + 1, i + 2]
         s += xs.len()
+    }
     return s
+}
 ";
 
-const REV: &str = "fn leave_tail(w: io.Writer):
+const REV: &str = "fn leave_tail(w: io.Writer) {
     _ := must(w.write(\"x\".repeat(60000)))
     b := io.buffered(w, 100000)
     _ := must(b.write(\"y\".repeat(7000)))
+}
 
-fn writer(path: str, go: Channel[bool], ready: Channel[bool], done: Channel[str]):
+fn writer(path: str, go: Channel[bool], ready: Channel[bool], done: Channel[str]) {
     w := must(io.create(path))
     _ := go.recv()
     leave_tail(w)
@@ -66,17 +73,21 @@ fn writer(path: str, go: Channel[bool], ready: Channel[bool], done: Channel[str]
     close_it(w)
     ready.send(true)
     done.send(\"writer done\")
+}
 
-fn drain(r: io.Reader) -> int:
+fn drain(r: io.Reader) -> int {
     total := 0
-    while true:
+    while true {
         b := must(r.read_bytes(1000))
-        if b.len() == 0:
+        if b.len() == 0 {
             break
+        }
         total += b.len()
+    }
     return total
+}
 
-fn main():
+fn main() {
     goa := Channel[bool](1)
     gob := Channel[bool](1)
     ready := Channel[bool](2)
@@ -98,34 +109,39 @@ fn main():
     print(done.recv())
     print(done.recv())
     ex.shutdown()
+}
 main()
 ";
 
 /// `@WRAP@` builds the buffered writer over `f`.
-const ORDER: &str = "fn leave(f: io.Writer):
+const ORDER: &str = "fn leave(f: io.Writer) {
     b := @WRAP@
     _ := must(b.write(\"T\"))
+}
 
-fn main():
+fn main() {
     f := must(io.create(\"@FILE@\"))
     leave(f)
     _ := churn(200)
     _ := must(f.write(\"A\"))
     close_it(f)
     print(must(io.read_file(\"@FILE@\")))
+}
 main()
 ";
 
-const CREATE_NO_GC: &str = "fn leave_bytes(path: str, ready: Channel[bool]):
+const CREATE_NO_GC: &str = "fn leave_bytes(path: str, ready: Channel[bool]) {
     w := must(io.create(path))
     _ := must(w.write(\"z\".repeat(100)))
     ready.send(true)
+}
 
-fn writer(path: str, ready: Channel[bool], done: Channel[str]):
+fn writer(path: str, ready: Channel[bool], done: Channel[str]) {
     leave_bytes(path, ready)
     done.send(\"writer done\")
+}
 
-fn main():
+fn main() {
     ready := Channel[bool](1)
     done := Channel[str](1)
     ex := Executor.new(1)
@@ -133,14 +149,17 @@ fn main():
     r := must(io.open(\"@FIFO@\"))
     _ := ready.recv()
     total := 0
-    while total < 100:
+    while total < 100 {
         b := must(r.read_bytes(100))
-        if b.len() == 0:
+        if b.len() == 0 {
             break
+        }
         total += b.len()
+    }
     print(\"reader got\", total)
     print(done.recv())
     ex.shutdown()
+}
 main()
 ";
 

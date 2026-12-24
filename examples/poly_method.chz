@@ -3,48 +3,61 @@
 # small-iteration golden twin of benches/chz/poly_method.chz: pins golden output
 # on the N-way method-call inline cache. Each pass sums 9+8+10+7+0 = 34; prints 34 three times.
 
-protocol Shape:
+protocol Shape {
     fn area(self) -> int
+}
 
-struct Sq(Shape):
+struct Sq(Shape) {
     s: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.s * self.s
+    }
+}
 
-struct Rect(Shape):
+struct Rect(Shape) {
     w: int
     h: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.w * self.h
+    }
+}
 
-struct Tri(Shape):
+struct Tri(Shape) {
     b: int
     hh: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.b * self.hh / 2
+    }
+}
 
-struct Circ(Shape):
+struct Circ(Shape) {
     r: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.r + self.r + 1
+    }
+}
 
-struct Line(Shape):
+struct Line(Shape) {
     len: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return 0
+    }
+}
 
-fn total(shapes: List[Shape]) -> int:
+fn total(shapes: List[Shape]) -> int {
     acc := 0
-    for s in shapes:
+    for s in shapes {
         acc = acc + s.area()
+    }
     return acc
+}
 
-fn main():
+fn main() {
     # Annotated `List[Shape]`: a heterogeneous/protocol collection needs the explicit element type.
     # Without it, refine-on-first-use pins the element to the first push's concrete struct (`Sq`),
     # and a later `Rect`/`Tri`/… push is a type error. The annotation is also clearer to readers.
@@ -55,8 +68,10 @@ fn main():
     shapes.push(Circ(3))    # 7  (fills the 4th way)
     shapes.push(Line(99))   # 0  (5th distinct type -> sticky-generic slow path)
     i := 0
-    while i < 3:
+    while i < 3 {
         print(total(shapes))
         i += 1
+    }
+}
 
 main()

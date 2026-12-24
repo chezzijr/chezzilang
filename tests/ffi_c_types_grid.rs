@@ -83,29 +83,34 @@ int main(void) {
 const PRELUDE: &str = r#"import std.ffi
 import float32, int32 from std.ffi
 
-struct Vector2:
+struct Vector2 {
     x: float32
     y: float32
+}
 
-struct Camera2D:
+struct Camera2D {
     offset: Vector2
     target: Vector2
     rotation: float32
     zoom: float32
+}
 
-struct In:
+struct In {
     a: int32
     b: int32
+}
 
-struct Out:
+struct Out {
     i: In
     c: int32
+}
 
-struct Deep:
+struct Deep {
     o: Out
     d: float
+}
 
-extern "{SO}":
+extern "{SO}" {
     fn f32_add(a: float32, b: float32) -> float32
     fn f32_id(a: float32) -> float32
     fn f32_widen(a: float32) -> float
@@ -118,6 +123,7 @@ extern "{SO}":
     fn deep_sum(d: Deep) -> float
     fn deep_make(a: int32, b: int32, c: int32, d: float) -> Deep
     fn vsum(fmt: str, ...) -> float
+}
 
 "#;
 
@@ -161,7 +167,7 @@ print("va_none", vsum(""))
 /// `f32_alias_cross_module`: an extern declared in a sibling module and called across the module
 /// boundary (TICKET-262: a width type is legal in a C signature, never in an alias body).
 const REAL_DEFS: &str =
-    "import float32 from std.ffi\n\nextern \"libm\":\n    fn sqrtf(x: float32) -> float32\n";
+    "import float32 from std.ffi\n\nextern \"libm\" {\n    fn sqrtf(x: float32) -> float32\n}\n";
 const ALIAS_MAIN: &str = r#"import real_defs
 
 print("f32_alias_cross_module", real_defs.sqrtf(2.0))
@@ -172,17 +178,17 @@ print("f32_alias_cross_module", real_defs.sqrtf(2.0))
 const REJECTS: &[(&str, &str, &str)] = &[
     (
         "str_field",
-        "struct N:\n    name: str\n    k: int32\n\nstruct Out2:\n    n: N\n\nextern \"libm\":\n    fn take2(o: Out2) -> int\n",
+        "struct N {\n    name: str\n    k: int32\n}\n\nstruct Out2 {\n    n: N\n}\n\nextern \"libm\" {\n    fn take2(o: Out2) -> int\n}\n",
         "field 'name' of type 'str' is not C-marshallable",
     ),
     (
         "recursive_struct",
-        "struct Node:\n    v: int32\n    next: Node\n\nextern \"libm\":\n    fn take3(n: Node) -> int\n",
+        "struct Node {\n    v: int32\n    next: Node\n}\n\nextern \"libm\" {\n    fn take3(n: Node) -> int\n}\n",
         "is recursively defined and cannot be C-marshallable",
     ),
     (
         "mutual_recursive_struct",
-        "struct A:\n    b: B\n\nstruct B:\n    a: A\n\nextern \"libm\":\n    fn take4(a: A) -> int\n",
+        "struct A {\n    b: B\n}\n\nstruct B {\n    a: A\n}\n\nextern \"libm\" {\n    fn take4(a: A) -> int\n}\n",
         "is recursively defined and cannot be C-marshallable",
     ),
     (
@@ -212,17 +218,17 @@ const REJECTS: &[(&str, &str, &str)] = &[
     ),
     (
         "ellipsis_outside_extern",
-        "!fn f(a: int, ...):\n    pass\n",
+        "!fn f(a: int, ...) {}\n",
         "only allowed as the last parameter of an extern fn",
     ),
     (
         "ellipsis_not_last",
-        "!extern \"libm\":\n    fn g(..., a: int)\n",
+        "!extern \"libm\" {\n    fn g(..., a: int)\n}\n",
         "must be the last parameter of an extern fn",
     ),
     (
         "named_variadic_in_extern",
-        "!extern \"libm\":\n    fn h(...xs: int)\n",
+        "!extern \"libm\" {\n    fn h(...xs: int)\n}\n",
         "variadic parameters are not supported here",
     ),
 ];

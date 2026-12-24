@@ -10,11 +10,13 @@ import Eq, Hashable from std.cmp
 import std.net
 import std.time
 
-fn msg_of[T](r: T!Error, where_: str) -> str:
-    match r:
-        ?_: assert false, where_ + " must fault"
-        !e: return e.error()
+fn msg_of[T](r: T!Error, where_: str) -> str {
+    match r {
+        ?_ { assert false, where_ + " must fault" }
+        !e { return e.error() }
+    }
     return ""
+}
 
 # ---- rule 3: an AB-BA cycle in ONE task blocks: the one fatal deadlock report ----
 # (plan 2026-11-17) `recover:` cannot catch it, so `tests/cut_release_grid.rs`
@@ -22,17 +24,19 @@ fn msg_of[T](r: T!Error, where_: str) -> str:
 
 # ---- rule 5: what a closure may do inside the box ----
 
-fn via_executor(x: int) -> int:
+fn via_executor(x: int) -> int {
     ex := Executor.new(2)
     ch := ex.submit(fn(_) -> int: 5)
     got := 0
-    match ch.get():
-        ?v: got = v
-        !_: got = -1
+    match ch.get() {
+        ?v { got = v }
+        !_ { got = -1 }
+    }
     ex.shutdown()
     return x + got
+}
 
-test fn executor_submit_and_recv_inside_a_box_closure():
+test fn executor_submit_and_recv_inside_a_box_closure() {
     s := Shared(1)
     s.update(via_executor)
     assert s.get() == 6
@@ -40,45 +44,56 @@ test fn executor_submit_and_recv_inside_a_box_closure():
     w := RwShared(1)
     w.write(via_executor)
     assert w.get() == 6
+}
 
-fn feed(ch: Channel[int], v: int):
+fn feed(ch: Channel[int], v: int) {
     time.sleep_ms(5)
     ch.send(v)
+}
 
-fn wait_for_a_sibling(x: int) -> int:
+fn wait_for_a_sibling(x: int) -> int {
     ch := Channel[int](0)
     got := AtomicInt(0)
-    parallel:
+    parallel {
         spawn feed(ch, 7)
-        spawn:
+        spawn {
             v := ch.recv() else: panic("ch closed")
             got.store(v)
+        }
+    }
     return x + got.load()
+}
 
 # A channel wait and a timed wait inside the closure; the nursery joins inside the box.
-test fn a_wait_inside_a_box_closure_completes():
+test fn a_wait_inside_a_box_closure_completes() {
     s := Shared(1)
     s.update(wait_for_a_sibling)
     assert s.get() == 8
     w := RwShared(1)
     w.write(wait_for_a_sibling)
     assert w.get() == 8
+}
 
-fn count_up(n: int) -> Iterator[int]:
-    for i in 0..n:
+fn count_up(n: int) -> Iterator[int] {
+    for i in 0..n {
         yield i
+    }
+}
 
-fn sum_gen(x: int) -> int:
+fn sum_gen(x: int) -> int {
     total := x
-    for v in count_up(4):
+    for v in count_up(4) {
         total += v
+    }
     g := count_up(3)
-    match g.next():
-        ?v: total += v + 10
-        None: total += 1000
+    match g.next() {
+        ?v { total += v + 10 }
+        None { total += 1000 }
+    }
     return total
+}
 
-test fn a_generator_created_and_advanced_inside_a_box_closure():
+test fn a_generator_created_and_advanced_inside_a_box_closure() {
     s := Shared(0)
     s.update(sum_gen)
     assert s.get() == 16
@@ -86,62 +101,80 @@ test fn a_generator_created_and_advanced_inside_a_box_closure():
     w := RwShared(0)
     w.write(sum_gen)
     assert w.get() == 16
+}
 
-fn one(c: AtomicInt):
+fn one(c: AtomicInt) {
     c.add(1)
+}
 
-fn nursery_body(x: int) -> int:
+fn nursery_body(x: int) -> int {
     c := AtomicInt(0)
-    parallel:
-        for _ in 0..4:
+    parallel {
+        for _ in 0..4 {
             spawn one(c)
+        }
+    }
     return x + c.load()
+}
 
-fn shared_caller(s: Shared[int]):
-    for _ in 0..10:
+fn shared_caller(s: Shared[int]) {
+    for _ in 0..10 {
         s.update(nursery_body)
+    }
+}
 
-fn rw_caller(w: RwShared[int]):
-    for _ in 0..10:
+fn rw_caller(w: RwShared[int]) {
+    for _ in 0..10 {
         w.write(nursery_body)
+    }
+}
 
 # The TICKET-245 cells: a `parallel:` nursery inside the closure, called from three tasks.
-test fn a_parallel_nursery_inside_a_box_closure_from_three_tasks():
+test fn a_parallel_nursery_inside_a_box_closure_from_three_tasks() {
     s := Shared(0)
     w := RwShared(0)
-    parallel:
-        for _ in 0..3:
+    parallel {
+        for _ in 0..3 {
             spawn shared_caller(s)
             spawn rw_caller(w)
+        }
+    }
     assert s.get() == 120
     assert w.get() == 120
     assert s.read(nursery_body) == 124
+}
 
-struct Ctr:
+struct Ctr {
     inc: fn() -> None
     get: fn() -> int
+}
 
-fn make_ctr() -> Ctr:
+fn make_ctr() -> Ctr {
     n := 0
-    fn inc():
+    fn inc() {
         n = n + 1
-    fn get() -> int:
+    }
+    fn get() -> int {
         return n
+    }
     return Ctr(inc, get)
+}
 
 GLOBAL_CTR := make_ctr()
 
-fn read_global_cell(x: int) -> int:
+fn read_global_cell(x: int) -> int {
     return x + GLOBAL_CTR.get()
+}
 
-fn bump_global_cell(x: int) -> int:
+fn bump_global_cell(x: int) -> int {
     GLOBAL_CTR.inc()
     return x
+}
 
 # A closure whose cell a module global also holds: the box closure reads and writes the run's one
 # copy (M3.1), so its read is fresh and its write lands. Go: a locked update that calls a package
 # `var`'s method sees and changes the one counter.
-test fn a_cell_a_module_global_also_holds_reads_fresh_and_a_write_lands():
+test fn a_cell_a_module_global_also_holds_reads_fresh_and_a_write_lands() {
     GLOBAL_CTR.inc()
     before := GLOBAL_CTR.get()
     s := Shared(0)
@@ -153,67 +186,80 @@ test fn a_cell_a_module_global_also_holds_reads_fresh_and_a_write_lands():
     assert s.get() == before + 1
     s.update(bump_global_cell)
     assert GLOBAL_CTR.get() == before + 2
+}
 
 # ---- rule 2 for RwShared collections: a fault in a writer leaves the box serving ----
 
-struct BadKey(Eq, Hashable):
+struct BadKey(Eq, Hashable) {
     k: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return 1
-    fn eq(self, other: BadKey) -> bool:
+    }
+    fn eq(self, other: BadKey) -> bool {
         z := 0
         return self.k / z == other.k
+    }
+}
 
-test fn a_fault_in_a_key_hook_inside_the_box_is_caught_and_the_box_keeps_serving():
+test fn a_fault_in_a_key_hook_inside_the_box_is_caught_and_the_box_keeps_serving() {
     w: RwShared[Map[BadKey, int]] = RwShared({})
     w.write(fn(m): put_bad(m, 1))
     r := recover: w.write(fn(m): put_bad(m, 2))
     assert msg_of(r, "eq hook") == "division by zero"
     assert w.read(fn(m): m.len()) == 1
+}
 
-fn put_bad(m: Map[BadKey, int], k: int) -> Map[BadKey, int]:
+fn put_bad(m: Map[BadKey, int], k: int) -> Map[BadKey, int] {
     m[BadKey(k)] = k
     return m
+}
 
 # ---- rule 10: a slow closure blocks every user of the box ----
 
-fn slow_inc(started: Channel[int], gate: Channel[int], x: int) -> int:
+fn slow_inc(started: Channel[int], gate: Channel[int], x: int) -> int {
     started.send(1)
     _ := gate.recv()
     return x + 1
+}
 
-fn slow_writer(s: Shared[int], started: Channel[int], gate: Channel[int]):
+fn slow_writer(s: Shared[int], started: Channel[int], gate: Channel[int]) {
     s.update(fn(x): slow_inc(started, gate, x))
+}
 
-fn slow_rw_writer(w: RwShared[int], started: Channel[int], gate: Channel[int]):
+fn slow_rw_writer(w: RwShared[int], started: Channel[int], gate: Channel[int]) {
     w.write(fn(x): slow_inc(started, gate, x))
+}
 
 # A reader beside a slow writer WAITS and then sees the new value. M3.3: a `str` takes no guard (Go's
 # `fmt` takes no lock): it shows the box's slot as it is, the old value while the writer's closure
 # runs (Go `print/main.go`: `print_beside_writer 0`, `locked_read_waits 1`).
-test fn a_reader_waits_for_a_slow_writer_and_a_print_does_not():
+test fn a_reader_waits_for_a_slow_writer_and_a_print_does_not() {
     s := Shared(0)
     w := RwShared(0)
     started := Channel[int](2)
     gate := Channel[int](2)
     shown := Channel[List[str]](1)
-    parallel:
+    parallel {
         spawn slow_writer(s, started, gate)
         spawn slow_rw_writer(w, started, gate)
-        spawn:
+        spawn {
             _ := started.recv()
             _ := started.recv()
             before := ["{s}", "{w}"]
             gate.send(1)
             gate.send(1)
             shown.send(before + ["{s.get()}", "{w.get()}", "{w.read(fn(x): x)}"])
+        }
+    }
     got := shown.recv() else: panic("shown closed")
     assert got == ["Shared(0)", "RwShared(0)", "1", "1", "1"], "{got}"
+}
 
-struct Pair:
+struct Pair {
     other: Shared[Pair?]
+}
 
-test fn two_boxes_that_hold_each_other_print_with_a_cycle_marker():
+test fn two_boxes_that_hold_each_other_print_with_a_cycle_marker() {
     a: Shared[Pair?] = Shared(None)
     b: Shared[Pair?] = Shared(None)
     a.set(?Pair(b))
@@ -221,72 +267,93 @@ test fn two_boxes_that_hold_each_other_print_with_a_cycle_marker():
     text := "{[a, b]}"
     assert text.contains("Shared(...)"), text
     assert text.starts_with("[Shared(Pair(other=Shared(Pair(other=Shared(...)")
+}
 
 # ---- rule 5: a socket wait inside a box closure (loopback only) ----
 # The closure accepts, then reads one byte the sibling writes only after the accept: both the
 # accept and the read are socket waits made inside the box closure. The listener and the channel
 # cross into the box as captures (handles keep their identity).
 
-fn feed_one(addr: str, go: Channel[int]):
-    match net.connect(addr):
-        ?c:
+fn feed_one(addr: str, go: Channel[int]) {
+    match net.connect(addr) {
+        ?c {
             _ := go.recv()
-            match c.write("7"):
+            match c.write("7") {
                 ?_: c.close()
                 !e: panic(e.error())
+            }
+        }
         !e: panic(e.error())
+    }
+}
 
-fn take_one(ln: net.Listener, go: Channel[int]) -> int:
-    match ln.accept():
-        ?peer:
+fn take_one(ln: net.Listener, go: Channel[int]) -> int {
+    match ln.accept() {
+        ?peer {
             go.send(1)
-            match peer.read(1):
-                ?t:
+            match peer.read(1) {
+                ?t {
                     peer.close()
-                    if t == "7":
+                    if t == "7" {
                         return 7
+                    }
                     return -1
-                !_: return -2
-        !_: return -3
+                }
+                !_ { return -2 }
+            }
+        }
+        !_ { return -3 }
+    }
     return -4
+}
 
-fn listen_local() -> net.Listener:
-    match net.listen("127.0.0.1:0"):
-        ?ln: return ln
+fn listen_local() -> net.Listener {
+    match net.listen("127.0.0.1:0") {
+        ?ln { return ln }
         !e: panic(e.error())
+    }
+}
 
-fn addr_of(ln: net.Listener) -> str:
-    match ln.addr():
-        ?a: return a
+fn addr_of(ln: net.Listener) -> str {
+    match ln.addr() {
+        ?a { return a }
         !e: panic(e.error())
+    }
+}
 
-test fn a_socket_wait_inside_a_shared_update_closure_completes():
+test fn a_socket_wait_inside_a_shared_update_closure_completes() {
     ln := listen_local()
     go := Channel[int](1)
     s := Shared(10)
-    parallel:
+    parallel {
         spawn feed_one(addr_of(ln), go)
         s.update(fn(x): x + take_one(ln, go))
+    }
     ln.close()
     assert s.get() == 17
+}
 
-test fn a_socket_wait_inside_a_shared_read_closure_completes():
+test fn a_socket_wait_inside_a_shared_read_closure_completes() {
     ln := listen_local()
     go := Channel[int](1)
     s := Shared(10)
     got := 0
-    parallel:
+    parallel {
         spawn feed_one(addr_of(ln), go)
         got = s.read(fn(x): x + take_one(ln, go))
+    }
     ln.close()
     assert got == 17 and s.get() == 10
+}
 
-test fn a_socket_wait_inside_a_rwshared_write_closure_completes():
+test fn a_socket_wait_inside_a_rwshared_write_closure_completes() {
     ln := listen_local()
     go := Channel[int](1)
     s := RwShared(10)
-    parallel:
+    parallel {
         spawn feed_one(addr_of(ln), go)
         s.write(fn(x): x + take_one(ln, go))
+    }
     ln.close()
     assert s.get() == 17
+}

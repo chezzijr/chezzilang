@@ -8,32 +8,40 @@
 # (which dispatch to `compare`) and call `.compare()` on its values.
 
 import Comparable, Eq from std.cmp
-struct Point(Comparable, Eq):
+struct Point(Comparable, Eq) {
     x: int
     y: int
 
-    fn compare(self, other: Point) -> int:
+    fn compare(self, other: Point) -> int {
         return (self.x + self.y) - (other.x + other.y)
+    }
 
-    fn eq(self, other: Point) -> bool:
+    fn eq(self, other: Point) -> bool {
         return self.compare(other) == 0
+    }
 
-    fn label(self) -> str:
+    fn label(self) -> str {
         return "({self.x}, {self.y})"
+    }
+}
 
 # Generic, bounded: works for any Comparable type.
-fn max[T: Comparable](a: T, b: T) -> T:
-    if a < b:
+fn max[T: Comparable](a: T, b: T) -> T {
+    if a < b {
         return b
+    }
     return a
+}
 
 # Generic, unbounded: a pure pass-through, works for any type.
-fn first[T](a: T, b: T) -> T:
+fn first[T](a: T, b: T) -> T {
     return a
+}
 
 # Calls a protocol method on a bound type parameter.
-fn cmp[T: Comparable](a: T, b: T) -> int:
+fn cmp[T: Comparable](a: T, b: T) -> int {
     return a.compare(b)
+}
 
 # max over primitives (int satisfies Comparable intrinsically)
 print(max(3, 7))

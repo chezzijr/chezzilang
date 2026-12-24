@@ -7,55 +7,73 @@ import std.os
 import std.fs
 import std.io
 
-test fn cpu_count_is_positive():
+test fn cpu_count_is_positive() {
     assert os.cpu_count() >= 1, "{os.cpu_count()}"
+}
 
-test fn which_finds_sh_and_misses_an_unknown_name():
-    match os.which("sh"):
-        ?p: assert p.str().len() > 0, "which('sh') returned an empty path"
-        None: assert false, "which('sh') must find the shell"
-    match os.which("no-such-chz-command-xyz"):
-        ?p: assert false, "which found a command that does not exist: {p}"
-        None: pass
+test fn which_finds_sh_and_misses_an_unknown_name() {
+    match os.which("sh") {
+        ?p { assert p.str().len() > 0, "which('sh') returned an empty path" }
+        None { assert false, "which('sh') must find the shell" }
+    }
+    match os.which("no-such-chz-command-xyz") {
+        ?p { assert false, "which found a command that does not exist: {p}" }
+        None {}
+    }
+}
 
-test fn ids_and_parent_are_non_negative():
+test fn ids_and_parent_are_non_negative() {
     assert os.uid() >= 0
     assert os.gid() >= 0
     assert os.getppid() > 0, "{os.getppid()}"
+}
 
-test fn username_is_an_option():
-    match os.username():
-        ?_: pass
-        None: pass
+test fn username_is_an_option() {
+    match os.username() {
+        ?_ {}
+        None {}
+    }
+}
 
-test fn which_requires_a_real_execute_permission():
-    match fs.tempdir("chz-which-"):
-        ?d:
+test fn which_requires_a_real_execute_permission() {
+    match fs.tempdir("chz-which-") {
+        ?d {
             defer fs.remove_dir_all(d)
             p := d.str() + "/tool"
-            match io.write_file(p, "#!/bin/sh\nexit 0\n"):
-                ?_: pass
-                !e: assert false, "write: " + e.error()
-            match fs.chmod(p, 0o644):
-                ?_: pass
-                !e: assert false, "chmod: " + e.error()
-            match os.which(p):
-                ?q: assert false, "a non-executable file must not be found, got {q}"
-                None: pass
-            match fs.chmod(p, 0o755):
-                ?_: pass
-                !e: assert false, "chmod: " + e.error()
-            match os.which(p):
-                ?q: assert q.str() == p, "which found {q}, want {p}"
-                None: assert false, "an executable file must be found"
-        !e: assert false, "tempdir: " + e.error()
+            match io.write_file(p, "#!/bin/sh\nexit 0\n") {
+                ?_ {}
+                !e { assert false, "write: " + e.error() }
+            }
+            match fs.chmod(p, 0o644) {
+                ?_ {}
+                !e { assert false, "chmod: " + e.error() }
+            }
+            match os.which(p) {
+                ?q { assert false, "a non-executable file must not be found, got {q}" }
+                None {}
+            }
+            match fs.chmod(p, 0o755) {
+                ?_ {}
+                !e { assert false, "chmod: " + e.error() }
+            }
+            match os.which(p) {
+                ?q { assert q.str() == p, "which found {q}, want {p}" }
+                None { assert false, "an executable file must be found" }
+            }
+        }
+        !e { assert false, "tempdir: " + e.error() }
+    }
+}
 
-test fn setenv_and_unsetenv_use_the_same_map():
+test fn setenv_and_unsetenv_use_the_same_map() {
     os.setenv("CHZ_P1_ENV", "yes")
-    match os.env("CHZ_P1_ENV"):
-        ?v: assert v == "yes", v
-        None: assert false, "setenv did not reach env"
+    match os.env("CHZ_P1_ENV") {
+        ?v { assert v == "yes", v }
+        None { assert false, "setenv did not reach env" }
+    }
     os.unsetenv("CHZ_P1_ENV")
-    match os.env("CHZ_P1_ENV"):
-        ?v: assert false, "unsetenv left {v}"
-        None: pass
+    match os.env("CHZ_P1_ENV") {
+        ?v { assert false, "unsetenv left {v}" }
+        None {}
+    }
+}

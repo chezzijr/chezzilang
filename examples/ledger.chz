@@ -6,62 +6,80 @@
 # a ranked report, and list/`if` comprehensions for the summary. Fully deterministic.
 
 # `defer` targets a function/method call, so wrap the built-in `print`.
-fn note(msg: str):
+fn note(msg: str) {
     print(msg)
+}
 
-enum Txn:
+enum Txn {
     Deposit(str, int)     # (account name, amount)
     Withdraw(str, int)
+}
 
-struct Account:
+struct Account {
     name: str
     balance: int
+}
 
 # Apply one transaction, mutating the account in place. Overdrafts and unknown accounts are an error.
-fn apply(accounts: Map[str, Account], t: Txn) -> str!:
-    match t:
-        Txn.Deposit(who, amt):
-            match accounts.get(who):
-                None: return !"no account '{who}'"
-                ?acc:
+fn apply(accounts: Map[str, Account], t: Txn) -> str! {
+    match t {
+        Txn.Deposit(who, amt) {
+            match accounts.get(who) {
+                None { return !"no account '{who}'" }
+                ?acc {
                     acc.balance += amt
                     return ?"{who} +{amt} -> {acc.balance}"
-        Txn.Withdraw(who, amt):
-            match accounts.get(who):
-                None: return !"no account '{who}'"
-                ?acc:
-                    if amt > acc.balance:
+                }
+            }
+        }
+        Txn.Withdraw(who, amt) {
+            match accounts.get(who) {
+                None { return !"no account '{who}'" }
+                ?acc {
+                    if amt > acc.balance {
                         return !"{who} overdraft: have {acc.balance}, need {amt}"
+                    }
                     acc.balance -= amt
                     return ?"{who} -{amt} -> {acc.balance}"
+                }
+            }
+        }
+    }
+}
 
 # Run the batch. A `defer` guarantees the closing line prints however the loop exits.
-fn run(accounts: Map[str, Account], txns: List[Txn]):
+fn run(accounts: Map[str, Account], txns: List[Txn]) {
     defer note("-- books closed --")
     print("-- transactions --")
-    for t in txns:
-        match apply(accounts, t):
+    for t in txns {
+        match apply(accounts, t) {
             ?msg: print(msg)
             !e:  print("REJECTED: {e.error()}")
+        }
+    }
+}
 
 # Summary report: total, a balance-descending ranking, and a guarded comprehension.
-fn report(accounts: Map[str, Account]):
+fn report(accounts: Map[str, Account]) {
     print("-- report --")
     balances := [v.balance for k, v in accounts]
     print("total: {balances.sum()}")
 
     accs := [v for k, v in accounts]
     accs.sort_by(fn(a: Account, b: Account) -> int: b.balance - a.balance)
-    for a in accs:
+    for a in accs {
         print("{a.name}: {a.balance}")
+    }
 
     below := [a.name for a in accs if a.balance < 100]
     print("below 100: {below}")
+}
 
-fn main():
+fn main() {
     accounts := {"alice": Account("alice", 100), "bob": Account("bob", 50), "carol": Account("carol", 0)}
     txns := [Txn.Deposit("alice", 50), Txn.Withdraw("bob", 20), Txn.Withdraw("carol", 10), Txn.Deposit("carol", 200), Txn.Withdraw("alice", 999), Txn.Deposit("dave", 5)]
     run(accounts, txns)
     report(accounts)
+}
 
 main()

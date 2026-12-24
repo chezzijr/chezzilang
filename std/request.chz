@@ -34,13 +34,14 @@
 
 # The response to an HTTP request: `status`, raw `body` bytes and `headers`.
 # A text body is `body.decode()` (strict) or `body.decode_lossy()` (display only).
-native struct ClientResponse:
+native struct ClientResponse {
     # HTTP status code
     status: int
     # raw response body bytes
     body: bytes
     # response headers, names lowercased
     headers: Map[str, str]
+}
 
 # a GET of `url` (`!e` on a transport error; a non-2xx status is a normal `ClientResponse`)
 native fn get(url: str, timeout_ms: int = 0) -> ClientResponse!

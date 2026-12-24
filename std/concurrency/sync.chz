@@ -18,74 +18,92 @@ import std.time
 # the box's guard: the first caller fills `Ready(v)`, the others see it and return the same value. A
 # fault in the initializer leaves the state `Empty` (the closure did not return), so a later `get`
 # retries. The value is shared by handle, as every value is (M3.4).
-enum _OnceState[T]:
+enum _OnceState[T] {
     Empty
     Ready(T)
+}
 
-fn _once_empty[T]() -> _OnceState[T]:
+fn _once_empty[T]() -> _OnceState[T] {
     return _OnceState.Empty
+}
 
-fn _once_get[T](s: _OnceState[T], f: fn() -> T) -> _OnceState[T]:
-    match s:
-        _OnceState.Ready(_): return s
-        _OnceState.Empty: return _OnceState.Ready(f())
+fn _once_get[T](s: _OnceState[T], f: fn() -> T) -> _OnceState[T] {
+    match s {
+        _OnceState.Ready(_) { return s }
+        _OnceState.Empty { return _OnceState.Ready(f()) }
+    }
+}
 
 # A value initialized at most once, shared across tasks.
-struct Once[T]:
+struct Once[T] {
     _f: fn() -> T
     _state: concurrency.Shared[_OnceState[T]]
 
     # `Once[T].new(init)` (or `Once.new(init)` with the type on the binding). `init` runs on the first
     # `get`, in the calling task, under the box guard.
-    fn new(f: fn() -> T) -> Once[T]:
+    fn new(f: fn() -> T) -> Once[T] {
         return Once(_f=f, _state=concurrency.Shared(_once_empty[T]()))
+    }
 
     # The initialized value. The first call runs `f`; every later call returns the same value.
-    fn get(self) -> T:
+    fn get(self) -> T {
         # Fast path: after initialization every `get` is a read, not a write-guard round trip.
-        match self._state.get():
-            _OnceState.Ready(v): return v
-            _OnceState.Empty: pass
+        match self._state.get() {
+            _OnceState.Ready(v) { return v }
+            _OnceState.Empty {}
+        }
         self._state.update(fn(s: _OnceState[T]) -> _OnceState[T]: _once_get(s, self._f))
-        match self._state.get():
-            _OnceState.Ready(v): return v
+        match self._state.get() {
+            _OnceState.Ready(v) { return v }
             _OnceState.Empty: panic("Once.get: initializer did not complete")
+        }
+    }
+}
 
 # A semaphore limiting how many tasks are inside the guarded section at once.
 # acquire takes a permit (blocking while none is free), release returns one, and with
 # releases on every exit. `n == 0` blocks every acquire; `n < 0` faults at construction.
-struct Semaphore:
+struct Semaphore {
     _permits: Channel[bool]
 
     # Create a semaphore with `n` permits.
-    fn new(n: int) -> Semaphore:
-        if n < 0:
+    fn new(n: int) -> Semaphore {
+        if n < 0 {
             panic("Semaphore.new: n must be >= 0, got {n}")
+        }
         ch := Channel[bool]()
-        for _ in 0..n:
+        for _ in 0..n {
             ch.send(true)
+        }
         return Semaphore(_permits=ch)
+    }
 
     # Take one permit. Blocks while none is free.
-    fn acquire(self):
+    fn acquire(self) {
         _ := self._permits.recv() else: panic("Semaphore: internal channel closed")
+    }
 
     # Take one permit if one is free. Never blocks.
-    fn try_acquire(self) -> bool:
-        match self._permits.try_recv():
-            ?_: return true
-            None: return false
+    fn try_acquire(self) -> bool {
+        match self._permits.try_recv() {
+            ?_ { return true }
+            None { return false }
+        }
+    }
 
     # Return one permit. The count may exceed `n` if called without a matching acquire; do not.
-    fn release(self):
+    fn release(self) {
         self._permits.send(true)
+    }
 
     # Acquire, run `f`, release on every exit. `f` is `fn() -> R` (a named function value or a
     # single-expression closure; the language has no multi-statement closure literal).
-    fn with[R](self, f: fn() -> R) -> R:
+    fn with[R](self, f: fn() -> R) -> R {
         self.acquire()
         defer self.release()
         return f()
+    }
+}
 
 # ============================================================================
 # Event — a resettable signal every task can wait on.
@@ -97,103 +115,130 @@ struct Semaphore:
 # waiter list and sends one `true` to each channel under the guard; the channels are unbounded, so the
 # send never blocks. A waiter that was already signalled still returns if a later `clear` runs
 # (`threading.Event`'s rule: set wakes the current waiters, clear only affects future ones).
-struct _EventState:
+struct _EventState {
     flag: bool
     waiters: List[Channel[bool]]
+}
 
-fn _event_set(s: _EventState) -> _EventState:
+fn _event_set(s: _EventState) -> _EventState {
     s.flag = true
-    for ch in s.waiters:
+    for ch in s.waiters {
         ch.send(true)
+    }
     s.waiters = []
     return s
+}
 
-fn _event_clear(s: _EventState) -> _EventState:
+fn _event_clear(s: _EventState) -> _EventState {
     s.flag = false
     return s
+}
 
-fn _event_wait(s: _EventState, ch: Channel[bool]) -> _EventState:
-    if not s.flag:
+fn _event_wait(s: _EventState, ch: Channel[bool]) -> _EventState {
+    if not s.flag {
         s.waiters.push(ch)
+    }
     return s
+}
 
 # A resettable event flag that tasks can wait on.
-struct Event:
+struct Event {
     _st: concurrency.Shared[_EventState]
 
     # Create an unset event.
-    fn new() -> Event:
+    fn new() -> Event {
         return Event(_st=concurrency.Shared(_EventState(flag=false, waiters=[])))
+    }
 
     # Wake every current waiter and remember the set state for later waiters. Idempotent.
-    fn set(self):
+    fn set(self) {
         self._st.update(_event_set)
+    }
 
     # Clear the remembered state. A waiter already woken by `set` still returns.
-    fn clear(self):
+    fn clear(self) {
         self._st.update(_event_clear)
+    }
 
     # Block until the event is set (or already is). A `set` that races the call is not lost.
-    fn wait_until_set(self):
+    fn wait_until_set(self) {
         ch := Channel[bool]()
         self._st.update(fn(s: _EventState) -> _EventState: _event_wait(s, ch))
-        if self._st.get().flag:
+        if self._st.get().flag {
             return
+        }
         _ := ch.recv() else: panic("Event: waiter channel closed")
+    }
 
     # True when the event is currently set.
-    fn is_set(self) -> bool:
+    fn is_set(self) -> bool {
         return self._st.get().flag
+    }
+}
 
 # A periodic ticker delivering one tick per `ms` milliseconds.
 # A slow reader drops ticks rather than buffering them. Stop it with stop(), usually
 # through `defer t.stop()`; tick() then returns false.
-struct Ticker:
+struct Ticker {
     _ticks: Channel[bool]
     _stop: Channel[bool]
 
     # `Ticker.new(ms)` / `time.ticker(ms)` with `ms > 0`; `ms <= 0` faults.
-    fn new(ms: int) -> Ticker:
-        if ms <= 0:
+    fn new(ms: int) -> Ticker {
+        if ms <= 0 {
             panic("Ticker.new: ms must be > 0, got {ms}")
+        }
         t := Ticker(_ticks=Channel[bool](1), _stop=Channel[bool]())
         spawn _tick_loop(ms, t._ticks, t._stop)
         return t
+    }
 
     # Block for the next tick: true, or false once `stop` has ended the ticker.
-    fn tick(self) -> bool:
-        match self._ticks.recv():
-            ?_: return true
-            !_: return false
+    fn tick(self) -> bool {
+        match self._ticks.recv() {
+            ?_ { return true }
+            !_ { return false }
+        }
+    }
 
     # Stop the daemon. Idempotent. A tick already queued before `stop` may still be returned once.
-    fn stop(self):
+    fn stop(self) {
         self._stop.close()
+    }
+}
 
-fn _tick_loop(ms: int, ticks: Channel[bool], stop: Channel[bool]):
-    while true:
-        wait:
-            _ := stop.recv():
+fn _tick_loop(ms: int, ticks: Channel[bool], stop: Channel[bool]) {
+    while true {
+        wait {
+            _ := stop.recv() {
                 ticks.close()
                 return
-            _ := time.timer(ms).recv():
+            }
+            _ := time.timer(ms).recv() {
                 _ := ticks.try_send(true)
+            }
+        }
+    }
+}
 
 # ============================================================================
 # memoize1 — functools.cache-style result caching over one shared map.
 # ============================================================================
 # Cache lookup-or-compute, split out because a closure body is a single expression: the returned
 # wrapper delegates here so it can do the `T?` match + compute + store.
-fn _memo_get[K: Hashable, V](shared: concurrency.RwShared[Map[K, V]], f: fn(K) -> V, k: K) -> V:
-    match shared._get_key(k):
-        ?v:
+fn _memo_get[K: Hashable, V](shared: concurrency.RwShared[Map[K, V]], f: fn(K) -> V, k: K) -> V {
+    match shared._get_key(k) {
+        ?v {
             return v
-        None:
-            pass
+        }
+        None {}
+    }
     return shared._get_or_insert(k, f(k))
+}
 
 # Wrap `f` so each distinct argument is computed once and cached. Returns a fn with the same
 # signature as `f`.
-fn memoize1[K: Hashable, V](f: fn(K) -> V) -> fn(K) -> V:
+fn memoize1[K: Hashable, V](f: fn(K) -> V) -> fn(K) -> V {
     shared: concurrency.RwShared[Map[K, V]] = concurrency.RwShared({})
     return fn(k: K) -> V: _memo_get(shared, f, k)
+}

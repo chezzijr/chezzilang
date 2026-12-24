@@ -9,14 +9,14 @@ use super::*;
 /// too — byte-identical against a literal golden.
 #[test]
 fn vm_panic_under_recover_yields_err_with_message() {
-    let src = "fn main():\n    r: int! = recover:\n        panic(\"boom\")\n    match r:\n        ?v: print(\"ok: {v}\")\n        !e: print(\"recovered: {e.error()}\")\nmain()\n";
+    let src = "fn main() {\n    r: int! = recover {\n        panic(\"boom\")\n    }\n    match r {\n        ?v: print(\"ok: {v}\")\n        !e: print(\"recovered: {e.error()}\")\n    }\n}\nmain()\n";
     assert_eq!(run(src), "recovered: boom\n");
 }
 
 /// An uncaught `panic(msg)` aborts with that message (run_capture returns Err), same as overflow.
 #[test]
 fn vm_panic_uncaught_returns_runtime_error() {
-    let src = "fn main():\n    panic(\"kaboom\")\nmain()\n";
+    let src = "fn main() {\n    panic(\"kaboom\")\n}\nmain()\n";
     let err = run_capture(src).expect_err("uncaught panic should fault");
     assert_eq!(err.message, "kaboom");
 }
@@ -24,7 +24,7 @@ fn vm_panic_uncaught_returns_runtime_error() {
 /// `defer`s run during the VM panic unwind.
 #[test]
 fn vm_panic_runs_defers_during_unwind() {
-    let src = "fn log(m: str):\n    print(m)\nfn risky():\n    defer log(\"cleanup ran\")\n    panic(\"kaboom\")\nfn main():\n    r := recover:\n        risky()\n    match r:\n        ?v: print(\"ok\")\n        !e: print(\"recovered: {e.error()}\")\nmain()\n";
+    let src = "fn log(m: str) {\n    print(m)\n}\nfn risky() {\n    defer log(\"cleanup ran\")\n    panic(\"kaboom\")\n}\nfn main() {\n    r := recover {\n        risky()\n    }\n    match r {\n        ?v: print(\"ok\")\n        !e: print(\"recovered: {e.error()}\")\n    }\n}\nmain()\n";
     assert_eq!(run(src), "cleanup ran\nrecovered: kaboom\n");
 }
 
@@ -34,7 +34,7 @@ fn vm_panic_runs_defers_during_unwind() {
 /// handle crosses as a SHARED `Arc` core (not a deep-copy), so both reach the one box.
 #[test]
 fn rwshared_mutation_from_spawn_is_observed_by_parent() {
-    let src = "import RwShared from std.concurrency\nfn bump(r: RwShared[int]):\n    r.write(fn(x): x + 1)\nfn main():\n    r := RwShared(0)\n    parallel:\n        spawn bump(r)\n    print(r.get())\nmain()\n";
+    let src = "import RwShared from std.concurrency\nfn bump(r: RwShared[int]) {\n    r.write(fn(x): x + 1)\n}\nfn main() {\n    r := RwShared(0)\n    parallel {\n        spawn bump(r)\n    }\n    print(r.get())\n}\nmain()\n";
     assert_eq!(run_capture(src).expect("vm run"), "1\n");
 }
 
@@ -42,8 +42,9 @@ fn rwshared_mutation_from_spawn_is_observed_by_parent() {
 
 #[test]
 fn vm_channel_send_after_close_faults() {
-    let err =
-        run_err("fn main():\n    ch := Channel[int]()\n    ch.close()\n    ch.send(1)\nmain()\n");
+    let err = run_err(
+        "fn main() {\n    ch := Channel[int]()\n    ch.close()\n    ch.send(1)\n}\nmain()\n",
+    );
     assert!(err.contains("send on a closed channel"), "{err}");
 }
 
@@ -51,7 +52,7 @@ fn vm_channel_send_after_close_faults() {
 
 #[test]
 fn vm_wait_picks_first_ready_arm_in_source_order() {
-    let src = "fn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    a.send(1)\n    b.send(2)\n    wait:\n        v := a.recv():\n            x := v else: panic(\"a closed\")\n            print(10 + x)\n        w := b.recv():\n            y := w else: panic(\"b closed\")\n            print(20 + y)\nmain()\n";
+    let src = "fn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    a.send(1)\n    b.send(2)\n    wait {\n        v := a.recv() {\n            x := v else: panic(\"a closed\")\n            print(10 + x)\n        }\n        w := b.recv() {\n            y := w else: panic(\"b closed\")\n            print(20 + y)\n        }\n    }\n}\nmain()\n";
     assert_eq!(run(src), "11\n");
 }
 
@@ -60,25 +61,25 @@ fn vm_wait_picks_first_ready_arm_in_source_order() {
 /// `<-closed`). The value on `b` stays queued.
 #[test]
 fn vm_wait_picks_closed_empty_arm_first_in_source_order() {
-    let src = "fn main():\n    a := Channel[int]()\n    b := Channel[int](1)\n    a.close()\n    b.send(9)\n    wait:\n        v := a.recv():\n            match v:\n                ?x: print(\"a {x}\")\n                !e: print(\"a {e.error()}\")\n        w := b.recv(): print(\"b {w}\")\n    print(b.len())\nmain()\n";
+    let src = "fn main() {\n    a := Channel[int]()\n    b := Channel[int](1)\n    a.close()\n    b.send(9)\n    wait {\n        v := a.recv() {\n            match v {\n                ?x: print(\"a {x}\")\n                !e: print(\"a {e.error()}\")\n            }\n        }\n        w := b.recv(): print(\"b {w}\")\n    }\n    print(b.len())\n}\nmain()\n";
     assert_eq!(run(src), "a receiving on a closed channel\n1\n");
 }
 
 #[test]
 fn vm_wait_runs_else_when_nothing_ready() {
-    let src = "fn main():\n    ch := Channel[int]()\n    wait:\n        v := ch.recv(): print(v)\n        else: print(0)\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    wait {\n        v := ch.recv(): print(v)\n        else: print(0)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "0\n");
 }
 
 #[test]
 fn vm_wait_assign_arm_mutates_outer_lvalue() {
-    let src = "fn main():\n    ch := Channel[int]()\n    ch.send(5)\n    n: int!RecvError = ?0\n    wait:\n        n = ch.recv(): print(n)\n    print(n)\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    ch.send(5)\n    n: int!RecvError = ?0\n    wait {\n        n = ch.recv(): print(n)\n    }\n    print(n)\n}\nmain()\n";
     assert_eq!(run(src), "5\n5\n");
 }
 
 #[test]
 fn vm_wait_timer_arm_fires() {
-    let src = "import timer from std.time\nfn main():\n    t := timer(1)\n    wait:\n        _ := t.recv(): print(\"tick\")\nmain()\n";
+    let src = "import timer from std.time\nfn main() {\n    t := timer(1)\n    wait {\n        _ := t.recv(): print(\"tick\")\n    }\n}\nmain()\n";
     assert_eq!(run(src), "tick\n");
 }
 
@@ -86,7 +87,7 @@ fn vm_wait_timer_arm_fires() {
 #[test]
 fn vm_wait_lone_closed_arm_binds_recv_error() {
     let out = run(
-        "fn main():\n    ch := Channel[int]()\n    ch.close()\n    wait:\n        v := ch.recv(): print(v)\nmain()\n",
+        "fn main() {\n    ch := Channel[int]()\n    ch.close()\n    wait {\n        v := ch.recv(): print(v)\n    }\n}\nmain()\n",
     );
     assert_eq!(out, "!RecvError()\n");
 }
@@ -97,14 +98,14 @@ fn vm_wait_lone_closed_arm_binds_recv_error() {
 #[test]
 fn vm_wait_every_arm_off_no_else_faults_in_every_context() {
     const OFF: &str = "every arm is off (its guard is false) and there is no else";
-    let wait = "    a := Channel[int](1)\n    a.send(1)\n    wait:\n        v := a.recv() if n > 0: print(v)\n        a.send(2) if n > 0: print(2)\n    return 0\n";
+    let wait = "    a := Channel[int](1)\n    a.send(1)\n    wait {\n        v := a.recv() if n > 0: print(v)\n        a.send(2) if n > 0: print(2)\n    }\n    return 0\n";
     for call in [
         "_ := op(0)\n",
-        "parallel:\n    spawn:\n        _ := op(0)\n",
-        "parallel:\n    spawn:\n        _ := [0].map(op)\n",
+        "parallel {\n    spawn {\n        _ := op(0)\n    }\n}\n",
+        "parallel {\n    spawn {\n        _ := [0].map(op)\n    }\n}\n",
         "_ := [0].map(op)\n",
     ] {
-        let src = format!("fn op(n: int) -> int:\n{wait}{call}");
+        let src = format!("fn op(n: int) -> int {{\n{wait}}}\n{call}");
         let err = run_err(&src);
         assert!(err.contains(OFF), "{call}: {err}");
         assert!(!err.contains("closed"), "{call}: {err}");
@@ -115,12 +116,12 @@ fn vm_wait_every_arm_off_no_else_faults_in_every_context() {
 /// `!RecvError`), at the top level and in a nursery task; no fault.
 #[test]
 fn vm_wait_all_closed_multi_arm_takes_the_first_arm() {
-    let wait = "    wait:\n        v := a.recv():\n            match v:\n                ?x: print(\"a {x}\")\n                !e: print(\"a {e.error()}\")\n        w := b.recv(): print(\"b {w}\")\n";
+    let wait = "    wait {\n        v := a.recv() {\n            match v {\n                ?x: print(\"a {x}\")\n                !e: print(\"a {e.error()}\")\n            }\n        }\n        w := b.recv(): print(\"b {w}\")\n    }\n";
     let top = format!(
-        "fn w(a: Channel[int], b: Channel[int]):\n{wait}fn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    a.close()\n    b.close()\n    w(a, b)\nmain()\n"
+        "fn w(a: Channel[int], b: Channel[int]) {{\n{wait}}}\nfn main() {{\n    a := Channel[int]()\n    b := Channel[int]()\n    a.close()\n    b.close()\n    w(a, b)\n}}\nmain()\n"
     );
     let task = format!(
-        "fn w(a: Channel[int], b: Channel[int]):\n{wait}fn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    a.close()\n    b.close()\n    parallel:\n        spawn w(a, b)\nmain()\n"
+        "fn w(a: Channel[int], b: Channel[int]) {{\n{wait}}}\nfn main() {{\n    a := Channel[int]()\n    b := Channel[int]()\n    a.close()\n    b.close()\n    parallel {{\n        spawn w(a, b)\n    }}\n}}\nmain()\n"
     );
     for src in [top, task] {
         assert_eq!(run(&src), "a receiving on a closed channel\n", "{src}");
@@ -130,7 +131,7 @@ fn vm_wait_all_closed_multi_arm_takes_the_first_arm() {
 #[test]
 fn vm_wait_live_empty_no_else_top_level_deadlocks() {
     let e = run_capture(
-        "fn main():\n    ch := Channel[int]()\n    wait:\n        v := ch.recv(): print(v)\nmain()\n",
+        "fn main() {\n    ch := Channel[int]()\n    wait {\n        v := ch.recv(): print(v)\n    }\n}\nmain()\n",
     )
     .expect_err("expected the deadlock report");
     // Go twin: `select` on one empty channel in main, fatal, all asleep.
@@ -142,7 +143,7 @@ fn vm_wait_live_empty_no_else_top_level_deadlocks() {
 /// fix must deliver the missing wakeup, never blunt the detector.
 #[test]
 fn vm_wait_real_deadlock_still_reported_parallel() {
-    let src = "fn w(a: Channel[int], b: Channel[int]):\n    wait:\n        v := a.recv(): print(v)\n        u := b.recv(): print(u)\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel:\n        spawn w(a, b)\nmain()\n";
+    let src = "fn w(a: Channel[int], b: Channel[int]) {\n    wait {\n        v := a.recv(): print(v)\n        u := b.recv(): print(u)\n    }\n}\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel {\n        spawn w(a, b)\n    }\n}\nmain()\n";
     let e = match run_capture(src) {
         Ok(o) => panic!("expected a deadlock fault, got {o:?}"),
         Err(e) => e,
@@ -151,7 +152,7 @@ fn vm_wait_real_deadlock_still_reported_parallel() {
     assert_deadlock(
         &e,
         &[
-            ("waiting for a nursery join", 8),
+            ("waiting for a nursery join", 10),
             ("wait: on channels that are all empty", 2),
         ],
     );
@@ -162,7 +163,7 @@ fn vm_wait_real_deadlock_still_reported_parallel() {
 /// the re-poll takes that arm. Exercises the multi-key park + wake on a non-first channel.
 #[test]
 fn vm_wait_blocks_then_wakes_on_second_channel() {
-    let src = "fn consumer(a: Channel[int], b: Channel[int]):\n    wait:\n        v := a.recv(): print(\"a {v}\")\n        w := b.recv(): print(\"b {w}\")\nfn producer(b: Channel[int]):\n    b.send(99)\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel:\n        spawn consumer(a, b)\n        spawn producer(b)\nmain()\n";
+    let src = "fn consumer(a: Channel[int], b: Channel[int]) {\n    wait {\n        v := a.recv(): print(\"a {v}\")\n        w := b.recv(): print(\"b {w}\")\n    }\n}\nfn producer(b: Channel[int]) {\n    b.send(99)\n}\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel {\n        spawn consumer(a, b)\n        spawn producer(b)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "b 99\n");
 }
 
@@ -173,7 +174,7 @@ fn vm_wait_blocks_then_wakes_on_second_channel() {
 /// only membership in `{"1\n", "2\n"}` is guaranteed, not a specific arm.
 #[test]
 fn vm_wait_sweeps_other_buckets_after_waking() {
-    let src = "fn consumer(a: Channel[int], b: Channel[int]):\n    wait:\n        v := a.recv(): print(v)\n        w := b.recv(): print(w)\nfn p_a(a: Channel[int]):\n    a.send(1)\nfn p_b(b: Channel[int]):\n    b.send(2)\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel:\n        spawn consumer(a, b)\n        spawn p_a(a)\n        spawn p_b(b)\nmain()\n";
+    let src = "fn consumer(a: Channel[int], b: Channel[int]) {\n    wait {\n        v := a.recv(): print(v)\n        w := b.recv(): print(w)\n    }\n}\nfn p_a(a: Channel[int]) {\n    a.send(1)\n}\nfn p_b(b: Channel[int]) {\n    b.send(2)\n}\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel {\n        spawn consumer(a, b)\n        spawn p_a(a)\n        spawn p_b(b)\n    }\n}\nmain()\n";
     let last = run(src);
     assert!(
         last == "1\n" || last == "2\n",
@@ -185,7 +186,7 @@ fn vm_wait_sweeps_other_buckets_after_waking() {
 /// the received value must land in the struct field / list slot.
 #[test]
 fn vm_wait_assign_to_field_and_index() {
-    let src = "struct Box:\n    v: int!RecvError\nfn main():\n    ch := Channel[int]()\n    ch.send(7)\n    b := Box(?0)\n    wait:\n        b.v = ch.recv(): print(b.v)\n    xs: List[int!RecvError] = [?0, ?0]\n    ch.send(9)\n    wait:\n        xs[1] = ch.recv(): print(xs[1])\nmain()\n";
+    let src = "struct Box {\n    v: int!RecvError\n}\nfn main() {\n    ch := Channel[int]()\n    ch.send(7)\n    b := Box(?0)\n    wait {\n        b.v = ch.recv(): print(b.v)\n    }\n    xs: List[int!RecvError] = [?0, ?0]\n    ch.send(9)\n    wait {\n        xs[1] = ch.recv(): print(xs[1])\n    }\n}\nmain()\n";
     let vm = run(src);
     assert_eq!(vm, "7\n9\n");
 }
@@ -194,7 +195,7 @@ fn vm_wait_assign_to_field_and_index() {
 /// case stays correct — plain `recv` is covered by its own tests, unchanged).
 #[test]
 fn vm_wait_single_arm_takes_ready_value() {
-    let src = "fn main():\n    ch := Channel[int]()\n    ch.send(42)\n    wait:\n        v := ch.recv(): print(v)\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    ch.send(42)\n    wait {\n        v := ch.recv(): print(v)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "42\n");
 }
 
@@ -203,13 +204,13 @@ fn vm_wait_single_arm_takes_ready_value() {
 /// the parked fiber via `parked_n` so the deadlock predicate fires.
 #[test]
 fn vm_wait_lone_blocked_parallel_deadlocks() {
-    let src = "fn consumer(a: Channel[int], b: Channel[int]):\n    wait:\n        v := a.recv(): print(v)\n        w := b.recv(): print(w)\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel:\n        spawn consumer(a, b)\nmain()\n";
+    let src = "fn consumer(a: Channel[int], b: Channel[int]) {\n    wait {\n        v := a.recv(): print(v)\n        w := b.recv(): print(w)\n    }\n}\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel {\n        spawn consumer(a, b)\n    }\n}\nmain()\n";
     let err = run_capture(src).expect_err("lone blocked wait under --parallel must deadlock");
     // Go twin: fatal, all asleep; main at its join, the consumer at its `wait:`.
     assert_deadlock(
         &err,
         &[
-            ("waiting for a nursery join", 8),
+            ("waiting for a nursery join", 10),
             ("wait: on channels that are all empty", 2),
         ],
     );
@@ -220,7 +221,7 @@ fn vm_wait_lone_blocked_parallel_deadlocks() {
 /// arm. Asserts the parallel output AND the plain (no-scheduler) output.
 #[test]
 fn vm_wait_blocks_then_wakes_on_second_channel_parallel() {
-    let src = "fn consumer(a: Channel[int], b: Channel[int]):\n    wait:\n        v := a.recv(): print(\"a {v}\")\n        w := b.recv(): print(\"b {w}\")\nfn producer(b: Channel[int]):\n    b.send(99)\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel:\n        spawn consumer(a, b)\n        spawn producer(b)\nmain()\n";
+    let src = "fn consumer(a: Channel[int], b: Channel[int]) {\n    wait {\n        v := a.recv(): print(\"a {v}\")\n        w := b.recv(): print(\"b {w}\")\n    }\n}\nfn producer(b: Channel[int]) {\n    b.send(99)\n}\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel {\n        spawn consumer(a, b)\n        spawn producer(b)\n    }\n}\nmain()\n";
     assert_eq!(run_capture(src).expect("parallel wait park"), "b 99\n");
     assert_eq!(run(src), "b 99\n");
 }
@@ -234,7 +235,7 @@ fn vm_wait_blocks_then_wakes_on_second_channel_parallel() {
 /// exactly like the loop above it; only membership is asserted, not a specific arm.
 #[test]
 fn vm_wait_sweeps_other_buckets_after_waking_parallel() {
-    let src = "fn consumer(a: Channel[int], b: Channel[int]):\n    wait:\n        v := a.recv(): print(v)\n        w := b.recv(): print(w)\nfn p_a(a: Channel[int]):\n    a.send(1)\nfn p_b(b: Channel[int]):\n    b.send(2)\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel:\n        spawn consumer(a, b)\n        spawn p_a(a)\n        spawn p_b(b)\nmain()\n";
+    let src = "fn consumer(a: Channel[int], b: Channel[int]) {\n    wait {\n        v := a.recv(): print(v)\n        w := b.recv(): print(w)\n    }\n}\nfn p_a(a: Channel[int]) {\n    a.send(1)\n}\nfn p_b(b: Channel[int]) {\n    b.send(2)\n}\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel {\n        spawn consumer(a, b)\n        spawn p_a(a)\n        spawn p_b(b)\n    }\n}\nmain()\n";
     for _ in 0..20 {
         // `.expect` catches a panic-to-fault ("scheduled a Done fiber") or a hang-then-deadlock; the
         // membership check tolerates the genuine producer race.
@@ -255,7 +256,7 @@ fn vm_wait_sweeps_other_buckets_after_waking_parallel() {
 /// print — NOT fault deadlock (the live sibling vetoes the predicate).
 #[test]
 fn vm_wait_sibling_send_vetoes_deadlock_parallel() {
-    let src = "fn consumer(a: Channel[int], b: Channel[int]):\n    wait:\n        v := a.recv(): print(\"got {v}\")\n        w := b.recv(): print(\"got {w}\")\nfn producer(a: Channel[int]):\n    a.send(5)\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel:\n        spawn consumer(a, b)\n        spawn producer(a)\nmain()\n";
+    let src = "fn consumer(a: Channel[int], b: Channel[int]) {\n    wait {\n        v := a.recv(): print(\"got {v}\")\n        w := b.recv(): print(\"got {w}\")\n    }\n}\nfn producer(a: Channel[int]) {\n    a.send(5)\n}\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel {\n        spawn consumer(a, b)\n        spawn producer(a)\n    }\n}\nmain()\n";
     assert_eq!(
         run_capture(src).expect("live sibling vetoes deadlock"),
         "got 5\n"
@@ -271,7 +272,7 @@ fn vm_wait_sibling_send_vetoes_deadlock_parallel() {
 /// no golden).
 #[test]
 fn vm_wait_timer_loses_to_midwindow_send_parallel() {
-    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[bool]):\n    wait:\n        v := ch.recv(): print(\"got {v}\")\n        _ := t.recv(): print(\"timeout\")\nfn producer(ch: Channel[int]):\n    d := timer(5)\n    _ := d.recv()\n    ch.send(7)\nfn main():\n    ch := Channel[int]()\n    t := timer(2000)\n    parallel:\n        spawn consumer(ch, t)\n        spawn producer(ch)\nmain()\n";
+    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[bool]) {\n    wait {\n        v := ch.recv(): print(\"got {v}\")\n        _ := t.recv(): print(\"timeout\")\n    }\n}\nfn producer(ch: Channel[int]) {\n    d := timer(5)\n    _ := d.recv()\n    ch.send(7)\n}\nfn main() {\n    ch := Channel[int]()\n    t := timer(2000)\n    parallel {\n        spawn consumer(ch, t)\n        spawn producer(ch)\n    }\n}\nmain()\n";
     for _ in 0..20 {
         assert_eq!(
             run_capture(src).expect("mid-window send must win the channel arm"),
@@ -287,7 +288,7 @@ fn vm_wait_timer_loses_to_midwindow_send_parallel() {
 /// hang; the `inflight` veto keeps the deadlock predicate quiet while the lone fiber waits.
 #[test]
 fn vm_wait_short_timer_fires_when_no_send_parallel() {
-    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[bool]):\n    wait:\n        v := ch.recv(): print(\"got {v}\")\n        _ := t.recv(): print(\"timeout\")\nfn main():\n    ch := Channel[int]()\n    t := timer(5)\n    parallel:\n        spawn consumer(ch, t)\nmain()\n";
+    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[bool]) {\n    wait {\n        v := ch.recv(): print(\"got {v}\")\n        _ := t.recv(): print(\"timeout\")\n    }\n}\nfn main() {\n    ch := Channel[int]()\n    t := timer(5)\n    parallel {\n        spawn consumer(ch, t)\n    }\n}\nmain()\n";
     assert_eq!(
         run_capture(src).expect("short timer must fire its arm, not hang"),
         "timeout\n"
@@ -300,7 +301,7 @@ fn vm_wait_short_timer_fires_when_no_send_parallel() {
 /// would hang. Looped to catch any straggler ordering.
 #[test]
 fn vm_wait_mid_window_close_takes_the_closed_arm_over_the_timer_parallel() {
-    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[bool]):\n    wait:\n        v := ch.recv():\n            match v:\n                ?x: print(\"got {x}\")\n                !e: print(\"closed\")\n        _ := t.recv(): print(\"timeout\")\nfn closer(ch: Channel[int]):\n    d := timer(5)\n    _ := d.recv()\n    ch.close()\nfn main():\n    ch := Channel[int]()\n    t := timer(2000)\n    parallel:\n        spawn consumer(ch, t)\n        spawn closer(ch)\nmain()\n";
+    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[bool]) {\n    wait {\n        v := ch.recv() {\n            match v {\n                ?x: print(\"got {x}\")\n                !e: print(\"closed\")\n            }\n        }\n        _ := t.recv(): print(\"timeout\")\n    }\n}\nfn closer(ch: Channel[int]) {\n    d := timer(5)\n    _ := d.recv()\n    ch.close()\n}\nfn main() {\n    ch := Channel[int]()\n    t := timer(2000)\n    parallel {\n        spawn consumer(ch, t)\n        spawn closer(ch)\n    }\n}\nmain()\n";
     for _ in 0..20 {
         assert_eq!(
             run_capture(src).expect("a mid-window close must wake the wait; no hang"),
@@ -316,7 +317,7 @@ fn vm_wait_mid_window_close_takes_the_closed_arm_over_the_timer_parallel() {
 /// the same path as a `match` arm). byte-identical against the golden.
 #[test]
 fn vm_wait_arm_break_in_loop() {
-    let src = "fn main():\n    found := -1\n    i := 0\n    while i < 3:\n        a := Channel[int]()\n        a.send(i * 10)\n        wait:\n            v := a.recv():\n                n := v else: panic(\"a closed\")\n                if n == 10:\n                    found = n\n                    break\n        i += 1\n    print(found)\nmain()\n";
+    let src = "fn main() {\n    found := -1\n    i := 0\n    while i < 3 {\n        a := Channel[int]()\n        a.send(i * 10)\n        wait {\n            v := a.recv() {\n                n := v else: panic(\"a closed\")\n                if n == 10 {\n                    found = n\n                    break\n                }\n            }\n        }\n        i += 1\n    }\n    print(found)\n}\nmain()\n";
     let vm = run(src);
     assert_eq!(vm, "10\n");
 }
@@ -324,7 +325,7 @@ fn vm_wait_arm_break_in_loop() {
 /// A `wait` arm body that `continue`s the enclosing loop.
 #[test]
 fn vm_wait_arm_continue_in_loop() {
-    let src = "fn main():\n    total := 0\n    i := 0\n    while i < 3:\n        a := Channel[int]()\n        a.send(i)\n        i += 1\n        wait:\n            v := a.recv():\n                n := v else: panic(\"a closed\")\n                if n == 1:\n                    continue\n                total += n\n    print(total)\nmain()\n";
+    let src = "fn main() {\n    total := 0\n    i := 0\n    while i < 3 {\n        a := Channel[int]()\n        a.send(i)\n        i += 1\n        wait {\n            v := a.recv() {\n                n := v else: panic(\"a closed\")\n                if n == 1 {\n                    continue\n                }\n                total += n\n            }\n        }\n    }\n    print(total)\n}\nmain()\n";
     let vm = run(src);
     assert_eq!(vm, "2\n");
 }
@@ -332,7 +333,7 @@ fn vm_wait_arm_continue_in_loop() {
 /// A `wait` arm body that `return`s a value from the enclosing function.
 #[test]
 fn vm_wait_arm_return() {
-    let src = "fn pick(a: Channel[int]) -> int:\n    wait:\n        v := a.recv():\n            n := v else: panic(\"a closed\")\n            return n * 100\nfn main():\n    a := Channel[int]()\n    a.send(7)\n    print(pick(a))\nmain()\n";
+    let src = "fn pick(a: Channel[int]) -> int {\n    wait {\n        v := a.recv() {\n            n := v else: panic(\"a closed\")\n            return n * 100\n        }\n    }\n}\nfn main() {\n    a := Channel[int]()\n    a.send(7)\n    print(pick(a))\n}\nmain()\n";
     let vm = run(src);
     assert_eq!(vm, "700\n");
 }
@@ -340,7 +341,7 @@ fn vm_wait_arm_return() {
 /// A `wait` arm body containing ANOTHER `wait` (nested select).
 #[test]
 fn vm_wait_nested() {
-    let src = "fn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    a.send(1)\n    b.send(2)\n    wait:\n        v := a.recv():\n            x := v else: panic(\"a closed\")\n            wait:\n                w := b.recv():\n                    y := w else: panic(\"b closed\")\n                    print(x + y)\nmain()\n";
+    let src = "fn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    a.send(1)\n    b.send(2)\n    wait {\n        v := a.recv() {\n            x := v else: panic(\"a closed\")\n            wait {\n                w := b.recv() {\n                    y := w else: panic(\"b closed\")\n                    print(x + y)\n                }\n            }\n        }\n    }\n}\nmain()\n";
     let vm = run(src);
     assert_eq!(vm, "3\n");
 }
@@ -349,7 +350,7 @@ fn vm_wait_nested() {
 /// each iteration until the producer feeds it.
 #[test]
 fn vm_wait_in_loop_reparks_parallel() {
-    let src = "fn consumer(ch: Channel[int], done: Channel[int]):\n    sum := 0\n    i := 0\n    while i < 3:\n        wait:\n            v := ch.recv():\n                n := v else: panic(\"ch closed\")\n                sum += n\n        i += 1\n    done.send(sum)\nfn producer(ch: Channel[int]):\n    ch.send(10)\n    ch.send(20)\n    ch.send(30)\nfn main():\n    ch := Channel[int]()\n    done := Channel[int]()\n    parallel:\n        spawn consumer(ch, done)\n        spawn producer(ch)\n    print(done.recv())\nmain()\n";
+    let src = "fn consumer(ch: Channel[int], done: Channel[int]) {\n    sum := 0\n    i := 0\n    while i < 3 {\n        wait {\n            v := ch.recv() {\n                n := v else: panic(\"ch closed\")\n                sum += n\n            }\n        }\n        i += 1\n    }\n    done.send(sum)\n}\nfn producer(ch: Channel[int]) {\n    ch.send(10)\n    ch.send(20)\n    ch.send(30)\n}\nfn main() {\n    ch := Channel[int]()\n    done := Channel[int]()\n    parallel {\n        spawn consumer(ch, done)\n        spawn producer(ch)\n    }\n    print(done.recv())\n}\nmain()\n";
     assert_eq!(run(src), "60\n");
     assert_eq!(run_capture(src).expect("parallel repark loop"), "60\n");
 }
@@ -358,7 +359,7 @@ fn vm_wait_in_loop_reparks_parallel() {
 /// before the next line. Byte-identical against the golden.
 #[test]
 fn vm_wait_arm_spawn_joins_at_the_parallel_block() {
-    let src = "fn worker():\n    print(\"worker ran\")\nfn main():\n    a := Channel[int]()\n    a.send(1)\n    parallel:\n        wait:\n            v := a.recv():\n                spawn worker()\n    print(\"after wait\")\nmain()\n";
+    let src = "fn worker() {\n    print(\"worker ran\")\n}\nfn main() {\n    a := Channel[int]()\n    a.send(1)\n    parallel {\n        wait {\n            v := a.recv() {\n                spawn worker()\n            }\n        }\n    }\n    print(\"after wait\")\n}\nmain()\n";
     let vm = run(src);
     assert_eq!(vm, "worker ran\nafter wait\n");
 }
@@ -369,7 +370,7 @@ fn vm_wait_arm_spawn_joins_at_the_parallel_block() {
 /// bind prologue → 65 instead of 66). Pins the right answer on every arm.
 #[test]
 fn vm_wait_arm_body_outer_local_in_binop() {
-    let src = "fn pick(a: Channel[int], b: Channel[int], x: int) -> int:\n    wait:\n        v := a.recv():\n            m := v else: panic(\"a closed\")\n            return x + m\n        w := b.recv():\n            n := w else: panic(\"b closed\")\n            return x + n\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    b.send(65)\n    print(pick(a, b, 1))\nmain()\n";
+    let src = "fn pick(a: Channel[int], b: Channel[int], x: int) -> int {\n    wait {\n        v := a.recv() {\n            m := v else: panic(\"a closed\")\n            return x + m\n        }\n        w := b.recv() {\n            n := w else: panic(\"b closed\")\n            return x + n\n        }\n    }\n}\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    b.send(65)\n    print(pick(a, b, 1))\n}\nmain()\n";
     let vm = run(src);
     assert_eq!(vm, "66\n");
 }
@@ -380,7 +381,7 @@ fn vm_wait_arm_body_outer_local_in_binop() {
 /// Asserts both the parallel output AND the plain output.
 #[test]
 fn vm_wait_single_arm_recv_park_unchanged_under_parallel() {
-    let src = "fn consumer(a: Channel[int]):\n    v := a.recv()\n    print(\"got {v}\")\nfn producer(a: Channel[int]):\n    a.send(7)\nfn main():\n    a := Channel[int]()\n    parallel:\n        spawn consumer(a)\n        spawn producer(a)\nmain()\n";
+    let src = "fn consumer(a: Channel[int]) {\n    v := a.recv()\n    print(\"got {v}\")\n}\nfn producer(a: Channel[int]) {\n    a.send(7)\n}\nfn main() {\n    a := Channel[int]()\n    parallel {\n        spawn consumer(a)\n        spawn producer(a)\n    }\n}\nmain()\n";
     assert_eq!(run_capture(src).expect("parallel recv park"), "got 7\n");
     assert_eq!(run(src), "got 7\n");
 }
@@ -389,44 +390,45 @@ fn vm_wait_single_arm_recv_park_unchanged_under_parallel() {
 /// `recv` answers it again (Rust `mpsc::Receiver::recv`; Go's `v, ok := <-ch` gives `ok` false).
 #[test]
 fn vm_channel_recv_on_closed_empty_gives_recv_error() {
-    let src = "fn main():\n    ch := Channel[int]()\n    ch.close()\n    match ch.recv():\n        ?v: print(\"got {v}\")\n        !e: print(e.error())\n    print(ch.recv())\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    ch.close()\n    match ch.recv() {\n        ?v: print(\"got {v}\")\n        !e: print(e.error())\n    }\n    print(ch.recv())\n}\nmain()\n";
     assert_eq!(run(src), "receiving on a closed channel\n!RecvError()\n");
 }
 
 #[test]
 fn vm_channel_drains_buffered_after_close() {
-    let src = "fn main():\n    ch := Channel[int]()\n    ch.send(1)\n    ch.send(2)\n    ch.close()\n    print(ch.recv())\n    print(ch.recv())\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    ch.send(1)\n    ch.send(2)\n    ch.close()\n    print(ch.recv())\n    print(ch.recv())\n}\nmain()\n";
     assert_eq!(run(src), "1\n2\n");
 }
 
 #[test]
 fn vm_channel_try_send_false_when_closed() {
-    let src = "fn main():\n    ch := Channel[int]()\n    print(ch.try_send(1))\n    ch.close()\n    print(ch.try_send(2))\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    print(ch.try_send(1))\n    ch.close()\n    print(ch.try_send(2))\n}\nmain()\n";
     assert_eq!(run(src), "true\nfalse\n");
 }
 
 #[test]
 fn vm_channel_double_close_ok() {
-    let src = "fn main():\n    ch := Channel[int]()\n    ch.close()\n    ch.close()\n    print(1)\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    ch.close()\n    ch.close()\n    print(1)\n}\nmain()\n";
     assert_eq!(run(src), "1\n");
 }
 
 #[test]
 fn vm_channel_close_then_len_zero() {
-    let src = "fn main():\n    ch := Channel[int]()\n    ch.close()\n    print(ch.len())\nmain()\n";
+    let src =
+        "fn main() {\n    ch := Channel[int]()\n    ch.close()\n    print(ch.len())\n}\nmain()\n";
     assert_eq!(run(src), "0\n");
 }
 
 #[test]
 fn vm_channel_try_recv_closed_empty_is_none() {
-    let src = "fn main():\n    ch := Channel[int]()\n    ch.close()\n    match ch.try_recv():\n        ?v: print(v)\n        None: print(\"none\")\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    ch.close()\n    match ch.try_recv() {\n        ?v: print(v)\n        None: print(\"none\")\n    }\n}\nmain()\n";
     assert_eq!(run(src), "none\n");
 }
 
 #[test]
 fn vm_for_over_channel_drains_then_exits() {
     // Producer-first (no concurrency needed): the channel is closed+full before the `for` runs.
-    let src = "fn main():\n    ch := Channel[int]()\n    ch.send(1)\n    ch.send(2)\n    ch.send(3)\n    ch.close()\n    total := 0\n    for v in ch:\n        total = total + v\n    print(total)\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    ch.send(1)\n    ch.send(2)\n    ch.send(3)\n    ch.close()\n    total := 0\n    for v in ch {\n        total = total + v\n    }\n    print(total)\n}\nmain()\n";
     assert_eq!(run(src), "6\n");
 }
 
@@ -435,20 +437,25 @@ fn vm_for_over_channel_drains_then_exits() {
 #[test]
 fn parallel_close_wakes_parked_receiver() {
     let src = "\
-fn produce(ch: Channel[int]):
+fn produce(ch: Channel[int]) {
     ch.close()
-fn consume(ch: Channel[int], out: Channel[int]):
+}
+fn consume(ch: Channel[int], out: Channel[int]) {
     n := 0
-    for v in ch:
+    for v in ch {
         n = n + 1
+    }
     out.send(n)
-fn main():
+}
+fn main() {
     ch := Channel[int]()
     out := Channel[int]()
-    parallel:
+    parallel {
         spawn consume(ch, out)
         spawn produce(ch)
+    }
     print(out.recv())
+}
 main()
 ";
     assert_eq!(run_capture(src).expect("parallel run"), "0\n");
@@ -459,24 +466,30 @@ main()
 #[test]
 fn parallel_close_wakes_multiple_receivers() {
     let src = "\
-fn consume(ch: Channel[int], done: Channel[int]):
-    for v in ch:
+fn consume(ch: Channel[int], done: Channel[int]) {
+    for v in ch {
         n := v
+    }
     done.send(1)
-fn main():
+}
+fn main() {
     ch := Channel[int]()
     done := Channel[int]()
-    parallel:
+    parallel {
         spawn consume(ch, done)
         spawn consume(ch, done)
         spawn consume(ch, done)
-        spawn:
+        spawn {
             ch.close()
+        }
+    }
     total := 0
-    for i in 0..3:
+    for i in 0..3 {
         got := done.recv() else: panic(\"done closed\")
         total = total + got
+    }
     print(total)
+}
 main()
 ";
     assert_eq!(run_capture(src).expect("parallel run"), "3\n");
@@ -487,22 +500,28 @@ main()
 #[test]
 fn parallel_consumer_loop_terminates_on_close() {
     let src = "\
-fn produce(ch: Channel[int]):
-    for i in 1..6:
+fn produce(ch: Channel[int]) {
+    for i in 1..6 {
         ch.send(i)
+    }
     ch.close()
-fn consume(ch: Channel[int], out: Channel[int]):
+}
+fn consume(ch: Channel[int], out: Channel[int]) {
     total := 0
-    for v in ch:
+    for v in ch {
         total = total + v
+    }
     out.send(total)
-fn main():
+}
+fn main() {
     ch := Channel[int]()
     out := Channel[int]()
-    parallel:
+    parallel {
         spawn produce(ch)
         spawn consume(ch, out)
+    }
     print(out.recv())
+}
 main()
 ";
     // 1+2+3+4+5 = 15, however the producer/consumer interleave.
@@ -512,12 +531,15 @@ main()
 #[test]
 fn parallel_send_after_close_faults() {
     let src = "\
-fn main():
+fn main() {
     ch := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             ch.close()
             ch.send(1)
+        }
+    }
+}
 main()
 ";
     let err = run_capture(src).expect_err("send after close should fault");
@@ -535,18 +557,22 @@ main()
 fn parallel_task_resolves_sibling_fn_and_global() {
     let src = "\
 G := 100
-fn helper(x: int) -> int:
+fn helper(x: int) -> int {
     return x + G
-fn send_one(ch: Channel[int], x: int):
+}
+fn send_one(ch: Channel[int], x: int) {
     ch.send(helper(x))
-fn main():
+}
+fn main() {
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn send_one(ch, 1)
         spawn send_one(ch, 2)
+    }
     a := ch.recv() else: panic(\"ch closed\")
     b := ch.recv() else: panic(\"ch closed\")
     print(a + b)
+}
 main()
 ";
     assert_eq!(run_capture(src).expect("parallel run"), "203\n");
@@ -560,12 +586,12 @@ fn parallel_many_spawns_cheap_and_correct() {
     const N: usize = 2000;
     let program = |n: usize, step: &str| {
         let mut src = format!(
-            "import Shared from std.concurrency\nstep: int = 1\nfn bump(s: Shared[int]):\n    k := {step}\n    s.update(fn(x): x + k)\nfn main():\n    s := Shared(0)\n    parallel:\n"
+            "import Shared from std.concurrency\nstep: int = 1\nfn bump(s: Shared[int]) {{\n    k := {step}\n    s.update(fn(x): x + k)\n}}\nfn main() {{\n    s := Shared(0)\n    parallel {{\n"
         );
         for _ in 0..n {
             src.push_str("        spawn bump(s)\n");
         }
-        src.push_str("    print(s.get())\nmain()\n");
+        src.push_str("    }\n    print(s.get())\n}\nmain()\n");
         src
     };
     assert_eq!(
@@ -584,7 +610,7 @@ fn parallel_many_spawns_cheap_and_correct() {
 /// compares each element with its own bucket only, the scan with every kept element.
 #[test]
 fn unique_is_not_quadratic() {
-    let src = "fn main():\n    xs := List[int]()\n    i := 0\n    while i < 4000:\n        xs.push(i % 2000)\n        i = i + 1\n    ys := xs.unique()\n    print(ys.len())\nmain()\n";
+    let src = "fn main() {\n    xs := List[int]()\n    i := 0\n    while i < 4000 {\n        xs.push(i % 2000)\n        i = i + 1\n    }\n    ys := xs.unique()\n    print(ys.len())\n}\nmain()\n";
     let (out, compares) = run_capture_counting(src, &ELEM_COMPARES);
     let out = out.unwrap_or_else(|e| panic!("unexpected runtime error: {e}"));
     assert_eq!(out, "2000\n");
@@ -601,7 +627,7 @@ fn unique_is_not_quadratic() {
 /// the characters each subscript read (TICKET-233): one on the ASCII arm, `len(s)` on the scan.
 #[test]
 fn string_index_loop_is_not_quadratic() {
-    let src = "fn main():\n    n := 8000\n    s := \"a\".repeat(n)\n    c := 0\n    i := 0\n    while i < n:\n        if s[i] == \"a\": c = c + 1\n        i = i + 1\n    print(c)\nmain()\n";
+    let src = "fn main() {\n    n := 8000\n    s := \"a\".repeat(n)\n    c := 0\n    i := 0\n    while i < n {\n        if s[i] == \"a\" { c = c + 1 }\n        i = i + 1\n    }\n    print(c)\n}\nmain()\n";
     let (out, chars) = run_capture_counting(src, &STR_INDEX_CHARS);
     let out = out.unwrap_or_else(|e| panic!("unexpected runtime error: {e}"));
     assert_eq!(out, "8000\n");
@@ -617,7 +643,7 @@ fn string_index_loop_is_not_quadratic() {
 /// of the five borrow-only methods, the whole receiver for `upper`, which proves the count is live.
 #[test]
 fn str_method_dispatch_does_not_clone_the_receiver() {
-    let src = "fn main():\n    s := \"a\".repeat(1000000)\n    c := 0\n    i := 0\n    while i < 200:\n        if s.starts_with(\"a\"): c = c + 1\n        if s.ends_with(\"a\"): c = c + 1\n        if s.contains(\"a\"): c = c + 1\n        c = c + s.index_of(\"a\") + s.len()\n        i = i + 1\n    print(c)\n    print(s.upper().len())\nmain()\n";
+    let src = "fn main() {\n    s := \"a\".repeat(1000000)\n    c := 0\n    i := 0\n    while i < 200 {\n        if s.starts_with(\"a\") { c = c + 1 }\n        if s.ends_with(\"a\") { c = c + 1 }\n        if s.contains(\"a\") { c = c + 1 }\n        c = c + s.index_of(\"a\") + s.len()\n        i = i + 1\n    }\n    print(c)\n    print(s.upper().len())\n}\nmain()\n";
     let (out, cloned) = run_capture_counting(src, &STR_RECV_CLONED_BYTES);
     let out = out.unwrap_or_else(|e| panic!("unexpected runtime error: {e}"));
     assert_eq!(out, "200000600\n1000000\n");
@@ -632,7 +658,7 @@ fn str_method_dispatch_does_not_clone_the_receiver() {
 /// `--parallel` drain reconstructs and runs the closure on the pool.
 #[test]
 fn executor_submitted_closure_captures_by_value() {
-    let src = "import Executor from std.concurrency.executor\nfn main():\n    n := 7\n    ex := Executor.new(1)\n    ex.submit(fn(_): print(n))\n    ex.shutdown()\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn main() {\n    n := 7\n    ex := Executor.new(1)\n    ex.submit(fn(_): print(n))\n    ex.shutdown()\n}\nmain()\n";
     assert_eq!(run_capture(src).expect("vm run"), "7\n");
 }
 
@@ -640,7 +666,7 @@ fn executor_submitted_closure_captures_by_value() {
 /// submitter makes before the gate opens (Go `m34go/captures/main.go`: `job_reads_submitter_push 2`).
 #[test]
 fn executor_submit_shares_captures_by_handle() {
-    let src = "import Executor from std.concurrency.executor\nfn main():\n    xs := [1]\n    gate := Channel[int](1)\n    ex := Executor.new(1)\n    fn job():\n        g := gate.recv() else: panic(\"gate closed\")\n        print(g + xs.len())\n    ex.submit(fn(_): job())\n    xs.push(2)\n    gate.send(0)\n    ex.shutdown()\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn main() {\n    xs := [1]\n    gate := Channel[int](1)\n    ex := Executor.new(1)\n    fn job() {\n        g := gate.recv() else: panic(\"gate closed\")\n        print(g + xs.len())\n    }\n    ex.submit(fn(_): job())\n    xs.push(2)\n    gate.send(0)\n    ex.shutdown()\n}\nmain()\n";
     assert_eq!(
         run_capture(src).expect("vm run"),
         "2\n",
@@ -653,9 +679,9 @@ fn executor_submit_shares_captures_by_handle() {
 /// inner tasks, all bumping one `Shared` → `4`, deterministic.
 #[test]
 fn parallel_nested_nursery_on_pool() {
-    let src = "import Shared from std.concurrency\nfn inner(s: Shared[int]):\n    s.update(fn(x): x + 1)\n\
-                   fn outer(s: Shared[int]):\n    parallel:\n        spawn inner(s)\n        spawn inner(s)\n\
-                   fn main():\n    s := Shared(0)\n    parallel:\n        spawn outer(s)\n        spawn outer(s)\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn inner(s: Shared[int]) {\n    s.update(fn(x): x + 1)\n}\n\
+                   fn outer(s: Shared[int]) {\n    parallel {\n        spawn inner(s)\n        spawn inner(s)\n    }\n}\n\
+                   fn main() {\n    s := Shared(0)\n    parallel {\n        spawn outer(s)\n        spawn outer(s)\n    }\n    print(s.get())\n}\nmain()\n";
     assert_eq!(run_capture(src).expect("parallel run"), "4\n");
 }
 
@@ -674,12 +700,12 @@ fn executor_faulting_job_does_not_hang_shutdown() {
                ex := Executor.new(1)\n\
                t := ex.submit(fn(_): panic(\"boom\"))\n\
                r: None!Error = recover: ex.shutdown()\n\
-               match r:\n    \
+               match r {\n    \
                    ?_: print(\"no fault\")\n    \
-                   !e: print(\"caught: {e.error()}\")\n\
-               match t.get():\n    \
+                   !e: print(\"caught: {e.error()}\")\n}\n\
+               match t.get() {\n    \
                    ?_: print(\"value\")\n    \
-                   !e: print(\"task: {e.error()}\")\n";
+                   !e: print(\"task: {e.error()}\")\n}\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -698,8 +724,8 @@ fn executor_faulting_job_does_not_hang_shutdown() {
 /// deterministic, task-ordered transcript regardless of thread interleaving.
 #[test]
 fn parallel_output_flushes_in_task_order() {
-    let src = "fn emit(s: str):\n    print(s)\n\
-                   fn main():\n    parallel:\n        spawn emit(\"alpha\")\n        spawn emit(\"beta\")\n        spawn emit(\"gamma\")\nmain()\n";
+    let src = "fn emit(s: str) {\n    print(s)\n}\n\
+                   fn main() {\n    parallel {\n        spawn emit(\"alpha\")\n        spawn emit(\"beta\")\n        spawn emit(\"gamma\")\n    }\n}\nmain()\n";
     assert_eq!(
         run_capture(src).expect("parallel run"),
         "alpha\nbeta\ngamma\n"
@@ -712,9 +738,9 @@ fn parallel_output_flushes_in_task_order() {
 /// deadlock without cancellation.
 #[test]
 fn parallel_pool_task_fault_propagates() {
-    let src = "import Shared from std.concurrency\nfn ok_task(s: Shared[int]):\n    s.update(fn(x): x + 1)\n\
-                   fn boom():\n    xs := [1]\n    print(xs[9])\n\
-                   fn main():\n    s := Shared(0)\n    parallel:\n        spawn ok_task(s)\n        spawn boom()\n    print(\"unreached\")\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn ok_task(s: Shared[int]) {\n    s.update(fn(x): x + 1)\n}\n\
+                   fn boom() {\n    xs := [1]\n    print(xs[9])\n}\n\
+                   fn main() {\n    s := Shared(0)\n    parallel {\n        spawn ok_task(s)\n        spawn boom()\n    }\n    print(\"unreached\")\n}\nmain()\n";
     let err = run_capture(src).expect_err("expected the pool task fault to propagate");
     assert!(
         err.message.contains("out of bounds"),
@@ -731,9 +757,9 @@ fn parallel_pool_task_fault_propagates() {
 /// A subsequent `parallel:` runs on a clean stack (its empty join is silent).
 #[test]
 fn parallel_return_escape_leaves_clean_nursery_stack() {
-    let src = "fn noop():\n    0\n\
-                   fn worker() -> int:\n    parallel:\n        spawn noop()\n        return 5\n    99\n\
-                   fn main():\n    print(worker())\n    parallel:\n        spawn noop()\nmain()\n";
+    let src = "fn noop() {\n    0\n}\n\
+                   fn worker() -> int {\n    parallel {\n        spawn noop()\n        return 5\n    }\n    99\n}\n\
+                   fn main() {\n    print(worker())\n    parallel {\n        spawn noop()\n    }\n}\nmain()\n";
     let (vm_out, nursery_depth) = run_capture_nursery_len(src);
     let vm_out = vm_out.expect("vm run");
     // `worker`'s parallel: escapes via `return` with one pending task → cancel+report, then `5`.
@@ -757,9 +783,9 @@ fn parallel_return_escape_leaves_clean_nursery_stack() {
 fn parallel_try_escape_leaves_clean_nursery_stack() {
     // `main()?`, not a bare `main()`: a bare top-level drop no longer aborts, so the `?` is
     // what keeps the program faulting.
-    let src = "fn noop():\n    0\n\
-                   fn boom() -> int!:\n    return !\"x\"\n\
-                   fn main() -> int!:\n    parallel:\n        spawn noop()\n        y := boom()?\n        print(y)\n    return 0\nmain()?\n";
+    let src = "fn noop() {\n    0\n}\n\
+                   fn boom() -> int! {\n    return !\"x\"\n}\n\
+                   fn main() -> int! {\n    parallel {\n        spawn noop()\n        y := boom()?\n        print(y)\n    }\n    return 0\n}\nmain()?\n";
     let (vm_out, nursery_depth) = run_capture_nursery_len(src);
     assert!(vm_out.is_err(), "the uncaught ? faults the program");
     assert_eq!(
@@ -781,9 +807,9 @@ fn parallel_try_escape_leaves_clean_nursery_stack() {
 /// reclaim paths don't fight: the recovered program continues, a later `parallel:` runs, stack clean.
 #[test]
 fn parallel_try_caught_by_recover_leaves_clean_nursery_stack() {
-    let src = "fn noop():\n    0\n\
-                   fn boom() -> int!:\n    return !\"x\"\n\
-                   fn main():\n    r := recover:\n        parallel:\n            spawn noop()\n            y := boom()?\n            print(y)\n        0\n    print(\"recovered\")\n    parallel:\n        spawn noop()\nmain()\n";
+    let src = "fn noop() {\n    0\n}\n\
+                   fn boom() -> int! {\n    return !\"x\"\n}\n\
+                   fn main() {\n    r := recover {\n        parallel {\n            spawn noop()\n            y := boom()?\n            print(y)\n        }\n        0\n    }\n    print(\"recovered\")\n    parallel {\n        spawn noop()\n    }\n}\nmain()\n";
     let (vm_out, nursery_depth) = run_capture_nursery_len(src);
     let vm_out = vm_out.expect("the ? is caught by recover, so the program completes");
     // The recover-caught `?` cancels its one pending task and reports, THEN the recover continues.
@@ -806,10 +832,10 @@ fn parallel_try_caught_by_recover_leaves_clean_nursery_stack() {
 /// report → recovered, against a literal golden.
 #[test]
 fn parallel_recover_scoped_try_orders_report_after_body_defer() {
-    let src = "fn noop():\n    0\n\
-                   fn pdefer():\n    print(\"PDEFER\")\n\
-                   fn boom() -> int!:\n    return !\"x\"\n\
-                   fn main():\n    r := recover:\n        parallel:\n            defer pdefer()\n            spawn noop()\n            y := boom()?\n            print(y)\n        0\n    print(\"recovered\")\nmain()\n";
+    let src = "fn noop() {\n    0\n}\n\
+                   fn pdefer() {\n    print(\"PDEFER\")\n}\n\
+                   fn boom() -> int! {\n    return !\"x\"\n}\n\
+                   fn main() {\n    r := recover {\n        parallel {\n            defer pdefer()\n            spawn noop()\n            y := boom()?\n            print(y)\n        }\n        0\n    }\n    print(\"recovered\")\n}\nmain()\n";
     let expected = "PDEFER\nrecovered\n";
     let (vm_out, nursery_depth) = run_capture_nursery_len(src);
     let vm_out = vm_out.expect("the ? is caught by recover, so the program completes");

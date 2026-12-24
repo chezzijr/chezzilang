@@ -11,8 +11,11 @@ use super::*;
 /// itself must keep `a`, or the six `found {}` callers lose their grammar.
 #[test]
 fn describe_unexpected_drops_only_the_leading_article() {
-    assert_eq!(describe_unexpected(&Token::Indent), "indented block");
-    assert_eq!(describe_unexpected(&Token::Dedent), "dedent");
+    assert_eq!(
+        describe_unexpected(&Token::Bytes(vec![])),
+        "byte-string literal"
+    );
+    assert_eq!(describe_unexpected(&Token::BlockClose), "'}'");
     assert_eq!(
         describe_unexpected(&Token::Str("a".into())),
         "string literal"
@@ -28,13 +31,13 @@ fn describe_unexpected_drops_only_the_leading_article() {
 #[test]
 fn next_line_after_block_expr_starts_a_new_statement() {
     let blocks = [
-        "match n:\n        1: 10\n        _: 20\n",
-        "recover:\n        10 / n\n",
+        "match n {\n        1: 10\n        _: 20\n}\n",
+        "recover {\n        10 / n\n}\n",
     ];
     for head in ["x := ", "x: int = "] {
         for block in blocks {
             for next in ["(c.bump())", "[1, 2]", "-1", "(1)"] {
-                let src = format!("fn f(n: int):\n    {head}{block}    {next}\n");
+                let src = format!("fn f(n: int) {{\n    {head}{block}    {next}\n}}\n");
                 let m = parse_ok(&src);
                 let StmtKind::Fn(f) = &m.stmts[0].kind else {
                     panic!("not a fn: {src}")
@@ -55,7 +58,7 @@ fn next_line_after_block_expr_starts_a_new_statement() {
 fn arm_after_nested_match_arm_is_an_outer_arm() {
     for arm in ["?_: 3", "(x, _): 3", "-1: 3"] {
         let src = format!(
-            "fn f(t: int):\n    r := match t:\n        0: match t:\n            1: 1\n            _: 2\n        {arm}\n"
+            "fn f(t: int) {{\n    r := match t {{\n        0: match t {{\n            1: 1\n            _: 2\n        }}\n        {arm}\n    }}\n}}\n"
         );
         parse_ok(&src);
     }
@@ -100,14 +103,14 @@ fn block_end_grid() {
     const ARMS: &[&str] = &["    1: 10", "    _: 20"];
     // (head, body lines one level deeper than the statement)
     const KINDS: &[(&str, &[&str])] = &[
-        ("match n:", ARMS),
-        ("recover:", &["    10"]),
-        ("if n == 1: 5 else: match n:", ARMS),
-        ("fn(a: int) -> int: match a:", ARMS),
-        ("-match n:", ARMS),
-        ("1 + match n:", ARMS),
+        ("match n {", ARMS),
+        ("recover {", &["    10"]),
+        ("if n == 1: 5 else: match n {", ARMS),
+        ("fn(a: int) -> int: match a {", ARMS),
+        ("-match n {", ARMS),
+        ("1 + match n {", ARMS),
         // the right operand of a comparison: the comparison-chain loop reads the block's end
-        ("1 < match n:", ARMS),
+        ("1 < match n {", ARMS),
     ];
     const POSITIONS: &[&str] = &[
         "x := ",
@@ -179,43 +182,44 @@ fn block_end_grid() {
     /// The lines of a cell and the index of the next line among them.
     fn build(pos: &str, kind: usize, tok: &str, arm: Option<&str>) -> (Vec<String>, usize) {
         let (head, body) = KINDS[kind];
-        let blk = |ind: &str, prefix: &str| {
+        let blk = |ind: &str, prefix: &str, end: &str| {
             let mut v = vec![format!("{ind}{prefix}{head}")];
             v.extend(body.iter().map(|b| format!("{ind}{b}")));
+            v.push(format!("{ind}}}{end}"));
             v
         };
         let (before, block, next, after): (&[&str], _, _, &[&str]) = match pos {
             "wait arm" => (
-                &["ch := Channel[int](1)", "n := 1", "wait:"],
-                blk("    ", ""),
+                &["ch := Channel[int](1)", "n := 1", "wait {"],
+                blk("    ", "", ""),
                 format!("    {tok}"),
-                &["    else: pass", "z := 0"],
+                &["    else {}", "}", "z := 0"],
             ),
             "return " | "yield " => (
-                &["fn f(n: int) -> int:"],
-                blk("    ", pos),
+                &["fn f(n: int) -> int {"],
+                blk("    ", pos, ""),
                 format!("    {tok}"),
-                &["    z := 0"],
+                &["    z := 0", "}"],
             ),
             "field" => (
-                &["struct S:"],
-                blk("    ", "a: int = "),
+                &["struct S {"],
+                blk("    ", "a: int = ", ""),
                 format!("    {tok}"),
-                &["    b: int = 0"],
+                &["    b: int = 0", "}"],
             ),
             "outer arm" => (
-                &["n := 1", "y := match n:"],
-                blk("    ", "0: "),
+                &["n := 1", "y := match n {"],
+                blk("    ", "0: ", ""),
                 format!("    {}", arm.unwrap_or(tok)),
-                &["    _: 0", "z := 0"],
+                &["    _: 0", "}", "z := 0"],
             ),
             "statement arm" => (
-                &["n := 1", "match n:"],
-                blk("    ", "0: x := "),
+                &["n := 1", "match n {"],
+                blk("    ", "0 { x := ", " }"),
                 format!("    {}", arm.unwrap_or(tok)),
-                &["    _: pass", "z := 0"],
+                &["    _ {}", "}", "z := 0"],
             ),
-            _ => (&["n := 1"], blk("", pos), tok.to_string(), &["z := 0"]),
+            _ => (&["n := 1"], blk("", pos, ""), tok.to_string(), &["z := 0"]),
         };
         let mut lines: Vec<String> = before.iter().map(|l| l.to_string()).collect();
         lines.extend(block);
@@ -273,7 +277,7 @@ fn block_end_grid() {
                     without.remove(at);
                     entries(&parse_ok(&(without.join("\n") + "\n")), pos).len()
                 };
-                let head_line = at - KINDS[kind].1.len();
+                let head_line = at - KINDS[kind].1.len() - 1;
                 let problem = match (want, try_parse(&src)) {
                     (Want::BlockValue, Err((line, msg))) => (line != head_line
                         || msg != BLOCK_VALUE)
@@ -284,6 +288,8 @@ fn block_end_grid() {
                         .then(|| format!("error on line {line}, not {head_line}: {msg}")),
                     (Want::ArmForms, Ok(_)) => Some("parsed".to_string()),
                     (Want::Reject, Err((line, _))) if line == at + 1 => None,
+                    // `a, <value>` needs its `=` before the line ends
+                    (Want::Reject, Err((line, _))) if pos == &"a, " && line == at => None,
                     (Want::Reject, Err((line, msg))) => {
                         Some(format!("error on line {line}, not {}: {msg}", at + 1))
                     }
@@ -329,8 +335,8 @@ fn block_end_grid() {
 #[test]
 fn else_owner_after_block_grid() {
     const KINDS: &[(&str, &[&str])] = &[
-        ("match n:", &["    1: 10", "    _: 20"]),
-        ("recover:", &["    10"]),
+        ("match n {", &["    1: 10", "    _: 20", "} }"]),
+        ("recover {", &["    10", "} }"]),
     ];
     const STMTS: &[&str] = &[
         "x := ",
@@ -345,14 +351,14 @@ fn else_owner_after_block_grid() {
     ];
     // (name, lines before, header on the statement's line, lines after)
     const HEADERS: &[(&str, &[&str], &str, &[&str])] = &[
-        ("if", &[], "if c: ", &[]),
-        ("elif", &["if d:", "    pass"], "elif c: ", &[]),
-        ("wait", &["wait:"], "    v := ch.recv(): ", &[]),
-        ("match", &["match n:"], "    0: ", &["    _: pass"]),
-        ("for", &[], "for i in xs: ", &[]),
-        ("while", &[], "while c: ", &[]),
+        ("if", &[], "if c { ", &[]),
+        ("elif", &["if d {}"], "elif c { ", &[]),
+        ("wait", &["wait {"], "    v := ch.recv() { ", &["}"]),
+        ("match", &["match n {"], "    0 { ", &["    _ {}", "}"]),
+        ("for", &[], "for i in xs { ", &[]),
+        ("while", &[], "while c { ", &[]),
     ];
-    const NEXT: &[&str] = &["else: pass", "else e: pass", "elif d: pass", "  else: pass"];
+    const NEXT: &[&str] = &["else {}", "else e {}", "elif d {}", "  else {}"];
 
     let mut failed = Vec::new();
     let mut total = 0;
@@ -360,7 +366,7 @@ fn else_owner_after_block_grid() {
         for stmt in STMTS {
             for &(head, body) in KINDS {
                 // the bare statement is a block expression only for `recover:`
-                if stmt.is_empty() && head != "recover:" {
+                if stmt.is_empty() && head != "recover {" {
                     continue;
                 }
                 for next in NEXT {
@@ -370,7 +376,7 @@ fn else_owner_after_block_grid() {
                     } else {
                         ""
                     };
-                    let mut lines = vec!["fn f(n: int, c: bool, d: bool):".to_string()];
+                    let mut lines = vec!["fn f(n: int, c: bool, d: bool) {".to_string()];
                     lines.extend(before.iter().map(|l| format!("    {l}")));
                     lines.push(format!("    {prefix}{stmt}{head}"));
                     lines.extend(body.iter().map(|b| format!("    {ind}{b}")));
@@ -378,18 +384,13 @@ fn else_owner_after_block_grid() {
                     lines.push(format!("    {ind}{next}"));
                     lines.extend(after.iter().map(|l| format!("    {l}")));
                     lines.push("    z := 0".to_string());
+                    lines.push("}".to_string());
                     let src = lines.join("\n") + "\n";
                     let cell = format!("{header} / {stmt:?} / {head:?} / {next:?}");
-                    if next.starts_with(' ') {
-                        if lexer::tokenize(&src).is_ok() {
-                            failed.push(format!("{cell}: want a lexer error; got tokens"));
-                        }
-                        continue;
-                    }
-                    // an inline body is no whole value, and neither is an operand, a compound
-                    // assignment's value or an `assert` operand (U8): the one message, on the
-                    // block's head line, whatever the next line is
-                    if matches!(*stmt, "x += " | "assert " | "1 + " | "") {
+                    // an operand, a compound assignment's value and an `assert` operand are no whole
+                    // value (U8): the one message, on the block's head line, whatever the next
+                    // line is
+                    if matches!(*stmt, "x += " | "assert " | "1 + ") {
                         let head_line = at - body.len() - 1;
                         match try_parse(&src) {
                                 Err((line, msg)) if line == head_line && msg == BLOCK_VALUE => {}
@@ -401,12 +402,13 @@ fn else_owner_after_block_grid() {
                         continue;
                     }
                     // the header's branch count and else block once it owns the next line
-                    let owner = match (header, *next) {
-                        ("if", "else: pass") => Some((1, true)),
-                        ("elif", "else: pass") => Some((2, true)),
-                        ("if", "elif d: pass") => Some((2, false)),
-                        ("elif", "elif d: pass") => Some((3, false)),
-                        ("wait", "else: pass") => Some((1, true)),
+                    // indentation has no meaning, so "  else {}" reads as "else {}"
+                    let owner = match (header, next.trim_start()) {
+                        ("if", "else {}") => Some((1, true)),
+                        ("elif", "else {}") => Some((2, true)),
+                        ("if", "elif d {}") => Some((2, false)),
+                        ("elif", "elif d {}") => Some((3, false)),
+                        ("wait", "else {}") => Some((1, true)),
                         _ => None,
                     };
                     let problem = match (owner, try_parse(&src)) {
@@ -522,7 +524,7 @@ fn nested_bind_targets_parse_at_every_site() {
         StmtKind::Let { target, .. } => assert_eq!(target, Pattern::Wildcard),
         other => panic!("{other:?}"),
     }
-    match only("for a, (b, c) in xs:\n    pass\n") {
+    match only("for a, (b, c) in xs {}\n") {
         StmtKind::For { target, .. } => assert_eq!(target_shape(&target), "(a,(b,c))"),
         other => panic!("{other:?}"),
     }
@@ -550,13 +552,13 @@ fn nested_bind_targets_parse_at_every_site() {
 #[test]
 fn wait_arm_tuple_target_rejected() {
     for src in [
-        "wait:\n    a, (b, c) := ch.recv(): pass\n",
-        "wait:\n    a, b := ch.recv(): pass\n",
-        "wait:\n    a, := ch.recv(): pass\n",
-        "wait:\n    a, = ch.recv():\n        print(a)\n",
-        "wait:\n    a, _ := ch.recv(): pass\n",
-        "wait:\n    a, (b.f, c[0]) = ch.recv(): pass\n",
-        "wait:\n    a, (b, c) = ch.recv():\n        pass\n",
+        "wait {\n    a, (b, c) := ch.recv() {}\n}\n",
+        "wait {\n    a, b := ch.recv() {}\n}\n",
+        "wait {\n    a, := ch.recv() {}\n}\n",
+        "wait {\n    a, = ch.recv() {\n        print(a)\n    }\n}\n",
+        "wait {\n    a, _ := ch.recv() {}\n}\n",
+        "wait {\n    a, (b.f, c[0]) = ch.recv() {}\n}\n",
+        "wait {\n    a, (b, c) = ch.recv() {}\n}\n",
     ] {
         let e = parse_err(src);
         assert!(
@@ -571,10 +573,7 @@ fn wait_arm_tuple_target_rejected() {
 /// tuple still parses at a statement. One function (`ExprKind::is_place`) owns the rule.
 #[test]
 fn assign_outer_parens_rejected_at_every_site() {
-    for src in [
-        "(a, b) = t\n",
-        "wait:\n    (a, b) = ch.recv():\n        pass\n",
-    ] {
+    for src in ["(a, b) = t\n", "wait {\n    (a, b) = ch.recv() {}\n}\n"] {
         let e = parse_err(src);
         assert!(
             e.message.contains("invalid assignment target"),
@@ -588,7 +587,7 @@ fn assign_outer_parens_rejected_at_every_site() {
 /// U9: an unpacking target takes no outer parentheses; `(a, b) :=` keeps its own message.
 #[test]
 fn for_outer_parens_rejected() {
-    for src in ["for (a, b) in xs:\n    pass\n", "[a for (a, b) in xs]\n"] {
+    for src in ["for (a, b) in xs {}\n", "[a for (a, b) in xs]\n"] {
         let e = parse_err(src);
         assert!(
             e.message.contains("takes no outer parentheses"),
@@ -606,9 +605,9 @@ fn for_outer_parens_rejected() {
     for src in [
         "a, (b) := t\n",
         "(y) := 1, 2\n",
-        "for (z) in xs:\n    pass\n",
+        "for (z) in xs {}\n",
         "[z for (z) in xs]\n",
-        "wait:\n    (x) := ch.recv():\n        pass\n",
+        "wait {\n    (x) := ch.recv() {}\n}\n",
     ] {
         parse_ok(src);
     }
@@ -626,7 +625,7 @@ fn deeply_nested_bind_target_body() {
     let target = format!("a, {}x, y{}", "(x, ".repeat(n), ")".repeat(n));
     for src in [
         format!("{target} := t\n"),
-        format!("for {target} in xs:\n    pass\n"),
+        format!("for {target} in xs {{}}\n"),
     ] {
         let e = parse_err(&src);
         assert!(e.message.contains("too deeply"), "got: {}", e.message);
@@ -641,8 +640,8 @@ fn bare_tuple_ends_a_statement_at_parse() {
         "x := 1, 2\n",
         "x: (int, int) = 1, 2\n",
         "x = 3, 4\n",
-        "fn f():\n    return 1, 2\n",
-        "fn f():\n    yield 1, 2\n",
+        "fn f() {\n    return 1, 2\n}\n",
+        "fn f() {\n    yield 1, 2\n}\n",
     ] {
         let m = parse(lexer::tokenize(src).unwrap());
         assert!(m.is_ok(), "{src:?}: {:?}", m.err());
@@ -680,19 +679,16 @@ fn comparison_chain_parses_as_one_compare_node() {
 }
 
 #[test]
-fn pass_parses_as_noop_stmt() {
-    assert_eq!(only("pass\n"), StmtKind::Pass);
-    // inside a fn body
-    let StmtKind::Fn(d) = only("fn f():\n    pass\n") else {
+fn an_empty_block_has_no_statements() {
+    let StmtKind::Fn(d) = only("fn f() {}\n") else {
         panic!("expected fn");
     };
-    assert_eq!(d.body.len(), 1);
-    assert_eq!(d.body[0].kind, StmtKind::Pass);
+    assert_eq!(d.body, vec![]);
 }
 
 #[test]
-fn closure_body_pass_parses() {
-    let StmtKind::Let { value, .. } = only("f := fn(): pass\n") else {
+fn an_empty_closure_body_parses() {
+    let StmtKind::Let { value, .. } = only("f := fn() {}\n") else {
         panic!("expected a let");
     };
     let ExprKind::Closure { body, .. } = value.kind else {
@@ -701,56 +697,56 @@ fn closure_body_pass_parses() {
     let ClosureBody::Expr(body) = body else {
         panic!("expected an expression body");
     };
-    assert_eq!(body.kind, ExprKind::Pass);
+    assert_eq!(body.kind, ExprKind::Void);
 }
 
 #[test]
-fn pass_reserved_as_name_rejected() {
-    // walrus / assign / annotation forms get the targeted keyword message
-    assert!(
-        parse_err("pass := 5\n")
-            .to_string()
-            .contains("reserved keyword")
-    );
-    // name positions get the standard "expected identifier" (by-construction, like `ref`)
-    parse_err("fn pass():\n    return\n");
-    parse_err("fn f(pass: int):\n    return\n");
-    parse_err("struct S:\n    pass: int\n");
-    parse_err("import m as pass\n");
+fn pass_is_a_name() {
+    for src in [
+        "pass := 5\n",
+        "pass = 5\n",
+        "pass: int = 5\n",
+        "fn pass() {}\n",
+        "fn f(pass: int) {}\n",
+        "struct S {\n    pass: int\n}\n",
+        "import m as pass\n",
+    ] {
+        parse_ok(src);
+    }
 }
 
 #[test]
-fn empty_protocol_via_pass() {
+fn an_empty_protocol_body_parses() {
     let StmtKind::Protocol {
         methods, embeds, ..
-    } = only("protocol Foo:\n    pass\n")
+    } = only("protocol Foo {}\n")
     else {
         panic!("expected protocol");
     };
     assert!(methods.is_empty());
     assert!(embeds.is_empty());
-    // pass + a method, and pass pass, both reject
-    parse_err("protocol Foo:\n    pass\n    fn m(self)\n");
-    parse_err("protocol Foo:\n    pass\n    pass\n");
+    // `pass` is a plain name, so it is no member.
+    parse_err("protocol Foo {\n    pass\n    fn m(self)\n}\n");
+    parse_err("protocol Foo {\n    pass\n    pass\n}\n");
 }
 
 #[test]
-fn empty_struct_via_pass() {
+fn an_empty_struct_body_parses() {
     let StmtKind::Struct {
         fields, methods, ..
-    } = only("struct S:\n    pass\n")
+    } = only("struct S {}\n")
     else {
         panic!("expected struct");
     };
     assert!(fields.is_empty());
     assert!(methods.is_empty());
-    parse_err("struct S:\n    pass\n    x: int\n");
-    parse_err("struct S:\n    pass\n    pass\n");
+    parse_err("struct S {\n    pass\n    x: int\n}\n");
+    parse_err("struct S {\n    pass\n    pass\n}\n");
 }
 
 #[test]
-fn empty_enum_via_pass_rejected() {
-    let e = parse_err("enum E:\n    pass\n");
+fn an_empty_enum_body_is_rejected() {
+    let e = parse_err("enum E {}\n");
     assert!(
         e.to_string().contains("at least one variant") || e.to_string().contains("empty enum"),
         "unexpected message: {e}"
@@ -759,7 +755,7 @@ fn empty_enum_via_pass_rejected() {
 
 #[test]
 fn variadic_param_parses() {
-    let StmtKind::Fn(d) = only("fn f(...xs: int):\n    return\n") else {
+    let StmtKind::Fn(d) = only("fn f(...xs: int) {\n    return\n}\n") else {
         panic!("expected fn");
     };
     assert_eq!(d.params.len(), 1);
@@ -780,19 +776,19 @@ fn variadic_param_native_and_keyword_only_tail() {
 
 #[test]
 fn variadic_rejects_second_variadic() {
-    let e = parse_err("fn f(...a: int, ...b: int):\n    return\n");
+    let e = parse_err("fn f(...a: int, ...b: int) {\n    return\n}\n");
     assert!(e.to_string().contains("variadic"), "got: {e}");
 }
 
 #[test]
 fn variadic_rejects_default() {
-    let e = parse_err("fn f(...a: int = []):\n    return\n");
+    let e = parse_err("fn f(...a: int = []) {\n    return\n}\n");
     assert!(e.to_string().contains("variadic"), "got: {e}");
 }
 
 #[test]
 fn variadic_requires_element_type() {
-    let e = parse_err("fn f(...a):\n    return\n");
+    let e = parse_err("fn f(...a) {\n    return\n}\n");
     assert!(e.to_string().contains("variadic"), "got: {e}");
 }
 
@@ -844,7 +840,7 @@ fn native_fn_method_own_type_params_parse() {
         type_params,
         methods,
         ..
-    } = only("native struct List[T]:\n    native fn map[U](self, f: fn(T) -> U) -> List[U]\n")
+    } = only("native struct List[T] {\n    native fn map[U](self, f: fn(T) -> U) -> List[U]\n}\n")
     else {
         panic!("expected StmtKind::NativeStruct");
     };
@@ -858,7 +854,7 @@ fn native_fn_method_own_type_params_parse() {
 
     // A bounded method type param (`sort_by_key[K: Comparable]`) carries its bound.
     let StmtKind::NativeStruct { methods, .. } = only(
-        "native struct List[T]:\n    native fn sort_by_key[K: Comparable](self, f: fn(T) -> K) -> None\n",
+        "native struct List[T] {\n    native fn sort_by_key[K: Comparable](self, f: fn(T) -> K) -> None\n}\n",
     ) else {
         panic!("expected StmtKind::NativeStruct");
     };
@@ -885,13 +881,13 @@ fn fn_where_clause_parses_into_where_bounds() {
     assert_eq!(d.where_bounds[0].bounds[0].name, "Comparable");
 
     // A plain fn has an empty `where_bounds`.
-    let StmtKind::Fn(d) = only("fn g[T]():\n    return 0\n") else {
+    let StmtKind::Fn(d) = only("fn g[T]() {\n    return 0\n}\n") else {
         panic!("expected StmtKind::Fn");
     };
     assert!(d.where_bounds.is_empty());
 
     // A `where` clause with NO `-> ret` (the `where` sits directly after `)`), block body.
-    let StmtKind::Fn(d) = only("fn h[T]() where T: Comparable:\n    return 0\n") else {
+    let StmtKind::Fn(d) = only("fn h[T]() where T: Comparable {\n    return 0\n}\n") else {
         panic!("expected StmtKind::Fn");
     };
     assert_eq!(d.where_bounds.len(), 1);
@@ -908,7 +904,7 @@ fn fn_where_clause_parses_into_where_bounds() {
 
     // A `native fn` method sig inside a `native struct` carries `where_bounds` too.
     let StmtKind::NativeStruct { methods, .. } =
-        only("native struct L[T]:\n    native fn sort(self) -> None where T: Comparable\n")
+        only("native struct L[T] {\n    native fn sort(self) -> None where T: Comparable\n}\n")
     else {
         panic!("expected StmtKind::NativeStruct");
     };
@@ -929,7 +925,7 @@ fn native_struct_mixes_bodyless_and_bodied_methods() {
         bodied_methods,
         ..
     } = only(
-        "native struct R:\n    native fn read_line(self) -> str?\n    fn lines(self) -> Iterator[str]:\n        yield \"x\"\n",
+        "native struct R {\n    native fn read_line(self) -> str?\n    fn lines(self) -> Iterator[str] {\n        yield \"x\"\n    }\n}\n",
     )
     else {
         panic!("expected StmtKind::NativeStruct");
@@ -965,7 +961,7 @@ fn native_fn_allows_optional_trailing_default() {
 #[test]
 fn native_decl_nested_is_error() {
     // A `native` decl is TOP-LEVEL-only: nested inside a fn body it is a parse error.
-    let e = parse_err("fn f():\n    native fn g()\n");
+    let e = parse_err("fn f() {\n    native fn g()\n}\n");
     assert!(
         e.message
             .contains("native declaration must be a top-level declaration"),
@@ -980,15 +976,15 @@ fn native_decl_nested_is_error() {
 #[test]
 fn item_declarations_are_top_level_only_grid() {
     let kinds: &[(&str, &str)] = &[
-        ("struct", "struct S:\n    x: int\n"),
-        ("enum", "enum E:\n    A\n"),
-        ("protocol", "protocol P:\n    fn m(self) -> int\n"),
+        ("struct", "struct S {\n    x: int\n}\n"),
+        ("enum", "enum E {\n    A\n}\n"),
+        ("protocol", "protocol P {\n    fn m(self) -> int\n}\n"),
         ("type", "type T = int\n"),
-        ("test fn", "test fn t():\n    pass\n"),
+        ("test fn", "test fn t() {}\n"),
         ("import", "import lib.x\n"),
         (
             "extern block",
-            "extern \"libm.so.6\":\n    fn foo() -> int\n",
+            "extern \"libm.so.6\" {\n    fn foo() -> int\n}\n",
         ),
         ("native declaration", "native fn foo() -> int\n"),
     ];
@@ -1005,36 +1001,42 @@ fn item_declarations_are_top_level_only_grid() {
     );
     // (position name, header lines, indent of the body under the header)
     let positions: &[(&str, &str, usize)] = &[
-        ("fn body", "fn f():\n", 4),
-        ("method body", "struct H:\n    x: int\n    fn m(self):\n", 8),
-        ("if", "fn f():\n    if true:\n", 8),
-        ("while", "fn f():\n    while true:\n", 8),
-        ("for", "fn f():\n    for i in 0..3:\n", 8),
-        ("match arm", "fn f():\n    match 1:\n        _:\n", 12),
-        ("parallel", "fn f():\n    parallel:\n", 8),
-        ("spawn", "fn f():\n    spawn:\n", 8),
-        ("defer", "fn f():\n    defer:\n", 8),
-        ("recover", "fn f():\n    r := recover:\n", 8),
+        ("fn body", "fn f() {\n", 4),
+        (
+            "method body",
+            "struct H {\n    x: int\n    fn m(self) {\n",
+            8,
+        ),
+        ("if", "fn f() {\n    if true {\n", 8),
+        ("while", "fn f() {\n    while true {\n", 8),
+        ("for", "fn f() {\n    for i in 0..3 {\n", 8),
+        ("match arm", "fn f() {\n    match 1 {\n        _ {\n", 12),
+        ("parallel", "fn f() {\n    parallel {\n", 8),
+        ("spawn", "fn f() {\n    spawn {\n", 8),
+        ("defer", "fn f() {\n    defer {\n", 8),
+        ("recover", "fn f() {\n    r := recover {\n", 8),
         (
             "wait arm",
-            "fn f(ch: Channel[int]):\n    wait:\n        v := ch.recv():\n",
+            "fn f(ch: Channel[int]) {\n    wait {\n        v := ch.recv() {\n",
             12,
         ),
-        ("nested fn body", "fn f():\n    fn g():\n", 8),
-        ("top-level if", "if true:\n", 4),
+        ("nested fn body", "fn f() {\n    fn g() {\n", 8),
+        ("top-level if", "if true {\n", 4),
     ];
     let indent = |src: &str, n: usize| -> String {
         src.lines()
             .map(|l| format!("{}{}\n", " ".repeat(n), l))
             .collect()
     };
+    // the `}` lines that close a header's blocks
+    let close = |header: &str| "}\n".repeat(header.matches('{').count());
     let mut wrong = Vec::new();
     for (kind, decl) in kinds {
         if let Err(e) = parse(lexer::tokenize(decl).unwrap()) {
             wrong.push(format!("{kind} @ module level: rejected: {}", e.message));
         }
         for (pos, header, n) in positions {
-            let src = format!("{header}{}", indent(decl, *n));
+            let src = format!("{header}{}{}", indent(decl, *n), close(header));
             let want = format!("{kind} must be a top-level declaration");
             match parse(lexer::tokenize(&src).unwrap()) {
                 Ok(_) => wrong.push(format!("{kind} @ {pos}: accepted")),
@@ -1054,7 +1056,8 @@ fn item_declarations_are_top_level_only_grid() {
         }
     }
     for (pos, header, n) in positions {
-        let src = format!("{header}{}", indent("fn k() -> int:\n    return 1\n", *n));
+        let body = indent("fn k() -> int {\n    return 1\n}\n", *n);
+        let src = format!("{header}{body}{}", close(header));
         if let Err(e) = parse(lexer::tokenize(&src).unwrap()) {
             wrong.push(format!("fn @ {pos}: rejected: {}", e.message));
         }
@@ -1070,7 +1073,7 @@ fn item_declarations_are_top_level_only_grid() {
 fn import_nested_is_error() {
     // An `import` is TOP-LEVEL-only: nested inside a fn body/block it is a parse error (it used
     // to parse + check clean + be a complete no-op — the resolver only scans top-level stmts).
-    let e = parse_err("fn f() -> int:\n    import lib.x\n    return 1\n");
+    let e = parse_err("fn f() -> int {\n    import lib.x\n    return 1\n}\n");
     assert!(
         e.message.contains("import must be a top-level declaration"),
         "unexpected error: {}",
@@ -1098,7 +1101,7 @@ fn native_struct_parses_fields_only() {
         fields,
         ..
     } = only(
-        "native struct Match:\n    text: str\n    start: int\n    end: int\n    groups: List[str]\n",
+        "native struct Match {\n    text: str\n    start: int\n    end: int\n    groups: List[str]\n}\n",
     )
     else {
         panic!("expected StmtKind::NativeStruct");
@@ -1114,7 +1117,7 @@ fn native_struct_parses_fields_only() {
 fn native_struct_nested_rejected() {
     // A `native struct` is TOP-LEVEL-only: nested inside a fn body it is a parse error (a block
     // rejects the `native` keyword through `item_keyword` in `parse_stmt`).
-    let e = parse_err("fn f():\n    native struct X:\n        a: int\n");
+    let e = parse_err("fn f() {\n    native struct X {\n        a: int\n    }\n}\n");
     assert!(
         e.message
             .contains("native declaration must be a top-level declaration"),
@@ -1128,7 +1131,7 @@ fn native_struct_test_fn_rejected() {
     // Phase 4c-followup — a BODIED `fn` is now admitted (compiled to bytecode, `native_methods`),
     // but a `test fn` inside a native-struct body is still a parse error (a native handle is not a
     // test suite).
-    let e = parse_err("native struct M:\n    a: int\n    test fn m(self):\n        pass\n");
+    let e = parse_err("native struct M {\n    a: int\n    test fn m(self) {}\n}\n");
     assert!(
         e.message.contains("cannot carry a `test fn`"),
         "unexpected error: {}",
@@ -1148,7 +1151,7 @@ fn native_struct_parses_native_methods() {
         methods,
         ..
     } = only(
-        "native struct Socket:\n    native fn read(self, n: int, timeout_ms: int = 0) -> str!\n    native fn close(self)\n",
+        "native struct Socket {\n    native fn read(self, n: int, timeout_ms: int = 0) -> str!\n    native fn close(self)\n}\n",
     )
     else {
         panic!("expected StmtKind::NativeStruct");
@@ -1172,7 +1175,7 @@ fn native_struct_parses_native_methods() {
 #[test]
 fn native_struct_method_without_self_is_static() {
     // A `native fn` with no `self` in a native struct is a static method, as in a user struct.
-    let m = parse_ok("native struct S:\n    native fn read(n: int)\n");
+    let m = parse_ok("native struct S {\n    native fn read(n: int)\n}\n");
     let StmtKind::NativeStruct { methods, .. } = &m.stmts[0].kind else {
         panic!("expected a native struct, got {:?}", m.stmts[0].kind);
     };
@@ -1183,7 +1186,7 @@ fn native_struct_method_without_self_is_static() {
 #[test]
 fn native_struct_method_rejects_self_nonfirst() {
     // `self` is valid ONLY as the first parameter.
-    let e = parse_err("native struct S:\n    native fn f(self, a: int, self)\n");
+    let e = parse_err("native struct S {\n    native fn f(self, a: int, self)\n}\n");
     assert!(
         e.message
             .contains("`self` is only valid as the first parameter"),
@@ -1207,7 +1210,7 @@ fn module_native_fn_rejects_self() {
 #[test]
 fn native_struct_field_default_rejected() {
     // A native struct field carries no default (the layout is native).
-    let e = parse_err("native struct M:\n    a: int = 0\n");
+    let e = parse_err("native struct M {\n    a: int = 0\n}\n");
     assert!(
         e.message
             .contains("native struct fields cannot have default values"),
@@ -1226,7 +1229,7 @@ fn native_enum_parses_variants_and_generics() {
         variants,
         methods,
         ..
-    } = only("native enum Option[T]:\n    Some(T)\n    None\n")
+    } = only("native enum Option[T] {\n    Some(T)\n    None\n}\n")
     else {
         panic!("expected StmtKind::NativeEnum");
     };
@@ -1252,7 +1255,7 @@ fn native_enum_parses_two_type_params() {
         type_params,
         variants,
         ..
-    } = only("native enum Result[T, E]:\n    Ok(T)\n    Err(E)\n")
+    } = only("native enum Result[T, E] {\n    Ok(T)\n    Err(E)\n}\n")
     else {
         panic!("expected StmtKind::NativeEnum");
     };
@@ -1276,7 +1279,7 @@ fn native_enum_parses_self_methods() {
         methods,
         ..
     } = only(
-        "native enum Option[T]:\n    Some(T)\n    None\n    native fn is_some(self) -> bool\n",
+        "native enum Option[T] {\n    Some(T)\n    None\n    native fn is_some(self) -> bool\n}\n",
     )
     else {
         panic!("expected StmtKind::NativeEnum");
@@ -1294,7 +1297,7 @@ fn native_enum_parses_self_methods() {
 #[test]
 fn native_enum_method_requires_self() {
     // A native enum has no static methods: a self-less method inside one is rejected.
-    let e = parse_err("native enum E[T]:\n    A(T)\n    native fn foo() -> int\n");
+    let e = parse_err("native enum E[T] {\n    A(T)\n    native fn foo() -> int\n}\n");
     assert!(
         e.message
             .contains("a native enum method must declare `self` as its first parameter"),
@@ -1312,7 +1315,7 @@ fn native_enum_takes_bodied_methods() {
         bodied_methods,
         ..
     } = only(
-        "native enum E[T]:\n    A(T)\n    native fn n(self) -> int\n    fn m(self) -> int:\n        return 1\n",
+        "native enum E[T] {\n    A(T)\n    native fn n(self) -> int\n    fn m(self) -> int {\n        return 1\n    }\n}\n",
     )
     else {
         panic!("expected StmtKind::NativeEnum");
@@ -1321,18 +1324,21 @@ fn native_enum_takes_bodied_methods() {
     assert_eq!(bodied_methods[0].name, "m");
     for (src, want) in [
         (
-            "native enum E:\n    A\n    fn m() -> int:\n        return 1\n",
+            "native enum E {\n    A\n    fn m() -> int {\n        return 1\n    }\n}\n",
             "a native enum method must declare `self` as its first parameter",
         ),
         (
-            "native enum E:\n    A\n    test fn m(self):\n        pass\n",
+            "native enum E {\n    A\n    test fn m(self) {}\n}\n",
             "a native enum cannot carry a `test fn`",
         ),
         (
-            "native enum E:\n    A\n    fn m(self) -> int:\n        return 1\n    B\n",
+            "native enum E {\n    A\n    fn m(self) -> int {\n        return 1\n    }\n    B\n}\n",
             "variants must be declared before methods",
         ),
-        ("native enum E:\n    A\n    fn m(self) -> int\n", "expected"),
+        (
+            "native enum E {\n    A\n    fn m(self) -> int\n}\n",
+            "expected",
+        ),
     ] {
         let e = parse_err(src);
         assert!(e.message.contains(want), "{src:?}: {}", e.message);
@@ -1342,7 +1348,7 @@ fn native_enum_takes_bodied_methods() {
 #[test]
 fn native_enum_variant_after_method_rejected() {
     // Variants must precede methods (mirror `parse_enum`).
-    let e = parse_err("native enum E[T]:\n    A(T)\n    native fn m(self) -> int\n    B\n");
+    let e = parse_err("native enum E[T] {\n    A(T)\n    native fn m(self) -> int\n    B\n}\n");
     assert!(
         e.message
             .contains("variants must be declared before methods"),
@@ -1355,7 +1361,7 @@ fn native_enum_variant_after_method_rejected() {
 fn native_enum_nested_rejected() {
     // A `native enum` is TOP-LEVEL-only: nested inside a fn body it is a parse error (a block
     // rejects the `native` keyword through `item_keyword` in `parse_stmt`).
-    let e = parse_err("fn f():\n    native enum X:\n        A\n");
+    let e = parse_err("fn f() {\n    native enum X {\n        A\n    }\n}\n");
     assert!(
         e.message
             .contains("native declaration must be a top-level declaration"),
@@ -1367,7 +1373,7 @@ fn native_enum_nested_rejected() {
 #[test]
 fn fn_carries_adjacent_doc() {
     // A contiguous comment block immediately above a `fn` joins (top-down, `\n`) into its doc.
-    let StmtKind::Fn(decl) = first_with_docs("# line A\n# line B\nfn foo():\n    1\n") else {
+    let StmtKind::Fn(decl) = first_with_docs("# line A\n# line B\nfn foo() {\n    1\n}\n") else {
         panic!("expected fn");
     };
     assert_eq!(decl.doc.as_deref(), Some("line A\nline B"));
@@ -1377,7 +1383,8 @@ fn fn_carries_adjacent_doc() {
 fn blank_line_detaches_doc() {
     // A blank line between two comment blocks detaches the earlier one — only the adjacent block
     // (here "attached") attaches to the decl.
-    let StmtKind::Fn(decl) = first_with_docs("# detached\n\n# attached\nfn foo():\n    1\n") else {
+    let StmtKind::Fn(decl) = first_with_docs("# detached\n\n# attached\nfn foo() {\n    1\n}\n")
+    else {
         panic!("expected fn");
     };
     assert_eq!(decl.doc.as_deref(), Some("attached"));
@@ -1394,7 +1401,8 @@ fn inline_trailing_comment_is_not_doc() {
 
 #[test]
 fn doc_attaches_to_struct_and_let() {
-    let StmtKind::Struct { doc, .. } = first_with_docs("# a point\nstruct P:\n    x: int\n") else {
+    let StmtKind::Struct { doc, .. } = first_with_docs("# a point\nstruct P {\n    x: int\n}\n")
+    else {
         panic!("expected struct");
     };
     assert_eq!(doc.as_deref(), Some("a point"));
@@ -1408,7 +1416,7 @@ fn doc_attaches_to_struct_and_let() {
 #[test]
 fn plain_parse_has_no_docs() {
     // The default `parse` path (empty doc map) never attaches a doc — zero behavior change.
-    let StmtKind::Fn(decl) = only("# nope\nfn foo():\n    1\n") else {
+    let StmtKind::Fn(decl) = only("# nope\nfn foo() {\n    1\n}\n") else {
         panic!("expected fn");
     };
     assert_eq!(decl.doc, None);
@@ -1417,21 +1425,21 @@ fn plain_parse_has_no_docs() {
 #[test]
 fn field_variant_and_protocol_member_carry_docs() {
     let StmtKind::Struct { fields, .. } =
-        first_with_docs("# A point\nstruct P:\n    # the x coordinate\n    x: int\n")
+        first_with_docs("# A point\nstruct P {\n    # the x coordinate\n    x: int\n}\n")
     else {
         panic!("expected struct");
     };
     assert_eq!(fields[0].doc.as_deref(), Some("the x coordinate"));
 
     let StmtKind::NativeStruct { fields, .. } =
-        first_with_docs("native struct N:\n    # native field doc\n    n: int\n")
+        first_with_docs("native struct N {\n    # native field doc\n    n: int\n}\n")
     else {
         panic!("expected native struct");
     };
     assert_eq!(fields[0].doc.as_deref(), Some("native field doc"));
 
     let StmtKind::Enum { variants, .. } =
-        first_with_docs("enum E:\n    # one\n    # two\n    A\n    B(int)\n")
+        first_with_docs("enum E {\n    # one\n    # two\n    A\n    B(int)\n}\n")
     else {
         panic!("expected enum");
     };
@@ -1439,14 +1447,14 @@ fn field_variant_and_protocol_member_carry_docs() {
     assert_eq!(variants[1].doc, None);
 
     let StmtKind::NativeEnum { variants, .. } =
-        first_with_docs("native enum NE:\n    # native variant doc\n    A\n")
+        first_with_docs("native enum NE {\n    # native variant doc\n    A\n}\n")
     else {
         panic!("expected native enum");
     };
     assert_eq!(variants[0].doc.as_deref(), Some("native variant doc"));
 
     let StmtKind::Protocol { methods, .. } = first_with_docs(
-        "# a protocol\nprotocol P:\n    # required doc\n    fn f(self) -> int\n    # default doc\n    fn g(self) -> int: 1\n",
+        "# a protocol\nprotocol P {\n    # required doc\n    fn f(self) -> int\n    # default doc\n    fn g(self) -> int: 1\n}\n",
     ) else {
         panic!("expected protocol");
     };
@@ -1457,13 +1465,13 @@ fn field_variant_and_protocol_member_carry_docs() {
 #[test]
 fn field_or_variant_doc_detaches_on_blank_line() {
     let StmtKind::Struct { fields, .. } =
-        first_with_docs("struct P:\n    # detached\n\n    # attached\n    x: int\n")
+        first_with_docs("struct P {\n    # detached\n\n    # attached\n    x: int\n}\n")
     else {
         panic!("expected struct");
     };
     assert_eq!(fields[0].doc.as_deref(), Some("attached"));
 
-    let StmtKind::Enum { variants, .. } = first_with_docs("enum E:\n    # detached\n\n    A\n")
+    let StmtKind::Enum { variants, .. } = first_with_docs("enum E {\n    # detached\n\n    A\n}\n")
     else {
         panic!("expected enum");
     };
@@ -1472,7 +1480,7 @@ fn field_or_variant_doc_detaches_on_blank_line() {
 
 #[test]
 fn module_header_doc_is_leading_comment_run() {
-    let src = "# std.example — a header.\n# Second line.\n\n# decl doc\nfn f():\n    1\n";
+    let src = "# std.example — a header.\n# Second line.\n\n# decl doc\nfn f() {\n    1\n}\n";
     let (toks, comments) = lexer::tokenize_with_comments(src, 0).unwrap();
     let m = parse_with_docs(src, toks, comments).unwrap();
     assert_eq!(
@@ -1480,12 +1488,12 @@ fn module_header_doc_is_leading_comment_run() {
         Some("std.example — a header.\nSecond line.")
     );
 
-    let src = "# Copyright note.\n\n# std.example — the module.\nfn f():\n    1\n";
+    let src = "# Copyright note.\n\n# std.example — the module.\nfn f() {\n    1\n}\n";
     let (toks, comments) = lexer::tokenize_with_comments(src, 0).unwrap();
     let m = parse_with_docs(src, toks, comments).unwrap();
     assert_eq!(m.doc.as_deref(), Some("Copyright note."));
 
-    let src = "fn f():\n    1\n# trailing\n";
+    let src = "fn f() {\n    1\n}\n# trailing\n";
     let (toks, comments) = lexer::tokenize_with_comments(src, 0).unwrap();
     let m = parse_with_docs(src, toks, comments).unwrap();
     assert_eq!(m.doc, None);
@@ -1507,7 +1515,7 @@ fn raw_str_parses_to_rawstr_expr() {
 fn raw_str_usable_as_match_pattern() {
     // Regression: a raw string is a valid literal pattern in a match arm (was rejected with a
     // misleading "expected identifier" because parse_pattern_primary lacked a RawStr arm).
-    let src = "fn f(s: str) -> int:\n    return match s:\n        r\"{}\": 1\n        _: 0\nfn main():\n    print(f(r\"{}\"))\nmain()\n";
+    let src = "fn f(s: str) -> int {\n    return match s {\n        r\"{}\": 1\n        _: 0\n    }\n}\nfn main() {\n    print(f(r\"{}\"))\n}\nmain()\n";
     parse(crate::lexer::tokenize(src).expect("lex")).expect("raw string should parse as a pattern");
 }
 
@@ -1535,7 +1543,7 @@ fn assert_with_msg_parses() {
 
 #[test]
 fn free_test_fn_parses_with_is_test() {
-    match only("test fn t():\n    assert true\n") {
+    match only("test fn t() {\n    assert true\n}\n") {
         StmtKind::Fn(decl) => {
             assert!(decl.is_test, "free `test fn` should set is_test");
             assert_eq!(decl.name, "t");
@@ -1546,7 +1554,7 @@ fn free_test_fn_parses_with_is_test() {
 
 #[test]
 fn plain_fn_is_not_test() {
-    match only("fn t():\n    assert true\n") {
+    match only("fn t() {\n    assert true\n}\n") {
         StmtKind::Fn(decl) => assert!(!decl.is_test),
         other => panic!("{other:?}"),
     }
@@ -1555,7 +1563,7 @@ fn plain_fn_is_not_test() {
 #[test]
 fn struct_test_method_parses_with_is_test() {
     match only(
-        "struct S:\n    test fn t(self):\n        assert true\n    fn helper(self):\n        return\n",
+        "struct S {\n    test fn t(self) {\n        assert true\n    }\n    fn helper(self) {\n        return\n    }\n}\n",
     ) {
         StmtKind::Struct { methods, .. } => {
             let t = methods.iter().find(|m| m.name == "t").unwrap();
@@ -1569,7 +1577,9 @@ fn struct_test_method_parses_with_is_test() {
 
 #[test]
 fn enum_with_method_parses() {
-    match only("enum Color:\n    Red\n    Green\n    fn area(self) -> int:\n        return 5\n") {
+    match only(
+        "enum Color {\n    Red\n    Green\n    fn area(self) -> int {\n        return 5\n    }\n}\n",
+    ) {
         StmtKind::Enum {
             variants, methods, ..
         } => {
@@ -1585,9 +1595,10 @@ fn enum_with_method_parses() {
 #[test]
 fn enum_variant_after_method_rejected() {
     // Methods must follow ALL variants; a variant after a method is a structuring error.
-    let toks =
-        crate::lexer::tokenize("enum E:\n    A\n    fn f(self) -> int:\n        return 1\n    B\n")
-            .expect("lex");
+    let toks = crate::lexer::tokenize(
+        "enum E {\n    A\n    fn f(self) -> int {\n        return 1\n    }\n    B\n}\n",
+    )
+    .expect("lex");
     let err = parse(toks).expect_err("variant after method should be rejected");
     assert!(
         err.message
@@ -1601,9 +1612,10 @@ fn enum_variant_after_method_rejected() {
 fn enum_test_method_rejected() {
     // Enum test suites are not wired (compiler/runner build discovery for structs only), so a
     // `test fn` in an enum body would silently never run. The parser rejects it outright.
-    let toks =
-        crate::lexer::tokenize("enum E:\n    A\n    test fn t(self):\n        assert true\n")
-            .expect("lex");
+    let toks = crate::lexer::tokenize(
+        "enum E {\n    A\n    test fn t(self) {\n        assert true\n    }\n}\n",
+    )
+    .expect("lex");
     let err = parse(toks).expect_err("enum `test fn` should be rejected");
     assert!(
         err.message
@@ -1683,7 +1695,7 @@ fn i64_min_literal_folds_to_int_min() {
     // 2^63 + 1 is unrepresentable even negated → still errors at lex time.
     assert!(lexer::tokenize("x := -9223372036854775809\n").is_err());
     // The i64::MIN-magnitude fold also works in match-pattern position.
-    match only("match x:\n    -9223372036854775808: pass\n    _: pass\n") {
+    match only("match x {\n    -9223372036854775808 {}\n    _ {}\n}\n") {
         StmtKind::Match { arms, .. } => {
             assert!(matches!(
                 arms[0].pattern,
@@ -1700,7 +1712,7 @@ fn a_name_is_bound_once_per_target_and_parameter_list() {
     for src in [
         "a, a := (1, 2)\n",
         "a, (b, a) := (1, (2, 3))\n",
-        "for a, a in xs:\n    pass\n",
+        "for a, a in xs {}\n",
         "ys := [a for a, a in xs]\n",
     ] {
         let e = parse_err(src);
@@ -1709,10 +1721,7 @@ fn a_name_is_bound_once_per_target_and_parameter_list() {
             "{src:?}"
         );
     }
-    for src in [
-        "fn g(a: int, a: int):\n    pass\n",
-        "f := fn(a: int, a: int): 1\n",
-    ] {
+    for src in ["fn g(a: int, a: int) {}\n", "f := fn(a: int, a: int): 1\n"] {
         let e = parse_err(src);
         assert_eq!(
             e.message, "identifier 'a' is bound more than once in this parameter list",
@@ -1721,33 +1730,33 @@ fn a_name_is_bound_once_per_target_and_parameter_list() {
     }
     // `_` may repeat in both.
     parse_ok("_, _ := (1, 2)\n");
-    parse_ok("fn g(_: int, _: int):\n    pass\n");
+    parse_ok("fn g(_: int, _: int) {}\n");
 }
 
-/// An enum needs at least one variant: every body with no variant (`pass`, methods only, `test`
+/// An enum needs at least one variant: every body with no variant (`{}`, methods only, `test`
 /// blocks only, any mix, a `native enum` too) gives the same error at the enum name (line 1); an
 /// enum with a variant plus a method stays legal.
 #[test]
 fn enum_without_variant_is_rejected_for_every_body() {
     let msg = "empty enums are not supported; an enum needs at least one variant";
-    let f = "    fn f(self) -> int:\n        return 1\n";
-    let t = "    test fn t(self):\n        assert true\n";
+    let f = "    fn f(self) -> int {\n        return 1\n    }\n";
+    let t = "    test fn t(self) {\n        assert true\n    }\n";
     for src in [
-        format!("enum Z:\n{f}"),
-        "enum Z:\n    pass\n".to_string(),
-        format!("enum Z:\n{t}"),
-        format!("enum Z:\n{f}{t}"),
-        format!("enum Z:\n{t}{f}"),
-        format!("enum Z:\n    pass\n{f}"),
-        format!("enum Z[T]:\n{f}"),
-        "native enum Z:\n    native fn f(self) -> int\n".to_string(),
+        format!("enum Z {{\n{f}\n}}"),
+        "enum Z {}\n".to_string(),
+        format!("enum Z {{\n{t}\n}}"),
+        format!("enum Z {{\n{f}}}\n{t}"),
+        format!("enum Z {{\n{t}}}\n{f}"),
+        format!("enum Z {{}}\n{f}"),
+        format!("enum Z[T] {{\n{f}\n}}"),
+        "native enum Z {\n    native fn f(self) -> int\n}\n".to_string(),
     ] {
         match try_parse(&src) {
             Err(e) => assert_eq!(e, (1, msg.to_string()), "wrong error for {src:?}"),
             Ok(_) => panic!("variant-less enum parsed: {src:?}"),
         }
     }
-    parse_ok(&format!("enum Z:\n    A\n{f}"));
+    parse_ok(&format!("enum Z {{\n    A\n{f}}}\n"));
 }
 
 /// `from` is a hard keyword, but a member or method name may be `from`: after `.` / `?.`, and as a
@@ -1755,12 +1764,12 @@ fn enum_without_variant_is_rejected_for_every_body() {
 #[test]
 fn from_member_name_grid() {
     let accept = [
-        "struct Q:\n    n: int\n    fn from(x: int) -> Q:\n        return Q(x)\n",
-        "struct Q:\n    n: int\n    test fn from(self):\n        pass\n",
-        "enum E:\n    A\n    fn from(x: int) -> E:\n        return E.A\n",
-        "native struct S:\n    native fn from(x: int) -> S\n",
-        "native struct S:\n    fn from(x: int) -> int:\n        return x\n",
-        "protocol P[S]:\n    fn from(x: S) -> Self\n",
+        "struct Q {\n    n: int\n    fn from(x: int) -> Q {\n        return Q(x)\n    }\n}\n",
+        "struct Q {\n    n: int\n    test fn from(self) {}\n}\n",
+        "enum E {\n    A\n    fn from(x: int) -> E {\n        return E.A\n    }\n}\n",
+        "native struct S {\n    native fn from(x: int) -> S\n}\n",
+        "native struct S {\n    fn from(x: int) -> int {\n        return x\n    }\n}\n",
+        "protocol P[S] {\n    fn from(x: S) -> Self\n}\n",
         "y := Q.from(3)\n",
         "y := q?.from\n",
         "y := q?.from(3)\n",
@@ -1771,10 +1780,10 @@ fn from_member_name_grid() {
             .unwrap_or_else(|e| panic!("{src:?} must parse, got: {e}"));
     }
     let reject = [
-        "fn from(x: int):\n    pass\n",
-        "test fn from():\n    pass\n",
+        "fn from(x: int) {}\n",
+        "test fn from() {}\n",
         "native fn from(x: int) -> int\n",
-        "fn f():\n    fn from(x: int):\n        pass\n",
+        "fn f() {\n    fn from(x: int) {}\n}\n",
     ];
     for src in reject {
         let e = parse_err(src);

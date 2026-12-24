@@ -1,7 +1,9 @@
 # rule: protocolDecl, fnSig
-protocol Comparable:
+protocol Comparable {
     fn compare(self, other: Self) -> int
+}
 
-protocol Shape:
+protocol Shape {
     fn area(self) -> float
     fn name(self) -> str
+}

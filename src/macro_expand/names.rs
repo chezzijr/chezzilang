@@ -110,7 +110,6 @@ impl Tables {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Assert { .. }
                 | StmtKind::Expr(_) => {}
             }
@@ -466,7 +465,7 @@ fn free_captured(stmts: &mut [Stmt], own: &HashSet<u32>, arm_names: &ArmNames) {
             }
         } else {
             let span = stmt.span;
-            let kind = std::mem::replace(&mut stmt.kind, StmtKind::Pass);
+            let kind = std::mem::replace(&mut stmt.kind, StmtKind::Return(None));
             let mut code = vec![Stmt { kind, span }];
             free(&mut code);
             if let Some(done) = code.pop() {
@@ -486,23 +485,23 @@ mod tests {
         let dir = crate::test_support::TmpDir::new();
         dir.write(
             "lib.chz",
-            "import std.meta\nV := 1\nfn far() -> int:\n    return 1\n\
-             @macro\nfn away() -> std.meta.Expr:\n    return @quote: far() + V\n",
+            "import std.meta\nV := 1\nfn far() -> int {\n    return 1\n}\n\
+             @macro\nfn away() -> std.meta.Expr {\n    return @quote: far() + V\n}\n",
         );
-        let src = "import std.meta\nimport away from lib\nfn n() -> int:\n    return 1\n\
-                   @macro\nfn one() -> std.meta.Expr:\n    return @quote: n()\n\
-                   fn f(n: int) -> int:\n    x := @one() + @away()\n    return n + x\nprint(f(n=2))\n";
+        let src = "import std.meta\nimport away from lib\nfn n() -> int {\n    return 1\n}\n\
+                   @macro\nfn one() -> std.meta.Expr {\n    return @quote: n()\n}\n\
+                   fn f(n: int) -> int {\n    x := @one() + @away()\n    return n + x\n}\nprint(f(n=2))\n";
         let path = dir.write("main.chz", src);
         assert!(editor::diagnostics(&path, src).is_empty());
-        let hover = editor::hover(&path, src, 9, 11).expect("a hover");
+        let hover = editor::hover(&path, src, 11, 11).expect("a hover");
         assert!(format!("{hover:?}").contains("int"), "{hover:?}");
-        let def = editor::definition(&path, src, 9, 11).expect("a definition");
-        assert!(format!("{def:?}").contains('7'), "{def:?}");
-        assert!(editor::references(&path, src, 9, 11).len() >= 2);
-        let hover = editor::hover(&path, src, 10, 6).expect("a hover");
+        let def = editor::definition(&path, src, 11, 11).expect("a definition");
+        assert!(format!("{def:?}").contains('9'), "{def:?}");
+        assert!(editor::references(&path, src, 11, 11).len() >= 2);
+        let hover = editor::hover(&path, src, 13, 6).expect("a hover");
         assert!(format!("{hover:?}").contains("n: int"), "{hover:?}");
         assert!(!format!("{hover:?}").contains('$'), "{hover:?}");
-        let names = editor::completions(&path, src, 9, 11);
+        let names = editor::completions(&path, src, 11, 11);
         let labels = format!("{names:?}");
         assert!(
             labels.contains("\"n\"") && !labels.contains('$'),

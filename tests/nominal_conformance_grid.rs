@@ -61,9 +61,9 @@ const OWNERS: [&str; 3] = ["struct", "enum", "gstruct"];
 fn owner(kind: &str, list: Option<&str>, methods: &str) -> String {
     let list = list.map(|p| format!("({p})")).unwrap_or_default();
     match kind {
-        "struct" => format!("struct X{list}:\n    v: int\n{methods}"),
-        "enum" => format!("enum X{list}:\n    A(int)\n{methods}"),
-        "gstruct" => format!("struct X[T]{list}:\n    v: T\n{methods}"),
+        "struct" => format!("struct X{list} {{\n    v: int\n{methods}}}\n"),
+        "enum" => format!("enum X{list} {{\n    A(int)\n{methods}}}\n"),
+        "gstruct" => format!("struct X[T]{list} {{\n    v: T\n{methods}}}\n"),
         other => panic!("no owner {other}"),
     }
 }
@@ -102,28 +102,28 @@ fn bindings(kind: &str) -> String {
 /// The three uses of one protocol: a `[T: P]` bound, a value slot `x: P`, and a
 /// hook program.
 fn bound_use(import: &str, decl: &str, proto: &str, value: &str) -> String {
-    format!("{import}{decl}fn f[T: {proto}](v: T):\n    pass\nf({value})\n")
+    format!("{import}{decl}fn f[T: {proto}](v: T) {{}}\nf({value})\n")
 }
 
 fn value_use(import: &str, decl: &str, proto: &str, value: &str) -> String {
-    format!("{import}{decl}fn g(v: {proto}):\n    pass\ng({value})\n")
+    format!("{import}{decl}fn g(v: {proto}) {{}}\ng({value})\n")
 }
 
 fn hook_use(import: &str, decl: &str, bind: &str, hook: &str) -> String {
     format!("{import}{decl}{bind}{hook}")
 }
 
-const STRINGABLE_METHOD: &str = "    fn str(self) -> str:\n        return \"HOOK\"\n";
-const EQ_METHOD: &str =
-    "    fn eq(self, other: Self) -> bool:\n        print(\"EQHOOK\")\n        return true\n";
-const ITER_METHOD: &str = "    fn iter(self) -> Iterator[int]:\n        return [7].iter()\n";
-const ADD_METHOD: &str = "    fn add(self, other: Self) -> Self:\n        return self\n";
-const SHAPE_METHOD: &str = "    fn area(self) -> float:\n        return 1.0\n";
+const STRINGABLE_METHOD: &str = "    fn str(self) -> str {\n        return \"HOOK\"\n    }\n";
+const EQ_METHOD: &str = "    fn eq(self, other: Self) -> bool {\n        print(\"EQHOOK\")\n        return true\n    }\n";
+const ITER_METHOD: &str =
+    "    fn iter(self) -> Iterator[int] {\n        return [7].iter()\n    }\n";
+const ADD_METHOD: &str = "    fn add(self, other: Self) -> Self {\n        return self\n    }\n";
+const SHAPE_METHOD: &str = "    fn area(self) -> float {\n        return 1.0\n    }\n";
 
 #[test]
 fn user_protocol_is_satisfied_only_when_listed() {
     let mut bad = Vec::new();
-    let protos = "protocol Shape:\n    fn area(self) -> float\n";
+    let protos = "protocol Shape {\n    fn area(self) -> float\n}\n";
     for kind in OWNERS {
         for listed in [true, false] {
             let list = listed.then_some("Shape");
@@ -257,7 +257,7 @@ fn iterable_needs_the_list_and_the_hook_needs_it_too() {
                     import,
                     &decl,
                     &bindings(kind),
-                    "for q in x:\n    print(q)\n",
+                    "for q in x {\n    print(q)\n}\n",
                 ),
                 want_hook,
             );
@@ -313,17 +313,17 @@ fn builtins_meet_std_protocols_but_never_a_user_one() {
     let mut bad = Vec::new();
     let list = "[1, 2]";
     // A user protocol: a built-in never matches it, however many methods it has.
-    let shape = "protocol Shape:\n    fn area(self) -> float\n";
+    let shape = "protocol Shape {\n    fn area(self) -> float\n}\n";
     run_cell(
         &mut bad,
         "builtin_user_bound",
-        &format!("{shape}fn f[T: Shape](v: T):\n    pass\nf({list})\n"),
+        &format!("{shape}fn f[T: Shape](v: T) {{}}\nf({list})\n"),
         Want::Err("does not satisfy Shape"),
     );
     run_cell(
         &mut bad,
         "builtin_user_value",
-        &format!("{shape}fn g(v: Shape):\n    pass\ng({list})\n"),
+        &format!("{shape}fn g(v: Shape) {{}}\ng({list})\n"),
         Want::Err("does not satisfy Shape"),
     );
     // The std protocols the built-in's declaration lists.
@@ -352,7 +352,7 @@ fn builtins_meet_std_protocols_but_never_a_user_one() {
             "Iterable[int]",
             Want::Ok(""),
             Want::Ok(""),
-            "for q in {x}:\n    print(q)\n",
+            "for q in {x} {\n    print(q)\n}\n",
             Want::Ok("1\n2\n"),
         ),
         (
@@ -366,9 +366,9 @@ fn builtins_meet_std_protocols_but_never_a_user_one() {
         ),
     ] {
         let tag = format!("builtin_{tag}");
-        let bound_src = format!("{import}fn f[T: {proto}](v: T):\n    pass\nf({list})\n");
+        let bound_src = format!("{import}fn f[T: {proto}](v: T) {{}}\nf({list})\n");
         run_cell(&mut bad, &format!("{tag}_bound"), &bound_src, bound_want);
-        let value_src = format!("{import}fn g(v: {proto}):\n    pass\ng({list})\n");
+        let value_src = format!("{import}fn g(v: {proto}) {{}}\ng({list})\n");
         run_cell(&mut bad, &format!("{tag}_value"), &value_src, value_want);
         let hook_src = format!("{import}{}", hook.replace("{x}", list));
         run_cell(&mut bad, &format!("{tag}_hook"), &hook_src, hook_want);
@@ -377,7 +377,7 @@ fn builtins_meet_std_protocols_but_never_a_user_one() {
     run_cell(
         &mut bad,
         "builtin_marker",
-        &format!("protocol Marker:\n    pass\nfn f[T: Marker](v: T):\n    pass\nf({list})\n"),
+        &format!("protocol Marker {{}}\nfn f[T: Marker](v: T) {{}}\nf({list})\n"),
         Want::Err("does not satisfy Marker"),
     );
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
@@ -387,23 +387,23 @@ fn builtins_meet_std_protocols_but_never_a_user_one() {
 fn a_bundle_alias_is_satisfied_by_its_parts_and_never_listed() {
     let mut bad = Vec::new();
     let imports = "import Add, Sub, Mul, Div, Arithmetic from std.ops\n";
-    let methods = "    fn add(self, other: Self) -> Self:\n        return self\n\
-                   \x20   fn sub(self, other: Self) -> Self:\n        return self\n\
-                   \x20   fn mul(self, other: Self) -> Self:\n        return self\n\
-                   \x20   fn div(self, other: Self) -> Self:\n        return self\n";
+    let methods = "    fn add(self, other: Self) -> Self {\n        return self\n    }\n\
+                   \x20   fn sub(self, other: Self) -> Self {\n        return self\n    }\n\
+                   \x20   fn mul(self, other: Self) -> Self {\n        return self\n    }\n\
+                   \x20   fn div(self, other: Self) -> Self {\n        return self\n    }\n";
     let parts = owner("struct", Some("Add, Sub, Mul, Div"), methods);
     run_cell(
         &mut bad,
         "bundle_parts_bound",
         &format!(
-            "{imports}{parts}fn twice[T: Arithmetic](v: T):\n    print(\"ok\")\ntwice(X(1))\n"
+            "{imports}{parts}fn twice[T: Arithmetic](v: T) {{\n    print(\"ok\")\n}}\ntwice(X(1))\n"
         ),
         Want::Ok("ok\n"),
     );
     run_cell(
         &mut bad,
         "bundle_parts_value",
-        &format!("{imports}{parts}fn take(v: Arithmetic):\n    print(\"ok\")\ntake(X(1))\n"),
+        &format!("{imports}{parts}fn take(v: Arithmetic) {{\n    print(\"ok\")\n}}\ntake(X(1))\n"),
         Want::Ok("ok\n"),
     );
     // A type that has every method but lists none does not meet the bundle.
@@ -411,14 +411,14 @@ fn a_bundle_alias_is_satisfied_by_its_parts_and_never_listed() {
     run_cell(
         &mut bad,
         "bundle_none",
-        &format!("{imports}{none}fn twice[T: Arithmetic](v: T):\n    pass\ntwice(X(1))\n"),
+        &format!("{imports}{none}fn twice[T: Arithmetic](v: T) {{}}\ntwice(X(1))\n"),
         Want::Err("does not satisfy"),
     );
     // Listing an alias is a declaration error.
     run_cell(
         &mut bad,
         "bundle_listed",
-        &format!("{imports}struct W(Arithmetic):\n    n: int\n"),
+        &format!("{imports}struct W(Arithmetic) {{\n    n: int\n}}\n"),
         Want::Err("is a bundle"),
     );
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
@@ -427,23 +427,23 @@ fn a_bundle_alias_is_satisfied_by_its_parts_and_never_listed() {
 #[test]
 fn listing_a_child_needs_its_parent_listed_too() {
     let mut bad = Vec::new();
-    let protos = "protocol Named:\n    fn name(self) -> str\n\
-                  protocol Greeter(Named):\n    fn greet(self) -> str\n";
+    let protos = "protocol Named {\n    fn name(self) -> str\n}\n\
+                  protocol Greeter(Named) {\n    fn greet(self) -> str\n}\n";
     let both = format!(
-        "{protos}struct G(Named, Greeter):\n    n: str\n\
-         \x20   fn name(self) -> str:\n        return self.n\n\
-         \x20   fn greet(self) -> str:\n        return \"hi \" + self.name()\n"
+        "{protos}struct G(Named, Greeter) {{\n    n: str\n\
+         \x20   fn name(self) -> str {{\n        return self.n\n    }}\n\
+         \x20   fn greet(self) -> str {{\n        return \"hi \" + self.name()\n    }}\n}}\n"
     );
     run_cell(
         &mut bad,
         "supertrait_both_bound",
-        &format!("{both}fn hello(g: Greeter):\n    print(g.greet())\nhello(G(\"ada\"))\n"),
+        &format!("{both}fn hello(g: Greeter) {{\n    print(g.greet())\n}}\nhello(G(\"ada\"))\n"),
         Want::Ok("hi ada\n"),
     );
     run_cell(
         &mut bad,
         "supertrait_both_value",
-        &format!("{both}fn take(g: Greeter):\n    pass\ntake(G(\"ada\"))\n"),
+        &format!("{both}fn take(g: Greeter) {{}}\ntake(G(\"ada\"))\n"),
         Want::Ok(""),
     );
     // Only the child: the declaration error names the missing parent.
@@ -451,20 +451,20 @@ fn listing_a_child_needs_its_parent_listed_too() {
         &mut bad,
         "supertrait_child_only",
         &format!(
-            "{protos}struct G(Greeter):\n    n: str\n\
-             \x20   fn greet(self) -> str:\n        return \"hi\"\n"
+            "{protos}struct G(Greeter) {{\n    n: str\n\
+             \x20   fn greet(self) -> str {{\n        return \"hi\"\n    }}\n}}\n"
         ),
         Want::Err("Greeter, which needs Named"),
     );
     // Only the parent: not the child.
     let named_only = format!(
-        "{protos}struct V(Named):\n    n: str\n\
-         \x20   fn name(self) -> str:\n        return self.n\n"
+        "{protos}struct V(Named) {{\n    n: str\n\
+         \x20   fn name(self) -> str {{\n        return self.n\n    }}\n}}\n"
     );
     run_cell(
         &mut bad,
         "supertrait_parent_only",
-        &format!("{named_only}fn hello(g: Greeter):\n    pass\nhello(V(\"ada\"))\n"),
+        &format!("{named_only}fn hello(g: Greeter) {{}}\nhello(V(\"ada\"))\n"),
         Want::Err("does not satisfy Greeter"),
     );
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
@@ -474,13 +474,15 @@ fn listing_a_child_needs_its_parent_listed_too() {
 fn from_overloads_are_keyed_by_the_declared_list() {
     let mut bad = Vec::new();
     let import = "import From from std.convert\n";
-    let listed = "struct Rat(From[int]):\n    n: int\n\
-                  \x20   fn from(x: int) -> Rat:\n        return Rat(x)\n";
+    let listed = "struct Rat(From[int]) {\n    n: int\n\
+                  \x20   fn from(x: int) -> Rat {\n        return Rat(x)\n    }\n}\n";
     // `From` has a static requirement, so it is a bound only, never a value type.
     run_cell(
         &mut bad,
         "from_listed_bound",
-        &format!("{import}{listed}fn make[T: From[int]](x: T):\n    print(\"ok\")\nmake(Rat(1))\n"),
+        &format!(
+            "{import}{listed}fn make[T: From[int]](x: T) {{\n    print(\"ok\")\n}}\nmake(Rat(1))\n"
+        ),
         Want::Ok("ok\n"),
     );
     run_cell(
@@ -489,13 +491,13 @@ fn from_overloads_are_keyed_by_the_declared_list() {
         &format!("{import}{listed}print(Rat.from(3).n)\n"),
         Want::Ok("3\n"),
     );
-    let unlisted = "struct Rat2:\n    n: int\n\
-                    \x20   fn from(x: int) -> Rat2:\n        return Rat2(x)\n";
+    let unlisted = "struct Rat2 {\n    n: int\n\
+                    \x20   fn from(x: int) -> Rat2 {\n        return Rat2(x)\n    }\n}\n";
     run_cell(
         &mut bad,
         "from_unlisted_bound",
         &format!(
-            "{import}{unlisted}fn make[T: From[int]](x: T):\n    print(\"ok\")\nmake(Rat2(1))\n"
+            "{import}{unlisted}fn make[T: From[int]](x: T) {{\n    print(\"ok\")\n}}\nmake(Rat2(1))\n"
         ),
         Want::Err("does not satisfy From"),
     );
@@ -512,25 +514,25 @@ fn from_overloads_are_keyed_by_the_declared_list() {
 #[test]
 fn an_error_type_must_list_error_but_str_already_does() {
     let mut bad = Vec::new();
-    let method = "    fn error(self) -> str:\n        return \"err\"\n";
-    let listed = format!("struct E(Error):\n    n: int\n{method}");
+    let method = "    fn error(self) -> str {\n        return \"err\"\n    }\n";
+    let listed = format!("struct E(Error) {{\n    n: int\n{method}}}\n");
     run_cell(
         &mut bad,
         "error_listed",
-        &format!("{listed}fn f() -> int!E:\n    return ?1\nprint(f())\n"),
+        &format!("{listed}fn f() -> int!E {{\n    return ?1\n}}\nprint(f())\n"),
         Want::Ok("1\n"),
     );
-    let unlisted = format!("struct E2:\n    n: int\n{method}");
+    let unlisted = format!("struct E2 {{\n    n: int\n{method}}}\n");
     run_cell(
         &mut bad,
         "error_unlisted",
-        &format!("{unlisted}fn f() -> int!E2:\n    return ?1\n"),
+        &format!("{unlisted}fn f() -> int!E2 {{\n    return ?1\n}}\n"),
         Want::Err("does not satisfy Error"),
     );
     run_cell(
         &mut bad,
         "error_str",
-        "fn g() -> int!:\n    return !\"bad\"\nfn h() -> int!:\n    return ?1\nprint(h())\n",
+        "fn g() -> int! {\n    return !\"bad\"\n}\nfn h() -> int! {\n    return ?1\n}\nprint(h())\n",
         Want::Ok("1\n"),
     );
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
@@ -539,7 +541,7 @@ fn an_error_type_must_list_error_but_str_already_does() {
 #[test]
 fn a_marker_must_be_listed() {
     let mut bad = Vec::new();
-    let protos = "protocol Marker:\n    pass\n";
+    let protos = "protocol Marker {}\n";
     for listed in [true, false] {
         let list = listed.then_some("Marker");
         let decl = owner("struct", list, "");
@@ -552,13 +554,13 @@ fn a_marker_must_be_listed() {
         run_cell(
             &mut bad,
             &format!("{tag}_bound"),
-            &format!("{protos}{decl}fn f[T: Marker](v: T):\n    pass\nf(X(1))\n"),
+            &format!("{protos}{decl}fn f[T: Marker](v: T) {{}}\nf(X(1))\n"),
             want,
         );
         run_cell(
             &mut bad,
             &format!("{tag}_value"),
-            &format!("{protos}{decl}fn g(v: Marker):\n    pass\ng(X(1))\n"),
+            &format!("{protos}{decl}fn g(v: Marker) {{}}\ng(X(1))\n"),
             want,
         );
     }
@@ -599,7 +601,7 @@ fn a_field_backed_native_struct_is_not_iterable() {
                 "Iterator"
             };
             let src = format!(
-                "import {op} from std.iter\n{import}fn first[S: {proto}](x: S) -> int:\n    for q in x:\n        return q\n    return 0\nfn probe() -> int!:\n    {body}    return first(v)\n"
+                "import {op} from std.iter\n{import}fn first[S: {proto}](x: S) -> int {{\n    for q in x {{\n        return q\n    }}\n    return 0\n}}\nfn probe() -> int! {{\n    {body}    return first(v)\n}}\n"
             );
             let needle = if op == "Iterable" {
                 "does not satisfy Iterable"
@@ -622,17 +624,17 @@ fn a_field_backed_native_struct_is_not_iterable() {
 #[test]
 fn a_protocol_value_witnesses_a_shape_only_by_embedding_it() {
     let mut bad = Vec::new();
-    let same_shape = "protocol Shape:\n    fn area(self) -> float\nprotocol A:\n    fn area(self) -> float\nfn g(a: A) -> Shape:\n    return a\n";
+    let same_shape = "protocol Shape {\n    fn area(self) -> float\n}\nprotocol A {\n    fn area(self) -> float\n}\nfn g(a: A) -> Shape {\n    return a\n}\n";
     run_cell(
         &mut bad,
         "protocol_same_shape",
         same_shape,
         Want::Err("type A does not satisfy Shape (A does not list it)"),
     );
-    let embedded = "protocol Shape:\n    fn area(self) -> float\nprotocol A(Shape):\n    fn tag(self) -> int\nfn g(a: A) -> Shape:\n    return a\nprint(\"ok\")\n";
+    let embedded = "protocol Shape {\n    fn area(self) -> float\n}\nprotocol A(Shape) {\n    fn tag(self) -> int\n}\nfn g(a: A) -> Shape {\n    return a\n}\nprint(\"ok\")\n";
     run_cell(&mut bad, "protocol_embed", embedded, Want::Ok("ok\n"));
     let args_mismatch =
-        "protocol A[T]:\n    fn get(self) -> T\nfn g(a: A[int]) -> A[str]:\n    return a\n";
+        "protocol A[T] {\n    fn get(self) -> T\n}\nfn g(a: A[int]) -> A[str] {\n    return a\n}\n";
     run_cell(
         &mut bad,
         "protocol_arg_mismatch",
@@ -648,7 +650,7 @@ fn a_protocol_value_witnesses_a_shape_only_by_embedding_it() {
 #[test]
 fn a_field_backed_native_struct_is_free_eq() {
     let mut bad = Vec::new();
-    let src = "import Match from std.regex\nimport Eq from std.cmp\nfn eqg[T: Eq](x: T) -> bool:\n    return x == x\nfn f(m: Match) -> bool:\n    return eqg(m)\n";
+    let src = "import Match from std.regex\nimport Eq from std.cmp\nfn eqg[T: Eq](x: T) -> bool {\n    return x == x\n}\nfn f(m: Match) -> bool {\n    return eqg(m)\n}\n";
     run_cell(&mut bad, "native_struct_free_eq", src, Want::Ok(""));
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
 }
@@ -658,7 +660,7 @@ fn a_field_backed_native_struct_is_free_eq() {
 #[test]
 fn a_channel_is_eq_without_its_element_being_eq() {
     let mut bad = Vec::new();
-    let src = "import Eq from std.cmp\nimport Shared from std.concurrency\nfn eqg[C: Eq](c: C) -> bool:\n    return true\nfn f[T](ch: Channel[T], sh: Shared[T]) -> bool:\n    return eqg(ch) and eqg(sh)\n";
+    let src = "import Eq from std.cmp\nimport Shared from std.concurrency\nfn eqg[C: Eq](c: C) -> bool {\n    return true\n}\nfn f[T](ch: Channel[T], sh: Shared[T]) -> bool {\n    return eqg(ch) and eqg(sh)\n}\n";
     run_cell(&mut bad, "channel_eq", src, Want::Ok(""));
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
 }

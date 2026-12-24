@@ -26,107 +26,131 @@
 # A value usable where a filesystem path is expected: `as_path(self) -> bytes`
 # returns the raw OS bytes. `str`, `bytes`, `bytearray` and `Path` satisfy it.
 # Import `PathLike` from `std.path` to use it as a bound.
-protocol PathLike:
+protocol PathLike {
     # Return the path's raw OS bytes.
     fn as_path(self) -> bytes
+}
 
 # A filesystem path stored as raw OS bytes, so non-UTF-8 names survive every operation.
 # `str()` is the lossy display form; `bytes()` is byte-exact; `decode()` returns a
 # `str!` that errors on non-UTF-8. Paths order and hash by their raw bytes.
-struct Path(PathLike, Stringable, Hashable, Comparable, Eq):
+struct Path(PathLike, Stringable, Hashable, Comparable, Eq) {
     # The raw path bytes.
     raw: bytes
 
     # Create a Path from any PathLike, copying its raw OS bytes via as_path().
-    fn new(p: PathLike) -> Path:
+    fn new(p: PathLike) -> Path {
         return Path(p.as_path())
+    }
 
     # `PathLike` — hand back the raw OS bytes unchanged.
-    fn as_path(self) -> bytes:
+    fn as_path(self) -> bytes {
         return self.raw
+    }
 
     # The raw OS bytes. Byte-exact, never faults.
-    fn bytes(self) -> bytes:
+    fn bytes(self) -> bytes {
         return self.raw
+    }
 
     # EXACT conversion to `str`. A non-UTF-8 path gives the error `bytes.decode()` gives, inherited
     # rather than re-worded.
-    fn decode(self) -> str!:
+    fn decode(self) -> str! {
         return self.raw.decode()
+    }
 
     # LOSSY display (`Stringable`): invalid UTF-8 becomes U+FFFD, so print and
     # interpolation always work and never fault.
-    fn str(self) -> str:
+    fn str(self) -> str {
         return self.raw.decode_lossy()
+    }
 
     # This path with `part` under it, normalized: `Path.new("a").join("b.txt")` is `a/b.txt`. A leading
     # `/` in `part` does not restart the path; see the function `join`.
-    fn join(self, part: PathLike) -> Path:
+    fn join(self, part: PathLike) -> Path {
         return join([self, Path.new(part)])
+    }
 
     # The final component; see the function `basename`.
-    fn basename(self) -> Path:
+    fn basename(self) -> Path {
         return basename(self)
+    }
 
     # Everything before the final component; see the function `dirname`.
-    fn dirname(self) -> Path:
+    fn dirname(self) -> Path {
         return dirname(self)
+    }
 
     # The final component without its extension; see the function `stem`.
-    fn stem(self) -> Path:
+    fn stem(self) -> Path {
         return stem(self)
+    }
 
     # The final extension with its dot, or an empty path; see the function `ext`.
-    fn ext(self) -> Path:
+    fn ext(self) -> Path {
         return ext(self)
+    }
 
     # This path with its final extension replaced; see the function `with_ext`.
-    fn with_ext(self, e: PathLike) -> Path:
+    fn with_ext(self, e: PathLike) -> Path {
         return with_ext(self, e)
+    }
 
     # This path without `.`, `..` and repeated `/`; see the function `normalize`.
-    fn normalize(self) -> Path:
+    fn normalize(self) -> Path {
         return normalize(self)
+    }
 
     # True when the path starts with `/`.
-    fn is_abs(self) -> bool:
+    fn is_abs(self) -> bool {
         return is_abs(self)
+    }
 
     # A hash of the raw path bytes for Set and Map keys.
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         h := 0
         i := 0
         n := self.raw.len()
-        while i < n:
+        while i < n {
             h = (h * 31 + self.raw[i]) % 1000000007
             i += 1
+        }
         return h
+    }
 
     # `Comparable` — so `List[Path].sort()` works, which it did when these fns returned `str`.
     # Lexicographic over the raw bytes (unsigned 0-255), which is also the ordering the OS and
     # `LC_ALL=C sort` use for filenames. Byte order, NOT decoded-text order: a non-UTF-8 name has no
     # text order to speak of, and ordering by the lossy form would make distinct paths compare Equal.
-    fn compare(self, other: Path) -> int:
+    fn compare(self, other: Path) -> int {
         a := self.raw
         b := other.raw
         n := a.len()
         m := b.len()
         i := 0
-        while i < n and i < m:
-            if a[i] != b[i]:
-                if a[i] < b[i]:
+        while i < n and i < m {
+            if a[i] != b[i] {
+                if a[i] < b[i] {
                     return -1
+                }
                 return 1
+            }
             i += 1
-        if n < m:
+        }
+        if n < m {
             return -1
-        if n > m:
+        }
+        if n > m {
             return 1
+        }
         return 0
+    }
 
     # True when both paths have the same raw bytes, consistent with compare.
-    fn eq(self, other: Path) -> bool:
+    fn eq(self, other: Path) -> bool {
         return self.raw == other.raw
+    }
+}
 
 # --- private byte helpers -----------------------------------------------------------------
 # `bytes` has no `split`/`join`/`starts_with`/`ends_with` and no `+`, so these four are the whole
@@ -138,134 +162,164 @@ SEP := 47    # '/'
 # Byte value of the dot '.'.
 DOT := 46    # '.'
 
-fn _cat(a: bytes, b: bytes) -> bytes:
+fn _cat(a: bytes, b: bytes) -> bytes {
     ba := bytearray.from_iter(a)
     ba.extend(b)
     return bytes.from_iter(ba)
+}
 
 # `str.split` semantics: n separators yield n+1 (possibly empty) pieces.
-fn _split(b: bytes, sep: int) -> List[bytes]:
+fn _split(b: bytes, sep: int) -> List[bytes] {
     out: List[bytes] = []
     start := 0
     i := 0
-    while i < b.len():
-        if b[i] == sep:
+    while i < b.len() {
+        if b[i] == sep {
             out.push(b[start..i])
             start = i + 1
+        }
         i += 1
+    }
     out.push(b[start..b.len()])
     return out
+}
 
 # Index of the LAST `byte` in `b`, or -1 if absent — the one backwards scan `basename`/`dirname`/`ext`
 # share (a full `_split` just to take the last piece allocates a slice per component).
-fn _last_idx(b: bytes, byte: int) -> int:
+fn _last_idx(b: bytes, byte: int) -> int {
     i := b.len() - 1
-    while i >= 0:
-        if b[i] == byte:
+    while i >= 0 {
+        if b[i] == byte {
             return i
+        }
         i -= 1
+    }
     return -1
+}
 
 # True when `b` is non-empty and every byte is '/'.
-fn _all_slashes(b: bytes) -> bool:
-    if b.len() == 0:
+fn _all_slashes(b: bytes) -> bool {
+    if b.len() == 0 {
         return false
+    }
     i := 0
-    while i < b.len():
-        if b[i] != SEP:
+    while i < b.len() {
+        if b[i] != SEP {
             return false
+        }
         i += 1
+    }
     return true
+}
 
 # `sep.join(parts)` semantics: no leading/trailing separator, one between each pair.
-fn _join(parts: List[bytes], sep: int) -> bytes:
+fn _join(parts: List[bytes], sep: int) -> bytes {
     ba := bytearray.from_iter(b"")
     first := true
-    for p in parts:
-        if not first:
+    for p in parts {
+        if not first {
             ba.push(sep)
+        }
         first = false
         ba.extend(p)
+    }
     return bytes.from_iter(ba)
+}
 
 # --- the lexical surface ------------------------------------------------------------------
 
 # Is `p` absolute (starts with '/')? The empty path is NOT absolute.
-fn is_abs(p: PathLike) -> bool:
+fn is_abs(p: PathLike) -> bool {
     raw := p.as_path()
     return raw.len() > 0 and raw[0] == SEP
+}
 
 # Is `p` relative (not absolute)? Trivial complement of is_abs.
-fn is_rel(p: PathLike) -> bool:
+fn is_rel(p: PathLike) -> bool {
     return not is_abs(p)
+}
 
 # Final path component (Python os.path.basename on the RAW path, no pre-normalize):
 # the part after the last '/'. A trailing slash yields "" (empty final component).
 #   basename("a/b") -> "b" · basename("a/b/") -> "" · basename("/") -> "" ·
 #   basename("") -> "" · basename("a") -> "a"
-fn basename(p: PathLike) -> Path:
+fn basename(p: PathLike) -> Path {
     raw := p.as_path()
     return Path(raw[_last_idx(raw, SEP) + 1..raw.len()])
+}
 
 # Everything before the final component (Python os.path.dirname): the head up to the last '/',
 # with a trailing slash stripped EXCEPT when the head is all slashes (then it stays "/").
 #   dirname("a/b") -> "a" · dirname("a/b/") -> "a/b" · dirname("/a") -> "/" ·
 #   dirname("a") -> "" · dirname("/") -> "/" · dirname("") -> ""
-fn dirname(p: PathLike) -> Path:
+fn dirname(p: PathLike) -> Path {
     raw := p.as_path()
     cut := _last_idx(raw, SEP)
-    if cut < 0:
+    if cut < 0 {
         return Path(b"")         # no slash -> no directory
+    }
     head := raw[0..cut]         # everything before the last '/'
     # strip a trailing slash on the head unless the head is entirely slashes
     allslash := head.len() > 0
     j := 0
-    while j < head.len():
-        if head[j] != SEP:
+    while j < head.len() {
+        if head[j] != SEP {
             allslash = false
+        }
         j += 1
-    if head.len() == 0 or allslash:
+    }
+    if head.len() == 0 or allslash {
         return Path(raw[0..cut + 1])   # keep the slashes (e.g. "/a" -> "/")
+    }
     # strip ALL redundant trailing slashes on the head ("a//b" -> head "a/" -> "a")
     end := head.len()
-    while end > 0 and head[end - 1] == SEP:
+    while end > 0 and head[end - 1] == SEP {
         end -= 1
+    }
     return Path(head[0..end])
+}
 
 # Split `p` into (head, tail) so that head == dirname(p) and tail == basename(p)
 # (Python os.path.split). split("a/b") -> ("a", "b") · split("a/b/") -> ("a/b", "") ·
 # split("/a") -> ("/", "a").
-fn split(p: PathLike) -> (Path, Path):
+fn split(p: PathLike) -> (Path, Path) {
     return (dirname(p), basename(p))
+}
 
 # File extension of the final component, INCLUDING the leading dot, FINAL extension only
 # (Python os.path.splitext). A leading-dot-only hidden file has NO extension (the dot must not be
 # the first char of the basename). Only the basename is inspected, never the dirname.
 #   ext("a/b.tar.gz") -> ".gz" · ext("a.txt") -> ".txt" · ext("README") -> "" ·
 #   ext(".bashrc") -> "" · ext("a.") -> "." · ext("dir.d/file") -> "" · ext("..gitignore") -> ""
-fn ext(p: PathLike) -> Path:
+fn ext(p: PathLike) -> Path {
     b := basename(p).bytes()
     dot := _last_idx(b, DOT)
-    if dot <= 0:             # no dot, or dot is the first char (hidden file) -> no ext
+    if dot <= 0 {             # no dot, or dot is the first char (hidden file) -> no ext
         return Path(b"")
+    }
     # Python splitext: the last dot separates an extension only if some char before
     # it is not a dot — a name that is all leading dots (`..gitignore`, `..`) has none.
     j := 0
-    while j < dot:
-        if b[j] != DOT:
+    while j < dot {
+        if b[j] != DOT {
             return Path(b[dot..b.len()])
+        }
         j += 1
+    }
     return Path(b"")
+}
 
 # Final component with its extension removed.
 #   stem("a/b.tar.gz") -> "b.tar" · stem(".bashrc") -> ".bashrc" · stem("a.txt") -> "a" ·
 #   stem("a/b") -> "b"
-fn stem(p: PathLike) -> Path:
+fn stem(p: PathLike) -> Path {
     b := basename(p).bytes()
     e := ext(p).bytes()
-    if e.len() == 0:
+    if e.len() == 0 {
         return Path(b)
+    }
     return Path(b[0..b.len() - e.len()])
+}
 
 # Replace the final extension of `p` with `e`. `e` is normalized to exactly one leading dot when
 # non-empty ("md" and ".md" both yield ".md"); a run of leading dots collapses to one ("..d" -> ".d");
@@ -277,41 +331,50 @@ fn stem(p: PathLike) -> Path:
 # (`ValueError: has an empty name`); `".."` is a name (`with_ext("..", "txt")` -> "...txt").
 #   with_ext("a/b.txt", ".md") -> "a/b.md" · with_ext("a/b", ".md") -> "a/b.md" ·
 #   with_ext("a/b.txt", "") -> "a/b" · with_ext("a/b.txt", "md") -> "a/b.md"
-fn with_ext(p: PathLike, e: PathLike) -> Path:
+fn with_ext(p: PathLike, e: PathLike) -> Path {
     raw := e.as_path()
     ne := raw
-    if ne.len() > 0:
+    if ne.len() > 0 {
         k := 0
-        while k < ne.len() and ne[k] == DOT:
+        while k < ne.len() and ne[k] == DOT {
             k += 1
+        }
         ne = ne[k..ne.len()]
-        if ne.len() == 0 or _last_idx(ne, SEP) >= 0:
+        if ne.len() == 0 or _last_idx(ne, SEP) >= 0 {
             panic("with_ext: invalid extension: '" + Path(raw).str() + "'")
+        }
         ne = _cat(b".", ne)
+    }
     # CPython `PurePosixPath.with_suffix` works on the parsed path, which drops trailing `/` and
     # `/.` components: trim them first, so `"a/"`, `"a//"` and `"a/."` all name `a`.
     raw_p := p.as_path()
     more := true
-    while more:
+    while more {
         n := raw_p.len()
         more = false
-        if n >= 2 and raw_p[n - 1] == DOT and raw_p[n - 2] == SEP:
+        if n >= 2 and raw_p[n - 1] == DOT and raw_p[n - 2] == SEP {
             raw_p = raw_p[0..n - 1]
             more = true
-        elif n >= 1 and raw_p[n - 1] == SEP and not _all_slashes(raw_p):
+        } elif n >= 1 and raw_p[n - 1] == SEP and not _all_slashes(raw_p) {
             raw_p = raw_p[0..n - 1]
             more = true
+        }
+    }
     name := basename(Path(raw_p)).bytes()
-    if name.len() == 0 or (name.len() == 1 and name[0] == DOT):
+    if name.len() == 0 or (name.len() == 1 and name[0] == DOT) {
         panic("with_ext: path has an empty name: '" + Path(p.as_path()).str() + "'")
+    }
     d := dirname(Path(raw_p)).bytes()
     newbase := _cat(stem(Path(raw_p)).bytes(), ne)
-    if d.len() == 0:
+    if d.len() == 0 {
         return Path(newbase)
+    }
     # A head that already ends in '/' (including the root "/") takes no extra separator.
-    if d[d.len() - 1] == SEP:
+    if d[d.len() - 1] == SEP {
         return Path(_cat(d, newbase))
+    }
     return Path(_cat(_cat(d, b"/"), newbase))
+}
 
 # Lexically clean `p` (Go path.Clean): collapse runs of '/', drop "." elements, resolve ".."
 # against the preceding real element WITHOUT touching the filesystem. The empty path cleans to ".".
@@ -322,28 +385,35 @@ fn with_ext(p: PathLike, e: PathLike) -> Path:
 #   normalize("..") -> ".." · normalize("a/b/../c") -> "a/c" · normalize("a/./b") -> "a/b" ·
 #   normalize("a/b/") -> "a/b" · normalize("./a") -> "a" · normalize("/..") -> "/" ·
 #   normalize("/a/../../b") -> "/b" · normalize("a/../../b") -> "../b"
-fn normalize(p: PathLike) -> Path:
+fn normalize(p: PathLike) -> Path {
     raw := p.as_path()
     abs := is_abs(raw)
     stack: List[bytes] = []
-    for seg in _split(raw, SEP):
-        if seg.len() == 0 or seg == b".":
+    for seg in _split(raw, SEP) {
+        if seg.len() == 0 or seg == b"." {
             continue                       # collapse '//' and drop '.'
-        if seg == b"..":
+        }
+        if seg == b".." {
             n := stack.len()
-            if n > 0 and stack[n - 1] != b"..":
+            if n > 0 and stack[n - 1] != b".." {
                 _ := stack.pop()           # resolve against a real preceding element
-            elif not abs:
+            } elif not abs {
                 stack.push(b"..")        # relative: leading ".." is preserved
+            }
             # absolute && nothing to pop: ".." past root is dropped
             continue
+        }
         stack.push(seg)
+    }
     body := _join(stack, SEP)
-    if abs:
+    if abs {
         return Path(_cat(b"/", body))      # "/" + "" == "/" for the root case
-    if body.len() == 0:
+    }
+    if body.len() == 0 {
         return Path(b".")                  # empty relative result is the current dir
+    }
     return Path(body)
+}
 
 # Join path components with '/' (Go path.Join style — NOT Python's absolute-resets-earlier
 # behavior): drop empty parts, join the rest with '/', then `normalize` the result. An all-empty
@@ -364,12 +434,16 @@ fn normalize(p: PathLike) -> Path:
 # module can fix locally; wrap it in a lambda at the call site. The alternative — a monomorphic
 # `join(List[Path])` — would break the ordinary `join(["a","b"])` spelling under invariance, which is
 # far the worse trade.
-fn join[T](parts: List[T]) -> Path where T: PathLike:
+fn join[T](parts: List[T]) -> Path where T: PathLike {
     kept: List[bytes] = []
-    for part in parts:
+    for part in parts {
         raw := part.as_path()
-        if raw.len() > 0:
+        if raw.len() > 0 {
             kept.push(raw)
-    if kept.len() == 0:
+        }
+    }
+    if kept.len() == 0 {
         return Path(b"")
+    }
     return normalize(_join(kept, SEP))
+}

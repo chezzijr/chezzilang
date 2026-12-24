@@ -14,24 +14,27 @@ use std::time::{Duration, Instant};
 const HEADER: &str = "deadlock: every task is blocked";
 
 /// Main alone parks on an empty channel.
-const MAIN_RECV: &str = "test fn t():
+const MAIN_RECV: &str = "test fn t() {
     ch := Channel[int](1)
     v := ch.recv()
     assert false, \"REACHED {v}\"
+}
 ";
 
 /// The `hard_timeout-get` shape of `executor_task_grid::a_hard_abort_in_a_job_is_never_a_task_outcome`
 /// with a job that blocks instead of spinning: main parks at `t.get()`, the job at its `recv()`.
 const JOB_GET: &str = "import Executor from std.concurrency.executor
 import Task from std.concurrency.executor
-fn stuck() -> int:
+fn stuck() -> int {
     ch := Channel[int](1)
     return ch.recv() ?? 0
-test fn t():
+}
+test fn t() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): stuck())
     v := t.get()
     assert false, \"REACHED get {v}\"
+}
 ";
 
 /// Runs `chezzi test --timeout=300` on `src` at `threads` workers with the latch window held

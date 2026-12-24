@@ -50,27 +50,31 @@ native fn _read_bytes(path: bytes) -> bytes!
 native fn _write_bytes(path: bytes, data: bytes) -> None!
 
 # read a whole file as text (`!e` on an I/O error or non-UTF-8 bytes)
-fn read_file(p: PathLike) -> str!:
+fn read_file(p: PathLike) -> str! {
     return _read_file(p.as_path())
+}
 
 # write/overwrite a file with `text` (`!e` on failure)
-fn write_file(p: PathLike, text: str) -> None!:
+fn write_file(p: PathLike, text: str) -> None! {
     return _write_file(p.as_path(), text)
+}
 
 # Read a whole file as raw bytes (up to 64 MB). Unlike read_file, this does not decode
 # UTF-8, so it handles binary files.
-fn read_bytes(p: PathLike) -> bytes!:
+fn read_bytes(p: PathLike) -> bytes! {
     return _read_bytes(p.as_path())
+}
 
 # Write a whole file as raw bytes; creates or overwrites it.
-fn write_bytes(p: PathLike, data: bytes) -> None!:
+fn write_bytes(p: PathLike, data: bytes) -> None! {
     return _write_bytes(p.as_path(), data)
+}
 
 # A streaming, write-only output handle over a file or standard stream.
 # create() truncates and append() appends; write() encodes text as UTF-8 and
 # write_bytes() writes raw bytes. Wrap a writer with buffered() to batch writes;
 # call flush() or close() to send buffered bytes. Methods return !e on an I/O error.
-native struct Writer(Eq, Stringable):
+native struct Writer(Eq, Stringable) {
     # write `data` as UTF-8, returning the byte count (`!e` on an I/O error)
     native fn write(self, data: str) -> int!
     # write `data` byte-for-byte, returning the count (`!e` on an I/O error)
@@ -79,6 +83,7 @@ native struct Writer(Eq, Stringable):
     native fn flush(self) -> None!
     # flush and close the handle (idempotent; `!e` on an I/O error)
     native fn close(self) -> None!
+}
 
 # open the path bytes for writing, truncating (`!e` on a permissions/missing-dir error)
 native fn _create(path: bytes) -> Writer!
@@ -86,12 +91,14 @@ native fn _create(path: bytes) -> Writer!
 native fn _append(path: bytes) -> Writer!
 
 # Open a file for writing, truncating it (create or truncate).
-fn create(p: PathLike) -> Writer!:
+fn create(p: PathLike) -> Writer! {
     return _create(p.as_path())
+}
 
 # Open a file for appending, creating it if absent.
-fn append(p: PathLike) -> Writer!:
+fn append(p: PathLike) -> Writer! {
     return _append(p.as_path())
+}
 
 # a writer over this process's stdout
 native fn stdout() -> Writer
@@ -106,7 +113,7 @@ native fn buffered(w: Writer, size: int = 8192) -> Writer
 # are kept and returned by read_bytes(n), so no data is lost. read_bytes(n) returns up
 # to n bytes (empty at EOF; !e on a closed handle or I/O error); seek() and tell()
 # position the handle; close() releases it.
-native struct Reader(Eq, Stringable):
+native struct Reader(Eq, Stringable) {
     # the next line with its terminator stripped (`None` at EOF; faults on non-UTF-8)
     native fn read_line(self) -> str?
     # up to `n` bytes (empty at EOF; `!e` on a closed reader or an I/O error)
@@ -119,15 +126,20 @@ native struct Reader(Eq, Stringable):
     # release the file descriptor (idempotent)
     native fn close(self) -> None!
     # Iterate over the handle's lines lazily; a non-UTF-8 fault ends the loop.
-    fn lines(self) -> Iterator[str]:
-        while true:
-            match self.read_line():
-                ?l: yield l
-                None: break
+    fn lines(self) -> Iterator[str] {
+        while true {
+            match self.read_line() {
+                ?l { yield l }
+                None { break }
+            }
+        }
+    }
+}
 
 # open the path bytes read-only (`!e` on a permissions/missing-file error)
 native fn _open(path: bytes) -> Reader!
 
 # Open a file read-only for streaming reads.
-fn open(p: PathLike) -> Reader!:
+fn open(p: PathLike) -> Reader! {
     return _open(p.as_path())
+}

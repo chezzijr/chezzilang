@@ -1,19 +1,21 @@
 # A USER empty protocol (`protocol Foo: pass`) is a MARKER: it must be listed, unlike the reserved
 # `Any` top type. `Any` still accepts every value.
-protocol Foo:
-    pass
+protocol Foo {}
 
-struct Point(Foo):
+struct Point(Foo) {
     x: int
     y: int
+}
 
-fn takes_foo(v: Foo) -> str:
+fn takes_foo(v: Foo) -> str {
     return "ok"
+}
 
-fn takes_any(v: Any) -> str:
+fn takes_any(v: Any) -> str {
     return "ok"
+}
 
-fn main():
+fn main() {
     # A marker accepts only a type that lists it.
     print(takes_foo(Point(1, 2)))
     # `Any` is the top type: every value is accepted.
@@ -24,5 +26,6 @@ fn main():
     print(xs.len())
     ys: List[Foo] = [Point(1, 2)]
     print(ys.len())
+}
 
 main()

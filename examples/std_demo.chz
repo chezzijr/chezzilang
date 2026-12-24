@@ -6,7 +6,7 @@ import std.math
 import std.cmp
 import std.os
 
-fn main():
+fn main() {
     io.print("=".repeat(10))
     io.print("sqrt(2) = {math.sqrt(2.0)}")
     io.print("floor(3.7) = {math.floor(3.7)}")
@@ -15,8 +15,10 @@ fn main():
     io.print("chezzi".reversed())
     io.print("42".pad_left(5, "."))
     io.print("args: {os.args().len()}")
-    match os.env("THIS_IS_NOT_SET_12345"):
+    match os.env("THIS_IS_NOT_SET_12345") {
         ?v: io.print(v)
         None: io.print("env unset")
+    }
+}
 
 main()

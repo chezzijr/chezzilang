@@ -2,33 +2,42 @@
 # Stresses: Map[int,int] last-seen lookups + updates over up to 2e5 elements.
 import std.io
 
-fn read_tokens() -> List[str]:
+fn read_tokens() -> List[str] {
     text := ""
-    while true:
-        match io.read_line():
-            ?l: text = text + l + " "
-            None:    break
+    while true {
+        match io.read_line() {
+            ?l { text = text + l + " " }
+            None { break }
+        }
+    }
     toks: List[str] = []
-    for t in text.split(" "):
+    for t in text.split(" ") {
         s := t.trim()
-        if s != "":
+        if s != "" {
             toks.push(s)
+        }
+    }
     return toks
+}
 
-fn main():
+fn main() {
     toks := read_tokens()
     n := toks[0].to_int() ?? panic("input is not an int")
     last: Map[int, int] = {}
     best := 0
     start := 0
-    for i in 0..n:
+    for i in 0..n {
         v := toks[1 + i].to_int() ?? panic("input is not an int")
-        if last.contains(v) and last[v] >= start:
+        if last.contains(v) and last[v] >= start {
             start = last[v] + 1
+        }
         last[v] = i
         cur := i - start + 1
-        if cur > best:
+        if cur > best {
             best = cur
+        }
+    }
     io.print("{best}")
+}
 
 main()

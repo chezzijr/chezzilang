@@ -34,30 +34,38 @@ import std.time
 _pass := concurrency.Atomic(0)
 _total := concurrency.Atomic(0)
 
-fn check(name: str, got: int, want: int):
+fn check(name: str, got: int, want: int) {
     _total.add(1)
-    if got == want:
+    if got == want {
         _pass.add(1)
         print("  PASS {name:<26} = {got}")
-    else:
+    } else {
         print("  FAIL {name:<26} got={got} want={want}")
+    }
+}
 
-fn b2i(b: bool) -> int:
-    if b:
+fn b2i(b: bool) -> int {
+    if b {
         return 1
+    }
     return 0
+}
 
 # ---- pure dataset formula (no RNG → deterministic) ----
-fn value(i: int) -> int:
+fn value(i: int) -> int {
     return (i * 37 + 11) % 100
+}
 
-fn set_max(m: Map[str, int], k: str, v: int) -> Map[str, int]:
-    if k in m:
-        if v > m[k]:
+fn set_max(m: Map[str, int], k: str, v: int) -> Map[str, int] {
+    if k in m {
+        if v > m[k] {
             m[k] = v
-    else:
+        }
+    } else {
         m[k] = v
+    }
     return m
+}
 
 # =====================================================================================================
 # Phase 1 — parallel MapReduce over the dataset, aggregating into ALL the shared-state primitives.
@@ -68,12 +76,12 @@ fn set_max(m: Map[str, int], k: str, v: int) -> Map[str, int]:
 fn worker(jobs: Channel[(str, int)], report: Channel[int], tok: cancel.Token,
           processed: concurrency.Atomic[int], sum_total: concurrency.Shared[int],
           per_cat: collection.ConcurrentCounter[str], max_per_cat: concurrency.RwShared[Map[str, int]],
-          cleaned: concurrency.Atomic[int]):
+          cleaned: concurrency.Atomic[int]) {
     defer cleaned.add(1)
-    while true:
-        wait:
-            r := jobs.recv():
-                rec := r else: return                        # queue closed and drained → clean exit
+    while true {
+        wait {
+            r := jobs.recv() {
+                rec := r else { return }                        # queue closed and drained → clean exit
                 cat := rec.0
                 val := rec.1
                 processed.add(1)                             # Atomic.add  (commutative)
@@ -81,91 +89,119 @@ fn worker(jobs: Channel[(str, int)], report: Channel[int], tok: cancel.Token,
                 per_cat.increment(cat)                       # ConcurrentCounter RMW
                 max_per_cat.write(fn(m): set_max(m, cat, val))  # RwShared.write (exclusive, race-free max)
                 report.send(1)
-            _ := tok.done().recv():                          # cancel-done arm → clean exit
+            }
+            _ := tok.done().recv() {                          # cancel-done arm → clean exit
                 return
+            }
+        }
+    }
+}
 
 # =====================================================================================================
 # Phase 2 — Executor: fold the dataset into a checksum on a DETACHED pool. Results come back over a
 # Channel (there are no futures). Each shard is order-independent; we sum the partials.
 # =====================================================================================================
-fn shard_fold(lo: int, hi: int, out: Channel[int]):
+fn shard_fold(lo: int, hi: int, out: Channel[int]) {
     acc := 0
-    for i in lo..hi:
+    for i in lo..hi {
         acc = acc + value(i) * (i + 1)
+    }
     out.send(acc)
+}
 
 # =====================================================================================================
 # Phase 3 — crossing stress, verified: polymorphic Jobs carrying recursive closures cross a Channel[Job],
 # and live generators (incl. one paused mid-`recover:`) cross a Channel[Iterator[int]].
 # =====================================================================================================
-protocol Job:
+protocol Job {
     fn run(self) -> int
     fn label(self) -> str
+}
 
 # A job whose payload is a RECURSIVE CLOSURE (recursive-local-fn-sendable path,
 # nested protocol > struct > closure across a channel, by handle).
-struct ApplyJob(Job):
+struct ApplyJob(Job) {
     seed: int
     op: fn(int) -> int
     tag: str
     fn run(self) -> int: self.op(self.seed)
     fn label(self) -> str: self.tag
+}
 
 # A job that sums a captured list — plain sendable data.
-struct SumJob(Job):
+struct SumJob(Job) {
     xs: List[int]
     fn run(self) -> int: self.xs.sum()
     fn label(self) -> str: "sum/{self.xs.len()}"
+}
 
-fn fib_fn() -> fn(int) -> int:
-    fn fib(k: int) -> int:
-        if k < 2:
+fn fib_fn() -> fn(int) -> int {
+    fn fib(k: int) -> int {
+        if k < 2 {
             return k
+        }
         return fib(k - 1) + fib(k - 2)
+    }
     return fib
+}
 
-fn fact_fn() -> fn(int) -> int:
-    fn fact(k: int) -> int:
-        if k <= 1:
+fn fact_fn() -> fn(int) -> int {
+    fn fact(k: int) -> int {
+        if k <= 1 {
             return 1
+        }
         return k * fact(k - 1)
+    }
     return fact
+}
 
-fn worker_jobs(jobs: Channel[Job], results: Channel[(str, int)], tok: cancel.Token):
-    while true:
-        wait:
-            j := jobs.recv():
-                job := j else: return                        # queue closed and drained → clean exit
+fn worker_jobs(jobs: Channel[Job], results: Channel[(str, int)], tok: cancel.Token) {
+    while true {
+        wait {
+            j := jobs.recv() {
+                job := j else { return }                        # queue closed and drained → clean exit
                 results.send((job.label(), job.run()))
-            _ := tok.done().recv():
+            }
+            _ := tok.done().recv() {
                 return
+            }
+        }
+    }
+}
 
-fn squares(n: int) -> Iterator[int]:
-    for i in 1..n:
+fn squares(n: int) -> Iterator[int] {
+    for i in 1..n {
         yield i * i
+    }
+}
 
 # a generator suspended mid-`recover:`: the 2nd pull faults (1/0), recover catches, so it yields 20.
-fn guarded() -> Iterator[int]:
-    r := recover:
+fn guarded() -> Iterator[int] {
+    r := recover {
         yield 10
         z := 0
         boom := 1 / z
         yield boom
+    }
     yield 20
+}
 
-fn drain_gens(gens: Channel[Iterator[int]], out: Channel[int], count: int):
+fn drain_gens(gens: Channel[Iterator[int]], out: Channel[int], count: int) {
     got := 0
-    while got < count:
+    while got < count {
         g := gens.recv() else: panic("gens closed")
         s := 0
-        for v in g:
+        for v in g {
             s = s + v
+        }
         out.send(s)
         got = got + 1
+    }
+}
 
 # =====================================================================================================
 
-fn main():
+fn main() {
     print("== Phase 1: parallel MapReduce (Channel/wait/parallel/spawn/Shared/RwShared/Atomic/collections/cancel/defer) ==")
     n := 40
     cats := ["fib", "fact", "sum", "sq"]
@@ -180,46 +216,55 @@ fn main():
     jobs: Channel[(str, int)] = Channel[(str, int)]()
     report := Channel[int]()
 
-    parallel:
+    parallel {
         # producer: fan the whole dataset out, then close the queue
-        spawn:
-            for i in 0..n:
+        spawn {
+            for i in 0..n {
                 jobs.send((cats[i % 4], value(i)))
+            }
             jobs.close()
+        }
         # a small worker pool (spawn <expr> form)
         spawn worker(jobs, report, tok, processed, sum_total, per_cat, max_per_cat, cleaned)
         spawn worker(jobs, report, tok, processed, sum_total, per_cat, max_per_cat, cleaned)
         spawn worker(jobs, report, tok, processed, sum_total, per_cat, max_per_cat, cleaned)
         # collector (spawn: block form): after every record is acked, cancel to release idle workers
-        spawn:
+        spawn {
             k := 0
-            while k < n:
+            while k < n {
                 _ := report.recv()
                 k = k + 1
+            }
             tok.cancel()
+        }
+    }
 
     # sequential golden over the SAME dataset
     seq_sum := 0
     seq_count: Map[str, int] = {}
     seq_max: Map[str, int] = {}
-    for i in 0..n:
+    for i in 0..n {
         c := cats[i % 4]
         v := value(i)
         seq_sum = seq_sum + v
-        if c in seq_count:
+        if c in seq_count {
             seq_count[c] = seq_count[c] + 1
-        else:
+        } else {
             seq_count[c] = 1
+        }
         seq_max = set_max(seq_max, c, v)
+    }
 
     check("p1.processed", processed.load(), n)
     check("p1.sum_total", sum_total.get(), seq_sum)
     check("p1.workers_cleaned", cleaned.load(), 3)
-    for c in cats:
+    for c in cats {
         check("p1.count." + c, per_cat.count(c), seq_count[c])
-    for c in cats:
+    }
+    for c in cats {
         mx := max_per_cat.read(fn(m): m[c])
         check("p1.max." + c, mx, seq_max[c])
+    }
     # Shared.set/get and RwShared.get/set surface (single-threaded, deterministic)
     sum_total.set(0)
     check("p1.shared_set", sum_total.get(), 0)
@@ -231,27 +276,31 @@ fn main():
     out := Channel[int]()
     shards := 4
     per := n / shards
-    for s in 0..shards:
+    for s in 0..shards {
         lo := s * per
         hi := lo + per
         _ := ex.submit(fn(_): shard_fold(lo, hi, out))
+    }
     ex.shutdown()                          # drains the queue FIFO; partials land on `out`
     checksum := 0
-    for _ in 0..shards:
+    for _ in 0..shards {
         part := out.recv() else: panic("out closed")
         checksum = checksum + part
+    }
     seq_checksum := 0
-    for i in 0..n:
+    for i in 0..n {
         seq_checksum = seq_checksum + value(i) * (i + 1)
+    }
     check("p2.checksum", checksum, seq_checksum)
     # submit hands back a Task[T]: `t.get()` is `?value`, or `!message` for the job's fault
     # (deterministic value; the work runs on the pool and the result lands on drain).
     ex2 := Executor.new(1)
     rc := ex2.submit(fn(_) -> int: value(7) * 8)
     ex2.shutdown()
-    match rc.get():
+    match rc.get() {
         ?v: check("p2.submit", v, value(7) * 8)
         !_: check("p2.submit", -1, value(7) * 8)
+    }
 
     print("== Phase 3a: polymorphic Jobs w/ recursive closures crossing Channel[Job] ==")
     jobs3: Channel[Job] = Channel[Job]()
@@ -267,28 +316,34 @@ fn main():
         ApplyJob(5, fn(x: int) -> int: x * x, "sq/5"),
     ]
     nj := batch.len()
-    parallel:
-        spawn:
-            for j in batch:
+    parallel {
+        spawn {
+            for j in batch {
                 jobs3.send(j)
+            }
             jobs3.close()
+        }
         spawn worker_jobs(jobs3, results3, tok3)
         spawn worker_jobs(jobs3, results3, tok3)
         spawn worker_jobs(jobs3, results3, tok3)
-        spawn:
+        spawn {
             k := 0
-            while k < nj:
+            while k < nj {
                 r3 := results3.recv() else: panic("results3 closed")
                 report3.send(r3)
                 k = k + 1
+            }
             tok3.cancel()
+        }
+    }
 
     got: Map[str, int] = {}
     di := 0
-    while di < nj:
+    while di < nj {
         p := report3.recv() else: panic("report3 closed")
         got[p.0] = p.1
         di = di + 1
+    }
     check("p3.fib/10", got["fib/10"], 55)
     check("p3.fact/6", got["fact/6"], 720)
     check("p3.fib/15", got["fib/15"], 610)
@@ -301,48 +356,58 @@ fn main():
     gout := Channel[int]()
     g_mid := guarded()
     first := g_mid.next()                  # pull once → suspends mid-`recover:`
-    parallel:
+    parallel {
         spawn drain_gens(gens, gout, 3)
-        spawn:
+        spawn {
             gens.send(squares(5))          # 1+4+9+16 = 30
             gens.send(g_mid)               # resumes past the caught 1/0 → yields 20
             gens.send(squares(8))          # 1+4+..+49 = 140
+        }
+    }
     gsums: List[int] = []
     gi := 0
-    while gi < 3:
+    while gi < 3 {
         gs := gout.recv() else: panic("gout closed")
         gsums.push(gs)
         gi = gi + 1
+    }
     gsums.sort()
     check("p3.gen_sum_min", gsums[0], 20)
     check("p3.gen_sum_mid", gsums[1], 30)
     check("p3.gen_sum_max", gsums[2], 140)
     fv := 0
-    match first:
-        ?x: fv = x
-        None: fv = -1
+    match first {
+        ?x { fv = x }
+        None { fv = -1 }
+    }
     check("p3.gen_first_pull", fv, 10)
 
     print("== Phase 4: deterministic wait: / Channel / Atomic / cancel surface sweep ==")
     # wait: else-arm (nothing ready)
     w := 0
     e1 := Channel[int]()
-    wait:
-        x := e1.recv():
+    wait {
+        x := e1.recv() {
             got := x else: panic("e1 closed")
             w = got
-        else:
+        }
+        else {
             w = -1
+        }
+    }
     check("p4.wait_else", w, -1)
     # wait: timer-arm that provably times out (never fed)
     never := Channel[int]()
     wt := 0
-    wait:
-        x := never.recv():
+    wait {
+        x := never.recv() {
             got := x else: panic("never closed")
             wt = got
-        _ := time.timer(50).recv():
+        }
+        _ := time.timer(50).recv() {
             wt = 7
+        }
+    }
     check("p4.wait_timer", wt, 7)
     # wait: a closed, drained arm is ready (binds !RecvError) and the first ready arm in source order
     # wins; then an `=` arm assigns an outer binding of the recv result type
@@ -351,22 +416,29 @@ fn main():
     dc := Channel[int]()
     dc.close()
     wa := 0
-    wait:
-        d := dc.recv():
-            match d:
-                ?_: wa = -2
-                !_: wa = 0
-        n := nums.recv():
+    wait {
+        d := dc.recv() {
+            match d {
+                ?_ { wa = -2 }
+                !_ { wa = 0 }
+            }
+        }
+        n := nums.recv() {
             wa = -3
+        }
+    }
     wr := dc.recv()
-    wait:
-        wr = nums.recv():
-            pass
-    match wr:
-        ?v:
-            if wa == 0:
+    wait {
+        wr = nums.recv() {}
+    }
+    match wr {
+        ?v {
+            if wa == 0 {
                 wa = v
-        !_: wa = -1
+            }
+        }
+        !_ { wa = -1 }
+    }
     check("p4.wait_closedfirst_assign", wa, 9)
     # Channel try_send / try_recv / len / for-drain after close
     ch := Channel[int]()
@@ -377,12 +449,14 @@ fn main():
     ch.close()
     ok2 := ch.try_send(9)
     drained := 0
-    for v in ch:
+    for v in ch {
         drained = drained + v
+    }
     trv := 0
-    match ch.try_recv():
-        ?x: trv = 1
-        None: trv = 0
+    match ch.try_recv() {
+        ?x { trv = 1 }
+        None { trv = 0 }
+    }
     check("p4.try_send_open", b2i(ok1), 1)
     check("p4.try_send_closed", b2i(ok2), 0)
     check("p4.channel_len", l, 3)
@@ -418,28 +492,34 @@ fn main():
     check("p4.cancel_tree_after", b2i(child.cancelled()), 1)
     texp := cancel.timeout(0)
     rstr := "none"
-    match texp.reason():
-        ?rr: rstr = rr
-        None: rstr = "none"
+    match texp.reason() {
+        ?rr { rstr = rr }
+        None { rstr = "none" }
+    }
     check("p4.timeout_cancelled", b2i(texp.cancelled()), 1)
     check("p4.timeout_reason", b2i(rstr == "timeout"), 1)
     tc := cancel.manual()
     tc.cancel()
     ec := Channel[str]()
     wc := 0
-    wait:
-        v := ec.recv():
+    wait {
+        v := ec.recv() {
             wc = -1
-        _ := tc.done().recv():
+        }
+        _ := tc.done().recv() {
             wc = 5
+        }
+    }
     check("p4.cancel_done_wins", wc, 5)
 
     # ---- verdict ----
     passed := _pass.load()
     total := _total.load()
-    if passed == total:
+    if passed == total {
         print("concurrency self-test: ALL PASS ({total} checks)")
-    else:
+    } else {
         print("concurrency self-test: {total - passed} FAILURES / {total} checks")
+    }
+}
 
 main()

@@ -31,7 +31,7 @@ fn captured_slots(prog: &crate::base::op::Program) -> Vec<u32> {
 fn get_captured_carries_a_u32_slot() {
     // A closure reading one captured var emits GetCaptured(0) (a numeric slot, not a string).
     let prog = compile(
-        "fn make(n: int) -> fn(int) -> int:\n    return fn(x: int) -> int: x + n\nmake(1)\n",
+        "fn make(n: int) -> fn(int) -> int {\n    return fn(x: int) -> int: x + n\n}\nmake(1)\n",
     );
     assert_eq!(captured_slots(&prog), vec![0], "single capture → slot 0");
 }
@@ -41,7 +41,7 @@ fn two_captures_get_distinct_slots_in_snapshot_order() {
     // `a` then `b` referenced; snapshot_entries orders innermost locals first (reverse decl).
     // Whatever the order, the two captures must occupy distinct, stable slots 0 and 1.
     let prog = compile(
-        "fn make(a: int, b: int) -> fn(int) -> int:\n    return fn(x: int) -> int: x + a + b\nmake(1, 2)\n",
+        "fn make(a: int, b: int) -> fn(int) -> int {\n    return fn(x: int) -> int: x + a + b\n}\nmake(1, 2)\n",
     );
     let mut slots = captured_slots(&prog);
     slots.sort_unstable();
@@ -53,7 +53,7 @@ fn proto_records_capture_names_in_slot_order() {
     // The closure proto carries the captured names in slot order (cold-path metadata, mirrors
     // StructDef.fields). Slot i of capture_names is the name read by GetCaptured(i).
     let prog = compile(
-        "fn make(a: int, b: int) -> fn(int) -> int:\n    return fn(x: int) -> int: x + a + b\nmake(1, 2)\n",
+        "fn make(a: int, b: int) -> fn(int) -> int {\n    return fn(x: int) -> int: x + a + b\n}\nmake(1, 2)\n",
     );
     let clo = prog
         .protos
@@ -69,7 +69,7 @@ fn proto_records_capture_names_in_slot_order() {
 #[test]
 fn non_closure_proto_has_no_capture_names() {
     // A plain top-level fn captures nothing; its proto's capture_names is empty.
-    let prog = compile("fn plain(x: int) -> int:\n    return x + 1\nplain(1)\n");
+    let prog = compile("fn plain(x: int) -> int {\n    return x + 1\n}\nplain(1)\n");
     for p in &prog.protos {
         // Only the closure proto (none here) would be non-empty.
         assert!(
@@ -105,12 +105,12 @@ fn fall_off_trap_only_after_a_proved_unreachable_end() {
     // the program that holds only those.
     let base = traps("print(1)\n");
     assert_eq!(
-        traps("fn a() -> int:\n    return 1\nprint(a())\n"),
+        traps("fn a() -> int {\n    return 1\n}\nprint(a())\n"),
         base + 1
     );
-    assert_eq!(traps("fn b():\n    print(1)\nb()\n"), base);
+    assert_eq!(traps("fn b() {\n    print(1)\n}\nb()\n"), base);
     assert_eq!(
-        traps("type N = None\nfn f() -> N:\n    print(1)\nf()\n"),
+        traps("type N = None\nfn f() -> N {\n    print(1)\n}\nf()\n"),
         base
     );
 }

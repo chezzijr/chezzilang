@@ -2,14 +2,17 @@
 # Every call to `rec` boxes its `x` into a fresh cell, so the closure `f` each frame builds reads
 # that frame's value — the deepest frame prints first as the recursion unwinds. Matches Go
 # (each activation has its own `x`). Output is deterministic (single task).
-fn rec(depth: int):
+fn rec(depth: int) {
     x := depth
     f := fn() -> int: x
-    if depth > 0:
+    if depth > 0 {
         rec(depth - 1)
+    }
     print(f())
+}
 
-fn main():
+fn main() {
     rec(3)
+}
 
 main()

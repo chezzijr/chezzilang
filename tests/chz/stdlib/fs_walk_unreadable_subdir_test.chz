@@ -6,32 +6,39 @@
 import std.fs
 import std.os
 
-fn cleanup(d: bytes, sub: bytes):
+fn cleanup(d: bytes, sub: bytes) {
     _ := fs.chmod(sub, 0o755)
     _ := fs.remove_dir(sub)
     _ := fs.remove_dir(d)
+}
 
-test fn walk_error_names_the_unreadable_subdir_not_the_root():
+test fn walk_error_names_the_unreadable_subdir_not_the_root() {
     d := os.temp_dir().str() + "/chz_w8_39_{os.getpid()}"
     sub := d + "/sub"
     r1 := fs.mkdir(d)
-    match r1:
-        ?_: pass
-        !e: assert false, "mkdir root: " + e.error()
+    match r1 {
+        ?_ {}
+        !e { assert false, "mkdir root: " + e.error() }
+    }
     r2 := fs.mkdir(sub)
-    match r2:
-        ?_: pass
-        !e: assert false, "mkdir sub: " + e.error()
+    match r2 {
+        ?_ {}
+        !e { assert false, "mkdir sub: " + e.error() }
+    }
     defer cleanup(d.encode(), sub.encode())
 
     r3 := fs.chmod(sub, 0)
-    match r3:
-        ?_: pass
-        !e: assert false, "chmod sub: " + e.error()
+    match r3 {
+        ?_ {}
+        !e { assert false, "chmod sub: " + e.error() }
+    }
 
     result := fs.walk(d, strict=true)
-    match result:
-        ?_: assert false, "walk over an unreadable subdir must fault"
-        !e:
+    match result {
+        ?_ { assert false, "walk over an unreadable subdir must fault" }
+        !e {
             # THE BUG: the message named `d` (the readable root), not `sub` (the path that failed).
             assert e.error().starts_with(sub), "expected error to name the unreadable subdir " + sub + ", got: " + e.error()
+        }
+    }
+}

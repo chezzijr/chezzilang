@@ -1,3 +1,4 @@
 # rule: type, typeList
-fn g(m: Map[str, List[int]]) -> int!:
+fn g(m: Map[str, List[int]]) -> int! {
     return ?1
+}

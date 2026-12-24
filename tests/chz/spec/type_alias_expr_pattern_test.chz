@@ -8,19 +8,24 @@ import Position, Tone, UserRef, IntBox, Spot, show, uid from type_alias_expr_pat
 import Position as Pos from type_alias_expr_pattern_lib
 import type_alias_expr_pattern_lib as tl
 
-enum E:
+enum E {
     A(int)
     B
+}
 
-struct P:
+struct P {
     x: int
-    fn zero() -> P:
+    fn zero() -> P {
         return P(0)
+    }
+}
 
-struct Box[T]:
+struct Box[T] {
     v: T
-    fn of(v: T) -> Box[T]:
+    fn of(v: T) -> Box[T] {
         return Box(v)
+    }
+}
 
 type F = E
 type Q = P
@@ -31,26 +36,31 @@ type LU = tl.UserId
 type LB = tl.Box[int]
 type LSpot = tl.Spot
 
-test fn alias_variant_pattern():
+test fn alias_variant_pattern() {
     y: F = E.A(5)
-    match y:
-        F.A(n): assert n == 5
-        F.B: assert false
+    match y {
+        F.A(n) { assert n == 5 }
+        F.B { assert false }
+    }
+}
 
-test fn alias_variant_ctor():
+test fn alias_variant_ctor() {
     assert F.A(7) == E.A(7)
     assert F.B == E.B
+}
 
-test fn alias_struct_ctor_and_static():
+test fn alias_struct_ctor_and_static() {
     assert Q(1).x == 1
     assert Q.zero().x == 0
+}
 
-test fn alias_generic_static():
+test fn alias_generic_static() {
     assert IB.of(3).v == 3
+}
 
 # No defaults here: this pins the runtime KEYS (compiler) before any desugar change. A dead alias
 # key faults at construction; a wrong nominal key prints the wrong type name or fails `==`.
-test fn alias_runtime_keys():
+test fn alias_runtime_keys() {
     assert "{Position(3, 4)}" == "Point(x=3, y=4)"
     assert show(Position(3, 4)) == "Point(3,4)"
     assert show(Spot(5, 6)) == "Point(5,6)"
@@ -74,32 +84,43 @@ test fn alias_runtime_keys():
     assert LT.Light == tl.Shade.Light
     assert uid(LU(3)) == 3
     assert LB.of(4).v == 4
+}
 
-fn tone_n(s: tl.Shade) -> int:
-    return match s:
+fn tone_n(s: tl.Shade) -> int {
+    return match s {
         Tone.Dark(n): n
         Tone.Light: -1
+    }
+}
 
-fn tone_q(s: tl.Shade) -> int:
-    return match s:
+fn tone_q(s: tl.Shade) -> int {
+    return match s {
         tl.Tone.Dark(n): n
         tl.Tone.Light: -1
+    }
+}
 
-fn opt_tone(o: tl.Shade?) -> int:
-    return match o:
+fn opt_tone(o: tl.Shade?) -> int {
+    return match o {
         ?Tone.Dark(n): n
         ?Tone.Light: -1
         None: -2
+    }
+}
 
-fn pos_sum(p: tl.Point) -> int:
-    return match p:
+fn pos_sum(p: tl.Point) -> int {
+    return match p {
         Position(x, y): x + y
+    }
+}
 
-fn pos_sum_q(p: tl.Point) -> int:
-    return match p:
+fn pos_sum_q(p: tl.Point) -> int {
+    return match p {
         tl.Position(x, y): x * 10 + y
+    }
+}
 
-test fn imported_alias_nominal_paths():
+test fn imported_alias_nominal_paths() {
     assert show(Position()) == "Point(1,2)"
     assert show(Position(5)) == "Point(5,2)"
     assert show(Position.origin()) == "Point(0,0)"
@@ -121,17 +142,22 @@ test fn imported_alias_nominal_paths():
     b := IntBox.of(11)
     assert b.v == 11
     assert tl.IntBox.of(12).v == 12
+}
 
-fn lt_n(s: LT) -> int:
-    return match s:
+fn lt_n(s: LT) -> int {
+    return match s {
         LT.Dark(n): n
         LT.Light: -1
+    }
+}
 
-fn lp_sum(p: LP) -> int:
-    return match p:
+fn lp_sum(p: LP) -> int {
+    return match p {
         LP(x, y): x + y
+    }
+}
 
-test fn local_qualified_alias_paths():
+test fn local_qualified_alias_paths() {
     assert show(LP()) == "Point(1,2)"
     assert show(LP.origin()) == "Point(0,0)"
     assert show(LP.origin(3)) == "Point(3,3)"
@@ -143,20 +169,24 @@ test fn local_qualified_alias_paths():
     assert lp_sum(Position(1, 1)) == 2
     assert uid(LU(13)) == 13
     assert LB.of(14).v == 14
+}
 
-fn mk_items[T]() -> List[T]:
+fn mk_items[T]() -> List[T] {
     return []
+}
 
-struct GB[T]:
+struct GB[T] {
     items: List[T] = mk_items()
     n: int = 1
+}
 
 type IGB = GB[int]
 
 # A local alias that pins its arguments forwards them to a generic field default's provider,
 # exactly like the written `GB[int]()`.
-test fn pinned_alias_forwards_generic_default_arguments():
+test fn pinned_alias_forwards_generic_default_arguments() {
     b := IGB()
     b.items.push(3)
     assert b.items == [3]
     assert b.n == 1
+}

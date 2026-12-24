@@ -47,18 +47,22 @@ native fn _chdir(path: bytes) -> None!
 # `which` returns the OUTPUT position `path.Path`, as `getcwd`/`temp_dir` do: a PATH entry can be
 # non-UTF-8. A name containing `/` is checked directly; otherwise each PATH component is tried in
 # order and the first executable regular file wins.
-fn which(name: str) -> path.Path?:
-    match _which(name, env("PATH") ?? ""):
-        ?b: return ?path.Path(b)
-        None: return None
+fn which(name: str) -> path.Path? {
+    match _which(name, env("PATH") ?? "") {
+        ?b { return ?path.Path(b) }
+        None { return None }
+    }
+}
 
 # `getcwd()` hands back a `path.Path` — the raw cwd bytes, NOT a lossily-decoded `str` (a non-UTF-8
 # cwd used to come back U+FFFD-substituted, naming nothing). CONCRETE return type: no type argument,
 # no turbofish, no `getcwd_bytes` twin.
-fn getcwd() -> path.Path!:
-    match _getcwd():
-        ?b: return ?path.Path(b)
-        !e: return !e
+fn getcwd() -> path.Path! {
+    match _getcwd() {
+        ?b { return ?path.Path(b) }
+        !e { return !e }
+    }
+}
 
 # The current process id.
 native fn getpid() -> int
@@ -76,8 +80,9 @@ native fn home_dir() -> str?
 native fn _temp_dir() -> bytes
 
 # Return the system temporary directory as a Path.
-fn temp_dir() -> path.Path:
+fn temp_dir() -> path.Path {
     return path.Path(_temp_dir())
+}
 # All environment variables as a Map sorted by key. Reads the same in-process
 # environment map as env; a setenv is visible here and across tasks.
 native fn environ() -> Map[str, str]
@@ -87,5 +92,6 @@ native fn environ() -> Map[str, str]
 native fn setenv(key: str, value: str) -> None
 # Change the process working directory (`!e` on failure). Process-global: a task's
 # chdir affects every task's relative paths.
-fn chdir(p: PathLike) -> None!:
+fn chdir(p: PathLike) -> None! {
     return _chdir(p.as_path())
+}

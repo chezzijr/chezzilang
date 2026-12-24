@@ -1,4 +1,5 @@
 # rule: primary
-fn f(g: fn() -> int!Error):
+fn f(g: fn() -> int!Error) {
     print(g())
+}
 f(fn(): recover: 1 / 0)

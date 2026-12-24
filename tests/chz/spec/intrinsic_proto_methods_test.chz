@@ -12,53 +12,67 @@ import Stringable from std.string
 import Iterable, Iterator from std.iter
 import Comparable, Eq, Hashable from std.cmp
 import Add, Div, Index, IndexSet, Mod, Mul, Neg, Slice, Sub from std.ops
-fn total[T: Add](xs: List[T], zero: T) -> T:
+fn total[T: Add](xs: List[T], zero: T) -> T {
     acc := zero
-    for x in xs:
+    for x in xs {
         acc = acc.add(x)
+    }
     return acc
+}
 
-fn add_m[T: Add](a: T, b: T) -> T:
+fn add_m[T: Add](a: T, b: T) -> T {
     return a.add(b)
+}
 
-fn sub_m[T: Sub](a: T, b: T) -> T:
+fn sub_m[T: Sub](a: T, b: T) -> T {
     return a.sub(b)
+}
 
-fn mul_m[T: Mul](a: T, b: T) -> T:
+fn mul_m[T: Mul](a: T, b: T) -> T {
     return a.mul(b)
+}
 
-fn div_m[T: Div](a: T, b: T) -> T:
+fn div_m[T: Div](a: T, b: T) -> T {
     return a.div(b)
+}
 
-fn mod_m[T: Mod](a: T, b: T) -> T:
+fn mod_m[T: Mod](a: T, b: T) -> T {
     return a.mod(b)
+}
 
-fn neg_m[T: Neg](a: T) -> T:
+fn neg_m[T: Neg](a: T) -> T {
     return a.neg()
+}
 
-fn hash_m[T: Hashable](a: T) -> int:
+fn hash_m[T: Hashable](a: T) -> int {
     return a.hash()
+}
 
-fn cmp_m[T: Comparable](a: T, b: T) -> int:
+fn cmp_m[T: Comparable](a: T, b: T) -> int {
     return a.compare(b)
+}
 
-fn eq_m[T: Eq](a: T, b: T) -> bool:
+fn eq_m[T: Eq](a: T, b: T) -> bool {
     return a.eq(b)
+}
 
-fn str_m[T: Stringable](a: T) -> str:
+fn str_m[T: Stringable](a: T) -> str {
     return a.str()
+}
 
 # ---- helpers ----
 
-fn msg_of[T](r: T!Error, where_: str) -> str:
-    match r:
-        ?_: assert false, where_ + " must fault"
-        !e: return e.error()
+fn msg_of[T](r: T!Error, where_: str) -> str {
+    match r {
+        ?_ { assert false, where_ + " must fault" }
+        !e { return e.error() }
+    }
     return ""
+}
 
 # ---- int / float arithmetic methods == the operator forms ----
 
-test fn int_arith_methods_match_operators():
+test fn int_arith_methods_match_operators() {
     assert total([1, 2, 3], 0) == 6, "the filed W6-3 repro"
     assert add_m(2, 3) == 2 + 3
     assert sub_m(7, 2) == 7 - 2
@@ -70,8 +84,9 @@ test fn int_arith_methods_match_operators():
     # mixed-sign int div/mod must match the operator exactly (truncation direction)
     assert div_m(-7, 2) == -7 / 2
     assert mod_m(-7, 2) == -7 % 2
+}
 
-test fn float_arith_methods_match_operators():
+test fn float_arith_methods_match_operators() {
     assert add_m(1.5, 2.25) == 1.5 + 2.25
     assert sub_m(1.5, 2.25) == 1.5 - 2.25
     assert mul_m(1.5, 2.25) == 1.5 * 2.25
@@ -82,8 +97,9 @@ test fn float_arith_methods_match_operators():
     assert "{div_m(1.0, 0.0)}" == "{1.0 / 0.0}"
     assert "{neg_m(0.0)}" == "{-0.0}"
     assert "{neg_m(-0.0)}" == "{-(-0.0)}"
+}
 
-test fn arith_method_faults_match_operator_faults():
+test fn arith_method_faults_match_operator_faults() {
     big := 9223372036854775807
     small := -big - 1
     rm := recover: add_m(big, 1)
@@ -106,6 +122,7 @@ test fn arith_method_faults_match_operator_faults():
     ro = recover: -small
     assert msg_of(rm, "neg_m") == msg_of(ro, "unary -")
     assert msg_of(rm, "neg_m") == "integer overflow in negation"
+}
 
 # ---- MIN % -1 is representable (0), unlike MIN / -1 — Task 2 fix, docs/contributing/gaps.md:1950 ----
 #
@@ -118,7 +135,7 @@ test fn arith_method_faults_match_operator_faults():
 # an inline `Value`, so arm 1's own overflow branch is UNREACHABLE from Chezzi source — the regression
 # test below only covers arm 1 with ordinary (non-overflowing) values.
 
-test fn min_mod_neg_one_is_representable_zero():
+test fn min_mod_neg_one_is_representable_zero() {
     MIN := -9223372036854775807 - 1
     # plain local-variable `%` — MIN is always boxed, so this lands in the general `arith` path
     a := MIN
@@ -127,29 +144,35 @@ test fn min_mod_neg_one_is_representable_zero():
     # constant expression: the peephole DECLINES to fold this (`checked_rem` gives `None` there), so
     # the runtime `%` computes it — same general `arith` path, reached via the un-fused `Op::Mod`
     assert (-9223372036854775807 - 1) % -1 == 0
+}
 
-test fn mod_fast_path_ordinary_values_still_correct():
+test fn mod_fast_path_ordinary_values_still_correct() {
     # arm 1 (`fast_int_bin`) only ever sees operands within ±2^62 (never MIN — see the note above), so
     # this is a regression check, not an overflow-boundary one: `wrapping_rem` must still match
     # `checked_rem` for every representable input, run through the BinLocalLocal-fused local/local `%`.
     total := 0
-    for i in 1..6:
+    for i in 1..6 {
         x := 17
         total = total + (x % i)
+    }
     assert total == 17 % 1 + 17 % 2 + 17 % 3 + 17 % 4 + 17 % 5
+}
 
-test fn min_mod_zero_and_min_div_neg_one_still_fault():
+test fn min_mod_zero_and_min_div_neg_one_still_fault() {
     MIN := -9223372036854775807 - 1
     rm := recover: MIN % "".len()
-    match rm:
-        ?_: assert false, "MIN % 0 must still fault"
-        !e: assert e.error() == "modulo by zero"
+    match rm {
+        ?_ { assert false, "MIN % 0 must still fault" }
+        !e { assert e.error() == "modulo by zero" }
+    }
     rd := recover: MIN / -1
-    match rd:
-        ?_: assert false, "MIN / -1 must still fault — the real overflow, unchanged"
-        !e: assert e.error() == "integer overflow in Div"
+    match rd {
+        ?_ { assert false, "MIN / -1 must still fault — the real overflow, unchanged" }
+        !e { assert e.error() == "integer overflow in Div" }
+    }
+}
 
-test fn ordinary_mod_sign_unaffected():
+test fn ordinary_mod_sign_unaffected() {
     # pinned against measured Go 1.26 / this project's documented policy (docs/reference/spec/'s integer
     # overflow policy note): `%` follows the DIVIDEND's sign (Rust/C/Go), NOT Python's floored `%`
     # (which follows the divisor — measured -7 % 3 == 2, 7 % -3 == -2 in Python on this box). This task
@@ -170,10 +193,11 @@ test fn ordinary_mod_sign_unaffected():
     assert p7 % p3 == 1
     assert n7 % p3 == -1
     assert p7 % n3 == 1
+}
 
 # ---- Hashable: the method must agree with real container hashing ----
 
-test fn hash_method_agrees_with_container_hashing():
+test fn hash_method_agrees_with_container_hashing() {
     # equal values hash equal, distinct values (almost surely) differ
     assert hash_m(3) == hash_m(3)
     assert hash_m("a") == hash_m("a")
@@ -190,49 +214,62 @@ test fn hash_method_agrees_with_container_hashing():
     s := Set.from_iter(["k"])
     assert s.contains("k")
     assert hash_m("k") == hash_m("k")
+}
 
-test fn hash_method_reachable_through_a_protocol_value():
+test fn hash_method_reachable_through_a_protocol_value() {
     # the non-generic entry point into the same dispatch
     x: Hashable = 5
     assert x.hash() == hash_m(5)
     y: Hashable = "a"
     assert y.hash() == hash_m("a")
+}
 
-struct OwnHash(Eq, Hashable):
-    fn hash(self) -> int:
+struct OwnHash(Eq, Hashable) {
+    fn hash(self) -> int {
         return 42
-    fn eq(self, other: OwnHash) -> bool:
+    }
+    fn eq(self, other: OwnHash) -> bool {
         return true
+    }
+}
 
-test fn a_struct_hash_hook_is_the_hash_the_bound_sees():
+test fn a_struct_hash_hook_is_the_hash_the_bound_sees() {
     # a struct that DEFINES `hash` and `eq` gets ITS method through the `[T: Hashable]` bound
     assert hash_m(OwnHash()) == 42
     assert OwnHash().hash() == 42
+}
 
 # ---- Index / IndexSet / Slice on built-in containers ----
 
-fn ix_li[T: Index[int, int]](c: T, k: int) -> int:
+fn ix_li[T: Index[int, int]](c: T, k: int) -> int {
     return c.index(k)
+}
 
-fn ix_map[T: Index[str, int]](c: T, k: str) -> int:
+fn ix_map[T: Index[str, int]](c: T, k: str) -> int {
     return c.index(k)
+}
 
-fn ix_str[T: Index[int, str]](c: T, k: int) -> str:
+fn ix_str[T: Index[int, str]](c: T, k: int) -> str {
     return c.index(k)
+}
 
-fn si_li[T: IndexSet[int, int]](c: T, k: int, v: int):
+fn si_li[T: IndexSet[int, int]](c: T, k: int, v: int) {
     c.set_index(k, v)
+}
 
-fn si_map[T: IndexSet[str, int]](c: T, k: str, v: int):
+fn si_map[T: IndexSet[str, int]](c: T, k: str, v: int) {
     c.set_index(k, v)
+}
 
-fn sl_li[T: Slice[List[int]]](c: T, r: Range) -> List[int]:
+fn sl_li[T: Slice[List[int]]](c: T, r: Range) -> List[int] {
     return c.slice(r)
+}
 
-fn sl_str[T: Slice[str]](c: T, r: Range) -> str:
+fn sl_str[T: Slice[str]](c: T, r: Range) -> str {
     return c.slice(r)
+}
 
-test fn list_index_and_slice_methods_match_operators():
+test fn list_index_and_slice_methods_match_operators() {
     xs := [7, 8, 9]
     assert ix_li(xs, 0) == xs[0]
     assert ix_li(xs, 2) == xs[2]
@@ -246,8 +283,9 @@ test fn list_index_and_slice_methods_match_operators():
     ro := recover: xs[9]
     assert msg_of(rm, "list.index") == msg_of(ro, "xs[9]")
     assert msg_of(rm, "list.index") == "index 9 out of bounds (len 3)"
+}
 
-test fn list_set_index_method_matches_operator():
+test fn list_set_index_method_matches_operator() {
     a := [1, 2, 3]
     b := [1, 2, 3]
     si_li(a, 0, 99)
@@ -257,11 +295,13 @@ test fn list_set_index_method_matches_operator():
     b[-1] = 77
     assert a == b
     rm := recover: si_li(a, 9, 0)
-    ro := recover:
+    ro := recover {
         b[9] = 0
+    }
     assert msg_of(rm, "list.set_index") == msg_of(ro, "b[9]=")
+}
 
-test fn map_index_and_set_index_methods_match_operators():
+test fn map_index_and_set_index_methods_match_operators() {
     m := {"a": 1, "b": 2}
     assert ix_map(m, "a") == m["a"]
     si_map(m, "c", 3)
@@ -272,8 +312,9 @@ test fn map_index_and_set_index_methods_match_operators():
     rm := recover: ix_map(n, "zz")
     ro := recover: n["zz"]
     assert msg_of(rm, "map.index") == msg_of(ro, "n[zz]")
+}
 
-test fn str_index_and_slice_methods_match_operators():
+test fn str_index_and_slice_methods_match_operators() {
     s := "hello"
     assert ix_str(s, 0) == s[0]
     assert ix_str(s, -1) == s[-1]
@@ -282,8 +323,9 @@ test fn str_index_and_slice_methods_match_operators():
     rm := recover: ix_str(s, 9)
     ro := recover: s[9]
     assert msg_of(rm, "str.index") == msg_of(ro, "s[9]")
+}
 
-test fn bytes_and_bytearray_index_slice_methods():
+test fn bytes_and_bytearray_index_slice_methods() {
     bs := b"abc"
     assert ix_li(bs, 0) == bs[0]
     assert ix_li(bs, -1) == bs[-1]
@@ -294,6 +336,7 @@ test fn bytes_and_bytearray_index_slice_methods():
     rm := recover: ix_li(bs, 9)
     ro := recover: bs[9]
     assert msg_of(rm, "bytes.index") == msg_of(ro, "bs[9]")
+}
 
 # ---- `Eq`: the method form and the `==` operator are ONE dispatch (M23) ----
 #
@@ -301,14 +344,16 @@ test fn bytes_and_bytearray_index_slice_methods():
 # so the two spellings must still answer identically for EVERY receiver — the intrinsic scalar grants
 # and a struct with its own `eq`.
 
-struct Tol(Eq):
+struct Tol(Eq) {
     n: int
-    fn eq(self, other: Tol) -> bool:
+    fn eq(self, other: Tol) -> bool {
         # deliberately unstructural: equal within ±1, so a structural answer is distinguishable
         d := self.n - other.n
         return d == 0 or d == 1 or d == -1
+    }
+}
 
-test fn eq_method_matches_the_equality_operator():
+test fn eq_method_matches_the_equality_operator() {
     assert eq_m(3, 3) == (3 == 3)
     assert eq_m(3, 4) == (3 == 4)
     assert eq_m(1.5, 1.5) == (1.5 == 1.5)
@@ -324,10 +369,11 @@ test fn eq_method_matches_the_equality_operator():
     assert (Tol(5) == Tol(6)) == true, "the user `eq` really is what answers"
     assert eq_m(Tol(5), Tol(9)) == (Tol(5) == Tol(9))
     assert (Tol(5) == Tol(9)) == false
+}
 
 # ---- boxed (wide) scalars reach the same arms ----
 
-test fn boxed_scalar_receivers():
+test fn boxed_scalar_receivers() {
     wide := 4611686018427387900
     assert add_m(wide, 100) == wide + 100
     assert sub_m(wide, 100) == wide - 100
@@ -335,10 +381,11 @@ test fn boxed_scalar_receivers():
     assert hash_m(wide) == hash_m(wide)
     assert cmp_m(wide, 1) == cmp_m(wide, 1)
     assert (cmp_m(wide, 1) > 0) == (wide > 1)
+}
 
 # ---- controls: the already-working arms must stay working ----
 
-test fn scalar_compare_and_str_controls():
+test fn scalar_compare_and_str_controls() {
     assert (cmp_m(1, 2) < 0) == (1 < 2)
     assert cmp_m(2, 2) == 0
     assert (cmp_m("a", "b") < 0) == ("a" < "b")
@@ -346,31 +393,40 @@ test fn scalar_compare_and_str_controls():
     assert str_m(1.5) == "{1.5}"
     assert str_m(true) == "true"
     assert str_m("hi") == "hi"
+}
 
-struct Vec2(Add, Neg):
+struct Vec2(Add, Neg) {
     x: int
-    fn add(self, other: Vec2) -> Vec2:
+    fn add(self, other: Vec2) -> Vec2 {
         return Vec2(self.x + other.x)
-    fn neg(self) -> Vec2:
+    }
+    fn neg(self) -> Vec2 {
         return Vec2(-self.x)
+    }
+}
 
-test fn user_struct_methods_still_win():
+test fn user_struct_methods_still_win() {
     assert add_m(Vec2(1), Vec2(2)).x == 3
     assert neg_m(Vec2(4)).x == -4
     assert total([Vec2(1), Vec2(2)], Vec2(0)).x == 3
+}
 
-struct Cell(Index[int, int], IndexSet[int, int]):
+struct Cell(Index[int, int], IndexSet[int, int]) {
     xs: List[int]
-    fn index(self, k: int) -> int:
+    fn index(self, k: int) -> int {
         return self.xs[k]
-    fn set_index(self, k: int, v: int):
+    }
+    fn set_index(self, k: int, v: int) {
         self.xs[k] = v
+    }
+}
 
-test fn user_struct_index_methods_still_win():
+test fn user_struct_index_methods_still_win() {
     c := Cell([1, 2, 3])
     assert ix_li(c, 1) == 2
     si_li(c, 1, 9)
     assert c.xs == [1, 9, 3]
+}
 
 # ---- NaN: `.compare()` is TOTAL, the operators stay IEEE (W6-3c) ----
 #
@@ -384,11 +440,12 @@ test fn user_struct_index_methods_still_win():
 # x86 SSE2 ⇒ NaN ranks below `-inf` ⇒ sorts FIRST, `compare < 0`). The asserts below pin the ordering
 # RELATIVE to `sort()` plus antisymmetry, which is the actual guarantee.
 
-fn nan() -> float:
+fn nan() -> float {
     z := 0.0
     return z / z
+}
 
-test fn compare_on_nan_uses_the_total_order():
+test fn compare_on_nan_uses_the_total_order() {
     n := nan()
     # the operator form stays IEEE — false, never a fault
     assert (n < 1.0) == false
@@ -413,6 +470,7 @@ test fn compare_on_nan_uses_the_total_order():
     assert cmp_m(2, 1) == 1
     nz := -1.0 * 0.0
     assert cmp_m(nz, 0.0) == 0, "non-NaN pairs unchanged: ±0.0 stay IEEE-Equal"
+}
 
 # ---- `Iterator` = a cursor, `Iterable` = anything you can iterate (W6-3b) ----
 #
@@ -423,28 +481,35 @@ test fn compare_on_nan_uses_the_total_order():
 # checker diagnostic (`checker::tests::raw_collection_does_not_satisfy_iterator`); what is asserted here
 # is that every ACCEPTED form really works.
 
-fn next_m[S: Iterator[T], T](it: S) -> T?:
+fn next_m[S: Iterator[T], T](it: S) -> T? {
     return it.next()
+}
 
-fn n_of[S: Iterable[T], T](xs: S) -> int:
+fn n_of[S: Iterable[T], T](xs: S) -> int {
     n := 0
-    for _ in xs:
+    for _ in xs {
         n = n + 1
+    }
     return n
+}
 
-fn ones() -> Iterator[int]:
+fn ones() -> Iterator[int] {
     yield 1
     yield 1
+}
 
-struct Down(Iterator[int]):
+struct Down(Iterator[int]) {
     n: int
-    fn next(self) -> int?:
-        if self.n <= 0:
+    fn next(self) -> int? {
+        if self.n <= 0 {
             return None
+        }
         self.n = self.n - 1
         return ?self.n
+    }
+}
 
-test fn iterator_bound_is_cursors_iterable_bound_is_collections():
+test fn iterator_bound_is_cursors_iterable_bound_is_collections() {
     # a cursor minted from a raw list — `.next()` advances it
     c := [10, 20].iter()
     assert next_m(c) == ?10
@@ -465,9 +530,11 @@ test fn iterator_bound_is_cursors_iterable_bound_is_collections():
     assert n_of(ones()) == 2, "every Iterator IS Iterable"
     # `for` over a raw collection is unchanged
     s := 0
-    for x in [1, 2, 3]:
+    for x in [1, 2, 3] {
         s = s + x
+    }
     assert s == 6
+}
 
 # ---- `Iterable[T]` in TYPE position (an annotated param), not only as a bound ----
 #
@@ -478,33 +545,42 @@ test fn iterator_bound_is_cursors_iterable_bound_is_collections():
 # `checker::tests::iterable_type_position_*`; what is asserted here is that every accepted shape
 # really iterates.
 
-struct Wrap(Iterable[int]):
+struct Wrap(Iterable[int]) {
     xs: List[int]
-    fn iter(self) -> Iterator[int]:
+    fn iter(self) -> Iterator[int] {
         return self.xs.iter()
+    }
+}
 
-fn sum_it(xs: Iterable[int]) -> int:
+fn sum_it(xs: Iterable[int]) -> int {
     n := 0
-    for v in xs:
+    for v in xs {
         n = n + v
+    }
     return n
+}
 
-fn count_it(xs: Iterable[str]) -> int:
+fn count_it(xs: Iterable[str]) -> int {
     n := 0
-    for v in xs:
+    for v in xs {
         n = n + 1
+    }
     return n
+}
 
-fn doubled(xs: Iterable[int]) -> List[int]:
+fn doubled(xs: Iterable[int]) -> List[int] {
     return [v * 2 for v in xs]
+}
 
-fn copied(xs: Iterable[int]) -> List[int]:
+fn copied(xs: Iterable[int]) -> List[int] {
     return List.from_iter(xs)
+}
 
-fn to_cursor(xs: Iterable[int]) -> Iterator[int]:
+fn to_cursor(xs: Iterable[int]) -> Iterator[int] {
     return xs.iter()
+}
 
-test fn iterable_in_type_position_iterates_every_shape():
+test fn iterable_in_type_position_iterates_every_shape() {
     assert sum_it([1, 2, 3]) == 6, "List"
     assert sum_it({1, 2, 3}) == 6, "Set"
     assert sum_it([1, 2].iter()) == 3, "a cursor"
@@ -516,8 +592,9 @@ test fn iterable_in_type_position_iterates_every_shape():
     # the same value type drives a comprehension and a `List()` ctor, not just `for`
     assert doubled([1, 2]) == [2, 4]
     assert copied([7]) == [7]
+}
 
-test fn iterable_typed_cursor_is_stateful_once():
+test fn iterable_typed_cursor_is_stateful_once() {
     # a cursor behind an `Iterable[T]` annotation is still ONE position: iterating it drains it.
     c := [1, 2, 3].iter()
     assert sum_it(c) == 6
@@ -526,13 +603,15 @@ test fn iterable_typed_cursor_is_stateful_once():
     xs := [1, 2, 3]
     assert sum_it(xs) == 6
     assert sum_it(xs) == 6
+}
 
-test fn iterable_typed_value_still_mints_a_cursor():
+test fn iterable_typed_value_still_mints_a_cursor() {
     # the pre-fix workaround (`.iter()` first) keeps working and still yields a real cursor
     c := to_cursor([8, 9])
     assert c.next() == ?8
     assert c.next() == ?9
     assert c.next() == None
+}
 
 # ---- the CROSS PRODUCT: every `Iterable`-consuming ctor x the `iter`-only-struct witness ----
 #
@@ -542,21 +621,26 @@ test fn iterable_typed_value_still_mints_a_cursor():
 # `iter` and no `next` — check-OK-then-broken. The ctors' drain (`Vm::drain_resume`) now does the
 # same one-time conversion, so checker-accepts stays a subset of runtime-can-lower.
 
-struct Pairs(Iterable[(str, int)]):
+struct Pairs(Iterable[(str, int)]) {
     xs: List[(str, int)]
-    fn iter(self) -> Iterator[(str, int)]:
+    fn iter(self) -> Iterator[(str, int)] {
         return self.xs.iter()
+    }
+}
 
-fn as_set(xs: Iterable[int]) -> Set[int]:
+fn as_set(xs: Iterable[int]) -> Set[int] {
     return Set.from_iter(xs)
+}
 
-fn as_map(xs: Iterable[(str, int)]) -> Map[str, int]:
+fn as_map(xs: Iterable[(str, int)]) -> Map[str, int] {
     return Map.from_iter(xs)
+}
 
-fn cursor_of(xs: Iterable[int]) -> Iterator[int]:
+fn cursor_of(xs: Iterable[int]) -> Iterator[int] {
     return xs.iter()
+}
 
-test fn iterable_typed_iter_only_struct_feeds_every_consumer():
+test fn iterable_typed_iter_only_struct_feeds_every_consumer() {
     assert copied(Wrap([1, 2])) == [1, 2], "List() over an iter-only struct"
     assert as_set(Wrap([3, 3, 4])) == {3, 4}, "Set() over an iter-only struct"
     assert as_map(Pairs([("a", 1), ("b", 2)])) == {"a": 1, "b": 2}, "Map() over an iter-only struct"
@@ -568,6 +652,7 @@ test fn iterable_typed_iter_only_struct_feeds_every_consumer():
     # the ctors are unchanged for every other witness
     assert as_set([1, 1, 2]) == {1, 2}
     assert as_map([("k", 9)]) == {"k": 9}
+}
 
 # ---- a struct with BOTH `next` and `iter` is iterated through `iter` (TICKET-250) ----
 #
@@ -576,19 +661,24 @@ test fn iterable_typed_iter_only_struct_feeds_every_consumer():
 # [9] and never see `next`'s 2,1,0. (A `next` that does not satisfy `Iterator` is an ordinary
 # method; that is `checker::tests::a_nonconforming_next_is_an_ordinary_method`.)
 
-struct Both(Iterable[int], Iterator[int]):
+struct Both(Iterable[int], Iterator[int]) {
     n: int
     ys: List[int]
-    fn next(self) -> int?:
-        if self.n <= 0:
+    fn next(self) -> int? {
+        if self.n <= 0 {
             return None
+        }
         self.n = self.n - 1
         return ?self.n
-    fn iter(self) -> Iterator[int]:
+    }
+    fn iter(self) -> Iterator[int] {
         return self.ys.iter()
+    }
+}
 
-test fn iter_wins_over_next_for_every_iterable_consumer():
+test fn iter_wins_over_next_for_every_iterable_consumer() {
     assert sum_it(Both(3, [9])) == 9, "for: iter's 9, not next's 2 + 1 + 0"
     assert copied(Both(3, [9])) == [9], "List()"
     assert as_set(Both(3, [9])) == {9}, "Set()"
     assert doubled(Both(2, [9])) == [18], "a comprehension"
+}

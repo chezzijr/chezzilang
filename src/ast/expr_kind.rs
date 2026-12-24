@@ -26,7 +26,7 @@ impl ExprKind {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::Quote(_)
             | ExprKind::Hole { .. }
             | ExprKind::MacroCall { .. }
@@ -64,7 +64,7 @@ impl ExprKind {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::Quote(_)
             | ExprKind::Hole { .. }
             | ExprKind::MacroCall { .. }
@@ -102,7 +102,7 @@ impl ExprKind {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::Quote(_)
             | ExprKind::Hole { .. }
             | ExprKind::MacroCall { .. }
@@ -234,7 +234,7 @@ pub fn type_application(e: &Expr) -> Option<TypeApplication<'_>> {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Quote(_)
         | ExprKind::Hole { .. }
         | ExprKind::MacroCall { .. }

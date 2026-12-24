@@ -18,15 +18,18 @@ import Executor from std.concurrency.executor
 # always answer a cancel and `shutdown()` can join it. `started` is the handshake that makes "this
 # job is the RUNNING one" true before a cancel lands (DEC-050): the worker starts jobs only when it
 # picks them, so without it a cancel can reach this job while it is still queued.
-fn poll(tok: cancel.Token, hold: Channel[int], started: Channel[bool]) -> int:
+fn poll(tok: cancel.Token, hold: Channel[int], started: Channel[bool]) -> int {
     started.send(true)
-    while not tok.cancelled():
-        match hold.try_recv():
-            ?v: return v
+    while not tok.cancelled() {
+        match hold.try_recv() {
+            ?v { return v }
             None: time.sleep_ms(1)
+        }
+    }
     return -1
+}
 
-test fn cancel_does_not_strand_a_submitted_task():
+test fn cancel_does_not_strand_a_submitted_task() {
     hold := Channel[int](1)
     started := Channel[bool](1)
     ex := Executor.new(1)
@@ -36,8 +39,9 @@ test fn cancel_does_not_strand_a_submitted_task():
     ex.cancel()
     ex.shutdown()
     assert t.done(), "done() must be true after cancel() and shutdown()"
+}
 
-test fn a_cancelled_queued_tasks_get_returns_the_cancel_error():
+test fn a_cancelled_queued_tasks_get_returns_the_cancel_error() {
     hold := Channel[int](1)
     started := Channel[bool](1)
     ex := Executor.new(1)
@@ -47,28 +51,34 @@ test fn a_cancelled_queued_tasks_get_returns_the_cancel_error():
     ex.cancel()
     assert t.done(), "done() must be true at once for a dropped queued job"
     r := t.get()
-    match r:
-        ?_: assert false, "a dropped job must not yield a value"
-        !e: assert e.error() == "task cancelled"
+    match r {
+        ?_ { assert false, "a dropped job must not yield a value" }
+        !e { assert e.error() == "task cancelled" }
+    }
     again := t.get()
-    match again:
-        ?_: assert false, "get() must replay the cancel"
-        !e: assert e.error() == "task cancelled"
+    match again {
+        ?_ { assert false, "get() must replay the cancel" }
+        !e { assert e.error() == "task cancelled" }
+    }
     ex.shutdown()
+}
 
-test fn every_task_is_done_after_cancel_started_or_not():
+test fn every_task_is_done_after_cancel_started_or_not() {
     hold := Channel[int](1)
     ex := Executor.new(1)
     ts := [ex.submit(fn(_): 7) for _ in 0..30]
     ex.cancel()
     ex.shutdown()
     n := 0
-    for t in ts:
-        if t.done():
+    for t in ts {
+        if t.done() {
             n += 1
+        }
+    }
     assert n == 30, "all 30 tasks must be done, got {n}"
+}
 
-test fn cancel_settles_a_second_submitted_task():
+test fn cancel_settles_a_second_submitted_task() {
     hold := Channel[int](1)
     started := Channel[bool](1)
     ex := Executor.new(1)
@@ -76,23 +86,27 @@ test fn cancel_settles_a_second_submitted_task():
     _ := started.recv()
     ch := ex.submit(fn(_): 7)
     ex.cancel()
-    match ch.get():
-        ?_: assert false, "a dropped job must not send a value"
-        !e: assert e.error() == "task cancelled"
+    match ch.get() {
+        ?_ { assert false, "a dropped job must not send a value" }
+        !e { assert e.error() == "task cancelled" }
+    }
     ex.shutdown()
+}
 
-test fn a_task_that_finished_carries_no_cancel_message():
+test fn a_task_that_finished_carries_no_cancel_message() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): 5)
     ex.shutdown()
     ex.cancel()
-    match t.get():
-        ?v: assert v == 5
-        !e: assert false, "a finished job must not report a cancel: " + e.error()
+    match t.get() {
+        ?v { assert v == 5 }
+        !e { assert false, "a finished job must not report a cancel: " + e.error() }
+    }
+}
 
 # A cancel drops every job still in the queue; each keeps its own settled `!e`, and the running job's
 # token trips so its `poll` returns at once.
-test fn a_queued_job_dropped_by_cancel_settles_err():
+test fn a_queued_job_dropped_by_cancel_settles_err() {
     msg := "task cancelled"
     hold := Channel[int](1)
     started := Channel[bool](1)
@@ -104,15 +118,21 @@ test fn a_queued_job_dropped_by_cancel_settles_err():
     c := ex.submit(fn(_) -> int: 3)
     ex.cancel()
     ex.shutdown()
-    for t in [a, b, c]:
+    for t in [a, b, c] {
         assert t.done(), "done() must be true after cancel() and shutdown()"
-        match t.get():
-            ?_: assert false, "a dropped job must not yield a value"
-            !e: assert e.error() == msg
-    for _ in 0..2:
-        match c.get():
-            ?_: assert false, "a dropped job must not send a value"
-            !e: assert e.error() == msg
-    match first.get():
-        ?v: assert v == -1, "the running job returns when its token trips, got {v}"
-        !e: assert false, "a running job is never cut: " + e.error()
+        match t.get() {
+            ?_ { assert false, "a dropped job must not yield a value" }
+            !e { assert e.error() == msg }
+        }
+    }
+    for _ in 0..2 {
+        match c.get() {
+            ?_ { assert false, "a dropped job must not send a value" }
+            !e { assert e.error() == msg }
+        }
+    }
+    match first.get() {
+        ?v { assert v == -1, "the running job returns when its token trips, got {v}" }
+        !e { assert false, "a running job is never cut: " + e.error() }
+    }
+}

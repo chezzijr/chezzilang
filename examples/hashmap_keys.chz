@@ -7,27 +7,34 @@
 import Eq, Hashable from std.cmp
 import Stringable from std.string
 
-struct Point(Eq, Hashable, Stringable):
+struct Point(Eq, Hashable, Stringable) {
     x: int
     y: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.x * 31 + self.y
-    fn eq(self, other: Point) -> bool:
+    }
+    fn eq(self, other: Point) -> bool {
         return self.x == other.x and self.y == other.y
-    fn str(self) -> str:
+    }
+    fn str(self) -> str {
         return "({self.x}, {self.y})"
+    }
+}
 
-fn main():
+fn main() {
     # --- scalar keys still work (regression) ---
     counts: Map[str, int] = {}
-    for w in ["a", "b", "a", "c", "a", "b"]:
-        if counts.contains(w):
+    for w in ["a", "b", "a", "c", "a", "b"] {
+        if counts.contains(w) {
             counts[w] = counts[w] + 1
-        else:
+        } else {
             counts[w] = 1
+        }
+    }
     print("counts:")
-    for k in counts.keys():
+    for k in counts.keys() {
         print("  {k} -> {counts[k]}")
+    }
 
     nums: Set[int] = Set.from_iter([3, 1, 3, 2, 1])
     print("nums.len: {nums.len()}")
@@ -39,8 +46,9 @@ fn main():
     label[Point(0, 1)] = "north"
     label[Point(0, 0)] = "home"          # structurally-equal key updates in place
     print("labels (insertion order):")
-    for p in label.keys():
+    for p in label.keys() {
         print("  {p}: {label[p]}")
+    }
     print("at (1,0): {label[Point(1, 0)]}")
     print("has (0,1): {label.contains(Point(0, 1))}")
     print("has (9,9): {label.contains(Point(9, 9))}")
@@ -59,5 +67,6 @@ fn main():
     print("a | b: {a.union(b).len()}")
     print("a & b: {a.intersection(b).len()}")
     print("a - b: {a.difference(b).len()}")
+}
 
 main()

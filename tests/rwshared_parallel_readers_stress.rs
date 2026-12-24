@@ -17,16 +17,18 @@ use std::time::{Duration, Instant};
 const SRC: &str = r#"import std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collection
 
-enum Tag:
+enum Tag {
     Even(int)
     Odd(str)
+}
 
-struct Inner:
+struct Inner {
     name: str
     raw: bytes
     pair: (int, str)
+}
 
-struct State:
+struct State {
     a: int
     b: int
     log: List[int]
@@ -35,83 +37,108 @@ struct State:
     tag: Tag
     f: fn(int) -> int
     inner: Inner
+}
 
-fn inc(x: int) -> int:
+fn inc(x: int) -> int {
     return x + 1
+}
 
-fn fresh() -> State:
+fn fresh() -> State {
     i := Inner("n", b"xy", (0, "z"))
     return State(0, 0, [], {"n": i}, Set[int](), Tag.Even(0), inc, i)
+}
 
-fn step(s: State) -> State:
+fn step(s: State) -> State {
     s.a += 1
     s.log.push(s.a)
     s.seen.insert(s.a)
     s.by_name["k" + "{s.a % 8}"] = Inner("k", b"ab", (s.a, "v"))
-    if s.a % 2 == 0:
+    if s.a % 2 == 0 {
         s.tag = Tag.Even(s.a)
-    else:
+    } else {
         s.tag = Tag.Odd("{s.a}")
+    }
     s.inner.pair = (s.a, "p")
     s.b += 1
     return s
+}
 
-fn tag_n(t: Tag) -> int:
-    match t:
-        Tag.Even(n): return n
-        Tag.Odd(s): return s.to_int() ?? -1
+fn tag_n(t: Tag) -> int {
+    match t {
+        Tag.Even(n) { return n }
+        Tag.Odd(s) { return s.to_int() ?? -1 }
+    }
+}
 
-fn torn(s: State) -> int:
+fn torn(s: State) -> int {
     bad := 0
-    if s.a != s.b:
+    if s.a != s.b {
         bad += 1
-    if s.log.len() != s.a or s.seen.len() != s.a:
+    }
+    if s.log.len() != s.a or s.seen.len() != s.a {
         bad += 1
-    if tag_n(s.tag) != s.a or s.inner.pair.0 != s.a:
+    }
+    if tag_n(s.tag) != s.a or s.inner.pair.0 != s.a {
         bad += 1
-    if s.f(1) != 2 or s.inner.raw != b"xy":
+    }
+    if s.f(1) != 2 or s.inner.raw != b"xy" {
         bad += 1
+    }
     return bad
+}
 
-fn writer(w: concurrency.RwShared[State], xs: ConcurrentList[int], m: ConcurrentMap[int, int], st: ConcurrentSet[int], rounds: int):
-    for i in 0..rounds:
+fn writer(w: concurrency.RwShared[State], xs: ConcurrentList[int], m: ConcurrentMap[int, int], st: ConcurrentSet[int], rounds: int) {
+    for i in 0..rounds {
         w.write(step)
         # `xs` last: a reader that sees `i` in `xs` checks that `m` and `st` hold it too.
         _ := m.insert(i, i)
         st.insert(i)
         xs.push(i)
+    }
+}
 
-fn some_or(o: int?, d: int) -> int:
-    match o:
-        ?x: return x
-        None: return d
+fn some_or(o: int?, d: int) -> int {
+    match o {
+        ?x { return x }
+        None { return d }
+    }
+}
 
-fn reader(w: concurrency.RwShared[State], xs: ConcurrentList[int], m: ConcurrentMap[int, int], st: ConcurrentSet[int], bad: concurrency.AtomicInt, rounds: int):
-    for _ in 0..rounds:
+fn reader(w: concurrency.RwShared[State], xs: ConcurrentList[int], m: ConcurrentMap[int, int], st: ConcurrentSet[int], bad: concurrency.AtomicInt, rounds: int) {
+    for _ in 0..rounds {
         _ := w.get().a
         bad.add(w.read(torn))
         n := xs.len()
-        if n > 0:
+        if n > 0 {
             # The list only grows and item i is i, at every moment.
-            if some_or(xs.at(n - 1), -1) != n - 1:
+            if some_or(xs.at(n - 1), -1) != n - 1 {
                 bad.add(1)
+            }
             sl := xs[0..2]
-            if sl.len() > 0 and sl[0] != 0:
+            if sl.len() > 0 and sl[0] != 0 {
                 bad.add(1)
-            if some_or(m.get(0), -1) != 0 or not m.contains(0) or not st.contains(0):
+            }
+            if some_or(m.get(0), -1) != 0 or not m.contains(0) or not st.contains(0) {
                 bad.add(1)
-        if m.len() < 0 or st.len() < 0:
+            }
+        }
+        if m.len() < 0 or st.len() < 0 {
             bad.add(1)
+        }
+    }
+}
 
 w := concurrency.RwShared(fresh())
 xs := ConcurrentList[int].new()
 m := ConcurrentMap[int, int].new()
 st := ConcurrentSet[int].new()
 bad := concurrency.AtomicInt(0)
-parallel:
+parallel {
     spawn writer(w, xs, m, st, 300)
-    for _ in 0..16:
+    for _ in 0..16 {
         spawn reader(w, xs, m, st, bad, 40)
+    }
+}
 end := w.get()
 print(bad.load(), end.a, end.b, end.log.len(), xs.len(), m.len(), st.len())
 "#;

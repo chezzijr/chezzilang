@@ -138,22 +138,30 @@ const OPERANDS: &[Operands] = &[
 
 /// A user struct with every arithmetic operator hook. Each hook returns a new value.
 const PRELUDE: &str = "import int8 from std.ffi
-struct V:
+struct V {
     n: int
-    fn add(self, other: V) -> V:
+    fn add(self, other: V) -> V {
         return V(self.n + other.n)
-    fn sub(self, other: V) -> V:
+    }
+    fn sub(self, other: V) -> V {
         return V(self.n - other.n)
-    fn mul(self, other: V) -> V:
+    }
+    fn mul(self, other: V) -> V {
         return V(self.n * other.n)
-    fn div(self, other: V) -> V:
+    }
+    fn div(self, other: V) -> V {
         return V(self.n / other.n)
-    fn mod(self, other: V) -> V:
+    }
+    fn mod(self, other: V) -> V {
         return V(self.n % other.n)
-fn id[T](v: T) -> T:
+    }
+}
+fn id[T](v: T) -> T {
     return v
-struct H[T]:
+}
+struct H[T] {
     v: T
+}
 ";
 
 // One test per target shape (TICKET-276): `shape::<row>` calls `assert_shape`.
@@ -176,13 +184,13 @@ fn program(shape: &str, o: &Operands, stmt: &str) -> String {
         "key" => (String::new(), format!("    m: Map[str, {ty}] = {{\"k\": {init}}}\n"), "m[\"k\"]"),
         "hook_index" => (
             format!(
-                "import Index, IndexSet from std.ops\nstruct Bag(Index[int, {ty}], IndexSet[int, {ty}]):\n    v: {ty}\n    fn index(self, k: int) -> {ty}:\n        return self.v\n    fn set_index(self, k: int, v: {ty}):\n        self.v = v\n"
+                "import Index, IndexSet from std.ops\nstruct Bag(Index[int, {ty}], IndexSet[int, {ty}]) {{\n    v: {ty}\n    fn index(self, k: int) -> {ty} {{\n        return self.v\n    }}\n    fn set_index(self, k: int, v: {ty}) {{\n        self.v = v\n    }}\n}}\n"
             ),
             format!("    g := Bag({init})\n"),
             "g[0]",
         ),
         "hook_index_split" => (
-            "import Index, IndexSet from std.ops\nstruct Split(Index[int, float], IndexSet[int, float]):\n    f: float\n    fn index(self, k: int) -> float:\n        return self.f\n    fn set_index(self, k: int, v: float):\n        self.f = v\n".to_string(),
+            "import Index, IndexSet from std.ops\nstruct Split(Index[int, float], IndexSet[int, float]) {\n    f: float\n    fn index(self, k: int) -> float {\n        return self.f\n    }\n    fn set_index(self, k: int, v: float) {\n        self.f = v\n    }\n}\n".to_string(),
             format!("    g := Split({init})\n"),
             "g[0]",
         ),
@@ -190,12 +198,12 @@ fn program(shape: &str, o: &Operands, stmt: &str) -> String {
     };
     let stmt = stmt.replace('@', place);
     let write = if shape == "captured" {
-        format!("    fn f():\n        {stmt}\n    f()\n")
+        format!("    fn f() {{\n        {stmt}\n    }}\n    f()\n")
     } else {
         format!("    {stmt}\n")
     };
     format!(
-        "{PRELUDE}{decls}fn main():\n{setup}    alias := {place}\n{write}    print({place})\n    print(alias)\n    print({init})\nmain()\n"
+        "{PRELUDE}{decls}fn main() {{\n{setup}    alias := {place}\n{write}    print({place})\n    print(alias)\n    print({init})\n}}\nmain()\n"
     )
 }
 

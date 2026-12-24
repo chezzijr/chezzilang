@@ -3,38 +3,47 @@
 # and the runtime output must match the golden. A generic enum is included to pin that
 # the qualifier resolves to the right variant across type parameters.
 
-enum Color:
+enum Color {
     Red
     Green
     Blue
+}
 
-enum Shape:
+enum Shape {
     Circle(int)
     Rect(int, int)
     Dot
+}
 
-enum Tree[T]:
+enum Tree[T] {
     Leaf
     Node(T, Tree[T], Tree[T])
+}
 
-fn color_name(c: Color) -> str:
-    return match c:
+fn color_name(c: Color) -> str {
+    return match c {
         Color.Red: "red"
         Color.Green: "green"
         Color.Blue: "blue"
+    }
+}
 
-fn shape_area(s: Shape) -> int:
-    return match s:
+fn shape_area(s: Shape) -> int {
+    return match s {
         Shape.Circle(r): r * r
         Shape.Rect(w, h): w * h
         Shape.Dot: 0
+    }
+}
 
-fn tree_sum(t: Tree[int]) -> int:
-    return match t:
+fn tree_sum(t: Tree[int]) -> int {
+    return match t {
         Tree.Leaf: 0
         Tree.Node(v, l, r): tree_sum(l) + v + tree_sum(r)
+    }
+}
 
-fn main():
+fn main() {
     # Qualified construction (nullary + payload).
     print(color_name(Color.Red))
     print(color_name(Color.Green))
@@ -47,5 +56,6 @@ fn main():
     # Equal values compare equal.
     print(Color.Red == Color.Red)
     print(Shape.Circle(7) == Shape.Circle(7))
+}
 
 main()

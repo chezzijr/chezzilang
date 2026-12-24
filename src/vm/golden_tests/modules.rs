@@ -12,10 +12,11 @@ use super::*;
 #[test]
 fn container_ctor_parity() {
     let src = r#"
-fn main():
+fn main() {
     print(List.from_iter(0..5).len())
-    for i in (1..10).by(2):
+    for i in (1..10).by(2) {
         print(i)
+    }
     xs := List[int]()
     xs.push(10)
     xs.push(20)
@@ -35,6 +36,7 @@ fn main():
     print(s.len())
     s2 := Set[int]()
     print(s2.len())
+}
 
 main()
 "#;
@@ -47,7 +49,7 @@ main()
 #[test]
 fn sso_boundary_string_ops_parity() {
     let src = r#"
-fn main():
+fn main() {
     a := "aaaaaaaaaaaaaaaaaaaaa"      # 21 bytes (inline)
     b := "bbbbbbbbbbbbbbbbbbbbbb"     # 22 bytes (inline boundary)
     c := "ccccccccccccccccccccccc"    # 23 bytes (heap)
@@ -70,8 +72,9 @@ fn main():
     print(c[0])
     print(c[22])
     n := 0
-    for ch in c:
+    for ch in c {
         n += 1
+    }
     print(n)
 
     # slice producing results on both sides of the boundary (slice itself allocs a str)
@@ -93,9 +96,10 @@ fn main():
 
     # f-string interpolation growing past the boundary
     i := 0
-    while i < 5:
+    while i < 5 {
         print("prefix-pad-prefix-pad-{i}")   # ~22-23 bytes, straddles
         i += 1
+    }
 
     # multi-byte UTF-8: short (inline by bytes) and long (heap)
     m := "héllo wörld"                # 13 bytes, 11 chars — inline
@@ -109,6 +113,7 @@ fn main():
     mm := {a: 1, c: 2}
     print(mm[a])
     print(mm[c])
+}
 
 main()
 "#;
@@ -125,7 +130,7 @@ main()
 /// rejected pre-change: `Channel[Drawable]` "must be sendable".)
 #[test]
 fn protocol_value_crosses_channel() {
-    let src = "protocol Drawable:\n    fn draw(self) -> str\nstruct Sq:\n    s: int\n    fn draw(self) -> str:\n        return \"sq\"\nfn main():\n    ch := Channel[Drawable]()\n    d: Drawable = Sq(1)\n    ch.send(d)\n    parallel:\n        spawn:\n            d2 := ch.recv() else: panic(\"ch closed\")\n            print(d2.draw())\nmain()\n";
+    let src = "protocol Drawable {\n    fn draw(self) -> str\n}\nstruct Sq {\n    s: int\n    fn draw(self) -> str {\n        return \"sq\"\n    }\n}\nfn main() {\n    ch := Channel[Drawable]()\n    d: Drawable = Sq(1)\n    ch.send(d)\n    parallel {\n        spawn {\n            d2 := ch.recv() else: panic(\"ch closed\")\n            print(d2.draw())\n        }\n    }\n}\nmain()\n";
     assert_golden_out(src, "sq\n");
 }
 
@@ -134,7 +139,7 @@ fn protocol_value_crosses_channel() {
 #[test]
 fn ffi_handle_crosses_spawn_arg() {
     assert_golden_out(
-        "extern \"libm.so.6\":\n    fn cos(x: float) -> float\nfn use_fn(g: fn(float) -> float):\n    print(g(0.0))\nf := cos\nparallel:\n    spawn use_fn(f)\n",
+        "extern \"libm.so.6\" {\n    fn cos(x: float) -> float\n}\nfn use_fn(g: fn(float) -> float) {\n    print(g(0.0))\n}\nf := cos\nparallel {\n    spawn use_fn(f)\n}\n",
         "1.0\n",
     );
 }
@@ -144,7 +149,7 @@ fn ffi_handle_crosses_spawn_arg() {
 #[test]
 fn ffi_handle_crosses_channel_send() {
     assert_golden_out(
-        "extern \"libm.so.6\":\n    fn sqrt(x: float) -> float\nch := Channel[fn(float) -> float]()\nch.send(sqrt)\nf := ch.recv() else: panic(\"ch closed\")\nprint(f(9.0))\n",
+        "extern \"libm.so.6\" {\n    fn sqrt(x: float) -> float\n}\nch := Channel[fn(float) -> float]()\nch.send(sqrt)\nf := ch.recv() else: panic(\"ch closed\")\nprint(f(9.0))\n",
         "3.0\n",
     );
 }
@@ -154,7 +159,7 @@ fn ffi_handle_crosses_channel_send() {
 #[test]
 fn ffi_handle_crosses_shared_ctor() {
     assert_golden_out(
-        "extern \"libm.so.6\":\n    fn sqrt(x: float) -> float\nimport Shared from std.concurrency\nbox := Shared(sqrt)\nprint(box.get()(16.0))\n",
+        "extern \"libm.so.6\" {\n    fn sqrt(x: float) -> float\n}\nimport Shared from std.concurrency\nbox := Shared(sqrt)\nprint(box.get()(16.0))\n",
         "4.0\n",
     );
 }
@@ -164,7 +169,7 @@ fn ffi_handle_crosses_shared_ctor() {
 #[test]
 fn ffi_handle_crosses_shared_set() {
     assert_golden_out(
-        "extern \"libm.so.6\":\n    fn sqrt(x: float) -> float\nimport Shared from std.concurrency\nbox := Shared(fn(x: float) -> float: x)\nbox.set(sqrt)\nprint(box.get()(25.0))\n",
+        "extern \"libm.so.6\" {\n    fn sqrt(x: float) -> float\n}\nimport Shared from std.concurrency\nbox := Shared(fn(x: float) -> float: x)\nbox.set(sqrt)\nprint(box.get()(25.0))\n",
         "5.0\n",
     );
 }
@@ -174,7 +179,7 @@ fn ffi_handle_crosses_shared_set() {
 #[test]
 fn ffi_handle_send_succeeds() {
     assert_golden_out(
-        "extern \"libm.so.6\":\n    fn sqrt(x: float) -> float\nch := Channel[fn(float) -> float]()\nr := recover: ch.send(sqrt)\nmatch r:\n    ?v: print(\"false\")\n    !e: print(\"true\")\n",
+        "extern \"libm.so.6\" {\n    fn sqrt(x: float) -> float\n}\nch := Channel[fn(float) -> float]()\nr := recover: ch.send(sqrt)\nmatch r {\n    ?v: print(\"false\")\n    !e: print(\"true\")\n}\n",
         "false\n",
     );
 }
@@ -211,7 +216,7 @@ fn named_fn_import_factory_struct_method_runtime() {
         &[
             (
                 "lib.chz",
-                "struct Widget:\n    n: int\n    fn bump(self) -> int:\n        return self.n + 1\nfn make() -> Widget:\n    return Widget(10)\n",
+                "struct Widget {\n    n: int\n    fn bump(self) -> int {\n        return self.n + 1\n    }\n}\nfn make() -> Widget {\n    return Widget(10)\n}\n",
             ),
             (
                 "main.chz",
@@ -232,11 +237,11 @@ fn protocol_named_import_binds_at_runtime() {
         &[
             (
                 "shapes.chz",
-                "protocol Drawable:\n    fn draw(self) -> str\n",
+                "protocol Drawable {\n    fn draw(self) -> str\n}\n",
             ),
             (
                 "main.chz",
-                "import Drawable from shapes\nstruct Circle:\n    r: int\n    fn draw(self) -> str:\n        return \"circle\"\nfn render(d: Drawable) -> str:\n    return d.draw()\nprint(render(Circle(1)))\n",
+                "import Drawable from shapes\nstruct Circle {\n    r: int\n    fn draw(self) -> str {\n        return \"circle\"\n    }\n}\nfn render(d: Drawable) -> str {\n    return d.draw()\n}\nprint(render(Circle(1)))\n",
             ),
         ],
         "main.chz",
@@ -283,11 +288,11 @@ fn named_fn_import_protocol_bound_runtime() {
         &[
             (
                 "lib.chz",
-                "struct Widget:\n    n: int\n    fn describe(self) -> str:\n        return \"W{self.n}\"\nfn make() -> Widget:\n    return Widget(10)\n",
+                "struct Widget {\n    n: int\n    fn describe(self) -> str {\n        return \"W{self.n}\"\n    }\n}\nfn make() -> Widget {\n    return Widget(10)\n}\n",
             ),
             (
                 "main.chz",
-                "import make from lib\nprotocol Describable:\n    fn describe(self) -> str\nfn show[T: Describable](x: T):\n    print(x.describe())\nshow(make())\n",
+                "import make from lib\nprotocol Describable {\n    fn describe(self) -> str\n}\nfn show[T: Describable](x: T) {\n    print(x.describe())\n}\nshow(make())\n",
             ),
         ],
         "main.chz",
@@ -303,7 +308,7 @@ fn named_fn_import_protocol_bound_runtime() {
 fn qualified_struct_ctor_parity() {
     let out = golden_file_entry(
         &[
-            ("geo.chz", "struct Point:\n    x: int\n    y: int\n"),
+            ("geo.chz", "struct Point {\n    x: int\n    y: int\n}\n"),
             (
                 "main.chz",
                 "import geo\np := geo.Point(1, 2)\nprint(p)\nprint(p.x)\n",
@@ -319,7 +324,7 @@ fn qualified_struct_ctor_parity() {
 fn from_import_struct_ctor_parity() {
     let out = golden_file_entry(
         &[
-            ("types.chz", "struct S:\n    n: int\n"),
+            ("types.chz", "struct S {\n    n: int\n}\n"),
             ("main.chz", "import S from types\nprint(S(7))\n"),
         ],
         "main.chz",
@@ -355,14 +360,18 @@ fn synthetic_struct_bare_ctor_on_import_parity() {
 fn regex_offsets_are_codepoint_slicable_parity() {
     let src = "import std.regex\n\
                    s := \"héllo\"\n\
-                   match regex.find(\"l+\", s):\n\
-                   \x20   ?opt:\n\
-                   \x20       match opt:\n\
-                   \x20           ?m:\n\
+                   match regex.find(\"l+\", s) {\n\
+                   \x20   ?opt {\n\
+                   \x20       match opt {\n\
+                   \x20           ?m {\n\
                    \x20               print(s[m.start..m.end])\n\
                    \x20               print(\"{s[m.start..m.end] == m.text}\")\n\
+                   \x20           }\n\
                    \x20           None: print(\"none\")\n\
-                   \x20   !e: print(e)\n";
+                   \x20       }\n\
+                   \x20   }\n\
+                   \x20   !e: print(e)\n\
+                   }\n";
     let t = TmpDir::new();
     let path = t.write("main.chz", src);
     let (out, _e, res, _) = run_file(&path);
@@ -383,16 +392,20 @@ fn regex_offsets_are_codepoint_slicable_parity() {
 fn regex_match_file_backed_runs() {
     let src = "import std.regex\n\
                    import Match from std.regex\n\
-                   fn describe(m: Match) -> str:\n\
+                   fn describe(m: Match) -> str {\n\
                    \x20   return m.text + \"@\" + \"{m.start}\" + \"-\" + \"{m.end}\" + \":\" + \",\".join(m.groups)\n\
+                   }\n\
                    lit: Match = regex.Match(\"lit\", 9, 12, [\"g\"])\n\
                    print(describe(lit))\n\
-                   match regex.find(\"[0-9]+\", \"a12b\"):\n\
-                   \x20   ?opt:\n\
-                   \x20       match opt:\n\
+                   match regex.find(\"[0-9]+\", \"a12b\") {\n\
+                   \x20   ?opt {\n\
+                   \x20       match opt {\n\
                    \x20           ?m: print(describe(m))\n\
                    \x20           None: print(\"none\")\n\
-                   \x20   !e: print(e)\n";
+                   \x20       }\n\
+                   \x20   }\n\
+                   \x20   !e: print(e)\n\
+                   }\n";
     let t = TmpDir::new();
     let path = t.write("main.chz", src);
     let (out, _e, res, _) = run_file(&path);
@@ -432,10 +445,12 @@ fn process_request_file_backed_runs() {
                    import std.request\n\
                    import ProcResult from std.process\n\
                    import ClientResponse from std.request\n\
-                   fn describe_proc(p: ProcResult) -> str:\n\
+                   fn describe_proc(p: ProcResult) -> str {\n\
                    \x20   return p.stdout.decode_lossy() + \"|\" + p.stderr.decode_lossy() + \"|\" + \"{p.code}\"\n\
-                   fn describe_resp(r: ClientResponse) -> str:\n\
+                   }\n\
+                   fn describe_resp(r: ClientResponse) -> str {\n\
                    \x20   return \"{r.status}\" + \"|\" + r.body.decode_lossy() + \"|\" + r.headers[\"k\"]\n\
+                   }\n\
                    pr: ProcResult = process.ProcResult(b\"out\", b\"err\", 7)\n\
                    rp: ClientResponse = request.ClientResponse(200, b\"body\", {\"k\": \"v\"})\n\
                    print(describe_proc(pr))\n\
@@ -462,11 +477,13 @@ fn pure_type_import_no_fault() {
 #[test]
 fn user_struct_shadows_synthetic_name_parity() {
     assert_eq!(
-        golden_entry("struct Response:\n    code: int\nr := Response(7)\nprint(\"{r.code}\")\n"),
+        golden_entry(
+            "struct Response {\n    code: int\n}\nr := Response(7)\nprint(\"{r.code}\")\n"
+        ),
         "7\n"
     );
     assert_eq!(
-        golden_entry("struct Match:\n    score: int\nm := Match(3)\nprint(\"{m.score}\")\n"),
+        golden_entry("struct Match {\n    score: int\n}\nm := Match(3)\nprint(\"{m.score}\")\n"),
         "3\n"
     );
 }
@@ -478,11 +495,11 @@ fn qualified_enum_ctor_parity() {
         &[
             (
                 "geo.chz",
-                "enum Color:\n    Red\n    Green\nenum Shape:\n    Circle(int)\n",
+                "enum Color {\n    Red\n    Green\n}\nenum Shape {\n    Circle(int)\n}\n",
             ),
             (
                 "main.chz",
-                "import geo\nc := geo.Color.Red\ns := geo.Shape.Circle(5)\nmatch c:\n    Color.Red: print(\"red\")\n    Color.Green: print(\"green\")\nmatch s:\n    Shape.Circle(r): print(r)\n",
+                "import geo\nc := geo.Color.Red\ns := geo.Shape.Circle(5)\nmatch c {\n    Color.Red: print(\"red\")\n    Color.Green: print(\"green\")\n}\nmatch s {\n    Shape.Circle(r): print(r)\n}\n",
             ),
         ],
         "main.chz",
@@ -495,10 +512,10 @@ fn qualified_enum_ctor_parity() {
 fn from_import_enum_ctor_parity() {
     let out = golden_file_entry(
         &[
-            ("types.chz", "enum Color:\n    Red\n    Green\n"),
+            ("types.chz", "enum Color {\n    Red\n    Green\n}\n"),
             (
                 "main.chz",
-                "import Color from types\nc := Color.Green\nmatch c:\n    Color.Red: print(\"r\")\n    Color.Green: print(\"g\")\n",
+                "import Color from types\nc := Color.Green\nmatch c {\n    Color.Red: print(\"r\")\n    Color.Green: print(\"g\")\n}\n",
             ),
         ],
         "main.chz",
@@ -513,8 +530,8 @@ fn from_import_enum_ctor_parity() {
 fn real_collision_two_modules_same_struct() {
     let out = golden_file_entry(
         &[
-            ("a.chz", "struct Point:\n    x: int\n"),
-            ("b.chz", "struct Point:\n    y: int\n    z: int\n"),
+            ("a.chz", "struct Point {\n    x: int\n}\n"),
+            ("b.chz", "struct Point {\n    y: int\n    z: int\n}\n"),
             (
                 "main.chz",
                 "import a\nimport b\npa := a.Point(1)\npb := b.Point(2, 3)\nprint(pa.x)\nprint(pb.y)\nprint(pb.z)\n",
@@ -532,10 +549,10 @@ fn real_collision_two_modules_same_struct() {
 fn enum_collision_match_in_declaring_module() {
     let out = golden_file_entry(
         &[
-            ("ca.chz", "enum Color:\n    Red\n    Green\n"),
+            ("ca.chz", "enum Color {\n    Red\n    Green\n}\n"),
             (
                 "cb.chz",
-                "enum Color:\n    Red\n    Green\nfn classify(c: Color) -> int:\n    return match c:\n        Color.Red: 1\n        Color.Green: 2\n",
+                "enum Color {\n    Red\n    Green\n}\nfn classify(c: Color) -> int {\n    return match c {\n        Color.Red: 1\n        Color.Green: 2\n    }\n}\n",
             ),
             (
                 "cmain.chz",
@@ -553,7 +570,7 @@ fn enum_collision_match_in_declaring_module() {
 #[test]
 fn enum_match_same_module_no_collision() {
     let out = golden_entry(
-        "enum Color:\n    Red\n    Green\nfn classify(c: Color) -> int:\n    return match c:\n        Color.Red: 1\n        Color.Green: 2\nprint(classify(Color.Red))\nprint(classify(Color.Green))\n",
+        "enum Color {\n    Red\n    Green\n}\nfn classify(c: Color) -> int {\n    return match c {\n        Color.Red: 1\n        Color.Green: 2\n    }\n}\nprint(classify(Color.Red))\nprint(classify(Color.Green))\n",
     );
     assert_eq!(out, "1\n2\n");
 }
@@ -566,8 +583,8 @@ fn enum_match_same_module_no_collision() {
 fn from_imported_fn_named_like_another_modules_type() {
     let out = golden_file_entry(
         &[
-            ("a.chz", "fn Foo() -> int:\n    return 42\n"),
-            ("b.chz", "struct Foo:\n    x: int\n"),
+            ("a.chz", "fn Foo() -> int {\n    return 42\n}\n"),
+            ("b.chz", "struct Foo {\n    x: int\n}\n"),
             ("main.chz", "import Foo from a\nimport b\nprint(Foo())\n"),
         ],
         "main.chz",
@@ -588,11 +605,11 @@ fn enum_collision_construct_in_other_declaring_module() {
         &[
             (
                 "win.chz",
-                "enum E:\n    A\n    B\n\nfn pick(e: E) -> int:\n    match e:\n        E.A: return 1\n        E.B: return 2\n",
+                "enum E {\n    A\n    B\n}\n\nfn pick(e: E) -> int {\n    match e {\n        E.A { return 1 }\n        E.B { return 2 }\n    }\n}\n",
             ),
             (
                 "mid.chz",
-                "import win\n\nenum E:\n    A\n    B\n\nfn go() -> int:\n    return win.pick(win.E.A)\n",
+                "import win\n\nenum E {\n    A\n    B\n}\n\nfn go() -> int {\n    return win.pick(win.E.A)\n}\n",
             ),
             ("main.chz", "import win\nimport mid\nprint(mid.go())\n"),
         ],
@@ -610,11 +627,11 @@ fn enum_no_collision_construct_in_importing_module() {
         &[
             (
                 "win.chz",
-                "enum E:\n    A\n    B\n\nfn pick(e: E) -> int:\n    match e:\n        E.A: return 1\n        E.B: return 2\n",
+                "enum E {\n    A\n    B\n}\n\nfn pick(e: E) -> int {\n    match e {\n        E.A { return 1 }\n        E.B { return 2 }\n    }\n}\n",
             ),
             (
                 "mid.chz",
-                "import win\n\nfn go() -> int:\n    return win.pick(win.E.A)\n",
+                "import win\n\nfn go() -> int {\n    return win.pick(win.E.A)\n}\n",
             ),
             ("main.chz", "import win\nimport mid\nprint(mid.go())\n"),
         ],
@@ -628,10 +645,10 @@ fn enum_no_collision_construct_in_importing_module() {
 #[test]
 fn imported_struct_crosses_channel_from_task() {
     let files = [
-        ("geo.chz", "struct Point:\n    x: int\n    y: int\n"),
+        ("geo.chz", "struct Point {\n    x: int\n    y: int\n}\n"),
         (
             "main.chz",
-            "import geo\nch := Channel[geo.Point]()\nparallel:\n    spawn:\n        ch.send(geo.Point(3, 4))\np := ch.recv() else: panic(\"ch closed\")\nprint(p.x + p.y)\n",
+            "import geo\nch := Channel[geo.Point]()\nparallel {\n    spawn {\n        ch.send(geo.Point(3, 4))\n    }\n}\np := ch.recv() else: panic(\"ch closed\")\nprint(p.x + p.y)\n",
         ),
     ];
     let t = TmpDir::new();
@@ -658,10 +675,10 @@ fn imported_struct_crosses_channel_from_task() {
 fn decode_collision_loser_against_correct_layout() {
     let out = golden_file_entry(
         &[
-            ("dep.chz", "struct Point:\n    x: int\n"),
+            ("dep.chz", "struct Point {\n    x: int\n}\n"),
             (
                 "main.chz",
-                "import std.json\nimport dep\nstruct Point:\n    a: int\n    b: int\np := json.decode[Point](\"{{\\\"a\\\":5,\\\"b\\\":9}}\")\nmatch p:\n    ?v: print(v.a)\n    !e: print(e)\n",
+                "import std.json\nimport dep\nstruct Point {\n    a: int\n    b: int\n}\np := json.decode[Point](\"{{\\\"a\\\":5,\\\"b\\\":9}}\")\nmatch p {\n    ?v: print(v.a)\n    !e: print(e)\n}\n",
             ),
         ],
         "main.chz",
@@ -674,10 +691,10 @@ fn decode_collision_loser_against_correct_layout() {
 fn decode_qualified_target() {
     let out = golden_file_entry(
         &[
-            ("dep.chz", "struct Point:\n    x: int\n"),
+            ("dep.chz", "struct Point {\n    x: int\n}\n"),
             (
                 "main.chz",
-                "import std.json\nimport dep\nstruct Point:\n    a: int\n    b: int\np := json.decode[dep.Point](\"{{\\\"x\\\":7}}\")\nmatch p:\n    ?v: print(v.x)\n    !e: print(e)\n",
+                "import std.json\nimport dep\nstruct Point {\n    a: int\n    b: int\n}\np := json.decode[dep.Point](\"{{\\\"x\\\":7}}\")\nmatch p {\n    ?v: print(v.x)\n    !e: print(e)\n}\n",
             ),
         ],
         "main.chz",
@@ -692,8 +709,8 @@ fn decode_qualified_target() {
 fn collision_prints_bare_for_both() {
     let out = golden_file_entry(
         &[
-            ("a.chz", "struct Point:\n    x: int\n"),
-            ("b.chz", "struct Point:\n    y: int\n"),
+            ("a.chz", "struct Point {\n    x: int\n}\n"),
+            ("b.chz", "struct Point {\n    y: int\n}\n"),
             (
                 "main.chz",
                 "import a\nimport b\nprint(a.Point(1))\nprint(b.Point(2))\n",
@@ -713,11 +730,11 @@ fn decode_nested_struct_field_in_defining_module() {
         &[
             (
                 "dep.chz",
-                "struct Inner:\n    k: int\nstruct Wrap:\n    inner: Inner\n",
+                "struct Inner {\n    k: int\n}\nstruct Wrap {\n    inner: Inner\n}\n",
             ),
             (
                 "main.chz",
-                "import std.json\nimport dep\nstruct Inner:\n    other: int\np := json.decode[dep.Wrap](\"{{\\\"inner\\\":{{\\\"k\\\":3}}}}\")\nmatch p:\n    ?w: print(w.inner.k)\n    !e: print(e)\n",
+                "import std.json\nimport dep\nstruct Inner {\n    other: int\n}\np := json.decode[dep.Wrap](\"{{\\\"inner\\\":{{\\\"k\\\":3}}}}\")\nmatch p {\n    ?w: print(w.inner.k)\n    !e: print(e)\n}\n",
             ),
         ],
         "main.chz",
@@ -729,10 +746,10 @@ fn decode_nested_struct_field_in_defining_module() {
 #[test]
 fn decode_collision() {
     let files = [
-        ("dep.chz", "struct Point:\n    x: int\n"),
+        ("dep.chz", "struct Point {\n    x: int\n}\n"),
         (
             "main.chz",
-            "import std.json\nimport dep\nstruct Point:\n    a: int\n    b: int\nmatch json.decode[Point](\"{{\\\"a\\\":5,\\\"b\\\":9}}\"):\n    ?v: print(v.a)\n    !e: print(e)\n",
+            "import std.json\nimport dep\nstruct Point {\n    a: int\n    b: int\n}\nmatch json.decode[Point](\"{{\\\"a\\\":5,\\\"b\\\":9}}\") {\n    ?v: print(v.a)\n    !e: print(e)\n}\n",
         ),
     ];
     let t = TmpDir::new();
@@ -757,11 +774,11 @@ fn decode_collision() {
 #[test]
 fn match_arm_scrutinee_driven() {
     let files = [
-        ("a.chz", "enum Color:\n    Red\n    Blue\n"),
-        ("b.chz", "enum Color:\n    Red\n    Green\n"),
+        ("a.chz", "enum Color {\n    Red\n    Blue\n}\n"),
+        ("b.chz", "enum Color {\n    Red\n    Green\n}\n"),
         (
             "main.chz",
-            "import a\nimport b\nc := a.Color.Red\nmatch c:\n    Color.Red: print(\"red\")\n    Color.Blue: print(\"blue\")\n",
+            "import a\nimport b\nc := a.Color.Red\nmatch c {\n    Color.Red: print(\"red\")\n    Color.Blue: print(\"blue\")\n}\n",
         ),
     ];
     let t = TmpDir::new();
@@ -787,11 +804,11 @@ fn match_arm_scrutinee_driven() {
 #[test]
 fn match_arm_only_in_a_variant() {
     let files = [
-        ("a.chz", "enum Color:\n    Red\n    Blue\n"),
-        ("b.chz", "enum Color:\n    Red\n    Green\n"),
+        ("a.chz", "enum Color {\n    Red\n    Blue\n}\n"),
+        ("b.chz", "enum Color {\n    Red\n    Green\n}\n"),
         (
             "main.chz",
-            "import b\nimport a\nc := a.Color.Blue\nmatch c:\n    Color.Red: print(\"red\")\n    Color.Blue: print(\"blue\")\n",
+            "import b\nimport a\nc := a.Color.Blue\nmatch c {\n    Color.Red: print(\"red\")\n    Color.Blue: print(\"blue\")\n}\n",
         ),
     ];
     let t = TmpDir::new();
@@ -815,11 +832,11 @@ fn match_arm_only_in_a_variant() {
 #[test]
 fn collision_struct_sent_across_task() {
     let files = [
-        ("a.chz", "struct Point:\n    x: int\n"),
-        ("b.chz", "struct Point:\n    y: int\n"),
+        ("a.chz", "struct Point {\n    x: int\n}\n"),
+        ("b.chz", "struct Point {\n    y: int\n}\n"),
         (
             "main.chz",
-            "import a\nimport b\nch := Channel[b.Point]()\nparallel:\n    spawn:\n        ch.send(b.Point(9))\np := ch.recv() else: panic(\"ch closed\")\nprint(p)\nprint(p.y)\n",
+            "import a\nimport b\nch := Channel[b.Point]()\nparallel {\n    spawn {\n        ch.send(b.Point(9))\n    }\n}\np := ch.recv() else: panic(\"ch closed\")\nprint(p)\nprint(p.y)\n",
         ),
     ];
     let t = TmpDir::new();
@@ -849,7 +866,7 @@ fn executor_autodrain_skipped_on_os_exit() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "import Executor from std.concurrency.executor\nimport std.os\ngate := Channel[int]()\nfn j():\n    _ := gate.recv()\n    print(\"RAN\")\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): j())\n    print(\"before exit\")\n    os.exit(0)\nmain()\n",
+        "import Executor from std.concurrency.executor\nimport std.os\ngate := Channel[int]()\nfn j() {\n    _ := gate.recv()\n    print(\"RAN\")\n}\nfn main() {\n    ex := Executor.new(1)\n    ex.submit(fn(_): j())\n    print(\"before exit\")\n    os.exit(0)\n}\nmain()\n",
     );
     let (out, _err, result, code) = crate::vm::run_file_engine(
         &entry,
@@ -871,16 +888,20 @@ fn executor_submit_generator_capturing_closure_crosses_by_value() {
     // F3 path C: a submitted closure captures a LIVE local generator (`it`, Pending). M3.4: the job
     // drives the parent's generator by handle. WAS: this faulted the generator crossing.
     let src = "import Executor from std.concurrency.executor\n\
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
-fn main():
+}
+fn main() {
     it := gen()
-    fn task():
-        for x in it:
+    fn task() {
+        for x in it {
             print(x)
+        }
+    }
     ex := Executor.new(1)
     ex.submit(fn(_): task())
     ex.shutdown()
+}
 main()";
     assert_eq!(golden_entry(src), "1\n");
 }
@@ -891,7 +912,7 @@ fn executor_submit_mutating_closure_lands_parity() {
     // the job holds the submitter's `box` by handle, so its push lands (Go, a goroutine appends to
     // a captured slice through a pointer: `2`).
     let out = golden_entry(
-        "import Executor from std.concurrency.executor\nfn bump_box(b):\n    b.push(1)\nfn main():\n    box := [0]\n    ex := Executor.new(1)\n    ex.submit(fn(_): bump_box(box))\n    ex.shutdown()\n    print(box.len())\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn bump_box(b) {\n    b.push(1)\n}\nfn main() {\n    box := [0]\n    ex := Executor.new(1)\n    ex.submit(fn(_): bump_box(box))\n    ex.shutdown()\n    print(box.len())\n}\nmain()\n",
     );
     assert_eq!(out, "2\n");
 }
@@ -901,7 +922,7 @@ fn executor_submit_module_global_inplace_mutation_lands_parity() {
     // Task 1 (Executor path) — a submitted closure that mutates a MODULE-GLOBAL aggregate in place
     // writes the run's one `xs` (M3.1). Go (go1.27.0, `m31go/rust`): `4`.
     let out = golden_entry(
-        "import Executor from std.concurrency.executor\nxs := [1, 2, 3]\nfn bump_xs():\n    xs.push(99)\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): bump_xs())\n    ex.shutdown()\n    print(xs.len())\nmain()\n",
+        "import Executor from std.concurrency.executor\nxs := [1, 2, 3]\nfn bump_xs() {\n    xs.push(99)\n}\nfn main() {\n    ex := Executor.new(1)\n    ex.submit(fn(_): bump_xs())\n    ex.shutdown()\n    print(xs.len())\n}\nmain()\n",
     );
     assert_eq!(out, "4\n");
 }
@@ -913,7 +934,7 @@ fn executor_submit_module_global_callee_reassign_lands_parity() {
     // `Executor.new(1)` runs them one after the other, so they never race. Go (go1.27.0, `m31go/rust`):
     // `2`.
     let out = golden_entry(
-        "import Executor from std.concurrency.executor\ncount := 0\nfn bump():\n    count = count + 1\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): bump())\n    ex.submit(fn(_): bump())\n    ex.shutdown()\n    print(count)\nmain()\n",
+        "import Executor from std.concurrency.executor\ncount := 0\nfn bump() {\n    count = count + 1\n}\nfn main() {\n    ex := Executor.new(1)\n    ex.submit(fn(_): bump())\n    ex.submit(fn(_): bump())\n    ex.shutdown()\n    print(count)\n}\nmain()\n",
     );
     assert_eq!(out, "2\n");
 }
@@ -924,7 +945,7 @@ fn executor_submit_atomic_visible_to_parent_parity() {
     // task-side `add` IS visible to the parent. It once guarded that the per-task snapshot kept the
     // `Arc` (trap #1) on the Executor path too.
     let out = golden_entry(
-        "import Atomic from std.concurrency\nimport Executor from std.concurrency.executor\na := Atomic(0)\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): a.add(1))\n    ex.submit(fn(_): a.add(1))\n    ex.shutdown()\n    print(a.load())\nmain()\n",
+        "import Atomic from std.concurrency\nimport Executor from std.concurrency.executor\na := Atomic(0)\nfn main() {\n    ex := Executor.new(1)\n    ex.submit(fn(_): a.add(1))\n    ex.submit(fn(_): a.add(1))\n    ex.shutdown()\n    print(a.load())\n}\nmain()\n",
     );
     assert_eq!(out, "2\n");
 }
@@ -935,7 +956,7 @@ fn executor_submit_sendable_closure_runs_parity() {
     // deep-copied), so a value sent from inside the submitted job is visible to the parent's `recv`.
     // Must stay `7` — the by-value collapse must not over-isolate a shared handle.
     let out = golden_entry(
-        "import Executor from std.concurrency.executor\nfn main():\n    ch := Channel[int]()\n    ex := Executor.new(1)\n    ex.submit(fn(_): ch.send(7))\n    ex.shutdown()\n    print(ch.recv())\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main() {\n    ch := Channel[int]()\n    ex := Executor.new(1)\n    ex.submit(fn(_): ch.send(7))\n    ex.shutdown()\n    print(ch.recv())\n}\nmain()\n",
     );
     assert_eq!(out, "7\n");
 }
@@ -946,17 +967,22 @@ fn executor_submit_sendable_closure_runs_parity() {
 fn regex_find_all_replace_split_parity() {
     let out = golden_entry(
         r##"import std.regex
-match regex.find_all("[0-9]+", "a1 22 333"):
-    ?ms:
-        for m in ms:
+match regex.find_all("[0-9]+", "a1 22 333") {
+    ?ms {
+        for m in ms {
             print(m.text)
+        }
+    }
     !e: print(e)
-match regex.replace_all("[0-9]+", "a1b22c", "#"):
+}
+match regex.replace_all("[0-9]+", "a1b22c", "#") {
     ?s: print(s)
     !e: print(e)
-match regex.split(",", "a,b,c"):
+}
+match regex.split(",", "a,b,c") {
     ?parts: print("|".join(parts))
     !e: print(e)
+}
 "##,
     );
     assert_eq!(out, "1\n22\n333\na#b#c\na|b|c\n");
@@ -985,7 +1011,7 @@ fn request_get_parity_against_local_server() {
     });
 
     let src = format!(
-        "import std.request\nmatch request.get(\"http://{addr}/\"):\n    ?resp:\n        print(\"{{resp.status}}\")\n        print(resp.body.decode_lossy())\n        print(resp.headers[\"x-test\"])\n    !e: print(e)\n"
+        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp {{\n        print(\"{{resp.status}}\")\n        print(resp.body.decode_lossy())\n        print(resp.headers[\"x-test\"])\n    }}\n    !e: print(e)\n}}\n"
     );
     let out = golden_entry(&src);
     server.join().unwrap();
@@ -1011,7 +1037,7 @@ fn request_joins_duplicate_headers_against_local_server() {
     });
 
     let src = format!(
-        "import std.request\nmatch request.get(\"http://{addr}/\"):\n    ?resp:\n        print(resp.headers[\"set-cookie\"])\n        print(resp.headers[\"x-one\"])\n    !e: print(e)\n"
+        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp {{\n        print(resp.headers[\"set-cookie\"])\n        print(resp.headers[\"x-one\"])\n    }}\n    !e: print(e)\n}}\n"
     );
     let out = golden_entry(&src);
     server.join().unwrap();
@@ -1037,7 +1063,7 @@ fn request_keeps_non_ascii_header_against_local_server() {
     });
 
     let src = format!(
-        "import std.request\nmatch request.get(\"http://{addr}/\"):\n    ?resp:\n        print(resp.headers[\"x-ascii\"])\n        print(\"x-cafe\" in resp.headers)\n    !e: print(e)\n"
+        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp {{\n        print(resp.headers[\"x-ascii\"])\n        print(\"x-cafe\" in resp.headers)\n    }}\n    !e: print(e)\n}}\n"
     );
     let out = golden_entry(&src);
     server.join().unwrap();
@@ -1063,7 +1089,7 @@ fn request_decodes_a_non_ascii_header_value_latin1() {
     });
 
     let src = format!(
-        "import std.request\nmatch request.get(\"http://{addr}/\"):\n    ?resp: print(resp.headers[\"x-cafe\"])\n    !e: print(e)\n"
+        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp: print(resp.headers[\"x-cafe\"])\n    !e: print(e)\n}}\n"
     );
     let out = golden_entry(&src);
     server.join().unwrap();
@@ -1103,7 +1129,7 @@ fn request_verbs_and_headers_parity_against_local_server() {
 
     // A PUT verb wrapper, then a header-carrying general DELETE.
     let src = format!(
-        "import std.request\nmatch request.put(\"http://{addr}/\", \"payload\"):\n    ?r: print(\"{{r.status}}\")\n    !e: print(e)\nmatch request.request(\"DELETE\", \"http://{addr}/\", \"\", {{\"X-Custom\": \"value\"}}):\n    ?r: print(\"{{r.status}}\")\n    !e: print(e)\n"
+        "import std.request\nmatch request.put(\"http://{addr}/\", \"payload\") {{\n    ?r: print(\"{{r.status}}\")\n    !e: print(e)\n}}\nmatch request.request(\"DELETE\", \"http://{addr}/\", \"\", {{\"X-Custom\": \"value\"}}) {{\n    ?r: print(\"{{r.status}}\")\n    !e: print(e)\n}}\n"
     );
     let out = golden_entry(&src);
     server.join().unwrap();
@@ -1128,12 +1154,15 @@ fn request_verbs_and_headers_parity_against_local_server() {
 fn regex_find_groups_and_span_parity() {
     let out = golden_entry(
         r#"import std.regex
-match regex.find("([a-z]+)@([a-z]+)", "xx ann@host"):
-    ?opt:
-        match opt:
+match regex.find("([a-z]+)@([a-z]+)", "xx ann@host") {
+    ?opt {
+        match opt {
             ?m: print(m.text + " " + "{m.start}" + " " + ",".join(m.groups))
             None: print("none")
+        }
+    }
     !e: print(e)
+}
 "#,
     );
     assert_eq!(out, "ann@host 3 ann,host\n");
@@ -1145,10 +1174,11 @@ match regex.find("([a-z]+)@([a-z]+)", "xx ann@host"):
 fn to_int_parity() {
     // `s.to_int() -> int!`: the error names the cause.
     let src = r#"
-fn main():
+fn main() {
     print("42".to_int())
     print("  7 ".to_int())
     print("x".to_int())
+}
 
 main()
 "#;
@@ -1159,9 +1189,10 @@ main()
 fn to_float_parity() {
     // `s.to_float() -> float!`: the error names the cause.
     let src = r#"
-fn main():
+fn main() {
     print("3.14".to_float())
     print("x".to_float())
+}
 
 main()
 "#;

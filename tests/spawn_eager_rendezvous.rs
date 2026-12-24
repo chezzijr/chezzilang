@@ -58,9 +58,9 @@ fn bounded_channel_rendezvous_across_the_nursery_boundary_completes() {
     std::fs::create_dir_all(&dir).expect("temp dir");
 
     // Body RECEIVES, sibling sends.
-    let recv_in_body = "fn main():\n    ch := Channel[int](1)\n    parallel:\n        spawn:\n            ch.send(0)\n            ch.send(1)\n        print(ch.recv())\n        print(ch.recv())\nmain()\n";
+    let recv_in_body = "fn main() {\n    ch := Channel[int](1)\n    parallel {\n        spawn {\n            ch.send(0)\n            ch.send(1)\n        }\n        print(ch.recv())\n        print(ch.recv())\n    }\n}\nmain()\n";
     // Body SENDS, sibling receives — the direction-inverted case.
-    let send_in_body = "fn main():\n    ch := Channel[int](1)\n    parallel:\n        spawn:\n            for _ in 0..5:\n                print(\"got {ch.recv()}\")\n        for i in 0..5:\n            ch.send(i)\nmain()\n";
+    let send_in_body = "fn main() {\n    ch := Channel[int](1)\n    parallel {\n        spawn {\n            for _ in 0..5 {\n                print(\"got {ch.recv()}\")\n            }\n        }\n        for i in 0..5 {\n            ch.send(i)\n        }\n    }\n}\nmain()\n";
 
     for i in 0..10 {
         assert_eq!(
@@ -92,7 +92,7 @@ fn a_genuine_rendezvous_deadlock_still_faults() {
     let path = dir.join("both_recv.chz");
     std::fs::write(
         &path,
-        "fn main():\n    ch := Channel[int]()\n    parallel:\n        spawn:\n            _ := ch.recv()\n        _ := ch.recv()\nmain()\n",
+        "fn main() {\n    ch := Channel[int]()\n    parallel {\n        spawn {\n            _ := ch.recv()\n        }\n        _ := ch.recv()\n    }\n}\nmain()\n",
     )
     .expect("write program");
 
@@ -113,7 +113,7 @@ fn a_genuine_rendezvous_deadlock_still_faults() {
             out.status.code() == Some(1)
                 && err.contains("deadlock: every task is blocked\n")
                 && err.contains("task 1: recv() on an empty channel at ")
-                && err.contains("both_recv.chz:6:14\n")
+                && err.contains("both_recv.chz:7:14\n")
                 && err.contains("task 2: recv() on an empty channel at ")
                 && err.contains("both_recv.chz:5:18\n"),
             "expected a deadlock fault on iteration {i}, got: {err}"

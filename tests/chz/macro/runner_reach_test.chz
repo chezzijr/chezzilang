@@ -12,94 +12,116 @@ OPEN, CLOSE := ("<", ">")
 ONE, (TWO, _) := (1, (2, 3))
 SEP := "-"
 
-fn tag(name: str, open: str = OPEN, sep: str = SEP.repeat(2)) -> str:
+fn tag(name: str, open: str = OPEN, sep: str = SEP.repeat(2)) -> str {
     return open + sep + name + CLOSE
+}
 
-fn pick(n: int = ONE + TWO) -> int:
+fn pick(n: int = ONE + TWO) -> int {
     return n
+}
 
-fn text(s: str) -> std.meta.Expr:
+fn text(s: str) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+}
 
-fn number(n: int) -> std.meta.Expr:
+fn number(n: int) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(n))
+}
 
 @macro
-fn defaults() -> std.meta.Expr:
+fn defaults() -> std.meta.Expr {
     return text(tag("a"))
+}
 
 @macro
-fn some_defaults() -> std.meta.Expr:
+fn some_defaults() -> std.meta.Expr {
     return text(tag("a", sep="+"))
+}
 
 @macro
-fn default_reads_destructured() -> std.meta.Expr:
+fn default_reads_destructured() -> std.meta.Expr {
     return number(pick())
+}
 
 @macro
-fn destructured() -> std.meta.Expr:
+fn destructured() -> std.meta.Expr {
     return number(ONE * 10 + TWO)
+}
 
 @macro
-fn hole() -> std.meta.Expr:
+fn hole() -> std.meta.Expr {
     return @quote: $(number(TWO)) + $(number(pick(4)))
+}
 
 # Code a macro only quotes runs in the program, never in the runner: it may use what a macro may not.
-struct Size:
+struct Size {
     side: int = 4
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.side * self.side
+    }
+}
 
-fn sized(n: int, size: Size = Size(), at: int = clock()) -> int:
+fn sized(n: int, size: Size = Size(), at: int = clock()) -> int {
     return n + size.area() + at
+}
 
-fn clock() -> int:
+fn clock() -> int {
     return time.now_ms() * 0
+}
 
 WIDE, TALL := (Size(2).area(), clock())
 
 @macro
-fn quoted_default() -> std.meta.Expr:
+fn quoted_default() -> std.meta.Expr {
     return @quote: sized(1)
+}
 
 @macro
-fn quoted_destructured() -> std.meta.Expr:
+fn quoted_destructured() -> std.meta.Expr {
     return @quote: WIDE + TALL
+}
 
-protocol Show:
+protocol Show {
     fn show(self, n: int) -> int
+}
 
 # The runner stubs this method; its default names a binding that no macro reaches.
 UNREACHED := 5
 
-struct Shown(Show):
+struct Shown(Show) {
     x: int
 
-    fn show(self, n: int = UNREACHED) -> int:
+    fn show(self, n: int = UNREACHED) -> int {
         return self.x + n
+    }
+}
 
-test fn test_a_helper_uses_its_parameter_defaults():
+test fn test_a_helper_uses_its_parameter_defaults() {
     assert @defaults() == "<--a>"
     assert @lib_defaults() == "<--a>"
     assert @some_defaults() == "<+a>"
     assert @lib_some_defaults() == "<+a>"
+}
 
-test fn test_a_macro_reads_a_destructured_binding():
+test fn test_a_macro_reads_a_destructured_binding() {
     assert @destructured() == 12
     assert @lib_destructured() == 12
     assert @default_reads_destructured() == 3
     assert @lib_default_reads_destructured() == 3
     assert @hole() == 6
     assert @lib_hole() == 6
+}
 
-test fn test_quoted_code_may_use_what_a_macro_may_not():
+test fn test_quoted_code_may_use_what_a_macro_may_not() {
     assert @quoted_default() == 17
     assert @lib_quoted_default() == 17
     assert @quoted_destructured() == 4
     assert @lib_quoted_destructured() == 4
+}
 
-test fn test_the_program_keeps_the_same_values():
+test fn test_the_program_keeps_the_same_values() {
     assert LIB_ONE == 1
     assert pick() == 3
     assert Shown(1).show() == 6
+}

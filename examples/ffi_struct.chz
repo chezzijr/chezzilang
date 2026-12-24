@@ -5,14 +5,16 @@
 # The width type `int32` is imported per-name from `std.ffi` (Chezzi's first type imports).
 import int32 from std.ffi
 
-struct DivT:
+struct DivT {
     quot: int32
     rem: int32
+}
 
 # `libc` is a LOGICAL library name the loader resolves per host (docs/reference/syntax/ §12b).
 
-extern "libc":
+extern "libc" {
     fn div(numer: int32, denom: int32) -> DivT
+}
 
 r: DivT = div(17, 5)
 print(r.quot)

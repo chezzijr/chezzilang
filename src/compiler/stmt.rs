@@ -269,8 +269,6 @@ impl Compiler {
                 }
                 Ok(())
             }
-            // `pass` — a no-op statement; emits no bytecode.
-            StmtKind::Pass => Ok(()),
             StmtKind::Assert { cond, msg } => {
                 // A comparison condition is split so the operand VALUES survive the comparison
                 // opcode: duplicate them (`Op::Dup2`) before comparing, compare the copies, and on
@@ -511,7 +509,7 @@ impl Compiler {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::List(..)
             | ExprKind::Tuple(_)
             | ExprKind::Map(_)

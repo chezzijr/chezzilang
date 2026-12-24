@@ -440,7 +440,7 @@ impl Checker {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::List(..)
             | ExprKind::Map(_)
             | ExprKind::Set(_)

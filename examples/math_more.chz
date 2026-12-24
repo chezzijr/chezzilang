@@ -4,11 +4,12 @@
 import std.io
 import std.math
 
-fn main():
+fn main() {
     io.print("{math.cos(0.0)}")
     io.print("{math.exp(0.0)}")
     io.print("{math.log2(8.0)}")
     io.print("{math.log10(1000.0)}")
     io.print("{math.log(8.0, 2.0)}")
+}
 
 main()

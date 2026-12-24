@@ -2,38 +2,49 @@
 # Stresses: bottom-up DP over a List[int] table + modular arithmetic in the inner loop.
 import std.io
 
-fn read_tokens() -> List[str]:
+fn read_tokens() -> List[str] {
     text := ""
-    while true:
-        match io.read_line():
-            ?l: text = text + l + " "
-            None:    break
+    while true {
+        match io.read_line() {
+            ?l { text = text + l + " " }
+            None { break }
+        }
+    }
     toks: List[str] = []
-    for t in text.split(" "):
+    for t in text.split(" ") {
         s := t.trim()
-        if s != "":
+        if s != "" {
             toks.push(s)
+        }
+    }
     return toks
+}
 
-fn main():
+fn main() {
     toks := read_tokens()
     n := toks[0].to_int() ?? panic("input is not an int")
     x := toks[1].to_int() ?? panic("input is not an int")
     coins: List[int] = []
-    for i in 0..n:
+    for i in 0..n {
         coins.push(toks[2 + i].to_int() ?? panic("input is not an int"))
+    }
 
     MOD := 1000000007
     ways: List[int] = []
-    for s in 0..(x + 1):
+    for s in 0..(x + 1) {
         ways.push(0)
+    }
     ways[0] = 1
-    for s in 1..(x + 1):
+    for s in 1..(x + 1) {
         acc := 0
-        for c in coins:
-            if c <= s:
+        for c in coins {
+            if c <= s {
                 acc = (acc + ways[s - c]) % MOD
+            }
+        }
         ways[s] = acc
+    }
     io.print("{ways[x]}")
+}
 
 main()

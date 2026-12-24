@@ -1,14 +1,18 @@
 import std.net
 import std.time
-fn main() -> None!:
+fn main() -> None! {
     ln := net.listen("127.0.0.1:0")?
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             r := ln.accept()
             print("accept returned: {r}")
-        spawn:
+        }
+        spawn {
             time.sleep_ms(200)
             print("closing listener")
             ln.close()
+        }
+    }
     return
+}
 main()?

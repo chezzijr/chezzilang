@@ -1,27 +1,34 @@
-# rule: value, blockValue, blockLambda, valueExpr, exprArm
+# rule: value, blockValue, closure, valueExpr, exprArm
 n := 1
-a := match n:
+a := match n {
     1: 10
     _: 20
-h := fn(): match n:
+}
+h := fn(): match n {
     1: 10
     _: 20
-i: int! = match n:
-    1: match n:
+}
+i: int! = match n {
+    1: match n {
         1: 7
         _: 8
+    }
     _: recover: 1 / 0
+}
 j := ?1 == recover: 1
-k := fn(): fn(): match n:
+k := fn(): fn(): match n {
     1: 10
     _: 20
-fn f(x: int = match 1:
+}
+fn f(x: int = match 1 {
         1: 5
-        _: 6) -> int:
+        _: 6 }) -> int {
     return x
-fn map_all(g: fn(int) -> int) -> int:
+}
+fn map_all(g: fn(int) -> int) -> int {
     return g(1)
-print(map_all(fn(y): match y:
+}
+print(map_all(fn(y): match y {
     1: 5
     _: 6
-))
+}))

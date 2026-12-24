@@ -127,45 +127,58 @@ import std.concurrency\nimport Executor from std.concurrency.executor
 import std.os
 import std.process
 stuck := Channel[int](0)
-fn boomer():
+fn boomer() {
     time.sleep_ms(50)
     panic(\"boom\")
-fn waiter():
+}
+fn waiter() {
     time.sleep_ms(1000)
-fn kid():
+}
+fn kid() {
     time.sleep_ms(1)
-fn kid_stuck():
-    defer:
+}
+fn kid_stuck() {
+    defer {
         print(stuck.recv())
+    }
     time.sleep_ms(1)
-fn bad_index() -> int:
+}
+fn bad_index() -> int {
     xs := [1]
     return xs[5]
+}
 never := Channel[int](0)
-fn sib_nursery():
-    parallel:
+fn sib_nursery() {
+    parallel {
         spawn kid_stuck()
         spawn boomer()
-fn never_owner():
-    defer:
+    }
+}
+fn never_owner() {
+    defer {
         print(\"owner defer {never.recv()}\")
+    }
     own_nursery()
-fn never_owner_alone():
-    defer:
+}
+fn never_owner_alone() {
+    defer {
         print(\"owner defer {never.recv()}\")
+    }
     time.sleep_ms(20)
-    if bad_index() == 0:
-        pass
+    if bad_index() == 0 {}
+}
 live := Channel[int](0)
-fn feeder():
+fn feeder() {
     time.sleep_ms(300)
     live.send(7)
-fn own_nursery():
-    parallel:
+}
+fn own_nursery() {
+    parallel {
         spawn kid_stuck()
         time.sleep_ms(20)
-        if bad_index() == 0:
-            pass
+        if bad_index() == 0 {}
+    }
+}
 ";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -223,9 +236,9 @@ enum Cleanup {
 fn cleanup_lines(c: Cleanup) -> Vec<String> {
     let v: &[&str] = match c {
         Cleanup::None => &[],
-        Cleanup::Stuck => &["defer:", "    print(stuck.recv())"],
-        Cleanup::Faulting => &["defer:", "    panic(\"cleanup failed\")"],
-        Cleanup::Slow => &["defer:", "    time.sleep_ms(1000)"],
+        Cleanup::Stuck => &["defer {", "    print(stuck.recv())", "}"],
+        Cleanup::Faulting => &["defer {", "    panic(\"cleanup failed\")", "}"],
+        Cleanup::Slow => &["defer {", "    time.sleep_ms(1000)", "}"],
         Cleanup::ChildStuck
         | Cleanup::ChildStuckCaught
         | Cleanup::ChildStuckLive
@@ -233,7 +246,7 @@ fn cleanup_lines(c: Cleanup) -> Vec<String> {
         | Cleanup::InBody
         | Cleanup::OwnerStuckCaught
         | Cleanup::OwnerStuckCaughtNoKid => &[],
-        Cleanup::ChildStuckLogged => &["defer:", "    print(\"cleanup\")"],
+        Cleanup::ChildStuckLogged => &["defer {", "    print(\"cleanup\")", "}"],
     };
     v.iter().map(|s| s.to_string()).collect()
 }
@@ -252,29 +265,30 @@ fn body(cause: Cause, c: Cleanup) -> Vec<String> {
     let mut b = Vec::new();
     match cause {
         Cause::Child => {
-            b.extend(s(&["parallel:", "    spawn boomer()"]));
+            b.extend(s(&["parallel {", "    spawn boomer()"]));
             b.extend(indent(&c, 1));
-            b.push("    waiter()".into());
+            b.extend(s(&["    waiter()", "}"]));
         }
         Cause::Join => {
-            b.extend(s(&["parallel:", "    spawn boomer()"]));
+            b.extend(s(&["parallel {", "    spawn boomer()"]));
             b.extend(indent(&c, 1));
-            b.push("    pass".into());
+            b.push("}".into());
         }
         Cause::Cancel => {
-            b.extend(s(&["parallel:", "    spawn boomer()", "    spawn:"]));
+            b.extend(s(&["parallel {", "    spawn boomer()", "    spawn {"]));
             b.extend(indent(&c, 2));
-            b.push("        waiter()".into());
+            b.extend(s(&["        waiter()", "    }", "}"]));
         }
         Cause::Exit => {
             b.extend(s(&[
-                "parallel:",
-                "    spawn:",
+                "parallel {",
+                "    spawn {",
                 "        time.sleep_ms(50)",
                 "        os.exit(3)",
+                "    }",
             ]));
             b.extend(indent(&c, 1));
-            b.push("    waiter()".into());
+            b.extend(s(&["    waiter()", "}"]));
         }
         Cause::Own => {
             b.extend(c);
@@ -293,13 +307,14 @@ fn body(cause: Cause, c: Cleanup) -> Vec<String> {
         }
         Cause::SiblingFault => {
             b.extend(s(&[
-                "parallel:",
+                "parallel {",
                 "    spawn kid_stuck()",
                 "    spawn boomer()",
             ]));
             if c_kind == Cleanup::InBody {
                 b.push("    time.sleep_ms(200)".into());
             }
+            b.push("}".into());
         }
         Cause::OwnBody if c_kind == Cleanup::OwnerStuckCaught => {
             b.extend(s(&["r := recover: never_owner()", "print(\"caught {r}\")"]));
@@ -314,7 +329,7 @@ fn body(cause: Cause, c: Cleanup) -> Vec<String> {
             b.extend(s(&["r := recover: own_nursery()", "print(\"caught {r}\")"]));
         }
         Cause::OwnBody if matches!(c_kind, Cleanup::ChildStuckLive | Cleanup::ChildStuckDead) => {
-            b.push("parallel:".into());
+            b.push("parallel {".into());
             if c_kind == Cleanup::ChildStuckLive {
                 b.push("    spawn feeder()".into());
             }
@@ -322,11 +337,12 @@ fn body(cause: Cause, c: Cleanup) -> Vec<String> {
                 "    r := recover: own_nursery()",
                 "    print(\"caught {r}\")",
                 "    print(\"got {live.recv()}\")",
+                "}",
             ]));
         }
         Cause::OwnBody => {
             b.extend(c);
-            b.push("parallel:".into());
+            b.push("parallel {".into());
             b.push(
                 if child_stuck {
                     "    spawn kid_stuck()"
@@ -337,8 +353,8 @@ fn body(cause: Cause, c: Cleanup) -> Vec<String> {
             );
             b.extend(s(&[
                 "    time.sleep_ms(20)",
-                "    if bad_index() == 0:",
-                "        pass",
+                "    if bad_index() == 0 {}",
+                "}",
             ]));
         }
     }
@@ -349,15 +365,16 @@ fn body(cause: Cause, c: Cleanup) -> Vec<String> {
 /// the statements into `test fn cell():`.
 fn wrap(party: Party, b: Vec<String>) -> (Vec<String>, Vec<String>) {
     let owner = |b: &[String]| {
-        let mut d = vec!["fn owner():".to_string()];
+        let mut d = vec!["fn owner() {".to_string()];
         d.extend(indent(b, 1));
+        d.push("}".to_string());
         d
     };
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     match party {
         Party::Main => (Vec::new(), b),
         Party::Fn => (owner(&b), s(&["owner()"])),
-        Party::Spawned => (owner(&b), s(&["parallel:", "    spawn owner()"])),
+        Party::Spawned => (owner(&b), s(&["parallel {", "    spawn owner()", "}"])),
         Party::Job => (
             owner(&b),
             s(&[
@@ -368,37 +385,44 @@ fn wrap(party: Party, b: Vec<String>) -> (Vec<String>, Vec<String>) {
         ),
         Party::Nested => {
             let mut d = s(&[
-                "fn owner():",
-                "    parallel:",
-                "        spawn:",
+                "fn owner() {",
+                "    parallel {",
+                "        spawn {",
                 "            time.sleep_ms(2000)",
+                "        }",
             ]);
             d.extend(indent(&b, 2));
+            d.extend(s(&["    }", "}"]));
             (d, s(&["owner()"]))
         }
         Party::NestedSpawn => {
             let mut d = owner(&b);
             d.extend(s(&[
-                "fn outer():",
-                "    parallel:",
+                "fn outer() {",
+                "    parallel {",
                 "        spawn owner()",
+                "    }",
+                "}",
             ]));
-            (d, s(&["parallel:", "    spawn outer()"]))
+            (d, s(&["parallel {", "    spawn outer()", "}"]))
         }
         Party::Callback => {
             let mut d = owner(&b);
             d.extend(s(&[
-                "fn owner_cb(i: int) -> int:",
+                "fn owner_cb(i: int) -> int {",
                 "    owner()",
                 "    return i",
+                "}",
             ]));
             (
                 d,
                 s(&[
-                    "parallel:",
-                    "    spawn:",
+                    "parallel {",
+                    "    spawn {",
                     "        ys := [0].map(fn(i: int) -> int: owner_cb(i))",
                     "        print(ys[0])",
+                    "    }",
+                    "}",
                 ]),
             )
         }
@@ -419,8 +443,9 @@ fn cell_src(cause: Cause, party: Party, c: Cleanup, test_mode: bool) -> String {
     stmts_all.extend(stmts);
     src.push_str(&join(&decls));
     if test_mode {
-        src.push_str("test fn cell():\n");
+        src.push_str("test fn cell() {\n");
         src.push_str(&join(&indent(&stmts_all, 1)));
+        src.push_str("}\n");
     } else {
         src.push_str(&join(&stmts_all));
     }
@@ -430,7 +455,7 @@ fn cell_src(cause: Cause, party: Party, c: Cleanup, test_mode: bool) -> String {
 /// C1: the owner waits in `ex.shutdown()` of an Executor created OUTSIDE its nursery.
 fn shutdown_src(cause: Cause, c: Cleanup) -> String {
     let c = cleanup_lines(c);
-    let mut owner = vec!["fn owner():".to_string(), "    parallel:".to_string()];
+    let mut owner = vec!["fn owner() {".to_string(), "    parallel {".to_string()];
     owner.push("        spawn boomer()".into());
     match cause {
         Cause::Child => {
@@ -438,22 +463,25 @@ fn shutdown_src(cause: Cause, c: Cleanup) -> String {
             owner.push("        ex.shutdown()".into());
         }
         Cause::Cancel => {
-            owner.push("        spawn:".into());
+            owner.push("        spawn {".into());
             owner.extend(indent(&c, 3));
             owner.push("            ex.shutdown()".into());
+            owner.push("        }".into());
         }
         _ => unreachable!(),
     }
     let mut src = PRELUDE.to_string();
     src.push_str(
         "done := Channel[int](1)
-fn job():
+fn job() {
     time.sleep_ms(300)
     done.send(1)
+}
 ex := Executor.new(1)
 ex.submit(fn(_): job())
 ",
     );
+    owner.extend(["    }".to_string(), "}".to_string()]);
     src.push_str(&join(&owner));
     src.push_str(
         "r := recover: owner()
@@ -477,10 +505,11 @@ fn shutdown_timeout_src(c: Cleanup, joined: bool, marker: &Path) -> String {
         src.push_str("ex := Executor.new(1)\n");
     }
     src.push_str(&format!(
-        "fn job():
+        "fn job() {{
     _s := recover: process.run(\"sleep 1\")
     _r := recover: process.run(\"touch {}\")
-test fn cell():
+}}
+test fn cell() {{
 ",
         marker.display()
     ));
@@ -498,12 +527,15 @@ test fn cell():
         .into(),
     );
     src.push_str(&join(&indent(&body, 1)));
+    src.push_str("}\n");
     // Keep the process alive past the job's 1 s `sleep` so an unjoined job's `touch` lands during the
     // run (the `Control` cell) and a stopped one never does. Each later test must stay FAR under the
     // 300 ms per-test timeout: at 250 ms, a loaded host timed one out and the summary read
     // "2 timed out" instead of the expected "1 timed out" (measured in the 2026-12-12 full gate).
     for i in 0..30 {
-        src.push_str(&format!("test fn later_{i}():\n    time.sleep_ms(50)\n"));
+        src.push_str(&format!(
+            "test fn later_{i}() {{\n    time.sleep_ms(50)\n}}\n"
+        ));
     }
     src
 }
@@ -513,9 +545,10 @@ fn verdict_drain_src() -> String {
     let mut src = PRELUDE.to_string();
     src.push_str(
         "jstuck := Channel[int](0)
-fn parked():
+fn parked() {
     print(\"job started\")
     print(jstuck.recv())
+}
 ex := Executor.new(1)
 ex.submit(fn(_): parked())
 time.sleep_ms(200)

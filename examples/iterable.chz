@@ -9,59 +9,76 @@
 
 # The classic lazy adapters (see iter_adapters.chz) — bounded over ANY inner `Iterator[T]`.
 import Iterable, Iterator from std.iter
-struct Take[I: Iterator[T], T](Iterator[T]):
+struct Take[I: Iterator[T], T](Iterator[T]) {
     inner: I
     left: int
-    fn next(self) -> T?:
-        if self.left <= 0:
+    fn next(self) -> T? {
+        if self.left <= 0 {
             return None
+        }
         self.left = self.left - 1
         return self.inner.next()
+    }
+}
 
-struct Mapped[I: Iterator[T], T, U](Iterator[U]):
+struct Mapped[I: Iterator[T], T, U](Iterator[U]) {
     inner: I
     f: fn(T) -> U
-    fn next(self) -> U?:
-        match self.inner.next():
-            ?x:
+    fn next(self) -> U? {
+        match self.inner.next() {
+            ?x {
                 return ?self.f(x)
-            None:
+            }
+            None {
                 return None
+            }
+        }
+    }
+}
 
 # A finite struct iterator (has `next`) — itself `Iterable` (iter() == self).
-struct Counter(Iterator[int]):
+struct Counter(Iterator[int]) {
     n: int
     limit: int
-    fn next(self) -> int?:
-        if self.n >= self.limit:
+    fn next(self) -> int? {
+        if self.n >= self.limit {
             return None
+        }
         v := self.n
         self.n = self.n + 1
         return ?v
+    }
+}
 
 # A PURE-`Iterable` struct: it has `iter()` but NO `next()`. It is for-iterable via a one-time
 # `.iter()` that hands back a cursor.
-struct Wrap(Iterable[int]):
+struct Wrap(Iterable[int]) {
     xs: List[int]
-    fn iter(self) -> Iterator[int]:
+    fn iter(self) -> Iterator[int] {
         return self.xs.iter()
+    }
+}
 
 # `[S: Iterable[T]]` accepts BOTH a built-in collection AND a user iterator — it drains via `.iter()`.
-fn total[S: Iterable[int]](src: S) -> int:
+fn total[S: Iterable[int]](src: S) -> int {
     sum := 0
-    for x in src.iter():
+    for x in src.iter() {
         sum = sum + x
+    }
     return sum
+}
 
-fn main():
+fn main() {
     # --- THE HEADLINE: a plain list composes into the adapter pipeline ---
     # Take 2 from the list cursor:
-    for v in Take([10, 20, 30, 40].iter(), 2):
+    for v in Take([10, 20, 30, 40].iter(), 2) {
         print(v)                          # 10, 20
+    }
     # Map (double) over a list cursor:
     doubled := Mapped([1, 2, 3].iter(), fn(x): x * 2)
-    for v in doubled:
+    for v in doubled {
         print(v)                          # 2, 4, 6
+    }
 
     # --- `.iter()` + manual `.next()` on every collection (a value… then None) ---
     li := [1, 2].iter()
@@ -99,8 +116,9 @@ fn main():
     print(total(Counter(0, 5)))           # 0+1+2+3+4 = 10
 
     # --- a pure-Iterable struct drives a `for` loop ---
-    for x in Wrap([100, 200]):
+    for x in Wrap([100, 200]) {
         print(x)                          # 100, 200
+    }
 
     # --- List.from_iter(xs.iter()) round-trips (a cursor IS an Iterator[T], drained for free) ---
     print(List.from_iter([5, 6, 7].iter()))         # [5, 6, 7]
@@ -109,11 +127,14 @@ fn main():
     # --- a NAMED cursor is CONSUMED in place: `for` advances the shared cursor, so a later
     #     `next()`/`List()`/`for` sees only what's left (partial-consume-then-drain) ---
     it := [1, 2, 3, 4].iter()
-    for x in it:
-        if x == 2:
+    for x in it {
+        if x == 2 {
             break                         # consumed 1, 2 — cursor now sits before 3
+        }
+    }
     print(it.next())                      # 3  (advances past 3)
     print(List.from_iter(it))                       # [4]      (drains the remainder in place)
     print(it.next())                      # None     (exhausted)
+}
 
 main()

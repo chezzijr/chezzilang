@@ -905,7 +905,7 @@ mod tests {
     fn a_chezzi_hang_python_survives_is_a_finding() {
         let cfg = hang_cfg();
         let start = Instant::now();
-        let outcome = run_sources(&cfg, "while true:\n    x := 0\n", "print(0)\n", None);
+        let outcome = run_sources(&cfg, "while true {\n    x := 0\n}\n", "print(0)\n", None);
         let elapsed = start.elapsed();
         assert!(
             matches!(
@@ -940,8 +940,8 @@ mod tests {
         let cfg = hang_cfg();
         let outcome = run_sources(
             &cfg,
-            "while true:\n    x := 0\n",
-            "while True:\n    x = 0\n",
+            "while true {\n    x := 0\n}\n",
+            "while True {\n    x = 0\n}\n",
             None,
         );
         assert!(
@@ -962,7 +962,7 @@ mod tests {
         let cfg = hang_cfg();
         let outcome = run_sources(
             &cfg,
-            "while true:\n    x := 0\n",
+            "while true {\n    x := 0\n}\n",
             "import sys\nsys.exit(3)\n",
             None,
         );

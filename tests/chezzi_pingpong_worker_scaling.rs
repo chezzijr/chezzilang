@@ -107,21 +107,21 @@ fn ping_pong_throughput_does_not_degrade_as_worker_pool_grows() {
         &path,
         format!(
             "\
-fn pp():\n    \
+fn pp() {{\n    \
     ping := Channel[int](0)\n    \
     pong := Channel[int](0)\n    \
-    parallel:\n        \
-        spawn:\n            \
-            for i in 0..{n}:\n                \
+    parallel {{\n        \
+        spawn {{\n            \
+            for i in 0..{n} {{\n                \
                 ping.send(i)\n                \
-                n := pong.recv() else: panic(\"pong closed\")\n        \
-        spawn:\n            \
-            for i in 0..{n}:\n                \
+                n := pong.recv() else: panic(\"pong closed\")\n            }}\n        }}\n        \
+        spawn {{\n            \
+            for i in 0..{n} {{\n                \
                 v := ping.recv() else: panic(\"ping closed\")\n                \
-                pong.send(v)\n\n\
-fn main():\n    \
+                pong.send(v)\n            }}\n        }}\n    }}\n}}\n\n\
+fn main() {{\n    \
     pp()\n    \
-    print(\"done\")\n\n\
+    print(\"done\")\n}}\n\n\
 main()\n",
             n = ROUND_TRIPS
         ),

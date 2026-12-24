@@ -3,21 +3,24 @@
 # and matches on it (MatchArm — a pure-int id compare, no variant-name string compare). Isolates
 # lever #2: per-instance alloc + per-match dispatch. Prints the accumulated total.
 
-enum Shape:
+enum Shape {
     Circle(int)
     Rect(int, int)
     Dot
+}
 
-fn area(s: Shape) -> int:
-    return match s:
+fn area(s: Shape) -> int {
+    return match s {
         Shape.Circle(r): r * r
         Shape.Rect(w, h): w * h
         Shape.Dot: 0
+    }
+}
 
-fn main():
+fn main() {
     total := 0
     i := 0
-    while i < 3000000:
+    while i < 3000000 {
         s := Shape.Circle(i)
         total += area(s)
         s2 := Shape.Rect(i, 2)
@@ -25,6 +28,8 @@ fn main():
         s3 := Shape.Dot
         total += area(s3)
         i += 1
+    }
     print(total)
+}
 
 main()

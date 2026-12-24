@@ -4,12 +4,14 @@ Type declarations (`struct`, `enum`, `protocol`, `type`) are top-level only. A n
 error (Python accepts a `class` inside a function).
 
 ```chezzi
-struct Point:
+struct Point {
     x: int
     y: int
 
-    fn dist(self) -> float:           # method: first param is 'self'
+    fn dist(self) -> float {           # method: first param is 'self'
         return math.sqrt((self.x*self.x + self.y*self.y).to_float())   # needs: import std.math
+    }
+}
 
 p := Point(3, 4)        # construct positionally
 print(p.x)              # field access
@@ -35,11 +37,13 @@ struct must satisfy each of the protocol's parents (`protocol Greeter(Named):` n
 ```chezzi
 import Stringable from std.string
 
-struct P(Stringable):
+struct P(Stringable) {
     x: int
-    fn str(self, pad: int) -> str:   # error at `Stringable`: 'P' lists Stringable but does not satisfy
+    fn str(self, pad: int) -> str {   # error at `Stringable`: 'P' lists Stringable but does not satisfy
         return "p"                   # it (method 'str' has the wrong signature): Stringable needs
                                      # `fn str(self) -> str`
+    }
+}
 ```
 
 An entry that is a type (`struct S(Pt):`, `struct S(int):`), an unknown name, or a protocol with the
@@ -76,12 +80,14 @@ fn-typed `copy` field is a field, called as `s.copy(x)`. `List`, `Map` and `Set`
 `copy()` (see `chezzi docs std.prelude` for the container methods).
 
 ```chezzi
-struct P:
+struct P {
     x: int
     tag: str = "none"
 
-    fn copy(self) -> P:
+    fn copy(self) -> P {
         return P(self.x, self.tag)
+    }
+}
 
 p := P(1, "hi")
 print(P(p.x))            # P(x=1, tag='none')  -- a hand-written duplicate drops the field
@@ -129,26 +135,33 @@ Static methods add to the positional constructor `Name(...)`. Use them for named
 validating constructors (returning `T!E` / `T?`):
 
 ```chezzi
-struct Rect:
+struct Rect {
     w: int
     h: int
-    fn square(s: int) -> Rect:        # static: first param is not `self`
+    fn square(s: int) -> Rect {        # static: first param is not `self`
         return Rect(s, s)
-    fn area(self) -> int:             # ordinary instance method coexists
+    }
+    fn area(self) -> int {             # ordinary instance method coexists
         return self.w * self.h
+    }
+}
 
-struct Email:
+struct Email {
     addr: str
-    fn parse(s: str) -> Email!str:   # validating ctor
-        if "@" in s:
+    fn parse(s: str) -> Email!str {   # validating ctor
+        if "@" in s {
             return ?Email(s)
+        }
         return !"missing @"
+    }
+}
 
 r := Rect.square(5)        # Type.method(args) — static call
 print(r.area())            # 25
-match Email.parse("a@b"):
+match Email.parse("a@b") {
     ?e: print(e.addr)
     !m: print(m)
+}
 ```
 
 **`Type(...)` only sets the fields; a constructor with logic is a static method** (`Type.new(...)`,
@@ -158,11 +171,13 @@ never a module `fn` of the type's name: a module binds each name once, a type in
 ```chezzi
 import PathLike from std.path
 
-struct Path:
+struct Path {
     raw: bytes
 
-    fn new(p: PathLike) -> Path:   # static: called Path.new(...)
+    fn new(p: PathLike) -> Path {   # static: called Path.new(...)
         return Path(p.as_path())   # Path(...) sets the field
+    }
+}
 
 p := Path.new("/a/b")              # normalizes any PathLike
 q := Path(b"/a/b")                 # sets the field
@@ -188,10 +203,12 @@ annotation (`f: float = r.into()`), and
 **Generic static methods** take a **type-level turbofish** (the type's args sit on the type):
 
 ```chezzi
-struct Box[T]:
+struct Box[T] {
     items: List[T]
-    fn empty() -> Box[T]:
+    fn empty() -> Box[T] {
         return Box([])
+    }
+}
 
 b := Box[int].empty()      # turbofish on the TYPE: Box[int].empty()
 ```
@@ -206,10 +223,12 @@ parameter is declared). Member args are inferred from the call; a member turbofi
 cannot be (`Box.make[str]("hi")`). The two compose:
 
 ```chezzi
-struct Box[T]:
+struct Box[T] {
     val: T
-    fn make[U](x: U) -> Box[U]:       # member declares its own [U]
+    fn make[U](x: U) -> Box[U] {       # member declares its own [U]
         return Box(x)
+    }
+}
 
 a := Box[int].make(5)                 # U inferred from the arg ⇒ Box[int]
 b := Box[int].make[str]("hi")         # combined turbofish: T=int + U=str ⇒ Box[str]
@@ -228,16 +247,20 @@ A protocol may require a **static** method. A type witnesses it with a static me
 parameter, to construct a `T` it was never handed:
 
 ```chezzi
-protocol Default:
+protocol Default {
     fn default() -> Self          # STATIC requirement: no `self` receiver
+}
 
-struct Counter:
+struct Counter {
     n: int
-    fn default() -> Counter:
+    fn default() -> Counter {
         return Counter(7)
+    }
+}
 
-fn reset[T: Default](old: T) -> T:
+fn reset[T: Default](old: T) -> T {
     return T.default()            # dispatches to the CONCRETE type
+}
 
 print(reset(Counter(1)).n)        # 7
 ```
@@ -265,8 +288,9 @@ that only *has* such a bound (`fn tagged[T: Spawnable](x: T) -> str: return x.ta
 ```chezzi
 import From from std.convert
 
-fn make[T: From[int]](seed: T, n: int) -> T:
+fn make[T: From[int]](seed: T, n: int) -> T {
     return T.from(n)
+}
 ```
 
 **What does not** (each has a diagnostic that names the workaround):

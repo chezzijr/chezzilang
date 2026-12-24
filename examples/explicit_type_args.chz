@@ -4,21 +4,26 @@
 # to the inferred form (the two columns below match).
 
 import Comparable from std.cmp
-fn id[T](x: T) -> T:
+fn id[T](x: T) -> T {
     return x
+}
 
-fn max[T: Comparable](a: T, b: T) -> T:
-    if a < b:
+fn max[T: Comparable](a: T, b: T) -> T {
+    if a < b {
         return b
+    }
     return a
+}
 
-struct Pair[A, B]:
+struct Pair[A, B] {
     a: A
     b: B
+}
 
-enum Box[T]:
+enum Box[T] {
     Empty
     Full(T)
+}
 
 # Generic function: explicit vs inferred.
 print(id[int](42))            # 42
@@ -34,6 +39,7 @@ print(p.b)                    # one
 
 # Generic enum-variant constructor: pin the enum's type arg ON THE TYPE (declaration-site turbofish).
 b := Box[int].Full(9)
-match b:
+match b {
     Box.Empty: print("empty")
     Box.Full(n): print(n)     # 9
+}

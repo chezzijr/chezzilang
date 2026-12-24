@@ -8,13 +8,16 @@
 #
 # (This program intentionally faults — it exits non-zero. The trace is deterministic.)
 
-fn divide(a: int, b: int) -> int:
+fn divide(a: int, b: int) -> int {
     return a / b
+}
 
-fn compute(x: int) -> int:
+fn compute(x: int) -> int {
     return divide(x, 0)
+}
 
-fn main():
+fn main() {
     print(compute(10))
+}
 
 main()

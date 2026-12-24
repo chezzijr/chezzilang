@@ -1,9 +1,13 @@
 # rule: testFnDecl, assertStmt
-test fn parses_int():
+test fn parses_int() {
     assert 1 + 1 == 2
+}
 
-struct Suite:
-    test fn empty(self):
+struct Suite {
+    test fn empty(self) {
         assert true
-    fn before_each(self):
+    }
+    fn before_each(self) {
         return
+    }
+}

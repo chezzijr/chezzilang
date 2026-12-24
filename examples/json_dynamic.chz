@@ -7,8 +7,8 @@ import std.json
 # A small config document, round-tripped.
 src := "{{\"name\": \"chezzi\", \"version\": 1, \"debug\": false, \"langs\": [\"rust\", \"chz\"], \"meta\": {{\"stars\": 9.5, \"home\": null}}}}"
 
-match json.parse(src):
-    ?doc:
+match json.parse(src) {
+    ?doc {
         # Re-serialize: object key order is preserved (insertion-ordered map).
         print(json.stringify(doc))
 
@@ -23,17 +23,22 @@ match json.parse(src):
         print(langs.at(0)?.as_str()?)
         print("{doc["meta"]["stars"].as_float()?}")
         print("{doc["meta"]["home"].is_null()}")
-    !e:
+    }
+    !e {
         print("parse failed: " + e.error())
+    }
+}
 
 # Malformed syntax comes back as an error, never a crash. Array and object
 # nesting is capped at 2000: `parse` returns a clean !"exceeded max depth" past it, and never
 # overflows a stack. See `chezzi docs std.json`.
-match json.parse("[1, 2,]"):
+match json.parse("[1, 2,]") {
     ?j: print(json.stringify(j))
     !e: print("error: " + e.error())
+}
 
 # Unicode escapes (incl. surrogate pairs) decode to real codepoints.
-match json.parse("\"sn\\u00f6 \\ud83d\\ude04\""):
+match json.parse("\"sn\\u00f6 \\ud83d\\ude04\"") {
     ?j: print(j.as_str()?)
     !e: print("error: " + e.error())
+}

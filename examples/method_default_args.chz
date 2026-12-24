@@ -1,14 +1,17 @@
 # Default + named arguments on methods (consistent with free functions / struct constructors).
 # The desugar pass fills omitted defaults and reorders named args at the call site, so the compiler
 # sees a plain positional call.
-struct Greeter:
+struct Greeter {
     who: str
 
-    fn greet(self, greeting: str = "Hello", punct: str = "!") -> str:
+    fn greet(self, greeting: str = "Hello", punct: str = "!") -> str {
         return greeting + ", " + self.who + punct
+    }
 
-    fn span(self, lo: int, hi: int) -> int:
+    fn span(self, lo: int, hi: int) -> int {
         return hi - lo
+    }
+}
 
 g := Greeter("Ada")
 print(g.greet())                       # both defaults  -> "Hello, Ada!"

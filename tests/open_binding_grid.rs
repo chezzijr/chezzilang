@@ -14,19 +14,25 @@ mod grid_cell;
 use grid_cell::{Cell, Expect, run_cell};
 use std::process::Command;
 
-const PRELUDE: &str = "struct Cell[T]:
+const PRELUDE: &str = "struct Cell[T] {
     v: T?
-struct Box[T]:
+}
+struct Box[T] {
     items: List[T]
-    fn new() -> Box[T]:
+    fn new() -> Box[T] {
         return Box([])
-enum Bx[T]:
+    }
+}
+enum Bx[T] {
     Full(T)
     Empty
-fn id[T](x: T) -> T:
+}
+fn id[T](x: T) -> T {
     return x
-fn ident[T](x: T) -> T:
+}
+fn ident[T](x: T) -> T {
     return x
+}
 ";
 
 const REJECT: &str = "cannot infer the";
@@ -66,7 +72,7 @@ struct Site {
     read: &'static str,
 }
 
-const SINK: &str = "fn sink(x: {T}):\n    print(\"ok\")\n";
+const SINK: &str = "fn sink(x: {T}) {\n    print(\"ok\")\n}\n";
 
 const SITES: [Site; 13] = [
     Site {
@@ -74,35 +80,35 @@ const SITES: [Site; 13] = [
         verdict: Verdict::Reject,
         top: "",
         body: "    v := {E}\n",
-        read: "    match v:\n        ?n: print(n + 1)\n        None: print(\"none\")\n",
+        read: "    match v {\n        ?n: print(n + 1)\n        None: print(\"none\")\n    }\n",
     },
     Site {
         name: "untyped at top level",
         verdict: Verdict::Reject,
         top: "v := {E}\n",
         body: "",
-        read: "match v:\n    ?n: print(n + 1)\n    None: print(\"none\")\n",
+        read: "match v {\n    ?n: print(n + 1)\n    None: print(\"none\")\n}\n",
     },
     Site {
         name: "untyped in a loop",
         verdict: Verdict::Reject,
         top: "",
-        body: "    for i in 0..1:\n        v := {E}\n",
-        read: "        match v:\n            ?n: print(n + 1)\n            None: print(\"none\")\n",
+        body: "    for i in 0..1 {\n        v := {E}\n",
+        read: "        match v {\n            ?n: print(n + 1)\n            None: print(\"none\")\n        }\n",
     },
     Site {
         name: "untyped closure body",
         verdict: Verdict::Reject,
         top: "",
         body: "    g := fn(): {E}\n",
-        read: "    match g():\n        ?n: print(n + 1)\n        None: print(\"none\")\n",
+        read: "    match g() {\n        ?n: print(n + 1)\n        None: print(\"none\")\n    }\n",
     },
     Site {
         name: "untyped generic result",
         verdict: Verdict::Reject,
         top: "",
         body: "    v := id({E})\n",
-        read: "    match v:\n        ?n: print(n + 1)\n        None: print(\"none\")\n",
+        read: "    match v {\n        ?n: print(n + 1)\n        None: print(\"none\")\n    }\n",
     },
     Site {
         name: "typed binding",
@@ -121,14 +127,14 @@ const SITES: [Site; 13] = [
     Site {
         name: "typed return",
         verdict: Verdict::Sink,
-        top: "fn mk() -> {T}:\n    return {E}\n",
+        top: "fn mk() -> {T} {\n    return {E}\n}\n",
         body: "    sink(mk())\n",
         read: "",
     },
     Site {
         name: "field slot",
         verdict: Verdict::Sink,
-        top: "struct H:\n    f: {T}\n",
+        top: "struct H {\n    f: {T}\n}\n",
         body: "    h := H({E})\n    h.f = {E}\n    sink(h.f)\n",
         read: "",
     },
@@ -142,7 +148,7 @@ const SITES: [Site; 13] = [
     Site {
         name: "default param",
         verdict: Verdict::Sink,
-        top: "fn d(x: {T} = {E}):\n    sink(x)\n",
+        top: "fn d(x: {T} = {E}) {\n    sink(x)\n}\n",
         body: "    d()\n",
         read: "",
     },
@@ -166,7 +172,7 @@ fn program(top: &str, body: &str) -> String {
     if body.is_empty() {
         format!("{PRELUDE}{top}")
     } else {
-        format!("{PRELUDE}{top}fn main():\n{body}main()\n")
+        format!("{PRELUDE}{top}fn main() {{\n{body}}}\nmain()\n")
     }
 }
 
@@ -210,6 +216,9 @@ fn grid_cells(out: &mut Vec<Cell>) {
                 Verdict::Print if label == "ident" => Expect::Rejects("ident["),
                 Verdict::Print => Expect::Prints(shown.to_string()),
             };
+            if s.name == "untyped in a loop" {
+                body.push_str("    }\n");
+            }
             out.push(cell(
                 format!("{label} / {}", s.name),
                 program(&top, &body),
@@ -224,106 +233,106 @@ const FAMILY_A: [(&str, usize, &str); 19] = [
     (
         "f1",
         1,
-        "fn main():\n    z := None\n    g := fn() -> str?: z\n    z = 7\n    match g():\n        ?s: print(s.upper())\n        None: print(\"none\")\nmain()\n",
+        "fn main() {\n    z := None\n    g := fn() -> str?: z\n    z = 7\n    match g() {\n        ?s: print(s.upper())\n        None: print(\"none\")\n    }\n}\nmain()\n",
     ),
     (
         "f1b",
         1,
-        "fn main():\n    xs := []\n    fn g() -> List[str]: xs\n    xs.push(7)\n    print(g()[0].upper())\nmain()\n",
+        "fn main() {\n    xs := []\n    fn g() -> List[str]: xs\n    xs.push(7)\n    print(g()[0].upper())\n}\nmain()\n",
     ),
     (
         "f2",
         1,
-        "fn main():\n    z := None\n    acc: List[int] = []\n    for _ in 0..2:\n        match z:\n            ?s: acc.push(s)\n            None: print(\"none\")\n        z = \"str\"\n    print(acc)\n    print(acc[0] + 1)\nmain()\n",
+        "fn main() {\n    z := None\n    acc: List[int] = []\n    for _ in 0..2 {\n        match z {\n            ?s: acc.push(s)\n            None: print(\"none\")\n        }\n        z = \"str\"\n    }\n    print(acc)\n    print(acc[0] + 1)\n}\nmain()\n",
     ),
     (
         "f2b",
         1,
-        "g := None\nfn show() -> str:\n    return match g:\n        ?s: s.upper()\n        None: \"none\"\nfn seta():\n    g = 7\nseta()\nprint(show())\n",
+        "g := None\nfn show() -> str {\n    return match g {\n        ?s: s.upper()\n        None: \"none\"\n    }\n}\nfn seta() {\n    g = 7\n}\nseta()\nprint(show())\n",
     ),
     (
         "f2c",
         1,
-        "g := None\nfn seta():\n    g = 7\nfn show() -> str:\n    return match g:\n        ?s: s.upper()\n        None: \"none\"\nseta()\nprint(show())\n",
+        "g := None\nfn seta() {\n    g = 7\n}\nfn show() -> str {\n    return match g {\n        ?s: s.upper()\n        None: \"none\"\n    }\n}\nseta()\nprint(show())\n",
     ),
     (
         "f2d",
         1,
-        "fn main():\n    xs := []\n    for _ in 0..2:\n        if xs.len() > 0:\n            print(xs[0].upper())\n        xs.push(7)\nmain()\n",
+        "fn main() {\n    xs := []\n    for _ in 0..2 {\n        if xs.len() > 0 {\n            print(xs[0].upper())\n        }\n        xs.push(7)\n    }\n}\nmain()\n",
     ),
     (
         "f3",
         1,
-        "fn id[T](x: T) -> T:\n    return x\nfn main():\n    xs := [None]\n    ys := id(xs)\n    ys.push(\"s\")\n    xs.push(7)\n    total := 0\n    for x in xs:\n        match x:\n            ?v: total += v\n            None: pass\n    print(total)\nmain()\n",
+        "fn id[T](x: T) -> T {\n    return x\n}\nfn main() {\n    xs := [None]\n    ys := id(xs)\n    ys.push(\"s\")\n    xs.push(7)\n    total := 0\n    for x in xs {\n        match x {\n            ?v { total += v }\n            None {}\n        }\n    }\n    print(total)\n}\nmain()\n",
     ),
     (
         "f3b",
         1,
-        "fn main():\n    xs := []\n    ys := [xs]\n    ys[0].push(\"s\")\n    xs.push(7)\n    zs: List[int] = xs\n    print(zs)\n    print(zs[0] + 1)\nmain()\n",
+        "fn main() {\n    xs := []\n    ys := [xs]\n    ys[0].push(\"s\")\n    xs.push(7)\n    zs: List[int] = xs\n    print(zs)\n    print(zs[0] + 1)\n}\nmain()\n",
     ),
     (
         "f3s",
         1,
-        "fn show(x: int?) -> str:\n    return match x:\n        ?v: \"int {v}\"\n        None: \"none\"\nfn main():\n    xs := [None]\n    ys := [xs]\n    ys[0].push(\"s\")\n    xs.push(7)\n    for x in xs:\n        print(show(x))\nmain()\n",
+        "fn show(x: int?) -> str {\n    return match x {\n        ?v: \"int {v}\"\n        None: \"none\"\n    }\n}\nfn main() {\n    xs := [None]\n    ys := [xs]\n    ys[0].push(\"s\")\n    xs.push(7)\n    for x in xs {\n        print(show(x))\n    }\n}\nmain()\n",
     ),
     (
         "f4",
         1,
-        "struct Cell[T]:\n    v: T?\nfn main():\n    c := Cell(None)\n    a: Cell[int] = c\n    b: Cell[str] = c\n    a.v = ?5\n    match b.v:\n        ?s: print(s.upper())\n        None: print(\"none\")\nmain()\n",
+        "struct Cell[T] {\n    v: T?\n}\nfn main() {\n    c := Cell(None)\n    a: Cell[int] = c\n    b: Cell[str] = c\n    a.v = ?5\n    match b.v {\n        ?s: print(s.upper())\n        None: print(\"none\")\n    }\n}\nmain()\n",
     ),
     (
         "f4b",
         1,
-        "fn fill(c: (List[str], int)):\n    c.0.push(\"s\")\nfn first(c: (List[int], int)) -> int:\n    return c.0[0] + 1\nfn main():\n    c := ([], 1)\n    fill(c)\n    print(first(c))\nmain()\n",
+        "fn fill(c: (List[str], int)) {\n    c.0.push(\"s\")\n}\nfn first(c: (List[int], int)) -> int {\n    return c.0[0] + 1\n}\nfn main() {\n    c := ([], 1)\n    fill(c)\n    print(first(c))\n}\nmain()\n",
     ),
     (
         "p5",
         1,
-        "struct Box[T]:\n    items: List[T]\n    fn new() -> Box[T]:\n        return Box([])\n    fn of(x: T) -> Box[T]:\n        return Box([x])\n    fn add(self, x: T):\n        self.items.push(x)\nfn main():\n    v := Box.new()\n    v.add(1)\n    xs := [Box.new(), Box.of(1)]\n    print(v.items, xs.len())\nmain()\n",
+        "struct Box[T] {\n    items: List[T]\n    fn new() -> Box[T] {\n        return Box([])\n    }\n    fn of(x: T) -> Box[T] {\n        return Box([x])\n    }\n    fn add(self, x: T) {\n        self.items.push(x)\n    }\n}\nfn main() {\n    v := Box.new()\n    v.add(1)\n    xs := [Box.new(), Box.of(1)]\n    print(v.items, xs.len())\n}\nmain()\n",
     ),
     (
         "p5b",
         1,
-        "struct Box[T]:\n    items: List[T]\n    fn new() -> Box[T]:\n        return Box([])\nfn main():\n    v := Box.new()\n    print(\"accepted\")\nmain()\n",
+        "struct Box[T] {\n    items: List[T]\n    fn new() -> Box[T] {\n        return Box([])\n    }\n}\nfn main() {\n    v := Box.new()\n    print(\"accepted\")\n}\nmain()\n",
     ),
     (
         "h7a",
         1,
-        "h := [None]\nfn r() -> str:\n    return h[1] ?? \"e\"\nh.push(2)\nx: str = r()\nprint(x)\nprint(x.upper())\n",
+        "h := [None]\nfn r() -> str {\n    return h[1] ?? \"e\"\n}\nh.push(2)\nx: str = r()\nprint(x)\nprint(x.upper())\n",
     ),
     (
         "h7b",
         1,
-        "fn main():\n    h := [None]\n    f := fn() -> str: h[1] ?? \"e\"\n    h.push(2)\n    x: str = f()\n    print(x)\n    print(x + \"!\")\nmain()\n",
+        "fn main() {\n    h := [None]\n    f := fn() -> str: h[1] ?? \"e\"\n    h.push(2)\n    x: str = f()\n    print(x)\n    print(x + \"!\")\n}\nmain()\n",
     ),
     (
         "h7c",
         1,
-        "fn main():\n    h := [None]\n    for i in 0..2:\n        x: str = h[i] ?? \"e\"\n        print(x, x.len())\n        h.push(7)\nmain()\n",
+        "fn main() {\n    h := [None]\n    for i in 0..2 {\n        x: str = h[i] ?? \"e\"\n        print(x, x.len())\n        h.push(7)\n    }\n}\nmain()\n",
     ),
     (
         "h7d",
         1,
-        "fn main():\n    z := None\n    for i in 0..2:\n        x: str = z ?? \"e\"\n        print(x, x.len())\n        z = 7\nmain()\n",
+        "fn main() {\n    z := None\n    for i in 0..2 {\n        x: str = z ?? \"e\"\n        print(x, x.len())\n        z = 7\n    }\n}\nmain()\n",
     ),
     (
         "h7e",
         2,
-        "struct B[T]:\n    v: T\nfn main():\n    b := B(None)\n    f := fn() -> str: b.v ?? \"d\"\n    b.v = 1\n    print(f().len())\n    m := {\"a\": None}\n    g := fn() -> str: m[\"a\"] ?? \"d\"\n    m[\"a\"] = 2.5\n    print(g().upper())\nmain()\n",
+        "struct B[T] {\n    v: T\n}\nfn main() {\n    b := B(None)\n    f := fn() -> str: b.v ?? \"d\"\n    b.v = 1\n    print(f().len())\n    m := {\"a\": None}\n    g := fn() -> str: m[\"a\"] ?? \"d\"\n    m[\"a\"] = 2.5\n    print(g().upper())\n}\nmain()\n",
     ),
     (
         "h7f",
         1,
-        "fn main():\n    h := []\n    f := fn() -> str: h[0]\n    h.push(2)\n    print(f().upper())\nmain()\n",
+        "fn main() {\n    h := []\n    f := fn() -> str: h[0]\n    h.push(2)\n    print(f().upper())\n}\nmain()\n",
     ),
 ];
 
-const APPLY: &str = "fn apply[T](f: fn(T) -> T, x: T) -> T:\n    return f(x)\n";
-const FOLD: &str = "fn fold[T, A](xs: List[T], init: A, f: fn(A, T) -> A) -> A:\n    acc := init\n    for x in xs:\n        acc = f(acc, x)\n    return acc\n";
-const TAG: &str = "fn tag[U](xs: List[U]) -> List[U]:\n    return xs\n";
+const APPLY: &str = "fn apply[T](f: fn(T) -> T, x: T) -> T {\n    return f(x)\n}\n";
+const FOLD: &str = "fn fold[T, A](xs: List[T], init: A, f: fn(A, T) -> A) -> A {\n    acc := init\n    for x in xs {\n        acc = f(acc, x)\n    }\n    return acc\n}\n";
+const TAG: &str = "fn tag[U](xs: List[U]) -> List[U] {\n    return xs\n}\n";
 
 fn in_main(top: &str, body: &str) -> String {
-    format!("{top}fn main():\n{body}main()\n")
+    format!("{top}fn main() {{\n{body}}}\nmain()\n")
 }
 
 fn single_cells(out: &mut Vec<Cell>) {
@@ -350,7 +359,7 @@ fn single_cells(out: &mut Vec<Cell>) {
     add(
         "(b) struct ctor with a closure",
         in_main(
-            "struct M[A, B]:\n    a: A\n    f: fn(A) -> B\nfn sink(x: M[int, int]):\n    print(\"ok\")\n",
+            "struct M[A, B] {\n    a: A\n    f: fn(A) -> B\n}\nfn sink(x: M[int, int]) {\n    print(\"ok\")\n}\n",
             "    m := M(1, fn(x): x * 2)\n    sink(m)\n",
         ),
         p("ok"),
@@ -358,7 +367,7 @@ fn single_cells(out: &mut Vec<Cell>) {
     add(
         "(c) closure in a bare T slot",
         in_main(
-            "fn store[T](x: T) -> T:\n    return x\n",
+            "fn store[T](x: T) -> T {\n    return x\n}\n",
             "    f := store(fn(a: int): a + 1)\n    print(f(2))\n",
         ),
         p("3"),
@@ -388,7 +397,7 @@ fn single_cells(out: &mut Vec<Cell>) {
     add(
         "(f) a lambda param does not close the statement frame",
         in_main(
-            "fn mk() -> int!:\n    return ?2\nfn pick(f: fn(int) -> int!) -> int!:\n    return f(1)\n",
+            "fn mk() -> int! {\n    return ?2\n}\nfn pick(f: fn(int) -> int!) -> int! {\n    return f(1)\n}\n",
             "    r := mk()\n    print(?2 == pick(fn(x: int): r))\n",
         ),
         p("true"),
@@ -397,24 +406,27 @@ fn single_cells(out: &mut Vec<Cell>) {
         "(g) match ?5",
         in_main(
             "",
-            "    match ?5:\n        ?n: print(n + 1)\n        None: print(\"none\")\n",
+            "    match ?5 {\n        ?n: print(n + 1)\n        None: print(\"none\")\n    }\n",
         ),
         p("6"),
     );
     add("(g) ?5 ?? 1", in_main("", "    print(?5 ?? 1)\n"), p("5"));
     add(
         "(g) (?P(3))?.f",
-        in_main("struct P:\n    f: int\n", "    print((?P(3))?.f)\n"),
+        in_main("struct P {\n    f: int\n}\n", "    print((?P(3))?.f)\n"),
         p("3"),
     );
     add(
         "(g) ?7 else",
-        in_main("", "    w := ?7 else:\n        return\n    print(w)\n"),
+        in_main(
+            "",
+            "    w := ?7 else {\n        return\n    }\n    print(w)\n",
+        ),
         p("7"),
     );
     add(
         "(g) for x in [?5]",
-        in_main("", "    for x in [?5]:\n        print(x ?? 0)\n"),
+        in_main("", "    for x in [?5] {\n        print(x ?? 0)\n    }\n"),
         p("5"),
     );
     add(
@@ -448,7 +460,7 @@ fn single_cells(out: &mut Vec<Cell>) {
     );
     add(
         "(p) if ?5",
-        in_main("", "    if ?5:\n        print(1)\n"),
+        in_main("", "    if ?5 {\n        print(1)\n    }\n"),
         Expect::Rejects("if condition must be bool, found int?"),
     );
     add(
@@ -491,7 +503,7 @@ fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
     out.push((
         "(i) generic fn value".into(),
         in_main(
-            "fn ident[T](x: T) -> T:\n    return x\n",
+            "fn ident[T](x: T) -> T {\n    return x\n}\n",
             "    g := ident\n    print(g)\n",
         ),
         1,
@@ -503,7 +515,7 @@ fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
         "(j) a nested read does not silence the outer binding".into(),
         in_main(
             "",
-            "    r := recover:\n        for e in []:\n            print(e)\n        []\n    print(r)\n",
+            "    r := recover {\n        for e in [] {\n            print(e)\n        }\n        []\n    }\n    print(r)\n",
         ),
         0,
         vec![],
@@ -512,7 +524,7 @@ fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
         "(j) a nested poisoned read".into(),
         in_main(
             "",
-            "    xs := []\n    r := recover:\n        print(xs)\n        []\n    print(r)\n",
+            "    xs := []\n    r := recover {\n        print(xs)\n        []\n    }\n    print(r)\n",
         ),
         1,
         vec!["xs"],
@@ -520,21 +532,23 @@ fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
     // A poisoned read at nesting depth 2..4 below the statement that binds `r`: the read never
     // counts for `r`'s statement, at any depth.
     for (depth, body) in [
-        (2, "        if true:\n            print(xs)\n"),
+        (2, "        if true {\n            print(xs)\n        }\n"),
         (
             3,
-            "        for i in 0..1:\n            if i == 0:\n                print(xs)\n",
+            "        for i in 0..1 {\n            if i == 0 {\n                print(xs)\n            }\n        }\n",
         ),
         (
             4,
-            "        for i in 0..1:\n            if i == 0:\n                if true:\n                    print(xs)\n",
+            "        for i in 0..1 {\n            if i == 0 {\n                if true {\n                    print(xs)\n                }\n            }\n        }\n",
         ),
     ] {
         out.push((
             format!("(j) a nested poisoned read at depth {depth}"),
             in_main(
                 "",
-                &format!("    xs := []\n    r := recover:\n{body}        []\n    print(r)\n"),
+                &format!(
+                    "    xs := []\n    r := recover {{\n{body}        []\n    }}\n    print(r)\n"
+                ),
             ),
             1,
             vec!["xs"],
@@ -544,7 +558,7 @@ fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
         ("directly", "            print(xs)\n"),
         (
             "under an if",
-            "            if true:\n                print(xs)\n",
+            "            if true {\n                print(xs)\n            }\n",
         ),
     ] {
         out.push((
@@ -552,7 +566,7 @@ fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
             in_main(
                 "",
                 &format!(
-                    "    xs := []\n    r := recover:\n        fn g() -> int:\n{body}            return 1\n        print(g())\n        []\n    print(r)\n"
+                    "    xs := []\n    r := recover {{\n        fn g() -> int {{\n{body}            return 1\n        }}\n        print(g())\n        []\n    }}\n    print(r)\n"
                 ),
             ),
             1,
@@ -563,7 +577,7 @@ fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
         "(j) recover inside if inside for".into(),
         in_main(
             "",
-            "    xs := []\n    for i in 0..1:\n        if i == 0:\n            r := recover:\n                print(xs)\n                []\n            print(r)\n",
+            "    xs := []\n    for i in 0..1 {\n        if i == 0 {\n            r := recover {\n                print(xs)\n                []\n            }\n            print(r)\n        }\n    }\n",
         ),
         1,
         vec!["xs"],
@@ -591,7 +605,7 @@ fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
     ));
     out.push((
         "(o) top-level [None] read by a fn below".into(),
-        "h := [None]\nfn r() -> str:\n    return h[1] ?? \"e\"\nprint(r())\n".into(),
+        "h := [None]\nfn r() -> str {\n    return h[1] ?? \"e\"\n}\nprint(r())\n".into(),
         1,
         vec!["h"],
     ));

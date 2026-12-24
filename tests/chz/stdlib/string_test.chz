@@ -9,55 +9,63 @@ import std.time
 # in the length of the haystack (W10-22, TICKET-068). 8 000 x's replaced one-for-one measured
 # ~0.85s debug / pre-fix on this branch; a linear builder does it in well under 100ms. The bound
 # below is wall-clock but hugely discriminating, not tight (same convention as cancel_test.chz).
-test fn replace_large_input_is_not_quadratic():
+test fn replace_large_input_is_not_quadratic() {
     n := 100000
     t0 := time.monotonic()
     r := "x".repeat(n).replace("x", "y")
     d := time.monotonic() - t0
     assert r == "y".repeat(n)
     assert d < 2.0, "({n} chars).replace() took {d}s, expected < 2.0s"
+}
 
-test fn repeat_contract_unchanged():
+test fn repeat_contract_unchanged() {
     assert "ab".repeat(3) == "ababab"
     assert "ab".repeat(0) == ""
     assert "ab".repeat(-5) == ""
+}
 
 # W13-17: an empty `old` currently returns the receiver unchanged; both owning ancestors insert
 # the replacement between every codepoint (CPython 3.14 `"abc".replace("", "-")` and Go 1.27
 # `strings.ReplaceAll("abc", "", "-")` both give `-a-b-c-`; `"".replace("", "-")` gives `-` in
 # both). `str.count("")` already agrees with the ancestors (4 empty-match positions in "abc").
-test fn replace_empty_old_inserts_between_every_codepoint():
+test fn replace_empty_old_inserts_between_every_codepoint() {
     assert "abc".replace("", "-") == "-a-b-c-"
     assert "".replace("", "-") == "-"
+}
 
 # The interleave rule must hold codepoint-wise (not byte-wise), agree with `count`/`index_of` on
 # how many empty matches exist, while a genuine non-empty `old` stays unaffected.
-test fn replace_empty_old_agrees_with_count():
+test fn replace_empty_old_agrees_with_count() {
     assert "abc".replace("", "-") == "-a-b-c-"
     assert "héllo".replace("", "-") == "-h-é-l-l-o-"
     assert "abc".replace("", "") == "abc"
     assert "abc".count("") == 4
     assert "abc".index_of("") == 0
     assert "a.b".replace(".", "-") == "a-b"
+}
 
-test fn repeat_huge_n_faults_recoverably():
+test fn repeat_huge_n_faults_recoverably() {
     r := recover: "ab".repeat(9223372036854775807)
-    match r:
-        ?_: assert false, "expected a capacity fault"
-        !e: assert e.error() == "string repeat capacity overflow"
+    match r {
+        ?_ { assert false, "expected a capacity fault" }
+        !e { assert e.error() == "string repeat capacity overflow" }
+    }
     # the process is still alive afterwards
     assert "ab".repeat(3) == "ababab"
+}
 
 # `trim` claims Rust's Unicode `White_Space` class; CPython's `str.strip()` also strips the four
 # C0 separator controls U+001C..U+001F even though they aren't `White_Space`. Chezzi does not.
-test fn trim_strips_c0_information_separators():
+test fn trim_strips_c0_information_separators() {
     s := "\u{1c}42\u{1c}"
     assert s.trim().len() == 2, "len={s.trim().len()}"
+}
 
 # `split_lines` on a CRLF string must not leave a trailing CR on each line, matching Python's
 # `str.splitlines()` and this stdlib's own `io.Reader.lines()`.
-test fn split_lines_strips_crlf():
+test fn split_lines_strips_crlf() {
     xs := "a\r\nb\r\n".split_lines()
     assert xs.len() == 2, "len={xs.len()}"
     assert xs[0] == "a", xs[0]
     assert xs[1] == "b", xs[1]
+}

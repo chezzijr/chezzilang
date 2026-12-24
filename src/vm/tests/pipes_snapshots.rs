@@ -23,26 +23,37 @@ fn list_sum_of_an_empty_list_is_zero() {
 #[test]
 fn defer_spawn_nesting_matrix_parity() {
     let src = "\
-fn f() -> int:
-    defer:
-        fn g() -> int:
+fn f() -> int {
+    defer {
+        fn g() -> int {
             return 40
+        }
         print(\"nested-fn-in-defer {g()}\")
-        defer:
+        defer {
             print(\"defer-in-defer\")
-        parallel:
+        }
+        parallel {
             spawn print(\"spawn-call-in-defer\")
-        parallel:
-            spawn:
+        }
+        parallel {
+            spawn {
                 print(\"spawn-block-in-defer\")
-    parallel:
-        spawn:
-            fn h() -> int:
+            }
+        }
+    }
+    parallel {
+        spawn {
+            fn h() -> int {
                 return 41
+            }
             print(\"nested-fn-in-spawn {h()}\")
-            defer:
+            defer {
                 print(\"defer-in-spawn\")
+            }
+        }
+    }
     return 1
+}
 print(f())
 ";
     assert_mc_parity(
@@ -79,17 +90,20 @@ fn native_ret_bytes_lowers_to_bytes() {
     let src = "\
 import std.encoding
 
-fn go() -> int!:
+fn go() -> int! {
     b := encoding.base64_decode_bytes(\"AAD/\")?
     print(b.len())
     print(b[0])
     print(b[2])
     return ?0
+}
 
-fn main():
-    match go():
+fn main() {
+    match go() {
         ?_: print(\"ok\")
         !e: print(\"ERR:\" + e.error())
+    }
+}
 main()
 ";
     assert_mc_parity_file("r1_ret_bytes", src, "3\n0\n255\nok\n");
@@ -105,10 +119,11 @@ fn host_arg_bytes_accepts_bytes_and_a_converted_bytearray() {
 import std.crypto
 import std.encoding
 
-fn main():
+fn main() {
     print(crypto.sha256_bytes(b\"abc\"))
     print(crypto.sha256_bytes(bytes.from_iter(bytearray.from_iter(b\"abc\"))))
     print(encoding.base64_encode_bytes(b\"\\x00\\xff\"))
+}
 main()
 ";
     let d = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -125,7 +140,7 @@ fn host_arg_bytes_rejects_non_bytes() {
     use crate::native::Host;
     let entry = write_temp_chz(
         "r1_arg_bytes_bad",
-        "import std.crypto\n\nfn main():\n    print(crypto.sha256_bytes(7))\nmain()\n",
+        "import std.crypto\n\nfn main() {\n    print(crypto.sha256_bytes(7))\n}\nmain()\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
     let errs =
@@ -188,23 +203,28 @@ fn io_bytes_round_trips_a_binary_file() {
         "\
 import std.io
 
-fn go() -> int!:
+fn go() -> int! {{
     b := bytes.from_iter([0, 255, 254, 128])
     io.write_bytes(\"{p}\", b)?
     back := io.read_bytes(\"{p}\")?
     print(back.len())
-    for x in back:
+    for x in back {{
         print(x)
+    }}
     print(back == b)
-    match io.read_file(\"{p}\"):
+    match io.read_file(\"{p}\") {{
         ?s: print(\"decoded?! \" + s)
         !e: print(e.error().contains(\"read_bytes\"))
+    }}
     return ?0
+}}
 
-fn main():
-    match go():
+fn main() {{
+    match go() {{
         ?_: print(\"ok\")
         !e: print(\"ERR:\" + e.error())
+    }}
+}}
 main()
 "
     );
@@ -217,20 +237,24 @@ main()
 #[test]
 fn bytes_crosses_tasks() {
     let src = "\
-fn worker(ch: Channel[bytes], b: bytes):
+fn worker(ch: Channel[bytes], b: bytes) {
     ch.send(b)
+}
 
-fn main():
+fn main() {
     ch := Channel[bytes](1)
-    parallel:
+    parallel {
         spawn worker(ch, b\"\\x00A\\xff\")
+    }
     got := ch.recv() else: panic(\"ch closed\")
     print(got.len())
     print(got[0])
     print(got[2])
     ba := bytearray.from_iter(b\"\\x01\")
-    parallel:
+    parallel {
         spawn print(ba.len())
+    }
+}
 main()
 ";
     assert_mc_parity(src, "3\n0\n255\n1\n");
@@ -384,7 +408,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::Struct,
-            "import Iterator from std.iter\nstruct Cur(Iterator[int]):\n    fn next(self) -> int?:\n        return None\n",
+            "import Iterator from std.iter\nstruct Cur(Iterator[int]) {\n    fn next(self) -> int? {\n        return None\n    }\n}\n",
             "Cur()",
             "-",
             "-",
@@ -398,7 +422,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         r(RecvKind::Tuple, "", "(1, 2)", "-", "-", "-", "-", "-", "-"),
         r(
             RecvKind::Enum,
-            "enum En:\n    A\n    B\n",
+            "enum En {\n    A\n    B\n}\n",
             "En.A",
             "-",
             "-",
@@ -409,7 +433,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::Option,
-            "fn ho() -> int?:\n    return ?1\n",
+            "fn ho() -> int? {\n    return ?1\n}\n",
             "ho()",
             "-",
             "-",
@@ -420,7 +444,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::Result,
-            "fn hr() -> int!str:\n    return ?1\n",
+            "fn hr() -> int!str {\n    return ?1\n}\n",
             "hr()",
             "-",
             "-",
@@ -433,7 +457,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         // column.
         r(
             RecvKind::Func,
-            "fn g(x: int) -> int:\n    return x\n",
+            "fn g(x: int) -> int {\n    return x\n}\n",
             "g",
             "-",
             "-",
@@ -448,7 +472,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         // Protocol("Sized_", [])`, not `Ty::Struct("Tag", [])`. Only the `eq` template applies.
         r(
             RecvKind::Protocol,
-            "protocol Sized_:\n    fn size(self) -> int\nstruct Tag(Sized_):\n    n: int\n    fn size(self) -> int:\n        return self.n\nfn mkp() -> Sized_:\n    return Tag(1)\n",
+            "protocol Sized_ {\n    fn size(self) -> int\n}\nstruct Tag(Sized_) {\n    n: int\n    fn size(self) -> int {\n        return self.n\n    }\n}\nfn mkp() -> Sized_ {\n    return Tag(1)\n}\n",
             "mkp()",
             "-",
             "-",
@@ -471,7 +495,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::Channel,
-            "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn mkc() -> Channel[int]:\n    c := Channel[int](1)\n    c.close()\n    return c\n",
+            "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn mkc() -> Channel[int] {\n    c := Channel[int](1)\n    c.close()\n    return c\n}\n",
             "mkc()",
             "-",
             "-",
@@ -586,7 +610,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         // check error (`has no method 'iter'`). So this one row is probed through a bound.
         if protocol == "Iterable" && kind == RecvKind::Struct {
             return Some(format!(
-                "import Iterable from std.iter\n{}fn via[S: Iterable[int]](s: S) -> Iterator[int]:\n    return s.{method}()\na := {}\nb := {}\nres := via(a)\n",
+                "import Iterable from std.iter\n{}fn via[S: Iterable[int]](s: S) -> Iterator[int] {{\n    return s.{method}()\n}}\na := {}\nb := {}\nres := via(a)\n",
                 rv.prelude, rv.lit, rv.lit
             ));
         }
@@ -630,7 +654,7 @@ fn intrinsic_grants_all_have_vm_arms() {
             }
         };
         format!(
-            "{import}{}fn probe[T: {bound}](a: T):\n    pass\nprobe({})\n",
+            "{import}{}fn probe[T: {bound}](a: T) {{}}\nprobe({})\n",
             rv.prelude, rv.lit
         )
     };
@@ -768,7 +792,7 @@ fn intrinsic_grants_all_have_vm_arms() {
 fn module_global_fn_value_call_runs() {
     let dir = std::env::temp_dir().join(format!("chezzi_vm_w721_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("k.chz"), "fn one() -> int:\n    return 1\n").unwrap();
+    std::fs::write(dir.join("k.chz"), "fn one() -> int {\n    return 1\n}\n").unwrap();
     std::fs::write(dir.join("l.chz"), "import k\nBARE := k.one\n").unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
@@ -797,19 +821,19 @@ fn module_global_fn_value_call_runs() {
 /// generic `T` reached through its `$w:T` witness. The module-qualified heads are the test below.
 #[test]
 fn a_static_method_head_is_a_spawn_or_defer_target_runs() {
-    let holder = "struct Holder:\n    v: int\n    fn build(old: int) -> int:\n        print(old)\n        return old\n";
+    let holder = "struct Holder {\n    v: int\n    fn build(old: int) -> int {\n        print(old)\n        return old\n    }\n}\n";
     let srcs = [
         // bare struct static
-        format!("{holder}fn body():\n    defer Holder.build(3)\n    print(\"body\")\nbody()\n"),
+        format!("{holder}fn body() {{\n    defer Holder.build(3)\n    print(\"body\")\n}}\nbody()\n"),
         // bare enum static
-        "enum E:\n    A\n    fn build(old: int) -> int:\n        print(old)\n        return old\nfn body():\n    defer E.build(3)\n    print(\"body\")\nbody()\n".to_string(),
+        "enum E {\n    A\n    fn build(old: int) -> int {\n        print(old)\n        return old\n    }\n}\nfn body() {\n    defer E.build(3)\n    print(\"body\")\n}\nbody()\n".to_string(),
         // type-level turbofish, single-arg (`Index`) and multi-arg (`TypeApply`) carriers
-        "struct Gen[K]:\n    k: K\n    fn build(old: int) -> int:\n        print(old)\n        return old\nfn body():\n    defer Gen[int].build(3)\n    print(\"body\")\nbody()\n".to_string(),
-        "struct Gen2[K, V]:\n    k: K\n    v: V\n    fn build(old: int) -> int:\n        print(old)\n        return old\nfn body():\n    defer Gen2[int, str].build(3)\n    print(\"body\")\nbody()\n".to_string(),
+        "struct Gen[K] {\n    k: K\n    fn build(old: int) -> int {\n        print(old)\n        return old\n    }\n}\nfn body() {\n    defer Gen[int].build(3)\n    print(\"body\")\n}\nbody()\n".to_string(),
+        "struct Gen2[K, V] {\n    k: K\n    v: V\n    fn build(old: int) -> int {\n        print(old)\n        return old\n    }\n}\nfn body() {\n    defer Gen2[int, str].build(3)\n    print(\"body\")\n}\nbody()\n".to_string(),
         // combined turbofish — the method's own `[U]` wraps the `Field` in an `Index`
-        "struct Gen[K]:\n    k: K\n    fn build[U](old: int) -> int:\n        print(old)\n        return old\nfn body():\n    defer Gen[int].build[str](3)\n    print(\"body\")\nbody()\n".to_string(),
+        "struct Gen[K] {\n    k: K\n    fn build[U](old: int) -> int {\n        print(old)\n        return old\n    }\n}\nfn body() {\n    defer Gen[int].build[str](3)\n    print(\"body\")\n}\nbody()\n".to_string(),
         // a generic `T`'s static requirement, reached through the frame's hidden `$w:T` witness
-        "protocol Tagged:\n    fn tag(old: int) -> int\nstruct Holder:\n    v: int\n    fn tag(old: int) -> int:\n        print(old)\n        return old\nfn body[T: Tagged](x: T):\n    defer T.tag(3)\n    print(\"body\")\nbody(Holder(1))\n".to_string(),
+        "protocol Tagged {\n    fn tag(old: int) -> int\n}\nstruct Holder {\n    v: int\n    fn tag(old: int) -> int {\n        print(old)\n        return old\n    }\n}\nfn body[T: Tagged](x: T) {\n    defer T.tag(3)\n    print(\"body\")\n}\nbody(Holder(1))\n".to_string(),
     ];
     for src in &srcs {
         // the frame's own work first, then the deferred/spawned static — Go's ordering
@@ -823,13 +847,13 @@ fn a_static_method_head_is_a_spawn_or_defer_target_runs() {
     // The SPAWNED twin. A task starts at its `spawn` (721b9f18, Go's `go f()`), so the two lines
     // race on the M:N engine — compare the line multiset, never the exact order.
     let spawned = format!(
-        "{holder}fn body():\n    parallel:\n        spawn Holder.build(3)\n    print(\"body\")\nbody()\n"
+        "{holder}fn body() {{\n    parallel {{\n        spawn Holder.build(3)\n    }}\n    print(\"body\")\n}}\nbody()\n"
     );
     crate::vm::assert_same_lines(&run_capture(&spawned).unwrap(), "body\n3\n");
     // …and an INSTANCE method target is untouched.
     assert_eq!(
         run_capture(
-            "struct Holder:\n    v: int\n    fn make(self, old: int) -> int:\n        print(old)\n        return old\nfn body():\n    defer Holder(1).make(3)\n    print(\"body\")\nbody()\n"
+            "struct Holder {\n    v: int\n    fn make(self, old: int) -> int {\n        print(old)\n        return old\n    }\n}\nfn body() {\n    defer Holder(1).make(3)\n    print(\"body\")\n}\nbody()\n"
         )
         .unwrap(),
         "body\n3\n"
@@ -847,13 +871,13 @@ fn module_reached_static_heads_are_defer_targets() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.chz"),
-        "struct Holder:\n    v: int\n    fn build(old: int) -> int:\n        print(old)\n        return old\nstruct Gen[K]:\n    k: K\n    fn build(old: int) -> int:\n        print(old)\n        return old\n",
+        "struct Holder {\n    v: int\n    fn build(old: int) -> int {\n        print(old)\n        return old\n    }\n}\nstruct Gen[K] {\n    k: K\n    fn build(old: int) -> int {\n        print(old)\n        return old\n    }\n}\n",
     )
     .unwrap();
     let entries = [
-        "import Holder from lib\nfn body():\n    defer Holder.build(3)\n    print(\"body\")\nbody()\n",
-        "import lib\nfn body():\n    defer lib.Holder.build(3)\n    print(\"body\")\nbody()\n",
-        "import lib\nfn body():\n    defer lib.Gen[int].build(3)\n    print(\"body\")\nbody()\n",
+        "import Holder from lib\nfn body() {\n    defer Holder.build(3)\n    print(\"body\")\n}\nbody()\n",
+        "import lib\nfn body() {\n    defer lib.Holder.build(3)\n    print(\"body\")\n}\nbody()\n",
+        "import lib\nfn body() {\n    defer lib.Gen[int].build(3)\n    print(\"body\")\n}\nbody()\n",
     ];
     for (i, src) in entries.iter().enumerate() {
         let entry = dir.join(format!("main{i}.chz"));
@@ -878,13 +902,13 @@ fn cross_module_witness_defer_target_runs() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.chz"),
-        "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\nstruct Tag:\n    s: str\n    fn default() -> Tag:\n        return Tag(\"none\")\nfn reset[T: Default](old: T) -> T:\n    print(T.default())\n    return T.default()\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(7)\n    }\n}\nstruct Tag {\n    s: str\n    fn default() -> Tag {\n        return Tag(\"none\")\n    }\n}\nfn reset[T: Default](old: T) -> T {\n    print(T.default())\n    return T.default()\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import lib\nfn body():\n    defer lib.reset(lib.Counter(1))\n    defer lib.reset(lib.Tag(\"x\"))\n    print(\"body\")\nbody()\n",
+        "import lib\nfn body() {\n    defer lib.reset(lib.Counter(1))\n    defer lib.reset(lib.Tag(\"x\"))\n    print(\"body\")\n}\nbody()\n",
     )
     .unwrap();
     let (vm_out, _e, vm_res, _) = run_file(&entry);
@@ -970,9 +994,10 @@ fn cmp_int_f64_is_exact_at_the_i64_and_2_53_boundaries() {
 fn ticket_016_shared_update_nested_in_update_faults() {
     let src = "import Shared from std.concurrency\n\
 s := Shared(10)
-fn bump(v: int) -> int:
+fn bump(v: int) -> int {
     s.update(fn(w: int) -> int: w + 1)
     return v + 1
+}
 s.update(bump)
 print(s.get())
 ";
@@ -1003,9 +1028,10 @@ print(s.get())
 fn ticket_016_shared_update_nested_set_silently_lost() {
     let src = "import Shared from std.concurrency\n\
 s := Shared(10)
-fn bump(v: int) -> int:
+fn bump(v: int) -> int {
     s.set(99)
     return v + 1
+}
 s.update(bump)
 print(s.get())
 ";
@@ -1024,14 +1050,17 @@ fn ticket_016_cross_task_set_racing_update_is_not_lost() {
 import Shared from std.concurrency
 import std.time
 s := Shared(0)
-fn slow(x: int) -> int:
+fn slow(x: int) -> int {
     time.sleep_ms(300)
     return x + 1
-parallel:
+}
+parallel {
     spawn: s.update(slow)
-    spawn:
+    spawn {
         time.sleep_ms(100)
         s.set(100)
+    }
+}
 print(\"s = {s.get()}\")
 ";
     let entry = write_temp_chz("ticket016_cross_task_set_race", src);
@@ -1055,17 +1084,20 @@ import Shared from std.concurrency
 import std.time
 a := Shared(1)
 b := Shared(2)
-fn bumpb(x: int) -> int:
+fn bumpb(x: int) -> int {
     time.sleep_ms(200)
     b.update(fn(y: int) -> int: y + 1)
     return x + 1
-fn bumpa(y: int) -> int:
+}
+fn bumpa(y: int) -> int {
     time.sleep_ms(200)
     a.update(fn(x: int) -> int: x + 1)
     return y + 1
-parallel:
+}
+parallel {
     spawn: a.update(bumpb)
     spawn: b.update(bumpa)
+}
 print(\"done\")
 ";
     let entry = write_temp_chz("ticket016_cross_box_cycle", src);
@@ -1084,9 +1116,9 @@ print(\"done\")
     assert_deadlock(
         &res.expect_err("expected the AB-BA cycle to end in the deadlock report"),
         &[
-            ("waiting for a nursery join", 13),
+            ("waiting for a nursery join", 15),
             ("waiting for the Shared guard", 7),
-            ("waiting for the Shared guard", 11),
+            ("waiting for the Shared guard", 12),
         ],
     );
 }
@@ -1101,11 +1133,14 @@ fn ticket_063_guard_waiter_behind_a_recv_faults_deadlock() {
 import Shared from std.concurrency
 s := Shared(0)
 ch := Channel[int]()
-parallel:
-    spawn:
+parallel {
+    spawn {
         s.update(fn(x: int) -> int: x + ch.recv())
-    spawn:
+    }
+    spawn {
         s.set(5)
+    }
+}
 print(\"never\")
 ";
     let entry = write_temp_chz("ticket063_guard_waiter_behind_recv", src);
@@ -1147,10 +1182,12 @@ fn ticket_063_guard_waiter_in_the_nursery_body_faults_deadlock() {
 import Shared from std.concurrency
 s := Shared(0)
 ch := Channel[int]()
-parallel:
-    spawn:
+parallel {
+    spawn {
         s.update(fn(x: int) -> int: x + ch.recv())
+    }
     s.set(5)
+}
 print(\"never\")
 ";
     let entry = write_temp_chz("ticket063_guard_waiter_in_body", src);
@@ -1197,18 +1234,23 @@ import Shared from std.concurrency
 import std.time
 s := Shared(0)
 ch := Channel[int]()
-fn add_recv(x: int) -> int:
+fn add_recv(x: int) -> int {
     r := ch.recv() else: panic(\"ch closed\")
     return x + r
-parallel:
-    spawn:
+}
+parallel {
+    spawn {
         s.update(add_recv)
-    spawn:
+    }
+    spawn {
         time.sleep_ms(100)
         s.set(5)
-    spawn:
+    }
+    spawn {
         time.sleep_ms(150)
         ch.send(7)
+    }
+}
 print(\"s = {s.get()}\")
 ";
     let entry = write_temp_chz("ticket063_guard_waiter_fed_by_sibling", src);
@@ -1233,15 +1275,18 @@ a := Shared(1)
 b := Shared(2)
 c := Shared(3)
 d := Shared(4)
-fn bumpb(x: int) -> int:
+fn bumpb(x: int) -> int {
     b.update(fn(y: int) -> int: y + 1)
     return x + 1
-fn bumpd(x: int) -> int:
+}
+fn bumpd(x: int) -> int {
     d.update(fn(y: int) -> int: y + 1)
     return x + 1
-parallel:
+}
+parallel {
     spawn: a.update(bumpb)
     spawn: c.update(bumpd)
+}
 print(\"done\")
 ";
     let entry = write_temp_chz("ticket016_cross_box_no_cycle", src);
@@ -1264,13 +1309,15 @@ fn ticket_016_get_inside_update_is_fatal() {
     let src = "\
 import Shared from std.concurrency
 s := Shared(10)
-fn peek(v: int) -> int:
+fn peek(v: int) -> int {
     print(s.get())
     return v + 1
+}
 r := recover: s.update(peek)
-match r:
+match r {
     ?_: print(\"no fault\")
     !e: print(e.error().contains(\"already holds the update guard\"))
+}
 print(s.get())
 ";
     let entry = write_temp_chz("ticket016_get_inside_update", src);
@@ -1295,25 +1342,31 @@ fn ticket_246_rwshared_get_inside_its_own_write_is_fatal() {
     let src = "\
 import RwShared from std.concurrency
 s := RwShared(10)
-fn peek(v: int) -> int:
+fn peek(v: int) -> int {
     print(s.get())
     return v + 1
-fn peek_read(v: int) -> int:
+}
+fn peek_read(v: int) -> int {
     return v + s.read(fn(x): x)
-fn bump(v: int) -> int:
+}
+fn bump(v: int) -> int {
     s.write(fn(x): x + v)
     return v
-for f in [peek, peek_read]:
+}
+for f in [peek, peek_read] {
     r := recover: s.write(f)
-    match r:
+    match r {
         ?_: print(\"no fault\")
         !e: print(e.error().contains(\"already holds the update guard\"))
+    }
+}
 print(s.get())
 print(s.read(fn(x): x + s.get()))
 r := recover: s.read(bump)
-match r:
+match r {
     ?_: print(\"no fault\")
     !e: print(e.error().contains(\"already holds the read guard\"), s.get())
+}
 ";
     let entry = write_temp_chz("ticket246_rwshared_get_inside_write", src);
     let (out, _err, res, _code) = run_file_with(&entry, crate::native::HostConfig::default());
@@ -1337,13 +1390,15 @@ fn ticket_016_rwshared_write_inside_read_is_fatal() {
     let src = "\
 import RwShared from std.concurrency
 r := RwShared(5)
-fn peek(v: int) -> int:
+fn peek(v: int) -> int {
     r.write(fn(y: int) -> int: y + 100)
     return v
+}
 res := recover: r.read(peek)
-match res:
+match res {
     ?_: print(\"no fault\")
     !e: print(e.error())
+}
 print(r.read(fn(v: int) -> int: v))
 ";
     let entry = write_temp_chz("ticket016_rwshared_write_in_read", src);
@@ -1368,8 +1423,9 @@ import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nim
 n := 1
 f := fn(x: int) -> int: x * n
 n = 100
-parallel:
+parallel {
     spawn: print(f(3))
+}
 ";
     let entry = write_temp_chz("ticket016_global_into_spawn", src);
     let (out, err, res, _code) = run_file_with(&entry, crate::native::HostConfig::default());
@@ -1387,10 +1443,12 @@ fn ticket_016_spawned_task_own_write_visible_to_module_closure_it_calls() {
 import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 n := 1
 f := fn(x: int) -> int: x * n
-parallel:
-    spawn:
+parallel {
+    spawn {
         n = 100
         print(f(3))
+    }
+}
 ";
     let entry = write_temp_chz("ticket016_spawn_own_write_visible", src);
     let (out, err, res, _code) = run_file_with(&entry, crate::native::HostConfig::default());
@@ -1411,15 +1469,19 @@ fn ticket_016_closure_over_module_global_written_by_closure_stays_late() {
 import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 n := 1
 ch := Channel[fn(int) -> int]()
-fn outer() -> fn(int) -> int:
-    fn f(x: int) -> int:
+fn outer() -> fn(int) -> int {
+    fn f(x: int) -> int {
         n = n + x
         return n
+    }
     return f
-parallel:
-    spawn:
+}
+parallel {
+    spawn {
         n = 100
         ch.send(outer())
+    }
+}
 g := ch.recv() else: panic(\"ch closed\")
 print(g(3))
 ";
@@ -1441,10 +1503,12 @@ fn ticket_016_closure_over_module_global_read_by_nested_closure() {
 import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 n := 1
 ch := Channel[fn(int) -> int]()
-parallel:
-    spawn:
+parallel {
+    spawn {
         n = 100
         ch.send(fn(x: int) -> int: x * (fn() -> int: n)())
+    }
+}
 g := ch.recv() else: panic(\"ch closed\")
 print(g(3))
 ";
@@ -1468,10 +1532,12 @@ import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nim
 
 n := 1
 ch := Channel[fn(int) -> int]()
-parallel:
-    spawn:
+parallel {
+    spawn {
         n = 100
         ch.send(fn(x: int) -> int: x * n)
+    }
+}
 f := ch.recv() else: panic(\"ch closed\")
 print(f(3))
 ";
@@ -1493,16 +1559,20 @@ fn ticket_016_closure_over_a_captured_local_reads_the_tasks_write() {
     let src = "\
 import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 
-fn main():
+fn main() {
     n := 1
     ch := Channel[fn(int) -> int]()
-    parallel:
-        spawn:
-            recover:
+    parallel {
+        spawn {
+            recover {
                 n = 100
+            }
             ch.send(fn(x: int) -> int: x * n)
+        }
+    }
     f := ch.recv() else: panic(\"ch closed\")
     print(f(3))
+}
 
 main()
 ";
@@ -1747,10 +1817,10 @@ fn ticket_193_await_update_guard_free_never_takes_the_guard() {
 #[test]
 fn a_user_err_records_its_origin_and_an_unraised_value_none() {
     // `!"boom"` at line 2 col 12, in the run's (temporary) entry file.
-    let src = "fn a() -> int!:\n    return !\"boom\"\nfn main():\n    match a():\n        ?v: print(v)\n        !e:\n            match e.origin():\n                ?o: print(o.line, o.col, o.file.ends_with(\".chz\"))\n                None: print(\"no origin\")\nmain()\n";
+    let src = "fn a() -> int! {\n    return !\"boom\"\n}\nfn main() {\n    match a() {\n        ?v: print(v)\n        !e {\n            match e.origin() {\n                ?o: print(o.line, o.col, o.file.ends_with(\".chz\"))\n                None: print(\"no origin\")\n            }\n        }\n    }\n}\nmain()\n";
     assert_eq!(run(src), "2 12 true\n");
 
-    let src_struct = "struct MyErr(Error):\n    code: int\n    fn error(self) -> str:\n        return \"code {self.code}\"\nfn b() -> int!:\n    return !MyErr(7)\nfn main():\n    match b():\n        ?v: print(v)\n        !e: print(e.origin() != None)\n    e: Error = MyErr(8)\n    print(e.origin())\nmain()\n";
+    let src_struct = "struct MyErr(Error) {\n    code: int\n    fn error(self) -> str {\n        return \"code {self.code}\"\n    }\n}\nfn b() -> int! {\n    return !MyErr(7)\n}\nfn main() {\n    match b() {\n        ?v: print(v)\n        !e: print(e.origin() != None)\n    }\n    e: Error = MyErr(8)\n    print(e.origin())\n}\nmain()\n";
     assert_eq!(run(src_struct), "true\nNone\n");
 }
 
@@ -1758,7 +1828,7 @@ fn a_user_err_records_its_origin_and_an_unraised_value_none() {
 /// The uncaught form of this source faults at line 3 col 15 (`xs[9]`).
 #[test]
 fn caught_error_carries_the_fault_origin_span() {
-    let src = "fn boom() -> int!:\n    xs := [1]\n    return ?xs[9]\nfn main():\n    r := recover: boom()\n    match r:\n        ?v: print(v)\n        !e:\n            match e.origin():\n                ?o: print(o.line, o.col)\n                None: print(\"no origin\")\nmain()\n";
+    let src = "fn boom() -> int! {\n    xs := [1]\n    return ?xs[9]\n}\nfn main() {\n    r := recover: boom()\n    match r {\n        ?v: print(v)\n        !e {\n            match e.origin() {\n                ?o: print(o.line, o.col)\n                None: print(\"no origin\")\n            }\n        }\n    }\n}\nmain()\n";
     assert_eq!(run(src), "3 13\n");
 }
 
@@ -1784,18 +1854,23 @@ fn ticket126_every_cancel_store_goes_through_trip_cancel_flag() {
 /// Go prints `got 1` / `back 2`; Chezzi printed `back 1` then a false `deadlock`.
 #[test]
 fn unbuffered_send_never_returns_its_own_value_to_the_sender() {
-    let src = r#"fn main():
+    let src = r#"fn main() {
     ch := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             print("got", ch.recv())
             ch.send(2)
-        spawn:
+        }
+        spawn {
             spin := 0
-            for i in 0..2000000:
+            for i in 0..2000000 {
                 spin += i
+            }
             ch.send(1)
             print("back", ch.recv())
+        }
+    }
+}
 main()
 "#;
     for _ in 0..5 {
@@ -1819,7 +1894,7 @@ main()
 /// wire form; this pins the result.
 #[test]
 fn rwshared_map_get_key_is_not_linear() {
-    let src = "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap from std.concurrency.collection\nfn main():\n    n := 2000\n    m: Map[int, int] = {}\n    i := 0\n    while i < n:\n        m[i] = i\n        i = i + 1\n    box := ConcurrentMap(concurrency.RwShared(m))\n    s := 0\n    i = 0\n    while i < n:\n        match box.get(i):\n            ?v: s = s + 1\n            None: s = s\n        i = i + 1\n    print(s)\nmain()\n";
+    let src = "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap from std.concurrency.collection\nfn main() {\n    n := 2000\n    m: Map[int, int] = {}\n    i := 0\n    while i < n {\n        m[i] = i\n        i = i + 1\n    }\n    box := ConcurrentMap(concurrency.RwShared(m))\n    s := 0\n    i = 0\n    while i < n {\n        match box.get(i) {\n            ?v { s = s + 1 }\n            None { s = s }\n        }\n        i = i + 1\n    }\n    print(s)\n}\nmain()\n";
     let out = super::golden_tests::golden_entry(src);
     assert_eq!(out, "2000\n");
 }
@@ -1828,7 +1903,7 @@ fn rwshared_map_get_key_is_not_linear() {
 /// on one box. M3.3: a writer stores its key and its value by handle.
 #[test]
 fn rwshared_map_set_key_is_not_linear() {
-    let src = "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap from std.concurrency.collection\nfn main():\n    n := 2000\n    m: Map[int, int] = {}\n    box := ConcurrentMap(concurrency.RwShared(m))\n    i := 0\n    while i < n:\n        _ := box.insert(i, i)\n        i = i + 1\n    i = 0\n    while i < n:\n        _ := box.insert(i, i + 1)\n        i = i + 1\n    print(box.len())\n    match box.get(1999):\n        ?v: print(v)\n        None: print(-1)\nmain()\n";
+    let src = "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap from std.concurrency.collection\nfn main() {\n    n := 2000\n    m: Map[int, int] = {}\n    box := ConcurrentMap(concurrency.RwShared(m))\n    i := 0\n    while i < n {\n        _ := box.insert(i, i)\n        i = i + 1\n    }\n    i = 0\n    while i < n {\n        _ := box.insert(i, i + 1)\n        i = i + 1\n    }\n    print(box.len())\n    match box.get(1999) {\n        ?v: print(v)\n        None: print(-1)\n    }\n}\nmain()\n";
     let out = super::golden_tests::golden_entry(src);
     assert_eq!(out, "2000\n2000\n");
 }
@@ -1841,21 +1916,25 @@ fn returned_job_keeps_its_result_across_cancel() {
     let src = r#"
 import Executor from std.concurrency.executor
 lost := 0
-for _ in 0..20:
+for _ in 0..20 {
     ex := Executor.new(1)
     gate := Channel[int](0)
-    fn job() -> int:
+    fn job() -> int {
         v := gate.recv() else: panic("gate closed")
         return v
+    }
     t := ex.submit(fn(_): job())
     gate.send(7)
-    match t.get():
-        ?_: pass
-        !_: lost += 1
+    match t.get() {
+        ?_ {}
+        !_ { lost += 1 }
+    }
     ex.cancel()
-    match t.get():
-        ?v: lost += v - 7
-        !_: lost += 1
+    match t.get() {
+        ?v { lost += v - 7 }
+        !_ { lost += 1 }
+    }
+}
 print("lost={lost}")
 "#;
     let out = pmap_both("t194_x1", src);
@@ -1869,18 +1948,23 @@ print("lost={lost}")
 #[test]
 fn child_fault_survives_owner_stuck_defer() {
     let src = r#"import std.time
-fn viadefer(ch: Channel[int]):
-    defer:
+fn viadefer(ch: Channel[int]) {
+    defer {
         print(ch.recv())
+    }
     time.sleep_ms(1000)
+}
 
-fn main():
+fn main() {
     ch := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             time.sleep_ms(50)
             panic("boom")
+        }
         viadefer(ch)
+    }
+}
 
 main()
 "#;

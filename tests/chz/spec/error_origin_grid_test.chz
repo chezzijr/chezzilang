@@ -10,182 +10,243 @@
 import std.cmp
 import std.json
 
-struct MyErr(Error):
+struct MyErr(Error) {
     code: int
-    fn error(self) -> str:
+    fn error(self) -> str {
         return "code {self.code}"
+    }
+}
 
-struct Located(Error):
-    fn error(self) -> str:
+struct Located(Error) {
+    fn error(self) -> str {
         return "located"
-    fn origin(self) -> Location?:
+    }
+    fn origin(self) -> Location? {
         return ?Location(42, 5, "here.chz")
+    }
+}
 
 # P4: an error struct keeps its own `line` field; `origin()` is where `!` raised it.
-struct LineErr(Error):
+struct LineErr(Error) {
     line: int
     col: int
-    fn error(self) -> str:
+    fn error(self) -> str {
         return "at {self.line}:{self.col}"
+    }
+}
 
-fn line_of(e: Error) -> int?:
+fn line_of(e: Error) -> int? {
     o := e.origin()?
     return ?o.line
+}
 
-fn make_str() -> int!:
+fn make_str() -> int! {
     return !"boom"
+}
 
-fn make_struct() -> int!:
+fn make_struct() -> int! {
     return !MyErr(7)
+}
 
-fn rewrap() -> int!:
-    match make_str():
-        ?v: return ?v
-        !e: return !e
+fn rewrap() -> int! {
+    match make_str() {
+        ?v { return ?v }
+        !e { return !e }
+    }
+}
 
-fn through_q() -> int!:
+fn through_q() -> int! {
     x := make_str()?
     return ?x
+}
 
-test fn a_user_str_err_records_its_line_col_and_file():
-    match make_str():
-        ?_: assert false, "expected Err"
-        !e:
+test fn a_user_str_err_records_its_line_col_and_file() {
+    match make_str() {
+        ?_ { assert false, "expected Err" }
+        !e {
             assert e.error() == "boom"
-            match e.origin():
-                None: assert false, "expected an origin"
-                ?o:
-                    assert o.line == 36, "line: {o.line}"
+            match e.origin() {
+                None { assert false, "expected an origin" }
+                ?o {
+                    assert o.line == 44, "line: {o.line}"
                     assert o.col == 12, "col: {o.col}"
                     assert o.file.ends_with("error_origin_grid_test.chz"), "file: {o.file}"
+                }
+            }
+        }
+    }
+}
 
-test fn a_user_struct_err_records_its_line():
-    match make_struct():
-        ?_: assert false, "expected Err"
-        !e:
+test fn a_user_struct_err_records_its_line() {
+    match make_struct() {
+        ?_ { assert false, "expected Err" }
+        !e {
             assert e.error() == "code 7"
-            assert line_of(e) == ?39, "line: {line_of(e)}"
+            assert line_of(e) == ?48, "line: {line_of(e)}"
+        }
+    }
+}
 
-fn make_line_err() -> int!LineErr:
+fn make_line_err() -> int!LineErr {
     return !LineErr(3, 4)
+}
 
-test fn an_own_line_field_is_the_field_and_origin_is_the_raise():
-    match make_line_err():
-        ?_: assert false, "expected Err"
-        !e:
+test fn an_own_line_field_is_the_field_and_origin_is_the_raise() {
+    match make_line_err() {
+        ?_ { assert false, "expected Err" }
+        !e {
             assert e.line == 3
             assert e.col == 4
-            assert line_of(e) == ?70, "origin: {line_of(e)}"
-            match e.origin():
-                None: assert false, "expected an origin"
-                ?o: assert o.col == 12, "col: {o.col}"
+            assert line_of(e) == ?91, "origin: {line_of(e)}"
+            match e.origin() {
+                None { assert false, "expected an origin" }
+                ?o { assert o.col == 12, "col: {o.col}" }
+            }
+        }
+    }
+}
 
-test fn a_rewrap_keeps_the_first_line():
-    match rewrap():
-        ?_: assert false, "expected Err"
-        !e: assert line_of(e) == ?36, "line: {line_of(e)}"
+test fn a_rewrap_keeps_the_first_line() {
+    match rewrap() {
+        ?_ { assert false, "expected Err" }
+        !e { assert line_of(e) == ?44, "line: {line_of(e)}" }
+    }
+}
 
-test fn question_mark_keeps_the_first_line():
-    match through_q():
-        ?_: assert false, "expected Err"
-        !e: assert line_of(e) == ?36, "line: {line_of(e)}"
+test fn question_mark_keeps_the_first_line() {
+    match through_q() {
+        ?_ { assert false, "expected Err" }
+        !e { assert line_of(e) == ?44, "line: {line_of(e)}" }
+    }
+}
 
-test fn a_recover_fault_names_the_faulting_line():
+test fn a_recover_fault_names_the_faulting_line() {
     xs := [1]
     r := recover: xs[9]
-    match r:
-        ?_: assert false, "expected a fault"
-        !e: assert line_of(e) == ?95, "line: {line_of(e)}"
+    match r {
+        ?_ { assert false, "expected a fault" }
+        !e { assert line_of(e) == ?125, "line: {line_of(e)}" }
+    }
+}
 
-test fn a_std_panic_names_no_origin():
+test fn a_std_panic_names_no_origin() {
     r := recover: cmp.clamp(5, 3, 1)
-    match r:
-        ?_: assert false, "inverted bounds must fault"
-        !e: assert e.origin() == None, "origin: {e.origin()}"
+    match r {
+        ?_ { assert false, "inverted bounds must fault" }
+        !e { assert e.origin() == None, "origin: {e.origin()}" }
+    }
+}
 
-test fn a_declared_origin_wins_on_a_concrete_value():
+test fn a_declared_origin_wins_on_a_concrete_value() {
     l := Located()
-    match l.origin():
-        None: assert false, "expected the declared origin"
-        ?o: assert o.line == 42 and o.col == 5 and o.file == "here.chz"
-    fn f() -> int!:
+    match l.origin() {
+        None { assert false, "expected the declared origin" }
+        ?o { assert o.line == 42 and o.col == 5 and o.file == "here.chz" }
+    }
+    fn f() -> int! {
         return !Located()
-    match f():
-        ?_: assert false, "expected Err"
-        !e: assert line_of(e) == ?112, "line: {line_of(e)}"
+    }
+    match f() {
+        ?_ { assert false, "expected Err" }
+        !e { assert line_of(e) == ?147, "line: {line_of(e)}" }
+    }
+}
 
-test fn an_error_only_type_satisfies_error():
+test fn an_error_only_type_satisfies_error() {
     e: Error = MyErr(1)
     assert e.error() == "code 1"
     assert e.origin() == None, "never raised: {e.origin()}"
+}
 
-test fn origin_on_a_concrete_type_reads_the_default():
+test fn origin_on_a_concrete_type_reads_the_default() {
     m := MyErr(3)
     assert m.origin() == None
     assert LineErr(1, 2).origin() == None
+}
 
-fn make_typed() -> int!MyErr:
+fn make_typed() -> int!MyErr {
     return !MyErr(9)
+}
 
-test fn origin_on_a_raised_concrete_type_reads_its_stamp():
-    match make_typed():
-        ?_: assert false, "expected Err"
-        !e:
+test fn origin_on_a_raised_concrete_type_reads_its_stamp() {
+    match make_typed() {
+        ?_ { assert false, "expected Err" }
+        !e {
             assert e.code == 9
-            assert line_of(e) == ?128, "line: {line_of(e)}"
+            assert line_of(e) == ?168, "line: {line_of(e)}"
+        }
+    }
+}
 
 # A std `!x` names no origin (the std file rule), so the user's own `!e` of it is its origin.
-fn reraise_std() -> int!:
-    match json.parse("x"):
-        ?_: return ?0
-        !e: return !e
+fn reraise_std() -> int! {
+    match json.parse("x") {
+        ?_ { return ?0 }
+        !e { return !e }
+    }
+}
 
-test fn a_std_err_names_no_origin_until_the_user_raises_it():
-    match json.parse("x"):
-        ?_: assert false, "expected Err"
-        !e: assert e.origin() == None, "origin: {e.origin()}"
-    match reraise_std():
-        ?_: assert false, "expected Err"
-        !e: assert line_of(e) == ?141, "line: {line_of(e)}"
+test fn a_std_err_names_no_origin_until_the_user_raises_it() {
+    match json.parse("x") {
+        ?_ { assert false, "expected Err" }
+        !e { assert e.origin() == None, "origin: {e.origin()}" }
+    }
+    match reraise_std() {
+        ?_ { assert false, "expected Err" }
+        !e { assert line_of(e) == ?185, "line: {line_of(e)}" }
+    }
+}
 
 # A bare `str` IS an `Error` (its std declaration lists it): unraised, its `origin()` is `None`.
-test fn an_unraised_str_error_names_no_origin():
+test fn an_unraised_str_error_names_no_origin() {
     e: Error = "plain"
     assert e.error() == "plain"
     assert e.origin() == None, "never raised: {e.origin()}"
+}
 
-enum CodeErr(Error):
+enum CodeErr(Error) {
     A
     B
-    fn error(self) -> str:
+    fn error(self) -> str {
         return "code"
+    }
+}
 
-fn make_enum_err() -> int!:
+fn make_enum_err() -> int! {
     return !CodeErr.B
+}
 
-test fn an_enum_error_inherits_origin():
+test fn an_enum_error_inherits_origin() {
     e: Error = CodeErr.A
     assert e.error() == "code"
     assert e.origin() == None
-    match make_enum_err():
-        ?_: assert false, "expected Err"
-        !e: assert line_of(e) != None, "raised enum: {line_of(e)}"
+    match make_enum_err() {
+        ?_ { assert false, "expected Err" }
+        !e { assert line_of(e) != None, "raised enum: {line_of(e)}" }
+    }
+}
 
 # Two `""` literals are two values: each `!""` names its own line, and a later `panic("")` its own.
-fn empty_a() -> int!:
+fn empty_a() -> int! {
     return !""
+}
 
-fn empty_b() -> int!:
+fn empty_b() -> int! {
     return !""
+}
 
-test fn each_empty_str_err_names_its_own_line():
-    match empty_a():
-        ?_: assert false, "expected Err"
-        !e: assert line_of(e) == ?176, "a: {line_of(e)}"
-    match empty_b():
-        ?_: assert false, "expected Err"
-        !e: assert line_of(e) == ?179, "b: {line_of(e)}"
+test fn each_empty_str_err_names_its_own_line() {
+    match empty_a() {
+        ?_ { assert false, "expected Err" }
+        !e { assert line_of(e) == ?231, "a: {line_of(e)}" }
+    }
+    match empty_b() {
+        ?_ { assert false, "expected Err" }
+        !e { assert line_of(e) == ?235, "b: {line_of(e)}" }
+    }
     r: int! = recover: panic("")
-    match r:
-        ?_: assert false, "expected a fault"
-        !e: assert line_of(e) == ?188, "panic: {line_of(e)}"
+    match r {
+        ?_ { assert false, "expected a fault" }
+        !e { assert line_of(e) == ?247, "panic: {line_of(e)}" }
+    }
+}

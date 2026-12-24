@@ -11,15 +11,17 @@ use super::*;
 #[test]
 fn map_struct_key_missing_hash_errors() {
     let src = "\
-struct P:
+struct P {
     x: int
-fn main():
+}
+fn main() {
     m: Map[P, int] = {}
     m[P(1)] = 5
+}
 main()";
     assert_eq!(
         vm_outcome(src).unwrap_err(),
-        "runtime error (line 5, col 5): struct 'P' has no 'hash' method (needed to use it as a map/set key)",
+        "runtime error (line 6, col 5): struct 'P' has no 'hash' method (needed to use it as a map/set key)",
         "for:\n{src}"
     );
 }
@@ -63,7 +65,7 @@ fn map_gc_stress_heap_keys_and_values() {
     // Keys AND values are heap strings; build many maps so collection runs mid-stream and the
     // `Heap::children` tracing of BOTH keys and values is exercised (a use-after-free if either
     // is untraced). The keys()/values() lists also hold heap children.
-    let src = "fn main():\n    i := 0\n    while i < 200:\n        m := {\"k{i}\": \"v{i}\"}\n        m[\"extra\"] = \"x{i}\"\n        if i == 199:\n            print(m[\"k{i}\"])\n            print(m.values())\n        i += 1\nmain()\n";
+    let src = "fn main() {\n    i := 0\n    while i < 200 {\n        m := {\"k{i}\": \"v{i}\"}\n        m[\"extra\"] = \"x{i}\"\n        if i == 199 {\n            print(m[\"k{i}\"])\n            print(m.values())\n        }\n        i += 1\n    }\n}\nmain()\n";
     assert_golden_out(src, "v199\n['v199', 'x199']\n");
     let expected = "v199\n['v199', 'x199']\n";
     assert_eq!(vm_outcome(src).unwrap(), expected);
@@ -110,7 +112,7 @@ fn tuple_equality() {
 
 #[test]
 fn multi_return_destructured_at_call_site() {
-    let src = "fn pair() -> (int, int):\n    return (3, 4)\nfn main():\n    a, b := pair()\n    print(a + b)\nmain()\n";
+    let src = "fn pair() -> (int, int) {\n    return (3, 4)\n}\nfn main() {\n    a, b := pair()\n    print(a + b)\n}\nmain()\n";
     assert_golden_out(src, "7\n");
 }
 
@@ -195,7 +197,7 @@ fn slice_survives_gc_stress() {
 #[test]
 fn capture_boxed_var_never_surfaces_as_cell() {
     let src = "\
-fn main():
+fn main() {
     x := 1
     f := fn() -> int: x
     print(x == 1)
@@ -204,6 +206,7 @@ fn main():
     m[x] = \"a\"
     print(m[1])
     print(f())
+}
 main()";
     assert_golden_out(src, "true\n1\na\n1\n");
 }
@@ -216,12 +219,15 @@ main()";
 #[test]
 fn nested_fn_recursion_parity() {
     let src = "\
-fn main():
-    fn fact(n: int) -> int:
-        if n <= 1:
+fn main() {
+    fn fact(n: int) -> int {
+        if n <= 1 {
             return 1
+        }
         return n * fact(n - 1)
+    }
     print(fact(5))
+}
 main()";
     assert_golden_out(src, "120\n");
 }
@@ -232,15 +238,19 @@ main()";
 #[test]
 fn crossing_recursive_local_fn_round_trips_parity() {
     let src = "\
-fn main():
-    fn fact(n: int) -> int:
-        if n <= 1:
+fn main() {
+    fn fact(n: int) -> int {
+        if n <= 1 {
             return 1
+        }
         return n * fact(n - 1)
+    }
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn: ch.send(fact(5))
+    }
     print(ch.recv())
+}
 main()";
     assert_golden_out(src, "120\n");
 }
@@ -253,15 +263,17 @@ main()";
 #[test]
 fn crossing_mutually_recursive_pair_round_trips() {
     let src = "\
-fn main():
+fn main() {
     even := fn(n: int) -> bool: n == 0
     odd := fn(n: int) -> bool: n == 0
     even = fn(n: int) -> bool: n == 0 or odd(n - 1)
     odd = fn(n: int) -> bool: n != 0 and even(n - 1)
     ch := Channel[bool]()
-    parallel:
+    parallel {
         spawn: ch.send(even(10))
+    }
     print(ch.recv())
+}
 main()";
     assert_golden_out(src, "true\n");
 }
@@ -272,16 +284,20 @@ main()";
 #[test]
 fn crossing_recursive_closure_captures_outer_local_round_trips() {
     let src = "\
-fn main():
+fn main() {
     base := 100
-    fn f(n: int) -> int:
-        if n <= 0:
+    fn f(n: int) -> int {
+        if n <= 0 {
             return base
+        }
         return f(n - 1)
+    }
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn: ch.send(f(3))
+    }
     print(ch.recv())
+}
 main()";
     assert_golden_out(src, "100\n");
 }
@@ -293,22 +309,28 @@ main()";
 #[test]
 fn crossing_aliased_closure_shares_its_binding() {
     let src = "\
-fn main():
+fn main() {
     count := 0
-    fn bump() -> int:
-        res := recover:
+    fn bump() -> int {
+        res := recover {
             count = count + 1
-        match res:
-            ?_: return count
-            !_: return -1
+        }
+        match res {
+            ?_ { return count }
+            !_ { return -1 }
+        }
+    }
     pair := [bump, bump]
     r := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             a := pair[0]()
             b := pair[1]()
             r.send(b)
+        }
+    }
     print(r.recv(), count)
+}
 main()";
     assert_golden_out(src, "2 2\n");
 }
@@ -321,18 +343,22 @@ main()";
 #[test]
 fn crossing_self_ref_struct_round_trips_both() {
     let src = "\
-struct Node:
+struct Node {
     val: int
     next: List[Node]
-fn use_it(n: Node):
+}
+fn use_it(n: Node) {
     print(\"got {n.val}\")
-fn main():
+}
+fn main() {
     a := Node(1, [])
     b := Node(2, [])
     a.next.push(b)
     b.next.push(a)
-    parallel:
+    parallel {
         spawn use_it(a)
+    }
+}
 main()";
     assert_golden_out(src, "got 1\n");
 }
@@ -343,15 +369,18 @@ main()";
 #[test]
 fn crossing_self_ref_list_round_trips_both() {
     let src = "\
-fn main():
+fn main() {
     xs: List[List[int]] = [[10]]
     xs.push(xs)
     ch := Channel[List[List[int]]]()
     ch.send(xs)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             ys := ch.recv() else: panic(\"ch closed\")
             print(\"{ys[0][0]} {ys[1].len()}\")
+        }
+    }
+}
 main()";
     assert_golden_out(src, "10 2\n");
 }
@@ -362,17 +391,20 @@ main()";
 #[test]
 fn crossing_self_ref_map_round_trips_both() {
     let src = "\
-fn main():
+fn main() {
     m: Map[str, List[Map[str, int]]] = {\"leaf\": []}
     m[\"leaf\"].push(m)
     ch := Channel[Map[str, List[Map[str, int]]]]()
     ch.send(m)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             n := ch.recv() else: panic(\"ch closed\")
             self_ref := n[\"leaf\"][0]
             depth := self_ref[\"leaf\"].len()
             print(\"{depth}\")
+        }
+    }
+}
 main()";
     assert_golden_out(src, "1\n");
 }
@@ -382,7 +414,7 @@ main()";
 /// `n.x == 5`.
 #[test]
 fn crossing_mixed_struct_closure_cycle_round_trips_both() {
-    let src = "struct Node:\n    f: fn() -> int\n    x: int\nfn main():\n    n := Node(fn() -> int: 0, 5)\n    n.f = fn() -> int: n.x\n    parallel:\n        spawn:\n            print(n.f())\nmain()\n";
+    let src = "struct Node {\n    f: fn() -> int\n    x: int\n}\nfn main() {\n    n := Node(fn() -> int: 0, 5)\n    n.f = fn() -> int: n.x\n    parallel {\n        spawn {\n            print(n.f())\n        }\n    }\n}\nmain()\n";
     assert_golden_out(src, "5\n");
 }
 
@@ -392,21 +424,27 @@ fn crossing_mixed_struct_closure_cycle_round_trips_both() {
 #[test]
 fn crossing_struct_alias_preserves_identity() {
     let src = "\
-struct Box:
+struct Box {
     n: int
-fn main():
+}
+fn main() {
     box := Box(1)
     pair := [box, box]
     r := Channel[str]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             p := pair
-            res := recover:
+            res := recover {
                 p[0].n = 9
-            match res:
+            }
+            match res {
                 ?_: r.send(\"{p[0].n} {p[1].n}\")
                 !_: r.send(\"fault {p[0].n} {p[1].n}\")
+            }
+        }
+    }
     print(r.recv(), box.n)
+}
 main()";
     assert_golden_out(src, "9 9 9\n");
 }
@@ -417,18 +455,23 @@ main()";
 #[test]
 fn crossing_cross_arg_data_alias_preserves_identity() {
     let src = "\
-fn work(a: List[int], b: List[int], r: Channel[str]):
-    res := recover:
+fn work(a: List[int], b: List[int], r: Channel[str]) {
+    res := recover {
         a.push(2)
-    match res:
+    }
+    match res {
         ?_: r.send(\"{a.len()} {b.len()}\")
         !_: r.send(\"fault {a.len()} {b.len()}\")
-fn main():
+    }
+}
+fn main() {
     xs := [1]
     r := Channel[str]()
-    parallel:
+    parallel {
         spawn work(xs, xs, r)
+    }
     print(r.recv(), xs)
+}
 main()";
     assert_golden_out(src, "2 2 [1, 2]\n");
 }
@@ -440,18 +483,22 @@ main()";
 #[test]
 fn crossing_channel_send_preserves_alias_identity() {
     let src = "\
-struct Box:
+struct Box {
     n: int
-fn main():
+}
+fn main() {
     box := Box(1)
     xs := [box, box]
     ch := Channel[List[Box]]()
     ch.send(xs)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             ys := ch.recv() else: panic(\"ch closed\")
             ys[0].n = 9
             print(\"{ys[0].n} {ys[1].n}\")
+        }
+    }
+}
 main()";
     assert_golden_out(src, "9 9\n");
 }
@@ -465,13 +512,14 @@ main()";
 fn crossing_rwshared_store_dag_alias_is_one_object() {
     let src = "\
 import RwShared from std.concurrency
-fn main():
+fn main() {
     inner := [1]
     outer := [inner, inner]
     r := RwShared(outer)
     v := r.get()
     v[0].push(2)
     print(\"{v[0].len()} {v[1].len()}\")
+}
 main()";
     assert_golden_out(src, "2 2\n");
 }
@@ -485,15 +533,17 @@ main()";
 fn crossing_generator_reached_twice_is_one_copy() {
     let src = "\
 import Iterator from std.iter
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
-fn main():
+}
+fn main() {
     it := gen()
     xs := [it, it]
     ch := Channel[List[Iterator[int]]](1)
     ch.send(xs)
     ys := ch.recv() else: panic(\"ch closed\")
     print(\"{ys[0].next() ?? -1} {ys[1].next() ?? -1}\")
+}
 main()";
     assert_golden_out(src, "1 -1\n");
 }
@@ -504,12 +554,14 @@ main()";
 #[test]
 fn nested_fn_capture_read_sees_later_write_parity() {
     let src = "\
-fn main():
+fn main() {
     x := 10
-    fn show():
+    fn show() {
         print(x)
+    }
     x = 42
     show()
+}
 main()";
     assert_golden_out(src, "42\n");
 }
@@ -520,13 +572,15 @@ main()";
 #[test]
 fn nested_fn_capture_write_visible_in_owner_parity() {
     let src = "\
-fn main():
+fn main() {
     x := 0
-    fn bump():
+    fn bump() {
         x = x + 1
+    }
     bump()
     bump()
     print(x)
+}
 main()";
     assert_golden_out(src, "2\n");
 }
@@ -536,14 +590,18 @@ main()";
 #[test]
 fn nested_fn_loopvar_fresh_cell_parity() {
     let src = "\
-fn main():
+fn main() {
     fns := []
-    for i in [0, 1, 2]:
-        fn geti() -> int:
+    for i in [0, 1, 2] {
+        fn geti() -> int {
             return i
+        }
         fns.push(geti)
-    for f in fns:
+    }
+    for f in fns {
         print(f())
+    }
+}
 main()";
     assert_golden_out(src, "0\n1\n2\n");
 }
@@ -553,13 +611,16 @@ main()";
 #[test]
 fn nested_fn_spawn_shares_the_parents_cell() {
     let src = "\
-fn main():
+fn main() {
     x := 0
-    fn bump():
+    fn bump() {
         x = x + 1
-    parallel:
+    }
+    parallel {
         spawn bump()
+    }
     print(x)
+}
 main()";
     let out = run_capture(src).expect("run");
     assert_eq!(out, "1\n", "nested fn capture shared with the task");
@@ -574,12 +635,15 @@ main()";
 fn nested_fn_toplevel_loopvar_fresh_cell_parity() {
     let src = "\
 fns := []
-for i in [0, 1, 2]:
-    fn geti() -> int:
+for i in [0, 1, 2] {
+    fn geti() -> int {
         return i
+    }
     fns.push(geti)
-for f in fns:
-    print(f())";
+}
+for f in fns {
+    print(f())
+}";
     assert_golden_out(src, "0\n1\n2\n");
 }
 
@@ -588,10 +652,12 @@ for f in fns:
 #[test]
 fn nested_fn_toplevel_loopvar_immediate_parity() {
     let src = "\
-for i in [0, 1, 2]:
-    fn geti() -> int:
+for i in [0, 1, 2] {
+    fn geti() -> int {
         return i
-    print(geti())";
+    }
+    print(geti())
+}";
     assert_golden_out(src, "0\n1\n2\n");
 }
 
@@ -599,12 +665,14 @@ for i in [0, 1, 2]:
 fn capture_single_var_parity() {
     // 1-var capture: the single slot read via GetCaptured.
     let src = "\
-fn make() -> fn(int) -> int:
+fn make() -> fn(int) -> int {
     n := 7
     return fn(x: int) -> int: x + n
-fn main():
+}
+fn main() {
     f := make()
     print(f(3))
+}
 main()";
     assert_golden_out(src, "10\n");
 }
@@ -613,14 +681,16 @@ main()";
 fn capture_multi_var_parity() {
     // Multiple captured vars get distinct slots (snapshot order); all read positionally.
     let src = "\
-fn make() -> fn(int) -> int:
+fn make() -> fn(int) -> int {
     a := 1
     b := 2
     c := 3
     return fn(x: int) -> int: x + a + b + c
-fn main():
+}
+fn main() {
     f := make()
     print(f(10))
+}
 main()";
     assert_golden_out(src, "16\n");
 }
@@ -630,13 +700,15 @@ fn capture_nested_closure_parity() {
     // Inner closure captures the ENCLOSING closure's captured var (CapSrc::Captured) —
     // the nested-slot-mapping path. `n` must reach the innermost body positionally.
     let src = "\
-fn make() -> fn(int) -> fn(int) -> int:
+fn make() -> fn(int) -> fn(int) -> int {
     n := 100
     return fn(a: int): fn(b: int) -> int: a + b + n
-fn main():
+}
+fn main() {
     outer := make()
     inner := outer(20)
     print(inner(3))
+}
 main()";
     assert_golden_out(src, "123\n");
 }
@@ -645,12 +717,14 @@ main()";
 fn capture_deep_nested_three_levels_parity() {
     // Three levels of capture chaining — each level forwards an enclosing capture by slot.
     let src = "\
-fn make() -> fn(int) -> fn(int) -> fn(int) -> int:
+fn make() -> fn(int) -> fn(int) -> fn(int) -> int {
     base := 1000
     return fn(a: int): fn(b: int): fn(c: int) -> int: base + a + b + c
-fn main():
+}
+fn main() {
     f := make()(200)(30)
     print(f(4))
+}
 main()";
     assert_golden_out(src, "1234\n");
 }
@@ -662,7 +736,7 @@ fn capture_mutable_box_mutation_parity() {
     // distinct slots; the writer's append is visible through the reader's slot. (A shared mutable
     // box pattern without needing a file-path module import.)
     let src = "\
-fn main():
+fn main() {
     box := [0]
     bump := fn(): box.push(box.len())
     rd := fn() -> int: box.len()
@@ -671,6 +745,7 @@ fn main():
     bump()
     print(rd())
     print(box)
+}
 main()";
     assert_golden_out(src, "4\n[0, 1, 2, 3]\n");
 }
@@ -679,7 +754,7 @@ main()";
 fn capture_hof_callbacks_parity() {
     // Closures-with-captures as map/filter/fold callbacks (the HOF hot path for GetCaptured).
     let src = "\
-fn main():
+fn main() {
     base := 10
     xs := [1, 2, 3, 4]
     doubled := xs.map(fn(x: int) -> int: x * base)
@@ -690,6 +765,7 @@ fn main():
     seed := 100
     total := xs.fold(seed, fn(acc: int, x: int) -> int: acc + x)
     print(total)
+}
 main()";
     assert_golden_out(src, "[10, 20, 30, 40]\n[3, 4]\n110\n");
 }
@@ -698,17 +774,20 @@ main()";
 fn capture_hot_read_loop_parity() {
     // GetCaptured executed many times in a loop (the hot path post-refactor: pure index).
     let src = "\
-fn make() -> fn(int) -> int:
+fn make() -> fn(int) -> int {
     step := 2
     return fn(x: int) -> int: x + step
-fn main():
+}
+fn main() {
     f := make()
     total := 0
     i := 0
-    while i < 1000:
+    while i < 1000 {
         total = total + f(i)
         i = i + 1
+    }
     print(total)
+}
 main()";
     assert_golden_out(src, "501500\n");
 }
@@ -718,13 +797,16 @@ fn capture_closure_across_spawn_parity() {
     // A capturing closure sent across spawn/channel — exercises positional captures read by the
     // task.
     let src = "\
-fn main():
+fn main() {
     base := 41
     ch := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             ch.send(base + 1)
+        }
+    }
     print(ch.recv())
+}
 main()";
     assert_golden_out(src, "42\n");
     assert_eq!(
@@ -740,19 +822,21 @@ main()";
 fn vm_bytes_ops() {
     // Index → int, negative index, reverse slice → bytes (repr), for-loop sum, len, ==/!=.
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    b := b\"\\x01\\x02\\x03\"\n",
         "    print(b[0])\n",         // 1
         "    print(b[-1])\n",        // 3
         "    print(b.reversed())\n", // b'\x03\x02\x01'
         "    s := 0\n",
-        "    for x in b:\n",
+        "    for x in b {\n",
         "        s = s + x\n",
+        "    }\n",
         "    print(s)\n",                  // 6
         "    print(b.len())\n",            // 3
         "    print(b\"ab\" == b\"ab\")\n", // true
         "    print(b\"ab\" == b\"ac\")\n", // false
-        "    print(b\"ab\" != b\"ac\")\n", // true
+        "    print(b\"ab\" != b\"ac\")\n", // false
+        "}\n",                             // true
         "main()\n"
     );
     assert_golden_out(src, "1\n3\nb'\\x03\\x02\\x01'\n6\n3\ntrue\nfalse\ntrue\n");
@@ -766,13 +850,16 @@ fn vm_bytes_ops() {
 fn vm_bytes_index_out_of_range_recoverable() {
     // An out-of-range index faults recoverably (catchable by `recover:`), like list/str.
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    b := b\"\\x01\\x02\"\n",
-        "    x := recover:\n",
+        "    x := recover {\n",
         "        b[9]\n",
-        "    match x:\n",
+        "    }\n",
+        "    match x {\n",
         "        ?v: print(v)\n",
         "        !e: print(\"caught\")\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_golden_out(src, "caught\n");
@@ -783,12 +870,13 @@ fn vm_bytes_index_out_of_range_recoverable() {
 fn vm_bytes_repr_and_map_key() {
     // Display/str repr is Python b'...'; bytes works as a map key (Hashable).
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    print(b\"hi\\n\")\n",       // b'hi\n'
         "    print(\"{b\"\\xFF\"}\")\n", // b'\xff'
         "    m := {b\"a\": 1, b\"b\": 2}\n",
         "    print(m[b\"a\"])\n", // 1
-        "    print(m[b\"b\"])\n", // 2
+        "    print(m[b\"b\"])\n", // 1
+        "}\n",                    // 2
         "main()\n"
     );
     assert_golden_out(src, "b'hi\\n'\nb'\\xff'\n1\n2\n");
@@ -807,11 +895,13 @@ fn bytes_crosses_channel() {
     // repr preserved).
     // Buffer-then-drain (send before recv).
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    ch := Channel[bytes]()\n",
-        "    parallel:\n",
+        "    parallel {\n",
         "        spawn ch.send(b\"\\x01\\x02\")\n",
+        "    }\n",
         "    print(ch.recv())\n",
+        "}\n",
         "main()\n"
     );
     // Must byte-match on both a plain run and under `--parallel`.
@@ -826,7 +916,7 @@ fn vm_bytearray_ops() {
     // Constructors (all 4 forms), index read, slice -> bytearray (incl. reverse), for-loop sum,
     // len, push, pop, extend, ==/!=, and Display bytearray(b'...').
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    print(bytearray())\n",         // bytearray(b'')
         "    print(bytearray.zeroed(3))\n", // bytearray(b'\x00\x00\x00')
         "    print(bytearray.from_iter(b\"\\x01\\x02\"))\n", // bytearray(b'\x01\x02')
@@ -836,8 +926,9 @@ fn vm_bytearray_ops() {
         "    print(ba[-1])\n",        // 3
         "    print(ba.reversed())\n", // bytearray(b'\x03\x02\x01')
         "    s := 0\n",
-        "    for x in ba:\n",
+        "    for x in ba {\n",
         "        s = s + x\n",
+        "    }\n",
         "    print(s)\n",        // 6
         "    print(ba.len())\n", // 3
         "    ba.push(4)\n",
@@ -848,6 +939,7 @@ fn vm_bytearray_ops() {
         "    print(ba)\n", // bytearray(b'\x01\x02\x03\xff\x07\x08')
         "    print(bytearray.from_iter([1]) == bytearray.from_iter([1]))\n", // true
         "    print(bytearray.from_iter([1]) != bytearray.from_iter([2]))\n", // true
+        "}\n",             // true
         "main()\n"
     );
     assert_golden_out(
@@ -864,13 +956,14 @@ fn vm_bytearray_ops() {
 fn vm_bytearray_index_write_and_shared_mutation() {
     // ba[i] = x mutates in place; a second binding observes it (proves in-place, not copy).
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    ba := bytearray.from_iter([1, 2, 3])\n",
         "    ba2 := ba\n",
         "    ba[0] = 65\n",
         "    print(ba2[0])\n", // 65 — same buffer
         "    ba2[1] = 66\n",
-        "    print(ba[1])\n", // 66 — observed through the other binding
+        "    print(ba[1])\n",
+        "}\n", // 66 — observed through the other binding
         "main()\n"
     );
     assert_golden_out(src, "65\n66\n");
@@ -881,18 +974,23 @@ fn vm_bytearray_index_write_and_shared_mutation() {
 fn vm_bytearray_oob_and_value_range_recoverable() {
     // An out-of-range index OR an out-of-range value (not 0..=255) is a recoverable fault.
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    ba := bytearray.from_iter([1, 2])\n",
-        "    r1 := recover:\n",
+        "    r1 := recover {\n",
         "        ba[9] = 1\n",
-        "    match r1:\n",
+        "    }\n",
+        "    match r1 {\n",
         "        ?v: print(\"ok\")\n",
         "        !e: print(\"caught oob index\")\n",
-        "    r2 := recover:\n",
+        "    }\n",
+        "    r2 := recover {\n",
         "        ba[0] = 999\n",
-        "    match r2:\n",
+        "    }\n",
+        "    match r2 {\n",
         "        ?v: print(\"ok\")\n",
         "        !e: print(\"caught bad value\")\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_golden_out(src, "caught oob index\ncaught bad value\n");
@@ -912,12 +1010,15 @@ fn vm_bytearray_huge_size_is_recoverable_not_abort() {
     // A request beyond `isize::MAX` is rejected by the allocator's own layout check on every host,
     // which is the recoverable path this test owns; the overcommit-host question is a different test.
     let src = concat!(
-        "fn main():\n",
-        "    r := recover:\n",
+        "fn main() {\n",
+        "    r := recover {\n",
         "        bytearray.zeroed(9223372036854775807)\n",
-        "    match r:\n",
+        "    }\n",
+        "    match r {\n",
         "        ?v: print(\"ok\")\n",
         "        !e: print(\"caught huge\")\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_golden_out(src, "caught huge\n");
@@ -928,7 +1029,7 @@ fn vm_bytearray_huge_size_is_recoverable_not_abort() {
 fn vm_bytearray_conversion_bridge() {
     // bytes.from_iter(ba) -> immutable snapshot; bytearray.from_iter(b) -> mutable copy; round-trip + independence.
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    ba := bytearray.from_iter([1, 2, 3])\n",
         "    b := bytes.from_iter(ba)\n",
         "    print(b)\n", // b'\x01\x02\x03'
@@ -937,7 +1038,8 @@ fn vm_bytearray_conversion_bridge() {
         "    ba2 := bytearray.from_iter(b\"\\x07\\x08\")\n",
         "    ba2[0] = 10\n",
         "    print(ba2)\n", // bytearray(b'\n\x08') — 0x0a renders as \n
-        "    print(bytearray.from_iter(b))\n", // bytearray(b'\x01\x02\x03')
+        "    print(bytearray.from_iter(b))\n", // bytearray(b'\n\x08') — 0x0a renders as \n
+        "}\n",              // bytearray(b'\x01\x02\x03')
         "main()\n"
     );
     assert_golden_out(
@@ -955,11 +1057,13 @@ fn bytearray_crosses_channel_deep_copy() {
     // `bytearray` crosses a channel by handle (M3.2): the receiver gets the sender's buffer.
     // Buffer-then-drain (send before recv), exactly like bytes_crosses_channel.
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    ch := Channel[bytearray]()\n",
-        "    parallel:\n",
+        "    parallel {\n",
         "        spawn ch.send(bytearray.from_iter([1, 2]))\n",
+        "    }\n",
         "    print(ch.recv())\n",
+        "}\n",
         "main()\n"
     );
     assert_golden_out(src, "bytearray(b'\\x01\\x02')\n");
@@ -975,14 +1079,13 @@ fn bytearray_crosses_channel_deep_copy() {
 #[test]
 fn iter_next_idempotent() {
     // next() yields Some(10), Some(20), then None forever (idempotent past exhaustion).
-    let src = "fn main():\n    it := [10, 20].iter()\n    print(it.next())\n    print(it.next())\n    print(it.next())\n    print(it.next())\nmain()\n";
+    let src = "fn main() {\n    it := [10, 20].iter()\n    print(it.next())\n    print(it.next())\n    print(it.next())\n    print(it.next())\n}\nmain()\n";
     assert_golden_out(src, "10\n20\nNone\nNone\n");
 }
 
 #[test]
 fn iter_empty_collection_none_immediately() {
-    let src =
-        "fn main():\n    xs: List[int] = []\n    it := xs.iter()\n    print(it.next())\nmain()\n";
+    let src = "fn main() {\n    xs: List[int] = []\n    it := xs.iter()\n    print(it.next())\n}\nmain()\n";
     assert_golden_out(src, "None\n");
 }
 
@@ -997,9 +1100,10 @@ fn iter_snapshot_order_matches_for() {
         ("b\"hi\"", "104\n105\n"),
         ("bytearray.from_iter([7, 8])", "7\n8\n"),
     ] {
-        let via_for = format!("fn main():\n    for x in {coll}:\n        print(x)\nmain()\n");
+        let via_for =
+            format!("fn main() {{\n    for x in {coll} {{\n        print(x)\n    }}\n}}\nmain()\n");
         let via_iter = format!(
-            "fn main():\n    it := ({coll}).iter()\n    while true:\n        match it.next():\n            ?x:\n                print(x)\n            None:\n                break\nmain()\n"
+            "fn main() {{\n    it := ({coll}).iter()\n    while true {{\n        match it.next() {{\n            ?x {{\n                print(x)\n            }}\n            None {{\n                break\n            }}\n        }}\n    }}\n}}\nmain()\n"
         );
         assert_golden_out(&via_for, want);
         assert_golden_out(&via_iter, want);
@@ -1015,18 +1119,18 @@ fn iter_snapshot_order_matches_for() {
 #[test]
 fn iter_self_on_iterator_value() {
     // iter() on a cursor returns self (idempotent); driving the result still works.
-    let src = "fn main():\n    it := [1, 2].iter().iter()\n    print(it.next())\nmain()\n";
+    let src = "fn main() {\n    it := [1, 2].iter().iter()\n    print(it.next())\n}\nmain()\n";
     assert_golden_out(src, "1\n");
 }
 
 #[test]
 fn list_of_cursor_roundtrip() {
     assert_golden_out(
-        "fn main():\n    print(List.from_iter([5, 6, 7].iter()))\nmain()\n",
+        "fn main() {\n    print(List.from_iter([5, 6, 7].iter()))\n}\nmain()\n",
         "[5, 6, 7]\n",
     );
     assert_golden_out(
-        "fn main():\n    print(Set.from_iter({1, 2}.iter()).len())\nmain()\n",
+        "fn main() {\n    print(Set.from_iter({1, 2}.iter()).len())\n}\nmain()\n",
         "2\n",
     );
 }
@@ -1036,17 +1140,22 @@ fn cursor_composes_into_adapter() {
     // The headline win: a list cursor flows into a `[I: Iterator[T]]` adapter.
     let src = concat!(
         "import Iterator from std.iter\n",
-        "struct Take[I: Iterator[T], T](Iterator[T]):\n",
+        "struct Take[I: Iterator[T], T](Iterator[T]) {\n",
         "    inner: I\n",
         "    left: int\n",
-        "    fn next(self) -> T?:\n",
-        "        if self.left <= 0:\n",
+        "    fn next(self) -> T? {\n",
+        "        if self.left <= 0 {\n",
         "            return None\n",
+        "        }\n",
         "        self.left = self.left - 1\n",
         "        return self.inner.next()\n",
-        "fn main():\n",
-        "    for v in Take([10, 20, 30, 40].iter(), 2):\n",
+        "    }\n",
+        "}\n",
+        "fn main() {\n",
+        "    for v in Take([10, 20, 30, 40].iter(), 2) {\n",
         "        print(v)\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_golden_out(src, "10\n20\n");
@@ -1057,32 +1166,42 @@ fn for_over_pure_iterable_struct() {
     // A struct with ONLY iter() drives `for`; one with BOTH is driven by iter() too (sentinel).
     let only_iter = concat!(
         "import Iterable from std.iter\n",
-        "struct Wrap(Iterable[int]):\n",
+        "struct Wrap(Iterable[int]) {\n",
         "    xs: List[int]\n",
-        "    fn iter(self) -> Iterator[int]:\n",
+        "    fn iter(self) -> Iterator[int] {\n",
         "        return self.xs.iter()\n",
-        "fn main():\n",
-        "    for x in Wrap([1, 2, 3]):\n",
+        "    }\n",
+        "}\n",
+        "fn main() {\n",
+        "    for x in Wrap([1, 2, 3]) {\n",
         "        print(x)\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_golden_out(only_iter, "1\n2\n3\n");
     // Both iter() and next(): iter() wins (next() would print 100 and 101).
     let both = concat!(
         "import Iterable, Iterator from std.iter\n",
-        "struct Two(Iterable[int], Iterator[int]):\n",
+        "struct Two(Iterable[int], Iterator[int]) {\n",
         "    n: int\n",
-        "    fn next(self) -> int?:\n",
-        "        if self.n >= 2:\n",
+        "    fn next(self) -> int? {\n",
+        "        if self.n >= 2 {\n",
         "            return None\n",
+        "        }\n",
         "        v := self.n\n",
         "        self.n = self.n + 1\n",
         "        return ?(v + 100)\n",
-        "    fn iter(self) -> Iterator[int]:\n",
+        "    }\n",
+        "    fn iter(self) -> Iterator[int] {\n",
         "        return [999].iter()\n",
-        "fn main():\n",
-        "    for x in Two(0):\n",
+        "    }\n",
+        "}\n",
+        "fn main() {\n",
+        "    for x in Two(0) {\n",
         "        print(x)\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_golden_out(both, "999\n");
@@ -1095,15 +1214,18 @@ fn for_over_pure_iterable_struct() {
 fn for_named_cursor_partial_consume_then_drain() {
     // The repro: partial-consume via a broken `for`, then `List()` drains the REMAINDER.
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    it := [1, 2, 3, 4].iter()\n",
         "    seen := 0\n",
-        "    for x in it:\n",
+        "    for x in it {\n",
         "        seen = seen + 1\n",
-        "        if x == 2:\n",
+        "        if x == 2 {\n",
         "            break\n",
+        "        }\n",
+        "    }\n",
         "    rest := List.from_iter(it)\n",
         "    print(\"seen={seen} rest={rest}\")\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).unwrap().trim(), "seen=2 rest=[3, 4]");
@@ -1114,12 +1236,15 @@ fn for_named_cursor_partial_consume_then_drain() {
 fn for_named_cursor_two_pass_second_yields_nothing() {
     // A named cursor is consumed by the first `for`; the second pass yields nothing.
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    it := [1, 2, 3].iter()\n",
-        "    for x in it:\n",
+        "    for x in it {\n",
         "        print(x)\n",
-        "    for x in it:\n",
+        "    }\n",
+        "    for x in it {\n",
         "        print(x)\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).unwrap(), "1\n2\n3\n");
@@ -1130,11 +1255,13 @@ fn for_named_cursor_two_pass_second_yields_nothing() {
 fn next_after_for_over_named_cursor_is_none() {
     // `for` advances the shared cursor; a trailing `.next()` sees it exhausted.
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    it := [10, 20].iter()\n",
-        "    for x in it:\n",
+        "    for x in it {\n",
         "        print(x)\n",
+        "    }\n",
         "    print(it.next())\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).unwrap(), "10\n20\nNone\n");
@@ -1145,12 +1272,15 @@ fn next_after_for_over_named_cursor_is_none() {
 fn for_over_collection_reiterates_fully_twice() {
     // Invariant 1: a NON-cursor collection (list) keeps fresh-snapshot semantics — both passes full.
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    xs := [1, 2, 3]\n",
-        "    for x in xs:\n",
+        "    for x in xs {\n",
         "        print(x)\n",
-        "    for x in xs:\n",
+        "    }\n",
+        "    for x in xs {\n",
         "        print(x)\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).unwrap(), "1\n2\n3\n1\n2\n3\n");
@@ -1161,11 +1291,13 @@ fn for_over_collection_reiterates_fully_twice() {
 fn iter_of_iter_fresh_cursor() {
     // Invariant 2: `xs.iter().iter()` is one fresh cursor (no double-advance).
     let src = concat!(
-        "fn main():\n",
+        "fn main() {\n",
         "    a := [5, 6].iter().iter()\n",
         "    print(a.next())\n",
-        "    for x in a:\n",
+        "    for x in a {\n",
         "        print(x)\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).unwrap(), "5\n6\n");
@@ -1176,9 +1308,11 @@ fn iter_of_iter_fresh_cursor() {
 fn for_over_fresh_temp_cursor_full() {
     // Invariant 3: a fresh unnamed temp cursor still fully iterates.
     let src = concat!(
-        "fn main():\n",
-        "    for x in [7, 8, 9].iter():\n",
+        "fn main() {\n",
+        "    for x in [7, 8, 9].iter() {\n",
         "        print(x)\n",
+        "    }\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).unwrap(), "7\n8\n9\n");
@@ -1193,12 +1327,14 @@ fn cursor_crosses_spawn_runs() {
     // panicked the spawned worker.)
     let src = concat!(
         "import Iterator from std.iter\n",
-        "fn main():\n",
+        "fn main() {\n",
         "    ch := Channel[Iterator[int]]()\n",
-        "    parallel:\n",
+        "    parallel {\n",
         "        spawn ch.send([1, 2].iter())\n",
+        "    }\n",
         "    it := ch.recv() else: panic(\"ch closed\")\n",
         "    print(it.next())\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(
@@ -1212,14 +1348,16 @@ fn cursor_crosses_spawn_runs() {
 fn generator_iter_returns_self_vm() {
     // A generator's iter() returns self and drives.
     let src = concat!(
-        "fn gen() -> Iterator[int]:\n",
+        "fn gen() -> Iterator[int] {\n",
         "    yield 1\n",
         "    yield 2\n",
-        "fn main():\n",
+        "}\n",
+        "fn main() {\n",
         "    it := gen().iter()\n",
         "    print(it.next())\n",
         "    print(it.next())\n",
         "    print(it.next())\n",
+        "}\n",
         "main()\n"
     );
     assert_eq!(run_capture(src).expect("vm"), "1\n2\nNone\n");

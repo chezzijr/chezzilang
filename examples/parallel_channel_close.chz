@@ -10,28 +10,34 @@
 # so the golden holds under any interleaving.
 # Run with: chezzi run examples/parallel_channel_close.chz  (or --parallel, an accepted no-op alias)
 
-fn produce(ch: Channel[int]):
-    for i in 1..6:
+fn produce(ch: Channel[int]) {
+    for i in 1..6 {
         ch.send(i)                      # 1, 2, 3, 4, 5
+    }
     ch.close()                          # no more values — wakes the consumer
+}
 
-fn consume(ch: Channel[int], out: Channel[int]):
+fn consume(ch: Channel[int], out: Channel[int]) {
     total := 0
-    for v in ch:                        # drains 1..5, then ends cleanly on close
+    for v in ch {                        # drains 1..5, then ends cleanly on close
         total = total + v
+    }
     out.send(total)
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
     out := Channel[int]()
-    parallel:
+    parallel {
         spawn produce(ch)               # task[0] — runs inline, sends then closes
         spawn consume(ch, out)          # task[1] — drains via `for v in ch:`, reports the sum
+    }
     print(out.recv())                   # 15, however the threads interleave
 
     # `try_send` after close returns false (never faults) — the safe, verbose partner of `send`.
     done := Channel[int]()
     done.close()
     print(done.try_send(99))
+}
 
 main()

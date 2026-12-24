@@ -1,6 +1,8 @@
 # rule: nativeEnumDecl, variant, nativeEnumMethod
-native enum Option[T]:
+native enum Option[T] {
     Some(T)
     None
-    fn is_some(self) -> bool:
+    fn is_some(self) -> bool {
         return true
+    }
+}

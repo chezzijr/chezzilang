@@ -21,12 +21,12 @@ fn nested_nursery_deadlock_faults_at_one_worker_like_every_other_count() {
     std::fs::write(
         &path,
         "ch := Channel[int](0)\n\
-         fn f():\n    \
-             parallel:\n        \
-                 spawn:\n            \
-                     print(ch.recv())\n\
-         parallel:\n    \
-             spawn f()\n",
+         fn f() {\n    \
+             parallel {\n        \
+                 spawn {\n            \
+                     print(ch.recv())\n        }\n    }\n}\n\
+         parallel {\n    \
+             spawn f()\n}\n",
     )
     .expect("write nested-nursery deadlock fixture");
 
@@ -90,13 +90,13 @@ fn recovered_nested_nursery_deadlock_is_fatal_at_one_worker() {
     std::fs::write(
         &path,
         "ch := Channel[int](0)\n\
-         fn f():\n    \
-             parallel:\n        \
-                 spawn:\n            \
-                     v := ch.recv()\n\
-         r := recover:\n    \
-             parallel:\n        \
-                 spawn f()\n\
+         fn f() {\n    \
+             parallel {\n        \
+                 spawn {\n            \
+                     v := ch.recv()\n        }\n    }\n}\n\
+         r := recover {\n    \
+             parallel {\n        \
+                 spawn f()\n    }\n}\n\
          print(r)\n\
          print(\"still running\")\n",
     )

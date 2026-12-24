@@ -2,8 +2,10 @@
 import std.json
 import std.math
 
-fn read_decode() -> fn(str) -> int!:
+fn read_decode() -> fn(str) -> int! {
     return json.decode[int]
+}
 
-fn read_sqrt() -> fn(float) -> float:
+fn read_sqrt() -> fn(float) -> float {
     return math.sqrt
+}

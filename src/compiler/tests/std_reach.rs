@@ -108,14 +108,14 @@ const ROWS: &[Row] = &[
     },
     // the word names a fn of a module the program does not import: std.json's stays unreached
     Row {
-        src: "import std.http as h\nfn is_null() -> bool:\n    return h.text(200, \"\").status == 200\nprint(is_null())\n",
+        src: "import std.http as h\nfn is_null() -> bool {\n    return h.text(200, \"\").status == 200\n}\nprint(is_null())\n",
         module: &["std", "json"],
         kept: &[],
         skipped: &["is_null"],
     },
     // `json.decode[T]` reads std.json's `parse` slot, a name the program never spells
     Row {
-        src: "import std.json as json\nstruct P:\n    x: int\nmatch json.decode[P](\"{{\\\"x\\\": 1}}\"):\n    ?p: print(p.x)\n    !e: print(e)\n",
+        src: "import std.json as json\nstruct P {\n    x: int\n}\nmatch json.decode[P](\"{{\\\"x\\\": 1}}\") {\n    ?p: print(p.x)\n    !e: print(e)\n}\n",
         module: &["std", "json"],
         kept: &["parse"],
         skipped: &["is_null"],
@@ -211,7 +211,7 @@ fn a_std_import_compiles_only_the_reached_fns() {
 /// but never calls the default pays neither a checked body nor a proto.
 #[test]
 fn a_std_default_is_compiled_and_checked_only_when_spelled() {
-    let base = "import Sized from std.collections\nstruct S(Sized):\n    n: int\n    fn len(self) -> int:\n        return self.n\n";
+    let base = "import Sized from std.collections\nstruct S(Sized) {\n    n: int\n    fn len(self) -> int {\n        return self.n\n    }\n}\n";
     let cases: Vec<(String, Vec<&str>)> = vec![
         ("print(1)\n".to_string(), vec![]),
         (format!("{base}print(S(1).len())\n"), vec![]),
@@ -350,7 +350,7 @@ fn prelude_native_bodies_are_kept_only_when_named() {
         ),
         ("# int.from(true)\nprint(\"a.from\")\n", &[]),
         (
-            "import From from std.convert\nfn lift[T: From[bool]](b: bool) -> T:\n    return T.from(b)\nprint(lift[int](true))\n",
+            "import From from std.convert\nfn lift[T: From[bool]](b: bool) -> T {\n    return T.from(b)\n}\nprint(lift[int](true))\n",
             &["from"],
         ),
     ];

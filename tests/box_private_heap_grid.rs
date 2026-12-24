@@ -112,7 +112,7 @@ fn write_program(name: &str, src: &str) -> std::path::PathBuf {
 fn os_exit_inside_a_box_closure_exits_with_its_status() {
     for (kind, call) in [("Shared", "update"), ("RwShared", "write")] {
         let src = format!(
-            "import std.concurrency\nimport std.os\n\nfn leave(x: int) -> int:\n    print(\"inside\")\n    os.exit(3)\n    return x\n\ns := concurrency.{kind}(1)\nprint(\"before\")\ns.{call}(leave)\nprint(\"unreachable\")\n"
+            "import std.concurrency\nimport std.os\n\nfn leave(x: int) -> int {{\n    print(\"inside\")\n    os.exit(3)\n    return x\n}}\n\ns := concurrency.{kind}(1)\nprint(\"before\")\ns.{call}(leave)\nprint(\"unreachable\")\n"
         );
         let path = write_program(&format!("exit-{kind}"), &src);
         for threads in [Some("1"), Some("2"), None] {
@@ -133,7 +133,7 @@ fn os_exit_inside_a_box_closure_exits_with_its_status() {
 fn a_child_task_reading_the_box_inside_its_own_closure_is_a_deadlock_fault_not_a_hang() {
     for (kind, call) in [("Shared", "update"), ("RwShared", "write")] {
         let src = format!(
-            "import std.concurrency\n\nfn peek(w: concurrency.{kind}[int], out: concurrency.AtomicInt):\n    out.store(w.get())\n\nfn body(w: concurrency.{kind}[int], x: int) -> int:\n    out := concurrency.AtomicInt(0)\n    parallel:\n        spawn peek(w, out)\n    return x + out.load() + 1\n\nw := concurrency.{kind}(10)\nw.{call}(fn(x): body(w, x))\nprint(\"unreachable\")\n"
+            "import std.concurrency\n\nfn peek(w: concurrency.{kind}[int], out: concurrency.AtomicInt) {{\n    out.store(w.get())\n}}\n\nfn body(w: concurrency.{kind}[int], x: int) -> int {{\n    out := concurrency.AtomicInt(0)\n    parallel {{\n        spawn peek(w, out)\n    }}\n    return x + out.load() + 1\n}}\n\nw := concurrency.{kind}(10)\nw.{call}(fn(x): body(w, x))\nprint(\"unreachable\")\n"
         );
         let path = write_program(&format!("child-{kind}"), &src);
         for threads in [Some("1"), Some("2"), None] {
@@ -142,7 +142,7 @@ fn a_child_task_reading_the_box_inside_its_own_closure_is_a_deadlock_fault_not_a
             assert!(
                 r.stderr.contains(HEADER)
                     && r.stderr.contains("task 1: waiting for a nursery join at ")
-                    && r.stderr.contains("main.chz:8:5\n")
+                    && r.stderr.contains("main.chz:9:5\n")
                     && r.stderr
                         .contains(&format!("task 2: waiting for the {kind} guard at "))
                     && r.stderr.contains("main.chz:4:")
@@ -170,7 +170,7 @@ fn a_child_fault_cuts_its_owner_inside_a_box_closure() {
         ),
         (
             "nursery",
-            "    parallel:\n        spawn:\n            print(ch.recv())",
+            "    parallel {\n        spawn {\n            print(ch.recv())\n        }\n    }",
         ),
     ];
     let calls = [
@@ -182,7 +182,7 @@ fn a_child_fault_cuts_its_owner_inside_a_box_closure() {
     for (wname, wait) in waits {
         for (i, (kind, call)) in calls.into_iter().enumerate() {
             let src = format!(
-                "import std.concurrency\nch := Channel[int](0)\nstarted := Channel[int](1)\ninner := concurrency.Shared(0)\nfn park(x: int) -> int:\n    started.send(1)\n{wait}\n    return x\nfn nested(x: int) -> int:\n    inner.update(park)\n    return x\nw := concurrency.{kind}(0)\nparallel:\n    spawn:\n        _ := started.recv()\n        panic(\"boom\")\n    {call}\n    print(\"after\")\n"
+                "import std.concurrency\nch := Channel[int](0)\nstarted := Channel[int](1)\ninner := concurrency.Shared(0)\nfn park(x: int) -> int {{\n    started.send(1)\n{wait}\n    return x\n}}\nfn nested(x: int) -> int {{\n    inner.update(park)\n    return x\n}}\nw := concurrency.{kind}(0)\nparallel {{\n    spawn {{\n        _ := started.recv()\n        panic(\"boom\")\n    }}\n    {call}\n    print(\"after\")\n}}\n"
             );
             let path = write_program(&format!("cut-{wname}-{i}"), &src);
             for threads in [Some("1"), Some("2"), None] {
@@ -216,7 +216,7 @@ fn a_deadlock_inside_a_box_closure_is_judged_as_on_the_caller() {
         ("direct", "    _ := ch.recv()"),
         (
             "nursery",
-            "    parallel:\n        spawn:\n            _ := ch.recv()",
+            "    parallel {\n        spawn {\n            _ := ch.recv()\n        }\n    }",
         ),
     ];
     let calls = [
@@ -228,7 +228,7 @@ fn a_deadlock_inside_a_box_closure_is_judged_as_on_the_caller() {
     for (wname, wait) in waits {
         for (i, (kind, call)) in calls.into_iter().enumerate() {
             let src = format!(
-                "import std.concurrency\nch := Channel[int](0)\nch2 := Channel[int](0)\ninner := concurrency.Shared(0)\nfn park(x: int) -> int:\n{wait}\n    return x\nfn nested(x: int) -> int:\n    inner.update(park)\n    return x\nw := concurrency.{kind}(0)\nparallel:\n    spawn:\n        _ := ch2.recv()\n    {call}\n    print(\"after\")\n"
+                "import std.concurrency\nch := Channel[int](0)\nch2 := Channel[int](0)\ninner := concurrency.Shared(0)\nfn park(x: int) -> int {{\n{wait}\n    return x\n}}\nfn nested(x: int) -> int {{\n    inner.update(park)\n    return x\n}}\nw := concurrency.{kind}(0)\nparallel {{\n    spawn {{\n        _ := ch2.recv()\n    }}\n    {call}\n    print(\"after\")\n}}\n"
             );
             let path = write_program(&format!("dl-{wname}-{i}"), &src);
             for threads in [Some("1"), Some("2"), None] {
@@ -248,7 +248,7 @@ fn a_deadlock_inside_a_box_closure_is_judged_as_on_the_caller() {
 /// the payload must render with the cycle marker and exit 1; on the base binary it hung.
 #[test]
 fn a_fault_message_renders_a_box_cycle_and_terminates() {
-    let decl = "import Shared from std.concurrency\nstruct N(Error):\n    id: int\n    box: Shared[N?]\n    fn error(self) -> str:\n        return \"m\"\nfn f(n: N) -> int!N:\n    return !n\nb: Shared[N?] = Shared(None)\nn := N(1, b)\n";
+    let decl = "import Shared from std.concurrency\nstruct N(Error) {\n    id: int\n    box: Shared[N?]\n    fn error(self) -> str {\n        return \"m\"\n    }\n}\nfn f(n: N) -> int!N {\n    return !n\n}\nb: Shared[N?] = Shared(None)\nn := N(1, b)\n";
     let cyc = write_program(
         "cycle",
         &format!("{decl}b.set(?n)\nprint(\"stored\")\nx := f(n)?\nprint(\"unreachable\")\n"),
@@ -300,7 +300,7 @@ fn a_write_through_get_lands_and_does_not_warn() {
 fn a_guard_and_channel_cycle_gets_the_deadlock_verdict() {
     let path = write_program(
         "guard-chan-cycle",
-        "import Shared from std.concurrency\n\nfn take(ch: Channel[int], held: Channel[bool], n: int) -> int:\n    held.send(true)\n    v := ch.recv() else: panic(\"ch closed\")\n    return n + v\n\nfn holder(s: Shared[int], ch: Channel[int], held: Channel[bool]):\n    s.update(fn(n): take(ch, held, n))\n\nfn inc(n: int) -> int:\n    return n + 1\n\nfn sender(s: Shared[int], ch: Channel[int]):\n    s.update(inc)\n    ch.send(1)\n\ns := Shared(0)\nch := Channel[int](0)\nheld := Channel[bool](1)\nparallel:\n    spawn holder(s, ch, held)\n    spawn:\n        _ := held.recv()\n        sender(s, ch)\nprint(s.get())\n",
+        "import Shared from std.concurrency\n\nfn take(ch: Channel[int], held: Channel[bool], n: int) -> int {\n    held.send(true)\n    v := ch.recv() else: panic(\"ch closed\")\n    return n + v\n}\n\nfn holder(s: Shared[int], ch: Channel[int], held: Channel[bool]) {\n    s.update(fn(n): take(ch, held, n))\n}\n\nfn inc(n: int) -> int {\n    return n + 1\n}\n\nfn sender(s: Shared[int], ch: Channel[int]) {\n    s.update(inc)\n    ch.send(1)\n}\n\ns := Shared(0)\nch := Channel[int](0)\nheld := Channel[bool](1)\nparallel {\n    spawn holder(s, ch, held)\n    spawn {\n        _ := held.recv()\n        sender(s, ch)\n    }\n}\nprint(s.get())\n",
     );
     for threads in [Some("1"), Some("2"), None] {
         let r = chezzi(&["run", path.to_str().unwrap()], threads, 30);
@@ -352,7 +352,7 @@ fn a_hundred_thousand_dropped_boxes_do_not_grow_memory() {
     const SLACK_KB: i64 = 2 * 1024;
     let rss = |kind: &str| -> i64 {
         let src = format!(
-            "import std.concurrency\nfn churn():\n    for i in 0..100000:\n        b := concurrency.{kind}(i)\n        _ := b\nchurn()\nprint(\"done\")\n"
+            "import std.concurrency\nfn churn() {{\n    for i in 0..100000 {{\n        b := concurrency.{kind}(i)\n        _ := b\n    }}\n}}\nchurn()\nprint(\"done\")\n"
         );
         let path = write_program(&format!("rss-{kind}"), &src);
         (0..3)
@@ -382,7 +382,7 @@ fn a_hundred_thousand_dropped_boxes_do_not_grow_memory() {
 /// `dangling GcRef` panic).
 #[test]
 fn box_state_survives_gc_from_another_thread() {
-    let src = "import std.concurrency\n\nfn churn(n: int) -> int:\n    acc := 0\n    for i in 0..n:\n        xs := [i, i + 1, i + 2]\n        acc += xs.len()\n    return acc\n\ns := concurrency.Shared([[1, 2], [3, 4]])\nr := concurrency.RwShared({\"k\": [5, 6]})\ns.update(fn(x): x + [[7]])\nparallel:\n    spawn churn(3000)\n    spawn churn(3000)\nprint(s.get())\nprint(r.get())\n";
+    let src = "import std.concurrency\n\nfn churn(n: int) -> int {\n    acc := 0\n    for i in 0..n {\n        xs := [i, i + 1, i + 2]\n        acc += xs.len()\n    }\n    return acc\n}\n\ns := concurrency.Shared([[1, 2], [3, 4]])\nr := concurrency.RwShared({\"k\": [5, 6]})\ns.update(fn(x): x + [[7]])\nparallel {\n    spawn churn(3000)\n    spawn churn(3000)\n}\nprint(s.get())\nprint(r.get())\n";
     let path = write_program("box-gc-stress", src);
     let r = chezzi_env(
         &["run", path.to_str().unwrap()],

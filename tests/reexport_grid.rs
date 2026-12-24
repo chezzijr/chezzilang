@@ -10,48 +10,66 @@ mod grid_cell;
 use grid_cell::{Cell, Expect, run_grid};
 
 const LIB: &str = "\
-fn plain(x: int) -> int:
+fn plain(x: int) -> int {
     return x + 1
-fn kw(x: int, y: int = 2) -> int:
+}
+fn kw(x: int, y: int = 2) -> int {
     return x + y
-fn base() -> int:
+}
+fn base() -> int {
     return 40
-fn provided(x: int = base()) -> int:
+}
+fn provided(x: int = base()) -> int {
     return x
-fn rest(...xs: int) -> int:
+}
+fn rest(...xs: int) -> int {
     return xs.len()
-fn id[T](x: T) -> T:
+}
+fn id[T](x: T) -> T {
     return x
-protocol Zero:
+}
+protocol Zero {
     fn zero() -> Self
-struct W(Zero):
+}
+struct W(Zero) {
     n: int
-    fn zero() -> Self:
+    fn zero() -> Self {
         return W(n=0)
-fn mk[T: Zero]() -> T:
+    }
+}
+fn mk[T: Zero]() -> T {
     return T.zero()
-extern \"libc.so.6\":
+}
+extern \"libc.so.6\" {
     fn labs(x: int) -> int
+}
 LIMIT: const int = 5
 COUNT := 6
 LST := [1]
-struct S:
+struct S {
     x: int
-    fn up(self) -> int:
+    fn up(self) -> int {
         return self.x + 1
-    fn make() -> S:
+    }
+    fn make() -> S {
         return S(x=9)
-struct Box[T]:
+    }
+}
+struct Box[T] {
     v: T
-enum Color:
+}
+enum Color {
     Red
     Blue(int)
+}
 type Ints = List[int]
 type Same = S
-protocol Named:
+protocol Named {
     fn name(self) -> str
-fn a_box() -> Box[int]:
+}
+fn a_box() -> Box[int] {
     return Box(v=8)
+}
 ";
 
 struct Kind {
@@ -114,20 +132,20 @@ const KINDS: &[Kind] = &[
         header: "import a_box from lib\n",
         ..lib(
             "Box",
-            "b: {X}[int] = a_box()\nprint(b, {X}(v=\"s\"))\nmatch b:\n    {X}(v): print(v)\n",
+            "b: {X}[int] = a_box()\nprint(b, {X}(v=\"s\"))\nmatch b {\n    {X}(v): print(v)\n}\n",
             "Box(v=8) Box(v='s')\n8",
         )
     },
     lib(
         "Color",
-        "c: {X} = {X}.Blue(4)\nfor x in [c, {X}.Red]:\n    match x:\n        {X}.Red: print(\"red\")\n        {X}.Blue(n): print(n)\n",
+        "c: {X} = {X}.Blue(4)\nfor x in [c, {X}.Red] {\n    match x {\n        {X}.Red: print(\"red\")\n        {X}.Blue(n): print(n)\n    }\n}\n",
         "4\nred",
     ),
     lib("Ints", "xs: {X} = [1]\nprint(xs)\n", "[1]"),
     lib("Same", "s: {X} = {X}(x=2)\nprint(s)\n", "S(x=2)"),
     lib(
         "Named",
-        "struct Q({X}):\n    n: int\n    fn name(self) -> str:\n        return \"q\"\nfn g[T: {X}](t: T) -> str:\n    return t.name()\nv: {X} = Q(n=1)\nprint(g(Q(n=1)), v.name())\n",
+        "struct Q({X}) {\n    n: int\n    fn name(self) -> str {\n        return \"q\"\n    }\n}\nfn g[T: {X}](t: T) -> str {\n    return t.name()\n}\nv: {X} = Q(n=1)\nprint(g(Q(n=1)), v.name())\n",
         "q q",
     ),
     std_kind("std.math", "sqrt", "print({X}(16.0))\n", "4.0"),
@@ -155,19 +173,19 @@ const KINDS: &[Kind] = &[
     std_kind(
         "std.ffi",
         "int32",
-        "extern \"libc.so.6\":\n    fn abs(x: {X}) -> {X}\nprint(abs(-3))\n",
+        "extern \"libc.so.6\" {\n    fn abs(x: {X}) -> {X}\n}\nprint(abs(-3))\n",
         "3",
     ),
     std_kind(
         "std.iter",
         "Iterator",
-        "fn g() -> {X}[int]:\n    yield 1\nfor i in g():\n    print(i)\n",
+        "fn g() -> {X}[int] {\n    yield 1\n}\nfor i in g() {\n    print(i)\n}\n",
         "1",
     ),
     std_kind(
         "std.cmp",
         "Comparable",
-        "fn lt[T: {X}](a: T, b: T) -> bool:\n    return a < b\nprint(lt(1, 2))\n",
+        "fn lt[T: {X}](a: T, b: T) -> bool {\n    return a < b\n}\nprint(lt(1, 2))\n",
         "true",
     ),
     Kind {
@@ -175,7 +193,7 @@ const KINDS: &[Kind] = &[
         ..std_kind(
             "std.regex",
             "Match",
-            "fn text(m: {X}) -> str:\n    return m.text\nm := find(\"b+\", \"abb\").unwrap().unwrap()\nprint(text(m))\n",
+            "fn text(m: {X}) -> str {\n    return m.text\n}\nm := find(\"b+\", \"abb\").unwrap().unwrap()\nprint(text(m))\n",
             "bb",
         )
     },
@@ -261,7 +279,7 @@ fn kind_cells() -> Vec<Cell> {
 }
 
 fn rule_cells() -> Vec<Cell> {
-    const FRONT: &str = "import plain as _plain, S as _S from lib\nimport kw as other from lib\nimport util\nimport sub.deep\nfn use_it() -> int:\n    return _plain(_S(x=1).x)\n";
+    const FRONT: &str = "import plain as _plain, S as _S from lib\nimport kw as other from lib\nimport util\nimport sub.deep\nfn use_it() -> int {\n    return _plain(_S(x=1).x)\n}\n";
     const PRIVATE: &str = "'_plain' is private to module 'front'";
     const MODULE: &str = "'util' is a module that 'front' imports";
     let rows: &[(&str, &str, &str, Result<&str, &'static str>)] = &[
@@ -340,7 +358,7 @@ fn rule_cells() -> Vec<Cell> {
         ),
         (
             "own declaration beside an import",
-            "import plain from lib\nfn plain() -> int:\n    return 1\n",
+            "import plain from lib\nfn plain() -> int {\n    return 1\n}\n",
             "import front\n",
             Err("already imported"),
         ),
@@ -360,7 +378,7 @@ fn rule_cells() -> Vec<Cell> {
         (
             "a match on a re-exported enum",
             "import Color from lib\n",
-            "import front\nimport lib\nc: front.Color = lib.Color.Blue(3)\nmatch c:\n    lib.Color.Red: print(0)\n    front.Color.Blue(n): print(n)\n",
+            "import front\nimport lib\nc: front.Color = lib.Color.Blue(3)\nmatch c {\n    lib.Color.Red: print(0)\n    front.Color.Blue(n): print(n)\n}\n",
             Ok("3"),
         ),
     ];
@@ -371,7 +389,7 @@ fn rule_cells() -> Vec<Cell> {
                 ("lib.chz", LIB),
                 ("util.chz", "K := 1\n"),
                 ("sub/deep.chz", "K := 1\n"),
-                ("vals.chz", "V := 1\nfn bump():\n    V = V + 1\n"),
+                ("vals.chz", "V := 1\nfn bump() {\n    V = V + 1\n}\n"),
                 ("front.chz", *front),
                 ("main.chz", *main),
             ]

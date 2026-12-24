@@ -31,18 +31,18 @@ fn nested_nursery_owner_blocked_on_channel_op_completes_at_threads_1() {
     let path = dir.join("owner_blocked.chz");
     std::fs::write(
         &path,
-        "fn main():\n    \
+        "fn main() {\n    \
              out := Channel[int](0)\n    \
-             parallel:\n        \
-                 spawn:\n            \
+             parallel {\n        \
+                 spawn {\n            \
                      inner := Channel[int](0)\n            \
-                     parallel:\n                \
-                         spawn:\n                    \
-                             inner.send(1)\n                \
+                     parallel {\n                \
+                         spawn {\n                    \
+                             inner.send(1)\n                }\n                \
                          got_inner := inner.recv() else: panic(\"inner closed\")\n                \
-                         out.send(got_inner + 1)\n        \
+                         out.send(got_inner + 1)\n            }\n        }\n        \
                  got_out := out.recv() else: panic(\"out closed\")\n        \
-                 print(\"got {got_out}\")\n\
+                 print(\"got {got_out}\")\n    }\n}\n\
          main()\n",
     )
     .expect("write fixture");
@@ -94,241 +94,325 @@ fn a_recovered_inner_deadlock_is_fatal_at_threads_1() {
 /// The worker counts Tests A and B sweep; `None` removes `CHEZZI_THREADS` so the default runs.
 const WORKER_COUNTS: [Option<&str>; 5] = [Some("1"), Some("2"), Some("4"), Some("8"), None];
 
-const OWNER_BLOCKED: &str = r#"fn main():
+const OWNER_BLOCKED: &str = r#"fn main() {
     out := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             inner := Channel[int](0)
-            parallel:
-                spawn:
+            parallel {
+                spawn {
                     inner.send(1)
+                }
                 got_inner := inner.recv() else: panic("inner closed")
                 out.send(got_inner + 1)
+            }
+        }
         got_out := out.recv() else: panic("out closed")
         print("got {got_out}")
+    }
+}
 main()
 "#;
 
-const RECURSIVE: &str = r#"fn level(n: int, out: Channel[int]):
-    if n == 0:
+const RECURSIVE: &str = r#"fn level(n: int, out: Channel[int]) {
+    if n == 0 {
         out.send(1)
         return
+    }
     inner := Channel[int](0)
-    parallel:
+    parallel {
         spawn level(n - 1, inner)
         got_inner := inner.recv() else: panic("inner closed")
         out.send(got_inner + 1)
+    }
+}
 
-fn main():
+fn main() {
     out := Channel[int](0)
-    parallel:
+    parallel {
         spawn level(DEPTH, out)
         got_out := out.recv() else: panic("out closed")
         print("depth {got_out}")
+    }
+}
 main()
 "#;
 
-const RECOVERED: &str = r#"fn main():
+const RECOVERED: &str = r#"fn main() {
     ch := Channel[int](0)
     out := Channel[int](0)
-    parallel:
-        spawn:
-            r := recover:
-                parallel:
-                    spawn:
+    parallel {
+        spawn {
+            r := recover {
+                parallel {
+                    spawn {
                         _ := ch.recv()
-            match r:
+                    }
+                }
+            }
+            match r {
                 ?_: print("inner ok")
                 !e: print("inner err")
+            }
             got_out := out.recv() else: panic("out closed")
             print("task got {got_out}")
-        spawn:
+        }
+        spawn {
             out.send(1)
+        }
+    }
     print("done")
+}
 main()
 "#;
 
-const RECOVERED_SWAPPED: &str = r#"fn main():
+const RECOVERED_SWAPPED: &str = r#"fn main() {
     ch := Channel[int](0)
     out := Channel[int](0)
-    parallel:
-        spawn:
-            r := recover:
-                parallel:
-                    spawn:
+    parallel {
+        spawn {
+            r := recover {
+                parallel {
+                    spawn {
                         _ := ch.recv()
-            match r:
+                    }
+                }
+            }
+            match r {
                 ?_: print("inner ok")
                 !e: print("inner err")
+            }
             out.send(1)
-        spawn:
+        }
+        spawn {
             got_out := out.recv() else: panic("out closed")
             print("task got {got_out}")
+        }
+    }
     print("done")
+}
 main()
 "#;
 
-const LATE_FEED: &str = r#"fn main():
+const LATE_FEED: &str = r#"fn main() {
     started := Channel[int](0)
     gate := Channel[int](0)
-    parallel:
-        spawn:
-            parallel:
-                spawn:
+    parallel {
+        spawn {
+            parallel {
+                spawn {
                     got_gate := gate.recv() else: panic("gate closed")
                     print("inner got {got_gate}")
+                }
                 started.send(1)
+            }
+        }
         _ := started.recv()
-        spawn:
+        spawn {
             gate.send(5)
             print("late sibling done")
+        }
+    }
     print("done")
+}
 main()
 "#;
 
-const LATE_RECOVER: &str = r#"fn main():
+const LATE_RECOVER: &str = r#"fn main() {
     ch := Channel[int](0)
     out := Channel[int](0)
     started := Channel[int](0)
-    parallel:
-        spawn:
-            r := recover:
-                parallel:
-                    spawn:
+    parallel {
+        spawn {
+            r := recover {
+                parallel {
+                    spawn {
                         _ := ch.recv()
+                    }
                     started.send(1)
-            match r:
+                }
+            }
+            match r {
                 ?_: print("inner ok")
                 !e: print("inner err")
+            }
             got_out := out.recv() else: panic("out closed")
             print("task got {got_out}")
+        }
         _ := started.recv()
-        spawn:
+        spawn {
             out.send(1)
+        }
+    }
     print("done")
+}
 main()
 "#;
 
-const NOFEED: &str = r#"fn main():
+const NOFEED: &str = r#"fn main() {
     out := Channel[int](0)
     never := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             inner := Channel[int](0)
-            parallel:
-                spawn:
+            parallel {
+                spawn {
                     _ := never.recv()
+                }
                 got_inner := inner.recv() else: panic("inner closed")
                 out.send(got_inner + 1)
+            }
+        }
         got_out := out.recv() else: panic("out closed")
         print("got {got_out}")
+    }
+}
 main()
 "#;
 
-const RECSTUCK: &str = r#"fn main():
+const RECSTUCK: &str = r#"fn main() {
     ch := Channel[int](0)
     out := Channel[int](0)
-    parallel:
-        spawn:
-            r := recover:
-                parallel:
-                    spawn:
+    parallel {
+        spawn {
+            r := recover {
+                parallel {
+                    spawn {
                         _ := ch.recv()
-            match r:
+                    }
+                }
+            }
+            match r {
                 ?_: print("inner ok")
                 !e: print("inner err")
+            }
             print("after recover")
             got_out := out.recv() else: panic("out closed")
             print("task got {got_out}")
+        }
+    }
     print("done")
+}
 main()
 "#;
 
 /// TICKET-112 — a task joining a nested nursery whose only child is genuinely deadlocked, while two
 /// cousin nurseries feed each other only after that join returns: at `CHEZZI_THREADS>=2` the private
 /// nested sched's open body used to veto the genuine deadlock's own fault, hanging the whole run.
-const COUSIN_FED: &str = r#"fn main():
+const COUSIN_FED: &str = r#"fn main() {
     never := Channel[int](0)
     x := Channel[int](0)
     y := Channel[int](0)
-    parallel:
-        spawn:
-            r := recover:
-                parallel:
-                    spawn:
+    parallel {
+        spawn {
+            r := recover {
+                parallel {
+                    spawn {
                         _ := never.recv()
-            match r:
+                    }
+                }
+            }
+            match r {
                 ?_: print("inner ok")
                 !e: print("inner err")
+            }
             x.send(1)
-        spawn:
-            parallel:
-                spawn:
+        }
+        spawn {
+            parallel {
+                spawn {
                     got_x := x.recv() else: panic("x closed")
                     y.send(got_x + 1)
+                }
                 got_y := y.recv() else: panic("y closed")
                 print("F got {got_y}")
+            }
+        }
+    }
     print("done")
+}
 main()
 "#;
 
 /// TICKET-135 (W14-39) — task A's nested nursery child panics while task B's nested nursery child
 /// is parked on a channel that only A's tail would feed.
-const PANIC_COUSIN: &str = r#"fn main():
+const PANIC_COUSIN: &str = r#"fn main() {
     x := Channel[int](0)
     y := Channel[int](0)
-    parallel:
-        spawn:
-            parallel:
-                spawn:
+    parallel {
+        spawn {
+            parallel {
+                spawn {
                     panic("boom")
+                }
+            }
             x.send(1)
-        spawn:
-            parallel:
-                spawn:
+        }
+        spawn {
+            parallel {
+                spawn {
                     got_x := x.recv() else: panic("x closed")
                     y.send(got_x + 1)
+                }
                 got_y := y.recv() else: panic("y closed")
                 print("F got {got_y}")
+            }
+        }
+    }
     print("done")
+}
 main()
 "#;
 
 /// TICKET-135 (W14-39) — as `PANIC_COUSIN`, but B's nested nursery body parks on its own channel.
-const PANIC_BODY_PARKED: &str = r#"fn main():
+const PANIC_BODY_PARKED: &str = r#"fn main() {
     x := Channel[int](0)
     y := Channel[int](0)
-    parallel:
-        spawn:
-            parallel:
-                spawn:
+    parallel {
+        spawn {
+            parallel {
+                spawn {
                     panic("boom")
-        spawn:
-            parallel:
-                spawn:
+                }
+            }
+        }
+        spawn {
+            parallel {
+                spawn {
                     _ := x.recv()
+                }
                 _ := y.recv()
+            }
+        }
+    }
     print("done")
+}
 main()
 "#;
 
 /// TICKET-112 — a genuine nested deadlock whose outer body sits at its own join (not a channel
 /// recv), a third shape of the same open-body-veto defect.
-const NOFEED_JOIN: &str = r#"fn main():
+const NOFEED_JOIN: &str = r#"fn main() {
     out := Channel[int](0)
     never := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             inner := Channel[int](0)
-            parallel:
-                spawn:
+            parallel {
+                spawn {
                     _ := never.recv()
+                }
                 got_inner := inner.recv() else: panic("inner closed")
                 out.send(got_inner + 1)
-        spawn:
+            }
+        }
+        spawn {
             got_out := out.recv() else: panic("out closed")
             print("got {got_out}")
+        }
+    }
     print("done")
+}
 main()
 "#;
 
@@ -336,88 +420,119 @@ main()
 /// only child is genuinely deadlocked. Traces the same defect on the Executor path.
 const EXEC_NESTED: &str = r#"import Executor from std.concurrency.executor
 
-fn job():
+fn job() {
     never := Channel[int](0)
     x := Channel[int](0)
-    r := recover:
-        parallel:
-            spawn:
-                parallel:
-                    spawn:
-                        parallel:
-                            spawn:
+    r := recover {
+        parallel {
+            spawn {
+                parallel {
+                    spawn {
+                        parallel {
+                            spawn {
                                 _ := never.recv()
+                            }
+                        }
+                    }
                     _ := x.recv()
-    match r:
+                }
+            }
+        }
+    }
+    match r {
         ?_: print("job ok")
         !e: print("job err")
+    }
+}
 
-fn main():
+fn main() {
     ex := Executor.new(1)
     ex.submit(fn(_): job())
     ex.shutdown()
     print("done")
+}
 main()
 "#;
 
 const DD6: &str = r#"ch := Channel[int](0)
-fn f():
-    parallel:
-        spawn:
+fn f() {
+    parallel {
+        spawn {
             got_ch := ch.recv() else: panic("ch closed")
             print(got_ch)
-parallel:
+        }
+    }
+}
+parallel {
     spawn f()
+}
 "#;
 
-const DD6_FED: &str = r#"fn f(ch: Channel[int]):
-    parallel:
-        spawn:
+const DD6_FED: &str = r#"fn f(ch: Channel[int]) {
+    parallel {
+        spawn {
             got_ch := ch.recv() else: panic("ch closed")
             print("f got {got_ch}")
+        }
+    }
+}
 
-fn main():
+fn main() {
     ch := Channel[int](0)
-    parallel:
+    parallel {
         spawn f(ch)
         ch.send(7)
+    }
     print("done")
+}
 main()
 "#;
 
-const RET_FED: &str = r#"fn f(ch: Channel[int]) -> int:
-    parallel:
-        spawn:
+const RET_FED: &str = r#"fn f(ch: Channel[int]) -> int {
+    parallel {
+        spawn {
             got_ch := ch.recv() else: panic("ch closed")
             print("f got {got_ch}")
+        }
+    }
     return 3
+}
 
-fn main():
+fn main() {
     ch := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             print("f returned {f(ch)}")
+        }
         ch.send(7)
+    }
     print("done")
+}
 main()
 "#;
 
-const TRY_FED: &str = r#"fn g(ch: Channel[int]) -> int!str:
-    parallel:
-        spawn:
+const TRY_FED: &str = r#"fn g(ch: Channel[int]) -> int!str {
+    parallel {
+        spawn {
             got_ch := ch.recv() else: panic("ch closed")
             print("g got {got_ch}")
+        }
+    }
     r: int!str = !"bail"
     v := r?
     return ?v
+}
 
-fn main():
+fn main() {
     ch := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             print("g -> {g(ch)}")
+        }
         ch.send(7)
+    }
     print("done")
+}
 main()
 "#;
 

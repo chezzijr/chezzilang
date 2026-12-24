@@ -1,16 +1,19 @@
 ## 8. Enums & pattern matching
 
 ```chezzi
-enum Shape:
+enum Shape {
     Circle(int)         # variants may carry data
     Square(int)
     Point               # ...or not
+}
 
-fn area(s: Shape) -> float:
-    match s:                          # match is exhaustive — compiler checks all variants
-        Shape.Circle(r): return 3.14 * (r * r).to_float()
-        Shape.Square(n): return (n * n).to_float()
-        Shape.Point:     return 0.0
+fn area(s: Shape) -> float {
+    match s {                          # match is exhaustive — compiler checks all variants
+        Shape.Circle(r) { return 3.14 * (r * r).to_float() }
+        Shape.Square(n) { return (n * n).to_float() }
+        Shape.Point { return 0.0 }
+    }
+}
 ```
 
 An enum body takes one variant per line: `enum E:` then `A B` is a parse error naming the token after
@@ -27,14 +30,17 @@ annotation, and are erased (a `Tree[int]` and a `Tree[str]` share one runtime sh
 (`[T: Comparable]`) and several parameters (`Either[A, B]`) work.
 
 ```chezzi
-enum Tree[T]:
+enum Tree[T] {
     Leaf
     Node(T, Self, Self)   # `Self` is Tree[T] — same as `Tree[T], Tree[T]`
+}
 
-fn sum(t: Tree[int]) -> int:
-    match t:
-        Tree.Leaf:          return 0
-        Tree.Node(v, l, r): return sum(l) + v + sum(r)   # v is int — T substituted in the match
+fn sum(t: Tree[int]) -> int {
+    match t {
+        Tree.Leaf { return 0 }
+        Tree.Node(v, l, r) { return sum(l) + v + sum(r) }   # v is int — T substituted in the match
+    }
+}
 ```
 
 Explicit type args go **on the type**, not the variant (the declaration-site rule, §7b):
@@ -53,20 +59,25 @@ struct methods do. There is no `derive`. A `test fn` is not allowed in an enum b
 struct-only).
 
 ```chezzi
-enum Light:
+enum Light {
     Red
     Yellow
     Green
-    fn cost(self) -> int:           # method matching on self
-        match self:
-            Light.Red:    return 0
-            Light.Yellow: return 1
-            Light.Green:  return 2
-    fn next(self) -> Light:         # a method may return a new variant
-        match self:
-            Light.Red:    return Light.Green
-            Light.Yellow: return Light.Red
-            Light.Green:  return Light.Yellow
+    fn cost(self) -> int {           # method matching on self
+        match self {
+            Light.Red { return 0 }
+            Light.Yellow { return 1 }
+            Light.Green { return 2 }
+        }
+    }
+    fn next(self) -> Light {         # a method may return a new variant
+        match self {
+            Light.Red { return Light.Green }
+            Light.Yellow { return Light.Red }
+            Light.Green { return Light.Yellow }
+        }
+    }
+}
 
 print(Light.Green.cost())           # 2
 print(Light.Red.next().cost())      # 2
@@ -81,10 +92,11 @@ that names the enum (unless imported, §12 "Variant import"). Two enums may shar
 ```chezzi
 p: Shape = Shape.Point          # qualified value
 c: Shape = Shape.Circle(2)      # qualified constructor
-match s:
+match s {
     Shape.Circle(r): r * r
     Shape.Square(n): n * n
     Shape.Point:     0
+}
 ```
 
 A `match` arm may use `module.Enum.Variant`, so an enum from a whole-module `import geo` matches
@@ -94,14 +106,17 @@ without a named import:
 import geo
 import geo as g                  # an `as` alias works as the binder too
 c := geo.Color.Red
-match c:
+match c {
     geo.Color.Red:      print("red")
     geo.Color.Green:    print("green")
-match c:
+}
+match c {
     g.Color.Red:        print("R")    # aliased binder
     g.Color.Green:      print("G")
-match shp:
+}
+match shp {
     geo.Shape.Circle(r): r * r        # payload bindings work as usual
+}
 ```
 
 The binder is the module name (last path segment or `as` alias), or its full path after an
@@ -111,9 +126,10 @@ owns the enum. `module.Variant` without the enum name is not accepted.
 `match` also works on `T!E`/`T?`:
 
 ```chezzi
-match safe_div(10, 2):
+match safe_div(10, 2) {
     ?v:  print("got {v}")
     !e: print("failed: {e}")
+}
 ```
 
 ### Patterns
@@ -137,19 +153,22 @@ it does not bind).
 (CPython: `patterns may only match literals`); compare in a guard. A raw `r"{x}"` keeps its braces.
 
 ```chezzi
-match point:                  # tuple scrutinee
+match point {                  # tuple scrutinee
     (0, 0):  "origin"
     (0, y):  "on the y axis"
     (x, y):  "at {x},{y}"     # an all-binding tuple arm is irrefutable (exhaustive)
+}
 
-match maybe_pair:             # nested: a tuple inside ...
+match maybe_pair {             # nested: a tuple inside ...
     None:         print("none")
     ?((a, b)): print(a + b)
+}
 
-match nested:                 # nested nullary variant — the bare `None` MATCHES (not binds)
+match nested {                 # nested nullary variant — the bare `None` MATCHES (not binds)
     ?None:    "inner none"
     ?(?v): "value {v}"
     None:          "outer none"
+}
 ```
 
 **Struct patterns** bind fields by position, in declaration order, with the struct's own name as the
@@ -158,17 +177,20 @@ patterns nest (`Line(Point(x, y), _)`), instantiate generics (`Box(v)` on a `Box
 and take refutable literal fields (`Point(0, y)`, which needs a `_` or a catch-all binding after it):
 
 ```chezzi
-struct Point:
+struct Point {
     x: int
     y: int
+}
 
-match p:
+match p {
     Point(x, y): "at {x},{y}"       # single all-binding arm — exhaustive, no `_`
+}
 
-match p:
+match p {
     Point(0, 0): "origin"
     Point(0, y): "on the y axis"
     rest:        "at {rest.x},{rest.y}"   # a bare name binds the WHOLE struct value (catch-all)
+}
 ```
 
 - A bare non-variant name is a whole-value catch-all on any scrutinee: `match (1, 2): (0, y): ..;
@@ -187,10 +209,12 @@ arm and in sub-positions (`(1 | 2, x)`, `?(1 | 2)`). Every alternative binds the
 unifiable types:
 
 ```chezzi
-match c:
+match c {
     Color.Red | Color.Green | Color.Blue: "primary"   # a full enum or-pattern is exhaustive WITHOUT a `_`
-match shape:
+}
+match shape {
     Shape.Circle(a) | Shape.Square(a): a        # both alternatives bind `a` (same type)
+}
 ```
 
 `true | false` does not close the bool domain; keep a `_` (int/float/str/bool literal domains are always open).
@@ -220,19 +244,21 @@ cannot rescue it. Literal/range/`_`/binding patterns are allowed there. A mixed 
 `"b"`) is rejected. Annotate the parameter (`fn(x: (E, int)): …`).
 
 ```chezzi
-match n:
+match n {
     x if x < 0: "neg"
     0:          "zero"
     _:          "pos"         # required: guarded arms don't close the match
+}
 ```
 
 **Range patterns** (`start..end:`) match an int in `start <= v < end` (int-only, refutable, need a `_`):
 
 ```chezzi
-match score:
+match score {
     0..60:  "F"
     60..90: "B"
     _:      "A"
+}
 ```
 
 The range must be non-empty: `5..1`, `3..3`, `0..-5` are the compile error `empty range pattern`
@@ -240,10 +266,11 @@ The range must be non-empty: `5..1`, `3..3`, `0..-5` are the compile error `empt
 `-10..5`). A range is int-only: a float bound (`1.5..2.5:`) is a parse error.
 
 ```chezzi
-match temp:
+match temp {
     -3:       "exactly minus three"
     -10..-5:  "cold"
     _:        "warm"
+}
 ```
 
 ### Patterns compare the tag and bind inside it
@@ -273,19 +300,21 @@ is rejected unless imported (§12 "Variant import"): write `Color.Red`.
 
 ```chezzi
 LIMIT: const int = 3
-match n:
+match n {
     x if x == LIMIT: print("at the limit")   # compare with a guard
     other: print(other)                       # a new name binds the whole value
+}
 ```
 
 ### `match` and `if` as expressions
 
 ```chezzi
 # match-expression: multiline, exhaustive, each arm body is a single value-expression
-label := match shape:
+label := match shape {
     Shape.Circle(r): "round"
     Shape.Square(n): "boxy"
     Shape.Point:     "dot"
+}
 
 # if-expression: inline, ternary-style — `else` is REQUIRED
 sign := if n > 0: "pos" else: "neg"

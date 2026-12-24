@@ -7,71 +7,90 @@
 import Atomic from std.concurrency
 import std.math
 
-extern "libm.so.6":
+extern "libm.so.6" {
     fn cos(x: float) -> float
+}
 
-struct P(Named):
+struct P(Named) {
     n: str
-    fn name(self) -> str:
+    fn name(self) -> str {
         return self.n
-    fn mk(n: str) -> P:
+    }
+    fn mk(n: str) -> P {
         return P(n)
+    }
+}
 
-fn idt[T](v: T) -> T:
+fn idt[T](v: T) -> T {
     return v
+}
 
 type PA = P
 
-protocol Named:
+protocol Named {
     fn name(self) -> str
+}
 
-fn plainf(n: int) -> int:
+fn plainf(n: int) -> int {
     return n
+}
 
-test fn static_method_bound_then_reread_is_equal():
+test fn static_method_bound_then_reread_is_equal() {
     m := P.mk
     assert m == P.mk
+}
 
-test fn static_method_read_twice_is_equal():
+test fn static_method_read_twice_is_equal() {
     assert P.mk == P.mk
+}
 
-test fn instance_method_through_type_is_equal():
+test fn instance_method_through_type_is_equal() {
     x := P.name
     assert x == P.name
+}
 
-test fn turbofish_instantiation_is_equal():
+test fn turbofish_instantiation_is_equal() {
     assert idt[int] == idt[int]
+}
 
-test fn path_value_ne_is_false():
+test fn path_value_ne_is_false() {
     m := P.mk
     assert not (m != P.mk)
+}
 
-fn plaing(n: int) -> int:
+fn plaing(n: int) -> int {
     return n
+}
 
-fn adder(k: int) -> fn(int) -> int:
-    fn add(n: int) -> int:
+fn adder(k: int) -> fn(int) -> int {
+    fn add(n: int) -> int {
         return n + k
+    }
     return add
+}
 
 # Must still fail: one value per fn, not one value per signature, and a nested fn stays a fresh
 # closure per call (CPython `outer() == outer()` -> False).
-test fn distinct_fns_and_per_call_closures_stay_unequal():
+test fn distinct_fns_and_per_call_closures_stay_unequal() {
     assert plainf != plaing
     assert not (adder(1) == adder(1))
+}
 
-fn cell(bad: List[str], name: str, ok: bool):
-    if not ok:
+fn cell(bad: List[str], name: str, ok: bool) {
+    if not ok {
         bad.push(name)
+    }
+}
 
-fn param_cells[T: Named](bad: List[str], v: T):
+fn param_cells[T: Named](bad: List[str], v: T) {
     cell(bad, "T.name read twice", T.name == T.name)
     g := T.name
     cell(bad, "T.name bound then re-read", g == T.name)
     cell(bad, "T.name !=", not (g != T.name))
+}
 
 # Every path kind x {read twice, bound then re-read, !=}, every read in the current heap.
-fn local_cells() -> List[str]:
+fn local_cells() -> List[str] {
     bad: List[str] = []
     cell(bad, "plain fn read twice", plainf == plainf)
     a1 := plainf
@@ -103,50 +122,61 @@ fn local_cells() -> List[str]:
     cell(bad, "extern fn bound then re-read", a8 == cos)
     cell(bad, "extern fn !=", not (a8 != cos))
     return bad
+}
 
-test fn grid_a_path_value_read_in_one_heap_is_one_value():
+test fn grid_a_path_value_read_in_one_heap_is_one_value() {
     bad := local_cells()
     assert bad.len() == 0, "red cells: {bad}"
+}
 
 # A spawned task reads its globals as the run's one copy (M3.1).
-test fn grid_a_path_value_read_inside_a_spawned_task_is_one_value():
+test fn grid_a_path_value_read_inside_a_spawned_task_is_one_value() {
     r := Channel[List[str]](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             r.send(local_cells())
+        }
+    }
     bad := r.recv() else: panic("r closed")
     assert bad.len() == 0, "red cells: {bad}"
+}
 
 # A captured value crosses into the task by handle (CPython threads: True).
-test fn grid_a_path_value_captured_into_a_spawned_task_is_one_value():
+test fn grid_a_path_value_captured_into_a_spawned_task_is_one_value() {
     f := plainf
     i := idt[int]
     m := P.mk
     x := P.name
     pa := PA.mk
     r := Channel[List[bool]](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             r.send([f == plainf, i == idt[int], m == P.mk, x == P.name, pa == P.mk, m != P.mk])
+        }
+    }
     got := r.recv() else: panic("r closed")
     assert got == [true, true, true, true, true, false], "plain, turbofish, static, instance, alias, !=: {got}"
+}
 
-test fn grid_a_path_value_through_a_channel_or_an_atomic_is_one_value():
+test fn grid_a_path_value_through_a_channel_or_an_atomic_is_one_value() {
     ch := Channel[fn(str) -> P](1)
     ch.send(P.mk)
     got := ch.recv() else: panic("ch closed")
     at := Atomic[fn(str) -> P](P.mk)
     res := [got == P.mk, at.load() == P.mk, at.load() == at.load()]
     assert res == [true, true, true], "channel, atomic, atomic twice: {res}"
+}
 
 # A native std fn and an extern fn cross like a path value (CPython threads and queue: True).
-test fn grid_a_native_or_extern_fn_after_a_crossing_is_one_value():
+test fn grid_a_native_or_extern_fn_after_a_crossing_is_one_value() {
     s := math.sqrt
     c := cos
     r := Channel[List[bool]](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             r.send([s == math.sqrt, c == cos, s != math.sqrt])
+        }
+    }
     ch := Channel[fn(float) -> float](2)
     ch.send(math.sqrt)
     ch.send(cos)
@@ -157,3 +187,4 @@ test fn grid_a_native_or_extern_fn_after_a_crossing_is_one_value():
     c2 := ch.recv() else: panic("ch closed")
     got := rv + [c1 == math.sqrt, c2 == cos, an.load() == math.sqrt, an.load() == an.load(), ac.load() == cos, ac.load() == ac.load()]
     assert got == [true, true, false, true, true, true, true, true, true], "captured native, captured extern, !=, channel native, channel extern, atomic native, atomic native twice, atomic extern, atomic extern twice: {got}"
+}

@@ -171,13 +171,17 @@ fn one_collection_marks_every_root_source_and_frees_the_rest() {
 #[test]
 fn a_task_start_under_a_cap_does_not_force_a_stop() {
     let src = "xs: List[List[int]] = []
-for i in 0..200000:
+for i in 0..200000 {
     xs.push([i])
-fn work(i: int) -> int:
+}
+fn work(i: int) -> int {
     return i
-parallel:
-    for i in 0..2000:
+}
+parallel {
+    for i in 0..2000 {
         spawn work(i)
+    }
+}
 print(xs.len())
 ";
     let program = crate::compiler::compile_source(src).expect("compile");

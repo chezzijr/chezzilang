@@ -35,14 +35,17 @@
 # these are compile-time REJECTIONS, not runtime behavior this suite pins).
 
 import Comparable, Eq from std.cmp
-protocol Sized_:
+protocol Sized_ {
     fn size(self) -> int
+}
 
 # `Tag` has no `compare` — the "uncomparable" witness, Go's slice-holding `Tag` twin.
-struct Tag(Sized_):
+struct Tag(Sized_) {
     n: int
-    fn size(self) -> int:
+    fn size(self) -> int {
         return self.n
+    }
+}
 
 # `Box[T]`'s `eq` genuinely USES the `Comparable` bound (not `self.val == other.val`, which would
 # fall back to structural equality and give the same answer without proving dispatch). The `eq` body
@@ -52,13 +55,16 @@ struct Tag(Sized_):
 # dispatch really reaches the WITNESS's `eq` rather than silently falling back to structural `Box`
 # equality: two `Box`es differing only in `tag` must compare EQUAL, which plain field-by-field
 # comparison would get wrong.
-struct Box[T](Eq, Sized_):
+struct Box[T](Eq, Sized_) {
     val: T
     tag: str
-    fn eq(self, other: Box[T]) -> bool where T: Comparable:
+    fn eq(self, other: Box[T]) -> bool where T: Comparable {
         return self.val.compare(other.val) == 0
-    fn size(self) -> int:
+    }
+    fn size(self) -> int {
         return 1
+    }
+}
 
 # ---- positive control: `Box[int]`'s witness DOES satisfy `Comparable` (int has it intrinsically) —
 # the same protocol-typed `==` must give the right answer and must NOT fault. `b` differs from `a`
@@ -66,28 +72,31 @@ struct Box[T](Eq, Sized_):
 # not just an agreement-with-structural-equality coincidence: a silently-stopped dispatch that fell
 # back to structural `Box` equality would call `a == b` FALSE (tag differs) and fail this assertion.
 
-test fn protocol_typed_operator_eq_succeeds_on_a_satisfied_witness():
+test fn protocol_typed_operator_eq_succeeds_on_a_satisfied_witness() {
     a: Sized_ = Box(5, "a")
     b: Sized_ = Box(5, "different-tag")
     c: Sized_ = Box(6, "a")
     assert (a == b) == true, "eq ignores tag and agrees only on val — disagrees with structural equality"
     assert (a == c) == false, "distinct val compares unequal regardless of tag"
+}
 
-test fn protocol_typed_contains_succeeds_on_a_satisfied_witness():
+test fn protocol_typed_contains_succeeds_on_a_satisfied_witness() {
     a: Sized_ = Box(5, "a")
     b: Sized_ = Box(5, "different-tag")
     c: Sized_ = Box(6, "a")
     xs: List[Sized_] = [a]
     assert xs.contains(b) == true, "membership dispatches through the same eq the operator does"
     assert xs.contains(c) == false
+}
 
 # ---- the CRITICAL fix: a `[T: Eq]` bound now agrees with the bare `==` over a protocol-typed value
 # ---- (previously `check` rejected it — "does not satisfy Eq" — while `==` compiled and ran)
 
-fn generic_eq[T: Eq](a: T, b: T) -> bool:
+fn generic_eq[T: Eq](a: T, b: T) -> bool {
     return a == b
+}
 
-test fn a_generic_eq_bound_agrees_with_the_bare_operator_on_a_protocol_typed_value():
+test fn a_generic_eq_bound_agrees_with_the_bare_operator_on_a_protocol_typed_value() {
     a: Sized_ = Tag(1)
     b: Sized_ = Tag(2)
     assert (a == b) == false
@@ -95,3 +104,4 @@ test fn a_generic_eq_bound_agrees_with_the_bare_operator_on_a_protocol_typed_val
     c: Sized_ = Tag(1)
     d: Sized_ = Tag(1)
     assert generic_eq(c, d) == true
+}

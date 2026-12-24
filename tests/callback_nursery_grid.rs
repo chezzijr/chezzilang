@@ -71,11 +71,11 @@ fn miss(src: &str, threads: &str, want: &str) -> Option<String> {
 const OPS: [(&str, &str); 5] = [
     (
         "nursery",
-        "    c := AtomicInt(0)\n    parallel:\n        for _ in 0..4:\n            spawn one(c)\n    return x + c.load()\n",
+        "    c := AtomicInt(0)\n    parallel {\n        for _ in 0..4 {\n            spawn one(c)\n        }\n    }\n    return x + c.load()\n",
     ),
     (
         "child_recv",
-        "    ch := Channel[int]()\n    v := 0\n    parallel:\n        spawn give(ch)\n        v = must(ch.recv())\n    return x + v\n",
+        "    ch := Channel[int]()\n    v := 0\n    parallel {\n        spawn give(ch)\n        v = must(ch.recv())\n    }\n    return x + v\n",
     ),
     (
         "submit_get",
@@ -161,18 +161,24 @@ const CALLERS: [usize; 3] = [1, 3, 8];
 const PRELUDE: &str =
     "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 import std.time
-fn one(c: AtomicInt):
+fn one(c: AtomicInt) {
     c.add(1)
-fn give(ch: Channel[int]):
+}
+fn give(ch: Channel[int]) {
     ch.send(4)
-fn four() -> int:
+}
+fn four() -> int {
     return 4
-fn add4(y: int) -> int:
+}
+fn add4(y: int) -> int {
     return y + 4
-fn must(r: int!) -> int:
-    match r:
-        ?v: return v
+}
+fn must(r: int!) -> int {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
+    }
+}
 ";
 
 /// One grid program and the value it must print.
@@ -180,12 +186,14 @@ fn program(op: &str, kind: &Kind, callers: usize) -> (String, String) {
     let driver = if callers == 1 {
         "caller(b, t, q)\n".to_string()
     } else {
-        format!("parallel:\n    for _ in 0..{callers}:\n        spawn caller(b, t, q)\n")
+        format!(
+            "parallel {{\n    for _ in 0..{callers} {{\n        spawn caller(b, t, q)\n    }}\n}}\n"
+        )
     };
     let src = format!(
-        "{PRELUDE}fn body(x: int, q: RwShared[int]) -> int:\n{op}\
-         fn via_defer(t: AtomicInt, q: RwShared[int]):\n    defer:\n        t.add(body(0, q))\n\
-         fn caller(b: {ty}, t: AtomicInt, q: RwShared[int]):\n    for _ in 0..{ROUNDS}:\n{call}\
+        "{PRELUDE}fn body(x: int, q: RwShared[int]) -> int {{\n{op}}}\n\
+         fn via_defer(t: AtomicInt, q: RwShared[int]) {{\n    defer {{\n        t.add(body(0, q))\n    }}\n}}\n\
+         fn caller(b: {ty}, t: AtomicInt, q: RwShared[int]) {{\n    for _ in 0..{ROUNDS} {{\n{call}    }}\n}}\n\
          b := {ctor}\nt := AtomicInt(0)\nq := RwShared(0)\n{driver}print({result})\n",
         ty = kind.box_ty,
         call = kind.call,
@@ -230,36 +238,42 @@ fn grid_every_op_in_every_callback_from_every_caller_shape() {
 
 const NEST: &str =
     "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
-fn one(c: AtomicInt):
+fn one(c: AtomicInt) {
     c.add(1)
-fn body(x: int) -> int:
+}
+fn body(x: int) -> int {
     c := AtomicInt(0)
-    parallel:
-        for _ in 0..4:
+    parallel {
+        for _ in 0..4 {
             spawn one(c)
+        }
+    }
     return x + c.load()
-fn caller(r: RwShared[int]):
-    for _ in 0..20:
+}
+fn caller(r: RwShared[int]) {
+    for _ in 0..20 {
         r.write(body)
+    }
+}
 ";
 
 /// `p1b`: `main` buries itself. The outer `parallel:` body calls `r.write(body)` beside 40 tasks.
 fn p1b() -> String {
     format!(
-        "{NEST}r := RwShared(0)\nparallel:\n    for _ in 0..40:\n        spawn caller(r)\n    \
-         for _ in 0..20:\n        r.write(body)\nprint(r.get())\n"
+        "{NEST}r := RwShared(0)\nparallel {{\n    for _ in 0..40 {{\n        spawn caller(r)\n    }}\n    \
+         for _ in 0..20 {{\n        r.write(body)\n    }}\n}}\nprint(r.get())\n"
     )
 }
 
 /// `p3`: no box. `b` holds a nursery inside `map`, then sends; `a` receives inside `map`.
 fn p3() -> String {
     format!(
-        "{NEST}fn take(ch: Channel[int]) -> int:\n    \
-         v := ch.recv() else: panic(\"ch closed\")\n    return v\n\
-         fn a(ch: Channel[int], t: AtomicInt):\n    \
-         t.store([1].map(fn(x: int) -> int: x + take(ch))[0])\n\
-         fn b(ch: Channel[int]):\n    ch.send([7].map(body)[0])\n\
-         ch := Channel[int]()\nt := AtomicInt(0)\nparallel:\n    spawn b(ch)\n    spawn a(ch, t)\n\
+        "{NEST}fn take(ch: Channel[int]) -> int {{\n    \
+         v := ch.recv() else: panic(\"ch closed\")\n    return v\n}}\n\
+         fn a(ch: Channel[int], t: AtomicInt) {{\n    \
+         t.store([1].map(fn(x: int) -> int: x + take(ch))[0])\n}}\n\
+         fn b(ch: Channel[int]) {{\n    ch.send([7].map(body)[0])\n}}\n\
+         ch := Channel[int]()\nt := AtomicInt(0)\nparallel {{\n    spawn b(ch)\n    spawn a(ch, t)\n}}\n\
          print(t.load())\n"
     )
 }
@@ -267,9 +281,9 @@ fn p3() -> String {
 /// `p5`: two tasks, each the owner of a nursery of 3 callers, each writing beside its children.
 fn p5() -> String {
     format!(
-        "{NEST}fn outer(r: RwShared[int]):\n    parallel:\n        for _ in 0..3:\n            \
-         spawn caller(r)\n        for _ in 0..20:\n            r.write(body)\n\
-         r := RwShared(0)\nparallel:\n    for _ in 0..2:\n        spawn outer(r)\nprint(r.get())\n"
+        "{NEST}fn outer(r: RwShared[int]) {{\n    parallel {{\n        for _ in 0..3 {{\n            \
+         spawn caller(r)\n        }}\n        for _ in 0..20 {{\n            r.write(body)\n        }}\n    }}\n}}\n\
+         r := RwShared(0)\nparallel {{\n    for _ in 0..2 {{\n        spawn outer(r)\n    }}\n}}\nprint(r.get())\n"
     )
 }
 
@@ -290,66 +304,90 @@ fn named_cells_p1b_p3_p5() {
 }
 
 /// `i6n2` (W13-6), the program TICKET-125 and TICKET-127 false-faulted with a replacement worker.
-const I6N2: &str = "fn main():
+const I6N2: &str = "fn main() {
     out := Channel[int](0)
-    parallel:
-        for i in 0..2:
-            spawn:
-                r := recover:
-                    parallel:
-                        spawn:
+    parallel {
+        for i in 0..2 {
+            spawn {
+                r := recover {
+                    parallel {
+                        spawn {
                             never := Channel[int](0)
                             _ := never.recv()
-                match r:
+                        }
+                    }
+                }
+                match r {
                     ?_: out.send(0)
                     !e: out.send(1)
+                }
+            }
+        }
         t := 0
-        for i in 0..2:
+        for i in 0..2 {
             v := out.recv() else: panic(\"out closed\")
             t = t + v
+        }
         print(\"t {t}\")
+    }
+}
 main()
 ";
 
 /// `i6n2` with each stuck nursery inside a `map` callback: its joiner cannot park.
-const I6N2_IN_CALLBACK: &str = "fn inner(x: int) -> int:
-    parallel:
-        spawn:
+const I6N2_IN_CALLBACK: &str = "fn inner(x: int) -> int {
+    parallel {
+        spawn {
             never := Channel[int](0)
             _ := never.recv()
+        }
+    }
     return x
-fn main():
+}
+fn main() {
     out := Channel[int](0)
-    parallel:
-        for i in 0..2:
-            spawn:
+    parallel {
+        for i in 0..2 {
+            spawn {
                 r := recover: [1].map(inner)
-                match r:
+                match r {
                     ?_: out.send(0)
                     !e: out.send(1)
+                }
+            }
+        }
         t := 0
-        for i in 0..2:
+        for i in 0..2 {
             v := out.recv() else: panic(\"out closed\")
             t = t + v
+        }
         print(\"t {t}\")
+    }
+}
 main()
 ";
 
 /// A genuine deadlock: the child writes the box its parent holds across the join.
 const CHILD_WRITES_HELD_BOX: &str =
     "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor
-fn child(r: RwShared[int]):
+fn child(r: RwShared[int]) {
     r.write(fn(y: int) -> int: y + 1)
-fn hold(x: int, r: RwShared[int]) -> int:
-    parallel:
+}
+fn hold(x: int, r: RwShared[int]) -> int {
+    parallel {
         spawn child(r)
+    }
     return x
-fn caller(r: RwShared[int]):
+}
+fn caller(r: RwShared[int]) {
     r.write(fn(x: int) -> int: hold(x, r))
+}
 r := RwShared(0)
-parallel:
-    for _ in 0..3:
+parallel {
+    for _ in 0..3 {
         spawn caller(r)
+    }
+}
 print(r.get())
 ";
 

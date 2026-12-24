@@ -16,7 +16,7 @@ fn unjoined_job_fault_before_timeout_is_not_reported() {
     let path = dir.join("y2_test.chz");
     std::fs::write(
         &path,
-        "import std.time\nimport Executor from std.concurrency.executor\nfn bad():\n    xs := [1]\n    print(xs[3])\ntest fn unjoined_then_times_out():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): bad())\n    time.sleep_ms(3000)\n",
+        "import std.time\nimport Executor from std.concurrency.executor\nfn bad() {\n    xs := [1]\n    print(xs[3])\n}\ntest fn unjoined_then_times_out() {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): bad())\n    time.sleep_ms(3000)\n}\n",
     )
     .expect("write program");
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
@@ -42,7 +42,7 @@ const PARKS: [(&str, &str, bool); 9] = [
     ("send", "    fc.send(1)\n    fc.send(2)", false),
     (
         "wait",
-        "    wait:\n        v := stuck.recv():\n            print(v)",
+        "    wait {\n        v := stuck.recv() {\n            print(v)\n        }\n    }",
         false,
     ),
     ("sleep", "    time.sleep_ms(8000)", false),
@@ -74,10 +74,12 @@ const GRID_PRELUDE: &str = "import std.time
 import std.net
 import std.os
 import std.concurrency\nimport Shared from std.concurrency\nimport Executor from std.concurrency.executor
-fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
+    }
+}
 stuck := Channel[int](0)
 fc := Channel[int](1)
 g := Shared[int](0)
@@ -85,13 +87,16 @@ ln := must(net.listen(\"127.0.0.1:0\"))
 ln2 := must(net.listen(\"127.0.0.1:0\"))
 c := must(net.connect(must(ln.addr())))
 peer := must(ln.accept())
-fn hold3s(v: int) -> int:
+fn hold3s(v: int) -> int {
     time.sleep_ms(3000)
     return v
-fn holder() -> None:
+}
+fn holder() -> None {
     g.update(hold3s)
-fn bump(v: int) -> int:
+}
+fn bump(v: int) -> int {
     return v + 1
+}
 ";
 
 /// Holds `g` for 3 s so the guard park waits on it (copied from `tests/owner_fault_grid.rs`).
@@ -118,14 +123,14 @@ fn applies(src: Source, owner: Owner, socket: bool) -> bool {
 fn grid_program(src: Source, owner: Owner, op: &str, guard: bool) -> String {
     let sibling = match (src, owner) {
         (Source::SiblingFault, _) => {
-            "        spawn:\n            time.sleep_ms(50)\n            panic(\"boom\")\n"
+            "        spawn {\n            time.sleep_ms(50)\n            panic(\"boom\")\n        }\n"
         }
         (Source::Exit, Owner::MainNursery) => {
-            "        spawn:\n            time.sleep_ms(100)\n            os.exit(3)\n"
+            "        spawn {\n            time.sleep_ms(100)\n            os.exit(3)\n        }\n"
         }
         // A live sleeper, so a channel park ends on the deadline, not on a deadlock verdict.
         (Source::Timeout, Owner::MainNursery) => {
-            "        spawn:\n            time.sleep_ms(3000)\n"
+            "        spawn {\n            time.sleep_ms(3000)\n        }\n"
         }
         _ => "",
     };
@@ -135,13 +140,13 @@ fn grid_program(src: Source, owner: Owner, op: &str, guard: bool) -> String {
         p.push_str(GUARD_PRELUDE);
     }
     p.push_str(&format!(
-        "fn op():\n    defer:\n        print(\"fiber defer\")\n{op}\n    print(\"op returned\")\n"
+        "fn op() {{\n    defer {{\n        print(\"fiber defer\")\n    }}\n{op}\n    print(\"op returned\")\n}}\n"
     ));
     p.push_str(&format!(
-        "fn nurs():\n    parallel:\n        spawn:\n            op()\n{sibling}"
+        "fn nurs() {{\n    parallel {{\n        spawn {{\n            op()\n        }}\n{sibling}    }}\n}}\n"
     ));
     p.push_str(&format!(
-        "fn outer():\n    ex2 := Executor.new(1)\n    _ := ex2.submit(fn(_): nurs())\n{inner_end}"
+        "fn outer() {{\n    ex2 := Executor.new(1)\n    _ := ex2.submit(fn(_): nurs())\n{inner_end}}}\n"
     ));
     let mut main: Vec<&str> = match owner {
         Owner::MainNursery => vec!["nurs()"],
@@ -157,10 +162,11 @@ fn grid_program(src: Source, owner: Owner, op: &str, guard: bool) -> String {
         });
     }
     if src == Source::Timeout {
-        p.push_str("test fn t():\n");
+        p.push_str("test fn t() {\n");
         for l in main {
             p.push_str(&format!("    {l}\n"));
         }
+        p.push_str("}\n");
     } else {
         for l in main {
             p.push_str(&format!("{l}\n"));
@@ -328,17 +334,21 @@ fn cancel_grid_every_source_park_owner_and_thread_count() {
 const RANK_PRELUDE: &str = "import std.time
 import std.os
 import std.concurrency\nimport Shared from std.concurrency\nimport Executor from std.concurrency.executor
-fn bad():
+fn bad() {
     xs := [1]
     print(xs[3])
-fn slowbad():
+}
+fn slowbad() {
     time.sleep_ms(300)
     xs := [1]
     print(xs[3])
-fn late_exit():
-    defer:
+}
+fn late_exit() {
+    defer {
         time.sleep_ms(100)
         os.exit(3)
+    }
+}
 ";
 
 const SUBMIT_BAD: &str =
@@ -348,7 +358,7 @@ const DEADLOCK: &str = "_ := Channel[int]().recv()\n";
 /// The one deadlock header (plan 2026-11-17). The `deadlock` cells end with every task asleep: the
 /// job has faulted and ended, and main waits (Go twin: fatal, all asleep).
 const HEADER: &str = "deadlock: every task is blocked";
-const GROW: &str = "xs: List[str] = []\ni := 0\nwhile true:\n    xs.push(\"{i} abcdefghijklmnopqrstuvwxyz0123456789abcd\")\n    i += 1\n";
+const GROW: &str = "xs: List[str] = []\ni := 0\nwhile true {\n    xs.push(\"{i} abcdefghijklmnopqrstuvwxyz0123456789abcd\")\n    i += 1\n}\n";
 
 /// One ranking cell: name, the `chezzi test` flag (`None` = `chezzi run`, `""` = no flag), the main
 /// lines, the texts the report must hold, the exit code it must have, the texts it must not hold.
@@ -497,10 +507,11 @@ fn ranking_grid_failures() -> Vec<String> {
                 run_src(&tag, "rank.chz", &src, &["run"], None)
             }
             Some(flag) => {
-                src.push_str("test fn t():\n");
+                src.push_str("test fn t() {\n");
                 for l in cell.main.lines() {
                     src.push_str(&format!("    {l}\n"));
                 }
+                src.push_str("}\n");
                 let mut args = vec!["test"];
                 if !flag.is_empty() {
                     args.push(flag);

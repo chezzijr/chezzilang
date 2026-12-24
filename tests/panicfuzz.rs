@@ -143,8 +143,8 @@ fn valid_and_malformed_inputs_are_clean() {
 fn generators_are_bounded_and_deterministic() {
     use panicfuzz::generate;
     let corpus: Vec<Vec<u8>> = vec![
-        b"fn add(a: int, b: int) -> int:\n    return a + b\n".to_vec(),
-        b"x := [1, 2, 3]\nfor v in x:\n    print(v)\n".to_vec(),
+        b"fn add(a: int, b: int) -> int {\n    return a + b\n}\n".to_vec(),
+        b"x := [1, 2, 3]\nfor v in x {\n    print(v)\n}\n".to_vec(),
     ];
 
     let mut strategies = [0usize; 3];

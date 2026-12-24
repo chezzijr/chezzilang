@@ -1,3 +1,4 @@
 # rule: type
-fn f(x: int?, y: List[int]!) -> int!?:
+fn f(x: int?, y: List[int]!) -> int!? {
     return ?(?0)
+}

@@ -58,7 +58,6 @@ impl Checker {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Import(_)
                 | StmtKind::Extern { .. }
                 | StmtKind::Native(_)
@@ -121,7 +120,6 @@ impl Checker {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Import(_)
                 | StmtKind::Extern { .. }
                 | StmtKind::Native(_)
@@ -690,7 +688,6 @@ impl Checker {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Import(_)
                 | StmtKind::NativeEnum { .. }
                 | StmtKind::Assert { .. }
@@ -723,7 +720,6 @@ impl Checker {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Import(_)
                 | StmtKind::Extern { .. }
                 | StmtKind::Native(_)
@@ -785,7 +781,6 @@ impl Checker {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Import(_)
                 | StmtKind::Extern { .. }
                 | StmtKind::Native(_)
@@ -849,7 +844,6 @@ impl Checker {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Import(_)
                 | StmtKind::Extern { .. }
                 | StmtKind::Native(_)
@@ -1039,7 +1033,6 @@ impl Checker {
             | StmtKind::Wait { .. }
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
@@ -1323,7 +1316,6 @@ impl Checker {
             | StmtKind::Wait { .. }
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
@@ -1374,7 +1366,6 @@ impl Checker {
             | StmtKind::Wait { .. }
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
@@ -1717,7 +1708,6 @@ fn method_name_span(s: &Stmt, name: &str) -> Option<Span> {
         | StmtKind::Wait { .. }
         | StmtKind::Break
         | StmtKind::Continue
-        | StmtKind::Pass
         | StmtKind::Import(_)
         | StmtKind::Extern { .. }
         | StmtKind::Native(_)

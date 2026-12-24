@@ -9,122 +9,177 @@ import std.json
 import Schema, Decoder, Encoder, json_decoder, rename, rename_all from std.codec
 import Shaped, Shape, ShapeField, ShapeVariant from std.codec
 
-struct User(Schema, Shaped):
+struct User(Schema, Shaped) {
     id: int
     name: str
+}
 
-fn decode[T: Schema](s: str) -> T!:
+fn decode[T: Schema](s: str) -> T! {
     return T.read(json_decoder(json.parse(s)?))
+}
 
-test fn the_std_schema_generates_shape():
+test fn the_std_schema_generates_shape() {
     assert User.shape().to_source() == "User(id: int, name: str)"
+}
 
-test fn the_std_schema_generates_read():
-    match json.parse(r"""{"id": 1, "name": "ann"}"""):
-        ?j:
-            match User.read(json_decoder(j)):
-                ?u:
+test fn the_std_schema_generates_read() {
+    match json.parse(r"""{"id": 1, "name": "ann"}""") {
+        ?j {
+            match User.read(json_decoder(j)) {
+                ?u {
                     assert u.id == 1
                     assert u.name == "ann"
-                !e:
+                }
+                !e {
                     assert false
-        !e:
+                }
+            }
+        }
+        !e {
             assert false
+        }
+    }
+}
 
-test fn the_std_schema_generates_write():
-    match json.parse(r"""{"id": 1, "name": "ann"}"""):
-        ?want:
-            match json.parse(User(1, "ann").to_json()):
-                ?written:
+test fn the_std_schema_generates_write() {
+    match json.parse(r"""{"id": 1, "name": "ann"}""") {
+        ?want {
+            match json.parse(User(1, "ann").to_json()) {
+                ?written {
                     assert written == want
-                !e:
+                }
+                !e {
                     assert false
-        !e:
+                }
+            }
+        }
+        !e {
             assert false
+        }
+    }
+}
 
-test fn a_std_schema_type_round_trips_through_json():
+test fn a_std_schema_type_round_trips_through_json() {
     u := User(7, "bob")
-    match decode[User](u.to_json()):
-        ?back:
+    match decode[User](u.to_json()) {
+        ?back {
             assert back == u
-        !e:
+        }
+        !e {
             assert false
+        }
+    }
+}
 
 # Overriding one generated member still wins over the std marking; the other two still generate.
-struct Custom(Schema, Shaped):
+struct Custom(Schema, Shaped) {
     id: int
     name: str
 
-    fn write(self, encoder: Encoder):
+    fn write(self, encoder: Encoder) {
         encoder.out.str("custom")
+    }
+}
 
-test fn a_user_written_member_wins_over_the_std_marking():
+test fn a_user_written_member_wins_over_the_std_marking() {
     assert Custom(1, "ann").to_json() == "\"custom\""
     assert Custom.shape().to_source() == "Custom(id: int, name: str)"
-    match json.parse(r"""{"id": 2, "name": "bo"}"""):
-        ?j:
-            match Custom.read(json_decoder(j)):
-                ?c:
+    match json.parse(r"""{"id": 2, "name": "bo"}""") {
+        ?j {
+            match Custom.read(json_decoder(j)) {
+                ?c {
                     assert c == Custom(2, "bo")
-                !e:
+                }
+                !e {
                     assert false
-        !e:
+                }
+            }
+        }
+        !e {
             assert false
+        }
+    }
+}
 
 # ----- enums: unit, one payload, many payloads, a renamed variant -----------------------------
 
-enum Event(Schema, Shaped):
+enum Event(Schema, Shaped) {
     Started
     Stopped(int)
     Moved(int, int)
     @rename("halt")
     Halted(str)
+}
 
-test fn the_std_schema_generates_an_enum_shape():
+test fn the_std_schema_generates_an_enum_shape() {
     assert Event.shape().to_source() == "enum Event(Started, Stopped(int), Moved(int, int), halt(str))"
+}
 
-test fn an_enum_round_trips_through_write_and_read():
-    for v in [Event.Started, Event.Stopped(3), Event.Moved(1, 2), Event.Halted("x")]:
-        match decode[Event](v.to_json()):
-            ?back:
+test fn an_enum_round_trips_through_write_and_read() {
+    for v in [Event.Started, Event.Stopped(3), Event.Moved(1, 2), Event.Halted("x")] {
+        match decode[Event](v.to_json()) {
+            ?back {
                 assert back == v
-            !e:
+            }
+            !e {
                 assert false
+            }
+        }
+    }
+}
 
-test fn an_enum_write_uses_the_tagged_convention():
+test fn an_enum_write_uses_the_tagged_convention() {
     assert Event.Started.to_json() == "\"Started\""
     assert Event.Stopped(3).to_json() == r"""{"Stopped":3}"""
+}
 
-test fn a_variant_rename_changes_only_the_wire_tag():
+test fn a_variant_rename_changes_only_the_wire_tag() {
     assert Event.Halted("x").to_json() == r"""{"halt":"x"}"""
-    match decode[Event](r"""{"halt": "x"}"""):
-        ?e:
-            match e:
-                Event.Halted(s):
+    match decode[Event](r"""{"halt": "x"}""") {
+        ?e {
+            match e {
+                Event.Halted(s) {
                     assert s == "x"
-                _:
+                }
+                _ {
                     assert false
-        !err:
+                }
+            }
+        }
+        !err {
             assert false
+        }
+    }
+}
 
-test fn an_unknown_enum_tag_is_a_read_error():
-    match decode[Event]('"Nope"'):
-        ?e:
+test fn an_unknown_enum_tag_is_a_read_error() {
+    match decode[Event]('"Nope"') {
+        ?e {
             assert false
-        !err:
+        }
+        !err {
             assert err.error().contains("unknown variant")
+        }
+    }
+}
 
 @rename_all("camelCase")
-enum Phase(Schema, Shaped):
+enum Phase(Schema, Shaped) {
     AllAtOnce
     EmptySlot(int)
+}
 
-test fn rename_all_applies_to_variant_names():
+test fn rename_all_applies_to_variant_names() {
     assert Phase.shape().to_source() == "enum Phase(allAtOnce, emptySlot(int))"
     assert Phase.AllAtOnce.to_json() == "\"allAtOnce\""
-    for v in [Phase.AllAtOnce, Phase.EmptySlot(4)]:
-        match decode[Phase](v.to_json()):
-            ?back:
+    for v in [Phase.AllAtOnce, Phase.EmptySlot(4)] {
+        match decode[Phase](v.to_json()) {
+            ?back {
                 assert back == v
-            !e:
+            }
+            !e {
                 assert false
+            }
+        }
+    }
+}

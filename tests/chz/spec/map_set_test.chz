@@ -9,14 +9,15 @@
 
 # ---- literal, display, insertion order, dup-key-last-wins ----
 
-test fn literal_and_display():
+test fn literal_and_display() {
     assert "{ {"a": 1, "b": 2} }" == "{{'a': 1, 'b': 2}}", "insertion-ordered display ({{ }} = literal braces)"
     assert "{ {} }" == "{{}}"
     assert {"a": 1, "a": 9} == {"a": 9}, "duplicate key -> last wins"
+}
 
 # ---- index read / insert / update / compound-assign ----
 
-test fn index_ops():
+test fn index_ops() {
     m := {"a": 1, "b": 2}
     assert m["b"] == 2
     m["c"] = 3
@@ -24,92 +25,110 @@ test fn index_ops():
     assert m == {"a": 9, "b": 2, "c": 3}
     m["a"] += 5
     assert m["a"] == 14
+}
 
 # ---- a missing-key read names the key it missed (Python `KeyError: 'zz'` shape) ----
 
-test fn missing_key_names_the_key():
+test fn missing_key_names_the_key() {
     sm := {"a": 1}
     r1 := recover: sm["zz"]
-    match r1:
-        ?_: assert false, "expected a fault"
-        !e: assert e.error() == "key not found: 'zz'"
+    match r1 {
+        ?_ { assert false, "expected a fault" }
+        !e { assert e.error() == "key not found: 'zz'" }
+    }
 
     im := {1: 10}
     r2 := recover: im[99]
-    match r2:
-        ?_: assert false, "expected a fault"
-        !e: assert e.error() == "key not found: 99"
+    match r2 {
+        ?_ { assert false, "expected a fault" }
+        !e { assert e.error() == "key not found: 99" }
+    }
+}
 
 # ---- methods: len / has / get / keys / values ----
 
-test fn methods():
+test fn methods() {
     m := {"a": 1, "b": 2}
     assert m.len() == 2
     assert m.contains("a") == true
     assert m.contains("z") == false
-    match m.get("a"):
-        ?v: assert v == 1
-        None: assert false, "present key"
-    match m.get("z"):
-        ?_: assert false, "absent key must be None"
-        None: assert true
+    match m.get("a") {
+        ?v { assert v == 1 }
+        None { assert false, "present key" }
+    }
+    match m.get("z") {
+        ?_ { assert false, "absent key must be None" }
+        None { assert true }
+    }
     assert m.keys() == ["a", "b"]
     assert m.values() == [1, 2]
+}
 
 # ---- remove ----
 
-test fn remove():
+test fn remove() {
     m := {"a": 1, "b": 2}
-    match m.remove("a"):
-        ?v: assert v == 1
-        None: assert false, "present key returns the value"
+    match m.remove("a") {
+        ?v { assert v == 1 }
+        None { assert false, "present key returns the value" }
+    }
     assert m == {"b": 2}
-    match m.remove("z"):
-        ?_: assert false, "missing key -> None"
-        None: assert true
+    match m.remove("z") {
+        ?_ { assert false, "missing key -> None" }
+        None { assert true }
+    }
     assert m == {"b": 2}, "removing a missing key leaves the map unchanged"
+}
 
 # ---- key iteration order + int/bool keys ----
 
-test fn keys_iteration():
+test fn keys_iteration() {
     m := {"a": 1, "b": 2, "c": 3}
     out: List[str] = []
-    for k in m.keys():
+    for k in m.keys() {
         out.push(k)
+    }
     assert out == ["a", "b", "c"], "insertion order"
+}
 
-test fn int_and_bool_keys():
+test fn int_and_bool_keys() {
     assert {1: "x", 2: "y"}[2] == "y"
     assert {true: 1, false: 0}[false] == 0
+}
 
 # ---- equality is order-independent, value-sensitive ----
 
-test fn equality():
+test fn equality() {
     assert ({1: 10, 2: 20} == {2: 20, 1: 10}) == true, "order-independent"
     assert ({1: 10} == {1: 99}) == false, "value-sensitive"
     assert ({1: 10} == {1: 10, 2: 20}) == false, "size-sensitive"
+}
 
 # ---- comprehensions ----
 
-test fn comprehensions():
+test fn comprehensions() {
     assert {x: x * x for x in [1, 2, 3]} == {1: 1, 2: 4, 3: 9}
     m := {"a": 1, "b": 2}
     assert {k: v * 10 for k, v in m} == {"a": 10, "b": 20}
     assert {x % 3 for x in [0, 1, 2, 3, 4, 5]} == {0, 1, 2}, "set comprehension dedupes"
+}
 
 # ---- Hashable struct keys + set algebra ----
 
 import Eq, Hashable from std.cmp
 
-struct P(Eq, Hashable):
+struct P(Eq, Hashable) {
     x: int
     y: int = 0
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.x * 31 + self.y
-    fn eq(self, other: P) -> bool:
+    }
+    fn eq(self, other: P) -> bool {
         return self.x == other.x and self.y == other.y
+    }
+}
 
-test fn struct_key_map():
+test fn struct_key_map() {
     m: Map[P, str] = {}
     m[P(1, 2)] = "a"
     m[P(3, 4)] = "b"
@@ -118,15 +137,18 @@ test fn struct_key_map():
     assert m[P(3, 4)] == "b"
     assert m.contains(P(1, 2)) == true
     assert m.contains(P(9, 9)) == false
-    match m.get(P(3, 4)):
-        ?v: assert v == "b"
-        None: assert false, "present"
-    match m.remove(P(1, 2)):
-        ?v: assert v == "z", "last write wins"
-        None: assert false, "present"
+    match m.get(P(3, 4)) {
+        ?v { assert v == "b" }
+        None { assert false, "present" }
+    }
+    match m.remove(P(1, 2)) {
+        ?v { assert v == "z", "last write wins" }
+        None { assert false, "present" }
+    }
     assert m.len() == 1
+}
 
-test fn struct_set_algebra():
+test fn struct_set_algebra() {
     a: Set[P] = Set.from_iter([P(1), P(2), P(2), P(3)])   # P(2) deduped by hash
     b: Set[P] = Set.from_iter([P(2), P(3), P(4)])
     assert a.len() == 3
@@ -136,26 +158,32 @@ test fn struct_set_algebra():
     assert a.contains(P(2)) == true
     a.remove(P(2))
     assert a.contains(P(2)) == false
+}
 
 # ---- cyclic-key equality faults recoverably (matches `==` / Python RecursionError) ----
 # A struct with a custom `hash` and `eq` used as a Set/Map key that holds a genuine reference cycle:
 # key-equality runs the user `eq`, so it faults the SAME way `==` does (call-depth cap) instead of
 # silently swallowing the fault into a wrong `false`.
 
-struct Cyc(Eq, Hashable):
+struct Cyc(Eq, Hashable) {
     x: int
     next: List[Cyc] = []
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.x
-    fn eq(self, other: Cyc) -> bool:
+    }
+    fn eq(self, other: Cyc) -> bool {
         return self.x == other.x and self.next == other.next
+    }
+}
 
-fn assert_depth_fault[T](r: T!Error, where_: str):
-    match r:
-        ?_: assert false, where_ + " must fault on a cyclic key"
-        !e: assert e.error().contains("maximum call depth"), where_ + ": " + e.error()
+fn assert_depth_fault[T](r: T!Error, where_: str) {
+    match r {
+        ?_ { assert false, where_ + " must fault on a cyclic key" }
+        !e { assert e.error().contains("maximum call depth"), where_ + ": " + e.error() }
+    }
+}
 
-test fn cyclic_key_faults_everywhere():
+test fn cyclic_key_faults_everywhere() {
     # two DISTINCT self-cyclic keys with the same hash (x=1) -> a candidate collision that
     # forces a structural `==` that never terminates -> the depth cap fires (recoverable).
     a1 := Cyc(1)
@@ -204,13 +232,15 @@ test fn cyclic_key_faults_everywhere():
     assert_depth_fault(r, "List.contains")
     r := recover: [a1].index_of(a2)
     assert_depth_fault(r, "List.index_of")
+}
 
-fn assign_map(m: Map[Cyc, int], k: Cyc):
+fn assign_map(m: Map[Cyc, int], k: Cyc) {
     m[k] = 2
+}
 
 # ---- positive controls: non-cyclic keys stay byte-identical (no new fault) ----
 
-test fn noncyclic_controls():
+test fn noncyclic_controls() {
     # plain scalars
     assert Set.from_iter([1, 2, 3]).contains(2) == true
     assert Set.from_iter([1, 2, 3]).contains(9) == false
@@ -232,6 +262,8 @@ test fn noncyclic_controls():
     m[Cyc(1)] = 20
     assert m.contains(Cyc(1)) == true
     assert m[Cyc(1)] == 20
-    match m.remove(Cyc(1)):
-        ?v: assert v == 20
-        None: assert false, "present"
+    match m.remove(Cyc(1)) {
+        ?v { assert v == 20 }
+        None { assert false, "present" }
+    }
+}

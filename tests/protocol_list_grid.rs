@@ -20,98 +20,98 @@ const CELLS: &[Cell] = &[
     Cell {
         tag: "wrong_sig",
         src: "import Stringable from std.string\n\
-              struct P(Stringable):\n    x: int\n    fn str(self, pad: int) -> str:\n        return \"p\"\n",
+              struct P(Stringable) {\n    x: int\n    fn str(self, pad: int) -> str {\n        return \"p\"\n    }\n}\n",
         at: "main.chz:2:10",
         text: "'P' lists Stringable but does not satisfy it (method 'str' has the wrong signature): \
                Stringable needs `fn str(self) -> str`",
     },
     Cell {
         tag: "missing_method",
-        src: "protocol Shape:\n    fn area(self) -> float\nstruct Sq(Shape):\n    s: float\n",
-        at: "main.chz:3:11",
+        src: "protocol Shape {\n    fn area(self) -> float\n}\nstruct Sq(Shape) {\n    s: float\n}\n",
+        at: "main.chz:4:11",
         text: "'Sq' lists Shape but does not satisfy it (missing method 'area'): \
                Shape needs `fn area(self) -> float`",
     },
     Cell {
         tag: "missing_parent",
-        src: "protocol Named:\n    fn name(self) -> str\n\
-              protocol Greeter(Named):\n    fn greet(self) -> str\n\
-              struct G(Greeter):\n    n: str\n    fn greet(self) -> str:\n        return \"hi\"\n",
-        at: "main.chz:5:10",
+        src: "protocol Named {\n    fn name(self) -> str\n}\n\
+              protocol Greeter(Named) {\n    fn greet(self) -> str\n}\n\
+              struct G(Greeter) {\n    n: str\n    fn greet(self) -> str {\n        return \"hi\"\n    }\n}\n",
+        at: "main.chz:7:10",
         text: "'G' lists Greeter, which needs Named: list (Named)",
     },
     Cell {
         tag: "lists_bundle",
-        src: "import Arithmetic from std.ops\nstruct W(Arithmetic):\n    n: int\n",
+        src: "import Arithmetic from std.ops\nstruct W(Arithmetic) {\n    n: int\n}\n",
         at: "main.chz:2:10",
         text: "'W' lists Arithmetic, but Arithmetic is a bundle; list its parts: (Add, Sub, Mul, Div)",
     },
     Cell {
         tag: "missing_overload",
         src: "import From from std.convert\n\
-              struct R(From[int], From[bool]):\n    n: int\n    fn from(x: int) -> R:\n        return R(x)\n",
+              struct R(From[int], From[bool]) {\n    n: int\n    fn from(x: int) -> R {\n        return R(x)\n    }\n}\n",
         at: "main.chz:2:21",
         text: "From needs `fn from(x: bool) -> Self`",
     },
     Cell {
         tag: "not_a_protocol",
-        src: "struct Pt:\n    x: int\nstruct S(Pt):\n    x: int\n",
-        at: "main.chz:3:10",
+        src: "struct Pt {\n    x: int\n}\nstruct S(Pt) {\n    x: int\n}\n",
+        at: "main.chz:4:10",
         text: "'Pt' is a type, not a protocol: 'S' can list only protocols",
     },
     Cell {
         tag: "not_a_protocol_scalar",
-        src: "enum E(int):\n    A\n",
+        src: "enum E(int) {\n    A\n}\n",
         at: "main.chz:1:8",
         text: "'int' is a type, not a protocol: 'E' can list only protocols",
     },
     Cell {
         tag: "unknown",
-        src: "struct S(Nope):\n    x: int\n",
+        src: "struct S(Nope) {\n    x: int\n}\n",
         at: "main.chz:1:10",
         text: "unknown protocol 'Nope' in the protocol list of 'S'",
     },
     Cell {
         tag: "unimported_std",
-        src: "struct S(Stringable):\n    x: int\n",
+        src: "struct S(Stringable) {\n    x: int\n}\n",
         at: "main.chz:1:10",
         text: "unknown name 'Stringable' in the protocol list of 'S'",
     },
     Cell {
         tag: "iterator_unimported",
-        src: "struct C(Iterator[int]):\n    n: int\n",
+        src: "struct C(Iterator[int]) {\n    n: int\n}\n",
         at: "main.chz:1:10",
         text: "unknown name 'Iterator' in the protocol list of 'C'; import it from std.iter",
     },
     Cell {
         tag: "duplicate",
-        src: "protocol Shape:\n    fn area(self) -> float\n\
-              struct Sq(Shape, Shape):\n    s: float\n    fn area(self) -> float:\n        return self.s\n",
-        at: "main.chz:3:18",
+        src: "protocol Shape {\n    fn area(self) -> float\n}\n\
+              struct Sq(Shape, Shape) {\n    s: float\n    fn area(self) -> float {\n        return self.s\n    }\n}\n",
+        at: "main.chz:4:18",
         text: "'Sq' lists Shape twice; remove the repeated entry",
     },
     Cell {
         tag: "duplicate_with_args",
         src: "import From from std.convert\n\
-              struct R(From[int], From[int]):\n    n: int\n    fn from(x: int) -> R:\n        return R(x)\n",
+              struct R(From[int], From[int]) {\n    n: int\n    fn from(x: int) -> R {\n        return R(x)\n    }\n}\n",
         at: "main.chz:2:21",
         text: "'R' lists From[int] twice; remove the repeated entry",
     },
     Cell {
         tag: "arity_missing_args",
-        src: "import From from std.convert\nstruct S(From):\n    x: int\n",
+        src: "import From from std.convert\nstruct S(From) {\n    x: int\n}\n",
         at: "main.chz:2:10",
         text: "'S' lists From with no type arguments, but From takes 1 (`From[..]`)",
     },
     Cell {
         tag: "arity_extra_args",
-        src: "protocol Shape:\n    fn area(self) -> float\nstruct S(Shape[int]):\n    x: int\n",
-        at: "main.chz:3:10",
+        src: "protocol Shape {\n    fn area(self) -> float\n}\nstruct S(Shape[int]) {\n    x: int\n}\n",
+        at: "main.chz:4:10",
         text: "'S' lists Shape with type arguments, but Shape takes none",
     },
     Cell {
         tag: "empty",
-        src: "struct S():\n    x: int\n",
+        src: "struct S() {\n    x: int\n}\n",
         at: "main.chz:1:10",
         text: "a protocol list needs at least one protocol",
     },
@@ -122,29 +122,29 @@ const CELLS: &[Cell] = &[
 const ACCEPTS: &[(&str, &str, &str)] = &[
     (
         "lists_parent_and_child",
-        "protocol Named:\n    fn name(self) -> str\n\
-         protocol Greeter(Named):\n    fn greet(self) -> str\n\
-         struct G(Named, Greeter):\n    n: str\n    fn name(self) -> str:\n        return self.n\n\
-         \x20   fn greet(self) -> str:\n        return \"hi \" + self.name()\n\
-         fn hello(g: Greeter) -> str:\n    return g.greet()\nprint(hello(G(\"ada\")))\n",
+        "protocol Named {\n    fn name(self) -> str\n}\n\
+         protocol Greeter(Named) {\n    fn greet(self) -> str\n}\n\
+         struct G(Named, Greeter) {\n    n: str\n    fn name(self) -> str {\n        return self.n\n    }\n\
+         \x20   fn greet(self) -> str {\n        return \"hi \" + self.name()\n    }\n}\n\
+         fn hello(g: Greeter) -> str {\n    return g.greet()\n}\nprint(hello(G(\"ada\")))\n",
         "hi ada\n",
     ),
     (
         "lists_bundle_parts",
         "import Add, Sub, Mul, Div, Arithmetic from std.ops\n\
-         struct V(Add, Sub, Mul, Div):\n    n: int\n\
-         \x20   fn add(self, other: V) -> V:\n        return V(self.n + other.n)\n\
-         \x20   fn sub(self, other: V) -> V:\n        return V(self.n - other.n)\n\
-         \x20   fn mul(self, other: V) -> V:\n        return V(self.n * other.n)\n\
-         \x20   fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n\
-         fn twice[T: Arithmetic](x: T) -> T:\n    return x + x\nprint(twice(V(4)).n)\n",
+         struct V(Add, Sub, Mul, Div) {\n    n: int\n\
+         \x20   fn add(self, other: V) -> V {\n        return V(self.n + other.n)\n    }\n\
+         \x20   fn sub(self, other: V) -> V {\n        return V(self.n - other.n)\n    }\n\
+         \x20   fn mul(self, other: V) -> V {\n        return V(self.n * other.n)\n    }\n\
+         \x20   fn div(self, other: V) -> V {\n        return V(self.n / other.n)\n    }\n}\n\
+         fn twice[T: Arithmetic](x: T) -> T {\n    return x + x\n}\nprint(twice(V(4)).n)\n",
         "8\n",
     ),
     (
         "listed_parent_meets_a_conditional_method",
-        "import Eq, Hashable, Comparable from std.cmp\nstruct Cond[T](Eq, Hashable):\n    v: T\n\
-         \x20   fn eq(self, other: Self) -> bool where T: Comparable:\n        return self.v == other.v\n\
-         \x20   fn hash(self) -> int:\n        return 7\n\
+        "import Eq, Hashable, Comparable from std.cmp\nstruct Cond[T](Eq, Hashable) {\n    v: T\n\
+         \x20   fn eq(self, other: Self) -> bool where T: Comparable {\n        return self.v == other.v\n    }\n\
+         \x20   fn hash(self) -> int {\n        return 7\n    }\n}\n\
          m := {Cond(1): \"a\"}\nprint(m[Cond(1)])\n",
         "a\n",
     ),

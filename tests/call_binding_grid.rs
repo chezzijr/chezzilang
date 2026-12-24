@@ -65,7 +65,7 @@ fn with_lib(lib_path: &str, lib: String, main: String) -> Vec<(String, String)> 
 
 fn fn_decl(name: &str, tag: &str, params: &str, indent: &str) -> String {
     let ret = sub(RET, &[("TAG", tag)]);
-    format!("{indent}fn {name}({params}) -> str:\n{indent}    return {ret}\n")
+    format!("{indent}fn {name}({params}) -> str {{\n{indent}    return {ret}\n{indent}}}\n")
 }
 
 const PRINT_S: &str = "print(\"{s.a},{s.b},{s.c}\")\n";
@@ -95,7 +95,7 @@ fn kinds() -> Vec<Kind> {
             wrap: tagged("k"),
             build: |p, a| {
                 main_only(format!(
-                    "fn body() -> str:\n{}    return k({a})\nprint(body())\n",
+                    "fn body() -> str {{\n{}    return k({a})\n}}\nprint(body())\n",
                     fn_decl("k", "k", p, "    ")
                 ))
             },
@@ -160,7 +160,7 @@ fn kinds() -> Vec<Kind> {
         Kind {
             tag: "struct_ctor",
             wrap: tagged(""),
-            build: |f, a| main_only(format!("struct S:\n{f}s := S({a})\n{PRINT_S}")),
+            build: |f, a| main_only(format!("struct S {{\n{f}}}\ns := S({a})\n{PRINT_S}")),
             ctor: true,
             exceptions: &[],
         },
@@ -170,7 +170,7 @@ fn kinds() -> Vec<Kind> {
             build: |f, a| {
                 with_lib(
                     "lib.chz",
-                    format!("struct S:\n{f}"),
+                    format!("struct S {{\n{f}}}\n"),
                     format!("import lib\ns := lib.S({a})\n{PRINT_S}"),
                 )
             },
@@ -180,7 +180,11 @@ fn kinds() -> Vec<Kind> {
         Kind {
             tag: "alias_ctor",
             wrap: tagged(""),
-            build: |f, a| main_only(format!("struct S:\n{f}type Q = S\ns := Q({a})\n{PRINT_S}")),
+            build: |f, a| {
+                main_only(format!(
+                    "struct S {{\n{f}}}\ntype Q = S\ns := Q({a})\n{PRINT_S}"
+                ))
+            },
             ctor: true,
             exceptions: &[],
         },
@@ -191,7 +195,7 @@ fn kinds() -> Vec<Kind> {
                 let p = p.replacen("a: int", "a: T", 1);
                 let ret = sub(RET, &[("TAG", "g")]);
                 main_only(format!(
-                    "fn k[T]({p}) -> str:\n    return {ret}\nprint(k({a}))\n"
+                    "fn k[T]({p}) -> str {{\n    return {ret}\n}}\nprint(k({a}))\n"
                 ))
             },
             ctor: false,
@@ -202,7 +206,7 @@ fn kinds() -> Vec<Kind> {
             wrap: tagged(""),
             build: |f, a| {
                 let f = f.replacen("a: int", "a: T", 1);
-                main_only(format!("struct G[T]:\n{f}s := G({a})\n{PRINT_S}"))
+                main_only(format!("struct G[T] {{\n{f}}}\ns := G({a})\n{PRINT_S}"))
             },
             ctor: true,
             exceptions: &[("dflt_param", None)],
@@ -212,7 +216,7 @@ fn kinds() -> Vec<Kind> {
             wrap: tagged("s"),
             build: |p, a| {
                 main_only(format!(
-                    "struct S:\n    x: int\n{}print(S.mk({a}))\n",
+                    "struct S {{\n    x: int\n{}}}\nprint(S.mk({a}))\n",
                     fn_decl("mk", "s", p, "    ")
                 ))
             },
@@ -225,7 +229,10 @@ fn kinds() -> Vec<Kind> {
             build: |p, a| {
                 with_lib(
                     "lib.chz",
-                    format!("struct S:\n    x: int\n{}", fn_decl("mk", "s", p, "    ")),
+                    format!(
+                        "struct S {{\n    x: int\n{}}}\n",
+                        fn_decl("mk", "s", p, "    ")
+                    ),
                     format!("import lib\nprint(lib.S.mk({a}))\n"),
                 )
             },
@@ -237,7 +244,7 @@ fn kinds() -> Vec<Kind> {
             wrap: tagged("m"),
             build: |p, a| {
                 main_only(format!(
-                    "struct S:\n    x: int\n{}print(S(0).m({a}))\n",
+                    "struct S {{\n    x: int\n{}}}\nprint(S(0).m({a}))\n",
                     fn_decl("m", "m", &format!("self, {p}"), "    ")
                 ))
             },
@@ -249,7 +256,7 @@ fn kinds() -> Vec<Kind> {
             wrap: tagged("m"),
             build: |p, a| {
                 main_only(format!(
-                    "enum E:\n    A\n    B\n{}print(E.A.m({a}))\n",
+                    "enum E {{\n    A\n    B\n{}}}\nprint(E.A.m({a}))\n",
                     fn_decl("m", "m", &format!("self, {p}"), "    ")
                 ))
             },
@@ -261,7 +268,7 @@ fn kinds() -> Vec<Kind> {
             wrap: tagged("opt"),
             build: |p, a| {
                 main_only(format!(
-                    "struct S:\n    x: int\n{}o: S? = ?S(0)\nprint(o?.m({a}))\n",
+                    "struct S {{\n    x: int\n{}}}\no: S? = ?S(0)\nprint(o?.m({a}))\n",
                     fn_decl("m", "m", &format!("self, {p}"), "    ")
                 ))
             },
@@ -273,7 +280,7 @@ fn kinds() -> Vec<Kind> {
             wrap: tagged("m"),
             build: |p, a| {
                 main_only(format!(
-                    "protocol P:\n    fn m(self, a: int, b: int, c: int) -> str\nstruct S(P):\n    x: int\n{}p: P = S(0)\nprint(p.m({a}))\n",
+                    "protocol P {{\n    fn m(self, a: int, b: int, c: int) -> str\n}}\nstruct S(P) {{\n    x: int\n{}}}\np: P = S(0)\nprint(p.m({a}))\n",
                     fn_decl("m", "m", &format!("self, {p}"), "    ")
                 ))
             },
@@ -290,7 +297,7 @@ fn kinds() -> Vec<Kind> {
             wrap: tagged("s"),
             build: |p, a| {
                 main_only(format!(
-                    "protocol Mk:\n    fn mk(a: int, b: int, c: int) -> str\nstruct S(Mk):\n    x: int\n{}fn via[T: Mk]() -> str:\n    return T.mk({a})\nprint(via[S]())\n",
+                    "protocol Mk {{\n    fn mk(a: int, b: int, c: int) -> str\n}}\nstruct S(Mk) {{\n    x: int\n{}}}\nfn via[T: Mk]() -> str {{\n    return T.mk({a})\n}}\nprint(via[S]())\n",
                     fn_decl("mk", "s", p, "    ")
                 ))
             },
@@ -356,7 +363,7 @@ fn prints(s: &str) -> Expect {
 fn value_cells() -> Vec<Cell> {
     let top = fn_decl("top", "k", PARAMS, "");
     let closure = "k := fn(a: int, b: int, c: int) -> str: \"c:{a},{b},{c}\"\n";
-    let param = "fn body(k: fn(a: int, b: int, c: int) -> str) -> str:\n    return k(ARGS)\nfn top3(a: int, b: int, c: int) -> str:\n    return \"c:{a},{b},{c}\"\nprint(body(top3))\n";
+    let param = "fn body(k: fn(a: int, b: int, c: int) -> str) -> str {\n    return k(ARGS)\n}\nfn top3(a: int, b: int, c: int) -> str {\n    return \"c:{a},{b},{c}\"\n}\nprint(body(top3))\n";
     vec![
         cell(
             "value_alias/kw_prefix",
@@ -390,7 +397,7 @@ fn value_cells() -> Vec<Cell> {
         ),
         cell(
             "value_alias/generic_callee_filled_hole",
-            "fn f[T](a: T, b: List[T] = List[T](), c: int = 3) -> int:\n    return c\nk := f[int]\nprint(k(1, c=9))\n",
+            "fn f[T](a: T, b: List[T] = List[T](), c: int = 3) -> int {\n    return c\n}\nk := f[int]\nprint(k(1, c=9))\n",
             Expect::Rejects(CALLEE_FILLED_HOLE),
         ),
     ]
@@ -405,13 +412,16 @@ fn variadic_cells() -> Vec<Cell> {
     vec![
         cell(
             "top_fn/variadic",
-            &format!("fn k(a: int, ...rest: int) -> str:\n{f}{}", calls("k")),
+            &format!(
+                "fn k(a: int, ...rest: int) -> str {{\n{f}}}\n{}",
+                calls("k")
+            ),
             prints("k:1+2\nk:1+0"),
         ),
         cell(
             "static_method/variadic",
             &format!(
-                "struct S:\n    x: int\n    fn mk(a: int, ...rest: int) -> str:\n{s}{}",
+                "struct S {{\n    x: int\n    fn mk(a: int, ...rest: int) -> str {{\n{s}    }}\n}}\n{}",
                 calls("S.mk")
             ),
             prints("s:1+2\ns:1+0"),
@@ -419,7 +429,7 @@ fn variadic_cells() -> Vec<Cell> {
         cell(
             "instance_method/variadic",
             &format!(
-                "struct S:\n    x: int\n    fn m(self, a: int, ...rest: int) -> str:\n{m}{}",
+                "struct S {{\n    x: int\n    fn m(self, a: int, ...rest: int) -> str {{\n{m}    }}\n}}\n{}",
                 calls("S(0).m")
             ),
             prints("m:1+2\nm:1+0"),
@@ -428,7 +438,7 @@ fn variadic_cells() -> Vec<Cell> {
 }
 
 fn provider_ctor_cells() -> Vec<Cell> {
-    let decl = "struct W[T]:\n    v: T\nfn mkl[T]() -> List[W[T]]:\n    xs: List[W[T]] = []\n    return xs\nstruct GP[T]:\n    a: int\n    items: List[W[T]] = mkl()\n";
+    let decl = "struct W[T] {\n    v: T\n}\nfn mkl[T]() -> List[W[T]] {\n    xs: List[W[T]] = []\n    return xs\n}\nstruct GP[T] {\n    a: int\n    items: List[W[T]] = mkl()\n}\n";
     vec![
         cell(
             "generic_provider_ctor/turbofish_omit",
@@ -454,10 +464,15 @@ fn shadow_cells() -> Vec<Cell> {
             Some(fn_decl("k", "k", PARAMS, "")),
             "k",
         ),
-        ("struct_ctor", format!("struct S:\n{FIELDS}"), None, "S"),
+        (
+            "struct_ctor",
+            format!("struct S {{\n{FIELDS}}}\n"),
+            None,
+            "S",
+        ),
         (
             "alias_ctor",
-            format!("struct S:\n{FIELDS}type Q = S\n"),
+            format!("struct S {{\n{FIELDS}}}\ntype Q = S\n"),
             None,
             "Q",
         ),
@@ -469,21 +484,21 @@ fn shadow_cells() -> Vec<Cell> {
                 (
                     "shadow_nested_fn",
                     format!(
-                        "fn body() -> str:\n    fn {n}(n: int) -> str:\n        return \"S{{n}}\"\n    return {n}({args})\nprint(body())\n"
+                        "fn body() -> str {{\n    fn {n}(n: int) -> str {{\n        return \"S{{n}}\"\n    }}\n    return {n}({args})\n}}\nprint(body())\n"
                     ),
                     prints("S1"),
                 ),
                 (
                     "shadow_closure",
                     format!(
-                        "fn body() -> str:\n    {n} := fn(n: int) -> str: \"S{{n}}\"\n    return {n}({args})\nprint(body())\n"
+                        "fn body() -> str {{\n    {n} := fn(n: int) -> str: \"S{{n}}\"\n    return {n}({args})\n}}\nprint(body())\n"
                     ),
                     prints("S1"),
                 ),
                 (
                     "shadow_param",
                     format!(
-                        "fn body({n}: fn(n: int) -> str) -> str:\n    return {n}({args})\nprint(body(fn(n: int) -> str: \"S{{n}}\"))\n"
+                        "fn body({n}: fn(n: int) -> str) -> str {{\n    return {n}({args})\n}}\nprint(body(fn(n: int) -> str: \"S{{n}}\"))\n"
                     ),
                     if shape == "kw" {
                         Expect::Rejects(FN_VALUE_KW)
@@ -511,13 +526,13 @@ fn shadow_cells() -> Vec<Cell> {
 
 /// `spawn`/`defer` evaluate a default fill at the statement, as Go evaluates `defer f(g())`.
 fn stmt_fill_cells() -> Vec<Cell> {
-    let decl = "fn note() -> int:\n    print(\"default ran\")\n    return 20\nfn k(a: int, b: int = note(), c: int = 30):\n    print(\"k:{a},{b},{c}\")\nfn ks(out: Channel[str], a: int, b: int = note(), c: int = 30):\n    out.send(\"k:{a},{b},{c}\")\n";
+    let decl = "fn note() -> int {\n    print(\"default ran\")\n    return 20\n}\nfn k(a: int, b: int = note(), c: int = 30) {\n    print(\"k:{a},{b},{c}\")\n}\nfn ks(out: Channel[str], a: int, b: int = note(), c: int = 30) {\n    out.send(\"k:{a},{b},{c}\")\n}\n";
     let defer = |call: &str| {
-        format!("{decl}fn body():\n    defer {call}\n    print(\"after defer\")\nbody()\n")
+        format!("{decl}fn body() {{\n    defer {call}\n    print(\"after defer\")\n}}\nbody()\n")
     };
     let spawn = |call: &str| {
         format!(
-            "{decl}fn body():\n    ch := Channel[str](1)\n    parallel:\n        spawn {call}\n        print(\"after spawn\")\n        print(ch.recv())\nbody()\n"
+            "{decl}fn body() {{\n    ch := Channel[str](1)\n    parallel {{\n        spawn {call}\n        print(\"after spawn\")\n        print(ch.recv())\n    }}\n}}\nbody()\n"
         )
     };
     vec![
@@ -548,18 +563,18 @@ fn stmt_fill_cells() -> Vec<Cell> {
 /// refusal): by its decl's parameter names. A builtin with no decl (`Set[int](..)`) and an `extern`
 /// take none.
 fn native_cells() -> Vec<Cell> {
-    let counter = "struct Counter:\n    n: int\n    fn insert(self, amount: int = 1) -> int:\n        return self.n + amount\n";
+    let counter = "struct Counter {\n    n: int\n    fn insert(self, amount: int = 1) -> int {\n        return self.n + amount\n    }\n}\n";
     let sock = |call: &str| {
         format!(
-            "import std.net\nfn f(sk: net.Socket) -> str:\n    r := {call}\n    return \"{{r}}\"\nprint(\"ok\")\n"
+            "import std.net\nfn f(sk: net.Socket) -> str {{\n    r := {call}\n    return \"{{r}}\"\n}}\nprint(\"ok\")\n"
         )
     };
     let req = |call: &str| {
         format!(
-            "import std.request\nfn f() -> str:\n    r := {call}\n    return \"{{r}}\"\nprint(\"ok\")\n"
+            "import std.request\nfn f() -> str {{\n    r := {call}\n    return \"{{r}}\"\n}}\nprint(\"ok\")\n"
         )
     };
-    let fn_field = "struct H:\n    map: fn(int) -> int\nh := H(fn(x: int) -> int: x)\n";
+    let fn_field = "struct H {\n    map: fn(int) -> int\n}\nh := H(fn(x: int) -> int: x)\n";
     vec![
         cell(
             "builtin_receiver/pos",
@@ -644,8 +659,8 @@ fn native_cells() -> Vec<Cell> {
 /// Two modules declare `CC.new` with different defaults: each qualified or aliased head binds
 /// against the declaration it resolves to.
 fn collision_cells() -> Vec<Cell> {
-    let c1 = "struct CC:\n    v: int\n    fn new(n: int = 31) -> CC:\n        return CC(n)\ntype AliasCC = CC\n";
-    let c2 = "struct CC:\n    v: int\n    fn new(n: int = 32) -> CC:\n        return CC(n)\n";
+    let c1 = "struct CC {\n    v: int\n    fn new(n: int = 31) -> CC {\n        return CC(n)\n    }\n}\ntype AliasCC = CC\n";
+    let c2 = "struct CC {\n    v: int\n    fn new(n: int = 32) -> CC {\n        return CC(n)\n    }\n}\n";
     let files = |main: &str| {
         vec![
             ("main.chz".to_string(), main.to_string()),
@@ -677,7 +692,7 @@ fn collision_cells() -> Vec<Cell> {
 /// TICKET-187 (supersedes DEC-075): a protocol receiver never borrows an implementor's default, so
 /// each call below, which omits `b`, is an arity error against the protocol's own parameter list.
 fn lent_default_cells() -> Vec<Cell> {
-    let s = "struct S:\n    x: int\n    fn m(self, a: int, b: int? = None) -> str:\n        return \"m:{a},{b == None}\"\n    fn mk(a: int, b: int? = None) -> str:\n        return \"s:{a},{b == None}\"\n";
+    let s = "struct S {\n    x: int\n    fn m(self, a: int, b: int? = None) -> str {\n        return \"m:{a},{b == None}\"\n    }\n    fn mk(a: int, b: int? = None) -> str {\n        return \"s:{a},{b == None}\"\n    }\n}\n";
     let cell = |name: &str, lib: &str, call: &str, want: &'static str| Cell {
         name: format!("lent_default/{name}"),
         files: with_lib(
@@ -690,19 +705,19 @@ fn lent_default_cells() -> Vec<Cell> {
     vec![
         cell(
             "protocol_receiver",
-            "protocol P:\n    fn m(self, a: int, b: int?) -> str\nfn use_it(p: P) -> str:\n    return p.m(1)\n",
+            "protocol P {\n    fn m(self, a: int, b: int?) -> str\n}\nfn use_it(p: P) -> str {\n    return p.m(1)\n}\n",
             "lib.use_it(S(0))",
             "expects",
         ),
         cell(
             "bound_param_receiver",
-            "protocol P:\n    fn m(self, a: int, b: int?) -> str\nfn use_it[T: P](p: T) -> str:\n    return p.m(2)\n",
+            "protocol P {\n    fn m(self, a: int, b: int?) -> str\n}\nfn use_it[T: P](p: T) -> str {\n    return p.m(2)\n}\n",
             "lib.use_it(S(0))",
             "expects",
         ),
         cell(
             "bound_static",
-            "protocol Mk:\n    fn mk(a: int, b: int?) -> str\nfn use_it[T: Mk]() -> str:\n    return T.mk(3)\n",
+            "protocol Mk {\n    fn mk(a: int, b: int?) -> str\n}\nfn use_it[T: Mk]() -> str {\n    return T.mk(3)\n}\n",
             "lib.use_it[S]()",
             "expects",
         ),
@@ -713,14 +728,14 @@ fn lent_default_cells() -> Vec<Cell> {
 /// implementor, two implementors), fn-value source (bare, qualified, from-import) x (named,
 /// variadic omit, variadic pack), and `print` in `defer`/`spawn` under shadowing.
 fn t187_cells() -> Vec<Cell> {
-    let rep = "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nfn run(p: Rep) -> str:\n    return p.replace(old=\"a\", new=\"b\")\n";
+    let rep = "protocol Rep {\n    fn replace(self, old: str, new: str) -> str\n}\nfn run(p: Rep) -> str {\n    return p.replace(old=\"a\", new=\"b\")\n}\n";
     let doc = |params: &str| {
         format!(
-            "struct Doc(Rep):\n    text: str\n    fn replace(self, {params}) -> str:\n        return self.text.replace(old, new)\n"
+            "struct Doc(Rep) {{\n    text: str\n    fn replace(self, {params}) -> str {{\n        return self.text.replace(old, new)\n    }}\n}}\n"
         )
     };
-    let f2 = "fn f(a: int, b: int) -> str:\n    return \"{a}{b}\"\n";
-    let v = "fn v(a: int, ...xs: int) -> int:\n    return a + xs.len()\n";
+    let f2 = "fn f(a: int, b: int) -> str {\n    return \"{a}{b}\"\n}\n";
+    let v = "fn v(a: int, ...xs: int) -> int {\n    return a + xs.len()\n}\n";
     let lib_cell = |name: &str, lib: &str, main: &str, want: Expect| Cell {
         name: format!("t187/{name}"),
         files: with_lib("m.chz", lib.to_string(), main.to_string()),
@@ -750,7 +765,7 @@ fn t187_cells() -> Vec<Cell> {
         ),
         cell(
             "t187/protocol/builtin_conformer_positional",
-            "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nfn run(p: Rep) -> str:\n    return p.replace(\"a\", \"b\")\nprint(run(\"aaa\"))\n",
+            "protocol Rep {\n    fn replace(self, old: str, new: str) -> str\n}\nfn run(p: Rep) -> str {\n    return p.replace(\"a\", \"b\")\n}\nprint(run(\"aaa\"))\n",
             Expect::Rejects("a built-in type satisfies only the std protocols it lists"),
         ),
         cell(
@@ -760,22 +775,22 @@ fn t187_cells() -> Vec<Cell> {
         ),
         cell(
             "t187/protocol/one_param_mismatch",
-            "protocol Sh:\n    fn put(self, item: int) -> int\nstruct B(Sh):\n    fn put(self, x: int) -> int:\n        return x\nfn use_it(s: Sh) -> int:\n    return s.put(1)\nprint(use_it(B()))\n",
+            "protocol Sh {\n    fn put(self, item: int) -> int\n}\nstruct B(Sh) {\n    fn put(self, x: int) -> int {\n        return x\n    }\n}\nfn use_it(s: Sh) -> int {\n    return s.put(1)\n}\nprint(use_it(B()))\n",
             Expect::Rejects("declares 'item'"),
         ),
         cell(
             "t187/protocol/prelude_mismatch",
-            "import Comparable from std.cmp\nstruct P(Comparable):\n    x: int\n    fn eq(self, other: P) -> bool:\n        return self.x == other.x\n    fn compare(self, o: P) -> int:\n        return self.x - o.x\nfn lo[T: Comparable](a: T, b: T) -> T:\n    return a\nprint(lo(P(1), P(2)).x)\n",
+            "import Comparable from std.cmp\nstruct P(Comparable) {\n    x: int\n    fn eq(self, other: P) -> bool {\n        return self.x == other.x\n    }\n    fn compare(self, o: P) -> int {\n        return self.x - o.x\n    }\n}\nfn lo[T: Comparable](a: T, b: T) -> T {\n    return a\n}\nprint(lo(P(1), P(2)).x)\n",
             Expect::Rejects("declares 'other'"),
         ),
         cell(
             "t187/protocol/two_implementors_named",
-            "protocol Sh:\n    fn put(self, item: int, n: int) -> str\nstruct A(Sh):\n    fn put(self, item: int, n: int) -> str:\n        return \"A{item}{n}\"\nstruct B(Sh):\n    fn put(self, item: int, n: int) -> str:\n        return \"B{item}{n}\"\nfn use_it(s: Sh) -> str:\n    return s.put(n=2, item=1)\nprint(use_it(A()))\nprint(use_it(B()))\n",
+            "protocol Sh {\n    fn put(self, item: int, n: int) -> str\n}\nstruct A(Sh) {\n    fn put(self, item: int, n: int) -> str {\n        return \"A{item}{n}\"\n    }\n}\nstruct B(Sh) {\n    fn put(self, item: int, n: int) -> str {\n        return \"B{item}{n}\"\n    }\n}\nfn use_it(s: Sh) -> str {\n    return s.put(n=2, item=1)\n}\nprint(use_it(A()))\nprint(use_it(B()))\n",
             prints("A12\nB12"),
         ),
         cell(
             "t187/protocol/omitted_argument",
-            "protocol P:\n    fn probe(self, n: int) -> int\nstruct S:\n    fn probe(self, n: int = 5) -> int:\n        return n\nfn f(p: P) -> int:\n    return p.probe()\nprint(f(S()))\n",
+            "protocol P {\n    fn probe(self, n: int) -> int\n}\nstruct S {\n    fn probe(self, n: int = 5) -> int {\n        return n\n    }\n}\nfn f(p: P) -> int {\n    return p.probe()\n}\nprint(f(S()))\n",
             Expect::Rejects("expects"),
         ),
         cell(
@@ -822,24 +837,24 @@ fn t187_cells() -> Vec<Cell> {
     ));
     cells.push(lib_cell(
         "fn_value/qualified/reassigned_named",
-        "fn f(a: int, b: int) -> str:\n    return \"{a}{b}\"\nfn h(b: int, a: int) -> str:\n    return \"{a}{b}\"\n",
+        "fn f(a: int, b: int) -> str {\n    return \"{a}{b}\"\n}\nfn h(b: int, a: int) -> str {\n    return \"{a}{b}\"\n}\n",
         "import m\ng := m.f\ng = m.h\nprint(g(b=1, a=2))\n",
         Expect::Rejects("keyword arguments through 'g' are ambiguous"),
     ));
     let local_print = "    print := fn(x: int, sep: str) -> int: x\n";
     // Only a `spawn` in `parallel:` is joined, and these cells read what it printed.
-    for (stmt, site) in [
-        ("defer", "    defer"),
-        ("spawn", "    parallel:\n        spawn"),
+    for (stmt, site, close) in [
+        ("defer", "    defer", ""),
+        ("spawn", "    parallel {\n        spawn", "    }\n"),
     ] {
         cells.push(cell(
             &format!("t187/print/{stmt}/local_closure"),
-            &format!("fn main():\n{local_print}{site} print(1, sep=\"-\")\nmain()\n"),
+            &format!("fn main() {{\n{local_print}{site} print(1, sep=\"-\")\n{close}}}\nmain()\n"),
             prints(""),
         ));
         cells.push(cell(
             &format!("t187/print/{stmt}/builtin"),
-            &format!("fn main():\n{site} print(1, sep=\"-\")\nmain()\n"),
+            &format!("fn main() {{\n{site} print(1, sep=\"-\")\n{close}}}\nmain()\n"),
             prints("1"),
         ));
     }
@@ -866,10 +881,12 @@ const CLASS_BODY: &str = "is bound in the body of";
 /// TICKET-201 (family N3): what a bare name denotes at this point. A module binds a name once (Go
 /// and Rust), so a top-level `:=` of a `fn`'s or an import's name is a clash, whatever reads it.
 fn n3_cells() -> Vec<Cell> {
-    let f = "fn f(a: int, b: int) -> str:\n    return \"f a={a} b={b}\"\nfn o(b: int, a: int) -> str:\n    return \"o a={a} b={b}\"\n";
-    let c = "count := 0\nfn f() -> int:\n    count = count + 1\n    return 1\nfn o() -> int:\n    return 2\n";
-    let div = "fn f(x: int) -> int:\n    if x > 0:\n        return x\n    exit(3)\n";
-    let run_spawn = "fn run():\n    parallel:\n        spawn:\n            f()\n";
+    let f = "fn f(a: int, b: int) -> str {\n    return \"f a={a} b={b}\"\n}\nfn o(b: int, a: int) -> str {\n    return \"o a={a} b={b}\"\n}\n";
+    let c = "count := 0\nfn f() -> int {\n    count = count + 1\n    return 1\n}\nfn o() -> int {\n    return 2\n}\n";
+    let div_open = "fn f(x: int) -> int {\n    if x > 0 {\n        return x\n    }\n    exit(3)\n";
+    let div = format!("{div_open}}}\n");
+    let run_spawn =
+        "fn run() {\n    parallel {\n        spawn {\n            f()\n        }\n    }\n}\n";
     vec![
         cell(
             "n3/labels/hoisted",
@@ -892,26 +909,26 @@ fn n3_cells() -> Vec<Cell> {
             name: "n3/labels/import_then_let".to_string(),
             files: with_lib(
                 "lib.chz",
-                "fn f(a: int, b: int) -> str:\n    return \"f a={a} b={b}\"\n".to_string(),
-                "import f from lib\nfn o(b: int, a: int) -> str:\n    return \"o a={a} b={b}\"\nf := o\ng := f\nprint(g(a=1, b=2))\n".to_string(),
+                "fn f(a: int, b: int) -> str {\n    return \"f a={a} b={b}\"\n}\n".to_string(),
+                "import f from lib\nfn o(b: int, a: int) -> str {\n    return \"o a={a} b={b}\"\n}\nf := o\ng := f\nprint(g(a=1, b=2))\n".to_string(),
             ),
             expect: Expect::Rejects("is already imported"),
         },
         cell(
             "n3/labels/body_alias_of_redeclared",
             &format!(
-                "{f}f := o\nfn use() -> str:\n    g := f\n    return g(a=1, b=2)\nprint(use())\n"
+                "{f}f := o\nfn use() -> str {{\n    g := f\n    return g(a=1, b=2)\n}}\nprint(use())\n"
             ),
             Expect::Rejects("is already defined"),
         ),
         cell(
             "n3/defaults/alias_after_let",
-            "fn f(a: int, b: int = 2, c: int = 3) -> str:\n    return \"f a={a} b={b} c={c}\"\nfn o(a: int, c: int = 30, b: int = 20) -> str:\n    return \"o a={a} b={b} c={c}\"\nf := o\ng := f\nprint(g(1, c=9))\n",
+            "fn f(a: int, b: int = 2, c: int = 3) -> str {\n    return \"f a={a} b={b} c={c}\"\n}\nfn o(a: int, c: int = 30, b: int = 20) -> str {\n    return \"o a={a} b={b} c={c}\"\n}\nf := o\ng := f\nprint(g(1, c=9))\n",
             Expect::Rejects("is already defined"),
         ),
         cell(
             "n3/defaults/body_direct_redeclared",
-            "fn f(a: int, b: int = 2) -> str:\n    return \"f a={a} b={b}\"\nfn o(a: int, b: int = 20) -> str:\n    return \"o a={a} b={b}\"\nfn use() -> str:\n    return f(1)\nf := o\nprint(use())\n",
+            "fn f(a: int, b: int = 2) -> str {\n    return \"f a={a} b={b}\"\n}\nfn o(a: int, b: int = 20) -> str {\n    return \"o a={a} b={b}\"\n}\nfn use() -> str {\n    return f(1)\n}\nf := o\nprint(use())\n",
             Expect::Rejects("is already defined"),
         ),
         cell(
@@ -923,7 +940,7 @@ fn n3_cells() -> Vec<Cell> {
         ),
         cell(
             "n3/diverge/import",
-            &format!("import exit from std.os\n{div}    panic(\"unreachable\")\nprint(f(1))\n"),
+            &format!("import exit from std.os\n{div_open}    panic(\"unreachable\")\n}}\nprint(f(1))\n"),
             prints("1"),
         ),
         cell(
@@ -940,20 +957,20 @@ fn n3_cells() -> Vec<Cell> {
         ),
         cell(
             "n3/writes/summary_edge_redeclared",
-            &format!("{c}fn run() -> int:\n    return f()\nf := o\nspawn:\n    run()\nprint(count)\n"),
+            &format!("{c}fn run() -> int {{\n    return f()\n}}\nf := o\nspawn {{\n    run()\n}}\nprint(count)\n"),
             Expect::Rejects("is already defined"),
         ),
         cell(
             "n3/writes/spawn_in_body_writer",
             &format!(
-                "count := 0\nfn f() -> int:\n    return 1\nfn o() -> int:\n    count = count + 1\n    return 2\n{run_spawn}f := o\nrun()\nprint(count)\n"
+                "count := 0\nfn f() -> int {{\n    return 1\n}}\nfn o() -> int {{\n    count = count + 1\n    return 2\n}}\n{run_spawn}f := o\nrun()\nprint(count)\n"
             ),
             Expect::Rejects("is already defined"),
         ),
         cell(
             "n3/writes/spawn_in_body_decl",
             &format!(
-                "count := 0\nfn f() -> int:\n    count = count + 1\n    return 1\n{run_spawn}run()\nprint(count)\n"
+                "count := 0\nfn f() -> int {{\n    count = count + 1\n    return 1\n}}\n{run_spawn}run()\nprint(count)\n"
             ),
             // M3.1: `count` is a module global, the run's one copy, so the task's write lands
             // (Go, go1.27.0: `1`).
@@ -961,144 +978,144 @@ fn n3_cells() -> Vec<Cell> {
         ),
         cell(
             "n3/turbofish/body_above_redeclared",
-            "fn id[T](x: T) -> T:\n    return x\nfn use() -> str:\n    return id[str](\"a\")\nid := fn(x: int) -> int: x + 1\nprint(use())\n",
+            "fn id[T](x: T) -> T {\n    return x\n}\nfn use() -> str {\n    return id[str](\"a\")\n}\nid := fn(x: int) -> int: x + 1\nprint(use())\n",
             Expect::Rejects("is already defined"),
         ),
         cell(
             "n3/turbofish/hoisted",
-            "fn id[T](x: T) -> T:\n    return x\nfn use() -> str:\n    return id[str](\"a\")\nprint(use())\n",
+            "fn id[T](x: T) -> T {\n    return x\n}\nfn use() -> str {\n    return id[str](\"a\")\n}\nprint(use())\n",
             prints("a"),
         ),
         cell(
             "n3/dflt/same_named_param",
-            "k := 1\nfn f(k: int = k) -> int:\n    return k\nprint(f())\n",
+            "k := 1\nfn f(k: int = k) -> int {\n    return k\n}\nprint(f())\n",
             prints("1"),
         ),
         cell(
             "n3/dflt/lambda_param",
-            "fn h(x: int, g: fn(int) -> int = fn(x: int) -> int: x * 2) -> int:\n    return g(x)\nprint(h(3))\n",
+            "fn h(x: int, g: fn(int) -> int = fn(x: int) -> int: x * 2) -> int {\n    return g(x)\n}\nprint(h(3))\n",
             prints("6"),
         ),
         cell(
             "n3/dflt/comprehension_var",
-            "fn f(n: int, xs: List[int] = [n * 2 for n in 0..3]) -> int:\n    return xs.len() + n\nprint(f(1))\n",
+            "fn f(n: int, xs: List[int] = [n * 2 for n in 0..3]) -> int {\n    return xs.len() + n\n}\nprint(f(1))\n",
             prints("4"),
         ),
         cell(
             "n3/dflt/field_same_name",
-            "k := 1\nstruct S:\n    k: int = k\nprint(S().k)\n",
+            "k := 1\nstruct S {\n    k: int = k\n}\nprint(S().k)\n",
             prints("1"),
         ),
         cell(
             "n3/dflt/earlier_param_unbound",
-            "fn f(a: int, b: int = a) -> int:\n    return b\nprint(f(1))\n",
+            "fn f(a: int, b: int = a) -> int {\n    return b\n}\nprint(f(1))\n",
             Expect::Rejects("unknown name 'a'"),
         ),
         cell(
             "n3/dflt/earlier_param_global",
-            "a := 100\nfn f(a: int, b: int = a) -> int:\n    return b\nprint(f(1))\n",
+            "a := 100\nfn f(a: int, b: int = a) -> int {\n    return b\n}\nprint(f(1))\n",
             prints("100"),
         ),
         cell(
             "n3/dflt/class_body_field",
-            "a := 100\nstruct S:\n    a: int = 1\n    b: int = a\nprint(S().b)\n",
+            "a := 100\nstruct S {\n    a: int = 1\n    b: int = a\n}\nprint(S().b)\n",
             Expect::Rejects(CLASS_BODY),
         ),
         cell(
             "n3/dflt/class_body_method",
-            "a := 100\nstruct S:\n    a: int = 1\n    fn m(self, x: int = a) -> int:\n        return x\nprint(S().m())\n",
+            "a := 100\nstruct S {\n    a: int = 1\n    fn m(self, x: int = a) -> int {\n        return x\n    }\n}\nprint(S().m())\n",
             Expect::Rejects(CLASS_BODY),
         ),
         cell(
             "n3/dflt/field_reads_earlier_method",
-            "m := fn(s: S) -> int: 100\nstruct S:\n    fn m(self) -> int:\n        return 1\n    f: fn(S) -> int = m\nprint(S().f(S()))\n",
+            "m := fn(s: S) -> int: 100\nstruct S {\n    fn m(self) -> int {\n        return 1\n    }\n    f: fn(S) -> int = m\n}\nprint(S().f(S()))\n",
             Expect::Rejects(CLASS_BODY),
         ),
         cell(
             "n3/dflt/nested_enclosing_local",
-            "fn outer() -> int:\n    n := 5\n    fn inner(x: int = n) -> int:\n        return x\n    return inner()\nprint(outer())\n",
+            "fn outer() -> int {\n    n := 5\n    fn inner(x: int = n) -> int {\n        return x\n    }\n    return inner()\n}\nprint(outer())\n",
             Expect::Rejects("a nested fn's default cannot read the enclosing fn's locals"),
         ),
         Cell {
             name: "n3/dflt/imported".to_string(),
             files: with_lib(
                 "lib.chz",
-                "k := 1\nfn f(k: int = k) -> int:\n    return k\n".to_string(),
+                "k := 1\nfn f(k: int = k) -> int {\n    return k\n}\n".to_string(),
                 "import f from lib\nprint(f())\n".to_string(),
             ),
             expect: prints("1"),
         },
         cell(
             "n3/dflt/interp_fragment",
-            "n := 100\nfn f(n: int, x: str = \"n={n}\") -> str:\n    return x\nprint(f(3))\ng := f\nprint(g(3))\n",
+            "n := 100\nfn f(n: int, x: str = \"n={n}\") -> str {\n    return x\n}\nprint(f(3))\ng := f\nprint(g(3))\n",
             prints("n=100\nn=100"),
         ),
         cell(
             "n3/dflt/comprehension_var_alias",
-            "fn f(n: int, xs: List[int] = [n * 2 for n in 0..3]) -> int:\n    return xs.len() + n\ng := f\nprint(g(1))\n",
+            "fn f(n: int, xs: List[int] = [n * 2 for n in 0..3]) -> int {\n    return xs.len() + n\n}\ng := f\nprint(g(1))\n",
             prints("4"),
         ),
         cell(
             "n3/dflt/lambda_param_alias",
-            "fn h(x: int, g: fn(int) -> int = fn(x: int) -> int: x * 2) -> int:\n    return g(x)\nk := h\nprint(k(3))\n",
+            "fn h(x: int, g: fn(int) -> int = fn(x: int) -> int: x * 2) -> int {\n    return g(x)\n}\nk := h\nprint(k(3))\n",
             prints("6"),
         ),
         cell(
             "n3/dflt/interp_fragment_binder",
-            "fn s(n: int, x: str = \"{[n * 2 for n in 0..3]}\") -> str:\n    return x\nprint(s(5))\nt := s\nprint(t(5))\n",
+            "fn s(n: int, x: str = \"{[n * 2 for n in 0..3]}\") -> str {\n    return x\n}\nprint(s(5))\nt := s\nprint(t(5))\n",
             prints("[0, 2, 4]\n[0, 2, 4]"),
         ),
         Cell {
             name: "n3/dflt/imported_binders".to_string(),
             files: with_lib(
                 "lib.chz",
-                "n := 100\nfn f(n: int, xs: List[int] = [n * 2 for n in 0..3]) -> int:\n    return xs.len() + n\nfn h(x: int, g: fn(int) -> int = fn(x: int) -> int: x * 2) -> int:\n    return g(x)\nfn s(n: int, x: str = \"n={n} {[n * 2 for n in 0..3]}\") -> str:\n    return x\n".to_string(),
+                "n := 100\nfn f(n: int, xs: List[int] = [n * 2 for n in 0..3]) -> int {\n    return xs.len() + n\n}\nfn h(x: int, g: fn(int) -> int = fn(x: int) -> int: x * 2) -> int {\n    return g(x)\n}\nfn s(n: int, x: str = \"n={n} {[n * 2 for n in 0..3]}\") -> str {\n    return x\n}\n".to_string(),
                 "import f, h, s from lib\nprint(f(1))\nprint(h(3))\nprint(s(5))\ng := f\nk := h\nt := s\nprint(g(1))\nprint(k(3))\nprint(t(5))\n".to_string(),
             ),
             expect: prints("4\n6\nn=100 [0, 2, 4]\n4\n6\nn=100 [0, 2, 4]"),
         },
         cell(
             "n3/dflt/lambda_free_param_name",
-            "n := 100\nfn f(n: int, g: fn() -> int = fn() -> int: n) -> int:\n    return g()\nprint(f(3))\n",
+            "n := 100\nfn f(n: int, g: fn() -> int = fn() -> int: n) -> int {\n    return g()\n}\nprint(f(3))\n",
             prints("100"),
         ),
         cell(
             "n3/dflt/lambda_free_param_name_alias",
-            "n := 100\nfn f(n: int, g: fn() -> int = fn() -> int: n) -> int:\n    return g()\nh := f\nprint(h(3))\n",
+            "n := 100\nfn f(n: int, g: fn() -> int = fn() -> int: n) -> int {\n    return g()\n}\nh := f\nprint(h(3))\n",
             prints("100"),
         ),
         Cell {
             name: "n3/dflt/lambda_free_param_name_imported".to_string(),
             files: with_lib(
                 "lib.chz",
-                "n := 100\nfn f(n: int, g: fn() -> int = fn() -> int: n) -> int:\n    return g()\n".to_string(),
+                "n := 100\nfn f(n: int, g: fn() -> int = fn() -> int: n) -> int {\n    return g()\n}\n".to_string(),
                 "import f from lib\nprint(f(3))\nh := f\nprint(h(3))\n".to_string(),
             ),
             expect: prints("100\n100"),
         },
         cell(
             "n3/dflt/nested_lambda_free_param_name",
-            "n := 100\nfn f(n: int, g: fn() -> int = fn() -> int: (fn() -> int: n)()) -> int:\n    return g()\nprint(f(3))\nh := f\nprint(h(3))\n",
+            "n := 100\nfn f(n: int, g: fn() -> int = fn() -> int: (fn() -> int: n)()) -> int {\n    return g()\n}\nprint(f(3))\nh := f\nprint(h(3))\n",
             prints("100\n100"),
         ),
         cell(
             "n3/dflt/comprehension_in_lambda",
-            "n := 100\nfn f(n: int, g: fn() -> List[int] = fn() -> List[int]: [x + n for x in 0..3]) -> List[int]:\n    return g()\nprint(f(3))\nh := f\nprint(h(3))\n",
+            "n := 100\nfn f(n: int, g: fn() -> List[int] = fn() -> List[int]: [x + n for x in 0..3]) -> List[int] {\n    return g()\n}\nprint(f(3))\nh := f\nprint(h(3))\n",
             prints("[100, 101, 102]\n[100, 101, 102]"),
         ),
         cell(
             "n3/dflt/comprehension_binder_in_lambda",
-            "n := 100\nfn f(n: int, g: fn() -> List[int] = fn() -> List[int]: [n * 2 for n in 0..3]) -> List[int]:\n    return g()\nprint(f(3))\nh := f\nprint(h(3))\n",
+            "n := 100\nfn f(n: int, g: fn() -> List[int] = fn() -> List[int]: [n * 2 for n in 0..3]) -> List[int] {\n    return g()\n}\nprint(f(3))\nh := f\nprint(h(3))\n",
             prints("[0, 2, 4]\n[0, 2, 4]"),
         ),
         cell(
             "n3/dflt/boxed_param_binders",
-            "n := 100\nfn f(n: int, xs: List[int] = [n * 2 for n in 0..3], g: fn() -> int = fn() -> int: n) -> int:\n    k := fn() -> int: n\n    return xs.len() + k() + g()\nprint(f(1))\nh := f\nprint(h(1))\nfn outer() -> int:\n    m := 7\n    fn inner(n: int, g: fn() -> int = fn() -> int: n) -> int:\n        return g() + m\n    return inner(1)\nprint(outer())\n",
+            "n := 100\nfn f(n: int, xs: List[int] = [n * 2 for n in 0..3], g: fn() -> int = fn() -> int: n) -> int {\n    k := fn() -> int: n\n    return xs.len() + k() + g()\n}\nprint(f(1))\nh := f\nprint(h(1))\nfn outer() -> int {\n    m := 7\n    fn inner(n: int, g: fn() -> int = fn() -> int: n) -> int {\n        return g() + m\n    }\n    return inner(1)\n}\nprint(outer())\n",
             prints("104\n104\n107"),
         ),
         cell(
             "n3/dflt/self_in_field",
-            "struct A:\n    n: int = Self.mk()\n    m: int = 2\n    fn mk() -> int:\n        return 41\nprint(A())\n",
+            "struct A {\n    n: int = Self.mk()\n    m: int = 2\n    fn mk() -> int {\n        return 41\n    }\n}\nprint(A())\n",
             Expect::Rejects("unknown name 'Self'"),
         ),
     ]

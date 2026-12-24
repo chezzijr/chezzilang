@@ -17,11 +17,12 @@ fn value_only_on_operand_stack_survives() {
 #[test]
 fn value_in_frame_slot_survives() {
     let src = "\
-fn main():
+fn main() {
     x := [\"1\", \"2\"]
     junk := \"3\"
     more := [\"4\", \"5\", \"6\"]
     print(x)
+}
 main()";
     assert_eq!(run_capture_stress(src), "['1', '2']\n");
 }
@@ -31,10 +32,11 @@ main()";
 fn value_in_module_global_survives() {
     let src = "\
 K := [\"7\", \"8\"]
-fn main():
+fn main() {
     a := \"1\"
     b := [\"2\", \"3\"]
     print(K)
+}
 main()";
     assert_eq!(run_capture_stress(src), "['7', '8']\n");
 }
@@ -44,13 +46,15 @@ main()";
 #[test]
 fn value_in_closure_capture_survives() {
     let src = "\
-fn make() -> fn() -> str:
+fn make() -> fn() -> str {
     secret := \"42\"
     return fn(): secret
-fn main():
+}
+fn main() {
     g := make()
     junk := [\"1\", \"2\", \"3\"]
     print(g())
+}
 main()";
     assert_eq!(run_capture_stress(src), "42\n");
 }
@@ -66,8 +70,9 @@ print(a.union(b).len())
 print(a.intersection(b).len())
 print(a.difference(b).len())
 total := 0
-for w in a:
+for w in a {
     total += w.len()
+}
 print(total)";
     // alpha+beta+gamma = 5+4+5 = 14
     assert_eq!(run_capture_stress(src), "4\n1\n2\n14\n");
@@ -80,29 +85,36 @@ print(total)";
 fn struct_sort_survives_gc_stress() {
     let src = "\
 import Comparable, Eq from std.cmp
-struct M(Comparable, Eq):
+struct M(Comparable, Eq) {
     c: int
-    fn compare(self, other: M) -> int:
+    fn compare(self, other: M) -> int {
         junk := [\"{self.c}\", \"{other.c}\"]
         return self.c - other.c
-    fn eq(self, other: M) -> bool:
+    }
+    fn eq(self, other: M) -> bool {
         return self.c == other.c
-fn make() -> List[M]:
+    }
+}
+fn make() -> List[M] {
     xs := []
     i := 0
-    while i < 8:
+    while i < 8 {
         xs.push(M((i * 5) % 7))
         i = i + 1
+    }
     return xs
-fn main():
+}
+fn main() {
     xs := make()
     xs.sort()
     out := \"\"
-    for m in xs:
+    for m in xs {
         out = out + \"{m.c}\"
+    }
     print(out)
     make().sort()              # inline temporary receiver
     print(\"ok\")
+}
 main()";
     assert_eq!(run_capture_stress(src), "00123456\nok\n");
 }
@@ -113,30 +125,37 @@ main()";
 fn tuple_ordering_survives_gc_stress() {
     let src = "\
 import Comparable, Eq from std.cmp
-struct M(Comparable, Eq):
+struct M(Comparable, Eq) {
     c: int
-    fn compare(self, other: M) -> int:
+    fn compare(self, other: M) -> int {
         junk := [\"{self.c}\", \"{other.c}\"]
         return self.c - other.c
-    fn eq(self, other: M) -> bool:
+    }
+    fn eq(self, other: M) -> bool {
         return self.c == other.c
-fn make() -> List[(M, int)]:
+    }
+}
+fn make() -> List[(M, int)] {
     xs := []
     i := 0
-    while i < 8:
+    while i < 8 {
         xs.push((M((i * 5) % 7), i))
         i = i + 1
+    }
     return xs
-fn main():
+}
+fn main() {
     xs := make()
     xs.sort()
     out := \"\"
-    for t in xs:
+    for t in xs {
         out = out + \"{t.0.c}\"
+    }
     print(out)
     make().sort()
     print((M(1), 2) < (M(1), 3))
     print((M(2), 2) < (M(1), 3))
+}
 main()";
     assert_eq!(run_capture_stress(src), "00123456\ntrue\nfalse\n");
 }
@@ -150,27 +169,33 @@ main()";
 fn struct_eq_dispatch_survives_gc_stress() {
     let src = "\
 import Eq from std.cmp
-struct M(Eq):
+struct M(Eq) {
     c: int
-    fn eq(self, other: M) -> bool:
+    fn eq(self, other: M) -> bool {
         junk := [\"{self.c}\", \"{other.c}\"]
         return junk[0] == junk[1]
-fn make(n: int) -> M:
+    }
+}
+fn make(n: int) -> M {
     return M(n)
-fn main():
+}
+fn main() {
     a := make(3)
     out := \"\"
     i := 0
-    while i < 8:
+    while i < 8 {
         # both an inline-temporary operand and a rooted local, plus the negated spelling
-        if a == make(i % 4):
+        if a == make(i % 4) {
             out = out + \"y\"
-        elif make(i) != make(i):
+        } elif make(i) != make(i) {
             out = out + \"!\"
-        else:
+        } else {
             out = out + \"n\"
+        }
         i = i + 1
+    }
     print(out)
+}
 main()";
     assert_eq!(run_capture_stress(src), "nnnynnny\n");
 }
@@ -183,29 +208,35 @@ main()";
 fn map_struct_key_survives_gc_stress() {
     let src = "\
 import Hashable from std.cmp
-struct K(Hashable):
+struct K(Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         junk := [\"{self.n}\", \"{self.n + 1}\"]
         return self.n
-fn make_map() -> Map[K, str]:
+    }
+}
+fn make_map() -> Map[K, str] {
     m: Map[K, str] = {}
     i := 0
-    while i < 8:
+    while i < 8 {
         m[K(i)] = \"{i}\"
         i = i + 1
+    }
     return m
-fn main():
+}
+fn main() {
     m := make_map()
     out := \"\"
-    for k in m.keys():
+    for k in m.keys() {
         out = out + m[k]
+    }
     print(out)
     print(m.contains(K(3)))
     print(m.get(K(5)))
     print(make_map().get(K(2)))   # inline-temporary receiver
     print(m.remove(K(0)))
     print(m.len())
+}
 main()";
     assert_eq!(run_capture_stress(src), "01234567\ntrue\n5\n2\n0\n7\n");
 }
@@ -216,12 +247,14 @@ main()";
 fn set_struct_hash_survives_gc_stress() {
     let src = "\
 import Hashable from std.cmp
-struct K(Hashable):
+struct K(Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         junk := [\"{self.n}\"]
         return self.n
-fn main():
+    }
+}
+fn main() {
     a := Set.from_iter([K(1), K(2), K(2), K(3)])
     print(a.len())
     a.insert(K(3))
@@ -231,6 +264,7 @@ fn main():
     print(a.union(b).len())
     print(a.intersection(b).len())
     print(a.difference(b).len())
+}
 main()";
     // a = {1,2,3,4}; b = {3,4,5}; |a∪b|=5, |a∩b|=2, |a\\b|=2
     assert_eq!(run_capture_stress(src), "3\n4\n5\n2\n2\n");
@@ -246,25 +280,32 @@ main()";
 fn set_struct_eq_survives_gc_stress() {
     let src = "\
 import Eq, Hashable from std.cmp
-struct K(Eq, Hashable):
+struct K(Eq, Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.n % 3
-    fn eq(self, other: K) -> bool:
+    }
+    fn eq(self, other: K) -> bool {
         junk := [\"{self.n}\", \"{other.n}\"]
         return junk[0] == junk[1]
-fn make_set() -> Set[K]:
+    }
+}
+fn make_set() -> Set[K] {
     return Set.from_iter([K(1), K(2), K(2), K(3)])
-fn make_list() -> List[K]:
+}
+fn make_list() -> List[K] {
     return [K(1), K(2), K(2), K(3)]
-fn make_map() -> Map[K, str]:
+}
+fn make_map() -> Map[K, str] {
     m: Map[K, str] = {}
     i := 0
-    while i < 6:
+    while i < 6 {
         m[K(i)] = \"{i}\"
         i = i + 1
+    }
     return m
-fn main():
+}
+fn main() {
     a := make_set()
     print(a.len())
     a.insert(K(3))
@@ -285,6 +326,7 @@ fn main():
     print({K(7): \"7\", K(7): \"8\"}.len(), {K(9), K(9)}.len())   # map/set literals
     print(Map.from_iter([(K(1), \"1\"), (K(1), \"2\")]).len())              # Map() ctor
     print(Set.from_iter(make_list()).len())                                   # Set() ctor
+}
 main()";
     // a = {1,2,3,4}; b = {3,4,5}; |a∪b|=5, |a∩b|=2, |a\\b|=2, |a^b|=3
     assert_eq!(
@@ -303,14 +345,17 @@ fn rwshared_struct_eq_survives_gc_stress() {
 import RwShared from std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collection
 import Eq, Hashable from std.cmp
-struct K(Eq, Hashable):
+struct K(Eq, Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.n % 3
-    fn eq(self, other: K) -> bool:
+    }
+    fn eq(self, other: K) -> bool {
         junk := [\"{self.n}\", \"{other.n}\"]
         return junk[0] == junk[1]
-fn main():
+    }
+}
+fn main() {
     # LIST values, not str: a freshly-rebuilt list can never alias an interned program constant,
     # so an unrooted `v` really is collectable while `eq` runs.
     m: Map[K, List[str]] = {K(1): [\"1\"], K(2): [\"2\", \"3\"]}
@@ -318,6 +363,7 @@ fn main():
     print(box.contains(K(1)), box.contains(K(9)), box.get(K(2)), box.get(K(9)))
     s := ConcurrentSet(RwShared(Set.from_iter([K(1), K(2)])))
     print(s.contains(K(2)), s.contains(K(7)))
+}
 main()";
     assert_eq!(
         super::golden_tests::vm_run_file_stress(src, crate::native::HostConfig::default()),
@@ -346,39 +392,50 @@ xs: List[K] = []
 ys: List[K] = []
 armed: List[int] = []
 
-struct K(Eq, Hashable):
+struct K(Eq, Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return 0
-    fn eq(self, other: K) -> bool:
+    }
+    fn eq(self, other: K) -> bool {
         # ONE mutation per armed walk: EMPTY the two source lists in place, so the only remaining
         # reference to the elements the caller already snapshotted is that Rust-local snapshot —
         # then allocate, so the stress collector actually runs while the walk still holds them.
-        if armed.len() > 0:
+        if armed.len() > 0 {
             armed.remove(0)
-            while xs.len() > 0:
+            while xs.len() > 0 {
                 xs.remove(0)
-            while ys.len() > 0:
+            }
+            while ys.len() > 0 {
                 ys.remove(0)
+            }
             junk := [\"{self.n}\", \"{other.n}\"]
+        }
         return self.n == other.n
+    }
+}
 
-fn reset():
-    while armed.len() > 0:
+fn reset() {
+    while armed.len() > 0 {
         armed.remove(0)
-    while xs.len() > 0:
+    }
+    while xs.len() > 0 {
         xs.remove(0)
-    while ys.len() > 0:
+    }
+    while ys.len() > 0 {
         ys.remove(0)
+    }
     xs.push(K(1))
     xs.push(K(2))
     ys.push(K(1))
     ys.push(K(2))
+}
 
-fn arm():
+fn arm() {
     armed.push(1)
+}
 
-fn main():
+fn main() {
     # The List arm: the compare of element 0 empties both sources; element 1 is compared from the
     # snapshot alone. Pre-fix this is `dangling GcRef` (abort) under stress.
     reset()
@@ -410,6 +467,7 @@ fn main():
     reset()
     arm()
     print(sa.union(sb).len())
+}
 main()";
     assert_eq!(run_capture_stress(src), "true\ntrue\ntrue\ntrue\n1\n2\n2\n");
 }
@@ -426,12 +484,13 @@ ma: Map[K, List[str]] = {}
 mb: Map[K, List[str]] = {}
 armed: List[int] = []
 
-struct K(Eq, Hashable):
+struct K(Eq, Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.n
-    fn eq(self, other: K) -> bool:
-        if armed.len() > 0:
+    }
+    fn eq(self, other: K) -> bool {
+        if armed.len() > 0 {
             armed.remove(0)
             sa.remove(K(1))
             sa.remove(K(2))
@@ -442,11 +501,15 @@ struct K(Eq, Hashable):
             mb.remove(K(1))
             mb.remove(K(2))
             junk := [\"{self.n}\", \"{other.n}\"]
+        }
         return self.n == other.n
+    }
+}
 
-fn reset():
-    while armed.len() > 0:
+fn reset() {
+    while armed.len() > 0 {
         armed.remove(0)
+    }
     sa.insert(K(1))
     sa.insert(K(2))
     sb.insert(K(1))
@@ -456,14 +519,16 @@ fn reset():
     ma[K(2)] = [\"2\"]
     mb[K(1)] = [\"1\"]
     mb[K(2)] = [\"2\"]
+}
 
-fn main():
+fn main() {
     reset()
     armed.push(1)
     print(sa == sb)
     reset()
     armed.push(1)
     print(ma == mb)
+}
 main()";
     assert_eq!(run_capture_stress(src), "true\ntrue\n");
 }
@@ -487,38 +552,49 @@ ma: Map[K, List[str]] = {}
 mb: Map[K, List[str]] = {}
 armed: List[int] = []
 
-struct K(Eq, Hashable):
+struct K(Eq, Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.n
-    fn eq(self, other: K) -> bool:
-        if armed.len() > 0:
+    }
+    fn eq(self, other: K) -> bool {
+        if armed.len() > 0 {
             armed.remove(0)
             # Empty the REAL operands, not a copy: the method already snapshotted their entries into
             # a Rust local, so the elements still to be compared are reachable only from that local.
-            while sa.len() > 0:
+            while sa.len() > 0 {
                 sa.remove(K(sa.len() - 1))
-            while sb.len() > 0:
+            }
+            while sb.len() > 0 {
                 sb.remove(K(sb.len() - 1))
-            while ma.len() > 0:
+            }
+            while ma.len() > 0 {
                 ma.remove(K(ma.len() - 1))
-            while mb.len() > 0:
+            }
+            while mb.len() > 0 {
                 mb.remove(K(mb.len() - 1))
+            }
             junk := [\"{self.n}\", \"{other.n}\"]
+        }
         return self.n == other.n
+    }
+}
 
-fn fill():
-    while armed.len() > 0:
+fn fill() {
+    while armed.len() > 0 {
         armed.remove(0)
+    }
     i := 0
-    while i < 8:
+    while i < 8 {
         sa.insert(K(i))
         sb.insert(K(i))
         ma[K(i)] = [\"v{i}\"]
         mb[K(i)] = [\"v{i}\"]
         i = i + 1
+    }
+}
 
-fn main():
+fn main() {
     fill()
     armed.push(1)
     print(sa.union(sb).len())
@@ -534,6 +610,7 @@ fn main():
     fill()
     armed.push(1)
     print(ma.update(mb))
+}
 main()";
     assert_eq!(run_capture_stress(src), "8\n8\n0\n8\nNone\n");
 }
@@ -543,23 +620,29 @@ main()";
 fn struct_sort_by_inline_temporary_survives_gc_stress() {
     let src = "\
 import Comparable, Eq from std.cmp
-struct M(Comparable, Eq):
+struct M(Comparable, Eq) {
     c: int
-    fn compare(self, other: M) -> int:
+    fn compare(self, other: M) -> int {
         junk := [\"{self.c}\"]
         return self.c - other.c
-    fn eq(self, other: M) -> bool:
+    }
+    fn eq(self, other: M) -> bool {
         return self.c == other.c
-fn make() -> List[M]:
+    }
+}
+fn make() -> List[M] {
     xs := []
     i := 0
-    while i < 6:
+    while i < 6 {
         xs.push(M((i * 5) % 7))
         i = i + 1
+    }
     return xs
-fn main():
+}
+fn main() {
     make().sort_by(fn(a: M, b: M) -> int: a.compare(b))
     print(\"ok\")
+}
 main()";
     assert_eq!(run_capture_stress(src), "ok\n");
 }
@@ -568,15 +651,19 @@ main()";
 #[test]
 fn value_propagated_by_try_survives() {
     let src = "\
-fn d() -> str!:
+fn d() -> str! {
     return !\"99\"
-fn use() -> str!:
+}
+fn use() -> str! {
     x := d()?
     return ?x
-fn main():
-    match use():
+}
+fn main() {
+    match use() {
         ?v: print(v)
         !e: print(\"got {e}\")
+    }
+}
 main()";
     assert_eq!(run_capture_stress(src), "got 99\n");
 }
@@ -586,12 +673,14 @@ main()";
 #[test]
 fn allocation_loop_is_bounded() {
     let src = "\
-fn main():
+fn main() {
     i := 0
-    while i < 10000:
+    while i < 10000 {
         x := [\"{i}\"]
         i += 1
+    }
     print(i)
+}
 main()";
     let (out, live) = run_with(src, false);
     assert_eq!(out.unwrap(), "10000\n");
@@ -616,26 +705,33 @@ fn hello_chz_identical_under_gc_stress() {
 #[test]
 fn stress_matches_normal_on_mixed_program() {
     let src = "\
-struct Box:
+struct Box {
     v: int
-    fn get(self) -> int:
+    fn get(self) -> int {
         return self.v
-enum Opt:
+    }
+}
+enum Opt {
     Has(int)
     Nope
-fn pick(o: Opt) -> int:
-    match o:
-        Opt.Has(n): return n
-        Opt.Nope: return -1
-fn main():
+}
+fn pick(o: Opt) -> int {
+    match o {
+        Opt.Has(n) { return n }
+        Opt.Nope { return -1 }
+    }
+}
+fn main() {
     b := Box(7)
     add := fn(x: int) -> int: x + b.get()
     print(add(3))
     print(pick(Opt.Has(9)))
     print(pick(Opt.Nope))
     items := [\"1\", \"2\", \"3\"]
-    for s in items:
+    for s in items {
         print(s)
+    }
+}
 main()";
     let normal = run_capture(src).unwrap();
     assert_eq!(run_capture_stress(src), normal);
@@ -648,19 +744,24 @@ main()";
 #[test]
 fn spawn_pending_tasks_survive_gc_stress() {
     let src = "\
-fn work(tag: str, out: Channel[str]):
+fn work(tag: str, out: Channel[str]) {
     out.send(\"{tag}!\")
-fn main():
+}
+fn main() {
     ch := Channel[str]()
     base := \"100\"
-    parallel:
+    parallel {
         spawn work(\"1\", ch)
         spawn work(\"2\", ch)
-        spawn:
+        spawn {
             ch.send(\"blk-{base}\")
+        }
+    }
     print(ch.len())
-    for _ in 0..3:
+    for _ in 0..3 {
         print(ch.recv())
+    }
+}
 main()";
     // Measured (20/20 identical on the M:N engine): `ch.len()` is deterministic (`parallel:`
     // joins all three spawns before the block continues), but which of the two racing `work`
@@ -681,15 +782,17 @@ main()";
 #[test]
 fn nested_core_contents_survive_gc_stress() {
     let src = "import Shared from std.concurrency\n\
-fn stash(s: Shared[Channel[str]]):
+fn stash(s: Shared[Channel[str]]) {
     ch := s.get()
     ch.send(\"hello\")
-fn main():
+}
+fn main() {
     s := Shared(Channel[str]())
     stash(s)
     base := \"100\"
     ch := s.get()
     print(ch.recv())
+}
 main()";
     let normal = run_capture(src).unwrap();
     assert_eq!(normal, "hello\n");
@@ -705,17 +808,21 @@ main()";
 #[test]
 fn shared_box_survives_gc_stress() {
     let src = "import Shared from std.concurrency\n\
-fn appended(xs: List[str], v: str) -> List[str]:
+fn appended(xs: List[str], v: str) -> List[str] {
     xs.push(v)
     return xs
-fn push_one(s: Shared[List[str]], v: str):
+}
+fn push_one(s: Shared[List[str]], v: str) {
     s.update(fn(xs): appended(xs, v))
-fn main():
+}
+fn main() {
     s := Shared([\"0\"])
-    parallel:
+    parallel {
         spawn push_one(s, \"1\")
         spawn push_one(s, \"2\")
+    }
     print(s.get())
+}
 main()";
     // The two spawns race for `s`'s lock, so which of "1"/"2" lands first is NOT guaranteed — measured: 300 stress-mode runs under
     // `RUST_TEST_THREADS=4` contention produced BOTH `['0','1','2']` and `['0','2','1']`, so an
@@ -746,12 +853,13 @@ main()";
 #[test]
 fn eager_executor_self_capturing_closure_survives_gc_stress_parallel() {
     let src = "import Executor from std.concurrency.executor\n\
-fn main():
+fn main() {
     ch := Channel[str]()
     ex := Executor.new(1)
     ex.submit(fn(_): ch.send(\"saw {ex}\"))
     ex.shutdown()
     print(ch.recv())
+}
 main()";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -767,16 +875,19 @@ main()";
 #[test]
 fn executor_tasks_survive_gc_stress() {
     let src = "import Executor from std.concurrency.executor\n\
-fn work(tag: str, out: Channel[str]):
+fn work(tag: str, out: Channel[str]) {
     out.send(\"{tag}!\")
-fn main():
+}
+fn main() {
     ch := Channel[str]()
     ex := Executor.new(1)
     ex.submit(fn(_): work(\"1\", ch))
     ex.submit(fn(_): work(\"2\", ch))
     ex.shutdown()
-    for _ in 0..2:
+    for _ in 0..2 {
         print(ch.recv())
+    }
+}
 main()";
     // Two Executor jobs race to send on a shared channel, so which one lands first is a genuine
     // M:N race (not a rooting bug) — compare order-insensitively.
@@ -793,12 +904,14 @@ main()";
 fn map_struct_key_snapshot_survives_gc_stress() {
     let src = "\
 import Hashable from std.cmp
-struct K(Hashable):
+struct K(Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         junk := [\"{self.n}\", \"{self.n + 1}\"]
         return self.n
-fn main():
+    }
+}
+fn main() {
     a := K(1)
     b := K(2)
     m: Map[K, str] = {a: \"1\", b: \"2\"}   # NewMap literal
@@ -811,12 +924,14 @@ fn main():
     s.insert(c)
     c.n = 92
     ks := \"\"
-    for k in m.keys():
+    for k in m.keys() {
         ks = ks + \"{k.n}\"
+    }
     print(ks)                                  # 12 (snapshots, not 90/91)
     print(s.difference({K(1), K(2), K(3), K(8)}).len())   # 0 (all present as snapshots)
     print(mi.keys()[0].n)                      # 4
     print(si.len())                            # 2
+}
 main()";
     assert_eq!(run_capture_stress(src), "12\n0\n4\n2\n");
 }
@@ -828,11 +943,12 @@ main()";
 #[test]
 fn boxed_float_in_list_survives_collect() {
     let src = "\
-fn main():
+fn main() {
     xs := [1.5, 2.5, 3.5]
     junk := [\"1\", \"2\", \"3\", \"4\"]
     more := [\"5\", \"6\"]
     print(xs[0] + xs[1] + xs[2])
+}
 main()";
     assert_eq!(run_capture_stress(src), "7.5\n");
 }
@@ -841,11 +957,12 @@ main()";
 #[test]
 fn boxed_bigint_in_list_survives_collect() {
     let src = "\
-fn main():
+fn main() {
     xs := [4611686018427387905, 4611686018427387906]
     junk := [\"1\", \"2\", \"3\"]
     print(xs[0])
     print(xs[1])
+}
 main()";
     assert_eq!(
         run_capture_stress(src),
@@ -866,24 +983,30 @@ fn rwshared_probe_struct_key_rooted_across_hash() {
 import Hashable from std.cmp
 import RwShared from std.concurrency
 import ConcurrentMap, ConcurrentSet from std.concurrency.collection
-struct P(Hashable):
+struct P(Hashable) {
     x: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         pad := [self.x, self.x + 1]   # allocate inside hash → GC mid-probe under stress
         return pad[0] * 31
+    }
+}
 
-fn make_set() -> ConcurrentSet[P]:
+fn make_set() -> ConcurrentSet[P] {
     return ConcurrentSet(RwShared(Set.from_iter([P(1), P(2), P(3)])))
+}
 
-fn make_map() -> ConcurrentMap[P, int]:
+fn make_map() -> ConcurrentMap[P, int] {
     return ConcurrentMap(RwShared({P(1): 10, P(2): 20}))
+}
 
-fn main():
+fn main() {
     print(make_set().contains(P(2)))
     print(make_map().contains(P(1)))
-    match make_map().get(P(2)):
+    match make_map().get(P(2)) {
         ?v: print(v)
         None: print(\"none\")
+    }
+}
 main()";
     assert_eq!(
         super::golden_tests::vm_run_file_stress(src, crate::native::HostConfig::default()),
@@ -903,27 +1026,31 @@ fn gc_stress_values_parked_in_cores() {
 import Atomic, RwShared, Shared from std.concurrency
 import Executor from std.concurrency.executor
 
-struct Bag:
+struct Bag {
     xs: List[str]
+}
 
-fn main():
+fn main() {
     # REPLACING stores on every single-value core, interleaved with allocation.
     s := Shared(Bag([\"1\"]))
-    for i in 0..20:
+    for i in 0..20 {
         s.update(fn(b): Bag(b.xs + [\"{i}\"]))
         junk := [\"{i}\", \"{i + 1}\"]
+    }
     print(s.get().xs.len())
 
     rw := RwShared([\"0\"])
-    for i in 0..20:
+    for i in 0..20 {
         rw.write(fn(xs): xs + [\"{i}\"])
         junk := [\"{i}\"]
+    }
     print(rw.get().len())
 
     a := Atomic([\"9\"])
-    for i in 0..10:
+    for i in 0..10 {
         a.store([\"{i}\", \"{i}\"])
         junk := [\"{i}\"]
+    }
     print(a.load()[0])
 
     # A payload that DOES root the heap: a closure with captures, parked in a channel.
@@ -931,8 +1058,9 @@ fn main():
     tag := \"42\"
     ch.send(fn() -> str: tag)
     filler := []
-    for i in 0..30:
+    for i in 0..30 {
         filler.push([\"{i}\"])
+    }
     f := ch.recv() else: panic(\"ch closed\")
     print(f())
 
@@ -940,8 +1068,9 @@ fn main():
     inner := Channel[str]()
     inner.send(\"7\")
     outer := Shared(inner)
-    for i in 0..30:
+    for i in 0..30 {
         junk := [\"{i}\"]
+    }
     got := outer.get().recv() else: panic(\"inner closed\")
     print(got)
 
@@ -949,9 +1078,11 @@ fn main():
     ex := Executor.new(1)
     note := \"5\"
     ex.submit(fn(_): print(note))
-    for i in 0..20:
+    for i in 0..20 {
         junk := [\"{i}\"]
+    }
     ex.shutdown()
+}
 main()";
     assert_eq!(run_capture_stress(src), "21\n21\n9\n42\n7\n5\n");
 }
@@ -973,34 +1104,43 @@ fn min_max_some_payload_survives_gc() {
     // (`P(str(1), 1)`) is reachable ONLY through the rooted snapshot.
     let min_src = "\
 import Comparable, Eq from std.cmp
-struct P(Comparable, Eq):
+struct P(Comparable, Eq) {
     tag: str
     k: int
-    fn compare(self, other: P) -> int:
+    fn compare(self, other: P) -> int {
         pts.remove(0)
         return self.k - other.k
-    fn eq(self, other: P) -> bool:
+    }
+    fn eq(self, other: P) -> bool {
         return self.k == other.k
+    }
+}
 pts: List[P] = [P(\"3\", 3), P(\"1\", 1), P(\"2\", 2)]
-fn main():
-    match pts.min():
+fn main() {
+    match pts.min() {
         ?p: print(p.tag)
         None: print(\"none\")
+    }
+}
 main()";
     assert_eq!(run_capture_stress(min_src), "1\n");
     // …and the `min_by` path, whose key extractor does the shrinking.
     let by_src = "\
-struct Q:
+struct Q {
     tag: str
     k: int
+}
 qs: List[Q] = [Q(\"3\", 3), Q(\"1\", 1), Q(\"2\", 2)]
-fn key(q: Q) -> int:
+fn key(q: Q) -> int {
     qs.remove(0)
     return q.k
-fn main():
-    match qs.min_by(key):
+}
+fn main() {
+    match qs.min_by(key) {
         ?q: print(q.tag)
         None: print(\"none\")
+    }
+}
 main()";
     assert_eq!(run_capture_stress(by_src), "1\n");
 }
@@ -1014,28 +1154,33 @@ main()";
 fn shared_state_survives_collections_inside_its_closure() {
     let src = "\
 import Shared from std.concurrency
-struct Acc:
+struct Acc {
     log: List[str]
     n: int
-fn tag(i: int) -> str:
+}
+fn tag(i: int) -> str {
     return \"t\" + \"{i}\"
-fn add(a: Acc, s: str) -> Acc:
+}
+fn add(a: Acc, s: str) -> Acc {
     junk := [\"1\", \"2\", \"3\"]
     a.log.push(s + \"{junk.len()}\")
     a.n += 1
     return a
-fn main():
+}
+fn main() {
     keep := [\"7\", \"8\"]
     s := Shared(Acc([\"0\"], 0))
-    for i in 0..3:
+    for i in 0..3 {
         pre := \"p\" + \"{i}\"
         s.update(fn(a): add(a, pre + tag(i)))
+    }
     print(s.read(fn(a): a.log.len() + a.n))
     print(s.get().log)
     print(s)
     s.set(Acc([\"9\"], 9))
     print(s.read(fn(a): a.log[0] + \"{a.n}\"))
     print(keep)
+}
 main()";
     assert_eq!(
         run_capture_stress(src),
@@ -1056,38 +1201,45 @@ import Hashable from std.cmp
 import RwShared from std.concurrency
 import Eq, Hashable from std.cmp
 # The std-internal primitives are called directly: this harness compiles one module.
-struct Acc(Hashable):
+struct Acc(Hashable) {
     log: List[str]
     n: int
-struct K(Eq, Hashable):
+}
+struct K(Eq, Hashable) {
     id: str
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         junk := [\"1\", \"2\"]
         return self.id.len() + junk.len()
-    fn eq(self, other: K) -> bool:
+    }
+    fn eq(self, other: K) -> bool {
         junk := [\"3\"]
         return self.id == other.id and junk.len() == 1
-fn add(a: Acc, s: str) -> Acc:
+    }
+}
+fn add(a: Acc, s: str) -> Acc {
     junk := [\"1\", \"2\", \"3\"]
     a.log.push(s + \"{junk.len()}\")
     a.n += 1
     return a
-fn main():
+}
+fn main() {
     keep := [\"7\", \"8\"]
     w := RwShared(Acc([\"0\"], 0))
-    for i in 0..3:
+    for i in 0..3 {
         pre := \"p\" + \"{i}\"
         w.write(fn(a): add(a, pre))
+    }
     print(w.read(fn(a): a.log.len() + a.n))
     print(w.get().log)
     print(w)
     m: RwShared[Map[K, List[str]]] = RwShared({})
     xs: RwShared[List[List[str]]] = RwShared([])
     st: RwShared[Set[K]] = RwShared(Set[K]())
-    for i in 0..4:
+    for i in 0..4 {
         m._set_key(K(\"k\" + \"{i}\"), [\"{i}\", \"{i + 1}\"])
         xs._push([\"{i}\"])
         st._add(K(\"k\" + \"{i % 2}\"))
+    }
     print(m._get_key(K(\"k2\")), m._has(K(\"k9\")), m._len())
     print(m._get_or_insert(K(\"k1\"), [\"0\"]), m._get_or_insert(K(\"k7\"), [\"7\"]))
     _ := m._remove_key(K(\"k0\"))
@@ -1096,6 +1248,7 @@ fn main():
     st._remove(K(\"k1\"))
     print(st.get().len())
     print(keep)
+}
 main()";
     assert_eq!(
         run_capture_stress(src),
@@ -1114,17 +1267,19 @@ fn box_slot_door_cache_is_rooted_across_collections() {
     let src = "\
 import Shared from std.concurrency
 KS: str = \"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz\"
-fn probe(x: int) -> int:
+fn probe(x: int) -> int {
     n := KS.len()
     junk := [\"{x}\", \"{x + 1}\", \"{x + 2}\"]
     more := [\"{n}\", \"{n + 1}\"]
     m := KS.len()
     return n + m + junk.len() + more.len()
-fn main():
+}
+fn main() {
     s := Shared(0)
     s.update(probe)
     print(s.get())
     print(s.read(probe))
+}
 main()";
     assert_eq!(run_capture_stress(src), "129\n129\n");
 }
@@ -1137,21 +1292,24 @@ fn nested_shared_calls_survive_collections_at_every_depth() {
     let src = "\
 import Shared from std.concurrency
 G: List[str] = [\"1\", \"2\"]
-fn main():
+fn main() {
     a: Shared[List[str]] = Shared([\"0\"])
     b: Shared[List[str]] = Shared([])
-    fn inner(ys: List[str]) -> List[str]:
+    fn inner(ys: List[str]) -> List[str] {
         ys.push(G[1] + \"{G.len()}\")
         return ys
-    fn outer(xs: List[str]) -> List[str]:
+    }
+    fn outer(xs: List[str]) -> List[str] {
         b.update(inner)
         xs.push(\"{b.read(fn(ys): ys.len())}\" + G[0])
         return xs
+    }
     a.update(outer)
     a.update(outer)
     print(a.get())
     print(b.get())
     print(G)
+}
 main()";
     assert_eq!(
         run_capture_stress(src),
@@ -1229,11 +1387,13 @@ fn growth_retires_index_until_collect(src: &str, want: &str, min_index: usize) {
 #[test]
 fn list_growth_retires_until_collect() {
     let src = "\
-fn main():
+fn main() {
     xs: List[int] = [0]
-    for i in 1..100:
+    for i in 1..100 {
         xs.push(i)
+    }
     print(xs.len(), xs[0], xs[50], xs[99])
+}
 main()";
     growth_retires_until_collect(src, "100 0 50 99\n");
 }
@@ -1241,11 +1401,13 @@ main()";
 #[test]
 fn bytearray_growth_retires_until_collect() {
     let src = "\
-fn main():
+fn main() {
     b := bytearray.from_iter(b\"a\")
-    for i in 1..100:
+    for i in 1..100 {
         b.push(i)
+    }
     print(b.len(), b[0], b[50], b[99])
+}
 main()";
     growth_retires_until_collect(src, "100 97 50 99\n");
 }
@@ -1255,11 +1417,13 @@ main()";
 #[test]
 fn map_insert_growth_retires_index_and_entries() {
     let src = "\
-fn main():
+fn main() {
     m: Map[int, int] = {0: 0}
-    for i in 1..100:
+    for i in 1..100 {
         m[i] = i * 2
+    }
     print(m.len(), m[0], m[50], m[99])
+}
 main()";
     growth_retires_index_until_collect(src, "100 0 100 198\n", 3);
 }
@@ -1273,13 +1437,15 @@ fn map_grow_loop_collects_on_retired_bytes() {
     use super::rvec::{test_counts, test_serial, test_track};
     let _g = test_serial();
     let src = "\
-fn main():
+fn main() {
     m: Map[int, int] = {}
     i := 0
-    while i < 100000:
+    while i < 100000 {
         m[i] = i
         i += 1
+    }
     print(m.len())
+}
 main()";
     let (out, stops, freed) = std::thread::Builder::new()
         .stack_size(VM_STACK_BYTES)
@@ -1306,11 +1472,13 @@ main()";
 #[test]
 fn set_insert_growth_retires_index_and_entries() {
     let src = "\
-fn main():
+fn main() {
     s: Set[int] = Set.from_iter([0])
-    for i in 1..100:
+    for i in 1..100 {
         s.insert(i)
+    }
     print(s.len(), 0 in s, 50 in s, 99 in s, 100 in s)
+}
 main()";
     growth_retires_index_until_collect(src, "100 true true true false\n", 3);
 }
@@ -1321,18 +1489,23 @@ main()";
 fn constant_hash_growth_retires_old_index() {
     let src = "\
 import Eq, Hashable from std.cmp
-struct K(Eq, Hashable):
+struct K(Eq, Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return 7
-    fn eq(self, other: K) -> bool:
+    }
+    fn eq(self, other: K) -> bool {
         return self.n == other.n
+    }
+}
 
-fn main():
+fn main() {
     s: Set[K] = Set.from_iter([K(0)])
-    for i in 1..20:
+    for i in 1..20 {
         s.insert(K(i))
+    }
     print(s.len(), K(0) in s, K(19) in s, K(20) in s)
+}
 main()";
     growth_retires_index_until_collect(src, "20 true true false\n", 3);
 }
@@ -1346,22 +1519,29 @@ fn constant_hash_probe_reads_each_candidate_once() {
     let src = format!(
         "\
 import Eq, Hashable from std.cmp
-struct K(Eq, Hashable):
+struct K(Eq, Hashable) {{
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {{
         return 7
-    fn eq(self, other: K) -> bool:
+    }}
+    fn eq(self, other: K) -> bool {{
         return self.n == other.n
+    }}
+}}
 
-fn main():
+fn main() {{
     s: Set[K] = Set.from_iter([K(0)])
-    for i in 1..{N}:
+    for i in 1..{N} {{
         s.insert(K(i))
+    }}
     found := 0
-    for i in 0..{N}:
-        if K(i) in s:
+    for i in 0..{N} {{
+        if K(i) in s {{
             found += 1
+        }}
+    }}
     print(s.len(), found)
+}}
 main()"
     );
     let (out, reads) = std::thread::Builder::new()
@@ -1440,14 +1620,15 @@ fn spill_field_write_is_slot_store() {
     );
     assert!(matches!(heap.get(kept), Obj::Str(s) if &**s == "kept"));
     let src = "\
-struct P:
+struct P {
     a: int
     b: str
     c: int
     d: List[int]
     e: int
+}
 
-fn main():
+fn main() {
     p := P(a=1, b=\"x\", c=3, d=[4], e=5)
     p.a = 10
     p.b = \"20\"
@@ -1455,6 +1636,7 @@ fn main():
     p.e = 50
     junk := [\"1\", \"2\"]
     print(p.a, p.b, p.c, p.d, p.e, junk.len())
+}
 main()";
     assert_eq!(run_capture_stress(src), "10 20 3 [2] 50 2\n");
 }
@@ -1481,13 +1663,15 @@ fn closure_captures_are_a_fixed_rvec() {
     };
     assert_eq!(rvec_cap(captured), 2);
     let src = "\
-fn mk(a: str, b: int) -> fn() -> str:
+fn mk(a: str, b: int) -> fn() -> str {
     return fn() -> str: a + \"{b}\"
+}
 
-fn main():
+fn main() {
     f := mk(\"7\", 8)
     junk := [\"1\", \"2\"]
     print(f(), f(), junk.len())
+}
 main()";
     assert_eq!(run_capture_stress(src), "78 78 2\n");
 }
@@ -1511,21 +1695,27 @@ fn enum_payload_is_a_fixed_rvec_and_empty_allocates_nothing() {
         assert_eq!(rvec_cap(payload), cap);
     }
     let src = "\
-enum Shape:
+enum Shape {
     Dot
     Circle(str, int)
+}
 
-fn main():
+fn main() {
     xs := [Shape.Dot, Shape.Circle(\"3\", 4), Shape.Dot]
     junk := [\"1\", \"2\"]
     n := 0
-    for x in xs:
-        match x:
-            Shape.Dot:
+    for x in xs {
+        match x {
+            Shape.Dot {
                 n += 1
-            Shape.Circle(s, r):
+            }
+            Shape.Circle(s, r) {
                 print(s, r)
+            }
+        }
+    }
     print(n, junk.len())
+}
 main()";
     assert_eq!(run_capture_stress(src), "3 4\n2 2\n");
 }
@@ -1538,11 +1728,13 @@ fn module_slots_are_an_rvec() {
     let src = "\
 K := [\"7\"]
 N := 0
-fn main():
-    for i in 0..20:
+fn main() {
+    for i in 0..20 {
         N = N + i
+    }
     junk := [\"1\", \"2\"]
     print(K, N, junk.len())
+}
 main()";
     let owned = src.to_string();
     let (out, caps, retired) = std::thread::Builder::new()
@@ -1720,15 +1912,16 @@ fn generator_next_from_two_tasks_faults_cleanly() {
     const N: i64 = 300;
     let src = format!(
         "\
-fn count(n: int) -> Iterator[int]:
-    for i in 0..n:
+fn count(n: int) -> Iterator[int] {{
+    for i in 0..n {{
         s := [\"{{i}}\"]
         yield i + s.len() - 1
+    }}
+}}
 
 G := count({N})
 
-fn main():
-    pass
+fn main() {{}}
 main()"
     );
     let clock = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1836,8 +2029,7 @@ fn two_vms_race_on_one_list_and_map_without_uaf() {
 L: List[int] = []
 M: Map[int, str] = {}
 
-fn main():
-    pass
+fn main() {}
 main()"
         .to_string();
     // One op of one thread: `Ok(true)` when every value it read has its element type.
@@ -2023,9 +2215,11 @@ fn a_detached_native_reads_a_shared_list_without_uaf() {
     let src = "\
 L: List[str] = []
 
-fn main():
-    for i in 0..64:
+fn main() {
+    for i in 0..64 {
         L.push(\"s\" + \"{i}\")
+    }
+}
 main()"
         .to_string();
     /// Reads its list arg 4 times; `false` when an element is not an `s<n>` str.
@@ -2111,8 +2305,7 @@ fn the_print_walk_roots_what_it_holds_across_a_door() {
 import std.io
 W := io.stdout()
 
-fn main():
-    pass
+fn main() {}
 main()"
         .to_string();
     let outer_ref = Arc::new(Mutex::new(None::<GcRef>));
@@ -2246,9 +2439,11 @@ BA := bytearray.from_iter(b\"abc\")
 R := 1..3
 BIG: List[int] = []
 
-fn main():
-    for i in 0..100000:
+fn main() {
+    for i in 0..100000 {
         BIG.push(i)
+    }
+}
 main()
 C := BIG.iter()"
         .to_string();
@@ -2509,27 +2704,33 @@ fn panics_by_op(panics: Vec<(&'static str, String)>) -> Vec<(&'static str, usize
 fn shared_object_mutation_grid() {
     const OPS: i64 = 10_000;
     let src = "\
-struct P:
+struct P {
     a: int
     b: str
+}
 
-struct Q:
+struct Q {
     a: int
     b: int
     c: int
     d: str
+}
 
-struct Ctr:
+struct Ctr {
     inc: fn() -> None
     get: fn() -> int
+}
 
-fn make() -> Ctr:
+fn make() -> Ctr {
     n := 0
-    fn inc():
+    fn inc() {
         n = n + 1
-    fn get() -> int:
+    }
+    fn get() -> int {
         return n
+    }
     return Ctr(inc, get)
+}
 
 SP := P(1, \"x\")
 SQ := Q(1, 2, 3, \"y\")
@@ -2537,9 +2738,11 @@ CT := make()
 F := make
 BIG: List[int] = []
 
-fn main():
-    for i in 0..100000:
+fn main() {
+    for i in 0..100000 {
         BIG.push(i)
+    }
+}
 main()
 C := BIG.iter()"
         .to_string();

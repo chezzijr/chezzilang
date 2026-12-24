@@ -56,7 +56,7 @@ import std.time
 import std.concurrency
 
 # A shared cancellation handle threaded through a call tree.
-struct Token:
+struct Token {
     # The cancellation bit, shared across tasks.
     flag: concurrency.Shared[bool]     # cancel bit (one box, writes under its guard)
     # Absolute monotonic deadline in seconds, or 0.0 for none.
@@ -76,27 +76,35 @@ struct Token:
     # passed. O(depth): the downward cascade normally PUSHES an ancestor cancel into this token's own
     # flag, so the common answer comes from the first line — but the parent chain is walked as the
     # fallback, which is what makes an INTERRUPTED cascade (see the header) still correct. Never blocks.
-    fn cancelled(self) -> bool:
-        if self.flag.get():
+    fn cancelled(self) -> bool {
+        if self.flag.get() {
             return true
-        if self.deadline > 0.0 and time.monotonic() >= self.deadline:
+        }
+        if self.deadline > 0.0 and time.monotonic() >= self.deadline {
             return true
-        match self.parent:
-            ?p: return p.cancelled()
-            None:    return false
+        }
+        match self.parent {
+            ?p { return p.cancelled() }
+            None { return false }
+        }
+    }
 
     # Why this token is done: "cancelled" (manual/cascaded), "timeout" (deadline), or None (still
     # live). NEAREST cause wins — this token's own cause first, else the inherited ancestor's. The
     # first cause also LATCHES (Go): once this token's own deadline has elapsed its answer stays
     # "timeout", because `_mark`/`cancel()` skip flag.set on that arm. Agrees with cancelled().
-    fn reason(self) -> str?:
-        if self.flag.get():
+    fn reason(self) -> str? {
+        if self.flag.get() {
             return ?"cancelled"
-        if self.deadline > 0.0 and time.monotonic() >= self.deadline:
+        }
+        if self.deadline > 0.0 and time.monotonic() >= self.deadline {
             return ?"timeout"
-        match self.parent:
-            ?p: return p.reason()
-            None:    return None
+        }
+        match self.parent {
+            ?p { return p.reason() }
+            None { return None }
+        }
+    }
 
     # Mark a token done: set its cancel bit, then trip its done() — UNLESS its own deadline has
     # already elapsed, in which case its own "timeout" cause stays nearest (Go latches the first
@@ -109,10 +117,12 @@ struct Token:
     # 141/400 rounds read cancelled()==false at CHEZZI_THREADS=8. When the guard SKIPS flag.set the
     # order is still safe: the skip only happens when this token's own deadline has already elapsed,
     # so cancelled() is already true on the deadline arm. Do not swap these two lines back.
-    fn _mark(self):
-        if self.deadline == 0.0 or time.monotonic() < self.deadline:
+    fn _mark(self) {
+        if self.deadline == 0.0 or time.monotonic() < self.deadline {
             self.flag.set(true)
+        }
         self.dl.trip()
+    }
 
     # Manual cancel, callable anytime, from any task (the handle is shared). Idempotent. Trips the
     # done() channel so a sibling parked in `wait:` wakes, then cascades DOWN: drain this token's
@@ -125,40 +135,49 @@ struct Token:
     # The cascade is EAGER, so a cancelling task torn down mid-cascade leaves the already-popped
     # subtree unmarked — descendants stay correct anyway because cancelled()/reason() fall back to
     # the `parent` link (header). Do not delete that link on the grounds that this loop covers it.
-    fn cancel(self):
+    fn cancel(self) {
         work := [self]
-        while work.len() > 0:
-            match work.pop():
-                ?t:
+        while work.len() > 0 {
+            match work.pop() {
+                ?t {
                     t._mark()
-                    while true:
-                        match t.kids.try_recv():
+                    while true {
+                        match t.kids.try_recv() {
                             ?k: work.push(k)
-                            None:    break
-                None:
+                            None { break }
+                        }
+                    }
+                }
+                None {
                     break
+                }
+            }
+        }
+    }
 
     # A channel that becomes ready (recv -> true) when this token is done. Use in a `wait:` arm.
     # Same handle every call, so re-polling in a loop is stable and a later cancel() reaches a waiter.
-    fn done(self) -> Channel[bool]:
+    fn done(self) -> Channel[bool] {
         return self.dl
+    }
 
     # Absolute deadline (monotonic seconds), or 0.0 if none.
-    fn deadline_at(self) -> float:
+    fn deadline_at(self) -> float {
         return self.deadline
+    }
 
     # Derive a CHILD token linked to this one (Go `context.WithCancel`). The child is cancelled when
     # IT is cancelled OR when this token (or any ancestor) is — but cancelling the child never touches
     # this token. The child inherits the TIGHTEST deadline (the soonest of its own — none here — and
     # this token's), materialised into its own field, so a timeout fires without any cascade; a manual
     # ancestor cancel reaches it through the registration below.
-    fn derive(self) -> Token:
+    fn derive(self) -> Token {
         # Tightest deadline = this token's (the child has none of its own).
         d := self.deadline
         # Arm the child's done() channel: a timer to the remaining deadline (timeout inheritance), or
         # a trip()-able latch (manual). A non-positive remaining ms means "already expired" (timer(0)).
         cdl := Channel[bool]()
-        if d > 0.0:
+        if d > 0.0 {
             # Round the remaining ms UP (the `+ 1` margin): `to_int` truncates toward zero, which would
             # arm done() up to ~1ms BEFORE the absolute deadline `d`, while cancelled()/reason() poll
             # `d` directly — so a task woken by done() could still read cancelled()==false. That breaks
@@ -169,12 +188,15 @@ struct Token:
             # A max-int `timeout` puts this millisecond product one ulp past i64::MAX. Clamp: the
             # clamped timer still fires about 2^63 ms out, so no program can observe the difference,
             # and the `+ 1` margin below still applies to every span a program can wait for.
-            if rem < 9223372036854775808.0:
+            if rem < 9223372036854775808.0 {
                 # Below 2^63, `to_int` misses only under i64::MIN, a deadline long past: arm at 0.
                 rem_ms = (rem.to_int() ?? -1) + 1
-            if rem_ms < 0:
+            }
+            if rem_ms < 0 {
                 rem_ms = 0
+            }
             cdl = time.timer(rem_ms)
+        }
         fl := concurrency.Shared(false)
         kch := Channel[Token]()
         child := Token(flag=fl, deadline=d, dl=cdl, parent=?self, kids=kch)
@@ -196,25 +218,32 @@ struct Token:
         # ponytail: if an ancestor's cascade was INTERRUPTED before it reached self, a child derived
         # afterwards has cancelled() == true (the parent walk) but its done() is not tripped until
         # someone cancels again. Widen this to the full walk only if a real waiter misses a wake.
-        if self.flag.get() or (self.deadline > 0.0 and time.monotonic() >= self.deadline):
+        if self.flag.get() or (self.deadline > 0.0 and time.monotonic() >= self.deadline) {
             child._mark()
+        }
         return child
+    }
+}
 
 # A manually-cancellable token with no deadline. `cancel()` is the only thing that trips it.
-fn manual() -> Token:
+fn manual() -> Token {
     return Token(flag=concurrency.Shared(false), deadline=0.0, dl=Channel[bool](), parent=None,
                  kids=Channel[Token]())
+}
 
 # A token that auto-cancels `ms` milliseconds after creation, and is also manually cancellable. A
 # non-positive `ms` means "already expired" (cancelled() is true at once, done() fires immediately).
-fn timeout(ms: int) -> Token:
+fn timeout(ms: int) -> Token {
     m := ms
-    if m < 0:
+    if m < 0 {
         m = 0
+    }
     return Token(flag=concurrency.Shared(false), deadline=time.monotonic() + m.to_float() / 1000.0, dl=time.timer(m),
                  parent=None, kids=Channel[Token]())
+}
 
 # Derive a child token from `parent` (the free-function form of `parent.derive()`, for when the
 # parent is the obvious subject). Identical semantics: tightest deadline, live link, one-directional.
-fn derive(parent: Token) -> Token:
+fn derive(parent: Token) -> Token {
     return parent.derive()
+}

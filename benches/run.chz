@@ -19,48 +19,60 @@ import std.process
 
 # Run one chezzi/python pair under hyperfine. `-N` (shell=none) keeps the timing clean —
 # both commands are plain binary invocations, no shell needed.
-fn bench(name: str):
+fn bench(name: str) {
     chz := "./target/release/chezzi run benches/chz/{name}.chz"
     py := "python3 benches/py/{name}.py"
     cmd := "hyperfine --warmup 2 -N --export-markdown benches/last-{name}.md '{chz}' '{py}'"
-    match process.cmd(cmd):
+    match process.cmd(cmd) {
         ?out: print(out)
         !e: print("FAILED [{name}]: {e.error()}")
+    }
+}
 
 # One binary, two engines: the JIT side is the build's default, the interpreter side is
 # `CHEZZI_JIT=0`. Both commands are named in one `hyperfine` call, so the pair interleaves.
-fn bench_jit(name: str):
+fn bench_jit(name: str) {
     on := "./target/release/chezzi run benches/chz/{name}.chz"
     off := "env CHEZZI_JIT=0 ./target/release/chezzi run benches/chz/{name}.chz"
     cmd := "hyperfine --warmup 3 -r 10 -N --export-markdown benches/last-{name}-jit.md '{on}' '{off}'"
-    match process.cmd(cmd):
+    match process.cmd(cmd) {
         ?out: print(out)
         !e: print("FAILED [{name} jit]: {e.error()}")
+    }
+}
 
-fn main():
+fn main() {
     want_jit := "--jit" in os.args()
     print("building release binary (cargo build --release)...")
-    match process.cmd("cargo build --release"):
+    match process.cmd("cargo build --release") {
         ?_: print("build ok\n")
-        !e:
+        !e {
             print("build failed: {e.error()}")
             return
+        }
+    }
 
     benches := ["fib", "str", "primes", "loop", "list", "struct", "poly_method", "map", "map_str", "unique", "empty"]
-    for name in benches:
+    for name in benches {
         print("=== {name} ===")
         bench(name)
+    }
 
-    if want_jit:
+    if want_jit {
         print("building the JIT release binary (cargo build --release --features jit)...")
-        match process.cmd("cargo build --release --features jit"):
+        match process.cmd("cargo build --release --features jit") {
             ?_: print("build ok\n")
-            !e:
+            !e {
                 print("build failed: {e.error()}")
                 return
+            }
+        }
         # Only the protos the JIT compiles today: `loop`, `fib`, `primes`.
-        for name in ["fib", "primes", "loop"]:
+        for name in ["fib", "primes", "loop"] {
             print("=== {name} (JIT vs interpreter) ===")
             bench_jit(name)
+        }
+    }
+}
 
 main()

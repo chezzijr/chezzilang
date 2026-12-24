@@ -169,7 +169,6 @@ impl Checker {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Import(_)
                 | StmtKind::Extern { .. }
                 | StmtKind::Native(_)
@@ -478,7 +477,7 @@ impl Checker {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::List(..)
             | ExprKind::Tuple(_)
             | ExprKind::Map(_)
@@ -538,7 +537,7 @@ impl Checker {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::List(..)
             | ExprKind::Tuple(_)
             | ExprKind::Map(_)

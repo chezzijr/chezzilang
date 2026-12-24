@@ -2,8 +2,9 @@
 # arm and is a value (no parentheses needed). The chain nests right-associatively, so each guard
 # is tested in order and the trailing `else` is mandatory.
 
-fn grade(score: int) -> str:
+fn grade(score: int) -> str {
     return if score >= 90: "A" elif score >= 80: "B" elif score >= 70: "C" else: "F"
+}
 
 print(grade(95))   # first arm
 print(grade(85))   # second arm

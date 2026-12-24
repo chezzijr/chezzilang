@@ -1,4 +1,4 @@
-//! Quote lowering — `@quote:` becomes ordinary `std.meta` value construction (plan M2).
+//! Quote lowering — `@quote` becomes ordinary `std.meta` value construction (plan M2).
 //!
 //! The quote body is DATA, not code: this pass turns each captured node into a call that builds a
 //! [`std.meta.Expr`] (`Expr(span, kind)`, `ExprKind.Int(1)`, …) and each `$(e)` hole into the
@@ -351,7 +351,7 @@ impl MetaAccess {
             err(
                 span,
                 format!(
-                    "this `@quote:` needs `{member}` from `std.meta`: add `import std.meta` \
+                    "this `@quote` needs `{member}` from `std.meta`: add `import std.meta` \
                      (or import `{member}` from std.meta) to this module"
                 ),
             )
@@ -444,7 +444,7 @@ pub fn as_block(e: &mut Expr, f: impl FnOnce(&mut Block)) {
     }
 }
 
-/// Lower one `@quote:` expression to the AST that builds its `std.meta.Expr` value.
+/// Lower one `@quote` expression to the AST that builds its `std.meta.Expr` value.
 pub(super) fn lower_quote(
     quote: Quote,
     access: Option<&MetaAccess>,
@@ -453,7 +453,7 @@ pub(super) fn lower_quote(
     let Some(meta) = access else {
         return Err(err(
             quote.span,
-            "an `@quote:` needs `import std.meta` (or `import Expr, Span, ExprKind from std.meta`) \
+            "an `@quote` needs `import std.meta` (or `import Expr, Span, ExprKind from std.meta`) \
              in this module: the quote builds the syntax types it names"
                 .to_string(),
         ));
@@ -507,9 +507,9 @@ pub(super) fn lower_quote(
         return code(body.remove(0), false, access);
     }
     if body.is_empty() && quote.written {
-        return Err(err(span, "an `@quote:` needs a body".to_string()));
+        return Err(err(span, "an `@quote` needs a body".to_string()));
     }
-    // A member quote (plan T33) is an indented `@quote:` whose body is `fn` declarations: each
+    // A member quote (plan T33) is an indented `@quote` whose body is `fn` declarations: each
     // lowers to a `std.meta.Member` VALUE, not to syntax data. Mixing them with ordinary
     // statements has no meaning, so it is refused here instead of silently picking one shape.
     let fns = body
@@ -520,7 +520,7 @@ pub(super) fn lower_quote(
         if fns != body.len() {
             return Err(err(
                 span,
-                "an `@quote:` body is either expression statements or `fn` declarations, not both"
+                "an `@quote` body is either expression statements or `fn` declarations, not both"
                     .to_string(),
             ));
         }
@@ -534,7 +534,7 @@ fn lower_block(span: Span, body: Vec<Stmt>, access: &Lower) -> Result<Expr, Reso
     let Some(stmt_name) = access.stmt.clone() else {
         return Err(err(
             span,
-            "a block `@quote:` needs `Stmt` from `std.meta`: add `import std.meta` (or import \
+            "a block `@quote` needs `Stmt` from `std.meta`: add `import std.meta` (or import \
              `Stmt` from std.meta)"
                 .to_string(),
         ));
@@ -690,7 +690,7 @@ fn span_cell(span: Span, access: &Lower) -> Expr {
     )
 }
 
-/// One statement of an indented `@quote:`. A plain `name := …`, a `return` and an expression have a
+/// One statement of an indented `@quote`. A plain `name := …`, a `return` and an expression have a
 /// `std.meta.Stmt` variant; every other statement is a [`Template`] inside `Stmt.Plain`.
 fn lower_stmt(s: Stmt, stmt_name: &str, a: &Lower) -> Result<Expr, ResolveError> {
     let span = s.span;
@@ -731,7 +731,6 @@ fn lower_stmt(s: Stmt, stmt_name: &str, a: &Lower) -> Result<Expr, ResolveError>
         | StmtKind::Wait { .. }
         | StmtKind::Break
         | StmtKind::Continue
-        | StmtKind::Pass
         | StmtKind::Import(_)
         | StmtKind::Extern { .. }
         | StmtKind::Native(_)
@@ -855,7 +854,7 @@ fn lower(e: Expr, pos: Pos, a: &Lower) -> Result<Expr, ResolveError> {
         ExprKind::Quote(ref q) if !q.written => return Ok(e),
         kind @ (ExprKind::Interp(_)
         | ExprKind::Bytes(_)
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Compare { .. }
         | ExprKind::Range { .. }
         | ExprKind::Set(_)
@@ -953,7 +952,7 @@ fn hole(e: Expr, pos: Pos, a: &Lower) -> Result<Expr, ResolveError> {
         ExprKind::Ident(_)
         | ExprKind::Interp(_)
         | ExprKind::Bytes(_)
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Quote(_)
         | ExprKind::Hole { .. }
         | ExprKind::MacroCall { .. }

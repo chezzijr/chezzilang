@@ -16,37 +16,37 @@ struct Kind {
     quote: &'static str,
 }
 
-const DEEP: &str = "fn one() -> int:\n    return 1\n";
+const DEEP: &str = "fn one() -> int {\n    return 1\n}\n";
 
 const KINDS: &[Kind] = &[
     Kind {
         label: "fn",
         name: "helper",
-        decls: "fn helper() -> int:\n    return 1\n",
+        decls: "fn helper() -> int {\n    return 1\n}\n",
         quote: "helper()",
     },
     Kind {
         label: "fn_as_value",
         name: "helper",
-        decls: "fn helper() -> int:\n    return 1\nfn call(f: fn() -> int) -> int:\n    return f()\n",
+        decls: "fn helper() -> int {\n    return 1\n}\nfn call(f: fn() -> int) -> int {\n    return f()\n}\n",
         quote: "call(helper)",
     },
     Kind {
         label: "fn_with_a_default",
         name: "helper",
-        decls: "K := 1\nfn helper(n: int = K, by: int = 1) -> int:\n    return n * by\n",
+        decls: "K := 1\nfn helper(n: int = K, by: int = 1) -> int {\n    return n * by\n}\n",
         quote: "helper(by=1)",
     },
     Kind {
         label: "private_fn",
         name: "_helper",
-        decls: "fn _helper() -> int:\n    return 1\n",
+        decls: "fn _helper() -> int {\n    return 1\n}\n",
         quote: "_helper()",
     },
     Kind {
         label: "generic_fn",
         name: "pick",
-        decls: "fn pick[T](x: T) -> T:\n    return x\n",
+        decls: "fn pick[T](x: T) -> T {\n    return x\n}\n",
         quote: "pick(1) * pick[int](1)",
     },
     Kind {
@@ -76,7 +76,7 @@ const KINDS: &[Kind] = &[
     Kind {
         label: "reassigned_binding",
         name: "V",
-        decls: "V := 0\nfn bump() -> int:\n    V = 1\n    return 0\n",
+        decls: "V := 0\nfn bump() -> int {\n    V = 1\n    return 0\n}\n",
         quote: "bump() + V",
     },
     Kind {
@@ -88,49 +88,49 @@ const KINDS: &[Kind] = &[
     Kind {
         label: "struct_constructor",
         name: "Point",
-        decls: "struct Point:\n    x: int\n    y: int = 2\n",
+        decls: "struct Point {\n    x: int\n    y: int = 2\n}\n",
         quote: "Point(x=1).x",
     },
     Kind {
         label: "private_struct",
         name: "_Point",
-        decls: "struct _Point:\n    x: int\n    fn get(self) -> int:\n        return self.x\n",
+        decls: "struct _Point {\n    x: int\n    fn get(self) -> int {\n        return self.x\n    }\n}\n",
         quote: "_Point(1).get()",
     },
     Kind {
         label: "static_method",
         name: "Point",
-        decls: "struct Point:\n    x: int\n    fn new() -> Point:\n        return Point(1)\n",
+        decls: "struct Point {\n    x: int\n    fn new() -> Point {\n        return Point(1)\n    }\n}\n",
         quote: "Point.new().x",
     },
     Kind {
         label: "enum_variant",
         name: "Color",
-        decls: "enum Color:\n    Red\n    Green\n    fn n(self) -> int:\n        match self:\n            Color.Red: return 0\n            Color.Green: return 1\n",
+        decls: "enum Color {\n    Red\n    Green\n    fn n(self) -> int {\n        match self {\n            Color.Red { return 0 }\n            Color.Green { return 1 }\n        }\n    }\n}\n",
         quote: "Color.Green.n()",
     },
     Kind {
         label: "imported_variant",
         name: "Green",
-        decls: "import Green from Color\nenum Color:\n    Red\n    Green\n    fn n(self) -> int:\n        match self:\n            Color.Red: return 0\n            Color.Green: return 1\n",
+        decls: "import Green from Color\nenum Color {\n    Red\n    Green\n    fn n(self) -> int {\n        match self {\n            Color.Red { return 0 }\n            Color.Green { return 1 }\n        }\n    }\n}\n",
         quote: "Green.n()",
     },
     Kind {
         label: "variant_in_a_pattern",
         name: "Color",
-        decls: "enum Color:\n    Red\n    Green(int)\nfn paint() -> Color:\n    return Color.Green(1)\n",
-        quote: "(fn() -> int: match paint():\n            Color.Red: 0\n            Color.Green(n): n\n        )()",
+        decls: "enum Color {\n    Red\n    Green(int)\n}\nfn paint() -> Color {\n    return Color.Green(1)\n}\n",
+        quote: "(fn() -> int: match paint() {\n            Color.Red: 0\n            Color.Green(n): n\n        })()",
     },
     Kind {
         label: "imported_variant_in_a_pattern",
         name: "Red",
-        decls: "import Red from Color\nenum Color:\n    Red\n    Green(int)\nfn paint() -> Color:\n    return Color.Red\n",
-        quote: "(fn() -> int: match paint():\n            Red: 1\n            _: 0\n        )()",
+        decls: "import Red from Color\nenum Color {\n    Red\n    Green(int)\n}\nfn paint() -> Color {\n    return Color.Red\n}\n",
+        quote: "(fn() -> int: match paint() {\n            Red: 1\n            _: 0\n        })()",
     },
     Kind {
         label: "protocol_as_a_type",
         name: "Named",
-        decls: "protocol Named:\n    fn n(self) -> int\nstruct Tag(Named):\n    fn n(self) -> int:\n        return 1\n",
+        decls: "protocol Named {\n    fn n(self) -> int\n}\nstruct Tag(Named) {\n    fn n(self) -> int {\n        return 1\n    }\n}\n",
         quote: "(fn(x: Named) -> int: x.n())(Tag())",
     },
     Kind {
@@ -142,19 +142,19 @@ const KINDS: &[Kind] = &[
     Kind {
         label: "type_in_a_let",
         name: "Point",
-        decls: "struct Point:\n    x: int\n",
-        quote: "(fn() -> int:\n            ps: List[Point] = []\n            p: Point? = ?Point(1)\n            return ps.len() + p.unwrap().x\n        )()",
+        decls: "struct Point {\n    x: int\n}\n",
+        quote: "(fn() -> int {\n            ps: List[Point] = []\n            p: Point? = ?Point(1)\n            return ps.len() + p.unwrap().x\n        })()",
     },
     Kind {
         label: "type_argument",
         name: "Point",
-        decls: "struct Point:\n    x: int\nfn none[T]() -> List[T]:\n    return []\n",
+        decls: "struct Point {\n    x: int\n}\nfn none[T]() -> List[T] {\n    return []\n}\n",
         quote: "none[Point]().len() + 1",
     },
     Kind {
         label: "extern_fn",
         name: "abs",
-        decls: "extern \"libc\":\n    fn abs(n: int) -> int\n",
+        decls: "extern \"libc\" {\n    fn abs(n: int) -> int\n}\n",
         quote: "abs(-1)",
     },
     Kind {
@@ -190,7 +190,7 @@ const KINDS: &[Kind] = &[
     Kind {
         label: "local_of_another_quote",
         name: "helper",
-        decls: "fn helper() -> int:\n    return 1\n",
+        decls: "fn helper() -> int {\n    return 1\n}\n",
         quote: "(fn(n: int) -> int: n * helper())(1)",
     },
 ];
@@ -202,17 +202,17 @@ const CALLERS: &[(&str, &str, &str)] = &[
     (
         "a_parameter",
         "",
-        "fn f(N: int) -> int:\n    return @m() + N - N\nprint(f(99))\nprint(f(N=98))\n",
+        "fn f(N: int) -> int {\n    return @m() + N - N\n}\nprint(f(99))\nprint(f(N=98))\n",
     ),
     (
         "a_local",
         "",
-        "fn f() -> int:\n    N := 99\n    g := fn() -> int: @m() + N\n    return g() - N\nprint(f())\n",
+        "fn f() -> int {\n    N := 99\n    g := fn() -> int: @m() + N\n    return g() - N\n}\nprint(f())\n",
     ),
     (
         "a_loop_variable",
         "",
-        "for N in [99]:\n    print(@m() + N - 99)\n",
+        "for N in [99] {\n    print(@m() + N - 99)\n}\n",
     ),
 ];
 
@@ -221,7 +221,7 @@ fn a_quoted_name_is_the_quotes_modules_own() {
     let mut cells = Vec::new();
     for k in KINDS {
         let quote = format!(
-            "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return @quote:\n        {}\n",
+            "import std.meta\n@macro\nfn m() -> std.meta.Expr {{\n    return @quote {{\n        {}\n    }}\n}}\n",
             k.quote
         );
         for (caller, globals, call) in CALLERS {
@@ -263,7 +263,7 @@ fn a_quoted_name_is_the_quotes_modules_own() {
 /// A macro module: `import std.meta`, `decls`, and `fn m(e)` with `body`.
 fn lib(decls: &str, body: &str) -> (String, String) {
     let text = format!(
-        "import std.meta\n{decls}@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    return {body}\n"
+        "import std.meta\n{decls}@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr {{\n    return {body}\n}}\n"
     );
     ("lib.chz".to_string(), text)
 }
@@ -274,9 +274,9 @@ fn main_of(text: &str) -> (String, String) {
 
 #[test]
 fn a_name_the_quote_did_not_write_or_its_module_does_not_bind_is_the_callers() {
-    let helper = "fn helper() -> int:\n    return 1\n\
-                  fn quoted() -> std.meta.Expr:\n    return @quote: helper\n";
-    let mine = "import m from lib\nfn helper() -> int:\n    return 2\nK := 3\n";
+    let helper = "fn helper() -> int {\n    return 1\n}\n\
+                  fn quoted() -> std.meta.Expr {\n    return @quote: helper\n}\n";
+    let mine = "import m from lib\nfn helper() -> int {\n    return 2\n}\nK := 3\n";
     let call =
         |f: &str, e: &str| format!("std.meta.Expr(e.span, std.meta.ExprKind.Call({f}, {e}))");
     let cases: &[(&str, String, &str, &str)] = &[
@@ -284,13 +284,13 @@ fn a_name_the_quote_did_not_write_or_its_module_does_not_bind_is_the_callers() {
         (
             "unbound_and_a_parameter",
             "@quote: K + $(e)".into(),
-            "fn f(K: int) -> int:\n    return @m(0)\nprint(f(4))\n",
+            "fn f(K: int) -> int {\n    return @m(0)\n}\nprint(f(4))\n",
             "4",
         ),
         (
             "unbound_type",
             "@quote: (fn(x: Mine) -> int: x.n)($(e))".into(),
-            "struct Mine:\n    n: int\nprint(@m(Mine(7)))\n",
+            "struct Mine {\n    n: int\n}\nprint(@m(Mine(7)))\n",
             "7",
         ),
         (
@@ -345,37 +345,50 @@ fn a_hidden_import_changes_nothing_else() {
     let file = |name: &str, text: &str| (name.to_string(), text.to_string());
     let info = "import std.meta
 import Item from std.meta
-struct Info:
+struct Info {
     n: int
-protocol Sized:
+}
+protocol Sized {
     fn size(self) -> int
-struct Box[T]:
+}
+struct Box[T] {
     v: T
+}
 K := 5
 type _Num = int
-fn _ten(n: int) -> _Num:
+fn _ten(n: int) -> _Num {
     return n * 10
-fn total(xs: List[int]) -> int:
+}
+fn total(xs: List[int]) -> int {
     return xs[0] + xs[1]
+}
 @macro
-fn derive_info(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:
-    return @quote:
-        fn info(self, extra: Info = Info(K)) -> Info:
+fn derive_info(sig: std.meta.Member, item: Item) -> List[std.meta.Member] {
+    return @quote {
+        fn info(self, extra: Info = Info(K)) -> Info {
             i: Info = Info(_ten(extra.n))
             return i
-        fn both[U: Sized](self, x: U, b: Box[U]) -> _Num:
+        }
+        fn both[U: Sized](self, x: U, b: Box[U]) -> _Num {
             return x.size() + b.v.size() + total([K, K])
-        fn total(self, K: int) -> int:
+        }
+        fn total(self, K: int) -> int {
             return total([K, 1])
-        fn gen(self) -> List[T]:
+        }
+        fn gen(self) -> List[T] {
             return [self.id]
+        }
+    }
+}
 ";
     let shape = "import Shaped from proto
-struct P(Shaped):
+struct P(Shaped) {
     x: int
-enum E(Shaped):
+}
+enum E(Shaped) {
     A
     B(int)
+}
 print(P.shape().to_source(), E.shape().to_source())
 ";
     let cells = [
@@ -388,29 +401,35 @@ print(P.shape().to_source(), E.shape().to_source())
                 file(
                     "proto.chz",
                     "import derive_info, Info from mac
-protocol HasInfo[T]:
+protocol HasInfo[T] {
     @generated_by(derive_info)
     fn info(self, extra: Info) -> Info
     fn gen(self) -> List[T]
+}
 ",
                 ),
                 file(
                     "types.chz",
                     "import HasInfo from proto
-struct Info:
+struct Info {
     mine: str
-struct User(HasInfo[int]):
+}
+struct User(HasInfo[int]) {
     id: int
-fn K() -> int:
+}
+fn K() -> int {
     return 3
+}
 ",
                 ),
                 main_of(
                     "import User from types
 import Sized, Box from mac
-struct S(Sized):
-    fn size(self) -> int:
+struct S(Sized) {
+    fn size(self) -> int {
         return 1
+    }
+}
 u := User(1)
 print(u.info().n, u.both(S(), Box(S())), u.total(7), u.gen())
 ",
@@ -425,9 +444,10 @@ print(u.info().n, u.both(S(), Box(S())), u.total(7), u.gen())
                 file(
                     "proto.chz",
                     "import Shape, derive_shape from std.codec
-protocol Shaped:
+protocol Shaped {
     @generated_by(derive_shape)
     fn shape() -> Shape
+}
 ",
                 ),
                 main_of(&shape.replace(
@@ -460,7 +480,7 @@ protocol Shaped:
             "several_uses",
             vec![
                 lib(
-                    "V := 1\nfn f() -> int:\n    return V\nfn set(n: int):\n    V = n\n",
+                    "V := 1\nfn f() -> int {\n    return V\n}\nfn set(n: int) {\n    V = n\n}\n",
                     "@quote: f() * 100 + V * 10 + $(e)",
                 ),
                 main_of("import m, set from lib\nprint(@m(0), @m(1))\nset(2)\nprint(@m(2))\n"),
@@ -472,21 +492,27 @@ protocol Shaped:
             "a_hidden_parameter_in_a_later_macro",
             vec![main_of(
                 "import std.meta
-fn n() -> int:
+fn n() -> int {
     return 1
+}
 @macro
-fn one() -> std.meta.Expr:
+fn one() -> std.meta.Expr {
     return @quote: n()
+}
 @macro
-fn plus(e: std.meta.Expr) -> std.meta.Expr:
+fn plus(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: $(e) + n()
-struct S:
+}
+struct S {
     k: int
-    fn n(self, n: int) -> int:
+    fn n(self, n: int) -> int {
         return @one() * 100 + @plus((fn() -> int: n)()) + n
-fn f(n: int = 5) -> int:
+    }
+}
+fn f(n: int = 5) -> int {
     n += 1
     return @one() * 100 + @plus((fn() -> int: n)())
+}
 print(S(1).n(n=3), f(), f(n=7))
 ",
             )],
@@ -498,7 +524,7 @@ print(S(1).n(n=3), f(), f(n=7))
             vec![
                 file(
                     "mid.chz",
-                    "import std.json\nfn x() -> json.Json:\n    return json.Json.Num(1.0)\n",
+                    "import std.json\nfn x() -> json.Json {\n    return json.Json.Num(1.0)\n}\n",
                 ),
                 lib(
                     "import stringify as text from std.json\nimport x from mid\n",
@@ -515,14 +541,17 @@ print(S(1).n(n=3), f(), f(n=7))
 #[test]
 fn a_message_shows_a_quoted_name_as_written() {
     let decls = "import std.fs
-struct Point:
+struct Point {
     x: int
     _h: int = 0
+}
 V := 1
-fn helper(n: int) -> int:
-    if n == 0:
+fn helper(n: int) -> int {
+    if n == 0 {
         panic(\"boom\")
+    }
     return n
+}
 ";
     let cases = [
         (
@@ -539,7 +568,7 @@ fn helper(n: int) -> int:
         ("V()", "member 'V' is not callable"),
         ("V.nope", "type int has no field 'nope'"),
         (
-            "(fn() -> int:\n        V = 2\n        return 0\n    )()",
+            "(fn() -> int {\n        V = 2\n        return 0\n    })()",
             "cannot assign to field 'V' of module lib",
         ),
         ("fs.nope()", "module 'fs' has no member 'nope'"),
@@ -562,9 +591,9 @@ fn helper(n: int) -> int:
         assert!(!got.stderr.contains("$m"), "{quote}: {}", got.stderr);
     }
     // A parameter that a quoted name of its own file displaced.
-    let main = "import std.meta\nfn n() -> int:\n    return 1\n\
-                @macro\nfn one() -> std.meta.Expr:\n    return @quote: n()\n\
-                fn f(n: int) -> int:\n    return @one() + n.nope + n()\n\
+    let main = "import std.meta\nfn n() -> int {\n    return 1\n}\n\
+                @macro\nfn one() -> std.meta.Expr {\n    return @quote: n()\n}\n\
+                fn f(n: int) -> int {\n    return @one() + n.nope + n()\n}\n\
                 f(k=2)\nf()\n";
     let got = grid_cell::run_program(&root.join("own"), &[main_of(main)]);
     for want in [
@@ -580,7 +609,10 @@ fn helper(n: int) -> int:
 
 #[test]
 fn a_user_cannot_spell_the_way_to_a_private_name() {
-    let lib = lib("fn _hid() -> int:\n    return 1\n", "@quote: _hid() + $(e)");
+    let lib = lib(
+        "fn _hid() -> int {\n    return 1\n}\n",
+        "@quote: _hid() + $(e)",
+    );
     let cells = [
         ("from", "import _hid from lib\nprint(_hid())\n"),
         ("module", "import lib\nprint(lib._hid())\n"),
@@ -600,8 +632,8 @@ fn a_user_cannot_spell_the_way_to_a_private_name() {
 /// A bare constant in an arm is an error in plain code, and never a binder in a quote.
 #[test]
 fn a_quoted_arm_may_not_name_a_constant() {
-    let quote = "@quote: (fn() -> int:\n        match $(e):\n            LIM: return 100\n            \
-                 _: return 2)()";
+    let quote = "@quote: (fn() -> int {\n        match $(e) {\n            LIM { return 100 }\n            \
+                 _ { return 2 }\n        }\n    })()";
     let (_, lib_text) = lib("LIM: const int = 3\n", quote);
     let cell = |name: &str, files: Vec<(String, String)>, expect: Expect| Cell {
         name: name.to_string(),
@@ -617,30 +649,32 @@ fn a_quoted_arm_may_not_name_a_constant() {
     // A parameter or a local of the same name shadows the constant, so the arm binds.
     let shadow = |decls: &str, f: &str| {
         let quote = format!(
-            "@quote: ({f}        match $(e):\n            LIM: return LIM\n    )({})",
+            "@quote: ({f}        match $(e) {{\n            LIM {{ return LIM }}\n        }}\n    }})({})",
             if f.contains("int)") { "9" } else { "" }
         );
         vec![deep.clone(), lib(decls, &quote), main.clone()]
     };
-    let param = "fn(LIM: int) -> int:\n";
-    let local = "fn() -> int:\n        LIM := 4\n        print(LIM)\n";
+    let param = "fn(LIM: int) -> int {\n";
+    let local = "fn() -> int {\n        LIM := 4\n        print(LIM)\n";
     let (declares, imports) = ("LIM: const int = 3\n", "import LIM from deep\n");
     // In the caller's own code, where the macro quotes the constant too.
-    let inc = "import std.meta\nimport LIM from deep\n@macro\nfn inc(e: std.meta.Expr) -> std.meta.Expr:\n    \
-               return @quote: $(e) + LIM\n";
+    let inc = "import std.meta\nimport LIM from deep\n@macro\nfn inc(e: std.meta.Expr) -> std.meta.Expr {\n    \
+               return @quote: $(e) + LIM\n}\n";
     let own = |f: &str, arm: &str| {
-        let f = format!("{f}    match 5:\n        LIM: return @inc({arm})\nprint(w(9))\n");
+        let f = format!(
+            "{f}    match 5 {{\n        LIM {{ return @inc({arm}) }}\n    }}\n}}\nprint(w(9))\n"
+        );
         vec![deep.clone(), main_of(&format!("{inc}{f}"))]
     };
     let cells = [
         cell(
             "own_arm",
-            own("fn w(n: int) -> int:\n", "n"),
+            own("fn w(n: int) -> int {\n", "n"),
             is_const.clone(),
         ),
         cell(
             "own_arm_and_a_parameter",
-            own("fn w(LIM: int) -> int:\n", "LIM"),
+            own("fn w(LIM: int) -> int {\n", "LIM"),
             Expect::Prints("8".into()),
         ),
         cell(
@@ -686,29 +720,38 @@ fn a_quoted_arm_may_not_name_a_constant() {
 #[test]
 fn a_type_parameter_of_a_quoted_member_is_its_own() {
     let lib = "import std.meta
-struct T:
+struct T {
     v: int
+}
 @macro
-fn derive(sig: std.meta.Member, item: std.meta.Item) -> List[std.meta.Member]:
-    return @quote:
-        fn get(self) -> int:
+fn derive(sig: std.meta.Member, item: std.meta.Item) -> List[std.meta.Member] {
+    return @quote {
+        fn get(self) -> int {
             return self.id(3) + self.own().v + self.first(1) + self.same(self.own()).v
-        fn id[T](self, x: T) -> T:
+        }
+        fn id[T](self, x: T) -> T {
             y: T = x
             return y
-        fn first[T](self, x: T, xs: List[T] = List[T]()) -> int:
+        }
+        fn first[T](self, x: T, xs: List[T] = List[T]()) -> int {
             return xs.len()
-        fn same(self, T: T) -> T:
+        }
+        fn same(self, T: T) -> T {
             r: T = T
             return r
-        fn own(self) -> T:
+        }
+        fn own(self) -> T {
             t: T = T(4)
             return t
-protocol P:
+        }
+    }
+}
+protocol P {
     @generated_by(derive)
     fn get(self) -> int
+}
 ";
-    let user = "struct S(P):\n    a: int\nprint(S(1).get())\n";
+    let user = "struct S(P) {\n    a: int\n}\nprint(S(1).get())\n";
     let another = vec![
         ("lib.chz".to_string(), lib.to_string()),
         main_of(&format!("import P from lib\n{user}")),

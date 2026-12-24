@@ -93,7 +93,7 @@ native ctor bytearray() -> bytearray
 # the first, `xs[-1]` the last), a slice `xs[a..b]` makes a new list, and `+` concatenates. Methods
 # that change the list (`push`, `insert`, `remove`, `sort`, `reverse`) work in place; `map`,
 # `filter`, `reversed` and `repeat` return a new list.
-native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Index[int, T], IndexSet[int, T], Slice[List[T]], Add, Sized, Collection[T]):
+native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Index[int, T], IndexSet[int, T], Slice[List[T]], Add, Sized, Collection[T]) {
     # a list of the elements of any iterable (`List.from_iter(xs)` copies `xs`)
     native fn from_iter[S: Iterable[T]](xs: S) -> List[T]
     # the number of elements
@@ -172,58 +172,77 @@ native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Inde
     # a new list holding the same element handles (shallow: the elements are shared, not copied).
     native fn copy(self) -> List[T]
     # does `pred` hold for at least one element? (false for the empty list)
-    fn any(self, pred: fn(T) -> bool) -> bool:
-        for x in self:
-            if pred(x):
+    fn any(self, pred: fn(T) -> bool) -> bool {
+        for x in self {
+            if pred(x) {
                 return true
+            }
+        }
         return false
+    }
     # does `pred` hold for every element? (true for the empty list)
-    fn all(self, pred: fn(T) -> bool) -> bool:
-        for x in self:
-            if not pred(x):
+    fn all(self, pred: fn(T) -> bool) -> bool {
+        for x in self {
+            if not pred(x) {
                 return false
+            }
+        }
         return true
+    }
     # the first element `pred` accepts (`None` when none does)
-    fn find(self, pred: fn(T) -> bool) -> T?:
-        for x in self:
-            if pred(x):
+    fn find(self, pred: fn(T) -> bool) -> T? {
+        for x in self {
+            if pred(x) {
                 return ?x
+            }
+        }
         return None
+    }
     # Fold with no seed: the first element starts the accumulator and `f` combines the rest. An empty
     # list faults (`reduce: empty list with no initial value`); use `fold` when it can be empty.
-    fn reduce(self, f: fn(T, T) -> T) -> T:
-        if self.len() == 0:
+    fn reduce(self, f: fn(T, T) -> T) -> T {
+        if self.len() == 0 {
             panic("reduce: empty list with no initial value")
+        }
         acc := self[0]
-        for i in 1..self.len():
+        for i in 1..self.len() {
             acc = f(acc, self[i])
+        }
         return acc
+    }
     # a new list in ascending order (Python `sorted`); `sort` works in place. Stable.
-    fn sorted(self) -> List[T] where T: Comparable:
+    fn sorted(self) -> List[T] where T: Comparable {
         out := self.copy()
         out.sort()
         return out
+    }
     # a new list of the elements of every list `f` returns, in order
-    fn flat_map[U](self, f: fn(T) -> List[U]) -> List[U]:
+    fn flat_map[U](self, f: fn(T) -> List[U]) -> List[U] {
         out: List[U] = []
-        for x in self:
+        for x in self {
             out.extend(f(x))
+        }
         return out
+    }
     # split into `(matching, rest)` in one pass, each side in input order
-    fn partition(self, pred: fn(T) -> bool) -> (List[T], List[T]):
+    fn partition(self, pred: fn(T) -> bool) -> (List[T], List[T]) {
         yes: List[T] = []
         no: List[T] = []
-        for x in self:
-            if pred(x):
+        for x in self {
+            if pred(x) {
                 yes.push(x)
-            else:
+            } else {
                 no.push(x)
+            }
+        }
         return (yes, no)
+    }
+}
 
 # `Map[K, V]` — an insertion-ordered mapping from keys to values, built by the `{k: v}` literal, by
 # an empty `Map[str, int]()`, or by `Map.from_iter(pairs)`. A repeated key keeps the last value, and
 # `keys`, `values` and `items` follow insertion order. A key type must be `Hashable`.
-native struct Map[K: Hashable, V](Eq, Stringable, Contains[K], Iterable[(K, V)], Index[K, V], IndexSet[K, V], Sized):
+native struct Map[K: Hashable, V](Eq, Stringable, Contains[K], Iterable[(K, V)], Index[K, V], IndexSet[K, V], Sized) {
     # Last wins on a repeated key, as in the `{k: v}` literal; `Map.from_iter(m)` copies `m`.
     native fn from_iter[S: Iterable[(K, V)]](pairs: S) -> Map[K, V]
     # the number of entries
@@ -248,11 +267,12 @@ native struct Map[K: Hashable, V](Eq, Stringable, Contains[K], Iterable[(K, V)],
     native fn items(self) -> List[(K, V)]
     # a new map holding the same entries (shallow)
     native fn copy(self) -> Map[K, V]
+}
 
 # `Set[T]` — an unordered collection of distinct `Hashable` values, built by the `{1, 2}` literal, by
 # an empty `Set[int]()`, or by `Set.from_iter(xs)`. `|`, `&`, `-` and `^` are union, intersection,
 # difference and symmetric difference; `insert` reports whether the value was new.
-native struct Set[T: Hashable](Eq, Stringable, Contains[T], Iterable[T], Sub, BitAnd, BitOr, BitXor, Sized, Collection[T]):
+native struct Set[T: Hashable](Eq, Stringable, Contains[T], Iterable[T], Sub, BitAnd, BitOr, BitXor, Sized, Collection[T]) {
     # a set of the distinct elements of any iterable
     native fn from_iter[S: Iterable[T]](xs: S) -> Set[T]
     # the number of elements
@@ -271,6 +291,7 @@ native struct Set[T: Hashable](Eq, Stringable, Contains[T], Iterable[T], Sub, Bi
     native fn difference(self, other: Set[T]) -> Set[T]
     # a new set holding the same elements (shallow)
     native fn copy(self) -> Set[T]
+}
 
 # `Channel[T]` — the reserved concurrency primitive. Identity stays the reserved `Ty::Channel(T)`
 # (`resolve_type` reserved arm; the `Channel[T](cap)` ctor stays compiler-wired), and runtime dispatch
@@ -283,7 +304,7 @@ native struct Set[T: Hashable](Eq, Stringable, Contains[T], Iterable[T], Sub, Bi
 # at most `n` queued values (`Channel[T](0)` is a rendezvous, where a send waits for a receiver).
 # One side `send`s and the other `recv`s; `for v in ch:` ends cleanly once the channel is closed and
 # drained.
-native struct Channel[T](Eq, Stringable, Iterable[T], Sized):
+native struct Channel[T](Eq, Stringable, Iterable[T], Sized) {
     # `send(v)` hands `v` to the receiver by handle (Go `chan T`).
     # Faults `send on a closed channel` after `close()` (Go: `panic: send on closed channel`,
     # identical). `try_send` is the non-faulting sibling.
@@ -311,6 +332,7 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized):
     # `cap()` reports the channel's capacity: `-1` for an unbounded `Channel[T]()`, `0` for a
     # rendezvous `Channel[T](0)`, or the bound passed to `Channel[T](cap)`.
     native fn cap(self) -> int
+}
 
 # The reserved scalar METHOD tables (`str`/`bytes`/`bytearray`). Identity stays the reserved
 # `Ty::Str`/`Ty::Bytes`/`Ty::ByteArray` (`resolve_type`) and the `str()`/`bytes()`/`bytearray()`
@@ -323,7 +345,7 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized):
 # `str` — an immutable UTF-8 string. `len()` counts codepoints, `s[i]` is a one-character string, a
 # slice `s[a..b]` makes a new string, and `+` concatenates. `encode()` gives `bytes` and `decode()`
 # turns bytes back; `to_int()` and `to_float()` parse, returning an error instead of faulting.
-native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, Contains[str], Iterable[str], Index[int, str], Slice[str], Add, Sized, Collection[str]):
+native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, Contains[str], Iterable[str], Index[int, str], Slice[str], Add, Sized, Collection[str]) {
     # the number of Unicode codepoints
     native fn len(self) -> int
     # a new string with every letter uppercased
@@ -386,156 +408,202 @@ native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, Contain
     # a negative `maxsplit` is unlimited and an empty `sep` faults. Matching from the right is matching
     # from the left in the reversed string, so a separator that overlaps itself ("aaa" on "aa") matches
     # at the right end, as in CPython.
-    fn rsplit(self, sep: str, maxsplit: int = -1) -> List[str]:
-        if sep == "":
+    fn rsplit(self, sep: str, maxsplit: int = -1) -> List[str] {
+        if sep == "" {
             panic("rsplit: sep must not be empty")
+        }
         out := [p.reversed() for p in self.reversed().split(sep.reversed(), maxsplit)]
         out.reverse()
         return out
+    }
     # split on runs of whitespace, dropping empty pieces (Python `str.split()`): "  a  b " gives ["a", "b"]
-    fn split_whitespace(self) -> List[str]:
+    fn split_whitespace(self) -> List[str] {
         out: List[str] = []
         word: List[str] = []
-        for c in self:
-            if c.trim() != "":
+        for c in self {
+            if c.trim() != "" {
                 word.push(c)
-            elif word.len() > 0:
+            } elif word.len() > 0 {
                 out.push("".join(word))
                 word = []
-        if word.len() > 0:
+            }
+        }
+        if word.len() > 0 {
             out.push("".join(word))
+        }
         return out
+    }
     # Split at the FIRST `sep` into `(before, sep, after)`; `(self, "", "")` when `sep` is absent.
     # An empty `sep` faults (Python `str.partition`).
-    fn partition(self, sep: str) -> (str, str, str):
-        if sep == "":
+    fn partition(self, sep: str) -> (str, str, str) {
+        if sep == "" {
             panic("partition: sep must not be empty")
+        }
         parts := self.split(sep, 1)
-        if parts.len() == 1:
+        if parts.len() == 1 {
             return (self, "", "")
+        }
         return (parts[0], sep, parts[1])
+    }
     # Split at the LAST `sep` into `(before, sep, after)`; `("", "", self)` when `sep` is absent.
     # An empty `sep` faults (Python `str.rpartition`).
-    fn rpartition(self, sep: str) -> (str, str, str):
-        if sep == "":
+    fn rpartition(self, sep: str) -> (str, str, str) {
+        if sep == "" {
             panic("rpartition: sep must not be empty")
+        }
         parts := self.rsplit(sep, 1)
-        if parts.len() == 1:
+        if parts.len() == 1 {
             return ("", "", self)
+        }
         return (parts[0], sep, parts[1])
+    }
     # Center in `width` codepoints, padding with `fill` (Python `str.center`): the odd pad goes left
     # only when both the gap and `width` are odd. A `width` at or below the length returns the string
     # unchanged; `fill` must be exactly one character.
-    fn center(self, width: int, fill: str = " ") -> str:
-        if fill.len() != 1:
+    fn center(self, width: int, fill: str = " ") -> str {
+        if fill.len() != 1 {
             panic("center: fill must be exactly one character")
+        }
         n := self.len()
-        if width <= n:
+        if width <= n {
             return self
+        }
         gap := width - n
         left := gap / 2 + (gap & width & 1)
         return fill.repeat(left) + self + fill.repeat(gap - left)
+    }
     # Left-pad with `0` to `width` codepoints, keeping a leading `+`/`-` in front (Python `str.zfill`):
     # "-42".zfill(5) is "-0042".
-    fn zfill(self, width: int) -> str:
-        if width <= self.len():
+    fn zfill(self, width: int) -> str {
+        if width <= self.len() {
             return self
-        if self.starts_with("-") or self.starts_with("+"):
+        }
+        if self.starts_with("-") or self.starts_with("+") {
             return self[0..1] + self[1..self.len()].pad_left(width - 1, "0")
+        }
         return self.pad_left(width, "0")
+    }
     # Strip whitespace from the LEFT, or every leading codepoint in `chars` when it is given (Python
     # `str.lstrip`); `?""` strips nothing. `trim()` strips whitespace from both ends.
-    fn lstrip(self, chars: str? = None) -> str:
+    fn lstrip(self, chars: str? = None) -> str {
         i := 0
-        for c in self:
-            strip := match chars:
+        for c in self {
+            strip := match chars {
                 None: c.trim() == ""
                 ?set: set.contains(c)
-            if not strip:
+            }
+            if not strip {
                 break
+            }
             i += 1
+        }
         return self[i..self.len()]
+    }
     # strip whitespace, or the codepoints in `chars`, from both ends (Python `str.strip`); see `lstrip`
-    fn strip(self, chars: str? = None) -> str:
-        if chars == None:
+    fn strip(self, chars: str? = None) -> str {
+        if chars == None {
             return self.trim()
+        }
         return self.lstrip(chars).rstrip(chars)
+    }
     # strip whitespace, or the codepoints in `chars`, from the RIGHT; see `lstrip`
-    fn rstrip(self, chars: str? = None) -> str:
+    fn rstrip(self, chars: str? = None) -> str {
         return self.reversed().lstrip(chars).reversed()
+    }
     # the first character upper-cased, the rest lower-cased (Python `str.capitalize`)
-    fn capitalize(self) -> str:
-        if self == "":
+    fn capitalize(self) -> str {
+        if self == "" {
             return self
+        }
         return self[0..1].upper() + self[1..self.len()].lower()
+    }
     # Upper-case the first cased character of each word and lower-case the rest (Python `str.title`).
     # Any uncased character ends a word: "they're" gives "They'Re".
-    fn title(self) -> str:
+    fn title(self) -> str {
         out: List[str] = []
         in_word := false
-        for c in self:
+        for c in self {
             out.push(if in_word: c.lower() else: c.upper())
             in_word = c.is_cased()
+        }
         return "".join(out)
+    }
     # upper-case characters become lower-case and the reverse (Python `str.swapcase`)
-    fn swapcase(self) -> str:
+    fn swapcase(self) -> str {
         return "".join([if c == c.lower(): c.upper() else: c.lower() for c in self])
+    }
     # Case folding for caseless comparison (Python `str.casefold`), expanding common full folds
     # ("Straße" gives "strasse") and exact for ASCII. A few special uppercase codepoints may fold
     # differently from Python. Use `lower` for simple lower-casing.
-    fn casefold(self) -> str:
+    fn casefold(self) -> str {
         return self.upper().lower()
+    }
     # Expand `\t` to the next multiple of `tabsize` columns (Python `str.expandtabs`). A newline or a
     # carriage return resets the column to 0; `tabsize <= 0` removes tabs.
-    fn expandtabs(self, tabsize: int = 8) -> str:
+    fn expandtabs(self, tabsize: int = 8) -> str {
         out: List[str] = []
         col := 0
-        for c in self:
-            if c == "\t":
-                if tabsize > 0:
+        for c in self {
+            if c == "\t" {
+                if tabsize > 0 {
                     n := tabsize - col % tabsize
                     out.push(" ".repeat(n))
                     col += n
-            else:
+                }
+            } else {
                 out.push(c)
                 col = if c == "\n" or c == "\r": 0 else: col + 1
+            }
+        }
         return "".join(out)
+    }
     # true when upper-casing and lower-casing the string give different text
-    fn is_cased(self) -> bool:
+    fn is_cased(self) -> bool {
         return self.upper() != self.lower()
+    }
     # True when the string is non-empty and every character is a letter (has distinct upper and lower
     # case; accented Latin letters count, uncased scripts such as CJK do not).
-    fn is_alpha(self) -> bool:
-        for c in self:
-            if not c.is_cased():
+    fn is_alpha(self) -> bool {
+        for c in self {
+            if not c.is_cased() {
                 return false
+            }
+        }
         return self != ""
+    }
     # true when the string is non-empty and all ASCII digits
-    fn is_digit(self) -> bool:
-        for c in self:
-            if c < "0" or c > "9":
+    fn is_digit(self) -> bool {
+        for c in self {
+            if c < "0" or c > "9" {
                 return false
+            }
+        }
         return self != ""
+    }
     # true when the string is non-empty and all whitespace
-    fn is_space(self) -> bool:
+    fn is_space(self) -> bool {
         return self != "" and self.trim() == ""
+    }
     # true when the string is non-empty and all letters or ASCII digits
-    fn is_alnum(self) -> bool:
-        for c in self:
-            if not c.is_cased() and (c < "0" or c > "9"):
+    fn is_alnum(self) -> bool {
+        for c in self {
+            if not c.is_cased() and (c < "0" or c > "9") {
                 return false
+            }
+        }
         return self != ""
+    }
+}
 
 # `bool` — `true` or `false`. Ordering, equality, hashing, display and structural equality are
 # intrinsic, so the type declares no methods.
-native struct bool(Eq, Comparable, Hashable, Stringable, StructuralEq):
-    pass
+native struct bool(Eq, Comparable, Hashable, Stringable, StructuralEq) {}
 
 # `int` — a 64-bit signed integer. `+`, `-`, `*`, `/`, `%`, the bit operators and the shifts are built
 # in, and an overflow faults rather than wrapping. `to_float()` is total (past 2^53 it rounds to the
 # nearest float), `from(bool)` gives 1 or 0, and the byte forms convert to and from big- or
 # little-endian bytes.
-native struct int(Comparable, Eq, Stringable, Hashable, Add, Sub, Mul, Div, Mod, Neg, BitAnd, BitOr, BitXor, Shl, Shr, From[bool], TryFrom[str]):
+native struct int(Comparable, Eq, Stringable, Hashable, Add, Sub, Mul, Div, Mod, Neg, BitAnd, BitOr, BitXor, Shl, Shr, From[bool], TryFrom[str]) {
     # the int as a float (rounds to the nearest representable past 2^53)
     native fn to_float(self) -> float
     # The int as `len` bytes (1 to 8), big- or little-endian (Rust `to_be_bytes`, Python
@@ -550,31 +618,37 @@ native struct int(Comparable, Eq, Stringable, Hashable, Add, Sub, Mul, Div, Mod,
     # the int that up to 8 little-endian bytes hold
     native fn from_le_bytes(b: bytes, signed: bool = false) -> int!
     # `true` is 1, `false` is 0.
-    fn from(x: bool) -> int:
+    fn from(x: bool) -> int {
         return if x: 1 else: 0
+    }
     # parse a string with `str.to_int`, the one string-to-int parse.
-    fn try_from(x: str) -> int!:
+    fn try_from(x: str) -> int! {
         return x.to_int()
+    }
+}
 
 # `float` — a 64-bit floating-point number. `to_int()` truncates toward zero and gives `None` for NaN,
 # the infinities, and values outside the 64-bit integer range, so no NaN becomes a silent number.
 # `+`, `-`, `*`, `/`, `%` and negation are built in.
-native struct float(Comparable, Eq, Stringable, Add, Sub, Mul, Div, Mod, Neg, From[bool], TryFrom[str]):
+native struct float(Comparable, Eq, Stringable, Add, Sub, Mul, Div, Mod, Neg, From[bool], TryFrom[str]) {
     # the int this float truncates to (`None` for NaN, ±inf, or outside i64)
     native fn to_int(self) -> Option[int]
     # `true` is 1.0, `false` is 0.0. There is no `float.from(int)`: an int past 2^53 does not
     # round-trip, so write `n.to_float()`.
-    fn from(x: bool) -> float:
+    fn from(x: bool) -> float {
         return if x: 1.0 else: 0.0
+    }
     # parse a string with `str.to_float`, the one string-to-float parse.
-    fn try_from(x: str) -> float!:
+    fn try_from(x: str) -> float! {
         return x.to_float()
+    }
+}
 
 # `bytes` — an immutable sequence of bytes. Each element is an int in 0..=255, `len()` counts bytes,
 # `b[i]` is one byte, and `+` concatenates. `decode()` turns UTF-8 bytes into a `str` and returns an
 # error naming the first bad byte on invalid UTF-8; `decode_lossy()` never fails. There is no
 # `extend`: `bytes` is immutable.
-native struct bytes(Comparable, Eq, Stringable, Hashable, PathLike, Contains[int], Contains[bytes], Contains[bytearray], Iterable[int], Index[int, int], Slice[bytes], Add, Sized, Collection[int]):
+native struct bytes(Comparable, Eq, Stringable, Hashable, PathLike, Contains[int], Contains[bytes], Contains[bytearray], Iterable[int], Index[int, int], Slice[bytes], Add, Sized, Collection[int]) {
     # Each element is one byte, an int in 0..=255 (a fault names any other).
     native fn from_iter[S: Iterable[int]](xs: S) -> bytes
     # `n` zero bytes (Python `bytes(n)`); a negative `n` faults.
@@ -587,12 +661,13 @@ native struct bytes(Comparable, Eq, Stringable, Hashable, PathLike, Contains[int
     native fn len(self) -> int
     # a new byte sequence with the bytes in reverse order
     native fn reversed(self) -> bytes
+}
 
 # `bytearray` — a mutable sequence of bytes. `push(b)` appends one byte (0..=255, checked at run
 # time), `pop()` removes and returns the last, `extend(other)` appends the bytes of a `bytes`,
 # `bytearray` or `List[int]`, and `decode()` gives a `str` (an error on invalid UTF-8). `copy()` makes
 # a new buffer; `reverse()` changes this one in place.
-native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Contains[bytes], Contains[bytearray], Iterable[int], Index[int, int], IndexSet[int, int], Slice[bytearray], Add, Sized, Collection[int]):
+native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Contains[bytes], Contains[bytearray], Iterable[int], Index[int, int], IndexSet[int, int], Slice[bytearray], Add, Sized, Collection[int]) {
     # a new buffer of the byte values of any iterable of ints
     native fn from_iter[S: Iterable[int]](xs: S) -> bytearray
     # a new buffer of `n` zero bytes
@@ -613,6 +688,7 @@ native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Con
     native fn reverse(self) -> None
     # a new buffer with the bytes in reverse order
     native fn reversed(self) -> bytearray
+}
 
 # The two carrier ENUMS. These decls ARE the enums behind `T?` and `T!E`: the checker harvests them
 # (`harvest_native_enums`) into its ordinary enum tables, so variants, patterns and exhaustiveness
@@ -622,44 +698,54 @@ native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Con
 
 # `T?` — a value that may be absent. `?v` makes a present value; `None` is the absent case. Read it
 # with `match`, `??`, `else:` or `if x:`.
-native enum Option[T]:
+native enum Option[T] {
     # a present value
     Some(T)
     # the absent case
     None
 
     # the present value; panics with `unwrap: None` when it is absent
-    fn unwrap(self) -> T:
-        v := self else:
+    fn unwrap(self) -> T {
+        v := self else {
             panic("unwrap: None")
+        }
         return v
+    }
 
     # the present value; panics with `msg` when it is absent
-    fn expect(self, msg: str) -> T:
-        v := self else:
+    fn expect(self, msg: str) -> T {
+        v := self else {
             panic(msg)
+        }
         return v
+    }
+}
 
 # `T!E` — a value or an error of type `E`. `!e` makes an error, and a plain `return` inside a
 # function declared `-> T!E` carries the value as a success. Read it with `match`, `?`, `else:` or
 # `recover:`, which turns a caught fault into the error.
-native enum Result[T, E]:
+native enum Result[T, E] {
     # the value
     Ok(T)
     # the error
     Err(E)
 
     # the value; panics with `unwrap: <error>` on an error
-    fn unwrap(self) -> T where E: Error:
-        v := self else e:
+    fn unwrap(self) -> T where E: Error {
+        v := self else e {
             panic("unwrap: {e.error()}")
+        }
         return v
+    }
 
     # the value; panics with `<msg>: <error>` on an error
-    fn expect(self, msg: str) -> T where E: Error:
-        v := self else e:
+    fn expect(self, msg: str) -> T where E: Error {
+        v := self else e {
             panic("{msg}: {e.error()}")
+        }
         return v
+    }
+}
 
 # The four bare variant names every module reads are ordinary variant imports of the two enums
 # above. A declaration, a global or a local of the same name shadows them; an explicit
@@ -675,21 +761,22 @@ import Ok, Err from Result
 # `check_bounds`).
 
 # `Any` — the top type: every value satisfies it, so a parameter typed `Any` accepts anything. It
-# declares no methods (an empty body, `pass`).
-protocol Any:
-    pass
+# declares no methods (an empty body).
+protocol Any {}
 
 # `Error` — what the error side of `T!E` carries. One requirement: `error(self) -> str`. The
 # `origin()` default reports where the value first became an error, or `None` when it never was or
 # was made inside the standard library. Every type that lists `Error` inherits both; a type that
 # declares `fn origin(self) -> Location?` with the same signature replaces the default, and no other
 # member may be named `origin`.
-protocol Error:
+protocol Error {
     # the message for this error
     fn error(self) -> str
     # where the value first became an error (`None` if it never was)
-    fn origin(self) -> Location?:
+    fn origin(self) -> Location? {
         return _origin_of(self)
+    }
+}
 
 # the runtime seam behind `Error.origin`'s default: the `Location?` the engine keeps for a value.
 # Body-less on purpose — the runtime supplies it, and the `_` name keeps it out of every module.
@@ -697,27 +784,30 @@ native fn _origin_of(e: Error) -> Location?
 
 # `Location` — where an error was first made one (`Error.origin`): the 1-based line and column and
 # the display path of the file. The runtime builds it.
-struct Location:
+struct Location {
     # 1-based source line
     line: int
     # 1-based source column
     col: int
     # the display path of the file the error came from
     file: str
+}
 
 # `RecvError` — what `Channel.recv` returns once the channel is closed and drained (Rust std
 # `mpsc::RecvError`, same message). Like `Range`, every module sees it with no import.
-struct RecvError(Error):
+struct RecvError(Error) {
     # the message `"receiving on a closed channel"`
-    fn error(self) -> str:
+    fn error(self) -> str {
         return "receiving on a closed channel"
+    }
+}
 
 # `Range` — a range of ints as a value. `a..b`, `a..=b`, `..b`, `a..` and `..` build one, and
 # `.by(step)` sets a step (a negative step counts down). A range iterates any number of times, is
 # `Contains[int]` (`3 in 0..5`), works as a map key, and slices a list (`xs[1..3]`). The raw
 # constructor `Range(start, end, step, inclusive)` is the escape hatch; `start` and `end` default to
 # `None`.
-struct Range(Sized, Iterable[int], Contains[int], Hashable, Eq, Stringable):
+struct Range(Sized, Iterable[int], Contains[int], Hashable, Eq, Stringable) {
     # the first value (`None` for `..b`)
     start: int? = None
     # the end bound (`None` for `a..`)
@@ -729,200 +819,270 @@ struct Range(Sized, Iterable[int], Contains[int], Hashable, Eq, Stringable):
 
     # Set the step, keeping the bounds and the inclusive flag: `(0..10).by(2)`. A negative step
     # counts down. Step 0 faults here, at construction, not later in `iter`.
-    fn by(self, step: int) -> Range:
-        if step == 0:
+    fn by(self, step: int) -> Range {
+        if step == 0 {
             panic("Range() step cannot be zero")
+        }
         return Range(self.start, self.end, step, self.inclusive)
+    }
 
     # True when `cur` is inside the end bound `e` for this direction.
-    fn _in(self, cur: int, e: int) -> bool:
-        if self.inclusive and cur == e:
+    fn _in(self, cur: int, e: int) -> bool {
+        if self.inclusive and cur == e {
             return true
-        if self.step > 0:
+        }
+        if self.step > 0 {
             return cur < e
+        }
         return cur > e
+    }
 
     # True when `cur + step` is inside the end bound. Neither branch may overflow:
     # `cur + step` moves toward zero when `cur` and `step` have opposite signs, and the gap
     # branch only runs when `cur` and `e` are on the same side of zero (or the step crosses 0,
     # which the first branch takes). The `e == 0` / `cur == 0` cases must take the first branch:
     # there the gap would be `0 - i64::MIN`, which does not fit.
-    fn _has_next(self, cur: int, e: int) -> bool:
-        if self.step > 0:
-            if cur < 0 and e >= 0:
+    fn _has_next(self, cur: int, e: int) -> bool {
+        if self.step > 0 {
+            if cur < 0 and e >= 0 {
                 return self._in(cur + self.step, e)
+            }
             gap := e - cur
             return gap - self.step > 0 or (self.inclusive and gap - self.step == 0)
-        if cur >= 0 and e < 0:
+        }
+        if cur >= 0 and e < 0 {
             return self._in(cur + self.step, e)
+        }
         gap := cur - e
         return gap + self.step > 0 or (self.inclusive and gap + self.step == 0)
+    }
 
     # the values of the range, in order; a range with no start faults here
-    fn iter(self) -> Iterator[int]:
-        if self.step == 0:
+    fn iter(self) -> Iterator[int] {
+        if self.step == 0 {
             panic("Range() step cannot be zero")
+        }
         cur := 0
-        match self.start:
-            ?s:
+        match self.start {
+            ?s {
                 cur = s
-            None:
+            }
+            None {
                 panic("a range with no start cannot be iterated")
-        match self.end:
-            ?e:
-                if self.step == 1:
+            }
+        }
+        match self.end {
+            ?e {
+                if self.step == 1 {
                     # The common case with no method call per step: `cur < e` bounds `cur + 1`, so
                     # the add cannot overflow.
-                    if self.inclusive:
-                        if cur <= e:
+                    if self.inclusive {
+                        if cur <= e {
                             yield cur
-                            while cur < e:
+                            while cur < e {
                                 cur = cur + 1
                                 yield cur
-                    else:
-                        while cur < e:
+                            }
+                        }
+                    } else {
+                        while cur < e {
                             yield cur
                             cur = cur + 1
-                elif self._in(cur, e):
+                        }
+                    }
+                } elif self._in(cur, e) {
                     yield cur
-                    while self._has_next(cur, e):
+                    while self._has_next(cur, e) {
                         cur = cur + self.step
                         yield cur
-            None:
-                while true:
+                    }
+                }
+            }
+            None {
+                while true {
                     yield cur
                     cur = cur + self.step
+                }
+            }
+        }
+    }
 
     # how many values the range holds; needs a start and an end
-    fn len(self) -> int:
+    fn len(self) -> int {
         n := 0
-        match self.end:
-            ?e:
-                match self.start:
-                    ?s:
-                        if self.step == 0:
+        match self.end {
+            ?e {
+                match self.start {
+                    ?s {
+                        if self.step == 0 {
                             panic("Range() step cannot be zero")
-                        if not self._in(s, e):
+                        }
+                        if not self._in(s, e) {
                             return 0
-                        if self.step == (-9223372036854775807 - 1):
+                        }
+                        if self.step == (-9223372036854775807 - 1) {
                             # |step| does not fit; at most one step can land inside the bounds.
-                            if self._has_next(s, e):
+                            if self._has_next(s, e) {
                                 return 2
+                            }
                             return 1
+                        }
                         mag := self.step
-                        if mag < 0:
+                        if mag < 0 {
                             mag = 0 - mag
-                        if mag > 4611686018427387903:
+                        }
+                        if mag > 4611686018427387903 {
                             # The span is under 4 * |step|, so count the (at most four) elements.
                             n = 1
                             cur := s
-                            while self._has_next(cur, e):
+                            while self._has_next(cur, e) {
                                 cur = cur + self.step
                                 n = n + 1
+                            }
                             return n
+                        }
                         hi := e
                         lo := s
-                        if self.step < 0:
+                        if self.step < 0 {
                             hi = s
                             lo = e
+                        }
                         qh := hi / mag
                         ql := lo / mag
                         r := (hi % mag) - (lo % mag)
-                        while r < 0:
+                        while r < 0 {
                             r = r + mag
                             qh = qh - 1
-                        while r >= mag:
+                        }
+                        while r >= mag {
                             r = r - mag
                             qh = qh + 1
+                        }
                         n = qh - ql
-                        if self.inclusive or r != 0:
+                        if self.inclusive or r != 0 {
                             n = n + 1
-                    None:
+                        }
+                    }
+                    None {
                         panic("len() needs a range with a start and an end")
-            None:
+                    }
+                }
+            }
+            None {
                 panic("len() needs a range with a start and an end")
+            }
+        }
         return n
+    }
 
     # True when `item` is `s` plus a whole number of steps. Both operands are reduced by `step` first:
     # `item - s` overflows for an item and a start of opposite signs, and the two remainders cannot.
     # A remainder keeps the sign of its operand. Remainders of opposite signs match when they differ
     # by exactly one step; `a + step` and `b + step` below add opposite signs, so they cannot overflow.
-    fn _aligned(self, item: int, s: int) -> bool:
-        if self.step == 1 or self.step == -1:
+    fn _aligned(self, item: int, s: int) -> bool {
+        if self.step == 1 or self.step == -1 {
             return true
+        }
         a := item % self.step
         b := s % self.step
-        if a == b:
+        if a == b {
             return true
-        if a > 0 and b < 0:
-            if self.step > 0:
+        }
+        if a > 0 and b < 0 {
+            if self.step > 0 {
                 return a == b + self.step
+            }
             return a + self.step == b
-        if a < 0 and b > 0:
-            if self.step > 0:
+        }
+        if a < 0 and b > 0 {
+            if self.step > 0 {
                 return b == a + self.step
+            }
             return b + self.step == a
+        }
         return false
+    }
 
     # true when `item` is a value of the range
-    fn contains(self, item: int) -> bool:
-        if self.step == 0:
+    fn contains(self, item: int) -> bool {
+        if self.step == 0 {
             panic("Range() step cannot be zero")
+        }
         up := self.step > 0
-        match self.start:
-            ?s:
-                if (up and item < s) or (not up and item > s):
+        match self.start {
+            ?s {
+                if (up and item < s) or (not up and item > s) {
                     return false
-            None:
-                pass
+                }
+            }
+            None {}
+        }
         # The end bound is tested before the step alignment, so `_aligned` below only runs for an
         # item between the bounds.
-        match self.end:
-            ?e:
-                if not self._in(item, e):
+        match self.end {
+            ?e {
+                if not self._in(item, e) {
                     return false
-            None:
-                pass
-        match self.start:
-            ?s:
+                }
+            }
+            None {}
+        }
+        match self.start {
+            ?s {
                 return self._aligned(item, s)
-            None:
+            }
+            None {
                 return true
+            }
+        }
+    }
 
     # the hash a map key needs
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         h := (self.start ?? 0) ^ (self.end ?? 0) ^ self.step
-        if self.inclusive:
+        if self.inclusive {
             h = h ^ 1
+        }
         return h
+    }
 
     # field-by-field equality: two ranges are equal when the bounds, the step and the inclusive flag
     # match
-    fn eq(self, other: Self) -> bool:
+    fn eq(self, other: Self) -> bool {
         return self.start == other.start and self.end == other.end and self.step == other.step and self.inclusive == other.inclusive
+    }
 
     # the source form: `0..3`, `0..=3`, or `Range(0, 10, 3)` for a stepped range
-    fn str(self) -> str:
+    fn str(self) -> str {
         a := ""
-        match self.start:
-            ?s:
+        match self.start {
+            ?s {
                 a = "{s}"
-            None:
-                pass
+            }
+            None {}
+        }
         b := ""
-        match self.end:
-            ?e:
+        match self.end {
+            ?e {
                 b = "{e}"
-            None:
-                pass
-        if self.step == 1 and self.inclusive:
+            }
+            None {}
+        }
+        if self.step == 1 and self.inclusive {
             return "{a}..={b}"
-        if self.step == 1:
+        }
+        if self.step == 1 {
             return "{a}..{b}"
-        if a == "":
+        }
+        if a == "" {
             a = "None"
-        if b == "":
+        }
+        if b == "" {
             b = "None"
-        if self.inclusive:
+        }
+        if self.inclusive {
             return "Range({a}, {b}, {self.step}, true)"
+        }
         return "Range({a}, {b}, {self.step})"
+    }
+}

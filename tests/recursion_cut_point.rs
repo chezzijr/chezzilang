@@ -7,13 +7,16 @@ use std::process::Command;
 const SRC: &str = "import std.time
 import std.os
 import Executor from std.concurrency.executor
-fn fib(n: int) -> int:
-    if n < 2:
+fn fib(n: int) -> int {
+    if n < 2 {
         return n
+    }
     return fib(n - 1) + fib(n - 2)
-fn quit():
+}
+fn quit() {
     time.sleep_ms(100)
     os.exit(7)
+}
 ex := Executor.new(1)
 ex.submit(fn(_): quit())
 print(fib(36))
@@ -44,50 +47,67 @@ fn exit_lands_inside_a_loop_free_recursion() {
 const GRID_HDR: &str = r#"import std.os
 import Executor from std.concurrency.executor
 started := Channel[int](1)
-fn fib(n: int) -> int:
-    if n < 2:
+fn fib(n: int) -> int {
+    if n < 2 {
         return n
+    }
     return fib(n - 1) + fib(n - 2)
-fn ev(n: int) -> int:
-    if n < 2:
+}
+fn ev(n: int) -> int {
+    if n < 2 {
         return n
+    }
     return od(n - 1) + od(n - 2)
-fn od(n: int) -> int:
-    if n < 2:
+}
+fn od(n: int) -> int {
+    if n < 2 {
         return 1 - n
+    }
     return ev(n - 1) + ev(n - 2)
-fn spin(n: int) -> int:
+}
+fn spin(n: int) -> int {
     s := 0
     i := 0
-    while i < n:
+    while i < n {
         s += i % 7
         i += 1
+    }
     return s
-fn noisy(n: int) -> int:
+}
+fn noisy(n: int) -> int {
     v := fib(n)
     print("late key {v}")
     return v
-fn burn(shape: str) -> int:
-    if shape == "loop":
+}
+fn burn(shape: str) -> int {
+    if shape == "loop" {
         return spin(2000000000)
-    if shape == "rec":
+    }
+    if shape == "rec" {
         return fib(34)
-    if shape == "mutual":
+    }
+    if shape == "mutual" {
         return ev(34)
-    if shape == "map":
+    }
+    if shape == "map" {
         return [34].map(fib)[0]
+    }
     xs := [34, 1]
     xs.sort_by_key(noisy)
     return xs[0]
-fn work():
+}
+fn work() {
     started.send(1)
     print("late {burn(SHAPE)}")
-fn quit():
+}
+fn quit() {
     started.recv()
     os.exit(7)
-fn bad():
+}
+fn bad() {
     started.recv()
     panic("boom")
+}
 ex := Executor.new(1)
 "#;
 

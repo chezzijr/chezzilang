@@ -1,6 +1,8 @@
-# rule: fnBlock
-fn f(n: int) -> int: match n:
+# rule: block
+fn f(n: int) -> int: match n {
     1: 10
     _: 20
-fn g(n: int) -> !: recover:
+}
+fn g(n: int) -> !: recover {
     print(n)
+}

@@ -4,10 +4,11 @@
 
 import Executor from std.concurrency.executor
 
-fn square_into(n: int, out: Channel[int]):
+fn square_into(n: int, out: Channel[int]) {
     out.send(n * n)
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
     ex := Executor.new(4)
     _ := ex.submit(fn(_): square_into(1, ch))   # starts now, on the pool
@@ -17,9 +18,11 @@ fn main():
     _ := ex.submit(fn(_): square_into(5, ch))
     ex.shutdown()                          # waits: every submitted job has finished after this
     total := 0
-    for _ in 0..5:
+    for _ in 0..5 {
         v := ch.recv() else: panic("ch closed")
         total += v
+    }
     print("executor: sum of squares 1..5 = {total}")
+}
 
 main()

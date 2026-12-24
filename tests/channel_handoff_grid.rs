@@ -101,136 +101,183 @@ fn run_with(
 const HARNESS: &str = r#"import Shared from std.concurrency
 import Executor from std.concurrency.executor
 
-fn spin(n: int):
+fn spin(n: int) {
     i := 0
-    while i < n:
+    while i < n {
         i += 1
+    }
+}
 
-fn chan_of(cap: int) -> Channel[int]:
-    if cap < 0:
+fn chan_of(cap: int) -> Channel[int] {
+    if cap < 0 {
         return Channel[int]()
+    }
     return Channel[int](cap)
+}
 
-fn drain(ch: Channel[int]) -> List[int]:
+fn drain(ch: Channel[int]) -> List[int] {
     xs: List[int] = List()
-    while true:
-        match ch.try_recv():
+    while true {
+        match ch.try_recv() {
             ?v: xs.push(v)
-            None: return xs
+            None { return xs }
+        }
+    }
     return xs
+}
 
-fn rx_wait(ch: Channel[int], never: Channel[int]) -> int:
-    wait:
-        r := ch.recv():
+fn rx_wait(ch: Channel[int], never: Channel[int]) -> int {
+    wait {
+        r := ch.recv() {
             v := r else: panic("ch closed")
             return v
-        _ := never.recv():
+        }
+        _ := never.recv() {
             return -1
+        }
+    }
     return -2
+}
 
-fn rx_plain(ch: Channel[int]) -> int:
+fn rx_plain(ch: Channel[int]) -> int {
     v := ch.recv() else: panic("ch closed")
     return v
+}
 
-fn rx_one(rk: int, ch: Channel[int], never: Channel[int]) -> int:
-    if rk == 0:
+fn rx_one(rk: int, ch: Channel[int], never: Channel[int]) -> int {
+    if rk == 0 {
         v := ch.recv() else: panic("ch closed")
         return v
-    if rk == 1:
-        while true:
-            match ch.try_recv():
-                ?v: return v
+    }
+    if rk == 1 {
+        while true {
+            match ch.try_recv() {
+                ?v { return v }
                 None: spin(1)
-    if rk == 2:
-        for v in ch:
+            }
+        }
+    }
+    if rk == 2 {
+        for v in ch {
             return v
+        }
         return -3
-    if rk == 3:
+    }
+    if rk == 3 {
         return rx_wait(ch, never)
-    if rk == 4:
+    }
+    if rk == 4 {
         return [0].map(fn(_: int) -> int: rx_plain(ch))[0]
+    }
     return [0].map(fn(_: int) -> int: rx_wait(ch, never))[0]
+}
 
-fn receiver(rk: int, ch: Channel[int], never: Channel[int], order: int, close: int, got: Channel[int]):
-    if order == 0:
+fn receiver(rk: int, ch: Channel[int], never: Channel[int], order: int, close: int, got: Channel[int]) {
+    if order == 0 {
         spin(200000)
-    if close == 2:
+    }
+    if close == 2 {
         ch.close()
-    else:
+    } else {
         got.send(rx_one(rk, ch, never))
-        if close == 0:
+        if close == 0 {
             got.send(rx_one(rk, ch, never))
-        else:
+        } else {
             ch.close()
-    while true:
-        match ch.try_recv():
+        }
+    }
+    while true {
+        match ch.try_recv() {
             ?v: got.send(v)
-            None: return
+            None { return }
+        }
+    }
+}
 
-fn send_one(sk: int, ch: Channel[int], never: Channel[int], v: int) -> bool:
-    if sk == 0:
+fn send_one(sk: int, ch: Channel[int], never: Channel[int], v: int) -> bool {
+    if sk == 0 {
         ch.send(v)
         return true
-    if sk == 1:
-        while not ch.try_send(v):
+    }
+    if sk == 1 {
+        while not ch.try_send(v) {
             spin(1)
+        }
         return true
-    wait:
-        ch.send(v):
+    }
+    wait {
+        ch.send(v) {
             return true
-        _ := never.recv():
+        }
+        _ := never.recv() {
             return false
+        }
+    }
     return false
+}
 
-fn sender(sk: int, ch: Channel[int], never: Channel[int], order: int, v1: int, sent: Channel[int], st: Shared[str]):
-    if order == 1:
+fn sender(sk: int, ch: Channel[int], never: Channel[int], order: int, v1: int, sent: Channel[int], st: Shared[str]) {
+    if order == 1 {
         spin(200000)
-    for v in [v1, v1 + 1]:
+    }
+    for v in [v1, v1 + 1] {
         r := recover: send_one(sk, ch, never, v)
-        match r:
+        match r {
             ?_: sent.send(v)
-            !e:
+            !e {
                 st.set(e.error())
                 return
+            }
+        }
+    }
     st.set("ok")
+}
 
-fn sender_i(sk: int, ch: Channel[int], never: Channel[int], order: int, v1: int, sent: Channel[int], st: Shared[str]) -> int:
+fn sender_i(sk: int, ch: Channel[int], never: Channel[int], order: int, v1: int, sent: Channel[int], st: Shared[str]) -> int {
     sender(sk, ch, never, order, v1, sent, st)
     return 0
+}
 
-fn cell(name: str, ctx: int, sk: int, rk: int, cap: int, order: int, close: int, v1: int):
+fn cell(name: str, ctx: int, sk: int, rk: int, cap: int, order: int, close: int, v1: int) {
     ch := chan_of(cap)
     never := Channel[int](0)
     got := Channel[int]()
     sent := Channel[int]()
     st := Shared("")
-    if ctx == 0:
-        parallel:
+    if ctx == 0 {
+        parallel {
             spawn: sender(sk, ch, never, order, v1, sent, st)
             spawn: receiver(rk, ch, never, order, close, got)
-    elif ctx == 1:
+        }
+    } elif ctx == 1 {
         ex := Executor.new(1)
         ex.submit(fn(_) -> None: sender(sk, ch, never, order, v1, sent, st))
-        parallel:
+        parallel {
             spawn: receiver(rk, ch, never, order, close, got)
+        }
         ex.shutdown()
-    elif ctx == 2:
+    } elif ctx == 2 {
         ex := Executor.new(1)
         ex.submit(fn(_) -> None: receiver(rk, ch, never, order, close, got))
         sender(sk, ch, never, order, v1, sent, st)
         ex.shutdown()
-    elif ctx == 3:
-        parallel:
+    } elif ctx == 3 {
+        parallel {
             spawn: receiver(rk, ch, never, order, close, got)
             sender(sk, ch, never, order, v1, sent, st)
-    else:
-        parallel:
-            spawn:
+        }
+    } else {
+        parallel {
+            spawn {
                 _ := [0].map(fn(_: int) -> int: sender_i(sk, ch, never, order, v1, sent, st))
+            }
             spawn: receiver(rk, ch, never, order, close, got)
+        }
+    }
     print("cell {name}: got={drain(got)} sent={drain(sent)} st={st.get()}")
+}
 
-fn main():
+fn main() {
 "#;
 
 #[path = "support/grid_tests.rs"]
@@ -298,7 +345,7 @@ fn channel_handoff_grid_cells(ctx: usize, sk: usize) -> (Vec<Cell>, String) {
             }
         }
     }
-    src.push_str("main()\n");
+    src.push_str("}\nmain()\n");
     (cells, src)
 }
 
@@ -415,64 +462,83 @@ fn check_named(name: &str, src: &str, want: &str) -> Vec<String> {
 /// H1 — the ticket's worker-pool idiom. Go (0/200 bad) prints
 /// `received by workers: 100 left in channel: 0 None`-shaped output (Go spells the last `<nil>`).
 const H1: &str = r#"import AtomicInt from std.concurrency
-fn worker(done: Channel[bool], work: Channel[int], n: AtomicInt):
-    while true:
-        wait:
-            _ := done.recv():
+fn worker(done: Channel[bool], work: Channel[int], n: AtomicInt) {
+    while true {
+        wait {
+            _ := done.recv() {
                 return
-            r := work.recv():
+            }
+            r := work.recv() {
                 v := r else: panic("work closed")
                 n.add(v)
-fn main():
+            }
+        }
+    }
+}
+fn main() {
     done := Channel[bool]()
     work := Channel[int](0)
     n := AtomicInt(0)
-    parallel:
-        for _ in 0..4:
+    parallel {
+        for _ in 0..4 {
             spawn worker(done, work, n)
-        spawn:
-            for _ in 0..100:
+        }
+        spawn {
+            for _ in 0..100 {
                 work.send(1)
+            }
             done.trip()
+        }
+    }
     print("received by workers:", n.load(), "left in channel:", work.len(), work.try_recv())
+}
 main()
 "#;
 
 /// H3 — a fiber's rendezvous `wait:` send arm, the receiver inside a native callback. Go: `[1]`.
-const H3: &str = r#"fn main():
+const H3: &str = r#"fn main() {
     ch := Channel[int](0)
     never := Channel[int](0)
-    parallel:
-        spawn:
-            wait:
-                ch.send(1):
-                    pass
-                _ := never.recv():
-                    pass
-        spawn:
-            fn take(_: int) -> int:
+    parallel {
+        spawn {
+            wait {
+                ch.send(1) {}
+                _ := never.recv() {}
+            }
+        }
+        spawn {
+            fn take(_: int) -> int {
                 v := ch.recv() else: panic("ch closed")
                 return v
+            }
             print([0].map(take))
+        }
+    }
+}
 main()
 "#;
 
 /// The repro — a sender that `recv`s after its `send` must not take its own value back.
 /// Go prints `got 1` / `back 2`.
-const OWN: &str = r#"fn main():
+const OWN: &str = r#"fn main() {
     ch := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             g := ch.recv() else: panic("ch closed")
             print("got", g)
             ch.send(2)
-        spawn:
+        }
+        spawn {
             spin := 0
-            for i in 0..200000:
+            for i in 0..200000 {
                 spin += i
+            }
             ch.send(1)
             b := ch.recv() else: panic("ch closed")
             print("back", b)
+        }
+    }
+}
 main()
 "#;
 

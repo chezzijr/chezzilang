@@ -9,12 +9,13 @@ gx := 1
 gseen := fn() -> int: gx
 gx = 2
 
-test fn module_reassign_shares_one_slot():
+test fn module_reassign_shares_one_slot() {
     # Late binding through the one global slot: the closure predates the assignment.
     assert gseen() == 2, "closure saw {gseen()}"
     assert gx == 2, "global is {gx}"
+}
 
-test fn fn_local_redeclare_is_a_fresh_slot():
+test fn fn_local_redeclare_is_a_fresh_slot() {
     # The fn-local path is a genuine shadow: `peek` keeps reading the FIRST `y`, and the second may
     # even change type (Rust, measured: `let x = 1; let f = move || x; let x = "9";` prints `1 9`).
     y := 1
@@ -22,29 +23,35 @@ test fn fn_local_redeclare_is_a_fresh_slot():
     y := "9"
     assert peek() == 1, "fn-local closure saw {peek()}"
     assert y == "9", "shadowed local is {y}"
+}
 
-test fn fn_local_destructuring_redeclare_is_a_fresh_slot():
+test fn fn_local_destructuring_redeclare_is_a_fresh_slot() {
     n := 1
     peek := fn() -> int: n
     n, m := ("s", 2)
     assert peek() == 1, "fn-local closure saw {peek()}"
     assert n == "s", "shadowed local is {n}"
     assert m == 2, "second name is {m}"
+}
 
 gb := 1
 gbseen := fn() -> int: gb
-if true:
+if true {
     gb := "s"
+}
 
-fn gfn() -> int:
+fn gfn() -> int {
     return 7
+}
 gfnseen := fn() -> int: gfn()
 
-test fn a_top_level_fn_is_read_through_its_slot():
+test fn a_top_level_fn_is_read_through_its_slot() {
     assert gfnseen() == 7, "closure saw {gfnseen()}"
+}
 
-test fn block_scope_redeclare_does_not_touch_the_global():
+test fn block_scope_redeclare_does_not_touch_the_global() {
     # A top-level `if:` body is scope > 1, so `gb := "s"` inside it is a fresh LOCAL shadow; it may
     # change type and it leaves the module slot alone.
     assert gb == 1, "global is {gb}"
     assert gbseen() == 1, "closure saw {gbseen()}"
+}

@@ -2,87 +2,106 @@
 # error value at every typed slot; a plain value never wraps on its own, at a defaulted optional
 # parameter or field included. Each written value equals its `?v`/`!e` spelling. Gated by
 # `chz_suite_passes` (`tests/chz_suite.rs`).
-struct Box:
+struct Box {
     n: int?
+}
 
-struct Opts:
+struct Opts {
     name: str
     limit: int? = None
+}
 
-fn take(x: int?) -> int?:
+fn take(x: int?) -> int? {
     return x
+}
 
-fn add(n: int, t: int? = None) -> int:
+fn add(n: int, t: int? = None) -> int {
     return n + (t ?? 0)
+}
 
-fn pick[T](x: T? = None) -> str:
-    return match x:
+fn pick[T](x: T? = None) -> str {
+    return match x {
         ?_: "present"
         None: "absent"
+    }
+}
 
-fn save(p: str) -> None!str:
-    if p == "":
+fn save(p: str) -> None!str {
+    if p == "" {
         return !"empty"
-    pass
+    }
+}
 
-test fn a_let_takes_a_written_value():
+test fn a_let_takes_a_written_value() {
     x: int? = ?5
     assert x == ?5
     r: int!str = ?5
     assert r == ?5
+}
 
-test fn a_required_arg_takes_a_written_value():
+test fn a_required_arg_takes_a_written_value() {
     assert take(?5) == ?5
+}
 
-test fn collection_elements_take_written_values():
+test fn collection_elements_take_written_values() {
     xs: List[int?] = [?5, None]
     assert xs == [?5, None]
     m: Map[str, int!str] = {"k": ?5}
     assert m["k"] == ?5
     t: (int?, int) = (?5, 0)
     assert t.0 == ?5
+}
 
-test fn a_field_assign_takes_a_written_value():
+test fn a_field_assign_takes_a_written_value() {
     b := Box(n=None)
     b.n = ?5
     assert b.n == ?5
+}
 
-test fn an_optional_param_takes_a_written_value():
+test fn an_optional_param_takes_a_written_value() {
     assert add(1) == 1
     assert add(1, ?5) == 6
     assert add(1, t=?5) == 6
     h := add
     assert h(1, ?5) == 6
+}
 
-test fn an_optional_field_takes_a_written_value():
+test fn an_optional_field_takes_a_written_value() {
     assert Opts("a").limit == None
     assert Opts("a", ?3).limit == ?3
     assert Opts("a", limit=?3).limit == ?3
+}
 
-test fn a_generic_optional_param_takes_a_written_value():
+test fn a_generic_optional_param_takes_a_written_value() {
     y: int? = None
     assert pick(?5) == "present"
     assert pick(y) == "absent"
     assert pick() == "absent"
+}
 
-test fn bang_is_an_error_value():
+test fn bang_is_an_error_value() {
     e: int!str = !"e"
     assert e == !"e"
+}
 
-test fn question_none_at_a_nested_optional_is_the_inner_absent():
+test fn question_none_at_a_nested_optional_is_the_inner_absent() {
     v: int?? = ?None
     assert v == ?None
     w: int?? = None
     assert w == None
+}
 
-test fn a_none_bang_fn_falls_off_as_success():
-    match save("a"):
-        ?_: assert true
-        !e: assert false, e
+test fn a_none_bang_fn_falls_off_as_success() {
+    match save("a") {
+        ?_ { assert true }
+        !e { assert false, e }
+    }
     assert save("") == !"empty"
+}
 
-test fn an_elif_tail_of_written_values():
+test fn an_elif_tail_of_written_values() {
     c := false
     d := true
     x: int? = if c: ?6 elif d: ?5 else: ?7
     assert x == ?5
+}

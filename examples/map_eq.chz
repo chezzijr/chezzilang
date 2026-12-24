@@ -3,9 +3,10 @@
 # entries pairwise, so a differently-ordered map compared unequal — inconsistent with sets and with
 # how a dictionary is conceptually unordered. Pins top-level AND nested (struct/list) parity.
 
-struct Cfg:
+struct Cfg {
     name: str
     opts: Map[str, int]
+}
 
 # Top-level: reordered keys are still ==.
 print({"a": 1, "b": 2} == {"b": 2, "a": 1})        # true

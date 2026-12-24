@@ -356,7 +356,7 @@ const T254_SHAPES: &[T254Shape] = &[
     },
     T254Shape {
         name: "struct",
-        decls: "struct P:\n    x: int\n    items: List[int]\n",
+        decls: "struct P {\n    x: int\n    items: List[int]\n}\n",
         params: "g: P",
         args: "g",
         root: "g := P(1, [1])\n",
@@ -391,7 +391,7 @@ const T254_SHAPES: &[T254Shape] = &[
     // A user `set_index` hook runs user code on a temporary: the warning declines.
     T254Shape {
         name: "set_index_hook",
-        decls: "import Index, IndexSet from std.ops\nstruct Log(Index[int, int], IndexSet[int, int]):\n    n: int\n    fn index(self, k: int) -> int:\n        return self.n\n    fn set_index(self, k: int, v: int):\n        print(\"set {k}={v}\")\n",
+        decls: "import Index, IndexSet from std.ops\nstruct Log(Index[int, int], IndexSet[int, int]) {\n    n: int\n    fn index(self, k: int) -> int {\n        return self.n\n    }\n    fn set_index(self, k: int, v: int) {\n        print(\"set {k}={v}\")\n    }\n}\n",
         params: "g: Log",
         args: "g",
         root: "g := Log(0)\n",
@@ -418,7 +418,7 @@ const T254_SHAPES: &[T254Shape] = &[
     // A user `slice` hook may return a fresh list or its own field; the warning declines either way.
     T254Shape {
         name: "slice_hook_fresh",
-        decls: "import Slice from std.ops\nstruct H(Slice[List[int]]):\n    data: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        return [7, 8]\n",
+        decls: "import Slice from std.ops\nstruct H(Slice[List[int]]) {\n    data: List[int]\n    fn slice(self, r: Range) -> List[int] {\n        return [7, 8]\n    }\n}\n",
         params: "g: H",
         args: "g",
         root: "g := H([1, 2, 3])\n",
@@ -434,7 +434,7 @@ const T254_SHAPES: &[T254Shape] = &[
     },
     T254Shape {
         name: "slice_hook_alias",
-        decls: "import Slice from std.ops\nstruct A(Slice[List[int]]):\n    data: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        return self.data\n",
+        decls: "import Slice from std.ops\nstruct A(Slice[List[int]]) {\n    data: List[int]\n    fn slice(self, r: Range) -> List[int] {\n        return self.data\n    }\n}\n",
         params: "g: A",
         args: "g",
         root: "g := A([1, 2, 3])\n",
@@ -485,16 +485,18 @@ fn t254_program(
 ) -> (Vec<(&'static str, String)>, String) {
     let (decls, params, args, root) = (shape.decls, shape.params, shape.args, shape.root);
     let show = shape.show;
-    let work = format!("fn work({params}):\n    {stmt}\n");
+    let work = format!("fn work({params}) {{\n    {stmt}\n}}\n");
     let mut files = Vec::new();
     let main = match ctx {
         T254Ctx::Top => format!("{decls}{root}{stmt}\nprint({show})\n"),
         T254Ctx::Fn => format!("{decls}{work}{root}work({args})\nprint({show})\n"),
         T254Ctx::SpawnedFn => {
-            format!("{decls}{work}{root}parallel:\n    spawn work({args})\nprint({show})\n")
+            format!("{decls}{work}{root}parallel {{\n    spawn work({args})\n}}\nprint({show})\n")
         }
         T254Ctx::SpawnBlock => {
-            format!("{decls}{root}parallel:\n    spawn:\n        {stmt}\nprint({show})\n")
+            format!(
+                "{decls}{root}parallel {{\n    spawn {{\n        {stmt}\n    }}\n}}\nprint({show})\n"
+            )
         }
         // A job runs inside a worker daemon, so its output is handed over at the daemon group's
         // join (after this `print`) and never in print order. Mark the result line instead of
@@ -503,11 +505,13 @@ fn t254_program(
             "import Executor from std.concurrency.executor\n{decls}{work}{root}ex := Executor.new(1)\n_ := ex.submit(fn(_): work({args}))\nex.shutdown()\nprint(\"RESULT:{{{show}}}\")\n"
         ),
         T254Ctx::BoxClosure => format!(
-            "import Shared from std.concurrency\n{decls}{work}fn wrap({params}, x: int) -> int:\n    work({args})\n    return x\n{root}s := Shared(0)\ns.update(fn(x: int) -> int: wrap({args}, x))\nprint({show})\n"
+            "import Shared from std.concurrency\n{decls}{work}fn wrap({params}, x: int) -> int {{\n    work({args})\n    return x\n}}\n{root}s := Shared(0)\ns.update(fn(x: int) -> int: wrap({args}, x))\nprint({show})\n"
         ),
         T254Ctx::ImportedFn => {
             files.push(("lib.chz", work));
-            format!("import lib\n{root}parallel:\n    spawn lib.work({args})\nprint({show})\n")
+            format!(
+                "import lib\n{root}parallel {{\n    spawn lib.work({args})\n}}\nprint({show})\n"
+            )
         }
     };
     (files, main)
@@ -653,25 +657,25 @@ fn range_subscript_ambiguity_grid() {
             for usage in uses {
                 let (head, elem, key_int, make) = match owner {
                     T254Owner::Struct => (
-                        "struct S:\n    data: List[int]\n",
+                        "struct S {\n    data: List[int]\n",
                         "int",
                         "int",
                         "x := S([1, 2, 3])\n",
                     ),
                     T254Owner::Enum => (
-                        "enum S:\n    A(List[int])\n    B\n",
+                        "enum S {\n    A(List[int])\n    B\n",
                         "int",
                         "int",
                         "x := S.A([1, 2, 3])\n",
                     ),
                     T254Owner::Generic => (
-                        "struct S[T]:\n    data: List[T]\n",
+                        "struct S[T] {\n    data: List[T]\n",
                         "T",
                         "int",
                         "x := S([1, 2, 3])\n",
                     ),
                     T254Owner::Keyed => (
-                        "struct S[K]:\n    data: List[int]\n",
+                        "struct S[K] {\n    data: List[int]\n",
                         "int",
                         "K",
                         "x: S[Range] = S([1, 2, 3])\n",
@@ -693,10 +697,10 @@ fn range_subscript_ambiguity_grid() {
                     }
                 };
                 let slice = format!(
-                    "    fn slice(self, r: Range) -> List[{elem}]:\n        return {slice_body}\n"
+                    "    fn slice(self, r: Range) -> List[{elem}] {{\n        return {slice_body}\n    }}\n"
                 );
                 let index_range = format!(
-                    "    fn index(self, k: {}) -> {elem}:\n        return {index_body}\n",
+                    "    fn index(self, k: {}) -> {elem} {{\n        return {index_body}\n    }}\n",
                     if matches!(owner, T254Owner::Keyed) {
                         "K"
                     } else {
@@ -704,7 +708,7 @@ fn range_subscript_ambiguity_grid() {
                     }
                 );
                 let index_int = format!(
-                    "    fn index(self, k: {key_int}) -> {elem}:\n        return {index_body}\n"
+                    "    fn index(self, k: {key_int}) -> {elem} {{\n        return {index_body}\n    }}\n"
                 );
                 let methods = match decl {
                     T254Declares::SliceOnly => slice,
@@ -716,11 +720,11 @@ fn range_subscript_ambiguity_grid() {
                     T254Use::Literal => "print(x[1..3])\n".to_string(),
                     T254Use::Variable => "r := 1..3\nprint(x[r])\n".to_string(),
                     T254Use::SliceBound => {
-                        "fn f[C: Slice[R], R](c: C) -> R:\n    return c[1..2]\nprint(f(x))\n"
+                        "fn f[C: Slice[R], R](c: C) -> R {\n    return c[1..2]\n}\nprint(f(x))\n"
                             .to_string()
                     }
                     T254Use::IndexBound => {
-                        "fn f[C: Index[Range, V], V](c: C) -> V:\n    return c[1..2]\nprint(f(x))\n"
+                        "fn f[C: Index[Range, V], V](c: C) -> V {\n    return c[1..2]\n}\nprint(f(x))\n"
                             .to_string()
                     }
                 };
@@ -738,8 +742,9 @@ fn range_subscript_ambiguity_grid() {
                         format!("Slice[List[{elem}]], Index[{key_int}, {elem}]")
                     }
                 };
-                let head = head.replacen(':', &format!("({list}):"), 1);
-                let src = format!("import Index, Slice from std.ops\n{head}{methods}{make}{tail}");
+                let head = head.replacen(" {", &format!("({list}) {{"), 1);
+                let src =
+                    format!("import Index, Slice from std.ops\n{head}{methods}}}\n{make}{tail}");
                 let errs = check_src(&src);
                 let both_err = errs.iter().any(|e| e.message.contains(both_text));
                 let any_err = !errs.is_empty();
@@ -932,7 +937,9 @@ fn native_container_results_are_new_objects() {
 #[test]
 fn a_slice_is_no_place_but_an_element_of_it_and_a_range_key_are() {
     let spawn = |params: &str, root: &str, stmt: &str| {
-        format!("fn work({params}):\n    {stmt}\n{root}parallel:\n    spawn work(g)\nprint(g)\n")
+        format!(
+            "fn work({params}) {{\n    {stmt}\n}}\n{root}parallel {{\n    spawn work(g)\n}}\nprint(g)\n"
+        )
     };
     let list = ("g: List[List[int]]", "g := [[1], [2], [3]]\n");
     let map = ("g: Map[Range, List[int]]", "g := {0..3: [1]}\n");
@@ -960,7 +967,7 @@ fn a_slice_is_no_place_but_an_element_of_it_and_a_range_key_are() {
 fn a_user_slice_hook_result_is_no_fresh_temporary() {
     for body in ["return self.xs", "return [1, 2]"] {
         let src = format!(
-            "import Slice from std.ops\nstruct S(Slice[List[int]]):\n    xs: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        {body}\ns := S([1, 2, 3])\ns[0..2].push(9)\nprint(s.xs)\n"
+            "import Slice from std.ops\nstruct S(Slice[List[int]]) {{\n    xs: List[int]\n    fn slice(self, r: Range) -> List[int] {{\n        {body}\n    }}\n}}\ns := S([1, 2, 3])\ns[0..2].push(9)\nprint(s.xs)\n"
         );
         no_warn(&src);
     }
@@ -971,10 +978,10 @@ fn a_user_slice_hook_result_is_no_fresh_temporary() {
 /// handle, so no call is a check error.
 #[test]
 fn a_slice_write_in_an_imported_callee_is_no_task_write() {
-    let lib = "struct Board:\n    rows: List[List[int]]\n    fn poke(self):\n        self.rows[0..2].push([9])\n    fn real(self):\n        self.rows[0].push(9)\nfn work(g: List[List[int]]):\n    g[0..2].push([9])\nfn deep(g: List[List[int]]):\n    g[0..2][0].push(9)\n".to_string();
+    let lib = "struct Board {\n    rows: List[List[int]]\n    fn poke(self) {\n        self.rows[0..2].push([9])\n    }\n    fn real(self) {\n        self.rows[0].push(9)\n    }\n}\nfn work(g: List[List[int]]) {\n    g[0..2].push([9])\n}\nfn deep(g: List[List[int]]) {\n    g[0..2][0].push(9)\n}\n".to_string();
     let main = |call: &str| {
         format!(
-            "import lib\nb := lib.Board([[1], [2], [3]])\ng := [[1], [2], [3]]\nparallel:\n    spawn {call}\nprint(g)\n"
+            "import lib\nb := lib.Board([[1], [2], [3]])\ng := [[1], [2], [3]]\nparallel {{\n    spawn {call}\n}}\nprint(g)\n"
         )
     };
     for call in ["lib.work(g)", "b.poke()", "lib.deep(g)"] {
@@ -1017,9 +1024,9 @@ fn builtin_slice_matches_what_slice_result_slices() {
 #[test]
 fn builtin_list_satisfies_contains_bound_like_the_in_operator() {
     // U5: `2 in [1, 2]` type-checks, so `List[int]` must satisfy `Contains[int]`.
-    ok("fn main():\n    print(2 in [1, 2])\n");
+    ok("fn main() {\n    print(2 in [1, 2])\n}\n");
     ok(
-        "import Contains from std.ops\nfn has[C: Contains[int]](c: C) -> bool:\n    return 2 in c\n\nfn main():\n    print(has([1, 2]))\n",
+        "import Contains from std.ops\nfn has[C: Contains[int]](c: C) -> bool {\n    return 2 in c\n}\n\nfn main() {\n    print(has([1, 2]))\n}\n",
     );
 }
 
@@ -1028,57 +1035,57 @@ fn builtin_list_satisfies_contains_bound_like_the_in_operator() {
 #[test]
 fn type_param_needle_is_rejected_for_a_concrete_container() {
     rejects(
-        "fn f[T](s: str, x: T) -> bool:\n    return x in s\n\nfn main():\n    print(f(\"abc\", 1))\n",
+        "fn f[T](s: str, x: T) -> bool {\n    return x in s\n}\n\nfn main() {\n    print(f(\"abc\", 1))\n}\n",
         "cannot test membership",
     );
     rejects(
-        "fn g[T](b: bytes, x: T) -> bool:\n    return x in b\n\nfn main():\n    print(g(b\"abc\", \"b\"))\n",
+        "fn g[T](b: bytes, x: T) -> bool {\n    return x in b\n}\n\nfn main() {\n    print(g(b\"abc\", \"b\"))\n}\n",
         "cannot test membership",
     );
     rejects(
-        "fn h[T](s: Set[int], x: T) -> bool:\n    return x in s\n\nfn main():\n    print(h({1}, 1))\n",
+        "fn h[T](s: Set[int], x: T) -> bool {\n    return x in s\n}\n\nfn main() {\n    print(h({1}, 1))\n}\n",
         "cannot test membership",
     );
     ok(
-        "import Eq from std.cmp\nfn k[T: Eq](xs: List[T], x: T) -> bool:\n    return x in xs\n\nfn main():\n    print(k([1], 1))\n",
+        "import Eq from std.cmp\nfn k[T: Eq](xs: List[T], x: T) -> bool {\n    return x in xs\n}\n\nfn main() {\n    print(k([1], 1))\n}\n",
     );
     // A Set or Map probe hashes the needle: it must satisfy `Hashable`. Both programs faulted at run time.
     rejects(
-        "fn f[T](s: Set[(int, int)], x: (T, int)) -> bool:\n    return x in s\n\nfn main():\n    print(f({(1, 2)}, ([1], 2)))\n",
+        "fn f[T](s: Set[(int, int)], x: (T, int)) -> bool {\n    return x in s\n}\n\nfn main() {\n    print(f({(1, 2)}, ([1], 2)))\n}\n",
         "cannot test membership",
     );
     rejects(
-        "import Hashable from std.cmp\nfn h[T: Hashable](s: Set[T], x: List[int]) -> bool:\n    return x in s\n\nfn main():\n    print(h({\"a\"}, [1]))\n",
+        "import Hashable from std.cmp\nfn h[T: Hashable](s: Set[T], x: List[int]) -> bool {\n    return x in s\n}\n\nfn main() {\n    print(h({\"a\"}, [1]))\n}\n",
         "cannot test membership",
     );
     rejects(
-        "fn m(d: Map[int, int], x: List[int]) -> bool:\n    return x in d\n\nfn main():\n    print(m({1: 2}, [1]))\n",
+        "fn m(d: Map[int, int], x: List[int]) -> bool {\n    return x in d\n}\n\nfn main() {\n    print(m({1: 2}, [1]))\n}\n",
         "cannot test membership",
     );
     ok(
-        "import Eq, Hashable from std.cmp\nfn f[T: Hashable + Eq](s: Set[(T, int)], x: (T, int)) -> bool:\n    return x in s\n\nfn main():\n    print(f({(1, 2)}, (1, 2)))\n",
+        "import Eq, Hashable from std.cmp\nfn f[T: Hashable + Eq](s: Set[(T, int)], x: (T, int)) -> bool {\n    return x in s\n}\n\nfn main() {\n    print(f({(1, 2)}, (1, 2)))\n}\n",
     );
     ok(
-        "import Eq, Hashable from std.cmp\nfn g[T: Hashable + Eq](s: List[(T, int)], x: (T, int)) -> bool:\n    return x in s\n\nfn main():\n    print(g([(1, 2)], (1, 2)))\n",
+        "import Eq, Hashable from std.cmp\nfn g[T: Hashable + Eq](s: List[(T, int)], x: (T, int)) -> bool {\n    return x in s\n}\n\nfn main() {\n    print(g([(1, 2)], (1, 2)))\n}\n",
     );
     ok(
-        "fn k(s: List[(int, int)], x: (int, int)) -> bool:\n    return x in s\n\nfn main():\n    print(k([(1, 2)], (1, 2)))\n",
+        "fn k(s: List[(int, int)], x: (int, int)) -> bool {\n    return x in s\n}\n\nfn main() {\n    print(k([(1, 2)], (1, 2)))\n}\n",
     );
     // A List compares by `==`, so a `T` needle fits as `x == e` does; a str `in` is a substring test.
     ok(
-        "fn f[T](xs: List[int], x: T) -> bool:\n    return x in xs\n\nfn main():\n    print(f([1], 1))\n",
+        "fn f[T](xs: List[int], x: T) -> bool {\n    return x in xs\n}\n\nfn main() {\n    print(f([1], 1))\n}\n",
     );
     rejects(
-        "fn f[T](s: str, x: T) -> bool:\n    return x in s\n\nfn main():\n    print(f(\"abc\", \"a\"))\n",
+        "fn f[T](s: str, x: T) -> bool {\n    return x in s\n}\n\nfn main() {\n    print(f(\"abc\", \"a\"))\n}\n",
         "cannot test membership",
     );
     // `float` is not `Hashable` (owner rule), so a Set or Map probe rejects it although `1 == 1.0`.
     rejects(
-        "fn main():\n    print(1.0 in {1})\n",
+        "fn main() {\n    print(1.0 in {1})\n}\n",
         "cannot test membership",
     );
     rejects(
-        "fn main():\n    print({1: \"a\"}.contains(1.0))\n",
+        "fn main() {\n    print({1: \"a\"}.contains(1.0))\n}\n",
         "cannot test membership",
     );
 }

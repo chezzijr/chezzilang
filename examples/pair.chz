@@ -1,9 +1,10 @@
 # examples/pair.chz — tuples, multiple return values, and destructuring (gap #8).
 
-fn divmod(a: int, b: int) -> (int, int):
+fn divmod(a: int, b: int) -> (int, int) {
     return (a / b, a % b)
+}
 
-fn main():
+fn main() {
     # multi-return + destructuring let
     q, r := divmod(17, 5)
     print(q)
@@ -14,5 +15,6 @@ fn main():
     print(t.0)
     print(t.1)
     print(t)
+}
 
 main()

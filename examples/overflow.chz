@@ -4,12 +4,14 @@
 # (`MIN / -1`), and the natives that used to leak — `math.abs(MIN)` and `[MAX, 1].sum()`.
 import std.math
 
-fn show(label: str, r: int!):
-    match r:
+fn show(label: str, r: int!) {
+    match r {
         ?v: print("{label}: ok {v}")
         !e: print("{label}: {e.error()}")
+    }
+}
 
-fn main():
+fn main() {
     big := 9223372036854775807          # i64::MAX
     lo := -big - 1                      # i64::MIN (its literal can't be written — it overflows the lexer)
 
@@ -36,4 +38,5 @@ fn main():
     # The non-overflowing case still works — recovered into success.
     ok := recover: math.abs(-5)
     show("abs ok", ok)
+}
 main()

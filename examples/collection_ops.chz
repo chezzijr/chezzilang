@@ -3,7 +3,7 @@
 # `.difference`) — `^` is symmetric-difference (no method form). Behaviour is identical.
 import std.io
 
-fn main():
+fn main() {
     # --- list concat (`+`) ---
     io.print("{[1, 2] + [3, 4]}")        # multi-element
     io.print("{[] + [5, 6]}")            # empty left side keeps element type
@@ -37,5 +37,6 @@ fn main():
     s2: Set[str] = {"y", "z"}
     io.print("{s1 | s2}")                # → {x, y, z}
     io.print("{s1 & s2}")                # → {y}
+}
 
 main()

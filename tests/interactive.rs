@@ -75,9 +75,10 @@ import std.io
 print(\"name? \", end=\"\")
 io.flush()
 n := io.read_line()
-match n:
+match n {
     ?v: print(\"hi\", v)
     None: print(\"hi ?\")
+}
 ";
 
 fn prompt_before_stdin_answer() {
@@ -105,7 +106,7 @@ fn killed_program_retains_output() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "print(\"alive\")\nx := 0\nwhile true:\n    x = x + 1\n",
+        "print(\"alive\")\nx := 0\nwhile true {\n    x = x + 1\n}\n",
     );
     let mut child = spawn(&entry);
     let out = child.stdout.take().unwrap();
@@ -121,14 +122,17 @@ fn killed_program_retains_output_mn() {
 }
 
 const SPAWN_PROG: &str = "\
-fn worker():
+fn worker() {
     print(\"task-live\")
     x := 0
-    while true:
+    while true {
         x = x + 1
+    }
+}
 
-parallel:
+parallel {
     spawn: worker()
+}
 ";
 
 fn spawned_task_print_visible_before_join() {
@@ -148,12 +152,15 @@ fn spawned_task_print_visible_before_join_mn() {
 }
 
 const CONCURRENT_PROG: &str = "\
-fn task(i: int):
+fn task(i: int) {
     print(\"t{i}\")
+}
 
-parallel:
-    for i in 0..8:
+parallel {
+    for i in 0..8 {
         spawn: task(i)
+    }
+}
 ";
 
 fn concurrent_prints_interleave_all_lines() {
@@ -182,9 +189,10 @@ fn concurrent_prints_interleave_all_lines_mn() {
 const INPUT_PROG: &str = "\
 import input from std.io
 n := input(\"name? \")
-match n:
+match n {
     ?v: print(\"hi\", v)
     None: print(\"hi ?\")
+}
 ";
 
 fn input_prompt_roundtrip() {
@@ -208,14 +216,17 @@ fn input_prompt_roundtrip_mn() {
 
 const STDIN_TASKS_PROG: &str = "\
 import std.io
-fn t():
-    match io.read_line():
+fn t() {
+    match io.read_line() {
         ?v: io.print(\"got {v}\")
         None: io.print(\"eof\")
+    }
+}
 
-parallel:
+parallel {
     spawn: t()
     spawn: t()
+}
 t()
 ";
 
@@ -250,10 +261,12 @@ fn task_reads_piped_stdin_mn() {
 
 const READ_LINE_CR_PROG: &str = "\
 import std.io
-while true:
-    match io.read_line():
+while true {
+    match io.read_line() {
         ?l: print(l.encode())
-        None: break
+        None { break }
+    }
+}
 ";
 
 /// `io.read_line()` on the REAL process stdin strips ONE `\n`, then ONE `\r` (Go `bufio.Scanner`):
@@ -307,12 +320,15 @@ fn read_all_reads_whole_stdin_mn() {
 
 const READ_CHAR_PROG: &str = "\
 import std.io
-while true:
-    match io.read_char():
+while true {
+    match io.read_char() {
         ?c: io.print(\"[{c}]\")
-        None:
+        None {
             io.print(\"done\")
             break
+        }
+    }
+}
 ";
 
 /// `io.read_char()` on the REAL process stdin: pipe a multibyte payload and assert each Unicode
@@ -336,15 +352,19 @@ fn read_char_yields_whole_scalars_mn() {
 
 const READ_CHAR_CONCURRENT_PROG: &str = "\
 import std.io
-fn drain():
-    while true:
-        match io.read_char():
+fn drain() {
+    while true {
+        match io.read_char() {
             ?c: io.print(c)
-            None: break
+            None { break }
+        }
+    }
+}
 
-parallel:
+parallel {
     spawn: drain()
     spawn: drain()
+}
 drain()
 ";
 
@@ -416,7 +436,7 @@ fn wait_timeout(child: &mut Child, secs: u64) -> Option<std::process::ExitStatus
 /// the regression this contract exists to prevent.
 fn broken_pipe_terminates_with_fault() {
     let t = TmpDir::new();
-    let entry = t.write("main.chz", "while true:\n    print(\"x\")\n");
+    let entry = t.write("main.chz", "while true {\n    print(\"x\")\n}\n");
     let mut child = spawn(&entry);
     drop(child.stdout.take()); // close the read end immediately
     let mut err = String::new();
@@ -452,7 +472,7 @@ fn writer_stdout_broken_pipe_terminates_with_fault() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "import stdout from std.io\n\nw := stdout()\nwhile true:\n    w.write(\"x\\n\")\n",
+        "import stdout from std.io\n\nw := stdout()\nwhile true {\n    w.write(\"x\\n\")\n}\n",
     );
     let mut child = spawn(&entry);
     drop(child.stdout.take()); // close the read end immediately
@@ -491,7 +511,7 @@ fn fault_under_broken_pipe_is_not_success() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "import std.time\n\nfn main():\n    defer:\n        print(\"cleanup\")\n    print(\"hello\")\n    time.sleep_ms(150)\n    xs := [1]\n    print(xs[5])\n\nmain()\n",
+        "import std.time\n\nfn main() {\n    defer {\n        print(\"cleanup\")\n    }\n    print(\"hello\")\n    time.sleep_ms(150)\n    xs := [1]\n    print(xs[5])\n}\n\nmain()\n",
     );
     let mut child = spawn(&entry);
     drop(child.stdout.take()); // the reader is gone, as under `| head -1`
@@ -549,7 +569,7 @@ fn dead_stdout_does_not_cancel_sibling_executor_jobs(threads: Option<usize>, wri
 fn dead_stdout_under_an_executor(threads: Option<usize>, writes: usize, handle: bool) {
     let tail = if handle {
         "t := ex.submit(fn(_): spew())\n_ := ex.submit(fn(_): markers())\nex.shutdown()\n\
-         match t.get():\n    ?_: pass\n    !e: panic(e.error())\n"
+         match t.get() {\n    ?_ {}\n    !e: panic(e.error())\n}\n"
     } else {
         "_ := ex.submit(fn(_): spew())\n_ := ex.submit(fn(_): markers())\nex.shutdown()\n"
     };
@@ -565,8 +585,8 @@ fn dead_stdout_under_an_executor(threads: Option<usize>, writes: usize, handle: 
         "main.chz",
         &format!(
             "import std.concurrency\nimport Executor from std.concurrency.executor\nimport std.fs\n\n\
-             fn spew():\n    i := 0\n    while i < 500000:\n        print(\"x{{i}}\")\n        i = i + 1\n\n\
-             fn markers():\n{body}\n\
+             fn spew() {{\n    i := 0\n    while i < 500000 {{\n        print(\"x{{i}}\")\n        i = i + 1\n    }}\n}}\n\n\
+             fn markers() {{\n{body}\n}}\n\
              ex := Executor.new(1)\n{tail}"
         ),
     );
@@ -644,7 +664,7 @@ fn write_error_is_reported() {
         return; // not Linux — nothing to assert against
     }
     let t = TmpDir::new();
-    let entry = t.write("main.chz", "for i in 0..100:\n    print(\"line\", i)\n");
+    let entry = t.write("main.chz", "for i in 0..100 {\n    print(\"line\", i)\n}\n");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
     cmd.arg("run");
     let out = cmd
@@ -682,9 +702,9 @@ fn stalled_reader_does_not_starve_other_tasks() {
     let witness = t.0.join("witness.txt");
     let src = format!(
         "import std.io\nimport std.time\n\n\
-         fn spam():\n    for i in 0..20000:\n        io.print(\"{pad}\")\n\n\
-         fn witness():\n    time.sleep_ms(300)\n    io.write_file(\"{w}\", \"done\")\n\n\
-         parallel:\n    for i in 0..8:\n        spawn: spam()\n    spawn: witness()\n",
+         fn spam() {{\n    for i in 0..20000 {{\n        io.print(\"{pad}\")\n    }}\n}}\n\n\
+         fn witness() {{\n    time.sleep_ms(300)\n    io.write_file(\"{w}\", \"done\")\n}}\n\n\
+         parallel {{\n    for i in 0..8 {{\n        spawn: spam()\n    }}\n    spawn: witness()\n}}\n",
         pad = "x".repeat(64),
         w = witness.display()
     );
@@ -739,7 +759,7 @@ fn stderr_failure_does_not_kill_the_run() {
     let entry = t.write(
         "main.chz",
         "import std.io\nimport std.time\nio.eprint(\"warn one\")\nio.eprint(\"warn two\")\n\
-         time.sleep_ms(200)\nfor i in 0..50:\n    print(\"line {i}\")\n",
+         time.sleep_ms(200)\nfor i in 0..50 {\n    print(\"line {i}\")\n}\n",
     );
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
     cmd.arg("run");
@@ -805,7 +825,7 @@ fn both_streams_broken_terminates() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "import std.io\nwhile true:\n    io.print(\"o\")\n    io.eprint(\"e\")\n",
+        "import std.io\nwhile true {\n    io.print(\"o\")\n    io.eprint(\"e\")\n}\n",
     );
     let mut child = spawn(&entry);
     drop(child.stdout.take());
@@ -827,7 +847,7 @@ fn partial_line_print_is_visible_without_flush() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "print(\".\", end=\"\")\nwhile true:\n    x := 1\n",
+        "print(\".\", end=\"\")\nwhile true {\n    x := 1\n}\n",
     );
     let mut child = spawn(&entry);
     let out = child.stdout.take().unwrap();
@@ -855,9 +875,9 @@ fn stalled_reader_flush_does_not_starve_other_tasks() {
     let witness = t.0.join("witness_flush.txt");
     let src = format!(
         "import std.io\nimport std.time\n\n\
-         fn spam():\n    for i in 0..20000:\n        io.print(\"{pad}\")\n        io.flush()\n\n\
-         fn witness():\n    time.sleep_ms(300)\n    io.write_file(\"{w}\", \"done\")\n\n\
-         parallel:\n    for i in 0..8:\n        spawn: spam()\n    spawn: witness()\n",
+         fn spam() {{\n    for i in 0..20000 {{\n        io.print(\"{pad}\")\n        io.flush()\n    }}\n}}\n\n\
+         fn witness() {{\n    time.sleep_ms(300)\n    io.write_file(\"{w}\", \"done\")\n}}\n\n\
+         parallel {{\n    for i in 0..8 {{\n        spawn: spam()\n    }}\n    spawn: witness()\n}}\n",
         pad = "x".repeat(64),
         w = witness.display()
     );
@@ -935,7 +955,7 @@ fn last_print_into_closed_pipe_is_deterministically_nonzero_mn() {
 /// still exit 0. Proves the N1 fix does not over-fire on a clean finite run.
 fn fully_drained_output_stays_success() {
     let t = TmpDir::new();
-    let entry = t.write("main.chz", "for i in 0..5:\n    print(i)\n");
+    let entry = t.write("main.chz", "for i in 0..5 {\n    print(i)\n}\n");
     for _ in 0..30 {
         let mut child = spawn(&entry);
         // Drain stdout fully to EOF on a helper thread — the reader reads EVERYTHING, so no write
@@ -1070,8 +1090,8 @@ fn show_output_is_byte_exact() {
     let t = TmpDir::new();
     let entry = t.write(
         "boom_test.chz",
-        "import std.io\ntest fn boom():\n    print(\"before\")\n    \
-         io.stdout().write_bytes(b\"\\xff\\xfe\")\n    assert false\n",
+        "import std.io\ntest fn boom() {\n    print(\"before\")\n    \
+         io.stdout().write_bytes(b\"\\xff\\xfe\")\n    assert false\n}\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["test", "--show-output"])
@@ -1100,7 +1120,7 @@ fn show_output_is_byte_exact() {
 #[test]
 fn show_output_reports_a_closed_reader() {
     let t = TmpDir::new();
-    let entry = t.write("ok_test.chz", "test fn t():\n    assert true\n");
+    let entry = t.write("ok_test.chz", "test fn t() {\n    assert true\n}\n");
     let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["test", "--show-output"])
         .arg(&entry)
@@ -1142,7 +1162,7 @@ fn show_output_reports_failure_on_unwritable_stdout() {
         return; // not Linux — nothing to assert against
     }
     let t = TmpDir::new();
-    let entry = t.write("ok_test.chz", "test fn t():\n    assert true\n");
+    let entry = t.write("ok_test.chz", "test fn t() {\n    assert true\n}\n");
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["test", "--show-output"])
         .arg(&entry)
@@ -1176,7 +1196,7 @@ fn read_all_faults_recoverably_on_non_utf8_stdin() {
     let t = TmpDir::new();
     let entry = t.write(
         "readall.chz",
-        "import std.io\n\nr := recover: io.read_all()\nmatch r:\n    ?v: print(\"ok len \" + \"{v.len()}\")\n    !e: print(\"err: \" + e.error())\n",
+        "import std.io\n\nr := recover: io.read_all()\nmatch r {\n    ?v: print(\"ok len \" + \"{v.len()}\")\n    !e: print(\"err: \" + e.error())\n}\n",
     );
 
     // Invalid UTF-8: 0xff/0xfe can never appear in a well-formed UTF-8 stream.

@@ -12,14 +12,17 @@ static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(unix)]
 const BURN: &str = r#"import std.concurrency
-fn burn(n: int) -> int:
+fn burn(n: int) -> int {
     s := 0
-    for i in 0..n:
+    for i in 0..n {
         s += i % 7
+    }
     return s
-fn burn_send(n: int, done: Channel[int]):
+}
+fn burn_send(n: int, done: Channel[int]) {
     burn(n)
     done.send(1)
+}
 "#;
 
 #[cfg(unix)]
@@ -60,15 +63,17 @@ fn two_executors_share_one_runner_budget_at_t2() {
     assert_cores_at_most(
         "two_executors",
         r#"import Executor from std.concurrency.executor
-fn main():
+fn main() {
     a := Executor.new(1)
     b := Executor.new(1)
-    for i in 0..4:
+    for i in 0..4 {
         a.submit(fn(_): burn(3000000))
         b.submit(fn(_): burn(3000000))
+    }
     a.shutdown()
     b.shutdown()
     print("done")
+}
 main()
 "#,
         "2",
@@ -82,15 +87,19 @@ fn executor_and_parallel_share_one_runner_budget_at_t2() {
     assert_cores_at_most(
         "exec_and_parallel",
         r#"import Executor from std.concurrency.executor
-fn main():
+fn main() {
     ex := Executor.new(1)
-    for i in 0..4:
+    for i in 0..4 {
         ex.submit(fn(_): burn(3000000))
-    parallel:
-        for i in 0..4:
+    }
+    parallel {
+        for i in 0..4 {
             spawn burn(3000000)
+        }
+    }
     ex.shutdown()
     print("done")
+}
 main()
 "#,
         "2",
@@ -104,13 +113,15 @@ fn executor_and_busy_main_share_one_runner_budget_at_t2() {
     assert_cores_at_most(
         "exec_busy_main",
         r#"import Executor from std.concurrency.executor
-fn main():
+fn main() {
     ex := Executor.new(1)
-    for i in 0..4:
+    for i in 0..4 {
         ex.submit(fn(_): burn(3000000))
+    }
     burn(6000000)
     ex.shutdown()
     print("done")
+}
 main()
 "#,
         "2",
@@ -125,15 +136,18 @@ main()
 fn blocked_then_burning_body_shares_one_runner_budget_at_t2() {
     assert_cores_at_most(
         "blocked_body",
-        r#"fn main():
+        r#"fn main() {
     done := Channel[int](1)
-    parallel:
+    parallel {
         spawn burn_send(300000, done)
-        for i in 0..3:
+        for i in 0..3 {
             spawn burn(4000000)
+        }
         done.recv()
         burn(6000000)
+    }
     print("done")
+}
 main()
 "#,
         "2",

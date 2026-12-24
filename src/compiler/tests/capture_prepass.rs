@@ -20,7 +20,7 @@ fn first_fn(src: &str) -> FnDecl {
 fn prepass_boxes_captured_local_not_uncaptured() {
     // `x` is captured by the nested closure; `y` is not. Only `x` is boxed.
     let decl =
-        first_fn("fn f():\n    x := 1\n    y := 2\n    g := fn() -> int: x\n    return g()\n");
+        first_fn("fn f() {\n    x := 1\n    y := 2\n    g := fn() -> int: x\n    return g()\n}\n");
     let boxed = captured_names_of_body(&decl.body, &decl.params);
     assert_eq!(boxed, HashSet::from(["x".to_string()]));
     assert!(!boxed.contains("y"), "uncaptured local y must not be boxed");
@@ -30,8 +30,9 @@ fn prepass_boxes_captured_local_not_uncaptured() {
 fn prepass_recurses_through_nested_closures() {
     // A grandparent local captured two closures deep must surface (free-var descent): the inner
     // closure references `x`, so `x` is free in the outer closure `g`, which is `f`'s direct child.
-    let decl =
-        first_fn("fn f():\n    x := 1\n    g := fn() -> int: (fn() -> int: x)()\n    return g()\n");
+    let decl = first_fn(
+        "fn f() {\n    x := 1\n    g := fn() -> int: (fn() -> int: x)()\n    return g()\n}\n",
+    );
     let boxed = captured_names_of_body(&decl.body, &decl.params);
     assert!(
         boxed.contains("x"),
@@ -42,7 +43,7 @@ fn prepass_recurses_through_nested_closures() {
 #[test]
 fn prepass_boxes_captured_param() {
     // A parameter captured by a nested closure is attributed to this frame's slot.
-    let decl = first_fn("fn f(n: int):\n    g := fn() -> int: n\n    return g()\n");
+    let decl = first_fn("fn f(n: int) {\n    g := fn() -> int: n\n    return g()\n}\n");
     let boxed = captured_names_of_body(&decl.body, &decl.params);
     assert!(
         boxed.contains("n"),

@@ -1,36 +1,45 @@
-protocol Factory:
+protocol Factory {
     fn make() -> Self
+}
 
-struct Point(Factory):
+struct Point(Factory) {
     x: int
 
-    fn zero() -> Point:
+    fn zero() -> Point {
         return Point(0)
+    }
 
-    fn make() -> Point:
+    fn make() -> Point {
         return Point(7)
+    }
+}
 
-enum Color:
+enum Color {
     Red
     Blue(int)
+}
 
 limit := 3
 
-fn double(n: int) -> int:
+fn double(n: int) -> int {
     return n * 2
+}
 
 seen: List[int] = []
 
-fn record(n: int):
+fn record(n: int) {
     seen.push(n)
+}
 
-fn seen_count() -> int:
+fn seen_count() -> int {
     return seen.len()
+}
 
 # TICKET-175: one top-level side effect per module initialization. Every import spelling of this
 # module (`deep`, the full path, an `as` alias) must initialize it once.
 inits: List[int] = []
 inits.push(1)
 
-fn init_count() -> int:
+fn init_count() -> int {
     return inits.len()
+}

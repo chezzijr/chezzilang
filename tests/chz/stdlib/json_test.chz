@@ -19,114 +19,138 @@ import std.time
 # pre-fix release time, so a quadratic regression is still caught. n=200 000 is deliberately avoided: the pre-fix release binary did not finish a 200 000-char
 # parse in 600s. The bound below is wall-clock but hugely discriminating, not tight (same
 # convention as cancel_test.chz).
-test fn parse_large_string_is_not_quadratic():
+test fn parse_large_string_is_not_quadratic() {
     n := 150000
     doc := "\"" + "x".repeat(n) + "\""
     t0 := time.monotonic()
     r := json.parse(doc)
     d := time.monotonic() - t0
-    match r:
-        ?_: assert true
-        !e: assert false, "expected Ok: " + e.error()
+    match r {
+        ?_ { assert true }
+        !e { assert false, "expected Ok: " + e.error() }
+    }
     assert d < 4.0, "json.parse({n}-char string) took {d}s, expected < 4.0s"
+}
 
 # The stringify bound is `< 4.0s` for the same reason as the parse bound above: full-gate runs measured
 # 2.2-2.7s under load (owner decision 2026-10-16).
-test fn stringify_large_string_is_not_quadratic():
+test fn stringify_large_string_is_not_quadratic() {
     n := 150000
     t0 := time.monotonic()
     out := json.stringify(json.Json.Str("x".repeat(n)))
     d := time.monotonic() - t0
     assert out.len() == n + 2
     assert d < 4.0, "json.stringify({n}-char string) took {d}s, expected < 4.0s"
+}
 
-test fn parse_at_depth_limit_still_ok():
+test fn parse_at_depth_limit_still_ok() {
     doc := "[".repeat(2000) + "]".repeat(2000)
-    match json.parse(doc):
-        ?_: assert true
-        !e: assert false, "expected Ok exactly at the depth limit: " + e.error()
+    match json.parse(doc) {
+        ?_ { assert true }
+        !e { assert false, "expected Ok exactly at the depth limit: " + e.error() }
+    }
+}
 
-test fn parse_past_depth_limit_returns_err_and_keeps_running():
+test fn parse_past_depth_limit_returns_err_and_keeps_running() {
     # No `recover:` needed here — the whole point of the fix is that the depth guard turns what
     # used to be an uncaught VM abort into an ordinary `!e`, in-band with the `T!E` contract.
     deep := "[".repeat(2001) + "]".repeat(2001)
-    match json.parse(deep):
-        ?_: assert false, "expected Err past the depth limit"
-        !e: assert e.error() == "exceeded max depth"
+    match json.parse(deep) {
+        ?_ { assert false, "expected Err past the depth limit" }
+        !e { assert e.error() == "exceeded max depth" }
+    }
     # the program is still alive: this assertion must execute
     assert true, "still alive"
+}
 
-test fn parse_original_repro_stays_alive():
+test fn parse_original_repro_stays_alive() {
     # The exact shape from docs/contributing/gaps.md W8-5's original repro (100k-deep, well past the limit).
     huge := "[".repeat(100000) + "]".repeat(100000)
-    match json.parse(huge):
-        ?_: assert false, "expected Err on a 100k-deep document"
-        !e: assert e.error() == "exceeded max depth"
+    match json.parse(huge) {
+        ?_ { assert false, "expected Err on a 100k-deep document" }
+        !e { assert e.error() == "exceeded max depth" }
+    }
     assert true, "still alive"
+}
 
-test fn stringify_past_depth_limit_faults_with_own_name():
+test fn stringify_past_depth_limit_faults_with_own_name() {
     j := json.Json.Null
     i := 0
-    while i < 2001:
+    while i < 2001 {
         j = json.Json.Arr([j])
         i += 1
+    }
     r := recover: json.stringify(j)
-    match r:
-        ?_: assert false, "expected a depth fault"
-        !e: assert e.error() == "json.stringify: exceeded max depth"
+    match r {
+        ?_ { assert false, "expected a depth fault" }
+        !e { assert e.error() == "json.stringify: exceeded max depth" }
+    }
     # the process survives a stringify depth fault same as a parse one
     assert true, "still alive"
+}
 
-test fn len_containers_count_scalars_fault():
+test fn len_containers_count_scalars_fault() {
     assert json.Json.Arr([json.Json.Num(1.0), json.Json.Num(2.0)]).len() == 2
     assert json.Json.Obj({"a": json.Json.Num(1.0)}).len() == 1
     assert json.Json.Str("hi").len() == 2
 
     r1 := recover: json.Json.Null.len()
-    match r1:
-        ?_: assert false, "Null has no length"
-        !e: assert e.error() == "json.len: Null has no length"
+    match r1 {
+        ?_ { assert false, "Null has no length" }
+        !e { assert e.error() == "json.len: Null has no length" }
+    }
 
     r2 := recover: json.Json.Bool(true).len()
-    match r2:
-        ?_: assert false, "Bool has no length"
-        !e: assert e.error() == "json.len: Bool has no length"
+    match r2 {
+        ?_ { assert false, "Bool has no length" }
+        !e { assert e.error() == "json.len: Bool has no length" }
+    }
 
     r3 := recover: json.Json.Num(3.0).len()
-    match r3:
-        ?_: assert false, "Num has no length"
-        !e: assert e.error() == "json.len: Num has no length"
+    match r3 {
+        ?_ { assert false, "Num has no length" }
+        !e { assert e.error() == "json.len: Num has no length" }
+    }
+}
 
-test fn stringify_round_trips_negative_zero_and_large_int():
+test fn stringify_round_trips_negative_zero_and_large_int() {
     # W8-35 — numbers go through f64, so -0.0 loses its sign and a 19-digit
     # integer leaves in exponent form instead of round-tripping byte-exact
     # (docs/contributing/gaps.md W8-35; CPython and Go both round-trip these).
-    match json.parse("-0.0"):
-        ?j: assert json.stringify(j) == "-0.0"
-        !e: assert false, "expected Ok: " + e.error()
-    match json.parse("9223372036854775000"):
-        ?j: assert json.stringify(j) == "9223372036854775000"
-        !e: assert false, "expected Ok: " + e.error()
+    match json.parse("-0.0") {
+        ?j { assert json.stringify(j) == "-0.0" }
+        !e { assert false, "expected Ok: " + e.error() }
+    }
+    match json.parse("9223372036854775000") {
+        ?j { assert json.stringify(j) == "9223372036854775000" }
+        !e { assert false, "expected Ok: " + e.error() }
+    }
+}
 
-test fn parse_error_names_a_location():
+test fn parse_error_names_a_location() {
     # W8-36 — a json.parse error carries no line/column/offset, so a failure
     # in a large document locates nothing (docs/contributing/gaps.md W8-36).
     match json.parse(r'{"a": 1,
- "b": }'):
-        ?_: assert false, "expected a parse Err"
-        !e: assert e.error().contains("line") and e.error().contains("column")
+ "b": }') {
+        ?_ { assert false, "expected a parse Err" }
+        !e { assert e.error().contains("line") and e.error().contains("column") }
+    }
+}
 
-test fn key_lookup_walks_objects_and_faults_where_get_gives_none():
+test fn key_lookup_walks_objects_and_faults_where_get_gives_none() {
     j := json.parse("{{\"a\": {{\"b\": 7}}, \"xs\": [1]}}") else: panic("must parse")
     assert j["a"]["b"].as_int() == ?7
     assert j["xs"].at(0) == ?json.Json.Int(1)
     assert j.get("zz") == None
     assert j["xs"].get("b") == None
     missing := recover: j["zz"]
-    match missing:
-        ?_: assert false, "a missing key must fault"
-        !e: assert e.error() == "json: no key 'zz'", e.error()
+    match missing {
+        ?_ { assert false, "a missing key must fault" }
+        !e { assert e.error() == "json: no key 'zz'", e.error() }
+    }
     not_object := recover: j["xs"]["b"]
-    match not_object:
-        ?_: assert false, "a key of an array must fault"
-        !e: assert e.error() == "json: cannot look up key 'b' in a value that is not an object", e.error()
+    match not_object {
+        ?_ { assert false, "a key of an array must fault" }
+        !e { assert e.error() == "json: cannot look up key 'b' in a value that is not an object", e.error() }
+    }
+}

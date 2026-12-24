@@ -1,5 +1,4 @@
-//! Checker tests: the `Eq` protocol, aliases, generic structs/enums, method type params,
-//! parameterized protocols, `where`.
+//! Checker tests: the `Eq` protocol, aliases, `where`.
 //! Split out of `src/checker/tests.rs`. `super::*` is the parent module.
 
 use super::*;
@@ -13,7 +12,7 @@ use super::*;
 fn scalars_satisfy_eq_intrinsically() {
     for lit in ["1", "1.5", "\"a\"", "true"] {
         ok(&format!(
-            "import Eq from std.cmp\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(same({lit}, {lit}))\n"
+            "import Eq from std.cmp\nfn same[T: Eq](a: T, b: T) -> bool {{\n    return a.eq(b)\n}}\nprint(same({lit}, {lit}))\n"
         ));
     }
 }
@@ -28,31 +27,35 @@ fn scalars_satisfy_eq_intrinsically() {
 /// operator, and this is the shape a user writes on a conditional `fn eq(…) where T: Eq`.
 #[test]
 fn eq_is_satisfied_by_every_type_whose_equality_is_structural() {
-    let same = "import Eq from std.cmp\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a == b\n";
+    let same =
+        "import Eq from std.cmp\nfn same[T: Eq](a: T, b: T) -> bool {\n    return a == b\n}\n";
     for (prelude, lit) in [
         ("", "[1]"),
         ("", "(1, 2)"),
-        ("fn ho() -> int?:\n    return ?1\n", "ho()"),
-        ("fn hr() -> int!str:\n    return ?1\n", "hr()"),
+        ("fn ho() -> int? {\n    return ?1\n}\n", "ho()"),
+        ("fn hr() -> int!str {\n    return ?1\n}\n", "hr()"),
         ("", "b\"ab\""),
         ("", "bytearray.from_iter(b\"ab\")"),
         ("", "{\"k\": 1}"),
         ("", "Set.from_iter([1])"),
         ("", "1"),
-        ("struct P:\n    x: int\n", "P(1)"),
-        ("enum Color:\n    Red\n    Blue\n", "Color.Red"),
+        ("struct P {\n    x: int\n}\n", "P(1)"),
+        ("enum Color {\n    Red\n    Blue\n}\n", "Color.Red"),
         // GENERIC nominals — the shape the feature exists for, and the one the first cut of the
         // walk got wrong in BOTH directions (it walked DECLARED field types, so the decl-site `T`
         // reached the `Ty::Param` arm unbound and refused every one of these).
-        ("struct Wrap[T]:\n    v: T\n", "Wrap(1)"),
-        ("struct Pair[A, B]:\n    a: A\n    b: B\n", "Pair(1, \"s\")"),
+        ("struct Wrap[T] {\n    v: T\n}\n", "Wrap(1)"),
         (
-            "enum Opt[T]:\n    Nothing\n    Just(T)\n",
+            "struct Pair[A, B] {\n    a: A\n    b: B\n}\n",
+            "Pair(1, \"s\")",
+        ),
+        (
+            "enum Opt[T] {\n    Nothing\n    Just(T)\n}\n",
             "Opt[int].Just(1)",
         ),
         // …including one whose payload nests a param inside a container.
         (
-            "struct Bag[T]:\n    items: List[T]\n    seen: Map[str, T]\n",
+            "struct Bag[T] {\n    items: List[T]\n    seen: Map[str, T]\n}\n",
             "Bag([1], {\"k\": 1})",
         ),
     ] {
@@ -60,7 +63,7 @@ fn eq_is_satisfied_by_every_type_whose_equality_is_structural() {
     }
     // A generic from the real stdlib, reached through a normal import.
     entry_ok(
-        "import Eq from std.cmp\nimport std.collections\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a == b\nd := collections.Deque[int]([], [])\nprint(same(d, d))\n",
+        "import Eq from std.cmp\nimport std.collections\nfn same[T: Eq](a: T, b: T) -> bool {\n    return a == b\n}\nd := collections.Deque[int]([], [])\nprint(same(d, d))\n",
     );
 }
 
@@ -73,12 +76,15 @@ fn eq_conformance_does_not_depend_on_the_callers_scope() {
     entry_ok(
         "\
 import Eq from std.cmp
-struct Wrap[T]:
+struct Wrap[T] {
     v: T
-fn same[U: Eq](a: U, b: U) -> bool:
+}
+fn same[U: Eq](a: U, b: U) -> bool {
     return a == b
-fn outer[T: Eq](z: T) -> bool:
+}
+fn outer[T: Eq](z: T) -> bool {
     return same(Wrap(1), Wrap(2))
+}
 print(outer(1))
 print(same(Wrap(1), Wrap(2)))
 ",
@@ -100,12 +106,12 @@ fn the_builtin_cursor_satisfies_eq_by_identity() {
     // runtime arm (`x.eq(y)` is `x == y`), which `intrinsic_grants_all_have_vm_arms` runs.
     for recv in ["[1, 2].iter()", "gen()"] {
         entry_ok(&format!(
-            "import Eq from std.cmp\nimport Iterator from std.iter\nfn gen() -> Iterator[int]:\n    yield 1\nfn eqm[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(eqm({recv}, {recv}))\n"
+            "import Eq from std.cmp\nimport Iterator from std.iter\nfn gen() -> Iterator[int] {{\n    yield 1\n}}\nfn eqm[T: Eq](a: T, b: T) -> bool {{\n    return a.eq(b)\n}}\nprint(eqm({recv}, {recv}))\n"
         ));
     }
     // A USER struct with `next` is a genuine `Obj::Struct` at runtime and keeps the grant.
     entry_ok(
-        "import Eq from std.cmp\nstruct Cur:\n    fn next(self) -> int?:\n        return None\nfn eqm[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(eqm(Cur(), Cur()))\n",
+        "import Eq from std.cmp\nstruct Cur {\n    fn next(self) -> int? {\n        return None\n    }\n}\nfn eqm[T: Eq](a: T, b: T) -> bool {\n    return a.eq(b)\n}\nprint(eqm(Cur(), Cur()))\n",
     );
 }
 
@@ -116,12 +122,12 @@ fn the_builtin_cursor_satisfies_eq_by_identity() {
 #[test]
 fn unbounded_type_param_does_not_satisfy_eq() {
     rejects(
-        "import Eq from std.cmp\nfn g[U: Eq](a: U, b: U) -> bool:\n    return a.eq(b)\nfn f[T](a: List[T], b: List[T]) -> bool:\n    return g(a, b)\n",
+        "import Eq from std.cmp\nfn g[U: Eq](a: U, b: U) -> bool {\n    return a.eq(b)\n}\nfn f[T](a: List[T], b: List[T]) -> bool {\n    return g(a, b)\n}\n",
         "does not satisfy Eq",
     );
     // …and a param that DOES declare the bound still forwards (the arm is not simply disabled).
     ok(
-        "import Eq from std.cmp\nfn g[U: Eq](a: U, b: U) -> bool:\n    return a.eq(b)\nfn f[T: Eq](a: T, b: T) -> bool:\n    return g(a, b)\n",
+        "import Eq from std.cmp\nfn g[U: Eq](a: U, b: U) -> bool {\n    return a.eq(b)\n}\nfn f[T: Eq](a: T, b: T) -> bool {\n    return g(a, b)\n}\n",
     );
 }
 
@@ -135,14 +141,14 @@ fn unbounded_type_param_does_not_satisfy_eq() {
 /// ancestor that differs, rejects `f == g` outright: `func can only be compared to nil`).
 #[test]
 fn function_value_satisfies_eq_by_identity() {
-    const G: &str = "fn g(x: int) -> int:\n    return x\n";
+    const G: &str = "fn g(x: int) -> int {\n    return x\n}\n";
     // the method spelling now agrees with the operator
     ok(&format!(
-        "import Eq from std.cmp\n{G}fn same[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(same(g, g))\n"
+        "import Eq from std.cmp\n{G}fn same[T: Eq](a: T, b: T) -> bool {{\n    return a.eq(b)\n}}\nprint(same(g, g))\n"
     ));
     // …and the bound is satisfiable spelled over the operator too (D1's own shape)
     ok(&format!(
-        "import Eq from std.cmp\n{G}fn same[T: Eq](a: T, b: T) -> bool:\n    return a == b\nprint(same(g, g))\n"
+        "import Eq from std.cmp\n{G}fn same[T: Eq](a: T, b: T) -> bool {{\n    return a == b\n}}\nprint(same(g, g))\n"
     ));
 }
 
@@ -152,10 +158,10 @@ fn function_value_satisfies_eq_by_identity() {
 #[test]
 fn builtin_function_value_satisfies_eq_by_identity() {
     ok(
-        "import Eq from std.cmp\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(same(ord, ord))\n",
+        "import Eq from std.cmp\nfn same[T: Eq](a: T, b: T) -> bool {\n    return a.eq(b)\n}\nprint(same(ord, ord))\n",
     );
     ok(
-        "import Eq from std.cmp\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a == b\nprint(same(ord, ord))\n",
+        "import Eq from std.cmp\nfn same[T: Eq](a: T, b: T) -> bool {\n    return a == b\n}\nprint(same(ord, ord))\n",
     );
 }
 
@@ -173,37 +179,45 @@ fn builtin_function_value_satisfies_eq_by_identity() {
 /// half of this relation; the unsatisfied half moved to
 /// `checker::tests::protocol_erasure_eq_where_bound_boundaries`.
 const SIZED_PRELUDE: &str = "\
-protocol Sized_:
+protocol Sized_ {
     fn size(self) -> int
-struct Tag(Sized_):
+}
+struct Tag(Sized_) {
     n: int
-    fn size(self) -> int:
+    fn size(self) -> int {
         return self.n
-fn mkp() -> Sized_:
+    }
+}
+fn mkp() -> Sized_ {
     return Tag(1)
+}
 ";
 
 #[test]
 fn protocol_typed_value_satisfies_eq() {
     // The bound itself, both spellings.
     ok(&format!(
-        "import Eq from std.cmp\n{SIZED_PRELUDE}fn same[T: Eq](a: T, b: T) -> bool:\n    return a == b\nprint(same(mkp(), mkp()))\n"
+        "import Eq from std.cmp\n{SIZED_PRELUDE}fn same[T: Eq](a: T, b: T) -> bool {{\n    return a == b\n}}\nprint(same(mkp(), mkp()))\n"
     ));
     ok(&format!(
-        "import Eq from std.cmp\n{SIZED_PRELUDE}fn same[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(same(mkp(), mkp()))\n"
+        "import Eq from std.cmp\n{SIZED_PRELUDE}fn same[T: Eq](a: T, b: T) -> bool {{\n    return a.eq(b)\n}}\nprint(same(mkp(), mkp()))\n"
     ));
     // The Critical's own repro: two DIFFERENT protocol-typed locals through a generic `[T: Eq]` fn,
     // matching what the bare `==` already answered before this fix.
     ok("\
 import Eq from std.cmp
-protocol Sized_:
+protocol Sized_ {
     fn size(self) -> int
-struct Tag(Sized_):
+}
+struct Tag(Sized_) {
     n: int
-    fn size(self) -> int:
+    fn size(self) -> int {
         return self.n
-fn generic_eq[T: Eq](a: T, b: T) -> bool:
+    }
+}
+fn generic_eq[T: Eq](a: T, b: T) -> bool {
     return a == b
+}
 a: Sized_ = Tag(1)
 b: Sized_ = Tag(2)
 print(a == b)
@@ -232,7 +246,7 @@ fn protocol_typed_value_does_not_satisfy_other_protocols() {
     ] {
         rejects(
             &format!(
-                "import {import}\n{SIZED_PRELUDE}fn probe[T: {bound}](a: T):\n    pass\nprobe(mkp())\n"
+                "import {import}\n{SIZED_PRELUDE}fn probe[T: {bound}](a: T) {{}}\nprobe(mkp())\n"
             ),
             needle,
         );
@@ -249,13 +263,13 @@ fn protocol_typed_value_does_not_satisfy_other_protocols() {
 fn protocol_typed_value_rejects_comparable_on_the_real_reason() {
     rejects(
         &format!(
-            "import Comparable from std.cmp\n{SIZED_PRELUDE}fn probe[T: Comparable](a: T):\n    pass\nprobe(mkp())\n"
+            "import Comparable from std.cmp\n{SIZED_PRELUDE}fn probe[T: Comparable](a: T) {{}}\nprobe(mkp())\n"
         ),
         "does not satisfy Comparable",
     );
     // …and NOT the pre-fix message, which named the embed instead of the missing method.
     let errs = check_src(&format!(
-        "import Comparable from std.cmp\n{SIZED_PRELUDE}fn probe[T: Comparable](a: T):\n    pass\nprobe(mkp())\n"
+        "import Comparable from std.cmp\n{SIZED_PRELUDE}fn probe[T: Comparable](a: T) {{}}\nprobe(mkp())\n"
     ));
     assert!(
         !errs
@@ -272,7 +286,7 @@ fn protocol_typed_value_rejects_comparable_on_the_real_reason() {
 #[test]
 fn protocol_typed_value_still_satisfies_its_own_protocol() {
     ok(&format!(
-        "{SIZED_PRELUDE}fn takes_sized[T: Sized_](x: T):\n    pass\ntakes_sized(mkp())\n"
+        "{SIZED_PRELUDE}fn takes_sized[T: Sized_](x: T) {{}}\ntakes_sized(mkp())\n"
     ));
 }
 
@@ -300,18 +314,24 @@ fn eq_operator_enforces_the_receivers_eq_where_bounds() {
     // verified to fault on the pre-change binary before the assertion was written.
     const COND: &str = "\
 import Comparable, Eq, Hashable from std.cmp
-struct Tag:
+struct Tag {
     n: int
-struct Box[T](Comparable, Eq, Hashable):
+}
+struct Box[T](Comparable, Eq, Hashable) {
     val: T
-    fn compare(self, other: Self) -> int where T: Comparable:
-        if self.val < other.val:
+    fn compare(self, other: Self) -> int where T: Comparable {
+        if self.val < other.val {
             return -1
+        }
         return 0
-    fn eq(self, other: Self) -> bool where T: Comparable:
+    }
+    fn eq(self, other: Self) -> bool where T: Comparable {
         return self.compare(other) == 0
-    fn hash(self) -> int:
+    }
+    fn hash(self) -> int {
         return 1
+    }
+}
 a := Box(Tag(1))
 b := Box(Tag(2))
 ";
@@ -366,7 +386,7 @@ b := Box(Tag(2))
         "'s `eq` requires Tag: Comparable",
     );
     entry_rejects(
-        &format!("{COND}struct Wrap:\n    b: Box[Tag]\nprint(Wrap(a) == Wrap(b))\n"),
+        &format!("{COND}struct Wrap {{\n    b: Box[Tag]\n}}\nprint(Wrap(a) == Wrap(b))\n"),
         "cannot compare Wrap and Wrap for equality — Box[Tag]'s `eq` requires Tag: Comparable",
     );
     // The rule cannot key on the literal `Self` token: spelling the operand `Box[T]` is the same hook.
@@ -395,35 +415,40 @@ b := Box(Tag(2))
     );
     // An `eq` with NO `where` is unconditional, whatever the payload.
     entry_ok(
-        "import Eq from std.cmp\nstruct Tag:\n    n: int\nstruct Box[T](Eq):\n    val: T\n    fn eq(self, other: Self) -> bool:\n        return true\nprint(Box(Tag(1)) == Box(Tag(2)))\n",
+        "import Eq from std.cmp\nstruct Tag {\n    n: int\n}\nstruct Box[T](Eq) {\n    val: T\n    fn eq(self, other: Self) -> bool {\n        return true\n    }\n}\nprint(Box(Tag(1)) == Box(Tag(2)))\n",
     );
     // The two in-tree ORDINARY-METHOD escape hatches (`tests/chz/spec/eq_protocol_test.chz`): an
     // operand that is not `Self` is not the hook, and their `where_bounds` are empty by construction
     // (a `where` naming the method's own `[U]` merges into `type_params`). Rejecting these is what
     // got the 2026-08-10 attempt reverted.
     entry_ok(
-        "enum Opt2[T]:\n    Some(T)\n    Nothing\n    fn eq(self, x: T) -> bool:\n        return true\nstruct Holder[T]:\n    v: T\n    fn eq[U](self, o: U) -> bool:\n        return true\na := Opt2[int].Some(1)\nprint(a == Opt2[int].Some(2))\nprint(Holder(1) == Holder(1))\n",
+        "enum Opt2[T] {\n    Some(T)\n    Nothing\n    fn eq(self, x: T) -> bool {\n        return true\n    }\n}\nstruct Holder[T] {\n    v: T\n    fn eq[U](self, o: U) -> bool {\n        return true\n    }\n}\na := Opt2[int].Some(1)\nprint(a == Opt2[int].Some(2))\nprint(Holder(1) == Holder(1))\n",
     );
     // A hook-shaped `eq` whose `where` names its OWN `[U]`: the receiver's type arg must not be
     // substituted into `U`, so the bound is not this rule's business.
     entry_ok(
-        "import Comparable from std.cmp\nstruct Tag:\n    n: int\nstruct Box[T]:\n    val: T\n    fn eq[U](self, other: Self) -> bool where U: Comparable:\n        return true\nprint(Box(Tag(1)) == Box(Tag(2)))\n",
+        "import Comparable from std.cmp\nstruct Tag {\n    n: int\n}\nstruct Box[T] {\n    val: T\n    fn eq[U](self, other: Self) -> bool where U: Comparable {\n        return true\n    }\n}\nprint(Box(Tag(1)) == Box(Tag(2)))\n",
     );
     // `where T: Eq` over the six structurally-equatable-or-Eq-granted payloads the 2026-08-10 revert
     // was caught by. They are green only because Task 1 landed `Eq`-satisfaction-is-what-`==`-accepts
     // first. Plus a function value — all measured `true` today.
     const EQB: &str = "\
 import Eq from std.cmp
-struct P:
+struct P {
     n: int
-struct Box[T](Eq):
+}
+struct Box[T](Eq) {
     val: T
-    fn eq(self, other: Box[T]) -> bool where T: Eq:
+    fn eq(self, other: Box[T]) -> bool where T: Eq {
         return true
-fn g(x: int) -> int:
+    }
+}
+fn g(x: int) -> int {
     return x
-fn ho() -> int?:
+}
+fn ho() -> int? {
     return ?1
+}
 ";
     for payload in [
         "[1,2]", "(1,2)", "P(1)", "b\"ab\"", "ho()",
@@ -452,12 +477,12 @@ fn ho() -> int?:
     // (`Comparable`, not `Eq`) — same specificity rule `eq_where_unsatisfied` already had.
     entry_rejects(
         &format!(
-            "{COND}fn f[T](x: Box[T], y: Box[T]) -> bool:\n    return x == y\nprint(f(Box(1), Box(2)))\n"
+            "{COND}fn f[T](x: Box[T], y: Box[T]) -> bool {{\n    return x == y\n}}\nprint(f(Box(1), Box(2)))\n"
         ),
         "Box[T]'s `eq` requires T: Comparable",
     );
     entry_rejects(
-        &format!("{COND}fn f[T](x: T, y: T) -> bool:\n    return x == y\nprint(f(a, b))\n"),
+        &format!("{COND}fn f[T](x: T, y: T) -> bool {{\n    return x == y\n}}\nprint(f(a, b))\n"),
         "T is not bounded by Eq (add an `Eq` bound to T: `[T: Eq]`, or `where T: Eq` on a fn)",
     );
 
@@ -469,7 +494,7 @@ fn ho() -> int?:
     // `self.b == o.b` is where the fault lives, and it is caught when the body is checked.
     entry_rejects(
         &format!(
-            "{COND}struct W(Eq):\n    b: Box[Tag]\n    fn eq(self, other: Self) -> bool:\n        return self.b == other.b\nprint(W(a) == W(b))\n"
+            "{COND}struct W(Eq) {{\n    b: Box[Tag]\n    fn eq(self, other: Self) -> bool {{\n        return self.b == other.b\n    }}\n}}\nprint(W(a) == W(b))\n"
         ),
         WHY,
     );
@@ -489,16 +514,21 @@ fn ho() -> int?:
 fn eq_where_bound_is_unenforced_through_a_protocol_slot() {
     const SRC: &str = "\
 import Comparable, Eq from std.cmp
-protocol Tagged:
+protocol Tagged {
     fn tag(self) -> int
-struct Tag:
+}
+struct Tag {
     n: int
-struct Box[T](Eq, Tagged):
+}
+struct Box[T](Eq, Tagged) {
     v: T
-    fn tag(self) -> int:
+    fn tag(self) -> int {
         return 0
-    fn eq(self, other: Box[T]) -> bool where T: Comparable:
+    }
+    fn eq(self, other: Box[T]) -> bool where T: Comparable {
         return true
+    }
+}
 a: Tagged = Box(Tag(1))
 b: Tagged = Box(Tag(2))
 ";
@@ -520,16 +550,21 @@ b: Tagged = Box(Tag(2))
 fn protocol_erasure_eq_where_bound_boundaries() {
     const SRC: &str = "\
 import Comparable, Eq from std.cmp
-protocol Tagged:
+protocol Tagged {
     fn tag(self) -> int
-struct Tag:
+}
+struct Tag {
     n: int
-struct Box[T](Eq, Tagged):
+}
+struct Box[T](Eq, Tagged) {
     v: T
-    fn tag(self) -> int:
+    fn tag(self) -> int {
         return 0
-    fn eq(self, other: Box[T]) -> bool where T: Comparable:
+    }
+    fn eq(self, other: Box[T]) -> bool where T: Comparable {
         return true
+    }
+}
 ";
     // (a) bare erasure, no comparison anywhere.
     entry_rejects(
@@ -553,7 +588,7 @@ struct Box[T](Eq, Tagged):
     // (d) erasure through a struct field.
     entry_rejects(
         &format!(
-            "{SRC}struct Holder(Tagged):\n    b: Box[Tag]\n    fn tag(self) -> int:\n        return 1\nh: Tagged = Holder(Box(Tag(1)))\n"
+            "{SRC}struct Holder(Tagged) {{\n    b: Box[Tag]\n    fn tag(self) -> int {{\n        return 1\n    }}\n}}\nh: Tagged = Holder(Box(Tag(1)))\n"
         ),
         "Tag: Comparable",
     );
@@ -563,36 +598,42 @@ struct Box[T](Eq, Tagged):
     ));
     // (f) a witness declaring no `eq` at all is never asked.
     entry_ok(
-        "protocol Tagged:\n    fn tag(self) -> int\nstruct Plain(Tagged):\n    n: int\n    fn tag(self) -> int:\n        return 0\na: Tagged = Plain(1)\n",
+        "protocol Tagged {\n    fn tag(self) -> int\n}\nstruct Plain(Tagged) {\n    n: int\n    fn tag(self) -> int {\n        return 0\n    }\n}\na: Tagged = Plain(1)\n",
     );
     // (g) the `[T: Comparable]` escape.
     entry_ok(&format!(
-        "{SRC}fn wrap[T: Comparable](x: Box[T]) -> Tagged:\n    return x\n"
+        "{SRC}fn wrap[T: Comparable](x: Box[T]) -> Tagged {{\n    return x\n}}\n"
     ));
     // (h) an unbounded generic wrapper over a witness with NO `eq` must stay accepted — the where-only
     // mode must not fall back to the strict walk's `Ty::Param` refusal.
     entry_ok(
-        "protocol Tagged:\n    fn tag(self) -> int\nstruct P[T](Tagged):\n    v: T\n    fn tag(self) -> int:\n        return 0\nfn wrap2[T](x: P[T]) -> Tagged:\n    return x\n",
+        "protocol Tagged {\n    fn tag(self) -> int\n}\nstruct P[T](Tagged) {\n    v: T\n    fn tag(self) -> int {\n        return 0\n    }\n}\nfn wrap2[T](x: P[T]) -> Tagged {\n    return x\n}\n",
     );
     // Result error slot: same erasure arm via `Ty::Protocol(\"Error\")`.
     const ERR_SRC: &str = "\
 import Comparable, Eq from std.cmp
-struct Tag:
+struct Tag {
     n: int
-struct MyErr[T](Error, Eq):
+}
+struct MyErr[T](Error, Eq) {
     v: T
-    fn error(self) -> str:
+    fn error(self) -> str {
         return \"boom\"
-    fn eq(self, other: MyErr[T]) -> bool where T: Comparable:
+    }
+    fn eq(self, other: MyErr[T]) -> bool where T: Comparable {
         return true
+    }
+}
 ";
     // The `!e` operand is checked against `Error` itself, so the erasure is refused at the error
     // value; the em-dash clause does not surface.
     entry_rejects(
-        &format!("{ERR_SRC}fn f() -> int!:\n    return !MyErr(Tag(1))\n"),
+        &format!("{ERR_SRC}fn f() -> int! {{\n    return !MyErr(Tag(1))\n}}\n"),
         "error value: expected Error, found MyErr[Tag]",
     );
-    entry_ok(&format!("{ERR_SRC}fn f() -> int!:\n    return !MyErr(7)\n"));
+    entry_ok(&format!(
+        "{ERR_SRC}fn f() -> int! {{\n    return !MyErr(7)\n}}\n"
+    ));
 
     // TICKET-053 step 8: the three shapes `tests/chz/spec/eq_protocol_existential_test.chz` used to
     // pin as RUNTIME faults (`recover:` + a message check) no longer compile at all, since
@@ -601,19 +642,25 @@ struct MyErr[T](Error, Eq):
     // `Sized_`/`Tag`/`Box[T]` fixture.
     const SIZED_SRC: &str = "\
 import Comparable, Eq from std.cmp
-protocol Sized_:
+protocol Sized_ {
     fn size(self) -> int
-struct Tag(Sized_):
+}
+struct Tag(Sized_) {
     n: int
-    fn size(self) -> int:
+    fn size(self) -> int {
         return self.n
-struct Box[T](Eq, Sized_):
+    }
+}
+struct Box[T](Eq, Sized_) {
     val: T
     tag: str
-    fn eq(self, other: Box[T]) -> bool where T: Comparable:
+    fn eq(self, other: Box[T]) -> bool where T: Comparable {
         return self.val.compare(other.val) == 0
-    fn size(self) -> int:
+    }
+    fn size(self) -> int {
         return 1
+    }
+}
 ";
     // was: `protocol_typed_operator_eq_faults_on_an_unsatisfied_witness`.
     entry_rejects(
@@ -630,7 +677,7 @@ struct Box[T](Eq, Sized_):
     // was: `a_generic_eq_bound_faults_on_an_unsatisfied_witness_same_as_the_operator`.
     entry_rejects(
         &format!(
-            "import Eq from std.cmp\n{SIZED_SRC}fn generic_eq[T: Eq](a: T, b: T) -> bool:\n    return a == b\nx: Sized_ = Box(Tag(1), \"x\")\ny: Sized_ = Box(Tag(2), \"y\")\ngeneric_eq(x, y)\n"
+            "import Eq from std.cmp\n{SIZED_SRC}fn generic_eq[T: Eq](a: T, b: T) -> bool {{\n    return a == b\n}}\nx: Sized_ = Box(Tag(1), \"x\")\ny: Sized_ = Box(Tag(2), \"y\")\ngeneric_eq(x, y)\n"
         ),
         "Tag: Comparable",
     );
@@ -657,18 +704,24 @@ struct Box[T](Eq, Sized_):
 fn list_equality_builtins_enforce_the_element_eq_where_bounds() {
     const COND: &str = "\
 import Comparable, Eq, Hashable from std.cmp
-struct Tag:
+struct Tag {
     n: int
-struct Box[T](Comparable, Eq, Hashable):
+}
+struct Box[T](Comparable, Eq, Hashable) {
     val: T
-    fn compare(self, other: Self) -> int where T: Comparable:
-        if self.val < other.val:
+    fn compare(self, other: Self) -> int where T: Comparable {
+        if self.val < other.val {
             return -1
+        }
         return 0
-    fn eq(self, other: Self) -> bool where T: Comparable:
+    }
+    fn eq(self, other: Self) -> bool where T: Comparable {
         return self.compare(other) == 0
-    fn hash(self) -> int:
+    }
+    fn hash(self) -> int {
         return 1
+    }
+}
 a := Box(Tag(1))
 b := Box(Tag(2))
 ";
@@ -719,7 +772,7 @@ b := Box(Tag(2))
     // Scalars, a plain struct, a tuple, `bytes` — nothing here declares a conditional `eq`.
     for elem in ["1", "\"s\"", "true", "(1, 2)", "b\"ab\"", "P(1)"] {
         entry_ok(&format!(
-            "struct P:\n    n: int\nprint([{elem}].contains({elem}))\nprint([{elem}].index_of({elem}))\nprint([{elem}, {elem}].dedup().len())\nprint([{elem}, {elem}].unique().len())\nprint({elem} in [{elem}])\n"
+            "struct P {{\n    n: int\n}}\nprint([{elem}].contains({elem}))\nprint([{elem}].index_of({elem}))\nprint([{elem}, {elem}].dedup().len())\nprint([{elem}, {elem}].unique().len())\nprint({elem} in [{elem}])\n"
         ));
     }
     // The SATISFIED instantiation of the very same struct — conditional conformance, not a ban.
@@ -735,19 +788,19 @@ b := Box(Tag(2))
     // type-checking clean and faulting at `f([Box(Tag(1))], Box(Tag(2)))` three lines later.
     entry_rejects(
         &format!(
-            "{COND}fn f[T](xs: List[T], x: T) -> bool:\n    return xs.contains(x)\nprint(f([1], 2))\n"
+            "{COND}fn f[T](xs: List[T], x: T) -> bool {{\n    return xs.contains(x)\n}}\nprint(f([1], 2))\n"
         ),
         "T is not bounded by Eq (add an `Eq` bound to T: `[T: Eq]`, or `where T: Eq` on a fn)",
     );
     entry_rejects(
         &format!(
-            "{COND}fn f[T](xs: List[T], x: T) -> bool:\n    return x in xs\nprint(f([1], 2))\n"
+            "{COND}fn f[T](xs: List[T], x: T) -> bool {{\n    return x in xs\n}}\nprint(f([1], 2))\n"
         ),
         "T is not bounded by Eq (add an `Eq` bound to T: `[T: Eq]`, or `where T: Eq` on a fn)",
     );
     // `count` takes a PREDICATE, so it never routes through `values_equal` — unaffected.
     entry_ok(&format!(
-        "{COND}fn pos(x: Box[Tag]) -> bool:\n    return true\nprint([a].count(pos))\n"
+        "{COND}fn pos(x: Box[Tag]) -> bool {{\n    return true\n}}\nprint([a].count(pos))\n"
     ));
     // The gated methods are not the whole surface: a non-comparing method on the SAME bad element
     // type stays legal, which is what makes this a per-method gate rather than a ban on the type.
@@ -792,26 +845,30 @@ b := Box(Tag(2))
 fn a_generic_body_that_compares_must_bound_its_type_param_by_eq() {
     const TAG_BOX: &str = "\
 import Comparable, Eq, Hashable from std.cmp
-struct Tag:
+struct Tag {
     n: int
-struct Box[T](Eq, Hashable):
+}
+struct Box[T](Eq, Hashable) {
     val: T
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return 0
-    fn eq(self, other: Box[T]) -> bool where T: Comparable:
+    }
+    fn eq(self, other: Box[T]) -> bool where T: Comparable {
         return self.val.compare(other.val) == 0
+    }
+}
 ";
     // Instance 1 — the `==` operator, both operands bare `T`.
     rejects(
         &format!(
-            "{TAG_BOX}fn f[T](a: T, b: T) -> bool:\n    return a == b\nprint(f(Box(Tag(1)), Box(Tag(2))))\n"
+            "{TAG_BOX}fn f[T](a: T, b: T) -> bool {{\n    return a == b\n}}\nprint(f(Box(Tag(1)), Box(Tag(2))))\n"
         ),
         "T is not bounded by Eq (add an `Eq` bound to T: `[T: Eq]`, or `where T: Eq` on a fn)",
     );
     // Instance 2 — `List[T].contains`.
     rejects(
         &format!(
-            "{TAG_BOX}fn f[T](xs: List[T], b: T) -> bool:\n    return xs.contains(b)\nprint(f([Box(Tag(1))], Box(Tag(2))))\n"
+            "{TAG_BOX}fn f[T](xs: List[T], b: T) -> bool {{\n    return xs.contains(b)\n}}\nprint(f([Box(Tag(1))], Box(Tag(2))))\n"
         ),
         "T is not bounded by Eq (add an `Eq` bound to T: `[T: Eq]`, or `where T: Eq` on a fn)",
     );
@@ -819,7 +876,7 @@ struct Box[T](Eq, Hashable):
     // body checks; the call fails because `Box[Tag]`'s `eq` cannot hold, reported under `Hashable`.
     rejects(
         &format!(
-            "import Hashable from std.cmp\n{TAG_BOX}fn f[T: Hashable](xs: List[T]) -> int:\n    return Set.from_iter(xs).len()\nprint(f([Box(Tag(1)), Box(Tag(2))]))\n"
+            "import Hashable from std.cmp\n{TAG_BOX}fn f[T: Hashable](xs: List[T]) -> int {{\n    return Set.from_iter(xs).len()\n}}\nprint(f([Box(Tag(1)), Box(Tag(2))]))\n"
         ),
         "type Box[Tag] does not satisfy Hashable (Box[Tag]'s `eq` requires Tag: Comparable)",
     );
@@ -828,28 +885,28 @@ struct Box[T](Eq, Hashable):
 
     // `[T: Eq]` — the direct fix.
     ok(
-        "import Eq from std.cmp\nfn f[T: Eq](a: T, b: T) -> bool:\n    return a == b\nprint(f(1, 2))\n",
+        "import Eq from std.cmp\nfn f[T: Eq](a: T, b: T) -> bool {\n    return a == b\n}\nprint(f(1, 2))\n",
     );
     // `[T: Comparable]` — already works: `Comparable` embeds `Eq` (`std/prelude.chz`), untouched by
     // this change.
     ok(
-        "import Comparable from std.cmp\nfn f[T: Comparable](a: T, b: T) -> bool:\n    return a == b\nprint(f(1, 2))\n",
+        "import Comparable from std.cmp\nfn f[T: Comparable](a: T, b: T) -> bool {\n    return a == b\n}\nprint(f(1, 2))\n",
     );
     // A generic fn that takes `T` but never compares it — the bound obligation is per-USE, not a tax
     // on every type parameter.
-    ok("fn f[T](a: T) -> T:\n    return a\nprint(f(1))\n");
+    ok("fn f[T](a: T) -> T {\n    return a\n}\nprint(f(1))\n");
     // A partially-generic type, `Map[T, Box[Tag]]`: `T` is bounded (deferred to its OWN declared
     // bound, cheap — `Map`'s own key bound is `Hashable`, which embeds `Eq`, W7-53), so only the CONCRETE half
     // (`Box[Tag]`, which has no declared `eq` and is structurally sound — `Tag` is a plain `int`
     // field) is actually walked structurally.
     ok(
-        "import Eq, Hashable from std.cmp\nstruct Tag:\n    n: int\nstruct Box[T]:\n    val: T\nfn same_map[T: Hashable + Eq](a: Map[T, Box[Tag]], b: Map[T, Box[Tag]]) -> bool:\n    return a == b\n",
+        "import Eq, Hashable from std.cmp\nstruct Tag {\n    n: int\n}\nstruct Box[T] {\n    val: T\n}\nfn same_map[T: Hashable + Eq](a: Map[T, Box[Tag]], b: Map[T, Box[Tag]]) -> bool {\n    return a == b\n}\n",
     );
     // A generic fn whose `T` is never bare-compared, only reached via a declared conditional `eq`
     // whose `where` bound IS satisfied by `T`'s own declared bound (`Comparable`, not `Eq` — the
     // `eq_where_unsatisfied` obligation is more specific than the `Ty::Param` arm's).
     ok(&format!(
-        "{TAG_BOX}fn f[T: Comparable](x: Box[T], y: Box[T]) -> bool:\n    return x == y\nprint(f(Box(1), Box(2)))\n"
+        "{TAG_BOX}fn f[T: Comparable](x: Box[T], y: Box[T]) -> bool {{\n    return x == y\n}}\nprint(f(Box(1), Box(2)))\n"
     ));
 }
 
@@ -861,18 +918,24 @@ struct Box[T](Eq, Hashable):
 fn eq_is_refused_when_the_walk_reaches_an_unsatisfied_conditional_eq() {
     const COND: &str = "\
 import Comparable, Eq from std.cmp
-struct Tag:
+struct Tag {
     n: int
-struct Box[T](Comparable, Eq):
+}
+struct Box[T](Comparable, Eq) {
     val: T
-    fn compare(self, other: Self) -> int where T: Comparable:
-        if self.val < other.val:
+    fn compare(self, other: Self) -> int where T: Comparable {
+        if self.val < other.val {
             return -1
+        }
         return 0
-    fn eq(self, other: Self) -> bool where T: Comparable:
+    }
+    fn eq(self, other: Self) -> bool where T: Comparable {
         return self.compare(other) == 0
-fn same[T: Eq](a: T, b: T) -> bool:
+    }
+}
+fn same[T: Eq](a: T, b: T) -> bool {
     return a == b
+}
 ";
     // the receiver itself
     entry_rejects(
@@ -889,7 +952,7 @@ fn same[T: Eq](a: T, b: T) -> bool:
     // decl-site `Z` instead of `Tag`.
     entry_rejects(
         &format!(
-            "{COND}struct Wrap[Z]:\n    v: Box[Z]\nprint(same(Wrap(Box(Tag(1))), Wrap(Box(Tag(2)))))\n"
+            "{COND}struct Wrap[Z] {{\n    v: Box[Z]\n}}\nprint(same(Wrap(Box(Tag(1))), Wrap(Box(Tag(2)))))\n"
         ),
         "does not satisfy Eq (Box[Tag]'s `eq` requires Tag: Comparable)",
     );
@@ -898,7 +961,7 @@ fn same[T: Eq](a: T, b: T) -> bool:
     // IT, so `Wrap[Tag]` was granted and `Tag.compare` faulted at runtime.
     entry_rejects(
         &format!(
-            "import Comparable from std.cmp\n{COND}struct Wrap[Z]:\n    v: Box[Z]\nfn trick[Z: Comparable](z: Z, a: Wrap[Tag], b: Wrap[Tag]) -> bool:\n    return same(a, b)\nprint(trick(1, Wrap(Box(Tag(1))), Wrap(Box(Tag(2)))))\n"
+            "import Comparable from std.cmp\n{COND}struct Wrap[Z] {{\n    v: Box[Z]\n}}\nfn trick[Z: Comparable](z: Z, a: Wrap[Tag], b: Wrap[Tag]) -> bool {{\n    return same(a, b)\n}}\nprint(trick(1, Wrap(Box(Tag(1))), Wrap(Box(Tag(2)))))\n"
         ),
         "type Wrap[Tag] does not satisfy Eq",
     );
@@ -908,7 +971,7 @@ fn same[T: Eq](a: T, b: T) -> bool:
     // ignores the field. `Box[Tag]` is not `Eq`, so `Plain[Box[Tag]]` is not either.
     entry_rejects(
         &format!(
-            "{COND}struct Plain[T](Eq):\n    v: T\n    fn eq(self, other: Self) -> bool:\n        return true\nprint(same(Plain(Box(Tag(1))), Plain(Box(Tag(2)))))\n"
+            "{COND}struct Plain[T](Eq) {{\n    v: T\n    fn eq(self, other: Self) -> bool {{\n        return true\n    }}\n}}\nprint(same(Plain(Box(Tag(1))), Plain(Box(Tag(2)))))\n"
         ),
         "does not satisfy Eq",
     );
@@ -926,16 +989,21 @@ fn same[T: Eq](a: T, b: T) -> bool:
 fn conditional_eq_bound_recursion_terminates() {
     const CYCLE: &str = "\
 import Eq from std.cmp
-struct C[T](Eq):
+struct C[T](Eq) {
     v: T
-    fn eq(self, other: Self) -> bool where T: Eq:
+    fn eq(self, other: Self) -> bool where T: Eq {
         return true
-struct D:
+    }
+}
+struct D {
     x: C[D]
-fn same[T: Eq](a: T, b: T) -> bool:
+}
+fn same[T: Eq](a: T, b: T) -> bool {
     return a == b
-fn use_it(a: D, b: D) -> bool:
+}
+fn use_it(a: D, b: D) -> bool {
     return same(a, b)
+}
 ";
     entry_ok(CYCLE);
     // POLYMORPHIC recursion — `N[int]` → `N[List[int]]` → `N[List[List[int]]]` → … never repeats an
@@ -951,13 +1019,16 @@ fn use_it(a: D, b: D) -> bool:
     entry_rejects(
         "\
 import Eq from std.cmp
-struct N[T]:
+struct N[T] {
     v: T
     next: N[List[T]]?
-fn same[T: Eq](a: T, b: T) -> bool:
+}
+fn same[T: Eq](a: T, b: T) -> bool {
     return a == b
-fn use_it(a: N[int], b: N[int]) -> bool:
+}
+fn use_it(a: N[int], b: N[int]) -> bool {
     return same(a, b)
+}
 ",
         "nests too deeply",
     );
@@ -973,21 +1044,28 @@ fn a_different_instantiation_of_an_in_progress_type_is_still_walked() {
     entry_rejects(
         "\
 import Comparable, Eq from std.cmp
-struct Tag:
+struct Tag {
     n: int
-struct Bad[T](Comparable, Eq):
+}
+struct Bad[T](Comparable, Eq) {
     val: T
-    fn compare(self, other: Self) -> int where T: Comparable:
+    fn compare(self, other: Self) -> int where T: Comparable {
         return 0
-    fn eq(self, other: Self) -> bool where T: Comparable:
+    }
+    fn eq(self, other: Self) -> bool where T: Comparable {
         return self.compare(other) == 0
-struct R[T]:
+    }
+}
+struct R[T] {
     v: Bad[T]
     w: R[Tag]?
-fn needs[U: Eq](a: U, b: U) -> bool:
+}
+fn needs[U: Eq](a: U, b: U) -> bool {
     return a == b
-fn use_it(a: R[int], b: R[int]) -> bool:
+}
+fn use_it(a: R[int], b: R[int]) -> bool {
     return needs(a, b)
+}
 ",
         "type R[int] does not satisfy Eq (Bad[Tag]'s `eq` requires Tag: Comparable)",
     );
@@ -1000,23 +1078,26 @@ fn use_it(a: R[int], b: R[int]) -> bool:
 #[test]
 fn a_nested_cursor_does_not_poison_its_container() {
     entry_ok(
-        "import Eq from std.cmp\nfn eqm[T: Eq](a: T, b: T) -> bool:\n    return a == b\nprint(eqm([[1, 2].iter()], [[1, 2].iter()]))\n",
+        "import Eq from std.cmp\nfn eqm[T: Eq](a: T, b: T) -> bool {\n    return a == b\n}\nprint(eqm([[1, 2].iter()], [[1, 2].iter()]))\n",
     );
     entry_ok(
         "\
 import Eq from std.cmp
 import Iterator from std.iter
-struct HasIt:
+struct HasIt {
     it: Iterator[int]
-fn eqm[T: Eq](a: T, b: T) -> bool:
+}
+fn eqm[T: Eq](a: T, b: T) -> bool {
     return a == b
-fn use_it(a: HasIt, b: HasIt) -> bool:
+}
+fn use_it(a: HasIt, b: HasIt) -> bool {
     return eqm(a, b)
+}
 ",
     );
     // The cursor ITSELF satisfies `Eq` by identity (TICKET-257).
     entry_ok(
-        "import Eq from std.cmp\nfn eqm[T: Eq](a: T, b: T) -> bool:\n    return a == b\nprint(eqm([1, 2].iter(), [1, 2].iter()))\n",
+        "import Eq from std.cmp\nfn eqm[T: Eq](a: T, b: T) -> bool {\n    return a == b\n}\nprint(eqm([1, 2].iter(), [1, 2].iter()))\n",
     );
 }
 
@@ -1038,19 +1119,19 @@ fn a_long_chain_of_conditional_eq_types_is_decided_not_waved_through() {
     let chain = |n: usize, sound: bool| {
         let innermost = if sound { "Box[int]" } else { "Box[Tag]" };
         let mut s = String::from(
-            "import Comparable, Eq from std.cmp\nstruct Tag:\n    n: int\n\
-             struct Box[T](Comparable, Eq):\n    val: T\n    \
-             fn compare(self, other: Self) -> int where T: Comparable:\n        return 0\n    \
-             fn eq(self, other: Self) -> bool where T: Comparable:\n        return self.compare(other) == 0\n\
-             struct C[T](Eq):\n    v: T\n    \
-             fn eq(self, other: Self) -> bool where T: Eq:\n        return true\n",
+            "import Comparable, Eq from std.cmp\nstruct Tag {\n    n: int\n}\n\
+             struct Box[T](Comparable, Eq) {\n    val: T\n    \
+             fn compare(self, other: Self) -> int where T: Comparable {\n        return 0\n    }\n    \
+             fn eq(self, other: Self) -> bool where T: Comparable {\n        return self.compare(other) == 0\n    }\n}\n\
+             struct C[T](Eq) {\n    v: T\n    \
+             fn eq(self, other: Self) -> bool where T: Eq {\n        return true\n    }\n}\n",
         );
-        s.push_str(&format!("struct A0:\n    v: {innermost}\n"));
+        s.push_str(&format!("struct A0 {{\n    v: {innermost}\n}}\n"));
         for i in 1..=n {
-            s.push_str(&format!("struct A{i}:\n    v: C[A{}]\n", i - 1));
+            s.push_str(&format!("struct A{i} {{\n    v: C[A{}]\n}}\n", i - 1));
         }
         s.push_str(&format!(
-            "fn needs[U: Eq](a: U, b: U) -> bool:\n    return a == b\nfn use_it(a: A{n}, b: A{n}) -> bool:\n    return needs(a, b)\n"
+            "fn needs[U: Eq](a: U, b: U) -> bool {{\n    return a == b\n}}\nfn use_it(a: A{n}, b: A{n}) -> bool {{\n    return needs(a, b)\n}}\n"
         ));
         s
     };
@@ -1121,13 +1202,16 @@ fn the_budget_refusal_elides_a_runaway_type_name() {
     let msg = budget_msg(
         "\
 import Eq from std.cmp
-struct N[T]:
+struct N[T] {
     v: T
     next: N[List[T]]?
-fn same[T: Eq](a: T, b: T) -> bool:
+}
+fn same[T: Eq](a: T, b: T) -> bool {
     return a == b
-fn use_it(a: N[int], b: N[int]) -> bool:
+}
+fn use_it(a: N[int], b: N[int]) -> bool {
     return same(a, b)
+}
 ",
     );
     assert!(
@@ -1141,7 +1225,7 @@ fn use_it(a: N[int], b: N[int]) -> bool:
     // this refusal's, and is out of scope here.)
     let deep = (0..40).fold("int".to_string(), |acc, _| format!("List[{acc}]"));
     let msg = budget_msg(&format!(
-        "import Eq from std.cmp\nstruct N[T]:\n    v: T\n    next: N[List[T]]?\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a == b\nfn use_it(a: N[{deep}], b: N[{deep}]) -> bool:\n    return same(a, b)\n"
+        "import Eq from std.cmp\nstruct N[T] {{\n    v: T\n    next: N[List[T]]?\n}}\nfn same[T: Eq](a: T, b: T) -> bool {{\n    return a == b\n}}\nfn use_it(a: N[{deep}], b: N[{deep}]) -> bool {{\n    return same(a, b)\n}}\n"
     ));
     let clause = msg
         .rfind(" (")
@@ -1165,16 +1249,16 @@ fn use_it(a: N[int], b: N[int]) -> bool:
 /// unfixed — unambiguous against any plausible machine — while staying a fraction of a second fixed.
 #[test]
 fn a_shared_field_type_graph_is_walked_once_per_type() {
-    let mut src = String::from("struct B0:\n    x: int\n");
+    let mut src = String::from("struct B0 {\n    x: int\n}\n");
     for i in 1..=24 {
         src.push_str(&format!(
-            "struct B{i}:\n    a: B{}\n    b: B{}\n",
+            "struct B{i} {{\n    a: B{}\n    b: B{}\n}}\n",
             i - 1,
             i - 1
         ));
     }
     src.push_str(
-        "import Eq from std.cmp\nfn needs[U: Eq](p: U, q: U) -> bool:\n    return p == q\nfn use_it(p: B24, q: B24) -> bool:\n    return needs(p, q)\n",
+        "import Eq from std.cmp\nfn needs[U: Eq](p: U, q: U) -> bool {\n    return p == q\n}\nfn use_it(p: B24, q: B24) -> bool {\n    return needs(p, q)\n}\n",
     );
     let (errs, entries) = eq_obligations_for(&src);
     assert!(errs.is_empty(), "expected no type errors, got: {errs:?}");
@@ -1198,17 +1282,17 @@ the shared-field walk is exponential again: B24 entered {entries} Eq obligations
 /// test could not see it. Pre-D1 and fixed: 0.003s at every size.
 #[test]
 fn a_cyclic_shared_field_type_graph_is_also_walked_once_per_type() {
-    let mut src = String::from("struct L0:\n    r: Root?\n");
+    let mut src = String::from("struct L0 {\n    r: Root?\n}\n");
     for i in 1..=22 {
         src.push_str(&format!(
-            "struct L{i}:\n    x: L{}\n    y: L{}\n",
+            "struct L{i} {{\n    x: L{}\n    y: L{}\n}}\n",
             i - 1,
             i - 1
         ));
     }
-    src.push_str("struct Root:\n    a: L22\n    b: L22\n");
+    src.push_str("struct Root {\n    a: L22\n    b: L22\n}\n");
     src.push_str(
-        "import Eq from std.cmp\nfn needs[U: Eq](p: U, q: U) -> bool:\n    return p == q\nfn use_it(p: Root, q: Root) -> bool:\n    return needs(p, q)\n",
+        "import Eq from std.cmp\nfn needs[U: Eq](p: U, q: U) -> bool {\n    return p == q\n}\nfn use_it(p: Root, q: Root) -> bool {\n    return needs(p, q)\n}\n",
     );
     let (errs, entries) = eq_obligations_for(&src);
     assert!(errs.is_empty(), "expected no type errors, got: {errs:?}");
@@ -1231,15 +1315,15 @@ the CYCLIC shared-field walk is exponential again: entered {entries} Eq obligati
 #[test]
 fn the_budget_refusal_names_the_type_the_walk_started_from() {
     const N: usize = 12_600;
-    let mut src = String::from("struct S0[T]:\n    v: T\n");
+    let mut src = String::from("struct S0[T] {\n    v: T\n}\n");
     for i in 1..=N {
         src.push_str(&format!(
-            "struct S{i}[T]:\n    v: T\n    next: S{}[T]\n",
+            "struct S{i}[T] {{\n    v: T\n    next: S{}[T]\n}}\n",
             i - 1
         ));
     }
     src.push_str(&format!(
-        "import Eq from std.cmp\nfn needs[U: Eq](a: U, b: U) -> bool:\n    return a == b\nfn use_it(a: S{N}[Map[int, int]], b: S{N}[Map[int, int]]) -> bool:\n    return needs(a, b)\n"
+        "import Eq from std.cmp\nfn needs[U: Eq](a: U, b: U) -> bool {{\n    return a == b\n}}\nfn use_it(a: S{N}[Map[int, int]], b: S{N}[Map[int, int]]) -> bool {{\n    return needs(a, b)\n}}\n"
     ));
     let errs = check_entry(&src);
     let msg = errs
@@ -1262,12 +1346,12 @@ fn the_budget_refusal_names_the_type_the_walk_started_from() {
 /// has no cap and runs it. The ceiling that remains is filed as `docs/contributing/gaps.md` W7-55.
 #[test]
 fn a_deep_but_finite_chain_stays_within_the_eq_budget() {
-    let mut src = String::from("struct S0:\n    v: int\n");
+    let mut src = String::from("struct S0 {\n    v: int\n}\n");
     for i in 1..=140 {
-        src.push_str(&format!("struct S{i}:\n    v: S{}\n", i - 1));
+        src.push_str(&format!("struct S{i} {{\n    v: S{}\n}}\n", i - 1));
     }
     src.push_str(
-        "import Eq from std.cmp\nfn needs[U: Eq](a: U, b: U) -> bool:\n    return a == b\nfn use_it(a: S140, b: S140) -> bool:\n    return needs(a, b)\n",
+        "import Eq from std.cmp\nfn needs[U: Eq](a: U, b: U) -> bool {\n    return a == b\n}\nfn use_it(a: S140, b: S140) -> bool {\n    return needs(a, b)\n}\n",
     );
     entry_ok(&src);
 }
@@ -1284,11 +1368,11 @@ fn a_deep_but_finite_chain_stays_within_the_eq_budget() {
 /// honoured at runtime, not just claimed" half at an affordable depth instead.
 #[test]
 fn a_ten_thousand_deep_plain_chain_checks_clean() {
-    let mut src = String::from("struct S0:\n    v: int\n");
+    let mut src = String::from("struct S0 {\n    v: int\n}\n");
     for i in 1..=10_000 {
-        src.push_str(&format!("struct S{i}:\n    v: S{}\n", i - 1));
+        src.push_str(&format!("struct S{i} {{\n    v: S{}\n}}\n", i - 1));
     }
-    src.push_str("fn use_it(a: S10000, b: S10000) -> bool:\n    return a == b\n");
+    src.push_str("fn use_it(a: S10000, b: S10000) -> bool {\n    return a == b\n}\n");
     let errs = check_src(&src);
     assert!(
         errs.is_empty(),
@@ -1304,10 +1388,11 @@ fn a_ten_thousand_deep_plain_chain_checks_clean() {
 #[test]
 fn runtime_boundary_is_honoured_at_a_depth_the_old_cap_refused() {
     const N: usize = 2_000;
-    let mut src = String::from("struct S0:\n    v: int\nfn mk0() -> S0:\n    return S0(v=1)\n");
+    let mut src =
+        String::from("struct S0 {\n    v: int\n}\nfn mk0() -> S0 {\n    return S0(v=1)\n}\n");
     for i in 1..=N {
         src.push_str(&format!(
-            "struct S{i}:\n    v: S{}\nfn mk{i}() -> S{i}:\n    return S{i}(v=mk{}())\n",
+            "struct S{i} {{\n    v: S{}\n}}\nfn mk{i}() -> S{i} {{\n    return S{i}(v=mk{}())\n}}\n",
             i - 1,
             i - 1
         ));
@@ -1330,12 +1415,15 @@ fn a_self_nested_generic_instantiation_shrinking_inward_is_accepted() {
     entry_ok(
         "\
 import Eq from std.cmp
-struct Pair[T]:
+struct Pair[T] {
     v: T
-fn needs[U: Eq](a: U, b: U) -> bool:
+}
+fn needs[U: Eq](a: U, b: U) -> bool {
     return a == b
-fn use_it(a: Pair[Pair[int]], b: Pair[Pair[int]]) -> bool:
+}
+fn use_it(a: Pair[Pair[int]], b: Pair[Pair[int]]) -> bool {
     return needs(a, b)
+}
 ",
     );
     // Two levels of shrinking in a row — the neighbour a symmetric guard fails on FIRST, because it
@@ -1344,12 +1432,15 @@ fn use_it(a: Pair[Pair[int]], b: Pair[Pair[int]]) -> bool:
     entry_ok(
         "\
 import Eq from std.cmp
-struct Pair[T]:
+struct Pair[T] {
     v: T
-fn needs[U: Eq](a: U, b: U) -> bool:
+}
+fn needs[U: Eq](a: U, b: U) -> bool {
     return a == b
-fn use_it(a: Pair[Pair[Pair[int]]], b: Pair[Pair[Pair[int]]]) -> bool:
+}
+fn use_it(a: Pair[Pair[Pair[int]]], b: Pair[Pair[Pair[int]]]) -> bool {
     return needs(a, b)
+}
 ",
     );
 }
@@ -1364,13 +1455,16 @@ fn polymorphic_recursion_is_refused_in_bounded_time_by_growth_detection() {
     let (errs, entries) = eq_obligations_for(
         "\
 import Eq from std.cmp
-struct N[T]:
+struct N[T] {
     v: T
     next: N[List[T]]?
-fn same[T: Eq](a: T, b: T) -> bool:
+}
+fn same[T: Eq](a: T, b: T) -> bool {
     return a == b
-fn use_it(a: N[int], b: N[int]) -> bool:
+}
+fn use_it(a: N[int], b: N[int]) -> bool {
     return same(a, b)
+}
 ",
     );
     assert!(
@@ -1402,25 +1496,31 @@ fn a_growing_re_entry_through_a_constant_type_argument_is_accepted() {
     entry_ok(
         "\
 import Eq from std.cmp
-struct Wrapper[T]:
+struct Wrapper[T] {
     v: T
     ints: Wrapper[List[int]]?
-fn same[U: Eq](a: U, b: U) -> bool:
+}
+fn same[U: Eq](a: U, b: U) -> bool {
     return a == b
-fn use_it(a: Wrapper[int], b: Wrapper[int]) -> bool:
+}
+fn use_it(a: Wrapper[int], b: Wrapper[int]) -> bool {
     return same(a, b)
+}
 ",
     );
     entry_ok(
         "\
 import Eq from std.cmp
-struct Wrapper[T]:
+struct Wrapper[T] {
     v: T
     ints: Wrapper[List[int]]?
-fn same[U: Eq](a: U, b: U) -> bool:
+}
+fn same[U: Eq](a: U, b: U) -> bool {
     return a == b
-fn use_it(a: Wrapper[str], b: Wrapper[str]) -> bool:
+}
+fn use_it(a: Wrapper[str], b: Wrapper[str]) -> bool {
     return same(a, b)
+}
 ",
     );
 }
@@ -1453,13 +1553,16 @@ fn polymorphic_recursion_through_a_func_type_argument_is_refused_in_bounded_time
     let (errs, entries) = eq_obligations_for(
         "\
 import Eq from std.cmp
-struct N[T]:
+struct N[T] {
     v: T
     next: N[fn(T) -> int]?
-fn same[T: Eq](a: T, b: T) -> bool:
+}
+fn same[T: Eq](a: T, b: T) -> bool {
     return a == b
-fn use_it(a: N[int], b: N[int]) -> bool:
+}
+fn use_it(a: N[int], b: N[int]) -> bool {
     return same(a, b)
+}
 ",
     );
     assert!(
@@ -1500,29 +1603,40 @@ fn a_memoized_eq_result_never_escapes_its_coinductive_assumption() {
     let errs = check_entry(
         "\
 import Comparable, Eq from std.cmp
-struct Tag:
+struct Tag {
     n: int
-struct Bad[T](Comparable, Eq):
+}
+struct Bad[T](Comparable, Eq) {
     val: T
-    fn compare(self, other: Self) -> int where T: Comparable:
+    fn compare(self, other: Self) -> int where T: Comparable {
         return 0
-    fn eq(self, other: Self) -> bool where T: Comparable:
+    }
+    fn eq(self, other: Self) -> bool where T: Comparable {
         return self.compare(other) == 0
-struct Cond[T]:
+    }
+}
+struct Cond[T] {
     v: T
-    fn eq(self, other: Self) -> bool where T: Eq:
+    fn eq(self, other: Self) -> bool where T: Eq {
         return true
-struct A:
+    }
+}
+struct A {
     m: M
     bad: Bad[Tag]
-struct M:
+}
+struct M {
     back: Cond[A]
-fn needs[U: Eq](p: U, q: U) -> bool:
+}
+fn needs[U: Eq](p: U, q: U) -> bool {
     return p == q
-fn q1(x: A, y: A) -> bool:
+}
+fn q1(x: A, y: A) -> bool {
     return needs(x, y)
-fn q2(x: M, y: M) -> bool:
+}
+fn q2(x: M, y: M) -> bool {
     return needs(x, y)
+}
 ",
     );
     assert!(
@@ -1544,10 +1658,10 @@ fn q2(x: M, y: M) -> bool:
 #[test]
 fn struct_with_eq_satisfies_eq() {
     entry_ok(
-        "import Eq from std.cmp\nstruct P:\n    x: int\n    fn eq(self, other: P) -> bool:\n        return self.x == other.x\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(same(P(1), P(2)))\n",
+        "import Eq from std.cmp\nstruct P {\n    x: int\n    fn eq(self, other: P) -> bool {\n        return self.x == other.x\n    }\n}\nfn same[T: Eq](a: T, b: T) -> bool {\n    return a.eq(b)\n}\nprint(same(P(1), P(2)))\n",
     );
     entry_ok(
-        "import Eq from std.cmp\nstruct Q:\n    x: int\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(same(Q(1), Q(2)))\n",
+        "import Eq from std.cmp\nstruct Q {\n    x: int\n}\nfn same[T: Eq](a: T, b: T) -> bool {\n    return a.eq(b)\n}\nprint(same(Q(1), Q(2)))\n",
     );
     // The ORDINARY-METHOD escape hatch (`fn eq(self, x: T)`, a generic operand — not the hook, and
     // `==` leaves it structural) MUST now be granted `Eq` (C1, W7-53 follow-up review): before this,
@@ -1559,7 +1673,7 @@ fn struct_with_eq_satisfies_eq() {
     // `Eq`. `a.eq(b)` dispatches by NAME to the escape-hatch method regardless (unchanged), so the
     // call itself still runs; only the BOUND obligation is what changed.
     entry_ok(
-        "import Eq from std.cmp\nenum Opt2[T]:\n    Some(T)\n    Nothing\n    fn eq(self, x: T) -> bool:\n        return true\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(same(Opt2[int].Some(1), Opt2[int].Some(2)))\n",
+        "import Eq from std.cmp\nenum Opt2[T] {\n    Some(T)\n    Nothing\n    fn eq(self, x: T) -> bool {\n        return true\n    }\n}\nfn same[T: Eq](a: T, b: T) -> bool {\n    return a.eq(b)\n}\nprint(same(Opt2[int].Some(1), Opt2[int].Some(2)))\n",
     );
     // …but the grant above must NOT skip the escape hatch's own `where` bounds — C1' (the mirror of
     // C1, found by re-review). The first cut of the C1 fix short-circuited `eq_where_unsatisfied`
@@ -1578,10 +1692,10 @@ fn struct_with_eq_satisfies_eq() {
     // routes through `eq_sig_is_hook`: a METHOD type param (`[U]`) and the OWNER's type param (`T`).
     let escape_hatch_with_a_bound = |operand: &str, method_params: &str| {
         format!(
-            "import Comparable, Eq from std.cmp\nstruct Tag:\n    n: int\nstruct Box[T]:\n    val: T\n    \
-             fn eq{method_params}(self, o: {operand}) -> bool where T: Comparable:\n        \
-             return self.val.compare(self.val) == 0\n\
-             fn eqm[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\n\
+            "import Comparable, Eq from std.cmp\nstruct Tag {{\n    n: int\n}}\nstruct Box[T] {{\n    val: T\n    \
+             fn eq{method_params}(self, o: {operand}) -> bool where T: Comparable {{\n        \
+             return self.val.compare(self.val) == 0\n    }}\n}}\n\
+             fn eqm[T: Eq](a: T, b: T) -> bool {{\n    return a.eq(b)\n}}\n\
              print(eqm(Box(Tag(1)), Box(Tag(2))))\n"
         )
     };
@@ -1596,7 +1710,7 @@ fn struct_with_eq_satisfies_eq() {
     // The premise-derived `ok()` neighbour: the SAME shapes over a payload that DOES satisfy the
     // bound must still be accepted, or the rule above is an over-reject rather than a proof.
     entry_ok(
-        "import Comparable, Eq from std.cmp\nstruct Box[T]:\n    val: T\n    fn eq[U](self, o: U) -> bool where T: Comparable:\n        return self.val.compare(self.val) == 0\nfn eqm[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(eqm(Box(1), Box(2)))\n",
+        "import Comparable, Eq from std.cmp\nstruct Box[T] {\n    val: T\n    fn eq[U](self, o: U) -> bool where T: Comparable {\n        return self.val.compare(self.val) == 0\n    }\n}\nfn eqm[T: Eq](a: T, b: T) -> bool {\n    return a.eq(b)\n}\nprint(eqm(Box(1), Box(2)))\n",
     );
 }
 
@@ -1606,11 +1720,11 @@ fn struct_with_eq_satisfies_eq() {
 #[test]
 fn eq_wrong_return_type_is_an_ordinary_method() {
     entry_ok(
-        "import Eq from std.cmp\nstruct P:\n    x: int\n    fn eq(self, other: P) -> int:\n        return 0\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(same(P(1), P(2)))\n",
+        "import Eq from std.cmp\nstruct P {\n    x: int\n    fn eq(self, other: P) -> int {\n        return 0\n    }\n}\nfn same[T: Eq](a: T, b: T) -> bool {\n    return a.eq(b)\n}\nprint(same(P(1), P(2)))\n",
     );
     // The arity half: a one-parameter `eq` is the same class.
     entry_ok(
-        "import Eq from std.cmp\nstruct P:\n    x: int\n    fn eq(self) -> bool:\n        return true\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a.eq(b)\nprint(same(P(1), P(2)))\n",
+        "import Eq from std.cmp\nstruct P {\n    x: int\n    fn eq(self) -> bool {\n        return true\n    }\n}\nfn same[T: Eq](a: T, b: T) -> bool {\n    return a.eq(b)\n}\nprint(same(P(1), P(2)))\n",
     );
 }
 
@@ -1621,23 +1735,27 @@ fn eq_wrong_return_type_is_an_ordinary_method() {
 fn malformed_eq_is_an_ordinary_method() {
     // no operand at all — the headline silently-wrong case
     entry_ok(
-        "struct A:\n    v: int\n    fn eq(self) -> bool:\n        return true\nprint(A(1) == A(2))\n",
+        "struct A {\n    v: int\n    fn eq(self) -> bool {\n        return true\n    }\n}\nprint(A(1) == A(2))\n",
     );
     // an EXTRA operand the dispatch would have filled with nil
     entry_ok(
-        "struct A:\n    v: int\n    fn eq(self, o: A, extra: int) -> bool:\n        return true\nprint(A(1) == A(2))\n",
+        "struct A {\n    v: int\n    fn eq(self, o: A, extra: int) -> bool {\n        return true\n    }\n}\nprint(A(1) == A(2))\n",
     );
     // a CONCRETE non-Self operand — the body was handed a struct where it declared an int
     entry_ok(
-        "struct A:\n    v: int\n    fn eq(self, o: int) -> bool:\n        return o > 0\nprint(A(1) == A(2))\n",
+        "struct A {\n    v: int\n    fn eq(self, o: int) -> bool {\n        return o > 0\n    }\n}\nprint(A(1) == A(2))\n",
     );
     // a non-bool return, now caught at the DECLARATION (it was only reachable via a `[T: Eq]` bound)
     entry_ok(
-        "struct A:\n    v: int\n    fn eq(self, other: A) -> int:\n        return 1\nprint(A(1) == A(2))\n",
+        "struct A {\n    v: int\n    fn eq(self, other: A) -> int {\n        return 1\n    }\n}\nprint(A(1) == A(2))\n",
     );
     // the enum arm of the same rule
-    entry_ok("enum E:\n    A\n    B\n\n    fn eq(self) -> bool:\n        return true\n");
-    entry_ok("enum E:\n    A\n    B\n\n    fn eq(self, o: int) -> bool:\n        return true\n");
+    entry_ok(
+        "enum E {\n    A\n    B\n\n    fn eq(self) -> bool {\n        return true\n    }\n}\n",
+    );
+    entry_ok(
+        "enum E {\n    A\n    B\n\n    fn eq(self, o: int) -> bool {\n        return true\n    }\n}\n",
+    );
 }
 
 /// The BOUNDARY `malformed_eq_rejected_at_decl` must not cross. `eq` is NOT a reserved name — Rust
@@ -1649,26 +1767,26 @@ fn malformed_eq_is_an_ordinary_method() {
 fn generic_operand_eq_stays_an_ordinary_method() {
     // the in-tree shape this rule exists to preserve (see `widen_generic_method_param_at_float_rejected`)
     entry_ok(
-        "enum Opt[T]:\n    Some(T)\n    Nothing\n\n    fn eq(self, x: T) -> bool:\n        return true\n\no := Opt[int].Some(1)\nprint(o.eq(1))\n",
+        "enum Opt[T] {\n    Some(T)\n    Nothing\n\n    fn eq(self, x: T) -> bool {\n        return true\n    }\n}\n\no := Opt[int].Some(1)\nprint(o.eq(1))\n",
     );
     // a METHOD's own type param is equally not `Self`
     entry_ok(
-        "struct H[T]:\n    v: T\n    fn eq[U](self, o: U) -> bool:\n        return true\nprint(H(1).eq(\"s\"))\n",
+        "struct H[T] {\n    v: T\n    fn eq[U](self, o: U) -> bool {\n        return true\n    }\n}\nprint(H(1).eq(\"s\"))\n",
     );
     // …and every spelling of the hook itself stays legal: the bare name, `Self`, and a generic Self
     entry_ok(
-        "import Eq from std.cmp\nstruct P(Eq):\n    x: int\n    fn eq(self, other: P) -> bool:\n        return self.x == other.x\nprint(P(1) == P(2))\n",
+        "import Eq from std.cmp\nstruct P(Eq) {\n    x: int\n    fn eq(self, other: P) -> bool {\n        return self.x == other.x\n    }\n}\nprint(P(1) == P(2))\n",
     );
     entry_ok(
-        "import Eq from std.cmp\nstruct P(Eq):\n    x: int\n    fn eq(self, other: Self) -> bool:\n        return self.x == other.x\nprint(P(1) == P(2))\n",
+        "import Eq from std.cmp\nstruct P(Eq) {\n    x: int\n    fn eq(self, other: Self) -> bool {\n        return self.x == other.x\n    }\n}\nprint(P(1) == P(2))\n",
     );
     entry_ok(
-        "import Eq from std.cmp\nstruct Box[T](Eq):\n    v: T\n    fn eq(self, other: Box[T]) -> bool:\n        return true\nprint(Box(1) == Box(2))\n",
+        "import Eq from std.cmp\nstruct Box[T](Eq) {\n    v: T\n    fn eq(self, other: Box[T]) -> bool {\n        return true\n    }\n}\nprint(Box(1) == Box(2))\n",
     );
     // a type ALIAS of the enclosing type is still the hook — the rule is the operand's TYPE, not its
     // spelling (the backend's syntactic twin dispatches it too: `alias` is not a type-param name)
     entry_ok(
-        "import Eq from std.cmp\nstruct Ver(Eq):\n    maj: int\n    fn eq(self, other: V2) -> bool:\n        return self.maj == other.maj\ntype V2 = Ver\nprint(Ver(1) == Ver(2))\n",
+        "import Eq from std.cmp\nstruct Ver(Eq) {\n    maj: int\n    fn eq(self, other: V2) -> bool {\n        return self.maj == other.maj\n    }\n}\ntype V2 = Ver\nprint(Ver(1) == Ver(2))\n",
     );
 }
 
@@ -1678,10 +1796,12 @@ fn generic_operand_eq_stays_an_ordinary_method() {
 fn generic_struct_heterogeneous_eq_rejected() {
     let src = "\
 import Eq from std.cmp
-struct Box[T](Eq):
+struct Box[T](Eq) {
     v: T
-    fn eq(self, other: Box[T]) -> bool:
+    fn eq(self, other: Box[T]) -> bool {
         return true
+    }
+}
 b := Box(5) == Box(\"hello\")
 ";
     entry_rejects(src, "cannot compare Box[int] and Box[str] for equality");
@@ -1693,72 +1813,72 @@ b := Box(5) == Box(\"hello\")
 #[test]
 fn disjoint_types_equality_rejected() {
     entry_rejects(
-        "fn main():\n    print(1 == \"a\")\nmain()\n",
+        "fn main() {\n    print(1 == \"a\")\n}\nmain()\n",
         "cannot compare int and str for equality",
     );
     entry_rejects(
-        "fn main():\n    print([1] != Set.from_iter([1]))\nmain()\n",
+        "fn main() {\n    print([1] != Set.from_iter([1]))\n}\nmain()\n",
         "cannot compare",
     );
     entry_rejects(
-        "struct A:\n    x: int\nstruct B:\n    x: int\nfn main():\n    print(A(1) == B(1))\nmain()\n",
+        "struct A {\n    x: int\n}\nstruct B {\n    x: int\n}\nfn main() {\n    print(A(1) == B(1))\n}\nmain()\n",
         "cannot compare",
     );
     entry_rejects(
-        "fn main():\n    o: int? = 1\n    print(o == 1)\nmain()\n",
+        "fn main() {\n    o: int? = 1\n    print(o == 1)\n}\nmain()\n",
         "cannot compare",
     );
     // The two shapes the shipped examples used to spell directly (`examples/empty_struct.chz`,
     // `examples/enum_layout.chz`) — both now route through `Any`, and BOTH must stay errors when
     // spelled disjointly, or B2 has stopped rejecting what it exists to reject.
     entry_rejects(
-        "struct S:\n    pass\nstruct T:\n    pass\nfn main():\n    print(S() == T())\nmain()\n",
+        "struct S {}\nstruct T {}\nfn main() {\n    print(S() == T())\n}\nmain()\n",
         "cannot compare S and T for equality",
     );
     entry_rejects(
-        "enum Shadow:\n    A\n    B\nfn main():\n    o: int? = ?1\n    print(o == Shadow.A)\nmain()\n",
+        "enum Shadow {\n    A\n    B\n}\nfn main() {\n    o: int? = ?1\n    print(o == Shadow.A)\n}\nmain()\n",
         "cannot compare int? and Shadow for equality",
     );
     // A protocol existential is NOT a free pass: a concrete that does NOT conform stays disjoint.
     entry_rejects(
-        "protocol Shape:\n    fn area(self) -> int\nstruct Sq:\n    s: int\n    fn area(self) -> int:\n        return self.s\nfn main():\n    sh: Shape = Sq(2)\n    print(sh == \"a\")\nmain()\n",
+        "protocol Shape {\n    fn area(self) -> int\n}\nstruct Sq {\n    s: int\n    fn area(self) -> int {\n        return self.s\n    }\n}\nfn main() {\n    sh: Shape = Sq(2)\n    print(sh == \"a\")\n}\nmain()\n",
         "cannot compare Shape and str for equality",
     );
     // …and it is not a free pass NESTED either: `may_be_equal` recurses a container's type args
     // CO-variantly, which is not the same as waving them through. A non-conforming element keeps
     // the pair provably disjoint one and two levels down.
     entry_rejects(
-        "protocol Shape:\n    fn area(self) -> int\nfn cmp(a: List[Shape], b: List[str]) -> bool:\n    return a == b\nfn main():\n    pass\nmain()\n",
+        "protocol Shape {\n    fn area(self) -> int\n}\nfn cmp(a: List[Shape], b: List[str]) -> bool {\n    return a == b\n}\nfn main() {}\nmain()\n",
         "cannot compare List[Shape] and List[str] for equality",
     );
     entry_rejects(
-        "fn cmp(a: int?, b: str?) -> bool:\n    return a == b\nfn main():\n    pass\nmain()\n",
+        "fn cmp(a: int?, b: str?) -> bool {\n    return a == b\n}\nfn main() {}\nmain()\n",
         "cannot compare int? and str? for equality",
     );
     entry_rejects(
-        "fn cmp(a: Map[str, int], b: Map[str, bool]) -> bool:\n    return a == b\nfn main():\n    pass\nmain()\n",
+        "fn cmp(a: Map[str, int], b: Map[str, bool]) -> bool {\n    return a == b\n}\nfn main() {}\nmain()\n",
         "cannot compare Map[str, int] and Map[str, bool] for equality",
     );
     // A `where T: <scalar>` bound is an EQUALITY constraint, so `T` is exactly `str` — the param is
     // NOT erased and the pair is provable after all (the diagnostic names the pinned scalar).
     entry_rejects(
-        "fn f[T](a: T, b: int) -> bool where T: str:\n    return a == b\nfn main():\n    print(f(\"a\", 1))\nmain()\n",
+        "fn f[T](a: T, b: int) -> bool where T: str {\n    return a == b\n}\nfn main() {\n    print(f(\"a\", 1))\n}\nmain()\n",
         "cannot compare str and int for equality",
     );
     // The native generic HANDLES joined the co-variant recursion (see the `_ok` twin) — recursing is
     // not waving through: two handles whose element types are disjoint are still disjoint handles.
     entry_rejects(
-        "import std.concurrency\nfn cmp(a: Channel[int], b: Channel[str]) -> bool:\n    return a == b\nfn main():\n    pass\nmain()\n",
+        "import std.concurrency\nfn cmp(a: Channel[int], b: Channel[str]) -> bool {\n    return a == b\n}\nfn main() {}\nmain()\n",
         "cannot compare Channel[int] and Channel[str] for equality",
     );
     entry_rejects(
-        "import Shared from std.concurrency\nfn cmp(a: Shared[int], b: Shared[str]) -> bool:\n    return a == b\nfn main():\n    pass\nmain()\n",
+        "import Shared from std.concurrency\nfn cmp(a: Shared[int], b: Shared[str]) -> bool {\n    return a == b\n}\nfn main() {}\nmain()\n",
         "cannot compare Shared[int] and Shared[str] for equality",
     );
     // A PARAMETERIZED protocol erases only its ARGS — the method SET is still decided, so a concrete
     // that cannot conform however the args are chosen stays provably disjoint.
     entry_rejects(
-        "protocol Container[T]:\n    fn get(self, i: int) -> T\nfn cmp[T](a: Container[T], b: int) -> bool:\n    return a == b\nfn main():\n    pass\nmain()\n",
+        "protocol Container[T] {\n    fn get(self, i: int) -> T\n}\nfn cmp[T](a: Container[T], b: int) -> bool {\n    return a == b\n}\nfn main() {}\nmain()\n",
         "cannot compare Container[T] and int for equality",
     );
 }
@@ -1769,73 +1889,73 @@ fn disjoint_types_equality_rejected() {
 #[test]
 fn comparable_types_equality_still_ok() {
     entry_ok(
-        "fn main():\n    print(1 == 1.0)\n    print(2.5 != 2)\n    print(\"a\" == \"b\")\n    print(true == false)\n    print([1] == [2])\n    print({\"a\": 1} == {})\n    print(Set.from_iter([1]) == Set.from_iter([2]))\n    print((1, \"a\") == (2, \"b\"))\nmain()\n",
+        "fn main() {\n    print(1 == 1.0)\n    print(2.5 != 2)\n    print(\"a\" == \"b\")\n    print(true == false)\n    print([1] == [2])\n    print({\"a\": 1} == {})\n    print(Set.from_iter([1]) == Set.from_iter([2]))\n    print((1, \"a\") == (2, \"b\"))\n}\nmain()\n",
     );
     entry_ok(
-        "fn main():\n    o: int? = ?1\n    print(o == None)\n    print(o == ?2)\n    r: int! = ?1\n    print(r == ?2)\nmain()\n",
+        "fn main() {\n    o: int? = ?1\n    print(o == None)\n    print(o == ?2)\n    r: int! = ?1\n    print(r == ?2)\n}\nmain()\n",
     );
     entry_ok(
-        "struct P:\n    x: int\nenum C:\n    Red\n    Blue\nfn main():\n    print(P(1) == P(2))\n    print(C.Red != C.Blue)\nmain()\n",
+        "struct P {\n    x: int\n}\nenum C {\n    Red\n    Blue\n}\nfn main() {\n    print(P(1) == P(2))\n    print(C.Red != C.Blue)\n}\nmain()\n",
     );
     // A `str` IS an `Error` existential (the intrinsic Go-style conformance), in either operand order.
     entry_ok(
-        "fn boom() -> int!:\n    return !\"nope\"\nfn main():\n    match boom():\n        ?v: print(v)\n        !e: print(e == \"nope\")\nmain()\n",
+        "fn boom() -> int! {\n    return !\"nope\"\n}\nfn main() {\n    match boom() {\n        ?v: print(v)\n        !e: print(e == \"nope\")\n    }\n}\nmain()\n",
     );
     // A generic body comparing two values of its own type param must bound it by Eq (W7-53) — rustc/Go
     // both reject the unbounded form at its OWN definition; see
     // `a_generic_body_that_compares_must_bound_its_type_param_by_eq`.
     entry_ok(
-        "import Eq from std.cmp\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a == b\nprint(same(1, 2))\n",
+        "import Eq from std.cmp\nfn same[T: Eq](a: T, b: T) -> bool {\n    return a == b\n}\nprint(same(1, 2))\n",
     );
     // ----- the shapes `compatible` alone CANNOT see (it is registry-blind), i.e. everything that
     // is NOT provably disjoint because one side is a SUPERTYPE of the other or is erased. Each of
     // these ran and printed `true` before B2 landed; all five regressed on the first cut.
     // (1) a protocol existential vs a conforming concrete, in the existential's own direction.
     entry_ok(
-        "protocol Shape:\n    fn area(self) -> int\nstruct Sq(Shape):\n    s: int\n    fn area(self) -> int:\n        return self.s * self.s\nfn main():\n    sh: Shape = Sq(2)\n    print(sh == Sq(2))\n    print(Sq(2) == sh)\nmain()\n",
+        "protocol Shape {\n    fn area(self) -> int\n}\nstruct Sq(Shape) {\n    s: int\n    fn area(self) -> int {\n        return self.s * self.s\n    }\n}\nfn main() {\n    sh: Shape = Sq(2)\n    print(sh == Sq(2))\n    print(Sq(2) == sh)\n}\nmain()\n",
     );
     // (2) the `Error` existential vs a conforming user error struct (not just the `str` special case).
     entry_ok(
-        "struct MyErr(Error):\n    m: str\n    fn error(self) -> str:\n        return self.m\nfn boom() -> int!:\n    return !MyErr(\"x\")\nfn main():\n    match boom():\n        ?v: print(v)\n        !e: print(e == MyErr(\"x\"))\nmain()\n",
+        "struct MyErr(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\nfn boom() -> int! {\n    return !MyErr(\"x\")\n}\nfn main() {\n    match boom() {\n        ?v: print(v)\n        !e: print(e == MyErr(\"x\"))\n    }\n}\nmain()\n",
     );
     // (3) `Any` is the TOP type — the documented escape hatch, and it must work with only ONE side
     // widened (the docs spell it `u: Any = a`).
-    entry_ok("fn main():\n    u: Any = 1\n    print(u == 1)\n    print(1 == u)\nmain()\n");
+    entry_ok("fn main() {\n    u: Any = 1\n    print(u == 1)\n    print(1 == u)\n}\nmain()\n");
     // (4) a `Ty::Param` vs a concrete: `may_be_equal`'s co-inhabitance erasure still tolerates the
     // mismatched shape (that axis is unaffected by W7-53), but the WALK now requires `T: Eq`, same as
     // every other free-param comparison — so this needs the bound where it once needed none.
     entry_ok(
-        "import Eq from std.cmp\nfn f[T: Eq](a: T) -> bool:\n    return a == 1\nfn main():\n    print(f(1))\nmain()\n",
+        "import Eq from std.cmp\nfn f[T: Eq](a: T) -> bool {\n    return a == 1\n}\nfn main() {\n    print(f(1))\n}\nmain()\n",
     );
     // (5) a NESTED existential — the recursion `compatible` cannot do.
     entry_ok(
-        "struct MyErr(Error):\n    m: str\n    fn error(self) -> str:\n        return self.m\nfn main():\n    o: Error? = ?MyErr(\"x\")\n    p: MyErr? = ?MyErr(\"x\")\n    print(o == p)\nmain()\n",
+        "struct MyErr(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\nfn main() {\n    o: Error? = ?MyErr(\"x\")\n    p: MyErr? = ?MyErr(\"x\")\n    print(o == p)\n}\nmain()\n",
     );
     // ----- and the shapes `assignable` cannot see either (it answers the STORAGE question):
     // (6) TWO existentials over ONE concrete. `Sq` has both `area` and `error`, so it is
     // simultaneously a `Shape` and an `Error` — the pair is inhabited even though neither protocol
     // embeds the other, which is all `assignable`'s `(Protocol, Protocol)` path can see.
     entry_ok(
-        "protocol Shape:\n    fn area(self) -> int\nstruct Sq(Shape, Error):\n    s: int\n    fn area(self) -> int:\n        return self.s\n    fn error(self) -> str:\n        return \"sq\"\nfn main():\n    sh: Shape = Sq(2)\n    e: Error = Sq(2)\n    print(sh == e)\n    print(e == sh)\nmain()\n",
+        "protocol Shape {\n    fn area(self) -> int\n}\nstruct Sq(Shape, Error) {\n    s: int\n    fn area(self) -> int {\n        return self.s\n    }\n    fn error(self) -> str {\n        return \"sq\"\n    }\n}\nfn main() {\n    sh: Shape = Sq(2)\n    e: Error = Sq(2)\n    print(sh == e)\n    print(e == sh)\n}\nmain()\n",
     );
     // (7) an existential nested inside a MUTABLE container / generic struct. Their type args are
     // compared INVARIANTLY for assignability (a `G[Sub]` aliased as `G[Super]` can be written
     // through) — a soundness rule for STORAGE. `==` never writes, so the same list/box/tuple really
     // can inhabit both types and the comparison must compile.
     entry_ok(
-        "struct MyErr(Error):\n    m: str\n    fn error(self) -> str:\n        return self.m\nstruct Box[T]:\n    v: T\nfn boxes(a: Box[Error], b: Box[MyErr]) -> bool:\n    return a == b\nfn maps(a: Map[str, Error], b: Map[str, MyErr]) -> bool:\n    return a == b\nfn main():\n    o: List[Error] = [MyErr(\"x\")]\n    p: List[MyErr] = [MyErr(\"x\")]\n    print(o == p)\n    t: (Error, int) = (MyErr(\"x\"), 1)\n    u: (MyErr, int) = (MyErr(\"x\"), 1)\n    print(t == u)\nmain()\n",
+        "struct MyErr(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\nstruct Box[T] {\n    v: T\n}\nfn boxes(a: Box[Error], b: Box[MyErr]) -> bool {\n    return a == b\n}\nfn maps(a: Map[str, Error], b: Map[str, MyErr]) -> bool {\n    return a == b\n}\nfn main() {\n    o: List[Error] = [MyErr(\"x\")]\n    p: List[MyErr] = [MyErr(\"x\")]\n    print(o == p)\n    t: (Error, int) = (MyErr(\"x\"), 1)\n    u: (MyErr, int) = (MyErr(\"x\"), 1)\n    print(t == u)\n}\nmain()\n",
     );
     // (8) same as (4), one level down (`List[T]`): the co-inhabitance erasure is unaffected, the
     // walk still needs `T: Eq`.
     entry_ok(
-        "import Eq from std.cmp\nfn f[T: Eq](a: List[T]) -> bool:\n    return a == [1]\nfn main():\n    print(f([1]))\nmain()\n",
+        "import Eq from std.cmp\nfn f[T: Eq](a: List[T]) -> bool {\n    return a == [1]\n}\nfn main() {\n    print(f([1]))\n}\nmain()\n",
     );
     // (9) the runtime's own CROSS-TYPE equality arms compose through the recursion, because they
     // are arms of `may_be_equal` rather than a top-level special case: `[1.0] == [1]` and
     // `{"k": 1.0} == {"k": 1}` both print `true` (CPython agrees), so rejecting
     // them would contradict "only a PROVABLY disjoint pair".
     entry_ok(
-        "fn main():\n    a: List[float] = [1.0]\n    b: List[int] = [1]\n    print(a == b)\n    m: Map[str, float] = {\"k\": 1.0}\n    n: Map[str, int] = {\"k\": 1}\n    print(m == n)\n    t: (float, int) = (1.0, 2)\n    s: (int, int) = (1, 2)\n    print(t == s)\nmain()\n",
+        "fn main() {\n    a: List[float] = [1.0]\n    b: List[int] = [1]\n    print(a == b)\n    m: Map[str, float] = {\"k\": 1.0}\n    n: Map[str, int] = {\"k\": 1}\n    print(m == n)\n    t: (float, int) = (1.0, 2)\n    s: (int, int) = (1, 2)\n    print(t == s)\n}\nmain()\n",
     );
     // (10) the native generic HANDLES (`Channel`/`Shared`/`RwShared`/`Atomic`). Their `==` is the
     // identity shortcut at the top of `values_equal_guarded` (`cmp(ch, ch)` is `true`, two distinct
@@ -1843,10 +1963,10 @@ fn comparable_types_equality_still_ok() {
     // `compatible`, which is neither `Param`-tolerant nor conformance-aware, so BOTH the erased-param
     // escape (8) and the existential-nesting case (7) stopped one constructor short.
     entry_ok(
-        "import Atomic, RwShared, StructuralEq from std.concurrency\nfn chans[T](a: Channel[T], b: Channel[int]) -> bool:\n    return a == b\nfn atoms[T: StructuralEq](a: Atomic[T], b: Atomic[int]) -> bool:\n    return a == b\nfn rws[T](a: RwShared[T], b: RwShared[int]) -> bool:\n    return a == b\nfn main():\n    pass\nmain()\n",
+        "import Atomic, RwShared, StructuralEq from std.concurrency\nfn chans[T](a: Channel[T], b: Channel[int]) -> bool {\n    return a == b\n}\nfn atoms[T: StructuralEq](a: Atomic[T], b: Atomic[int]) -> bool {\n    return a == b\n}\nfn rws[T](a: RwShared[T], b: RwShared[int]) -> bool {\n    return a == b\n}\nfn main() {}\nmain()\n",
     );
     entry_ok(
-        "import Shared from std.concurrency\nstruct MyErr(Error):\n    m: str\n    fn error(self) -> str:\n        return self.m\nfn shr(a: Shared[Error], b: Shared[MyErr]) -> bool:\n    return a == b\nfn nested(a: List[Shared[Error]], b: List[Shared[MyErr]]) -> bool:\n    return a == b\nfn main():\n    pass\nmain()\n",
+        "import Shared from std.concurrency\nstruct MyErr(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\nfn shr(a: Shared[Error], b: Shared[MyErr]) -> bool {\n    return a == b\n}\nfn nested(a: List[Shared[Error]], b: List[Shared[MyErr]]) -> bool {\n    return a == b\n}\nfn main() {}\nmain()\n",
     );
     // (11) a PARAMETERIZED protocol existential vs a conforming concrete, with a free `T` in the
     // protocol's args — the erasure escape did not reach into `Protocol`'s own `pargs` either, so the
@@ -1856,7 +1976,7 @@ fn comparable_types_equality_still_ok() {
     // no bound. `flip`'s `a: Bag[T]` is a CONCRETE struct with a bare `T` FIELD that the walk reaches
     // directly, so (W7-53) it needs `T: Eq`.
     entry_ok(
-        "import Eq from std.cmp\nprotocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag[T](Container[T]):\n    item: T\n    fn get(self, i: int) -> T:\n        return self.item\nfn cmp[T](a: Container[T], b: Bag[int]) -> bool:\n    return a == b\nfn flip[T: Eq](a: Bag[T], b: Container[int]) -> bool:\n    return a == b\nfn main():\n    pass\nmain()\n",
+        "import Eq from std.cmp\nprotocol Container[T] {\n    fn get(self, i: int) -> T\n}\nstruct Bag[T](Container[T]) {\n    item: T\n    fn get(self, i: int) -> T {\n        return self.item\n    }\n}\nfn cmp[T](a: Container[T], b: Bag[int]) -> bool {\n    return a == b\n}\nfn flip[T: Eq](a: Bag[T], b: Container[int]) -> bool {\n    return a == b\n}\nfn main() {}\nmain()\n",
     );
 }
 
@@ -1865,23 +1985,23 @@ fn comparable_types_equality_still_ok() {
 /// admitting it would silently answer a different question than `==` does.
 #[test]
 fn atomic_payload_with_eq_rejected() {
-    let decl = "import std.concurrency\nimport Eq from std.cmp\nstruct P(Eq):\n    x: int\n    fn eq(self, other: P) -> bool:\n        return true\n";
+    let decl = "import std.concurrency\nimport Eq from std.cmp\nstruct P(Eq) {\n    x: int\n    fn eq(self, other: P) -> bool {\n        return true\n    }\n}\n";
     entry_rejects(
         &format!(
-            "import Atomic from std.concurrency\n{decl}fn main():\n    a := Atomic(P(1))\n    print(a.load().x)\nmain()\n"
+            "import Atomic from std.concurrency\n{decl}fn main() {{\n    a := Atomic(P(1))\n    print(a.load().x)\n}}\nmain()\n"
         ),
         "Atomic[P] payload",
     );
     entry_rejects(
         &format!(
-            "import Atomic from std.concurrency\n{decl}fn hold(a: Atomic[P]):\n    print(a.load().x)\nfn main():\n    pass\nmain()\n"
+            "import Atomic from std.concurrency\n{decl}fn hold(a: Atomic[P]) {{\n    print(a.load().x)\n}}\nfn main() {{}}\nmain()\n"
         ),
         "Atomic[P] payload",
     );
     // BOUNDARY: the payloads that DON'T define `eq` stay legal — scalars (whose `Eq` is intrinsic and
     // IS structural equality) and a struct without an `eq` method.
     entry_ok(
-        "import Atomic from std.concurrency\nstruct Q:\n    x: int\nfn main():\n    a := Atomic(1)\n    b := Atomic(\"s\")\n    c := Atomic(Q(1))\n    print(a.load() + c.load().x)\n    print(b.load())\nmain()\n",
+        "import Atomic from std.concurrency\nstruct Q {\n    x: int\n}\nfn main() {\n    a := Atomic(1)\n    b := Atomic(\"s\")\n    c := Atomic(Q(1))\n    print(a.load() + c.load().x)\n    print(b.load())\n}\nmain()\n",
     );
 }
 
@@ -1890,7 +2010,7 @@ fn atomic_payload_with_eq_rejected() {
 /// pointers; it reverses TICKET-144's refusal). The answers are pinned in `tests/method_set_grid.rs`.
 #[test]
 fn atomic_cas_on_fn_payload_follows_eq() {
-    let decl = "import std.concurrency\nfn one() -> int:\n    return 1\nstruct H:\n    n: int\n    f: fn() -> int\n";
+    let decl = "import std.concurrency\nfn one() -> int {\n    return 1\n}\nstruct H {\n    n: int\n    f: fn() -> int\n}\n";
     for main in [
         "    a := Atomic[fn() -> int](one)\n    print(a.cas(a.load(), one))\n",
         "    a := Atomic(H(1, one))\n    print(a.cas(a.load(), H(2, one)))\n",
@@ -1898,11 +2018,11 @@ fn atomic_cas_on_fn_payload_follows_eq() {
         "    a := Atomic(ord)\n    print(a.cas(a.load(), ord))\n",
     ] {
         entry_ok(&format!(
-            "import Atomic from std.concurrency\n{decl}fn main():\n{main}main()\n"
+            "import Atomic from std.concurrency\n{decl}fn main() {{\n{main}}}\nmain()\n"
         ));
     }
     entry_ok(
-        "import Atomic from std.concurrency\nimport std.math\nfn main():\n    a := Atomic(math.sqrt)\n    print(a.cas(a.load(), math.sqrt))\nmain()\n",
+        "import Atomic from std.concurrency\nimport std.math\nfn main() {\n    a := Atomic(math.sqrt)\n    print(a.cas(a.load(), math.sqrt))\n}\nmain()\n",
     );
 }
 
@@ -1914,7 +2034,7 @@ fn atomic_cas_on_fn_payload_follows_eq() {
 /// the compare (`vm/netio.rs`). M23 adversarial review, CRITICAL 2.
 #[test]
 fn atomic_payload_reaching_a_nested_eq_rejected() {
-    let decl = "import std.concurrency\nimport Eq from std.cmp\nstruct P(Eq):\n    x: int\n    fn eq(self, other: P) -> bool:\n        return true\nstruct W:\n    p: P\nenum E:\n    Has(P)\n    Nope\n";
+    let decl = "import std.concurrency\nimport Eq from std.cmp\nstruct P(Eq) {\n    x: int\n    fn eq(self, other: P) -> bool {\n        return true\n    }\n}\nstruct W {\n    p: P\n}\nenum E {\n    Has(P)\n    Nope\n}\n";
     for (payload, rendered) in [
         ("[P(1)]", "Atomic[List[P]]"),
         ("[[P(1)]]", "Atomic[List[List[P]]]"),
@@ -1926,7 +2046,7 @@ fn atomic_payload_reaching_a_nested_eq_rejected() {
     ] {
         entry_rejects(
             &format!(
-                "import Atomic from std.concurrency\n{decl}fn main():\n    a := Atomic({payload})\n    print(a.load())\nmain()\n"
+                "import Atomic from std.concurrency\n{decl}fn main() {{\n    a := Atomic({payload})\n    print(a.load())\n}}\nmain()\n"
             ),
             rendered,
         );
@@ -1934,7 +2054,7 @@ fn atomic_payload_reaching_a_nested_eq_rejected() {
     // BOUNDARY: the same shapes over an `eq`-free element stay legal — the walk must reject on
     // REACHING an `eq`, not on being a container. A self-referential struct must also terminate.
     entry_ok(
-        "import Atomic from std.concurrency\nstruct Q:\n    x: int\nstruct Node:\n    v: int\n    next: List[Node]\nfn main():\n    a := Atomic([1, 2])\n    b := Atomic({\"k\": [Q(1)]})\n    c := Atomic((1, \"x\"))\n    d := Atomic(Node(1, []))\n    print(a.load().len() + b.load().len() + d.load().v)\n    print(c.load())\nmain()\n",
+        "import Atomic from std.concurrency\nstruct Q {\n    x: int\n}\nstruct Node {\n    v: int\n    next: List[Node]\n}\nfn main() {\n    a := Atomic([1, 2])\n    b := Atomic({\"k\": [Q(1)]})\n    c := Atomic((1, \"x\"))\n    d := Atomic(Node(1, []))\n    print(a.load().len() + b.load().len() + d.load().v)\n    print(c.load())\n}\nmain()\n",
     );
 }
 
@@ -1944,7 +2064,7 @@ fn atomic_payload_reaching_a_nested_eq_rejected() {
 fn type_alias_transparent_ok() {
     // UserId ≡ int: usable interchangeably in annotations and calls.
     ok(
-        "type UserId = int\nfn double(n: int) -> int:\n    return n * 2\nid: UserId = 5\nx: int = id\ny := double(id)\n",
+        "type UserId = int\nfn double(n: int) -> int {\n    return n * 2\n}\nid: UserId = 5\nx: int = id\ny := double(id)\n",
     );
 }
 
@@ -1968,567 +2088,21 @@ fn type_alias_redeclared_rejected() {
     rejects("type T1 = int\ntype T1 = str\n", "already defined");
 }
 
-// ----- generic structs (G2) -----
-
-const PAIR: &str = "\
-struct Pair[A, B]:
-    first: A
-    second: B
-    fn left(self) -> A:
-        return self.first
-";
-
-#[test]
-fn generic_struct_field_type_substituted() {
-    // first is A=int; assigning it to a str binding must be rejected.
-    rejects(
-        &format!("{PAIR}p := Pair(1, \"x\")\nn: str = p.first\n"),
-        "cannot assign int",
-    );
-}
-
-#[test]
-fn generic_struct_construction_and_field_ok() {
-    ok(&format!(
-        "{PAIR}p := Pair(1, \"x\")\nn: int = p.first\ns: str = p.second\n"
-    ));
-}
-
-#[test]
-fn generic_struct_method_return_substituted() {
-    ok(&format!("{PAIR}p := Pair(7, \"x\")\nn: int = p.left()\n"));
-    rejects(
-        &format!("{PAIR}p := Pair(7, \"x\")\nn: str = p.left()\n"),
-        "cannot assign int",
-    );
-}
-
-#[test]
-fn generic_struct_explicit_type_args_ok() {
-    ok(&format!("{PAIR}p: Pair[str, int] = Pair(\"k\", 9)\n"));
-}
-
-#[test]
-fn generic_struct_wrong_arity_rejected() {
-    rejects(
-        &format!("{PAIR}p: Pair[int] = Pair(1, 2)\n"),
-        "expects 2 type argument(s)",
-    );
-}
-
-#[test]
-fn generic_struct_method_arg_checked_against_type_arg() {
-    let src = "\
-struct Box[T]:
-    val: T
-    fn set(self, x: T) -> T:
-        return x
-b := Box(5)
-y := b.set(\"nope\")
-";
-    rejects(src, "expected int");
-}
-
-#[test]
-fn generic_struct_method_arg_ok() {
-    let src = "\
-struct Box[T]:
-    val: T
-    fn set(self, x: T) -> T:
-        return x
-b := Box(5)
-y := b.set(9)
-";
-    ok(src);
-}
-
-// ----- method-level type parameters (F1) -----
-
-// A method introducing its own fresh `[U]` beyond the struct's `[T]`.
-const BOXMAP: &str = "\
-struct Box[T]:
-    v: T
-    fn map_to[U](self, f: fn(T) -> U) -> U:
-        return f(self.v)
-";
-
-#[test]
-fn method_type_param_inferred_from_closure_ok() {
-    // U is inferred from the closure's return type (str); the call type-checks and yields str.
-    ok(&format!(
-        "{BOXMAP}b := Box(5)\ns: str = b.map_to(fn(x: int) -> str: \"n{{x}}\")\n"
-    ));
-}
-
-#[test]
-fn method_type_param_result_type_substituted() {
-    // U=str, so binding the result to an int must be rejected (proves U flowed into the return).
-    rejects(
-        &format!("{BOXMAP}b := Box(5)\nn: int = b.map_to(fn(x: int) -> str: \"n{{x}}\")\n"),
-        "cannot assign str",
-    );
-}
-
-#[test]
-fn method_type_param_bound_satisfied_ok() {
-    let src = "\
-import Comparable from std.cmp
-struct Box[T]:
-    v: T
-    fn biggest[U: Comparable](self, a: U, b: U) -> U:
-        if a < b:
-            return b
-        return a
-b := Box(0)
-r: int = b.biggest(3, 7)
-";
-    ok(src);
-}
-
-#[test]
-fn method_type_param_bound_enforced() {
-    // U: Comparable, but Plain isn't Comparable — the method bound must be enforced at the call.
-    let src = "\
-import Comparable from std.cmp
-struct Plain:
-    n: int
-struct Box[T]:
-    v: T
-    fn biggest[U: Comparable](self, a: U, b: U) -> U:
-        if a < b:
-            return b
-        return a
-b := Box(0)
-r := b.biggest(Plain(1), Plain(2))
-";
-    rejects(src, "does not satisfy Comparable");
-}
-
-#[test]
-fn method_type_param_arity_checked() {
-    let src = "\
-struct Box[T]:
-    v: T
-    fn one[U](self, a: U) -> U:
-        return a
-b := Box(0)
-r := b.one(1, 2)
-";
-    rejects(src, "expects");
-}
-
-#[test]
-fn method_type_param_shadowing_struct_param_rejected() {
-    // A method type param reusing the struct's `T` is a confusing double-binding — reject it.
-    let src = "\
-struct Box[T]:
-    v: T
-    fn weird[T](self, x: T) -> T:
-        return x
-";
-    rejects(src, "shadows");
-}
-
-// ----- user-defined parameterized protocols (F3, concrete-arg bounds) -----
-
-// A user protocol with its own type param `T`, plus a struct conforming at `Container[int]`.
-const CONTAINER: &str = "\
-protocol Container[T]:
-    fn get(self, i: int) -> T
-    fn put(self, x: T)
-struct IntBox(Container[int]):
-    items: List[int]
-    fn get(self, i: int) -> int:
-        return self.items[i]
-    fn put(self, x: int):
-        self.items.push(x)
-";
-
-#[test]
-fn param_protocol_decl_ok() {
-    ok("protocol Container[T]:\n    fn get(self, i: int) -> T\n");
-}
-
-#[test]
-fn param_protocol_bound_conformance_ok() {
-    // IntBox satisfies Container[int] (T substituted to int), so first(b) type-checks.
-    let src = format!(
-        "{CONTAINER}fn first[X: Container[int]](c: X) -> int:\n    return c.get(0)\nb := IntBox([10, 20])\nn: int = first(b)\n"
-    );
-    ok(&src);
-}
-
-#[test]
-fn param_protocol_body_return_substituted() {
-    // Inside `first`, `c.get(0)` is `T` = int (from the bound's arg). Returning it as str is wrong.
-    let src =
-        format!("{CONTAINER}fn first[X: Container[int]](c: X) -> str:\n    return c.get(0)\n");
-    rejects(&src, "int");
-}
-
-#[test]
-fn param_protocol_bound_arity_mismatch_rejected() {
-    // Container takes one type argument; a bare `Container` bound is an arity error.
-    let src = format!("{CONTAINER}fn first[X: Container](c: X) -> int:\n    return c.get(0)\n");
-    rejects(&src, "type argument");
-}
-
-#[test]
-fn param_protocol_missing_method_rejected() {
-    // A struct missing `put` does not satisfy Container[int].
-    let src = "\
-protocol Container[T]:
-    fn get(self, i: int) -> T
-    fn put(self, x: T)
-struct Half:
-    items: List[int]
-    fn get(self, i: int) -> int:
-        return self.items[i]
-fn first[X: Container[int]](c: X) -> int:
-    return c.get(0)
-b := Half([1])
-n := first(b)
-";
-    rejects(src, "does not satisfy Container");
-}
-
-#[test]
-fn param_protocol_wrong_substituted_signature_rejected() {
-    // `get` returns str, but Container[int] requires it return int.
-    let src = "\
-protocol Container[T]:
-    fn get(self, i: int) -> T
-struct StrBox:
-    items: List[str]
-    fn get(self, i: int) -> str:
-        return self.items[i]
-fn first[X: Container[int]](c: X) -> int:
-    return 0
-b := StrBox([\"a\"])
-n := first(b)
-";
-    rejects(src, "does not satisfy Container");
-}
-
-#[test]
-fn param_protocol_forwarding_wrong_arg_rejected() {
-    // Review-panel CRITICAL: forwarding a `Container[str]` value into a `Container[int]` bound must
-    // be rejected — the bound's type args have to match, not just the protocol name.
-    let src = "\
-protocol Container[T]:
-    fn get(self, i: int) -> T
-    fn size(self) -> int
-struct StrBox(Container[str]):
-    items: List[str]
-    fn get(self, i: int) -> str:
-        return self.items[i]
-    fn size(self) -> int:
-        return self.items.len()
-fn total[X: Container[int]](c: X) -> int:
-    return c.size()
-fn forward[Y: Container[str]](c: Y) -> int:
-    return total(c)
-n := forward(StrBox([\"a\"]))
-";
-    rejects(src, "does not satisfy Container");
-}
-
-#[test]
-fn param_protocol_forwarding_matching_arg_ok() {
-    // The same forward with matching args (`Container[int]` → `Container[int]`) must still be accepted.
-    let src = "\
-protocol Container[T]:
-    fn get(self, i: int) -> T
-    fn size(self) -> int
-struct IntBox(Container[int]):
-    items: List[int]
-    fn get(self, i: int) -> int:
-        return self.items[i]
-    fn size(self) -> int:
-        return self.items.len()
-fn total[X: Container[int]](c: X) -> int:
-    return c.size()
-fn forward[Y: Container[int]](c: Y) -> int:
-    return total(c)
-n := forward(IntBox([1]))
-";
-    ok(src);
-}
-
-#[test]
-fn generic_method_without_receiver_rejected() {
-    // Review-panel IMPORTANT: a method whose first param isn't a receiver must NOT silently bind the
-    // receiver to the first declared param. Under the "no self ⇒ static" rule, a no-`self` method is
-    // a STATIC method — calling it on an INSTANCE (`b.ident()`) is rejected (it is reached only as
-    // `Box.ident(...)`). (`ident` here also declares its own `[U]`, but the instance-call rejection
-    // fires first.)
-    let src = "\
-struct Box[T]:
-    v: T
-    fn ident[U]() -> U:
-        pass
-b := Box(5)
-r := b.ident()
-";
-    rejects(src, "is a static method");
-}
-
-#[test]
-fn param_protocol_as_value_type_accepted() {
-    // A parameterized protocol is now a first-class value/annotation type (Q1). The carried arg is
-    // witnessed at every store/pass boundary; a method returning the protocol's param recovers to the
-    // carried concrete type (`c.get(0)` on a `Container[int]` yields `int`).
-    let src = "\
-protocol Container[T]:
-    fn get(self, i: int) -> T
-fn good(c: Container[int]) -> int:
-    return c.get(0)
-";
-    ok(src);
-}
-
-// ----- review-panel regressions (G1/G2) -----
-
-#[test]
-fn bounded_type_param_forwards_to_bounded_call_ok() {
-    // Review #1: a `T: Comparable` value must satisfy Comparable when forwarded to another
-    // `[U: Comparable]` call (generic composition).
-    let src = "\
-import Comparable from std.cmp
-fn max[T: Comparable](a: T, b: T) -> T:
-    if a < b:
-        return b
-    return a
-fn pick[T: Comparable](a: T, b: T) -> T:
-    return max(a, b)
-print(pick(3, 7))
-";
-    ok(src);
-}
-
-#[test]
-fn generic_struct_bound_enforced_at_construction() {
-    // Review C1: a struct type-param bound must be enforced, not just on generic fns.
-    let src = "\
-import Comparable from std.cmp
-struct Plain:
-    n: int
-struct Box[T: Comparable]:
-    a: T
-b := Box(Plain(1))
-";
-    rejects(src, "does not satisfy Comparable");
-}
-
-#[test]
-fn generic_struct_bound_enforced_on_explicit_type_arg() {
-    let src = "\
-import Comparable from std.cmp
-struct Plain:
-    n: int
-struct Box[T: Comparable]:
-    a: T
-b: Box[Plain] = Box(Plain(1))
-";
-    rejects(src, "does not satisfy Comparable");
-}
-
-#[test]
-fn generic_struct_bound_satisfied_ok() {
-    let src = "\
-import Comparable from std.cmp
-struct Box[T: Comparable]:
-    a: T
-b := Box(5)
-c: Box[str] = Box(\"hi\")
-";
-    ok(src);
-}
-
-#[test]
-fn type_param_shadows_same_named_struct() {
-    // Review I2: an in-scope type parameter shadows a same-named type.
-    let src = "\
-struct T:
-    n: int
-fn id[T](x: T) -> T:
-    return x
-y := id(5)
-";
-    ok(src);
-}
-
-#[test]
-fn bare_generic_struct_without_args_rejected() {
-    // Review I3: using a generic struct as a type without its arguments is an error.
-    let src = "\
-struct Box[T]:
-    v: T
-fn unwrap(b: Box) -> int:
-    return 0
-";
-    rejects(src, "expects 1 type argument(s), got 0");
-}
-
-// ----- generic enums (type-erased) -----
-
-/// A generic binary tree, the workhorse fixture for the generic-enum tests.
-const TREE: &str = "\
-enum Tree[T]:
-    Leaf
-    Node(T, Tree[T], Tree[T])
-";
-
-#[test]
-fn generic_enum_construction_infers_type_arg_ok() {
-    // Node(1, Leaf, Leaf) infers T=int; the value flows into a `Tree[int]` slot.
-    ok(&format!(
-        "{TREE}t: Tree[int] = Tree.Node(1, Tree.Leaf, Tree.Leaf)\n"
-    ));
-}
-
-#[test]
-fn generic_enum_construction_type_mismatch_rejected() {
-    // First payload is T; an int and a str in the two Node arms can't both be T.
-    rejects(
-        &format!("{TREE}t := Tree.Node(1, Tree.Node(\"x\", Tree.Leaf, Tree.Leaf), Tree.Leaf)\n"),
-        "expected",
-    );
-}
-
-#[test]
-fn generic_enum_annotation_arg_mismatch_rejected() {
-    // A Tree[str] slot can't hold a Node whose payload infers T=int.
-    rejects(
-        &format!("{TREE}t: Tree[str] = Tree.Node(1, Tree.Leaf, Tree.Leaf)\n"),
-        "cannot assign",
-    );
-}
-
-#[test]
-fn generic_enum_match_substitutes_payload_ok() {
-    // The `v` bound by `Node(v, ...)` of a `Tree[int]` is int.
-    let src = format!(
-        "{TREE}fn first(t: Tree[int]) -> int:\n    match t:\n        Tree.Leaf: return 0\n        Tree.Node(v, l, r): return v\n"
-    );
-    ok(&src);
-}
-
-#[test]
-fn generic_enum_match_payload_type_enforced() {
-    // The `v` bound by `Node(v, ...)` of a `Tree[int]` is int, not str.
-    let src = format!(
-        "{TREE}fn bad(t: Tree[int]):\n    match t:\n        Tree.Leaf: print(\"l\")\n        Tree.Node(v, l, r):\n            s: str = v\n"
-    );
-    rejects(&src, "cannot assign int");
-}
-
-#[test]
-fn generic_enum_wrong_arity_rejected() {
-    rejects(
-        &format!("{TREE}t: Tree[int, str] = Tree.Leaf\n"),
-        "expects 1 type argument(s)",
-    );
-}
-
-#[test]
-fn bare_generic_enum_without_args_rejected() {
-    rejects(
-        &format!("{TREE}fn f(t: Tree) -> int:\n    return 0\n"),
-        "expects 1 type argument(s), got 0",
-    );
-}
-
-#[test]
-fn generic_enum_multi_param_ok() {
-    let src = "\
-enum Either[A, B]:
-    Left(A)
-    Right(B)
-fn fst(e: Either[int, str]) -> int:
-    match e:
-        Either.Left(a): return a
-        Either.Right(b): return 0
-";
-    ok(src);
-}
-
-#[test]
-fn generic_enum_nested_self_referential_ok() {
-    // Cons holds T and a nested LinkedList[T]? — the payload references the enum's own param.
-    let src = "\
-enum LinkedList[T]:
-    Nil
-    Cons(T, LinkedList[T]?)
-fn len(l: LinkedList[int]) -> int:
-    match l:
-        LinkedList.Nil: return 0
-        LinkedList.Cons(h, t): return 1
-";
-    ok(src);
-}
-
-#[test]
-fn generic_enum_bound_enforced_at_construction() {
-    let src = "\
-import Comparable from std.cmp
-struct Plain:
-    n: int
-enum Box[T: Comparable]:
-    Empty
-    Has(T)
-b := Box.Has(Plain(1))
-";
-    rejects(src, "does not satisfy Comparable");
-}
-
-#[test]
-fn generic_enum_bound_satisfied_ok() {
-    let src = "\
-import Comparable from std.cmp
-enum Box[T: Comparable]:
-    Empty
-    Has(T)
-b: Box[int] = Box.Has(5)
-";
-    ok(src);
-}
-
-#[test]
-fn generic_enum_unknown_bound_rejected() {
-    rejects(
-        "enum Box[T: Nope]:\n    Has(T)\n",
-        "unknown protocol 'Nope'",
-    );
-}
-
-#[test]
-fn struct_and_enum_sharing_a_name_rejected() {
-    // Review (Solidity lens): a struct and enum with the same name both registered silently,
-    // the enum shadowed; with the merged `Name[args]` Display this surfaced as a nonsense
-    // "cannot assign Foo[int] to … Foo[int]". Must be a clean "already defined" instead.
-    rejects(
-        "struct Foo:\n    n: int\nenum Foo:\n    A\n",
-        "type 'Foo' is already defined",
-    );
-    rejects(
-        "enum Bar:\n    A\nstruct Bar:\n    n: int\n",
-        "type 'Bar' is already defined",
-    );
-}
-
 // ----- sort() widened to Comparable (G3) -----
 
 #[test]
 fn sort_on_comparable_struct_list_ok() {
     let src = "\
 import Comparable, Eq from std.cmp
-struct P(Comparable, Eq):
+struct P(Comparable, Eq) {
     n: int
-    fn compare(self, other: P) -> int:
+    fn compare(self, other: P) -> int {
         return self.n - other.n
-    fn eq(self, other: P) -> bool:
+    }
+    fn eq(self, other: P) -> bool {
         return self.n == other.n
+    }
+}
 xs := [P(2), P(1)]
 xs.sort()
 ";
@@ -2557,13 +2131,15 @@ xs.sort()
 fn ordering_on_a_compare_only_struct_is_allowed() {
     ok("\
 import Comparable from std.cmp
-struct Ver(Comparable):
+struct Ver(Comparable) {
     maj: int
-    fn compare(self, other: Ver) -> int:
+    fn compare(self, other: Ver) -> int {
         return self.maj - other.maj
+    }
+}
 print(Ver(1) < Ver(2))
 ");
-    let errs = check_src("struct P:\n    n: int\nprint(P(1) < P(2))\n");
+    let errs = check_src("struct P {\n    n: int\n}\nprint(P(1) < P(2))\n");
     assert!(
         errs.iter().any(|e| e.message == "cannot compare P and P"),
         "a comparator-less type must keep the bare wording, got: {errs:?}"
@@ -2575,29 +2151,38 @@ print(Ver(1) < Ver(2))
 fn comparable_bound_on_a_compare_only_struct_is_allowed() {
     ok("\
 import Comparable from std.cmp
-struct Ver(Comparable):
+struct Ver(Comparable) {
     maj: int
-    fn compare(self, other: Ver) -> int:
+    fn compare(self, other: Ver) -> int {
         return self.maj - other.maj
-fn mx[T: Comparable](a: T, b: T) -> T:
-    if a < b:
+    }
+}
+fn mx[T: Comparable](a: T, b: T) -> T {
+    if a < b {
         return b
+    }
     return a
+}
 print(mx(Ver(1), Ver(2)))
 ");
     // …and transitively through a user protocol that EMBEDS `Comparable`.
     ok("\
 import Comparable from std.cmp
-protocol Ord2(Comparable):
+protocol Ord2(Comparable) {
     fn tag(self) -> str
-struct Ver(Comparable, Ord2):
+}
+struct Ver(Comparable, Ord2) {
     maj: int
-    fn compare(self, other: Ver) -> int:
+    fn compare(self, other: Ver) -> int {
         return self.maj - other.maj
-    fn tag(self) -> str:
+    }
+    fn tag(self) -> str {
         return \"v\"
-fn u[T: Ord2](a: T) -> int:
+    }
+}
+fn u[T: Ord2](a: T) -> int {
     return 0
+}
 print(u(Ver(1)))
 ");
 }
@@ -2618,10 +2203,12 @@ fn comparable_bound_hint_does_not_over_fire() {
     bare(
         "\
 import Comparable from std.cmp
-struct Ver:
+struct Ver {
     maj: int
-fn mx[T: Comparable](a: T, b: T) -> T:
+}
+fn mx[T: Comparable](a: T, b: T) -> T {
     return a
+}
 print(mx(Ver(1), Ver(2)))
 ",
         "type Ver does not satisfy Comparable (Ver does not list Comparable; add it: `struct Ver(Comparable):`)",
@@ -2630,25 +2217,32 @@ print(mx(Ver(1), Ver(2)))
     // this used to be the "not the ratchet, keep it bare" control and is now simply legal code.
     ok("\
 import Eq, Comparable from std.cmp
-struct Ver(Comparable):
+struct Ver(Comparable) {
     maj: int
-    fn compare(self, other: Ver) -> int:
+    fn compare(self, other: Ver) -> int {
         return self.maj - other.maj
-fn u[T: Eq](a: T, b: T) -> bool:
+    }
+}
+fn u[T: Eq](a: T, b: T) -> bool {
     return a == b
+}
 print(u(Ver(1), Ver(2)))
 ");
     // (3) A user protocol requiring only `compare` — no `Eq` anywhere, so the message stays bare.
     bare(
         "\
-protocol MyCmp:
+protocol MyCmp {
     fn compare(self, other: Self) -> int
-struct Ver:
+}
+struct Ver {
     maj: int
-    fn compare(self, other: Ver) -> str:
+    fn compare(self, other: Ver) -> str {
         return \"x\"
-fn u[T: MyCmp](a: T) -> int:
+    }
+}
+fn u[T: MyCmp](a: T) -> int {
     return 0
+}
 print(u(Ver(1)))
 ",
         "type Ver does not satisfy MyCmp (Ver does not list MyCmp; add it: `struct Ver(MyCmp):`)",
@@ -2658,8 +2252,9 @@ print(u(Ver(1)))
 #[test]
 fn sort_on_non_comparable_struct_list_rejected() {
     let src = "\
-struct P:
+struct P {
     n: int
+}
 xs := [P(2), P(1)]
 xs.sort()
 ";
@@ -2685,10 +2280,12 @@ fn user_fn_where_bound_enforced_at_call_site() {
     // `where T: Comparable` merges into the `[T]` param's bounds; a non-Comparable arg is rejected.
     let src = "\
 import Comparable from std.cmp
-struct Q:
+struct Q {
     n: int
-fn needs_cmp[T](x: T) where T: Comparable:
+}
+fn needs_cmp[T](x: T) where T: Comparable {
     y := x
+}
 q := Q(1)
 needs_cmp(q)
 ";
@@ -2698,7 +2295,7 @@ needs_cmp(q)
 #[test]
 fn user_fn_where_bound_accepts_comparable_arg() {
     ok(
-        "import Comparable from std.cmp\nfn needs_cmp[T](x: T) where T: Comparable:\n    y := x\nneeds_cmp(5)\n",
+        "import Comparable from std.cmp\nfn needs_cmp[T](x: T) where T: Comparable {\n    y := x\n}\nneeds_cmp(5)\n",
     );
 }
 
@@ -2707,14 +2304,14 @@ fn user_fn_where_bound_used_inside_body() {
     // A `where`-bounded param may use the bounded operation in the body (`<` needs Comparable) —
     // proves the merge feeds the in-scope bound set, not just call-site enforcement.
     ok(
-        "import Comparable from std.cmp\nfn pick[T](a: T, b: T) -> T where T: Comparable:\n    if a < b:\n        return b\n    return a\nx := pick(1, 2)\n",
+        "import Comparable from std.cmp\nfn pick[T](a: T, b: T) -> T where T: Comparable {\n    if a < b {\n        return b\n    }\n    return a\n}\nx := pick(1, 2)\n",
     );
 }
 
 #[test]
 fn user_fn_where_names_unknown_param_rejected() {
     rejects(
-        "import Comparable from std.cmp\nfn bad[T]() where Q: Comparable:\n    y := 1\n",
+        "import Comparable from std.cmp\nfn bad[T]() where Q: Comparable {\n    y := 1\n}\n",
         "unknown type parameter 'Q' in where-clause",
     );
 }
@@ -2725,8 +2322,9 @@ fn user_fn_where_bound_duplicating_decl_bound_reports_once() {
     // a failing call emits the diagnostic exactly ONCE, not once per duplicated bound.
     let src = "\
 import Comparable from std.cmp
-fn f[T: Comparable](x: T) -> int where T: Comparable:
+fn f[T: Comparable](x: T) -> int where T: Comparable {
     return 1
+}
 f({1: 2})
 ";
     let n = check_src(src)
@@ -2744,10 +2342,12 @@ fn conditional_method_where_receiver_param_accepted() {
     // `[U]`). This is ACCEPTED (no "unknown type parameter") — it is a conditional method.
     ok("\
 import Comparable from std.cmp
-struct Box[T]:
+struct Box[T] {
     val: T
-    fn top(self) -> T where T: Comparable:
+    fn top(self) -> T where T: Comparable {
         return self.val
+    }
+}
 b := Box(5)
 x := b.top()
 ");
@@ -2758,10 +2358,12 @@ fn conditional_method_accepts_comparable_receiver() {
     // int satisfies Comparable → the conditional method is callable.
     ok("\
 import Comparable from std.cmp
-struct Box[T]:
+struct Box[T] {
     val: T
-    fn top(self) -> T where T: Comparable:
+    fn top(self) -> T where T: Comparable {
         return self.val
+    }
+}
 b := Box(5)
 print(b.top())
 ");
@@ -2774,12 +2376,15 @@ fn conditional_method_rejects_non_comparable_receiver() {
     rejects(
         "\
 import Comparable from std.cmp
-struct Q:
+struct Q {
     n: int
-struct Box[T]:
+}
+struct Box[T] {
     val: T
-    fn top(self) -> T where T: Comparable:
+    fn top(self) -> T where T: Comparable {
         return self.val
+    }
+}
 b := Box(Q(1))
 x := b.top()
 ",
@@ -2798,19 +2403,24 @@ fn conditional_method_operator_dispatch_enforces_receiver_bound() {
         format!(
             "\
 import Comparable, Eq from std.cmp
-struct Q:
+struct Q {{
     n: int
-struct Box[T](Comparable, Eq):
+}}
+struct Box[T](Comparable, Eq) {{
     val: T
     # BOUND-ENFORCEMENT STUB, not a model comparator: it answers 0 for `greater` as well as
     # `equal`, so no `eq` can literally agree with it. The test only exercises `<`; `eq` reads the
     # intent (compare by `val`). Don't copy this shape into real code.
-    fn compare(self, other: Box[T]) -> int where T: Comparable:
-        if self.val < other.val:
+    fn compare(self, other: Box[T]) -> int where T: Comparable {{
+        if self.val < other.val {{
             return -1
+        }}
         return 0
-    fn eq(self, other: Box[T]) -> bool where T: Eq:
+    }}
+    fn eq(self, other: Box[T]) -> bool where T: Eq {{
         return self.val == other.val
+    }}
+}}
 a := Box({val})
 b := Box({val})
 {op}
@@ -2832,16 +2442,21 @@ fn conditional_method_as_generic_bound_arg_enforces() {
         format!(
             "\
 import Comparable, Eq from std.cmp
-struct Q:
+struct Q {{
     n: int
-struct Box[T](Comparable, Eq):
+}}
+struct Box[T](Comparable, Eq) {{
     val: T
-    fn compare(self, other: Box[T]) -> int where T: Comparable:
+    fn compare(self, other: Box[T]) -> int where T: Comparable {{
         return 0
-    fn eq(self, other: Box[T]) -> bool:
+    }}
+    fn eq(self, other: Box[T]) -> bool {{
         return true
-fn need_cmp[U: Comparable](x: U) -> U:
+    }}
+}}
+fn need_cmp[U: Comparable](x: U) -> U {{
     return x
+}}
 y := need_cmp(Box({val}))
 "
         )
@@ -2856,24 +2471,29 @@ fn conditional_method_enum_where_receiver_param() {
     // non-Comparable one.
     ok("\
 import Comparable from std.cmp
-enum Opt[T]:
+enum Opt[T] {
     Some(T)
     Nothing
-    fn peek(self) -> int where T: Comparable:
+    fn peek(self) -> int where T: Comparable {
         return 1
+    }
+}
 o := Opt.Some(5)
 x := o.peek()
 ");
     rejects(
         "\
 import Comparable from std.cmp
-struct Q:
+struct Q {
     n: int
-enum Opt[T]:
+}
+enum Opt[T] {
     Some(T)
     Nothing
-    fn peek(self) -> int where T: Comparable:
+    fn peek(self) -> int where T: Comparable {
         return 1
+    }
+}
 o := Opt.Some(Q(1))
 x := o.peek()
 ",
@@ -2888,22 +2508,27 @@ fn conditional_method_own_u_param_where_still_merges() {
     // receiver-bound diversion).
     ok("\
 import Comparable from std.cmp
-struct Box[T]:
+struct Box[T] {
     val: T
-    fn cmp[U](self, other: U) -> int where U: Comparable:
+    fn cmp[U](self, other: U) -> int where U: Comparable {
         return 1
+    }
+}
 b := Box(5)
 x := b.cmp(3)
 ");
     rejects(
         "\
 import Comparable from std.cmp
-struct Q:
+struct Q {
     n: int
-struct Box[T]:
+}
+struct Box[T] {
     val: T
-    fn cmp[U](self, other: U) -> int where U: Comparable:
+    fn cmp[U](self, other: U) -> int where U: Comparable {
         return 1
+    }
+}
 b := Box(5)
 x := b.cmp(Q(1))
 ",
@@ -2918,10 +2543,12 @@ fn conditional_method_pinned_receiver_arg_ok() {
     // resolved-but-late arg.
     ok("\
 import Comparable from std.cmp
-struct Box[T]:
+struct Box[T] {
     val: List[T]
-    fn top(self) -> List[T] where T: Comparable:
+    fn top(self) -> List[T] where T: Comparable {
         return self.val
+    }
+}
 b: Box[int] = Box([])
 x := b.top()
 ");
@@ -2934,21 +2561,26 @@ fn conditional_static_method_rejects_non_comparable() {
     // (`infer_static_call`), else a conditional factory silently accepts a non-satisfying type arg.
     ok("\
 import Comparable from std.cmp
-struct Box[T]:
+struct Box[T] {
     val: T
-    fn of(x: T) -> Box[T] where T: Comparable:
+    fn of(x: T) -> Box[T] where T: Comparable {
         return Box(x)
+    }
+}
 b := Box.of(5)
 ");
     rejects(
         "\
 import Comparable from std.cmp
-struct Q:
+struct Q {
     n: int
-struct Box[T]:
+}
+struct Box[T] {
     val: T
-    fn of(x: T) -> Box[T] where T: Comparable:
+    fn of(x: T) -> Box[T] where T: Comparable {
         return Box(x)
+    }
+}
 b := Box.of(Q(1))
 ",
         "does not satisfy Comparable",
@@ -2960,23 +2592,28 @@ fn conditional_static_enum_method_rejects_non_comparable() {
     // Mirror for an enum static factory reached as `Enum.method(...)`.
     ok("\
 import Comparable from std.cmp
-enum Opt[T]:
+enum Opt[T] {
     Some(T)
     Nothing
-    fn build(x: T) -> Opt[T] where T: Comparable:
+    fn build(x: T) -> Opt[T] where T: Comparable {
         return Opt.Some(x)
+    }
+}
 o := Opt.build(5)
 ");
     rejects(
         "\
 import Comparable from std.cmp
-struct Q:
+struct Q {
     n: int
-enum Opt[T]:
+}
+enum Opt[T] {
     Some(T)
     Nothing
-    fn build(x: T) -> Opt[T] where T: Comparable:
+    fn build(x: T) -> Opt[T] where T: Comparable {
         return Opt.Some(x)
+    }
+}
 o := Opt.build(Q(1))
 ",
         "does not satisfy Comparable",
@@ -2990,12 +2627,15 @@ fn conditional_static_method_on_value_single_diagnostic() {
     // bound (the enforcement must fire AFTER the `is_static` rejection, not before).
     let src = "\
 import Comparable from std.cmp
-struct Q:
+struct Q {
     n: int
-struct Box[T]:
+}
+struct Box[T] {
     val: T
-    fn mk(x: T) -> T where T: Comparable:
+    fn mk(x: T) -> T where T: Comparable {
         return x
+    }
+}
 b := Box(Q(1))
 y := b.mk(Q(1))
 ";
@@ -3025,12 +2665,15 @@ fn conditional_method_body_uses_receiver_bound() {
     // never merged into the in-scope enclosing param `T`.
     ok("\
 import Comparable from std.cmp
-struct Box[T]:
+struct Box[T] {
     val: T
-    fn max2(self, other: T) -> T where T: Comparable:
-        if self.val < other:
+    fn max2(self, other: T) -> T where T: Comparable {
+        if self.val < other {
             return other
+        }
         return self.val
+    }
+}
 b := Box(5)
 x := b.max2(3)
 ");
@@ -3042,12 +2685,15 @@ fn conditional_enum_method_body_uses_receiver_bound() {
     // the single fix covers both).
     ok("\
 import Comparable from std.cmp
-enum Wrap[T]:
+enum Wrap[T] {
     V(T)
-    fn bigger(self, a: T, b: T) -> T where T: Comparable:
-        if a < b:
+    fn bigger(self, a: T, b: T) -> T where T: Comparable {
+        if a < b {
             return b
+        }
         return a
+    }
+}
 w := Wrap.V(5)
 x := w.bigger(1, 2)
 ");
@@ -3063,12 +2709,15 @@ fn conditional_static_method_redundant_decl_bound_reports_once() {
     // `fn_sig`.
     let src = "\
 import Comparable from std.cmp
-struct Q:
+struct Q {
     n: int
-struct Box[T: Comparable]:
+}
+struct Box[T: Comparable] {
     val: T
-    fn of(x: T) -> Box[T] where T: Comparable:
+    fn of(x: T) -> Box[T] where T: Comparable {
         return Box(x)
+    }
+}
 b := Box.of(Q(1))
 ";
     let n = check_src(src)
@@ -3086,8 +2735,9 @@ fn sort_where_clause_non_comparable_reports_satisfies_diagnostic() {
     // so the message is the standard `does not satisfy <protocol>` diagnostic (not the retired
     // bespoke `sort() requires …` text) — `Eq`, since Comparable's embed is checked first (M23).
     let src = "\
-struct Q:
+struct Q {
     n: int
+}
 xs := [Q(2), Q(1)]
 xs.sort()
 ";
@@ -3100,7 +2750,7 @@ xs.sort()
 #[test]
 fn add_bound_without_import_is_unknown_name() {
     rejects(
-        "fn f[T: Add](a: T, b: T) -> T:\n    return a + b\nprint(f(1, 2))\n",
+        "fn f[T: Add](a: T, b: T) -> T {\n    return a + b\n}\nprint(f(1, 2))\n",
         "unknown name 'Add'",
     );
 }
@@ -3117,7 +2767,7 @@ fn optional_int_has_no_ordering() {
 fn optional_order_cells(p: &str) -> Vec<(String, &'static str, String)> {
     let mut cells: Vec<(String, &'static str, String)> = Vec::new();
     for op in ["<", "<=", ">", ">="] {
-        let body = format!("fn t(a: {p}?, b: {p}?) -> bool:\n    return a {op} b\n");
+        let body = format!("fn t(a: {p}?, b: {p}?) -> bool {{\n    return a {op} b\n}}\n");
         cells.push((format!("{p}? {op}"), "", body));
     }
     let two = format!("a: {p}?, b: {p}?");
@@ -3129,105 +2779,107 @@ fn optional_order_cells(p: &str) -> Vec<(String, &'static str, String)> {
         (
             "compare",
             none,
-            format!("fn t({two}) -> int:\n    return a.compare(b)\n"),
+            format!("fn t({two}) -> int {{\n    return a.compare(b)\n}}\n"),
         ),
         (
             "sort",
             none,
-            format!("fn t(xs: List[{p}?]):\n    xs.sort()\n"),
+            format!("fn t(xs: List[{p}?]) {{\n    xs.sort()\n}}\n"),
         ),
         (
             "min",
             none,
-            format!("fn t(xs: List[{p}?]):\n    print(xs.min())\n"),
+            format!("fn t(xs: List[{p}?]) {{\n    print(xs.min())\n}}\n"),
         ),
         (
             "max",
             none,
-            format!("fn t(xs: List[{p}?]):\n    print(xs.max())\n"),
+            format!("fn t(xs: List[{p}?]) {{\n    print(xs.max())\n}}\n"),
         ),
         (
             "Comparable bound",
             none,
             format!(
-                "import Comparable from std.cmp\nfn f[T: Comparable](x: T):\n    pass\nfn t(a: {p}?):\n    f(a)\n"
+                "import Comparable from std.cmp\nfn f[T: Comparable](x: T) {{}}\nfn t(a: {p}?) {{\n    f(a)\n}}\n"
             ),
         ),
         (
             "Num bound",
             none,
             format!(
-                "import Num from std.ops\nfn f[T: Num](x: T):\n    pass\nfn t(a: {p}?):\n    f(a)\n"
+                "import Num from std.ops\nfn f[T: Num](x: T) {{}}\nfn t(a: {p}?) {{\n    f(a)\n}}\n"
             ),
         ),
         (
             "tuple",
             none,
-            format!("fn t({two}) -> bool:\n    return (a, 1) < (b, 1)\n"),
+            format!("fn t({two}) -> bool {{\n    return (a, 1) < (b, 1)\n}}\n"),
         ),
         (
             "list",
             none,
-            format!("fn t({two}) -> bool:\n    return [a] < [b]\n"),
+            format!("fn t({two}) -> bool {{\n    return [a] < [b]\n}}\n"),
         ),
         (
             "sort_by_key",
             none,
-            format!("fn t({key}):\n    xs.sort_by_key(f)\n"),
+            format!("fn t({key}) {{\n    xs.sort_by_key(f)\n}}\n"),
         ),
         (
             "min_by",
             none,
-            format!("fn t({key}):\n    print(xs.min_by(f))\n"),
+            format!("fn t({key}) {{\n    print(xs.min_by(f))\n}}\n"),
         ),
         (
             "max_by",
             none,
-            format!("fn t({key}):\n    print(xs.max_by(f))\n"),
+            format!("fn t({key}) {{\n    print(xs.max_by(f))\n}}\n"),
         ),
         (
             "cmp.max",
             cmp,
-            format!("fn t({two}) -> {p}?:\n    return cmp.max(a, b)\n"),
+            format!("fn t({two}) -> {p}? {{\n    return cmp.max(a, b)\n}}\n"),
         ),
         (
             "cmp.min",
             cmp,
-            format!("fn t({two}) -> {p}?:\n    return cmp.min(a, b)\n"),
+            format!("fn t({two}) -> {p}? {{\n    return cmp.min(a, b)\n}}\n"),
         ),
         (
             "cmp.clamp",
             cmp,
-            format!("fn t({two}) -> {p}?:\n    return cmp.clamp(a, a, b)\n"),
+            format!("fn t({two}) -> {p}? {{\n    return cmp.clamp(a, a, b)\n}}\n"),
         ),
         (
             "bisect_left",
             bis,
             format!(
-                "fn t(xs: List[{p}?], a: {p}?) -> int:\n    return bisect.bisect_left(xs, a)\n"
+                "fn t(xs: List[{p}?], a: {p}?) -> int {{\n    return bisect.bisect_left(xs, a)\n}}\n"
             ),
         ),
         (
             "bisect_right",
             bis,
             format!(
-                "fn t(xs: List[{p}?], a: {p}?) -> int:\n    return bisect.bisect_right(xs, a)\n"
+                "fn t(xs: List[{p}?], a: {p}?) -> int {{\n    return bisect.bisect_right(xs, a)\n}}\n"
             ),
         ),
         (
             "bisect",
             bis,
-            format!("fn t(xs: List[{p}?], a: {p}?) -> int:\n    return bisect.bisect(xs, a)\n"),
+            format!(
+                "fn t(xs: List[{p}?], a: {p}?) -> int {{\n    return bisect.bisect(xs, a)\n}}\n"
+            ),
         ),
         (
             "insort_left",
             bis,
-            format!("fn t(xs: List[{p}?], a: {p}?):\n    bisect.insort_left(xs, a)\n"),
+            format!("fn t(xs: List[{p}?], a: {p}?) {{\n    bisect.insort_left(xs, a)\n}}\n"),
         ),
         (
             "insort_right",
             bis,
-            format!("fn t(xs: List[{p}?], a: {p}?):\n    bisect.insort_right(xs, a)\n"),
+            format!("fn t(xs: List[{p}?], a: {p}?) {{\n    bisect.insort_right(xs, a)\n}}\n"),
         ),
     ];
     for (n, imp, body) in rows {
@@ -3242,8 +2894,8 @@ fn optional_order_cells(p: &str) -> Vec<(String, &'static str, String)> {
 #[test]
 fn optional_never_orders_grid() {
     use crate::checker::proto::{INTRINSIC_PROTO_METHODS, RecvKind};
-    let user_struct = "import Comparable, Eq from std.cmp\nstruct S(Comparable, Eq):\n    n: int\n    fn compare(self, other: S) -> int:\n        return self.n - other.n\n    fn eq(self, other: S) -> bool:\n        return self.n == other.n\n";
-    let user_enum = "import Comparable, Eq from std.cmp\nenum E(Comparable, Eq):\n    A\n    B\n    fn compare(self, other: E) -> int:\n        return 0\n    fn eq(self, other: E) -> bool:\n        return true\n";
+    let user_struct = "import Comparable, Eq from std.cmp\nstruct S(Comparable, Eq) {\n    n: int\n    fn compare(self, other: S) -> int {\n        return self.n - other.n\n    }\n    fn eq(self, other: S) -> bool {\n        return self.n == other.n\n    }\n}\n";
+    let user_enum = "import Comparable, Eq from std.cmp\nenum E(Comparable, Eq) {\n    A\n    B\n    fn compare(self, other: E) -> int {\n        return 0\n    }\n    fn eq(self, other: E) -> bool {\n        return true\n    }\n}\n";
     // (payload spelling, declarations the payload needs)
     let mut payloads: Vec<(&str, &str)> = Vec::new();
     for (proto, kind) in INTRINSIC_PROTO_METHODS {
@@ -3303,9 +2955,9 @@ fn optional_never_orders_grid() {
         }
         // Controls: `==` on `P?`, ordering on `P`, ordering a tuple of `P`.
         for body in [
-            format!("fn t(a: {p}?, b: {p}?) -> bool:\n    return a == b\n"),
-            format!("fn t(a: {p}, b: {p}) -> bool:\n    return a < b\n"),
-            format!("fn t(a: {p}, b: {p}) -> bool:\n    return (a, 1) < (b, 1)\n"),
+            format!("fn t(a: {p}?, b: {p}?) -> bool {{\n    return a == b\n}}\n"),
+            format!("fn t(a: {p}, b: {p}) -> bool {{\n    return a < b\n}}\n"),
+            format!("fn t(a: {p}, b: {p}) -> bool {{\n    return (a, 1) < (b, 1)\n}}\n"),
         ] {
             let errs = check_src(&format!("{decls}{body}"));
             if !errs.is_empty() {

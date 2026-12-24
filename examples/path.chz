@@ -4,7 +4,7 @@
 
 import std.path as p
 
-fn main():
+fn main() {
     # is_abs / is_rel
     print(p.is_abs("/usr/bin"))
     print(p.is_abs("usr/bin"))
@@ -40,5 +40,6 @@ fn main():
     print(p.join(["usr", "local", "bin"]))
     print(p.join(["/etc", "passwd"]))
     print(p.join(["a", "", "c"]))
+}
 
 main()

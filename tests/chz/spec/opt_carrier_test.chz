@@ -21,93 +21,121 @@
 import Shared from std.concurrency
 import Into from std.convert
 
-struct MyErr(Error):
+struct MyErr(Error) {
     code: int
-    fn error(self) -> str:
+    fn error(self) -> str {
         return "err {self.code}"
+    }
+}
 
-struct Box:
+struct Box {
     v: int
-    fn get(self) -> int:
+    fn get(self) -> int {
         return self.v
-    fn add(self, n: int) -> int:
+    }
+    fn add(self, n: int) -> int {
         return self.v + n
+    }
     # a default parameter + a named one — `Checker::bind_call` binds these for an optional-chained
     # call too, though the carrier is no longer rewritten into a `Call`
-    fn tag(self, prefix: str = "p", n: int = 1) -> str:
+    fn tag(self, prefix: str = "p", n: int = 1) -> str {
         return "{prefix}{self.v + n}"
-    fn apply(self, f: fn(int) -> int) -> int:
+    }
+    fn apply(self, f: fn(int) -> int) -> int {
         return f(self.v)
+    }
+}
 
-fn sok() -> str!str:
+fn sok() -> str!str {
     return ?"hello"
+}
 
-fn serr() -> str!str:
+fn serr() -> str!str {
     return !"boom"
+}
 
-fn bok() -> Box!MyErr:
+fn bok() -> Box!MyErr {
     return ?Box(10)
+}
 
-fn berr() -> Box!MyErr:
+fn berr() -> Box!MyErr {
     return !MyErr(3)
+}
 
-fn bok_s() -> Box!str:
+fn bok_s() -> Box!str {
     return ?Box(10)
+}
 
 # ---- 1/2: the gap's own repro, both paths, against the spaced spelling ----
 
-fn len_dot() -> int!str:
+fn len_dot() -> int!str {
     return ?(sok()?.len())
+}
 
-fn len_spaced() -> int!str:
+fn len_spaced() -> int!str {
     return ?(sok()? .len())
+}
 
-fn len_dot_err() -> int!str:
+fn len_dot_err() -> int!str {
     return ?(serr()?.len())
+}
 
-fn len_spaced_err() -> int!str:
+fn len_spaced_err() -> int!str {
     return ?(serr()? .len())
+}
 
-test fn result_carrier_ok_path_equals_the_spaced_spelling():
-    match len_dot():
-        ?v: assert v == 5
-        _: assert false, "wrong shape"
+test fn result_carrier_ok_path_equals_the_spaced_spelling() {
+    match len_dot() {
+        ?v { assert v == 5 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{len_dot()}" == "{len_spaced()}", "`?.` and `? .` must agree"
+}
 
-test fn result_carrier_err_path_equals_the_spaced_spelling():
+test fn result_carrier_err_path_equals_the_spaced_spelling() {
     # The error is propagated by the `?`, so the CALLER binds it (a bare top-level an error exits).
     r := len_dot_err()
-    match r:
-        !e: assert e == "boom"
-        _: assert false, "wrong shape"
+    match r {
+        !e { assert e == "boom" }
+        _ { assert false, "wrong shape" }
+    }
     assert "{r}" == "{len_spaced_err()}", "`?.` and `? .` must agree on the Err path"
-    match r:
-        ?_: assert false, "expected Err"
-        !e: assert e == "boom", "payload must survive verbatim, got {e}"
+    match r {
+        ?_ { assert false, "expected Err" }
+        !e { assert e == "boom", "payload must survive verbatim, got {e}" }
+    }
+}
 
 # ---- 3: a `?.` method call WITH arguments ----
 
-fn add_dot() -> int!MyErr:
+fn add_dot() -> int!MyErr {
     return ?(bok()?.add(5))
+}
 
-fn add_spaced() -> int!MyErr:
+fn add_spaced() -> int!MyErr {
     return ?(bok()? .add(5))
+}
 
-fn add_dot_err() -> int!MyErr:
+fn add_dot_err() -> int!MyErr {
     return ?(berr()?.add(5))
+}
 
-fn add_spaced_err() -> int!MyErr:
+fn add_spaced_err() -> int!MyErr {
     return ?(berr()? .add(5))
+}
 
-test fn result_carrier_method_call_with_args():
-    match add_dot():
-        ?v: assert v == 15
-        _: assert false, "wrong shape"
+test fn result_carrier_method_call_with_args() {
+    match add_dot() {
+        ?v { assert v == 15 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{add_dot()}" == "{add_spaced()}"
     assert "{add_dot_err()}" == "{add_spaced_err()}"
-    match add_dot_err():
-        ?_: assert false, "expected Err"
-        !e: assert e.error() == "err 3", "got {e.error()}"
+    match add_dot_err() {
+        ?_ { assert false, "expected Err" }
+        !e { assert e.error() == "err 3", "got {e.error()}" }
+    }
+}
 
 # ---- 4: NAMED args + an OMITTED default, on a `T!E` value AND on a `T?` value ----
 #
@@ -115,150 +143,187 @@ test fn result_carrier_method_call_with_args():
 # because the lowered carrier WAS a `Call` and fell through the desugar walker's tail. The carrier
 # now survives, so `Checker::bind_call` has to bind it explicitly.
 
-fn tag_dot() -> str!MyErr:
+fn tag_dot() -> str!MyErr {
     return ?(bok()?.tag(n=5))
+}
 
-fn tag_spaced() -> str!MyErr:
+fn tag_spaced() -> str!MyErr {
     return ?(bok()? .tag(n=5))
+}
 
-fn tag_dot_both_named() -> str!MyErr:
+fn tag_dot_both_named() -> str!MyErr {
     return ?(bok()?.tag(n=2, prefix="q"))
+}
 
-fn tag_spaced_both_named() -> str!MyErr:
+fn tag_spaced_both_named() -> str!MyErr {
     return ?(bok()? .tag(n=2, prefix="q"))
+}
 
-test fn result_carrier_named_args_and_omitted_default():
+test fn result_carrier_named_args_and_omitted_default() {
     # `prefix` is omitted → its default "p" is filled; `n` is passed by NAME out of position order.
-    match tag_dot():
-        ?v: assert v == "p15"
-        _: assert false, "wrong shape"
+    match tag_dot() {
+        ?v { assert v == "p15" }
+        _ { assert false, "wrong shape" }
+    }
     assert "{tag_dot()}" == "{tag_spaced()}"
     # Both named, and in REVERSE declaration order — the permutation must be rebound positionally.
-    match tag_dot_both_named():
-        ?v: assert v == "q12"
-        _: assert false, "wrong shape"
+    match tag_dot_both_named() {
+        ?v { assert v == "q12" }
+        _ { assert false, "wrong shape" }
+    }
     assert "{tag_dot_both_named()}" == "{tag_spaced_both_named()}"
+}
 
-test fn option_carrier_named_args_and_omitted_default():
+test fn option_carrier_named_args_and_omitted_default() {
     ob: Box? = ?Box(10)
     # a `T?` value mode: the access is applied to the payload and RE-WRAPPED, so the result is a `T?` value.
-    match ob?.tag(n=5):
-        ?v: assert v == "p15"
-        _: assert false, "wrong shape"
-    match ob?.tag(n=2, prefix="q"):
-        ?v: assert v == "q12"
-        _: assert false, "wrong shape"
+    match ob?.tag(n=5) {
+        ?v { assert v == "p15" }
+        _ { assert false, "wrong shape" }
+    }
+    match ob?.tag(n=2, prefix="q") {
+        ?v { assert v == "q12" }
+        _ { assert false, "wrong shape" }
+    }
     none_box: Box? = None
     assert "{none_box?.tag(n=5)}" == "None"
     # …and the hand-written `match` it means is the same value.
-    hand := match ob:
+    hand := match ob {
         ?b: ?b.tag(n=5)
         None: None
+    }
     assert "{ob?.tag(n=5)}" == "{hand}"
+}
 
 # ---- 5: a `T?` value semantics are UNCHANGED ----
 
-struct Inner:
+struct Inner {
     c: int
+}
 
-struct Outer:
+struct Outer {
     b: Inner?
+}
 
-struct Holder:
+struct Holder {
     maybe: int?
+}
 
-test fn option_carrier_some_and_none():
+test fn option_carrier_some_and_none() {
     ob: Box? = ?Box(4)
-    match ob?.v:
-        ?v: assert v == 4
-        _: assert false, "wrong shape"
-    match ob?.get():
-        ?v: assert v == 4
-        _: assert false, "wrong shape"
+    match ob?.v {
+        ?v { assert v == 4 }
+        _ { assert false, "wrong shape" }
+    }
+    match ob?.get() {
+        ?v { assert v == 4 }
+        _ { assert false, "wrong shape" }
+    }
     nb: Box? = None
     assert "{nb?.v}" == "None"
     assert "{nb?.get()}" == "None"
+}
 
-test fn option_carrier_chains():
+test fn option_carrier_chains() {
     o: Outer? = ?Outer(?Inner(7))
-    match o?.b:
-        ?(?v): assert v.c == 7
-        _: assert false, "wrong shape"
+    match o?.b {
+        ?(?v) { assert v.c == 7 }
+        _ { assert false, "wrong shape" }
+    }
     empty: Outer? = ?Outer(None)
-    match empty?.b:
-        ?None: assert true
-        _: assert false, "wrong shape"
+    match empty?.b {
+        ?None { assert true }
+        _ { assert false, "wrong shape" }
+    }
+}
 
-test fn option_of_option_is_not_flattened():
+test fn option_of_option_is_not_flattened() {
     h: Holder? = ?Holder(?1)
     r: int?? = h?.maybe
-    match r:
-        ?(?v): assert v == 1
-        _: assert false, "wrong shape"
+    match r {
+        ?(?v) { assert v == 1 }
+        _ { assert false, "wrong shape" }
+    }
     n: Holder? = ?Holder(None)
-    match n?.maybe:
-        ?None: assert true
-        _: assert false, "wrong shape"
+    match n?.maybe {
+        ?None { assert true }
+        _ { assert false, "wrong shape" }
+    }
+}
 
-test fn null_coalesce_on_option_unwraps_or_falls_back():
+test fn null_coalesce_on_option_unwraps_or_falls_back() {
     o: int? = ?5
     assert (o ?? 0) == 5
     n: int? = None
     assert (n ?? 0) == 0
     # right-associative, and two carriers in one expression get distinct temps
     assert ((n ?? 0) + (o ?? 0)) == 5
+}
 
-fn rq(ok: bool) -> int!str:
-    if ok:
+fn rq(ok: bool) -> int!str {
+    if ok {
         return ?3
+    }
     return !"boom"
+}
 
-fn ores(v: bool) -> (int!str)?:
-    if v:
+fn ores(v: bool) -> (int!str)? {
+    if v {
         return ?(?1)
+    }
     return None
+}
 
-test fn null_coalesce_on_a_result_discards_the_error():
+test fn null_coalesce_on_a_result_discards_the_error() {
     assert (rq(false) ?? 0) == 0
     assert (rq(true) ?? 0) == 3
+}
 
-test fn null_coalesce_result_equals_the_hand_written_match():
-    m := match rq(false):
+test fn null_coalesce_result_equals_the_hand_written_match() {
+    m := match rq(false) {
         ?v: v
         !_: 0
+    }
     assert (rq(false) ?? 0) == m
+}
 
-test fn nested_coalesce_mixes_option_and_result_modes():
+test fn nested_coalesce_mixes_option_and_result_modes() {
     fb: int!str = ?7
     e: int!str = !"x"
     assert ((ores(true) ?? fb) ?? 0) == 1
     assert ((ores(false) ?? fb) ?? 0) == 7
     assert ((ores(false) ?? e) ?? 0) == 0
+}
 
-fn with_result_default(v: int = rq(false) ?? 42) -> int:
+fn with_result_default(v: int = rq(false) ?? 42) -> int {
     return v
+}
 
-test fn result_coalesce_in_a_spliced_default():
+test fn result_coalesce_in_a_spliced_default() {
     assert with_result_default() == 42
+}
 
 # ---- 6: `?.` on a `T!E` value inside `recover:` ----
 #
 # Inside a `recover:` block a `?` short-circuits to the BOUNDARY (try-block style), so the block's
 # `T!E` carries the propagated error. Its error slot is the `Error` existential → `e.error()`.
 
-test fn result_carrier_inside_recover_short_circuits_to_the_boundary():
+test fn result_carrier_inside_recover_short_circuits_to_the_boundary() {
     r := recover: berr()?.add(1)
-    match r:
-        ?_: assert false, "expected Err from the propagated error"
-        !e: assert e.error() == "err 3", "got {e.error()}"
+    match r {
+        ?_ { assert false, "expected Err from the propagated error" }
+        !e { assert e.error() == "err 3", "got {e.error()}" }
+    }
     spaced := recover: berr()? .add(1)
     assert "{r}" == "{spaced}", "`?.` and `? .` must agree inside recover:"
     good := recover: bok()?.add(1)
     good_spaced := recover: bok()? .add(1)
-    match good:
-        ?v: assert v == 11
-        _: assert false, "wrong shape"
+    match good {
+        ?v { assert v == 11 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{good}" == "{good_spaced}"
+}
 
 # ---- 7: `?.` on a `T!E` value in a `recover:` inside `defer:` — observable side effects ----
 #
@@ -266,30 +331,38 @@ test fn result_carrier_inside_recover_short_circuits_to_the_boundary():
 # in the block is the `?`'s own target, so a fired `!e` ends the `recover:` and the rest of the
 # cleanup still runs. Assert that through a Shared accumulator, never through print order.
 
-fn run_defer_dot(log: Shared[str], good: bool):
-    defer:
+fn run_defer_dot(log: Shared[str], good: bool) {
+    defer {
         log.update(fn(s: str) -> str: s + "A")
         r := recover: pick(good)?.len()
-        match r:
+        match r {
             ?n: log.update(fn(s: str) -> str: s + "{n}")
             !e: log.update(fn(s: str) -> str: s + "E")
+        }
         log.update(fn(s: str) -> str: s + "B")
+    }
+}
 
-fn run_defer_spaced(log: Shared[str], good: bool):
-    defer:
+fn run_defer_spaced(log: Shared[str], good: bool) {
+    defer {
         log.update(fn(s: str) -> str: s + "A")
         r := recover: pick(good)? .len()
-        match r:
+        match r {
             ?n: log.update(fn(s: str) -> str: s + "{n}")
             !e: log.update(fn(s: str) -> str: s + "E")
+        }
         log.update(fn(s: str) -> str: s + "B")
+    }
+}
 
-fn pick(good: bool) -> str!MyErr:
-    if good:
+fn pick(good: bool) -> str!MyErr {
+    if good {
         return ?"hello"
+    }
     return !MyErr(4)
+}
 
-test fn result_carrier_inside_defer_matches_the_spaced_spelling():
+test fn result_carrier_inside_defer_matches_the_spaced_spelling() {
     ok_dot := Shared("")
     run_defer_dot(ok_dot, true)
     ok_spaced := Shared("")
@@ -304,26 +377,33 @@ test fn result_carrier_inside_defer_matches_the_spaced_spelling():
     # the error ends the `recover:` only: the cleanup handles it and runs to the end
     assert err_dot.get() == "AEB", "got {err_dot.get()}"
     assert err_dot.get() == err_spaced.get()
+}
 
 # ---- 8: inside a closure with its own `-> a `T!E` value`, and inside a nested `fn` ----
 
-fn closure_and_nested_dot() -> int!str:
+fn closure_and_nested_dot() -> int!str {
     g := fn() -> int!str: ?(sok()?.len())
-    fn nested() -> int!str:
+    fn nested() -> int!str {
         return ?(sok()?.len() + 1)
+    }
     return ?(g()? + nested()?)
+}
 
-fn closure_and_nested_spaced() -> int!str:
+fn closure_and_nested_spaced() -> int!str {
     g := fn() -> int!str: ?(sok()? .len())
-    fn nested() -> int!str:
+    fn nested() -> int!str {
         return ?(sok()? .len() + 1)
+    }
     return ?(g()? + nested()?)
+}
 
-test fn result_carrier_in_a_closure_and_a_nested_fn():
-    match closure_and_nested_dot():
-        ?v: assert v == 11
-        _: assert false, "wrong shape"
+test fn result_carrier_in_a_closure_and_a_nested_fn() {
+    match closure_and_nested_dot() {
+        ?v { assert v == 11 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{closure_and_nested_dot()}" == "{closure_and_nested_spaced()}"
+}
 
 # ---- 9: inside `parallel:` and inside `spawn:` ----
 #
@@ -332,33 +412,43 @@ test fn result_carrier_in_a_closure_and_a_nested_fn():
 # own frame with no caller to propagate to — a `?` there is rejected (W7-48). The spawned tasks
 # still capture and use the carrier's payload, so the dot-vs-spaced equivalence is unchanged.
 
-fn nursery_dot() -> int!str:
+fn nursery_dot() -> int!str {
     total := Shared(0)
-    parallel:
+    parallel {
         n := sok()?.len()
-        spawn:
+        spawn {
             total.update(fn(v: int) -> int: v + n)
+        }
         m := bok_s()?.add(5)
-        spawn:
+        spawn {
             total.update(fn(v: int) -> int: v + m)
+        }
+    }
     return ?total.get()
+}
 
-fn nursery_spaced() -> int!str:
+fn nursery_spaced() -> int!str {
     total := Shared(0)
-    parallel:
+    parallel {
         n := sok()? .len()
-        spawn:
+        spawn {
             total.update(fn(v: int) -> int: v + n)
+        }
         m := bok_s()? .add(5)
-        spawn:
+        spawn {
             total.update(fn(v: int) -> int: v + m)
+        }
+    }
     return ?total.get()
+}
 
-test fn result_carrier_inside_parallel_and_spawn():
-    match nursery_dot():
-        ?v: assert v == 20
-        _: assert false, "wrong shape"
+test fn result_carrier_inside_parallel_and_spawn() {
+    match nursery_dot() {
+        ?v { assert v == 20 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{nursery_dot()}" == "{nursery_spaced()}"
+}
 
 # ---- 10: the MIXED chain — the key-uniqueness case ----
 #
@@ -368,80 +458,101 @@ test fn result_carrier_inside_parallel_and_spawn():
 # emit the wrong lowering for the other link — a silent WRONG VALUE under a green `chezzi check`.
 # That is why the key carries the NAME-TOKEN span.
 
-fn mkouter(has: bool) -> Outer!str:
-    if has:
+fn mkouter(has: bool) -> Outer!str {
+    if has {
         return ?Outer(?Inner(7))
+    }
     return ?Outer(None)
+}
 
-fn mixed_dot(has: bool) -> int?!str:
+fn mixed_dot(has: bool) -> int?!str {
     return ?(mkouter(has)?.b?.c)
+}
 
-fn mixed_spaced(has: bool) -> int?!str:
+fn mixed_spaced(has: bool) -> int?!str {
     return ?(mkouter(has)? .b?.c)
+}
 
-test fn mixed_result_then_option_chain():
-    match mixed_dot(true):
-        ?(?v): assert v == 7
-        _: assert false, "wrong shape"
-    match mixed_dot(false):
-        ?None: assert true
-        _: assert false, "wrong shape"
+test fn mixed_result_then_option_chain() {
+    match mixed_dot(true) {
+        ?(?v) { assert v == 7 }
+        _ { assert false, "wrong shape" }
+    }
+    match mixed_dot(false) {
+        ?None { assert true }
+        _ { assert false, "wrong shape" }
+    }
     assert "{mixed_dot(true)}" == "{mixed_spaced(true)}"
     assert "{mixed_dot(false)}" == "{mixed_spaced(false)}"
+}
 
-struct Outer2:
+struct Outer2 {
     b: Inner!str
+}
 
-test fn mixed_option_then_result_chain():
+test fn mixed_option_then_result_chain() {
     # The reverse mix: `a` is a `T?` value, `a.b` is a `T!E` value. The single `?.` link is a `T?` value-mode, so
     # the `T!E` value is re-wrapped, NOT unwrapped — `(…!)?`, consistent with "no flattening".
     o: Outer2? = ?Outer2(?Inner(3))
-    match o?.b:
-        ?(?v): assert v.c == 3
-        _: assert false, "wrong shape"
+    match o?.b {
+        ?(?v) { assert v.c == 3 }
+        _ { assert false, "wrong shape" }
+    }
     bad: Outer2? = ?Outer2(!"nope")
-    match bad?.b:
-        ?(!e): assert e == "nope"
-        _: assert false, "wrong shape"
+    match bad?.b {
+        ?(!e) { assert e == "nope" }
+        _ { assert false, "wrong shape" }
+    }
     none_o: Outer2? = None
     assert "{none_o?.b}" == "None"
+}
 
 # ---- 11: inside string interpolation (fragment-ordinal keying) ----
 
-fn interp_dot() -> str!str:
+fn interp_dot() -> str!str {
     return ?"len={sok()?.len()}"
+}
 
-fn interp_spaced() -> str!str:
+fn interp_spaced() -> str!str {
     return ?"len={sok()? .len()}"
+}
 
-fn interp_two_frags_dot() -> str!MyErr:
+fn interp_two_frags_dot() -> str!MyErr {
     return ?"{bok()?.add(1)}|{bok()?.add(2)}"
+}
 
-fn interp_two_frags_spaced() -> str!MyErr:
+fn interp_two_frags_spaced() -> str!MyErr {
     return ?"{bok()? .add(1)}|{bok()? .add(2)}"
+}
 
-test fn result_carrier_inside_interpolation():
-    match interp_dot():
-        ?v: assert v == "len=5"
-        _: assert false, "wrong shape"
+test fn result_carrier_inside_interpolation() {
+    match interp_dot() {
+        ?v { assert v == "len=5" }
+        _ { assert false, "wrong shape" }
+    }
     assert "{interp_dot()}" == "{interp_spaced()}"
+}
 
-test fn two_result_carrier_fragments_in_one_literal():
+test fn two_result_carrier_fragments_in_one_literal() {
     # Two fragments in ONE literal — they are told apart by the fragment ORDINAL component of the
     # carrier key, not by their spans.
-    match interp_two_frags_dot():
-        ?v: assert v == "11|12"
-        _: assert false, "wrong shape"
+    match interp_two_frags_dot() {
+        ?v { assert v == "11|12" }
+        _ { assert false, "wrong shape" }
+    }
     assert "{interp_two_frags_dot()}" == "{interp_two_frags_spaced()}"
+}
 
-test fn option_carrier_inside_interpolation():
+test fn option_carrier_inside_interpolation() {
     o: str? = ?"abc"
-    match o?.len():
-        ?v: assert v == 3
-        _: assert false, "wrong shape"
+    match o?.len() {
+        ?v { assert v == 3 }
+        _ { assert false, "wrong shape" }
+    }
     n: str? = None
     assert "{n?.len()}" == "None"
     assert "{o?.len()}/{n?.len()}" == "3/None"
+}
 
 # ---- 12: a `?.` method call whose ARGUMENT contains a closure ----
 #
@@ -449,56 +560,70 @@ test fn option_carrier_inside_interpolation():
 # arms that were written defensively and had NEVER executed on these nodes until the carrier began
 # surviving desugar. A closure argument is what makes them do real work (capture analysis).
 
-fn closure_arg_dot() -> int!MyErr:
+fn closure_arg_dot() -> int!MyErr {
     return ?(bok()?.apply(fn(n: int) -> int: n * 2))
+}
 
-fn closure_arg_spaced() -> int!MyErr:
+fn closure_arg_spaced() -> int!MyErr {
     return ?(bok()? .apply(fn(n: int) -> int: n * 2))
+}
 
-fn capturing_closure_arg_dot(k: int) -> int!MyErr:
+fn capturing_closure_arg_dot(k: int) -> int!MyErr {
     return ?(bok()?.apply(fn(n: int) -> int: n * k))
+}
 
-fn capturing_closure_arg_spaced(k: int) -> int!MyErr:
+fn capturing_closure_arg_spaced(k: int) -> int!MyErr {
     return ?(bok()? .apply(fn(n: int) -> int: n * k))
+}
 
-test fn result_carrier_method_argument_is_a_closure():
-    match closure_arg_dot():
-        ?v: assert v == 20
-        _: assert false, "wrong shape"
+test fn result_carrier_method_argument_is_a_closure() {
+    match closure_arg_dot() {
+        ?v { assert v == 20 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{closure_arg_dot()}" == "{closure_arg_spaced()}"
     # …and one that CAPTURES an enclosing local, so the capture walkers must see through the carrier
-    match capturing_closure_arg_dot(3):
-        ?v: assert v == 30
-        _: assert false, "wrong shape"
+    match capturing_closure_arg_dot(3) {
+        ?v { assert v == 30 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{capturing_closure_arg_dot(3)}" == "{capturing_closure_arg_spaced(3)}"
+}
 
-test fn option_carrier_method_argument_is_a_capturing_closure():
+test fn option_carrier_method_argument_is_a_capturing_closure() {
     ob: Box? = ?Box(10)
     k := 4
-    match ob?.apply(fn(n: int) -> int: n * k):
-        ?v: assert v == 40
-        _: assert false, "wrong shape"
+    match ob?.apply(fn(n: int) -> int: n * k) {
+        ?v { assert v == 40 }
+        _ { assert false, "wrong shape" }
+    }
     nb: Box? = None
     assert "{nb?.apply(fn(n: int) -> int: n * k)}" == "None"
+}
 
 # ---- 13: a carrier inside a function DEFAULT expression (the two-pass splice path) ----
 
-fn dflt_box() -> Box?:
+fn dflt_box() -> Box? {
     return ?Box(4)
+}
 
-fn dflt_none() -> Box?:
+fn dflt_none() -> Box? {
     return None
+}
 
-fn with_optchain_default(v: int = dflt_box()?.v ?? 0) -> int:
+fn with_optchain_default(v: int = dflt_box()?.v ?? 0) -> int {
     return v
+}
 
-fn with_none_default(v: int = dflt_none()?.v ?? 99) -> int:
+fn with_none_default(v: int = dflt_none()?.v ?? 99) -> int {
     return v
+}
 
-fn with_optchain_method_default(s: str = dflt_box()?.tag(n=5) ?? "none") -> str:
+fn with_optchain_method_default(s: str = dflt_box()?.tag(n=5) ?? "none") -> str {
     return s
+}
 
-test fn carrier_in_a_function_default_expression():
+test fn carrier_in_a_function_default_expression() {
     # the default is spliced into the CALL SITE and lowered there — a `?.` carrier plus a `??`
     assert with_optchain_default() == 4
     assert with_optchain_default(7) == 7, "an explicit argument still wins"
@@ -506,6 +631,7 @@ test fn carrier_in_a_function_default_expression():
     # …and a defaulted METHOD call inside the default keeps its own named/omitted-default binding
     assert with_optchain_method_default() == "p9", "got {with_optchain_method_default()}"
     assert with_optchain_method_default("x") == "x"
+}
 
 # ---- 14: a carrier the checker types MORE THAN ONCE keeps its settled lowering (W7-49 backstop) ----
 #
@@ -518,85 +644,107 @@ test fn carrier_in_a_function_default_expression():
 # Treating that provisional value as a settled decision made the W7-49 conflict backstop reject both
 # of these — a fully green suite shipped it, and only adversarial review caught it. These two run.
 
-fn w749_inner() -> str?:
+fn w749_inner() -> str? {
     return ?"xy"
+}
 
-fn w749_outer() -> int?:
+fn w749_outer() -> int? {
     return w749_inner()?.len()
+}
 
-test fn a_carrier_typed_before_its_operand_is_known_still_lowers():
+test fn a_carrier_typed_before_its_operand_is_known_still_lowers() {
     # (a) two unannotated helpers — the pre-pass records Unknown, the settled walk records a `T?` value
     assert w749_outer() == ?2, "got {w749_outer()}"
+}
 
-test fn a_carrier_inside_a_closure_argument_still_lowers():
+test fn a_carrier_inside_a_closure_argument_still_lowers() {
     # (b) the closure param is Unknown during the generic-arg pre-pass
     xs: List[str?] = [?"ab", ?"cde"]
     assert xs.map(fn(a): a?.len()) == [?2, ?3], "got {xs.map(fn(a): a?.len())}"
+}
 
 # ---- 15: a `None` binding carries the payload type its annotation gives it ----
 #
 # `None` is annotated here; an unannotated local `x := None` stays open until its scope ends and
 # resolves through a later write (the checker verdict lives in `tests/open_binding_grid.rs`).
 
-test fn a_written_none_carries_its_payload_type():
+test fn a_written_none_carries_its_payload_type() {
     x: int? = None
     x = ?1
-    match x:
-        ?v:
+    match x {
+        ?v {
             assert v + 1 == 2, "got {v}"
-        None:
+        }
+        None {
             assert false, "x was written to Some(1)"
+        }
+    }
     assert (x ?? 0) + 1 == 2, "got {x ?? 0}"
+}
 
 # ---- 16: `?.` takes type arguments, as `.` does ----
 #
 # `r?.into[str]()` is `r?.into()` with the target `str`: it picks the `into -> str` of two. A one-arg
 # bracket on a data member keeps its index reading (TICKET-210): `h?.fs[k](10)` indexes then calls.
 
-struct Rat(Into[float], Into[str]):
+struct Rat(Into[float], Into[str]) {
     n: int
     d: int
-    fn into(self) -> float:
+    fn into(self) -> float {
         return self.n.to_float() / self.d.to_float()
-    fn into(self) -> str:
+    }
+    fn into(self) -> str {
         return "{self.n}/{self.d}"
+    }
+}
 
-struct Fns:
+struct Fns {
     fs: List[fn(int) -> int]
+}
 
-fn rat_ok() -> Rat!:
+fn rat_ok() -> Rat! {
     return ?Rat(1, 2)
+}
 
-fn rat_err() -> Rat!:
+fn rat_err() -> Rat! {
     return !"no rat"
+}
 
-fn rat_text(f: fn() -> Rat!) -> str!:
+fn rat_text(f: fn() -> Rat!) -> str! {
     return ?f()?.into[str]()
+}
 
-test fn an_optchain_call_takes_type_arguments():
+test fn an_optchain_call_takes_type_arguments() {
     r: Rat? = ?Rat(1, 2)
     assert r?.into[str]() == ?"1/2", "got {r?.into[str]()}"
     none: Rat? = None
     assert none?.into[str]() == None, "got {none?.into[str]()}"
+}
 
-test fn an_optchain_call_on_a_result_takes_type_arguments():
+test fn an_optchain_call_on_a_result_takes_type_arguments() {
     assert (rat_text(rat_ok) ?? "err") == "1/2"
-    match rat_text(rat_err):
-        ?v:
+    match rat_text(rat_err) {
+        ?v {
             assert false, "got ?{v}"
-        !e:
+        }
+        !e {
             assert e.error() == "no rat", "got {e.error()}"
+        }
+    }
+}
 
-test fn an_optchain_bracket_on_a_data_member_still_indexes():
+test fn an_optchain_bracket_on_a_data_member_still_indexes() {
     k := 1
     h: Fns? = ?Fns([fn(x): x + 1, fn(x): x * 2])
     assert h?.fs[k](10) == ?20, "got {h?.fs[k](10)}"
+}
 
-struct Tbl:
+struct Tbl {
     fs: List[fn(int) -> int]
     m: Map[str, fn(int) -> int]
+}
 
-test fn an_optchain_bracket_that_is_no_type_indexes_then_calls():
+test fn an_optchain_bracket_that_is_no_type_indexes_then_calls() {
     k := 0
     h: Tbl? = ?Tbl([fn(x): x + 1], {"a": fn(x): x - 1})
     assert h?.fs[0](10) == ?11, "got {h?.fs[0](10)}"
@@ -604,3 +752,4 @@ test fn an_optchain_bracket_that_is_no_type_indexes_then_calls():
     assert h?.fs[k + 0](10) == ?11, "got {h?.fs[k + 0](10)}"
     none: Tbl? = None
     assert none?.fs[0](10) == None, "got {none?.fs[0](10)}"
+}

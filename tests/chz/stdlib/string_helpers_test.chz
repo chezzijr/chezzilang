@@ -6,7 +6,7 @@
 
 import std.time
 
-test fn partition_splits_at_the_first_separator():
+test fn partition_splits_at_the_first_separator() {
     assert "a=b=c".partition("=") == ("a", "=", "b=c")
     assert "abc".partition("z") == ("abc", "", "")
     assert "abc".partition("abc") == ("", "abc", "")
@@ -15,27 +15,32 @@ test fn partition_splits_at_the_first_separator():
     assert "abc".rpartition("z") == ("", "", "abc")
     assert "abc".rpartition("abc") == ("", "abc", "")
     assert "".rpartition("x") == ("", "", "")
+}
 
-test fn partition_rejects_an_empty_separator():
+test fn partition_rejects_an_empty_separator() {
     r := recover: "abc".partition("")
-    match r:
-        ?_: assert false, "expected an empty-separator fault"
-        !e: assert e.error() == "partition: sep must not be empty", e.error()
+    match r {
+        ?_ { assert false, "expected an empty-separator fault" }
+        !e { assert e.error() == "partition: sep must not be empty", e.error() }
+    }
     r2 := recover: "abc".rpartition("")
-    match r2:
-        ?_: assert false, "expected an empty-separator fault"
-        !e: assert e.error() == "rpartition: sep must not be empty", e.error()
+    match r2 {
+        ?_ { assert false, "expected an empty-separator fault" }
+        !e { assert e.error() == "rpartition: sep must not be empty", e.error() }
+    }
+}
 
-test fn split_takes_a_maxsplit():
+test fn split_takes_a_maxsplit() {
     assert "a,b,c".split(",") == ["a", "b", "c"]
     assert "a,b,c".split(",", 1) == ["a", "b,c"]
     assert "a,b,c".split(",", maxsplit=1) == ["a", "b,c"]
     assert "a,b,c".split(",", 0) == ["a,b,c"]
     assert "a,b,c".split(",", 9) == ["a", "b", "c"]
     assert "a,b,c".split(",", 9223372036854775807) == ["a", "b", "c"]
+}
 
 # Every value is CPython's `str.find(needle, start)`.
-test fn index_of_takes_a_start():
+test fn index_of_takes_a_start() {
     assert "abcabc".index_of("a", 1) == 3
     assert "abcabc".index_of("a", start=4) == -1
     assert "abcabc".index_of("bc", -3) == 4
@@ -47,14 +52,16 @@ test fn index_of_takes_a_start():
     assert "日本日本".index_of("本", 2) == 3
     assert "日本".index_of("", 2) == 2
     assert "日本".index_of("", 3) == -1
+}
 
-test fn case_helpers():
+test fn case_helpers() {
     assert "hello WORLD".capitalize() == "Hello world"
     assert "they're 2nd".title() == "They'Re 2Nd"
     assert "aB3é".swapcase() == "Ab3É"
     assert "a".is_cased() and not "1".is_cased()
+}
 
-test fn long_text_is_not_quadratic():
+test fn long_text_is_not_quadratic() {
     s := "ab cd\t".repeat(20000)
     t0 := time.monotonic()
     assert s.title().len() == s.len()
@@ -63,8 +70,9 @@ test fn long_text_is_not_quadratic():
     assert s.expandtabs().len() == 160000
     d := time.monotonic() - t0
     assert d < 5.0, "took {d}s"
+}
 
-test fn center_matches_cpython_padding_side():
+test fn center_matches_cpython_padding_side() {
     assert "abc".center(6, "-") == "-abc--"
     assert "abc".center(8, "-") == "--abc---"
     assert "abc".center(5, "-") == "-abc-"
@@ -75,20 +83,26 @@ test fn center_matches_cpython_padding_side():
     assert "abc".center(3, "-") == "abc"
     assert "abc".center(1, "-") == "abc"
     assert "".center(3) == "   "
+}
 
-test fn center_requires_a_single_codepoint_fill():
+test fn center_requires_a_single_codepoint_fill() {
     r := recover: "abc".center(9, "")
-    match r:
-        ?_: assert false, "expected a fill fault"
-        !e:
+    match r {
+        ?_ { assert false, "expected a fill fault" }
+        !e {
             assert e.error() == "center: fill must be exactly one character", e.error()
+        }
+    }
     r2 := recover: "abc".center(9, "xy")
-    match r2:
-        ?_: assert false, "expected a fill fault"
-        !e:
+    match r2 {
+        ?_ { assert false, "expected a fill fault" }
+        !e {
             assert e.error() == "center: fill must be exactly one character", e.error()
+        }
+    }
+}
 
-test fn zfill_is_sign_aware():
+test fn zfill_is_sign_aware() {
     assert "-42".zfill(5) == "-0042"
     assert "+42".zfill(5) == "+0042"
     assert "42".zfill(5) == "00042"
@@ -96,8 +110,9 @@ test fn zfill_is_sign_aware():
     assert " 42".zfill(5) == "00 42"
     assert "".zfill(3) == "000"
     assert "abc".zfill(2) == "abc"
+}
 
-test fn whole_string_predicates_match_ascii_python():
+test fn whole_string_predicates_match_ascii_python() {
     assert "abcXYZ".is_alpha()
     assert not "abc1".is_alpha()
     assert not "".is_alpha()
@@ -110,8 +125,9 @@ test fn whole_string_predicates_match_ascii_python():
     assert "abc123".is_alnum()
     assert not "abc-123".is_alnum()
     assert not "".is_alnum()
+}
 
-test fn predicates_document_their_unicode_rule():
+test fn predicates_document_their_unicode_rule() {
     # is_alpha follows upper != lower (Rust case mapping): a cased non-ASCII letter counts ...
     assert "é".is_alpha()
     assert "ß".is_alpha()
@@ -119,15 +135,17 @@ test fn predicates_document_their_unicode_rule():
     assert not "中".is_alpha()
     # is_space uses the native trim class, which includes the Unicode non-breaking space.
     assert "\u{00a0}".is_space()
+}
 
-test fn casefold_matches_the_common_full_folds():
+test fn casefold_matches_the_common_full_folds() {
     assert "HeLLo".casefold() == "hello"
     assert "Straße".casefold() == "strasse"
     assert "ﬁ".casefold() == "fi"
     assert "ABC".casefold() == "abc"
     assert "".casefold() == ""
+}
 
-test fn expandtabs_advances_to_the_next_stop():
+test fn expandtabs_advances_to_the_next_stop() {
     assert "a\tb".expandtabs() == "a       b"
     assert "a\tb".expandtabs(4) == "a   b"
     assert "\tab".expandtabs(4) == "    ab"
@@ -135,8 +153,9 @@ test fn expandtabs_advances_to_the_next_stop():
     assert "a\tb".expandtabs(0) == "ab"
     # A newline resets the column.
     assert "ab\nc\td".expandtabs(4) == "ab\nc   d"
+}
 
-test fn lstrip_and_rstrip_strip_edges_only():
+test fn lstrip_and_rstrip_strip_edges_only() {
     assert "  ab  ".lstrip() == "ab  "
     assert "  ab  ".rstrip() == "  ab"
     assert "xxabxx".lstrip(?"x") == "abxx"
@@ -145,9 +164,10 @@ test fn lstrip_and_rstrip_strip_edges_only():
     assert "  a".lstrip(?"") == "  a"
     assert "   ".rstrip(?"") == "   "
     assert "   ".rstrip() == ""
+}
 
 # Every value is CPython's `str.strip(chars)`.
-test fn strip_takes_a_character_set():
+test fn strip_takes_a_character_set() {
     assert "xxaxx".strip(?"x") == "a"
     assert "xyaxbyx".strip(?"xy") == "axb"
     assert "xxx".strip(?"x") == ""
@@ -158,3 +178,4 @@ test fn strip_takes_a_character_set():
     assert "xax".strip(chars=?"x") == "a"
     assert "  a\t".strip() == "a"
     assert "  a\t".strip(None) == "a"
+}

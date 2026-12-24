@@ -166,7 +166,7 @@ pub(super) fn parse_type_text(text: &str, span: Span) -> Result<Type, String> {
     if text.contains('\n') || text.contains('\r') {
         return Err(format!("a member's type `{text}` must be one line"));
     }
-    let src = format!("fn type_probe(x: {text}):\n    pass\n");
+    let src = format!("fn type_probe(x: {text}) {{}}\n");
     let (module, _) =
         crate::parser::parse_module_source(&src, span.file, &|_| false).map_err(|e| match e {
             crate::parser::SourceError::Lex(e) => {

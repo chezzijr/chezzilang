@@ -53,20 +53,27 @@ fn run(name: &str, src: &str, threads: &str) -> (i32, String, String, Option<usi
 const WAITERS: &str = "import Shared from std.concurrency
 import std.time
 s := Shared[int](0)
-fn hold(v: int) -> int:
+fn hold(v: int) -> int {
     time.sleep_ms(300)
     return v
-fn inc(v: int) -> int:
+}
+fn inc(v: int) -> int {
     return v + 1
-fn main():
-    parallel:
-        spawn:
+}
+fn main() {
+    parallel {
+        spawn {
             s.update(hold)
-        for _ in 0..200:
-            spawn:
+        }
+        for _ in 0..200 {
+            spawn {
                 time.sleep_ms(20)
                 s.update(inc)
+            }
+        }
+    }
     print(s.get())
+}
 main()
 ";
 
@@ -82,28 +89,37 @@ fn two_hundred_guard_waiters_park() {
 }
 
 const JOINERS: &str = "import Executor from std.concurrency.executor
-fn main():
+fn main() {
     ch := Channel[int](0)
     total := Channel[int](100)
-    parallel:
-        for _ in 0..100:
-            spawn:
+    parallel {
+        for _ in 0..100 {
+            spawn {
                 ex := Executor.new(1)
-                _ := ex.submit(fn(_) -> None:
-                    match ch.recv():
+                _ := ex.submit(fn(_) -> None {
+                    match ch.recv() {
                         ?v: total.send(v)
                         !e: print(e.error())
-                )
+                    }
+                })
                 ex.shutdown()
-        for _ in 0..100:
-            spawn:
+            }
+        }
+        for _ in 0..100 {
+            spawn {
                 ch.send(1)
+            }
+        }
+    }
     n := 0
-    for _ in 0..100:
-        match total.recv():
-            ?v: n += v
+    for _ in 0..100 {
+        match total.recv() {
+            ?v { n += v }
             !e: print(e.error())
+        }
+    }
     print(n)
+}
 main()
 ";
 
@@ -122,35 +138,42 @@ const ABBA: &str = "import Shared from std.concurrency
 import std.time
 a := Shared[int](0)
 b := Shared[int](0)
-fn inc(x: int) -> int:
+fn inc(x: int) -> int {
     return x + 1
-fn ab(v: int) -> int:
+}
+fn ab(v: int) -> int {
     time.sleep_ms(50)
     b.update(inc)
     return v
-fn ba(v: int) -> int:
+}
+fn ba(v: int) -> int {
     time.sleep_ms(150)
     a.update(inc)
     return v
-fn main():
-    parallel:
-        spawn:
+}
+fn main() {
+    parallel {
+        spawn {
             a.update(ab)
-        spawn:
+        }
+        spawn {
             b.update(ba)
+        }
+    }
+}
 main()
 ";
 
 /// Both holders block at their second `update` (Go twin: AB-BA `sync.Mutex` is fatal, all asleep).
-const ABBA_ERR: &str = "runtime error (main.chz:16:5): deadlock: every task is blocked
-  task 1: waiting for a nursery join at main.chz:16:5
-    at main (called at main.chz:21:1)
-  task 2: waiting for the Shared guard at main.chz:9:5
-    at ab (called at main.chz:18:13)
-    at <spawned task> (called at main.chz:17:9)
-  task 3: waiting for the Shared guard at main.chz:13:5
-    at ba (called at main.chz:20:13)
-    at <spawned task> (called at main.chz:19:9)
+const ABBA_ERR: &str = "runtime error (main.chz:19:5): deadlock: every task is blocked
+  task 1: waiting for a nursery join at main.chz:19:5
+    at main (called at main.chz:28:1)
+  task 2: waiting for the Shared guard at main.chz:10:5
+    at ab (called at main.chz:21:13)
+    at <spawned task> (called at main.chz:20:9)
+  task 3: waiting for the Shared guard at main.chz:15:5
+    at ba (called at main.chz:24:13)
+    at <spawned task> (called at main.chz:23:9)
 ";
 
 #[test]
@@ -169,22 +192,29 @@ const DEFER_CUT: &str = "import Shared from std.concurrency
 import std.time
 s := Shared[int](0)
 ch := Channel[int](0)
-fn hold(v: int) -> int:
+fn hold(v: int) -> int {
     _ := ch.recv()
     return v
-fn inc(v: int) -> int:
+}
+fn inc(v: int) -> int {
     return v + 1
-fn main():
-    parallel:
-        spawn:
+}
+fn main() {
+    parallel {
+        spawn {
             defer s.update(hold)
             time.sleep_ms(300)
-        spawn:
+        }
+        spawn {
             defer s.update(inc)
             time.sleep_ms(300)
-        spawn:
+        }
+        spawn {
             time.sleep_ms(50)
             panic(\"boom\")
+        }
+    }
+}
 main()
 ";
 
@@ -192,24 +222,24 @@ main()
 /// sleepers, every task is asleep and the run lists each at its wait: `main` at its join, the
 /// holder at its `recv()`, and the other `defer` at the guard unless it took the guard first and
 /// ended (Go twin: fatal, all asleep; the panic is not reported).
-const DEFER_CUT_ERR: &str = "runtime error (main.chz:11:5): deadlock: every task is blocked
-  task 1: waiting for a nursery join at main.chz:11:5
-    at main (called at main.chz:21:1)
+const DEFER_CUT_ERR: &str = "runtime error (main.chz:13:5): deadlock: every task is blocked
+  task 1: waiting for a nursery join at main.chz:13:5
+    at main (called at main.chz:28:1)
   task 2: recv() on an empty channel at main.chz:6:10
-    at hold (called at main.chz:13:19)
-    at <spawned task> (called at main.chz:12:9)
-  task 3: waiting for the Shared guard at main.chz:16:19
-    at <spawned task> (called at main.chz:15:9)
+    at hold (called at main.chz:15:19)
+    at <spawned task> (called at main.chz:14:9)
+  task 3: waiting for the Shared guard at main.chz:19:19
+    at <spawned task> (called at main.chz:18:9)
 ";
 
 /// The order of `DEFER_CUT` where the `inc` `defer` takes the guard first and ends.
 const DEFER_CUT_INC_FIRST_ERR: &str =
-    "runtime error (main.chz:11:5): deadlock: every task is blocked
-  task 1: waiting for a nursery join at main.chz:11:5
-    at main (called at main.chz:21:1)
+    "runtime error (main.chz:13:5): deadlock: every task is blocked
+  task 1: waiting for a nursery join at main.chz:13:5
+    at main (called at main.chz:28:1)
   task 2: recv() on an empty channel at main.chz:6:10
-    at hold (called at main.chz:13:19)
-    at <spawned task> (called at main.chz:12:9)
+    at hold (called at main.chz:15:19)
+    at <spawned task> (called at main.chz:14:9)
 ";
 
 #[test]
@@ -229,88 +259,106 @@ fn a_guard_holder_stuck_in_a_cancelled_defer_is_a_fatal_deadlock() {
 /// child at the guard, and the sibling (Go twin: fatal, all asleep).
 const NESTED_GUARD: &str = "import Shared from std.concurrency
 import std.time
-fn inc(v: int) -> int:
+fn inc(v: int) -> int {
     return v + 1
-fn sib(v: int) -> int:
+}
+fn sib(v: int) -> int {
     print(\"sibling took\", v)
     return v + 100
-fn main():
+}
+fn main() {
     s := Shared[int](0)
-    fn hold(v: int) -> int:
+    fn hold(v: int) -> int {
         print(\"hold took\", v)
         time.sleep_ms(50)
-        parallel:
-            spawn:
+        parallel {
+            spawn {
                 s.update(inc)
+            }
+        }
         return v + 1
-    parallel:
-        spawn:
+    }
+    parallel {
+        spawn {
             s.update(hold)
-        spawn:
+        }
+        spawn {
             s.update(sib)
+        }
+    }
     print(s.get())
+}
 main()
 ";
 
-const NESTED_GUARD_ERR: &str = "runtime error (main.chz:17:5): deadlock: every task is blocked
-  task 1: waiting for a nursery join at main.chz:17:5
-    at main (called at main.chz:23:1)
-  task 2: waiting for a nursery join at main.chz:13:9
-    at hold (called at main.chz:19:13)
-    at <spawned task> (called at main.chz:18:9)
-  task 3: waiting for the Shared guard at main.chz:15:17
-    at <spawned task> (called at main.chz:14:13)
-  task 4: waiting for the Shared guard at main.chz:21:13
-    at <spawned task> (called at main.chz:20:9)
+const NESTED_GUARD_ERR: &str = "runtime error (main.chz:22:5): deadlock: every task is blocked
+  task 1: waiting for a nursery join at main.chz:22:5
+    at main (called at main.chz:32:1)
+  task 2: waiting for a nursery join at main.chz:15:9
+    at hold (called at main.chz:24:13)
+    at <spawned task> (called at main.chz:23:9)
+  task 3: waiting for the Shared guard at main.chz:17:17
+    at <spawned task> (called at main.chz:16:13)
+  task 4: waiting for the Shared guard at main.chz:27:13
+    at <spawned task> (called at main.chz:26:9)
 ";
 
 /// The other order of `NESTED_GUARD` (the sibling takes the guard first; at T=4 on base too): the
 /// sibling ends, and only `hold`'s nested child is blocked.
-const NESTED_GUARD_SIB_FIRST_ERR: &str = "runtime error (main.chz:17:5): deadlock: every task is \
+const NESTED_GUARD_SIB_FIRST_ERR: &str = "runtime error (main.chz:22:5): deadlock: every task is \
 blocked
-  task 1: waiting for a nursery join at main.chz:17:5
-    at main (called at main.chz:23:1)
-  task 2: waiting for a nursery join at main.chz:13:9
-    at hold (called at main.chz:19:13)
-    at <spawned task> (called at main.chz:18:9)
-  task 3: waiting for the Shared guard at main.chz:15:17
-    at <spawned task> (called at main.chz:14:13)
+  task 1: waiting for a nursery join at main.chz:22:5
+    at main (called at main.chz:32:1)
+  task 2: waiting for a nursery join at main.chz:15:9
+    at hold (called at main.chz:24:13)
+    at <spawned task> (called at main.chz:23:9)
+  task 3: waiting for the Shared guard at main.chz:17:17
+    at <spawned task> (called at main.chz:16:13)
 ";
 
 const NESTED_RECV: &str = "import Shared from std.concurrency
-fn inc(v: int) -> int:
+fn inc(v: int) -> int {
     return v + 1
-fn main():
+}
+fn main() {
     s := Shared[int](0)
     ch := Channel[int](0)
-    fn hold(v: int) -> int:
+    fn hold(v: int) -> int {
         print(\"hold took\", v)
-        parallel:
-            spawn:
+        parallel {
+            spawn {
                 s.update(inc)
+            }
+        }
         ch.send(1)
         return v + 1
-    parallel:
-        spawn:
+    }
+    parallel {
+        spawn {
             s.update(hold)
-        spawn:
-            match ch.recv():
+        }
+        spawn {
+            match ch.recv() {
                 ?x: print(\"sib got\", x)
                 !e: print(e.error())
+            }
+        }
+    }
     print(s.get())
+}
 main()
 ";
 
-const NESTED_RECV_ERR: &str = "runtime error (main.chz:14:5): deadlock: every task is blocked
-  task 1: waiting for a nursery join at main.chz:14:5
-    at main (called at main.chz:22:1)
-  task 2: waiting for a nursery join at main.chz:9:9
-    at hold (called at main.chz:16:13)
-    at <spawned task> (called at main.chz:15:9)
-  task 3: waiting for the Shared guard at main.chz:11:17
-    at <spawned task> (called at main.chz:10:13)
-  task 4: recv() on an empty channel at main.chz:18:19
-    at <spawned task> (called at main.chz:17:9)
+const NESTED_RECV_ERR: &str = "runtime error (main.chz:18:5): deadlock: every task is blocked
+  task 1: waiting for a nursery join at main.chz:18:5
+    at main (called at main.chz:31:1)
+  task 2: waiting for a nursery join at main.chz:10:9
+    at hold (called at main.chz:20:13)
+    at <spawned task> (called at main.chz:19:9)
+  task 3: waiting for the Shared guard at main.chz:12:17
+    at <spawned task> (called at main.chz:11:13)
+  task 4: recv() on an empty channel at main.chz:23:19
+    at <spawned task> (called at main.chz:22:9)
 ";
 
 #[test]
@@ -342,26 +390,31 @@ fn nested_verdict_lists_a_parked_guard_waiter() {
 /// test's verdict is its own. The text at T=1, 2 and 4.
 const CUT_THEN_TEST: &str = "import Shared from std.concurrency
 s := Shared[int](0)
-fn inc(v: int) -> int:
+fn inc(v: int) -> int {
     return v + 1
-fn stuck(v: int) -> int:
+}
+fn stuck(v: int) -> int {
     ch := Channel[int](0)
-    match ch.recv():
-        ?x: return x
-        !e: return v
-test fn holds_and_deadlocks():
+    match ch.recv() {
+        ?x { return x }
+        !e { return v }
+    }
+}
+test fn holds_and_deadlocks() {
     s.update(stuck)
-test fn updates_after():
+}
+test fn updates_after() {
     s.update(inc)
     assert s.get() == 1
+}
 ";
 
 const CUT_THEN_TEST_OUT: &str =
-    "ERROR holds_and_deadlocks (main_test.chz:7:11) deadlock: every task is blocked
-  task 1: recv() on an empty channel at main_test.chz:7:11
-    at stuck (called at main_test.chz:11:5)
-ERROR updates_after (main_test.chz:13:5) deadlock: every task is blocked
-  task 1: waiting for the Shared guard at main_test.chz:13:5
+    "ERROR holds_and_deadlocks (main_test.chz:8:11) deadlock: every task is blocked
+  task 1: recv() on an empty channel at main_test.chz:8:11
+    at stuck (called at main_test.chz:14:5)
+ERROR updates_after (main_test.chz:17:5) deadlock: every task is blocked
+  task 1: waiting for the Shared guard at main_test.chz:17:5
 
 2 test(s): 0 passed, 0 failed, 2 errored
 ";
@@ -398,25 +451,33 @@ fn a_test_after_a_cut_holder_cannot_take_the_guard() {
 /// every task is asleep the run ends with the one report (review S1b; Go twin: fatal, all asleep).
 const DEFER_HOLDER: &str = "import Shared from std.concurrency
 import std.time
-fn sib(v: int) -> int:
+fn sib(v: int) -> int {
     print(\"sibling took\", v)
     return v + 100
-fn main():
+}
+fn main() {
     s := Shared[int](0)
     ch := Channel[int](0)
-    fn f(v: int) -> int:
+    fn f(v: int) -> int {
         defer ch.recv()
         print(\"f took\", v)
         return v + 1
-    parallel:
-        spawn:
-            parallel:
-                spawn:
+    }
+    parallel {
+        spawn {
+            parallel {
+                spawn {
                     s.update(f)
-        spawn:
+                }
+            }
+        }
+        spawn {
             time.sleep_ms(100)
             s.update(sib)
+        }
+    }
     print(s.get())
+}
 main()
 ";
 
@@ -429,7 +490,7 @@ fn a_cut_holder_in_a_defer_gives_its_guard_to_no_waiter() {
                 code == 1
                     && out == "f took 0\n"
                     && err.contains("deadlock: every task is blocked")
-                    && err.contains("waiting for the Shared guard at main.chz:20:13"),
+                    && err.contains("waiting for the Shared guard at main.chz:25:13"),
                 "T={t} run {i}: rc={code} stdout={out:?} stderr={err:?}"
             );
         }

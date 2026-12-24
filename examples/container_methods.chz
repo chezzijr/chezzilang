@@ -3,7 +3,7 @@
 # decls mapped to the reserved Ty::List/Ty::Map/Ty::Set; ctors/literals stay compiler-wired). Output is
 # deterministic (insertion-ordered maps/sets).
 
-fn main():
+fn main() {
     # --- List: len / push / pop / reverse / contains / index_of / concat / extend / sum ---
     xs := [1, 2, 3]
     xs.push(4)
@@ -12,9 +12,10 @@ fn main():
     print(xs.contains(9))            # false
     print(xs.index_of(3))           # 2
     print(xs.index_of(9))           # -1
-    match xs.pop():
+    match xs.pop() {
         ?v: print("popped {v}")  # popped 4
         None: print("empty")
+    }
     xs.reverse()
     print(xs[0])                     # 3
     print(xs.concat([7, 8]))         # [3, 2, 1, 7, 8]
@@ -36,21 +37,24 @@ fn main():
     print(m.len())                   # 2
     print(m.contains("a"))                # true
     print(m.contains("z"))                # false
-    match m.get("b"):
+    match m.get("b") {
         ?v: print("b={v}")       # b=2
         None: print("b absent")
-    match m.get("z"):
+    }
+    match m.get("z") {
         ?v: print("z={v}")
         None: print("z absent")       # z absent
+    }
     print(m.keys())                  # [a, b]
     print(m.values())                # [1, 2]
     print(m.merge({"c": 3}))         # {a: 1, b: 2, c: 3}
     print(m.len())                   # 2  (merge is non-mutating)
     m.update({"b": 20, "d": 4})
     print(m)                         # {a: 1, b: 20, d: 4}
-    match m.remove("a"):
+    match m.remove("a") {
         ?v: print("removed {v}")  # removed 1
         None: print("nothing")
+    }
     print(m.len())                   # 2
 
     # --- Set: len / has / add / remove / union / intersection / difference ---
@@ -66,5 +70,6 @@ fn main():
     print(a.union(b).len())          # 6
     print(a.intersection(b).len())   # 2
     print(a.difference(b).len())     # 2
+}
 
 main()

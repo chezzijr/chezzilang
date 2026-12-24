@@ -10,7 +10,7 @@ mod ticket_231_none_word {
 
     #[test]
     fn mismatch_message_prints_option_sugar() {
-        rejects("fn main():\n    x: int? = \"a\"\n", "int?");
+        rejects("fn main() {\n    x: int? = \"a\"\n}\n", "int?");
     }
 
     /// Every carrier shape, on the checker-message surface: the message prints the sugar the
@@ -42,7 +42,7 @@ mod ticket_231_none_word {
                 red.push(format!("{written} -> want {needle:?}, got {errs:?}"));
             }
         }
-        let errs = check_src("fn f() -> None:\n    pass\nx := f()\nprint(x)\n");
+        let errs = check_src("fn f() -> None {}\nx := f()\nprint(x)\n");
         if !errs
             .iter()
             .any(|e| e.message.contains("returns no value (None)"))
@@ -58,7 +58,7 @@ mod ticket_231_none_word {
     /// it is the absent `T?`; `nil` is an ordinary identifier.
     #[test]
     fn none_word_grid() {
-        const LOG: &str = "fn log(m: str) -> None:\n    print(m)\n";
+        const LOG: &str = "fn log(m: str) -> None {\n    print(m)\n}\n";
         let log_call = format!("{LOG}log(\"a\")\n");
         let log_bound = format!("{LOG}x := log(\"a\")\n");
         let cells: [(&str, Option<&str>); 11] = [
@@ -68,14 +68,14 @@ mod ticket_231_none_word {
             ("x: None? = 5\n", Some("'None?' is not a type")),
             ("type N = None\nx: N? = 5\n", Some("'None?' is not a type")),
             ("nil := 5\nprint(nil)\n", None),
-            ("fn nil() -> int:\n    return 1\nprint(nil())\n", None),
-            ("fn f() -> nil:\n    pass\n", Some("unknown type 'nil'")),
-            ("fn f() -> None!str:\n    return\nprint(f())\n", None),
-            ("fn f() -> None!str:\n    return\nprint(f())\n", None),
+            ("fn nil() -> int {\n    return 1\n}\nprint(nil())\n", None),
+            ("fn f() -> nil {}\n", Some("unknown type 'nil'")),
+            ("fn f() -> None!str {\n    return\n}\nprint(f())\n", None),
+            ("fn f() -> None!str {\n    return\n}\nprint(f())\n", None),
             ("x: int? = None\nprint(x)\n", None),
         ];
         // `None` is a keyword (TICKET-237): `struct None` no longer reaches the checker.
-        parse_rejects("struct None:\n    a: int\n", "reserved keyword");
+        parse_rejects("struct None {\n    a: int\n}\n", "reserved keyword");
         let mut red = Vec::new();
         for (src, want) in cells {
             let errs = check_src(src);
@@ -89,7 +89,7 @@ mod ticket_231_none_word {
         }
         // The void value prints `None`, as Python's does.
         let out = crate::compiler::run_for_tests::run_capture(
-            "fn f() -> None!str:\n    return\nprint(f())\n",
+            "fn f() -> None!str {\n    return\n}\nprint(f())\n",
         );
         if out.as_deref().ok() != Some("None\n") {
             red.push(format!("void print -> want \"None\", got {out:?}"));
@@ -101,7 +101,7 @@ mod ticket_231_none_word {
 #[test]
 fn bare_constant_in_pattern_rejected() {
     rejects(
-        "LIMIT: const int = 3\nfn main():\n    match 5:\n        LIMIT:\n            print(\"hit\")\n        _:\n            print(\"miss\")\n",
+        "LIMIT: const int = 3\nfn main() {\n    match 5 {\n        LIMIT {\n            print(\"hit\")\n        }\n        _ {\n            print(\"miss\")\n        }\n    }\n}\n",
         "`LIMIT` is a constant",
     );
 }
@@ -117,36 +117,36 @@ fn pattern_bare_name_grid() {
         (
             "int",
             "",
-            "    match 5:\n        @:\n            print(1)\n",
+            "    match 5 {\n        @ {\n            print(1)\n        }\n    }\n",
             "1\n",
         ),
         (
             "tuple",
             "",
-            "    match (1, 2):\n        (@, b):\n            print(b)\n",
+            "    match (1, 2) {\n        (@, b) {\n            print(b)\n        }\n    }\n",
             "2\n",
         ),
         (
             "enum payload",
-            "enum E:\n    A(int)\n    B\n",
-            "    match E.A(1):\n        E.A(@):\n            print(1)\n        E.B:\n            print(0)\n",
+            "enum E {\n    A(int)\n    B\n}\n",
+            "    match E.A(1) {\n        E.A(@) {\n            print(1)\n        }\n        E.B {\n            print(0)\n        }\n    }\n",
             "1\n",
         ),
         (
             "struct field",
-            "struct P:\n    x: int\n    y: int\n",
-            "    match P(1, 2):\n        P(@, y):\n            print(y)\n",
+            "struct P {\n    x: int\n    y: int\n}\n",
+            "    match P(1, 2) {\n        P(@, y) {\n            print(y)\n        }\n    }\n",
             "2\n",
         ),
         (
             "T?",
-            "fn g() -> int?:\n    return ?1\n",
-            "    match g():\n        ?(@):\n            print(1)\n        None:\n            print(0)\n",
+            "fn g() -> int? {\n    return ?1\n}\n",
+            "    match g() {\n        ?(@) {\n            print(1)\n        }\n        None {\n            print(0)\n        }\n    }\n",
             "1\n",
         ),
         (
             "un-inferable",
-            "fn u(x):\n    match x:\n        @:\n            print(1)\n",
+            "fn u(x) {\n    match x {\n        @ {\n            print(1)\n        }\n    }\n}\n",
             "    u(5)\n",
             "1\n",
         ),
@@ -158,7 +158,7 @@ fn pattern_bare_name_grid() {
     };
     for (label, prelude, body, out) in scrutinees {
         // A fresh name binds, and the program runs.
-        let fresh = format!("{prelude}fn main():\n{body}main()\n").replace('@', "n");
+        let fresh = format!("{prelude}fn main() {{\n{body}}}\nmain()\n").replace('@', "n");
         // An un-inferable scrutinee needs an untyped parameter, which is its own error: that row
         // counts the constant errors only.
         let inferable = label != "un-inferable";
@@ -175,17 +175,17 @@ fn pattern_bare_name_grid() {
         // A local variable that shadows a global constant is a new binder (un-inferable: the
         // shadow lives in `u`, where the match is).
         let shadow = format!(
-            "LIMIT: const int = 3\n{}fn main():\n    LIMIT := 9\n    print(LIMIT)\n{body}main()\n",
+            "LIMIT: const int = 3\n{}fn main() {{\n    LIMIT := 9\n    print(LIMIT)\n{body}}}\nmain()\n",
             prelude.replace(
-                "    match x:",
-                "    LIMIT := 9\n    print(LIMIT)\n    match x:"
+                "    match x {",
+                "    LIMIT := 9\n    print(LIMIT)\n    match x {"
             )
         )
         .replace('@', "LIMIT");
         let errs = check_src(&shadow);
         assert_eq!(consts(&errs), 0, "{label}: shadowing local, got {errs:?}");
         // A global constant is rejected, once, and it is the only error.
-        let global = format!("LIMIT: const int = 3\n{prelude}fn main():\n{body}main()\n")
+        let global = format!("LIMIT: const int = 3\n{prelude}fn main() {{\n{body}}}\nmain()\n")
             .replace('@', "LIMIT");
         let errs = check_src(&global);
         assert_eq!(consts(&errs), 1, "{label}: global const, got {errs:?}");
@@ -200,26 +200,27 @@ fn pattern_bare_name_grid() {
         );
         // A local constant, same rule.
         let local = format!(
-            "{}fn main():\n    L2: const int = 4\n{body}main()\n",
-            prelude.replace("    match x:", "    L2: const int = 4\n    match x:")
+            "{}fn main() {{\n    L2: const int = 4\n{body}}}\nmain()\n",
+            prelude.replace("    match x {", "    L2: const int = 4\n    match x {")
         )
         .replace('@', "L2");
         let errs = check_src(&local);
         assert_eq!(consts(&errs), 1, "{label}: local const, got {errs:?}");
         // A bare unimported variant is never a binder and never "a constant".
-        let variant = format!("enum C:\n    Red\n    Green\n{prelude}fn main():\n{body}main()\n")
-            .replace('@', "Red");
+        let variant =
+            format!("enum C {{\n    Red\n    Green\n}}\n{prelude}fn main() {{\n{body}}}\nmain()\n")
+                .replace('@', "Red");
         let errs = check_src(&variant);
         assert!(!errs.is_empty(), "{label}: bare variant must be rejected");
         assert_eq!(consts(&errs), 0, "{label}: bare variant, got {errs:?}");
     }
     // A constant inside an or-alternative, and the same constant twice in one tuple pattern.
     let errs = check_src(
-        "LIMIT: const int = 3\nfn main():\n    match 5:\n        LIMIT | 4:\n            print(1)\n        _:\n            print(2)\n",
+        "LIMIT: const int = 3\nfn main() {\n    match 5 {\n        LIMIT | 4 {\n            print(1)\n        }\n        _ {\n            print(2)\n        }\n    }\n}\n",
     );
     assert_eq!(consts(&errs), 1, "or-alternative, got {errs:?}");
     let errs = check_src(
-        "LIMIT: const int = 3\nfn main():\n    match (1, 2):\n        (LIMIT, LIMIT):\n            print(1)\n",
+        "LIMIT: const int = 3\nfn main() {\n    match (1, 2) {\n        (LIMIT, LIMIT) {\n            print(1)\n        }\n    }\n}\n",
     );
     assert!(consts(&errs) >= 1, "const twice, got {errs:?}");
     assert!(
@@ -237,7 +238,7 @@ fn imported_constant_in_pattern_rejected() {
     t.write("lib.chz", "LIMIT: const int = 3\n");
     let entry = t.write(
         "main.chz",
-        "import LIMIT from lib\nfn main():\n    match 5:\n        LIMIT:\n            print(1)\n",
+        "import LIMIT from lib\nfn main() {\n    match 5 {\n        LIMIT {\n            print(1)\n        }\n    }\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = check_graph(&graph).err().unwrap_or_default();
@@ -252,27 +253,27 @@ fn imported_constant_in_pattern_rejected() {
 #[test]
 fn witness_prints_pattern_syntax() {
     rejects_help(
-        "fn o() -> int?:\n    return 1\nfn main():\n    match o():\n        ?v:\n            print(v)\n",
+        "fn o() -> int? {\n    return 1\n}\nfn main() {\n    match o() {\n        ?v {\n            print(v)\n        }\n    }\n}\n",
         "non-exhaustive match on int?: missing None",
         "pattern `None` is not covered",
     );
     rejects_help(
-        "fn r() -> int!str:\n    return 1\nfn main():\n    match r():\n        ?v:\n            print(v)\n",
+        "fn r() -> int!str {\n    return 1\n}\nfn main() {\n    match r() {\n        ?v {\n            print(v)\n        }\n    }\n}\n",
         "non-exhaustive match on int!str: missing !_",
         "pattern `!_` is not covered",
     );
     rejects_help(
-        "fn r() -> int!str:\n    return 1\nfn main():\n    match r():\n        !e:\n            print(e)\n",
+        "fn r() -> int!str {\n    return 1\n}\nfn main() {\n    match r() {\n        !e {\n            print(e)\n        }\n    }\n}\n",
         "non-exhaustive match on int!str: missing ?_",
         "pattern `?_` is not covered",
     );
     rejects_help(
-        "fn oo() -> int??:\n    return None\nfn main():\n    match oo():\n        ?(?v):\n            print(v)\n        None:\n            print(0)\n",
+        "fn oo() -> int?? {\n    return None\n}\nfn main() {\n    match oo() {\n        ?(?v) {\n            print(v)\n        }\n        None {\n            print(0)\n        }\n    }\n}\n",
         "non-exhaustive match",
         "pattern `?None` is not covered",
     );
     rejects_help(
-        "fn oo() -> int??:\n    return None\nfn main():\n    match oo():\n        ?None:\n            print(1)\n        None:\n            print(0)\n",
+        "fn oo() -> int?? {\n    return None\n}\nfn main() {\n    match oo() {\n        ?None {\n            print(1)\n        }\n        None {\n            print(0)\n        }\n    }\n}\n",
         "non-exhaustive match",
         "pattern `?(?_)` is not covered",
     );
@@ -283,7 +284,7 @@ fn witness_prints_pattern_syntax() {
 #[test]
 fn a_one_tuple_witness_prints_with_its_comma() {
     rejects_help(
-        "t := (true,)\nmatch t:\n    (true,):\n        print(1)\n",
+        "t := (true,)\nmatch t {\n    (true,) {\n        print(1)\n    }\n}\n",
         "non-exhaustive match",
         "pattern `(false,)` is not covered",
     );
@@ -294,15 +295,15 @@ fn a_one_tuple_witness_prints_with_its_comma() {
 fn try_messages_name_no_removed_spelling() {
     let cells = [
         (
-            "fn g() -> int?:\n    return 1\nstruct H:\n    n: int = g()?\nfn main():\n    print(H().n)\n",
+            "fn g() -> int? {\n    return 1\n}\nstruct H {\n    n: int = g()?\n}\nfn main() {\n    print(H().n)\n}\n",
             "use `??` or produce a `T?` value",
         ),
         (
-            "fn g() -> int?:\n    return 1\nfn main():\n    f := fn(n: int): g()? + n\n    print(f(1))\n",
+            "fn g() -> int? {\n    return 1\n}\nfn main() {\n    f := fn(n: int): g()? + n\n    print(f(1))\n}\n",
             "declare it to return a `T?` or `T!E` value (e.g. `-> int?`)",
         ),
         (
-            "fn g() -> int?:\n    return 1\nfn f() -> int!:\n    x := g()?\n    return x\n",
+            "fn g() -> int? {\n    return 1\n}\nfn f() -> int! {\n    x := g()?\n    return x\n}\n",
             "'?' propagates a None, but the enclosing function returns a `T!E` value, not a `T?` value",
         ),
     ];
@@ -333,7 +334,7 @@ fn carrier_messages_name_no_removed_spelling() {
         "{warns:?}"
     );
     let (errs, _) = warn_src(
-        "fn f(x: int?):\n    match x:\n        Foo(v):\n            print(v)\n        _:\n            print(0)\n",
+        "fn f(x: int?) {\n    match x {\n        Foo(v) {\n            print(v)\n        }\n        _ {\n            print(0)\n        }\n    }\n}\n",
     );
     assert!(
         errs.iter()
@@ -341,7 +342,7 @@ fn carrier_messages_name_no_removed_spelling() {
         "{errs:?}"
     );
     let (errs, _) = warn_src(
-        "enum Color:\n    Red\n    Green\nfn f(x: int?):\n    match x:\n        Color.Red:\n            print(1)\n        _:\n            print(0)\n",
+        "enum Color {\n    Red\n    Green\n}\nfn f(x: int?) {\n    match x {\n        Color.Red {\n            print(1)\n        }\n        _ {\n            print(0)\n        }\n    }\n}\n",
     );
     assert!(
         errs.iter().any(|e| e
@@ -376,15 +377,21 @@ fn prefix_error_type_grid() {
     for (short, long) in [("!str", "None!str"), ("!", "None!")] {
         // One value flows between the two spellings in each position: equal types, no error.
         let positions = [
-            format!("fn a() -> {short}:\n    return\nfn b() -> {long}:\n    return a()\n"),
-            format!("fn a() -> {long}:\n    return\nfn b() -> {short}:\n    return a()\n"),
-            format!("fn a(x: {short}):\n    print(1)\nfn b(y: {long}):\n    a(y)\n"),
-            format!("fn a(x: List[{short}]):\n    print(1)\nfn b(y: List[{long}]):\n    a(y)\n"),
             format!(
-                "fn a(f: fn() -> {short}):\n    print(1)\nfn b(g: fn() -> {long}):\n    a(g)\n"
+                "fn a() -> {short} {{\n    return\n}}\nfn b() -> {long} {{\n    return a()\n}}\n"
             ),
             format!(
-                "type R = {short}\nfn a() -> R:\n    return\nfn b() -> {long}:\n    return a()\n"
+                "fn a() -> {long} {{\n    return\n}}\nfn b() -> {short} {{\n    return a()\n}}\n"
+            ),
+            format!("fn a(x: {short}) {{\n    print(1)\n}}\nfn b(y: {long}) {{\n    a(y)\n}}\n"),
+            format!(
+                "fn a(x: List[{short}]) {{\n    print(1)\n}}\nfn b(y: List[{long}]) {{\n    a(y)\n}}\n"
+            ),
+            format!(
+                "fn a(f: fn() -> {short}) {{\n    print(1)\n}}\nfn b(g: fn() -> {long}) {{\n    a(g)\n}}\n"
+            ),
+            format!(
+                "type R = {short}\nfn a() -> R {{\n    return\n}}\nfn b() -> {long} {{\n    return a()\n}}\n"
             ),
         ];
         for src in &positions {
@@ -393,7 +400,7 @@ fn prefix_error_type_grid() {
         // A mismatch prints the short form, whichever spelling the source used.
         for spelled in [short, long] {
             let src = format!(
-                "fn a() -> {spelled}:\n    return\nfn main():\n    x: int = a()\n    print(x)\n"
+                "fn a() -> {spelled} {{\n    return\n}}\nfn main() {{\n    x: int = a()\n    print(x)\n}}\n"
             );
             let errs = check_src(&src);
             assert!(
@@ -416,36 +423,36 @@ fn none_type_position_grid() {
     const MSG: &str = "'None' is not a value type";
     // Value positions: exactly one error, and it is this one.
     let reject_once = [
-        ("List", "fn f(x: List[None]):\n    print(1)\n"),
+        ("List", "fn f(x: List[None]) {\n    print(1)\n}\n"),
         ("Map value", "x: Map[str, None] = {}\n"),
-        ("Channel", "fn f(c: Channel[None]):\n    print(1)\n"),
+        ("Channel", "fn f(c: Channel[None]) {\n    print(1)\n}\n"),
         (
             "Iterator",
-            "import Iterator from std.iter\nfn f(c: Iterator[None]):\n    print(1)\n",
+            "import Iterator from std.iter\nfn f(c: Iterator[None]) {\n    print(1)\n}\n",
         ),
-        ("tuple element", "fn f(x: (int, None)):\n    print(1)\n"),
+        ("tuple element", "fn f(x: (int, None)) {\n    print(1)\n}\n"),
         (
             "fn-type parameter",
-            "fn f(g: fn(None) -> int):\n    print(1)\n",
+            "fn f(g: fn(None) -> int) {\n    print(1)\n}\n",
         ),
-        ("variant payload", "enum E:\n    A(None)\n    B\n"),
-        ("struct field", "struct S:\n    x: None\n"),
-        ("parameter", "fn f(x: None):\n    print(1)\n"),
+        ("variant payload", "enum E {\n    A(None)\n    B\n}\n"),
+        ("struct field", "struct S {\n    x: None\n}\n"),
+        ("parameter", "fn f(x: None) {\n    print(1)\n}\n"),
         (
             "error side of T!E",
-            "fn f(g: fn() -> int!None):\n    print(1)\n",
+            "fn f(g: fn() -> int!None) {\n    print(1)\n}\n",
         ),
         (
             "alias of None as an element",
-            "type V = None\nfn f(x: List[V]):\n    print(1)\n",
+            "type V = None\nfn f(x: List[V]) {\n    print(1)\n}\n",
         ),
         (
             "alias of None as a parameter",
-            "type V = None\nfn f(x: V):\n    print(1)\n",
+            "type V = None\nfn f(x: V) {\n    print(1)\n}\n",
         ),
         (
             "alias body, at its use",
-            "type V = List[None]\nfn f(x: V):\n    print(1)\n",
+            "type V = List[None]\nfn f(x: V) {\n    print(1)\n}\n",
         ),
     ];
     for (label, src) in reject_once {
@@ -455,12 +462,15 @@ fn none_type_position_grid() {
     }
     // Value positions where the unresolved type may add a follow-on error: this one is among them.
     for (label, src) in [
-        ("let annotation", "fn g():\n    print(1)\nx: None = g()\n"),
+        (
+            "let annotation",
+            "fn g() {\n    print(1)\n}\nx: None = g()\n",
+        ),
         (
             "turbofish",
-            "fn id[T](x: T) -> T:\n    return x\nfn main():\n    print(id[None](1))\n",
+            "fn id[T](x: T) -> T {\n    return x\n}\nfn main() {\n    print(id[None](1))\n}\n",
         ),
-        ("Set", "fn f(x: Set[None]):\n    print(1)\n"),
+        ("Set", "fn f(x: Set[None]) {\n    print(1)\n}\n"),
     ] {
         rejects(src, MSG);
         let _ = label;
@@ -468,41 +478,44 @@ fn none_type_position_grid() {
     // Every return-type holder, the success side of a carrier, and positions that spell no
     // value type.
     for (label, src) in [
-        ("top-level fn", "fn f() -> None:\n    print(1)\n"),
+        ("top-level fn", "fn f() -> None {\n    print(1)\n}\n"),
         (
             "method",
-            "struct S:\n    x: int\n    fn m(self) -> None:\n        print(self.x)\n",
+            "struct S {\n    x: int\n    fn m(self) -> None {\n        print(self.x)\n    }\n}\n",
         ),
         (
             "protocol requirement",
-            "protocol P:\n    fn m(self) -> None\n",
+            "protocol P {\n    fn m(self) -> None\n}\n",
         ),
         (
             "nested fn",
-            "fn f():\n    fn g() -> None:\n        print(1)\n    g()\n",
+            "fn f() {\n    fn g() -> None {\n        print(1)\n    }\n    g()\n}\n",
         ),
         (
             "extern fn",
-            "extern \"libc.so.6\":\n    fn srand(seed: int) -> None\n\nsrand(1)\n",
+            "extern \"libc.so.6\" {\n    fn srand(seed: int) -> None\n}\n\nsrand(1)\n",
         ),
         ("lambda", "h := fn() -> None: print(1)\nh()\n"),
         (
             "lambda against an expected fn type",
-            "fn run(g: fn() -> None):\n    g()\nrun(fn() -> None: print(1))\n",
+            "fn run(g: fn() -> None) {\n    g()\n}\nrun(fn() -> None: print(1))\n",
         ),
-        ("None!E return", "fn f() -> None!str:\n    return\n"),
-        ("prefix !E return", "fn f() -> !str:\n    return\n"),
-        ("fn-type return", "fn run(g: fn() -> None):\n    g()\n"),
+        ("None!E return", "fn f() -> None!str {\n    return\n}\n"),
+        ("prefix !E return", "fn f() -> !str {\n    return\n}\n"),
+        ("fn-type return", "fn run(g: fn() -> None) {\n    g()\n}\n"),
         (
             "alias of None as a return",
-            "type V = None\nfn f() -> V:\n    print(1)\n",
+            "type V = None\nfn f() -> V {\n    print(1)\n}\n",
         ),
         ("unused alias body", "type V = List[None]\nprint(1)\n"),
         (
             "None!E as an element",
-            "fn f(x: List[None!str]):\n    print(1)\n",
+            "fn f(x: List[None!str]) {\n    print(1)\n}\n",
         ),
-        ("None!E as a parameter", "fn f(x: !str):\n    print(1)\n"),
+        (
+            "None!E as a parameter",
+            "fn f(x: !str) {\n    print(1)\n}\n",
+        ),
     ] {
         let errs = check_src(src);
         assert!(errs.is_empty(), "{label}: {errs:?}");
@@ -514,12 +527,12 @@ fn none_type_position_grid() {
 /// TICKET-228 — an unknown return type reports once.
 #[test]
 fn unknown_return_type_reports_once() {
-    let errs = check_src("fn f() -> nil:\n    return\n");
+    let errs = check_src("fn f() -> nil {\n    return\n}\n");
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].message.contains("unknown type 'nil'"), "{errs:?}");
     assert_eq!(errs[0].help, None, "{errs:?}");
     // A genuine near miss keeps the suggester's own help.
-    let errs = check_src("fn f() -> Eror:\n    return\n");
+    let errs = check_src("fn f() -> Eror {\n    return\n}\n");
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(
         errs[0].help.as_deref(),
@@ -548,11 +561,11 @@ fn ret_grid_program(h: RetHolder, fns: &[RetFn], uses: &str) -> String {
         RetHolder::Method => ("    ", "self.", "S(1)."),
         RetHolder::Static => ("    ", "S.", "S."),
     };
-    let mut out = String::from("fn g() -> int!str:\n    return ?1\n");
+    let mut out = String::from("fn g() -> int!str {\n    return ?1\n}\n");
     match h {
         RetHolder::Top => {}
-        RetHolder::Nested => out.push_str("fn outer():\n"),
-        RetHolder::Method | RetHolder::Static => out.push_str("struct S:\n    v: int\n"),
+        RetHolder::Nested => out.push_str("fn outer() {\n"),
+        RetHolder::Method | RetHolder::Static => out.push_str("struct S {\n    v: int\n"),
     }
     for (name, params, body, inline) in fns {
         let params = match (h, params.is_empty()) {
@@ -564,18 +577,22 @@ fn ret_grid_program(h: RetHolder, fns: &[RetFn], uses: &str) -> String {
         if *inline {
             out.push_str(&format!("{pad}fn {name}({params}): {body}\n"));
         } else {
-            out.push_str(&format!("{pad}fn {name}({params}):\n"));
+            out.push_str(&format!("{pad}fn {name}({params}) {{\n"));
             for line in body.split('\n') {
                 out.push_str(&format!("{pad}    {line}\n"));
             }
+            out.push_str(&format!("{pad}}}\n"));
         }
+    }
+    if matches!(h, RetHolder::Method | RetHolder::Static) {
+        out.push_str("}\n");
     }
     let use_pad = if h == RetHolder::Nested { "    " } else { "" };
     for line in uses.split('\n').filter(|l| !l.is_empty()) {
         out.push_str(&format!("{use_pad}{}\n", line.replace('@', use_call)));
     }
     if h == RetHolder::Nested {
-        out.push_str("outer()\n");
+        out.push_str("}\nouter()\n");
     }
     out
 }
@@ -629,7 +646,7 @@ fn named_fn_return_grid() {
             &[(
                 "f",
                 "n: int",
-                "if n < 1:\n    return 0\nreturn @f(n - 1)",
+                "if n < 1 {\n    return 0\n}\nreturn @f(n - 1)",
                 false,
             )],
             "",
@@ -646,7 +663,7 @@ fn named_fn_return_grid() {
                     (
                         "a",
                         "n: int",
-                        "if n < 1:\n    return 0\nreturn @b(n - 1)",
+                        "if n < 1 {\n    return 0\n}\nreturn @b(n - 1)",
                         false,
                     ),
                     ("b", "n: int", "return @a(n)", false),
@@ -711,20 +728,20 @@ fn named_fn_return_grid() {
     runs("fn c(): d() + 1\nfn d(): 2\nprint(c())\n", "3\n");
     // ---- generators: the element type is written ----
     const GEN: &str = "must declare a return type of `Iterator[T]`";
-    one("fn count(n: int):\n    yield n\n", GEN);
+    one("fn count(n: int) {\n    yield n\n}\n", GEN);
     one(
-        "struct S:\n    v: int\n    fn each(self):\n        yield self.v\n",
+        "struct S {\n    v: int\n    fn each(self) {\n        yield self.v\n    }\n}\n",
         GEN,
     );
     runs(
-        "import Iterator from std.iter\nfn count(n: int) -> Iterator[int]:\n    yield n\nfor x in count(4):\n    print(x)\n",
+        "import Iterator from std.iter\nfn count(n: int) -> Iterator[int] {\n    yield n\n}\nfor x in count(4) {\n    print(x)\n}\n",
         "4\n",
     );
     // ---- lambdas: unchanged, and typed by the same `inline_body_ty` ----
     // (A block-body lambda is a parse error, so it has no cell.)
     runs("g := fn(x: int): x * 2\nprint(g(2))\n", "4\n");
     one(
-        "fn g() -> int!str:\n    return ?1\nh := fn(): g()\nx: str = h()\nprint(x)\n",
+        "fn g() -> int!str {\n    return ?1\n}\nh := fn(): g()\nx: str = h()\nprint(x)\n",
         "cannot assign int!str to variable of type str",
     );
     ok("g := fn(): panic(\"x\")\n");
@@ -737,15 +754,15 @@ fn named_fn_return_grid() {
 #[test]
 fn err_value_type_grid() {
     let typed = [
-        "fn f(c: bool) -> int!str:\n    if c:\n        return ?1\n    return !\"bad\"\n",
+        "fn f(c: bool) -> int!str {\n    if c {\n        return ?1\n    }\n    return !\"bad\"\n}\n",
         "g := fn(c: bool) -> int!str: if c: ?1 else: !\"bad\"\n",
-        "fn f(c: bool):\n    x: int!str = if c: ?1 else: !\"bad\"\n    print(x)\n",
-        "fn f(c: bool):\n    x: int!str = match c:\n        true: ?1\n        false: !\"bad\"\n    print(x)\n",
+        "fn f(c: bool) {\n    x: int!str = if c: ?1 else: !\"bad\"\n    print(x)\n}\n",
+        "fn f(c: bool) {\n    x: int!str = match c {\n        true: ?1\n        false: !\"bad\"\n    }\n    print(x)\n}\n",
         "x: int!str = !\"e\"\nprint(x)\n",
         // expected type
-        "fn take(r: int!str):\n    print(r)\ntake(!\"bad\")\n",
-        "fn take(r: int!str):\n    print(r)\ntake(if true: ?1 else: !\"bad\")\n",
-        "fn run(f: fn(bool) -> int!str):\n    print(f(true))\nrun(fn(c: bool): if c: ?1 else: !\"bad\")\n",
+        "fn take(r: int!str) {\n    print(r)\n}\ntake(!\"bad\")\n",
+        "fn take(r: int!str) {\n    print(r)\n}\ntake(if true: ?1 else: !\"bad\")\n",
+        "fn run(f: fn(bool) -> int!str) {\n    print(f(true))\n}\nrun(fn(c: bool): if c: ?1 else: !\"bad\")\n",
     ];
     for src in typed {
         ok(src);
@@ -753,14 +770,14 @@ fn err_value_type_grid() {
     let untyped = [
         "g := fn(): !\"bad\"\n",
         "g := fn(c: bool): if c: 1 else: !\"bad\"\n",
-        "fn f(c: bool):\n    x := if c: 1 else: !\"bad\"\n    print(x)\n",
+        "fn f(c: bool) {\n    x := if c: 1 else: !\"bad\"\n    print(x)\n}\n",
         "c := true\nx := if c: 1 else: !\"bad\"\nprint(x)\n",
-        "fn f(c: bool):\n    x := match c:\n        true: 1\n        false: !\"bad\"\n    print(x)\n",
-        "c := true\nx := match c:\n    true: 1\n    false: !\"bad\"\nprint(x)\n",
-        "fn f():\n    x := !\"e\"\n    print(x)\n",
+        "fn f(c: bool) {\n    x := match c {\n        true: 1\n        false: !\"bad\"\n    }\n    print(x)\n}\n",
+        "c := true\nx := match c {\n    true: 1\n    false: !\"bad\"\n}\nprint(x)\n",
+        "fn f() {\n    x := !\"e\"\n    print(x)\n}\n",
         "x := !\"e\"\nprint(x)\n",
         "fn f(c: bool): if c: 1 else: !\"bad\"\n",
-        "fn f(c: bool):\n    if c:\n        return 1\n    return !\"bad\"\n",
+        "fn f(c: bool) {\n    if c {\n        return 1\n    }\n    return !\"bad\"\n}\n",
     ];
     for src in untyped {
         let m: Vec<String> = check_src(src).into_iter().map(|e| e.message).collect();
@@ -790,12 +807,13 @@ fn carrier_wrap_check_grid() {
     let one = |s: &str| One(s.to_string());
     let mut cells: Vec<(String, Want)> = Vec::new();
     let body = |lines: &[&str]| -> String {
-        let mut s = String::from("fn f():\n");
+        let mut s = String::from("fn f() {\n");
         for l in lines {
             s.push_str("    ");
             s.push_str(l);
             s.push('\n');
         }
+        s.push_str("}\n");
         s
     };
 
@@ -811,20 +829,20 @@ fn carrier_wrap_check_grid() {
         "o: int8?? = ?300\n",
         "o: int8!str = 300\n",
         "o: int8!str = ?300\n",
-        "fn r() -> int8?:\n    return 300\n",
-        "fn r() -> int8?:\n    return ?300\n",
-        "fn g(x: int8? = 300) -> None:\n    pass\n",
-        "fn g(x: int8? = ?300) -> None:\n    pass\n",
+        "fn r() -> int8? {\n    return 300\n}\n",
+        "fn r() -> int8? {\n    return ?300\n}\n",
+        "fn g(x: int8? = 300) -> None {}\n",
+        "fn g(x: int8? = ?300) -> None {}\n",
         "l: List[int8?] = [300]\n",
         "l: List[int8?] = [?300]\n",
         "m: Map[str, int8?] = {\"a\": 300}\n",
         "m: Map[str, int8?] = {\"a\": ?300}\n",
-        "fn g(x: int8?) -> None:\n    pass\ng(300)\n",
-        "fn g(x: int8?) -> None:\n    pass\ng(?300)\n",
+        "fn g(x: int8?) -> None {}\ng(300)\n",
+        "fn g(x: int8?) -> None {}\ng(?300)\n",
         "o: int8? = None\no = 300\n",
         "o: int8? = None\no = ?300\n",
-        "struct S:\n    v: int8?\ns := S(300)\n",
-        "struct S:\n    v: int8?\ns := S(?300)\n",
+        "struct S {\n    v: int8?\n}\ns := S(300)\n",
+        "struct S {\n    v: int8?\n}\ns := S(?300)\n",
         "o: int8? = 100 + 200\n",
     ] {
         cells.push((format!("{W}{prog}"), r1()));
@@ -927,11 +945,12 @@ fn carrier_wrap_check_grid() {
     ));
     // A later `int!str` slot pins the local `?x` value and wraps it as Ok.
     cells.push((
-        "fn f() -> int!str:\n    x := ?5\n    return x\n".to_string(),
+        "fn f() -> int!str {\n    x := ?5\n    return x\n}\n".to_string(),
         Clean,
     ));
     // A generic sibling argument: the typed side decides on the call's own statement.
-    const G: &str = "fn mv[T](a: List[T], b: List[T]) -> None:\n    pass\nfn same[T](a: T, b: T) -> None:\n    pass\n";
+    const G: &str =
+        "fn mv[T](a: List[T], b: List[T]) -> None {}\nfn same[T](a: T, b: T) -> None {}\n";
     for (lines, want) in [
         (&["xs := []", "mv([?5], xs)"][..], Clean),
         (
@@ -953,8 +972,8 @@ fn carrier_wrap_check_grid() {
     for prog in [
         "x: float? = ?1\n",
         "x: float?? = ?1\n",
-        "fn r() -> float?:\n    return ?1\n",
-        "fn g(x: float? = ?1) -> None:\n    pass\n",
+        "fn r() -> float? {\n    return ?1\n}\n",
+        "fn g(x: float? = ?1) -> None {}\n",
         "l: List[float?] = [?1]\n",
         "m: Map[str, float?] = {\"a\": ?1}\n",
         "x: float!str = ?1\n",
@@ -988,10 +1007,10 @@ fn carrier_wrap_check_grid() {
         Has("cannot compare int!str and int!str".to_string()),
     ));
     // The `Error` bound of `!e`.
-    const S: &str = "struct S:\n    n: int\n";
+    const S: &str = "struct S {\n    n: int\n}\n";
     for prog in [
-        "fn r() -> int!S:\n    return !S(1)\n",
-        "fn g(x: int!S = !S(1)) -> None:\n    pass\n",
+        "fn r() -> int!S {\n    return !S(1)\n}\n",
+        "fn g(x: int!S = !S(1)) -> None {}\n",
         "l: List[int!S] = [!S(1)]\n",
     ] {
         cells.push((
@@ -1029,14 +1048,14 @@ fn carrier_wrap_check_grid() {
     // each one is checked clean first.
     for (src, out) in [
         (
-            "fn f():\n    xs: List[int?] = [None]\n    xs.push(?5)\n    xs.push(?6)\n    z: int? = None\n    z = ?5\n    z = ?7\n    print(xs)\n    print(z)\nf()\n",
+            "fn f() {\n    xs: List[int?] = [None]\n    xs.push(?5)\n    xs.push(?6)\n    z: int? = None\n    z = ?5\n    z = ?7\n    print(xs)\n    print(z)\n}\nf()\n",
             "[None, 5, 6]\n7\n",
         ),
         (
-            "fn f():\n    xs: List[int?] = [None]\n    xs.extend([?5])\n    xs.extend([?6])\n    z: List[int?] = [None]\n    z = [?7]\n    m: Map[str, List[int?]] = {\"a\": [None]}\n    m[\"b\"] = [?8]\n    print(xs)\n    print(z)\n    print(m[\"b\"])\nf()\n",
+            "fn f() {\n    xs: List[int?] = [None]\n    xs.extend([?5])\n    xs.extend([?6])\n    z: List[int?] = [None]\n    z = [?7]\n    m: Map[str, List[int?]] = {\"a\": [None]}\n    m[\"b\"] = [?8]\n    print(xs)\n    print(z)\n    print(m[\"b\"])\n}\nf()\n",
             "[None, 5, 6]\n[7]\n[8]\n",
         ),
-        ("fn f() -> int!str:\n    return ?5\nprint(f())\n", "5\n"),
+        ("fn f() -> int!str {\n    return ?5\n}\nprint(f())\n", "5\n"),
         ("x: float? = ?1.0\nprint(x)\n", "1.0\n"),
     ] {
         ok(src);
@@ -1053,11 +1072,11 @@ fn carrier_wrap_check_grid() {
 #[test]
 fn variant_pattern_on_a_non_enum_scrutinee_is_rejected() {
     rejects(
-        "fn main():\n    match 5:\n        ?x: print(x)\nmain()\n",
+        "fn main() {\n    match 5 {\n        ?x: print(x)\n    }\n}\nmain()\n",
         "`?v` matches a present `T?` or a successful `T!E`, found int",
     );
     rejects(
-        "enum E:\n    A(int)\n    B\nfn main():\n    match 5:\n        E.A(x): print(x)\n        _: print(0)\nmain()\n",
+        "enum E {\n    A(int)\n    B\n}\nfn main() {\n    match 5 {\n        E.A(x): print(x)\n        _: print(0)\n    }\n}\nmain()\n",
         "cannot match a variant against int",
     );
 }
@@ -1076,7 +1095,7 @@ fn near_miss_offers_no_removed_spelling() {
     assert_eq!(help_of("x: Optoin = 1\n", "unknown type 'Optoin'"), None);
     assert_eq!(
         help_of(
-            "fn f(x: Resul) -> int:\n    return 1\n",
+            "fn f(x: Resul) -> int {\n    return 1\n}\n",
             "unknown type 'Resul'"
         ),
         None
@@ -1090,7 +1109,7 @@ fn near_miss_offers_no_removed_spelling() {
     }
     assert_eq!(
         help_of(
-            "type O = int?\nfn f(x: int?) -> int:\n    match x:\n        O.Som(v): return v\n        _: return 0\n",
+            "type O = int?\nfn f(x: int?) -> int {\n    match x {\n        O.Som(v) { return v }\n        _ { return 0 }\n    }\n}\n",
             "enum 'O' has no variant 'Som'"
         ),
         None
@@ -1114,21 +1133,21 @@ fn carrier_alias_is_not_a_variant_head() {
     );
     rejects(
         &format!(
-            "{o}fn f(x: int?) -> int:\n    match x:\n        O.{some}(v): return v\n        _: return 0\n"
+            "{o}fn f(x: int?) -> int {{\n    match x {{\n        O.{some}(v) {{ return v }}\n        _ {{ return 0 }}\n    }}\n}}\n"
         ),
         "enum 'O' has no variant 'Some'",
     );
     rejects(
         &format!(
-            "{r}fn f(x: int!str) -> int:\n    match x:\n        R.{okv}(v): return v\n        _: return 0\n"
+            "{r}fn f(x: int!str) -> int {{\n    match x {{\n        R.{okv}(v) {{ return v }}\n        _ {{ return 0 }}\n    }}\n}}\n"
         ),
         "enum 'R' has no variant 'Ok'",
     );
     ok(&format!("{o}x: O = ?1\nprint(x)\n"));
-    ok(&format!("{r}fn f() -> R:\n    return ?1\n"));
+    ok(&format!("{r}fn f() -> R {{\n    return ?1\n}}\n"));
     // A user-enum alias is still a head.
     ok(
-        "enum E:\n    A(int)\n    B\ntype F = E\nx := F.A(1)\nmatch x:\n    F.A(v): print(v)\n    F.B: print(0)\n",
+        "enum E {\n    A(int)\n    B\n}\ntype F = E\nx := F.A(1)\nmatch x {\n    F.A(v): print(v)\n    F.B: print(0)\n}\n",
     );
 }
 
@@ -1146,12 +1165,12 @@ fn plain_value_never_meets_open_none_carrier_slot() {
     let cells = [
         (
             "assign",
-            "fn main():\n    z: int? = None\n    z = 7\n    print(z)\n",
+            "fn main() {\n    z: int? = None\n    z = 7\n    print(z)\n}\n",
             assign.clone(),
         ),
         (
             "push",
-            "fn main():\n    xs: List[int?] = [None]\n    xs.push(7)\n",
+            "fn main() {\n    xs: List[int?] = [None]\n    xs.push(7)\n}\n",
             format!(
                 "argument 1 of 'push': expected int?, found int (the collection's element type is \
                  int?, fixed where the binding is declared; annotate the binding, e.g. \
@@ -1160,29 +1179,29 @@ fn plain_value_never_meets_open_none_carrier_slot() {
         ),
         (
             "map set",
-            "fn main():\n    m: Map[str, int?] = {\"a\": None}\n    m[\"b\"] = 7\n",
+            "fn main() {\n    m: Map[str, int?] = {\"a\": None}\n    m[\"b\"] = 7\n}\n",
             assign.clone(),
         ),
         (
             "list literal",
-            "fn main():\n    xs := [None, 7]\n    print(xs)\n",
+            "fn main() {\n    xs := [None, 7]\n    print(xs)\n}\n",
             format!("list element: expected int?, found int{CARRIER_FIX_NOTE}"),
         ),
         (
             "if expression",
-            "fn main():\n    c := true\n    z := if c: None else: 7\n    print(z)\n",
+            "fn main() {\n    c := true\n    z := if c: None else: 7\n    print(z)\n}\n",
             "branches have incompatible types: None and int — write ?x for the plain int (a plain \
              value is never wrapped on its own)"
                 .to_string(),
         ),
         (
             "after ??",
-            "fn main():\n    z: int? = None\n    a := z ?? 5\n    z = 7\n    print(a)\n",
+            "fn main() {\n    z: int? = None\n    a := z ?? 5\n    z = 7\n    print(a)\n}\n",
             assign.clone(),
         ),
         (
             "module global",
-            "z: int? = None\nfn f():\n    z = 7\nfn main():\n    f()\n",
+            "z: int? = None\nfn f() {\n    z = 7\n}\nfn main() {\n    f()\n}\n",
             assign.clone(),
         ),
     ];
@@ -1209,9 +1228,9 @@ fn plain_value_never_meets_open_none_carrier_slot() {
 #[test]
 fn none_cannot_be_rebound_by_a_binder() {
     for src in [
-        "fn find() -> int?:\n    return None\nNone := 5\nprint(find())\n",
-        "fn f(None: int) -> int?:\n    return None\n",
-        "for None in [1, 2]:\n    print(None)\n",
+        "fn find() -> int? {\n    return None\n}\nNone := 5\nprint(find())\n",
+        "fn f(None: int) -> int? {\n    return None\n}\n",
+        "for None in [1, 2] {\n    print(None)\n}\n",
         "None: int = 4\n",
     ] {
         parse_rejects(src, "keyword");
@@ -1226,27 +1245,34 @@ fn none_keyword_stays_legal_where_it_was() {
 print(x)
 print(x == None)
 print(x ?? 4)
-fn f(a: int, b: int? = None) -> int:
+fn f(a: int, b: int? = None) -> int {
     return a + (b ?? 10)
+}
 print(f(1))
-fn v() -> None:
+fn v() -> None {
     print(\"v\")
+}
 v()
-fn e() -> None!str:
+fn e() -> None!str {
     return !\"bad\"
-fn e2() -> !str:
+}
+fn e2() -> !str {
     return
-match e():
+}
+match e() {
     !m: print(m)
     ?_: print(\"ok\")
+}
 print(e2())
-match x:
+match x {
     None: print(\"none arm\")
     ?k: print(k)
+}
 z: int?? = ?x
-match z:
+match z {
     ?None: print(\"some none\")
     _: print(\"other\")
+}
 print(\"{None}\")
 print([None, ?1])
 ";
@@ -1279,10 +1305,10 @@ fn a_name_that_only_resembles_none_is_an_identifier() {
 #[test]
 fn a_user_file_cannot_name_none() {
     for src in [
-        "enum E:\n    None\n    B\n",
-        "enum E:\n    A\n    B\nimport None from E\n",
-        "enum E:\n    A\n    B\nimport A as None from E\n",
-        "struct S:\n    x: int\ns := S(1)\nprint(s.None)\n",
+        "enum E {\n    None\n    B\n}\n",
+        "enum E {\n    A\n    B\n}\nimport None from E\n",
+        "enum E {\n    A\n    B\n}\nimport A as None from E\n",
+        "struct S {\n    x: int\n}\ns := S(1)\nprint(s.None)\n",
     ] {
         parse_rejects(src, "reserved keyword 'None'");
     }
@@ -1292,7 +1318,7 @@ fn a_user_file_cannot_name_none() {
 /// user may bind it: `import A as Some from E` is an ordinary import.
 #[test]
 fn a_user_import_may_bind_the_removed_name_some() {
-    let errs = check_entry("enum E:\n    A\n    B\nimport A as Some from E\nprint(1)\n");
+    let errs = check_entry("enum E {\n    A\n    B\n}\nimport A as Some from E\nprint(1)\n");
     assert!(errs.is_empty(), "{errs:?}");
 }
 
@@ -1301,7 +1327,7 @@ fn open_binding_conflicts_at_the_use() {
     // A local `[None]` keeps its open payload slot; each conflicting push reports at its own use
     // (the first marks the owner failed, so the scope end does not repeat `cannot infer`).
     rejects(
-        "fn main():\n    xs := [None]\n    ys := [xs]\n    ys[0].push(\"s\")\n    xs.push(7)\nmain()\n",
+        "fn main() {\n    xs := [None]\n    ys := [xs]\n    ys[0].push(\"s\")\n    xs.push(7)\n}\nmain()\n",
         "argument 1 of 'push'",
     );
 }
@@ -1312,7 +1338,7 @@ fn nested_statement_in_a_rolled_back_walk_keeps_the_statement_mark() {
     // real. The rolled-back walk's nested `print(xs)` must leave the `match` statement's mark as
     // it found it: no underflow, and the statement's own error is still reported.
     let errs = check_src(
-        "fn main():\n    xs := []\n    c := true\n    r := match c:\n        true: None\n        false: recover:\n            print(xs)\n            1\n    print(r)\nmain()\n",
+        "fn main() {\n    xs := []\n    c := true\n    r := match c {\n        true: None\n        false: recover {\n            print(xs)\n            1\n        }\n    }\n    print(r)\n}\nmain()\n",
     );
     let msgs: Vec<&str> = errs.iter().map(|e| e.message.as_str()).collect();
     assert_eq!(msgs.len(), 2, "{msgs:?}");
@@ -1335,17 +1361,17 @@ fn later_pin_programs_are_rejected_on_the_creation_line() {
     for src in [
         "b := []\nc := b\nc.push(1)\n",
         "x := None\nx = ?1\n",
-        "fn f(xs: List[int]):\n    print(xs)\nxs := []\nf(xs)\n",
-        "enum Box[T]:\n    Full(T)\n    Empty\ne := Box.Empty\ne = Box.Full(1)\n",
+        "fn f(xs: List[int]) {\n    print(xs)\n}\nxs := []\nf(xs)\n",
+        "enum Box[T] {\n    Full(T)\n    Empty\n}\ne := Box.Empty\ne = Box.Full(1)\n",
         "m := {}\nm[\"k\"] = 1\n",
     ] {
         rejects(src, "cannot infer the");
     }
     // A local open binding resolved by a later use is accepted.
-    ok("fn main():\n    xs := (if true: [] else: [])\n    xs.push(1)\nmain()\n");
+    ok("fn main() {\n    xs := (if true: [] else: [])\n    xs.push(1)\n}\nmain()\n");
     // A global tag([]) still requires its own type on the binding line.
     rejects(
-        "fn tag[U](xs: List[U]) -> List[U]:\n    return xs\nx := tag([])\nx.push(1)\n",
+        "fn tag[U](xs: List[U]) -> List[U] {\n    return xs\n}\nx := tag([])\nx.push(1)\n",
         "cannot infer the element type of `x`",
     );
     ok("b: List[int] = []\nc := b\nc.push(1)\n");
@@ -1354,7 +1380,7 @@ fn later_pin_programs_are_rejected_on_the_creation_line() {
     // A write that misses the annotation is an ordinary mismatch, not a pin text.
     rejects("x: int? = None\nx = ?\"s\"\n", "expected int, found str");
     // A return-only type parameter has its own owner, at the call.
-    const EMPTY: &str = "fn empty[T]() -> List[T]:\n    return []\n";
+    const EMPTY: &str = "fn empty[T]() -> List[T] {\n    return []\n}\n";
     rejects(
         &format!("{EMPTY}xs := empty()\nxs.push(1)\n"),
         "cannot infer type parameter T for 'empty'",
@@ -1362,7 +1388,7 @@ fn later_pin_programs_are_rejected_on_the_creation_line() {
     ok(&format!("{EMPTY}xs: List[int] = empty()\nxs.push(1)\n"));
     ok(&format!("{EMPTY}xs := empty[int]()\n"));
     rejects(
-        "fn make[U]() -> U:\n    return make()\nz := make()\n",
+        "fn make[U]() -> U {\n    return make()\n}\nz := make()\n",
         "cannot infer type parameter U for 'make'",
     );
 }
@@ -1375,14 +1401,13 @@ fn later_pin_programs_are_rejected_on_the_creation_line() {
 #[test]
 fn an_unbound_parameter_position_type_param_is_the_uninhabited_sentinel() {
     entry_ok(
-        "fn first[U](xs: List[U]) -> U:\n    return xs[0]\nfn main():\n    x := first([])\n    print(x + 1)\n",
+        "fn first[U](xs: List[U]) -> U {\n    return xs[0]\n}\nfn main() {\n    x := first([])\n    print(x + 1)\n}\n",
     );
 }
 
 #[test]
 fn closure_literal_never_wraps_into_an_optional_fn_slot() {
-    let take =
-        "fn take(cb: (fn(int) -> int)?) -> int:\n    f := cb else: return 0\n    return f(4)\n";
+    let take = "fn take(cb: (fn(int) -> int)?) -> int {\n    f := cb else { return 0 }\n    return f(4)\n}\n";
     only_error(
         &format!("{take}print(take(fn(a: int) -> int: a + 1))\n"),
         &format!(
@@ -1407,15 +1432,15 @@ fn closure_literal_reads_its_slot_through_one_carrier_layer() {
                 format!("cannot assign {found} to variable of type {f}{CARRIER_FIX_NOTE}"),
             ),
             (
-                "fn take(cb: (fn(int) -> int)?) -> int:\n    f := cb else: return 0\n    return f(4)\nprint(take(@))\n".to_string(),
+                "fn take(cb: (fn(int) -> int)?) -> int {\n    f := cb else { return 0 }\n    return f(4)\n}\nprint(take(@))\n".to_string(),
                 format!("argument 1 of 'take': expected {f}, found {found}{CARRIER_FIX_NOTE}"),
             ),
             (
-                "struct S:\n    f: (fn(int) -> int)?\ns := S(None)\ns.f = @\n".to_string(),
+                "struct S {\n    f: (fn(int) -> int)?\n}\ns := S(None)\ns.f = @\n".to_string(),
                 format!("cannot assign {found} to {f}{CARRIER_FIX_NOTE}"),
             ),
             (
-                "fn mk() -> (fn(int) -> int)?:\n    return @\n".to_string(),
+                "fn mk() -> (fn(int) -> int)? {\n    return @\n}\n".to_string(),
                 format!("expected return type {f}, found {found}{CARRIER_FIX_NOTE}"),
             ),
         ];
@@ -1446,22 +1471,22 @@ fn closure_literal_reads_its_slot_through_one_carrier_layer() {
 /// there is rejected with the fix, and a written `?x` is typed by the slot's payload.
 #[test]
 fn explicit_type_args_give_each_generic_argument_its_owned_slot() {
-    let opt = "fn opt[T](x: T) -> T:\n    return x\n";
+    let opt = "fn opt[T](x: T) -> T {\n    return x\n}\n";
     rejects(
-        "struct Box[T]:\n    v: T\nb := Box[int?](5)\n",
+        "struct Box[T] {\n    v: T\n}\nb := Box[int?](5)\n",
         &format!("argument to 'Box' has type int, expected int?{CARRIER_FIX_NOTE}"),
     );
-    ok("struct Box[T]:\n    v: T\nb := Box[int?](?5)\n");
+    ok("struct Box[T] {\n    v: T\n}\nb := Box[int?](?5)\n");
     ok(&format!("{opt}c := opt[int?](?5)\n"));
     ok(&format!("{opt}c := opt[List[int]?](?[])\n"));
     ok(&format!(
         "{opt}c := opt[(fn(int) -> int)?](?fn(a): a + 1)\n"
     ));
     ok(
-        "struct B[T]:\n    v: T\n    fn mk(x: T) -> B[T]:\n        return B(x)\nb := B[int?].mk(?5)\n",
+        "struct B[T] {\n    v: T\n    fn mk(x: T) -> B[T] {\n        return B(x)\n    }\n}\nb := B[int?].mk(?5)\n",
     );
     ok(
-        "struct S:\n    n: int\n    fn gm[U](self, x: U) -> U:\n        return x\ns := S(0)\ny := s.gm[int?](?5)\n",
+        "struct S {\n    n: int\n    fn gm[U](self, x: U) -> U {\n        return x\n    }\n}\ns := S(0)\ny := s.gm[int?](?5)\n",
     );
     ok(&format!("{opt}x := opt[int!str](!\"e\")\n"));
 }
@@ -1470,17 +1495,17 @@ fn explicit_type_args_give_each_generic_argument_its_owned_slot() {
 /// with the expected type before the arguments are read.
 #[test]
 fn annotation_only_generic_call_meets_the_width_and_wraps() {
-    let id = "fn id[T](x: T) -> T:\n    return x\n";
+    let id = "fn id[T](x: T) -> T {\n    return x\n}\n";
     // `entry_rejects`: only the graph wire resolves a `std.ffi` import.
     entry_rejects(
         &format!("import int8 from std.ffi\n{id}b: int8? = id(300)\n"),
         "describes the C boundary only",
     );
-    ok("struct Box[T]:\n    v: T\nc: Box[int?] = Box(?5)\n");
+    ok("struct Box[T] {\n    v: T\n}\nc: Box[int?] = Box(?5)\n");
     ok(&format!("{id}r: int? = id(?5)\n"));
     ok(&format!("{id}r: int? = id(None)\n"));
     ok(
-        "fn first[T](xs: List[T]) -> T:\n    return xs[0]\nxs: List[int] = [1]\nn: int? = ?first(xs)\n",
+        "fn first[T](xs: List[T]) -> T {\n    return xs[0]\n}\nxs: List[int] = [1]\nn: int? = ?first(xs)\n",
     );
 }
 
@@ -1488,8 +1513,8 @@ fn annotation_only_generic_call_meets_the_width_and_wraps() {
 /// is real and a mismatch is reported; only a prepassed closure has a masked return.
 #[test]
 fn an_owned_slot_closure_is_not_return_masked() {
-    let ap = "fn ap[T](f: fn(int) -> T) -> T:\n    return f(1)\n";
-    let two = "fn two[T, U](x: T, f: fn(T) -> U) -> U:\n    return f(x)\n";
+    let ap = "fn ap[T](f: fn(int) -> T) -> T {\n    return f(1)\n}\n";
+    let two = "fn two[T, U](x: T, f: fn(T) -> U) -> U {\n    return f(x)\n}\n";
     rejects(
         &format!("{ap}x := ap[int](fn(a): \"s\")\n"),
         "has type fn(int) -> str, expected fn(int) -> int",
@@ -1506,9 +1531,10 @@ fn an_owned_slot_closure_is_not_return_masked() {
 /// binding's fix (a seed that typed the closure would add a closure-body error).
 #[test]
 fn a_seed_only_slot_never_types_a_closure_argument() {
-    let apply = "fn apply[T](x: T, f: fn(T) -> T) -> T:\n    return f(x)\n";
-    let ap = "fn ap[T](f: fn(T) -> T, x: T) -> T:\n    return f(x)\n";
-    let reduce = "fn reduce[T](xs: List[T], f: fn(T, T) -> T) -> T:\n    return f(xs[0], xs[1])\n";
+    let apply = "fn apply[T](x: T, f: fn(T) -> T) -> T {\n    return f(x)\n}\n";
+    let ap = "fn ap[T](f: fn(T) -> T, x: T) -> T {\n    return f(x)\n}\n";
+    let reduce =
+        "fn reduce[T](xs: List[T], f: fn(T, T) -> T) -> T {\n    return f(xs[0], xs[1])\n}\n";
     let opt = format!("cannot assign int to variable of type int?{CARRIER_FIX_NOTE}");
     only_error(&format!("{apply}r: int? = apply(5, fn(x): x + 1)\n"), &opt);
     only_error(
@@ -1522,7 +1548,7 @@ fn a_seed_only_slot_never_types_a_closure_argument() {
     only_error(&format!("{ap}r: int? = ap(fn(x): x + 1, 5)\n"), &opt);
     only_error(
         &format!(
-            "{reduce}fn total(xs: List[int]) -> int?:\n    return reduce(xs, fn(a, b): a + b)\n"
+            "{reduce}fn total(xs: List[int]) -> int? {{\n    return reduce(xs, fn(a, b): a + b)\n}}\n"
         ),
         &format!("expected return type int?, found int{CARRIER_FIX_NOTE}"),
     );
@@ -1536,7 +1562,7 @@ fn a_seed_only_slot_never_types_a_closure_argument() {
     );
     // A closure that IS the `T` has no sibling to wait for: the seed is its only source. The seed
     // types the closure (no "cannot infer" error), and its plain result is not wrapped.
-    let g = "fn g[T](x: T) -> T:\n    return x\n";
+    let g = "fn g[T](x: T) -> T {\n    return x\n}\n";
     only_error(
         &format!("{g}r: (fn(int) -> int)? = g(fn(a): a + 1)\n"),
         &format!(
@@ -1562,9 +1588,10 @@ fn a_seed_only_slot_never_types_a_closure_argument() {
 /// one error is the binding's fix.
 #[test]
 fn a_carrier_seed_reaches_only_the_bare_parameter_slot() {
-    let reduce = "fn reduce[T](xs: List[T], f: fn(T, T) -> T) -> T:\n    return f(xs[0], xs[1])\n";
-    let find = "fn find[T](xs: List[T], x: T) -> T:\n    return x\n";
-    let val = "fn val[T](m: Map[str, T], x: T) -> T:\n    return x\n";
+    let reduce =
+        "fn reduce[T](xs: List[T], f: fn(T, T) -> T) -> T {\n    return f(xs[0], xs[1])\n}\n";
+    let find = "fn find[T](xs: List[T], x: T) -> T {\n    return x\n}\n";
+    let val = "fn val[T](m: Map[str, T], x: T) -> T {\n    return x\n}\n";
     let opt = format!("cannot assign int to variable of type int?{CARRIER_FIX_NOTE}");
     only_error(
         &format!("{reduce}r: int? = reduce([1, 2], fn(a, b): a + b)\n"),
@@ -1603,7 +1630,7 @@ fn a_carrier_seed_reaches_only_the_bare_parameter_slot() {
 /// void lowering is kept on its type alone, so no value-form error or discard warning follows.
 #[test]
 fn optional_chain_void_call_reports_an_argument_error_once() {
-    let c = "struct C:\n    n: int\n    fn add(self, k: int):\n        self.n += k\n    fn get(self, k: int) -> int:\n        return self.n + k\n";
+    let c = "struct C {\n    n: int\n    fn add(self, k: int) {\n        self.n += k\n    }\n    fn get(self, k: int) -> int {\n        return self.n + k\n    }\n}\n";
     let (errs, warns) = warn_src(&format!("{c}x: C? = ?C(0)\nx?.add(undefined_name)\n"));
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].message.contains("unknown name 'undefined_name'"));
@@ -1622,13 +1649,13 @@ fn an_unannotated_join_of_two_results_keeps_the_error_type() {
     let ab = "fn a() -> int!str: !\"bad\"\nfn b() -> int!str: ?5\n";
     let tail = "    v := x?\n    return ?(v + 1)\n";
     ok(&format!(
-        "{ab}fn pick(c: bool) -> int!str:\n    x := if c: a() else: b()\n{tail}"
+        "{ab}fn pick(c: bool) -> int!str {{\n    x := if c: a() else: b()\n{tail}}}\n"
     ));
     ok(&format!(
-        "{ab}fn pick(c: bool) -> int!str:\n    x := match c:\n        true: a()\n        false: b()\n{tail}"
+        "{ab}fn pick(c: bool) -> int!str {{\n    x := match c {{\n        true: a()\n        false: b()\n    }}\n{tail}}}\n"
     ));
     ok(&format!(
-        "{ab}fn pick(o: (int!str)?) -> int!str:\n    x := o ?? b()\n{tail}"
+        "{ab}fn pick(o: (int!str)?) -> int!str {{\n    x := o ?? b()\n{tail}}}\n"
     ));
 }
 
@@ -1639,20 +1666,20 @@ fn an_err_value_beside_a_result_sibling_takes_its_type_in_both_scopes() {
     let a = "fn a() -> int!str: !\"bad\"\n";
     for stmt in [
         "x := if c: a() else: !\"e\"",
-        "x := match c:\n    true: a()\n    false: !\"e\"",
+        "x := match c {\n    true: a()\n    false: !\"e\"\n}",
         "x := [a(), !\"e\"]",
         "x := {\"k\": a(), \"j\": !\"e\"}",
     ] {
         ok(&format!("{a}c := true\n{stmt}\n"));
         let body = stmt.replace('\n', "\n    ");
-        ok(&format!("{a}fn main(c: bool):\n    {body}\n"));
+        ok(&format!("{a}fn main(c: bool) {{\n    {body}\n}}\n"));
     }
     rejects(
         "c := true\nx := if c: 1 else: !\"bad\"\n",
         "needs its type from an annotation",
     );
     rejects(
-        "fn main(c: bool):\n    x := if c: 1 else: !\"bad\"\n",
+        "fn main(c: bool) {\n    x := if c: 1 else: !\"bad\"\n}\n",
         "needs its type from an annotation",
     );
 }
@@ -1684,7 +1711,7 @@ fn optional_beside_plain_join_names_the_wrap_fix() {
     rejects(&format!("{w}x := if c: w else: 5\n"), note);
     rejects(&format!("{w}x := if c: 5 else: w\n"), note);
     rejects(
-        &format!("{w}x := match c:\n    true: w\n    false: 5\n"),
+        &format!("{w}x := match c {{\n    true: w\n    false: 5\n}}\n"),
         note,
     );
     rejects(&format!("{w}x := {{\"k\": w, \"j\": 3}}\n"), note);
@@ -1713,11 +1740,11 @@ fn optional_beside_plain_join_names_the_wrap_fix() {
 #[test]
 fn coalesce_mismatch_names_the_operator() {
     rejects(
-        "fn f(o: int?) -> int?:\n    return o ?? None\n",
+        "fn f(o: int?) -> int? {\n    return o ?? None\n}\n",
         "'??' sides have incompatible types",
     );
     rejects(
-        "c := true\nx := match c:\n    true: 1\n    false: \"s\"\n",
+        "c := true\nx := match c {\n    true: 1\n    false: \"s\"\n}\n",
         "branches have incompatible types: int and str",
     );
 }
@@ -1727,15 +1754,16 @@ fn coalesce_mismatch_names_the_operator() {
 /// flag), and an error wherever a value is needed.
 #[test]
 fn optional_chain_void_call_has_no_value() {
-    let c = "struct C:\n    n: int\n    fn bump(self):\n        self.n += 1\n    fn get(self) -> int:\n        return self.n\n";
-    let each = "fn each[T](xs: List[T], f: fn(T) -> None):\n    for x in xs:\n        f(x)\n";
+    let c = "struct C {\n    n: int\n    fn bump(self) {\n        self.n += 1\n    }\n    fn get(self) -> int {\n        return self.n\n    }\n}\n";
+    let each =
+        "fn each[T](xs: List[T], f: fn(T) -> None) {\n    for x in xs {\n        f(x)\n    }\n}\n";
     for prog in [
         "c: C? = ?C(0)\nc?.bump()\n",
-        "fn main():\n    c: C? = ?C(0)\n    c?.bump()\n",
+        "fn main() {\n    c: C? = ?C(0)\n    c?.bump()\n}\n",
         "fn poke(c: C?): c?.bump()\n",
         "c: C? = ?C(0)\nf := fn(): c?.bump()\nf()\n",
         "c: C? = ?C(0)\nif true: c?.bump()\n",
-        "c: C? = ?C(0)\nmatch 1:\n    1: c?.bump()\n    _: pass\n",
+        "c: C? = ?C(0)\nmatch 1 {\n    1: c?.bump()\n    _ {}\n}\n",
     ] {
         ok(&format!("{c}{prog}"));
         no_warn(&format!("{c}{prog}"));
@@ -1762,19 +1790,19 @@ fn optional_chain_void_call_has_no_value() {
 
 #[test]
 fn inline_if_else_statement_is_accepted() {
-    ok("fn main():\n    c := true\n    if c: print(1) else: print(2)\n");
+    ok("fn main() {\n    c := true\n    if c: print(1) else: print(2)\n}\n");
 }
 
 #[test]
 fn inline_if_elif_else_statement_is_accepted() {
     ok(
-        "fn main():\n    a := false\n    b := true\n    if a: print(1) elif b: print(2) else: print(3)\n",
+        "fn main() {\n    a := false\n    b := true\n    if a: print(1) elif b: print(2) else: print(3)\n}\n",
     );
 }
 
 #[test]
 fn inline_recover_in_call_argument_is_accepted() {
-    ok("fn main():\n    print(recover: 1)\n");
+    ok("fn main() {\n    print(recover: 1)\n}\n");
 }
 
 /// TICKET-242 -- a one-line `if … else` statement discards its value, so its branches need not
@@ -1782,7 +1810,7 @@ fn inline_recover_in_call_argument_is_accepted() {
 /// value keeps the join.
 #[test]
 fn one_line_if_statement_branches_need_not_join() {
-    let fns = "fn pi() -> int:\n    return 1\nfn ps() -> str:\n    return \"s\"\nfn pr() -> int!str:\n    return ?1\nfn po() -> int?:\n    return None\n";
+    let fns = "fn pi() -> int {\n    return 1\n}\nfn ps() -> str {\n    return \"s\"\n}\nfn pr() -> int!str {\n    return ?1\n}\nfn po() -> int? {\n    return None\n}\n";
     for src in [
         "c := false\nif c: 1 else: \"a\"\nprint(\"end\")\n",
         "c := false\nxs := [1, 2]\nif c: print(1) else: xs.len()\nprint(\"end\")\n",
@@ -1790,7 +1818,7 @@ fn one_line_if_statement_branches_need_not_join() {
         "a := false\nb := false\nif a: 1 else: if b: \"s\" else: print(0)\n",
         "c := false\n(if c: print(1) else: 2)\n",
         // a `recover:` block has no tail value: its last statement is a discarded one-line `if`
-        "c := false\nr := recover:\n    if c: 1 else: \"a\"\n",
+        "c := false\nr := recover {\n    if c: 1 else: \"a\"\n}\n",
         // an `Any` argument (print's `...args: Any`) joins both branches, as `fn oa(x: Any)` does
         "c := false\nprint(if c: 1 else: \"a\")\n",
     ] {
@@ -1798,10 +1826,10 @@ fn one_line_if_statement_branches_need_not_join() {
     }
     for src in [
         "c := false\nx := if c: 1 else: \"a\"\n",
-        "fn ti(x: int) -> int:\n    return x\nc := false\nprint(ti(if c: 1 else: \"a\"))\n",
+        "fn ti(x: int) -> int {\n    return x\n}\nc := false\nprint(ti(if c: 1 else: \"a\"))\n",
         "fn f(c: bool) -> int: if c: 1 else: \"a\"\n",
-        "fn f(c: bool) -> int:\n    return if c: 1 else: \"a\"\n",
-        "c := false\nn := 1\nx := match n:\n    1: if c: 1 else: \"a\"\n    _: 2\n",
+        "fn f(c: bool) -> int {\n    return if c: 1 else: \"a\"\n}\n",
+        "c := false\nn := 1\nx := match n {\n    1: if c: 1 else: \"a\"\n    _: 2\n}\n",
         "c := false\nf := fn(): if c: pi() else: ps()\n",
         "fn f(c: bool): if c: 1 else: \"a\"\n",
         "c := false\n_ := if c: 1 else: \"a\"\n",
@@ -1822,7 +1850,7 @@ fn one_line_if_statement_branches_need_not_join() {
         "returned by 'po' is discarded",
     );
     entry_warns(
-        "fn main():\n    c := true\n    xs: List[int] = []\n    if c: xs.copy().push(1) else: print(0)\nmain()\n",
+        "fn main() {\n    c := true\n    xs: List[int] = []\n    if c: xs.copy().push(1) else: print(0)\n}\nmain()\n",
         "temporary copy",
     );
 }
@@ -1937,7 +1965,7 @@ fn rwshared_container_methods_are_not_public() {
     ];
     for (init, call, _ty, help) in cases {
         let src = format!(
-            "import RwShared from std.concurrency\nfn main():\n    r := RwShared({init})\n    r.{call}\nmain()\n"
+            "import RwShared from std.concurrency\nfn main() {{\n    r := RwShared({init})\n    r.{call}\n}}\nmain()\n"
         );
         let errs = check_entry(&src);
         assert!(

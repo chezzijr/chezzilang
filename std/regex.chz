@@ -19,7 +19,7 @@
 # (`native_layout_is_the_std_decl` checks the set), and the checker harvests their types.
 
 # One regex match: the matched text and its capture groups.
-native struct Match:
+native struct Match {
     # The matched text.
     text: str
     # Start character index of the match.
@@ -28,6 +28,7 @@ native struct Match:
     end: int
     # Capture groups in order (group 0 is the whole match).
     groups: List[str]
+}
 
 # true when `pat` matches anywhere in `s` (`!e` on a bad pattern)
 native fn is_match(pat: str, s: str) -> bool!

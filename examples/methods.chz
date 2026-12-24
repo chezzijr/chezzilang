@@ -1,9 +1,10 @@
 # M6 — core-type methods (str / list).
 
-fn shout(s: str) -> str:
+fn shout(s: str) -> str {
     return s.upper()
+}
 
-fn main():
+fn main() {
     s := "  Hello, World  "
     print(s.trim())
     print(s.trim().upper())
@@ -22,5 +23,6 @@ fn main():
     print(xs.len())
 
     print(shout("hi"))
+}
 
 main()

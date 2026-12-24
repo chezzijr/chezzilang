@@ -1,3 +1,4 @@
 # rule: fnDecl, type
-fn pair() -> (int, int):
+fn pair() -> (int, int) {
     return (3, 4)
+}

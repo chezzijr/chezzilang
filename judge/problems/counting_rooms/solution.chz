@@ -3,58 +3,76 @@
 # can't overflow the call stack), tuple elements, and string char indexing.
 import std.io
 
-fn read_tokens() -> List[str]:
+fn read_tokens() -> List[str] {
     text := ""
-    while true:
-        match io.read_line():
-            ?l: text = text + l + " "
-            None:    break
+    while true {
+        match io.read_line() {
+            ?l { text = text + l + " " }
+            None { break }
+        }
+    }
     toks: List[str] = []
-    for t in text.split(" "):
+    for t in text.split(" ") {
         s := t.trim()
-        if s != "":
+        if s != "" {
             toks.push(s)
+        }
+    }
     return toks
+}
 
-fn main():
+fn main() {
     toks := read_tokens()
     n := toks[0].to_int() ?? panic("input is not an int")
     m := toks[1].to_int() ?? panic("input is not an int")
 
     cells: List[List[str]] = []
-    for r in 0..n:
+    for r in 0..n {
         cells.push(toks[2 + r].chars())
+    }
 
     visited: List[List[bool]] = []
-    for r in 0..n:
+    for r in 0..n {
         row: List[bool] = []
-        for c in 0..m:
+        for c in 0..m {
             row.push(false)
+        }
         visited.push(row)
+    }
 
     dirs := [(1, 0), (-1, 0), (0, 1), (0, -1)]
     rooms := 0
-    for sr in 0..n:
-        for sc in 0..m:
-            if cells[sr][sc] == "." and not visited[sr][sc]:
+    for sr in 0..n {
+        for sc in 0..m {
+            if cells[sr][sc] == "." and not visited[sr][sc] {
                 rooms += 1
                 stack: List[(int, int)] = []
                 stack.push((sr, sc))
                 visited[sr][sc] = true
-                while stack.len() > 0:
-                    match stack.pop():
-                        ?cell:
+                while stack.len() > 0 {
+                    match stack.pop() {
+                        ?cell {
                             r := cell.0
                             c := cell.1
-                            for d in dirs:
+                            for d in dirs {
                                 nr := r + d.0
                                 nc := c + d.1
-                                if nr >= 0 and nr < n and nc >= 0 and nc < m:
-                                    if cells[nr][nc] == "." and not visited[nr][nc]:
+                                if nr >= 0 and nr < n and nc >= 0 and nc < m {
+                                    if cells[nr][nc] == "." and not visited[nr][nc] {
                                         visited[nr][nc] = true
                                         stack.push((nr, nc))
-                        None: break
+                                    }
+                                }
+                            }
+                        }
+                        None { break }
+                    }
+                }
+            }
+        }
+    }
 
     io.print("{rooms}")
+}
 
 main()

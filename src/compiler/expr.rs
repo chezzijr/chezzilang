@@ -46,7 +46,7 @@ impl Compiler {
             ExprKind::Int(n) => fc.emit(Op::ConstInt(*n), expr.span),
             ExprKind::Float(x) => fc.emit(Op::ConstFloat(*x), expr.span),
             ExprKind::Bool(b) => fc.emit(if *b { Op::True } else { Op::False }, expr.span),
-            ExprKind::Pass => fc.emit(Op::Nil, expr.span),
+            ExprKind::Void => fc.emit(Op::Nil, expr.span),
             // M1 parses the macro surface but cannot lower it: a quote is not a runtime value, and a
             // macro call is not expanded. Refuse at compile time instead of silently emitting nil.
             ExprKind::Quote(_) | ExprKind::Hole { .. } | ExprKind::MacroCall { .. } => {

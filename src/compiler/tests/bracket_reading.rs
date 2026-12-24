@@ -21,7 +21,7 @@ fn count(rs: &[String], name: &str) -> usize {
 #[test]
 fn a_type_args_bracket_call_records_its_reading() {
     let rs = recorded(
-        "fn id[T](x: T) -> T:\n    return x\nfn main():\n    y := id[int](1)\n    print(y)\n",
+        "fn id[T](x: T) -> T {\n    return x\n}\nfn main() {\n    y := id[int](1)\n    print(y)\n}\n",
     );
     assert_eq!(count(&rs, "TypeArgsCall"), 1, "reading counts");
     assert_eq!(count(&rs, "IndexCall"), 0, "reading counts");
@@ -30,7 +30,7 @@ fn a_type_args_bracket_call_records_its_reading() {
 #[test]
 fn an_index_bracket_call_records_its_reading() {
     let rs = recorded(
-        "fn one(x: int) -> int:\n    return x\nfn main():\n    fs := [one]\n    k := 0\n    print(fs[k](1))\n",
+        "fn one(x: int) -> int {\n    return x\n}\nfn main() {\n    fs := [one]\n    k := 0\n    print(fs[k](1))\n}\n",
     );
     assert_eq!(count(&rs, "IndexCall"), 1, "reading counts");
     assert_eq!(count(&rs, "TypeArgsCall"), 0, "reading counts");
@@ -48,12 +48,12 @@ fn compiles(src: &str) -> Result<(), String> {
 
 #[test]
 fn a_type_args_bracket_call_compiles() {
-    let src = "fn id[T](x: T) -> T:\n    return x\nfn main():\n    y := id[int](1)\n    print(y)\nmain()\n";
+    let src = "fn id[T](x: T) -> T {\n    return x\n}\nfn main() {\n    y := id[int](1)\n    print(y)\n}\nmain()\n";
     assert_eq!(compiles(src), Ok(()));
 }
 
 #[test]
 fn an_index_bracket_call_compiles() {
-    let src = "fn one(x: int) -> int:\n    return x\nfn main():\n    fs := [one]\n    k := 0\n    print(fs[k](1))\nmain()\n";
+    let src = "fn one(x: int) -> int {\n    return x\n}\nfn main() {\n    fs := [one]\n    k := 0\n    print(fs[k](1))\n}\nmain()\n";
     assert_eq!(compiles(src), Ok(()));
 }

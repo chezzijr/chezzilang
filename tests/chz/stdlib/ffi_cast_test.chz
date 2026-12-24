@@ -9,7 +9,7 @@
 import std.ffi
 import std.math
 
-test fn cast_wraps_like_a_c_cast():
+test fn cast_wraps_like_a_c_cast() {
     assert ffi.cast_int8(300) == 44
     assert ffi.cast_int8(-129) == 127
     assert ffi.cast_uint8(-1) == 255
@@ -19,17 +19,20 @@ test fn cast_wraps_like_a_c_cast():
     assert ffi.cast_uint32(-1) == 4294967295
     assert ffi.cast_int64(5) == 5
     assert ffi.cast_uint64(-1) == -1
+}
 
-test fn cast_keeps_an_in_range_value():
+test fn cast_keeps_an_in_range_value() {
     assert ffi.cast_int8(-128) == -128
     assert ffi.cast_uint8(255) == 255
     assert ffi.cast_float32(1.5) == 1.5
+}
 
-test fn cast_float32_rounds_to_c_float():
+test fn cast_float32_rounds_to_c_float() {
     assert ffi.cast_float32(1e39) == math.INF
     assert ffi.cast_float32(0.1) != 0.1, "0.1 is not exact in f32"
+}
 
-test fn range_constants():
+test fn range_constants() {
     assert ffi.INT8_MIN == -128
     assert ffi.INT8_MAX == 127
     assert ffi.INT16_MIN == -32768
@@ -43,8 +46,10 @@ test fn range_constants():
     assert ffi.UINT32_MAX == 4294967295
     assert ffi.UINT64_MAX == -1, "C's UINT64_MAX as its i64 bit pattern"
     assert ffi.FLT_MAX == 3.4028234663852886e38
+}
 
-test fn math_constants_from_the_file():
+test fn math_constants_from_the_file() {
     assert math.PI == 3.141592653589793
     assert math.E == 2.718281828459045
     assert math.is_nan(math.NAN)
+}

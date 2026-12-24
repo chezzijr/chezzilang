@@ -54,10 +54,11 @@ fn closed_pipe(cmd: &str) -> (String, Option<i32>) {
         .spawn()
         .expect("spawn chezzi");
 
-    let mut prog = String::from("fn main():\n");
+    let mut prog = String::from("fn main() {\n");
     for i in 0..2000 {
         prog.push_str(&format!("    print({i})\n"));
     }
+    prog.push_str("}\n");
     let mut stdin = child.stdin.take().unwrap();
     let _ = stdin.write_all(prog.as_bytes());
     drop(stdin);
@@ -114,10 +115,11 @@ fn ast_on_a_closed_pipe_does_not_panic() {
         .expect("spawn chezzi");
 
     // Enough AST output that the pipe fills before the process can drain it.
-    let mut prog = String::from("fn main():\n");
+    let mut prog = String::from("fn main() {\n");
     for i in 0..2000 {
         prog.push_str(&format!("    print({i})\n"));
     }
+    prog.push_str("}\n");
     let mut stdin = child.stdin.take().unwrap();
     let _ = stdin.write_all(prog.as_bytes());
     drop(stdin);

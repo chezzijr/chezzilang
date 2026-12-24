@@ -36,12 +36,12 @@ fn run(src: &str, stdin: &[u8], read_after: Duration) -> Output {
 /// print is half written, and its line lands inside it.
 #[test]
 fn output_before_a_call_comes_before_the_childs() {
-    let body = "print(\"p\".repeat(1000000))\n    match process.call(\"sh\", [\"-c\", \"echo c; exit 3\"]):\n        ?n: print(n)\n        !e: print(e.error())\n";
+    let body = "print(\"p\".repeat(1000000))\n    match process.call(\"sh\", [\"-c\", \"echo c; exit 3\"]) {\n        ?n: print(n)\n        !e: print(e.error())\n    }\n";
     let want = format!("{}\nc\n3\n", "p".repeat(1_000_000));
-    let main = format!("import std.process\nfn main():\n    {body}main()\n");
+    let main = format!("import std.process\nfn main() {{\n    {body}}}\nmain()\n");
     // Inside a task the call runs on the blocking pool, not in place.
     let task = format!(
-        "import std.process\nfn work():\n    {body}fn main():\n    parallel:\n        spawn: work()\nmain()\n"
+        "import std.process\nfn work() {{\n    {body}}}\nfn main() {{\n    parallel {{\n        spawn: work()\n    }}\n}}\nmain()\n"
     );
     for src in [main, task] {
         let out = run(&src, b"", Duration::from_millis(500));

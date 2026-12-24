@@ -17,25 +17,29 @@ import std.concurrency
 import std.os
 import std.time
 
-fn burn(n: int) -> int:
+fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = x + i * i - i
         i += 1
+    }
     return x
+}
 
-fn can_fan_out() -> bool:
-    if (os.env("CHEZZI_THREADS") ?? "") == "1":
+fn can_fan_out() -> bool {
+    if (os.env("CHEZZI_THREADS") ?? "") == "1" {
         return false
+    }
     return (os.env("CHEZZI_TEST_DEBUG_BINARY") ?? "") != "1"
+}
 
-fn fan_open() -> int:
+fn fan_open() -> int {
     ch := Channel[int](0)
     got := 0
-    parallel:
-        spawn:
-            parallel:
+    parallel {
+        spawn {
+            parallel {
                 spawn: burn(1500000)
                 spawn: burn(1500000)
                 spawn: burn(1500000)
@@ -44,26 +48,32 @@ fn fan_open() -> int:
                 spawn: burn(1500000)
                 spawn: burn(1500000)
                 spawn: burn(1500000)
+            }
             ch.send(1)
+        }
         v := ch.recv() else: panic("ch closed")
         got = v
+    }
     return got
+}
 
-test fn nested_nursery_fans_out_while_outer_body_is_open():
-    if not can_fan_out():
+test fn nested_nursery_fans_out_while_outer_body_is_open() {
+    if not can_fan_out() {
         return
+    }
     t0 := time.monotonic()
     got := fan_open()
     ms := (time.monotonic() - t0) * 1000.0
     assert got == 1
     assert ms < 1350.0, "fan_open took {ms} ms; the outer-closed shape takes ~950 ms"
+}
 
 # The flat shape: the body spawns every task BEFORE it blocks on `recv`, so no injection follows the
 # block and only a hook at the block itself can farm runners for it.
-fn fan_flat() -> int:
+fn fan_flat() -> int {
     ch := Channel[int](0)
     got := 0
-    parallel:
+    parallel {
         spawn: burn(1500000)
         spawn: burn(1500000)
         spawn: burn(1500000)
@@ -71,18 +81,23 @@ fn fan_flat() -> int:
         spawn: burn(1500000)
         spawn: burn(1500000)
         spawn: burn(1500000)
-        spawn:
+        spawn {
             burn(1500000)
             ch.send(1)
+        }
         v := ch.recv() else: panic("ch closed")
         got = v
+    }
     return got
+}
 
-test fn flat_nursery_fans_out_while_body_is_blocked():
-    if not can_fan_out():
+test fn flat_nursery_fans_out_while_body_is_blocked() {
+    if not can_fan_out() {
         return
+    }
     t0 := time.monotonic()
     got := fan_flat()
     ms := (time.monotonic() - t0) * 1000.0
     assert got == 1
     assert ms < 1350.0, "fan_flat took {ms} ms; the outer-closed shape takes ~950 ms"
+}

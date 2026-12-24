@@ -861,7 +861,6 @@ impl Compiler {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Import(_)
                 | StmtKind::Extern { .. }
                 | StmtKind::NativeStruct { .. }

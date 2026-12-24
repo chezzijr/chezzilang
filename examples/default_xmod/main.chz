@@ -11,8 +11,9 @@ import Pool from config
 
 RETRIES := 99
 
-fn label() -> str:
+fn label() -> str {
     return "main"
+}
 
 # Omitted → config's own RETRIES (3) and config's own label() ("config").
 print(config.connect("db"))

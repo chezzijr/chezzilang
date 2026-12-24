@@ -11,12 +11,15 @@ mod grid_cell;
 
 use grid_cell::{Cell, Expect, run_grid};
 
-const LIB: &str = "fn g() -> int?:
+const LIB: &str = "fn g() -> int? {
     return ?1
-fn h() -> int!str:
+}
+fn h() -> int!str {
     return ?1
-fn z() -> int?:
+}
+fn z() -> int? {
     return None
+}
 ";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -56,10 +59,10 @@ const GEN_CONC: &str = "is not allowed inside a generator body: a suspended gene
 
 fn header(b: Block) -> &'static [&'static str] {
     match b {
-        Block::Spawn => &["parallel:", "    spawn:"],
-        Block::Defer => &["defer:"],
-        Block::Recover => &["_r := recover:"],
-        Block::If => &["if true:"],
+        Block::Spawn => &["parallel {", "    spawn {"],
+        Block::Defer => &["defer {"],
+        Block::Recover => &["_r := recover {"],
+        Block::If => &["if true {"],
     }
 }
 
@@ -73,12 +76,12 @@ fn construct_lines(c: Construct, ctx: Ctx) -> Vec<&'static str> {
         },
         Construct::TryOption => vec!["_ := g()?"],
         Construct::TryResult => vec!["_ := h()?"],
-        Construct::ElseGuard => vec!["v := g() else:", "    panic(\"x\")", "print(v)"],
+        Construct::ElseGuard => vec!["v := g() else {", "    panic(\"x\")", "}", "print(v)"],
         Construct::GuardReturn => match ctx {
-            Ctx::Fn => vec!["v := z() else:", "    return ?1", "print(v)"],
-            Ctx::Generator => vec!["v := z() else:", "    return", "print(v)"],
+            Ctx::Fn => vec!["v := z() else {", "    return ?1", "}", "print(v)"],
+            Ctx::Generator => vec!["v := z() else {", "    return", "}", "print(v)"],
         },
-        Construct::GuardBreak => vec!["v := z() else:", "    break", "print(v)"],
+        Construct::GuardBreak => vec!["v := z() else {", "    break", "}", "print(v)"],
         Construct::Yield => vec!["yield 1"],
     }
 }
@@ -87,7 +90,7 @@ fn program(b: Block, c: Construct, looped: bool, ctx: Ctx) -> String {
     let mut body: Vec<String> = Vec::new();
     let mut pad = String::from("    ");
     if looped {
-        body.push(format!("{pad}for _i in 0..2:"));
+        body.push(format!("{pad}for _i in 0..2 {{"));
         pad.push_str("    ");
     }
     let head = header(b);
@@ -98,13 +101,21 @@ fn program(b: Block, c: Construct, looped: bool, ctx: Ctx) -> String {
     for l in construct_lines(c, ctx) {
         body.push(format!("{inner}{l}"));
     }
+    for i in (0..head.len()).rev() {
+        body.push(format!("{pad}{}}}", "    ".repeat(i)));
+    }
+    if looped {
+        body.push("    }".to_string());
+    }
     let body = body.join("\n");
     match ctx {
         Ctx::Fn => {
-            format!("{LIB}fn f() -> int?:\n{body}\n    print(\"end\")\n    return ?1\n_ := f()\n")
+            format!(
+                "{LIB}fn f() -> int? {{\n{body}\n    print(\"end\")\n    return ?1\n}}\n_ := f()\n"
+            )
         }
         Ctx::Generator => format!(
-            "import Iterator from std.iter\n{LIB}fn gen() -> Iterator[int]:\n{body}\n    yield 0\nfor x in gen():\n    print(x)\n"
+            "import Iterator from std.iter\n{LIB}fn gen() -> Iterator[int] {{\n{body}\n    yield 0\n}}\nfor x in gen() {{\n    print(x)\n}}\n"
         ),
     }
 }
@@ -211,21 +222,21 @@ fn generator_cells() -> Vec<Cell> {
     let stmts: [(&str, &str, &'static str); 4] = [
         ("defer", "defer print(0)", GEN_DEFER),
         ("spawn", "spawn print(0)", GEN_CONC),
-        ("parallel", "parallel:\n        print(0)", GEN_CONC),
+        ("parallel", "parallel {\n        print(0)\n}", GEN_CONC),
         (
             "wait",
-            "c := Channel[int](1)\n    c.send(1)\n    wait:\n        v := c.recv():\n            print(v)",
+            "c := Channel[int](1)\n    c.send(1)\n    wait {\n        v := c.recv() {\n            print(v)\n        }\n    }",
             GEN_CONC,
         ),
     ];
     let mut out = Vec::new();
     for (name, stmt, msg) in stmts {
         let direct = format!(
-            "import Iterator from std.iter\nfn gen() -> Iterator[int]:\n    {stmt}\n    yield 0\nfor x in gen():\n    print(x)\n"
+            "import Iterator from std.iter\nfn gen() -> Iterator[int] {{\n    {stmt}\n    yield 0\n}}\nfor x in gen() {{\n    print(x)\n}}\n"
         );
         let nested = stmt.replace("\n", "\n    ");
         let in_recover = format!(
-            "import Iterator from std.iter\nfn gen() -> Iterator[int]:\n    _r := recover:\n        {nested}\n    yield 0\nfor x in gen():\n    print(x)\n"
+            "import Iterator from std.iter\nfn gen() -> Iterator[int] {{\n    _r := recover {{\n        {nested}\n    }}\n    yield 0\n}}\nfor x in gen() {{\n    print(x)\n}}\n"
         );
         for (pos, src) in [("direct", direct), ("in recover", in_recover)] {
             out.push(Cell {
@@ -288,15 +299,15 @@ fn boundary_grid() {
 fn a_rejected_return_reports_once() {
     let cells = [
         (
-            "fn f():\n    defer:\n        return 5\nf()\n",
+            "fn f() {\n    defer {\n        return 5\n    }\n}\nf()\n",
             "'return' is not allowed inside a defer block",
         ),
         (
-            "fn f() -> str:\n    r := recover:\n        return 5\n    print(r)\n    return \"a\"\nprint(f())\n",
+            "fn f() -> str {\n    r := recover {\n        return 5\n    }\n    print(r)\n    return \"a\"\n}\nprint(f())\n",
             "'return' is not allowed inside a recover block",
         ),
         (
-            "fn f() -> int?:\n    spawn:\n        return\n    return ?1\nprint(f())\n",
+            "fn f() -> int? {\n    spawn {\n        return\n    }\n    return ?1\n}\nprint(f())\n",
             "'return' is not allowed inside a spawn block",
         ),
     ];

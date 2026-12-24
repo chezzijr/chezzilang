@@ -1,5 +1,6 @@
 # rule: structBody
-# expect: only line in an empty struct body
-struct S:
+# expect: expected ':'
+struct S {
     pass
     x: int
+}

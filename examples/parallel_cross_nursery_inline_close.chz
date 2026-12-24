@@ -9,22 +9,29 @@
 #   chezzi run --parallel examples/parallel_cross_nursery_inline_close.chz
 #
 # NOTE: `--parallel` is an accepted no-op alias — M:N is the only engine, so plain `run` succeeds too.
-fn inner():
-    parallel:
-        spawn:
+fn inner() {
+    parallel {
+        spawn {
             print("inner ran")
+        }
+    }
+}
 
-fn main():
+fn main() {
     t := Channel[int]()
-    parallel:                        # OUTER nursery
-        spawn:                       # O: ranges over t until the inline body closes it
-            for v in t:
+    parallel {                        # OUTER nursery
+        spawn {                       # O: ranges over t until the inline body closes it
+            for v in t {
                 print("O got {v}")
+            }
             print("O done")
+        }
         inner()                      # nested nursery join → early-enlists OUTER (seeds O)
         t.send(1)                    # INLINE-BODY send — wakes the enlisted, parked O
         t.close()                    # INLINE-BODY close — ends O's range
+    }
 
     print("done")
+}
 
 main()

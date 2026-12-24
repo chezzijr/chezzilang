@@ -49,41 +49,58 @@ import Executor from std.concurrency.executor
 ch := Channel[int](1)
 sa := Shared(0)
 sb := Shared(0)
-fn spin():
+fn spin() {
     i := 0
-    while i < 400000000:
+    while i < 400000000 {
         i = i + 1
-fn spinr(x: int) -> int:
+    }
+}
+fn spinr(x: int) -> int {
     spin()
     return x
-fn act():
+}
+fn act() {
     time.sleep_ms(100)
     {ACT}
-fn actr(x: int) -> int:
+}
+fn actr(x: int) -> int {
     act()
     return x
-fn spin_nest():
-    parallel:
+}
+fn spin_nest() {
+    parallel {
         spawn spin()
-fn act_nest():
-    parallel:
+    }
+}
+fn act_nest() {
+    parallel {
         spawn act()
-fn spin_map():
+    }
+}
+fn spin_map() {
     _ys := [1].map(fn(x): spinr(x))
-fn act_map():
+}
+fn act_map() {
     _ys := [1].map(fn(x): actr(x))
-fn spin_upd():
+}
+fn spin_upd() {
     sa.update(fn(x): spinr(x))
-fn act_upd():
+}
+fn act_upd() {
     sb.update(fn(x): actr(x))
-fn act_caught():
-    _r := recover:
+}
+fn act_caught() {
+    _r := recover {
         act()
+    }
     os.exit(7)
-fn act_nest_caught():
-    _r := recover:
+}
+fn act_nest_caught() {
+    _r := recover {
         act_nest()
+    }
     os.exit(7)
+}
 ex := Executor.new(2)
 ex2 := Executor.new(2)
 "#;
@@ -154,15 +171,16 @@ fn prog(spinner: &str, victim: &str, action: &str) -> String {
         body
     } else {
         let inner = spawns.into_iter().chain(body).map(|l| format!("    {l}"));
-        std::iter::once("parallel:".to_string())
+        std::iter::once("parallel {".to_string())
             .chain(inner)
+            .chain(std::iter::once("}".to_string()))
             .collect()
     };
     if panics && !victim_is_job {
         let inner = main.into_iter().map(|l| format!("    {l}"));
-        main = std::iter::once("r: None!Error = recover:".to_string())
+        main = std::iter::once("r: None!Error = recover {".to_string())
             .chain(inner)
-            .chain(std::iter::once("os.exit(7)".to_string()))
+            .chain(["}".to_string(), "os.exit(7)".to_string()])
             .collect();
     }
     let mut out = PRELUDE.replace("{ACT}", &act.join("\n    "));

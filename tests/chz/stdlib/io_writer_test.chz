@@ -13,87 +13,107 @@ import std.fs
 
 # Write `text` through `buffered(create(p), cap)`, then flush (or close), then read the file back
 # in-process. Returns the file's contents.
-fn write_then_read(p: str, cap: int, text: str, use_close: bool) -> str!:
+fn write_then_read(p: str, cap: int, text: str, use_close: bool) -> str! {
     w0 := io.create(p)?
     w := io.buffered(w0, cap)
     w.write(text)?
-    if use_close:
+    if use_close {
         w.close()?
-    else:
+    } else {
         w.flush()?
+    }
     return io.read_file(p)
+}
 
 # A per-process scratch path: two concurrent suite runs must not truncate/delete each other's file.
-fn scratch(name: str) -> str:
+fn scratch(name: str) -> str {
     return os.temp_dir().str() + "/chz_w6_1_" + name + "_{os.getpid()}.txt"
+}
 
-fn check(name: str, cap: int, text: str, use_close: bool):
+fn check(name: str, cap: int, text: str, use_close: bool) {
     p := scratch(name)
     defer fs.remove_file(p)
-    match write_then_read(p, cap, text, use_close):
-        ?s: assert s == text, name + ": expected " + text + ", got " + s
-        !e: assert false, name + ": " + e.error()
+    match write_then_read(p, cap, text, use_close) {
+        ?s { assert s == text, name + ": expected " + text + ", got " + s }
+        !e { assert false, name + ": " + e.error() }
+    }
+}
 
-test fn buffered_flush_persists_after_mid_write_drain():
+test fn buffered_flush_persists_after_mid_write_drain() {
     # 8 bytes into a cap-4 buffer ⇒ mid-write drain, then flush.
     check("flush_drain", 4, "abcdefgh", false)
+}
 
-test fn buffered_close_persists_after_mid_write_drain():
+test fn buffered_close_persists_after_mid_write_drain() {
     check("close_drain", 4, "abcdefgh", true)
+}
 
-test fn buffered_never_filled_still_persists():
+test fn buffered_never_filled_still_persists() {
     # Control: the buffer never reached cap — this path always worked, it must stay green.
     check("never_filled", 4, "abc", false)
+}
 
-test fn buffered_exactly_at_cap_persists():
+test fn buffered_exactly_at_cap_persists() {
     # The boundary: len == cap drains, so the tail is in the inner core, not the in-VM buffer.
     check("at_cap", 4, "abcd", true)
+}
 
-test fn buffered_cap1_two_writes_persist():
+test fn buffered_cap1_two_writes_persist() {
     p := scratch("cap1")
     defer fs.remove_file(p)
-    match write_then_read(p, 1, "ab", true):
-        ?s: assert s == "ab", "cap1: got " + s
-        !e: assert false, "cap1: " + e.error()
+    match write_then_read(p, 1, "ab", true) {
+        ?s { assert s == "ab", "cap1: got " + s }
+        !e { assert false, "cap1: " + e.error() }
+    }
+}
 
-test fn nested_buffered_chain_flushes_every_level():
+test fn nested_buffered_chain_flushes_every_level() {
     # The recursion is the whole point: a `buffered(buffered(file))` chain must flush EVERY core
     # beneath the receiver, both when the outer buffer holds the tail (3 < cap 4) and after a drain.
     p := scratch("nested")
     defer fs.remove_file(p)
-    match write_then_read2(p, 8, 4, "abc"):
-        ?s: assert s == "abc", "nested (tail in the outer buf): got " + s
-        !e: assert false, "nested: " + e.error()
-    match write_then_read2(p, 8, 4, "abcdefghij"):
-        ?s: assert s == "abcdefghij", "nested (mid-write drain): got " + s
-        !e: assert false, "nested drain: " + e.error()
+    match write_then_read2(p, 8, 4, "abc") {
+        ?s { assert s == "abc", "nested (tail in the outer buf): got " + s }
+        !e { assert false, "nested: " + e.error() }
+    }
+    match write_then_read2(p, 8, 4, "abcdefghij") {
+        ?s { assert s == "abcdefghij", "nested (mid-write drain): got " + s }
+        !e { assert false, "nested drain: " + e.error() }
+    }
+}
 
 # Two-level chain: `buffered(buffered(create(p), inner_cap), outer_cap)`.
-fn write_then_read2(p: str, inner_cap: int, outer_cap: int, text: str) -> str!:
+fn write_then_read2(p: str, inner_cap: int, outer_cap: int, text: str) -> str! {
     w1 := io.buffered(io.create(p)?, inner_cap)
     w2 := io.buffered(w1, outer_cap)
     w2.write(text)?
     w2.flush()?
     return io.read_file(p)
+}
 
-test fn flush_through_a_closed_inner_is_a_clean_err_naming_the_inner():
+test fn flush_through_a_closed_inner_is_a_clean_err_naming_the_inner() {
     # A flush that provably persisted nothing must NOT report success (that is the W6-1 shape), and the
     # message must name the INNER handle — the receiver `w` is wide open, it is `w0` that is closed.
     p := scratch("closed_inner")
     defer fs.remove_file(p)
-    match io.create(p):
-        ?w0:
+    match io.create(p) {
+        ?w0 {
             w := io.buffered(w0, 8)
             _ := w.write("abc")
             _ := w0.close()
-            match w.flush():
-                ?_: assert false, "flush into a closed inner must be Err"
-                !e: assert e.error().contains("inner writer"), e.error()
+            match w.flush() {
+                ?_ { assert false, "flush into a closed inner must be Err" }
+                !e { assert e.error().contains("inner writer"), e.error() }
+            }
             # `close()` must not mask it either.
-            match w.close():
-                ?_: assert false, "close over a closed inner must be Err"
-                !e: assert e.error().contains("inner writer"), e.error()
-        !e: assert false, "create: " + e.error()
+            match w.close() {
+                ?_ { assert false, "close over a closed inner must be Err" }
+                !e { assert e.error().contains("inner writer"), e.error() }
+            }
+        }
+        !e { assert false, "create: " + e.error() }
+    }
+}
 
 # ===== W6-9 — `write_bytes` is BYTE-EXACT and returns the input length =====
 #
@@ -103,69 +123,88 @@ test fn flush_through_a_closed_inner_is_a_clean_err_naming_the_inner():
 # expressible here — and what pins the retype from the in-language side — is the RETURN COUNT on
 # every backing plus the file arm's byte-exactness, which the console arm now matches.
 
-test fn stdout_write_bytes_returns_the_input_length():
-    match io.stdout().write_bytes(b"\xff\xfe"):
-        ?n: assert n == 2, "stdout write_bytes returned {n}"
-        !e: assert false, "stdout write_bytes: " + e.error()
+test fn stdout_write_bytes_returns_the_input_length() {
+    match io.stdout().write_bytes(b"\xff\xfe") {
+        ?n { assert n == 2, "stdout write_bytes returned {n}" }
+        !e { assert false, "stdout write_bytes: " + e.error() }
+    }
+}
 
-test fn stderr_write_bytes_returns_the_input_length():
-    match io.stderr().write_bytes(b"\xff\xfe"):
-        ?n: assert n == 2, "stderr write_bytes returned {n}"
-        !e: assert false, "stderr write_bytes: " + e.error()
+test fn stderr_write_bytes_returns_the_input_length() {
+    match io.stderr().write_bytes(b"\xff\xfe") {
+        ?n { assert n == 2, "stderr write_bytes returned {n}" }
+        !e { assert false, "stderr write_bytes: " + e.error() }
+    }
+}
 
-test fn file_write_bytes_round_trips_non_utf8():
+test fn file_write_bytes_round_trips_non_utf8() {
     # The file arm was ALREADY byte-exact; pin it so the sink retype cannot regress it.
     p := scratch("nonutf8")
     defer fs.remove_file(p)
     raw := b"\xff\xfe\x00A\x80"
-    match io.create(p):
-        ?w:
-            match w.write_bytes(raw):
-                ?n: assert n == 5, "file write_bytes returned {n}"
-                !e: assert false, "file write_bytes: " + e.error()
+    match io.create(p) {
+        ?w {
+            match w.write_bytes(raw) {
+                ?n { assert n == 5, "file write_bytes returned {n}" }
+                !e { assert false, "file write_bytes: " + e.error() }
+            }
             _ := w.close()
-        !e: assert false, "create: " + e.error()
-    match io.read_bytes(p):
-        ?got: assert got == raw, "non-UTF-8 bytes did not round-trip"
-        !e: assert false, "read_bytes: " + e.error()
+        }
+        !e { assert false, "create: " + e.error() }
+    }
+    match io.read_bytes(p) {
+        ?got { assert got == raw, "non-UTF-8 bytes did not round-trip" }
+        !e { assert false, "read_bytes: " + e.error() }
+    }
+}
 
-test fn large_write_bytes_returns_the_full_count():
+test fn large_write_bytes_returns_the_full_count() {
     # Nothing in `write_to_core` can short-write (write_all / in-memory / an unbounded queue), so the
     # count is the input length at every size — this is the only "partial write" case expressible.
     p := scratch("large")
     defer fs.remove_file(p)
     ba := bytearray()
-    for i in 0..200000:
+    for i in 0..200000 {
         ba.push(255)
+    }
     big := bytes.from_iter(ba)
-    match io.create(p):
-        ?w:
-            match w.write_bytes(big):
-                ?n: assert n == 200000, "large write_bytes returned {n}"
-                !e: assert false, "large write_bytes: " + e.error()
+    match io.create(p) {
+        ?w {
+            match w.write_bytes(big) {
+                ?n { assert n == 200000, "large write_bytes returned {n}" }
+                !e { assert false, "large write_bytes: " + e.error() }
+            }
             _ := w.close()
-        !e: assert false, "create: " + e.error()
-    match io.read_bytes(p):
-        ?got: assert got.len() == 200000, "short file: {got.len()}"
-        !e: assert false, "read_bytes: " + e.error()
+        }
+        !e { assert false, "create: " + e.error() }
+    }
+    match io.read_bytes(p) {
+        ?got { assert got.len() == 200000, "short file: {got.len()}" }
+        !e { assert false, "read_bytes: " + e.error() }
+    }
+}
 
-test fn write_that_drains_into_a_closed_inner_names_the_inner_too():
+test fn write_that_drains_into_a_closed_inner_names_the_inner_too() {
     # Sibling arm: `write_to_core`'s drain recursion carries the same wrong-handle risk.
     p := scratch("closed_inner_w")
     defer fs.remove_file(p)
-    match io.create(p):
-        ?w0:
+    match io.create(p) {
+        ?w0 {
             w := io.buffered(w0, 2)
             _ := w0.close()
-            match w.write("abcd"):        # 4 > cap 2 ⇒ drains into the closed inner
-                ?_: assert false, "a drain into a closed inner must be Err"
-                !e: assert e.error().contains("inner writer"), e.error()
-        !e: assert false, "create: " + e.error()
+            match w.write("abcd") {        # 4 > cap 2 ⇒ drains into the closed inner
+                ?_ { assert false, "a drain into a closed inner must be Err" }
+                !e { assert e.error().contains("inner writer"), e.error() }
+            }
+        }
+        !e { assert false, "create: " + e.error() }
+    }
+}
 
 # M5c — a `create` or `append` writer is unbuffered (Go `os.File`): each `write` reaches the fd, so a
 # second handle reads the bytes back before any `flush()` or `close()`. Buffering comes only from
 # `io.buffered`.
-fn unbuffered_round_trip(p: str) -> str!:
+fn unbuffered_round_trip(p: str) -> str! {
     w := io.create(p)?
     w.write("abc")?
     first := io.read_file(p)?
@@ -175,10 +214,13 @@ fn unbuffered_round_trip(p: str) -> str!:
     w.close()?
     a.close()?
     return ?(first + "|" + second)
+}
 
-test fn create_and_append_writes_reach_the_file_before_flush_or_close():
+test fn create_and_append_writes_reach_the_file_before_flush_or_close() {
     p := scratch("unbuffered")
     defer fs.remove_file(p)
-    match unbuffered_round_trip(p):
-        ?s: assert s == "abc|abcde", s
-        !e: assert false, e.error()
+    match unbuffered_round_trip(p) {
+        ?s { assert s == "abc|abcde", s }
+        !e { assert false, e.error() }
+    }
+}

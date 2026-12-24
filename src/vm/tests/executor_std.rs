@@ -15,11 +15,13 @@ use crate::vm::{run_capture, run_file};
 fn a_one_worker_pool_whose_job_gets_another_job_deadlocks() {
     let src = "import Executor from std.concurrency.executor\n\
                import std.cancel\n\
-               fn one(_: cancel.Token) -> int:\n\
+               fn one(_: cancel.Token) -> int {\n\
                \x20   return 1\n\
-               fn outer_job(ex: Executor) -> int:\n\
+               }\n\
+               fn outer_job(ex: Executor) -> int {\n\
                \x20   inner := ex.submit(one)\n\
                \x20   return inner.get()\n\
+               }\n\
                ex := Executor.new(1)\n\
                outer := ex.submit(fn(_): outer_job(ex))\n\
                outer.get()\n";
@@ -45,14 +47,17 @@ fn a_one_worker_pool_whose_job_gets_another_job_deadlocks() {
 fn queued_jobs_do_not_run_when_main_ends() {
     let src = "import Executor from std.concurrency.executor\n\
                import std.time\n\
-               fn job(i: int):\n\
+               fn job(i: int) {\n\
                \x20   time.sleep_ms(200)\n\
                \x20   print(\"job {i} ran\")\n\
-               fn main():\n\
+               }\n\
+               fn main() {\n\
                \x20   ex := Executor.new(1)\n\
-               \x20   for i in 1..6:\n\
+               \x20   for i in 1..6 {\n\
                \x20       _ := ex.submit(fn(_): job(i))\n\
+               \x20   }\n\
                \x20   print(\"main done\")\n\
+               }\n\
                main()\n";
     assert_eq!(run_capture(src).expect("run"), "main done\n");
 }
@@ -62,13 +67,14 @@ fn queued_jobs_do_not_run_when_main_ends() {
 #[test]
 fn a_pool_job_feeds_a_parked_main() {
     let src = "import Executor from std.concurrency.executor\n\
-               fn main():\n\
+               fn main() {\n\
                \x20   ch := Channel[int](0)\n\
                \x20   ex := Executor.new(1)\n\
                \x20   _ := ex.submit(fn(_): ch.send(42))\n\
                \x20   v := ch.recv() else: panic(\"ch closed\")\n\
                \x20   ex.shutdown()\n\
                \x20   print(v)\n\
+               }\n\
                main()\n";
     assert_eq!(run_capture(src).expect("run"), "42\n");
 }

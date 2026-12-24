@@ -9,8 +9,10 @@
 # The protocol is deliberately NOT named `Default`: a bare `import` brings this module's protocol
 # names into the importer's scope, and the test file declares a `Default` of its own.
 
-protocol Fresh:
+protocol Fresh {
     fn fresh() -> Self
+}
 
-fn renew[T: Fresh](old: T) -> T:
+fn renew[T: Fresh](old: T) -> T {
     return T.fresh()
+}

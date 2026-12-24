@@ -2,19 +2,24 @@
 # protocol, at RUN time (not just check time) — mirroring the already-accepted spelling that binds
 # the value to a local `Keyed` variable first.
 import Eq, Hashable from std.cmp
-protocol Keyed(Hashable):
+protocol Keyed(Hashable) {
     fn key_tag(self) -> int
+}
 
-struct A(Eq, Hashable, Keyed):
+struct A(Eq, Hashable, Keyed) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.n
-    fn eq(self, other: A) -> bool:
+    }
+    fn eq(self, other: A) -> bool {
         return self.n == other.n
-    fn key_tag(self) -> int:
+    }
+    fn key_tag(self) -> int {
         return self.n
+    }
+}
 
-test fn map_accepts_a_protocol_satisfying_literal_key():
+test fn map_accepts_a_protocol_satisfying_literal_key() {
     m: Map[Keyed, str] = {}
     k: Keyed = A(1)
     m[k] = "typed"
@@ -23,13 +28,16 @@ test fn map_accepts_a_protocol_satisfying_literal_key():
     assert m[A(2)] == "lit"
     assert A(2) in m
     assert m.len() == 2
+}
 
-test fn set_accepts_a_protocol_satisfying_literal_key():
+test fn set_accepts_a_protocol_satisfying_literal_key() {
     s: Set[Keyed] = {A(1), A(2), A(1)}
     assert s.len() == 2
     assert A(2) in s
+}
 
-test fn hashable_map_accepts_a_scalar_literal_key():
+test fn hashable_map_accepts_a_scalar_literal_key() {
     h: Map[Hashable, int] = {}
     h[1] = 10
     assert h[1] == 10
+}

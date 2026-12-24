@@ -17,13 +17,16 @@ protocols and modules is in [Protocols](07-protocols.md); the import rule is in 
 ```chezzi
 import Comparable from std.cmp
 
-fn first[T](a: T, b: T) -> T:        # unbounded: works for any type
+fn first[T](a: T, b: T) -> T {        # unbounded: works for any type
     return a
+}
 
-fn max[T: Comparable](a: T, b: T) -> T:   # bounded: T must be Comparable
-    if a < b:
+fn max[T: Comparable](a: T, b: T) -> T {   # bounded: T must be Comparable
+    if a < b {
         return b
+    }
     return a
+}
 
 print(max(3, 7))                     # 7   (int is Comparable)
 print(max("apple", "banana"))        # banana
@@ -58,13 +61,16 @@ into the `[T]` parameter. A `where` entry needs a bound: `where T:` and `where T
 import Comparable from std.cmp
 import Add, Mul from std.ops
 
-fn max[T](a: T, b: T) -> T where T: Comparable:   # same as `fn max[T: Comparable](a, b)`
-    if a < b:
+fn max[T](a: T, b: T) -> T where T: Comparable {   # same as `fn max[T: Comparable](a, b)`
+    if a < b {
         return b
+    }
     return a
+}
 
-fn combine[A, B](a: A, b: B) where A: Add + Mul, B: Comparable:   # multi-entry, multi-bound
+fn combine[A, B](a: A, b: B) where A: Add + Mul, B: Comparable {   # multi-entry, multi-bound
     ...
+}
 ```
 
 A `where` entry that names neither a declared type parameter nor the enclosing type's own parameter is an error.
@@ -79,25 +85,30 @@ checker-only; it compiles to nothing.
 ```chezzi
 import Comparable from std.cmp
 
-struct Box[T]:
+struct Box[T] {
     val: T
-    fn top(self) -> T where T: Comparable:   # conditional on the RECEIVER's own T
+    fn top(self) -> T where T: Comparable {   # conditional on the RECEIVER's own T
         return self.val
+    }
 
-    fn max2(self, other: T) -> T where T: Comparable:
-        if self.val < other:                 # the body MAY use the bounded op (`<` needs Comparable)
+    fn max2(self, other: T) -> T where T: Comparable {
+        if self.val < other {                 # the body MAY use the bounded op (`<` needs Comparable)
             return other
+        }
         return self.val
+    }
+}
 
 b := Box(5)
 print(b.top())                       # 5   — int is Comparable
 print(b.max2(9))                     # 9
 
 import std.net
-fn f(s: net.Socket):
+fn f(s: net.Socket) {
     bad := Box(s)
     bad.top()                        # ERROR at check time: type Socket does not satisfy Comparable
                                      # (Comparable embeds Eq; a failed embed names the bound asked for)
+}
 ```
 
 The body may use the bounded operation. The bound is enforced on an instance call (`b.top()`) and on a
@@ -120,11 +131,12 @@ bound is a compile error that names the bound, even where the type has another w
 import Comparable from std.cmp
 import Iterator from std.iter
 
-struct Box[T](Iterator[int?], Iterable[str]):
+struct Box[T](Iterator[int?], Iterable[str]) {
     v: T
-    fn next(self) -> int?: return None
-    fn iter(self) -> Iterator[str] where T: Comparable: return ["a"].iter()
-for q in Box(Tag(1)):   →  type error: cannot iterate over Box[Tag]
+    fn next(self) -> int? { return None }
+    fn iter(self) -> Iterator[str] where T: Comparable { return ["a"].iter() }
+}
+for q in Box(Tag(1)) {}   →  type error: cannot iterate over Box[Tag]
                             (method 'iter' requires Tag: Comparable)
 ```
 
@@ -139,14 +151,16 @@ instantiation only is the hook of none. It is an ordinary method (no warning), a
 reports its ordinary error:
 
 ```
-struct Key[T]:
+struct Key[T] {
     v: T
-    fn hash(self) -> T: return self.v      # `T` is not `int`: never the Hashable hook
+    fn hash(self) -> T { return self.v }      # `T` is not `int`: never the Hashable hook
+}
 s: Set[Key[int]] = Set()                    →  type error: Set element type must implement Hashable
 
-struct Box[T]:
+struct Box[T] {
     v: T
-    fn compare(self, other: Box[int]) -> int: return -1   # the operand is not `Self`
+    fn compare(self, other: Box[int]) -> int { return -1 }   # the operand is not `Self`
+}
 Box(1) < Box(2)                             →  type error: cannot compare Box[int] and Box[int]
 ```
 
@@ -175,10 +189,11 @@ message naming the site (*contains() compares List[Box[Tag]] elements for equali
 ```
 import Comparable from std.cmp
 
-protocol Tagged: fn tag(self) -> int
-struct Box[T]:
+protocol Tagged { fn tag(self) -> int }
+struct Box[T] {
     v: T
-    fn eq(self, other: Box[T]) -> bool where T: Comparable: return true
+    fn eq(self, other: Box[T]) -> bool where T: Comparable { return true }
+}
 a: Tagged = Box(Tag(1))  →  type error: cannot assign Box[Tag] to variable of type Tagged
                              — Box[Tag]'s `eq` requires Tag: Comparable
 ```
@@ -194,16 +209,20 @@ argument when every argument fits: `b: Box[Named] = Box(A())` is a `Box[Named]`,
 an existing `zs: List[A]` stays invariant and is rejected.
 
 ```chezzi
-struct Pair[A, B]:
+struct Pair[A, B] {
     first: A
     second: B
-    fn left(self) -> A:
+    fn left(self) -> A {
         return self.first
+    }
+}
 
-struct Stack[T]:
+struct Stack[T] {
     items: List[T]
-    fn push(self, x: T):
+    fn push(self, x: T) {
         self.items.push(x)
+    }
+}
 
 p := Pair(42, "hi")              # inferred Pair[int, str]
 print(p.left())                  # 42  — left() returns A = int
@@ -214,10 +233,12 @@ A method may introduce its own fresh type parameters, inferred from the call (it
 struct parameter's name):
 
 ```chezzi
-struct Box[T]:
+struct Box[T] {
     v: T
-    fn map_to[U](self, f: fn(T) -> U) -> U:   # U is fresh; inferred from the closure
+    fn map_to[U](self, f: fn(T) -> U) -> U {   # U is fresh; inferred from the closure
         return f(self.v)
+    }
+}
 
 b := Box(5)
 print(b.map_to(fn(x: int) -> str: "n{x}"))    # U = str  → "n5"
@@ -243,19 +264,23 @@ An alias of an enum or struct also works in expression and pattern position: a c
 method call, a variant pattern.
 
 ```chezzi
-enum E:
+enum E {
     A(int)
     B
-struct P:
+}
+struct P {
     x: int
-    fn zero() -> P:
+    fn zero() -> P {
         return P(0)
+    }
+}
 type F = E
 type Q = P
 F.A(5)            # variant ctor
-match F.A(5):
+match F.A(5) {
     F.A(n): print(n)   # variant pattern
     F.B: print("b")
+}
 Q(1)               # struct ctor
 Q.zero()           # static method
 ```
@@ -269,9 +294,10 @@ import m
 type R = m.P                 # a local alias of a qualified type
 F.A(5)                       # m's E.A(5)
 m.F.B                        # qualified alias, nullary variant
-match m.F.A(1):
+match m.F.A(1) {
     m.F.A(n): print(n)       # qualified alias in a pattern
     F.B: print("b")
+}
 Q(1) == R(1)                 # both construct m's P
 R.zero()                     # static method through the alias
 ```
@@ -288,13 +314,17 @@ protocol alias is a type spelling only — a protocol has no constructor.
 with methods, as Rust's tuple struct `struct UserId(i64)`. Operators and protocols come from its methods.
 
 ```chezzi
-struct UserId:
+struct UserId {
     id: int
-    fn is_admin(self) -> bool:
+    fn is_admin(self) -> bool {
         return self.id < 100
+    }
+}
 
-struct Meters:
+struct Meters {
     v: float
-    fn add(self, other: Meters) -> Meters:
+    fn add(self, other: Meters) -> Meters {
         return Meters(self.v + other.v)
+    }
+}
 ```

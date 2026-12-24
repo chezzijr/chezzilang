@@ -17,7 +17,7 @@ fn assert_lines_multiset(out: &str, want: &[&str]) {
 #[test]
 fn std_io_print() {
     assert_eq!(
-        golden_entry("import std.io\nfn main():\n    io.print(\"hello\")\nmain()"),
+        golden_entry("import std.io\nfn main() {\n    io.print(\"hello\")\n}\nmain()"),
         "hello\n"
     );
 }
@@ -27,7 +27,7 @@ fn std_io_read_write_file() {
     let t = TmpDir::new();
     let data = t.0.join("data.txt").display().to_string();
     let src = format!(
-        "import std.io\nfn main():\n    match io.write_file(\"{data}\", \"hello\\nworld\"):\n        ?_: io.print(\"wrote\")\n        !e: io.print(e)\n    match io.read_file(\"{data}\"):\n        ?s: io.print(s)\n        !e: io.print(e)\nmain()"
+        "import std.io\nfn main() {{\n    match io.write_file(\"{data}\", \"hello\\nworld\") {{\n        ?_: io.print(\"wrote\")\n        !e: io.print(e)\n    }}\n    match io.read_file(\"{data}\") {{\n        ?s: io.print(s)\n        !e: io.print(e)\n    }}\n}}\nmain()"
     );
     let entry = t.write("main.chz", &src);
     let (vo, _ve, vr, _) = run_file(&entry);
@@ -39,7 +39,7 @@ fn std_io_read_write_file() {
 fn std_io_read_missing_file_errs() {
     // The error text comes from the same `std::fs` call, so it matches; we only
     // assert the Err branch is taken (deterministic regardless of OS message).
-    let src = "import std.io\nfn main():\n    match io.read_file(\"/no/such/chezzi/path/xyz\"):\n        ?s: io.print(s)\n        !e: io.print(\"err\")\nmain()";
+    let src = "import std.io\nfn main() {\n    match io.read_file(\"/no/such/chezzi/path/xyz\") {\n        ?s: io.print(s)\n        !e: io.print(\"err\")\n    }\n}\nmain()";
     assert_eq!(golden_entry(src), "err\n");
 }
 
@@ -47,14 +47,14 @@ fn std_io_read_missing_file_errs() {
 #[cfg(target_os = "linux")]
 fn read_file_caps_oversized_input() {
     // /dev/zero is unbounded; read_file must return an Err (the size cap), not OOM.
-    let src = "import std.io\nfn main():\n    match io.read_file(\"/dev/zero\"):\n        ?s: io.print(\"ok\")\n        !e: io.print(\"capped\")\nmain()";
+    let src = "import std.io\nfn main() {\n    match io.read_file(\"/dev/zero\") {\n        ?s: io.print(\"ok\")\n        !e: io.print(\"capped\")\n    }\n}\nmain()";
     assert_eq!(golden_entry(src), "capped\n");
 }
 
 #[test]
 fn std_io_read_line_consumes_injected_stdin() {
     use crate::native::{HostConfig, Stdin};
-    let src = "import std.io\nfn main():\n    match io.read_line():\n        ?l: io.print(\"got {l}\")\n        None: io.print(\"eof\")\n    match io.read_line():\n        ?l: io.print(l)\n        None: io.print(\"eof\")\nmain()";
+    let src = "import std.io\nfn main() {\n    match io.read_line() {\n        ?l: io.print(\"got {l}\")\n        None: io.print(\"eof\")\n    }\n    match io.read_line() {\n        ?l: io.print(l)\n        None: io.print(\"eof\")\n    }\n}\nmain()";
     let out = golden_entry_cfg(src, || HostConfig {
         stdin: Stdin::lines(["alpha".to_string()]),
         ..Default::default()
@@ -70,7 +70,7 @@ fn std_io_read_line_consumes_injected_stdin() {
 #[test]
 fn std_io_read_all_drains_injected_stdin() {
     use crate::native::{HostConfig, Stdin};
-    let src = "import std.io\nfn main():\n    io.print(io.read_all())\nmain()";
+    let src = "import std.io\nfn main() {\n    io.print(io.read_all())\n}\nmain()";
     let out = golden_entry_cfg(src, || HostConfig {
         stdin: Stdin::lines(["héllo".to_string(), "wörld".to_string()]),
         ..Default::default()
@@ -86,7 +86,7 @@ fn std_io_read_all_drains_injected_stdin() {
 #[test]
 fn std_io_read_char_yields_scalars_then_eof() {
     use crate::native::{HostConfig, Stdin};
-    let src = "import std.io\nfn main():\n    while true:\n        match io.read_char():\n            ?c: io.print(\"[{c}]\")\n            None:\n                io.print(\"done\")\n                break\nmain()";
+    let src = "import std.io\nfn main() {\n    while true {\n        match io.read_char() {\n            ?c: io.print(\"[{c}]\")\n            None {\n                io.print(\"done\")\n                break\n            }\n        }\n    }\n}\nmain()";
     let out = golden_entry_cfg(src, || HostConfig {
         stdin: Stdin::lines(["aé".to_string()]),
         ..Default::default()
@@ -102,7 +102,7 @@ fn std_io_read_char_yields_scalars_then_eof() {
 #[test]
 fn std_io_input_prompt_then_line_and_flush_is_a_noop() {
     use crate::native::{HostConfig, Stdin};
-    let src = "import std.io\nfn main():\n    io.flush()\n    match io.input(\"p: \"):\n        ?l: io.print(\"got {l}\")\n        None: io.print(\"eof\")\nmain()";
+    let src = "import std.io\nfn main() {\n    io.flush()\n    match io.input(\"p: \") {\n        ?l: io.print(\"got {l}\")\n        None: io.print(\"eof\")\n    }\n}\nmain()";
     let out = golden_entry_cfg(src, || HostConfig {
         stdin: Stdin::lines(["ada".to_string()]),
         ..Default::default()
@@ -121,7 +121,7 @@ fn std_io_input_prompt_then_line_and_flush_is_a_noop() {
 #[test]
 fn spawned_tasks_share_stdin_exactly_once() {
     use crate::native::{HostConfig, Stdin};
-    let src = "import std.io\nfn t():\n    match io.read_line():\n        ?v: io.print(\"got {v}\")\n        None: io.print(\"eof\")\nfn main():\n    parallel:\n        spawn: t()\n        spawn: t()\n    t()\nmain()";
+    let src = "import std.io\nfn t() {\n    match io.read_line() {\n        ?v: io.print(\"got {v}\")\n        None: io.print(\"eof\")\n    }\n}\nfn main() {\n    parallel {\n        spawn: t()\n        spawn: t()\n    }\n    t()\n}\nmain()";
     let out = golden_entry_cfg_lines(src, || HostConfig {
         stdin: Stdin::lines(["a".to_string(), "b".to_string(), "c".to_string()]),
         ..Default::default()
@@ -134,7 +134,7 @@ fn spawned_tasks_share_stdin_exactly_once() {
 #[test]
 fn executor_tasks_share_stdin_exactly_once() {
     use crate::native::{HostConfig, Stdin};
-    let src = "import std.io\nimport Executor from std.concurrency.executor\nfn t():\n    match io.read_line():\n        ?v: io.print(\"got {v}\")\n        None: io.print(\"eof\")\nfn main():\n    e := Executor.new(1)\n    e.submit(fn(_): t())\n    e.submit(fn(_): t())\n    e.shutdown()\n    t()\nmain()";
+    let src = "import std.io\nimport Executor from std.concurrency.executor\nfn t() {\n    match io.read_line() {\n        ?v: io.print(\"got {v}\")\n        None: io.print(\"eof\")\n    }\n}\nfn main() {\n    e := Executor.new(1)\n    e.submit(fn(_): t())\n    e.submit(fn(_): t())\n    e.shutdown()\n    t()\n}\nmain()";
     let out = golden_entry_cfg_lines(src, || HostConfig {
         stdin: Stdin::lines(["a".to_string(), "b".to_string(), "c".to_string()]),
         ..Default::default()
@@ -144,7 +144,7 @@ fn executor_tasks_share_stdin_exactly_once() {
 
 #[test]
 fn std_io_eprint_goes_to_stderr_not_stdout() {
-    let src = "import std.io\nfn main():\n    io.eprint(\"to stderr\")\n    io.print(\"to stdout\")\nmain()";
+    let src = "import std.io\nfn main() {\n    io.eprint(\"to stderr\")\n    io.print(\"to stdout\")\n}\nmain()";
     // stdout has only the print line, stderr has only the eprint line.
     assert_eq!(golden_entry(src), "to stdout\n");
     let t = TmpDir::new();
@@ -159,7 +159,7 @@ fn std_io_eprint_goes_to_stderr_not_stdout() {
 fn std_log_defaults_to_stderr() {
     // std.log: default min level INFO → debug() dropped, info/warn land on STDERR (not stdout),
     // formatted "LEVEL message" in order.
-    let src = "import std.log\nfn main():\n    lg := log.new()\n    lg.info(\"served\")\n    lg.debug(\"noisy\")\n    lg.warn(\"careful\")\nmain()";
+    let src = "import std.log\nfn main() {\n    lg := log.new()\n    lg.info(\"served\")\n    lg.debug(\"noisy\")\n    lg.warn(\"careful\")\n}\nmain()";
     assert_eq!(golden_entry(src), ""); // nothing on stdout
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
@@ -172,7 +172,7 @@ fn std_log_defaults_to_stderr() {
 #[test]
 fn std_os_args_and_env() {
     use crate::native::HostConfig;
-    let src = "import std.io\nimport std.os\nfn main():\n    for a in os.args():\n        io.print(a)\n    match os.env(\"CHEZZI_TEST_VAR\"):\n        ?v: io.print(v)\n        None: io.print(\"no var\")\nmain()";
+    let src = "import std.io\nimport std.os\nfn main() {\n    for a in os.args() {\n        io.print(a)\n    }\n    match os.env(\"CHEZZI_TEST_VAR\") {\n        ?v: io.print(v)\n        None: io.print(\"no var\")\n    }\n}\nmain()";
     let out = golden_entry_cfg(src, || HostConfig {
         args: vec!["x".to_string(), "y".to_string()],
         env: std::sync::Arc::new(std::sync::Mutex::new(
@@ -188,14 +188,14 @@ fn std_os_args_and_env() {
 #[test]
 fn std_os_env_missing_is_none() {
     use crate::native::HostConfig;
-    let src = "import std.io\nimport std.os\nfn main():\n    match os.env(\"DEFINITELY_UNSET_XYZ\"):\n        ?v: io.print(v)\n        None: io.print(\"none\")\nmain()";
+    let src = "import std.io\nimport std.os\nfn main() {\n    match os.env(\"DEFINITELY_UNSET_XYZ\") {\n        ?v: io.print(v)\n        None: io.print(\"none\")\n    }\n}\nmain()";
     let out = golden_entry_cfg(src, HostConfig::default);
     assert_eq!(out, "none\n");
 }
 
 #[test]
 fn std_os_getcwd_ok() {
-    let src = "import std.io\nimport std.os\nfn main():\n    match os.getcwd():\n        ?p: io.print(\"ok\")\n        !e: io.print(\"err\")\nmain()";
+    let src = "import std.io\nimport std.os\nfn main() {\n    match os.getcwd() {\n        ?p: io.print(\"ok\")\n        !e: io.print(\"err\")\n    }\n}\nmain()";
     assert_eq!(golden_entry(src), "ok\n");
 }
 
@@ -205,21 +205,26 @@ fn std_os_getcwd_ok() {
 #[test]
 fn json_decode_field_defaults_survive_gc_stress() {
     let src = r#"import std.json
-fn mk() -> List[str]:
+fn mk() -> List[str] {
     junk := []
-    for i in 0..20:
+    for i in 0..20 {
         junk.push("{i}")
+    }
     return ["{junk.len()}"]
-struct In:
+}
+struct In {
     w: str
     tags: List[str] = mk()
-struct Out:
+}
+struct Out {
     xs: List[In]
     m: Map[str, In]
     name: str = "d" + "1"
-match json.decode[Out](r'{"xs":[{"w":"a"},{"w":"b"},{"w":"c"}],"m":{"k":{"w":"q"}}}'):
+}
+match json.decode[Out](r'{"xs":[{"w":"a"},{"w":"b"},{"w":"c"}],"m":{"k":{"w":"q"}}}') {
     ?o: print(o)
     !e: print(e)
+}
 "#;
     assert_eq!(
         vm_run_file_stress(src, crate::native::HostConfig::default()),
@@ -233,20 +238,25 @@ match json.decode[Out](r'{"xs":[{"w":"a"},{"w":"b"},{"w":"c"}],"m":{"k":{"w":"q"
 #[test]
 fn json_decode_map_and_tuple_children_survive_gc_stress() {
     let src = r#"import std.json
-fn mk() -> List[str]:
+fn mk() -> List[str] {
     junk := []
-    for i in 0..20:
+    for i in 0..20 {
         junk.push("{i}")
+    }
     return ["{junk.len()}"]
-struct In:
+}
+struct In {
     w: str
     tags: List[str] = mk()
-match json.decode[Map[str, In]](r'{"a":{"w":"x"},"b":{"w":"y"}}'):
+}
+match json.decode[Map[str, In]](r'{"a":{"w":"x"},"b":{"w":"y"}}') {
     ?m: print(m)
     !e: print(e)
-match json.decode[(In, In)](r'[{"w":"p"},{"w":"q"}]'):
+}
+match json.decode[(In, In)](r'[{"w":"p"},{"w":"q"}]') {
     ?t: print(t)
     !e: print(e)
+}
 "#;
     assert_eq!(
         vm_run_file_stress(src, crate::native::HostConfig::default()),
@@ -261,37 +271,48 @@ match json.decode[(In, In)](r'[{"w":"p"},{"w":"q"}]'):
 fn json_schema_read_and_write_survive_gc_stress() {
     let src = r#"import std.json
 import Schema, Decoder, Encoder from std.codec
-struct In(Schema):
+struct In(Schema) {
     w: str
-    fn read(decoder: Decoder) -> In!:
+    fn read(decoder: Decoder) -> In! {
         return ?In(decoder.field("w")?.str()?)
-    fn write(self, encoder: Encoder):
+    }
+    fn write(self, encoder: Encoder) {
         encoder.out.begin_object()
         encoder.out.key("w")
         encoder.out.str(self.w)
         encoder.out.end_object()
-struct Slow(Schema):
+    }
+}
+struct Slow(Schema) {
     w: str
-    fn read(decoder: Decoder) -> Slow!:
+    fn read(decoder: Decoder) -> Slow! {
         w := decoder.str()?
         ch: Channel[str] = Channel[str]()
-        spawn:
+        spawn {
             ch.send(w + "!")
-        got := ch.recv() else:
+        }
+        got := ch.recv() else {
             return !"closed"
+        }
         return ?Slow(got)
-    fn write(self, encoder: Encoder):
+    }
+    fn write(self, encoder: Encoder) {
         encoder.out.str(self.w)
-struct Out:
+    }
+}
+struct Out {
     xs: List[In]
     m: Map[str, Slow?]
     t: (Slow, In)
     s: str
-match json.decode[Out](r'{"xs":[{"w":"a"},{"w":"b"}],"m":{"k":"q","n":null},"t":["p",{"w":"c"}],"s":"z"}'):
-    ?o:
+}
+match json.decode[Out](r'{"xs":[{"w":"a"},{"w":"b"}],"m":{"k":"q","n":null},"t":["p",{"w":"c"}],"s":"z"}') {
+    ?o {
         print(o)
         print(json.encode(o))
+    }
     !e: print(e)
+}
 "#;
     assert_eq!(
         vm_run_file_stress(src, crate::native::HostConfig::default()),
@@ -309,15 +330,18 @@ import std.concurrency
 import Executor from std.concurrency.executor
 import std.time
 xs := [1, 2, 3]
-fn worker():
+fn worker() {
     time.sleep_ms(300)
     recover: xs.push(99)
     junk := []
-    for i in 0..30:
+    for i in 0..30 {
         junk.push([\"{i}\", \"{i + 1}\"])
-fn main():
+    }
+}
+fn main() {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): worker())
+}
 main()";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
@@ -334,10 +358,13 @@ main()";
 /// (type args are erased, so this exercises the checker fix end-to-end).
 #[test]
 fn qualified_generic_fn_turbofish() {
-    let geo = ("geo.chz", "fn empty_list[T]() -> List[T]:\n    return []\n");
+    let geo = (
+        "geo.chz",
+        "fn empty_list[T]() -> List[T] {\n    return []\n}\n",
+    );
     let main = (
         "main.chz",
-        "import geo\nfn main():\n    xs := geo.empty_list[int]()\n    xs.push(1)\n    print(xs)\n    ys: List[str] = geo.empty_list()\n    print(ys)\nmain()",
+        "import geo\nfn main() {\n    xs := geo.empty_list[int]()\n    xs.push(1)\n    print(xs)\n    ys: List[str] = geo.empty_list()\n    print(ys)\n}\nmain()",
     );
     assert_eq!(golden_file_entry(&[geo, main], "main.chz"), "[1]\n[]\n");
 }
@@ -350,7 +377,7 @@ fn from_import_then_module_scope_redeclare() {
     let st = ("st.chz", "COUNT := 0\n");
     let main = (
         "main.chz",
-        "import COUNT from st\nCOUNT := COUNT + 1\nCOUNT = COUNT + 1\nfn main():\n    print(COUNT)\nmain()",
+        "import COUNT from st\nCOUNT := COUNT + 1\nCOUNT = COUNT + 1\nfn main() {\n    print(COUNT)\n}\nmain()",
     );
     assert_eq!(golden_file_entry(&[st, main], "main.chz"), "2\n");
 }
@@ -361,20 +388,23 @@ fn from_import_then_module_scope_redeclare() {
 #[test]
 fn import_std_string_and_str_ctor() {
     let src = "import std.string
-struct S(string.Stringable):
-    fn str(self) -> str:
+struct S(string.Stringable) {
+    fn str(self) -> str {
         return \"--a\"
-fn main():
+    }
+}
+fn main() {
     x: str = \"5\"
     print(x)
-    print(S())\nmain()";
+    print(S())
+}\nmain()";
     assert_eq!(golden_entry(src), "5\n--a\n");
 }
 
 #[test]
 fn std_str_pure_chezzi_with_mixed_native_import() {
     // std.binary is a real Chezzi file (std/binary.chz); std.io is native — both in one program.
-    let src = "import std.io\nimport std.binary as bin\nfn main():\n    io.print(bin.hex(b\"ab\"))\n    if bin.starts_with(b\"abc\", b\"ab\"):\n        io.print(\"prefix\")\n    for part in bin.split(b\"a,b,c\", b\",\"):\n        io.print(part.decode_lossy())\nmain()";
+    let src = "import std.io\nimport std.binary as bin\nfn main() {\n    io.print(bin.hex(b\"ab\"))\n    if bin.starts_with(b\"abc\", b\"ab\") {\n        io.print(\"prefix\")\n    }\n    for part in bin.split(b\"a,b,c\", b\",\") {\n        io.print(part.decode_lossy())\n    }\n}\nmain()";
     assert_eq!(golden_entry(src), "6162\nprefix\na\nb\nc\n");
 }
 
@@ -394,7 +424,7 @@ fn str_pad_left_cycles_the_fill_and_never_shrinks() {
         (r#""é""#, r#"3, "ü""#, "üüé"),
         (r#""a""#, r#"4, "日本""#, "日本日a"),
     ] {
-        let src = format!("fn main():\n    print({recv}.pad_left({args}))\nmain()");
+        let src = format!("fn main() {{\n    print({recv}.pad_left({args}))\n}}\nmain()");
         assert_eq!(
             golden_entry(&src),
             format!("{want}\n"),
@@ -408,7 +438,7 @@ fn str_pad_left_cycles_the_fill_and_never_shrinks() {
 #[test]
 fn str_pad_left_empty_fill_faults() {
     for (recv, args) in [(r#""a""#, r#"5, """#), (r#""abc""#, r#"1, """#)] {
-        let src = format!("fn main():\n    print({recv}.pad_left({args}))\nmain()");
+        let src = format!("fn main() {{\n    print({recv}.pad_left({args}))\n}}\nmain()");
         let msg = golden_entry_fault(&src);
         assert!(
             msg.contains("pad_left: fill must not be empty"),
@@ -422,7 +452,7 @@ fn native_returned_heap_values_survive_gc_stress() {
     use crate::native::HostConfig;
     // Each os.args() call allocates a fresh heap list (immediately garbage); under stress the
     // collector runs every instruction. A dangling handle in native lowering would panic here.
-    let src = "import std.io\nimport std.os\nfn main():\n    n := 0\n    while n < 300:\n        xs := os.args()\n        n += 1\n    io.print(\"done {n}\")\nmain()";
+    let src = "import std.io\nimport std.os\nfn main() {\n    n := 0\n    while n < 300 {\n        xs := os.args()\n        n += 1\n    }\n    io.print(\"done {n}\")\n}\nmain()";
     let cfg = HostConfig {
         args: vec!["a".to_string()],
         ..Default::default()
@@ -440,7 +470,7 @@ const PROGRAMS: &[(&str, Result<&str, &str>)] = &[
     ),
     // string concat + interpolation + escapes
     (
-        "fn main():\n    n := \"x\"\n    print(\"a{n}b {1 + 2} {{lit}}\")\nmain()",
+        "fn main() {\n    n := \"x\"\n    print(\"a{n}b {1 + 2} {{lit}}\")\n}\nmain()",
         Ok("axb 3 {lit}\n"),
     ),
     // comparison + equality + bool logic
@@ -455,32 +485,32 @@ const PROGRAMS: &[(&str, Result<&str, &str>)] = &[
     ),
     // structs + methods
     (
-        "struct P:\n    x: int\n    y: int\n    fn sum(self) -> int:\n        return self.x + self.y\nfn main():\n    p := P(3, 4)\n    print(p)\n    print(p.sum())\nmain()",
+        "struct P {\n    x: int\n    y: int\n    fn sum(self) -> int {\n        return self.x + self.y\n    }\n}\nfn main() {\n    p := P(3, 4)\n    print(p)\n    print(p.sum())\n}\nmain()",
         Ok("P(x=3, y=4)\n7\n"),
     ),
     // enums + match + payload binding
     (
-        "enum S:\n    C(int)\n    Sq(int)\nfn a(s: S) -> int:\n    match s:\n        S.C(r): return r * r\n        S.Sq(n): return n * n\nfn main():\n    print(a(S.C(3)))\n    print(a(S.Sq(4)))\nmain()",
+        "enum S {\n    C(int)\n    Sq(int)\n}\nfn a(s: S) -> int {\n    match s {\n        S.C(r) { return r * r }\n        S.Sq(n) { return n * n }\n    }\n}\nfn main() {\n    print(a(S.C(3)))\n    print(a(S.Sq(4)))\n}\nmain()",
         Ok("9\n16\n"),
     ),
     // generic enum (type-erased): same enum at two element types + match payload substitution
     (
-        "enum Tree[T]:\n    Leaf\n    Node(T, Tree[T], Tree[T])\nfn sum(t: Tree[int]) -> int:\n    match t:\n        Tree.Leaf: return 0\n        Tree.Node(v, l, r): return sum(l) + v + sum(r)\nfn main():\n    t: Tree[int] = Tree.Node(2, Tree.Node(1, Tree.Leaf, Tree.Leaf), Tree.Node(3, Tree.Leaf, Tree.Leaf))\n    print(sum(t))\nmain()",
+        "enum Tree[T] {\n    Leaf\n    Node(T, Tree[T], Tree[T])\n}\nfn sum(t: Tree[int]) -> int {\n    match t {\n        Tree.Leaf { return 0 }\n        Tree.Node(v, l, r) { return sum(l) + v + sum(r) }\n    }\n}\nfn main() {\n    t: Tree[int] = Tree.Node(2, Tree.Node(1, Tree.Leaf, Tree.Leaf), Tree.Node(3, Tree.Leaf, Tree.Leaf))\n    print(sum(t))\n}\nmain()",
         Ok("6\n"),
     ),
     // closures
     (
-        "fn adder(n: int) -> fn(int) -> int:\n    return fn(x: int) -> int: x + n\nfn main():\n    f := adder(10)\n    print(f(5))\nmain()",
+        "fn adder(n: int) -> fn(int) -> int {\n    return fn(x: int) -> int: x + n\n}\nfn main() {\n    f := adder(10)\n    print(f(5))\n}\nmain()",
         Ok("15\n"),
     ),
     // ? operator (Ok + Err propagation)
     (
-        "fn d(a: int, b: int) -> int!:\n    if b == 0:\n        return !\"zero\"\n    return ?(a / b)\nfn use() -> int!:\n    r := d(10, 0)?\n    return ?r\nfn main():\n    match use():\n        ?v: print(v)\n        !e: print(e)\nmain()",
+        "fn d(a: int, b: int) -> int! {\n    if b == 0 {\n        return !\"zero\"\n    }\n    return ?(a / b)\n}\nfn use() -> int! {\n    r := d(10, 0)?\n    return ?r\n}\nfn main() {\n    match use() {\n        ?v: print(v)\n        !e: print(e)\n    }\n}\nmain()",
         Ok("zero\n"),
     ),
     // for + while loops
     (
-        "fn main():\n    t := 0\n    for i in 0..100:\n        t += i\n    print(t)\n    n := 5\n    while n > 0:\n        n -= 1\n    print(n)\nmain()",
+        "fn main() {\n    t := 0\n    for i in 0..100 {\n        t += i\n    }\n    print(t)\n    n := 5\n    while n > 0 {\n        n -= 1\n    }\n    print(n)\n}\nmain()",
         Ok("4950\n0\n"),
     ),
     // builtins
@@ -490,17 +520,17 @@ const PROGRAMS: &[(&str, Result<&str, &str>)] = &[
     ),
     // recursion
     (
-        "fn fib(n: int) -> int:\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\nfn main():\n    print(fib(15))\nmain()",
+        "fn fib(n: int) -> int {\n    if n < 2 {\n        return n\n    }\n    return fib(n - 1) + fib(n - 2)\n}\nfn main() {\n    print(fib(15))\n}\nmain()",
         Ok("610\n"),
     ),
     // inferred return type (no `-> T`): runtime is unaffected
     (
-        "fn add(a: int, b: int) -> int:\n    return a + b\nfn classify(n: int) -> int?:\n    if n == 0:\n        return ?0\n    return None\nfn main():\n    print(add(2, 3))\n    match classify(0):\n        ?v: print(v)\n        None: print(\"none\")\nmain()",
+        "fn add(a: int, b: int) -> int {\n    return a + b\n}\nfn classify(n: int) -> int? {\n    if n == 0 {\n        return ?0\n    }\n    return None\n}\nfn main() {\n    print(add(2, 3))\n    match classify(0) {\n        ?v: print(v)\n        None: print(\"none\")\n    }\n}\nmain()",
         Ok("5\n0\n"),
     ),
     // expression-valued match (multiline) + if (inline)
     (
-        "fn lookup(k: int) -> int?:\n    if k == 0:\n        return None\n    return ?k\nfn main():\n    found := match lookup(7):\n        ?v: v\n        None: -1\n    print(found)\n    sign := if found > 0: \"pos\" else: \"neg\"\n    print(sign)\n    none := match lookup(0):\n        ?v: v\n        None: -1\n    print(none)\nmain()",
+        "fn lookup(k: int) -> int? {\n    if k == 0 {\n        return None\n    }\n    return ?k\n}\nfn main() {\n    found := match lookup(7) {\n        ?v: v\n        None: -1\n    }\n    print(found)\n    sign := if found > 0: \"pos\" else: \"neg\"\n    print(sign)\n    none := match lookup(0) {\n        ?v: v\n        None: -1\n    }\n    print(none)\n}\nmain()",
         Ok("7\npos\n-1\n"),
     ),
     // ----- M6: core-type methods (str) -----
@@ -512,65 +542,65 @@ const PROGRAMS: &[(&str, Result<&str, &str>)] = &[
     ("print(\"boom\".error())", Ok("boom\n")),
     // Go-style Result[T, E]: custom struct error (T!E), match, error() dispatch
     (
-        "struct DbErr:\n    code: int\n    fn error(self) -> str:\n        return \"db {self.code}\"\nfn q(ok: bool) -> int!DbErr:\n    if ok:\n        return ?1\n    return !DbErr(503)\nfn main():\n    match q(false):\n        ?v: print(v)\n        !e: print(e.error())\n    match q(true):\n        ?v: print(v)\n        !e: print(e.error())\nmain()",
+        "struct DbErr {\n    code: int\n    fn error(self) -> str {\n        return \"db {self.code}\"\n    }\n}\nfn q(ok: bool) -> int!DbErr {\n    if ok {\n        return ?1\n    }\n    return !DbErr(503)\n}\nfn main() {\n    match q(false) {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n    match q(true) {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\nmain()",
         Ok("db 503\n1\n"),
     ),
     // default-Error path: Err(str) flows as Result[int, Error], consumed via error()
     (
-        "fn parse(ok: bool) -> int!:\n    if ok:\n        return ?42\n    return !\"bad input\"\nfn main():\n    match parse(false):\n        ?v: print(v)\n        !e: print(e.error())\nmain()",
+        "fn parse(ok: bool) -> int! {\n    if ok {\n        return ?42\n    }\n    return !\"bad input\"\n}\nfn main() {\n    match parse(false) {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\nmain()",
         Ok("bad input\n"),
     ),
     // ----- M11 Phase B: recover boundary -----
     // recover catches index-OOB; Ok path wraps the trailing value
     (
-        "fn main():\n    r := recover:\n        [1, 2][9]\n    match r:\n        ?v: print(\"ok {v}\")\n        !e: print(\"recovered: {e.error()}\")\nmain()",
+        "fn main() {\n    r := recover {\n        [1, 2][9]\n    }\n    match r {\n        ?v: print(\"ok {v}\")\n        !e: print(\"recovered: {e.error()}\")\n    }\n}\nmain()",
         Ok("recovered: index 9 out of bounds (len 2)\n"),
     ),
     // recover catches divide-by-zero
     (
-        "fn main():\n    r := recover:\n        10 / 0\n    match r:\n        ?v: print(v)\n        !e: print(\"err: {e.error()}\")\nmain()",
+        "fn main() {\n    r := recover {\n        10 / 0\n    }\n    match r {\n        ?v: print(v)\n        !e: print(\"err: {e.error()}\")\n    }\n}\nmain()",
         Ok("err: division by zero\n"),
     ),
     // recover catches integer overflow
     (
-        "fn main():\n    r := recover:\n        9223372036854775807 * 2\n    match r:\n        ?v: print(v)\n        !e: print(\"ovf\")\nmain()",
+        "fn main() {\n    r := recover {\n        9223372036854775807 * 2\n    }\n    match r {\n        ?v: print(v)\n        !e: print(\"ovf\")\n    }\n}\nmain()",
         Ok("ovf\n"),
     ),
     // recover ok-path wraps the value
     (
-        "fn main():\n    r := recover: 2 + 3\n    match r:\n        ?v: print(\"ok {v}\")\n        !e: print(\"err\")\nmain()",
+        "fn main() {\n    r := recover: 2 + 3\n    match r {\n        ?v: print(\"ok {v}\")\n        !e: print(\"err\")\n    }\n}\nmain()",
         Ok("ok 5\n"),
     ),
     // a fault three calls deep is caught at the boundary (no per-call wrapping)
     (
-        "fn a() -> int:\n    return b()\nfn b() -> int:\n    return c()\nfn c() -> int:\n    return [1][9]\nfn main():\n    r := recover:\n        a()\n    match r:\n        ?v: print(v)\n        !e: print(\"deep recovered\")\nmain()",
+        "fn a() -> int {\n    return b()\n}\nfn b() -> int {\n    return c()\n}\nfn c() -> int {\n    return [1][9]\n}\nfn main() {\n    r := recover {\n        a()\n    }\n    match r {\n        ?v: print(v)\n        !e: print(\"deep recovered\")\n    }\n}\nmain()",
         Ok("deep recovered\n"),
     ),
     // `?` inside recover short-circuits to `r` (try-block): the Err lands in `r`, and code
     // AFTER the recover still runs — the enclosing fn returns a plain str, so this only works
     // if `?` did NOT exit the function.
     (
-        "fn d(b: int) -> int!:\n    if b == 0:\n        return !\"zero\"\n    return ?(10 / b)\nfn use() -> str:\n    r := recover:\n        x := d(0)?\n        x + 1\n    match r:\n        ?v: return \"ok\"\n        !e: return \"caught {e.error()}\"\nfn main():\n    print(use())\nmain()",
+        "fn d(b: int) -> int! {\n    if b == 0 {\n        return !\"zero\"\n    }\n    return ?(10 / b)\n}\nfn use() -> str {\n    r := recover {\n        x := d(0)?\n        x + 1\n    }\n    match r {\n        ?v { return \"ok\" }\n        !e { return \"caught {e.error()}\" }\n    }\n}\nfn main() {\n    print(use())\n}\nmain()",
         Ok("caught zero\n"),
     ),
     // `?` Ok path inside recover: value unwrapped, trailing expression becomes the Ok result
     (
-        "fn d(b: int) -> int!:\n    return ?(10 / b)\nfn main():\n    y := 0\n    r := recover:\n        x := d(2)?\n        y = x + 1\n    match r:\n        ?_: print(\"ok {y}\")\n        !e: print(e.error())\nmain()",
+        "fn d(b: int) -> int! {\n    return ?(10 / b)\n}\nfn main() {\n    y := 0\n    r := recover {\n        x := d(2)?\n        y = x + 1\n    }\n    match r {\n        ?_: print(\"ok {y}\")\n        !e: print(e.error())\n    }\n}\nmain()",
         Ok("ok 6\n"),
     ),
     // side effects before a caught fault PERSIST (keep semantics)
     (
-        "fn main():\n    x := 1\n    r := recover:\n        x = 99\n        [1][9]\n    match r:\n        ?v: print(\"ok\")\n        !e: print(\"recovered\")\n    print(\"x={x}\")\nmain()",
+        "fn main() {\n    x := 1\n    r := recover {\n        x = 99\n        [1][9]\n    }\n    match r {\n        ?v: print(\"ok\")\n        !e: print(\"recovered\")\n    }\n    print(\"x={x}\")\n}\nmain()",
         Ok("recovered\nx=99\n"),
     ),
     // nested recover: the inner boundary catches, the outer sees a normal value
     (
-        "fn main():\n    z := 0\n    r := recover:\n        inner := recover:\n            [1][9]\n        match inner:\n            ?v: z = v\n            !e: z = 0\n    match r:\n        ?_: print(\"outer ok {z}\")\n        !e: print(\"outer err\")\nmain()",
+        "fn main() {\n    z := 0\n    r := recover {\n        inner := recover {\n            [1][9]\n        }\n        match inner {\n            ?v { z = v }\n            !e { z = 0 }\n        }\n    }\n    match r {\n        ?_: print(\"outer ok {z}\")\n        !e: print(\"outer err\")\n    }\n}\nmain()",
         Ok("outer ok 0\n"),
     ),
     // recovered value composes with `?` after the boundary\n
     (
-        "fn run() -> int!:\n    r := recover: [10, 20][0]\n    v := r?\n    return ?(v + 1)\nfn main():\n    match run():\n        ?v: print(v)\n        !e: print(e.error())\nmain()",
+        "fn run() -> int! {\n    r := recover: [10, 20][0]\n    v := r?\n    return ?(v + 1)\n}\nfn main() {\n    match run() {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\nmain()",
         Ok("11\n"),
     ),
     (
@@ -588,7 +618,7 @@ const PROGRAMS: &[(&str, Result<&str, &str>)] = &[
     ),
     // ----- M6: core-type methods (list) -----
     (
-        "fn main():\n    xs := [1, 2]\n    xs.push(3)\n    xs.push(4)\n    print(xs)\n    print(xs.len())\nmain()",
+        "fn main() {\n    xs := [1, 2]\n    xs.push(3)\n    xs.push(4)\n    print(xs)\n    print(xs.len())\n}\nmain()",
         Ok("[1, 2, 3, 4]\n4\n"),
     ),
     // ----- error messages -----
@@ -605,7 +635,7 @@ const PROGRAMS: &[(&str, Result<&str, &str>)] = &[
         Err("runtime error (line 1, col 7): cannot apply Add to int and str"),
     ),
     (
-        "fn loop(n: int) -> int:\n    return loop(n + 1)\nfn main():\n    print(loop(0))\nmain()",
+        "fn loop(n: int) -> int {\n    return loop(n + 1)\n}\nfn main() {\n    print(loop(0))\n}\nmain()",
         Err(
             "runtime error (line 2, col 12): maximum call depth (10000) exceeded (infinite recursion?)",
         ),
@@ -640,42 +670,42 @@ const PROGRAMS: &[(&str, Result<&str, &str>)] = &[
         Err("runtime error (line 1, col 17): division by zero"),
     ),
     // ----- entry model: no auto-main; a top-level `?` exits, a bare discarded Err/None does not -----
-    ("fn main():\n    print(\"hi\")", Ok("")), // main defined but never called → no output
-    ("fn bad() -> int!:\n    return !\"boom\"\nbad()", Ok("")), // bare top-level error → discarded, W8-2 warns, no exit
+    ("fn main() {\n    print(\"hi\")\n}", Ok("")), // main defined but never called → no output
+    ("fn bad() -> int! {\n    return !\"boom\"\n}\nbad()", Ok("")), // bare top-level error → discarded, W8-2 warns, no exit
     (
         "x := (!\"oops\")?",
         Err("runtime error (line 1, col 7): unhandled error: oops"),
     ), // top-level `?` Err → unhandled error
-    ("fn g() -> int?:\n    return None\ng()", Ok("")),          // bare None → discarded, no exit
+    ("fn g() -> int? {\n    return None\n}\ng()", Ok("")), // bare None → discarded, no exit
     (
-        "fn f() -> int!:\n    return !\"x\"\nr := f()\nprint(\"handled\")",
+        "fn f() -> int! {\n    return !\"x\"\n}\nr := f()\nprint(\"handled\")",
         Ok("handled\n"),
     ), // Err bound = handled → no exit
     (
-        "fn main():\n    print(\"before\")\n    x := (!\"boom\")?\n    print(\"after\")\nmain()",
+        "fn main() {\n    print(\"before\")\n    x := (!\"boom\")?\n    print(\"after\")\n}\nmain()",
         Ok("before\n"),
     ), // `?` inside main, main() itself is a bare discarded drop → no exit
     // a user enum shadowing `Err` is a normal value: bare one must NOT exit, `?` must reject it
     (
-        "enum Signal:\n    Err(int)\n    Quiet\nSignal.Err(5)\nprint(\"made it\")",
+        "enum Signal {\n    Err(int)\n    Quiet\n}\nSignal.Err(5)\nprint(\"made it\")",
         Ok("made it\n"),
     ),
     (
-        "enum Signal:\n    Err(int)\n    Quiet\nfn f() -> int:\n    x := (!5)?\n    return x\nf()",
+        "enum Signal {\n    Err(int)\n    Quiet\n}\nfn f() -> int {\n    x := (!5)?\n    return x\n}\nf()",
         Ok(""),
     ), // f() -> int is not a carrier type: no runtime check, no W8-2 warning either
     // unhandled top-level error INSIDE a top-level block (VM: is_toplevel)
     (
-        "fn bad() -> int!:\n    return !\"boom\"\nif true:\n    bad()\nprint(\"after\")",
+        "fn bad() -> int! {\n    return !\"boom\"\n}\nif true {\n    bad()\n}\nprint(\"after\")",
         Ok("after\n"),
     ), // bare Err in `if` → discarded, no exit
     (
-        "fn bad() -> int!:\n    return !\"boom\"\nfor i in 0..1:\n    bad()\nprint(\"after\")",
+        "fn bad() -> int! {\n    return !\"boom\"\n}\nfor i in 0..1 {\n    bad()\n}\nprint(\"after\")",
         Ok("after\n"),
     ), // bare Err in `for` → discarded, no exit
     (
-        "fn d() -> int!:\n    return !\"z\"\nif true:\n    x := d()?\n    print(x)",
-        Err("runtime error (line 4, col 10): unhandled error: z"),
+        "fn d() -> int! {\n    return !\"z\"\n}\nif true {\n    x := d()?\n    print(x)\n}",
+        Err("runtime error (line 5, col 10): unhandled error: z"),
     ), // top-level `?` in block → exit
 ];
 
@@ -701,7 +731,7 @@ fn programs_table_matches_expected() {
 #[test]
 fn manifest_entrypoint_err_surfaced() {
     let dir = TmpDir::new();
-    let entry = dir.write("main.chz", "fn main() -> int!:\n    return !\"boom\"\n");
+    let entry = dir.write("main.chz", "fn main() -> int! {\n    return !\"boom\"\n}\n");
     let (_out, _err, outcome, _rc) = crate::vm::run_file_entry(&entry, "main");
     let e = outcome.expect_err("entry fn returning Err must surface a runtime error");
     assert!(
@@ -728,7 +758,7 @@ fn manifest_entrypoint_ok_runs_clean() {
     let dir = TmpDir::new();
     let entry = dir.write(
         "main.chz",
-        "fn main() -> int!:\n    print(\"ran\")\n    return ?0\n",
+        "fn main() -> int! {\n    print(\"ran\")\n    return ?0\n}\n",
     );
     let (out, _err, outcome, _rc) = crate::vm::run_file_entry(&entry, "main");
     assert!(
@@ -767,10 +797,10 @@ fn compound_index_oob_vs_rhs_error_order() {
 #[test]
 fn compound_index_oob_skips_rhs_side_effect() {
     // On an out-of-bounds compound assign, the rhs side effect must not run.
-    let src = "fn side() -> int:\n    print(\"rhs ran\")\n    return 0\nxs := [1, 2, 3]\nxs[5] += side()\nprint(\"after\")\n";
+    let src = "fn side() -> int {\n    print(\"rhs ran\")\n    return 0\n}\nxs := [1, 2, 3]\nxs[5] += side()\nprint(\"after\")\n";
     assert_eq!(
         vm_outcome(src).unwrap_err(),
-        "runtime error (line 5, col 1): index 5 out of bounds (len 3)",
+        "runtime error (line 6, col 1): index 5 out of bounds (len 3)",
         "for:\n{src}"
     );
 }
@@ -778,7 +808,7 @@ fn compound_index_oob_skips_rhs_side_effect() {
 #[test]
 fn field_assign() {
     assert_golden_out(
-        "struct P:\n    x: int\n    y: int\np := P(1, 2)\np.x = 9\np.y += 3\nprint(p.x)\nprint(p.y)\n",
+        "struct P {\n    x: int\n    y: int\n}\np := P(1, 2)\np.x = 9\np.y += 3\nprint(p.x)\nprint(p.y)\n",
         "9\n5\n",
     );
 }
@@ -788,7 +818,7 @@ fn field_assign() {
 
 #[test]
 fn hof_param() {
-    let src = "fn apply(f: fn(int) -> int, v: int) -> int:\n    return f(v)\ninc := fn(x: int) -> int: x + 1\nprint(apply(inc, 4))\n";
+    let src = "fn apply(f: fn(int) -> int, v: int) -> int {\n    return f(v)\n}\ninc := fn(x: int) -> int: x + 1\nprint(apply(inc, 4))\n";
     assert_golden_out(src, "5\n");
     assert_eq!(vm_outcome(src).unwrap(), "5\n");
 }
@@ -828,8 +858,7 @@ fn list_sum_mixed_float() {
 #[test]
 fn list_map_to_str_gc_stress() {
     // Each element maps to a freshly-allocated string (heap), so collection mid-map matters.
-    let src =
-        "xs := [1,2,3]\nys := xs.map(fn(x: int) -> str: \"n{x}\")\nfor y in ys:\n    print(y)\n";
+    let src = "xs := [1,2,3]\nys := xs.map(fn(x: int) -> str: \"n{x}\")\nfor y in ys {\n    print(y)\n}\n";
     assert_golden_out(src, "n1\nn2\nn3\n");
     let expected = "n1\nn2\nn3\n";
     assert_eq!(vm_outcome(src).unwrap(), expected);
@@ -885,7 +914,7 @@ fn list_fold_str_acc_gc_stress() {
 fn list_sort_by_str_gc_stress() {
     // Sort heap-string elements by length; the comparator re-enters the VM and a collection can
     // fire mid-sort. The source list must stay rooted (we permute indices, not raw Values).
-    let src = "xs := [\"ccc\",\"a\",\"dd\",\"b\"]\nxs.sort_by(fn(a: str, b: str) -> int: a.len() - b.len())\nfor x in xs:\n    print(x)\n";
+    let src = "xs := [\"ccc\",\"a\",\"dd\",\"b\"]\nxs.sort_by(fn(a: str, b: str) -> int: a.len() - b.len())\nfor x in xs {\n    print(x)\n}\n";
     assert_golden_out(src, "a\nb\ndd\nccc\n");
     let expected = "a\nb\ndd\nccc\n";
     assert_eq!(vm_outcome(src).unwrap(), expected);
@@ -915,7 +944,7 @@ fn map_closure_free_generic_call() {
     // Bug D: `xs.map(fn(x): ident(x))` where `ident[T](x: T) -> T` type-checks to List[int] (the
     // closure-return loop-back recovers `map`'s `U` from the nested free generic call). Runtime is
     // generic-erased, so it prints `2`.
-    let src = "fn ident[T](x: T) -> T:\n    return x\nfn main():\n    xs := [1, 2, 3]\n    ys := xs.map(fn(x): ident(x))\n    print(ys[0] + 1)\nmain()\n";
+    let src = "fn ident[T](x: T) -> T {\n    return x\n}\nfn main() {\n    xs := [1, 2, 3]\n    ys := xs.map(fn(x): ident(x))\n    print(ys[0] + 1)\n}\nmain()\n";
     assert_golden_out(src, "2\n");
     assert_eq!(vm_outcome(src).unwrap(), "2\n");
 }
@@ -925,7 +954,7 @@ fn fold_closure_free_generic_call() {
     // Bug D (adversarial-review fix): `xs.fold(0, fn(acc, x): ident(x))` where `ident[T](x: T) -> T`
     // type-checks (fold's `U` pinned `int` by `init`, closure body re-inferred `int`). The reducer
     // returns the last element via identity → `s = 3`, `print(s + 1)` = `4`. Generic-erased runtime.
-    let src = "fn ident[T](x: T) -> T:\n    return x\nfn main():\n    xs := [1, 2, 3]\n    s := xs.fold(0, fn(acc, x): ident(x))\n    print(s + 1)\nmain()\n";
+    let src = "fn ident[T](x: T) -> T {\n    return x\n}\nfn main() {\n    xs := [1, 2, 3]\n    s := xs.fold(0, fn(acc, x): ident(x))\n    print(s + 1)\n}\nmain()\n";
     assert_golden_out(src, "4\n");
     assert_eq!(vm_outcome(src).unwrap(), "4\n");
 }
@@ -935,7 +964,7 @@ fn free_fn_hof_map() {
     // Bug D free-fn analog: `mymap([1,2,3], fn(x): x*2)` where `mymap[U](..., fn(int)->U) -> List[U]`
     // type-checks to List[int] (the closure-return loop-back now runs on the free-fn path too). Runtime
     // is generic-erased, so it prints `3` (ys=[2,4,6], ys[0]+1).
-    let src = "fn mymap[U](xs: List[int], f: fn(int) -> U) -> List[U]:\n    return xs.map(f)\nfn main():\n    ys := mymap([1, 2, 3], fn(x): x * 2)\n    print(ys[0] + 1)\nmain()\n";
+    let src = "fn mymap[U](xs: List[int], f: fn(int) -> U) -> List[U] {\n    return xs.map(f)\n}\nfn main() {\n    ys := mymap([1, 2, 3], fn(x): x * 2)\n    print(ys[0] + 1)\n}\nmain()\n";
     assert_golden_out(src, "3\n");
     assert_eq!(vm_outcome(src).unwrap(), "3\n");
 }
@@ -944,7 +973,7 @@ fn free_fn_hof_map() {
 fn free_fn_hof_apply_sibling() {
     // `apply[A,B](f: fn(A)->B, a: A) -> B` with `apply(fn(x): x*2, 5)`: A pinned int by the sibling
     // value arg, B (return-only) recovered from the closure body → int, so `y + 1` = 11.
-    let src = "fn apply[A, B](f: fn(A) -> B, a: A) -> B:\n    return f(a)\nfn main():\n    y := apply(fn(x): x * 2, 5)\n    print(y + 1)\nmain()\n";
+    let src = "fn apply[A, B](f: fn(A) -> B, a: A) -> B {\n    return f(a)\n}\nfn main() {\n    y := apply(fn(x): x * 2, 5)\n    print(y + 1)\n}\nmain()\n";
     assert_golden_out(src, "11\n");
     assert_eq!(vm_outcome(src).unwrap(), "11\n");
 }
@@ -955,7 +984,7 @@ fn free_fn_hof_sibling_closure_param() {
     // `pair(fn(): 5, fn(x): x + 1)`. `T` is recovered from the FIRST closure's concrete return (int)
     // before the un-inferable-param probe runs, so the SECOND closure's `x: T` param is not rejected.
     // Runtime is generic-erased → prints `6`.
-    let src = "fn pair[T](f: fn() -> T, g: fn(T) -> int) -> int:\n    return g(f())\nfn main():\n    print(pair(fn(): 5, fn(x): x + 1))\nmain()\n";
+    let src = "fn pair[T](f: fn() -> T, g: fn(T) -> int) -> int {\n    return g(f())\n}\nfn main() {\n    print(pair(fn(): 5, fn(x): x + 1))\n}\nmain()\n";
     assert_golden_out(src, "6\n");
     assert_eq!(vm_outcome(src).unwrap(), "6\n");
 }
@@ -986,7 +1015,7 @@ fn golden_isatty_via_run_file() {
 /// survives — proving one consistent env source (per-VM HostConfig, deterministic).
 #[test]
 fn golden_os_setenv_environ_consistency() {
-    let src = "import std.os\nos.setenv(\"K\", \"V\")\nmatch os.env(\"K\"):\n    ?v: print(v)\n    None: print(\"NONE\")\nprint(os.environ()[\"K\"])\nprint(os.environ()[\"SEED\"])\n";
+    let src = "import std.os\nos.setenv(\"K\", \"V\")\nmatch os.env(\"K\") {\n    ?v: print(v)\n    None: print(\"NONE\")\n}\nprint(os.environ()[\"K\"])\nprint(os.environ()[\"SEED\"])\n";
     let out = golden_entry_cfg(src, || {
         let mut env = std::collections::HashMap::new();
         env.insert("SEED".to_string(), "1".to_string());
@@ -1004,7 +1033,7 @@ fn golden_os_setenv_environ_consistency() {
 #[test]
 fn golden_os_queries() {
     let out = golden_entry(
-        "import std.os\nprint(\"{os.getpid() > 0}\")\nprint(os.platform())\nprint(\"{os.temp_dir() != \"\"}\")\nmatch os.home_dir():\n    ?_: print(\"H\")\n    None: print(\"NH\")\n",
+        "import std.os\nprint(\"{os.getpid() > 0}\")\nprint(os.platform())\nprint(\"{os.temp_dir() != \"\"}\")\nmatch os.home_dir() {\n    ?_: print(\"H\")\n    None: print(\"NH\")\n}\n",
     );
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 4, "expected 4 os-query lines, got {out:?}");
@@ -1027,7 +1056,7 @@ fn golden_os_chdir() {
         .unwrap_or_else(|e| e.into_inner());
     let saved = std::env::current_dir().expect("cwd");
     let out = golden_entry(
-        "import std.os\nmatch os.chdir(os.temp_dir()):\n    ?_: print(\"OK\")\n    !_: print(\"ERR\")\nmatch os.chdir(\"/no/such/chezzi/dir\"):\n    ?_: print(\"OK\")\n    !_: print(\"ERR\")\n",
+        "import std.os\nmatch os.chdir(os.temp_dir()) {\n    ?_: print(\"OK\")\n    !_: print(\"ERR\")\n}\nmatch os.chdir(\"/no/such/chezzi/dir\") {\n    ?_: print(\"OK\")\n    !_: print(\"ERR\")\n}\n",
     );
     std::env::set_current_dir(&saved).expect("restore cwd");
     assert_eq!(out, "OK\nERR\n");
@@ -1039,7 +1068,7 @@ fn golden_os_chdir() {
 /// exercising the ordering the three key-lookup tests never touch.
 #[test]
 fn golden_os_environ_deterministic_order() {
-    let src = "import std.os\nfor k in os.environ().keys():\n    print(k)\n";
+    let src = "import std.os\nfor k in os.environ().keys() {\n    print(k)\n}\n";
     let out = golden_entry_cfg(src, || {
         let mut env = std::collections::HashMap::new();
         for (k, v) in [
@@ -1068,7 +1097,7 @@ fn golden_os_environ_deterministic_order() {
 /// `os.Setenv` (visible across threads). Without sharing, this would print "unset" instead.
 #[test]
 fn golden_os_setenv_visible_across_tasks() {
-    let src = "import std.io\nimport std.os\nfn t():\n    os.setenv(\"TASKVAR\", \"fromtask\")\nfn main():\n    parallel:\n        spawn: t()\n    match os.env(\"TASKVAR\"):\n        ?v: io.print(v)\n        None: io.print(\"unset\")\nmain()";
+    let src = "import std.io\nimport std.os\nfn t() {\n    os.setenv(\"TASKVAR\", \"fromtask\")\n}\nfn main() {\n    parallel {\n        spawn: t()\n    }\n    match os.env(\"TASKVAR\") {\n        ?v: io.print(v)\n        None: io.print(\"unset\")\n    }\n}\nmain()";
     assert_eq!(
         golden_entry_cfg(src, crate::native::HostConfig::default),
         "fromtask\n"

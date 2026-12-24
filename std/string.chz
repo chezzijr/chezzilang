@@ -5,6 +5,7 @@
 
 # `Stringable` -- anything with `str(self) -> str`. A bound needs `import Stringable from std.string`;
 # interpolation (`"{x}"`) needs no import.
-protocol Stringable:
+protocol Stringable {
     # Render the value as a string.
     fn str(self) -> str
+}

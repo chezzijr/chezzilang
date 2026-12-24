@@ -33,8 +33,9 @@ print(t.1)                   # 20
 fn add(
     a: int,
     b: int,
-) -> int:
+) -> int {
     return a + b
+}
 
 print(add(
     4,

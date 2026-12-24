@@ -6,29 +6,37 @@ import Eq from std.cmp
 import Contains from std.ops
 
 # A struct membership test over its own field.
-struct Bag(Contains[int]):
+struct Bag(Contains[int]) {
     items: List[int]
-    fn contains(self, item: int) -> bool:
-        for it in self.items:
-            if it == item:
+    fn contains(self, item: int) -> bool {
+        for it in self.items {
+            if it == item {
                 return true
+            }
+        }
         return false
+    }
+}
 
 # Generic: the `contains` param type is the INSTANTIATED type arg (`Box[str]` → `str`). `x == self.v`
 # compares two `T`s, so `T` must be bounded by `Eq` (W7-53), matching rustc/Go at the definition.
-struct Box[T: Eq](Contains[T]):
+struct Box[T: Eq](Contains[T]) {
     v: T
-    fn contains(self, item: T) -> bool:
+    fn contains(self, item: T) -> bool {
         return item == self.v
+    }
+}
 
 # Enums satisfy `Contains` for free via the shared protocol machinery.
-enum Palette(Contains[str]):
+enum Palette(Contains[str]) {
     RGB
     Gray
-    fn contains(self, item: str) -> bool:
+    fn contains(self, item: str) -> bool {
         return item == "red" or item == "green" or item == "blue"
+    }
+}
 
-fn main():
+fn main() {
     b := Bag([1, 2, 3])
     print(2 in b)          # true
     print(9 in b)          # false
@@ -40,5 +48,6 @@ fn main():
     p := Palette.RGB
     print("red" in p)      # true
     print("teal" in p)     # false
+}
 
 main()

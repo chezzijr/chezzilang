@@ -9,10 +9,9 @@ mod grid_cell;
 
 use grid_cell::{Cell, Expect, run_grid};
 
-const LOCATED: &str = "protocol Located:\n    fn line(self) -> int\nstruct Tok:\n    n: int\n    fn line(self) -> int:\n        return self.n\n";
-const NC: &str = "struct NC:\n    n: int\n";
-const UN1: &str =
-    "fn un1[T](o: T?) -> List[T]:\n    match o:\n        ?v: return [v]\n        None: return []\n";
+const LOCATED: &str = "protocol Located {\n    fn line(self) -> int\n}\nstruct Tok {\n    n: int\n    fn line(self) -> int {\n        return self.n\n    }\n}\n";
+const NC: &str = "struct NC {\n    n: int\n}\n";
+const UN1: &str = "fn un1[T](o: T?) -> List[T] {\n    match o {\n        ?v { return [v] }\n        None { return [] }\n    }\n}\n";
 
 enum Out {
     /// All three sources print this.
@@ -56,7 +55,7 @@ fn consumers() -> Vec<Consumer> {
     vec![
         consumer(
             "num",
-            &["import Num from std.ops\nfn double[T: Num](x: T) -> T:\n    return x + x\n"],
+            &["import Num from std.ops\nfn double[T: Num](x: T) -> T {\n    return x + x\n}\n"],
             "5",
             "int",
             "print(double({S}))",
@@ -66,7 +65,7 @@ fn consumers() -> Vec<Consumer> {
             "user-protocol",
             &[
                 LOCATED,
-                "fn where_is[T: Located](x: T) -> int:\n    return x.line()\n",
+                "fn where_is[T: Located](x: T) -> int {\n    return x.line()\n}\n",
             ],
             "Tok(7)",
             "Tok",
@@ -78,7 +77,7 @@ fn consumers() -> Vec<Consumer> {
             &[
                 "import Comparable from std.cmp\n",
                 NC,
-                "fn mx[T: Comparable](a: T, b: T) -> T:\n    return if a < b: b else: a\n",
+                "fn mx[T: Comparable](a: T, b: T) -> T {\n    return if a < b: b else: a\n}\n",
             ],
             "NC(1)",
             "NC",
@@ -88,7 +87,7 @@ fn consumers() -> Vec<Consumer> {
         consumer(
             "hashable-eq",
             &[
-                "import Eq, Hashable from std.cmp\nfn hs[T: Hashable + Eq](a: T) -> Set[T]:\n    return {a}\n",
+                "import Eq, Hashable from std.cmp\nfn hs[T: Hashable + Eq](a: T) -> Set[T] {\n    return {a}\n}\n",
             ],
             "1",
             "int",
@@ -98,7 +97,7 @@ fn consumers() -> Vec<Consumer> {
         consumer(
             "iterator",
             &[
-                "import Iterator from std.iter\nfn total[I: Iterator[int]](it: I) -> int:\n    s := 0\n    for v in it:\n        s += v\n    return s\n",
+                "import Iterator from std.iter\nfn total[I: Iterator[int]](it: I) -> int {\n    s := 0\n    for v in it {\n        s += v\n    }\n    return s\n}\n",
             ],
             "[1, 2].iter()",
             "Iterator[int]",
@@ -110,7 +109,7 @@ fn consumers() -> Vec<Consumer> {
             &[
                 "import Comparable from std.cmp\n",
                 NC,
-                "struct Ord[T: Comparable]:\n    v: T\n",
+                "struct Ord[T: Comparable] {\n    v: T\n}\n",
             ],
             "NC(1)",
             "NC",
@@ -120,7 +119,7 @@ fn consumers() -> Vec<Consumer> {
         consumer(
             "where-method",
             &[
-                "import Num from std.ops\nstruct Bx[T]:\n    v: T\n    fn dbl(self) -> T where T: Num:\n        return self.v + self.v\n",
+                "import Num from std.ops\nstruct Bx[T] {\n    v: T\n    fn dbl(self) -> T where T: Num {\n        return self.v + self.v\n    }\n}\n",
             ],
             "5",
             "int",
@@ -139,7 +138,7 @@ fn consumers() -> Vec<Consumer> {
         consumer(
             "list-opt-param",
             &[
-                "fn firsts[T](xs: List[T?]) -> List[T]:\n    out: List[T] = []\n    for x in xs:\n        match x:\n            ?v: out.push(v)\n            None: pass\n    return out\n",
+                "fn firsts[T](xs: List[T?]) -> List[T] {\n    out: List[T] = []\n    for x in xs {\n        match x {\n            ?v: out.push(v)\n            None {}\n        }\n    }\n    return out\n}\n",
             ],
             "5",
             "int",
@@ -148,7 +147,7 @@ fn consumers() -> Vec<Consumer> {
         ),
         consumer(
             "struct-field",
-            &["struct Cell[T]:\n    v: T?\n"],
+            &["struct Cell[T] {\n    v: T?\n}\n"],
             "5",
             "int",
             "print(Cell({S}))",
@@ -156,7 +155,7 @@ fn consumers() -> Vec<Consumer> {
         ),
         consumer(
             "enum-payload",
-            &["enum Tr[T]:\n    Leaf\n    Node(T?, int)\n"],
+            &["enum Tr[T] {\n    Leaf\n    Node(T?, int)\n}\n"],
             "5",
             "int",
             "print(Tr.Node({S}, 1))",
@@ -172,7 +171,7 @@ fn consumers() -> Vec<Consumer> {
         ),
         consumer(
             "lambda-argument",
-            &["fn ap[T, U](x: T, f: fn(T) -> U) -> U:\n    return f(x)\n"],
+            &["fn ap[T, U](x: T, f: fn(T) -> U) -> U {\n    return f(x)\n}\n"],
             "5",
             "int",
             "print(ap({S}, fn(o): o ?? 0))",
@@ -181,7 +180,7 @@ fn consumers() -> Vec<Consumer> {
         consumer(
             "lambda-struct-method",
             &[
-                "struct Box[T]:\n    v: T\n    fn map[U](self, f: fn(T) -> U) -> Box[U]:\n        return Box(f(self.v))\n",
+                "struct Box[T] {\n    v: T\n    fn map[U](self, f: fn(T) -> U) -> Box[U] {\n        return Box(f(self.v))\n    }\n}\n",
             ],
             "5",
             "int",
@@ -191,7 +190,7 @@ fn consumers() -> Vec<Consumer> {
         consumer("any-let", &[], "5", "int", "x: Any = {S}\nprint(x)", P("5")),
         consumer(
             "any-param",
-            &["fn show(x: Any) -> str:\n    return \"{x}\"\n"],
+            &["fn show(x: Any) -> str {\n    return \"{x}\"\n}\n"],
             "5",
             "int",
             "print(show({S}))",
@@ -199,7 +198,7 @@ fn consumers() -> Vec<Consumer> {
         ),
         consumer(
             "any-field",
-            &["struct B:\n    v: Any\n"],
+            &["struct B {\n    v: Any\n}\n"],
             "5",
             "int",
             "print(B({S}))",
@@ -215,7 +214,10 @@ fn consumers() -> Vec<Consumer> {
         ),
         consumer(
             "protocol-param",
-            &[LOCATED, "fn at(x: Located) -> int:\n    return x.line()\n"],
+            &[
+                LOCATED,
+                "fn at(x: Located) -> int {\n    return x.line()\n}\n",
+            ],
             "Tok(7)",
             "Tok",
             "print(at({S}))",
@@ -231,7 +233,7 @@ fn consumers() -> Vec<Consumer> {
         ),
         consumer(
             "payload-mismatch",
-            &["fn un[T](o: T?, d: T) -> T:\n    return o ?? d\n"],
+            &["fn un[T](o: T?, d: T) -> T {\n    return o ?? d\n}\n"],
             "5",
             "int",
             "print(un({S}, 1.5))",
@@ -294,7 +296,7 @@ fn source_cells(c: &Consumer) -> Vec<Cell> {
 /// `body` inside `fn main():`, after the top-level `decls`.
 fn in_main(decls: &str, body: &[&str]) -> String {
     let lines: Vec<String> = body.iter().map(|l| format!("    {l}\n")).collect();
-    format!("{decls}fn main():\n{}main()\n", lines.concat())
+    format!("{decls}fn main() {{\n{}}}\nmain()\n", lines.concat())
 }
 
 /// The inline-only rows of the ticket's second table.
@@ -342,9 +344,10 @@ fn extra_cells() -> Vec<Cell> {
                 "",
                 &[
                     "c := true",
-                    "d := match c:",
+                    "d := match c {",
                     "    false: ?1",
                     "    true: !\"e\"",
+                    "}",
                     "print(d)",
                 ],
             ),
@@ -356,9 +359,10 @@ fn extra_cells() -> Vec<Cell> {
                 "",
                 &[
                     "c := true",
-                    "d := match c:",
+                    "d := match c {",
                     "    true: !\"e\"",
                     "    false: ?1",
+                    "}",
                     "print(d)",
                 ],
             ),
@@ -376,25 +380,25 @@ fn extra_cells() -> Vec<Cell> {
         ),
         p(
             "result-param",
-            "fn rp[T](r: T!str) -> List[T]:\n    match r:\n        ?v: return [v]\n        !e: return []\nprint(rp(?5))\n"
+            "fn rp[T](r: T!str) -> List[T] {\n    match r {\n        ?v { return [v] }\n        !e { return [] }\n    }\n}\nprint(rp(?5))\n"
                 .to_string(),
             "[5]",
         ),
         r(
             "result-param-open-error",
-            "fn rp[T, E](r: T!E) -> int:\n    return 1\nprint(rp(?5))\n".to_string(),
+            "fn rp[T, E](r: T!E) -> int {\n    return 1\n}\nprint(rp(?5))\n".to_string(),
             "argument to 'rp' has type int?, expected T!E",
         ),
         p(
             "tuple-opt-param",
-            "fn tp[T](p: (T?, int)) -> List[T]:\n    return []\nprint(tp((?5, 1)))\n".to_string(),
+            "fn tp[T](p: (T?, int)) -> List[T] {\n    return []\n}\nprint(tp((?5, 1)))\n".to_string(),
             "[]",
         ),
         p("nested", format!("{UN1}print(un1(??5))\n"), "[5]"),
         p(
             "sibling-pins-result",
             in_main(
-                "fn mv[T](a: List[T], b: List[T]) -> int:\n    return a.len() + b.len()\n",
+                "fn mv[T](a: List[T], b: List[T]) -> int {\n    return a.len() + b.len()\n}\n",
                 &["ys: List[int!str] = []", "print(mv([?5], ys))"],
             ),
             "1",
@@ -402,7 +406,7 @@ fn extra_cells() -> Vec<Cell> {
         p(
             "bare-T-annotation",
             in_main(
-                "fn g[T](x: T) -> T:\n    return x\n",
+                "fn g[T](x: T) -> T {\n    return x\n}\n",
                 &["r: int!str = g(?5)", "print(r)"],
             ),
             "5",
@@ -410,14 +414,14 @@ fn extra_cells() -> Vec<Cell> {
         p(
             "lambda-later-result",
             in_main(
-                "fn pk[T](x: T, f: fn(T) -> int, y: T) -> int:\n    return f(x)\n",
+                "fn pk[T](x: T, f: fn(T) -> int, y: T) -> int {\n    return f(x)\n}\n",
                 &["r: int!str = ?1", "print(pk(?5, fn(o): 1, r))"],
             ),
             "1",
         ),
         r(
             "plain-sibling",
-            "fn same[T](a: T, b: T) -> T:\n    return a\nprint(same(1, ?5))\n".to_string(),
+            "fn same[T](a: T, b: T) -> T {\n    return a\n}\nprint(same(1, ?5))\n".to_string(),
             "argument to 'same' has type int?, expected int",
         ),
         r(
@@ -437,7 +441,7 @@ fn extra_cells() -> Vec<Cell> {
         ),
         p(
             "compare/result-fn",
-            "fn f() -> int!:\n    return ?2\nprint(?2 == f())\n".to_string(),
+            "fn f() -> int! {\n    return ?2\n}\nprint(?2 == f())\n".to_string(),
             "true",
         ),
         p(

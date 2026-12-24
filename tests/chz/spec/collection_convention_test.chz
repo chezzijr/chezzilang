@@ -8,13 +8,15 @@
 import std.concurrency
 import std.concurrency.collection
 
-fn faults[T](f: fn() -> T) -> bool:
+fn faults[T](f: fn() -> T) -> bool {
     res := recover: f()
-    match res:
-        ?_: return false
-        !_: return true
+    match res {
+        ?_ { return false }
+        !_ { return true }
+    }
+}
 
-test fn list_remove_returns_the_element_at_the_index():
+test fn list_remove_returns_the_element_at_the_index() {
     xs := [10, 20, 30]
     assert xs.remove(1) == 20
     assert xs == [10, 30]
@@ -22,29 +24,34 @@ test fn list_remove_returns_the_element_at_the_index():
     assert xs == [30]
     assert xs.remove(0) == 30
     assert xs == []
+}
 
-test fn list_remove_counts_a_negative_index_from_the_end():
+test fn list_remove_counts_a_negative_index_from_the_end() {
     xs := [10, 20, 30]
     assert xs.remove(-1) == 30
     assert xs.remove(-2) == 10
     assert xs == [20]
+}
 
-test fn list_remove_faults_out_of_range_and_keeps_the_list():
+test fn list_remove_faults_out_of_range_and_keeps_the_list() {
     xs := [10, 20, 30]
     assert faults(fn() -> int: xs.remove(3))
     assert faults(fn() -> int: xs.remove(-4))
     assert xs == [10, 20, 30]
     empty: List[int] = []
     assert faults(fn() -> int: empty.remove(0))
+}
 
-test fn list_remove_fault_names_the_index_and_length():
+test fn list_remove_fault_names_the_index_and_length() {
     ys := [1, 2]
     res := recover: ys.remove(5)
-    match res:
-        ?_: assert false
-        !e: assert e.error() == "index 5 out of bounds (len 2)"
+    match res {
+        ?_ { assert false }
+        !e { assert e.error() == "index 5 out of bounds (len 2)" }
+    }
+}
 
-test fn set_insert_reports_whether_the_value_was_new():
+test fn set_insert_reports_whether_the_value_was_new() {
     s := Set[int]()
     assert s.insert(1) == true
     assert s.insert(1) == false
@@ -53,8 +60,9 @@ test fn set_insert_reports_whether_the_value_was_new():
     assert s.remove(1) == true
     assert s.remove(1) == false
     assert s.len() == 1
+}
 
-test fn map_insert_returns_the_replaced_value():
+test fn map_insert_returns_the_replaced_value() {
     m: Map[str, int] = {}
     assert m.insert("a", 1) == None
     assert m.insert("a", 2) == ?1
@@ -64,14 +72,16 @@ test fn map_insert_returns_the_replaced_value():
     assert m.remove("a") == ?2
     assert m.remove("a") == None
     assert m.len() == 1
+}
 
-test fn map_insert_of_a_none_value_is_a_present_slot():
+test fn map_insert_of_a_none_value_is_a_present_slot() {
     m: Map[str, int?] = {}
     assert m.insert("a", None) == None
     assert m.contains("a")
     assert m.len() == 1
+}
 
-test fn concurrent_map_agrees_with_map():
+test fn concurrent_map_agrees_with_map() {
     c := collection.ConcurrentMap[str, int].new()
     assert c.insert("a", 1) == None
     assert c.insert("a", 2) == ?1
@@ -81,8 +91,9 @@ test fn concurrent_map_agrees_with_map():
     assert c.remove("a") == ?2
     assert c.remove("a") == None
     assert c.len() == 1
+}
 
-test fn concurrent_set_agrees_with_set():
+test fn concurrent_set_agrees_with_set() {
     c := collection.ConcurrentSet[int].new()
     assert c.insert(1) == true
     assert c.insert(1) == false
@@ -91,11 +102,13 @@ test fn concurrent_set_agrees_with_set():
     assert c.remove(1) == true
     assert c.remove(1) == false
     assert c.len() == 1
+}
 
-test fn rwshared_set_and_map_handles_report_the_same_answers():
+test fn rwshared_set_and_map_handles_report_the_same_answers() {
     ms := collection.ConcurrentMap(concurrency.RwShared({"a": 1}))
     assert ms.insert("a", 5) == ?1
     assert ms.remove("zz") == None
     ss := collection.ConcurrentSet(concurrency.RwShared({1}))
     assert ss.insert(1) == false
     assert ss.remove(7) == false
+}

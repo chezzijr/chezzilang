@@ -4,50 +4,62 @@ import std.meta
 import std.math
 import floor as whole from std.math
 
-struct Point:
+struct Point {
     x: int
     y: int = 2
+}
 
-enum Color:
+enum Color {
     Red
     Green
+}
 
 LEVEL := 1
 
-fn raise_level(n: int):
+fn raise_level(n: int) {
     LEVEL = n
+}
 
-fn _twice(n: int) -> int:
+fn _twice(n: int) -> int {
     return n * 2
+}
 
-fn paint(n: int) -> Color:
-    if n == 0:
+fn paint(n: int) -> Color {
+    if n == 0 {
         return Color.Red
+    }
     return Color.Green
+}
 
 @macro
-fn private(e: std.meta.Expr) -> std.meta.Expr:
+fn private(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: _twice($(e))
+}
 
 @macro
-fn level() -> std.meta.Expr:
+fn level() -> std.meta.Expr {
     return @quote: LEVEL
+}
 
 @macro
-fn point(e: std.meta.Expr) -> std.meta.Expr:
+fn point(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: Point(x=$(e))
+}
 
 @macro
-fn color_name(e: std.meta.Expr) -> std.meta.Expr:
-    return @quote: (fn(c: Color) -> str: match c:
+fn color_name(e: std.meta.Expr) -> std.meta.Expr {
+    return @quote: (fn(c: Color) -> str: match c {
         Color.Red: "red"
         Color.Green: "green"
-    )(paint($(e)))
+    })(paint($(e)))
+}
 
 @macro
-fn modules(e: std.meta.Expr) -> std.meta.Expr:
+fn modules(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: whole(math.sqrt($(e)) + std.math.sqrt($(e)))
+}
 
 @macro
-fn callers() -> std.meta.Expr:
+fn callers() -> std.meta.Expr {
     return @quote: (caller_only(), $(std.meta.ident("_twice"))(3))
+}

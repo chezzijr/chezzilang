@@ -17,14 +17,16 @@ import math from std             # a std module by name, like `import std.math` 
 `use Enum::Variant`). The enum is one this file declares, or a name a from-import of this file binds.
 
 ```chezzi
-enum Color:
+enum Color {
     Red
     Green
+}
 import Red, Green from Color     # variants become bare names here
 print(Red, Green)                # Red Green
-match Color.Red:
+match Color.Red {
     Red: print("r")              # a bare imported variant is a pattern head too
     Green: print("g")
+}
 import Green as G from Color     # an alias binds `G` to `Color.Green`
 import Red from Color            # error: 'Red' is already imported (one bind per name)
 ```
@@ -108,14 +110,17 @@ type (`int32`, `Match`) or a std protocol (`Comparable`) is an ordinary name. A 
 declaration or import of it shadows the builtin in that module (as Go and Python do):
 
 ```chezzi
-struct List:                    # this module's List; the builtin List is not visible here
+struct List {                    # this module's List; the builtin List is not visible here
     n: int
+}
 l: List = List(3)
-fn ord(c: str) -> int:          # calls to ord() in this module reach this fn
+fn ord(c: str) -> int {          # calls to ord() in this module reach this fn
     return 7
+}
 import std.math as int          # `int` is the module in this file: int.abs(-9)
-fn f[List](x: List) -> List:    # a type parameter shadows inside its fn
+fn f[List](x: List) -> List {    # a type parameter shadows inside its fn
     return x
+}
 ```
 
 Lookup tries the module's own declarations and imports first, then the builtins. In a module that
@@ -214,10 +219,12 @@ it neither by import nor by qualification, and reports `'_helper' is private to 
 
 ```chezzi
 # lib.chz
-fn _helper() -> int:
+fn _helper() -> int {
     return 1
-fn use_helper() -> int:      # the declaring module sees it
+}
+fn use_helper() -> int {      # the declaring module sees it
     return _helper()
+}
 
 # main.chz
 import lib

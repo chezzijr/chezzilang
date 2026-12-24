@@ -40,86 +40,126 @@ fn chezzi(tag: &str, src: &str) -> (bool, String) {
 /// The types every cell reads: each source shape as a set of one (`*1`) and of two (`*2`).
 const PRELUDE: &str = "\
 import From, Into from std.convert
-struct L1(From[List[int?]]):
+struct L1(From[List[int?]]) {
     n: int
-    fn from(x: List[int?]) -> L1:
+    fn from(x: List[int?]) -> L1 {
         return L1(1)
-struct L2(From[List[int?]], From[str]):
+    }
+}
+struct L2(From[List[int?]], From[str]) {
     n: int
-    fn from(x: List[int?]) -> L2:
+    fn from(x: List[int?]) -> L2 {
         return L2(1)
-    fn from(x: str) -> L2:
+    }
+    fn from(x: str) -> L2 {
         return L2(2)
-struct M1(From[Map[str, int?]]):
+    }
+}
+struct M1(From[Map[str, int?]]) {
     n: int
-    fn from(x: Map[str, int?]) -> M1:
+    fn from(x: Map[str, int?]) -> M1 {
         return M1(1)
-struct M2(From[Map[str, int?]], From[str]):
+    }
+}
+struct M2(From[Map[str, int?]], From[str]) {
     n: int
-    fn from(x: Map[str, int?]) -> M2:
+    fn from(x: Map[str, int?]) -> M2 {
         return M2(1)
-    fn from(x: str) -> M2:
+    }
+    fn from(x: str) -> M2 {
         return M2(2)
-struct T1(From[(int, int?)]):
+    }
+}
+struct T1(From[(int, int?)]) {
     n: int
-    fn from(x: (int, int?)) -> T1:
+    fn from(x: (int, int?)) -> T1 {
         return T1(1)
-struct T2(From[(int, int?)], From[str]):
+    }
+}
+struct T2(From[(int, int?)], From[str]) {
     n: int
-    fn from(x: (int, int?)) -> T2:
+    fn from(x: (int, int?)) -> T2 {
         return T2(1)
-    fn from(x: str) -> T2:
+    }
+    fn from(x: str) -> T2 {
         return T2(2)
-struct F1(From[fn(int) -> int]):
+    }
+}
+struct F1(From[fn(int) -> int]) {
     n: int
-    fn from(x: fn(int) -> int) -> F1:
+    fn from(x: fn(int) -> int) -> F1 {
         return F1(x(1))
-struct F2(From[fn(int) -> int], From[str]):
+    }
+}
+struct F2(From[fn(int) -> int], From[str]) {
     n: int
-    fn from(x: fn(int) -> int) -> F2:
+    fn from(x: fn(int) -> int) -> F2 {
         return F2(x(1))
-    fn from(x: str) -> F2:
+    }
+    fn from(x: str) -> F2 {
         return F2(2)
-struct O1(From[int?]):
+    }
+}
+struct O1(From[int?]) {
     n: int
-    fn from(x: int?) -> O1:
+    fn from(x: int?) -> O1 {
         return O1(x ?? -1)
-struct O2(From[int?], From[str]):
+    }
+}
+struct O2(From[int?], From[str]) {
     n: int
-    fn from(x: int?) -> O2:
+    fn from(x: int?) -> O2 {
         return O2(x ?? -1)
-    fn from(x: str) -> O2:
+    }
+    fn from(x: str) -> O2 {
         return O2(x.len() * 100)
-struct I1(From[int]):
+    }
+}
+struct I1(From[int]) {
     n: int
-    fn from(x: int) -> I1:
+    fn from(x: int) -> I1 {
         return I1(x)
-struct I2(From[int], From[str]):
+    }
+}
+struct I2(From[int], From[str]) {
     n: int
-    fn from(x: int) -> I2:
+    fn from(x: int) -> I2 {
         return I2(x)
-    fn from(x: str) -> I2:
+    }
+    fn from(x: str) -> I2 {
         return I2(x.len())
-struct V1(Into[float]):
+    }
+}
+struct V1(Into[float]) {
     n: int
-    fn into(self) -> float:
+    fn into(self) -> float {
         return 1.5
-struct V2(Into[float], Into[str]):
+    }
+}
+struct V2(Into[float], Into[str]) {
     n: int
-    fn into(self) -> float:
+    fn into(self) -> float {
         return 1.5
-    fn into(self) -> str:
+    }
+    fn into(self) -> str {
         return \"v2\"
-fn make[S, T: From[S]](x: S) -> T:
+    }
+}
+fn make[S, T: From[S]](x: S) -> T {
     return T.from(x)
-fn mk[T: From[int]](v: int) -> T:
+}
+fn mk[T: From[int]](v: int) -> T {
     return T.from(v)
-fn get(b: bool) -> V2?:
-    if b:
+}
+fn get(b: bool) -> V2? {
+    if b {
         return ?V2(1)
+    }
     return None
-fn id[T](v: T) -> T:
+}
+fn id[T](v: T) -> T {
     return v
+}
 ";
 
 /// (tag, body, expected stdout). Each body runs after [`PRELUDE`].
@@ -228,7 +268,7 @@ const ACCEPT: &[(&str, &str, &str)] = &[
     // A bound is met by the declared param, exact: `from(x: int?)` meets `From[int?]`.
     (
         "b_opt",
-        "fn mko[T: From[int?]](v: int?) -> T:\n    return T.from(v)\nv: int? = ?4\na: O1 = mko(?3)\nb: O2 = mko(None)\nc: O2 = mko(v)\nd: O2 = make(v)\nprint(a, b, c, d)",
+        "fn mko[T: From[int?]](v: int?) -> T {\n    return T.from(v)\n}\nv: int? = ?4\na: O1 = mko(?3)\nb: O2 = mko(None)\nc: O2 = mko(v)\nd: O2 = make(v)\nprint(a, b, c, d)",
         "O1(n=3) O2(n=-1) O2(n=4) O2(n=4)",
     ),
     (
@@ -313,12 +353,12 @@ const REJECT: &[(&str, &str, &str)] = &[
     // A bound the type takes no overload for.
     (
         "b_none1",
-        "protocol Mk:\n    fn from(x: int?) -> Self\nfn mkk[T: Mk](v: int?) -> T:\n    return T.from(v)\nr: I1 = mkk(None)",
+        "protocol Mk {\n    fn from(x: int?) -> Self\n}\nfn mkk[T: Mk](v: int?) -> T {\n    return T.from(v)\n}\nr: I1 = mkk(None)",
         "type I1 does not satisfy Mk",
     ),
     (
         "b_none2",
-        "protocol Mk:\n    fn from(x: int?) -> Self\nfn mkk[T: Mk](v: int?) -> T:\n    return T.from(v)\nr: I2 = mkk(None)",
+        "protocol Mk {\n    fn from(x: int?) -> Self\n}\nfn mkk[T: Mk](v: int?) -> T {\n    return T.from(v)\n}\nr: I2 = mkk(None)",
         "type I2 does not satisfy Mk",
     ),
     // A plain `int` at a `from(x: int?)` param is not wrapped: the direct call needs `?3`

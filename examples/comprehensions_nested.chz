@@ -2,7 +2,7 @@
 # nested iteration, like nested `for` loops — the first clause is outermost). Later clauses see the
 # bindings of earlier ones, and an `if` guard may follow any clause. Works for list, set, and map.
 
-fn main():
+fn main() {
     # two clauses: the second iterates inner-most for each value of the first (Python order)
     print([x + y for x in [1, 2] for y in [10, 20]])
 
@@ -20,5 +20,6 @@ fn main():
 
     # nested map comprehension: the key/value see all clause variables
     print({x * 10 + y: x + y for x in [1, 2] for y in [3, 4]})
+}
 
 main()

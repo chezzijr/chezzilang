@@ -2,8 +2,9 @@
 
 import std.duration
 
-fn show(d: duration.Duration):
+fn show(d: duration.Duration) {
     print(d)
+}
 
 # printed form across the shape space
 show(duration.millis(0))
@@ -18,20 +19,28 @@ show(duration.millis(-1500))
 show(duration.millis(3661000))
 
 # parse round-trips
-for txt in ["1h30m", "250ms", ".5s", "0.25s", "1h30m0s"]:
-    match duration.parse(txt):
-        ?g:
+for txt in ["1h30m", "250ms", ".5s", "0.25s", "1h30m0s"] {
+    match duration.parse(txt) {
+        ?g {
             print(txt + " -> {g.as_millis()}ms -> " + g.str())
-        !_e:
+        }
+        !_e {
             print(txt + " -> ERR")
+        }
+    }
+}
 
 # malformed -> an error
-for bad in ["1us", "1.2.3s", "99999999999999h", ""]:
-    match duration.parse(bad):
-        ?_g:
+for bad in ["1us", "1.2.3s", "99999999999999h", ""] {
+    match duration.parse(bad) {
+        ?_g {
             print(bad + " -> unexpected Ok")
-        !_e:
+        }
+        !_e {
             print(bad + " -> Err")
+        }
+    }
+}
 
 # accessors + arithmetic
 print("{duration.millis(1500).as_seconds()}")

@@ -14,46 +14,57 @@ import std.math
 import std.ffi
 
 # A handle carries a `T!E`; these tests read a job that did not fault.
-fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
+    }
+}
 
-test fn channel_equal_to_its_alias_inside_a_spawned_task():
+test fn channel_equal_to_its_alias_inside_a_spawned_task() {
     c1 := Channel[int]()
     c2 := c1
     out := Channel[bool](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             out.send(c1 == c2)
+        }
+    }
     assert out.recv() == ?true
+}
 
-test fn channel_received_back_over_a_channel_equals_the_original():
+test fn channel_received_back_over_a_channel_equals_the_original() {
     c1 := Channel[int]()
     cc := Channel[Channel[int]](1)
     cc.send(c1)
     back := cc.recv() else: panic("cc closed")
     assert back == c1
+}
 
-test fn channel_in_a_list_inside_a_spawned_task():
+test fn channel_in_a_list_inside_a_spawned_task() {
     c1 := Channel[int]()
     xs := [c1]
     out := Channel[bool](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             out.send(c1 in xs)
+        }
+    }
     assert out.recv() == ?true
+}
 
-test fn shared_of_a_channel_get_equals_the_original():
+test fn shared_of_a_channel_get_equals_the_original() {
     c1 := Channel[int]()
     s := Shared(c1)
     assert s.get() == c1
+}
 
-test fn atomic_of_a_channel_cas_with_its_own_load_succeeds():
+test fn atomic_of_a_channel_cas_with_its_own_load_succeeds() {
     c1 := Channel[int]()
     c2 := Channel[int]()
     a := Atomic(c1)
     assert a.cas(a.load(), c2)
+}
 
 # ---- The grid: every handle kind x every identity-sensitive operation x every crossing route. ----
 # Go 1.27 reference (measured 2026-09-28): a channel, a *sync.Mutex, a net.Listener and an *os.File
@@ -64,53 +75,65 @@ test fn atomic_of_a_channel_cas_with_its_own_load_succeeds():
 # The ops are one function per kind because a handle type does not satisfy `Eq`, so a `T`-generic
 # body cannot spell `a == b`; the routes and the driver are generic.
 
-struct HBox[T]:
+struct HBox[T] {
     v: T
+}
 
-enum HOne[T]:
+enum HOne[T] {
     One(T)
+}
 
 # A user-hashed key: `hash` ignores the handle, so a map/set probe reaches `==` on the stored key.
 # Its `eq` needs `T: Eq`, so only the grids of handles that satisfy `Eq` run the probe (TICKET-280).
 
-fn via_channel[T](x: T) -> T:
+fn via_channel[T](x: T) -> T {
     c := Channel[T](1)
     c.send(x)
     v := c.recv() else: panic("c closed")
     return v
+}
 
-fn via_shared[T](x: T) -> T:
+fn via_shared[T](x: T) -> T {
     return Shared(x).get()
+}
 
-fn via_rwshared[T](x: T) -> T:
+fn via_rwshared[T](x: T) -> T {
     return RwShared(x).get()
+}
 
-fn via_atomic[T: StructuralEq](x: T) -> T:
+fn via_atomic[T: StructuralEq](x: T) -> T {
     return Atomic(x).load()
+}
 
-fn via_executor[T](x: T) -> T:
+fn via_executor[T](x: T) -> T {
     ex := Executor.new(1)
     got := must(ex.submit(fn(_) -> T: x).get())
     ex.shutdown()
     return got
+}
 
-fn run_ops[T](a: T, b: T, c: T, ops: fn(T, T, T) -> List[str], out: Channel[List[str]]):
+fn run_ops[T](a: T, b: T, c: T, ops: fn(T, T, T) -> List[str], out: Channel[List[str]]) {
     out.send(ops(a, b, c))
+}
 
-fn tag(bad: List[str], kind: str, route: str, cells: List[str]):
-    for cell in cells:
+fn tag(bad: List[str], kind: str, route: str, cells: List[str]) {
+    for cell in cells {
         bad.push(kind + "/" + route + "/" + cell)
+    }
+}
 
 # Every route for one kind. `same-slot` is the control row (no crossing).
-fn grid[T: StructuralEq](kind: str, a: T, c: T, ops: fn(T, T, T) -> List[str]) -> List[str]:
+fn grid[T: StructuralEq](kind: str, a: T, c: T, ops: fn(T, T, T) -> List[str]) -> List[str] {
     bad: List[str] = []
     tag(bad, kind, "same-slot", ops(a, a, c))
     b := a
     out := Channel[List[str]](2)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             out.send(ops(a, b, c))
+        }
         spawn run_ops(a, b, c, ops, out)
+    }
     t1 := out.recv() else: panic("out closed")
     tag(bad, kind, "task", t1)
     t2 := out.recv() else: panic("out closed")
@@ -121,6 +144,7 @@ fn grid[T: StructuralEq](kind: str, a: T, c: T, ops: fn(T, T, T) -> List[str]) -
     tag(bad, kind, "atomic", ops(a, via_atomic(a), c))
     tag(bad, kind, "executor", ops(a, via_executor(a), c))
     return bad
+}
 
 # `Atomic.cas` compares as `==` does (Go `atomic.Value.CompareAndSwap`). A fn value compares by
 # identity (wave 24 F4, owner 2026-11-14; CPython and Rust fn pointers), so a fn payload is a legal
@@ -128,45 +152,57 @@ fn grid[T: StructuralEq](kind: str, a: T, c: T, ops: fn(T, T, T) -> List[str]) -
 # iterator or a generator by its object: `load()` returns the stored handle, so `cas(a.load(), v)`
 # succeeds (Go: a pointer compares by address). `cas_self` is generic, so no static type tells the
 # payload apart.
-extern "libm.so.6":
+extern "libm.so.6" {
     fn cos(x: float) -> float
+}
 
-fn cas_self[T: StructuralEq](a: Atomic[T], v: T) -> bool:
+fn cas_self[T: StructuralEq](a: Atomic[T], v: T) -> bool {
     return a.cas(a.load(), v)
+}
 
-fn named_fn() -> int:
+fn named_fn() -> int {
     return 1
+}
 
-test fn atomic_cas_compares_every_fn_value_as_eq_does():
+test fn atomic_cas_compares_every_fn_value_as_eq_does() {
     bad: List[str] = []
     k := 2
     closure := fn() -> int: k
-    if cas_self(Atomic(closure), closure) != (closure == closure):
+    if cas_self(Atomic(closure), closure) != (closure == closure) {
         bad.push("closure")
+    }
     fv := named_fn
-    if cas_self(Atomic(fv), fv) != (fv == fv):
+    if cas_self(Atomic(fv), fv) != (fv == fv) {
         bad.push("fn")
+    }
     nv := math.sqrt
-    if cas_self(Atomic(nv), nv) != (nv == nv):
+    if cas_self(Atomic(nv), nv) != (nv == nv) {
         bad.push("native-fn")
+    }
     cv := cos
-    if cas_self(Atomic(cv), cv) != (cv == cv):
+    if cas_self(Atomic(cv), cv) != (cv == cv) {
         bad.push("extern-fn")
+    }
     bv := ord
-    if cas_self(Atomic(bv), bv) != (bv == bv):
+    if cas_self(Atomic(bv), bv) != (bv == bv) {
         bad.push("builtin-fn")
+    }
     other := fn() -> int: k
-    if Atomic(closure).cas(other, closure) != (closure == other):
+    if Atomic(closure).cas(other, closure) != (closure == other) {
         bad.push("closure-other")
+    }
     assert bad.len() == 0, " ".join(bad)
+}
 
-fn gen_three() -> Iterator[int]:
-    for i in 0..3:
+fn gen_three() -> Iterator[int] {
+    for i in 0..3 {
         yield i
+    }
+}
 
 # An iterator or a generator payload compares by its object, as `==` does: the stored one swaps,
 # another one does not.
-test fn atomic_cas_compares_an_iterator_or_a_generator_by_identity():
+test fn atomic_cas_compares_an_iterator_or_a_generator_by_identity() {
     it := [1, 2].iter()
     a := Atomic(it)
     assert cas_self(a, [3].iter())
@@ -179,443 +215,630 @@ test fn atomic_cas_compares_an_iterator_or_a_generator_by_identity():
     xs := [gen_three()]
     c := Atomic(xs)
     assert cas_self(c, [gen_three()])
+}
 
 # A fn inside content compares as `==` compares it: by identity.
-test fn atomic_cas_compares_a_function_value_nested_in_content():
+test fn atomic_cas_compares_a_function_value_nested_in_content() {
     k := 3
     closure := fn() -> int: k
     xs := [closure]
     assert cas_self(Atomic(xs), [closure])
     assert not Atomic(xs).cas([fn() -> int: k], xs)
+}
 
-fn a_listener() -> net.Listener:
-    match net.listen("127.0.0.1:0"):
-        ?l:
+fn a_listener() -> net.Listener {
+    match net.listen("127.0.0.1:0") {
+        ?l {
             return l
-        !e:
+        }
+        !e {
             panic(e.error())
+        }
+    }
+}
 
-fn a_socket() -> net.Socket:
+fn a_socket() -> net.Socket {
     l := a_listener()
-    addr := match l.addr():
+    addr := match l.addr() {
         ?s: s
         !e: panic(e.error())
-    match net.connect(addr):
-        ?s:
+    }
+    match net.connect(addr) {
+        ?s {
             return s
-        !e:
+        }
+        !e {
             panic(e.error())
+        }
+    }
+}
 
-fn a_reader(name: str) -> io.Reader:
+fn a_reader(name: str) -> io.Reader {
     p := os.temp_dir().str() + "/chz_t177_" + name + "_{os.getpid()}"
-    match io.write_file(p, "x"):
-        ?_:
-            pass
-        !e:
+    match io.write_file(p, "x") {
+        ?_ {}
+        !e {
             panic(e.error())
-    r := match io.open(p):
+        }
+    }
+    r := match io.open(p) {
         ?r: r
         !e: panic(e.error())
+    }
     _ := fs.remove_file(p)
     return r
+}
 
-fn ops_channel(a: Channel[int], b: Channel[int], c: Channel[int]) -> List[str]:
+fn ops_channel(a: Channel[int], b: Channel[int], c: Channel[int]) -> List[str] {
     bad: List[str] = []
-    if not (a == b):
+    if not (a == b) {
         bad.push("==")
-    if a != b:
+    }
+    if a != b {
         bad.push("!=")
-    if not (b in [a]):
+    }
+    if not (b in [a]) {
         bad.push("in")
-    if not [a].contains(b):
+    }
+    if not [a].contains(b) {
         bad.push("contains")
-    if [a].index_of(b) != 0:
+    }
+    if [a].index_of(b) != 0 {
         bad.push("index_of")
-    if [a, b].unique().len() != 1:
+    }
+    if [a, b].unique().len() != 1 {
         bad.push("unique")
-    if (a, 1) != (b, 1):
+    }
+    if (a, 1) != (b, 1) {
         bad.push("tuple")
-    if HBox(a) != HBox(b):
+    }
+    if HBox(a) != HBox(b) {
         bad.push("struct")
-    if HOne.One(a) != HOne.One(b):
+    }
+    if HOne.One(a) != HOne.One(b) {
         bad.push("enum")
-    if ?a != ?b:
+    }
+    if ?a != ?b {
         bad.push("option")
         bad.push("map-probe")
         bad.push("set-probe")
-    if not Atomic(a).cas(b, a):
+    }
+    if not Atomic(a).cas(b, a) {
         bad.push("cas")
-    if b == c:
+    }
+    if b == c {
         bad.push("distinct-==")
-    if c in [b]:
+    }
+    if c in [b] {
         bad.push("distinct-in")
-    if Atomic(b).cas(c, b):
+    }
+    if Atomic(b).cas(c, b) {
         bad.push("distinct-cas")
+    }
     return bad
+}
 
-fn ops_shared(a: Shared[int], b: Shared[int], c: Shared[int]) -> List[str]:
+fn ops_shared(a: Shared[int], b: Shared[int], c: Shared[int]) -> List[str] {
     bad: List[str] = []
-    if not (a == b):
+    if not (a == b) {
         bad.push("==")
-    if a != b:
+    }
+    if a != b {
         bad.push("!=")
-    if not (b in [a]):
+    }
+    if not (b in [a]) {
         bad.push("in")
-    if not [a].contains(b):
+    }
+    if not [a].contains(b) {
         bad.push("contains")
-    if [a].index_of(b) != 0:
+    }
+    if [a].index_of(b) != 0 {
         bad.push("index_of")
-    if [a, b].unique().len() != 1:
+    }
+    if [a, b].unique().len() != 1 {
         bad.push("unique")
-    if (a, 1) != (b, 1):
+    }
+    if (a, 1) != (b, 1) {
         bad.push("tuple")
-    if HBox(a) != HBox(b):
+    }
+    if HBox(a) != HBox(b) {
         bad.push("struct")
-    if HOne.One(a) != HOne.One(b):
+    }
+    if HOne.One(a) != HOne.One(b) {
         bad.push("enum")
-    if ?a != ?b:
+    }
+    if ?a != ?b {
         bad.push("option")
         bad.push("map-probe")
         bad.push("set-probe")
-    if not Atomic(a).cas(b, a):
+    }
+    if not Atomic(a).cas(b, a) {
         bad.push("cas")
-    if b == c:
+    }
+    if b == c {
         bad.push("distinct-==")
-    if c in [b]:
+    }
+    if c in [b] {
         bad.push("distinct-in")
-    if Atomic(b).cas(c, b):
+    }
+    if Atomic(b).cas(c, b) {
         bad.push("distinct-cas")
+    }
     return bad
+}
 
-fn ops_rwshared(a: RwShared[int], b: RwShared[int], c: RwShared[int]) -> List[str]:
+fn ops_rwshared(a: RwShared[int], b: RwShared[int], c: RwShared[int]) -> List[str] {
     bad: List[str] = []
-    if not (a == b):
+    if not (a == b) {
         bad.push("==")
-    if a != b:
+    }
+    if a != b {
         bad.push("!=")
-    if not (b in [a]):
+    }
+    if not (b in [a]) {
         bad.push("in")
-    if not [a].contains(b):
+    }
+    if not [a].contains(b) {
         bad.push("contains")
-    if [a].index_of(b) != 0:
+    }
+    if [a].index_of(b) != 0 {
         bad.push("index_of")
-    if [a, b].unique().len() != 1:
+    }
+    if [a, b].unique().len() != 1 {
         bad.push("unique")
-    if (a, 1) != (b, 1):
+    }
+    if (a, 1) != (b, 1) {
         bad.push("tuple")
-    if HBox(a) != HBox(b):
+    }
+    if HBox(a) != HBox(b) {
         bad.push("struct")
-    if HOne.One(a) != HOne.One(b):
+    }
+    if HOne.One(a) != HOne.One(b) {
         bad.push("enum")
-    if ?a != ?b:
+    }
+    if ?a != ?b {
         bad.push("option")
         bad.push("map-probe")
         bad.push("set-probe")
-    if not Atomic(a).cas(b, a):
+    }
+    if not Atomic(a).cas(b, a) {
         bad.push("cas")
-    if b == c:
+    }
+    if b == c {
         bad.push("distinct-==")
-    if c in [b]:
+    }
+    if c in [b] {
         bad.push("distinct-in")
-    if Atomic(b).cas(c, b):
+    }
+    if Atomic(b).cas(c, b) {
         bad.push("distinct-cas")
+    }
     return bad
+}
 
-fn ops_atomic(a: Atomic[int], b: Atomic[int], c: Atomic[int]) -> List[str]:
+fn ops_atomic(a: Atomic[int], b: Atomic[int], c: Atomic[int]) -> List[str] {
     bad: List[str] = []
-    if not (a == b):
+    if not (a == b) {
         bad.push("==")
-    if a != b:
+    }
+    if a != b {
         bad.push("!=")
-    if not (b in [a]):
+    }
+    if not (b in [a]) {
         bad.push("in")
-    if not [a].contains(b):
+    }
+    if not [a].contains(b) {
         bad.push("contains")
-    if [a].index_of(b) != 0:
+    }
+    if [a].index_of(b) != 0 {
         bad.push("index_of")
-    if [a, b].unique().len() != 1:
+    }
+    if [a, b].unique().len() != 1 {
         bad.push("unique")
-    if (a, 1) != (b, 1):
+    }
+    if (a, 1) != (b, 1) {
         bad.push("tuple")
-    if HBox(a) != HBox(b):
+    }
+    if HBox(a) != HBox(b) {
         bad.push("struct")
-    if HOne.One(a) != HOne.One(b):
+    }
+    if HOne.One(a) != HOne.One(b) {
         bad.push("enum")
-    if ?a != ?b:
+    }
+    if ?a != ?b {
         bad.push("option")
         bad.push("map-probe")
         bad.push("set-probe")
-    if not Atomic(a).cas(b, a):
+    }
+    if not Atomic(a).cas(b, a) {
         bad.push("cas")
-    if b == c:
+    }
+    if b == c {
         bad.push("distinct-==")
-    if c in [b]:
+    }
+    if c in [b] {
         bad.push("distinct-in")
-    if Atomic(b).cas(c, b):
+    }
+    if Atomic(b).cas(c, b) {
         bad.push("distinct-cas")
+    }
     return bad
+}
 
-fn ops_atomic_int(a: AtomicInt, b: AtomicInt, c: AtomicInt) -> List[str]:
+fn ops_atomic_int(a: AtomicInt, b: AtomicInt, c: AtomicInt) -> List[str] {
     bad: List[str] = []
-    if not (a == b):
+    if not (a == b) {
         bad.push("==")
-    if a != b:
+    }
+    if a != b {
         bad.push("!=")
-    if not (b in [a]):
+    }
+    if not (b in [a]) {
         bad.push("in")
-    if not [a].contains(b):
+    }
+    if not [a].contains(b) {
         bad.push("contains")
-    if [a].index_of(b) != 0:
+    }
+    if [a].index_of(b) != 0 {
         bad.push("index_of")
-    if [a, b].unique().len() != 1:
+    }
+    if [a, b].unique().len() != 1 {
         bad.push("unique")
-    if (a, 1) != (b, 1):
+    }
+    if (a, 1) != (b, 1) {
         bad.push("tuple")
-    if HBox(a) != HBox(b):
+    }
+    if HBox(a) != HBox(b) {
         bad.push("struct")
-    if HOne.One(a) != HOne.One(b):
+    }
+    if HOne.One(a) != HOne.One(b) {
         bad.push("enum")
-    if ?a != ?b:
+    }
+    if ?a != ?b {
         bad.push("option")
         bad.push("map-probe")
         bad.push("set-probe")
-    if not Atomic(a).cas(b, a):
+    }
+    if not Atomic(a).cas(b, a) {
         bad.push("cas")
-    if b == c:
+    }
+    if b == c {
         bad.push("distinct-==")
-    if c in [b]:
+    }
+    if c in [b] {
         bad.push("distinct-in")
-    if Atomic(b).cas(c, b):
+    }
+    if Atomic(b).cas(c, b) {
         bad.push("distinct-cas")
+    }
     return bad
+}
 
-fn ops_executor(a: Executor, b: Executor, c: Executor) -> List[str]:
+fn ops_executor(a: Executor, b: Executor, c: Executor) -> List[str] {
     bad: List[str] = []
-    if not (a == b):
+    if not (a == b) {
         bad.push("==")
-    if a != b:
+    }
+    if a != b {
         bad.push("!=")
-    if not (b in [a]):
+    }
+    if not (b in [a]) {
         bad.push("in")
-    if not [a].contains(b):
+    }
+    if not [a].contains(b) {
         bad.push("contains")
-    if [a].index_of(b) != 0:
+    }
+    if [a].index_of(b) != 0 {
         bad.push("index_of")
-    if [a, b].unique().len() != 1:
+    }
+    if [a, b].unique().len() != 1 {
         bad.push("unique")
-    if (a, 1) != (b, 1):
+    }
+    if (a, 1) != (b, 1) {
         bad.push("tuple")
-    if HBox(a) != HBox(b):
+    }
+    if HBox(a) != HBox(b) {
         bad.push("struct")
-    if HOne.One(a) != HOne.One(b):
+    }
+    if HOne.One(a) != HOne.One(b) {
         bad.push("enum")
-    if ?a != ?b:
+    }
+    if ?a != ?b {
         bad.push("option")
-    if not Atomic(a).cas(b, a):
+    }
+    if not Atomic(a).cas(b, a) {
         bad.push("cas")
-    if b == c:
+    }
+    if b == c {
         bad.push("distinct-==")
-    if c in [b]:
+    }
+    if c in [b] {
         bad.push("distinct-in")
-    if Atomic(b).cas(c, b):
+    }
+    if Atomic(b).cas(c, b) {
         bad.push("distinct-cas")
+    }
     return bad
+}
 
-fn ops_socket(a: net.Socket, b: net.Socket, c: net.Socket) -> List[str]:
+fn ops_socket(a: net.Socket, b: net.Socket, c: net.Socket) -> List[str] {
     bad: List[str] = []
-    if not (a == b):
+    if not (a == b) {
         bad.push("==")
-    if a != b:
+    }
+    if a != b {
         bad.push("!=")
-    if not (b in [a]):
+    }
+    if not (b in [a]) {
         bad.push("in")
-    if not [a].contains(b):
+    }
+    if not [a].contains(b) {
         bad.push("contains")
-    if [a].index_of(b) != 0:
+    }
+    if [a].index_of(b) != 0 {
         bad.push("index_of")
-    if [a, b].unique().len() != 1:
+    }
+    if [a, b].unique().len() != 1 {
         bad.push("unique")
-    if (a, 1) != (b, 1):
+    }
+    if (a, 1) != (b, 1) {
         bad.push("tuple")
-    if HBox(a) != HBox(b):
+    }
+    if HBox(a) != HBox(b) {
         bad.push("struct")
-    if HOne.One(a) != HOne.One(b):
+    }
+    if HOne.One(a) != HOne.One(b) {
         bad.push("enum")
-    if ?a != ?b:
+    }
+    if ?a != ?b {
         bad.push("option")
-    if not Atomic(a).cas(b, a):
+    }
+    if not Atomic(a).cas(b, a) {
         bad.push("cas")
-    if b == c:
+    }
+    if b == c {
         bad.push("distinct-==")
-    if c in [b]:
+    }
+    if c in [b] {
         bad.push("distinct-in")
-    if Atomic(b).cas(c, b):
+    }
+    if Atomic(b).cas(c, b) {
         bad.push("distinct-cas")
+    }
     return bad
+}
 
-fn ops_listener(a: net.Listener, b: net.Listener, c: net.Listener) -> List[str]:
+fn ops_listener(a: net.Listener, b: net.Listener, c: net.Listener) -> List[str] {
     bad: List[str] = []
-    if not (a == b):
+    if not (a == b) {
         bad.push("==")
-    if a != b:
+    }
+    if a != b {
         bad.push("!=")
-    if not (b in [a]):
+    }
+    if not (b in [a]) {
         bad.push("in")
-    if not [a].contains(b):
+    }
+    if not [a].contains(b) {
         bad.push("contains")
-    if [a].index_of(b) != 0:
+    }
+    if [a].index_of(b) != 0 {
         bad.push("index_of")
-    if [a, b].unique().len() != 1:
+    }
+    if [a, b].unique().len() != 1 {
         bad.push("unique")
-    if (a, 1) != (b, 1):
+    }
+    if (a, 1) != (b, 1) {
         bad.push("tuple")
-    if HBox(a) != HBox(b):
+    }
+    if HBox(a) != HBox(b) {
         bad.push("struct")
-    if HOne.One(a) != HOne.One(b):
+    }
+    if HOne.One(a) != HOne.One(b) {
         bad.push("enum")
-    if ?a != ?b:
+    }
+    if ?a != ?b {
         bad.push("option")
-    if not Atomic(a).cas(b, a):
+    }
+    if not Atomic(a).cas(b, a) {
         bad.push("cas")
-    if b == c:
+    }
+    if b == c {
         bad.push("distinct-==")
-    if c in [b]:
+    }
+    if c in [b] {
         bad.push("distinct-in")
-    if Atomic(b).cas(c, b):
+    }
+    if Atomic(b).cas(c, b) {
         bad.push("distinct-cas")
+    }
     return bad
+}
 
-fn ops_writer(a: io.Writer, b: io.Writer, c: io.Writer) -> List[str]:
+fn ops_writer(a: io.Writer, b: io.Writer, c: io.Writer) -> List[str] {
     bad: List[str] = []
-    if not (a == b):
+    if not (a == b) {
         bad.push("==")
-    if a != b:
+    }
+    if a != b {
         bad.push("!=")
-    if not (b in [a]):
+    }
+    if not (b in [a]) {
         bad.push("in")
-    if not [a].contains(b):
+    }
+    if not [a].contains(b) {
         bad.push("contains")
-    if [a].index_of(b) != 0:
+    }
+    if [a].index_of(b) != 0 {
         bad.push("index_of")
-    if [a, b].unique().len() != 1:
+    }
+    if [a, b].unique().len() != 1 {
         bad.push("unique")
-    if (a, 1) != (b, 1):
+    }
+    if (a, 1) != (b, 1) {
         bad.push("tuple")
-    if HBox(a) != HBox(b):
+    }
+    if HBox(a) != HBox(b) {
         bad.push("struct")
-    if HOne.One(a) != HOne.One(b):
+    }
+    if HOne.One(a) != HOne.One(b) {
         bad.push("enum")
-    if ?a != ?b:
+    }
+    if ?a != ?b {
         bad.push("option")
-    if not Atomic(a).cas(b, a):
+    }
+    if not Atomic(a).cas(b, a) {
         bad.push("cas")
-    if b == c:
+    }
+    if b == c {
         bad.push("distinct-==")
-    if c in [b]:
+    }
+    if c in [b] {
         bad.push("distinct-in")
-    if Atomic(b).cas(c, b):
+    }
+    if Atomic(b).cas(c, b) {
         bad.push("distinct-cas")
+    }
     return bad
+}
 
-fn ops_reader(a: io.Reader, b: io.Reader, c: io.Reader) -> List[str]:
+fn ops_reader(a: io.Reader, b: io.Reader, c: io.Reader) -> List[str] {
     bad: List[str] = []
-    if not (a == b):
+    if not (a == b) {
         bad.push("==")
-    if a != b:
+    }
+    if a != b {
         bad.push("!=")
-    if not (b in [a]):
+    }
+    if not (b in [a]) {
         bad.push("in")
-    if not [a].contains(b):
+    }
+    if not [a].contains(b) {
         bad.push("contains")
-    if [a].index_of(b) != 0:
+    }
+    if [a].index_of(b) != 0 {
         bad.push("index_of")
-    if [a, b].unique().len() != 1:
+    }
+    if [a, b].unique().len() != 1 {
         bad.push("unique")
-    if (a, 1) != (b, 1):
+    }
+    if (a, 1) != (b, 1) {
         bad.push("tuple")
-    if HBox(a) != HBox(b):
+    }
+    if HBox(a) != HBox(b) {
         bad.push("struct")
-    if HOne.One(a) != HOne.One(b):
+    }
+    if HOne.One(a) != HOne.One(b) {
         bad.push("enum")
-    if ?a != ?b:
+    }
+    if ?a != ?b {
         bad.push("option")
-    if not Atomic(a).cas(b, a):
+    }
+    if not Atomic(a).cas(b, a) {
         bad.push("cas")
-    if b == c:
+    }
+    if b == c {
         bad.push("distinct-==")
-    if c in [b]:
+    }
+    if c in [b] {
         bad.push("distinct-in")
-    if Atomic(b).cas(c, b):
+    }
+    if Atomic(b).cas(c, b) {
         bad.push("distinct-cas")
+    }
     return bad
+}
 
-fn ops_ptr(a: ffi.ptr, b: ffi.ptr, c: ffi.ptr) -> List[str]:
+fn ops_ptr(a: ffi.ptr, b: ffi.ptr, c: ffi.ptr) -> List[str] {
     bad: List[str] = []
-    if not (a == b):
+    if not (a == b) {
         bad.push("==")
-    if a != b:
+    }
+    if a != b {
         bad.push("!=")
-    if not (b in [a]):
+    }
+    if not (b in [a]) {
         bad.push("in")
-    if not [a].contains(b):
+    }
+    if not [a].contains(b) {
         bad.push("contains")
-    if [a].index_of(b) != 0:
+    }
+    if [a].index_of(b) != 0 {
         bad.push("index_of")
-    if [a, b].unique().len() != 1:
+    }
+    if [a, b].unique().len() != 1 {
         bad.push("unique")
-    if (a, 1) != (b, 1):
+    }
+    if (a, 1) != (b, 1) {
         bad.push("tuple")
-    if HBox(a) != HBox(b):
+    }
+    if HBox(a) != HBox(b) {
         bad.push("struct")
-    if HOne.One(a) != HOne.One(b):
+    }
+    if HOne.One(a) != HOne.One(b) {
         bad.push("enum")
-    if ?a != ?b:
+    }
+    if ?a != ?b {
         bad.push("option")
-    if not Atomic(a).cas(b, a):
+    }
+    if not Atomic(a).cas(b, a) {
         bad.push("cas")
+    }
     # No distinct cells: every `ffi.null()` is address 0; a distinct ptr needs an extern allocator.
     return bad
+}
 
-test fn channel_identity_grid():
+test fn channel_identity_grid() {
     bad := grid("Channel", Channel[int](), Channel[int](), ops_channel)
     assert bad.len() == 0, " ".join(bad)
+}
 
-test fn shared_identity_grid():
+test fn shared_identity_grid() {
     bad := grid("Shared", Shared(0), Shared(0), ops_shared)
     assert bad.len() == 0, " ".join(bad)
+}
 
-test fn rwshared_identity_grid():
+test fn rwshared_identity_grid() {
     bad := grid("RwShared", RwShared(0), RwShared(0), ops_rwshared)
     assert bad.len() == 0, " ".join(bad)
+}
 
-test fn atomic_identity_grid():
+test fn atomic_identity_grid() {
     bad := grid("Atomic", Atomic(0), Atomic(0), ops_atomic)
     assert bad.len() == 0, " ".join(bad)
+}
 
-test fn atomic_int_identity_grid():
+test fn atomic_int_identity_grid() {
     bad := grid("AtomicInt", AtomicInt(0), AtomicInt(0), ops_atomic_int)
     assert bad.len() == 0, " ".join(bad)
+}
 
-test fn executor_identity_grid():
+test fn executor_identity_grid() {
     bad := grid("Executor", Executor.new(1), Executor.new(1), ops_executor)
     assert bad.len() == 0, " ".join(bad)
+}
 
-test fn socket_identity_grid():
+test fn socket_identity_grid() {
     bad := grid("Socket", a_socket(), a_socket(), ops_socket)
     assert bad.len() == 0, " ".join(bad)
+}
 
-test fn listener_identity_grid():
+test fn listener_identity_grid() {
     bad := grid("Listener", a_listener(), a_listener(), ops_listener)
     assert bad.len() == 0, " ".join(bad)
+}
 
-test fn writer_identity_grid():
+test fn writer_identity_grid() {
     bad := grid("Writer", io.stdout(), io.stdout(), ops_writer)
     assert bad.len() == 0, " ".join(bad)
+}
 
-test fn reader_identity_grid():
+test fn reader_identity_grid() {
     bad := grid("Reader", a_reader("a"), a_reader("c"), ops_reader)
     assert bad.len() == 0, " ".join(bad)
+}
 
-test fn ptr_identity_grid():
+test fn ptr_identity_grid() {
     bad := grid("ptr", ffi.null(), ffi.null(), ops_ptr)
     assert bad.len() == 0, " ".join(bad)
+}

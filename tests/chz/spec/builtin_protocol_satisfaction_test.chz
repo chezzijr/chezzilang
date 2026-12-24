@@ -3,52 +3,69 @@
 # `receiverless_widening` covers the rejection (`a built-in type satisfies only the std protocols
 # it lists`). This file pins the positive side: a listed user type witnesses each protocol.
 
-protocol Sized:
+protocol Sized {
     fn len(self) -> int
+}
 
-protocol Sortable:
+protocol Sortable {
     fn sort(self) -> None
+}
 
-protocol Has:
+protocol Has {
     fn contains(self, item: int) -> bool
+}
 
-struct Bag(Sized, Sortable, Has):
+struct Bag(Sized, Sortable, Has) {
     xs: List[int]
 
-    fn len(self) -> int:
+    fn len(self) -> int {
         return self.xs.len()
+    }
 
-    fn sort(self):
+    fn sort(self) {
         self.xs.sort()
+    }
 
-    fn contains(self, item: int) -> bool:
-        for x in self.xs:
-            if x == item:
+    fn contains(self, item: int) -> bool {
+        for x in self.xs {
+            if x == item {
                 return true
+            }
+        }
         return false
+    }
+}
 
-fn total(x: Sized) -> int:
+fn total(x: Sized) -> int {
     return x.len()
+}
 
-fn srt(x: Sortable):
+fn srt(x: Sortable) {
     x.sort()
+}
 
-fn has_it(x: Has, v: int) -> bool:
+fn has_it(x: Has, v: int) -> bool {
     return x.contains(v)
+}
 
-fn total_b[T: Sized](x: T) -> int:
+fn total_b[T: Sized](x: T) -> int {
     return x.len()
+}
 
-test fn a_user_type_lists_sized():
+test fn a_user_type_lists_sized() {
     assert total(Bag([1, 2, 3])) == 3
+}
 
-test fn a_generic_bound_accepts_a_listed_type():
+test fn a_generic_bound_accepts_a_listed_type() {
     assert total_b(Bag([1, 2, 3, 4])) == 4
+}
 
-test fn a_listed_sort_hook_sorts():
+test fn a_listed_sort_hook_sorts() {
     b := Bag([3, 1, 2])
     srt(b)
     assert b.xs == [1, 2, 3]
+}
 
-test fn a_listed_contains_hook_runs():
+test fn a_listed_contains_hook_runs() {
     assert has_it(Bag([1, 2, 3]), 2)
+}

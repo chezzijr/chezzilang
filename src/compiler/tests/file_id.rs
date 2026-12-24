@@ -14,19 +14,19 @@ use crate::test_support::TmpDir;
 fn build_diamond() -> crate::resolver::ModuleGraph {
     let t = TmpDir::new();
     t.write("chezzi.toml", "[project]\nname = \"g\"\n");
-    t.write("c.chz", "fn fc() -> int:\n    return 1\n");
+    t.write("c.chz", "fn fc() -> int {\n    return 1\n}\n");
     t.write(
         "a.chz",
-        "import c\nfn fa() -> int:\n    return c.fc() + 1\n",
+        "import c\nfn fa() -> int {\n    return c.fc() + 1\n}\n",
     );
-    t.write("d.chz", "fn fd() -> int:\n    return 1\n");
+    t.write("d.chz", "fn fd() -> int {\n    return 1\n}\n");
     t.write(
         "b.chz",
-        "import d\nfn fb() -> int:\n    return d.fd() + 1\n",
+        "import d\nfn fb() -> int {\n    return d.fd() + 1\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import a\nimport b\nfn main():\n    print(a.fa() + b.fb())\nmain()\n",
+        "import a\nimport b\nfn main() {\n    print(a.fa() + b.fb())\n}\nmain()\n",
     );
     // `t` (and its files) must outlive the graph build, but the graph itself holds no file
     // handles — dropping `t` after `build_graph` returns is fine, same as the resolver's own
@@ -61,11 +61,11 @@ fn program_without_a_range_compiles_no_prelude_fn_protos() {
 /// counter path (`ast::counting_range`) and needs no struct.
 const LAZY_ROWS: &[&str] = &[
     "print(1)\n",
-    "for i in 0..3:\n    print(i)\n",
-    "for i in 0..=3:\n    print(i)\n",
-    "for i in 2..:\n    break\n",
-    "for _ in 0..3:\n    print(1)\n",
-    "n := 3\nwhile n > 0:\n    for i in 0..n:\n        print(i)\n    n -= 1\n",
+    "for i in 0..3 {\n    print(i)\n}\n",
+    "for i in 0..=3 {\n    print(i)\n}\n",
+    "for i in 2.. {\n    break\n}\n",
+    "for _ in 0..3 {\n    print(1)\n}\n",
+    "n := 3\nwhile n > 0 {\n    for i in 0..n {\n        print(i)\n    }\n    n -= 1\n}\n",
 ];
 
 /// TICKET-255 — programs that build a `Range` value: every one needs the prelude methods.
@@ -79,7 +79,7 @@ const RANGE_ROWS: &[&str] = &[
 /// TICKET-255 — forms the walker may count either way; each must still compile.
 const EITHER_ROWS: &[&str] = &[
     "print([x for x in 0..3])\n",
-    "for i in (0..3):\n    print(i)\n",
+    "for i in (0..3) {\n    print(i)\n}\n",
 ];
 
 fn graph_of(src: &str) -> crate::resolver::ModuleGraph {
@@ -175,9 +175,11 @@ print(c.recv())
         (
             "c := Channel[int](1)
 c.send(1)
-wait:
-    v := c.recv():
+wait {
+    v := c.recv() {
         print(v)
+    }
+}
 ",
             true,
         ),
@@ -247,7 +249,7 @@ fn file_path_resolves_by_id_not_by_index() {
 
 #[test]
 fn single_module_compile_has_no_file_id() {
-    let tokens = crate::lexer::tokenize("fn main():\n    print(1)\nmain()\n").expect("lex");
+    let tokens = crate::lexer::tokenize("fn main() {\n    print(1)\n}\nmain()\n").expect("lex");
     let module = crate::parser::parse(tokens).expect("parse");
     let program = compile_module_standalone(&module).expect("compile");
 

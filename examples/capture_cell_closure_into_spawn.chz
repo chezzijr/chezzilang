@@ -6,12 +6,14 @@
 # prints `7`; the mutation forms (a closure mutating a captured cell's inner heap value, or reading a
 # cell the owner writes after spawn) are in `capture_spawn_closure_mutates_shared.chz` /
 # `capture_spawn_closure_owner_write_shared.chz`.
-fn main():
+fn main() {
     x := 7
     ch := Channel[int]()
     f := fn(): ch.send(x)
-    parallel:
+    parallel {
         spawn f()
+    }
     print(ch.recv())            # 7
+}
 
 main()

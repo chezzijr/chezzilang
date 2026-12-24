@@ -7,57 +7,72 @@ OPEN, CLOSE := ("<", ">")
 ONE, (TWO, _) := (1, (2, 3))
 SEP := "-"
 
-fn tag(name: str, open: str = OPEN, sep: str = SEP.repeat(2)) -> str:
+fn tag(name: str, open: str = OPEN, sep: str = SEP.repeat(2)) -> str {
     return open + sep + name + CLOSE
+}
 
-fn pick(n: int = ONE + TWO) -> int:
+fn pick(n: int = ONE + TWO) -> int {
     return n
+}
 
-fn text(s: str) -> std.meta.Expr:
+fn text(s: str) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+}
 
-fn number(n: int) -> std.meta.Expr:
+fn number(n: int) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(n))
+}
 
 @macro
-fn lib_defaults() -> std.meta.Expr:
+fn lib_defaults() -> std.meta.Expr {
     return text(tag("a"))
+}
 
 @macro
-fn lib_some_defaults() -> std.meta.Expr:
+fn lib_some_defaults() -> std.meta.Expr {
     return text(tag("a", sep="+"))
+}
 
 @macro
-fn lib_default_reads_destructured() -> std.meta.Expr:
+fn lib_default_reads_destructured() -> std.meta.Expr {
     return number(pick())
+}
 
 @macro
-fn lib_destructured() -> std.meta.Expr:
+fn lib_destructured() -> std.meta.Expr {
     return number(ONE * 10 + TWO)
+}
 
 @macro
-fn lib_hole() -> std.meta.Expr:
+fn lib_hole() -> std.meta.Expr {
     return @quote: $(number(TWO)) + $(number(pick(4)))
+}
 
 # Code a macro only quotes runs in the program, never in the runner: it may use what a macro may not.
-struct LibSize:
+struct LibSize {
     side: int = 4
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.side * self.side
+    }
+}
 
-fn lib_sized(n: int, size: LibSize = LibSize(), at: int = lib_clock()) -> int:
+fn lib_sized(n: int, size: LibSize = LibSize(), at: int = lib_clock()) -> int {
     return n + size.area() + at
+}
 
-fn lib_clock() -> int:
+fn lib_clock() -> int {
     return time.now_ms() * 0
+}
 
 LIB_WIDE, LIB_TALL := (LibSize(2).area(), lib_clock())
 
 @macro
-fn lib_quoted_default() -> std.meta.Expr:
+fn lib_quoted_default() -> std.meta.Expr {
     return @quote: lib_sized(1)
+}
 
 @macro
-fn lib_quoted_destructured() -> std.meta.Expr:
+fn lib_quoted_destructured() -> std.meta.Expr {
     return @quote: LIB_WIDE + LIB_TALL
+}

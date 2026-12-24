@@ -16,45 +16,58 @@ import Shared from std.concurrency
 BAD := b"A\xffB.txt"
 
 # `bytes` has no `+` — accumulate through a `bytearray` (the one concatenation route that exists).
-fn cat(a: bytes, b: bytes) -> bytes:
+fn cat(a: bytes, b: bytes) -> bytes {
     ba := bytearray.from_iter(a)
-    for x in b:
+    for x in b {
         ba.push(x)
+    }
     return bytes.from_iter(ba)
+}
 
 # `T!E` unwrappers that ASSERT instead of propagating (a `test fn` returns None, so `?` is out).
-fn paths(r: List[path.Path]!) -> List[path.Path]:
-    match r:
-        ?v: return v
-        !e:
+fn paths(r: List[path.Path]!) -> List[path.Path] {
+    match r {
+        ?v { return v }
+        !e {
             assert false, "expected Ok, got Err: " + e.error()
             return []
+        }
+    }
+}
 
-fn one(r: path.Path!) -> path.Path:
-    match r:
-        ?v: return v
-        !e:
+fn one(r: path.Path!) -> path.Path {
+    match r {
+        ?v { return v }
+        !e {
             assert false, "expected Ok, got Err: " + e.error()
             return path.Path(b"")
+        }
+    }
+}
 
-fn ok_nil(r: None!, what: str):
-    match r:
-        ?_: pass
-        !e: assert false, what + ": " + e.error()
+fn ok_nil(r: None!, what: str) {
+    match r {
+        ?_ {}
+        !e { assert false, what + ": " + e.error() }
+    }
+}
 
 # Make a per-test scratch dir holding exactly one file named BAD; hand back the dir path (raw bytes).
-fn fixture(name: str) -> bytes:
+fn fixture(name: str) -> bytes {
     d := os.temp_dir().str() + "/chz_w7_8_" + name + "_{os.getpid()}"
     ok_nil(fs.mkdir(d), "mkdir")
     ok_nil(io.write_bytes(cat(cat(d.encode(), b"/"), BAD), b"hi"), "write_bytes")
     return d.encode()
+}
 
-fn cleanup(d: bytes):
-    for p in paths(fs.list_dir(d)):
+fn cleanup(d: bytes) {
+    for p in paths(fs.list_dir(d)) {
         _ := fs.remove_file(cat(cat(d, b"/"), p.bytes()))
+    }
     _ := fs.remove_dir(d)
+}
 
-test fn list_dir_round_trips_a_non_utf8_name():
+test fn list_dir_round_trips_a_non_utf8_name() {
     d := fixture("list_dir")
     defer cleanup(d)
     names := paths(fs.list_dir(d))
@@ -67,10 +80,11 @@ test fn list_dir_round_trips_a_non_utf8_name():
     # helper. (`join(List[PathLike])` could not: containers are invariant, so `List[path.Path]` was
     # not assignable to it and this line was a compile error.)
     assert path.join(names).bytes() == BAD
+}
 
 # W7-8 review — `glob`'s `?` consumes one Unicode SCALAR wherever the name is valid UTF-8 (and one raw
 # BYTE only inside a byte run that is not), which is what the matcher does and what the docs must say.
-test fn glob_question_matches_one_scalar():
+test fn glob_question_matches_one_scalar() {
     d := os.temp_dir().str() + "/chz_w7_8_globq_{os.getpid()}"
     ok_nil(fs.mkdir(d), "mkdir")
     defer fs.remove_dir(d)
@@ -81,8 +95,9 @@ test fn glob_question_matches_one_scalar():
     hits := paths(fs.glob(cat(d.encode(), b"/a?c.txt")))
     assert hits.len() == 1, "one `?` must consume the whole 2-byte scalar"
     assert hits[0].bytes() == f
+}
 
-test fn walk_round_trips_a_non_utf8_name():
+test fn walk_round_trips_a_non_utf8_name() {
     d := fixture("walk")
     defer cleanup(d)
     found := paths(fs.walk(d))
@@ -91,16 +106,18 @@ test fn walk_round_trips_a_non_utf8_name():
     # `walk` hands back FULL paths, so this is the round-trip with no re-joining.
     assert fs.exists(found[0]), "the walked path must exist"
     assert fs.is_file(found[0])
+}
 
-test fn glob_round_trips_a_non_utf8_name():
+test fn glob_round_trips_a_non_utf8_name() {
     d := fixture("glob")
     defer cleanup(d)
     hits := paths(fs.glob(cat(d, b"/*.txt")))
     assert hits.len() == 1
     assert hits[0].bytes() == cat(cat(d, b"/"), BAD)
     assert fs.exists(hits[0])
+}
 
-test fn canonicalize_round_trips_a_non_utf8_name():
+test fn canonicalize_round_trips_a_non_utf8_name() {
     d := fixture("canon")
     defer cleanup(d)
     c := one(fs.canonicalize(cat(cat(d, b"/"), BAD)))
@@ -108,26 +125,33 @@ test fn canonicalize_round_trips_a_non_utf8_name():
     # The final component is the undecodable name, byte-exact.
     raw := c.bytes()
     assert raw[raw.len() - BAD.len()..raw.len()] == BAD
+}
 
 # The stat + whole-file read paths take the same byte path unchanged.
-test fn stat_and_reads_take_a_non_utf8_path():
+test fn stat_and_reads_take_a_non_utf8_path() {
     d := fixture("stat")
     defer cleanup(d)
     f := cat(cat(d, b"/"), BAD)
-    match fs.stat(f):
-        ?info:
+    match fs.stat(f) {
+        ?info {
             assert info.size == 2
             assert info.is_file
-        !e: assert false, "stat: " + e.error()
-    match fs.size(f):
-        ?n: assert n == 2
-        !e: assert false, "size: " + e.error()
-    match io.read_bytes(f):
-        ?b: assert b == b"hi"
-        !e: assert false, "read_bytes: " + e.error()
-    match io.read_file(f):
-        ?s: assert s == "hi"
-        !e: assert false, "read_file: " + e.error()
+        }
+        !e { assert false, "stat: " + e.error() }
+    }
+    match fs.size(f) {
+        ?n { assert n == 2 }
+        !e { assert false, "size: " + e.error() }
+    }
+    match io.read_bytes(f) {
+        ?b { assert b == b"hi" }
+        !e { assert false, "read_bytes: " + e.error() }
+    }
+    match io.read_file(f) {
+        ?s { assert s == "hi" }
+        !e { assert false, "read_file: " + e.error() }
+    }
+}
 
 # W7-19 — `fs.stat` is `Kind::Blocking`, so under M:N a call from a FIBER is offloaded to the dirty
 # pool (args extracted to primitives, run with no `Vm`, `NativeRet` lowered by the resuming worker),
@@ -138,38 +162,48 @@ test fn stat_and_reads_take_a_non_utf8_path():
 # NOT a fence on the CLASSIFICATION: this passes with either `Kind`, since an inline call returns the
 # same values (measured). What fails if `_stat`/`_walk` go back to `Kind::Inline` is the Rust test
 # `native::tests::every_syscall_module_member_is_blocking`.
-test fn stat_survives_the_offload_boundary():
+test fn stat_survives_the_offload_boundary() {
     d := fixture("offload")
     defer cleanup(d)
     f := cat(cat(d, b"/"), BAD)
     inline_size := 0
     inline_is_file := false
-    match fs.stat(f):
-        ?info:
+    match fs.stat(f) {
+        ?info {
             inline_size = info.size
             inline_is_file = info.is_file
-        !e: assert false, "stat (top level): " + e.error()
+        }
+        !e { assert false, "stat (top level): " + e.error() }
+    }
 
     off_size := Shared(-1)
     off_is_file := Shared(false)
-    parallel:
-        spawn:
-            match fs.stat(f):
-                ?info:
+    parallel {
+        spawn {
+            match fs.stat(f) {
+                ?info {
                     off_size.set(info.size)
                     off_is_file.set(info.is_file)
-                !e: assert false, "stat (offloaded): " + e.error()
+                }
+                !e { assert false, "stat (offloaded): " + e.error() }
+            }
+        }
+    }
     assert off_size.get() == inline_size, "offloaded stat.size must match the inline one"
     assert off_is_file.get() == inline_is_file, "offloaded stat.is_file must match the inline one"
+}
 
 # A `Path` crosses a spawn by handle like any other struct over immutable `bytes`.
 # (It is also W7-19's `fs.walk` offload-boundary coverage: `walk` runs here from a FIBER, so under
 # M:N it takes the dirty-pool path, and the assert is byte-exact on what came back.)
-test fn path_crosses_a_spawn():
+test fn path_crosses_a_spawn() {
     d := fixture("spawn")
     defer cleanup(d)
     out := Shared(b"")
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             out.set(paths(fs.walk(d))[0].bytes())
+        }
+    }
     assert out.get() == cat(cat(d, b"/"), BAD)
+}

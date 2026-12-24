@@ -787,7 +787,7 @@ impl Checker {
                     // form (`d: str? = r?.into()` picks by it).
                     let hint = (self.expected_hint.clone(), self.hint_owner);
                     // A call that types `Unknown` (its own error: a failed pick) is not void:
-                    // the `pass` arm alone makes the match `Nil`. The value form keeps that one
+                    // the `Void` arm alone makes the match `Nil`. The value form keeps that one
                     // error, with no "returns no value" after it.
                     let armed = self.untyped_call.replace(None);
                     let r = self.infer(&c);
@@ -888,7 +888,7 @@ impl Checker {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::Ident(_)
             | ExprKind::List(..)
             | ExprKind::Tuple(_)

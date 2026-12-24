@@ -46,51 +46,65 @@ s := Shared(0)
 rw := RwShared[int](0)
 ln := lis()
 
-fn lis() -> net.Listener:
-    match net.listen(\"127.0.0.1:0\"):
-        ?l: return l
+fn lis() -> net.Listener {
+    match net.listen(\"127.0.0.1:0\") {
+        ?l { return l }
         !e: panic(\"{e}\")
+    }
+}
 
-fn dial():
-    match ln.addr():
-        ?a:
+fn dial() {
+    match ln.addr() {
+        ?a {
             _ := net.connect(a)
+        }
         !e: panic(\"{e}\")
+    }
+}
 
-fn take() -> int:
+fn take() -> int {
     v := c.recv() else: panic(\"c closed\")
     return v
+}
 
-fn blockr():
+fn blockr() {
     _ := c.recv()
+}
 
-fn signal() -> int:
+fn signal() -> int {
     held.send(1)
     return 0
+}
 
-fn opened() -> int:
+fn opened() -> int {
     v := gate.recv() else: panic(\"gate closed\")
     return v
+}
 
-fn hold():
+fn hold() {
     s.update(fn(x: int) -> int: x + signal() + opened())
+}
 
-fn hold_rw():
+fn hold_rw() {
     rw.write(fn(x: int) -> int: x + signal() + opened())
+}
 
-fn runner():
+fn runner() {
     v := op()
     print(\"r {v}\")
+}
 
-fn runner_cb():
+fn runner_cb() {
     ys := [0].map(fn(i: int) -> int: op())
     print(\"r {ys[0]}\")
+}
 
-fn runner_defer():
-    defer:
+fn runner_defer() {
+    defer {
         v := op()
         print(\"r {v}\")
-    pass
+    }
+}
 
 ";
 
@@ -106,12 +120,12 @@ fn kind(k: &str) -> (&'static str, &'static str, &'static str) {
         ),
         "send_rdv" => ("    c.send(1)\n    return 0\n", "_ := c.recv()", "0"),
         "wait" => (
-            "    wait:\n        r := c.recv():\n            v := r else: panic(\"c closed\")\n            return v\n    return 0\n",
+            "    wait {\n        r := c.recv() {\n            v := r else: panic(\"c closed\")\n            return v\n        }\n    }\n    return 0\n",
             "c.send(1)",
             "1",
         ),
-        "timer" => ("    _ := time.timer(T).recv()\n    return 3\n", "pass", "3"),
-        "sleep" => ("    time.sleep_ms(T)\n    return 4\n", "pass", "4"),
+        "timer" => ("    _ := time.timer(T).recv()\n    return 3\n", "", "3"),
+        "sleep" => ("    time.sleep_ms(T)\n    return 4\n", "", "4"),
         "guard" => (
             "    _ := held.recv()\n    s.update(fn(x: int) -> int: x + 1)\n    return s.get()\n",
             "gate.send(1)",
@@ -123,7 +137,7 @@ fn kind(k: &str) -> (&'static str, &'static str, &'static str) {
             "2",
         ),
         "nursery" => (
-            "    parallel:\n        spawn blockr()\n    return 0\n",
+            "    parallel {\n        spawn blockr()\n    }\n    return 0\n",
             "c.send(1)",
             "0",
         ),
@@ -133,16 +147,16 @@ fn kind(k: &str) -> (&'static str, &'static str, &'static str) {
             "0",
         ),
         "task_get" => (
-            "    ex := Executor.new(1)\n    t := ex.submit(fn(_) -> int: take())\n    match t.get():\n        ?v: return v\n        !e: return -1\n",
+            "    ex := Executor.new(1)\n    t := ex.submit(fn(_) -> int: take())\n    match t.get() {\n        ?v { return v }\n        !e { return -1 }\n    }\n",
             "c.send(1)",
             "1",
         ),
         "accept" => (
-            "    match ln.accept():\n        ?p: return 5\n        !e: return -1\n",
+            "    match ln.accept() {\n        ?p { return 5 }\n        !e { return -1 }\n    }\n",
             "dial()",
             "5",
         ),
-        "stdin" => ("    _ := io.read_line()\n    return 6\n", "pass", "6"),
+        "stdin" => ("    _ := io.read_line()\n    return 6\n", "", "6"),
         other => panic!("no kind {other}"),
     }
 }
@@ -151,12 +165,12 @@ fn kind(k: &str) -> (&'static str, &'static str, &'static str) {
 fn context(ctx: &str) -> &'static str {
     match ctx {
         "main" => "    v := op()\n    print(\"r {v}\")\n",
-        "task" => "    parallel:\n        spawn runner()\n",
+        "task" => "    parallel {\n        spawn runner()\n    }\n",
         "job" => {
-            "    jx := Executor.new(1)\n    t := jx.submit(fn(_) -> int: op())\n    match t.get():\n        ?v: print(\"r {v}\")\n        !e: print(\"e {e.error()}\")\n"
+            "    jx := Executor.new(1)\n    t := jx.submit(fn(_) -> int: op())\n    match t.get() {\n        ?v: print(\"r {v}\")\n        !e: print(\"e {e.error()}\")\n    }\n"
         }
-        "callback" => "    parallel:\n        spawn runner_cb()\n",
-        "defer" => "    parallel:\n        spawn runner_defer()\n",
+        "callback" => "    parallel {\n        spawn runner_cb()\n    }\n",
+        "defer" => "    parallel {\n        spawn runner_defer()\n    }\n",
         other => panic!("no context {other}"),
     }
 }
@@ -173,7 +187,7 @@ fn program(k: &str, ctx: &str, live: bool, test: bool) -> String {
     // A pending timer or sleep of the `nothing` variant outlives every `--timeout`.
     let body = body.replace("(T)", if live { "(50)" } else { "(600000)" });
     let mut p = format!(
-        "{PRELUDE}fn op() -> int:\n{body}\nfn feed():\n    time.sleep_ms(50)\n    {feeder}\n\nfn main():\n"
+        "{PRELUDE}fn op() -> int {{\n{body}\n}}\nfn feed() {{\n    time.sleep_ms(50)\n    {feeder}\n}}\n\nfn main() {{\n"
     );
     match k {
         "guard" => p.push_str("    hx := Executor.new(1)\n    _ := hx.submit(fn(_): hold())\n"),
@@ -187,9 +201,9 @@ fn program(k: &str, ctx: &str, live: bool, test: bool) -> String {
     }
     p.push_str(context(ctx));
     if test {
-        p.push_str("\ntest fn cell():\n    main()\n    print(\"end\")\n");
+        p.push_str("}\n\ntest fn cell() {\n    main()\n    print(\"end\")\n}\n");
     } else {
-        p.push_str("\nmain()\nprint(\"end\")\n");
+        p.push_str("}\n\nmain()\nprint(\"end\")\n");
     }
     p
 }

@@ -228,7 +228,7 @@ pub fn eval_noting(
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Quote(_)
         | ExprKind::Hole { .. }
         | ExprKind::MacroCall { .. }

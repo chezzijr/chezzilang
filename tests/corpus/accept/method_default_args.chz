@@ -1,5 +1,7 @@
 # rule: structDecl, fnDecl, params
-struct Greeter:
+struct Greeter {
     who: str
-    fn greet(self, greeting: str = "Hello", punct: str = "!") -> str:
+    fn greet(self, greeting: str = "Hello", punct: str = "!") -> str {
         return greeting + punct
+    }
+}

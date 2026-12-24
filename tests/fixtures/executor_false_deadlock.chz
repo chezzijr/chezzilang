@@ -1,29 +1,36 @@
 import Executor from std.concurrency.executor
 import std.time
 
-fn leaf() -> int:
+fn leaf() -> int {
     time.sleep_ms(1)
     return 1
+}
 
-fn reader(inner: Executor, out: Channel[int]):
+fn reader(inner: Executor, out: Channel[int]) {
     t := inner.submit(fn(_) -> int: leaf())
-    match t.get():
+    match t.get() {
         ?v: out.send(v)
         !e: out.send(-1)
+    }
+}
 
-fn stopper(inner: Executor, ms: int):
+fn stopper(inner: Executor, ms: int) {
     time.sleep_ms(ms)
     inner.cancel()
+}
 
-fn main():
-    for rn in 0..300:
+fn main() {
+    for rn in 0..300 {
         inner := Executor.new(1)
         out := Channel[int](1)
-        parallel:
+        parallel {
             spawn reader(inner, out)
             spawn stopper(inner, rn % 3)
             v := out.recv()
             print("round {rn} delay {rn % 3} -> {v}")
+        }
+    }
+}
 
 main()
 print("end")

@@ -26,7 +26,7 @@ fn inline_expr_body_flag_set() {
 #[test]
 fn inline_non_expr_and_multiline_bodies_not_marked() {
     // inline NON-expr stmt (assignment) -> not an implicit return.
-    let StmtKind::Fn(f) = only("fn a(): x = 5\n") else {
+    let StmtKind::Fn(f) = only("fn a() { x = 5 }\n") else {
         panic!()
     };
     assert!(
@@ -34,13 +34,13 @@ fn inline_non_expr_and_multiline_bodies_not_marked() {
         "inline assignment must not set the marker"
     );
     // inline explicit `return` -> not the implicit-return form.
-    let StmtKind::Fn(f) = only("fn a(): return 10\n") else {
+    let StmtKind::Fn(f) = only("fn a() { return 10 }\n") else {
         panic!()
     };
     assert!(!f.inline_expr_body);
     // a 1-statement MULTILINE expr body -> NOT inline (the Block shape is identical, the marker
     // is what disambiguates).
-    let StmtKind::Fn(f) = only("fn a():\n    10\n") else {
+    let StmtKind::Fn(f) = only("fn a() {\n    10\n}\n") else {
         panic!()
     };
     assert!(
@@ -51,7 +51,7 @@ fn inline_non_expr_and_multiline_bodies_not_marked() {
 
 #[test]
 fn inline_if_then_else() {
-    let StmtKind::Fn(f) = only("fn m():\n    if x: y = 1\n    else: z = 2\n") else {
+    let StmtKind::Fn(f) = only("fn m() {\n    if x { y = 1 }\n    else { z = 2 }\n}\n") else {
         panic!()
     };
     match &f.body[0].kind {
@@ -69,7 +69,8 @@ fn inline_if_then_else() {
 /// `elif` chains longer than one branch must keep every branch.
 #[test]
 fn elif_chain_three_branches() {
-    match only("if a:\n    f()\nelif b:\n    g()\nelif c:\n    h()\nelse:\n    i()\n") {
+    match only("if a {\n    f()\n} elif b {\n    g()\n} elif c {\n    h()\n} else {\n    i()\n}\n")
+    {
         StmtKind::If {
             branches,
             else_block,
@@ -119,7 +120,7 @@ fn primary_error_is_readable() {
 #[test]
 fn error_messages_use_source_spelling() {
     // `for in xs:` — missing loop variable; expected identifier, found keyword `in`
-    let err = parse_err("for in xs:\n    f()\n");
+    let err = parse_err("for in xs {\n    f()\n}\n");
     assert!(err.message.contains("'in'"), "{}", err.message);
     assert!(
         !err.message.contains("In"),
@@ -131,7 +132,7 @@ fn error_messages_use_source_spelling() {
 /// Generic types with multiple arguments parse (the comma loop in `parse_type`).
 #[test]
 fn generic_type_multiple_args() {
-    let StmtKind::Fn(f) = only("fn g(m: Map[str, List[int]]):\n    return\n") else {
+    let StmtKind::Fn(f) = only("fn g(m: Map[str, List[int]]) {\n    return\n}\n") else {
         panic!()
     };
     match &f.params[0].ty {
@@ -196,7 +197,7 @@ fn chained_postfix() {
 #[test]
 fn expr_spans_are_populated() {
     // `a + b` indented in a fn body: the binary's span is the lhs `a` at line 2, col 5.
-    let StmtKind::Fn(f) = only("fn m():\n    a + b\n") else {
+    let StmtKind::Fn(f) = only("fn m() {\n    a + b\n}\n") else {
         panic!()
     };
     let StmtKind::Expr(e) = &f.body[0].kind else {
@@ -228,7 +229,7 @@ fn closure_without_return_type() {
 /// `T?` is sugar for `Option[T]` in type position.
 #[test]
 fn optional_type_shorthand() {
-    let StmtKind::Fn(decl) = only("fn f(x: int?):\n    return x\n") else {
+    let StmtKind::Fn(decl) = only("fn f(x: int?) {\n    return x\n}\n") else {
         panic!()
     };
     assert_eq!(
@@ -244,7 +245,7 @@ fn optional_type_shorthand() {
 /// `T!` is sugar for `Result[T]` in type position.
 #[test]
 fn result_type_shorthand() {
-    let StmtKind::Fn(decl) = only("fn f() -> int!:\n    return ?1\n") else {
+    let StmtKind::Fn(decl) = only("fn f() -> int! {\n    return ?1\n}\n") else {
         panic!()
     };
     assert_eq!(
@@ -260,7 +261,7 @@ fn result_type_shorthand() {
 /// The shorthand applies to a fully-parsed base type, including a generic like `List[int]`.
 #[test]
 fn optional_shorthand_on_generic_base() {
-    let StmtKind::Fn(decl) = only("fn f(x: List[int]?):\n    return x\n") else {
+    let StmtKind::Fn(decl) = only("fn f(x: List[int]?) {\n    return x\n}\n") else {
         panic!()
     };
     assert_eq!(
@@ -280,7 +281,7 @@ fn optional_shorthand_on_generic_base() {
 /// A module-qualified type annotation: `x: geo.Point` parses to `Type::Qualified`.
 #[test]
 fn qualified_type_annotation() {
-    let StmtKind::Fn(decl) = only("fn f(x: geo.Point):\n    return x\n") else {
+    let StmtKind::Fn(decl) = only("fn f(x: geo.Point) {\n    return x\n}\n") else {
         panic!()
     };
     assert_eq!(
@@ -296,7 +297,7 @@ fn qualified_type_annotation() {
 /// A generic qualified type: `g.Box[int]` carries its type args.
 #[test]
 fn qualified_generic_type_annotation() {
-    let StmtKind::Fn(decl) = only("fn f(x: g.Box[int]):\n    return x\n") else {
+    let StmtKind::Fn(decl) = only("fn f(x: g.Box[int]) {\n    return x\n}\n") else {
         panic!()
     };
     assert_eq!(
@@ -312,7 +313,7 @@ fn qualified_generic_type_annotation() {
 /// A qualified type nested inside a generic: `List[geo.Point]`.
 #[test]
 fn qualified_type_inside_generic() {
-    let StmtKind::Fn(decl) = only("fn f(x: List[geo.Point]):\n    return x\n") else {
+    let StmtKind::Fn(decl) = only("fn f(x: List[geo.Point]) {\n    return x\n}\n") else {
         panic!()
     };
     assert_eq!(
@@ -332,7 +333,8 @@ fn qualified_type_inside_generic() {
 /// A function type in parameter position: `f: fn(int) -> int`.
 #[test]
 fn fn_param_type() {
-    let StmtKind::Fn(f) = only("fn apply(f: fn(int) -> int, v: int) -> int:\n    return f(v)\n")
+    let StmtKind::Fn(f) =
+        only("fn apply(f: fn(int) -> int, v: int) -> int {\n    return f(v)\n}\n")
     else {
         panic!()
     };
@@ -348,7 +350,7 @@ fn fn_param_type() {
 /// A zero-argument function type: `fn() -> int`.
 #[test]
 fn fn_type_zero_args() {
-    let StmtKind::Fn(f) = only("fn g(f: fn() -> int):\n    return f()\n") else {
+    let StmtKind::Fn(f) = only("fn g(f: fn() -> int) {\n    return f()\n}\n") else {
         panic!()
     };
     match &f.params[0].ty {
@@ -363,7 +365,7 @@ fn fn_type_zero_args() {
 /// `match` in expression position parses to `ExprKind::Match` with value-expression arms.
 #[test]
 fn match_expression_parses() {
-    let StmtKind::Let { value, .. } = only("x := match s:\n    ?v: v\n    None: 0\n") else {
+    let StmtKind::Let { value, .. } = only("x := match s {\n    ?v: v\n    None: 0\n}\n") else {
         panic!()
     };
     let ExprKind::Match { arms, .. } = value.kind else {
@@ -433,15 +435,16 @@ fn if_expr_rejects_bare_else_if() {
 /// (Dedent-terminated) match-expression value — both statements must parse.
 #[test]
 fn match_expr_followed_by_sibling_statement() {
-    let m = parse_ok("x := match s:\n    A: 1\n    B: 2\ny := x\n");
+    let m = parse_ok("x := match s {\n    A: 1\n    B: 2\n}\ny := x\n");
     assert_eq!(m.stmts.len(), 2);
 }
 
 /// match-expr as the last statement in a block: the arm Dedent and the block Dedent stack.
 #[test]
 fn match_expr_last_in_fn_body() {
-    let m =
-        parse_ok("fn f(s: Color):\n    x := match s:\n        A: 1\n        B: 2\n    print(x)\n");
+    let m = parse_ok(
+        "fn f(s: Color) {\n    x := match s {\n        A: 1\n        B: 2\n    }\n    print(x)\n}\n",
+    );
     assert_eq!(m.stmts.len(), 1); // just the fn
 }
 
@@ -454,10 +457,10 @@ fn if_expr_nested_in_arithmetic() {
     assert!(matches!(value.kind, ExprKind::Binary { .. }));
 }
 
-/// Arm bodies are single-line expressions; an indented block body is a parse error.
+/// An arm of a value `match` takes one expression; a block body is a parse error.
 #[test]
 fn match_expr_arm_body_must_be_inline() {
-    parse_err("x := match s:\n    A:\n        1\n    B: 2\n");
+    parse_err("x := match s {\n    A {\n        1\n    }\n    B: 2\n}\n");
 }
 
 /// Prefix `!e` is an error value (TICKET-227); an infix `!` has no meaning and must stay a
@@ -516,10 +519,14 @@ fn deep_nesting_errors_not_crash_body(n: usize) {
         let mut s = String::new();
         for i in 0..n {
             s.push_str(&"    ".repeat(i));
-            s.push_str("if x:\n");
+            s.push_str("if x {\n");
         }
         s.push_str(&"    ".repeat(n));
         s.push_str("y = 1\n");
+        for i in (0..n).rev() {
+            s.push_str(&"    ".repeat(i));
+            s.push_str("}\n");
+        }
         s
     };
     assert!(
@@ -534,7 +541,7 @@ fn deep_nesting_errors_not_crash_body(n: usize) {
     // `match` scrutinee context (a bare `(((...)))` would route through parse_bp — the wrong
     // guard). Before the guard these overflow the native stack (SIGABRT); after, a clean error.
     let variant_pat = format!(
-        "x := match o:\n    {}0{}: 1\n    _: 0\n",
+        "x := match o {{\n    {}0{}: 1\n    _: 0\n}}\n",
         "E.S(".repeat(n),
         ")".repeat(n)
     );
@@ -546,7 +553,7 @@ fn deep_nesting_errors_not_crash_body(n: usize) {
     );
 
     let tuple_pat = format!(
-        "x := match o:\n    {}0{}: 1\n    _: 0\n",
+        "x := match o {{\n    {}0{}: 1\n    _: 0\n}}\n",
         "(".repeat(n),
         ")".repeat(n)
     );
@@ -612,7 +619,7 @@ fn deep_iterative_chains_error_not_crash_body() {
     // `dfdc7a1b` alike (250 000 was still fine, so it is a real boundary, not a fixture artefact).
     // (`?!` alternating, not `?` repeated: the LEXER folds `??` into the null-coalescing token.)
     let ty_chain = format!(
-        "fn f(x: int{}) -> int:\n    return 0\n",
+        "fn f(x: int{}) -> int {{\n    return 0\n}}\n",
         "?!".repeat(MAX_AST_DEPTH / 2 + 5)
     );
     assert!(
@@ -624,14 +631,14 @@ fn deep_iterative_chains_error_not_crash_body() {
     );
     // …and the same shape under the cap still parses (the loop must not over-reject).
     let ty_ok = format!(
-        "fn f(x: int{}) -> int:\n    return 0\n",
+        "fn f(x: int{}) -> int {{\n    return 0\n}}\n",
         "?!".repeat((MAX_AST_DEPTH - 100) / 2)
     );
     assert!(parse(lexer::tokenize(&ty_ok).unwrap()).is_ok());
     // …and type BREADTH is not depth: many separate one-postfix annotations are `max`-combined,
     // not summed, so a signature far wider than the cap is fine.
     let wide_ty = format!(
-        "fn f({}) -> int:\n    return 0\n",
+        "fn f({}) -> int {{\n    return 0\n}}\n",
         (0..MAX_AST_DEPTH * 2)
             .map(|i| format!("p{i}: int?"))
             .collect::<Vec<_>>()
@@ -834,10 +841,14 @@ fn max_depth_boundary_body() {
                 let mut s = String::new();
                 for i in 0..n {
                     s.push_str(&"    ".repeat(i));
-                    s.push_str("if x:\n");
+                    s.push_str("if x {\n");
                 }
                 s.push_str(&"    ".repeat(n));
                 s.push_str("y = 1\n");
+                for i in (0..n).rev() {
+                    s.push_str(&"    ".repeat(i));
+                    s.push_str("}\n");
+                }
                 s
             }),
             // CPython's own nested-`if` ceiling is 99 (its compiler's block depth, lower than the
@@ -858,7 +869,7 @@ fn max_depth_boundary_body() {
             "match patterns",
             Box::new(|n| {
                 format!(
-                    "x := match o:\n    {}0{}: 1\n    _: 0\n",
+                    "x := match o {{\n    {}0{}: 1\n    _: 0\n}}\n",
                     "E.S(".repeat(n),
                     ")".repeat(n)
                 )
@@ -902,7 +913,7 @@ fn max_depth_boundary_body() {
 #[test]
 fn rejects_inline_nested_block() {
     // an `if` after an inline `:` is the one-line if-expression, and its `else` is mandatory
-    let err = parse_err("fn m():\n    if a: if b: x = 1\n");
+    let err = parse_err("fn m() {\n    if a: if b: x = 1\n}\n");
     assert!(err.message.contains("expected 'else'"), "{}", err.message);
 }
 

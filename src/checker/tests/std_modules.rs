@@ -9,14 +9,14 @@ use super::*;
 #[test]
 fn native_process_cmd_returns_result_str() {
     entry_ok(
-        "import std.process\nfn main():\n    match process.cmd(\"echo hi\"):\n        ?s: print(s)\n        !e: print(e)\n",
+        "import std.process\nfn main() {\n    match process.cmd(\"echo hi\") {\n        ?s: print(s)\n        !e: print(e)\n    }\n}\n",
     );
 }
 
 #[test]
 fn native_process_cmd_arg_must_be_str() {
     entry_rejects(
-        "import std.process\nfn main():\n    print(process.cmd(5))\n",
+        "import std.process\nfn main() {\n    print(process.cmd(5))\n}\n",
         "argument 1 of 'cmd'",
     );
 }
@@ -24,21 +24,21 @@ fn native_process_cmd_arg_must_be_str() {
 #[test]
 fn native_process_run_returns_result_proc_result() {
     entry_ok(
-        "import std.process\nfn main():\n    match process.run(\"echo hi\"):\n        ?r:\n            o: bytes = r.stdout\n            e: bytes = r.stderr\n            c: int = r.code\n            print(o.decode_lossy() + e.decode_lossy() + \"{c}\")\n        !msg: print(msg)\n",
+        "import std.process\nfn main() {\n    match process.run(\"echo hi\") {\n        ?r {\n            o: bytes = r.stdout\n            e: bytes = r.stderr\n            c: int = r.code\n            print(o.decode_lossy() + e.decode_lossy() + \"{c}\")\n        }\n        !msg: print(msg)\n    }\n}\n",
     );
 }
 
 #[test]
 fn native_process_run_args_takes_prog_and_list_str() {
     entry_ok(
-        "import std.process\nfn main():\n    match process.run_args(\"echo\", [\"a\", \"b\"]):\n        ?r: print(r.stdout.decode_lossy() + \"{r.code}\")\n        !msg: print(msg)\n",
+        "import std.process\nfn main() {\n    match process.run_args(\"echo\", [\"a\", \"b\"]) {\n        ?r: print(r.stdout.decode_lossy() + \"{r.code}\")\n        !msg: print(msg)\n    }\n}\n",
     );
 }
 
 #[test]
 fn native_process_run_args_argv_must_be_list_str() {
     entry_rejects(
-        "import std.process\nfn main():\n    print(process.run_args(\"echo\", \"notalist\"))\n",
+        "import std.process\nfn main() {\n    print(process.run_args(\"echo\", \"notalist\"))\n}\n",
         "argument 2 of 'run_args'",
     );
 }
@@ -111,18 +111,20 @@ fn nested_comp_guard_after_nonfinal_clause_typechecks() {
 #[test]
 fn nested_comp_channel_in_later_clause_checks() {
     // A channel in a later clause is an iterable like any other.
-    entry_ok("fn main():\n    ch := Channel[int]()\n    xs := [c for x in [1, 2] for c in ch]\n");
+    entry_ok(
+        "fn main() {\n    ch := Channel[int]()\n    xs := [c for x in [1, 2] for c in ch]\n}\n",
+    );
 }
 
 #[test]
 fn native_os_exit_takes_int() {
-    entry_ok("import std.os\nfn main():\n    os.exit(1)\n");
+    entry_ok("import std.os\nfn main() {\n    os.exit(1)\n}\n");
 }
 
 #[test]
 fn native_os_exit_arg_must_be_int() {
     entry_rejects(
-        "import std.os\nfn main():\n    os.exit(\"nope\")\n",
+        "import std.os\nfn main() {\n    os.exit(\"nope\")\n}\n",
         "argument 1 of 'exit'",
     );
 }
@@ -130,7 +132,7 @@ fn native_os_exit_arg_must_be_int() {
 #[test]
 fn native_fs_predicates_are_bool_and_size_is_result_int() {
     entry_ok(
-        "import std.fs\nfn main():\n    b: bool = fs.is_file(\"x\")\n    e: bool = fs.exists(\"x\")\n    match fs.size(\"x\"):\n        ?n: print(\"{n}\")\n        !m: print(m)\n",
+        "import std.fs\nfn main() {\n    b: bool = fs.is_file(\"x\")\n    e: bool = fs.exists(\"x\")\n    match fs.size(\"x\") {\n        ?n: print(\"{n}\")\n        !m: print(m)\n    }\n}\n",
     );
 }
 
@@ -138,7 +140,7 @@ fn native_fs_predicates_are_bool_and_size_is_result_int() {
 fn native_fs_list_dir_returns_result_list_path() {
     // W7-8 — `list_dir` hands back `Result[List[path.Path]]`; `.str()` is the lossy display.
     entry_ok(
-        "import std.fs\nimport std.path\nfn main():\n    match fs.list_dir(\".\"):\n        ?xs: print(xs[0].str())\n        !e: print(e)\n",
+        "import std.fs\nimport std.path\nfn main() {\n    match fs.list_dir(\".\") {\n        ?xs: print(xs[0].str())\n        !e: print(e)\n    }\n}\n",
     );
 }
 
@@ -147,19 +149,23 @@ fn path_ctor_accepts_str_like_every_other_path_fn() {
     // Every free fn in std.path takes PathLike (str/bytes/bytearray/Path), but the struct's
     // auto-generated ctor demands `raw: bytes` exactly, so the static `Path.new` takes the same
     // literal that `path.join(["/a/b"])` and `path.is_abs("/a/b")` accept.
-    entry_ok("import std.path\nfn main():\n    p := path.Path.new(\"/a/b\")\n    print(p.str())\n");
+    entry_ok(
+        "import std.path\nfn main() {\n    p := path.Path.new(\"/a/b\")\n    print(p.str())\n}\n",
+    );
 }
 
 #[test]
 fn path_ctor_still_takes_bytes() {
     // TICKET-029 — the fix must not break the pre-existing bytes spelling.
-    entry_ok("import std.path\nfn main():\n    p := path.Path(b\"/a/b\")\n    print(p.str())\n");
+    entry_ok(
+        "import std.path\nfn main() {\n    p := path.Path(b\"/a/b\")\n    print(p.str())\n}\n",
+    );
 }
 
 #[test]
 fn path_ctor_rejects_a_non_pathlike() {
     // `Path.new` names PathLike, not bytes, in its rejection.
-    let errs = check_entry("import std.path\nfn main():\n    p := path.Path.new(3)\n");
+    let errs = check_entry("import std.path\nfn main() {\n    p := path.Path.new(3)\n}\n");
     assert_eq!(errs.len(), 1, "expected one error, got: {errs:?}");
     assert!(
         errs[0].message.contains("argument 1 of 'new'")
@@ -173,7 +179,7 @@ fn path_ctor_rejects_a_non_pathlike() {
 fn path_value_still_satisfies_pathlike() {
     // A Path built through the raw ctor satisfies PathLike structurally.
     entry_ok(
-        "import std.path\nimport std.fs\nfn main():\n    p := path.Path(b\"/a\")\n    print(fs.exists(p))\n",
+        "import std.path\nimport std.fs\nfn main() {\n    p := path.Path(b\"/a\")\n    print(fs.exists(p))\n}\n",
     );
 }
 
@@ -181,7 +187,7 @@ fn path_value_still_satisfies_pathlike() {
 fn path_from_imported_ctor_is_usable_as_a_type() {
     // A from-imported `Path` binds the type (annotation) and its static `new`.
     entry_ok(
-        "import Path from std.path\nfn main():\n    p: Path = Path.new(\"/a/b\")\n    print(p.bytes())\n",
+        "import Path from std.path\nfn main() {\n    p: Path = Path.new(\"/a/b\")\n    print(p.bytes())\n}\n",
     );
 }
 
@@ -190,7 +196,7 @@ fn path_from_import_still_reserves_the_name_against_a_user_struct() {
     // TICKET-029 — the Builtin-origin reservation must still be bound for a colliding from-import
     // even though std.path now also has a same-named fn.
     entry_rejects(
-        "import Path from std.path\nstruct Path:\n    x: int\nfn main():\n    print(1)\nmain()\n",
+        "import Path from std.path\nstruct Path {\n    x: int\n}\nfn main() {\n    print(1)\n}\nmain()\n",
         "'Path' is already imported",
     );
 }
@@ -198,14 +204,14 @@ fn path_from_import_still_reserves_the_name_against_a_user_struct() {
 #[test]
 fn native_fs_mutations_typecheck_as_result_nil() {
     entry_ok(
-        "import std.fs\nfn main():\n    match fs.mkdir(\"d\"):\n        ?_: print(\"made\")\n        !e: print(e)\n    match fs.append(\"f\", \"x\"):\n        ?_: print(\"app\")\n        !e: print(e)\n    match fs.rename(\"a\", \"b\"):\n        ?_: print(\"ren\")\n        !e: print(e)\n    match fs.copy(\"a\", \"b\"):\n        ?_: print(\"cp\")\n        !e: print(e)\n    match fs.remove_file(\"f\"):\n        ?_: print(\"rmf\")\n        !e: print(e)\n    match fs.remove_dir(\"d\"):\n        ?_: print(\"rmd\")\n        !e: print(e)\n",
+        "import std.fs\nfn main() {\n    match fs.mkdir(\"d\") {\n        ?_: print(\"made\")\n        !e: print(e)\n    }\n    match fs.append(\"f\", \"x\") {\n        ?_: print(\"app\")\n        !e: print(e)\n    }\n    match fs.rename(\"a\", \"b\") {\n        ?_: print(\"ren\")\n        !e: print(e)\n    }\n    match fs.copy(\"a\", \"b\") {\n        ?_: print(\"cp\")\n        !e: print(e)\n    }\n    match fs.remove_file(\"f\") {\n        ?_: print(\"rmf\")\n        !e: print(e)\n    }\n    match fs.remove_dir(\"d\") {\n        ?_: print(\"rmd\")\n        !e: print(e)\n    }\n}\n",
     );
 }
 
 #[test]
 fn native_fs_mutation_wrong_arity_rejected() {
     entry_rejects(
-        "import std.fs\nfn main():\n    print(\"{fs.mkdir(\"d\", \"extra\")}\")\n",
+        "import std.fs\nfn main() {\n    print(\"{fs.mkdir(\"d\", \"extra\")}\")\n}\n",
         "mkdir",
     );
 }
@@ -234,7 +240,7 @@ fn removed_string_and_iter_functions_are_rejected() {
 #[test]
 fn list_sorted_needs_a_comparable_element() {
     entry_rejects(
-        "struct P:\n    n: int\nprint([P(1)].sorted().len())\n",
+        "struct P {\n    n: int\n}\nprint([P(1)].sorted().len())\n",
         "Comparable",
     );
 }
@@ -242,7 +248,7 @@ fn list_sorted_needs_a_comparable_element() {
 #[test]
 fn native_fs_unknown_member_rejected() {
     entry_rejects(
-        "import std.fs\nfn main():\n    print(fs.touch(\"x\"))\n",
+        "import std.fs\nfn main() {\n    print(fs.touch(\"x\"))\n}\n",
         "has no member 'touch'",
     );
 }
@@ -252,35 +258,35 @@ fn native_fs_unknown_member_rejected() {
 #[test]
 fn native_regex_is_match_returns_result_bool() {
     entry_ok(
-        "import std.regex\nfn main():\n    match regex.is_match(\"x\", \"xy\"):\n        ?b:\n            if b:\n                print(\"yes\")\n        !e: print(e)\n",
+        "import std.regex\nfn main() {\n    match regex.is_match(\"x\", \"xy\") {\n        ?b {\n            if b {\n                print(\"yes\")\n            }\n        }\n        !e: print(e)\n    }\n}\n",
     );
 }
 
 #[test]
 fn native_regex_find_returns_match_with_typed_fields() {
     entry_ok(
-        "import std.regex\nfn main():\n    match regex.find(\"[0-9]+\", \"a12\"):\n        ?opt:\n            match opt:\n                ?m:\n                    t: str = m.text\n                    st: int = m.start\n                    g: List[str] = m.groups\n                    print(t + \"{st}\" + \",\".join(g))\n                None: print(\"none\")\n        !e: print(e)\n",
+        "import std.regex\nfn main() {\n    match regex.find(\"[0-9]+\", \"a12\") {\n        ?opt {\n            match opt {\n                ?m {\n                    t: str = m.text\n                    st: int = m.start\n                    g: List[str] = m.groups\n                    print(t + \"{st}\" + \",\".join(g))\n                }\n                None: print(\"none\")\n            }\n        }\n        !e: print(e)\n    }\n}\n",
     );
 }
 
 #[test]
 fn native_regex_find_all_returns_result_list_match() {
     entry_ok(
-        "import std.regex\nfn main():\n    match regex.find_all(\"[0-9]+\", \"1 2\"):\n        ?ms:\n            for m in ms:\n                print(m.text)\n        !e: print(e)\n",
+        "import std.regex\nfn main() {\n    match regex.find_all(\"[0-9]+\", \"1 2\") {\n        ?ms {\n            for m in ms {\n                print(m.text)\n            }\n        }\n        !e: print(e)\n    }\n}\n",
     );
 }
 
 #[test]
 fn native_regex_split_and_replace_all_return_strings() {
     entry_ok(
-        "import std.regex\nfn main():\n    match regex.replace_all(\"a\", \"banana\", \"o\"):\n        ?s: print(s)\n        !e: print(e)\n    match regex.split(\",\", \"a,b\"):\n        ?xs: print(\"|\".join(xs))\n        !e: print(e)\n",
+        "import std.regex\nfn main() {\n    match regex.replace_all(\"a\", \"banana\", \"o\") {\n        ?s: print(s)\n        !e: print(e)\n    }\n    match regex.split(\",\", \"a,b\") {\n        ?xs: print(\"|\".join(xs))\n        !e: print(e)\n    }\n}\n",
     );
 }
 
 #[test]
 fn native_regex_match_unknown_field_rejected() {
     entry_rejects(
-        "import std.regex\nfn main():\n    match regex.find(\"a\", \"a\"):\n        ?opt:\n            match opt:\n                ?m: print(m.nope)\n                None: print(\"\")\n        !e: print(e)\n",
+        "import std.regex\nfn main() {\n    match regex.find(\"a\", \"a\") {\n        ?opt {\n            match opt {\n                ?m: print(m.nope)\n                None: print(\"\")\n            }\n        }\n        !e: print(e)\n    }\n}\n",
         "has no field 'nope'",
     );
 }
@@ -288,7 +294,7 @@ fn native_regex_match_unknown_field_rejected() {
 #[test]
 fn native_regex_unknown_member_rejected() {
     entry_rejects(
-        "import std.regex\nfn main():\n    print(regex.compile(\"x\"))\n",
+        "import std.regex\nfn main() {\n    print(regex.compile(\"x\"))\n}\n",
         "has no member 'compile'",
     );
 }
@@ -317,7 +323,7 @@ fn regex_module_sig_via_graph() -> ModuleSig {
 fn harvest_native_method_own_type_params() {
     // A native method's own `[U]` lands on the harvested `FnSig.type_params`, and `U` resolves to
     // `Ty::Param("U")` in the method's params/ret (nested inside the struct's `[T]` scope).
-    let src = "native struct Foo[T]:\n    native fn map[U](self, f: fn(T) -> U) -> List[U]\n";
+    let src = "native struct Foo[T] {\n    native fn map[U](self, f: fn(T) -> U) -> List[U]\n}\n";
     let module = parser::parse(lexer::tokenize(src).unwrap()).unwrap();
     let mut c = Checker::new();
     let (_, info) = c
@@ -347,7 +353,7 @@ fn harvest_native_method_own_type_params() {
 fn regex_sig_from_file_not_native_module_sig() {
     // A full graph check that imports std.regex still resolves regex.Match + typed fields.
     entry_ok(
-        "import std.regex\nfn main():\n    m: regex.Match = regex.Match(\"x\", 0, 1, [])\n    t: str = m.text\n    s: int = m.start\n    g: List[str] = m.groups\n    print(t + \"{s}\" + \",\".join(g))\n",
+        "import std.regex\nfn main() {\n    m: regex.Match = regex.Match(\"x\", 0, 1, [])\n    t: str = m.text\n    s: int = m.start\n    g: List[str] = m.groups\n    print(t + \"{s}\" + \",\".join(g))\n}\n",
     );
 }
 
@@ -666,11 +672,11 @@ fn request_fn_sigs_exact() {
 fn request_optional_timeout_arg_typechecks() {
     // With and without the trailing timeout_ms — both must check.
     entry_ok(
-        "import std.request\nfn main():\n    a := request.get(\"http://x\")\n    b := request.get(\"http://x\", 500)\n    c := request.post(\"http://x\", \"b\")\n    d := request.post(\"http://x\", \"b\", 500)\n    e := request.request(\"GET\", \"http://x\", \"\", {\"h\": \"v\"})\n    f := request.request(\"GET\", \"http://x\", \"\", {\"h\": \"v\"}, 500)\n    print(\"ok\")\n",
+        "import std.request\nfn main() {\n    a := request.get(\"http://x\")\n    b := request.get(\"http://x\", 500)\n    c := request.post(\"http://x\", \"b\")\n    d := request.post(\"http://x\", \"b\", 500)\n    e := request.request(\"GET\", \"http://x\", \"\", {\"h\": \"v\"})\n    f := request.request(\"GET\", \"http://x\", \"\", {\"h\": \"v\"}, 500)\n    print(\"ok\")\n}\n",
     );
     // Too many args is still rejected (arity ceiling = params.len()).
     entry_rejects(
-        "import std.request\nfn main():\n    x := request.get(\"http://x\", 1, 2)\n    print(\"x\")\n",
+        "import std.request\nfn main() {\n    x := request.get(\"http://x\", 1, 2)\n    print(\"x\")\n}\n",
         "get",
     );
 }
@@ -709,12 +715,12 @@ fn procresult_chz_harvests_its_layout() {
 /// a field read on a `Match`/`ProcResult`/`FileInfo` handed over by another module types by its decl.
 #[test]
 fn a_harvested_native_struct_reads_without_its_import() {
-    let lib = "import std.regex\nimport std.process\nimport std.fs\nfn m() -> regex.Match!:\n    match regex.find(\"a\", \"a\")?:\n        ?x: return ?x\n        None: return !\"none\"\nfn p() -> process.ProcResult!:\n    return process.run(\"true\")\nfn f() -> fs.FileInfo!:\n    return fs.stat(\".\")\n";
+    let lib = "import std.regex\nimport std.process\nimport std.fs\nfn m() -> regex.Match! {\n    match regex.find(\"a\", \"a\")? {\n        ?x { return ?x }\n        None { return !\"none\" }\n    }\n}\nfn p() -> process.ProcResult! {\n    return process.run(\"true\")\n}\nfn f() -> fs.FileInfo! {\n    return fs.stat(\".\")\n}\n";
     files_ok(&[
         ("lib.chz", lib),
         (
             "main.chz",
-            "import lib\nfn main() -> None!:\n    n: int = lib.m()?.start\n    g: List[str] = lib.m()?.groups\n    c: int = lib.p()?.code\n    d: bool = lib.f()?.is_dir\n    print(\"{n}{g}{c}{d}\")\n",
+            "import lib\nfn main() -> None! {\n    n: int = lib.m()?.start\n    g: List[str] = lib.m()?.groups\n    c: int = lib.p()?.code\n    d: bool = lib.f()?.is_dir\n    print(\"{n}{g}{c}{d}\")\n}\n",
         ),
     ]);
     files_reject(
@@ -722,7 +728,7 @@ fn a_harvested_native_struct_reads_without_its_import() {
             ("lib.chz", lib),
             (
                 "main.chz",
-                "import lib\nfn main() -> None!:\n    t: str = lib.m()?.start\n",
+                "import lib\nfn main() -> None! {\n    t: str = lib.m()?.start\n}\n",
             ),
         ],
         "int",
@@ -1077,21 +1083,21 @@ fn net_sig_from_file_not_native_module_sig() {
 #[test]
 fn native_request_get_returns_response_with_typed_fields() {
     entry_ok(
-        "import std.request\nfn main():\n    match request.get(\"http://x\"):\n        ?resp:\n            st: int = resp.status\n            body: bytes = resp.body\n            h: Map[str, str] = resp.headers\n            print(body.decode_lossy() + \"{st}\" + h[\"k\"])\n        !e: print(e)\n",
+        "import std.request\nfn main() {\n    match request.get(\"http://x\") {\n        ?resp {\n            st: int = resp.status\n            body: bytes = resp.body\n            h: Map[str, str] = resp.headers\n            print(body.decode_lossy() + \"{st}\" + h[\"k\"])\n        }\n        !e: print(e)\n    }\n}\n",
     );
 }
 
 #[test]
 fn native_request_post_takes_url_and_body() {
     entry_ok(
-        "import std.request\nfn main():\n    match request.post(\"http://x\", \"payload\"):\n        ?resp: print(\"{resp.status}\")\n        !e: print(e)\n",
+        "import std.request\nfn main() {\n    match request.post(\"http://x\", \"payload\") {\n        ?resp: print(\"{resp.status}\")\n        !e: print(e)\n    }\n}\n",
     );
 }
 
 #[test]
 fn native_request_get_arg_must_be_str() {
     entry_rejects(
-        "import std.request\nfn main():\n    print(request.get(5))\n",
+        "import std.request\nfn main() {\n    print(request.get(5))\n}\n",
         "argument 1 of 'get'",
     );
 }
@@ -1099,7 +1105,7 @@ fn native_request_get_arg_must_be_str() {
 #[test]
 fn native_request_response_unknown_field_rejected() {
     entry_rejects(
-        "import std.request\nfn main():\n    match request.get(\"http://x\"):\n        ?resp: print(resp.nope)\n        !e: print(e)\n",
+        "import std.request\nfn main() {\n    match request.get(\"http://x\") {\n        ?resp: print(resp.nope)\n        !e: print(e)\n    }\n}\n",
         "has no field 'nope'",
     );
 }
@@ -1110,7 +1116,7 @@ fn native_request_response_unknown_field_rejected() {
 #[test]
 fn bare_match_unknown_without_import() {
     entry_rejects(
-        "fn main():\n    m: Match = Match(\"x\", 0, 1, [])\n    print(m.text)\n",
+        "fn main() {\n    m: Match = Match(\"x\", 0, 1, [])\n    print(m.text)\n}\n",
         "unknown type 'Match'",
     );
 }
@@ -1118,7 +1124,7 @@ fn bare_match_unknown_without_import() {
 #[test]
 fn bare_client_response_unknown_without_import() {
     entry_rejects(
-        "fn main():\n    r: ClientResponse = ClientResponse(200, \"\", {})\n    print(\"{r.status}\")\n",
+        "fn main() {\n    r: ClientResponse = ClientResponse(200, \"\", {})\n    print(\"{r.status}\")\n}\n",
         "unknown type 'ClientResponse'",
     );
 }
@@ -1126,7 +1132,7 @@ fn bare_client_response_unknown_without_import() {
 #[test]
 fn bare_procresult_unknown_without_import() {
     entry_rejects(
-        "fn main():\n    p: ProcResult = ProcResult(\"\", \"\", 0)\n    print(\"{p.code}\")\n",
+        "fn main() {\n    p: ProcResult = ProcResult(\"\", \"\", 0)\n    print(\"{p.code}\")\n}\n",
         "unknown type 'ProcResult'",
     );
 }
@@ -1136,7 +1142,7 @@ fn bare_procresult_unknown_without_import() {
 #[test]
 fn bare_fileinfo_hints_std_fs() {
     entry_rejects(
-        "fn f(x: FileInfo):\n    print(\"hi\")\n",
+        "fn f(x: FileInfo) {\n    print(\"hi\")\n}\n",
         "import it from std.fs",
     );
 }
@@ -1145,7 +1151,7 @@ fn bare_fileinfo_hints_std_fs() {
 #[test]
 fn unknown_match_hint_points_at_module() {
     entry_rejects(
-        "fn main():\n    m: Match = ProcResult(\"\", \"\", 0)\n    print(m.text)\n",
+        "fn main() {\n    m: Match = ProcResult(\"\", \"\", 0)\n    print(m.text)\n}\n",
         "std.regex",
     );
 }
@@ -1154,21 +1160,21 @@ fn unknown_match_hint_points_at_module() {
 #[test]
 fn import_licenses_bare_match() {
     entry_ok(
-        "import std.regex\nfn main():\n    m: regex.Match = regex.Match(\"x\", 0, 1, [])\n    print(m.text)\n",
+        "import std.regex\nfn main() {\n    m: regex.Match = regex.Match(\"x\", 0, 1, [])\n    print(m.text)\n}\n",
     );
 }
 
 #[test]
 fn import_licenses_bare_client_response() {
     entry_ok(
-        "import std.request\nfn main():\n    r: request.ClientResponse = request.ClientResponse(200, b\"ok\", {})\n    print(r.body)\n",
+        "import std.request\nfn main() {\n    r: request.ClientResponse = request.ClientResponse(200, b\"ok\", {})\n    print(r.body)\n}\n",
     );
 }
 
 #[test]
 fn import_licenses_bare_procresult() {
     entry_ok(
-        "import std.process\nfn main():\n    p: process.ProcResult = process.ProcResult(b\"o\", b\"e\", 0)\n    print(p.stdout)\n",
+        "import std.process\nfn main() {\n    p: process.ProcResult = process.ProcResult(b\"o\", b\"e\", 0)\n    print(p.stdout)\n}\n",
     );
 }
 
@@ -1176,14 +1182,14 @@ fn import_licenses_bare_procresult() {
 #[test]
 fn from_import_licenses_bare_match() {
     entry_ok(
-        "import Match from std.regex\nfn main():\n    m: Match = Match(\"x\", 0, 1, [])\n    print(m.text)\n",
+        "import Match from std.regex\nfn main() {\n    m: Match = Match(\"x\", 0, 1, [])\n    print(m.text)\n}\n",
     );
 }
 
 #[test]
 fn from_import_licenses_bare_client_response() {
     entry_ok(
-        "import ClientResponse from std.request\nfn main():\n    r: ClientResponse = ClientResponse(200, b\"ok\", {})\n    print(r.body)\n",
+        "import ClientResponse from std.request\nfn main() {\n    r: ClientResponse = ClientResponse(200, b\"ok\", {})\n    print(r.body)\n}\n",
     );
 }
 
@@ -1191,14 +1197,14 @@ fn from_import_licenses_bare_client_response() {
 #[test]
 fn user_struct_response_without_import_ok() {
     entry_ok(
-        "struct Response:\n    code: int\nfn main():\n    r := Response(7)\n    print(\"{r.code}\")\n",
+        "struct Response {\n    code: int\n}\nfn main() {\n    r := Response(7)\n    print(\"{r.code}\")\n}\n",
     );
 }
 
 #[test]
 fn user_struct_match_without_import_ok() {
     entry_ok(
-        "struct Match:\n    score: int\nfn main():\n    m := Match(3)\n    print(\"{m.score}\")\n",
+        "struct Match {\n    score: int\n}\nfn main() {\n    m := Match(3)\n    print(\"{m.score}\")\n}\n",
     );
 }
 
@@ -1214,15 +1220,15 @@ fn import_plus_same_name_struct_decl_rejected() {
     // from-import form, the struct-modeled natives
     for (src, name) in [
         (
-            "import Match from std.regex\nstruct Match:\n    v: int\nfn main():\n    print(1)\nmain()\n",
+            "import Match from std.regex\nstruct Match {\n    v: int\n}\nfn main() {\n    print(1)\n}\nmain()\n",
             "Match",
         ),
         (
-            "import ClientResponse from std.request\nstruct ClientResponse:\n    v: int\nfn main():\n    print(1)\nmain()\n",
+            "import ClientResponse from std.request\nstruct ClientResponse {\n    v: int\n}\nfn main() {\n    print(1)\n}\nmain()\n",
             "ClientResponse",
         ),
         (
-            "import ProcResult from std.process\nstruct ProcResult:\n    v: int\nfn main():\n    print(1)\nmain()\n",
+            "import ProcResult from std.process\nstruct ProcResult {\n    v: int\n}\nfn main() {\n    print(1)\n}\nmain()\n",
             "ProcResult",
         ),
     ] {
@@ -1236,7 +1242,9 @@ fn import_plus_same_name_struct_decl_rejected() {
     }
     // A whole-module import binds no bare name, so a local `struct Match` is its own type beside
     // `regex.Match` (`tests/chz/spec/std_module_names_test.chz` runs both).
-    entry_ok("import std.regex\nstruct Match:\n    x: int\nfn main():\n    print(1)\nmain()\n");
+    entry_ok(
+        "import std.regex\nstruct Match {\n    x: int\n}\nfn main() {\n    print(1)\n}\nmain()\n",
+    );
 }
 
 // BOUNDARY: a similar-but-distinct user struct name stays legal even with the import present —
@@ -1244,7 +1252,7 @@ fn import_plus_same_name_struct_decl_rejected() {
 #[test]
 fn import_does_not_over_reject_distinct_struct_name() {
     entry_ok(
-        "import Match from std.regex\nstruct MatchBox:\n    v: int\nfn main():\n    b := MatchBox(5)\n    print(\"{b.v}\")\nmain()\n",
+        "import Match from std.regex\nstruct MatchBox {\n    v: int\n}\nfn main() {\n    b := MatchBox(5)\n    print(\"{b.v}\")\n}\nmain()\n",
     );
 }
 
@@ -1253,7 +1261,7 @@ fn import_does_not_over_reject_distinct_struct_name() {
 #[test]
 fn bare_struct_procresult_without_import_ok() {
     entry_ok(
-        "struct ProcResult:\n    x: int\nfn main():\n    r := ProcResult(5)\n    print(\"{r.x}\")\nmain()\n",
+        "struct ProcResult {\n    x: int\n}\nfn main() {\n    r := ProcResult(5)\n    print(\"{r.x}\")\n}\nmain()\n",
     );
 }
 
@@ -1262,7 +1270,7 @@ fn bare_struct_procresult_without_import_ok() {
 #[test]
 fn import_alias_native_struct_same_name_ok() {
     entry_ok(
-        "import Match as M from std.regex\nstruct Match:\n    v: int\nfn main():\n    print(\"{Match(1).v}\")\nmain()\n",
+        "import Match as M from std.regex\nstruct Match {\n    v: int\n}\nfn main() {\n    print(\"{Match(1).v}\")\n}\nmain()\n",
     );
 }
 
@@ -1271,7 +1279,7 @@ fn import_alias_native_struct_same_name_ok() {
 #[test]
 fn import_plus_same_name_enum_rejected() {
     entry_rejects(
-        "import Match from std.regex\nenum Match:\n    A\nfn main():\n    print(1)\nmain()\n",
+        "import Match from std.regex\nenum Match {\n    A\n}\nfn main() {\n    print(1)\n}\nmain()\n",
         "'Match' is already imported",
     );
 }
@@ -1288,10 +1296,10 @@ fn regex_harvest_immune_to_sibling_generic_match() {
     let t = TmpDir::new();
     // A user module legally declaring a generic `struct Match[T]` (it does NOT whole-module import
     // std.regex, so the decl is allowed). Checked immediately before the std.regex native arm.
-    t.write("helper.chz", "struct Match[T]:\n    val: T\n");
+    t.write("helper.chz", "struct Match[T] {\n    val: T\n}\n");
     let entry = t.write(
         "main.chz",
-        "import helper\nimport std.regex\nfn main():\n    match regex.find(\"a\", \"a\"):\n        ?opt: print(\"ok\")\n        !e: print(e)\n",
+        "import helper\nimport std.regex\nfn main() {\n    match regex.find(\"a\", \"a\") {\n        ?opt: print(\"ok\")\n        !e: print(e)\n    }\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1481,22 +1489,22 @@ fn native_method_harvest_strips_self() {
 fn concurrency_methods_resolve_via_harvested_table_with_subst() {
     // Shared[int].set("x") — the param `T` substitutes to `int`, so a str arg is rejected.
     entry_rejects(
-        "import Shared from std.concurrency\nfn main():\n    s := Shared(0)\n    s.set(\"x\")\nmain()\n",
+        "import Shared from std.concurrency\nfn main() {\n    s := Shared(0)\n    s.set(\"x\")\n}\nmain()\n",
         "expected int",
     );
     // Shared[str].get() composes as a str (T substitutes to str).
     entry_ok(
-        "import Shared from std.concurrency\nfn main():\n    s := Shared(\"hi\")\n    print(s.get() + \"!\")\nmain()\n",
+        "import Shared from std.concurrency\nfn main() {\n    s := Shared(\"hi\")\n    print(s.get() + \"!\")\n}\nmain()\n",
     );
     // Atomic add/sub numeric gate residual survives the harvest (str box has no `add`).
     entry_rejects(
-        "import Atomic from std.concurrency\nfn main():\n    a := Atomic(\"x\")\n    a.add(1)\nmain()\n",
+        "import Atomic from std.concurrency\nfn main() {\n    a := Atomic(\"x\")\n    a.add(1)\n}\nmain()\n",
         "no method 'add'",
     );
     // Shared[int].update(fn(x): x+1) — the leading `self` is stripped, so the update closure is the
     // only arg the sig expects; it still type-checks after the 4c-followup strip.
     entry_ok(
-        "import Shared from std.concurrency\nfn main():\n    s := Shared(0)\n    s.update(fn(x): x+1)\nmain()\n",
+        "import Shared from std.concurrency\nfn main() {\n    s := Shared(0)\n    s.update(fn(x): x+1)\n}\nmain()\n",
     );
 }
 
@@ -1505,10 +1513,10 @@ fn concurrency_methods_resolve_via_harvested_table_with_subst() {
 #[test]
 fn executor_submit_accepts_any_return_rejects_arity() {
     entry_ok(
-        "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): 42)\n    print(t.get())\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main() {\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): 42)\n    print(t.get())\n    ex.shutdown()\n}\nmain()\n",
     );
     entry_rejects(
-        "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(): 42)\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main() {\n    ex := Executor.new(1)\n    ex.submit(fn(): 42)\n}\nmain()\n",
         "argument to 'submit'",
     );
 }
@@ -1737,7 +1745,7 @@ fn signal_fn_sigs_exact() {
         assert_eq!(&fs.ret, ret, "fn '{name}' return drifted");
     }
     entry_ok(
-        "import std.process\nimport std.signal\nch: Channel[signal.Signal] = signal.notify([signal.INT])\nsignal.ignore([signal.HUP])\nsignal.reset([signal.INT, signal.HUP])\nr: None! = signal.send(1, signal.Signal.TERM)\nfn f(c: process.Child) -> None!:\n    return c.signal(signal.TERM)\n",
+        "import std.process\nimport std.signal\nch: Channel[signal.Signal] = signal.notify([signal.INT])\nsignal.ignore([signal.HUP])\nsignal.reset([signal.INT, signal.HUP])\nr: None! = signal.send(1, signal.Signal.TERM)\nfn f(c: process.Child) -> None! {\n    return c.signal(signal.TERM)\n}\n",
     );
     entry_rejects("import std.signal\nch := signal.notify([2])\n", "Signal");
 }
@@ -1778,7 +1786,7 @@ fn time_fn_sigs_exact() {
 #[test]
 fn phase4e_user_file_native_fn_still_rejected() {
     entry_rejects(
-        "native fn sha256(s: str) -> str\nfn main():\n    print(1)\nmain()\n",
+        "native fn sha256(s: str) -> str\nfn main() {\n    print(1)\n}\nmain()\n",
         "native fn/ctor declarations are only allowed in standard-library modules",
     );
 }
@@ -1786,14 +1794,14 @@ fn phase4e_user_file_native_fn_still_rejected() {
 #[test]
 fn native_time_now_is_int_monotonic_is_float() {
     entry_ok(
-        "import std.time\nfn main():\n    t: int = time.now()\n    m: float = time.monotonic()\n    time.sleep_ms(0)\n    s: str = time.format(t)\n    print(s)\n",
+        "import std.time\nfn main() {\n    t: int = time.now()\n    m: float = time.monotonic()\n    time.sleep_ms(0)\n    s: str = time.format(t)\n    print(s)\n}\n",
     );
 }
 
 #[test]
 fn native_time_format_arg_must_be_int() {
     entry_rejects(
-        "import std.time\nfn main():\n    print(time.format(\"x\"))\n",
+        "import std.time\nfn main() {\n    print(time.format(\"x\"))\n}\n",
         "argument 1 of 'format'",
     );
 }
@@ -1803,28 +1811,28 @@ fn native_time_format_arg_must_be_int() {
 #[test]
 fn json_decode_into_struct_is_result_of_struct() {
     entry_ok(
-        "import std.json\nstruct P:\n    x: int\n    y: int\nfn main():\n    match json.decode[P](\"x\"):\n        ?p: print(\"{p.x}\")\n        !e: print(e)\n",
+        "import std.json\nstruct P {\n    x: int\n    y: int\n}\nfn main() {\n    match json.decode[P](\"x\") {\n        ?p: print(\"{p.x}\")\n        !e: print(e)\n    }\n}\n",
     );
 }
 
 #[test]
 fn json_decode_into_typed_map_and_list() {
     entry_ok(
-        "import std.json\nfn main():\n    a := json.decode[Map[str, int]](\"x\")\n    b := json.decode[List[float]](\"y\")\n    print(\"ok\")\n",
+        "import std.json\nfn main() {\n    a := json.decode[Map[str, int]](\"x\")\n    b := json.decode[List[float]](\"y\")\n    print(\"ok\")\n}\n",
     );
 }
 
 #[test]
 fn json_decode_scalar_result_type_flows() {
     entry_ok(
-        "import std.json\nfn main():\n    match json.decode[int](\"3\"):\n        ?n: print(\"{n + 1}\")\n        !e: print(e)\n",
+        "import std.json\nfn main() {\n    match json.decode[int](\"3\") {\n        ?n: print(\"{n + 1}\")\n        !e: print(e)\n    }\n}\n",
     );
 }
 
 #[test]
 fn json_decode_source_must_be_str() {
     entry_rejects(
-        "import std.json\nfn main():\n    print(json.decode[int](5))\n",
+        "import std.json\nfn main() {\n    print(json.decode[int](5))\n}\n",
         "decode source must be str",
     );
 }
@@ -1832,7 +1840,7 @@ fn json_decode_source_must_be_str() {
 #[test]
 fn json_decode_rejects_function_target() {
     entry_rejects(
-        "import std.json\nfn main():\n    x := json.decode[fn(int) -> int](\"x\")\n",
+        "import std.json\nfn main() {\n    x := json.decode[fn(int) -> int](\"x\")\n}\n",
         "cannot decode into",
     );
 }
@@ -1840,7 +1848,7 @@ fn json_decode_rejects_function_target() {
 #[test]
 fn json_decode_rejects_unknown_target_type() {
     entry_rejects(
-        "import std.json\nfn main():\n    x := json.decode[Nope](\"x\")\n",
+        "import std.json\nfn main() {\n    x := json.decode[Nope](\"x\")\n}\n",
         "unknown type 'Nope'",
     );
 }
@@ -1848,7 +1856,7 @@ fn json_decode_rejects_unknown_target_type() {
 #[test]
 fn json_decode_rejects_recursive_struct() {
     entry_rejects(
-        "import std.json\nstruct Node:\n    val: int\n    next: Node?\nfn main():\n    x := json.decode[Node](\"x\")\n",
+        "import std.json\nstruct Node {\n    val: int\n    next: Node?\n}\nfn main() {\n    x := json.decode[Node](\"x\")\n}\n",
         // W19 S2: the bare struct name, never the module-mangled key (`main::Node`).
         "recursive struct 'Node' is not decodable",
     );
@@ -1857,7 +1865,7 @@ fn json_decode_rejects_recursive_struct() {
 #[test]
 fn json_decode_rejects_map_with_non_str_key() {
     entry_rejects(
-        "import std.json\nfn main():\n    x := json.decode[Map[int, int]](\"x\")\n",
+        "import std.json\nfn main() {\n    x := json.decode[Map[int, int]](\"x\")\n}\n",
         "map keys must be str",
     );
 }
@@ -1885,7 +1893,7 @@ fn set_builtin_empty_and_from_list() {
 
 #[test]
 fn set_iteration_binds_element() {
-    ok("for x in {1, 2, 3}:\n    y: int = x\n    print(y)\n");
+    ok("for x in {1, 2, 3} {\n    y: int = x\n    print(y)\n}\n");
 }
 
 #[test]
@@ -1933,7 +1941,7 @@ fn a_global_protocol_gets_no_import_hint() {
 #[test]
 fn deque_is_iterable_in_for() {
     entry_ok(
-        "import Deque from std.collections\nfn main():\n    d := Deque[int]([], [])\n    d.push_back(1)\n    for x in d:\n        n: int = x\n        print(n)\n",
+        "import Deque from std.collections\nfn main() {\n    d := Deque[int]([], [])\n    d.push_back(1)\n    for x in d {\n        n: int = x\n        print(n)\n    }\n}\n",
     );
 }
 
@@ -2084,7 +2092,7 @@ const STD_ROWS: &[IterRow] = &[
 /// A user struct yields through its `iter` hook as a std struct does.
 const USER_ROWS: &[IterRow] = &[IterRow {
     name: "user struct",
-    head: "import Iterator, Iterable from std.iter\nstruct Bag(Iterable[(str, int)]):\n    xs: List[(str, int)]\n\n    fn iter(self) -> Iterator[(str, int)]:\n        return self.xs.iter()\n",
+    head: "import Iterator, Iterable from std.iter\nstruct Bag(Iterable[(str, int)]) {\n    xs: List[(str, int)]\n\n    fn iter(self) -> Iterator[(str, int)] {\n        return self.xs.iter()\n    }\n}\n",
     make: "v := Bag([('a', 1), ('b', 2)])",
     elem: "(str, int)",
     want: "[('a', 1), ('b', 2)]",
@@ -2117,7 +2125,9 @@ fn iterable_yields_grid() {
         let mut cells = vec![
             (
                 "for",
-                format!("    got: List[{elem}] = []\n    for x in v:\n        got.push(x)\n"),
+                format!(
+                    "    got: List[{elem}] = []\n    for x in v {{\n        got.push(x)\n    }}\n"
+                ),
             ),
             ("comprehension", "    got := [x for x in v]\n".to_string()),
             ("List()", "    got := List.from_iter(v)\n".to_string()),
@@ -2130,13 +2140,13 @@ fn iterable_yields_grid() {
             cells.push((
                 "tuple target",
                 format!(
-                    "    got: List[{elem}] = []\n    for a, b in v:\n        got.push((a, b))\n"
+                    "    got: List[{elem}] = []\n    for a, b in v {{\n        got.push((a, b))\n    }}\n"
                 ),
             ));
         }
         let sort = if *unordered { "    got.sort()\n" } else { "" };
         for (pos, body) in cells {
-            let src = format!("{head}fn main():\n    {make}\n{body}{sort}    print(got)\n");
+            let src = format!("{head}fn main() {{\n    {make}\n{body}{sort}    print(got)\n}}\n");
             let errs = check_entry(&src);
             if let Some(e) = errs.first() {
                 red.push(format!("{name} x {pos}: check: {}", e.message));
@@ -2157,7 +2167,7 @@ fn iterable_yields_grid() {
 #[test]
 fn deque_against_an_iterator_bound_gets_the_iterate_advice() {
     rejects_entry(
-        "import Deque from std.collections\nimport Iterator from std.iter\nfn first[S: Iterator[T], T](xs: S, d: T) -> T:\n    return d\nfn main():\n    d := Deque[int]([], [])\n    n := first(d, 0)\n    print(n)\n",
+        "import Deque from std.collections\nimport Iterator from std.iter\nfn first[S: Iterator[T], T](xs: S, d: T) -> T {\n    return d\n}\nfn main() {\n    d := Deque[int]([], [])\n    n := first(d, 0)\n    print(n)\n}\n",
         "Iterate it with `for`",
     );
 }
@@ -2167,6 +2177,6 @@ fn deque_against_an_iterator_bound_gets_the_iterate_advice() {
 #[test]
 fn broadcast_is_exported_by_std_concurrency() {
     ok(
-        "import Broadcast from std.concurrency.broadcast\nfn main():\n    b := Broadcast[int].new(4)\n    rx := b.subscribe()\n    b.send(1)\n    b.close()\n    for v in rx:\n        print(v)\n",
+        "import Broadcast from std.concurrency.broadcast\nfn main() {\n    b := Broadcast[int].new(4)\n    rx := b.subscribe()\n    b.send(1)\n    b.close()\n    for v in rx {\n        print(v)\n    }\n}\n",
     );
 }

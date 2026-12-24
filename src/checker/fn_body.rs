@@ -381,7 +381,7 @@ impl Checker {
                 | ExprKind::RawStr(_)
                 | ExprKind::Bool(_)
                 | ExprKind::NoneLit
-                | ExprKind::Pass
+                | ExprKind::Void
                 | ExprKind::List(..)
                 | ExprKind::Tuple(_)
                 | ExprKind::Map(_)
@@ -413,7 +413,7 @@ impl Checker {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::Ident(_)
             | ExprKind::List(..)
             | ExprKind::Tuple(_)
@@ -830,11 +830,8 @@ impl Checker {
             self.fall_off
                 .insert((self.graph_module_idx, decl.name_span), f);
         }
-        if must_return
-            && falls_through
-            && !ok_nil
-            && let Some(span) = decl.body.last().map(|s| s.span)
-        {
+        if must_return && falls_through && !ok_nil {
+            let span = decl.body.last().map_or(decl.name_span, |s| s.span);
             let ret = &sig.ret;
             // TICKET-263: a call the checker does not know never returns (`os.exit`, a `die()`
             // helper) leaves the fn falling off; the hint names the fix.

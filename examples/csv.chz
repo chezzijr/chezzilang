@@ -4,24 +4,30 @@ import std.io
 import std.csv
 
 # Element-wise equality over List[List[str]] (dims + each field).
-fn eq2(a: List[List[str]], b: List[List[str]]) -> bool:
-    if a.len() != b.len():
+fn eq2(a: List[List[str]], b: List[List[str]]) -> bool {
+    if a.len() != b.len() {
         return false
+    }
     i := 0
-    while i < a.len():
+    while i < a.len() {
         ra := a[i]
         rb := b[i]
-        if ra.len() != rb.len():
+        if ra.len() != rb.len() {
             return false
+        }
         j := 0
-        while j < ra.len():
-            if ra[j] != rb[j]:
+        while j < ra.len() {
+            if ra[j] != rb[j] {
                 return false
+            }
             j += 1
+        }
         i += 1
+    }
     return true
+}
 
-fn main():
+fn main() {
     # Every hard case: embedded comma, embedded quote, embedded newline, empty field,
     # a sandwiched empty record, leading/trailing spaces, unicode.
     rows: List[List[str]] = [
@@ -74,11 +80,13 @@ fn main():
     # Perf sanity: a 20k-field row parses fast (would hang under the old O(n^2) per-char slice).
     bparts: List[str] = []
     k := 0
-    while k < 20000:
+    while k < 20000 {
         bparts.push("x")
         k += 1
+    }
     bparts.push("end")
     big := ",".join(bparts)
     io.print("big_fields: {csv.parse(big)[0].len()}")      # 20001
+}
 
 main()

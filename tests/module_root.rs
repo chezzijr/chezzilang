@@ -25,16 +25,19 @@ fn proj_silent() -> TmpDir {
         "chezzi.toml",
         "[project]\nentrypoint = \"services.api.main\"\n",
     );
-    t.write("shared.chz", "fn util():\n    print(\"OUTER shared\")\n");
+    t.write(
+        "shared.chz",
+        "fn util() {\n    print(\"OUTER shared\")\n}\n",
+    );
     // A nested marker — the sub-package boundary the buggy resolver stopped at for imports.
     t.write("services/chezzi.toml", "[project]\n");
     t.write(
         "services/shared.chz",
-        "fn util():\n    print(\"INNER shared\")\n",
+        "fn util() {\n    print(\"INNER shared\")\n}\n",
     );
     t.write(
         "services/api/main.chz",
-        "import shared\n\nfn main():\n    shared.util()\n\nmain()\n",
+        "import shared\n\nfn main() {\n    shared.util()\n}\n\nmain()\n",
     );
     t
 }
@@ -114,10 +117,10 @@ fn single_root() -> TmpDir {
     t.write("chezzi.toml", "[project]\nentrypoint = \"src.main\"\n");
     t.write(
         "src/main.chz",
-        "import greet\n\nfn main():\n    greet.hello()\n\nmain()\n",
+        "import greet\n\nfn main() {\n    greet.hello()\n}\n\nmain()\n",
     );
     // Root-relative import: `import greet` resolves to <root>/greet.chz.
-    t.write("greet.chz", "fn hello():\n    print(\"greetings\")\n");
+    t.write("greet.chz", "fn hello() {\n    print(\"greetings\")\n}\n");
     // A marker-free subdir: walking up from here must find the SAME (only) manifest.
     std::fs::create_dir_all(t.0.join("sub/deeper")).unwrap();
     t
@@ -163,7 +166,7 @@ fn witness_taking_manifest_entrypoint_is_refused_with_its_reason() {
     t.write("chezzi.toml", "[project]\nentrypoint = \"src.main:main\"\n");
     t.write(
         "src/main.chz",
-        "protocol Default:\n    fn default() -> Self\nstruct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(5)\nfn main[T: Default]():\n    print(T.default())\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter {\n    n: int\n    fn default() -> Counter {\n        return Counter(5)\n    }\n}\nfn main[T: Default]() {\n    print(T.default())\n}\n",
     );
 
     let (stdout, stderr, ok) = run(&t.0, &["run"]);
@@ -178,7 +181,7 @@ fn witness_taking_manifest_entrypoint_is_refused_with_its_reason() {
     );
 
     // The same shape WITHOUT a static-carrying bound still runs: only the witness is refused.
-    t.write("src/main.chz", "fn main[T]():\n    print(\"ran\")\n");
+    t.write("src/main.chz", "fn main[T]() {\n    print(\"ran\")\n}\n");
     let (stdout, stderr, ok) = run(&t.0, &["run"]);
     assert!(
         ok,
@@ -193,7 +196,7 @@ fn witness_taking_manifest_entrypoint_is_refused_with_its_reason() {
     // entrypoint gate — which is about a call that does not happen here — must not fire.
     t.write(
         "src/main.chz",
-        "protocol Default:\n    fn default() -> Self\nstruct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(5)\nfn main[T: Default]():\n    print(T.default())\nprint(\"top\")\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter {\n    n: int\n    fn default() -> Counter {\n        return Counter(5)\n    }\n}\nfn main[T: Default]() {\n    print(T.default())\n}\nprint(\"top\")\n",
     );
     let (stdout, stderr, ok) = run(&t.0, &["run", "src/main.chz"]);
     assert!(ok, "explicit file run; stderr:\n{stderr}");
@@ -213,7 +216,7 @@ fn witness_taking_manifest_entrypoint_is_refused_with_its_reason() {
 fn a_manifest_entrypoint_taking_arguments_is_refused_at_check_time() {
     let t = TmpDir::new();
     t.write("chezzi.toml", "[project]\nentrypoint = \"src.main:main\"\n");
-    t.write("src/main.chz", "fn main(a: int):\n    print(a)\n");
+    t.write("src/main.chz", "fn main(a: int) {\n    print(a)\n}\n");
 
     let (stdout, stderr, ok) = run(&t.0, &["check", "src/main.chz"]);
     assert!(!ok, "check must refuse it; stdout:\n{stdout}");
@@ -229,7 +232,7 @@ fn a_manifest_entrypoint_taking_arguments_is_refused_at_check_time() {
         "the startup arity error must be pre-empted; stderr:\n{stderr}"
     );
     // A nullary entrypoint is untouched.
-    t.write("src/main.chz", "fn main():\n    print(\"ran\")\n");
+    t.write("src/main.chz", "fn main() {\n    print(\"ran\")\n}\n");
     let (stdout, stderr, ok) = run(&t.0, &["run"]);
     assert!(ok, "stderr:\n{stderr}");
     assert!(stdout.contains("ran"), "stdout:\n{stdout}");
@@ -247,7 +250,7 @@ fn a_witness_taking_manifest_entrypoint_is_refused_by_check_too() {
     t.write("chezzi.toml", "[project]\nentrypoint = \"src.main:main\"\n");
     t.write(
         "src/main.chz",
-        "protocol Default:\n    fn default() -> Self\nstruct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(5)\nfn main[T: Default]():\n    print(T.default())\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter {\n    n: int\n    fn default() -> Counter {\n        return Counter(5)\n    }\n}\nfn main[T: Default]() {\n    print(T.default())\n}\n",
     );
 
     let (stdout, stderr, ok) = run(&t.0, &["check", "src/main.chz"]);
@@ -261,7 +264,7 @@ fn a_witness_taking_manifest_entrypoint_is_refused_by_check_too() {
     // A file that is NOT the manifest entrypoint keeps every generic position it had.
     t.write(
         "src/other.chz",
-        "protocol Default:\n    fn default() -> Self\nstruct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(5)\nfn main[T: Default]():\n    print(T.default())\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter {\n    n: int\n    fn default() -> Counter {\n        return Counter(5)\n    }\n}\nfn main[T: Default]() {\n    print(T.default())\n}\n",
     );
     let (stdout, stderr, ok) = run(&t.0, &["check", "src/other.chz"]);
     assert!(
@@ -280,15 +283,15 @@ fn a_shared_modules_warning_prints_once_per_test_run() {
     // The W8-2 discarded-carrier warning: a `Result` dropped inside a fn body.
     t.write(
         "lib.chz",
-        "fn g() -> int!Error:\n    return ?1\nfn helper():\n    g()\n",
+        "fn g() -> int!Error {\n    return ?1\n}\nfn helper() {\n    g()\n}\n",
     );
     t.write(
         "a_test.chz",
-        "import lib\n\ntest fn a():\n    assert true\n",
+        "import lib\n\ntest fn a() {\n    assert true\n}\n",
     );
     t.write(
         "b_test.chz",
-        "import lib\n\ntest fn b():\n    assert true\n",
+        "import lib\n\ntest fn b() {\n    assert true\n}\n",
     );
 
     let (stdout, stderr, ok) = run(&t.0, &["test", "."]);
@@ -369,7 +372,7 @@ fn manifest_entrypoint_err_reports_the_entry_file() {
     t.write("chezzi.toml", "[project]\nentrypoint = \"src.main:main\"\n");
     t.write(
         "src/main.chz",
-        "fn main() -> int!str:\n    return !\"main failed\"\n",
+        "fn main() -> int!str {\n    return !\"main failed\"\n}\n",
     );
     let (stdout, stderr, ok) = run(&t.0, &["run"]);
     assert!(!ok, "an Err entrypoint must fault; stdout:\n{stdout}");
@@ -389,7 +392,7 @@ fn manifest_entrypoint_err_reports_the_entry_file() {
 fn manifest_entrypoint_none_reports_the_entry_file() {
     let t = TmpDir::new();
     t.write("chezzi.toml", "[project]\nentrypoint = \"src.main:main\"\n");
-    t.write("src/main.chz", "fn main() -> int?:\n    return None\n");
+    t.write("src/main.chz", "fn main() -> int? {\n    return None\n}\n");
     let (stdout, stderr, ok) = run(&t.0, &["run"]);
     assert!(!ok, "a None entrypoint must fault; stdout:\n{stdout}");
     assert!(
@@ -410,7 +413,7 @@ fn manifest_entrypoint_frame_line_names_the_entry_file() {
     t.write("chezzi.toml", "[project]\nentrypoint = \"src.main:main\"\n");
     t.write(
         "src/main.chz",
-        "fn main() -> int:\n    xs := [1]\n    return xs[3]\n",
+        "fn main() -> int {\n    xs := [1]\n    return xs[3]\n}\n",
     );
     let (stdout, stderr, ok) = run(&t.0, &["run"]);
     assert!(
@@ -433,7 +436,7 @@ fn manifest_entrypoint_frame_line_names_the_entry_file() {
 fn a_missing_manifest_entrypoint_function_keeps_its_bare_coordinate() {
     let t = TmpDir::new();
     t.write("chezzi.toml", "[project]\nentrypoint = \"src.main:nope\"\n");
-    t.write("src/main.chz", "fn main() -> int:\n    return 1\n");
+    t.write("src/main.chz", "fn main() -> int {\n    return 1\n}\n");
     let (stdout, stderr, ok) = run(&t.0, &["run"]);
     assert!(
         !ok,
@@ -479,7 +482,7 @@ fn a_missing_manifest_entrypoint_is_refused_by_check_and_run() {
     t.write("chezzi.toml", "[project]\nentrypoint = \"src.main:nope\"\n");
     t.write(
         "src/main.chz",
-        "print(\"TOP RAN\")\nfn main():\n    print(\"main ran\")\n",
+        "print(\"TOP RAN\")\nfn main() {\n    print(\"main ran\")\n}\n",
     );
     let (stdout, stderr, ok) = run(&t.0, &["check", "src/main.chz"]);
     let all = format!("{stdout}{stderr}");
@@ -505,7 +508,7 @@ fn a_manifest_entrypoint_bound_by_a_let_or_an_import_still_runs() {
     t.write("chezzi.toml", "[project]\nentrypoint = \"src.main:main\"\n");
     t.write(
         "src/main.chz",
-        "fn helper():\n    print(\"helper ran\")\nmain := helper\n",
+        "fn helper() {\n    print(\"helper ran\")\n}\nmain := helper\n",
     );
     let (stdout, stderr, ok) = run(&t.0, &["run"]);
     assert!(ok, "a let-bound entrypoint must run; stderr:\n{stderr}");
@@ -513,7 +516,7 @@ fn a_manifest_entrypoint_bound_by_a_let_or_an_import_still_runs() {
 
     let t = TmpDir::new();
     t.write("chezzi.toml", "[project]\nentrypoint = \"src.main:main\"\n");
-    t.write("src/lib.chz", "fn main():\n    print(\"lib main\")\n");
+    t.write("src/lib.chz", "fn main() {\n    print(\"lib main\")\n}\n");
     t.write("src/main.chz", "import main from src.lib\n");
     let (stdout, stderr, ok) = run(&t.0, &["run"]);
     assert!(ok, "an import-bound entrypoint must run; stderr:\n{stderr}");

@@ -1,4 +1,6 @@
 # rule: whileStmt, assignStmt
-fn main():
-    while cond:
+fn main() {
+    while cond {
         cond = step()
+    }
+}

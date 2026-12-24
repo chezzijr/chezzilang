@@ -241,7 +241,7 @@ fn hover_fn_decl_name_round_trip() {
     // the call-site hover.
     send(
         &mut stdin,
-        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_hover_fn.chz","languageId":"chezzi","version":1,"text":"fn foo(bar: int) -> int:\n    return bar\n"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_hover_fn.chz","languageId":"chezzi","version":1,"text":"fn foo(bar: int) -> int {\n    return bar\n}\n"}}}"#,
     );
     send(
         &mut stdin,
@@ -281,7 +281,7 @@ fn hover_enum_variant_decl_name_round_trip() {
     // matching the use-site hover (`fn(int) -> Col`).
     send(
         &mut stdin,
-        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_hover_variant.chz","languageId":"chezzi","version":1,"text":"enum Col:\n    Val(int)\n"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_hover_variant.chz","languageId":"chezzi","version":1,"text":"enum Col {\n    Val(int)\n}\n"}}}"#,
     );
     send(
         &mut stdin,

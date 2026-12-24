@@ -10,22 +10,24 @@ import std.concurrency
 import std.time
 import ConcurrentList, ConcurrentSet from std.concurrency.collection
 
-test fn push_and_add_on_a_100k_container_do_not_copy_it():
+test fn push_and_add_on_a_100k_container_do_not_copy_it() {
     xs: List[int] = []
     st: Set[int] = Set[int]()
     i := 0
-    while i < 100000:
+    while i < 100000 {
         xs.push(i)
         st.insert(i)
         i = i + 1
+    }
     cl := ConcurrentList(concurrency.RwShared(xs))
     cs := ConcurrentSet(concurrency.RwShared(st))
 
     t0 := time.now_ms()
     i = 0
-    while i < 200:
+    while i < 200 {
         cl.push(100000 + i)
         i = i + 1
+    }
     push_ms := time.now_ms() - t0
     assert push_ms < 300, "200 push calls on a 100k list took {push_ms} ms; the bound is 300 ms (a whole-value write measured 1465 ms)"
     assert cl.len() == 100200
@@ -33,9 +35,10 @@ test fn push_and_add_on_a_100k_container_do_not_copy_it():
 
     t1 := time.now_ms()
     i = 0
-    while i < 200:
+    while i < 200 {
         cs.insert(100000 + i)
         i = i + 1
+    }
     add_ms := time.now_ms() - t1
     assert add_ms < 300, "200 add calls on a 100k set took {add_ms} ms; the bound is 300 ms (a whole-value write measured 3547 ms)"
     assert cs.len() == 100200
@@ -44,11 +47,14 @@ test fn push_and_add_on_a_100k_container_do_not_copy_it():
     t2 := time.now_ms()
     i = 0
     hits := 0
-    while i < 200:
-        match cl.at(i * 400):
-            ?v: hits = hits + v - i * 400 + 1
-            None: pass
+    while i < 200 {
+        match cl.at(i * 400) {
+            ?v { hits = hits + v - i * 400 + 1 }
+            None {}
+        }
         i = i + 1
+    }
     at_ms := time.now_ms() - t2
     assert at_ms < 300, "200 at calls on a 100k list took {at_ms} ms; the bound is 300 ms"
     assert hits == 200
+}

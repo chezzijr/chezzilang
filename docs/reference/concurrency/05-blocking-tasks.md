@@ -174,21 +174,25 @@ box holds one value behind its guard (M3.3). Nothing that a task gets is a copy.
 > race is the program's bug (Go).
 
 ```chezzi
-fn fill(m: Map[int, int], done: Channel[int]):
+fn fill(m: Map[int, int], done: Channel[int]) {
     m[2] = 2
     done.send(1)
+}
 
-fn main():
+fn main() {
     xs: Map[int, int] = {}
     n := 0
     done := Channel[int](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             _ := done.recv()     # the channel orders the two writes to xs
             xs[1] = 1
             n = 5
+        }
         spawn fill(xs, done)
+    }
     print(xs.len(), n)       # 2 5, as in Go (no race under go run -race)
+}
 main()
 ```
 
@@ -212,8 +216,9 @@ its argument. The parent reads it after the join:
 
 ```chezzi
 c := Counter(0)              # struct Counter: n: int, fn bump(self): self.n += 1
-parallel:
+parallel {
     spawn c.bump()
+}
 print(c.n)                   # 1
 ```
 
@@ -238,9 +243,10 @@ A `spawn` that is not directly in a `parallel:` block ([§3](01-model.md#nursery
 ```chezzi
 import std.time
 
-fn tick():
+fn tick() {
     defer print("never printed")
     time.sleep_ms(2000)
+}
 
 spawn tick()
 time.sleep_ms(50)
@@ -299,16 +305,19 @@ member of `std.concurrency`:
 import std.cancel
 import Executor from std.concurrency.executor
 
-fn work(_: cancel.Token) -> int:
+fn work(_: cancel.Token) -> int {
     return 7
+}
 
-fn main():
+fn main() {
     ex := Executor.new(4)                  # four worker daemons
     defer ex.shutdown()                    # the pool's lifetime is a scope YOU pick
     t := ex.submit(work)                   # queued; the Task comes back at once
-    match t.get():
+    match t.get() {
         ?v: print(v)
         !e: print("job failed: {e.error()}")
+    }
+}
 ```
 
 | Member | Behaviour |
@@ -374,9 +383,9 @@ the shape to know:
 
 ```chezzi
 ex := Executor.new(1)
-outer := ex.submit(fn(_):
+outer := ex.submit(fn(_) {
     inner := ex.submit(fn(_): 1)
-    return inner.get())
+    return inner.get() })
 outer.get()      # deadlock: every task is blocked, rc=1; the listing names both jobs
 ```
 

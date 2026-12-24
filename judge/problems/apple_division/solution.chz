@@ -3,38 +3,48 @@
 import std.io
 import std.math
 
-fn read_tokens() -> List[str]:
+fn read_tokens() -> List[str] {
     text := ""
-    while true:
-        match io.read_line():
-            ?l: text = text + l + " "
-            None:    break
+    while true {
+        match io.read_line() {
+            ?l { text = text + l + " " }
+            None { break }
+        }
+    }
     toks: List[str] = []
-    for t in text.split(" "):
+    for t in text.split(" ") {
         s := t.trim()
-        if s != "":
+        if s != "" {
             toks.push(s)
+        }
+    }
     return toks
+}
 
 # Walk the include/exclude tree; at a leaf the difference is |total - 2*chosen|.
-fn best_diff(w: List[int], n: int, total: int, i: int, chosen: int) -> int:
-    if i == n:
+fn best_diff(w: List[int], n: int, total: int, i: int, chosen: int) -> int {
+    if i == n {
         return math.abs(total - 2 * chosen)
+    }
     take := best_diff(w, n, total, i + 1, chosen + w[i])
     skip := best_diff(w, n, total, i + 1, chosen)
-    if take < skip:
+    if take < skip {
         return take
+    }
     return skip
+}
 
-fn main():
+fn main() {
     toks := read_tokens()
     n := toks[0].to_int() ?? panic("input is not an int")
     w: List[int] = []
     total := 0
-    for i in 0..n:
+    for i in 0..n {
         v := toks[1 + i].to_int() ?? panic("input is not an int")
         w.push(v)
         total = total + v
+    }
     io.print("{best_diff(w, n, total, 0, 0)}")
+}
 
 main()

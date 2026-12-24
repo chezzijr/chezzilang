@@ -2,10 +2,11 @@
 # `x = x OP v`. Arithmetic forms (`*= /= %=`) are numeric; bitwise/shift forms (`&= |= ^= <<= >>=`)
 # are int-only. They work on variables, list elements, struct fields, and map values.
 
-struct Counter:
+struct Counter {
     n: int
+}
 
-fn main():
+fn main() {
     # Variable targets — arithmetic.
     x := 100
     x *= 3          # 300
@@ -39,5 +40,6 @@ fn main():
     m["hits"] |= 4  # 14
     m["hits"] *= 2  # 28
     print(m["hits"])
+}
 
 main()

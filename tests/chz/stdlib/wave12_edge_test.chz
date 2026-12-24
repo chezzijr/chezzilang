@@ -9,16 +9,17 @@ import std.duration
 
 # W12-18a: to_int on a well-formed, out-of-range numeral must say WHY (out of range), not the
 # generic "cannot parse" it gives for malformed input.
-test fn to_int_overflow_says_out_of_range_not_cannot_parse():
+test fn to_int_overflow_says_out_of_range_not_cannot_parse() {
     r := "9223372036854775808".to_int()
     assert r == !"to_int: '9223372036854775808' is out of range for int", "{r}"
+}
 
 # W12-19: a single-line hole's `#` comments out its own closing `}` and is a compile error — pinned
 # in src/checker/tests.rs (hash_comment_in_a_hole_runs_to_the_real_end_of_line) because a compile
 # error aborts the whole test file and `recover:` cannot catch it. Here we pin only the accepted
 # neighbours: a `#` inside a nested string or a format spec, and a multi-line hole's comment ending
 # at the real line break.
-test fn hash_in_a_hole_keeps_its_accepted_neighbours():
+test fn hash_in_a_hole_keeps_its_accepted_neighbours() {
     d := {"#": 1}
     assert "{'#'}" == "#"
     assert "{d['#']}" == "1"
@@ -27,41 +28,49 @@ test fn hash_in_a_hole_keeps_its_accepted_neighbours():
     x := 1
     assert """{x # note: y
 }""" == "1"
+}
 
 # W12-20a: stringify's depth cap must match parse's, so stringify's own output always round-trips
 # through parse. Build a tree 2001 array-levels deep (parse's own cutoff -- `parse_past_depth_limit`
 # in json_test.chz rejects a 2001-deep document); stringify must refuse it too, not accept it.
-test fn stringify_depth_cap_matches_parse():
+test fn stringify_depth_cap_matches_parse() {
     j := json.Json.Arr([])
     i := 1
-    while i < 2001:
+    while i < 2001 {
         j = json.Json.Arr([j])
         i += 1
+    }
     r := recover: json.stringify(j)
-    match r:
-        ?_: assert false, "stringify accepted a tree one level past parse's own MAX_NEST_DEPTH"
-        !e: assert e.error() == "json.stringify: exceeded max depth"
+    match r {
+        ?_ { assert false, "stringify accepted a tree one level past parse's own MAX_NEST_DEPTH" }
+        !e { assert e.error() == "json.stringify: exceeded max depth" }
+    }
+}
 
 # W12-20a: at exactly parse's own cutoff, stringify must accept AND the output must parse back.
-test fn stringify_at_the_depth_cap_parses_back():
+test fn stringify_at_the_depth_cap_parses_back() {
     j := json.Json.Arr([])
     i := 1
-    while i < 2000:
+    while i < 2000 {
         j = json.Json.Arr([j])
         i += 1
+    }
     t := json.stringify(j)
-    match json.parse(t):
-        ?_: assert true
-        !e: assert false, "stringify output must parse: " + e.error()
+    match json.parse(t) {
+        ?_ { assert true }
+        !e { assert false, "stringify output must parse: " + e.error() }
+    }
+}
 
 # W12-20b: csv.parse follows Go's encoding/csv record-separator set (CRLF or LF); a lone CR is
 # ordinary field data, not a record break.
-test fn csv_lone_cr_is_field_data_not_a_record_break():
+test fn csv_lone_cr_is_field_data_not_a_record_break() {
     assert csv.parse("a\rb") == [["a\rb"]], "expected a single field with a literal CR"
+}
 
 # W12-20b: the lone-CR neighbours match Go's encoding/csv, and the round-trip through format stays
 # total for a CR-bearing field.
-test fn csv_lone_cr_neighbours_match_go():
+test fn csv_lone_cr_neighbours_match_go() {
     assert csv.parse("a\r") == [["a"]]
     assert csv.parse("a\r\r\n") == [["a\r"]]
     assert csv.parse("a,\rb") == [["a", "\rb"]]
@@ -69,43 +78,55 @@ test fn csv_lone_cr_neighbours_match_go():
     assert csv.parse("\r") == [[]]
     rows := [["a\rb", "c"], ["x\r", "\ry"]]
     assert csv.parse(csv.format(rows)) == rows
+}
 
 # W12-20c: `${}` (an empty capture-group name) is malformed and stays literal text, matching Go's
 # ReplaceAllString("12 34", "${}") -> "${} ${}", not an error.
-test fn regex_dollar_brace_empty_name_stays_literal_like_go():
+test fn regex_dollar_brace_empty_name_stays_literal_like_go() {
     r := regex.replace_all(r"(\d+)", "12 34", r"${}")
-    match r:
-        ?v: assert v == "${{}} ${{}}", v
-        !e: assert false, e.error()
+    match r {
+        ?v { assert v == "${{}} ${{}}", v }
+        !e { assert false, e.error() }
+    }
+}
 
 # W12-20d: the magnitude of a duration literal is parsed UNSIGNED before the sign is applied, so
 # i64::MIN milliseconds (whose magnitude alone overflows a signed i64) must parse, matching its own
 # round-trip through `to_string`.
-test fn duration_parse_accepts_i64_min_millis():
+test fn duration_parse_accepts_i64_min_millis() {
     r := duration.parse("-9223372036854775808ms")
-    match r:
-        ?g: assert g.as_millis() == -9223372036854775808
-        !e: assert false, "i64::MIN ms must parse: " + e.error()
+    match r {
+        ?g { assert g.as_millis() == -9223372036854775808 }
+        !e { assert false, "i64::MIN ms must parse: " + e.error() }
+    }
+}
 
 # W12-20d: the negative edge's neighbours — one past i64::MIN in either direction Errs, the fraction
 # path and a multi-group sum both reach i64::MIN, and the pre-existing overflow guard on the
 # opposite unit still fires.
-test fn duration_parse_negative_edge_neighbours():
-    match duration.parse("9223372036854775808ms"):
-        ?_: assert false, "one past i64::MAX ms must Err"
-        !_: assert true
-    match duration.parse("-9223372036854775809ms"):
-        ?_: assert false, "one past i64::MIN ms must Err"
-        !_: assert true
-    match duration.parse("-9223372036854775.808s"):
-        ?g: assert g.as_millis() == -9223372036854775807 - 1
-        !e: assert false, e.error()
-    match duration.parse("-9223372036854775807ms1ms"):
-        ?g: assert g.as_millis() == -9223372036854775807 - 1
-        !e: assert false, e.error()
-    match duration.parse("-9223372036854775807ms2ms"):
-        ?_: assert false, "a multi-group sum one past i64::MIN must Err"
-        !_: assert true
-    match duration.parse("-2562047788015.9h"):
-        ?_: assert false, "the pre-existing overflow guard must still fire"
-        !_: assert true
+test fn duration_parse_negative_edge_neighbours() {
+    match duration.parse("9223372036854775808ms") {
+        ?_ { assert false, "one past i64::MAX ms must Err" }
+        !_ { assert true }
+    }
+    match duration.parse("-9223372036854775809ms") {
+        ?_ { assert false, "one past i64::MIN ms must Err" }
+        !_ { assert true }
+    }
+    match duration.parse("-9223372036854775.808s") {
+        ?g { assert g.as_millis() == -9223372036854775807 - 1 }
+        !e { assert false, e.error() }
+    }
+    match duration.parse("-9223372036854775807ms1ms") {
+        ?g { assert g.as_millis() == -9223372036854775807 - 1 }
+        !e { assert false, e.error() }
+    }
+    match duration.parse("-9223372036854775807ms2ms") {
+        ?_ { assert false, "a multi-group sum one past i64::MIN must Err" }
+        !_ { assert true }
+    }
+    match duration.parse("-2562047788015.9h") {
+        ?_ { assert false, "the pre-existing overflow guard must still fire" }
+        !_ { assert true }
+    }
+}

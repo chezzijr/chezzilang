@@ -3,29 +3,36 @@
 # type-erased — the parameters matter only to the checker; at runtime a `Pair[int, str]` is just
 # an ordinary struct value.
 
-struct Pair[A, B]:
+struct Pair[A, B] {
     first: A
     second: B
 
-    fn left(self) -> A:
+    fn left(self) -> A {
         return self.first
+    }
 
-    fn right(self) -> B:
+    fn right(self) -> B {
         return self.second
+    }
+}
 
-struct Stack[T]:
+struct Stack[T] {
     items: List[T]
 
-    fn push(self, x: T):
+    fn push(self, x: T) {
         self.items.push(x)
+    }
 
-    fn pop(self) -> T:
+    fn pop(self) -> T {
         n := self.items.len()
         v := self.items[n - 1]
         return v
+    }
 
-    fn size(self) -> int:
+    fn size(self) -> int {
         return self.items.len()
+    }
+}
 
 # construction infers A=int, B=str
 p := Pair(42, "hello")

@@ -5,33 +5,41 @@
 
 # A generic box whose `top()` is conditional on `T: Comparable`.
 import Comparable from std.cmp
-struct Box[T]:
+struct Box[T] {
     val: T
-    fn top(self) -> T where T: Comparable:
+    fn top(self) -> T where T: Comparable {
         return self.val
+    }
 
     # A conditional method whose BODY actually USES the receiver bound (`<` needs Comparable) —
     # the motivating case (Rust's `impl<T: Ord> Box<T> { fn max ... }`). The `where T: Comparable`
     # puts the bound in scope on the enclosing `T` for the body, so `self.val < other` type-checks.
-    fn max2(self, other: T) -> T where T: Comparable:
-        if self.val < other:
+    fn max2(self, other: T) -> T where T: Comparable {
+        if self.val < other {
             return other
+        }
         return self.val
+    }
+}
 
 # A generic enum whose `peek()` is conditional on `T: Comparable`.
-enum Opt[T]:
+enum Opt[T] {
     Some(T)
     Nothing
-    fn peek(self) -> int where T: Comparable:
+    fn peek(self) -> int where T: Comparable {
         return 1
+    }
+}
 
 # A generic one-field struct whose `first()` is conditional on `T: Comparable`.
-struct Stack[T]:
+struct Stack[T] {
     items: List[T]
-    fn first(self) -> T where T: Comparable:
+    fn first(self) -> T where T: Comparable {
         return self.items[0]
+    }
+}
 
-fn main():
+fn main() {
     b := Box(5)
     print(b.top())              # 5
 
@@ -46,5 +54,6 @@ fn main():
 
     s := Stack([10, 20, 30])
     print(s.first())            # 10
+}
 
 main()

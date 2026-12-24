@@ -14,24 +14,28 @@
 # `golden_channel_block_chz_matches_expected` sees "consumer: waiting/got/got" as one block ahead
 # of "producer: send/send". See concurrency.md §"Output ordering".
 
-fn consumer(ch: Channel[int]):
+fn consumer(ch: Channel[int]) {
     print("consumer: waiting")
     a := ch.recv()
     print("consumer: got {a}")
     b := ch.recv()
     print("consumer: got {b}")
+}
 
-fn producer(ch: Channel[int]):
+fn producer(ch: Channel[int]) {
     print("producer: send 1")
     ch.send(1)
     print("producer: send 2")
     ch.send(2)
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn consumer(ch)       # parks on the empty channel unless a value is already queued
         spawn producer(ch)       # its sends never wait; each one wakes a parked consumer
+    }
     print("done")
+}
 
 main()

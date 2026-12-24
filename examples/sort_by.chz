@@ -13,5 +13,6 @@ print(words)
 # Top-N by a tuple field: (word, count) pairs ranked by count, descending.
 pairs := [("apple", 3), ("pear", 7), ("fig", 1), ("kiwi", 7)]
 pairs.sort_by(fn(a: (str, int), b: (str, int)) -> int: b.1 - a.1)
-for p in pairs:
+for p in pairs {
     print("{p.0}: {p.1}")
+}

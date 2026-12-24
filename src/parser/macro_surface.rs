@@ -1,4 +1,4 @@
-//! Parser: the macro surface — attributes (`@macro`, `@generated_by(m)`), `@quote:` bodies,
+//! Parser: the macro surface — attributes (`@macro`, `@generated_by(m)`), `@quote` bodies,
 //! `$(…)` / `$(xs...)` / `$name` holes and `@name(…)` expression calls.
 //! M1 parses the shape only: nothing here is resolved, expanded or lowered.
 //! `super::*` is the parent module.
@@ -23,7 +23,7 @@ impl Parser {
     /// attribute ends its line (the next token is a line end). `None` when the cursor is not an
     /// attribute or the `@…` runs on into an expression.
     ///
-    /// Line-scoped by design: `@quote:` has a `:` next and `@twice(1 + 2)` continues an expression,
+    /// Line-scoped by design: `@quote` has a `:` or a `{` next and `@twice(1 + 2)` continues an expression,
     /// so neither is mistaken for an attribute.
     fn attribute_end_at(&self, start: usize) -> Option<usize> {
         let kind_at = |i: usize| self.toks.get(i).map(|t| &t.kind);
@@ -47,7 +47,7 @@ impl Parser {
                         continue;
                     }
                     // An attribute's arguments stay on one line.
-                    Some(Token::Newline | Token::Indent | Token::Dedent | Token::Eof) | None => {
+                    Some(Token::Newline | Token::Eof) | None => {
                         return None;
                     }
                     Some(_) => {}
@@ -56,7 +56,7 @@ impl Parser {
             }
         }
         match kind_at(i) {
-            Some(Token::Newline | Token::Dedent | Token::Eof) => Some(i),
+            Some(Token::Newline | Token::Eof) => Some(i),
             _ => None,
         }
     }
@@ -125,7 +125,7 @@ impl Parser {
         Ok(attrs)
     }
 
-    /// The `@…` at the cursor, already consumed by `parse_primary`. `@quote:` opens a quote;
+    /// The `@…` at the cursor, already consumed by `parse_primary`. `@quote` opens a quote;
     /// `@name(args…)` is a macro call.
     pub(super) fn parse_macro_or_quote(&mut self, span: Span) -> PResult<ExprKind> {
         let name_span = self.cur_span();
@@ -162,14 +162,31 @@ impl Parser {
         })
     }
 
-    /// The body of `@quote:`, with the `:` current. Enters quote mode for the duration, so `$(…)`
-    /// and `$name` holes are legal and a nested quote is rejected. The body is a statement list: an
-    /// inline quote is its one expression statement, an indented quote is the member shorthands the
-    /// statement grammar can spell (a nested `fn`; field/item members arrive with M2's grammar).
+    /// The body of `@quote`, a `{ … }` block or `:` and one expression, with its `{` or `:` current.
+    /// Enters quote mode for the duration, so `$(…)` and `$name` holes are legal and a nested quote
+    /// is rejected. The body is a statement list: the expression form is its one expression
+    /// statement, a block is the member shorthands the statement grammar can spell (a nested `fn`;
+    /// field/item members arrive with M2's grammar).
     fn parse_quote_body(&mut self, span: Span) -> PResult<Quote> {
-        self.expect(&Token::Colon)?;
         self.quote_depth += 1;
-        let body = self.with_source(Self::parse_block_after_colon);
+        let body = if self.eat(&Token::Colon) {
+            self.with_source(|p| {
+                let (at, start) = (p.cur_span(), p.cur_start());
+                let value = p.parse_colon_value(ValueSite::Stmt)?;
+                p.note_stmt(at, start);
+                Ok(vec![Stmt {
+                    kind: StmtKind::Expr(value),
+                    span: at,
+                }])
+            })
+        } else {
+            self.open_block()?;
+            let body = self.with_block_source(Self::parse_block_stmts);
+            if body.is_ok() {
+                self.expect(&Token::BlockClose)?;
+            }
+            body
+        };
         self.quote_depth -= 1;
         let (body, source) = body?;
         Ok(Quote {
@@ -229,6 +246,23 @@ impl Parser {
         &mut self,
         parse: impl FnOnce(&mut Self) -> PResult<T>,
     ) -> PResult<(T, Option<SourceText>)> {
+        self.with_text(false, parse)
+    }
+
+    /// [`Self::with_source`] for the lines of a block: the indentation they share is no part of the
+    /// text.
+    fn with_block_source<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> PResult<T>,
+    ) -> PResult<(T, Option<SourceText>)> {
+        self.with_text(true, parse)
+    }
+
+    fn with_text<T>(
+        &mut self,
+        lines: bool,
+        parse: impl FnOnce(&mut Self) -> PResult<T>,
+    ) -> PResult<(T, Option<SourceText>)> {
         if self.source.is_none() {
             return Ok((parse(self)?, None));
         }
@@ -239,7 +273,7 @@ impl Parser {
         let result = parse(self);
         self.recorded.open -= 1;
         let source = match &result {
-            Ok(_) => self.cut_source(first, marks),
+            Ok(_) => self.cut_source(first, lines, marks),
             Err(_) => None,
         };
         if self.recorded.open == 0 {
@@ -249,14 +283,17 @@ impl Parser {
     }
 
     /// The text of the tokens from `first` to the cursor, with what was recorded since `marks`.
-    fn cut_source(&self, first: usize, marks: (usize, usize, usize)) -> Option<SourceText> {
+    fn cut_source(
+        &self,
+        first: usize,
+        lines: bool,
+        marks: (usize, usize, usize),
+    ) -> Option<SourceText> {
         let chars = self.source.as_ref()?;
         let toks = &self.toks[first..self.pos];
         let lead = toks.iter().find(|t| !t.is_layout())?;
         let (start, end) = (lead.start as usize, self.read_end() as usize);
-        // Only an indented block starts with a line end.
-        let indented = toks[0].kind == Token::Newline;
-        let width = lead.indent.filter(|_| indented).unwrap_or(0) as usize;
+        let width = lead.indent.filter(|_| lines).unwrap_or(0) as usize;
         let mut text = String::with_capacity(end - start);
         // Each cut: the first char kept after it, and how many chars all cuts so far removed.
         let mut cuts: Vec<(usize, usize)> = Vec::new();
@@ -310,7 +347,7 @@ impl Parser {
     pub(super) fn parse_quote_hole(&mut self, span: Span) -> PResult<ExprKind> {
         if self.quote_depth == 0 {
             return Err(ParseError {
-                message: "a `$` hole is only allowed inside an `@quote:` body".to_string(),
+                message: "a `$` hole is only allowed inside an `@quote` body".to_string(),
                 span,
             });
         }

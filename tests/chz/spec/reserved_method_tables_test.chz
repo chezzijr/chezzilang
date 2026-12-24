@@ -8,7 +8,7 @@
 
 # ---- Channel: send / recv / len / cap ----
 
-test fn channel_send_recv_len_cap():
+test fn channel_send_recv_len_cap() {
     ch := Channel[int]()
     assert ch.cap() == -1, "unbounded channel cap is -1"
     ch.send(1)
@@ -17,55 +17,66 @@ test fn channel_send_recv_len_cap():
     assert ch.recv() == ?1
     assert ch.recv() == ?2
     assert ch.len() == 0
+}
 
 # ---- Channel: try_send / try_recv ----
 
-test fn channel_try_send_try_recv():
+test fn channel_try_send_try_recv() {
     ch := Channel[int]()
     assert ch.try_send(10) == true, "unbounded try_send always succeeds"
-    match ch.try_recv():
-        ?v: assert v == 10
-        None: assert false, "queued value must be Some"
-    match ch.try_recv():
-        ?_: assert false, "empty channel try_recv is None"
-        None: assert true
+    match ch.try_recv() {
+        ?v { assert v == 10 }
+        None { assert false, "queued value must be Some" }
+    }
+    match ch.try_recv() {
+        ?_ { assert false, "empty channel try_recv is None" }
+        None { assert true }
+    }
+}
 
 # ---- Channel: close + for-drain ----
 
-test fn channel_close_drain():
+test fn channel_close_drain() {
     ch := Channel[int]()
     ch.send(1)
     ch.send(2)
     ch.close()
     total := 0
-    for v in ch:
+    for v in ch {
         total = total + v
+    }
     assert total == 3, "for-drain after close yields every queued value"
+}
 
 # ---- Channel: trip (permanent ready latch) ----
 
-test fn channel_trip():
+test fn channel_trip() {
     ch := Channel[bool]()   # trip() is `where T: bool` — the level-trigger latch only delivers `true`
     ch.trip()
-    match ch.try_recv():
-        ?v: assert v, "a tripped channel delivers true"
-        None: assert false, "a tripped channel reports ready forever"
+    match ch.try_recv() {
+        ?v { assert v, "a tripped channel delivers true" }
+        None { assert false, "a tripped channel reports ready forever" }
+    }
+}
 
 # ---- str: representative methods (len / upper / split / replace / to_int / message) ----
 
-test fn str_methods():
+test fn str_methods() {
     assert "hello".len() == 5
     assert "hi".upper() == "HI"
     assert "a,b,c".split(",") == ["a", "b", "c"]
     assert "foobar".replace("o", "0") == "f00bar"
-    match "42".to_int():
-        ?n: assert n == 42
-        !_: assert false, "valid int parses"
-    match "nope".to_int():
-        ?_: assert false, "bad int is an error"
-        !e: assert e == "to_int: cannot parse 'nope' as int"
+    match "42".to_int() {
+        ?n { assert n == 42 }
+        !_ { assert false, "valid int parses" }
+    }
+    match "nope".to_int() {
+        ?_ { assert false, "bad int is an error" }
+        !e { assert e == "to_int: cannot parse 'nope' as int" }
+    }
+}
 
-test fn str_count_empty_sub():
+test fn str_count_empty_sub() {
     # Python/Go: count("") == codepoint-len + 1 (CPython).
     assert "abc".count("") == 4
     assert "".count("") == 1
@@ -73,52 +84,63 @@ test fn str_count_empty_sub():
     # non-empty controls unchanged.
     assert "aaa".count("aa") == 1
     assert "abc".count("b") == 1
+}
 
-test fn str_split_empty_sep_faults():
+test fn str_split_empty_sep_faults() {
     # Python raises on an empty sep.
     r := recover: "abc".split("")
-    match r:
-        ?_: assert false, "empty sep must fault"
-        !e: assert e.error().contains("sep must not be empty")
+    match r {
+        ?_ { assert false, "empty sep must fault" }
+        !e { assert e.error().contains("sep must not be empty") }
+    }
     # positive controls: empty receiver stays [""], non-empty split unchanged.
     assert "a,b,c".split(",") == ["a", "b", "c"]
     assert "".split(",").len() == 1
+}
 
-test fn str_to_int_result():
-    match "7".to_int():
-        ?n: assert n == 7
-        !_: assert false, "valid parse is Ok"
-    match "x".to_int():
-        ?_: assert false, "bad parse is Err"
-        !e: assert e.error().len() > 0, "the error carries a message"
+test fn str_to_int_result() {
+    match "7".to_int() {
+        ?n { assert n == 7 }
+        !_ { assert false, "valid parse is Ok" }
+    }
+    match "x".to_int() {
+        ?_ { assert false, "bad parse is Err" }
+        !e { assert e.error().len() > 0, "the error carries a message" }
+    }
+}
 
-test fn str_message_is_error():
+test fn str_message_is_error() {
     # `str` conforms to Error: error() returns the string itself.
     assert "boom".error() == "boom"
+}
 
 # ---- bytes: decode / len ----
 
-test fn bytes_methods():
+test fn bytes_methods() {
     b := "hi".encode()
     assert b.len() == 2
     assert b.decode() == ?"hi", "encode/decode round-trip"
+}
 
 # ---- bytearray: push / pop / decode / extend (all three arg shapes) ----
 
-test fn bytearray_push_pop():
+test fn bytearray_push_pop() {
     ba := bytearray()
     ba.push(104)
     ba.push(105)
     assert ba.len() == 2
     assert ba.decode() == ?"hi"
-    match ba.pop():
-        ?n: assert n == 105
-        None: assert false, "non-empty pop is Some"
+    match ba.pop() {
+        ?n { assert n == 105 }
+        None { assert false, "non-empty pop is Some" }
+    }
+}
 
-test fn bytearray_extend_shapes():
+test fn bytearray_extend_shapes() {
     # extend accepts bytes, bytearray, or List[int] — the special-case branch preserved in the checker.
     ba := bytearray()
     ba.extend("ab".encode())          # bytes
     ba.extend(bytearray.from_iter("cd".encode()))  # bytearray
     ba.extend([101, 102])             # List[int]
     assert ba.decode() == ?"abcdef"
+}

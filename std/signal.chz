@@ -27,43 +27,56 @@ import Signal, HUP, INT, QUIT, TERM, KILL, USR1, USR2, WINCH, STOP, CONT, TSTP f
 # for the outside, so that is never a deadlock.
 #
 # Faults on an empty list, and on `KILL` and `STOP`, which no program can catch.
-fn notify(signals: List[Signal]) -> Channel[Signal]:
+fn notify(signals: List[Signal]) -> Channel[Signal] {
     asked := [s for s in signals]
-    match _signal.open(_names(asked)):
-        ?sock:
+    match _signal.open(_names(asked)) {
+        ?sock {
             ch := Channel[Signal](16)
             spawn _pump(sock, asked, ch)
             return ch
+        }
         !e: panic("signal.notify: {e.error()}")
+    }
+}
 
 # Ignore `signals`, and take them away from every channel. A child process that starts later ignores
 # them too. A signal that arrived before the call still reaches its channels. Faults as `notify` does.
-fn ignore(signals: List[Signal]):
-    match _signal.ignore(_names(signals)):
-        ?_: pass
+fn ignore(signals: List[Signal]) {
+    match _signal.ignore(_names(signals)) {
+        ?_ {}
         !e: panic("signal.ignore: {e.error()}")
+    }
+}
 
 # End `notify` and `ignore` for `signals`: each has the action that it had when the program started.
 # That is the default action, except for a signal that the parent process made the program ignore.
 # A signal that arrived before the call still reaches its channels.
-fn reset(signals: List[Signal]):
+fn reset(signals: List[Signal]) {
     _signal.reset(_names(signals))
+}
 
 # Send `s` to the process `pid`. An error when there is no such process, when the user may not signal
 # it, or when `pid` is not positive (the OS takes such a number as a group of processes).
-fn send(pid: int, s: Signal) -> None!:
+fn send(pid: int, s: Signal) -> None! {
     return _signal.send(pid, "{s}")
+}
 
-fn _names(signals: List[Signal]) -> List[str]:
+fn _names(signals: List[Signal]) -> List[str] {
     return ["{s}" for s in signals]
+}
 
-fn _pump(sock: net.Socket, asked: List[Signal], ch: Channel[Signal]):
-    while true:
-        match sock.read_bytes(1):
-            ?b:
-                if b.len() == 0:
+fn _pump(sock: net.Socket, asked: List[Signal], ch: Channel[Signal]) {
+    while true {
+        match sock.read_bytes(1) {
+            ?b {
+                if b.len() == 0 {
                     break
+                }
                 _ := ch.try_send(asked[b[0]])
-            !_: break
+            }
+            !_ { break }
+        }
+    }
     sock.close()
     ch.close()
+}

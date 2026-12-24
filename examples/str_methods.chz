@@ -2,7 +2,7 @@
 # fns (no import needed), plus the `T!`-returning parse methods to_int / to_float (each error
 # names the cause).
 
-fn main():
+fn main() {
     # ends_with: hit, miss, empty suffix (always true), suffix longer than s (false).
     print("report.txt".ends_with(".txt"))
     print("report.txt".ends_with(".csv"))
@@ -64,5 +64,6 @@ fn main():
     print("abc".to_int())
     print("4.5".to_float())
     print("x".to_float())
+}
 
 main()

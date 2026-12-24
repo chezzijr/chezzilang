@@ -6,37 +6,46 @@
 # reproducible.
 
 # A faulting thunk runner: prints "label: ok V" on success or "label: <message>" on a caught fault.
-fn probe(label: str, f: fn() -> int):
+fn probe(label: str, f: fn() -> int) {
     r := recover: f()
-    match r:
+    match r {
         ?v: print("{label}: ok {v}")
         !e: print("{label}: {e.error()}")
+    }
+}
 
 # ---- arithmetic faults (all caught) --------------------------------------------------------------
 
-fn f_div0() -> int:
+fn f_div0() -> int {
     z := 0
     return 1 / z
-fn f_mod0() -> int:
+}
+fn f_mod0() -> int {
     z := 0
     return 7 % z
-fn f_overflow() -> int:
+}
+fn f_overflow() -> int {
     m := 9223372036854775807
     return m + 1
-fn f_underflow() -> int:
+}
+fn f_underflow() -> int {
     m := 9223372036854775807
     return 0 - m - 2
-fn f_shift_hi() -> int:
+}
+fn f_shift_hi() -> int {
     s := 99
     return 1 << s
-fn f_shift_neg() -> int:
+}
+fn f_shift_neg() -> int {
     s := 0 - 1
     return 1 << s
-fn f_shift_ovf63() -> int:
+}
+fn f_shift_ovf63() -> int {
     n := 1
     return n << 63
+}
 
-fn faults():
+fn faults() {
     print("-- faults --")
     probe("div0", f_div0)
     probe("mod0", f_mod0)
@@ -47,10 +56,11 @@ fn faults():
     probe("shift_ovf63", f_shift_ovf63)
     # Float division by zero is IEEE-754 — NOT a fault. 1.0/0.0 is the value `inf`.
     print("fdiv0: ok {1.0 / 0.0}")
+}
 
 # ---- integer / float boundaries that DON'T fault -------------------------------------------------
 
-fn numbers():
+fn numbers() {
     print("-- numbers --")
     print(9223372036854775807)        # i64 max
     print(0 - 9223372036854775807 - 1) # i64 min
@@ -67,10 +77,11 @@ fn numbers():
     print(255 & 15)
     print(10 | 5)
     print(6 ^ 3)
+}
 
 # ---- collections: empty, nested, mutation -------------------------------------------------------
 
-fn collections():
+fn collections() {
     print("-- collections --")
     print([])
     print({})
@@ -102,10 +113,11 @@ fn collections():
     print(a.union(b).len())
     print(a.intersection(b).len())
     print(a.difference(b).len())
+}
 
 # ---- slicing: half-open + bounds-clamped --------------------------------------------------------
 
-fn slicing():
+fn slicing() {
     print("-- slicing --")
     xs := [10, 20, 30, 40, 50]
     print(xs[1..3])                    # [20, 30]
@@ -123,112 +135,132 @@ fn slicing():
     print(s[1..99])                    # ello
     print(s[2])                       # single char -> "l"
     print(s.reversed())                    # olleh
+}
 
 # ---- index faults (caught) ----------------------------------------------------------------------
 
-fn f_oob() -> int:
+fn f_oob() -> int {
     xs := [1, 2, 3]
     return xs[9]
-fn f_neg() -> int:
+}
+fn f_neg() -> int {
     # A negative index counts from the end (`xs[-1]` is the last element); only an
     # *out-of-range* negative faults — the Python asymmetry (slice bounds clamp, plain index faults).
     xs := [1, 2, 3]
     return xs[0 - 100]
-fn f_stroob() -> int:
+}
+fn f_stroob() -> int {
     s := "ab"
     return ord(s[5])
-fn f_misskey() -> int:
+}
+fn f_misskey() -> int {
     m := {"k": 1}
     return m["nope"]
+}
 
-fn index_faults():
+fn index_faults() {
     print("-- index faults --")
     probe("list_oob", f_oob)
     probe("list_neg", f_neg)
     probe("str_oob", f_stroob)
     probe("missing_key", f_misskey)
+}
 
 # ---- truthiness is bool-only (no implicit coercion) ---------------------------------------------
 
-fn truthy():
+fn truthy() {
     print("-- truthiness --")
     xs: List[int] = []
-    if xs.len() > 0:
+    if xs.len() > 0 {
         print("nonempty")
-    else:
+    } else {
         print("empty")
+    }
     name := ""
     print(name.len() == 0)
     print(true and false)
     print(true or false)
     print(not (1 < 2))
+}
 
 # ---- shadowing: an inner binding hides the outer one --------------------------------------------
 
-fn shadow():
+fn shadow() {
     print("-- shadowing --")
     x := 1
-    if true:
+    if true {
         x := 100          # new binding in this block, shadows outer
         print(x)          # 100
+    }
     print(x)              # 1 (outer unchanged)
+}
 
 # ---- a closure captures a LOCAL by reference (shares the binding; reassign is visible) -----------
 
-fn make_reader() -> fn() -> int:
+fn make_reader() -> fn() -> int {
     v := 10
     g := fn() -> int: v
     v = 99                # closure shares the binding, so it sees the later write (99)
     return g
+}
 
-fn adder(n: int) -> fn(int) -> int:
+fn adder(n: int) -> fn(int) -> int {
     return fn(x: int) -> int: x + n
+}
 
-fn closures():
+fn closures() {
     print("-- closures --")
     print(make_reader()())    # 10
     add5 := adder(5)
     add10 := adder(10)
     print(add5(1))            # 6
     print(add10(1))           # 11
+}
 
 # ---- defer: LIFO order + runs on the `?` short-circuit path -------------------------------------
 
-fn note(msg: str):
+fn note(msg: str) {
     print(msg)
+}
 
-fn defer_lifo():
+fn defer_lifo() {
     defer note("third")
     defer note("second")
     defer note("first")
     note("body")
+}
 
-fn defer_q() -> int!:
+fn defer_q() -> int! {
     defer note("cleanup ran")
     return !"boom"        # `?` caller sees this; defer still runs
+}
 
-fn defers():
+fn defers() {
     print("-- defer --")
     defer_lifo()
     r_v := 0
-    r := recover:
+    r := recover {
         n := defer_q()?
         r_v = n
-    match r:
+    }
+    match r {
         ?_: print("ok {r_v}")
         !e: print("caught {e.error()}")
+    }
+}
 
 # ---- comprehensions ----------------------------------------------------------------------------
 
-fn comprehensions():
+fn comprehensions() {
     print("-- comprehensions --")
     nums := [1, 2, 3, 4, 5, 6]
     print([n * n for n in nums])
     print([n for n in nums if n % 2 == 0])
     print({n % 3 for n in nums})              # set, dedups
     print({n: n * n for n in [1, 2, 3]})      # map
+}
 
-fn main():
+fn main() {
     faults()
     numbers()
     collections()
@@ -239,5 +271,6 @@ fn main():
     closures()
     defers()
     comprehensions()
+}
 
 main()

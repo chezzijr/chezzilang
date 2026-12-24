@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// The user module every reference cell imports. One member per kind a std member can have.
-const LIB: &str = "struct T:\n    x: int\nstruct G[A]:\n    x: A\nfn f(n: int) -> int:\n    return n\nfn z() -> int:\n    return 0\n";
+const LIB: &str = "struct T {\n    x: int\n}\nstruct G[A] {\n    x: A\n}\nfn f(n: int) -> int {\n    return n\n}\nfn z() -> int {\n    return 0\n}\n";
 
 enum Kind {
     /// A function, called with `args`.
@@ -128,7 +128,7 @@ fn uses(kind: &Kind, p: &str) -> Vec<(&'static str, String)> {
     if !p.contains('.') {
         out.push((
             "declaration",
-            format!("struct {p}:\n    x: int\nprint({p}(x=1).x)\n"),
+            format!("struct {p} {{\n    x: int\n}}\nprint({p}(x=1).x)\n"),
         ));
     }
     match kind {
@@ -136,7 +136,7 @@ fn uses(kind: &Kind, p: &str) -> Vec<(&'static str, String)> {
         Kind::Type { targs, ctor } => {
             out.push((
                 "annotation",
-                format!("struct C:\n    v: {p}{targs}\nprint(1)\n"),
+                format!("struct C {{\n    v: {p}{targs}\n}}\nprint(1)\n"),
             ));
             if let Some(c) = ctor {
                 out.push(("ctor", format!("v := {}\nprint(1)\n", c.replace("{N}", p))));
@@ -259,9 +259,7 @@ fn an_imported_std_member_shadows_a_builtin_of_its_name() {
         };
         let r = reference(m);
         let annotate = |module: &str, name: &str| {
-            format!(
-                "import {name} as int from {module}\nfn f(x: int{targs}) -> None:\n    pass\nf(3)\n"
-            )
+            format!("import {name} as int from {module}\nfn f(x: int{targs}) -> None {{}}\nf(3)\n")
         };
         let mut cells = vec![(
             "annotation",

@@ -305,7 +305,7 @@ impl Use {
     fn body(self) -> &'static str {
         match self {
             Use::For => {
-                "    out: List[int] = []\n    for i in r:\n        out.push(i)\n        if out.len() == 4:\n            break\n    return \"{out}\"\n"
+                "    out: List[int] = []\n    for i in r {\n        out.push(i)\n        if out.len() == 4 {\n            break\n        }\n    }\n    return \"{out}\"\n"
             }
             Use::ListComp => "    xs := [i * 2 for i in r]\n    return \"{xs}\"\n",
             Use::SetComp => "    s := {i for i in r}\n    return \"{s.len()}\"\n",
@@ -318,11 +318,11 @@ impl Use {
             Use::Len => "    return \"{r.len()}\"\n",
             Use::Fields => "    return \"[{r.start}, {r.end}, {r.step}, {r.inclusive}]\"\n",
             Use::Twice => {
-                "    a := r\n    first: List[int] = []\n    second: List[int] = []\n    for i in a:\n        first.push(i)\n        if first.len() == 3:\n            break\n    for i in a:\n        second.push(i)\n        if second.len() == 3:\n            break\n    return \"{first} {second}\"\n"
+                "    a := r\n    first: List[int] = []\n    second: List[int] = []\n    for i in a {\n        first.push(i)\n        if first.len() == 3 {\n            break\n        }\n    }\n    for i in a {\n        second.push(i)\n        if second.len() == 3 {\n            break\n        }\n    }\n    return \"{first} {second}\"\n"
             }
             Use::PassFn => "    return \"{head_list(r)}\"\n",
             Use::Spawn => {
-                "    out := Channel[Range](1)\n    parallel:\n        spawn echo(r, out)\n    return \"{out.recv()}\"\n"
+                "    out := Channel[Range](1)\n    parallel {\n        spawn echo(r, out)\n    }\n    return \"{out.recv()}\"\n"
             }
             Use::Channel => {
                 "    ch := Channel[Range](1)\n    ch.send(r)\n    return \"{ch.recv()}\"\n"
@@ -334,7 +334,7 @@ impl Use {
             Use::SliceList => "    xs := [10, 20, 30, 40, 50]\n    return \"{xs[r]}\"\n",
             Use::SliceStr => "    return \"ABCDE\"[r]\n",
             Use::LazyBreak => {
-                "    n := 0\n    for i in r:\n        n += i\n        if i >= 6:\n            break\n    return \"{n}\"\n"
+                "    n := 0\n    for i in r {\n        n += i\n        if i >= 6 {\n            break\n        }\n    }\n    return \"{n}\"\n"
             }
         }
     }
@@ -469,13 +469,13 @@ impl Pos {
 
 fn common(x: &str) -> String {
     format!(
-        "import Iterable from std.iter\nstruct Holder:\n    r: Range\n\nfn lo() -> int:\n    return 2\n\nfn hi() -> int:\n    return 5\n\n\
-         fn mk() -> Range:\n    return {x}\n\nfn dflt(r: Range = {x}) -> Range:\n    return r\n\n\
-         fn ident(r: Range) -> Range:\n    return r\n\n\
-         fn head_sum[S: Iterable[int]](xs: S) -> int:\n    n := 0\n    t := 0\n    for i in xs:\n        t += i\n        n += 1\n        if n == 4:\n            break\n    return t\n\n\
-         fn head_sum_dyn(xs: Iterable[int]) -> int:\n    n := 0\n    t := 0\n    for i in xs:\n        t += i\n        n += 1\n        if n == 4:\n            break\n    return t\n\n\
-         fn head_list(q: Range) -> List[int]:\n    out: List[int] = []\n    for i in q:\n        out.push(i)\n        if out.len() == 4:\n            break\n    return out\n\n\
-         fn echo(q: Range, out: Channel[Range]):\n    out.send(q)\n\n"
+        "import Iterable from std.iter\nstruct Holder {{\n    r: Range\n}}\n\nfn lo() -> int {{\n    return 2\n}}\n\nfn hi() -> int {{\n    return 5\n}}\n\n\
+         fn mk() -> Range {{\n    return {x}\n}}\n\nfn dflt(r: Range = {x}) -> Range {{\n    return r\n}}\n\n\
+         fn ident(r: Range) -> Range {{\n    return r\n}}\n\n\
+         fn head_sum[S: Iterable[int]](xs: S) -> int {{\n    n := 0\n    t := 0\n    for i in xs {{\n        t += i\n        n += 1\n        if n == 4 {{\n            break\n        }}\n    }}\n    return t\n}}\n\n\
+         fn head_sum_dyn(xs: Iterable[int]) -> int {{\n    n := 0\n    t := 0\n    for i in xs {{\n        t += i\n        n += 1\n        if n == 4 {{\n            break\n        }}\n    }}\n    return t\n}}\n\n\
+         fn head_list(q: Range) -> List[int] {{\n    out: List[int] = []\n    for i in q {{\n        out.push(i)\n        if out.len() == 4 {{\n            break\n        }}\n    }}\n    return out\n}}\n\n\
+         fn echo(q: Range, out: Channel[Range]) {{\n    out.send(q)\n}}\n\n"
     )
 }
 
@@ -483,20 +483,20 @@ fn program(form: Form, pos: Pos, uses: &[Use]) -> String {
     let mut p = common(form.src());
     for u in uses {
         p.push_str(&format!(
-            "fn u_{}(r: Range) -> str:\n{}\n",
+            "fn u_{}(r: Range) -> str {{\n{}\n}}\n",
             u.label(),
             u.body()
         ));
     }
-    p.push_str("fn main():\n");
+    p.push_str("fn main() {\n");
     p.push_str(&pos.bind(form.src()));
     for u in uses {
         let l = u.label();
         p.push_str(&format!(
-            "    res_{l} := recover: u_{l}(r)\n    match res_{l}:\n        ?v:\n            print(\"{l}: {{v}}\")\n        !e:\n            print(\"{l}: FAULT {{e.error()}}\")\n"
+            "    res_{l} := recover: u_{l}(r)\n    match res_{l} {{\n        ?v {{\n            print(\"{l}: {{v}}\")\n        }}\n        !e {{\n            print(\"{l}: FAULT {{e.error()}}\")\n        }}\n    }}\n"
         ));
     }
-    p.push_str("\nmain()\n");
+    p.push_str("}\n\nmain()\n");
     p
 }
 
@@ -606,10 +606,10 @@ fn a_literal_for_prints_what_the_same_range_bound_to_a_name_prints() {
             continue;
         };
         let lit = form.src();
-        let body = "    n += 1\n    print(i)\n    if n == 4:\n        break\n";
+        let body = "    n += 1\n    print(i)\n    if n == 4 {\n        break\n    }\n";
         let src = |iter: &str, pre: &str| {
             format!(
-                "{}fn main():\n{pre}    n := 0\n    for i in {iter}:\n    {}\nmain()\n",
+                "{}fn main() {{\n{pre}    n := 0\n    for i in {iter} {{\n    {}\n    }}\n}}\nmain()\n",
                 common(lit),
                 body.replace('\n', "\n    ").trim_end()
             )
@@ -634,8 +634,11 @@ fn a_literal_and_a_value_with_no_start_are_both_run_faults() {
     // `Range.iter` in `std/prelude.chz` is the one owner of the rule: a literal checks clean and
     // faults where a value does.
     for (name, src) in [
-        ("nostart_lit.chz", "for i in ..5:\n    print(i)\n"),
-        ("nostart_val.chz", "r := ..5\nfor i in r:\n    print(i)\n"),
+        ("nostart_lit.chz", "for i in ..5 {\n    print(i)\n}\n"),
+        (
+            "nostart_val.chz",
+            "r := ..5\nfor i in r {\n    print(i)\n}\n",
+        ),
     ] {
         let f = write(name, src);
         let (ok, text) = chezzi(&["check"], &f, None);
@@ -653,7 +656,7 @@ fn a_literal_and_a_value_with_no_start_are_both_run_faults() {
 fn a_zero_step_faults_at_construction() {
     let f = write(
         "zero_step.chz",
-        "r := recover: Range(?0, ?3, 0)\nmatch r:\n    ?v:\n        print(\"built {v}\")\n    !e:\n        print(e.error())\n",
+        "r := recover: Range(?0, ?3, 0)\nmatch r {\n    ?v {\n        print(\"built {v}\")\n    }\n    !e {\n        print(e.error())\n    }\n}\n",
     );
     let (ok, text) = chezzi(&["run"], &f, None);
     assert!(ok && text.contains("Range() step cannot be zero"), "{text}");
@@ -693,9 +696,9 @@ fn slice_rows() -> Vec<(&'static str, Model)> {
 #[test]
 fn every_slice_row_selects_the_same_elements_in_all_six_sliceable_types() {
     let src_head = "import std.concurrency\nimport ConcurrentList from std.concurrency.collection\nimport Slice from std.ops\n\n\
-        struct Box(Slice[List[int]]):\n    items: List[int]\n\n    fn slice(self, r: Range) -> List[int]:\n        return self.items[r]\n\n";
+        struct Box(Slice[List[int]]) {\n    items: List[int]\n\n    fn slice(self, r: Range) -> List[int] {\n        return self.items[r]\n    }\n}\n\n";
     let mut body = String::from(
-        "import RwShared from std.concurrency\nfn main():\n    xs := [10, 20, 30]\n    cl := ConcurrentList(RwShared([10, 20, 30]))\n    bx := Box([10, 20, 30])\n",
+        "import RwShared from std.concurrency\nfn main() {\n    xs := [10, 20, 30]\n    cl := ConcurrentList(RwShared([10, 20, 30]))\n    bx := Box([10, 20, 30])\n",
     );
     let mut want = String::new();
     for (src, model) in slice_rows() {
@@ -709,7 +712,7 @@ fn every_slice_row_selects_the_same_elements_in_all_six_sliceable_types() {
             "{nums:?}\n{chars}\nb'{chars}'\nbytearray(b'{chars}')\n{nums:?}\n{nums:?}\n"
         ));
     }
-    let f = write("slice_rows.chz", &format!("{src_head}{body}\nmain()\n"));
+    let f = write("slice_rows.chz", &format!("{src_head}{body}}}\n\nmain()\n"));
     let (ok, text) = chezzi(&["check"], &f, None);
     assert!(ok, "{text}");
     for threads in [Some("1"), Some("2"), None] {
@@ -723,7 +726,7 @@ fn every_slice_row_selects_the_same_elements_in_all_six_sliceable_types() {
 fn a_plain_index_stays_strict_and_a_range_key_stays_a_key() {
     let f = write(
         "strict.chz",
-        "fn main():\n    xs := [10, 20, 30]\n    r := recover: xs[-4]\n    print(r)\n    m := {0..3: \"a\"}\n    print(m[0..3])\n    print(xs[Range(None, None, -1)] == xs.reversed())\n\nmain()\n",
+        "fn main() {\n    xs := [10, 20, 30]\n    r := recover: xs[-4]\n    print(r)\n    m := {0..3: \"a\"}\n    print(m[0..3])\n    print(xs[Range(None, None, -1)] == xs.reversed())\n}\n\nmain()\n",
     );
     let (ok, text) = chezzi(&["run"], &f, None);
     assert!(ok, "{text}");
@@ -734,12 +737,12 @@ fn a_plain_index_stays_strict_and_a_range_key_stays_a_key() {
 fn a_struct_with_slice_or_index_agrees_between_check_and_run() {
     // One decider: the checker picks `slice` or `index` for a `Range` subscript, the compiler emits what it picked.
     // A type with ONE of the two hooks is legal; a type with both is the declaration error below.
-    let src = "import Index, Slice from std.ops\nstruct Sl(Slice[List[int]]):\n    n: int\n\n    fn slice(self, r: Range) -> List[int]:\n        return [1, 2]\n\n\
-        struct Ix(Index[Range, str]):\n    n: int\n\n    fn index(self, k: Range) -> str:\n        return \"idx\"\n\n\
-        fn via_slice[T: Slice[List[int]]](x: T) -> List[int]:\n    return x[0..1]\n\n\
-        fn via_index[T: Index[Range, str]](x: T) -> str:\n    return x[0..1]\n\n\
-        fn via_value(x: Index[Range, str]) -> str:\n    return x[0..1]\n\n\
-        fn main():\n    s := Sl(0)\n    i := Ix(0)\n    print(s[0..1])\n    print(via_slice(s))\n    print(i[0..1])\n    print(via_index(i))\n    print(via_value(i))\n\nmain()\n";
+    let src = "import Index, Slice from std.ops\nstruct Sl(Slice[List[int]]) {\n    n: int\n\n    fn slice(self, r: Range) -> List[int] {\n        return [1, 2]\n    }\n}\n\n\
+        struct Ix(Index[Range, str]) {\n    n: int\n\n    fn index(self, k: Range) -> str {\n        return \"idx\"\n    }\n}\n\n\
+        fn via_slice[T: Slice[List[int]]](x: T) -> List[int] {\n    return x[0..1]\n}\n\n\
+        fn via_index[T: Index[Range, str]](x: T) -> str {\n    return x[0..1]\n}\n\n\
+        fn via_value(x: Index[Range, str]) -> str {\n    return x[0..1]\n}\n\n\
+        fn main() {\n    s := Sl(0)\n    i := Ix(0)\n    print(s[0..1])\n    print(via_slice(s))\n    print(i[0..1])\n    print(via_index(i))\n    print(via_value(i))\n}\n\nmain()\n";
     let f = write("slice_or_index.chz", src);
     let (ok, text) = chezzi(&["check"], &f, None);
     assert!(ok, "{text}");
@@ -751,8 +754,8 @@ fn a_struct_with_slice_or_index_agrees_between_check_and_run() {
 #[test]
 fn a_struct_with_slice_and_range_index_is_a_declaration_error_naming_both() {
     // Owner decision 2026-10-13 (TICKET-254): a type takes a range as a slice or as a key, not both.
-    let src = "import Index, Slice from std.ops\nstruct Both(Slice[List[int]], Index[Range, str]):\n    n: int\n\n    fn slice(self, r: Range) -> List[int]:\n        return [1, 2]\n\n    fn index(self, k: Range) -> str:\n        return \"idx\"\n\n\
-        fn main():\n    b := Both(0)\n    print(b[0..1])\n\nmain()\n";
+    let src = "import Index, Slice from std.ops\nstruct Both(Slice[List[int]], Index[Range, str]) {\n    n: int\n\n    fn slice(self, r: Range) -> List[int] {\n        return [1, 2]\n    }\n\n    fn index(self, k: Range) -> str {\n        return \"idx\"\n    }\n}\n\n\
+        fn main() {\n    b := Both(0)\n    print(b[0..1])\n}\n\nmain()\n";
     let f = write("both.chz", src);
     for sub in [&["check"][..], &["run"][..]] {
         let (ok, text) = chezzi(sub, &f, None);

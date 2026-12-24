@@ -117,12 +117,15 @@ fn bounded_channel_full_send_top_level_deadlocks() {
 /// report (plan 2026-11-17) lists main at its join first; Go twin: fatal, all asleep.
 #[test]
 fn bounded_channel_nursery_send_deadlock_names_full_send() {
-    let src = "fn main():\n\
+    let src = "fn main() {\n\
                \x20   c := Channel[int](1)\n\
-               \x20   parallel:\n\
-               \x20       spawn:\n\
+               \x20   parallel {\n\
+               \x20       spawn {\n\
                \x20           c.send(1)\n\
                \x20           c.send(2)\n\
+               \x20       }\n\
+               \x20   }\n\
+               }\n\
                main()\n";
     let e = run_capture(src).expect_err("M:N should fault");
     assert_deadlock(
@@ -140,16 +143,22 @@ fn bounded_channel_nursery_send_deadlock_names_full_send() {
 /// multi-sender contention nondeterminism.
 #[test]
 fn bounded_channel_fanout_golden() {
-    let src = "fn main():\n\
+    let src = "fn main() {\n\
                \x20   c := Channel[int](2)\n\
-               \x20   parallel:\n\
-               \x20       spawn:\n\
-               \x20           for i in 0..5:\n\
+               \x20   parallel {\n\
+               \x20       spawn {\n\
+               \x20           for i in 0..5 {\n\
                \x20               c.send(i)\n\
+               \x20           }\n\
                \x20           c.close()\n\
-               \x20       spawn:\n\
-               \x20           for v in c:\n\
+               \x20       }\n\
+               \x20       spawn {\n\
+               \x20           for v in c {\n\
                \x20               print(v)\n\
+               \x20           }\n\
+               \x20       }\n\
+               \x20   }\n\
+               }\n\
                main()\n";
     let out = run(src);
     assert_eq!(out, "0\n1\n2\n3\n4\n");
@@ -163,17 +172,24 @@ fn bounded_channel_fanout_golden() {
 /// would hang or truncate the output — so every trial must reproduce the full ordered sequence.
 #[test]
 fn wait_send_arm_park_wake_stress_parallel() {
-    let src = "fn main():\n\
+    let src = "fn main() {\n\
                \x20   c := Channel[int](1)\n\
-               \x20   parallel:\n\
-               \x20       spawn:\n\
-               \x20           for i in 0..12:\n\
-               \x20               wait:\n\
-               \x20                   c.send(i): pass\n\
+               \x20   parallel {\n\
+               \x20       spawn {\n\
+               \x20           for i in 0..12 {\n\
+               \x20               wait {\n\
+               \x20                   c.send(i) {}\n\
+               \x20               }\n\
+               \x20           }\n\
                \x20           c.close()\n\
-               \x20       spawn:\n\
-               \x20           for x in c:\n\
+               \x20       }\n\
+               \x20       spawn {\n\
+               \x20           for x in c {\n\
                \x20               print(x)\n\
+               \x20           }\n\
+               \x20       }\n\
+               \x20   }\n\
+               }\n\
                main()\n";
     let expected: String = (0..12).map(|i| format!("{i}\n")).collect();
     assert_eq!(run(src), expected);
@@ -191,12 +207,14 @@ fn wait_send_arm_park_wake_stress_parallel() {
 /// `else` never runs). Byte-identical fault.
 #[test]
 fn wait_send_arm_closed_channel_faults() {
-    let src = "fn main():\n\
+    let src = "fn main() {\n\
                \x20   c := Channel[int](1)\n\
                \x20   c.close()\n\
-               \x20   wait:\n\
+               \x20   wait {\n\
                \x20       c.send(1): print(\"sent\")\n\
                \x20       else: print(\"idle\")\n\
+               \x20   }\n\
+               }\n\
                main()\n";
     let e = run_err(src);
     assert!(
@@ -212,21 +230,26 @@ fn wait_send_arm_closed_channel_faults() {
 #[test]
 fn wait_send_arm_in_callback_blocks_until_the_deadlock_verdict() {
     let src = "c := Channel[int](1)\n\
-               fn f(x: int) -> int:\n\
-               \x20   wait:\n\
-               \x20       c.send(9): pass\n\
+               fn f(x: int) -> int {\n\
+               \x20   wait {\n\
+               \x20       c.send(9) {}\n\
+               \x20   }\n\
                \x20   return x\n\
-               fn main():\n\
+               }\n\
+               fn main() {\n\
                \x20   c.send(0)\n\
-               \x20   parallel:\n\
-               \x20       spawn:\n\
+               \x20   parallel {\n\
+               \x20       spawn {\n\
                \x20           print([1].map(f))\n\
+               \x20       }\n\
+               \x20   }\n\
+               }\n\
                main()\n";
     let e = run_capture(src).expect_err("a send nobody can take must end in the verdict");
     assert_deadlock(
         &e,
         &[
-            ("waiting for a nursery join", 8),
+            ("waiting for a nursery join", 10),
             ("wait: on channels none of which can proceed", 3),
         ],
     );
@@ -235,12 +258,14 @@ fn wait_send_arm_in_callback_blocks_until_the_deadlock_verdict() {
 /// An UNBOUNDED send-arm is always ready → placed first it wins immediately and `else` never runs.
 #[test]
 fn wait_unbounded_send_arm_always_ready() {
-    let src = "fn main():\n\
+    let src = "fn main() {\n\
                \x20   u := Channel[int]()\n\
-               \x20   wait:\n\
+               \x20   wait {\n\
                \x20       u.send(1): print(\"sent\")\n\
                \x20       else: print(\"idle\")\n\
+               \x20   }\n\
                \x20   print(\"q={u.recv()}\")\n\
+               }\n\
                main()\n";
     assert_eq!(run(src), "sent\nq=1\n");
     assert_eq!(run_capture(src).expect("M:N run"), "sent\nq=1\n");
@@ -252,14 +277,16 @@ fn wait_unbounded_send_arm_always_ready() {
 #[test]
 fn wait_send_source_order_first_ready_wins() {
     // recv-arm first, both ready → recv wins (the send never fires: `s` stays empty).
-    let recv_first = "fn main():\n\
+    let recv_first = "fn main() {\n\
                \x20   r := Channel[int]()\n\
                \x20   s := Channel[int]()\n\
                \x20   r.send(7)\n\
-               \x20   wait:\n\
+               \x20   wait {\n\
                \x20       v := r.recv(): print(\"recv {v}\")\n\
                \x20       s.send(1): print(\"sent\")\n\
+               \x20   }\n\
                \x20   print(\"slen={s.len()}\")\n\
+               }\n\
                main()\n";
     assert_eq!(run(recv_first), "recv 7\nslen=0\n");
     assert_eq!(
@@ -267,13 +294,15 @@ fn wait_send_source_order_first_ready_wins() {
         "recv 7\nslen=0\n"
     );
     // send-arm first + ready (unbounded), recv-arm empty → send wins.
-    let send_first = "fn main():\n\
+    let send_first = "fn main() {\n\
                \x20   s := Channel[int]()\n\
                \x20   r := Channel[int]()\n\
-               \x20   wait:\n\
+               \x20   wait {\n\
                \x20       s.send(9): print(\"sent\")\n\
                \x20       v := r.recv(): print(\"recv {v}\")\n\
+               \x20   }\n\
                \x20   print(\"q={s.recv()}\")\n\
+               }\n\
                main()\n";
     assert_eq!(run(send_first), "sent\nq=9\n");
     assert_eq!(run_capture(send_first).expect("M:N run"), "sent\nq=9\n");
@@ -287,18 +316,24 @@ fn wait_send_source_order_first_ready_wins() {
 /// trials → `over > 0` (reliably RED across 200 trials). Serial is single-thread so it is always 0.
 #[test]
 fn bounded_channel_try_send_atomic_no_overfill() {
-    let src = "fn producer(c: Channel[int]):\n\
+    let src = "fn producer(c: Channel[int]) {\n\
                \x20   c.try_send(1)\n\
-               fn main():\n\
+               }\n\
+               fn main() {\n\
                \x20   over := 0\n\
-               \x20   for trial in 0..200:\n\
+               \x20   for trial in 0..200 {\n\
                \x20       c := Channel[int](1)\n\
-               \x20       parallel:\n\
-               \x20           for k in 0..16:\n\
+               \x20       parallel {\n\
+               \x20           for k in 0..16 {\n\
                \x20               spawn producer(c)\n\
-               \x20       if c.len() > 1:\n\
+               \x20           }\n\
+               \x20       }\n\
+               \x20       if c.len() > 1 {\n\
                \x20           over = over + 1\n\
+               \x20       }\n\
+               \x20   }\n\
                \x20   print(over)\n\
+               }\n\
                main()\n";
     assert_eq!(run(src), "0\n");
     assert_eq!(run_capture(src).expect("M:N run"), "0\n");
@@ -319,20 +354,26 @@ fn bounded_channel_try_send_atomic_no_overfill() {
 /// the test keeps the program and its expected outcome.
 #[test]
 fn bounded_channel_inline_builder_full_send_faults_not_hang() {
-    let src = "fn inner():\n\
-               \x20   parallel:\n\
-               \x20       spawn:\n\
+    let src = "fn inner() {\n\
+               \x20   parallel {\n\
+               \x20       spawn {\n\
                \x20           print(\"inner ran\")\n\
-               fn main():\n\
+               \x20       }\n\
+               \x20   }\n\
+               }\n\
+               fn main() {\n\
                \x20   t := Channel[int](1)\n\
                \x20   g := Channel[int]()\n\
-               \x20   parallel:\n\
-               \x20       spawn:\n\
+               \x20   parallel {\n\
+               \x20       spawn {\n\
                \x20           g.recv()\n\
+               \x20       }\n\
                \x20       inner()\n\
                \x20       t.try_send(7)\n\
                \x20       t.send(42)\n\
+               \x20   }\n\
                \x20   print(\"done\")\n\
+               }\n\
                main()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -358,8 +399,9 @@ fn bounded_channel_inline_builder_full_send_faults_not_hang() {
 #[test]
 fn pmap_submission_order() {
     let src = "import pmap from std.concurrency\n\
-               fn main():\n\
+               fn main() {\n\
                \x20   print(pmap([1, 2, 3, 4], fn(x: int) -> int: x * 2))\n\
+               }\n\
                main()\n";
     assert_eq!(pmap_both("pmap_order", src), "[2, 4, 6, 8]\n");
 }
@@ -368,8 +410,9 @@ fn pmap_submission_order() {
 #[test]
 fn pmap_limited_matches_pmap() {
     let src = "import pmap_limited from std.concurrency\n\
-               fn main():\n\
+               fn main() {\n\
                \x20   print(pmap_limited([1, 2, 3, 4, 5, 6, 7, 8], fn(x: int) -> int: x + 100, 2))\n\
+               }\n\
                main()\n";
     assert_eq!(
         pmap_both("pmap_limited", src),
@@ -406,77 +449,96 @@ fn runner_threads_reach_the_worker_count_in_every_nesting_shape() {
     );
     let header = "
 import std.concurrency
-fn burn():
+fn burn() {
     i := 0
-    while i < 200000:
+    while i < 200000 {
         i += 1
-fn burn_send(done: Channel[int]):
+    }
+}
+fn burn_send(done: Channel[int]) {
     burn()
     done.send(1)
-fn fan():
-    parallel:
-        for _ in 0..8:
+}
+fn fan() {
+    parallel {
+        for _ in 0..8 {
             spawn burn()
-fn fan2():
-    parallel:
+        }
+    }
+}
+fn fan2() {
+    parallel {
         spawn fan()
-fn fan_send(done: Channel[int]):
+    }
+}
+fn fan_send(done: Channel[int]) {
     fan()
     done.send(1)
-fn fan2_send(done: Channel[int]):
+}
+fn fan2_send(done: Channel[int]) {
     fan2()
     done.send(1)
+}
 ";
     let shapes: [(&str, &str); 12] = [
         (
             "flat_closed",
             "
-parallel:
-    for _ in 0..8:
+parallel {
+    for _ in 0..8 {
         spawn burn()
+    }
+}
 ",
         ),
         (
             "flat_open",
             "
 done := Channel[int](8)
-parallel:
-    for _ in 0..8:
+parallel {
+    for _ in 0..8 {
         spawn burn_send(done)
-    for _ in 0..8:
+    }
+    for _ in 0..8 {
         done.recv()
+    }
+}
 ",
         ),
         (
             "nested_closed",
             "
-parallel:
+parallel {
     spawn fan()
+}
 ",
         ),
         (
             "nested_open",
             "
 done := Channel[int](1)
-parallel:
+parallel {
     spawn fan_send(done)
     done.recv()
+}
 ",
         ),
         (
             "twodeep_closed",
             "
-parallel:
+parallel {
     spawn fan2()
+}
 ",
         ),
         (
             "twodeep_open",
             "
 done := Channel[int](1)
-parallel:
+parallel {
     spawn fan2_send(done)
     done.recv()
+}
 ",
         ),
         (
@@ -505,9 +567,10 @@ ex.shutdown()
 import Executor from std.concurrency.executor
 a := Executor.new(1)
 b := Executor.new(1)
-for _ in 0..4:
+for _ in 0..4 {
     a.submit(fn(_): burn())
     b.submit(fn(_): burn())
+}
 a.shutdown()
 b.shutdown()
 ",
@@ -517,11 +580,14 @@ b.shutdown()
             "
 import Executor from std.concurrency.executor
 ex := Executor.new(4)
-for _ in 0..4:
+for _ in 0..4 {
     ex.submit(fn(_): burn())
-parallel:
-    for _ in 0..4:
+}
+parallel {
+    for _ in 0..4 {
         spawn burn()
+    }
+}
 ex.shutdown()
 ",
         ),
@@ -530,10 +596,12 @@ ex.shutdown()
             "
 import Executor from std.concurrency.executor
 ex := Executor.new(4)
-for _ in 0..4:
+for _ in 0..4 {
     ex.submit(fn(_): burn())
-for _ in 0..4:
+}
+for _ in 0..4 {
     burn()
+}
 ex.shutdown()
 ",
         ),
@@ -541,12 +609,14 @@ ex.shutdown()
             "blocked_body",
             "
 done := Channel[int](1)
-parallel:
+parallel {
     spawn burn_send(done)
-    for _ in 0..3:
+    for _ in 0..3 {
         spawn burn()
+    }
     done.recv()
     burn()
+}
 ",
         ),
     ];
@@ -594,7 +664,7 @@ fn nursery_rounds_reuse_their_runner_threads() {
     crate::vm::set_worker_count(4);
     let entry = write_temp_chz(
         "w1_reuse_rounds",
-        "import std.concurrency\nfn hold(gate: Channel[int]):\n    gate.recv()\nr := 0\nwhile r < 200:\n    gate := Channel[int](8)\n    parallel:\n        for _ in 0..8:\n            spawn hold(gate)\n        for _ in 0..8:\n            gate.send(1)\n    r += 1\n",
+        "import std.concurrency\nfn hold(gate: Channel[int]) {\n    gate.recv()\n}\nr := 0\nwhile r < 200 {\n    gate := Channel[int](8)\n    parallel {\n        for _ in 0..8 {\n            spawn hold(gate)\n        }\n        for _ in 0..8 {\n            gate.send(1)\n        }\n    }\n    r += 1\n}\n",
     );
     let ((_out, _err, res, _code), _peak, spawns, _permits) =
         crate::vm::run_file_counting_runners(&entry);
@@ -629,21 +699,27 @@ fn a_waiting_body_hands_its_runner_slot_over_in_every_wait() {
             .unwrap_or_else(|e| e.into_inner()),
     );
     crate::vm::set_worker_count(2);
-    let header = "import std.time\nfn burn(n: int) -> int:\n    s := 0\n    for i in 0..n:\n        s = s + i % 7\n    return s\nch := Channel[int](3)\nparallel:\n    for _ in 0..3:\n        spawn:\n            ch.send(burn(400000))\n";
+    let header = "import std.time\nfn burn(n: int) -> int {\n    s := 0\n    for i in 0..n {\n        s = s + i % 7\n    }\n    return s\n}\nch := Channel[int](3)\nparallel {\n    for _ in 0..3 {\n        spawn {\n            ch.send(burn(400000))\n        }\n    }\n";
     let waits: [(&str, &str); 3] = [
-        ("recv", "    for _ in 0..3:\n        _ := ch.recv()\n"),
+        (
+            "recv",
+            "    for _ in 0..3 {\n        _ := ch.recv()\n    }\n",
+        ),
         (
             "wait",
-            "    got := 0\n    while got < 3:\n        wait:\n            _ := ch.recv(): got = got + 1\n",
+            "    got := 0\n    while got < 3 {\n        wait {\n            _ := ch.recv() { got = got + 1 }\n        }\n    }\n",
         ),
         (
             "timed_wait",
-            "    got := 0\n    while got < 3:\n        wait:\n            _ := ch.recv(): got = got + 1\n            _ := time.timer(60000).recv(): print(\"timeout\")\n",
+            "    got := 0\n    while got < 3 {\n        wait {\n            _ := ch.recv() { got = got + 1 }\n            _ := time.timer(60000).recv(): print(\"timeout\")\n        }\n    }\n",
         ),
     ];
     let mut failures = Vec::new();
     for (name, body) in waits {
-        let entry = write_temp_chz(&format!("body_handover_{name}"), &format!("{header}{body}"));
+        let entry = write_temp_chz(
+            &format!("body_handover_{name}"),
+            &format!("{header}{body}}}\n"),
+        );
         let ((_out, _err, res, _code), peak, _spawns, _permits) =
             crate::vm::run_file_counting_runners(&entry);
         let _ = std::fs::remove_file(&entry);
@@ -668,18 +744,21 @@ fn pmap_limited_bounds_in_flight() {
     // token bucket caps at `limit`. `mx` records the peak, so `mx <= limit` proves the bound holds.
     let src = "import std.concurrency\n\
                import pmap_limited from std.concurrency\n\
-               fn main():\n\
+               fn main() {\n\
                \x20   cur := concurrency.Atomic(0)\n\
                \x20   mx := concurrency.Atomic(0)\n\
-               \x20   fn probe(x: int) -> int:\n\
+               \x20   fn probe(x: int) -> int {\n\
                \x20       n := cur.add(1)\n\
                \x20       m := mx.load()\n\
-               \x20       if n > m:\n\
+               \x20       if n > m {\n\
                \x20           mx.store(n)\n\
+               \x20       }\n\
                \x20       cur.sub(1)\n\
                \x20       return x\n\
+               \x20   }\n\
                \x20   r := pmap_limited([1, 2, 3, 4, 5, 6, 7, 8], probe, 2)\n\
                \x20   print(mx.load() <= 2)\n\
+               }\n\
                main()\n";
     assert_eq!(pmap_both("pmap_bound", src), "true\n");
 }
@@ -689,19 +768,24 @@ fn pmap_limited_bounds_in_flight() {
 #[test]
 fn task_submit_get_submission_order() {
     let src = "import Executor, Task from std.concurrency.executor\n\
-               fn work(n: int) -> int:\n\
+               fn work(n: int) -> int {\n\
                \x20   return n * n\n\
-               fn main():\n\
+               }\n\
+               fn main() {\n\
                \x20   ex := Executor.new(4)\n\
                \x20   ts: List[Task[int]] = []\n\
-               \x20   for i in 1..6:\n\
+               \x20   for i in 1..6 {\n\
                \x20       x := i\n\
                \x20       ts.push(ex.submit(fn(_) -> int: work(x)))\n\
+               \x20   }\n\
                \x20   ex.shutdown()\n\
-               \x20   for t in ts:\n\
-               \x20       match t.get():\n\
+               \x20   for t in ts {\n\
+               \x20       match t.get() {\n\
                \x20           ?v: print(v)\n\
                \x20           !e: print(e.error())\n\
+               \x20       }\n\
+               \x20   }\n\
+               }\n\
                main()\n";
     assert_eq!(pmap_both("task_order", src), "1\n4\n9\n16\n25\n");
 }
@@ -711,18 +795,21 @@ fn task_submit_get_submission_order() {
 #[test]
 fn task_get_idempotent_and_done() {
     let src = "import Executor from std.concurrency.executor\n\
-               fn main():\n\
+               fn main() {\n\
                \x20   ex := Executor.new(4)\n\
                \x20   t := ex.submit(fn(_) -> int: 42)\n\
                \x20   ex.shutdown()\n\
                \x20   print(t.done())\n\
-               \x20   match t.get():\n\
+               \x20   match t.get() {\n\
                \x20       ?v: print(v)\n\
                \x20       !e: print(e.error())\n\
-               \x20   match t.get():\n\
+               \x20   }\n\
+               \x20   match t.get() {\n\
                \x20       ?v: print(v)\n\
                \x20       !e: print(e.error())\n\
+               \x20   }\n\
                \x20   print(t.done())\n\
+               }\n\
                main()\n";
     assert_eq!(pmap_both("task_idem", src), "true\n42\n42\ntrue\n");
 }
@@ -737,24 +824,30 @@ fn task_get_idempotent_and_done() {
 #[test]
 fn parallel_recv_parks_deep_in_flattened_frames_and_resumes() {
     let src = "\
-fn deep_recv(ch: Channel[int], depth: int) -> int:
-    if depth <= 0:
+fn deep_recv(ch: Channel[int], depth: int) -> int {
+    if depth <= 0 {
         return ch.recv()
+    }
     return deep_recv(ch, depth - 1)
+}
 
-fn collect(ch: Channel[int], out: Channel[int]):
+fn collect(ch: Channel[int], out: Channel[int]) {
     out.send(deep_recv(ch, 5))
+}
 
-fn produce(ch: Channel[int], v: int):
+fn produce(ch: Channel[int], v: int) {
     ch.send(v)
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
     out := Channel[int]()
-    parallel:
+    parallel {
         spawn collect(ch, out)
         spawn produce(ch, 99)
+    }
     print(out.recv())
+}
 
 main()
 ";
@@ -767,22 +860,27 @@ main()
 #[test]
 fn channel_of_error_existential_ok_err_runs() {
     let src = "\
-fn worker(ch: Channel[int!]):
+fn worker(ch: Channel[int!]) {
     ch.send(?7)
     ch.send(!\"boom\")
+}
 
-fn main():
+fn main() {
     ch := Channel[int!]()
-    parallel:
+    parallel {
         spawn worker(ch)
+    }
     a := ch.recv() else: panic(\"ch closed\")
     b := ch.recv() else: panic(\"ch closed\")
-    match a:
+    match a {
         ?v: print(\"ok {v}\")
         !e: print(\"err {e.error()}\")
-    match b:
+    }
+    match b {
         ?v: print(\"ok {v}\")
         !e: print(\"err {e.error()}\")
+    }
+}
 
 main()
 ";
@@ -800,30 +898,40 @@ main()
 #[test]
 fn inferred_non_sendable_error_in_task_ok() {
     let src = "\
-protocol Odd:
+protocol Odd {
     fn tag(self) -> int
+}
 
-struct Impl:
-    fn tag(self) -> int:
+struct Impl {
+    fn tag(self) -> int {
         return 1
+    }
+}
 
-struct GErr:
+struct GErr {
     w: Odd
-    fn error(self) -> str:
+    fn error(self) -> str {
         return \"x\"
+    }
+}
 
-fn f(x: int) -> int!GErr:
-    if x == 0:
+fn f(x: int) -> int!GErr {
+    if x == 0 {
         return ?1
+    }
     return !GErr(Impl())
+}
 
-fn main():
-    match f(0):
+fn main() {
+    match f(0) {
         ?v: print(v)
         !e: print(e.error())
-    match f(1):
+    }
+    match f(1) {
         ?v: print(v)
         !e: print(e.error())
+    }
+}
 
 main()
 ";
@@ -1026,75 +1134,89 @@ fn a_value_held_only_by_a_core_survives_a_stop() {
     let src = r#"import Atomic from std.concurrency
 import Executor from std.concurrency.executor
 
-fn churn() -> int:
+fn churn() -> int {
     s := 0
-    for i in 0..200:
+    for i in 0..200 {
         xs := [i, i + 1]
         s = s + xs[1]
+    }
     return s
+}
 
-fn big() -> Map[str, int]:
+fn big() -> Map[str, int] {
     m := {"a": 1}
-    for i in 0..50:
+    for i in 0..50 {
         m["k{i}"] = i
+    }
     return m
+}
 
-fn fill(ch: Channel[Map[str, int]]):
+fn fill(ch: Channel[Map[str, int]]) {
     m := big()
     ch.send(m)
     m["b"] = 2
+}
 
-fn put(a: Atomic[Map[str, int]]):
+fn put(a: Atomic[Map[str, int]]) {
     m := big()
     a.store(m)
     m["b"] = 2
+}
 
-fn give(rv: Channel[Map[str, int]]):
+fn give(rv: Channel[Map[str, int]]) {
     m := big()
     rv.send(m)
     m["b"] = 2
+}
 
-fn give_then_open(rv: Channel[Map[str, int]], gate: Channel[int]) -> int:
+fn give_then_open(rv: Channel[Map[str, int]], gate: Channel[int]) -> int {
     give(rv)
     _ := churn()
     gate.send(1)
     return 0
+}
 
-fn take(rv: Channel[Map[str, int]], gate: Channel[int], out: Channel[int]):
+fn take(rv: Channel[Map[str, int]], gate: Channel[int], out: Channel[int]) {
     r := rv.recv() else: panic("rv closed")
     _ := gate.recv()
     out.send(r.len() * 100 + r["k49"])
+}
 
-fn offer(rv: Channel[Map[str, int]], ready: Channel[int], done: Channel[int], out: Channel[int]):
+fn offer(rv: Channel[Map[str, int]], ready: Channel[int], done: Channel[int], out: Channel[int]) {
     m := {"a": 1}
     ready.send(1)
     rv.send(m)
     _ := done.recv()
     out.send(m.len())
+}
 
-fn take_offer(rv: Channel[Map[str, int]], ready: Channel[int], done: Channel[int]):
+fn take_offer(rv: Channel[Map[str, int]], ready: Channel[int], done: Channel[int]) {
     _ := ready.recv()
     _ := churn()
     r := rv.recv() else: panic("rv closed")
     r["b"] = 2
     done.send(1)
+}
 
-fn job_value() -> Map[str, int]:
+fn job_value() -> Map[str, int] {
     return big()
+}
 
-fn send_chan(cc: Channel[Channel[Map[str, int]]]):
+fn send_chan(cc: Channel[Channel[Map[str, int]]]) {
     rv := Channel[Map[str, int]](0)
     cc.send(rv)
     _ := churn()
     rv.send(big())
+}
 
-fn door_job(cc: Channel[Channel[Map[str, int]]], gate: Channel[int]) -> int:
+fn door_job(cc: Channel[Channel[Map[str, int]]], gate: Channel[int]) -> int {
     send_chan(cc)
     _ := churn()
     gate.send(1)
     return 0
+}
 
-fn main():
+fn main() {
     ch := Channel[Map[str, int]](1)
     fill(ch)
     _ := churn()
@@ -1108,27 +1230,30 @@ fn main():
     rv := Channel[Map[str, int]](0)
     gate := Channel[int](1)
     out := Channel[int](1)
-    parallel:
+    parallel {
         spawn take(rv, gate, out)
         spawn give_then_open(rv, gate)
+    }
     got := out.recv() else: panic("out closed")
     print("slot", got)
     rv2 := Channel[Map[str, int]](0)
     ready := Channel[int](1)
     done := Channel[int](1)
     out2 := Channel[int](1)
-    parallel:
+    parallel {
         spawn offer(rv2, ready, done, out2)
         spawn take_offer(rv2, ready, done)
+    }
     got2 := out2.recv() else: panic("out2 closed")
     print("offer", got2)
     ex := Executor.new(1)
     t := ex.submit(fn(_): job_value())
     ex.shutdown()
     _ := churn()
-    match t.get():
+    match t.get() {
         ?m: print("sealed", m.len(), m["k49"])
         !e: print(e.error())
+    }
     cc := Channel[Channel[Map[str, int]]](1)
     gate := Channel[int](1)
     ex2 := Executor.new(1)
@@ -1139,6 +1264,7 @@ fn main():
     _ := churn()
     print("door", r3.len(), r3["k49"])
     ex2.shutdown()
+}
 
 main()
 "#;

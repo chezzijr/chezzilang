@@ -1,4 +1,5 @@
 # rule: block
-# expect: expected 'else'
-fn m():
-    if a: if b: x = 1
+# expect: an `if` with blocks is a statement
+fn m() {
+    if a: if b { x = 1 }
+}

@@ -1,12 +1,14 @@
 import std.concurrency
 import Executor from std.concurrency.executor
 
-fn f() -> int:
+fn f() -> int {
     return 1
+}
 ex := Executor.new(1)
 s := 0
-for _ in 0..2000:
+for _ in 0..2000 {
     _ := ex.submit(fn(_): f()).get()
     s += 1
+}
 ex.shutdown()
 print(s)

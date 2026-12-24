@@ -108,7 +108,7 @@ struct Spec {
 }
 
 fn method(sig: &str, body: &str) -> String {
-    format!("    fn {sig}:\n        {body}\n")
+    format!("    fn {sig} {{\n        {body}\n    }}\n")
 }
 
 /// The spec of one protocol, with every method name read from its owner.
@@ -161,7 +161,7 @@ fn spec(protocol: &str, owner: Owner) -> Spec {
         Hook::Iter => Spec {
             bound: "Iterable[int]".into(),
             methods: method(&format!("{m}(self) -> Iterator[int]"), "yield self.n"),
-            op: Some(("for q in S(5):\n    print(q)".into(), "5".into())),
+            op: Some(("for q in S(5) {\n    print(q)\n}".into(), "5".into())),
             struct_call: (
                 p(&format!("List.from_iter(a.{m}())")),
                 "S(5), S(6)".into(),
@@ -177,9 +177,9 @@ fn spec(protocol: &str, owner: Owner) -> Spec {
             bound: "Iterator[int]".into(),
             methods: method(
                 &format!("{m}(self) -> int?"),
-                "if self.n == 0:\n            return None\n        self.n -= 1\n        return ?self.n",
+                "if self.n == 0 {\n            return None\n        }\n        self.n -= 1\n        return ?self.n",
             ),
-            op: Some(("for q in S(2):\n    print(q)".into(), "1\n0".into())),
+            op: Some(("for q in S(2) {\n    print(q)\n}".into(), "1\n0".into())),
             struct_call: (p(&format!("a.{m}()")), "S(2), S(2)".into(), "1".into()),
             builtin_call: (
                 p(&format!("a.{m}()")),
@@ -368,8 +368,8 @@ fn cells() -> Vec<Cell> {
         } else {
             s.bound.clone()
         };
-        let ty = format!("{cursor}struct S({list}):\n    n: int\n{}", s.methods);
-        let via = |body: &str| format!("fn via[T: {}](a: T, b: T):\n    {body}\n", s.bound);
+        let ty = format!("{cursor}struct S({list}) {{\n    n: int\n{}}}\n", s.methods);
+        let via = |body: &str| format!("fn via[T: {}](a: T, b: T) {{\n    {body}\n}}\n", s.bound);
         if let Some((op, want)) = &s.op {
             out.push(Cell {
                 name: format!("{protocol}/struct/operator"),

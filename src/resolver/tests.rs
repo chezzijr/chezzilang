@@ -659,11 +659,11 @@ fn a_std_module_has_one_file_id_and_one_ast_across_graphs() {
     let t = TmpDir::new();
     let first = t.write(
         "first.chz",
-        "import Eq from std.cmp\nfn f[T: Eq](a: T) -> T:\n    return a\n",
+        "import Eq from std.cmp\nfn f[T: Eq](a: T) -> T {\n    return a\n}\n",
     );
     let second = t.write(
         "second.chz",
-        "import std.string\nimport std.cmp\nimport Eq from std.cmp\nfn g[T: Eq](a: T) -> T:\n    return a\n",
+        "import std.string\nimport std.cmp\nimport Eq from std.cmp\nfn g[T: Eq](a: T) -> T {\n    return a\n}\n",
     );
     let cmp_of = |entry: &Path| {
         let g = build_graph(entry).expect("graph should build");
@@ -694,7 +694,7 @@ fn a_std_import_lexes_and_parses_no_std_source_at_run_time() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "import Eq from std.cmp\nfn f[T: Eq](a: T) -> T:\n    return a\n",
+        "import Eq from std.cmp\nfn f[T: Eq](a: T) -> T {\n    return a\n}\n",
     );
     build_graph(&entry).expect("graph should build");
     assert_eq!(
@@ -713,14 +713,14 @@ fn a_std_import_lexes_and_parses_no_std_source_at_run_time() {
 fn every_module_gets_a_distinct_nonzero_span_file_id() {
     let t = TmpDir::new();
     t.write("chezzi.toml", "[project]\nname = \"g\"\n");
-    t.write("a.chz", "fn fa() -> int:\n    return 1\n");
+    t.write("a.chz", "fn fa() -> int {\n    return 1\n}\n");
     t.write(
         "b.chz",
-        "import a\nfn fb() -> int:\n    return a.fa() + 1\n",
+        "import a\nfn fb() -> int {\n    return a.fa() + 1\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import a\nimport b\nfn main():\n    print(b.fb())\n",
+        "import a\nimport b\nfn main() {\n    print(b.fb())\n}\n",
     );
 
     let g = build_graph(&entry).expect("graph should build");
@@ -773,11 +773,11 @@ fn a_type_only_from_import_holds_no_slot() {
     );
     t.write(
         "lib2.chz",
-        "import Deep, deepf from lib3\nv := 1\nfn f() -> int:\n    return 1\nextern \"libc.so.6\":\n    fn abs(x: int) -> int\nstruct S:\n    a: int\nenum E:\n    A\nprotocol Pr:\n    fn p(self) -> int\ntype Count = int\n",
+        "import Deep, deepf from lib3\nv := 1\nfn f() -> int {\n    return 1\n}\nextern \"libc.so.6\" {\n    fn abs(x: int) -> int\n}\nstruct S {\n    a: int\n}\nenum E {\n    A\n}\nprotocol Pr {\n    fn p(self) -> int\n}\ntype Count = int\n",
     );
     t.write(
         "lib3.chz",
-        "type Deep = int\nfn deepf() -> int:\n    return 1\n",
+        "type Deep = int\nfn deepf() -> int {\n    return 1\n}\n",
     );
     let graph = build_graph(&main).expect("build");
     let binds = graph_global_binds(&graph);
@@ -816,7 +816,7 @@ fn mount_set(t: &TmpDir) -> PackageSet {
 fn package_alias_resolves_under_dep_root() {
     let t = TmpDir::new();
     let entry = t.write("app/main.chz", "import foo.hello\n");
-    t.write("dep/hello.chz", "fn hi() -> int:\n    return 1\n");
+    t.write("dep/hello.chz", "fn hi() -> int {\n    return 1\n}\n");
     let set = mount_set(&t);
     let root = set.packages[0].root.clone();
     let g = build_graph_with_root_and_packages(&entry, root, set).expect("graph");
@@ -837,9 +837,9 @@ fn dependency_imports_its_own_modules_and_dedupes() {
     let entry = t.write("app/main.chz", "import foo.hello\nimport foo.color\n");
     t.write(
         "dep/hello.chz",
-        "import color\nfn hi() -> int:\n    return 1\n",
+        "import color\nfn hi() -> int {\n    return 1\n}\n",
     );
-    t.write("dep/color.chz", "fn c() -> int:\n    return 2\n");
+    t.write("dep/color.chz", "fn c() -> int {\n    return 2\n}\n");
     let set = mount_set(&t);
     let root = set.packages[0].root.clone();
     let g = build_graph_with_root_and_packages(&entry, root, set).expect("graph");
@@ -855,7 +855,10 @@ fn dependency_imports_its_own_modules_and_dedupes() {
 fn a_bare_alias_names_the_module_after_the_alias() {
     let t = TmpDir::new();
     let entry = t.write("app/main.chz", "import tool\n");
-    let dep_tool = t.write("dep/tool.chz", "fn name() -> str:\n    return \"dep\"\n");
+    let dep_tool = t.write(
+        "dep/tool.chz",
+        "fn name() -> str {\n    return \"dep\"\n}\n",
+    );
     let app = std::fs::canonicalize(t.join("app")).unwrap();
     let dep = std::fs::canonicalize(t.join("dep")).unwrap();
     let set = PackageSet {
@@ -890,7 +893,7 @@ fn a_bare_alias_names_the_module_after_the_alias() {
 fn transitive_alias_is_not_mounted_in_the_entry_package() {
     let t = TmpDir::new();
     let entry = t.write("app/main.chz", "import b.util\n");
-    t.write("dep/util.chz", "fn u():\n    pass\n");
+    t.write("dep/util.chz", "fn u() {}\n");
     let set = mount_set(&t);
     let root = set.packages[0].root.clone();
     let err = build_graph_with_root_and_packages(&entry, root, set).unwrap_err();
@@ -906,7 +909,7 @@ fn transitive_alias_error_names_the_owning_package() {
     let t = TmpDir::new();
     let entry = t.write("app/main.chz", "import b.util\n");
     t.write("mid/chezzi.toml", "[project]\nname = \"mid\"\n");
-    t.write("dep/util.chz", "fn u():\n    pass\n");
+    t.write("dep/util.chz", "fn u() {}\n");
     let app = std::fs::canonicalize(t.join("app")).unwrap();
     let mid = std::fs::canonicalize(t.join("mid")).unwrap();
     let dep = std::fs::canonicalize(t.join("dep")).unwrap();
@@ -943,8 +946,8 @@ fn transitive_alias_error_names_the_owning_package() {
 fn alias_beside_a_local_module_is_ambiguous() {
     let t = TmpDir::new();
     let entry = t.write("app/main.chz", "import foo.core\n");
-    t.write("app/foo/core.chz", "fn c():\n    pass\n");
-    t.write("dep/hello.chz", "fn h():\n    pass\n");
+    t.write("app/foo/core.chz", "fn c() {}\n");
+    t.write("dep/hello.chz", "fn h() {}\n");
     let set = mount_set(&t);
     let root = set.packages[0].root.clone();
     let err = build_graph_with_root_and_packages(&entry, root, set).unwrap_err();
@@ -957,7 +960,7 @@ fn library_ref_is_rewritten_for_its_package() {
     let entry = t.write("app/main.chz", "import foo.hello\n");
     t.write(
         "dep/hello.chz",
-        "extern \"greet\":\n    fn greet() -> int\nextern \"libm\":\n    fn cos(x: float) -> float\n",
+        "extern \"greet\" {\n    fn greet() -> int\n}\nextern \"libm\" {\n    fn cos(x: float) -> float\n}\n",
     );
     let so = t.write("dep/native/libgreet.so", "");
     let so = std::fs::canonicalize(&so).unwrap();

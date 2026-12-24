@@ -1,2 +1,3 @@
-fn greet(name: str, greeting: str):
+fn greet(name: str, greeting: str) {
     print(greeting, name)
+}

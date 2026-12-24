@@ -1,19 +1,24 @@
 # rule: blockValue, recoverBlock, elseGuard
-fn o() -> int?:
+fn o() -> int? {
     return None
-fn f(n: int) -> int:
-    x := match n:
+}
+fn f(n: int) -> int {
+    x := match n {
         1: o()
         _: o()
-    else:
+    } else {
         return 7
-    y := match n:
+    }
+    y := match n {
         1: o()
         _: o()
-    else:
+    } else {
         return 8
-    recover:
+    }
+    recover {
         print(1 / 0)
-    else e:
+    } else e {
         return 9
+    }
     return x + y
+}

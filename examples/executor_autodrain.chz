@@ -7,14 +7,17 @@
 import Executor from std.concurrency.executor
 import std.time
 
-fn job(i: int):
+fn job(i: int) {
     time.sleep_ms(200)
     print("job {i} ran")
+}
 
-fn main():
+fn main() {
     ex := Executor.new(1)              # one worker: job 1 starts, jobs 2..5 stay queued
-    for i in 1..6:
+    for i in 1..6 {
         _ := ex.submit(fn(_): job(i))
+    }
     print("main() done; the pool was never shut down")
+}
 
 main()

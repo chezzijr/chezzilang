@@ -10,36 +10,45 @@ mod grid_cell;
 
 use grid_cell::{Cell, Expect, run_grid};
 
-const LIB: &str = "fn g() -> int?:
+const LIB: &str = "fn g() -> int? {
     return None
-fn k() -> int!str:
+}
+fn k() -> int!str {
     return !\"bad\"
-fn ok1() -> int!str:
+}
+fn ok1() -> int!str {
     print(\"k\")
     return ?1
+}
 t := true
 f := false
 x := 0
 ";
 
 /// The six helper fns of the mixed-type table; each prints its name.
-const FNS: &str = "fn pi() -> int:
+const FNS: &str = "fn pi() -> int {
     print(\"pi\")
     return 1
-fn ps() -> str:
+}
+fn ps() -> str {
     print(\"ps\")
     return \"s\"
-fn pn():
+}
+fn pn() {
     print(\"pn\")
-fn pl() -> List[int]:
+}
+fn pl() -> List[int] {
     print(\"pl\")
     return [1]
-fn pr() -> int!str:
+}
+fn pr() -> int!str {
     print(\"pr\")
     return ?1
-fn po() -> int?:
+}
+fn po() -> int? {
     print(\"po\")
     return None
+}
 ";
 
 /// A cell's verdict in table form: `=out` prints `out`, `!frag` rejects with `frag`.
@@ -134,7 +143,7 @@ const FORMS: &[Form] = &[
         name: "assignment branch",
         stmt: "if f: x = 1 else: x = 2",
         shows: false,
-        statement: "!takes an expression in each branch",
+        statement: "!a statement needs a block",
         inline_fn: "!expected 'else', found '='",
         inline_loop: "!expected 'else', found '='",
         stmt_arm: "!expected 'else', found '='",
@@ -147,11 +156,10 @@ const FORMS: &[Form] = &[
         stmt: "if f: print(1) else: x = 2",
         shows: false,
         statement: "!takes an expression in each branch",
-        inline_fn: "!invalid assignment target",
-        inline_loop: "!invalid assignment target",
-        stmt_arm: "!invalid assignment target",
-        // the arm ends after the else branch: the arm-end check rejects `= 2`
-        expr_arm: "!expected end of line, found '='",
+        inline_fn: "!a statement needs a block",
+        inline_loop: "!a statement needs a block",
+        stmt_arm: "!a statement needs a block",
+        expr_arm: "!a statement needs a block",
         paren: "!expected ')', found '='",
         arg: "!expected ')', found '='",
     },
@@ -159,7 +167,7 @@ const FORMS: &[Form] = &[
         name: "return branch",
         stmt: "if f: return 1 else: return 2",
         shows: false,
-        statement: "!takes an expression in each branch",
+        statement: "!a statement needs a block",
         inline_fn: "!takes an expression in each branch",
         inline_loop: "!takes an expression in each branch",
         stmt_arm: "!takes an expression in each branch",
@@ -195,7 +203,7 @@ const FORMS: &[Form] = &[
         name: "else e: guard",
         stmt: "if t: ok1() else e: panic(e)",
         shows: false,
-        statement: "=k",
+        statement: "!expected '{', found identifier 'e'",
         // an if-expression has no guard: its `else` takes a ':'
         inline_fn: "!expected ':', found identifier 'e'",
         inline_loop: "!expected ':', found identifier 'e'",
@@ -203,6 +211,18 @@ const FORMS: &[Form] = &[
         expr_arm: "!expected ':', found identifier 'e'",
         paren: "!expected ':', found identifier 'e'",
         arg: "!expected ':', found identifier 'e'",
+    },
+    Form {
+        name: "else e: guard in a block",
+        stmt: "if t { ok1() else e: panic(e) }",
+        shows: false,
+        statement: "=k",
+        inline_fn: "!an `if` with blocks is a statement",
+        inline_loop: "!an `if` with blocks is a statement",
+        stmt_arm: "!an `if` with blocks is a statement",
+        expr_arm: "!an `if` with blocks is a statement",
+        paren: "!an `if` with blocks is a statement",
+        arg: "!an `if` with blocks is a statement",
     },
     Form {
         name: "recover: <expr>",
@@ -232,10 +252,14 @@ fn form_by_position_grid() {
         };
         let programs = [
             ("top level", s.to_string(), form.statement),
-            ("fn body", format!("fn h():\n    {s}\nh()"), form.statement),
+            (
+                "fn body",
+                format!("fn h() {{\n    {s}\n}}\nh()"),
+                form.statement,
+            ),
             (
                 "loop body",
-                format!("for _i in 0..1:\n    {s}"),
+                format!("for _i in 0..1 {{\n    {s}\n}}"),
                 form.statement,
             ),
             (
@@ -250,13 +274,13 @@ fn form_by_position_grid() {
             ),
             (
                 "statement match arm",
-                format!("match 1:\n    1: {s}\n    _: pass"),
+                format!("match 1 {{\n    1: {s}\n    _ {{}}\n}}"),
                 form.stmt_arm,
             ),
             (
                 "match-expression arm",
                 format!(
-                    "v := match 1:\n    1: {s}\n    _: {s}\n{}",
+                    "v := match 1 {{\n    1: {s}\n    _: {s}\n}}\n{}",
                     if form.shows { "print(v)" } else { "" }
                 ),
                 form.expr_arm,
@@ -275,14 +299,20 @@ fn form_by_position_grid() {
     // (TICKET-249), so it runs exactly when the condition is false.
     let arms = "    1: 10\n    _: 20";
     let opt_arms = "    1: g()\n    _: g()";
-    let elif = format!("n := 1\nif f: y := match n:\n{arms}\nelif t:\n    print(2)");
-    let rec = "if f: r := recover:\n    1 / \"\".len()\nelif true:\n    print(4)".to_string();
+    let elif =
+        format!("n := 1\nif f {{ y := match n {{\n{arms}\n}} }} elif t {{\n    print(2)\n}}");
+    let rec =
+        "if f { r := recover {\n    1 / \"\".len()\n} }\nelif true {\n    print(4)\n}".to_string();
     for (name, body, v) in [
         ("top level", elif.clone(), "=2"),
-        ("fn body", format!("fn h():\n{}\nh()", indent(&elif)), "=2"),
+        (
+            "fn body",
+            format!("fn h() {{\n{}\n}}\nh()", indent(&elif)),
+            "=2",
+        ),
         (
             "loop body",
-            format!("for i in 0..1:\n{}", indent(&elif)),
+            format!("for i in 0..1 {{\n{}\n}}", indent(&elif)),
             "=2",
         ),
     ] {
@@ -295,10 +325,14 @@ fn form_by_position_grid() {
     }
     for (name, body, v) in [
         ("top level", rec.clone(), "=4"),
-        ("fn body", format!("fn h():\n{}\nh()", indent(&rec)), "=4"),
+        (
+            "fn body",
+            format!("fn h() {{\n{}\n}}\nh()", indent(&rec)),
+            "=4",
+        ),
         (
             "loop body",
-            format!("for i in 0..1:\n{}", indent(&rec)),
+            format!("for i in 0..1 {{\n{}\n}}", indent(&rec)),
             "=4",
         ),
     ] {
@@ -310,7 +344,9 @@ fn form_by_position_grid() {
         ));
     }
     let guard = |leave: &str| {
-        format!("n := 1\nif f: y := match n:\n{opt_arms}\nelse:\n    {leave}\nprint(\"after\")")
+        format!(
+            "n := 1\nif f {{ y := match n {{\n{opt_arms}\n}} }} else {{\n    {leave}\n}}\nprint(\"after\")"
+        )
     };
     cells.push(cell(
         "match body then dedented else of the if / top level",
@@ -321,19 +357,22 @@ fn form_by_position_grid() {
     cells.push(cell(
         "match body then dedented else of the if / fn body",
         LIB,
-        "fn h(c: bool, n: int) -> int:\n    if c: y := match n:\n        1: g()\n        _: g()\n    else:\n        return 7\n    return 8\nprint(h(true, 1), h(false, 1))",
+        "fn h(c: bool, n: int) -> int {\n    if c { y := match n {\n        1: g()\n        _: g()\n    } }\n    else {\n        return 7\n    }\n    return 8\n}\nprint(h(true, 1), h(false, 1))",
         "=8 7",
     ));
     cells.push(cell(
         "match body then dedented else of the if / loop body",
         LIB,
-        &format!("for i in 0..2:\n{}", indent(&guard("print(\"else\")"))),
+        &format!(
+            "for i in 0..2 {{\n{}\n}}",
+            indent(&guard("print(\"else\")"))
+        ),
         "=else\nafter\nelse\nafter",
     ));
     cells.push(cell(
         "match body of int arms then dedented else / top level",
         LIB,
-        &format!("n := 1\nif f: y := match n:\n{arms}\nelse:\n    print(\"else\")"),
+        &format!("n := 1\nif f {{ y := match n {{\n{arms}\n}} }} else {{\n    print(\"else\")\n}}"),
         "=else",
     ));
     run_grid("inline-if-form", &cells, &[]);
@@ -342,10 +381,10 @@ fn form_by_position_grid() {
 /// Row 5: `recover: <expr>` is an ordinary expression in every position; its body is one expression.
 #[test]
 fn recover_inline_grid() {
-    const F: &str = "fn two(a: int!Error, b: int):\n    print(b)\nfn calls(g: fn() -> int!Error):\n    print(g())\n";
+    const F: &str = "fn two(a: int!Error, b: int) {\n    print(b)\n}\nfn calls(g: fn() -> int!Error) {\n    print(g())\n}\n";
     let table: &[(&str, &'static str)] = &[
         ("print(recover: 1)", "=1"),
-        ("if (recover: 1) == ?1:\n    print(\"y\")", "=y"),
+        ("if (recover: 1) == ?1 {\n    print(\"y\")\n}", "=y"),
         ("print((recover: 1), 2)", "=1 2"),
         ("print(recover: 1 / \"\".len())", "=!division by zero"),
         ("two(recover: 1, 2)", "=2"),
@@ -387,7 +426,7 @@ fn recover_inline_grid() {
         ),
         ("y := (1, recover: 2)", "="),
         (
-            "fn q():\n    y := (recover: return)",
+            "fn q() {\n    y := (recover: return)\n}",
             "!unexpected 'return' in expression",
         ),
     ];
@@ -405,28 +444,28 @@ fn else_owner_grid() {
     // each body is the statement inside `fn h():`, followed by `print("after")`
     let in_h: &[(&str, &'static str)] = &[
         (
-            "if f:\n    print(0)\nelif t: print(1) else: print(2)",
-            "!an `elif` body ends its line",
+            "if f {\n    print(0)\n} elif t: print(1) else: print(2)",
+            "!a `:` body of an `elif` ends its line",
         ),
         (
             "if f: print(0)\nelif t: print(1) else: print(2)",
-            "!an `elif` body ends its line",
+            "!a `:` body of an `elif` ends its line",
         ),
         (
             "if f: print(0)\nelif t: print(1) elif true: print(2)",
-            "!an `elif` body ends its line",
+            "!a `:` body of an `elif` ends its line",
         ),
         (
             "if false: print(0)\nelif true: g() else: return",
-            "!an `elif` body ends its line",
+            "!a `:` body of an `elif` ends its line",
         ),
         (
             "if f: print(1)\nelif f: return else: return",
-            "!an `elif` body ends its line",
+            "!a statement needs a block",
         ),
         // the inline `recover:` is an ordinary expression: these parse, and only the unused `y` warns
         (
-            "if t: y := if f: recover: 1 else: 2",
+            "if t { y := if f: recover: 1 else: 2 }",
             "!unused variable 'y'",
         ),
         ("y := if t: recover: 1 else: 2", "!unused variable 'y'"),
@@ -434,43 +473,37 @@ fn else_owner_grid() {
         ("if t: print(if f: recover: 1 else: 2)", "=2\nafter"),
         (
             "if t: y := (if f: recover: 1 else: 2) else: print(3)",
-            "!takes an expression in each branch",
+            "!a statement needs a block",
         ),
         (
             "if true: r := recover: g() else: return",
-            "!takes an expression in each branch",
+            "!a statement needs a block",
         ),
         (
-            "if true: k() else e: g() else: return",
+            "if true { k() else e { g() else { return } } }",
             "!else block must leave",
         ),
         (
             "if true: fv := fn(): g() else: return",
-            "!takes an expression in each branch",
+            "!a statement needs a block",
         ),
-        (
-            "if f: return else: print(2)",
-            "!takes an expression in each branch",
-        ),
-        (
-            "if f: return else: return",
-            "!takes an expression in each branch",
-        ),
+        ("if f: return else: print(2)", "!a statement needs a block"),
+        ("if f: return else: return", "!a statement needs a block"),
         // a nested inline block on the `if` line keeps its own `else:` guard
         (
             "if true: _ := recover: g() else: panic(\"p\")",
-            "!takes an expression in each branch",
+            "!a statement needs a block",
         ),
         (
             "if false: print(1)\nelif true: r := recover: g() else: panic(\"p\")",
-            "!an `elif` body ends its line",
+            "!a statement needs a block",
         ),
         (
-            "if true:\n    r := recover: g() else: panic(\"p\")\n    print(r)",
+            "if true {\n    r := recover: g() else: panic(\"p\")\n    print(r)\n}",
             "=None\nafter",
         ),
         (
-            "if true: r := recover:\n    g() else: panic(\"p\")\nelif true:\n    print(1)",
+            "if true { r := recover {\n    g() else: panic(\"p\")\n} }\nelif true {\n    print(1)\n}",
             "=after",
         ),
         // the `if`'s own `else` after a bracket that holds an if-expression or a `recover:`
@@ -486,12 +519,12 @@ fn else_owner_grid() {
             "=1\nafter",
         ),
         ("if f: print(1,\n2) else: print(7)", "=7\nafter"),
-        ("if f: return\nelse: print(2)", "=2\nafter"),
+        ("if f { return }\nelse: print(2)", "=2\nafter"),
     ];
     let cells: Vec<Cell> = in_h
         .iter()
         .map(|(body, v)| {
-            let program = format!("fn h():\n{}\n    print(\"after\")\nh()", indent(body));
+            let program = format!("fn h() {{\n{}\n    print(\"after\")\n}}\nh()", indent(body));
             cell(body, LIB, &program, v)
         })
         .collect();
@@ -522,12 +555,12 @@ fn mixed_branch_types_grid() {
         ),
         (
             "fn body",
-            "fn h(c: bool):\n    if c: pi() else: ps()\n    print(\"after\")\nh(false)\nh(true)",
+            "fn h(c: bool) {\n    if c: pi() else: ps()\n    print(\"after\")\n}\nh(false)\nh(true)",
             "=ps\nafter\npi\nafter",
         ),
         (
             "loop body",
-            "for i in 0..3:\n    if i == 0: pi() elif i == 1: ps() else: pl()",
+            "for i in 0..3 {\n    if i == 0: pi() elif i == 1: ps() else: pl()\n}",
             "=pi\nps\npl",
         ),
         (
@@ -554,12 +587,12 @@ fn mixed_branch_types_grid() {
         ),
         (
             "`?` in a branch",
-            "fn h(c: bool) -> int!str:\n    if c: pr()? else: ps()\n    return ?2\nprint(h(true))\nprint(h(false))",
+            "fn h(c: bool) -> int!str {\n    if c: pr()? else: ps()\n    return ?2\n}\nprint(h(true))\nprint(h(false))",
             "=pr\n2\nps\n2",
         ),
         (
             "statement in a recover block",
-            "c := false\nr := recover:\n    if c: pi() else: ps()\n    3\nprint(r)",
+            "c := false\nr := recover {\n    if c: pi() else: ps()\n    3\n}\nprint(r)",
             "=ps\nNone",
         ),
         (
@@ -569,7 +602,7 @@ fn mixed_branch_types_grid() {
         ),
         (
             "statement match arm, parenthesized",
-            "c := false\nn := 1\nmatch n:\n    1: (if c: pi() else: ps())\n    _: pass",
+            "c := false\nn := 1\nmatch n {\n    1: (if c: pi() else: ps())\n    _ {}\n}",
             "=ps",
         ),
         // the value is used: the join stays
@@ -580,7 +613,7 @@ fn mixed_branch_types_grid() {
         ),
         (
             "call argument",
-            "fn ti(x: int) -> int:\n    return x\nc := false\nprint(ti(if c: 1 else: \"a\"))",
+            "fn ti(x: int) -> int {\n    return x\n}\nc := false\nprint(ti(if c: 1 else: \"a\"))",
             "!branches have incompatible types",
         ),
         // an `Any` argument (print's `...args: Any`) joins both branches, as `fn oa(x: Any)` does
@@ -601,17 +634,17 @@ fn mixed_branch_types_grid() {
         ),
         (
             "return value",
-            "fn h(c: bool) -> int:\n    return if c: 1 else: \"a\"",
+            "fn h(c: bool) -> int {\n    return if c: 1 else: \"a\"\n}",
             "!branches have incompatible types",
         ),
         (
             "match-expression arm",
-            "c := false\nn := 1\ny := match n:\n    1: if c: 1 else: \"a\"\n    _: 2",
+            "c := false\nn := 1\ny := match n {\n    1: if c: 1 else: \"a\"\n    _: 2\n}",
             "!branches have incompatible types",
         ),
         (
             "recover block tail",
-            "c := false\nr := recover:\n    if c: 1 else: \"a\"\nprint(r)",
+            "c := false\nr := recover {\n    if c: 1 else: \"a\"\n}\nprint(r)",
             "=None",
         ),
         (

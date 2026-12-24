@@ -16,35 +16,46 @@ import fn_value_grid_lib
 import Executor from std.concurrency.executor
 import int32 from std.ffi
 
-extern "libm":
+extern "libm" {
     fn cos(x: float) -> float
+}
 
-extern "libc":
+extern "libc" {
     fn getpid() -> int32
+}
 
-struct P:
+struct P {
     n: int
-    fn mk(n: int) -> P:
+    fn mk(n: int) -> P {
         return P(n)
-    fn zero() -> int:
+    }
+    fn zero() -> int {
         return 0
+    }
+}
 
-protocol Named:
+protocol Named {
     fn name(self) -> str
+}
 
-struct N(Named):
+struct N(Named) {
     s: str
-    fn name(self) -> str:
+    fn name(self) -> str {
         return self.s
+    }
+}
 
-fn plain(n: int) -> int:
+fn plain(n: int) -> int {
     return n
+}
 
-fn plain0() -> int:
+fn plain0() -> int {
     return 7
+}
 
-fn tm[T: Named]() -> fn(T) -> str:
+fn tm[T: Named]() -> fn(T) -> str {
     return T.name
+}
 
 GP := plain
 GM := P.mk
@@ -53,32 +64,43 @@ GN := math.sqrt
 GB := ord
 GX := cos
 
-fn cell(bad: List[str], name: str, ok: bool):
-    if not ok:
+fn cell(bad: List[str], name: str, ok: bool) {
+    if not ok {
         bad.push(name)
+    }
+}
 
-fn ran[T](bad: List[str], name: str, r: T!):
-    match r:
-        ?_:
-            pass
-        !e:
+fn ran[T](bad: List[str], name: str, r: T!) {
+    match r {
+        ?_ {}
+        !e {
             bad.push(name + ": " + e.error())
+        }
+    }
+}
 
-fn isok[T](r: T!) -> bool:
-    match r:
-        ?_:
+fn isok[T](r: T!) -> bool {
+    match r {
+        ?_ {
             return true
-        !_:
+        }
+        !_ {
             return false
+        }
+    }
+}
 
-fn via[A, R](f: fn(A) -> R, a: A, out: Channel[R]):
+fn via[A, R](f: fn(A) -> R, a: A, out: Channel[R]) {
     out.send(f(a))
+}
 
-fn run_in[A, R](f: fn(A) -> R, a: A):
-    parallel:
+fn run_in[A, R](f: fn(A) -> R, a: A) {
+    parallel {
         spawn f(a)
+    }
+}
 
-test fn grid_call():
+test fn grid_call() {
     bad: List[str] = []
     a := plain
     cell(bad, "plain", a(2) == 2)
@@ -97,8 +119,9 @@ test fn grid_call():
     x := cos
     cell(bad, "extern", x(0.0) == 1.0)
     assert bad.len() == 0, ", ".join(bad)
+}
 
-test fn grid_spawn_direct_callee():
+test fn grid_spawn_direct_callee() {
     bad: List[str] = []
     a := plain
     r := recover: run_in(a, 2)
@@ -119,8 +142,9 @@ test fn grid_spawn_direct_callee():
     r := recover: run_in(cos, 0.0)
     ran(bad, "extern", r)
     assert bad.len() == 0, ", ".join(bad)
+}
 
-test fn grid_spawn_argument():
+test fn grid_spawn_argument() {
     bad: List[str] = []
     ci := Channel[int](9)
     cp := Channel[P](1)
@@ -128,7 +152,7 @@ test fn grid_spawn_argument():
     cd := Channel[int!](1)
     cf := Channel[float](2)
     k := 1
-    parallel:
+    parallel {
         spawn via(plain, 2, ci)
         spawn via(P.mk, 3, cp)
         spawn via(tm[N](), N("x"), cs)
@@ -137,6 +161,7 @@ test fn grid_spawn_argument():
         spawn via(math.sqrt, 9.0, cf)
         spawn via(ord, "a", ci)
         spawn via(cos, 0.0, cf)
+    }
     i1 := ci.recv() else: panic("ci closed")
     i2 := ci.recv() else: panic("ci closed")
     i3 := ci.recv() else: panic("ci closed")
@@ -154,8 +179,9 @@ test fn grid_spawn_argument():
     floats.sort()
     cell(bad, "native, extern", floats == [1.0, 3.0])
     assert bad.len() == 0, ", ".join(bad)
+}
 
-test fn grid_executor_submit():
+test fn grid_executor_submit() {
     bad: List[str] = []
     k := 1
     r := recover: Executor.new(1).submit(fn(_): plain0())
@@ -169,8 +195,9 @@ test fn grid_executor_submit():
     r := recover: Executor.new(1).submit(fn(_): getpid())
     ran(bad, "extern", r)
     assert bad.len() == 0, ", ".join(bad)
+}
 
-test fn grid_submit_value():
+test fn grid_submit_value() {
     bad: List[str] = []
     ex := Executor.new(1)
     k := 1
@@ -181,8 +208,9 @@ test fn grid_submit_value():
     cell(bad, "extern", isok(ex.submit(fn(_): getpid()).get()))
     ex.shutdown()
     assert bad.len() == 0, ", ".join(bad)
+}
 
-test fn grid_channel_round_trip():
+test fn grid_channel_round_trip() {
     bad: List[str] = []
     c1 := Channel[fn(int) -> int](1)
     c1.send(plain)
@@ -213,8 +241,9 @@ test fn grid_channel_round_trip():
     g8 := c6.recv() else: panic("c6 closed")
     cell(bad, "extern", g8 == cos)
     assert bad.len() == 0, ", ".join(bad)
+}
 
-test fn grid_eq_same_site():
+test fn grid_eq_same_site() {
     bad: List[str] = []
     cell(bad, "plain", plain == plain)
     cell(bad, "method path", P.mk == P.mk)
@@ -228,8 +257,9 @@ test fn grid_eq_same_site():
     cell(bad, "extern", cos == cos)
     cell(bad, "decode targets differ", not (json.decode[int] == json.decode[float]))
     assert bad.len() == 0, ", ".join(bad)
+}
 
-test fn grid_eq_two_sites():
+test fn grid_eq_two_sites() {
     bad: List[str] = []
     a := plain
     cell(bad, "plain", a == plain)
@@ -244,28 +274,32 @@ test fn grid_eq_two_sites():
     x := cos
     cell(bad, "extern", x == cos)
     assert bad.len() == 0, ", ".join(bad)
+}
 
-test fn grid_eq_two_modules():
+test fn grid_eq_two_modules() {
     bad: List[str] = []
     cell(bad, "json.decode[T]", fn_value_grid_lib.read_decode() == json.decode[int])
     cell(bad, "native", fn_value_grid_lib.read_sqrt() == math.sqrt)
     assert bad.len() == 0, ", ".join(bad)
+}
 
-test fn grid_eq_across_a_spawn():
+test fn grid_eq_across_a_spawn() {
     bad: List[str] = []
     c1 := Channel[fn(int) -> int](1)
     c2 := Channel[fn(int) -> P](1)
     c5 := Channel[fn(str) -> int!](1)
     c6 := Channel[fn(float) -> float](2)
     c7 := Channel[fn(str) -> int](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             c1.send(plain)
             c2.send(P.mk)
             c5.send(json.decode[int])
             c6.send(math.sqrt)
             c7.send(ord)
             c6.send(cos)
+        }
+    }
     g1 := c1.recv() else: panic("c1 closed")
     cell(bad, "plain", g1 == plain)
     g2 := c2.recv() else: panic("c2 closed")
@@ -279,8 +313,9 @@ test fn grid_eq_across_a_spawn():
     g8 := c6.recv() else: panic("c6 closed")
     cell(bad, "extern", g8 == cos)
     assert bad.len() == 0, ", ".join(bad)
+}
 
-test fn grid_repr():
+test fn grid_repr() {
     bad: List[str] = []
     cell(bad, "plain", "{plain}" == "<fn plain>")
     cell(bad, "json.decode[T]", "{json.decode[int]}" == "<fn json.decode>")
@@ -290,11 +325,12 @@ test fn grid_repr():
     cell(bad, "builtin", "{ord}" == "<builtin fn ord>")
     cell(bad, "extern", "{cos}" == "<extern fn cos>")
     assert bad.len() == 0, ", ".join(bad)
+}
 
-test fn grid_global_snapshot():
+test fn grid_global_snapshot() {
     out := Channel[List[str]](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             bad: List[str] = []
             cell(bad, "plain", GP == plain)
             cell(bad, "method path", GM == P.mk)
@@ -303,5 +339,8 @@ test fn grid_global_snapshot():
             cell(bad, "builtin", GB == ord)
             cell(bad, "extern", GX == cos)
             out.send(bad)
+        }
+    }
     bad := out.recv() else: panic("out closed")
     assert bad.len() == 0, ", ".join(bad)
+}

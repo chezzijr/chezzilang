@@ -95,8 +95,9 @@ native fn lcm(a: int, b: int) -> int
 # Returns the pair `(a / b, a % b)` using Chezzi's own C-style `/` and `%` — TRUNCATING toward zero,
 # remainder carries the DIVIDEND's sign (NOT Python's floor-`divmod`: `divmod(-7, 2)` is `(-3, -1)`
 # here, `(-4, 1)` in Python). `b == 0` faults cleanly like `a / b`.
-fn divmod(a: int, b: int) -> (int, int):
+fn divmod(a: int, b: int) -> (int, int) {
     return (a / b, a % b)
+}
 # -1, 0 or 1 for negative, zero or positive (int→int, float→float; NaN passes through)
 native fn sign[T: Num](x: T) -> T
 # Truncate toward zero to an `int` (Python `math.trunc`). Faults recoverably on a non-finite `x`

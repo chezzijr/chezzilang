@@ -1,16 +1,21 @@
-struct Counter:
+struct Counter {
     n: int
 
-    fn zero() -> Counter:
+    fn zero() -> Counter {
         return Counter(0)
+    }
 
-    fn of(n: int) -> Counter:
+    fn of(n: int) -> Counter {
         return Counter(n)
+    }
+}
 
-enum Color:
+enum Color {
     Red
     Green
     Blue
 
-    fn first() -> Color:
+    fn first() -> Color {
         return Color.Red
+    }
+}

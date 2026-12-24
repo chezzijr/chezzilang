@@ -13,10 +13,10 @@ use super::*;
 /// buffer is flushed at its task slot).
 #[test]
 fn probe_defer_runs_when_cancelled_before_its_defer_line() {
-    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]):\n    s.set(42)\n\
-               fn consumer(ch: Channel[int], s: Shared[int]):\n    print(\"consumer started\")\n    defer cleanup(s)\n    ch.recv()\n\
-               fn boom():\n    xs := [1]\n    print(xs[9])\n\
-               fn main():\n    s := Shared(0)\n    r := recover:\n        ch := Channel[int]()\n        parallel:\n            spawn consumer(ch, s)\n            spawn boom()\n        0\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]) {\n    s.set(42)\n}\n\
+               fn consumer(ch: Channel[int], s: Shared[int]) {\n    print(\"consumer started\")\n    defer cleanup(s)\n    ch.recv()\n}\n\
+               fn boom() {\n    xs := [1]\n    print(xs[9])\n}\n\
+               fn main() {\n    s := Shared(0)\n    r := recover {\n        ch := Channel[int]()\n        parallel {\n            spawn consumer(ch, s)\n            spawn boom()\n        }\n        0\n    }\n    print(s.get())\n}\nmain()\n";
     let out = run_capture(src).expect("the fault is recovered, so the program completes");
     assert!(
         out.contains("42\n"),
@@ -30,10 +30,10 @@ fn probe_defer_runs_when_cancelled_before_its_defer_line() {
 #[test]
 fn os_exit_inside_a_cancelled_tasks_defer_wins() {
     let src = "import std.os\n\
-               fn bye():\n    print(\"cleanup\")\n    os.exit(7)\n\
-               fn consumer(ch: Channel[int], go: Channel[int]):\n    defer bye()\n    go.send(0)\n    ch.recv()\n\
-               fn boom(go: Channel[int]):\n    go.recv()\n    xs := [1]\n    print(xs[9])\n\
-               fn main():\n    ch := Channel[int]()\n    go := Channel[int]()\n    r := recover:\n        parallel:\n            spawn consumer(ch, go)\n            spawn boom(go)\n        0\n    print(\"unreachable\")\nmain()\n";
+               fn bye() {\n    print(\"cleanup\")\n    os.exit(7)\n}\n\
+               fn consumer(ch: Channel[int], go: Channel[int]) {\n    defer bye()\n    go.send(0)\n    ch.recv()\n}\n\
+               fn boom(go: Channel[int]) {\n    go.recv()\n    xs := [1]\n    print(xs[9])\n}\n\
+               fn main() {\n    ch := Channel[int]()\n    go := Channel[int]()\n    r := recover {\n        parallel {\n            spawn consumer(ch, go)\n            spawn boom(go)\n        }\n        0\n    }\n    print(\"unreachable\")\n}\nmain()\n";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
     let (out, _e, _r, code) = run_file(&entry);
@@ -47,10 +47,10 @@ fn os_exit_inside_a_cancelled_tasks_defer_wins() {
 /// even though `boom` already faulted.
 #[test]
 fn probe_faulter_spawned_first_still_runs_the_siblings_defer() {
-    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]):\n    s.set(42)\n\
-               fn talker(ch: Channel[int], s: Shared[int]):\n    print(\"hi\")\n    defer cleanup(s)\n    ch.recv()\n\
-               fn boom():\n    xs := [1]\n    print(xs[9])\n\
-               fn main():\n    s := Shared(0)\n    r := recover:\n        ch := Channel[int]()\n        parallel:\n            spawn boom()\n            spawn talker(ch, s)\n        0\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]) {\n    s.set(42)\n}\n\
+               fn talker(ch: Channel[int], s: Shared[int]) {\n    print(\"hi\")\n    defer cleanup(s)\n    ch.recv()\n}\n\
+               fn boom() {\n    xs := [1]\n    print(xs[9])\n}\n\
+               fn main() {\n    s := Shared(0)\n    r := recover {\n        ch := Channel[int]()\n        parallel {\n            spawn boom()\n            spawn talker(ch, s)\n        }\n        0\n    }\n    print(s.get())\n}\nmain()\n";
     let out = run_capture(src).expect("the fault is recovered, so the program completes");
     assert!(out.contains("42\n"), "the defer ran: {out:?}");
     assert!(out.contains("hi\n"), "the prologue ran: {out:?}");
@@ -60,9 +60,9 @@ fn probe_faulter_spawned_first_still_runs_the_siblings_defer() {
 /// (`Done`, output flushed).
 #[test]
 fn straight_line_sibling_runs_even_when_the_scope_is_already_cancelled() {
-    let src = "fn noisy():\n    print(\"hi\")\n\
-               fn boom():\n    xs := [1]\n    print(xs[9])\n\
-               fn main():\n    r := recover:\n        parallel:\n            spawn boom()\n            spawn noisy()\n        0\n    print(\"end\")\nmain()\n";
+    let src = "fn noisy() {\n    print(\"hi\")\n}\n\
+               fn boom() {\n    xs := [1]\n    print(xs[9])\n}\n\
+               fn main() {\n    r := recover {\n        parallel {\n            spawn boom()\n            spawn noisy()\n        }\n        0\n    }\n    print(\"end\")\n}\nmain()\n";
     let out = run_capture(src).expect("recovered");
     assert!(out.contains("hi\n"), "{out:?}");
 }
@@ -79,10 +79,10 @@ fn straight_line_sibling_runs_even_when_the_scope_is_already_cancelled() {
 /// race — the map must abort, popping its still-queued fiber after the cancel.
 #[test]
 fn native_hof_loop_is_cancellable() {
-    let src = "fn sq(x: int) -> int:\n    return x * x\n\
-               fn work(xs: List[int]):\n    ys := xs.map(sq)\n    print(\"map finished\")\n    print(ys.len())\n\
-               fn boom():\n    zs := [1]\n    print(zs[9])\n\
-               fn main():\n    xs := []\n    i := 0\n    while i < 200000:\n        xs.push(i)\n        i = i + 1\n    r := recover:\n        parallel:\n            spawn boom()\n            spawn work(xs)\n        0\n    print(\"end\")\nmain()\n";
+    let src = "fn sq(x: int) -> int {\n    return x * x\n}\n\
+               fn work(xs: List[int]) {\n    ys := xs.map(sq)\n    print(\"map finished\")\n    print(ys.len())\n}\n\
+               fn boom() {\n    zs := [1]\n    print(zs[9])\n}\n\
+               fn main() {\n    xs := []\n    i := 0\n    while i < 200000 {\n        xs.push(i)\n        i = i + 1\n    }\n    r := recover {\n        parallel {\n            spawn boom()\n            spawn work(xs)\n        }\n        0\n    }\n    print(\"end\")\n}\nmain()\n";
     let out = run_capture(src).expect("recovered");
     assert!(
         !out.contains("map finished"),
@@ -95,21 +95,21 @@ fn native_hof_loop_is_cancellable() {
 /// so the program aborts and the `print(s.get())` after it never runs.
 #[test]
 fn nested_deadlock_is_fatal_through_an_outer_recover() {
-    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]):\n    s.set(42)\n\
-               fn a(ch: Channel[int], go: Channel[int], s: Shared[int]):\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n\
-               fn dead(d: Channel[int]):\n    d.recv()\n\
-               fn b(go: Channel[int]):\n    go.recv()\n    d := Channel[int]()\n    parallel:\n        spawn dead(d)\n\
-               fn main():\n    ch := Channel[int]()\n    go := Channel[int]()\n    s := Shared(0)\n    r := recover:\n        parallel:\n            spawn a(ch, go, s)\n            spawn b(go)\n        0\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]) {\n    s.set(42)\n}\n\
+               fn a(ch: Channel[int], go: Channel[int], s: Shared[int]) {\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n}\n\
+               fn dead(d: Channel[int]) {\n    d.recv()\n}\n\
+               fn b(go: Channel[int]) {\n    go.recv()\n    d := Channel[int]()\n    parallel {\n        spawn dead(d)\n    }\n}\n\
+               fn main() {\n    ch := Channel[int]()\n    go := Channel[int]()\n    s := Shared(0)\n    r := recover {\n        parallel {\n            spawn a(ch, go, s)\n            spawn b(go)\n        }\n        0\n    }\n    print(s.get())\n}\nmain()\n";
     let err = run_capture(src).expect_err("the nested deadlock is fatal");
     // Go twin: fatal, all asleep. Pre-order: main at its join, `a` at its `recv`, `b` at its own
     // join, `dead` at its `recv`.
     super::tests::assert_deadlock(
         &err,
         &[
-            ("waiting for a nursery join", 20),
-            ("recv() on an empty channel", 7),
-            ("waiting for a nursery join", 13),
-            ("recv() on an empty channel", 9),
+            ("waiting for a nursery join", 25),
+            ("recv() on an empty channel", 8),
+            ("waiting for a nursery join", 16),
+            ("recv() on an empty channel", 11),
         ],
     );
 }
@@ -119,14 +119,14 @@ fn nested_deadlock_is_fatal_through_an_outer_recover() {
 /// from `run_scheduler_level`'s `None` arm, which never routes through `drain_cancelled_children`.
 #[test]
 fn genuine_deadlock_is_detected_and_fatal() {
-    let src = "fn waiter(ch: Channel[int]):\n    ch.recv()\n\
-               fn main():\n    ch := Channel[int]()\n    r := recover:\n        parallel:\n            spawn waiter(ch)\n            spawn waiter(ch)\n        0\n    print(\"caught\")\nmain()\n";
+    let src = "fn waiter(ch: Channel[int]) {\n    ch.recv()\n}\n\
+               fn main() {\n    ch := Channel[int]()\n    r := recover {\n        parallel {\n            spawn waiter(ch)\n            spawn waiter(ch)\n        }\n        0\n    }\n    print(\"caught\")\n}\nmain()\n";
     let err = run_capture(src).expect_err("the deadlock is fatal");
     // Go twin: fatal, all asleep; main at its join, both waiters in spawn order.
     super::tests::assert_deadlock(
         &err,
         &[
-            ("waiting for a nursery join", 6),
+            ("waiting for a nursery join", 7),
             ("recv() on an empty channel", 2),
             ("recv() on an empty channel", 2),
         ],
@@ -142,9 +142,9 @@ fn genuine_deadlock_is_detected_and_fatal() {
 /// silently swallowed — arbitrary PARTIAL cleanup (one fd released, the next not).
 #[test]
 fn every_defer_of_a_normally_returning_task_runs_under_a_tripped_cancel() {
-    let src = "fn boom() -> int:\n    return 1 / 0\n\
-               fn tidy():\n    defer print(\"cleanup1\")\n    defer print(\"cleanup2\")\n    print(\"start\")\n\
-               fn main():\n    r := recover:\n        parallel:\n            spawn boom()\n            spawn tidy()\n        0\n    print(\"end\")\nmain()\n";
+    let src = "fn boom() -> int {\n    return 1 / 0\n}\n\
+               fn tidy() {\n    defer print(\"cleanup1\")\n    defer print(\"cleanup2\")\n    print(\"start\")\n}\n\
+               fn main() {\n    r := recover {\n        parallel {\n            spawn boom()\n            spawn tidy()\n        }\n        0\n    }\n    print(\"end\")\n}\nmain()\n";
     let out = run_capture(src).expect("recovered");
     assert!(
         out.contains("cleanup1\n") && out.contains("cleanup2\n"),
@@ -158,10 +158,10 @@ fn every_defer_of_a_normally_returning_task_runs_under_a_tripped_cancel() {
 /// the tripped flag; with a fresh flag it loops forever and the program hangs.
 #[test]
 fn nested_nursery_inside_a_cancelled_task_is_cancellable() {
-    let src = "fn boom() -> int:\n    return 1 / 0\n\
-               fn spin():\n    i := 0\n    while true:\n        i = i + 1\n\
-               fn t():\n    parallel:\n        spawn spin()\n\
-               fn main():\n    r := recover:\n        parallel:\n            spawn boom()\n            spawn t()\n        0\n    print(\"end\")\nmain()\n";
+    let src = "fn boom() -> int {\n    return 1 / 0\n}\n\
+               fn spin() {\n    i := 0\n    while true {\n        i = i + 1\n    }\n}\n\
+               fn t() {\n    parallel {\n        spawn spin()\n    }\n}\n\
+               fn main() {\n    r := recover {\n        parallel {\n            spawn boom()\n            spawn t()\n        }\n        0\n    }\n    print(\"end\")\n}\nmain()\n";
     let out = run_capture(src).expect("recovered — must not hang");
     assert_eq!(out, "end\n", "the nested spinner was cancelled");
 }
@@ -182,9 +182,9 @@ fn nested_nursery_inside_a_cancelled_task_is_cancellable() {
 #[test]
 fn blocking_native_is_an_entry_cancellation_checkpoint() {
     let src = "import std.time\n\
-               fn boom() -> int:\n    return 1 / 0\n\
-               fn napper():\n    print(\"napper start\")\n    time.sleep_ms(3000)\n    print(\"napper woke\")\n\
-               fn main():\n    r := recover:\n        parallel:\n            spawn boom()\n            spawn napper()\n        0\n    print(\"end\")\nmain()\n";
+               fn boom() -> int {\n    return 1 / 0\n}\n\
+               fn napper() {\n    print(\"napper start\")\n    time.sleep_ms(3000)\n    print(\"napper woke\")\n}\n\
+               fn main() {\n    r := recover {\n        parallel {\n            spawn boom()\n            spawn napper()\n        }\n        0\n    }\n    print(\"end\")\n}\nmain()\n";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
     let t0 = std::time::Instant::now();
@@ -229,10 +229,10 @@ fn run_with_deadline(
 /// goroutine blocked in a deferred call while the program unwinds → `all goroutines are asleep`.
 #[test]
 fn a_defer_that_can_never_complete_is_reported_not_hung() {
-    let src = "fn cleanup(dead: Channel[int]):\n    print(\"CLEANUP-ENTER\")\n    dead.recv()\n    print(\"CLEANUP-DONE\")\n\
-               fn consumer(ch: Channel[int], go: Channel[int], dead: Channel[int]):\n    defer cleanup(dead)\n    go.send(0)\n    ch.recv()\n\
-               fn boom(go: Channel[int]):\n    go.recv()\n    xs := [1]\n    print(xs[9])\n\
-               fn main():\n    ch := Channel[int]()\n    go := Channel[int]()\n    dead := Channel[int]()\n    parallel:\n        spawn consumer(ch, go, dead)\n        spawn boom(go)\nmain()\n";
+    let src = "fn cleanup(dead: Channel[int]) {\n    print(\"CLEANUP-ENTER\")\n    dead.recv()\n    print(\"CLEANUP-DONE\")\n}\n\
+               fn consumer(ch: Channel[int], go: Channel[int], dead: Channel[int]) {\n    defer cleanup(dead)\n    go.send(0)\n    ch.recv()\n}\n\
+               fn boom(go: Channel[int]) {\n    go.recv()\n    xs := [1]\n    print(xs[9])\n}\n\
+               fn main() {\n    ch := Channel[int]()\n    go := Channel[int]()\n    dead := Channel[int]()\n    parallel {\n        spawn consumer(ch, go, dead)\n        spawn boom(go)\n    }\n}\nmain()\n";
     let s = src.to_string();
     let (out, res) = run_with_deadline(move || run_program(&s));
     assert!(
@@ -247,7 +247,7 @@ fn a_defer_that_can_never_complete_is_reported_not_hung() {
     super::tests::assert_deadlock(
         &err,
         &[
-            ("waiting for a nursery join", 17),
+            ("waiting for a nursery join", 20),
             ("recv() on an empty channel", 3),
         ],
     );
@@ -260,10 +260,10 @@ fn a_defer_that_can_never_complete_is_reported_not_hung() {
 #[test]
 fn a_blocking_defer_body_completes_when_the_task_is_cancelled() {
     let src = "import Shared from std.concurrency\nimport std.time\n\
-               fn cleanup(s: Shared[int]):\n    print(\"CLEANUP-ENTER\")\n    time.sleep_ms(20)\n    s.set(42)\n    print(\"CLEANUP-DONE\")\n\
-               fn consumer(ch: Channel[int], go: Channel[int], s: Shared[int]):\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n\
-               fn boom(go: Channel[int]):\n    go.recv()\n    xs := [1]\n    print(xs[9])\n\
-               fn main():\n    s := Shared(0)\n    r := recover:\n        ch := Channel[int]()\n        go := Channel[int]()\n        parallel:\n            spawn consumer(ch, go, s)\n            spawn boom(go)\n        0\n    print(\"sentinel=\" + \"{s.get()}\")\nmain()\n";
+               fn cleanup(s: Shared[int]) {\n    print(\"CLEANUP-ENTER\")\n    time.sleep_ms(20)\n    s.set(42)\n    print(\"CLEANUP-DONE\")\n}\n\
+               fn consumer(ch: Channel[int], go: Channel[int], s: Shared[int]) {\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n}\n\
+               fn boom(go: Channel[int]) {\n    go.recv()\n    xs := [1]\n    print(xs[9])\n}\n\
+               fn main() {\n    s := Shared(0)\n    r := recover {\n        ch := Channel[int]()\n        go := Channel[int]()\n        parallel {\n            spawn consumer(ch, go, s)\n            spawn boom(go)\n        }\n        0\n    }\n    print(\"sentinel=\" + \"{s.get()}\")\n}\nmain()\n";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
     let (out, _e, _r, _c) = run_file(&entry);
@@ -283,11 +283,11 @@ fn a_blocking_defer_body_completes_when_the_task_is_cancelled() {
 #[test]
 fn a_nursery_inside_a_cancelled_tasks_defer_runs_to_completion() {
     let src = "import Shared from std.concurrency\n\
-               fn setit(s: Shared[int]):\n    i := 0\n    while i < 1000:\n        i = i + 1\n    s.set(42)\n    print(\"CHILD-DONE\")\n\
-               fn cleanup(s: Shared[int]):\n    print(\"CLEANUP-ENTER\")\n    parallel:\n        spawn setit(s)\n    print(\"CLEANUP-DONE\")\n\
-               fn worker(ch: Channel[int], go: Channel[int], s: Shared[int]):\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n\
-               fn boom(go: Channel[int]):\n    go.recv()\n    zs := [1]\n    print(zs[9])\n\
-               fn main():\n    s := Shared(0)\n    r := recover:\n        ch := Channel[int]()\n        go := Channel[int]()\n        parallel:\n            spawn worker(ch, go, s)\n            spawn boom(go)\n        0\n    print(\"sentinel=\" + \"{s.get()}\")\nmain()\n";
+               fn setit(s: Shared[int]) {\n    i := 0\n    while i < 1000 {\n        i = i + 1\n    }\n    s.set(42)\n    print(\"CHILD-DONE\")\n}\n\
+               fn cleanup(s: Shared[int]) {\n    print(\"CLEANUP-ENTER\")\n    parallel {\n        spawn setit(s)\n    }\n    print(\"CLEANUP-DONE\")\n}\n\
+               fn worker(ch: Channel[int], go: Channel[int], s: Shared[int]) {\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n}\n\
+               fn boom(go: Channel[int]) {\n    go.recv()\n    zs := [1]\n    print(zs[9])\n}\n\
+               fn main() {\n    s := Shared(0)\n    r := recover {\n        ch := Channel[int]()\n        go := Channel[int]()\n        parallel {\n            spawn worker(ch, go, s)\n            spawn boom(go)\n        }\n        0\n    }\n    print(\"sentinel=\" + \"{s.get()}\")\n}\nmain()\n";
     let s = src.to_string();
     let (out, _) = run_with_deadline(move || run_program(&s));
     assert!(
@@ -302,11 +302,11 @@ fn a_nursery_inside_a_cancelled_tasks_defer_runs_to_completion() {
 /// it does, and the INNOCENT outer-scope sibling `b` gets the value the cleanup sends.
 #[test]
 fn a_cancel_wakeable_demoted_fiber_is_not_a_deadlock() {
-    let src = "fn b(ch2: Channel[int]):\n    v := ch2.recv()\n    print(\"B-GOT=\" + \"{v}\")\n\
-               fn acleanup(ch2: Channel[int]):\n    ch2.send(7)\n    print(\"A-CLEANUP-DONE\")\n\
-               fn a(ch: Channel[int], go: Channel[int], ch2: Channel[int]):\n    defer acleanup(ch2)\n    go.send(0)\n    xs := [1]\n    ys := xs.map(fn(x: int) -> int: ch.recv())\n    print(\"A-NEVER\")\n\
-               fn boom(go: Channel[int]):\n    go.recv()\n    zs := [1]\n    print(zs[9])\n\
-               fn main():\n    ch := Channel[int]()\n    ch2 := Channel[int]()\n    go := Channel[int]()\n    parallel:\n        spawn b(ch2)\n        r := recover:\n            parallel:\n                spawn a(ch, go, ch2)\n                spawn boom(go)\n            0\nmain()\n";
+    let src = "fn b(ch2: Channel[int]) {\n    v := ch2.recv()\n    print(\"B-GOT=\" + \"{v}\")\n}\n\
+               fn acleanup(ch2: Channel[int]) {\n    ch2.send(7)\n    print(\"A-CLEANUP-DONE\")\n}\n\
+               fn a(ch: Channel[int], go: Channel[int], ch2: Channel[int]) {\n    defer acleanup(ch2)\n    go.send(0)\n    xs := [1]\n    ys := xs.map(fn(x: int) -> int: ch.recv())\n    print(\"A-NEVER\")\n}\n\
+               fn boom(go: Channel[int]) {\n    go.recv()\n    zs := [1]\n    print(zs[9])\n}\n\
+               fn main() {\n    ch := Channel[int]()\n    ch2 := Channel[int]()\n    go := Channel[int]()\n    parallel {\n        spawn b(ch2)\n        r := recover {\n            parallel {\n                spawn a(ch, go, ch2)\n                spawn boom(go)\n            }\n            0\n        }\n    }\n}\nmain()\n";
     let s = src.to_string();
     let (out, _) = run_with_deadline(move || run_program(&s));
     assert!(
@@ -326,7 +326,7 @@ fn writer_create_roundtrip() {
     let t = TmpDir::new();
     let f = t.0.join("out.txt");
     let src = format!(
-        "import create, read_file from std.io\nfn main():\n    w := create(\"{}\")?\n    w.write(\"hi\")?\n    w.close()?\n    print(read_file(\"{}\")?)\nmain()\n",
+        "import create, read_file from std.io\nfn main() {{\n    w := create(\"{}\")?\n    w.write(\"hi\")?\n    w.close()?\n    print(read_file(\"{}\")?)\n}}\nmain()\n",
         f.display(),
         f.display()
     );
@@ -342,7 +342,7 @@ fn writer_append_no_truncate() {
     let t = TmpDir::new();
     let f = t.0.join("log.txt");
     let src = format!(
-        "import create, append, read_file from std.io\nfn main():\n    w := create(\"{f}\")?\n    w.write(\"a\")?\n    w.close()?\n    w2 := append(\"{f}\")?\n    w2.write(\"b\")?\n    w2.close()?\n    print(read_file(\"{f}\")?)\nmain()\n",
+        "import create, append, read_file from std.io\nfn main() {{\n    w := create(\"{f}\")?\n    w.write(\"a\")?\n    w.close()?\n    w2 := append(\"{f}\")?\n    w2.write(\"b\")?\n    w2.close()?\n    print(read_file(\"{f}\")?)\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -357,7 +357,7 @@ fn writer_use_after_close_clean_err() {
     let t = TmpDir::new();
     let f = t.0.join("x.txt");
     let src = format!(
-        "import create from std.io\nfn main():\n    w := create(\"{f}\")?\n    w.close()?\n    match w.write(\"z\"):\n        ?n: print(\"wrote \" + \"{{n}}\")\n        !e: print(\"ERR:\" + e.error())\nmain()\n",
+        "import create from std.io\nfn main() {{\n    w := create(\"{f}\")?\n    w.close()?\n    match w.write(\"z\") {{\n        ?n: print(\"wrote \" + \"{{n}}\")\n        !e: print(\"ERR:\" + e.error())\n    }}\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -378,7 +378,7 @@ fn writer_write_bytes_binary_roundtrip() {
     let t = TmpDir::new();
     let f = t.0.join("bin");
     let src = format!(
-        "import create, read_bytes from std.io\nfn main():\n    w := create(\"{f}\")?\n    w.write_bytes(bytes.from_iter([0, 1, 255]))?\n    w.close()?\n    b := read_bytes(\"{f}\")?\n    print(\"{{b.len()}}\" + \":\" + \"{{b[0]}}\" + \",\" + \"{{b[1]}}\" + \",\" + \"{{b[2]}}\")\nmain()\n",
+        "import create, read_bytes from std.io\nfn main() {{\n    w := create(\"{f}\")?\n    w.write_bytes(bytes.from_iter([0, 1, 255]))?\n    w.close()?\n    b := read_bytes(\"{f}\")?\n    print(\"{{b.len()}}\" + \":\" + \"{{b[0]}}\" + \",\" + \"{{b[1]}}\" + \",\" + \"{{b[2]}}\")\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -392,7 +392,7 @@ fn writer_write_bytes_binary_roundtrip() {
 #[test]
 fn buffered_stdout_one_flush_writes_the_whole_batch() {
     let t = TmpDir::new();
-    let src = "import stdout, buffered from std.io\nfn main():\n    bw := buffered(stdout())\n    bw.write(\"a\")?\n    bw.write(\"b\")?\n    bw.write(\"c\")?\n    bw.flush()?\nmain()\n";
+    let src = "import stdout, buffered from std.io\nfn main() {\n    bw := buffered(stdout())\n    bw.write(\"a\")?\n    bw.write(\"b\")?\n    bw.write(\"c\")?\n    bw.flush()?\n}\nmain()\n";
     let entry = t.write("main.chz", src);
     let (out, _e, r, _c) = run_file(&entry);
     assert!(r.is_ok(), "faulted: {r:?}");
@@ -407,7 +407,7 @@ fn buffered_file_dropped_without_close_loses_its_tail() {
     let f = t.0.join("drop.txt");
     // Write via a buffered file writer, NEVER flush/close — the handle just goes out of scope.
     let src = format!(
-        "import create, buffered from std.io\nfn go():\n    bw := buffered(create(\"{f}\")?)\n    bw.write(\"tail\")?\nfn main():\n    go()\nmain()\n",
+        "import create, buffered from std.io\nfn go() {{\n    bw := buffered(create(\"{f}\")?)\n    bw.write(\"tail\")?\n}}\nfn main() {{\n    go()\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -422,7 +422,7 @@ fn buffered_file_dropped_without_close_loses_its_tail() {
 #[test]
 fn import_writer_type_and_buffered_runs() {
     let t = TmpDir::new();
-    let src = "import Writer, buffered, stdout from std.io\nfn tag(w: Writer) -> Writer:\n    return w\nfn main():\n    bw := tag(buffered(stdout()))\n    bw.write(\"ok\")?\n    bw.flush()?\nmain()\n";
+    let src = "import Writer, buffered, stdout from std.io\nfn tag(w: Writer) -> Writer {\n    return w\n}\nfn main() {\n    bw := tag(buffered(stdout()))\n    bw.write(\"ok\")?\n    bw.flush()?\n}\nmain()\n";
     let entry = t.write("main.chz", src);
     let (out, _e, r, _c) = run_file(&entry);
     assert!(r.is_ok(), "run faulted (bind_import skip missing?): {r:?}");
@@ -436,7 +436,7 @@ fn shared_writer_across_tasks_same_lines() {
     let t = TmpDir::new();
     let f = t.0.join("shared.txt");
     let src = format!(
-        "import create, read_file from std.io\nfn main():\n    w := create(\"{f}\")?\n    parallel:\n        spawn:\n            w.write(\"A\\n\")?\n        spawn:\n            w.write(\"B\\n\")?\n    w.close()?\n    print(read_file(\"{f}\")?)\nmain()\n",
+        "import create, read_file from std.io\nfn main() {{\n    w := create(\"{f}\")?\n    parallel {{\n        spawn {{\n            w.write(\"A\\n\")?\n        }}\n        spawn {{\n            w.write(\"B\\n\")?\n        }}\n    }}\n    w.close()?\n    print(read_file(\"{f}\")?)\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -451,7 +451,7 @@ fn create_into_missing_dir_clean_err() {
     let t = TmpDir::new();
     let f = t.0.join("no_such_dir").join("x.txt");
     let src = format!(
-        "import create from std.io\nfn main():\n    match create(\"{f}\"):\n        ?w: print(\"opened\")\n        !e: print(\"ERR\")\nmain()\n",
+        "import create from std.io\nfn main() {{\n    match create(\"{f}\") {{\n        ?w: print(\"opened\")\n        !e: print(\"ERR\")\n    }}\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -467,8 +467,8 @@ fn create_into_missing_dir_clean_err() {
 fn writer_program_type_checks_clean() {
     // `main` must return Result to use `?` (no `fn main` exception — see the try-in-nil-fn soundness fix).
     let src = "import create, buffered, stdout, Writer from std.io\n\
-               fn tag(w: Writer) -> Writer:\n    return w\n\
-               fn main() -> int!:\n    w := create(\"/tmp/x\")?\n    w.write(\"a\")?\n    w.write_bytes(bytes.from_iter([1]))?\n    w.flush()?\n    w.close()?\n    bw := tag(buffered(stdout(), 4096))\n    bw.write(\"b\")?\n    bw.flush()?\n    return ?0\nmain()\n";
+               fn tag(w: Writer) -> Writer {\n    return w\n}\n\
+               fn main() -> int! {\n    w := create(\"/tmp/x\")?\n    w.write(\"a\")?\n    w.write_bytes(bytes.from_iter([1]))?\n    w.flush()?\n    w.close()?\n    bw := tag(buffered(stdout(), 4096))\n    bw.write(\"b\")?\n    bw.flush()?\n    return ?0\n}\nmain()\n";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
@@ -489,7 +489,7 @@ fn reader_open_read_line() {
     let f = t.0.join("in.txt");
     std::fs::write(&f, "one\ntwo\nthree\n").unwrap();
     let src = format!(
-        "import open from std.io\nfn main():\n    r := open(\"{f}\")?\n    while true:\n        match r.read_line():\n            ?ln: print(ln)\n            None: break\n    r.close()?\nmain()\n",
+        "import open from std.io\nfn main() {{\n    r := open(\"{f}\")?\n    while true {{\n        match r.read_line() {{\n            ?ln: print(ln)\n            None {{ break }}\n        }}\n    }}\n    r.close()?\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -505,7 +505,7 @@ fn reader_read_line_no_trailing_newline() {
     let f = t.0.join("in.txt");
     std::fs::write(&f, "a\nb").unwrap();
     let src = format!(
-        "import open from std.io\nfn main():\n    r := open(\"{f}\")?\n    while true:\n        match r.read_line():\n            ?ln: print(\"[\" + ln + \"]\")\n            None: break\n    r.close()?\nmain()\n",
+        "import open from std.io\nfn main() {{\n    r := open(\"{f}\")?\n    while true {{\n        match r.read_line() {{\n            ?ln: print(\"[\" + ln + \"]\")\n            None {{ break }}\n        }}\n    }}\n    r.close()?\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -523,7 +523,7 @@ fn reader_read_line_strips_bare_cr() {
     let f = t.0.join("in.txt");
     std::fs::write(&f, "a\r\nb\r").unwrap(); // CRLF line, then a bare-CR final line (no \n)
     let src = format!(
-        "import open from std.io\nfn main():\n    r := open(\"{f}\")?\n    while true:\n        match r.read_line():\n            ?ln: print(\"[\" + ln + \"]\")\n            None: break\n    r.close()?\nmain()\n",
+        "import open from std.io\nfn main() {{\n    r := open(\"{f}\")?\n    while true {{\n        match r.read_line() {{\n            ?ln: print(\"[\" + ln + \"]\")\n            None {{ break }}\n        }}\n    }}\n    r.close()?\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -541,7 +541,7 @@ fn reader_lines() {
     let f = t.0.join("in.txt");
     std::fs::write(&f, "one\ntwo\nthree\n").unwrap();
     let src = format!(
-        "import open from std.io\nfn main():\n    r := open(\"{f}\")?\n    for ln in r.lines():\n        print(ln)\n    r.close()?\nmain()\n",
+        "import open from std.io\nfn main() {{\n    r := open(\"{f}\")?\n    for ln in r.lines() {{\n        print(ln)\n    }}\n    r.close()?\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -558,7 +558,7 @@ fn reader_lines_lazy_early_break() {
     let f = t.0.join("in.txt");
     std::fs::write(&f, "one\ntwo\nthree\n").unwrap();
     let src = format!(
-        "import open from std.io\nfn main():\n    r := open(\"{f}\")?\n    for ln in r.lines():\n        print(ln)\n        break\n    r.close()?\nmain()\n",
+        "import open from std.io\nfn main() {{\n    r := open(\"{f}\")?\n    for ln in r.lines() {{\n        print(ln)\n        break\n    }}\n    r.close()?\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -575,7 +575,7 @@ fn reader_read_bytes_chunk() {
     let f = t.0.join("bin");
     std::fs::write(&f, [10u8, 20, 30, 40, 50, 60]).unwrap(); // 6 bytes
     let src = format!(
-        "import open from std.io\nfn main():\n    r := open(\"{f}\")?\n    c1 := r.read_bytes(4)?\n    c2 := r.read_bytes(4)?\n    c3 := r.read_bytes(4)?\n    print(\"{{c1.len()}}\" + \":\" + \"{{c1[0]}}\" + \",\" + \"{{c1[3]}}\")\n    print(\"{{c2.len()}}\" + \":\" + \"{{c2[0]}}\" + \",\" + \"{{c2[1]}}\")\n    print(\"{{c3.len()}}\")\n    r.close()?\nmain()\n",
+        "import open from std.io\nfn main() {{\n    r := open(\"{f}\")?\n    c1 := r.read_bytes(4)?\n    c2 := r.read_bytes(4)?\n    c3 := r.read_bytes(4)?\n    print(\"{{c1.len()}}\" + \":\" + \"{{c1[0]}}\" + \",\" + \"{{c1[3]}}\")\n    print(\"{{c2.len()}}\" + \":\" + \"{{c2[0]}}\" + \",\" + \"{{c2[1]}}\")\n    print(\"{{c3.len()}}\")\n    r.close()?\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -592,7 +592,7 @@ fn reader_use_after_close_clean_err() {
     let f = t.0.join("x.txt");
     std::fs::write(&f, "data").unwrap();
     let src = format!(
-        "import open from std.io\nfn main():\n    r := open(\"{f}\")?\n    r.close()?\n    match r.read_bytes(4):\n        ?b: print(\"got \" + \"{{b.len()}}\")\n        !e: print(\"ERR:\" + e.error())\nmain()\n",
+        "import open from std.io\nfn main() {{\n    r := open(\"{f}\")?\n    r.close()?\n    match r.read_bytes(4) {{\n        ?b: print(\"got \" + \"{{b.len()}}\")\n        !e: print(\"ERR:\" + e.error())\n    }}\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -613,7 +613,7 @@ fn reader_open_missing_file_clean_err() {
     let t = TmpDir::new();
     let f = t.0.join("no_such_dir").join("x.txt");
     let src = format!(
-        "import open from std.io\nfn main():\n    match open(\"{f}\"):\n        ?r: print(\"opened\")\n        !e: print(\"ERR:\" + e.error())\nmain()\n",
+        "import open from std.io\nfn main() {{\n    match open(\"{f}\") {{\n        ?r: print(\"opened\")\n        !e: print(\"ERR:\" + e.error())\n    }}\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -633,7 +633,7 @@ fn import_reader_type_and_send_across_spawn() {
     let f = t.0.join("in.txt");
     std::fs::write(&f, "hello\n").unwrap();
     let src = format!(
-        "import Reader, open from std.io\nfn first(r: Reader) -> str?:\n    return r.read_line()\nfn main():\n    r := open(\"{f}\")?\n    parallel:\n        spawn:\n            match first(r):\n                ?ln: print(ln)\n                None: print(\"empty\")\nmain()\n",
+        "import Reader, open from std.io\nfn first(r: Reader) -> str? {{\n    return r.read_line()\n}}\nfn main() {{\n    r := open(\"{f}\")?\n    parallel {{\n        spawn {{\n            match first(r) {{\n                ?ln: print(ln)\n                None: print(\"empty\")\n            }}\n        }}\n    }}\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -649,8 +649,8 @@ fn import_reader_type_and_send_across_spawn() {
 fn reader_program_type_checks_clean() {
     // `main` must return Result to use `?` (no `fn main` exception — see the try-in-nil-fn soundness fix).
     let src = "import open, Reader from std.io\n\
-               fn tag(r: Reader) -> Reader:\n    return r\n\
-               fn main() -> int!:\n    r := tag(open(\"/tmp/x\")?)\n    match r.read_line():\n        ?ln: print(ln)\n        None: print(\"eof\")\n    b := r.read_bytes(8)?\n    print(\"{b.len()}\")\n    r.close()?\n    return ?0\nmain()\n";
+               fn tag(r: Reader) -> Reader {\n    return r\n}\n\
+               fn main() -> int! {\n    r := tag(open(\"/tmp/x\")?)\n    match r.read_line() {\n        ?ln: print(ln)\n        None: print(\"eof\")\n    }\n    b := r.read_bytes(8)?\n    print(\"{b.len()}\")\n    r.close()?\n    return ?0\n}\nmain()\n";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
@@ -666,7 +666,7 @@ fn reader_program_type_checks_clean() {
 /// slice: `4`). The module-global form is `module_global_method_call_mutation_lands`.
 #[test]
 fn fn_local_aggregate_mutation_in_task_lands_parity() {
-    let src = "fn main():\n    xs := [1, 2, 3]\n    parallel:\n        spawn:\n            xs.push(99)\n    print(xs.len())\nmain()\n";
+    let src = "fn main() {\n    xs := [1, 2, 3]\n    parallel {\n        spawn {\n            xs.push(99)\n        }\n    }\n    print(xs.len())\n}\nmain()\n";
     assert_golden_out(src, "4\n");
 }
 
@@ -679,11 +679,11 @@ fn module_global_method_call_mutation_lands() {
         &[
             (
                 "counter.chz",
-                "count := 0\nfn bump():\n    count = count + 1\nfn get() -> int:\n    return count\n",
+                "count := 0\nfn bump() {\n    count = count + 1\n}\nfn get() -> int {\n    return count\n}\n",
             ),
             (
                 "main.chz",
-                "import counter\nfn main():\n    parallel:\n        spawn:\n            counter.bump()\n            counter.bump()\n    print(counter.get())\nmain()\n",
+                "import counter\nfn main() {\n    parallel {\n        spawn {\n            counter.bump()\n            counter.bump()\n        }\n    }\n    print(counter.get())\n}\nmain()\n",
             ),
         ],
         "main.chz",
@@ -695,7 +695,7 @@ fn module_global_method_call_mutation_lands() {
 /// global itself (M3.1), so a push through it lands. Go (go1.27.0, `m31go/rust`): `4`.
 #[test]
 fn module_global_task_local_alias_lands() {
-    let src = "xs := [1, 2, 3]\nfn main():\n    parallel:\n        spawn:\n            local := xs\n            local.push(99)\n    print(xs.len())\nmain()\n";
+    let src = "xs := [1, 2, 3]\nfn main() {\n    parallel {\n        spawn {\n            local := xs\n            local.push(99)\n        }\n    }\n    print(xs.len())\n}\nmain()\n";
     let out = golden_entry(src);
     assert_eq!(out, "4\n");
 }
@@ -706,7 +706,7 @@ fn module_global_task_local_alias_lands() {
 /// hand-rolled copier cloned the Arc away → 0).
 #[test]
 fn atomic_incremented_in_task_visible_to_parent_parity() {
-    let src = "import Atomic from std.concurrency\na := Atomic(0)\nfn main():\n    parallel:\n        spawn:\n            a.add(1)\n        spawn:\n            a.add(1)\n    print(a.load())\nmain()\n";
+    let src = "import Atomic from std.concurrency\na := Atomic(0)\nfn main() {\n    parallel {\n        spawn {\n            a.add(1)\n        }\n        spawn {\n            a.add(1)\n        }\n    }\n    print(a.load())\n}\nmain()\n";
     let out = golden_entry(src);
     assert_eq!(out, "2\n");
 }
@@ -715,14 +715,14 @@ fn atomic_incremented_in_task_visible_to_parent_parity() {
 /// AtomicInt — monomorphic lock-free int atomic. Basic load/store/exchange/cas roundtrip.
 #[test]
 fn atomic_int_roundtrip_parity() {
-    let src = "import AtomicInt from std.concurrency\nfn main():\n    a := AtomicInt(5)\n    a.store(10)\n    print(a.load())\n    print(a.exchange(20))\n    print(a.cas(20, 99))\n    print(a.load())\nmain()\n";
+    let src = "import AtomicInt from std.concurrency\nfn main() {\n    a := AtomicInt(5)\n    a.store(10)\n    print(a.load())\n    print(a.exchange(20))\n    print(a.cas(20, 99))\n    print(a.load())\n}\nmain()\n";
     assert_eq!(golden_entry(src), "10\n10\ntrue\n99\n");
 }
 
 /// AtomicInt.add MUST keep the i64-overflow FAULT (checked CAS-loop, NOT raw fetch_add that wraps).
 #[test]
 fn atomic_int_add_overflow_parity() {
-    let src = "import AtomicInt from std.concurrency\nfn main():\n    a := AtomicInt(9223372036854775807)\n    print(a.add(1))\nmain()\n";
+    let src = "import AtomicInt from std.concurrency\nfn main() {\n    a := AtomicInt(9223372036854775807)\n    print(a.add(1))\n}\nmain()\n";
     let msg = golden_entry_fault(src);
     assert!(msg.contains("integer overflow in Add"), "{msg}");
 }
@@ -730,7 +730,7 @@ fn atomic_int_add_overflow_parity() {
 /// AtomicInt.sub MUST keep the i64-overflow FAULT symmetrically (i64::MIN - 1).
 #[test]
 fn atomic_int_sub_overflow_parity() {
-    let src = "import AtomicInt from std.concurrency\nfn main():\n    a := AtomicInt(-9223372036854775808)\n    print(a.sub(1))\nmain()\n";
+    let src = "import AtomicInt from std.concurrency\nfn main() {\n    a := AtomicInt(-9223372036854775808)\n    print(a.sub(1))\n}\nmain()\n";
     let msg = golden_entry_fault(src);
     assert!(msg.contains("integer overflow in Sub"), "{msg}");
 }
@@ -739,7 +739,7 @@ fn atomic_int_sub_overflow_parity() {
 /// correctness — a broken non-atomic RMW would lose updates under M:N).
 #[test]
 fn atomic_int_contention_parity() {
-    let src = "import AtomicInt from std.concurrency\na := AtomicInt(0)\nfn main():\n    parallel:\n        for _ in 0..8:\n            spawn:\n                for _ in 0..10000:\n                    a.add(1)\n    print(a.load())\nmain()\n";
+    let src = "import AtomicInt from std.concurrency\na := AtomicInt(0)\nfn main() {\n    parallel {\n        for _ in 0..8 {\n            spawn {\n                for _ in 0..10000 {\n                    a.add(1)\n                }\n            }\n        }\n    }\n    print(a.load())\n}\nmain()\n";
     assert_eq!(golden_entry(src), "80000\n");
 }
 
@@ -747,7 +747,7 @@ fn atomic_int_contention_parity() {
 /// not check-pass-then-runtime-trap.
 #[test]
 fn atomic_int_from_import_runs_parity() {
-    let src = "import AtomicInt from std.concurrency\nfn main():\n    a := AtomicInt(0)\n    a.add(3)\n    print(a.load())\nmain()\n";
+    let src = "import AtomicInt from std.concurrency\nfn main() {\n    a := AtomicInt(0)\n    a.add(3)\n    print(a.load())\n}\nmain()\n";
     assert_eq!(golden_entry(src), "3\n");
 }
 
@@ -760,28 +760,28 @@ fn atomic_int_wide_value_returns_parity() {
     // load a wide stored value
     assert_eq!(
         golden_entry(
-            "import AtomicInt from std.concurrency\nfn main():\n    a := AtomicInt(4611686018427387904)\n    print(a.load())\nmain()\n"
+            "import AtomicInt from std.concurrency\nfn main() {\n    a := AtomicInt(4611686018427387904)\n    print(a.load())\n}\nmain()\n"
         ),
         "4611686018427387904\n",
     );
     // exchange returns the wide OLD value
     assert_eq!(
         golden_entry(
-            "import AtomicInt from std.concurrency\nfn main():\n    a := AtomicInt(4611686018427387904)\n    print(a.exchange(0))\n    print(a.load())\nmain()\n"
+            "import AtomicInt from std.concurrency\nfn main() {\n    a := AtomicInt(4611686018427387904)\n    print(a.exchange(0))\n    print(a.load())\n}\nmain()\n"
         ),
         "4611686018427387904\n0\n",
     );
     // add carries the counter across the inline boundary (no i64 overflow → must return boxed)
     assert_eq!(
         golden_entry(
-            "import AtomicInt from std.concurrency\nfn main():\n    a := AtomicInt(4611686018427387903)\n    print(a.add(1))\nmain()\n"
+            "import AtomicInt from std.concurrency\nfn main() {\n    a := AtomicInt(4611686018427387903)\n    print(a.add(1))\n}\nmain()\n"
         ),
         "4611686018427387904\n",
     );
     // sub carries below the negative inline boundary
     assert_eq!(
         golden_entry(
-            "import AtomicInt from std.concurrency\nfn main():\n    a := AtomicInt(-4611686018427387904)\n    print(a.sub(1))\nmain()\n"
+            "import AtomicInt from std.concurrency\nfn main() {\n    a := AtomicInt(-4611686018427387904)\n    print(a.sub(1))\n}\nmain()\n"
         ),
         "-4611686018427387905\n",
     );
@@ -795,42 +795,42 @@ fn module_global_direct_mutation_forms_land() {
     // list .push
     assert_eq!(
         golden_entry(
-            "xs := [1, 2, 3]\nfn main():\n    parallel:\n        spawn:\n            xs.push(99)\n    print(xs.len())\nmain()\n"
+            "xs := [1, 2, 3]\nfn main() {\n    parallel {\n        spawn {\n            xs.push(99)\n        }\n    }\n    print(xs.len())\n}\nmain()\n"
         ),
         "4\n",
     );
     // map index-assign
     assert_eq!(
         golden_entry(
-            "m := {1: 2}\nfn main():\n    parallel:\n        spawn:\n            m[1] = 9\n    print(m[1])\nmain()\n"
+            "m := {1: 2}\nfn main() {\n    parallel {\n        spawn {\n            m[1] = 9\n        }\n    }\n    print(m[1])\n}\nmain()\n"
         ),
         "9\n",
     );
     // struct field-assign
     assert_eq!(
         golden_entry(
-            "struct Box:\n    n: int\ns := Box(0)\nfn main():\n    parallel:\n        spawn:\n            s.n = 9\n    print(s.n)\nmain()\n"
+            "struct Box {\n    n: int\n}\ns := Box(0)\nfn main() {\n    parallel {\n        spawn {\n            s.n = 9\n        }\n    }\n    print(s.n)\n}\nmain()\n"
         ),
         "9\n",
     );
     // set .add
     assert_eq!(
         golden_entry(
-            "st := {1, 2}\nfn main():\n    parallel:\n        spawn:\n            st.insert(9)\n    print(st.len())\nmain()\n"
+            "st := {1, 2}\nfn main() {\n    parallel {\n        spawn {\n            st.insert(9)\n        }\n    }\n    print(st.len())\n}\nmain()\n"
         ),
         "3\n",
     );
     // bytearray .extend
     assert_eq!(
         golden_entry(
-            "ba := bytearray()\nfn main():\n    parallel:\n        spawn:\n            ba.extend([1, 2, 3])\n    print(ba.len())\nmain()\n"
+            "ba := bytearray()\nfn main() {\n    parallel {\n        spawn {\n            ba.extend([1, 2, 3])\n        }\n    }\n    print(ba.len())\n}\nmain()\n"
         ),
         "3\n",
     );
     // bare reassign
     assert_eq!(
         golden_entry(
-            "g := 0\nfn main():\n    parallel:\n        spawn:\n            g = g + 1\n    print(g)\nmain()\n"
+            "g := 0\nfn main() {\n    parallel {\n        spawn {\n            g = g + 1\n        }\n    }\n    print(g)\n}\nmain()\n"
         ),
         "1\n",
     );
@@ -841,7 +841,7 @@ fn module_global_direct_mutation_forms_land() {
 /// `9`.
 #[test]
 fn module_global_spawned_callee_mutation_lands() {
-    let src = "m := {1: 2}\nfn worker():\n    m[1] = 9\nfn main():\n    parallel:\n        spawn worker()\n    print(m[1])\nmain()\n";
+    let src = "m := {1: 2}\nfn worker() {\n    m[1] = 9\n}\nfn main() {\n    parallel {\n        spawn worker()\n    }\n    print(m[1])\n}\nmain()\n";
     assert_eq!(golden_entry(src), "9\n");
 }
 
@@ -849,7 +849,7 @@ fn module_global_spawned_callee_mutation_lands() {
 /// land in the run's one `g` (M3.1). Go (go1.27.0, `m31go/rust`): `101`.
 #[test]
 fn nested_spawn_module_global_writes_land() {
-    let src = "g := 0\nfn inner():\n    g = g + 100\nfn outer():\n    parallel:\n        spawn inner()\n    g = g + 1\nfn main():\n    parallel:\n        spawn outer()\n    print(g)\nmain()\n";
+    let src = "g := 0\nfn inner() {\n    g = g + 100\n}\nfn outer() {\n    parallel {\n        spawn inner()\n    }\n    g = g + 1\n}\nfn main() {\n    parallel {\n        spawn outer()\n    }\n    print(g)\n}\nmain()\n";
     assert_eq!(golden_entry(src), "101\n");
 }
 
@@ -861,16 +861,20 @@ fn channel_park_keeps_the_tasks_global_write_parity() {
     let src = "\
 import Atomic, AtomicInt, RwShared, Shared from std.concurrency
 g := 0
-fn main():
+fn main() {
     ch := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             g = g + 1
             v := ch.recv()
             print(\"task sees {g} got {v}\")
-        spawn:
+        }
+        spawn {
             ch.send(7)
+        }
+    }
     print(\"parent sees {g}\")
+}
 main()
 ";
     // task-order buffered output (decision F): the task's line flushes before the parent's read.
@@ -882,7 +886,7 @@ main()
 /// `1`.
 #[test]
 fn nested_spawn_mutation_before_nested_reads_fresh() {
-    let src = "g := 0\nfn worker():\n    g = g + 1\n    parallel:\n        spawn:\n            print(g)\nfn main():\n    parallel:\n        spawn worker()\nmain()\n";
+    let src = "g := 0\nfn worker() {\n    g = g + 1\n    parallel {\n        spawn {\n            print(g)\n        }\n    }\n}\nfn main() {\n    parallel {\n        spawn worker()\n    }\n}\nmain()\n";
     assert_eq!(golden_entry(src), "1\n");
 }
 
@@ -895,11 +899,11 @@ fn sequential_mutation_between_nurseries_reads_fresh_parity() {
         &[
             (
                 "counter.chz",
-                "count := 0\nfn bump():\n    count = count + 1\nfn get() -> int:\n    return count\n",
+                "count := 0\nfn bump() {\n    count = count + 1\n}\nfn get() -> int {\n    return count\n}\n",
             ),
             (
                 "main.chz",
-                "import counter\nfn main():\n    parallel:\n        spawn:\n            print(counter.get())\n    counter.bump()\n    counter.bump()\n    parallel:\n        spawn:\n            print(counter.get() * 100)\nmain()\n",
+                "import counter\nfn main() {\n    parallel {\n        spawn {\n            print(counter.get())\n        }\n    }\n    counter.bump()\n    counter.bump()\n    parallel {\n        spawn {\n            print(counter.get() * 100)\n        }\n    }\n}\nmain()\n",
             ),
         ],
         "main.chz",
@@ -912,7 +916,7 @@ fn sequential_mutation_between_nurseries_reads_fresh_parity() {
 /// Go (go1.27.0, `m31go/rust`): `99`, `99`.
 #[test]
 fn spawn_task_first_global_access_is_write_parity() {
-    let src = "g: int = 1\nfn worker():\n    res := recover:\n        g = 99\n    match res:\n        ?_: print(\"worker g =\", g)\n        !_: print(\"worker g fault, g =\", g)\nfn main():\n    parallel:\n        spawn worker()\n    print(\"parent g =\", g)\nmain()\n";
+    let src = "g: int = 1\nfn worker() {\n    res := recover {\n        g = 99\n    }\n    match res {\n        ?_: print(\"worker g =\", g)\n        !_: print(\"worker g fault, g =\", g)\n    }\n}\nfn main() {\n    parallel {\n        spawn worker()\n    }\n    print(\"parent g =\", g)\n}\nmain()\n";
     assert_eq!(golden_entry(src), "worker g = 99\nparent g = 99\n");
 }
 
@@ -925,19 +929,23 @@ fn an_outer_task_and_a_nested_task_read_the_live_global_parity() {
     let src = "\
 import Shared from std.concurrency
 g: int = 1
-fn main():
+fn main() {
     a := Shared(0)
     b := Shared(0)
     read := Channel[int](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             a.set(g)
             read.send(0)
-        parallel:
+        }
+        parallel {
             spawn: b.set(g)
+        }
         read.recv()
         g = 2
+    }
     print(\"A={a.get()} B={b.get()} parent={g}\")
+}
 main()
 ";
     assert_eq!(golden_entry(src), "A=1 B=1 parent=2\n");
@@ -951,18 +959,21 @@ fn two_spawns_one_nursery_read_the_live_global_parity() {
     let src = "\
 import Shared from std.concurrency
 g: int = 1
-fn main():
+fn main() {
     a := Shared(0)
     b := Shared(0)
     read := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             a.set(g)
             read.send(0)
+        }
         read.recv()
         g = 2
         spawn: b.set(g)
+    }
     print(\"A={a.get()} B={b.get()} parent={g}\")
+}
 main()
 ";
     assert_eq!(golden_entry(src), "A=1 B=2 parent=2\n");
@@ -996,15 +1007,17 @@ fn bare_spawn_in_a_function_body_reads_the_live_global_parity() {
     let src = "\
 import Shared from std.concurrency
 g: int = 1
-fn main() -> Shared[int]:
+fn main() -> Shared[int] {
     seen := Shared(0)
     read := Channel[int]()
-    spawn:
+    spawn {
         seen.set(g)
         read.send(0)
+    }
     read.recv()
     g = 2
     return seen
+}
 print(main().get())
 ";
     assert_eq!(golden_entry(src), "1\n");
@@ -1017,7 +1030,7 @@ fn big_int_crosses_inline_box_boundary() {
     // 2^62 and above box as `Obj::BigInt`; 2^62-1 and below stay inline. Crossing the boundary must
     // be invisible: arithmetic, equality, and Display all agree, matching byte-for-byte.
     let src = "\
-fn main():
+fn main() {
     x := 4611686018427387904
     print(x)
     print(x - 1)
@@ -1027,6 +1040,7 @@ fn main():
     print(y)
     print(x == y)
     print(x + 100)
+}
 main()";
     assert_golden_out(
         src,
@@ -1039,16 +1053,20 @@ fn i64_overflow_still_faults_past_boxing() {
     // Boxing lifts the INLINE ceiling to ±2^62, NOT the i64 ceiling: an operation whose true result
     // exceeds i64 still faults (overflow semantics unchanged), it does not silently box a wider value.
     let src = "\
-fn run() -> int!:
+fn run() -> int! {
     x := 4611686018427387904
-    r := recover:
+    r := recover {
         _ := x * 2
-    match r:
-        ?v: return ?v
+    }
+    match r {
+        ?v { return ?v }
         !e: print(e.error())
+    }
     return ?0
-fn main():
+}
+fn main() {
     _ := run()
+}
 main()";
     assert_eq!(golden_entry(src), "integer overflow in Mul\n");
 }
@@ -1058,7 +1076,7 @@ fn boxed_float_canonical_eq() {
     // Two independently-boxed equal floats compare `==` and hash equal (a Set dedups them to one);
     // cross-type `1 == 1.0` still holds. Boxing is per-alloc, so equality MUST compare the f64.
     let src = "\
-fn main():
+fn main() {
     a := 1.5
     b := 3.0 / 2.0
     print(a == b)
@@ -1066,6 +1084,7 @@ fn main():
     print(1 == 1.0)
     s := {1.5, 3.0 / 2.0}
     print(s.len())
+}
 main()";
     assert_golden_out(src, "true\n1.5\ntrue\n1\n");
 }
@@ -1075,19 +1094,22 @@ fn crossing_bigint_and_float_roundtrip() {
     // A boxed big-int and a boxed float reach a task (spawn + Channel) by handle (M3.2, M3.4) and
     // print the same values.
     let src = "\
-fn main():
+fn main() {
     ci := Channel[int]()
     cf := Channel[float]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             ci.send(4611686018427387905)
             cf.send(1.5)
+        }
+    }
     x := ci.recv() else: panic(\"ci closed\")
     f := cf.recv() else: panic(\"cf closed\")
     print(x)
     print(x == 4611686018427387905)
     print(f)
     print(f == 1.5)
+}
 main()";
     assert_golden_out(src, "4611686018427387905\ntrue\n1.5\ntrue\n");
 }
@@ -1099,11 +1121,13 @@ fn bin_local_const_wide_literal_on_boxed_local() {
     // reconstruct the folded constant via `make_int` (boxes wide vals), NOT the inline-only
     // `Value::int` (debug-panics / release-corrupts for |val| > 2^62-1).
     let src = "\
-fn f() -> int:
+fn f() -> int {
     x := 5000000000000000000
     return x - 4999999999999999999
-fn main():
+}
+fn main() {
     print(f())
+}
 main()";
     assert_golden_out(src, "1\n");
 }
@@ -1114,12 +1138,14 @@ fn inc_local_wide_delta_on_boxed_local() {
     // boxed BigInt local the else-branch must push the delta via `make_int`, not the inline-only
     // `Value::int` (which debug-panics / release-corrupts for |delta| > 2^62-1).
     let src = "\
-fn f() -> int:
+fn f() -> int {
     x := -5000000000000000000
     x += 4999999999999999999
     return x
-fn main():
+}
+fn main() {
     print(f())
+}
 main()";
     assert_golden_out(src, "-1\n");
 }
@@ -1131,10 +1157,12 @@ main()";
 #[test]
 fn generic_fn_over_native_handles_run_parity() {
     let src = "import Atomic, Shared, StructuralEq from std.concurrency\n\
-               fn peek[T](s: Shared[T]) -> T:\n\
+               fn peek[T](s: Shared[T]) -> T {\n\
                \x20   return s.get()\n\
-               fn look[T: StructuralEq](a: Atomic[T]) -> T:\n\
+               }\n\
+               fn look[T: StructuralEq](a: Atomic[T]) -> T {\n\
                \x20   return a.load()\n\
+               }\n\
                print(peek(Shared(9)))\n\
                print(look(Atomic(3)))\n";
     assert_golden_out(src, "9\n3\n");
@@ -1145,8 +1173,9 @@ fn generic_fn_over_native_handles_run_parity() {
 #[test]
 fn generic_wrapper_struct_channel_run_parity() {
     let src = "import std.concurrency\nimport Atomic, AtomicInt, RwShared, Shared from std.concurrency\n\
-               struct Box[T]:\n\
+               struct Box[T] {\n\
                \x20   ch: Channel[T]\n\
+               }\n\
                b := Box(Channel[int]())\n\
                b.ch.send(7)\n\
                print(b.ch.recv())\n";
@@ -1304,9 +1333,9 @@ fn module_scope_order_grid() {
         print: &'static str,
     }
     let read_fn = "fn f(): X\n";
-    let write_fns = "fn w():\n    X = 7\nfn r() -> int:\n    return X\n";
+    let write_fns = "fn w() {\n    X = 7\n}\nfn r() -> int {\n    return X\n}\n";
     let write_print = "w()\nprint(r())\n";
-    let match_e = "fn f() -> int:\n    match X:\n        E.A:\n            return 1\n        E.B:\n            return 3\n";
+    let match_e = "fn f() -> int {\n    match X {\n        E.A {\n            return 1\n        }\n        E.B {\n            return 3\n        }\n    }\n}\n";
     let kinds = [
         Kind {
             label: "read :=",
@@ -1338,28 +1367,28 @@ fn module_scope_order_grid() {
         },
         Kind {
             label: "field :=",
-            prelude: "struct P:\n    v: int\n",
+            prelude: "struct P {\n    v: int\n}\n",
             decl: "X := P(3)\n",
             fns: "fn f(): X.v\n",
             print: "print(f())\n",
         },
         Kind {
             label: "field typed",
-            prelude: "struct P:\n    v: int\n",
+            prelude: "struct P {\n    v: int\n}\n",
             decl: "X: P = P(3)\n",
             fns: "fn f(): X.v\n",
             print: "print(f())\n",
         },
         Kind {
             label: "match :=",
-            prelude: "enum E:\n    A\n    B\n",
+            prelude: "enum E {\n    A\n    B\n}\n",
             decl: "X := E.B\n",
             fns: match_e,
             print: "print(f())\n",
         },
         Kind {
             label: "match typed",
-            prelude: "enum E:\n    A\n    B\n",
+            prelude: "enum E {\n    A\n    B\n}\n",
             decl: "X: E = E.B\n",
             fns: match_e,
             print: "print(f())\n",
@@ -1367,22 +1396,22 @@ fn module_scope_order_grid() {
         Kind {
             label: "call fn",
             prelude: "",
-            decl: "fn X(n: int) -> int:\n    return n + 2\n",
+            decl: "fn X(n: int) -> int {\n    return n + 2\n}\n",
             fns: "fn f(): X(1)\n",
             print: "print(f())\n",
         },
         Kind {
             label: "match type",
             prelude: "",
-            decl: "enum X:\n    A\n    B\n",
-            fns: "fn f() -> int:\n    match X.B:\n        X.A:\n            return 1\n        X.B:\n            return 3\n",
+            decl: "enum X {\n    A\n    B\n}\n",
+            fns: "fn f() -> int {\n    match X.B {\n        X.A {\n            return 1\n        }\n        X.B {\n            return 3\n        }\n    }\n}\n",
             print: "print(f())\n",
         },
         Kind {
             label: "field import",
             prelude: "",
             decl: "import std.math as X\n",
-            fns: "fn f() -> int:\n    return X.trunc(3.9)\n",
+            fns: "fn f() -> int {\n    return X.trunc(3.9)\n}\n",
             print: "print(f())\n",
         },
         Kind {
@@ -1488,17 +1517,17 @@ fn module_scope_order_grid() {
         ),
         (
             "spawn",
-            "fn g():\n    print(X)\nparallel:\n    spawn g()\nX := 3\n",
+            "fn g() {\n    print(X)\n}\nparallel {\n    spawn g()\n}\nX := 3\n",
             FAULT,
         ),
         (
             "keyword call",
-            "fn g() -> int:\n    return h(b=1, a=2)\nh := fn(a: int, b: int) -> int: a - b\nprint(g())\n",
+            "fn g() -> int {\n    return h(b=1, a=2)\n}\nh := fn(a: int, b: int) -> int: a - b\nprint(g())\n",
             "1",
         ),
         (
             "decline",
-            "fn f() -> List[str]:\n    return xs\nxs := []\nxs.push(1)\n",
+            "fn f() -> List[str] {\n    return xs\n}\nxs := []\nxs.push(1)\n",
             "type error: 'xs' is declared below",
         ),
         (
@@ -1534,7 +1563,7 @@ fn module_scope_order_grid() {
 fn t186_uninit_read_paths_fault() {
     let ret = "return\nx := 5\n";
     let at2 = "'x' is read before its initialization at line 2";
-    let at4 = "'x' is read before its initialization at line 4";
+    let at5 = "'x' is read before its initialization at line 5";
     let cells: &[(&str, &str, &str, &str)] = &[
         ("R1 m.x + 1", ret, "import m\nprint(m.x + 1)\n", at2),
         ("R2 print(m.x)", ret, "import m\nprint(m.x)\n", at2),
@@ -1547,21 +1576,21 @@ fn t186_uninit_read_paths_fault() {
         ("R4 from-import", ret, "import x from m\nprint(x)\n", at2),
         (
             "R6 body read",
-            "fn g() -> int:\n    return x\nreturn\nx := 5\n",
+            "fn g() -> int {\n    return x\n}\nreturn\nx := 5\n",
             "import m\nprint(m.g())\n",
-            at4,
+            at5,
         ),
         (
             "R7 spawn snapshot",
-            "fn g():\n    print(x)\nfn h():\n    parallel:\n        spawn g()\nreturn\nx := 5\n",
+            "fn g() {\n    print(x)\n}\nfn h() {\n    parallel {\n        spawn g()\n    }\n}\nreturn\nx := 5\n",
             "import m\nm.h()\n",
             "'x' is read before its initialization",
         ),
         (
             "R8 generator frame",
-            "fn gen() -> Iterator[int]:\n    yield x\nreturn\nx := 5\n",
-            "import m\nfor v in m.gen():\n    print(v)\n",
-            at4,
+            "fn gen() -> Iterator[int] {\n    yield x\n}\nreturn\nx := 5\n",
+            "import m\nfor v in m.gen() {\n    print(v)\n}\n",
+            at5,
         ),
     ];
     let verdict = |r: std::thread::Result<RunOutput>, want: &str| -> Option<String> {
@@ -1598,11 +1627,11 @@ fn t186_uninit_read_paths_fault() {
         let t = TmpDir::new();
         t.write(
             "lib.chz",
-            "fn f(a: int, b: int) -> int:\n    return a * 10 + b\n",
+            "fn f(a: int, b: int) -> int {\n    return a * 10 + b\n}\n",
         );
         let entry = t.write(
             "main.chz",
-            "import f from lib\nfn call() -> int:\n    return f(a=1, b=2)\nf := fn(b: int, a: int) -> int: a * 10 + b\nprint(call())\n",
+            "import f from lib\nfn call() -> int {\n    return f(a=1, b=2)\n}\nf := fn(b: int, a: int) -> int: a * 10 + b\nprint(call())\n",
         );
         let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
         let errs = crate::checker::check_graph(&graph)

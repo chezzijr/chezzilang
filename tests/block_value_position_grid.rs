@@ -43,13 +43,13 @@ const FORMS: [Form; 5] = [
     Form {
         name: "multi-line match",
         block: true,
-        head: "match n:",
+        head: "match n {",
         body: &["1: 10", "_: 20"],
     },
     Form {
         name: "recover block",
         block: true,
-        head: "recover:",
+        head: "recover {",
         body: &["print(\"in\")"],
     },
     Form {
@@ -73,7 +73,7 @@ const FORMS: [Form; 5] = [
 ];
 
 const PRELUDE: &str = "import std.meta\nn := 1\nxs := [1]\nch := Channel[int](1)\n\
-@macro\nfn grid_id(e: std.meta.Expr) -> std.meta.Expr:\n    return e\n";
+@macro\nfn grid_id(e: std.meta.Expr) -> std.meta.Expr {\n    return e\n}\n";
 
 /// The row of one `ValueSite`. The match names every variant.
 fn site_row(site: ValueSite) -> Row {
@@ -100,13 +100,13 @@ fn site_row(site: ValueSite) -> Row {
             &["returnStmt"],
             true,
             4,
-            "fn f() -> Any:\n    return {F}\nprint(f())\n",
+            "fn f() -> Any {\n    return {F}\n}\nprint(f())\n",
         ),
         ValueSite::Yield => value(
             &["yieldStmt"],
             true,
             4,
-            "import Iterator from std.iter\nfn g() -> Iterator[Any]:\n    yield {F}\nfor v in g():\n    print(v)\n",
+            "import Iterator from std.iter\nfn g() -> Iterator[Any] {\n    yield {F}\n}\nfor v in g() {\n    print(v)\n}\n",
         ),
         ValueSite::Lambda => value(&["closureBody"], true, 0, "f := fn(): {F}\nprint(f())\n"),
         ValueSite::FnBody => value(&[], true, 0, "fn g() -> Any: {F}\nprint(g())\n"),
@@ -114,20 +114,20 @@ fn site_row(site: ValueSite) -> Row {
             &["field"],
             true,
             4,
-            "struct S:\n    a: Any = {F}\n    b: int = 0\nprint(S().b)\n",
+            "struct S {\n    a: Any = {F}\n    b: int = 0\n}\nprint(S().b)\n",
         ),
         ValueSite::ParamDefault => value(
             &["param", "valueExpr"],
             true,
             0,
-            "fn f(a: Any = {F}) -> Any:\n    return a\nprint(f())\n",
+            "fn f(a: Any = {F}) -> Any {\n    return a\n}\nprint(f())\n",
         ),
         ValueSite::Stmt => value(&["exprStmt"], false, 0, "{F}\n"),
         ValueSite::MatchArm => value(
             &["exprArm"],
             true,
             4,
-            "r: Any = match n:\n    1: {F}\n    _: 0\nprint(r)\n",
+            "r: Any = match n {\n    1: {F}\n    _: 0\n}\nprint(r)\n",
         ),
     }
 }
@@ -162,11 +162,28 @@ fn rows() -> Vec<Row> {
     });
     rows.push(Row {
         name: "site: let in an inline body".to_string(),
-        rules: &["ifLineStmt", "inlineStmt"],
+        rules: &["braces"],
         blocks_ok: true,
         typed: false,
         indent: 0,
-        template: "if true: _ := {F}\n",
+        template: "if true { _ := {F} }\n",
+    });
+    // a `:` body is one whole value
+    rows.push(Row {
+        name: "site: if `:` body".to_string(),
+        rules: &["colonBody"],
+        blocks_ok: true,
+        typed: false,
+        indent: 0,
+        template: "if true: {F}\n",
+    });
+    rows.push(Row {
+        name: "site: wait arm `:` body".to_string(),
+        rules: &["waitArm"],
+        blocks_ok: true,
+        typed: false,
+        indent: 4,
+        template: "wait {\n    v := ch.recv(): {F}\n    else {}\n}\n",
     });
     let rest: &[(&'static str, &'static [&'static str], usize, &'static str)] = &[
         ("call argument", &["arg", "exprList"], 0, "print({F})\n"),
@@ -193,7 +210,6 @@ fn rows() -> Vec<Row> {
         ("not operand in a call", &["primary"], 0, "print(not {F})\n"),
         ("index", &["subscript"], 0, "y := xs[{F}]\n"),
         ("lvalue index", &["lvalue"], 0, "xs[{F}] = 1\n"),
-        ("inline if body", &["inlineStmt"], 0, "if true: {F}\n"),
         (
             "compound assignment",
             &["assignStmt"],
@@ -208,29 +224,24 @@ fn rows() -> Vec<Row> {
             "defer call argument",
             &["deferStmt"],
             4,
-            "fn w(a: Any):\n    pass\nfn f():\n    defer w({F})\nf()\n",
+            "fn w(a: Any) {}\nfn f() {\n    defer w({F})\n}\nf()\n",
         ),
-        ("if condition", &["ifStmt"], 0, "if {F}:\n    pass\n"),
+        ("if condition", &["ifStmt"], 0, "if {F} {}\n"),
         (
             "elif condition",
-            &["elseIf"],
+            &["elseChain"],
             0,
-            "if false:\n    pass\nelif {F}:\n    pass\n",
+            "if false {} elif {F} {}\n",
         ),
-        ("for iterable", &["forStmt"], 0, "for i in {F}:\n    pass\n"),
-        (
-            "while condition",
-            &["whileStmt"],
-            0,
-            "while {F}:\n    pass\n",
-        ),
+        ("for iterable", &["forStmt"], 0, "for i in {F} {}\n"),
+        ("while condition", &["whileStmt"], 0, "while {F} {}\n"),
         (
             "match scrutinee",
             &["matchStmt"],
             0,
-            "match {F}:\n    _: pass\n",
+            "match {F} {\n    _ {}\n}\n",
         ),
-        ("arm guard", &["arm"], 4, "match n:\n    _ if {F}: pass\n"),
+        ("arm guard", &["arm"], 4, "match n {\n    _ if {F} {}\n}\n"),
         (
             "comprehension iterable",
             &["compClause"],
@@ -247,7 +258,7 @@ fn rows() -> Vec<Row> {
             "match expression scrutinee",
             &["matchExpr"],
             0,
-            "r := match {F}:\n    _: 0\n",
+            "r := match {F} {\n    _: 0\n}\n",
         ),
         (
             "if-expression condition",
@@ -265,19 +276,13 @@ fn rows() -> Vec<Row> {
             "spawn call argument",
             &["spawnCallStmt"],
             4,
-            "fn w(a: Any):\n    pass\nparallel:\n    spawn w({F})\n",
-        ),
-        (
-            "wait arm body",
-            &["waitArm"],
-            4,
-            "wait:\n    v := ch.recv(): {F}\n    else: pass\n",
+            "fn w(a: Any) {}\nparallel {\n    spawn w({F})\n}\n",
         ),
         (
             "wait send value",
             &["sendCall"],
             4,
-            "wait:\n    ch.send({F}): pass\n    else: pass\n",
+            "wait {\n    ch.send({F}) {}\n    else {}\n}\n",
         ),
         // The macro surface takes an <expr>, never a block value: an attribute argument, a macro
         // call argument and a splice hole all refuse a multi-line form. The attribute uses the
@@ -287,7 +292,7 @@ fn rows() -> Vec<Row> {
             "attribute argument",
             &["attrArgs"],
             0,
-            "@generated_by({F})\nfn f():\n    pass\n",
+            "@generated_by({F})\nfn f() {}\n",
         ),
         (
             "macro call argument",
@@ -311,6 +316,11 @@ fn render(row: &Row, form: &Form) -> String {
         text.push('\n');
         text.push_str(&pad);
         text.push_str(line);
+    }
+    if form.block {
+        text.push('\n');
+        text.push_str(&" ".repeat(row.indent));
+        text.push('}');
     }
     format!("{PRELUDE}{}", row.template.replace("{F}", &text))
 }
@@ -398,7 +408,7 @@ fn a_recover_block_prints_none_and_has_no_tail_value() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
         root.join("main.chz"),
-        "x := 10\ns := recover:\n    x / 2\nprint(s)\n",
+        "x := 10\ns := recover {\n    x / 2\n}\nprint(s)\n",
     )
     .unwrap();
     let run = chezzi(&root, "run");
@@ -406,7 +416,7 @@ fn a_recover_block_prints_none_and_has_no_tail_value() {
     assert_eq!(run.stdout.trim_end(), "None");
     std::fs::write(
         root.join("main.chz"),
-        "s := recover:\n    x := 10\n    x / 2\nt: int! = s\nprint(t)\n",
+        "s := recover {\n    x := 10\n    x / 2\n}\nt: int! = s\nprint(t)\n",
     )
     .unwrap();
     let check = chezzi(&root, "check");

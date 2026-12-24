@@ -41,43 +41,43 @@ fn gc_mark_walk_does_not_deadlock_on_a_cyclic_core_graph() {
         &path,
         "import Shared from std.concurrency\n\
          \n\
-         struct Link:\n    \
+         struct Link {\n    \
              flag: Shared[bool]\n    \
              dl: Channel[bool]\n    \
-             kids: Channel[Link]\n\
+             kids: Channel[Link]\n}\n\
          \n\
-         fn mk() -> Link:\n    \
-             return Link(flag=Shared(false), dl=Channel[bool](), kids=Channel[Link]())\n\
+         fn mk() -> Link {\n    \
+             return Link(flag=Shared(false), dl=Channel[bool](), kids=Channel[Link]())\n}\n\
          \n\
          root := mk()\n\
          cur := root\n\
          i := 0\n\
-         while i < 2:\n    \
+         while i < 2 {\n    \
              nxt := mk()\n    \
              cur.kids.send(nxt)\n    \
              cur = nxt\n    \
-             i = i + 1\n\
+             i = i + 1\n}\n\
          cur.kids.send(root)\n\
          root.kids.send(root)\n\
          \n\
-         parallel:\n    \
-             spawn:\n        \
+         parallel {\n    \
+             spawn {\n        \
                  k := 0\n        \
-                 while k < 2000:\n            \
+                 while k < 2000 {\n            \
                      root.flag.set(k % 2 == 0)\n            \
                      junk := [k, k + 1, k + 2]\n            \
-                     k = k + 1\n    \
-             spawn:\n        \
+                     k = k + 1\n        }\n    }\n    \
+             spawn {\n        \
                  k := 0\n        \
-                 while k < 2000:\n            \
+                 while k < 2000 {\n            \
                      cur.flag.update(fn(b: bool) -> bool: not b)\n            \
                      junk := {\"a\": k, \"b\": k}\n            \
-                     k = k + 1\n    \
-             spawn:\n        \
+                     k = k + 1\n        }\n    }\n    \
+             spawn {\n        \
                  k := 0\n        \
-                 while k < 2000:\n            \
+                 while k < 2000 {\n            \
                      junk := [[k], [k + 1]]\n            \
-                     k = k + 1\n\
+                     k = k + 1\n        }\n    }\n}\n\
          print(\"alive\")\n",
     )
     .expect("write cyclic-core fixture");
@@ -155,47 +155,47 @@ fn max_heap_byte_walk_does_not_deadlock_on_a_cyclic_core_graph() {
         &path,
         "import Shared from std.concurrency\n\
          \n\
-         struct Link:\n    \
+         struct Link {\n    \
              flag: Shared[bool]\n    \
              dl: Channel[bool]\n    \
-             kids: Channel[Link]\n\
+             kids: Channel[Link]\n}\n\
          \n\
-         fn mk() -> Link:\n    \
-             return Link(flag=Shared(false), dl=Channel[bool](), kids=Channel[Link]())\n\
+         fn mk() -> Link {\n    \
+             return Link(flag=Shared(false), dl=Channel[bool](), kids=Channel[Link]())\n}\n\
          \n\
-         fn bump(b: bool) -> bool:\n    \
-             return not b\n\
+         fn bump(b: bool) -> bool {\n    \
+             return not b\n}\n\
          \n\
-         test fn cyclic_cores_under_max_heap():\n    \
+         test fn cyclic_cores_under_max_heap() {\n    \
              root := mk()\n    \
              cur := root\n    \
              i := 0\n    \
-             while i < 2:\n        \
+             while i < 2 {\n        \
                  nxt := mk()\n        \
                  cur.kids.send(nxt)\n        \
                  cur = nxt\n        \
-                 i = i + 1\n    \
+                 i = i + 1\n    }\n    \
              cur.kids.send(root)\n    \
              root.kids.send(root)\n    \
-             parallel:\n        \
-                 spawn:\n            \
+             parallel {\n        \
+                 spawn {\n            \
                      k := 0\n            \
-                     while k < 2000:\n                \
+                     while k < 2000 {\n                \
                          root.flag.set(k % 2 == 0)\n                \
                          junk := [k, k + 1, k + 2]\n                \
-                         k = k + 1\n        \
-                 spawn:\n            \
+                         k = k + 1\n            }\n        }\n        \
+                 spawn {\n            \
                      k := 0\n            \
-                     while k < 2000:\n                \
+                     while k < 2000 {\n                \
                          cur.flag.update(bump)\n                \
                          junk := {\"a\": k, \"b\": k}\n                \
-                         k = k + 1\n        \
-                 spawn:\n            \
+                         k = k + 1\n            }\n        }\n        \
+                 spawn {\n            \
                      k := 0\n            \
-                     while k < 2000:\n                \
+                     while k < 2000 {\n                \
                          junk := [[k], [k + 1]]\n                \
-                         k = k + 1\n    \
-             assert root.kids.len() >= 0, \"alive\"\n",
+                         k = k + 1\n            }\n        }\n    }\n    \
+             assert root.kids.len() >= 0, \"alive\"\n}\n",
     )
     .expect("write cyclic-core test fixture");
 

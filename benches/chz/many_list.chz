@@ -1,8 +1,10 @@
-fn main():
+fn main() {
     xs: List[List[int]] = []
     i := 0
-    while i < 2000000:
+    while i < 2000000 {
         xs.push([i, i])
         i += 1
+    }
     print(xs.len())
+}
 main()

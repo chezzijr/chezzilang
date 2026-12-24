@@ -8,19 +8,22 @@ use super::*;
 
 const POINT: &str = "\
 import Comparable, Eq from std.cmp
-struct Point(Comparable, Eq):
+struct Point(Comparable, Eq) {
     x: int
     y: int
-    fn compare(self, other: Point) -> int:
+    fn compare(self, other: Point) -> int {
         return (self.x + self.y) - (other.x + other.y)
-    fn eq(self, other: Point) -> bool:
+    }
+    fn eq(self, other: Point) -> bool {
         return (self.x + self.y) == (other.x + other.y)
+    }
+}
 ";
 
 #[test]
 fn generic_max_over_int_ok() {
     ok(
-        "import Comparable from std.cmp\nfn max[T: Comparable](a: T, b: T) -> T:\n    if a < b:\n        return b\n    return a\nm := max(3, 7)\n",
+        "import Comparable from std.cmp\nfn max[T: Comparable](a: T, b: T) -> T {\n    if a < b {\n        return b\n    }\n    return a\n}\nm := max(3, 7)\n",
     );
 }
 
@@ -31,14 +34,14 @@ fn generic_max_over_int_ok() {
 #[test]
 fn generic_max_over_float_and_str_ok_after_eq_embed() {
     ok(
-        "import Comparable from std.cmp\nfn max[T: Comparable](a: T, b: T) -> T:\n    if a < b:\n        return b\n    return a\nf := max(1.5, 2.5)\ns := max(\"a\", \"b\")\n",
+        "import Comparable from std.cmp\nfn max[T: Comparable](a: T, b: T) -> T {\n    if a < b {\n        return b\n    }\n    return a\n}\nf := max(1.5, 2.5)\ns := max(\"a\", \"b\")\n",
     );
 }
 
 #[test]
 fn generic_max_over_comparable_struct_ok() {
     let src = format!(
-        "{POINT}fn max[T: Comparable](a: T, b: T) -> T:\n    if a < b:\n        return b\n    return a\np := max(Point(1, 2), Point(3, 0))\n"
+        "{POINT}fn max[T: Comparable](a: T, b: T) -> T {{\n    if a < b {{\n        return b\n    }}\n    return a\n}}\np := max(Point(1, 2), Point(3, 0))\n"
     );
     ok(&src);
 }
@@ -47,7 +50,7 @@ fn generic_max_over_comparable_struct_ok() {
 fn generic_max_result_type_is_substituted() {
     // The result of max(3,7) is int, so a str-typed binding must be rejected.
     rejects(
-        "import Comparable from std.cmp\nfn max[T: Comparable](a: T, b: T) -> T:\n    return a\nx: str = max(3, 7)\n",
+        "import Comparable from std.cmp\nfn max[T: Comparable](a: T, b: T) -> T {\n    return a\n}\nx: str = max(3, 7)\n",
         "cannot assign int",
     );
 }
@@ -55,7 +58,7 @@ fn generic_max_result_type_is_substituted() {
 #[test]
 fn ordering_on_unbounded_type_param_rejected() {
     rejects(
-        "fn pick[T](a: T, b: T) -> T:\n    if a < b:\n        return b\n    return a\n",
+        "fn pick[T](a: T, b: T) -> T {\n    if a < b {\n        return b\n    }\n    return a\n}\n",
         "cannot compare",
     );
 }
@@ -65,10 +68,12 @@ fn calling_comparable_generic_on_non_comparable_struct_rejected() {
     // Plain (no `compare`/`eq` method) ⇒ does not satisfy Comparable (via its `Eq` embed).
     let src = "\
 import Comparable from std.cmp
-struct Plain:
+struct Plain {
     n: int
-fn max[T: Comparable](a: T, b: T) -> T:
+}
+fn max[T: Comparable](a: T, b: T) -> T {
     return a
+}
 p := max(Plain(1), Plain(2))
 ";
     rejects(src, "does not satisfy Comparable");
@@ -77,7 +82,7 @@ p := max(Plain(1), Plain(2))
 #[test]
 fn generic_call_with_mismatched_type_args_rejected() {
     rejects(
-        "import Comparable from std.cmp\nfn max[T: Comparable](a: T, b: T) -> T:\n    return a\nx := max(3, \"a\")\n",
+        "import Comparable from std.cmp\nfn max[T: Comparable](a: T, b: T) -> T {\n    return a\n}\nx := max(3, \"a\")\n",
         "expected int",
     );
 }
@@ -85,15 +90,19 @@ fn generic_call_with_mismatched_type_args_rejected() {
 #[test]
 fn parameterized_protocol_bound_infers_its_arg_from_the_witnessing_method() {
     const SRC: &str = "\
-protocol Produces[R]:
+protocol Produces[R] {
     fn produce(self) -> R
+}
 
-struct IntProducer(Produces[int]):
-    fn produce(self) -> int:
+struct IntProducer(Produces[int]) {
+    fn produce(self) -> int {
         return 7
+    }
+}
 
-fn produce_as[R, T: Produces[R]](x: T) -> R:
+fn produce_as[R, T: Produces[R]](x: T) -> R {
     return x.produce()
+}
 ";
 
     // `T` binds to `IntProducer` from the argument; `R` must then fall out of `IntProducer.produce`'s
@@ -112,18 +121,23 @@ fn produce_as[R, T: Produces[R]](x: T) -> R:
 
     // Every protocol param is recovered independently, including one no argument mentions.
     ok("\
-protocol Pair[A, B]:
+protocol Pair[A, B] {
     fn first(self) -> A
     fn second(self) -> B
+}
 
-struct P(Pair[int, str]):
-    fn first(self) -> int:
+struct P(Pair[int, str]) {
+    fn first(self) -> int {
         return 1
-    fn second(self) -> str:
+    }
+    fn second(self) -> str {
         return \"s\"
+    }
+}
 
-fn both[A, B, T: Pair[A, B]](x: T) -> A:
+fn both[A, B, T: Pair[A, B]](x: T) -> A {
     return x.first()
+}
 y := both(P()) + 1
 ");
 
@@ -133,7 +147,7 @@ y := both(P()) + 1
     // blame `produce` for a "wrong signature". Recovering `R` is what moved the blame to the truth.
     rejects(
         &format!(
-            "{SRC}\nstruct StrProducer(Produces[str]):\n    fn produce(self) -> str:\n        return \"no\"\nx: int = produce_as(StrProducer())\n"
+            "{SRC}\nstruct StrProducer(Produces[str]) {{\n    fn produce(self) -> str {{\n        return \"no\"\n    }}\n}}\nx: int = produce_as(StrProducer())\n"
         ),
         "cannot assign str to variable of type int",
     );
@@ -142,21 +156,25 @@ y := both(P()) + 1
     // recovered `int` is dropped and the real conformance failure is still reported.
     rejects(
         "\
-protocol Produces[R]:
+protocol Produces[R] {
     fn produce(self) -> R
-struct IntProducer:
-    fn produce(self) -> int:
+}
+struct IntProducer {
+    fn produce(self) -> int {
         return 7
-fn produce_as[R, T: Produces[R]](x: T, seed: R) -> R:
+    }
+}
+fn produce_as[R, T: Produces[R]](x: T, seed: R) -> R {
     return x.produce()
+}
 y := produce_as(IntProducer(), \"hello\")
 ",
         "does not list Produces",
     );
 
     // Not a general ban on a free result param — it just has to be pinnable, and here it is.
-    ok("fn empty[T]() -> List[T]:\n    return []\nxs: List[int] = empty()\n");
-    ok("fn empty[T]() -> List[T]:\n    return []\nxs := empty[int]()\n");
+    ok("fn empty[T]() -> List[T] {\n    return []\n}\nxs: List[int] = empty()\n");
+    ok("fn empty[T]() -> List[T] {\n    return []\n}\nxs := empty[int]()\n");
 }
 
 /// The same recovery on the generic-METHOD path, which has no `seed_from_hint` — before this,
@@ -165,16 +183,21 @@ y := produce_as(IntProducer(), \"hello\")
 #[test]
 fn parameterized_protocol_bound_infers_its_arg_on_the_method_path() {
     const SRC: &str = "\
-protocol Produces[R]:
+protocol Produces[R] {
     fn produce(self) -> R
+}
 
-struct IntProducer(Produces[int]):
-    fn produce(self) -> int:
+struct IntProducer(Produces[int]) {
+    fn produce(self) -> int {
         return 7
+    }
+}
 
-struct Wrapper:
-    fn produce_as[R, T: Produces[R]](self, x: T) -> R:
+struct Wrapper {
+    fn produce_as[R, T: Produces[R]](self, x: T) -> R {
         return x.produce()
+    }
+}
 ";
     ok(&format!(
         "{SRC}\ny := Wrapper().produce_as(IntProducer()) + 1\n"
@@ -198,8 +221,8 @@ fn the_method_path_matches_the_free_fn_path_on_every_shape() {
     //     recovery now reads the native method table too, the UN-annotated spelling works as well.
     // A builtin never satisfies a user protocol; the method path reports that once.
     for src in [
-        "protocol Popper[R]:\n    fn pop(self) -> R\nstruct W:\n    fn take[R, T: Popper[R]](self, x: T) -> R:\n        return x.pop()\nv: int? = W().take([1, 2, 3])\n",
-        "protocol Popper[R]:\n    fn pop(self) -> R\nstruct W:\n    fn take[R, T: Popper[R]](self, x: T) -> R:\n        return x.pop()\nv := W().take([1, 2, 3])\n",
+        "protocol Popper[R] {\n    fn pop(self) -> R\n}\nstruct W {\n    fn take[R, T: Popper[R]](self, x: T) -> R {\n        return x.pop()\n    }\n}\nv: int? = W().take([1, 2, 3])\n",
+        "protocol Popper[R] {\n    fn pop(self) -> R\n}\nstruct W {\n    fn take[R, T: Popper[R]](self, x: T) -> R {\n        return x.pop()\n    }\n}\nv := W().take([1, 2, 3])\n",
     ] {
         rejects(
             src,
@@ -210,14 +233,19 @@ fn the_method_path_matches_the_free_fn_path_on_every_shape() {
     // (b) nothing can reach `R` -> NAME it, rather than reporting `ok: no type errors` with `R` free.
     rejects(
         "\
-protocol Tagged[R]:
+protocol Tagged[R] {
     fn tag(self) -> str
-struct S(Tagged[int]):
-    fn tag(self) -> str:
+}
+struct S(Tagged[int]) {
+    fn tag(self) -> str {
         return \"s\"
-struct W:
-    fn go[R, T: Tagged[R]](self, x: T) -> R:
+    }
+}
+struct W {
+    fn go[R, T: Tagged[R]](self, x: T) -> R {
         return self.go(x)
+    }
+}
 y := W().go(S())
 ",
         "cannot infer type parameter R for 'go'; add a result annotation or explicit type arguments",
@@ -238,21 +266,24 @@ y := W().go(S())
         );
     };
     const P: &str = "\
-protocol Produces[R]:
+protocol Produces[R] {
     fn produce(self) -> R
-struct W:
-    fn go[R, T: Produces[R]](self, x: T) -> R:
+}
+struct W {
+    fn go[R, T: Produces[R]](self, x: T) -> R {
         return x.produce()
+    }
+}
 ";
     only(
         &format!(
-            "{P}struct NoMethod:\n    fn other(self) -> int:\n        return 7\ny := W().go(NoMethod())\n"
+            "{P}struct NoMethod {{\n    fn other(self) -> int {{\n        return 7\n    }}\n}}\ny := W().go(NoMethod())\n"
         ),
         "does not list Produces",
     );
     only(
         &format!(
-            "{P}struct ArityBad:\n    fn produce(self, extra: int) -> int:\n        return 7\ny := W().go(ArityBad())\n"
+            "{P}struct ArityBad {{\n    fn produce(self, extra: int) -> int {{\n        return 7\n    }}\n}}\ny := W().go(ArityBad())\n"
         ),
         "does not list Produces",
     );
@@ -264,11 +295,13 @@ struct W:
 #[test]
 fn the_bound_arg_recovery_reaches_builtin_and_embedded_witnesses() {
     const POPPER: &str = "\
-protocol Popper[R]:
+protocol Popper[R] {
     fn pop(self) -> R
+}
 
-fn take[R, T: Popper[R]](x: T) -> R:
+fn take[R, T: Popper[R]](x: T) -> R {
     return x.pop()
+}
 ";
     // A builtin NEVER matches a user protocol (nominal conformance); the bound reports that.
     let builtin = "a built-in type satisfies only the std protocols it lists";
@@ -306,17 +339,21 @@ fn take[R, T: Popper[R]](x: T) -> R:
     // embedded protocol names it `R`, so this passes only if `protocol_method_sig` re-spelled the
     // signature in `Q`'s vocabulary — a name-coincidence version would prove nothing.
     const EMBED: &str = "\
-protocol Produces[R]:
+protocol Produces[R] {
     fn produce(self) -> R
+}
 
 protocol Q[S](Produces[S])
 
-struct IntProducer(Produces[int]):
-    fn produce(self) -> int:
+struct IntProducer(Produces[int]) {
+    fn produce(self) -> int {
         return 7
+    }
+}
 
-fn use_q[S, T: Q[S]](x: T) -> S:
+fn use_q[S, T: Q[S]](x: T) -> S {
     return x.produce()
+}
 ";
     ok(&format!("{EMBED}v := use_q(IntProducer())\n"));
     // …and the recovered `S` is the CONCRETE `int`, not a universally-assignable hole.
@@ -327,22 +364,26 @@ fn use_q[S, T: Q[S]](x: T) -> S:
     // A type that does not satisfy the EMBEDDED requirement still reports that, alone.
     only(
         &format!(
-            "{EMBED}struct NoProduce:\n    fn other(self) -> int:\n        return 1\nv := use_q(NoProduce())\n"
+            "{EMBED}struct NoProduce {{\n    fn other(self) -> int {{\n        return 1\n    }}\n}}\nv := use_q(NoProduce())\n"
         ),
         "does not list Produces",
     );
 
     // A protocol EXISTENTIAL witnesses out of the protocol's own requirement signatures. Measured
     // before: `cannot infer type parameter R for 'produce_as'`, while the annotated spelling ran.
-    const EXIST: &str = "protocol Produces[R]:
+    const EXIST: &str = "protocol Produces[R] {
     fn produce(self) -> R
+}
 
-struct IntProducer(Produces[int]):
-    fn produce(self) -> int:
+struct IntProducer(Produces[int]) {
+    fn produce(self) -> int {
         return 7
+    }
+}
 
-fn produce_as[R, T: Produces[R]](x: T) -> R:
+fn produce_as[R, T: Produces[R]](x: T) -> R {
     return x.produce()
+}
 
 p: Produces[int] = IntProducer()
 ";
@@ -367,7 +408,7 @@ p: Produces[int] = IntProducer()
 /// check-clean at rc=0 and faulted at run time.
 #[test]
 fn d3_an_annotation_reaches_through_a_collection_literal() {
-    const EMPTY: &str = "fn empty_list[E]() -> List[E]:\n    return []\n";
+    const EMPTY: &str = "fn empty_list[E]() -> List[E] {\n    return []\n}\n";
 
     // `a[1][0] + 1` was `ok: no type errors`, then *cannot apply Add to str and int* at run time.
     // Note the SAME literal without the generic call (`[["x"]]`) was already correctly rejected —
@@ -388,7 +429,7 @@ fn d3_an_annotation_reaches_through_a_collection_literal() {
     // type per-entry, mirroring `infer_map`, so the message is "set element: expected …" rather than
     // the whole-collection "cannot assign Set[str] to variable of type Set[int]".)
     rejects(
-        "fn one[T](x: T) -> T:\n    return x\ns: Set[int] = {one(\"a\")}\n",
+        "fn one[T](x: T) -> T {\n    return x\n}\ns: Set[int] = {one(\"a\")}\n",
         "set element: expected int, found str",
     );
 
@@ -398,7 +439,7 @@ fn d3_an_annotation_reaches_through_a_collection_literal() {
     ok(&format!(
         "{EMPTY}m: Map[str, List[int]] = {{\"k\": empty_list()}}\n"
     ));
-    ok("fn one[T](x: T) -> T:\n    return x\ns: Set[int] = {one(1), one(2)}\n");
+    ok("fn one[T](x: T) -> T {\n    return x\n}\ns: Set[int] = {one(1), one(2)}\n");
 
     // Every other expected-type-directed position, measured unchanged: the `Any` top type (whose
     // element widen is deliberately suppressed), int→float widening in both a list and a map value
@@ -408,13 +449,13 @@ fn d3_an_annotation_reaches_through_a_collection_literal() {
     rejects("xs: List[float] = [1, 2, 2.5]\n", "write 1.0");
     rejects("m: Map[str, float] = {\"a\": 1, \"b\": 2.5}\n", "write 1.0");
     ok(
-        "protocol Show:\n    fn show(self) -> str\nstruct A(Show):\n    n: int\n    fn show(self) -> str:\n        return \"a\"\nstruct B(Show):\n    fn show(self) -> str:\n        return \"b\"\nxs: List[Show] = [A(1), B()]\n",
+        "protocol Show {\n    fn show(self) -> str\n}\nstruct A(Show) {\n    n: int\n    fn show(self) -> str {\n        return \"a\"\n    }\n}\nstruct B(Show) {\n    fn show(self) -> str {\n        return \"b\"\n    }\n}\nxs: List[Show] = [A(1), B()]\n",
     );
-    ok("struct Bag:\n    items: List[int]\nb := Bag([1, 2])\n");
-    ok("fn mk() -> List[List[int]]:\n    return [[1], []]\n");
+    ok("struct Bag {\n    items: List[int]\n}\nb := Bag([1, 2])\n");
+    ok("fn mk() -> List[List[int]] {\n    return [[1], []]\n}\n");
     // (the variadic pack is synthesized by desugar, so this one needs the desugaring helper)
     ok_desugared(
-        "fn f(...xs: int) -> int:\n    return xs.len()\nfn main():\n    print(f(1, 2, 3))\n",
+        "fn f(...xs: int) -> int {\n    return xs.len()\n}\nfn main() {\n    print(f(1, 2, 3))\n}\n",
     );
     // A genuinely mistyped literal keeps its own diagnostic.
     rejects(
@@ -427,14 +468,14 @@ fn d3_an_annotation_reaches_through_a_collection_literal() {
     // Measured before the unwrap, check-clean at rc=0 and faulting at run time:
     rejects(
         &format!(
-            "{EMPTY}fn mk() -> List[List[int]]?:\n    return ?[empty_list(), [\"x\"]]\nfn go() -> int?:\n    xs := mk()?\n    return ?(xs[1][0] + 1)\n"
+            "{EMPTY}fn mk() -> List[List[int]]? {{\n    return ?[empty_list(), [\"x\"]]\n}}\nfn go() -> int? {{\n    xs := mk()?\n    return ?(xs[1][0] + 1)\n}}\n"
         ),
         "list element: expected int, found str",
     );
     // …and it un-breaks a FALSE REJECTION that predates the propagation: a protocol element slot
     // behind a carrier was *list elements differ: C vs S* where the bare slot accepts it.
     ok(
-        "protocol Shape:\n    fn area(self) -> int\nstruct C(Shape):\n    fn area(self) -> int:\n        return 1\nstruct S(Shape):\n    fn area(self) -> int:\n        return 2\nfn opt() -> List[Shape]?:\n    return ?[C(), S()]\n",
+        "protocol Shape {\n    fn area(self) -> int\n}\nstruct C(Shape) {\n    fn area(self) -> int {\n        return 1\n    }\n}\nstruct S(Shape) {\n    fn area(self) -> int {\n        return 2\n    }\n}\nfn opt() -> List[Shape]? {\n    return ?[C(), S()]\n}\n",
     );
 
     // CEILING CLOSED (TICKET-032 A2): the hint used to reach only an element that CONSUMES it, so
@@ -451,7 +492,7 @@ fn d3_an_annotation_reaches_through_a_collection_literal() {
     // by construction, never `Ty::List(Float)`. `docs/reference/spec/` and `docs/reference/syntax/` document this as
     // deliberate.
     rejects(
-        "fn f() -> List[float]?:\n    return [1, 2]\n",
+        "fn f() -> List[float]? {\n    return [1, 2]\n}\n",
         "list element: expected float, found int",
     );
 }
@@ -464,12 +505,15 @@ fn d3_an_annotation_reaches_through_a_collection_literal() {
 #[test]
 fn d3_ticket_033_element_int_rejected_at_non_let_sinks() {
     rejects(
-        "fn f(xs: List[float]):\n    print(xs)\nfn main():\n    f([1, 2])\n",
+        "fn f(xs: List[float]) {\n    print(xs)\n}\nfn main() {\n    f([1, 2])\n}\n",
         "write 1.0",
     );
-    rejects("fn f() -> List[float]:\n    return [1, 2]\n", "write 1.0");
     rejects(
-        "struct S:\n    v: List[float]\nfn main():\n    S([1, 2])\n",
+        "fn f() -> List[float] {\n    return [1, 2]\n}\n",
+        "write 1.0",
+    );
+    rejects(
+        "struct S {\n    v: List[float]\n}\nfn main() {\n    S([1, 2])\n}\n",
         "write 1.0",
     );
 }
@@ -480,29 +524,29 @@ fn d3_ticket_033_element_int_rejected_at_non_let_sinks() {
 #[test]
 fn d3_element_int_rejected_at_every_argument_and_return_sink() {
     rejects(
-        "struct S:\n    fn m(self, xs: List[float]):\n        print(xs)\nfn main():\n    S().m([1, 2])\n",
+        "struct S {\n    fn m(self, xs: List[float]) {\n        print(xs)\n    }\n}\nfn main() {\n    S().m([1, 2])\n}\n",
         "write 1.0",
     );
     // keyword calls only desugar under the harvest pass (`harvest_keywords`), which `check_graph`
     // runs and the bare `check()` `ok()` helper does not — use `entry_rejects`.
     entry_rejects(
-        "fn f(xs: List[float], n: int):\n    print(xs, n)\nfn main():\n    f(n = 1, xs = [1, 2])\n",
+        "fn f(xs: List[float], n: int) {\n    print(xs, n)\n}\nfn main() {\n    f(n = 1, xs = [1, 2])\n}\n",
         "write 1.0",
     );
     rejects(
-        "fn f(m: Map[str, float]):\n    print(m)\nfn main():\n    f({\"a\": 1})\n",
+        "fn f(m: Map[str, float]) {\n    print(m)\n}\nfn main() {\n    f({\"a\": 1})\n}\n",
         "write 1.0",
     );
     rejects(
-        "struct S:\n    v: Map[str, float]\nfn main():\n    S({\"a\": 1})\n",
+        "struct S {\n    v: Map[str, float]\n}\nfn main() {\n    S({\"a\": 1})\n}\n",
         "write 1.0",
     );
     rejects(
-        "fn f() -> Map[str, float]:\n    return {\"a\": 1}\n",
+        "fn f() -> Map[str, float] {\n    return {\"a\": 1}\n}\n",
         "write 1.0",
     );
     rejects(
-        "type LF = List[float]\nfn f(xs: LF):\n    print(xs)\nfn main():\n    f([1, 2])\n",
+        "type LF = List[float]\nfn f(xs: LF) {\n    print(xs)\n}\nfn main() {\n    f([1, 2])\n}\n",
         "write 1.0",
     );
 }
@@ -513,23 +557,23 @@ fn d3_element_int_rejected_at_every_argument_and_return_sink() {
 #[test]
 fn element_widen_still_declines_carrier_nested_and_erased_sinks() {
     rejects(
-        "fn f() -> List[float]?:\n    return [1, 2]\n",
+        "fn f() -> List[float]? {\n    return [1, 2]\n}\n",
         "list element: expected float, found int",
     );
     rejects(
-        "fn f(xs: List[float]?):\n    print(xs)\nfn main():\n    f([1, 2])\n",
+        "fn f(xs: List[float]?) {\n    print(xs)\n}\nfn main() {\n    f([1, 2])\n}\n",
         "list element: expected float, found int",
     );
     rejects(
-        "fn f(xs: List[List[float]]):\n    print(xs)\nfn main():\n    f([[1, 2]])\n",
+        "fn f(xs: List[List[float]]) {\n    print(xs)\n}\nfn main() {\n    f([[1, 2]])\n}\n",
         "list element: expected float, found int",
     );
     rejects(
-        "xs: List[int] = [1, 2]\nfn f(zs: List[float]):\n    print(zs)\nfn main():\n    xs = [1, 2]\n    f(xs)\n",
+        "xs: List[int] = [1, 2]\nfn f(zs: List[float]) {\n    print(zs)\n}\nfn main() {\n    xs = [1, 2]\n    f(xs)\n}\n",
         "expected List[float]",
     );
     entry_rejects(
-        "fn f(...zs: float):\n    print(zs)\nfn main():\n    f(1, 2)\n",
+        "fn f(...zs: float) {\n    print(zs)\n}\nfn main() {\n    f(1, 2)\n}\n",
         "list element: expected float, found int",
     );
 }
@@ -540,19 +584,19 @@ fn element_widen_still_declines_carrier_nested_and_erased_sinks() {
 #[test]
 fn d3_element_int_rejected_at_parameter_and_field_defaults() {
     rejects(
-        "fn f(xs: List[float] = [1, 2]):\n    print(xs)\nfn main():\n    f()\n",
+        "fn f(xs: List[float] = [1, 2]) {\n    print(xs)\n}\nfn main() {\n    f()\n}\n",
         "write 1.0",
     );
     entry_rejects(
-        "struct S:\n    v: List[float] = [1, 2]\nfn main():\n    print(S().v)\n",
+        "struct S {\n    v: List[float] = [1, 2]\n}\nfn main() {\n    print(S().v)\n}\n",
         "write 1.0",
     );
     rejects(
-        "fn f(m: Map[str, float] = {\"a\": 1}):\n    print(m)\nfn main():\n    f()\n",
+        "fn f(m: Map[str, float] = {\"a\": 1}) {\n    print(m)\n}\nfn main() {\n    f()\n}\n",
         "write 1.0",
     );
     entry_rejects(
-        "struct S:\n    fn m(self, xs: List[float] = [1, 2.5]):\n        print(xs)\nfn main():\n    S().m()\n",
+        "struct S {\n    fn m(self, xs: List[float] = [1, 2.5]) {\n        print(xs)\n    }\n}\nfn main() {\n    S().m()\n}\n",
         "write 1.0",
     );
 }
@@ -567,43 +611,43 @@ fn d3_element_int_rejected_at_parameter_and_field_defaults() {
 #[test]
 fn d3_generic_callee_rejects_int_on_concrete_float_slots() {
     rejects(
-        "fn g[T](a: float, b: T) -> float:\n    return a\nfn main():\n    print(g(1, \"x\"))\n",
+        "fn g[T](a: float, b: T) -> float {\n    return a\n}\nfn main() {\n    print(g(1, \"x\"))\n}\n",
         "write 1.0",
     );
     rejects(
-        "fn g[T](a: List[float], b: T) -> List[float]:\n    return a\nfn main():\n    print(g([1, 2], \"x\"))\n",
+        "fn g[T](a: List[float], b: T) -> List[float] {\n    return a\n}\nfn main() {\n    print(g([1, 2], \"x\"))\n}\n",
         "write 1.0",
     );
     rejects(
-        "fn g[T](a: Map[str, float], b: T) -> Map[str, float]:\n    return a\nfn main():\n    print(g({\"a\": 1}, \"x\"))\n",
+        "fn g[T](a: Map[str, float], b: T) -> Map[str, float] {\n    return a\n}\nfn main() {\n    print(g({\"a\": 1}, \"x\"))\n}\n",
         "write 1.0",
     );
     ok(
-        "fn g[T](a: List[Any], b: T) -> List[Any]:\n    return a\nfn main():\n    print(g([1, -2.5], \"x\"))\n",
+        "fn g[T](a: List[Any], b: T) -> List[Any] {\n    return a\n}\nfn main() {\n    print(g([1, -2.5], \"x\"))\n}\n",
     );
     ok(
-        "fn g[T](a: List[Any], b: T) -> List[Any]:\n    return a\nfn main():\n    print(g([1, \"a\"], \"x\"))\n",
+        "fn g[T](a: List[Any], b: T) -> List[Any] {\n    return a\n}\nfn main() {\n    print(g([1, \"a\"], \"x\"))\n}\n",
     );
     rejects(
-        "struct S:\n    fn g[U](self, x: float, u: U) -> float:\n        return x\nfn main():\n    print(S().g(1, \"z\"))\n",
+        "struct S {\n    fn g[U](self, x: float, u: U) -> float {\n        return x\n    }\n}\nfn main() {\n    print(S().g(1, \"z\"))\n}\n",
         "write 1.0",
     );
     rejects(
-        "struct S:\n    fn mk[U](x: float, u: U) -> float:\n        return x\nfn main():\n    print(S.mk(1, \"z\"))\n",
+        "struct S {\n    fn mk[U](x: float, u: U) -> float {\n        return x\n    }\n}\nfn main() {\n    print(S.mk(1, \"z\"))\n}\n",
         "write 1.0",
     );
     rejects(
-        "struct P[T]:\n    a: float\n    b: T\nfn main():\n    p := P(1, \"x\")\n    print(p.a)\n",
+        "struct P[T] {\n    a: float\n    b: T\n}\nfn main() {\n    p := P(1, \"x\")\n    print(p.a)\n}\n",
         "write 1.0",
     );
     // Regression pin 9 (human approval note) — a NON-generic method on a generic struct.
     rejects(
-        "struct P[T]:\n    v: T\n    fn g(self, xs: List[float]) -> List[float]:\n        return xs\nfn main():\n    p := P(1)\n    print(p.g([1, 2]))\n",
+        "struct P[T] {\n    v: T\n    fn g(self, xs: List[float]) -> List[float] {\n        return xs\n    }\n}\nfn main() {\n    p := P(1)\n    print(p.g([1, 2]))\n}\n",
         "write 1.0",
     );
     // Regression pin 10 (human approval note) — a generic fn's RETURN position.
     rejects(
-        "fn f[T](b: T) -> List[float]:\n    return [1, 2]\nfn main():\n    print(f(\"x\"))\n",
+        "fn f[T](b: T) -> List[float] {\n    return [1, 2]\n}\nfn main() {\n    print(f(\"x\"))\n}\n",
         "write 1.0",
     );
 }
@@ -617,19 +661,19 @@ fn d3_generic_callee_rejects_int_on_concrete_float_slots() {
 #[test]
 fn d3_generic_callee_still_declines_an_erased_slot() {
     rejects(
-        "fn g[T](a: T, b: T) -> T:\n    return a\nfn main():\n    print(g(1, 2.5))\n",
+        "fn g[T](a: T, b: T) -> T {\n    return a\n}\nfn main() {\n    print(g(1, 2.5))\n}\n",
         "write 1.0",
     );
     rejects(
-        "struct Box[T]:\n    v: T\n    fn set(self, x: T):\n        self.v = x\nfn main():\n    Box(1.0).set(1)\n",
+        "struct Box[T] {\n    v: T\n    fn set(self, x: T) {\n        self.v = x\n    }\n}\nfn main() {\n    Box(1.0).set(1)\n}\n",
         "expected float, found int",
     );
     entry_rejects(
-        "fn f(...zs: float):\n    print(zs)\nfn main():\n    f(1, 2)\n",
+        "fn f(...zs: float) {\n    print(zs)\n}\nfn main() {\n    f(1, 2)\n}\n",
         "list element: expected float, found int",
     );
     rejects(
-        "fn g[T](a: List[float], b: T) -> List[float]:\n    return a\nfn main():\n    print(g([1, \"a\"], \"x\"))\n",
+        "fn g[T](a: List[float], b: T) -> List[float] {\n    return a\n}\nfn main() {\n    print(g([1, \"a\"], \"x\"))\n}\n",
         "str",
     );
 }
@@ -646,15 +690,19 @@ fn a_generic_method_cannot_witness_a_protocol() {
     let src = |own: &str| {
         format!(
             "\
-protocol Sink[U]:
+protocol Sink[U] {{
     fn put(self, v: U) -> int
+}}
 
-struct GS(Sink[int]):
-    fn put[{own}](self, v: {own}) -> int:
+struct GS(Sink[int]) {{
+    fn put[{own}](self, v: {own}) -> int {{
         return 1
+    }}
+}}
 
-fn use_sink[U, T: Sink[U]](x: T) -> int:
+fn use_sink[U, T: Sink[U]](x: T) -> int {{
     return 0
+}}
 
 n := use_sink(GS())
 "
@@ -672,15 +720,19 @@ n := use_sink(GS())
     // drift removed, not a feature lost.
     rejects(
         "\
-protocol Show:
+protocol Show {
     fn show(self) -> str
+}
 
-struct G(Show):
-    fn show[U](self) -> str:
+struct G(Show) {
+    fn show[U](self) -> str {
         return \"g\"
+    }
+}
 
-fn render[T: Show](x: T) -> str:
+fn render[T: Show](x: T) -> str {
     return x.show()
+}
 
 s := render(G())
 ",
@@ -689,15 +741,19 @@ s := render(G())
 
     // …and a NON-generic witness of the same shape is untouched.
     ok("\
-protocol Show:
+protocol Show {
     fn show(self) -> str
+}
 
-struct G(Show):
-    fn show(self) -> str:
+struct G(Show) {
+    fn show(self) -> str {
         return \"g\"
+    }
+}
 
-fn render[T: Show](x: T) -> str:
+fn render[T: Show](x: T) -> str {
     return x.show()
+}
 
 s := render(G())
 ");
@@ -711,11 +767,13 @@ s := render(G())
 #[test]
 fn uninferred_protocol_param_never_masks_a_real_conformance_failure() {
     const P: &str = "\
-protocol Produces[R]:
+protocol Produces[R] {
     fn produce(self) -> R
+}
 
-fn produce_as[R, T: Produces[R]](x: T) -> R:
+fn produce_as[R, T: Produces[R]](x: T) -> R {
     return x.produce()
+}
 ";
     let only = |src: &str, needle: &str| {
         let errs = check_src(src);
@@ -733,7 +791,7 @@ fn produce_as[R, T: Produces[R]](x: T) -> R:
     // The method is absent entirely.
     only(
         &format!(
-            "{P}\nstruct NoMethod:\n    fn other(self) -> int:\n        return 7\ny := produce_as(NoMethod())\n"
+            "{P}\nstruct NoMethod {{\n    fn other(self) -> int {{\n        return 7\n    }}\n}}\ny := produce_as(NoMethod())\n"
         ),
         "does not list Produces",
     );
@@ -741,7 +799,7 @@ fn produce_as[R, T: Produces[R]](x: T) -> R:
     // Wrong ARITY — no instantiation of `R` can fix it.
     only(
         &format!(
-            "{P}\nstruct ArityBad:\n    fn produce(self, extra: int) -> int:\n        return 7\ny := produce_as(ArityBad())\n"
+            "{P}\nstruct ArityBad {{\n    fn produce(self, extra: int) -> int {{\n        return 7\n    }}\n}}\ny := produce_as(ArityBad())\n"
         ),
         "does not list Produces",
     );
@@ -749,13 +807,17 @@ fn produce_as[R, T: Produces[R]](x: T) -> R:
     // Wrong PARAM type, with `R` still only in return position.
     only(
         "\
-protocol Conv[R]:
+protocol Conv[R] {
     fn conv(self, k: str) -> R
-struct C:
-    fn conv(self, k: int) -> int:
+}
+struct C {
+    fn conv(self, k: int) -> int {
         return 7
-fn go[R, T: Conv[R]](x: T) -> R:
+    }
+}
+fn go[R, T: Conv[R]](x: T) -> R {
     return x.conv(\"a\")
+}
 y := go(C())
 ",
         "does not list Conv",
@@ -764,13 +826,17 @@ y := go(C())
     // A non-parameterized protocol is untouched by any of this.
     only(
         "\
-protocol Show:
+protocol Show {
     fn show(self) -> str
-struct Bad:
-    fn show(self) -> int:
+}
+struct Bad {
+    fn show(self) -> int {
         return 1
-fn p[T: Show](x: T) -> str:
+    }
+}
+fn p[T: Show](x: T) -> str {
     return x.show()
+}
 y := p(Bad())
 ",
         "does not list Show",
@@ -791,15 +857,19 @@ y := p(Bad())
 #[test]
 fn a_generic_witness_method_recovers_nothing() {
     const SRC: &str = "\
-protocol Produces[R]:
+protocol Produces[R] {
     fn produce(self) -> R
+}
 
-struct G(Produces[int]):
-    fn produce[U](self) -> List[U]:
+struct G(Produces[int]) {
+    fn produce[U](self) -> List[U] {
         return []
+    }
+}
 
-fn produce_as[R, T: Produces[R]](x: T) -> R:
+fn produce_as[R, T: Produces[R]](x: T) -> R {
     return x.produce()
+}
 ";
     // The recovery must leave `R` free rather than bind it to `G`'s own `U`; the conformance check
     // then refuses the generic witness and names THAT as the cause. What this test really guards is
@@ -838,7 +908,7 @@ fn neither_speculative_pass_duplicates_bound_arg_diagnostics() {
         let errs = check_src(src);
         let n = errs
             .iter()
-            .filter(|e| e.message.contains("Bogus") && e.span.line == 6)
+            .filter(|e| e.message.contains("Bogus") && e.span.line == 9)
             .count();
         assert!(
             n > 0,
@@ -847,16 +917,19 @@ fn neither_speculative_pass_duplicates_bound_arg_diagnostics() {
         n
     };
     const HEAD: &str = "\
-protocol Produces[R]:
+protocol Produces[R] {
     fn produce(self) -> R
-struct IntP(Produces[int]):
-    fn produce(self) -> int:
+}
+struct IntP(Produces[int]) {
+    fn produce(self) -> int {
         return 1
+    }
+}
 ";
     // (a) recovery pass only — no result-only type param, so the probe never runs.
     assert_eq!(
         at_call_site(&format!(
-            "{HEAD}fn go[T: Produces[Bogus]](x: T) -> int:\n    return 1\ny := go(IntP())\n"
+            "{HEAD}fn go[T: Produces[Bogus]](x: T) -> int {{\n    return 1\n}}\ny := go(IntP())\n"
         )),
         1,
         "recovery pass duplicated the bound-arg diagnostic"
@@ -864,7 +937,7 @@ struct IntP(Produces[int]):
     // (b) recovery pass AND the probe — `R` is result-only, which is what turns the probe on.
     assert_eq!(
         at_call_site(&format!(
-            "{HEAD}fn go[R, T: Produces[Bogus]](x: T) -> R:\n    return x.produce()\ny := go(IntP())\n"
+            "{HEAD}fn go[R, T: Produces[Bogus]](x: T) -> R {{\n    return x.produce()\n}}\ny := go(IntP())\n"
         )),
         1,
         "the probe duplicated the bound-arg diagnostic"
@@ -879,7 +952,7 @@ struct IntP(Produces[int]):
 /// str and int`. `infer_map` (`m: Map[str, List[int]] = {...}`) carries the identical gate.
 #[test]
 fn a_list_or_map_literal_with_one_unrefined_empty_producer_element_is_not_laundered() {
-    const EMPTY_FN: &str = "fn empty[T]() -> List[T]:\n    xs: List[T] = []\n    return xs\n";
+    const EMPTY_FN: &str = "fn empty[T]() -> List[T] {\n    xs: List[T] = []\n    return xs\n}\n";
 
     rejects(
         &format!(
@@ -904,11 +977,11 @@ fn a_list_or_map_literal_with_one_unrefined_empty_producer_element_is_not_launde
 #[test]
 fn a_literal_element_is_reported_against_the_declared_element_type() {
     rejects(
-        "other := [\"x\"]\na: List[List[int]] = [empty_list().reversed(), other]\nfn empty_list() -> List[int]:\n    return []\n",
+        "other := [\"x\"]\na: List[List[int]] = [empty_list().reversed(), other]\nfn empty_list() -> List[int] {\n    return []\n}\n",
         "list element: expected List[int], found List[str]",
     );
     rejects(
-        "other := [\"x\"]\nm: Map[str, List[int]] = {\"k\": empty_list().reversed(), \"j\": other}\nfn empty_list() -> List[int]:\n    return []\n",
+        "other := [\"x\"]\nm: Map[str, List[int]] = {\"k\": empty_list().reversed(), \"j\": other}\nfn empty_list() -> List[int] {\n    return []\n}\n",
         "map value: expected List[int], found List[str]",
     );
     // gotcha 1: the comprehension hint barrier — the outer sink type must not reach a clause iterand.
@@ -932,7 +1005,7 @@ fn a_literal_element_is_reported_against_the_declared_element_type() {
 fn a_decl_site_default_is_exempt_from_the_return_only_rule() {
     for own in ["T", "Z"] {
         ok_desugared(&format!(
-            "struct G[T]:\n    v: T\n    fn tot[U](self, u: U, xs: List[Self] = mkl()) -> int:\n        return xs.len()\nfn mkl[{own}]() -> List[G[{own}]]:\n    return []\nfn main():\n    print(G(1).tot(2))\n"
+            "struct G[T] {{\n    v: T\n    fn tot[U](self, u: U, xs: List[Self] = mkl()) -> int {{\n        return xs.len()\n    }}\n}}\nfn mkl[{own}]() -> List[G[{own}]] {{\n    return []\n}}\nfn main() {{\n    print(G(1).tot(2))\n}}\n"
         ));
     }
 }
@@ -950,7 +1023,7 @@ fn a_decl_site_default_binder_is_alpha_renameable() {
     // PARAMETER default. Measured before: `T` → `ok`, `Z` → *expected List[G[T]], found List[G[Z]]*.
     for own in ["T", "Z"] {
         ok_desugared(&format!(
-            "struct G[T]:\n    v: T\n    fn tot[U](self, u: U, xs: List[G[T]] = mkl()) -> int:\n        return xs.len()\nfn mkl[{own}]() -> List[G[{own}]]:\n    return []\nfn main():\n    print(G(1).tot(2))\n"
+            "struct G[T] {{\n    v: T\n    fn tot[U](self, u: U, xs: List[G[T]] = mkl()) -> int {{\n        return xs.len()\n    }}\n}}\nfn mkl[{own}]() -> List[G[{own}]] {{\n    return []\n}}\nfn main() {{\n    print(G(1).tot(2))\n}}\n"
         ));
     }
     // FIELD default, same seam: both spellings must reach the SAME verdict. (That verdict is a
@@ -959,7 +1032,7 @@ fn a_decl_site_default_binder_is_alpha_renameable() {
     // pins is that the two spellings AGREE, which they did not before.)
     let field = |own: &str| {
         format!(
-            "struct G[T]:\n    v: T\nfn mkl[{own}]() -> List[G[{own}]]:\n    return []\nstruct Holder[T]:\n    n: int\n    items: List[G[T]] = mkl()\nfn main():\n    h := Holder(1)\n    print(h.items.len())\n"
+            "struct G[T] {{\n    v: T\n}}\nfn mkl[{own}]() -> List[G[{own}]] {{\n    return []\n}}\nstruct Holder[T] {{\n    n: int\n    items: List[G[T]] = mkl()\n}}\nfn main() {{\n    h := Holder(1)\n    print(h.items.len())\n}}\n"
         )
     };
     let msgs: Vec<String> = ["T", "Z"]
@@ -981,11 +1054,11 @@ fn a_decl_site_default_binder_is_alpha_renameable() {
     // checked it on EITHER spelling — `fn mkl[Z: Show]() -> List[G[Z]]` defaulting a `List[G[T]]`
     // was accepted with nothing showing `T: Show`, while the SAME call written out was correctly
     // rejected (*type int does not satisfy Show*). Both spellings are asserted.
-    const SHOW: &str = "protocol Show:\n    fn show(self) -> str\nstruct A(Show):\n    fn show(self) -> str:\n        return \"a\"\nstruct G[T]:\n    v: T\n";
+    const SHOW: &str = "protocol Show {\n    fn show(self) -> str\n}\nstruct A(Show) {\n    fn show(self) -> str {\n        return \"a\"\n    }\n}\nstruct G[T] {\n    v: T\n}\n";
     for own in ["T", "Z"] {
         rejects(
             &format!(
-                "{SHOW}fn mkl[{own}: Show]() -> List[G[{own}]]:\n    return []\nstruct H[T]:\n    fn tot(self, xs: List[G[T]] = mkl()) -> int:\n        return xs.len()\n"
+                "{SHOW}fn mkl[{own}: Show]() -> List[G[{own}]] {{\n    return []\n}}\nstruct H[T] {{\n    fn tot(self, xs: List[G[T]] = mkl()) -> int {{\n        return xs.len()\n    }}\n}}\n"
             ),
             "type T does not satisfy Show",
         );
@@ -993,12 +1066,12 @@ fn a_decl_site_default_binder_is_alpha_renameable() {
     // …and the escape works: give the ENCLOSING param the bound and it compiles and runs. Both of
     // these were rejected before, by the name capture.
     ok_desugared(&format!(
-        "{SHOW}fn mkl[Z: Show]() -> List[G[Z]]:\n    return []\nstruct H[T: Show]:\n    fn tot(self, xs: List[G[T]] = mkl()) -> int:\n        return xs.len()\nfn main():\n    print(H[A]().tot())\n"
+        "{SHOW}fn mkl[Z: Show]() -> List[G[Z]] {{\n    return []\n}}\nstruct H[T: Show] {{\n    fn tot(self, xs: List[G[T]] = mkl()) -> int {{\n        return xs.len()\n    }}\n}}\nfn main() {{\n    print(H[A]().tot())\n}}\n"
     ));
     // An UNBOUNDED provider under a bounded enclosing param is fine — the bound is the provider's
     // to demand, not to inherit.
     ok_desugared(&format!(
-        "{SHOW}fn mkl[Z]() -> List[G[Z]]:\n    return []\nstruct H[T: Show]:\n    fn tot(self, xs: List[G[T]] = mkl()) -> int:\n        return xs.len()\nfn main():\n    print(H[A]().tot())\n"
+        "{SHOW}fn mkl[Z]() -> List[G[Z]] {{\n    return []\n}}\nstruct H[T: Show] {{\n    fn tot(self, xs: List[G[T]] = mkl()) -> int {{\n        return xs.len()\n    }}\n}}\nfn main() {{\n    print(H[A]().tot())\n}}\n"
     ));
 
     // The provider need not be the WHOLE default. The first cut gated the seed on
@@ -1007,19 +1080,19 @@ fn a_decl_site_default_binder_is_alpha_renameable() {
     // were spelling-dependent then: `= idl(mkl())` gave `ok` for `mkl[T]` and *expected List[G[T]],
     // found List[G[Z]]* for `mkl[Z]`, and the wrapped BOUND shape went unenforced.
     const NEST: &str =
-        "struct G[T]:\n    v: T\nfn idl[A](xs: List[A]) -> List[A]:\n    return xs\n";
+        "struct G[T] {\n    v: T\n}\nfn idl[A](xs: List[A]) -> List[A] {\n    return xs\n}\n";
     for own in ["T", "Z"] {
         ok_desugared(&format!(
-            "{NEST}fn mkl[{own}]() -> List[G[{own}]]:\n    return []\nstruct H[T]:\n    fn tot(self, xs: List[G[T]] = idl(mkl())) -> int:\n        return xs.len()\nfn main():\n    print(H[int]().tot())\n"
+            "{NEST}fn mkl[{own}]() -> List[G[{own}]] {{\n    return []\n}}\nstruct H[T] {{\n    fn tot(self, xs: List[G[T]] = idl(mkl())) -> int {{\n        return xs.len()\n    }}\n}}\nfn main() {{\n    print(H[int]().tot())\n}}\n"
         ));
         // …and a slice of the provider call, the other non-tail position.
         ok_desugared(&format!(
-            "struct G[T]:\n    v: T\nfn mkl[{own}]() -> List[G[{own}]]:\n    return []\nstruct H[T]:\n    fn tot(self, xs: List[G[T]] = mkl()[0..0]) -> int:\n        return xs.len()\nfn main():\n    print(H[int]().tot())\n"
+            "struct G[T] {{\n    v: T\n}}\nfn mkl[{own}]() -> List[G[{own}]] {{\n    return []\n}}\nstruct H[T] {{\n    fn tot(self, xs: List[G[T]] = mkl()[0..0]) -> int {{\n        return xs.len()\n    }}\n}}\nfn main() {{\n    print(H[int]().tot())\n}}\n"
         ));
         // The wrapped BOUND shape is enforced now too — it was accepted before, on both spellings.
         rejects(
             &format!(
-                "{SHOW}fn mkl[{own}: Show]() -> List[G[{own}]]:\n    return []\nstruct H[T]:\n    fn tot(self, xs: List[G[T]] = mkl() + mkl()) -> int:\n        return xs.len()\n"
+                "{SHOW}fn mkl[{own}: Show]() -> List[G[{own}]] {{\n    return []\n}}\nstruct H[T] {{\n    fn tot(self, xs: List[G[T]] = mkl() + mkl()) -> int {{\n        return xs.len()\n    }}\n}}\n"
             ),
             "type T does not satisfy Show",
         );
@@ -1030,7 +1103,7 @@ fn a_decl_site_default_binder_is_alpha_renameable() {
     // parameter 'y'; add a type annotation*; now *cannot apply + to T and int*, which is the real
     // problem (`T` has no `Add`).
     rejects(
-        "fn f[T](x: T, g: fn(T) -> T = fn(y): y + 1) -> T:\n    return g(x)\n",
+        "fn f[T](x: T, g: fn(T) -> T = fn(y): y + 1) -> T {\n    return g(x)\n}\n",
         "cannot apply + to T and int",
     );
 
@@ -1040,7 +1113,7 @@ fn a_decl_site_default_binder_is_alpha_renameable() {
     // took the slot and the second kept spelling its own binder. Both spellings now agree.
     for own in ["T", "Z"] {
         ok_desugared(&format!(
-            "struct G[T]:\n    v: T\nfn mkl[{own}]() -> List[G[{own}]]:\n    return []\nstruct H[T]:\n    fn tot(self, xs: List[G[T]] = mkl() + mkl()) -> int:\n        return xs.len()\nfn main():\n    print(H[int]().tot())\n"
+            "struct G[T] {{\n    v: T\n}}\nfn mkl[{own}]() -> List[G[{own}]] {{\n    return []\n}}\nstruct H[T] {{\n    fn tot(self, xs: List[G[T]] = mkl() + mkl()) -> int {{\n        return xs.len()\n    }}\n}}\nfn main() {{\n    print(H[int]().tot())\n}}\n"
         ));
     }
 }
@@ -1061,7 +1134,7 @@ fn a_decl_site_default_binder_is_alpha_renameable() {
 /// cannot express the fix at all.
 #[test]
 fn w8_47_struct_ctor_default_arity_is_binder_blind() {
-    let src = "struct G[T]:\n    v: T\nfn mkl[T]() -> List[G[T]]:\n    xs: List[G[T]] = []\n    return xs\nstruct Holder[T]:\n    n: int\n    items: List[G[T]] = mkl()\nfn main():\n    h := Holder[int](1)\n    print(h.n)\nmain()\n";
+    let src = "struct G[T] {\n    v: T\n}\nfn mkl[T]() -> List[G[T]] {\n    xs: List[G[T]] = []\n    return xs\n}\nstruct Holder[T] {\n    n: int\n    items: List[G[T]] = mkl()\n}\nfn main() {\n    h := Holder[int](1)\n    print(h.n)\n}\nmain()\n";
     ok_desugared(src);
 }
 
@@ -1069,7 +1142,7 @@ fn w8_47_struct_ctor_default_arity_is_binder_blind() {
 /// `conv[int](1)`, binder pinned by turbofish, is rejected the same as the unpinned `conv(1)`.
 #[test]
 fn w8_47_free_fn_default_arity_is_binder_blind() {
-    let src = "struct G[T]:\n    v: T\nfn mkl[T]() -> List[G[T]]:\n    xs: List[G[T]] = []\n    return xs\nfn conv[T](a: int, b: List[G[T]] = mkl()) -> int:\n    return a\nfn main():\n    print(conv[int](1))\nmain()\n";
+    let src = "struct G[T] {\n    v: T\n}\nfn mkl[T]() -> List[G[T]] {\n    xs: List[G[T]] = []\n    return xs\n}\nfn conv[T](a: int, b: List[G[T]] = mkl()) -> int {\n    return a\n}\nfn main() {\n    print(conv[int](1))\n}\nmain()\n";
     ok(src);
 }
 
@@ -1083,7 +1156,7 @@ fn w8_47_free_fn_default_arity_is_binder_blind() {
 #[test]
 fn w8_47_a_witness_taking_callee_keeps_its_full_arity() {
     rejects_desugared(
-        "protocol Default:\n    fn default() -> Self\nstruct Counter:\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\nfn conv[T: Default](a: int, b: List[T] = List()) -> T:\n    return T.default()\nfn f[T: Default](x: T) -> T:\n    return conv(1)\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter {\n    n: int\n    fn default() -> Counter {\n        return Counter(7)\n    }\n}\nfn conv[T: Default](a: int, b: List[T] = List()) -> T {\n    return T.default()\n}\nfn f[T: Default](x: T) -> T {\n    return conv(1)\n}\n",
         "'conv' expects 2 argument(s), got 1",
     );
 }
@@ -1098,7 +1171,7 @@ fn w8_47_a_witness_taking_callee_keeps_its_full_arity() {
 /// (the error would stay `'Holder' expects 2 argument(s), got 1`).
 #[test]
 fn w8_47_an_unpinned_generic_ctor_default_is_still_refused() {
-    let src = "struct G[T]:\n    v: T\nfn mkl[T]() -> List[G[T]]:\n    xs: List[G[T]] = []\n    return xs\nstruct Holder[T]:\n    n: int\n    items: List[G[T]] = mkl()\nfn main():\n    h := Holder(1)\n    print(h.n)\nmain()\n";
+    let src = "struct G[T] {\n    v: T\n}\nfn mkl[T]() -> List[G[T]] {\n    xs: List[G[T]] = []\n    return xs\n}\nstruct Holder[T] {\n    n: int\n    items: List[G[T]] = mkl()\n}\nfn main() {\n    h := Holder(1)\n    print(h.n)\n}\nmain()\n";
     rejects_desugared(src, "cannot infer type parameter T for 'Holder'");
 }
 
@@ -1112,7 +1185,7 @@ fn w8_47_an_unpinned_generic_ctor_default_is_still_refused() {
 /// bounded field would then be spliced.
 #[test]
 fn w8_47_a_bounded_struct_type_param_keeps_the_callee_filled_refusal() {
-    let src = "protocol Show:\n    fn show(self) -> str\nstruct G[T]:\n    v: T\nfn mkl[T]() -> List[G[T]]:\n    xs: List[G[T]] = []\n    return xs\nstruct Holder[T: Show]:\n    n: int\n    items: List[G[T]] = mkl()\nfn main():\n    h := Holder[int](1)\n    print(h.n)\nmain()\n";
+    let src = "protocol Show {\n    fn show(self) -> str\n}\nstruct G[T] {\n    v: T\n}\nfn mkl[T]() -> List[G[T]] {\n    xs: List[G[T]] = []\n    return xs\n}\nstruct Holder[T: Show] {\n    n: int\n    items: List[G[T]] = mkl()\n}\nfn main() {\n    h := Holder[int](1)\n    print(h.n)\n}\nmain()\n";
     rejects_desugared(src, "'Holder' expects 2 argument(s), got 1");
 }
 
@@ -1124,7 +1197,7 @@ fn w8_47_a_bounded_struct_type_param_keeps_the_callee_filled_refusal() {
 /// field decl-site copy alone accepts the `?`.
 #[test]
 fn a_try_in_a_generic_struct_field_default_is_now_judged_by_its_provider() {
-    let src = "struct G[T]:\n    v: T\nfn mkl[T]() -> List[G[T]]!str:\n    return !\"no\"\nstruct Holder[T]:\n    n: int\n    items: List[G[T]] = mkl()?\nfn main():\n    h := Holder[int](1)\n    print(h.n)\nmain()\n";
+    let src = "struct G[T] {\n    v: T\n}\nfn mkl[T]() -> List[G[T]]!str {\n    return !\"no\"\n}\nstruct Holder[T] {\n    n: int\n    items: List[G[T]] = mkl()?\n}\nfn main() {\n    h := Holder[int](1)\n    print(h.n)\n}\nmain()\n";
     rejects_desugared(src, "a default expression cannot propagate with");
 }
 
@@ -1136,20 +1209,20 @@ fn a_try_in_a_generic_struct_field_default_is_now_judged_by_its_provider() {
 #[test]
 fn a_decl_site_default_is_pinned_by_its_slot() {
     ok_desugared(
-        "fn ident[T](x: T) -> T:\n    return x\n\nfn run(x: int, f: fn(int) -> int = ident) -> int:\n    return f(x)\n\nfn main():\n    print(run(5))\n",
+        "fn ident[T](x: T) -> T {\n    return x\n}\n\nfn run(x: int, f: fn(int) -> int = ident) -> int {\n    return f(x)\n}\n\nfn main() {\n    print(run(5))\n}\n",
     );
     for own in ["U", "T"] {
         ok_desugared(&format!(
-            "fn ident[{own}](x: {own}) -> {own}:\n    return x\nfn g[U](x: U, f: fn(U) -> U = ident) -> U:\n    return f(x)\nprint(g(1))\n"
+            "fn ident[{own}](x: {own}) -> {own} {{\n    return x\n}}\nfn g[U](x: U, f: fn(U) -> U = ident) -> U {{\n    return f(x)\n}}\nprint(g(1))\n"
         ));
         ok_desugared(&format!(
-            "fn ident[{own}](x: {own}) -> {own}:\n    return x\nstruct H[U]:\n    n: U\n    f: fn(U) -> U = ident\nh := H[int](3)\nprint(h.f(h.n))\n"
+            "fn ident[{own}](x: {own}) -> {own} {{\n    return x\n}}\nstruct H[U] {{\n    n: U\n    f: fn(U) -> U = ident\n}}\nh := H[int](3)\nprint(h.f(h.n))\n"
         ));
     }
     for own in ["U", "T"] {
         rejects(
             &format!(
-                "fn two[{own}, B](a: {own}) -> {own}:\n    return a\nfn g[U](x: U, f: fn(U) -> U = two) -> U:\n    return f(x)\nn := g(1)\n"
+                "fn two[{own}, B](a: {own}) -> {own} {{\n    return a\n}}\nfn g[U](x: U, f: fn(U) -> U = two) -> U {{\n    return f(x)\n}}\nn := g(1)\n"
             ),
             "is generic and",
         );
@@ -1161,22 +1234,22 @@ fn a_decl_site_default_is_pinned_by_its_slot() {
 #[test]
 fn a_decl_site_default_is_still_type_checked() {
     rejects(
-        "fn f(n: int = \"x\") -> int:\n    return n\n",
+        "fn f(n: int = \"x\") -> int {\n    return n\n}\n",
         "default value for parameter 'n'",
     );
     rejects(
-        "struct S:\n    n: int = \"x\"\n",
+        "struct S {\n    n: int = \"x\"\n}\n",
         "default value for field 'n'",
     );
     // A generic provider whose return genuinely cannot fill the slot is still caught, hint or not.
     rejects(
-        "struct G[T]:\n    v: T\nfn mkl[Z]() -> List[G[Z]]:\n    return []\nfn f(xs: List[int] = mkl()) -> int:\n    return xs.len()\n",
+        "struct G[T] {\n    v: T\n}\nfn mkl[Z]() -> List[G[Z]] {\n    return []\n}\nfn f(xs: List[int] = mkl()) -> int {\n    return xs.len()\n}\n",
         "default value for parameter 'xs'",
     );
     // A CONCRETE slot pins the provider rather than rubber-stamping it: a wrong element type there
     // is still a mismatch even though the hint bound the provider's own param.
     rejects(
-        "fn mkl[Z]() -> List[Z]:\n    return []\nfn f(xs: List[int] = mkl()) -> int:\n    return xs.len()\nfn g(ys: List[str] = mkl()) -> int:\n    return f(ys)\n",
+        "fn mkl[Z]() -> List[Z] {\n    return []\n}\nfn f(xs: List[int] = mkl()) -> int {\n    return xs.len()\n}\nfn g(ys: List[str] = mkl()) -> int {\n    return f(ys)\n}\n",
         "expected List[int], found List[str]",
     );
 }
@@ -1187,13 +1260,17 @@ fn a_decl_site_default_is_still_type_checked() {
 fn protocol_param_no_method_mentions_reports_the_inference_failure() {
     rejects(
         "\
-protocol Tagged[R]:
+protocol Tagged[R] {
     fn tag(self) -> str
-struct S(Tagged[int]):
-    fn tag(self) -> str:
+}
+struct S(Tagged[int]) {
+    fn tag(self) -> str {
         return \"s\"
-fn go[R, T: Tagged[R]](x: T) -> R:
+    }
+}
+fn go[R, T: Tagged[R]](x: T) -> R {
     return x.tag()
+}
 y := go(S())
 ",
         "cannot infer type parameter R for 'go'; add a result annotation or explicit type arguments",
@@ -1202,13 +1279,15 @@ y := go(S())
 
 #[test]
 fn unbounded_generic_passthrough_ok() {
-    ok("fn first[T](a: T, b: T) -> T:\n    return a\nx := first(1, 2)\ny := first(\"a\", \"b\")\n");
+    ok(
+        "fn first[T](a: T, b: T) -> T {\n    return a\n}\nx := first(1, 2)\ny := first(\"a\", \"b\")\n",
+    );
 }
 
 // ===== explicit call-site type arguments (`max[int](…)`) =====
 
 const MAX_FN: &str =
-    "import Comparable from std.cmp\nfn max[T: Comparable](a: T, b: T) -> T:\n    return a\n";
+    "import Comparable from std.cmp\nfn max[T: Comparable](a: T, b: T) -> T {\n    return a\n}\n";
 
 #[test]
 fn explicit_type_args_fn_ok() {
@@ -1242,7 +1321,7 @@ fn explicit_type_args_wrong_count_rejected() {
 #[test]
 fn explicit_type_args_on_non_generic_rejected() {
     rejects(
-        "fn inc(a: int) -> int:\n    return a + 1\nx := inc[int](3)\n",
+        "fn inc(a: int) -> int {\n    return a + 1\n}\nx := inc[int](3)\n",
         "takes no type arguments",
     );
 }
@@ -1250,9 +1329,10 @@ fn explicit_type_args_on_non_generic_rejected() {
 #[test]
 fn explicit_type_args_struct_ok() {
     let src = "\
-struct Pair[A, B]:
+struct Pair[A, B] {
     a: A
     b: B
+}
 p := Pair[int, str](1, \"a\")
 ";
     ok(src);
@@ -1261,9 +1341,10 @@ p := Pair[int, str](1, \"a\")
 #[test]
 fn explicit_type_args_struct_mismatch_rejected() {
     let src = "\
-struct Pair[A, B]:
+struct Pair[A, B] {
     a: A
     b: B
+}
 p := Pair[str, str](1, \"a\")
 ";
     rejects(src, "expected str");
@@ -1279,11 +1360,13 @@ fn explicit_type_args_struct_ok_via_graph() {
     // `ok()`/`check_src` use the single-module path where keys stay bare. Must use `entry_ok`.
     entry_ok(
         "\
-struct Pair[A, B]:
+struct Pair[A, B] {
     a: A
     b: B
-struct Box[T]:
+}
+struct Box[T] {
     v: T
+}
 p := Pair[int, str](1, \"one\")
 b := Box[int](3)
 print(p.a)
@@ -1300,7 +1383,7 @@ fn ordering_on_comparable_struct_directly_ok() {
 #[test]
 fn ordering_on_non_comparable_struct_rejected() {
     rejects(
-        "struct Plain:\n    n: int\nb := Plain(1) < Plain(2)\n",
+        "struct Plain {\n    n: int\n}\nb := Plain(1) < Plain(2)\n",
         "cannot compare",
     );
 }
@@ -1308,21 +1391,25 @@ fn ordering_on_non_comparable_struct_rejected() {
 #[test]
 fn calling_protocol_method_on_type_param_ok() {
     ok(
-        "import Comparable from std.cmp\nfn cmp[T: Comparable](a: T, b: T) -> int:\n    return a.compare(b)\n",
+        "import Comparable from std.cmp\nfn cmp[T: Comparable](a: T, b: T) -> int {\n    return a.compare(b)\n}\n",
     );
 }
 
 #[test]
 fn user_protocol_bound_ok() {
     let src = "\
-protocol Shape:
+protocol Shape {
     fn area(self) -> float
-struct Circle(Shape):
+}
+struct Circle(Shape) {
     r: float
-    fn area(self) -> float:
+    fn area(self) -> float {
         return self.r
-fn biggest[T: Shape](a: T) -> float:
+    }
+}
+fn biggest[T: Shape](a: T) -> float {
     return a.area()
+}
 x := biggest(Circle(2.0))
 ";
     ok(src);
@@ -1331,7 +1418,7 @@ x := biggest(Circle(2.0))
 #[test]
 fn unknown_protocol_bound_rejected() {
     rejects(
-        "fn f[T: Bogus](a: T) -> T:\n    return a\n",
+        "fn f[T: Bogus](a: T) -> T {\n    return a\n}\n",
         "unknown protocol 'Bogus'",
     );
 }
@@ -1339,15 +1426,15 @@ fn unknown_protocol_bound_rejected() {
 #[test]
 fn scalar_where_bound_is_equality_constraint() {
     // `where T: <scalar>` is an EQUALITY bound, not a protocol — `T` must be exactly that scalar.
-    ok("fn f[T: bool](a: T) -> T:\n    return a\nfn main():\n    print(f(true))\n");
-    ok("fn f[T: str](a: T) -> T:\n    return a\nfn main():\n    print(f(\"hi\"))\n");
+    ok("fn f[T: bool](a: T) -> T {\n    return a\n}\nfn main() {\n    print(f(true))\n}\n");
+    ok("fn f[T: str](a: T) -> T {\n    return a\n}\nfn main() {\n    print(f(\"hi\"))\n}\n");
     rejects(
-        "fn f[T: bool](a: T) -> T:\n    return a\nfn main():\n    print(f(5))\n",
+        "fn f[T: bool](a: T) -> T {\n    return a\n}\nfn main() {\n    print(f(5))\n}\n",
         "expected bool, found int",
     );
     // A scalar bound takes no type args.
     rejects(
-        "fn f[T: bool[int]](a: T) -> T:\n    return a\n",
+        "fn f[T: bool[int]](a: T) -> T {\n    return a\n}\n",
         "takes no type arguments",
     );
 }
@@ -1356,20 +1443,22 @@ fn scalar_where_bound_is_equality_constraint() {
 fn container_where_bound_is_head_constructor_constraint() {
     // `where T: List/Map/Set` is a CONSTRUCTOR-KIND bound — `T`'s head must be exactly that container
     // (element/key/value types free). The surface form of the RwShared read-view gate.
-    ok("fn f[T: List](a: T) -> T:\n    return a\nfn main():\n    print(f([1, 2, 3]))\n");
-    ok("fn f[T: Map](a: T) -> T:\n    return a\nfn main():\n    print(f({\"a\": 1}))\n");
-    ok("fn f[T: Set](a: T) -> T:\n    return a\nfn main():\n    print(f(Set.from_iter([1, 2])))\n");
+    ok("fn f[T: List](a: T) -> T {\n    return a\n}\nfn main() {\n    print(f([1, 2, 3]))\n}\n");
+    ok("fn f[T: Map](a: T) -> T {\n    return a\n}\nfn main() {\n    print(f({\"a\": 1}))\n}\n");
+    ok(
+        "fn f[T: Set](a: T) -> T {\n    return a\n}\nfn main() {\n    print(f(Set.from_iter([1, 2])))\n}\n",
+    );
     rejects(
-        "fn f[T: List](a: T) -> T:\n    return a\nfn main():\n    print(f(5))\n",
+        "fn f[T: List](a: T) -> T {\n    return a\n}\nfn main() {\n    print(f(5))\n}\n",
         "expected List[...], found int",
     );
     rejects(
-        "fn f[T: Map](a: T) -> T:\n    return a\nfn main():\n    print(f([1, 2]))\n",
+        "fn f[T: Map](a: T) -> T {\n    return a\n}\nfn main() {\n    print(f([1, 2]))\n}\n",
         "expected Map[...], found",
     );
     // A container bound takes no type args (no element binder).
     rejects(
-        "fn f[T: List[int]](a: T) -> T:\n    return a\n",
+        "fn f[T: List[int]](a: T) -> T {\n    return a\n}\n",
         "takes no type arguments",
     );
 }
@@ -1379,9 +1468,9 @@ fn channel_trip_gated_to_bool() {
     // `trip()` is `where T: bool` (its level-trigger latch only ever delivers `bool true`), so it is
     // sound only on `Channel[bool]` — the hole where `Channel[int].trip(); .recv()` leaked a `bool`
     // through an `int`-typed value is now a compile error.
-    ok("fn main():\n    c := Channel[bool]()\n    c.trip()\n    print(c.recv())\n");
+    ok("fn main() {\n    c := Channel[bool]()\n    c.trip()\n    print(c.recv())\n}\n");
     rejects(
-        "fn main():\n    c := Channel[int]()\n    c.trip()\n    print(c.recv())\n",
+        "fn main() {\n    c := Channel[int]()\n    c.trip()\n    print(c.recv())\n}\n",
         "expected bool, found int",
     );
 }
@@ -1392,13 +1481,16 @@ fn channel_trip_gated_to_bool() {
 fn stringable_struct_satisfies_ok() {
     let src = "\
 import Stringable from std.string
-struct Point:
+struct Point {
     x: int
     y: int
-    fn str(self) -> str:
+    fn str(self) -> str {
         return \"({self.x}, {self.y})\"
-fn show[T: Stringable](v: T) -> str:
+    }
+}
+fn show[T: Stringable](v: T) -> str {
     return v.str()
+}
 s := show(Point(1, 2))
 ";
     ok(src);
@@ -1411,12 +1503,15 @@ fn stringable_wrong_signature_is_invisible_to_the_bound() {
     // prints the default display, never the int.
     let src = "\
 import Stringable from std.string
-struct Bad:
+struct Bad {
     n: int
-    fn str(self) -> int:
+    fn str(self) -> int {
         return self.n
-fn show[T: Stringable](v: T) -> str:
+    }
+}
+fn show[T: Stringable](v: T) -> str {
     return v.str()
+}
 x := show(Bad(1))
 ";
     ok(src);
@@ -1429,21 +1524,26 @@ fn stringable_bare_struct_and_non_hook_str_accepted() {
     // that is not the hook is invisible to `print`; `hook_conformance_grid` pins the same).
     let bare = "\
 import Stringable from std.string
-struct Bare:
+struct Bare {
     a: int
-fn show[T: Stringable](v: T) -> str:
+}
+fn show[T: Stringable](v: T) -> str {
     return v.str()
+}
 x := show(Bare(1))
 ";
     ok(bare);
     let wrong = "\
 import Stringable from std.string
-struct Bad:
+struct Bad {
     a: int
-    fn str(self) -> int:
+    fn str(self) -> int {
         return 1
-fn show[T: Stringable](v: T) -> str:
+    }
+}
+fn show[T: Stringable](v: T) -> str {
     return v.str()
+}
 x := show(Bad(1))
 ";
     ok(wrong);
@@ -1455,7 +1555,7 @@ fn stringable_scalar_satisfies_ok() {
     // mirroring the Comparable/Hashable/Add intrinsic scalar arms.
     for lit in ["show(5)", "show(3.14)", "show(true)", "show(\"hi\")"] {
         let src = format!(
-            "import Stringable from std.string\nfn show[T: Stringable](v: T) -> str:\n    return v.str()\ns := {lit}\n"
+            "import Stringable from std.string\nfn show[T: Stringable](v: T) -> str {{\n    return v.str()\n}}\ns := {lit}\n"
         );
         ok(&src);
     }
@@ -1474,13 +1574,16 @@ fn scalar_intrinsic_methods_are_callable_directly() {
 /// A Hashable struct (defines `hash(self) -> int`) usable as a map key / set element.
 const POINT_H: &str = "\
 import Hashable, Eq from std.cmp
-struct Point(Eq, Hashable):
+struct Point(Eq, Hashable) {
     x: int
     y: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.x * 31 + self.y
-    fn eq(self, other: Point) -> bool:
+    }
+    fn eq(self, other: Point) -> bool {
         return self.x == other.x and self.y == other.y
+    }
+}
 ";
 
 #[test]
@@ -1499,13 +1602,13 @@ fn set_of_hashable_struct_ok() {
 
 #[test]
 fn struct_without_hash_rejected_as_map_key() {
-    let src = "struct Bare:\n    a: int\nm: Map[Bare, int] = {}\n";
+    let src = "struct Bare {\n    a: int\n}\nm: Map[Bare, int] = {}\n";
     rejects(src, "Map key type must implement Hashable");
 }
 
 #[test]
 fn struct_without_hash_rejected_as_set_element() {
-    let src = "struct Bare:\n    a: int\ns: Set[Bare] = Set()\n";
+    let src = "struct Bare {\n    a: int\n}\ns: Set[Bare] = Set()\n";
     rejects(src, "Set element type must implement Hashable");
 }
 
@@ -1596,8 +1699,8 @@ fn non_hashable_annotation_in_a_re_walked_body_reports_exactly_once() {
     // The checker walks a fn body more than once (generic-argument prepass, `infer_fn_ret`,
     // DEC-033). Neither re-walk should add another copy of the diagnostic.
     let sources = [
-        "fn g[T](x: T):\n    m: Map[float, str] = {}\n\ng(1)\n",
-        "fn h() -> int:\n    m: Map[float, str] = {}\n    return 1\n\nprint(h())\n",
+        "fn g[T](x: T) {\n    m: Map[float, str] = {}\n}\n\ng(1)\n",
+        "fn h() -> int {\n    m: Map[float, str] = {}\n    return 1\n}\n\nprint(h())\n",
     ];
     for src in sources {
         let errs = check_src(src);
@@ -1635,14 +1738,18 @@ fn annotation_and_ctor_each_report_their_own_hashable_error() {
 fn hashable_struct_satisfies_ok() {
     let src = "\
 import Hashable, Eq from std.cmp
-struct Id(Eq, Hashable):
+struct Id(Eq, Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.n
-    fn eq(self, other: Id) -> bool:
+    }
+    fn eq(self, other: Id) -> bool {
         return self.n == other.n
-fn keyed[T: Hashable](v: T) -> int:
+    }
+}
+fn keyed[T: Hashable](v: T) -> int {
     return v.hash()
+}
 x := keyed(Id(7))
 ";
     ok(src);
@@ -1652,7 +1759,7 @@ x := keyed(Id(7))
 fn hashable_intrinsic_for_scalars_ok() {
     // int/str/bool satisfy Hashable intrinsically, so a `[T: Hashable]` bound accepts them.
     ok(
-        "import Hashable from std.cmp\nfn keyed[T: Hashable](v: T) -> T:\n    return v\na := keyed(3)\nb := keyed(\"x\")\nc := keyed(true)\n",
+        "import Hashable from std.cmp\nfn keyed[T: Hashable](v: T) -> T {\n    return v\n}\na := keyed(3)\nb := keyed(\"x\")\nc := keyed(true)\n",
     );
 }
 
@@ -1660,10 +1767,12 @@ fn hashable_intrinsic_for_scalars_ok() {
 fn hashable_missing_method_rejected() {
     let src = "\
 import Hashable from std.cmp
-struct Bare:
+struct Bare {
     a: int
-fn keyed[T: Hashable](v: T) -> T:
+}
+fn keyed[T: Hashable](v: T) -> T {
     return v
+}
 x := keyed(Bare(1))
 ";
     rejects(src, "does not satisfy Hashable");
@@ -1696,7 +1805,7 @@ fn tuple_key_rejection_names_a_set_element() {
 #[test]
 fn tuple_key_rejection_names_a_no_hash_struct() {
     rejects(
-        "struct P:\n    x: int\nm := {(1, P(1)): \"a\"}\n",
+        "struct P {\n    x: int\n}\nm := {(1, P(1)): \"a\"}\n",
         "element P is not Hashable",
     );
 }
@@ -1709,7 +1818,7 @@ fn tuple_key_rejection_names_a_float_element() {
 #[test]
 fn tuple_key_hashable_bound_rejects_an_unhashable_element() {
     rejects(
-        "import Hashable from std.cmp\nfn f[T: Hashable](x: T) -> int:\n    return x.hash()\nprint(f((1, [2])))\n",
+        "import Hashable from std.cmp\nfn f[T: Hashable](x: T) -> int {\n    return x.hash()\n}\nprint(f((1, [2])))\n",
         "element List[int]",
     );
 }
@@ -1723,11 +1832,11 @@ fn tuple_key_of_hashable_elements_checks_ok() {
     ok("s := Set.from_iter([(1, 2)])\n");
     ok("m := {(i, i): i for i in 0..3}\n");
     rejects(
-        "struct Z:\n    pass\nm := {(1, Z()): \"a\"}\n",
+        "struct Z {}\nm := {(1, Z()): \"a\"}\n",
         "element Z is not Hashable",
     );
     ok(
-        "import Hashable from std.cmp\nfn f[T: Hashable](x: T) -> int:\n    return x.hash()\nprint(f((1, 2)))\n",
+        "import Hashable from std.cmp\nfn f[T: Hashable](x: T) -> int {\n    return x.hash()\n}\nprint(f((1, 2)))\n",
     );
 }
 
@@ -1735,13 +1844,16 @@ fn tuple_key_of_hashable_elements_checks_ok() {
 
 const VEC2: &str = "\
 import Add, Mul from std.ops
-struct Vec2(Add, Mul):
+struct Vec2(Add, Mul) {
     x: int
     y: int
-    fn add(self, other: Vec2) -> Vec2:
+    fn add(self, other: Vec2) -> Vec2 {
         return Vec2(self.x + other.x, self.y + other.y)
-    fn mul(self, other: Vec2) -> Vec2:
+    }
+    fn mul(self, other: Vec2) -> Vec2 {
         return Vec2(self.x * other.x, self.y * other.y)
+    }
+}
 ";
 
 #[test]
@@ -1763,7 +1875,7 @@ fn struct_without_sub_rejects_minus() {
 #[test]
 fn multi_bound_add_mul_ok() {
     ok(&format!(
-        "{VEC2}fn fma[T: Add + Mul](a: T, b: T, c: T) -> T:\n    return a + b * c\nv := fma(Vec2(1,2), Vec2(3,4), Vec2(5,6))\nn := fma(2, 3, 4)\n"
+        "{VEC2}fn fma[T: Add + Mul](a: T, b: T, c: T) -> T {{\n    return a + b * c\n}}\nv := fma(Vec2(1,2), Vec2(3,4), Vec2(5,6))\nn := fma(2, 3, 4)\n"
     ));
 }
 
@@ -1772,12 +1884,15 @@ fn multi_bound_missing_one_protocol_rejected() {
     // Point has add but no mul ⇒ fails the `Mul` half of `T: Add + Mul`.
     let src = "\
 import Add, Mul from std.ops
-struct PointA(Add):
+struct PointA(Add) {
     x: int
-    fn add(self, other: PointA) -> PointA:
+    fn add(self, other: PointA) -> PointA {
         return PointA(self.x + other.x)
-fn fma[T: Add + Mul](a: T, b: T, c: T) -> T:
+    }
+}
+fn fma[T: Add + Mul](a: T, b: T, c: T) -> T {
     return a + b * c
+}
 v := fma(PointA(1), PointA(2), PointA(3))
 ";
     rejects(src, "does not satisfy Mul");
@@ -1794,12 +1909,15 @@ fn generic_struct_add_satisfies_and_overloads() {
     // satisfy Add (method 'add' has the wrong signature)") because `T` was never bound to `int`.
     let src = "\
 import Add from std.ops
-struct Box[T](Add):
+struct Box[T](Add) {
     v: T
-    fn add(self, other: Box[T]) -> Box[T]:
+    fn add(self, other: Box[T]) -> Box[T] {
         return Box(self.v)
-fn twice[T: Add](x: T) -> T:
+    }
+}
+fn twice[T: Add](x: T) -> T {
     return x + x
+}
 a := (Box(5) + Box(10)).v
 b := twice(Box(7)).v
 ";
@@ -1812,20 +1930,26 @@ fn generic_struct_neg_and_compare() {
     let src = "\
 import Comparable, Eq from std.cmp
 import Neg from std.ops
-struct Box[T](Neg, Comparable, Eq):
+struct Box[T](Neg, Comparable, Eq) {
     v: T
-    fn neg(self) -> Box[T]:
+    fn neg(self) -> Box[T] {
         return Box(self.v)
-    fn compare(self, other: Box[T]) -> int:
+    }
+    fn compare(self, other: Box[T]) -> int {
         return 0
-    fn eq(self, other: Box[T]) -> bool:
+    }
+    fn eq(self, other: Box[T]) -> bool {
         return true
+    }
+}
 a := (-Box(5)).v
 b := Box(5) < Box(10)
-fn smallest[T: Comparable](x: T, y: T) -> T:
-    if x < y:
+fn smallest[T: Comparable](x: T, y: T) -> T {
+    if x < y {
         return x
+    }
     return y
+}
 c := smallest(Box(1), Box(2)).v
 ";
     entry_ok(src);
@@ -1836,12 +1960,15 @@ fn generic_enum_add_satisfies() {
     // Generic-enum analogue: `enum Numeral[T]` with `add` overloads `+` and satisfies `Add`.
     let src = "\
 import Add from std.ops
-enum Numeral[T](Add):
+enum Numeral[T](Add) {
     Val(T)
-    fn add(self, other: Numeral[T]) -> Numeral[T]:
+    fn add(self, other: Numeral[T]) -> Numeral[T] {
         return self
-fn twice[T: Add](x: T) -> T:
+    }
+}
+fn twice[T: Add](x: T) -> T {
     return x + x
+}
 a := Numeral.Val(1) + Numeral.Val(2)
 b := twice(Numeral.Val(3))
 ";
@@ -1853,11 +1980,13 @@ fn multi_param_generic_operator() {
     // A 2-param generic exercises a multi-entry receiving-type substitution {A->int, B->str}.
     let src = "\
 import Add from std.ops
-struct Pair[A, B](Add):
+struct Pair[A, B](Add) {
     a: A
     b: B
-    fn add(self, other: Pair[A, B]) -> Pair[A, B]:
+    fn add(self, other: Pair[A, B]) -> Pair[A, B] {
         return self
+    }
+}
 p := Pair(1, \"x\") + Pair(2, \"y\")
 ";
     entry_ok(src);
@@ -1869,12 +1998,15 @@ fn generic_struct_wrong_add_sig_rejected() {
     // (`o: int -> int`, not `Box[T] -> Box[T]`) must STILL be rejected — no type laundering.
     let src = "\
 import Add from std.ops
-struct Box[T]:
+struct Box[T] {
     v: T
-    fn add(self, o: int) -> int:
+    fn add(self, o: int) -> int {
         return 0
-fn twice[T: Add](x: T) -> T:
+    }
+}
+fn twice[T: Add](x: T) -> T {
     return x + x
+}
 v := twice(Box(5))
 ";
     entry_rejects(src, "does not satisfy Add");
@@ -1888,10 +2020,12 @@ fn generic_struct_heterogeneous_add_rejected() {
     // `Box[str]` → static type the checker cannot honor → runtime type confusion. The operator must
     // only fire when the operands' type args match (an exact-`Box[int]` pair).
     let src = "\
-struct Box[T]:
+struct Box[T] {
     v: T
-    fn add(self, other: Box[T]) -> Box[T]:
+    fn add(self, other: Box[T]) -> Box[T] {
         return other
+    }
+}
 x := Box(5) + Box(\"hello\")
 ";
     entry_rejects(src, "cannot apply + to Box[int] and Box[str]");
@@ -1902,10 +2036,12 @@ fn generic_struct_heterogeneous_compare_rejected() {
     // BOUNDARY (Bug 1, ordering variant): `Box[int] < Box[str]` must NOT overload `compare` — the
     // same heterogeneous-type-args laundering as `+`, via `ordering_allowed`.
     let src = "\
-struct Box[T]:
+struct Box[T] {
     v: T
-    fn compare(self, other: Box[T]) -> int:
+    fn compare(self, other: Box[T]) -> int {
         return 0
+    }
+}
 b := Box(5) < Box(\"hello\")
 ";
     entry_rejects(src, "cannot compare Box[int] and Box[str]");
@@ -1915,10 +2051,12 @@ b := Box(5) < Box(\"hello\")
 fn generic_enum_heterogeneous_add_rejected() {
     // BOUNDARY (Bug 1, enum analogue): a heterogeneous generic-enum pair must not overload `add`.
     let src = "\
-enum Numeral[T]:
+enum Numeral[T] {
     Val(T)
-    fn add(self, other: Numeral[T]) -> Numeral[T]:
+    fn add(self, other: Numeral[T]) -> Numeral[T] {
         return other
+    }
+}
 x := Numeral.Val(1) + Numeral.Val(\"hello\")
 ";
     entry_rejects(src, "cannot apply + to Numeral[int] and Numeral[str]");
@@ -2076,7 +2214,7 @@ fn resolver_diffs(
     let probes: String = annotations
         .iter()
         .enumerate()
-        .map(|(i, a)| format!("fn probe{i}(a: {a}):\n    pass\n"))
+        .map(|(i, a)| format!("fn probe{i}(a: {a}) {{}}\n"))
         .collect();
     let head = if dep.is_some() { "import m\n" } else { "" };
     let module = parse(&format!("{head}{decls}\n{probes}"));
@@ -2127,39 +2265,51 @@ fn resolver_diffs(
 #[test]
 fn resolve_type_and_resolve_ty_ro_map_every_annotation_to_the_same_ty() {
     let decls = [
-        "struct P:",
+        "struct P {",
         "    x: int",
-        "struct G[T]:",
+        "}",
+        "struct G[T] {",
         "    v: T",
-        "enum E:",
+        "}",
+        "enum E {",
         "    A",
         "    B",
-        "enum GE[T]:",
+        "}",
+        "enum GE[T] {",
         "    X(T)",
         "    Y",
-        "protocol Pr:",
+        "}",
+        "protocol Pr {",
         "    fn name(self) -> str",
-        "protocol PG[T]:",
+        "}",
+        "protocol PG[T] {",
         "    fn get(self) -> T",
+        "}",
         "type Al = List[int]",
         "type Al2 = Al",
         "type GA = G",
         "type GP = G[int]",
-        "struct Executor:",
+        "struct Executor {",
         "    x: int",
+        "}",
     ]
     .join("\n");
     let dep = [
-        "struct Q:",
+        "struct Q {",
         "    x: int",
-        "struct GQ[T]:",
+        "}",
+        "struct GQ[T] {",
         "    v: T",
-        "enum F:",
+        "}",
+        "enum F {",
         "    A",
-        "enum GF[T]:",
+        "}",
+        "enum GF[T] {",
         "    X(T)",
-        "protocol PQ[T]:",
+        "}",
+        "protocol PQ[T] {",
         "    fn get(self) -> T",
+        "}",
         "type AlQ = List[int]",
     ]
     .join("\n");
@@ -2231,7 +2381,7 @@ fn resolve_type_and_resolve_ty_ro_map_every_annotation_to_the_same_ty() {
     });
     // Scenario B: a module that shadows builtins by a user type and a type parameter.
     let (diffs_b, seen_b) = resolver_diffs(
-        "struct List[T]:\n    v: T\nstruct str:\n    x: int",
+        "struct List[T] {\n    v: T\n}\nstruct str {\n    x: int\n}",
         None,
         &["List[int]", "str", "bytes", "Set[int]"],
         |c| {
@@ -2257,7 +2407,7 @@ fn resolve_type_and_resolve_ty_ro_map_every_annotation_to_the_same_ty() {
 #[test]
 fn zero_field_struct_is_not_hashable_on_its_own() {
     rejects(
-        "struct Z:\n    pass\nm2 := {Z(): 1}\n",
+        "struct Z {}\nm2 := {Z(): 1}\n",
         "map key type must implement Hashable",
     );
 }
@@ -2265,51 +2415,70 @@ fn zero_field_struct_is_not_hashable_on_its_own() {
 /// TICKET-280 — the declarations the grid below shares: one type per kind.
 const HASHABLE_DECLS: &str = "\
 import Hashable, Eq from std.cmp
-struct Z:
-    pass
-struct ZS:
-    fn hash(k: int) -> int:
+struct Z {}
+struct ZS {
+    fn hash(k: int) -> int {
         return k
-struct F:
+    }
+}
+struct F {
     x: int
-struct H:
+}
+struct H {
     x: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.x
-struct HE(Eq, Hashable):
+    }
+}
+struct HE(Eq, Hashable) {
     x: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.x
-    fn eq(self, other: HE) -> bool:
+    }
+    fn eq(self, other: HE) -> bool {
         return self.x == other.x
-enum C:
+    }
+}
+enum C {
     A
     B
-enum PE:
+}
+enum PE {
     A(int)
     B
-enum CH:
+}
+enum CH {
     A
     B
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return 1
-enum CHE(Eq, Hashable):
+    }
+}
+enum CHE(Eq, Hashable) {
     A
     B
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return 1
-    fn eq(self, other: CHE) -> bool:
+    }
+    fn eq(self, other: CHE) -> bool {
         return true
-struct G[T]:
+    }
+}
+struct G[T] {
     v: T
-struct GH[T](Eq, Hashable):
+}
+struct GH[T](Eq, Hashable) {
     v: T
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return 1
-    fn eq(self, other: GH[T]) -> bool:
+    }
+    fn eq(self, other: GH[T]) -> bool {
         return true
-fn k[T: Hashable](x: T) -> int:
+    }
+}
+fn k[T: Hashable](x: T) -> int {
     return 1
+}
 opt: int? = ?1
 ";
 

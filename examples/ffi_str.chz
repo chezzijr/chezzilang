@@ -8,11 +8,12 @@
 
 import owned_str from std.ffi
 
-extern "libc":
+extern "libc" {
     # `strdup` returns a freshly malloc'd copy of its argument — owned, so we free it after copying.
     fn strdup(s: str) -> owned_str
     # `getenv` legitimately returns NULL for an unset variable — model it as `str?` (str?).
     fn getenv(name: str) -> str?
+}
 
 # owned_str: the duplicated string is copied into a Chezzi `str` and the C buffer is freed.
 dup: str = strdup("chezzi")
@@ -20,11 +21,13 @@ print(dup)                          # chezzi
 
 # str? present: a variable that is essentially always set (PATH) yields ?value; we only print
 # whether it resolved, to stay deterministic across machines.
-match getenv("PATH"):
+match getenv("PATH") {
     ?_: print("PATH: set")
     None: print("PATH: unset")
+}
 
 # str? null: a definitely-unset variable yields None (no fault).
-match getenv("CHEZZI_DEFINITELY_UNSET_VAR_XYZ_42"):
+match getenv("CHEZZI_DEFINITELY_UNSET_VAR_XYZ_42") {
     ?v: print("unexpected: {v}")
     None: print("unset var: None")
+}

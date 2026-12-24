@@ -23,18 +23,23 @@ fn d3_thousands_of_cpu_fibers_all_complete() {
     let program = "\
 import Shared from std.concurrency
 
-fn work(s: Shared[int]):
+fn work(s: Shared[int]) {
     i := 0
-    while i < 100:
+    while i < 100 {
         i += 1
+    }
     s.update(fn(x): x + 1)
+}
 
-fn main():
+fn main() {
     s := Shared(0)
-    parallel:
-        for _ in 0..10000:
+    parallel {
+        for _ in 0..10000 {
             spawn work(s)
+        }
+    }
     print(s.get())
+}
 
 main()
 ";

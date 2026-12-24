@@ -6,21 +6,28 @@
 # on the channel without draining it first then those waiters
 # will never wake up. In the code below c1 is such a channel.
 
-test fn main_():
+test fn main_() {
     c1 := Channel[bool](0)
     c2 := Channel[bool](0)
     c3 := Channel[bool](0)
-    spawn:
+    spawn {
         c1.recv()
-    spawn:
-        wait:
-            _ := c1.recv():
+    }
+    spawn {
+        wait {
+            _ := c1.recv() {
                 assert false, "dummy"  # Go: panic("dummy")
-            _ := c2.recv():
+            }
+            _ := c2.recv() {
                 c3.send(true)
+            }
+        }
         c1.recv()
-    spawn:
+    }
+    spawn {
         c2.send(true)
+    }
     c3.recv()
     c1.send(true)
     c1.send(true)
+}

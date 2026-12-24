@@ -36,14 +36,14 @@ enum Content {
 const GEN_SPAWN: &str = "'spawn' is not allowed inside a generator body";
 const GEN_DEFER: &str = "'defer' is not allowed inside a generator body";
 
-/// The lines that open the container, and the indent of its body.
+/// The lines that open the container; [`depth`] is the number of blocks they leave open.
 fn container(c: Container) -> Vec<&'static str> {
     match c {
         Container::None => vec![],
-        Container::If => vec!["if true:"],
-        Container::For => vec!["for _i in 0..1:"],
-        Container::While => vec!["w := true", "while w:", "    w = false"],
-        Container::MatchArm => vec!["match 1:", "    _:"],
+        Container::If => vec!["if true {"],
+        Container::For => vec!["for _i in 0..1 {"],
+        Container::While => vec!["w := true", "while w {", "    w = false"],
+        Container::MatchArm => vec!["match 1 {", "    _ {"],
     }
 }
 
@@ -58,9 +58,9 @@ fn depth(c: Container) -> usize {
 /// Lines before the block header (same indent), the header, and the lines that close the block.
 fn holder(h: Holder) -> (Vec<&'static str>, &'static str, Vec<&'static str>) {
     match h {
-        Holder::LetRecover => (vec![], "_r := recover:", vec![]),
-        Holder::AssignRecover => (vec!["r := recover:", "    pass"], "r = recover:", vec![]),
-        Holder::ElseGuard => (vec![], "_x := z() else:", vec!["return"]),
+        Holder::LetRecover => (vec![], "_r := recover {", vec![]),
+        Holder::AssignRecover => (vec!["r := recover {}"], "r = recover {", vec![]),
+        Holder::ElseGuard => (vec![], "_x := z() else {", vec!["return"]),
     }
 }
 
@@ -87,8 +87,11 @@ fn program(c: Container, h: Holder, x: Content) -> String {
     for l in close {
         body.push(format!("{pad}    {l}"));
     }
+    for i in (0..=depth(c)).rev() {
+        body.push(format!("    {}}}", "    ".repeat(i)));
+    }
     format!(
-        "import Iterator from std.iter\nfn z() -> int?:\n    return None\nfn gen() -> Iterator[int]:\n{}\n    yield 0\nfor v in gen():\n    print(v)\n",
+        "import Iterator from std.iter\nfn z() -> int? {{\n    return None\n}}\nfn gen() -> Iterator[int] {{\n{}\n    yield 0\n}}\nfor v in gen() {{\n    print(v)\n}}\n",
         body.join("\n")
     )
 }

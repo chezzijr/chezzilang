@@ -509,7 +509,7 @@ fn grid_samples(k: super::proto::RecvKind) -> Vec<GridSample> {
         }],
         RecvKind::Struct => vec![
             GridSample {
-                prelude: "struct P:\n    x: int\n",
+                prelude: "struct P {\n    x: int\n}\n",
                 lit: "P(1)",
                 ..GRID_BARE
             },
@@ -527,27 +527,27 @@ fn grid_samples(k: super::proto::RecvKind) -> Vec<GridSample> {
             ..GRID_BARE
         }],
         RecvKind::Enum => vec![GridSample {
-            prelude: "enum En:\n    A\n    B\n",
+            prelude: "enum En {\n    A\n    B\n}\n",
             lit: "En.A",
             ..GRID_BARE
         }],
         RecvKind::Option => vec![GridSample {
-            prelude: "fn ho() -> int?:\n    return 1\n",
+            prelude: "fn ho() -> int? {\n    return 1\n}\n",
             lit: "ho()",
             ..GRID_BARE
         }],
         RecvKind::Result => vec![GridSample {
-            prelude: "fn hr() -> int!str:\n    return 1\n",
+            prelude: "fn hr() -> int!str {\n    return 1\n}\n",
             lit: "hr()",
             ..GRID_BARE
         }],
         RecvKind::Func => vec![GridSample {
-            prelude: "fn g(x: int) -> int:\n    return x\n",
+            prelude: "fn g(x: int) -> int {\n    return x\n}\n",
             lit: "g",
             ..GRID_BARE
         }],
         RecvKind::Protocol => vec![GridSample {
-            prelude: "protocol Sized_:\n    fn size(self) -> int\nstruct Tag:\n    n: int\n    fn size(self) -> int:\n        return self.n\nfn mkp() -> Sized_:\n    return Tag(1)\n",
+            prelude: "protocol Sized_ {\n    fn size(self) -> int\n}\nstruct Tag {\n    n: int\n    fn size(self) -> int {\n        return self.n\n    }\n}\nfn mkp() -> Sized_ {\n    return Tag(1)\n}\n",
             lit: "mkp()",
             ..GRID_BARE
         }],
@@ -640,6 +640,7 @@ mod empty_collections;
 mod ffi;
 mod fn_values;
 mod from_overloads;
+mod generic_types;
 mod generics;
 mod hashable_keys;
 mod hint_forwarding_grid;

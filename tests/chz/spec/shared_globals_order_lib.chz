@@ -3,8 +3,9 @@
 # initializing (M3.1 fix round 1).
 import shared_globals_job_lib as jobs
 
-fn read_z() -> int:
+fn read_z() -> int {
     return Z
+}
 
 jobs.CH2.send(read_z)
 R := jobs.T2.get()

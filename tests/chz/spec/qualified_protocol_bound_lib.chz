@@ -1,28 +1,37 @@
-protocol QpbFactory:
+protocol QpbFactory {
     fn default() -> Self
+}
 
-struct QpbPoint(QpbFactory):
+struct QpbPoint(QpbFactory) {
     x: int
 
-    fn default() -> QpbPoint:
+    fn default() -> QpbPoint {
         return QpbPoint(0)
+    }
+}
 
-protocol QpbTagged:
+protocol QpbTagged {
     fn tag(self) -> str
+}
 
-protocol QpbBox[T]:
+protocol QpbBox[T] {
     fn get(self) -> T
+}
 
 type QpbMaker = QpbFactory
 
-struct QpbItem(QpbFactory, QpbTagged, QpbBox[int]):
+struct QpbItem(QpbFactory, QpbTagged, QpbBox[int]) {
     n: int
 
-    fn default() -> QpbItem:
+    fn default() -> QpbItem {
         return QpbItem(5)
+    }
 
-    fn tag(self) -> str:
+    fn tag(self) -> str {
         return "item{self.n}"
+    }
 
-    fn get(self) -> int:
+    fn get(self) -> int {
         return self.n
+    }
+}

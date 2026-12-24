@@ -68,31 +68,40 @@ fn chezzi_cmd(entry: &PathBuf) -> Command {
 const PROC_FIELD: &str = r#"import std.io
 import std.string
 
-fn field(key: str) -> int:
-    match io.read_file("/proc/self/status"):
-        ?s:
-            for line in s.split("\n"):
-                if line.starts_with(key):
+fn field(key: str) -> int {
+    match io.read_file("/proc/self/status") {
+        ?s {
+            for line in s.split("\n") {
+                if line.starts_with(key) {
                     v := line.replace(key, "").replace("kB", "").strip()
-                    match v.to_int():
-                        ?n: return n
-                        !_: return -3
+                    match v.to_int() {
+                        ?n { return n }
+                        !_ { return -3 }
+                    }
+                }
+            }
             return -2
-        !e:
+        }
+        !e {
             return -1
+        }
+    }
+}
 "#;
 
 /// The gaps.md W6-8 repro verbatim: `signal(10, handler)` STORES the trampoline, then `raise(10)`
 /// makes C invoke it after the `signal` extern call has already returned.
 const REPRO: &str = r#"import ptr from std.ffi
 
-extern "libc.so.6":
+extern "libc.so.6" {
     fn signal(sig: int, h: fn(int) -> int) -> ptr
     fn raise(sig: int) -> int
+}
 
-fn handler(sig: int) -> int:
+fn handler(sig: int) -> int {
     print("handler", sig)
     return 0
+}
 
 h := signal(10, handler)
 print(raise(10))
@@ -146,15 +155,18 @@ fn abort_diagnoses_even_with_a_full_unread_stdout_pipe() {
     // queue: exactly the state that wedged the drain.
     const SRC: &str = r#"import ptr from std.ffi
 
-extern "libc.so.6":
+extern "libc.so.6" {
     fn signal(sig: int, h: fn(int) -> int) -> ptr
     fn raise(sig: int) -> int
+}
 
-fn handler(sig: int) -> int:
+fn handler(sig: int) -> int {
     return 0
+}
 
-for i in 0..20000:
+for i in 0..20000 {
     print(i)
+}
 print("about to raise")
 h := signal(10, handler)
 r := raise(10)
@@ -216,13 +228,15 @@ r := raise(10)
 fn cross_thread_stored_callback_aborts_without_entering_the_vm() {
     const SRC: &str = r#"import std.ffi
 
-extern "libc.so.6":
+extern "libc.so.6" {
     fn pthread_create(t: ffi.ptr, attr: ffi.ptr, f: fn(ffi.ptr) -> ffi.ptr, arg: ffi.ptr) -> int
     fn usleep(us: int) -> int
+}
 
-fn worker(a: ffi.ptr) -> ffi.ptr:
+fn worker(a: ffi.ptr) -> ffi.ptr {
     print("VM RE-ENTERED OFF-THREAD")
     return ffi.null()
+}
 
 tid := ffi.alloc(8)
 rc := pthread_create(tid, ffi.null(), worker, ffi.null())
@@ -268,19 +282,23 @@ fn unarmed_callback_trampoline_is_freed_not_leaked() {
     let src = |iters: usize| {
         format!(
             r#"{PROC_FIELD}
-extern "libc.so.6":
+extern "libc.so.6" {{
     fn puts(h: fn(int) -> int, s: str) -> int
+}}
 
-fn cb(x: int) -> int:
+fn cb(x: int) -> int {{
     return x
+}}
 
 bad := "a" + chr(0) + "b"
 errs := 0
-for i in 0..{iters}:
+for i in 0..{iters} {{
     r := recover: puts(cb, bad)
-    match r:
-        ?v: pass
-        !e: errs = errs + 1
+    match r {{
+        ?v {{}}
+        !e {{ errs = errs + 1 }}
+    }}
+}}
 hw := field("VmHWM:")
 print("errs={{errs}} hwm={{hw}}")
 "#
@@ -344,18 +362,22 @@ fn exhausted_closure_pool_faults_cleanly_instead_of_crashing() {
         r#"{PROC_FIELD}
 import std.ffi
 
-extern "libc.so.6":
+extern "libc.so.6" {{
     fn qsort(base: ffi.ptr, n: int, size: int, cmp: fn(ffi.ptr, ffi.ptr) -> int)
     fn setrlimit(res: int, lim: ffi.ptr) -> int
+}}
 
-fn cmp(a: ffi.ptr, b: ffi.ptr) -> int:
+fn cmp(a: ffi.ptr, b: ffi.ptr) -> int {{
     x := ffi.load_int64(a)
     y := ffi.load_int64(b)
-    if x < y:
+    if x < y {{
         return -1
-    if x > y:
+    }}
+    if x > y {{
         return 1
+    }}
     return 0
+}}
 
 # Warm up every lazily-spawned runtime thread (the M:N output pump starts on the first `print`)
 # BEFORE capping: a thread stack is an 8 MB reservation, which the cap must not have to cover.
@@ -366,21 +388,26 @@ ffi.store_int64_at(rl, 0, lim)
 ffi.store_int64_at(rl, 8, lim)
 rc := setrlimit({rlimit_as}, rl)
 ffi.free(rl)
-if rc != 0:
+if rc != 0 {{
     print("setrlimit failed")
+}}
 
 buf := ffi.alloc(16)
 ffi.store_int64_at(buf, 0, 9)
 ffi.store_int64_at(buf, 8, 4)
-for i in 0..2000000:
-    c := fn(a: ffi.ptr, b: ffi.ptr) -> int:
+for i in 0..2000000 {{
+    c := fn(a: ffi.ptr, b: ffi.ptr) -> int {{
         return cmp(a, b) + (i - i)
+    }}
     r := recover: qsort(buf, 2, 8, c)
-    match r:
-        ?v: pass
-        !e:
+    match r {{
+        ?v {{}}
+        !e {{
             print("clean: {{e.error()}}")
             break
+        }}
+    }}
+}}
 print("survived")
 "#,
         rlimit_as = libc::RLIMIT_AS,
@@ -419,35 +446,46 @@ fn repeated_callback_calls_reuse_one_trampoline() {
 import std.ffi
 import ptr from std.ffi
 
-extern "libc.so.6":
+extern "libc.so.6" {{
     fn qsort(base: ffi.ptr, n: int, size: int, cmp: fn(ffi.ptr, ffi.ptr) -> int) -> None
+}}
 
-fn cmp(a: ffi.ptr, b: ffi.ptr) -> int:
+fn cmp(a: ffi.ptr, b: ffi.ptr) -> int {{
     x := ffi.load_int64_at(a, 0)
     y := ffi.load_int64_at(b, 0)
-    if x < y:
+    if x < y {{
         return -1
-    if x > y:
+    }}
+    if x > y {{
         return 1
+    }}
     return 0
+}}
 
-fn maps_lines() -> int:
-    match io.read_file("/proc/self/maps"):
-        ?s:
+fn maps_lines() -> int {{
+    match io.read_file("/proc/self/maps") {{
+        ?s {{
             n := 0
-            for line in s.split("\n"):
-                if line.len() > 0:
+            for line in s.split("\n") {{
+                if line.len() > 0 {{
                     n += 1
+                }}
+            }}
             return n
-        !_:
+        }}
+        !_ {{
             return -1
+        }}
+    }}
+}}
 
 print("warm")
 buf := ffi.alloc(16)
 ffi.store_int64_at(buf, 0, 9)
 ffi.store_int64_at(buf, 8, 4)
-for i in 0..{iters}:
+for i in 0..{iters} {{
     qsort(buf, 2, 8, cmp)
+}}
 ffi.free(buf)
 hw := field("VmHWM:")
 mc := maps_lines()
@@ -503,13 +541,15 @@ print("maps={{mc}}")
 fn pinned_callback_after_unpin_aborts_loudly() {
     const SRC: &str = r#"import std.ffi
 
-extern "libc.so.6":
+extern "libc.so.6" {
     fn signal(sig: int, h: fn(int) -> int) -> ffi.ptr
     fn raise(sig: int) -> int
+}
 
-fn handler(sig: int) -> int:
+fn handler(sig: int) -> int {
     print("PINNED BODY RAN", sig)
     return 0
+}
 
 h := ffi.pin(handler)
 _ := signal(10, h)
@@ -551,13 +591,15 @@ print("NO ABORT")
 fn pinned_callback_from_foreign_thread_aborts_loudly() {
     const SRC: &str = r#"import std.ffi
 
-extern "libc.so.6":
+extern "libc.so.6" {
     fn pthread_create(t: ffi.ptr, attr: ffi.ptr, f: fn(ffi.ptr) -> ffi.ptr, arg: ffi.ptr) -> int
     fn usleep(us: int) -> int
+}
 
-fn worker(a: ffi.ptr) -> ffi.ptr:
+fn worker(a: ffi.ptr) -> ffi.ptr {
     print("VM RE-ENTERED OFF-THREAD")
     return ffi.null()
+}
 
 h := ffi.pin(worker)
 tid := ffi.alloc(8)

@@ -14,27 +14,34 @@ import std.concurrency
 import std.cancel
 import Executor from std.concurrency.executor
 
-fn bump(c: concurrency.AtomicInt, by: int):
+fn bump(c: concurrency.AtomicInt, by: int) {
     c.add(by)
+}
 
-fn blow_up_int() -> int:
+fn blow_up_int() -> int {
     panic("boom")
+}
 
-fn blow_up_late_int() -> int:
+fn blow_up_late_int() -> int {
     panic("late boom")
+}
 
-fn err_of(r: int!) -> str:
-    match r:
-        ?_: return "no fault"
-        !e: return e.error()
+fn err_of(r: int!) -> str {
+    match r {
+        ?_ { return "no fault" }
+        !e { return e.error() }
+    }
+}
 
-fn guarded_bump(tok: cancel.Token, c: concurrency.AtomicInt):
-    if tok.cancelled():
+fn guarded_bump(tok: cancel.Token, c: concurrency.AtomicInt) {
+    if tok.cancelled() {
         return
+    }
     c.add(1)
+}
 
 # A HANDLE job's fault is its handle's `!e`: `shutdown()` raises nothing, and no sibling is cut.
-test fn every_job_runs_despite_a_handle_job_fault():
+test fn every_job_runs_despite_a_handle_job_fault() {
     ex := Executor.new(1)
     c := concurrency.AtomicInt(0)
     t := ex.submit(fn(_): blow_up_int())
@@ -44,8 +51,9 @@ test fn every_job_runs_despite_a_handle_job_fault():
     ex.shutdown()
     assert err_of(t.get()).contains("boom"), err_of(t.get())
     assert c.load() == 111, "every non-faulting job must run, got {c.load()}"
+}
 
-test fn each_handle_carries_its_own_fault():
+test fn each_handle_carries_its_own_fault() {
     ex := Executor.new(1)
     a := ex.submit(fn(_): blow_up_int())
     b := ex.submit(fn(_): blow_up_late_int())
@@ -53,16 +61,18 @@ test fn each_handle_carries_its_own_fault():
     assert err_of(a.get()).contains("boom"), err_of(a.get())
     assert not err_of(a.get()).contains("late"), err_of(a.get())
     assert err_of(b.get()).contains("late boom"), err_of(b.get())
+}
 
-test fn a_later_jobs_result_survives_an_earlier_handle_fault():
+test fn a_later_jobs_result_survives_an_earlier_handle_fault() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): blow_up_int())
     ch := ex.submit(fn(_) -> int: 7)
     ex.shutdown()
     assert err_of(t.get()).contains("boom"), err_of(t.get())
     assert (ch.get() ?? 0) == 7, "the surviving result must be the job's real value"
+}
 
-test fn a_second_shutdown_after_a_handle_fault_is_a_no_op():
+test fn a_second_shutdown_after_a_handle_fault_is_a_no_op() {
     ex := Executor.new(1)
     c := concurrency.AtomicInt(0)
     t := ex.submit(fn(_): blow_up_int())
@@ -71,8 +81,9 @@ test fn a_second_shutdown_after_a_handle_fault_is_a_no_op():
     ex.shutdown()
     assert err_of(t.get()).contains("boom"), err_of(t.get())
     assert c.load() == 1, "the second shutdown must not re-run anything, got {c.load()}"
+}
 
-test fn a_pre_cancelled_token_stops_the_jobs():
+test fn a_pre_cancelled_token_stops_the_jobs() {
     # The abort-siblings behaviour is not gone, it moved into the caller's hands. Cancel the token on
     # the main task BEFORE submitting/shutting down the queued jobs — no cancelling job is queued, so
     # there is nothing to race: `guarded_bump` observes an already-cancelled token deterministically,
@@ -86,19 +97,22 @@ test fn a_pre_cancelled_token_stops_the_jobs():
     _ := ex.submit(fn(_): guarded_bump(tok, c))
     ex.shutdown()
     assert c.load() == 0, "a cancelled token must stop the later jobs, got {c.load()}"
+}
 
-test fn a_job_may_cancel_its_own_executor():
+test fn a_job_may_cancel_its_own_executor() {
     # `cancel()` never waits, so a job may call it on its own pool: the worker returns, and the
     # `shutdown()` after it joins that worker. No accumulator assertion: a queued sibling is dropped
     # by the cancel, which is exactly what the pool promises.
     ex := Executor.new(1)
     _ := ex.submit(fn(_): ex.cancel())
     r := recover: ex.shutdown()
-    match r:
-        ?_: pass
-        !e: assert false, "a job that shuts down its own executor must not fault: " + e.error()
+    match r {
+        ?_ {}
+        !e { assert false, "a job that shuts down its own executor must not fault: " + e.error() }
+    }
+}
 
-test fn an_uncancelled_token_is_a_no_op():
+test fn an_uncancelled_token_is_a_no_op() {
     ex := Executor.new(1)
     tok := cancel.manual()
     c := concurrency.AtomicInt(0)
@@ -106,3 +120,4 @@ test fn an_uncancelled_token_is_a_no_op():
     _ := ex.submit(fn(_): guarded_bump(tok, c))
     ex.shutdown()
     assert c.load() == 2, "no cancel means every job runs, got {c.load()}"
+}

@@ -16,50 +16,50 @@ use super::*;
 /// they only pin that the checker admits them.
 #[test]
 fn witness_static_call_accepted_shapes_ok() {
-    let dflt = "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nfn reset[T: Default](old: T) -> T:\n    return T.default()\n";
+    let dflt = "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nfn reset[T: Default](old: T) -> T {\n    return T.default()\n}\n";
     // the driver shape
     entry_ok(&format!(
-        "{dflt}fn main():\n    print(reset(Counter(9)).n)\nmain()\n"
+        "{dflt}fn main() {{\n    print(reset(Counter(9)).n)\n}}\nmain()\n"
     ));
     // an ENUM can host the static requirement too (not just a struct)
     entry_ok(
-        "protocol Default:\n    fn default() -> Self\nenum Col(Default):\n    Red\n    Blue\n    fn default() -> Col:\n        return Col.Blue\nfn reset[T: Default](old: T) -> T:\n    return T.default()\nfn main():\n    print(reset(Col.Red))\nmain()\n",
+        "protocol Default {\n    fn default() -> Self\n}\nenum Col(Default) {\n    Red\n    Blue\n    fn default() -> Col {\n        return Col.Blue\n    }\n}\nfn reset[T: Default](old: T) -> T {\n    return T.default()\n}\nfn main() {\n    print(reset(Col.Red))\n}\nmain()\n",
     );
     // a static requirement WITH ARGUMENTS
     entry_ok(
-        "protocol Conv:\n    fn conv(x: int) -> Self\nstruct Wrap(Conv):\n    v: int\n    fn conv(x: int) -> Wrap:\n        return Wrap(x * 2)\nfn mk[T: Conv](seed: T, n: int) -> T:\n    return T.conv(n)\nfn main():\n    print(mk(Wrap(0), 21).v)\nmain()\n",
+        "protocol Conv {\n    fn conv(x: int) -> Self\n}\nstruct Wrap(Conv) {\n    v: int\n    fn conv(x: int) -> Wrap {\n        return Wrap(x * 2)\n    }\n}\nfn mk[T: Conv](seed: T, n: int) -> T {\n    return T.conv(n)\n}\nfn main() {\n    print(mk(Wrap(0), 21).v)\n}\nmain()\n",
     );
     // the RESERVED `From[S]` protocol — the slice-3 close-out this milestone re-opened
     entry_ok(
-        "import From from std.convert\nstruct Port(From[int]):\n    v: int\n    fn from(x: int) -> Port:\n        return Port(x + 1)\nfn make[T: From[int]](seed: T, n: int) -> T:\n    return T.from(n)\nfn main():\n    print(make(Port(0), 41).v)\nmain()\n",
+        "import From from std.convert\nstruct Port(From[int]) {\n    v: int\n    fn from(x: int) -> Port {\n        return Port(x + 1)\n    }\n}\nfn make[T: From[int]](seed: T, n: int) -> T {\n    return T.from(n)\n}\nfn main() {\n    print(make(Port(0), 41).v)\n}\nmain()\n",
     );
     // no value argument at all: `T` pinned by a turbofish…
     entry_ok(&format!(
-        "{dflt}fn empty[T: Default]() -> T:\n    return T.default()\nfn main():\n    print(empty[Counter]().n)\nmain()\n"
+        "{dflt}fn empty[T: Default]() -> T {{\n    return T.default()\n}}\nfn main() {{\n    print(empty[Counter]().n)\n}}\nmain()\n"
     ));
     // …or by an annotated result (the alternative the "not determined here" error suggests)
     entry_ok(&format!(
-        "{dflt}fn empty[T: Default]() -> T:\n    return T.default()\nfn main():\n    x: Counter = empty()\n    print(x.n)\nmain()\n"
+        "{dflt}fn empty[T: Default]() -> T {{\n    return T.default()\n}}\nfn main() {{\n    x: Counter = empty()\n    print(x.n)\n}}\nmain()\n"
     ));
     // TWO witness params on one fn — the hidden args are positional, so their order must survive
     entry_ok(&format!(
-        "{dflt}struct Other(Default):\n    m: int\n    fn default() -> Other:\n        return Other(7)\nfn two[T: Default, U: Default](a: T, b: U) -> T:\n    y := U.default()\n    return T.default()\nfn main():\n    print(two(Counter(1), Other(2)).n)\nmain()\n"
+        "{dflt}struct Other(Default) {{\n    m: int\n    fn default() -> Other {{\n        return Other(7)\n    }}\n}}\nfn two[T: Default, U: Default](a: T, b: U) -> T {{\n    y := U.default()\n    return T.default()\n}}\nfn main() {{\n    print(two(Counter(1), Other(2)).n)\n}}\nmain()\n"
     ));
     // The CALL SITE (not the witness call) inside a closure / `spawn:` / `defer:`: `T` is concrete
     // there, so the witness is just a constant pushed at that site — nothing has to be captured.
     entry_ok(&format!(
-        "{dflt}fn main():\n    c := Counter(9)\n    f := fn(): reset(c).n\n    print(f())\nmain()\n"
+        "{dflt}fn main() {{\n    c := Counter(9)\n    f := fn(): reset(c).n\n    print(f())\n}}\nmain()\n"
     ));
     entry_ok(&format!(
-        "{dflt}fn main():\n    c := Counter(9)\n    ch := Channel[int](4)\n    parallel:\n        spawn:\n            ch.send(reset(c).n)\n    print(ch.recv())\nmain()\n"
+        "{dflt}fn main() {{\n    c := Counter(9)\n    ch := Channel[int](4)\n    parallel {{\n        spawn {{\n            ch.send(reset(c).n)\n        }}\n    }}\n    print(ch.recv())\n}}\nmain()\n"
     ));
     entry_ok(&format!(
-        "{dflt}fn main():\n    c := Counter(9)\n    defer:\n        print(reset(c).n)\n    print(1)\nmain()\n"
+        "{dflt}fn main() {{\n    c := Counter(9)\n    defer {{\n        print(reset(c).n)\n    }}\n    print(1)\n}}\nmain()\n"
     ));
     // nested call, and a call inside a string-interpolation fragment — both exercise the per-call
     // witness key, which is the seam most likely to collide.
     entry_ok(&format!(
-        "{dflt}fn main():\n    c := Counter(9)\n    print(reset(reset(c)).n)\n    print(\"{{reset(c).n}}\")\nmain()\n"
+        "{dflt}fn main() {{\n    c := Counter(9)\n    print(reset(reset(c)).n)\n    print(\"{{reset(c).n}}\")\n}}\nmain()\n"
     ));
 }
 
@@ -73,14 +73,14 @@ fn witness_static_call_accepted_shapes_ok() {
 fn witness_static_call_cross_module_ok() {
     let lib = (
         "lib.chz",
-        "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\nfn reset[T: Default](old: T) -> T:\n    return T.default()\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(7)\n    }\n}\nfn reset[T: Default](old: T) -> T {\n    return T.default()\n}\n",
     );
     // the module-QUALIFIED spelling, bare and turbofished
     files_ok(&[
         lib,
         (
             "main.chz",
-            "import lib\nfn main():\n    print(lib.reset(lib.Counter(9)).n)\n    print(lib.reset[lib.Counter](lib.Counter(9)).n)\nmain()\n",
+            "import lib\nfn main() {\n    print(lib.reset(lib.Counter(9)).n)\n    print(lib.reset[lib.Counter](lib.Counter(9)).n)\n}\nmain()\n",
         ),
     ]);
     // the `from`-imported spelling, bare / turbofished / under an alias
@@ -88,7 +88,7 @@ fn witness_static_call_cross_module_ok() {
         lib,
         (
             "main.chz",
-            "import reset, Counter from lib\nimport reset as again from lib\nfn main():\n    print(reset(Counter(9)).n)\n    print(reset[Counter](Counter(9)).n)\n    print(again(Counter(9)).n)\nmain()\n",
+            "import reset, Counter from lib\nimport reset as again from lib\nfn main() {\n    print(reset(Counter(9)).n)\n    print(reset[Counter](Counter(9)).n)\n    print(again(Counter(9)).n)\n}\nmain()\n",
         ),
     ]);
     // …and a forwarding LOCAL generic feeding an IMPORTED one: the caller's own `$w:U` local fills
@@ -98,7 +98,7 @@ fn witness_static_call_cross_module_ok() {
         lib,
         (
             "main.chz",
-            "import lib\nimport reset, Default from lib\nfn twice[U: Default](x: U) -> U:\n    return reset(lib.reset(x))\nfn main():\n    print(twice(lib.Counter(9)).n)\nmain()\n",
+            "import lib\nimport reset, Default from lib\nfn twice[U: Default](x: U) -> U {\n    return reset(lib.reset(x))\n}\nfn main() {\n    print(twice(lib.Counter(9)).n)\n}\nmain()\n",
         ),
     ]);
     // the REVERSE direction — a LOCAL type witnessing an IMPORTED generic's bound (its identity key
@@ -107,7 +107,7 @@ fn witness_static_call_cross_module_ok() {
         lib,
         (
             "main.chz",
-            "import lib\nimport reset, Default from lib\nstruct Local(Default):\n    k: str\n    fn default() -> Local:\n        return Local(\"loc\")\nfn mine[T: Default](x: T) -> T:\n    return T.default()\nfn main():\n    print(reset(Local(\"x\")).k)\n    print(mine(lib.Counter(1)).n)\nmain()\n",
+            "import lib\nimport reset, Default from lib\nstruct Local(Default) {\n    k: str\n    fn default() -> Local {\n        return Local(\"loc\")\n    }\n}\nfn mine[T: Default](x: T) -> T {\n    return T.default()\n}\nfn main() {\n    print(reset(Local(\"x\")).k)\n    print(mine(lib.Counter(1)).n)\n}\nmain()\n",
         ),
     ]);
 }
@@ -122,27 +122,27 @@ fn witness_static_call_cross_module_ok() {
 fn witness_fn_is_a_cross_module_defer_target_ok() {
     let lib = (
         "lib.chz",
-        "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\nfn reset[T: Default](old: T) -> T:\n    return T.default()\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(7)\n    }\n}\nfn reset[T: Default](old: T) -> T {\n    return T.default()\n}\n",
     );
     files_ok(&[
         lib,
         (
             "main.chz",
-            "import lib\nfn main():\n    defer lib.reset(lib.Counter(9))\n    print(1)\nmain()\n",
+            "import lib\nfn main() {\n    defer lib.reset(lib.Counter(9))\n    print(1)\n}\nmain()\n",
         ),
     ]);
     files_ok(&[
         lib,
         (
             "main.chz",
-            "import reset, Counter from lib\nfn main():\n    defer reset(Counter(9))\n    print(1)\nmain()\n",
+            "import reset, Counter from lib\nfn main() {\n    defer reset(Counter(9))\n    print(1)\n}\nmain()\n",
         ),
     ]);
     files_ok(&[
         lib,
         (
             "main.chz",
-            "import lib\nfn main():\n    parallel:\n        spawn lib.reset(lib.Counter(9))\nmain()\n",
+            "import lib\nfn main() {\n    parallel {\n        spawn lib.reset(lib.Counter(9))\n    }\n}\nmain()\n",
         ),
     ]);
 }
@@ -154,7 +154,7 @@ fn witness_fn_is_a_cross_module_defer_target_ok() {
 #[test]
 fn witness_static_call_forwarding_ok() {
     entry_ok(
-        "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nfn reset[T: Default](old: T) -> T:\n    return T.default()\nfn g[U: Default](x: U) -> U:\n    return reset(x)\nfn main():\n    print(g(Counter(1)).n)\nmain()\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nfn reset[T: Default](old: T) -> T {\n    return T.default()\n}\nfn g[U: Default](x: U) -> U {\n    return reset(x)\n}\nfn main() {\n    print(g(Counter(1)).n)\n}\nmain()\n",
     );
 }
 
@@ -167,7 +167,7 @@ fn witness_static_call_forwarding_ok() {
 #[test]
 fn witness_static_call_forwarding_via_turbofish_ok() {
     entry_ok(
-        "protocol Mk:\n    fn make(n: int) -> Self\n    fn val(self) -> int\nstruct B(Mk):\n    n: int\n    fn make(n: int) -> B:\n        return B(n * 10)\n    fn val(self) -> int:\n        return self.n\nfn inner[T: Mk](n: int) -> int:\n    return T.make(n).val()\nfn outer[T: Mk](n: int) -> int:\n    return inner[T](n)\nfn main():\n    print(outer[B](4))\nmain()\n",
+        "protocol Mk {\n    fn make(n: int) -> Self\n    fn val(self) -> int\n}\nstruct B(Mk) {\n    n: int\n    fn make(n: int) -> B {\n        return B(n * 10)\n    }\n    fn val(self) -> int {\n        return self.n\n    }\n}\nfn inner[T: Mk](n: int) -> int {\n    return T.make(n).val()\n}\nfn outer[T: Mk](n: int) -> int {\n    return inner[T](n)\n}\nfn main() {\n    print(outer[B](4))\n}\nmain()\n",
     );
 }
 
@@ -176,22 +176,22 @@ fn witness_static_call_forwarding_via_turbofish_ok() {
 /// inside a nested `fn` or a closure. All four share the `Mk` preamble above.
 #[test]
 fn witness_forwarding_via_turbofish_from_every_position_ok() {
-    let head = "protocol Mk:\n    fn make(n: int) -> Self\n    fn val(self) -> int\nstruct B(Mk):\n    n: int\n    fn make(n: int) -> B:\n        return B(n * 10)\n    fn val(self) -> int:\n        return self.n\nfn inner[T: Mk](n: int) -> int:\n    return T.make(n).val()\n";
+    let head = "protocol Mk {\n    fn make(n: int) -> Self\n    fn val(self) -> int\n}\nstruct B(Mk) {\n    n: int\n    fn make(n: int) -> B {\n        return B(n * 10)\n    }\n    fn val(self) -> int {\n        return self.n\n    }\n}\nfn inner[T: Mk](n: int) -> int {\n    return T.make(n).val()\n}\n";
     // (a) the enclosing declarer is a MEMBER
     entry_ok(&format!(
-        "{head}struct Host:\n    k: int\n    fn go[T: Mk](self, n: int) -> int:\n        return inner[T](n)\nfn main():\n    print(Host(1).go[B](4))\nmain()\n"
+        "{head}struct Host {{\n    k: int\n    fn go[T: Mk](self, n: int) -> int {{\n        return inner[T](n)\n    }}\n}}\nfn main() {{\n    print(Host(1).go[B](4))\n}}\nmain()\n"
     ));
     // (b) the CALLEE is a member turbofish
     entry_ok(&format!(
-        "{head}struct Host:\n    k: int\n    fn build[T: Mk](self, n: int) -> int:\n        return T.make(n).val()\nfn outer[T: Mk](h: Host, n: int) -> int:\n    return h.build[T](n)\nfn main():\n    print(outer[B](Host(1), 4))\nmain()\n"
+        "{head}struct Host {{\n    k: int\n    fn build[T: Mk](self, n: int) -> int {{\n        return T.make(n).val()\n    }}\n}}\nfn outer[T: Mk](h: Host, n: int) -> int {{\n    return h.build[T](n)\n}}\nfn main() {{\n    print(outer[B](Host(1), 4))\n}}\nmain()\n"
     ));
     // (c) the forward sits inside a nested `fn`
     entry_ok(&format!(
-        "{head}fn outer[T: Mk](n: int) -> int:\n    fn nest(m: int) -> int:\n        return inner[T](m)\n    return nest(n)\nfn main():\n    print(outer[B](4))\nmain()\n"
+        "{head}fn outer[T: Mk](n: int) -> int {{\n    fn nest(m: int) -> int {{\n        return inner[T](m)\n    }}\n    return nest(n)\n}}\nfn main() {{\n    print(outer[B](4))\n}}\nmain()\n"
     ));
     // (d) the forward sits inside a closure
     entry_ok(&format!(
-        "{head}fn outer[T: Mk](n: int) -> int:\n    f := fn(m: int) -> int: inner[T](m)\n    return f(n)\nfn main():\n    print(outer[B](4))\nmain()\n"
+        "{head}fn outer[T: Mk](n: int) -> int {{\n    f := fn(m: int) -> int: inner[T](m)\n    return f(n)\n}}\nfn main() {{\n    print(outer[B](4))\n}}\nmain()\n"
     ));
 }
 
@@ -201,7 +201,7 @@ fn witness_forwarding_via_turbofish_from_every_position_ok() {
 #[test]
 fn witness_forwarding_via_turbofish_of_an_enclosing_type_param_rejected() {
     entry_rejects(
-        "protocol Mk:\n    fn make(n: int) -> Self\n    fn val(self) -> int\nstruct B(Mk):\n    n: int\n    fn make(n: int) -> B:\n        return B(n * 10)\n    fn val(self) -> int:\n        return self.n\nfn inner[T: Mk](n: int) -> int:\n    return T.make(n).val()\nstruct Bx[T: Mk]:\n    v: int\n    fn go(self) -> int:\n        return inner[T](self.v)\nfn main():\n    print(1)\nmain()\n",
+        "protocol Mk {\n    fn make(n: int) -> Self\n    fn val(self) -> int\n}\nstruct B(Mk) {\n    n: int\n    fn make(n: int) -> B {\n        return B(n * 10)\n    }\n    fn val(self) -> int {\n        return self.n\n    }\n}\nfn inner[T: Mk](n: int) -> int {\n    return T.make(n).val()\n}\nstruct Bx[T: Mk] {\n    v: int\n    fn go(self) -> int {\n        return inner[T](self.v)\n    }\n}\nfn main() {\n    print(1)\n}\nmain()\n",
         "A type parameter of an enclosing TYPE",
     );
 }
@@ -211,7 +211,7 @@ fn witness_forwarding_via_turbofish_of_an_enclosing_type_param_rejected() {
 #[test]
 fn witness_forwarding_via_turbofish_unbounded_param_rejected() {
     entry_rejects(
-        "protocol Mk:\n    fn make(n: int) -> Self\n    fn val(self) -> int\nstruct B(Mk):\n    n: int\n    fn make(n: int) -> B:\n        return B(n * 10)\n    fn val(self) -> int:\n        return self.n\nfn inner[T: Mk](n: int) -> int:\n    return T.make(n).val()\nfn outer[T](n: int) -> int:\n    return inner[T](n)\nfn main():\n    print(outer[B](4))\nmain()\n",
+        "protocol Mk {\n    fn make(n: int) -> Self\n    fn val(self) -> int\n}\nstruct B(Mk) {\n    n: int\n    fn make(n: int) -> B {\n        return B(n * 10)\n    }\n    fn val(self) -> int {\n        return self.n\n    }\n}\nfn inner[T: Mk](n: int) -> int {\n    return T.make(n).val()\n}\nfn outer[T](n: int) -> int {\n    return inner[T](n)\n}\nfn main() {\n    print(outer[B](4))\n}\nmain()\n",
         "does not satisfy",
     );
 }
@@ -222,7 +222,7 @@ fn witness_forwarding_via_turbofish_unbounded_param_rejected() {
 /// new message naming a working turbofish spelling. A TYPE-declared param keeps the old message.
 #[test]
 fn witness_unreachable_names_the_declarer_of_the_type_param() {
-    let function_declared = "protocol Mk:\n    fn make(n: int) -> Self\n    fn val(self) -> int\nstruct B(Mk):\n    n: int\n    fn make(n: int) -> B:\n        return B(n * 10)\n    fn val(self) -> int:\n        return self.n\nstruct Host:\n    k: int\n    fn build[U: Mk](self, y: U) -> int:\n        return U.make(1).val()\nfn outer[T: Mk](x: T, h: Host) -> int:\n    v := x\n    return h.build(v)\nfn main():\n    print(1)\nmain()\n";
+    let function_declared = "protocol Mk {\n    fn make(n: int) -> Self\n    fn val(self) -> int\n}\nstruct B(Mk) {\n    n: int\n    fn make(n: int) -> B {\n        return B(n * 10)\n    }\n    fn val(self) -> int {\n        return self.n\n    }\n}\nstruct Host {\n    k: int\n    fn build[U: Mk](self, y: U) -> int {\n        return U.make(1).val()\n    }\n}\nfn outer[T: Mk](x: T, h: Host) -> int {\n    v := x\n    return h.build(v)\n}\nfn main() {\n    print(1)\n}\nmain()\n";
     let errs = check_entry(function_declared);
     assert!(
         errs.iter().any(|e| e
@@ -238,7 +238,7 @@ fn witness_unreachable_names_the_declarer_of_the_type_param() {
     );
 
     entry_rejects(
-        "protocol Mk:\n    fn make(n: int) -> Self\n    fn val(self) -> int\nstruct B(Mk):\n    n: int\n    fn make(n: int) -> B:\n        return B(n * 10)\n    fn val(self) -> int:\n        return self.n\nfn inner[T: Mk](n: int) -> int:\n    return T.make(n).val()\nstruct Bx[T: Mk]:\n    v: int\n    fn go(self) -> int:\n        return inner[T](self.v)\nfn main():\n    print(1)\nmain()\n",
+        "protocol Mk {\n    fn make(n: int) -> Self\n    fn val(self) -> int\n}\nstruct B(Mk) {\n    n: int\n    fn make(n: int) -> B {\n        return B(n * 10)\n    }\n    fn val(self) -> int {\n        return self.n\n    }\n}\nfn inner[T: Mk](n: int) -> int {\n    return T.make(n).val()\n}\nstruct Bx[T: Mk] {\n    v: int\n    fn go(self) -> int {\n        return inner[T](self.v)\n    }\n}\nfn main() {\n    print(1)\n}\nmain()\n",
         "A type parameter of an enclosing TYPE",
     );
 }
@@ -250,35 +250,35 @@ fn witness_unreachable_names_the_declarer_of_the_type_param() {
 /// captured is the right type) is `tests/chz/spec/static_witness_test.chz`.
 #[test]
 fn witness_static_call_inside_a_nested_body_ok() {
-    let head = "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n";
+    let head = "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\n";
     // a closure body — including one that ESCAPES its defining frame
     entry_ok(&format!(
-        "{head}fn build[T: Default](x: T) -> fn() -> T:\n    return fn(): T.default()\nfn main():\n    print(build(Counter(1))().n)\nmain()\n"
+        "{head}fn build[T: Default](x: T) -> fn() -> T {{\n    return fn(): T.default()\n}}\nfn main() {{\n    print(build(Counter(1))().n)\n}}\nmain()\n"
     ));
     // a `spawn:` block (the task shares the parent's `str`)
     entry_ok(&format!(
-        "{head}fn go[T: Default](x: T) -> int:\n    parallel:\n        spawn:\n            y := T.default()\n    return 1\nfn main():\n    print(go(Counter(1)))\nmain()\n"
+        "{head}fn go[T: Default](x: T) -> int {{\n    parallel {{\n        spawn {{\n            y := T.default()\n        }}\n    }}\n    return 1\n}}\nfn main() {{\n    print(go(Counter(1)))\n}}\nmain()\n"
     ));
     // a `defer:` block (its own child proto)
     entry_ok(&format!(
-        "{head}fn go[T: Default](x: T) -> int:\n    defer:\n        y := T.default()\n    return 1\nfn main():\n    print(go(Counter(1)))\nmain()\n"
+        "{head}fn go[T: Default](x: T) -> int {{\n    defer {{\n        y := T.default()\n    }}\n    return 1\n}}\nfn main() {{\n    print(go(Counter(1)))\n}}\nmain()\n"
     ));
     // a nested `fn` (lowered as a closure)
     entry_ok(&format!(
-        "{head}fn go[T: Default](x: T) -> T:\n    fn inner() -> T:\n        return T.default()\n    return inner()\nfn main():\n    print(go(Counter(1)).n)\nmain()\n"
+        "{head}fn go[T: Default](x: T) -> T {{\n    fn inner() -> T {{\n        return T.default()\n    }}\n    return inner()\n}}\nfn main() {{\n    print(go(Counter(1)).n)\n}}\nmain()\n"
     ));
     // a closure inside a closure — the inner one reads the middle frame's CAPTURE (`CapSrc::Captured`)
     entry_ok(&format!(
-        "{head}fn go[T: Default](x: T) -> fn() -> fn() -> T:\n    return fn(): fn(): T.default()\nfn main():\n    print(go(Counter(1))()().n)\nmain()\n"
+        "{head}fn go[T: Default](x: T) -> fn() -> fn() -> T {{\n    return fn(): fn(): T.default()\n}}\nfn main() {{\n    print(go(Counter(1))()().n)\n}}\nmain()\n"
     ));
     // a closure inside a METHOD body, over the member-level `[T]` (Task 5's witness, Task 4's reach)
     entry_ok(&format!(
-        "{head}struct Holder:\n    k: int\n    fn go[T: Default](self, x: T) -> T:\n        f := fn() -> T: T.default()\n        return f()\nfn main():\n    print(Holder(1).go(Counter(2)).n)\nmain()\n"
+        "{head}struct Holder {{\n    k: int\n    fn go[T: Default](self, x: T) -> T {{\n        f := fn() -> T: T.default()\n        return f()\n    }}\n}}\nfn main() {{\n    print(Holder(1).go(Counter(2)).n)\n}}\nmain()\n"
     ));
     // TWO witnesses, both reached from one nested body — the hidden params are positional, so the
     // capture entries must keep them apart.
     entry_ok(&format!(
-        "{head}struct Tag(Default):\n    s: str\n    fn default() -> Tag:\n        return Tag(\"none\")\nfn both[T: Default, U: Default](a: T, b: U) -> str:\n    f := fn() -> str: \"{{T.default()}}{{U.default()}}\"\n    return f()\nfn main():\n    print(both(Counter(1), Tag(\"x\")))\nmain()\n"
+        "{head}struct Tag(Default) {{\n    s: str\n    fn default() -> Tag {{\n        return Tag(\"none\")\n    }}\n}}\nfn both[T: Default, U: Default](a: T, b: U) -> str {{\n    f := fn() -> str: \"{{T.default()}}{{U.default()}}\"\n    return f()\n}}\nfn main() {{\n    print(both(Counter(1), Tag(\"x\")))\n}}\nmain()\n"
     ));
 }
 
@@ -287,17 +287,17 @@ fn witness_static_call_inside_a_nested_body_ok() {
 /// declarations have one — so the member-level hint stays the answer, inside a closure too.
 #[test]
 fn witness_static_call_for_an_enclosing_type_param_still_rejected() {
-    let head = "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n";
+    let head = "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\n";
     let needle = "is a type parameter of the enclosing type";
     entry_rejects(
         &format!(
-            "{head}struct Bx[T: Default]:\n    v: T\n    fn get(self) -> T:\n        return T.default()\nfn main():\n    print(1)\nmain()\n"
+            "{head}struct Bx[T: Default] {{\n    v: T\n    fn get(self) -> T {{\n        return T.default()\n    }}\n}}\nfn main() {{\n    print(1)\n}}\nmain()\n"
         ),
         needle,
     );
     entry_rejects(
         &format!(
-            "{head}struct Bx[T: Default]:\n    v: T\n    fn get(self) -> T:\n        f := fn() -> T: T.default()\n        return f()\nfn main():\n    print(1)\nmain()\n"
+            "{head}struct Bx[T: Default] {{\n    v: T\n    fn get(self) -> T {{\n        f := fn() -> T: T.default()\n        return f()\n    }}\n}}\nfn main() {{\n    print(1)\n}}\nmain()\n"
         ),
         needle,
     );
@@ -306,7 +306,7 @@ fn witness_static_call_for_an_enclosing_type_param_still_rejected() {
     // witness, which is true for the nested `fn` too.
     entry_rejects(
         &format!(
-            "{head}struct Bx[T: Default]:\n    v: T\n    fn get(self) -> T:\n        fn inner() -> T:\n            return T.default()\n        return inner()\nfn main():\n    print(1)\nmain()\n"
+            "{head}struct Bx[T: Default] {{\n    v: T\n    fn get(self) -> T {{\n        fn inner() -> T {{\n            return T.default()\n        }}\n        return inner()\n    }}\n}}\nfn main() {{\n    print(1)\n}}\nmain()\n"
         ),
         needle,
     );
@@ -319,17 +319,17 @@ fn witness_static_call_for_an_enclosing_type_param_still_rejected() {
 /// `tests/chz/spec/static_witness_test.chz`.
 #[test]
 fn witness_fn_is_a_spawn_or_defer_target_ok() {
-    let head = "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nfn reset[T: Default](old: T) -> T:\n    return T.default()\n";
+    let head = "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nfn reset[T: Default](old: T) -> T {\n    return T.default()\n}\n";
     entry_ok(&format!(
-        "{head}fn main():\n    c := Counter(9)\n    parallel:\n        spawn reset(c)\nmain()\n"
+        "{head}fn main() {{\n    c := Counter(9)\n    parallel {{\n        spawn reset(c)\n    }}\n}}\nmain()\n"
     ));
     entry_ok(&format!(
-        "{head}fn main():\n    c := Counter(9)\n    defer reset(c)\n    print(1)\nmain()\n"
+        "{head}fn main() {{\n    c := Counter(9)\n    defer reset(c)\n    print(1)\n}}\nmain()\n"
     ));
     // the KEYWORD spelling — desugar normalizes it into the positional slot, so the hidden witness
     // still rides last
     entry_ok(&format!(
-        "{head}fn main():\n    c := Counter(9)\n    defer reset(old=c)\n    print(1)\nmain()\n"
+        "{head}fn main() {{\n    c := Counter(9)\n    defer reset(old=c)\n    print(1)\n}}\nmain()\n"
     ));
 }
 
@@ -337,15 +337,15 @@ fn witness_fn_is_a_spawn_or_defer_target_ok() {
 /// witness-taking fn can never be one. Both spellings (a binding and a HOF argument) are refused.
 #[test]
 fn witness_fn_as_function_value_rejected() {
-    let head = "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nfn reset[T: Default](old: T) -> T:\n    return T.default()\n";
+    let head = "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nfn reset[T: Default](old: T) -> T {\n    return T.default()\n}\n";
     let needle = "cannot be used as a function value";
     entry_rejects(
-        &format!("{head}fn main():\n    f := reset\n    print(1)\nmain()\n"),
+        &format!("{head}fn main() {{\n    f := reset\n    print(1)\n}}\nmain()\n"),
         needle,
     );
     entry_rejects(
         &format!(
-            "{head}fn apply(f: fn(Counter) -> Counter, c: Counter) -> Counter:\n    return f(c)\nfn main():\n    print(apply(reset, Counter(3)).n)\nmain()\n"
+            "{head}fn apply(f: fn(Counter) -> Counter, c: Counter) -> Counter {{\n    return f(c)\n}}\nfn main() {{\n    print(apply(reset, Counter(3)).n)\n}}\nmain()\n"
         ),
         needle,
     );
@@ -354,12 +354,12 @@ fn witness_fn_as_function_value_rejected() {
     // is checker-only and the runtime value is the same erased function — so it is refused too.
     // Both spellings: a binding and a HOF argument.
     entry_rejects(
-        &format!("{head}fn main():\n    g := reset[Counter]\n    print(1)\nmain()\n"),
+        &format!("{head}fn main() {{\n    g := reset[Counter]\n    print(1)\n}}\nmain()\n"),
         needle,
     );
     entry_rejects(
         &format!(
-            "{head}fn apply(f: fn(Counter) -> Counter, c: Counter) -> Counter:\n    return f(c)\nfn main():\n    print(apply(reset[Counter], Counter(3)).n)\nmain()\n"
+            "{head}fn apply(f: fn(Counter) -> Counter, c: Counter) -> Counter {{\n    return f(c)\n}}\nfn main() {{\n    print(apply(reset[Counter], Counter(3)).n)\n}}\nmain()\n"
         ),
         needle,
     );
@@ -369,11 +369,11 @@ fn witness_fn_as_function_value_rejected() {
         &[
             (
                 "lib.chz",
-                "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nfn empty[T: Default]() -> T:\n    return T.default()\n",
+                "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nfn empty[T: Default]() -> T {\n    return T.default()\n}\n",
             ),
             (
                 "main.chz",
-                "import lib\nfn main():\n    g := lib.empty\n    print(1)\nmain()\n",
+                "import lib\nfn main() {\n    g := lib.empty\n    print(1)\n}\nmain()\n",
             ),
         ],
         needle,
@@ -387,27 +387,27 @@ fn witness_fn_as_function_value_rejected() {
 fn witness_only_charged_when_the_body_uses_it_ok() {
     // `Spawnable` has a static requirement, but `label` only calls an INSTANCE method: value
     // position (binding + HOF argument), `spawn`/`defer` target, and a same-module call all stay.
-    let head = "protocol Spawnable:\n    fn make() -> Self\n    fn tag(self) -> str\nstruct N(Spawnable):\n    v: int\n    fn make() -> N:\n        return N(0)\n    fn tag(self) -> str:\n        return \"n\"\nfn label[T: Spawnable](x: T) -> str:\n    return x.tag()\n";
+    let head = "protocol Spawnable {\n    fn make() -> Self\n    fn tag(self) -> str\n}\nstruct N(Spawnable) {\n    v: int\n    fn make() -> N {\n        return N(0)\n    }\n    fn tag(self) -> str {\n        return \"n\"\n    }\n}\nfn label[T: Spawnable](x: T) -> str {\n    return x.tag()\n}\n";
     entry_ok(&format!(
-        "{head}fn apply(f: fn(N) -> str, x: N) -> str:\n    return f(x)\nfn main():\n    g := label[N]\n    print(apply(label, N(2)))\n    print(label[N](N(3)))\nmain()\n"
+        "{head}fn apply(f: fn(N) -> str, x: N) -> str {{\n    return f(x)\n}}\nfn main() {{\n    g := label[N]\n    print(apply(label, N(2)))\n    print(label[N](N(3)))\n}}\nmain()\n"
     ));
     entry_ok(&format!(
-        "{head}fn main():\n    defer label(N(1))\n    parallel:\n        spawn label(N(2))\nmain()\n"
+        "{head}fn main() {{\n    defer label(N(1))\n    parallel {{\n        spawn label(N(2))\n    }}\n}}\nmain()\n"
     ));
     // …and it is callable ACROSS a module boundary, which needs no witness threading.
     files_ok(&[
         (
             "lib.chz",
-            "protocol Spawnable:\n    fn make() -> Self\n    fn tag(self) -> str\nstruct N(Spawnable):\n    v: int\n    fn make() -> N:\n        return N(0)\n    fn tag(self) -> str:\n        return \"n\"\nfn label[T: Spawnable](x: T) -> str:\n    return x.tag()\n",
+            "protocol Spawnable {\n    fn make() -> Self\n    fn tag(self) -> str\n}\nstruct N(Spawnable) {\n    v: int\n    fn make() -> N {\n        return N(0)\n    }\n    fn tag(self) -> str {\n        return \"n\"\n    }\n}\nfn label[T: Spawnable](x: T) -> str {\n    return x.tag()\n}\n",
         ),
         (
             "main.chz",
-            "import lib\nfn main():\n    print(lib.label(lib.N(2)))\nmain()\n",
+            "import lib\nfn main() {\n    print(lib.label(lib.N(2)))\n}\nmain()\n",
         ),
     ]);
     // The same for the RESERVED `From[S]` bound with a body that never converts.
     entry_ok(
-        "import From from std.convert\nstruct Port(From[int]):\n    v: int\n    fn from(x: int) -> Port:\n        return Port(x + 1)\nfn wrap[T: From[int]](seed: T, n: int) -> T:\n    return seed\nfn main():\n    g := wrap[Port]\n    print(wrap(Port(1), 2).v)\nmain()\n",
+        "import From from std.convert\nstruct Port(From[int]) {\n    v: int\n    fn from(x: int) -> Port {\n        return Port(x + 1)\n    }\n}\nfn wrap[T: From[int]](seed: T, n: int) -> T {\n    return seed\n}\nfn main() {\n    g := wrap[Port]\n    print(wrap(Port(1), 2).v)\n}\nmain()\n",
     );
 }
 
@@ -416,7 +416,7 @@ fn witness_only_charged_when_the_body_uses_it_ok() {
 #[test]
 fn witness_type_param_unpinned_at_call_site_rejected() {
     entry_rejects(
-        "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nfn empty[T: Default]() -> T:\n    return T.default()\nfn main():\n    x := empty()\n    print(1)\nmain()\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nfn empty[T: Default]() -> T {\n    return T.default()\n}\nfn main() {\n    x := empty()\n    print(1)\n}\nmain()\n",
         "is not determined here",
     );
 }
@@ -427,7 +427,7 @@ fn witness_type_param_unpinned_at_call_site_rejected() {
 #[test]
 fn witness_bound_without_that_static_method_rejected() {
     entry_rejects(
-        "import Comparable from std.cmp\nfn bad[T: Comparable](x: T) -> int:\n    y := T.empty()\n    return 1\nfn main():\n    print(bad(1))\nmain()\n",
+        "import Comparable from std.cmp\nfn bad[T: Comparable](x: T) -> int {\n    y := T.empty()\n    return 1\n}\nfn main() {\n    print(bad(1))\n}\nmain()\n",
         "no bound on 'T' declares a static method 'empty'",
     );
 }
@@ -439,16 +439,16 @@ fn non_witness_generics_unaffected_by_hidden_param_ok() {
     // A NON-static bound (`Comparable` requires `fn compare(self, ..)`) takes no witness: still
     // callable, still passable as a function VALUE, arity unchanged.
     entry_ok(
-        "import Comparable from std.cmp\nfn biggest[T: Comparable](a: T, b: T) -> T:\n    if a < b:\n        return b\n    return a\nfn apply2(f: fn(int, int) -> int, a: int, b: int) -> int:\n    return f(a, b)\nfn main():\n    print(biggest(3, 7))\n    g := biggest[int]\n    print(apply2(biggest, 4, 1))\nmain()\n",
+        "import Comparable from std.cmp\nfn biggest[T: Comparable](a: T, b: T) -> T {\n    if a < b {\n        return b\n    }\n    return a\n}\nfn apply2(f: fn(int, int) -> int, a: int, b: int) -> int {\n    return f(a, b)\n}\nfn main() {\n    print(biggest(3, 7))\n    g := biggest[int]\n    print(apply2(biggest, 4, 1))\n}\nmain()\n",
     );
     // An UNBOUNDED generic fn is untouched.
     entry_ok(
-        "fn ident[T](x: T) -> T:\n    return x\nfn main():\n    print(ident(\"hi\"))\nmain()\n",
+        "fn ident[T](x: T) -> T {\n    return x\n}\nfn main() {\n    print(ident(\"hi\"))\n}\nmain()\n",
     );
     // A NESTED `fn` sharing a module-level witness fn's name must NOT inherit its arity: only
     // module-level free fns are recorded, so this `reset` stays a plain 1-arg fn.
     entry_ok(
-        "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nfn reset[T: Default](old: T) -> T:\n    return T.default()\nfn shadow() -> int:\n    fn reset(k: int) -> int:\n        return k * 10\n    return reset(4)\nfn main():\n    print(shadow())\n    print(reset(Counter(9)).n)\nmain()\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nfn reset[T: Default](old: T) -> T {\n    return T.default()\n}\nfn shadow() -> int {\n    fn reset(k: int) -> int {\n        return k * 10\n    }\n    return reset(4)\n}\nfn main() {\n    print(shadow())\n    print(reset(Counter(9)).n)\n}\nmain()\n",
     );
 }
 
@@ -464,45 +464,45 @@ fn non_witness_generics_unaffected_by_hidden_param_ok() {
 /// The accepted member-level surface.
 #[test]
 fn witness_member_declared_param_ok() {
-    let head = "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nstruct Tag(Default):\n    s: str\n    fn default() -> Tag:\n        return Tag(\"none\")\n";
+    let head = "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nstruct Tag(Default) {\n    s: str\n    fn default() -> Tag {\n        return Tag(\"none\")\n    }\n}\n";
     // an INSTANCE method declaring its own witnessed `[T]`…
     entry_ok(&format!(
-        "{head}struct Holder:\n    k: int\n    fn make[T: Default](self, old: T) -> T:\n        return T.default()\nfn main():\n    print(Holder(1).make(Counter(9)).n)\n    print(Holder(1).make(Tag(\"x\")).s)\nmain()\n"
+        "{head}struct Holder {{\n    k: int\n    fn make[T: Default](self, old: T) -> T {{\n        return T.default()\n    }}\n}}\nfn main() {{\n    print(Holder(1).make(Counter(9)).n)\n    print(Holder(1).make(Tag(\"x\")).s)\n}}\nmain()\n"
     ));
     // …a STATIC method (no `self`), reached as `Type.method(...)` and with a method turbofish
     entry_ok(&format!(
-        "{head}struct Holder:\n    k: int\n    fn build[T: Default](old: T) -> T:\n        return T.default()\nfn main():\n    print(Holder.build(Counter(9)).n)\n    print(Holder.build[Tag](Tag(\"x\")).s)\nmain()\n"
+        "{head}struct Holder {{\n    k: int\n    fn build[T: Default](old: T) -> T {{\n        return T.default()\n    }}\n}}\nfn main() {{\n    print(Holder.build(Counter(9)).n)\n    print(Holder.build[Tag](Tag(\"x\")).s)\n}}\nmain()\n"
     ));
     // …an ENUM host, both forms
     entry_ok(&format!(
-        "{head}enum Host:\n    One\n    fn make[T: Default](self, old: T) -> T:\n        return T.default()\n    fn build[T: Default](old: T) -> T:\n        return T.default()\nfn main():\n    print(Host.One.make(Counter(9)).n)\n    print(Host.build(Tag(\"x\")).s)\nmain()\n"
+        "{head}enum Host {{\n    One\n    fn make[T: Default](self, old: T) -> T {{\n        return T.default()\n    }}\n    fn build[T: Default](old: T) -> T {{\n        return T.default()\n    }}\n}}\nfn main() {{\n    print(Host.One.make(Counter(9)).n)\n    print(Host.build(Tag(\"x\")).s)\n}}\nmain()\n"
     ));
     // …a GENERIC host: the MEMBER's `[T]` is witnessed, the enclosing `[K]` is not (and needs no
     // witness — nothing constructs through it), incl. the type-level turbofish static spelling.
     entry_ok(&format!(
-        "{head}struct Gen[K]:\n    k: K\n    fn make[T: Default](self, old: T) -> T:\n        return T.default()\n    fn build[T: Default](old: T) -> T:\n        return T.default()\nfn main():\n    print(Gen(7).make(Counter(9)).n)\n    print(Gen[int].build(Tag(\"x\")).s)\nmain()\n"
+        "{head}struct Gen[K] {{\n    k: K\n    fn make[T: Default](self, old: T) -> T {{\n        return T.default()\n    }}\n    fn build[T: Default](old: T) -> T {{\n        return T.default()\n    }}\n}}\nfn main() {{\n    print(Gen(7).make(Counter(9)).n)\n    print(Gen[int].build(Tag(\"x\")).s)\n}}\nmain()\n"
     ));
     // …a witness param that is NOT the leading one: the hidden args are positional and trail the
     // declared ones, so `[A]` (unwitnessed) must not consume `[T]`'s slot.
     entry_ok(&format!(
-        "{head}struct Holder:\n    k: int\n    fn tail[A, T: Default](self, a: A, t: T) -> T:\n        return T.default()\nfn main():\n    print(Holder(1).tail(\"a\", Counter(9)).n)\nmain()\n"
+        "{head}struct Holder {{\n    k: int\n    fn tail[A, T: Default](self, a: A, t: T) -> T {{\n        return T.default()\n    }}\n}}\nfn main() {{\n    print(Holder(1).tail(\"a\", Counter(9)).n)\n}}\nmain()\n"
     ));
     // …a member FORWARDING its own witness into a free generic fn (the charge is a fixpoint over the
     // module's free fns, so it holds with `reset` declared AFTER the struct)
     entry_ok(&format!(
-        "{head}struct Holder:\n    k: int\n    fn fwd[T: Default](self, x: T) -> T:\n        return reset(x)\nfn reset[T: Default](old: T) -> T:\n    return T.default()\nfn main():\n    print(Holder(1).fwd(Counter(9)).n)\nmain()\n"
+        "{head}struct Holder {{\n    k: int\n    fn fwd[T: Default](self, x: T) -> T {{\n        return reset(x)\n    }}\n}}\nfn reset[T: Default](old: T) -> T {{\n    return T.default()\n}}\nfn main() {{\n    print(Holder(1).fwd(Counter(9)).n)\n}}\nmain()\n"
     ));
     // …and ACROSS a module boundary, in every spelling: an imported host with a local witness type,
     // and a local call on an imported type.
     let lib = (
         "lib.chz",
-        "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\nstruct Holder:\n    v: int\n    fn make[T: Default](self, old: T) -> T:\n        return T.default()\n    fn build[T: Default](old: T) -> T:\n        return T.default()\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(7)\n    }\n}\nstruct Holder {\n    v: int\n    fn make[T: Default](self, old: T) -> T {\n        return T.default()\n    }\n    fn build[T: Default](old: T) -> T {\n        return T.default()\n    }\n}\n",
     );
     files_ok(&[
         lib,
         (
             "main.chz",
-            "import lib\nimport Holder, Counter, Default from lib\nstruct Local(Default):\n    k: str\n    fn default() -> Local:\n        return Local(\"loc\")\nfn main():\n    print(lib.Holder(1).make(lib.Counter(9)).n)\n    print(lib.Holder(1).make(Local(\"x\")).k)\n    print(lib.Holder.build(Local(\"x\")).k)\n    print(Holder(2).make(Counter(1)).n)\n    print(Holder.build(Local(\"y\")).k)\nmain()\n",
+            "import lib\nimport Holder, Counter, Default from lib\nstruct Local(Default) {\n    k: str\n    fn default() -> Local {\n        return Local(\"loc\")\n    }\n}\nfn main() {\n    print(lib.Holder(1).make(lib.Counter(9)).n)\n    print(lib.Holder(1).make(Local(\"x\")).k)\n    print(lib.Holder.build(Local(\"x\")).k)\n    print(Holder(2).make(Counter(1)).n)\n    print(Holder.build(Local(\"y\")).k)\n}\nmain()\n",
         ),
     ]);
 }
@@ -512,24 +512,24 @@ fn witness_member_declared_param_ok() {
 /// missing case — so the message says that and names the member-level form as the way out.
 #[test]
 fn witness_enclosing_type_param_rejected() {
-    let head = "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n";
+    let head = "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\n";
     let needle = "is a type parameter of the enclosing type";
     entry_rejects(
         &format!(
-            "{head}struct Bx[T: Default]:\n    v: int\n    fn get(self) -> T:\n        return T.default()\nfn main():\n    print(1)\nmain()\n"
+            "{head}struct Bx[T: Default] {{\n    v: int\n    fn get(self) -> T {{\n        return T.default()\n    }}\n}}\nfn main() {{\n    print(1)\n}}\nmain()\n"
         ),
         needle,
     );
     entry_rejects(
         &format!(
-            "{head}enum Eb[T: Default]:\n    One\n    fn get(self) -> T:\n        return T.default()\nfn main():\n    print(1)\nmain()\n"
+            "{head}enum Eb[T: Default] {{\n    One\n    fn get(self) -> T {{\n        return T.default()\n    }}\n}}\nfn main() {{\n    print(1)\n}}\nmain()\n"
         ),
         needle,
     );
     // the message must point at the member-level form, which is the supported one
     entry_rejects(
         &format!(
-            "{head}struct Bx[T: Default]:\n    v: int\n    fn get(self) -> T:\n        return T.default()\nfn main():\n    print(1)\nmain()\n"
+            "{head}struct Bx[T: Default] {{\n    v: int\n    fn get(self) -> T {{\n        return T.default()\n    }}\n}}\nfn main() {{\n    print(1)\n}}\nmain()\n"
         ),
         "Declare the type parameter on the MEMBER instead",
     );
@@ -540,13 +540,13 @@ fn witness_enclosing_type_param_rejected() {
 /// member would be exactly the read that cannot be lowered.
 #[test]
 fn witness_member_as_value_rejected() {
-    let head = "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nstruct Holder:\n    k: int\n    fn make[T: Default](self, old: T) -> T:\n        return T.default()\n    fn build[T: Default](old: T) -> T:\n        return T.default()\n";
+    let head = "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nstruct Holder {\n    k: int\n    fn make[T: Default](self, old: T) -> T {\n        return T.default()\n    }\n    fn build[T: Default](old: T) -> T {\n        return T.default()\n    }\n}\n";
     entry_rejects(
-        &format!("{head}fn main():\n    g := Holder(1).make\n    print(1)\nmain()\n"),
+        &format!("{head}fn main() {{\n    g := Holder(1).make\n    print(1)\n}}\nmain()\n"),
         "a bound method is not a value",
     );
     entry_rejects(
-        &format!("{head}fn main():\n    g := Holder.build\n    print(1)\nmain()\n"),
+        &format!("{head}fn main() {{\n    g := Holder.build\n    print(1)\n}}\nmain()\n"),
         "'Holder.build' cannot be used as a function value",
     );
 }
@@ -560,16 +560,16 @@ fn witness_member_as_value_rejected() {
 /// `vm::tests::a_static_method_head_is_a_spawn_or_defer_target_runs`.)
 #[test]
 fn witness_member_is_a_spawn_or_defer_target_ok() {
-    let head = "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nstruct Holder:\n    k: int\n    fn make[T: Default](self, old: T) -> T:\n        return T.default()\n    fn build[T: Default](old: T) -> T:\n        return T.default()\nfn sink(c: Counter) -> int:\n    return c.n\n";
+    let head = "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nstruct Holder {\n    k: int\n    fn make[T: Default](self, old: T) -> T {\n        return T.default()\n    }\n    fn build[T: Default](old: T) -> T {\n        return T.default()\n    }\n}\nfn sink(c: Counter) -> int {\n    return c.n\n}\n";
     entry_ok(&format!(
-        "{head}fn main():\n    h := Holder(1)\n    c := Counter(9)\n    parallel:\n        spawn h.make(c)\nmain()\n"
+        "{head}fn main() {{\n    h := Holder(1)\n    c := Counter(9)\n    parallel {{\n        spawn h.make(c)\n    }}\n}}\nmain()\n"
     ));
     entry_ok(&format!(
-        "{head}fn main():\n    h := Holder(1)\n    c := Counter(9)\n    defer h.make(c)\n    print(1)\nmain()\n"
+        "{head}fn main() {{\n    h := Holder(1)\n    c := Counter(9)\n    defer h.make(c)\n    print(1)\n}}\nmain()\n"
     ));
     // the ARGUMENT position is untouched — the witness call runs before the task/deferral exists
     entry_ok(&format!(
-        "{head}fn main():\n    h := Holder(1)\n    c := Counter(9)\n    defer print(h.make(c).n)\n    parallel:\n        spawn sink(h.make(c))\nmain()\n"
+        "{head}fn main() {{\n    h := Holder(1)\n    c := Counter(9)\n    defer print(h.make(c).n)\n    parallel {{\n        spawn sink(h.make(c))\n    }}\n}}\nmain()\n"
     ));
     // …and so is the HEAD LINK of a chained VALUE call target (`defer f(a)(b)`): `parse_postfix`
     // gives the outer link the head's span, so keying the refusal on the call span alone rejected a
@@ -577,13 +577,13 @@ fn witness_member_is_a_spawn_or_defer_target_ok() {
     // is the already-computed function value, which needs no witness). Both statements, and the
     // member spelling of the head.
     entry_ok(&format!(
-        "{head}fn mk[T: Default](old: T) -> fn(int) -> int:\n    y := T.default()\n    return fn(k: int) -> int: k\nfn main():\n    defer mk(Counter(1))(5)\n    print(1)\nmain()\n"
+        "{head}fn mk[T: Default](old: T) -> fn(int) -> int {{\n    y := T.default()\n    return fn(k: int) -> int: k\n}}\nfn main() {{\n    defer mk(Counter(1))(5)\n    print(1)\n}}\nmain()\n"
     ));
     entry_ok(&format!(
-        "{head}fn mk[T: Default](old: T) -> fn(int) -> int:\n    y := T.default()\n    return fn(k: int) -> int: k\nfn main():\n    parallel:\n        spawn mk(Counter(1))(5)\nmain()\n"
+        "{head}fn mk[T: Default](old: T) -> fn(int) -> int {{\n    y := T.default()\n    return fn(k: int) -> int: k\n}}\nfn main() {{\n    parallel {{\n        spawn mk(Counter(1))(5)\n    }}\n}}\nmain()\n"
     ));
     entry_ok(&format!(
-        "{head}struct W:\n    k: int\n    fn mk[T: Default](self, old: T) -> fn(int) -> int:\n        y := T.default()\n        return fn(k: int) -> int: k\nfn main():\n    defer W(1).mk(Counter(1))(5)\n    print(1)\nmain()\n"
+        "{head}struct W {{\n    k: int\n    fn mk[T: Default](self, old: T) -> fn(int) -> int {{\n        y := T.default()\n        return fn(k: int) -> int: k\n    }}\n}}\nfn main() {{\n    defer W(1).mk(Counter(1))(5)\n    print(1)\n}}\nmain()\n"
     ));
 }
 
@@ -595,59 +595,59 @@ fn witness_member_is_a_spawn_or_defer_target_ok() {
 /// argument(s), got 1", or a witness slot read off an operand).
 #[test]
 fn witness_member_not_reachable_by_fixed_arity_dispatch_rejected() {
-    let head = "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n";
+    let head = "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\n";
     // a protocol requirement: the witness-taking method does not satisfy it
     entry_rejects(
         &format!(
-            "{head}protocol Maker:\n    fn shape(self, x: int) -> int\nstruct M:\n    v: int\n    fn shape[T: Default](self, x: int) -> int:\n        c := T.default()\n        return x\nfn use(m: Maker) -> int:\n    return m.shape(1)\nfn main():\n    print(use(M(1)))\nmain()\n"
+            "{head}protocol Maker {{\n    fn shape(self, x: int) -> int\n}}\nstruct M {{\n    v: int\n    fn shape[T: Default](self, x: int) -> int {{\n        c := T.default()\n        return x\n    }}\n}}\nfn use(m: Maker) -> int {{\n    return m.shape(1)\n}}\nfn main() {{\n    print(use(M(1)))\n}}\nmain()\n"
         ),
         "expected Maker, found M",
     );
     // the structural iterator protocol — `for` drives `next(self)` with no room for a witness
     entry_rejects(
         &format!(
-            "{head}struct It:\n    n: int\n    fn next[T: Default](self) -> int?:\n        c := T.default()\n        return None\nfn main():\n    for x in It(1):\n        print(x)\nmain()\n"
+            "{head}struct It {{\n    n: int\n    fn next[T: Default](self) -> int? {{\n        c := T.default()\n        return None\n    }}\n}}\nfn main() {{\n    for x in It(1) {{\n        print(x)\n    }}\n}}\nmain()\n"
         ),
         "cannot iterate over It",
     );
     // …and the index / contains / slice ones
     entry_rejects(
         &format!(
-            "{head}struct S:\n    n: int\n    fn index[T: Default](self, k: int) -> int:\n        c := T.default()\n        return k\nfn main():\n    print(S(1)[0])\nmain()\n"
+            "{head}struct S {{\n    n: int\n    fn index[T: Default](self, k: int) -> int {{\n        c := T.default()\n        return k\n    }}\n}}\nfn main() {{\n    print(S(1)[0])\n}}\nmain()\n"
         ),
         "cannot index into S",
     );
     entry_rejects(
         &format!(
-            "{head}struct S:\n    n: int\n    fn contains[T: Default](self, x: int) -> bool:\n        c := T.default()\n        return true\nfn main():\n    print(0 in S(1))\nmain()\n"
+            "{head}struct S {{\n    n: int\n    fn contains[T: Default](self, x: int) -> bool {{\n        c := T.default()\n        return true\n    }}\n}}\nfn main() {{\n    print(0 in S(1))\n}}\nmain()\n"
         ),
         "cannot use `in` on S",
     );
     entry_rejects(
         &format!(
-            "{head}struct S:\n    n: int\n    fn slice[T: Default](self, a: int?, b: int?, c: int?) -> int:\n        x := T.default()\n        return 1\nfn main():\n    print(S(1)[0..1])\nmain()\n"
+            "{head}struct S {{\n    n: int\n    fn slice[T: Default](self, a: int?, b: int?, c: int?) -> int {{\n        x := T.default()\n        return 1\n    }}\n}}\nfn main() {{\n    print(S(1)[0..1])\n}}\nmain()\n"
         ),
         "cannot slice S",
     );
     // a witness-taking `eq` is not the `Eq` hook (TICKET-250): an ordinary method, and `==` stays
     // structural, so no operand is ever read as the type key
     entry_ok(&format!(
-        "{head}struct S:\n    n: int\n    fn eq[T: Default](self, o: S) -> bool:\n        c := T.default()\n        return true\nfn main():\n    print(S(1) == S(2))\nmain()\n"
+        "{head}struct S {{\n    n: int\n    fn eq[T: Default](self, o: S) -> bool {{\n        c := T.default()\n        return true\n    }}\n}}\nfn main() {{\n    print(S(1) == S(2))\n}}\nmain()\n"
     ));
     // the test runner (a free `test fn`, a suite `test fn`, and a lifecycle hook)
     entry_rejects(
-        &format!("{head}test fn t[T: Default]():\n    c := T.default()\n    assert true\n"),
+        &format!("{head}test fn t[T: Default]() {{\n    c := T.default()\n    assert true\n}}\n"),
         "invoked by the test runner",
     );
     entry_rejects(
         &format!(
-            "{head}struct Suite:\n    v: int = 0\n    test fn t[T: Default](self):\n        c := T.default()\n        assert true\n"
+            "{head}struct Suite {{\n    v: int = 0\n    test fn t[T: Default](self) {{\n        c := T.default()\n        assert true\n    }}\n}}\n"
         ),
         "invoked by the test runner",
     );
     entry_rejects(
         &format!(
-            "{head}struct Suite:\n    v: int = 0\n    fn before_each[T: Default](self):\n        c := T.default()\n    test fn t(self):\n        assert true\n"
+            "{head}struct Suite {{\n    v: int = 0\n    fn before_each[T: Default](self) {{\n        c := T.default()\n    }}\n    test fn t(self) {{\n        assert true\n    }}\n}}\n"
         ),
         "invoked by the test runner",
     );
@@ -664,36 +664,36 @@ fn witness_member_not_reachable_by_fixed_arity_dispatch_rejected() {
 
 /// The head every forwarding test shares: a static-requirement protocol, two hosts, and the leaf
 /// generic that actually constructs.
-const FWD_HEAD: &str = "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nstruct Tag(Default):\n    s: str\n    fn default() -> Tag:\n        return Tag(\"none\")\nfn reset[T: Default](old: T) -> T:\n    return T.default()\n";
+const FWD_HEAD: &str = "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nstruct Tag(Default) {\n    s: str\n    fn default() -> Tag {\n        return Tag(\"none\")\n    }\n}\nfn reset[T: Default](old: T) -> T {\n    return T.default()\n}\n";
 
 /// The accepted forwarding surface. Each of these also RUNS in the `.chz` suite.
 #[test]
 fn witness_forwarding_accepted_shapes_ok() {
     // the driver shape — a forward NESTED inside another forward
     entry_ok(&format!(
-        "{FWD_HEAD}fn twice[U: Default](x: U) -> U:\n    return reset(reset(x))\nfn main():\n    print(twice(Counter(9)).n)\nmain()\n"
+        "{FWD_HEAD}fn twice[U: Default](x: U) -> U {{\n    return reset(reset(x))\n}}\nfn main() {{\n    print(twice(Counter(9)).n)\n}}\nmain()\n"
     ));
     // TRANSITIVE, three levels, with the leaf declared LAST — the charge must be a fixpoint over
     // the module, not a source-order sweep.
     entry_ok(&format!(
-        "{FWD_HEAD}fn lvl1[T: Default](x: T) -> T:\n    return lvl2(x)\nfn lvl2[T: Default](x: T) -> T:\n    return lvl3(x)\nfn lvl3[T: Default](x: T) -> T:\n    return T.default()\nfn main():\n    print(lvl1(Counter(1)).n)\nmain()\n"
+        "{FWD_HEAD}fn lvl1[T: Default](x: T) -> T {{\n    return lvl2(x)\n}}\nfn lvl2[T: Default](x: T) -> T {{\n    return lvl3(x)\n}}\nfn lvl3[T: Default](x: T) -> T {{\n    return T.default()\n}}\nfn main() {{\n    print(lvl1(Counter(1)).n)\n}}\nmain()\n"
     ));
     // TWO type params, forwarding the SECOND one — the hidden args are positional, so slot order
     // (declaration order) has to survive.
     entry_ok(&format!(
-        "{FWD_HEAD}fn second[T: Default, U: Default](a: T, b: U) -> U:\n    return reset(b)\nfn main():\n    print(second(Counter(1), Tag(\"x\")).s)\nmain()\n"
+        "{FWD_HEAD}fn second[T: Default, U: Default](a: T, b: U) -> U {{\n    return reset(b)\n}}\nfn main() {{\n    print(second(Counter(1), Tag(\"x\")).s)\n}}\nmain()\n"
     ));
     // a forwarding call whose callee ALSO takes real value args: the hidden witness stays LAST
     entry_ok(&format!(
-        "{FWD_HEAD}fn mk[T: Default](seed: T, n: int) -> T:\n    return T.default()\nfn mk_fwd[T: Default](seed: T, n: int) -> T:\n    return mk(seed, n + 1)\nfn main():\n    print(mk_fwd(Counter(1), 2).n)\nmain()\n"
+        "{FWD_HEAD}fn mk[T: Default](seed: T, n: int) -> T {{\n    return T.default()\n}}\nfn mk_fwd[T: Default](seed: T, n: int) -> T {{\n    return mk(seed, n + 1)\n}}\nfn main() {{\n    print(mk_fwd(Counter(1), 2).n)\n}}\nmain()\n"
     ));
     // RECURSION — a fn forwarding its own witness to ITSELF
     entry_ok(&format!(
-        "{FWD_HEAD}fn rec[T: Default](x: T, n: int) -> T:\n    if n <= 0:\n        return T.default()\n    return rec(x, n - 1)\nfn main():\n    print(rec(Counter(1), 3).n)\nmain()\n"
+        "{FWD_HEAD}fn rec[T: Default](x: T, n: int) -> T {{\n    if n <= 0 {{\n        return T.default()\n    }}\n    return rec(x, n - 1)\n}}\nfn main() {{\n    print(rec(Counter(1), 3).n)\n}}\nmain()\n"
     ));
     // MUTUAL recursion between two forwarding fns (the fixpoint's other direction)
     entry_ok(&format!(
-        "{FWD_HEAD}fn ping[T: Default](x: T, n: int) -> T:\n    if n <= 0:\n        return reset(x)\n    return pong(x, n - 1)\nfn pong[T: Default](x: T, n: int) -> T:\n    return ping(x, n - 1)\nfn main():\n    print(ping(Counter(1), 3).n)\nmain()\n"
+        "{FWD_HEAD}fn ping[T: Default](x: T, n: int) -> T {{\n    if n <= 0 {{\n        return reset(x)\n    }}\n    return pong(x, n - 1)\n}}\nfn pong[T: Default](x: T, n: int) -> T {{\n    return ping(x, n - 1)\n}}\nfn main() {{\n    print(ping(Counter(1), 3).n)\n}}\nmain()\n"
     ));
 }
 
@@ -705,24 +705,24 @@ fn witness_forwarding_accepted_shapes_ok() {
 fn witness_forwarding_from_a_nested_body_ok() {
     // a closure body — the escaping spelling, so the forward runs after the defining frame is gone
     entry_ok(&format!(
-        "{FWD_HEAD}fn go[T: Default](x: T) -> fn() -> T:\n    return fn(): reset(x)\nfn main():\n    print(go(Counter(1))().n)\nmain()\n"
+        "{FWD_HEAD}fn go[T: Default](x: T) -> fn() -> T {{\n    return fn(): reset(x)\n}}\nfn main() {{\n    print(go(Counter(1))().n)\n}}\nmain()\n"
     ));
     // a `spawn:` block
     entry_ok(&format!(
-        "{FWD_HEAD}fn go[T: Default](x: T) -> int:\n    parallel:\n        spawn:\n            y := reset(x)\n    return 1\nfn main():\n    print(go(Counter(1)))\nmain()\n"
+        "{FWD_HEAD}fn go[T: Default](x: T) -> int {{\n    parallel {{\n        spawn {{\n            y := reset(x)\n        }}\n    }}\n    return 1\n}}\nfn main() {{\n    print(go(Counter(1)))\n}}\nmain()\n"
     ));
     // a `defer:` block
     entry_ok(&format!(
-        "{FWD_HEAD}fn go[T: Default](x: T) -> int:\n    defer:\n        y := reset(x)\n    return 1\nfn main():\n    print(go(Counter(1)))\nmain()\n"
+        "{FWD_HEAD}fn go[T: Default](x: T) -> int {{\n    defer {{\n        y := reset(x)\n    }}\n    return 1\n}}\nfn main() {{\n    print(go(Counter(1)))\n}}\nmain()\n"
     ));
     // a nested `fn`
     entry_ok(&format!(
-        "{FWD_HEAD}fn go[T: Default](x: T) -> T:\n    fn inner(y: T) -> T:\n        return reset(y)\n    return inner(x)\nfn main():\n    print(go(Counter(1)).n)\nmain()\n"
+        "{FWD_HEAD}fn go[T: Default](x: T) -> T {{\n    fn inner(y: T) -> T {{\n        return reset(y)\n    }}\n    return inner(x)\n}}\nfn main() {{\n    print(go(Counter(1)).n)\n}}\nmain()\n"
     ));
     // a METHOD's OWN type param forwards fine (Task 5): the hidden argument rides on the method's
     // frame exactly as on a free fn's — pinned in `witness_member_declared_param_ok`.
     entry_ok(&format!(
-        "{FWD_HEAD}struct Holder:\n    k: int\n    fn go[T: Default](self, x: T) -> T:\n        return reset(x)\nfn main():\n    print(Holder(1).go(Counter(2)).n)\nmain()\n"
+        "{FWD_HEAD}struct Holder {{\n    k: int\n    fn go[T: Default](self, x: T) -> T {{\n        return reset(x)\n    }}\n}}\nfn main() {{\n    print(Holder(1).go(Counter(2)).n)\n}}\nmain()\n"
     ));
 }
 
@@ -736,13 +736,13 @@ fn witness_forwarding_of_an_enclosing_type_param_rejected() {
     let needle = "A type parameter of an enclosing TYPE";
     entry_rejects(
         &format!(
-            "{FWD_HEAD}struct Bx[T: Default]:\n    v: T\n    fn go(self) -> T:\n        return reset(self.v)\nfn main():\n    print(1)\nmain()\n"
+            "{FWD_HEAD}struct Bx[T: Default] {{\n    v: T\n    fn go(self) -> T {{\n        return reset(self.v)\n    }}\n}}\nfn main() {{\n    print(1)\n}}\nmain()\n"
         ),
         needle,
     );
     entry_rejects(
         &format!(
-            "{FWD_HEAD}struct Bx[T: Default]:\n    v: T\n    fn go(self) -> T:\n        f := fn() -> T: reset(self.v)\n        return f()\nfn main():\n    print(1)\nmain()\n"
+            "{FWD_HEAD}struct Bx[T: Default] {{\n    v: T\n    fn go(self) -> T {{\n        f := fn() -> T: reset(self.v)\n        return f()\n    }}\n}}\nfn main() {{\n    print(1)\n}}\nmain()\n"
         ),
         needle,
     );
@@ -754,7 +754,7 @@ fn witness_forwarding_of_an_enclosing_type_param_rejected() {
 fn witness_forwarding_unbounded_param_rejected() {
     entry_rejects(
         &format!(
-            "{FWD_HEAD}fn g[U](x: U) -> U:\n    return reset(x)\nfn main():\n    print(g(Counter(1)).n)\nmain()\n"
+            "{FWD_HEAD}fn g[U](x: U) -> U {{\n    return reset(x)\n}}\nfn main() {{\n    print(g(Counter(1)).n)\n}}\nmain()\n"
         ),
         "does not satisfy",
     );
@@ -765,13 +765,13 @@ fn witness_forwarding_unbounded_param_rejected() {
 /// charge genuinely costs (a value erases the very type the witness names).
 #[test]
 fn witness_forwarding_fn_loses_the_value_position_rejected() {
-    let head = format!("{FWD_HEAD}fn fwd[T: Default](x: T) -> T:\n    return reset(x)\n");
+    let head = format!("{FWD_HEAD}fn fwd[T: Default](x: T) -> T {{\n    return reset(x)\n}}\n");
     entry_rejects(
-        &format!("{head}fn main():\n    g := fwd\n    print(1)\nmain()\n"),
+        &format!("{head}fn main() {{\n    g := fwd\n    print(1)\n}}\nmain()\n"),
         "cannot be used as a function value",
     );
     entry_rejects(
-        &format!("{head}fn main():\n    g := fwd[Counter]\n    print(1)\nmain()\n"),
+        &format!("{head}fn main() {{\n    g := fwd[Counter]\n    print(1)\n}}\nmain()\n"),
         "cannot be used as a function value",
     );
     // …but a CALL across a module boundary keeps working (Task 3): the caller pushes the witness at
@@ -779,11 +779,11 @@ fn witness_forwarding_fn_loses_the_value_position_rejected() {
     files_ok(&[
         (
             "lib.chz",
-            &format!("{FWD_HEAD}fn fwd[T: Default](x: T) -> T:\n    return reset(x)\n"),
+            &format!("{FWD_HEAD}fn fwd[T: Default](x: T) -> T {{\n    return reset(x)\n}}\n"),
         ),
         (
             "main.chz",
-            "import lib\nfn main():\n    print(lib.fwd(lib.Counter(9)).n)\nmain()\n",
+            "import lib\nfn main() {\n    print(lib.fwd(lib.Counter(9)).n)\n}\nmain()\n",
         ),
     ]);
 }
@@ -793,12 +793,12 @@ fn witness_forwarding_fn_loses_the_value_position_rejected() {
 /// walled there.
 #[test]
 fn witness_forwarding_fn_keeps_the_spawn_and_defer_positions_ok() {
-    let head = format!("{FWD_HEAD}fn fwd[T: Default](x: T) -> T:\n    return reset(x)\n");
+    let head = format!("{FWD_HEAD}fn fwd[T: Default](x: T) -> T {{\n    return reset(x)\n}}\n");
     entry_ok(&format!(
-        "{head}fn main():\n    c := Counter(9)\n    parallel:\n        spawn fwd(c)\nmain()\n"
+        "{head}fn main() {{\n    c := Counter(9)\n    parallel {{\n        spawn fwd(c)\n    }}\n}}\nmain()\n"
     ));
     entry_ok(&format!(
-        "{head}fn main():\n    c := Counter(9)\n    defer fwd(c)\n    print(1)\nmain()\n"
+        "{head}fn main() {{\n    c := Counter(9)\n    defer fwd(c)\n    print(1)\n}}\nmain()\n"
     ));
 }
 
@@ -812,15 +812,15 @@ fn witness_forwarding_does_not_overcharge_ok() {
     // `T`/`U` occur in NO parameter type and NO return type, so nothing at a call site can bind
     // them — charging one would make every call fail "is not determined here".
     entry_ok(&format!(
-        "{FWD_HEAD}fn note[T: Default]() -> str:\n    c := reset(Counter(1))\n    return \"hi{{c.n}}\"\nfn main():\n    print(note())\nmain()\n"
+        "{FWD_HEAD}fn note[T: Default]() -> str {{\n    c := reset(Counter(1))\n    return \"hi{{c.n}}\"\n}}\nfn main() {{\n    print(note())\n}}\nmain()\n"
     ));
     entry_ok(&format!(
-        "{FWD_HEAD}fn helper[T: Default, U: Default](x: T) -> int:\n    c := reset(Counter(1))\n    return c.n\nfn main():\n    print(helper(Counter(5)))\nmain()\n"
+        "{FWD_HEAD}fn helper[T: Default, U: Default](x: T) -> int {{\n    c := reset(Counter(1))\n    return c.n\n}}\nfn main() {{\n    print(helper(Counter(5)))\n}}\nmain()\n"
     ));
     // a PARAM named `reset` shadows the module-level `reset`, so this body forwards nothing and
     // keeps its value position.
     entry_ok(&format!(
-        "{FWD_HEAD}fn label[T: Default](x: T, reset: int) -> int:\n    return reset + 1\nfn main():\n    g := label[Counter]\n    print(label(Counter(1), 2))\nmain()\n"
+        "{FWD_HEAD}fn label[T: Default](x: T, reset: int) -> int {{\n    return reset + 1\n}}\nfn main() {{\n    g := label[Counter]\n    print(label(Counter(1), 2))\n}}\nmain()\n"
     ));
 }
 
@@ -834,29 +834,29 @@ fn witness_forwarding_does_not_overcharge_ok() {
 fn witness_member_forward_on_a_builtin_receiver_does_not_charge_ok() {
     // the filed repro: a `List[T]` sink taking the fn's own `T`
     entry_ok(&format!(
-        "{FWD_HEAD}fn label[T: Default](x: T, sink: List[T]) -> int:\n    sink.push(x)\n    return sink.len()\nfn main():\n    g := label[Counter]\n    print(label(Counter(1), []))\nmain()\n"
+        "{FWD_HEAD}fn label[T: Default](x: T, sink: List[T]) -> int {{\n    sink.push(x)\n    return sink.len()\n}}\nfn main() {{\n    g := label[Counter]\n    print(label(Counter(1), []))\n}}\nmain()\n"
     ));
     // …the same shape through a `Map`, a `Set` and an `Option` — and through a turbofish-free
     // nested argument (`xs[0]`), which the ident walk reads at any depth
     entry_ok(&format!(
-        "{FWD_HEAD}fn label[T: Default](x: T, m: Map[str, T]) -> int:\n    m.update({{\"a\": x}})\n    return m.len()\nfn main():\n    g := label[Counter]\n    print(label(Counter(1), {{}}))\nmain()\n"
+        "{FWD_HEAD}fn label[T: Default](x: T, m: Map[str, T]) -> int {{\n    m.update({{\"a\": x}})\n    return m.len()\n}}\nfn main() {{\n    g := label[Counter]\n    print(label(Counter(1), {{}}))\n}}\nmain()\n"
     ));
     entry_ok(&format!(
-        "{FWD_HEAD}fn label[T: Default](x: T, xs: List[T]) -> int:\n    xs.insert(0, x)\n    return xs.len()\nfn main():\n    g := label[Counter]\n    print(label(Counter(1), []))\nmain()\n"
+        "{FWD_HEAD}fn label[T: Default](x: T, xs: List[T]) -> int {{\n    xs.insert(0, x)\n    return xs.len()\n}}\nfn main() {{\n    g := label[Counter]\n    print(label(Counter(1), []))\n}}\nmain()\n"
     ));
     entry_ok(&format!(
-        "{FWD_HEAD}fn label[T: Default](xs: List[T], sink: List[T]) -> int:\n    sink.push(xs[0])\n    return sink.len()\nfn main():\n    g := label[Counter]\n    print(label([Counter(1)], []))\nmain()\n"
+        "{FWD_HEAD}fn label[T: Default](xs: List[T], sink: List[T]) -> int {{\n    sink.push(xs[0])\n    return sink.len()\n}}\nfn main() {{\n    g := label[Counter]\n    print(label([Counter(1)], []))\n}}\nmain()\n"
     ));
     // …and the caller that FORWARDS its own `T` into such a fn is uncharged too — the charge used to
     // propagate one call further out.
     entry_ok(&format!(
-        "{FWD_HEAD}fn label[T: Default](x: T, sink: List[T]) -> int:\n    sink.push(x)\n    return sink.len()\nfn outer[T: Default](x: T) -> int:\n    return label(x, [])\nfn main():\n    g := outer[Counter]\n    print(outer(Counter(1)))\nmain()\n"
+        "{FWD_HEAD}fn label[T: Default](x: T, sink: List[T]) -> int {{\n    sink.push(x)\n    return sink.len()\n}}\nfn outer[T: Default](x: T) -> int {{\n    return label(x, [])\n}}\nfn main() {{\n    g := outer[Counter]\n    print(outer(Counter(1)))\n}}\nmain()\n"
     ));
     // NON-REGRESSION, the unsafe direction: once a USER type really declares a witness-taking
     // `push`, the identical body charges again and loses the value position.
     entry_rejects(
         &format!(
-            "{FWD_HEAD}struct Sink:\n    v: int\n    fn push[U: Default](self, old: U) -> U:\n        return U.default()\nfn label[T: Default](x: T, sink: List[T]) -> int:\n    sink.push(x)\n    return sink.len()\nfn main():\n    g := label\n    print(1)\nmain()\n"
+            "{FWD_HEAD}struct Sink {{\n    v: int\n    fn push[U: Default](self, old: U) -> U {{\n        return U.default()\n    }}\n}}\nfn label[T: Default](x: T, sink: List[T]) -> int {{\n    sink.push(x)\n    return sink.len()\n}}\nfn main() {{\n    g := label\n    print(1)\n}}\nmain()\n"
         ),
         "cannot be used as a function value",
     );
@@ -873,11 +873,11 @@ fn witness_member_forward_on_a_builtin_receiver_does_not_charge_ok() {
 fn witness_call_at_an_interpolation_fragment_root_ok() {
     // the CONCRETE witness (the pre-existing hole)…
     entry_ok(&format!(
-        "{FWD_HEAD}fn main():\n    c := Counter(9)\n    print(\"{{reset(c)}}\")\nmain()\n"
+        "{FWD_HEAD}fn main() {{\n    c := Counter(9)\n    print(\"{{reset(c)}}\")\n}}\nmain()\n"
     ));
     // …and the FORWARDED one, which reaches the same key
     entry_ok(&format!(
-        "{FWD_HEAD}fn fwd[T: Default](x: T) -> str:\n    return \"{{reset(x)}}\"\nfn main():\n    print(fwd(Tag(\"hi\")))\nmain()\n"
+        "{FWD_HEAD}fn fwd[T: Default](x: T) -> str {{\n    return \"{{reset(x)}}\"\n}}\nfn main() {{\n    print(fwd(Tag(\"hi\")))\n}}\nmain()\n"
     ));
 }
 
@@ -895,15 +895,15 @@ fn witness_nested_call_links_do_not_alias_ok() {
     // second call's entry overwrite the first's, so call 1 would dispatch `default` on `Wrap` — which has none — and the
     // green check would become a hard runtime fault.
     entry_ok(&format!(
-        "{FWD_HEAD}protocol Conv:\n    fn conv(x: int) -> Self\nstruct Wrap(Conv):\n    v: int\n    fn conv(x: int) -> Wrap:\n        return Wrap(x)\nfn to_wrap[T: Default](x: T) -> Wrap:\n    return Wrap(1)\nfn from_wrap[U: Conv](x: U) -> U:\n    return U.conv(1)\nfn main():\n    print(from_wrap(to_wrap(Counter(1))).v)\nmain()\n"
+        "{FWD_HEAD}protocol Conv {{\n    fn conv(x: int) -> Self\n}}\nstruct Wrap(Conv) {{\n    v: int\n    fn conv(x: int) -> Wrap {{\n        return Wrap(x)\n    }}\n}}\nfn to_wrap[T: Default](x: T) -> Wrap {{\n    return Wrap(1)\n}}\nfn from_wrap[U: Conv](x: U) -> U {{\n    return U.conv(1)\n}}\nfn main() {{\n    print(from_wrap(to_wrap(Counter(1))).v)\n}}\nmain()\n"
     ));
     // the same callee twice — one NAME, two distinct callee TOKENS
     entry_ok(&format!(
-        "{FWD_HEAD}fn main():\n    print(reset(reset(Counter(1))).n)\nmain()\n"
+        "{FWD_HEAD}fn main() {{\n    print(reset(reset(Counter(1))).n)\n}}\nmain()\n"
     ));
     // …and a nested call that is an interpolation fragment's root
     entry_ok(&format!(
-        "{FWD_HEAD}fn main():\n    print(\"{{reset(reset(Counter(1)))}}\")\nmain()\n"
+        "{FWD_HEAD}fn main() {{\n    print(\"{{reset(reset(Counter(1)))}}\")\n}}\nmain()\n"
     ));
 }
 
@@ -917,7 +917,7 @@ fn witness_nested_call_links_do_not_alias_ok() {
 /// shape the module half of the forwarding charge has to tell apart.
 const WITNESS_LIB: (&str, &str) = (
     "lib.chz",
-    "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nfn mk[T: Default](x: T) -> T:\n    return T.default()\nfn name(n: int) -> str:\n    return \"n\"\n",
+    "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nfn mk[T: Default](x: T) -> T {\n    return T.default()\n}\nfn name(n: int) -> str {\n    return \"n\"\n}\n",
 );
 
 /// D — merely NAMING an imported module must not charge a witness. The module half of the forwarding
@@ -931,7 +931,7 @@ fn witness_forwarding_naming_a_module_does_not_charge_ok() {
         WITNESS_LIB,
         (
             "main.chz",
-            "import lib\nprotocol Mk:\n    fn mk_it() -> Self\nstruct Q(Mk):\n    v: int\n    fn mk_it() -> Q:\n        return Q(1)\nfn label[T: Mk](x: T) -> str:\n    return lib.name(1)\nfn apply(f: fn(Q) -> str, q: Q) -> str:\n    return f(q)\nfn main():\n    print(apply(label, Q(2)))\n    defer label(Q(3))\nmain()\n",
+            "import lib\nprotocol Mk {\n    fn mk_it() -> Self\n}\nstruct Q(Mk) {\n    v: int\n    fn mk_it() -> Q {\n        return Q(1)\n    }\n}\nfn label[T: Mk](x: T) -> str {\n    return lib.name(1)\n}\nfn apply(f: fn(Q) -> str, q: Q) -> str {\n    return f(q)\n}\nfn main() {\n    print(apply(label, Q(2)))\n    defer label(Q(3))\n}\nmain()\n",
         ),
     ]);
 }
@@ -944,7 +944,7 @@ fn witness_forwarding_into_an_imported_callee_ok() {
         WITNESS_LIB,
         (
             "main.chz",
-            "import lib\nimport lib as alias\nimport mk, Default from lib\nfn qfwd[T: Default](x: T) -> T:\n    return lib.mk(x)\nfn afwd[T: Default](x: T) -> T:\n    return alias.mk(x)\nfn bfwd[T: Default](x: T) -> T:\n    return mk(x)\nfn main():\n    print(qfwd(lib.Counter(1)).n)\n    print(afwd(lib.Counter(1)).n)\n    print(bfwd(lib.Counter(1)).n)\nmain()\n",
+            "import lib\nimport lib as alias\nimport mk, Default from lib\nfn qfwd[T: Default](x: T) -> T {\n    return lib.mk(x)\n}\nfn afwd[T: Default](x: T) -> T {\n    return alias.mk(x)\n}\nfn bfwd[T: Default](x: T) -> T {\n    return mk(x)\n}\nfn main() {\n    print(qfwd(lib.Counter(1)).n)\n    print(afwd(lib.Counter(1)).n)\n    print(bfwd(lib.Counter(1)).n)\n}\nmain()\n",
         ),
     ]);
     // a charged fn loses its value position — the proof the qualified forward really was charged
@@ -953,7 +953,7 @@ fn witness_forwarding_into_an_imported_callee_ok() {
             WITNESS_LIB,
             (
                 "main.chz",
-                "import lib\nimport Default from lib\nfn qfwd[T: Default](x: T) -> T:\n    return lib.mk(x)\nfn main():\n    g := qfwd\n    print(1)\nmain()\n",
+                "import lib\nimport Default from lib\nfn qfwd[T: Default](x: T) -> T {\n    return lib.mk(x)\n}\nfn main() {\n    g := qfwd\n    print(1)\n}\nmain()\n",
             ),
         ],
         "cannot be used as a function value",
@@ -974,18 +974,18 @@ fn witness_forwarding_into_an_imported_callee_ok() {
 #[test]
 fn witness_forwarding_with_only_concrete_arguments_does_not_charge_ok() {
     let head = format!(
-        "{FWD_HEAD}fn concrete[T: Default](x: T) -> int:\n    return reset(Counter(1)).n\n"
+        "{FWD_HEAD}fn concrete[T: Default](x: T) -> int {{\n    return reset(Counter(1)).n\n}}\n"
     );
     entry_ok(&format!(
-        "{head}fn main():\n    g := concrete[Counter]\n    print(concrete(Counter(3)))\nmain()\n"
+        "{head}fn main() {{\n    g := concrete[Counter]\n    print(concrete(Counter(3)))\n}}\nmain()\n"
     ));
     // …in every function-value spelling: turbofished, and passed to a HOF
     entry_ok(&format!(
-        "{head}fn apply(f: fn(Counter) -> int, c: Counter) -> int:\n    return f(c)\nfn main():\n    g := concrete[Counter]\n    print(g(Counter(3)))\n    print(apply(concrete, Counter(4)))\nmain()\n"
+        "{head}fn apply(f: fn(Counter) -> int, c: Counter) -> int {{\n    return f(c)\n}}\nfn main() {{\n    g := concrete[Counter]\n    print(g(Counter(3)))\n    print(apply(concrete, Counter(4)))\n}}\nmain()\n"
     ));
     // a NESTED concrete ctor is still concrete (`Tag("x")` inside `second_of_two`'s arg list)
     entry_ok(&format!(
-        "{FWD_HEAD}fn pair[T: Default, U: Default](a: T, b: U) -> U:\n    return U.default()\nfn concrete[T: Default](x: T) -> Tag:\n    return pair(Counter(1), Tag(\"x\"))\nfn main():\n    g := concrete[Counter]\n    print(concrete(Counter(3)).s)\nmain()\n"
+        "{FWD_HEAD}fn pair[T: Default, U: Default](a: T, b: U) -> U {{\n    return U.default()\n}}\nfn concrete[T: Default](x: T) -> Tag {{\n    return pair(Counter(1), Tag(\"x\"))\n}}\nfn main() {{\n    g := concrete[Counter]\n    print(concrete(Counter(3)).s)\n}}\nmain()\n"
     ));
 }
 
@@ -998,13 +998,13 @@ fn witness_forwarding_with_only_concrete_arguments_does_not_charge_ok() {
 fn witness_forwarding_module_half_matches_the_exact_callee_ok() {
     let lib = (
         "lib.chz",
-        "protocol LibDefault:\n    fn default() -> Self\nstruct Counter(LibDefault):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\nfn reset[T: LibDefault](old: T) -> T:\n    return T.default()\nfn plain(a: int) -> int:\n    return a + 1\n",
+        "protocol LibDefault {\n    fn default() -> Self\n}\nstruct Counter(LibDefault) {\n    n: int\n    fn default() -> Counter {\n        return Counter(7)\n    }\n}\nfn reset[T: LibDefault](old: T) -> T {\n    return T.default()\n}\nfn plain(a: int) -> int {\n    return a + 1\n}\n",
     );
     files_ok(&[
         lib,
         (
             "main.chz",
-            "import lib\nprotocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\nstruct Holder:\n    k: int\n    fn reset(self) -> int:\n        return self.k * 10\nfn tagged[T: Default](x: T) -> int:\n    h := Holder(4)\n    return h.reset() + lib.plain(1)\nfn main():\n    print(tagged(Counter(3)))\n    g := tagged[Counter]\n    print(1)\nmain()\n",
+            "import lib\nprotocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(7)\n    }\n}\nstruct Holder {\n    k: int\n    fn reset(self) -> int {\n        return self.k * 10\n    }\n}\nfn tagged[T: Default](x: T) -> int {\n    h := Holder(4)\n    return h.reset() + lib.plain(1)\n}\nfn main() {\n    print(tagged(Counter(3)))\n    g := tagged[Counter]\n    print(1)\n}\nmain()\n",
         ),
     ]);
     // the isolation control the gap row measured: deleting ` + lib.plain(1)` always passed, so the
@@ -1013,7 +1013,7 @@ fn witness_forwarding_module_half_matches_the_exact_callee_ok() {
         lib,
         (
             "main.chz",
-            "import lib\nprotocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\nstruct Holder:\n    k: int\n    fn reset(self) -> int:\n        return self.k * 10\nfn tagged[T: Default](x: T) -> int:\n    h := Holder(4)\n    return h.reset()\nfn main():\n    print(tagged(Counter(3)))\n    g := tagged[Counter]\n    print(1)\nmain()\n",
+            "import lib\nprotocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(7)\n    }\n}\nstruct Holder {\n    k: int\n    fn reset(self) -> int {\n        return self.k * 10\n    }\n}\nfn tagged[T: Default](x: T) -> int {\n    h := Holder(4)\n    return h.reset()\n}\nfn main() {\n    print(tagged(Counter(3)))\n    g := tagged[Counter]\n    print(1)\n}\nmain()\n",
         ),
     ]);
     // …and the real qualified forward into that same module STILL charges
@@ -1022,7 +1022,7 @@ fn witness_forwarding_module_half_matches_the_exact_callee_ok() {
             lib,
             (
                 "main.chz",
-                "import lib\nimport LibDefault from lib\nfn qfwd[T: LibDefault](x: T) -> T:\n    return lib.reset(x)\nfn main():\n    g := qfwd\n    print(1)\nmain()\n",
+                "import lib\nimport LibDefault from lib\nfn qfwd[T: LibDefault](x: T) -> T {\n    return lib.reset(x)\n}\nfn main() {\n    g := qfwd\n    print(1)\n}\nmain()\n",
             ),
         ],
         "cannot be used as a function value",
@@ -1035,7 +1035,7 @@ fn witness_forwarding_module_half_matches_the_exact_callee_ok() {
 /// charges.
 #[test]
 fn witness_forwarding_still_charges_every_unpinned_shape_rejected() {
-    let tail = "fn main():\n    g := f\n    print(1)\nmain()\n";
+    let tail = "fn main() {\n    g := f\n    print(1)\n}\nmain()\n";
     let charged = |body: &str| {
         entry_rejects(
             &format!("{FWD_HEAD}{body}{tail}"),
@@ -1043,17 +1043,17 @@ fn witness_forwarding_still_charges_every_unpinned_shape_rejected() {
         )
     };
     // the parameter itself
-    charged("fn f[T: Default](x: T) -> T:\n    return reset(x)\n");
+    charged("fn f[T: Default](x: T) -> T {\n    return reset(x)\n}\n");
     // a LOCAL bound to it — never concrete, whatever it holds
-    charged("fn f[T: Default](x: T) -> T:\n    y := x\n    return reset(y)\n");
+    charged("fn f[T: Default](x: T) -> T {\n    y := x\n    return reset(y)\n}\n");
     // a ZERO-ARG witness-taking call: its `T` comes from the expected type, invisible to this walk
     charged(
-        "fn empty[T: Default]() -> T:\n    return T.default()\nfn f[T: Default](x: T) -> T:\n    y: T = empty()\n    return y\n",
+        "fn empty[T: Default]() -> T {\n    return T.default()\n}\nfn f[T: Default](x: T) -> T {\n    y: T = empty()\n    return y\n}\n",
     );
     // a witness pinned by the callee's RETURN type only — the arguments look concrete but decide
     // nothing, so `T` is still inferred from THIS fn's return position
     charged(
-        "fn conv[T: Default, U](a: U) -> T:\n    return T.default()\nfn f[T: Default](x: T) -> T:\n    return conv(1)\n",
+        "fn conv[T: Default, U](a: U) -> T {\n    return T.default()\n}\nfn f[T: Default](x: T) -> T {\n    return conv(1)\n}\n",
     );
     // a witness carried by a DEFAULTED parameter the call site never supplies. `ty_param_in_params`
     // is arity-blind — it sees `b: T?` mention `T` and says the arguments pin it — so this charges
@@ -1061,26 +1061,26 @@ fn witness_forwarding_still_charges_every_unpinned_shape_rejected() {
     // `None` is not a closed argument). This case is the pin on that ordering: if default splicing
     // ever moves after the signature hoist, it goes green-then-broken here first.
     charged(
-        "fn conv[T: Default](a: int, b: T? = None) -> T:\n    return T.default()\nfn f[T: Default](x: T) -> T:\n    return conv(1)\n",
+        "fn conv[T: Default](a: int, b: T? = None) -> T {\n    return T.default()\n}\nfn f[T: Default](x: T) -> T {\n    return conv(1)\n}\n",
     );
     // a nested ctor whose own argument is not closed
-    charged("fn f[T: Default](x: T) -> Counter:\n    k := 1\n    return reset(Counter(k))\n");
+    charged("fn f[T: Default](x: T) -> Counter {\n    k := 1\n    return reset(Counter(k))\n}\n");
     // a GENERIC struct's ctor head — its args could name a type param, so it is not concrete
     charged(
-        "struct GBox[U]:\n    v: U\nfn reset2[T: Default](old: T, extra: GBox[int]) -> T:\n    return T.default()\nfn f[T: Default](x: T) -> Counter:\n    return reset2(Counter(1), GBox(2))\n",
+        "struct GBox[U] {\n    v: U\n}\nfn reset2[T: Default](old: T, extra: GBox[int]) -> T {\n    return T.default()\n}\nfn f[T: Default](x: T) -> Counter {\n    return reset2(Counter(1), GBox(2))\n}\n",
     );
     // an argument headed by the type parameter itself
-    charged("fn f[T: Default](x: T) -> T:\n    return reset(T.default())\n");
+    charged("fn f[T: Default](x: T) -> T {\n    return reset(T.default())\n}\n");
     // an explicit turbofish naming this fn's own type param, with a closed argument list
     charged(
-        "fn mk2[T: Default](n: int) -> T:\n    return T.default()\nfn f[T: Default](x: T) -> T:\n    return mk2[T](1)\n",
+        "fn mk2[T: Default](n: int) -> T {\n    return T.default()\n}\nfn f[T: Default](x: T) -> T {\n    return mk2[T](1)\n}\n",
     );
     // a forward from a NESTED body (`defer:` block / closure), which the walk descends into
     charged(
-        "fn f[T: Default](x: T) -> int:\n    defer:\n        y := reset(x)\n        print(y)\n    return 1\n",
+        "fn f[T: Default](x: T) -> int {\n    defer {\n        y := reset(x)\n        print(y)\n    }\n    return 1\n}\n",
     );
     charged(
-        "fn apply[V](g: fn() -> V) -> V:\n    return g()\nfn f[T: Default](x: T) -> T:\n    return apply(fn(): reset(x))\n",
+        "fn apply[V](g: fn() -> V) -> V {\n    return g()\n}\nfn f[T: Default](x: T) -> T {\n    return apply(fn(): reset(x))\n}\n",
     );
 }
 
@@ -1129,14 +1129,15 @@ fn a_nested_literal_after_an_escape_composes() {
     // line 3:  print("{ f('a\tb{nope}c') }")
     // cols:    1234567890123456789
     // `(`=6 `"`=7 `{`=8 ` `=9 `f`=10 `(`=11 `'`=12 `a`=13 `\`=14 `t`=15 `b`=16 `{`=17 → `nope`=18
-    let errs = check_src("fn f(s: str) -> str:\n    return s\nprint(\"{ f('a\\tb{nope}c') }\")\n");
+    let errs =
+        check_src("fn f(s: str) -> str {\n    return s\n}\nprint(\"{ f('a\\tb{nope}c') }\")\n");
     let e = errs
         .iter()
         .find(|e| e.message.contains("unknown name 'nope'"))
         .unwrap_or_else(|| panic!("expected an unknown-name error, got: {errs:?}"));
     assert_eq!(
         (e.span.line, e.span.col),
-        (3, 18),
+        (4, 18),
         "the doubly-nested `nope`"
     );
 }
@@ -1328,7 +1329,7 @@ fn unterminated_hole_points_at_its_opening_brace() {
 #[test]
 fn two_witness_calls_in_one_fragment_keep_their_own_witness_ok() {
     entry_ok(&format!(
-        "{FWD_HEAD}fn main():\n    print(\"{{reset(reset(Counter(1))).n}} {{reset(Tag(\"x\")).s}}\")\nmain()\n"
+        "{FWD_HEAD}fn main() {{\n    print(\"{{reset(reset(Counter(1))).n}} {{reset(Tag(\"x\")).s}}\")\n}}\nmain()\n"
     ));
 }
 
@@ -1339,20 +1340,20 @@ fn two_witness_calls_in_one_fragment_keep_their_own_witness_ok() {
 #[test]
 fn witness_undetermined_member_names_the_member_turbofish() {
     let head = format!(
-        "{FWD_HEAD}struct Holder:\n    k: int\n    fn make[T: Default](self) -> T:\n        return T.default()\n"
+        "{FWD_HEAD}struct Holder {{\n    k: int\n    fn make[T: Default](self) -> T {{\n        return T.default()\n    }}\n}}\n"
     );
     entry_rejects(
-        &format!("{head}fn main():\n    print(Holder(1).make())\nmain()\n"),
+        &format!("{head}fn main() {{\n    print(Holder(1).make())\n}}\nmain()\n"),
         "ON THE METHOD (`<receiver>.make[SomeType](...)`)",
     );
     // …and that spelling is accepted.
     entry_ok(&format!(
-        "{head}fn main():\n    print(Holder(1).make[Counter]().n)\nmain()\n"
+        "{head}fn main() {{\n    print(Holder(1).make[Counter]().n)\n}}\nmain()\n"
     ));
     // a FREE fn keeps the (working) name-turbofish + annotated-result advice.
     entry_rejects(
         &format!(
-            "{FWD_HEAD}fn empty[T: Default]() -> T:\n    return T.default()\nfn main():\n    print(empty())\nmain()\n"
+            "{FWD_HEAD}fn empty[T: Default]() -> T {{\n    return T.default()\n}}\nfn main() {{\n    print(empty())\n}}\nmain()\n"
         ),
         "pin it with a type argument (`empty[SomeType](...)`) or an annotated result",
     );
@@ -1367,26 +1368,26 @@ fn witness_undetermined_member_names_the_member_turbofish() {
 fn witness_undetermined_names_a_working_spelling_at_every_callee_form() {
     // static MEMBER
     let head = format!(
-        "{FWD_HEAD}struct Holder:\n    k: int\n    fn build[T: Default]() -> T:\n        return T.default()\n"
+        "{FWD_HEAD}struct Holder {{\n    k: int\n    fn build[T: Default]() -> T {{\n        return T.default()\n    }}\n}}\n"
     );
     entry_rejects(
-        &format!("{head}fn main():\n    print(Holder.build())\nmain()\n"),
+        &format!("{head}fn main() {{\n    print(Holder.build())\n}}\nmain()\n"),
         "pin it with a type argument (`Holder.build[SomeType](...)`)",
     );
     entry_ok(&format!(
-        "{head}fn main():\n    print(Holder.build[Counter]().n)\nmain()\n"
+        "{head}fn main() {{\n    print(Holder.build[Counter]().n)\n}}\nmain()\n"
     ));
     // module-QUALIFIED free fn
     let lib = (
         "lib.chz",
-        "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nfn empty[T: Default]() -> T:\n    return T.default()\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nfn empty[T: Default]() -> T {\n    return T.default()\n}\n",
     );
     files_reject(
         &[
             lib,
             (
                 "main.chz",
-                "import lib\nfn main():\n    print(lib.empty())\nmain()\n",
+                "import lib\nfn main() {\n    print(lib.empty())\n}\nmain()\n",
             ),
         ],
         "pin it with a type argument (`lib.empty[SomeType](...)`)",
@@ -1395,7 +1396,7 @@ fn witness_undetermined_names_a_working_spelling_at_every_callee_form() {
         lib,
         (
             "main.chz",
-            "import lib\nfn main():\n    print(lib.empty[lib.Counter]().n)\nmain()\n",
+            "import lib\nfn main() {\n    print(lib.empty[lib.Counter]().n)\n}\nmain()\n",
         ),
     ]);
     // module-QUALIFIED static MEMBER — the spelling that still named an unspellable prefix. The
@@ -1404,14 +1405,14 @@ fn witness_undetermined_names_a_working_spelling_at_every_callee_form() {
     // shape, hence the compile-each-suggestion rule below.
     let hlib = (
         "lib.chz",
-        "protocol Default:\n    fn default() -> Self\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\nstruct Holder:\n    k: int\n    fn build[T: Default]() -> T:\n        return T.default()\n",
+        "protocol Default {\n    fn default() -> Self\n}\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\nstruct Holder {\n    k: int\n    fn build[T: Default]() -> T {\n        return T.default()\n    }\n}\n",
     );
     files_reject(
         &[
             hlib,
             (
                 "main.chz",
-                "import lib\nfn main():\n    print(lib.Holder.build())\nmain()\n",
+                "import lib\nfn main() {\n    print(lib.Holder.build())\n}\nmain()\n",
             ),
         ],
         "pin it with a type argument (`lib.Holder.build[SomeType](...)`)",
@@ -1420,7 +1421,7 @@ fn witness_undetermined_names_a_working_spelling_at_every_callee_form() {
         hlib,
         (
             "main.chz",
-            "import lib\nfn main():\n    print(lib.Holder.build[lib.Counter]().n)\nmain()\n",
+            "import lib\nfn main() {\n    print(lib.Holder.build[lib.Counter]().n)\n}\nmain()\n",
         ),
     ]);
     // …and through an ALIAS, which is the prefix the user actually wrote.
@@ -1429,7 +1430,7 @@ fn witness_undetermined_names_a_working_spelling_at_every_callee_form() {
             hlib,
             (
                 "main.chz",
-                "import lib as L\nfn main():\n    print(L.Holder.build())\nmain()\n",
+                "import lib as L\nfn main() {\n    print(L.Holder.build())\n}\nmain()\n",
             ),
         ],
         "pin it with a type argument (`L.Holder.build[SomeType](...)`)",
@@ -1444,25 +1445,25 @@ fn witness_undetermined_names_a_working_spelling_at_every_callee_form() {
 /// `Item`"), and a NON-shadowing program must be untouched.
 #[test]
 fn witness_type_param_shadows_a_same_named_type_in_static_call_position() {
-    const SHADOW_HEAD: &str = "protocol Tagged:\n    fn tag() -> int\nstruct Item(Tagged):\n    q: int\n    fn tag() -> int:\n        return 7\nstruct Counter(Tagged):\n    n: int\n    fn tag() -> int:\n        return 1\n";
+    const SHADOW_HEAD: &str = "protocol Tagged {\n    fn tag() -> int\n}\nstruct Item(Tagged) {\n    q: int\n    fn tag() -> int {\n        return 7\n    }\n}\nstruct Counter(Tagged) {\n    n: int\n    fn tag() -> int {\n        return 1\n    }\n}\n";
     // the param wins — and it type-checks as the param, so a `Counter` argument fits
     entry_ok(&format!(
-        "{SHADOW_HEAD}fn f[Item: Tagged](x: Item) -> int:\n    return Item.tag()\nfn main():\n    print(f(Counter(1)))\nmain()\n"
+        "{SHADOW_HEAD}fn f[Item: Tagged](x: Item) -> int {{\n    return Item.tag()\n}}\nfn main() {{\n    print(f(Counter(1)))\n}}\nmain()\n"
     ));
     // the bound does NOT declare it → the param's own diagnostic, never the struct's method
     entry_rejects(
         &format!(
-            "{SHADOW_HEAD}protocol Other:\n    fn other() -> int\nfn f[Item: Other](x: Item) -> int:\n    return Item.tag()\nfn main():\n    print(f(Counter(1)))\nmain()\n"
+            "{SHADOW_HEAD}protocol Other {{\n    fn other() -> int\n}}\nfn f[Item: Other](x: Item) -> int {{\n    return Item.tag()\n}}\nfn main() {{\n    print(f(Counter(1)))\n}}\nmain()\n"
         ),
         "no bound on 'Item' declares a static method 'tag'",
     );
     // the ANNOTATION position already bound the param; both positions now agree
     entry_ok(&format!(
-        "{FWD_HEAD}fn g[Counter: Default](x: Counter) -> Counter:\n    return Counter.default()\nfn main():\n    print(g(Tag(\"hi\")).s)\nmain()\n"
+        "{FWD_HEAD}fn g[Counter: Default](x: Counter) -> Counter {{\n    return Counter.default()\n}}\nfn main() {{\n    print(g(Tag(\"hi\")).s)\n}}\nmain()\n"
     ));
     // NON-shadowing: a bare struct name that is not a type param still reaches its static method
     entry_ok(&format!(
-        "{SHADOW_HEAD}fn f[T: Tagged](x: T) -> int:\n    return T.tag() + Item.tag()\nfn main():\n    print(f(Counter(1)))\nmain()\n"
+        "{SHADOW_HEAD}fn f[T: Tagged](x: T) -> int {{\n    return T.tag() + Item.tag()\n}}\nfn main() {{\n    print(f(Counter(1)))\n}}\nmain()\n"
     ));
 }
 
@@ -1476,32 +1477,32 @@ fn witness_type_param_shadows_a_same_named_type_in_static_call_position() {
 /// `Red` found for type parameter `Col`"*.
 #[test]
 fn witness_type_param_shadows_in_every_type_name_position() {
-    const H: &str = "protocol Tagged:\n    fn tag() -> int\nstruct Item[K](Tagged):\n    q: K\n    fn tag() -> int:\n        return 7\nenum Col:\n    Red\n    Blue\n    fn tag() -> int:\n        return 9\nstruct Counter(Tagged):\n    n: int\n    fn tag() -> int:\n        return 1\n";
+    const H: &str = "protocol Tagged {\n    fn tag() -> int\n}\nstruct Item[K](Tagged) {\n    q: K\n    fn tag() -> int {\n        return 7\n    }\n}\nenum Col {\n    Red\n    Blue\n    fn tag() -> int {\n        return 9\n    }\n}\nstruct Counter(Tagged) {\n    n: int\n    fn tag() -> int {\n        return 1\n    }\n}\n";
     const SHADOW: &str = "resolves to the generic type parameter";
     // the type-level turbofish
     entry_rejects(
         &format!(
-            "{H}fn f[Item: Tagged](x: Item) -> int:\n    return Item[int].tag()\nfn main():\n    print(f(Counter(1)))\nmain()\n"
+            "{H}fn f[Item: Tagged](x: Item) -> int {{\n    return Item[int].tag()\n}}\nfn main() {{\n    print(f(Counter(1)))\n}}\nmain()\n"
         ),
         SHADOW,
     );
     // the bare constructor
     entry_rejects(
         &format!(
-            "{H}fn f[Item: Tagged](x: Item) -> int:\n    y := Item(99)\n    return 1\nfn main():\n    print(f(Counter(1)))\nmain()\n"
+            "{H}fn f[Item: Tagged](x: Item) -> int {{\n    y := Item(99)\n    return 1\n}}\nfn main() {{\n    print(f(Counter(1)))\n}}\nmain()\n"
         ),
         SHADOW,
     );
     // a nullary variant of a shadowed enum
     entry_rejects(
         &format!(
-            "{H}fn f[Col: Tagged](x: Col) -> int:\n    y := Col.Red\n    return 1\nfn main():\n    print(f(Counter(1)))\nmain()\n"
+            "{H}fn f[Col: Tagged](x: Col) -> int {{\n    y := Col.Red\n    return 1\n}}\nfn main() {{\n    print(f(Counter(1)))\n}}\nmain()\n"
         ),
         SHADOW,
     );
     // …and NONE of those spellings is disturbed when no type parameter shadows the name
     entry_ok(&format!(
-        "{H}fn f[T: Tagged](x: T) -> int:\n    y := Item[int](3)\n    z := Col.Red\n    return T.tag() + Item[int].tag() + y.q\nfn main():\n    print(f(Counter(1)))\nmain()\n"
+        "{H}fn f[T: Tagged](x: T) -> int {{\n    y := Item[int](3)\n    z := Col.Red\n    return T.tag() + Item[int].tag() + y.q\n}}\nfn main() {{\n    print(f(Counter(1)))\n}}\nmain()\n"
     ));
     // Chezzi has ONE namespace, so the parameter shadows a same-named FUNCTION for the whole body
     // too — which is Go's answer, not Rust's (Rust splits type and value namespaces, so its
@@ -1509,23 +1510,23 @@ fn witness_type_param_shadows_in_every_type_name_position() {
     // foo() }` → *"missing argument in conversion to foo"*. It used to call the function, so one
     // name meant two things here as well.
     entry_rejects(
-        "fn foo() -> int:\n    return 5\nfn f[foo](x: foo) -> int:\n    return foo()\nfn main():\n    print(f(1))\nmain()\n",
+        "fn foo() -> int {\n    return 5\n}\nfn f[foo](x: foo) -> int {\n    return foo()\n}\nfn main() {\n    print(f(1))\n}\nmain()\n",
         SHADOW,
     );
     // …including the BARE-VALUE position, which is where the shadow leaked back out: `g := foo`
     // read the shadowed FUNCTION while `foo()` two lines up resolved to the parameter, and a module
     // GLOBAL did the same (`lookup` reaches scope 0). Go: *"foo (type) is not an expression"*.
     entry_rejects(
-        "fn foo() -> int:\n    return 5\nfn f[foo](x: foo) -> int:\n    g := foo\n    return g()\nfn main():\n    print(f(1))\nmain()\n",
+        "fn foo() -> int {\n    return 5\n}\nfn f[foo](x: foo) -> int {\n    g := foo\n    return g()\n}\nfn main() {\n    print(f(1))\n}\nmain()\n",
         SHADOW,
     );
     entry_rejects(
-        "LIM := 10\nfn f[LIM](x: LIM) -> int:\n    return LIM + 1\nfn main():\n    print(f(1))\nmain()\n",
+        "LIM := 10\nfn f[LIM](x: LIM) -> int {\n    return LIM + 1\n}\nfn main() {\n    print(f(1))\n}\nmain()\n",
         SHADOW,
     );
     // A module GLOBAL named like the parameter, called bare: still exactly one shadow error.
     let errs = check_entry(
-        "foo := fn() -> int: 5\nfn f[foo](x: foo) -> int:\n    return foo()\nprint(f(1))\n",
+        "foo := fn() -> int: 5\nfn f[foo](x: foo) -> int {\n    return foo()\n}\nprint(f(1))\n",
     );
     assert!(
         errs.len() == 1 && errs[0].message.contains(SHADOW),
@@ -1534,7 +1535,7 @@ fn witness_type_param_shadows_in_every_type_name_position() {
     // A real LOCAL binding still wins over the parameter — that is the ordinary value/type split,
     // not this rule. (A module GLOBAL does NOT: the parameter is the inner scope.)
     entry_ok(
-        "struct Bxx:\n    n: int\nfn f[Bxx](x: Bxx) -> int:\n    Bxx := 3\n    return Bxx\nfn main():\n    print(f(1))\nmain()\n",
+        "struct Bxx {\n    n: int\n}\nfn f[Bxx](x: Bxx) -> int {\n    Bxx := 3\n    return Bxx\n}\nfn main() {\n    print(f(1))\n}\nmain()\n",
     );
 }
 
@@ -1546,12 +1547,12 @@ fn witness_type_param_shadows_in_every_type_name_position() {
 /// witness — following it produced a second rejection.
 #[test]
 fn witness_static_call_dead_ends_name_the_type_parameter() {
-    const H: &str = "protocol Tagged:\n    fn tag() -> int\nstruct Item(Tagged):\n    q: int\n    fn tag() -> int:\n        return 7\n";
+    const H: &str = "protocol Tagged {\n    fn tag() -> int\n}\nstruct Item(Tagged) {\n    q: int\n    fn tag() -> int {\n        return 7\n    }\n}\n";
     // UNBOUNDED param: name the protocol that already declares the static method (rustc's
     // "the following trait defines an item `tag`, perhaps you need to restrict type parameter
     // `Item` with it"), never an invented `-> Self` signature.
     let errs = check_entry(&format!(
-        "{H}fn f[Item](x: Item) -> int:\n    return Item.tag()\nfn main():\n    print(f(1))\nmain()\n"
+        "{H}fn f[Item](x: Item) -> int {{\n    return Item.tag()\n}}\nfn main() {{\n    print(f(1))\n}}\nmain()\n"
     ));
     let msg = errs
         .iter()
@@ -1569,7 +1570,7 @@ fn witness_static_call_dead_ends_name_the_type_parameter() {
     // ENCLOSING-TYPE param: say where it is declared and that only a MEMBER-level one can be
     // witnessed — never "bound it", which cannot help.
     let errs = check_entry(&format!(
-        "{H}struct Bx[Item]:\n    k: Item\n    fn peek(self) -> int:\n        return Item.tag()\nfn main():\n    print(Bx(1).peek())\nmain()\n"
+        "{H}struct Bx[Item] {{\n    k: Item\n    fn peek(self) -> int {{\n        return Item.tag()\n    }}\n}}\nfn main() {{\n    print(Bx(1).peek())\n}}\nmain()\n"
     ));
     let msg = errs
         .iter()
@@ -1582,7 +1583,7 @@ fn witness_static_call_dead_ends_name_the_type_parameter() {
     );
     // …and the workaround it names really compiles.
     entry_ok(&format!(
-        "{H}struct Bx[K]:\n    k: K\n    fn peek_of[Item: Tagged](self, x: Item) -> int:\n        return Item.tag()\nfn main():\n    print(Bx(1).peek_of(Item(2)))\nmain()\n"
+        "{H}struct Bx[K] {{\n    k: K\n    fn peek_of[Item: Tagged](self, x: Item) -> int {{\n        return Item.tag()\n    }}\n}}\nfn main() {{\n    print(Bx(1).peek_of(Item(2)))\n}}\nmain()\n"
     ));
 }
 

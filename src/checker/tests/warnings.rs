@@ -99,7 +99,7 @@ fn check_graph_diags_keeps_warnings_out_of_the_result() {
 
     let warned = t.write(
         "warned.chz",
-        "fn g() -> int!Error:\n    return ?1\nfn f():\n    g()\nf()\n",
+        "fn g() -> int!Error {\n    return ?1\n}\nfn f() {\n    g()\n}\nf()\n",
     );
     let graph = crate::resolver::build_graph(&warned).expect("resolve should succeed");
     let (res, warns) = check_graph_diags(&graph, None);
@@ -118,15 +118,15 @@ fn check_graph_diags_keeps_warnings_out_of_the_result() {
 /// too since the runtime no longer checks a top-level drop, is `a_top_level_drop_warns`.
 #[test]
 fn discarded_carrier_warns() {
-    let g = "fn g() -> int!Error:\n    return ?1\n";
-    let o = "fn o() -> int?:\n    return ?1\n";
+    let g = "fn g() -> int!Error {\n    return ?1\n}\n";
+    let o = "fn o() -> int? {\n    return ?1\n}\n";
     // Inside a function body — the position that is silent today.
     warns(
-        &format!("{g}fn f():\n    g()\nf()\n"),
+        &format!("{g}fn f() {{\n    g()\n}}\nf()\n"),
         "the `int!` value returned by 'g' is discarded",
     );
     warns(
-        &format!("{o}fn f():\n    o()\nf()\n"),
+        &format!("{o}fn f() {{\n    o()\n}}\nf()\n"),
         "the `int?` value returned by 'o' is discarded",
     );
     // A `spawn:` block and a `defer:` block each compile to their OWN child proto, so a drop in one
@@ -134,59 +134,61 @@ fn discarded_carrier_warns() {
     // 0). These are the two cases an `in_fn_body`-only gate would wrongly suppress — `in_fn_body` is
     // deliberately not set at a `spawn:` block boundary.
     warns(
-        &format!("{g}parallel:\n    spawn:\n        g()\n"),
+        &format!("{g}parallel {{\n    spawn {{\n        g()\n    }}\n}}\n"),
         "the `int!` value returned by 'g' is discarded",
     );
     warns(
-        &format!("{g}defer:\n    g()\nprint(1)\n"),
+        &format!("{g}defer {{\n    g()\n}}\nprint(1)\n"),
         "the `int!` value returned by 'g' is discarded",
     );
     // …and the same two nested inside a function, their neighbours.
     warns(
-        &format!("{g}fn f():\n    parallel:\n        spawn:\n            g()\nf()\n"),
+        &format!(
+            "{g}fn f() {{\n    parallel {{\n        spawn {{\n            g()\n        }}\n    }}\n}}\nf()\n"
+        ),
         "the `int!` value returned",
     );
     warns(
-        &format!("{g}fn f():\n    defer:\n        g()\n    print(1)\nf()\n"),
+        &format!("{g}fn f() {{\n    defer {{\n        g()\n    }}\n    print(1)\n}}\nf()\n"),
         "the `int!` value returned",
     );
     // Nested inside a function, both block kinds — the neighbours of the fn-body case above.
     warns(
-        &format!("{g}fn f():\n    if true:\n        g()\nf()\n"),
+        &format!("{g}fn f() {{\n    if true {{\n        g()\n    }}\n}}\nf()\n"),
         "the `int!` value returned",
     );
     warns(
-        &format!("{g}fn f():\n    for i in 0..1:\n        g()\nf()\n"),
+        &format!("{g}fn f() {{\n    for i in 0..1 {{\n        g()\n    }}\n}}\nf()\n"),
         "the `int!` value returned",
     );
     // A method call names the METHOD, not the receiver expression.
     warns(
-        "fn f():\n    xs := [1, 2]\n    xs.pop()\nf()\n",
+        "fn f() {\n    xs := [1, 2]\n    xs.pop()\n}\nf()\n",
         "the `int?` value returned by 'pop' is discarded",
     );
     // Not a call, so there is no callee to name — the message falls back to the position.
     warns(
-        &format!("{o}fn f():\n    x := o()\n    x\nf()\n"),
+        &format!("{o}fn f() {{\n    x := o()\n    x\n}}\nf()\n"),
         "the `int?` value here is discarded",
     );
     // Every message carries both escapes, or it is not actionable — and for a plain `g()` callee
     // the hint spells the call back rather than eliding it.
     warns(
-        &format!("{g}fn f():\n    g()\nf()\n"),
+        &format!("{g}fn f() {{\n    g()\n}}\nf()\n"),
         "bind it (`r := g()`)",
     );
     warns(
-        &format!("{g}fn f():\n    g()\nf()\n"),
+        &format!("{g}fn f() {{\n    g()\n}}\nf()\n"),
         "discard it explicitly (`_ := g()`)",
     );
     // A METHOD call keeps the elision: reconstructing the receiver expression would be guesswork.
     warns(
-        "fn f():\n    xs := [1, 2]\n    xs.pop()\nf()\n",
+        "fn f() {\n    xs := [1, 2]\n    xs.pop()\n}\nf()\n",
         "bind it (`r := …`)",
     );
     // …as does a non-call carrier, which has no callee name at all.
     warns(
-        &format!("{o}fn f():\n    x := o()\n    x\nf()\n"),
+        &format!("{o}fn f() {{\n    x := o()\n    x\n}}\nf()\n"),
         "bind it (`r := …`)",
     );
     // A hint the user cannot TYPE is worse than no hint. The spelled-back form dropped the call's
@@ -194,12 +196,12 @@ fn discarded_carrier_warns() {
     // (`'takes' expects 2 argument(s), got 0`). Only a nullary plain-name call is reproducible from
     // the callee name alone; anything with arguments elides like the method-call case.
     warns(
-        "fn takes(n: int, s: str) -> int!Error:\n    return ?n\nfn f():\n    takes(1, \"a\")\nf()\n",
+        "fn takes(n: int, s: str) -> int!Error {\n    return ?n\n}\nfn f() {\n    takes(1, \"a\")\n}\nf()\n",
         "bind it (`r := …`), or discard it explicitly (`_ := …`)",
     );
     // …and the subject still names the callee, which is what points at the culprit.
     warns(
-        "fn takes(n: int, s: str) -> int!Error:\n    return ?n\nfn f():\n    takes(1, \"a\")\nf()\n",
+        "fn takes(n: int, s: str) -> int!Error {\n    return ?n\n}\nfn f() {\n    takes(1, \"a\")\n}\nf()\n",
         "the `int!` value returned by 'takes' is discarded",
     );
 }
@@ -215,39 +217,44 @@ fn discarded_carrier_warns() {
 /// exits **0**, printing whatever follows — the runtime abort is gone.
 #[test]
 fn a_top_level_drop_warns() {
-    let g = "fn g() -> int!Error:\n    return ?1\n";
-    let o = "fn o() -> int?:\n    return ?1\n";
+    let g = "fn g() -> int!Error {\n    return ?1\n}\n";
+    let o = "fn o() -> int? {\n    return ?1\n}\n";
     warns(&format!("{g}g()\n"), "is discarded — bind it");
     warns(&format!("{o}o()\n"), "is discarded — bind it");
     // Every block kind that can hold a statement WITHOUT opening a child proto.
-    warns(&format!("{g}if true:\n    g()\n"), "is discarded — bind it");
     warns(
-        &format!("{g}for i in 0..1:\n    g()\n"),
+        &format!("{g}if true {{\n    g()\n}}\n"),
         "is discarded — bind it",
     );
     warns(
-        &format!("{g}n := 0\nwhile n < 1:\n    n = n + 1\n    g()\n"),
+        &format!("{g}for i in 0..1 {{\n    g()\n}}\n"),
         "is discarded — bind it",
     );
     warns(
-        &format!("{g}match 1:\n    1:\n        g()\n    _:\n        pass\n"),
+        &format!("{g}n := 0\nwhile n < 1 {{\n    n = n + 1\n    g()\n}}\n"),
         "is discarded — bind it",
     );
     warns(
-        &format!("{g}parallel:\n    g()\n"),
+        &format!("{g}match 1 {{\n    1 {{\n        g()\n    }}\n    _ {{}}\n}}\n"),
         "is discarded — bind it",
     );
     warns(
-        &format!("{g}r := recover:\n    g()\n    1\nprint(r)\n"),
+        &format!("{g}parallel {{\n    g()\n}}\n"),
         "is discarded — bind it",
     );
     warns(
-        &format!("{g}ch := Channel[int](1)\nch.send(1)\nwait:\n    v := ch.recv():\n        g()\n"),
+        &format!("{g}r := recover {{\n    g()\n    1\n}}\nprint(r)\n"),
+        "is discarded — bind it",
+    );
+    warns(
+        &format!(
+            "{g}ch := Channel[int](1)\nch.send(1)\nwait {{\n    v := ch.recv() {{\n        g()\n    }}\n}}\n"
+        ),
         "is discarded — bind it",
     );
     // Two levels deep, still the top-level proto.
     warns(
-        &format!("{g}if true:\n    for i in 0..1:\n        g()\n"),
+        &format!("{g}if true {{\n    for i in 0..1 {{\n        g()\n    }}\n}}\n"),
         "is discarded — bind it",
     );
 }
@@ -258,23 +265,25 @@ fn a_top_level_drop_warns() {
 /// assumed. Binding for real is the other escape.
 #[test]
 fn a_bound_carrier_does_not_warn() {
-    let g = "fn g() -> int!Error:\n    return ?1\n";
-    no_warn(&format!("{g}fn f():\n    _ := g()\nf()\n"));
-    no_warn(&format!("{g}fn f():\n    r := g()\n    print(r)\nf()\n"));
+    let g = "fn g() -> int!Error {\n    return ?1\n}\n";
+    no_warn(&format!("{g}fn f() {{\n    _ := g()\n}}\nf()\n"));
+    no_warn(&format!(
+        "{g}fn f() {{\n    r := g()\n    print(r)\n}}\nf()\n"
+    ));
     no_warn(&format!("{g}_ := g()\n"));
     // The neighbours: `_` shadowed/reassigned, and `_` in the nested positions that warn above.
     no_warn(&format!(
-        "{g}fn f():\n    if true:\n        _ := g()\nf()\n"
+        "{g}fn f() {{\n    if true {{\n        _ := g()\n    }}\n}}\nf()\n"
     ));
     no_warn(&format!(
-        "{g}fn f():\n    for _ in 0..1:\n        _ := g()\nf()\n"
+        "{g}fn f() {{\n    for _ in 0..1 {{\n        _ := g()\n    }}\n}}\nf()\n"
     ));
     // A carrier consumed by `match` / `?` is handled, not discarded.
     no_warn(&format!(
-        "{g}fn f():\n    match g():\n        ?v: print(v)\n        !e: print(e.error())\nf()\n"
+        "{g}fn f() {{\n    match g() {{\n        ?v: print(v)\n        !e: print(e.error())\n    }}\n}}\nf()\n"
     ));
     no_warn(&format!(
-        "{g}fn f() -> int!Error:\n    v := g()?\n    return ?v\nprint(f())\n"
+        "{g}fn f() -> int!Error {{\n    v := g()?\n    return ?v\n}}\nprint(f())\n"
     ));
 }
 
@@ -283,58 +292,62 @@ fn a_bound_carrier_does_not_warn() {
 /// correct, idiomatic code.
 #[test]
 fn a_carrier_that_is_not_discarded_does_not_warn() {
-    let g = "fn g() -> int!Error:\n    return ?1\n";
+    let g = "fn g() -> int!Error {\n    return ?1\n}\n";
     // 1. An inline-expr body implicitly RETURNS its expression (`check_fn_body`, not `check_stmt`).
     no_warn(&format!("{g}fn f() -> int!Error: g()\nprint(f())\n"));
     // …and the same body written as an explicit `return`, its neighbour.
     no_warn(&format!(
-        "{g}fn f() -> int!Error:\n    return g()\nprint(f())\n"
+        "{g}fn f() -> int!Error {{\n    return g()\n}}\nprint(f())\n"
     ));
     // 2. A `recover:` block has no tail value (TICKET-260), so its last statement is an ordinary
     //    statement: a carrier dropped there warns like any other, in a plain tail, a `match` arm
     //    and an `if` branch.
     let dropped = "the `int!` value returned by 'g' is discarded";
     warns(
-        &format!("{g}fn f():\n    r := recover:\n        g()\n    print(r)\nf()\n"),
+        &format!("{g}fn f() {{\n    r := recover {{\n        g()\n    }}\n    print(r)\n}}\nf()\n"),
         dropped,
     );
     warns(
         &format!(
-            "{g}fn f(n: int):\n    r := recover:\n        match n:\n            0: g()\n            _: g()\n    print(r)\nf(0)\n"
+            "{g}fn f(n: int) {{\n    r := recover {{\n        match n {{\n            0: g()\n            _: g()\n        }}\n    }}\n    print(r)\n}}\nf(0)\n"
         ),
         dropped,
     );
     warns(
         &format!(
-            "{g}fn f(n: int):\n    r := recover:\n        if n == 0:\n            g()\n        else:\n            g()\n    print(r)\nf(0)\n"
+            "{g}fn f(n: int) {{\n    r := recover {{\n        if n == 0 {{\n            g()\n        }} else {{\n            g()\n        }}\n    }}\n    print(r)\n}}\nf(0)\n"
         ),
         dropped,
     );
     // The order matters: a carrier in a NON-final position of the same block is a real drop.
     warns(
-        &format!("{g}fn f():\n    r := recover:\n        g()\n        1\n    print(r)\nf()\n"),
+        &format!(
+            "{g}fn f() {{\n    r := recover {{\n        g()\n        1\n    }}\n    print(r)\n}}\nf()\n"
+        ),
         "the `int!` value returned by 'g' is discarded",
     );
     // 3. `?` / `??` yield the UNWRAPPED payload, so the statement's type is not a carrier.
     no_warn(&format!(
-        "{g}fn f() -> int!Error:\n    g()?\n    return ?2\nprint(f())\n"
+        "{g}fn f() -> int!Error {{\n    g()?\n    return ?2\n}}\nprint(f())\n"
     ));
-    no_warn("fn o() -> int?:\n    return ?1\nfn f():\n    o() ?? 0\nf()\n");
+    no_warn("fn o() -> int? {\n    return ?1\n}\nfn f() {\n    o() ?? 0\n}\nf()\n");
     // `?.` is the exception in that family and DOES warn: optional chaining re-wraps, so
     // `o()?.len()` is an `int?` and dropping it drops a carrier. Rust agrees (`Option::map` is
     // `#[must_use]`). Pinned here, next to its siblings, because the shape reads like theirs.
     warns(
-        "fn o() -> str?:\n    return ?\"a\"\nfn f():\n    o()?.len()\nf()\n",
+        "fn o() -> str? {\n    return ?\"a\"\n}\nfn f() {\n    o()?.len()\n}\nf()\n",
         "the `int?` value here is discarded",
     );
     // 4. `defer` is its own statement arm and stays excluded on purpose — `defer f.Close()` is Go's
     //    canonical unchecked idiom, and the corpus has 27 of them.
-    no_warn(&format!("{g}fn f():\n    defer g()\n    print(1)\nf()\n"));
+    no_warn(&format!(
+        "{g}fn f() {{\n    defer g()\n    print(1)\n}}\nf()\n"
+    ));
     no_warn(&format!("{g}defer g()\nprint(1)\n"));
     // …and `spawn <call>`, the same fire-and-forget shape: a spawned task's return value is
     // discarded by construction (measured: `parallel:\n    spawn g()` with `g()` returning `Err`
     // prints the following statement and exits 0). Silent on purpose, like `defer`.
-    no_warn(&format!("{g}parallel:\n    spawn g()\nprint(1)\n"));
+    no_warn(&format!("{g}parallel {{\n    spawn g()\n}}\nprint(1)\n"));
 }
 
 /// The `-> nil` / `-> bool` methods a naive "bare method call statement" rule would drown in. None of
@@ -342,12 +355,12 @@ fn a_carrier_that_is_not_discarded_does_not_warn() {
 /// diagnostic its credibility.
 #[test]
 fn a_non_carrier_statement_does_not_warn() {
-    no_warn("fn f():\n    ch := Channel[int](1)\n    ch.send(1)\n    ch.close()\nf()\n");
-    no_warn("fn f():\n    s := {1, 2}\n    s.remove(1)\nf()\n"); // Set.remove -> bool
-    no_warn("fn f():\n    xs := [1]\n    xs.push(2)\n    print(xs)\nf()\n");
-    no_warn("fn f():\n    print(1)\nf()\n");
+    no_warn("fn f() {\n    ch := Channel[int](1)\n    ch.send(1)\n    ch.close()\n}\nf()\n");
+    no_warn("fn f() {\n    s := {1, 2}\n    s.remove(1)\n}\nf()\n"); // Set.remove -> bool
+    no_warn("fn f() {\n    xs := [1]\n    xs.push(2)\n    print(xs)\n}\nf()\n");
+    no_warn("fn f() {\n    print(1)\n}\nf()\n");
     // A void call in the very positions that warn for a carrier.
-    no_warn("fn v():\n    print(1)\nif true:\n    v()\nfor _ in 0..1:\n    v()\n");
+    no_warn("fn v() {\n    print(1)\n}\nif true {\n    v()\n}\nfor _ in 0..1 {\n    v()\n}\n");
 }
 
 /// An `Unknown`-typed expression statement stays silent: it has already produced a hard error, and a
@@ -355,7 +368,7 @@ fn a_non_carrier_statement_does_not_warn() {
 /// so it asserts on both channels directly.
 #[test]
 fn an_unknown_expression_statement_does_not_warn() {
-    let (errs, warns) = warn_src("fn f():\n    nosuch()\nf()\n");
+    let (errs, warns) = warn_src("fn f() {\n    nosuch()\n}\nf()\n");
     assert!(!errs.is_empty(), "expected a hard error");
     assert!(warns.is_empty(), "expected no warning, got: {warns:?}");
 }
@@ -366,8 +379,8 @@ fn an_unknown_expression_statement_does_not_warn() {
 /// shape before Task 0) makes this exactly 2.
 #[test]
 fn a_warning_under_return_inference_is_reported_once() {
-    let src = "fn g() -> int!Error:\n    return ?1\n\
-               fn f():\n    g()\nfn h():\n    f()\nh()\n";
+    let src = "fn g() -> int!Error {\n    return ?1\n}\n\
+               fn f() {\n    g()\n}\nfn h() {\n    f()\n}\nh()\n";
     let (errs, warns) = warn_src(src);
     assert!(errs.is_empty(), "expected no type errors, got: {errs:?}");
     assert_eq!(
@@ -397,34 +410,34 @@ fn no_warn_on_a_clean_program() {
 fn a_task_side_write_read_after_the_join_checks_clean() {
     // Reassignment — the filed repro.
     ok(
-        "fn f():\n    results: List[str] = []\n    parallel:\n        spawn:\n            results = [\"a\"]\n    print(results.len())\nf()\n",
+        "fn f() {\n    results: List[str] = []\n    parallel {\n        spawn {\n            results = [\"a\"]\n        }\n    }\n    print(results.len())\n}\nf()\n",
     );
     // Mutator method call.
     ok(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    print(xs.len())\n}\nf()\n",
     );
     // Index assign, read WHOLE. A captured `List` was copied before M3.4, so the parent's
     // whole-value read observed the lost element write — the checker could tell, so it reported. (The
     // granular read `xs[0]` of the same write: `a_same_path_read_of_a_projected_task_write_checks_clean`.)
     ok(
-        "fn f():\n    xs := [0]\n    parallel:\n        spawn:\n            xs[0] = 9\n    print(xs)\nf()\n",
+        "fn f() {\n    xs := [0]\n    parallel {\n        spawn {\n            xs[0] = 9\n        }\n    }\n    print(xs)\n}\nf()\n",
     );
     // Field assign — a captured struct was copied before M3.4 too.
     ok(
-        "struct P:\n    x: int\nfn f():\n    p := P(1)\n    parallel:\n        spawn:\n            p.x = 9\n    print(p)\nf()\n",
+        "struct P {\n    x: int\n}\nfn f() {\n    p := P(1)\n    parallel {\n        spawn {\n            p.x = 9\n        }\n    }\n    print(p)\n}\nf()\n",
     );
     // Map key assign.
     ok(
-        "fn f():\n    m := {\"a\": 1}\n    parallel:\n        spawn:\n            m[\"a\"] = 9\n    print(m)\nf()\n",
+        "fn f() {\n    m := {\"a\": 1}\n    parallel {\n        spawn {\n            m[\"a\"] = 9\n        }\n    }\n    print(m)\n}\nf()\n",
     );
     // The other mixed pair: a WHOLE-binding task write, read back through a projection. The whole
     // copy is stale, so every field of it is — the checker can tell here too.
     ok(
-        "struct P:\n    x: int\n    s: str\nfn f():\n    p := P(1, \"a\")\n    parallel:\n        spawn:\n            p = P(9, \"z\")\n    print(p.s)\nf()\n",
+        "struct P {\n    x: int\n    s: str\n}\nfn f() {\n    p := P(1, \"a\")\n    parallel {\n        spawn {\n            p = P(9, \"z\")\n        }\n    }\n    print(p.s)\n}\nf()\n",
     );
     // A daemon (a bare `spawn:` with no `parallel:`) is the same spawn.
     ok(
-        "fn f():\n    xs: List[int] = []\n    spawn:\n        xs.push(1)\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    spawn {\n        xs.push(1)\n    }\n    print(xs.len())\n}\nf()\n",
     );
 }
 
@@ -433,33 +446,33 @@ fn a_task_side_write_read_after_the_join_checks_clean() {
 #[test]
 fn spawn_body_named_function_parameter_write_to_captured_binding_checks_clean() {
     ok(
-        "fn bump(xs: List[int]):\n    xs.push(2)\n\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            bump(xs)\n\nmain()\n",
+        "fn bump(xs: List[int]) {\n    xs.push(2)\n}\n\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            bump(xs)\n        }\n    }\n}\n\nmain()\n",
     );
 }
 
 #[test]
 fn d4_named_helper_transitive_and_recursive_writes() {
     ok(
-        "fn bump(xs: List[int], n: int):\n    xs.push(2)\n    if n > 0:\n        bump(xs, n - 1)\nfn relay(xs: List[int]):\n    bump(xs, 1)\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            relay(xs)\nmain()\n",
+        "fn bump(xs: List[int], n: int) {\n    xs.push(2)\n    if n > 0 {\n        bump(xs, n - 1)\n    }\n}\nfn relay(xs: List[int]) {\n    bump(xs, 1)\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            relay(xs)\n        }\n    }\n}\nmain()\n",
     );
     // TICKET-179: a write reached only under `if` is left to layer C, even when every branch
     // reaches it through recursion.
     ok(
-        "fn bump(xs: List[int], n: int):\n    if n > 0:\n        bump(xs, n - 1)\n    else:\n        xs.push(2)\nfn relay(xs: List[int]):\n    bump(xs, 1)\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            relay(xs)\nmain()\n",
+        "fn bump(xs: List[int], n: int) {\n    if n > 0 {\n        bump(xs, n - 1)\n    } else {\n        xs.push(2)\n    }\n}\nfn relay(xs: List[int]) {\n    bump(xs, 1)\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            relay(xs)\n        }\n    }\n}\nmain()\n",
     );
 }
 
 #[test]
 fn d4_named_helper_loop_shadow_does_not_write_caller() {
     ok(
-        "fn bump(xs: List[int]):\n    for xs in [[2]]:\n        xs.push(3)\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            bump(xs)\nmain()\n",
+        "fn bump(xs: List[int]) {\n    for xs in [[2]] {\n        xs.push(3)\n    }\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            bump(xs)\n        }\n    }\n}\nmain()\n",
     );
 }
 
 #[test]
 fn d4_nested_named_callee_writes_outer_parameter() {
     ok(
-        "fn outer(xs: List[int]):\n    fn inner():\n        xs.push(2)\n    inner()\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            outer(xs)\nmain()\n",
+        "fn outer(xs: List[int]) {\n    fn inner() {\n        xs.push(2)\n    }\n    inner()\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            outer(xs)\n        }\n    }\n}\nmain()\n",
     );
 }
 
@@ -467,42 +480,42 @@ fn d4_nested_named_callee_writes_outer_parameter() {
 fn d4_block_scoped_named_callee_writes_outer_parameter() {
     // TICKET-179: the call sits under `if`, so layer A declines it and leaves it to layer C.
     ok(
-        "fn outer(xs: List[int]):\n    if true:\n        fn inner():\n            xs.push(2)\n        inner()\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            outer(xs)\nmain()\n",
+        "fn outer(xs: List[int]) {\n    if true {\n        fn inner() {\n            xs.push(2)\n        }\n        inner()\n    }\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            outer(xs)\n        }\n    }\n}\nmain()\n",
     );
 }
 
 #[test]
 fn d4_rebound_block_scoped_helper_does_not_report_its_old_write() {
     ok(
-        "fn read():\n    print(1)\nfn outer(xs: List[int]):\n    if true:\n        fn inner():\n            xs.push(2)\n        inner := read\n        inner()\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            outer(xs)\nmain()\n",
+        "fn read() {\n    print(1)\n}\nfn outer(xs: List[int]) {\n    if true {\n        fn inner() {\n            xs.push(2)\n        }\n        inner := read\n        inner()\n    }\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            outer(xs)\n        }\n    }\n}\nmain()\n",
     );
 }
 
 #[test]
 fn d4_assigned_block_scoped_helper_does_not_report_its_old_write() {
     ok(
-        "fn read():\n    print(1)\nfn outer(xs: List[int]):\n    if true:\n        fn inner():\n            xs.push(2)\n        inner = read\n        inner()\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            outer(xs)\nmain()\n",
+        "fn read() {\n    print(1)\n}\nfn outer(xs: List[int]) {\n    if true {\n        fn inner() {\n            xs.push(2)\n        }\n        inner = read\n        inner()\n    }\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            outer(xs)\n        }\n    }\n}\nmain()\n",
     );
 }
 
 #[test]
 fn d4_inner_if_assignment_invalidates_outer_helper_write() {
     ok(
-        "fn read():\n    print(1)\nfn outer(xs: List[int]):\n    fn inner():\n        xs.push(2)\n    if true:\n        inner = read\n    inner()\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            outer(xs)\nmain()\n",
+        "fn read() {\n    print(1)\n}\nfn outer(xs: List[int]) {\n    fn inner() {\n        xs.push(2)\n    }\n    if true {\n        inner = read\n    }\n    inner()\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            outer(xs)\n        }\n    }\n}\nmain()\n",
     );
 }
 
 #[test]
 fn d4_inner_for_assignment_invalidates_outer_helper_write() {
     ok(
-        "fn read():\n    print(1)\nfn outer(xs: List[int]):\n    fn inner():\n        xs.push(2)\n    for _ in 0..1:\n        inner = read\n    inner()\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            outer(xs)\nmain()\n",
+        "fn read() {\n    print(1)\n}\nfn outer(xs: List[int]) {\n    fn inner() {\n        xs.push(2)\n    }\n    for _ in 0..1 {\n        inner = read\n    }\n    inner()\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            outer(xs)\n        }\n    }\n}\nmain()\n",
     );
 }
 
 #[test]
 fn d4_nested_named_capture_write() {
     ok(
-        "fn main():\n    xs := [1]\n    fn bump():\n        xs.push(2)\n    parallel:\n        spawn:\n            bump()\nmain()\n",
+        "fn main() {\n    xs := [1]\n    fn bump() {\n        xs.push(2)\n    }\n    parallel {\n        spawn {\n            bump()\n        }\n    }\n}\nmain()\n",
     );
 }
 
@@ -511,13 +524,13 @@ fn d4_nested_named_capture_write() {
 #[test]
 fn d4_named_global_and_imported_writes() {
     ok(
-        "xs := [1]\nfn bump():\n    xs.push(2)\nfn main():\n    parallel:\n        spawn:\n            bump()\nmain()\n",
+        "xs := [1]\nfn bump() {\n    xs.push(2)\n}\nfn main() {\n    parallel {\n        spawn {\n            bump()\n        }\n    }\n}\nmain()\n",
     );
     files_ok(&[
-        ("lib_w.chz", "fn bump(xs: List[int]):\n    xs.push(2)\n"),
+        ("lib_w.chz", "fn bump(xs: List[int]) {\n    xs.push(2)\n}\n"),
         (
             "main.chz",
-            "import lib_w\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            lib_w.bump(xs)\nmain()\n",
+            "import lib_w\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            lib_w.bump(xs)\n        }\n    }\n}\nmain()\n",
         ),
     ]);
 }
@@ -525,17 +538,17 @@ fn d4_named_global_and_imported_writes() {
 #[test]
 fn d4_spawn_named_callee_write() {
     ok(
-        "fn bump(xs: List[int]):\n    xs.push(2)\nfn main():\n    xs := [1]\n    parallel:\n        spawn bump(xs)\nmain()\n",
+        "fn bump(xs: List[int]) {\n    xs.push(2)\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn bump(xs)\n    }\n}\nmain()\n",
     );
 }
 
 #[test]
 fn d4_executor_submit_named_capture_write_and_read_only() {
     entry_ok(
-        "import Executor from std.concurrency.executor\nimport std.cancel\nfn main():\n    xs := [1]\n    fn bump(_: cancel.Token):\n        xs.push(2)\n    ex := Executor.new(1)\n    ex.submit(bump)\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nimport std.cancel\nfn main() {\n    xs := [1]\n    fn bump(_: cancel.Token) {\n        xs.push(2)\n    }\n    ex := Executor.new(1)\n    ex.submit(bump)\n    ex.shutdown()\n}\nmain()\n",
     );
     entry_ok(
-        "import Executor from std.concurrency.executor\nimport std.cancel\nfn main():\n    xs := [1]\n    fn read(_: cancel.Token):\n        print(xs.len())\n    ex := Executor.new(1)\n    ex.submit(read)\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nimport std.cancel\nfn main() {\n    xs := [1]\n    fn read(_: cancel.Token) {\n        print(xs.len())\n    }\n    ex := Executor.new(1)\n    ex.submit(read)\n    ex.shutdown()\n}\nmain()\n",
     );
 }
 
@@ -544,17 +557,17 @@ fn d4_executor_submit_named_capture_write_and_read_only() {
 fn d4_named_helper_valid_calls_and_indirection() {
     for src in [
         // The same helper may write an ordinary parent-side local.
-        "fn bump(xs: List[int]):\n    xs.push(2)\nfn main():\n    xs := [1]\n    bump(xs)\nmain()\n",
+        "fn bump(xs: List[int]) {\n    xs.push(2)\n}\nfn main() {\n    xs := [1]\n    bump(xs)\n}\nmain()\n",
         // The task creates its own unmarked copy before the call.
-        "fn bump(xs: List[int]):\n    xs.push(2)\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            ys := xs.copy()\n            bump(ys)\nmain()\n",
+        "fn bump(xs: List[int]) {\n    xs.push(2)\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            ys := xs.copy()\n            bump(ys)\n        }\n    }\n}\nmain()\n",
         // A Channel handle writes shared state, not a task copy.
-        "fn put(c: Channel[int]):\n    c.send(2)\nfn main():\n    c := Channel[int](1)\n    parallel:\n        spawn:\n            put(c)\nmain()\n",
+        "fn put(c: Channel[int]) {\n    c.send(2)\n}\nfn main() {\n    c := Channel[int](1)\n    parallel {\n        spawn {\n            put(c)\n        }\n    }\n}\nmain()\n",
         // Reading a function value does not execute its body.
-        "fn bump(xs: List[int]):\n    xs.push(2)\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            f := bump\n            print(f)\nmain()\n",
+        "fn bump(xs: List[int]) {\n    xs.push(2)\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            f := bump\n            print(f)\n        }\n    }\n}\nmain()\n",
         // An indirect call stays behind the runtime copy-mark backstop.
-        "fn bump(xs: List[int]):\n    xs.push(2)\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            f := bump\n            f(xs)\nmain()\n",
+        "fn bump(xs: List[int]) {\n    xs.push(2)\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            f := bump\n            f(xs)\n        }\n    }\n}\nmain()\n",
         // A recursive call with no write must not acquire an effect.
-        "fn read(xs: List[int], n: int) -> int:\n    if n == 0:\n        return xs.len()\n    return read(xs, n - 1)\nfn main():\n    xs := [1]\n    parallel:\n        spawn:\n            print(read(xs, 2))\nmain()\n",
+        "fn read(xs: List[int], n: int) -> int {\n    if n == 0 {\n        return xs.len()\n    }\n    return read(xs, n - 1)\n}\nfn main() {\n    xs := [1]\n    parallel {\n        spawn {\n            print(read(xs, 2))\n        }\n    }\n}\nmain()\n",
     ] {
         ok(src);
     }
@@ -565,55 +578,55 @@ fn d4_named_helper_valid_calls_and_indirection() {
 fn d4_rule1_every_task_body_write_form_checks_clean() {
     let rows = [
         (
-            "fn f():\n    n := 0\n    parallel:\n        spawn:\n            n = 5\nf()\n",
+            "fn f() {\n    n := 0\n    parallel {\n        spawn {\n            n = 5\n        }\n    }\n}\nf()\n",
             "n",
         ),
         (
-            "fn f():\n    n := 0\n    parallel:\n        spawn:\n            n += 1\nf()\n",
+            "fn f() {\n    n := 0\n    parallel {\n        spawn {\n            n += 1\n        }\n    }\n}\nf()\n",
             "n",
         ),
         (
-            "fn f():\n    xs := [1]\n    parallel:\n        spawn:\n            xs.push(2)\nf()\n",
+            "fn f() {\n    xs := [1]\n    parallel {\n        spawn {\n            xs.push(2)\n        }\n    }\n}\nf()\n",
             "xs",
         ),
         (
-            "fn f():\n    xs := [1]\n    parallel:\n        spawn:\n            xs[0] = 2\nf()\n",
+            "fn f() {\n    xs := [1]\n    parallel {\n        spawn {\n            xs[0] = 2\n        }\n    }\n}\nf()\n",
             "xs",
         ),
         (
-            "fn f():\n    xs := [[1]]\n    parallel:\n        spawn:\n            xs[0].push(2)\nf()\n",
+            "fn f() {\n    xs := [[1]]\n    parallel {\n        spawn {\n            xs[0].push(2)\n        }\n    }\n}\nf()\n",
             "xs",
         ),
         (
-            "struct S:\n    v: int\nfn f():\n    s := S(1)\n    parallel:\n        spawn:\n            s.v = 2\nf()\n",
+            "struct S {\n    v: int\n}\nfn f() {\n    s := S(1)\n    parallel {\n        spawn {\n            s.v = 2\n        }\n    }\n}\nf()\n",
             "s",
         ),
         (
-            "fn f():\n    m := {\"a\": 1}\n    parallel:\n        spawn:\n            m[\"a\"] += 1\nf()\n",
+            "fn f() {\n    m := {\"a\": 1}\n    parallel {\n        spawn {\n            m[\"a\"] += 1\n        }\n    }\n}\nf()\n",
             "m",
         ),
         (
-            "fn f():\n    xs := [1]\n    parallel:\n        spawn:\n            defer:\n                xs.push(2)\nf()\n",
+            "fn f() {\n    xs := [1]\n    parallel {\n        spawn {\n            defer {\n                xs.push(2)\n            }\n        }\n    }\n}\nf()\n",
             "xs",
         ),
         (
-            "fn f():\n    ch := Channel[int](1)\n    parallel:\n        spawn:\n            ch = Channel[int](2)\nf()\n",
+            "fn f() {\n    ch := Channel[int](1)\n    parallel {\n        spawn {\n            ch = Channel[int](2)\n        }\n    }\n}\nf()\n",
             "ch",
         ),
         (
-            "fn f():\n    parallel:\n        spawn:\n            ys := [1]\n            parallel:\n                spawn:\n                    ys.push(2)\nf()\n",
+            "fn f() {\n    parallel {\n        spawn {\n            ys := [1]\n            parallel {\n                spawn {\n                    ys.push(2)\n                }\n            }\n        }\n    }\n}\nf()\n",
             "ys",
         ),
         (
-            "struct B:\n    inner: List[int]\nfn f():\n    b := B([1])\n    parallel:\n        spawn:\n            b.inner[0] = 5\nf()\n",
+            "struct B {\n    inner: List[int]\n}\nfn f() {\n    b := B([1])\n    parallel {\n        spawn {\n            b.inner[0] = 5\n        }\n    }\n}\nf()\n",
             "b",
         ),
         (
-            "struct Box[T]:\n    value: T\nfn f():\n    x := Box([1])\n    parallel:\n        spawn:\n            x.value[0] = 5\nf()\n",
+            "struct Box[T] {\n    value: T\n}\nfn f() {\n    x := Box([1])\n    parallel {\n        spawn {\n            x.value[0] = 5\n        }\n    }\n}\nf()\n",
             "x",
         ),
         (
-            "fn f():\n    ba := bytearray.from_iter(b\"a\")\n    parallel:\n        spawn:\n            ba.extend(b\"xy\")\nf()\n",
+            "fn f() {\n    ba := bytearray.from_iter(b\"a\")\n    parallel {\n        spawn {\n            ba.extend(b\"xy\")\n        }\n    }\n}\nf()\n",
             "ba",
         ),
     ];
@@ -621,8 +634,10 @@ fn d4_rule1_every_task_body_write_form_checks_clean() {
         ok(src);
     }
     // M3.1: a module global is the run's one copy, so a task's write to it is legal.
-    ok("n := 0\nparallel:\n    spawn:\n        n = 5\n");
-    ok("n := 0\nfn main():\n    parallel:\n        spawn:\n            n = 5\nmain()\n");
+    ok("n := 0\nparallel {\n    spawn {\n        n = 5\n    }\n}\n");
+    ok(
+        "n := 0\nfn main() {\n    parallel {\n        spawn {\n            n = 5\n        }\n    }\n}\nmain()\n",
+    );
 }
 
 /// Each row is either not a lost write or uses a declared-type link D4 cannot prove. Tightening any
@@ -630,23 +645,23 @@ fn d4_rule1_every_task_body_write_form_checks_clean() {
 #[test]
 fn d4_rule1_silent_set_stays_clean() {
     for src in [
-        "fn f():\n    xs := [1]\n    parallel:\n        spawn:\n            print(xs[0])\n    print(xs[0])\nf()\n",
-        "fn f():\n    parallel:\n        spawn:\n            ys := [1]\n            ys.push(2)\nf()\n",
-        "fn f():\n    xs := [1]\n    parallel:\n        spawn:\n            ys := xs.copy()\n            ys.push(2)\n    print(xs[0])\nf()\n",
-        "fn f():\n    ch := Channel[int](1)\n    parallel:\n        spawn:\n            ch.send(2)\nf()\n",
-        "fn f():\n    xs := [1]\n    parallel:\n        spawn:\n            xs := [7]\n            xs.push(2)\n    print(xs[0])\nf()\n",
-        "fn f():\n    xs := [1]\n    xs.push(2)\n    n := 0\n    n = 9\n    print(xs.len() + n)\nf()\n",
-        "fn g(n: int):\n    print(n)\nfn f():\n    xs := [1, 2]\n    parallel:\n        spawn g(xs.pop() ?? 0)\nf()\n",
-        "import IndexSet from std.ops\nfn put[C: IndexSet[int, int]](c: C):\n    parallel:\n        spawn:\n            c[0] = 5\nput([1])\n",
-        "import Index from std.ops\nstruct Grid(Index[int, List[int]]):\n    data: List[List[int]]\n    fn index(self, k: int) -> List[int]:\n        return self.data[k]\nfn f():\n    g := Grid([[1, 2]])\n    parallel:\n        spawn:\n            g[0][1] = 5\nf()\n",
+        "fn f() {\n    xs := [1]\n    parallel {\n        spawn {\n            print(xs[0])\n        }\n    }\n    print(xs[0])\n}\nf()\n",
+        "fn f() {\n    parallel {\n        spawn {\n            ys := [1]\n            ys.push(2)\n        }\n    }\n}\nf()\n",
+        "fn f() {\n    xs := [1]\n    parallel {\n        spawn {\n            ys := xs.copy()\n            ys.push(2)\n        }\n    }\n    print(xs[0])\n}\nf()\n",
+        "fn f() {\n    ch := Channel[int](1)\n    parallel {\n        spawn {\n            ch.send(2)\n        }\n    }\n}\nf()\n",
+        "fn f() {\n    xs := [1]\n    parallel {\n        spawn {\n            xs := [7]\n            xs.push(2)\n        }\n    }\n    print(xs[0])\n}\nf()\n",
+        "fn f() {\n    xs := [1]\n    xs.push(2)\n    n := 0\n    n = 9\n    print(xs.len() + n)\n}\nf()\n",
+        "fn g(n: int) {\n    print(n)\n}\nfn f() {\n    xs := [1, 2]\n    parallel {\n        spawn g(xs.pop() ?? 0)\n    }\n}\nf()\n",
+        "import IndexSet from std.ops\nfn put[C: IndexSet[int, int]](c: C) {\n    parallel {\n        spawn {\n            c[0] = 5\n        }\n    }\n}\nput([1])\n",
+        "import Index from std.ops\nstruct Grid(Index[int, List[int]]) {\n    data: List[List[int]]\n    fn index(self, k: int) -> List[int] {\n        return self.data[k]\n    }\n}\nfn f() {\n    g := Grid([[1, 2]])\n    parallel {\n        spawn {\n            g[0][1] = 5\n        }\n    }\n}\nf()\n",
     ] {
         no_warn(src);
     }
     entry_no_warn(
-        "import Shared from std.concurrency\nfn f():\n    sh := Shared(1)\n    parallel:\n        spawn:\n            sh.update(fn(x: int) -> int: x + 1)\nf()\n",
+        "import Shared from std.concurrency\nfn f() {\n    sh := Shared(1)\n    parallel {\n        spawn {\n            sh.update(fn(x: int) -> int: x + 1)\n        }\n    }\n}\nf()\n",
     );
     entry_no_warn(
-        "import Shared from std.concurrency\nimport Index, IndexSet from std.ops\nstruct T(Index[int, int], IndexSet[int, int]):\n    value: Shared[int]\n    fn index(self, k: int) -> int:\n        return self.value.get()\n    fn set_index(self, k: int, v: int):\n        self.value.set(v)\nfn f():\n    t := T(Shared(1))\n    parallel:\n        spawn:\n            t[0] = 5\nf()\n",
+        "import Shared from std.concurrency\nimport Index, IndexSet from std.ops\nstruct T(Index[int, int], IndexSet[int, int]) {\n    value: Shared[int]\n    fn index(self, k: int) -> int {\n        return self.value.get()\n    }\n    fn set_index(self, k: int, v: int) {\n        self.value.set(v)\n    }\n}\nfn f() {\n    t := T(Shared(1))\n    parallel {\n        spawn {\n            t[0] = 5\n        }\n    }\n}\nf()\n",
     );
 }
 
@@ -656,35 +671,35 @@ fn d4_rule1_silent_set_stays_clean() {
 fn d4_user_method_writing_self_checks_clean_in_a_task() {
     let rows = [
         (
-            "struct C:\n    n: int\n    fn bump(self):\n        self.n = self.n + 1\nfn f():\n    c := C(0)\n    parallel:\n        spawn:\n            c.bump()\nf()\n",
+            "struct C {\n    n: int\n    fn bump(self) {\n        self.n = self.n + 1\n    }\n}\nfn f() {\n    c := C(0)\n    parallel {\n        spawn {\n            c.bump()\n        }\n    }\n}\nf()\n",
             "c",
         ),
         (
-            "import Index, IndexSet from std.ops\nstruct B(Index[int, int], IndexSet[int, int]):\n    v: int\n    fn index(self, k: int) -> int:\n        return self.v\n    fn set_index(self, k: int, v: int):\n        self.v = v\nfn f():\n    b := B(1)\n    parallel:\n        spawn:\n            b[0] = 5\nf()\n",
+            "import Index, IndexSet from std.ops\nstruct B(Index[int, int], IndexSet[int, int]) {\n    v: int\n    fn index(self, k: int) -> int {\n        return self.v\n    }\n    fn set_index(self, k: int, v: int) {\n        self.v = v\n    }\n}\nfn f() {\n    b := B(1)\n    parallel {\n        spawn {\n            b[0] = 5\n        }\n    }\n}\nf()\n",
             "b",
         ),
         (
-            "struct B:\n    xs: List[int]\n    fn add(self, v: int):\n        self.xs.push(v)\n    fn via(self, v: int):\n        self.add(v)\nfn f():\n    b := B([1])\n    parallel:\n        spawn:\n            b.via(3)\nf()\n",
+            "struct B {\n    xs: List[int]\n    fn add(self, v: int) {\n        self.xs.push(v)\n    }\n    fn via(self, v: int) {\n        self.add(v)\n    }\n}\nfn f() {\n    b := B([1])\n    parallel {\n        spawn {\n            b.via(3)\n        }\n    }\n}\nf()\n",
             "b",
         ),
         (
-            "struct C:\n    n: int\n    fn a(self):\n        self.b()\n    fn b(self):\n        if self.n > 0:\n            self.a()\n        self.n = self.n + 1\nfn f():\n    c := C(0)\n    parallel:\n        spawn:\n            c.a()\nf()\n",
+            "struct C {\n    n: int\n    fn a(self) {\n        self.b()\n    }\n    fn b(self) {\n        if self.n > 0 {\n            self.a()\n        }\n        self.n = self.n + 1\n    }\n}\nfn f() {\n    c := C(0)\n    parallel {\n        spawn {\n            c.a()\n        }\n    }\n}\nf()\n",
             "c",
         ),
         (
-            "struct Inner:\n    n: int\n    fn bump(self):\n        self.n = self.n + 1\nstruct Outer:\n    inner: Inner\n    fn go(self):\n        self.inner.bump()\nfn f():\n    o := Outer(Inner(0))\n    parallel:\n        spawn:\n            o.go()\nf()\n",
+            "struct Inner {\n    n: int\n    fn bump(self) {\n        self.n = self.n + 1\n    }\n}\nstruct Outer {\n    inner: Inner\n    fn go(self) {\n        self.inner.bump()\n    }\n}\nfn f() {\n    o := Outer(Inner(0))\n    parallel {\n        spawn {\n            o.go()\n        }\n    }\n}\nf()\n",
             "o",
         ),
         (
-            "struct Inner:\n    n: int\n    fn bump(self):\n        self.n = self.n + 1\nstruct Outer:\n    inner: Inner\nfn f():\n    o := Outer(Inner(0))\n    parallel:\n        spawn:\n            o.inner.bump()\nf()\n",
+            "struct Inner {\n    n: int\n    fn bump(self) {\n        self.n = self.n + 1\n    }\n}\nstruct Outer {\n    inner: Inner\n}\nfn f() {\n    o := Outer(Inner(0))\n    parallel {\n        spawn {\n            o.inner.bump()\n        }\n    }\n}\nf()\n",
             "o",
         ),
         (
-            "struct Box[T]:\n    value: T\n    fn set(self, v: T):\n        self.value = v\nfn f():\n    b := Box(1)\n    parallel:\n        spawn:\n            b.set(2)\nf()\n",
+            "struct Box[T] {\n    value: T\n    fn set(self, v: T) {\n        self.value = v\n    }\n}\nfn f() {\n    b := Box(1)\n    parallel {\n        spawn {\n            b.set(2)\n        }\n    }\n}\nf()\n",
             "b",
         ),
         (
-            "struct C:\n    n: int\n    fn receive(self, ch: Channel[int]):\n        wait:\n            r := ch.recv():\n                n := r else: panic(\"ch closed\")\n                self.n = n\n                print(self.n)\nfn f():\n    ch := Channel[int](1)\n    ch.send(2)\n    c := C(0)\n    parallel:\n        spawn:\n            c.receive(ch)\nf()\n",
+            "struct C {\n    n: int\n    fn receive(self, ch: Channel[int]) {\n        wait {\n            r := ch.recv() {\n                n := r else: panic(\"ch closed\")\n                self.n = n\n                print(self.n)\n            }\n        }\n    }\n}\nfn f() {\n    ch := Channel[int](1)\n    ch.send(2)\n    c := C(0)\n    parallel {\n        spawn {\n            c.receive(ch)\n        }\n    }\n}\nf()\n",
             "c",
         ),
     ];
@@ -698,19 +713,19 @@ fn d4_user_method_writing_self_checks_clean_in_a_task() {
 #[test]
 fn d4_user_method_write_inference_declines() {
     for src in [
-        "struct C:\n    n: int\n    fn get(self) -> int:\n        return self.n\nfn f():\n    c := C(1)\n    parallel:\n        spawn:\n            print(c.get())\nf()\n",
-        "struct C:\n    n: int\n    fn local(self):\n        x := 0\n        x = 1\n        print(x)\nfn f():\n    c := C(1)\n    parallel:\n        spawn:\n            c.local()\nf()\n",
-        "G := 0\nstruct C:\n    fn global(self):\n        G = 1\nfn f():\n    c := C()\n    parallel:\n        spawn:\n            c.global()\nf()\n",
-        "struct C:\n    inc: fn() -> None\nfn f():\n    c := C(fn(): print(1))\n    parallel:\n        spawn:\n            c.inc()\nf()\n",
-        "protocol P:\n    fn bump(self)\nfn f(p: P):\n    parallel:\n        spawn:\n            p.bump()\n",
-        "protocol P:\n    fn bump(self)\nfn f[T: P](v: T):\n    parallel:\n        spawn:\n            v.bump()\n",
-        "struct C:\n    xs: List[int]\n    fn later(self):\n        f := fn(): self.xs.push(1)\n        f()\nfn run():\n    c := C([1])\n    parallel:\n        spawn:\n            c.later()\nrun()\n",
-        "import Iterator from std.iter\nfn f(it: Iterator[int]):\n    parallel:\n        spawn:\n            print(it.next())\n",
+        "struct C {\n    n: int\n    fn get(self) -> int {\n        return self.n\n    }\n}\nfn f() {\n    c := C(1)\n    parallel {\n        spawn {\n            print(c.get())\n        }\n    }\n}\nf()\n",
+        "struct C {\n    n: int\n    fn local(self) {\n        x := 0\n        x = 1\n        print(x)\n    }\n}\nfn f() {\n    c := C(1)\n    parallel {\n        spawn {\n            c.local()\n        }\n    }\n}\nf()\n",
+        "G := 0\nstruct C {\n    fn global(self) {\n        G = 1\n    }\n}\nfn f() {\n    c := C()\n    parallel {\n        spawn {\n            c.global()\n        }\n    }\n}\nf()\n",
+        "struct C {\n    inc: fn() -> None\n}\nfn f() {\n    c := C(fn(): print(1))\n    parallel {\n        spawn {\n            c.inc()\n        }\n    }\n}\nf()\n",
+        "protocol P {\n    fn bump(self)\n}\nfn f(p: P) {\n    parallel {\n        spawn {\n            p.bump()\n        }\n    }\n}\n",
+        "protocol P {\n    fn bump(self)\n}\nfn f[T: P](v: T) {\n    parallel {\n        spawn {\n            v.bump()\n        }\n    }\n}\n",
+        "struct C {\n    xs: List[int]\n    fn later(self) {\n        f := fn(): self.xs.push(1)\n        f()\n    }\n}\nfn run() {\n    c := C([1])\n    parallel {\n        spawn {\n            c.later()\n        }\n    }\n}\nrun()\n",
+        "import Iterator from std.iter\nfn f(it: Iterator[int]) {\n    parallel {\n        spawn {\n            print(it.next())\n        }\n    }\n}\n",
     ] {
         no_warn(src);
     }
     entry_no_warn(
-        "import Shared from std.concurrency\nstruct Counter:\n    n: Shared[int]\n    fn bump(self):\n        self.n.update(fn(v: int) -> int: v + 1)\nfn f():\n    c := Counter(Shared(0))\n    parallel:\n        spawn:\n            c.bump()\nf()\n",
+        "import Shared from std.concurrency\nstruct Counter {\n    n: Shared[int]\n    fn bump(self) {\n        self.n.update(fn(v: int) -> int: v + 1)\n    }\n}\nfn f() {\n    c := Counter(Shared(0))\n    parallel {\n        spawn {\n            c.bump()\n        }\n    }\n}\nf()\n",
     );
 }
 
@@ -719,20 +734,22 @@ fn d4_user_method_write_inference_declines() {
 #[test]
 fn d4_rule3_writing_closure_crossing_a_task_checks_clean() {
     ok(
-        "fn f():\n    xs := [1]\n    g := fn(): xs.push(2)\n    parallel:\n        spawn:\n            g()\nf()\n",
+        "fn f() {\n    xs := [1]\n    g := fn(): xs.push(2)\n    parallel {\n        spawn {\n            g()\n        }\n    }\n}\nf()\n",
     );
     ok(
-        "fn f():\n    xs := [1]\n    g := fn(): xs.push(2)\n    parallel:\n        spawn g()\nf()\n",
+        "fn f() {\n    xs := [1]\n    g := fn(): xs.push(2)\n    parallel {\n        spawn g()\n    }\n}\nf()\n",
     );
     entry_ok(
-        "import Executor from std.concurrency.executor\nfn f():\n    xs := [1]\n    ex := Executor.new(1)\n    ex.submit(fn(_): xs.push(3))\n    ex.shutdown()\nf()\n",
+        "import Executor from std.concurrency.executor\nfn f() {\n    xs := [1]\n    ex := Executor.new(1)\n    ex.submit(fn(_): xs.push(3))\n    ex.shutdown()\n}\nf()\n",
     );
     entry_ok(
-        "import Executor from std.concurrency.executor\nimport std.cancel\nfn f():\n    xs := [1]\n    g := fn(_: cancel.Token): xs.push(3)\n    ex := Executor.new(1)\n    ex.submit(g)\n    ex.shutdown()\nf()\n",
+        "import Executor from std.concurrency.executor\nimport std.cancel\nfn f() {\n    xs := [1]\n    g := fn(_: cancel.Token): xs.push(3)\n    ex := Executor.new(1)\n    ex.submit(g)\n    ex.shutdown()\n}\nf()\n",
     );
     // M3.1: a closure that writes a module global writes the run's one copy, so it is legal.
-    ok("G := [1]\ng := fn(): G.push(2)\nparallel:\n    spawn:\n        g()\n");
-    ok("fn f():\n    xs := [1]\n    parallel:\n        spawn (fn(): xs.push(2))()\nf()\n");
+    ok("G := [1]\ng := fn(): G.push(2)\nparallel {\n    spawn {\n        g()\n    }\n}\n");
+    ok(
+        "fn f() {\n    xs := [1]\n    parallel {\n        spawn (fn(): xs.push(2))()\n    }\n}\nf()\n",
+    );
 }
 
 /// These values either do not execute at the crossing or carry no provable captured write. Treating
@@ -740,17 +757,17 @@ fn d4_rule3_writing_closure_crossing_a_task_checks_clean() {
 #[test]
 fn d4_rule3_declines() {
     for src in [
-        "fn run(g: fn() -> None):\n    print(\"not called\")\nfn f():\n    xs := [1]\n    g := fn(): xs.push(3)\n    parallel:\n        spawn run(g)\n    print(xs)\nf()\n",
-        "fn run(g: fn() -> None):\n    print(\"not called\")\nfn f():\n    xs := [1]\n    parallel:\n        spawn run(fn(): xs.push(3))\n    print(xs)\nf()\n",
-        "fn f():\n    xs := [1]\n    ch := Channel[fn() -> None](1)\n    ch.send(fn(): xs.push(2))\n    g := ch.recv() else: panic(\"ch closed\")\n    print(xs)\n    print(g)\nf()\n",
-        "fn f():\n    xs := [1]\n    g := fn(): print(xs[0])\n    parallel:\n        spawn g()\nf()\n",
-        "fn f():\n    xs := [1]\n    parallel:\n        spawn:\n            g := fn(): xs.push(2)\n            g()\n    print(xs)\nf()\n",
-        "fn f():\n    xs := [1]\n    g := fn(): xs.push(2)\n    g = fn(): print(1)\n    parallel:\n        spawn g()\n    print(xs)\nf()\n",
+        "fn run(g: fn() -> None) {\n    print(\"not called\")\n}\nfn f() {\n    xs := [1]\n    g := fn(): xs.push(3)\n    parallel {\n        spawn run(g)\n    }\n    print(xs)\n}\nf()\n",
+        "fn run(g: fn() -> None) {\n    print(\"not called\")\n}\nfn f() {\n    xs := [1]\n    parallel {\n        spawn run(fn(): xs.push(3))\n    }\n    print(xs)\n}\nf()\n",
+        "fn f() {\n    xs := [1]\n    ch := Channel[fn() -> None](1)\n    ch.send(fn(): xs.push(2))\n    g := ch.recv() else: panic(\"ch closed\")\n    print(xs)\n    print(g)\n}\nf()\n",
+        "fn f() {\n    xs := [1]\n    g := fn(): print(xs[0])\n    parallel {\n        spawn g()\n    }\n}\nf()\n",
+        "fn f() {\n    xs := [1]\n    parallel {\n        spawn {\n            g := fn(): xs.push(2)\n            g()\n        }\n    }\n    print(xs)\n}\nf()\n",
+        "fn f() {\n    xs := [1]\n    g := fn(): xs.push(2)\n    g = fn(): print(1)\n    parallel {\n        spawn g()\n    }\n    print(xs)\n}\nf()\n",
     ] {
         no_warn(src);
     }
     entry_no_warn(
-        "import Atomic from std.concurrency\nimport Executor from std.concurrency.executor\nfn f():\n    seen := Atomic(0)\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): seen.add(3))\n    ex.shutdown()\nf()\n",
+        "import Atomic from std.concurrency\nimport Executor from std.concurrency.executor\nfn f() {\n    seen := Atomic(0)\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): seen.add(3))\n    ex.shutdown()\n}\nf()\n",
     );
 }
 
@@ -760,7 +777,7 @@ fn d4_rule3_declines() {
 #[test]
 fn a_module_global_written_in_a_task_is_legal_where_a_received_closure_reads_it() {
     ok(
-        "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\ng: List[int] = [1]\nfn main():\n    c := Channel[fn() -> str](1)\n    parallel:\n        spawn:\n            g.push(2)\n            c.send(fn() -> str: \"{g}\")\n    f := c.recv() else: panic(\"c closed\")\n    print(\"{f()} {g}\")\nmain()\n",
+        "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\ng: List[int] = [1]\nfn main() {\n    c := Channel[fn() -> str](1)\n    parallel {\n        spawn {\n            g.push(2)\n            c.send(fn() -> str: \"{g}\")\n        }\n    }\n    f := c.recv() else: panic(\"c closed\")\n    print(\"{f()} {g}\")\n}\nmain()\n",
     );
 }
 
@@ -773,25 +790,25 @@ fn a_module_global_written_in_a_task_is_legal_where_a_received_closure_reads_it(
 fn a_shadow_written_in_a_task_checks_clean() {
     // The outer `xs` is a different list; the task wrote the SHADOW. Correctly prints 2.
     ok(
-        "fn f():\n    xs := [10, 20]\n    if true:\n        xs := [1]\n        parallel:\n            spawn:\n                xs.push(99)\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs := [10, 20]\n    if true {\n        xs := [1]\n        parallel {\n            spawn {\n                xs.push(99)\n            }\n        }\n    }\n    print(xs.len())\n}\nf()\n",
     );
     // The outer binding is an `int` that never entered a task at all. Correctly returns 42.
     ok(
-        "fn f() -> int:\n    n := 41\n    if true:\n        n := [1]\n        parallel:\n            spawn:\n                n.push(99)\n    return n + 1\nprint(f())\n",
+        "fn f() -> int {\n    n := 41\n    if true {\n        n := [1]\n        parallel {\n            spawn {\n                n.push(99)\n            }\n        }\n    }\n    return n + 1\n}\nprint(f())\n",
     );
     // The premise cuts one way only. A read of the SHADOW, inside the shadow's own scope, is a read
     // of the binding the task actually wrote — it still reports (measured: prints 1).
     ok(
-        "fn f():\n    xs := [10, 20]\n    if true:\n        xs := [1]\n        parallel:\n            spawn:\n                xs.push(99)\n        print(xs.len())\nf()\n",
+        "fn f() {\n    xs := [10, 20]\n    if true {\n        xs := [1]\n        parallel {\n            spawn {\n                xs.push(99)\n            }\n        }\n        print(xs.len())\n    }\n}\nf()\n",
     );
     // …and an intervening block that does NOT shadow leaves the outer taint intact (measured: the
     // read prints the stale 2). The cut is scope-keyed, not "any block boundary clears it".
     ok(
-        "fn f():\n    xs := [10, 20]\n    if true:\n        parallel:\n            spawn:\n                xs.push(99)\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs := [10, 20]\n    if true {\n        parallel {\n            spawn {\n                xs.push(99)\n            }\n        }\n    }\n    print(xs.len())\n}\nf()\n",
     );
     // A block that pops BETWEEN the task write and the read must not clear a fn-body-scope taint.
     ok(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\n    if true:\n        print(\"mid\")\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    if true {\n        print(\"mid\")\n    }\n    print(xs.len())\n}\nf()\n",
     );
 }
 
@@ -805,28 +822,28 @@ fn a_shadow_written_in_a_task_checks_clean() {
 fn a_granular_read_of_a_granular_task_write_declines() {
     // Different field. Correctly prints "bob".
     ok(
-        "struct P:\n    count: int\n    name: str\nfn f(p: P):\n    parallel:\n        spawn:\n            p.count = p.count + 1\n    print(p.name)\nf(P(0, \"bob\"))\n",
+        "struct P {\n    count: int\n    name: str\n}\nfn f(p: P) {\n    parallel {\n        spawn {\n            p.count = p.count + 1\n        }\n    }\n    print(p.name)\n}\nf(P(0, \"bob\"))\n",
     );
     // The decisive form: still silent once the user has applied the warning's OWN advice and carried
     // the value out on a Channel. A warning that fires after its own fix is applied is the worst
     // possible outcome for the rule's credibility.
     ok(
-        "struct P:\n    count: int\n    name: str\nfn f(p: P, ch: Channel[int]):\n    parallel:\n        spawn:\n            p.count = p.count + 1\n            ch.send(p.count)\n    print(p.name)\n    v := ch.recv() else: panic(\"ch closed\")\n    print(v)\nf(P(0, \"bob\"), Channel[int](4))\n",
+        "struct P {\n    count: int\n    name: str\n}\nfn f(p: P, ch: Channel[int]) {\n    parallel {\n        spawn {\n            p.count = p.count + 1\n            ch.send(p.count)\n        }\n    }\n    print(p.name)\n    v := ch.recv() else: panic(\"ch closed\")\n    print(v)\n}\nf(P(0, \"bob\"), Channel[int](4))\n",
     );
     // Different map key — the write side's own stated example, now answered the same way on the read
     // side. Correctly prints 7.
     ok(
-        "fn f(m: Map[str, int]):\n    parallel:\n        spawn:\n            m[\"a\"] = 1\n    print(m[\"b\"])\nm := {\"a\": 0, \"b\": 7}\nf(m)\n",
+        "fn f(m: Map[str, int]) {\n    parallel {\n        spawn {\n            m[\"a\"] = 1\n        }\n    }\n    print(m[\"b\"])\n}\nm := {\"a\": 0, \"b\": 7}\nf(m)\n",
     );
     // The decline is per-BINDING, not a blanket "inside a projection" mute: a stale `i` read within
     // the INDEX EXPRESSION of a shielded `m[...]` still reports.
     ok(
-        "fn f(m: Map[str, int], i: int):\n    parallel:\n        spawn:\n            m[\"a\"] = 1\n            i = 3\n    print(m[\"{i}\"])\nm := {\"a\": 0, \"0\": 7}\nf(m, 0)\n",
+        "fn f(m: Map[str, int], i: int) {\n    parallel {\n        spawn {\n            m[\"a\"] = 1\n            i = 3\n        }\n    }\n    print(m[\"{i}\"])\n}\nm := {\"a\": 0, \"0\": 7}\nf(m, 0)\n",
     );
     // Only a MUTATOR write is whole-container, so a granular read of one still reports: every member
     // of `mutates_receiver` is a read-modify-write over the whole container.
     ok(
-        "fn f():\n    xs := [0]\n    parallel:\n        spawn:\n            xs.push(9)\n    print(xs[0])\nf()\n",
+        "fn f() {\n    xs := [0]\n    parallel {\n        spawn {\n            xs.push(9)\n        }\n    }\n    print(xs[0])\n}\nf()\n",
     );
 }
 
@@ -834,16 +851,16 @@ fn a_granular_read_of_a_granular_task_write_declines() {
 /// structs the table's INIT strings construct against) + `fn main():` + `init` + a `parallel: /
 /// spawn:` block holding `writes` (12-space indent) + `reads` after the join (4-space indent).
 fn crossing_src(init: &str, writes: &[&str], reads: &[&str]) -> String {
-    const PRE: &str =
-        "struct T:\n    v: int\nstruct S:\n    v: int\n    w: int\n    xs: List[int]\n    t: T\n";
-    let mut src = format!("{PRE}fn main():\n{init}    parallel:\n        spawn:\n");
+    const PRE: &str = "struct T {\n    v: int\n}\nstruct S {\n    v: int\n    w: int\n    xs: List[int]\n    t: T\n}\n";
+    let mut src = format!("{PRE}fn main() {{\n{init}    parallel {{\n        spawn {{\n");
     for w in writes {
         src.push_str(&format!("            {w}\n"));
     }
+    src.push_str("        }\n    }\n");
     for r in reads {
         src.push_str(&format!("    {r}\n"));
     }
-    src.push_str("main()\n");
+    src.push_str("}\nmain()\n");
     src
 }
 
@@ -857,7 +874,7 @@ fn crossing_src(init: &str, writes: &[&str], reads: &[&str]) -> String {
 #[test]
 fn a_granular_read_of_the_same_field_a_granular_task_write_wrote_checks_clean() {
     ok(
-        "struct S:\n    v: int\nfn f():\n    s := S(1)\n    parallel:\n        spawn:\n            s.v = 2\n    print(s.v)\nf()\n",
+        "struct S {\n    v: int\n}\nfn f() {\n    s := S(1)\n    parallel {\n        spawn {\n            s.v = 2\n        }\n    }\n    print(s.v)\n}\nf()\n",
     );
 }
 
@@ -942,26 +959,25 @@ fn a_mutator_on_a_projected_receiver_in_a_task_checks_clean() {
 /// global, the run's one copy (M3.1), so the task write is legal there (P1, P4).
 #[test]
 fn a_projected_task_write_checks_clean_at_every_position() {
-    const PRE: &str =
-        "struct T:\n    v: int\nstruct S:\n    v: int\n    w: int\n    xs: List[int]\n    t: T\n";
+    const PRE: &str = "struct T {\n    v: int\n}\nstruct S {\n    v: int\n    w: int\n    xs: List[int]\n    t: T\n}\n";
     const MK: &str = "    s := S(1, 5, [1], T(1))\n";
     // P1 — module top level: a module global.
     ok(&format!(
-        "{PRE}s := S(1, 5, [1], T(1))\nparallel:\n    spawn:\n        s.v = 2\nprint(s.v)\n"
+        "{PRE}s := S(1, 5, [1], T(1))\nparallel {{\n    spawn {{\n        s.v = 2\n    }}\n}}\nprint(s.v)\n"
     ));
     // P2 — nested parallel:/spawn:.
     ok(&format!(
-        "{PRE}fn main():\n{MK}    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    s.v = 2\n    print(s.v)\nmain()\n"
+        "{PRE}fn main() {{\n{MK}    parallel {{\n        spawn {{\n            parallel {{\n                spawn {{\n                    s.v = 2\n                }}\n            }}\n        }}\n    }}\n    print(s.v)\n}}\nmain()\n"
     ));
     // P3 — spawn: inside a loop.
     ok(&format!(
-        "{PRE}fn main():\n{MK}    for _ in 0..2:\n        spawn:\n            s.v = 2\n    print(s.v)\nmain()\n"
+        "{PRE}fn main() {{\n{MK}    for _ in 0..2 {{\n        spawn {{\n            s.v = 2\n        }}\n    }}\n    print(s.v)\n}}\nmain()\n"
     ));
     // P4 — module top level, projected mutator on a list element of a module global.
-    ok("xs := [[1]]\nparallel:\n    spawn:\n        xs[0].push(2)\nprint(xs[0])\n");
+    ok("xs := [[1]]\nparallel {\n    spawn {\n        xs[0].push(2)\n    }\n}\nprint(xs[0])\n");
     // P5 — spawn: inside a loop, projected mutator.
     ok(
-        "fn main():\n    xs := [[1]]\n    for _ in 0..2:\n        spawn:\n            xs[0].push(2)\n    print(xs)\nmain()\n",
+        "fn main() {\n    xs := [[1]]\n    for _ in 0..2 {\n        spawn {\n            xs[0].push(2)\n        }\n    }\n    print(xs)\n}\nmain()\n",
     );
 }
 
@@ -1015,23 +1031,23 @@ fn a_projected_write_through_a_handle_a_task_local_or_before_the_nursery_stays_s
     // H1 — Shared. `entry_no_warn` (not `no_warn`): `build_graph` is the only wire that resolves a
     // native `std.concurrency` import (`checker-test-helper-key-divergence`).
     entry_no_warn(
-        "import Shared from std.concurrency\nfn main():\n    hs := [Shared[int](1)]\n    parallel:\n        spawn:\n            hs[0].set(2)\n    print(hs[0].get())\nmain()\n",
+        "import Shared from std.concurrency\nfn main() {\n    hs := [Shared[int](1)]\n    parallel {\n        spawn {\n            hs[0].set(2)\n        }\n    }\n    print(hs[0].get())\n}\nmain()\n",
     );
     // H2 — RwShared.
     entry_no_warn(
-        "import RwShared from std.concurrency\nfn main():\n    hs := [RwShared[int](1)]\n    parallel:\n        spawn:\n            hs[0].set(2)\n    print(hs[0].get())\nmain()\n",
+        "import RwShared from std.concurrency\nfn main() {\n    hs := [RwShared[int](1)]\n    parallel {\n        spawn {\n            hs[0].set(2)\n        }\n    }\n    print(hs[0].get())\n}\nmain()\n",
     );
     // H3 — Atomic.
     entry_no_warn(
-        "import Atomic from std.concurrency\nfn main():\n    hs := [Atomic[int](1)]\n    parallel:\n        spawn:\n            hs[0].add(1)\n    print(hs[0].load())\nmain()\n",
+        "import Atomic from std.concurrency\nfn main() {\n    hs := [Atomic[int](1)]\n    parallel {\n        spawn {\n            hs[0].add(1)\n        }\n    }\n    print(hs[0].load())\n}\nmain()\n",
     );
     // H4 — Channel (a global reserved type, no import needed).
     no_warn(
-        "fn main():\n    chs := [Channel[int](1)]\n    parallel:\n        spawn:\n            chs[0].send(7)\n    v := chs[0].recv() else: panic(\"chs[0] closed\")\n    print(v)\nmain()\n",
+        "fn main() {\n    chs := [Channel[int](1)]\n    parallel {\n        spawn {\n            chs[0].send(7)\n        }\n    }\n    v := chs[0].recv() else: panic(\"chs[0] closed\")\n    print(v)\n}\nmain()\n",
     );
     // H5 — a Shared behind a struct field.
     entry_no_warn(
-        "import Shared from std.concurrency\nstruct H:\n    h: Shared[int]\nfn main():\n    s := H(Shared[int](1))\n    parallel:\n        spawn:\n            s.h.set(2)\n    print(s.h.get())\nmain()\n",
+        "import Shared from std.concurrency\nstruct H {\n    h: Shared[int]\n}\nfn main() {\n    s := H(Shared[int](1))\n    parallel {\n        spawn {\n            s.h.set(2)\n        }\n    }\n    print(s.h.get())\n}\nmain()\n",
     );
     // L1 — the task re-declares both bindings locally with `:=`; its writes are to the SHADOW.
     no_warn(&crossing_src(
@@ -1047,7 +1063,7 @@ fn a_projected_write_through_a_handle_a_task_local_or_before_the_nursery_stays_s
     ));
     // L2 — the read is lexically BEFORE the nursery opens.
     ok(&format!(
-        "struct T:\n    v: int\nstruct S:\n    v: int\n    w: int\n    xs: List[int]\n    t: T\nfn main():\n{MK}    print(s.v)\n    parallel:\n        spawn:\n            s.v = 2\nmain()\n"
+        "struct T {{\n    v: int\n}}\nstruct S {{\n    v: int\n    w: int\n    xs: List[int]\n    t: T\n}}\nfn main() {{\n{MK}    print(s.v)\n    parallel {{\n        spawn {{\n            s.v = 2\n        }}\n    }}\n}}\nmain()\n"
     ));
     // L3 — the task only READS the bindings; there is no write to taint.
     no_warn(&crossing_src(
@@ -1062,10 +1078,10 @@ fn a_projected_write_through_a_handle_a_task_local_or_before_the_nursery_stays_s
 #[test]
 fn a_task_side_write_at_module_top_level_and_on_a_module_global_is_legal() {
     ok(
-        "results: List[int] = []\nparallel:\n    spawn:\n        results.push(1)\nprint(results.len())\n",
+        "results: List[int] = []\nparallel {\n    spawn {\n        results.push(1)\n    }\n}\nprint(results.len())\n",
     );
     ok(
-        "g: List[int] = []\nfn f():\n    parallel:\n        spawn:\n            g.push(1)\n    print(g.len())\nf()\n",
+        "g: List[int] = []\nfn f() {\n    parallel {\n        spawn {\n            g.push(1)\n        }\n    }\n    print(g.len())\n}\nf()\n",
     );
 }
 
@@ -1076,21 +1092,21 @@ fn a_task_side_write_at_module_top_level_and_on_a_module_global_is_legal() {
 #[test]
 fn a_write_through_a_handle_type_checks_clean() {
     entry_no_warn(
-        "import Shared from std.concurrency\nfn f():\n    s := Shared(0)\n    parallel:\n        spawn:\n            s.update(fn(x: int) -> int: x + 1)\n    print(s.get())\nf()\n",
+        "import Shared from std.concurrency\nfn f() {\n    s := Shared(0)\n    parallel {\n        spawn {\n            s.update(fn(x: int) -> int: x + 1)\n        }\n    }\n    print(s.get())\n}\nf()\n",
     );
     entry_no_warn(
-        "fn f():\n    ch := Channel[int](1)\n    parallel:\n        spawn:\n            ch.send(7)\n    v := ch.recv() else: panic(\"ch closed\")\n    print(v)\nf()\n",
+        "fn f() {\n    ch := Channel[int](1)\n    parallel {\n        spawn {\n            ch.send(7)\n        }\n    }\n    v := ch.recv() else: panic(\"ch closed\")\n    print(v)\n}\nf()\n",
     );
     entry_no_warn(
-        "import RwShared from std.concurrency\nfn f():\n    s := RwShared(0)\n    parallel:\n        spawn:\n            s.set(3)\n    print(s.get())\nf()\n",
+        "import RwShared from std.concurrency\nfn f() {\n    s := RwShared(0)\n    parallel {\n        spawn {\n            s.set(3)\n        }\n    }\n    print(s.get())\n}\nf()\n",
     );
     entry_no_warn(
-        "import AtomicInt from std.concurrency\nfn f():\n    a := AtomicInt(0)\n    parallel:\n        spawn:\n            a.add(1)\n    print(a.load())\nf()\n",
+        "import AtomicInt from std.concurrency\nfn f() {\n    a := AtomicInt(0)\n    parallel {\n        spawn {\n            a.add(1)\n        }\n    }\n    print(a.load())\n}\nf()\n",
     );
     // The `Shared` REWRITE of the filed repro — the very fix the warning's hint recommends must
     // itself be silent, or the diagnostic sends the user in a circle.
     entry_no_warn(
-        "import Shared from std.concurrency\nfn f():\n    out := Shared(0)\n    parallel:\n        spawn:\n            out.set(2)\n    print(out.get())\nf()\n",
+        "import Shared from std.concurrency\nfn f() {\n    out := Shared(0)\n    parallel {\n        spawn {\n            out.set(2)\n        }\n    }\n    print(out.get())\n}\nf()\n",
     );
 }
 
@@ -1104,55 +1120,55 @@ fn a_write_that_is_not_lost_checks_clean() {
     // `defer: print(xs.len())` prints 1). Its task-side twin — a `defer:` nested INSIDE the `spawn:` —
     // checks clean too; see `a_defer_inside_the_task_checks_clean`.
     no_warn(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            print(1)\n    defer:\n        xs.push(1)\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            print(1)\n        }\n    }\n    defer {\n        xs.push(1)\n    }\n    print(xs.len())\n}\nf()\n",
     );
     no_warn(
-        "fn g(xs: List[int]):\n    fn inner():\n        defer:\n            xs.push(1)\n    inner()\n    print(xs.len())\ng([])\n",
+        "fn g(xs: List[int]) {\n    fn inner() {\n        defer {\n            xs.push(1)\n        }\n    }\n    inner()\n    print(xs.len())\n}\ng([])\n",
     );
     // A task-LOCAL write (declared inside the task) is not a capture at all.
     no_warn(
-        "fn f():\n    parallel:\n        spawn:\n            xs: List[int] = []\n            xs.push(1)\n            print(xs.len())\nf()\n",
+        "fn f() {\n    parallel {\n        spawn {\n            xs: List[int] = []\n            xs.push(1)\n            print(xs.len())\n        }\n    }\n}\nf()\n",
     );
     // A captured write never read outside the task.
     ok(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\n    print(1)\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    print(1)\n}\nf()\n",
     );
     // A read only INSIDE the task — the copy IS what is being read there.
     ok(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\n            print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            xs.push(1)\n            print(xs.len())\n        }\n    }\n}\nf()\n",
     );
     // A parent-side overwrite supersedes the lost write (measured: prints the parent's 2).
     ok(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\n    xs = [5, 6]\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    xs = [5, 6]\n    print(xs.len())\n}\nf()\n",
     );
     // …and a parent-side INDEX assign, which untaints before its own receiver read reports.
     ok(
-        "fn f():\n    xs := [0]\n    parallel:\n        spawn:\n            xs[0] = 9\n    xs[0] = 1\n    print(xs[0])\nf()\n",
+        "fn f() {\n    xs := [0]\n    parallel {\n        spawn {\n            xs[0] = 9\n        }\n    }\n    xs[0] = 1\n    print(xs[0])\n}\nf()\n",
     );
     // A nested `fn` declared inside the task writing its OWN local.
     no_warn(
-        "fn f():\n    parallel:\n        spawn:\n            fn h():\n                ys: List[int] = []\n                ys.push(1)\n                print(ys.len())\n            h()\n    print(1)\nf()\n",
+        "fn f() {\n    parallel {\n        spawn {\n            fn h() {\n                ys: List[int] = []\n                ys.push(1)\n                print(ys.len())\n            }\n            h()\n        }\n    }\n    print(1)\n}\nf()\n",
     );
     // NEIGHBOUR (order swap): the read placed BEFORE the spawn is a declared ceiling — lexical order,
     // not dataflow. Silent, and the write that follows taints nothing that is ever read.
     ok(
-        "fn f():\n    xs: List[int] = []\n    print(xs.len())\n    parallel:\n        spawn:\n            xs.push(1)\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    print(xs.len())\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n}\nf()\n",
     );
     // NEIGHBOUR (no spawn at all): the same statements without the task must stay silent.
-    no_warn("fn f():\n    xs: List[int] = []\n    xs.push(1)\n    print(xs.len())\nf()\n");
+    no_warn("fn f() {\n    xs: List[int] = []\n    xs.push(1)\n    print(xs.len())\n}\nf()\n");
     // NEIGHBOUR (a NON-mutating method inside the task): reading a capture in a task is not a write.
     no_warn(
-        "fn f():\n    xs := [1]\n    parallel:\n        spawn:\n            print(xs.len())\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs := [1]\n    parallel {\n        spawn {\n            print(xs.len())\n        }\n    }\n    print(xs.len())\n}\nf()\n",
     );
     // NEIGHBOUR: `unique`/`dedup`/`merge` RETURN a new collection (`std/prelude.chz`) — the near
     // misses the mutator grep ruled out. Their result is discarded, which is fine here.
     no_warn(
-        "fn f():\n    xs := [1, 1]\n    parallel:\n        spawn:\n            ys := xs.unique()\n            print(ys.len())\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs := [1, 1]\n    parallel {\n        spawn {\n            ys := xs.unique()\n            print(ys.len())\n        }\n    }\n    print(xs.len())\n}\nf()\n",
     );
     // NEIGHBOUR: `str.reverse` shares a NAME with `List.reverse` but returns a new `str` — the reason
     // `mutates_receiver` is keyed on the receiver type, not the name alone.
     no_warn(
-        "fn f():\n    s := \"ab\"\n    parallel:\n        spawn:\n            print(s.reversed())\n    print(s)\nf()\n",
+        "fn f() {\n    s := \"ab\"\n    parallel {\n        spawn {\n            print(s.reversed())\n        }\n    }\n    print(s)\n}\nf()\n",
     );
 }
 
@@ -1161,11 +1177,11 @@ fn a_write_that_is_not_lost_checks_clean() {
 #[test]
 fn a_read_nested_in_a_later_block_checks_clean() {
     ok(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\n    if true:\n        print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    if true {\n        print(xs.len())\n    }\n}\nf()\n",
     );
     // The filed failure mode itself: the `for` head reads the stale (empty) list.
     ok(
-        "fn f():\n    results: List[str] = []\n    parallel:\n        spawn:\n            results.push(\"a\")\n    for r in results:\n        print(r)\nf()\n",
+        "fn f() {\n    results: List[str] = []\n    parallel {\n        spawn {\n            results.push(\"a\")\n        }\n    }\n    for r in results {\n        print(r)\n    }\n}\nf()\n",
     );
 }
 
@@ -1179,7 +1195,7 @@ fn a_task_write_read_twice_after_the_join_checks_clean() {
     // is the NEIGHBOUR (an unused statement inserted between the write and the read): an unrelated
     // binding in between must neither be tainted nor untaint `xs`, and the count assertion is what
     // proves it.
-    let src = "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\n    zz := 99\n    print(zz)\n    print(xs.len())\n    print(xs.len())\n    n := xs.len()\n    print(n)\nf()\n";
+    let src = "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    zz := 99\n    print(zz)\n    print(xs.len())\n    print(xs.len())\n    n := xs.len()\n    print(n)\n}\nf()\n";
     ok(src);
 }
 
@@ -1189,11 +1205,11 @@ fn a_task_write_read_twice_after_the_join_checks_clean() {
 #[test]
 fn a_parent_compound_assign_after_a_task_write_checks_clean() {
     ok(
-        "fn f():\n    n := 0\n    parallel:\n        spawn:\n            n = n + 1\n    n += 1\n    print(n)\nf()\n",
+        "fn f() {\n    n := 0\n    parallel {\n        spawn {\n            n = n + 1\n        }\n    }\n    n += 1\n    print(n)\n}\nf()\n",
     );
     // Inside the task the compound assign reads the task's OWN copy — silent.
     ok(
-        "fn f():\n    n := 0\n    parallel:\n        spawn:\n            n += 1\n            print(n)\nf()\n",
+        "fn f() {\n    n := 0\n    parallel {\n        spawn {\n            n += 1\n            print(n)\n        }\n    }\n}\nf()\n",
     );
 }
 
@@ -1202,12 +1218,12 @@ fn a_parent_compound_assign_after_a_task_write_checks_clean() {
 /// error: the uninferable `ys` (the BASE binary reports it too).
 #[test]
 fn a_speculative_refine_beside_a_task_write_reports_only_its_own_error() {
-    let stale = "fn f():\n    xs: List[int] = []\n    ys := []\n    parallel:\n        spawn:\n            xs.push(1)\n    ys.push(xs.len())\n    print(ys.len())\nf()\n";
+    let stale = "fn f() {\n    xs: List[int] = []\n    ys := []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    ys.push(xs.len())\n    print(ys.len())\n}\nf()\n";
     // `ys.push(xs.len())` resolves the open local to List[int]; the task write beside it is legal.
     let errs = check_src(stale);
     assert!(errs.is_empty(), "{errs:?}");
     // Unresolved at scope end, the same speculative walk still reports only `ys`'s own error.
-    let unresolved = "fn f():\n    xs: List[int] = []\n    ys := []\n    parallel:\n        spawn:\n            xs.push(1)\n    print(ys.len())\nf()\n";
+    let unresolved = "fn f() {\n    xs: List[int] = []\n    ys := []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    print(ys.len())\n}\nf()\n";
     let errs = check_src(unresolved);
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(
@@ -1217,7 +1233,7 @@ fn a_speculative_refine_beside_a_task_write_reports_only_its_own_error() {
         "{errs:?}"
     );
     // The control: identical but for `ys` being concrete, so no speculative refine runs at all.
-    let concrete = "fn f():\n    xs: List[int] = []\n    ys: List[int] = [0]\n    parallel:\n        spawn:\n            xs.push(1)\n    ys.push(xs.len())\n    print(ys.len())\nf()\n";
+    let concrete = "fn f() {\n    xs: List[int] = []\n    ys: List[int] = [0]\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    ys.push(xs.len())\n    print(ys.len())\n}\nf()\n";
     ok(concrete);
 }
 
@@ -1226,7 +1242,7 @@ fn a_speculative_refine_beside_a_task_write_reports_only_its_own_error() {
 #[test]
 fn two_bodies_with_a_task_write_check_clean() {
     ok(
-        "fn writer():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\nfn reader():\n    xs: List[int] = []\n    print(xs.len())\nwriter()\nreader()\n",
+        "fn writer() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n}\nfn reader() {\n    xs: List[int] = []\n    print(xs.len())\n}\nwriter()\nreader()\n",
     );
 }
 
@@ -1242,17 +1258,17 @@ fn a_body_declared_inside_the_task_checks_clean() {
         // closure
         "            g := fn() -> int: xs.len()\n            print(g())\n",
         // nested fn
-        "            fn h() -> int:\n                return xs.len()\n            print(h())\n",
+        "            fn h() -> int {\n                return xs.len()\n            }\n            print(h())\n",
     ] {
         let src = format!(
-            "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\n{inner}    print(xs.len())\nf()\n"
+            "fn f() {{\n    xs: List[int] = []\n    parallel {{\n        spawn {{\n            xs.push(1)\n{inner}        }}\n    }}\n    print(xs.len())\n}}\nf()\n"
         );
         ok(&src);
     }
     // NEIGHBOUR the premise implied: a closure declared in the PARENT read the same stale copy (before
     // M3.4, `g()` returned 0). M3.4: it reads the landed write and checks clean.
     ok(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\n    g := fn() -> int: xs.len()\n    print(g())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    g := fn() -> int: xs.len()\n    print(g())\n}\nf()\n",
     );
 }
 
@@ -1264,11 +1280,11 @@ fn a_body_declared_inside_the_task_checks_clean() {
 #[test]
 fn a_defer_inside_the_task_checks_clean() {
     ok(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            defer:\n                xs.push(1)\n            print(1)\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            defer {\n                xs.push(1)\n            }\n            print(1)\n        }\n    }\n    print(xs.len())\n}\nf()\n",
     );
     // The reassignment spelling, which only a `defer:`/`spawn:` statement body can hold.
     ok(
-        "fn f():\n    n := 0\n    parallel:\n        spawn:\n            defer:\n                n = 5\n            print(1)\n    print(n)\nf()\n",
+        "fn f() {\n    n := 0\n    parallel {\n        spawn {\n            defer {\n                n = 5\n            }\n            print(1)\n        }\n    }\n    print(n)\n}\nf()\n",
     );
 }
 
@@ -1278,14 +1294,14 @@ fn a_defer_inside_the_task_checks_clean() {
 fn the_two_frame_shaped_ceilings_check_clean() {
     // Ceiling 6 — the write never leaves the nested body's frame.
     no_warn(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            bump := fn(): xs.push(1)\n            bump()\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            bump := fn(): xs.push(1)\n            bump()\n        }\n    }\n    print(xs.len())\n}\nf()\n",
     );
     ok(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            fn bump():\n                xs.push(1)\n            bump()\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            fn bump() {\n                xs.push(1)\n            }\n            bump()\n        }\n    }\n    print(xs.len())\n}\nf()\n",
     );
     // Ceiling 1 — the read never enters the parent-side nested `fn`'s frame.
     ok(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\n    fn g() -> int:\n        return xs.len()\n    print(g())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    fn g() -> int {\n        return xs.len()\n    }\n    print(g())\n}\nf()\n",
     );
 }
 
@@ -1296,32 +1312,31 @@ fn the_two_frame_shaped_ceilings_check_clean() {
 /// `Checker::declare`, which is where the untaint lives.
 #[test]
 fn a_fresh_binding_after_a_task_write_checks_clean() {
-    let head =
-        "fn f():\n    n: int = 0\n    print(n)\n    parallel:\n        spawn:\n            n = 5\n";
+    let head = "fn f() {\n    n: int = 0\n    print(n)\n    parallel {\n        spawn {\n            n = 5\n        }\n    }\n";
     for tail in [
         // `for` loop variable — the reported repro
-        "    for n in 0..2:\n        print(n)\n",
+        "    for n in 0..2 {\n        print(n)\n    }\n",
         // `for` DESTRUCTURING target
-        "    ps := [(1, 2)]\n    for n, m in ps:\n        print(n + m)\n",
+        "    ps := [(1, 2)]\n    for n, m in ps {\n        print(n + m)\n    }\n",
         // block-local `:=` shadow
         "    n := 9\n    print(n)\n",
         // destructuring `let`
         "    t := (7, 8)\n    n, y := t\n    print(n + y)\n",
         // `match` payload binding
-        "    o: int? = ?3\n    match o:\n        ?n: print(n)\n        None:    print(0)\n",
+        "    o: int? = ?3\n    match o {\n        ?n: print(n)\n        None:    print(0)\n    }\n",
         // `wait:` arm binding
-        "    ch := Channel[int](1)\n    ch.send(4)\n    wait:\n        n := ch.recv(): print(n)\n",
+        "    ch := Channel[int](1)\n    ch.send(4)\n    wait {\n        n := ch.recv(): print(n)\n    }\n",
         // closure parameter
         "    g := fn(n: int) -> int: n + 1\n    print(g(2))\n",
         // nested-fn parameter
-        "    fn h(n: int) -> int:\n        return n + 1\n    print(h(2))\n",
+        "    fn h(n: int) -> int {\n        return n + 1\n    }\n    print(h(2))\n",
     ] {
-        ok(&format!("{head}{tail}f()\n"));
+        ok(&format!("{head}{tail}}}\nf()\n"));
     }
     // NEIGHBOUR: a loop whose variable is a DIFFERENT name must still warn — the untaint is keyed on
     // the name bound, not on "a binding happened".
     ok(
-        "fn f():\n    xs: List[int] = []\n    parallel:\n        spawn:\n            xs.push(1)\n    for i in 0..2:\n        print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            xs.push(1)\n        }\n    }\n    for i in 0..2 {\n        print(xs.len())\n    }\n}\nf()\n",
     );
 }
 
@@ -1332,16 +1347,16 @@ fn a_fresh_binding_after_a_task_write_checks_clean() {
 #[test]
 fn a_parent_side_mutator_after_a_task_write_checks_clean() {
     ok(
-        "fn f():\n    xs: List[str] = []\n    parallel:\n        spawn:\n            xs.push(\"a\")\n    xs.push(\"b\")\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[str] = []\n    parallel {\n        spawn {\n            xs.push(\"a\")\n        }\n    }\n    xs.push(\"b\")\n    print(xs.len())\n}\nf()\n",
     );
     // Inside the task the mutator writes the task's OWN copy — silent, as before.
     ok(
-        "fn f():\n    xs: List[str] = []\n    parallel:\n        spawn:\n            xs.push(\"a\")\n            xs.push(\"b\")\n            print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[str] = []\n    parallel {\n        spawn {\n            xs.push(\"a\")\n            xs.push(\"b\")\n            print(xs.len())\n        }\n    }\n}\nf()\n",
     );
     // NEIGHBOUR: a whole-binding overwrite genuinely supersedes and stays silent (the asymmetry that
     // makes this rule a claim about read-modify-write, not about "any parent write").
     ok(
-        "fn f():\n    xs: List[str] = []\n    parallel:\n        spawn:\n            xs.push(\"a\")\n    xs = [\"b\"]\n    print(xs.len())\nf()\n",
+        "fn f() {\n    xs: List[str] = []\n    parallel {\n        spawn {\n            xs.push(\"a\")\n        }\n    }\n    xs = [\"b\"]\n    print(xs.len())\n}\nf()\n",
     );
 }
 
@@ -1350,10 +1365,10 @@ fn a_parent_side_mutator_after_a_task_write_checks_clean() {
 /// bare key and `StructOrigin::Builtin`.
 #[test]
 fn an_unused_task_warns_like_an_unused_carrier() {
-    let pre = "import Executor, Task from std.concurrency.executor\nimport std.cancel\nfn seven(_: cancel.Token) -> int:\n    return 7\nfn start(ex: Executor) -> Task[int]:\n    return ex.submit(seven)\n";
+    let pre = "import Executor, Task from std.concurrency.executor\nimport std.cancel\nfn seven(_: cancel.Token) -> int {\n    return 7\n}\nfn start(ex: Executor) -> Task[int] {\n    return ex.submit(seven)\n}\n";
     let needle = "the `Task[int]` value returned by 'submit' is discarded";
     entry_warns(
-        &format!("{pre}fn f(ex: Executor):\n    ex.submit(seven)\nf(Executor.new(1))\n"),
+        &format!("{pre}fn f(ex: Executor) {{\n    ex.submit(seven)\n}}\nf(Executor.new(1))\n"),
         needle,
     );
     entry_warns(
@@ -1362,7 +1377,7 @@ fn an_unused_task_warns_like_an_unused_carrier() {
     );
     entry_warns(
         &format!(
-            "{pre}fn f(ex: Executor, c: bool):\n    if c:\n        ex.submit(seven)\n    else:\n        ex.submit(seven)\nf(Executor.new(1), true)\n"
+            "{pre}fn f(ex: Executor, c: bool) {{\n    if c {{\n        ex.submit(seven)\n    }} else {{\n        ex.submit(seven)\n    }}\n}}\nf(Executor.new(1), true)\n"
         ),
         needle,
     );
@@ -1379,5 +1394,7 @@ fn an_unused_task_warns_like_an_unused_carrier() {
     entry_no_warn(&format!(
         "{pre}ex := Executor.new(1)\nprint(ex.submit(seven).get())\n"
     ));
-    entry_no_warn("struct Task:\n    n: int\nfn mine() -> Task:\n    return Task(n=1)\nmine()\n");
+    entry_no_warn(
+        "struct Task {\n    n: int\n}\nfn mine() -> Task {\n    return Task(n=1)\n}\nmine()\n",
+    );
 }

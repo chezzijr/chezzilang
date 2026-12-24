@@ -8,7 +8,7 @@ mod hang_deadline;
 #[macro_use]
 mod grid_tests;
 
-const PROGRAM: &str = "dead: Channel[int] = Channel()\nfn owner():\n    parallel:\n        spawn:\n            print(dead.recv())\n        assert false, \"inner boom\"\nparallel:\n    spawn:\n        owner()\n    spawn:\n        i := 0\n        while true:\n            i = i + 1\nprint(\"end\")\n";
+const PROGRAM: &str = "dead: Channel[int] = Channel()\nfn owner() {\n    parallel {\n        spawn {\n            print(dead.recv())\n        }\n        assert false, \"inner boom\"\n    }\n}\nparallel {\n    spawn {\n        owner()\n    }\n    spawn {\n        i := 0\n        while true {\n            i = i + 1\n        }\n    }\n}\nprint(\"end\")\n";
 
 #[test]
 fn owner_fault_with_parked_child_is_reported_beside_a_spinner_at_one_worker() {
@@ -58,7 +58,7 @@ const ESCAPES: [&str; 7] = [
 const CHILDREN: [(&str, &str); 3] = [
     ("recv", "print(dead.recv())"),
     ("sleep", "time.sleep_ms(60000)"),
-    ("spin", "j := 0\nwhile true:\n    j = j + 1"),
+    ("spin", "j := 0\nwhile true {\n    j = j + 1\n}"),
 ];
 const NEIGHBOURS: [(&str, &[&str]); 7] = [
     ("none", &[]),
@@ -73,7 +73,7 @@ const THREADS: [Option<&str>; 3] = [Some("1"), Some("2"), None];
 const NESTED: [&str; 3] = ["caught", "question", "cancelled"];
 const DEPTHS: [usize; 3] = [1, 2, 3];
 
-const PRELUDE: &str = "import std.time\nimport Executor from std.concurrency.executor\ndead: Channel[int] = Channel()\ndead2: Channel[int] = Channel()\na: Channel[int] = Channel()\nb: Channel[int] = Channel()\ngo: Channel[int] = Channel(1)\nfn spin():\n    i := 0\n    while true:\n        i = i + 1\nfn ping():\n    while true:\n        a.send(1)\n        _ := b.recv()\nfn pong():\n    while true:\n        _ := a.recv()\n        b.send(1)\nfn churn():\n    while true:\n        parallel:\n            spawn:\n                pass\nfn on_dead(x: int) -> int:\n    v := dead2.recv() else: panic(\"dead2 closed\")\n    return x + v\nfn on_sleep(x: int) -> int:\n    time.sleep_ms(60000)\n    return x\nfn inplace_recv():\n    print([0].map(on_dead))\nfn inplace_sleep():\n    print([0].map(on_sleep))\nfn late_inplace():\n    time.sleep_ms(150)\n    print([0].map(on_dead))\nfn bad() -> int!str:\n    return !\"q boom\"\nfn boom():\n    assert false, \"defer boom\"\nfn via_cb(x: int) -> int:\n    owner()\n    return x\nfn cb_owner():\n    print([0].map(via_cb))\nfn parent():\n    parallel:\n        spawn:\n            owner()\n        i := 0\n        while true:\n            i = i + 1\n";
+const PRELUDE: &str = "import std.time\nimport Executor from std.concurrency.executor\ndead: Channel[int] = Channel()\ndead2: Channel[int] = Channel()\na: Channel[int] = Channel()\nb: Channel[int] = Channel()\ngo: Channel[int] = Channel(1)\nfn spin() {\n    i := 0\n    while true {\n        i = i + 1\n    }\n}\nfn ping() {\n    while true {\n        a.send(1)\n        _ := b.recv()\n    }\n}\nfn pong() {\n    while true {\n        _ := a.recv()\n        b.send(1)\n    }\n}\nfn churn() {\n    while true {\n        parallel {\n            spawn {}\n        }\n    }\n}\nfn on_dead(x: int) -> int {\n    v := dead2.recv() else: panic(\"dead2 closed\")\n    return x + v\n}\nfn on_sleep(x: int) -> int {\n    time.sleep_ms(60000)\n    return x\n}\nfn inplace_recv() {\n    print([0].map(on_dead))\n}\nfn inplace_sleep() {\n    print([0].map(on_sleep))\n}\nfn late_inplace() {\n    time.sleep_ms(150)\n    print([0].map(on_dead))\n}\nfn bad() -> int!str {\n    return !\"q boom\"\n}\nfn boom() {\n    assert false, \"defer boom\"\n}\nfn via_cb(x: int) -> int {\n    owner()\n    return x\n}\nfn cb_owner() {\n    print([0].map(via_cb))\n}\nfn parent() {\n    parallel {\n        spawn {\n            owner()\n        }\n        i := 0\n        while true {\n            i = i + 1\n        }\n    }\n}\n";
 
 /// `depth` nested `parallel:` levels at column `indent`, each with one child that waits in `wait`.
 /// Past depth 1 each child sleeps in a `defer` (50 ms at the innermost level, 600 ms above it), so
@@ -82,7 +82,7 @@ fn levels(indent: usize, depth: usize, wait: &str) -> String {
     let mut src = String::new();
     for level in 0..depth {
         let ind = " ".repeat(indent + 4 * level);
-        src.push_str(&format!("{ind}parallel:\n{ind}    spawn:\n"));
+        src.push_str(&format!("{ind}parallel {{\n{ind}    spawn {{\n"));
         if depth > 1 {
             let ms = if level + 1 == depth { 50 } else { 600 };
             src.push_str(&format!("{ind}        defer time.sleep_ms({ms})\n"));
@@ -90,8 +90,17 @@ fn levels(indent: usize, depth: usize, wait: &str) -> String {
         for line in wait.lines() {
             src.push_str(&format!("{ind}        {line}\n"));
         }
+        src.push_str(&format!("{ind}    }}\n"));
     }
     src
+}
+
+/// The `}` lines of the `parallel` blocks [`levels`] leaves open, innermost first.
+fn close_levels(indent: usize, depth: usize) -> String {
+    (0..depth)
+        .rev()
+        .map(|level| format!("{}}}\n", " ".repeat(indent + 4 * level)))
+        .collect()
 }
 
 /// `owner()`: the family's wait starts by `escape` while its child waits in `wait`, under `depth`
@@ -99,28 +108,31 @@ fn levels(indent: usize, depth: usize, wait: &str) -> String {
 fn owner_fn(escape: &str, wait: &str, depth: usize) -> String {
     let top = levels(4, depth, wait);
     let inner = levels(8, depth, wait);
+    let (top_end, inner_end) = (close_levels(4, depth), close_levels(8, depth));
     // The body of the innermost level under `top` and under `inner`.
     let tb = " ".repeat(4 + 4 * depth);
     let ib = " ".repeat(8 + 4 * depth);
     match escape {
-        "fault" => format!("fn owner():\n{top}        assert false, \"inner boom\"\n"),
+        "fault" => {
+            format!("fn owner() {{\n{top}        assert false, \"inner boom\"\n{top_end}}}\n")
+        }
         "caught" => format!(
-            "fn owner():\n    _r := recover:\n{inner}{ib}assert false, \"first boom\"\n        1\n    out: Channel[int] = Channel(2)\n    parallel:\n        spawn:\n            out.send(1)\n        spawn:\n            out.send(2)\n    print(\"second done\")\n    assert false, \"inner boom\"\n"
+            "fn owner() {{\n    _r := recover {{\n{inner}{ib}assert false, \"first boom\"\n{inner_end}        1\n    }}\n    out: Channel[int] = Channel(2)\n    parallel {{\n        spawn {{\n            out.send(1)\n        }}\n        spawn {{\n            out.send(2)\n        }}\n    }}\n    print(\"second done\")\n    assert false, \"inner boom\"\n}}\n"
         ),
         "question" => format!(
-            "fn owner():\n    _r := recover:\n{inner}{ib}x := bad()?\n{ib}print(x)\n        1\n    assert false, \"inner boom\"\n"
+            "fn owner() {{\n    _r := recover {{\n{inner}{ib}x := bad()?\n{ib}print(x)\n{inner_end}        1\n    }}\n    assert false, \"inner boom\"\n}}\n"
         ),
         "cancelled" => format!(
-            "fn victim():\n{top}{tb}go.send(1)\n{tb}j := 0\n{tb}while true:\n{tb}    j = j + 1\nfn owner():\n    parallel:\n        spawn:\n            victim()\n        _ := go.recv()\n        assert false, \"inner boom\"\n"
+            "fn victim() {{\n{top}{tb}go.send(1)\n{tb}j := 0\n{tb}while true {{\n{tb}    j = j + 1\n{tb}}}\n{top_end}}}\nfn owner() {{\n    parallel {{\n        spawn {{\n            victim()\n        }}\n        _ := go.recv()\n        assert false, \"inner boom\"\n    }}\n}}\n"
         ),
         "child_fault" => format!(
-            "fn owner():\n{top}        spawn:\n            assert false, \"inner boom\"\n        _r := recover:\n            j := 0\n            while true:\n                j = j + 1\n            1\n"
+            "fn owner() {{\n{top}        spawn {{\n            assert false, \"inner boom\"\n        }}\n        _r := recover {{\n            j := 0\n            while true {{\n                j = j + 1\n            }}\n            1\n        }}\n{top_end}}}\n"
         ),
         "return_defer" => format!(
-            "fn escapes():\n{top}        defer boom()\n        return\nfn owner():\n    r := recover:\n        escapes()\n        1\n    print(r)\n    assert false, \"inner boom\"\n"
+            "fn escapes() {{\n{top}        defer boom()\n        return\n{top_end}}}\nfn owner() {{\n    r := recover {{\n        escapes()\n        1\n    }}\n    print(r)\n    assert false, \"inner boom\"\n}}\n"
         ),
         "question_defer" => format!(
-            "fn owner():\n    r := recover:\n{inner}            defer boom()\n            x := bad()?\n            print(x)\n        1\n    print(r)\n    assert false, \"inner boom\"\n"
+            "fn owner() {{\n    r := recover {{\n{inner}            defer boom()\n            x := bad()?\n            print(x)\n{inner_end}        1\n    }}\n    print(r)\n    assert false, \"inner boom\"\n}}\n"
         ),
         other => panic!("unknown escape {other}"),
     }
@@ -138,18 +150,21 @@ fn program(owner: &str, escape: &str, wait: &str, depth: usize, neighbours: &[&s
                 "ancestor" => "parent",
                 _ => "cb_owner",
             };
-            src.push_str(&format!("parallel:\n    spawn:\n        {call}()\n"));
+            src.push_str(&format!(
+                "parallel {{\n    spawn {{\n        {call}()\n    }}\n"
+            ));
             for f in neighbours {
-                src.push_str(&format!("    spawn:\n        {f}()\n"));
+                src.push_str(&format!("    spawn {{\n        {f}()\n    }}\n"));
             }
+            src.push_str("}\n");
         }
         "main" if neighbours.is_empty() => src.push_str("owner()\n"),
         "main" => {
-            src.push_str("parallel:\n");
+            src.push_str("parallel {\n");
             for f in neighbours {
-                src.push_str(&format!("    spawn:\n        {f}()\n"));
+                src.push_str(&format!("    spawn {{\n        {f}()\n    }}\n"));
             }
-            src.push_str("    owner()\n");
+            src.push_str("    owner()\n}\n");
         }
         "job" => {
             // One worker per party: the old unbounded `Executor()` ran every job at once, and a
@@ -159,7 +174,7 @@ fn program(owner: &str, escape: &str, wait: &str, depth: usize, neighbours: &[&s
             for f in neighbours {
                 src.push_str(&format!("_ := ex.submit(fn(_): {f}())\n"));
             }
-            src.push_str("t := ex.submit(fn(_): owner())\nmatch t.get():\n    ?_: pass\n    !e: panic(e.error())\n");
+            src.push_str("t := ex.submit(fn(_): owner())\nmatch t.get() {\n    ?_ {}\n    !e: panic(e.error())\n}\n");
         }
         other => panic!("unknown owner kind {other}"),
     }
@@ -254,7 +269,7 @@ fn assert_owner_grid(owner: &str) {
 /// must not resume that park at once: the cancelled child holds its family open for 700 ms, and a
 /// neighbour that wakes meanwhile and blocks in place must not land on the owner's stack. Which
 /// runner takes the neighbour is a race, so the program runs 12 times per worker count.
-const SLEEP_CATCH: &str = "import std.time\nfn on_sleep(x: int) -> int:\n    time.sleep_ms(60000)\n    return x\nfn late():\n    time.sleep_ms(300)\n    print([0].map(on_sleep))\nfn owner():\n    r := recover:\n        parallel:\n            spawn:\n                defer time.sleep_ms(700)\n                time.sleep_ms(60000)\n            spawn:\n                time.sleep_ms(100)\n                assert false, \"first boom\"\n            time.sleep_ms(60000)\n        1\n    print(r)\n    assert false, \"inner boom\"\nparallel:\n    spawn:\n        owner()\n    spawn:\n        late()\nprint(\"end\")\n";
+const SLEEP_CATCH: &str = "import std.time\nfn on_sleep(x: int) -> int {\n    time.sleep_ms(60000)\n    return x\n}\nfn late() {\n    time.sleep_ms(300)\n    print([0].map(on_sleep))\n}\nfn owner() {\n    r := recover {\n        parallel {\n            spawn {\n                defer time.sleep_ms(700)\n                time.sleep_ms(60000)\n            }\n            spawn {\n                time.sleep_ms(100)\n                assert false, \"first boom\"\n            }\n            time.sleep_ms(60000)\n        }\n        1\n    }\n    print(r)\n    assert false, \"inner boom\"\n}\nparallel {\n    spawn {\n        owner()\n    }\n    spawn {\n        late()\n    }\n}\nprint(\"end\")\n";
 
 #[test]
 fn caught_fault_woken_at_an_offload_resume_parks_before_it_waits() {
@@ -314,18 +329,20 @@ fn caught_fault_woken_at_an_offload_resume_parks_before_it_waits() {
 /// callback must not land on the owner's stack. Which runner takes the neighbour is a race.
 fn nested_catch_program(depth: usize) -> String {
     let mut src = String::from(
-        "import std.time\ndead: Channel[int] = Channel()\ndead2: Channel[int] = Channel()\nfn on_dead(x: int) -> int:\n    v := dead2.recv() else: panic(\"dead2 closed\")\n    return x + v\nfn late_inplace():\n    time.sleep_ms(150)\n    print([0].map(on_dead))\nfn owner():\n    r := recover:\n",
+        "import std.time\ndead: Channel[int] = Channel()\ndead2: Channel[int] = Channel()\nfn on_dead(x: int) -> int {\n    v := dead2.recv() else: panic(\"dead2 closed\")\n    return x + v\n}\nfn late_inplace() {\n    time.sleep_ms(150)\n    print([0].map(on_dead))\n}\nfn owner() {\n    r := recover {\n",
     );
     for level in 0..depth {
         let ind = " ".repeat(8 + 4 * level);
         let sleep = if level + 1 == depth { 50 } else { 600 };
         src.push_str(&format!(
-            "{ind}parallel:\n{ind}    spawn:\n{ind}        defer time.sleep_ms({sleep})\n{ind}        defer print(\"child {level} defer\")\n{ind}        print(dead.recv())\n"
+            "{ind}parallel {{\n{ind}    spawn {{\n{ind}        defer time.sleep_ms({sleep})\n{ind}        defer print(\"child {level} defer\")\n{ind}        print(dead.recv())\n{ind}    }}\n"
         ));
     }
     let ind = " ".repeat(8 + 4 * (depth - 1) + 4);
-    src.push_str(&format!("{ind}assert false, \"boom\"\n        1\n"));
-    src.push_str("    print(\"caught\", r)\n    assert false, \"inner boom\"\nparallel:\n    spawn:\n        owner()\n    spawn:\n        late_inplace()\nprint(\"end\")\n");
+    src.push_str(&format!("{ind}assert false, \"boom\"\n"));
+    src.push_str(&close_levels(8, depth));
+    src.push_str("        1\n    }\n");
+    src.push_str("    print(\"caught\", r)\n    assert false, \"inner boom\"\n}\nparallel {\n    spawn {\n        owner()\n    }\n    spawn {\n        late_inplace()\n    }\n}\nprint(\"end\")\n");
     src
 }
 

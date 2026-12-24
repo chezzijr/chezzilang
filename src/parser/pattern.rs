@@ -141,7 +141,6 @@ impl Parser {
                         | Token::In
                         | Token::Break
                         | Token::Continue
-                        | Token::Pass
                         | Token::Struct
                         | Token::Enum
                         | Token::Protocol
@@ -213,8 +212,8 @@ impl Parser {
                         | Token::DotDotEq
                         | Token::DotDotDot
                         | Token::Newline
-                        | Token::Indent
-                        | Token::Dedent
+                        | Token::BlockOpen
+                        | Token::BlockClose
                         | Token::At
                         | Token::Dollar
                         | Token::Eof => break,
@@ -255,7 +254,6 @@ impl Parser {
             | Token::In
             | Token::Break
             | Token::Continue
-            | Token::Pass
             | Token::Struct
             | Token::Enum
             | Token::Protocol
@@ -323,8 +321,8 @@ impl Parser {
             | Token::DotDotEq
             | Token::DotDotDot
             | Token::Newline
-            | Token::Indent
-            | Token::Dedent
+            | Token::BlockOpen
+            | Token::BlockClose
             | Token::At
             | Token::Dollar
             | Token::Eof => {}

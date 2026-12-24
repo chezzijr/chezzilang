@@ -11,7 +11,7 @@ use super::*;
 fn generic_fn_value_turbofish_parity() {
     // B — turbofish on a fn value.
     assert_golden_out(
-        "fn ident[T](x: T) -> T:\n    return x\n\ng := ident[int]\nprint(g(5) + 1)\n",
+        "fn ident[T](x: T) -> T {\n    return x\n}\n\ng := ident[int]\nprint(g(5) + 1)\n",
         "6\n",
     );
 }
@@ -20,7 +20,7 @@ fn generic_fn_value_turbofish_parity() {
 fn generic_fn_value_annot_parity() {
     // A1 — annotated binding.
     assert_golden_out(
-        "fn ident[T](x: T) -> T:\n    return x\n\ng: fn(int) -> int = ident\nprint(g(5) + 1)\n",
+        "fn ident[T](x: T) -> T {\n    return x\n}\n\ng: fn(int) -> int = ident\nprint(g(5) + 1)\n",
         "6\n",
     );
 }
@@ -29,7 +29,7 @@ fn generic_fn_value_annot_parity() {
 fn generic_fn_value_hofarg_parity() {
     // A2 — HOF argument.
     assert_golden_out(
-        "fn ident[T](x: T) -> T:\n    return x\n\nfn applyit(f: fn(int) -> int, x: int) -> int:\n    return f(x)\n\nprint(applyit(ident, 5) + 1)\n",
+        "fn ident[T](x: T) -> T {\n    return x\n}\n\nfn applyit(f: fn(int) -> int, x: int) -> int {\n    return f(x)\n}\n\nprint(applyit(ident, 5) + 1)\n",
         "6\n",
     );
 }
@@ -38,7 +38,7 @@ fn generic_fn_value_hofarg_parity() {
 fn generic_fn_value_return_parity() {
     // A3 — return position.
     assert_golden_out(
-        "fn ident[T](x: T) -> T:\n    return x\n\nfn getf() -> fn(int) -> int:\n    return ident\n\ng := getf()\nprint(g(5) + 1)\n",
+        "fn ident[T](x: T) -> T {\n    return x\n}\n\nfn getf() -> fn(int) -> int {\n    return ident\n}\n\ng := getf()\nprint(g(5) + 1)\n",
         "6\n",
     );
 }
@@ -49,7 +49,7 @@ fn generic_fn_name_shadowed_local_index_parity() {
     // REAL index (not an erased turbofish). (The shadow must be a fn-LOCAL — a
     // top-level `ident := …` would collide with `fn ident`, which the checker rejects.)
     assert_golden_out(
-        "fn ident[T](x: T) -> T:\n    return x\n\nfn h():\n    ident := [10, 20, 30]\n    print(ident[1])\n\nh()\n",
+        "fn ident[T](x: T) -> T {\n    return x\n}\n\nfn h() {\n    ident := [10, 20, 30]\n    print(ident[1])\n}\n\nh()\n",
         "20\n",
     );
 }
@@ -62,7 +62,7 @@ fn generic_fn_name_shadowed_local_index_parity() {
 fn d_repro_unused_sibling_nested_fn_parity() {
     // The exact #D repro: unused non-sendable sibling closure value; task is a nested fn using only g.
     assert_golden_out(
-        "g := 7\nfn main():\n    sibling := fn(x: int): x + 1\n    fn task():\n        print(g)\n    parallel:\n        spawn task()\nmain()\n",
+        "g := 7\nfn main() {\n    sibling := fn(x: int): x + 1\n    fn task() {\n        print(g)\n    }\n    parallel {\n        spawn task()\n    }\n}\nmain()\n",
         "7\n",
     );
 }
@@ -71,7 +71,7 @@ fn d_repro_unused_sibling_nested_fn_parity() {
 fn d_repro_unused_sibling_closure_value_parity() {
     // Same, but the spawned task is a CLOSURE VALUE (site 1: compile_closure).
     assert_golden_out(
-        "g := 7\nfn main():\n    sibling := fn(x: int): x + 1\n    task := fn(): print(g)\n    parallel:\n        spawn task()\nmain()\n",
+        "g := 7\nfn main() {\n    sibling := fn(x: int): x + 1\n    task := fn(): print(g)\n    parallel {\n        spawn task()\n    }\n}\nmain()\n",
         "7\n",
     );
 }
@@ -80,7 +80,7 @@ fn d_repro_unused_sibling_closure_value_parity() {
 fn d_repro_unused_generator_sibling_parity() {
     // The unused non-sendable sibling is a live GENERATOR (frame-holding, non-sendable); task uses only g.
     assert_golden_out(
-        "g := 7\nfn gen() -> Iterator[int]:\n    yield 1\nfn main():\n    it := gen()\n    fn task():\n        print(g)\n    parallel:\n        spawn task()\nmain()\n",
+        "g := 7\nfn gen() -> Iterator[int] {\n    yield 1\n}\nfn main() {\n    it := gen()\n    fn task() {\n        print(g)\n    }\n    parallel {\n        spawn task()\n    }\n}\nmain()\n",
         "7\n",
     );
 }
@@ -92,7 +92,7 @@ fn d_used_sibling_closure_crosses_by_value_parity() {
     // `inc` by handle and `inc(7)` runs → prints 8. (The Finding-D free-var filter is still
     // exercised: only `inc` is captured.)
     assert_golden_out(
-        "g := 7\nfn main():\n    inc := fn(x: int): x + 1\n    fn task():\n        print(inc(g))\n    parallel:\n        spawn task()\nmain()\n",
+        "g := 7\nfn main() {\n    inc := fn(x: int): x + 1\n    fn task() {\n        print(inc(g))\n    }\n    parallel {\n        spawn task()\n    }\n}\nmain()\n",
         "8\n",
     );
 }
@@ -101,7 +101,7 @@ fn d_used_sibling_closure_crosses_by_value_parity() {
 fn d_spawn_block_free_capture_parity() {
     // Site 4: `spawn:` block references one outer local while an unused non-sendable sibling is in scope.
     assert_golden_out(
-        "fn main():\n    sibling := fn(x: int): x + 1\n    n := 5\n    parallel:\n        spawn:\n            print(n)\nmain()\n",
+        "fn main() {\n    sibling := fn(x: int): x + 1\n    n := 5\n    parallel {\n        spawn {\n            print(n)\n        }\n    }\n}\nmain()\n",
         "5\n",
     );
 }
@@ -110,7 +110,7 @@ fn d_spawn_block_free_capture_parity() {
 fn d_defer_block_free_capture_parity() {
     // Site 5: `defer:` block references one outer local while an unused non-sendable sibling is in scope.
     assert_golden_out(
-        "fn main():\n    sibling := fn(x: int): x + 1\n    n := 9\n    defer:\n        print(n)\n    print(\"body\")\nmain()\n",
+        "fn main() {\n    sibling := fn(x: int): x + 1\n    n := 9\n    defer {\n        print(n)\n    }\n    print(\"body\")\n}\nmain()\n",
         "body\n9\n",
     );
 }
@@ -119,7 +119,7 @@ fn d_defer_block_free_capture_parity() {
 fn d_no_undercapture_method_call_on_captured_receiver_parity() {
     // A method call on a captured receiver (outer local `xs`) inside a nested fn.
     assert_golden_out(
-        "fn main():\n    xs := [1, 2]\n    fn add():\n        xs.push(3)\n    add()\n    print(xs)\nmain()\n",
+        "fn main() {\n    xs := [1, 2]\n    fn add() {\n        xs.push(3)\n    }\n    add()\n    print(xs)\n}\nmain()\n",
         "[1, 2, 3]\n",
     );
 }
@@ -128,7 +128,7 @@ fn d_no_undercapture_method_call_on_captured_receiver_parity() {
 fn d_no_undercapture_interpolation_ref_parity() {
     // A local referenced ONLY inside string interpolation must still be captured.
     assert_golden_out(
-        "fn main():\n    n := 42\n    f := fn(): print(\"n={n}\")\n    f()\nmain()\n",
+        "fn main() {\n    n := 42\n    f := fn(): print(\"n={n}\")\n    f()\n}\nmain()\n",
         "n=42\n",
     );
 }
@@ -138,7 +138,7 @@ fn d_no_undercapture_grandparent_through_two_closures_parity() {
     // Transitive capture: a grandparent local referenced only by an inner nested fn (two levels
     // deep) must surface through the middle frame's free set.
     assert_golden_out(
-        "fn main():\n    g := 100\n    fn outer():\n        fn inner():\n            print(g)\n        inner()\n    outer()\nmain()\n",
+        "fn main() {\n    g := 100\n    fn outer() {\n        fn inner() {\n            print(g)\n        }\n        inner()\n    }\n    outer()\n}\nmain()\n",
         "100\n",
     );
 }
@@ -147,7 +147,7 @@ fn d_no_undercapture_grandparent_through_two_closures_parity() {
 fn d_no_undercapture_recursion_self_ref_parity() {
     // LETREC: the recursive self-name is free in its own body → stays captured → self-call resolves.
     assert_golden_out(
-        "fn main():\n    fn fact(n: int) -> int:\n        if n <= 1:\n            return 1\n        return n * fact(n - 1)\n    print(fact(5))\nmain()\n",
+        "fn main() {\n    fn fact(n: int) -> int {\n        if n <= 1 {\n            return 1\n        }\n        return n * fact(n - 1)\n    }\n    print(fact(5))\n}\nmain()\n",
         "120\n",
     );
 }
@@ -156,7 +156,7 @@ fn d_no_undercapture_recursion_self_ref_parity() {
 fn d_no_undercapture_ref_capture_mutate_parity() {
     // A nested fn that reads AND mutates a captured local by reference.
     assert_golden_out(
-        "fn main():\n    c := 0\n    fn bump():\n        c = c + 1\n    bump()\n    bump()\n    print(c)\nmain()\n",
+        "fn main() {\n    c := 0\n    fn bump() {\n        c = c + 1\n    }\n    bump()\n    bump()\n    print(c)\n}\nmain()\n",
         "2\n",
     );
 }
@@ -165,7 +165,7 @@ fn d_no_undercapture_ref_capture_mutate_parity() {
 fn d_no_undercapture_match_and_comprehension_parity() {
     // A match-bind and a comprehension over a captured collection inside a nested fn.
     assert_golden_out(
-        "fn main():\n    xs := [1, 2, 3]\n    fn work():\n        doubled := [x * 2 for x in xs]\n        print(doubled)\n    work()\nmain()\n",
+        "fn main() {\n    xs := [1, 2, 3]\n    fn work() {\n        doubled := [x * 2 for x in xs]\n        print(doubled)\n    }\n    work()\n}\nmain()\n",
         "[2, 4, 6]\n",
     );
 }
@@ -175,7 +175,7 @@ fn d_no_undercapture_nonrecursive_nested_fn_parity() {
     // A NON-recursive nested fn: its own name is NOT free in its body → dropped from captures
     // harmlessly; must still bind and run.
     assert_golden_out(
-        "fn main():\n    fn greet():\n        print(\"hi\")\n    greet()\nmain()\n",
+        "fn main() {\n    fn greet() {\n        print(\"hi\")\n    }\n    greet()\n}\nmain()\n",
         "hi\n",
     );
 }
@@ -190,13 +190,15 @@ fn closure_as_data_into_spawn_callee_parity() {
     // `work` is a closure whose captured env holds another closure (`double`). Crossing the spawn
     // callee used to fault (the nested closure lowered to a `Handle`); it now crosses by handle.
     let src = "\
-fn main():
+fn main() {
     double := fn(x: int) -> int: x * 2
     ch := Channel[int]()
     work := fn(): ch.send(double(21))
-    parallel:
+    parallel {
         spawn work()
+    }
     print(ch.recv())
+}
 main()";
     assert_golden_out(src, "42\n");
 }
@@ -205,15 +207,19 @@ main()";
 fn nestedfn_as_data_into_spawn_callee_parity() {
     // Same shape, but with nested `fn` declarations rather than closure values.
     let src = "\
-fn main():
-    fn double(x: int) -> int:
+fn main() {
+    fn double(x: int) -> int {
         return x * 2
+    }
     ch := Channel[int]()
-    fn work():
+    fn work() {
         ch.send(double(21))
-    parallel:
+    }
+    parallel {
         spawn work()
+    }
     print(ch.recv())
+}
 main()";
     assert_golden_out(src, "42\n");
 }
@@ -225,15 +231,20 @@ fn generator_captured_into_spawn_callee_crosses_by_value() {
     // crossing. Byte-identical.
     let src = "\
 g := 7
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
-fn main():
+}
+fn main() {
     it := gen()
-    fn task():
-        for x in it:
+    fn task() {
+        for x in it {
             print(x)
-    parallel:
+        }
+    }
+    parallel {
         spawn task()
+    }
+}
 main()";
     assert_eq!(vm_outcome(src).expect("program should run"), "1\n");
 }
@@ -250,24 +261,30 @@ main()";
 #[test]
 fn generator_pending_captured_by_spawn_is_the_one_generator() {
     let src = "\
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
     yield 2
     yield 3
-fn main():
+}
+fn main() {
     it := gen()
     out := Channel[int]()
-    parallel:
-        spawn:
-            for x in it:
+    parallel {
+        spawn {
+            for x in it {
                 out.send(x)
+            }
             out.send(0)
+        }
+    }
     print(out.recv())
     print(out.recv())
     print(out.recv())
     print(out.recv())
-    for x in it:
+    for x in it {
         print(x)
+    }
+}
 main()";
     let expect = "1\n2\n3\n0\n";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
@@ -278,24 +295,30 @@ main()";
 #[test]
 fn generator_suspended_captured_by_spawn_is_the_one_generator() {
     let src = "\
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
     yield 2
     yield 3
-fn main():
+}
+fn main() {
     it := gen()
     started := it.next()
     out := Channel[int]()
-    parallel:
-        spawn:
-            for x in it:
+    parallel {
+        spawn {
+            for x in it {
                 out.send(x)
+            }
             out.send(0)
+        }
+    }
     print(out.recv())
     print(out.recv())
     print(out.recv())
-    for x in it:
+    for x in it {
         print(x)
+    }
+}
 main()";
     let expect = "2\n3\n0\n";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
@@ -307,23 +330,29 @@ main()";
 #[test]
 fn generator_closure_backed_captured_by_spawn_is_the_one_generator() {
     let src = "\
-fn main():
+fn main() {
     base := 100
-    fn gen() -> Iterator[int]:
+    fn gen() -> Iterator[int] {
         yield base + 1
         yield base + 2
+    }
     it := gen()
     out := Channel[int]()
-    parallel:
-        spawn:
-            for x in it:
+    parallel {
+        spawn {
+            for x in it {
                 out.send(x)
+            }
             out.send(0)
+        }
+    }
     print(out.recv())
     print(out.recv())
     print(out.recv())
-    for x in it:
+    for x in it {
         print(x)
+    }
+}
 main()";
     let expect = "101\n102\n0\n";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
@@ -337,25 +366,31 @@ main()";
 fn generator_sent_over_channel_into_task_both() {
     let src = "\
 import Iterator from std.iter
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 10
     yield 20
-fn main():
+}
+fn main() {
     gench := Channel[Iterator[int]]()
     out := Channel[int]()
     it := gen()
     gench.send(it)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             g := gench.recv() else: panic(\"gench closed\")
-            for x in g:
+            for x in g {
                 out.send(x)
+            }
+        }
+    }
     got := out.recv() else: panic(\"out closed\")
     print(got)
     got2 := out.recv() else: panic(\"out closed\")
     print(got2)
-    for x in it:
+    for x in it {
         print(x)
+    }
+}
 main()";
     let expect = "10\n20\n";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
@@ -367,22 +402,28 @@ main()";
 #[test]
 fn generator_parked_slot_deep_value_resumes_in_a_task() {
     let src = "\
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     keep: List[int] = []
     deep: List[List[int]] = [keep]
-    for i in 0..10001:
+    for i in 0..10001 {
         deep = [deep]
+    }
     yield 1
     yield deep.len()
-fn main():
+}
+fn main() {
     it := gen()
     started := it.next()
     out := Channel[int](4)
-    parallel:
-        spawn:
-            for x in it:
+    parallel {
+        spawn {
+            for x in it {
                 out.send(x)
+            }
+        }
+    }
     print(out.recv())
+}
 main()";
     assert_eq!(vm_outcome(src).expect("program should run"), "1\n");
 }
@@ -394,16 +435,21 @@ main()";
 #[test]
 fn generator_in_data_cycle_is_the_one_generator() {
     let src = "\
-fn gen(box: List[Iterator[int]]) -> Iterator[int]:
+fn gen(box: List[Iterator[int]]) -> Iterator[int] {
     yield box.len()
-fn main():
+}
+fn main() {
     box: List[Iterator[int]] = []
     g := gen(box)
     box.push(g)
-    parallel:
-        spawn:
-            for x in g:
+    parallel {
+        spawn {
+            for x in g {
                 print(\"got {x}\")
+            }
+        }
+    }
+}
 main()";
     assert_eq!(vm_outcome(src).expect("program should run"), "got 1\n");
 }
@@ -414,19 +460,24 @@ main()";
 #[test]
 fn suspended_generator_in_data_cycle_is_the_one_generator() {
     let src = "\
-fn gen(box: List[Iterator[int]]) -> Iterator[int]:
+fn gen(box: List[Iterator[int]]) -> Iterator[int] {
     keep := box
     yield 0
     yield keep.len()
-fn main():
+}
+fn main() {
     box: List[Iterator[int]] = []
     g := gen(box)
     started := g.next()
     box.push(g)
-    parallel:
-        spawn:
-            for x in g:
+    parallel {
+        spawn {
+            for x in g {
                 print(\"got {x}\")
+            }
+        }
+    }
+}
 main()";
     assert_eq!(vm_outcome(src).expect("program should run"), "got 1\n");
 }
@@ -436,23 +487,30 @@ main()";
 #[test]
 fn generator_carrying_recursive_closure_round_trips_both() {
     let src = "\
-fn gen() -> Iterator[int]:
-    fn rec(n: int) -> int:
-        if n <= 0:
+fn gen() -> Iterator[int] {
+    fn rec(n: int) -> int {
+        if n <= 0 {
             return 0
+        }
         return rec(n - 1) + 1
+    }
     keep := rec
     yield 1
     yield keep(3)
-fn main():
+}
+fn main() {
     it := gen()
     started := it.next()
     out := Channel[int]()
-    parallel:
-        spawn:
-            for x in it:
+    parallel {
+        spawn {
+            for x in it {
                 out.send(x)
+            }
+        }
+    }
     print(out.recv())
+}
 main()";
     assert_golden_out(src, "3\n");
 }
@@ -467,23 +525,29 @@ main()";
 #[test]
 fn generator_module_global_reached_is_the_one_generator() {
     let src = "\
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
     yield 2
     yield 3
+}
 g := gen()
-fn main():
+fn main() {
     out := Channel[int]()
-    parallel:
-        spawn:
-            for x in g:
+    parallel {
+        spawn {
+            for x in g {
                 out.send(x)
+            }
+        }
+    }
     print(out.recv())
     print(out.recv())
     print(out.recv())
     print(\"parent:\")
-    for x in g:
+    for x in g {
         print(x)
+    }
+}
 main()";
     let expect = "1\n2\n3\nparent:\n";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
@@ -494,20 +558,25 @@ main()";
 #[test]
 fn generator_module_global_suspended_reached_resumes_both() {
     let src = "\
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
     yield 2
     yield 3
+}
 g := gen()
 started := g.next()
-fn main():
+fn main() {
     out := Channel[int]()
-    parallel:
-        spawn:
-            for x in g:
+    parallel {
+        spawn {
+            for x in g {
                 out.send(x)
+            }
+        }
+    }
     print(out.recv())
     print(out.recv())
+}
 main()";
     let expect = "2\n3\n";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
@@ -520,30 +589,39 @@ main()";
 #[test]
 fn generator_module_global_two_tasks_share_the_one_generator() {
     let src = "\
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
     yield 2
     yield 3
+}
 g := gen()
-fn main():
+fn main() {
     a := Channel[int](3)
     b := Channel[int](3)
-    parallel:
-        spawn:
-            for x in g:
+    parallel {
+        spawn {
+            for x in g {
                 a.send(x)
-    parallel:
-        spawn:
-            for x in g:
+            }
+        }
+    }
+    parallel {
+        spawn {
+            for x in g {
                 b.send(x)
+            }
+        }
+    }
     print(\"a:\")
     print(a.recv())
     print(a.recv())
     print(a.recv())
     print(\"b: {b.len()}\")
     print(\"parent:\")
-    for x in g:
+    for x in g {
         print(x)
+    }
+}
 main()";
     let expect = "a:\n1\n2\n3\nb: 0\nparent:\n";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
@@ -555,22 +633,28 @@ main()";
 #[test]
 fn generator_module_global_parked_slot_too_deep_to_copy_resumes_in_a_task() {
     let src = "\
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     keep: List[int] = []
     deep: List[List[int]] = [keep]
-    for i in 0..10001:
+    for i in 0..10001 {
         deep = [deep]
+    }
     yield 1
     yield deep.len()
+}
 g := gen()
 started := g.next()
-fn main():
+fn main() {
     out := Channel[int](2)
-    parallel:
-        spawn:
-            for x in g:
+    parallel {
+        spawn {
+            for x in g {
                 out.send(x)
+            }
+        }
+    }
     print(out.recv())
+}
 main()";
     assert_eq!(vm_outcome(src).expect("program should run"), "1\n");
 }
@@ -581,16 +665,21 @@ main()";
 #[test]
 fn generator_module_global_in_data_cycle_crosses_as_one_copy() {
     let src = "\
-fn gen(box: List[Iterator[int]]) -> Iterator[int]:
+fn gen(box: List[Iterator[int]]) -> Iterator[int] {
     yield box.len()
+}
 box: List[Iterator[int]] = []
 g := gen(box)
 pushed := box.push(g)
-fn main():
-    parallel:
-        spawn:
-            for x in g:
+fn main() {
+    parallel {
+        spawn {
+            for x in g {
                 print(\"got {x}\")
+            }
+        }
+    }
+}
 main()";
     assert_eq!(vm_outcome(src).expect("program should run"), "got 1\n");
 }
@@ -602,21 +691,26 @@ main()";
 #[test]
 fn generator_module_global_unreached_nonsendable_runs_clean_both() {
     let src = "\
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     keep: List[int] = []
     deep: List[List[int]] = [keep]
-    for i in 0..10001:
+    for i in 0..10001 {
         deep = [deep]
+    }
     yield 1
     yield deep.len()
+}
 g := gen()
 started := g.next()
-fn hello():
+fn hello() {
     print(\"hello\")
-fn main():
-    parallel:
+}
+fn main() {
+    parallel {
         spawn hello()
+    }
     print(\"done\")
+}
 main()";
     let expect = "hello\ndone\n";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
@@ -627,20 +721,24 @@ main()";
 #[test]
 fn generator_module_global_via_executor_crosses_both() {
     let src = "import Executor from std.concurrency.executor\n\
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
     yield 2
+}
 g := gen()
 out := Channel[int]()
-fn job():
-    for x in g:
+fn job() {
+    for x in g {
         out.send(x)
-fn main():
+    }
+}
+fn main() {
     ex := Executor.new(1)
     ex.submit(fn(_): job())
     ex.shutdown()
     print(out.recv())
     print(out.recv())
+}
 main()";
     let expect = "1\n2\n";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
@@ -656,27 +754,34 @@ main()";
 #[test]
 fn generator_recover_suspended_resumes_both() {
     let src = "\
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     v := 0
-    r := recover:
+    r := recover {
         yield 1
         yield 2
         v = 99
+    }
     yield 3
-    match r:
-        ?_: yield v
-        !e: yield -1
-fn main():
+    match r {
+        ?_ { yield v }
+        !e { yield -1 }
+    }
+}
+fn main() {
     it := gen()
     started := it.next()
     out := Channel[int]()
-    parallel:
-        spawn:
-            for x in it:
+    parallel {
+        spawn {
+            for x in it {
                 out.send(x)
+            }
+        }
+    }
     print(out.recv())
     print(out.recv())
     print(out.recv())
+}
 main()";
     assert_golden_out(src, "2\n3\n99\n");
 }
@@ -692,25 +797,32 @@ main()";
 #[test]
 fn generator_crossed_recover_catches_fault_matches_control_both() {
     let src = "\
-fn gen() -> Iterator[int]:
-    r := recover:
+fn gen() -> Iterator[int] {
+    r := recover {
         yield 10
         boom := 1 / 0
         boom
+    }
     yield 20
-    match r:
-        ?v: yield v
-        !e: yield 99
-fn main():
+    match r {
+        ?v { yield v }
+        !e { yield 99 }
+    }
+}
+fn main() {
     it := gen()
     started := it.next()
     out := Channel[int]()
-    parallel:
-        spawn:
-            for x in it:
+    parallel {
+        spawn {
+            for x in it {
                 out.send(x)
+            }
+        }
+    }
     print(out.recv())
     print(out.recv())
+}
 main()";
     // Expected value is pinned by the same-heap control below (plain, well-tested generator
     // semantics with no crossing): catch → r=Err → yield 20, then match Err → yield 99.
@@ -724,20 +836,25 @@ main()";
 #[test]
 fn generator_recover_fault_control_inline() {
     let src = "\
-fn gen() -> Iterator[int]:
-    r := recover:
+fn gen() -> Iterator[int] {
+    r := recover {
         yield 10
         boom := 1 / 0
         boom
+    }
     yield 20
-    match r:
-        ?v: yield v
-        !e: yield 99
-fn main():
+    match r {
+        ?v { yield v }
+        !e { yield 99 }
+    }
+}
+fn main() {
     it := gen()
     started := it.next()
-    for x in it:
+    for x in it {
         print(x)
+    }
+}
 main()";
     assert_golden_out(src, "20\n99\n");
 }
@@ -756,22 +873,28 @@ main()";
 #[test]
 fn generator_crossed_recover_fault_leaves_siblings_intact() {
     let src = "\
-fn gen() -> Iterator[int]:
-    r := recover:
+fn gen() -> Iterator[int] {
+    r := recover {
         yield 1
         boom := 1 / 0
         yield boom
+    }
     yield 2
-fn main():
+}
+fn main() {
     it := gen()
     started := it.next()
     out := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             out.send(77)
-        for x in it:
+        }
+        for x in it {
             print(x)
+        }
+    }
     print(out.recv())
+}
 main()";
     assert_eq!(
         vm_outcome(src),
@@ -789,11 +912,11 @@ fn generator_cross_module_member_call_crosses_both() {
     let t = TmpDir::new();
     t.write(
         "genmod.chz",
-        "fn gen() -> Iterator[int]:\n    yield 1\n    yield 2\ng := gen()\nfn bar(n: int) -> int:\n    total := n\n    for x in g:\n        total = total + x\n    return total\n",
+        "fn gen() -> Iterator[int] {\n    yield 1\n    yield 2\n}\ng := gen()\nfn bar(n: int) -> int {\n    total := n\n    for x in g {\n        total = total + x\n    }\n    return total\n}\n",
     );
     let ep = t.write(
         "main.chz",
-        "import genmod\nparallel:\n    spawn:\n        r := genmod.bar(10)\n        print(r)\n",
+        "import genmod\nparallel {\n    spawn {\n        r := genmod.bar(10)\n        print(r)\n    }\n}\n",
     );
     let (so, _, sr, _) = run_file(&ep);
     let (po, _, pr, _) = run_file(&ep);
@@ -810,11 +933,11 @@ fn genreach_cross_module_clean_member_call_ok_both() {
     let t = TmpDir::new();
     t.write(
         "geomod.chz",
-        "fn gen() -> Iterator[int]:\n    yield 1\ng := gen()\nfn helper(n: int) -> int:\n    return n + 1\n",
+        "fn gen() -> Iterator[int] {\n    yield 1\n}\ng := gen()\nfn helper(n: int) -> int {\n    return n + 1\n}\n",
     );
     let ep = t.write(
         "main.chz",
-        "import geomod\nparallel:\n    spawn:\n        r := geomod.helper(10)\n        print(r)\n",
+        "import geomod\nparallel {\n    spawn {\n        r := geomod.helper(10)\n        print(r)\n    }\n}\n",
     );
     let (so, _, sr, _) = run_file(&ep);
     let (po, _, pr, _) = run_file(&ep);
@@ -829,16 +952,20 @@ fn bare_func_crosses_spawn_callee_renders_fn_name_parity() {
     // A bare top-level fn captured into a spawn callee stays an `Obj::Func` (not a Closure), so
     // `str()` renders `<fn NAME>` in the task (M3.4: the task gets it by handle).
     let src = "\
-fn helper(x: int) -> int:
+fn helper(x: int) -> int {
     return x + 1
-fn main():
+}
+fn main() {
     ch := Channel[str]()
     f := helper
-    fn task():
+    fn task() {
         ch.send(\"{f}\")
-    parallel:
+    }
+    parallel {
         spawn task()
+    }
     print(ch.recv())
+}
 main()";
     assert_golden_out(src, "<fn helper>\n");
 }
@@ -852,14 +979,17 @@ fn channel_of_closures_runs_parity() {
     // A `Channel[fn() -> int]`: a capture-free closure is sent over the channel and called by the
     // consumer — crosses by handle, runs 42.
     let src = "\
-fn producer(ch: Channel[fn() -> int]):
+fn producer(ch: Channel[fn() -> int]) {
     ch.send(fn() -> int: 42)
-fn main():
+}
+fn main() {
     ch := Channel[fn() -> int]()
-    parallel:
+    parallel {
         spawn producer(ch)
+    }
     f := ch.recv() else: panic(\"ch closed\")
     print(f())
+}
 main()";
     assert_golden_out(src, "42\n");
 }
@@ -870,16 +1000,20 @@ fn closure_returned_across_task_runs_parity() {
     // over a `Channel[fn(int) -> int]` — its capture is sendable, so it crosses by handle; `f(5)` = 105
     //.
     let src = "\
-fn adder(n: int) -> fn(int) -> int:
+fn adder(n: int) -> fn(int) -> int {
     return fn(x: int) -> int: x + n
-fn producer(ch: Channel[fn(int) -> int]):
+}
+fn producer(ch: Channel[fn(int) -> int]) {
     ch.send(adder(100))
-fn main():
+}
+fn main() {
     ch := Channel[fn(int) -> int]()
-    parallel:
+    parallel {
         spawn producer(ch)
+    }
     f := ch.recv() else: panic(\"ch closed\")
     print(f(5))
+}
 main()";
     assert_golden_out(src, "105\n");
 }
@@ -889,15 +1023,17 @@ fn sendable_capturing_closure_through_channel_still_runs() {
     // A closure capturing ONLY sendable data (an int + a `List[int]`) sent over a `Channel[fn() -> int]`
     // still crosses by handle and runs. `21*2 + 1` = 43.
     let src = "\
-fn main():
+fn main() {
     n := 21
     nums := [1, 2, 3]
     ch := Channel[fn() -> int]()
-    fn calc() -> int:
+    fn calc() -> int {
         return n * 2 + nums[0]
+    }
     ch.send(calc)
     f := ch.recv() else: panic(\"ch closed\")
     print(f())
+}
 main()";
     assert_golden_out(src, "43\n");
 }
@@ -910,11 +1046,13 @@ fn parallel_block_defer_flushes_after_join_parity() {
     let src = "\
 fn log(m: str): print(m)
 fn child(): log(\"child-body\")
-fn main():
-    parallel:
+fn main() {
+    parallel {
         spawn child()
         defer log(\"block-defer\")
+    }
     log(\"after\")
+}
 main()";
     assert_golden_out(src, "child-body\nblock-defer\nafter\n");
 }
@@ -926,16 +1064,20 @@ fn parallel_block_defer_close_after_join_parity() {
     // send buffers before close, so `ch.len()` is 1.
     let src = "\
 fn snd(ch: Channel[int]): ch.send(1)
-fn main():
+fn main() {
     ch := Channel[int]()
-    r := recover:
-        parallel:
+    r := recover {
+        parallel {
             spawn snd(ch)
             defer ch.close()
+        }
         1
-    match r:
+    }
+    match r {
         ?v: print(\"ok, len={ch.len()}\")
         !e: print(\"err: {e.error()}\")
+    }
+}
 main()";
     assert_golden_out(src, "ok, len=1\n");
 }
@@ -948,14 +1090,17 @@ fn parallel_block_defer_break_flushes_once_parity() {
     // the defer_scopes/nursery_scopes counter bracketing.
     let src = "\
 fn log(m: str): print(m)
-fn main():
+fn main() {
     i := 0
-    while i < 3:
-        parallel:
+    while i < 3 {
+        parallel {
             defer log(\"d\")
             break
+        }
         i = i + 1
+    }
     log(\"done\")
+}
 main()";
     assert_golden_out(src, "d\ndone\n");
 }
@@ -964,7 +1109,7 @@ main()";
 
 /// The shared multi-generic fixture: an enum `Tree[T]` (variant + method) and a struct `Box[T]`
 /// (static method), imported whole-module so the base is only reachable qualified (`shapes.Tree`).
-const SHAPES_MOD: &str = "enum Tree[T]:\n    Leaf(T)\n    Branch(Tree[T], Tree[T])\n    fn first(self) -> T:\n        match self:\n            Tree.Leaf(x): return x\n            Tree.Branch(l, r): return l.first()\n\nstruct Box[T]:\n    v: T\n    fn make(x: T) -> Box[T]:\n        return Box(x)\n";
+const SHAPES_MOD: &str = "enum Tree[T] {\n    Leaf(T)\n    Branch(Tree[T], Tree[T])\n    fn first(self) -> T {\n        match self {\n            Tree.Leaf(x) { return x }\n            Tree.Branch(l, r) { return l.first() }\n        }\n    }\n}\n\nstruct Box[T] {\n    v: T\n    fn make(x: T) -> Box[T] {\n        return Box(x)\n    }\n}\n";
 
 #[test]
 fn qualified_enum_variant_turbofish_runs() {
@@ -1005,7 +1150,7 @@ fn qualified_combined_turbofish_runs() {
         &[
             (
                 "shapes.chz",
-                "struct Box[T]:\n    v: T\n    fn wrap[U](x: T, tag: U) -> Box[T]:\n        return Box(x)\n",
+                "struct Box[T] {\n    v: T\n    fn wrap[U](x: T, tag: U) -> Box[T] {\n        return Box(x)\n    }\n}\n",
             ),
             (
                 "main.chz",
@@ -1028,10 +1173,11 @@ fn qualified_combined_turbofish_runs() {
 fn map_struct_key_snapshot_on_insert() {
     let src = r#"import Hashable from std.cmp
 
-struct K(Hashable):
+struct K(Hashable) {
     x: int
-    fn hash(self) -> int: return self.x
-fn main():
+    fn hash(self) -> int { return self.x }
+}
+fn main() {
     a := K(1)
     m: Map[K, str] = {}
     m[a] = "one"
@@ -1041,6 +1187,7 @@ fn main():
     print(m.get(a))            # None (no fault)
     ks := m.keys()
     print(ks[0].x)             # 1 — the snapshot, not the mutated original
+}
 main()
 "#;
     assert_golden_out(src, "one\nfalse\nNone\n1\n");
@@ -1052,10 +1199,11 @@ main()
 fn set_element_snapshot_algebra() {
     let src = r#"import Hashable from std.cmp
 
-struct K(Hashable):
+struct K(Hashable) {
     x: int
-    fn hash(self) -> int: return self.x
-fn main():
+    fn hash(self) -> int { return self.x }
+}
+fn main() {
     a := K(1)
     s := {a, K(2)}
     a.x = 2                              # would corrupt s if elements aliased
@@ -1064,6 +1212,7 @@ fn main():
     print(s.intersection({K(1)}).len())  # 1
     print(s.union({K(2)}).len())         # 2
     print(s == {K(1), K(2)})             # true
+}
 main()
 "#;
     assert_golden_out(src, "2\n1\n1\n2\ntrue\n");
@@ -1073,7 +1222,7 @@ main()
 #[test]
 fn scalar_keys_unchanged() {
     let src = r#"
-fn main():
+fn main() {
     m := {1: "a"}
     m[1] = "b"
     print(m[1])
@@ -1082,6 +1231,7 @@ fn main():
     c["x"] = c["x"] + 1
     print(c["x"])
     print(Set.from_iter([3, 1, 3, 2]).len())
+}
 main()
 "#;
     assert_golden_out(src, "b\n2\n3\n");
@@ -1091,13 +1241,15 @@ main()
 #[test]
 fn map_value_not_snapshotted() {
     let src = r#"
-struct V:
+struct V {
     n: int
-fn main():
+}
+fn main() {
     m: Map[int, V] = {}
     m[1] = V(5)
     m[1].n = 9                 # mutate the stored value in place
     print(m[1].n)              # 9 — value held by reference
+}
 main()
 "#;
     assert_golden_out(src, "9\n");
@@ -1109,10 +1261,11 @@ main()
 fn all_insert_paths_snapshot() {
     let src = r#"import Hashable from std.cmp
 
-struct K(Hashable):
+struct K(Hashable) {
     x: int
-    fn hash(self) -> int: return self.x
-fn main():
+    fn hash(self) -> int { return self.x }
+}
+fn main() {
     # map literal
     a := K(1)
     ml := {a: "v"}
@@ -1145,6 +1298,7 @@ fn main():
     ms[f] = "v"
     f.x = 9
     print(ms.keys()[0].x)
+}
 main()
 "#;
     assert_golden_out(src, "1\n0\n1\n4\n0\n6\n");
@@ -1163,11 +1317,12 @@ main()
 fn cyclic_struct_key_inserts_and_resolves() {
     let src = r#"import Hashable from std.cmp
 
-struct Node(Hashable):
+struct Node(Hashable) {
     val: int
     next: Node?
-    fn hash(self) -> int: return self.val
-fn main():
+    fn hash(self) -> int { return self.val }
+}
+fn main() {
     a := Node(1, None)
     a.next = ?a
     s := {a}
@@ -1175,6 +1330,7 @@ fn main():
     m: Map[Node, str] = {}
     m[a] = "x"
     print(m.contains(a))         # true — same held key still resolves
+}
 main()
 "#;
     assert_golden_out(src, "1\ntrue\n");
@@ -1186,13 +1342,15 @@ main()
 fn generator_field_key_inserts_and_resolves() {
     let src = r#"import Hashable from std.cmp
 
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
-struct K(Hashable):
+}
+struct K(Hashable) {
     g: Iterator[int]
     id: int
-    fn hash(self) -> int: return self.id
-fn main():
+    fn hash(self) -> int { return self.id }
+}
+fn main() {
     k := K(gen(), 7)
     m: Map[K, str] = {}
     m[k] = "one"
@@ -1200,6 +1358,7 @@ fn main():
     print(m[k])             # one
     s := {k}
     print(s.len())          # 1
+}
 main()
 "#;
     assert_golden_out(src, "true\none\n1\n");
@@ -1212,11 +1371,12 @@ main()
 fn closure_field_key_resolves_after_insert() {
     let src = r#"import Hashable from std.cmp
 
-struct H(Hashable):
+struct H(Hashable) {
     id: int
     cb: fn() -> int
-    fn hash(self) -> int: return self.id
-fn main():
+    fn hash(self) -> int { return self.id }
+}
+fn main() {
     h := H(1, fn() -> int: 1)
     m: Map[H, str] = {}
     m[h] = "x"
@@ -1224,6 +1384,7 @@ fn main():
     print(m.contains(h))         # true
     s := {h}
     print(s.difference({h}).len())   # 0 — same held element compares equal
+}
 main()
 "#;
     assert_golden_out(src, "x\ntrue\n0\n");
@@ -1236,10 +1397,11 @@ main()
 fn map_update_merge_snapshot_keys() {
     let src = r#"import Hashable from std.cmp
 
-struct K(Hashable):
+struct K(Hashable) {
     x: int
-    fn hash(self) -> int: return self.x
-fn main():
+    fn hash(self) -> int { return self.x }
+}
+fn main() {
     o: Map[K, str] = {}
     o[K(1)] = "a"
     # update
@@ -1257,6 +1419,7 @@ fn main():
     k2.x = 8
     print(mm.contains(K(2)))     # true
     print(mm.keys()[0].x)   # 2
+}
 main()
 "#;
     assert_golden_out(src, "true\n1\ntrue\n2\n");
@@ -1272,20 +1435,23 @@ main()
 fn deep_acyclic_struct_key_inserts_and_resolves() {
     let src = r#"import Hashable from std.cmp
 
-struct Node(Hashable):
+struct Node(Hashable) {
     val: int
     next: Node?
-    fn hash(self) -> int: return self.val
-fn main():
+    fn hash(self) -> int { return self.val }
+}
+fn main() {
     n := Node(0, None)
-    for i in 0..10050:
+    for i in 0..10050 {
         n = Node(i, ?n)
+    }
     m: Map[Node, str] = {}
     m[n] = "deep"
     print(m[n])          # deep — held key still resolves past MAX_STRUCTURAL_DEPTH
     print(m.contains(n))      # true
     s := {n}
     print(s.len())       # 1
+}
 main()
 "#;
     assert_golden_out(src, "deep\ntrue\n1\n");
@@ -1300,7 +1466,7 @@ main()
 fn widen_any_collection_const_mix_agrees() {
     assert_runs_to("xs: List[Any] = [1, -2.5]\nprint(xs)\n", "[1, -2.5]\n");
     assert_runs_to(
-        "fn show(...xs: Any):\n    print(xs)\nshow(1, 2.0 + 0.5)\n",
+        "fn show(...xs: Any) {\n    print(xs)\n}\nshow(1, 2.0 + 0.5)\n",
         "[1, 2.5]\n",
     );
     // GUARD (the other direction): a TYPED int element is never touched — neither side widens it, so
@@ -1322,12 +1488,12 @@ fn widen_any_collection_const_mix_agrees() {
 #[test]
 fn float_alias_shadowed_by_type_param_no_coerce() {
     assert_runs_to(
-        "type F = float\nfn g[F](x: F) -> F:\n    return x\nr := g(5)\nprint(r)\nprint(r % 2)\nprint(g(\"hi\"))\n",
+        "type F = float\nfn g[F](x: F) -> F {\n    return x\n}\nr := g(5)\nprint(r)\nprint(r % 2)\nprint(g(\"hi\"))\n",
         "5\n1\nhi\n",
     );
     // generic struct: ctor float-field coercion + method return + a `List[F]` annotated `let`
     assert_runs_to(
-        "type F = float\nstruct S[F]:\n    v: F\n\n    fn get(self) -> F:\n        return self.v\n\nprint(S[int](5).get())\nprint(S[str](\"hi\").get())\nfn h[F](x: F) -> List[F]:\n    xs: List[F] = [x]\n    return xs\nprint(h(5))\n",
+        "type F = float\nstruct S[F] {\n    v: F\n\n    fn get(self) -> F {\n        return self.v\n    }\n}\n\nprint(S[int](5).get())\nprint(S[str](\"hi\").get())\nfn h[F](x: F) -> List[F] {\n    xs: List[F] = [x]\n    return xs\n}\nprint(h(5))\n",
         "5\nhi\n[5]\n",
     );
 }
@@ -1343,12 +1509,15 @@ fn coherent_index_set_str_parity() {
     assert_golden_out(
         "\
 import Index, IndexSet from std.ops
-struct S(Index[int, str], IndexSet[int, str]):
+struct S(Index[int, str], IndexSet[int, str]) {
     d: List[str]
-    fn index(self, k: int) -> str:
+    fn index(self, k: int) -> str {
         return self.d[k]
-    fn set_index(self, k: int, v: str):
+    }
+    fn set_index(self, k: int, v: str) {
         self.d[k] = v
+    }
+}
 s := S([\"a\", \"b\"])
 print(s[0])
 s[0] = \"x\"
@@ -1368,15 +1537,19 @@ fn compound_index_assign_evaluates_index_once_parity() {
     assert_golden_out(
         "\
 import Index, IndexSet from std.ops
-struct S(Index[int, int], IndexSet[int, int]):
+struct S(Index[int, int], IndexSet[int, int]) {
     d: List[int]
-    fn index(self, k: int) -> int:
+    fn index(self, k: int) -> int {
         return self.d[k]
-    fn set_index(self, k: int, v: int):
+    }
+    fn set_index(self, k: int, v: int) {
         self.d[k] = v
-fn bump(tag: str) -> int:
+    }
+}
+fn bump(tag: str) -> int {
     print(\"idx {tag}\")
     return 0
+}
 s := S([1])
 s[bump(\"struct\")] += 1
 print(s[0])
@@ -1397,12 +1570,15 @@ fn fn_typed_field_value_parity() {
     // first-class value (`h.f(3)` AND `g := h.f; g(3)`), while a METHOD is call-only.
     assert_golden_out(
         "\
-struct H:
+struct H {
     f: fn(int) -> int
-    fn twice(self, x: int) -> int:
+    fn twice(self, x: int) -> int {
         return self.f(self.f(x))
-fn dbl(x: int) -> int:
+    }
+}
+fn dbl(x: int) -> int {
     return x * 2
+}
 h := H(dbl)
 print(h.f(3))
 g := h.f
@@ -1421,18 +1597,24 @@ fn asymmetric_index_set_plain_write_parity() {
     assert_golden_out(
         "\
 import Index, IndexSet from std.ops
-struct T(Index[int, int], IndexSet[int, int]):
+struct T(Index[int, int], IndexSet[int, int]) {
     d: Map[int, int]
-    fn index(self, k: int) -> int:
+    fn index(self, k: int) -> int {
         return self.d.get(k) ?? 0
-    fn set_index(self, k: int, v: int):
+    }
+    fn set_index(self, k: int, v: int) {
         self.d[k] = v
-struct W(Index[int, int], IndexSet[int, int]):
+    }
+}
+struct W(Index[int, int], IndexSet[int, int]) {
     d: List[int]
-    fn index(self, k: int) -> int:
+    fn index(self, k: int) -> int {
         return self.d[k]
-    fn set_index(self, k: int, v: int):
+    }
+    fn set_index(self, k: int, v: int) {
         self.d[k] = v
+    }
+}
 t := T({})
 t[0] = 9
 print(t[0])
@@ -1450,21 +1632,24 @@ print(w[0])
 #[test]
 fn range_positions_run() {
     let src = "
-fn main():
+fn main() {
     total := 0
-    for i in 0..5:
+    for i in 0..5 {
         total = total + i
+    }
     print(total)
     print([i for i in 0..3])
     print([i for i in 0..10 if i % 2 == 0])
     print(List.from_iter(0..10)[(..).by(2)])
     print(List.from_iter(0..10)[(1..8).by(3)])
     print(List.from_iter(0..5).reversed())
-    match 3:
+    match 3 {
         1..5: print(\"in\")
         _: print(\"out\")
+    }
     print(List.from_iter(0..3))
     print(Set.from_iter(0..3).len())
+}
 main()
 ";
     assert_golden_out(
@@ -1481,7 +1666,7 @@ main()
 #[test]
 fn a_range_bound_to_a_name_is_a_value() {
     let out = vm_outcome(
-        "fn main():\n    print(\"before\")\n    x := 0..3\n    print(x)\n    print(x == 0..3)\nmain()\n",
+        "fn main() {\n    print(\"before\")\n    x := 0..3\n    print(x)\n    print(x == 0..3)\n}\nmain()\n",
     )
     .expect("a range is a value");
     assert_eq!(out, "before\n0..3\ntrue\n");
@@ -1510,29 +1695,35 @@ fn socket_bytes_round_trip_binary_payload() {
         "\
 import std.net
 
-fn client() -> int!:
+fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
     payload := bytes.from_iter([0, 255, 128, 10])
     n := sock.write_bytes(payload)?
     print(\"WROTE:{{n}}\")
     got := sock.read_bytes(16, ?5000)?
     print(\"LEN:{{got.len()}}\")
-    for x in got:
+    for x in got {{
         print(x)
+    }}
     eof := sock.read_bytes(16, ?5000)?
     print(\"EOF:{{eof.len()}}\")
     sock.close()
     return ?0
+}}
 
-fn run() -> int!:
-    parallel:
+fn run() -> int! {{
+    parallel {{
         spawn client()
+    }}
     return ?0
+}}
 
-fn main():
-    match run():
+fn main() {{
+    match run() {{
         ?_: print(\"done\")
         !e: print(\"net error: \" + e.error())
+    }}
+}}
 
 main()
 "
@@ -1566,30 +1757,38 @@ fn socket_read_bytes_recovers_the_sticky_invalid_utf8_carry() {
         "\
 import std.net
 
-fn client() -> int!:
+fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
-    match sock.read(64, ?5000):
+    match sock.read(64, ?5000) {{
         ?s: print(\"GOT:[\" + s + \"]\")
         !e: print(\"ERR\")
-    match sock.read(64, ?5000):
+    }}
+    match sock.read(64, ?5000) {{
         ?s: print(\"GOT2:[\" + s + \"]\")
         !e: print(\"ERR2\")
+    }}
     b := sock.read_bytes(64, ?5000)?
     print(\"BYTES:{{b.len()}}\")
-    for x in b:
+    for x in b {{
         print(x)
+    }}
     sock.close()
     return ?0
+}}
 
-fn run() -> int!:
-    parallel:
+fn run() -> int! {{
+    parallel {{
         spawn client()
+    }}
     return ?0
+}}
 
-fn main():
-    match run():
+fn main() {{
+    match run() {{
         ?_: print(\"done\")
         !e: print(\"net error: \" + e.error())
+    }}
+}}
 
 main()
 "
@@ -1618,10 +1817,10 @@ main()
 /// must run (42): a faulting child never ABANDONS a parked sibling — it is cancelled and unwound.
 #[test]
 fn defer_runs_on_parked_sibling_when_sibling_faults() {
-    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]):\n    s.set(42)\n\
-               fn consumer(ch: Channel[int], go: Channel[int], s: Shared[int]):\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n\
-               fn boom(go: Channel[int]):\n    go.recv()\n    xs := [1]\n    print(xs[9])\n\
-               fn main():\n    s := Shared(0)\n    r := recover:\n        ch := Channel[int]()\n        go := Channel[int]()\n        parallel:\n            spawn consumer(ch, go, s)\n            spawn boom(go)\n        0\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]) {\n    s.set(42)\n}\n\
+               fn consumer(ch: Channel[int], go: Channel[int], s: Shared[int]) {\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n}\n\
+               fn boom(go: Channel[int]) {\n    go.recv()\n    xs := [1]\n    print(xs[9])\n}\n\
+               fn main() {\n    s := Shared(0)\n    r := recover {\n        ch := Channel[int]()\n        go := Channel[int]()\n        parallel {\n            spawn consumer(ch, go, s)\n            spawn boom(go)\n        }\n        0\n    }\n    print(s.get())\n}\nmain()\n";
     let out = run_capture(src).expect("the fault is recovered, so the program completes");
     assert_eq!(out, "42\n", "the parked consumer's defer ran");
 }

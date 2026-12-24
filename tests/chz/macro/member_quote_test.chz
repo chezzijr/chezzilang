@@ -8,90 +8,120 @@
 import std.meta
 import Item from std.meta
 
-protocol NamedDump:
+protocol NamedDump {
     @generated_by(derive_members)
     fn dump(self) -> str
+}
 
-struct User(NamedDump):
+struct User(NamedDump) {
     id: int
+}
 
 # A type that writes its own `dump_json`: the derive also returns one, and the USER's must win
 # (D8), not become a duplicate method.
-struct OwnJson(NamedDump):
+struct OwnJson(NamedDump) {
     id: int
 
-    fn dump_json(self) -> str:
+    fn dump_json(self) -> str {
         return "own"
+    }
+}
 
 # ----- the macro -----------------------------------------------------------------------------
 
 @macro
-fn derive_members(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:
-    match item:
-        Item.Struct(s):
+fn derive_members(sig: std.meta.Member, item: Item) -> List[std.meta.Member] {
+    match item {
+        Item.Struct(s) {
             # The hole proves a member body captures macro values like an expression quote does.
             label := std.meta.Expr(
                 std.meta.Span(0, 0), std.meta.ExprKind.Str("dump:" + s.name)
             )
-            return @quote:
-                fn dump(self) -> str:
+            return @quote {
+                fn dump(self) -> str {
                     return $(label)
-                fn dump_json(self) -> str:
+                }
+                fn dump_json(self) -> str {
                     return "json"
-        Item.Enum(_):
+                }
+            }
+        }
+        Item.Enum(_) {
             return std.meta.compile_error("derive_members handles structs only", sig.span)
+        }
+    }
+}
 
 # A macro may return ONE member instead of a list (plan D36's second shape): `-> Member` selects a
 # single-member driver, while `-> List[Member]` selects one pair per member.
-protocol SingleDump:
+protocol SingleDump {
     @generated_by(derive_single)
     fn dump(self) -> str
+}
 
-struct Single(SingleDump):
+struct Single(SingleDump) {
     id: int
+}
 
 @macro
-fn derive_single(sig: std.meta.Member, item: Item) -> std.meta.Member:
-    match item:
-        Item.Struct(_):
-            return @quote:
-                fn dump(self) -> str:
+fn derive_single(sig: std.meta.Member, item: Item) -> std.meta.Member {
+    match item {
+        Item.Struct(_) {
+            return @quote {
+                fn dump(self) -> str {
                     return "single"
-        Item.Enum(_):
+                }
+            }
+        }
+        Item.Enum(_) {
             return std.meta.compile_error("derive_single handles structs only", sig.span)
+        }
+    }
+}
 
 # A returned member whose body ends in a bare expression: the same trailing-expression rule as a
 # body-only block result applies (T39) — the bare expression becomes the return.
-protocol InlineDump:
+protocol InlineDump {
     @generated_by(derive_inline)
     fn dump(self) -> str
+}
 
-struct Inline(InlineDump):
+struct Inline(InlineDump) {
     id: int
+}
 
 @macro
-fn derive_inline(sig: std.meta.Member, item: Item) -> std.meta.Member:
-    match item:
-        Item.Struct(_):
-            return @quote:
+fn derive_inline(sig: std.meta.Member, item: Item) -> std.meta.Member {
+    match item {
+        Item.Struct(_) {
+            return @quote {
                 fn dump(self) -> str: "inline"
-        Item.Enum(_):
+            }
+        }
+        Item.Enum(_) {
             return std.meta.compile_error("derive_inline handles structs only", sig.span)
+        }
+    }
+}
 
-test fn a_returned_member_with_a_bare_trailing_expression_returns_it():
+test fn a_returned_member_with_a_bare_trailing_expression_returns_it() {
     assert Inline(1).dump() == "inline"
+}
 
 # ----- tests ---------------------------------------------------------------------------------
 
-test fn a_member_list_splices_every_member():
+test fn a_member_list_splices_every_member() {
     u := User(1)
     assert u.dump() == "dump:User"
     assert u.dump_json() == "json"
+}
 
-test fn a_user_written_member_wins_over_a_returned_helper():
+test fn a_user_written_member_wins_over_a_returned_helper() {
     o := OwnJson(2)
     assert o.dump() == "dump:OwnJson"
     assert o.dump_json() == "own"
+}
 
-test fn a_single_returned_member_is_spliced():
+test fn a_single_returned_member_is_spliced() {
     assert Single(3).dump() == "single"
+}

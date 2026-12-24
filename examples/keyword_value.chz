@@ -2,8 +2,9 @@
 # A value call may supply parameters by label, in any order; the checker resolves each label to a
 # positional slot and the compiler lowers it to a plain positional call (identical output).
 
-fn greet(name: str, greeting: str):
+fn greet(name: str, greeting: str) {
     print(greeting, name)
+}
 
 # A free fn bound to a value carries its param names as labels.
 g := greet
@@ -14,8 +15,9 @@ g("Kim", greeting="Sup")         # mixed: positional then label
 
 # A keyword call through a higher-order-function PARAMETER is a compile error (TICKET-139/W14-2):
 # labels are surface-only, so the callee may name its parameters differently. Pass positionally.
-fn apply(f: fn(name: str) -> None):
+fn apply(f: fn(name: str) -> None) {
     f("X")
+}
 apply(fn(name: str): print(name))
 
 # A closure value carries its own param labels.
@@ -25,10 +27,12 @@ print(add(b=3, a=10))            # 13 — reordered through a closure value
 # Two value+keyword calls in ONE string interpolation whose first named-arg value sits at the
 # SAME fragment-relative column must NOT alias one keyword-table slot: every `{...}` fragment is
 # re-lexed from column 1, so a span-only key collides — the fragment context disambiguates them.
-fn subAB(x: int, y: int) -> int:
+fn subAB(x: int, y: int) -> int {
     return x - y
-fn subPQ(p: int, q: int) -> int:
+}
+fn subPQ(p: int, q: int) -> int {
     return p - q
+}
 sA := subAB
 sP := subPQ
 print("{sA(y=1, x=10)} {sP(p=3, q=2)}")   # 9 1
@@ -36,30 +40,36 @@ print("{sA(y=1, x=10)} {sP(p=3, q=2)}")   # 9 1
 # Chained value calls (currying): a function value RETURNS another function value. Keywords apply to
 # the FIRST call, through a binding of one known fn; the returned value is called positionally (a
 # keyword call through a returned value is a compile error, TICKET-139/W14-2).
-fn make_greeter(prefix: str) -> fn(name: str, punct: str) -> None:
+fn make_greeter(prefix: str) -> fn(name: str, punct: str) -> None {
     return fn(name: str, punct: str): print(prefix, name, punct)
+}
 mk := make_greeter
 mk(prefix="Hello")("World", "!")   # Hello World !
 
 # Side-effecting args evaluate in SLOT order (declaration order), not source order.
-fn log(s: str) -> str:
+fn log(s: str) -> str {
     print("eval " + s)
     return s
-fn record(first: str, second: str):
+}
+fn record(first: str, second: str) {
     print(first + "|" + second)
+}
 r := record
 r(second=log("B"), first=log("A"))   # eval A, eval B, then A|B
 
 # Keyword args through a value also work in `defer` and `spawn` position (the DeferCall / SpawnCall
 # lowering consumes the same permutation). A single deferred/spawned call is deterministic.
-fn with_defer():
+fn with_defer() {
     d := greet
     defer d(greeting="Bye", name="Zoe")   # fires at function exit → "Bye Zoe"
     print("in body")
+}
 with_defer()
 
-fn with_spawn():
+fn with_spawn() {
     s := greet
-    parallel:
+    parallel {
         spawn s(name="Nia", greeting="Hey")   # "Hey Nia"
+    }
+}
 with_spawn()

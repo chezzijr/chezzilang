@@ -33,22 +33,22 @@ fn spelled(name: &str, arity: usize) -> String {
 /// bound, a where clause, an annotation, an alias body and an embed. `user_protocol_key` serves all.
 fn positions(x: &str) -> [(&'static str, String); 5] {
     [
-        ("p1 bound", format!("fn f[T: {x}](v: T):\n    pass\n")),
+        ("p1 bound", format!("fn f[T: {x}](v: T) {{}}\n")),
         (
             "p2 where clause",
-            format!("fn f[T](v: T) -> int where T: {x}:\n    return 0\n"),
+            format!("fn f[T](v: T) -> int where T: {x} {{\n    return 0\n}}\n"),
         ),
         (
             "p3 annotation",
-            format!("fn g(v: {x}) -> int:\n    return 0\n"),
+            format!("fn g(v: {x}) -> int {{\n    return 0\n}}\n"),
         ),
         (
             "p4 alias body",
-            format!("type Al = {x}\nfn g(v: Al) -> int:\n    return 0\n"),
+            format!("type Al = {x}\nfn g(v: Al) -> int {{\n    return 0\n}}\n"),
         ),
         (
             "p5 embed",
-            format!("protocol P({x}):\n    fn m(self) -> int\n"),
+            format!("protocol P({x}) {{\n    fn m(self) -> int\n}}\n"),
         ),
     ]
 }
@@ -135,18 +135,18 @@ fn std_protocol_import_grid() {
 #[test]
 fn iterator_alias_licenses_the_bound() {
     ok(
-        "import Iterator as It from std.iter\nfn f[S: It[int]](s: S):\n    pass\nfn gen() -> It[int]:\n    yield 1\nprint(1)\n",
+        "import Iterator as It from std.iter\nfn f[S: It[int]](s: S) {}\nfn gen() -> It[int] {\n    yield 1\n}\nprint(1)\n",
     );
     rejects(
-        "import std.iter\nimport Iterator as It from std.iter\nfn f[S: It[int] + iter.Iterator[int]](s: S):\n    pass\n",
+        "import std.iter\nimport Iterator as It from std.iter\nfn f[S: It[int] + iter.Iterator[int]](s: S) {}\n",
         "'S' has more than one Iterator bound",
     );
     rejects(
-        "import Iterator from std.iter\nimport Iterator as It from std.iter\nfn f[S: It[int] + Iterator[int]](s: S):\n    pass\n",
+        "import Iterator from std.iter\nimport Iterator as It from std.iter\nfn f[S: It[int] + Iterator[int]](s: S) {}\n",
         "'S' has more than one Iterator bound",
     );
     ok(
-        "import Add as A from std.ops\nfn f[T: A](a: T, b: T) -> T:\n    return a + b\nprint(f(1, 2))\n",
+        "import Add as A from std.ops\nfn f[T: A](a: T, b: T) -> T {\n    return a + b\n}\nprint(f(1, 2))\n",
     );
 }
 
@@ -174,7 +174,7 @@ fn std_protocol_import_from_the_wrong_module_is_rejected() {
 /// `Iterator[T]` as a value type needs the import, like every std protocol.
 #[test]
 fn iterator_value_type_needs_import() {
-    let body = "fn count(n: int) -> Iterator[int]:\n    i := 0\n    while i < n:\n        yield i\n        i += 1\nprint([x for x in count(3)])\n";
+    let body = "fn count(n: int) -> Iterator[int] {\n    i := 0\n    while i < n {\n        yield i\n        i += 1\n    }\n}\nprint([x for x in count(3)])\n";
     rejects(body, "unknown generic type 'Iterator'");
     ok(&format!("import Iterator from std.iter\n{body}"));
 }
@@ -183,10 +183,10 @@ fn iterator_value_type_needs_import() {
 #[test]
 fn qualified_iterator_is_the_generator_type() {
     ok(
-        "import std.iter as iter\n\nfn count(n: int) -> iter.Iterator[int]:\n    i := 0\n    while i < n:\n        yield i\n        i += 1\n\nprint([x for x in count(3)])\n",
+        "import std.iter as iter\n\nfn count(n: int) -> iter.Iterator[int] {\n    i := 0\n    while i < n {\n        yield i\n        i += 1\n    }\n}\n\nprint([x for x in count(3)])\n",
     );
     ok(
-        "import std.iter\n\nfn count(n: int) -> iter.Iterator[int]:\n    i := 0\n    while i < n:\n        yield i\n        i += 1\n\nprint([x for x in count(3)])\n",
+        "import std.iter\n\nfn count(n: int) -> iter.Iterator[int] {\n    i := 0\n    while i < n {\n        yield i\n        i += 1\n    }\n}\n\nprint([x for x in count(3)])\n",
     );
 }
 
@@ -195,15 +195,15 @@ fn qualified_iterator_is_the_generator_type() {
 #[test]
 fn qualified_builtin_type_arity_is_checked() {
     rejects(
-        "import std.iter\nfn f(x: iter.Iterator[int, int]) -> int:\n    return 0\n",
+        "import std.iter\nfn f(x: iter.Iterator[int, int]) -> int {\n    return 0\n}\n",
         "type 'iter.Iterator' expects 1 type argument(s), got 2",
     );
     rejects(
-        "import std.concurrency\nfn f(x: concurrency.Shared[int, int]) -> int:\n    return 0\n",
+        "import std.concurrency\nfn f(x: concurrency.Shared[int, int]) -> int {\n    return 0\n}\n",
         "type 'concurrency.Shared' expects 1 type argument(s), got 2",
     );
     rejects(
-        "import std.net\nfn f(x: net.Socket[int]) -> int:\n    return 0\n",
+        "import std.net\nfn f(x: net.Socket[int]) -> int {\n    return 0\n}\n",
         "type 'net.Socket' expects 0 type argument(s), got 1",
     );
 }
@@ -212,7 +212,7 @@ fn qualified_builtin_type_arity_is_checked() {
 #[test]
 fn non_protocol_builtin_type_still_needs_its_import() {
     rejects(
-        "fn f(s: Socket) -> int:\n    return 1\nprint(1)\n",
+        "fn f(s: Socket) -> int {\n    return 1\n}\nprint(1)\n",
         "unknown type 'Socket'",
     );
 }
@@ -223,27 +223,27 @@ fn non_protocol_builtin_type_still_needs_its_import() {
 #[test]
 fn hashable_bound_licenses_eq() {
     ok(
-        "import Hashable from std.cmp\nfn same[T: Hashable](a: T, b: T) -> bool:\n    return a == b\nprint(same(1, 1))\n",
+        "import Hashable from std.cmp\nfn same[T: Hashable](a: T, b: T) -> bool {\n    return a == b\n}\nprint(same(1, 1))\n",
     );
     ok(
-        "import Hashable from std.cmp\nfn uniq[T: Hashable](xs: List[T]) -> int:\n    return Set.from_iter(xs).len()\nprint(uniq([1, 1, 2]))\n",
+        "import Hashable from std.cmp\nfn uniq[T: Hashable](xs: List[T]) -> int {\n    return Set.from_iter(xs).len()\n}\nprint(uniq([1, 1, 2]))\n",
     );
     ok(
-        "import Hashable from std.cmp\nfn tally[T: Hashable](x: T) -> int:\n    m := {x: 1}\n    return m.len()\nprint(tally(\"a\"))\n",
+        "import Hashable from std.cmp\nfn tally[T: Hashable](x: T) -> int {\n    m := {x: 1}\n    return m.len()\n}\nprint(tally(\"a\"))\n",
     );
     // Must still fail: a bound-free `T` still cannot be compared or used as a key.
     rejects(
-        "fn same[T](a: T, b: T) -> bool:\n    return a == b\n",
+        "fn same[T](a: T, b: T) -> bool {\n    return a == b\n}\n",
         "T is not bounded by Eq",
     );
     rejects(
-        "fn uniq[T](xs: List[T]) -> int:\n    return Set.from_iter(xs).len()\n",
+        "fn uniq[T](xs: List[T]) -> int {\n    return Set.from_iter(xs).len()\n}\n",
         "type T does not satisfy Hashable",
     );
     // Must still fail: `hash` alone does not make `Box[Tag]` a key when its `eq` needs `compare`.
     // The message names the `Eq` half, which is the half that fails.
     rejects(
-        "import Comparable, Eq, Hashable from std.cmp\nstruct Tag:\n    n: int\nstruct Box[T](Eq, Hashable):\n    val: T\n    fn hash(self) -> int:\n        return 0\n    fn eq(self, other: Box[T]) -> bool where T: Comparable:\n        return self.val.compare(other.val) == 0\nprint(Set.from_iter([Box(Tag(1))]).len())\n",
+        "import Comparable, Eq, Hashable from std.cmp\nstruct Tag {\n    n: int\n}\nstruct Box[T](Eq, Hashable) {\n    val: T\n    fn hash(self) -> int {\n        return 0\n    }\n    fn eq(self, other: Box[T]) -> bool where T: Comparable {\n        return self.val.compare(other.val) == 0\n    }\n}\nprint(Set.from_iter([Box(Tag(1))]).len())\n",
         "Box[Tag]'s `eq` requires Tag: Comparable",
     );
 }
@@ -252,10 +252,10 @@ fn hashable_bound_licenses_eq() {
 #[test]
 fn operators_need_no_import() {
     ok(
-        "a := 1 + 2\nb := 3 < 4\nc := \"x\" == \"y\"\nxs := [1, 2, 3]\nd := xs[0]\nxs[1] = 5\ne := 2 in xs\nfor v in xs:\n    print(v)\nm := {1: 2}\nprint(a, b, c, d, e, \"{m}\", \"{xs}\")\n",
+        "a := 1 + 2\nb := 3 < 4\nc := \"x\" == \"y\"\nxs := [1, 2, 3]\nd := xs[0]\nxs[1] = 5\ne := 2 in xs\nfor v in xs {\n    print(v)\n}\nm := {1: 2}\nprint(a, b, c, d, e, \"{m}\", \"{xs}\")\n",
     );
     ok(
-        "import Add from std.ops\nimport Stringable from std.string\nstruct P(Add, Stringable):\n    n: int\n    fn add(self, other: P) -> P:\n        return P(self.n + other.n)\n    fn str(self) -> str:\n        return \"P\"\nprint(P(1) + P(2))\n",
+        "import Add from std.ops\nimport Stringable from std.string\nstruct P(Add, Stringable) {\n    n: int\n    fn add(self, other: P) -> P {\n        return P(self.n + other.n)\n    }\n    fn str(self) -> str {\n        return \"P\"\n    }\n}\nprint(P(1) + P(2))\n",
     );
 }
 
@@ -287,14 +287,14 @@ fn std_protocol_decls_equal_a_full_parse() {
 #[test]
 fn a_method_signature_error_points_at_the_method() {
     for (owner, head) in [
-        ("struct", "struct S:\n    v: int\n"),
-        ("enum", "enum E:\n    A\n"),
+        ("struct", "struct S {\n    v: int\n"),
+        ("enum", "enum E {\n    A\n"),
     ] {
         for (what, sig) in [
             ("bound", "fn m[T: Hashable](self, x: T) -> int"),
             ("param type", "fn m(self, x: Nope) -> int"),
         ] {
-            let src = format!("{head}    {sig}:\n        return 0\nprint(1)\n");
+            let src = format!("{head}    {sig} {{\n        return 0\n    }}\n}}\nprint(1)\n");
             let errs = check_src(&src);
             assert_eq!(errs.len(), 1, "{owner} {what}: {errs:?}");
             assert_eq!(errs[0].span.line, 3, "{owner} {what}: {}", errs[0].message);
@@ -308,20 +308,20 @@ fn a_method_signature_error_points_at_the_method() {
 /// silently skipped for the user's protocol.
 #[test]
 fn a_user_protocol_named_like_a_std_one_keeps_its_embed_rules() {
-    let base = "protocol Base:\n    fn foo(self) -> int\n";
+    let base = "protocol Base {\n    fn foo(self) -> int\n}\n";
     // (1) two embeds with the same method name and different signatures.
     rejects(
         &format!(
-            "{base}protocol Other:\n    fn foo(self) -> bool\n\
-             protocol Schema(Base, Other):\n    fn bar(self) -> int\n\
-             struct S(Schema):\n    fn foo(self) -> bool:\n        return false\n"
+            "{base}protocol Other {{\n    fn foo(self) -> bool\n}}\n\
+             protocol Schema(Base, Other) {{\n    fn bar(self) -> int\n}}\n\
+             struct S(Schema) {{\n    fn foo(self) -> bool {{\n        return false\n    }}\n}}\n"
         ),
         "conflicting signature for method 'foo'",
     );
     // (2) a cyclic embed chain through the same-named protocol.
     rejects(
-        "protocol Schema(Base):\n    fn bar(self) -> int\n\
-         protocol Base(Schema):\n    fn foo(self) -> int\n",
+        "protocol Schema(Base) {\n    fn bar(self) -> int\n}\n\
+         protocol Base(Schema) {\n    fn foo(self) -> int\n}\n",
         "cyclic protocol embedding involving 'Schema'",
     );
 }

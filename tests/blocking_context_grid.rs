@@ -109,7 +109,7 @@ fn assert_cell(name: &str, src: &str, want_stdout: &str) {
 /// `time.After` in a helper called from a goroutine) prints `[10 20]`-shaped output and exits 0.
 #[test]
 fn c1_timed_wait_in_fiber_callback_completes() {
-    let src = "import std.time\nfn pick(i: int) -> int:\n    wait:\n        _ := time.timer(20).recv(): return i\n    return -1\nfn main():\n    parallel:\n        spawn:\n            print([1, 2].map(pick))\nmain()\n";
+    let src = "import std.time\nfn pick(i: int) -> int {\n    wait {\n        _ := time.timer(20).recv() { return i }\n    }\n    return -1\n}\nfn main() {\n    parallel {\n        spawn {\n            print([1, 2].map(pick))\n        }\n    }\n}\nmain()\n";
     assert_cell("c1", src, "[1, 2]\n");
 }
 
@@ -117,7 +117,7 @@ fn c1_timed_wait_in_fiber_callback_completes() {
 /// Go at GOMAXPROCS=1 and CPython complete.
 #[test]
 fn x1_executor_shutdown_in_fiber_releases_the_runner() {
-    let src = "import Executor from std.concurrency.executor\nfn main():\n    ch := Channel[int](0)\n    parallel:\n        spawn:\n            ex := Executor.new(1)\n            _ := ex.submit(fn(_) -> None:\n                print(ch.recv())\n            )\n            ex.shutdown()\n            print(\"done\")\n        spawn:\n            ch.send(7)\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn main() {\n    ch := Channel[int](0)\n    parallel {\n        spawn {\n            ex := Executor.new(1)\n            _ := ex.submit(fn(_) -> None {\n                print(ch.recv())\n            })\n            ex.shutdown()\n            print(\"done\")\n        }\n        spawn {\n            ch.send(7)\n        }\n    }\n}\nmain()\n";
     assert_cell("x1", src, "7\ndone\n");
 }
 
@@ -125,7 +125,7 @@ fn x1_executor_shutdown_in_fiber_releases_the_runner() {
 /// from a sibling. CPython and Go block and read; no Executor is involved.
 #[test]
 fn x2_socket_read_in_main_callback_blocks_and_reads() {
-    let src = "import std.net\nimport std.time\nfn show[T](r: T!) -> str:\n    match r:\n        ?_: return \"ok\"\n        !e: return \"err \" + e.error()\nfn main() -> int!:\n    ln := net.listen(\"127.0.0.1:0\")?\n    c := net.connect(ln.addr()?)?\n    peer := ln.accept()?\n    parallel:\n        spawn:\n            time.sleep_ms(50)\n            _ := c.write(\"hi\")\n        print([2].map(fn(n: int) -> str: show(peer.read(n))))\n    return ?0\n_ := main()\n";
+    let src = "import std.net\nimport std.time\nfn show[T](r: T!) -> str {\n    match r {\n        ?_ { return \"ok\" }\n        !e { return \"err \" + e.error() }\n    }\n}\nfn main() -> int! {\n    ln := net.listen(\"127.0.0.1:0\")?\n    c := net.connect(ln.addr()?)?\n    peer := ln.accept()?\n    parallel {\n        spawn {\n            time.sleep_ms(50)\n            _ := c.write(\"hi\")\n        }\n        print([2].map(fn(n: int) -> str: show(peer.read(n))))\n    }\n    return ?0\n}\n_ := main()\n";
     assert_cell("x2", src, "['ok']\n");
 }
 
@@ -190,41 +190,42 @@ fc := Channel[int](1)
 s := Shared[int](0)
 g := Shared[int](0)
 {PRELUDE}
-fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
-fn show[T](r: T!) -> str:
-    match r:
-        ?_: return \"ok\"
-        !e: return \"err \" + e.error()
-fn op(n: int) -> int:
+    }\n}\nfn show[T](r: T!) -> str {
+    match r {
+        ?_ { return \"ok\" }
+        !e { return \"err \" + e.error() }
+    }\n}\nfn op(n: int) -> int {
 {OP}
     return 0
-fn gen() -> Iterator[int]:
+}\nfn gen() -> Iterator[int] {
     yield op(0)
-fn viadefer():
-    defer:
+}\nfn viadefer() {
+    defer {
         _ := op(0)
-    pass
-fn bump(v: int) -> int:
+    }\n}\nfn bump(v: int) -> int {
     return v + op(0)
-fn job() -> None:
+}\nfn job() -> None {
     _ := op(0)
-fn job_cb() -> None:
+}\nfn job_cb() -> None {
     _ := [0].map(op)
-fn inc(v: int) -> int:
+}\nfn inc(v: int) -> int {
     return v + 1
-fn hold(v: int) -> int:
+}\nfn hold(v: int) -> int {
     time.sleep_ms(50)
     return v
-fn recv_job() -> None:
+}\nfn recv_job() -> None {
     print(must(ch.recv()))
-fn recv7() -> int:
+}\nfn recv7() -> int {
     return must(ch.recv())
-fn main():
-    parallel:
-{BODY}main()
+}\nfn main() {
+    parallel {
+{BODY}    }
+}
+main()
 ";
 
 fn contexts() -> Vec<Ctx> {
@@ -238,25 +239,29 @@ fn contexts() -> Vec<Ctx> {
         ctx("main", "        _ := op(0)\n", dead),
         ctx("main_cb", "        _ := [0].map(op)\n", dead),
         ctx("main_defer", "        viadefer()\n", dead),
-        ctx("fiber", "        spawn:\n            _ := op(0)\n", dead),
+        ctx(
+            "fiber",
+            "        spawn {\n            _ := op(0)\n        }\n",
+            dead,
+        ),
         ctx(
             "fiber_cb",
-            "        spawn:\n            _ := [0].map(op)\n",
+            "        spawn {\n            _ := [0].map(op)\n        }\n",
             dead,
         ),
         ctx(
             "fiber_defer",
-            "        spawn:\n            viadefer()\n",
+            "        spawn {\n            viadefer()\n        }\n",
             dead,
         ),
         ctx(
             "fiber_gen",
-            "        spawn:\n            for _ in gen():\n                pass\n",
+            "        spawn {\n            for _ in gen() {}\n        }\n",
             dead,
         ),
         ctx(
             "fiber_update",
-            "        spawn:\n            s.update(bump)\n",
+            "        spawn {\n            s.update(bump)\n        }\n",
             dead,
         ),
         ctx(
@@ -314,7 +319,7 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "wait_recv",
-            "    wait:\n        v := ch.recv(): print(must(v))",
+            "    wait {\n        v := ch.recv(): print(must(v))\n    }",
             send7,
             "",
             false,
@@ -322,7 +327,7 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "wait_timer",
-            "    wait:\n        _ := time.timer(20).recv(): print(\"t\")",
+            "    wait {\n        _ := time.timer(20).recv(): print(\"t\")\n    }",
             "",
             "",
             false,
@@ -330,7 +335,7 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "wait_recv_timer",
-            "    wait:\n        v := ch.recv(): print(must(v))\n        _ := time.timer(20).recv(): print(\"t\")",
+            "    wait {\n        v := ch.recv(): print(must(v))\n        _ := time.timer(20).recv(): print(\"t\")\n    }",
             "",
             "",
             false,
@@ -339,7 +344,7 @@ fn ops() -> Vec<Op> {
         // A closed drained arm is ready: it is picked ahead of the timer and binds `!RecvError`.
         op(
             "wait_closed_timer",
-            "    cc := Channel[int](1)\n    cc.close()\n    wait:\n        v := cc.recv(): print(show(v))\n        _ := time.timer(20).recv(): print(\"t\")",
+            "    cc := Channel[int](1)\n    cc.close()\n    wait {\n        v := cc.recv(): print(show(v))\n        _ := time.timer(20).recv(): print(\"t\")\n    }",
             "",
             "",
             false,
@@ -347,7 +352,7 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "wait_send",
-            "    fc.send(1)\n    wait:\n        fc.send(2): print(\"sent\")",
+            "    fc.send(1)\n    wait {\n        fc.send(2): print(\"sent\")\n    }",
             drain,
             "",
             false,
@@ -357,7 +362,7 @@ fn ops() -> Vec<Op> {
         // (third) arm must fire, and with nothing to satisfy it the off arms do not count.
         op(
             "wait_guarded",
-            "    cc := Channel[int](1)\n    cc.send(5)\n    wait:\n        v := cc.recv() if n > 0: print(must(v))\n        cc.send(6) if n > 0: print(\"s\")\n        w := ch.recv(): print(must(w))",
+            "    cc := Channel[int](1)\n    cc.send(5)\n    wait {\n        v := cc.recv() if n > 0: print(must(v))\n        cc.send(6) if n > 0: print(\"s\")\n        w := ch.recv(): print(must(w))\n    }",
             send7,
             "",
             false,
@@ -366,7 +371,7 @@ fn ops() -> Vec<Op> {
         // D5: every arm off and no `else`: the same fault at once in every context.
         op(
             "wait_all_off",
-            "    cc := Channel[int](1)\n    cc.send(5)\n    wait:\n        v := cc.recv() if n > 0: print(must(v))\n        cc.send(6) if n > 0: print(\"s\")",
+            "    cc := Channel[int](1)\n    cc.send(5)\n    wait {\n        v := cc.recv() if n > 0: print(must(v))\n        cc.send(6) if n > 0: print(\"s\")\n    }",
             "",
             "",
             false,
@@ -382,7 +387,7 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "stdin",
-            "    match io.input(\"\"):\n        ?l: print(l)\n        None: print(\"eof\")",
+            "    match io.input(\"\") {\n        ?l: print(l)\n        None: print(\"eof\")\n    }",
             "",
             "",
             true,
@@ -422,7 +427,7 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "nested",
-            "    parallel:\n        spawn:\n            print(must(ch.recv()))",
+            "    parallel {\n        spawn {\n            print(must(ch.recv()))\n        }\n    }",
             send7,
             "",
             false,
@@ -430,7 +435,7 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "task_get",
-            "    ex3 := Executor.new(1)\n    t := ex3.submit(fn(_): recv7())\n    match t.get():\n        ?v: print(v)\n        !e: print(e.error())\n    ex3.shutdown()",
+            "    ex3 := Executor.new(1)\n    t := ex3.submit(fn(_): recv7())\n    match t.get() {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n    ex3.shutdown()",
             send7,
             "",
             false,
@@ -438,7 +443,7 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "http",
-            "    match request.get(url, 3000):\n        ?r: print(r.status)\n        !e: print(\"err \" + e.error())",
+            "    match request.get(url, 3000) {\n        ?r: print(r.status)\n        !e: print(\"err \" + e.error())\n    }",
             HTTP_SIB,
             HTTP_PRELUDE,
             false,
@@ -481,13 +486,13 @@ fn cells() -> Vec<Cell> {
                 let with_sib =
                     (sat == Sat::Sibling || op.name == "bare_timer") && !op.sib.is_empty();
                 let sib = if with_sib {
-                    format!("        spawn:\n{}", op.sib)
+                    format!("        spawn {{\n{}        }}\n", op.sib)
                 } else {
                     String::new()
                 };
                 // A main-thread call blocks the parallel body, so its sibling is spawned first; a
                 // fiber's sibling is spawned after it, so at T=1 the op runs before its satisfier.
-                let body = if ctx.call.starts_with("        spawn:") {
+                let body = if ctx.call.starts_with("        spawn {") {
                     format!("{}{sib}", ctx.call)
                 } else {
                     format!("{sib}{}", ctx.call)

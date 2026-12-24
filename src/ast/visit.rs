@@ -266,7 +266,6 @@ fn visit_stmt(stmt: &mut Stmt, f: &mut dyn Visitor, quotes: bool) -> bool {
         StmtKind::Return(None)
         | StmtKind::Break
         | StmtKind::Continue
-        | StmtKind::Pass
         | StmtKind::Import(_)
         | StmtKind::Extern { .. }
         | StmtKind::Native(_)
@@ -306,7 +305,7 @@ fn visit_expr(e: &mut Expr, f: &mut dyn Visitor, quotes: bool) -> bool {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Ident(_) => true,
         ExprKind::Quote(q) => {
             if quotes || !q.written {

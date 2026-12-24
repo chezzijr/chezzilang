@@ -1,6 +1,8 @@
 # rule: elseGuard
 # expect: belongs on a
-fn g():
+fn g() {
     x := 0
-    x = f() else e:
+    x = f() else e {
         return
+    }
+}

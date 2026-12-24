@@ -19,38 +19,47 @@
 import std.net
 import AtomicInt from std.concurrency
 
-fn acceptor(server: net.Listener, n: int) -> int!:
-    for _ in 0..n:
+fn acceptor(server: net.Listener, n: int) -> int! {
+    for _ in 0..n {
         conn := server.accept()?
         line := conn.read(64)?
         conn.write("echo:" + line)?
         conn.close()
+    }
     server.close()
     return ?0
+}
 
-fn client(addr: str, served: AtomicInt) -> int!:
+fn client(addr: str, served: AtomicInt) -> int! {
     sock := net.connect(addr)?
     sock.write("ping")?
     reply := sock.read(64)?
     sock.close()
-    if reply == "echo:ping":
+    if reply == "echo:ping" {
         served.add(1)             # counted only by a client that got its own echo back
+    }
     return ?0
+}
 
-fn run(n: int) -> int!:
+fn run(n: int) -> int! {
     server := net.listen("127.0.0.1:0")?
     addr := server.addr()?
     served := AtomicInt(0)
-    parallel:
+    parallel {
         spawn acceptor(server, n)
-        for _ in 0..n:
+        for _ in 0..n {
             spawn client(addr, served)
+        }
+    }
     return ?served.load()      # the nursery has joined, so every client has finished counting
+}
 
-fn main():
-    served := run(50) else e:
+fn main() {
+    served := run(50) else e {
         print("error: " + e.error())
         return
+    }
     print("echo server handled {served} connections")
+}
 
 main()

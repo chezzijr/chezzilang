@@ -10,42 +10,60 @@ mod grid_cell;
 use grid_cell::{Cell, Expect, run_grid};
 
 const DECLS: &str = "import Stringable from std.string
-protocol Default:
+protocol Default {
     fn default() -> Self
-struct Counter(Default):
+}
+struct Counter(Default) {
     n: int
-    fn default() -> Counter:
+    fn default() -> Counter {
         return Counter(7)
-fn pick[T](a: T, b: T) -> T:
+    }
+}
+fn pick[T](a: T, b: T) -> T {
     return a
-fn un[T](o: T?, d: T) -> T:
+}
+fn un[T](o: T?, d: T) -> T {
     return o ?? d
-fn ident[T](x: T) -> T:
+}
+fn ident[T](x: T) -> T {
     return x
-fn apply[T](x: T, f: fn(T) -> T) -> T:
+}
+fn apply[T](x: T, f: fn(T) -> T) -> T {
     return f(x)
-fn empty[T: Default]() -> T:
+}
+fn empty[T: Default]() -> T {
     return T.default()
-struct Holder:
+}
+struct Holder {
     k: int
-    fn build[T: Default]() -> T:
+    fn build[T: Default]() -> T {
         return T.default()
-fn tag[U](xs: List[U]) -> List[U]:
+    }
+}
+fn tag[U](xs: List[U]) -> List[U] {
     return xs
-fn oa(v: Any) -> str:
+}
+fn oa(v: Any) -> str {
     return \"a:{v}\"
-fn os(v: Stringable) -> str:
+}
+fn os(v: Stringable) -> str {
     return \"s:{v}\"
-fn oo(v: Any?) -> str:
+}
+fn oo(v: Any?) -> str {
     return \"o:{v}\"
-fn oi(v: int) -> int:
+}
+fn oi(v: int) -> int {
     return v
-fn oc(v: Counter) -> int:
+}
+fn oc(v: Counter) -> int {
     return v.n
-fn of(f: fn(int) -> int) -> int:
+}
+fn of(f: fn(int) -> int) -> int {
     return f(4)
-fn ol(v: List[int]) -> int:
+}
+fn ol(v: List[int]) -> int {
     return v.len()
+}
 ";
 
 /// The protocol positions; `X` is the generic expression. A nullable protocol (`Any?`,
@@ -149,7 +167,7 @@ fn rows() -> Vec<(&'static str, &'static str, Ans, &'static str, Ans)> {
 }
 
 fn program(body: &str) -> String {
-    format!("{DECLS}fn main():\n    {body}\nmain()\n")
+    format!("{DECLS}fn main() {{\n    {body}\n}}\nmain()\n")
 }
 
 fn expect(ans: &Ans, prefix: &str) -> Expect {

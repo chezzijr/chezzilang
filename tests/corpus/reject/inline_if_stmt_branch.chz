@@ -1,4 +1,5 @@
 # rule: ifStmt
-# expect: takes an expression in each branch
-fn f(c: bool) -> int:
+# expect: a statement needs a block
+fn f(c: bool) -> int {
     if c: return 1 else: return 2
+}

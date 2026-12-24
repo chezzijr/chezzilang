@@ -34,7 +34,7 @@ fn single_file_fault_names_entry_file_on_every_frame() {
     let t = TmpDir::new();
     t.write(
         "main.chz",
-        "fn boom(x: int) -> int:\n    return [1][x]\n\nfn go():\n    boom(9)\n\ngo()\n",
+        "fn boom(x: int) -> int {\n    return [1][x]\n}\n\nfn go() {\n    boom(9)\n}\n\ngo()\n",
     );
     let (_stdout, stderr, ok) = run(&t.0, &["run", "main.chz"]);
     assert!(!ok, "the program must fault");
@@ -43,11 +43,11 @@ fn single_file_fault_names_entry_file_on_every_frame() {
         "headline must name the entry file, got:\n{stderr}"
     );
     assert!(
-        stderr.contains("at boom (called at main.chz:5:"),
+        stderr.contains("at boom (called at main.chz:6:"),
         "innermost frame must name the entry file, got:\n{stderr}"
     );
     assert!(
-        stderr.contains("at go (called at main.chz:7:"),
+        stderr.contains("at go (called at main.chz:9:"),
         "outer frame must name the entry file, got:\n{stderr}"
     );
 }
@@ -62,14 +62,17 @@ fn three_module_fault_names_each_frame_distinct_file() {
     let t = TmpDir::new();
     t.write(
         "main.chz",
-        "import a\nimport b\n\nfn go():\n    print(a.afunc())\n\ngo()\n",
+        "import a\nimport b\n\nfn go() {\n    print(a.afunc())\n}\n\ngo()\n",
     );
     t.write(
         "a.chz",
-        "import c\n\nfn afunc() -> int:\n    return c.cfault(9)\n",
+        "import c\n\nfn afunc() -> int {\n    return c.cfault(9)\n}\n",
     );
-    t.write("b.chz", "fn bnoop() -> int:\n    return 1\n");
-    t.write("c.chz", "fn cfault(x: int) -> int:\n    return [1][x]\n");
+    t.write("b.chz", "fn bnoop() -> int {\n    return 1\n}\n");
+    t.write(
+        "c.chz",
+        "fn cfault(x: int) -> int {\n    return [1][x]\n}\n",
+    );
     let (_stdout, stderr, ok) = run(&t.0, &["run", "main.chz"]);
     assert!(!ok, "the program must fault");
     // The fault itself is in c.chz.
@@ -163,7 +166,7 @@ fn std_native_fault_in_a_nursery_fiber_keeps_the_users_frame() {
     let t = TmpDir::new();
     t.write(
         "main.chz",
-        "import std.datetime\nfn mk() -> int:\n    _ := datetime.weekday_name(9)\n    return 1\nparallel:\n    spawn: mk()\n",
+        "import std.datetime\nfn mk() -> int {\n    _ := datetime.weekday_name(9)\n    return 1\n}\nparallel {\n    spawn: mk()\n}\n",
     );
     let (_stdout, stderr, ok) = run(&t.0, &["run", "main.chz"]);
     assert!(!ok, "the program must fault");
@@ -181,7 +184,7 @@ fn std_native_fault_in_a_nursery_fiber_keeps_the_users_frame() {
         "the user's call frame must stay, got:\n{stderr}"
     );
     assert!(
-        stderr.contains("at mk (called at main.chz:6:12)"),
+        stderr.contains("at mk (called at main.chz:7:12)"),
         "the user's fiber frame must stay, got:\n{stderr}"
     );
 }

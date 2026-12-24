@@ -1,33 +1,43 @@
 # TICKET-215: the second module of `path_value_identity_test.chz`'s grid.
 import std.math
 
-struct Q:
+struct Q {
     n: int
-    fn mk(n: int) -> Q:
+    fn mk(n: int) -> Q {
         return Q(n)
-    fn get(self) -> int:
+    }
+    fn get(self) -> int {
         return self.n
+    }
+}
 
-enum F:
+enum F {
     X(int)
     Y
+}
 
 type QA = Q
 
-fn top(n: int) -> int:
+fn top(n: int) -> int {
     return n
+}
 
-fn read_top() -> fn(int) -> int:
+fn read_top() -> fn(int) -> int {
     return top
+}
 
-fn read_q_mk() -> fn(int) -> Q:
+fn read_q_mk() -> fn(int) -> Q {
     return Q.mk
+}
 
-fn read_q_get() -> fn(Q) -> int:
+fn read_q_get() -> fn(Q) -> int {
     return Q.get
+}
 
-fn read_qa_mk() -> fn(int) -> Q:
+fn read_qa_mk() -> fn(int) -> Q {
     return QA.mk
+}
 
-fn read_sqrt() -> fn(float) -> float:
+fn read_sqrt() -> fn(float) -> float {
     return math.sqrt
+}

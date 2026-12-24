@@ -15,59 +15,70 @@
 #             return V(self.x + other.x)
 
 # Addition: `a + b` lowers to `add(self, other)`.
-protocol Add:
+protocol Add {
     # The sum of `self` and `other`.
     fn add(self, other: Self) -> Self
+}
 
 # Subtraction: `a - b` lowers to `sub(self, other)`.
-protocol Sub:
+protocol Sub {
     # `self` minus `other`.
     fn sub(self, other: Self) -> Self
+}
 
 # Multiplication: `a * b` lowers to `mul(self, other)`.
-protocol Mul:
+protocol Mul {
     # The product of `self` and `other`.
     fn mul(self, other: Self) -> Self
+}
 
 # Division: `a / b` lowers to `div(self, other)`.
-protocol Div:
+protocol Div {
     # `self` divided by `other`.
     fn div(self, other: Self) -> Self
+}
 
 # Remainder: `a % b` lowers to `mod(self, other)`.
-protocol Mod:
+protocol Mod {
     # The remainder of `self` divided by `other`.
     fn mod(self, other: Self) -> Self
+}
 
 # Unary negation: `-a` lowers to `neg(self)`.
-protocol Neg:
+protocol Neg {
     # `self` negated.
     fn neg(self) -> Self
+}
 
 # Bitwise and: `a & b` lowers to `bitand(self, other)`.
-protocol BitAnd:
+protocol BitAnd {
     # The bitwise and of `self` and `other`.
     fn bitand(self, other: Self) -> Self
+}
 
 # Bitwise or: `a | b` lowers to `bitor(self, other)`.
-protocol BitOr:
+protocol BitOr {
     # The bitwise or of `self` and `other`.
     fn bitor(self, other: Self) -> Self
+}
 
 # Bitwise xor: `a ^ b` lowers to `bitxor(self, other)`.
-protocol BitXor:
+protocol BitXor {
     # The bitwise xor of `self` and `other`.
     fn bitxor(self, other: Self) -> Self
+}
 
 # Left shift: `a << b` lowers to `shl(self, other)`.
-protocol Shl:
+protocol Shl {
     # `self` shifted left by `other`.
     fn shl(self, other: Self) -> Self
+}
 
 # Right shift: `a >> b` lowers to `shr(self, other)`.
-protocol Shr:
+protocol Shr {
     # `self` shifted right by `other`.
     fn shr(self, other: Self) -> Self
+}
 
 # The arithmetic operators as one bundle: `Add`, `Sub`, `Mul` and `Div`. A bundle declares no methods
 # of its own; a `T: Arithmetic` bound gives all four.
@@ -78,27 +89,31 @@ protocol Arithmetic(Add, Sub, Mul, Div)
 protocol Num(Arithmetic, Mod, Neg, Comparable)
 
 # Indexing: `obj[k]` lowers to `index(self, k)`.
-protocol Index[K, V]:
+protocol Index[K, V] {
     # The value at `k`.
     fn index(self, k: K) -> V
+}
 
 # Assignable indexing: `obj[k] = v` lowers to `set_index(self, k, v)`. It embeds `Index`, so a
 # compound `obj[k] += v` reads first.
-protocol IndexSet[K, V](Index[K, V]):
+protocol IndexSet[K, V](Index[K, V]) {
     # Store `v` at `k`.
     fn set_index(self, k: K, v: V) -> None
+}
 
 # Slicing: `xs[a..b]`, `xs[a..]`, `xs[..b]`, `xs[..]` and `xs[(a..b).by(step)]` hand the `Range` value
 # to `slice(self, r)`; a built-in container resolves it with the same rules (a negative bound counts
 # from the end, an inclusive end adds one after that, both bounds clamp). `R` is the slice result
 # type, inferred at the call site.
-protocol Slice[R]:
+protocol Slice[R] {
     # The slice of `self` selected by `r`.
     fn slice(self, r: Range) -> R
+}
 
 # Membership: `x in obj` lowers to `contains(self, item)`. Built-in `list`, `set`, `map` and `str`
 # list it, and a user type satisfies it by listing it and writing `contains`. `Item` is inferred at
 # the `in` site.
-protocol Contains[Item]:
+protocol Contains[Item] {
     # Whether `item` is a member of `self`.
     fn contains(self, item: Item) -> bool
+}

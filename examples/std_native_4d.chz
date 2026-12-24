@@ -8,20 +8,22 @@ import std.os
 import std.rand
 import std.fs
 
-fn main():
+fn main() {
     # math: plain float ops, a float constant, and abs's int->int numeric polymorphism.
     io.print("sqrt16={math.sqrt(16.0)}")
     io.print("floor97={math.floor(9.7)}")
     io.print("floorpi={math.floor(math.PI)}")
     io.print("absneg={math.abs(-3)}")
     # os: getcwd is str! — match (don't print the nondeterministic path).
-    match os.getcwd():
+    match os.getcwd() {
         ?_: io.print("cwd=ok")
         !_: io.print("cwd=err")
+    }
     # rand: seeded, so the scalar draw is deterministic across engines.
     rand.seed(1)
     io.print("rand={rand.int(0, 100)}")
     # fs: the current directory always exists.
     io.print("exists={fs.exists(".")}")
+}
 
 main()

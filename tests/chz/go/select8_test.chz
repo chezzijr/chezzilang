@@ -14,42 +14,60 @@ ch := Channel[int](0)  # Go: var ch = make(chan int)
 # latch stops it first.
 done := Channel[bool]()
 
-test fn main_():
-    spawn:
-        while true:  # Go: for {
-            wait:
-                ch.send(5): pass  # Go: ch <- 5
-                _ := done.recv(): break
+test fn main_() {
+    spawn {
+        while true {  # Go: for {
+            wait {
+                ch.send(5) {  # Go: ch <- 5
+                }
+                _ := done.recv() { break }
+            }
+        }
+    }
 
-    while true:  # Go: select {
-        wait:
-            _ := ch.recv():
+    while true {  # Go: select {
+        wait {
+            _ := ch.recv() {
                 break
                 assert false, "unreachable"  # Go: panic("unreachable")
+            }
+        }
+    }
 
-    while true:  # Go: select {
+    while true {  # Go: select {
         # Go: default:  (an else-only wait: is an error in Chezzi, so the default body stands alone)
         break
         assert false, "unreachable"
+    }
 
-    while true:  # Go: select {
-        wait:
-            _ := ch.recv():
+    while true {  # Go: select {
+        wait {
+            _ := ch.recv() {
                 break
                 assert false, "unreachable"
-            else:
+            }
+            else {
                 break
                 assert false, "unreachable"
+            }
+        }
+    }
 
-    while true:  # Go: select {
-        wait:
-            _ := ch.recv():
+    while true {  # Go: select {
+        wait {
+            _ := ch.recv() {
                 break
                 assert false, "unreachable"
-            ch.send(10):
+            }
+            ch.send(10) {
                 assert false, "unreachable"
-            else:
+            }
+            else {
                 break
                 assert false, "unreachable"
+            }
+        }
+    }
 
     done.trip()
+}

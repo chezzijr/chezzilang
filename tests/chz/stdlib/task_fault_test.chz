@@ -10,30 +10,36 @@
 import std.concurrency
 import Executor from std.concurrency.executor
 
-fn bad() -> int:
+fn bad() -> int {
     panic("job failed")
+}
 
-test fn task_get_on_a_faulted_job_reports_the_job_error_not_deadlock():
+test fn task_get_on_a_faulted_job_reports_the_job_error_not_deadlock() {
     ex := Executor.new(1)
     t0 := ex.submit(fn(_): bad())
     ex.shutdown()
-    match t0.get():
-        ?_: assert false, "get() on a faulted job must not return Ok"
-        !e: assert e.error().contains("job failed"), e.error()
+    match t0.get() {
+        ?_ { assert false, "get() on a faulted job must not return Ok" }
+        !e { assert e.error().contains("job failed"), e.error() }
+    }
     assert t0.done(), "done() must be true once the faulted job has finished"
+}
 
-fn ok_job() -> int:
+fn ok_job() -> int {
     return 42
+}
 
-test fn raw_submit_get_on_a_faulted_job_does_not_report_deadlock():
+test fn raw_submit_get_on_a_faulted_job_does_not_report_deadlock() {
     ex := Executor.new(1)
     c := ex.submit(fn(_): bad())
     ex.shutdown()
-    match c.get():
-        ?_: assert false, "recv() on a faulted job's channel must not return Ok"
-        !e: assert e.error().contains("job failed"), e.error()
+    match c.get() {
+        ?_ { assert false, "recv() on a faulted job's channel must not return Ok" }
+        !e { assert e.error().contains("job failed"), e.error() }
+    }
+}
 
-test fn a_successful_task_is_unchanged_by_the_fault_path():
+test fn a_successful_task_is_unchanged_by_the_fault_path() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): ok_job())
     ex.shutdown()
@@ -45,36 +51,47 @@ test fn a_successful_task_is_unchanged_by_the_fault_path():
     ch := ex2.submit(fn(_) -> int: 7)
     ex2.shutdown()
     assert (ch.get() ?? 0) == 7, "get() must return the value"
+}
 
-test fn a_faulted_tasks_error_is_memoized():
+test fn a_faulted_tasks_error_is_memoized() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): bad())
     ex.shutdown()
     g1 := t.get()
     g2 := t.get()
-    match g1:
-        ?_: assert false, "first get() on a faulted job must not return Ok"
-        !e:
+    match g1 {
+        ?_ { assert false, "first get() on a faulted job must not return Ok" }
+        !e {
             assert e.error().contains("job failed"), e.error()
             assert not e.error().contains("closed"), e.error()
-    match g2:
-        ?_: assert false, "second get() on a faulted job must not return Ok"
-        !e:
+        }
+    }
+    match g2 {
+        ?_ { assert false, "second get() on a faulted job must not return Ok" }
+        !e {
             assert e.error().contains("job failed"), e.error()
             assert not e.error().contains("closed"), e.error()
+        }
+    }
+}
 
 # M3.2: the Task holds the job's own error, so it keeps the origin a local `recover: bad()` gives
 # (CPython: `future.exception()` is the job's exception, its traceback at `bad`'s raise; M3.2
 # report `future_origin.py`: `ValueError job failed bad 6`).
-test fn a_faulted_tasks_error_carries_the_jobs_origin():
+test fn a_faulted_tasks_error_carries_the_jobs_origin() {
     ex := Executor.new(1)
     t0 := ex.submit(fn(_): bad())
     ex.shutdown()
-    match t0.get():
-        ?_: assert false, "get() on a faulted job must not return Ok"
-        !e:
-            match e.origin():
-                None: assert false, "expected the origin of the panic in `bad`"
-                ?o:
+    match t0.get() {
+        ?_ { assert false, "get() on a faulted job must not return Ok" }
+        !e {
+            match e.origin() {
+                None { assert false, "expected the origin of the panic in `bad`" }
+                ?o {
                     assert o.line == 14 and o.col == 5, "the panic in `bad`: {o}"
                     assert o.file.ends_with("task_fault_test.chz"), "file: {o.file}"
+                }
+            }
+        }
+    }
+}

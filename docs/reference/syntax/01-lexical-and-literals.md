@@ -32,14 +32,16 @@ Chapters (`chezzi docs syntax` prints them in this order):
 
 # A '#' comment block touching a declaration (no blank line between) is its DOC-COMMENT,
 # shown on editor hover (LSP) above the type. Stacked '#' lines join into one doc.
-fn greet(name: str):           # ^ this two-line block documents `greet`
+fn greet(name: str) {           # ^ this two-line block documents `greet`
     print("hi {name}")
+}
 
 # detached — a BLANK line below breaks the run, so this line is NOT part of the doc
 
 # this line IS the doc for Point (adjacent, no gap)
-struct Point:
+struct Point {
     x: int
+}
 ```
 
 - **Blocks = indentation** (spaces only; a tab in indentation is a lex error). A block opens after a

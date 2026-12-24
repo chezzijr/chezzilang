@@ -9,19 +9,23 @@
 import std.compression
 import std.binary as bin
 
-fn expect_ok(r: None!):
-    match r:
-        ?_: pass
-        !e: assert false, e.error()
+fn expect_ok(r: None!) {
+    match r {
+        ?_ {}
+        !e { assert false, e.error() }
+    }
+}
 
-fn err_text[T](r: T!) -> str:
-    match r:
-        ?_: return "returned Ok"
-        !e: return e.error()
+fn err_text[T](r: T!) -> str {
+    match r {
+        ?_ { return "returned Ok" }
+        !e { return e.error() }
+    }
+}
 
-fn round_trips() -> None!:
+fn round_trips() -> None! {
     binary := bytes.from_iter(0..256)
-    for payload in [b"", b"the quick brown fox jumps over the lazy dog\n", binary]:
+    for payload in [b"", b"the quick brown fox jumps over the lazy dog\n", binary] {
         gz := compression.gzip(payload)
         assert gz.len() > 0, "gzip produced no bytes"
         assert compression.gunzip(gz)? == payload
@@ -29,8 +33,10 @@ fn round_trips() -> None!:
         assert compression.unzlib(z)? == payload
         d := compression.deflate(payload)
         assert compression.inflate(d)? == payload
+    }
+}
 
-fn corrupt_streams_fault() -> None!:
+fn corrupt_streams_fault() -> None! {
     text := b"compression round trip payload"
     gz := compression.gzip(text)
     # A flipped byte in the deflate body breaks the gzip CRC-32.
@@ -53,9 +59,12 @@ fn corrupt_streams_fault() -> None!:
     both := bin.join([compression.gzip(b"AAAA"), compression.gzip(b"BBBB")], b"")
     assert compression.gunzip(both)? == b"AAAABBBB"
     assert err_text(compression.gunzip(bin.join([compression.gzip(b"AAAA"), b"garbage"], b""))) != "returned Ok"
+}
 
-test fn every_format_round_trips_empty_text_and_binary():
+test fn every_format_round_trips_empty_text_and_binary() {
     expect_ok(round_trips())
+}
 
-test fn corrupt_or_truncated_streams_are_recoverable_errors():
+test fn corrupt_or_truncated_streams_are_recoverable_errors() {
     expect_ok(corrupt_streams_fault())
+}

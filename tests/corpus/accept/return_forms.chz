@@ -1,6 +1,8 @@
 # rule: returnStmt
-fn a():
+fn a() {
     return
+}
 
-fn b() -> int:
+fn b() -> int {
     return 1
+}

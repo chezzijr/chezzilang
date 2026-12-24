@@ -16,23 +16,29 @@
 # wake order is O-then-I, but the buffered Decision-F flush is per-nursery-join.
 #
 # NOTE: `--parallel` is an accepted no-op alias — M:N is the only engine, so plain `run` succeeds too.
-fn inner(a: Channel[int], b: Channel[int]):
-    parallel:
-        spawn:
+fn inner(a: Channel[int], b: Channel[int]) {
+    parallel {
+        spawn {
             a.send(1)
             y := b.recv() else: panic("b closed")
             print("I got {y}")
+        }
+    }
+}
 
-fn main():
+fn main() {
     a := Channel[int]()
     b := Channel[int]()
-    parallel:                        # OUTER nursery
-        spawn:                       # O: child of OUTER
+    parallel {                        # OUTER nursery
+        spawn {                       # O: child of OUTER
             x := a.recv() else: panic("a closed")
             b.send(x)
             print("O got {x}")
+        }
         inner(a, b)                  # inner's `parallel:` → NESTED nursery
+    }
 
     print("done")
+}
 
 main()

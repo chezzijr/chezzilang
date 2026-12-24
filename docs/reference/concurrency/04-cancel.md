@@ -25,18 +25,22 @@ child := c.derive()              # a CHILD token — cancelled when c (or any an
 
 ```chezzi
 # CPU-bound: poll cancelled() at the loop back-edge.
-fn crunch(tok: Token, out: Shared[int]):
+fn crunch(tok: Token, out: Shared[int]) {
     i := 0
-    while i < 100000000:
-        if tok.cancelled(): return     # ordinary return → defer/recover still run
+    while i < 100000000 {
+        if tok.cancelled() { return }     # ordinary return → defer/recover still run
         i = i + 1
+    }
     out.set(i)
+}
 
 # IO-bound: race done() against the work channel in a wait:.
-fn serve(tok: Token, io: Channel[str]) -> !RecvError:
-    wait:
+fn serve(tok: Token, io: Channel[str]) -> !RecvError {
+    wait {
         r := io.recv():        handle(r?)       # `r: str!RecvError`; `?` passes a closed `io` up
         _ := tok.done().recv(): cleanup()   # cancelled (timeout or manual) → take this arm
+    }
+}
 ```
 
 ### The token tree
@@ -211,66 +215,83 @@ import std.time
 xs: List[str] = []
 ys: List[List[int]] = []
 
-fn grow():
+fn grow() {
     i := 0
-    while true:
+    while true {
         xs.push("x".repeat(100) + "{i}")
         i += 1
+    }
+}
 
-fn nap():
+fn nap() {
     time.sleep_ms(5000)
+}
 
-fn block(n: int) -> List[int]:
+fn block(n: int) -> List[int] {
     out: List[int] = []
-    for k in 0..n:
+    for k in 0..n {
         out.push(k)
+    }
     return out
+}
 
-fn hold(s: str) -> int:
+fn hold(s: str) -> int {
     time.sleep_ms(2000)
     return s.len()
+}
 
-test fn a_job_grows_the_test_fn_sleeps():
+test fn a_job_grows_the_test_fn_sleeps() {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): grow())
     time.sleep_ms(3000)
     ex.shutdown()
+}
 
-test fn a_child_grows_a_sibling_sleeps():
-    parallel:
+test fn a_child_grows_a_sibling_sleeps() {
+    parallel {
         spawn grow()
         spawn time.sleep_ms(3000)
+    }
+}
 
-test fn a_job_grows_another_job_sleeps():
+test fn a_job_grows_another_job_sleeps() {
     ex := Executor.new(2)
     _ := ex.submit(fn(_): nap())
     _ := ex.submit(fn(_): grow())
     ex.shutdown()
+}
 
-test fn the_body_grows_a_child_sleeps():
-    parallel:
+test fn the_body_grows_a_child_sleeps() {
+    parallel {
         spawn nap()
         grow()
+    }
+}
 
-test fn the_test_fn_grows_forever_a_job_sleeps():
+test fn the_test_fn_grows_forever_a_job_sleeps() {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): nap())
     grow()
     ex.shutdown()
+}
 
-test fn the_test_fn_appends_400_lists_a_job_sleeps():
+test fn the_test_fn_appends_400_lists_a_job_sleeps() {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): nap())
-    for _ in 0..400:
+    for _ in 0..400 {
         ys.push(block(5000))
+    }
     ex.shutdown()
+}
 
-test fn three_hundred_jobs_capture_a_megabyte_each():
+test fn three_hundred_jobs_capture_a_megabyte_each() {
     ex := Executor.new(4)
-    for i in 0..300:
+    for i in 0..300 {
         big := "x".repeat(1000000) + "{i}"
         _ := ex.submit(fn(_) -> int: hold(big))
+    }
     ex.shutdown()
+}
 ```
 
 **Where a cancel is NOT delivered — pure CPU with no back-edge.** **Deep recursion is not a

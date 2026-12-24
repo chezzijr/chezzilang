@@ -157,11 +157,13 @@ every branch leaves. Otherwise: `else block must leave (return, break, continue,
 never produces a value; values come only from `??` and `match`.
 
 ```
-data := load(p) else e:
+data := load(p) else e {
     log(e.error())
     return None
-for s in lines:
-    n := to_int(s) else: continue          # T?: no e
+}
+for s in lines {
+    n := to_int(s) else { continue }          # T?: no e
+}
 ```
 
 | position | rule |

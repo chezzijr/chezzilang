@@ -69,7 +69,7 @@ pub(super) fn aliases_operand(kind: &ExprKind) -> OperandAlias {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Ident(_)
         | ExprKind::List(..)
         | ExprKind::Tuple(_)
@@ -239,7 +239,7 @@ pub(super) fn place_base<'a>(
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::List(..)
         | ExprKind::Tuple(_)
         | ExprKind::Map(_)
@@ -277,7 +277,7 @@ pub(super) fn method_call_parts(expr: &Expr) -> Option<(&Expr, &str)> {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::List(..)
         | ExprKind::Tuple(_)
         | ExprKind::Map(_)
@@ -316,7 +316,7 @@ fn field_parts(expr: &Expr) -> Option<(&Expr, &str)> {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::List(..)
         | ExprKind::Tuple(_)
         | ExprKind::Map(_)
@@ -357,7 +357,7 @@ pub(super) fn place_parent(expr: &Expr) -> Option<(&Expr, bool)> {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::List(..)
         | ExprKind::Tuple(_)
         | ExprKind::Map(_)

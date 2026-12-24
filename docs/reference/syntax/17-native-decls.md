@@ -37,11 +37,12 @@ the runtime layout and method dispatch stay native. Std-only and top-level only.
 
 ```chezzi
 # std/regex.chz — a file-backed, import-gated native module
-native struct Match:              # regex.Match's SIGNATURE (fields-only)
+native struct Match {              # regex.Match's SIGNATURE (fields-only)
     text: str
     start: int
     end: int
     groups: List[str]
+}
 
 native fn find(pat: str, s: str) -> Match?!   # a native MODULE MEMBER
 ```
@@ -97,9 +98,10 @@ top-level only, and it maps onto an existing reserved type. The only native enum
 enums in `std/prelude.chz`:
 
 ```chezzi
-native enum Carrier[T]:    # the shape of a declaration; the prelude's two are the enums
+native enum Carrier[T] {    # the shape of a declaration; the prelude's two are the enums
     Present(T)             # behind `T?` (a value / None) and `T!E` (a value / an error)
     Absent
+}
 ```
 
 - The body is its variants (ordinary `enum` variant grammar), then optional bodyless `native fn`
@@ -137,31 +139,39 @@ one module page.
 ```chezzi
 import sqrt from std.math
 
-struct Point:
+struct Point {
     x: int
     y: int
 
-    fn dist(self) -> float:
+    fn dist(self) -> float {
         return sqrt((self.x*self.x + self.y*self.y).to_float())
+    }
+}
 
-fn safe_div(a: int, b: int) -> int!:
-    if b == 0:
+fn safe_div(a: int, b: int) -> int! {
+    if b == 0 {
         return !"divide by zero"
+    }
     return ?(a / b)
+}
 
-fn main():
+fn main() {
     p := Point(3, 4)
     print("dist: {p.dist()}")
 
     total := 0
-    for i in 0..10:
-        if i % 2 == 0:
+    for i in 0..10 {
+        if i % 2 == 0 {
             total += i
+        }
+    }
     print("even sum: {total}")
 
-    match safe_div(10, 2):
+    match safe_div(10, 2) {
         ?v:  print("div: {v}")
         !e: print("err: {e}")
+    }
+}
 
 main()   # no automatic entry point — call it yourself
 ```

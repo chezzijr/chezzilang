@@ -448,7 +448,6 @@ fn collect_stmt(stmt: &Stmt, sections: &mut Sections) {
         | StmtKind::Wait { .. }
         | StmtKind::Break
         | StmtKind::Continue
-        | StmtKind::Pass
         | StmtKind::Extern { .. }
         | StmtKind::Assert { .. }
         | StmtKind::Expr(_) => {}

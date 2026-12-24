@@ -9,13 +9,17 @@
 # names are lowercased by ureq. `body` is raw bytes; `.decode_lossy()` is a display view.
 import std.request
 
-match request.get("https://example.com"):
-    ?resp:
+match request.get("https://example.com") {
+    ?resp {
         print("status: {resp.status}")
         # headers is Map[str, str]; use .get for a safe a `T?` value lookup (indexing a missing key errors).
-        match resp.headers.get("content-type"):
+        match resp.headers.get("content-type") {
             ?ct: print("content-type: " + ct)
             None: print("content-type: (none)")
+        }
         print("body bytes: {resp.body.len()}")
-    !e:
+    }
+    !e {
         print("request failed: " + e.error())
+    }
+}

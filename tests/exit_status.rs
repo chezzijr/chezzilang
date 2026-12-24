@@ -96,7 +96,7 @@ fn os_exit_in_a_match_arm_exits_with_that_status() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "import std.os\nfn main():\n    r: int!str = !\"boom\"\n    match r:\n        ?v: print(v)\n        !e:\n            os.exit(2)\n            panic(\"unreachable\")\n    print(\"after\")\nmain()\n",
+        "import std.os\nfn main() {\n    r: int!str = !\"boom\"\n    match r {\n        ?v: print(v)\n        !e {\n            os.exit(2)\n            panic(\"unreachable\")\n        }\n    }\n    print(\"after\")\n}\nmain()\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
@@ -179,16 +179,21 @@ fn closing_a_listener_wakes_a_parked_accept() {
     let entry = t.write(
         "main.chz",
         r#"import std.net
-fn main() -> None!:
-    for _i in 0..200:
+fn main() -> None! {
+    for _i in 0..200 {
         ln := net.listen("127.0.0.1:0")?
-        parallel:
-            spawn:
+        parallel {
+            spawn {
                 _r := ln.accept()
-            spawn:
+            }
+            spawn {
                 ln.close()
+            }
+        }
+    }
     print("done")
     return
+}
 main()?
 "#,
     );
@@ -224,19 +229,24 @@ fn closing_a_socket_wakes_a_parked_read() {
     let entry = t.write(
         "main.chz",
         r#"import std.net
-fn main() -> None!:
+fn main() -> None! {
     ln := net.listen("127.0.0.1:0")?
     addr := ln.addr()?
-    for _i in 0..200:
+    for _i in 0..200 {
         c := net.connect(addr)?
         _s := ln.accept()?
-        parallel:
-            spawn:
+        parallel {
+            spawn {
                 _r := c.read(10)
-            spawn:
+            }
+            spawn {
                 c.close()
+            }
+        }
+    }
     print("done")
     return
+}
 main()?
 "#,
     );
@@ -275,23 +285,30 @@ import Executor from std.concurrency.executor
 import std.os
 import std.time
 
-fn bail():
+fn bail() {
     time.sleep_ms(50)
     print("job exiting")
     os.exit(3)
+}
 
 ex := Executor.new(1)
 ex.submit(fn(_): bail())
-match net.listen("127.0.0.1:0"):
-    ?l:
+match net.listen("127.0.0.1:0") {
+    ?l {
         print("listening")
-        match l.accept():
-            ?c:
+        match l.accept() {
+            ?c {
                 print("accepted")
-            !e:
+            }
+            !e {
                 print("accept err")
-    !e:
+            }
+        }
+    }
+    !e {
         print("listen err")
+    }
+}
 "#,
     );
     let (status, out) = run_capped(&entry, 20);
@@ -316,10 +333,11 @@ fn eager_job_os_exit_terminates_a_recv_blocked_main() {
 import std.os
 import std.time
 
-fn bail():
+fn bail() {
     time.sleep_ms(50)
     print("job exiting")
     os.exit(3)
+}
 
 ex := Executor.new(1)
 ex.submit(fn(_): bail())
@@ -352,37 +370,46 @@ fn a_test_fn_that_exits_does_not_poison_later_blocking_tests() {
         r#"import std.os
 import std.time
 
-test fn a_exits():
+test fn a_exits() {
     os.exit(0)
+}
 
-test fn b_sleeps():
+test fn b_sleeps() {
     time.sleep_ms(10)
     assert 1 == 1
+}
 
-test fn c_plain():
+test fn c_plain() {
     assert 2 == 2
+}
 
-fn spin_a_while():
+fn spin_a_while() {
     i := 0
-    while i < 200000:
+    while i < 200000 {
         i = i + 1
+    }
+}
 
-fn nap():
+fn nap() {
     time.sleep_ms(20)
+}
 
-test fn d_loops_and_sleeps_in_a_nursery():
+test fn d_loops_and_sleeps_in_a_nursery() {
     # W7-57 — the two things a leaked `os.exit` would kill that the pre-W7-57 reset never had to
     # cover: a LOOP (whose back-edge now samples the exit) and a nursery SLEEP (which `cancel_all`
     # tears down). It pins the `exit` CELL's reset, which is the load-bearing half; the paired
     # `exit_pending` atomic is only a hint (every reader confirms `pending()`), so this does NOT pin
     # that store and no longer claims to.
-    parallel:
+    parallel {
         spawn spin_a_while()
         spawn nap()
+    }
     n := 0
-    while n < 200000:
+    while n < 200000 {
         n = n + 1
+    }
     assert n == 200000
+}
 "#,
     );
     let (_status, out) = run_capped_sub("test", &entry, 20);
@@ -434,24 +461,28 @@ import std.time
 
 ch := Channel[int]()
 
-fn bail():
+fn bail() {
     time.sleep_ms(50)
     print("job exiting")
     os.exit(3)
+}
 
-fn waiter():
+fn waiter() {
     print("child waiting")
     v := ch.recv()
     print("child got {v}")
+}
 
-fn sleeper():
+fn sleeper() {
     time.sleep_ms(300)
+}
 
 ex := Executor.new(1)
 ex.submit(fn(_): bail())
-parallel:
+parallel {
     spawn waiter()
     spawn sleeper()
+}
 print("after nursery")
 "#,
     );
@@ -496,10 +527,11 @@ const BAIL: &str = r#"import std.concurrency
 import std.time
 import std.os
 
-fn bail():
+fn bail() {
     time.sleep_ms(50)
     print("job exiting")
     os.exit(3)
+}
 "#;
 
 /// Shared assertion: the job's exit is the process status, it arrived promptly, and the party that
@@ -530,18 +562,21 @@ fn eager_job_os_exit_kills_a_cpu_spinning_nursery_task() {
         &format!(
             r#"import Executor from std.concurrency.executor
 {BAIL}
-fn spinner():
+fn spinner() {{
     i := 0
     total := 0
-    while i < 2000000000:
+    while i < 2000000000 {{
         total = total + i
         i = i + 1
+    }}
     print("spinner finished {{total}}")
+}}
 
 ex := Executor.new(1)
 ex.submit(fn(_): bail())
-parallel:
+parallel {{
     spawn spinner()
+}}
 print("after nursery")
 "#
         ),
@@ -563,19 +598,22 @@ fn eager_job_os_exit_kills_a_recv_parked_nursery_task() {
 {BAIL}
 ch := Channel[int]()
 
-fn parked():
+fn parked() {{
     print("child parked on recv")
     print(ch.recv())
+}}
 
-fn keepalive():
+fn keepalive() {{
     time.sleep_ms(3000)
     print("keepalive done")
+}}
 
 ex := Executor.new(1)
 ex.submit(fn(_): bail())
-parallel:
+parallel {{
     spawn parked()
     spawn keepalive()
+}}
 print("after nursery")
 "#
         ),
@@ -598,14 +636,16 @@ fn eager_job_os_exit_kills_a_sleeping_nursery_task() {
         &format!(
             r#"import Executor from std.concurrency.executor
 {BAIL}
-fn slowchild():
+fn slowchild() {{
     time.sleep_ms(3000)
     print("slow child finished")
+}}
 
 ex := Executor.new(1)
 ex.submit(fn(_): bail())
-parallel:
+parallel {{
     spawn slowchild()
+}}
 print("after nursery")
 "#
         ),
@@ -629,9 +669,10 @@ ex := Executor.new(1)
 ex.submit(fn(_): bail())
 i := 0
 total := 0
-while i < 2000000000:
+while i < 2000000000 {{
     total = total + i
     i = i + 1
+}}
 print("main finished {{total}}")
 "#
         ),
@@ -653,13 +694,15 @@ fn eager_job_os_exit_kills_a_cpu_spinning_sibling_job() {
         &format!(
             r#"import Executor from std.concurrency.executor
 {BAIL}
-fn spinjob():
+fn spinjob() {{
     i := 0
     total := 0
-    while i < 2000000000:
+    while i < 2000000000 {{
         total = total + i
         i = i + 1
+    }}
     print("sibling job finished {{total}}")
+}}
 
 ex := Executor.new(2)
 ex.submit(fn(_): spinjob())
@@ -685,19 +728,22 @@ fn eager_job_os_exit_kills_an_in_callback_sleep() {
         &format!(
             r#"import Executor from std.concurrency.executor
 {BAIL}
-fn slow(x: int) -> int:
+fn slow(x: int) -> int {{
     time.sleep_ms(3000)
     return x
+}}
 
-fn child():
+fn child() {{
     xs := [1]
     ys := xs.map(slow)
     print("callback sleep finished {{ys}}")
+}}
 
 ex := Executor.new(1)
 ex.submit(fn(_): bail())
-parallel:
+parallel {{
     spawn child()
+}}
 print("after nursery")
 "#
         ),
@@ -725,11 +771,13 @@ fn eager_job_os_exit_kills_a_main_inside_a_native_hof() {
         &format!(
             r#"import Executor from std.concurrency.executor
 {BAIL}
-fn double(x: int) -> int:
+fn double(x: int) -> int {{
     return x * 2 + 1
+}}
 
-fn keep(a: int, b: int) -> int:
+fn keep(a: int, b: int) -> int {{
     return a
+}}
 
 ex := Executor.new(1)
 ex.submit(fn(_): bail())
@@ -752,12 +800,14 @@ fn a_sleeping_nursery_task_is_untouched_without_an_exit() {
         "main.chz",
         r#"import std.time
 
-fn napper():
+fn napper() {
     time.sleep_ms(300)
     print("napper done")
+}
 
-parallel:
+parallel {
     spawn napper()
+}
 print("after nursery")
 "#,
     );
@@ -782,16 +832,19 @@ fn a_normally_completing_nursery_is_untouched_without_an_exit() {
 
 ch := Channel[int]()
 
-fn taker():
+fn taker() {
     print("taker got {ch.recv()}")
+}
 
-fn giver():
+fn giver() {
     time.sleep_ms(50)
     ch.send(7)
+}
 
-parallel:
+parallel {
     spawn taker()
     spawn giver()
+}
 print("after nursery")
 "#,
     );
@@ -813,29 +866,35 @@ fn an_exit_runs_no_defer_of_a_cancelled_sibling() {
         &format!(
             r#"import Executor from std.concurrency.executor
 {BAIL}
-fn double(x: int) -> int:
+fn double(x: int) -> int {{
     return x * 2
+}}
 
-fn keep(a: int, b: int) -> int:
+fn keep(a: int, b: int) -> int {{
     return a
+}}
 
-fn cleanup():
+fn cleanup() {{
     print("DEFER ENTER")
     i := 0
-    while i < 3000000:
+    while i < 3000000 {{
         i = i + 1
+    }}
     n := List.from_iter(0..1000000).map(double).fold(0, keep)
     print("DEFER EXIT {{i}} {{n}}")
+}}
 
-fn sib():
+fn sib() {{
     defer cleanup()
     time.sleep_ms(3000)
     print("sib body done")
+}}
 
 ex := Executor.new(1)
 ex.submit(fn(_): bail())
-parallel:
+parallel {{
     spawn sib()
+}}
 print("after nursery")
 "#
         ),
@@ -863,15 +922,18 @@ fn an_exit_cuts_a_running_defer_body() {
 import std.time
 import std.os
 hs := Channel[int](1)
-fn cleanup():
+fn cleanup() {
     hs.send(1)
     time.sleep_ms(3000)
     print("DEFER EXIT")
-fn work():
+}
+fn work() {
     defer cleanup()
-fn bail():
+}
+fn bail() {
     hs.recv()
     os.exit(3)
+}
 ex := Executor.new(1)
 ex.submit(fn(_): bail())
 work()
@@ -903,26 +965,32 @@ fn an_exit_cuts_a_spinning_defer_body_of_a_cancelled_sibling() {
 import std.time
 import std.os
 hs := Channel[int](1)
-fn cleanup():
+fn cleanup() {
     hs.send(1)
     i := 0
-    while i < 400000000:
+    while i < 400000000 {
         i = i + 1
+    }
     print("DEFER EXIT")
-fn sib():
+}
+fn sib() {
     defer cleanup()
     time.sleep_ms(3000)
     print("sib body done")
-fn boom():
+}
+fn boom() {
     panic("boom")
-fn bail():
+}
+fn bail() {
     hs.recv()
     os.exit(3)
+}
 ex := Executor.new(1)
 ex.submit(fn(_): bail())
-parallel:
+parallel {
     spawn sib()
     spawn boom()
+}
 print("after nursery")
 "#,
     );
@@ -953,9 +1021,10 @@ ex := Executor.new(1)
 ex.submit(fn(_): bail())
 i := 0
 total := 0
-while i < 2000000000:
+while i < 2000000000 {
     total = total + i
     i = i + 1
+}
 print("main finished {total}")
 "#,
         ),
@@ -963,13 +1032,15 @@ print("main finished {total}")
             "spinning eager job",
             r#"
 import Executor from std.concurrency.executor
-fn spinjob():
+fn spinjob() {
     i := 0
     total := 0
-    while i < 2000000000:
+    while i < 2000000000 {
         total = total + i
         i = i + 1
+    }
     print("sibling job finished {total}")
+}
 
 ex := Executor.new(2)
 ex.submit(fn(_): spinjob())
@@ -1011,40 +1082,52 @@ fn a_suite_test_that_exits_does_not_poison_later_methods_or_hooks() {
         "suite_test.chz",
         r#"import std.os
 
-struct A:
+struct A {
     n: int = 0
 
-    test fn a_exits(self):
+    test fn a_exits(self) {
         os.exit(3)
+    }
+}
 
-struct S:
+struct S {
     n: int = 0
 
-    fn before_each(self):
+    fn before_each(self) {
         i := 0
-        while i < 300000:
+        while i < 300000 {
             i = i + 1
+        }
+    }
 
-    fn after_each(self):
+    fn after_each(self) {
         i := 0
-        while i < 300000:
+        while i < 300000 {
             i = i + 1
+        }
         self.n = self.n + 1
+    }
 
-    fn after_all(self):
+    fn after_all(self) {
         i := 0
-        while i < 300000:
+        while i < 300000 {
             i = i + 1
+        }
         assert self.n == 2
+    }
 
-    test fn s_loops(self):
+    test fn s_loops(self) {
         i := 0
-        while i < 300000:
+        while i < 300000 {
             i = i + 1
+        }
         assert i == 300000
+    }
 
-    test fn s_plain(self):
+    test fn s_plain(self) {
         assert 1 == 1
+    }
+}
 "#,
     );
     let (_status, out, _) = run_capped_timed(&["test"], &entry, 30);
@@ -1090,24 +1173,29 @@ fn a_leaked_jobs_exit_is_attributed_to_the_test_that_leaked_it() {
 import std.time
 import std.os
 
-fn bail():
+fn bail() {
     time.sleep_ms(400)
     os.exit(3)
+}
 
-test fn a_leaks_a_job():
+test fn a_leaks_a_job() {
     ex := Executor.new(1)
     ex.submit(fn(_): bail())
     time.sleep_ms(500)   # the leaked job reaches its os.exit; the pool is never shut down
     assert 1 == 1
+}
 
-test fn b_loops():
+test fn b_loops() {
     i := 0
-    while i < 2000000:
+    while i < 2000000 {
         i = i + 1
+    }
     assert i == 2000000
+}
 
-test fn c_after():
+test fn c_after() {
     assert 2 == 2
+}
 "#,
     );
     let (status, out) = run_capped_sub("test", &entry, 60);
@@ -1141,7 +1229,7 @@ test fn c_after():
 /// 400 ms later aborts whichever LATER test is running -- here `b_loops`, whose 60 M-iteration loop
 /// needs ~22 s in a debug build, so the exit always lands inside it. The run continues and the status
 /// is the runner's ordinary 1. Measured: `PASS a_leaks_a_job`, then
-/// `ERROR b_loops (toplevel_leak_test.chz:17:11) exit`, then `PASS c_after`, then
+/// `ERROR b_loops (toplevel_leak_test.chz:19:11) exit`, then `PASS c_after`, then
 /// `3 test(s): 2 passed, 0 failed, 1 errored`, rc=1, whole file 0.44 s.
 ///
 /// The attribution is arbitrary (`b_loops` did nothing wrong) and is kept rather than re-plumbed: a
@@ -1163,22 +1251,27 @@ import std.os
 
 shared_ex := Executor.new(1)
 
-fn bail():
+fn bail() {
     time.sleep_ms(400)
     os.exit(3)
+}
 
-test fn a_leaks_a_job():
+test fn a_leaks_a_job() {
     shared_ex.submit(fn(_): bail())
     assert 1 == 1
+}
 
-test fn b_loops():
+test fn b_loops() {
     i := 0
-    while i < 60000000:
+    while i < 60000000 {
         i = i + 1
+    }
     assert i == 60000000
+}
 
-test fn c_after():
+test fn c_after() {
     assert 2 == 2
+}
 "#,
     );
     let (status, out) = run_capped_sub("test", &entry, 60);
@@ -1222,23 +1315,28 @@ fn timeout_reaches_a_native_hof_not_just_a_loop() {
     let t = TmpDir::new();
     let entry = t.write(
         "cap_test.chz",
-        r#"fn double(x: int) -> int:
+        r#"fn double(x: int) -> int {
     return x * 2
+}
 
-fn add(a: int, b: int) -> int:
+fn add(a: int, b: int) -> int {
     return a + b
+}
 
-test fn loop_spins():
+test fn loop_spins() {
     i := 0
     total := 0
-    while i < 2000000000:
+    while i < 2000000000 {
         total = total + i
         i = i + 1
+    }
     assert total > 0
+}
 
-test fn hof_spins():
+test fn hof_spins() {
     total := List.from_iter(0..10000000).map(double).fold(0, add)
     assert total > 0
+}
 "#,
     );
     let (_status, out, elapsed) = run_capped_timed(&["test", "--timeout=500"], &entry, 60);
@@ -1274,16 +1372,19 @@ fn module_top_level_fault_is_delivered_twice_and_truncates_after_recover() {
     let entry = t.write(
         "main.chz",
         r#"import std.time
-parallel:
-    spawn:
+parallel {
+    spawn {
         panic("boom")
+    }
     print("before recover")
-    r := recover:
+    r := recover {
         time.sleep_ms(50)
         1
+    }
     print("r={r}")
     time.sleep_ms(50)
     print("THIS LINE NEVER PRINTS")
+}
 "#,
     );
     let (status, out) = run_capped(&entry, 20);
@@ -1314,14 +1415,17 @@ fn module_top_level_loop_back_edge_is_not_a_cancel_checkpoint() {
     let entry = t.write(
         "main.chz",
         r#"import std.time
-parallel:
-    spawn:
+parallel {
+    spawn {
         time.sleep_ms(20)
         panic("boom")
+    }
     i := 0
-    while i < 20000000:
+    while i < 20000000 {
         i = i + 1
+    }
     print("main loop finished i={i}")
+}
 "#,
     );
     let (_status, out, elapsed) = run_capped_timed(&["run"], &entry, 30);
@@ -1346,18 +1450,21 @@ fn a_hof_under_the_cap_is_untouched_and_no_cap_is_untouched() {
     let t = TmpDir::new();
     let entry = t.write(
         "under_test.chz",
-        r#"fn double(x: int) -> int:
+        r#"fn double(x: int) -> int {
     return x * 2
+}
 
-fn add(a: int, b: int) -> int:
+fn add(a: int, b: int) -> int {
     return a + b
+}
 
-test fn hof_completes():
+test fn hof_completes() {
     xs := [1, 2, 3, 4, 5]
     doubled := xs.map(double)
     assert doubled == [2, 4, 6, 8, 10]
     assert xs.fold(0, add) == 15
     assert List.from_iter(0..1000).map(double).fold(0, add) == 999000
+}
 "#,
     );
     for args in [
@@ -1382,18 +1489,23 @@ test fn hof_completes():
 /// for its guard: two tasks blocked in place, cut by one deadlock verdict.
 const GUARD_WAITER: &str = r#"import Shared from std.concurrency
 
-fn take(ch: Channel[int]) -> int:
+fn take(ch: Channel[int]) -> int {
     v := ch.recv() else: panic("ch closed")
     return v
+}
 
-test fn guard_waiter_hangs():
+test fn guard_waiter_hangs() {
     s := Shared(0)
     ch := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             s.update(fn(x: int) -> int: x + take(ch))
-        spawn:
+        }
+        spawn {
             s.set(5)
+        }
+    }
+}
 "#;
 
 // ===== TICKET-063: a `Shared.update` guard waiter parked behind a sibling's blocking `recv` now
@@ -1443,21 +1555,26 @@ fn timeout_reaches_a_guard_waiter_parked_behind_a_recv() {
 // waits are in place, on their own threads), so the runs are concurrent processes, not seeds.
 const GUARD_WAITER_HELD: &str = r#"import Shared from std.concurrency
 
-fn take(ch: Channel[int], held: Channel[int]) -> int:
+fn take(ch: Channel[int], held: Channel[int]) -> int {
     held.send(1)
     v := ch.recv() else: panic("ch closed")
     return v
+}
 
-test fn guard_waiter_hangs():
+test fn guard_waiter_hangs() {
     s := Shared(0)
     ch := Channel[int]()
     held := Channel[int](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             s.update(fn(x: int) -> int: x + take(ch, held))
-        spawn:
+        }
+        spawn {
             _ := held.recv() else: panic("held closed")
             s.set(5)
+        }
+    }
+}
 "#;
 
 /// `chezzi test` on `entry` at `threads` workers, `n` concurrent runs: each run's stdout, with the
@@ -1494,15 +1611,15 @@ fn a_guard_waiter_deadlock_lists_both_tasks_the_same_every_run() {
     let entry = t.write("guard_waiter_test.chz", GUARD_WAITER_HELD);
     // The test's own task is listed first, at its `parallel:` join (Go twin: fatal, all asleep,
     // goroutine 1 first).
-    let want = "ERROR guard_waiter_hangs (<dir>/guard_waiter_test.chz:12:5) deadlock: every task is \
+    let want = "ERROR guard_waiter_hangs (<dir>/guard_waiter_test.chz:13:5) deadlock: every task is \
                 blocked\n  \
-                task 1: waiting for a nursery join at <dir>/guard_waiter_test.chz:12:5\n  \
+                task 1: waiting for a nursery join at <dir>/guard_waiter_test.chz:13:5\n  \
                 task 2: recv() on an empty channel at <dir>/guard_waiter_test.chz:5:10\n    \
-                at take (called at <dir>/guard_waiter_test.chz:14:45)\n    \
-                at <closure> (called at <dir>/guard_waiter_test.chz:14:13)\n    \
-                at <spawned task> (called at <dir>/guard_waiter_test.chz:13:9)\n  \
-                task 3: waiting for the Shared guard at <dir>/guard_waiter_test.chz:17:13\n    \
-                at <spawned task> (called at <dir>/guard_waiter_test.chz:15:9)\n\n\
+                at take (called at <dir>/guard_waiter_test.chz:15:45)\n    \
+                at <closure> (called at <dir>/guard_waiter_test.chz:15:13)\n    \
+                at <spawned task> (called at <dir>/guard_waiter_test.chz:14:9)\n  \
+                task 3: waiting for the Shared guard at <dir>/guard_waiter_test.chz:19:13\n    \
+                at <spawned task> (called at <dir>/guard_waiter_test.chz:17:9)\n\n\
                 1 test(s): 0 passed, 0 failed, 1 errored\n";
     for threads in ["1", "2", "4"] {
         for (i, out) in concurrent_test_runs(&entry, &["--timeout=500"], threads, 48)
@@ -1525,11 +1642,13 @@ fn a_guard_waiter_deadlock_lists_both_tasks_the_same_every_run() {
 const GUARD_HOLDER_BODY: &str = r#"s := Shared(0)
 ch := Channel[int]()
 held := Channel[int](1)
-parallel:
-    spawn:
+parallel {
+    spawn {
         s.update(fn(x: int) -> int: x + take(ch, held))
+    }
     _ := held.recv() else: panic("held closed")
     s.set(5)
+}
 "#;
 
 #[test]
@@ -1539,12 +1658,12 @@ fn a_body_waiting_for_a_blocked_guard_holder_lists_the_holder_too() {
     let dir = t.0.display().to_string();
     let entry = t.write("holder.chz", &format!("{head}{GUARD_HOLDER_BODY}"));
     // Main is task 1, at its own wait (Go twin: fatal, all asleep, goroutine 1 first).
-    let want = "runtime error (<dir>/holder.chz:15:5): deadlock: every task is blocked\n  \
-                task 1: waiting for the Shared guard at <dir>/holder.chz:15:5\n  \
+    let want = "runtime error (<dir>/holder.chz:17:5): deadlock: every task is blocked\n  \
+                task 1: waiting for the Shared guard at <dir>/holder.chz:17:5\n  \
                 task 2: recv() on an empty channel at <dir>/holder.chz:5:10\n    \
-                at take (called at <dir>/holder.chz:13:41)\n    \
-                at <closure> (called at <dir>/holder.chz:13:9)\n    \
-                at <spawned task> (called at <dir>/holder.chz:12:5)\n";
+                at take (called at <dir>/holder.chz:14:41)\n    \
+                at <closure> (called at <dir>/holder.chz:14:9)\n    \
+                at <spawned task> (called at <dir>/holder.chz:13:5)\n";
     for threads in ["1", "2", "4"] {
         let runs: Vec<_> = std::thread::scope(|s| {
             let hs: Vec<_> = (0..24)
@@ -1568,14 +1687,14 @@ fn a_body_waiting_for_a_blocked_guard_holder_lists_the_holder_too() {
         .collect();
     let entry = t.write(
         "holder_test.chz",
-        &format!("{head}test fn holder():\n{body}"),
+        &format!("{head}test fn holder() {{\n{body}\n}}"),
     );
-    let want = "ERROR holder (<dir>/holder_test.chz:16:9) deadlock: every task is blocked\n  \
-                task 1: waiting for the Shared guard at <dir>/holder_test.chz:16:9\n  \
+    let want = "ERROR holder (<dir>/holder_test.chz:18:9) deadlock: every task is blocked\n  \
+                task 1: waiting for the Shared guard at <dir>/holder_test.chz:18:9\n  \
                 task 2: recv() on an empty channel at <dir>/holder_test.chz:5:10\n    \
-                at take (called at <dir>/holder_test.chz:14:45)\n    \
-                at <closure> (called at <dir>/holder_test.chz:14:13)\n    \
-                at <spawned task> (called at <dir>/holder_test.chz:13:9)\n\n\
+                at take (called at <dir>/holder_test.chz:15:45)\n    \
+                at <closure> (called at <dir>/holder_test.chz:15:13)\n    \
+                at <spawned task> (called at <dir>/holder_test.chz:14:9)\n\n\
                 1 test(s): 0 passed, 0 failed, 1 errored\n";
     for threads in ["1", "2", "4"] {
         for (i, out) in concurrent_test_runs(&entry, &["--timeout=2000"], threads, 24)
@@ -1595,11 +1714,13 @@ fn a_body_waiting_for_a_blocked_guard_holder_lists_the_holder_too() {
 const GUARD_MIRROR_BODY: &str = r#"s := Shared(0)
 ch := Channel[int]()
 held := Channel[int](1)
-parallel:
-    spawn:
+parallel {
+    spawn {
         _ := held.recv() else: panic("held closed")
         s.set(5)
+    }
     s.update(fn(x: int) -> int: x + take(ch, held))
+}
 "#;
 
 #[test]
@@ -1611,10 +1732,10 @@ fn a_guard_holder_body_blocked_in_update_lists_its_waiter_too() {
     // Main is task 1, at its own wait (Go twin: fatal, all asleep, goroutine 1 first).
     let want = "runtime error (<dir>/mirror.chz:5:10): deadlock: every task is blocked\n  \
                 task 1: recv() on an empty channel at <dir>/mirror.chz:5:10\n    \
-                at take (called at <dir>/mirror.chz:15:37)\n    \
-                at <closure> (called at <dir>/mirror.chz:15:5)\n  \
-                task 2: waiting for the Shared guard at <dir>/mirror.chz:14:9\n    \
-                at <spawned task> (called at <dir>/mirror.chz:12:5)\n";
+                at take (called at <dir>/mirror.chz:17:37)\n    \
+                at <closure> (called at <dir>/mirror.chz:17:5)\n  \
+                task 2: waiting for the Shared guard at <dir>/mirror.chz:15:9\n    \
+                at <spawned task> (called at <dir>/mirror.chz:13:5)\n";
     for threads in ["1", "2", "4"] {
         let runs: Vec<_> = std::thread::scope(|s| {
             let hs: Vec<_> = (0..24)
@@ -1638,14 +1759,14 @@ fn a_guard_holder_body_blocked_in_update_lists_its_waiter_too() {
         .collect();
     let entry = t.write(
         "mirror_test.chz",
-        &format!("{head}test fn mirror():\n{body}"),
+        &format!("{head}test fn mirror() {{\n{body}\n}}"),
     );
     let want = "ERROR mirror (<dir>/mirror_test.chz:5:10) deadlock: every task is blocked\n  \
                 task 1: recv() on an empty channel at <dir>/mirror_test.chz:5:10\n    \
-                at take (called at <dir>/mirror_test.chz:16:41)\n    \
-                at <closure> (called at <dir>/mirror_test.chz:16:9)\n  \
-                task 2: waiting for the Shared guard at <dir>/mirror_test.chz:15:13\n    \
-                at <spawned task> (called at <dir>/mirror_test.chz:13:9)\n\n\
+                at take (called at <dir>/mirror_test.chz:18:41)\n    \
+                at <closure> (called at <dir>/mirror_test.chz:18:9)\n  \
+                task 2: waiting for the Shared guard at <dir>/mirror_test.chz:16:13\n    \
+                at <spawned task> (called at <dir>/mirror_test.chz:14:9)\n\n\
                 1 test(s): 0 passed, 0 failed, 1 errored\n";
     for threads in ["1", "2", "4"] {
         for (i, out) in concurrent_test_runs(&entry, &["--timeout=2000"], threads, 24)
@@ -1667,31 +1788,38 @@ fn a_deadlock_across_two_nurseries_lists_the_tasks_of_both() {
     let t = TmpDir::new();
     let entry = t.write(
         "cross_test.chz",
-        r#"test fn cross_nursery():
+        r#"test fn cross_nursery() {
     a := Channel[int]()
     b := Channel[int](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             _ := a.recv() else: panic("a closed")
-        spawn:
-            parallel:
-                spawn:
+        }
+        spawn {
+            parallel {
+                spawn {
                     b.send(1)
                     b.send(2)
-                spawn:
+                }
+                spawn {
                     _ := a.recv() else: panic("a closed")
+                }
+            }
+        }
+    }
+}
 "#,
     );
     let want = "ERROR cross_nursery (<dir>/cross_test.chz:4:5) deadlock: every task is blocked\n  \
                 task 1: waiting for a nursery join at <dir>/cross_test.chz:4:5\n  \
                 task 2: recv() on an empty channel at <dir>/cross_test.chz:6:18\n    \
                 at <spawned task> (called at <dir>/cross_test.chz:5:9)\n  \
-                task 3: waiting for a nursery join at <dir>/cross_test.chz:8:13\n    \
-                at <spawned task> (called at <dir>/cross_test.chz:7:9)\n  \
-                task 4: send() on a full channel at <dir>/cross_test.chz:11:21\n    \
-                at <spawned task> (called at <dir>/cross_test.chz:9:17)\n  \
-                task 5: recv() on an empty channel at <dir>/cross_test.chz:13:26\n    \
-                at <spawned task> (called at <dir>/cross_test.chz:12:17)\n\n\
+                task 3: waiting for a nursery join at <dir>/cross_test.chz:9:13\n    \
+                at <spawned task> (called at <dir>/cross_test.chz:8:9)\n  \
+                task 4: send() on a full channel at <dir>/cross_test.chz:12:21\n    \
+                at <spawned task> (called at <dir>/cross_test.chz:10:17)\n  \
+                task 5: recv() on an empty channel at <dir>/cross_test.chz:15:26\n    \
+                at <spawned task> (called at <dir>/cross_test.chz:14:17)\n\n\
                 1 test(s): 0 passed, 0 failed, 1 errored\n";
     for threads in ["1", "2", "4"] {
         for (i, out) in concurrent_test_runs(&entry, &["--timeout=2000"], threads, 16)
@@ -1713,15 +1841,15 @@ fn a_deadlock_listing_is_a_tasks_array_in_errors_json() {
     let out = mask_durations(out);
     let f = "\"file\":\"<dir>/guard_waiter_test.chz\"";
     let want = format!(
-        "{{\"tests\":[{{\"name\":\"guard_waiter_hangs\",{f},\"line\":12,\"status\":\"error\",\
+        "{{\"tests\":[{{\"name\":\"guard_waiter_hangs\",{f},\"line\":13,\"status\":\"error\",\
          \"message\":\"deadlock: every task is blocked\",\"tasks\":[\
-         {{\"wait\":\"waiting for a nursery join\",{f},\"line\":12,\"col\":5,\"frames\":[]}},\
+         {{\"wait\":\"waiting for a nursery join\",{f},\"line\":13,\"col\":5,\"frames\":[]}},\
          {{\"wait\":\"recv() on an empty channel\",{f},\"line\":5,\"col\":10,\"frames\":[\
-         {{\"function\":\"take\",{f},\"line\":14,\"col\":45}},\
-         {{\"function\":\"<closure>\",{f},\"line\":14,\"col\":13}},\
-         {{\"function\":\"<spawned task>\",{f},\"line\":13,\"col\":9}}]}},\
-         {{\"wait\":\"waiting for the Shared guard\",{f},\"line\":17,\"col\":13,\"frames\":[\
-         {{\"function\":\"<spawned task>\",{f},\"line\":15,\"col\":9}}]}}],\
+         {{\"function\":\"take\",{f},\"line\":15,\"col\":45}},\
+         {{\"function\":\"<closure>\",{f},\"line\":15,\"col\":13}},\
+         {{\"function\":\"<spawned task>\",{f},\"line\":14,\"col\":9}}]}},\
+         {{\"wait\":\"waiting for the Shared guard\",{f},\"line\":19,\"col\":13,\"frames\":[\
+         {{\"function\":\"<spawned task>\",{f},\"line\":17,\"col\":9}}]}}],\
          \"duration_ms\":N}}],\"file_errors\":[],\"totals\":{{\"total\":1,\"passed\":0,\
          \"failed\":0,\"errored\":1,\"over_memory\":0,\"timed_out\":0,\"filtered_out\":0,\
          \"not_run\":0,\"file_errors\":0}}}}\n"
@@ -1756,17 +1884,20 @@ fn a_deadlock_lists_the_blocked_jobs_of_every_executor() {
         r#"import std.concurrency
 import Executor from std.concurrency.executor
 
-fn w(c: Channel[int]):
+fn w(c: Channel[int]) {
     _ := c.recv() else: panic("closed")
+}
 
-test fn two_executors():
+test fn two_executors() {
     a := Channel[int]()
     ex1 := Executor.new(1)
     _ := ex1.submit(fn(_): w(a))
     ex2 := Executor.new(1)
     _ := ex2.submit(fn(_): w(a))
-    parallel:
+    parallel {
         spawn w(a)
+    }
+}
 "#,
     );
     for threads in ["1", "2", "4"] {
@@ -1815,23 +1946,27 @@ fn a_deadlock_with_an_unjoined_finished_executor_reports_every_run() {
         r#"import std.concurrency
 import Executor from std.concurrency.executor
 
-fn w(c: Channel[int]):
+fn w(c: Channel[int]) {
     _ := c.recv() else: panic("closed")
+}
 
-fn joiner(a: Channel[int]):
+fn joiner(a: Channel[int]) {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): w(a))
     ex.shutdown()
+}
 
-fn main():
+fn main() {
     a := Channel[int]()
     b := Channel[int]()
     ex := Executor.new(1)
     _ := ex.submit(fn(_): w(b))
-    parallel:
+    parallel {
         spawn joiner(a)
         spawn w(b)
+    }
     print("done")
+}
 
 main()
 "#,
@@ -1882,7 +2017,7 @@ main()
 // blocked task is one entry at its own wait, joins included, in spawn-tree order (a task before
 // the tasks it spawned, so `main` is task 1; an Executor's jobs after the run's tasks). Go twin of
 // every shape: fatal `all goroutines are asleep`, goroutine 1 first. Each shape
-// is a `fn main()` after [`LISTING_HEAD`] (11 lines); the run calls `main()` on the next line, the
+// is a `fn main()` after [`LISTING_HEAD`] (13 lines); the run calls `main()` on the next line, the
 // test calls it from `test fn t()`, so `{main}` is the call site of `main` and `<f>` the file.
 // Before the snapshot, a listing folded through joins and unwinds dropped or duplicated the tasks
 // of nested shapes (`h1`, `h2`, `h6`, `deep`).
@@ -1890,13 +2025,15 @@ const LISTING_HEAD: &str = r#"import Shared from std.concurrency
 import std.concurrency
 import Executor from std.concurrency.executor
 
-fn take(ch: Channel[int], held: Channel[int]) -> int:
+fn take(ch: Channel[int], held: Channel[int]) -> int {
     held.send(1)
     v := ch.recv() else: panic("ch closed")
     return v
+}
 
-fn w(c: Channel[int]):
+fn w(c: Channel[int]) {
     _ := c.recv() else: panic("closed")
+}
 
 "#;
 
@@ -1918,7 +2055,7 @@ fn listing_shapes() -> Vec<ListingShape> {
         )
     };
     let w = |at: &str| {
-        format!("recv() on an empty channel at <f>:11:10\n    at w (called at <f>:{at})")
+        format!("recv() on an empty channel at <f>:12:10\n    at w (called at <f>:{at})")
     };
     let job = |at: &str| w(at);
     let guard =
@@ -1930,129 +2067,129 @@ fn listing_shapes() -> Vec<ListingShape> {
         ListingShape {
             name: "guard_waiter",
             own_head: false,
-            src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel:\n        spawn:\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        spawn:\n            _ := held.recv() else: panic(\"held closed\")\n            s.set(5)\n",
+            src: "fn main() {\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel {\n        spawn {\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        }\n        spawn {\n            _ := held.recv() else: panic(\"held closed\")\n            s.set(5)\n        }\n    }\n}\n",
             entries: vec![
-                join("17:5", main),
-                take(19, 13, "<spawned task> (called at <f>:18:9)"),
-                guard("22:13", "<spawned task> (called at <f>:20:9)"),
+                join("19:5", main),
+                take(21, 13, "<spawned task> (called at <f>:20:9)"),
+                guard("25:13", "<spawned task> (called at <f>:23:9)"),
             ],
         },
         ListingShape {
             name: "cross_nursery",
             own_head: false,
-            src: "fn main():\n    a := Channel[int]()\n    b := Channel[int](1)\n    parallel:\n        spawn:\n            _ := a.recv() else: panic(\"a closed\")\n        spawn:\n            parallel:\n                spawn:\n                    b.send(1)\n                    b.send(2)\n                spawn w(a)\n",
+            src: "fn main() {\n    a := Channel[int]()\n    b := Channel[int](1)\n    parallel {\n        spawn {\n            _ := a.recv() else: panic(\"a closed\")\n        }\n        spawn {\n            parallel {\n                spawn {\n                    b.send(1)\n                    b.send(2)\n                }\n                spawn w(a)\n            }\n        }\n    }\n}\n",
             entries: vec![
-                join("16:5", main),
-                "recv() on an empty channel at <f>:18:18\n    at <spawned task> (called at <f>:17:9)".to_string(),
-                join("20:13", "<spawned task> (called at <f>:19:9)"),
-                "send() on a full channel at <f>:23:21\n    at <spawned task> (called at <f>:21:17)".to_string(),
-                w("24:23"),
+                join("18:5", main),
+                "recv() on an empty channel at <f>:20:18\n    at <spawned task> (called at <f>:19:9)".to_string(),
+                join("23:13", "<spawned task> (called at <f>:22:9)"),
+                "send() on a full channel at <f>:26:21\n    at <spawned task> (called at <f>:24:17)".to_string(),
+                w("28:23"),
             ],
         },
         ListingShape {
             name: "d10",
             own_head: false,
-            src: "fn main():\n    a := Channel[int]()\n    ex1 := Executor.new(1)\n    _ := ex1.submit(fn(_): w(a))\n    ex2 := Executor.new(1)\n    _ := ex2.submit(fn(_): w(a))\n    parallel:\n        spawn w(a)\n",
-            entries: vec![join("19:5", main), job("16:28"), job("18:28"), w("20:15")],
+            src: "fn main() {\n    a := Channel[int]()\n    ex1 := Executor.new(1)\n    _ := ex1.submit(fn(_): w(a))\n    ex2 := Executor.new(1)\n    _ := ex2.submit(fn(_): w(a))\n    parallel {\n        spawn w(a)\n    }\n}\n",
+            entries: vec![join("21:5", main), job("18:28"), job("20:28"), w("22:15")],
         },
         ListingShape {
             name: "d7",
             own_head: false,
-            src: "fn joiner(a: Channel[int]):\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): w(a))\n    ex.shutdown()\n\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): w(b))\n    parallel:\n        spawn joiner(a)\n        spawn w(b)\n",
+            src: "fn joiner(a: Channel[int]) {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): w(a))\n    ex.shutdown()\n}\n\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): w(b))\n    parallel {\n        spawn joiner(a)\n        spawn w(b)\n    }\n}\n",
             entries: vec![
-                join("23:5", main),
-                job("22:27"),
-                "waiting for a pool shutdown\n    at shutdown (called at <f>:16:5)\n    at joiner (called at <f>:24:15)".to_string(),
-                job("15:27"),
-                w("25:15"),
+                join("26:5", main),
+                job("25:27"),
+                "waiting for a pool shutdown\n    at shutdown (called at <f>:18:5)\n    at joiner (called at <f>:27:15)".to_string(),
+                job("17:27"),
+                w("28:15"),
             ],
         },
         ListingShape {
             name: "body2",
             own_head: false,
-            src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel:\n        spawn:\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        _ := held.recv() else: panic(\"held closed\")\n        s.set(5)\n",
+            src: "fn main() {\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel {\n        spawn {\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        }\n        _ := held.recv() else: panic(\"held closed\")\n        s.set(5)\n    }\n}\n",
             entries: vec![
-                guard("21:9", main),
-                take(19, 13, "<spawned task> (called at <f>:18:9)"),
+                guard("24:9", main),
+                take(21, 13, "<spawned task> (called at <f>:20:9)"),
             ],
         },
         ListingShape {
             name: "mirror",
             own_head: false,
-            src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel:\n        spawn:\n            _ := held.recv() else: panic(\"held closed\")\n            s.set(5)\n        s.update(fn(x: int) -> int: x + take(ch, held))\n",
+            src: "fn main() {\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel {\n        spawn {\n            _ := held.recv() else: panic(\"held closed\")\n            s.set(5)\n        }\n        s.update(fn(x: int) -> int: x + take(ch, held))\n    }\n}\n",
             entries: vec![
-                take(21, 9, main),
-                guard("20:13", "<spawned task> (called at <f>:18:9)"),
+                take(24, 9, main),
+                guard("22:13", "<spawned task> (called at <f>:20:9)"),
             ],
         },
         ListingShape {
             name: "h1",
             own_head: false,
-            src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    z := Channel[int]()\n    parallel:\n        spawn w(z)\n        spawn:\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        _ := held.recv() else: panic(\"held closed\")\n        parallel:\n            spawn w(z)\n            s.set(5)\n",
+            src: "fn main() {\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    z := Channel[int]()\n    parallel {\n        spawn w(z)\n        spawn {\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        }\n        _ := held.recv() else: panic(\"held closed\")\n        parallel {\n            spawn w(z)\n            s.set(5)\n        }\n    }\n}\n",
             entries: vec![
-                guard("25:13", main),
-                w("19:15"),
-                take(21, 13, "<spawned task> (called at <f>:20:9)"),
-                w("24:19"),
+                guard("28:13", main),
+                w("21:15"),
+                take(23, 13, "<spawned task> (called at <f>:22:9)"),
+                w("27:19"),
             ],
         },
         ListingShape {
             name: "h2",
             own_head: false,
-            src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel:\n        spawn:\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        _ := held.recv() else: panic(\"held closed\")\n        parallel:\n            s.set(5)\n",
+            src: "fn main() {\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel {\n        spawn {\n            s.update(fn(x: int) -> int: x + take(ch, held))\n        }\n        _ := held.recv() else: panic(\"held closed\")\n        parallel {\n            s.set(5)\n        }\n    }\n}\n",
             entries: vec![
-                guard("22:13", main),
-                take(19, 13, "<spawned task> (called at <f>:18:9)"),
+                guard("25:13", main),
+                take(21, 13, "<spawned task> (called at <f>:20:9)"),
             ],
         },
         ListingShape {
             name: "h6",
             own_head: false,
-            src: "fn main():\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    s.update(fn(x: int) -> int: x + take(ch, held))\n        _ := held.recv() else: panic(\"held closed\")\n        s.set(5)\n",
+            src: "fn main() {\n    s := Shared(0)\n    ch := Channel[int]()\n    held := Channel[int](1)\n    parallel {\n        spawn {\n            parallel {\n                spawn {\n                    s.update(fn(x: int) -> int: x + take(ch, held))\n                }\n            }\n        }\n        _ := held.recv() else: panic(\"held closed\")\n        s.set(5)\n    }\n}\n",
             entries: vec![
-                guard("23:9", main),
-                join("19:13", "<spawned task> (called at <f>:18:9)"),
-                take(21, 21, "<spawned task> (called at <f>:20:17)"),
+                guard("28:9", main),
+                join("21:13", "<spawned task> (called at <f>:20:9)"),
+                take(23, 21, "<spawned task> (called at <f>:22:17)"),
             ],
         },
         ListingShape {
             name: "box_direct",
             own_head: true,
-            src: "import std.concurrency\n\nfn park(ch: Channel[int], x: int) -> int:\n    _ := ch.recv()\n    return x\n\nfn main():\n    ch := Channel[int](0)\n    ch2 := Channel[int](0)\n    w := concurrency.Shared(0)\n    parallel:\n        spawn:\n            _ := ch2.recv()\n        w.update(fn(x: int) -> int: park(ch, x))\n",
+            src: "import std.concurrency\n\nfn park(ch: Channel[int], x: int) -> int {\n    _ := ch.recv()\n    return x\n}\n\nfn main() {\n    ch := Channel[int](0)\n    ch2 := Channel[int](0)\n    w := concurrency.Shared(0)\n    parallel {\n        spawn {\n            _ := ch2.recv()\n        }\n        w.update(fn(x: int) -> int: park(ch, x))\n    }\n}\n",
             entries: vec![
                 format!(
-                    "recv() on an empty channel at <f>:4:10\n    at park (called at <f>:14:37)\n    \
-                     at <closure> (called at <f>:14:9)\n    at {main}"
+                    "recv() on an empty channel at <f>:4:10\n    at park (called at <f>:16:37)\n    \
+                     at <closure> (called at <f>:16:9)\n    at {main}"
                 ),
-                "recv() on an empty channel at <f>:13:18\n    at <spawned task> (called at <f>:12:9)".to_string(),
+                "recv() on an empty channel at <f>:14:18\n    at <spawned task> (called at <f>:13:9)".to_string(),
             ],
         },
         ListingShape {
             name: "deep",
             own_head: false,
-            src: "fn main():\n    a := Channel[int]()\n    parallel:\n        spawn w(a)\n        spawn:\n            parallel:\n                spawn w(a)\n                spawn:\n                    parallel:\n                        spawn w(a)\n                w(a)\n        _ := a.recv() else: panic(\"closed\")\n",
+            src: "fn main() {\n    a := Channel[int]()\n    parallel {\n        spawn w(a)\n        spawn {\n            parallel {\n                spawn w(a)\n                spawn {\n                    parallel {\n                        spawn w(a)\n                    }\n                }\n                w(a)\n            }\n        }\n        _ := a.recv() else: panic(\"closed\")\n    }\n}\n",
             entries: vec![
-                format!("recv() on an empty channel at <f>:24:14\n    at {main}"),
-                w("16:15"),
-                format!("{}\n    at <spawned task> (called at <f>:17:9)", w("23:17")),
-                w("19:23"),
-                join("21:21", "<spawned task> (called at <f>:20:17)"),
-                w("22:31"),
+                format!("recv() on an empty channel at <f>:30:14\n    at {main}"),
+                w("18:15"),
+                format!("{}\n    at <spawned task> (called at <f>:19:9)", w("27:17")),
+                w("21:23"),
+                join("23:21", "<spawned task> (called at <f>:22:17)"),
+                w("24:31"),
             ],
         },
         ListingShape {
             name: "nest",
             own_head: false,
-            src: "fn job0(a: Channel[int]):\n    inner := Executor.new(1)\n    _ := inner.submit(fn(_): w(a))\n    w(a)\n\nfn main():\n    a := Channel[int]()\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): job0(a))\n    w(a)\n",
+            src: "fn job0(a: Channel[int]) {\n    inner := Executor.new(1)\n    _ := inner.submit(fn(_): w(a))\n    w(a)\n}\n\nfn main() {\n    a := Channel[int]()\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): job0(a))\n    w(a)\n}\n",
             // A pool inside a job is a daemon too: its worker is a child of the job, so its job
             // is listed after the job's own wait.
             entries: vec![
-                format!("{}\n    at {main}", w("22:5")),
+                format!("{}\n    at {main}", w("25:5")),
                 format!(
-                    "{}\n    at job0 (called at <f>:21:27)",
-                    job("16:5")
+                    "{}\n    at job0 (called at <f>:24:27)",
+                    job("18:5")
                 ),
-                job("15:30"),
+                job("17:30"),
             ],
         },
     ]
@@ -2087,7 +2224,10 @@ fn every_deadlock_shape_lists_each_blocked_task_once_in_spawn_tree_order() {
         let (pos, header, body) = listing(&f, &format!("{f}:{main_line}:1"));
         let want_run = format!("Some(1) runtime error ({pos}): {header}\n{body}");
         let test_file = format!("{}_test.chz", shape.name);
-        let test_entry = t.write(&test_file, &format!("{src}test fn t():\n    main()\n"));
+        let test_entry = t.write(
+            &test_file,
+            &format!("{src}test fn t() {{\n    main()\n}}\n"),
+        );
         let f = format!("<dir>/{test_file}");
         let (pos, header, body) = listing(&f, &format!("{f}:{}:5", main_line + 1));
         let want_test =
@@ -2141,11 +2281,11 @@ fn a_file_daemon_job_is_listed_by_every_later_tests_verdict() {
     let t = TmpDir::new();
     let entry = t.write(
         "glob_test.chz",
-        "import std.concurrency\nimport Executor from std.concurrency.executor\n\nfn w(c: Channel[int]):\n    _ := c.recv() else: panic(\"closed\")\n\n\
-         ex := Executor.new(1)\nz := Channel[int]()\n\ntest fn a_submit_passes():\n    \
-         _ := ex.submit(fn(_): w(z))\n    assert true\n\ntest fn b_deadlock():\n    \
-         q := Channel[int]()\n    w(q)\n\ntest fn c_passes():\n    assert true\n\n\
-         test fn d_deadlock():\n    q := Channel[int]()\n    w(q)\n",
+        "import std.concurrency\nimport Executor from std.concurrency.executor\n\nfn w(c: Channel[int]) {\n    _ := c.recv() else: panic(\"closed\")\n}\n\n\
+         ex := Executor.new(1)\nz := Channel[int]()\n\ntest fn a_submit_passes() {\n    \
+         _ := ex.submit(fn(_): w(z))\n    assert true\n}\n\ntest fn b_deadlock() {\n    \
+         q := Channel[int]()\n    w(q)\n}\n\ntest fn c_passes() {\n    assert true\n}\n\n\
+         test fn d_deadlock() {\n    q := Channel[int]()\n    w(q)\n}\n",
     );
     let f = "<dir>/glob_test.chz";
     for threads in ["1", "2", "4"] {
@@ -2174,7 +2314,7 @@ fn a_file_daemon_job_is_listed_by_every_later_tests_verdict() {
                 "b and d each list their own `w`, and b lists the leaked job once: threads={threads} run {i}: {out}"
             );
             assert_eq!(
-                got.matches(&format!("at w (called at {f}:11:27)")).count(),
+                got.matches(&format!("at w (called at {f}:12:27)")).count(),
                 2,
                 "the file daemon job is listed in b and again in d, once each: threads={threads} run {i}: {out}"
             );

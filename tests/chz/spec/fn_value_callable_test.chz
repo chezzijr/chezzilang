@@ -3,16 +3,23 @@
 import std.json
 import std.math
 
-test fn decode_value_has_one_identity():
+test fn decode_value_has_one_identity() {
     assert json.decode[int] == json.decode[int]
+}
 
-test fn native_fn_value_spawns():
+test fn native_fn_value_spawns() {
     g := math.sqrt
-    r := recover:
-        parallel:
+    r := recover {
+        parallel {
             spawn g(9.0)
-    match r:
-        ?_:
+        }
+    }
+    match r {
+        ?_ {
             assert true
-        !e:
+        }
+        !e {
             assert false, e.error()
+        }
+    }
+}

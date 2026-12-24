@@ -1,10 +1,12 @@
 # rule: letStmt
-fn pair() -> (int, int):
+fn pair() -> (int, int) {
     return (3, 4)
+}
 
-fn main():
+fn main() {
     a, b := pair()
     print(a)
     print(b)
     c, d := 5, 6
     print(c + d)
+}

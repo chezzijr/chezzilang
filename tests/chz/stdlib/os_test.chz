@@ -13,24 +13,31 @@ import std.os
 # `unshare -Ur -u` + `sethostname("")`, where CPython's `socket.gethostname()` likewise returns `''`
 # rather than erroring). Asserting non-emptiness would gate `cargo test` on a property of the host
 # box — any container with an unset UTS name would fail the build for no code defect.
-test fn hostname_is_an_option_whose_coalesce_agrees():
-    match os.hostname():
-        ?h: assert (os.hostname() ?? "<sentinel>") == h
-        None:    assert (os.hostname() ?? "<sentinel>") == "<sentinel>"
+test fn hostname_is_an_option_whose_coalesce_agrees() {
+    match os.hostname() {
+        ?h { assert (os.hostname() ?? "<sentinel>") == h }
+        None { assert (os.hostname() ?? "<sentinel>") == "<sentinel>" }
+    }
+}
 
-test fn hostname_is_stable_across_calls():
+test fn hostname_is_stable_across_calls() {
     assert (os.hostname() ?? "<sentinel>") == (os.hostname() ?? "<sentinel>")
+}
 
 # `os.chdir` on a missing path must name the path, matching every other path-taking `!e` in the
 # fs/io/os surface (`fs.size`, etc. all prefix `"{path}: {e}"`) and both CPython and Go.
-test fn chdir_missing_path_names_the_path():
-    match os.chdir("/nope/zz-TICKET-081"):
-        !e: assert e.error().contains("/nope/zz-TICKET-081"), e.error()
-        ?_:  assert false, "expected Err for a nonexistent directory"
+test fn chdir_missing_path_names_the_path() {
+    match os.chdir("/nope/zz-TICKET-081") {
+        !e { assert e.error().contains("/nope/zz-TICKET-081"), e.error() }
+        ?_ { assert false, "expected Err for a nonexistent directory" }
+    }
+}
 
 # `chezzi test` hands a program the real process env, as `chezzi run` does. A login shell and
 # `cargo test` set `PATH`; `env -i chezzi test` clears it and fails this test by design.
-test fn chezzi_test_reads_the_process_env():
-    match os.env("PATH"):
-        ?p: assert p.len() > 0
-        None: assert false, "os.env(\"PATH\") is None under chezzi test"
+test fn chezzi_test_reads_the_process_env() {
+    match os.env("PATH") {
+        ?p { assert p.len() > 0 }
+        None { assert false, "os.env(\"PATH\") is None under chezzi test" }
+    }
+}

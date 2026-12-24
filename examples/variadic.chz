@@ -4,35 +4,42 @@
 # every type (scalars included), used here as a universal parameter slot.
 # Run with: chezzi run examples/variadic.chz
 
-fn sum_all(...xs: int) -> int:
+fn sum_all(...xs: int) -> int {
     total := 0
-    for x in xs:
+    for x in xs {
         total = total + x
+    }
     return total
+}
 
 # pre-variadic positional + variadic + keyword-only default.
-fn labeled(prefix: str, ...xs: int, sep: str = ", ") -> str:
+fn labeled(prefix: str, ...xs: int, sep: str = ", ") -> str {
     parts := ""
     first := true
-    for x in xs:
-        if first:
+    for x in xs {
+        if first {
             parts = parts + "{x}"
             first = false
-        else:
+        } else {
             parts = parts + sep + "{x}"
+        }
+    }
     return prefix + parts
+}
 
 # `Any` accepts a value of any type.
-fn kind(v: Any) -> str:
+fn kind(v: Any) -> str {
     return "got a value"
+}
 
 # A variadic typed with the `Any` top type accepts HETEROGENEOUS arguments (the honest element
 # type): the surplus positionals collapse to a `List[Any]`, whose every element vacuously satisfies
 # the empty `Any` protocol. `.len()` reports how many were passed.
-fn describe(...xs: Any) -> int:
+fn describe(...xs: Any) -> int {
     return xs.len()
+}
 
-fn main():
+fn main() {
     print(sum_all(1, 2, 3))          # 6
     print(sum_all())                 # 0 — zero variadic args
     print(sum_all(10))               # 10
@@ -49,5 +56,6 @@ fn main():
     print(1, "a", true, sep="-", end="!\n")   # 1-a-true!
     print()                                    # blank line
     print("x", "y", "z", sep=", ")             # x, y, z
+}
 
 main()

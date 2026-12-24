@@ -1,4 +1,5 @@
 # rule: field
 # expect: expected newline after struct field
-struct S:
+struct S {
     x: int y: int
+}

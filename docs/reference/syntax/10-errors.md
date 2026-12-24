@@ -3,15 +3,18 @@
 Errors are **values**, not exceptions. No hidden control flow.
 
 ```chezzi
-fn safe_div(a: int, b: int) -> int!:        # int! == int!Error
-    if b == 0:
+fn safe_div(a: int, b: int) -> int! {        # int! == int!Error
+    if b == 0 {
         return !"divide by zero"             # str lists Error (see below)
+    }
     return ?(a / b)
+}
 
-fn calc() -> int!:
+fn calc() -> int! {
     x := safe_div(10, 2)?     # '?' unwraps a success, or returns the error from THIS function
     y := safe_div(x, 0)?      # on an error, calc() returns it immediately
     return ?(x + y)
+}
 ```
 
 **Types and values.** A plain `T` is not turned into a carrier on its own: write `?x`, `!e` or
@@ -26,21 +29,28 @@ fn calc() -> int!:
 | `T??` | nested optional (`T??`) | `??x` / `?None` / `None` (value / inner absent / outer absent) |
 
 ```chezzi
-fn safe_div(a: int, b: int) -> int!:        # int! == int!Error
-    if b == 0:
+fn safe_div(a: int, b: int) -> int! {        # int! == int!Error
+    if b == 0 {
         return !"divide by zero"             # a str IS an Error (see below)
+    }
     return ?(a / b)                          # write the success value
+}
 
-fn save(path: str) -> None!str:
-    if path == "":
+fn save(path: str) -> None!str {
+    if path == "" {
         return !"empty path"     # prefix `!` builds an error value; there is no `fail` keyword
+    }
     write(path)                  # falling off the end returns success
+}
 
-fn find(xs: List[int], k: int) -> int?:
-    for x in xs:
-        if x == k:
+fn find(xs: List[int], k: int) -> int? {
+    for x in xs {
+        if x == k {
             return ?x            # a plain x is rejected here
+        }
+    }
     return None
+}
 
 x: int? = ?5                      # ?5
 rs: List[int!str] = [?1, !"disk", ?3]   # [1, !disk, 3]
@@ -87,11 +97,13 @@ rs: List[int!str] = [?1, !"disk", ?3]   # [1, !disk, 3]
 **`None!E`'s success value** prints `None`, as Python prints its void value:
 
 ```chezzi
-fn f() -> None!str:
+fn f() -> None!str {
     return
+}
 
-fn main():
+fn main() {
     print(f())      # None
+}
 ```
 
 **The `Error` type (Go-style).** `E` defaults to the built-in `Error` protocol, with one method
@@ -100,28 +112,37 @@ works everywhere. For a structured error, define a struct that LISTS `Error` and
 name it in `T!E`:
 
 ```chezzi
-protocol Error:                 # built-in; shown for reference
+protocol Error {                 # built-in; shown for reference
     fn error(self) -> str
-    fn origin(self) -> Location?:        # a default, not a requirement
+    fn origin(self) -> Location? {        # a default, not a requirement
         return _origin_of(self)          # private std engine seam (the stored stamp)
+    }
+}
 
-struct Location:                # built-in; what `origin()` gives
+struct Location {                # built-in; what `origin()` gives
     line: int
     col: int
     file: str
+}
 
-struct DbErr:
+struct DbErr {
     code: int
-    fn error(self) -> str:
+    fn error(self) -> str {
         return "db error {self.code}"
+    }
+}
 
-fn query() -> Row!DbErr:        # Row!DbErr
+fn query() -> Row!DbErr {        # Row!DbErr
     return !DbErr(503)
+}
 
-match query():
+match query() {
     ?row: use(row)
-    !e:  print(e.error())   # error() is declared by DbErr itself
-         print(e.origin())    # Location(line=…, col=…, file=…) of `return !DbErr(503)` (see below)
+    !e {
+        print(e.error())     # error() is declared by DbErr itself
+        print(e.origin())    # Location(line=…, col=…, file=…) of `return !DbErr(503)` (see below)
+    }
+}
 # `origin()` is `Error`'s ordinary bodied default: every type that LISTS `Error` inherits it, `DbErr`
 # included. DbErr may keep its own `line`/`col` fields; it may not declare a member `origin` other
 # than `fn origin(self) -> Location?` (that exact method wins).
@@ -184,10 +205,11 @@ exit (the value is discarded), and binding it (`r := compute()`) handles it.
 both carriers `#[must_use]`):
 
 ```chezzi
-fn g() -> int!Error: return !"E"
+fn g() -> int!Error { return !"E" }
 g()                    # warning … the `int!` value returned by 'g' is discarded, and rc stays 0
-fn f():
+fn f() {
     g()                # warning … the `int!` value returned by 'g' is discarded, and rc stays 0
+}
 f()
 ```
 
@@ -216,9 +238,10 @@ method call (`xs.pop()`) shows `r := …`.
 - **A carrier passed through a type parameter is not seen** (as in Rust):
 
 ```chezzi
-fn g() -> int!Error: return !"E"
-fn drop_it[T](x: T):
+fn g() -> int!Error { return !"E" }
+fn drop_it[T](x: T) {
     x                  # type is `T`, not a carrier — NO warning
+}
 drop_it(g())           # prints "after", rc=0; the error is gone
 print("after")
 ```
@@ -231,12 +254,14 @@ depth, and yields a `!` (the error or nothing):
 
 ```chezzi
 total := 0
-r := recover:
+r := recover {
     rows := parse(file)       # may panic deep inside
     total = rows[0] / rows[1] # OOB / divide-by-zero is caught here
-match r:
+}
+match r {
     ?_:  print(total)      # success: the block ran to its end
     !e: print("recovered: {e.error()}")   # a fault becomes !message
+}
 ```
 
 **The inline form** `recover: expr` is an expression of type `T!`, legal in every expression position:
@@ -255,13 +280,16 @@ A `?` inside the block goes to the boundary (the `!e` lands in `r`), so one `rec
 and propagated errors, even in a function that does not return `T!E`:
 
 ```chezzi
-fn run() -> str:                       # not a `T!E`-returning function
+fn run() -> str {                       # not a `T!E`-returning function
     n := 0
-    r := recover:
+    r := recover {
         n = parse_int(input)? * 2      # an error here lands in `r`, not propagated out of run()
-    match r:
-        ?_:  return "got {n}"
-        !e: return "failed: {e.error()}"
+    }
+    match r {
+        ?_ { return "got {n}" }
+        !e { return "failed: {e.error()}" }
+    }
+}
 ```
 
 `return`/`break`/`continue` that would leave a `recover:` are rejected (`'break' is not allowed
@@ -277,11 +305,13 @@ bottom-typed: it fits any position (a statement, the tail of a branch with no `r
 `x := if ok: v else: panic("no")`, which takes `v`'s type).
 
 ```chezzi
-r := recover:
+r := recover {
     panic("boom")                 # raised here, caught at the boundary
-match r:
+}
+match r {
     ?_:  print("ok")
     !e: print("recovered: {e.error()}")   # → recovered: boom
+}
 ```
 
 **An error carries its origin:** `e.origin() -> Location?`, with `Location(line, col, file)` (Rust's
@@ -292,9 +322,10 @@ default of `protocol Error` (`std/prelude.chz`), whose body asks a private engin
 stamp: not a requirement, so a type that lists `Error` and writes only `error()` still gets `origin()`.
 
 ```chezzi
-match e.origin():
+match e.origin() {
     ?o:   print("{o.file}:{o.line}:{o.col}")
     None: print("no origin")
+}
 ```
 
 - **A field does not take the default's slot.** A data field named `origin` is still a field:
@@ -333,16 +364,18 @@ match e.origin():
   indented, not written inline after ':'`).
 
 ```chezzi
-fn process(path: str) -> int!:
+fn process(path: str) -> int! {
     f := open(path)
     defer f.close()           # runs however `process` exits
     n := f.read_int()?        # if this short-circuits, f.close() still runs
     return ?(n * 2)
+}
 
-for path in paths:
+for path in paths {
     f := open(path)
     defer f.close()           # runs at the END of each iteration — no leak across the loop
     use(f)
+}
 ```
 
 **What `defer` (and `spawn`) can call.** The target is a call: `defer x`, `defer 1 + 2` and
@@ -395,14 +428,17 @@ Top-level defers run LIFO when the program ends (or while unwinding an unhandled
   block is fine.
 
 ```chezzi
-fn handle(conn: Conn):
+fn handle(conn: Conn) {
     x := 1
-    defer:                        # both lines run at scope exit, top-to-bottom
+    defer {                        # both lines run at scope exit, top-to-bottom
         log("closing")
         conn.close()
-    defer:
+    }
+    defer {
         log("x = {x}")            # prints "x = 2" — captured by reference, read at exit
+    }
     x = 2
+}
 ```
 
 ### Handling a `T?` / `T!E` value: `?`, `??`, `?.`, `else`, `match`
@@ -422,26 +458,33 @@ leaves. `os.exit(n)` is an ordinary call to the checker (Go's `os.Exit`): write 
 after it. The block never produces a value; use `??` for a default and `match` for a computed value.
 
 ```chezzi
-fn load(path: str) -> Config!str:
-    text := read(path) else e:
+fn load(path: str) -> Config!str {
+    text := read(path) else e {
         log("cannot read {path}: {e}")
         return !e
-    port := text.to_int() else:        # `else:` ignores the error (the only form for a `T?`)
+    }
+    port := text.to_int() else {        # `else:` ignores the error (the only form for a `T?`)
         return !"not a number"
-    save(path) else e:                 # a `None!E` call: the statement form (or `_ := … else e:`)
+    }
+    save(path) else e {                 # a `None!E` call: the statement form (or `_ := … else e:`)
         return !e
+    }
     return Config(port)
+}
 ```
 
 A destructuring binding takes the guard too; the error is the call's own. For a `T?` the form is `else:`.
 
 ```chezzi
-fn span(path: str) -> int!str:
-    lo, hi := bounds(path) else e:     # bounds() -> (int, int)!str
+fn span(path: str) -> int!str {
+    lo, hi := bounds(path) else e {     # bounds() -> (int, int)!str
         return !e
-    a, b := find(path) else:           # find() -> (int, int)?
+    }
+    a, b := find(path) else {           # find() -> (int, int)?
         return 0
+    }
     return hi - lo + a + b
+}
 ```
 
 - A block that can fall through is `else block must leave (return, break, continue, panic)`.

@@ -139,13 +139,13 @@ const REFERENCE_BURN_CPU: std::time::Duration = std::time::Duration::from_millis
 /// on the JIT binary that factor is ~12, which took `x = x + i * i - i` past `i64::MAX` (a child that
 /// faulted `integer overflow in Add`). It keeps the multiply, so the calibration's shape is unchanged.
 #[cfg(unix)]
-const CALIBRATION_BURN: &str = "fn burn(n: int) -> int:\n    \
+const CALIBRATION_BURN: &str = "fn burn(n: int) -> int {\n    \
                                 x := 0\n    \
                                 i := 0\n    \
-                                while i < n:\n        \
+                                while i < n {\n        \
                                 x = (x + i * i - i) % 1000003\n        \
-                                i += 1\n    \
-                                return x\n\
+                                i += 1\n    }\n    \
+                                return x\n}\n\
                                 burn(750000)\n";
 
 /// The environment a scaled burn runs under, for the calibration ([`burn_scale`]) and the measured run

@@ -6,76 +6,88 @@ import std.meta
 import std.doc
 import Item from std.meta
 
-protocol Documented:
+protocol Documented {
     @generated_by(derive_markdown)
     # Render this declaration as Markdown.
     fn markdown() -> str
+}
 
 # A documented user record.
-struct Profile(Documented):
+struct Profile(Documented) {
     # The profile id.
     id: int
     # The display name.
     name: str
+}
 
 # A documented choice.
-enum Mode(Documented):
+enum Mode(Documented) {
     # Read-only.
     Read
     # Read and write.
     Write
+}
 
 # An undocumented struct with no fields.
 
-struct Empty(Documented):
-    pass
+struct Empty(Documented) {}
 
 @macro
-fn derive_markdown(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+fn derive_markdown(sig: std.meta.Member, item: Item) -> std.meta.Expr {
     text := std.doc.item(item) + "\n\n" + std.doc.member(sig)
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(text))
+}
 
-test fn the_derive_renders_a_struct_with_its_fields_and_member_docs():
+test fn the_derive_renders_a_struct_with_its_fields_and_member_docs() {
     want := "# `struct Profile`\n\nA documented user record.\n\n## Fields\n\n- `id: int` — The profile id.\n- `name: str` — The display name.\n\n### `fn markdown() -> str`\n\nRender this declaration as Markdown."
     assert Profile.markdown() == want
+}
 
-test fn the_derive_renders_an_enum_with_its_variants_and_member_docs():
+test fn the_derive_renders_an_enum_with_its_variants_and_member_docs() {
     want := "# `enum Mode`\n\nA documented choice.\n\n## Variants\n\n- `Read` — Read-only.\n- `Write` — Read and write.\n\n### `fn markdown() -> str`\n\nRender this declaration as Markdown."
     assert Mode.markdown() == want
+}
 
-test fn an_undocumented_empty_type_renders_only_its_heading_and_member():
+test fn an_undocumented_empty_type_renders_only_its_heading_and_member() {
     want := "# `struct Empty`\n\n### `fn markdown() -> str`\n\nRender this declaration as Markdown."
     assert Empty.markdown() == want
+}
 
 # ----- direct helper calls on constructed views ----------------------------------------------
 
-fn span() -> std.meta.Span:
+fn span() -> std.meta.Span {
     return std.meta.Span(0, 0)
+}
 
-fn ty(text: str) -> std.meta.TypeExpr:
+fn ty(text: str) -> std.meta.TypeExpr {
     return std.meta.TypeExpr(text, span())
+}
 
-test fn field_renders_a_bullet_with_an_optional_multiline_doc():
+test fn field_renders_a_bullet_with_an_optional_multiline_doc() {
     documented := std.meta.Field("count", ty("int"), [], span(), "How many.\nSecond line.")
     assert std.doc.field(documented) == "- `count: int` — How many.\n  Second line."
     bare := std.meta.Field("count", ty("int"), [], span())
     assert std.doc.field(bare) == "- `count: int`"
+}
 
-test fn variant_renders_a_bullet_with_its_payload_and_doc():
+test fn variant_renders_a_bullet_with_its_payload_and_doc() {
     payload := std.meta.Variant("Pair", [ty("int"), ty("str")], [], span(), "Two values.")
     assert std.doc.variant(payload) == "- `Pair(int, str)` — Two values."
     unit := std.meta.Variant("Unit", [], [], span())
     assert std.doc.variant(unit) == "- `Unit`"
+}
 
-test fn member_renders_a_signature_without_its_body():
+test fn member_renders_a_signature_without_its_body() {
     params := [std.meta.Param("self", ty("None"), span())]
     documented := std.meta.Member("get", params, ty("int"), [], [], None, span(), "Read it.")
     assert std.doc.member(documented) == "### `fn get(self) -> int`\n\nRead it."
     bare := std.meta.Member("get", params, ty("int"), [], [], None, span())
     assert std.doc.member(bare) == "### `fn get(self) -> int`"
+}
 
-test fn item_renders_type_parameters_without_fields_or_variants():
+test fn item_renders_type_parameters_without_fields_or_variants() {
     empty := std.meta.Struct("Box", ["T"], [], span(), [], "A box.")
     assert std.doc.item(Item.Struct(empty)) == "# `struct Box[T]`\n\nA box."
     choice := std.meta.Enum("Result", ["T", "E"], [], span(), [], "A result.")
     assert std.doc.item(Item.Enum(choice)) == "# `enum Result[T, E]`\n\nA result."
+}

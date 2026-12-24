@@ -72,7 +72,7 @@ const SANDBOXED_MODULES: &[(&str, &str)] = &[
 const MACRO_FUEL: u64 = 10_000_000;
 
 /// The alias the runner gives `std.meta`: a `$` name cannot be written in Chezzi source, so no
-/// parameter or local of a macro can shadow the syntax constructors a lowered `@quote:` builds with
+/// parameter or local of a macro can shadow the syntax constructors a lowered `@quote` builds with
 /// (plan M7 hygiene, D22).
 const META_ALIAS: &str = "$meta";
 
@@ -211,7 +211,7 @@ fn refuse_run_calls(stmt: &Stmt, who: &str) -> Result<(), ResolveError> {
             inner.span,
             format!(
                 "{who} may not call another macro (`@{}`) while it runs: put the call in the \
-                 `@quote:` that the macro returns",
+                 `@quote` that the macro returns",
                 inner.name
             ),
         )),
@@ -367,7 +367,7 @@ fn quote_args(args: &[Expr], sources: &[SourceText]) -> Result<Vec<Expr>, Resolv
             nested.is_none()
         });
         if let Some(span) = nested {
-            let message = "a macro argument cannot hold an `@quote:`";
+            let message = "a macro argument cannot hold an `@quote`";
             return Err(err(span, message.to_string()));
         }
         out.push(quote_expr(arg, sources.get(i).cloned()));
@@ -743,7 +743,6 @@ fn collect_attr_sites(graph: &ModuleGraph) -> Vec<AttrSite> {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Import(_)
                 | StmtKind::Extern { .. }
                 | StmtKind::Native(_)
@@ -934,7 +933,7 @@ fn expand_attribute_macros(
     Ok(())
 }
 
-/// Bind `std.meta` under [`META_ALIAS`] in `module`, when it has a `@quote:` to lower (or a macro call
+/// Bind `std.meta` under [`META_ALIAS`] in `module`, when it has a `@quote` to lower (or a macro call
 /// whose argument quotes are lowered there).
 ///
 /// A lowered quote spells its constructors with this module's `std.meta` import, and a parameter or
@@ -949,7 +948,7 @@ fn bind_meta_alias(graph: &mut ModuleGraph, module: usize) {
         return;
     }
     // A quote spells the constructors. A macro CALL also does, indirectly: each argument is captured
-    // by wrapping it in a synthesized `@quote:`, and that wrapper is lowered HERE, in the call site's
+    // by wrapping it in a synthesized `@quote`, and that wrapper is lowered HERE, in the call site's
     // module. A `@generated_by` member needs nothing: its arguments are compiler-built views and the
     // result is decoded AST data.
     if !contains_quote(&mut graph.modules[module].ast.stmts)
@@ -989,7 +988,7 @@ fn contains_call(stmts: &mut [Stmt]) -> bool {
     found
 }
 
-/// Whether the module contains a `@quote:` anywhere (the only thing that spells meta names).
+/// Whether the module contains a `@quote` anywhere (the only thing that spells meta names).
 fn contains_quote(stmts: &mut [Stmt]) -> bool {
     let mut found = false;
     visit_exprs_in_block_all(stmts, &mut |e| {

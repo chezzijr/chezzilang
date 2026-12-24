@@ -119,10 +119,7 @@ impl Checker {
         let mut exh = self.exh_new(&kind);
         let mut arm_pattern_error = false;
         for arm in arms {
-            self.warn_unreachable_arm(
-                has_wildcard,
-                arm.body.first().map_or(scrutinee.span, |s| s.span),
-            );
+            self.warn_unreachable_arm(has_wildcard, arm.body.first().map_or(arm.span, |s| s.span));
             let pat_mark = self.errors.len();
             let irref = self.bind_match_arm(
                 &arm.pattern,

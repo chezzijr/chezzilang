@@ -99,37 +99,37 @@ fn many_idle_workers_do_not_thundering_herd_on_yield() {
     std::fs::write(
         &path,
         "\
-fn is_prime(n: int) -> bool:\n    \
-    if n < 2:\n        \
-        return false\n    \
+fn is_prime(n: int) -> bool {\n    \
+    if n < 2 {\n        \
+        return false\n    }\n    \
     i := 2\n    \
-    while i * i <= n:\n        \
-        if n % i == 0:\n            \
-            return false\n        \
-        i += 1\n    \
-    return true\n\n\
-fn count_primes(lo: int, hi: int) -> int:\n    \
+    while i * i <= n {\n        \
+        if n % i == 0 {\n            \
+            return false\n        }\n        \
+        i += 1\n    }\n    \
+    return true\n}\n\n\
+fn count_primes(lo: int, hi: int) -> int {\n    \
     c := 0\n    \
     n := lo\n    \
-    while n < hi:\n        \
-        if is_prime(n):\n            \
-            c += 1\n        \
-        n += 1\n    \
-    return c\n\n\
-fn worker(lo: int, hi: int, out: Channel[int]):\n    \
-    out.send(count_primes(lo, hi))\n\n\
-fn main():\n    \
+    while n < hi {\n        \
+        if is_prime(n) {\n            \
+            c += 1\n        }\n        \
+        n += 1\n    }\n    \
+    return c\n}\n\n\
+fn worker(lo: int, hi: int, out: Channel[int]) {\n    \
+    out.send(count_primes(lo, hi))\n}\n\n\
+fn main() {\n    \
     out := Channel[int]()\n    \
-    parallel:\n        \
+    parallel {\n        \
         spawn worker(2, 32000, out)\n        \
         spawn worker(32000, 64000, out)\n        \
         spawn worker(64000, 96000, out)\n        \
-        spawn worker(96000, 128000, out)\n    \
+        spawn worker(96000, 128000, out)\n    }\n    \
     total := 0\n    \
-    for _ in 0..4:\n        \
+    for _ in 0..4 {\n        \
         v := out.recv() else: panic(\"out closed\")\n        \
-        total += v\n    \
-    print(\"primes: {total}\")\n\n\
+        total += v\n    }\n    \
+    print(\"primes: {total}\")\n}\n\n\
 main()\n",
     )
     .expect("write program");

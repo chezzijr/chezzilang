@@ -28,12 +28,14 @@ as written. Only the declaring package's `extern` blocks see the mapping: a cons
 package's Chezzi wrapper, never another package's raw `.so`.
 
 ```chezzi
-extern "libm":
+extern "libm" {
     fn cos(x: float) -> float
     fn sqrt(x: float) -> float
+}
 
-extern "libc":
+extern "libc" {
     fn strlen(s: str) -> int
+}
 
 print(cos(0.0))        # 1.0
 print(sqrt(4.0))       # 2.0
@@ -70,12 +72,14 @@ and types define the C layout; libffi computes size, alignment and offsets for t
 
 ```chezzi
 # div_t div(int numer, int denom) — returns a small POD struct BY VALUE.
-struct DivT:
+struct DivT {
     quot: int32
     rem: int32
+}
 
-extern "libc":
+extern "libc" {
     fn div(numer: int32, denom: int32) -> DivT
+}
 
 r := div(17, 5)
 print(r.quot)   # 3
@@ -88,15 +92,17 @@ struct, nested to any depth (raylib's `Camera2D` binds directly):
 ```chezzi
 import float32 from std.ffi
 
-struct Vector2:
+struct Vector2 {
     x: float32
     y: float32
+}
 
-struct Camera2D:
+struct Camera2D {
     offset: Vector2
     target: Vector2
     rotation: float32
     zoom: float32
+}
 ```
 
 - Rejected: a recursive struct (*is recursively defined and cannot be C-marshallable*), a `str` field at
@@ -115,8 +121,9 @@ static types:
 ```chezzi
 import std.ffi
 
-extern "libc":
+extern "libc" {
     fn snprintf(buf: ffi.ptr, n: int, fmt: str, ...) -> int
+}
 
 buf := ffi.alloc(64)
 defer ffi.free(buf)
@@ -151,10 +158,11 @@ scalar or `None` (as `ctypes.CFUNCTYPE(None, ...)`) — a callback `str`/`owned_
 rejected (use a `ptr` return for a C buffer):
 
 ```chezzi
-extern "libapply.so":
+extern "libapply.so" {
     # f is a sync callback: C calls it back during apply(), on this thread.
     fn apply(x: int, f: fn(int) -> int) -> int
     fn apply_s(s: str, f: fn(str) -> int) -> int
+}
 
 print(apply(10, fn(n: int) -> int: n * n))   # C runs f(10) -> 100, then returns 100 + 1 = 101
 print(apply_s("hello", fn(s: str) -> int: s.len()))   # C runs f("hello") -> 5, returns 6
@@ -177,13 +185,15 @@ the same thread** (`signal`/`raise`, GLib/GTK, `pthread_cleanup_*`), pin the cal
 ```chezzi
 import std.ffi
 
-extern "libc":
+extern "libc" {
     fn signal(sig: int, h: fn(int) -> int) -> ffi.ptr
     fn raise(sig: int) -> int
+}
 
-handler := fn(sig: int) -> int:
+handler := fn(sig: int) -> int {
     print("signal", sig)
     return 0
+}
 
 h := ffi.pin(handler)   # same fn type as handler
 signal(10, h)           # C stores the pinned trampoline pointer
@@ -263,8 +273,9 @@ closed reader is invisible (`chezzi run x.chz | head -1` over a loop of C writes
 is ignored process-wide). Python `ctypes` and Go `cgo` behave the same.
 
 ```chezzi
-extern "libc":
+extern "libc" {
     fn puts(s: str) -> int
+}
 
 print("chezzi-1")
 _ := puts("ffi-2")
@@ -286,16 +297,20 @@ and declare the exact width: `puts` returns a C `int`, and a bare `int` is C `lo
 import std.io
 import int32 from std.ffi
 
-extern "libc":
+extern "libc" {
     fn puts(s: str) -> int32     # C `int` — NOT bare `int`, which is C `long`
+}
 
-fn main():
+fn main() {
     i := 0
-    while i < 200000:
-        if puts("line") < 0:
+    while i < 200000 {
+        if puts("line") < 0 {
             io.eprint("stdout is gone, stopped at i={i}")   # the runtime will NOT fault for you
             return
+        }
         i = i + 1
+    }
+}
 
 main()
 ```
@@ -318,15 +333,17 @@ back. Declare it `ptr`, imported from `std.ffi` (`import ptr from std.ffi`, or `
 ```chezzi
 import null, is_null from std.ffi
 
-extern "libc":
+extern "libc" {
     fn fopen(path: str, mode: str) -> ptr
     fn fclose(f: ptr) -> int
+}
 
 f := fopen("/dev/null", "r")
-if is_null(f):              # or: f == null()
+if is_null(f) {              # or: f == null()
     print("open failed")
-else:
+} else {
     print(fclose(f))       # 0 — the FILE* handed straight back; zero-copy
+}
 ```
 
 `std.ffi` exports the values `null()` / `is_null(p)` and nine width type names: `int8`/`int16`/`int32`/
@@ -358,14 +375,16 @@ Both are return-only: as a parameter they are *not C-marshallable*. `owned_str` 
 cannot be used as a general type annotation*.
 
 ```chezzi
-extern "libc":
+extern "libc" {
     fn strdup(s: str) -> owned_str   # owned malloc'd char* — copied AND freed (no leak)
     fn getenv(name: str) -> str?     # nullable — NULL → None instead of a fault
+}
 
 print(strdup("hi"))                  # hi   (the C buffer is freed after the copy)
-match getenv("HOME"):
+match getenv("HOME") {
     ?v: print(v)
     None: print("unset")
+}
 ```
 
 - **Every `char*` return is UTF-8-validated.** A non-UTF-8 buffer (latin-1, or a pointer into the middle
@@ -445,10 +464,11 @@ or zero-extends (unsigned): `int32` returning `-1` is `-1`; `uint32` returning `
 
 ```chezzi
 import int32, uint32, int8, cast_int8 from std.ffi
-extern "libc":
+extern "libc" {
     fn atoi(s: str) -> int32      # parse to a C int; -1 sign-extends back to i64 -1
     fn htonl(x: uint32) -> uint32 # unsigned in+out; a high-bit result stays positive
     fn abs(x: int8) -> int8       # signed round-trip
+}
 
 print(atoi("-1"))             # -1
 print(htonl(128))             # 2147483648   (0x80000000, zero-extended → positive)

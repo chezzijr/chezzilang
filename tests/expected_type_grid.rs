@@ -42,9 +42,10 @@ struct Slot {
     stmt: &'static str,
 }
 
-const G: &str = "fn g[T](x: T) -> T:\n    return x\n";
-const B: &str = "struct B[T]:\n    v: T\n";
-const B_MK: &str = "struct B[T]:\n    v: T\n    fn mk(x: T) -> B[T]:\n        return B(x)\n";
+const G: &str = "fn g[T](x: T) -> T {\n    return x\n}\n";
+const B: &str = "struct B[T] {\n    v: T\n}\n";
+const B_MK: &str =
+    "struct B[T] {\n    v: T\n    fn mk(x: T) -> B[T] {\n        return B(x)\n    }\n}\n";
 
 const SLOTS: &[Slot] = &[
     Slot {
@@ -54,7 +55,7 @@ const SLOTS: &[Slot] = &[
     },
     Slot {
         name: "fn_arg",
-        decls: "fn take(x: {T}):\n    show(x)\n",
+        decls: "fn take(x: {T}) {\n    show(x)\n}\n",
         stmt: "take({v})",
     },
     Slot {
@@ -69,7 +70,7 @@ const SLOTS: &[Slot] = &[
     },
     Slot {
         name: "struct_ctor",
-        decls: "struct S:\n    v: {T}\n",
+        decls: "struct S {\n    v: {T}\n}\n",
         stmt: "s := S({v})\nshow(s.v)",
     },
     Slot {
@@ -94,27 +95,27 @@ const SLOTS: &[Slot] = &[
     },
     Slot {
         name: "non_generic_static",
-        decls: "struct S:\n    v: {T}\n    fn mk(x: {T}) -> S:\n        return S(x)\n",
+        decls: "struct S {\n    v: {T}\n    fn mk(x: {T}) -> S {\n        return S(x)\n    }\n}\n",
         stmt: "s := S.mk({v})\nshow(s.v)",
     },
     Slot {
         name: "method",
-        decls: "struct M:\n    n: int\n    fn put(self, x: {T}):\n        show(x)\n",
+        decls: "struct M {\n    n: int\n    fn put(self, x: {T}) {\n        show(x)\n    }\n}\n",
         stmt: "m := M(0)\nm.put({v})",
     },
     Slot {
         name: "method_on_generic_receiver",
-        decls: "struct C[T]:\n    v: T\n    fn put(self, x: T):\n        self.v = x\n",
+        decls: "struct C[T] {\n    v: T\n    fn put(self, x: T) {\n        self.v = x\n    }\n}\n",
         stmt: "c := C[{T}]({SEED})\nc.put({v})\nshow(c.v)",
     },
     Slot {
         name: "generic_method",
-        decls: "struct M:\n    n: int\n    fn gm[U](self, x: U) -> U:\n        return x\n",
+        decls: "struct M {\n    n: int\n    fn gm[U](self, x: U) -> U {\n        return x\n    }\n}\n",
         stmt: "m := M(0)\nr := m.gm[{T}]({v})\nshow(r)",
     },
     Slot {
         name: "field_assign",
-        decls: "struct S:\n    v: {T}\n",
+        decls: "struct S {\n    v: {T}\n}\n",
         stmt: "s := S({SEED})\ns.v = {v}\nshow(s.v)",
     },
     Slot {
@@ -134,12 +135,12 @@ const SLOTS: &[Slot] = &[
     },
     Slot {
         name: "return",
-        decls: "fn mk() -> {T}:\n    return {v}\n",
+        decls: "fn mk() -> {T} {\n    return {v}\n}\n",
         stmt: "show(mk())",
     },
     Slot {
         name: "default_param",
-        decls: "fn dp(x: {T} = {v}):\n    show(x)\n",
+        decls: "fn dp(x: {T} = {v}) {\n    show(x)\n}\n",
         stmt: "dp()",
     },
 ];
@@ -161,14 +162,14 @@ struct Val {
     out: Out,
 }
 
-const SHOW_OPT: &str = "fn show(x: int?):\n    match x:\n        ?v:\n            print(\"some {v + 0}\")\n        None:\n            print(\"none\")\n";
-const SHOW_RES: &str = "fn show(x: int!str):\n    match x:\n        ?v:\n            print(\"ok {v + 0}\")\n        !e:\n            print(\"err {e.upper()}\")\n";
-const SHOW_FN: &str = "fn show(f: fn(int) -> int):\n    print(f(4))\n";
-const SHOW_OPT_FN: &str = "fn show(x: (fn(int) -> int)?):\n    match x:\n        ?f:\n            print(f(4))\n        None:\n            print(\"none\")\n";
-const SHOW_W: &str = "fn show(x: int8):\n    print(x)\n";
-const SHOW_OPT_W: &str = "fn show(x: int8?):\n    match x:\n        ?v:\n            print(\"some {v}\")\n        None:\n            print(\"none\")\n";
-const SHOW_LIST: &str = "fn show(x: List[int]):\n    print(x.len())\n";
-const SHOW_OPT_LIST: &str = "fn show(x: List[int]?):\n    match x:\n        ?v:\n            print(\"some {v.len()}\")\n        None:\n            print(\"none\")\n";
+const SHOW_OPT: &str = "fn show(x: int?) {\n    match x {\n        ?v {\n            print(\"some {v + 0}\")\n        }\n        None {\n            print(\"none\")\n        }\n    }\n}\n";
+const SHOW_RES: &str = "fn show(x: int!str) {\n    match x {\n        ?v {\n            print(\"ok {v + 0}\")\n        }\n        !e {\n            print(\"err {e.upper()}\")\n        }\n    }\n}\n";
+const SHOW_FN: &str = "fn show(f: fn(int) -> int) {\n    print(f(4))\n}\n";
+const SHOW_OPT_FN: &str = "fn show(x: (fn(int) -> int)?) {\n    match x {\n        ?f {\n            print(f(4))\n        }\n        None {\n            print(\"none\")\n        }\n    }\n}\n";
+const SHOW_W: &str = "fn show(x: int8) {\n    print(x)\n}\n";
+const SHOW_OPT_W: &str = "fn show(x: int8?) {\n    match x {\n        ?v {\n            print(\"some {v}\")\n        }\n        None {\n            print(\"none\")\n        }\n    }\n}\n";
+const SHOW_LIST: &str = "fn show(x: List[int]) {\n    print(x.len())\n}\n";
+const SHOW_OPT_LIST: &str = "fn show(x: List[int]?) {\n    match x {\n        ?v {\n            print(\"some {v.len()}\")\n        }\n        None {\n            print(\"none\")\n        }\n    }\n}\n";
 
 const WIDTH: Out = Out::Rejects("describes the C boundary only");
 /// The slot note: a plain value where a carrier is expected.
@@ -332,13 +333,13 @@ fn slot_program(slot: &Slot, val: &Val, in_fn: bool) -> String {
     src.push_str(&fill(slot.decls));
     let stmt = fill(slot.stmt);
     if in_fn {
-        src.push_str("fn main():\n");
+        src.push_str("fn main() {\n");
         for l in stmt.lines() {
             src.push_str("    ");
             src.push_str(l);
             src.push('\n');
         }
-        src.push_str("main()\n");
+        src.push_str("}\nmain()\n");
     } else {
         src.push_str(&stmt);
         src.push('\n');
@@ -494,7 +495,7 @@ fn construct(k: &str, p: &Pair) -> Option<Vec<String>> {
             Some(c) => vec![format!("x := if c: {a} elif n == 1: {b} else: {c}")],
         },
         "match" => {
-            let mut s = vec!["x := match n:".to_string(), format!("    0: {a}")];
+            let mut s = vec!["x := match n {".to_string(), format!("    0: {a}")];
             match c {
                 None => s.push(format!("    _: {b}")),
                 Some(c) => {
@@ -502,6 +503,7 @@ fn construct(k: &str, p: &Pair) -> Option<Vec<String>> {
                     s.push(format!("    _: {c}"));
                 }
             }
+            s.push("}".to_string());
             s
         }
         "list" => vec![format!("x := [{}]", p.vs.join(", "))],
@@ -566,7 +568,7 @@ fn verdict(k: &str, p: &Pair) -> Result<String, Vec<&'static str>> {
     }
 }
 
-const JOIN_DECLS: &str = "struct JErr(Error):\n    fn error(self) -> str:\n        return \"j\"\nfn a() -> int!str:\n    return !\"bad\"\nfn b() -> int!str:\n    return ?5\nfn f() -> int!JErr:\n    return ?5\n";
+const JOIN_DECLS: &str = "struct JErr(Error) {\n    fn error(self) -> str {\n        return \"j\"\n    }\n}\nfn a() -> int!str {\n    return !\"bad\"\n}\nfn b() -> int!str {\n    return ?5\n}\nfn f() -> int!JErr {\n    return ?5\n}\n";
 
 fn join_program(body: &[String], last: &str, in_fn: bool) -> String {
     let mut src = JOIN_DECLS.to_string();
@@ -576,11 +578,11 @@ fn join_program(body: &[String], last: &str, in_fn: bool) -> String {
     let (head, indent, tail) = if in_fn {
         (
             &format!(
-                "fn main(c: bool, n: int):\n{}",
+                "fn main(c: bool, n: int) {{\n{}",
                 if uses_w { "    w: int? = ?5\n" } else { "" }
             ),
             "    ",
-            "main(true, 0)\n",
+            "}\nmain(true, 0)\n",
         )
     } else {
         (
@@ -653,7 +655,7 @@ fn join_grid() {
 
 // ===== grid III: `x?.m()` where `m` returns nothing =====
 
-const VOID_C: &str = "struct C:\n    n: int\n    fn bump(self):\n        self.n += 1\n";
+const VOID_C: &str = "struct C {\n    n: int\n    fn bump(self) {\n        self.n += 1\n    }\n}\n";
 
 /// receiver x position, each cell RUN and read through the receiver printed after the call; then
 /// the three value positions, which stay the existing error. Red before TICKET-239 in every
@@ -664,7 +666,7 @@ fn void_chain_grid() {
         ("module_statement", "c: C? = {R}\nc?.bump()\nprint(c)\n"),
         (
             "fn_body_statement",
-            "fn main():\n    c: C? = {R}\n    c?.bump()\n    print(c)\nmain()\n",
+            "fn main() {\n    c: C? = {R}\n    c?.bump()\n    print(c)\n}\nmain()\n",
         ),
         (
             "inline_fn_body",
@@ -677,7 +679,7 @@ fn void_chain_grid() {
         ("if_tail", "c: C? = {R}\nif true: c?.bump()\nprint(c)\n"),
         (
             "match_arm_tail",
-            "c: C? = {R}\nmatch 1:\n    1: c?.bump()\n    _: pass\nprint(c)\n",
+            "c: C? = {R}\nmatch 1 {\n    1: c?.bump()\n    _ {}\n}\nprint(c)\n",
         ),
         (
             "for_body",
@@ -760,13 +762,13 @@ impl Ty {
             Ty::Opt(t) => {
                 let i = t.show(decls);
                 format!(
-                    "    match x:\n        ?v:\n            return \"some {{{i}(v)}}\"\n        None:\n            return \"none\"\n"
+                    "    match x {{\n        ?v {{\n            return \"some {{{i}(v)}}\"\n        }}\n        None {{\n            return \"none\"\n        }}\n    }}\n"
                 )
             }
             Ty::Res(t) => {
                 let i = t.show(decls);
                 format!(
-                    "    match x:\n        ?v:\n            return \"ok {{{i}(v)}}\"\n        !e:\n            return \"err {{e.upper()}}\"\n"
+                    "    match x {{\n        ?v {{\n            return \"ok {{{i}(v)}}\"\n        }}\n        !e {{\n            return \"err {{e.upper()}}\"\n        }}\n    }}\n"
                 )
             }
             Ty::List(t) => {
@@ -778,7 +780,10 @@ impl Ty {
                 format!("    return \"box {{{i}(x.v)}}\"\n")
             }
         };
-        decls.push_str(&format!("fn {name}(x: {}) -> str:\n{body}", self.spell()));
+        decls.push_str(&format!(
+            "fn {name}(x: {}) -> str {{\n{body}}}\n",
+            self.spell()
+        ));
         name
     }
 }
@@ -795,7 +800,7 @@ struct Form {
     prelude: &'static str,
 }
 
-const FROM_LIST: &str = "    e := d\n    if xs.len() > 0:\n        e = xs[0]\n";
+const FROM_LIST: &str = "    e := d\n    if xs.len() > 0 {\n        e = xs[0]\n    }\n";
 const FROM_X: &str = "    e := x\n";
 
 const FORMS: &[Form] = &[
@@ -831,7 +836,7 @@ const FORMS: &[Form] = &[
         name: "map_literal",
         params: "m: Map[str, T], d: T",
         args: "{\"k\": 7}, 9",
-        body: "    e := d\n    for k in m.keys():\n        e = m[k]\n",
+        body: "    e := d\n    for k in m.keys() {\n        e = m[k]\n    }\n",
         prelude: "",
     },
     Form {
@@ -1068,10 +1073,10 @@ fn sibling_rows() -> Vec<SiblingRow> {
 }
 
 fn sibling_program(row: &SiblingRow, form: &Form) -> String {
-    let mut src = "struct Box[T]:\n    v: T\nfn one() -> int:\n    return 7\n".to_string();
+    let mut src = "struct Box[T] {\n    v: T\n}\nfn one() -> int {\n    return 7\n}\n".to_string();
     let show = row.ann.show(&mut src);
     src.push_str(&format!(
-        "fn f[T]({}) -> {}:\n{}    return {}\n{}r: {} = f({})\nprint({show}(r))\n",
+        "fn f[T]({}) -> {} {{\n{}    return {}\n}}\n{}r: {} = f({})\nprint({show}(r))\n",
         form.params,
         row.ret,
         form.body,

@@ -38,7 +38,7 @@ const NAMES: &[Name] = &[
     Name {
         label: "bodied_native_method",
         name: "unwrap",
-        decls: "fn three() -> int?:\n    return ?3\n",
+        decls: "fn three() -> int? {\n    return ?3\n}\n",
         build: "    o := @quote: three()
     f := member(o, \"un\" + \"wrap\")
     return @quote: $(f)().str()\n",
@@ -47,7 +47,7 @@ const NAMES: &[Name] = &[
     Name {
         label: "protocol_default",
         name: ".ne",
-        decls: "import Eq from std.cmp\n\nfn one() -> int:\n    return 1\n",
+        decls: "import Eq from std.cmp\n\nfn one() -> int {\n    return 1\n}\n",
         build: "    o := @quote: one()
     f := member(o, \"n\" + \"e\")
     return @quote: $(f)(2).str()\n",
@@ -66,55 +66,61 @@ struct Place {
 const PLACES: &[Place] = &[
     Place {
         label: "expression",
-        src: "@macro\nfn mk() -> std.meta.Expr:\n{BUILD}\nprint(@mk())\n",
+        src: "@macro\nfn mk() -> std.meta.Expr {\n{BUILD}\n}\nprint(@mk())\n",
         main: None,
     },
     Place {
         label: "generated_member",
-        src: "protocol Built:
+        src: "protocol Built {
     @generated_by(derive)
     fn built(self) -> str
+}
 
-struct Row(Built):
+struct Row(Built) {
     n: int
+}
 
 @macro
-fn derive(sig: std.meta.Member, item: Item) -> std.meta.Expr:
+fn derive(sig: std.meta.Member, item: Item) -> std.meta.Expr {
 {BUILD}
+}
 print(Row(1).built())\n",
         main: None,
     },
     Place {
         label: "imported_call",
-        src: "@macro\nfn mk() -> std.meta.Expr:\n{BUILD}\nfn shown() -> str:\n    return @mk()\n",
+        src: "@macro\nfn mk() -> std.meta.Expr {\n{BUILD}\n}\nfn shown() -> str {\n    return @mk()\n}\n",
         main: Some("import shown from lib\nprint(shown())\n"),
     },
     Place {
         label: "imported_generated_member",
-        src: "protocol Built:
+        src: "protocol Built {
     @generated_by(derive)
     fn built(self) -> str
+}
 
-struct Row(Built):
+struct Row(Built) {
     n: int
+}
 
 @macro
-fn derive(sig: std.meta.Member, item: Item) -> std.meta.Expr:
-{BUILD}\n",
+fn derive(sig: std.meta.Member, item: Item) -> std.meta.Expr {
+{BUILD}\n}
+",
         main: Some("import Row from lib\nprint(Row(1).built())\n"),
     },
     // `lit` runs `h` at compile time, so the program that runs `lit` needs the name too.
     Place {
         label: "run_by_a_later_macro",
-        src: "@macro\nfn mk() -> std.meta.Expr:\n{BUILD}
-fn h() -> str:
+        src: "@macro\nfn mk() -> std.meta.Expr {\n{BUILD}
+}\nfn h() -> str {
     return @mk()
-
+}\n
 @macro
-fn lit() -> std.meta.Expr:
+fn lit() -> std.meta.Expr {
     s := h()
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
-
+}\n
 print(@lit())\n",
         main: None,
     },
@@ -123,8 +129,9 @@ print(@lit())\n",
 const HEAD: &str = "import std.meta
 import Item from std.meta
 
-fn member(o: std.meta.Expr, name: str) -> std.meta.Expr:
+fn member(o: std.meta.Expr, name: str) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Field(o, name))
+}
 
 ";
 

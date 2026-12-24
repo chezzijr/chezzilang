@@ -14,7 +14,7 @@ fn grid_programs(protocol: &str, s: &GridSample) -> Vec<(String, String, String,
             protocol.to_string(),
             format!("{head}r := a {op} a\n"),
             format!(
-                "import {p} from {owner}\n{}fn f[T: {p}](x: T, y: T) -> {ret}:\n    return x {op} y\na := {}\nf(a, a)\n",
+                "import {p} from {owner}\n{}fn f[T: {p}](x: T, y: T) -> {ret} {{\n    return x {op} y\n}}\na := {}\nf(a, a)\n",
                 s.prelude, s.lit
             ),
             None,
@@ -44,21 +44,21 @@ fn grid_programs(protocol: &str, s: &GridSample) -> Vec<(String, String, String,
         "Neg" => vec![one(
             "Neg",
             "r := -a",
-            "import Neg from std.ops\nfn f[T: Neg](x: T) -> T:\n    return -x\n",
+            "import Neg from std.ops\nfn f[T: Neg](x: T) -> T {\n    return -x\n}\n",
             "f(a)",
             None,
         )],
         "Stringable" => vec![one(
             "Stringable",
             "r := \"{a}\"",
-            "import Stringable from std.string\nfn f[T: Stringable](x: T) -> str:\n    return x.str()\n",
+            "import Stringable from std.string\nfn f[T: Stringable](x: T) -> str {\n    return x.str()\n}\n",
             "f(a)",
             None,
         )],
         "Hashable" => vec![one(
             "Hashable",
             "r := {a: 1}",
-            "import Hashable from std.cmp\nfn f[T: Hashable](x: T):\n    pass\n",
+            "import Hashable from std.cmp\nfn f[T: Hashable](x: T) {}\n",
             "f(a)",
             None,
         )],
@@ -75,7 +75,7 @@ fn grid_programs(protocol: &str, s: &GridSample) -> Vec<(String, String, String,
                     &format!("Contains[{ty}] {lit}"),
                     &format!("r := {lit} in a"),
                     &format!(
-                        "import Contains from std.ops\nfn f[C: Contains[{ty}]](c: C, e: {ty}) -> bool:\n    return e in c\n"
+                        "import Contains from std.ops\nfn f[C: Contains[{ty}]](c: C, e: {ty}) -> bool {{\n    return e in c\n}}\n"
                     ),
                     &format!("f(a, {lit})"),
                     Some(want),
@@ -87,9 +87,9 @@ fn grid_programs(protocol: &str, s: &GridSample) -> Vec<(String, String, String,
             let e = s.elem.unwrap_or("int");
             vec![one(
                 protocol,
-                &format!("for v in a:\n    e: {e} = v"),
+                &format!("for v in a {{\n    e: {e} = v\n}}"),
                 &format!(
-                    "import {protocol} from std.iter\nfn f[C: {protocol}[{e}]](c: C):\n    for v in c:\n        e: {e} = v\n"
+                    "import {protocol} from std.iter\nfn f[C: {protocol}[{e}]](c: C) {{\n    for v in c {{\n        e: {e} = v\n    }}\n}}\n"
                 ),
                 "f(a)",
                 if protocol == "Iterable" {
@@ -105,7 +105,7 @@ fn grid_programs(protocol: &str, s: &GridSample) -> Vec<(String, String, String,
                 "Index",
                 &format!("k: {kt} = {key}\nr := a[k]"),
                 &format!(
-                    "import Index from std.ops\nfn f[C: Index[{kt}, {vt}]](c: C, k: {kt}) -> {vt}:\n    return c[k]\n"
+                    "import Index from std.ops\nfn f[C: Index[{kt}, {vt}]](c: C, k: {kt}) -> {vt} {{\n    return c[k]\n}}\n"
                 ),
                 &format!("f(a, {key})"),
                 Some(s.index.is_some()),
@@ -118,7 +118,7 @@ fn grid_programs(protocol: &str, s: &GridSample) -> Vec<(String, String, String,
                 "IndexSet",
                 &format!("a[{key}] = {val}"),
                 &format!(
-                    "import IndexSet from std.ops\nfn f[C: IndexSet[{kt}, {vt}]](c: C, k: {kt}, v: {vt}):\n    c[k] = v\n"
+                    "import IndexSet from std.ops\nfn f[C: IndexSet[{kt}, {vt}]](c: C, k: {kt}, v: {vt}) {{\n    c[k] = v\n}}\n"
                 ),
                 &format!("f(a, {key}, {val})"),
                 Some(s.set_val.is_some()),
@@ -130,7 +130,7 @@ fn grid_programs(protocol: &str, s: &GridSample) -> Vec<(String, String, String,
                 "Slice",
                 "r := a[0..1]",
                 &format!(
-                    "import Slice from std.ops\nfn f[C: Slice[{r}]](c: C) -> {r}:\n    return c[0..1]\n"
+                    "import Slice from std.ops\nfn f[C: Slice[{r}]](c: C) -> {r} {{\n    return c[0..1]\n}}\n"
                 ),
                 "f(a)",
                 Some(s.slice.is_some()),
@@ -233,7 +233,7 @@ fn builtin_scalar_bound_grid() {
     let bound = |p: &str, args: &str, lit: &str| {
         let owner = crate::checker::graph_pass::std_protocol_owner(p).expect("a std protocol");
         format!(
-            "import {p} from {owner}\nfn f[T: {p}{args}](x: T) -> int:\n    return 1\nf({lit})\n"
+            "import {p} from {owner}\nfn f[T: {p}{args}](x: T) -> int {{\n    return 1\n}}\nf({lit})\n"
         )
     };
     let mut red: Vec<String> = Vec::new();
@@ -339,7 +339,7 @@ fn builtin_add_sub_accept_and_reject_boundaries() {
 /// TICKET-257 — the bit operators ask `BitAnd`..`Shr`. A struct with `bitor` gets `|` only.
 #[test]
 fn bit_operator_protocols_accept_and_reject_boundaries() {
-    let decl = "import BitOr from std.ops\nstruct B(BitOr):\n    n: int\n    fn bitor(self, other: Self) -> Self:\n        return B(self.n)\n";
+    let decl = "import BitOr from std.ops\nstruct B(BitOr) {\n    n: int\n    fn bitor(self, other: Self) -> Self {\n        return B(self.n)\n    }\n}\n";
     ok(&format!(
         "{decl}x := B(1) | B(2)\ny := {{1}} | {{2}}\nz := 1 << 2\n"
     ));
@@ -348,10 +348,10 @@ fn bit_operator_protocols_accept_and_reject_boundaries() {
     rejects("x := \"a\" & \"b\"\n", "bitwise operator &");
     rejects("x := {1} << {2}\n", "bitwise operator <<");
     ok(
-        "import BitOr from std.ops\nfn orr[T: BitOr](a: T, b: T) -> T:\n    return a | b\nx := orr({1}, {2})\ny := orr(1, 2)\n",
+        "import BitOr from std.ops\nfn orr[T: BitOr](a: T, b: T) -> T {\n    return a | b\n}\nx := orr({1}, {2})\ny := orr(1, 2)\n",
     );
     rejects(
-        "import BitOr from std.ops\nfn orr[T: BitOr](a: T, b: T) -> T:\n    return a | b\nx := orr(1.5, 2.5)\n",
+        "import BitOr from std.ops\nfn orr[T: BitOr](a: T, b: T) -> T {\n    return a | b\n}\nx := orr(1.5, 2.5)\n",
         "BitOr",
     );
 }
@@ -363,13 +363,13 @@ fn bytes_order_and_handles_compare_through_protocols() {
         "a := b\"a\" < b\"b\"\nb := bytearray.from_iter(b\"a\") < bytearray.from_iter(b\"b\")\nc := b\"a\" < bytearray.from_iter(b\"b\")\n",
     );
     ok(
-        "import Comparable from std.cmp\nfn lt[T: Comparable](a: T, b: T) -> bool:\n    return a < b\nx := lt(b\"a\", b\"b\")\ny := lt(bytearray.from_iter(b\"a\"), bytearray.from_iter(b\"b\"))\n",
+        "import Comparable from std.cmp\nfn lt[T: Comparable](a: T, b: T) -> bool {\n    return a < b\n}\nx := lt(b\"a\", b\"b\")\ny := lt(bytearray.from_iter(b\"a\"), bytearray.from_iter(b\"b\"))\n",
     );
     rejects("x := b\"a\" < \"b\"\n", "cannot compare");
     rejects("x := b\"a\" < 1\n", "cannot compare");
     rejects("x := \"a\" < b\"b\"\n", "cannot compare");
     entry_ok(
-        "import Eq from std.cmp\nimport std.concurrency\nfn same[T: Eq](a: T, b: T) -> bool:\n    return a == b\nch := Channel[int](1)\nx := same(ch, ch)\n",
+        "import Eq from std.cmp\nimport std.concurrency\nfn same[T: Eq](a: T, b: T) -> bool {\n    return a == b\n}\nch := Channel[int](1)\nx := same(ch, ch)\n",
     );
 }
 
@@ -395,15 +395,19 @@ fn type_name_is_never_a_value_grid() {
     .collect();
     const PRELUDE: &str = "import am
 import std.ffi
-struct P:
+struct P {
     x: int
-    fn mk(a: int) -> P:
+    fn mk(a: int) -> P {
         return P(a)
-enum E[T]:
+    }
+}
+enum E[T] {
     V(T)
     A
-protocol Pr:
+}
+protocol Pr {
     fn name(self) -> str
+}
 type Al = P
 type Ci = int
 type Lt = List[int]
@@ -411,20 +415,23 @@ type Tp = (int, str)
 type Fa = fn(int) -> int
 type Qa = Pr
 import V from E
-fn top(a: int) -> int:
+fn top(a: int) -> int {
     return a
+}
 ";
     const LIB: &str = "type C = int
 type L = List[int]
-struct S:
+struct S {
     x: int
-enum F:
+}
+enum F {
     W(int)
+}
 ";
     let positions = [
         "print([1, 2].map(T).len())\n",
         "v := T\n",
-        "fn f():\n    return T\n",
+        "fn f() {\n    return T\n}\n",
         "xs := [T]\n",
         "t := (T, 1)\n",
         "m := {1: T}\n",
@@ -499,7 +506,7 @@ enum F:
             .collect();
         // The parser accepts no default method body in a protocol, so the struct method is the one
         // place `Self` is a type inside a body.
-        let src = format!("struct SS:\n    x: int\n    fn m(self):\n{indented}");
+        let src = format!("struct SS {{\n    x: int\n    fn m(self) {{\n{indented}\n    }}\n}}");
         let errs = check_src(&src);
         if !is_type_error(&errs) {
             missed.push(format!("Self in a struct method, {pos:?}: {errs:?}"));
@@ -524,17 +531,17 @@ enum F:
             | BuiltinType::Reader
             | BuiltinType::Child
             | BuiltinType::Ptr
-            | BuiltinType::AtomicInt => format!("fn f(x: {n}):\n    pass\n"),
+            | BuiltinType::AtomicInt => format!("fn f(x: {n}) {{}}\n"),
             BuiltinType::Iterator
             | BuiltinType::List
             | BuiltinType::Set
             | BuiltinType::Channel
             | BuiltinType::Shared
             | BuiltinType::RwShared
-            | BuiltinType::Atomic => format!("fn f(x: {n}[int]):\n    pass\n"),
-            BuiltinType::Map => "fn f(x: Map[int, int]):\n    pass\n".to_string(),
+            | BuiltinType::Atomic => format!("fn f(x: {n}[int]) {{}}\n"),
+            BuiltinType::Map => "fn f(x: Map[int, int]) {}\n".to_string(),
             BuiltinType::OwnedStr => {
-                "extern \"libc\":\n    fn getenv(name: str) -> owned_str\n".to_string()
+                "extern \"libc\" {\n    fn getenv(name: str) -> owned_str\n}\n".to_string()
             }
         };
         let src = format!("{owned}{annotation}");
@@ -561,7 +568,7 @@ enum F:
         }
     }
     let errs = run(
-        "fn outer():\n    fn nf(a: int) -> int:\n        return a\n    v := nf\n    print(v(1))\n",
+        "fn outer() {\n    fn nf(a: int) -> int {\n        return a\n    }\n    v := nf\n    print(v(1))\n}\n",
     );
     if is_type_error(&errs) {
         wrong.push(format!("nested fn: {errs:?}"));
@@ -577,7 +584,7 @@ enum F:
 #[test]
 fn recover_block_tail_value_is_rejected() {
     rejects(
-        "s := recover:\n    x := 10\n    x / 2\nt: int! = s\nprint(t)\n",
+        "s := recover {\n    x := 10\n    x / 2\n}\nt: int! = s\nprint(t)\n",
         "has type `!`",
     );
 }
@@ -585,14 +592,14 @@ fn recover_block_tail_value_is_rejected() {
 // TICKET-260 (U8): the block form is `!` -- the error or nothing -- so it binds to a `!` slot.
 #[test]
 fn recover_block_is_none_bang() {
-    ok("s := recover:\n    x := 1\n    x + 1\nt: ! = s\nprint(t)\n");
+    ok("s := recover {\n    x := 1\n    x + 1\n}\nt: ! = s\nprint(t)\n");
 }
 
 /// TICKET-261 (U9): `for a, b in X` unpacks X's element for every iterable X, so a Set of
 /// 2-tuples binds `a` and `b` as CPython does. `for_bindings` demands a map today.
 #[test]
 fn for_pair_unpacks_a_set_of_tuples() {
-    ok("fn main():\n    for a, b in {(1, \"x\")}:\n        print(a, b)\n");
+    ok("fn main() {\n    for a, b in {(1, \"x\")} {\n        print(a, b)\n    }\n}\n");
 }
 
 /// TICKET-262 — owner rules 1 and 2 over the whole matrix: every resolver position x every `std.ffi`
@@ -641,45 +648,54 @@ fn width_position_grid() {
         match pos {
             TypePos::Value => &[
                 ("x: {W} = {K}\nprint(x)\n", Outside),
-                ("fn f(a: {W}) -> None:\n    print(a)\nf({K})\n", Outside),
-                ("fn f(a: {W} = {K}) -> None:\n    print(a)\nf()\n", Outside),
-                ("c := fn(a: {W}) -> int: 0\nprint(c({K}))\n", Outside),
+                ("fn f(a: {W}) -> None {\n    print(a)\n}\nf({K})\n", Outside),
                 (
-                    "struct M:\n    n: int\n    fn m(self, a: {W}) -> None:\n        print(a)\nM(1).m({K})\n",
+                    "fn f(a: {W} = {K}) -> None {\n    print(a)\n}\nf()\n",
                     Outside,
                 ),
-                ("protocol Pr:\n    fn m(self, a: {W}) -> None\n", Outside),
-                ("enum E:\n    A({W})\nprint(E.A({K}))\n", Outside),
+                ("c := fn(a: {W}) -> int: 0\nprint(c({K}))\n", Outside),
+                (
+                    "struct M {\n    n: int\n    fn m(self, a: {W}) -> None {\n        print(a)\n    }\n}\nM(1).m({K})\n",
+                    Outside,
+                ),
+                (
+                    "protocol Pr {\n    fn m(self, a: {W}) -> None\n}\n",
+                    Outside,
+                ),
+                ("enum E {\n    A({W})\n}\nprint(E.A({K}))\n", Outside),
                 ("l: List[{W}] = [{K}]\nprint(l)\n", Outside),
                 ("o: {W}? = ?({K})\nprint(o)\n", Outside),
                 ("t: ({W}, int) = ({K}, 1)\nprint(t)\n", Outside),
                 ("m: Map[str, {W}] = {\"a\": {K}}\nprint(m)\n", Outside),
                 (
-                    "struct Bx[T]:\n    v: T\nb := Bx[{W}]({K})\nprint(b.v)\n",
+                    "struct Bx[T] {\n    v: T\n}\nb := Bx[{W}]({K})\nprint(b.v)\n",
                     Outside,
                 ),
                 (
-                    "struct Bx[T]:\n    v: T\n    fn make(x: T) -> Bx[T]:\n        return Bx[T](x)\nprint(Bx[{W}].make({K}).v)\n",
+                    "struct Bx[T] {\n    v: T\n    fn make(x: T) -> Bx[T] {\n        return Bx[T](x)\n    }\n}\nprint(Bx[{W}].make({K}).v)\n",
                     Outside,
                 ),
                 (
-                    "struct Bx[T]:\n    v: T\n    fn make(x: T) -> Bx[T]:\n        return Bx[T](x)\nf := Bx[{W}].make\nprint(f({K}).v)\n",
+                    "struct Bx[T] {\n    v: T\n    fn make(x: T) -> Bx[T] {\n        return Bx[T](x)\n    }\n}\nf := Bx[{W}].make\nprint(f({K}).v)\n",
                     Outside,
                 ),
                 (
-                    "fn id[T](x: T) -> T:\n    return x\nprint(id[{W}]({K}))\n",
+                    "fn id[T](x: T) -> T {\n    return x\n}\nprint(id[{W}]({K}))\n",
                     Outside,
                 ),
                 ("type A = {W}\n", Outside),
                 ("x: ffi.{W} = {K}\nprint(x)\n", Outside),
                 (
-                    "G: {W} = {Z}\nfn setg() -> None:\n    G = {K}\nsetg()\nprint(G)\n",
+                    "G: {W} = {Z}\nfn setg() -> None {\n    G = {K}\n}\nsetg()\nprint(G)\n",
                     Outside,
                 ),
             ],
             TypePos::Void => &[
-                ("fn r() -> {W}:\n    return {K}\nprint(r())\n", Outside),
-                ("fn r() -> {W}!str:\n    return {K}\nprint(r())\n", Outside),
+                ("fn r() -> {W} {\n    return {K}\n}\nprint(r())\n", Outside),
+                (
+                    "fn r() -> {W}!str {\n    return {K}\n}\nprint(r())\n",
+                    Outside,
+                ),
                 ("c := fn() -> {W}: {K}\nprint(c())\n", Outside),
             ],
             TypePos::CParam => &[
@@ -688,17 +704,17 @@ fn width_position_grid() {
                     Store,
                 ),
                 (
-                    "extern \"libc.so.6\":\n    fn abs(x: {W}) -> int\nprint(abs({K}))\n",
+                    "extern \"libc.so.6\" {\n    fn abs(x: {W}) -> int\n}\nprint(abs({K}))\n",
                     Call,
                 ),
                 (
-                    "extern \"libc.so.6\":\n    fn qsort(cb: fn({W}) -> {W}) -> int\n",
+                    "extern \"libc.so.6\" {\n    fn qsort(cb: fn({W}) -> {W}) -> int\n}\n",
                     CheckOnly,
                 ),
             ],
             TypePos::CRet => &[
                 (
-                    "extern \"libc.so.6\":\n    fn abs(x: int) -> {W}\n",
+                    "extern \"libc.so.6\" {\n    fn abs(x: int) -> {W}\n}\n",
                     CheckOnly,
                 ),
                 (
@@ -707,38 +723,44 @@ fn width_position_grid() {
                 ),
             ],
             TypePos::Field => &[
-                ("struct S:\n    q: {W}\ns := S({K})\nprint(s.q)\n", Store),
-                ("struct S:\n    q: {W}\ns := S(q={K})\nprint(s.q)\n", Store),
                 (
-                    "struct S:\n    q: {W}\ns := S({Z})\ns.q = {K}\nprint(s.q)\n",
+                    "struct S {\n    q: {W}\n}\ns := S({K})\nprint(s.q)\n",
                     Store,
                 ),
                 (
-                    "struct S:\n    q: {W}\ns := S({Z})\nfor v in [{Z}, {K}]:\n    s.q = v\nprint(s.q)\n",
+                    "struct S {\n    q: {W}\n}\ns := S(q={K})\nprint(s.q)\n",
+                    Store,
+                ),
+                (
+                    "struct S {\n    q: {W}\n}\ns := S({Z})\ns.q = {K}\nprint(s.q)\n",
+                    Store,
+                ),
+                (
+                    "struct S {\n    q: {W}\n}\ns := S({Z})\nfor v in [{Z}, {K}] {\n    s.q = v\n}\nprint(s.q)\n",
                     Loop,
                 ),
                 (
-                    "struct S:\n    q: {W}\ns := S({Z})\ns.q += {K}\nprint(s.q)\n",
+                    "struct S {\n    q: {W}\n}\ns := S({Z})\ns.q += {K}\nprint(s.q)\n",
                     Compound,
                 ),
                 (
-                    "struct S:\n    q: {W} = {K}\ns := S()\nprint(s.q)\n",
+                    "struct S {\n    q: {W} = {K}\n}\ns := S()\nprint(s.q)\n",
                     ConstOnly,
                 ),
                 (
-                    "struct S:\n    q: ffi.{W}\ns := S({K})\nprint(s.q)\n",
+                    "struct S {\n    q: ffi.{W}\n}\ns := S({K})\nprint(s.q)\n",
                     Store,
                 ),
                 (
-                    "struct S:\n    q: {W}\ntxt := r'{\"q\": {J}}'\nr := json.decode[S](txt)\nmatch r:\n    ?s: print(\"ok\", s.q)\n    !e: print(\"err\", e)\n",
+                    "struct S {\n    q: {W}\n}\ntxt := r'{\"q\": {J}}'\nr := json.decode[S](txt)\nmatch r {\n    ?s: print(\"ok\", s.q)\n    !e: print(\"err\", e)\n}\n",
                     Json,
                 ),
                 (
-                    "struct S:\n    q: {W}\nextern \"libc.so.6\":\n    fn abs(s: S) -> int\nx := S({K})\nprint(x.q)\n",
+                    "struct S {\n    q: {W}\n}\nextern \"libc.so.6\" {\n    fn abs(s: S) -> int\n}\nx := S({K})\nprint(x.q)\n",
                     Store,
                 ),
                 // A fn type under a field is a program fn type, not a C callback.
-                ("struct S:\n    cb: fn({W}) -> int\n", Outside),
+                ("struct S {\n    cb: fn({W}) -> int\n}\n", Outside),
             ],
         }
     }
@@ -795,7 +817,7 @@ fn width_position_grid() {
         let big_ty = if float { "float" } else { "int" };
         let big_val = oor_run.clone().unwrap_or_else(|| in_k.to_string());
         let prelude = format!(
-            "import std.ffi\nimport std.json\nimport {w} from std.ffi\nfn big() -> {big_ty}:\n    return {big_val}\n"
+            "import std.ffi\nimport std.json\nimport {w} from std.ffi\nfn big() -> {big_ty} {{\n    return {big_val}\n}}\n"
         );
         let fail_const = |k: &str| format!("constant {k} does not fit {w} {}", ct.range_text());
         let fail_run = |k: &str| format!("value {k} does not fit {w} {}", ct.range_text());
@@ -1009,11 +1031,11 @@ fn width_field_check_follows_the_identity_key_across_a_name_clash() {
     let t = TmpDir::new();
     t.write(
         "lib.chz",
-        "import int8 from std.ffi\n\nstruct S:\n    q: int8\n",
+        "import int8 from std.ffi\n\nstruct S {\n    q: int8\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import lib\n\nstruct S:\n    q: int\n\na := S(300)\nprint(a.q)\nb := lib.S(100)\nfor v in [1, 300]:\n    b.q = v\nprint(\"unreached\")\n",
+        "import lib\n\nstruct S {\n    q: int\n}\n\na := S(300)\nprint(a.q)\nb := lib.S(100)\nfor v in [1, 300] {\n    b.q = v\n}\nprint(\"unreached\")\n",
     );
     let (out, _err, result, _code) = crate::compiler::run_for_tests::run_file(&entry);
     assert_eq!(out.trim(), "300");
@@ -1029,7 +1051,7 @@ fn width_type_local_annotation_rejected() {
     // TICKET-262 rule 1: a width type describes the C boundary only. A local annotation is an error
     // that names the rule and the fix (`int` / `float`).
     entry_rejects(
-        "import int8 from std.ffi\nfn main():\n    x: int8 = 5\n    print(x)\n",
+        "import int8 from std.ffi\nfn main() {\n    x: int8 = 5\n    print(x)\n}\n",
         "describes the C boundary only",
     );
 }
@@ -1041,7 +1063,7 @@ fn width_type_local_annotation_rejected() {
 fn else_guard_blank_binder_binds_nothing() {
     let guarded = |body: &str| {
         format!(
-            "fn f() -> int!:\n    return !\"boom\"\nfn main():\n    x := f() else _:\n        {body}\n        return\n    print(x)\nmain()\n"
+            "fn f() -> int! {{\n    return !\"boom\"\n}}\nfn main() {{\n    x := f() else _ {{\n        {body}\n        return\n    }}\n    print(x)\n}}\nmain()\n"
         )
     };
     rejects(&guarded("print(_)"), "cannot use '_' as a value");

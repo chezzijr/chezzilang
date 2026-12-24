@@ -1,2 +1,3 @@
-fn double(n: int) -> int:
+fn double(n: int) -> int {
     return n * 10
+}

@@ -6,22 +6,26 @@
 
 import std.rand
 
-fn main():
+fn main() {
     rand.seed(42)
 
     # int(lo, hi): half-open [lo, hi).
     print("ints:")
-    for _ in 0..5:
+    for _ in 0..5 {
         print(rand.int(0, 100))
+    }
 
     # float(): [0, 1).
     print("floats:")
-    for _ in 0..3:
+    for _ in 0..3 {
         print(rand.float())
+    }
 
     # bool().
     print("bools:")
-    for _ in 0..4:
+    for _ in 0..4 {
         print(rand.bool())
+    }
+}
 
 main()

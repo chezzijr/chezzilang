@@ -9,62 +9,80 @@
 import Add from std.ops
 import Comparable, Eq from std.cmp
 import Stringable from std.string
-enum Light:
+enum Light {
     Red
     Yellow
     Green
     # area-style method: returns an int by matching on self.
-    fn cost(self) -> int:
-        match self:
-            Light.Red: return 0
-            Light.Yellow: return 1
-            Light.Green: return 2
+    fn cost(self) -> int {
+        match self {
+            Light.Red { return 0 }
+            Light.Yellow { return 1 }
+            Light.Green { return 2 }
+        }
+    }
     # returns a NEW variant of the same enum.
-    fn next(self) -> Light:
-        match self:
-            Light.Red: return Light.Green
-            Light.Yellow: return Light.Red
-            Light.Green: return Light.Yellow
+    fn next(self) -> Light {
+        match self {
+            Light.Red { return Light.Green }
+            Light.Yellow { return Light.Red }
+            Light.Green { return Light.Yellow }
+        }
+    }
+}
 
 # --- generic enum method using T ---
-enum Box[T]:
+enum Box[T] {
     Empty
     Val(T)
-    fn get_or(self, fallback: T) -> T:
-        match self:
-            Box.Empty: return fallback
-            Box.Val(x): return x
+    fn get_or(self, fallback: T) -> T {
+        match self {
+            Box.Empty { return fallback }
+            Box.Val(x) { return x }
+        }
+    }
+}
 
 # --- enum str(self) satisfying Stringable (overrides the default repr) ---
-enum Color(Stringable):
+enum Color(Stringable) {
     Crimson
     Teal
-    fn str(self) -> str:
-        match self:
-            Color.Crimson: return "crimson"
-            Color.Teal: return "teal"
+    fn str(self) -> str {
+        match self {
+            Color.Crimson { return "crimson" }
+            Color.Teal { return "teal" }
+        }
+    }
+}
 
 # --- enum satisfying Add + Comparable, used through a generic bound and direct operators ---
-enum Money(Add, Comparable, Eq):
+enum Money(Add, Comparable, Eq) {
     Cents(int)
-    fn amount(self) -> int:
-        match self:
-            Money.Cents(c): return c
-    fn add(self, other: Money) -> Money:
+    fn amount(self) -> int {
+        match self {
+            Money.Cents(c) { return c }
+        }
+    }
+    fn add(self, other: Money) -> Money {
         return Money.Cents(self.amount() + other.amount())
-    fn compare(self, other: Money) -> int:
+    }
+    fn compare(self, other: Money) -> int {
         a := self.amount()
         b := other.amount()
-        if a < b: return -1
-        if a > b: return 1
+        if a < b { return -1 }
+        if a > b { return 1 }
         return 0
-    fn eq(self, other: Money) -> bool:
+    }
+    fn eq(self, other: Money) -> bool {
         return self.amount() == other.amount()
+    }
+}
 
-fn twice[T: Add](x: T) -> T:
+fn twice[T: Add](x: T) -> T {
     return x + x
+}
 
-fn main():
+fn main() {
     g := Light.Green
     print("cost: {g.cost()}")
     print("next.next.cost: {g.next().next().cost()}")
@@ -84,5 +102,6 @@ fn main():
     print("eq: {six == Money.Cents(6)}")
     print("lt: {Money.Cents(1) < Money.Cents(2)}")
     print("direct add: {(Money.Cents(4) + Money.Cents(5)).amount()}")
+}
 
 main()

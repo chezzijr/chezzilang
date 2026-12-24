@@ -4,60 +4,83 @@
 # `Cell?`. Builds a list by prepending, computes length + sum recursively, and reverses it by
 # walking and re-linking. Same nested-`match`-per-step friction as bst.chz (gap #15).
 
-struct Cell:
+struct Cell {
     val: int
     next: Cell?
+}
 
 # Prepend v, returning the new head.
-fn cons(head: Cell?, v: int) -> Cell?:
+fn cons(head: Cell?, v: int) -> Cell? {
     return ?Cell(v, head)
+}
 
-fn length(head: Cell?) -> int:
-    match head:
-        None:
+fn length(head: Cell?) -> int {
+    match head {
+        None {
             return 0
-        ?c:
+        }
+        ?c {
             return 1 + length(c.next)
+        }
+    }
+}
 
-fn sum(head: Cell?) -> int:
-    match head:
-        None:
+fn sum(head: Cell?) -> int {
+    match head {
+        None {
             return 0
-        ?c:
+        }
+        ?c {
             return c.val + sum(c.next)
+        }
+    }
+}
 
 # Iterative reverse: pop from `head`, push onto `acc`.
-fn reverse(head: Cell?) -> Cell?:
+fn reverse(head: Cell?) -> Cell? {
     acc: Cell? = None
     cur := head
-    while true:
-        match cur:
-            None:
+    while true {
+        match cur {
+            None {
                 return acc
-            ?c:
+            }
+            ?c {
                 acc = ?Cell(c.val, acc)
                 cur = c.next
+            }
+        }
+    }
+}
 
-fn show(head: Cell?) -> str:
+fn show(head: Cell?) -> str {
     out := ""
     cur := head
-    while true:
-        match cur:
-            None:
+    while true {
+        match cur {
+            None {
                 return out
-            ?c:
-                if out != "":
+            }
+            ?c {
+                if out != "" {
                     out = out + " -> "
+                }
                 out = out + "{c.val}"
                 cur = c.next
+            }
+        }
+    }
+}
 
-fn main():
+fn main() {
     head: Cell? = None
-    for v in [1, 2, 3, 4, 5]:
+    for v in [1, 2, 3, 4, 5] {
         head = cons(head, v)
+    }
     print("list:     " + show(head))
     print("length:   {length(head)}")
     print("sum:      {sum(head)}")
     print("reversed: " + show(reverse(head)))
+}
 
 main()

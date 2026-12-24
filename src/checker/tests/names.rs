@@ -11,7 +11,7 @@ use super::*;
 #[test]
 fn t187_protocol_impl_with_permuted_param_names_rejected() {
     rejects_desugared(
-        "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nstruct Doc(Rep):\n    text: str\n    fn replace(self, new: str, old: str) -> str:\n        return self.text.replace(old, new)\nfn run(p: Rep) -> str:\n    return p.replace(old=\"a\", new=\"b\")\nprint(run(Doc(\"aaa\")))\n",
+        "protocol Rep {\n    fn replace(self, old: str, new: str) -> str\n}\nstruct Doc(Rep) {\n    text: str\n    fn replace(self, new: str, old: str) -> str {\n        return self.text.replace(old, new)\n    }\n}\nfn run(p: Rep) -> str {\n    return p.replace(old=\"a\", new=\"b\")\n}\nprint(run(Doc(\"aaa\")))\n",
         "old",
     );
 }
@@ -28,7 +28,7 @@ fn t187_decode_on_int_receiver_rejected() {
 #[test]
 fn t187_generic_fn_value_same_named_param_rejected() {
     rejects_entry(
-        "import std.cmp\nstruct P:\n    x: int\nfn pick[T](a: T, b: T) -> T:\n    f := cmp.max\n    return f(a, b)\nfn main():\n    print(pick(P(1), P(2)).x)\n",
+        "import std.cmp\nstruct P {\n    x: int\n}\nfn pick[T](a: T, b: T) -> T {\n    f := cmp.max\n    return f(a, b)\n}\nfn main() {\n    print(pick(P(1), P(2)).x)\n}\n",
         // The later call pins the local generic value to the caller's `T`; the bound fails at the call.
         "does not satisfy Comparable",
     );
@@ -59,7 +59,7 @@ fn t187_imported_generic_value_advice_offers_the_turbofish() {
 #[test]
 fn t187_protocol_one_param_name_mismatch_rejected() {
     rejects_desugared(
-        "protocol Sh:\n    fn put(self, item: int)\nstruct B(Sh):\n    fn put(self, x: int):\n        pass\ns: Sh = B()\n",
+        "protocol Sh {\n    fn put(self, item: int)\n}\nstruct B(Sh) {\n    fn put(self, x: int) {}\n}\ns: Sh = B()\n",
         "declares 'item'",
     );
 }
@@ -68,7 +68,7 @@ fn t187_protocol_one_param_name_mismatch_rejected() {
 #[test]
 fn t187_prelude_protocol_name_mismatch_rejected() {
     rejects_desugared(
-        "import Comparable from std.cmp\nstruct P(Comparable):\n    x: int\n    fn compare(self, o: P) -> int:\n        return self.x - o.x\nfn lo[T: Comparable](a: T, b: T) -> T:\n    return a\nprint(lo(P(1), P(2)).x)\n",
+        "import Comparable from std.cmp\nstruct P(Comparable) {\n    x: int\n    fn compare(self, o: P) -> int {\n        return self.x - o.x\n    }\n}\nfn lo[T: Comparable](a: T, b: T) -> T {\n    return a\n}\nprint(lo(P(1), P(2)).x)\n",
         "declares 'other'",
     );
 }
@@ -77,7 +77,7 @@ fn t187_prelude_protocol_name_mismatch_rejected() {
 #[test]
 fn t187_matching_implementor_accepted() {
     ok_desugared(
-        "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nstruct Doc(Rep):\n    text: str\n    fn replace(self, old: str, new: str) -> str:\n        return self.text.replace(old, new)\nfn run(p: Rep) -> str:\n    return p.replace(old=\"a\", new=\"b\")\nprint(run(Doc(\"aaa\")))\n",
+        "protocol Rep {\n    fn replace(self, old: str, new: str) -> str\n}\nstruct Doc(Rep) {\n    text: str\n    fn replace(self, old: str, new: str) -> str {\n        return self.text.replace(old, new)\n    }\n}\nfn run(p: Rep) -> str {\n    return p.replace(old=\"a\", new=\"b\")\n}\nprint(run(Doc(\"aaa\")))\n",
     );
 }
 
@@ -86,7 +86,7 @@ fn t187_matching_implementor_accepted() {
 fn t187_builtin_conformer_binds_by_protocol_names() {
     // NOMINAL: a built-in never satisfies a USER protocol.
     rejects_desugared(
-        "protocol Rep:\n    fn replace(self, old: str, new: str) -> str\nfn run(p: Rep) -> str:\n    return p.replace(old=\"a\", new=\"b\")\nprint(run(\"aaa\"))\n",
+        "protocol Rep {\n    fn replace(self, old: str, new: str) -> str\n}\nfn run(p: Rep) -> str {\n    return p.replace(old=\"a\", new=\"b\")\n}\nprint(run(\"aaa\"))\n",
         "a built-in type satisfies only the std protocols it lists",
     );
 }
@@ -95,7 +95,7 @@ fn t187_builtin_conformer_binds_by_protocol_names() {
 #[test]
 fn t187_protocol_call_omitting_an_argument_is_an_arity_error() {
     rejects_desugared(
-        "protocol P:\n    fn probe(self, n: int) -> int\nstruct S:\n    fn probe(self, n: int = 5) -> int:\n        return n\nfn f(p: P) -> int:\n    return p.probe()\nprint(f(S()))\n",
+        "protocol P {\n    fn probe(self, n: int) -> int\n}\nstruct S {\n    fn probe(self, n: int = 5) -> int {\n        return n\n    }\n}\nfn f(p: P) -> int {\n    return p.probe()\n}\nprint(f(S()))\n",
         "expects 1 argument",
     );
 }
@@ -105,7 +105,7 @@ fn t187_protocol_call_omitting_an_argument_is_an_arity_error() {
 #[test]
 fn spawn_callee_rebinding_its_param_before_writing_is_not_a_task_copy_write() {
     ok(
-        "fn f5(ys: List[int], out: Channel[int]):\n    ys = [1, 2]\n    ys.push(3)\n    out.send(ys.len())\nfn main():\n    xs := [1]\n    out := Channel[int](1)\n    parallel:\n        spawn f5(xs, out)\n    print(out.recv())\n    print(xs)\nmain()\n",
+        "fn f5(ys: List[int], out: Channel[int]) {\n    ys = [1, 2]\n    ys.push(3)\n    out.send(ys.len())\n}\nfn main() {\n    xs := [1]\n    out := Channel[int](1)\n    parallel {\n        spawn f5(xs, out)\n    }\n    print(out.recv())\n    print(xs)\n}\nmain()\n",
     );
 }
 
@@ -116,25 +116,25 @@ fn spawn_callee_rebinding_its_param_before_writing_is_not_a_task_copy_write() {
 #[test]
 fn crossing_crossing_policy_grid_compile_cells() {
     let prelude = "import std.concurrency\n\
-fn w(xs: List[int], out: Channel[int]):\n    xs.push(3)\n    out.send(xs.len())\n\
-fn rb(ys: List[int], out: Channel[int]):\n    ys = [1, 2]\n    ys.push(3)\n    out.send(ys.len())\n\
-fn rbc(ys: List[int], out: Channel[int], c: bool):\n    if c:\n        ys = [1]\n    ys.push(3)\n    out.send(ys.len())\n\
-fn wr(ys: List[int], out: Channel[int]):\n    ys.push(3)\n    ys = [1]\n    out.send(ys.len())\n\
-fn pk(out: Channel[int], ...rest: List[int]):\n    rest.push([9])\n    out.send(rest.len())\n\
-fn df(out: Channel[int], acc: List[int] = []):\n    acc.push(3)\n    out.send(acc.len())\n\
-struct R:\n    n: int\n\n    fn w(self, xs: List[int], out: Channel[int]):\n        xs.push(3)\n        out.send(xs.len())\n\n    fn rb(self, ys: List[int], out: Channel[int]):\n        ys = [1, 2]\n        ys.push(3)\n        out.send(ys.len())\n";
+fn w(xs: List[int], out: Channel[int]) {\n    xs.push(3)\n    out.send(xs.len())\n}\n\
+fn rb(ys: List[int], out: Channel[int]) {\n    ys = [1, 2]\n    ys.push(3)\n    out.send(ys.len())\n}\n\
+fn rbc(ys: List[int], out: Channel[int], c: bool) {\n    if c {\n        ys = [1]\n    }\n    ys.push(3)\n    out.send(ys.len())\n}\n\
+fn wr(ys: List[int], out: Channel[int]) {\n    ys.push(3)\n    ys = [1]\n    out.send(ys.len())\n}\n\
+fn pk(out: Channel[int], ...rest: List[int]) {\n    rest.push([9])\n    out.send(rest.len())\n}\n\
+fn df(out: Channel[int], acc: List[int] = []) {\n    acc.push(3)\n    out.send(acc.len())\n}\n\
+struct R {\n    n: int\n\n    fn w(self, xs: List[int], out: Channel[int]) {\n        xs.push(3)\n        out.send(xs.len())\n    }\n\n    fn rb(self, ys: List[int], out: Channel[int]) {\n        ys = [1, 2]\n        ys.push(3)\n        out.send(ys.len())\n    }\n}\n";
     let single = |cell: &str| {
         format!(
-            "{prelude}fn main():\n    xs := [1]\n    out := Channel[int](8)\n    r := R(n=1)\n    g := w\n    parallel:\n        {cell}\n    print(xs)\n    print(r.n)\n    print(g)\nmain()\n"
+            "{prelude}fn main() {{\n    xs := [1]\n    out := Channel[int](8)\n    r := R(n=1)\n    g := w\n    parallel {{\n        {cell}\n    }}\n    print(xs)\n    print(r.n)\n    print(g)\n}}\nmain()\n"
         )
     };
-    let lib = "fn w(xs: List[int], out: Channel[int]):\n    xs.push(3)\n    out.send(xs.len())\n\
-fn dflt(out: Channel[int], acc: List[int] = []):\n    acc.push(3)\n    out.send(acc.len())\n\
-fn pk(out: Channel[int], ...rest: List[int]):\n    rest.push([9])\n    out.send(rest.len())\n\
-struct K:\n    n: int\n\n    fn w(xs: List[int], out: Channel[int]):\n        xs.push(3)\n        out.send(xs.len())\n";
+    let lib = "fn w(xs: List[int], out: Channel[int]) {\n    xs.push(3)\n    out.send(xs.len())\n}\n\
+fn dflt(out: Channel[int], acc: List[int] = []) {\n    acc.push(3)\n    out.send(acc.len())\n}\n\
+fn pk(out: Channel[int], ...rest: List[int]) {\n    rest.push([9])\n    out.send(rest.len())\n}\n\
+struct K {\n    n: int\n\n    fn w(xs: List[int], out: Channel[int]) {\n        xs.push(3)\n        out.send(xs.len())\n    }\n}\n";
     let graph = |cell: &str| {
         format!(
-            "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport g1lib as lib\nfn main():\n    xs := [1]\n    out := Channel[int](8)\n    parallel:\n        {cell}\n    print(xs)\nmain()\n"
+            "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport g1lib as lib\nfn main() {{\n    xs := [1]\n    out := Channel[int](8)\n    parallel {{\n        {cell}\n    }}\n    print(xs)\n}}\nmain()\n"
         )
     };
     // (cell, graph program?, expected: None = ok, Some(needle) = rejected)
@@ -188,7 +188,7 @@ struct K:\n    n: int\n\n    fn w(xs: List[int], out: Channel[int]):\n        xs
     files_reject(
         &[(
             "main.chz",
-            "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    print(ex.map(fn(x: int) -> int: x, [1]))\nmain()\n",
+            "import Executor from std.concurrency.executor\nfn main() {\n    ex := Executor.new(1)\n    print(ex.map(fn(x: int) -> int: x, [1]))\n}\nmain()\n",
         )],
         "has no method 'map'",
     );
@@ -201,7 +201,7 @@ fn executor_has_no_submit_outcome() {
     files_reject(
         &[(
             "main.chz",
-            "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    out := Channel[int!](1)\n    ex.submit_outcome(fn(_) -> int: 7, out)\nmain()\n",
+            "import Executor from std.concurrency.executor\nfn main() {\n    ex := Executor.new(1)\n    out := Channel[int!](1)\n    ex.submit_outcome(fn(_) -> int: 7, out)\n}\nmain()\n",
         )],
         "has no method 'submit_outcome'",
     );
@@ -214,15 +214,15 @@ fn executor_has_no_submit_outcome() {
 /// a value name twice is rejected at home (`GlobalBinding::clashes`), so no importer sees two.
 #[test]
 fn module_export_grid() {
-    const FO: &str = "fn f(a: int, b: int = 5) -> str:\n    return \"{a}{b}\"\n";
-    const F2: &str = "fn f(a: int, b: int) -> str:\n    return \"{a}{b}\"\n";
+    const FO: &str = "fn f(a: int, b: int = 5) -> str {\n    return \"{a}{b}\"\n}\n";
+    const F2: &str = "fn f(a: int, b: int) -> str {\n    return \"{a}{b}\"\n}\n";
     const LET_F: &str = "f := fn(b: int, a: int) -> str: \"{a}{b}\"\n";
-    const VF: &str = "fn f(a: int, ...rest: int) -> str:\n    return \"{a}\"\nf := fn(a: int, b: int) -> str: \"{a}{b}\"\n";
-    const GF: &str = "fn idt[T](x: T) -> T:\n    return x\nidt := fn(x: int) -> int: x + 1\n";
-    const ST: &str = "struct S:\n    n: int\n";
-    const SF: &str = "struct S:\n    n: int\nfn S(n: int) -> int:\n    return n\n";
-    const SL: &str = "struct S:\n    n: int\nS := fn(n: int) -> int: n * 100\n";
-    const SN: &str = "struct S:\n    n: int\nS := 5\n";
+    const VF: &str = "fn f(a: int, ...rest: int) -> str {\n    return \"{a}\"\n}\nf := fn(a: int, b: int) -> str: \"{a}{b}\"\n";
+    const GF: &str = "fn idt[T](x: T) -> T {\n    return x\n}\nidt := fn(x: int) -> int: x + 1\n";
+    const ST: &str = "struct S {\n    n: int\n}\n";
+    const SF: &str = "struct S {\n    n: int\n}\nfn S(n: int) -> int {\n    return n\n}\n";
+    const SL: &str = "struct S {\n    n: int\n}\nS := fn(n: int) -> int: n * 100\n";
+    const SN: &str = "struct S {\n    n: int\n}\nS := 5\n";
     const LO: &str = "g := fn(a: int, b: int) -> int: a * 10 + b\n";
     const CO: &str = "Y: const int = 5\n";
     const PL: &str = "Y: int = 5\n";
@@ -230,12 +230,12 @@ fn module_export_grid() {
     const DUP: &str = "is already defined";
     const IMP: &str = "is already imported";
     const WF: &str =
-        "fn w(xs: List[int], out: Channel[int]):\n    xs.push(3)\n    out.send(xs.len())\n";
-    const WL: &str = "protocol Zero:\n    fn zero() -> Self\nstruct N:\n    v: int\n\n    fn zero() -> N:\n        return N(v=0)\nfn mk[T: Zero](x: T) -> T:\n    return T.zero()\n";
+        "fn w(xs: List[int], out: Channel[int]) {\n    xs.push(3)\n    out.send(xs.len())\n}\n";
+    const WL: &str = "protocol Zero {\n    fn zero() -> Self\n}\nstruct N {\n    v: int\n\n    fn zero() -> N {\n        return N(v=0)\n    }\n}\nfn mk[T: Zero](x: T) -> T {\n    return T.zero()\n}\n";
     const RE_Y: &str = "cannot reassign 'Y' — it is declared const in module 'lib'";
     let par = |i: &str, c: &str| {
         format!(
-            "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\n{i}\nfn main():\n    xs := [1]\n    out := Channel[int](8)\n    parallel:\n        {c}\n    print(xs)\nmain()\n"
+            "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\n{i}\nfn main() {{\n    xs := [1]\n    out := Channel[int](8)\n    parallel {{\n        {c}\n    }}\n    print(xs)\n}}\nmain()\n"
         )
     };
     let cells: Vec<(&str, String, String, Option<&str>)> = vec![
@@ -259,17 +259,17 @@ fn module_export_grid() {
         // An imported name is bound once in the importer too.
         ("const_from_import_colon_eq", CO.into(), "import Y from lib\nY := 7\nprint(Y)\n".into(), Some(IMP)),
         ("const_from_import_typed_let", CO.into(), "import Y from lib\nY: int = 7\nprint(Y)\n".into(), Some(IMP)),
-        ("const_from_import_fn", CO.into(), "import Y from lib\nfn Y() -> int:\n    return 1\n".into(), Some(IMP)),
+        ("const_from_import_fn", CO.into(), "import Y from lib\nfn Y() -> int {\n    return 1\n}\n".into(), Some(IMP)),
         ("plain_from_import_colon_eq", PL.into(), "import Y from lib\nY := 7\nprint(Y)\n".into(), Some(IMP)),
         ("native_const_from_import_colon_eq", PL.into(), "import PI from std.math\nPI := 3.0\nprint(PI)\n".into(), Some(IMP)),
-        ("const_from_import_inner_shadow", CO.into(), "import Y from lib\nfn g():\n    Y := 3\n    print(Y)\ng()\n".into(), None),
+        ("const_from_import_inner_shadow", CO.into(), "import Y from lib\nfn g() {\n    Y := 3\n    print(Y)\n}\ng()\n".into(), None),
         ("const_from_import_assign", CO.into(), "import Y from lib\nY = 7\n".into(), Some(RE_Y)),
         ("const_from_import_compound", CO.into(), "import Y from lib\nY += 1\n".into(), Some(RE_Y)),
         ("const_list_from_import_extend", "XS: const List[int] = [1]\n".into(), "import XS from lib\nXS += [2]\n".into(), Some("cannot reassign 'XS' — it is declared const in module 'lib'")),
         ("const_qualified_assign", CO.into(), "import lib\nlib.Y = 3\n".into(), Some(RE_Y)),
         ("write_fn_only_qualified_spawn", WF.into(), par("import lib", "spawn lib.w(xs, out)"), None),
         ("write_fn_only_from_spawn_block", WF.into(), par("import w from lib", "spawn: w(xs, out)"), None),
-        ("witness_fn_only_charges", WL.into(), "import lib\nfn g[T: lib.Zero](x: T) -> T:\n    return lib.mk(x)\nh := g\nprint(g(lib.N(v=5)).v)\n".into(), Some("cannot be used as a function value")),
+        ("witness_fn_only_charges", WL.into(), "import lib\nfn g[T: lib.Zero](x: T) -> T {\n    return lib.mk(x)\n}\nh := g\nprint(g(lib.N(v=5)).v)\n".into(), Some("cannot be used as a function value")),
     ];
     let mut wrong = Vec::new();
     for (name, lib, main, want) in &cells {
@@ -295,7 +295,7 @@ fn module_export_grid() {
 fn method_own_param_does_not_collide_with_receiver_param_by_name() {
     // `Box[U].pair[T](t)` is `(U, T)`; the receiver's `T` and the method's `U` must be substituted
     // once, keyed on the declaration, not re-substituted by bare name in a second pass.
-    let src = "struct Box[T]:\n    v: T\n    fn pair[U](self, u: U) -> (T, U):\n        return (self.v, u)\nfn go2[T, U](b: Box[U], t: T) -> (T, T):\n    return b.pair(t)\n";
+    let src = "struct Box[T] {\n    v: T\n    fn pair[U](self, u: U) -> (T, U) {\n        return (self.v, u)\n    }\n}\nfn go2[T, U](b: Box[U], t: T) -> (T, T) {\n    return b.pair(t)\n}\n";
     let errs = check_src(src);
     assert!(
         !errs.is_empty(),
@@ -305,7 +305,7 @@ fn method_own_param_does_not_collide_with_receiver_param_by_name() {
 
 #[test]
 fn fn_value_param_named_like_prelude_map_param_is_accepted() {
-    ok("fn h[U, T](xs: List[U], f: fn(U) -> T) -> List[T]:\n    return xs.map(f)\n");
+    ok("fn h[U, T](xs: List[U], f: fn(U) -> T) -> List[T] {\n    return xs.map(f)\n}\n");
 }
 
 /// Run `(name, src, clean)` cells through `check_entry` (std imports resolve); fail listing every
@@ -344,7 +344,9 @@ fn assert_clean_files_grid(cells: &[(String, String, String, bool)]) {
 fn hook_param_name_grid() {
     let arith = |m: &str, op: &str, p: &str| {
         (
-            format!("    fn {m}(self, {p}: V) -> V:\n        return V(n=self.n + {p}.n)\n"),
+            format!(
+                "    fn {m}(self, {p}: V) -> V {{\n        return V(n=self.n + {p}.n)\n    }}\n"
+            ),
             format!("x := V(1) {op} V(2)\nprint(x.n)\n"),
         )
     };
@@ -359,7 +361,7 @@ fn hook_param_name_grid() {
     for p in ["o", "other"] {
         cells.push((
             "compare".to_string(),
-            format!("    fn eq(self, other: V) -> bool:\n        return self.n == other.n\n    fn compare(self, {p}: V) -> int:\n        return self.n - {p}.n\n"),
+            format!("    fn eq(self, other: V) -> bool {{\n        return self.n == other.n\n    }}\n    fn compare(self, {p}: V) -> int {{\n        return self.n - {p}.n\n    }}\n"),
             "print(V(1) < V(2))\n".to_string(),
             (p == "o").then_some("o"),
         ));
@@ -367,7 +369,9 @@ fn hook_param_name_grid() {
     for (p, bad) in [("i", true), ("k", false)] {
         cells.push((
             "index".to_string(),
-            format!("    fn index(self, {p}: int) -> int:\n        return self.n + {p}\n"),
+            format!(
+                "    fn index(self, {p}: int) -> int {{\n        return self.n + {p}\n    }}\n"
+            ),
             "print(V(3)[2])\n".to_string(),
             bad.then_some("i"),
         ));
@@ -375,7 +379,9 @@ fn hook_param_name_grid() {
     for (p, bad) in [("x", true), ("item", false)] {
         cells.push((
             "contains".to_string(),
-            format!("    fn contains(self, {p}: int) -> bool:\n        return self.n == {p}\n"),
+            format!(
+                "    fn contains(self, {p}: int) -> bool {{\n        return self.n == {p}\n    }}\n"
+            ),
             "print(3 in V(3))\n".to_string(),
             bad.then_some("x"),
         ));
@@ -383,7 +389,7 @@ fn hook_param_name_grid() {
     for (a, bad) in [("a", true), ("r", false)] {
         cells.push((
             "slice".to_string(),
-            format!("    fn slice(self, {a}: Range) -> int:\n        return self.n\n"),
+            format!("    fn slice(self, {a}: Range) -> int {{\n        return self.n\n    }}\n"),
             "print(V(1)[1..2])\n".to_string(),
             bad.then_some("a"),
         ));
@@ -391,7 +397,7 @@ fn hook_param_name_grid() {
     for ((k, v), bad) in [(("i", "val"), true), (("k", "v"), false)] {
         cells.push((
             "set_index".to_string(),
-            format!("    fn index(self, k: int) -> int:\n        return self.n\n    fn set_index(self, {k}: int, {v}: int) -> None:\n        self.n = {v}\n"),
+            format!("    fn index(self, k: int) -> int {{\n        return self.n\n    }}\n    fn set_index(self, {k}: int, {v}: int) -> None {{\n        self.n = {v}\n    }}\n"),
             "v := V(1)\nv[0] = 4\nprint(v.n)\n".to_string(),
             bad.then_some("i"),
         ));
@@ -400,7 +406,7 @@ fn hook_param_name_grid() {
     for p in ["o", "other"] {
         cells.push((
             "eq".to_string(),
-            format!("    fn eq(self, {p}: V) -> bool:\n        return self.n == {p}.n\n"),
+            format!("    fn eq(self, {p}: V) -> bool {{\n        return self.n == {p}.n\n    }}\n"),
             "print(V(1) == V(1))\n".to_string(),
             None,
         ));
@@ -424,7 +430,7 @@ fn hook_param_name_grid() {
             "eq" => ("Eq", "import Eq from std.cmp\n"),
             other => panic!("no protocol for {other}"),
         };
-        let src = format!("{imports}struct V({list}):\n    n: int\n{meth}{use_}");
+        let src = format!("{imports}struct V({list}) {{\n    n: int\n{meth}}}\n{use_}");
         let errs = check_src(&src);
         let msgs: Vec<&str> = errs.iter().map(|e| e.message.as_str()).collect();
         let verdict = match bad {
@@ -451,7 +457,7 @@ fn hook_param_name_grid() {
 /// A local that shadows the imported name is indexed as itself.
 #[test]
 fn fn_turbofish_head_grid() {
-    const LIB: &str = "fn idt[T](x: T) -> T:\n    return x\n";
+    const LIB: &str = "fn idt[T](x: T) -> T {\n    return x\n}\n";
     let uses = |h: &str| {
         [
             ("value", format!("i := {h}[int]\nprint(i(4))\n")),
@@ -460,7 +466,7 @@ fn fn_turbofish_head_grid() {
             (
                 "default",
                 format!(
-                    "fn run(f: fn(int) -> int = {h}[int]) -> int:\n    return f(9)\nprint(run())\n"
+                    "fn run(f: fn(int) -> int = {h}[int]) -> int {{\n    return f(9)\n}}\nprint(run())\n"
                 ),
             ),
         ]
@@ -494,14 +500,14 @@ fn fn_turbofish_head_grid() {
     cells.push((
         "shadowed".to_string(),
         LIB.to_string(),
-        "import idt from lib\nfn k(idt: List[int]) -> int:\n    return idt[0]\nprint(k([7]))\n"
+        "import idt from lib\nfn k(idt: List[int]) -> int {\n    return idt[0]\n}\nprint(k([7]))\n"
             .to_string(),
         true,
     ));
     cells.push((
         "shadowed_module".to_string(),
         LIB.to_string(),
-        "import lib\nstruct S:\n    idt: List[int]\nfn k(lib: S) -> int:\n    return lib.idt[0]\nprint(k(S(idt=[7])))\n"
+        "import lib\nstruct S {\n    idt: List[int]\n}\nfn k(lib: S) -> int {\n    return lib.idt[0]\n}\nprint(k(S(idt=[7])))\n"
             .to_string(),
         true,
     ));
@@ -509,7 +515,10 @@ fn fn_turbofish_head_grid() {
     // A turbofish carries one type argument (`f[int, str]` does not parse), so an imported head's
     // arity error is a two-parameter fn given one.
     let errs = check_files(&[
-        ("lib.chz", "fn two[A, B](a: A, b: B) -> A:\n    return a\n"),
+        (
+            "lib.chz",
+            "fn two[A, B](a: A, b: B) -> A {\n    return a\n}\n",
+        ),
         ("main.chz", "import two from lib\ni := two[int]\n"),
     ]);
     assert!(
@@ -524,8 +533,8 @@ fn method_type_param_capture_grid() {
     // A generic method's own type params and the receiver's type args are substituted with ONE
     // map (`instantiate_method`), so a caller param named like the method's never collapses into
     // it. Receivers x binding (arg, turbofish, hint) x caller names (disjoint, equal, swapped).
-    const BOX: &str = "struct Box[T]:\n    v: T\n    fn pair[U](self, u: U) -> (T, U):\n        return (self.v, u)\n";
-    const ENU: &str = "enum E[T]:\n    A(T)\n    fn pair[U](self, u: U) -> (T, U):\n        match self:\n            E.A(v): return (v, u)\n";
+    const BOX: &str = "struct Box[T] {\n    v: T\n    fn pair[U](self, u: U) -> (T, U) {\n        return (self.v, u)\n    }\n}\n";
+    const ENU: &str = "enum E[T] {\n    A(T)\n    fn pair[U](self, u: U) -> (T, U) {\n        match self {\n            E.A(v) { return (v, u) }\n        }\n    }\n}\n";
     let recvs = [
         ("struct", BOX, "Box[Q]", "(Q, P)"),
         ("enum", ENU, "E[Q]", "(Q, P)"),
@@ -535,7 +544,7 @@ fn method_type_param_capture_grid() {
         for (p, q) in [("A", "B"), ("T", "U"), ("U", "T")] {
             let ty = ty.replace('Q', q);
             let want = want.replace('Q', q).replace('P', p);
-            let head = format!("{decl}fn go[{p}, {q}](b: {ty}, t: {p}) -> {want}:\n");
+            let head = format!("{decl}fn go[{p}, {q}](b: {ty}, t: {p}) -> {want} {{\n");
             let bodies = [
                 ("arg", "    return b.pair(t)\n".to_string()),
                 ("turbofish", format!("    return b.pair[{p}](t)\n")),
@@ -544,12 +553,12 @@ fn method_type_param_capture_grid() {
             for (bname, body) in bodies {
                 cells.push((
                     format!("{rname}_{p}{q}_{bname}"),
-                    format!("{head}{body}"),
+                    format!("{head}{body}}}\n"),
                     true,
                 ));
             }
             let bad = format!(
-                "{decl}fn go[{p}, {q}](b: {ty}, t: {p}) -> ({p}, {p}):\n    return b.pair(t)\n"
+                "{decl}fn go[{p}, {q}](b: {ty}, t: {p}) -> ({p}, {p}) {{\n    return b.pair(t)\n}}\n"
             );
             cells.push((format!("{rname}_{p}{q}_wrong_return"), bad, false));
         }
@@ -557,27 +566,27 @@ fn method_type_param_capture_grid() {
     let natives = [
         (
             "list_map",
-            "fn h[U, T](xs: List[U], f: fn(U) -> T) -> List[T]:\n    return xs.map(f)\n",
+            "fn h[U, T](xs: List[U], f: fn(U) -> T) -> List[T] {\n    return xs.map(f)\n}\n",
             true,
         ),
         (
             "list_fold",
-            "fn h[U, T](xs: List[U], init: T, f: fn(T, U) -> T) -> T:\n    return xs.fold(init, f)\n",
+            "fn h[U, T](xs: List[U], init: T, f: fn(T, U) -> T) -> T {\n    return xs.fold(init, f)\n}\n",
             true,
         ),
         (
             "list_sort_by_key",
-            "fn s[K](xs: List[K], f: fn(K) -> int):\n    xs.sort_by_key(f)\n",
+            "fn s[K](xs: List[K], f: fn(K) -> int) {\n    xs.sort_by_key(f)\n}\n",
             true,
         ),
         (
             "rwshared_fold",
-            "import std.concurrency\nimport ConcurrentList from std.concurrency.collection\nfn g[R](s: ConcurrentList[R]) -> int:\n    return s.fold(0, fn(a: int, x: R) -> int: a + 1)\n",
+            "import std.concurrency\nimport ConcurrentList from std.concurrency.collection\nfn g[R](s: ConcurrentList[R]) -> int {\n    return s.fold(0, fn(a: int, x: R) -> int: a + 1)\n}\n",
             true,
         ),
         (
             "list_map_wrong_return",
-            "fn h[U, T](xs: List[U], f: fn(U) -> T) -> List[U]:\n    return xs.map(f)\n",
+            "fn h[U, T](xs: List[U], f: fn(U) -> T) -> List[U] {\n    return xs.map(f)\n}\n",
             false,
         ),
     ];
@@ -593,33 +602,33 @@ fn fn_value_slot_grid() {
     // certain to hold one fn fills defaults and packs a variadic exactly like a direct call. Shapes x
     // bindings (top-level, from-import, m.f, nested fn, turbofish) x calls (positional, omitted,
     // keyword).
-    const WD: &str = "protocol Zero:\n    fn zero() -> Self\nstruct N:\n    v: int\n\n    fn zero() -> N:\n        return N(v=0)\n";
-    const WF: &str = "fn v[T: Zero](x: T) -> T:\n    return T.zero()\n";
+    const WD: &str = "protocol Zero {\n    fn zero() -> Self\n}\nstruct N {\n    v: int\n\n    fn zero() -> N {\n        return N(v=0)\n    }\n}\n";
+    const WF: &str = "fn v[T: Zero](x: T) -> T {\n    return T.zero()\n}\n";
     let wl = format!("{WD}{WF}");
     let shapes: [(&str, &str, [&str; 3]); 5] = [
         (
             "d",
-            "fn v(a: int, b: int = 10) -> int:\n    return a * 100 + b\n",
+            "fn v(a: int, b: int = 10) -> int {\n    return a * 100 + b\n}\n",
             ["w(1, 2)", "w(1)", "w(b=5, a=1)"],
         ),
         (
             "v",
-            "fn v(a: int, ...rest: int) -> int:\n    return a * 100 + rest.len()\n",
+            "fn v(a: int, ...rest: int) -> int {\n    return a * 100 + rest.len()\n}\n",
             ["w(1, 2, 3)", "w(1)", "w(a=1)"],
         ),
         (
             "dv",
-            "fn v(a: int, b: int = 10, ...rest: int) -> int:\n    return a * 100 + b + rest.len()\n",
+            "fn v(a: int, b: int = 10, ...rest: int) -> int {\n    return a * 100 + b + rest.len()\n}\n",
             ["w(1, 2, 3)", "w(1)", "w(1, b=5)"],
         ),
         (
             "vk",
-            "fn v(...xs: int, tail: int = 3) -> int:\n    return xs.len() * 100 + tail\n",
+            "fn v(...xs: int, tail: int = 3) -> int {\n    return xs.len() * 100 + tail\n}\n",
             ["w(1, 2)", "w()", "w(1, tail=9)"],
         ),
         (
             "dd",
-            "fn v(a: int = 1, b: int = 2) -> int:\n    return a * 10 + b\n",
+            "fn v(a: int = 1, b: int = 2) -> int {\n    return a * 10 + b\n}\n",
             ["w(1)", "w()", "w(b=5)"],
         ),
     ];
@@ -653,7 +662,7 @@ fn fn_value_slot_grid() {
                     "nested",
                     String::new(),
                     format!(
-                        "fn outer():\n{}    w := v\n    print({call})\nouter()\n",
+                        "fn outer() {{\n{}    w := v\n    print({call})\n}}\nouter()\n",
                         indent(shape)
                     ),
                 ),
@@ -684,24 +693,24 @@ fn fn_value_slot_grid() {
         (
             "nested",
             String::new(),
-            format!("{WD}fn outer():\n{}    w := v\nouter()\n", indent(WF)),
+            format!("{WD}fn outer() {{\n{}    w := v\n}}\nouter()\n", indent(WF)),
         ),
     ];
     for (bname, lib, main) in witness {
         cells.push((format!("w_{bname}"), lib, main, false));
     }
     // An alias waits on its source: a write to EITHER name voids a keyword call through the alias.
-    const VU: &str = "    fn v(a: int, b: int = 10) -> int:\n        return a * 100 + b\n    fn u(b: int, a: int = 10) -> int:\n        return a * 100 + b\n";
+    const VU: &str = "    fn v(a: int, b: int = 10) -> int {\n        return a * 100 + b\n    }\n    fn u(b: int, a: int = 10) -> int {\n        return a * 100 + b\n    }\n";
     cells.push((
         "ambiguous_alias_loop".to_string(),
         String::new(),
-        format!("fn outer():\n{VU}    for _i in 0..2:\n        w := v\n        print(w(b=5, a=1))\n        v = u\nouter()\n"),
+        format!("fn outer() {{\n{VU}    for _i in 0..2 {{\n        w := v\n        print(w(b=5, a=1))\n        v = u\n    }}\n}}\nouter()\n"),
         false,
     ));
     cells.push((
         "ambiguous_alias_inner".to_string(),
         String::new(),
-        format!("fn outer():\n{VU}    w := v\n    if true:\n        z := w\n        print(z(b=5, a=1))\n    w = u\nouter()\n"),
+        format!("fn outer() {{\n{VU}    w := v\n    if true {{\n        z := w\n        print(z(b=5, a=1))\n    }}\n    w = u\n}}\nouter()\n"),
         false,
     ));
     assert_clean_files_grid(&cells);
@@ -709,21 +718,21 @@ fn fn_value_slot_grid() {
 
 #[test]
 fn default_reads_enclosing_scope_not_same_named_param() {
-    ok_desugared("k := 1\nfn f(k: int = k) -> int:\n    return k\nprint(f())\n");
+    ok_desugared("k := 1\nfn f(k: int = k) -> int {\n    return k\n}\nprint(f())\n");
 }
 
 /// TICKET-201: the field that owns a default is not a struct-body binder of it, so `k: int = k`
 /// reads module `k` (CPython dataclass: `1`).
 #[test]
 fn n3_default_owner_is_not_its_own_class_body_binder() {
-    ok_desugared("k := 1\nstruct S:\n    k: int = k\nprint(S().k)\n");
+    ok_desugared("k := 1\nstruct S {\n    k: int = k\n}\nprint(S().k)\n");
 }
 
 /// TICKET-201: a default runs in module scope, so an earlier parameter is not bound there.
 #[test]
 fn n3_default_param_reference_is_an_unknown_name() {
     rejects_desugared(
-        "fn f(a: int, b: int = a) -> int:\n    return b\n",
+        "fn f(a: int, b: int = a) -> int {\n    return b\n}\n",
         "unknown name 'a'",
     );
 }
@@ -731,7 +740,7 @@ fn n3_default_param_reference_is_an_unknown_name() {
 /// TICKET-201: a default naming an earlier parameter reads the module binding of that name.
 #[test]
 fn n3_default_reads_the_global_not_the_param() {
-    ok_desugared("a := 100\nfn f(a: int, b: int = a) -> int:\n    return b\nprint(f(1))\n");
+    ok_desugared("a := 100\nfn f(a: int, b: int = a) -> int {\n    return b\n}\nprint(f(1))\n");
 }
 
 /// TICKET-201: CPython evaluates a default in the class body, where an earlier field or method
@@ -739,11 +748,11 @@ fn n3_default_reads_the_global_not_the_param() {
 #[test]
 fn n3_default_reading_a_class_body_binder_is_declined() {
     rejects_desugared(
-        "a := 100\nstruct S:\n    a: int = 1\n    b: int = a\nprint(S().b)\n",
+        "a := 100\nstruct S {\n    a: int = 1\n    b: int = a\n}\nprint(S().b)\n",
         "is bound in the body of 'S'",
     );
     rejects_desugared(
-        "a := 100\nstruct S:\n    a: int = 1\n    fn m(self, x: int = a) -> int:\n        return x\nprint(S().m())\n",
+        "a := 100\nstruct S {\n    a: int = 1\n    fn m(self, x: int = a) -> int {\n        return x\n    }\n}\nprint(S().m())\n",
         "is bound in the body of 'S'",
     );
 }
@@ -756,8 +765,9 @@ fn n3_field_default_naming_self_reports_no_fill_error() {
         "    n: int = Self.mk()\n    m: int = 2\n",
         "    m: int = 2\n    n: int = Self.mk()\n",
     ] {
-        let src =
-            format!("struct A:\n{fields}    fn mk() -> int:\n        return 41\nprint(A())\n");
+        let src = format!(
+            "struct A {{\n{fields}    fn mk() -> int {{\n        return 41\n    }}\n}}\nprint(A())\n"
+        );
         let errs = check_desugared(&src);
         // Exactly one: the default is typed at its declaration and again inlined at `A()`, and the
         // same diagnostic at the same span is one finding (`finish_diags`).
@@ -776,7 +786,7 @@ fn n3_field_default_naming_self_reports_no_fill_error() {
 #[test]
 fn bound_type_arg_abstract_mismatch_rejected() {
     rejects(
-        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I(Conv[str]):\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nfn need[S, B: Conv[S]](u: B, s: S) -> S:\n    return u.conv()\nfn go[X, Y: Conv[str]](y: Y, x: X) -> X:\n    return need(y, x)\nprint(go(I(n=1), 5) + 1)\n",
+        "protocol Conv[S] {\n    fn conv(self) -> S\n}\nstruct I(Conv[str]) {\n    n: int\n    fn conv(self) -> str {\n        return \"i{self.n}\"\n    }\n}\nfn need[S, B: Conv[S]](u: B, s: S) -> S {\n    return u.conv()\n}\nfn go[X, Y: Conv[str]](y: Y, x: X) -> X {\n    return need(y, x)\n}\nprint(go(I(n=1), 5) + 1)\n",
         "does not satisfy Conv[",
     );
 }
@@ -787,7 +797,7 @@ fn bound_type_arg_abstract_mismatch_rejected() {
 /// cell is collected so a single run names all of them.
 #[test]
 fn bound_type_arg_grid() {
-    const H: &str = "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I(Conv[str]):\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nstruct J(Conv[int]):\n    n: int\n    fn conv(self) -> int:\n        return 7\n";
+    const H: &str = "protocol Conv[S] {\n    fn conv(self) -> S\n}\nstruct I(Conv[str]) {\n    n: int\n    fn conv(self) -> str {\n        return \"i{self.n}\"\n    }\n}\nstruct J(Conv[int]) {\n    n: int\n    fn conv(self) -> int {\n        return 7\n    }\n}\n";
     let mut wrong: Vec<String> = Vec::new();
     let mut cell = |name: String, src: String, yes: bool, needle: &str| {
         let errs: Vec<String> = check_src(&src)
@@ -827,37 +837,37 @@ fn bound_type_arg_grid() {
     let sites: [(&str, &str, &str); 7] = [
         (
             "fn_call",
-            "fn need[S, B: Conv[S]](u: B, s: S) -> S:\n    return u.conv()\n",
+            "fn need[S, B: Conv[S]](u: B, s: S) -> S {\n    return u.conv()\n}\n",
             "need(y, x)",
         ),
         (
             "fn_where",
-            "fn need[S, B](u: B, s: S) -> S where B: Conv[S]:\n    return u.conv()\n",
+            "fn need[S, B](u: B, s: S) -> S where B: Conv[S] {\n    return u.conv()\n}\n",
             "need(y, x)",
         ),
         (
             "static_call",
-            "struct M:\n    n: int\n    fn mk[S, B: Conv[S]](u: B, s: S) -> S:\n        return u.conv()\n",
+            "struct M {\n    n: int\n    fn mk[S, B: Conv[S]](u: B, s: S) -> S {\n        return u.conv()\n    }\n}\n",
             "M.mk(y, x)",
         ),
         (
             "struct_ctor",
-            "struct W[S, B: Conv[S]]:\n    s: S\n    b: B\n",
+            "struct W[S, B: Conv[S]] {\n    s: S\n    b: B\n}\n",
             "W(s=x, b=y).s",
         ),
         (
             "method_own",
-            "struct Bx:\n    n: int\n    fn pick[S, B: Conv[S]](self, u: B, s: S) -> S:\n        return u.conv()\n",
+            "struct Bx {\n    n: int\n    fn pick[S, B: Conv[S]](self, u: B, s: S) -> S {\n        return u.conv()\n    }\n}\n",
             "Bx(n=0).pick(y, x)",
         ),
         (
             "method_recv",
-            "struct Box[S]:\n    v: S\n    fn pick[B: Conv[S]](self, u: B) -> S:\n        return u.conv()\n",
+            "struct Box[S] {\n    v: S\n    fn pick[B: Conv[S]](self, u: B) -> S {\n        return u.conv()\n    }\n}\n",
             "Box(v=x).pick(y)",
         ),
         (
             "method_where",
-            "struct Box[S]:\n    v: S\n    fn pick[B](self, u: B) -> S where B: Conv[S]:\n        return u.conv()\n",
+            "struct Box[S] {\n    v: S\n    fn pick[B](self, u: B) -> S where B: Conv[S] {\n        return u.conv()\n    }\n}\n",
             "Box(v=x).pick(y)",
         ),
     ];
@@ -865,14 +875,14 @@ fn bound_type_arg_grid() {
         for (arg, sig, yes) in callers {
             cell(
                 format!("{site} x {arg}"),
-                format!("{H}{decls}{sig}:\n    return {call}\n"),
+                format!("{H}{decls}{sig} {{\n    return {call}\n}}\n"),
                 yes,
                 "does not satisfy Conv",
             );
         }
     }
     // Conditional conformance: `Box[S]` provides `Show` only where `S: Conv[str]`.
-    let cond = "protocol Show:\n    fn show(self) -> str\nstruct Box[S](Show):\n    v: S\n    fn show(self) -> str where S: Conv[str]:\n        return self.v.conv()\nfn sh[A: Show](a: A) -> str:\n    return a.show()\n";
+    let cond = "protocol Show {\n    fn show(self) -> str\n}\nstruct Box[S](Show) {\n    v: S\n    fn show(self) -> str where S: Conv[str] {\n        return self.v.conv()\n    }\n}\nfn sh[A: Show](a: A) -> str {\n    return a.show()\n}\n";
     for (arg, sig, yes) in [
         ("concrete_ok", "fn go(y: I) -> str", true),
         ("concrete_mismatch", "fn go(y: J) -> str", false),
@@ -883,22 +893,22 @@ fn bound_type_arg_grid() {
     ] {
         cell(
             format!("cond_conf x {arg}"),
-            format!("{H}{cond}{sig}:\n    return sh(Box(v=y))\n"),
+            format!("{H}{cond}{sig} {{\n    return sh(Box(v=y))\n}}\n"),
             yes,
             "does not satisfy Show",
         );
     }
     // A type annotation applies the bound with the annotation's args.
-    let w = "struct W[S, B: Conv[S]]:\n    s: S\n    b: B\n";
+    let w = "struct W[S, B: Conv[S]] {\n    s: S\n    b: B\n}\n";
     cell(
         "annotation x W[str, I]".into(),
-        format!("{H}{w}fn g(w: W[str, I]) -> str:\n    return w.s\n"),
+        format!("{H}{w}fn g(w: W[str, I]) -> str {{\n    return w.s\n}}\n"),
         true,
         "",
     );
     cell(
         "annotation x W[int, I]".into(),
-        format!("{H}{w}fn f(w: W[int, I]) -> int:\n    return w.s\n"),
+        format!("{H}{w}fn f(w: W[int, I]) -> int {{\n    return w.s\n}}\n"),
         false,
         "does not satisfy Conv",
     );
@@ -906,13 +916,13 @@ fn bound_type_arg_grid() {
     cell(
         "ctor_shadow".into(),
         format!(
-            "{H}struct K(Conv[I]):\n    n: int\n    fn conv(self) -> I:\n        return I(n=4)\nstruct W2[B: Conv[I]]:\n    b: B\nfn go[I](k: K, i: I) -> int:\n    return W2(b=k).b.conv().n\n"
+            "{H}struct K(Conv[I]) {{\n    n: int\n    fn conv(self) -> I {{\n        return I(n=4)\n    }}\n}}\nstruct W2[B: Conv[I]] {{\n    b: B\n}}\nfn go[I](k: K, i: I) -> int {{\n    return W2(b=k).b.conv().n\n}}\n"
         ),
         true,
         "",
     );
     // The bound reaches `Conv` only through a protocol embed line.
-    let need = "fn need[S, B: Conv[S]](u: B, s: S) -> S:\n    return u.conv()\n";
+    let need = "fn need[S, B: Conv[S]](u: B, s: S) -> S {\n    return u.conv()\n}\n";
     #[allow(clippy::type_complexity)]
     let embed_rows: [(&str, &str, &[(&str, &str, bool)]); 3] = [
         (
@@ -941,7 +951,7 @@ fn bound_type_arg_grid() {
         ),
         (
             "embed_concrete",
-            "struct T:\n    n: int\nprotocol PT(Conv[T])\n",
+            "struct T {\n    n: int\n}\nprotocol PT(Conv[T])\n",
             &[
                 ("concrete_ok", "fn go[Y: PT](y: Y, x: T) -> T", true),
                 ("param_same_name", "fn go[T, Y: PT](y: Y, x: T) -> T", false),
@@ -968,15 +978,15 @@ fn bound_type_arg_grid() {
         for &(arg, sig, yes) in sigs {
             cell(
                 format!("{row} x {arg}"),
-                format!("{H}{decls}{need}{sig}:\n    return need(y, x)\n"),
+                format!("{H}{decls}{need}{sig} {{\n    return need(y, x)\n}}\n"),
                 yes,
                 "does not satisfy Conv",
             );
         }
     }
     // A static protocol requirement called through the bounded param.
-    let mk = "protocol Mk[S]:\n    fn mk(s: S) -> Self\nstruct P(Mk[str]):\n    n: int\n    fn mk(s: str) -> P:\n        return P(n=1)\nstruct Q(Mk[int]):\n    n: int\n    fn mk(s: int) -> Q:\n        return Q(n=2)\n";
-    let need_mk = "fn need[S, B: Mk[S]](y: B, s: S) -> B:\n    return B.mk(s)\n";
+    let mk = "protocol Mk[S] {\n    fn mk(s: S) -> Self\n}\nstruct P(Mk[str]) {\n    n: int\n    fn mk(s: str) -> P {\n        return P(n=1)\n    }\n}\nstruct Q(Mk[int]) {\n    n: int\n    fn mk(s: int) -> Q {\n        return Q(n=2)\n    }\n}\n";
+    let need_mk = "fn need[S, B: Mk[S]](y: B, s: S) -> B {\n    return B.mk(s)\n}\n";
     for (arg, sig, yes) in [
         ("concrete_ok", "fn go(y: P, x: str) -> P", true),
         ("concrete_mismatch", "fn go(y: Q, x: str) -> Q", false),
@@ -999,7 +1009,7 @@ fn bound_type_arg_grid() {
     ] {
         cell(
             format!("witness_static x {arg}"),
-            format!("{H}{mk}{need_mk}{sig}:\n    return need(y, x)\n"),
+            format!("{H}{mk}{need_mk}{sig} {{\n    return need(y, x)\n}}\n"),
             yes,
             "does not satisfy Mk",
         );
@@ -1007,48 +1017,48 @@ fn bound_type_arg_grid() {
     // The in-scope bound read by a witness call in the body.
     cell(
         "witness_body x param_matching".into(),
-        format!("{H}{mk}fn go[X, Y: Mk[X]](y: Y, x: X) -> Y:\n    return Y.mk(x)\n"),
+        format!("{H}{mk}fn go[X, Y: Mk[X]](y: Y, x: X) -> Y {{\n    return Y.mk(x)\n}}\n"),
         true,
         "",
     );
     cell(
         "witness_body x param_mismatch".into(),
-        format!("{H}{mk}fn go[X, Y: Mk[str]](y: Y, x: X) -> Y:\n    return Y.mk(x)\n"),
+        format!("{H}{mk}fn go[X, Y: Mk[str]](y: Y, x: X) -> Y {{\n    return Y.mk(x)\n}}\n"),
         false,
         "expected str, found X",
     );
     // A generic struct's static method with a receiver-param bound.
-    let bs = "struct Bs[S]:\n    v: S\n    fn mk[B: Conv[S]](u: B, s: S) -> S:\n        return u.conv()\n";
+    let bs = "struct Bs[S] {\n    v: S\n    fn mk[B: Conv[S]](u: B, s: S) -> S {\n        return u.conv()\n    }\n}\n";
     for (arg, sig, yes) in callers {
         cell(
             format!("static_recv x {arg}"),
-            format!("{H}{bs}{sig}:\n    return Bs.mk(y, x)\n"),
+            format!("{H}{bs}{sig} {{\n    return Bs.mk(y, x)\n}}\n"),
             yes,
             "does not satisfy Conv",
         );
     }
     // `S` is never inferred: the verdict must not depend on the caller's spelling.
-    let by = "struct By[S]:\n    v: S\n    fn mk[B: Conv[S]](u: B) -> int:\n        return 1\n";
+    let by = "struct By[S] {\n    v: S\n    fn mk[B: Conv[S]](u: B) -> int {\n        return 1\n    }\n}\n";
     for (arg, sig) in [
         ("caller_S", "fn go[S, Y: Conv[S]](y: Y) -> int"),
         ("caller_X", "fn go[X, Y: Conv[X]](y: Y) -> int"),
     ] {
         cell(
             format!("static_uninf x {arg}"),
-            format!("{H}{by}{sig}:\n    return By.mk(y)\n"),
+            format!("{H}{by}{sig} {{\n    return By.mk(y)\n}}\n"),
             true,
             "",
         );
     }
     cell(
         "static_turbo x str".into(),
-        format!("{H}{by}fn go[Y: Conv[str]](y: Y) -> int:\n    return By[str].mk(y)\n"),
+        format!("{H}{by}fn go[Y: Conv[str]](y: Y) -> int {{\n    return By[str].mk(y)\n}}\n"),
         true,
         "",
     );
     cell(
         "static_turbo x int".into(),
-        format!("{H}{by}fn go[Y: Conv[str]](y: Y) -> int:\n    return By[int].mk(y)\n"),
+        format!("{H}{by}fn go[Y: Conv[str]](y: Y) -> int {{\n    return By[int].mk(y)\n}}\n"),
         false,
         "does not satisfy Conv",
     );
@@ -1057,11 +1067,11 @@ fn bound_type_arg_grid() {
     let swap_hosts = [
         (
             "struct",
-            "struct P[A, B]:\n    a: A\n    fn m(self, b: B) -> B where A: Conv[B]:\n        return b\n",
+            "struct P[A, B] {\n    a: A\n    fn m(self, b: B) -> B where A: Conv[B] {\n        return b\n    }\n}\n",
         ),
         (
             "enum",
-            "enum P[A, B]:\n    V(A)\n    fn m(self, b: B) -> B where A: Conv[B]:\n        return b\n",
+            "enum P[A, B] {\n    V(A)\n    fn m(self, b: B) -> B where A: Conv[B] {\n        return b\n    }\n}\n",
         ),
     ];
     for (host, decl) in swap_hosts {
@@ -1079,7 +1089,7 @@ fn bound_type_arg_grid() {
         ] {
             cell(
                 format!("method_where_swap_{host} x {arg}"),
-                format!("{H}{decl}{sig}:\n    return p.m(a)\n"),
+                format!("{H}{decl}{sig} {{\n    return p.m(a)\n}}\n"),
                 yes,
                 "does not satisfy Conv",
             );
@@ -1088,7 +1098,7 @@ fn bound_type_arg_grid() {
     // An embed arg may name a protocol declared later.
     cell(
         "embed_forward".into(),
-        "protocol Conv[S]:\n    fn conv(self) -> S\nprotocol PE(Conv[B])\nprotocol B:\n    fn b(self) -> int\nstruct Z(B):\n    n: int\n    fn b(self) -> int:\n        return self.n\nstruct Y(Conv[B]):\n    n: int\n    fn conv(self) -> B:\n        return Z(n=3)\nfn use_it[T: PE](t: T) -> int:\n    return t.conv().b()\nprint(use_it(Y(n=0)))\n".into(),
+        "protocol Conv[S] {\n    fn conv(self) -> S\n}\nprotocol PE(Conv[B])\nprotocol B {\n    fn b(self) -> int\n}\nstruct Z(B) {\n    n: int\n    fn b(self) -> int {\n        return self.n\n    }\n}\nstruct Y(Conv[B]) {\n    n: int\n    fn conv(self) -> B {\n        return Z(n=3)\n    }\n}\nfn use_it[T: PE](t: T) -> int {\n    return t.conv().b()\n}\nprint(use_it(Y(n=0)))\n".into(),
         true,
         "",
     );
@@ -1105,7 +1115,7 @@ fn bound_type_arg_grid() {
 #[test]
 fn method_bound_reads_the_receiver_arg_ok() {
     ok(
-        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I(Conv[str]):\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nstruct Box[T]:\n    v: T\n    fn pick[U: Conv[T]](self, u: U) -> T:\n        return u.conv()\nprint(Box(v=\"s\").pick(I(n=3)).upper())\n",
+        "protocol Conv[S] {\n    fn conv(self) -> S\n}\nstruct I(Conv[str]) {\n    n: int\n    fn conv(self) -> str {\n        return \"i{self.n}\"\n    }\n}\nstruct Box[T] {\n    v: T\n    fn pick[U: Conv[T]](self, u: U) -> T {\n        return u.conv()\n    }\n}\nprint(Box(v=\"s\").pick(I(n=3)).upper())\n",
     );
 }
 
@@ -1114,7 +1124,7 @@ fn method_bound_reads_the_receiver_arg_ok() {
 #[test]
 fn method_bound_receiver_param_not_captured_rejected() {
     rejects(
-        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I(Conv[str]):\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nstruct Box[T]:\n    v: T\n    fn pick[U: Conv[T]](self, u: U) -> T:\n        return u.conv()\nfn go[T](b: Box[int], u: I, t: T) -> int:\n    return b.pick(u)\nprint(go(Box(v=1), I(n=3), 0) + 1)\n",
+        "protocol Conv[S] {\n    fn conv(self) -> S\n}\nstruct I(Conv[str]) {\n    n: int\n    fn conv(self) -> str {\n        return \"i{self.n}\"\n    }\n}\nstruct Box[T] {\n    v: T\n    fn pick[U: Conv[T]](self, u: U) -> T {\n        return u.conv()\n    }\n}\nfn go[T](b: Box[int], u: I, t: T) -> int {\n    return b.pick(u)\n}\nprint(go(Box(v=1), I(n=3), 0) + 1)\n",
         "does not satisfy Conv",
     );
 }
@@ -1124,7 +1134,7 @@ fn method_bound_receiver_param_not_captured_rejected() {
 #[test]
 fn bound_on_forwarded_param_by_identity_rejected() {
     rejects(
-        "protocol Conv[S]:\n    fn conv(self) -> S\nstruct I(Conv[str]):\n    n: int\n    fn conv(self) -> str:\n        return \"i{self.n}\"\nfn pick[A, B: Conv[A]](v: A, u: B) -> A:\n    return u.conv()\nfn go[T: Conv[str]](t: T) -> T:\n    return pick(t, t)\nr := go(I(n=3))\nprint(r)\n",
+        "protocol Conv[S] {\n    fn conv(self) -> S\n}\nstruct I(Conv[str]) {\n    n: int\n    fn conv(self) -> str {\n        return \"i{self.n}\"\n    }\n}\nfn pick[A, B: Conv[A]](v: A, u: B) -> A {\n    return u.conv()\n}\nfn go[T: Conv[str]](t: T) -> T {\n    return pick(t, t)\n}\nr := go(I(n=3))\nprint(r)\n",
         "does not satisfy Conv[",
     );
 }
@@ -1132,7 +1142,7 @@ fn bound_on_forwarded_param_by_identity_rejected() {
 #[test]
 fn multi_arg_turbofish_is_a_value() {
     ok(
-        "fn pair[A, B](a: A, b: B) -> (A, B):\n    return (a, b)\np := pair[str, int]\nprint(p(\"a\", 1))\n",
+        "fn pair[A, B](a: A, b: B) -> (A, B) {\n    return (a, b)\n}\np := pair[str, int]\nprint(p(\"a\", 1))\n",
     );
 }
 
@@ -1140,7 +1150,7 @@ fn multi_arg_turbofish_is_a_value() {
 #[test]
 fn executor_accepts_a_worker_limit() {
     entry_ok(
-        "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(2)\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main() {\n    ex := Executor.new(2)\n    ex.shutdown()\n}\nmain()\n",
     );
 }
 
@@ -1162,7 +1172,7 @@ fn executor_rejects_a_bad_worker_limit() {
 #[test]
 fn instance_method_called_through_type_path() {
     ok(
-        "struct P:\n    n: int\n    fn get(self) -> int:\n        return self.n\nprint(P.get(P(1)))\n",
+        "struct P {\n    n: int\n    fn get(self) -> int {\n        return self.n\n    }\n}\nprint(P.get(P(1)))\n",
     );
 }
 
@@ -1184,13 +1194,13 @@ fn unknown_type_head_reports_one_error() {
 
 #[test]
 fn native_math_abs_is_a_num_generic_value() {
-    entry_ok("import std.math\nfn main():\n    print([-1, 2].map(math.abs))\n");
+    entry_ok("import std.math\nfn main() {\n    print([-1, 2].map(math.abs))\n}\n");
 }
 
 /// TICKET-214 grid: native module fns (math.abs, math.sign, json.decode) x position x type arg, plus Num satisfaction and the operators a T: Num body gets.
 #[test]
 fn native_fn_and_num_protocol_grid() {
-    let num_struct = "import Num from std.ops\nstruct S:\n    v: int\n    fn add(self, other: S) -> S:\n        return S(self.v + other.v)\n    fn sub(self, other: S) -> S:\n        return S(self.v - other.v)\n    fn mul(self, other: S) -> S:\n        return S(self.v * other.v)\n    fn div(self, other: S) -> S:\n        return S(self.v / other.v)\n    fn mod(self, other: S) -> S:\n        return S(self.v % other.v)\n    fn neg(self) -> S:\n        return S(-self.v)\n    fn compare(self, other: S) -> int:\n        return self.v - other.v\n    fn eq(self, other: S) -> bool:\n        return self.v == other.v\nfn twice[T: Num](x: T) -> T:\n    return x + x\nprint(twice(S(2)).v)";
+    let num_struct = "import Num from std.ops\nstruct S {\n    v: int\n    fn add(self, other: S) -> S {\n        return S(self.v + other.v)\n    }\n    fn sub(self, other: S) -> S {\n        return S(self.v - other.v)\n    }\n    fn mul(self, other: S) -> S {\n        return S(self.v * other.v)\n    }\n    fn div(self, other: S) -> S {\n        return S(self.v / other.v)\n    }\n    fn mod(self, other: S) -> S {\n        return S(self.v % other.v)\n    }\n    fn neg(self) -> S {\n        return S(-self.v)\n    }\n    fn compare(self, other: S) -> int {\n        return self.v - other.v\n    }\n    fn eq(self, other: S) -> bool {\n        return self.v == other.v\n    }\n}\nfn twice[T: Num](x: T) -> T {\n    return x + x\n}\nprint(twice(S(2)).v)";
     let cells: &[(&str, &str, Option<&str>)] = &[
         ("call_int", "print(math.abs(-3), math.sign(-3))", None),
         ("call_float", "print(math.abs(-2.5), math.sign(-2.5))", None),
@@ -1248,12 +1258,12 @@ fn native_fn_and_num_protocol_grid() {
         ),
         (
             "caller_param",
-            "import Num from std.ops\nfn app[U: Num](x: U) -> U:\n    f: fn(U) -> U = math.abs\n    return f(x)\nprint(app(-4), app(-1.5))",
+            "import Num from std.ops\nfn app[U: Num](x: U) -> U {\n    f: fn(U) -> U = math.abs\n    return f(x)\n}\nprint(app(-4), app(-1.5))",
             None,
         ),
         (
             "spawn_capture",
-            "fn main():\n    g := math.abs[int]\n    parallel:\n        spawn:\n            print(g(-4))\nmain()",
+            "fn main() {\n    g := math.abs[int]\n    parallel {\n        spawn {\n            print(g(-4))\n        }\n    }\n}\nmain()",
             None,
         ),
         (
@@ -1278,17 +1288,17 @@ fn native_fn_and_num_protocol_grid() {
         ),
         (
             "num_int",
-            "import Num from std.ops\nfn twice[T: Num](x: T) -> T:\n    return x + x\nprint(twice(2), twice(2.5))",
+            "import Num from std.ops\nfn twice[T: Num](x: T) -> T {\n    return x + x\n}\nprint(twice(2), twice(2.5))",
             None,
         ),
         (
             "num_str",
-            "import Num from std.ops\nfn twice[T: Num](x: T) -> T:\n    return x + x\nprint(twice(\"a\"))",
+            "import Num from std.ops\nfn twice[T: Num](x: T) -> T {\n    return x + x\n}\nprint(twice(\"a\"))",
             Some("type str does not satisfy Num"),
         ),
         (
             "num_bool",
-            "import Num from std.ops\nfn twice[T: Num](x: T) -> T:\n    return x\nprint(twice(true))",
+            "import Num from std.ops\nfn twice[T: Num](x: T) -> T {\n    return x\n}\nprint(twice(true))",
             Some("type bool does not satisfy Num"),
         ),
         (
@@ -1298,27 +1308,27 @@ fn native_fn_and_num_protocol_grid() {
         ),
         (
             "num_ops",
-            "import Num from std.ops\nfn ops[T: Num](a: T, b: T) -> T:\n    print(a + b, a - b, a * b, a / b, a % b, -a, a < b, a <= b, a > b, a >= b, a == b, a != b)\n    return a\nops(7, 2)\nops(7.5, 2.0)",
+            "import Num from std.ops\nfn ops[T: Num](a: T, b: T) -> T {\n    print(a + b, a - b, a * b, a / b, a % b, -a, a < b, a <= b, a > b, a >= b, a == b, a != b)\n    return a\n}\nops(7, 2)\nops(7.5, 2.0)",
             None,
         ),
         (
             "num_mix",
-            "import Num from std.ops\nfn both[T: Num](a: T, b: T) -> T:\n    return a\nprint(both(7, 2.0))",
+            "import Num from std.ops\nfn both[T: Num](a: T, b: T) -> T {\n    return a\n}\nprint(both(7, 2.0))",
             Some("argument to 'both' has type float, expected int"),
         ),
         (
             "num_lit",
-            "import Num from std.ops\nfn inc[T: Num](x: T) -> T:\n    return x + 1",
+            "import Num from std.ops\nfn inc[T: Num](x: T) -> T {\n    return x + 1\n}",
             Some("cannot apply + to T and int"),
         ),
         (
             "num_not",
-            "import Num from std.ops\nfn f[T: Num](x: T) -> bool:\n    return not x",
+            "import Num from std.ops\nfn f[T: Num](x: T) -> bool {\n    return not x\n}",
             Some("'not' expects bool, found T"),
         ),
         (
             "unsealed_param",
-            "import Arithmetic, Mod, Neg from std.ops\nimport Comparable from std.cmp\nfn f[T: Arithmetic + Mod + Neg + Comparable](x: T) -> T:\n    return math.abs(x)",
+            "import Arithmetic, Mod, Neg from std.ops\nimport Comparable from std.cmp\nfn f[T: Arithmetic + Mod + Neg + Comparable](x: T) -> T {\n    return math.abs(x)\n}",
             Some("type T does not satisfy Num"),
         ),
         (
@@ -1334,7 +1344,7 @@ fn native_fn_and_num_protocol_grid() {
         (
             // Only keywords are reserved: `enum Num` shadows the builtin protocol in its module.
             "num_shadowed",
-            "enum Num:\n    A\n    B",
+            "enum Num {\n    A\n    B\n}",
             None,
         ),
         ("dec_call", "print(json.decode[int](\"5\"))", None),
@@ -1355,7 +1365,7 @@ fn native_fn_and_num_protocol_grid() {
         ),
         (
             "dec_let_struct",
-            "struct P:\n    x: int\n    y: int = 7\nd := json.decode[P]\nprint(d(\"{{}}\"))",
+            "struct P {\n    x: int\n    y: int = 7\n}\nd := json.decode[P]\nprint(d(\"{{}}\"))",
             None,
         ),
         (
@@ -1400,7 +1410,7 @@ fn native_fn_and_num_protocol_grid() {
         ),
         (
             "dec_generic_callee",
-            "fn app2[V](f: fn(str) -> V!, v: V) -> V!:\n    return f(\"5\")\nprint(app2(json.decode, 3))",
+            "fn app2[V](f: fn(str) -> V!, v: V) -> V! {\n    return f(\"5\")\n}\nprint(app2(json.decode, 3))",
             None,
         ),
         (
@@ -1410,12 +1420,12 @@ fn native_fn_and_num_protocol_grid() {
         ),
         (
             "dec_caller_param",
-            "fn app[U](s: str) -> U!:\n    f: fn(str) -> U! = json.decode\n    return f(s)",
+            "fn app[U](s: str) -> U! {\n    f: fn(str) -> U! = json.decode\n    return f(s)\n}",
             Some("decode: cannot decode into U"),
         ),
         (
             "dec_targ_param",
-            "fn app[U](s: str) -> U!:\n    f := json.decode[U]\n    return f(s)",
+            "fn app[U](s: str) -> U! {\n    f := json.decode[U]\n    return f(s)\n}",
             Some("decode: cannot decode into U"),
         ),
         (
@@ -1430,12 +1440,12 @@ fn native_fn_and_num_protocol_grid() {
         ),
         (
             "dec_spawn",
-            "fn main():\n    d := json.decode[int]\n    parallel:\n        spawn:\n            print(d(\"4\"))\nmain()",
+            "fn main() {\n    d := json.decode[int]\n    parallel {\n        spawn {\n            print(d(\"4\"))\n        }\n    }\n}\nmain()",
             None,
         ),
         (
             "dec_global_in_fn",
-            "d := json.decode[int]\nfn main():\n    print(d(\"5\"))\nmain()",
+            "d := json.decode[int]\nfn main() {\n    print(d(\"5\"))\n}\nmain()",
             None,
         ),
         (
@@ -1445,12 +1455,12 @@ fn native_fn_and_num_protocol_grid() {
         ),
         (
             "dec_generic_t_slot",
-            "fn id[T](x: T) -> T:\n    return x\nf := id(json.decode)",
+            "fn id[T](x: T) -> T {\n    return x\n}\nf := id(json.decode)",
             Some("'json.decode' is generic and T is not determined here"),
         ),
         (
             "dec_generic_t_slot_typed",
-            "fn id[T](x: T) -> T:\n    return x\nf: fn(str) -> int! = id(json.decode)\nprint(f(\"5\"))",
+            "fn id[T](x: T) -> T {\n    return x\n}\nf: fn(str) -> int! = id(json.decode)\nprint(f(\"5\"))",
             None,
         ),
         (
@@ -1470,12 +1480,12 @@ fn native_fn_and_num_protocol_grid() {
         ),
         (
             "dec_unknown_slot",
-            "fn app2[V](f: fn(str) -> V!, v: V) -> V!:\n    return f(\"5\")\nprint(app2(json.decode, []))",
+            "fn app2[V](f: fn(str) -> V!, v: V) -> V! {\n    return f(\"5\")\n}\nprint(app2(json.decode, []))",
             Some("'json.decode' is generic and T is not determined here"),
         ),
         (
             "dec_arity_slot",
-            "fn k[U](f: fn(U, U) -> U) -> int:\n    return 1\nprint(k(json.decode))",
+            "fn k[U](f: fn(U, U) -> U) -> int {\n    return 1\n}\nprint(k(json.decode))",
             Some("'json.decode' is generic and T is not determined here"),
         ),
     ];
@@ -1498,7 +1508,7 @@ fn extern_nested_struct_by_value_is_marshallable() {
     // TICKET-217: a struct field whose type is another C-marshallable struct is accepted as an
     // extern param (raylib `Camera2D {Vector2 offset, Vector2 target, float rotation, float zoom}`).
     entry_ok(
-        "import int32 from std.ffi\nstruct In:\n    a: int32\n    b: int32\nstruct Out:\n    i: In\n    c: int32\nextern \"libt.so\":\n    fn take(o: Out) -> int\n",
+        "import int32 from std.ffi\nstruct In {\n    a: int32\n    b: int32\n}\nstruct Out {\n    i: In\n    c: int32\n}\nextern \"libt.so\" {\n    fn take(o: Out) -> int\n}\n",
     );
 }
 
@@ -1507,9 +1517,9 @@ fn extern_float32_param_return_field_and_callback_typecheck() {
     // TICKET-217: `float32` is a C `float` width, usable as a param, return, struct field and
     // callback part; the program sees it as `float`.
     entry_ok(
-        "import float32 from std.ffi\nstruct V:\n    x: float32\n    y: float32\n\
-         extern \"libm\":\n    fn sqrtf(x: float32) -> float32\n    fn vf(v: V) -> V\n    \
-         fn cb(x: float32, f: fn(float32) -> float32) -> float32\n\
+        "import float32 from std.ffi\nstruct V {\n    x: float32\n    y: float32\n}\n\
+         extern \"libm\" {\n    fn sqrtf(x: float32) -> float32\n    fn vf(v: V) -> V\n    \
+         fn cb(x: float32, f: fn(float32) -> float32) -> float32\n}\n\
          r: float = sqrtf(2.0)\n",
     );
 }
@@ -1517,7 +1527,7 @@ fn extern_float32_param_return_field_and_callback_typecheck() {
 #[test]
 fn extern_float32_requires_import() {
     rejects(
-        "extern \"libm\":\n    fn sqrtf(x: float32) -> float32\n",
+        "extern \"libm\" {\n    fn sqrtf(x: float32) -> float32\n}\n",
         "float32",
     );
 }
@@ -1534,7 +1544,7 @@ fn extern_float32_alias_is_float_across_modules() {
     );
     let entry = t.write(
         "main.chz",
-        "import cdefs\nimport Real from cdefs\n\nextern \"libm\":\n    fn sqrtf(x: Real) -> cdefs.Real\n\
+        "import cdefs\nimport Real from cdefs\n\nextern \"libm\" {\n    fn sqrtf(x: Real) -> cdefs.Real\n}\n\
          \nr: float = sqrtf(2.0)\ns: str = sqrtf(2.0)\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
@@ -1558,18 +1568,18 @@ fn extern_float32_alias_is_float_across_modules() {
 #[test]
 fn extern_nested_struct_depth_two_param_and_return_typecheck() {
     entry_ok(
-        "import int32 from std.ffi\nstruct In:\n    a: int32\n    b: int32\nstruct Out:\n    i: In\n    c: int32\n\
-         struct Deep:\n    o: Out\n    d: float\nextern \"libt.so\":\n    fn deep_sum(d: Deep) -> float\n    \
-         fn deep_make(a: int32, b: int32, c: int32, d: float) -> Deep\n",
+        "import int32 from std.ffi\nstruct In {\n    a: int32\n    b: int32\n}\nstruct Out {\n    i: In\n    c: int32\n}\n\
+         struct Deep {\n    o: Out\n    d: float\n}\nextern \"libt.so\" {\n    fn deep_sum(d: Deep) -> float\n    \
+         fn deep_make(a: int32, b: int32, c: int32, d: float) -> Deep\n}\n",
     );
 }
 
 #[test]
 fn extern_recursive_struct_by_value_is_rejected() {
     for src in [
-        "import int32 from std.ffi\nstruct Node:\n    v: int32\n    next: Node\n\
-         extern \"libt.so\":\n    fn f(n: Node) -> int\n",
-        "struct A:\n    b: B\nstruct B:\n    a: A\nextern \"libt.so\":\n    fn f(a: A) -> int\n",
+        "import int32 from std.ffi\nstruct Node {\n    v: int32\n    next: Node\n}\n\
+         extern \"libt.so\" {\n    fn f(n: Node) -> int\n}\n",
+        "struct A {\n    b: B\n}\nstruct B {\n    a: A\n}\nextern \"libt.so\" {\n    fn f(a: A) -> int\n}\n",
     ] {
         let errs = check_entry(src);
         assert!(
@@ -1584,8 +1594,8 @@ fn extern_recursive_struct_by_value_is_rejected() {
 #[test]
 fn extern_nested_str_field_names_the_inner_field() {
     let errs = check_entry(
-        "import int32 from std.ffi\nstruct N:\n    name: str\nstruct O:\n    n: N\n    k: int32\n\
-         extern \"libt.so\":\n    fn f(o: O) -> int\n",
+        "import int32 from std.ffi\nstruct N {\n    name: str\n}\nstruct O {\n    n: N\n    k: int32\n}\n\
+         extern \"libt.so\" {\n    fn f(o: O) -> int\n}\n",
     );
     assert!(
         errs.iter().any(|e| e.message.contains("field 'name'")),
@@ -1596,16 +1606,16 @@ fn extern_nested_str_field_names_the_inner_field() {
 #[test]
 fn extern_c_variadic_call_typechecks() {
     entry_ok(
-        "import std.ffi\nextern \"libc\":\n    fn printf(fmt: str, ...) -> int\n\
+        "import std.ffi\nextern \"libc\" {\n    fn printf(fmt: str, ...) -> int\n}\n\
          printf(\"%ld %f %s %d %p\\n\", 1, 2.5, \"x\", true, ffi.null())\nprintf(\"plain\\n\")\n",
     );
 }
 
 #[test]
 fn extern_c_variadic_rejects_non_scalar_varargs() {
-    const HEAD: &str = "extern \"libc\":\n    fn printf(fmt: str, ...) -> int\n";
+    const HEAD: &str = "extern \"libc\" {\n    fn printf(fmt: str, ...) -> int\n}\n";
     for tail in [
-        "struct P:\n    x: int\nprintf(\"x\", P(1))\n",
+        "struct P {\n    x: int\n}\nprintf(\"x\", P(1))\n",
         "printf(\"x\", fn(n: int) -> int: n)\n",
         "s: str? = None\nprintf(\"x\", s)\n",
         "printf(\"x\", [1])\n",
@@ -1624,7 +1634,7 @@ fn extern_c_variadic_rejects_non_scalar_varargs() {
 #[test]
 fn extern_c_variadic_requires_the_fixed_args() {
     rejects_entry(
-        "extern \"libc\":\n    fn printf(fmt: str, ...) -> int\nprintf()\n",
+        "extern \"libc\" {\n    fn printf(fmt: str, ...) -> int\n}\nprintf()\n",
         "'printf' expects at least 1 argument(s), got 0",
     );
 }
@@ -1633,7 +1643,7 @@ fn extern_c_variadic_requires_the_fixed_args() {
 #[test]
 fn ffi_width_constant_out_of_range_rejected() {
     rejects_entry(
-        "import int8 from std.ffi\nstruct S:\n    q: int8\ns := S(1000)\nprint(s.q)\n",
+        "import int8 from std.ffi\nstruct S {\n    q: int8\n}\ns := S(1000)\nprint(s.q)\n",
         "does not fit int8 (-128..127)",
     );
     // A local annotation is a rule-1 error (TICKET-262), whatever the constant.
@@ -1646,14 +1656,14 @@ fn ffi_width_constant_out_of_range_rejected() {
 #[test]
 fn type_arg_bracket_reads_with_the_type_grammar() {
     ok(
-        "fn idt[T](x: T) -> T:\n    return x\nfn main():\n    g := idt[(int, str)]\n    print(g((1, \"a\")))\n",
+        "fn idt[T](x: T) -> T {\n    return x\n}\nfn main() {\n    g := idt[(int, str)]\n    print(g((1, \"a\")))\n}\n",
     );
 }
 
 #[test]
 fn generic_fn_value_pinned_by_sibling_at_coalesce_join() {
     ok(
-        "fn inc(x: int) -> int:\n    return x + 1\nfn g[T](x: T) -> T:\n    return x\nfn main():\n    o: (fn(int) -> int)? = ?inc\n    print((o ?? g)(5))\n",
+        "fn inc(x: int) -> int {\n    return x + 1\n}\nfn g[T](x: T) -> T {\n    return x\n}\nfn main() {\n    o: (fn(int) -> int)? = ?inc\n    print((o ?? g)(5))\n}\n",
     );
 }
 
@@ -1663,7 +1673,7 @@ fn generic_fn_value_pinned_by_sibling_at_coalesce_join() {
 /// without a call and must still reject. Every set cell rejects `Hashable` first (no fn is Hashable).
 #[test]
 fn generic_value_join_grid() {
-    let prelude = "import Add from std.ops\nstruct Bx[T](Add):\n    v: T\n    fn add(self, other: Bx[T]) -> Bx[T]:\n        return other\nfn g[T](x: T) -> T:\n    return x\nfn h[T](x: T) -> T:\n    return x\nfn inc(x: int) -> int:\n    return x + 1\nfn main():\n    o: (fn(int) -> int)? = ?inc\n    c := true\n    d := false\n    k := 1\n";
+    let prelude = "import Add from std.ops\nstruct Bx[T](Add) {\n    v: T\n    fn add(self, other: Bx[T]) -> Bx[T] {\n        return other\n    }\n}\nfn g[T](x: T) -> T {\n    return x\n}\nfn h[T](x: T) -> T {\n    return x\n}\nfn inc(x: int) -> int {\n    return x + 1\n}\nfn main() {\n    o: (fn(int) -> int)? = ?inc\n    c := true\n    d := false\n    k := 1\n";
     // `{P}` is `(5)` in a pinning cell and empty in an `h` cell. `set` marks the Hashable cells.
     let joins: &[(&str, &str, bool)] = &[
         ("if", "f := if c: {A} else: {B}\n    print(f{P})\n", false),
@@ -1674,7 +1684,7 @@ fn generic_value_join_grid() {
         ),
         (
             "match",
-            "f := match k:\n        1: {A}\n        _: {B}\n    print(f{P})\n",
+            "f := match k {\n        1: {A}\n        _: {B}\n    }\n    print(f{P})\n",
             false,
         ),
         ("list", "f := [{A}, {B}]\n    print(f[0]{P})\n", false),
@@ -1710,7 +1720,7 @@ fn generic_value_join_grid() {
                 };
                 let p = if sib == "h" { "" } else { "(5)" };
                 let src = format!(
-                    "{prelude}    {}",
+                    "{prelude}    {}}}\n",
                     body.replace("{A}", a).replace("{B}", b).replace("{P}", p)
                 );
                 let errs = check_src(&src);
@@ -1734,7 +1744,7 @@ fn generic_value_join_grid() {
         }
     }
     // `??` takes the generic last only: its lhs is the `Option`.
-    let errs = check_src(&format!("{prelude}    print((o ?? g)(5))\n"));
+    let errs = check_src(&format!("{prelude}    print((o ?? g)(5))\n}}\n"));
     if !errs.is_empty() {
         red.push(format!("??: want ok, got {errs:?}"));
     }
@@ -1751,17 +1761,17 @@ fn generic_value_join_grid() {
 /// with it unpinned.
 #[test]
 fn generic_value_later_use_grid() {
-    let prelude = "fn g[T](x: T) -> T:\n    return x\nfn inc(x: int) -> int:\n    return x + 1\nfn take(p: fn(int) -> int) -> int:\n    return p(1)\n";
+    let prelude = "fn g[T](x: T) -> T {\n    return x\n}\nfn inc(x: int) -> int {\n    return x + 1\n}\nfn take(p: fn(int) -> int) -> int {\n    return p(1)\n}\n";
     // TICKET-238: a later use does not pin `f := g`. The read is typed where it is bound.
     let oks: &[&str] = &[
-        "fn main():\n    f := g[int]\n    print(f(5))\n",
-        "fn main():\n    p: fn(int) -> int = g\n    print(p(1))\n",
-        "fn main():\n    print(take(g))\n",
-        "fn main():\n    f := g\n    print(f(5))\n",
-        "fn main():\n    f := g\n    print(take(f))\n",
-        "fn main():\n    f := g\n    p: fn(int) -> int = f\n    print(p(1))\n",
-        "fn main():\n    f := g\n    print(f == inc)\n",
-        "fn mk2() -> fn(int) -> int:\n    f := g\n    return f\nfn main():\n    print(mk2()(5))\n",
+        "fn main() {\n    f := g[int]\n    print(f(5))\n}\n",
+        "fn main() {\n    p: fn(int) -> int = g\n    print(p(1))\n}\n",
+        "fn main() {\n    print(take(g))\n}\n",
+        "fn main() {\n    f := g\n    print(f(5))\n}\n",
+        "fn main() {\n    f := g\n    print(take(f))\n}\n",
+        "fn main() {\n    f := g\n    p: fn(int) -> int = f\n    print(p(1))\n}\n",
+        "fn main() {\n    f := g\n    print(f == inc)\n}\n",
+        "fn mk2() -> fn(int) -> int {\n    f := g\n    return f\n}\nfn main() {\n    print(mk2()(5))\n}\n",
     ];
     let mut red: Vec<String> = Vec::new();
     for body in oks {
@@ -1772,11 +1782,11 @@ fn generic_value_later_use_grid() {
     }
     // (body, line of the read `f := ...` counted from the body's first line, 1-based)
     let rejects_at: &[(&str, u32)] = &[
-        ("fn main():\n    f := g\n", 2),
-        ("fn main():\n    f := g\n    print(f)\n", 2),
+        ("fn main() {\n    f := g\n}\n", 2),
+        ("fn main() {\n    f := g\n    print(f)\n}\n", 2),
         (
-            "fn mk[T](n: int) -> List[T]:\n    return []\nfn main():\n    f := mk\n    print(f(1))\n",
-            4,
+            "fn mk[T](n: int) -> List[T] {\n    return []\n}\nfn main() {\n    f := mk\n    print(f(1))\n}\n",
+            5,
         ),
         ("f := g\nprint(f(5))\n", 1),
     ];
@@ -1794,9 +1804,9 @@ fn generic_value_later_use_grid() {
         }
     }
     // A bounded generic read pinned to a type that fails its bound errors at the use.
-    let lt = "import Comparable from std.cmp\nstruct P:\n    x: int\nfn lt[T: Comparable](a: T, b: T) -> bool:\n    return a < b\n";
+    let lt = "import Comparable from std.cmp\nstruct P {\n    x: int\n}\nfn lt[T: Comparable](a: T, b: T) -> bool {\n    return a < b\n}\n";
     let errs = check_src(&format!(
-        "{lt}fn main():\n    f := lt\n    print(f(P(1), P(2)))\n"
+        "{lt}fn main() {{\n    f := lt\n    print(f(P(1), P(2)))\n}}\n"
     ));
     if !errs
         .iter()
@@ -1824,19 +1834,19 @@ fn untyped_constant_width_grid() {
     let slots: &[(&str, bool)] = &[
         ("x: {W} = {K}\nprint(x)\n", false),
         ("x: {W} = 0\nx = {K}\nprint(x)\n", false),
-        ("fn take(x: {W}) -> None:\n    pass\ntake({K})\n", false),
-        ("fn r() -> {W}:\n    return {K}\nprint(r())\n", false),
-        ("struct S:\n    v: {W}\ns := S({K})\nprint(s)\n", false),
+        ("fn take(x: {W}) -> None {}\ntake({K})\n", false),
+        ("fn r() -> {W} {\n    return {K}\n}\nprint(r())\n", false),
+        ("struct S {\n    v: {W}\n}\ns := S({K})\nprint(s)\n", false),
         (
-            "struct Bx[T]:\n    v: T\nb: Bx[{W}] = Bx({K})\nprint(b)\n",
+            "struct Bx[T] {\n    v: T\n}\nb: Bx[{W}] = Bx({K})\nprint(b)\n",
             false,
         ),
         (
-            "enum E[T]:\n    A(T)\ne: E[{W}] = E.A({K})\nprint(e)\n",
+            "enum E[T] {\n    A(T)\n}\ne: E[{W}] = E.A({K})\nprint(e)\n",
             false,
         ),
         (
-            "fn id[T](x: T) -> T:\n    return x\ny: {W} = id({K})\nprint(y)\n",
+            "fn id[T](x: T) -> T {\n    return x\n}\ny: {W} = id({K})\nprint(y)\n",
             false,
         ),
         ("m: Map[{W}, str] = {}\nm[{K}] = \"a\"\nprint(m)\n", true),
@@ -1861,7 +1871,7 @@ fn untyped_constant_width_grid() {
     // TICKET-262: the struct field is the one slot here that is a C position, so only it meets its
     // constant; every other slot rejects the width type itself, whatever the constant.
     let rule1 = "describes the C boundary only";
-    let at_c = |slot: &str| slot.starts_with("struct S:\n    v: {W}");
+    let at_c = |slot: &str| slot.starts_with("struct S {\n    v: {W}\n}");
     let mut run = |w: &str, slot: &str, k: &str, want: Option<String>| {
         let want = if at_c(slot) {
             want
@@ -1910,11 +1920,11 @@ fn untyped_constant_width_grid() {
     for body in [
         "x: int8 = [300].len()\nprint(x)\n",
         "x: int8 = \"300\".len()\nprint(x)\n",
-        "fn n(a: int) -> int8:\n    return 0\nx: int8 = n(300)\nprint(x)\n",
+        "fn n(a: int) -> int8 {\n    return 0\n}\nx: int8 = n(300)\nprint(x)\n",
         // An index subscript is an `int`, not the slot's width (Go: `var x int8 = xs[200]`).
         "xs: List[int8] = [1]\nx: int8 = xs[200]\nprint(x)\n",
-        "xs: List[int8] = [1]\nfn take(v: int8) -> None:\n    pass\ntake(xs[200])\n",
-        "xs: List[int8] = [1]\nfn r() -> int8:\n    return xs[200]\nprint(r())\n",
+        "xs: List[int8] = [1]\nfn take(v: int8) -> None {}\ntake(xs[200])\n",
+        "xs: List[int8] = [1]\nfn r() -> int8 {\n    return xs[200]\n}\nprint(r())\n",
         "xs: List[int8] = [1]\nx: int8 = xs[200] + 1\nprint(x)\n",
         "xs: List[int8] = [1]\nx: int8 = xs[0..200][0]\nprint(x)\n",
         "s := \"abc\"\nn: int8 = s[200].len()\nprint(n)\n",
@@ -1940,13 +1950,13 @@ fn untyped_constant_width_grid() {
 
 #[test]
 fn prefix_bang_builds_an_error_value() {
-    ok("fn f() -> int!str:\n    return !\"disk\"\nfn main():\n    pass\n");
+    ok("fn f() -> int!str {\n    return !\"disk\"\n}\nfn main() {}\n");
 }
 
 #[test]
 fn prefix_bang_operand_must_satisfy_error() {
     rejects(
-        "fn f() -> int!:\n    return !5\n",
+        "fn f() -> int! {\n    return !5\n}\n",
         "int does not satisfy Error",
     );
 }
@@ -1955,7 +1965,7 @@ fn prefix_bang_operand_must_satisfy_error() {
 fn a_struct_with_only_message_is_not_an_error() {
     // `Error`'s requirement is `error(self) -> str`; the old name `message` satisfies nothing.
     entry_rejects(
-        "struct M:\n    fn message(self) -> str:\n        return \"m\"\nfn main():\n    e: Error = M()\n    print(e)\n",
+        "struct M {\n    fn message(self) -> str {\n        return \"m\"\n    }\n}\nfn main() {\n    e: Error = M()\n    print(e)\n}\n",
         "does not satisfy Error",
     );
 }
@@ -1982,16 +1992,16 @@ fn prefix_bang_applies_to_the_whole_postfix_operand() {
 
 #[test]
 fn none_is_the_void_type_name() {
-    ok("fn log(m: str) -> None:\n    print(m)\nlog(\"hi\")\n");
+    ok("fn log(m: str) -> None {\n    print(m)\n}\nlog(\"hi\")\n");
     rejects(
-        "fn log(m: str) -> None:\n    print(m)\nx := log(\"hi\")\n",
+        "fn log(m: str) -> None {\n    print(m)\n}\nx := log(\"hi\")\n",
         "cannot be used as a value",
     );
     ok(
-        "fn save(p: str) -> None!str:\n    if p == \"\":\n        return !\"empty\"\n    print(p)\n",
+        "fn save(p: str) -> None!str {\n    if p == \"\" {\n        return !\"empty\"\n    }\n    print(p)\n}\n",
     );
     rejects(
-        "fn save() -> None!str:\n    return\nx := save()?\n",
+        "fn save() -> None!str {\n    return\n}\nx := save()?\n",
         "cannot be used as a value",
     );
 }
@@ -2004,7 +2014,7 @@ fn multi_target_assignment_wraps_no_element() {
     );
     ok("x: int? = None\ny := 0\nx, y = ?5, 0\n");
     rejects(
-        "fn g() -> (int, int):\n    return (5, 0)\nx: int? = None\ny := 0\nx, y = g()\n",
+        "fn g() -> (int, int) {\n    return (5, 0)\n}\nx: int? = None\ny := 0\nx, y = g()\n",
         "cannot assign int to",
     );
 }
@@ -2014,24 +2024,24 @@ fn multi_target_assignment_wraps_no_element() {
 #[test]
 fn wait_recv_bind_then_assign_fits_an_optional_target() {
     ok(
-        "fn main():\n    ch := Channel[int](1)\n    ch.send(5)\n    x: int? = None\n    wait:\n        r := ch.recv():\n            n := r else: panic(\"ch closed\")\n            x = ?n\n            print(x)\n",
+        "fn main() {\n    ch := Channel[int](1)\n    ch.send(5)\n    x: int? = None\n    wait {\n        r := ch.recv() {\n            n := r else: panic(\"ch closed\")\n            x = ?n\n            print(x)\n        }\n    }\n}\n",
     );
     rejects(
-        "fn main():\n    ch := Channel[int](1)\n    ch.send(5)\n    x: int? = None\n    wait:\n        x = ch.recv():\n            print(x)\n",
+        "fn main() {\n    ch := Channel[int](1)\n    ch.send(5)\n    x: int? = None\n    wait {\n        x = ch.recv() {\n            print(x)\n        }\n    }\n}\n",
         "cannot assign int!RecvError to int?",
     );
 }
 
 #[test]
 fn question_prefix_without_expected_type_defaults_to_optional() {
-    ok("fn main():\n    y := ?5\n    z: int? = y\n");
+    ok("fn main() {\n    y := ?5\n    z: int? = y\n}\n");
 }
 
 #[test]
 fn question_prefix_builds_the_expected_carrier() {
-    ok("fn main():\n    x: int? = ?5\n    y: int!str = ?5\n    z: int?? = ?None\n");
+    ok("fn main() {\n    x: int? = ?5\n    y: int!str = ?5\n    z: int?? = ?None\n}\n");
     rejects(
-        "fn main():\n    x: int? = ?\"s\"\n",
+        "fn main() {\n    x: int? = ?\"s\"\n}\n",
         "'?' value: expected int, found str",
     );
 }
@@ -2039,7 +2049,7 @@ fn question_prefix_builds_the_expected_carrier() {
 #[test]
 fn bang_prefix_without_a_pinning_use_is_rejected() {
     rejects(
-        "fn main():\n    w := !\"disk\"\n    print(w)\n",
+        "fn main() {\n    w := !\"disk\"\n    print(w)\n}\n",
         "a `!` value needs its type from an annotation",
     );
     rejects(
@@ -2051,7 +2061,7 @@ fn bang_prefix_without_a_pinning_use_is_rejected() {
 #[test]
 fn carrier_variants_resolve_like_user_enums() {
     ok(
-        "fn main():\n    x := ?5\n    y: int? = None\n    z := ?1\n    print(x)\n    print(y)\n    print(z)\n",
+        "fn main() {\n    x := ?5\n    y: int? = None\n    z := ?1\n    print(x)\n    print(y)\n    print(z)\n}\n",
     );
 }
 
@@ -2086,13 +2096,13 @@ fn enum_ty_and_as_enum_are_inverse_on_every_enum_shape() {
 /// block`). The one rule is `GlobalBinding::clashes`.
 #[test]
 fn a_type_import_beside_a_fn_is_bound_twice() {
-    let lib = ("lib.chz", "struct S:\n    v: int\n");
+    let lib = ("lib.chz", "struct S {\n    v: int\n}\n");
     files_reject(
         &[
             lib,
             (
                 "main.chz",
-                "import S from lib\nfn S(a: int, b: int) -> str:\n    return \"{a}{b}\"\nfn g() -> str:\n    return S(b=1, a=2)\nprint(g())\nprint(S(b=3, a=4))\n",
+                "import S from lib\nfn S(a: int, b: int) -> str {\n    return \"{a}{b}\"\n}\nfn g() -> str {\n    return S(b=1, a=2)\n}\nprint(g())\nprint(S(b=3, a=4))\n",
             ),
         ],
         "'S' is already imported",
@@ -2102,7 +2112,7 @@ fn a_type_import_beside_a_fn_is_bound_twice() {
             lib,
             (
                 "main.chz",
-                "import S from lib\nxs := [0]\nfn S(a: int, b: int = 9) -> int:\n    xs.push(a)\n    return a\nfn main():\n    spawn:\n        print(S(8))\nmain()\n",
+                "import S from lib\nxs := [0]\nfn S(a: int, b: int = 9) -> int {\n    xs.push(a)\n    return a\n}\nfn main() {\n    spawn {\n        print(S(8))\n    }\n}\nmain()\n",
             ),
         ],
         "'S' is already imported",
@@ -2114,10 +2124,10 @@ fn a_type_import_beside_a_fn_is_bound_twice() {
 #[test]
 fn a_type_name_and_a_value_name_never_share_a_module_name() {
     let cells = [
-        "struct E:\n    a: int\n    fn make() -> E:\n        return E(1)\nE := 5\nprint(E.make().a)\n",
-        "enum E:\n    A\nE := 5\nprint(E.A)\n",
+        "struct E {\n    a: int\n    fn make() -> E {\n        return E(1)\n    }\n}\nE := 5\nprint(E.make().a)\n",
+        "enum E {\n    A\n}\nE := 5\nprint(E.A)\n",
         "type E = int\nE := 5\n",
-        "enum E:\n    A\nfn E() -> int:\n    return 1\n",
+        "enum E {\n    A\n}\nfn E() -> int {\n    return 1\n}\n",
     ];
     for src in cells {
         rejects(src, "'E' is already defined");
@@ -2132,7 +2142,7 @@ fn a_type_import_and_a_later_value_bind_the_name_twice() {
             ("lib2.chz", "type Count = int\n"),
             (
                 "main.chz",
-                "import Count from lib2\nfn g() -> int:\n    return Count(3)\nprint(g())\nCount := fn(n: int) -> int: n * 10\n",
+                "import Count from lib2\nfn g() -> int {\n    return Count(3)\n}\nprint(g())\nCount := fn(n: int) -> int: n * 10\n",
             ),
         ],
         "'Count' is already imported",
@@ -2153,8 +2163,8 @@ fn a_second_import_of_a_name_is_reported_once() {
     assert_eq!(
         count(
             &[
-                ("lib.chz", "fn f() -> int:\n    return 1\n"),
-                ("lib2.chz", "fn f() -> int:\n    return 2\n"),
+                ("lib.chz", "fn f() -> int {\n    return 1\n}\n"),
+                ("lib2.chz", "fn f() -> int {\n    return 2\n}\n"),
                 (
                     "main.chz",
                     "import f from lib\nimport f from lib2\nprint(f())\n"
@@ -2203,8 +2213,8 @@ fn a_second_import_of_a_name_is_reported_once() {
     // is a second binding (Go: `math redeclared in this block`).
     for third in [
         "math := 3\n",
-        "fn math() -> int:\n    return 7\n",
-        "struct math:\n    v: int\n",
+        "fn math() -> int {\n    return 7\n}\n",
+        "struct math {\n    v: int\n}\n",
         "import math from std\n",
     ] {
         // In either order: the VM binds the bare segment of each module import, so an accepted
@@ -2236,11 +2246,11 @@ fn a_let_binder_is_not_in_scope_in_its_own_value() {
     const FACT: &str = "fact := fn(n: int) -> int: if n == 0: 1 else: n * fact(n - 1)";
     let typed = "fact: fn(int) -> int = fn(n: int) -> int: if n == 0: 1 else: n * fact(n - 1)";
     let cells: [(String, &str); 10] = [
-        (format!("fn m():\n    {FACT}\n    print(fact(3))\nm()\n"), "fact"),
+        (format!("fn m() {{\n    {FACT}\n    print(fact(3))\n}}\nm()\n"), "fact"),
         (format!("{FACT}\nprint(fact(3))\n"), "fact"),
         (format!("{typed}\nprint(fact(3))\n"), "fact"),
         (
-            "fn m():\n    fact: fn(int) -> int = fn(n: int) -> int: fact(n)\n    print(fact(1))\nm()\n"
+            "fn m() {\n    fact: fn(int) -> int = fn(n: int) -> int: fact(n)\n    print(fact(1))\n}\nm()\n"
                 .to_string(),
             "fact",
         ),
@@ -2252,7 +2262,7 @@ fn a_let_binder_is_not_in_scope_in_its_own_value() {
             "f",
         ),
         ("x := x + 1\n".to_string(), "x"),
-        ("fn m():\n    x := x + 1\n    print(x)\nm()\n".to_string(), "x"),
+        ("fn m() {\n    x := x + 1\n    print(x)\n}\nm()\n".to_string(), "x"),
     ];
     for (src, n) in &cells {
         let errs = check_src(src);
@@ -2268,34 +2278,34 @@ fn a_let_binder_is_not_in_scope_in_its_own_value() {
     let accepts: [(&str, &str); 7] = [
         // Go and Rust read the OUTER `x` in a local binder's own value.
         (
-            "x := 10\nfn m():\n    x := fn() -> int: x\n    print(x())\nm()\n",
+            "x := 10\nfn m() {\n    x := fn() -> int: x\n    print(x())\n}\nm()\n",
             "10\n",
         ),
         (
-            "x := 10\nfn m():\n    x := x + 1\n    print(x)\nm()\n",
+            "x := 10\nfn m() {\n    x := x + 1\n    print(x)\n}\nm()\n",
             "11\n",
         ),
         // A local binder is not in scope in its value, so the read reaches the builtin.
         (
-            "fn m():\n    print := fn(s: str): print(s)\n    print(\"a\")\nm()\n",
+            "fn m() {\n    print := fn(s: str): print(s)\n    print(\"a\")\n}\nm()\n",
             "a\n",
         ),
         (
-            "struct P:\n    x: int\nfn m():\n    p0 := P(x=4)\n    P := fn(p: P) -> int: p.x\n    print(P(p0))\nm()\n",
+            "struct P {\n    x: int\n}\nfn m() {\n    p0 := P(x=4)\n    P := fn(p: P) -> int: p.x\n    print(P(p0))\n}\nm()\n",
             "4\n",
         ),
         (
-            "fn m():\n    fn fact(n: int) -> int:\n        if n == 0:\n            return 1\n        return n * fact(n - 1)\n    print(fact(3))\nm()\n",
+            "fn m() {\n    fn fact(n: int) -> int {\n        if n == 0 {\n            return 1\n        }\n        return n * fact(n - 1)\n    }\n    print(fact(3))\n}\nm()\n",
             "6\n",
         ),
         // C2: a nested `fn x` reads itself, not the outer `x`.
         (
-            "x := 10\nfn m():\n    fn x(n: int) -> int:\n        if n == 0:\n            return 0\n        return x(n - 1)\n    print(x(3))\nm()\n",
+            "x := 10\nfn m() {\n    fn x(n: int) -> int {\n        if n == 0 {\n            return 0\n        }\n        return x(n - 1)\n    }\n    print(x(3))\n}\nm()\n",
             "0\n",
         ),
         // A separately declared fn may read a later global.
         (
-            "fn g() -> int:\n    return Count\nCount := 7\nprint(g())\n",
+            "fn g() -> int {\n    return Count\n}\nCount := 7\nprint(g())\n",
             "7\n",
         ),
     ];
@@ -2305,11 +2315,11 @@ fn a_let_binder_is_not_in_scope_in_its_own_value() {
     }
     // C3 (TICKET-183): a read before the let checks clean and faults at run time.
     let early =
-        "fn g() -> int:\n    return Count(3)\nprint(g())\nCount := fn(n: int) -> int: n * 10\n";
+        "fn g() -> int {\n    return Count(3)\n}\nprint(g())\nCount := fn(n: int) -> int: n * 10\n";
     ok(early);
     let err = run(early).expect_err("the early read faults");
     assert!(
-        format!("{err:?}").contains("'Count' is read before its initialization at line 4"),
+        format!("{err:?}").contains("'Count' is read before its initialization at line 5"),
         "{err:?}"
     );
 }
@@ -2332,7 +2342,7 @@ fn t300_match_capture_hides_a_full_module_path() {
             ("a/b.chz", "K := 5\n"),
             (
                 "main.chz",
-                "import a.b\ny := match 7:\n    a: \"{a} {a.b.K}\"\nprint(y)\n",
+                "import a.b\ny := match 7 {\n    a: \"{a} {a.b.K}\"\n}\nprint(y)\n",
             ),
         ],
         "int has no field 'b'",
@@ -2343,7 +2353,7 @@ fn t300_match_capture_hides_a_full_module_path() {
 #[test]
 fn t300_self_is_a_reserved_keyword() {
     parse_rejects(
-        "struct Self:\n    x: int\nstruct P:\n    y: int\n    fn mk() -> Self:\n        return Self(x=1)\nprint(1)\n",
+        "struct Self {\n    x: int\n}\nstruct P {\n    y: int\n    fn mk() -> Self {\n        return Self(x=1)\n    }\n}\nprint(1)\n",
         "reserved keyword 'Self'",
     );
 }

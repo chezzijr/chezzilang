@@ -8,47 +8,55 @@ import User, Color, Celsius, four, nine, Counter from imported_schema_lib
 import User as Person, Color as Paint, Celsius as Heat from imported_schema_lib
 import imported_schema_lib
 
-struct Bare(Schema):
+struct Bare(Schema) {
     users: List[User]
     color: Color
     heat: Celsius
+}
 
-struct Dotted(Schema):
+struct Dotted(Schema) {
     users: List[imported_schema_lib.User]
     color: imported_schema_lib.Color
     heat: imported_schema_lib.Celsius
+}
 
-struct Aliased(Schema):
+struct Aliased(Schema) {
     users: List[Person]
     color: Paint
     heat: Heat
+}
 
-struct Point(Schema):
+struct Point(Schema) {
     y: str
+}
 
-test fn a_derived_struct_decodes_through_each_spelling():
+test fn a_derived_struct_decodes_through_each_spelling() {
     want := User(1, "anon", 12)
     assert json.decode[User](r"""{"userId":1}""").unwrap() == want
     assert json.decode[imported_schema_lib.User](r"""{"userId":1}""").unwrap() == want
     assert json.decode[Person](r"""{"userId":1}""").unwrap() == want
+}
 
-test fn a_derived_enum_decodes_through_each_spelling():
+test fn a_derived_enum_decodes_through_each_spelling() {
     want := Color.Custom("teal")
     assert json.decode[Color](r"""{"Custom":"teal"}""").unwrap() == want
     assert json.decode[imported_schema_lib.Color](r"""{"Custom":"teal"}""").unwrap() == want
     assert json.decode[Paint](r"""{"Custom":"teal"}""").unwrap() == want
+}
 
-test fn a_hand_written_read_wins_through_each_spelling():
+test fn a_hand_written_read_wins_through_each_spelling() {
     assert json.decode[Celsius]("21").unwrap() == Celsius(21)
     assert json.decode[imported_schema_lib.Celsius]("21").unwrap() == Celsius(21)
     assert json.decode[Heat]("21").unwrap() == Celsius(21)
+}
 
-test fn each_imported_type_encodes():
+test fn each_imported_type_encodes() {
     assert json.encode(User(1)) == r"""{"userId":1,"name":"anon","level":12}"""
     assert json.encode(Color.Red) == "\"Red\""
     assert json.encode(Celsius(21)) == "21"
+}
 
-test fn an_imported_type_is_a_field_through_each_spelling():
+test fn an_imported_type_is_a_field_through_each_spelling() {
     text := r"""{"users":[{"userId":1,"name":"a","level":2}],"color":"Red","heat":21}"""
     bare := Bare([User(1, "a", 2)], Color.Red, Celsius(21))
     dotted := Dotted([User(1, "a", 2)], Color.Red, Celsius(21))
@@ -59,24 +67,32 @@ test fn an_imported_type_is_a_field_through_each_spelling():
     assert json.encode(bare) == text
     assert json.encode(dotted) == text
     assert json.encode(aliased) == text
+}
 
-test fn a_fault_in_an_imported_field_names_the_whole_path():
-    match json.decode[Bare](r"""{"users":[{"userId":"x"}],"color":"Red","heat":21}"""):
-        ?_:
+test fn a_fault_in_an_imported_field_names_the_whole_path() {
+    match json.decode[Bare](r"""{"users":[{"userId":"x"}],"color":"Red","heat":21}""") {
+        ?_ {
             assert false
-        !e:
+        }
+        !e {
             assert e.error() == "expected int, found string at $.users[0].userId"
+        }
+    }
+}
 
-test fn an_imported_type_has_its_shape():
+test fn an_imported_type_has_its_shape() {
     assert User.shape().to_source() == "User(userId: int, name: str, level: int)"
     assert Color.shape().to_source() == "enum Color(Red, Custom(str))"
+}
 
-test fn two_modules_may_derive_for_one_type_name():
+test fn two_modules_may_derive_for_one_type_name() {
     assert json.decode[Point](r"""{"y":"a"}""").unwrap() == Point("a")
     assert json.decode[imported_schema_lib.Point](r"""{"x":1}""").unwrap() == imported_schema_lib.Point(1)
+}
 
-test fn a_macro_call_in_an_imported_module_expands():
+test fn a_macro_call_in_an_imported_module_expands() {
     assert four() == 4
     assert nine() == 9
     assert Counter().n == 8
     assert Counter().twice() == 16
+}

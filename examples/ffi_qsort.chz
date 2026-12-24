@@ -14,19 +14,23 @@ import std.ffi
 
 # `libc` is a LOGICAL library name the loader resolves per host (docs/reference/syntax/ §12b).
 
-extern "libc":
+extern "libc" {
     fn qsort(base: ffi.ptr, n: int, size: int, cmp: fn(ffi.ptr, ffi.ptr) -> int)
+}
 
 # The comparator C hands two `const void*` (each pointing at one int64 slot). Return -1/0/1 instead
 # of `a - b` to avoid signed overflow on extreme values.
-fn cmp(a: ffi.ptr, b: ffi.ptr) -> int:
+fn cmp(a: ffi.ptr, b: ffi.ptr) -> int {
     x := ffi.load_int64(a)
     y := ffi.load_int64(b)
-    if x < y:
+    if x < y {
         return -1
-    if x > y:
+    }
+    if x > y {
         return 1
+    }
     return 0
+}
 
 data := [5, 2, 9, 1, 7, 3, 8, 4, 6, 0]
 n := data.len()
@@ -34,12 +38,14 @@ n := data.len()
 # Lay out a C int64[n] buffer and fill it from the list.
 buf := ffi.alloc(n * 8)
 defer ffi.free(buf)
-for i in 0..n:
+for i in 0..n {
     ffi.store_int64_at(buf, i * 8, data[i])
+}
 
 # Sort in place: libc qsort calls `cmp` for each pair, which derefs the Chezzi-side load builtins.
 qsort(buf, n, 8, cmp)
 
 # Read the sorted values back out and print them.
-for i in 0..n:
+for i in 0..n {
     print(ffi.load_int64_at(buf, i * 8))
+}

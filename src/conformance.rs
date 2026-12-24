@@ -69,7 +69,6 @@ fn symbol(tok: &Token) -> &'static str {
         Token::In => "IN",
         Token::Break => "BREAK",
         Token::Continue => "CONTINUE",
-        Token::Pass => "PASS",
         Token::Struct => "STRUCT",
         Token::Enum => "ENUM",
         Token::Protocol => "PROTOCOL",
@@ -148,8 +147,8 @@ fn symbol(tok: &Token) -> &'static str {
         Token::At => "AT",
         Token::Dollar => "DOLLAR",
         Token::Newline => "NEWLINE",
-        Token::Indent => "INDENT",
-        Token::Dedent => "DEDENT",
+        Token::BlockOpen => "BLOCKOPEN",
+        Token::BlockClose => "BLOCKCLOSE",
         Token::Eof => "EOF",
     }
 }
@@ -261,9 +260,7 @@ fn engine_grammar(chars: &BTreeMap<String, char>) -> bnf::Grammar {
 /// Encode a source string as the engine's symbol stream (one char per token). `None` if it doesn't
 /// even lex (an upstream failure the grammar can't model).
 fn encode(src: &str, chars: &BTreeMap<String, char>) -> Option<String> {
-    // The grammar describes the stream the parser reads: the lexer's tokens plus the layout
-    // `open_layout` splices in for a block expression inside brackets (TICKET-260).
-    let (_, toks) = crate::parser::parse_with_tokens(tokenize(src).ok()?);
+    let toks = tokenize(src).ok()?;
     Some(toks.iter().map(|t| chars[symbol(&t.kind)]).collect())
 }
 
@@ -391,7 +388,8 @@ fn parser_rules_match_fns() {
         ("importStmt", "parse_import"),
         ("dottedPath", "parse_dotted_path"),
         ("block", "parse_block"),
-        ("closureBlock", "parse_block_after_colon"),
+        ("braces", "parse_block_rest"),
+        ("colonBody", "parse_colon_body"),
         ("type", "parse_type"),
         ("expr", "parse_expr"),
         // The macro surface (plan M12): attributes decorate a declaration, `@name(…)` is a macro
@@ -408,9 +406,13 @@ fn parser_rules_match_fns() {
     // parser fns with no 1:1 grammar rule: the Pratt cascade + structural helpers + test helpers.
     let helper_fns: BTreeSet<&str> = [
         "parse_simple_stmt",
-        // `parse_stmt_in` is `parse_stmt` with the inline-body flag; `parse_line_stmt` is the
-        // `<simpleStmt>` dispatch, and each alternative it reaches has its own rule.
-        "parse_stmt_in",
+        // `parse_block_stmts` is the `<stmts>` loop of a block. `parse_colon_value` is the `<valueExpr>`
+        // after a `:`, and `parse_fn_body` a fn's `<block>` plus what its form means.
+        "parse_block_stmts",
+        "parse_colon_value",
+        "parse_fn_body",
+        // `parse_line_stmt` is the `<simpleStmt>` dispatch, and each alternative it reaches has its
+        // own rule.
         "parse_line_stmt",
         // `parse_native_decl` is the `native …` DISPATCH helper (out-of-lined so its StmtKind-sized
         // call slots stay off the recursive `parse_stmt` frame); it routes to `parse_native` /
@@ -442,9 +444,6 @@ fn parser_rules_match_fns() {
         "parse_recover_expr",
         "parse_ok",
         "parse_err",
-        // `parse_with_tokens` is `parse` that also returns the token vector after every layout request
-        // (`open_layout`), which the conformance test encodes; same grammar as `parse`.
-        "parse_with_tokens",
         // `parse_with_docs` is the doc-comment-carrying entry point (same grammar as `parse`, plus the
         // lexer's doc-comment side-channel); it maps to no distinct grammar rule.
         "parse_with_docs",
@@ -677,8 +676,8 @@ fn sample_token(name: &str, k: usize) -> Token {
     use crate::lexer::{KEYWORDS, PUNCTUATION};
     match name {
         "NEWLINE" => Token::Newline,
-        "INDENT" => Token::Indent,
-        "DEDENT" => Token::Dedent,
+        "BLOCKOPEN" => Token::BlockOpen,
+        "BLOCKCLOSE" => Token::BlockClose,
         "EOF" => Token::Eof,
         "IDENT" => Token::Ident(format!("v{k}")),
         "INT" => Token::Int(1),
@@ -778,7 +777,7 @@ const GRAMMAR_LOOSER: &[(&str, &str, &str)] = &[
     (
         "compoundStmt",
         "`wait` needs at least one `recv` or `send` arm",
-        "context: a `wait:` of one `else:` arm has nothing to race",
+        "context: a `wait` of one `else` arm has nothing to race",
     ),
     (
         "nativeEnumMembers",
@@ -795,38 +794,13 @@ const GRAMMAR_LOOSER: &[(&str, &str, &str)] = &[
     // keys on the alternative's owner, not the child nonterminal).
     (
         "primary",
-        "a `$` hole is only allowed inside an `@quote:` body",
+        "a `$` hole is only allowed inside an `@quote` body",
         "context: a `$` hole is legal only inside a quotation body (parser `quote_depth`)",
     ),
     (
         "primary",
         "expected '('",
         "context: `quote` is one IDENT text; the token-class grammar sees any name, so it accepts `@x: …` where the parser needs the keyword",
-    ),
-    (
-        "valueExpr",
-        "expected identifier",
-        "harness: the synthesized stream puts layout INSIDE an attribute's parentheses; a real lexer emits none there (the same source parses), and `attribute_end_at` bails on the stray NEWLINE",
-    ),
-    (
-        "closureBody",
-        "expected identifier, found '@'",
-        "harness: same as the valueExpr entry — a synthesized closureBlock spells layout inside an attribute's parentheses, where the real lexer emits none",
-    ),
-    (
-        "exprStmt",
-        "expected '('",
-        "context: same as `primary` — a quotation whose keyword is one IDENT cannot be told from `@name: …`",
-    ),
-    (
-        "value",
-        "expected '('",
-        "context: a whole-value quotation needs the `quote` keyword, which the token-class grammar sees only as IDENT",
-    ),
-    (
-        "primary",
-        "expected identifier, found '@'",
-        "context: a quotation body ends its line, so a quote inside brackets is refused (`@a(@quote: 1)` is `expected end of line`); the synthesized stream then shows `expected identifier` at the attribute site",
     ),
 ];
 

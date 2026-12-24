@@ -60,25 +60,25 @@ fn prelude(so: &Path) -> String {
     let mut p = String::from(
         "import std.ffi\nimport std.math\n\
          import int8, int16, int32, int64, uint8, uint16, uint32, uint64, float32 from std.ffi\n\n\
-         fn v(x: int) -> int:\n    return x\n\n\
-         fn vf(x: float) -> float:\n    return x\n\n",
+         fn v(x: int) -> int {\n    return x\n}\n\n\
+         fn vf(x: float) -> float {\n    return x\n}\n\n",
     );
     for w in INT_WIDTHS.iter().map(|w| w.0).chain(["float32"]) {
-        p.push_str(&format!("struct S_{w}:\n    a: {w}\n\n"));
+        p.push_str(&format!("struct S_{w} {{\n    a: {w}\n}}\n\n"));
     }
     for (w, _, _) in INT_WIDTHS {
         p.push_str(&format!(
-            "fn st_{w}(x: int) -> int:\n    p := ffi.alloc(8)\n    defer ffi.free(p)\n    \
-             ffi.store_{w}(p, x)\n    return ffi.load_{w}(p)\n\n"
+            "fn st_{w}(x: int) -> int {{\n    p := ffi.alloc(8)\n    defer ffi.free(p)\n    \
+             ffi.store_{w}(p, x)\n    return ffi.load_{w}(p)\n}}\n\n"
         ));
     }
     p.push_str(
-        "fn st_float32(x: float) -> float:\n    p := ffi.alloc(8)\n    defer ffi.free(p)\n    \
-         ffi.store_float32(p, x)\n    return ffi.load_float32(p)\n\n\
-         fn st_int8_at(x: int) -> int:\n    p := ffi.alloc(8)\n    defer ffi.free(p)\n    \
-         ffi.store_int8_at(p, 0, x)\n    return ffi.load_int8(p)\n\n",
+        "fn st_float32(x: float) -> float {\n    p := ffi.alloc(8)\n    defer ffi.free(p)\n    \
+         ffi.store_float32(p, x)\n    return ffi.load_float32(p)\n}\n\n\
+         fn st_int8_at(x: int) -> int {\n    p := ffi.alloc(8)\n    defer ffi.free(p)\n    \
+         ffi.store_int8_at(p, 0, x)\n    return ffi.load_int8(p)\n}\n\n",
     );
-    p.push_str(&format!("extern \"{}\":\n", so.display()));
+    p.push_str(&format!("extern \"{}\" {{\n", so.display()));
     for w in INT_WIDTHS.iter().map(|w| w.0) {
         p.push_str(&format!(
             "    fn id_{w}(x: {w}) -> {w}\n    fn s_{w}_get(s: S_{w}) -> int\n"
@@ -86,7 +86,7 @@ fn prelude(so: &Path) -> String {
     }
     p.push_str(
         "    fn id_float32(x: float32) -> float32\n    fn s_float32_get(s: S_float32) -> float\n    \
-         fn cb8(f: fn(int8) -> int8) -> int8\n    fn vsum(fmt: str, ...) -> float\n\n",
+         fn cb8(f: fn(int8) -> int8) -> int8\n    fn vsum(fmt: str, ...) -> float\n}\n\n",
     );
     p
 }
@@ -232,11 +232,13 @@ fn cells() -> Vec<Cell> {
 
 fn program(prelude: &str, cells: &[Cell]) -> String {
     let mut src = prelude.to_string();
-    src.push_str("fn vararg_width() -> float:\n    x: int = v(300)\n    return vsum(\"l\", x)\n\n");
+    src.push_str(
+        "fn vararg_width() -> float {\n    x: int = v(300)\n    return vsum(\"l\", x)\n}\n\n",
+    );
     for (i, c) in cells.iter().enumerate() {
         src.push_str(&format!(
-            "r{i} := recover: {}\nmatch r{i}:\n    ?x: print(\"{} ok \" + \"{{x}}\")\n    \
-             !e: print(\"{} err \" + e.error())\n",
+            "r{i} := recover: {}\nmatch r{i} {{\n    ?x: print(\"{} ok \" + \"{{x}}\")\n    \
+             !e: print(\"{} err \" + e.error())\n}}\n",
             c.expr, c.name, c.name
         ));
     }

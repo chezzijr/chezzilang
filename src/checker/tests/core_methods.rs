@@ -9,14 +9,16 @@ use super::*;
 #[test]
 fn result_ok_payload_must_match_return() {
     rejects(
-        "fn f() -> int!:\n    return ?\"s\"\n",
+        "fn f() -> int! {\n    return ?\"s\"\n}\n",
         "'?' value: expected int, found str",
     );
 }
 
 #[test]
 fn result_err_is_generic_ok() {
-    ok("fn f(b: int) -> int!:\n    if b == 0:\n        return !\"bad\"\n    return ?b\n");
+    ok(
+        "fn f(b: int) -> int! {\n    if b == 0 {\n        return !\"bad\"\n    }\n    return ?b\n}\n",
+    );
 }
 
 #[test]
@@ -31,12 +33,12 @@ fn closure_inferred_and_called_ok() {
 
 #[test]
 fn for_over_list_binds_element_type_ok() {
-    ok("xs := [1, 2, 3]\nfor n in xs:\n    print(n + 1)\n");
+    ok("xs := [1, 2, 3]\nfor n in xs {\n    print(n + 1)\n}\n");
 }
 
 #[test]
 fn for_over_range_binds_int_ok() {
-    ok("total := 0\nfor i in 0..10:\n    total += i\n");
+    ok("total := 0\nfor i in 0..10 {\n    total += i\n}\n");
 }
 
 // ===== review-panel hardening: redeclaration, assignment targets, closure returns =====
@@ -45,15 +47,15 @@ fn for_over_range_binds_int_ok() {
 fn duplicate_struct_does_not_panic_and_is_reported() {
     // Regression: pass-2 used `structs[name].methods[m.name]` which panicked when a struct name
     // was declared twice (the surviving entry lacked the shadowed struct's method key).
-    let src = "struct P:\n    x: int\n    fn a(self) -> int:\n        return self.x\n\
-               struct P:\n    y: int\n    fn b(self) -> int:\n        return self.y\n";
+    let src = "struct P {\n    x: int\n    fn a(self) -> int {\n        return self.x\n    }\n}\n\
+               struct P {\n    y: int\n    fn b(self) -> int {\n        return self.y\n    }\n}\n";
     rejects(src, "type 'P' is already defined");
 }
 
 #[test]
 fn duplicate_function_is_reported() {
     rejects(
-        "fn f() -> int:\n    return 1\nfn f() -> int:\n    return 2\n",
+        "fn f() -> int {\n    return 1\n}\nfn f() -> int {\n    return 2\n}\n",
         "already defined",
     );
 }
@@ -63,7 +65,7 @@ fn a_same_module_fn_named_after_a_struct_is_bound_twice() {
     // A module binds a name once, and a type binds it too (owner 2026-10-16; Go: `S redeclared in
     // this block`; Rust: E0428). The constructor wrapper is a static `S.new`, as `std/path.chz` has.
     rejects(
-        "struct S:\n    n: int\nfn S(n: int) -> int:\n    return n * 2\nprint(S(3))\n",
+        "struct S {\n    n: int\n}\nfn S(n: int) -> int {\n    return n * 2\n}\nprint(S(3))\n",
         "is already defined",
     );
 }
@@ -73,7 +75,7 @@ fn variant_name_shared_across_enums_is_allowed() {
     // Variants are scoped under their enum (keyed by `(enum, variant)`), so two enums may share a
     // variant name. Each is reached via its qualified form (`A.X` / `B.X`).
     ok(
-        "enum A:\n    X(int)\nenum B:\n    X(str)\nfn f() -> A:\n    return A.X(1)\nfn g() -> B:\n    return B.X(\"s\")\n",
+        "enum A {\n    X(int)\n}\nenum B {\n    X(str)\n}\nfn f() -> A {\n    return A.X(1)\n}\nfn g() -> B {\n    return B.X(\"s\")\n}\n",
     );
 }
 
@@ -81,7 +83,7 @@ fn variant_name_shared_across_enums_is_allowed() {
 fn duplicate_variant_within_one_enum_is_reported() {
     // A repeat of a variant name *within the same* enum is still a collision.
     rejects(
-        "enum A:\n    X(int)\n    X(str)\n",
+        "enum A {\n    X(int)\n    X(str)\n}\n",
         "variant 'X' is already defined in enum 'A'",
     );
 }
@@ -90,7 +92,7 @@ fn duplicate_variant_within_one_enum_is_reported() {
 fn dup_struct_method_is_reported() {
     // Two instance methods sharing a name silently last-wins; reject it at hoist.
     rejects(
-        "struct P:\n    fn f(self) -> int: return 1\n    fn f(self) -> int: return 2\n",
+        "struct P {\n    fn f(self) -> int { return 1 }\n    fn f(self) -> int { return 2 }\n}\n",
         "method 'f' is already defined",
     );
 }
@@ -99,7 +101,7 @@ fn dup_struct_method_is_reported() {
 fn dup_struct_field_is_reported() {
     // A repeated field name adds a dead-but-positionally-required slot; reject it.
     rejects(
-        "struct P:\n    x: int\n    x: int\n",
+        "struct P {\n    x: int\n    x: int\n}\n",
         "field 'x' is already defined",
     );
 }
@@ -108,7 +110,7 @@ fn dup_struct_field_is_reported() {
 fn struct_field_and_method_same_name_is_reported() {
     // A field and a method may not share a name on the same struct.
     rejects(
-        "struct P:\n    f: int\n    fn f(self) -> int: return 1\n",
+        "struct P {\n    f: int\n    fn f(self) -> int { return 1 }\n}\n",
         "'f' is declared as both a field and a method",
     );
 }
@@ -116,7 +118,7 @@ fn struct_field_and_method_same_name_is_reported() {
 #[test]
 fn dup_enum_method_is_reported() {
     rejects(
-        "enum E:\n    A\n    fn f(self) -> int: return 1\n    fn f(self) -> int: return 2\n",
+        "enum E {\n    A\n    fn f(self) -> int { return 1 }\n    fn f(self) -> int { return 2 }\n}\n",
         "method 'f' is already defined",
     );
 }
@@ -125,7 +127,7 @@ fn dup_enum_method_is_reported() {
 fn dup_method_diagnostic_is_clear_not_return_mismatch() {
     // The duplicate-method error must be the headline, not the misleading return-type cascade.
     let errs = check_src(
-        "struct P:\n    fn f(self) -> int: return 1\n    fn f(self) -> str: return \"x\"\n",
+        "struct P {\n    fn f(self) -> int { return 1 }\n    fn f(self) -> str { return \"x\" }\n}\n",
     );
     assert!(
         errs.iter()
@@ -144,7 +146,7 @@ fn dup_method_diagnostic_is_clear_not_return_mismatch() {
 fn bare_variant_value_is_rejected_with_qualify_hint() {
     // A user variant used bare as a value must be qualified — the error names the enum.
     rejects(
-        "enum Color:\n    Red\n    Blue\nc := Red\n",
+        "enum Color {\n    Red\n    Blue\n}\nc := Red\n",
         "'Red' is a variant of enum 'Color'; write it qualified as 'Color.Red'",
     );
 }
@@ -153,7 +155,7 @@ fn bare_variant_value_is_rejected_with_qualify_hint() {
 fn bare_variant_constructor_is_rejected_with_qualify_hint() {
     // A bare payload-variant constructor must be qualified.
     rejects(
-        "enum Shape:\n    Circle(int)\n    Dot\ns := Circle(5)\n",
+        "enum Shape {\n    Circle(int)\n    Dot\n}\ns := Circle(5)\n",
         "write it qualified as 'Shape.Circle'",
     );
 }
@@ -167,7 +169,7 @@ fn bare_generic_variant_turbofish_keeps_qualify_hint_via_graph() {
     // `bare_key`. Only the `check_graph` path (module-prefixed keys) exposed this — `rejects()`/
     // `check_src` keep keys bare and mask it, so this MUST use `entry_rejects`.
     entry_rejects(
-        "enum Box[T]:\n    Empty\n    Full(T)\nb := Full[int](5)\n",
+        "enum Box[T] {\n    Empty\n    Full(T)\n}\nb := Full[int](5)\n",
         "write it qualified as 'Box.Full'",
     );
 }
@@ -177,7 +179,7 @@ fn bare_variant_match_arm_is_rejected_not_a_silent_binding() {
     // The bare→binding trap: a bare known-variant arm must be a hard error, never silently a
     // catch-all binding that swallows the match.
     rejects(
-        "enum Color:\n    Red\n    Blue\nfn f(c: Color) -> int:\n    return match c:\n        Red: 0\n        Blue: 1\n",
+        "enum Color {\n    Red\n    Blue\n}\nfn f(c: Color) -> int {\n    return match c {\n        Red: 0\n        Blue: 1\n    }\n}\n",
         "write it qualified as 'Color.Red'",
     );
 }
@@ -186,7 +188,7 @@ fn bare_variant_match_arm_is_rejected_not_a_silent_binding() {
 fn shared_variant_name_is_qualified_to_distinct_enums() {
     // Two enums may reuse a variant name; each qualified form resolves to its own enum.
     ok(
-        "enum Color:\n    Red\nenum Light:\n    Red\nfn f() -> Color:\n    return Color.Red\nfn g() -> Light:\n    return Light.Red\n",
+        "enum Color {\n    Red\n}\nenum Light {\n    Red\n}\nfn f() -> Color {\n    return Color.Red\n}\nfn g() -> Light {\n    return Light.Red\n}\n",
     );
 }
 
@@ -197,7 +199,7 @@ fn foreign_enum_qualifier_in_match_arm_is_rejected() {
     // clean, is miscounted toward exhaustiveness, and the genuine `Color.Red` value traps at runtime
     // (the arm carries Light's distinct variant_id). Regression guard for that soundness hole.
     rejects(
-        "enum Color:\n    Red\n    Blue\nenum Light:\n    Red\n    Green\nfn f(c: Color) -> str:\n    return match c:\n        Light.Red: \"red\"\n        Color.Blue: \"blue\"\n",
+        "enum Color {\n    Red\n    Blue\n}\nenum Light {\n    Red\n    Green\n}\nfn f(c: Color) -> str {\n    return match c {\n        Light.Red: \"red\"\n        Color.Blue: \"blue\"\n    }\n}\n",
         "variant 'Light.Red' cannot match a value of type Color",
     );
 }
@@ -279,8 +281,8 @@ fn collects_multiple_errors() {
 fn str_methods_infer_types_ok() {
     ok("s := \"Hi\"\nn := s.len()\nu := s.upper()\nl := s.lower()\nt := s.trim()\n");
     // bool-returning methods used in a bool context
-    ok("s := \"abc\"\nif s.starts_with(\"a\"):\n    print(s)\n");
-    ok("s := \"abc\"\nif s.contains(\"b\"):\n    print(s)\n");
+    ok("s := \"abc\"\nif s.starts_with(\"a\") {\n    print(s)\n}\n");
+    ok("s := \"abc\"\nif s.contains(\"b\") {\n    print(s)\n}\n");
 }
 
 #[test]
@@ -322,7 +324,7 @@ fn str_chars_element_is_str_not_int() {
 
 #[test]
 fn for_over_str_binds_str() {
-    ok("for c in \"abc\":\n    u: str = c.upper()\n    print(u)\n");
+    ok("for c in \"abc\" {\n    u: str = c.upper()\n    print(u)\n}\n");
 }
 
 #[test]
@@ -428,7 +430,7 @@ fn unknown_list_method_rejected() {
 
 #[test]
 fn list_pop_returns_option() {
-    ok("xs := [1, 2, 3]\nm := xs.pop()\nmatch m:\n    ?v: print(v)\n    None: print(0)\n");
+    ok("xs := [1, 2, 3]\nm := xs.pop()\nmatch m {\n    ?v: print(v)\n    None: print(0)\n}\n");
 }
 
 #[test]
@@ -595,10 +597,12 @@ fn list_sum_struct_with_add_still_rejected_at_check() {
     // would wrongly admit it — the residual numeric check-time gate must STILL reject it (never
     // check-ok/run-error). This pins that the gate survives alongside the `where T: Add` annotation.
     let src = "\
-struct M:
+struct M {
     n: int
-    fn add(self, other: M) -> M:
+    fn add(self, other: M) -> M {
         return M(self.n + other.n)
+    }
+}
 xs := [M(1), M(2)]
 s := xs.sum()
 ";
@@ -621,7 +625,7 @@ fn reserved_module_bind_alias_escape_hatch() {
     files_ok(&[
         (
             "lib/int.chz",
-            "fn twice(n: int) -> int:\n    return n * 2\n",
+            "fn twice(n: int) -> int {\n    return n * 2\n}\n",
         ),
         (
             "main.chz",
@@ -629,7 +633,7 @@ fn reserved_module_bind_alias_escape_hatch() {
         ),
     ]);
     files_ok(&[
-        ("lib/geo.chz", "struct Point:\n    x: int\n    y: int\n"),
+        ("lib/geo.chz", "struct Point {\n    x: int\n    y: int\n}\n"),
         (
             "main.chz",
             "import lib.geo\np := geo.Point(1, 2)\nr: int!str = ?5\nprint(p.x)\n",
@@ -650,7 +654,7 @@ fn a_module_import_and_a_same_named_type_are_bound_twice() {
             point,
             (
                 "main.chz",
-                "import lib.Point\n\nstruct Point:\n    a: int\n\np := Point(1)\nprint(p.a)\n",
+                "import lib.Point\n\nstruct Point {\n    a: int\n}\n\np := Point(1)\nprint(p.a)\n",
             ),
         ],
         "'Point' is already imported",
@@ -661,7 +665,7 @@ fn a_module_import_and_a_same_named_type_are_bound_twice() {
             shape,
             (
                 "main.chz",
-                "import lib.Shape\n\nenum Shape:\n    Dot\n\ns := Shape.Dot\nprint(Shape(1))\n",
+                "import lib.Shape\n\nenum Shape {\n    Dot\n}\n\ns := Shape.Dot\nprint(Shape(1))\n",
             ),
         ],
         "'Shape' is already imported",
@@ -671,7 +675,7 @@ fn a_module_import_and_a_same_named_type_are_bound_twice() {
         point,
         (
             "main.chz",
-            "import lib.Point as pt\n\nstruct Point:\n    a: int\n\np := Point(1)\nprint(p.a)\nprint(pt.x)\n",
+            "import lib.Point as pt\n\nstruct Point {\n    a: int\n}\n\np := Point(1)\nprint(p.a)\nprint(pt.x)\n",
         ),
     ]);
     // no over-rejection: a module bind with NO same-named type keeps the generic not-callable error.
@@ -691,7 +695,7 @@ fn a_module_import_and_a_same_named_type_are_bound_twice() {
 fn rebinding_from_imported_global_rejected() {
     let st = (
         "lib/st.chz",
-        "COUNT := 0\nLST := [1]\nfn bump():\n    print(1)\n",
+        "COUNT := 0\nLST := [1]\nfn bump() {\n    print(1)\n}\n",
     );
     for (body, needle) in [
         (
@@ -724,7 +728,7 @@ fn rebinding_from_imported_global_rejected() {
         st,
         (
             "main.chz",
-            "import COUNT, LST from lib.st\nLST.push(7)\nprint(COUNT)\nfn f():\n    COUNT := 1\n    COUNT = 2\n    print(COUNT)\nf()\n",
+            "import COUNT, LST from lib.st\nLST.push(7)\nprint(COUNT)\nfn f() {\n    COUNT := 1\n    COUNT = 2\n    print(COUNT)\n}\nf()\n",
         ),
     ]);
     // …and a module-level `:=` of the name is a second binding (`GlobalBinding::clashes`).
@@ -744,9 +748,9 @@ fn rebinding_from_imported_global_rejected() {
 /// the one "nothing" word, is still a rejected module alias.
 #[test]
 fn module_bind_named_nil_is_an_ordinary_name() {
-    let m = ("lib/nil.chz", "fn f() -> int:\n    return 1\n");
+    let m = ("lib/nil.chz", "fn f() -> int {\n    return 1\n}\n");
     files_ok(&[m, ("main.chz", "import lib.nil\nprint(nil.f())\n")]);
-    let geo = ("lib/geo.chz", "struct Point:\n    x: int\n");
+    let geo = ("lib/geo.chz", "struct Point {\n    x: int\n}\n");
     files_ok(&[geo, ("main.chz", "import lib.geo as nil\nprint(1)\n")]);
     parse_rejects("import lib.geo as None\nprint(1)\n", "reserved keyword");
 }
@@ -759,7 +763,7 @@ fn module_bind_named_nil_is_an_ordinary_name() {
 fn qualified_generic_fn_turbofish_and_hint() {
     let geo = (
         "lib/geo.chz",
-        "fn empty_list[T]() -> List[T]:\n    return []\nfn dist(a: int, b: int) -> int:\n    return a - b\n",
+        "fn empty_list[T]() -> List[T] {\n    return []\n}\nfn dist(a: int, b: int) -> int {\n    return a - b\n}\n",
     );
     files_ok(&[
         geo,
@@ -812,31 +816,31 @@ fn stack_probe_eq_bounds_depth() {
         .expect("CHEZZI_PROBE_N must be a usize");
     let mut src = match shape.as_str() {
         // The CHEAP shape: a plain struct chain, one field, no method.
-        "plain" => String::from("struct S0:\n    v: int\n"),
+        "plain" => String::from("struct S0 {\n    v: int\n}\n"),
         // The EXPENSIVE shape: a chain of CONDITIONAL `eq` types — each level costs a full
         // `satisfies` -> `satisfies_args_d` -> walk -> `eq_where_unsatisfied` -> `satisfies` round
         // trip, matching what the original W7-55 floor measurement used.
         "cond" => String::from(
-            "struct Tag:\n    n: int\n\
-             struct Box[T]:\n    val: T\n    \
-             fn compare(self, other: Self) -> int where T: Comparable:\n        return 0\n    \
-             fn eq(self, other: Self) -> bool where T: Comparable:\n        return self.compare(other) == 0\n\
-             struct C[T]:\n    v: T\n    \
-             fn eq(self, other: Self) -> bool where T: Eq:\n        return true\n\
-             struct A0:\n    v: Box[int]\n",
+            "struct Tag {\n    n: int\n}\n\
+             struct Box[T] {\n    val: T\n    \
+             fn compare(self, other: Self) -> int where T: Comparable {\n        return 0\n    }\n    \
+             fn eq(self, other: Self) -> bool where T: Comparable {\n        return self.compare(other) == 0\n    }\n}\n\
+             struct C[T] {\n    v: T\n    \
+             fn eq(self, other: Self) -> bool where T: Eq {\n        return true\n    }\n}\n\
+             struct A0 {\n    v: Box[int]\n}\n",
         ),
         // M7's shape: a chain of generic structs with NO custom `eq` at all — every level proves
         // `Eq` through the unconditional `any(args)` + `walk_eq_members` path Task 3 added, rather
         // than hopping out through a `where`-hooked `eq`'s `satisfies` round trip like `cond` does.
         "nonhook" => String::from(
-            "struct C[T]:\n    v: T\n\
-             struct A0:\n    v: int\n",
+            "struct C[T] {\n    v: T\n}\n\
+             struct A0 {\n    v: int\n}\n",
         ),
         other => panic!("unknown CHEZZI_PROBE_SHAPE {other:?}, want plain|cond|nonhook"),
     };
     let (prefix, per_level) = match shape.as_str() {
-        "plain" => ("S", "struct {name}:\n    v: {prev}\n"),
-        "cond" | "nonhook" => ("A", "struct {name}:\n    v: C[{prev}]\n"),
+        "plain" => ("S", "struct {name} {\n    v: {prev}\n}\n"),
+        "cond" | "nonhook" => ("A", "struct {name} {\n    v: C[{prev}]\n}\n"),
         _ => unreachable!(),
     };
     for i in 1..=n {
@@ -846,7 +850,7 @@ fn stack_probe_eq_bounds_depth() {
     }
     let root = format!("{prefix}{n}");
     src.push_str(&format!(
-        "fn needs[U: Eq](a: U, b: U) -> bool:\n    return a == b\nfn use_it(a: {root}, b: {root}) -> bool:\n    return needs(a, b)\n"
+        "fn needs[U: Eq](a: U, b: U) -> bool {{\n    return a == b\n}}\nfn use_it(a: {root}, b: {root}) -> bool {{\n    return needs(a, b)\n}}\n"
     ));
     let errs = check_entry(&src);
     // Print rather than assert either way — the probe's answer is whether the PROCESS survived at
@@ -875,7 +879,7 @@ fn probe_deep_expr_source(lv: usize) -> String {
         s = format!("f(g({s}){folds})");
     }
     format!(
-        "fn f(v: int) -> int:\n    return v\nfn g(v: int) -> int:\n    return v\na := 0\nx := {s}\n"
+        "fn f(v: int) -> int {{\n    return v\n}}\nfn g(v: int) -> int {{\n    return v\n}}\na := 0\nx := {s}\n"
     )
 }
 
@@ -1061,18 +1065,18 @@ fn stack_probe_frontend_walker_depth() {
 #[test]
 fn error_messages_render_bare_struct_enum_name() {
     // unknown field on a struct
-    let errs = check_entry("struct Point:\n    x: int\np := Point(1)\nprint(p.nope)\n");
+    let errs = check_entry("struct Point {\n    x: int\n}\np := Point(1)\nprint(p.nope)\n");
     assert_eq!(errs.len(), 1, "expected exactly one error, got: {errs:?}");
     assert_eq!(errs[0].message, "type Point has no field 'nope'");
 
     // unknown method on a struct
-    let errs = check_entry("struct Point:\n    x: int\np := Point(1)\np.frob()\n");
+    let errs = check_entry("struct Point {\n    x: int\n}\np := Point(1)\np.frob()\n");
     assert_eq!(errs.len(), 1, "expected exactly one error, got: {errs:?}");
     assert_eq!(errs[0].message, "type Point has no method 'frob'");
 
     // type mismatch — a Point where an int is expected renders the BARE struct name
     let errs = check_entry(
-        "struct Point:\n    x: int\nfn takes_int(n: int):\n    print(n)\np := Point(1)\ntakes_int(p)\n",
+        "struct Point {\n    x: int\n}\nfn takes_int(n: int) {\n    print(n)\n}\np := Point(1)\ntakes_int(p)\n",
     );
     assert_eq!(errs.len(), 1, "expected exactly one error, got: {errs:?}");
     assert_eq!(
@@ -1081,7 +1085,7 @@ fn error_messages_render_bare_struct_enum_name() {
     );
 
     // unknown field on an enum value renders the BARE enum name
-    let errs = check_entry("enum Color:\n    Red\nc := Color.Red\nprint(c.nope)\n");
+    let errs = check_entry("enum Color {\n    Red\n}\nc := Color.Red\nprint(c.nope)\n");
     assert_eq!(errs.len(), 1, "expected exactly one error, got: {errs:?}");
     assert_eq!(errs[0].message, "type Color has no field 'nope'");
 }
@@ -1099,11 +1103,11 @@ fn unknown_method_span_covers_member_name_not_receiver() {
         "caret must land on 'lenght', not the receiver 'xs': {errs:?}"
     );
 
-    let errs = check_entry("struct Point:\n    x: int\np := Point(1)\nprint(p.nope)\n");
+    let errs = check_entry("struct Point {\n    x: int\n}\np := Point(1)\nprint(p.nope)\n");
     assert_eq!(errs.len(), 1, "expected exactly one error, got: {errs:?}");
     assert_eq!(
         (errs[0].span.line, errs[0].span.col),
-        (4, 9),
+        (5, 9),
         "caret must land on 'nope', not the receiver 'p': {errs:?}"
     );
 }
@@ -1117,15 +1121,15 @@ fn member_miss_span_covers_the_name_at_every_site() {
         ("x := 1\nx.frob()\n", (2, 3)),
         ("t := (1, \"a\")\nprint(t.5)\n", (2, 9)),
         (
-            "struct Point:\n    x: int\n    fn get(self) -> int:\n        return self.x\np := Point(1)\nq := p.get\n",
-            (6, 8),
+            "struct Point {\n    x: int\n    fn get(self) -> int {\n        return self.x\n    }\n}\np := Point(1)\nq := p.get\n",
+            (8, 8),
         ),
         (
-            "struct Point:\n    x: int\np := Point(1)\np.nope = 2\n",
-            (4, 3),
+            "struct Point {\n    x: int\n}\np := Point(1)\np.nope = 2\n",
+            (5, 3),
         ),
         (
-            "import std.net\n\nfn run(l: net.Listener):\n    s := l.accpet()\n",
+            "import std.net\n\nfn run(l: net.Listener) {\n    s := l.accpet()\n}\n",
             (4, 12),
         ),
         ("s := \"ab\"\nprint(s.uper())\n", (2, 9)),
@@ -1151,7 +1155,7 @@ fn member_miss_span_covers_the_name_at_every_site() {
 #[test]
 fn error_messages_render_bare_cross_module_struct() {
     let t = TmpDir::new();
-    t.write("dep.chz", "struct Point:\n    x: int\n");
+    t.write("dep.chz", "struct Point {\n    x: int\n}\n");
     let entry = t.write("main.chz", "import dep\np := dep.Point(1)\nprint(p.nope)\n");
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1173,11 +1177,11 @@ fn checker_named_fn_import_resolves_struct_method() {
     let t = TmpDir::new();
     t.write(
         "lib.chz",
-        "struct Widget:\n    n: int\n    fn bump(self) -> int:\n        return self.n + 1\nfn make() -> Widget:\n    return Widget(10)\n",
+        "struct Widget {\n    n: int\n    fn bump(self) -> int {\n        return self.n + 1\n    }\n}\nfn make() -> Widget {\n    return Widget(10)\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import make from lib\nfn main():\n    w := make()\n    print(w.bump())\n",
+        "import make from lib\nfn main() {\n    w := make()\n    print(w.bump())\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1194,11 +1198,11 @@ fn checker_named_fn_import_resolves_struct_field() {
     let t = TmpDir::new();
     t.write(
         "lib.chz",
-        "struct Box:\n    data: int\nfn make_box() -> Box:\n    return Box(7)\n",
+        "struct Box {\n    data: int\n}\nfn make_box() -> Box {\n    return Box(7)\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import make_box from lib\nfn main():\n    b := make_box()\n    print(b.data)\n    b.data = 5\n",
+        "import make_box from lib\nfn main() {\n    b := make_box()\n    print(b.data)\n    b.data = 5\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1215,11 +1219,11 @@ fn checker_named_fn_import_resolves_enum_method() {
     let t = TmpDir::new();
     t.write(
         "lib.chz",
-        "enum Shape:\n    Circle(int)\n    fn area(self) -> int:\n        match self:\n            Shape.Circle(r): return r * r\nfn mk() -> Shape:\n    return Shape.Circle(3)\n",
+        "enum Shape {\n    Circle(int)\n    fn area(self) -> int {\n        match self {\n            Shape.Circle(r) { return r * r }\n        }\n    }\n}\nfn mk() -> Shape {\n    return Shape.Circle(3)\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import mk from lib\nfn main():\n    print(mk().area())\n",
+        "import mk from lib\nfn main() {\n    print(mk().area())\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1236,11 +1240,11 @@ fn named_fn_import_does_not_license_type_name() {
     let t = TmpDir::new();
     t.write(
         "lib.chz",
-        "struct Widget:\n    n: int\nfn make() -> Widget:\n    return Widget(1)\n",
+        "struct Widget {\n    n: int\n}\nfn make() -> Widget {\n    return Widget(1)\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import make from lib\nfn main():\n    w := Widget(1)\n    print(w.n)\n",
+        "import make from lib\nfn main() {\n    w := Widget(1)\n    print(w.n)\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1261,12 +1265,12 @@ fn named_fn_import_does_not_hijack_local_same_name() {
     let t = TmpDir::new();
     t.write(
         "lib.chz",
-        "struct Widget:\n    n: int\n    fn bump(self) -> int:\n        return self.n\nfn make() -> Widget:\n    return Widget(1)\n",
+        "struct Widget {\n    n: int\n    fn bump(self) -> int {\n        return self.n\n    }\n}\nfn make() -> Widget {\n    return Widget(1)\n}\n",
     );
     // main declares its OWN Widget with a DIFFERENT shape; lib's `bump` must NOT resolve on it.
     let entry = t.write(
         "main.chz",
-        "struct Widget:\n    q: str\nfn main():\n    w := Widget(\"hi\")\n    print(w.q)\n    w.bump()\n",
+        "struct Widget {\n    q: str\n}\nfn main() {\n    w := Widget(\"hi\")\n    print(w.q)\n    w.bump()\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1283,14 +1287,14 @@ fn named_fn_import_does_not_hijack_local_same_name() {
 /// module, import-the-type, and (the previously-broken) named-function-only.
 #[test]
 fn three_import_forms_all_check_ok() {
-    let lib = "struct Widget:\n    n: int\n    fn bump(self) -> int:\n        return self.n + 1\nfn make() -> Widget:\n    return Widget(10)\n";
+    let lib = "struct Widget {\n    n: int\n    fn bump(self) -> int {\n        return self.n + 1\n    }\n}\nfn make() -> Widget {\n    return Widget(10)\n}\n";
     // whole-module import
     {
         let t = TmpDir::new();
         t.write("lib.chz", lib);
         let entry = t.write(
             "main.chz",
-            "import lib\nfn main():\n    print(lib.make().bump())\n",
+            "import lib\nfn main() {\n    print(lib.make().bump())\n}\n",
         );
         let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
         assert!(check_graph(&graph).is_ok(), "whole-module import failed");
@@ -1301,7 +1305,7 @@ fn three_import_forms_all_check_ok() {
         t.write("lib.chz", lib);
         let entry = t.write(
             "main.chz",
-            "import make, Widget from lib\nfn main():\n    w := make()\n    print(w.bump())\n",
+            "import make, Widget from lib\nfn main() {\n    w := make()\n    print(w.bump())\n}\n",
         );
         let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
         assert!(check_graph(&graph).is_ok(), "import-type form failed");
@@ -1312,7 +1316,7 @@ fn three_import_forms_all_check_ok() {
         t.write("lib.chz", lib);
         let entry = t.write(
             "main.chz",
-            "import make from lib\nfn main():\n    w := make()\n    print(w.bump())\n",
+            "import make from lib\nfn main() {\n    w := make()\n    print(w.bump())\n}\n",
         );
         let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
         assert!(check_graph(&graph).is_ok(), "named-fn-only form failed");
@@ -1327,11 +1331,11 @@ fn checker_named_fn_import_resolves_transitive_stdlib_method() {
     let t = TmpDir::new();
     t.write(
         "helper.chz",
-        "import std.cancel\nfn tok() -> cancel.Token:\n    return cancel.manual()\n",
+        "import std.cancel\nfn tok() -> cancel.Token {\n    return cancel.manual()\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import helper\nfn main():\n    print(helper.tok().cancelled())\n",
+        "import helper\nfn main() {\n    print(helper.tok().cancelled())\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1345,9 +1349,9 @@ fn checker_named_fn_import_resolves_transitive_stdlib_method() {
 /// the runtime arm lives in vm golden_tests). Pre-fix: "type Token has no method 'cancelled'".
 #[test]
 fn checker_named_stdlib_factory_resolves_method() {
-    entry_ok("import manual from std.cancel\nfn main():\n    print(manual().cancelled())\n");
+    entry_ok("import manual from std.cancel\nfn main() {\n    print(manual().cancelled())\n}\n");
     entry_ok(
-        "import min_heap from std.collections\nfn main():\n    h := min_heap()\n    h.push(3)\n    print(h.len())\n",
+        "import min_heap from std.collections\nfn main() {\n    h := min_heap()\n    h.push(3)\n    print(h.len())\n}\n",
     );
 }
 
@@ -1359,20 +1363,22 @@ fn checker_named_stdlib_factory_resolves_method() {
 /// spuriously rejected ("type Widget does not satisfy Describable") under the named-fn form only.
 #[test]
 fn named_fn_import_satisfies_protocol_struct_all_forms() {
-    let lib = "struct Widget:\n    n: int\n    fn describe(self) -> str:\n        return \"W{self.n}\"\nfn make() -> Widget:\n    return Widget(10)\n";
-    let proto_show = "protocol Describable:\n    fn describe(self) -> str\nfn show[T: Describable](x: T):\n    print(x.describe())\n";
+    let lib = "struct Widget {\n    n: int\n    fn describe(self) -> str {\n        return \"W{self.n}\"\n    }\n}\nfn make() -> Widget {\n    return Widget(10)\n}\n";
+    let proto_show = "protocol Describable {\n    fn describe(self) -> str\n}\nfn show[T: Describable](x: T) {\n    print(x.describe())\n}\n";
     for (label, mainsrc) in [
         (
             "whole-module",
-            format!("import lib\n{proto_show}fn main():\n    show(lib.make())\n"),
+            format!("import lib\n{proto_show}fn main() {{\n    show(lib.make())\n}}\n"),
         ),
         (
             "import-type",
-            format!("import make, Widget from lib\n{proto_show}fn main():\n    show(make())\n"),
+            format!(
+                "import make, Widget from lib\n{proto_show}fn main() {{\n    show(make())\n}}\n"
+            ),
         ),
         (
             "named-fn-only",
-            format!("import make from lib\n{proto_show}fn main():\n    show(make())\n"),
+            format!("import make from lib\n{proto_show}fn main() {{\n    show(make())\n}}\n"),
         ),
     ] {
         let t = TmpDir::new();
@@ -1399,11 +1405,11 @@ fn named_fn_import_satisfies_protocol_enum() {
     let t = TmpDir::new();
     t.write(
         "lib.chz",
-        "enum Shape:\n    Circle(int)\n    fn describe(self) -> str:\n        match self:\n            Shape.Circle(r): return \"C{r}\"\nfn mk() -> Shape:\n    return Shape.Circle(3)\n",
+        "enum Shape {\n    Circle(int)\n    fn describe(self) -> str {\n        match self {\n            Shape.Circle(r) { return \"C{r}\" }\n        }\n    }\n}\nfn mk() -> Shape {\n    return Shape.Circle(3)\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import mk from lib\nprotocol Describable:\n    fn describe(self) -> str\nfn show[T: Describable](x: T):\n    print(x.describe())\nfn main():\n    show(mk())\n",
+        "import mk from lib\nprotocol Describable {\n    fn describe(self) -> str\n}\nfn show[T: Describable](x: T) {\n    print(x.describe())\n}\nfn main() {\n    show(mk())\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1425,11 +1431,11 @@ fn named_fn_import_missing_protocol_method_still_rejected() {
     let t = TmpDir::new();
     t.write(
         "lib.chz",
-        "struct Widget:\n    n: int\nfn make() -> Widget:\n    return Widget(10)\n",
+        "struct Widget {\n    n: int\n}\nfn make() -> Widget {\n    return Widget(10)\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import make from lib\nprotocol Describable:\n    fn describe(self) -> str\nfn show[T: Describable](x: T):\n    print(x.describe())\nfn main():\n    show(make())\n",
+        "import make from lib\nprotocol Describable {\n    fn describe(self) -> str\n}\nfn show[T: Describable](x: T) {\n    print(x.describe())\n}\nfn main() {\n    show(make())\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1449,13 +1455,13 @@ fn named_fn_import_missing_protocol_method_still_rejected() {
 #[test]
 fn match_error_messages_render_bare_enum_name() {
     let t = TmpDir::new();
-    t.write("a.chz", "enum Color:\n    Red\n    Blue\n");
-    t.write("b.chz", "enum Color:\n    Red\n    Green\n");
+    t.write("a.chz", "enum Color {\n    Red\n    Blue\n}\n");
+    t.write("b.chz", "enum Color {\n    Red\n    Green\n}\n");
 
     // non-exhaustive match: missing Blue — must name bare `Color`
     let entry = t.write(
         "main.chz",
-        "import a\nimport b\nc := a.Color.Red\nmatch c:\n    Color.Red: print(\"r\")\n",
+        "import a\nimport b\nc := a.Color.Red\nmatch c {\n    Color.Red: print(\"r\")\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1471,7 +1477,7 @@ fn match_error_messages_render_bare_enum_name() {
     // literal against an enum — must name bare `Color`
     let entry = t.write(
         "main.chz",
-        "import a\nimport b\nc := a.Color.Red\nmatch c:\n    5: print(\"five\")\n",
+        "import a\nimport b\nc := a.Color.Red\nmatch c {\n    5: print(\"five\")\n}\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve should succeed");
     let errs = match check_graph(&graph) {
@@ -1487,13 +1493,13 @@ fn match_error_messages_render_bare_enum_name() {
 
 #[test]
 fn native_math_floor_typechecks_and_returns_float() {
-    entry_ok("import std.math\nfn main():\n    x: float = math.floor(2.7)\n    print(x)\n");
+    entry_ok("import std.math\nfn main() {\n    x: float = math.floor(2.7)\n    print(x)\n}\n");
 }
 
 #[test]
 fn native_math_unknown_member_rejected() {
     entry_rejects(
-        "import std.math\nfn main():\n    print(math.nope(1.0))\n",
+        "import std.math\nfn main() {\n    print(math.nope(1.0))\n}\n",
         "has no member 'nope'",
     );
 }
@@ -1501,19 +1507,21 @@ fn native_math_unknown_member_rejected() {
 #[test]
 fn native_math_wrong_arity_rejected() {
     entry_rejects(
-        "import std.math\nfn main():\n    print(math.pow(2.0))\n",
+        "import std.math\nfn main() {\n    print(math.pow(2.0))\n}\n",
         "expects 2 argument",
     );
 }
 
 #[test]
 fn native_math_constant_pi_is_float() {
-    entry_ok("import std.math\nfn main():\n    r: float = math.PI\n    print(r)\n");
+    entry_ok("import std.math\nfn main() {\n    r: float = math.PI\n    print(r)\n}\n");
 }
 
 #[test]
 fn native_math_from_import_binds_member() {
-    entry_ok("import floor from std.math\nfn main():\n    x: float = floor(2.7)\n    print(x)\n");
+    entry_ok(
+        "import floor from std.math\nfn main() {\n    x: float = floor(2.7)\n    print(x)\n}\n",
+    );
 }
 
 #[test]
@@ -1521,10 +1529,10 @@ fn d3_native_math_float_param_rejects_int() {
     // D3: `math.sqrt(16)` is rejected like any user fn; the fix is `math.sqrt(16.0)`. (The native
     // host's `arg_float` runtime leniency stays as defence-in-depth, unreachable through the checker.)
     entry_rejects(
-        "import std.math\nfn main():\n    print(math.sqrt(16))\n",
+        "import std.math\nfn main() {\n    print(math.sqrt(16))\n}\n",
         "write 1.0",
     );
-    entry_ok("import std.math\nfn main():\n    print(math.sqrt(16.0))\n");
+    entry_ok("import std.math\nfn main() {\n    print(math.sqrt(16.0))\n}\n");
 }
 
 // TICKET-278: collection methods follow the owner's Rust-shaped convention table (U16).

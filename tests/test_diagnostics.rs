@@ -29,7 +29,7 @@ fn test_fault_carries_frames_and_col() {
     let t = TmpDir::new();
     let entry = t.write(
         "f37_test.chz",
-        "fn boom(xs: List[int]) -> int:\n    return xs[9]\n\ntest fn t():\n    xs := [1]\n    boom(xs)\n",
+        "fn boom(xs: List[int]) -> int {\n    return xs[9]\n}\n\ntest fn t() {\n    xs := [1]\n    boom(xs)\n}\n",
     );
     let (stdout, _stderr) = run_test(&[entry.to_str().unwrap()]);
     assert!(
@@ -37,7 +37,7 @@ fn test_fault_carries_frames_and_col() {
         "stdout: {stdout}"
     );
     assert!(stdout.contains("  at boom (called at "), "stdout: {stdout}");
-    assert!(stdout.contains("f37_test.chz:6:5)"), "stdout: {stdout}");
+    assert!(stdout.contains("f37_test.chz:7:5)"), "stdout: {stdout}");
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn test_type_error_carries_line_and_col() {
     let t = TmpDir::new();
     let entry = t.write(
         "h37_test.chz",
-        "test fn t():\n    x: int = \"s\"\n    assert true\n",
+        "test fn t() {\n    x: int = \"s\"\n    assert true\n}\n",
     );
     let (stdout, _stderr) = run_test(&[entry.to_str().unwrap()]);
     assert!(stdout.contains("type error ("), "stdout: {stdout}");
@@ -60,15 +60,15 @@ fn test_warning_names_its_file() {
     let t = TmpDir::new();
     let entry = t.write(
         "w_test.chz",
-        "fn g() -> int!str:\n    return ?1\n\ntest fn t():\n    g()\n    assert true\n",
+        "fn g() -> int!str {\n    return ?1\n}\n\ntest fn t() {\n    g()\n    assert true\n}\n",
     );
     let (_stdout, stderr) = run_test(&[entry.to_str().unwrap()]);
     assert!(
-        stderr.contains("w_test.chz:5:5): the `int!str` value returned by 'g' is discarded"),
+        stderr.contains("w_test.chz:6:5): the `int!str` value returned by 'g' is discarded"),
         "stderr: {stderr}"
     );
     assert!(
-        !stderr.contains("warning (line 5, col 5)"),
+        !stderr.contains("warning (line 6, col 5)"),
         "stderr: {stderr}"
     );
 }
@@ -78,11 +78,11 @@ fn imported_module_fault_names_the_library_file() {
     let t = TmpDir::new();
     t.write(
         "lib.chz",
-        "fn boom(xs: List[int]) -> int:\n    return xs[9]\n",
+        "fn boom(xs: List[int]) -> int {\n    return xs[9]\n}\n",
     );
     let entry = t.write(
         "imp_test.chz",
-        "import lib\n\ntest fn t():\n    lib.boom([1])\n",
+        "import lib\n\ntest fn t() {\n    lib.boom([1])\n}\n",
     );
     let (stdout, _stderr) = run_test(&[entry.to_str().unwrap()]);
     assert!(stdout.contains("lib.chz:2:12)"), "stdout: {stdout}");
@@ -94,7 +94,7 @@ fn json_document_is_unchanged_by_the_coordinate_fix() {
     let t = TmpDir::new();
     let entry = t.write(
         "f37_test.chz",
-        "fn boom(xs: List[int]) -> int:\n    return xs[9]\n\ntest fn t():\n    xs := [1]\n    boom(xs)\n",
+        "fn boom(xs: List[int]) -> int {\n    return xs[9]\n}\n\ntest fn t() {\n    xs := [1]\n    boom(xs)\n}\n",
     );
     let (stdout, _stderr) = run_test(&["--errors=json", entry.to_str().unwrap()]);
     assert!(stdout.contains("\"line\":2"), "stdout: {stdout}");
@@ -108,7 +108,7 @@ fn file_level_error_appears_in_json() {
     let t = TmpDir::new();
     let entry = t.write(
         "a_test.chz",
-        "x: int = \"s\"\n\ntest fn one():\n    assert true\n",
+        "x: int = \"s\"\n\ntest fn one() {\n    assert true\n}\n",
     );
     let (stdout, _stderr) = run_test(&["--errors=json", entry.to_str().unwrap()]);
     assert!(
@@ -124,7 +124,7 @@ fn faulting_after_all_errors_the_suite() {
     let t = TmpDir::new();
     let entry = t.write(
         "aa_test.chz",
-        "struct S:\n    fn after_all(self):\n        panic(\"after_all boom\")\n\n    test fn one(self):\n        assert true\n",
+        "struct S {\n    fn after_all(self) {\n        panic(\"after_all boom\")\n    }\n\n    test fn one(self) {\n        assert true\n    }\n}\n",
     );
     let (stdout, _stderr) = run_test(&[entry.to_str().unwrap()]);
     assert!(
@@ -140,7 +140,7 @@ fn eprint_output_is_captured_under_show_output() {
     let t = TmpDir::new();
     let entry = t.write(
         "ep_test.chz",
-        "import std.io\n\ntest fn t():\n    io.eprint(\"diag to stderr\")\n    assert false\n",
+        "import std.io\n\ntest fn t() {\n    io.eprint(\"diag to stderr\")\n    assert false\n}\n",
     );
     let (_stdout, stderr) = run_test(&["--show-output", entry.to_str().unwrap()]);
     assert!(
@@ -154,8 +154,8 @@ fn eprint_output_is_captured_under_show_output() {
 #[test]
 fn detached_executor_job_fault_errors_the_test_only_through_get() {
     let t = TmpDir::new();
-    let head = "import Executor from std.concurrency.executor\n\nfn boom() -> int:\n    return [1][9]\n\ntest fn t():\n    ex := Executor.new(1)\n    task := ex.submit(fn(_): boom())\n";
-    let unread = t.write("f7_test.chz", &format!("{head}    assert true\n"));
+    let head = "import Executor from std.concurrency.executor\n\nfn boom() -> int {\n    return [1][9]\n}\n\ntest fn t() {\n    ex := Executor.new(1)\n    task := ex.submit(fn(_): boom())\n";
+    let unread = t.write("f7_test.chz", &format!("{head}    assert true\n}}\n"));
     let (stdout, _stderr) = run_test(&[unread.to_str().unwrap()]);
     assert!(
         stdout.contains("1 passed, 0 failed, 0 errored"),
@@ -163,7 +163,7 @@ fn detached_executor_job_fault_errors_the_test_only_through_get() {
     );
     let read = t.write(
         "f7b_test.chz",
-        &format!("{head}    match task.get():\n        ?_: pass\n        !e: panic(e.error())\n"),
+        &format!("{head}    match task.get() {{\n        ?_ {{}}\n        !e: panic(e.error())\n    }}\n}}\n"),
     );
     let (stdout, _stderr) = run_test(&[read.to_str().unwrap()]);
     assert!(
@@ -179,7 +179,7 @@ fn run_errors_json_emits_warnings_as_json() {
     let t = TmpDir::new();
     let entry = t.write(
         "f8.chz",
-        "fn g() -> int!str:\n    return ?1\n\ng()\nprint(\"ran\")\n",
+        "fn g() -> int!str {\n    return ?1\n}\n\ng()\nprint(\"ran\")\n",
     );
     let (stdout, stderr) = run_cmd("run", &["--errors=json", entry.to_str().unwrap()]);
     assert!(

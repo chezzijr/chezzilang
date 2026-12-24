@@ -6,21 +6,29 @@
 
 import From from std.convert
 
-struct Temp(From[int], From[float]):
+struct Temp(From[int], From[float]) {
     c: int
-    fn from(x: int) -> Temp:
+    fn from(x: int) -> Temp {
         return Temp(x)
-    fn from(x: float) -> Temp:
+    }
+    fn from(x: float) -> Temp {
         return Temp(-1)
+    }
+}
 
-enum Level(From[int], From[str]):
+enum Level(From[int], From[str]) {
     Low
     High
-    fn from(x: int) -> Level:
-        if x > 10:
+    fn from(x: int) -> Level {
+        if x > 10 {
             return Level.High
+        }
         return Level.Low
-    fn from(x: str) -> Level:
-        if x == "high":
+    }
+    fn from(x: str) -> Level {
+        if x == "high" {
             return Level.High
+        }
         return Level.Low
+    }
+}

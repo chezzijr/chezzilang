@@ -30,7 +30,7 @@ fn list_of(body: &str) -> String {
     for line in body.lines() {
         let t = line.trim();
         let push = |proto: &str, ty: &str, strip_bang: bool, parts: &mut Vec<String>| {
-            let ty = ty.trim().trim_end_matches(':').trim();
+            let ty = ty.trim().trim_end_matches('{').trim();
             let ty = if strip_bang {
                 ty.trim_end_matches('!')
             } else {
@@ -82,54 +82,56 @@ fn list_of(body: &str) -> String {
 /// [`FROM`] import: `Rat` starts at line 2.
 fn rat(body: &str) -> String {
     let list = list_of(body);
-    format!("{FROM}struct Rat{list}:\n    n: int\n{body}fn main():\n    print(1)\nmain()\n")
+    format!(
+        "{FROM}struct Rat{list} {{\n    n: int\n{body}}}\nfn main() {{\n    print(1)\n}}\nmain()\n"
+    )
 }
 
 /// [`rat`] with NO protocol list: for a reject cell whose nominal verdict is that the repeated
 /// method name is not an overload set at all ("already defined").
 fn rat_raw(body: &str) -> String {
-    format!("{FROM}struct Rat:\n    n: int\n{body}fn main():\n    print(1)\nmain()\n")
+    format!("{FROM}struct Rat {{\n    n: int\n{body}}}\nfn main() {{\n    print(1)\n}}\nmain()\n")
 }
 
 /// The whole declaration grid. Each accept cell type-checks clean; each reject cell gives its
 /// message, and a cell the overload gate admits never also says "already defined".
 #[test]
 fn from_overload_declaration_grid() {
-    let to_int = "    fn from(x: int) -> Rat:\n        return Rat(x)\n";
-    let to_str = "    fn from(x: str) -> Rat:\n        return Rat(x.len())\n";
-    let shape = "protocol Shape:\n    fn area(self) -> int\nstruct Sq(Shape):\n    s: int\n    fn area(self) -> int:\n        return self.s\n";
-    let named = "protocol Named:\n    fn name(self) -> str\n";
+    let to_int = "    fn from(x: int) -> Rat {\n        return Rat(x)\n    }\n";
+    let to_str = "    fn from(x: str) -> Rat {\n        return Rat(x.len())\n    }\n";
+    let shape = "protocol Shape {\n    fn area(self) -> int\n}\nstruct Sq(Shape) {\n    s: int\n    fn area(self) -> int {\n        return self.s\n    }\n}\n";
+    let named = "protocol Named {\n    fn name(self) -> str\n}\n";
     let accept: Vec<(&str, String)> = vec![
         (
             "int + str + Rat",
             rat(&format!(
-                "{to_int}{to_str}    fn from(x: Rat) -> Rat:\n        return Rat(x.n)\n"
+                "{to_int}{to_str}    fn from(x: Rat) -> Rat {{\n        return Rat(x.n)\n    }}\n"
             )),
         ),
         (
             "int + float",
             rat(&format!(
-                "{to_int}    fn from(x: float) -> Rat:\n        return Rat(0)\n"
+                "{to_int}    fn from(x: float) -> Rat {{\n        return Rat(0)\n    }}\n"
             )),
         ),
         (
             "try_from overloads returning Rat!",
-            rat("    fn try_from(x: int) -> Rat!:\n        return ?Rat(x)\n    fn try_from(x: str) -> Rat!:\n        return !\"no\"\n"),
+            rat("    fn try_from(x: int) -> Rat! {\n        return ?Rat(x)\n    }\n    fn try_from(x: str) -> Rat! {\n        return !\"no\"\n    }\n"),
         ),
         (
             "a from and a try_from of different sources",
-            rat(&format!("{to_int}    fn try_from(x: str) -> Rat!:\n        return ?Rat(x.to_int()?)\n")),
+            rat(&format!("{to_int}    fn try_from(x: str) -> Rat! {{\n        return ?Rat(x.to_int()?)\n    }}\n")),
         ),
         // No one owner per conversion pair: Chezzi has no blanket impl to make them clash.
         (
             "a from and a try_from of one source",
-            rat(&format!("{to_int}    fn try_from(x: int) -> Rat!:\n        return ?Rat(x)\n")),
+            rat(&format!("{to_int}    fn try_from(x: int) -> Rat! {{\n        return ?Rat(x)\n    }}\n")),
         ),
         // No implicit wrap: a plain `3` fits only `from(x: int)`, and `?3` / `None` only `int?`.
         (
             "int + int?",
             rat(&format!(
-                "{to_int}    fn from(x: int?) -> Rat:\n        return Rat(0)\n"
+                "{to_int}    fn from(x: int?) -> Rat {{\n        return Rat(0)\n    }}\n"
             )),
         ),
         // No implicit wrap: an `Sq` fits only `Shape`, and `?Sq(1)` / `None` only `Sq?`.
@@ -137,12 +139,12 @@ fn from_overload_declaration_grid() {
             "a protocol param + an optional struct that satisfies it",
             format!(
                 "{shape}{}",
-                rat("    fn from(x: Shape) -> Rat:\n        return Rat(x.area())\n    fn from(x: Sq?) -> Rat:\n        return Rat(0)\n")
+                rat("    fn from(x: Shape) -> Rat {\n        return Rat(x.area())\n    }\n    fn from(x: Sq?) -> Rat {\n        return Rat(0)\n    }\n")
             ),
         ),
         (
             "int + str on an enum",
-            "import From from std.convert\nenum E(From[int], From[str]):\n    A\n    B\n    fn from(x: int) -> E:\n        return E.A\n    fn from(x: str) -> E:\n        return E.B\nfn main():\n    print(1)\nmain()\n".to_string(),
+            "import From from std.convert\nenum E(From[int], From[str]) {\n    A\n    B\n    fn from(x: int) -> E {\n        return E.A\n    }\n    fn from(x: str) -> E {\n        return E.B\n    }\n}\nfn main() {\n    print(1)\n}\nmain()\n".to_string(),
         ),
     ];
     let reject: Vec<(&str, String, &str)> = vec![
@@ -156,21 +158,21 @@ fn from_overload_declaration_grid() {
             format!(
                 "type C = int\n{}",
                 rat(&format!(
-                    "{to_int}    fn from(x: C) -> Rat:\n        return Rat(x)\n"
+                    "{to_int}    fn from(x: C) -> Rat {{\n        return Rat(x)\n    }}\n"
                 ))
             ),
             "conflicting from for int",
         ),
         (
             "int? + str?",
-            rat("    fn from(x: int?) -> Rat:\n        return Rat(0)\n    fn from(x: str?) -> Rat:\n        return Rat(0)\n"),
+            rat("    fn from(x: int?) -> Rat {\n        return Rat(0)\n    }\n    fn from(x: str?) -> Rat {\n        return Rat(0)\n    }\n"),
             "conflicting from for None: from(x: int?) at 4:8",
         ),
         (
             "a protocol param + a struct that satisfies it",
             format!(
                 "{shape}{}",
-                rat("    fn from(x: Shape) -> Rat:\n        return Rat(x.area())\n    fn from(x: Sq) -> Rat:\n        return Rat(x.s)\n")
+                rat("    fn from(x: Shape) -> Rat {\n        return Rat(x.area())\n    }\n    fn from(x: Sq) -> Rat {\n        return Rat(x.s)\n    }\n")
             ),
             "conflicting from for Sq",
         ),
@@ -178,51 +180,51 @@ fn from_overload_declaration_grid() {
             "two protocol params",
             format!(
                 "{shape}{named}{}",
-                rat("    fn from(x: Shape) -> Rat:\n        return Rat(0)\n    fn from(x: Named) -> Rat:\n        return Rat(0)\n")
+                rat("    fn from(x: Shape) -> Rat {\n        return Rat(0)\n    }\n    fn from(x: Named) -> Rat {\n        return Rat(0)\n    }\n")
             ),
             "conflicting from for a type that satisfies both Shape and Named",
         ),
         (
             "int!str + int!int (?3 fits both)",
-            rat("    fn from(x: int!str) -> Rat:\n        return Rat(0)\n    fn from(x: int!int) -> Rat:\n        return Rat(1)\n"),
+            rat("    fn from(x: int!str) -> Rat {\n        return Rat(0)\n    }\n    fn from(x: int!int) -> Rat {\n        return Rat(1)\n    }\n"),
             "conflicting from for ?int: from(x: int!str) at 4:8",
         ),
         (
             "int? + int!str (?3 fits both)",
-            rat("    fn from(x: int?) -> Rat:\n        return Rat(0)\n    fn from(x: int!str) -> Rat:\n        return Rat(1)\n"),
+            rat("    fn from(x: int?) -> Rat {\n        return Rat(0)\n    }\n    fn from(x: int!str) -> Rat {\n        return Rat(1)\n    }\n"),
             "conflicting from for ?int: from(x: int?) at 4:8",
         ),
         (
             "an overload returning another type",
-            rat_raw(&format!("{to_int}    fn from(x: str) -> int:\n        return 5\n")),
+            rat_raw(&format!("{to_int}    fn from(x: str) -> int {{\n        return 5\n    }}\n")),
             "method 'from' is already defined",
         ),
         (
             "an overload returning a result of another type",
-            rat_raw(&format!("{to_int}    fn from(x: str) -> str!int:\n        return \"a\"\n")),
+            rat_raw(&format!("{to_int}    fn from(x: str) -> str!int {{\n        return \"a\"\n    }}\n")),
             "method 'from' is already defined",
         ),
         (
             "a fallible from",
-            rat_raw(&format!("{to_int}    fn from(x: str) -> Rat!str:\n        return Rat(0)\n")),
+            rat_raw(&format!("{to_int}    fn from(x: str) -> Rat!str {{\n        return Rat(0)\n    }}\n")),
             "method 'from' is already defined",
         ),
         (
             "a try_from returning Self",
-            rat("    fn try_from(x: int) -> Rat:\n        return Rat(x)\n    fn try_from(x: str) -> Rat!str:\n        return Rat(0)\n"),
+            rat("    fn try_from(x: int) -> Rat {\n        return Rat(x)\n    }\n    fn try_from(x: str) -> Rat!str {\n        return Rat(0)\n    }\n"),
             "an overloaded try_from returns Self!E, found Rat",
         ),
         (
             "a renamed param",
             rat(&format!(
-                "{to_int}    fn from(y: str) -> Rat:\n        return Rat(0)\n"
+                "{to_int}    fn from(y: str) -> Rat {{\n        return Rat(0)\n    }}\n"
             )),
             "method 'from' parameter 1 is named 'y', but From declares 'x'",
         ),
         (
             "two params",
             rat(&format!(
-                "{to_int}    fn from(x: str, k: int) -> Rat:\n        return Rat(k)\n"
+                "{to_int}    fn from(x: str, k: int) -> Rat {{\n        return Rat(k)\n    }}\n"
             )),
             "an overloaded from takes 1 parameter, as From[S] declares",
         ),
@@ -233,29 +235,29 @@ fn from_overload_declaration_grid() {
         ),
         (
             "a generic param",
-            "import From from std.convert\nstruct Box[T]:\n    v: int\n    fn from(x: T) -> Box[T]:\n        return Box[T](0)\n    fn from(x: int) -> Box[T]:\n        return Box[T](x)\nfn main():\n    print(1)\nmain()\n".to_string(),
+            "import From from std.convert\nstruct Box[T] {\n    v: int\n    fn from(x: T) -> Box[T] {\n        return Box[T](0)\n    }\n    fn from(x: int) -> Box[T] {\n        return Box[T](x)\n    }\n}\nfn main() {\n    print(1)\n}\nmain()\n".to_string(),
             "method 'from' is already defined",
         ),
         (
             "each body checks against its own signature",
             rat(&format!(
-                "{to_int}    fn from(x: str) -> Rat:\n        return Rat(x)\n"
+                "{to_int}    fn from(x: str) -> Rat {{\n        return Rat(x)\n    }}\n"
             )),
             "argument 1 of 'Rat': expected int, found str",
         ),
         (
             "the same type twice on an enum",
-            "import From from std.convert\nenum E:\n    A\n    fn from(x: int) -> E:\n        return E.A\n    fn from(x: int) -> E:\n        return E.A\nfn main():\n    print(1)\nmain()\n".to_string(),
+            "import From from std.convert\nenum E {\n    A\n    fn from(x: int) -> E {\n        return E.A\n    }\n    fn from(x: int) -> E {\n        return E.A\n    }\n}\nfn main() {\n    print(1)\n}\nmain()\n".to_string(),
             "method 'from' is already defined",
         ),
         (
             "an instance from twice",
-            rat("    fn from(self, x: int) -> Rat:\n        return Rat(x)\n    fn from(self, x: str) -> Rat:\n        return Rat(0)\n"),
+            rat("    fn from(self, x: int) -> Rat {\n        return Rat(x)\n    }\n    fn from(self, x: str) -> Rat {\n        return Rat(0)\n    }\n"),
             "method 'from' is already defined",
         ),
         (
             "any other method twice",
-            rat("    fn show(self) -> int:\n        return 1\n    fn show(self) -> int:\n        return 2\n"),
+            rat("    fn show(self) -> int {\n        return 1\n    }\n    fn show(self) -> int {\n        return 2\n    }\n"),
             "method 'show' is already defined",
         ),
     ];
@@ -286,11 +288,13 @@ fn from_overload_declaration_grid() {
 /// (Rust `E0283`), is an error that lists the overloads. Each accept cell type-checks clean.
 #[test]
 fn from_overload_call_grid() {
-    let three = "    fn from(x: int) -> Rat:\n        return Rat(x)\n    fn from(x: str) -> Rat:\n        return Rat(x.len())\n    fn from(x: Rat) -> Rat:\n        return Rat(x.n)\n";
-    let lists = "    fn from(x: List[int]) -> Rat:\n        return Rat(0)\n    fn from(x: List[str]) -> Rat:\n        return Rat(1)\n";
+    let three = "    fn from(x: int) -> Rat {\n        return Rat(x)\n    }\n    fn from(x: str) -> Rat {\n        return Rat(x.len())\n    }\n    fn from(x: Rat) -> Rat {\n        return Rat(x.n)\n    }\n";
+    let lists = "    fn from(x: List[int]) -> Rat {\n        return Rat(0)\n    }\n    fn from(x: List[str]) -> Rat {\n        return Rat(1)\n    }\n";
     let call = |body: &str, stmt: &str| {
         let list = list_of(body);
-        format!("{FROM}struct Rat{list}:\n    n: int\n{body}fn main():\n    {stmt}\nmain()\n")
+        format!(
+            "{FROM}struct Rat{list} {{\n    n: int\n{body}}}\nfn main() {{\n    {stmt}\n}}\nmain()\n"
+        )
     };
     let accept: Vec<(&str, String)> = vec![
         ("an int", call(three, "r := Rat.from(3)")),
@@ -303,7 +307,7 @@ fn from_overload_call_grid() {
             call(three, "f: fn(str) -> Rat = Rat.from"),
         ),
     ];
-    let builtin = |stmt: &str| format!("fn main():\n    {stmt}\nmain()\n");
+    let builtin = |stmt: &str| format!("fn main() {{\n    {stmt}\n}}\nmain()\n");
     let accept_builtin: Vec<(&str, String)> = vec![
         ("int.from a bool", builtin("n: int = int.from(true)")),
         ("float.from a bool", builtin("x: float = float.from(false)")),
@@ -386,10 +390,10 @@ fn from_overload_call_grid() {
 fn from_overload_bound_pick_ignores_declaration_order() {
     let src = |a: &str, b: &str, arg: &str| {
         let body = format!(
-            "    fn from(x: {a}) -> Rat:\n        return Rat(0)\n    fn from(x: {b}) -> Rat:\n        return Rat(1)\n"
+            "    fn from(x: {a}) -> Rat {{\n        return Rat(0)\n    }}\n    fn from(x: {b}) -> Rat {{\n        return Rat(1)\n    }}\n"
         );
         format!(
-            "import From from std.convert\nstruct Rat{list}:\n    n: int\n{body}fn make[S, T: From[S]](x: S) -> T:\n    return T.from(x)\nfn main():\n    r: Rat = make({arg})\n    print(r.n)\nmain()\n",
+            "import From from std.convert\nstruct Rat{list} {{\n    n: int\n{body}}}\nfn make[S, T: From[S]](x: S) -> T {{\n    return T.from(x)\n}}\nfn main() {{\n    r: Rat = make({arg})\n    print(r.n)\n}}\nmain()\n",
             list = list_of(&body)
         )
     };
@@ -428,7 +432,7 @@ fn into_overload_grid() {
     const CONV: &str = "import From, TryFrom, Into, TryInto from std.convert\n";
     let src = |rat: &str, big: &str, stmt: &str| {
         format!(
-            "{CONV}struct Rat{rl}:\n    n: int\n{rat}struct Big{bl}:\n    n: int\n{big}fn main():\n    r := Rat(1)\n    {stmt}\nmain()\n",
+            "{CONV}struct Rat{rl} {{\n    n: int\n{rat}}}\nstruct Big{bl} {{\n    n: int\n{big}}}\nfn main() {{\n    r := Rat(1)\n    {stmt}\n}}\nmain()\n",
             rl = list_of(rat),
             bl = list_of(big)
         )
@@ -436,16 +440,16 @@ fn into_overload_grid() {
     // No protocol list: a reject cell whose nominal verdict is a repeated method name.
     let src_raw = |rat: &str, big: &str, stmt: &str| {
         format!(
-            "{CONV}struct Rat:\n    n: int\n{rat}struct Big:\n    n: int\n{big}fn main():\n    r := Rat(1)\n    {stmt}\nmain()\n"
+            "{CONV}struct Rat {{\n    n: int\n{rat}}}\nstruct Big {{\n    n: int\n{big}}}\nfn main() {{\n    r := Rat(1)\n    {stmt}\n}}\nmain()\n"
         )
     };
-    let to_float = "    fn into(self) -> float:\n        return 0.5\n";
-    let to_str = "    fn into(self) -> str:\n        return \"r\"\n";
-    let to_int = "    fn try_into(self) -> int!:\n        return ?self.n\n";
-    let to_big = "    fn into(self) -> Big:\n        return Big(self.n)\n";
-    let try_to_big = "    fn try_into(self) -> Big!:\n        return ?Big(self.n)\n";
-    let big_from = "    fn from(x: Rat) -> Big:\n        return Big(x.n)\n";
-    let big_try_from = "    fn try_from(x: Rat) -> Big!:\n        return ?Big(x.n)\n";
+    let to_float = "    fn into(self) -> float {\n        return 0.5\n    }\n";
+    let to_str = "    fn into(self) -> str {\n        return \"r\"\n    }\n";
+    let to_int = "    fn try_into(self) -> int! {\n        return ?self.n\n    }\n";
+    let to_big = "    fn into(self) -> Big {\n        return Big(self.n)\n    }\n";
+    let try_to_big = "    fn try_into(self) -> Big! {\n        return ?Big(self.n)\n    }\n";
+    let big_from = "    fn from(x: Rat) -> Big {\n        return Big(x.n)\n    }\n";
+    let big_try_from = "    fn try_from(x: Rat) -> Big! {\n        return ?Big(x.n)\n    }\n";
     let three = format!("{to_float}{to_str}{to_int}");
     let accept: Vec<(&str, String)> = vec![
         (
@@ -466,31 +470,31 @@ fn into_overload_grid() {
         ("one into as a value", src(to_float, "", "xs := [r].map(Rat.into)")),
         (
             "one into takes a parameter",
-            src("    fn into(self, k: int) -> int:\n        return self.n + k\n", "", "n: int = r.into(2)"),
+            src("    fn into(self, k: int) -> int {\n        return self.n + k\n    }\n", "", "n: int = r.into(2)"),
         ),
         (
             "one into returns T!",
-            src("    fn into(self) -> float!:\n        return ?0.5\n", "", "f: float = r.into() ?? 0.0"),
+            src("    fn into(self) -> float! {\n        return ?0.5\n    }\n", "", "f: float = r.into() ?? 0.0"),
         ),
         (
             "one into satisfies a user protocol",
-            "protocol Conv:\n    fn into(self) -> int\nstruct A(Conv):\n    n: int\n    fn into(self) -> int:\n        return self.n\nfn use(c: Conv) -> int:\n    return c.into()\nfn main():\n    print(use(A(4)))\nmain()\n".to_string(),
+            "protocol Conv {\n    fn into(self) -> int\n}\nstruct A(Conv) {\n    n: int\n    fn into(self) -> int {\n        return self.n\n    }\n}\nfn use(c: Conv) -> int {\n    return c.into()\n}\nfn main() {\n    print(use(A(4)))\n}\nmain()\n".to_string(),
         ),
         (
             "an enum into",
-            "import Into from std.convert\nenum E(Into[int]):\n    A\n    fn into(self) -> int:\n        return 1\nfn main():\n    n: int = E.A.into[int]()\nmain()\n".to_string(),
+            "import Into from std.convert\nenum E(Into[int]) {\n    A\n    fn into(self) -> int {\n        return 1\n    }\n}\nfn main() {\n    n: int = E.A.into[int]()\n}\nmain()\n".to_string(),
         ),
         (
             "a static into is a plain method",
-            src("    fn into(x: int) -> Rat:\n        return Rat(x)\n", "", "q := Rat.into(3)"),
+            src("    fn into(x: int) -> Rat {\n        return Rat(x)\n    }\n", "", "q := Rat.into(3)"),
         ),
         (
             "Rat into Big beside Big from int (two pairs)",
-            src(to_big, "    fn from(x: int) -> Big:\n        return Big(x)\n", "b: Big = r.into[Big]()"),
+            src(to_big, "    fn from(x: int) -> Big {\n        return Big(x)\n    }\n", "b: Big = r.into[Big]()"),
         ),
         (
             "Rat into float beside Rat from float (two directions)",
-            src(&format!("{to_float}    fn from(x: float) -> Rat:\n        return Rat(0)\n"), "", "f: float = r.into[float]()"),
+            src(&format!("{to_float}    fn from(x: float) -> Rat {{\n        return Rat(0)\n    }}\n"), "", "f: float = r.into[float]()"),
         ),
         (
             "Rat.into -> Big and Big.from(Rat)",
@@ -506,7 +510,7 @@ fn into_overload_grid() {
         ),
         (
             "into -> float and try_into -> float! on one type",
-            src(&format!("{to_float}    fn try_into(self) -> float!:\n        return ?0.5\n"), "", "f := 1"),
+            src(&format!("{to_float}    fn try_into(self) -> float! {{\n        return ?0.5\n    }}\n"), "", "f := 1"),
         ),
     ];
     let reject: Vec<(&str, String, &str)> = vec![
@@ -532,22 +536,22 @@ fn into_overload_grid() {
         ),
         (
             "into takes a parameter",
-            src(&format!("{to_float}    fn into(self, y: int) -> str:\n        return \"\"\n"), "", "f := 1"),
+            src(&format!("{to_float}    fn into(self, y: int) -> str {{\n        return \"\"\n    }}\n"), "", "f := 1"),
             "an overloaded into takes no parameter but self, as Into[T] declares",
         ),
         (
             "into returns T!",
-            src(&format!("{to_str}    fn into(self) -> float!:\n        return ?0.5\n"), "", "f := 1"),
+            src(&format!("{to_str}    fn into(self) -> float! {{\n        return ?0.5\n    }}\n"), "", "f := 1"),
             "an overloaded into returns T, found float!; a fallible conversion is try_into",
         ),
         (
             "try_into returns T",
-            src_raw("    fn try_into(self) -> int:\n        return 1\n    fn try_into(self) -> str!:\n        return \"\"\n", "", "f := 1"),
+            src_raw("    fn try_into(self) -> int {\n        return 1\n    }\n    fn try_into(self) -> str! {\n        return \"\"\n    }\n", "", "f := 1"),
             "method 'try_into' is already defined",
         ),
         (
             "into returns the struct's own type param",
-            "import Into from std.convert\nstruct Box[T]:\n    v: T\n    fn into(self) -> T:\n        return self.v\n    fn into(self) -> str:\n        return \"\"\nfn main():\n    print(1)\nmain()\n".to_string(),
+            "import Into from std.convert\nstruct Box[T] {\n    v: T\n    fn into(self) -> T {\n        return self.v\n    }\n    fn into(self) -> str {\n        return \"\"\n    }\n}\nfn main() {\n    print(1)\n}\nmain()\n".to_string(),
             "method 'into' is already defined",
         ),
         (
@@ -558,14 +562,14 @@ fn into_overload_grid() {
         (
             "a type param target",
             format!(
-                "{CONV}struct Rat{rl}:\n    n: int\n{three}fn conv[T](r: Rat) -> T:\n    return r.into[T]()\n",
+                "{CONV}struct Rat{rl} {{\n    n: int\n{three}}}\nfn conv[T](r: Rat) -> T {{\n    return r.into[T]()\n}}\n",
                 rl = list_of(&three)
             ),
             "type Rat has no into for T (it has: float, str)",
         ),
         (
             "two static into are no overloads",
-            src("    fn into(x: int) -> Rat:\n        return Rat(x)\n    fn into(x: str) -> Rat:\n        return Rat(0)\n", "", "f := 1"),
+            src("    fn into(x: int) -> Rat {\n        return Rat(x)\n    }\n    fn into(x: str) -> Rat {\n        return Rat(0)\n    }\n", "", "f := 1"),
             "method 'into' is already defined",
         ),
     ];
@@ -600,12 +604,12 @@ fn into_overload_grid() {
 /// with the type, and needs no import. Each accept cell type-checks clean.
 #[test]
 fn protocol_slot_gate_grid() {
-    let parse = "protocol Parse[S]:\n    fn parse(x: S) -> Self\n";
-    let two_parse = "struct W(Parse[int], Parse[str]):\n    n: int\n    fn parse(x: int) -> W:\n        return W(x)\n    fn parse(x: str) -> W:\n        return W(x.len())\n";
-    let two_parse_raw = "struct W:\n    n: int\n    fn parse(x: int) -> W:\n        return W(x)\n    fn parse(x: str) -> W:\n        return W(x.len())\n";
-    let two_from = "struct W(From[int], From[str]):\n    n: int\n    fn from(x: int) -> W:\n        return W(x)\n    fn from(x: str) -> W:\n        return W(x.len())\n";
-    let two_from_raw = "struct W:\n    n: int\n    fn from(x: int) -> W:\n        return W(x)\n    fn from(x: str) -> W:\n        return W(x.len())\n";
-    let main = |stmt: &str| format!("fn main():\n    {stmt}\nmain()\n");
+    let parse = "protocol Parse[S] {\n    fn parse(x: S) -> Self\n}\n";
+    let two_parse = "struct W(Parse[int], Parse[str]) {\n    n: int\n    fn parse(x: int) -> W {\n        return W(x)\n    }\n    fn parse(x: str) -> W {\n        return W(x.len())\n    }\n}\n";
+    let two_parse_raw = "struct W {\n    n: int\n    fn parse(x: int) -> W {\n        return W(x)\n    }\n    fn parse(x: str) -> W {\n        return W(x.len())\n    }\n}\n";
+    let two_from = "struct W(From[int], From[str]) {\n    n: int\n    fn from(x: int) -> W {\n        return W(x)\n    }\n    fn from(x: str) -> W {\n        return W(x.len())\n    }\n}\n";
+    let two_from_raw = "struct W {\n    n: int\n    fn from(x: int) -> W {\n        return W(x)\n    }\n    fn from(x: str) -> W {\n        return W(x.len())\n    }\n}\n";
+    let main = |stmt: &str| format!("fn main() {{\n    {stmt}\n}}\nmain()\n");
     let accept: Vec<(&str, String)> = vec![
         (
             "a user protocol keys two parse",
@@ -623,7 +627,7 @@ fn protocol_slot_gate_grid() {
         ),
         (
             "A into -> B beside B from(x: A)",
-            "import From, Into from std.convert\nstruct A(Into[B]):\n    n: int\n    fn into(self) -> B:\n        return B(self.n)\nstruct B(From[A]):\n    n: int\n    fn from(x: A) -> B:\n        return B(x.n)\nfn main():\n    b: B = A(1).into()\n    print(B.from(A(2)).n + b.n)\nmain()\n".to_string(),
+            "import From, Into from std.convert\nstruct A(Into[B]) {\n    n: int\n    fn into(self) -> B {\n        return B(self.n)\n    }\n}\nstruct B(From[A]) {\n    n: int\n    fn from(x: A) -> B {\n        return B(x.n)\n    }\n}\nfn main() {\n    b: B = A(1).into()\n    print(B.from(A(2)).n + b.n)\n}\nmain()\n".to_string(),
         ),
     ];
     let reject: Vec<(&str, String, &str)> = vec![
@@ -640,7 +644,7 @@ fn protocol_slot_gate_grid() {
         (
             "a plain method twice, protocols in scope",
             format!(
-                "import From from std.convert\n{parse}struct W:\n    n: int\n    fn add(x: int) -> W:\n        return W(x)\n    fn add(x: str) -> W:\n        return W(0)\n{}",
+                "import From from std.convert\n{parse}struct W {{\n    n: int\n    fn add(x: int) -> W {{\n        return W(x)\n    }}\n    fn add(x: str) -> W {{\n        return W(0)\n    }}\n}}\n{}",
                 main("print(1)")
             ),
             "method 'add' is already defined",
@@ -660,9 +664,9 @@ fn protocol_slot_gate_grid() {
         }
     }
     // Two modules: `lib` imports `Parse` and declares the set; `main` imports only `W`.
-    let p = "protocol Parse[S]:\n    fn parse(x: S) -> Self\n";
+    let p = "protocol Parse[S] {\n    fn parse(x: S) -> Self\n}\n";
     let lib = format!("import Parse from p\n{two_parse}");
-    let caller = |stmt: &str| format!("import W from lib\nfn main():\n    {stmt}\nmain()\n");
+    let caller = |stmt: &str| format!("import W from lib\nfn main() {{\n    {stmt}\n}}\nmain()\n");
     let ok = caller("print(W.parse(\"a\").n)");
     let errs = check_files(&[("p.chz", p), ("lib.chz", &lib), ("main.chz", &ok)]);
     if !errs.is_empty() {
@@ -685,7 +689,7 @@ fn protocol_slot_gate_grid() {
 /// the module declares keys an overload set there too, as through `chezzi check`.
 #[test]
 fn a_user_protocol_keys_an_overload_through_the_single_module_check() {
-    let src = "protocol Parse[S]:\n    fn parse(x: S) -> Self\nstruct W(Parse[int], Parse[str]):\n    n: int\n    fn parse(x: int) -> W:\n        return W(x)\n    fn parse(x: str) -> W:\n        return W(x.len())\nfn main():\n    print(W.parse(3).n + W.parse(\"ab\").n)\nmain()\n";
+    let src = "protocol Parse[S] {\n    fn parse(x: S) -> Self\n}\nstruct W(Parse[int], Parse[str]) {\n    n: int\n    fn parse(x: int) -> W {\n        return W(x)\n    }\n    fn parse(x: str) -> W {\n        return W(x.len())\n    }\n}\nfn main() {\n    print(W.parse(3).n + W.parse(\"ab\").n)\n}\nmain()\n";
     let tokens = crate::lexer::tokenize(src).expect("lex should succeed");
     let module = crate::parser::parse(tokens).expect("parse should succeed");
     assert_eq!(check(&module), Ok(()));
@@ -700,18 +704,17 @@ fn a_user_protocol_keys_an_overload_through_the_single_module_check() {
 #[test]
 fn slot_pick_grid() {
     const CONV: &str = "import From, TryFrom, Into, TryInto from std.convert\n";
-    let prog = |types: &str, stmt: &str| format!("{CONV}{types}fn main():\n    {stmt}\nmain()\n");
-    let rat2 = "struct Rat(From[int], From[str]):\n    n: int\n    fn from(x: int) -> Rat:\n        return Rat(x)\n    fn from(x: str) -> Rat:\n        return Rat(x.len())\n";
-    let rat1 =
-        "struct Rat(From[int]):\n    n: int\n    fn from(x: int) -> Rat:\n        return Rat(x)\n";
-    let k = "struct K(Into[int], Into[str], TryInto[int], TryInto[str]):\n    n: int\n    fn into(self) -> int:\n        return self.n\n    fn into(self) -> str:\n        return \"k\"\n    fn try_into(self) -> int!:\n        return ?self.n\n    fn try_into(self) -> str!:\n        return ?\"k\"\n";
-    let bx = "struct Box[T](Into[T]):\n    v: T\n    fn into(self) -> T:\n        return self.v\n";
-    let parse = "protocol Parse[S]:\n    fn parse(x: S) -> Self\nstruct W(Parse[int]):\n    n: int\n    fn parse(x: int) -> W:\n        return W(x)\n    fn make(x: int) -> W:\n        return W(x)\n";
-    let mk = "protocol Mk[S]:\n    fn mk(n: int, x: S) -> Self\nstruct M(Mk[int], Mk[str]):\n    n: int\n    fn mk(n: int, x: int) -> M:\n        return M(n + x)\n    fn mk(n: int, x: str) -> M:\n        return M(n + x.len())\n";
-    let opt_f = "struct R(Into[int?], Into[float]):\n    n: int\n    fn into(self) -> int?:\n        return None\n    fn into(self) -> float:\n        return 1.0\n";
-    let opt_i = "struct R(Into[int], Into[int?]):\n    n: int\n    fn into(self) -> int:\n        return 1\n    fn into(self) -> int?:\n        return None\n";
-    let gbox =
-        "struct Box[T](From[T]):\n    v: T\n    fn from(x: T) -> Box[T]:\n        return Box(x)\n";
+    let prog =
+        |types: &str, stmt: &str| format!("{CONV}{types}fn main() {{\n    {stmt}\n}}\nmain()\n");
+    let rat2 = "struct Rat(From[int], From[str]) {\n    n: int\n    fn from(x: int) -> Rat {\n        return Rat(x)\n    }\n    fn from(x: str) -> Rat {\n        return Rat(x.len())\n    }\n}\n";
+    let rat1 = "struct Rat(From[int]) {\n    n: int\n    fn from(x: int) -> Rat {\n        return Rat(x)\n    }\n}\n";
+    let k = "struct K(Into[int], Into[str], TryInto[int], TryInto[str]) {\n    n: int\n    fn into(self) -> int {\n        return self.n\n    }\n    fn into(self) -> str {\n        return \"k\"\n    }\n    fn try_into(self) -> int! {\n        return ?self.n\n    }\n    fn try_into(self) -> str! {\n        return ?\"k\"\n    }\n}\n";
+    let bx = "struct Box[T](Into[T]) {\n    v: T\n    fn into(self) -> T {\n        return self.v\n    }\n}\n";
+    let parse = "protocol Parse[S] {\n    fn parse(x: S) -> Self\n}\nstruct W(Parse[int]) {\n    n: int\n    fn parse(x: int) -> W {\n        return W(x)\n    }\n    fn make(x: int) -> W {\n        return W(x)\n    }\n}\n";
+    let mk = "protocol Mk[S] {\n    fn mk(n: int, x: S) -> Self\n}\nstruct M(Mk[int], Mk[str]) {\n    n: int\n    fn mk(n: int, x: int) -> M {\n        return M(n + x)\n    }\n    fn mk(n: int, x: str) -> M {\n        return M(n + x.len())\n    }\n}\n";
+    let opt_f = "struct R(Into[int?], Into[float]) {\n    n: int\n    fn into(self) -> int? {\n        return None\n    }\n    fn into(self) -> float {\n        return 1.0\n    }\n}\n";
+    let opt_i = "struct R(Into[int], Into[int?]) {\n    n: int\n    fn into(self) -> int {\n        return 1\n    }\n    fn into(self) -> int? {\n        return None\n    }\n}\n";
+    let gbox = "struct Box[T](From[T]) {\n    v: T\n    fn from(x: T) -> Box[T] {\n        return Box(x)\n    }\n}\n";
     let accept: Vec<(&str, String)> = vec![
         (
             "a lone generic from binds T by [X]",
@@ -779,13 +782,13 @@ fn slot_pick_grid() {
             "else: picks an into -> int? beside into -> float",
             prog(
                 opt_f,
-                "k: int = R(1).into() else:\n        return\n    print(k)",
+                "k: int = R(1).into() else {\n        return\n    }\n    print(k)",
             ),
         ),
         (
             "? picks an into -> int? beside into -> float",
             format!(
-                "{CONV}{opt_f}fn go(r: R) -> int?:\n    k: int = r.into()?\n    return ?k\nprint(go(R(1)))\n"
+                "{CONV}{opt_f}fn go(r: R) -> int? {{\n    k: int = r.into()?\n    return ?k\n}}\nprint(go(R(1)))\n"
             ),
         ),
     ];

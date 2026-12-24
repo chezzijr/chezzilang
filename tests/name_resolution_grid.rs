@@ -69,21 +69,21 @@ const KINDS: &[Kind] = &[
     Kind {
         tag: "struct",
         name: "P",
-        decl: "struct P:\n    x: int\n",
+        decl: "struct P {\n    x: int\n}\n",
         arg: 4,
         binds: Binds::Own,
     },
     Kind {
         tag: "enum",
         name: "E",
-        decl: "enum E:\n    A\n",
+        decl: "enum E {\n    A\n}\n",
         arg: 4,
         binds: Binds::Own,
     },
     Kind {
         tag: "alias",
         name: "Q",
-        decl: "struct P:\n    x: int\ntype Q = P\n",
+        decl: "struct P {\n    x: int\n}\ntype Q = P\n",
         arg: 4,
         binds: Binds::Own,
     },
@@ -112,7 +112,7 @@ const KINDS: &[Kind] = &[
     Kind {
         tag: "defaulted_fn",
         name: "f",
-        decl: "fn f(a: int, b: int = 10) -> int:\n    return a + b\n",
+        decl: "fn f(a: int, b: int = 10) -> int {\n    return a + b\n}\n",
         arg: 1,
         binds: Binds::Own,
     },
@@ -133,10 +133,10 @@ const KINDS: &[Kind] = &[
     },
 ];
 
-const LIB: &str = "struct T:\n    x: int\nfn f(n: int) -> str:\n    return \"L{n}\"\nfn h(n: int) -> str:\n    return \"B{n}\"\n";
+const LIB: &str = "struct T {\n    x: int\n}\nfn f(n: int) -> str {\n    return \"L{n}\"\n}\nfn h(n: int) -> str {\n    return \"B{n}\"\n}\n";
 
 const S_DECL: &str =
-    "struct S:\n    k: int\n    fn h(self, n: int) -> str:\n        return \"B{n}\"\n";
+    "struct S {\n    k: int\n    fn h(self, n: int) -> str {\n        return \"B{n}\"\n    }\n}\n";
 
 /// What the binder binds and how the cell reads it.
 struct Pos {
@@ -268,34 +268,34 @@ fn bind(binder: Binder, n: &str, p: &Pos) -> Option<String> {
     let (ty, ret, zero, e, r) = (p.ty, p.ret, p.zero, &p.value, &p.read);
     match binder {
         Binder::Param => Some(format!(
-            "fn g({n}: {ty}) -> {ret}:\n    return {r}\nprint(g({e}))\n"
+            "fn g({n}: {ty}) -> {ret} {{\n    return {r}\n}}\nprint(g({e}))\n"
         )),
         Binder::Local => Some(format!(
-            "fn g() -> {ret}:\n    {n} := {e}\n    return {r}\nprint(g())\n"
+            "fn g() -> {ret} {{\n    {n} := {e}\n    return {r}\n}}\nprint(g())\n"
         )),
         Binder::ToplevelLet => Some(format!("{n} := {e}\nprint({r})\n")),
-        Binder::ForVar => Some(format!("for {n} in [{e}]:\n    print({r})\n")),
+        Binder::ForVar => Some(format!("for {n} in [{e}] {{\n    print({r})\n}}\n")),
         Binder::MatchBinding => Some(format!(
-            "match ?{e}:\n    ?{n}: print({r})\n    None: print(\"none\")\n"
+            "match ?{e} {{\n    ?{n}: print({r})\n    None: print(\"none\")\n}}\n"
         )),
         Binder::ClosureParam => Some(format!("print((fn({n}: {ty}) -> {ret}: {r})({e}))\n")),
         Binder::ComprehensionVar => Some(format!("print([{r} for {n} in [{e}]][0])\n")),
         Binder::WaitRecv => Some(format!(
-            "fn g() -> {ret}:\n    ch := Channel[{ty}](1)\n    ch.send({e})\n    out := {zero}\n    wait:\n        {n} := ch.recv():\n            {n} := {n} else: panic(\"ch closed\")\n            out = {r}\n    return out\nprint(g())\n"
+            "fn g() -> {ret} {{\n    ch := Channel[{ty}](1)\n    ch.send({e})\n    out := {zero}\n    wait {{\n        {n} := ch.recv() {{\n            {n} := {n} else: panic(\"ch closed\")\n            out = {r}\n        }}\n    }}\n    return out\n}}\nprint(g())\n"
         )),
         Binder::NestedFn => (p.tag == "call").then(|| {
             format!(
-                "fn g() -> str:\n    fn {n}(n: int) -> str:\n        return \"B{{n}}\"\n    return {r}\nprint(g())\n"
+                "fn g() -> str {{\n    fn {n}(n: int) -> str {{\n        return \"B{{n}}\"\n    }}\n    return {r}\n}}\nprint(g())\n"
             )
         }),
         Binder::ToplevelFn => (p.tag == "call").then(|| {
-            format!("fn {n}(n: int) -> str:\n    return \"B{{n}}\"\nprint({r})\n")
+            format!("fn {n}(n: int) -> str {{\n    return \"B{{n}}\"\n}}\nprint({r})\n")
         }),
         Binder::ImportAlias => {
             (p.tag == "member").then(|| format!("import lib as {n}\nprint({r})\n"))
         }
         Binder::MatchCapture => {
-            (p.tag != "call").then(|| format!("match {e}:\n    {n}: print({r})\n"))
+            (p.tag != "call").then(|| format!("match {e} {{\n    {n}: print({r})\n}}\n"))
         }
         // Only the full-path cells bind an `else` error name.
         Binder::ElseErr | Binder::StmtElseErr => None,
@@ -333,7 +333,11 @@ fn grid() -> Vec<Cell> {
             files: vec![
                 (
                     "main.chz".into(),
-                    format!("{}match 5:\n    {n}: print({n})\n", k.decl, n = k.name),
+                    format!(
+                        "{}match 5 {{\n    {n}: print({n})\n}}\n",
+                        k.decl,
+                        n = k.name
+                    ),
                 ),
                 ("lib.chz".into(), LIB.into()),
             ],
@@ -353,55 +357,75 @@ fn grid() -> Vec<Cell> {
     cells
 }
 
-const SHAPES_LIB: &str = r#"struct T:
+const SHAPES_LIB: &str = r#"struct T {
     x: int
-enum E:
+}
+enum E {
     A
     B(int)
-fn f(n: int) -> str:
+}
+fn f(n: int) -> str {
     return "L{n}"
-fn g[U](v: U) -> U:
+}
+fn g[U](v: U) -> U {
     return v
-struct Box[V]:
+}
+struct Box[V] {
     v: V
-    fn of(v: V) -> Box[V]:
+    fn of(v: V) -> Box[V] {
         return Box(v)
-fn say(n: int):
+    }
+}
+fn say(n: int) {
     print("D{n}")
+}
 "#;
 
 const SHAPES_MAIN: &str = r#"import lib
 import std.json
-struct S:
+struct S {
     k: int
-    fn make(k: int) -> S:
+    fn make(k: int) -> S {
         return S(k)
-    fn shout(n: int):
+    }
+    fn shout(n: int) {
         print("S{n}")
-    fn get(self) -> int:
+    }
+    fn get(self) -> int {
         return self.k
-enum C:
+    }
+}
+enum C {
     Red
     Val(int)
-struct Box[V]:
+}
+struct Box[V] {
     v: V
-    fn of(v: V) -> Box[V]:
+    fn of(v: V) -> Box[V] {
         return Box(v)
-    fn pick[W](v: V, w: W) -> W:
+    }
+    fn pick[W](v: V, w: W) -> W {
         return w
-struct Pair[A, B]:
+    }
+}
+struct Pair[A, B] {
     a: A
     b: B
-    fn of(a: A, b: B) -> Pair[A, B]:
+    fn of(a: A, b: B) -> Pair[A, B] {
         return Pair(a, b)
-fn run_defer():
+    }
+}
+fn run_defer() {
     defer lib.say(21)
     defer S.shout(22)
     print("body")
-fn h(n: int) -> int:
+}
+fn h(n: int) -> int {
     return n + 1
-fn id[U](v: U) -> U:
+}
+fn id[U](v: U) -> U {
     return v
+}
 print(h(1))
 print(lib.f(2))
 print(lib.T(3))
@@ -423,19 +447,22 @@ fi := id[int]
 print(fi(14))
 lf := lib.f
 print(lf(15))
-m := match C.Val(18):
+m := match C.Val(18) {
     C.Val(n): n
     C.Red: 0
+}
 print(m)
-n2 := match lib.E.B(19):
+n2 := match lib.E.B(19) {
     lib.E.B(n): n
     _: 0
+}
 print(n2)
 r := json.decode[lib.T]("{{\"x\": 20}}")
 print(r)
 run_defer()
-parallel:
+parallel {
     spawn lib.say(23)
+}
 "#;
 
 const SHAPES_OUT: &str = "2\nL2\nT(x=3)\nS(k=4)\nRed\nVal(5)\nA\nB(6)\nBox(v=7)\nPair(a=8, b='p')\n9\n10\nw\n12\n13\n14\nL15\n18\n19\nT(x=20)\nbody\nS22\nD21\nD23";
@@ -472,18 +499,18 @@ fn with_lib(name: &str, main: &str, lib: &str, expect: Expect) -> Cell {
 
 /// A same-module `fn S` beside a type `S` is a second binding (owner 2026-10-16).
 fn same_module_fn_cells() -> Vec<Cell> {
-    let p = "struct P:\n    x: int\n";
-    let bn = "(n: int) -> str:\n    return \"B{n}\"\n";
+    let p = "struct P {\n    x: int\n}\n";
+    let bn = "(n: int) -> str {\n    return \"B{n}\"\n}\n";
     vec![
         one(
             "toplevel_fn/struct/raw_ctor_in_own_body",
-            format!("{p}fn P(n: int) -> P:\n    return P(n)\nprint(P(4))\n"),
+            format!("{p}fn P(n: int) -> P {{\n    return P(n)\n}}\nprint(P(4))\n"),
             Expect::Rejects("is already defined"),
         ),
         one(
             "toplevel_fn/struct/value_read_in_own_body",
             format!(
-                "{p}fn P(x: int) -> P:\n    if x > 100:\n        return P(x=x)\n    f := P\n    return f(x + 100)\nprint(P(4))\n"
+                "{p}fn P(x: int) -> P {{\n    if x > 100 {{\n        return P(x=x)\n    }}\n    f := P\n    return f(x + 100)\n}}\nprint(P(4))\n"
             ),
             Expect::Rejects("is already defined"),
         ),
@@ -491,7 +518,7 @@ fn same_module_fn_cells() -> Vec<Cell> {
         // is the fn, as the bare read is (Rust: `fn Circle` beside `Shape::Circle` prints `1`).
         one(
             "toplevel_fn/variant_name/call",
-            "enum Shape:\n    Circle(int)\nfn Circle() -> int:\n    return 1\nprint(Circle(), Shape.Circle(2))\n".into(),
+            "enum Shape {\n    Circle(int)\n}\nfn Circle() -> int {\n    return 1\n}\nprint(Circle(), Shape.Circle(2))\n".into(),
             Expect::Prints("1 Circle(2)".into()),
         ),
         // `None` is a value, not a constructor (Rust E0618 `expected function, found Option<_>`).
@@ -503,7 +530,7 @@ fn same_module_fn_cells() -> Vec<Cell> {
         one(
             "toplevel_fn/alias/k2_recursive_call",
             format!(
-                "{p}type Q = P\nfn Q(s: str) -> P:\n    if s == \"\":\n        return P(0)\n    return Q(s[1..])\nprint(Q(\"abc\"))\n"
+                "{p}type Q = P\nfn Q(s: str) -> P {{\n    if s == \"\" {{\n        return P(0)\n    }}\n    return Q(s[1..])\n}}\nprint(Q(\"abc\"))\n"
             ),
             Expect::Rejects("is already defined"),
         ),
@@ -522,20 +549,20 @@ fn same_module_fn_cells() -> Vec<Cell> {
         with_lib(
             "importer/alias/k3_str_arg",
             "import lib\nprint(lib.Q(\"abc\"))\n",
-            &format!("{p}type Q = P\nfn Q(s: str) -> P:\n    return P(s.len())\n"),
+            &format!("{p}type Q = P\nfn Q(s: str) -> P {{\n    return P(s.len())\n}}\n"),
             Expect::Rejects("is already defined"),
         ),
         with_lib(
             "importer/alias/k3_int_arg",
             "import lib\nprint(lib.Q(5))\n",
-            &format!("{p}type Q = P\nfn Q(s: str) -> P:\n    return P(s.len())\n"),
+            &format!("{p}type Q = P\nfn Q(s: str) -> P {{\n    return P(s.len())\n}}\n"),
             Expect::Rejects("is already defined"),
         ),
     ]
 }
 
 fn p2_cells() -> Vec<Cell> {
-    let b = "struct P:\n    x: int\n".to_string();
+    let b = "struct P {\n    x: int\n}\n".to_string();
     vec![
         Cell {
             name: "p2/alias_of_ambiguous_module_type".into(),
@@ -551,15 +578,15 @@ fn p2_cells() -> Vec<Cell> {
         },
         one(
             "p2/generic_alias_turbofish",
-            "struct Box[T]:\n    v: T\ntype BB = Box\nprint(BB[int](9))\n".into(),
+            "struct Box[T] {\n    v: T\n}\ntype BB = Box\nprint(BB[int](9))\n".into(),
             Expect::Prints("Box(v=9)".into()),
         ),
     ]
 }
 
-const FIELD_LIB: &str = "struct T:\n    x: int\nfn f(n: int) -> str:\n    return \"L{n}\"\nfn h(n: int) -> str:\n    return \"B{n}\"\nenum E:\n    A\nA := 4\nk := 4\n";
+const FIELD_LIB: &str = "struct T {\n    x: int\n}\nfn f(n: int) -> str {\n    return \"L{n}\"\n}\nfn h(n: int) -> str {\n    return \"B{n}\"\n}\nenum E {\n    A\n}\nA := 4\nk := 4\n";
 
-const FIELD_DECLS: &str = "struct V:\n    A: int\n    k: int\n    pi: int\nstruct W:\n    E: V\nfn id(v: int) -> int:\n    return v\n";
+const FIELD_DECLS: &str = "struct V {\n    A: int\n    k: int\n    pi: int\n}\nstruct W {\n    E: V\n}\nfn id(v: int) -> int {\n    return v\n}\n";
 
 /// A head a value binder can hide in a value-field read `X.m`.
 struct FieldHead {
@@ -577,10 +604,10 @@ const VV: &str = "V(A=4, k=4, pi=4)";
 
 #[rustfmt::skip]
 const FIELD_HEADS: &[FieldHead] = &[
-    FieldHead { tag: "struct", name: "P", decl: "struct P:\n    x: int\n", member: "k", ty: "V", value: VV, binds: Binds::Own },
-    FieldHead { tag: "enum", name: "E", decl: "enum E:\n    A\n", member: "A", ty: "V", value: VV, binds: Binds::Own },
-    FieldHead { tag: "enum_alias", name: "R", decl: "enum E:\n    A\ntype R = E\n", member: "A", ty: "V", value: VV, binds: Binds::Own },
-    FieldHead { tag: "alias", name: "Q", decl: "struct P:\n    x: int\ntype Q = P\n", member: "k", ty: "V", value: VV, binds: Binds::Own },
+    FieldHead { tag: "struct", name: "P", decl: "struct P {\n    x: int\n}\n", member: "k", ty: "V", value: VV, binds: Binds::Own },
+    FieldHead { tag: "enum", name: "E", decl: "enum E {\n    A\n}\n", member: "A", ty: "V", value: VV, binds: Binds::Own },
+    FieldHead { tag: "enum_alias", name: "R", decl: "enum E {\n    A\n}\ntype R = E\n", member: "A", ty: "V", value: VV, binds: Binds::Own },
+    FieldHead { tag: "alias", name: "Q", decl: "struct P {\n    x: int\n}\ntype Q = P\n", member: "k", ty: "V", value: VV, binds: Binds::Own },
     FieldHead { tag: "imported_type", name: "T", decl: "import T from lib\n", member: "k", ty: "V", value: VV, binds: Binds::Import },
     FieldHead { tag: "module", name: "math", decl: "import std.math\n", member: "pi", ty: "V", value: VV, binds: Binds::Import },
     FieldHead { tag: "qualified_enum", name: "lib", decl: "import lib\n", member: "E.A", ty: "W", value: "W(E=V(A=4, k=4, pi=4))", binds: Binds::Import },
@@ -592,13 +619,15 @@ fn field_block(r: &str, ctx: &str, ind: usize) -> String {
         "read" => vec![format!("print({r})")],
         "arg" => vec![format!("print(id({r}))")],
         "scrutinee" => vec![
-            format!("m := match {r}:"),
+            format!("m := match {r} {{"),
             "    v: v".into(),
+            "}".into(),
             "print(m)".into(),
         ],
         _ => vec![
-            "fn ret() -> int:".into(),
+            "fn ret() -> int {".into(),
             format!("    return {r}"),
+            "}".into(),
             "print(ret())".into(),
         ],
     };
@@ -615,16 +644,16 @@ fn field_bind(binder: Binder, n: &str, ty: &str, e: &str, r: &str, ctx: &str) ->
         _ => None,
     };
     match binder {
-        Binder::Param => Some(format!("fn g({n}: {ty}):\n{}g({e})\n", b(4))),
-        Binder::Local => Some(format!("fn g():\n    {n} := {e}\n{}g()\n", b(4))),
+        Binder::Param => Some(format!("fn g({n}: {ty}) {{\n{}}}\ng({e})\n", b(4))),
+        Binder::Local => Some(format!("fn g() {{\n    {n} := {e}\n{}}}\ng()\n", b(4))),
         Binder::ToplevelLet => Some(format!("{n} := {e}\n{}", b(0))),
-        Binder::ForVar => Some(format!("for {n} in [{e}]:\n{}", b(4))),
+        Binder::ForVar => Some(format!("for {n} in [{e}] {{\n{}}}\n", b(4))),
         Binder::MatchBinding => Some(format!(
-            "match ?{e}:\n    ?{n}:\n{}    None: print(\"none\")\n",
+            "match ?{e} {{\n    ?{n} {{\n{}    }}\n    None: print(\"none\")\n}}\n",
             b(8)
         )),
         Binder::WaitRecv => Some(format!(
-            "fn g():\n    ch := Channel[{ty}](1)\n    ch.send({e})\n    wait:\n        {n} := ch.recv():\n            {n} := {n} else: panic(\"ch closed\")\n{}g()\n",
+            "fn g() {{\n    ch := Channel[{ty}](1)\n    ch.send({e})\n    wait {{\n        {n} := ch.recv() {{\n            {n} := {n} else: panic(\"ch closed\")\n{}        }}\n    }}\n}}\ng()\n",
             b(12)
         )),
         Binder::ImportAlias => Some(format!("import lib as {n}\n{}", b(0))),
@@ -674,7 +703,7 @@ fn field_cells() -> Vec<Cell> {
     cells
 }
 
-const ORDER_PRE: &str = "struct V:\n    A: int\n";
+const ORDER_PRE: &str = "struct V {\n    A: int\n}\n";
 
 const ORDER_LIB: &str = "A := 4\n";
 
@@ -713,9 +742,9 @@ fn order_fn(h: &OrderHead, annotated: bool) -> String {
     if !annotated {
         return format!("fn g(): {}\n", h.inline);
     }
-    let sig = format!("fn g() -> {}:\n", h.ret);
+    let sig = format!("fn g() -> {} {{\n", h.ret);
     let body: String = h.body.iter().map(|l| format!("    {l}\n")).collect();
-    format!("{sig}{body}")
+    format!("{sig}{body}}}\n")
 }
 
 fn order_pair(h: &OrderHead, before: bool, annotated: bool) -> String {
@@ -743,10 +772,10 @@ fn order_cells() -> Vec<Cell> {
             }
         }
     }
-    let p = "struct P:\n    x: int\n";
-    let fn_p = "fn P(n: int) -> str:\n    return \"B{n}\"\n";
+    let p = "struct P {\n    x: int\n}\n";
+    let fn_p = "fn P(n: int) -> str {\n    return \"B{n}\"\n}\n";
     let g_p = "fn g(): P(4)\n";
-    let e = "enum E:\n    A\n";
+    let e = "enum E {\n    A\n}\n";
     let g_e = "fn g(): E.A\n";
     let imp = "import lib as E\n";
     let raw = [
@@ -785,7 +814,7 @@ fn order_cells() -> Vec<Cell> {
         ),
         (
             "toplevel/enum_field_above_let",
-            format!("enum E:\n    A\n{ORDER_PRE}print(E.A)\nE := V(4)\nprint(E.A)\n"),
+            format!("enum E {{\n    A\n}}\n{ORDER_PRE}print(E.A)\nE := V(4)\nprint(E.A)\n"),
             Expect::Rejects("is already defined"),
         ),
         (
@@ -841,15 +870,15 @@ fn files(name: &str, fs: &[(&str, &str)], expect: Expect) -> Cell {
 /// with a fn twin), generic fn value (qualified and from-import; same-named and differently-named
 /// caller `T`; pinned by annotation; HOF argument), and `.decode[T]` on every receiver kind.
 fn t187_cells() -> Vec<Cell> {
-    let named = "protocol Named:\n    fn name(self) -> str\n";
-    let show = "struct A(N):\n    fn name(self) -> str:\n        return \"a\"\nfn show[T: N](x: T) -> str:\n    return x.name()\nprint(show(A()))\n";
+    let named = "protocol Named {\n    fn name(self) -> str\n}\n";
+    let show = "struct A(N) {\n    fn name(self) -> str {\n        return \"a\"\n    }\n}\nfn show[T: N](x: T) -> str {\n    return x.name()\n}\nprint(show(A()))\n";
     let pick = |tp: &str, f: &str| {
         format!(
-            "import std.cmp\nstruct P:\n    x: int\nfn pick[{tp}](a: {tp}, b: {tp}) -> {tp}:\n    f := {f}\n    return f(a, b)\nprint(pick(P(1), P(2)).x)\n"
+            "import std.cmp\nstruct P {{\n    x: int\n}}\nfn pick[{tp}](a: {tp}, b: {tp}) -> {tp} {{\n    f := {f}\n    return f(a, b)\n}}\nprint(pick(P(1), P(2)).x)\n"
         )
     };
     let user_decode =
-        "struct S:\n    fn decode[T](self, s: str) -> str:\n        return \"user\"\n";
+        "struct S {\n    fn decode[T](self, s: str) -> str {\n        return \"user\"\n    }\n}\n";
     vec![
         one(
             "t187/bound/local_alias",
@@ -870,7 +899,7 @@ fn t187_cells() -> Vec<Cell> {
         with_lib(
             "t187/from_import/alias_ctor",
             "import Q from lib\nq: Q = Q(s=\"ab\")\nprint(q.s.len())\n",
-            "struct P:\n    s: str\ntype Q = P\n",
+            "struct P {\n    s: str\n}\ntype Q = P\n",
             Expect::Prints("2".into()),
         ),
         one(
@@ -932,7 +961,7 @@ fn t187_cells() -> Vec<Cell> {
         one(
             "t187/decode/local_shadows_json",
             format!(
-                "import std.json\n{user_decode}fn main():\n    json := S()\n    print(json.decode[int](\"7\"))\nmain()\n"
+                "import std.json\n{user_decode}fn main() {{\n    json := S()\n    print(json.decode[int](\"7\"))\n}}\nmain()\n"
             ),
             Expect::Prints("user".into()),
         ),
@@ -941,32 +970,34 @@ fn t187_cells() -> Vec<Cell> {
 
 /// TICKET-300 (P4-1): `import a.b` binds the module path `a.b`; a binder named `a` hides it, so
 /// `a.b.K` reads the binder's field chain (Go `fmt := 1; fmt.Println` fails: the local wins).
-const FULL_HEAD: &str = "import a.b\nstruct B:\n    K: int\nstruct A(Error):\n    b: B\n    fn error(self) -> str:\n        return \"e\"\n";
+const FULL_HEAD: &str = "import a.b\nstruct B {\n    K: int\n}\nstruct A(Error) {\n    b: B\n    fn error(self) -> str {\n        return \"e\"\n    }\n}\n";
 
 /// A program that binds `a` with `binder` and reads `a.b.K`; `V` is `A(b=B(K=9))`.
 fn full_path_body(b: Binder) -> &'static str {
     match b {
-        Binder::Param => "fn g(a: A) -> int:\n    return a.b.K\nprint(g(A(b=B(K=9))))\n",
-        Binder::Local => "fn g() -> int:\n    a := A(b=B(K=9))\n    return a.b.K\nprint(g())\n",
+        Binder::Param => "fn g(a: A) -> int {\n    return a.b.K\n}\nprint(g(A(b=B(K=9))))\n",
+        Binder::Local => "fn g() -> int {\n    a := A(b=B(K=9))\n    return a.b.K\n}\nprint(g())\n",
         Binder::ToplevelLet => "a := A(b=B(K=9))\nprint(a.b.K)\n",
-        Binder::ForVar => "for a in [A(b=B(K=9))]:\n    print(a.b.K)\n",
-        Binder::MatchBinding => "match ?A(b=B(K=9)):\n    ?a: print(a.b.K)\n    None: print(0)\n",
+        Binder::ForVar => "for a in [A(b=B(K=9))] {\n    print(a.b.K)\n}\n",
+        Binder::MatchBinding => {
+            "match ?A(b=B(K=9)) {\n    ?a: print(a.b.K)\n    None: print(0)\n}\n"
+        }
         Binder::ClosureParam => "print((fn(a: A) -> int: a.b.K)(A(b=B(K=9))))\n",
         Binder::ComprehensionVar => "print([a.b.K for a in [A(b=B(K=9))]][0])\n",
         Binder::WaitRecv => {
-            "fn g() -> int:\n    ch := Channel[A](1)\n    ch.send(A(b=B(K=9)))\n    out := 0\n    wait:\n        a := ch.recv():\n            a := a else: panic(\"ch closed\")\n            out = a.b.K\n    return out\nprint(g())\n"
+            "fn g() -> int {\n    ch := Channel[A](1)\n    ch.send(A(b=B(K=9)))\n    out := 0\n    wait {\n        a := ch.recv() {\n            a := a else: panic(\"ch closed\")\n            out = a.b.K\n        }\n    }\n    return out\n}\nprint(g())\n"
         }
         Binder::NestedFn => {
-            "fn g() -> int:\n    fn a() -> int:\n        return 1\n    return a.b.K\nprint(g())\n"
+            "fn g() -> int {\n    fn a() -> int {\n        return 1\n    }\n    return a.b.K\n}\nprint(g())\n"
         }
-        Binder::ToplevelFn => "fn a() -> int:\n    return 1\nprint(a.b.K)\n",
+        Binder::ToplevelFn => "fn a() -> int {\n    return 1\n}\nprint(a.b.K)\n",
         Binder::ImportAlias => "import lib as a\nprint(a.b.K)\n",
-        Binder::MatchCapture => "match A(b=B(K=9)):\n    a: print(a.b.K)\n",
+        Binder::MatchCapture => "match A(b=B(K=9)) {\n    a: print(a.b.K)\n}\n",
         Binder::ElseErr => {
-            "fn f() -> int!A:\n    return !A(b=B(K=9))\nfn g() -> int:\n    x := f() else a:\n        return a.b.K\n    return x\nprint(g())\n"
+            "fn f() -> int!A {\n    return !A(b=B(K=9))\n}\nfn g() -> int {\n    x := f() else a {\n        return a.b.K\n    }\n    return x\n}\nprint(g())\n"
         }
         Binder::StmtElseErr => {
-            "fn f() -> None!A:\n    return !A(b=B(K=9))\nfn g():\n    f() else a:\n        print(a.b.K)\n        return\ng()\n"
+            "fn f() -> None!A {\n    return !A(b=B(K=9))\n}\nfn g() {\n    f() else a {\n        print(a.b.K)\n        return\n    }\n}\ng()\n"
         }
     }
 }
@@ -1008,12 +1039,12 @@ fn full_path_cells() -> Vec<Cell> {
         ("no_binder", "print(a.b.K)\n", "5"),
         (
             "match_capture_expr",
-            "y := match A(b=B(K=9)):\n    a: a.b.K\nprint(y)\n",
+            "y := match A(b=B(K=9)) {\n    a: a.b.K\n}\nprint(y)\n",
             "9",
         ),
         (
             "match_capture_guard",
-            "match A(b=B(K=9)):\n    a if true: print(a.b.K)\n    _: print(0)\n",
+            "match A(b=B(K=9)) {\n    a if true: print(a.b.K)\n    _: print(0)\n}\n",
             "9",
         ),
     ];
@@ -1043,9 +1074,9 @@ fn full_path_cells() -> Vec<Cell> {
 /// `import pkg.deep` makes `pkg.deep` that module (the longest imported prefix), so no call position
 /// reads the member `deep` of `pkg.chz` in its place. Without that import the member is called.
 fn submodule_hides_member_cells() -> Vec<Cell> {
-    const OWN: &str = "fn deep(a: int = 1) -> int:\n    return a\n";
-    const GENERIC: &str = "fn deep[T](a: T) -> T:\n    return a\n";
-    const CTOR: &str = "struct deep:\n    a: int\n";
+    const OWN: &str = "fn deep(a: int = 1) -> int {\n    return a\n}\n";
+    const GENERIC: &str = "fn deep[T](a: T) -> T {\n    return a\n}\n";
+    const CTOR: &str = "struct deep {\n    a: int\n}\n";
     let mut cells = Vec::new();
     for (tag, pkg, call, out) in [
         ("own", OWN, "print(pkg.deep())", "1"),
@@ -1062,13 +1093,13 @@ fn submodule_hides_member_cells() -> Vec<Cell> {
         (
             "spawn",
             OWN,
-            "parallel:\n    spawn pkg.deep()\nprint(1)",
+            "parallel {\n    spawn pkg.deep()\n}\nprint(1)",
             "1",
         ),
         (
             "defer",
             OWN,
-            "fn f():\n    defer pkg.deep()\n    print(1)\nf()",
+            "fn f() {\n    defer pkg.deep()\n    print(1)\n}\nf()",
             "1",
         ),
     ] {
@@ -1135,20 +1166,20 @@ fn self_keyword_cells() -> Vec<Cell> {
         }
     }
     let decls = [
-        ("struct", "struct Self:\n    x: int\nprint(1)\n"),
-        ("enum", "enum Self:\n    A\nprint(1)\n"),
-        ("fn", "fn Self() -> int:\n    return 1\nprint(1)\n"),
+        ("struct", "struct Self {\n    x: int\n}\nprint(1)\n"),
+        ("enum", "enum Self {\n    A\n}\nprint(1)\n"),
+        ("fn", "fn Self() -> int {\n    return 1\n}\nprint(1)\n"),
         (
             "protocol",
-            "protocol Self:\n    fn m(self) -> int\nprint(1)\n",
+            "protocol Self {\n    fn m(self) -> int\n}\nprint(1)\n",
         ),
         ("import_as", "import lib as Self\nprint(1)\n"),
-        ("field", "struct P:\n    Self: int\nprint(1)\n"),
-        ("variant", "enum E:\n    Self\nprint(1)\n"),
+        ("field", "struct P {\n    Self: int\n}\nprint(1)\n"),
+        ("variant", "enum E {\n    Self\n}\nprint(1)\n"),
         ("typed_let", "Self: int = 1\nprint(1)\n"),
         (
             "typed_let_in_fn",
-            "fn main():\n    Self: int = 1\n    print(1)\nmain()\n",
+            "fn main() {\n    Self: int = 1\n    print(1)\n}\nmain()\n",
         ),
     ];
     for (tag, src) in decls {
@@ -1161,17 +1192,17 @@ fn self_keyword_cells() -> Vec<Cell> {
     let values = [
         (
             "value_struct",
-            "struct P:\n    x: int\n    fn mk() -> Self:\n        return Self(x=1)\n    fn two() -> int:\n        return Self.mk().x + 1\nprint(P.two())\n",
+            "struct P {\n    x: int\n    fn mk() -> Self {\n        return Self(x=1)\n    }\n    fn two() -> int {\n        return Self.mk().x + 1\n    }\n}\nprint(P.two())\n",
             "2",
         ),
         (
             "value_enum",
-            "enum E:\n    A\n    B\n    fn other(self) -> E:\n        return Self.B\nprint(E.A.other() == E.B)\n",
+            "enum E {\n    A\n    B\n    fn other(self) -> E {\n        return Self.B\n    }\n}\nprint(E.A.other() == E.B)\n",
             "true",
         ),
         (
             "value_ignores_a_local",
-            "struct P:\n    x: int\n    fn mk() -> Self:\n        P := 3\n        return Self(x=P)\nprint(P.mk().x)\n",
+            "struct P {\n    x: int\n    fn mk() -> Self {\n        P := 3\n        return Self(x=P)\n    }\n}\nprint(P.mk().x)\n",
             "3",
         ),
     ];

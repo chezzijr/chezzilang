@@ -218,7 +218,7 @@ fn sp() -> Span {
 /// a read-only `home` snapshot for it).
 #[test]
 fn worker_reads_module_global() {
-    let mut vm = ran_program("answer := 42\nfn get_answer() -> int:\n    return answer\n");
+    let mut vm = ran_program("answer := 42\nfn get_answer() -> int {\n    return answer\n}\n");
     let task = PendingCall::Call {
         callee: entry_global(&vm, "get_answer"),
         args: Vec::new(),
@@ -235,7 +235,7 @@ fn worker_reads_last_of_many_globals() {
     // M19 Phase 2b: three globals defined before the fn, and the task reads the LAST one. A
     // slot scramble between the parent's compiled slots and the worker's faulted-in slots would
     // surface here as the wrong global's value (e.g. reading `a` or `b` instead of `c`).
-    let mut vm = ran_program("a := 1\nb := 2\nc := 99\nfn get_c() -> int:\n    return c\n");
+    let mut vm = ran_program("a := 1\nb := 2\nc := 99\nfn get_c() -> int {\n    return c\n}\n");
     let task = PendingCall::Call {
         callee: entry_global(&vm, "get_c"),
         args: Vec::new(),
@@ -253,7 +253,7 @@ fn globals_compile_to_stable_slots() {
     // then lets — so `read_b`=0, `a`=1, `b`=2 — and a fn body reads a global by its slot
     // (`GetGlobalSlot`), never by name.
     let tokens =
-        lexer::tokenize("a := 1\nb := 2\nfn read_b() -> int:\n    return b\n").expect("tok");
+        lexer::tokenize("a := 1\nb := 2\nfn read_b() -> int {\n    return b\n}\n").expect("tok");
     let module = parser::parse(tokens).expect("parse");
     let program = crate::compiler::compile_module_standalone(&module).expect("compile");
     // The entry is the last module, after the prelude.
@@ -315,7 +315,7 @@ fn globals_compile_to_stable_slots() {
 #[test]
 fn worker_calls_sibling_free_fn() {
     let mut vm = ran_program(
-        "fn helper() -> int:\n    return 7\nfn task() -> int:\n    return helper() + 1\n",
+        "fn helper() -> int {\n    return 7\n}\nfn task() -> int {\n    return helper() + 1\n}\n",
     );
     let task = PendingCall::Call {
         callee: entry_global(&vm, "task"),
@@ -344,7 +344,7 @@ fn worker_calls_imported_fn() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import std.binary as bin\nfn task() -> str:\n    return bin.hex(b\"ab\")\n",
+        "import std.binary as bin\nfn task() -> str {\n    return bin.hex(b\"ab\")\n}\n",
     )
     .unwrap();
     let mut vm = ran_graph(&entry);
@@ -394,7 +394,7 @@ fn start_task_refuses_a_callee_that_enters_no_frame() {
 #[test]
 fn worker_method_on_struct() {
     assert_eq!(
-        run_capture("scale := 10\nstruct Point:\n    x: int\n    y: int\n    fn weighted(self, out: Channel[int]):\n        out.send((self.x + self.y) * scale)\np := Point(3, 4)\nch := Channel[int](1)\nparallel:\n    spawn p.weighted(ch)\nprint(ch.recv())\n").unwrap(),
+        run_capture("scale := 10\nstruct Point {\n    x: int\n    y: int\n    fn weighted(self, out: Channel[int]) {\n        out.send((self.x + self.y) * scale)\n    }\n}\np := Point(3, 4)\nch := Channel[int](1)\nparallel {\n    spawn p.weighted(ch)\n}\nprint(ch.recv())\n").unwrap(),
         "70\n"
     );
 }
@@ -406,7 +406,7 @@ fn worker_method_on_struct() {
 #[test]
 fn worker_calls_through_global_fn_container() {
     let mut vm = ran_program(
-        "fn bump(n: int) -> int:\n    return n + 1\nhandlers := [bump]\nfn task() -> int:\n    return handlers[0](20)\n",
+        "fn bump(n: int) -> int {\n    return n + 1\n}\nhandlers := [bump]\nfn task() -> int {\n    return handlers[0](20)\n}\n",
     );
     let task = PendingCall::Call {
         callee: entry_global(&vm, "task"),
@@ -425,7 +425,7 @@ fn worker_calls_through_global_fn_container() {
 #[test]
 fn worker_reconstruction_survives_gc_stress() {
     let mut vm = ran_program(
-        "data := [1, 2, 3]\nfn total() -> int:\n    s := 0\n    for x in data:\n        s += x\n    return s\n",
+        "data := [1, 2, 3]\nfn total() -> int {\n    s := 0\n    for x in data {\n        s += x\n    }\n    return s\n}\n",
     );
     vm.gc_stress = true;
     let task = PendingCall::Call {

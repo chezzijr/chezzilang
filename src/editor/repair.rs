@@ -143,7 +143,7 @@ fn replacements(lines: &[String], start: usize, end: usize, cursor: usize, out: 
     {
         push(Loss::Statement, format!("{name}:= {UNFINISHED}"), end);
     }
-    let head = if has_block { "if true:" } else { "pass" };
+    let head = if has_block { "if true {" } else { "pass" };
     push(Loss::Statement, format!("{indent}{head}"), end);
     push(Loss::Blank, String::new(), end);
     push(Loss::Block, format!("{indent}pass"), end + block);

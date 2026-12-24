@@ -59,12 +59,15 @@ fn pad_left_empty_fill_is_recoverable_fault() {
     }
 
     // The fault is CATCHABLE by `recover:` (a recoverable fault, not a host panic).
-    let rec = "fn main():\n\
-               \x20   r := recover:\n\
+    let rec = "fn main() {\n\
+               \x20   r := recover {\n\
                \x20       \"a\".pad_left(5, \"\")\n\
-               \x20   match r:\n\
+               \x20   }\n\
+               \x20   match r {\n\
                \x20       ?v: print(\"ok {v}\")\n\
                \x20       !e: print(\"caught {e.error()}\")\n\
+               \x20   }\n\
+               }\n\
                main()\n";
     let want = format!("caught {MSG}\n");
     assert_eq!(run_capture(rec).expect("recover"), want);
@@ -246,22 +249,28 @@ fn list_repeat_capacity_overflow_is_recoverable_fault() {
 #[test]
 fn crossing_cyclic_struct_crosses() {
     let src = "\
-struct Node:
+struct Node {
     val: int
     next: List[Node]
-fn use_it(n: Node):
+}
+fn use_it(n: Node) {
     print(\"got {n.val}\")
-fn main():
+}
+fn main() {
     a := Node(1, [])
     b := Node(2, [])
     a.next.push(b)
     b.next.push(a)
-    r := recover:
-        parallel:
+    r := recover {
+        parallel {
             spawn use_it(a)
-    match r:
+        }
+    }
+    match r {
         ?_:  print(\"ok: done\")
         !e: print(\"caught: {e.error()}\")
+    }
+}
 main()
 ";
     assert_mc_parity(src, "got 1\nok: done\n");
@@ -273,38 +282,46 @@ main()
 fn crossing_cyclic_via_channel_send_and_shared_crosses() {
     let chan_src = "\
 import std.concurrency
-struct Node:
+struct Node {
     val: int
     next: List[Node]
-fn main():
+}
+fn main() {
     a := Node(1, [])
     b := Node(2, [])
     a.next.push(b)
     b.next.push(a)
-    r := recover:
+    r := recover {
         ch := Channel[Node]()
         ch.send(a)
-    match r:
+    }
+    match r {
         ?_:  print(\"ok: done\")
         !e: print(\"caught: {e.error()}\")
+    }
+}
 main()
 ";
     assert_mc_parity(chan_src, "ok: done\n");
     let shared_src = "\
 import Shared from std.concurrency
-struct Node:
+struct Node {
     val: int
     next: List[Node]
-fn main():
+}
+fn main() {
     a := Node(1, [])
     b := Node(2, [])
     a.next.push(b)
     b.next.push(a)
-    r := recover:
+    r := recover {
         s := Shared(a)
-    match r:
+    }
+    match r {
         ?_:  print(\"ok: done\")
         !e: print(\"caught: {e.error()}\")
+    }
+}
 main()
 ";
     assert_mc_parity(shared_src, "ok: done\n");
@@ -317,14 +334,17 @@ main()
 #[test]
 fn crossing_recursive_local_fn_round_trips() {
     let src = "\
-fn main():
-    fn fact(n: int) -> int:
-        if n <= 1: return 1
+fn main() {
+    fn fact(n: int) -> int {
+        if n <= 1 { return 1 }
         return n * fact(n - 1)
+    }
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn: ch.send(fact(5))
+    }
     print(\"ok: {ch.recv()}\")
+}
 main()
 ";
     assert_mc_parity(src, "ok: 120\n");
@@ -336,17 +356,20 @@ main()
 #[test]
 fn crossing_recursive_local_fn_round_trips_under_gc_stress() {
     let src = "\
-fn main():
-    fn fact(n: int) -> int:
-        if n <= 1: return 1
+fn main() {
+    fn fact(n: int) -> int {
+        if n <= 1 { return 1 }
         return n * fact(n - 1)
+    }
     junk := [1, 2, 3, 4, 5]
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn: ch.send(fact(6))
+    }
     got := ch.recv()
     more := [got, got]
     print(\"ok: {got}\")
+}
 main()
 ";
     assert_eq!(run_capture_stress(src), "ok: 720\n");
@@ -361,21 +384,25 @@ main()
 #[test]
 fn crossing_self_ref_struct_round_trips_under_gc_stress() {
     let src = "\
-struct Node:
+struct Node {
     val: int
     next: List[Node]
-fn use_it(n: Node):
+}
+fn use_it(n: Node) {
     print(\"ok: {n.val} {n.next[0].val} {n.next[0].next[0].val}\")
-fn main():
+}
+fn main() {
     junk := [1, 2, 3, 4, 5]
     a := Node(1, [])
     b := Node(2, [])
     a.next.push(b)
     b.next.push(a)
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn use_it(a)
+    }
     more := [a, b]
+}
 main()
 ";
     assert_eq!(run_capture_stress(src), "ok: 1 2 1\n");
@@ -401,24 +428,29 @@ fn rwshared_view_of_a_container_cycling_element_does_not_abort_the_host() {
     let src = "\
 import RwShared from std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collection
-struct Node:
+struct Node {
     val: int
     back: List[Node]
-fn main():
+}
+fn main() {
     a := Node(1, [])
     xs := [a, Node(2, [])]
     a.back = xs
     s := ConcurrentList(RwShared(xs))
     print(\"get {s.inner.get()[0].val}\")
-    match s.at(0):
-        ?e:
+    match s.at(0) {
+        ?e {
             print(\"walk {e.back[0].back[0].back[0].val}\")
             e.val = 42
             print(\"identity {e.back[0].val} {e.back[0].back[0].back[0].val}\")
+        }
         None: print(\"WRONG: at(0) was None\")
-    match s.at(9):
+    }
+    match s.at(9) {
         ?v: print(\"WRONG: at(9) was ?{v.val}\")
         None: print(\"oob None\")
+    }
+}
 main()
 ";
     assert_eq!(
@@ -436,19 +468,22 @@ fn rwshared_cyclic_view_round_trips_under_gc_stress() {
     let src = "\
 import RwShared from std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collection
-struct Node:
+struct Node {
     val: int
     back: List[Node]
-fn main():
+}
+fn main() {
     junk := [1, 2, 3, 4, 5]
     a := Node(1, [])
     xs := [a, Node(2, [])]
     a.back = xs
     s := ConcurrentList(RwShared(xs))
-    match s.at(0):
+    match s.at(0) {
         ?e: print(\"ok: {e.val} {e.back[0].back[0].val} {e.back.len()}\")
         None: print(\"WRONG\")
+    }
     more := [a]
+}
 main()
 ";
     assert_eq!(
@@ -472,20 +507,24 @@ fn rwshared_view_over_shared_bindings_is_not_quadratic() {
     let src = "\
 import RwShared from std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collection
-fn main():
+fn main() {
     n := 0
-    fn inc() -> int:
+    fn inc() -> int {
         n = n + 1
         return n
+    }
     fs: List[fn() -> int] = [inc]
-    for i in 0..3000:
+    for i in 0..3000 {
         fs.push(inc)
+    }
     s := ConcurrentList(RwShared(fs))
     c := 0
-    fn tick(f: fn() -> int):
+    fn tick(f: fn() -> int) {
         c = c + 1
+    }
     s.for_each(tick)
     print(c)
+}
 main()
 ";
     let out = super::golden_tests::golden_entry(src);
@@ -500,17 +539,20 @@ fn rwshared_for_each_over_a_dag_alias_is_not_quadratic() {
     let src = "\
 import RwShared from std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collection
-fn main():
+fn main() {
     inner := [1]
     fs: List[List[int]] = [inner]
-    for i in 0..3000:
+    for i in 0..3000 {
         fs.push(inner)
+    }
     s := ConcurrentList(RwShared(fs))
     c := 0
-    fn tick(x: List[int]):
+    fn tick(x: List[int]) {
         c = c + 1
+    }
     s.for_each(tick)
     print(c)
+}
 main()
 ";
     let out = super::golden_tests::golden_entry(src);
@@ -524,18 +566,22 @@ fn rwshared_at_over_an_aliased_store_stays_under_its_ceiling() {
     let src = "\
 import RwShared from std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collection
-fn main():
+fn main() {
     inner := List.from_iter(0..5000)
     outer: List[List[int]] = [inner, inner]
-    for k in 0..8:
+    for k in 0..8 {
         outer.push(List.from_iter(0..5000))
+    }
     s := ConcurrentList(RwShared(outer))
     total := 0
-    for k in 0..5:
-        match s.at(1):
-            ?v: total = total + v.len()
-            None: total = total + 0
+    for k in 0..5 {
+        match s.at(1) {
+            ?v { total = total + v.len() }
+            None { total = total + 0 }
+        }
+    }
     print(total)
+}
 main()
 ";
     let out = super::golden_tests::golden_entry(src);
@@ -548,26 +594,34 @@ main()
 #[test]
 fn a_spawn_beside_a_deep_module_global_copies_nothing() {
     let src = "\
-struct N:
+struct N {
     next: N?
-fn mk() -> N:
+}
+fn mk() -> N {
     head := N(None)
     cur := head
-    for i in 0..5000:
+    for i in 0..5000 {
         n := N(None)
         cur.next = ?n
         cur = n
+    }
     return head
+}
 gl: N = mk()
-fn main():
-    r := recover:
-        parallel:
-            spawn:
+fn main() {
+    r := recover {
+        parallel {
+            spawn {
                 print(\"crossed\")
+            }
+        }
         0
-    match r:
+    }
+    match r {
         ?v: print(\"ok\")
         !e: print(\"err: {e.error()}\")
+    }
+}
 main()
 ";
     let out = run_capture(src);
@@ -582,27 +636,35 @@ main()
 #[test]
 fn a_spawn_beside_a_deep_payload_module_global_copies_nothing() {
     let src = "\
-struct N:
+struct N {
     tag: List[int]
     next: N?
-fn mk() -> N:
+}
+fn mk() -> N {
     head := N([1], None)
     cur := head
-    for i in 0..5000:
+    for i in 0..5000 {
         n := N([i], None)
         cur.next = ?n
         cur = n
+    }
     return head
+}
 gl: N = mk()
-fn main():
-    r := recover:
-        parallel:
-            spawn:
+fn main() {
+    r := recover {
+        parallel {
+            spawn {
                 print(\"crossed\")
+            }
+        }
         0
-    match r:
+    }
+    match r {
         ?v: print(\"ok\")
         !e: print(\"err: {e.error()}\")
+    }
+}
 main()
 ";
     let out = run_capture(src);
@@ -616,22 +678,29 @@ main()
 #[test]
 fn a_spawn_beside_a_deep_closure_module_global_copies_nothing() {
     let src = "\
-fn mk(k: int) -> fn() -> int:
+fn mk(k: int) -> fn() -> int {
     f := fn() -> int: 0
-    for i in 0..k:
+    for i in 0..k {
         inner := f
         f = fn() -> int: inner() + 1
+    }
     return f
+}
 gl: fn() -> int = mk(6000)
-fn main():
-    r := recover:
-        parallel:
-            spawn:
+fn main() {
+    r := recover {
+        parallel {
+            spawn {
                 print(\"crossed\")
+            }
+        }
         0
-    match r:
+    }
+    match r {
         ?v: print(\"ok\")
         !e: print(\"err: {e.error()}\")
+    }
+}
 main()
 ";
     let out = run_capture(src);
@@ -654,7 +723,7 @@ fn crossing_doomed_skip_keeps_a_sibling_backref_and_the_program_crosses() {
     let dir = std::env::temp_dir().join(format!("chezzi_vm_t119_review_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let entry = dir.join("main.chz");
-    let src = "import Iterator from std.iter\nstruct N:\n    next: N?\nstruct Last:\n    count: fn() -> int\n    tail: N\nstruct P:\n    next: P?\n    last: Last?\nstruct Holder:\n    gen: Iterator[int]\n    x: N\n    y: P\nstruct C:\n    g: Iterator[int]?\nfn spin(c: C) -> Iterator[int]:\n    yield 1\nfn make() -> fn() -> int:\n    c := C(None)\n    g := spin(c)\n    c.g = ?g\n    p := [g]\n    fn count() -> int:\n        return p.len()\n    return count\nfn mk(k: int) -> N:\n    head := N(None)\n    cur := head\n    for i in 0..k:\n        n := N(None)\n        cur.next = ?n\n        cur = n\n    return head\nfn chain_to(k: int, tail: N) -> N:\n    head := N(None)\n    cur := head\n    for i in 0..k:\n        n := N(None)\n        cur.next = ?n\n        cur = n\n    cur.next = ?tail\n    return head\nfn nth(h: N, i: int) -> N:\n    cur := h\n    for j in 0..i:\n        match cur.next:\n            ?n: cur = n\n            None: return cur\n    return cur\nfn drive(deep: N) -> Iterator[int]:\n    yield 1\n    match deep.next:\n        ?n: yield 2\n        None: yield 0\nfn build() -> Holder:\n    h := mk(3000)\n    y := P(None, ?Last(make(), h))\n    for i in 0..2600:\n        y = P(?y, None)\n    return Holder(drive(chain_to(2500, h)), nth(h, 1000), y)\nholder: Holder = build()\nstarted := holder.gen.next()\nfn main():\n    r := recover:\n        parallel:\n            spawn:\n                print(\"crossed\")\n        0\n    match r:\n        ?v: print(\"ok\")\n        !e: print(\"err: {e.error()}\")\nmain()\n";
+    let src = "import Iterator from std.iter\nstruct N {\n    next: N?\n}\nstruct Last {\n    count: fn() -> int\n    tail: N\n}\nstruct P {\n    next: P?\n    last: Last?\n}\nstruct Holder {\n    gen: Iterator[int]\n    x: N\n    y: P\n}\nstruct C {\n    g: Iterator[int]?\n}\nfn spin(c: C) -> Iterator[int] {\n    yield 1\n}\nfn make() -> fn() -> int {\n    c := C(None)\n    g := spin(c)\n    c.g = ?g\n    p := [g]\n    fn count() -> int {\n        return p.len()\n    }\n    return count\n}\nfn mk(k: int) -> N {\n    head := N(None)\n    cur := head\n    for i in 0..k {\n        n := N(None)\n        cur.next = ?n\n        cur = n\n    }\n    return head\n}\nfn chain_to(k: int, tail: N) -> N {\n    head := N(None)\n    cur := head\n    for i in 0..k {\n        n := N(None)\n        cur.next = ?n\n        cur = n\n    }\n    cur.next = ?tail\n    return head\n}\nfn nth(h: N, i: int) -> N {\n    cur := h\n    for j in 0..i {\n        match cur.next {\n            ?n { cur = n }\n            None { return cur }\n        }\n    }\n    return cur\n}\nfn drive(deep: N) -> Iterator[int] {\n    yield 1\n    match deep.next {\n        ?n { yield 2 }\n        None { yield 0 }\n    }\n}\nfn build() -> Holder {\n    h := mk(3000)\n    y := P(None, ?Last(make(), h))\n    for i in 0..2600 {\n        y = P(?y, None)\n    }\n    return Holder(drive(chain_to(2500, h)), nth(h, 1000), y)\n}\nholder: Holder = build()\nstarted := holder.gen.next()\nfn main() {\n    r := recover {\n        parallel {\n            spawn {\n                print(\"crossed\")\n            }\n        }\n        0\n    }\n    match r {\n        ?v: print(\"ok\")\n        !e: print(\"err: {e.error()}\")\n    }\n}\nmain()\n";
     std::fs::write(&entry, src).unwrap();
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
     let checked = crate::checker::check_graph(&graph);
@@ -676,20 +745,22 @@ fn crossing_doomed_skip_keeps_a_sibling_backref_and_the_program_crosses() {
 #[test]
 fn crossing_cyclic_module_global_with_a_shorter_reentry_still_crosses() {
     let src = "\
-struct G:
+struct G {
     a: G?
     b: G?
-fn build() -> G:
+}
+fn build() -> G {
     r := G(None, None)
     z := G(None, None)
     w := G(None, None)
     h := G(None, None)
     y := G(None, None)
     cur := y
-    for i in 0..4950:
+    for i in 0..4950 {
         n := G(None, None)
         cur.a = ?n
         cur = n
+    }
     r.a = ?z
     z.a = ?w
     z.b = ?y
@@ -698,22 +769,29 @@ fn build() -> G:
     a1 := G(None, None)
     h.b = ?a1
     p := a1
-    for i in 0..50:
+    for i in 0..50 {
         q := G(None, None)
         p.a = ?q
         p = q
+    }
     p.a = ?y
     return r
+}
 gl: G = build()
-fn main():
-    r := recover:
-        parallel:
-            spawn:
+fn main() {
+    r := recover {
+        parallel {
+            spawn {
                 print(\"crossed\")
+            }
+        }
         0
-    match r:
+    }
+    match r {
         ?v: print(\"ok\")
         !e: print(\"err: {e.error()}\")
+    }
+}
 main()
 ";
     assert_eq!(run(src), "crossed\nok\n");
@@ -725,43 +803,54 @@ main()
 #[test]
 fn two_fields_of_a_module_global_over_one_chain_are_one_object() {
     let src = "\
-struct N:
+struct N {
     tag: List[int]
     next: N?
-struct Holder:
+}
+struct Holder {
     gen: Iterator[int]
     a: N
     b: N
-fn mk(k: int) -> N:
+}
+fn mk(k: int) -> N {
     head := N([1], None)
     cur := head
-    for i in 0..k:
+    for i in 0..k {
         n := N([i], None)
         cur.next = ?n
         cur = n
+    }
     return head
-fn chain_to(k: int, tail: N) -> N:
+}
+fn chain_to(k: int, tail: N) -> N {
     head := N([0], None)
     cur := head
-    for i in 0..k:
+    for i in 0..k {
         n := N([i], None)
         cur.next = ?n
         cur = n
+    }
     cur.next = ?tail
     return head
-fn drive(deep: N) -> Iterator[int]:
+}
+fn drive(deep: N) -> Iterator[int] {
     yield 1
     yield deep.tag.len()
-fn build() -> Holder:
+}
+fn build() -> Holder {
     h := mk(3000)
     return Holder(drive(chain_to(2500, h)), h, h)
+}
 holder: Holder = build()
 started := holder.gen.next()
-fn main():
-    parallel:
-        spawn:
+fn main() {
+    parallel {
+        spawn {
             holder.a.tag.push(9)
             print(\"{holder.b.tag.len()}\")
+        }
+    }
+}
 main()
 ";
     assert_eq!(run(src), "2\n");
@@ -772,26 +861,34 @@ main()
 #[test]
 fn crossing_module_global_just_under_the_depth_cap_still_crosses() {
     let src = "\
-struct N:
+struct N {
     next: N?
-fn mk() -> N:
+}
+fn mk() -> N {
     head := N(None)
     cur := head
-    for i in 0..4500:
+    for i in 0..4500 {
         n := N(None)
         cur.next = ?n
         cur = n
+    }
     return head
+}
 gl: N = mk()
-fn main():
-    r := recover:
-        parallel:
-            spawn:
+fn main() {
+    r := recover {
+        parallel {
+            spawn {
                 print(\"crossed\")
+            }
+        }
         0
-    match r:
+    }
+    match r {
         ?v: print(\"ok\")
         !e: print(\"err: {e.error()}\")
+    }
+}
 main()
 ";
     assert_eq!(run(src), "crossed\nok\n");
@@ -803,25 +900,31 @@ main()
 #[test]
 fn crossing_deep_module_global_alias_is_one_object() {
     let src = "\
-struct N:
+struct N {
     next: N?
-fn mk(k: int) -> N:
+}
+fn mk(k: int) -> N {
     head := N(None)
     cur := head
-    for i in 0..k:
+    for i in 0..k {
         n := N(None)
         cur.next = ?n
         cur = n
+    }
     return head
+}
 shared: List[int] = [1]
 a: List[int] = shared
 b: List[int] = shared
 gl: N = mk(4000)
-fn main():
-    parallel:
-        spawn:
+fn main() {
+    parallel {
+        spawn {
             a.push(2)
             print(\"{b.len()} {gl.next != None}\")
+        }
+    }
+}
 main()
 ";
     assert_eq!(run(src), "2 true\n");
@@ -833,30 +936,37 @@ main()
 #[test]
 fn crossing_module_global_shared_binding_survives_gc_stress() {
     let src = "\
-struct Ctr:
+struct Ctr {
     inc: fn() -> None
     get: fn() -> int
-fn make() -> Ctr:
+}
+fn make() -> Ctr {
     n := 0
-    fn inc():
+    fn inc() {
         n = n + 1
-    fn get() -> int:
+    }
+    fn get() -> int {
         return n
+    }
     return Ctr(inc, get)
+}
 c := make()
 gi := c.inc
 gg := c.get
 pad := [1, 2, 3, 4, 5]
-fn main():
+fn main() {
     junk := [1, 2, 3]
     r := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             gi()
             gi()
             r.send(gg())
+        }
+    }
     more := [junk, junk]
     print(\"ok: {r.recv()}\")
+}
 main()
 ";
     assert_eq!(run_capture_stress(src), "ok: 2\n");
@@ -874,16 +984,20 @@ fn crossing_cross_module_shared_binding_is_one_cell() {
     std::fs::write(
         dir.join("k.chz"),
         "\
-struct Ctr:
+struct Ctr {
     inc: fn() -> None
     get: fn() -> int
-fn make() -> Ctr:
+}
+fn make() -> Ctr {
     n := 0
-    fn inc():
+    fn inc() {
         n = n + 1
-    fn get() -> int:
+    }
+    fn get() -> int {
         return n
+    }
     return Ctr(inc, get)
+}
 C := make()
 ",
     )
@@ -896,14 +1010,17 @@ C := make()
 import k
 import l
 GG := k.C.get
-fn main():
+fn main() {
     r := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             l.GI()
             l.GI()
             r.send(GG())
+        }
+    }
     print(r.recv())
+}
 main()
 ",
     )
@@ -934,27 +1051,34 @@ fn crossing_handle_bearing_cell_keeps_one_binding() {
         &entry,
         "\
 import k
-struct Sw:
+struct Sw {
     add: fn() -> None
     count: fn() -> int
-fn make() -> Sw:
+}
+fn make() -> Sw {
     p := [k]
-    fn add():
+    fn add() {
         p = p + [k]
-    fn count() -> int:
+    }
+    fn count() -> int {
         return p.len()
+    }
     return Sw(add, count)
+}
 C := make()
 GA := C.add
 GC := C.count
-fn main():
+fn main() {
     r := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             GA()
             GA()
             r.send(GC())
+        }
+    }
     print(r.recv())
+}
 main()
 ",
     )
@@ -984,20 +1108,26 @@ fn crossing_handle_bearing_recursive_local_fn_round_trips() {
         &entry,
         "\
 import k
-fn make() -> fn(int) -> int:
+fn make() -> fn(int) -> int {
     m := k
-    fn down(n: int) -> int:
-        if n <= 0:
+    fn down(n: int) -> int {
+        if n <= 0 {
             return m.V
+        }
         return down(n - 1)
+    }
     return down
+}
 G := make()
-fn main():
+fn main() {
     r := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             r.send(G(3))
+        }
+    }
     print(r.recv())
+}
 main()
 ",
     )
@@ -1019,28 +1149,34 @@ fn crossing_shared_cell_takes_the_spawn_time_value() {
     std::fs::write(
         &entry,
         "\
-struct Ctr:
+struct Ctr {
     inc: fn() -> None
     get: fn() -> int
-fn make() -> Ctr:
+}
+fn make() -> Ctr {
     n := 0
-    fn inc():
+    fn inc() {
         n = n + 1
-    fn get() -> int:
+    }
+    fn get() -> int {
         return n
+    }
     return Ctr(inc, get)
+}
 C := make()
 I := C.inc
-fn go():
+fn go() {
     gg := C.get
     r := Channel[int](1)
-    parallel:
-        spawn:
-            pass
+    parallel {
+        spawn {}
         I()
-        spawn:
+        spawn {
             r.send(gg())
+        }
+    }
     print(r.recv())
+}
 go()
 ",
     )
@@ -1069,16 +1205,20 @@ fn crossing_discarded_wire_attempt_does_not_forge_a_backref() {
     std::fs::write(
         dir.join("k.chz"),
         "\
-struct Ctr:
+struct Ctr {
     inc: fn() -> None
     get: fn() -> int
-fn make() -> Ctr:
+}
+fn make() -> Ctr {
     n := 7
-    fn inc():
+    fn inc() {
         n = n + 1
-    fn get() -> int:
+    }
+    fn get() -> int {
         return n
+    }
     return Ctr(inc, get)
+}
 C := make()
 ",
     )
@@ -1090,12 +1230,15 @@ C := make()
 import k
 H := (k, k.C.get)
 GG := k.C.get
-fn main():
+fn main() {
     r := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             r.send(GG())
+        }
+    }
     print(r.recv())
+}
 main()
 ",
     )
@@ -1115,14 +1258,17 @@ main()
 #[test]
 fn crossing_module_global_recursive_fn_control_sends() {
     let src = "\
-fn fact(n: int) -> int:
-    if n <= 1: return 1
+fn fact(n: int) -> int {
+    if n <= 1 { return 1 }
     return n * fact(n - 1)
-fn main():
+}
+fn main() {
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn: ch.send(fact(5))
+    }
     print(ch.recv())
+}
 main()
 ";
     assert_mc_parity(src, "120\n");
@@ -1134,22 +1280,28 @@ main()
 #[test]
 fn crossing_cyclic_module_global_crosses_mn() {
     let src = "\
-struct Node:
+struct Node {
     val: int
     next: List[Node]
+}
 a := Node(1, [])
 b := Node(2, [])
 a.next.push(b)
 b.next.push(a)
-fn worker():
+fn worker() {
     print(\"w\")
-fn main():
-    r := recover:
-        parallel:
+}
+fn main() {
+    r := recover {
+        parallel {
             spawn worker()
-    match r:
+        }
+    }
+    match r {
         ?_:  print(\"ok: done\")
         !e: print(\"caught: {e.error()}\")
+    }
+}
 main()
 ";
     let out = run_capture(src).expect("M:N run should not crash");
@@ -1163,14 +1315,18 @@ main()
 #[test]
 fn crossing_wide_acyclic_crosses_fine() {
     let src = "\
-fn use_it(xs: List[int]):
+fn use_it(xs: List[int]) {
     print(\"len {xs.len()} first {xs[0]} last {xs[99999]}\")
-fn main():
+}
+fn main() {
     xs := [0]
-    for i in 1..100000:
+    for i in 1..100000 {
         xs.push(i)
-    parallel:
+    }
+    parallel {
         spawn use_it(xs)
+    }
+}
 main()
 ";
     assert_mc_parity(src, "len 100000 first 0 last 99999\n");
@@ -1182,8 +1338,9 @@ main()
 #[test]
 fn nested_set_equality_parity() {
     let src = "\
-struct W:
+struct W {
     s: Set[int]
+}
 a := W(Set.from_iter([1, 2, 3]))
 b := W(Set.from_iter([3, 2, 1]))
 print(a == b)
@@ -1197,19 +1354,24 @@ print([Set.from_iter([1, 2])] == [Set.from_iter([2, 1])])
 fn sort_over_comparable_structs_on_vm() {
     let src = "\
 import Comparable, Eq from std.cmp
-struct P(Comparable, Eq):
+struct P(Comparable, Eq) {
     n: int
     t: str
-    fn compare(self, other: P) -> int:
+    fn compare(self, other: P) -> int {
         return self.n - other.n
-    fn eq(self, other: P) -> bool:
+    }
+    fn eq(self, other: P) -> bool {
         return self.n == other.n
-    fn show(self) -> str:
+    }
+    fn show(self) -> str {
         return self.t + \"{self.n}\"
+    }
+}
 xs := [P(3, \"c\"), P(1, \"a\"), P(2, \"b\"), P(1, \"z\")]
 xs.sort()
-for x in xs:
+for x in xs {
     print(x.show())
+}
 ";
     assert_eq!(run(src), "a1\nz1\nb2\nc3\n");
 }
@@ -1218,12 +1380,15 @@ for x in xs:
 fn struct_ordering_dispatches_to_compare_on_vm() {
     let src = "\
 import Comparable, Eq from std.cmp
-struct P(Comparable, Eq):
+struct P(Comparable, Eq) {
     n: int
-    fn compare(self, other: P) -> int:
+    fn compare(self, other: P) -> int {
         return self.n - other.n
-    fn eq(self, other: P) -> bool:
+    }
+    fn eq(self, other: P) -> bool {
         return self.n == other.n
+    }
+}
 print(P(1) < P(2))
 print(P(2) < P(1))
 print(P(5) >= P(5))
@@ -1238,13 +1403,17 @@ print(P(5) >= P(5))
 fn contains_protocol_struct_dispatches() {
     let src = "\
 import Contains from std.ops
-struct Bag(Contains[int]):
+struct Bag(Contains[int]) {
     items: List[int]
-    fn contains(self, item: int) -> bool:
-        for it in self.items:
-            if it == item:
+    fn contains(self, item: int) -> bool {
+        for it in self.items {
+            if it == item {
                 return true
+            }
+        }
         return false
+    }
+}
 b := Bag([1, 2, 3])
 print(2 in b)
 print(9 in b)
@@ -1258,10 +1427,12 @@ print(9 in b)
 fn contains_generic_box_runs() {
     let src = "\
 import Contains from std.ops
-struct Box[T](Contains[T]):
+struct Box[T](Contains[T]) {
     v: T
-    fn contains(self, item: T) -> bool:
+    fn contains(self, item: T) -> bool {
         return item == self.v
+    }
+}
 b := Box[int](2)
 print(2 in b)
 print(3 in b)
@@ -1274,11 +1445,13 @@ print(3 in b)
 fn contains_protocol_enum_dispatches() {
     let src = "\
 import Contains from std.ops
-enum Dir(Contains[int]):
+enum Dir(Contains[int]) {
     N
     S
-    fn contains(self, item: int) -> bool:
+    fn contains(self, item: int) -> bool {
         return item == 0
+    }
+}
 d := Dir.N
 print(0 in d)
 print(1 in d)
@@ -1293,15 +1466,20 @@ print(1 in d)
 fn contains_through_generic_bound_runs() {
     let src = "\
 import Contains from std.ops
-struct Bag(Contains[int]):
+struct Bag(Contains[int]) {
     xs: List[int]
-    fn contains(self, item: int) -> bool:
-        for e in self.xs:
-            if e == item:
+    fn contains(self, item: int) -> bool {
+        for e in self.xs {
+            if e == item {
                 return true
+            }
+        }
         return false
-fn has[C: Contains[int]](c: C, n: int) -> bool:
+    }
+}
+fn has[C: Contains[int]](c: C, n: int) -> bool {
     return n in c
+}
 print(has(Bag([4, 5, 6]), 5))
 print(has(Bag([4, 5, 6]), 9))
 ";
@@ -1310,7 +1488,7 @@ print(has(Bag([4, 5, 6]), 9))
 
 #[test]
 fn primitive_compare_method_on_vm() {
-    let src = "fn c[T: Comparable](a: T, b: T) -> int:\n    return a.compare(b)\nprint(c(2, 5))\nprint(c(5, 2))\n";
+    let src = "fn c[T: Comparable](a: T, b: T) -> int {\n    return a.compare(b)\n}\nprint(c(2, 5))\nprint(c(5, 2))\n";
     assert_eq!(run(src), "-1\n1\n");
 }
 
@@ -1321,7 +1499,7 @@ fn primitive_compare_method_on_vm() {
 /// Byte-identical (both share `do_method_call`).
 #[test]
 fn primitive_str_method_on_vm() {
-    let src = "fn show[T: Stringable](v: T) -> str:\n    return v.str()\nprint(show(5))\nprint(show(3.14))\nprint(show(true))\nprint(show(\"hi\"))\n";
+    let src = "fn show[T: Stringable](v: T) -> str {\n    return v.str()\n}\nprint(show(5))\nprint(show(3.14))\nprint(show(true))\nprint(show(\"hi\"))\n";
     let out = run_capture(src).expect("vm run");
     assert_eq!(out, "5\n3.14\ntrue\nhi\n");
 }
@@ -1334,10 +1512,12 @@ fn primitive_str_method_on_vm() {
 #[test]
 fn deep_plain_recursion_runs_on_small_host_stack() {
     let src = "\
-fn sum_to(n: int) -> int:
-    if n <= 0:
+fn sum_to(n: int) -> int {
+    if n <= 0 {
         return 0
+    }
     return n + sum_to(n - 1)
+}
 
 print(sum_to(5000))
 ";
@@ -1355,25 +1535,32 @@ print(sum_to(5000))
 fn native_reentry_hof_compare_defer_parity() {
     let src = "\
 import Comparable, Eq from std.cmp
-struct P(Comparable, Eq):
+struct P(Comparable, Eq) {
     v: int
-    fn compare(self, other: P) -> int:
+    fn compare(self, other: P) -> int {
         return self.v - other.v
-    fn eq(self, other: P) -> bool:
+    }
+    fn eq(self, other: P) -> bool {
         return self.v == other.v
+    }
+}
 
-fn leave(n: int):
+fn leave(n: int) {
     print(\"leave {n}\")
+}
 
-fn rec(n: int) -> int:
+fn rec(n: int) -> int {
     defer leave(n)
-    if n <= 0:
+    if n <= 0 {
         return 0
+    }
     doubled := [1, 2, 3].map(fn(x: int) -> int: x * n)
     s := doubled.fold(0, fn(a: int, x: int) -> int: a + x)
-    if P(n) < P(n + 1):
+    if P(n) < P(n + 1) {
         s = s + rec(n - 1)
+    }
     return s
+}
 
 print(rec(3))
 ";
@@ -1385,13 +1572,13 @@ print(rec(3))
 
 #[test]
 fn for_over_struct_iterator_counts() {
-    let src = "import Iterator from std.iter\nstruct Counter(Iterator[int]):\n    n: int\n    limit: int\n    fn next(self) -> int?:\n        if self.n >= self.limit:\n            return None\n        v := self.n\n        self.n = self.n + 1\n        return ?v\nfn main():\n    for x in Counter(0, 5):\n        print(x)\nmain()\n";
+    let src = "import Iterator from std.iter\nstruct Counter(Iterator[int]) {\n    n: int\n    limit: int\n    fn next(self) -> int? {\n        if self.n >= self.limit {\n            return None\n        }\n        v := self.n\n        self.n = self.n + 1\n        return ?v\n    }\n}\nfn main() {\n    for x in Counter(0, 5) {\n        print(x)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "0\n1\n2\n3\n4\n");
 }
 
 #[test]
 fn for_over_struct_iterator_break_lazy() {
-    let src = "import Iterator from std.iter\nstruct Fib(Iterator[int]):\n    a: int\n    b: int\n    fn next(self) -> int?:\n        v := self.a\n        nb := self.a + self.b\n        self.a = self.b\n        self.b = nb\n        return ?v\nfn main():\n    for x in Fib(0, 1):\n        if x > 10:\n            break\n        print(x)\nmain()\n";
+    let src = "import Iterator from std.iter\nstruct Fib(Iterator[int]) {\n    a: int\n    b: int\n    fn next(self) -> int? {\n        v := self.a\n        nb := self.a + self.b\n        self.a = self.b\n        self.b = nb\n        return ?v\n    }\n}\nfn main() {\n    for x in Fib(0, 1) {\n        if x > 10 {\n            break\n        }\n        print(x)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "0\n1\n1\n2\n3\n5\n8\n");
 }
 
@@ -1401,8 +1588,9 @@ fn for_over_struct_iterator_break_lazy() {
 fn cyclic_print_renders_the_back_edge() {
     // W14-35c: CPython's dataclass repr of the same cycle is `Node(next=[Node(next=[...])])`.
     let src = "\
-struct Node:
+struct Node {
     next: List[Node]
+}
 a := Node([])
 b := Node([])
 a.next.push(b)
@@ -1415,8 +1603,9 @@ print(a)
 #[test]
 fn cyclic_equality_errors_not_crashes() {
     let src = "\
-struct Node:
+struct Node {
     next: List[Node]
+}
 a := Node([])
 b := Node([])
 a.next.push(b)
@@ -1436,17 +1625,20 @@ print(a == c)
 #[test]
 fn cyclic_print_inside_recover_succeeds() {
     let src = "\
-struct Node:
+struct Node {
     next: List[Node]
+}
 a := Node([])
 b := Node([])
 a.next.push(b)
 b.next.push(a)
-r := recover:
+r := recover {
     print(a)
-match r:
+}
+match r {
     ?v: print(\"ok\")
     !e: print(\"caught: {e.error()}\")
+}
 ";
     assert_eq!(run(src), "Node(next=[Node(next=[...])])\nok\n");
 }
@@ -1456,14 +1648,16 @@ fn deep_acyclic_structure_ok() {
     let src = "\
 x := [0]
 i := 0
-while i < 100:
+while i < 100 {
     x = [x]
     i = i + 1
+}
 y := [0]
 j := 0
-while j < 100:
+while j < 100 {
     y = [y]
     j = j + 1
+}
 print(x == y)
 ";
     assert_eq!(run(src), "true\n");
@@ -1546,7 +1740,7 @@ fn interpolation_backstop_still_faults_for_generic_str() {
     // Static format-spec/value-type checking fires only for CONCRETE scalars; a generic body
     // `"{v:.2f}"` (v: T) passes check, so instantiating it with a str MUST still fault at RUNTIME
     // — proving the runtime backstop is intact.
-    let src = "fn show[T](v: T) -> str:\n    return \"{v:.2f}\"\nfn main():\n    print(show(\"hi\"))\nmain()\n";
+    let src = "fn show[T](v: T) -> str {\n    return \"{v:.2f}\"\n}\nfn main() {\n    print(show(\"hi\"))\n}\nmain()\n";
     let e = run_capture(src).unwrap_err().message;
     assert!(e.contains("type 'f' not valid for a string"), "{e}");
     // A valid concrete-float `{x:.2f}` still renders.
@@ -1575,30 +1769,30 @@ fn non_interpolation_fault_span_unchanged() {
 fn str_hook_nonstr_return_struct_falls_back_to_default_repr() {
     // The Bug B repro: `str(self) -> S` returns the struct itself. Pre-fix this recursed in the
     // native stringifier → SIGABRT (the test binary would ABORT). Now it falls back to `S(n=5)`.
-    let src = "struct S:\n    n: int\n    fn str(self) -> S:\n        return self\nfn main(): print(S(5))\nmain()\n";
+    let src = "struct S {\n    n: int\n    fn str(self) -> S {\n        return self\n    }\n}\nfn main(): print(S(5))\nmain()\n";
     assert_mc_parity(src, "S(n=5)\n");
 }
 
 #[test]
 fn str_hook_nonstr_return_enum_falls_back() {
-    let enum_src = "enum E:\n    A(int)\n    fn str(self) -> E:\n        return self\nfn main(): print(E.A(5))\nmain()\n";
+    let enum_src = "enum E {\n    A(int)\n    fn str(self) -> E {\n        return self\n    }\n}\nfn main(): print(E.A(5))\nmain()\n";
     assert_mc_parity(enum_src, "A(5)\n");
 }
 
 #[test]
 fn str_hook_used_when_it_returns_str_annotated_inferred_or_aliased() {
     // Annotated `-> str`.
-    let annotated = "import Stringable from std.string\nstruct S(Stringable):\n    n: int\n    fn str(self) -> str:\n        return \"A{self.n}\"\nfn main(): print(S(5))\nmain()\n";
+    let annotated = "import Stringable from std.string\nstruct S(Stringable) {\n    n: int\n    fn str(self) -> str {\n        return \"A{self.n}\"\n    }\n}\nfn main(): print(S(5))\nmain()\n";
     assert_mc_parity(annotated, "A5\n");
     // Inferred str (un-annotated) — a syntactic `-> str` gate would wrongly drop this; the
     // returned-value check keeps it working.
-    let inferred = "import Stringable from std.string\nstruct S(Stringable):\n    n: int\n    fn str(self) -> str:\n        return \"custom<{self.n}>\"\nfn main(): print(S(5))\nmain()\n";
+    let inferred = "import Stringable from std.string\nstruct S(Stringable) {\n    n: int\n    fn str(self) -> str {\n        return \"custom<{self.n}>\"\n    }\n}\nfn main(): print(S(5))\nmain()\n";
     assert_mc_parity(inferred, "custom<5>\n");
     // A str type-alias return also conforms.
-    let aliased = "type MyStr = str\nimport Stringable from std.string\nstruct S(Stringable):\n    n: int\n    fn str(self) -> MyStr:\n        return \"hi{self.n}\"\nfn main(): print(S(5))\nmain()\n";
+    let aliased = "type MyStr = str\nimport Stringable from std.string\nstruct S(Stringable) {\n    n: int\n    fn str(self) -> MyStr {\n        return \"hi{self.n}\"\n    }\n}\nfn main(): print(S(5))\nmain()\n";
     assert_mc_parity(aliased, "hi5\n");
     // Same gate applies inside string interpolation.
-    let interp = "struct S:\n    n: int\n    fn str(self) -> S:\n        return self\nfn main(): print(\"v={S(5)}\")\nmain()\n";
+    let interp = "struct S {\n    n: int\n    fn str(self) -> S {\n        return self\n    }\n}\nfn main(): print(\"v={S(5)}\")\nmain()\n";
     assert_mc_parity(interp, "v=S(n=5)\n");
 }
 
@@ -1606,7 +1800,7 @@ fn str_hook_used_when_it_returns_str_annotated_inferred_or_aliased() {
 fn str_hook_direct_call_returning_nonstr_still_works() {
     // `str` stays a normal user method: a direct `s.str()` returning the struct is unaffected by the
     // display-hook gate (no checker rejection, no runtime restriction).
-    let src = "struct S:\n    n: int\n    fn str(self) -> S:\n        return self\nfn main():\n    x := S(5).str()\n    print(x.n)\nmain()\n";
+    let src = "struct S {\n    n: int\n    fn str(self) -> S {\n        return self\n    }\n}\nfn main() {\n    x := S(5).str()\n    print(x.n)\n}\nmain()\n";
     assert_mc_parity(src, "5\n");
 }
 
@@ -1615,7 +1809,7 @@ fn str_hook_nonstr_fallback_is_gc_safe_after_mutating_hook() {
     // TICKET-250 — a `str(self)` that does not return `str` is not the `Stringable` hook, so
     // `print` never runs it: the default repr shows the fields as they are, and the method's
     // side effects (the `tag` write) do not happen.
-    let src = "struct S:\n    n: int\n    tag: List[int]\n    fn str(self) -> S:\n        self.tag = [9, 9, 9]\n        i := 0\n        acc := [0]\n        while i < 100000:\n            acc = [i]\n            i = i + 1\n        return self\nfn main(): print(S(5, [1, 2, 3]))\nmain()\n";
+    let src = "struct S {\n    n: int\n    tag: List[int]\n    fn str(self) -> S {\n        self.tag = [9, 9, 9]\n        i := 0\n        acc := [0]\n        while i < 100000 {\n            acc = [i]\n            i = i + 1\n        }\n        return self\n    }\n}\nfn main(): print(S(5, [1, 2, 3]))\nmain()\n";
     assert_mc_parity(src, "S(n=5, tag=[1, 2, 3])\n");
 }
 
@@ -1625,21 +1819,22 @@ fn str_hook_nonstr_fallback_is_gc_safe_after_mutating_hook() {
 #[test]
 fn generic_fn_value_map_conv_runs() {
     // `.map(conv)` — conv's own T pinned = int from the element type; yields the string list.
-    let src = "fn conv[T](x: T) -> str:\n    return \"{x}\"\nprint([1, 2, 3].map(conv))\n";
+    let src = "fn conv[T](x: T) -> str {\n    return \"{x}\"\n}\nprint([1, 2, 3].map(conv))\n";
     assert_mc_parity(src, "['1', '2', '3']\n");
 }
 
 #[test]
 fn generic_fn_value_map_ident_runs() {
     // `.map(ident)` — return-only T pinned = int; yields the int list unchanged.
-    let src = "fn ident[T](x: T) -> T:\n    return x\nprint([1, 2, 3].map(ident))\n";
+    let src = "fn ident[T](x: T) -> T {\n    return x\n}\nprint([1, 2, 3].map(ident))\n";
     assert_mc_parity(src, "[1, 2, 3]\n");
 }
 
 #[test]
 fn generic_fn_value_fold_add_runs() {
     // `.fold(0, add)` — accumulator U pinned by init=int, then add's T pinned from fn(int,int)->int.
-    let src = "fn add[T: Add](a: T, b: T) -> T:\n    return a + b\nprint([1, 2, 3].fold(0, add))\n";
+    let src =
+        "fn add[T: Add](a: T, b: T) -> T {\n    return a + b\n}\nprint([1, 2, 3].fold(0, add))\n";
     assert_mc_parity(src, "6\n");
 }
 
@@ -1653,14 +1848,14 @@ fn generic_fn_value_map_closure_still_runs() {
 #[test]
 fn generic_fn_value_filter_keep_runs() {
     // Regression: a bare generic keep[T] into .filter still runs (concrete fn(int)->bool slot).
-    let src = "fn keep[T](x: T) -> bool:\n    return true\nprint([1, 2, 3].filter(keep))\n";
+    let src = "fn keep[T](x: T) -> bool {\n    return true\n}\nprint([1, 2, 3].filter(keep))\n";
     assert_mc_parity(src, "[1, 2, 3]\n");
 }
 
 #[test]
 fn generic_fn_value_user_hof_and_turbofish_run() {
     // Regression: the pre-existing user-HOF pin and the turbofish workaround still run unchanged.
-    let src = "fn conv[T](x: T) -> str:\n    return \"{x}\"\nfn mymap(xs: List[int], f: fn(int) -> str) -> List[str]:\n    return xs.map(f)\nprint(mymap([1, 2, 3], conv))\nprint([1, 2, 3].map(conv[int]))\n";
+    let src = "fn conv[T](x: T) -> str {\n    return \"{x}\"\n}\nfn mymap(xs: List[int], f: fn(int) -> str) -> List[str] {\n    return xs.map(f)\n}\nprint(mymap([1, 2, 3], conv))\nprint([1, 2, 3].map(conv[int]))\n";
     assert_mc_parity(src, "['1', '2', '3']\n['1', '2', '3']\n");
 }
 
@@ -1670,7 +1865,7 @@ fn generic_fn_value_user_hof_and_turbofish_run() {
 fn param_protocol_value_arg_runs() {
     // A `Container[int]` parameter accepts a conforming struct; `c.get(0)` dispatches by name and
     // yields the recovered `int`.
-    let src = "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag:\n    items: List[int]\n    fn get(self, i: int) -> int:\n        return self.items[i]\nfn f(c: Container[int]) -> int:\n    return c.get(0) + 1\nfn main():\n    print(f(Bag([41])))\nmain()\n";
+    let src = "protocol Container[T] {\n    fn get(self, i: int) -> T\n}\nstruct Bag {\n    items: List[int]\n    fn get(self, i: int) -> int {\n        return self.items[i]\n    }\n}\nfn f(c: Container[int]) -> int {\n    return c.get(0) + 1\n}\nfn main() {\n    print(f(Bag([41])))\n}\nmain()\n";
     assert_mc_parity(src, "42\n");
 }
 
@@ -1678,7 +1873,7 @@ fn param_protocol_value_arg_runs() {
 fn param_protocol_method_return_recovered_runs() {
     // DECISION-2 recovery: `x := c.get(0)` is typed `int` and used in int arithmetic; identical
     // stdout.
-    let src = "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag:\n    fn get(self, i: int) -> int:\n        return 7\nfn f(c: Container[int]) -> int:\n    x := c.get(0)\n    return x * 6\nfn main():\n    print(f(Bag()))\nmain()\n";
+    let src = "protocol Container[T] {\n    fn get(self, i: int) -> T\n}\nstruct Bag {\n    fn get(self, i: int) -> int {\n        return 7\n    }\n}\nfn f(c: Container[int]) -> int {\n    x := c.get(0)\n    return x * 6\n}\nfn main() {\n    print(f(Bag()))\n}\nmain()\n";
     assert_mc_parity(src, "42\n");
 }
 
@@ -1686,7 +1881,7 @@ fn param_protocol_method_return_recovered_runs() {
 fn param_protocol_field_and_nesting_run() {
     // A `Container[int]` struct field and a `List[Container[int]]` param both witness + erase; the
     // stored values dispatch by name identically.
-    let src = "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct Bag(Container[int]):\n    n: int\n    fn get(self, i: int) -> int:\n        return self.n\nstruct Holder:\n    c: Container[int]\nfn sum2(xs: List[Container[int]]) -> int:\n    return xs[0].get(0) + xs[1].get(0)\nfn main():\n    h := Holder(Bag(10))\n    print(h.c.get(0))\n    print(sum2([Bag(20), Bag(30)]))\nmain()\n";
+    let src = "protocol Container[T] {\n    fn get(self, i: int) -> T\n}\nstruct Bag(Container[int]) {\n    n: int\n    fn get(self, i: int) -> int {\n        return self.n\n    }\n}\nstruct Holder {\n    c: Container[int]\n}\nfn sum2(xs: List[Container[int]]) -> int {\n    return xs[0].get(0) + xs[1].get(0)\n}\nfn main() {\n    h := Holder(Bag(10))\n    print(h.c.get(0))\n    print(sum2([Bag(20), Bag(30)]))\n}\nmain()\n";
     assert_mc_parity(src, "10\n50\n");
 }
 
@@ -1694,7 +1889,7 @@ fn param_protocol_field_and_nesting_run() {
 fn param_protocol_reassign_accept_runs() {
     // DECISION-3 reassignment write-site (accept path): reassigning a different conforming struct into
     // a `Container[int]` local witnesses at the reassign boundary, then dispatches by name identically.
-    let src = "protocol Container[T]:\n    fn get(self, i: int) -> T\nstruct A(Container[int]):\n    fn get(self, i: int) -> int:\n        return 1\nstruct B:\n    fn get(self, i: int) -> int:\n        return 2\nfn f(c: Container[int]) -> int:\n    c = B()\n    return c.get(0)\nfn main():\n    print(f(A()))\nmain()\n";
+    let src = "protocol Container[T] {\n    fn get(self, i: int) -> T\n}\nstruct A(Container[int]) {\n    fn get(self, i: int) -> int {\n        return 1\n    }\n}\nstruct B {\n    fn get(self, i: int) -> int {\n        return 2\n    }\n}\nfn f(c: Container[int]) -> int {\n    c = B()\n    return c.get(0)\n}\nfn main() {\n    print(f(A()))\n}\nmain()\n";
     assert_mc_parity(src, "2\n");
 }
 
@@ -1703,7 +1898,7 @@ fn from_witness_runs() {
     // From slice 2 — a static-ctor witness of `[T: From[int]]` type-checks; the bound-check
     // runs at the call site then erases (the trivial body never calls `T.from` — that's slice 3), so
     // the program runs byte-identically.
-    let src = "struct Port:\n    n: int\n    fn from(x: int) -> Port:\n        return Port(n=x)\nfn use2[T: From[int]](x: int) -> int:\n    return x\nfn main():\n    print(use2[Port](5))\nmain()\n";
+    let src = "struct Port {\n    n: int\n    fn from(x: int) -> Port {\n        return Port(n=x)\n    }\n}\nfn use2[T: From[int]](x: int) -> int {\n    return x\n}\nfn main() {\n    print(use2[Port](5))\n}\nmain()\n";
     assert_mc_parity(src, "5\n");
 }
 
@@ -1722,7 +1917,7 @@ fn legal_deep_nested_pattern_type_checks_and_runs() {
     let n = 30;
     let value = format!("{}0{}", "?(".repeat(n), ")".repeat(n));
     let pattern = format!("{}x{}", "?(".repeat(n), ")".repeat(n));
-    let src = format!("o := {value}\nr := match o:\n    {pattern}: x\n    _: -1\nprint(r)\n");
+    let src = format!("o := {value}\nr := match o {{\n    {pattern}: x\n    _: -1\n}}\nprint(r)\n");
     assert_eq!(run_capture(&src).unwrap().trim(), "0");
 }
 
@@ -1778,7 +1973,7 @@ fn a_from_overload_frame_in_a_trace_reads_from() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import From from std.convert\nstruct Rat(From[int], From[str]):\n    n: int\n    fn from(x: int) -> Rat:\n        return Rat(x)\n    fn from(x: str) -> Rat:\n        return Rat([1][9])\nprint(Rat.from(\"a\").n)\n",
+        "import From from std.convert\nstruct Rat(From[int], From[str]) {\n    n: int\n    fn from(x: int) -> Rat {\n        return Rat(x)\n    }\n    fn from(x: str) -> Rat {\n        return Rat([1][9])\n    }\n}\nprint(Rat.from(\"a\").n)\n",
     )
     .unwrap();
     let (_o, _e, res, _c) = run_file(&entry);

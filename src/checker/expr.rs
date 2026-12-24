@@ -1406,7 +1406,7 @@ impl Checker {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::List(..)
             | ExprKind::Tuple(_)
             | ExprKind::Map(_)
@@ -1475,7 +1475,7 @@ fn type_apply_param_head(obj: &Expr) -> Option<String> {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Ident(_)
         | ExprKind::List(..)
         | ExprKind::Tuple(_)

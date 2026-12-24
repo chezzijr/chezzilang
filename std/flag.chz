@@ -39,65 +39,83 @@ import std.math as math
 # leading `0` (octal), otherwise decimal. `_` is allowed only between digits or right after a base
 # prefix; no whitespace or second sign. Errors use the "cannot parse" wording of the `to_int`
 # family.
-fn _parse_go_int(s: str) -> int!str:
+fn _parse_go_int(s: str) -> int!str {
     bad := "cannot parse '" + s + "' as an integer"
     body := s
     sign := ""
-    if body.starts_with("-") or body.starts_with("+"):
-        if body.starts_with("-"):
+    if body.starts_with("-") or body.starts_with("+") {
+        if body.starts_with("-") {
             sign = "-"
+        }
         body = body[1..body.len()]
+    }
     base := 10
     digits := body
     prefixed := false
-    if body.starts_with("0"):
+    if body.starts_with("0") {
         p := ""
-        if body.len() >= 3:
+        if body.len() >= 3 {
             p = body[1..2].lower()
-        if p == "x" or p == "o" or p == "b":
+        }
+        if p == "x" or p == "o" or p == "b" {
             prefixed = true
             digits = body[2..body.len()]
-            if p == "x":
+            if p == "x" {
                 base = 16
-            elif p == "o":
+            } elif p == "o" {
                 base = 8
-            else:
+            } else {
                 base = 2
-        else:
+            }
+        } else {
             base = 8
             digits = body[1..body.len()]
-    if body.contains("_"):
+        }
+    }
+    if body.contains("_") {
         saw := "^"
         scan := body
-        if prefixed:
+        if prefixed {
             saw = "0"
             scan = digits
-        for c in scan:
-            if c == "_":
-                if saw != "0":
+        }
+        for c in scan {
+            if c == "_" {
+                if saw != "0" {
                     return !bad
+                }
                 saw = "_"
-            elif "0123456789abcdefABCDEF".contains(c) and (base == 16 or "0123456789".contains(c)):
+            } elif "0123456789abcdefABCDEF".contains(c) and (base == 16 or "0123456789".contains(c)) {
                 saw = "0"
-            else:
+            } else {
                 saw = "!"
-        if saw == "_":
+            }
+        }
+        if saw == "_" {
             return !bad
+        }
+    }
     clean := digits.replace("_", "")
-    if clean == "":
-        if body.starts_with("0") and not prefixed:
+    if clean == "" {
+        if body.starts_with("0") and not prefixed {
             return ?0
+        }
         return !bad
+    }
     valid := "0123456789abcdef"[0..base]
-    for c in clean.lower():
-        if not valid.contains(c):
+    for c in clean.lower() {
+        if not valid.contains(c) {
             return !bad
-    match math.parse_int_base(sign + clean, base):
-        ?v: return ?v
-        !_: return !("'" + s + "' overflows i64 (range -9223372036854775808..=9223372036854775807)")
+        }
+    }
+    match math.parse_int_base(sign + clean, base) {
+        ?v { return ?v }
+        !_ { return !("'" + s + "' overflows i64 (range -9223372036854775808..=9223372036854775807)") }
+    }
+}
 
 # One registered flag, returned by `FlagSet.str`, `bool` and `int`.
-struct Flag[T]:
+struct Flag[T] {
     # The flag's name, without dashes.
     name: str
     # The current value: the default until `parse` finds the flag.
@@ -108,17 +126,20 @@ struct Flag[T]:
     help: str
 
     # This flag's `usage()` line, with `kind` as its type name.
-    fn _usage(self, kind: str) -> str:
+    fn _usage(self, kind: str) -> str {
         return "  --{self.name} ({kind}) default={self.default}: {self.help}"
+    }
+}
 
 # A registered flag of any type.
-enum _Entry:
+enum _Entry {
     Str(Flag[str])
     Bool(Flag[bool])
     Int(Flag[int])
+}
 
 # A set of command-line flags.
-struct FlagSet:
+struct FlagSet {
     # Registered flags by name, in registration order (used by `usage()`).
     flags: Map[str, _Entry]
     # Leftover non-flag arguments from the last `parse`.
@@ -126,32 +147,37 @@ struct FlagSet:
 
     # Keep `entry` under `name`. A second registration would cut the first handle off from `parse`, so
     # it panics (Go: "flag redefined").
-    fn _add(self, name: str, entry: _Entry):
-        if self.flags.contains(name):
+    fn _add(self, name: str, entry: _Entry) {
+        if self.flags.contains(name) {
             panic("flag: --" + name + " is registered twice")
+        }
         self.flags[name] = entry
+    }
 
     # Register a string flag with a default value and help text.
-    fn str(self, name: str, default: str, help: str) -> Flag[str]:
+    fn str(self, name: str, default: str, help: str) -> Flag[str] {
         f := Flag(name, default, default, help)
         self._add(name, _Entry.Str(f))
         return f
+    }
 
     # Register a bool flag (presence => true) with a default value and help text.
-    fn bool(self, name: str, default: bool, help: str) -> Flag[bool]:
+    fn bool(self, name: str, default: bool, help: str) -> Flag[bool] {
         f := Flag(name, default, default, help)
         self._add(name, _Entry.Bool(f))
         return f
+    }
 
     # Register an int flag with a default value and help text.
-    fn int(self, name: str, default: int, help: str) -> Flag[int]:
+    fn int(self, name: str, default: int, help: str) -> Flag[int] {
         f := Flag(name, default, default, help)
         self._add(name, _Entry.Int(f))
         return f
+    }
 
     # Parse `args` into the registered flags. Returns `?positionals` on success, or `!e` on an
     # unknown flag, a missing value or an invalid int. Never faults on bad input.
-    fn parse(self, args: List[str]) -> List[str]!:
+    fn parse(self, args: List[str]) -> List[str]! {
         # Go's FlagSet.Parse REPLACES the positionals on every call. Rebind (never `.clear()`): `pos`
         # is a reference value, so `clear()` would retroactively empty the list a PREVIOUS call
         # already handed back via `?self.pos`.
@@ -159,88 +185,113 @@ struct FlagSet:
         only_pos := false
         i := 0
         n := args.len()
-        while i < n:
+        while i < n {
             tok := args[i]
-            if only_pos:
+            if only_pos {
                 self.pos.push(tok)
                 i += 1
                 continue
-            if tok == "--":
+            }
+            if tok == "--" {
                 only_pos = true
                 i += 1
                 continue
-            if tok.len() > 1 and tok.starts_with("-"):
+            }
+            if tok.len() > 1 and tok.starts_with("-") {
                 # One or two leading dashes; a third, or `-=`/`--=`, is Go's `bad flag syntax`.
                 body := tok[1..tok.len()]
-                if body.starts_with("-"):
+                if body.starts_with("-") {
                     body = body[1..body.len()]
-                if body == "" or body.starts_with("-") or body.starts_with("="):
+                }
+                if body == "" or body.starts_with("-") or body.starts_with("=") {
                     return !("bad flag syntax: " + tok)
+                }
                 name := body
                 inline := ""
                 has_inline := false
                 eq := body.index_of("=")
-                if eq >= 0:
+                if eq >= 0 {
                     name = body[0..eq]
                     inline = body[eq + 1..body.len()]
                     has_inline = true
-                entry := self.flags.get(name) else:
+                }
+                entry := self.flags.get(name) else {
                     # Checked for an UNREGISTERED name only, so a user-registered `help`/`h` flag
                     # wins, matching Go. Returns an error (ContinueOnError analog of Go's ErrHelp) — it
                     # never prints or exits, leaving that choice to the caller.
-                    if name == "help" or name == "h":
+                    if name == "help" or name == "h" {
                         return !("flag: help requested\n" + self.usage())
+                    }
                     return !("unknown flag --" + name)
-                match entry:
-                    _Entry.Bool(f):
-                        if not has_inline:
+                }
+                match entry {
+                    _Entry.Bool(f) {
+                        if not has_inline {
                             f.value = true
+                        }
                         # Go strconv.ParseBool accepted set (matches Go flag.Bool).
-                        elif ["1", "t", "T", "TRUE", "true", "True"].contains(inline):
+                        elif ["1", "t", "T", "TRUE", "true", "True"].contains(inline) {
                             f.value = true
-                        elif ["0", "f", "F", "FALSE", "false", "False"].contains(inline):
+                        } elif ["0", "f", "F", "FALSE", "false", "False"].contains(inline) {
                             f.value = false
-                        else:
+                        } else {
                             return !("flag --" + name + ": invalid bool '" + inline + "'")
+                        }
                         i += 1
                         continue
-                    _: pass
+                    }
+                    _ {}
+                }
                 # str / int: needs a value — inline `=` form, or consume the next token.
                 val := inline
-                if not has_inline:
-                    if i + 1 >= n:
+                if not has_inline {
+                    if i + 1 >= n {
                         return !("flag --" + name + ": missing value")
+                    }
                     val = args[i + 1]
                     i += 1
+                }
                 i += 1
-                match entry:
-                    _Entry.Int(f):
-                        match _parse_go_int(val):
-                            ?iv: f.value = iv
-                            !m: return !("flag --" + name + ": " + m)
-                    _Entry.Str(f): f.value = val
-                    _Entry.Bool(_): pass
+                match entry {
+                    _Entry.Int(f) {
+                        match _parse_go_int(val) {
+                            ?iv { f.value = iv }
+                            !m { return !("flag --" + name + ": " + m) }
+                        }
+                    }
+                    _Entry.Str(f) { f.value = val }
+                    _Entry.Bool(_) {}
+                }
                 continue
+            }
             # a bare non-flag token is a positional
             self.pos.push(tok)
             i += 1
+        }
         return ?self.pos
+    }
 
     # The leftover non-flag arguments, in order (Go `flag.Args()`).
-    fn positionals(self) -> List[str]:
+    fn positionals(self) -> List[str] {
         return self.pos
+    }
 
     # A Go-`PrintDefaults`-style help block: one line per registered flag, in registration order.
-    fn usage(self) -> str:
+    fn usage(self) -> str {
         lines: List[str] = []
-        for _, entry in self.flags:
-            line := match entry:
+        for _, entry in self.flags {
+            line := match entry {
                 _Entry.Str(f): f._usage("str")
                 _Entry.Bool(f): f._usage("bool")
                 _Entry.Int(f): f._usage("int")
+            }
             lines.push(line)
+        }
         return "\n".join(lines)
+    }
+}
 
 # Construct a fresh, empty FlagSet.
-fn new() -> FlagSet:
+fn new() -> FlagSet {
     return FlagSet({}, [])
+}

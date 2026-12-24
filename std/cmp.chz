@@ -9,45 +9,57 @@
 # The comparison protocols. A bound needs `import Eq, Comparable, Hashable from std.cmp`; the
 # operators `==` and `<` and a `Map` key need no import. `Comparable` and `Hashable` embed `Eq` (a type
 # that orders, or hashes, also compares equal).
-protocol Eq:
+protocol Eq {
     # True when two values are equal.
     fn eq(self, other: Self) -> bool
     # The negation of `eq`, as a method (`a != b` is this answer negated, not a call to it). A
     # listing type inherits it; writing it wins, and a type with only `eq` needs nothing else.
-    fn ne(self, other: Self) -> bool:
+    fn ne(self, other: Self) -> bool {
         return not self.eq(other)
+    }
+}
 
 # Total ordering: compare returns negative, zero, or positive.
-protocol Comparable(Eq):
+protocol Comparable(Eq) {
     # Compare two values: negative when self < other, zero when equal, positive when greater.
     fn compare(self, other: Self) -> int
+}
 
 # A value usable as a Map or Set key.
-protocol Hashable(Eq):
+protocol Hashable(Eq) {
     # Hash value for linear-time lookup; equal values must hash equal.
     fn hash(self) -> int
+}
 
 # The larger of `a` and `b`. On a tie (neither is smaller) returns the first argument, `a`
 # — matches `min`, and is Python's rule, so a `NaN` operand propagates.
-fn max[T: Comparable](a: T, b: T) -> T:
-    if a < b:
+fn max[T: Comparable](a: T, b: T) -> T {
+    if a < b {
         return b
+    }
     return a
+}
 
 # The smaller of `a` and `b`. On a tie (neither is smaller) returns the first argument, `a`
 # — Python's rule, so a `NaN` operand propagates.
-fn min[T: Comparable](a: T, b: T) -> T:
-    if b < a:
+fn min[T: Comparable](a: T, b: T) -> T {
+    if b < a {
         return b
+    }
     return a
+}
 
 # `x` clamped to the inclusive range `[lo, hi]`. Faults when `lo > hi` (Rust `clamp` panics there
 # too).
-fn clamp[T: Comparable](x: T, lo: T, hi: T) -> T:
-    if hi < lo:
+fn clamp[T: Comparable](x: T, lo: T, hi: T) -> T {
+    if hi < lo {
         panic("cmp.clamp: inverted bounds (lo > hi)")
-    if x < lo:
+    }
+    if x < lo {
         return lo
-    if hi < x:
+    }
+    if hi < x {
         return hi
+    }
     return x
+}

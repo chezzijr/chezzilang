@@ -36,15 +36,19 @@ fn chezzi(tag: &str, cmd: &str, src: &str) -> (bool, String) {
 /// One value of each kind the reject cells and the display cells read.
 const PRELUDE: &str = "\
 import Stringable from std.string
-struct P:
+struct P {
     x: int
-struct Q(Stringable):
+}
+struct Q(Stringable) {
     x: int
-    fn str(self) -> str:
+    fn str(self) -> str {
         return \"Q!\"
-enum Color:
+    }
+}
+enum Color {
     Red
     Green(int)
+}
 i := 5
 neg := -1
 f := 1.5
@@ -138,7 +142,7 @@ const ACCEPT_STMTS: &[(&str, &str)] = &[
     ),
     // The else guard handles the miss.
     (
-        "fn g(v: float) -> int:\n    n := v.to_int() else:\n        return -1\n    return n\nprint(g(nan), g(2.5))\n",
+        "fn g(v: float) -> int {\n    n := v.to_int() else {\n        return -1\n    }\n    return n\n}\nprint(g(nan), g(2.5))\n",
         "-1 2\n",
     ),
 ];
@@ -147,10 +151,10 @@ const ACCEPT_STMTS: &[(&str, &str)] = &[
 /// reserved). These run without the prelude, whose `Q.str` returns the builtin `str`.
 const SHADOW: &[(&str, &str)] = &[
     (
-        "fn float(n: int) -> str:\n    return \"mine\"\nprint(float(3))\n",
+        "fn float(n: int) -> str {\n    return \"mine\"\n}\nprint(float(3))\n",
         "mine\n",
     ),
-    ("struct str:\n    n: int\nprint(str(4).n)\n", "4\n"),
+    ("struct str {\n    n: int\n}\nprint(str(4).n)\n", "4\n"),
 ];
 
 #[test]

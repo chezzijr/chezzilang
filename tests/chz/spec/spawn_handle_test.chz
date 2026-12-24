@@ -8,72 +8,94 @@
 import Executor from std.concurrency.executor
 import std.math as math
 
-fn fill(m: Map[int, int], done: Channel[int]):
+fn fill(m: Map[int, int], done: Channel[int]) {
     m[2] = 2
     done.send(1)
+}
 
 # The block waits on `done`, so its write to `xs` comes after `fill`'s write (Go: no race).
-test fn a_spawn_block_and_a_spawned_call_write_the_parents_values():
+test fn a_spawn_block_and_a_spawned_call_write_the_parents_values() {
     xs: Map[int, int] = {}
     n := 0
     done := Channel[int](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             _ := done.recv() else: panic("done closed")
             xs[1] = 1
             n = 5
+        }
         spawn fill(xs, done)
+    }
     assert xs.len() == 2
     assert n == 5
+}
 
-test fn a_loop_capture_is_one_cell_per_iteration():
+test fn a_loop_capture_is_one_cell_per_iteration() {
     out := [0, 0, 0]
-    for i in 0..3:
-        parallel:
-            spawn:
+    for i in 0..3 {
+        parallel {
+            spawn {
                 out[i] = i * 10
+            }
+        }
+    }
     assert out == [0, 10, 20]
+}
 
 # Each task sends its own iteration's pair, and the parent writes the map (Go: no race).
-test fn spawned_loop_tasks_each_see_their_own_iteration():
+test fn spawned_loop_tasks_each_see_their_own_iteration() {
     out: Map[int, int] = {}
     got := Channel[(int, int)](3)
-    parallel:
-        for i in 0..3:
-            spawn:
+    parallel {
+        for i in 0..3 {
+            spawn {
                 got.send((i, i * 10))
-    for _k in 0..3:
+            }
+        }
+    }
+    for _k in 0..3 {
         p := got.recv() else: panic("got closed")
         out[p.0] = p.1
+    }
     assert out == {0: 0, 1: 10, 2: 20}
+}
 
-struct Counter:
+struct Counter {
     n: int
 
-    fn bump(self):
+    fn bump(self) {
         self.n += 1
+    }
+}
 
-test fn a_spawned_method_writes_its_receiver():
+test fn a_spawned_method_writes_its_receiver() {
     c := Counter(0)
-    parallel:
+    parallel {
         spawn c.bump()
+    }
     assert c.n == 1
+}
 
-fn put_b(m: Map[str, int]):
+fn put_b(m: Map[str, int]) {
     m["b"] = 2
+}
 
-test fn an_executor_job_writes_a_captured_map():
+test fn an_executor_job_writes_a_captured_map() {
     shared := {"a": 1}
     ex := Executor.new(1)
     _ := ex.submit(fn(_): put_b(shared))
     ex.shutdown()
     assert shared.len() == 2
+}
 
-fn apply(f: fn(float) -> float, x: float, out: List[float]):
+fn apply(f: fn(float) -> float, x: float, out: List[float]) {
     out.push(f(x))
+}
 
-test fn a_module_fn_value_passes_to_a_spawned_call():
+test fn a_module_fn_value_passes_to_a_spawned_call() {
     out: List[float] = []
-    parallel:
+    parallel {
         spawn apply(math.abs[float], -3.0, out)
+    }
     assert out == [3.0]
+}

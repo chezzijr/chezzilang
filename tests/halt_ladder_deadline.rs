@@ -43,27 +43,36 @@ fn run_test_file_at(name: &str, src: &str, flag: &str, threads: Option<&str>) ->
 }
 
 const J_LEAK: &str = r#"import std.time
-test fn a_first():
-    parallel:
-        spawn:
+test fn a_first() {
+    parallel {
+        spawn {
             time.sleep_ms(1000)
+        }
         time.sleep_ms(1000)
-test fn b_sleep_ok():
+    }
+}
+test fn b_sleep_ok() {
     time.sleep_ms(10)
+}
 "#;
 
 const J_2A: &str = r#"import std.process
 ch := Channel[int](0)
-fn r(n: int) -> int:
+fn r(n: int) -> int {
     got_ch := ch.recv() else: panic("ch closed")
     return got_ch
-test fn t():
-    parallel:
-        spawn:
+}
+test fn t() {
+    parallel {
+        spawn {
             _ := [0].map(r)
-        spawn:
+        }
+        spawn {
             _ := process.run("sleep 0.5")
             panic("boom")
+        }
+    }
+}
 "#;
 
 #[test]
@@ -86,9 +95,10 @@ fn recv_in_a_native_callback_reads_the_deadline_rung() {
 
 /// The grid program: one shared channel and guard, one `op_<wait>` per wait kind. `hold` keeps the
 /// guard for 3 s inside a callback sleep, so `op_guard` waits on it.
-const GRID_HDR: &str = "import std.process\nimport std.time\nimport std.os\nimport Shared from std.concurrency\nch := Channel[int](0)\nsh := Shared(0)\nfn op_recv(n: int) -> int:\n    v := ch.recv() else: panic(\"ch closed\")\n    return v\nfn op_send(n: int) -> int:\n    ch.send(n)\n    return n\nfn op_wait(n: int) -> int:\n    wait:\n        r := ch.recv():\n            v := r else: panic(\"ch closed\")\n            return v\n    return 0\nfn op_sleep(n: int) -> int:\n    time.sleep_ms(3000)\n    return n\nfn op_timer(n: int) -> int:\n    _ := time.timer(3000).recv()\n    return n\nfn op_guard(n: int) -> int:\n    sh.update(fn(v: int) -> int: v + 1)\n    return n\nfn slow(v: int) -> int:\n    time.sleep_ms(3000)\n    return v\nfn hold(n: int) -> int:\n    sh.update(slow)\n    return n\n";
+const GRID_HDR: &str = "import std.process\nimport std.time\nimport std.os\nimport Shared from std.concurrency\nch := Channel[int](0)\nsh := Shared(0)\nfn op_recv(n: int) -> int {\n    v := ch.recv() else: panic(\"ch closed\")\n    return v\n}\nfn op_send(n: int) -> int {\n    ch.send(n)\n    return n\n}\nfn op_wait(n: int) -> int {\n    wait {\n        r := ch.recv() {\n            v := r else: panic(\"ch closed\")\n            return v\n        }\n    }\n    return 0\n}\nfn op_sleep(n: int) -> int {\n    time.sleep_ms(3000)\n    return n\n}\nfn op_timer(n: int) -> int {\n    _ := time.timer(3000).recv()\n    return n\n}\nfn op_guard(n: int) -> int {\n    sh.update(fn(v: int) -> int: v + 1)\n    return n\n}\nfn slow(v: int) -> int {\n    time.sleep_ms(3000)\n    return v\n}\nfn hold(n: int) -> int {\n    sh.update(slow)\n    return n\n}\n";
 /// The task that holds the guard before `op_guard` asks for it.
-const GUARD_HOLDER: &str = "        spawn:\n            _ := hold(0)\n        time.sleep_ms(50)\n";
+const GUARD_HOLDER: &str =
+    "        spawn {\n            _ := hold(0)\n        }\n        time.sleep_ms(50)\n";
 /// The wait kinds a blocked party sits in.
 const WAITS: &[&str] = &["recv", "send", "wait", "sleep", "timer", "guard"];
 /// Where the wait runs: straight in a spawn (a park), or inside a native callback (a demote loop).
@@ -137,7 +147,7 @@ fn every_wait_kind_reports_the_halt_that_lands_first() {
                 let holder = if *op == "guard" { GUARD_HOLDER } else { "" };
                 let call = call.replace("{op}", op);
                 let src = format!(
-                    "{GRID_HDR}test fn t():\n    parallel:\n{holder}        spawn:\n            {call}\n        spawn:\n{sib}"
+                    "{GRID_HDR}test fn t() {{\n    parallel {{\n{holder}        spawn {{\n            {call}\n        }}\n        spawn {{\n{sib}\n        }}\n    }}\n}}"
                 );
                 let got = run_test_file(&format!("grid-{halt}-{op}-{ctx}"), &src, ms);
                 if !got.contains(want) || got.contains("LATE") {
@@ -157,27 +167,36 @@ fn every_wait_kind_reports_the_halt_that_lands_first() {
 /// A timed-out test whose child sits in a `defer` that blocks forever on a `recv` nobody can send.
 const DEFER_FOREVER: &str = r#"import std.time
 ch := Channel[int](0)
-test fn a_first():
-    parallel:
-        spawn:
-            defer:
+test fn a_first() {
+    parallel {
+        spawn {
+            defer {
                 _ := ch.recv()
+            }
             print("in body")
+        }
         time.sleep_ms(1000)
-test fn b_sleep_ok():
+    }
+}
+test fn b_sleep_ok() {
     time.sleep_ms(10)
+}
 "#;
 
 /// A timed-out test whose child sits in a 3 s host call.
 const HOST_CALL_CHILD: &str = r#"import std.process
 import std.time
-test fn a_first():
-    parallel:
-        spawn:
+test fn a_first() {
+    parallel {
+        spawn {
             _ := process.run("sleep 3")
+        }
         time.sleep_ms(1000)
-test fn b_sleep_ok():
+    }
+}
+test fn b_sleep_ok() {
     time.sleep_ms(10)
+}
 "#;
 
 #[test]
@@ -205,33 +224,43 @@ fn a_child_in_a_host_call_does_not_cut_the_next_test_after_a_timeout() {
 /// hard halt): every body `defer` runs, innermost first, and no child is joined, so a child's
 /// `defer` output is not asserted (measured: `C` at `CHEZZI_THREADS=1` only).
 const J_LEVELS: &str = r#"import std.time
-fn kid(tag: str, up: Channel[int], gate: Channel[int]):
-    defer:
+fn kid(tag: str, up: Channel[int], gate: Channel[int]) {
+    defer {
         _ := gate.recv()
         print(tag)
+    }
     up.send(1)
-    while true:
+    while true {
         time.sleep_ms(1)
-test fn a_timeout_inside_the_inner_level():
+    }
+}
+test fn a_timeout_inside_the_inner_level() {
     up := Channel[int](2)
     g1 := Channel[int](1)
     g2 := Channel[int](1)
-    parallel:
+    parallel {
         spawn kid("c", up, g2)
         _ := up.recv()
-        defer:
+        defer {
             print("b")
             g2.send(1)
-        parallel:
+        }
+        parallel {
             spawn kid("C", up, g1)
             _ := up.recv()
-            defer:
+            defer {
                 print("B")
                 g1.send(1)
-            while true:
+            }
+            while true {
                 time.sleep_ms(1)
-test fn b_after():
+            }
+        }
+    }
+}
+test fn b_after() {
     print("after")
+}
 "#;
 
 #[test]
@@ -257,50 +286,65 @@ fn a_hard_halt_inside_two_levels_runs_both_body_defers_innermost_first() {
 const J_CANCELLED: &str = r#"import std.time
 import Shared from std.concurrency
 hold: Channel[int] = Channel[int]()
-fn note(log: Shared[str], s: str):
+fn note(log: Shared[str], s: str) {
     log.update(fn(t: str) -> str: t + s)
-fn kid(tag: str, log: Shared[str], up: Channel[int], gate: Channel[int]):
-    defer:
+}
+fn kid(tag: str, log: Shared[str], up: Channel[int], gate: Channel[int]) {
+    defer {
         _ := gate.recv()
         note(log, tag)
+    }
     up.send(1)
     _ := hold.recv()
-fn victim(log: Shared[str], go: Channel[int]):
+}
+fn victim(log: Shared[str], go: Channel[int]) {
     up := Channel[int](2)
     g1 := Channel[int](1)
     g2 := Channel[int](1)
-    parallel:
+    parallel {
         spawn kid("c", log, up, g2)
         _ := up.recv()
-        defer:
+        defer {
             note(log, "b")
             g2.send(1)
-        parallel:
+        }
+        parallel {
             spawn kid("C", log, up, g1)
             _ := up.recv()
-            defer:
+            defer {
                 note(log, "B2")
                 g1.send(1)
-            defer:
+            }
+            defer {
                 note(log, "B1")
 @HALT@
+            }
             go.send(1)
-            while true:
+            while true {
                 time.sleep_ms(1)
-fn faulty(go: Channel[int]):
+            }
+        }
+    }
+}
+fn faulty(go: Channel[int]) {
     _ := go.recv()
     panic("sib")
-test fn a_halt_in_a_cancelled_task():
+}
+test fn a_halt_in_a_cancelled_task() {
     log := Shared("")
     go := Channel[int](1)
-    r := recover:
-        parallel:
+    r := recover {
+        parallel {
             spawn victim(log, go)
             spawn faulty(go)
+        }
+    }
     assert "{r}" == "!sib", "{r}"
 @CHECK@
-test fn b_after():
+}
+test fn b_after() {
     print("after")
+}
 "#;
 /// `--timeout`: the offloaded sleep ends with the halt while `victim` is cancelled, so the
 /// worker loop's hard-halt arm unwinds through `Vm::unwind_halt` (`UnwindThen::Bypass { report:
@@ -311,7 +355,7 @@ const TIMEOUT_CHECK: &str =
     "    assert log.get().replace(\"C\", \"\").replace(\"c\", \"\") == \"B1B2b\", log.get()";
 /// `--max-heap`: only `victim` allocates, so the halt stays the running drain's fault and the
 /// level leave goes on: `B2`, the inner abort (`C`), `b`, the outer abort (`c`).
-const HEAP_HALT: &str = "                xs: List[str] = []\n                i := 0\n                while true:\n                    xs.push(\"{i} abcdefghijklmnopqrstuvwxyz0123456789abcd\")\n                    i += 1";
+const HEAP_HALT: &str = "                xs: List[str] = []\n                i := 0\n                while true {\n                    xs.push(\"{i} abcdefghijklmnopqrstuvwxyz0123456789abcd\")\n                    i += 1\n                }";
 const HEAP_CHECK: &str = "    assert log.get() == \"B1B2Cbc\", log.get()";
 
 #[test]

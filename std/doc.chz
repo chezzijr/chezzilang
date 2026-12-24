@@ -8,70 +8,91 @@
 import std.meta
 
 # Render one struct field as a Markdown list item: ``- `name: type` — doc``.
-fn field(f: std.meta.Field) -> str:
+fn field(f: std.meta.Field) -> str {
     return _bullet(f.to_source(), f.doc)
+}
 
 # Render one enum variant as a Markdown list item: ``- `Name(T)` — doc``.
-fn variant(v: std.meta.Variant) -> str:
+fn variant(v: std.meta.Variant) -> str {
     return _bullet(v.to_source(), v.doc)
+}
 
 # Render one protocol member as a Markdown declaration: a ``### `fn ...` `` heading and, when
 # present, its doc paragraph.
-fn member(m: std.meta.Member) -> str:
+fn member(m: std.meta.Member) -> str {
     out := "### `" + _member_sig(m) + "`"
     doc := m.doc.trim()
-    if doc != "":
+    if doc != "" {
         out = out + "\n\n" + doc
+    }
     return out
+}
 
 # Render a struct or enum declaration as Markdown: a ``# `struct Name` `` or ``# `enum Name` ``
 # heading, its doc paragraph, and a `## Fields` or `## Variants` list.
-fn item(it: std.meta.Item) -> str:
-    match it:
-        std.meta.Item.Struct(s):
+fn item(it: std.meta.Item) -> str {
+    match it {
+        std.meta.Item.Struct(s) {
             out := "# `struct " + s.name + _type_params(s.type_params) + "`"
             doc := s.doc.trim()
-            if doc != "":
+            if doc != "" {
                 out = out + "\n\n" + doc
-            if s.fields.len() > 0:
+            }
+            if s.fields.len() > 0 {
                 out = out + "\n\n## Fields\n\n"
                 lines: List[str] = []
-                for f in s.fields:
+                for f in s.fields {
                     lines.push(field(f))
+                }
                 out = out + "\n".join(lines)
+            }
             return out
-        std.meta.Item.Enum(e):
+        }
+        std.meta.Item.Enum(e) {
             out := "# `enum " + e.name + _type_params(e.type_params) + "`"
             doc := e.doc.trim()
-            if doc != "":
+            if doc != "" {
                 out = out + "\n\n" + doc
-            if e.variants.len() > 0:
+            }
+            if e.variants.len() > 0 {
                 out = out + "\n\n## Variants\n\n"
                 lines: List[str] = []
-                for v in e.variants:
+                for v in e.variants {
                     lines.push(variant(v))
+                }
                 out = out + "\n".join(lines)
+            }
             return out
+        }
+    }
+}
 
 # A Markdown bullet for one member signature and its optional doc.
-fn _bullet(sig: str, doc: str) -> str:
+fn _bullet(sig: str, doc: str) -> str {
     text := doc.trim()
-    if text == "":
+    if text == "" {
         return "- `" + sig + "`"
+    }
     return "- `" + sig + "` — " + text.replace("\n", "\n  ")
+}
 
 # A member signature without its body: `fn name[T](params) -> Ret where ...`.
-fn _member_sig(m: std.meta.Member) -> str:
+fn _member_sig(m: std.meta.Member) -> str {
     where_text := ""
-    if m.where_bounds.len() > 0:
+    if m.where_bounds.len() > 0 {
         where_text = " where " + ", ".join(m.where_bounds)
+    }
     parts: List[str] = []
-    for p in m.params:
+    for p in m.params {
         parts.push(p.to_source())
+    }
     return "fn " + m.name + _type_params(m.type_params) + "(" + ", ".join(parts) + ") -> " + m.ret.text + where_text
+}
 
 # `[T, U]`, or empty without type parameters.
-fn _type_params(params: List[str]) -> str:
-    if params.len() == 0:
+fn _type_params(params: List[str]) -> str {
+    if params.len() == 0 {
         return ""
+    }
     return "[" + ", ".join(params) + "]"
+}

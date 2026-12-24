@@ -1,26 +1,33 @@
 # tests/chz/suites/match_or_test.chz — or-patterns in `match`, dogfooded with `assert` (the print-and-golden
 # twin is examples/match_or.chz).
 
-fn size(n: int) -> str:
-    return match n:
+fn size(n: int) -> str {
+    return match n {
         0 | 1 | 2: "small"
         3 | 4 | 5: "medium"
         _: "large"
+    }
+}
 
-enum Color:
+enum Color {
     Red
     Green
     Blue
+}
 
-fn is_primary(c: Color) -> bool:
-    return match c:
+fn is_primary(c: Color) -> bool {
+    return match c {
         Color.Red | Color.Green | Color.Blue: true
+    }
+}
 
-test fn or_pattern_literals():
+test fn or_pattern_literals() {
     assert size(1) == "small"
     assert size(4) == "medium"
     assert size(9) == "large", "9 falls to the catch-all"
+}
 
-test fn or_pattern_variants_exhaustive():
+test fn or_pattern_variants_exhaustive() {
     assert is_primary(Color.Red)
     assert is_primary(Color.Blue)
+}

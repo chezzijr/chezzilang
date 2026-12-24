@@ -11,29 +11,38 @@ import std.concurrency
 import std.iter
 import Executor from std.concurrency.executor
 
-test fn a_submit_on_a_shut_down_executor_settles_its_task_with_the_refusal():
+test fn a_submit_on_a_shut_down_executor_settles_its_task_with_the_refusal() {
     ex := Executor.new(1)
     ex.shutdown()
     t := ex.submit(fn(_): 1)
     assert t.done(), "a refused Task is settled at once"
-    match t.get():
-        ?_: assert false, "submit on a shut-down Executor must settle with the refusal"
-        !e:
+    match t.get() {
+        ?_ { assert false, "submit on a shut-down Executor must settle with the refusal" }
+        !e {
             assert e.error() == "submit on a shut-down Executor (it no longer accepts work)"
             assert e.origin() == None, "a Task's error carries the message only"
+        }
+    }
+}
 
-test fn a_std_panic_stays_unstamped():
+test fn a_std_panic_stays_unstamped() {
     r := recover: cmp.clamp(5, 3, 1)
-    match r:
-        ?_: assert false, "inverted bounds must fault"
-        !e:
+    match r {
+        ?_ { assert false, "inverted bounds must fault" }
+        !e {
             assert e.error() == "cmp.clamp: inverted bounds (lo > hi)"
             assert e.origin() == None, "a std panic names no origin"
+        }
+    }
+}
 
-test fn a_first_class_panic_called_inside_std_stays_unstamped():
+test fn a_first_class_panic_called_inside_std_stays_unstamped() {
     r: List[int]!Error = recover: List.from_iter(iter.map(["boom"], panic))
-    match r:
-        ?_: assert false, "a panic callback must fault"
-        !e:
+    match r {
+        ?_ { assert false, "a panic callback must fault" }
+        !e {
             assert e.error() == "boom"
             assert e.origin() == None, "a panic names no origin: {e.origin()}"
+        }
+    }
+}

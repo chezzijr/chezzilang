@@ -136,7 +136,6 @@ pub(crate) fn collect_frame_binds(stmts: &[Stmt], out: &mut impl Extend<String>)
             | StmtKind::Spawn(_)
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
@@ -242,7 +241,6 @@ pub(super) fn find_boundary_free_block(stmts: &[Stmt], out: &mut HashSet<String>
             | StmtKind::Return(_)
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
@@ -284,7 +282,7 @@ pub(super) fn find_boundary_free_expr(e: &Expr, out: &mut HashSet<String>) {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Ident(_) => {}
         // A hole's inner expression and a macro call's arguments are live children; a quote body is
         // data and contributes no free names to this frame.
@@ -533,7 +531,7 @@ pub(super) fn record_call_site(
                 | ExprKind::RawStr(_)
                 | ExprKind::Bool(_)
                 | ExprKind::NoneLit
-                | ExprKind::Pass
+                | ExprKind::Void
                 | ExprKind::Ident(_)
                 | ExprKind::List(..)
                 | ExprKind::Tuple(_)
@@ -570,7 +568,7 @@ pub(super) fn record_call_site(
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Ident(_)
         | ExprKind::List(..)
         | ExprKind::Tuple(_)
@@ -661,7 +659,7 @@ pub(super) fn closed_expr(e: &Expr, bound: &HashSet<String>, heads: &mut Vec<Str
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Str(_)
         | ExprKind::RawStr(_)
         | ExprKind::Interp(_)
@@ -687,7 +685,7 @@ pub(super) fn closed_expr(e: &Expr, bound: &HashSet<String>, heads: &mut Vec<Str
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::Ident(_)
             | ExprKind::List(..)
             | ExprKind::Tuple(_)
@@ -860,7 +858,7 @@ pub(crate) fn free_names_block(stmts: &[Stmt], bound: &HashSet<String>, out: &mu
             StmtKind::Return(Some(e)) | StmtKind::Yield(e) | StmtKind::Expr(e) => {
                 free_names_expr(e, &b, out)
             }
-            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::Pass => {}
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
             StmtKind::Assert { cond, msg } => {
                 free_names_expr(cond, &b, out);
                 if let Some(m) = msg {
@@ -995,7 +993,7 @@ pub(crate) fn free_names_expr(e: &Expr, bound: &HashSet<String>, out: &mut FreeN
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass => {}
+        | ExprKind::Void => {}
         // Live children of the macro surface (a quote body is data, not a use).
         ExprKind::Hole { expr, .. } => free_names_expr(expr, bound, out),
         ExprKind::MacroCall { args, .. } => {
@@ -1171,7 +1169,7 @@ pub(super) fn collect_frame_binds_expr(e: &Expr, out: &mut impl Extend<String>) 
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Ident(_) => {}
         // A hole's inner expression and a macro call's arguments are live children; a quote body is
         // data and binds nothing in this frame.

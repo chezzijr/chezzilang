@@ -25,94 +25,124 @@ nilch := Channel[int](0)  # Go: var nilch chan int  (every arm on it is off)
 closedch := Channel[int](0)  # Go: closedch := make(chan int)
 closedch.close()  # Go: close(closedch)
 
-fn expect_fault(r: !, what: str):
-    match r:
-        ?_: assert false, "{what}: expected a fault"
-        !e: assert "send on a closed channel" in e.error(), "{what}: got {e.error()}"
+fn expect_fault(r: !, what: str) {
+    match r {
+        ?_ { assert false, "{what}: expected a fault" }
+        !e { assert "send on a closed channel" in e.error(), "{what}: got {e.error()}" }
+    }
+}
 
 # sending/receiving from a nil channel inside a select is never selected
-test fn nil_select_with_default():
-    wait:  # Go: select {
-        nilch.send(7) if false:  # Go: case nilch <- 7:
+test fn nil_select_with_default() {
+    wait {  # Go: select {
+        nilch.send(7) if false {  # Go: case nilch <- 7:
             assert false, "control flow shouldn't reach here"
-        else:
-            pass
-    wait:  # Go: select {
-        _ := nilch.recv() if false:  # Go: case <-nilch:
+        }
+        else {}
+    }
+    wait {  # Go: select {
+        _ := nilch.recv() if false {  # Go: case <-nilch:
             assert false, "control flow shouldn't reach here"
-        else:
-            pass
+        }
+        else {}
+    }
+}
 
 # sending to an async channel with free buffer space never blocks
-test fn send_with_free_buffer():
+test fn send_with_free_buffer() {
     ch := Channel[int](async)  # Go: ch := make(chan int, async)
     ch.send(7)  # Go: ch <- 7
+}
 
 # receiving from a closed channel never blocks
-test fn recv_on_closed_never_blocks():
-    for _ in 0..10:  # Go: for i := 0; i < 10; i++ {
-        match closedch.recv():  # Go: if <-closedch != 0 / x, ok := <-closedch; x != 0 || ok
-            ?x: assert false, "expected an error when reading from closed channel, got {x}"
-            !e: assert e.error() == "receiving on a closed channel"
+test fn recv_on_closed_never_blocks() {
+    for _ in 0..10 {  # Go: for i := 0; i < 10; i++ {
+        match closedch.recv() {  # Go: if <-closedch != 0 / x, ok := <-closedch; x != 0 || ok
+            ?x { assert false, "expected an error when reading from closed channel, got {x}" }
+            !e { assert e.error() == "receiving on a closed channel" }
+        }
+    }
+}
 
 # sending to a closed channel panics.
-test fn send_on_closed_panics():
-    r := recover:
+test fn send_on_closed_panics() {
+    r := recover {
         closedch.send(7)  # Go: closedch <- 7
+    }
     expect_fault(r, "closedch <- 7")
+}
 
 # selects with default cases don't block
-test fn select_with_default_never_blocks():
+test fn select_with_default_never_blocks() {
     # Go: select { default: }  (an else-only wait: is an error in Chezzi, so the default body stands alone)
-    pass
-    wait:  # Go: select {
-        _ := nilch.recv() if false:  # Go: case <-nilch:
+    wait {  # Go: select {
+        _ := nilch.recv() if false {  # Go: case <-nilch:
             assert false, "control flow shouldn't reach here"
-        else:
-            pass
-    wait:  # Go: select {
-        nilch.send(7) if false:  # Go: case nilch <- 7:
+        }
+        else {}
+    }
+    wait {  # Go: select {
+        nilch.send(7) if false {  # Go: case nilch <- 7:
             assert false, "control flow shouldn't reach here"
-        else:
-            pass
+        }
+        else {}
+    }
+}
 
 # selects with ready channels don't block
-test fn select_with_ready_channels():
+test fn select_with_ready_channels() {
     ch := Channel[int](async)  # Go: ch := make(chan int, async)
-    wait:  # Go: select {
-        ch.send(7):  # Go: case ch <- 7:
-            pass
-        else:
+    wait {  # Go: select {
+        ch.send(7) {  # Go: case ch <- 7:
+        }
+        else {
             assert false, "control flow shouldn't reach here"
+        }
+    }
     ch2 := Channel[int](async)  # Go: ch := make(chan int, async)
     ch2.send(7)  # Go: ch <- 7
-    wait:  # Go: select {
-        _ := ch2.recv():  # Go: case <-ch:
-            pass
-        else:
+    wait {  # Go: select {
+        _ := ch2.recv() {  # Go: case <-ch:
+        }
+        else {
             assert false, "control flow shouldn't reach here"
+        }
+    }
+}
 
 # selects with closed channels behave like ordinary operations
-test fn select_recv_on_closed_never_blocks():
-    wait:  # Go: select {
-        _ := closedch.recv():  # Go: case <-closedch:
-            pass
+test fn select_recv_on_closed_never_blocks() {
+    wait {  # Go: select {
+        _ := closedch.recv() {  # Go: case <-closedch:
+        }
+    }
+}
 
-test fn select_bind_recv_on_closed_never_blocks():
-    wait:  # Go: select {
-        x := closedch.recv():  # Go: case x := (<-closedch):
+test fn select_bind_recv_on_closed_never_blocks() {
+    wait {  # Go: select {
+        x := closedch.recv() {  # Go: case x := (<-closedch):
             _ = x  # Go: _ = x
+        }
+    }
+}
 
-test fn select_comma_ok_recv_on_closed_never_blocks():
-    wait:  # Go: select {
-        r := closedch.recv():  # Go: case x, ok := (<-closedch):
-            match r:  # Go: _, _ = x, ok  (ok is false: the `!` side)
-                ?x: assert false, "got {x} from a closed channel"
-                !_: pass
+test fn select_comma_ok_recv_on_closed_never_blocks() {
+    wait {  # Go: select {
+        r := closedch.recv() {  # Go: case x, ok := (<-closedch):
+            match r {  # Go: _, _ = x, ok  (ok is false: the `!` side)
+                ?x { assert false, "got {x} from a closed channel" }
+                !_ {}
+            }
+        }
+    }
+}
 
-test fn select_send_on_closed_panics():
-    r := recover:
-        wait:  # Go: select {
-            closedch.send(7):  # Go: case closedch <- 7:
-                pass
+test fn select_send_on_closed_panics() {
+    r := recover {
+        wait {  # Go: select {
+            closedch.send(7) {  # Go: case closedch <- 7:
+            }
+        }
+    }
     expect_fault(r, "select closedch <- 7")
+}

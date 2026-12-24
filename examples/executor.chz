@@ -15,20 +15,22 @@
 import Atomic from std.concurrency
 import Executor from std.concurrency.executor
 
-fn job(id: int) -> str:
+fn job(id: int) -> str {
     return "job {id} ran"
+}
 
 # `defer ex.shutdown()` ties the wait to this function's exit: the body continues while the job runs,
 # and the function will not return until the job is done, on every exit path. Note the job's result is
 # read by the CALLER, after `deferred()` has returned — reading it inside the body would be reading
 # before the wait, and would block forever if the job had not finished yet.
-fn deferred(seen: Atomic[int]):
+fn deferred(seen: Atomic[int]) {
     ex := Executor.new(2)
     defer ex.shutdown()
     _ := ex.submit(fn(_): seen.add(3))
     print("inside deferred(), before the wait")
+}
 
-fn main():
+fn main() {
     ex := Executor.new(2)
     r1 := Channel[str](1)
     r2 := Channel[str](1)
@@ -51,5 +53,6 @@ fn main():
     _ := ex2.submit(fn(_): job(99))
     ex2.cancel()
     print("asked to stop; job 99 may or may not have run")
+}
 
 main()

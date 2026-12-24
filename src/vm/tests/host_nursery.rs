@@ -157,7 +157,7 @@ fn vm_host_arg_str_list_reads_live_list() {
 /// below parks on `never`, so its print cannot race the literal output.
 #[test]
 fn daemon_is_not_joined_at_the_function_end() {
-    let src = "never := Channel[int]()\nfn w():\n    _ := never.recv()\n    print(\"w\")\nfn main():\n    print(\"a\")\n    spawn w()\n    print(\"b\")\nmain()\n";
+    let src = "never := Channel[int]()\nfn w() {\n    _ := never.recv()\n    print(\"w\")\n}\nfn main() {\n    print(\"a\")\n    spawn w()\n    print(\"b\")\n}\nmain()\n";
     assert_eq!(run(src), "a\nb\n");
     assert_eq!(run_capture(src).expect("parallel"), "a\nb\n");
 }
@@ -165,7 +165,7 @@ fn daemon_is_not_joined_at_the_function_end() {
 /// `return <value>` does not wait for a daemon: the value returns while both tasks are parked.
 #[test]
 fn return_does_not_wait_for_a_daemon() {
-    let src = "never := Channel[int]()\nfn w(n: int):\n    _ := never.recv()\n    print(\"w{n}\")\nfn f() -> int:\n    spawn w(1)\n    spawn w(2)\n    print(\"x\")\n    return 0\nfn main():\n    print(f())\nmain()\n";
+    let src = "never := Channel[int]()\nfn w(n: int) {\n    _ := never.recv()\n    print(\"w{n}\")\n}\nfn f() -> int {\n    spawn w(1)\n    spawn w(2)\n    print(\"x\")\n    return 0\n}\nfn main() {\n    print(f())\n}\nmain()\n";
     assert_eq!(run(src), "x\n0\n");
     assert_eq!(run_capture(src).expect("parallel"), "x\n0\n");
 }
@@ -173,7 +173,7 @@ fn return_does_not_wait_for_a_daemon() {
 /// A daemon from the module top level is not joined at program exit.
 #[test]
 fn module_top_daemon_is_not_joined_at_exit() {
-    let src = "never := Channel[int]()\nfn w():\n    _ := never.recv()\n    print(\"w\")\nprint(\"end\")\nspawn w()\n";
+    let src = "never := Channel[int]()\nfn w() {\n    _ := never.recv()\n    print(\"w\")\n}\nprint(\"end\")\nspawn w()\n";
     assert_eq!(run(src), "end\n");
     assert_eq!(run_capture(src).expect("parallel"), "end\n");
 }
@@ -181,7 +181,7 @@ fn module_top_daemon_is_not_joined_at_exit() {
 /// A frame's `defer`s run without waiting for the daemon it started.
 #[test]
 fn daemon_does_not_delay_its_frames_defers() {
-    let src = "never := Channel[int]()\nfn w():\n    _ := never.recv()\n    print(\"task\")\nfn cleanup():\n    print(\"cleanup\")\nfn main():\n    defer cleanup()\n    spawn w()\n    print(\"body\")\nmain()\n";
+    let src = "never := Channel[int]()\nfn w() {\n    _ := never.recv()\n    print(\"task\")\n}\nfn cleanup() {\n    print(\"cleanup\")\n}\nfn main() {\n    defer cleanup()\n    spawn w()\n    print(\"body\")\n}\nmain()\n";
     assert_mc_parity(src, "body\ncleanup\n");
 }
 
@@ -201,14 +201,18 @@ fn daemon_does_not_delay_its_frames_defers() {
 /// NOT asserted as byte-identical (it would flake); see the residual-race note in `reduce_task_slots`.
 #[test]
 fn parallel_faulting_task_flushes_partial_output() {
-    let src = "fn bad():\n    print(\"SOLO-PARTIAL\")\n    panic(\"boom\")\n\
-                   fn main():\n\
-                   \x20   r := recover:\n\
-                   \x20       parallel:\n\
+    let src = "fn bad() {\n    print(\"SOLO-PARTIAL\")\n    panic(\"boom\")\n}\n\
+                   fn main() {\n\
+                   \x20   r := recover {\n\
+                   \x20       parallel {\n\
                    \x20           spawn bad()\n\
-                   \x20   match r:\n\
+                   \x20       }\n\
+                   \x20   }\n\
+                   \x20   match r {\n\
                    \x20       ?v: print(\"ok\")\n\
                    \x20       !e: print(\"caught {e.error()}\")\n\
+                   \x20   }\n\
+                   }\n\
                    main()\n";
     assert_mc_parity(src, "SOLO-PARTIAL\ncaught boom\n");
 }
@@ -225,19 +229,23 @@ fn parallel_faulting_task_flushes_partial_output() {
 /// Looped to catch any scheduler-interleaving flakiness (there must be none — content is fixed).
 #[test]
 fn parallel_nursery_deadlock_flushes_parked_stdout() {
-    let src = r#"fn producer(ch: Channel[int]):
+    let src = r#"fn producer(ch: Channel[int]) {
     ch.send(1)
-fn consumer(ch: Channel[int]):
+}
+fn consumer(ch: Channel[int]) {
     print("LINE-A")
     print("got {ch.recv()}")
     print("blocking now")
     x := ch.recv()
     print("never")
-fn main():
+}
+fn main() {
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn producer(ch)
         spawn consumer(ch)
+    }
+}
 main()
 "#;
     for _ in 0..50 {
@@ -257,16 +265,20 @@ main()
 /// `DEADLOCK_MSG` and emit the single line. Looped to catch scheduler-interleaving flakiness.
 #[test]
 fn parallel_nursery_deadlock_multiparked_flushes_higher_index() {
-    let src = r#"fn silent(ch: Channel[int]):
+    let src = r#"fn silent(ch: Channel[int]) {
     x := ch.recv()
-fn printer(ch: Channel[int]):
+}
+fn printer(ch: Channel[int]) {
     print("HI-FROM-PRINTER")
     x := ch.recv()
-fn main():
+}
+fn main() {
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn silent(ch)
         spawn printer(ch)
+    }
+}
 main()
 "#;
     for _ in 0..50 {
@@ -282,20 +294,25 @@ main()
 /// fixed. Looped to catch flakiness.
 #[test]
 fn parallel_nursery_deadlock_multiparked_multiprinter_set_3parked() {
-    let src = r#"fn silent(ch: Channel[int]):
+    let src = r#"fn silent(ch: Channel[int]) {
     x := ch.recv()
-fn p1(ch: Channel[int]):
+}
+fn p1(ch: Channel[int]) {
     print("SET-LINE-1")
     x := ch.recv()
-fn p2(ch: Channel[int]):
+}
+fn p2(ch: Channel[int]) {
     print("SET-LINE-2")
     x := ch.recv()
-fn main():
+}
+fn main() {
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn silent(ch)
         spawn p1(ch)
         spawn p2(ch)
+    }
+}
 main()
 "#;
     for _ in 0..50 {
@@ -311,7 +328,7 @@ main()
 /// against a literal golden.
 #[test]
 fn list_hof_runs() {
-    let src = "fn main():\n\
+    let src = "fn main() {\n\
             \x20   a := [1, 2, 3].map(fn(x: int) -> int: x * 2)\n\
             \x20   print(a)\n\
             \x20   b := [1, 2, 3].map(fn(x): x + 1)\n\
@@ -330,6 +347,7 @@ fn list_hof_runs() {
             \x20   sk := [3, 1, 2]\n\
             \x20   sk.sort_by_key(fn(x): -x)\n\
             \x20   print(sk)\n\
+            }\n\
             main()\n";
     let expected = "[2, 4, 6]\n[2, 3, 4]\n[2, 4]\n6\n10\n[[1, 1], [2, 2]]\n[1, 2, 3]\n[3, 2, 1]\n";
     assert_mc_parity(src, expected);
@@ -344,12 +362,12 @@ fn list_hof_runs() {
 #[test]
 fn concurrency_file_backed() {
     let src = "import Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\n\
-                   fn bump(s: Shared[int]):\n    s.update(fn(x): x + 1)\n\
-                   fn job(id: int):\n    print(\"exec {id}\")\n\
-                   fn main():\n\
+                   fn bump(s: Shared[int]) {\n    s.update(fn(x): x + 1)\n}\n\
+                   fn job(id: int) {\n    print(\"exec {id}\")\n}\n\
+                   fn main() {\n\
                    \x20   s := Shared(0)\n\
                    \x20   s.set(10)\n\
-                   \x20   parallel:\n        spawn bump(s)\n        spawn bump(s)\n        spawn bump(s)\n\
+                   \x20   parallel {\n        spawn bump(s)\n        spawn bump(s)\n        spawn bump(s)\n    }\n\
                    \x20   print(s.get())\n\
                    \x20   r := RwShared(5)\n\
                    \x20   r.write(fn(x): x * 2)\n\
@@ -364,6 +382,7 @@ fn concurrency_file_backed() {
                    \x20   ex.submit(fn(_): job(2))\n\
                    \x20   ex.shutdown()\n\
                    \x20   print(\"done\")\n\
+                   }\n\
                    main()\n";
     // A pool job's output is handed over with its worker daemon, so the buffered sink flushes
     // `exec 1`/`exec 2` after main's own lines (cross-task order is not the contract).
@@ -373,7 +392,7 @@ fn concurrency_file_backed() {
 /// A `?` early-return does not wait for a daemon: the error propagates while the task is parked.
 #[test]
 fn try_does_not_wait_for_a_daemon() {
-    let src = "never := Channel[int]()\nfn w():\n    _ := never.recv()\n    print(\"task ran\")\nfn g() -> int!:\n    return !\"inner\"\nfn f() -> int!:\n    spawn w()\n    x := g()?\n    print(\"unreached\")\n    return ?x\nfn main():\n    r := recover:\n        f()?\n        0\n    print(\"done\")\nmain()\n";
+    let src = "never := Channel[int]()\nfn w() {\n    _ := never.recv()\n    print(\"task ran\")\n}\nfn g() -> int! {\n    return !\"inner\"\n}\nfn f() -> int! {\n    spawn w()\n    x := g()?\n    print(\"unreached\")\n    return ?x\n}\nfn main() {\n    r := recover {\n        f()?\n        0\n    }\n    print(\"done\")\n}\nmain()\n";
     assert_mc_parity(src, "done\n");
 }
 
@@ -381,14 +400,14 @@ fn try_does_not_wait_for_a_daemon() {
 /// so the block does not wait for it.
 #[test]
 fn spawn_in_a_helper_under_parallel_is_a_daemon() {
-    let src = "never := Channel[int]()\nfn task(label: str):\n    _ := never.recv()\n    print(label)\nfn helper():\n    spawn task(\"helper-task\")\n    print(\"helper body\")\nfn main():\n    parallel:\n        spawn helper()\n    print(\"main after parallel\")\nmain()\n";
+    let src = "never := Channel[int]()\nfn task(label: str) {\n    _ := never.recv()\n    print(label)\n}\nfn helper() {\n    spawn task(\"helper-task\")\n    print(\"helper body\")\n}\nfn main() {\n    parallel {\n        spawn helper()\n    }\n    print(\"main after parallel\")\n}\nmain()\n";
     assert_mc_parity(src, "helper body\nmain after parallel\n");
 }
 
 /// Daemons started at two call depths: neither call waits for its own.
 #[test]
 fn daemons_of_nested_calls_are_not_joined() {
-    let src = "never := Channel[int]()\nfn leaf(id: int):\n    _ := never.recv()\n    print(\"leaf {id}\")\nfn inner():\n    spawn leaf(1)\n    spawn leaf(2)\n    print(\"inner body\")\nfn main():\n    spawn leaf(3)\n    inner()\n    print(\"main body\")\nmain()\n";
+    let src = "never := Channel[int]()\nfn leaf(id: int) {\n    _ := never.recv()\n    print(\"leaf {id}\")\n}\nfn inner() {\n    spawn leaf(1)\n    spawn leaf(2)\n    print(\"inner body\")\n}\nfn main() {\n    spawn leaf(3)\n    inner()\n    print(\"main body\")\n}\nmain()\n";
     assert_mc_parity(src, "inner body\nmain body\n");
 }
 
@@ -396,7 +415,7 @@ fn daemons_of_nested_calls_are_not_joined() {
 /// the USER's `Err(...)`, not the internal `? propagation` sentinel.
 #[test]
 fn try_with_a_daemon_keeps_the_error_value() {
-    let src = "never := Channel[int]()\nfn w():\n    _ := never.recv()\n    print(\"task ran\")\nfn g() -> int!:\n    return !\"boom-value\"\nfn f() -> int!:\n    spawn w()\n    x := g()?\n    return ?x\nfn main():\n    r := recover:\n        f()?\n        99\n    print(\"after: {r}\")\nmain()\n";
+    let src = "never := Channel[int]()\nfn w() {\n    _ := never.recv()\n    print(\"task ran\")\n}\nfn g() -> int! {\n    return !\"boom-value\"\n}\nfn f() -> int! {\n    spawn w()\n    x := g()?\n    return ?x\n}\nfn main() {\n    r := recover {\n        f()?\n        99\n    }\n    print(\"after: {r}\")\n}\nmain()\n";
     assert_mc_parity(src, "after: !boom-value\n");
 }
 
@@ -404,7 +423,7 @@ fn try_with_a_daemon_keeps_the_error_value() {
 /// daemon that outlives the block and its frame, so `main` reads its value from a channel.
 #[test]
 fn spawn_in_a_defer_block_is_a_daemon() {
-    let src = "fn work(n: int, out: Channel[int]):\n    out.send(n)\nfn f(out: Channel[int]):\n    defer:\n        spawn work(1, out)\n    print(\"body\")\nfn main():\n    out := Channel[int](1)\n    f(out)\n    print(out.recv())\nmain()\n";
+    let src = "fn work(n: int, out: Channel[int]) {\n    out.send(n)\n}\nfn f(out: Channel[int]) {\n    defer {\n        spawn work(1, out)\n    }\n    print(\"body\")\n}\nfn main() {\n    out := Channel[int](1)\n    f(out)\n    print(out.recv())\n}\nmain()\n";
     assert_mc_parity(src, "body\n1\n");
 }
 
@@ -417,7 +436,7 @@ fn spawn_in_a_defer_block_is_a_daemon() {
 /// outlived by a started task — is pinned by `an_escaped_nursery_cancels_a_started_task`.
 #[test]
 fn parallel_body_fault_cancels_its_tasks_and_recover_continues() {
-    let src = "fn w():\n    0\nfn f():\n    parallel:\n        spawn w()\n        x := [1]\n        print(x[9])\nfn main():\n    r := recover:\n        f()\n        0\n    print(\"recovered\")\nmain()\n";
+    let src = "fn w() {\n    0\n}\nfn f() {\n    parallel {\n        spawn w()\n        x := [1]\n        print(x[9])\n    }\n}\nfn main() {\n    r := recover {\n        f()\n        0\n    }\n    print(\"recovered\")\n}\nmain()\n";
     assert_mc_parity(src, "recovered\n");
 }
 
@@ -437,14 +456,14 @@ fn assert_fault_same_lines(src: &str, expected_lines: &str) {
 /// nothing reaches stdout, and the run faults.
 #[test]
 fn uncaught_fault_with_a_daemon_is_silent() {
-    let src = "fn w():\n    0\nfn boom():\n    spawn w()\n    x := [1]\n    print(x[9])\nfn main():\n    boom()\nmain()\n";
+    let src = "fn w() {\n    0\n}\nfn boom() {\n    spawn w()\n    x := [1]\n    print(x[9])\n}\nfn main() {\n    boom()\n}\nmain()\n";
     assert_fault_parity(src, "");
 }
 
 /// Parity gap fix (T2), §2c1 rewrite: the explicit-`parallel:` form of the same — silent reclaim.
 #[test]
 fn uncaught_fault_reclaims_explicit_parallel_silently() {
-    let src = "fn w():\n    0\nfn main():\n    parallel:\n        spawn w()\n        x := [1]\n        print(x[9])\nmain()\n";
+    let src = "fn w() {\n    0\n}\nfn main() {\n    parallel {\n        spawn w()\n        x := [1]\n        print(x[9])\n    }\n}\nmain()\n";
     assert_fault_parity(src, "");
 }
 
@@ -454,7 +473,7 @@ fn uncaught_fault_reclaims_explicit_parallel_silently() {
 /// outer nursery on the unwind path neither leaks nor hangs the teardown.
 #[test]
 fn uncaught_fault_reclaims_each_nursery_separately() {
-    let src = "fn w(tag: str):\n    0\nfn boom():\n    parallel:\n        spawn w(\"boom\")\n        x := [1]\n        print(x[9])\nfn main():\n    parallel:\n        spawn w(\"main\")\n        boom()\nmain()\n";
+    let src = "fn w(tag: str) {\n    0\n}\nfn boom() {\n    parallel {\n        spawn w(\"boom\")\n        x := [1]\n        print(x[9])\n    }\n}\nfn main() {\n    parallel {\n        spawn w(\"main\")\n        boom()\n    }\n}\nmain()\n";
     assert_fault_parity(src, "");
 }
 
@@ -464,7 +483,7 @@ fn uncaught_fault_reclaims_each_nursery_separately() {
 /// run terminates.
 #[test]
 fn uncaught_toplevel_fault_with_a_daemon_is_silent() {
-    let src = "fn w():\n    0\nspawn w()\nx := [1]\nprint(x[9])\n";
+    let src = "fn w() {\n    0\n}\nspawn w()\nx := [1]\nprint(x[9])\n";
     assert_fault_parity(src, "");
 }
 
@@ -472,7 +491,7 @@ fn uncaught_toplevel_fault_with_a_daemon_is_silent() {
 /// then the recover continues.
 #[test]
 fn recover_caught_fault_reclaims_each_nursery_separately() {
-    let src = "fn w(tag: str):\n    0\nfn boom():\n    parallel:\n        spawn w(\"boom\")\n        x := [1]\n        print(x[9])\nfn outer():\n    parallel:\n        spawn w(\"outer\")\n        boom()\nfn main():\n    r := recover:\n        outer()\n        0\n    print(\"recovered\")\nmain()\n";
+    let src = "fn w(tag: str) {\n    0\n}\nfn boom() {\n    parallel {\n        spawn w(\"boom\")\n        x := [1]\n        print(x[9])\n    }\n}\nfn outer() {\n    parallel {\n        spawn w(\"outer\")\n        boom()\n    }\n}\nfn main() {\n    r := recover {\n        outer()\n        0\n    }\n    print(\"recovered\")\n}\nmain()\n";
     assert_mc_parity(src, "recovered\n");
 }
 
@@ -481,14 +500,14 @@ fn recover_caught_fault_reclaims_each_nursery_separately() {
 /// the defer half is the part that was ever a behaviour.)
 #[test]
 fn uncaught_fault_runs_frame_defers_after_reclaim() {
-    let src = "fn w():\n    0\nfn cleanup():\n    print(\"cleanup\")\nfn boom():\n    defer cleanup()\n    parallel:\n        spawn w()\n        x := [1]\n        print(x[9])\nfn main():\n    boom()\nmain()\n";
+    let src = "fn w() {\n    0\n}\nfn cleanup() {\n    print(\"cleanup\")\n}\nfn boom() {\n    defer cleanup()\n    parallel {\n        spawn w()\n        x := [1]\n        print(x[9])\n    }\n}\nfn main() {\n    boom()\n}\nmain()\n";
     assert_fault_parity(src, "cleanup\n");
 }
 
 /// The recover-CAUGHT twin: defer, then the recover continues.
 #[test]
 fn recover_caught_fault_runs_frame_defers_after_reclaim() {
-    let src = "fn w():\n    0\nfn cleanup():\n    print(\"cleanup\")\nfn boom():\n    defer cleanup()\n    parallel:\n        spawn w()\n        x := [1]\n        print(x[9])\nfn main():\n    r := recover:\n        boom()\n        0\n    print(\"recovered\")\nmain()\n";
+    let src = "fn w() {\n    0\n}\nfn cleanup() {\n    print(\"cleanup\")\n}\nfn boom() {\n    defer cleanup()\n    parallel {\n        spawn w()\n        x := [1]\n        print(x[9])\n    }\n}\nfn main() {\n    r := recover {\n        boom()\n        0\n    }\n    print(\"recovered\")\n}\nmain()\n";
     assert_mc_parity(src, "cleanup\nrecovered\n");
 }
 
@@ -499,7 +518,7 @@ fn recover_caught_fault_runs_frame_defers_after_reclaim() {
 /// cleanup` sequence is gone; the per-frame defer ORDER is what this ever guarded.)
 #[test]
 fn uncaught_fault_interleaves_reclaim_and_defer_per_frame() {
-    let src = "fn w(t: str):\n    0\nfn cl(t: str):\n    print(\"cleanup {t}\")\nfn boom():\n    defer cl(\"boom\")\n    parallel:\n        spawn w(\"boom\")\n        x := [1]\n        print(x[9])\nfn outer():\n    defer cl(\"outer\")\n    parallel:\n        spawn w(\"outer\")\n        boom()\nfn main():\n    outer()\nmain()\n";
+    let src = "fn w(t: str) {\n    0\n}\nfn cl(t: str) {\n    print(\"cleanup {t}\")\n}\nfn boom() {\n    defer cl(\"boom\")\n    parallel {\n        spawn w(\"boom\")\n        x := [1]\n        print(x[9])\n    }\n}\nfn outer() {\n    defer cl(\"outer\")\n    parallel {\n        spawn w(\"outer\")\n        boom()\n    }\n}\nfn main() {\n    outer()\n}\nmain()\n";
     assert_fault_parity(src, "cleanup boom\ncleanup outer\n");
 }
 

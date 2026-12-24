@@ -161,7 +161,6 @@ fn freshen_stmt(stmt: &mut Stmt, env: &mut Env, counter: &mut u32) {
         | StmtKind::Wait { .. }
         | StmtKind::Break
         | StmtKind::Continue
-        | StmtKind::Pass
         | StmtKind::Import(_)
         | StmtKind::Extern { .. }
         | StmtKind::Native(_)
@@ -264,7 +263,7 @@ fn freshen_expr(e: &mut Expr, env: &mut Env, counter: &mut u32) {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Quote(_)
         | ExprKind::Hole { .. }
         | ExprKind::MacroCall { .. }

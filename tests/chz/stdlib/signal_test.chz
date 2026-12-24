@@ -11,12 +11,14 @@ import std.process
 import std.signal
 import std.time
 
-fn send_self(s: signal.Signal):
-    match signal.send(os.getpid(), s):
-        ?_: pass
-        !e: assert false, "send: " + e.error()
+fn send_self(s: signal.Signal) {
+    match signal.send(os.getpid(), s) {
+        ?_ {}
+        !e { assert false, "send: " + e.error() }
+    }
+}
 
-test fn every_channel_that_asked_gets_the_signal():
+test fn every_channel_that_asked_gets_the_signal() {
     defer signal.reset([signal.USR1])
     a := signal.notify([signal.USR1])
     b := signal.notify([signal.USR1, signal.USR2])
@@ -24,21 +26,25 @@ test fn every_channel_that_asked_gets_the_signal():
     send_self(signal.USR1)
     assert a.recv() == ?signal.USR1
     assert b.recv() == ?signal.USR1
+}
 
-test fn a_wait_block_takes_a_signal_or_a_timer():
+test fn a_wait_block_takes_a_signal_or_a_timer() {
     defer signal.reset([signal.WINCH])
     ch := signal.notify([signal.WINCH])
     got := List[str]()
-    wait:
+    wait {
         _ := ch.recv(): got.push("signal")
         _ := time.timer(20).recv(): got.push("timer")
+    }
     send_self(signal.WINCH)
-    wait:
+    wait {
         s := ch.recv(): got.push("{s}")
         _ := time.timer(5000).recv(): got.push("timer")
+    }
     assert got == ["timer", "WINCH"], "{got}"
+}
 
-test fn reset_closes_a_channel_that_has_no_signal_left():
+test fn reset_closes_a_channel_that_has_no_signal_left() {
     ch := signal.notify([signal.CONT, signal.HUP])
     signal.reset([signal.CONT])
     send_self(signal.HUP)
@@ -46,24 +52,29 @@ test fn reset_closes_a_channel_that_has_no_signal_left():
     signal.reset([signal.HUP])
     left := [s for s in ch]
     assert left.len() == 0, "{left}"
+}
 
 # Go `signal.Stop`: a signal that arrived before the call is delivered. CONT ends nothing when it is lost.
-test fn a_signal_before_reset_or_ignore_is_delivered():
+test fn a_signal_before_reset_or_ignore_is_delivered() {
     defer signal.reset([signal.CONT])
     lost := 0
-    for i in 0..1000:
+    for i in 0..1000 {
         ch := signal.notify([signal.CONT])
         send_self(signal.CONT)
-        if i % 2 == 0:
+        if i % 2 == 0 {
             signal.reset([signal.CONT])
-        else:
+        } else {
             signal.ignore([signal.CONT])
+        }
         got := [s for s in ch]
-        if got != [signal.CONT]:
+        if got != [signal.CONT] {
             lost += 1
+        }
+    }
     assert lost == 0, "{lost} of 1000 signals lost"
+}
 
-test fn ignore_takes_the_signal_from_the_channels():
+test fn ignore_takes_the_signal_from_the_channels() {
     defer signal.reset([signal.QUIT])
     ch := signal.notify([signal.QUIT])
     signal.ignore([signal.QUIT])
@@ -74,25 +85,30 @@ test fn ignore_takes_the_signal_from_the_channels():
     again := signal.notify([signal.QUIT])
     send_self(signal.QUIT)
     assert again.recv() == ?signal.QUIT
+}
 
 # Go `signal.Notify`: a full channel drops the signal, the receiver is never waited for.
-test fn a_signal_named_twice_arrives_once():
+test fn a_signal_named_twice_arrives_once() {
     ch := signal.notify([signal.TSTP, signal.TSTP])
     send_self(signal.TSTP)
     assert ch.recv() == ?signal.TSTP
     signal.reset([signal.TSTP])
     left := [s for s in ch]
     assert left.len() == 0, "{left}"
+}
 
-fn fault(f: fn() -> None) -> str:
-    match recover: f():
-        ?_: return "no fault"
-        !e: return e.error()
+fn fault(f: fn() -> None) -> str {
+    match recover: f() {
+        ?_ { return "no fault" }
+        !e { return e.error() }
+    }
+}
 
-fn notify_of(xs: List[signal.Signal]):
+fn notify_of(xs: List[signal.Signal]) {
     _ := signal.notify(xs)
+}
 
-test fn kill_stop_and_an_empty_list_fault():
+test fn kill_stop_and_an_empty_list_fault() {
     # Nothing changes before the fault: TERM keeps its default action, which `tests/signal_cli.rs`
     # checks from outside.
     assert fault(fn(): notify_of([signal.TERM, signal.KILL])) == "signal.notify: KILL cannot be caught or ignored"
@@ -100,20 +116,28 @@ test fn kill_stop_and_an_empty_list_fault():
     assert fault(fn(): notify_of([])) == "signal.notify: the list of signals is empty"
     assert fault(fn(): signal.ignore([signal.KILL])) == "signal.ignore: KILL cannot be caught or ignored"
     assert fault(fn(): signal.ignore([])) == "signal.ignore: the list of signals is empty"
+}
 
-test fn send_refuses_a_group_and_a_missing_process():
-    for pid in [0, -1, -5]:
-        match signal.send(pid, signal.CONT):
-            ?_: assert false, "send({pid}) must fail"
-            !e: assert e.error() == "send: a pid must be positive, got {pid}", e.error()
-    match process.spawn_child("true"):
-        ?c:
+test fn send_refuses_a_group_and_a_missing_process() {
+    for pid in [0, -1, -5] {
+        match signal.send(pid, signal.CONT) {
+            ?_ { assert false, "send({pid}) must fail" }
+            !e { assert e.error() == "send: a pid must be positive, got {pid}", e.error() }
+        }
+    }
+    match process.spawn_child("true") {
+        ?c {
             _ := c.wait_child()
-            match signal.send(c.pid(), signal.TERM):
-                ?_: assert false, "the child is gone"
-                !e: assert e.error().contains("No such process"), e.error()
-        !e: assert false, e.error()
+            match signal.send(c.pid(), signal.TERM) {
+                ?_ { assert false, "the child is gone" }
+                !e { assert e.error().contains("No such process"), e.error() }
+            }
+        }
+        !e { assert false, e.error() }
+    }
     # No process has a pid this large.
-    match signal.send(9223372036854775807, signal.TERM):
-        ?_: assert false, "no such pid"
-        !e: assert e.error().contains("No such process"), e.error()
+    match signal.send(9223372036854775807, signal.TERM) {
+        ?_ { assert false, "no such pid" }
+        !e { assert e.error().contains("No such process"), e.error() }
+    }
+}

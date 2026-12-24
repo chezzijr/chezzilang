@@ -84,137 +84,190 @@ const SET_ARG: &str = "argument 1 of 'set': expected int?, found int — write ?
 
 const BARE: &str = "";
 
-const BOX: &str = r#"struct Box[T]:
+const BOX: &str = r#"struct Box[T] {
     v: T
+}
 "#;
 
-const BOX_OUT: &str = r#"struct Box[T]:
+const BOX_OUT: &str = r#"struct Box[T] {
     v: T
-struct Out[T]:
+}
+struct Out[T] {
     b: Box[T]
+}
 "#;
 
-const BOX_SHOW: &str = r#"struct Box[T]:
+const BOX_SHOW: &str = r#"struct Box[T] {
     v: T
-fn show(x: int?):
-    match x:
+}
+fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
+    }
+}
 "#;
 
 const CLO: &str = r#"import Shared, RwShared, Atomic from std.concurrency
-struct Box[T]:
+struct Box[T] {
     v: T
-    fn set(self, x: T):
+    fn set(self, x: T) {
         self.v = x
-    fn apply(self, f: fn(T) -> T):
+    }
+    fn apply(self, f: fn(T) -> T) {
         self.v = f(self.v)
-fn upd[T](b: Box[T], f: fn(T) -> T):
+    }
+}
+fn upd[T](b: Box[T], f: fn(T) -> T) {
     b.v = f(b.v)
-fn show(x: int?):
-    match x:
+}
+fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
+    }
+}
 "#;
 
-const DEPTH: &str = r#"fn d1(x: int?):
-    match x:
+const DEPTH: &str = r#"fn d1(x: int?) {
+    match x {
         ?v: print("d1", v + 1)
         None: print("d1 none")
-fn d2(x: int??):
-    match x:
+    }
+}
+fn d2(x: int??) {
+    match x {
         ?(?v): print("d2", v + 1)
         ?None: print("d2 inner none")
         None: print("d2 none")
-fn d3(x: int???):
-    match x:
+    }
+}
+fn d3(x: int???) {
+    match x {
         ?(?(?v)): print("d3", v + 1)
         ?(?None): print("d3 in2 none")
         ?None: print("d3 in1 none")
         None: print("d3 none")
+    }
+}
 "#;
 
-const METH: &str = r#"struct Box[T]:
+const METH: &str = r#"struct Box[T] {
     v: T
-    fn set(self, x: T):
+    fn set(self, x: T) {
         self.v = x
-    fn get(self) -> T:
+    }
+    fn get(self) -> T {
         return self.v
-    fn fill(b: Box[T], x: T):
+    }
+    fn fill(b: Box[T], x: T) {
         b.v = x
-fn put[T](b: Box[T], x: T):
+    }
+}
+fn put[T](b: Box[T], x: T) {
     b.v = x
-fn put2[T](x: T, b: Box[T]):
+}
+fn put2[T](x: T, b: Box[T]) {
     b.v = x
-struct Out[T]:
+}
+struct Out[T] {
     b: Box[T]
-struct Two[T]:
+}
+struct Two[T] {
     b: Box[T]
     x: T
-enum E[T]:
+}
+enum E[T] {
     Wrap(T)
-    fn same(self, x: T) -> bool:
+    fn same(self, x: T) -> bool {
         return true
-fn pair[T](a: T, b: T) -> T:
+    }
+}
+fn pair[T](a: T, b: T) -> T {
     return a
-fn takes(b: Box[int?]):
+}
+fn takes(b: Box[int?]) {
     print("took")
-fn show(x: int?):
-    match x:
+}
+fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
+    }
+}
 "#;
 
 const METH_CONC: &str = r#"import Shared, RwShared, Atomic from std.concurrency
-struct Box[T]:
+struct Box[T] {
     v: T
-    fn set(self, x: T):
+    fn set(self, x: T) {
         self.v = x
-    fn get(self) -> T:
+    }
+    fn get(self) -> T {
         return self.v
-    fn fill(b: Box[T], x: T):
+    }
+    fn fill(b: Box[T], x: T) {
         b.v = x
-fn put[T](b: Box[T], x: T):
+    }
+}
+fn put[T](b: Box[T], x: T) {
     b.v = x
-fn put2[T](x: T, b: Box[T]):
+}
+fn put2[T](x: T, b: Box[T]) {
     b.v = x
-struct Out[T]:
+}
+struct Out[T] {
     b: Box[T]
-struct Two[T]:
+}
+struct Two[T] {
     b: Box[T]
     x: T
-enum E[T]:
+}
+enum E[T] {
     Wrap(T)
-    fn same(self, x: T) -> bool:
+    fn same(self, x: T) -> bool {
         return true
-fn pair[T](a: T, b: T) -> T:
+    }
+}
+fn pair[T](a: T, b: T) -> T {
     return a
-fn takes(b: Box[int?]):
+}
+fn takes(b: Box[int?]) {
     print("took")
-fn show(x: int?):
-    match x:
+}
+fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
+    }
+}
 "#;
 
-const SHOW: &str = r#"fn show(x: int?):
-    match x:
+const SHOW: &str = r#"fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
+    }
+}
 "#;
 
-const SHOW_ID: &str = r#"fn show(x: int?):
-    match x:
+const SHOW_ID: &str = r#"fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
-fn id[T](x: T) -> T:
+    }
+}
+fn id[T](x: T) -> T {
     return x
+}
 "#;
 
-const SHOW_PICK: &str = r#"fn show(x: int?):
-    match x:
+const SHOW_PICK: &str = r#"fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
+    }
+}
 fn pick(c: bool): if c: None else: ?7
 "#;
 
@@ -292,12 +345,15 @@ const SITE_ROWS: &[Row] = &[
     ),
     row(
         "site/s_default_typed",
-        r#"fn show(x: int?):
-    match x:
+        r#"fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
-fn g(z: int? = None):
+    }
+}
+fn g(z: int? = None) {
     show(z)
+}
 "#,
         r#"
     w: int? = ?5
@@ -363,15 +419,18 @@ none"#),
     ),
     row(
         "site/s_global",
-        r#"fn show(x: int?):
-    match x:
+        r#"fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
+    }
+}
 z := None
-fn f():
+fn f() {
     w: int? = ?5
     ws: str? = ?"s"
     z = {V}
+}
 "#,
         r#"
     f()
@@ -532,9 +591,10 @@ none"#),
     w: int? = ?5
     ws: str? = ?"s"
     n := 2
-    z := match n:
+    z := match n {
         1: None
         _: {V}
+    }
     show(z)
 "#,
         [R(JOIN_NONE_INT), P(r#"8"#), P(r#"6"#)],
@@ -546,10 +606,11 @@ none"#),
     w: int? = ?5
     ws: str? = ?"s"
     n := 3
-    z := match n:
+    z := match n {
         1: {V}
         2: None
         _: {V}
+    }
     show(z)
 "#,
         [R(JOIN_INT_NONE), P(r#"8"#), P(r#"6"#)],
@@ -577,17 +638,21 @@ none"#),
     ),
     row(
         "site/s_return",
-        r#"fn show(x: int?):
-    match x:
+        r#"fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
-fn g(c: bool) -> int?:
+    }
+}
+fn g(c: bool) -> int? {
     w: int? = ?5
     ws: str? = ?"s"
     z := None
-    if c:
+    if c {
         z = {V}
+    }
     return z
+}
 "#,
         r#"
     show(g(true))
@@ -654,9 +719,10 @@ none"#),
     ws: str? = ?"s"
     t := (None, 1)
     t = ({V}, 2)
-    match t:
+    match t {
         (?v, _): print(v + 1)
         (None, _): print("none")
+    }
 "#,
         [
             R(r#"cannot assign (int, int) to (int?, int)"#),
@@ -747,11 +813,12 @@ const CELLS_ROWS: &[Row] = &[
     row(
         "cells/c_global",
         r#"z := None
-fn f():
+fn f() {
     w: int? = ?5
     ws: str? = ?"s"
     z = {V}
     z = {C}
+}
 "#,
         r#"
     f()
@@ -889,9 +956,10 @@ fn f():
     w: int? = ?5
     ws: str? = ?"s"
     n := 2
-    z := match n:
+    z := match n {
         1: None
         _: {V}
+    }
     z = {C}
     print(z)
 "#,
@@ -961,8 +1029,9 @@ fn f():
     ),
     row(
         "cells/defparam",
-        r#"fn g(z = None):
+        r#"fn g(z = None) {
     print(z)
+}
 "#,
         r#"
     w: int? = ?5
@@ -977,8 +1046,9 @@ fn f():
     ),
     row(
         "cells/defparam_typed",
-        r#"fn g(z: int? = None):
+        r#"fn g(z: int? = None) {
     print(z)
+}
 "#,
         r#"
     w: int? = ?5
@@ -1022,10 +1092,11 @@ fn f():
     row(
         "cells/global",
         r#"z := None
-fn f():
+fn f() {
     w: int? = ?5
     ws: str? = ?"s"
     z = {V}
+}
 "#,
         r#"
     f()
@@ -1081,9 +1152,10 @@ fn f():
     ws: str? = ?"s"
     c := false
     z := if c: None else: {V}
-    match z:
+    match z {
         ?v: print(v + 1)
         None: print("none")
+    }
 "#,
         [R(JOIN_NONE_INT), P(r#"8"#), P(r#"6"#)],
     ),
@@ -1099,9 +1171,10 @@ fn f():
     ),
     one(
         "cells/inlinefn_match.plain",
-        r#"fn pick(n: int): match n:
+        r#"fn pick(n: int): match n {
     1: None
     _: 7
+}
 "#,
         r#"
     print(pick(2))
@@ -1110,9 +1183,10 @@ fn f():
     ),
     one(
         "cells/inlinefn_match.written",
-        r#"fn pick(n: int): match n:
+        r#"fn pick(n: int): match n {
     1: None
     _: ?7
+}
 "#,
         r#"
     print(pick(2))
@@ -1175,9 +1249,10 @@ fn f():
     w: int? = ?5
     ws: str? = ?"s"
     xs := [None, {V}]
-    match xs[1]:
+    match xs[1] {
         ?v: print(v + 1)
         None: print("none")
+    }
 "#,
         [R(LIST_ELEM), P(r#"8"#), P(r#"6"#)],
     ),
@@ -1211,10 +1286,11 @@ fn f():
     w: int? = ?5
     ws: str? = ?"s"
     n := 3
-    z := match n:
+    z := match n {
         1: {V}
         2: None
         _: {V}
+    }
     print(z)
 "#,
         [R(JOIN_INT_NONE), P(r#"7"#), P(r#"5"#)],
@@ -1226,9 +1302,10 @@ fn f():
     w: int? = ?5
     ws: str? = ?"s"
     n := 2
-    z := match n:
+    z := match n {
         1: None
         _: {V}
+    }
     print(z)
 "#,
         [R(JOIN_NONE_INT), P(r#"7"#), P(r#"5"#)],
@@ -1241,9 +1318,10 @@ fn f():
     ws: str? = ?"s"
     z := None
     z = {V}
-    match z:
+    match z {
         ?v: print(v + 1)
         None: print("none")
+    }
 "#,
         [R(r#"cannot assign int to int?"#), P(r#"8"#), P(r#"6"#)],
     ),
@@ -1267,12 +1345,14 @@ fn f():
     ),
     row(
         "cells/retdirect",
-        r#"fn g(c: bool) -> int?:
+        r#"fn g(c: bool) -> int? {
     w: int? = ?5
     ws: str? = ?"s"
-    if c:
+    if c {
         return {V}
+    }
     return None
+}
 "#,
         r#"
     print(g(true))
@@ -1281,13 +1361,15 @@ fn f():
     ),
     row(
         "cells/retopen",
-        r#"fn g(c: bool) -> int?:
+        r#"fn g(c: bool) -> int? {
     w: int? = ?5
     ws: str? = ?"s"
     z := None
-    if c:
+    if c {
         z = {V}
+    }
     return z
+}
 "#,
         r#"
     print(g(true))
@@ -1446,13 +1528,16 @@ const READS_ROWS: &[Row] = &[
     ),
     one(
         "reads/global",
-        r#"fn show(x: int?):
-    match x:
+        r#"fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
+    }
+}
 z := None
-fn f():
+fn f() {
     z = 7
+}
 "#,
         r#"
     f()
@@ -1518,9 +1603,11 @@ none
         SHOW,
         r#"
     z := None
-    for i in 0..3:
-        if i == 1:
+    for i in 0..3 {
+        if i == 1 {
             z = i
+        }
+    }
     show(z)
 "#,
         R(r#"cannot assign int to int?"#),
@@ -1550,10 +1637,11 @@ none
         SHOW,
         r#"
     n := 3
-    z := match n:
+    z := match n {
         1: ?7
         2: None
         _: ?8
+    }
     show(z)
 "#,
         P(r#"9"#),
@@ -1592,15 +1680,19 @@ none
     ),
     one(
         "reads/ret",
-        r#"fn show(x: int?):
-    match x:
+        r#"fn show(x: int?) {
+    match x {
         ?v: print(v + 1)
         None: print("none")
-fn g(c: bool) -> int?:
+    }
+}
+fn g(c: bool) -> int? {
     z := None
-    if c:
+    if c {
         z = 7
+    }
     return z
+}
 "#,
         r#"
     show(g(true))
@@ -1628,9 +1720,10 @@ fn g(c: bool) -> int?:
         r#"
     t := (None, 1)
     t = (7, 2)
-    match t:
+    match t {
         (?v, _): print(v + 1)
         (None, _): print("none")
+    }
 "#,
         R(r#"cannot assign (int, int) to (int?, int)"#),
     ),
@@ -1944,9 +2037,10 @@ d3 none"#),
     w: int? = ?5
     ww: int?? = ?w
     n := 2
-    z := match n:
+    z := match n {
         1: None
         _: 7
+    }
     d1(z)
 "#,
         R(JOIN_NONE_INT),
@@ -1958,9 +2052,10 @@ d3 none"#),
     w: int? = ?5
     ww: int?? = ?w
     n := 2
-    z := match n:
+    z := match n {
         1: None
         _: w
+    }
     d1(z)
 "#,
         P(r#"d1 6"#),
@@ -1972,9 +2067,10 @@ d3 none"#),
     w: int? = ?5
     ww: int?? = ?w
     n := 2
-    z := match n:
+    z := match n {
         1: None
         _: ww
+    }
     d2(z)
 "#,
         P(r#"d2 6"#),
@@ -1986,9 +2082,10 @@ d3 none"#),
     w: int? = ?5
     ww: int?? = ?w
     n := 2
-    z := match n:
+    z := match n {
         1: None
         _: ?7
+    }
     d1(z)
 "#,
         P(r#"d1 8"#),
@@ -2000,9 +2097,10 @@ d3 none"#),
     w: int? = ?5
     ww: int?? = ?w
     n := 2
-    z := match n:
+    z := match n {
         1: None
         _: ?w
+    }
     d2(z)
 "#,
         P(r#"d2 6"#),
@@ -2014,9 +2112,10 @@ d3 none"#),
     w: int? = ?5
     ww: int?? = ?w
     n := 2
-    z := match n:
+    z := match n {
         1: None
         _: ?ww
+    }
     d3(z)
 "#,
         P(r#"d3 6"#),
@@ -2338,9 +2437,10 @@ const TWINS_ROWS: &[Row] = &[
         BARE,
         r#"
     z := None
-    match z:
+    match z {
         ?v: print(v + 1)
         None: print("n")
+    }
 "#,
         R(
             r#"this value's type is not known here — annotate the binding that declares it (e.g. `xs: List[int] = ...`)"#,
@@ -2439,8 +2539,9 @@ const FIELD_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     z := None
-    fn f():
+    fn f() {
         z = {V}
+    }
     f()
     z = {C}
     print(z)
@@ -2458,8 +2559,9 @@ const FIELD_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     z := None
-    fn f():
+    fn f() {
         print(z)
+    }
     z = {V}
     z = {C}
     f()
@@ -2479,9 +2581,11 @@ const FIELD_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     z := None
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             z = {V}
+        }
+    }
     z = {C}
     print(z)
 "#,
@@ -2553,8 +2657,9 @@ const FIELD_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     z := None
-    fn f():
+    fn f() {
         z = {V}
+    }
     f()
     show(z)
 "#,
@@ -2567,8 +2672,9 @@ const FIELD_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     z := None
-    fn f():
+    fn f() {
         print(z)
+    }
     z = {V}
     f()
     show(z)
@@ -2590,9 +2696,11 @@ const FIELD_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     z := None
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             z = {V}
+        }
+    }
     show(z)
 "#,
         [R(r#"cannot assign int to int?"#), P(r#"8"#), P(r#"6"#)],
@@ -2619,9 +2727,10 @@ const FIELD_ROWS: &[Row] = &[
     b.v = {V}
     show(b.v)
     c := b
-    match c.v:
+    match c.v {
         ?v: print(v + 1)
         None: print(0)
+    }
 "#,
         [
             R(r#"cannot assign int to int?"#),
@@ -2734,22 +2843,26 @@ const TWIN2_ROWS: &[Row] = &[
         r#"
     b := Box(None)
     b.v = ?1
-    match b.v:
+    match b.v {
         ?v: print(v + 1)
         None: print(0)
+    }
     b.v = ?"a"
-    match b.v:
+    match b.v {
         ?v: print(v + 1)
         None: print(0)
+    }
 "#,
         R(r#"'?' value: expected int, found str"#),
     ),
     one(
         "twin2/n_global",
-        r#"struct Box[T]:
+        r#"struct Box[T] {
     v: T
-struct Out[T]:
+}
+struct Out[T] {
     b: Box[T]
+}
 g := Box(None)
 "#,
         r#"
@@ -3451,9 +3564,9 @@ const METH_ROWS: &[Row] = &[
     show(s.get())
 "#,
         [
-            R(r#"expected ':', found '='"#),
-            R(r#"expected ':', found '='"#),
-            R(r#"expected ':', found '='"#),
+            R(r#"expected '{', found '='"#),
+            R(r#"expected '{', found '='"#),
+            R(r#"expected '{', found '='"#),
         ],
     ),
     row(
@@ -3468,9 +3581,9 @@ const METH_ROWS: &[Row] = &[
     show(s.get())
 "#,
         [
-            R(r#"expected ':', found '='"#),
-            R(r#"expected ':', found '='"#),
-            R(r#"expected ':', found '='"#),
+            R(r#"expected '{', found '='"#),
+            R(r#"expected '{', found '='"#),
+            R(r#"expected '{', found '='"#),
         ],
     ),
     row(
@@ -3597,9 +3710,11 @@ const METH_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     s := Shared(None)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             s.set({V})
+        }
+    }
     s.set({C})
     print(s.get())
 "#,
@@ -3616,9 +3731,11 @@ const METH_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     s := Shared(None)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             s.set({V})
+        }
+    }
     show(s.get())
 "#,
         [
@@ -3753,8 +3870,9 @@ const CLO_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     s := Shared(None)
-    fn k(x: int?) -> int?:
+    fn k(x: int?) -> int? {
         return {V}
+    }
     s.update(k)
     s.set({C})
     print(s.get())
@@ -3891,9 +4009,11 @@ const CLO_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     s := Shared(None)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             s.update(fn(x): {V})
+        }
+    }
     s.update(fn(x): {C})
     print(s.get())
 "#,
@@ -4162,9 +4282,10 @@ const REC_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     r: int?!Error = recover: {V}
-    match r:
+    match r {
         ?v: show(v)
         !e: print("err")
+    }
 "#,
         [
             R(r#"cannot assign int! to variable of type int?!"#),
@@ -4182,9 +4303,10 @@ const REC_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     r := recover: if c: None else: {V}
-    match r:
+    match r {
         ?v: show(v)
         !e: print("err")
+    }
 "#,
         [R(JOIN_NONE_INT), P(r#"8"#), P(r#"6"#)],
     ),
@@ -4224,9 +4346,10 @@ const REC_ROWS: &[Row] = &[
     w: int? = ?5
     ws: str? = ?"s"
     r := recover: if d: {V} else: None
-    match r:
+    match r {
         ?v: show(v)
         !e: print("err")
+    }
 "#,
         [R(JOIN_INT_NONE), P(r#"8"#), P(r#"6"#)],
     ),
@@ -4239,9 +4362,10 @@ const REC_ROWS: &[Row] = &[
     n := 1
     w: int? = ?5
     ws: str? = ?"s"
-    z := match n:
+    z := match n {
         0: None
         k: {V}
+    }
     show(z)
 "#,
         [R(JOIN_NONE_INT), P(r#"8"#), P(r#"6"#)],
@@ -4253,9 +4377,10 @@ const REC_ROWS: &[Row] = &[
     c := false
     d := true
     n := 1
-    z := match n:
+    z := match n {
         0: None
         k: ?(k + 6)
+    }
     show(z)
 "#,
         P(r#"8"#),
@@ -4264,7 +4389,7 @@ const REC_ROWS: &[Row] = &[
 
 fn cells_of(rows: &[Row], out: &mut Vec<Cell>) {
     for r in rows {
-        let src = format!("{}fn main():\n{}main()\n", r.pre, &r.body[1..]);
+        let src = format!("{}fn main() {{\n{}}}\nmain()\n", r.pre, &r.body[1..]);
         let mut push = |name: String, src: String, w: W| {
             let expect = match w {
                 P(s) => Expect::Prints(s.to_string()),

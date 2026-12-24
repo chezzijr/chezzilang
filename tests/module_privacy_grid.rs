@@ -9,21 +9,28 @@ mod grid_cell;
 use grid_cell::{Cell, Expect, run_grid};
 
 const LIB: &str = "\
-fn _helper() -> int:
+fn _helper() -> int {
     return 1
-fn use_helper() -> int:
+}
+fn use_helper() -> int {
     return _helper()
-struct _Impl:
+}
+struct _Impl {
     n: int
+}
 type _Len = int
-protocol _Shape:
+protocol _Shape {
     fn area(self) -> int
-struct P:
+}
+struct P {
     _x: int
-    fn _m(self) -> int:
+    fn _m(self) -> int {
         return self._x
-    fn x2(self) -> int:
+    }
+    fn x2(self) -> int {
         return self._x * 2
+    }
+}
 ";
 
 fn main_src(body: &str) -> String {
@@ -101,14 +108,14 @@ fn cells() -> Vec<Cell> {
     cell(
         "protocol: from-import",
         main_src(
-            "import _Shape from lib\nstruct Sq(_Shape):\n    n: int\n    fn area(self) -> int:\n        return self.n\nfn f[T: _Shape](x: T) -> int:\n    return x.area()\nprint(f(Sq(2)))\n",
+            "import _Shape from lib\nstruct Sq(_Shape) {\n    n: int\n    fn area(self) -> int {\n        return self.n\n    }\n}\nfn f[T: _Shape](x: T) -> int {\n    return x.area()\n}\nprint(f(Sq(2)))\n",
         ),
         Expect::Rejects("'_Shape' is private to module 'lib'"),
     );
     cell(
         "protocol: qualified bound",
         main_src(
-            "import lib\nstruct Sq(lib._Shape):\n    n: int\n    fn area(self) -> int:\n        return self.n\nfn f[T: lib._Shape](x: T) -> int:\n    return x.area()\nprint(f(Sq(2)))\n",
+            "import lib\nstruct Sq(lib._Shape) {\n    n: int\n    fn area(self) -> int {\n        return self.n\n    }\n}\nfn f[T: lib._Shape](x: T) -> int {\n    return x.area()\n}\nprint(f(Sq(2)))\n",
         ),
         Expect::Rejects("'_Shape' is private to module 'lib'"),
     );
@@ -146,7 +153,7 @@ fn cells() -> Vec<Cell> {
     cell(
         "same module: all kinds",
         main_src(
-            "fn _helper() -> int:\n    return 1\nstruct _Impl:\n    n: int\ntype _Len = int\nprotocol _Shape:\n    fn area(self) -> int\nstruct P:\n    _x: int\n    fn _m(self) -> int:\n        return self._x\nfn _area_of[T: _Shape](x: T) -> int:\n    return x.area()\nstruct Sq(_Shape):\n    n: int\n    fn area(self) -> int:\n        return self.n\nv: _Len = 2\nprint(_helper())\nprint(_Impl(4).n)\nprint(v)\np := P(3)\nprint(p._x)\nprint(p._m())\nprint(_area_of(Sq(5)))\n",
+            "fn _helper() -> int {\n    return 1\n}\nstruct _Impl {\n    n: int\n}\ntype _Len = int\nprotocol _Shape {\n    fn area(self) -> int\n}\nstruct P {\n    _x: int\n    fn _m(self) -> int {\n        return self._x\n    }\n}\nfn _area_of[T: _Shape](x: T) -> int {\n    return x.area()\n}\nstruct Sq(_Shape) {\n    n: int\n    fn area(self) -> int {\n        return self.n\n    }\n}\nv: _Len = 2\nprint(_helper())\nprint(_Impl(4).n)\nprint(v)\np := P(3)\nprint(p._x)\nprint(p._m())\nprint(_area_of(Sq(5)))\n",
         ),
         Expect::Prints("1\n4\n2\n3\n3\n5".to_string()),
     );

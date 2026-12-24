@@ -141,12 +141,14 @@ and an `Executor.submit(f)` job's captures are the parent's objects, not copies:
 xs: Map[int, int] = {}
 n := 0
 done := Channel[int](1)
-parallel:
-    spawn:
+parallel {
+    spawn {
         _ := done.recv()    # waits for fill's write: two writes to xs need an order
         xs[1] = 1
         n = 5
+    }
     spawn fill(xs, done)    # fn fill(m, done): m[2] = 2, then done.send(1)
+}
 print(xs.len(), n)          # 2 5
 ```
 
@@ -157,10 +159,13 @@ join or a box (`Shared[T]`, `RwShared[T]`) between them race, and a race is the 
 
 ```chezzi
 counter := 0
-parallel:
-    for _i in 0..1000:
-        spawn:
+parallel {
+    for _i in 0..1000 {
+        spawn {
             counter = counter + 1   # a data race, as in Go: the result is undefined
+        }
+    }
+}
 ```
 
 Share a counter through `Shared[T]` (`update` runs under the box's guard) or an `AtomicInt`.
@@ -188,9 +193,10 @@ and a race is your bug, as in Go. Go finds a race with `go run -race`; Chezzi ha
 ```chezzi
 spawn worker(1, ch)        # form 1: spawn a named call (Go's `go f(x)`)
 
-spawn:                     # form 2: spawn an anonymous indented block (a statement, not an expr)
+spawn {                     # form 2: spawn an anonymous indented block (a statement, not an expr)
     x := heavy(1)
     ch.send(x)
+}
 ```
 
 A one-line `spawn f(args)` and the block form run the same way: the receiver and the arguments are
@@ -200,18 +206,22 @@ evaluated in the parent at the `spawn`, the call runs in the task, and a call th
 An explicit `parallel:` nursery joins all children at the dedent:
 
 ```chezzi
-fn worker(id: int, prefix: str, out: Channel[str]):
+fn worker(id: int, prefix: str, out: Channel[str]) {
     out.send("{prefix}-{id}")
+}
 
-fn main():
+fn main() {
     ch := Channel[str]()
     label := "task"
-    parallel:                          # nursery — joins all children at the dedent
+    parallel {                          # nursery — joins all children at the dedent
         spawn worker(1, label, ch)     # the task gets 1, label and ch by handle
         spawn worker(2, label, ch)
+    }
     # reaching here ⇒ both workers finished. No WaitGroup, no leaks.
-    for _ in 0..2:
+    for _ in 0..2 {
         print(ch.recv())               # each recv hands over a worker's string
+    }
+}
 
 main()
 ```
@@ -255,9 +265,11 @@ into a `Shared[T]`/`AtomicInt`, then read after the join:
 
 ```chezzi
 served := AtomicInt(0)
-parallel:
-    for _ in 0..n:
+parallel {
+    for _ in 0..n {
         spawn client(addr, served)     # a client bumps `served` only when it really succeeded
+    }
+}
 print(served.load())                   # the nursery has joined — the count is final and real
 ```
 
@@ -289,11 +301,13 @@ like Go. This is **structured concurrency**: Python `trio` / `asyncio.TaskGroup`
   `defer:` body are their own bodies, so a `spawn` in one of them is a daemon:
 
   ```chezzi
-  fn helper():
+  fn helper() {
       spawn g()            # a daemon: `helper` has no `parallel:` of its own
+  }
 
-  parallel:
+  parallel {
       helper()             # this block does not wait for g
+  }
   print("after")           # g may still be running
   ```
 
@@ -301,13 +315,15 @@ like Go. This is **structured concurrency**: Python `trio` / `asyncio.TaskGroup`
   that spans the lifetime you want:
 
   ```chezzi
-  parallel:                        # app-lifetime nursery
+  parallel {                        # app-lifetime nursery
       spawn logger(ch)             # "background": lives as long as THIS block
-      parallel:                    # short-lived inner work
+      parallel {                    # short-lived inner work
           spawn worker(1)
           spawn worker(2)
+      }
       # inner joins here; logger still alive
       handle_requests()
+  }
   # outer dedent: logger joins here
   ```
   For a task that must outlive its block, use a daemon or an `Executor`
@@ -346,8 +362,9 @@ How a `parallel:` block runs (`chezzi run`):
 
 ```chezzi
 print("A")
-spawn:
+spawn {
     print("SPAWNED")
+}
 time.sleep_ms(300)
 print("B")
 ```
@@ -360,8 +377,9 @@ Because a task is already running, a **live consumer can wait on a producer mid-
 
 ```chezzi
 ch := Channel[int]()
-spawn:
+spawn {
     ch.send(1)
+}
 print(ch.recv())    # 1 — the spawned sender is running, so the recv is satisfiable
 ```
 

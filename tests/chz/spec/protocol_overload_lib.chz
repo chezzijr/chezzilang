@@ -2,12 +2,16 @@
 # overloads its `parse`, declared in ANOTHER module. Not a `*_test.chz`, so `chezzi test` never
 # runs it alone. The importer names only the struct: the slot is stored with the type.
 
-protocol Parse[S]:
+protocol Parse[S] {
     fn parse(x: S) -> Self
+}
 
-struct Tag(Parse[int], Parse[str]):
+struct Tag(Parse[int], Parse[str]) {
     s: str
-    fn parse(x: int) -> Tag:
+    fn parse(x: int) -> Tag {
         return Tag("int {x}")
-    fn parse(x: str) -> Tag:
+    }
+    fn parse(x: str) -> Tag {
         return Tag("str {x}")
+    }
+}

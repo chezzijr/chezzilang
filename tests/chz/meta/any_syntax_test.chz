@@ -13,455 +13,573 @@ import std.json
 # The code the macros receive and return runs in this module.
 BASE := 10
 
-struct Point:
+struct Point {
     x: int
     label: str = "p"
 
-    fn plus(self, n: int) -> int:
+    fn plus(self, n: int) -> int {
         return self.x + n
+    }
+}
 
-fn some_point(ok: bool) -> Point?:
-    if ok:
+fn some_point(ok: bool) -> Point? {
+    if ok {
         return ?Point(3)
+    }
     return None
+}
 
-fn parse(s: str) -> int!:
+fn parse(s: str) -> int! {
     return s.to_int()
+}
 
-fn pick[T](a: T, b: T) -> T:
+fn pick[T](a: T, b: T) -> T {
     return b
+}
 
-fn sum_of(a: int, b: int = 100, ...rest: int) -> int:
+fn sum_of(a: int, b: int = 100, ...rest: int) -> int {
     return a + b + rest.sum()
+}
 
 @macro
-fn same(e: std.meta.Expr) -> std.meta.Expr:
+fn same(e: std.meta.Expr) -> std.meta.Expr {
     return e
+}
 
 @macro
-fn text(e: std.meta.Expr) -> std.meta.Expr:
+fn text(e: std.meta.Expr) -> std.meta.Expr {
     return std.meta.Expr(e.span, std.meta.ExprKind.Str(e.to_source()))
+}
 
 # ----- expressions in a quote ------------------------------------------------------------------
 
 @macro
-fn q_interp(e: std.meta.Expr) -> std.meta.Expr:
+fn q_interp(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: "v={$(e)}, {$(e):>4}{{}}"
+}
 
 @macro
-fn q_bytes(e: std.meta.Expr) -> std.meta.Expr:
+fn q_bytes(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: [b"a\x00", $(e)]
+}
 
 @macro
-fn q_raw_str(e: std.meta.Expr) -> std.meta.Expr:
+fn q_raw_str(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: r"\n{x}" + $(e)
+}
 
 @macro
-fn q_leaves(e: std.meta.Expr) -> std.meta.Expr:
+fn q_leaves(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: (1, 2.5, "s", true, None, BASE, [$(e)], {1: $(e)}, -$(e), $(e) * 2)
+}
 
 @macro
-fn q_postfix(e: std.meta.Expr) -> std.meta.Expr:
+fn q_postfix(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: ([1, 2, 3][0], $(e).x, $(e).plus(1), $(e).label)
+}
 
 @macro
-fn q_index(xs: std.meta.Expr, i: std.meta.Expr) -> std.meta.Expr:
+fn q_index(xs: std.meta.Expr, i: std.meta.Expr) -> std.meta.Expr {
     return @quote: ($(xs)[$(i)], $(xs)[0..2], $(xs)[BASE - 9])
+}
 
 @macro
-fn q_try(e: std.meta.Expr) -> std.meta.Expr:
+fn q_try(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: $(e)? + 1
+}
 
 @macro
-fn q_set(e: std.meta.Expr) -> std.meta.Expr:
+fn q_set(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: {1, $(e), 2}
+}
 
 @macro
-fn q_comprehension(e: std.meta.Expr) -> std.meta.Expr:
+fn q_comprehension(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: [x * 2 for x in $(e) if x > 0]
+}
 
 @macro
-fn q_comprehensions(e: std.meta.Expr) -> std.meta.Expr:
+fn q_comprehensions(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: ({x for x in $(e)}, {x: y for x in $(e) for y in [x + 1]})
+}
 
 @macro
-fn q_compare(e: std.meta.Expr) -> std.meta.Expr:
+fn q_compare(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: 0 < $(e) <= BASE
+}
 
 @macro
-fn q_range(e: std.meta.Expr) -> std.meta.Expr:
+fn q_range(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: 0..=$(e)
+}
 
 @macro
-fn q_call(e: std.meta.Expr) -> std.meta.Expr:
+fn q_call(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: (sum_of($(e), b=1), pick[int]($(e), 5), Point(x=$(e)).x)
+}
 
 @macro
-fn q_spread(e: std.meta.Expr) -> std.meta.Expr:
+fn q_spread(e: std.meta.Expr) -> std.meta.Expr {
     seven := @quote: 7
     more := [e, seven]
     return @quote: (
         {1, $(more...)}, sum_of(1, 2, $(more...)), [n + 1 for n in [0, $(more...)]],
         sum_of($(more...)), (fn(t: (int, int)) -> int: t.0)(($(more...),))
     )
+}
 
 @macro
-fn q_opt_chain(e: std.meta.Expr) -> std.meta.Expr:
+fn q_opt_chain(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: ($(e)?.x, $(e)?.plus($(e).unwrap().x))
+}
 
 @macro
-fn q_coalesce(e: std.meta.Expr) -> std.meta.Expr:
+fn q_coalesce(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: $(e) ?? 9
+}
 
 @macro
-fn q_closure(e: std.meta.Expr) -> std.meta.Expr:
+fn q_closure(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: fn(x: int, y: int) -> int: x + $(e) + y
+}
 
 @macro
-fn q_pass() -> std.meta.Expr:
-    return @quote: fn(): pass
+fn q_pass() -> std.meta.Expr {
+    return @quote: fn() {}
+}
 
 @macro
-fn q_if_else(e: std.meta.Expr) -> std.meta.Expr:
+fn q_if_else(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: if $(e) > 5: "big" elif $(e) > 1: "mid" else: "small"
+}
 
 @macro
-fn q_recover(e: std.meta.Expr) -> std.meta.Expr:
+fn q_recover(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: recover: [10, 20][$(e)]
+}
 
 @macro
-fn q_match(e: std.meta.Expr) -> std.meta.Expr:
-    return @quote: fn() -> str: match $(e):
+fn q_match(e: std.meta.Expr) -> std.meta.Expr {
+    return @quote: fn() -> str: match $(e) {
         1: "one"
         n if n > 5: "n{n}"
         _: "other"
+    }
+}
 
 @macro
-fn q_name(e: std.meta.Expr) -> std.meta.Expr:
+fn q_name(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: ($("pick")(1, $(e)), "{$("pick")(1, $(e))}")
+}
 
-test fn interp():
+test fn interp() {
     a := 4
     assert @q_interp(a) == "v=4,    4{{}}"
     assert @same("v={a}, {a + 1:>3}") == "v=4,   5"
     assert @text("v={a}, {a + 1:>3}") == "\"v={{a}}, {{a + 1:>3}}\""
+}
 
-test fn bytes():
+test fn bytes() {
     assert @q_bytes(b"b") == [b"a\x00", b"b"]
     assert @same(b"\xff") == b"\xff"
     assert @text(b"\xff") == r'b"\xff"'
+}
 
-test fn raw_str():
+test fn raw_str() {
     assert @q_raw_str("!") == r"\n{x}!"
     assert @same(r"\d") == r"\d"
+}
 
-test fn leaves():
+test fn leaves() {
     assert @q_leaves(3) == (1, 2.5, "s", true, None, 10, [3], {1: 3}, -3, 6)
     assert @same((1, 2.5, "s", true, BASE)) == (1, 2.5, "s", true, 10)
+}
 
-test fn postfix():
+test fn postfix() {
     p := Point(4)
     assert @q_postfix(p) == (1, 4, 5, "p")
     assert @same(p.plus(1)) == 5
+}
 
-test fn index():
+test fn index() {
     xs := [1, 2, 3]
     i := 1
     assert @q_index(xs, i) == (2, [1, 2], 2)
     assert @same(xs[i]) == 2
     assert @text(xs[i]) == "xs[i]"
     assert @text(xs[..2]) == "xs[..2]"
+}
 
-fn try_it(s: str) -> int!:
+fn try_it(s: str) -> int! {
     return ?(@q_try(parse(s)))
+}
 
-test fn try_expr():
+test fn try_expr() {
     assert try_it("4").unwrap() == 5
-    match try_it("x"):
-        ?_: assert false
-        !_: pass
+    match try_it("x") {
+        ?_ { assert false }
+        !_ {}
+    }
+}
 
-test fn set_literal():
+test fn set_literal() {
     assert @q_set(5) == {1, 2, 5}
     assert @same({1, 2}) == {1, 2}
     assert @text({ 1,2 }) == "{{ 1,2 }}"
+}
 
-test fn comprehension():
+test fn comprehension() {
     assert @q_comprehension([1, -1, 2]) == [2, 4]
     assert @q_comprehensions([1, 2]) == ({1, 2}, {1: 2, 2: 3})
     k := 2
     assert @same([x * k for x in 0..3]) == [0, 2, 4]
     assert @text([x * k for x in 0..3]) == "[x * k for x in 0..3]"
+}
 
-test fn compare():
+test fn compare() {
     assert @q_compare(10)
     assert not @q_compare(11)
     assert @same(1 < 2 < 3)
     assert @text(1<2 < 3) == "1<2 < 3"
+}
 
-test fn range():
+test fn range() {
     assert [n for n in @q_range(3)] == [0, 1, 2, 3]
     assert @same(..4).end == ?4
     assert @text(1 .. 4) == "1 .. 4"
+}
 
-test fn call():
+test fn call() {
     assert @q_call(3) == (4, 5, 3)
     assert @same(sum_of(1, b=2)) == 3
     assert @text(sum_of(1, b = 2)) == "sum_of(1, b = 2)"
     assert @text(pick[int](1, 2)) == "pick[int](1, 2)"
+}
 
-test fn spread():
+test fn spread() {
     assert @q_spread(4) == ({1, 4, 7}, 14, [1, 5, 8], 11, 4)
+}
 
-test fn opt_chain():
+test fn opt_chain() {
     assert @q_opt_chain(some_point(true)) == (?3, ?6)
     p := some_point(false)
     assert @same(p?.x) == None
     assert @text(p?.plus(1)) == "p?.plus(1)"
+}
 
-test fn coalesce():
+test fn coalesce() {
     assert @q_coalesce(some_point(false)?.x) == 9
     n: int? = ?4
     assert @same(n ?? 1) == 4
     assert @text(n ?? 1) == "n ?? 1"
+}
 
-test fn closure():
+test fn closure() {
     assert @q_closure(4)(1, 2) == 7
     a := 5
     assert @same(fn(x: int) -> int: x + a)(1) == 6
     assert @text(fn(x: int) -> int: x + a) == "fn(x: int) -> int: x + a"
+}
 
-test fn pass_body():
+test fn pass_body() {
     @q_pass()()
-    assert @text(fn(): pass) == "fn(): pass"
+    assert @text(fn() {}) == "fn() {{}}"
+}
 
-test fn if_else():
+test fn if_else() {
     assert [@q_if_else(9), @q_if_else(3), @q_if_else(1)] == ["big", "mid", "small"]
     a := 1
     assert @same(if a == 1: "y" else: "n") == "y"
     assert @text(if a == 1: "y" else: "n") == "if a == 1: \"y\" else: \"n\""
+}
 
-test fn recover_expr():
+test fn recover_expr() {
     i := 9
     assert @q_recover(1).unwrap() == 20
-    match @q_recover(i):
-        ?_: assert false
-        !_: pass
+    match @q_recover(i) {
+        ?_ { assert false }
+        !_ {}
+    }
     assert @same(recover: 4 / 2).unwrap() == 2
     assert @text(recover: 4 / 2) == "recover: 4 / 2"
+}
 
-test fn match_expr():
+test fn match_expr() {
     assert [@q_match(1)(), @q_match(7)(), @q_match(3)()] == ["one", "n7", "other"]
     assert @same(
-        fn(n: int) -> str: match n:
+        fn(n: int) -> str: match n {
             1: "one"
             _: "many"
-    )(2) == "many"
+    })(2) == "many"
+}
 
-test fn name_hole():
+test fn name_hole() {
     assert @q_name(4) == (4, "4")
+}
 
 # ----- statements ------------------------------------------------------------------------------
 
-protocol Kinds:
+protocol Kinds {
     @generated_by(derive_kinds)
     # One method per statement kind.
     fn kinds(self) -> int
+}
 
-struct Holder(Kinds):
+struct Holder(Kinds) {
     n: int
+}
 
 @macro
-fn derive_kinds(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:
+fn derive_kinds(sig: std.meta.Member, item: Item) -> List[std.meta.Member] {
     n := @quote: self.n
-    two := @quote:
+    two := @quote {
         a := $(n)
         out.push(a)
-    return @quote:
-        fn kinds(self) -> int:
+    }
+    return @quote {
+        fn kinds(self) -> int {
             t := 0
-            for i in 0..$(n):
-                if i % 2 == 0:
+            for i in 0..$(n) {
+                if i % 2 == 0 {
                     t += i
+                }
+            }
             return t
+        }
 
-        fn lets(self) -> int:
+        fn lets(self) -> int {
             a: int = $(n)
             K: const int = 2
             b, (c, _) := (a, (K, 0))
             return b * 10 + c
+        }
 
-        fn assign(self) -> List[int]:
+        fn assign(self) -> List[int] {
             xs := [0, 0]
             xs[0] = $(n)
             xs[1] += 2
             a, b := (1, 2)
             a, b = b, a
             return xs + [a, b]
+        }
 
-        fn nested(self) -> int:
-            fn inner(k: int = 3) -> int:
+        fn nested(self) -> int {
+            fn inner(k: int = 3) -> int {
                 return k + $(n)
+            }
             return inner()
+        }
 
-        fn if_stmt(self) -> str:
-            if $(n) > 100:
+        fn if_stmt(self) -> str {
+            if $(n) > 100 {
                 return "big"
-            elif $(n) > 1:
+            } elif $(n) > 1 {
                 return "mid"
-            else:
+            } else {
                 return "small"
+            }
+        }
 
-        fn while_stmt(self) -> int:
+        fn while_stmt(self) -> int {
             i := 0
-            while true:
+            while true {
                 i += 1
-                if i < 3:
+                if i < 3 {
                     continue
-                if i > $(n):
+                }
+                if i > $(n) {
                     break
+                }
+            }
             return i
+        }
 
-        fn match_stmt(self) -> str:
-            match $(n):
-                0:
+        fn match_stmt(self) -> str {
+            match $(n) {
+                0 {
                     return "zero"
-                k if k > 2:
+                }
+                k if k > 2 {
                     return "k{k}"
-                _:
-                    pass
+                }
+                _ {}
+            }
             return "rest"
+        }
 
-        fn yields(self) -> Iterator[int]:
-            for i in 0..$(n):
+        fn yields(self) -> Iterator[int] {
+            for i in 0..$(n) {
                 yield i * 2
+            }
+        }
 
-        fn defers(self) -> List[int]:
+        fn defers(self) -> List[int] {
             out: List[int] = []
-            fn run():
+            fn run() {
                 defer out.push(1)
-                defer:
+                defer {
                     out.push($(n))
+                }
                 out.push(0)
+            }
             run()
             return out
+        }
 
-        fn tasks(self) -> int:
+        fn tasks(self) -> int {
             c := Channel[int](4)
-            parallel:
+            parallel {
                 spawn c.send($(n))
-                spawn:
+                spawn {
                     c.send(1)
+                }
+            }
             total := 0
-            for _ in 0..2:
-                wait:
-                    v := c.recv():
+            for _ in 0..2 {
+                wait {
+                    v := c.recv() {
                         total += v ?? 0
+                    }
+                }
+            }
             return total
+        }
 
-        fn asserts(self) -> int:
+        fn asserts(self) -> int {
             assert $(n) > 0, "n is {$(n)}"
-            pass
             return 1
+        }
 
-        fn guard(self) -> int:
-            v := parse("x") else e:
+        fn guard(self) -> int {
+            v := parse("x") else e {
                 return $(n)
-            parse("1") else:
+            }
+            parse("1") else {
                 return 0
+            }
             return v
+        }
 
-        fn recover_block(self) -> bool:
-            r := recover:
+        fn recover_block(self) -> bool {
+            r := recover {
                 assert $(n) < 0
-            match r:
-                ?_: return false
-                !_: return true
+            }
+            match r {
+                ?_ { return false }
+                !_ { return true }
+            }
+        }
 
-        fn block_hole(self, out: List[int]) -> List[int]:
+        fn block_hole(self, out: List[int]) -> List[int] {
             $(two)
-            for _ in 0..1:
+            for _ in 0..1 {
                 $(two)
+            }
             return out
+        }
 
-        fn defaults(self, a: int, b: int = BASE + 1, ...rest: int) -> int:
+        fn defaults(self, a: int, b: int = BASE + 1, ...rest: int) -> int {
             return a + b + rest.sum()
+        }
+    }
+}
 
-test fn for_and_if_and_assign():
+test fn for_and_if_and_assign() {
     assert Holder(5).kinds() == 6
     assert Holder(5).if_stmt() == "mid"
     assert Holder(5).assign() == [5, 2, 2, 1]
+}
 
-test fn lets():
+test fn lets() {
     assert Holder(4).lets() == 42
+}
 
-test fn nested_fn():
+test fn nested_fn() {
     assert Holder(4).nested() == 7
+}
 
-test fn while_break_continue():
+test fn while_break_continue() {
     assert Holder(4).while_stmt() == 5
+}
 
-test fn match_stmt():
+test fn match_stmt() {
     assert [Holder(0).match_stmt(), Holder(3).match_stmt(), Holder(1).match_stmt()] == ["zero", "k3", "rest"]
+}
 
-test fn yield_stmt():
+test fn yield_stmt() {
     assert [n for n in Holder(3).yields()] == [0, 2, 4]
+}
 
-test fn defer_stmt():
+test fn defer_stmt() {
     assert Holder(3).defers() == [0, 3, 1]
+}
 
-test fn parallel_spawn_wait():
+test fn parallel_spawn_wait() {
     assert Holder(3).tasks() == 4
+}
 
-test fn assert_and_pass():
+test fn assert_and_pass() {
     assert Holder(3).asserts() == 1
+}
 
-test fn else_guard():
+test fn else_guard() {
     assert Holder(3).guard() == 3
+}
 
-test fn recover_block():
+test fn recover_block() {
     assert Holder(3).recover_block()
+}
 
-test fn a_statement_hole_holds_a_block():
+test fn a_statement_hole_holds_a_block() {
     assert Holder(3).block_hole([]) == [3, 3]
+}
 
-test fn a_quoted_member_has_defaults_and_a_variadic_parameter():
+test fn a_quoted_member_has_defaults_and_a_variadic_parameter() {
     assert Holder(3).defaults(1) == 12
     assert Holder(3).defaults(1, 2, 3, 4) == 10
+}
 
 # Every statement in one closure: a macro argument, and a field default.
-test fn statements_in_an_argument():
+test fn statements_in_an_argument() {
     f := @same(
-        fn(n: int) -> int:
+        fn(n: int) -> int {
             t: int = 0
-            for i in 0..n:
-                if i == 1:
+            for i in 0..n {
+                if i == 1 {
                     continue
+                }
                 t += i
-            while true:
+            }
+            while true {
                 break
-            match t:
-                0: pass
-                _: assert t > 0
-            fn twice(k: int) -> int:
+            }
+            match t {
+                0 {}
+                _ { assert t > 0 }
+            }
+            fn twice(k: int) -> int {
                 return k * 2
-            v := parse("7") else e:
+            }
+            v := parse("7") else e {
                 return 0
+            }
             return twice(t) + v
-    )
+    })
     assert f(4) == 17
+}
 
 # ----- field defaults --------------------------------------------------------------------------
 
-protocol Defaulted:
+protocol Defaulted {
     @generated_by(derive_defaults)
     # The text of each field's default.
     fn texts() -> List[str]
     @generated_by(derive_defaults)
     # A value built from copies of the defaults.
     fn copy() -> Self
+}
 
-struct Defaults(Defaulted):
+struct Defaults(Defaulted) {
     interp: str = "b{BASE}"
     raw: bytes = b"\x00"
     comp: List[int] = [x * x for x in 0..3]
@@ -474,64 +592,80 @@ struct Defaults(Defaulted):
     coalesce: int = some_point(false)?.x ?? 8
     cond: str = if BASE > 1: "y" else: "n"
     caught: int! = recover: 4 / 2
+}
 
 # A default that is a function.
-struct Hooks(Defaulted):
+struct Hooks(Defaulted) {
     inline: fn(int) -> int = fn(n: int) -> int: n + BASE
-    block: fn(int) -> int = fn(n: int) -> int:
+    block: fn(int) -> int = fn(n: int) -> int {
         t := 0
-        for i in 0..n:
+        for i in 0..n {
             t += i
+        }
         return t
+    }
+}
 
 @macro
-fn derive_defaults(sig: std.meta.Member, item: Item) -> std.meta.Expr:
-    match item:
-        Item.Struct(s):
+fn derive_defaults(sig: std.meta.Member, item: Item) -> std.meta.Expr {
+    match item {
+        Item.Struct(s) {
             texts: List[std.meta.Expr] = []
             values: List[std.meta.Expr] = []
-            for f in s.fields:
-                match f.default:
-                    ?e:
+            for f in s.fields {
+                match f.default {
+                    ?e {
                         texts.push(std.meta.Expr(e.span, std.meta.ExprKind.Str(e.to_source())))
                         values.push(e)
-                    None: pass
-            if sig.name == "texts":
+                    }
+                    None {}
+                }
+            }
+            if sig.name == "texts" {
                 return @quote: [$(texts...)]
+            }
             return @quote: $(std.meta.ident(s.name))($(values...))
-        Item.Enum(e):
+        }
+        Item.Enum(e) {
             return std.meta.compile_error("a struct only", e.span)
+        }
+    }
+}
 
-test fn a_default_of_any_kind_is_copied():
+test fn a_default_of_any_kind_is_copied() {
     d := Defaults.copy()
     assert (d.interp, d.raw, d.comp, d.set) == ("b10", b"\x00", [0, 1, 4], {1, 2})
     assert (d.named, d.typed, d.cmp, [n for n in d.range]) == (3, 2, true, [0, 1, 2])
     assert (d.chain, d.coalesce, d.cond, d.caught.unwrap()) == (?3, 8, "y", 2)
     h := Hooks.copy()
     assert ((h.inline)(1), (h.block)(4)) == (11, 6)
+}
 
-test fn a_defaults_text_is_the_text_as_written():
+test fn a_defaults_text_is_the_text_as_written() {
     texts := Defaults.texts()
     assert texts[0] == "\"b{{BASE}}\""
     assert texts[2..6] == [
         "[x * x for x in 0..3]", "{{1, 2}}", "sum_of(1, b=2)", "pick[int](1, 2)"
     ]
-    assert Hooks.texts()[1].ends_with("return t")
+    assert Hooks.texts()[1].ends_with("return t\n    }}")
+}
 
 # `std.codec` copies a default into the `read` it generates: any code, a macro call too.
-struct Stored(Schema):
+struct Stored(Schema) {
     squares: List[int] = [x * x for x in 0..3]
     label: str = "n{BASE}"
     twice: int = @same((fn(n: int) -> int: n * 2)(BASE))
+}
 
-test fn a_schema_type_may_have_any_default():
+test fn a_schema_type_may_have_any_default() {
     read := json.decode[Stored]("{{\"label\": \"a\"}}").unwrap()
     assert (read.squares, read.label, read.twice) == ([0, 1, 4], "a", 20)
     assert json.decode[Stored]("{{}}").unwrap() == Stored()
+}
 
 # ----- the text of a quote ---------------------------------------------------------------------
 
-test fn a_quotes_text_holds_the_text_of_its_holes():
+test fn a_quotes_text_holds_the_text_of_its_holes() {
     e := @quote: a + b
     c := @quote: c
     xs := [e, c]
@@ -548,72 +682,94 @@ test fn a_quotes_text_holds_the_text_of_its_holes():
     assert q5.to_source() == "(x ?? y).z"
     q6 := @quote: (x ?? y).z
     assert q6.to_source() == "(x ?? y).z"
+}
 
-test fn a_quoted_statements_text_is_the_statement():
-    m := @quote:
-        fn go() -> int:
-            for i in xs:
+test fn a_quoted_statements_text_is_the_statement() {
+    m := @quote {
+        fn go() -> int {
+            for i in xs {
                 t += i
+            }
             return t
-    assert m.to_source() == "fn go() -> int: {{for i in xs:\n    t += i; return t}}"
+        }
+    }
+    assert m.to_source() == "fn go() -> int {{for i in xs {{\n    t += i\n}}; return t}}"
+}
 
 # ----- one quote, many call sites --------------------------------------------------------------
 
-protocol Named:
+protocol Named {
     fn fresh() -> Self
     fn tag(self) -> str
+}
 
-struct Cat(Named):
+struct Cat(Named) {
     n: int
-    fn fresh() -> Cat:
+    fn fresh() -> Cat {
         return Cat(1)
-    fn tag(self) -> str:
+    }
+    fn tag(self) -> str {
         return "cat{self.n}"
+    }
+}
 
-struct Dog(Named):
+struct Dog(Named) {
     n: str
-    fn fresh() -> Dog:
+    fn fresh() -> Dog {
         return Dog("d")
-    fn tag(self) -> str:
+    }
+    fn tag(self) -> str {
         return "dog{self.n}"
+    }
+}
 
-fn another[T: Named](v: T) -> T:
+fn another[T: Named](v: T) -> T {
     return T.fresh()
+}
 
-struct Box[T]:
+struct Box[T] {
     v: T
+}
 
 @macro
-fn mixed(carrier: std.meta.Expr, fallback: std.meta.Expr, value: std.meta.Expr) -> std.meta.Expr:
+fn mixed(carrier: std.meta.Expr, fallback: std.meta.Expr, value: std.meta.Expr) -> std.meta.Expr {
     return @quote: (
         $(carrier) ?? $(fallback), another($(value)).tag(), "{another($(value)).tag()}!",
         (fn() -> str: another($(value)).tag())(), Box($(value)).v.tag()
     )
+}
 
 @macro
-fn field_of(e: std.meta.Expr) -> std.meta.Expr:
+fn field_of(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: (fn() -> int!: ?($(e)?.x + 1))()
+}
 
 @macro
-fn chained(e: std.meta.Expr) -> std.meta.Expr:
+fn chained(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: $(e)?.x
+}
 
-fn point_or(ok: bool) -> Point!:
-    if ok:
+fn point_or(ok: bool) -> Point! {
+    if ok {
         return ?Point(6)
+    }
     return !"no point"
+}
 
-fn both(ok: bool) -> int!:
+fn both(ok: bool) -> int! {
     a := @chained(some_point(true)) ?? 0
     b := @chained(point_or(ok))
     return ?(a * 10 + b)
+}
 
-test fn two_calls_with_other_types_do_not_share_a_decision():
+test fn two_calls_with_other_types_do_not_share_a_decision() {
     none: int? = None
     failed: str! = !"bad"
     assert @mixed(none, 1, Cat(5)) == (1, "cat1", "cat1!", "cat1", "cat5")
     assert @mixed(failed, "f", Dog("e")) == ("f", "dogd", "dogd!", "dogd", "doge")
     assert both(true).unwrap() == 36
-    match both(false):
-        ?_: assert false
-        !_: pass
+    match both(false) {
+        ?_ { assert false }
+        !_ {}
+    }
+}

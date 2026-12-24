@@ -1,14 +1,16 @@
-# rule: valueExpr, blockLambda, value
-fn f(y: int = 2, x: int = match 1:
+# rule: valueExpr, closure, value
+fn f(y: int = 2, x: int = match 1 {
         1: 5
-        _: 6) -> int:
+        _: 6 }) -> int {
     return x + y
-fn app(g: fn(int) -> int) -> int:
+}
+fn app(g: fn(int) -> int) -> int {
     return g(1)
+}
 print(f())
-print(app(fn(z): match z:
+print(app(fn(z): match z {
     1: 5
     _: 6
-))
+}))
 m := {"a":
     1}

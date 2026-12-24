@@ -2,11 +2,13 @@
 # N-tasks-over-one-`Shared` genuinely shares (crosses by reference), unlike a plain captured local.
 import Shared from std.concurrency
 
-fn main():
+fn main() {
     c := Shared(0)
-    parallel:
+    parallel {
         spawn: c.update(fn(v: int) -> int: v + 1)
         spawn: c.update(fn(v: int) -> int: v + 1)
+    }
     print(c.get())              # 2
+}
 
 main()

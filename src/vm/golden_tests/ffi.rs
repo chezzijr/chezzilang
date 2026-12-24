@@ -11,9 +11,10 @@ fn a_c_fn_that_writes_through_a_str_arg_does_not_poison_the_retained_buffer() {
     // the mutated ones -- `retained_lookup` restores the buffer on a mismatch.
     let src = [
         "import std.ffi\nimport ptr from std.ffi",
-        "extern \"libc\":",
+        "extern \"libc\" {",
         "    fn strtok(s: str, d: str) -> ptr",
         "    fn strlen(s: str) -> int",
+        "}",
         "p := strtok(\"uv,wx\", \",\")",
         "print(ffi.load_str(p))",
         "print(strlen(\"uv,wx\"))",
@@ -40,18 +41,21 @@ fn faulting_callback_is_invoked_only_once_per_extern_call() {
     // number of comparisons `qsort` performs (15 for this 10-element input), not 1.
     let src = [
         "import std.ffi\nimport ptr from std.ffi",
-        "extern \"libc\":",
+        "extern \"libc\" {",
         "    fn qsort(base: ptr, n: int, size: int, cmp: fn(ptr, ptr) -> int)",
+        "}",
         "count := 0",
-        "fn cmp(a: ptr, b: ptr) -> int:",
+        "fn cmp(a: ptr, b: ptr) -> int {",
         "    count += 1",
         "    return 1 / 0",
+        "}",
         "data := [5, 2, 9, 1, 7, 3, 8, 4, 6, 0]",
         "n := data.len()",
         "buf := ffi.alloc(n * 8)",
         "defer ffi.free(buf)",
-        "for i in 0..n:",
+        "for i in 0..n {",
         "    ffi.store_int64_at(buf, i * 8, data[i])",
+        "}",
         "r := recover: qsort(buf, n, 8, cmp)",
         "print(count)",
         "print(r)",
@@ -77,7 +81,7 @@ fn str_arg_backing_cstring_must_outlive_a_ptr_returned_into_it() {
     // The corrupted content is heap-layout-dependent (varies run to run, confirmed non-`" world"`
     // over 10+ runs), so this asserts against the CORRECT value with a fixed custom message
     // rather than the (unstable) garbage `Cffi::call` currently produces.
-    let src = "import std.ffi\nimport int32 from std.ffi\nextern \"libc\":\n    fn strchr(s: str, c: int32) -> ffi.ptr\np := strchr(\"hello world\", 32)\nprint(ffi.load_str(p))\n";
+    let src = "import std.ffi\nimport int32 from std.ffi\nextern \"libc\" {\n    fn strchr(s: str, c: int32) -> ffi.ptr\n}\np := strchr(\"hello world\", 32)\nprint(ffi.load_str(p))\n";
     let entry = write_deref_chz(src);
     let (out, _e, res, _) = crate::vm::run_file(&entry);
     let _ = std::fs::remove_file(&entry);
@@ -96,18 +100,21 @@ fn first_callback_fault_is_the_one_reraised() {
     // error (`count` grows every call), so the re-raised message pins down which invocation won.
     let src = [
         "import std.ffi\nimport ptr from std.ffi",
-        "extern \"libc\":",
+        "extern \"libc\" {",
         "    fn qsort(base: ptr, n: int, size: int, cmp: fn(ptr, ptr) -> int)",
+        "}",
         "count := 0",
-        "fn cmp(a: ptr, b: ptr) -> int:",
+        "fn cmp(a: ptr, b: ptr) -> int {",
         "    count += 1",
         "    return [1][count + 4]",
+        "}",
         "data := [5, 2, 9, 1, 7, 3, 8, 4, 6, 0]",
         "n := data.len()",
         "buf := ffi.alloc(n * 8)",
         "defer ffi.free(buf)",
-        "for i in 0..n:",
+        "for i in 0..n {",
         "    ffi.store_int64_at(buf, i * 8, data[i])",
+        "}",
         "r := recover: qsort(buf, n, 8, cmp)",
         "print(r)",
         "",
@@ -131,9 +138,10 @@ fn ptr_returned_into_a_str_arg_survives_a_later_extern_call() {
     let src = [
         "import std.ffi\nimport ptr from std.ffi",
         "import int32 from std.ffi",
-        "extern \"libc\":",
+        "extern \"libc\" {",
         "    fn strchr(s: str, c: int32) -> ptr",
         "    fn strlen(s: str) -> int",
+        "}",
         "p := strchr(\"ticket 060 alpha beta\", 32)",
         "print(strlen(\"a fresh allocation to churn the heap after the call\") > 0)",
         "print(strlen(\"and a second one, longer than the first by some margin\") > 0)",
@@ -158,8 +166,9 @@ fn interior_ptr_written_into_a_ptr_out_param_survives_the_call() {
     let src = [
         "import std.ffi\nimport ptr from std.ffi",
         "import int32 from std.ffi",
-        "extern \"libc\":",
+        "extern \"libc\" {",
         "    fn strtol(s: str, endptr: ptr, base: int32) -> int",
+        "}",
         "buf := ffi.alloc(8)",
         "defer ffi.free(buf)",
         "r := strtol(\"  -0x1fzz\", buf, 16)",
@@ -184,7 +193,7 @@ fn callback_int_runs() {
     // `apply(10, n => n*n) == 10*10 + 1`, against the known-correct output.
     let so = build_callback_so();
     let src = format!(
-        "extern \"{}\":\n    fn apply(x: int, f: fn(int) -> int) -> int\n\nprint(apply(10, fn(n: int) -> int: n * n))\n",
+        "extern \"{}\" {{\n    fn apply(x: int, f: fn(int) -> int) -> int\n}}\n\nprint(apply(10, fn(n: int) -> int: n * n))\n",
         so.to_str().unwrap()
     );
     let out = crate::vm::run_capture(&src).expect("run");
@@ -197,7 +206,7 @@ fn callback_void_return_runs() {
     // callback shape (foreach/twalk-style). `each(3, show)` prints "0", "1", "2".
     let so = build_callback_so();
     let src = format!(
-        "extern \"{}\":\n    fn each(n: int, f: fn(int) -> None)\n\nfn show(i: int):\n    print(i)\n\neach(3, show)\n",
+        "extern \"{}\" {{\n    fn each(n: int, f: fn(int) -> None)\n}}\n\nfn show(i: int) {{\n    print(i)\n}}\n\neach(3, show)\n",
         so.to_str().unwrap()
     );
     let out = crate::vm::run_capture(&src).expect("run");
@@ -211,7 +220,7 @@ fn callback_str_param_receives_copied_text() {
     // non-UTF-8 C strings fault before the callback runs; C observes the zeroed result (0).
     let so = build_callback_so();
     let src = format!(
-        "extern \"{}\":\n    fn apply_s(s: str, f: fn(str) -> int) -> int\n    fn apply_null_s(f: fn(str) -> int) -> int\n    fn apply_bad_utf8_s(f: fn(str) -> int) -> int\n    fn last_str_cb_ret() -> int\n\nfn show_cb(s: str) -> int:\n    print(s)\n    return s.len()\n\nprint(apply_s(\"hello\", show_cb))\nr1 := recover: apply_null_s(show_cb)\nprint(r1)\nprint(last_str_cb_ret())\nr2 := recover: apply_bad_utf8_s(show_cb)\nprint(r2)\nprint(last_str_cb_ret())\n",
+        "extern \"{}\" {{\n    fn apply_s(s: str, f: fn(str) -> int) -> int\n    fn apply_null_s(f: fn(str) -> int) -> int\n    fn apply_bad_utf8_s(f: fn(str) -> int) -> int\n    fn last_str_cb_ret() -> int\n}}\n\nfn show_cb(s: str) -> int {{\n    print(s)\n    return s.len()\n}}\n\nprint(apply_s(\"hello\", show_cb))\nr1 := recover: apply_null_s(show_cb)\nprint(r1)\nprint(last_str_cb_ret())\nr2 := recover: apply_bad_utf8_s(show_cb)\nprint(r2)\nprint(last_str_cb_ret())\n",
         so.to_str().unwrap()
     );
     let out = crate::vm::run_capture(&src).expect("run");
@@ -225,7 +234,7 @@ fn callback_str_param_receives_copied_text() {
 fn callback_float_runs() {
     let so = build_callback_so();
     let src = format!(
-        "extern \"{}\":\n    fn applyd(x: float, f: fn(float) -> float) -> float\n\nprint(applyd(2.5, fn(n: float) -> float: n + 1.0))\n",
+        "extern \"{}\" {{\n    fn applyd(x: float, f: fn(float) -> float) -> float\n}}\n\nprint(applyd(2.5, fn(n: float) -> float: n + 1.0))\n",
         so.to_str().unwrap()
     );
     let out = crate::vm::run_capture(&src).expect("run");
@@ -238,7 +247,7 @@ fn callback_repeated_calls_with_one_closure_keep_working() {
     // call must disarm and re-arm cleanly and still run the Chezzi body.
     let so = build_callback_so();
     let src = format!(
-        "extern \"{}\":\n    fn apply(x: int, f: fn(int) -> int) -> int\n\nk := 5\nc := fn(n: int) -> int: n + k\nprint(apply(10, c))\nprint(apply(20, c))\n",
+        "extern \"{}\" {{\n    fn apply(x: int, f: fn(int) -> int) -> int\n}}\n\nk := 5\nc := fn(n: int) -> int: n + k\nprint(apply(10, c))\nprint(apply(20, c))\n",
         so.to_str().unwrap()
     );
     let out = crate::vm::run_capture(&src).expect("run");
@@ -252,7 +261,7 @@ fn callback_closures_with_distinct_captures_stay_wired_to_their_own_capture() {
     // closure wired to its own captured cell.
     let so = build_callback_so();
     let src = format!(
-        "extern \"{}\":\n    fn apply(x: int, f: fn(int) -> int) -> int\n\nfn make(start: int) -> fn(int) -> int:\n    n := start\n    return fn(x: int) -> int:\n        n += 1\n        return x + n\n\na := make(10)\nb := make(100)\nprint(apply(0, a))\nprint(apply(0, b))\nprint(apply(0, a))\nprint(apply(0, b))\n",
+        "extern \"{}\" {{\n    fn apply(x: int, f: fn(int) -> int) -> int\n}}\n\nfn make(start: int) -> fn(int) -> int {{\n    n := start\n    return fn(x: int) -> int {{\n        n += 1\n        return x + n\n    }}\n}}\n\na := make(10)\nb := make(100)\nprint(apply(0, a))\nprint(apply(0, b))\nprint(apply(0, a))\nprint(apply(0, b))\n",
         so.to_str().unwrap()
     );
     let out = crate::vm::run_capture(&src).expect("run");
@@ -280,7 +289,7 @@ fn ffi_deref_load_runs() {
     let so = build_callback_so();
     let src = format!(
         "import std.ffi\nimport ptr from std.ffi\n\
-extern \"{}\":\n    fn mkrec() -> ffi.ptr\n\n\
+extern \"{}\" {{\n    fn mkrec() -> ffi.ptr\n}}\n\n\
 p := mkrec()\n\
 print(ffi.load_int32_at(p, 0))\n\
 print(ffi.load_int64_at(p, 8))\n\
@@ -301,7 +310,7 @@ fn ffi_deref_store_then_load_runs() {
     let so = build_callback_so();
     let src = format!(
         "import std.ffi\nimport ptr from std.ffi\n\
-extern \"{}\":\n    fn mkrec() -> ffi.ptr\n\n\
+extern \"{}\" {{\n    fn mkrec() -> ffi.ptr\n}}\n\n\
 p := mkrec()\n\
 ffi.store_int32_at(p, 0, 99)\n\
 ffi.store_float_at(p, 16, 1.5)\n\
@@ -327,7 +336,7 @@ fn ffi_deref_runs() {
     let so = build_callback_so();
     let src = format!(
         "import std.ffi\nimport ptr from std.ffi\n\
-extern \"{}\":\n    fn mkrec() -> ffi.ptr\n\n\
+extern \"{}\" {{\n    fn mkrec() -> ffi.ptr\n}}\n\n\
 p := mkrec()\n\
 print(ffi.load_int32_at(p, 0))\n",
         so.to_str().unwrap()
@@ -349,10 +358,12 @@ fn ffi_alloc_fill_read_runs() {
         "import std.ffi\nimport ptr from std.ffi\n",
         "data := [10, 20, 30, 40]\n",
         "p := ffi.alloc(data.len() * 8)\n",
-        "for i in 0..data.len():\n",
+        "for i in 0..data.len() {\n",
         "    ffi.store_int64_at(p, i * 8, data[i])\n",
-        "for i in 0..data.len():\n",
+        "}\n",
+        "for i in 0..data.len() {\n",
         "    print(ffi.load_int64_at(p, i * 8))\n",
+        "}\n",
         "ffi.free(p)\n",
     );
     let entry = write_deref_chz(src);
@@ -369,8 +380,9 @@ fn ffi_alloc_zeroed_runs() {
     let src = concat!(
         "import std.ffi\nimport ptr from std.ffi\n",
         "p := ffi.alloc_zeroed(32)\n",
-        "for i in 0..4:\n",
+        "for i in 0..4 {\n",
         "    print(ffi.load_int64_at(p, i * 8))\n",
+        "}\n",
         "ffi.free(p)\n",
     );
     let entry = write_deref_chz(src);
@@ -389,22 +401,25 @@ fn ffi_alloc_zeroed_runs() {
 fn pinned_callback_runs_during_a_later_extern_call() {
     let src = r#"import std.ffi
 
-extern "libc":
+extern "libc" {
     fn signal(sig: int, h: fn(int) -> int) -> ffi.ptr
     fn raise(sig: int) -> int
+}
 
-fn main():
+fn main() {
     count := 0
     label := "pinned-handler"
-    handler := fn(sig: int) -> int:
+    handler := fn(sig: int) -> int {
         count += 1
         print("{label} {sig} {count}")
         return 0
+    }
     h := ffi.pin(handler)
     signal(10, h)
     r := raise(10)
     print("raise={r} count={count}")
     ffi.unpin(h)
+}
 main()
 "#;
     let entry = write_deref_chz(src);
@@ -424,26 +439,30 @@ main()
 fn pinned_callback_captured_str_survives_gc_stress() {
     let src = r#"import std.ffi
 
-extern "libc":
+extern "libc" {
     fn signal(sig: int, h: fn(int) -> int) -> ffi.ptr
     fn raise(sig: int) -> int
+}
 
-fn main():
+fn main() {
     label := "pinned-gc"
     counter := 0
-    handler := fn(sig: int) -> int:
+    handler := fn(sig: int) -> int {
         counter += 1
         acc := 0
-        for i in 0..64:
+        for i in 0..64 {
             xs := [i, i + 1, i + 2]
             acc += xs.len()
+        }
         print("{label} {sig} {counter} {acc}")
         return 0
+    }
     h := ffi.pin(handler)
     signal(10, h)
     r := raise(10)
     print("{r} {counter}")
     ffi.unpin(h)
+}
 main()
 "#;
     let entry = write_deref_chz(src);
@@ -462,13 +481,14 @@ main()
 fn ffi_pin_double_and_unknown_unpin_are_recoverable() {
     let src = r#"import std.ffi
 
-fn main():
+fn main() {
     h := ffi.pin(fn(x: int) -> int: x)
     r1 := recover: ffi.pin(h)
     print(r1)
     ffi.unpin(h)
     r2 := recover: ffi.unpin(h)
     print(r2)
+}
 main()
 "#;
     let entry = write_deref_chz(src);

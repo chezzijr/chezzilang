@@ -1,6 +1,7 @@
 import timer from std.time
 
-fn main():
+fn main() {
     t := timer(20)
     print(t.recv())
+}
 main()

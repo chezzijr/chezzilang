@@ -1,12 +1,9 @@
-# rule: passStmt
-fn f():
-    pass
+# rule: braces
+fn f() {}
 
-fn main():
+fn main() {
     f()
-    if true:
-        pass
-    for i in 0..3:
-        pass
-    while false:
-        pass
+    if true {}
+    for i in 0..3 {}
+    while false {}
+}

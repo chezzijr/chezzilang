@@ -56,7 +56,7 @@ const ROOTS: [(&str, &str, &str, &str, &str); 6] = [
         "S",
         "S([0])",
         "buf.xs = [1]",
-        "struct S(Error):\n    xs: List[int]\n    fn error(self) -> str:\n        return \"e\"\n",
+        "struct S(Error) {\n    xs: List[int]\n    fn error(self) -> str {\n        return \"e\"\n    }\n}\n",
     ),
 ];
 
@@ -69,7 +69,7 @@ const FORMS: [(&str, &str, &str, &str); 13] = [
     ("list", "@[[?buf]]@", "List[$T?]", ""),
     ("tuple", "@[(?buf, 1)]@", "($T?, int)", ""),
     ("map", "@[{0: ?buf}]@", "Map[int, $T?]", ""),
-    ("ctor", "@[W(?buf)]@", "W", "struct W:\n    o: $T?\n"),
+    ("ctor", "@[W(?buf)]@", "W", "struct W {\n    o: $T?\n}\n"),
     (
         "ifelse",
         "c := true\nv: $T? = if c: ?buf else: None\n@[v]@",
@@ -78,14 +78,14 @@ const FORMS: [(&str, &str, &str, &str); 13] = [
     ),
     (
         "matchstmt",
-        "match ?buf:\n    ?b: @[b]@\n    None: pass",
+        "match ?buf {\n    ?b { @[b]@ }\n    None {}\n}",
         "$T",
         "",
     ),
     ("coalesce", "@[(?buf) ?? $I]@", "$T", ""),
     (
         "elseguard",
-        "v := ?buf else:\n    panic(\"none\")\n@[v]@",
+        "v := ?buf else {\n    panic(\"none\")\n}\n@[v]@",
         "$T",
         "",
     ),
@@ -93,7 +93,7 @@ const FORMS: [(&str, &str, &str, &str); 13] = [
         "unw",
         "@[unw(?buf)]@",
         "$T?",
-        "fn unw(o: $T?) -> $T?:\n    return o\n",
+        "fn unw(o: $T?) -> $T? {\n    return o\n}\n",
     ),
     ("recover", "v := recover: ?buf\n@[v]@", "$T?!", ""),
 ];
@@ -103,14 +103,17 @@ const FORMS: [(&str, &str, &str, &str); 13] = [
 const ROUTES: [&str; 5] = ["yield", "store", "arg", "ret", "cstore"];
 
 const CROSSINGS: [(&str, &str); 3] = [
-    ("spawn_arg", "    parallel:\n        spawn resume(it)\n"),
+    (
+        "spawn_arg",
+        "    parallel {\n        spawn resume(it)\n    }\n",
+    ),
     (
         "spawn_block",
-        "    parallel:\n        spawn:\n            _ := it.next()\n",
+        "    parallel {\n        spawn {\n            _ := it.next()\n        }\n    }\n",
     ),
     (
         "executor",
-        "    ex := Executor.new(1)\n    t := ex.submit(fn(_): resume(it))\n    ex.shutdown()\n    match t.get():\n        ?_: pass\n        !e: panic(e.error())\n",
+        "    ex := Executor.new(1)\n    t := ex.submit(fn(_): resume(it))\n    ex.shutdown()\n    match t.get() {\n        ?_ {}\n        !e: panic(e.error())\n    }\n",
     ),
 ];
 
@@ -136,13 +139,13 @@ fn program(
     let leak = body.replace("@[", open).replace("]@", close);
     let in_callee = leak.replace("buf", "b");
     let mut src = format!(
-        "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport Iterator from std.iter\n{rdecl}{fdecl}struct H:\n    o: List[{y}]\n"
+        "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport Iterator from std.iter\n{rdecl}{fdecl}struct H {{\n    o: List[{y}]\n}}\n"
     );
-    let int_gen = format!("fn gen(h: H) -> Iterator[int]:\n    buf := {init}\n");
+    let int_gen = format!("fn gen(h: H) -> Iterator[int] {{\n    buf := {init}\n");
     let (ity, tail) = match route {
         "yield" => {
             src += &format!(
-                "fn gen(h: H) -> Iterator[{y}]:\n    buf := {init}\n{}",
+                "fn gen(h: H) -> Iterator[{y}] {{\n    buf := {init}\n{}",
                 ind(&leak)
             );
             (y.clone(), ind(&leak))
@@ -153,37 +156,37 @@ fn program(
         }
         "arg" => {
             src += &format!(
-                "fn keep(v: {y}, h: H):\n    h.o = [v]\n{int_gen}{}    yield 0\n",
+                "fn keep(v: {y}, h: H) {{\n    h.o = [v]\n}}\n{int_gen}{}    yield 0\n",
                 ind(&leak)
             );
             ("int".to_string(), "    yield 0\n".to_string())
         }
         "ret" => {
             // A `match` or an `else:` guard leaves a path with no `return`.
-            let end = if body.contains("match") || body.contains("else:\n") {
+            let end = if body.contains("match") || body.contains("else {\n") {
                 "    panic(\"unreachable\")\n"
             } else {
                 ""
             };
-            src += &format!("fn leak(b: {ty}) -> {y}:\n{}{end}", ind(&in_callee));
+            src += &format!("fn leak(b: {ty}) -> {y} {{\n{}{end}}}\n", ind(&in_callee));
             src += &format!(
-                "fn gen(h: H) -> Iterator[{y}]:\n    buf := {init}\n    yield leak(buf)\n"
+                "fn gen(h: H) -> Iterator[{y}] {{\n    buf := {init}\n    yield leak(buf)\n"
             );
             (y.clone(), "    yield leak(buf)\n".to_string())
         }
         _ => {
             src += &format!(
-                "fn put(b: {ty}, h: H):\n{}{int_gen}    put(buf, h)\n    yield 0\n",
+                "fn put(b: {ty}, h: H) {{\n{}}}\n{int_gen}    put(buf, h)\n    yield 0\n",
                 ind(&in_callee)
             );
             ("int".to_string(), "    yield 0\n".to_string())
         }
     };
-    src += &format!("    {write}\n    print(\"task wrote\")\n{tail}");
-    src += &format!("fn resume(it: Iterator[{ity}]):\n    _ := it.next()\n");
-    src += "fn main():\n    h := H([])\n    it := gen(h)\n    seen := it.next()\n";
+    src += &format!("    {write}\n    print(\"task wrote\")\n{tail}}}\n");
+    src += &format!("fn resume(it: Iterator[{ity}]) {{\n    _ := it.next()\n}}\n");
+    src += "fn main() {\n    h := H([])\n    it := gen(h)\n    seen := it.next()\n";
     src += crossing;
-    src += "    print(\"parent sees\", seen, h.o)\nmain()\n";
+    src += "    print(\"parent sees\", seen, h.o)\n}\nmain()\n";
     src
 }
 
@@ -252,7 +255,7 @@ const FRESH_OPERATORS: [(&str, &str, &str, &str); 9] = [
 fn fresh_operator_operands_keep_the_slot_writable() {
     for (i, (e, y, init, write)) in FRESH_OPERATORS.into_iter().enumerate() {
         let src = format!(
-            "import Iterator from std.iter\nfn gen() -> Iterator[{y}]:\n    buf := {init}\n    yield {e}\n    {write}\n    print(\"task wrote\")\n    yield {e}\nfn resume(it: Iterator[{y}]):\n    _ := it.next()\nfn main():\n    it := gen()\n    seen := it.next()\n    parallel:\n        spawn resume(it)\n    print(\"parent sees\", seen)\nmain()\n"
+            "import Iterator from std.iter\nfn gen() -> Iterator[{y}] {{\n    buf := {init}\n    yield {e}\n    {write}\n    print(\"task wrote\")\n    yield {e}\n}}\nfn resume(it: Iterator[{y}]) {{\n    _ := it.next()\n}}\nfn main() {{\n    it := gen()\n    seen := it.next()\n    parallel {{\n        spawn resume(it)\n    }}\n    print(\"parent sees\", seen)\n}}\nmain()\n"
         );
         for t in THREADS {
             let (code, out, err) = run(&format!("c{i}"), &src, t);

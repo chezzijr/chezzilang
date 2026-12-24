@@ -18,62 +18,74 @@ import std.math
 # ---- sorting -------------------------------------------------------------------------------------
 
 # Merge two already-sorted lists into one sorted list.
-fn merge(a: List[int], b: List[int]) -> List[int]:
+fn merge(a: List[int], b: List[int]) -> List[int] {
     out: List[int] = []
     i := 0
     j := 0
-    while i < a.len() and j < b.len():
-        if a[i] <= b[j]:
+    while i < a.len() and j < b.len() {
+        if a[i] <= b[j] {
             out.push(a[i])
             i += 1
-        else:
+        } else {
             out.push(b[j])
             j += 1
-    while i < a.len():
+        }
+    }
+    while i < a.len() {
         out.push(a[i])
         i += 1
-    while j < b.len():
+    }
+    while j < b.len() {
         out.push(b[j])
         j += 1
+    }
     return out
+}
 
 # Recursive merge sort: splits in half, sorts each, merges. Returns a new list.
-fn sort(xs: List[int]) -> List[int]:
+fn sort(xs: List[int]) -> List[int] {
     n := xs.len()
-    if n <= 1:
+    if n <= 1 {
         return xs
+    }
     mid := n / 2
     left: List[int] = []
     right: List[int] = []
     i := 0
-    for x in xs:
-        if i < mid:
+    for x in xs {
+        if i < mid {
             left.push(x)
-        else:
+        } else {
             right.push(x)
+        }
         i += 1
+    }
     return merge(sort(left), sort(right))
+}
 
 # ---- search --------------------------------------------------------------------------------------
 
 # Binary search over a sorted list. Returns ?index if present, else None.
-fn bsearch(xs: List[int], target: int) -> int?:
+fn bsearch(xs: List[int], target: int) -> int? {
     lo := 0
     hi := xs.len() - 1
-    while lo <= hi:
+    while lo <= hi {
         mid := (lo + hi) / 2
         v := xs[mid]
-        if v == target:
+        if v == target {
             return ?mid
-        elif v < target:
+        } elif v < target {
             lo = mid + 1
-        else:
+        } else {
             hi = mid - 1
+        }
+    }
     return None
+}
 
 # ---- statistics ----------------------------------------------------------------------------------
 
-struct Stats:
+struct Stats {
     count: int
     sum: int
     min: int
@@ -81,43 +93,53 @@ struct Stats:
     mean: float
     stddev: float
 
-    fn line(self) -> str:
+    fn line(self) -> str {
         return "count={self.count} sum={self.sum} min={self.min} max={self.max}"
+    }
+}
 
-fn analyze(xs: List[int]) -> Stats:
+fn analyze(xs: List[int]) -> Stats {
     n := xs.len()
     total := 0
     lo := xs[0]
     hi := xs[0]
-    for x in xs:
+    for x in xs {
         total += x
-        if x < lo:
+        if x < lo {
             lo = x
-        if x > hi:
+        }
+        if x > hi {
             hi = x
+        }
+    }
     mean := total.to_float() / n.to_float()
     acc := 0.0
-    for x in xs:
+    for x in xs {
         d := x.to_float() - mean
         acc += d * d
+    }
     sd := math.sqrt(acc / n.to_float())
     return Stats(n, total, lo, hi, mean, sd)
+}
 
 # ---- helpers -------------------------------------------------------------------------------------
 
-fn join_ints(xs: List[int]) -> str:
+fn join_ints(xs: List[int]) -> str {
     out := ""
     i := 0
-    for x in xs:
-        if i > 0:
+    for x in xs {
+        if i > 0 {
             out = out + ", "
+        }
         out = out + "{x}"
         i += 1
+    }
     return out
+}
 
 # ---- main ----------------------------------------------------------------------------------------
 
-fn main():
+fn main() {
     data := [42, 7, 13, 7, 99, 1, 56, 23, 7, 88, 34, 2]
     io.print("input:  " + join_ints(data))
 
@@ -129,9 +151,12 @@ fn main():
     io.print("mean={s.mean}")
     io.print("stddev={s.stddev}")
 
-    for q in [23, 50, 99, 1]:
-        match bsearch(ordered, q):
+    for q in [23, 50, 99, 1] {
+        match bsearch(ordered, q) {
             ?idx: io.print("found {q} at index {idx}")
             None:      io.print("{q} not present")
+        }
+    }
+}
 
 main()

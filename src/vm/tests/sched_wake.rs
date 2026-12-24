@@ -506,27 +506,34 @@ fn mnsched_yield_fiber_reachable_by_other_worker_without_wake() {
 #[test]
 fn d4_worksteal_cpu_and_channel_stress() {
     let src = "import Shared from std.concurrency\n\
-fn producer(ch: Channel[int], lo: int, hi: int):
+fn producer(ch: Channel[int], lo: int, hi: int) {
     acc := 0
     i := lo
-    while i < hi:
+    while i < hi {
         acc += i
         i += 1
+    }
     ch.send(acc)
+}
 
-fn consumer(ch: Channel[int], sink: Shared[int]):
+fn consumer(ch: Channel[int], sink: Shared[int]) {
     v := ch.recv() else: panic(\"ch closed\")
     sink.update(fn(x): x + v)
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
     sink := Shared(0)
-    parallel:
-        for _ in 0..500:
+    parallel {
+        for _ in 0..500 {
             spawn consumer(ch, sink)
-        for k in 0..500:
+        }
+        for k in 0..500 {
             spawn producer(ch, k * 10, k * 10 + 10)
+        }
+    }
     print(sink.get())
+}
 
 main()
 ";
@@ -555,27 +562,34 @@ main()
 #[test]
 fn d4e_pingpong_no_lost_wakeup_stress() {
     let src = "import Shared from std.concurrency\n\
-fn producer(ch: Channel[int], lo: int, hi: int):
+fn producer(ch: Channel[int], lo: int, hi: int) {
     acc := 0
     i := lo
-    while i < hi:
+    while i < hi {
         acc += i
         i += 1
+    }
     ch.send(acc)
+}
 
-fn consumer(ch: Channel[int], sink: Shared[int]):
+fn consumer(ch: Channel[int], sink: Shared[int]) {
     v := ch.recv() else: panic(\"ch closed\")
     sink.update(fn(x): x + v)
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
     sink := Shared(0)
-    parallel:
-        for _ in 0..300:
+    parallel {
+        for _ in 0..300 {
             spawn consumer(ch, sink)
-        for k in 0..300:
+        }
+        for k in 0..300 {
             spawn producer(ch, k * 10, k * 10 + 10)
+        }
+    }
     print(sink.get())
+}
 
 main()
 ";
@@ -613,29 +627,36 @@ fn d4e_wake_parked_workers_from_true_sleep() {
     let n = 200usize;
     let src = format!(
         "import Shared from std.concurrency\n\
-fn slow_producer(ch: Channel[int], n: int):
+fn slow_producer(ch: Channel[int], n: int) {{
     acc := 0
     i := 0
-    while i < 8000000:
+    while i < 8000000 {{
         acc += i
         i += 1
+    }}
     j := 0
-    while j < n:
+    while j < n {{
         ch.send(acc + j)
         j += 1
+    }}
+}}
 
-fn consumer(ch: Channel[int], sink: Shared[int]):
+fn consumer(ch: Channel[int], sink: Shared[int]) {{
     ch.recv()
     sink.update(fn(x): x + 1)
+}}
 
-fn main():
+fn main() {{
     ch := Channel[int]()
     sink := Shared(0)
-    parallel:
-        for _ in 0..{n}:
+    parallel {{
+        for _ in 0..{n} {{
             spawn consumer(ch, sink)
+        }}
         spawn slow_producer(ch, {n})
+    }}
     print(sink.get())
+}}
 
 main()
 "
@@ -673,14 +694,18 @@ fn d5_blocking_sleeps_run_concurrently_not_serialized() {
         "\
 import std.time
 
-fn sleeper():
+fn sleeper() {{
     time.sleep_ms(150)
+}}
 
-fn main():
-    parallel:
-        for _ in 0..{n}:
+fn main() {{
+    parallel {{
+        for _ in 0..{n} {{
             spawn sleeper()
+        }}
+    }}
     print(\"done\")
+}}
 
 main()
 "
@@ -730,18 +755,23 @@ fn d5_owe3_path_c_sleep_in_callback_demotes_frees_worker() {
         "\
 import std.time
 
-fn nap(x: int) -> int:
+fn nap(x: int) -> int {{
     time.sleep_ms(150)
     return x
+}}
 
-fn sleeper():
+fn sleeper() {{
     [1].map(nap)
+}}
 
-fn main():
-    parallel:
-        for _ in 0..{n}:
+fn main() {{
+    parallel {{
+        for _ in 0..{n} {{
             spawn sleeper()
+        }}
+    }}
     print(\"done\")
+}}
 
 main()
 "
@@ -778,20 +808,24 @@ fn d5_owe3_path_c_sleep_in_callback_correct() {
     let src = "import Shared from std.concurrency\n\
 import std.time
 
-fn nap(x: int) -> int:
+fn nap(x: int) -> int {
     time.sleep_ms(20)
     return x * 2
+}
 
-fn work(sink: Shared[int]):
+fn work(sink: Shared[int]) {
     ys := [1, 2, 3].map(nap)
     sink.update(fn(x): x + ys[0] + ys[1] + ys[2])
+}
 
-fn main():
+fn main() {
     sink := Shared(0)
-    parallel:
+    parallel {
         spawn work(sink)
         spawn work(sink)
+    }
     print(sink.get())
+}
 
 main()
 ";
@@ -833,43 +867,52 @@ fn d5_owe3_path_c_socket_read_in_callback_demotes() {
 import std.net
 import std.time
 
-fn read_reply(s: net.Socket) -> str!:
+fn read_reply(s: net.Socket) -> str! {
     line := s.read(64)?
     return ?line
+}
 
-fn do_client(addr: str) -> str!:
+fn do_client(addr: str) -> str! {
     sock := net.connect(addr)?
     socks := [sock]
     replies := socks.map(read_reply)
     line := replies[0]?
     sock.close()
     return ?line
+}
 
-fn client(addr: str):
-    match do_client(addr):
+fn client(addr: str) {
+    match do_client(addr) {
         ?line: print(line)
         !e: print(\"ERR:\" + e.error())
+    }
+}
 
-fn server(listener: net.Listener) -> int!:
+fn server(listener: net.Listener) -> int! {
     conn := listener.accept()?
     time.sleep_ms(50)
     conn.write(\"hello\")?
     conn.close()
     listener.close()
     return ?0
+}
 
-fn run() -> int!:
+fn run() -> int! {
     listener := net.listen(\"127.0.0.1:0\")?
     addr := listener.addr()?
-    parallel:
+    parallel {
         spawn server(listener)
         spawn client(addr)
+    }
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print(\"\")
         !e: print(\"RUN-ERR:\" + e.error())
+    }
+}
 
 main()
 ";
@@ -911,43 +954,52 @@ fn d5_owe3_path_c_accept_in_callback_demotes() {
 import std.net
 import std.time
 
-fn accept_one(l: net.Listener) -> int!:
+fn accept_one(l: net.Listener) -> int! {
     conn := l.accept()?
     conn.read(64)?
     conn.close()
     return ?1
+}
 
-fn do_server(listener: net.Listener) -> int!:
+fn do_server(listener: net.Listener) -> int! {
     ls := [listener]
     got := ls.map(accept_one)
     n := got[0]?
     listener.close()
     return ?n
+}
 
-fn server(listener: net.Listener):
-    match do_server(listener):
+fn server(listener: net.Listener) {
+    match do_server(listener) {
         ?n: print(n)
         !e: print(\"ERR:\" + e.error())
+    }
+}
 
-fn client(addr: str) -> int!:
+fn client(addr: str) -> int! {
     time.sleep_ms(50)
     sock := net.connect(addr)?
     sock.write(\"ping\")?
     sock.close()
     return ?0
+}
 
-fn run() -> int!:
+fn run() -> int! {
     listener := net.listen(\"127.0.0.1:0\")?
     addr := listener.addr()?
-    parallel:
+    parallel {
         spawn server(listener)
         spawn client(addr)
+    }
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print(\"\")
         !e: print(\"RUN-ERR:\" + e.error())
+    }
+}
 
 main()
 ";
@@ -989,16 +1041,21 @@ fn d5_blocking_fs_calls_offload_and_resume_correctly() {
         "import Shared from std.concurrency\n\
 import std.fs
 
-fn checker(sink: Shared[int], path: str):
-    if fs.exists(path):
+fn checker(sink: Shared[int], path: str) {{
+    if fs.exists(path) {{
         sink.update(fn(x): x + 1)
+    }}
+}}
 
-fn main():
+fn main() {{
     sink := Shared(0)
-    parallel:
-        for _ in 0..{n}:
+    parallel {{
+        for _ in 0..{n} {{
             spawn checker(sink, \"{path_str}\")
+        }}
+    }}
     print(sink.get())
+}}
 
 main()
 "
@@ -1040,20 +1097,25 @@ fn d5_blocking_native_in_callback_runs_inline() {
         "import Shared from std.concurrency\n\
 import std.fs
 
-fn dbl(x: int) -> int:
-    if fs.exists(\"{path_str}\"):
+fn dbl(x: int) -> int {{
+    if fs.exists(\"{path_str}\") {{
         return x * 2
+    }}
     return 0
+}}
 
-fn work(sink: Shared[int]):
+fn work(sink: Shared[int]) {{
     ys := [1, 2, 3].map(dbl)
     sink.update(fn(x): x + ys[0] + ys[1] + ys[2])
+}}
 
-fn main():
+fn main() {{
     sink := Shared(0)
-    parallel:
+    parallel {{
         spawn work(sink)
+    }}
     print(sink.get())
+}}
 
 main()
 "
@@ -1098,26 +1160,31 @@ fn d5_owe3_recv_in_iter_map_callback_parks() {
 import std.iter
 import std.time
 
-fn produce(ch: Channel[int]):
+fn produce(ch: Channel[int]) {
     time.sleep_ms(50)
     ch.send(10)
     ch.send(20)
     ch.send(30)
+}
 
-fn consume(ch: Channel[int], out: Shared[int]):
-    fn add_recv(x: int) -> int:
+fn consume(ch: Channel[int], out: Shared[int]) {
+    fn add_recv(x: int) -> int {
         r := ch.recv() else: panic(\"ch closed\")
         return x + r
+    }
     ys := List.from_iter(iter.map([1, 2, 3], add_recv))
     out.update(fn(a): a + ys[0] + ys[1] + ys[2])
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
     out := Shared(0)
-    parallel:
+    parallel {
         spawn consume(ch, out)
         spawn produce(ch)
+    }
     print(out.get())
+}
 
 main()
 ";
@@ -1157,7 +1224,7 @@ fn d5_owe3_iter_hofs_correct() {
     let src = "\
 import std.iter
 
-fn main():
+fn main() {
     xs := [1, 2, 3, 4, 5]
     print(List.from_iter(iter.map(xs, fn(x: int) -> int: x * x)))
     print(List.from_iter(iter.filter(xs, fn(x: int) -> bool: x % 2 == 0)))
@@ -1166,6 +1233,7 @@ fn main():
     print(List.from_iter(iter.map([1, 2], fn(x: int) -> str: \"n{x}\")))
     # subtraction is non-commutative — locks the left-to-right fold order (0-1-2-3-4-5 = -15)
     print(iter.fold(xs, 0, fn(a: int, x: int) -> int: a - x))
+}
 
 main()
 ";
@@ -1199,27 +1267,32 @@ fn d5_owe3_path_c_recv_in_native_map_callback_demotes() {
     let src = "import Shared from std.concurrency\n\
 import std.time
 
-fn use_map(ch: Channel[int], out: Shared[int]):
+fn use_map(ch: Channel[int], out: Shared[int]) {
     xs := [1, 2, 3]
-    fn add_recv(x: int) -> int:
+    fn add_recv(x: int) -> int {
         r := ch.recv() else: panic(\"ch closed\")
         return x + r
+    }
     ys := xs.map(add_recv)
     out.set(ys[0] + ys[1] + ys[2])
+}
 
-fn fill(ch: Channel[int]):
+fn fill(ch: Channel[int]) {
     time.sleep_ms(50)
     ch.send(10)
     ch.send(20)
     ch.send(30)
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
     out := Shared(0)
-    parallel:
+    parallel {
         spawn use_map(ch, out)
         spawn fill(ch)
+    }
     print(out.get())
+}
 
 main()
 ";
@@ -1255,15 +1328,18 @@ main()
 #[test]
 fn d5_owe3_path_c_recv_in_callback_no_sender_still_deadlocks() {
     let src = "\
-fn use_map(ch: Channel[int]):
+fn use_map(ch: Channel[int]) {
     xs := [1]
     ys := xs.map(fn(x): x + ch.recv())
     print(ys)
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn use_map(ch)
+    }
+}
 
 main()
 ";
@@ -1286,7 +1362,7 @@ main()
             Err(e) => assert_deadlock(
                 &e,
                 &[
-                    ("waiting for a nursery join", 8),
+                    ("waiting for a nursery join", 9),
                     ("recv() on an empty channel", 3),
                 ],
             ),
@@ -1317,21 +1393,26 @@ import std.time
 ch := Channel[int](0)
 s := Shared[int](0)
 sink := Channel[int](0)
-fn op(n: int) -> int:
-    parallel:
-        spawn:
+fn op(n: int) -> int {
+    parallel {
+        spawn {
             print(ch.recv())
+        }
+    }
     return 0
-fn gen() -> Iterator[int]:
+}
+fn gen() -> Iterator[int] {
     yield op(0)
-fn bump(v: int) -> int:
+}
+fn bump(v: int) -> int {
     return v + op(0)
+}
 {OWNER}";
-    const CHILD: &str = "spawn:\n    time.sleep_ms(50)\n    panic(\"boom\")";
+    const CHILD: &str = "spawn {\n    time.sleep_ms(50)\n    panic(\"boom\")\n}";
     const CONTEXTS: [&str; 4] = [
         "_ := op(0)",
         "_ := [0].map(op)",
-        "for _ in gen():\n    pass",
+        "for _ in gen() {}",
         "s.update(bump)",
     ];
     fn indent(text: &str, n: usize) -> String {
@@ -1340,28 +1421,33 @@ fn bump(v: int) -> int:
     }
     type Owner = (&'static str, fn(&str) -> String);
     let owners: [Owner; 5] = [
-        ("main_body", |b| format!("parallel:\n{}", indent(b, 4))),
+        ("main_body", |b| {
+            format!("parallel {{\n{}\n}}", indent(b, 4))
+        }),
         ("fn_in_main", |b| {
-            format!("fn owner():\n    parallel:\n{}owner()\n", indent(b, 8))
+            format!(
+                "fn owner() {{\n    parallel {{\n{}    }}\n}}\nowner()\n",
+                indent(b, 8)
+            )
         }),
         ("spawned_owner", |b| {
             format!(
-                "fn owner():\n    parallel:\n{}{}parallel:\n    spawn:\n        owner()\n    spawn:\n        \
-                 time.sleep_ms(300)\n        sink.send(1)\n        print(\"sibling sent\")\n",
+                "fn owner() {{\n    parallel {{\n{}{}    }}\n}}\nparallel {{\n    spawn {{\n        owner()\n    }}\n    spawn {{\n        \
+                 time.sleep_ms(300)\n        sink.send(1)\n        print(\"sibling sent\")\n    }}\n}}\n",
                 indent(b, 8),
                 indent("print(sink.recv())", 8),
             )
         }),
         ("fiber_nested", |b| {
             format!(
-                "parallel:\n    spawn:\n        parallel:\n{}",
+                "parallel {{\n    spawn {{\n        parallel {{\n{}\n        }}\n    }}\n}}",
                 indent(b, 12)
             )
         }),
         ("executor_job", |b| {
             format!(
-                "fn owner_job() -> None:\n    parallel:\n{}ex := Executor.new(1)\nt := ex.submit(fn(_): owner_job())\n\
-                 ex.shutdown()\nmatch t.get():\n    ?_: pass\n    !e: panic(e.error())\n",
+                "fn owner_job() -> None {{\n    parallel {{\n{}    }}\n}}\nex := Executor.new(1)\nt := ex.submit(fn(_): owner_job())\n\
+                 ex.shutdown()\nmatch t.get() {{\n    ?_ {{}}\n    !e: panic(e.error())\n}}\n",
                 indent(b, 8)
             )
         }),
@@ -1423,12 +1509,15 @@ fn bump(v: int) -> int:
 #[test]
 fn w10_16_owner_parked_recv_reports_child_fault_not_deadlock() {
     let src = "\
-fn main():
+fn main() {
     ch := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             panic(\"task died\")
+        }
         print(ch.recv())
+    }
+}
 
 main()
 ";
@@ -1481,21 +1570,25 @@ import std.time
 
 fc := Channel[int](1)
 
-fn owner_job() -> None:
-    parallel:
-        spawn:
+fn owner_job() -> None {
+    parallel {
+        spawn {
             time.sleep_ms(50)
             panic(\"boom\")
+        }
         fc.send(1)
         fc.send(2)
         print(\"after\")
+    }
+}
 
 ex := Executor.new(1)
 t := ex.submit(fn(_): owner_job())
 ex.shutdown()
-match t.get():
-    ?_: pass
+match t.get() {
+    ?_ {}
     !e: panic(e.error())
+}
 ";
     let entry = write_temp_chz("t289_finish_drain_window", src);
     let cfg = crate::native::HostConfig::default();
@@ -1545,22 +1638,30 @@ match t.get():
 #[test]
 fn w10_1_main_recv_in_generator_resume_with_live_sender_does_not_deadlock() {
     let src = "\
-fn g(ch: Channel[int]) -> Iterator[int]:
-    while true:
+fn g(ch: Channel[int]) -> Iterator[int] {
+    while true {
         v := ch.recv() else: panic(\"ch closed\")
-        if v < 0:
+        if v < 0 {
             return
+        }
         yield v
+    }
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
-    parallel:
-        spawn:
-            for i in 0..3:
+    parallel {
+        spawn {
+            for i in 0..3 {
                 ch.send(i)
+            }
             ch.send(-1)
-        for x in g(ch):
+        }
+        for x in g(ch) {
             print(x)
+        }
+    }
+}
 
 main()
 ";
@@ -1630,30 +1731,36 @@ fn w8_7_demoted_fiber_yield_after_demote_does_not_strand_replacement() {
 import std.time
 import Shared from std.concurrency
 
-fn use_map(ch: Channel[int], out: Shared[int]):
+fn use_map(ch: Channel[int], out: Shared[int]) {
     xs := [0]
-    fn take(x: int) -> int:
+    fn take(x: int) -> int {
         r := ch.recv() else: panic(\"ch closed\")
         return r
+    }
     ys := xs.map(take)
     s := 0
     i := 0
-    while i < 200000:
+    while i < 200000 {
         s = s + i
         i = i + 1
+    }
     out.set(s + ys[0])
+}
 
-fn fill(ch: Channel[int]):
+fn fill(ch: Channel[int]) {
     time.sleep_ms(50)
     ch.send(1)
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
     out := Shared(0)
-    parallel:
+    parallel {
         spawn use_map(ch, out)
         spawn fill(ch)
+    }
     print(out.get())
+}
 
 main()
 ";
@@ -1695,32 +1802,40 @@ fn vm_wait_in_native_callback_demotes_under_parallel() {
     let src = "import Shared from std.concurrency\n\
 import std.time
 
-fn pick(a: Channel[int], b: Channel[int], x: int) -> int:
-    wait:
-        v := a.recv():
+fn pick(a: Channel[int], b: Channel[int], x: int) -> int {
+    wait {
+        v := a.recv() {
             m := v else: panic(\"a closed\")
             return x + m
-        w := b.recv():
+        }
+        w := b.recv() {
             n := w else: panic(\"b closed\")
             return x + n
+        }
+    }
+}
 
-fn use_map(a: Channel[int], b: Channel[int], out: Shared[int]):
+fn use_map(a: Channel[int], b: Channel[int], out: Shared[int]) {
     xs := [1]
     ys := xs.map(fn(x): pick(a, b, x))
     out.set(ys[0])
+}
 
-fn fill(b: Channel[int]):
+fn fill(b: Channel[int]) {
     time.sleep_ms(50)
     b.send(65)
+}
 
-fn main():
+fn main() {
     a := Channel[int]()
     b := Channel[int]()
     out := Shared(0)
-    parallel:
+    parallel {
         spawn use_map(a, b, out)
         spawn fill(b)
+    }
     print(out.get())
+}
 
 main()
 ";
@@ -1757,30 +1872,37 @@ fn vm_wait_timer_loses_to_send_in_native_callback_parallel() {
     let src = "import Shared from std.concurrency\n\
 import std.time
 
-fn pick(a: Channel[int], t: Channel[bool], x: int) -> int:
-    wait:
-        v := a.recv():
+fn pick(a: Channel[int], t: Channel[bool], x: int) -> int {
+    wait {
+        v := a.recv() {
             n := v else: panic(\"a closed\")
             return x + n
-        _ := t.recv(): return -1
+        }
+        _ := t.recv() { return -1 }
+    }
+}
 
-fn use_map(a: Channel[int], t: Channel[bool], out: Shared[int]):
+fn use_map(a: Channel[int], t: Channel[bool], out: Shared[int]) {
     xs := [0]
     ys := xs.map(fn(x): pick(a, t, x))
     out.set(ys[0])
+}
 
-fn fill(a: Channel[int]):
+fn fill(a: Channel[int]) {
     time.sleep_ms(5)
     a.send(7)
+}
 
-fn main():
+fn main() {
     a := Channel[int]()
     t := time.timer(2000)
     out := Shared(0)
-    parallel:
+    parallel {
         spawn use_map(a, t, out)
         spawn fill(a)
+    }
     print(out.get())
+}
 
 main()
 ";
@@ -1815,25 +1937,32 @@ main()
 #[test]
 fn vm_wait_in_native_callback_no_sender_deadlocks() {
     let src = "\
-fn pick(a: Channel[int], b: Channel[int], x: int) -> int:
-    wait:
-        v := a.recv():
+fn pick(a: Channel[int], b: Channel[int], x: int) -> int {
+    wait {
+        v := a.recv() {
             m := v else: panic(\"a closed\")
             return x + m
-        w := b.recv():
+        }
+        w := b.recv() {
             n := w else: panic(\"b closed\")
             return x + n
+        }
+    }
+}
 
-fn use_map(a: Channel[int], b: Channel[int]):
+fn use_map(a: Channel[int], b: Channel[int]) {
     xs := [1]
     ys := xs.map(fn(x): pick(a, b, x))
     print(ys)
+}
 
-fn main():
+fn main() {
     a := Channel[int]()
     b := Channel[int]()
-    parallel:
+    parallel {
         spawn use_map(a, b)
+    }
+}
 
 main()
 ";
@@ -1854,7 +1983,7 @@ main()
             Err(e) => assert_deadlock(
                 &e,
                 &[
-                    ("waiting for a nursery join", 18),
+                    ("waiting for a nursery join", 23),
                     ("wait: on channels that are all empty", 2),
                 ],
             ),
@@ -1874,21 +2003,26 @@ main()
 #[test]
 fn d5_owe3_path_c_no_false_deadlock_when_demoted_fiber_has_queued_value() {
     let src = "\
-fn main():
+fn main() {
     a := Channel[int]()
     c := Channel[int]()
     xs := [1]
-    fn add_recv(x: int) -> int:
+    fn add_recv(x: int) -> int {
         r := a.recv() else: panic(\"a closed\")
         return x + r
-    parallel:
-        spawn:
+    }
+    parallel {
+        spawn {
             xs.map(add_recv)
             c.send(7)
-        spawn:
+        }
+        spawn {
             got := c.recv() else: panic(\"c closed\")
             print(got)
+        }
         spawn: a.send(10)
+    }
+}
 
 main()
 ";
@@ -1940,17 +2074,22 @@ fn d5_owe1_blocking_process_cmd_offloads_and_resumes_correctly() {
         "import Shared from std.concurrency\n\
 import std.process
 
-fn checker(sink: Shared[int]):
-    match process.cmd(\"true\"):
+fn checker(sink: Shared[int]) {{
+    match process.cmd(\"true\") {{
         ?out: sink.update(fn(x): x + 1)
         !e: print(e.error())
+    }}
+}}
 
-fn main():
+fn main() {{
     sink := Shared(0)
-    parallel:
-        for _ in 0..{n}:
+    parallel {{
+        for _ in 0..{n} {{
             spawn checker(sink)
+        }}
+    }}
     print(sink.get())
+}}
 
 main()
 "
@@ -1982,8 +2121,8 @@ main()
 #[test]
 #[cfg(target_os = "linux")]
 fn extern_in_spawn_parallel_snapshot() {
-    let src = "extern \"libm.so.6\":\n    fn sqrt(x: float) -> float\n\n\
-                   ch := Channel[float]()\nparallel:\n    spawn:\n        ch.send(sqrt(9.0))\n\
+    let src = "extern \"libm.so.6\" {\n    fn sqrt(x: float) -> float\n}\n\n\
+                   ch := Channel[float]()\nparallel {\n    spawn {\n        ch.send(sqrt(9.0))\n    }\n}\n\
                    r := ch.recv()\nprint(r)\n";
     let entry = write_temp_chz("ffi_spawn", src);
     let (vm_out, _e, vm_res, _) = run_file(&entry);
@@ -1998,7 +2137,7 @@ fn extern_in_spawn_parallel_snapshot() {
 #[test]
 #[cfg(target_os = "linux")]
 fn extern_explicit_nil_return_runs() {
-    let src = "extern \"libc.so.6\":\n    fn srand(seed: int) -> None\n\nsrand(1)\nprint(42)\n";
+    let src = "extern \"libc.so.6\" {\n    fn srand(seed: int) -> None\n}\n\nsrand(1)\nprint(42)\n";
     let entry = write_temp_chz("ffi_nilret", src);
     let (out, _e, res, _) = run_file(&entry);
     let _ = std::fs::remove_file(&entry);
@@ -2020,7 +2159,7 @@ fn extern_cross_module_alias_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
             &entry,
-            "import Size from sizes\n\nextern \"libc.so.6\":\n    fn strlen(s: str) -> Size\n\nprint(strlen(\"hello\"))\n",
+            "import Size from sizes\n\nextern \"libc.so.6\" {\n    fn strlen(s: str) -> Size\n}\n\nprint(strlen(\"hello\"))\n",
         )
         .unwrap();
     let (vm_out, _e, vm_res, _) = run_file(&entry);
@@ -2045,7 +2184,7 @@ fn extern_fn_is_an_importable_module_member_runs() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("c.chz"),
-        "extern \"libc.so.6\":\n    fn strlen(s: str) -> int\n",
+        "extern \"libc.so.6\" {\n    fn strlen(s: str) -> int\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -2076,13 +2215,13 @@ fn match_module_qualified_variant_runs() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("geo.chz"),
-        "enum Color:\n    Red\n    Green\n\nenum Shape:\n    Circle(int)\n    Square(int)\n",
+        "enum Color {\n    Red\n    Green\n}\n\nenum Shape {\n    Circle(int)\n    Square(int)\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
             &entry,
-            "import geo\nimport geo as g\n\nfn name(c: geo.Color) -> str:\n    match c:\n        geo.Color.Red: return \"red\"\n        geo.Color.Green: return \"green\"\n\nfn area(s: geo.Shape) -> int:\n    match s:\n        geo.Shape.Circle(r): return r * r\n        geo.Shape.Square(w): return w * w\n\nfn aliased(c: geo.Color) -> str:\n    match c:\n        g.Color.Red: return \"R\"\n        g.Color.Green: return \"G\"\n\nfn main():\n    print(name(geo.Color.Red))\n    print(name(geo.Color.Green))\n    print(area(geo.Shape.Circle(4)))\n    print(area(geo.Shape.Square(3)))\n    print(aliased(geo.Color.Green))\nmain()\n",
+            "import geo\nimport geo as g\n\nfn name(c: geo.Color) -> str {\n    match c {\n        geo.Color.Red { return \"red\" }\n        geo.Color.Green { return \"green\" }\n    }\n}\n\nfn area(s: geo.Shape) -> int {\n    match s {\n        geo.Shape.Circle(r) { return r * r }\n        geo.Shape.Square(w) { return w * w }\n    }\n}\n\nfn aliased(c: geo.Color) -> str {\n    match c {\n        g.Color.Red { return \"R\" }\n        g.Color.Green { return \"G\" }\n    }\n}\n\nfn main() {\n    print(name(geo.Color.Red))\n    print(name(geo.Color.Green))\n    print(area(geo.Shape.Circle(4)))\n    print(area(geo.Shape.Square(3)))\n    print(aliased(geo.Color.Green))\n}\nmain()\n",
         )
         .unwrap();
     let cfg = crate::native::HostConfig::default;
@@ -2102,13 +2241,13 @@ fn struct_match_qualified_whole_module_runs() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("geo.chz"),
-        "struct Point:\n    x: int\n    y: int\n",
+        "struct Point {\n    x: int\n    y: int\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import geo\nfn f(p: geo.Point) -> int:\n    match p:\n        geo.Point(x, y): return x + y\nfn main():\n    print(f(geo.Point(3, 4)))\nmain()\n",
+        "import geo\nfn f(p: geo.Point) -> int {\n    match p {\n        geo.Point(x, y) { return x + y }\n    }\n}\nfn main() {\n    print(f(geo.Point(3, 4)))\n}\nmain()\n",
     )
     .unwrap();
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
@@ -2135,20 +2274,20 @@ fn witness_cross_module_runs() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.chz"),
-        "protocol Default:\n    fn default() -> Self\n\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\n\nfn reset[T: Default](old: T) -> T:\n    return T.default()\n",
+        "protocol Default {\n    fn default() -> Self\n}\n\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(7)\n    }\n}\n\nfn reset[T: Default](old: T) -> T {\n    return T.default()\n}\n",
     )
     .unwrap();
     // A THIRD module in the middle: its `twice` forwards its own still-abstract witness into `lib`'s
     // `reset` — so a type declared in the ENTRY module reaches its `default()` across TWO boundaries.
     std::fs::write(
         dir.join("mid.chz"),
-        "import lib\nimport reset, Default from lib\n\nfn twice[U: Default](x: U) -> U:\n    return reset(lib.reset(x))\n",
+        "import lib\nimport reset, Default from lib\n\nfn twice[U: Default](x: U) -> U {\n    return reset(lib.reset(x))\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import lib\nimport mid\nimport reset, Default from lib\nimport reset as again from lib\n\nstruct Local(Default):\n    k: str\n    fn default() -> Local:\n        return Local(\"loc\")\n\nfn mine[T: Default](x: T) -> T:\n    return T.default()\n\nfn fwd[U: Default](x: U) -> U:\n    return lib.reset(x)\n\nfn main():\n    print(lib.reset(lib.Counter(1)).n)\n    print(reset(lib.Counter(1)).n)\n    print(again(lib.Counter(1)).n)\n    print(lib.reset[lib.Counter](lib.Counter(1)).n)\n    print(reset(Local(\"x\")).k)\n    print(mine(lib.Counter(1)).n)\n    print(fwd(lib.Counter(1)).n)\n    print(fwd(Local(\"y\")).k)\n    print(mid.twice(Local(\"z\")).k)\n    print(mid.twice(lib.Counter(1)).n)\nmain()\n",
+        "import lib\nimport mid\nimport reset, Default from lib\nimport reset as again from lib\n\nstruct Local(Default) {\n    k: str\n    fn default() -> Local {\n        return Local(\"loc\")\n    }\n}\n\nfn mine[T: Default](x: T) -> T {\n    return T.default()\n}\n\nfn fwd[U: Default](x: U) -> U {\n    return lib.reset(x)\n}\n\nfn main() {\n    print(lib.reset(lib.Counter(1)).n)\n    print(reset(lib.Counter(1)).n)\n    print(again(lib.Counter(1)).n)\n    print(lib.reset[lib.Counter](lib.Counter(1)).n)\n    print(reset(Local(\"x\")).k)\n    print(mine(lib.Counter(1)).n)\n    print(fwd(lib.Counter(1)).n)\n    print(fwd(Local(\"y\")).k)\n    print(mid.twice(Local(\"z\")).k)\n    print(mid.twice(lib.Counter(1)).n)\n}\nmain()\n",
     )
     .unwrap();
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
@@ -2176,13 +2315,13 @@ fn witness_member_cross_module_runs() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.chz"),
-        "protocol Default:\n    fn default() -> Self\n\nstruct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(7)\n\nstruct Holder:\n    v: int\n    fn make[T: Default](self, old: T) -> T:\n        return T.default()\n    fn build[T: Default](old: T) -> T:\n        return T.default()\n",
+        "protocol Default {\n    fn default() -> Self\n}\n\nstruct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(7)\n    }\n}\n\nstruct Holder {\n    v: int\n    fn make[T: Default](self, old: T) -> T {\n        return T.default()\n    }\n    fn build[T: Default](old: T) -> T {\n        return T.default()\n    }\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import lib\nimport Holder, Counter, Default from lib\n\nstruct Local(Default):\n    k: str\n    fn default() -> Local:\n        return Local(\"loc\")\n\nfn main():\n    print(lib.Holder(1).make(lib.Counter(9)).n)\n    print(lib.Holder(1).make(Local(\"x\")).k)\n    print(lib.Holder.build(lib.Counter(9)).n)\n    print(lib.Holder.build(Local(\"x\")).k)\n    print(Holder(2).make(Counter(1)).n)\n    print(Holder.build(Local(\"y\")).k)\nmain()\n",
+        "import lib\nimport Holder, Counter, Default from lib\n\nstruct Local(Default) {\n    k: str\n    fn default() -> Local {\n        return Local(\"loc\")\n    }\n}\n\nfn main() {\n    print(lib.Holder(1).make(lib.Counter(9)).n)\n    print(lib.Holder(1).make(Local(\"x\")).k)\n    print(lib.Holder.build(lib.Counter(9)).n)\n    print(lib.Holder.build(Local(\"x\")).k)\n    print(Holder(2).make(Counter(1)).n)\n    print(Holder.build(Local(\"y\")).k)\n}\nmain()\n",
     )
     .unwrap();
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
@@ -2208,20 +2347,23 @@ fn witness_member_cross_module_runs() {
 fn a_hand_off_that_ends_the_count_runs_the_verdict() {
     const SRC: &str = "import Shared from std.concurrency
 
-fn hold(x: int, ready: Channel[int], c: Channel[int]) -> int:
+fn hold(x: int, ready: Channel[int], c: Channel[int]) -> int {
     ready.send(1)
     got_c := c.recv() else: panic(\"c closed\")
     return x + got_c
+}
 
-fn main():
+fn main() {
     s := Shared(0)
     c := Channel[int](0)
     ready := Channel[int](1)
-    parallel:
+    parallel {
         spawn: s.update(fn(x: int) -> int: hold(x, ready, c))
         _ := ready.recv()
         s.update(fn(x: int) -> int: x + 1)
         print(\"AFTER\")
+    }
+}
 main()
 ";
     // The literal equals `worker_loop::ROOT_HANDOFF_WINDOW_ENV`; the hook removes it when it arms.
@@ -2291,33 +2433,42 @@ ready := Channel[int](1)
 never := Channel[int](0)
 line := \"x\".repeat(50000)
 
-fn park():
+fn park() {
     defer: time.sleep_ms(300)
     ready.send(1)
     _ := never.recv()
+}
 
-struct H(Eq, Hashable):
+struct H(Eq, Hashable) {
     n: int
-    fn eq(self, other: H) -> bool: return self.n == other.n
-    fn hash(self) -> int:
-        parallel:
+    fn eq(self, other: H) -> bool { return self.n == other.n }
+    fn hash(self) -> int {
+        parallel {
             spawn park()
+        }
         return self.n
+    }
+}
 
-fn waiter():
-    defer:
+fn waiter() {
+    defer {
         m := {H(1): 2}
         print(m.len())
+    }
+}
 
 ";
-    const ROOT: &str = "test fn waits():
+    const ROOT: &str = "test fn waits() {
     ex := Executor.new(4)
-    parallel:
+    parallel {
         spawn waiter()
         _ := ready.recv()
-        for _i in 0..600:
+        for _i in 0..600 {
             _ := ex.submit(fn(_): print(line))
+        }
         ex.shutdown()
+    }
+}
 ";
     use crate::vm::nursery::{HANDOVER_WAITS, INLINE_AFTER_HANDOVER};
     let mut red = Vec::new();
@@ -2408,35 +2559,46 @@ fn p2_udp_recv_from_parks_and_wakes_on_data() {
 import std.net
 import std.time
 
-fn receiver(s: net.UdpSocket):
-    match s.recv_from(64):
-        ?pair:
+fn receiver(s: net.UdpSocket) {
+    match s.recv_from(64) {
+        ?pair {
             data, _peer := pair
             print(data.decode_lossy())
+        }
         !e: print(\"ERR:\" + e.error())
+    }
+}
 
-fn sender(s: net.UdpSocket):
+fn sender(s: net.UdpSocket) {
     time.sleep_ms(50)
     a := s.local_addr()
-    match a:
-        ?addr:
-            match s.send_to(b\"pong\", addr.str()):
-                ?_: pass
+    match a {
+        ?addr {
+            match s.send_to(b\"pong\", addr.str()) {
+                ?_ {}
                 !e: print(\"SEND-ERR:\" + e.error())
+            }
+        }
         !e: print(\"ADDR-ERR:\" + e.error())
+    }
+}
 
-fn run() -> None!:
+fn run() -> None! {
     s := net.udp_bind(\"127.0.0.1:0\")?
-    parallel:
+    parallel {
         spawn receiver(s)
         spawn sender(s)
+    }
     s.close()
     return ?None
+}
 
-fn main():
-    match run():
-        ?_: pass
+fn main() {
+    match run() {
+        ?_ {}
         !e: print(\"RUN-ERR:\" + e.error())
+    }
+}
 
 main()
 ";
@@ -2470,14 +2632,18 @@ fn p2_udp_recv_from_poll_once_times_out() {
     let src = "\
 import std.net
 
-fn main():
-    match net.udp_bind(\"127.0.0.1:0\"):
-        ?s:
-            match s.recv_from(64, ?0):
+fn main() {
+    match net.udp_bind(\"127.0.0.1:0\") {
+        ?s {
+            match s.recv_from(64, ?0) {
                 ?_: print(\"GOT\")
                 !e: print(e.error())
+            }
             s.close()
+        }
         !e: print(\"BIND-ERR:\" + e.error())
+    }
+}
 
 main()
 ";
@@ -2509,26 +2675,32 @@ fn p2_udp_recv_from_cancelled_waiter_is_cut() {
 import std.net
 import std.time
 
-fn waiter(s: net.UdpSocket) -> None!:
+fn waiter(s: net.UdpSocket) -> None! {
     _pair := s.recv_from(64)?
     return ?None
+}
 
-fn failer():
+fn failer() {
     time.sleep_ms(50)
     assert false, \"boom\"
+}
 
-fn run() -> None!:
+fn run() -> None! {
     s := net.udp_bind(\"127.0.0.1:0\")?
-    parallel:
+    parallel {
         spawn waiter(s)
         spawn failer()
+    }
     s.close()
     return ?None
+}
 
-fn main():
-    match run():
-        ?_: pass
+fn main() {
+    match run() {
+        ?_ {}
         !e: print(\"RUN-ERR:\" + e.error())
+    }
+}
 
 main()
 ";

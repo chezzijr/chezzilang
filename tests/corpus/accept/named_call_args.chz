@@ -1,3 +1,4 @@
 # rule: postfix, argList
-fn main():
+fn main() {
     g(1, y=2, z=3)
+}

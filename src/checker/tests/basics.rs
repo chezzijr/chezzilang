@@ -14,7 +14,7 @@ fn unknown_type_annotation_rejected() {
 #[test]
 fn unknown_param_type_rejected() {
     rejects(
-        "fn f(a: Widget) -> int:\n    return 1\n",
+        "fn f(a: Widget) -> int {\n    return 1\n}\n",
         "unknown type 'Widget'",
     );
 }
@@ -51,7 +51,7 @@ fn an_unknown_type_is_never_suggested_the_removed_name_range() {
 /// 1-based column 9 in `fn f(a: Strng) -> int:`.
 #[test]
 fn unknown_type_in_a_param_spans_the_type_name() {
-    let errs = check_src("fn f(a: Strng) -> int:\n    return 1\n");
+    let errs = check_src("fn f(a: Strng) -> int {\n    return 1\n}\n");
     let e = errs
         .iter()
         .find(|e| e.message.contains("unknown type 'Strng'"))
@@ -64,7 +64,7 @@ fn unknown_type_in_a_param_spans_the_type_name() {
 #[test]
 fn too_few_args_rejected() {
     rejects(
-        "fn add(a: int, b: int) -> int:\n    return a + b\nx := add(1)\n",
+        "fn add(a: int, b: int) -> int {\n    return a + b\n}\nx := add(1)\n",
         "expects 2 argument",
     );
 }
@@ -72,7 +72,7 @@ fn too_few_args_rejected() {
 #[test]
 fn struct_ctor_arity_rejected() {
     rejects(
-        "struct P:\n    x: int\n    y: int\np := P(1)\n",
+        "struct P {\n    x: int\n    y: int\n}\np := P(1)\n",
         "expects 2 argument",
     );
 }
@@ -86,7 +86,7 @@ fn builtin_arity_rejected() {
 #[test]
 fn user_fn_len_ok() {
     // `len` is no longer reserved, so a user may declare a top-level `fn len`.
-    ok("fn len(x: int) -> int:\n    return x\nprint(len(5))\n");
+    ok("fn len(x: int) -> int {\n    return x\n}\nprint(len(5))\n");
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn bytes_len_method_ok() {
 
 #[test]
 fn correct_arity_ok() {
-    ok("fn add(a: int, b: int) -> int:\n    return a + b\nx := add(1, 2)\n");
+    ok("fn add(a: int, b: int) -> int {\n    return a + b\n}\nx := add(1, 2)\n");
 }
 
 // ===== 4. not callable =====
@@ -145,12 +145,15 @@ fn numeric_comparison_ok() {
 
 #[test]
 fn if_condition_must_be_bool() {
-    rejects("if 1:\n    x := 2\n", "if condition must be bool");
+    rejects("if 1 {\n    x := 2\n}\n", "if condition must be bool");
 }
 
 #[test]
 fn while_condition_must_be_bool() {
-    rejects("while \"x\":\n    y := 1\n", "while condition must be bool");
+    rejects(
+        "while \"x\" {\n    y := 1\n}\n",
+        "while condition must be bool",
+    );
 }
 
 #[test]
@@ -211,7 +214,7 @@ fn plus_eq_float_into_int_index_rejected() {
 #[test]
 fn plus_eq_float_into_int_field_rejected() {
     rejects(
-        "struct P:\n    x: int\np := P(1)\np.x += 1.5\n",
+        "struct P {\n    x: int\n}\np := P(1)\np.x += 1.5\n",
         "cannot assign float to int",
     );
 }
@@ -232,7 +235,7 @@ fn plus_eq_float_into_float_ok() {
 #[test]
 fn return_wrong_type_rejected() {
     rejects(
-        "fn f() -> int:\n    return \"s\"\n",
+        "fn f() -> int {\n    return \"s\"\n}\n",
         "expected return type int, found str",
     );
 }
@@ -240,14 +243,14 @@ fn return_wrong_type_rejected() {
 #[test]
 fn missing_return_value_rejected() {
     rejects(
-        "fn f() -> int:\n    return\n",
+        "fn f() -> int {\n    return\n}\n",
         "expected a return value of type int",
     );
 }
 
 #[test]
 fn return_matches_signature_ok() {
-    ok("fn f(a: int) -> int:\n    return a + 1\n");
+    ok("fn f(a: int) -> int {\n    return a + 1\n}\n");
 }
 
 // ===== 9b. return-type inference (un-annotated `-> T`) =====
@@ -255,13 +258,13 @@ fn return_matches_signature_ok() {
 #[test]
 fn inferred_return_type_used_as_int() {
     // No `-> T`: the body's `return 5` makes f infer `int`, so `x + 1` type-checks.
-    ok("fn f() -> int:\n    return 5\nx := f()\ny := x + 1\n");
+    ok("fn f() -> int {\n    return 5\n}\nx := f()\ny := x + 1\n");
 }
 
 #[test]
 fn inferred_return_from_expression() {
     rejects(
-        "fn add(a: int, b: int):\n    return a + b\nx := add(1, 2)\ny := x + 1\n",
+        "fn add(a: int, b: int) {\n    return a + b\n}\nx := add(1, 2)\ny := x + 1\n",
         "declares no return type, so it returns nothing",
     );
 }
@@ -271,7 +274,7 @@ fn void_preserved_when_no_value_return() {
     // No value-return → infers `nil`; binding the void result to a value (`x := log(...)`) is now
     // rejected up-front (Part 2: nil in value position), before it can flow into an arithmetic op.
     rejects(
-        "fn log(m: str):\n    print(m)\nx := log(\"h\")\ny := x + 1\n",
+        "fn log(m: str) {\n    print(m)\n}\nx := log(\"h\")\ny := x + 1\n",
         "no value (None)",
     );
 }
@@ -279,7 +282,7 @@ fn void_preserved_when_no_value_return() {
 #[test]
 fn inferred_return_in_if_branch() {
     rejects(
-        "fn f(c: bool):\n    if c:\n        return 1\n    return 2\nx := f(true)\ny := x + 1\n",
+        "fn f(c: bool) {\n    if c {\n        return 1\n    }\n    return 2\n}\nx := f(true)\ny := x + 1\n",
         "declares no return type, so it returns nothing",
     );
 }
@@ -287,7 +290,7 @@ fn inferred_return_in_if_branch() {
 #[test]
 fn inferred_return_from_accumulator_local() {
     ok(
-        "fn sum(xs: List[int]) -> int:\n    total := 0\n    for x in xs:\n        total += x\n    return total\nn := sum([1, 2, 3])\nm := n + 1\n",
+        "fn sum(xs: List[int]) -> int {\n    total := 0\n    for x in xs {\n        total += x\n    }\n    return total\n}\nn := sum([1, 2, 3])\nm := n + 1\n",
     );
 }
 
@@ -302,7 +305,7 @@ fn inferred_return_recursive() {
 #[test]
 fn inferred_result_return() {
     rejects(
-        "fn d(a: int, b: int):\n    if b == 0:\n        return !(\"divide by zero\")\n    return ?(a / b)\nmatch d(10, 2):\n    ?v: print(\"got {v}\")\n    !e: print(e)\n",
+        "fn d(a: int, b: int) {\n    if b == 0 {\n        return !(\"divide by zero\")\n    }\n    return ?(a / b)\n}\nmatch d(10, 2) {\n    ?v: print(\"got {v}\")\n    !e: print(e)\n}\n",
         "declares no return type, so it returns nothing",
     );
 }
@@ -311,7 +314,7 @@ fn inferred_result_return() {
 fn inferred_return_feeds_typed_let_mismatch() {
     // The inferred `int` return is checked against an explicit `let` annotation.
     rejects(
-        "fn f() -> int:\n    return 5\nx: str = f()\n",
+        "fn f() -> int {\n    return 5\n}\nx: str = f()\n",
         "cannot assign int to variable of type str",
     );
 }
@@ -319,7 +322,7 @@ fn inferred_return_feeds_typed_let_mismatch() {
 #[test]
 fn inferred_list_return() {
     rejects(
-        "fn mk():\n    return [1, 2, 3]\nxs := mk()\ny := xs[0] + 1\n",
+        "fn mk() {\n    return [1, 2, 3]\n}\nxs := mk()\ny := xs[0] + 1\n",
         "declares no return type, so it returns nothing",
     );
 }
@@ -327,7 +330,7 @@ fn inferred_list_return() {
 #[test]
 fn inferred_struct_return() {
     rejects(
-        "struct P:\n    x: int\nfn mk():\n    return P(1)\np := mk()\nq := p.x + 1\n",
+        "struct P {\n    x: int\n}\nfn mk() {\n    return P(1)\n}\np := mk()\nq := p.x + 1\n",
         "declares no return type, so it returns nothing",
     );
 }
@@ -336,7 +339,7 @@ fn inferred_struct_return() {
 fn inferred_recursion_only_with_annotation_ok() {
     // An explicit `-> int` annotation bypasses inference entirely (the cleanest way to type a
     // self-recursive-only function).
-    ok("fn loopy(n: int) -> int:\n    return loopy(n - 1)\n");
+    ok("fn loopy(n: int) -> int {\n    return loopy(n - 1)\n}\n");
 }
 
 #[test]
@@ -345,12 +348,12 @@ fn non_recursive_unknown_return_not_falsely_rejected() {
     // unrelated to recursion must NOT be rejected by the recursive-return inference. PART A now
     // requires the empty `x := []` to be annotated, so the annotated form drives this: `x[0]` is a
     // concrete `int`, the return infers `int`, and the recursive-return fixpoint must not regress.
-    ok("fn f() -> int:\n    x: List[int] = []\n    return x[0]\nprint(\"ok\")\n");
+    ok("fn f() -> int {\n    x: List[int] = []\n    return x[0]\n}\nprint(\"ok\")\n");
     // The un-annotated empty resolves through the return slot: `x[0]` binds its element to int.
-    ok("fn f() -> int:\n    x := []\n    return x[0]\nf()\n");
+    ok("fn f() -> int {\n    x := []\n    return x[0]\n}\nf()\n");
     // A local empty never constrained still rejects at its binding line.
     rejects(
-        "fn f() -> int:\n    x := []\n    return 0\nf()\n",
+        "fn f() -> int {\n    x := []\n    return 0\n}\nf()\n",
         "cannot infer the element type of `x`",
     );
 }
@@ -359,7 +362,7 @@ fn non_recursive_unknown_return_not_falsely_rejected() {
 fn errored_body_unknown_return_reports_once() {
     // Regression: a fn whose body has a real error (undefined name) infers `Unknown`; the fixpoint
     // change must not pile a spurious "cannot infer return type" on top of the genuine error.
-    let errs = check_src("fn f() -> int:\n    return undefined_fn()\n");
+    let errs = check_src("fn f() -> int {\n    return undefined_fn()\n}\n");
     assert_eq!(errs.len(), 1, "expected exactly one error, got: {errs:?}");
     assert!(
         errs[0].message.contains("unknown name"),
@@ -385,7 +388,7 @@ fn infer_ok_err_branches_merge_slotwise() {
     // → Result[str, Error] (the E-slot is NOT pinned from the Err payload — an inferred error slot
     // always defaults to `Error`). So `res()?` is str and `y: int = x` must ERROR.
     entry_rejects(
-        "fn res() -> str!:\n    if false:\n        return !\"a\"\n    return ?\"h\"\nfn caller() -> str!:\n    x := res()?\n    y: int = x\n    return ?x\nfn main():\n    pass\n",
+        "fn res() -> str! {\n    if false {\n        return !\"a\"\n    }\n    return ?\"h\"\n}\nfn caller() -> str! {\n    x := res()?\n    y: int = x\n    return ?x\n}\nfn main() {}\n",
         "cannot assign str to variable of type int",
     );
 }
@@ -397,7 +400,7 @@ fn infer_ok_only_defaults_error_e() {
     // (Error vs DbErr) exactly like the annotated `-> int!` version. Today ok() leaks
     // Result[int, Unknown] so `?` launders into DbErr with no error.
     entry_rejects(
-        "struct DbErr:\n    code: int\n    fn error(self) -> str:\n        return \"db\"\nfn ok() -> int!:\n    return ?5\nfn caller() -> int!DbErr:\n    x := ok()?\n    return ?x\nfn main():\n    pass\n",
+        "struct DbErr {\n    code: int\n    fn error(self) -> str {\n        return \"db\"\n    }\n}\nfn ok() -> int! {\n    return ?5\n}\nfn caller() -> int!DbErr {\n    x := ok()?\n    return ?x\n}\nfn main() {}\n",
         "propagates error Error",
     );
 }
@@ -406,7 +409,7 @@ fn infer_ok_only_defaults_error_e() {
 fn infer_err_only_uninferable_errors() {
     // (c) a block fn with no `->` returning only `!"x"`: the `!` value has no type to take.
     entry_rejects(
-        "fn err():\n    return !\"x\"\nfn main():\n    pass\n",
+        "fn err() {\n    return !\"x\"\n}\nfn main() {}\n",
         "a `!` value needs its type from an annotation",
     );
 }
@@ -416,7 +419,7 @@ fn infer_concurrency_box_with_inferable_element_ok() {
     // NEIGHBOR: a box whose element IS inferable from the constructor value stays legal (the fix
     // only flags a residual Unknown, never a resolved element).
     entry_ok(
-        "import Shared from std.concurrency\nfn f() -> Shared[List[int]]:\n    return Shared([1])\nfn main():\n    s := f()\n    a: List[int] = s.get()\n    print(a)\n",
+        "import Shared from std.concurrency\nfn f() -> Shared[List[int]] {\n    return Shared([1])\n}\nfn main() {\n    s := f()\n    a: List[int] = s.get()\n    print(a)\n}\n",
     );
 }
 
@@ -424,7 +427,7 @@ fn infer_concurrency_box_with_inferable_element_ok() {
 fn multibranch_return_ok_err_no_error() {
     // A block fn with no `->` returns nothing: no `T!E` type is joined from its `return`s.
     entry_rejects(
-        "fn f(c: bool):\n    if c:\n        return ?5\n    return !\"x\"\nfn main():\n    match f(true):\n        ?v: print(v)\n        !e: print(e)\n",
+        "fn f(c: bool) {\n    if c {\n        return ?5\n    }\n    return !\"x\"\n}\nfn main() {\n    match f(true) {\n        ?v: print(v)\n        !e: print(e)\n    }\n}\n",
         "declares no return type, so it returns nothing",
     );
 }
@@ -433,14 +436,14 @@ fn multibranch_return_ok_err_no_error() {
 fn multibranch_return_empty_and_nonempty_list_no_error() {
     // NEIGHBOR: [] + [1, 2] → List[int], no error (empty element filled from the non-empty sibling).
     entry_ok(
-        "fn f(c: bool) -> List[int]:\n    if c:\n        return []\n    return [1, 2]\nfn main():\n    xs := f(true)\n    print(xs)\n",
+        "fn f(c: bool) -> List[int] {\n    if c {\n        return []\n    }\n    return [1, 2]\n}\nfn main() {\n    xs := f(true)\n    print(xs)\n}\n",
     );
 }
 
 #[test]
 fn multibranch_void_stays_nil_no_error() {
     // NEIGHBOR: a fn with no value-return stays void/nil (nil != Unknown → no "cannot infer").
-    entry_ok("fn f():\n    print(1)\nfn main():\n    f()\n");
+    entry_ok("fn f() {\n    print(1)\n}\nfn main() {\n    f()\n}\n");
 }
 
 #[test]
@@ -449,7 +452,7 @@ fn infer_ok_err_mixed_defaults_e_to_error() {
     // Error-vs-DbErr mismatch exactly like the annotated `-> str!` version would.
     entry_rejects(
         &format!(
-            "{DBERR}fn res(c: bool) -> str!:\n    if c:\n        return !\"a\"\n    return ?\"h\"\nfn caller() -> str!DbErr:\n    x := res(true)?\n    return ?x\nfn main():\n    pass\n"
+            "{DBERR}fn res(c: bool) -> str! {{\n    if c {{\n        return !\"a\"\n    }}\n    return ?\"h\"\n}}\nfn caller() -> str!DbErr {{\n    x := res(true)?\n    return ?x\n}}\nfn main() {{}}\n"
         ),
         "propagates error Error",
     );
@@ -460,7 +463,7 @@ fn infer_distinct_err_payloads_no_conflict() {
     // Two branches with DIFFERENT Err payload types no longer conflict on the E-slot (both finalize
     // to `Error`); the Ok branch pins T=int. `e` binds as `Error` → `e.error()` is available.
     entry_ok(
-        "struct EA(Error):\n    a: int\n    fn error(self) -> str:\n        return \"EA\"\nstruct EB(Error):\n    b: int\n    fn error(self) -> str:\n        return \"EB\"\nfn f(k: int) -> int!:\n    if k == 0:\n        return !EA(1)\n    if k == 1:\n        return !EB(2)\n    return ?5\nfn main():\n    match f(2):\n        ?v: print(v)\n        !e: print(e.error())\n",
+        "struct EA(Error) {\n    a: int\n    fn error(self) -> str {\n        return \"EA\"\n    }\n}\nstruct EB(Error) {\n    b: int\n    fn error(self) -> str {\n        return \"EB\"\n    }\n}\nfn f(k: int) -> int! {\n    if k == 0 {\n        return !EA(1)\n    }\n    if k == 1 {\n        return !EB(2)\n    }\n    return ?5\n}\nfn main() {\n    match f(2) {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\n",
     );
 }
 
@@ -471,12 +474,12 @@ fn infer_expr_non_error_payload_not_laundered() {
     // `MyErr` (no `error`) into the `Error` existential would make `e.error()` check-pass then
     // fault at runtime. E is kept concrete → the method-call check rejects it at check time.
     entry_rejects(
-        "struct MyErr:\n    code: int\nfn foo(c: bool) -> int!MyErr:\n    if c:\n        return !MyErr(1)\n    return ?5\nfn main():\n    c := true\n    x := if c: foo(true) else: foo(false)\n    match x:\n        ?v: print(v)\n        !e: print(e.error())\n",
+        "struct MyErr {\n    code: int\n}\nfn foo(c: bool) -> int!MyErr {\n    if c {\n        return !MyErr(1)\n    }\n    return ?5\n}\nfn main() {\n    c := true\n    x := if c: foo(true) else: foo(false)\n    match x {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\n",
         "no method 'error'",
     );
     // A bare non-Error scalar payload (`Err(42)`) is likewise preserved as `int`, not laundered.
     entry_rejects(
-        "fn main():\n    c := true\n    x := if c: !42 else: !43\n    match x:\n        ?v: print(v)\n        !e: print(e.error())\n",
+        "fn main() {\n    c := true\n    x := if c: !42 else: !43\n    match x {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\n",
         "a `!` value needs its type",
     );
 }
@@ -488,20 +491,20 @@ fn infer_expr_non_error_payload_not_laundered() {
 // CLI still rejects.
 #[test]
 fn caught_error_has_no_location_accessor() {
-    let src = "fn boom() -> int!:\n    xs := [1]\n    return ?xs[9]\nfn main():\n    r := recover: boom()\n    match r:\n        ?v: print(v)\n        !e: print(e.origin())\n";
+    let src = "fn boom() -> int! {\n    xs := [1]\n    return ?xs[9]\n}\nfn main() {\n    r := recover: boom()\n    match r {\n        ?v: print(v)\n        !e: print(e.origin())\n    }\n}\n";
     ok(src);
     entry_ok(src);
 
     // `origin()` returns `Location?`: a declared `Location?` binding accepts it, and its fields read.
-    let src_typed = "fn boom() -> int!:\n    xs := [1]\n    return ?xs[9]\nfn main():\n    r := recover: boom()\n    match r:\n        ?v: print(v)\n        !e:\n            x: Location? = e.origin()\n            match x:\n                ?o: print(o.line + o.col, o.file)\n                None: pass\n";
+    let src_typed = "fn boom() -> int! {\n    xs := [1]\n    return ?xs[9]\n}\nfn main() {\n    r := recover: boom()\n    match r {\n        ?v: print(v)\n        !e {\n            x: Location? = e.origin()\n            match x {\n                ?o: print(o.line + o.col, o.file)\n                None {}\n            }\n        }\n    }\n}\n";
     entry_ok(src_typed);
 
     // The accessor takes 0 arguments; arity is still enforced.
-    let src_arity = "fn boom() -> int!:\n    xs := [1]\n    return ?xs[9]\nfn main():\n    r := recover: boom()\n    match r:\n        ?v: print(v)\n        !e: print(e.origin(1))\n";
+    let src_arity = "fn boom() -> int! {\n    xs := [1]\n    return ?xs[9]\n}\nfn main() {\n    r := recover: boom()\n    match r {\n        ?v: print(v)\n        !e: print(e.origin(1))\n    }\n}\n";
     entry_rejects(src_arity, "expects 0 argument(s)");
 
     // The three accessors it replaced are gone.
-    let src_line = "fn boom() -> int!:\n    return !\"x\"\nfn main():\n    match boom():\n        ?v: print(v)\n        !e: print(e.line())\n";
+    let src_line = "fn boom() -> int! {\n    return !\"x\"\n}\nfn main() {\n    match boom() {\n        ?v: print(v)\n        !e: print(e.line())\n    }\n}\n";
     entry_rejects(src_line, "no method 'line'");
 }
 
@@ -512,24 +515,24 @@ fn caught_error_has_no_location_accessor() {
 fn an_error_type_may_share_origin_with_the_default() {
     // A data field named `origin` is a field; `d.origin()` reaches the inherited default.
     entry_ok(
-        "struct E(Error):\n    origin: str\n    fn error(self) -> str:\n        return \"e\"\nfn main():\n    e := E(\"a\")\n    x: Error = e\n    assert e.origin == \"a\"\n    assert e.origin() == None\n    assert x.origin() == None\n    print(e.error())\n",
+        "struct E(Error) {\n    origin: str\n    fn error(self) -> str {\n        return \"e\"\n    }\n}\nfn main() {\n    e := E(\"a\")\n    x: Error = e\n    assert e.origin == \"a\"\n    assert e.origin() == None\n    assert x.origin() == None\n    print(e.error())\n}\n",
     );
     // A method of ANOTHER signature is ordinary; the default is inherited beside it.
     entry_ok(
-        "struct E(Error):\n    fn error(self) -> str:\n        return \"e\"\n    fn origin(self) -> str:\n        return \"here\"\nfn main():\n    e := E()\n    assert e.origin() == \"here\"\n    print(e.error())\n",
+        "struct E(Error) {\n    fn error(self) -> str {\n        return \"e\"\n    }\n    fn origin(self) -> str {\n        return \"here\"\n    }\n}\nfn main() {\n    e := E()\n    assert e.origin() == \"here\"\n    print(e.error())\n}\n",
     );
     // An enum is held to the same rule.
     entry_ok(
-        "enum K(Error):\n    A\n    fn error(self) -> str:\n        return \"k\"\n    fn origin(self) -> int:\n        return 1\nfn main():\n    assert K.A.origin() == 1\n",
+        "enum K(Error) {\n    A\n    fn error(self) -> str {\n        return \"k\"\n    }\n    fn origin(self) -> int {\n        return 1\n    }\n}\nfn main() {\n    assert K.A.origin() == 1\n}\n",
     );
     // The exact signature is allowed too.
     entry_ok(
-        "struct E(Error):\n    fn error(self) -> str:\n        return \"e\"\n    fn origin(self) -> Location?:\n        return ?Location(1, 2, \"f\")\nfn main():\n    x: Error = E()\n    print(x.origin())\n",
+        "struct E(Error) {\n    fn error(self) -> str {\n        return \"e\"\n    }\n    fn origin(self) -> Location? {\n        return ?Location(1, 2, \"f\")\n    }\n}\nfn main() {\n    x: Error = E()\n    print(x.origin())\n}\n",
     );
     // A type that is not an `Error` has no rule: its `origin` is its own.
-    entry_ok("struct P:\n    origin: str\nfn main():\n    print(P(\"a\").origin)\n");
+    entry_ok("struct P {\n    origin: str\n}\nfn main() {\n    print(P(\"a\").origin)\n}\n");
     entry_ok(
-        "struct Q:\n    fn origin(self) -> str:\n        return \"q\"\nfn main():\n    print(Q().origin())\n",
+        "struct Q {\n    fn origin(self) -> str {\n        return \"q\"\n    }\n}\nfn main() {\n    print(Q().origin())\n}\n",
     );
 }
 
@@ -539,13 +542,12 @@ fn explicit_return_result_keeps_concrete_e() {
     // (resolved by `resolve_type`, bypassing inference) keeps the concrete `str` error slot — so
     // matching `Err(e)` gives `e: str` and `e.trim()` (a str method, not on `Error`) type-checks.
     entry_ok(
-        "fn res(c: bool) -> str!str:\n    if c:\n        return !\"a\"\n    return ?\"h\"\nfn main():\n    match res(true):\n        ?v: print(v)\n        !e: print(e.trim())\n",
+        "fn res(c: bool) -> str!str {\n    if c {\n        return !\"a\"\n    }\n    return ?\"h\"\n}\nfn main() {\n    match res(true) {\n        ?v: print(v)\n        !e: print(e.trim())\n    }\n}\n",
     );
 }
 
 // A `struct DbErr` satisfying the `Error` protocol, used by the if/match-expr E-default tests below.
-const DBERR: &str =
-    "struct DbErr:\n    msg: str\n    fn error(self) -> str:\n        return self.msg\n";
+const DBERR: &str = "struct DbErr {\n    msg: str\n    fn error(self) -> str {\n        return self.msg\n    }\n}\n";
 
 #[test]
 fn if_expr_all_ok_defaults_result_e_to_error() {
@@ -555,7 +557,7 @@ fn if_expr_all_ok_defaults_result_e_to_error() {
     // a leaked `Unknown` (compatible with anything) would silently pass.
     entry_rejects(
         &format!(
-            "{DBERR}fn g() -> int!DbErr:\n    x: int! = if true: 1 else: 2\n    return x?\nfn main():\n    pass\n"
+            "{DBERR}fn g() -> int!DbErr {{\n    x: int! = if true: 1 else: 2\n    return x?\n}}\nfn main() {{}}\n"
         ),
         "propagates error Error",
     );
@@ -566,7 +568,7 @@ fn match_expr_all_ok_defaults_result_e_to_error() {
     // Same E-default on the match-EXPRESSION surface.
     entry_rejects(
         &format!(
-            "{DBERR}fn g() -> int!DbErr:\n    k := 1\n    x: int! = match k:\n        1: 1\n        _: 2\n    return x?\nfn main():\n    pass\n"
+            "{DBERR}fn g() -> int!DbErr {{\n    k := 1\n    x: int! = match k {{\n        1: 1\n        _: 2\n    }}\n    return x?\n}}\nfn main() {{}}\n"
         ),
         "propagates error Error",
     );
@@ -579,7 +581,7 @@ fn if_expr_edefault_does_not_over_reject_error_str_merge() {
     // `Error` protocol, and `unify_branch`'s `compatible`-based fold is left untouched by the
     // E-default (which only fills a top-level `Unknown` E-slot, never re-checks branch acceptance).
     entry_ok(
-        "fn get_err() -> int!:\n    return !\"boom\"\nfn main():\n    c := true\n    x: int! = if c: get_err() else: !\"other\"\n    print(\"ok\")\n",
+        "fn get_err() -> int! {\n    return !\"boom\"\n}\nfn main() {\n    c := true\n    x: int! = if c: get_err() else: !\"other\"\n    print(\"ok\")\n}\n",
     );
 }
 
@@ -588,15 +590,15 @@ fn if_expr_edefault_keeps_binding_leniency_and_neighbors() {
     // The E-default must NOT import return-position strictness: an un-inferable if-expr bound via `:=`
     // stays as lenient as the equivalent direct binding.
     entry_rejects(
-        "fn main():\n    x := if true: None else: None\n    print(x)\n",
+        "fn main() {\n    x := if true: None else: None\n    print(x)\n}\n",
         "cannot infer the",
     ); // like `x := None`
     // T-merge across Ok/Err still works; annotated form still works.
-    entry_ok("fn main():\n    x := if true: ?3 else: None\n    print(x)\n");
-    entry_ok("fn main():\n    x: str!str = if true: ?\"a\" else: !\"b\"\n    print(x)\n");
+    entry_ok("fn main() {\n    x := if true: ?3 else: None\n    print(x)\n}\n");
+    entry_ok("fn main() {\n    x: str!str = if true: ?\"a\" else: !\"b\"\n    print(x)\n}\n");
     // D3: an int-CONST branch beside a float-CONST branch is a conflict, not a widen.
     entry_rejects(
-        "fn main():\n    x := if true: 3 else: 4.0\n    print(x)\n",
+        "fn main() {\n    x := if true: 3 else: 4.0\n    print(x)\n}\n",
         "write 1.0",
     );
 }
@@ -605,23 +607,23 @@ fn if_expr_edefault_keeps_binding_leniency_and_neighbors() {
 fn d3_multibranch_annotated_float_rejects_int() {
     // D3: the ANNOTATED-return path does not widen either (`-> float: return 3` is an error).
     entry_rejects(
-        "fn f() -> float:\n    return 3\nfn main():\n    print(f())\n",
+        "fn f() -> float {\n    return 3\n}\nfn main() {\n    print(f())\n}\n",
         "write 1.0",
     );
-    entry_ok("fn f() -> float:\n    return 3.0\nfn main():\n    print(f())\n");
+    entry_ok("fn f() -> float {\n    return 3.0\n}\nfn main() {\n    print(f())\n}\n");
 }
 
 #[test]
 fn multibranch_map_hof_loopback_intact() {
     // NEIGHBOR: the proto.rs return-only HOF loop-back still infers `map`'s closure return.
-    entry_ok("fn main():\n    ys := [1, 2, 3].map(fn(x): x * 2)\n    print(ys)\n");
+    entry_ok("fn main() {\n    ys := [1, 2, 3].map(fn(x): x * 2)\n    print(ys)\n}\n");
 }
 
 #[test]
 fn closure_free_uninferable_errors() {
     // CLOSURE: a genuinely-free closure literal whose body is un-inferable errors on finalize.
     entry_rejects(
-        "fn main():\n    f := fn(): !\"x\"\n    print(f)\n",
+        "fn main() {\n    f := fn(): !\"x\"\n    print(f)\n}\n",
         "a `!` value needs its type from an annotation",
     );
 }
@@ -630,7 +632,7 @@ fn closure_free_uninferable_errors() {
 fn closure_free_ok_defaults_error_e() {
     // CLOSURE: a free lambda writes its `T!E` type; `-> int!` has the error type `Error`.
     entry_ok(
-        "fn main():\n    f := fn() -> int!: ?5\n    x := f()\n    match x:\n        ?v: print(v)\n        !e: print(e.error())\n",
+        "fn main() {\n    f := fn() -> int!: ?5\n    x := f()\n    match x {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\n",
     );
 }
 
@@ -640,7 +642,7 @@ fn inferred_divergent_returns_accepted_when_annotated_protocol() {
     // existential accepts struct returns that each satisfy the protocol (no union types). Annotated
     // fns bypass inference, so the fixpoint must not break this.
     ok(
-        "protocol Shape:\n    fn area(self) -> int\nstruct Sq(Shape):\n    s: int\n    fn area(self) -> int:\n        return self.s * self.s\nstruct Ci(Shape):\n    r: int\n    fn area(self) -> int:\n        return 3 * self.r * self.r\nfn pick(c: bool) -> Shape:\n    if c:\n        return Sq(2)\n    return Ci(1)\n",
+        "protocol Shape {\n    fn area(self) -> int\n}\nstruct Sq(Shape) {\n    s: int\n    fn area(self) -> int {\n        return self.s * self.s\n    }\n}\nstruct Ci(Shape) {\n    r: int\n    fn area(self) -> int {\n        return 3 * self.r * self.r\n    }\n}\nfn pick(c: bool) -> Shape {\n    if c {\n        return Sq(2)\n    }\n    return Ci(1)\n}\n",
     );
 }
 
@@ -649,7 +651,7 @@ fn inferred_nested_fn_does_not_pollute_outer() {
     // A nested fn whose name collides with a top-level fn must not feed the outer inference:
     // `outer` infers `int` from its OWN `return 42`, so `x + 1` type-checks.
     ok(
-        "fn helper() -> str:\n    return \"top\"\nfn outer(c: bool) -> int:\n    fn helper() -> str:\n        return \"nested\"\n    return 42\nx := outer(true)\ny := x + 1\n",
+        "fn helper() -> str {\n    return \"top\"\n}\nfn outer(c: bool) -> int {\n    fn helper() -> str {\n        return \"nested\"\n    }\n    return 42\n}\nx := outer(true)\ny := x + 1\n",
     );
 }
 
@@ -663,7 +665,7 @@ fn inferred_nested_fn_does_not_pollute_outer() {
 #[test]
 fn nested_fn_shadows_global_arity_checked() {
     entry_rejects(
-        "fn f():\n    print(\"g\")\nfn outer():\n    fn f(x: int):\n        print(x + 1)\n    f()\nfn main():\n    outer()\nmain()\n",
+        "fn f() {\n    print(\"g\")\n}\nfn outer() {\n    fn f(x: int) {\n        print(x + 1)\n    }\n    f()\n}\nfn main() {\n    outer()\n}\nmain()\n",
         "'f' expects 1 argument(s), got 0",
     );
 }
@@ -672,7 +674,7 @@ fn nested_fn_shadows_global_arity_checked() {
 #[test]
 fn nested_fn_shadows_global_called_right_ok() {
     entry_ok(
-        "fn f():\n    print(\"g\")\nfn outer():\n    fn f(x: int):\n        print(x + 1)\n    f(5)\nfn main():\n    outer()\nmain()\n",
+        "fn f() {\n    print(\"g\")\n}\nfn outer() {\n    fn f(x: int) {\n        print(x + 1)\n    }\n    f(5)\n}\nfn main() {\n    outer()\n}\nmain()\n",
     );
 }
 
@@ -681,7 +683,7 @@ fn nested_fn_shadows_global_called_right_ok() {
 #[test]
 fn nested_fn_no_collision_call_ok() {
     entry_ok(
-        "fn outer():\n    fn helper(x: int) -> int:\n        return x + 1\n    print(helper(4))\nfn main():\n    outer()\nmain()\n",
+        "fn outer() {\n    fn helper(x: int) -> int {\n        return x + 1\n    }\n    print(helper(4))\n}\nfn main() {\n    outer()\n}\nmain()\n",
     );
 }
 
@@ -690,7 +692,7 @@ fn nested_fn_no_collision_call_ok() {
 #[test]
 fn nested_fn_body_return_type_checked() {
     entry_rejects(
-        "fn outer():\n    fn bad() -> int:\n        return \"x\"\n    print(bad())\nfn main():\n    outer()\nmain()\n",
+        "fn outer() {\n    fn bad() -> int {\n        return \"x\"\n    }\n    print(bad())\n}\nfn main() {\n    outer()\n}\nmain()\n",
         "expected return type int, found str",
     );
 }
@@ -700,7 +702,7 @@ fn nested_fn_body_return_type_checked() {
 #[test]
 fn nested_fn_recursion_type_checks() {
     entry_ok(
-        "fn outer() -> int:\n    fn fact(n: int) -> int:\n        if n <= 1:\n            return 1\n        return n * fact(n - 1)\n    return fact(5)\nfn main():\n    print(outer())\nmain()\n",
+        "fn outer() -> int {\n    fn fact(n: int) -> int {\n        if n <= 1 {\n            return 1\n        }\n        return n * fact(n - 1)\n    }\n    return fact(5)\n}\nfn main() {\n    print(outer())\n}\nmain()\n",
     );
 }
 
@@ -710,7 +712,7 @@ fn nested_fn_recursion_type_checks() {
 #[test]
 fn nested_fn_mutual_recursion_clean_reject() {
     entry_rejects(
-        "fn outer() -> int:\n    fn a() -> int:\n        return b()\n    fn b() -> int:\n        return 1\n    return a()\nfn main():\n    print(outer())\nmain()\n",
+        "fn outer() -> int {\n    fn a() -> int {\n        return b()\n    }\n    fn b() -> int {\n        return 1\n    }\n    return a()\n}\nfn main() {\n    print(outer())\n}\nmain()\n",
         "unknown name 'b'",
     );
 }
@@ -719,7 +721,7 @@ fn nested_fn_mutual_recursion_clean_reject() {
 #[test]
 fn nested_generic_fn_clean_reject() {
     entry_rejects(
-        "fn outer():\n    fn id[T](x: T) -> T:\n        return x\n    print(id(5))\nfn main():\n    outer()\nmain()\n",
+        "fn outer() {\n    fn id[T](x: T) -> T {\n        return x\n    }\n    print(id(5))\n}\nfn main() {\n    outer()\n}\nmain()\n",
         "nested generic functions are not supported",
     );
 }
@@ -733,11 +735,11 @@ fn nested_fn_shadows_reserved_builtin_accepted() {
     // `fn print(...)` inside a wrapper: checker typed `print(5)` as the nested int fn, VM ran the
     // builtin print → `v` nil → run-fault. Now the nested fn wins.
     entry_ok(
-        "fn wrapper() -> int:\n    fn print(x: int) -> int:\n        return x + 1\n    return print(5)\nv := wrapper()\nprint(v)\n",
+        "fn wrapper() -> int {\n    fn print(x: int) -> int {\n        return x + 1\n    }\n    return print(5)\n}\nv := wrapper()\nprint(v)\n",
     );
     // `fn Set(...)` — same family, silent wrong value on base.
     entry_ok(
-        "fn wrapper() -> int:\n    fn Set(x: int) -> int:\n        return x\n    return Set(5)\nprint(wrapper())\n",
+        "fn wrapper() -> int {\n    fn Set(x: int) -> int {\n        return x\n    }\n    return Set(5)\n}\nprint(wrapper())\n",
     );
 }
 
@@ -745,7 +747,7 @@ fn nested_fn_shadows_reserved_builtin_accepted() {
 #[test]
 fn nested_fn_shadows_struct_ctor_accepted() {
     entry_ok(
-        "struct P:\n    x: int\nfn outer() -> int:\n    fn P() -> int:\n        return 99\n    return P()\nprint(outer())\n",
+        "struct P {\n    x: int\n}\nfn outer() -> int {\n    fn P() -> int {\n        return 99\n    }\n    return P()\n}\nprint(outer())\n",
     );
 }
 
@@ -754,7 +756,7 @@ fn nested_fn_shadows_struct_ctor_accepted() {
 #[test]
 fn explicit_struct_method_return_flows_to_callsite() {
     entry_rejects(
-        "struct P:\n    x: int\n    fn val(self) -> int:\n        return 5\nfn main():\n    s: str = P(3).val()\n    print(s)\nmain()\n",
+        "struct P {\n    x: int\n    fn val(self) -> int {\n        return 5\n    }\n}\nfn main() {\n    s: str = P(3).val()\n    print(s)\n}\nmain()\n",
         "cannot assign int to variable of type str",
     );
 }
@@ -763,7 +765,7 @@ fn explicit_struct_method_return_flows_to_callsite() {
 fn struct_method_return_correct_site_ok() {
     // BOUNDARY: a method return used at a correctly-typed site must still compile.
     entry_ok(
-        "struct P:\n    x: int\n    fn val(self) -> int:\n        return 5\nfn main():\n    n: int = P(3).val()\n    print(n)\nmain()\n",
+        "struct P {\n    x: int\n    fn val(self) -> int {\n        return 5\n    }\n}\nfn main() {\n    n: int = P(3).val()\n    print(n)\n}\nmain()\n",
     );
 }
 
@@ -773,7 +775,7 @@ fn struct_method_body_is_typechecked() {
     // (the pass-2 guard read the bare key, missing the module-keyed slot), so a body type error
     // like `y: str = self.x` was silently accepted.
     entry_rejects(
-        "struct P:\n    x: int\n    fn val(self) -> int:\n        y: str = self.x\n        return 5\nfn main():\n    print(\"hi\")\nmain()\n",
+        "struct P {\n    x: int\n    fn val(self) -> int {\n        y: str = self.x\n        return 5\n    }\n}\nfn main() {\n    print(\"hi\")\n}\nmain()\n",
         "cannot assign int to variable of type str",
     );
 }
@@ -782,7 +784,7 @@ fn struct_method_body_is_typechecked() {
 fn struct_method_body_correct_ok() {
     // BOUNDARY control for the body-check fix: a correct struct method body still compiles.
     entry_ok(
-        "struct P:\n    x: int\n    fn val(self) -> int:\n        y: int = self.x\n        return y\nfn main():\n    print(\"hi\")\nmain()\n",
+        "struct P {\n    x: int\n    fn val(self) -> int {\n        y: int = self.x\n        return y\n    }\n}\nfn main() {\n    print(\"hi\")\n}\nmain()\n",
     );
 }
 
@@ -791,7 +793,7 @@ fn struct_compare_returning_bool_rejected_for_comparable() {
     // An explicit `compare(self, o) -> bool` must be REJECTED where Comparable (needs `-> int`)
     // is required (the `<` operator).
     entry_rejects(
-        "struct P:\n    x: int\n    fn compare(self, other: P) -> bool:\n        return self.x < other.x\n    fn eq(self, other: P) -> bool:\n        return self.x == other.x\nfn main():\n    a := P(1)\n    b := P(2)\n    c := a < b\n    print(c)\nmain()\n",
+        "struct P {\n    x: int\n    fn compare(self, other: P) -> bool {\n        return self.x < other.x\n    }\n    fn eq(self, other: P) -> bool {\n        return self.x == other.x\n    }\n}\nfn main() {\n    a := P(1)\n    b := P(2)\n    c := a < b\n    print(c)\n}\nmain()\n",
         "compare",
     );
 }
@@ -801,7 +803,7 @@ fn struct_compare_returning_bool_rejected_at_a_generic_bound() {
     // A generic bound `[T: Comparable]` over a struct whose `compare` returns bool must reject at
     // check, not fault later.
     entry_rejects(
-        "import Comparable from std.cmp\nstruct P:\n    x: int\n    fn compare(self, other: P) -> bool:\n        return self.x < other.x\n    fn eq(self, other: P) -> bool:\n        return self.x == other.x\nfn cmp[T: Comparable](a: T, b: T) -> int:\n    return a.compare(b)\nfn main():\n    print(cmp(P(1), P(2)))\nmain()\n",
+        "import Comparable from std.cmp\nstruct P {\n    x: int\n    fn compare(self, other: P) -> bool {\n        return self.x < other.x\n    }\n    fn eq(self, other: P) -> bool {\n        return self.x == other.x\n    }\n}\nfn cmp[T: Comparable](a: T, b: T) -> int {\n    return a.compare(b)\n}\nfn main() {\n    print(cmp(P(1), P(2)))\n}\nmain()\n",
         "Comparable",
     );
 }
@@ -811,7 +813,7 @@ fn explicit_enum_method_return_flows_to_callsite() {
     // Enum methods have the same rule: an explicit `fn val(self) -> int: return 5` returns int,
     // which must not be silently assignable to a str slot.
     entry_rejects(
-        "enum Color:\n    Red\n    Blue\n    fn val(self) -> int:\n        return 5\nfn main():\n    s: str = Color.Red.val()\n    print(s)\nmain()\n",
+        "enum Color {\n    Red\n    Blue\n    fn val(self) -> int {\n        return 5\n    }\n}\nfn main() {\n    s: str = Color.Red.val()\n    print(s)\n}\nmain()\n",
         "cannot assign int to variable of type str",
     );
 }
@@ -819,7 +821,7 @@ fn explicit_enum_method_return_flows_to_callsite() {
 #[test]
 fn enum_method_return_correct_site_ok() {
     entry_ok(
-        "enum Color:\n    Red\n    Blue\n    fn val(self) -> int:\n        return 5\nfn main():\n    n: int = Color.Red.val()\n    print(n)\nmain()\n",
+        "enum Color {\n    Red\n    Blue\n    fn val(self) -> int {\n        return 5\n    }\n}\nfn main() {\n    n: int = Color.Red.val()\n    print(n)\n}\nmain()\n",
     );
 }
 
@@ -828,7 +830,7 @@ fn recursive_struct_method_no_spurious_error() {
     // BOUNDARY: a recursive method must still type-check via the fixpoint and not start
     // spuriously erroring.
     entry_ok(
-        "struct P:\n    x: int\n    fn f(self, c: bool) -> int:\n        if c:\n            return self.f(false)\n        return 0\nfn main():\n    n: int = P(1).f(true)\n    print(n)\nmain()\n",
+        "struct P {\n    x: int\n    fn f(self, c: bool) -> int {\n        if c {\n            return self.f(false)\n        }\n        return 0\n    }\n}\nfn main() {\n    n: int = P(1).f(true)\n    print(n)\n}\nmain()\n",
     );
 }
 
@@ -838,13 +840,13 @@ fn repeated_none_in_tuple_pattern_not_duplicate_binder() {
     // Pre-fix the duplicate-binder pre-pass naively counted each `None` ident as a binder. (This
     // pattern only got exercised in struct method bodies, which were unchecked in the entry path.)
     entry_ok(
-        "fn slice(a: int? = None, b: int? = None, c: int? = None) -> int:\n    match (a, b, c):\n        (None, None, None): return 0\n        _: return 1\nfn main():\n    print(slice())\nmain()\n",
+        "fn slice(a: int? = None, b: int? = None, c: int? = None) -> int {\n    match (a, b, c) {\n        (None, None, None) { return 0 }\n        _ { return 1 }\n    }\n}\nfn main() {\n    print(slice())\n}\nmain()\n",
     );
 }
 
 // ===== 9b'. struct method calls — the receiver `self` is implicit, not an explicit argument =====
 
-const BOX: &str = "struct Box:\n    v: int\n    fn get(self) -> int:\n        return self.v\n    fn add(self, k: int) -> int:\n        return self.v + k\n";
+const BOX: &str = "struct Box {\n    v: int\n    fn get(self) -> int {\n        return self.v\n    }\n    fn add(self, k: int) -> int {\n        return self.v + k\n    }\n}\n";
 
 #[test]
 fn method_call_binds_self_implicitly() {
@@ -887,7 +889,7 @@ fn method_without_receiver_param_rejected() {
     // rejected at check time — it is reached only as `Box.ping()`. (Otherwise the runtime would error
     // "expects 0 argument(s), got 1" since the instance-call path would prepend the receiver.)
     rejects(
-        "struct Box:\n    v: int\n    fn ping():\n        print(\"x\")\nb := Box(5)\nb.ping()\n",
+        "struct Box {\n    v: int\n    fn ping() {\n        print(\"x\")\n    }\n}\nb := Box(5)\nb.ping()\n",
         "is a static method",
     );
 }
@@ -896,13 +898,13 @@ fn method_without_receiver_param_rejected() {
 fn method_calls_another_method_via_self() {
     // The motivating case: `self.dbl()` inside a method body — a `self`-method call with 0 args.
     ok(
-        "struct Box:\n    v: int\n    fn dbl(self) -> int:\n        return self.v * 2\n    fn quad(self) -> int:\n        return self.dbl() + self.dbl()\n",
+        "struct Box {\n    v: int\n    fn dbl(self) -> int {\n        return self.v * 2\n    }\n    fn quad(self) -> int {\n        return self.dbl() + self.dbl()\n    }\n}\n",
     );
 }
 
 #[test]
 fn method_call_multi_arg_arity() {
-    let src = "struct C:\n    v: int\n    fn f(self, a: int, b: int) -> int:\n        return self.v + a + b\n";
+    let src = "struct C {\n    v: int\n    fn f(self, a: int, b: int) -> int {\n        return self.v + a + b\n    }\n}\n";
     ok(&format!("{src}c := C(1)\nx := c.f(2, 3)\n"));
     rejects(
         &format!("{src}c := C(1)\nx := c.f(2)\n"),
@@ -916,10 +918,10 @@ fn static_method_first_param_not_self_is_static() {
     // method — it is NOT an instance method with a positionally-bound receiver. So `Point.getx(p)`
     // is the (static) call shape; `p.getx()` (the old positional-receiver convention) is now illegal.
     ok(
-        "struct Point:\n    x: int\n    fn getx(p: Point) -> int:\n        return p.x\np := Point(7)\nn := Point.getx(p)\nm := n + 1\n",
+        "struct Point {\n    x: int\n    fn getx(p: Point) -> int {\n        return p.x\n    }\n}\np := Point(7)\nn := Point.getx(p)\nm := n + 1\n",
     );
     rejects(
-        "struct Point:\n    x: int\n    fn getx(p: Point) -> int:\n        return p.x\np := Point(7)\nn := p.getx()\n",
+        "struct Point {\n    x: int\n    fn getx(p: Point) -> int {\n        return p.x\n    }\n}\np := Point(7)\nn := p.getx()\n",
         "is a static method",
     );
 }
@@ -930,7 +932,7 @@ fn static_method_first_param_not_self_is_static() {
 fn type_shorthand_checks_like_long_form() {
     // `int?` (param) and `int!` (return) desugar to Option[int] / Result[int].
     ok(
-        "fn f(x: int?) -> int!:\n    match x:\n        ?v: return ?v\n        None: return !\"none\"\n",
+        "fn f(x: int?) -> int! {\n    match x {\n        ?v { return ?v }\n        None { return !\"none\" }\n    }\n}\n",
     );
 }
 
@@ -951,20 +953,20 @@ fn optional_shorthand_never_wraps_a_bare_value() {
 
 #[test]
 fn match_expression_unifies_arms() {
-    ok("s := ?5\nx := match s:\n    ?v: v\n    None: 0\ny := x + 1\n");
+    ok("s := ?5\nx := match s {\n    ?v: v\n    None: 0\n}\ny := x + 1\n");
 }
 
 #[test]
 fn match_expression_incompatible_arms_rejected() {
     rejects(
-        "s := ?5\nx := match s:\n    ?v: v\n    None: \"z\"\n",
+        "s := ?5\nx := match s {\n    ?v: v\n    None: \"z\"\n}\n",
         "incompatible types",
     );
 }
 
 #[test]
 fn match_expression_nonexhaustive_rejected() {
-    rejects("s := ?5\nx := match s:\n    ?v: v\n", "non-exhaustive");
+    rejects("s := ?5\nx := match s {\n    ?v: v\n}\n", "non-exhaustive");
 }
 
 #[test]
@@ -1008,7 +1010,7 @@ fn w10_2_bool_match_both_arms_no_wildcard_is_exhaustive() {
     // literal-exhaustiveness path currently treats `bool` like `int`/`str` (infinite domain) and
     // always demands a `_`, which is false for `bool`.
     ok(
-        "fn f(c: bool) -> str:\n    match c:\n        true: return \"t\"\n        false: return \"f\"\n",
+        "fn f(c: bool) -> str {\n    match c {\n        true { return \"t\" }\n        false { return \"f\" }\n    }\n}\n",
     );
 }
 
@@ -1016,33 +1018,33 @@ fn w10_2_bool_match_both_arms_no_wildcard_is_exhaustive() {
 fn w10_4_type_alias_resolves_in_enum_variant_pattern() {
     // W10-4: a `type` alias must be usable in pattern position, not just type position.
     ok(
-        "enum E:\n    A(int)\n    B\ntype F = E\ny: F = E.A(5)\nmatch y:\n    F.A(n): print(n)\n    F.B: print(\"b\")\n",
+        "enum E {\n    A(int)\n    B\n}\ntype F = E\ny: F = E.A(5)\nmatch y {\n    F.A(n): print(n)\n    F.B: print(\"b\")\n}\n",
     );
 }
 
 #[test]
 fn alias_resolves_in_struct_ctor_and_static_call() {
     ok(
-        "struct P:\n    x: int\n    fn zero() -> P:\n        return P(0)\ntype Q = P\nprint(Q(1), Q.zero())\n",
+        "struct P {\n    x: int\n    fn zero() -> P {\n        return P(0)\n    }\n}\ntype Q = P\nprint(Q(1), Q.zero())\n",
     );
 }
 
 #[test]
 fn alias_resolves_in_enum_variant_ctor_and_value() {
-    ok("enum E:\n    A(int)\n    B\ntype F = E\nz := F.A(7)\nw := F.B\nprint(z, w)\n");
+    ok("enum E {\n    A(int)\n    B\n}\ntype F = E\nz := F.A(7)\nw := F.B\nprint(z, w)\n");
 }
 
 #[test]
 fn alias_of_generic_instantiation_resolves_static_call() {
     ok(
-        "struct Box[T]:\n    v: T\n    fn of(v: T) -> Box[T]:\n        return Box(v)\ntype IB = Box[int]\nprint(IB.of(3))\n",
+        "struct Box[T] {\n    v: T\n    fn of(v: T) -> Box[T] {\n        return Box(v)\n    }\n}\ntype IB = Box[int]\nprint(IB.of(3))\n",
     );
 }
 
 #[test]
 fn alias_of_generic_pins_its_type_arguments() {
     rejects(
-        "struct Box[T]:\n    v: T\n    fn of(v: T) -> Box[T]:\n        return Box(v)\ntype IS = Box[str]\nx := IS.of(3)\n",
+        "struct Box[T] {\n    v: T\n    fn of(v: T) -> Box[T] {\n        return Box(v)\n    }\n}\ntype IS = Box[str]\nx := IS.of(3)\n",
         "expected",
     );
 }
@@ -1062,7 +1064,7 @@ fn alias_cycle_still_rejected() {
 #[test]
 fn alias_variant_typo_names_the_alias() {
     rejects(
-        "enum E:\n    A(int)\ntype F = E\nz := F.Nope\n",
+        "enum E {\n    A(int)\n}\ntype F = E\nz := F.Nope\n",
         "enum 'F' has no variant 'Nope'",
     );
 }
@@ -1075,7 +1077,7 @@ fn alias_of_qualified_type_constructs() {
     files_ok(&[
         (
             "geo.chz",
-            "struct Point:\n    x: int\n    y: int\n    fn zero() -> Point:\n        return Point(0, 0)\n",
+            "struct Point {\n    x: int\n    y: int\n    fn zero() -> Point {\n        return Point(0, 0)\n    }\n}\n",
         ),
         (
             "main.chz",
@@ -1089,7 +1091,7 @@ fn alias_of_qualified_type_constructs() {
 #[test]
 fn alias_of_qualified_enum_variant_resolves() {
     files_ok(&[
-        ("geo.chz", "enum E:\n    A(int)\n    B\n"),
+        ("geo.chz", "enum E {\n    A(int)\n    B\n}\n"),
         (
             "main.chz",
             "import geo\ntype F = geo.E\nz: geo.E = F.A(5)\nw: geo.E = F.B\n",
@@ -1102,7 +1104,7 @@ fn imported_type_alias_resolves_in_expression_position() {
     files_ok(&[
         (
             "aliases.chz",
-            "struct Point:\n    x: int\ntype Position = Point\n",
+            "struct Point {\n    x: int\n}\ntype Position = Point\n",
         ),
         (
             "main.chz",
@@ -1115,34 +1117,44 @@ fn imported_type_alias_resolves_in_expression_position() {
 /// accepts ONLY the canonical type — so a call like `show(Position(1, 2))` proves nominal identity
 /// without the caller ever importing `Point` itself.
 const ALIAS_LIB: &str = "\
-struct Point:
+struct Point {
     x: int
     y: int
-    fn origin() -> Point:
+    fn origin() -> Point {
         return Point(0, 0)
-enum Shade:
+    }
+}
+enum Shade {
     Light
     Dark(int)
-struct UserId:
+}
+struct UserId {
     id: int
-struct Box[T]:
+}
+struct Box[T] {
     v: T
-    fn of(v: T) -> Box[T]:
+    fn of(v: T) -> Box[T] {
         return Box(v)
+    }
+}
 type Position = Point
 type Tone = Shade
 type UserRef = UserId
 type IntBox = Box[int]
 type Spot = Position
 type Count = int
-fn show(p: Point) -> int:
+fn show(p: Point) -> int {
     return p.x
-fn shade_n(s: Shade) -> int:
+}
+fn shade_n(s: Shade) -> int {
     return 1
-fn uid(u: UserId) -> int:
+}
+fn uid(u: UserId) -> int {
     return 2
-fn unbox(b: Box[int]) -> int:
+}
+fn unbox(b: Box[int]) -> int {
     return b.v
+}
 ";
 
 #[test]
@@ -1234,7 +1246,7 @@ fn imported_alias_shadowed_by_a_local_is_a_value() {
             ("aliases.chz", ALIAS_LIB),
             (
                 "main.chz",
-                "import Position from aliases\nfn f(Position: int) -> int:\n    x := Position(1, 2)\n    return 0\n",
+                "import Position from aliases\nfn f(Position: int) -> int {\n    x := Position(1, 2)\n    return 0\n}\n",
             ),
         ],
         "not callable",
@@ -1252,14 +1264,14 @@ fn imported_alias_patterns_resolve() {
              type T = a.Shade\n\
              type TT = a.Tone\n\
              type P = a.Point\n\
-             fn named(s: a.Shade) -> int:\n    match s:\n        Tone.Dark(n): return n\n        Tone.Light: return 0\n\
-             fn local_q(s: a.Shade) -> int:\n    match s:\n        T.Dark(n): return n\n        T.Light: return 0\n\
-             fn chain_q(s: a.Shade) -> int:\n    match s:\n        TT.Dark(n): return n\n        TT.Light: return 0\n\
-             fn three_part(s: a.Shade) -> int:\n    match s:\n        a.Tone.Dark(n): return n\n        a.Tone.Light: return 0\n\
-             fn nested(o: a.Shade?) -> int:\n    match o:\n        ?Tone.Dark(n): return n\n        ?Tone.Light: return 1\n        None: return 2\n\
-             fn st(p: a.Point) -> int:\n    match p:\n        Position(x, y): return x + y\n\
-             fn st_q(p: a.Point) -> int:\n    match p:\n        a.Position(x, y): return x + y\n\
-             fn st_l(p: a.Point) -> int:\n    match p:\n        P(x, y): return x + y\n",
+             fn named(s: a.Shade) -> int {\n    match s {\n        Tone.Dark(n) { return n }\n        Tone.Light { return 0 }\n    }\n}\n\
+             fn local_q(s: a.Shade) -> int {\n    match s {\n        T.Dark(n) { return n }\n        T.Light { return 0 }\n    }\n}\n\
+             fn chain_q(s: a.Shade) -> int {\n    match s {\n        TT.Dark(n) { return n }\n        TT.Light { return 0 }\n    }\n}\n\
+             fn three_part(s: a.Shade) -> int {\n    match s {\n        a.Tone.Dark(n) { return n }\n        a.Tone.Light { return 0 }\n    }\n}\n\
+             fn nested(o: a.Shade?) -> int {\n    match o {\n        ?Tone.Dark(n) { return n }\n        ?Tone.Light { return 1 }\n        None { return 2 }\n    }\n}\n\
+             fn st(p: a.Point) -> int {\n    match p {\n        Position(x, y) { return x + y }\n    }\n}\n\
+             fn st_q(p: a.Point) -> int {\n    match p {\n        a.Position(x, y) { return x + y }\n    }\n}\n\
+             fn st_l(p: a.Point) -> int {\n    match p {\n        P(x, y) { return x + y }\n    }\n}\n",
         ),
     ]);
 }
@@ -1273,7 +1285,7 @@ fn imported_alias_does_not_license_the_target_enum_name() {
             ("aliases.chz", ALIAS_LIB),
             (
                 "main.chz",
-                "import Tone from aliases\nx := Tone.Dark(3)\nmatch x:\n    Shade.Dark(n): print(n)\n    Shade.Light: print(0)\n",
+                "import Tone from aliases\nx := Tone.Dark(3)\nmatch x {\n    Shade.Dark(n): print(n)\n    Shade.Light: print(0)\n}\n",
             ),
         ],
         "enum 'Shade' has no variant 'Dark'",
@@ -1282,7 +1294,7 @@ fn imported_alias_does_not_license_the_target_enum_name() {
 
 #[test]
 fn imported_alias_defaults_select_owner() {
-    const LIB: &str = "struct Cfg:\n    n: int = 4\n    fn make(k: int = 9) -> Cfg:\n        return Cfg(k)\ntype Conf = Cfg\n";
+    const LIB: &str = "struct Cfg {\n    n: int = 4\n    fn make(k: int = 9) -> Cfg {\n        return Cfg(k)\n    }\n}\ntype Conf = Cfg\n";
     files_ok(&[
         ("lib.chz", LIB),
         (
@@ -1299,7 +1311,7 @@ fn local_alias_ctor_fills_struct_defaults() {
     // `files_ok`, not `ok`: defaults are filled by desugar, which only the graph path runs.
     files_ok(&[(
         "main.chz",
-        "struct P:\n    x: int = 5\n    fn mk(a: int = 9) -> P:\n        return P(a)\ntype Q = P\nprint(Q(), Q(1), Q.mk())\n",
+        "struct P {\n    x: int = 5\n    fn mk(a: int = 9) -> P {\n        return P(a)\n    }\n}\ntype Q = P\nprint(Q(), Q(1), Q.mk())\n",
     )]);
 }
 
@@ -1308,8 +1320,8 @@ fn alias_static_default_collision_binds_the_aliased_declaration() {
     // Two modules declare `CC.new` with DIFFERENT defaults. The checker binds against the one the
     // alias resolves to (lib_c1's, default 31), as CPython does; `call_binding_grid`'s
     // `collision/*` cells run these programs and pin the printed value.
-    let c1 = "struct CC:\n    v: int\n    fn new(n: int = 31) -> CC:\n        return CC(n)\ntype AliasCC = CC\n";
-    let c2 = "struct CC:\n    v: int\n    fn new(n: int = 32) -> CC:\n        return CC(n)\n";
+    let c1 = "struct CC {\n    v: int\n    fn new(n: int = 31) -> CC {\n        return CC(n)\n    }\n}\ntype AliasCC = CC\n";
+    let c2 = "struct CC {\n    v: int\n    fn new(n: int = 32) -> CC {\n        return CC(n)\n    }\n}\n";
     files_ok(&[
         ("lib_c1.chz", c1),
         ("lib_c2.chz", c2),
@@ -1366,7 +1378,7 @@ fn missing_imported_alias_member_is_precise() {
             ("aliases.chz", ALIAS_LIB),
             (
                 "main.chz",
-                "import aliases as a\nfn f(s: a.Shade) -> int:\n    match s:\n        missing.Tone.Dark(n): return n\n        _: return 0\n",
+                "import aliases as a\nfn f(s: a.Shade) -> int {\n    match s {\n        missing.Tone.Dark(n) { return n }\n        _ { return 0 }\n    }\n}\n",
             ),
         ],
         "unknown module 'missing'",
@@ -1396,13 +1408,13 @@ fn missing_imported_alias_member_is_precise() {
 
 #[test]
 fn bool_match_expression_both_arms_no_wildcard_is_exhaustive() {
-    ok("b := true\nx := match b:\n    true: 1\n    false: 2\n");
+    ok("b := true\nx := match b {\n    true: 1\n    false: 2\n}\n");
 }
 
 #[test]
 fn bool_match_one_arm_without_wildcard_still_rejected() {
     rejects(
-        "b := true\nmatch b:\n    true: print(\"t\")\n",
+        "b := true\nmatch b {\n    true: print(\"t\")\n}\n",
         "non-exhaustive match: add a `_` arm",
     );
 }
@@ -1410,7 +1422,7 @@ fn bool_match_one_arm_without_wildcard_still_rejected() {
 #[test]
 fn bool_match_guarded_true_arm_does_not_close_domain() {
     rejects(
-        "b := true\nmatch b:\n    true if b: print(\"t\")\n    false: print(\"f\")\n",
+        "b := true\nmatch b {\n    true if b: print(\"t\")\n    false: print(\"f\")\n}\n",
         "non-exhaustive match: add a `_` arm",
     );
 }
@@ -1418,7 +1430,7 @@ fn bool_match_guarded_true_arm_does_not_close_domain() {
 #[test]
 fn bool_match_wildcard_after_both_literals_warns() {
     warns(
-        "b := true\nmatch b:\n    true: print(\"t\")\n    false: print(\"f\")\n    _: print(\"o\")\n",
+        "b := true\nmatch b {\n    true: print(\"t\")\n    false: print(\"f\")\n    _: print(\"o\")\n}\n",
         "unreachable match arm",
     );
 }
@@ -1426,27 +1438,27 @@ fn bool_match_wildcard_after_both_literals_warns() {
 #[test]
 fn bool_match_binding_arm_after_both_literals_warns() {
     warns(
-        "b := true\nmatch b:\n    true: print(\"t\")\n    false: print(\"f\")\n    other: print(other)\n",
+        "b := true\nmatch b {\n    true: print(\"t\")\n    false: print(\"f\")\n    other: print(other)\n}\n",
         "unreachable match arm",
     );
 }
 
 #[test]
 fn bool_match_both_literals_no_extra_arm_no_warn() {
-    no_warn("b := true\nmatch b:\n    true: print(\"t\")\n    false: print(\"f\")\n");
+    no_warn("b := true\nmatch b {\n    true: print(\"t\")\n    false: print(\"f\")\n}\n");
 }
 
 #[test]
 fn bool_match_guarded_true_then_wildcard_no_warn() {
     no_warn(
-        "b := true\nmatch b:\n    true if b: print(\"t\")\n    false: print(\"f\")\n    _: print(\"o\")\n",
+        "b := true\nmatch b {\n    true if b: print(\"t\")\n    false: print(\"f\")\n    _: print(\"o\")\n}\n",
     );
 }
 
 #[test]
 fn int_match_two_literals_without_wildcard_still_rejected() {
     rejects(
-        "n := 1\nmatch n:\n    0: print(\"z\")\n    1: print(\"o\")\n",
+        "n := 1\nmatch n {\n    0: print(\"z\")\n    1: print(\"o\")\n}\n",
         "non-exhaustive match: add a `_` arm",
     );
 }
@@ -1454,10 +1466,10 @@ fn int_match_two_literals_without_wildcard_still_rejected() {
 #[test]
 fn d3_match_expression_int_float_const_mix_rejected() {
     rejects(
-        "x := match true:\n    true: 1\n    _: 2.5\ny := x + 0.5\n",
+        "x := match true {\n    true: 1\n    _: 2.5\n}\ny := x + 0.5\n",
         "write 1.0",
     );
-    ok("x := match true:\n    true: 1.0\n    _: 2.5\ny := x + 0.5\n");
+    ok("x := match true {\n    true: 1.0\n    _: 2.5\n}\ny := x + 0.5\n");
 }
 
 #[test]
@@ -1467,7 +1479,7 @@ fn if_match_expression_typed_int_float_mix_still_rejected() {
     // reject, exactly like a typed-int element in a mixed list literal.
     rejects("a := 5\nx := if true: a else: 2.5\n", "incompatible types");
     rejects(
-        "a := 5\nx := match true:\n    true: a\n    false: 2.5\n",
+        "a := 5\nx := match true {\n    true: a\n    false: 2.5\n}\n",
         "incompatible types",
     );
 }
@@ -1480,7 +1492,7 @@ fn if_expression_condition_must_be_bool() {
 #[test]
 fn match_expression_duplicate_arm_rejected() {
     rejects(
-        "s := ?5\nx := match s:\n    ?v: v\n    ?w: w\n    None: 0\n",
+        "s := ?5\nx := match s {\n    ?v: v\n    ?w: w\n    None: 0\n}\n",
         "duplicate match arm",
     );
 }
@@ -1490,20 +1502,20 @@ fn match_duplicate_literal_arm_rejected() {
     // An exact-duplicate literal arm is dead (first-match) and now errors, matching enum-variant
     // dup detection (was silently accepted — a diagnostic inconsistency).
     rejects(
-        "fn f(n: int) -> int:\n    match n:\n        1: return 1\n        1: return 2\n        _: return 0\n",
+        "fn f(n: int) -> int {\n    match n {\n        1 { return 1 }\n        1 { return 2 }\n        _ { return 0 }\n    }\n}\n",
         "duplicate match arm",
     );
     rejects(
-        "fn f(s: str) -> int:\n    match s:\n        \"x\": return 1\n        \"x\": return 2\n        _: return 0\n",
+        "fn f(s: str) -> int {\n    match s {\n        \"x\" { return 1 }\n        \"x\" { return 2 }\n        _ { return 0 }\n    }\n}\n",
         "duplicate match arm",
     );
     rejects(
-        "fn f(b: bool) -> int:\n    match b:\n        true: return 1\n        true: return 2\n        _: return 0\n",
+        "fn f(b: bool) -> int {\n    match b {\n        true { return 1 }\n        true { return 2 }\n        _ { return 0 }\n    }\n}\n",
         "duplicate match arm",
     );
     // or-pattern duplicate `1 | 1` (coverage threads through alternatives).
     rejects(
-        "fn f(n: int) -> int:\n    match n:\n        1 | 1: return 1\n        _: return 0\n",
+        "fn f(n: int) -> int {\n    match n {\n        1 | 1 { return 1 }\n        _ { return 0 }\n    }\n}\n",
         "duplicate match arm",
     );
 }
@@ -1513,44 +1525,52 @@ fn match_duplicate_literal_arm_rejected() {
 /// by `==` is a duplicate arm (`-0.0` is `0.0`).
 #[test]
 fn float_literal_pattern_rules() {
-    let arms = |scrut: &str, arms: &str| format!("fn f(x: {scrut}) -> int:\n    match x:\n{arms}");
+    let arms = |scrut: &str, arms: &str| {
+        format!("fn f(x: {scrut}) -> int {{\n    match x {{\n{arms}\n    }}\n}}")
+    };
     ok(&arms(
         "float",
-        "        1.5: return 1\n        -2.5: return 2\n        _: return 0\n",
+        "        1.5 { return 1 }\n        -2.5 { return 2 }\n        _ { return 0 }\n",
     ));
     rejects(
-        &arms("float", "        1.5: return 1\n        -2.5: return 2\n"),
+        &arms(
+            "float",
+            "        1.5 { return 1 }\n        -2.5 { return 2 }\n",
+        ),
         "non-exhaustive match: add a `_` arm",
     );
     rejects(
-        &arms("int", "        1.5: return 1\n        _: return 0\n"),
+        &arms("int", "        1.5 { return 1 }\n        _ { return 0 }\n"),
         "literal of type float cannot match scrutinee of type int",
     );
     rejects(
-        &arms("float", "        1: return 1\n        _: return 0\n"),
+        &arms("float", "        1 { return 1 }\n        _ { return 0 }\n"),
         "literal of type int cannot match scrutinee of type float",
     );
     rejects(
         &arms(
             "float",
-            "        1.5: return 1\n        1.50: return 2\n        _: return 0\n",
+            "        1.5 { return 1 }\n        1.50 { return 2 }\n        _ { return 0 }\n",
         ),
         "duplicate match arm '1.5'",
     );
     rejects(
         &arms(
             "float",
-            "        0.0: return 1\n        -0.0: return 2\n        _: return 0\n",
+            "        0.0 { return 1 }\n        -0.0 { return 2 }\n        _ { return 0 }\n",
         ),
         "duplicate match arm '-0.0'",
     );
     rejects(
-        &arms("float?", "        ?1: return 1\n        _: return 0\n"),
+        &arms(
+            "float?",
+            "        ?1 { return 1 }\n        _ { return 0 }\n",
+        ),
         "literal of type int cannot match a value of type float",
     );
     ok(&arms(
         "float?",
-        "        ?1.5: return 1\n        _: return 0\n",
+        "        ?1.5 { return 1 }\n        _ { return 0 }\n",
     ));
 }
 
@@ -1558,15 +1578,15 @@ fn float_literal_pattern_rules() {
 fn match_duplicate_literal_guard_carveout_and_distinct_ok() {
     // A GUARDED arm never closes the literal, so `1 if c: … / 1: …` is legal (must NOT over-reject).
     ok(
-        "fn f(n: int) -> int:\n    c := true\n    match n:\n        1 if c: return 1\n        1: return 2\n        _: return 0\n",
+        "fn f(n: int) -> int {\n    c := true\n    match n {\n        1 if c { return 1 }\n        1 { return 2 }\n        _ { return 0 }\n    }\n}\n",
     );
     // Distinct literals are fine; a literal inside an earlier covering RANGE is NOT flagged (range
     // subsumption is deliberately out of scope — only exact literal dups are detected).
     ok(
-        "fn f(n: int) -> int:\n    match n:\n        1: return 1\n        2: return 2\n        _: return 0\n",
+        "fn f(n: int) -> int {\n    match n {\n        1 { return 1 }\n        2 { return 2 }\n        _ { return 0 }\n    }\n}\n",
     );
     ok(
-        "fn f(n: int) -> int:\n    match n:\n        0..10: return 1\n        5: return 2\n        _: return 0\n",
+        "fn f(n: int) -> int {\n    match n {\n        0..10 { return 1 }\n        5 { return 2 }\n        _ { return 0 }\n    }\n}\n",
     );
 }
 
@@ -1592,7 +1612,7 @@ fn field_on_non_struct_rejected() {
 #[test]
 fn unknown_struct_field_rejected() {
     rejects(
-        "struct P:\n    x: int\np := P(1)\nq := p.y\n",
+        "struct P {\n    x: int\n}\np := P(1)\nq := p.y\n",
         "has no field 'y'",
     );
 }
@@ -1614,7 +1634,7 @@ fn method_typo_far_from_every_method_suggests_nothing() {
 #[test]
 fn field_typo_suggests_near_miss() {
     rejects_help(
-        "struct P:\n    x: int\n    y: int\np := P(1, 2)\nq := p.z\n",
+        "struct P {\n    x: int\n    y: int\n}\np := P(1, 2)\nq := p.z\n",
         "has no field 'z'",
         "did you mean",
     );
@@ -1624,7 +1644,7 @@ fn field_typo_suggests_near_miss() {
 #[test]
 fn struct_method_typo_suggests_near_miss() {
     rejects_help(
-        "struct T:\n    fn tick(self) -> int:\n        return 1\nt := T()\nt.tik()\n",
+        "struct T {\n    fn tick(self) -> int {\n        return 1\n    }\n}\nt := T()\nt.tik()\n",
         "has no method 'tik'",
         "did you mean 'tick'",
     );
@@ -1634,7 +1654,7 @@ fn struct_method_typo_suggests_near_miss() {
 #[test]
 fn field_assign_typo_suggests_near_miss() {
     rejects_help(
-        "struct P:\n    x: int\n    y: int\np := P(1, 2)\np.yy = 3\n",
+        "struct P {\n    x: int\n    y: int\n}\np := P(1, 2)\np.yy = 3\n",
         "cannot assign to 'yy'",
         "did you mean 'y'",
     );
@@ -1667,7 +1687,7 @@ fn unrelated_method_name_suggests_nothing() {
 #[test]
 fn enum_method_typo_suggests_near_miss() {
     rejects_help(
-        "enum Opt[T]:\n    Some(T)\n    Nothing\n    fn peek(self) -> int:\n        return 1\no := Opt.Some(5)\no.pek()\n",
+        "enum Opt[T] {\n    Some(T)\n    Nothing\n    fn peek(self) -> int {\n        return 1\n    }\n}\no := Opt.Some(5)\no.pek()\n",
         "has no method 'pek'",
         "did you mean 'peek'",
     );
@@ -1679,7 +1699,7 @@ fn enum_method_typo_suggests_near_miss() {
 #[test]
 fn sorted_candidates_break_ties_deterministically() {
     rejects_help(
-        "struct S:\n    fn ab(self) -> int:\n        return 1\n    fn ac(self) -> int:\n        return 1\n    fn ad(self) -> int:\n        return 1\n    fn ae(self) -> int:\n        return 1\n    fn ba(self) -> int:\n        return 1\n    fn ca(self) -> int:\n        return 1\n    fn da(self) -> int:\n        return 1\n    fn ea(self) -> int:\n        return 1\ns := S()\ns.aa()\n",
+        "struct S {\n    fn ab(self) -> int {\n        return 1\n    }\n    fn ac(self) -> int {\n        return 1\n    }\n    fn ad(self) -> int {\n        return 1\n    }\n    fn ae(self) -> int {\n        return 1\n    }\n    fn ba(self) -> int {\n        return 1\n    }\n    fn ca(self) -> int {\n        return 1\n    }\n    fn da(self) -> int {\n        return 1\n    }\n    fn ea(self) -> int {\n        return 1\n    }\n}\ns := S()\ns.aa()\n",
         "has no method 'aa'",
         "did you mean 'ab'",
     );
@@ -1687,7 +1707,7 @@ fn sorted_candidates_break_ties_deterministically() {
 
 #[test]
 fn struct_field_access_ok() {
-    ok("struct P:\n    x: int\np := P(1)\nq := p.x + 1\n");
+    ok("struct P {\n    x: int\n}\np := P(1)\nq := p.x + 1\n");
 }
 
 // ===== 11. index =====
@@ -1731,18 +1751,18 @@ fn string_index_assign_rejected() {
 
 #[test]
 fn field_assign_ok() {
-    ok("struct P:\n    x: int\np := P(1)\np.x = 5\n");
+    ok("struct P {\n    x: int\n}\np := P(1)\np.x = 5\n");
 }
 
 #[test]
 fn field_compound_assign_ok() {
-    ok("struct P:\n    x: int\np := P(1)\np.x += 4\np.x -= 1\n");
+    ok("struct P {\n    x: int\n}\np := P(1)\np.x += 4\np.x -= 1\n");
 }
 
 #[test]
 fn field_assign_type_mismatch_rejected() {
     rejects(
-        "struct P:\n    x: int\np := P(1)\np.x = \"a\"\n",
+        "struct P {\n    x: int\n}\np := P(1)\np.x = \"a\"\n",
         "cannot assign",
     );
 }
@@ -1750,7 +1770,7 @@ fn field_assign_type_mismatch_rejected() {
 #[test]
 fn unknown_field_assign_rejected() {
     rejects(
-        "struct P:\n    x: int\np := P(1)\np.y = 5\n",
+        "struct P {\n    x: int\n}\np := P(1)\np.y = 5\n",
         "has no field 'y'",
     );
 }
@@ -1758,7 +1778,7 @@ fn unknown_field_assign_rejected() {
 #[test]
 fn method_assign_rejected() {
     rejects(
-        "struct P:\n    x: int\n    fn get(self) -> int:\n        return self.x\np := P(1)\np.get = 5\n",
+        "struct P {\n    x: int\n    fn get(self) -> int {\n        return self.x\n    }\n}\np := P(1)\np.get = 5\n",
         "cannot assign",
     );
 }
@@ -1767,22 +1787,22 @@ fn method_assign_rejected() {
 
 #[test]
 fn non_exhaustive_match_rejected() {
-    let src = "enum Shape:\n    Circle(int)\n    Square(int)\n\
-               fn area(s: Shape) -> int:\n    match s:\n        Shape.Circle(r): return r\n";
+    let src = "enum Shape {\n    Circle(int)\n    Square(int)\n}\n\
+               fn area(s: Shape) -> int {\n    match s {\n        Shape.Circle(r) { return r }\n    }\n}\n";
     rejects(src, "non-exhaustive match on Shape: missing Square");
 }
 
 #[test]
 fn unknown_variant_in_match_rejected() {
-    let src = "enum Shape:\n    Circle(int)\n\
-               fn f(s: Shape) -> int:\n    match s:\n        Circle(r): return r\n        Triangle(t): return t\n";
+    let src = "enum Shape {\n    Circle(int)\n}\n\
+               fn f(s: Shape) -> int {\n    match s {\n        Circle(r) { return r }\n        Triangle(t) { return t }\n    }\n}\n";
     rejects(src, "'Triangle' is not a variant of Shape");
 }
 
 #[test]
 fn wrong_binding_arity_rejected() {
-    let src = "enum Shape:\n    Circle(int)\n\
-               fn f(s: Shape) -> int:\n    match s:\n        Shape.Circle(r, extra): return r\n";
+    let src = "enum Shape {\n    Circle(int)\n}\n\
+               fn f(s: Shape) -> int {\n    match s {\n        Shape.Circle(r, extra) { return r }\n    }\n}\n";
     rejects(src, "binds 1 value");
 }
 
@@ -1790,15 +1810,15 @@ fn wrong_binding_arity_rejected() {
 fn match_variant_against_int_rejected() {
     // A *variant* pattern against an int scrutinee is a type error (int is matched by literals).
     rejects(
-        "x := 5\nmatch x:\n    Circle(r): print(r)\n",
+        "x := 5\nmatch x {\n    Circle(r): print(r)\n}\n",
         "cannot match a variant against int",
     );
 }
 
 #[test]
 fn exhaustive_match_ok() {
-    let src = "enum Shape:\n    Circle(int)\n    Square(int)\n\
-               fn area(s: Shape) -> int:\n    match s:\n        Shape.Circle(r): return r * r\n        Shape.Square(n): return n * n\n";
+    let src = "enum Shape {\n    Circle(int)\n    Square(int)\n}\n\
+               fn area(s: Shape) -> int {\n    match s {\n        Shape.Circle(r) { return r * r }\n        Shape.Square(n) { return n * n }\n    }\n}\n";
     ok(src);
 }
 
@@ -1806,39 +1826,41 @@ fn exhaustive_match_ok() {
 
 #[test]
 fn match_int_literals_with_wildcard_ok() {
-    ok("n := 2\nmatch n:\n    0: print(\"zero\")\n    1: print(\"one\")\n    _: print(\"many\")\n");
+    ok(
+        "n := 2\nmatch n {\n    0: print(\"zero\")\n    1: print(\"one\")\n    _: print(\"many\")\n}\n",
+    );
 }
 
 #[test]
 fn match_str_literals_with_wildcard_ok() {
-    ok("c := \"x\"\nmatch c:\n    \"a\": print(\"first\")\n    _: print(\"other\")\n");
+    ok("c := \"x\"\nmatch c {\n    \"a\": print(\"first\")\n    _: print(\"other\")\n}\n");
 }
 
 #[test]
 fn match_bool_literals_with_wildcard_ok() {
     ok(
-        "b := true\nmatch b:\n    true: print(\"yes\")\n    false: print(\"no\")\n    _: print(\"?\")\n",
+        "b := true\nmatch b {\n    true: print(\"yes\")\n    false: print(\"no\")\n    _: print(\"?\")\n}\n",
     );
 }
 
 #[test]
 fn match_int_expr_with_wildcard_ok() {
     ok(
-        "code := 200\nlabel := match code:\n    200: \"ok\"\n    404: \"missing\"\n    _: \"other\"\nprint(label)\n",
+        "code := 200\nlabel := match code {\n    200: \"ok\"\n    404: \"missing\"\n    _: \"other\"\n}\nprint(label)\n",
     );
 }
 
 #[test]
 fn neg_literal_arm_ok_with_wildcard() {
     // Negative int literal arms are refutable like positive ones; a `_` arm makes it exhaustive.
-    ok("n := -3\nmatch n:\n    -3: print(\"a\")\n    -5: print(\"b\")\n    _: print(\"c\")\n");
+    ok("n := -3\nmatch n {\n    -3: print(\"a\")\n    -5: print(\"b\")\n    _: print(\"c\")\n}\n");
 }
 
 #[test]
 fn neg_literal_arm_non_exhaustive_without_wildcard() {
     // A negative literal arm does NOT close the int domain — `_` is still required.
     rejects(
-        "n := -3\nmatch n:\n    -3: print(\"a\")\n    -5: print(\"b\")\n",
+        "n := -3\nmatch n {\n    -3: print(\"a\")\n    -5: print(\"b\")\n}\n",
         "non-exhaustive",
     );
 }
@@ -1846,7 +1868,7 @@ fn neg_literal_arm_non_exhaustive_without_wildcard() {
 #[test]
 fn match_int_without_wildcard_rejected() {
     rejects(
-        "n := 2\nmatch n:\n    0: print(\"zero\")\n    1: print(\"one\")\n",
+        "n := 2\nmatch n {\n    0: print(\"zero\")\n    1: print(\"one\")\n}\n",
         "non-exhaustive",
     );
 }
@@ -1854,7 +1876,7 @@ fn match_int_without_wildcard_rejected() {
 #[test]
 fn match_str_arm_against_int_scrutinee_rejected() {
     rejects(
-        "n := 2\nmatch n:\n    \"a\": print(\"x\")\n    _: print(\"y\")\n",
+        "n := 2\nmatch n {\n    \"a\": print(\"x\")\n    _: print(\"y\")\n}\n",
         "literal",
     );
 }
@@ -1862,7 +1884,7 @@ fn match_str_arm_against_int_scrutinee_rejected() {
 #[test]
 fn match_variant_arm_in_int_match_rejected() {
     rejects(
-        "n := 2\nmatch n:\n    Circle(r): print(r)\n    _: print(\"y\")\n",
+        "n := 2\nmatch n {\n    Circle(r): print(r)\n    _: print(\"y\")\n}\n",
         "cannot match a variant against int",
     );
 }
@@ -1874,14 +1896,14 @@ fn struct_match_single_arm_exhaustive_ok() {
     // A struct has exactly ONE constructor, so a lone all-binding `Point(x, y)` arm is irrefutable
     // ⇒ exhaustive with NO `_` needed.
     ok(
-        "struct Point:\n    x: int\n    y: int\nfn f(p: Point) -> int:\n    match p:\n        Point(a, b): return a + b\n",
+        "struct Point {\n    x: int\n    y: int\n}\nfn f(p: Point) -> int {\n    match p {\n        Point(a, b) { return a + b }\n    }\n}\n",
     );
 }
 
 #[test]
 fn struct_match_arity_short_rejected() {
     rejects(
-        "struct Point:\n    x: int\n    y: int\nfn f(p: Point):\n    match p:\n        Point(a): print(a)\n",
+        "struct Point {\n    x: int\n    y: int\n}\nfn f(p: Point) {\n    match p {\n        Point(a): print(a)\n    }\n}\n",
         "binds 2 field(s), but 1 given",
     );
 }
@@ -1889,7 +1911,7 @@ fn struct_match_arity_short_rejected() {
 #[test]
 fn struct_match_arity_long_rejected() {
     rejects(
-        "struct Point:\n    x: int\n    y: int\nfn f(p: Point):\n    match p:\n        Point(a, b, c): print(a)\n",
+        "struct Point {\n    x: int\n    y: int\n}\nfn f(p: Point) {\n    match p {\n        Point(a, b, c): print(a)\n    }\n}\n",
         "binds 2 field(s), but 3 given",
     );
 }
@@ -1897,7 +1919,7 @@ fn struct_match_arity_long_rejected() {
 #[test]
 fn struct_match_wrong_constructor_rejected() {
     rejects(
-        "struct Point:\n    x: int\n    y: int\nfn f(p: Point):\n    match p:\n        Foo(a, b): print(a)\n",
+        "struct Point {\n    x: int\n    y: int\n}\nfn f(p: Point) {\n    match p {\n        Foo(a, b): print(a)\n    }\n}\n",
         "'Foo' is not a constructor of Point",
     );
 }
@@ -1906,7 +1928,7 @@ fn struct_match_wrong_constructor_rejected() {
 fn struct_match_literal_field_without_wildcard_rejected() {
     // A refutable literal-field arm `Point(0, y)` does NOT close the domain — `_` is required.
     rejects(
-        "struct Point:\n    x: int\n    y: int\nfn f(p: Point):\n    match p:\n        Point(0, y): print(y)\n",
+        "struct Point {\n    x: int\n    y: int\n}\nfn f(p: Point) {\n    match p {\n        Point(0, y): print(y)\n    }\n}\n",
         "non-exhaustive match",
     );
 }
@@ -1915,7 +1937,7 @@ fn struct_match_literal_field_without_wildcard_rejected() {
 fn struct_match_generic_field_binds_instantiated_type_ok() {
     // `Box[int]` field `v` must bind as `int` (not `Unknown`/`T`), so `v + 1` type-checks.
     ok(
-        "struct Box[T]:\n    v: T\nfn f(b: Box[int]) -> int:\n    match b:\n        Box(v): return v + 1\n",
+        "struct Box[T] {\n    v: T\n}\nfn f(b: Box[int]) -> int {\n    match b {\n        Box(v) { return v + 1 }\n    }\n}\n",
     );
 }
 
@@ -1927,14 +1949,14 @@ fn struct_match_generic_catchall_keeps_targs_ok() {
     // type `int`, not the bare param `T`. Pre-fix the catch-all dropped the targs and this valid
     // program was wrongly rejected with `cannot apply + to T and int`.
     ok(
-        "struct Box[T]:\n    v: T\nfn f(b: Box[int]) -> int:\n    match b:\n        Box(0): return 100\n        rest: return rest.v + 1\n",
+        "struct Box[T] {\n    v: T\n}\nfn f(b: Box[int]) -> int {\n    match b {\n        Box(0) { return 100 }\n        rest { return rest.v + 1 }\n    }\n}\n",
     );
 }
 
 #[test]
 fn struct_match_nested_struct_field_ok() {
     ok(
-        "struct Point:\n    x: int\n    y: int\nstruct Line:\n    a: Point\n    b: Point\nfn f(l: Line) -> int:\n    match l:\n        Line(Point(x, y), _): return x + y\n",
+        "struct Point {\n    x: int\n    y: int\n}\nstruct Line {\n    a: Point\n    b: Point\n}\nfn f(l: Line) -> int {\n    match l {\n        Line(Point(x, y), _) { return x + y }\n    }\n}\n",
     );
 }
 
@@ -1944,7 +1966,7 @@ fn struct_match_qualified_pattern_unknown_module_rejected() {
     // module nor the struct's own name → a clean error, not a mis-bind (bug #2: the message must
     // suggest valid syntax, never the internal `::` identity key).
     rejects(
-        "struct Point:\n    x: int\n    y: int\nfn f(p: Point):\n    match p:\n        Foo.Point(a, b): print(a)\n",
+        "struct Point {\n    x: int\n    y: int\n}\nfn f(p: Point) {\n    match p {\n        Foo.Point(a, b): print(a)\n    }\n}\n",
         "'Foo' is not a module",
     );
 }
@@ -1954,7 +1976,7 @@ fn struct_match_duplicate_arm_rejected() {
     // Bug #3: two `Point(x, y)` arms — the first is irrefutable and closes the match, so the second
     // is dead code. Mirrors the enum/literal `duplicate match arm` diagnostic (was silently accepted).
     rejects(
-        "struct Point:\n    x: int\n    y: int\nfn f(p: Point) -> int:\n    match p:\n        Point(x, y): return x + y\n        Point(a, b): return a * b\n",
+        "struct Point {\n    x: int\n    y: int\n}\nfn f(p: Point) -> int {\n    match p {\n        Point(x, y) { return x + y }\n        Point(a, b) { return a * b }\n    }\n}\n",
         "duplicate match arm 'Point'",
     );
 }
@@ -1966,22 +1988,22 @@ fn struct_match_nested_enum_qualifier_rejected() {
     // MatchArm with no EnsureEnum guard → `unreachable!` in the VM). `E` is not a module binder, so
     // it must be a clean checker reject (not a runtime panic) — the checker-superset trap.
     rejects(
-        "struct Point:\n    x: int\n    y: int\nstruct Line:\n    a: Point\n    b: Point\nenum E:\n    Point(int)\nfn f(l: Line) -> int:\n    match l:\n        Line(E.Point(x, y), _): return x + y\n",
+        "struct Point {\n    x: int\n    y: int\n}\nstruct Line {\n    a: Point\n    b: Point\n}\nenum E {\n    Point(int)\n}\nfn f(l: Line) -> int {\n    match l {\n        Line(E.Point(x, y), _) { return x + y }\n    }\n}\n",
         "'E' is not a module",
     );
 }
 
 #[test]
 fn match_literal_arm_in_enum_match_rejected() {
-    let src = "enum Shape:\n    Circle(int)\n    Square(int)\n\
-               fn f(s: Shape):\n    match s:\n        0: print(\"x\")\n        _: print(\"y\")\n";
+    let src = "enum Shape {\n    Circle(int)\n    Square(int)\n}\n\
+               fn f(s: Shape) {\n    match s {\n        0: print(\"x\")\n        _: print(\"y\")\n    }\n}\n";
     rejects(src, "cannot match a literal against Shape");
 }
 
 #[test]
 fn match_on_bytes_rejected() {
     rejects(
-        "x := b\"a\"\nmatch x:\n    _: print(\"y\")\n",
+        "x := b\"a\"\nmatch x {\n    _: print(\"y\")\n}\n",
         "cannot match on non-enum type bytes",
     );
 }
@@ -1989,8 +2011,8 @@ fn match_on_bytes_rejected() {
 #[test]
 fn match_int_with_wildcard_in_enum_match_ok() {
     // Wildcard makes an enum match exhaustive even with a missing variant.
-    let src = "enum Shape:\n    Circle(int)\n    Square(int)\n\
-               fn f(s: Shape):\n    match s:\n        Shape.Circle(r): print(\"c\")\n        _: print(\"other\")\n";
+    let src = "enum Shape {\n    Circle(int)\n    Square(int)\n}\n\
+               fn f(s: Shape) {\n    match s {\n        Shape.Circle(r): print(\"c\")\n        _: print(\"other\")\n    }\n}\n";
     ok(src);
 }
 
@@ -1999,22 +2021,22 @@ fn match_int_with_wildcard_in_enum_match_ok() {
 #[test]
 fn try_on_non_result_rejected() {
     rejects(
-        "fn f() -> int!:\n    x := 5?\n    return ?x\n",
+        "fn f() -> int! {\n    x := 5?\n    return ?x\n}\n",
         "'?' expects a `T?` or `T!E` value",
     );
 }
 
 #[test]
 fn try_in_int_function_rejected() {
-    let src = "fn g() -> int!:\n    return ?1\n\
-               fn f() -> int:\n    x := g()?\n    return x\n";
+    let src = "fn g() -> int! {\n    return ?1\n}\n\
+               fn f() -> int {\n    x := g()?\n    return x\n}\n";
     rejects(src, "'?' used in a function that returns int");
 }
 
 #[test]
 fn try_in_result_function_ok() {
-    let src = "fn g() -> int!:\n    return ?1\n\
-               fn f() -> int!:\n    x := g()?\n    return ?(x + 1)\n";
+    let src = "fn g() -> int! {\n    return ?1\n}\n\
+               fn f() -> int! {\n    x := g()?\n    return ?(x + 1)\n}\n";
     ok(src);
 }
 
@@ -2023,8 +2045,8 @@ fn try_in_result_function_ok() {
 // return Result/Option to use `?`. (2026-07-18 bug-hunt.)
 #[test]
 fn try_in_named_nil_fn_rejected() {
-    let src = "fn g() -> int!:\n    return ?1\n\
-               fn f():\n    x := g()?\n    print(x)\n";
+    let src = "fn g() -> int! {\n    return ?1\n}\n\
+               fn f() {\n    x := g()?\n    print(x)\n}\n";
     rejects(
         src,
         "'?' used in a function that returns None, not a `T?` or `T!E` value",
@@ -2034,8 +2056,8 @@ fn try_in_named_nil_fn_rejected() {
 #[test]
 fn try_in_named_nil_main_rejected() {
     // No `fn main` exception — main is just a nil fn here.
-    let src = "fn g() -> int!:\n    return ?1\n\
-               fn main():\n    x := g()?\n    print(x)\n";
+    let src = "fn g() -> int! {\n    return ?1\n}\n\
+               fn main() {\n    x := g()?\n    print(x)\n}\n";
     rejects(
         src,
         "'?' used in a function that returns None, not a `T?` or `T!E` value",
@@ -2046,8 +2068,8 @@ fn try_in_named_nil_main_rejected() {
 // the fn-body boundary, not just the top-level named fn.
 #[test]
 fn try_in_nested_nil_fn_rejected() {
-    let src = "fn helper() -> int!:\n    return ?1\n\
-               fn outer() -> int!:\n    fn inner():\n        x := helper()?\n        print(x)\n    inner()\n    return ?0\n";
+    let src = "fn helper() -> int! {\n    return ?1\n}\n\
+               fn outer() -> int! {\n    fn inner() {\n        x := helper()?\n        print(x)\n    }\n    inner()\n    return ?0\n}\n";
     rejects(
         src,
         "'?' used in a function that returns None, not a `T?` or `T!E` value",
@@ -2058,7 +2080,7 @@ fn try_in_nested_nil_fn_rejected() {
 // program boundary. Must NOT regress (the flag must be false at module scope).
 #[test]
 fn try_at_module_top_level_still_accepted() {
-    let src = "fn g() -> int!:\n    return ?1\n\
+    let src = "fn g() -> int! {\n    return ?1\n}\n\
                x := g()?\nprint(x)\n";
     ok(src);
 }
@@ -2066,7 +2088,7 @@ fn try_at_module_top_level_still_accepted() {
 // GUARD: an Option-`?` at module top-level stays valid too.
 #[test]
 fn try_option_at_module_top_level_still_accepted() {
-    let src = "fn h() -> int?:\n    return ?1\n\
+    let src = "fn h() -> int? {\n    return ?1\n}\n\
                x := h()?\nprint(x)\n";
     ok(src);
 }
@@ -2076,32 +2098,32 @@ fn try_option_at_module_top_level_still_accepted() {
 // a downstream exhaustive `match`/`??` at runtime even though `check` passed.
 #[test]
 fn try_result_in_option_fn_rejected() {
-    let src = "fn pr() -> int!:\n    return !\"bad\"\n\
-               fn f() -> int?:\n    x := pr()?\n    return ?x\n\
-               fn main():\n    match f():\n        ?v: print(\"some {v}\")\n        None: print(\"none\")\n\
+    let src = "fn pr() -> int! {\n    return !\"bad\"\n}\n\
+               fn f() -> int? {\n    x := pr()?\n    return ?x\n}\n\
+               fn main() {\n    match f() {\n        ?v: print(\"some {v}\")\n        None: print(\"none\")\n    }\n}\n\
                main()\n";
     entry_rejects(src, "returns a `T?` value, not a `T!E` value");
 }
 
 #[test]
 fn try_option_in_result_fn_rejected() {
-    let src = "fn find() -> int?:\n    return None\n\
-               fn f() -> int!:\n    x := find()?\n    return ?x\n\
-               fn main():\n    match f():\n        ?v: print(v)\n        !e: print(e.error())\n\
+    let src = "fn find() -> int? {\n    return None\n}\n\
+               fn f() -> int! {\n    x := find()?\n    return ?x\n}\n\
+               fn main() {\n    match f() {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\n\
                main()\n";
     entry_rejects(src, "returns a `T!E` value, not a `T?` value");
 }
 
 #[test]
 fn try_result_in_result_compatible_ok() {
-    let src = "fn g() -> int!:\n    return ?1\n\
-               fn f() -> int!:\n    x := g()?\n    return ?(x + 1)\n";
+    let src = "fn g() -> int! {\n    return ?1\n}\n\
+               fn f() -> int! {\n    x := g()?\n    return ?(x + 1)\n}\n";
     entry_ok(src);
 }
 
 #[test]
 fn try_option_in_option_ok() {
-    let src = "fn h() -> int?:\n    return ?1\n\
-               fn f() -> int?:\n    x := h()?\n    return ?x\n";
+    let src = "fn h() -> int? {\n    return ?1\n}\n\
+               fn f() -> int? {\n    x := h()?\n    return ?x\n}\n";
     entry_ok(src);
 }

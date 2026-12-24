@@ -47,7 +47,7 @@ const NOT_CHANNEL: &str = "a wait arm must recv from or send to a Channel, found
 
 fn wait_src(arm: &str) -> String {
     format!(
-        "struct Box:\n    v: int\n    fn recv(self) -> int:\n        return self.v\n    fn send(self, x: int):\n        print(x)\nb := Box(1)\nch := Channel[int](1)\nch.send(7)\nwait:\n    {arm}:\n        print(\"arm\")\n"
+        "struct Box {{\n    v: int\n    fn recv(self) -> int {{\n        return self.v\n    }}\n    fn send(self, x: int) {{\n        print(x)\n    }}\n}}\nb := Box(1)\nch := Channel[int](1)\nch.send(7)\nwait {{\n    {arm} {{\n        print(\"arm\")\n    }}\n}}\n"
     )
 }
 
@@ -103,7 +103,7 @@ const WAIT_ACCEPT: &[(&str, &str, &str)] = &[
     ("recv_assign", "_ = ch.recv()", "arm\n"),
 ];
 
-const SEND_ACCEPT_SRC: &str = "ch := Channel[int](1)\nwait:\n    ch.send(3):\n        print(\"sent\")\nprint(ch.recv() ?? 0)\n";
+const SEND_ACCEPT_SRC: &str = "ch := Channel[int](1)\nwait {\n    ch.send(3) {\n        print(\"sent\")\n    }\n}\nprint(ch.recv() ?? 0)\n";
 
 fn diag_count(text: &str) -> usize {
     text.lines()
@@ -149,18 +149,19 @@ fn wait_arm_accept_cells() {
 fn task_src(kw: &str, target: &str) -> String {
     // Only a `spawn` in `parallel:` is joined, and the accept cells read what it printed.
     let site = if kw == "spawn" {
-        "    parallel:\n        spawn"
+        "    parallel {\n        spawn"
     } else {
         "    defer"
     };
+    let close = if kw == "spawn" { "    }\n" } else { "" };
     format!(
-        "import std.concurrency as c\nstruct P:\n    x: int\nstruct H:\n    fn build(n: int):\n        print(n)\nenum C:\n    V(int)\nenum G[T]:\n    W(T)\nfn f():\n    print(\"f\")\nxs := [1]\nfn main():\n    g := f\n    if false:\n        g()\n{site} {target}\nmain()\n"
+        "import std.concurrency as c\nstruct P {{\n    x: int\n}}\nstruct H {{\n    fn build(n: int) {{\n        print(n)\n    }}\n}}\nenum C {{\n    V(int)\n}}\nenum G[T] {{\n    W(T)\n}}\nfn f() {{\n    print(\"f\")\n}}\nxs := [1]\nfn main() {{\n    g := f\n    if false {{\n        g()\n    }}\n{site} {target}\n{close}}}\nmain()\n"
     )
 }
 
 /// The one text for a `spawn`/`defer` target that is not a call.
 fn not_a_call(kw: &str) -> String {
-    format!("{kw} requires a function or method call (`{kw} f(x)`) or a block (`{kw}:`)")
+    format!("{kw} requires a function or method call (`{kw} f(x)`) or a block (`{kw} {{ … }}`)")
 }
 
 /// The one text for a call target whose callee is a constructor or a non-first-class builtin.
@@ -244,7 +245,11 @@ fn range_missing_bound_cells_are_run_faults() {
     let mut failures = Vec::new();
     for (form_cell, form) in [("lit", "..5"), ("ctor", "Range(None, ?5)"), ("var", "r")] {
         let uses: [(&str, String, &str); 4] = [
-            ("for", format!("for i in {form}:\n    print(i)\n"), NO_START),
+            (
+                "for",
+                format!("for i in {form} {{\n    print(i)\n}}\n"),
+                NO_START,
+            ),
             ("comp", format!("print([i for i in {form}])\n"), NO_START),
             ("len", format!("print(({form}).len())\n"), NO_BOUND),
             ("iter", format!("print(({form}).iter().next())\n"), NO_START),

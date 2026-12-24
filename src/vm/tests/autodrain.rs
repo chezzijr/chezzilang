@@ -10,7 +10,7 @@ fn executor_autodrain_not_redrained_after_explicit_shutdown() {
     // The job runs exactly once: an explicit `shutdown()` joins the worker, and nothing joins it
     // again at main's end. Cross-task order is not the contract (a buffered sink flushes the
     // worker's line after main's), so compare the line set.
-    let src = "import Executor from std.concurrency.executor\nfn j(n: int):\n    print(n)\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): j(1))\n    ex.shutdown()\n    print(0)\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn j(n: int) {\n    print(n)\n}\nfn main() {\n    ex := Executor.new(1)\n    ex.submit(fn(_): j(1))\n    ex.shutdown()\n    print(0)\n}\nmain()\n";
     let out = run(src);
     let mut lines: Vec<&str> = out.lines().collect();
     lines.sort();
@@ -22,7 +22,7 @@ fn a_job_fault_stays_in_its_task_and_ends_nothing() {
     // TICKET-289 (replaces TICKET-208 owner decision 3, where a fire-and-forget job's fault ended
     // the whole run) — a job's fault appears only in its Task. `shutdown()` raises nothing, the
     // `recover:` around it has nothing to catch, the siblings run, and `done` prints.
-    let src = "import Executor from std.concurrency.executor\nfn boom():\n    x := [1]\n    print(x[9])\nfn run():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): print(\"A\"))\n    t := ex.submit(fn(_): boom())\n    _ := ex.submit(fn(_): print(\"C\"))\n    ex.shutdown()\n    match t.get():\n        ?_: print(\"no fault\")\n        !e: print(\"fault: {e.error()}\")\nfn main():\n    r := recover:\n        run()\n        0\n    match r:\n        ?_: print(\"nothing raised\")\n        !e: print(\"recovered: {e.error()}\")\n    print(\"done\")\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn boom() {\n    x := [1]\n    print(x[9])\n}\nfn run() {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): print(\"A\"))\n    t := ex.submit(fn(_): boom())\n    _ := ex.submit(fn(_): print(\"C\"))\n    ex.shutdown()\n    match t.get() {\n        ?_: print(\"no fault\")\n        !e: print(\"fault: {e.error()}\")\n    }\n}\nfn main() {\n    r := recover {\n        run()\n        0\n    }\n    match r {\n        ?_: print(\"nothing raised\")\n        !e: print(\"recovered: {e.error()}\")\n    }\n    print(\"done\")\n}\nmain()\n";
     let (out, res) = run_program(src);
     res.expect("a job's fault must not end the run");
     assert!(
@@ -49,28 +49,34 @@ fn each_faulting_job_keeps_its_own_fault_in_its_task() {
     let src = r#"
 import Executor from std.concurrency.executor
 
-fn boom_a():
+fn boom_a() {
     print("a-before-fault")
     panic("boom a")
+}
 
-fn boom_b():
+fn boom_b() {
     print("b-before-fault")
     panic("boom b")
+}
 
-fn main():
+fn main() {
     ex := Executor.new(1)
     ta := ex.submit(fn(_): boom_a())
     tb := ex.submit(fn(_): boom_b())
     r: None!Error = recover: ex.shutdown()
-    match r:
+    match r {
         ?_: print("no fault")
         !e: print("fault: {e.error()}")
-    match ta.get():
+    }
+    match ta.get() {
         ?_: print("ta ok")
         !e: print("ta: {e.error()}")
-    match tb.get():
+    }
+    match tb.get() {
         ?_: print("tb ok")
         !e: print("tb: {e.error()}")
+    }
+}
 
 main()
 "#;
@@ -90,14 +96,14 @@ main()
 #[test]
 fn spawn_first_error_aborts_siblings() {
     // The first task to fault aborts the remaining siblings and propagates out of `parallel:`.
-    let src = "fn boom():\n    x := [1]\n    print(x[5])\nfn quiet():\n    print(\"ran\")\nfn main():\n    parallel:\n        spawn boom()\n        spawn quiet()\nmain()\n";
+    let src = "fn boom() {\n    x := [1]\n    print(x[5])\n}\nfn quiet() {\n    print(\"ran\")\n}\nfn main() {\n    parallel {\n        spawn boom()\n        spawn quiet()\n    }\n}\nmain()\n";
     assert_eq!(run_err(src), "index 5 out of bounds (len 1)");
 }
 
 #[test]
 fn spawn_composes_with_recover() {
     // A task fault is catchable by a `recover:` enclosing the nursery.
-    let src = "fn boom():\n    x := [1]\n    print(x[9])\nfn main():\n    r := recover:\n        parallel:\n            spawn boom()\n        0\n    print(\"recovered\")\nmain()\n";
+    let src = "fn boom() {\n    x := [1]\n    print(x[9])\n}\nfn main() {\n    r := recover {\n        parallel {\n            spawn boom()\n        }\n        0\n    }\n    print(\"recovered\")\n}\nmain()\n";
     let vm = run_capture(src).expect("vm run");
     assert_eq!(vm, "recovered\n");
 }
@@ -112,7 +118,7 @@ fn assert_defer_scope(src: &str, expected: &str) {
 #[test]
 fn defer_for_body_runs_per_iteration() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    for i in 0..3:\n        defer log(\"i={i}\")\n    log(\"done\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    for i in 0..3 {\n        defer log(\"i={i}\")\n    }\n    log(\"done\")\n}\nmain()\n",
         "i=0\ni=1\ni=2\ndone\n",
     );
 }
@@ -121,7 +127,7 @@ fn defer_for_body_runs_per_iteration() {
 #[test]
 fn defer_while_body_runs_per_iteration() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    i := 0\n    while i < 3:\n        defer log(\"w={i}\")\n        i = i + 1\n    log(\"done\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    i := 0\n    while i < 3 {\n        defer log(\"w={i}\")\n        i = i + 1\n    }\n    log(\"done\")\n}\nmain()\n",
         "w=0\nw=1\nw=2\ndone\n",
     );
 }
@@ -130,7 +136,7 @@ fn defer_while_body_runs_per_iteration() {
 #[test]
 fn defer_if_branch_runs_at_branch_end() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    if true:\n        defer log(\"cleanup\")\n        log(\"work\")\n    log(\"after\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    if true {\n        defer log(\"cleanup\")\n        log(\"work\")\n    }\n    log(\"after\")\n}\nmain()\n",
         "work\ncleanup\nafter\n",
     );
 }
@@ -139,7 +145,7 @@ fn defer_if_branch_runs_at_branch_end() {
 #[test]
 fn defer_match_arm_runs_at_arm_end() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    x := 1\n    match x:\n        1:\n            defer log(\"arm\")\n            log(\"body\")\n        _: log(\"other\")\n    log(\"after\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    x := 1\n    match x {\n        1 {\n            defer log(\"arm\")\n            log(\"body\")\n        }\n        _: log(\"other\")\n    }\n    log(\"after\")\n}\nmain()\n",
         "body\narm\nafter\n",
     );
 }
@@ -149,7 +155,7 @@ fn defer_match_arm_runs_at_arm_end() {
 #[test]
 fn defer_break_continue_drain_loop_body() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    for i in 0..4:\n        defer log(\"d{i}\")\n        if i == 1:\n            continue\n        if i == 2:\n            break\n        log(\"body{i}\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    for i in 0..4 {\n        defer log(\"d{i}\")\n        if i == 1 {\n            continue\n        }\n        if i == 2 {\n            break\n        }\n        log(\"body{i}\")\n    }\n}\nmain()\n",
         "body0\nd0\nd1\nd2\n",
     );
 }
@@ -160,7 +166,7 @@ fn defer_break_continue_drain_loop_body() {
 #[test]
 fn defer_block_form_runs_in_order_lifo_as_unit() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    defer log(\"outer\")\n    defer:\n        log(\"b1\")\n        log(\"b2\")\n    log(\"body\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    defer log(\"outer\")\n    defer {\n        log(\"b1\")\n        log(\"b2\")\n    }\n    log(\"body\")\n}\nmain()\n",
         "body\nb1\nb2\nouter\n",
     );
 }
@@ -171,7 +177,7 @@ fn defer_block_form_runs_in_order_lifo_as_unit() {
 #[test]
 fn defer_block_form_shares_latest_value() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    x := 1\n    defer:\n        log(\"x={x}\")\n    x = 2\n    log(\"now={x}\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    x := 1\n    defer {\n        log(\"x={x}\")\n    }\n    x = 2\n    log(\"now={x}\")\n}\nmain()\n",
         "now=2\nx=2\n",
     );
 }
@@ -182,7 +188,7 @@ fn defer_block_form_shares_latest_value() {
 #[test]
 fn defer_block_form_handles_an_error_inside_the_block() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn risky(ok: bool) -> int!:\n    if ok:\n        return ?1\n    return !\"boom\"\nfn main() -> int!:\n    defer:\n        log(\"clean start\")\n        match risky(false):\n            ?n: log(\"clean {n}\")\n            !e: log(\"clean failed: {e}\")\n        r := recover: risky(false)?\n        log(\"recovered {r}\")\n        log(\"clean end\")\n    log(\"body\")\n    return ?0\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn risky(ok: bool) -> int! {\n    if ok {\n        return ?1\n    }\n    return !\"boom\"\n}\nfn main() -> int! {\n    defer {\n        log(\"clean start\")\n        match risky(false) {\n            ?n: log(\"clean {n}\")\n            !e: log(\"clean failed: {e}\")\n        }\n        r := recover: risky(false)?\n        log(\"recovered {r}\")\n        log(\"clean end\")\n    }\n    log(\"body\")\n    return ?0\n}\nmain()\n",
         "body\nclean start\nclean failed: boom\nrecovered !boom\nclean end\n",
     );
 }
@@ -192,7 +198,7 @@ fn defer_block_form_handles_an_error_inside_the_block() {
 #[test]
 fn defer_block_form_per_iteration_and_break() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    for i in 0..3:\n        defer:\n            log(\"d{i}a\")\n            log(\"d{i}b\")\n        if i == 1:\n            break\n        log(\"body{i}\")\n    log(\"done\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    for i in 0..3 {\n        defer {\n            log(\"d{i}a\")\n            log(\"d{i}b\")\n        }\n        if i == 1 {\n            break\n        }\n        log(\"body{i}\")\n    }\n    log(\"done\")\n}\nmain()\n",
         "body0\nd0a\nd0b\nd1a\nd1b\ndone\n",
     );
 }
@@ -203,7 +209,7 @@ fn defer_block_form_per_iteration_and_break() {
 #[test]
 fn defer_break_inside_if_drains_inner_first() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    for i in 0..3:\n        defer log(\"loop{i}\")\n        if i == 1:\n            defer log(\"if{i}\")\n            break\n        log(\"body{i}\")\n    log(\"done\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    for i in 0..3 {\n        defer log(\"loop{i}\")\n        if i == 1 {\n            defer log(\"if{i}\")\n            break\n        }\n        log(\"body{i}\")\n    }\n    log(\"done\")\n}\nmain()\n",
         "body0\nloop0\nif1\nloop1\ndone\n",
     );
 }
@@ -213,7 +219,7 @@ fn defer_break_inside_if_drains_inner_first() {
 #[test]
 fn defer_recover_runs_on_ok_path() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn risky(ok: bool) -> int!:\n    if ok:\n        return ?1\n    return !\"boom\"\nfn main():\n    y := 0\n    r := recover:\n        defer log(\"release\")\n        y = risky(true)?\n    log(\"got\")\n    match r:\n        ?_: print(\"ok {y}\")\n        !e: print(\"err {e.error()}\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn risky(ok: bool) -> int! {\n    if ok {\n        return ?1\n    }\n    return !\"boom\"\n}\nfn main() {\n    y := 0\n    r := recover {\n        defer log(\"release\")\n        y = risky(true)?\n    }\n    log(\"got\")\n    match r {\n        ?_: print(\"ok {y}\")\n        !e: print(\"err {e.error()}\")\n    }\n}\nmain()\n",
         "release\ngot\nok 1\n",
     );
 }
@@ -223,7 +229,7 @@ fn defer_recover_runs_on_ok_path() {
 #[test]
 fn defer_recover_runs_on_try_path() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn risky(ok: bool) -> int!:\n    if ok:\n        return ?1\n    return !\"boom\"\nfn main():\n    r := recover:\n        defer log(\"release\")\n        x := risky(false)?\n        x\n    log(\"got\")\n    match r:\n        ?v: print(\"ok {v}\")\n        !e: print(\"err {e.error()}\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn risky(ok: bool) -> int! {\n    if ok {\n        return ?1\n    }\n    return !\"boom\"\n}\nfn main() {\n    r := recover {\n        defer log(\"release\")\n        x := risky(false)?\n        x\n    }\n    log(\"got\")\n    match r {\n        ?v: print(\"ok {v}\")\n        !e: print(\"err {e.error()}\")\n    }\n}\nmain()\n",
         "release\ngot\nerr boom\n",
     );
 }
@@ -233,7 +239,7 @@ fn defer_recover_runs_on_try_path() {
 #[test]
 fn defer_recover_runs_on_fault_path() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    r := recover:\n        defer log(\"release\")\n        xs := [1]\n        y := xs[5]\n        y\n    log(\"got\")\n    match r:\n        ?v: print(\"ok {v}\")\n        !e: print(\"err {e.error()}\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    r := recover {\n        defer log(\"release\")\n        xs := [1]\n        y := xs[5]\n        y\n    }\n    log(\"got\")\n    match r {\n        ?v: print(\"ok {v}\")\n        !e: print(\"err {e.error()}\")\n    }\n}\nmain()\n",
         "release\ngot\nerr index 5 out of bounds (len 1)\n",
     );
 }
@@ -243,7 +249,7 @@ fn defer_recover_runs_on_fault_path() {
 #[test]
 fn defer_recover_fault_supersedes() {
     assert_defer_scope(
-        "fn boom():\n    xs := [1]\n    x := xs[9]\nfn main():\n    r := recover:\n        defer boom()\n        42\n    match r:\n        ?v: print(\"ok {v}\")\n        !e: print(\"err {e.error()}\")\nmain()\n",
+        "fn boom() {\n    xs := [1]\n    x := xs[9]\n}\nfn main() {\n    r := recover {\n        defer boom()\n        42\n    }\n    match r {\n        ?v: print(\"ok {v}\")\n        !e: print(\"err {e.error()}\")\n    }\n}\nmain()\n",
         "err index 9 out of bounds (len 1)\n",
     );
 }
@@ -253,7 +259,7 @@ fn defer_recover_fault_supersedes() {
 #[test]
 fn defer_inner_loop_break_drains_only_inner() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    for i in 0..2:\n        defer log(\"outer{i}\")\n        for j in 0..3:\n            defer log(\"inner{i}-{j}\")\n            if j == 1:\n                break\n        log(\"after{i}\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    for i in 0..2 {\n        defer log(\"outer{i}\")\n        for j in 0..3 {\n            defer log(\"inner{i}-{j}\")\n            if j == 1 {\n                break\n            }\n        }\n        log(\"after{i}\")\n    }\n}\nmain()\n",
         "inner0-0\ninner0-1\nafter0\nouter0\ninner1-0\ninner1-1\nafter1\nouter1\n",
     );
 }
@@ -265,7 +271,7 @@ fn defer_inner_loop_break_drains_only_inner() {
 #[test]
 fn defer_nested_scope_in_faulting_recover_no_marker_leak() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn main():\n    for i in 0..2:\n        defer log(\"loop{i}\")\n        r := recover:\n            if true:\n                defer log(\"inner{i}\")\n                xs := [1]\n                y := xs[5]\n                y\n            0\n        log(\"end{i}\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn main() {\n    for i in 0..2 {\n        defer log(\"loop{i}\")\n        r := recover {\n            if true {\n                defer log(\"inner{i}\")\n                xs := [1]\n                y := xs[5]\n                y\n            }\n            0\n        }\n        log(\"end{i}\")\n    }\n}\nmain()\n",
         "inner0\nend0\nloop0\ninner1\nend1\nloop1\n",
     );
 }
@@ -275,7 +281,7 @@ fn defer_nested_scope_in_faulting_recover_no_marker_leak() {
 #[test]
 fn defer_nested_scope_in_try_recover_no_marker_leak() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\nfn boom() -> int!:\n    return !\"x\"\nfn main():\n    for i in 0..2:\n        defer log(\"loop{i}\")\n        r := recover:\n            if true:\n                defer log(\"inner{i}\")\n                n := boom()?\n                n\n            0\n        log(\"end{i}\")\nmain()\n",
+        "fn log(s: str) {\n    print(s)\n}\nfn boom() -> int! {\n    return !\"x\"\n}\nfn main() {\n    for i in 0..2 {\n        defer log(\"loop{i}\")\n        r := recover {\n            if true {\n                defer log(\"inner{i}\")\n                n := boom()?\n                n\n            }\n            0\n        }\n        log(\"end{i}\")\n    }\n}\nmain()\n",
         "inner0\nend0\nloop0\ninner1\nend1\nloop1\n",
     );
 }
@@ -284,7 +290,7 @@ fn defer_nested_scope_in_try_recover_no_marker_leak() {
 #[test]
 fn defer_top_level_runs_lifo_at_exit() {
     assert_defer_scope(
-        "fn log(s: str):\n    print(s)\ndefer log(\"first\")\ndefer log(\"second\")\nlog(\"body\")\n",
+        "fn log(s: str) {\n    print(s)\n}\ndefer log(\"first\")\ndefer log(\"second\")\nlog(\"body\")\n",
         "body\nsecond\nfirst\n",
     );
 }

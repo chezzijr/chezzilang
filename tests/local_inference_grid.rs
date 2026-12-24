@@ -71,15 +71,17 @@ fn errors_json(path: &Path) -> (String, usize) {
 #[test]
 fn acceptance_1_aoc_bucket_shape() {
     let t = TmpDir::new();
-    let src = "fn main():
+    let src = "fn main() {
     rows := 2
     cols := 2
     i := 0
     buckets := [[] for _ in 0..(rows + cols - 1)]
-    for r0, c0 in buckets[i]:
+    for r0, c0 in buckets[i] {
         print(r0, c0)
+    }
     buckets[i].push((3, 4))
     print(buckets[i].len())
+}
 main()
 ";
     write_check_ok(&t, "aoc.chz", src);
@@ -89,11 +91,12 @@ main()
 #[test]
 fn acceptance_2_list_push_twice() {
     let t = TmpDir::new();
-    let src = "fn f():
+    let src = "fn f() {
     xs := []
     xs.push(1)
     xs.push(2)
     print(xs)
+}
 f()
 ";
     write_check_ok(&t, "list.chz", src);
@@ -103,7 +106,7 @@ f()
 #[test]
 fn acceptance_3_alias_map_set() {
     let t = TmpDir::new();
-    let src = "fn f():
+    let src = "fn f() {
     xs := []
     ys := [xs]
     ys[0].push(1)
@@ -112,6 +115,7 @@ fn acceptance_3_alias_map_set() {
     s := Set()
     s.insert(3)
     print(xs.len(), m[\"a\"], s.len())
+}
 f()
 ";
     write_check_ok(&t, "alias.chz", src);
@@ -121,10 +125,11 @@ f()
 #[test]
 fn acceptance_4_conflict_one_error_at_second_push() {
     let t = TmpDir::new();
-    let src = "fn f():
+    let src = "fn f() {
     xs := []
     xs.push(1)
     xs.push(\"a\")
+}
 ";
     let p = t.write("conflict.chz", src);
     let (text, n) = errors_json(&p);
@@ -142,8 +147,9 @@ fn acceptance_4_conflict_one_error_at_second_push() {
 #[test]
 fn acceptance_5_unresolved_local_errors_at_binding_line() {
     let t = TmpDir::new();
-    let src = "fn f():
+    let src = "fn f() {
     xs := []
+}
 ";
     let p = t.write("unresolved.chz", src);
     let (text, n) = errors_json(&p);
@@ -163,9 +169,10 @@ fn acceptance_5_unresolved_local_errors_at_binding_line() {
 #[test]
 fn acceptance_6_unbound_use_reports_at_use() {
     let t = TmpDir::new();
-    let src = "fn f():
+    let src = "fn f() {
     xs := []
     xs[0].push(1)
+}
 ";
     let p = t.write("unbound_use.chz", src);
     let (text, n) = errors_json(&p);
@@ -183,11 +190,12 @@ fn acceptance_6_unbound_use_reports_at_use() {
         "no duplicate scope-end error, got: {text}"
     );
 
-    let ok = "fn f():
+    let ok = "fn f() {
     xs := []
     xs.push([])
     xs[0].push(1)
     print(xs)
+}
 f()
 ";
     write_check_ok(&t, "nested_push.chz", ok);
@@ -210,11 +218,12 @@ fn acceptance_7_module_global_stays_closed() {
 #[test]
 fn acceptance_8_closure_capture() {
     let t = TmpDir::new();
-    let src = "fn f():
+    let src = "fn f() {
     xs := []
     g := fn(): xs.push(7)
     g()
     print(xs)
+}
 f()
 ";
     write_check_ok(&t, "closure.chz", src);
@@ -226,9 +235,10 @@ f()
 #[test]
 fn occurs_cycle_reports_one_error_at_the_use() {
     let t = TmpDir::new();
-    let src = "fn f():
+    let src = "fn f() {
     xs := []
     xs.push(xs)
+}
 ";
     let p = t.write("occurs.chz", src);
     let (text, n) = errors_json(&p);
@@ -244,20 +254,24 @@ fn occurs_cycle_reports_one_error_at_the_use() {
 #[test]
 fn nested_carrier_alias_defers_to_outer_scope() {
     let t = TmpDir::new();
-    let present = "fn f() -> int!:
+    let present = "fn f() -> int! {
     w := ?5
-    if true:
+    if true {
         h := ?6
         w = h
+    }
     return w
+}
 ";
     write_check_ok(&t, "nested_present.chz", present);
-    let err = "fn f() -> int!str:
+    let err = "fn f() -> int!str {
     w := !\"a\"
-    if true:
+    if true {
         h := !\"b\"
         w = h
+    }
     return w
+}
 ";
     write_check_ok(&t, "nested_error.chz", err);
 }
@@ -267,10 +281,11 @@ fn optional_tuple_destructure_rejects_at_check() {
     let t = TmpDir::new();
     let p = t.write(
         "opt_destructure.chz",
-        "fn f():
+        "fn f() {
     z := ?5
     a, b := z
     print(a, b)
+}
 f()
 ",
     );
@@ -287,11 +302,12 @@ f()
 #[test]
 fn open_set_element_insert_resolved_later_accepts() {
     let t = TmpDir::new();
-    let src = "fn f():
+    let src = "fn f() {
     xs := []
     s := Set()
     s.insert(xs[0])
     xs.push(1)
+}
 ";
     write_check_ok(&t, "set_open_insert.chz", src);
 }
@@ -299,11 +315,12 @@ fn open_set_element_insert_resolved_later_accepts() {
 #[test]
 fn open_map_key_assign_resolved_later_accepts() {
     let t = TmpDir::new();
-    let src = "fn f():
+    let src = "fn f() {
     xs := []
     m := {}
     m[xs[0]] = 1
     xs.push(1)
+}
 ";
     write_check_ok(&t, "map_open_key.chz", src);
 }
@@ -316,9 +333,10 @@ fn placeholder_filled_with_example_type() {
     let t = TmpDir::new();
     let p = t.write(
         "placeholder.chz",
-        "fn f():
+        "fn f() {
     xs := []
     xs.push(xs)
+}
 ",
     );
     let (text, n) = errors_json(&p);
@@ -338,11 +356,13 @@ fn failed_generic_owner_suppresses_duplicate() {
     let t = TmpDir::new();
     let p = t.write(
         "dup_generic.chz",
-        "fn id[T](x: T) -> T:
+        "fn id[T](x: T) -> T {
     return x
-fn f():
+}
+fn f() {
     g := id
     print(g + 1)
+}
 ",
     );
     let (text, n) = errors_json(&p);
@@ -358,10 +378,12 @@ fn iterate_pending_present_uses_carrier_diagnostic() {
     let t = TmpDir::new();
     let p = t.write(
         "iterate_present.chz",
-        "fn f():
+        "fn f() {
     z := ?5
-    for a in z:
+    for a in z {
         print(a)
+    }
+}
 ",
     );
     let (text, n) = errors_json(&p);
@@ -379,9 +401,10 @@ fn unbound_receiver_named_arg_no_false_error() {
     let t = TmpDir::new();
     let p = t.write(
         "named_unbound.chz",
-        "fn f():
+        "fn f() {
     xs := []
     xs[0].contains(x=1)
+}
 ",
     );
     let (text, n) = errors_json(&p);
@@ -399,11 +422,12 @@ fn map_open_key_later_float_rejected() {
     let t = TmpDir::new();
     let p = t.write(
         "map_open_key_float.chz",
-        "fn f():
+        "fn f() {
     xs := []
     m := {}
     m[xs[0]] = 1
     xs.push(1.5)
+}
 ",
     );
     let (text, n) = errors_json(&p);
@@ -419,11 +443,12 @@ fn set_open_elem_later_float_rejected() {
     let t = TmpDir::new();
     let p = t.write(
         "set_open_elem_float.chz",
-        "fn f():
+        "fn f() {
     xs := []
     s := Set()
     s.insert(xs[0])
     xs.push(1.5)
+}
 ",
     );
     let (text, n) = errors_json(&p);
@@ -437,16 +462,18 @@ fn set_open_elem_later_float_rejected() {
 #[test]
 fn nested_tuple_destructure_open_var_accepts() {
     let t = TmpDir::new();
-    let open = "fn f():
+    let open = "fn f() {
     xs := []
     a, (b, c) := xs[0]
     xs.push((1, (2, 3)))
+}
 ";
     write_check_ok(&t, "nested_tuple_open.chz", open);
-    let run_src = "fn f():
+    let run_src = "fn f() {
     xs := [(1, (2, 3))]
     a, (b, c) := xs[0]
     print(a, b, c)
+}
 f()
 ";
     write_check_ok(&t, "nested_tuple.chz", run_src);
@@ -458,10 +485,11 @@ fn unrelated_stmt_error_keeps_open_binding_verdict() {
     let t = TmpDir::new();
     let p = t.write(
         "unrelated_error.chz",
-        "fn f():
+        "fn f() {
     y := 0
     xs := []
     print(xs, y + \"a\")
+}
 ",
     );
     let (text, n) = errors_json(&p);
@@ -481,32 +509,32 @@ fn grid_resolving_uses_accept() {
     let cells: [(&str, &str, &str); 6] = [
         (
             "list_alias",
-            "fn f():\n    xs := []\n    ys := xs\n    ys.push(1)\n    print(xs)\nf()\n",
+            "fn f() {\n    xs := []\n    ys := xs\n    ys.push(1)\n    print(xs)\n}\nf()\n",
             "[1]",
         ),
         (
             "map_assign",
-            "fn f():\n    m := {}\n    m[\"a\"] = 2\n    m[\"b\"] = 3\n    print(m[\"a\"], m[\"b\"])\nf()\n",
+            "fn f() {\n    m := {}\n    m[\"a\"] = 2\n    m[\"b\"] = 3\n    print(m[\"a\"], m[\"b\"])\n}\nf()\n",
             "2 3",
         ),
         (
             "set_insert",
-            "fn f():\n    s := Set()\n    s.insert(1)\n    print(s.len())\nf()\n",
+            "fn f() {\n    s := Set()\n    s.insert(1)\n    print(s.len())\n}\nf()\n",
             "1",
         ),
         (
             "branch_join",
-            "fn f(c: bool):\n    xs := if c: [] else: [1]\n    xs.push(2)\n    print(xs)\nf(false)\n",
+            "fn f(c: bool) {\n    xs := if c: [] else: [1]\n    xs.push(2)\n    print(xs)\n}\nf(false)\n",
             "[1, 2]",
         ),
         (
             "generic_fn_value",
-            "fn id[T](x: T) -> T:\n    return x\nfn f():\n    g := id\n    print(g(5))\nf()\n",
+            "fn id[T](x: T) -> T {\n    return x\n}\nfn f() {\n    g := id\n    print(g(5))\n}\nf()\n",
             "5",
         ),
         (
             "comprehension",
-            "fn f():\n    xs := [[] for _ in 0..2]\n    xs[0].push(1)\n    print(xs)\nf()\n",
+            "fn f() {\n    xs := [[] for _ in 0..2]\n    xs[0].push(1)\n    print(xs)\n}\nf()\n",
             "[[1], []]",
         ),
     ];

@@ -2,48 +2,63 @@
 # (a plain value never wraps on its own). These pin the VALUE each written form gives at a return,
 # an inline body, a closure body and the branches of an if/match value; a bare `return` in a
 # `None!E` function is its success. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
-fn opt() -> int?:
+fn opt() -> int? {
     return ?1
+}
 
-fn res() -> int!:
+fn res() -> int! {
     return ?1
+}
 
-fn resnil() -> None!str:
+fn resnil() -> None!str {
     return
+}
 
 fn inline_opt() -> str?: ?"hi"
 
-fn none_stays() -> int?:
+fn none_stays() -> int? {
     return None
+}
 
-test fn a_written_value_is_present_at_an_option_sink():
-    match opt():
-        ?v: assert v == 1
-        _: assert false, "wrong shape"
+test fn a_written_value_is_present_at_an_option_sink() {
+    match opt() {
+        ?v { assert v == 1 }
+        _ { assert false, "wrong shape" }
+    }
+}
 
-test fn a_written_value_is_success_at_a_result_sink():
-    match res():
-        ?v: assert v == 1
-        _: assert false, "wrong shape"
+test fn a_written_value_is_success_at_a_result_sink() {
+    match res() {
+        ?v { assert v == 1 }
+        _ { assert false, "wrong shape" }
+    }
+}
 
-test fn a_bare_return_is_success_at_a_result_nil_sink():
-    match resnil():
-        ?_: assert true
-        !e: assert false, e
+test fn a_bare_return_is_success_at_a_result_nil_sink() {
+    match resnil() {
+        ?_ { assert true }
+        !e { assert false, e }
+    }
+}
 
-test fn a_written_value_at_an_inline_expr_body():
-    match inline_opt():
-        ?v: assert v == "hi"
-        _: assert false, "wrong shape"
+test fn a_written_value_at_an_inline_expr_body() {
+    match inline_opt() {
+        ?v { assert v == "hi" }
+        _ { assert false, "wrong shape" }
+    }
+}
 
-test fn explicit_none_stays_unaffected():
+test fn explicit_none_stays_unaffected() {
     assert "{none_stays()}" == "None"
+}
 
-test fn a_written_value_at_a_closure_sink():
+test fn a_written_value_at_a_closure_sink() {
     c := fn() -> int?: ?1
-    match c():
-        ?v: assert v == 1
-        _: assert false, "wrong shape"
+    match c() {
+        ?v { assert v == 1 }
+        _ { assert false, "wrong shape" }
+    }
+}
 
 # TICKET-107 (W12-13): a MIXED if/match value at a T?/T!E return sink: each branch is written
 # (`?n`, `None`, `!e`), and each keeps its own value.
@@ -51,86 +66,114 @@ fn opt_mixed(n: int) -> int?: (if n > 0: ?n else: None)
 
 fn res_mixed(n: int) -> int!: (if n > 0: ?n else: !"neg")
 
-enum S:
+enum S {
     C(int)
     P
+}
 
-fn match_mixed(s: S) -> int?:
-    return match s:
+fn match_mixed(s: S) -> int? {
+    return match s {
         S.C(r): ?r
         S.P: None
+    }
+}
 
-fn elif_mixed(n: int) -> int?:
+fn elif_mixed(n: int) -> int? {
     return if n > 0: ?n elif n == 0: None else: ?(0 - n)
+}
 
-fn nested_coalesce(o: int?, c: bool) -> int?:
+fn nested_coalesce(o: int?, c: bool) -> int? {
     return if c: ?(o ?? 0) else: None
+}
 
-test fn if_expr_mixed_branches_keep_their_values():
-    match opt_mixed(2):
-        ?v: assert v == 2
-        _: assert false, "wrong shape"
+test fn if_expr_mixed_branches_keep_their_values() {
+    match opt_mixed(2) {
+        ?v { assert v == 2 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{opt_mixed(-1)}" == "None"
+}
 
-test fn if_expr_mixed_branches_at_a_result_sink():
-    match res_mixed(2):
-        ?v: assert v == 2
-        _: assert false, "wrong shape"
-    failed := match res_mixed(-1):
+test fn if_expr_mixed_branches_at_a_result_sink() {
+    match res_mixed(2) {
+        ?v { assert v == 2 }
+        _ { assert false, "wrong shape" }
+    }
+    failed := match res_mixed(-1) {
         ?_: false
         !_: true
+    }
     assert failed
+}
 
-test fn match_expr_mixed_branches_keep_their_values():
-    match match_mixed(S.C(7)):
-        ?v: assert v == 7
-        _: assert false, "wrong shape"
+test fn match_expr_mixed_branches_keep_their_values() {
+    match match_mixed(S.C(7)) {
+        ?v { assert v == 7 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{match_mixed(S.P)}" == "None"
+}
 
-test fn elif_chain_mixed_branches_keep_their_values():
-    match elif_mixed(2):
-        ?v: assert v == 2
-        _: assert false, "wrong shape"
+test fn elif_chain_mixed_branches_keep_their_values() {
+    match elif_mixed(2) {
+        ?v { assert v == 2 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{elif_mixed(0)}" == "None"
-    match elif_mixed(-5):
-        ?v: assert v == 5
-        _: assert false, "wrong shape"
+    match elif_mixed(-5) {
+        ?v { assert v == 5 }
+        _ { assert false, "wrong shape" }
+    }
+}
 
-test fn a_coalesce_branch_is_wrapped_once():
-    match nested_coalesce(?5, true):
-        ?v: assert v == 5
-        _: assert false, "wrong shape"
-    match nested_coalesce(None, true):
-        ?v: assert v == 0
-        _: assert false, "wrong shape"
+test fn a_coalesce_branch_is_wrapped_once() {
+    match nested_coalesce(?5, true) {
+        ?v { assert v == 5 }
+        _ { assert false, "wrong shape" }
+    }
+    match nested_coalesce(None, true) {
+        ?v { assert v == 0 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{nested_coalesce(?5, false)}" == "None"
+}
 
-test fn closure_if_expr_mixed_branches_keep_their_values():
+test fn closure_if_expr_mixed_branches_keep_their_values() {
     g := fn(n: int) -> int?: if n > 0: ?n else: None
-    match g(3):
-        ?v: assert v == 3
-        _: assert false, "wrong shape"
+    match g(3) {
+        ?v { assert v == 3 }
+        _ { assert false, "wrong shape" }
+    }
     assert "{g(-3)}" == "None"
+}
 
-fn elif_tail_mixed(n: int) -> int?:
+fn elif_tail_mixed(n: int) -> int? {
     return if n > 0: ?n elif n == 0: ?0 else: ?(0 - n)
+}
 
-fn else_nested_mixed(n: int) -> int!:
+fn else_nested_mixed(n: int) -> int! {
     return if n > 0: ?n else: (if n == 0: ?0 else: ?(0 - n))
+}
 
-test fn an_elif_tail_of_written_values():
-    match elif_tail_mixed(2):
-        ?v: assert v == 2
-        _: assert false, "wrong shape"
-    match elif_tail_mixed(0):
-        ?v: assert v == 0
-        _: assert false, "wrong shape"
-    match elif_tail_mixed(-3):
-        ?v: assert v == 3
-        _: assert false, "wrong shape"
-    match else_nested_mixed(0):
-        ?v: assert v == 0
-        _: assert false, "wrong shape"
-    match else_nested_mixed(-3):
-        ?v: assert v == 3
-        _: assert false, "wrong shape"
+test fn an_elif_tail_of_written_values() {
+    match elif_tail_mixed(2) {
+        ?v { assert v == 2 }
+        _ { assert false, "wrong shape" }
+    }
+    match elif_tail_mixed(0) {
+        ?v { assert v == 0 }
+        _ { assert false, "wrong shape" }
+    }
+    match elif_tail_mixed(-3) {
+        ?v { assert v == 3 }
+        _ { assert false, "wrong shape" }
+    }
+    match else_nested_mixed(0) {
+        ?v { assert v == 0 }
+        _ { assert false, "wrong shape" }
+    }
+    match else_nested_mixed(-3) {
+        ?v { assert v == 3 }
+        _ { assert false, "wrong shape" }
+    }
+}

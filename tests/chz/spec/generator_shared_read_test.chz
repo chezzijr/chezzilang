@@ -4,30 +4,40 @@
 import Iterator from std.iter
 import std.concurrency
 
-fn m24_gen() -> Iterator[int]:
-    for i in 0..3:
+fn m24_gen() -> Iterator[int] {
+    for i in 0..3 {
         yield i
+    }
+}
 
-fn m24_reader(sh: concurrency.RwShared[Iterator[int]]) -> int:
+fn m24_reader(sh: concurrency.RwShared[Iterator[int]]) -> int {
     bad := 0
-    for _ in 0..2000:
-        r := recover:
+    for _ in 0..2000 {
+        r := recover {
             _ := sh.get()
-        match r:
-            ?_: pass
-            !_: bad += 1
+        }
+        match r {
+            ?_ {}
+            !_ { bad += 1 }
+        }
+    }
     return bad
+}
 
-test fn concurrent_reads_of_a_shared_generator_never_fault():
+test fn concurrent_reads_of_a_shared_generator_never_fault() {
     g := m24_gen()
     _ := g.next()
     sh := concurrency.RwShared[Iterator[int]](g)
     out := Channel[int](8)
-    parallel:
-        for _ in 0..4:
+    parallel {
+        for _ in 0..4 {
             spawn: out.send(m24_reader(sh))
+        }
+    }
     total := 0
-    for _ in 0..4:
+    for _ in 0..4 {
         v := out.recv() else: panic("out closed")
         total += v
+    }
     assert total == 0
+}

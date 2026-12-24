@@ -2,6 +2,9 @@
 //! `tests/chz/meta`). A span/expression round trip through `Expr.encode` + this decoder is the
 //! boundary the compiler depends on, so it is tested on literal wire text, not through the VM.
 
+#[path = "tests/views.rs"]
+mod views;
+
 use super::*;
 
 fn call() -> MacroCallInfo {
@@ -261,20 +264,20 @@ fn two_sites_of_one_gensym_macro_splice_distinct_binders() {
     // `value$1`; splice freshening (one counter per expansion run) separates them.
     let src = "import std.meta\n\
         import Expr, Span, ExprKind, Pat, Arm from std.meta\n\
-        enum ProbeChoice:\n    Some(int)\n    Empty\n\
-        fn gensym_name(prefix: str) -> str:\n    \
-            match std.meta.gensym(prefix).kind:\n        \
-            ExprKind.Ident(n):\n            return n\n        \
-            _:\n            return prefix\n\
+        enum ProbeChoice {\n    Some(int)\n    Empty\n}\n\
+        fn gensym_name(prefix: str) -> str {\n    \
+            match std.meta.gensym(prefix).kind {\n        \
+            ExprKind.Ident(n) {\n            return n\n        }\n        \
+            _ {\n            return prefix\n        }\n    }\n}\n\
         @macro\n\
-        fn probe_match(scrut: Expr, hole: Expr) -> Expr:\n    \
+        fn probe_match(scrut: Expr, hole: Expr) -> Expr {\n    \
             bind := gensym_name(\"value\")\n    \
             body := @quote: $(std.meta.ident(bind)) + $(hole)\n    \
             zero := @quote: 0\n    \
             arms: List[Arm] = [\n        \
                 Arm(Pat.Variant(\"ProbeChoice\", \"Some\", [bind]), body),\n        \
                 Arm(Pat.Variant(\"ProbeChoice\", \"Empty\", []), zero)\n    ]\n    \
-            return Expr(Span(0, 0), ExprKind.Match(scrut, arms))\n\
+            return Expr(Span(0, 0), ExprKind.Match(scrut, arms))\n}\n\
         a := @probe_match(ProbeChoice.Some(1), 5)\n\
         b := @probe_match(ProbeChoice.Some(2), 6)\n";
     let dir = crate::test_support::TmpDir::new();
@@ -362,16 +365,16 @@ fn a_cyclic_embed_chain_terminates_and_is_rejected_cleanly() {
     let e = expand_res(
         "import std.meta\n\
          import Item from std.meta\n\
-         protocol A(B):\n    \
+         protocol A(B) {\n    \
              @generated_by(m)\n    \
-             fn f() -> int\n\
-         protocol B(A):\n    \
+             fn f() -> int\n}\n\
+         protocol B(A) {\n    \
              @generated_by(m)\n    \
-             fn g() -> int\n\
-         struct S(A, B):\n    x: int\n\
+             fn g() -> int\n}\n\
+         struct S(A, B) {\n    x: int\n}\n\
          @macro\n\
-         fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-             return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(0))\n",
+         fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+             return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(0))\n}\n",
     );
     assert!(
         e.message.contains("cyclic protocol embedding"),
@@ -383,28 +386,28 @@ fn a_cyclic_embed_chain_terminates_and_is_rejected_cleanly() {
 #[test]
 fn an_infinite_macro_stops_at_the_fuel_limit() {
     let e = expand_err(
-        "import std.meta\n@macro\nfn forever() -> std.meta.Expr:\n    n := 0\n    while true:\n        n = n + 1\n    return @quote: n\nprint(@forever())\n",
+        "import std.meta\n@macro\nfn forever() -> std.meta.Expr {\n    n := 0\n    while true {\n        n = n + 1\n    }\n    return @quote: n\n}\nprint(@forever())\n",
     );
     assert!(e.contains("step budget"), "{e}");
 }
 
 #[test]
 fn a_compile_error_points_at_the_span_it_names() {
-    // The field `bad` is on line 7, column 5: a bad generated field type must error THERE, not on
+    // The field `bad` is on line 8, column 5: a bad generated field type must error THERE, not on
     // the protocol member that triggered the derive.
-    let src = "import std.meta\nimport Item from std.meta\nprotocol P:\n    @generated_by(m)\n    fn f() -> int\nstruct S(P):\n    bad: int\n@macro\nfn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    match item:\n        Item.Struct(s):\n            return std.meta.compile_error(\"bad field\", s.fields[0].span)\n        Item.Enum(_):\n            return std.meta.compile_error(\"bad item\", sig.span)\n";
+    let src = "import std.meta\nimport Item from std.meta\nprotocol P {\n    @generated_by(m)\n    fn f() -> int\n}\nstruct S(P) {\n    bad: int\n}\n@macro\nfn m(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    match item {\n        Item.Struct(s) {\n            return std.meta.compile_error(\"bad field\", s.fields[0].span)\n        }\n        Item.Enum(_) {\n            return std.meta.compile_error(\"bad item\", sig.span)\n        }\n    }\n}\n";
     let e = expand_res(src);
     assert!(e.message.contains("bad field"), "{}", e.message);
-    assert_eq!((e.span.line, e.span.col), (7, 5), "the field's own span");
+    assert_eq!((e.span.line, e.span.col), (8, 5), "the field's own span");
 }
 
 #[test]
 fn a_compile_error_without_a_real_span_points_at_the_invocation() {
     // `Span(0, 0)` is a synthesized span; the diagnostic falls back to the call.
-    let src = "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return std.meta.compile_error(\"no span\", std.meta.Span(0, 0))\nprint(@m())\n";
+    let src = "import std.meta\n@macro\nfn m() -> std.meta.Expr {\n    return std.meta.compile_error(\"no span\", std.meta.Span(0, 0))\n}\nprint(@m())\n";
     let e = expand_res(src);
     assert!(e.message.contains("no span"), "{}", e.message);
-    assert_eq!(e.span.line, 5, "falls back to the invocation's line");
+    assert_eq!(e.span.line, 6, "falls back to the invocation's line");
 }
 
 #[test]
@@ -413,7 +416,7 @@ fn a_binder_named_like_a_meta_import_does_not_break_the_quote() {
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write(
         "main.chz",
-        "import Expr, Span, ExprKind from std.meta\n@macro\nfn m(Span: Expr) -> Expr:\n    return @quote: 1 + 2\nprint(@m(1))\n",
+        "import Expr, Span, ExprKind from std.meta\n@macro\nfn m(Span: Expr) -> Expr {\n    return @quote: 1 + 2\n}\nprint(@m(1))\n",
     );
     super::build_graph(&entry, None, None, None)
         .expect("a binder named like a meta import must not shadow the runner's alias");
@@ -480,7 +483,7 @@ fn expanding_one_file_twice_in_one_process_reports_the_same_lines() {
 #[test]
 fn a_plain_function_is_not_a_macro() {
     let e = expand_err(
-        "import std.meta\nfn f() -> std.meta.Expr:\n    return @quote: 1\nprint(@f())\n",
+        "import std.meta\nfn f() -> std.meta.Expr {\n    return @quote: 1\n}\nprint(@f())\n",
     );
     assert!(e.contains("not a macro"), "{e}");
 }
@@ -488,7 +491,7 @@ fn a_plain_function_is_not_a_macro() {
 #[test]
 fn a_macro_may_not_print() {
     let e = expand_err(
-        "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    print(1)\n    return @quote: 1\nprint(@m())\n",
+        "import std.meta\n@macro\nfn m() -> std.meta.Expr {\n    print(1)\n    return @quote: 1\n}\nprint(@m())\n",
     );
     assert!(e.contains("may not print"), "{e}");
 }
@@ -498,8 +501,8 @@ fn every_sandboxed_module_is_refused_with_its_reason() {
     // Derived from the owner table, never mirrored: a module added there is covered here.
     for &(module, reason) in super::SANDBOXED_MODULES {
         let e = expand_err(&format!(
-            "import std.meta\nimport std.{module}\n@macro\nfn m() -> std.meta.Expr:\n    \
-             {module}.anything()\n    return @quote: 1\nprint(@m())\n"
+            "import std.meta\nimport std.{module}\n@macro\nfn m() -> std.meta.Expr {{\n    \
+             {module}.anything()\n    return @quote: 1\n}}\nprint(@m())\n"
         ));
         assert!(
             e.contains(&format!("may not use `std.{module}`")),
@@ -511,8 +514,8 @@ fn every_sandboxed_module_is_refused_with_its_reason() {
         );
         // A from-import binds the member instead of the module; the binding is what is refused.
         let e = expand_err(&format!(
-            "import std.meta\nimport anything from std.{module}\n@macro\nfn m() -> std.meta.Expr:\n    \
-             anything()\n    return @quote: 1\nprint(@m())\n"
+            "import std.meta\nimport anything from std.{module}\n@macro\nfn m() -> std.meta.Expr {{\n    \
+             anything()\n    return @quote: 1\n}}\nprint(@m())\n"
         ));
         assert!(
             e.contains(&format!("`std.{module}`")),
@@ -545,8 +548,8 @@ fn a_sandboxed_member_is_refused_through_every_spelling() {
     ] {
         for body in [format!("_ := {call}(\"true\")"), format!("_f := {call}")] {
             let mac = format!(
-                "import std.meta\n{import}\n@macro\nfn m() -> std.meta.Expr:\n    {body}\n    \
-                 return @quote: 1\n"
+                "import std.meta\n{import}\n@macro\nfn m() -> std.meta.Expr {{\n    {body}\n    \
+                 return @quote: 1\n}}\n"
             );
             let e = expand_files_err(&[
                 ("front.chz", front),
@@ -571,11 +574,11 @@ fn a_project_module_named_like_a_sandboxed_one_is_not_refused() {
     // single-segment path used to index `path[1]` here and panic the compiler. The import is unused
     // by the macro, so the only rule in play is the sandbox's: it must not fire.
     let dir = crate::test_support::TmpDir::new();
-    dir.write("os.chz", "fn here() -> str:\n    return \"mine\"\n");
+    dir.write("os.chz", "fn here() -> str {\n    return \"mine\"\n}\n");
     let entry = dir.write(
         "main.chz",
-        "import std.meta\nimport os\n@macro\nfn m() -> std.meta.Expr:\n    \
-         return @quote: 3\nprint(@m())\n",
+        "import std.meta\nimport os\n@macro\nfn m() -> std.meta.Expr {\n    \
+         return @quote: 3\n}\nprint(@m())\n",
     );
     super::build_graph(&entry, None, None, None)
         .expect("a project module named `os` is not std.os");
@@ -585,11 +588,11 @@ fn a_project_module_named_like_a_sandboxed_one_is_not_refused() {
 fn a_project_module_named_like_a_sandboxed_one_may_provide_members() {
     // The same rule for a from-import: `import here from os` is the project module, not std.os.
     let dir = crate::test_support::TmpDir::new();
-    dir.write("os.chz", "fn here() -> str:\n    return \"mine\"\n");
+    dir.write("os.chz", "fn here() -> str {\n    return \"mine\"\n}\n");
     let entry = dir.write(
         "main.chz",
-        "import std.meta\nimport here from os\n@macro\nfn m() -> std.meta.Expr:\n    \
-         return @quote: 3\nprint(@m())\n",
+        "import std.meta\nimport here from os\n@macro\nfn m() -> std.meta.Expr {\n    \
+         return @quote: 3\n}\nprint(@m())\n",
     );
     super::build_graph(&entry, None, None, None)
         .expect("a from-import of a project module is not std");
@@ -601,8 +604,8 @@ fn a_pure_std_module_is_allowed_in_a_macro() {
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write(
         "main.chz",
-        "import std.meta\nimport std.json\n@macro\nfn m() -> std.meta.Expr:\n    \
-         n := json.parse(\"7\")\n    return @quote: 3\nprint(@m())\n",
+        "import std.meta\nimport std.json\n@macro\nfn m() -> std.meta.Expr {\n    \
+         n := json.parse(\"7\")\n    return @quote: 3\n}\nprint(@m())\n",
     );
     super::build_graph(&entry, None, None, None).expect("std.json is pure, so a macro may use it");
 }
@@ -610,12 +613,12 @@ fn a_pure_std_module_is_allowed_in_a_macro() {
 #[test]
 fn a_reached_default_or_destructured_binding_stays_in_the_sandbox() {
     for decls in [
-        "fn h(a: str? = os.getenv(\"X\")) -> int:\n    return 1\n",
-        "P, _Q := (os.getenv(\"X\"), 1)\nfn h() -> int:\n    _p := P\n    return 1\n",
+        "fn h(a: str? = os.getenv(\"X\")) -> int {\n    return 1\n}\n",
+        "P, _Q := (os.getenv(\"X\"), 1)\nfn h() -> int {\n    _p := P\n    return 1\n}\n",
     ] {
         let e = expand_res(&format!(
             "import std.meta\nimport os from std\n{decls}\
-             @macro\nfn m() -> std.meta.Expr:\n    _n := h()\n    return @quote: 1\nprint(@m())\n"
+             @macro\nfn m() -> std.meta.Expr {{\n    _n := h()\n    return @quote: 1\n}}\nprint(@m())\n"
         ));
         assert!(e.message.contains("may not use `std.os`"), "{}", e.message);
         assert_eq!(e.span.line, 3, "{}", e.message);
@@ -625,22 +628,24 @@ fn a_reached_default_or_destructured_binding_stays_in_the_sandbox() {
 #[test]
 fn a_macro_may_not_use_std_io() {
     let e = expand_err(
-        "import std.meta\nimport std.io\n@macro\nfn m() -> std.meta.Expr:\n    io.println(1)\n    return @quote: 1\nprint(@m())\n",
+        "import std.meta\nimport std.io\n@macro\nfn m() -> std.meta.Expr {\n    io.println(1)\n    return @quote: 1\n}\nprint(@m())\n",
     );
     assert!(e.contains("may not use `std.io`"), "{e}");
 }
 
 #[test]
 fn a_macro_without_the_meta_import_is_refused() {
-    let e = expand_err("@macro\nfn m() -> int:\n    x := @quote: 1\n    return 1\nprint(@m())\n");
+    let e =
+        expand_err("@macro\nfn m() -> int {\n    x := @quote: 1\n    return 1\n}\nprint(@m())\n");
     assert!(e.contains("import std.meta"), "{e}");
 }
 
 #[test]
 fn many_independent_call_sites_are_not_a_runaway() {
     let dir = crate::test_support::TmpDir::new();
-    let mut src =
-        String::from("import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return @quote: 1\n");
+    let mut src = String::from(
+        "import std.meta\n@macro\nfn m() -> std.meta.Expr {\n    return @quote: 1\n}\n",
+    );
     for i in 0..70 {
         src.push_str(&format!("x{i} := @m()\n"));
     }
@@ -653,7 +658,7 @@ fn a_macro_call_in_another_module_expands() {
     let mut graph = expand_files(&[
         (
             "lib.chz",
-            "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return @quote: 1\nfn use_it() -> int:\n    return @m()\n",
+            "import std.meta\n@macro\nfn m() -> std.meta.Expr {\n    return @quote: 1\n}\nfn use_it() -> int {\n    return @m()\n}\n",
         ),
         ("main.chz", "import lib\nprint(lib.use_it())\n"),
     ])
@@ -671,7 +676,7 @@ fn a_macro_call_in_another_module_expands() {
 
 #[test]
 fn generated_by_needs_a_macro_name() {
-    let e = expand_err("import std.meta\nprotocol P:\n    @generated_by\n    fn f() -> int\n");
+    let e = expand_err("import std.meta\nprotocol P {\n    @generated_by\n    fn f() -> int\n}\n");
     assert!(e.contains("needs a macro name"), "{e}");
 }
 
@@ -682,10 +687,10 @@ fn a_fieldless_struct_does_not_need_the_field_view() {
     let entry = dir.write(
         "main.chz",
         "import Item, Member, Struct, TypeExpr, Span, Expr, ExprKind from std.meta\n\
-         protocol P:\n    @generated_by(m)\n    fn f() -> int\n\
-         struct S(P):\n    fn g() -> int:\n        return 1\n\
+         protocol P {\n    @generated_by(m)\n    fn f() -> int\n}\n\
+         struct S(P) {\n    fn g() -> int {\n        return 1\n    }\n}\n\
          @macro\n\
-         fn m(sig: Member, item: Item) -> Expr:\n    return Expr(Span(0, 0), ExprKind.Int(1))\n",
+         fn m(sig: Member, item: Item) -> Expr {\n    return Expr(Span(0, 0), ExprKind.Int(1))\n}\n",
     );
     super::build_graph(&entry, None, None, None).expect("a fieldless item builds no Field");
 }
@@ -696,10 +701,10 @@ fn a_generic_protocol_binds_the_listing_arguments() {
     // with `T := int`, so the spliced member is concrete and the type conforms.
     let src = "import std.meta\n\
                import Item from std.meta\n\
-               protocol P[T]:\n    @generated_by(m)\n    fn f() -> T\n\
-               struct S(P[int]):\n    fn g() -> int:\n        return 1\n\
+               protocol P[T] {\n    @generated_by(m)\n    fn f() -> T\n}\n\
+               struct S(P[int]) {\n    fn g() -> int {\n        return 1\n    }\n}\n\
                @macro\n\
-               fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    return @quote: 1\n";
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    return @quote: 1\n}\n";
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
     let graph = super::build_graph(&entry, None, None, None).expect("a generic protocol binds now");
@@ -725,18 +730,18 @@ fn a_parameter_field_refuses_to_generate_build_at_the_field() {
     // it. The derive reports that AT THE FIELD (the user-override remedy is the named fix).
     let src = "import std.meta\n\
                import Item from std.meta\n\
-               protocol Schema:\n    fn dump(self) -> int\n\
-               protocol P:\n    @generated_by(m)\n    fn build(v: int) -> int\n\
-               struct Holder[T: Schema](P):\n    item: T\n\
+               protocol Schema {\n    fn dump(self) -> int\n}\n\
+               protocol P {\n    @generated_by(m)\n    fn build(v: int) -> int\n}\n\
+               struct Holder[T: Schema](P) {\n    item: T\n}\n\
                @macro\n\
-               fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-                   match item:\n        \
-                       Item.Struct(s):\n            \
-                           for f in s.fields:\n                \
-                               if s.type_params.contains(f.ty.text):\n                    \
-                                   return std.meta.compile_error(\"cannot construct erased type parameter '\" + f.ty.text + \"' for field '\" + f.name + \"'; write `build` yourself\", f.span)\n            \
-                           return @quote: 1\n        \
-                       Item.Enum(_):\n            return std.meta.compile_error(\"struct only\", sig.span)\n";
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+                   match item {\n        \
+                       Item.Struct(s) {\n            \
+                           for f in s.fields {\n                \
+                               if s.type_params.contains(f.ty.text) {\n                    \
+                                   return std.meta.compile_error(\"cannot construct erased type parameter '\" + f.ty.text + \"' for field '\" + f.name + \"'; write `build` yourself\", f.span)\n                }\n            }\n            \
+                           return @quote: 1\n        }\n        \
+                       Item.Enum(_) {\n            return std.meta.compile_error(\"struct only\", sig.span)\n        }\n    }\n}\n";
     let e = expand_res(src);
     assert!(
         e.message
@@ -745,7 +750,7 @@ fn a_parameter_field_refuses_to_generate_build_at_the_field() {
         e.message
     );
     assert!(e.message.contains("field 'item'"), "{}", e.message);
-    assert_eq!((e.span.line, e.span.col), (9, 5), "the field's own span");
+    assert_eq!((e.span.line, e.span.col), (11, 5), "the field's own span");
 }
 
 #[test]
@@ -755,18 +760,18 @@ fn an_unbounded_type_parameter_is_a_checker_error_naming_schema() {
     let e = check_err(
         "import std.meta\n\
          import Item from std.meta\n\
-         protocol Schema:\n    @generated_by(m)\n    fn dump(self) -> int\n    fn build(v: int) -> int\n\
-         fn dump_value[S: Schema](x: S) -> int:\n    return x.dump()\n\
-         struct Holder[T](Schema):\n    item: T\n    fn build(v: int) -> int:\n        return v\n\
+         protocol Schema {\n    @generated_by(m)\n    fn dump(self) -> int\n    fn build(v: int) -> int\n}\n\
+         fn dump_value[S: Schema](x: S) -> int {\n    return x.dump()\n}\n\
+         struct Holder[T](Schema) {\n    item: T\n    fn build(v: int) -> int {\n        return v\n    }\n}\n\
          @macro\n\
-         fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-             match item:\n        \
-                 Item.Struct(s):\n            \
-                     for f in s.fields:\n                \
-                         if s.type_params.contains(f.ty.text):\n                    \
-                             return @quote: dump_value(self.item)\n            \
-                     return @quote: 1\n        \
-                 Item.Enum(_):\n            return std.meta.compile_error(\"struct only\", sig.span)\n",
+         fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+             match item {\n        \
+                 Item.Struct(s) {\n            \
+                     for f in s.fields {\n                \
+                         if s.type_params.contains(f.ty.text) {\n                    \
+                             return @quote: dump_value(self.item)\n                }\n            }\n            \
+                     return @quote: 1\n        }\n        \
+                 Item.Enum(_) {\n            return std.meta.compile_error(\"struct only\", sig.span)\n        }\n    }\n}\n",
     );
     assert!(e.message.contains("Schema"), "{}", e.message);
 }
@@ -778,17 +783,17 @@ fn two_returned_members_with_one_name_are_refused_at_the_marked_member() {
     let e = expand_res(
         "import std.meta\n\
          import Item from std.meta\n\
-         protocol P:\n    \
+         protocol P {\n    \
              @generated_by(m)\n    \
-             fn dump(self) -> str\n\
-         struct S(P):\n    x: int\n\
+             fn dump(self) -> str\n}\n\
+         struct S(P) {\n    x: int\n}\n\
          @macro\n\
-         fn m(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:\n    \
-             return @quote:\n        \
-                 fn dump(self) -> str:\n            \
-                     return \"a\"\n        \
-                 fn dump(self) -> str:\n            \
-                     return \"b\"\n",
+         fn m(sig: std.meta.Member, item: Item) -> List[std.meta.Member] {\n    \
+             return @quote {\n        \
+                 fn dump(self) -> str {\n            \
+                     return \"a\"\n        }\n        \
+                 fn dump(self) -> str {\n            \
+                     return \"b\"\n        }\n    }\n}\n",
     );
     assert!(
         e.message.contains("twice") || e.message.contains("duplicate"),
@@ -808,16 +813,16 @@ fn two_returned_members_with_one_name_are_refused_at_the_marked_member() {
 /// lives beside it. This is the shape a std-owned `Schema` needs.
 const CODEC_LIB: &str = "import std.meta\n\
      import Item from std.meta\n\
-     protocol Schema:\n    \
+     protocol Schema {\n    \
          @generated_by(derive_schema)\n    \
-         fn dump(self) -> str\n\
+         fn dump(self) -> str\n}\n\
      @macro\n\
-     fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-         match item:\n        \
-             Item.Struct(_):\n            \
-                 return @quote: \"from codec\"\n        \
-             Item.Enum(_):\n            \
-                 return std.meta.compile_error(\"structs only\", sig.span)\n";
+     fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+         match item {\n        \
+             Item.Struct(_) {\n            \
+                 return @quote: \"from codec\"\n        }\n        \
+             Item.Enum(_) {\n            \
+                 return std.meta.compile_error(\"structs only\", sig.span)\n        }\n    }\n}\n";
 
 /// The `dump` method a struct carries after expansion, if any.
 fn struct_method<'a>(
@@ -844,7 +849,7 @@ fn a_marking_in_another_module_generates_for_an_entry_type() {
     dir.write("codec.chz", CODEC_LIB);
     let entry = dir.write(
         "main.chz",
-        "import Schema from codec\nstruct User(Schema):\n    id: int\n",
+        "import Schema from codec\nstruct User(Schema) {\n    id: int\n}\n",
     );
     let graph =
         super::build_graph(&entry, None, None, None).expect("the imported marking generates");
@@ -862,7 +867,7 @@ fn a_marking_no_entry_type_lists_is_inert() {
     // A dependency may mark a protocol that this program never lists: no splice, no error.
     let dir = crate::test_support::TmpDir::new();
     dir.write("codec.chz", CODEC_LIB);
-    let entry = dir.write("main.chz", "import codec\nstruct Plain:\n    id: int\n");
+    let entry = dir.write("main.chz", "import codec\nstruct Plain {\n    id: int\n}\n");
     let graph = super::build_graph(&entry, None, None, None).expect("an unused marking is inert");
     assert!(struct_method(&graph, graph.modules.len() - 1, "Plain", "dump").is_none());
 }
@@ -908,18 +913,18 @@ fn a_local_and_an_imported_protocol_with_one_name_do_not_cross_trigger() {
         "import std.meta\n\
          import Item from std.meta\n\
          import codec\n\
-         protocol Schema:\n    \
+         protocol Schema {\n    \
              @generated_by(local_derive)\n    \
-             fn dump(self) -> str\n\
-         struct Local(Schema):\n    id: int\n\
-         struct Imported(codec.Schema):\n    id: int\n\
+             fn dump(self) -> str\n}\n\
+         struct Local(Schema) {\n    id: int\n}\n\
+         struct Imported(codec.Schema) {\n    id: int\n}\n\
          @macro\n\
-         fn local_derive(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-             match item:\n        \
-                 Item.Struct(_):\n            \
-                     return @quote: \"from local\"\n        \
-                 Item.Enum(_):\n            \
-                     return std.meta.compile_error(\"structs only\", sig.span)\n",
+         fn local_derive(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+             match item {\n        \
+                 Item.Struct(_) {\n            \
+                     return @quote: \"from local\"\n        }\n        \
+                 Item.Enum(_) {\n            \
+                     return std.meta.compile_error(\"structs only\", sig.span)\n        }\n    }\n}\n",
     );
     let graph = super::build_graph(&entry, None, None, None).expect("both listings expand");
     let entry_idx = graph.modules.len() - 1;
@@ -947,9 +952,9 @@ fn all_three_listing_spellings_trigger_an_imported_marking() {
         "import Schema from codec\n\
          import Schema as LibSchema from codec\n\
          import codec\n\
-         struct ViaBare(Schema):\n    id: int\n\
-         struct ViaAlias(LibSchema):\n    id: int\n\
-         struct ViaDotted(codec.Schema):\n    id: int\n",
+         struct ViaBare(Schema) {\n    id: int\n}\n\
+         struct ViaAlias(LibSchema) {\n    id: int\n}\n\
+         struct ViaDotted(codec.Schema) {\n    id: int\n}\n",
     );
     let graph = super::build_graph(&entry, None, None, None).expect("every spelling expands");
     let entry_idx = graph.modules.len() - 1;
@@ -974,23 +979,23 @@ fn an_aliased_listing_matches_the_markings_declared_name_and_its_aliased_macro()
         "import std.meta\n\
          import Item from std.meta\n\
          @macro\n\
-         fn derive_impl(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-             match item:\n        \
-                 Item.Struct(_):\n            \
-                     return @quote: \"from impl\"\n        \
-                 Item.Enum(_):\n            \
-                     return std.meta.compile_error(\"structs only\", sig.span)\n",
+         fn derive_impl(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+             match item {\n        \
+                 Item.Struct(_) {\n            \
+                     return @quote: \"from impl\"\n        }\n        \
+                 Item.Enum(_) {\n            \
+                     return std.meta.compile_error(\"structs only\", sig.span)\n        }\n    }\n}\n",
     );
     dir.write(
         "codec2.chz",
         "import derive_impl as derive_schema from impl\n\
-         protocol Schema:\n    \
+         protocol Schema {\n    \
              @generated_by(derive_schema)\n    \
-             fn dump(self) -> str\n",
+             fn dump(self) -> str\n}\n",
     );
     let entry = dir.write(
         "main.chz",
-        "import Schema as S from codec2\nstruct User(S):\n    id: int\n",
+        "import Schema as S from codec2\nstruct User(S) {\n    id: int\n}\n",
     );
     let graph = super::build_graph(&entry, None, None, None).expect("the aliased listing expands");
     let entry_idx = graph.modules.len() - 1;
@@ -1008,26 +1013,26 @@ fn an_aliased_listing_matches_the_markings_declared_name_and_its_aliased_macro()
 /// DEP module's scope.
 const PARENT_LIB: &str = "import std.meta\n\
      import Item from std.meta\n\
-     protocol Base:\n    \
+     protocol Base {\n    \
          @generated_by(derive_base)\n    \
-         fn dump(self) -> str\n\
-     protocol Child(Base):\n    \
+         fn dump(self) -> str\n}\n\
+     protocol Child(Base) {\n    \
          @generated_by(derive_child)\n    \
-         fn label(self) -> str\n\
+         fn label(self) -> str\n}\n\
      @macro\n\
-     fn derive_base(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-         match item:\n        \
-             Item.Struct(_):\n            \
-                 return @quote: \"base\"\n        \
-             Item.Enum(_):\n            \
-                 return std.meta.compile_error(\"structs only\", sig.span)\n\
+     fn derive_base(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+         match item {\n        \
+             Item.Struct(_) {\n            \
+                 return @quote: \"base\"\n        }\n        \
+             Item.Enum(_) {\n            \
+                 return std.meta.compile_error(\"structs only\", sig.span)\n        }\n    }\n}\n\
      @macro\n\
-     fn derive_child(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-         match item:\n        \
-             Item.Struct(_):\n            \
-                 return @quote: \"child\"\n        \
-             Item.Enum(_):\n            \
-                 return std.meta.compile_error(\"structs only\", sig.span)\n";
+     fn derive_child(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+         match item {\n        \
+             Item.Struct(_) {\n            \
+                 return @quote: \"child\"\n        }\n        \
+             Item.Enum(_) {\n            \
+                 return std.meta.compile_error(\"structs only\", sig.span)\n        }\n    }\n}\n";
 
 #[test]
 fn an_imported_mid_splice_listing_drops_with_its_child_from_the_check_graph() {
@@ -1039,7 +1044,7 @@ fn an_imported_mid_splice_listing_drops_with_its_child_from_the_check_graph() {
     dir.write("codec3.chz", PARENT_LIB);
     let entry = dir.write(
         "main.chz",
-        "import Base, Child from codec3\nstruct User(Base, Child):\n    id: int\n",
+        "import Base, Child from codec3\nstruct User(Base, Child) {\n    id: int\n}\n",
     );
     let graph = super::build_graph(&entry, None, None, None)
         .expect("mid-splice imported listings drop from the check graph, child with parent");
@@ -1064,11 +1069,11 @@ fn a_dotted_std_protocol_listing_stays_listed_in_the_macro_check_graph() {
     let entry = dir.write(
         "main.chz",
         "import std.meta\nimport std.cmp\n\
-         struct P(cmp.Comparable):\n    x: int\n\
-         fn lt(a: P, b: P) -> bool:\n    return a < b\n\
+         struct P(cmp.Comparable) {\n    x: int\n}\n\
+         fn lt(a: P, b: P) -> bool {\n    return a < b\n}\n\
          @macro\n\
-         fn m() -> std.meta.Expr:\n    \
-             return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Bool(lt(P(1), P(2))))\n\
+         fn m() -> std.meta.Expr {\n    \
+             return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Bool(lt(P(1), P(2))))\n}\n\
          print(@m())\n",
     );
     super::build_graph(&entry, None, None, None)
@@ -1085,33 +1090,33 @@ fn a_parent_chain_split_across_modules_still_checks() {
         "base_lib.chz",
         "import std.meta\n\
          import Item from std.meta\n\
-         protocol Base:\n    \
+         protocol Base {\n    \
              @generated_by(derive_base)\n    \
-             fn dump(self) -> str\n\
+             fn dump(self) -> str\n}\n\
          @macro\n\
-         fn derive_base(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-             match item:\n        \
-                 Item.Struct(_):\n            \
-                     return @quote: \"base\"\n        \
-                 Item.Enum(_):\n            \
-                     return std.meta.compile_error(\"structs only\", sig.span)\n",
+         fn derive_base(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+             match item {\n        \
+                 Item.Struct(_) {\n            \
+                     return @quote: \"base\"\n        }\n        \
+                 Item.Enum(_) {\n            \
+                     return std.meta.compile_error(\"structs only\", sig.span)\n        }\n    }\n}\n",
     );
     let entry = dir.write(
         "main.chz",
         "import std.meta\n\
          import Item from std.meta\n\
          import Base from base_lib\n\
-         protocol Child(Base):\n    \
+         protocol Child(Base) {\n    \
              @generated_by(derive_child)\n    \
-             fn label(self) -> str\n\
-         struct User(Base, Child):\n    id: int\n\
+             fn label(self) -> str\n}\n\
+         struct User(Base, Child) {\n    id: int\n}\n\
          @macro\n\
-         fn derive_child(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-             match item:\n        \
-                 Item.Struct(_):\n            \
-                     return @quote: \"child\"\n        \
-                 Item.Enum(_):\n            \
-                     return std.meta.compile_error(\"structs only\", sig.span)\n",
+         fn derive_child(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+             match item {\n        \
+                 Item.Struct(_) {\n            \
+                     return @quote: \"child\"\n        }\n        \
+                 Item.Enum(_) {\n            \
+                     return std.meta.compile_error(\"structs only\", sig.span)\n        }\n    }\n}\n",
     );
     let graph = super::build_graph(&entry, None, None, None).expect("the split chain expands");
     let entry_idx = graph.modules.len() - 1;
@@ -1135,17 +1140,17 @@ fn member_quote_with_params(params: &str) -> String {
     format!(
         "import std.meta\n\
          import Item from std.meta\n\
-         protocol P:\n    \
+         protocol P {{\n    \
              @generated_by(m)\n    \
-             fn dump(self) -> str\n\
-         struct S(P):\n    x: int\n\
+             fn dump(self) -> str\n}}\n\
+         struct S(P) {{\n    x: int\n}}\n\
          @macro\n\
-         fn m(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:\n    \
-             return @quote:\n        \
-                 fn dump(self) -> str:\n            \
-                     return \"a\"\n        \
-                 fn helper(self, {params}) -> str:\n            \
-                     return \"b\"\n"
+         fn m(sig: std.meta.Member, item: Item) -> List[std.meta.Member] {{\n    \
+             return @quote {{\n        \
+                 fn dump(self) -> str {{\n            \
+                     return \"a\"\n        }}\n        \
+                 fn helper(self, {params}) -> str {{\n            \
+                     return \"b\"\n        }}\n    }}\n}}\n"
     )
 }
 
@@ -1187,7 +1192,7 @@ fn a_quoted_member_param_stays_variadic() {
 fn a_quoted_member_untyped_param_is_refused() {
     let e = member_quote_param_refusal("x");
     assert!(e.message.contains("type"), "{}", e.message);
-    assert_eq!(e.span.line, 13, "the quoted fn's own line");
+    assert_eq!(e.span.line, 16, "the quoted fn's own line");
 }
 
 /// Expand `src` (which must succeed) and return its first CHECKER error. An expander veto is a
@@ -1209,15 +1214,15 @@ fn a_returned_member_with_the_wrong_signature_is_a_checker_error() {
     let e = check_err(
         "import std.meta\n\
          import Item from std.meta\n\
-         protocol P:\n    \
+         protocol P {\n    \
              @generated_by(m)\n    \
-             fn dump(self) -> str\n\
-         struct S(P):\n    x: int\n\
+             fn dump(self) -> str\n}\n\
+         struct S(P) {\n    x: int\n}\n\
          @macro\n\
-         fn m(sig: std.meta.Member, item: Item) -> std.meta.Member:\n    \
-             return @quote:\n        \
-                 fn dump(self, extra: int) -> str:\n            \
-                     return \"x\"\n",
+         fn m(sig: std.meta.Member, item: Item) -> std.meta.Member {\n    \
+             return @quote {\n        \
+                 fn dump(self, extra: int) -> str {\n            \
+                     return \"x\"\n        }\n    }\n}\n",
     );
     assert!(e.message.contains("does not satisfy"), "{}", e.message);
     assert!(e.message.contains("fn dump(self) -> str"), "{}", e.message);
@@ -1229,30 +1234,30 @@ fn a_member_returned_to_an_expression_call_site_is_refused() {
     let e = expand_res(
         "import std.meta\n\
          @macro\n\
-         fn m() -> std.meta.Member:\n    \
-             return @quote:\n        \
-                 fn g(self) -> int:\n            \
-                     return 1\n\
+         fn m() -> std.meta.Member {\n    \
+             return @quote {\n        \
+                 fn g(self) -> int {\n            \
+                     return 1\n        }\n    }\n}\n\
          print(@m())\n",
     );
     assert!(e.message.contains("returns members"), "{}", e.message);
-    assert_eq!(e.span.line, 7, "the call site");
+    assert_eq!(e.span.line, 10, "the call site");
 }
 
 #[test]
 fn a_declaration_only_member_is_left_to_the_checker() {
-    // A returned member with no body is spliced as an empty (`pass`) body. A member with a return
+    // A returned member with no body is spliced as an empty body. A member with a return
     // type then gets the checker's ordinary fall-off error — never an expander veto (D36).
     let src = "import std.meta\n\
                import Item from std.meta\n\
-               protocol P:\n    \
+               protocol P {\n    \
                    @generated_by(m)\n    \
-                   fn dump(self) -> str\n\
-               struct S(P):\n    x: int\n\
+                   fn dump(self) -> str\n}\n\
+               struct S(P) {\n    x: int\n}\n\
                @macro\n\
-               fn m(sig: std.meta.Member, item: Item) -> std.meta.Member:\n    \
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Member {\n    \
                    s := std.meta.Span(1, 1)\n    \
-                   return std.meta.Member(sig.name, sig.params, std.meta.TypeExpr(\"str\", s), [], [], None, s)\n";
+                   return std.meta.Member(sig.name, sig.params, std.meta.TypeExpr(\"str\", s), [], [], None, s)\n}\n";
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
     let graph = super::build_graph(&entry, None, None, None)
@@ -1272,15 +1277,15 @@ fn a_member_body_is_freshened_before_splicing() {
     // sites can never share the spelling (productionization item 5; plan T33 point e).
     let src = "import std.meta\n\
                import Item from std.meta\n\
-               protocol P:\n    \
+               protocol P {\n    \
                    @generated_by(m)\n    \
-                   fn dump(self) -> int\n\
-               struct S(P):\n    x: int\n\
+                   fn dump(self) -> int\n}\n\
+               struct S(P) {\n    x: int\n}\n\
                @macro\n\
-               fn m(sig: std.meta.Member, item: Item) -> std.meta.Member:\n    \
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Member {\n    \
                    s := std.meta.Span(3, 4)\n    \
                    body := std.meta.Expr(s, std.meta.ExprKind.Block([std.meta.Stmt.Let(\"v$1\", std.meta.Expr(s, std.meta.ExprKind.Int(1)))]))\n    \
-                   return std.meta.Member(sig.name, sig.params, std.meta.TypeExpr(\"int\", s), [], [], ?body, s)\n";
+                   return std.meta.Member(sig.name, sig.params, std.meta.TypeExpr(\"int\", s), [], [], ?body, s)\n}\n";
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
     let graph = super::build_graph(&entry, None, None, None).expect("expands");
@@ -1336,9 +1341,9 @@ fn a_helper_with_an_undefined_name_is_refused_at_the_helper() {
     // The runner used to compile the helper unchecked, so `nope()` panicked the compiler with
     // "global 'nope' has no slot". It must be a normal undefined-name error on the helper's line.
     let src = "import std.meta\n\
-               fn bad() -> int:\n    return nope()\n\
+               fn bad() -> int {\n    return nope()\n}\n\
                @macro\n\
-               fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(bad()))\n\
+               fn m() -> std.meta.Expr {\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(bad()))\n}\n\
                print(@m())\n";
     let e = expand_res(src);
     assert!(e.message.contains("unknown name"), "{}", e.message);
@@ -1351,9 +1356,9 @@ fn a_helper_with_a_type_error_is_refused_before_it_runs() {
     // `-> int` returning a str used to compile into the VM and surface as "malformed integer in
     // macro result" at the call site.
     let src = "import std.meta\n\
-               fn bad() -> int:\n    return \"not an int\"\n\
+               fn bad() -> int {\n    return \"not an int\"\n}\n\
                @macro\n\
-               fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(bad()))\n\
+               fn m() -> std.meta.Expr {\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(bad()))\n}\n\
                print(@m())\n";
     let e = expand_res(src);
     assert!(!e.message.contains("malformed integer"), "{}", e.message);
@@ -1366,15 +1371,15 @@ fn a_helper_may_not_call_a_user_method() {
     // `reduce` clears user methods, so the runner has none. The refusal must name the method, not
     // fault at run time with a bare "has no method".
     let src = "import std.meta\n\
-               struct Box:\n    v: int\n\n    fn doubled(self) -> int:\n        return self.v * 2\n\
-               fn via(b: Box) -> int:\n    return b.doubled()\n\
+               struct Box {\n    v: int\n\n    fn doubled(self) -> int {\n        return self.v * 2\n    }\n}\n\
+               fn via(b: Box) -> int {\n    return b.doubled()\n}\n\
                @macro\n\
-               fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(via(Box(21))))\n\
+               fn m() -> std.meta.Expr {\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(via(Box(21))))\n}\n\
                print(@m())\n";
     let e = expand_res(src);
     assert!(e.message.contains("doubled"), "{}", e.message);
     assert!(!e.message.contains("failed while running"), "{}", e.message);
-    assert_eq!(e.span.line, 8, "the helper's call");
+    assert_eq!(e.span.line, 10, "the helper's call");
 }
 
 #[test]
@@ -1382,12 +1387,15 @@ fn a_helper_may_not_call_a_function_from_another_module() {
     // The run graph stubs a foreign fn with a panic, so the call is a macro failure at the
     // invocation, not a compiler panic ("global 'double' has no slot").
     let dir = crate::test_support::TmpDir::new();
-    dir.write("lib.chz", "fn double(n: int) -> int:\n    return n * 2\n");
+    dir.write(
+        "lib.chz",
+        "fn double(n: int) -> int {\n    return n * 2\n}\n",
+    );
     let entry = dir.write(
         "main.chz",
         "import std.meta\nimport double from lib\n\
          @macro\n\
-         fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(double(4)))\n\
+         fn m() -> std.meta.Expr {\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(double(4)))\n}\n\
          print(@m())\n",
     );
     let e = match super::build_graph(&entry, None, None, None) {
@@ -1397,19 +1405,22 @@ fn a_helper_may_not_call_a_function_from_another_module() {
     assert!(e.message.contains("may not call"), "{}", e.message);
     assert!(e.message.contains("double"), "{}", e.message);
     assert!(!e.message.contains("has no slot"), "{}", e.message);
-    assert_eq!(e.span.line, 6, "the invocation");
+    assert_eq!(e.span.line, 7, "the invocation");
 }
 
 #[test]
 fn an_unused_foreign_import_does_not_break_expansion() {
     // Checking the runner used to bind this import against the reduced `lib` and reject it.
     let dir = crate::test_support::TmpDir::new();
-    dir.write("lib.chz", "fn double(n: int) -> int:\n    return n * 2\n");
+    dir.write(
+        "lib.chz",
+        "fn double(n: int) -> int {\n    return n * 2\n}\n",
+    );
     let entry = dir.write(
         "main.chz",
         "import std.meta\nimport double from lib\n\
          @macro\n\
-         fn m() -> std.meta.Expr:\n    return @quote: 1\n\
+         fn m() -> std.meta.Expr {\n    return @quote: 1\n}\n\
          print(@m())\n",
     );
     super::build_graph(&entry, None, None, None)
@@ -1423,10 +1434,10 @@ fn a_helper_may_compare_a_struct_with_a_derived_protocol() {
     let entry = dir.write(
         "main.chz",
         "import std.meta\nimport Comparable from std.cmp\n\
-         struct P(Comparable):\n    x: int\n\
-         fn lt(a: P, b: P) -> bool:\n    return a < b\n\
+         struct P(Comparable) {\n    x: int\n}\n\
+         fn lt(a: P, b: P) -> bool {\n    return a < b\n}\n\
          @macro\n\
-         fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Bool(lt(P(1), P(2))))\n\
+         fn m() -> std.meta.Expr {\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Bool(lt(P(1), P(2))))\n}\n\
          print(@m())\n",
     );
     super::build_graph(&entry, None, None, None)
@@ -1438,13 +1449,16 @@ fn a_local_fn_shadowing_a_foreign_import_is_not_refused() {
     // The old refusal matched the callee by name only, so a nested `double` was mistaken for the
     // imported one.
     let dir = crate::test_support::TmpDir::new();
-    dir.write("lib.chz", "fn double(n: int) -> int:\n    return n * 2\n");
+    dir.write(
+        "lib.chz",
+        "fn double(n: int) -> int {\n    return n * 2\n}\n",
+    );
     let entry = dir.write(
         "main.chz",
         "import std.meta\nimport double from lib\n\
-         fn use() -> int:\n    fn double(n: int) -> int:\n        return n + 100\n    return double(4)\n\
+         fn use() -> int {\n    fn double(n: int) -> int {\n        return n + 100\n    }\n    return double(4)\n}\n\
          @macro\n\
-         fn m() -> std.meta.Expr:\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(use()))\n\
+         fn m() -> std.meta.Expr {\n    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(use()))\n}\n\
          print(@m())\n",
     );
     super::build_graph(&entry, None, None, None)
@@ -1458,12 +1472,12 @@ fn a_repeat_count_must_be_an_int_literal() {
     let e = expand_err(
         "import std.meta\n\
          @macro\n\
-         fn r(n: std.meta.Expr) -> std.meta.Expr:\n    \
-             match n.kind:\n        \
-                 std.meta.ExprKind.Int(k):\n            \
-                     return std.meta.Expr(n.span, std.meta.ExprKind.Int(k))\n        \
-                 _:\n            \
-                     return std.meta.compile_error(\"repeat needs an int literal\", n.span)\n\
+         fn r(n: std.meta.Expr) -> std.meta.Expr {\n    \
+             match n.kind {\n        \
+                 std.meta.ExprKind.Int(k) {\n            \
+                     return std.meta.Expr(n.span, std.meta.ExprKind.Int(k))\n        }\n        \
+                 _ {\n            \
+                     return std.meta.compile_error(\"repeat needs an int literal\", n.span)\n        }\n    }\n}\n\
          print(@r(\"x\"))\n",
     );
     assert!(e.contains("int literal"), "{e}");
@@ -1473,17 +1487,17 @@ fn a_repeat_count_must_be_an_int_literal() {
 fn compile_time_folding_refuses_division_by_zero() {
     let e = expand_err(
         "import std.meta\n\
-         fn fold(e: std.meta.Expr) -> int:\n    \
-             match e.kind:\n        \
-                 std.meta.ExprKind.Int(n):\n            return n\n        \
-                 std.meta.ExprKind.Binary(op, l, r):\n            \
-                     if op == \"/\" and fold(r) == 0:\n                \
-                         return std.meta.compile_error(\"division by zero\", e.span)\n            \
-                     return fold(l)\n        \
-                 _:\n            return std.meta.compile_error(\"not literal\", e.span)\n\
+         fn fold(e: std.meta.Expr) -> int {\n    \
+             match e.kind {\n        \
+                 std.meta.ExprKind.Int(n) {\n            return n\n        }\n        \
+                 std.meta.ExprKind.Binary(op, l, r) {\n            \
+                     if op == \"/\" and fold(r) == 0 {\n                \
+                         return std.meta.compile_error(\"division by zero\", e.span)\n            }\n            \
+                     return fold(l)\n        }\n        \
+                 _ {\n            return std.meta.compile_error(\"not literal\", e.span)\n        }\n    }\n}\n\
          @macro\n\
-         fn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
-             return std.meta.Expr(e.span, std.meta.ExprKind.Int(fold(e)))\n\
+         fn m(e: std.meta.Expr) -> std.meta.Expr {\n    \
+             return std.meta.Expr(e.span, std.meta.ExprKind.Int(fold(e)))\n}\n\
          print(@m(1 / 0))\n",
     );
     assert!(e.contains("division by zero"), "{e}");
@@ -1502,7 +1516,7 @@ fn expand_two(lib: &str, main: &str) -> Result<(), crate::resolver::ResolveError
 #[test]
 fn a_macro_imported_from_another_module_expands() {
     let r = expand_two(
-        "import std.meta\n@macro\nfn double(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: 2 * $(e)\n",
+        "import std.meta\n@macro\nfn double(e: std.meta.Expr) -> std.meta.Expr {\n    return @quote: 2 * $(e)\n}\n",
         "import double from lib\nprint(@double(21))\n",
     );
     r.expect("an imported macro must expand");
@@ -1511,7 +1525,7 @@ fn a_macro_imported_from_another_module_expands() {
 #[test]
 fn an_aliased_macro_import_expands() {
     let r = expand_two(
-        "import std.meta\n@macro\nfn double(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: 2 * $(e)\n",
+        "import std.meta\n@macro\nfn double(e: std.meta.Expr) -> std.meta.Expr {\n    return @quote: 2 * $(e)\n}\n",
         "import double as twice from lib\nprint(@twice(21))\n",
     );
     r.expect("an aliased macro import must expand");
@@ -1520,7 +1534,7 @@ fn an_aliased_macro_import_expands() {
 #[test]
 fn an_imported_plain_function_is_not_a_macro() {
     let e = expand_two(
-        "import std.meta\nfn f() -> std.meta.Expr:\n    return @quote: 1\n",
+        "import std.meta\nfn f() -> std.meta.Expr {\n    return @quote: 1\n}\n",
         "import f from lib\nprint(@f())\n",
     )
     .expect_err("a plain fn must not expand")
@@ -1532,14 +1546,14 @@ fn an_imported_plain_function_is_not_a_macro() {
 fn generated_by_may_use_a_macro_from_another_module() {
     let lib = "import std.meta\nimport Item from std.meta\n\
                @macro\n\
-               fn d(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-                   match item:\n        \
-                       Item.Struct(s):\n            return @quote: 7\n        \
-                       Item.Enum(_):\n            return std.meta.compile_error(\"need a struct\", sig.span)\n";
+               fn d(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+                   match item {\n        \
+                       Item.Struct(s) {\n            return @quote: 7\n        }\n        \
+                       Item.Enum(_) {\n            return std.meta.compile_error(\"need a struct\", sig.span)\n        }\n    }\n}\n";
     let main = "import Item, Member, Struct, Field, TypeExpr, Span from std.meta\n\
                 import d from lib\n\
-                protocol P:\n    @generated_by(d)\n    fn f() -> int\n\
-                struct S(P):\n    x: int\n\
+                protocol P {\n    @generated_by(d)\n    fn f() -> int\n}\n\
+                struct S(P) {\n    x: int\n}\n\
                 print(S.f())\n";
     expand_two(lib, main).expect("an imported derive macro must expand");
 }
@@ -1547,9 +1561,9 @@ fn generated_by_may_use_a_macro_from_another_module() {
 #[test]
 fn a_cross_module_macro_reaches_its_own_module_helpers() {
     let lib = "import std.meta\n\
-               fn wrap(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) + $(e)\n\
+               fn wrap(e: std.meta.Expr) -> std.meta.Expr {\n    return @quote: $(e) + $(e)\n}\n\
                @macro\n\
-               fn double(e: std.meta.Expr) -> std.meta.Expr:\n    return wrap(e)\n";
+               fn double(e: std.meta.Expr) -> std.meta.Expr {\n    return wrap(e)\n}\n";
     expand_two(lib, "import double from lib\nprint(@double(21))\n")
         .expect("a dep macro must reach the dep's own helpers");
 }
@@ -1561,10 +1575,10 @@ fn a_cross_module_helper_still_may_not_call_a_third_modules_fn() {
         "lib.chz",
         "import std.meta\nimport other from third\n\
          @macro\n\
-         fn m() -> std.meta.Expr:\n    \
-             return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(other()))\n",
+         fn m() -> std.meta.Expr {\n    \
+             return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(other()))\n}\n",
     );
-    dir.write("third.chz", "fn other() -> int:\n    return 1\n");
+    dir.write("third.chz", "fn other() -> int {\n    return 1\n}\n");
     let entry = dir.write("main.chz", "import m from lib\nprint(@m())\n");
     let r = super::build_graph(&entry, None, None, None).map(|_| ());
     let e = r.expect_err("a third module's fn must be refused").message;
@@ -1576,7 +1590,7 @@ fn a_cross_module_helper_still_may_not_call_a_third_modules_fn() {
 fn a_cross_module_macro_is_sandboxed_in_its_own_module() {
     let lib = "import std.meta\nimport std.io\n\
                @macro\n\
-               fn m() -> std.meta.Expr:\n    io.println(1)\n    return @quote: 1\n";
+               fn m() -> std.meta.Expr {\n    io.println(1)\n    return @quote: 1\n}\n";
     let e = expand_two(lib, "import m from lib\nprint(@m())\n")
         .expect_err("a dep macro may not use std.io")
         .message;
@@ -1589,8 +1603,8 @@ fn a_cross_module_compile_error_span_is_read_in_the_caller() {
     // read in the call site's file — the same rule a handed-in span follows through its own file.
     let lib = "import std.meta\n\
                @macro\n\
-               fn m() -> std.meta.Expr:\n    \
-                   return std.meta.compile_error(\"boom\", std.meta.Span(4, 3))\n";
+               fn m() -> std.meta.Expr {\n    \
+                   return std.meta.compile_error(\"boom\", std.meta.Span(4, 3))\n}\n";
     let e = expand_two(lib, "import m from lib\nprint(@m())\n")
         .expect_err("compile_error aborts the expansion");
     assert!(e.message.contains("boom"), "{}", e.message);
@@ -1605,9 +1619,9 @@ fn a_cross_module_compile_error_span_is_read_in_the_caller() {
 
 #[test]
 fn a_cross_module_expansion_does_not_run_the_entrys_top_level_code() {
-    let lib = "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return @quote: 1\n";
+    let lib = "import std.meta\n@macro\nfn m() -> std.meta.Expr {\n    return @quote: 1\n}\n";
     let main = "import m from lib\n\
-                fn explode() -> int:\n    panic(\"the entry's top-level code ran\")\n\
+                fn explode() -> int {\n    panic(\"the entry's top-level code ran\")\n}\n\
                 X := explode()\n\
                 print(@m())\n";
     expand_two(lib, main).expect("a macro runner must not run the entry's top-level code");
@@ -1618,9 +1632,9 @@ fn an_imported_member_outside_the_macros_reach_still_resolves() {
     // The runner used to CHECK a filtered copy of the macro's module, so a sibling fn the entry also
     // imports vanished and the entry's own import reported "module 'lib' has no member 'other'".
     let lib = "import std.meta\n\
-               fn other() -> int:\n    return 5\n\
+               fn other() -> int {\n    return 5\n}\n\
                @macro\n\
-               fn m() -> std.meta.Expr:\n    return @quote: 1\n";
+               fn m() -> std.meta.Expr {\n    return @quote: 1\n}\n";
     expand_two(lib, "import m, other from lib\nprint(@m(), other())\n")
         .expect("a sibling member the entry imports must survive the runner's check graph");
 }
@@ -1630,16 +1644,16 @@ fn a_cross_module_helper_may_not_call_a_user_method() {
     // The check graph must reduce the DEFINING module's types too: keeping them whole made this a
     // run-time "has no method" at the CALL SITE instead of a compile error at the helper.
     let lib = "import std.meta\n\
-               struct Box:\n    v: int\n\n    fn doubled(self) -> int:\n        return self.v * 2\n\
-               fn via(b: Box) -> int:\n    return b.doubled()\n\
+               struct Box {\n    v: int\n\n    fn doubled(self) -> int {\n        return self.v * 2\n    }\n}\n\
+               fn via(b: Box) -> int {\n    return b.doubled()\n}\n\
                @macro\n\
-               fn m() -> std.meta.Expr:\n    \
-                   return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(via(Box(21))))\n";
+               fn m() -> std.meta.Expr {\n    \
+                   return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(via(Box(21))))\n}\n";
     let e = expand_two(lib, "import m from lib\nprint(@m())\n")
         .expect_err("a helper may not call a user method");
     assert!(e.message.contains("doubled"), "{}", e.message);
     assert!(!e.message.contains("failed while running"), "{}", e.message);
-    assert_eq!(e.span.line, 8, "the helper's own line");
+    assert_eq!(e.span.line, 10, "the helper's own line");
     let path = e.path.expect("a cross-module span carries its file");
     assert!(path.ends_with("lib.chz"), "{}", path.display());
 }
@@ -1649,15 +1663,15 @@ fn a_cross_module_helper_may_not_use_a_field_default() {
     // The same reduction clears field defaults, so this is the checker's "missing field", not a
     // run-time "expects 1 field(s)".
     let lib = "import std.meta\n\
-               struct P:\n    a: int = 1\n\
-               fn make() -> P:\n    return P()\n\
+               struct P {\n    a: int = 1\n}\n\
+               fn make() -> P {\n    return P()\n}\n\
                @macro\n\
-               fn m() -> std.meta.Expr:\n    \
-                   return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(make().a))\n";
+               fn m() -> std.meta.Expr {\n    \
+                   return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(make().a))\n}\n";
     let e = expand_two(lib, "import m from lib\nprint(@m())\n")
         .expect_err("a helper may not rely on a field default");
     assert!(!e.message.contains("failed while running"), "{}", e.message);
-    assert_eq!(e.span.line, 5, "the helper's own line");
+    assert_eq!(e.span.line, 6, "the helper's own line");
 }
 
 #[test]
@@ -1665,10 +1679,10 @@ fn an_unreached_top_level_binding_does_not_break_a_cross_module_macro() {
     // The dep's own binding uses a FIELD DEFAULT; the macro does not reach it, so checking it against
     // the reduced module (defaults cleared) used to fail a valid dependency.
     let lib = "import std.meta\n\
-               struct S:\n    x: int\n    y: int = 7\n\
+               struct S {\n    x: int\n    y: int = 7\n}\n\
                unused := S(1)\n\
                @macro\n\
-               fn m() -> std.meta.Expr:\n    return @quote: 1\n";
+               fn m() -> std.meta.Expr {\n    return @quote: 1\n}\n";
     expand_two(lib, "import m from lib\nprint(@m())\n")
         .expect("an unreached binding must not fail the runner's check");
 }
@@ -1676,7 +1690,8 @@ fn an_unreached_top_level_binding_does_not_break_a_cross_module_macro() {
 #[test]
 fn an_imported_unreached_binding_still_resolves() {
     // The entry imports a plain constant from the macro's module: the check graph must keep it.
-    let lib = "import std.meta\nK := 5\n@macro\nfn m() -> std.meta.Expr:\n    return @quote: 1\n";
+    let lib =
+        "import std.meta\nK := 5\n@macro\nfn m() -> std.meta.Expr {\n    return @quote: 1\n}\n";
     expand_two(lib, "import m, K from lib\nprint(@m(), K)\n")
         .expect("a binding the entry imports must survive the runner's check graph");
 }
@@ -1688,13 +1703,13 @@ fn a_member_takes_only_one_generated_by_attribute() {
     let src = "import std.meta\n\
                import Item, Member, Struct, Field, TypeExpr, Span from std.meta\n\
                @macro\n\
-               fn a(sig: Member, item: Item) -> std.meta.Expr:\n    return @quote: 1\n\
+               fn a(sig: Member, item: Item) -> std.meta.Expr {\n    return @quote: 1\n}\n\
                @macro\n\
-               fn b(sig: Member, item: Item) -> std.meta.Expr:\n    return @quote: 2\n\
-               protocol P:\n    @generated_by(a)\n    @generated_by(b)\n    fn f() -> int\n";
+               fn b(sig: Member, item: Item) -> std.meta.Expr {\n    return @quote: 2\n}\n\
+               protocol P {\n    @generated_by(a)\n    @generated_by(b)\n    fn f() -> int\n}\n";
     let e = expand_res(src);
     assert!(e.message.contains("once per member"), "{}", e.message);
-    assert_eq!(e.span.line, 11, "the second attribute's line");
+    assert_eq!(e.span.line, 13, "the second attribute's line");
 }
 
 // ----- @rename validation is the proof derive's ---------------------------------------------
@@ -1708,7 +1723,7 @@ fn expand_proof(proof: &str, extra: &str) -> crate::resolver::ResolveError {
 #[test]
 fn a_non_literal_rename_is_refused_by_the_macro_at_the_annotation() {
     // The macro validates its own argument, so the error lands at the annotation, not the derive.
-    let extra = "struct BadRename(Schema):\n    id: int\n    @rename(42)\n    zz_bad: str\n";
+    let extra = "struct BadRename(Schema) {\n    id: int\n    @rename(42)\n    zz_bad: str\n}\n";
     let proof = include_str!("../../tests/chz/macro/schema_test.chz");
     let src = format!("{proof}\n{extra}");
     let line = src
@@ -1729,7 +1744,8 @@ fn a_non_literal_rename_is_refused_by_the_macro_at_the_annotation() {
 
 #[test]
 fn two_fields_on_one_wire_name_is_a_compile_error_at_the_second() {
-    let extra = "struct DupRename(Schema):\n    id: int\n    @rename(\"id\")\n    zz_dup: int\n";
+    let extra =
+        "struct DupRename(Schema) {\n    id: int\n    @rename(\"id\")\n    zz_dup: int\n}\n";
     let proof = include_str!("../../tests/chz/macro/schema_test.chz");
     let src = format!("{proof}\n{extra}");
     let line = src
@@ -1748,7 +1764,7 @@ fn two_fields_on_one_wire_name_is_a_compile_error_at_the_second() {
 fn two_variants_on_one_wire_name_is_a_compile_error_at_the_second() {
     // The shipped codec, not a proof copy: an enum's variants get the same one-pass check as a
     // struct's fields, on the POST-policy name.
-    let body = "enum DupVariant(Schema):\n    A\n    @rename(\"A\")\n    B\n";
+    let body = "enum DupVariant(Schema) {\n    A\n    @rename(\"A\")\n    B\n}\n";
     let e = codec_err(body);
     assert!(
         e.message.contains("two variants share the wire name"),
@@ -1761,7 +1777,7 @@ fn two_variants_on_one_wire_name_is_a_compile_error_at_the_second() {
 
 #[test]
 fn two_renames_on_one_field_is_a_compile_error() {
-    let extra = "struct DoubleRename(Schema):\n    @rename(\"a\")\n    @rename(\"b\")\n    zz_double: str\n";
+    let extra = "struct DoubleRename(Schema) {\n    @rename(\"a\")\n    @rename(\"b\")\n    zz_double: str\n}\n";
     let proof = include_str!("../../tests/chz/macro/schema_test.chz");
     let src = format!("{proof}\n{extra}");
     let line = src
@@ -1816,7 +1832,7 @@ fn an_unknown_or_non_literal_wire_style_is_refused_at_the_type_name() {
             "takes a string literal",
         ),
     ] {
-        let body = format!("{attr}struct U(Schema):\n    name: str\n");
+        let body = format!("{attr}struct U(Schema) {{\n    name: str\n}}\n");
         let want_line = line_of(&format!("{CODEC_ENTRY}{body}"), "struct U");
         let e = codec_err(&body);
         assert!(e.message.contains(want), "{label}: {}", e.message);
@@ -1831,7 +1847,7 @@ fn an_unknown_or_non_literal_wire_style_is_refused_at_the_type_name() {
 fn two_policies_on_one_type_are_refused_at_the_type_name() {
     let body = "@rename_all(\"camelCase\")\n\
                 @rename_all(\"snake_case\")\n\
-                struct U(Schema):\n    name: str\n";
+                struct U(Schema) {\n    name: str\n}\n";
     let want_line = line_of(&format!("{CODEC_ENTRY}{body}"), "struct U");
     let e = codec_err(body);
     assert!(e.message.contains("once per type"), "{}", e.message);
@@ -1841,9 +1857,9 @@ fn two_policies_on_one_type_are_refused_at_the_type_name() {
 #[test]
 fn the_policy_is_applied_before_the_duplicate_wire_name_check() {
     let body = "@rename_all(\"camelCase\")\n\
-                struct U(Schema):\n    \
+                struct U(Schema) {\n    \
                     user_name: str\n    \
-                    userName: str\n";
+                    userName: str\n}\n";
     let want_line = line_of(&format!("{CODEC_ENTRY}{body}"), "userName: str");
     let e = codec_err(body);
     assert!(e.message.contains("wire name"), "{}", e.message);
@@ -1859,7 +1875,7 @@ fn a_rename_without_its_import_is_an_unknown_macro() {
         "main.chz",
         "import Schema from std.codec\n\
          import Decoder, Encoder from std.codec\n\
-         struct U(Schema):\n    @rename(\"id\")\n    name: str\n",
+         struct U(Schema) {\n    @rename(\"id\")\n    name: str\n}\n",
     );
     let e = super::build_graph(&entry, None, None, None)
         .map(|_| ())
@@ -1873,13 +1889,14 @@ fn a_rename_without_its_import_is_an_unknown_macro() {
 
 #[test]
 fn a_schema_attribute_in_a_position_the_derive_never_reads_names_its_position() {
-    let on_field = codec_err("struct U(Schema):\n    @rename_all(\"camelCase\")\n    name: str\n");
+    let on_field =
+        codec_err("struct U(Schema) {\n    @rename_all(\"camelCase\")\n    name: str\n}\n");
     assert!(
         on_field.message.contains("belongs on the type's header"),
         "{}",
         on_field.message
     );
-    let on_type = codec_err("@rename(\"x\")\nstruct U(Schema):\n    name: str\n");
+    let on_type = codec_err("@rename(\"x\")\nstruct U(Schema) {\n    name: str\n}\n");
     assert!(
         on_type.message.contains("belongs on a field"),
         "{}",
@@ -1902,8 +1919,8 @@ fn a_schema_field_the_derive_cannot_handle_is_refused_at_the_field() {
         ("List[T?]", "type parameter ('T')"),
     ] {
         for body in [
-            format!("struct U[T](Schema):\n    ok: int\n    bad: {ty}\n"),
-            format!("enum U[T](Schema):\n    Ok(int)\n    Bad(int, {ty})\n"),
+            format!("struct U[T](Schema) {{\n    ok: int\n    bad: {ty}\n}}\n"),
+            format!("enum U[T](Schema) {{\n    Ok(int)\n    Bad(int, {ty})\n}}\n"),
         ] {
             let e = codec_err(&body);
             assert!(e.message.contains(want), "{body}: {}", e.message);
@@ -1911,7 +1928,7 @@ fn a_schema_field_the_derive_cannot_handle_is_refused_at_the_field() {
         }
     }
     // Only the type decides: a default may be any expression.
-    let any = "struct U(Schema):\n    ok: int\n    any: int = [x for x in 0..3][0]\n";
+    let any = "struct U(Schema) {\n    ok: int\n    any: int = [x for x in 0..3][0]\n}\n";
     expand_files(&[("main.chz", &format!("{CODEC_ENTRY}{any}"))]).expect("the derive expands");
 }
 
@@ -1920,7 +1937,7 @@ fn a_schema_field_the_derive_cannot_handle_is_refused_at_the_field() {
 /// The variant names of `enum <name>` in `std/meta.chz`. A variant is a non-comment line inside the
 /// declaration's four-space indent; the declaration ends at the first line that is not indented.
 fn enum_variants(src: &str, name: &str) -> Vec<String> {
-    let header = format!("enum {name}:");
+    let header = format!("enum {name} {{");
     let mut out = Vec::new();
     let mut inside = false;
     for line in src.lines() {
@@ -2128,10 +2145,10 @@ fn an_other_node_is_refused_by_the_decoder() {
 fn a_block_returned_to_an_expression_call_site_is_refused() {
     let src = "import std.meta\n\
                @macro\n\
-               fn block_macro() -> std.meta.Expr:\n    \
-                   return @quote:\n        \
+               fn block_macro() -> std.meta.Expr {\n    \
+                   return @quote {\n        \
                        out := 1\n        \
-                       out\n\
+                       out\n    }\n}\n\
                print(@block_macro())\n";
     let e = expand_res(src);
     assert!(
@@ -2139,7 +2156,7 @@ fn a_block_returned_to_an_expression_call_site_is_refused() {
         "{}",
         e.message
     );
-    assert_eq!(e.span.line, 7, "the call site");
+    assert_eq!(e.span.line, 9, "the call site");
 }
 
 #[test]
@@ -2147,10 +2164,10 @@ fn a_quote_of_a_loop_is_a_block() {
     // The loop is captured; the call site then refuses it as it refuses any block.
     let src = "import std.meta\n\
                @macro\n\
-               fn block_macro() -> std.meta.Expr:\n    \
-                   return @quote:\n        \
-                       for x in [1, 2]:\n            \
-                           x\n\
+               fn block_macro() -> std.meta.Expr {\n    \
+                   return @quote {\n        \
+                       for x in [1, 2] {\n            \
+                           x\n        }\n    }\n}\n\
                print(@block_macro())\n";
     let e = expand_res(src);
     assert!(
@@ -2158,7 +2175,7 @@ fn a_quote_of_a_loop_is_a_block() {
         "{}",
         e.message
     );
-    assert_eq!(e.span.line, 7, "the call site");
+    assert_eq!(e.span.line, 10, "the call site");
 }
 
 /// The test in `tests/chz/meta/any_syntax_test.chz` that takes this kind through a macro.
@@ -2178,7 +2195,7 @@ fn expr_program(kind: &ExprKind) -> &'static str {
         ExprKind::Interp(_) => "interp",
         ExprKind::Bytes(_) => "bytes",
         ExprKind::RawStr(_) => "raw_str",
-        ExprKind::Pass => "pass_body",
+        ExprKind::Void => "pass_body",
         ExprKind::Set(_) => "set_literal",
         ExprKind::Comprehension { .. } => "comprehension",
         ExprKind::Compare { .. } => "compare",
@@ -2216,7 +2233,7 @@ fn stmt_program(kind: &StmtKind) -> &'static str {
         StmtKind::Parallel { .. } | StmtKind::Spawn(_) | StmtKind::Wait { .. } => {
             "parallel_spawn_wait"
         }
-        StmtKind::Assert { .. } | StmtKind::Pass => "assert_and_pass",
+        StmtKind::Assert { .. } => "assert_and_pass",
         StmtKind::Expr(_) => "a_statement_hole_holds_a_block",
         // The parser refuses these below the top level of a module, so in a quote too.
         StmtKind::Struct { .. }
@@ -2290,7 +2307,7 @@ fn every_kind_has_a_quoted_program() {
         "assert_and_pass",
         "a_statement_hole_holds_a_block",
     ] {
-        if !seen.0.remove(name) || !SRC.contains(&format!("\ntest fn {name}():")) {
+        if !seen.0.remove(name) || !SRC.contains(&format!("\ntest fn {name}() {{")) {
             missing.push(name);
         }
     }
@@ -2308,9 +2325,9 @@ fn a_code_that_no_quote_made_is_refused() {
         ),
     ] {
         let e = expand_err(&format!(
-            "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
+            "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr {{\n    \
              c := @quote: 0..$(e)\n    \
-             return std.meta.Expr(c.span, c.kind, ?{code})\nprint(@m(1))\n"
+             return std.meta.Expr(c.span, c.kind, ?{code})\n}}\nprint(@m(1))\n"
         ));
         assert!(e.contains(want), "{code}: {e}");
     }
@@ -2319,13 +2336,13 @@ fn a_code_that_no_quote_made_is_refused() {
 #[test]
 fn a_quoted_statement_is_refused_as_an_operand() {
     let e = expand_err(
-        "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    \
-         b := @quote:\n        while true:\n            break\n    \
-         match b.kind:\n        \
-             std.meta.ExprKind.Block(stmts):\n            match stmts[0]:\n                \
-                 std.meta.Stmt.Plain(s): return @quote: 1 + $(s)\n                \
-                 _: return b\n        \
-             _: return b\nprint(@m())\n",
+        "import std.meta\n@macro\nfn m() -> std.meta.Expr {\n    \
+         b := @quote {\n        while true {\n            break\n        }\n    }\n    \
+         match b.kind {\n        \
+             std.meta.ExprKind.Block(stmts) {\n            match stmts[0] {\n                \
+                 std.meta.Stmt.Plain(s) { return @quote: 1 + $(s) }\n                \
+                 _ { return b }\n            }\n        }\n        \
+             _ { return b }\n    }\n}\nprint(@m())\n",
     );
     assert!(e.contains("a statement where an expression must"), "{e}");
 }
@@ -2336,12 +2353,12 @@ fn two_copies_of_one_quote_share_no_id_and_no_name_position() {
     let graph = expand_files(&[
         (
             "mac.chz",
-            "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
-             return @quote: fn() -> int: $(e)?.x ?? 0\n",
+            "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr {\n    \
+             return @quote: fn() -> int: $(e)?.x ?? 0\n}\n",
         ),
         (
             "main.chz",
-            "import m from mac\nstruct P:\n    x: int\np: P? = None\nprint(@m(p)(), @m(p)())\n",
+            "import m from mac\nstruct P {\n    x: int\n}\np: P? = None\nprint(@m(p)(), @m(p)())\n",
         ),
     ])
     .expect("expands");
@@ -2411,16 +2428,16 @@ fn a_batched_failure_points_at_the_failing_call_site() {
     // `Span(0, 0)`, which falls back to the INVOCATION — the second call, not the first.
     let src = "import std.meta\n\
                @macro\n\
-               fn need_int(e: std.meta.Expr) -> std.meta.Expr:\n    \
-                   match e.kind:\n        \
-                       std.meta.ExprKind.Int(_):\n            return e\n        \
-                       _:\n            \
-                           return std.meta.compile_error(\"expected an int\", std.meta.Span(0, 0))\n\
+               fn need_int(e: std.meta.Expr) -> std.meta.Expr {\n    \
+                   match e.kind {\n        \
+                       std.meta.ExprKind.Int(_) {\n            return e\n        }\n        \
+                       _ {\n            \
+                           return std.meta.compile_error(\"expected an int\", std.meta.Span(0, 0))\n        }\n    }\n}\n\
                print(@need_int(1))\n\
                print(@need_int(\"x\"))\n";
     let e = expand_res(src);
     assert!(e.message.contains("expected an int"), "{}", e.message);
-    assert_eq!(e.span.line, 10, "the second call site");
+    assert_eq!(e.span.line, 14, "the second call site");
 }
 
 #[test]
@@ -2429,179 +2446,16 @@ fn a_batched_desugar_error_points_at_the_offending_argument() {
     // call's argument, not the first call's invocation span.
     let src = "import std.meta\n\
                @macro\n\
-               fn id(e: std.meta.Expr) -> std.meta.Expr:\n    return e\n\
+               fn id(e: std.meta.Expr) -> std.meta.Expr {\n    return e\n}\n\
                print(@id(1))\n\
-               print(@id(fn() -> int:\n    q := @quote: 2\n    return 1\n))\n";
+               print(@id(fn() -> int {\n    q := @quote: 2\n    return 1\n}))\n";
     let e = expand_res(src);
     assert!(
-        e.message.contains("cannot hold an `@quote:`"),
+        e.message.contains("cannot hold an `@quote`"),
         "{}",
         e.message
     );
-    assert_eq!((e.span.line, e.span.col), (7, 10), "the inner quote");
-}
-
-// ----- view rendering -----------------------------------------------------------------------
-
-#[test]
-fn a_type_view_is_the_surface_spelling() {
-    use crate::ast::private_name;
-    let option = |t: Type| Type::Generic(private_name("Option"), vec![t], Span::default());
-    let result = |t: Type| Type::Generic(private_name("Result"), vec![t], Span::default());
-    let cases: &[(Type, &str)] = &[
-        (Type::named("int"), "int"),
-        (option(Type::named("str")), "str?"),
-        (option(option(Type::named("int"))), "int??"),
-        (result(Type::named("int")), "int!"),
-        (
-            Type::Generic(
-                private_name("Result"),
-                vec![Type::named("int"), Type::named("str")],
-                Span::default(),
-            ),
-            "int!str",
-        ),
-        (
-            Type::Generic(
-                "List".to_string(),
-                vec![option(Type::named("str"))],
-                Span::default(),
-            ),
-            "List[str?]",
-        ),
-        (
-            Type::Func {
-                params: vec![Type::named("int")],
-                ret: Box::new(Type::named("str")),
-                labels: vec![Some("x".to_string())],
-                variadic: crate::ast::Variadic::No,
-            },
-            "fn(x: int) -> str",
-        ),
-        (
-            Type::Tuple(vec![Type::named("int"), Type::named("str")]),
-            "(int, str)",
-        ),
-        (Type::Nil(Span::default()), "None"),
-        (
-            Type::Qualified {
-                module: "lib".to_string(),
-                name: "P".to_string(),
-                args: vec![Type::named("int")],
-            },
-            "lib.P[int]",
-        ),
-    ];
-    for (ty, want) in cases {
-        assert_eq!(&type_source(ty), want);
-    }
-}
-
-#[test]
-fn an_unused_marking_in_another_module_needs_no_macro_to_exist() {
-    // T1: a dependency may carry a marking this program never lists. It is inert, so its macro is
-    // never resolved and an import of the module alone is fine.
-    let dir = crate::test_support::TmpDir::new();
-    dir.write(
-        "lib.chz",
-        "protocol P:\n    @generated_by(m)\n    fn f() -> int\n",
-    );
-    let entry = dir.write("main.chz", "import lib\n");
-    super::build_graph(&entry, None, None, None).expect("an unused marking is inert");
-}
-
-#[test]
-fn a_dep_marking_may_not_name_a_module_private_macro() {
-    // A driver lives in the entry, so a dep macro is bound there by a synthesized `from`-import. A
-    // `_` name is sealed from importers, so the alias used to fail as `unknown name
-    // '$macro_call__d_3'` at desugar. The marking must be refused in its own words instead.
-    let lib = "import std.meta\n\
-               import Item from std.meta\n\
-               protocol P:\n    @generated_by(_d)\n    fn f() -> int\n\
-               @macro\n\
-               fn _d(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    return @quote: 1\n";
-    let e = expand_two(lib, "import P from lib\nstruct S(P):\n    x: int\n")
-        .expect_err("a dep marking may not name a module-private macro")
-        .message;
-    assert!(e.contains("module-private"), "{e}");
-    assert!(e.contains("_d"), "{e}");
-    assert!(!e.contains("$macro_call"), "{e}");
-    // The same module's marking may still use its private helper.
-    let same = "import std.meta\n\
-                import Item from std.meta\n\
-                protocol P:\n    @generated_by(_d)\n    fn f() -> int\n\
-                @macro\n\
-                fn _d(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    return @quote: 1\n\
-                struct S(P):\n    x: int\n";
-    let dir = crate::test_support::TmpDir::new();
-    let entry = dir.write("main.chz", same);
-    super::build_graph(&entry, None, None, None)
-        .expect("a same-module marking may name a private macro");
-}
-
-#[test]
-fn a_dep_markings_field_span_is_read_in_the_entry_file() {
-    // A listing field's span is the ENTRY's (`std.meta.Span(file)` carries that), so a derive that
-    // refuses the field must name the entry file at the field's line — never the dependency file
-    // at the entry's line (the caret landed on a `#` comment in `std/codec.chz` before the fix).
-    let lib = "import std.meta\nimport Item from std.meta\n\n\
-               protocol P:\n    @generated_by(d)\n    fn f() -> int\n\n\
-               @macro\n\
-               fn d(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-                   match item:\n        \
-                       Item.Struct(s):\n            \
-                           return std.meta.compile_error(\"bad field\", s.fields[0].span)\n        \
-                       Item.Enum(_):\n            \
-                           return std.meta.compile_error(\"bad item\", sig.span)\n";
-    let dir = crate::test_support::TmpDir::new();
-    dir.write("lib.chz", lib);
-    let entry = dir.write(
-        "main.chz",
-        "import P from lib\n\nstruct S(P):\n    bad: int\n",
-    );
-    let e = super::build_graph(&entry, None, None, None)
-        .map(|_| ())
-        .expect_err("the derive refuses the field");
-    assert!(e.message.contains("bad field"), "{}", e.message);
-    let path = e.path.expect("the diagnostic carries a file");
-    assert!(
-        path.ends_with("main.chz"),
-        "the field's own file, got {}",
-        path.display()
-    );
-    assert_eq!((e.span.line, e.span.col), (4, 5), "the field's own span");
-}
-
-#[test]
-fn a_dep_markings_signature_span_is_read_in_the_marking_file() {
-    // A protocol member's signature span belongs to the MARKING's module; a derive that refuses the
-    // signature must name that file, even though the generated body is spliced into the entry.
-    let lib = "import std.meta\nimport Item from std.meta\n\n\
-               protocol P:\n    @generated_by(d)\n    fn f() -> int\n\n\
-               @macro\n\
-               fn d(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-                   return std.meta.compile_error(\"bad sig\", sig.span)\n";
-    let dir = crate::test_support::TmpDir::new();
-    dir.write("lib.chz", lib);
-    let entry = dir.write(
-        "main.chz",
-        "import P from lib\n\nstruct S(P):\n    x: int\n",
-    );
-    let e = super::build_graph(&entry, None, None, None)
-        .map(|_| ())
-        .expect_err("the derive refuses the signature");
-    assert!(e.message.contains("bad sig"), "{}", e.message);
-    let path = e.path.expect("the diagnostic carries a file");
-    assert!(
-        path.ends_with("lib.chz"),
-        "the signature's own file, got {}",
-        path.display()
-    );
-    assert_eq!(
-        (e.span.line, e.span.col),
-        (6, 8),
-        "the signature's own span"
-    );
+    assert_eq!((e.span.line, e.span.col), (8, 10), "the inner quote");
 }
 
 // ----- declaration attributes are macro calls (T2) ------------------------------------------
@@ -2634,14 +2488,14 @@ fn field_attrs(graph: &crate::resolver::ModuleGraph, ty: &str, field: &str) -> V
 }
 
 const TAG_MACRO: &str = "@macro\n\
-                          fn tag(w: std.meta.Expr) -> Attr:\n    \
-                              return Attr(\"tag\", [w.to_source()])\n";
+                          fn tag(w: std.meta.Expr) -> Attr {\n    \
+                              return Attr(\"tag\", [w.to_source()])\n}\n";
 
 #[test]
 fn a_declaration_attribute_runs_its_macro_and_attaches_the_attr() {
     let graph = expand_graph(&format!(
         "import std.meta\nimport Attr from std.meta\n{TAG_MACRO}\
-         struct S:\n    @tag(\"id\")\n    user_name: str\n"
+         struct S {{\n    @tag(\"id\")\n    user_name: str\n}}\n"
     ));
     let attrs = field_attrs(&graph, "S", "user_name");
     assert_eq!(
@@ -2661,9 +2515,9 @@ fn an_attribute_macro_may_return_a_list_of_attrs() {
     let graph = expand_graph(
         "import std.meta\nimport Attr from std.meta\n\
          @macro\n\
-         fn both(w: std.meta.Expr) -> List[Attr]:\n    \
-             return [Attr(\"a\", [w.to_source()]), Attr(\"b\", [])]\n\
-         struct S:\n    @both(1)\n    x: int\n",
+         fn both(w: std.meta.Expr) -> List[Attr] {\n    \
+             return [Attr(\"a\", [w.to_source()]), Attr(\"b\", [])]\n}\n\
+         struct S {\n    @both(1)\n    x: int\n}\n",
     );
     let attrs = field_attrs(&graph, "S", "x");
     let names: Vec<&str> = attrs.iter().map(|a| a.name.as_str()).collect();
@@ -2672,7 +2526,7 @@ fn an_attribute_macro_may_return_a_list_of_attrs() {
 
 #[test]
 fn an_unimported_attribute_name_is_an_unknown_macro() {
-    let e = expand_err("struct S:\n    @nope\n    x: int\n");
+    let e = expand_err("struct S {\n    @nope\n    x: int\n}\n");
     assert!(e.contains("unknown macro `@nope`"), "{e}");
 }
 
@@ -2681,9 +2535,9 @@ fn an_expression_result_is_refused_in_attribute_position() {
     let e = expand_err(
         "import std.meta\n\
          @macro\n\
-         fn plain(w: std.meta.Expr) -> std.meta.Expr:\n    \
-             return w\n\
-         struct S:\n    @plain(1)\n    x: int\n",
+         fn plain(w: std.meta.Expr) -> std.meta.Expr {\n    \
+             return w\n}\n\
+         struct S {\n    @plain(1)\n    x: int\n}\n",
     );
     assert!(e.contains("returns an expression"), "{e}");
     assert!(e.contains("an attribute macro returns"), "{e}");
@@ -2698,9 +2552,9 @@ fn a_macro_cannot_return_a_compiler_form_as_an_attribute() {
         let e = expand_err(&format!(
             "import std.meta\nimport Attr from std.meta\n\
              @macro\n\
-             fn forge(w: std.meta.Expr) -> Attr:\n    \
-                 return Attr(\"{form}\", [])\n\
-             struct S:\n    @forge(1)\n    x: int\n"
+             fn forge(w: std.meta.Expr) -> Attr {{\n    \
+                 return Attr(\"{form}\", [])\n}}\n\
+             struct S {{\n    @forge(1)\n    x: int\n}}\n"
         ));
         assert!(e.contains("compiler form"), "{form}: {e}");
         assert!(e.contains(&format!("@{form}")), "{form}: {e}");
@@ -2716,7 +2570,7 @@ fn an_aliased_attribute_import_attaches_the_macro_result() {
     );
     let entry = dir.write(
         "main.chz",
-        "import tag as mark from lib\nstruct S:\n    @mark(\"id\")\n    x: int\n",
+        "import tag as mark from lib\nstruct S {\n    @mark(\"id\")\n    x: int\n}\n",
     );
     let graph = super::build_graph(&entry, None, None, None).expect("expands");
     let attrs = field_attrs(&graph, "S", "x");
@@ -2730,7 +2584,7 @@ fn a_dep_type_annotation_resolves_in_the_dep() {
         "dep.chz",
         &format!(
             "import std.meta\nimport Attr from std.meta\n{TAG_MACRO}\
-             struct Tagged:\n    @tag(\"id\")\n    x: int\n"
+             struct Tagged {{\n    @tag(\"id\")\n    x: int\n}}\n"
         ),
     );
     let entry = dir.write("main.chz", "import Tagged from dep\n");
@@ -2743,14 +2597,14 @@ fn a_dep_type_annotation_resolves_in_the_dep() {
 fn a_generated_member_inherits_the_marked_members_doc() {
     let src = "import std.meta\n\
                import Item from std.meta\n\
-               protocol P:\n    \
+               protocol P {\n    \
                    @generated_by(m)\n    \
                    # the marked doc\n    \
-                   fn dump(self) -> str\n\
-               struct S(P):\n    x: int\n\
+                   fn dump(self) -> str\n}\n\
+               struct S(P) {\n    x: int\n}\n\
                @macro\n\
-               fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-                   return @quote: \"x\"\n";
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+                   return @quote: \"x\"\n}\n";
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
     let graph = super::build_graph(&entry, None, None, None).expect("expands");
@@ -2770,15 +2624,15 @@ fn a_generated_member_inherits_the_marked_members_doc() {
 fn a_returned_member_keeps_its_doc() {
     let src = "import std.meta\n\
                import Item from std.meta\n\
-               protocol P:\n    \
+               protocol P {\n    \
                    @generated_by(m)\n    \
                    # the marked doc\n    \
-                   fn dump(self) -> str\n\
-               struct S(P):\n    x: int\n\
+                   fn dump(self) -> str\n}\n\
+               struct S(P) {\n    x: int\n}\n\
                @macro\n\
-               fn m(sig: std.meta.Member, item: Item) -> std.meta.Member:\n    \
+               fn m(sig: std.meta.Member, item: Item) -> std.meta.Member {\n    \
                    s := std.meta.Span(1, 1)\n    \
-                   return std.meta.Member(sig.name, sig.params, std.meta.TypeExpr(\"str\", s), [], [], None, s, \"the returned doc\")\n";
+                   return std.meta.Member(sig.name, sig.params, std.meta.TypeExpr(\"str\", s), [], [], None, s, \"the returned doc\")\n}\n";
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write("main.chz", src);
     let graph = super::build_graph(&entry, None, None, None).expect("expands");
@@ -2800,18 +2654,18 @@ fn a_field_default_is_captured_and_an_uncapturable_one_is_other() {
         let src = format!(
             "import std.meta\n\
              import Item from std.meta\n\
-             protocol P:\n    \
+             protocol P {{\n    \
                  @generated_by(m)\n    \
-                 fn text() -> str\n\
-             struct S(P):\n    f: fn(int) -> int = {default}\n\
+                 fn text() -> str\n}}\n\
+             struct S(P) {{\n    f: fn(int) -> int = {default}\n}}\n\
              @macro\n\
-             fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-                 match item:\n        \
-                     Item.Struct(s):\n            \
-                         match s.fields[0].default:\n                \
-                             ?e: return std.meta.compile_error(std.meta.tag(e.kind), e.span)\n                \
-                             None: return @quote: \"none\"\n        \
-                     Item.Enum(e): return std.meta.compile_error(\"no\", e.span)\n"
+             fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr {{\n    \
+                 match item {{\n        \
+                     Item.Struct(s) {{\n            \
+                         match s.fields[0].default {{\n                \
+                             ?e {{ return std.meta.compile_error(std.meta.tag(e.kind), e.span) }}\n                \
+                             None {{ return @quote: \"none\" }}\n            }}\n        }}\n        \
+                     Item.Enum(e) {{ return std.meta.compile_error(\"no\", e.span) }}\n    }}\n}}\n"
         );
         let dir = crate::test_support::TmpDir::new();
         let entry = dir.write("main.chz", &src);
@@ -2822,7 +2676,7 @@ fn a_field_default_is_captured_and_an_uncapturable_one_is_other() {
     let named = read("helper");
     assert_eq!(
         (named.message.as_str(), named.span.line, named.span.col),
-        ("ident", 7, 25),
+        ("ident", 8, 25),
         "the default keeps its own span"
     );
     let closure = read("fn(x: int) -> int: x");
@@ -2832,7 +2686,7 @@ fn a_field_default_is_captured_and_an_uncapturable_one_is_other() {
             closure.span.line,
             closure.span.col
         ),
-        ("other", 7, 25)
+        ("other", 8, 25)
     );
 }
 
@@ -2843,9 +2697,9 @@ fn a_type_error_in_a_derived_member_points_at_the_field() {
     for field in ["x: Plain", "x: List[Plain]", "x: Map[str, Plain?]", "x: Id"] {
         let src = format!(
             "import Schema, Decoder, Encoder from std.codec\n\
-             struct Plain:\n    a: int\n\
+             struct Plain {{\n    a: int\n}}\n\
              type Id = int\n\
-             struct S(Schema):\n    ok: int\n    {field}\n"
+             struct S(Schema) {{\n    ok: int\n    {field}\n}}\n"
         );
         let dir = crate::test_support::TmpDir::new();
         let entry = dir.write("main.chz", &src);
@@ -2858,7 +2712,7 @@ fn a_type_error_in_a_derived_member_points_at_the_field() {
             .file;
         let errors = crate::checker::check_graph(&graph).expect_err("no `read` to call");
         for e in &errors {
-            assert_eq!((e.span.file, e.span.line), (file, 7), "{field}: {errors:?}");
+            assert_eq!((e.span.file, e.span.line), (file, 8), "{field}: {errors:?}");
         }
     }
 }
@@ -2870,7 +2724,7 @@ fn an_unknown_type_in_a_returned_member_points_at_its_parameter() {
     let dir = crate::test_support::TmpDir::new();
     let entry = dir.write(
         "main.chz",
-        "import Schema from std.codec\nstruct S(Schema):\n    ok: int\n",
+        "import Schema from std.codec\nstruct S(Schema) {\n    ok: int\n}\n",
     );
     let graph = super::build_graph(&entry, None, None, None).expect("expand");
     let codec = (graph.modules.iter())
@@ -2909,7 +2763,7 @@ fn expand_files(files: &[(&str, &str)]) -> Result<ModuleGraph, crate::resolver::
 
 const TWICE_LIB: &str = "import std.meta\n\
     @macro\n\
-    fn twice(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) + $(e)\n";
+    fn twice(e: std.meta.Expr) -> std.meta.Expr {\n    return @quote: $(e) + $(e)\n}\n";
 
 #[test]
 fn a_type_that_waits_for_its_derive_does_not_break_another_macro() {
@@ -2918,7 +2772,7 @@ fn a_type_that_waits_for_its_derive_does_not_break_another_macro() {
         ("mac.chz", TWICE_LIB),
         (
             "models.chz",
-            "import Schema, Decoder, Encoder from std.codec\nstruct User(Schema):\n    id: int\n",
+            "import Schema, Decoder, Encoder from std.codec\nstruct User(Schema) {\n    id: int\n}\n",
         ),
         (
             "main.chz",
@@ -2932,20 +2786,21 @@ fn a_type_that_waits_for_its_derive_does_not_break_another_macro() {
 fn a_module_between_the_entry_and_the_macro_keeps_every_name_it_exports() {
     // The runner strips `mid`: each kind of top-level name that `main` or `far` imports out of it must
     // still resolve, whatever its initializer needs from a stripped declaration.
-    let mid = "struct User:\n    id: int = start()\n    name: str = \"anon\"\n    \
-               fn next(self) -> int:\n        return self.id + 1\n\
-               enum Color:\n    Red\n    Green\n\
-               protocol Named:\n    fn name(self) -> str\n    \
-               fn twice_named(self) -> str:\n        return User(1).name + self.name()\n\
+    let mid = "struct User {\n    id: int = start()\n    name: str = \"anon\"\n    \
+               fn next(self) -> int {\n        return self.id + 1\n    }\n}\n\
+               enum Color {\n    Red\n    Green\n}\n\
+               protocol Named {\n    fn name(self) -> str\n    \
+               fn twice_named(self) -> str {\n        return User(1).name + self.name()\n    }\n}\n\
                type Id = int\n\
-               fn start() -> int:\n    return 7\n\
+               fn start() -> int {\n    return 7\n}\n\
                A, B := (1, 2)\n\
                C := User(4)\n\
                D := User(5).next()\n\
                E: const int = 3\n\
-               extern \"libc\":\n    fn abs(n: int) -> int\n";
+               extern \"libc\" {\n    fn abs(n: int) -> int\n}\n";
     let names = "User, Color, Named, Id, start, A, B, C, D, E, abs";
-    let far = format!("import {names} from mid\nfn sum() -> int:\n    return A + D + abs(-1)\n");
+    let far =
+        format!("import {names} from mid\nfn sum() -> int {{\n    return A + D + abs(-1)\n}}\n");
     let main = format!(
         "import twice from mac\nimport sum from far\nimport {names} from mid\n\
          print(@twice(2), sum(), B, C.name, E, start(), User().next())\n"
@@ -2972,8 +2827,8 @@ fn expand_files_err(files: &[(&str, &str)]) -> crate::resolver::ResolveError {
 fn one_spelling_runs_the_macro_each_module_binds() {
     let lib = |n: i64| {
         format!(
-            "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return @quote: {n}\n\
-             fn get() -> int:\n    return @m()\n"
+            "import std.meta\n@macro\nfn m() -> std.meta.Expr {{\n    return @quote: {n}\n}}\n\
+             fn get() -> int {{\n    return @m()\n}}\n"
         )
     };
     let graph = expand_files(&[
@@ -3001,9 +2856,9 @@ fn one_spelling_runs_the_macro_each_module_binds() {
 fn a_module_private_macro_expands_in_its_own_module() {
     // `_key` runs from an attribute, `_m` from a call: neither is importable, both have a local use.
     let lib = "import std.meta\n\
-               @macro\nfn _m(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) + 1\n\
-               @macro\nfn _key() -> std.meta.Attr:\n    return std.meta.Attr(\"key\", [])\n\
-               struct S:\n    @_key\n    x: int = @_m(1)\n";
+               @macro\nfn _m(e: std.meta.Expr) -> std.meta.Expr {\n    return @quote: $(e) + 1\n}\n\
+               @macro\nfn _key() -> std.meta.Attr {\n    return std.meta.Attr(\"key\", [])\n}\n\
+               struct S {\n    @_key\n    x: int = @_m(1)\n}\n";
     let graph = expand_files(&[
         ("lib.chz", lib),
         ("main.chz", "import S from lib\nprint(S())\n"),
@@ -3016,10 +2871,10 @@ fn a_module_private_macro_expands_in_its_own_module() {
 fn an_imported_macros_helper_may_not_call_another_macro() {
     // An attribute runs before any call expands, so `helper` still holds its call.
     let lib = "import std.meta\n\
-               @macro\nfn one() -> std.meta.Expr:\n    return @quote: 1\n\
-               fn helper() -> str:\n    return @one().str()\n\
-               @macro\nfn key() -> std.meta.Attr:\n    return std.meta.Attr(\"key\", [helper()])\n";
-    let user = "struct S:\n    @key\n    x: int\n";
+               @macro\nfn one() -> std.meta.Expr {\n    return @quote: 1\n}\n\
+               fn helper() -> str {\n    return @one().str()\n}\n\
+               @macro\nfn key() -> std.meta.Attr {\n    return std.meta.Attr(\"key\", [helper()])\n}\n";
+    let user = "struct S {\n    @key\n    x: int\n}\n";
     let alone = expand_files_err(&[("main.chz", &format!("{lib}{user}"))]);
     let split = expand_files_err(&[
         ("lib.chz", lib),
@@ -3040,7 +2895,7 @@ fn an_error_in_a_call_argument_names_the_calling_file() {
         ("mac.chz", TWICE_LIB),
         (
             "user.chz",
-            "import twice from mac\nfn f() -> int:\n    return @twice(@quote: 5)\n",
+            "import twice from mac\nfn f() -> int {\n    return @twice(@quote: 5)\n}\n",
         ),
         ("main.chz", "import f from user\nprint(f())\n"),
     ]);
@@ -3051,10 +2906,10 @@ fn an_error_in_a_call_argument_names_the_calling_file() {
 #[test]
 fn a_module_that_declares_its_own_panic_still_expands() {
     // No builtin name is reserved, so the runner's stubs may not spell one.
-    let own = "fn panic(code: int) -> int:\n    return code + 1\n\
+    let own = "fn panic(code: int) -> int {\n    return code + 1\n}\n\
                K := panic(1)\n\
-               protocol P:\n    fn f(self) -> int:\n        return panic(2)\n\
-               fn go() -> int:\n    return panic(3)\n";
+               protocol P {\n    fn f(self) -> int {\n        return panic(2)\n    }\n}\n\
+               fn go() -> int {\n    return panic(3)\n}\n";
     let main = "import twice from mac\nimport go, K from mid\nprint(@twice(2), go(), K)\n";
     let home = format!("{TWICE_LIB}{own}");
     for files in [
@@ -3068,7 +2923,7 @@ fn a_module_that_declares_its_own_panic_still_expands() {
             ("far.chz", own),
             (
                 "mid.chz",
-                "import panic, K from far\nfn go() -> int:\n    return panic(K)\n",
+                "import panic, K from far\nfn go() -> int {\n    return panic(K)\n}\n",
             ),
             ("main.chz", &main.replace("go, K", "go").replace(", K", "")),
         ],
@@ -3079,14 +2934,14 @@ fn a_module_that_declares_its_own_panic_still_expands() {
 }
 
 /// `cfg.chz` for the two tests below: a binding, and an `extern` fn.
-const CFG: &str = "S := \"abc\"\nextern \"libc\":\n    fn abs(n: int) -> int\n";
+const CFG: &str = "S := \"abc\"\nextern \"libc\" {\n    fn abs(n: int) -> int\n}\n";
 
 /// A module whose macro `m` runs `decls` and `body`, both reading `cfg.chz`. The body is on line
 /// `4 + decls.lines()`.
 fn reader(import: &str, decls: &str, body: &str) -> String {
     format!(
-        "import std.meta\n{import}\n{decls}@macro\nfn m() -> std.meta.Expr:\n    {body}\n    \
-         return @quote: 1\n"
+        "import std.meta\n{import}\n{decls}@macro\nfn m() -> std.meta.Expr {{\n    {body}\n    \
+         return @quote: 1\n}}\n"
     )
 }
 
@@ -3108,25 +2963,31 @@ fn expand_reader(reader: &str) -> [Result<ModuleGraph, crate::resolver::ResolveE
 #[test]
 fn a_macro_that_reads_a_binding_of_another_module_is_refused_at_the_read() {
     let s = "import S from cfg";
-    let id = "fn id[T](x: T) -> T:\n    return x\n";
+    let id = "fn id[T](x: T) -> T {\n    return x\n}\n";
     for (import, decls, body, line, name) in [
         (s, "", "n := S", 5, "cfg.S"),
         (s, "", "n := \"{S}\"", 5, "cfg.S"),
         (s, "", "n := [S]", 5, "cfg.S"),
         (s, "", "n := S.len()", 5, "cfg.S"),
-        (s, id, "n := id(S)", 7, "cfg.S"),
+        (s, id, "n := id(S)", 8, "cfg.S"),
         (s, "", "f := fn() -> str: S", 5, "cfg.S"),
         (s, "", "q := @quote: $(S)", 5, "cfg.S"),
         (s, "T := S\n", "n := T", 3, "cfg.S"),
         (s, "T, _U := (S, 1)\n", "n := T", 3, "cfg.S"),
         (
             s,
-            "fn h(a: str = S) -> str:\n    return a\n",
+            "fn h(a: str = S) -> str {\n    return a\n}\n",
             "n := h()",
             3,
             "cfg.S",
         ),
-        (s, "fn h() -> str:\n    return S\n", "n := h()", 4, "cfg.S"),
+        (
+            s,
+            "fn h() -> str {\n    return S\n}\n",
+            "n := h()",
+            4,
+            "cfg.S",
+        ),
         ("import S as Z from cfg", "", "n := Z", 5, "cfg.S"),
         ("import abs from cfg", "", "n := abs(-1)", 5, "cfg.abs"),
         ("import cfg", "", "n := cfg.S", 5, "cfg.S"),
@@ -3139,8 +3000,8 @@ fn a_macro_that_reads_a_binding_of_another_module_is_refused_at_the_read() {
         (
             s,
             "",
-            "if true:\n        S := 1\n        _x := S\n    n := S",
-            8,
+            "if true {\n        S := 1\n        _x := S\n    }\n    n := S",
+            9,
             "cfg.S",
         ),
     ] {
@@ -3209,9 +3070,9 @@ fn a_binding_reached_through_another_modules_import_is_refused_like_a_direct_one
 fn a_constant_in_a_quoted_arm_is_one_through_another_modules_import() {
     let check = |import: &str| {
         let mac = format!(
-            "import std.meta\n{import}\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
-             return @quote: (fn() -> int:\n        return match $(e):\n            \
-             LIMIT: 1\n            _: 2)()\n"
+            "import std.meta\n{import}\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr {{\n    \
+             return @quote: (fn() -> int {{\n        return match $(e) {{\n            \
+             LIMIT: 1\n            _: 2 }} }})()\n}}\n"
         );
         let errs = check_files(&[
             ("cfg.chz", "LIMIT: const int = 7\n"),
@@ -3238,15 +3099,19 @@ fn a_name_that_is_not_the_other_modules_binding_is_not_refused() {
     let s = "import S from cfg";
     for (import, decls, body) in [
         (s, "", "S := 4"),
-        (s, "fn h(S: int) -> int:\n    return S + 1\n", "n := h(1)"),
-        (s, "", "for S in 0..2: pass"),
+        (
+            s,
+            "fn h(S: int) -> int {\n    return S + 1\n}\n",
+            "n := h(1)",
+        ),
+        (s, "", "for S in 0..2 {}"),
         (s, "", "f := fn(S: int) -> int: S"),
         (s, "", "q := @quote: S"),
-        (s, "fn unreached() -> str:\n    return S\n", "pass"),
+        (s, "fn unreached() -> str {\n    return S\n}\n", ""),
         ("import PI from std.math", "", "n := PI"),
         (
             "import cfg",
-            "fn h(cfg: List[int]) -> int:\n    return cfg.len()\n",
+            "fn h(cfg: List[int]) -> int {\n    return cfg.len()\n}\n",
             "n := h([1])",
         ),
     ] {
@@ -3270,7 +3135,7 @@ fn check_files(files: &[(&str, &str)]) -> Vec<crate::checker::CheckError> {
 fn a_name_in_a_macros_output_is_judged_where_the_macro_is_called() {
     // A built name has no position and a quoted one has the quote's, in another file: neither says
     // where the caller's `import` is.
-    let util = "K := 7\nfn seven() -> int:\n    return 7\n";
+    let util = "K := 7\nfn seven() -> int {\n    return 7\n}\n";
     for (form, body, import) in [
         (
             "built value",
@@ -3295,10 +3160,11 @@ fn a_name_in_a_macros_output_is_judged_where_the_macro_is_called() {
         ),
         ("quoted module", "@quote: util.K", "import util\n"),
     ] {
-        let mac = format!("import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return {body}\n");
+        let mac =
+            format!("import std.meta\n@macro\nfn m() -> std.meta.Expr {{\n    return {body}\n}}\n");
         for pad in [0, 12] {
             let head = format!("import m from mac\n{}", "\n".repeat(pad));
-            for (call, lines) in [("print(@m())\n", 1), ("fn f():\n    print(@m())\n", 2)] {
+            for (call, lines) in [("print(@m())\n", 1), ("fn f() {\n    print(@m())\n}\n", 2)] {
                 let below = format!("{head}{import}{call}");
                 let errs =
                     check_files(&[("util.chz", util), ("mac.chz", &mac), ("main.chz", &below)]);
@@ -3321,12 +3187,12 @@ fn a_name_in_a_macros_output_is_judged_where_the_macro_is_called() {
 #[test]
 fn a_quote_in_the_callers_own_file_is_judged_where_the_macro_is_called() {
     let util = "K := 7\n";
-    let mac = "@macro\nfn m() -> std.meta.Expr:\n    return @quote: K\n";
+    let mac = "@macro\nfn m() -> std.meta.Expr {\n    return @quote: K\n}\n";
     let head = "import std.meta\n";
     let (call, import) = ("print(@m())\n", "import K from util\n");
     // The quote stands above the call, between the call and the import, then below the import.
     for (main, call_line) in [
-        (format!("{head}{mac}{call}{import}"), 5),
+        (format!("{head}{mac}{call}{import}"), 6),
         (format!("{head}{call}{mac}{import}"), 2),
         (format!("{head}{call}{import}{mac}"), 2),
     ] {
@@ -3349,9 +3215,8 @@ fn a_quote_in_the_callers_own_file_is_judged_where_the_macro_is_called() {
 
 #[test]
 fn an_unknown_built_name_is_reported_at_the_macro_call() {
-    let mac =
-        "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    return std.meta.ident(\"nope\")\n";
-    let main = "import m from mac\nfn f():\n    x := 1\n    print(x, @m())\n";
+    let mac = "import std.meta\n@macro\nfn m() -> std.meta.Expr {\n    return std.meta.ident(\"nope\")\n}\n";
+    let main = "import m from mac\nfn f() {\n    x := 1\n    print(x, @m())\n}\n";
     let errs = check_files(&[("mac.chz", mac), ("main.chz", main)]);
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].message.contains("unknown name 'nope'"), "{errs:?}");
@@ -3373,9 +3238,9 @@ fn diagnostics(src: &str) -> Vec<String> {
 /// A macro `m` whose quote is a call of a closure with `body`, and a caller with a used `t`.
 fn quoted_body(body: &str) -> String {
     format!(
-        "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
-         return @quote: (fn() -> int:\n        {body})()\n\
-         fn f(t: int):\n    print(@m(t))\n"
+        "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr {{\n    \
+         return @quote: (fn() -> int {{\n        {body} }})()\n}}\n\
+         fn f(t: int) {{\n    print(@m(t))\n}}\n"
     )
 }
 
@@ -3386,11 +3251,11 @@ fn a_message_shows_a_quoted_local_as_written() {
         ("t: str = $(e)\n        return 1", "variable of type str"),
         ("t := $(e)\n        return 1", "unused variable 't'"),
         (
-            "for t in [$(e)]: pass\n        return 1",
+            "for t in [$(e)] {}\n        return 1",
             "unused variable 't'",
         ),
         (
-            "fn t(): pass\n        return $(e)",
+            "fn t() {}\n        return $(e)",
             "function 't' is never used",
         ),
         (
@@ -3410,7 +3275,7 @@ fn a_message_shows_a_quoted_local_as_written() {
             "fn(int) -> int",
         ),
         (
-            "t := $(e)\n        fn g(k: int = t) -> int:\n            return k\n        return g()",
+            "t := $(e)\n        fn g(k: int = t) -> int {\n            return k\n        }\n        return g()",
             "'t' is local here",
         ),
     ] {
@@ -3424,28 +3289,28 @@ fn a_message_shows_a_quoted_local_as_written() {
 #[test]
 fn a_quoted_local_is_no_use_of_the_callers_name() {
     let found = diagnostics(
-        "import std.meta\n@macro\nfn m() -> std.meta.Expr:\n    \
-         return @quote: (fn() -> int:\n        t := 1\n        return t)()\n\
-         fn f():\n    t := 5\n    print(@m())\n",
+        "import std.meta\n@macro\nfn m() -> std.meta.Expr {\n    \
+         return @quote: (fn() -> int {\n        t := 1\n        return t })()\n}\n\
+         fn f() {\n    t := 5\n    print(@m())\n}\n",
     );
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].starts_with("8: unused variable 't'"), "{found:?}");
+    assert!(found[0].starts_with("9: unused variable 't'"), "{found:?}");
     // A near name in the caller's code is not the quote's.
     let src =
         quoted_body("tally := 1\n        return tally + $(e)").replace("@m(t)", "@m(t + taly)");
     let found = diagnostics(&src);
     assert!(
-        found.iter().any(|m| m == "8: unknown name 'taly'None"),
+        found.iter().any(|m| m == "9: unknown name 'taly'None"),
         "{found:?}"
     );
 }
 
 #[test]
 fn a_quoted_bare_pattern_head_is_a_variant_that_the_module_imports() {
-    let lib = "enum C:\n    Red\n    Green\n";
-    let mac = "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
-               return @quote: (fn() -> int:\n        return match $(e):\n            \
-               Red: 1\n            _: 2)()\n";
+    let lib = "enum C {\n    Red\n    Green\n}\n";
+    let mac = "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr {\n    \
+               return @quote: (fn() -> int {\n        return match $(e) {\n            \
+               Red: 1\n            _: 2 } })()\n}\n";
     let head = "import C from lib\nimport Red from C\n";
     let main = |rest: &str| format!("{head}{rest}x: int = @m(C.Green)\nprint(x, Red)\n");
     let own = main(mac);
@@ -3463,10 +3328,10 @@ fn a_quoted_bare_pattern_head_is_a_variant_that_the_module_imports() {
 
 #[test]
 fn a_quoted_bare_variant_that_nothing_imports_is_no_catch_all() {
-    let mac = "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
-               return @quote: (fn() -> int:\n        return match $(e):\n            \
-               Red: 1\n            _: 2)()\n";
-    let main = "import m from mac\nenum C:\n    Red\n    Green\nx: int = @m(C.Green)\n";
+    let mac = "import std.meta\n@macro\nfn m(e: std.meta.Expr) -> std.meta.Expr {\n    \
+               return @quote: (fn() -> int {\n        return match $(e) {\n            \
+               Red: 1\n            _: 2 } })()\n}\n";
+    let main = "import m from mac\nenum C {\n    Red\n    Green\n}\nx: int = @m(C.Green)\n";
     let errs = check_files(&[("mac.chz", mac), ("main.chz", main)]);
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(
@@ -3477,7 +3342,7 @@ fn a_quoted_bare_variant_that_nothing_imports_is_no_catch_all() {
 
 #[test]
 fn a_nested_fns_default_is_a_read_of_the_other_modules_binding() {
-    let body = "fn h(a: str = S) -> str: return a\n    n := h()";
+    let body = "fn h(a: str = S) -> str { return a }\n    n := h()";
     for result in expand_reader(&reader("import S from cfg", "", body)) {
         let Err(e) = result else {
             panic!("expected a refusal");

@@ -10,10 +10,12 @@ mod grid_cell;
 
 use grid_cell::{Cell, Expect, run_grid};
 
-const LIB: &str = "fn save(n: int) -> None!str:
-    if n > 0:
+const LIB: &str = "fn save(n: int) -> None!str {
+    if n > 0 {
         return
+    }
     return !\"full\"
+}
 x: int? = ?5
 n: int? = None
 s: str? = ?\"hi\"
@@ -83,7 +85,7 @@ fn carrier_display_grid() {
         // ---- recover: text and fault text.
         prints(
             "recover text",
-            "fn boom() -> int:\n    panic(\"p\")\nres := recover: boom()\nprint(res)\nprint([res])",
+            "fn boom() -> int {\n    panic(\"p\")\n}\nres := recover: boom()\nprint(res)\nprint([res])",
             "!p\n[!'p']",
         ),
         cell(

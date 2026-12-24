@@ -5,21 +5,26 @@ uses the OS-thread M:N scheduler; set its worker count with `--threads=N` / `CHE
 (`0` = all cores).
 
 ```chezzi
-fn worker(id: int, prefix: str, out: Channel[str]):
+fn worker(id: int, prefix: str, out: Channel[str]) {
     out.send("{prefix}-{id}")
+}
 
-fn main():
+fn main() {
     ch := Channel[str]()
     label := "task"
-    parallel:                          # nursery — joins all children at the dedent
+    parallel {                          # nursery — joins all children at the dedent
         spawn worker(1, label, ch)     # form 1: a named call (Go's `go f(x)`); args by handle
         spawn worker(2, label, ch)
-        spawn:                         # form 2: an anonymous indented block
+        spawn {                         # form 2: an anonymous indented block
             out := heavy()
             ch.send(out)
+        }
+    }
     # reaching here ⇒ all children finished. No WaitGroup, no leaks.
-    for _ in 0..3:
+    for _ in 0..3 {
         print(ch.recv())               # each recv hands over one result
+    }
+}
 
 main()
 ```
@@ -49,14 +54,18 @@ main()
   inside the task, and in an argument of the call form `spawn f(g()?)` (arguments run in the parent). A `?` in a `defer:` inside the task is the `defer:` error.
 
 ```chezzi
-fn fetch_all(urls: List[str]):
-    parallel:
-        for u in urls:
+fn fetch_all(urls: List[str]) {
+    parallel {
+        for u in urls {
             spawn fetch(u)    # joins at the block's end
+        }
+    }
     print("all fetched")      # every fetch has finished
+}
 
-fn start_logger(log: Channel[str]):
+fn start_logger(log: Channel[str]) {
     spawn logger(log)         # a daemon: start_logger returns at once
+}
 ```
 
 **Primitives** (details in [`concurrency.md`](../concurrency/01-model.md)):

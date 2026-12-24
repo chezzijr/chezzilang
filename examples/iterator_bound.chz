@@ -16,36 +16,45 @@
 # out into return types (`-> T`, `-> List[T]`) and into the loop variable inside the body.
 
 import Iterable, Iterator from std.iter
-fn first_or[S: Iterable[T], T](xs: S, default: T) -> T:
-    for x in xs:
+fn first_or[S: Iterable[T], T](xs: S, default: T) -> T {
+    for x in xs {
         return x
+    }
     return default
+}
 
 # `T` here is recovered ONLY from the bound (it appears in no parameter), proving element recovery.
-fn count[S: Iterable[T], T](xs: S) -> int:
+fn count[S: Iterable[T], T](xs: S) -> int {
     n := 0
-    for _ in xs:
+    for _ in xs {
         n = n + 1
+    }
     return n
+}
 
-fn to_list[S: Iterable[T], T](xs: S) -> List[T]:
+fn to_list[S: Iterable[T], T](xs: S) -> List[T] {
     out: List[T] = []
-    for x in xs:
+    for x in xs {
         out.push(x)
+    }
     return out
+}
 
 # A user struct iterator (finite): yields 0,1,2,3,4.
-struct Counter(Iterator[int]):
+struct Counter(Iterator[int]) {
     n: int
     limit: int
-    fn next(self) -> int?:
-        if self.n >= self.limit:
+    fn next(self) -> int? {
+        if self.n >= self.limit {
             return None
+        }
         v := self.n
         self.n = self.n + 1
         return ?v
+    }
+}
 
-fn main():
+fn main() {
     nums := [10, 20, 30]
     letters := {"a", "b", "c"}
 
@@ -57,5 +66,6 @@ fn main():
     print(count(Counter(0, 5)))      # 5  (T recovered from the struct iterator)
 
     print(to_list(Counter(0, 4)))    # [0, 1, 2, 3]
+}
 
 main()

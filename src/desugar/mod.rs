@@ -98,7 +98,7 @@ fn is_inline_default(e: &Expr) -> bool {
             .iter()
             .all(|(k, v)| is_inline_default(k) && is_inline_default(v)),
         ExprKind::Interp(_)
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Ident(_)
         | ExprKind::Comprehension { .. }
         | ExprKind::Compare { .. }
@@ -658,7 +658,6 @@ fn synthesize_providers_into(stmts: &mut Vec<Stmt>, file: u32) {
             | StmtKind::Wait { .. }
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
@@ -840,7 +839,6 @@ fn walk_block_idents_and_types(
             StmtKind::Return(None)
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Struct { .. }
             | StmtKind::Protocol { .. }
             | StmtKind::Enum { .. }
@@ -865,7 +863,7 @@ fn walk_idents_and_types(e: &Expr, f: &mut impl FnMut(&str), tf: &mut impl FnMut
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass => {}
+        | ExprKind::Void => {}
         // A hole's inner expression and a macro call's arguments are live; a quote body is data.
         ExprKind::Hole { expr, .. } => walk_idents_and_types(expr, f, tf),
         ExprKind::MacroCall { args, .. } => {
@@ -1247,7 +1245,6 @@ impl Walker {
             StmtKind::Return(None)
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             // A `native fn`/`native ctor` decl is a body-less signature — no nested exprs/bindings.
@@ -1292,7 +1289,7 @@ impl Walker {
         // the rest of this function (and every later phase) sees plain calls and the holes inside
         // them are normalized like any other expression. After this, no `Quote` node survives.
         while matches!(expr.kind, ExprKind::Quote(_)) {
-            let ExprKind::Quote(q) = std::mem::replace(&mut expr.kind, ExprKind::Pass) else {
+            let ExprKind::Quote(q) = std::mem::replace(&mut expr.kind, ExprKind::Void) else {
                 unreachable!("checked above")
             };
             let lowered = quote::lower_quote(*q, self.meta.as_ref(), &mut self.templates)?;
@@ -1450,7 +1447,7 @@ impl Walker {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass => {}
+            | ExprKind::Void => {}
         }
         Ok(())
     }
@@ -1613,7 +1610,7 @@ fn lower_carrier_option_as(expr: &mut Expr, void: bool) {
                         body: Expr {
                             id: nid(),
                             kind: if void {
-                                ExprKind::Pass
+                                ExprKind::Void
                             } else {
                                 ExprKind::NoneLit
                             },
@@ -1631,7 +1628,7 @@ fn lower_carrier_option_as(expr: &mut Expr, void: bool) {
         | other @ ExprKind::RawStr(_)
         | other @ ExprKind::Bool(_)
         | other @ ExprKind::NoneLit
-        | other @ ExprKind::Pass
+        | other @ ExprKind::Void
         | other @ ExprKind::Ident(_)
         | other @ ExprKind::List(..)
         | other @ ExprKind::Tuple(_)
@@ -1883,16 +1880,18 @@ mod tests {
         run(&mut graph).expect_err("expected a desugar error")
     }
 
-    /// TICKET-109 — `n` nested `fn {prefix}{i}():` declarations, the outermost indented `indent`
-    /// levels, the innermost body `pass`.
+    /// TICKET-109 — `n` nested `fn {prefix}{i}() {` declarations, the outermost indented `indent`
+    /// levels, the innermost body empty.
     fn fn_chain(prefix: &str, n: usize, indent: usize) -> String {
         let mut src = String::new();
         for i in 0..n {
             src.push_str(&"    ".repeat(indent + i));
-            src.push_str(&format!("fn {prefix}{i}():\n"));
+            src.push_str(&format!("fn {prefix}{i}() {{\n"));
         }
-        src.push_str(&"    ".repeat(indent + n));
-        src.push_str("pass\n");
+        for i in (0..n).rev() {
+            src.push_str(&"    ".repeat(indent + i));
+            src.push_str("}\n");
+        }
         src
     }
 
@@ -1905,7 +1904,7 @@ mod tests {
         crate::on_frontend_stack_scoped(|| {
             desugar_ok(&(fn_chain("f", 100, 0) + &fn_chain("g", 100, 0)));
             desugar_ok(&format!(
-                "struct S:\n    x: int\n    fn m(self):\n{}",
+                "struct S {{\n    x: int\n    fn m(self) {{\n{}\n    }}\n}}",
                 fn_chain("f", 99, 2)
             ));
         });
@@ -1923,7 +1922,7 @@ mod tests {
         assert_eq!((e.span.line, e.span.col), (101, 404));
         let e = crate::on_frontend_stack_scoped(|| {
             desugar_err(&format!(
-                "struct S:\n    x: int\n    fn m(self):\n{}",
+                "struct S {{\n    x: int\n    fn m(self) {{\n{}\n    }}\n}}",
                 fn_chain("f", 100, 2)
             ))
         });
@@ -1956,14 +1955,14 @@ mod tests {
 
     #[test]
     fn plain_full_arity_unchanged() {
-        let s = desugar_ok("fn f(x: int, y: int):\n    print(x)\nr := f(1, 2)\n");
+        let s = desugar_ok("fn f(x: int, y: int) {\n    print(x)\n}\nr := f(1, 2)\n");
         assert_eq!(call_arg_ints(&s), vec![1, 2]);
     }
 
     #[test]
     fn under_arity_no_default_left_for_checker() {
         // No default on `y`: desugar leaves it (checker will report the arity error).
-        let s = desugar_ok("fn f(x: int, y: int):\n    print(x)\nr := f(1)\n");
+        let s = desugar_ok("fn f(x: int, y: int) {\n    print(x)\n}\nr := f(1)\n");
         // unchanged: a single positional arg, no named
         assert_eq!(call_arg_ints(&s), vec![1]);
     }
@@ -1974,9 +1973,11 @@ mod tests {
     // keyword param works too; only a PRE-variadic named param is broken.
     #[test]
     fn named_arg_before_variadic_is_not_missing() {
-        desugar_ok("fn f(a: int, ...rest: int) -> int:\n    return a + rest.len()\nr := f(a=1)\n");
         desugar_ok(
-            "fn g(a: int, b: int, ...r: int) -> int:\n    return a + b + r.len()\nr1 := g(1, b=2)\nr2 := g(b=2, a=1)\n",
+            "fn f(a: int, ...rest: int) -> int {\n    return a + rest.len()\n}\nr := f(a=1)\n",
+        );
+        desugar_ok(
+            "fn g(a: int, b: int, ...r: int) -> int {\n    return a + b + r.len()\n}\nr1 := g(1, b=2)\nr2 := g(b=2, a=1)\n",
         );
     }
 
@@ -2015,7 +2016,7 @@ mod tests {
     fn local_shadows_function_not_rewritten() {
         // `f` is shadowed by a local binding; the call must NOT pull the top-level fn's default.
         let s = desugar_ok(
-            "fn f(x: int, y: int = 9):\n    print(x)\nfn main():\n    f := fn(a: int): a\n    r := f(1)\nmain()\n",
+            "fn f(x: int, y: int = 9) {\n    print(x)\n}\nfn main() {\n    f := fn(a: int): a\n    r := f(1)\n}\nmain()\n",
         );
         // find the inner call: in main's body, `r := f(1)` stays a single positional arg.
         let StmtKind::Fn(decl) = &s[1].kind else {
@@ -2069,7 +2070,7 @@ mod tests {
         // `push` is a builtin list method; a 0-arg call must NOT be rewritten even if a struct
         // happens to define a `push` with a default.
         let s = desugar_ok(
-            "struct Q:\n    n: int\n    fn push(self, x: int = 9):\n        print(x)\nxs := [1, 2]\nxs.push(3)\n",
+            "struct Q {\n    n: int\n    fn push(self, x: int = 9) {\n        print(x)\n    }\n}\nxs := [1, 2]\nxs.push(3)\n",
         );
         // xs.push(3) stays one positional arg (the builtin), not rewritten to the struct spec.
         assert_eq!(method_call_arg_ints(&s), vec![3]);
@@ -2080,7 +2081,7 @@ mod tests {
         // A genuine builtin-type receiver: `s.insert(3)` on a Set must NOT be rewritten, even though a
         // struct also defines `insert` with a default. Desugar binds no calls (`Checker::bind_call` does).
         let s = desugar_ok(
-            "struct Counter:\n    n: int\n    fn insert(self, amount: int = 1) -> int:\n        return self.n + amount\ns := Set([1, 2])\ns.insert(3)\n",
+            "struct Counter {\n    n: int\n    fn insert(self, amount: int = 1) -> int {\n        return self.n + amount\n    }\n}\ns := Set([1, 2])\ns.insert(3)\n",
         );
         assert_eq!(method_call_arg_ints(&s), vec![3]);
     }
@@ -2088,7 +2089,8 @@ mod tests {
     /// TICKET-180 — a default spliced into two calls is two nodes, not one node placed twice.
     #[test]
     fn a_spliced_default_gets_fresh_node_ids() {
-        let stmts = desugar_ok("fn f(x: int = 5) -> int:\n    return x\nprint(f())\nprint(f())\n");
+        let stmts =
+            desugar_ok("fn f(x: int = 5) -> int {\n    return x\n}\nprint(f())\nprint(f())\n");
         let m = crate::ast::Module { stmts, doc: None };
         assert_eq!(crate::ast::duplicate_ids(&m), vec![]);
     }
@@ -2103,7 +2105,7 @@ mod tests {
 
     #[test]
     fn opt_chain_field_survives_desugar() {
-        let stmts = desugar_ok("struct P:\n    x: int\na := ?P(1)\nv := a?.x\n");
+        let stmts = desugar_ok("struct P {\n    x: int\n}\na := ?P(1)\nv := a?.x\n");
         match last_let_value(&stmts).kind {
             ExprKind::OptChain { name, call, .. } => {
                 assert_eq!(name, "x");
@@ -2193,7 +2195,7 @@ mod tests {
 
     #[test]
     fn lower_carrier_result_coalesce_builds_ok_err_arms() {
-        let stmts = desugar_ok("fn g() -> int!str:\n    return ?1\nx := g() ?? 0\n");
+        let stmts = desugar_ok("fn g() -> int!str {\n    return ?1\n}\nx := g() ?? 0\n");
         let mut e = last_let_value(&stmts);
         let id = e.id;
         lower_carrier_result_coalesce(&mut e);
@@ -2253,7 +2255,7 @@ mod tests {
     #[test]
     fn a_literal_default_is_still_cloned_inline() {
         // The inline class is not provided: `= 1 + 2` is filled from the declaration itself.
-        let s = desugar_ok("fn f(x: int = 1 + 2):\n    print(x)\nr := f()\n");
+        let s = desugar_ok("fn f(x: int = 1 + 2) {\n    print(x)\n}\nr := f()\n");
         assert!(
             !s.iter().any(
                 |st| matches!(&st.kind, StmtKind::Fn(d) if d.name.starts_with(crate::base::provider_name::PROVIDER_PREFIX))
@@ -2269,7 +2271,7 @@ mod tests {
     #[test]
     fn a_quote_without_a_meta_import_is_refused() {
         let e = crate::compiler::compile_source(
-            "fn f() -> int:\n    x := @quote: 1 + 2\n    print(x)\n",
+            "fn f() -> int {\n    x := @quote: 1 + 2\n    print(x)\n}\n",
         )
         .expect_err("a quote must name the types it builds");
         assert!(
@@ -2287,7 +2289,7 @@ mod tests {
         let dir = crate::test_support::TmpDir::new();
         let entry = dir.write(
             "main.chz",
-            "import std.meta\nfn f() -> std.meta.Expr:\n    return @quote:\n        fn g() -> int:\n            return 1\n",
+            "import std.meta\nfn f() -> std.meta.Expr {\n    return @quote {\n        fn g() -> int {\n            return 1\n        }\n    }\n}\n",
         );
         let graph = crate::resolver::build_graph(&entry)
             .expect("a member quote lowers; the TYPE error is the checker's");

@@ -1,4 +1,5 @@
 # rule: block
-# expect: indented
-fn g(c: bool):
+# expect: a statement needs a block
+fn g(c: bool) {
     if c: defer f()
+}

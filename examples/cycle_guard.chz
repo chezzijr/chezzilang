@@ -3,9 +3,10 @@
 # edge like CPython (`[...]`, `...`), and the equality walk is depth-guarded, so `==` faults with a
 # recoverable RuntimeError that `recover:` catches.
 
-struct Node:
+struct Node {
     val: int
     next: List[Node]
+}
 
 a := Node(1, [])
 b := Node(2, [])
@@ -14,12 +15,14 @@ b.next.push(a)            # a -> b -> a  (cycle)
 
 # print of a cyclic value renders the re-entered object as `...` (CPython's dataclass repr).
 pr_v := ""
-pr := recover:
+pr := recover {
     print(a)
     pr_v = "printed"
-match pr:
+}
+match pr {
     ?_:  print("print ok: {pr_v}")
     !e: print("print caught: {e.error()}")
+}
 
 # == of two distinct-but-equal cycles is now catchable.
 c := Node(1, [])
@@ -27,28 +30,33 @@ d := Node(2, [])
 c.next.push(d)
 d.next.push(c)
 eq := recover: a == c
-match eq:
+match eq {
     ?v:  print("eq ok")
     !e: print("eq caught: {e.error()}")
+}
 
 # A cyclic value compared to ITSELF short-circuits via identity (no deep walk) → true, no fault.
 print(a == a)                # true (identity fast-path)
 
 # `.contains` over a cyclic list is depth-guarded too — degrades gracefully, never crashes.
 ct := recover: a.next.contains(a)       # a.next = [b]; b != a structurally → walks the cycle → guarded
-match ct:
+match ct {
     ?v:  print("contains ok: {v}")
     !e: print("contains caught: {e.error()}")
+}
 
 # A deep-but-ACYCLIC structure still prints fine (the guard doesn't false-trip on legit data):
 # a chain of 50 Nodes, each pointing forward to the next (no back-edge → no cycle).
 chain := Node(0, [])
-for i in 1..50:
+for i in 1..50 {
     chain = Node(i, [chain])
+}
 ok_v := ""
-ok := recover:
+ok := recover {
     print(chain.val)         # walks/holds a 50-deep acyclic graph; no fault
     ok_v = "walked"
-match ok:
+}
+match ok {
     ?_:  print("deep ok: {ok_v}")
     !e: print("deep caught: {e.error()}")
+}

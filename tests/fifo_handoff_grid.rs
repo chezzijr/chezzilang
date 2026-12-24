@@ -25,80 +25,97 @@ const LIMIT: Duration = Duration::from_secs(60);
 const PRELUDE: &str = "import std.io as io
 import Executor from std.concurrency.executor
 
-fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
+    }
+}
 
-fn close_it(w: io.Writer):
-    match w.close():
-        ?_: pass
+fn close_it(w: io.Writer) {
+    match w.close() {
+        ?_ {}
         !e: panic(e.error())
+    }
+}
 
-fn drain(r: io.Reader) -> int:
+fn drain(r: io.Reader) -> int {
     total := 0
-    while true:
+    while true {
         b := must(r.read_bytes(4096))
-        if b.len() == 0:
+        if b.len() == 0 {
             break
+        }
         total += b.len()
+    }
     return total
+}
 
-fn reader(path: str, got: Channel[int]):
+fn reader(path: str, got: Channel[int]) {
     got.send(drain(must(io.open(path))))
+}
 ";
 
-const WRITE_FULL: &str = "fn writer(path: str):
+const WRITE_FULL: &str = "fn writer(path: str) {
     w := must(io.create(path))
     _ := must(w.write(\"x\".repeat(200000)))
     close_it(w)
+}
 
 got := Channel[int](1)
-parallel:
+parallel {
     spawn writer(\"@FIFO@\")
     spawn reader(\"@FIFO@\", got)
+}
 print(\"reader got\", got.recv())
 ";
 
-const READ_EMPTY: &str = "fn writer(path: str, go: Channel[bool]):
+const READ_EMPTY: &str = "fn writer(path: str, go: Channel[bool]) {
     w := must(io.create(path))
     _ := go.recv()
     _ := must(w.write(\"x\".repeat(100)))
     close_it(w)
+}
 
-fn first_reader(path: str, go: Channel[bool], got: Channel[int]):
+fn first_reader(path: str, go: Channel[bool], got: Channel[int]) {
     r := must(io.open(path))
     go.send(true)
     got.send(drain(r))
+}
 
 go := Channel[bool](1)
 got := Channel[int](1)
-parallel:
+parallel {
     spawn first_reader(\"@FIFO@\", go, got)
     spawn writer(\"@FIFO@\", go)
+}
 print(\"reader got\", got.recv())
 ";
 
-const FLUSH_FULL: &str = "fn writer(path: str):
+const FLUSH_FULL: &str = "fn writer(path: str) {
     w := must(io.create(path))
     b := io.buffered(w, 300000)
     _ := must(b.write(\"x\".repeat(200000)))
-    match b.flush():
-        ?_: pass
+    match b.flush() {
+        ?_ {}
         !e: panic(e.error())
+    }
     close_it(w)
+}
 
 got := Channel[int](1)
-parallel:
+parallel {
     spawn writer(\"@FIFO@\")
     spawn reader(\"@FIFO@\", got)
+}
 print(\"reader got\", got.recv())
 ";
 
-const EXEC_WRITE_FULL: &str = "fn writer(path: str):
+const EXEC_WRITE_FULL: &str = "fn writer(path: str) {
     w := must(io.create(path))
     _ := must(w.write(\"x\".repeat(200000)))
     close_it(w)
+}
 
 ex := Executor.new(1)
 ex.submit(fn(_): writer(\"@FIFO@\"))

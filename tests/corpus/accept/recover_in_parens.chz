@@ -4,5 +4,6 @@ x := (recover: 1 / 0)
 print(recover: 2, recover: 3)
 print(recover: (recover: 1))
 print(recover: 1 + 2, recover: 3)
-if (recover: 1) == ?1:
+if (recover: 1) == ?1 {
     print(1)
+}

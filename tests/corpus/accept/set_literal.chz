@@ -1,4 +1,5 @@
 # rule: primary, exprList
-fn main():
+fn main() {
     s := {1, 2, 3}
     one := {42}
+}

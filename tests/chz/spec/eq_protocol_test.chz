@@ -11,23 +11,28 @@
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
 import Comparable, Eq, Hashable from std.cmp
-fn msg_of[T](r: T!Error, where_: str) -> str:
-    match r:
-        ?_: assert false, where_ + " must fault"
-        !e: return e.error()
+fn msg_of[T](r: T!Error, where_: str) -> str {
+    match r {
+        ?_ { assert false, where_ + " must fault" }
+        !e { return e.error() }
+    }
     return ""
+}
 
 # ---- the acceptance program: `<`, `>`, `==` must agree on ONE identity ----
 
-struct Ver(Comparable, Eq):
+struct Ver(Comparable, Eq) {
     maj: int
     pre: str
-    fn compare(self, other: Ver) -> int:
+    fn compare(self, other: Ver) -> int {
         return self.maj - other.maj
-    fn eq(self, other: Ver) -> bool:
+    }
+    fn eq(self, other: Ver) -> bool {
         return self.maj == other.maj
+    }
+}
 
-test fn user_eq_owns_the_equality_operator():
+test fn user_eq_owns_the_equality_operator() {
     a := Ver(1, "alpha")
     b := Ver(1, "beta")
     assert (a < b) == false
@@ -41,28 +46,33 @@ test fn user_eq_owns_the_equality_operator():
     assert (a < c) == true
     # self-comparison goes through `eq` too
     assert (a == a) == true
+}
 
-test fn eq_method_and_operator_agree():
+test fn eq_method_and_operator_agree() {
     a := Ver(1, "alpha")
     b := Ver(1, "beta")
     assert a.eq(b) == (a == b), "the method spelling and the operator are ONE dispatch"
     assert a.eq(Ver(2, "x")) == (a == Ver(2, "x"))
+}
 
 # ---- enums: one `eq` decides ACROSS variants (Rust `PartialEq` / Python `__eq__`) ----
 
-enum Tag(Eq):
+enum Tag(Eq) {
     Num(int)
     Word(str)
-    fn eq(self, other: Tag) -> bool:
+    fn eq(self, other: Tag) -> bool {
         # every `Tag` is equal to every other — deliberately unstructural, so a structural
         # answer is distinguishable from the dispatched one
         return true
+    }
+}
 
-enum Plain:
+enum Plain {
     A
     B(int)
+}
 
-test fn enum_eq_dispatches_across_variants():
+test fn enum_eq_dispatches_across_variants() {
     assert (Tag.Num(1) == Tag.Num(2)) == true, "same variant, different payload"
     assert (Tag.Num(1) == Tag.Word("x")) == true, "DIFFERENT variants still ask the user `eq`"
     assert (Tag.Word("a") != Tag.Num(9)) == false
@@ -71,45 +81,55 @@ test fn enum_eq_dispatches_across_variants():
     assert (Plain.A == Plain.B(1)) == false
     assert (Plain.B(1) == Plain.B(1)) == true
     assert (Plain.B(1) == Plain.B(2)) == false
+}
 
 # ---- controls: a type with no `eq` is untouched ----
 
-struct Pt:
+struct Pt {
     x: int
     y: int
+}
 
-test fn struct_without_eq_stays_structural():
+test fn struct_without_eq_stays_structural() {
     assert (Pt(1, 2) == Pt(1, 2)) == true
     assert (Pt(1, 2) == Pt(1, 3)) == false
     assert (Pt(1, 2) != Pt(1, 3)) == true
     # nested inside containers, unchanged
     assert [Pt(1, 2)] == [Pt(1, 2)]
     assert (1, Pt(0, 0)) == (1, Pt(0, 0))
+}
 
 # ---- a mismatched pair never calls user code ----
 
-protocol Sized_:
+protocol Sized_ {
     fn size(self) -> int
+}
 
-struct Sq(Eq, Sized_):
+struct Sq(Eq, Sized_) {
     s: int
-    fn size(self) -> int:
+    fn size(self) -> int {
         return self.s
-    fn eq(self, other: Sq) -> bool:
+    }
+    fn eq(self, other: Sq) -> bool {
         return true
+    }
+}
 
-struct Ci(Sized_):
+struct Ci(Sized_) {
     r: int
-    fn size(self) -> int:
+    fn size(self) -> int {
         return self.r
+    }
+}
 
-test fn two_different_types_behind_one_protocol_stay_structural():
+test fn two_different_types_behind_one_protocol_stay_structural() {
     x: Sized_ = Sq(1)
     y: Sized_ = Ci(1)
     assert (x == y) == false, "different types: structural false, `Sq.eq` is never called"
     assert (x != y) == true
     z: Sized_ = Sq(9)
     assert (x == z) == true, "the SAME type behind the protocol does dispatch"
+}
 
 # ---- a GENERIC operand is an ordinary method, NOT the hook: `==` stays structural ----
 #
@@ -119,18 +139,22 @@ test fn two_different_types_behind_one_protocol_stay_structural():
 # doing so handed the body an operand of a type it never declared, and answered with whatever came
 # back. Only `fn eq(self, other: Self) -> bool` is the hook.
 
-enum Opt2[T]:
+enum Opt2[T] {
     Some(T)
     Nothing
-    fn eq(self, x: T) -> bool:
+    fn eq(self, x: T) -> bool {
         return true
+    }
+}
 
-struct Holder[T]:
+struct Holder[T] {
     v: T
-    fn eq[U](self, o: U) -> bool:
+    fn eq[U](self, o: U) -> bool {
         return true
+    }
+}
 
-test fn a_generic_operand_eq_is_an_ordinary_method():
+test fn a_generic_operand_eq_is_an_ordinary_method() {
     a := Opt2[int].Some(1)
     b := Opt2[int].Some(2)
     assert a.eq(7) == true, "the method spelling still works"
@@ -142,6 +166,7 @@ test fn a_generic_operand_eq_is_an_ordinary_method():
     assert h.eq("anything") == true
     assert (h == Holder(2)) == false
     assert (h == Holder(1)) == true
+}
 
 # (A non-`bool` return is now rejected at the DECLARATION — `checker::tests::malformed_eq_rejected_
 # at_decl` — so the operator's `"eq() must return bool"` fault is a backstop no checked program can
@@ -155,30 +180,37 @@ test fn a_generic_operand_eq_is_an_ordinary_method():
 # `Ty::Func`/`Ty::Protocol`. `k1 == k2` staying `false` while `k1.eq(k2)` answers
 # `true` is the proof that `==` really is structural here, not routed through the escape hatch.
 
-struct Key(Hashable):
+struct Key(Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return 1
-    fn eq[U](self, o: U) -> bool:
+    }
+    fn eq[U](self, o: U) -> bool {
         return true
+    }
+}
 
-test fn non_hook_eq_satisfies_eq_too():
+test fn non_hook_eq_satisfies_eq_too() {
     k1 := Key(1)
     k2 := Key(2)
     assert (k1 == k2) == false, "== stays structural — the escape hatch is not the hook"
     assert k1.eq(k2) == true, "the method spelling still runs"
     assert eq_bound(k1, k2) == false, "[T: Eq] must agree with == on the SAME comparison"
+}
 
 # ---- a faulting `eq` propagates to the operator's caller ----
 
-struct Boom(Eq):
+struct Boom(Eq) {
     n: int
-    fn eq(self, other: Boom) -> bool:
+    fn eq(self, other: Boom) -> bool {
         return 1 / "".len() == 0
+    }
+}
 
-test fn a_faulting_eq_propagates():
+test fn a_faulting_eq_propagates() {
     r := recover: Boom(1) == Boom(1)
     assert msg_of(r, "Boom ==") == "division by zero"
+}
 
 # ---- the int-specialized `==` site DEOPTS when it later sees structs ----
 #
@@ -186,18 +218,22 @@ test fn a_faulting_eq_propagates():
 # is ONE bytecode site, so warming it on ints and then handing it structs is the deopt: the fast
 # path must fall through to the `Eq`-protocol dispatch, not answer with a stale specialization.
 
-fn same[T: Eq](a: T, b: T) -> bool:
+fn same[T: Eq](a: T, b: T) -> bool {
     return a == b
+}
 
-fn differs[T: Eq](a: T, b: T) -> bool:
+fn differs[T: Eq](a: T, b: T) -> bool {
     return a != b
+}
 
-test fn an_int_warmed_eq_site_still_dispatches_user_eq():
+test fn an_int_warmed_eq_site_still_dispatches_user_eq() {
     # warm the site hard on ints
     n := 0
-    for i in 0..50:
-        if same(i, i):
+    for i in 0..50 {
+        if same(i, i) {
             n = n + 1
+        }
+    }
     assert n == 50
     assert same(3, 4) == false
     # …now the SAME site sees structs with a user `eq`
@@ -207,6 +243,7 @@ test fn an_int_warmed_eq_site_still_dispatches_user_eq():
     # and the int answers are unchanged afterwards
     assert same(7, 7) == true
     assert same(7, 8) == false
+}
 
 # ---- `Atomic.cas` compares STRUCTURALLY, whatever the checker could see ----
 #
@@ -220,20 +257,24 @@ test fn an_int_warmed_eq_site_still_dispatches_user_eq():
 
 import Atomic from std.concurrency
 
-protocol Named:
+protocol Named {
     fn name(self) -> str
+}
 
 eq_calls: List[int] = []
 
-struct Witness(Eq, Named):
+struct Witness(Eq, Named) {
     n: int
-    fn name(self) -> str:
+    fn name(self) -> str {
         return "w"
-    fn eq(self, other: Witness) -> bool:
+    }
+    fn eq(self, other: Witness) -> bool {
         eq_calls.push(1)
         return true
+    }
+}
 
-test fn atomic_cas_never_calls_a_user_eq():
+test fn atomic_cas_never_calls_a_user_eq() {
     a: Named = Witness(1)
     b: Named = Witness(2)
     box: Atomic[Named] = Atomic(a)
@@ -246,9 +287,11 @@ test fn atomic_cas_never_calls_a_user_eq():
     # the cas window, not a global disable).
     assert (a == b) == true
     assert eq_calls.len() == 1
+}
 
-fn eq_bound[T: Eq](a: T, b: T) -> bool:
+fn eq_bound[T: Eq](a: T, b: T) -> bool {
     return a == b
+}
 
 # ---- W7-53 follow-up (M9) — one ERASED [T: Eq] bound, across every join-point kind ----
 #
@@ -259,10 +302,11 @@ fn eq_bound[T: Eq](a: T, b: T) -> bool:
 # also proves the hook actually dispatches through the erased body, not a structural fallback);
 # `double` is the function-value join point (Task 1).
 
-fn double(n: int) -> int:
+fn double(n: int) -> int {
     return n * 2
+}
 
-test fn one_eq_bound_covers_every_join_point():
+test fn one_eq_bound_covers_every_join_point() {
     assert eq_bound(1, 1) == true
     assert eq_bound(1, 2) == false
     assert eq_bound([1, 2], [1, 2]) == true
@@ -274,6 +318,7 @@ test fn one_eq_bound_covers_every_join_point():
     assert eq_bound(Ver(1, "alpha"), Ver(1, "beta")) == true, "Ver's hook compares maj only"
     assert eq_bound(Ver(1, "alpha"), Ver(2, "alpha")) == false
     assert eq_bound(double, double) == true
+}
 
 # ---- generic instantiations are ERASED, so `Any` can hand `eq` a foreign operand ----
 #
@@ -287,12 +332,14 @@ test fn one_eq_bound_covers_every_join_point():
 #       def __eq__(self, o): return self.v < o.v or self.v == o.v
 #   Box(1) == Box("x")   →  TypeError: '<' not supported between instances of 'int' and 'str'
 
-struct EBox[T: Comparable](Eq):
+struct EBox[T: Comparable](Eq) {
     v: T
-    fn eq(self, other: EBox[T]) -> bool:
+    fn eq(self, other: EBox[T]) -> bool {
         return self.v < other.v or self.v == other.v
+    }
+}
 
-test fn a_cross_instantiation_eq_faults_recoverably():
+test fn a_cross_instantiation_eq_faults_recoverably() {
     a: Any = EBox(1)
     b: Any = EBox("x")
     r := recover: a == b
@@ -301,6 +348,7 @@ test fn a_cross_instantiation_eq_faults_recoverably():
     c: Any = EBox(2)
     d: Any = EBox(2)
     assert (c == d) == true
+}
 
 # ---- D1 — the `Eq` grant now covers every type whose `==` is the structural derive, and an erased
 # ---- `[T: Eq]` body must be able to CALL `.eq()` on each of them (the W6-3 check-OK/run-fault class)
@@ -309,17 +357,20 @@ test fn a_cross_instantiation_eq_faults_recoverably():
 # was the ONE of six with no `intrinsic_proto_method` fallback — so this pins the VM arm, not the
 # checker. The `.eq()` spelling is the point: `==` would never reach the method-dispatch path.
 
-enum En:
+enum En {
     A
     B
+}
 
-struct D1Pt:
+struct D1Pt {
     x: int
+}
 
-fn eqm[T: Eq](a: T, b: T) -> bool:
+fn eqm[T: Eq](a: T, b: T) -> bool {
     return a.eq(b)
+}
 
-test fn an_erased_eq_bound_can_call_eq_on_every_granted_receiver():
+test fn an_erased_eq_bound_can_call_eq_on_every_granted_receiver() {
     assert eqm(En.A, En.B) == false, "a plain enum"
     assert eqm(En.A, En.A) == true
     assert eqm(?1, ?1) == true, "Option is an Obj::Enum at runtime"
@@ -331,11 +382,13 @@ test fn an_erased_eq_bound_can_call_eq_on_every_granted_receiver():
     assert eqm(Set.from_iter([1]), Set.from_iter([1])) == true
     assert eqm(b"ab", b"ab") == true
     assert eqm(D1Pt(1), D1Pt(2)) == false, "a struct with no `eq` of its own"
+}
 
-test fn the_method_and_the_operator_agree_on_every_granted_receiver():
+test fn the_method_and_the_operator_agree_on_every_granted_receiver() {
     assert eqm(?1, ?1) == (?1 == ?1)
     assert eqm(En.A, En.B) == (En.A == En.B)
     assert eqm(?1, ?2) == (?1 == ?2)
+}
 
 # ---- W7-41: a CONDITIONAL `eq` runs where its `where` bound holds ----
 #
@@ -347,20 +400,26 @@ test fn the_method_and_the_operator_agree_on_every_granted_receiver():
 # `error[E0369]` and compiles `Boxy(1) == Boxy(2)` — compile-time rejection AND a working satisfying
 # instantiation, which is exactly this pair of tests.
 
-struct Cond[T](Eq, Comparable):
+struct Cond[T](Eq, Comparable) {
     val: T
-    fn compare(self, other: Self) -> int where T: Comparable:
-        if self.val < other.val:
+    fn compare(self, other: Self) -> int where T: Comparable {
+        if self.val < other.val {
             return -1
-        if other.val < self.val:
+        }
+        if other.val < self.val {
             return 1
+        }
         return 0
-    fn eq(self, other: Self) -> bool where T: Comparable:
+    }
+    fn eq(self, other: Self) -> bool where T: Comparable {
         return self.compare(other) == 0
+    }
+}
 
-test fn a_satisfied_conditional_eq_still_dispatches():
+test fn a_satisfied_conditional_eq_still_dispatches() {
     assert (Cond(1) == Cond(1)) == true
     assert (Cond(1) == Cond(2)) == false
     assert (Cond(1) != Cond(2)) == true
     assert ([Cond("a")] == [Cond("a")]) == true, "and through the structural walk"
     assert (?Cond(1) == ?Cond(2)) == false
+}

@@ -1,17 +1,19 @@
-fn burn(n: int) -> int:
+fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = x + i * i - i
         i += 1
+    }
     return x
+}
 
-fn fan_open() -> int:
+fn fan_open() -> int {
     ch := Channel[int](0)
     got := 0
-    parallel:
-        spawn:
-            parallel:
+    parallel {
+        spawn {
+            parallel {
                 spawn: burn(1500000)
                 spawn: burn(1500000)
                 spawn: burn(1500000)
@@ -20,9 +22,13 @@ fn fan_open() -> int:
                 spawn: burn(1500000)
                 spawn: burn(1500000)
                 spawn: burn(1500000)
+            }
             ch.send(1)
+        }
         v := ch.recv() else: panic("ch closed")
         got = v
+    }
     return got
+}
 
 print(fan_open())

@@ -8,40 +8,50 @@
 
 import std.time
 
-fn count_primes(limit: int) -> int:
+fn count_primes(limit: int) -> int {
     count := 0
     n := 2
-    while n < limit:
+    while n < limit {
         is_p := true
         d := 2
-        while d * d <= n:
-            if n % d == 0:
+        while d * d <= n {
+            if n % d == 0 {
                 is_p = false
                 break
+            }
             d += 1
-        if is_p:
+        }
+        if is_p {
             count += 1
+        }
         n += 1
+    }
     return count
+}
 
-fn task(limit: int, out: Channel[int]):
+fn task(limit: int, out: Channel[int]) {
     out.send(count_primes(limit))
+}
 
-fn main():
+fn main() {
     workers := 12
     limit := 100000
     ch := Channel[int]()
 
     t0 := time.monotonic()
-    parallel:
-        for _ in 0..workers:
+    parallel {
+        for _ in 0..workers {
             spawn task(limit, ch)
+        }
+    }
     total := 0
-    for _ in 0..workers:
+    for _ in 0..workers {
         v := ch.recv() else: panic("ch closed")
         total += v
+    }
     dt := time.monotonic() - t0
 
     print("workers={workers}  primes<{limit} per worker={total / workers}  elapsed={dt}s")
+}
 
 main()

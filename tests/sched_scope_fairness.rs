@@ -58,23 +58,30 @@ fn run_env(
 }
 
 const PINGPONG_STARVES_INNER_SIBLING: &str = r#"import AtomicInt from std.concurrency
-fn main():
+fn main() {
     c := Channel[int](0)
     stop := AtomicInt(0)
-    parallel:
-        spawn:
-            while stop.load() == 0:
+    parallel {
+        spawn {
+            while stop.load() == 0 {
                 c.send(1)
+            }
             c.close()
-        spawn:
-            parallel:
-                spawn:
-                    for _v in c:
-                        pass
-                spawn:
+        }
+        spawn {
+            parallel {
+                spawn {
+                    for _v in c {}
+                }
+                spawn {
                     print("inner sibling ran")
                     stop.store(1)
+                }
+            }
+        }
+    }
     print("done")
+}
 main()
 "#;
 
@@ -88,24 +95,33 @@ fn runnext_pingpong_does_not_starve_the_ring_at_threads_1() {
     );
 }
 
-const NURSERY_IN_SPAWN_CHILD_FAULT: &str = r#"fn run():
+const NURSERY_IN_SPAWN_CHILD_FAULT: &str = r#"fn run() {
     c := Channel[int](0)
-    parallel:
-        spawn:
-            _r := recover:
-                parallel:
-                    spawn:
-                        while true:
+    parallel {
+        spawn {
+            _r := recover {
+                parallel {
+                    spawn {
+                        while true {
                             c.send(1)
+                        }
+                    }
                     spawn: panic("boom")
+                }
+            }
             c.close()
-        spawn:
-            for _v in c:
-                pass
-fn main():
-    for _k in 0..50:
+        }
+        spawn {
+            for _v in c {}
+        }
+    }
+}
+fn main() {
+    for _k in 0..50 {
         run()
+    }
     print("done")
+}
 main()
 "#;
 
@@ -124,30 +140,43 @@ fn fiber_owned_nursery_scope_id_is_stable_under_child_fault_at_threads_4() {
 const TWO_DEEP_CHILD_FAULT: &str = r#"import std.concurrency
 import AtomicInt from std.concurrency
 import Executor from std.concurrency.executor
-fn core(c: Channel[int], started: Channel[int]):
-    parallel:
-        spawn:
-            while true:
+fn core(c: Channel[int], started: Channel[int]) {
+    parallel {
+        spawn {
+            while true {
                 c.send(1)
-        spawn:
+            }
+        }
+        spawn {
             panic("boom")
-fn outer(c: Channel[int], started: Channel[int]):
-    parallel:
-        spawn:
-            parallel:
-                spawn:
+        }
+    }
+}
+fn outer(c: Channel[int], started: Channel[int]) {
+    parallel {
+        spawn {
+            parallel {
+                spawn {
                     core(c, started)
-        spawn:
-            for _v in c:
-                pass
-fn run():
+                }
+            }
+        }
+        spawn {
+            for _v in c {}
+        }
+    }
+}
+fn run() {
     c := Channel[int](0)
     started := Channel[int](1)
     _r := recover: outer(c, started)
-fn main():
-    for _k in 0..400:
+}
+fn main() {
+    for _k in 0..400 {
         run()
+    }
     print("done")
+}
 main()
 "#;
 
@@ -167,21 +196,29 @@ fn fiber_owned_nursery_scope_id_is_stable_two_deep_child_fault_at_default_thread
 /// the send happened (DEC-185), so the cancel was not delivered and must not latch. A latched
 /// cancel suppresses every later cancel check of that sender, and it ping-pongs with the
 /// receiver forever.
-const CANCELLED_SENDER_OFFER_TAKEN: &str = r#"fn main():
-    for _k in 0..200:
+const CANCELLED_SENDER_OFFER_TAKEN: &str = r#"fn main() {
+    for _k in 0..200 {
         c := Channel[int](0)
-        _r := recover:
-            parallel:
-                spawn:
-                    parallel:
-                        spawn:
-                            while true:
+        _r := recover {
+            parallel {
+                spawn {
+                    parallel {
+                        spawn {
+                            while true {
                                 c.send(1)
+                            }
+                        }
                         spawn: panic("boom")
-                spawn:
-                    for _v in c:
-                        pass
+                    }
+                }
+                spawn {
+                    for _v in c {}
+                }
+            }
+        }
+    }
     print("done")
+}
 main()
 "#;
 
@@ -209,21 +246,21 @@ fn indent(piece: &str, n: usize) -> String {
 fn h1_program(nest: &str, cancel: &str) -> (String, &'static str) {
     let second = match cancel {
         "child" => "panic(\"boom\")",
-        "sibling" => "pass",
-        "executor_cancel" => "started.send(1)\nwhile true:\n    pass",
+        "sibling" => "",
+        "executor_cancel" => "started.send(1)\nwhile true {}",
         "exit" => "os.exit(0)",
         _ => unreachable!(),
     };
     let owner = match nest {
         "spawn" | "job" => "core(c, started)",
         "recover" => "_r := recover: core(c, started)\nc.close()",
-        "two_deep" => "parallel:\n    spawn:\n        core(c, started)",
+        "two_deep" => "parallel {\n    spawn {\n        core(c, started)\n    }\n}",
         _ => unreachable!(),
     };
     let recv = if cancel == "sibling" {
-        "for _i in 0..20:\n    _v := c.recv()\npanic(\"boom\")"
+        "for _i in 0..20 {\n    _v := c.recv()\n}\npanic(\"boom\")"
     } else {
-        "for _v in c:\n    pass"
+        "for _v in c {}"
     };
     let rounds = if cancel == "exit" { 1 } else { 50 };
     let run_body = if cancel == "executor_cancel" {
@@ -252,21 +289,24 @@ fn h1_program(nest: &str, cancel: &str) -> (String, &'static str) {
     let mut src = String::from(
         "import std.concurrency\nimport AtomicInt from std.concurrency\nimport Executor from std.concurrency.executor\nimport std.cancel\nimport std.os\n",
     );
-    src += "fn core(c: Channel[int], started: Channel[int]):\n    parallel:\n        spawn:\n";
-    src += "            while true:\n                c.send(1)\n        spawn:\n";
+    src += "fn core(c: Channel[int], started: Channel[int]) {\n    parallel {\n        spawn {\n";
+    src += "            while true {\n                c.send(1)\n            }\n        }\n        spawn {\n";
     src += &indent(second, 12);
-    src += "fn outer(c: Channel[int], started: Channel[int]):\n    parallel:\n        spawn:\n";
+    src += "        }\n    }\n}\n";
+    src += "fn outer(c: Channel[int], started: Channel[int]) {\n    parallel {\n        spawn {\n";
     src += &indent(owner, 12);
-    src += "        spawn:\n";
+    src += "        }\n        spawn {\n";
     src += &indent(recv, 12);
-    src += "fn guarded(c: Channel[int], started: Channel[int]):\n    _r := recover: outer(c, started)\n";
-    src += "fn cancel_by_token(tok: cancel.Token, c: Channel[int], started: Channel[int]):\n";
-    src += "    parallel:\n        spawn:\n            outer(c, started)\n";
-    src += "        wait:\n            _ := tok.done().recv():\n                panic(\"cancel boom\")\n";
-    src += "fn run():\n";
+    src += "        }\n    }\n}\n";
+    src += "fn guarded(c: Channel[int], started: Channel[int]) {\n    _r := recover: outer(c, started)\n}\n";
+    src += "fn cancel_by_token(tok: cancel.Token, c: Channel[int], started: Channel[int]) {\n";
+    src += "    parallel {\n        spawn {\n            outer(c, started)\n        }\n";
+    src += "        wait {\n            _ := tok.done().recv() {\n                panic(\"cancel boom\")\n            }\n        }\n    }\n}\n";
+    src += "fn run() {\n";
     src += &indent(&run_body, 4);
-    src += &format!("fn main():\n    for _k in 0..{rounds}:\n        run()\n");
-    src += "    print(\"done\")\nmain()\n";
+    src += "}\n";
+    src += &format!("fn main() {{\n    for _k in 0..{rounds} {{\n        run()\n    }}\n");
+    src += "    print(\"done\")\n}\nmain()\n";
     let expected = if cancel == "exit" { "" } else { "done\n" };
     (src, expected)
 }
@@ -307,19 +347,21 @@ fn assert_h1_cell(nest: &str, cancel: &str) {
 
 /// `parallel:` with one `spawn:` per item.
 fn par(items: &[&str]) -> String {
-    let mut s = String::from("parallel:\n");
+    let mut s = String::from("parallel {\n");
     for item in items {
-        s += "    spawn:\n";
+        s += "    spawn {\n";
         s += &indent(item, 8);
+        s += "    }\n";
     }
+    s += "}\n";
     s
 }
 
 /// The H2 grid program for one (placement, channel cap) cell: a sender ping-pongs a receiver
 /// until the sibling `X` runs and stops it.
 fn h2_program(place: &str, cap: &str) -> String {
-    let send = "while stop.load() == 0:\n    c.send(1)\nc.close()";
-    let recv = "for _v in c:\n    pass";
+    let send = "while stop.load() == 0 {\n    c.send(1)\n}\nc.close()";
+    let recv = "for _v in c {}";
     let sib = "print(\"sibling ran\")\nstop.store(1)";
     let body = match place {
         "same" => par(&[send, recv, sib]),
@@ -335,11 +377,11 @@ fn h2_program(place: &str, cap: &str) -> String {
         _ => unreachable!(),
     };
     let mut src = String::from(
-        "import std.concurrency\nimport AtomicInt from std.concurrency\nimport Executor from std.concurrency.executor\nfn main():\n",
+        "import std.concurrency\nimport AtomicInt from std.concurrency\nimport Executor from std.concurrency.executor\nfn main() {\n",
     );
     src += &format!("    c := {chan}\n    stop := AtomicInt(0)\n");
     src += &indent(&body, 4);
-    src += "    print(\"done\")\nmain()\n";
+    src += "    print(\"done\")\n}\nmain()\n";
     src
 }
 

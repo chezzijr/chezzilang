@@ -2,25 +2,32 @@
 # Stresses: Set insert/dedup over up to 2e5 ints.
 import std.io
 
-fn read_tokens() -> List[str]:
+fn read_tokens() -> List[str] {
     text := ""
-    while true:
-        match io.read_line():
-            ?l: text = text + l + " "
-            None:    break
+    while true {
+        match io.read_line() {
+            ?l { text = text + l + " " }
+            None { break }
+        }
+    }
     toks: List[str] = []
-    for t in text.split(" "):
+    for t in text.split(" ") {
         s := t.trim()
-        if s != "":
+        if s != "" {
             toks.push(s)
+        }
+    }
     return toks
+}
 
-fn main():
+fn main() {
     toks := read_tokens()
     n := toks[0].to_int() ?? panic("input is not an int")
     seen: Set[int] = Set()
-    for i in 0..n:
+    for i in 0..n {
         seen.insert(toks[1 + i].to_int() ?? panic("input is not an int"))
+    }
     io.print("{seen.len()}")
+}
 
 main()

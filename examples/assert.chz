@@ -3,8 +3,9 @@
 # holds, and the prints at the end run. (A *failing* assert is exercised by the runtime tests + the
 # `chezzi test` runner, where it reports `file:line`.)
 
-fn double(n: int) -> int:
+fn double(n: int) -> int {
     return n * 2
+}
 
 # bare form: `assert <cond>`
 assert 1 + 1 == 2

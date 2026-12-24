@@ -3,186 +3,245 @@
 # Use several sizes and types of operands.
 import std.time
 
-fn i32receiver(c: Channel[int], strobe: Channel[bool]):  # Go: c chan int32
+fn i32receiver(c: Channel[int], strobe: Channel[bool]) {  # Go: c chan int32
     assert c.recv() == ?123, "i32 value"
     strobe.send(true)
+}
 
-fn i32sender(c: Channel[int], strobe: Channel[bool]):  # Go: c chan int32
+fn i32sender(c: Channel[int], strobe: Channel[bool]) {  # Go: c chan int32
     c.send(234)
     strobe.send(true)
+}
 
-fn i64receiver(c: Channel[int], strobe: Channel[bool]):  # Go: c chan int64
+fn i64receiver(c: Channel[int], strobe: Channel[bool]) {  # Go: c chan int64
     assert c.recv() == ?123456, "i64 value"
     strobe.send(true)
+}
 
-fn i64sender(c: Channel[int], strobe: Channel[bool]):  # Go: c chan int64
+fn i64sender(c: Channel[int], strobe: Channel[bool]) {  # Go: c chan int64
     c.send(234567)
     strobe.send(true)
+}
 
-fn breceiver(c: Channel[bool], strobe: Channel[bool]):
+fn breceiver(c: Channel[bool], strobe: Channel[bool]) {
     assert c.recv() == ?true, "b value"
     strobe.send(true)
+}
 
-fn bsender(c: Channel[bool], strobe: Channel[bool]):
+fn bsender(c: Channel[bool], strobe: Channel[bool]) {
     c.send(true)
     strobe.send(true)
+}
 
-fn sreceiver(c: Channel[str], strobe: Channel[bool]):
+fn sreceiver(c: Channel[str], strobe: Channel[bool]) {
     assert c.recv() == ?"hello", "s value"
     strobe.send(true)
+}
 
-fn ssender(c: Channel[str], strobe: Channel[bool]):
+fn ssender(c: Channel[str], strobe: Channel[bool]) {
     c.send("hello again")
     strobe.send(true)
+}
 
 # Go: var ticker = time.Tick(10 * 1000) // 10 us
 # Go's `<-ticker` parks and `Gosched()` yields, so a spawned peer runs at once. Chezzi has no yield
 # and `sleep_ms(0)` returns at once (as Go's Sleep(0)), so each stands in as `sleep_ms(1)`, its
 # shortest park.
-fn sleep():
+fn sleep() {
     time.sleep_ms(1)  # Go: <-ticker
     time.sleep_ms(1)  # Go: <-ticker
     time.sleep_ms(1)  # Go: runtime.Gosched()
     time.sleep_ms(1)  # Go: runtime.Gosched()
     time.sleep_ms(1)  # Go: runtime.Gosched()
+}
 
 # Go: const maxTries = 10000 ("Up to 100ms per test", a try being two 10 us ticks). A try here parks
 # 5 x 1 ms, so 40 tries keep Go's bound of about 200 ms.
 MAX_TRIES := 40
 
-test fn main_():
+test fn main_() {
     # A `wait:` `=` arm assigns the recv result, `T!RecvError`.
     i32: int!RecvError = ?0  # Go: var i32 int32
     i64: int!RecvError = ?0  # Go: var i64 int64
     b: bool!RecvError = ?false
     s: str!RecvError = ?""
     sync := Channel[bool](0)
-    for buffer in 0..2:
+    for buffer in 0..2 {
         c32 := Channel[int](buffer)  # Go: make(chan int32, buffer)
         c64 := Channel[int](buffer)  # Go: make(chan int64, buffer)
         cb := Channel[bool](buffer)
         cs := Channel[str](buffer)
-        wait:
-            i32 = c32.recv():
+        wait {
+            i32 = c32.recv() {
                 assert false, "blocked i32sender"
-            else: pass
-        wait:
-            i64 = c64.recv():
+            }
+            else {}
+        }
+        wait {
+            i64 = c64.recv() {
                 assert false, "blocked i64sender"
-            else: pass
-        wait:
-            b = cb.recv():
+            }
+            else {}
+        }
+        wait {
+            b = cb.recv() {
                 assert false, "blocked bsender"
-            else: pass
-        wait:
-            s = cs.recv():
+            }
+            else {}
+        }
+        wait {
+            s = cs.recv() {
                 assert false, "blocked ssender"
-            else: pass
+            }
+            else {}
+        }
 
         spawn i32receiver(c32, sync)
         try := 0
-        while true:  # Go: Send32: for {
-            wait:
-                c32.send(123):
+        while true {  # Go: Send32: for {
+            wait {
+                c32.send(123) {
                     break  # Go: break Send32
-                else:
+                }
+                else {
                     try += 1
                     assert try <= MAX_TRIES, "i32receiver buffer={buffer}"  # Go: if try > maxTries { ... panic("fail") }
                     sleep()
+                }
+            }
+        }
         _ := sync.recv()
         spawn i32sender(c32, sync)
-        if buffer > 0:
+        if buffer > 0 {
             _ := sync.recv()
+        }
         try = 0
-        while true:  # Go: Recv32: for {
-            wait:
-                i32 = c32.recv():
+        while true {  # Go: Recv32: for {
+            wait {
+                i32 = c32.recv() {
                     break  # Go: break Recv32
-                else:
+                }
+                else {
                     try += 1
                     assert try <= MAX_TRIES, "i32sender buffer={buffer}"  # Go: if try > maxTries { ... panic("fail") }
                     sleep()
+                }
+            }
+        }
         assert i32 == ?234, "i32sender value"
-        if buffer == 0:
+        if buffer == 0 {
             _ := sync.recv()
+        }
 
         spawn i64receiver(c64, sync)
         try = 0
-        while true:  # Go: Send64: for {
-            wait:
-                c64.send(123456):
+        while true {  # Go: Send64: for {
+            wait {
+                c64.send(123456) {
                     break  # Go: break Send64
-                else:
+                }
+                else {
                     try += 1
                     assert try <= MAX_TRIES, "i64receiver"  # Go: if try > maxTries { ... panic("fail") }
                     sleep()
+                }
+            }
+        }
         _ := sync.recv()
         spawn i64sender(c64, sync)
-        if buffer > 0:
+        if buffer > 0 {
             _ := sync.recv()
+        }
         try = 0
-        while true:  # Go: Recv64: for {
-            wait:
-                i64 = c64.recv():
+        while true {  # Go: Recv64: for {
+            wait {
+                i64 = c64.recv() {
                     break  # Go: break Recv64
-                else:
+                }
+                else {
                     try += 1
                     assert try <= MAX_TRIES, "i64sender"  # Go: if try > maxTries { ... panic("fail") }
                     sleep()
+                }
+            }
+        }
         assert i64 == ?234567, "i64sender value"
-        if buffer == 0:
+        if buffer == 0 {
             _ := sync.recv()
+        }
 
         spawn breceiver(cb, sync)
         try = 0
-        while true:  # Go: SendBool: for {
-            wait:
-                cb.send(true):
+        while true {  # Go: SendBool: for {
+            wait {
+                cb.send(true) {
                     break  # Go: break SendBool
-                else:
+                }
+                else {
                     try += 1
                     assert try <= MAX_TRIES, "breceiver"  # Go: if try > maxTries { ... panic("fail") }
                     sleep()
+                }
+            }
+        }
         _ := sync.recv()
         spawn bsender(cb, sync)
-        if buffer > 0:
+        if buffer > 0 {
             _ := sync.recv()
+        }
         try = 0
-        while true:  # Go: RecvBool: for {
-            wait:
-                b = cb.recv():
+        while true {  # Go: RecvBool: for {
+            wait {
+                b = cb.recv() {
                     break  # Go: break RecvBool
-                else:
+                }
+                else {
                     try += 1
                     assert try <= MAX_TRIES, "bsender"  # Go: if try > maxTries { ... panic("fail") }
                     sleep()
+                }
+            }
+        }
         assert b == ?true, "bsender value"
-        if buffer == 0:
+        if buffer == 0 {
             _ := sync.recv()
+        }
 
         spawn sreceiver(cs, sync)
         try = 0
-        while true:  # Go: SendString: for {
-            wait:
-                cs.send("hello"):
+        while true {  # Go: SendString: for {
+            wait {
+                cs.send("hello") {
                     break  # Go: break SendString
-                else:
+                }
+                else {
                     try += 1
                     assert try <= MAX_TRIES, "sreceiver"  # Go: if try > maxTries { ... panic("fail") }
                     sleep()
+                }
+            }
+        }
         _ := sync.recv()
         spawn ssender(cs, sync)
-        if buffer > 0:
+        if buffer > 0 {
             _ := sync.recv()
+        }
         try = 0
-        while true:  # Go: RecvString: for {
-            wait:
-                s = cs.recv():
+        while true {  # Go: RecvString: for {
+            wait {
+                s = cs.recv() {
                     break  # Go: break RecvString
-                else:
+                }
+                else {
                     try += 1
                     assert try <= MAX_TRIES, "ssender"  # Go: if try > maxTries { ... panic("fail") }
                     sleep()
+                }
+            }
+        }
         assert s == ?"hello again", "ssender value"
-        if buffer == 0:
+        if buffer == 0 {
             _ := sync.recv()
+        }
+    }
+}

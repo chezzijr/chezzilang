@@ -10,7 +10,7 @@ use super::*;
 #[test]
 fn static_method_instance_call_still_errors() {
     rejects(
-        "struct Rect:\n    w: int\n    h: int\n    fn square(s: int) -> Rect:\n        return Rect(s, s)\nfn main():\n    r := Rect(1, 2)\n    _ := r.square(5)\n",
+        "struct Rect {\n    w: int\n    h: int\n    fn square(s: int) -> Rect {\n        return Rect(s, s)\n    }\n}\nfn main() {\n    r := Rect(1, 2)\n    _ := r.square(5)\n}\n",
         "is a static method",
     );
 }
@@ -20,7 +20,7 @@ fn static_method_instance_call_still_errors() {
 #[test]
 fn zero_param_method_instance_call_errors() {
     rejects(
-        "struct Rect:\n    w: int\n    h: int\n    fn blank() -> Rect:\n        return Rect(0, 0)\nfn main():\n    r := Rect(1, 2)\n    _ := r.blank()\n",
+        "struct Rect {\n    w: int\n    h: int\n    fn blank() -> Rect {\n        return Rect(0, 0)\n    }\n}\nfn main() {\n    r := Rect(1, 2)\n    _ := r.blank()\n}\n",
         "is a static method",
     );
 }
@@ -29,7 +29,7 @@ fn zero_param_method_instance_call_errors() {
 #[test]
 fn struct_static_method_call_typechecks() {
     ok(
-        "struct Rect:\n    w: int\n    h: int\n    fn square(s: int) -> Rect:\n        return Rect(s, s)\nfn main():\n    r := Rect.square(5)\n    print(r.w)\n",
+        "struct Rect {\n    w: int\n    h: int\n    fn square(s: int) -> Rect {\n        return Rect(s, s)\n    }\n}\nfn main() {\n    r := Rect.square(5)\n    print(r.w)\n}\n",
     );
 }
 
@@ -37,7 +37,7 @@ fn struct_static_method_call_typechecks() {
 #[test]
 fn enum_static_method_call_typechecks() {
     ok(
-        "enum Color:\n    Red\n    Green\n    fn from_str(s: str) -> Color?:\n        if s == \"red\":\n            return ?Color.Red\n        return None\nfn main():\n    c := Color.from_str(\"red\")\n    print(c == ?Color.Red)\n",
+        "enum Color {\n    Red\n    Green\n    fn from_str(s: str) -> Color? {\n        if s == \"red\" {\n            return ?Color.Red\n        }\n        return None\n    }\n}\nfn main() {\n    c := Color.from_str(\"red\")\n    print(c == ?Color.Red)\n}\n",
     );
 }
 
@@ -45,7 +45,7 @@ fn enum_static_method_call_typechecks() {
 #[test]
 fn enum_variant_wins_over_static() {
     ok(
-        "enum Color:\n    Red\n    Green\n    fn from_str(s: str) -> Color?:\n        return None\nfn main():\n    c := Color.Red\n    print(c == Color.Red)\n",
+        "enum Color {\n    Red\n    Green\n    fn from_str(s: str) -> Color? {\n        return None\n    }\n}\nfn main() {\n    c := Color.Red\n    print(c == Color.Red)\n}\n",
     );
 }
 
@@ -53,7 +53,7 @@ fn enum_variant_wins_over_static() {
 #[test]
 fn enum_variant_static_collision_errors() {
     rejects(
-        "enum E:\n    Red\n    fn Red(x: int) -> E:\n        return E.Red\nfn main():\n    print(1)\n",
+        "enum E {\n    Red\n    fn Red(x: int) -> E {\n        return E.Red\n    }\n}\nfn main() {\n    print(1)\n}\n",
         "is already a variant of enum",
     );
 }
@@ -64,10 +64,10 @@ fn enum_variant_static_collision_errors() {
 #[test]
 fn static_own_type_params_inferred_ok() {
     ok(
-        "struct Box[T]:\n    val: T\n    fn make[U](x: U) -> Box[U]:\n        return Box(x)\nfn main():\n    b := Box[int].make(5)\n    n: int = b.val\n    print(n)\n",
+        "struct Box[T] {\n    val: T\n    fn make[U](x: U) -> Box[U] {\n        return Box(x)\n    }\n}\nfn main() {\n    b := Box[int].make(5)\n    n: int = b.val\n    print(n)\n}\n",
     );
     ok(
-        "struct Plain:\n    val: int\n    fn make[U](x: U) -> U:\n        return x\nfn main():\n    n: int = Plain.make(5)\n    print(n)\n",
+        "struct Plain {\n    val: int\n    fn make[U](x: U) -> U {\n        return x\n    }\n}\nfn main() {\n    n: int = Plain.make(5)\n    print(n)\n}\n",
     );
 }
 
@@ -77,7 +77,7 @@ fn static_own_type_params_inferred_ok() {
 #[test]
 fn static_own_type_params_no_leak_unknown() {
     ok(
-        "struct Box[T]:\n    val: T\n    fn make[U]() -> List[U]:\n        return []\nfn main():\n    xs: List[str] = Box[int].make()\n    xs.push(\"x\")\n    print(xs.len())\n",
+        "struct Box[T] {\n    val: T\n    fn make[U]() -> List[U] {\n        return []\n    }\n}\nfn main() {\n    xs: List[str] = Box[int].make()\n    xs.push(\"x\")\n    print(xs.len())\n}\n",
     );
 }
 
@@ -86,7 +86,7 @@ fn static_own_type_params_no_leak_unknown() {
 #[test]
 fn combined_type_and_method_turbofish_ok() {
     ok(
-        "struct Box[T]:\n    val: T\n    fn make[U](x: U) -> Box[U]:\n        return Box(x)\nfn main():\n    b := Box[int].make[str](\"hi\")\n    s: str = b.val\n    print(s)\n",
+        "struct Box[T] {\n    val: T\n    fn make[U](x: U) -> Box[U] {\n        return Box(x)\n    }\n}\nfn main() {\n    b := Box[int].make[str](\"hi\")\n    s: str = b.val\n    print(s)\n}\n",
     );
 }
 
@@ -95,7 +95,7 @@ fn combined_type_and_method_turbofish_ok() {
 #[test]
 fn combined_method_turbofish_mismatch_errors() {
     rejects(
-        "struct Box[T]:\n    val: T\n    fn make[U](x: U) -> Box[U]:\n        return Box(x)\nfn main():\n    _ := Box[int].make[str](5)\n",
+        "struct Box[T] {\n    val: T\n    fn make[U](x: U) -> Box[U] {\n        return Box(x)\n    }\n}\nfn main() {\n    _ := Box[int].make[str](5)\n}\n",
         "expected str",
     );
 }
@@ -107,7 +107,7 @@ fn combined_method_turbofish_mismatch_errors() {
 #[test]
 fn combined_variant_method_turbofish_errors() {
     rejects(
-        "enum Box[T]:\n    Has(T)\n    Empty\nfn main():\n    _ := Box[int].Has[str](5)\nmain()\n",
+        "enum Box[T] {\n    Has(T)\n    Empty\n}\nfn main() {\n    _ := Box[int].Has[str](5)\n}\nmain()\n",
         "takes no method type arguments",
     );
 }
@@ -117,7 +117,7 @@ fn combined_variant_method_turbofish_errors() {
 #[test]
 fn static_method_param_shadows_enclosing_rejected() {
     rejects(
-        "struct Box[T]:\n    val: T\n    fn make[T](x: T) -> Box[T]:\n        return Box(x)\nfn main():\n    print(1)\n",
+        "struct Box[T] {\n    val: T\n    fn make[T](x: T) -> Box[T] {\n        return Box(x)\n    }\n}\nfn main() {\n    print(1)\n}\n",
         "shadows the struct's type parameter",
     );
 }
@@ -133,11 +133,11 @@ fn static_method_param_shadows_enclosing_rejected() {
 fn generic_static_no_turbofish_rejects_uninferred_param() {
     // A later use pins the enclosing `T`: `b.items.push("x")` makes b Box[str], soundly accepted.
     ok(
-        "struct Box[T]:\n    items: List[T]\n    fn empty() -> Box[T]:\n        return Box([])\nfn main():\n    b := Box.empty()\n    b.items.push(\"x\")\n    print(b.items.len())\n",
+        "struct Box[T] {\n    items: List[T]\n    fn empty() -> Box[T] {\n        return Box([])\n    }\n}\nfn main() {\n    b := Box.empty()\n    b.items.push(\"x\")\n    print(b.items.len())\n}\n",
     );
     // Left unresolved at scope end, the binding still rejects at its own line.
     rejects(
-        "struct Box[T]:\n    items: List[T]\n    fn empty() -> Box[T]:\n        return Box([])\nfn main():\n    b := Box.empty()\n    print(1)\n",
+        "struct Box[T] {\n    items: List[T]\n    fn empty() -> Box[T] {\n        return Box([])\n    }\n}\nfn main() {\n    b := Box.empty()\n    print(1)\n}\n",
         "cannot infer the type arguments of `b`",
     );
 }
@@ -147,7 +147,7 @@ fn generic_static_no_turbofish_rejects_uninferred_param() {
 #[test]
 fn annotation_pins_static_factory_ok() {
     ok(
-        "struct Box[T]:\n    items: List[T]\n    fn empty() -> Box[T]:\n        return Box([])\n    fn add(self, x: T):\n        self.items.push(x)\n    fn first(self) -> T:\n        return self.items[0]\nfn main():\n    b: Box[int] = Box.empty()\n    b.add(5)\n    print(b.first())\n",
+        "struct Box[T] {\n    items: List[T]\n    fn empty() -> Box[T] {\n        return Box([])\n    }\n    fn add(self, x: T) {\n        self.items.push(x)\n    }\n    fn first(self) -> T {\n        return self.items[0]\n    }\n}\nfn main() {\n    b: Box[int] = Box.empty()\n    b.add(5)\n    print(b.first())\n}\n",
     );
 }
 
@@ -156,7 +156,7 @@ fn annotation_pins_static_factory_ok() {
 #[test]
 fn annotation_pins_static_factory_then_rejects_heterogeneous() {
     rejects(
-        "struct Box[T]:\n    items: List[T]\n    fn empty() -> Box[T]:\n        return Box([])\n    fn add(self, x: T):\n        self.items.push(x)\n    fn first(self) -> T:\n        return self.items[0]\nfn main():\n    b: Box[int] = Box.empty()\n    b.add(\"hello\")\n",
+        "struct Box[T] {\n    items: List[T]\n    fn empty() -> Box[T] {\n        return Box([])\n    }\n    fn add(self, x: T) {\n        self.items.push(x)\n    }\n    fn first(self) -> T {\n        return self.items[0]\n    }\n}\nfn main() {\n    b: Box[int] = Box.empty()\n    b.add(\"hello\")\n}\n",
         "expected int",
     );
 }
@@ -169,11 +169,11 @@ fn annotation_pins_static_factory_then_rejects_heterogeneous() {
 fn generic_enum_static_factory_rejects_heterogeneous() {
     // `w.put("s")` pins T=str; the later mismatching put is the ordinary error.
     rejects(
-        "enum Wrap[T]:\n    Has(T)\n    Empty\n    fn none() -> Wrap[T]:\n        return Wrap.Empty\n    fn put(self, x: T):\n        print(x)\nfn main():\n    w := Wrap.none()\n    w.put(\"s\")\n    w.put(1)\nmain()\n",
+        "enum Wrap[T] {\n    Has(T)\n    Empty\n    fn none() -> Wrap[T] {\n        return Wrap.Empty\n    }\n    fn put(self, x: T) {\n        print(x)\n    }\n}\nfn main() {\n    w := Wrap.none()\n    w.put(\"s\")\n    w.put(1)\n}\nmain()\n",
         "argument 1 of 'put': expected str, found int",
     );
     ok(
-        "enum Wrap[T]:\n    Has(T)\n    Empty\n    fn none() -> Wrap[T]:\n        return Wrap.Empty\n    fn put(self, x: T):\n        print(x)\nfn main():\n    w := Wrap.none()\n    w.put(\"s\")\nmain()\n",
+        "enum Wrap[T] {\n    Has(T)\n    Empty\n    fn none() -> Wrap[T] {\n        return Wrap.Empty\n    }\n    fn put(self, x: T) {\n        print(x)\n    }\n}\nfn main() {\n    w := Wrap.none()\n    w.put(\"s\")\n}\nmain()\n",
     );
 }
 
@@ -183,7 +183,7 @@ fn generic_enum_static_factory_rejects_heterogeneous() {
 #[test]
 fn graph_static_factory_uninferred_rejects_repro_a() {
     entry_rejects(
-        "struct Box[T]:\n    items: List[T]\n    fn empty() -> Box[T]:\n        return Box([])\n    fn add(self, x: T):\n        self.items.push(x)\n    fn first(self) -> T:\n        return self.items[0]\nfn main():\n    b := Box.empty()\n    b.add(\"hello\")\n    x := b.first()\n    print(x + 1)\nmain()\n",
+        "struct Box[T] {\n    items: List[T]\n    fn empty() -> Box[T] {\n        return Box([])\n    }\n    fn add(self, x: T) {\n        self.items.push(x)\n    }\n    fn first(self) -> T {\n        return self.items[0]\n    }\n}\nfn main() {\n    b := Box.empty()\n    b.add(\"hello\")\n    x := b.first()\n    print(x + 1)\n}\nmain()\n",
         "cannot apply + to str and int",
     );
 }
@@ -193,7 +193,7 @@ fn graph_static_factory_uninferred_rejects_repro_a() {
 #[test]
 fn graph_enum_static_factory_uninferred_rejects() {
     entry_rejects(
-        "enum Wrap[T]:\n    Has(T)\n    Empty\n    fn none() -> Wrap[T]:\n        return Wrap.Empty\n    fn put(self, x: T):\n        print(x)\nfn main():\n    w := Wrap.none()\n    w.put(1)\n    w.put(\"s\")\nmain()\n",
+        "enum Wrap[T] {\n    Has(T)\n    Empty\n    fn none() -> Wrap[T] {\n        return Wrap.Empty\n    }\n    fn put(self, x: T) {\n        print(x)\n    }\n}\nfn main() {\n    w := Wrap.none()\n    w.put(1)\n    w.put(\"s\")\n}\nmain()\n",
         "argument 1 of 'put': expected int, found str",
     );
 }
@@ -204,7 +204,7 @@ fn graph_enum_static_factory_uninferred_rejects() {
 #[test]
 fn static_factory_return_omits_param_still_ok() {
     ok(
-        "struct Box[T]:\n    items: List[T]\n    fn count() -> int:\n        return 0\nfn main():\n    n := Box.count()\n    print(n)\n",
+        "struct Box[T] {\n    items: List[T]\n    fn count() -> int {\n        return 0\n    }\n}\nfn main() {\n    n := Box.count()\n    print(n)\n}\n",
     );
 }
 
@@ -213,7 +213,7 @@ fn static_factory_return_omits_param_still_ok() {
 #[test]
 fn generic_static_infers_type_param_from_arg() {
     ok(
-        "struct Box[T]:\n    items: List[T]\n    fn wrap(x: T) -> Box[T]:\n        return Box([x])\nfn main():\n    b := Box.wrap(5)\n    n: int = b.items[0]\n    print(n)\n",
+        "struct Box[T] {\n    items: List[T]\n    fn wrap(x: T) -> Box[T] {\n        return Box([x])\n    }\n}\nfn main() {\n    b := Box.wrap(5)\n    n: int = b.items[0]\n    print(n)\n}\n",
     );
 }
 
@@ -221,7 +221,7 @@ fn generic_static_infers_type_param_from_arg() {
 #[test]
 fn generic_static_turbofish_box_int_empty_typechecks() {
     ok(
-        "struct Box[T]:\n    items: List[T]\n    fn empty() -> Box[T]:\n        return Box([])\n    fn len(self) -> int:\n        return self.items.len()\nfn main():\n    b := Box[int].empty()\n    print(b.len())\n",
+        "struct Box[T] {\n    items: List[T]\n    fn empty() -> Box[T] {\n        return Box([])\n    }\n    fn len(self) -> int {\n        return self.items.len()\n    }\n}\nfn main() {\n    b := Box[int].empty()\n    print(b.len())\n}\n",
     );
 }
 
@@ -230,7 +230,7 @@ fn generic_static_turbofish_box_int_empty_typechecks() {
 #[test]
 fn method_level_turbofish_on_non_generic_static_errors() {
     rejects(
-        "struct Box[T]:\n    items: List[T]\n    fn empty() -> Box[T]:\n        return Box([])\nfn main():\n    _ := Box.empty[int]()\n",
+        "struct Box[T] {\n    items: List[T]\n    fn empty() -> Box[T] {\n        return Box([])\n    }\n}\nfn main() {\n    _ := Box.empty[int]()\n}\n",
         "type argument",
     );
 }
@@ -240,7 +240,7 @@ fn method_level_turbofish_on_non_generic_static_errors() {
 #[test]
 fn instance_method_multi_turbofish_ok() {
     ok(
-        "struct S:\n    n: int\n    fn m[A, B](self, x: A, y: B) -> A:\n        return x\nfn main():\n    s := S(0)\n    r: int = s.m[int, str](1, \"x\")\n    print(r)\n",
+        "struct S {\n    n: int\n    fn m[A, B](self, x: A, y: B) -> A {\n        return x\n    }\n}\nfn main() {\n    s := S(0)\n    r: int = s.m[int, str](1, \"x\")\n    print(r)\n}\n",
     );
 }
 
@@ -249,7 +249,7 @@ fn instance_method_multi_turbofish_ok() {
 #[test]
 fn instance_method_turbofish_mismatch_errors() {
     rejects(
-        "struct S:\n    n: int\n    fn m[A](self, x: A) -> A:\n        return x\nfn main():\n    s := S(0)\n    _ := s.m[str](5)\n",
+        "struct S {\n    n: int\n    fn m[A](self, x: A) -> A {\n        return x\n    }\n}\nfn main() {\n    s := S(0)\n    _ := s.m[str](5)\n}\n",
         "expected str",
     );
 }
@@ -260,7 +260,7 @@ fn instance_method_turbofish_mismatch_errors() {
 #[test]
 fn method_param_in_receiver_turbofish_contradiction_errors() {
     rejects(
-        "struct Box[T]:\n    val: T\n    fn idret[U](self: U) -> U:\n        return self\nfn main():\n    b := Box(5)\n    x: str = b.idret[str]()\n    print(x)\n",
+        "struct Box[T] {\n    val: T\n    fn idret[U](self: U) -> U {\n        return self\n    }\n}\nfn main() {\n    b := Box(5)\n    x: str = b.idret[str]()\n    print(x)\n}\n",
         "'self' is only allowed as the first parameter of a method",
     );
 }
@@ -270,7 +270,7 @@ fn method_param_in_receiver_turbofish_contradiction_errors() {
 #[test]
 fn iter_method_turbofish_errors() {
     rejects(
-        "fn main():\n    xs := [1, 2, 3]\n    _ := xs.iter[int]()\n",
+        "fn main() {\n    xs := [1, 2, 3]\n    _ := xs.iter[int]()\n}\n",
         "type argument",
     );
 }
@@ -281,7 +281,7 @@ fn iter_method_turbofish_errors() {
 #[test]
 fn var_index_then_call_on_indexed_receiver_indexes() {
     ok(
-        "struct Cell:\n    handlers: List[fn(int) -> int]\nfn main():\n    arr := [Cell([fn(x: int) -> int: x + 1])]\n    i := 0\n    k := 0\n    print(arr[i].handlers[k](10))\n",
+        "struct Cell {\n    handlers: List[fn(int) -> int]\n}\nfn main() {\n    arr := [Cell([fn(x: int) -> int: x + 1])]\n    i := 0\n    k := 0\n    print(arr[i].handlers[k](10))\n}\n",
     );
 }
 
@@ -290,7 +290,7 @@ fn var_index_then_call_on_indexed_receiver_indexes() {
 #[test]
 fn parenthesized_var_index_then_call_ok() {
     ok(
-        "struct Cell:\n    handlers: List[fn(int) -> int]\nfn main():\n    arr := [Cell([fn(x: int) -> int: x + 1])]\n    i := 0\n    k := 0\n    print((arr[i].handlers[k])(10))\n",
+        "struct Cell {\n    handlers: List[fn(int) -> int]\n}\nfn main() {\n    arr := [Cell([fn(x: int) -> int: x + 1])]\n    i := 0\n    k := 0\n    print((arr[i].handlers[k])(10))\n}\n",
     );
 }
 
@@ -299,7 +299,7 @@ fn parenthesized_var_index_then_call_ok() {
 #[test]
 fn numeric_index_then_call_on_indexed_receiver_stays() {
     ok(
-        "struct Cell:\n    handlers: List[fn(int) -> int]\nfn main():\n    arr := [Cell([fn(x: int) -> int: x + 1])]\n    print(arr[0].handlers[0](20))\n",
+        "struct Cell {\n    handlers: List[fn(int) -> int]\n}\nfn main() {\n    arr := [Cell([fn(x: int) -> int: x + 1])]\n    print(arr[0].handlers[0](20))\n}\n",
     );
 }
 
@@ -308,10 +308,10 @@ fn numeric_index_then_call_on_indexed_receiver_stays() {
 #[test]
 fn subscript_without_call_on_non_bare_receiver_stays_index() {
     ok(
-        "struct S:\n    items: List[int]\nfn main():\n    s := S([1, 2, 3])\n    print(s.items[0])\n",
+        "struct S {\n    items: List[int]\n}\nfn main() {\n    s := S([1, 2, 3])\n    print(s.items[0])\n}\n",
     );
     ok(
-        "struct M:\n    data: Map[str, int]\nfn main():\n    m := M({\"a\": 1})\n    k := \"a\"\n    print(m.data[k])\n",
+        "struct M {\n    data: Map[str, int]\n}\nfn main() {\n    m := M({\"a\": 1})\n    k := \"a\"\n    print(m.data[k])\n}\n",
     );
 }
 
@@ -324,7 +324,7 @@ fn subscript_without_call_on_non_bare_receiver_stays_index() {
 #[test]
 fn member_turbofish_on_call_result_receiver_ok() {
     ok(
-        "struct W[T]:\n    v: T\n    fn cast[U](self, x: U) -> W[U]:\n        return W(x)\nfn main():\n    a := W(1).cast[str](\"a\")\n    s: str = a.v\n    print(s)\nmain()\n",
+        "struct W[T] {\n    v: T\n    fn cast[U](self, x: U) -> W[U] {\n        return W(x)\n    }\n}\nfn main() {\n    a := W(1).cast[str](\"a\")\n    s: str = a.v\n    print(s)\n}\nmain()\n",
     );
 }
 
@@ -332,7 +332,7 @@ fn member_turbofish_on_call_result_receiver_ok() {
 #[test]
 fn member_turbofish_on_factory_result_receiver_ok() {
     ok(
-        "struct W[T]:\n    v: T\n    fn cast[U](self, x: U) -> W[U]:\n        return W(x)\nfn mk() -> W[int]:\n    return W(1)\nfn main():\n    a := mk().cast[str](\"a\")\n    s: str = a.v\n    print(s)\nmain()\n",
+        "struct W[T] {\n    v: T\n    fn cast[U](self, x: U) -> W[U] {\n        return W(x)\n    }\n}\nfn mk() -> W[int] {\n    return W(1)\n}\nfn main() {\n    a := mk().cast[str](\"a\")\n    s: str = a.v\n    print(s)\n}\nmain()\n",
     );
 }
 
@@ -340,7 +340,7 @@ fn member_turbofish_on_factory_result_receiver_ok() {
 #[test]
 fn member_turbofish_on_field_receiver_ok() {
     ok(
-        "struct W[T]:\n    v: T\n    fn cast[U](self, x: U) -> W[U]:\n        return W(x)\nstruct H:\n    w: W[int]\nfn main():\n    h := H(W(1))\n    a := h.w.cast[str](\"a\")\n    s: str = a.v\n    print(s)\nmain()\n",
+        "struct W[T] {\n    v: T\n    fn cast[U](self, x: U) -> W[U] {\n        return W(x)\n    }\n}\nstruct H {\n    w: W[int]\n}\nfn main() {\n    h := H(W(1))\n    a := h.w.cast[str](\"a\")\n    s: str = a.v\n    print(s)\n}\nmain()\n",
     );
 }
 
@@ -348,7 +348,7 @@ fn member_turbofish_on_field_receiver_ok() {
 #[test]
 fn member_turbofish_on_index_receiver_ok() {
     ok(
-        "struct W[T]:\n    v: T\n    fn cast[U](self, x: U) -> W[U]:\n        return W(x)\nfn main():\n    xs := [W(1)]\n    a := xs[0].cast[str](\"a\")\n    s: str = a.v\n    print(s)\nmain()\n",
+        "struct W[T] {\n    v: T\n    fn cast[U](self, x: U) -> W[U] {\n        return W(x)\n    }\n}\nfn main() {\n    xs := [W(1)]\n    a := xs[0].cast[str](\"a\")\n    s: str = a.v\n    print(s)\n}\nmain()\n",
     );
 }
 
@@ -357,7 +357,7 @@ fn member_turbofish_on_index_receiver_ok() {
 #[test]
 fn member_turbofish_chained_on_method_result_ok() {
     ok(
-        "struct W[T]:\n    v: T\n    fn cast[U](self, x: U) -> W[U]:\n        return W(x)\nfn main():\n    a := W(1).cast(\"a\").cast[bool](true)\n    b: bool = a.v\n    print(b)\nmain()\n",
+        "struct W[T] {\n    v: T\n    fn cast[U](self, x: U) -> W[U] {\n        return W(x)\n    }\n}\nfn main() {\n    a := W(1).cast(\"a\").cast[bool](true)\n    b: bool = a.v\n    print(b)\n}\nmain()\n",
     );
 }
 
@@ -367,7 +367,7 @@ fn member_turbofish_chained_on_method_result_ok() {
 #[test]
 fn member_multi_turbofish_on_non_bare_receiver_ok() {
     ok(
-        "struct W[T]:\n    v: T\n    fn pair[A, B](self, x: A, y: B) -> A:\n        return x\nfn mk() -> W[int]:\n    return W(1)\nfn main():\n    r: int = mk().pair[int, str](1, \"x\")\n    print(r)\nmain()\n",
+        "struct W[T] {\n    v: T\n    fn pair[A, B](self, x: A, y: B) -> A {\n        return x\n    }\n}\nfn mk() -> W[int] {\n    return W(1)\n}\nfn main() {\n    r: int = mk().pair[int, str](1, \"x\")\n    print(r)\n}\nmain()\n",
     );
 }
 
@@ -376,7 +376,7 @@ fn member_multi_turbofish_on_non_bare_receiver_ok() {
 #[test]
 fn member_nested_generic_turbofish_on_non_bare_receiver_ok() {
     ok(
-        "struct W[T]:\n    v: T\n    fn cast[U](self, x: U) -> W[U]:\n        return W(x)\nfn main():\n    m: Map[str, int] = {\"a\": 1}\n    a := W(1).cast[Map[str, int]](m)\n    n: int = a.v[\"a\"]\n    print(n)\nmain()\n",
+        "struct W[T] {\n    v: T\n    fn cast[U](self, x: U) -> W[U] {\n        return W(x)\n    }\n}\nfn main() {\n    m: Map[str, int] = {\"a\": 1}\n    a := W(1).cast[Map[str, int]](m)\n    n: int = a.v[\"a\"]\n    print(n)\n}\nmain()\n",
     );
 }
 
@@ -387,7 +387,7 @@ fn member_nested_generic_turbofish_on_non_bare_receiver_ok() {
 #[test]
 fn turbofish_type_variant_single_arg_ok() {
     ok(
-        "enum Box[T]:\n    Has(T)\n    Empty\nfn main():\n    b: Box[int] = Box[int].Has(5)\n    print(1)\nmain()\n",
+        "enum Box[T] {\n    Has(T)\n    Empty\n}\nfn main() {\n    b: Box[int] = Box[int].Has(5)\n    print(1)\n}\nmain()\n",
     );
 }
 
@@ -396,7 +396,7 @@ fn turbofish_type_variant_single_arg_ok() {
 #[test]
 fn turbofish_type_variant_targs_seeded_not_unknown() {
     rejects(
-        "enum Box[T]:\n    Has(T)\n    Empty\nfn main():\n    b: Box[str] = Box[int].Has(5)\n    print(1)\nmain()\n",
+        "enum Box[T] {\n    Has(T)\n    Empty\n}\nfn main() {\n    b: Box[str] = Box[int].Has(5)\n    print(1)\n}\nmain()\n",
         "Box[int]",
     );
 }
@@ -406,7 +406,7 @@ fn turbofish_type_variant_targs_seeded_not_unknown() {
 #[test]
 fn turbofish_type_variant_multi_arg_ok() {
     ok(
-        "enum E[T, U]:\n    Pair(T, U)\nfn main():\n    p: E[int, str] = E[int, str].Pair(1, \"x\")\n    print(1)\nmain()\n",
+        "enum E[T, U] {\n    Pair(T, U)\n}\nfn main() {\n    p: E[int, str] = E[int, str].Pair(1, \"x\")\n    print(1)\n}\nmain()\n",
     );
 }
 
@@ -415,7 +415,7 @@ fn turbofish_type_variant_multi_arg_ok() {
 #[test]
 fn turbofish_type_variant_arity_mismatch_rejected() {
     rejects(
-        "enum Box[T]:\n    Has(T)\nfn main():\n    _ := Box[int, str].Has(5)\nmain()\n",
+        "enum Box[T] {\n    Has(T)\n}\nfn main() {\n    _ := Box[int, str].Has(5)\n}\nmain()\n",
         "type argument",
     );
 }
@@ -425,11 +425,11 @@ fn turbofish_type_variant_arity_mismatch_rejected() {
 #[test]
 fn turbofish_type_nullary_variant_seeded() {
     rejects(
-        "enum Box[T]:\n    Has(T)\n    Empty\nfn main():\n    b: Box[str] = Box[int].Empty\n    print(1)\nmain()\n",
+        "enum Box[T] {\n    Has(T)\n    Empty\n}\nfn main() {\n    b: Box[str] = Box[int].Empty\n    print(1)\n}\nmain()\n",
         "Box[int]",
     );
     ok(
-        "enum Box[T]:\n    Has(T)\n    Empty\nfn main():\n    b: Box[int] = Box[int].Empty\n    print(1)\nmain()\n",
+        "enum Box[T] {\n    Has(T)\n    Empty\n}\nfn main() {\n    b: Box[int] = Box[int].Empty\n    print(1)\n}\nmain()\n",
     );
 }
 
@@ -438,7 +438,7 @@ fn turbofish_type_nullary_variant_seeded() {
 #[test]
 fn old_gliding_variant_turbofish_redirects() {
     rejects(
-        "enum Box[T]:\n    Full(T)\n    Empty\nfn main():\n    _ := Box.Full[int](9)\nmain()\n",
+        "enum Box[T] {\n    Full(T)\n    Empty\n}\nfn main() {\n    _ := Box.Full[int](9)\n}\nmain()\n",
         "put the type arguments on the type: Box[int].Full(",
     );
 }
@@ -448,7 +448,7 @@ fn old_gliding_variant_turbofish_redirects() {
 #[test]
 fn turbofish_type_static_method_regression() {
     ok(
-        "struct Box[T]:\n    items: List[T]\n    fn empty() -> Box[T]:\n        return Box([])\n    fn len(self) -> int:\n        return self.items.len()\nfn main():\n    b := Box[int].empty()\n    print(b.len())\nmain()\n",
+        "struct Box[T] {\n    items: List[T]\n    fn empty() -> Box[T] {\n        return Box([])\n    }\n    fn len(self) -> int {\n        return self.items.len()\n    }\n}\nfn main() {\n    b := Box[int].empty()\n    print(b.len())\n}\nmain()\n",
     );
 }
 
@@ -457,7 +457,7 @@ fn turbofish_type_static_method_regression() {
 #[test]
 fn pascal_containers_resolve() {
     ok(
-        "fn main():\n    x: List[int] = [1]\n    m: Map[str, int] = {\"a\": 1}\n    s: Set[int] = {1}\n    nested: List[Map[str, Set[int]]] = []\n    print(x.len())\n    print(m.len())\n    print(s.len())\n    print(nested.len())\nmain()\n",
+        "fn main() {\n    x: List[int] = [1]\n    m: Map[str, int] = {\"a\": 1}\n    s: Set[int] = {1}\n    nested: List[Map[str, Set[int]]] = []\n    print(x.len())\n    print(m.len())\n    print(s.len())\n    print(nested.len())\n}\nmain()\n",
     );
 }
 
@@ -466,15 +466,15 @@ fn pascal_containers_resolve() {
 #[test]
 fn lowercase_containers_rejected() {
     rejects(
-        "fn main():\n    x: list[int] = [1]\n    print(x.len())\nmain()\n",
+        "fn main() {\n    x: list[int] = [1]\n    print(x.len())\n}\nmain()\n",
         "unknown",
     );
     rejects(
-        "fn main():\n    m: map[str, int] = {}\n    print(m.len())\nmain()\n",
+        "fn main() {\n    m: map[str, int] = {}\n    print(m.len())\n}\nmain()\n",
         "unknown",
     );
     rejects(
-        "fn main():\n    s: set[int] = {}\n    print(s.len())\nmain()\n",
+        "fn main() {\n    s: set[int] = {}\n    print(s.len())\n}\nmain()\n",
         "unknown",
     );
 }
@@ -483,7 +483,7 @@ fn lowercase_containers_rejected() {
 #[test]
 fn pascal_ctor_calls() {
     ok(
-        "fn main():\n    a := List.from_iter([1, 2])\n    b := Set.from_iter([1, 2, 3])\n    c := Map.from_iter([(\"a\", 1)])\n    d: Set[int] = Set()\n    print(a.len())\n    print(b.len())\n    print(c.len())\n    print(d.len())\nmain()\n",
+        "fn main() {\n    a := List.from_iter([1, 2])\n    b := Set.from_iter([1, 2, 3])\n    c := Map.from_iter([(\"a\", 1)])\n    d: Set[int] = Set()\n    print(a.len())\n    print(b.len())\n    print(c.len())\n    print(d.len())\n}\nmain()\n",
     );
 }
 
@@ -493,7 +493,7 @@ fn pascal_ctor_calls() {
 #[test]
 fn div_mod_neg_struct_overload_typechecks() {
     ok(
-        "import Div, Mod, Neg from std.ops\nstruct V(Div, Mod, Neg):\n    n: int\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n    fn mod(self, other: V) -> V:\n        return V(self.n % other.n)\n    fn neg(self) -> V:\n        return V(-self.n)\nfn main():\n    a := V(7)\n    b := V(2)\n    print((a / b).n)\n    print((a % b).n)\n    print((-a).n)\nmain()\n",
+        "import Div, Mod, Neg from std.ops\nstruct V(Div, Mod, Neg) {\n    n: int\n    fn div(self, other: V) -> V {\n        return V(self.n / other.n)\n    }\n    fn mod(self, other: V) -> V {\n        return V(self.n % other.n)\n    }\n    fn neg(self) -> V {\n        return V(-self.n)\n    }\n}\nfn main() {\n    a := V(7)\n    b := V(2)\n    print((a / b).n)\n    print((a % b).n)\n    print((-a).n)\n}\nmain()\n",
     );
 }
 
@@ -504,11 +504,11 @@ fn div_mod_neg_struct_overload_typechecks() {
 fn empty_protocol_accepts_all_like_any() {
     // NOMINAL: a USER empty protocol is a marker and must be listed; `Any` is the only top type.
     ok(
-        "protocol Foo:\n    pass\nstruct P(Foo):\n    x: int\nfn takes_foo(v: Foo) -> int:\n    return 1\nfn takes_any(v: Any) -> int:\n    return 1\nfn main():\n    takes_foo(P(1))\n    takes_any(1)\n    takes_any(\"a\")\n    takes_any(true)\n    ys: List[Any] = [1, \"a\", true]\n    print(ys.len())\nmain()\n",
+        "protocol Foo {}\nstruct P(Foo) {\n    x: int\n}\nfn takes_foo(v: Foo) -> int {\n    return 1\n}\nfn takes_any(v: Any) -> int {\n    return 1\n}\nfn main() {\n    takes_foo(P(1))\n    takes_any(1)\n    takes_any(\"a\")\n    takes_any(true)\n    ys: List[Any] = [1, \"a\", true]\n    print(ys.len())\n}\nmain()\n",
     );
     for src in [
-        "protocol Foo:\n    pass\nfn takes_foo(v: Foo) -> int:\n    return 1\ntakes_foo(1)\n",
-        "protocol Foo:\n    pass\nfn takes_foo(v: Foo) -> int:\n    return 1\ntakes_foo(P(1))\nstruct P:\n    x: int\n",
+        "protocol Foo {}\nfn takes_foo(v: Foo) -> int {\n    return 1\n}\ntakes_foo(1)\n",
+        "protocol Foo {}\nfn takes_foo(v: Foo) -> int {\n    return 1\n}\ntakes_foo(P(1))\nstruct P {\n    x: int\n}\n",
     ] {
         rejects(src, "does not satisfy Foo");
     }
@@ -519,9 +519,10 @@ fn empty_protocol_accepts_all_like_any() {
 #[test]
 fn empty_struct_is_not_hashable() {
     rejects(
-        "struct S:\n    pass\n\
-        fn main():\n\
+        "struct S {}\n\
+        fn main() {\n\
         \x20   seen: Set[S] = {S(), S()}\n\
+        }\n\
         main()\n",
         "Set element type must implement Hashable",
     );
@@ -533,19 +534,21 @@ fn empty_struct_is_not_hashable() {
 #[test]
 fn empty_struct_with_mistyped_hash_is_not_the_hook() {
     rejects(
-        "struct S:\n    fn hash(self) -> str:\n        return \"x\"\n\
-        fn main():\n\
+        "struct S {\n    fn hash(self) -> str {\n        return \"x\"\n    }\n}\n\
+        fn main() {\n\
         \x20   m: Map[S, int] = {S(): 1}\n\
         \x20   print(m.len())\n\
+        }\n\
         main()\n",
         "Map key type must implement Hashable",
     );
     // Arity variant: an extra parameter is the same class.
     rejects(
-        "struct S:\n    fn hash(self, k: int) -> int:\n        return k\n\
-        fn main():\n\
+        "struct S {\n    fn hash(self, k: int) -> int {\n        return k\n    }\n}\n\
+        fn main() {\n\
         \x20   seen: Set[S] = {S()}\n\
         \x20   print(seen.len())\n\
+        }\n\
         main()\n",
         "Set element type must implement Hashable",
     );
@@ -555,11 +558,12 @@ fn empty_struct_with_mistyped_hash_is_not_the_hook() {
 #[test]
 fn empty_struct_with_valid_hash_ok() {
     ok(
-        "import Hashable, Eq from std.cmp\nstruct S(Eq, Hashable):\n    fn hash(self) -> int:\n        return 42\n\
-        \x20   fn eq(self, other: S) -> bool:\n        return true\n\
-        fn main():\n\
+        "import Hashable, Eq from std.cmp\nstruct S(Eq, Hashable) {\n    fn hash(self) -> int {\n        return 42\n    }\n\
+        \x20   fn eq(self, other: S) -> bool {\n        return true\n    }\n}\n\
+        fn main() {\n\
         \x20   seen: Set[S] = {S()}\n\
         \x20   print(seen.len())\n\
+        }\n\
         main()\n",
     );
 }
@@ -568,13 +572,13 @@ fn empty_struct_with_valid_hash_ok() {
 #[test]
 fn div_mod_neg_bound_flows() {
     ok(
-        "import Div from std.ops\nfn d[T: Div](a: T, b: T) -> T:\n    return a / b\nfn main():\n    print(d(7, 2))\nmain()\n",
+        "import Div from std.ops\nfn d[T: Div](a: T, b: T) -> T {\n    return a / b\n}\nfn main() {\n    print(d(7, 2))\n}\nmain()\n",
     );
     ok(
-        "import Mod from std.ops\nfn m[T: Mod](a: T, b: T) -> T:\n    return a % b\nfn main():\n    print(m(7, 2))\nmain()\n",
+        "import Mod from std.ops\nfn m[T: Mod](a: T, b: T) -> T {\n    return a % b\n}\nfn main() {\n    print(m(7, 2))\n}\nmain()\n",
     );
     ok(
-        "import Neg from std.ops\nfn n[T: Neg](a: T) -> T:\n    return -a\nfn main():\n    print(n(5))\nmain()\n",
+        "import Neg from std.ops\nfn n[T: Neg](a: T) -> T {\n    return -a\n}\nfn main() {\n    print(n(5))\n}\nmain()\n",
     );
 }
 
@@ -582,12 +586,12 @@ fn div_mod_neg_bound_flows() {
 /// missing div (error mentions div).
 #[test]
 fn arithmetic_bundle_accepts_and_rejects() {
-    let prelude = "import Arithmetic, Add, Sub, Mul, Div from std.ops\nstruct V(Add, Sub, Mul, Div):\n    n: int\n    fn add(self, other: V) -> V:\n        return V(self.n + other.n)\n    fn sub(self, other: V) -> V:\n        return V(self.n - other.n)\n    fn mul(self, other: V) -> V:\n        return V(self.n * other.n)\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n";
+    let prelude = "import Arithmetic, Add, Sub, Mul, Div from std.ops\nstruct V(Add, Sub, Mul, Div) {\n    n: int\n    fn add(self, other: V) -> V {\n        return V(self.n + other.n)\n    }\n    fn sub(self, other: V) -> V {\n        return V(self.n - other.n)\n    }\n    fn mul(self, other: V) -> V {\n        return V(self.n * other.n)\n    }\n    fn div(self, other: V) -> V {\n        return V(self.n / other.n)\n    }\n}\n";
     ok(&format!(
-        "{prelude}fn calc[T: Arithmetic](a: T, b: T) -> T:\n    return a + b - a * b\nfn main():\n    print(calc(V(6), V(2)).n)\nmain()\n"
+        "{prelude}fn calc[T: Arithmetic](a: T, b: T) -> T {{\n    return a + b - a * b\n}}\nfn main() {{\n    print(calc(V(6), V(2)).n)\n}}\nmain()\n"
     ));
     // A struct lacking div fails an Arithmetic bound, mentioning div.
-    let no_div = "import Arithmetic, Add, Sub, Mul from std.ops\nstruct W(Add, Sub, Mul):\n    n: int\n    fn add(self, other: W) -> W:\n        return W(self.n + other.n)\n    fn sub(self, other: W) -> W:\n        return W(self.n - other.n)\n    fn mul(self, other: W) -> W:\n        return W(self.n * other.n)\nfn calc[T: Arithmetic](a: T, b: T) -> T:\n    return a + b\nfn main():\n    print(calc(W(1), W(2)).n)\nmain()\n";
+    let no_div = "import Arithmetic, Add, Sub, Mul from std.ops\nstruct W(Add, Sub, Mul) {\n    n: int\n    fn add(self, other: W) -> W {\n        return W(self.n + other.n)\n    }\n    fn sub(self, other: W) -> W {\n        return W(self.n - other.n)\n    }\n    fn mul(self, other: W) -> W {\n        return W(self.n * other.n)\n    }\n}\nfn calc[T: Arithmetic](a: T, b: T) -> T {\n    return a + b\n}\nfn main() {\n    print(calc(W(1), W(2)).n)\n}\nmain()\n";
     rejects(no_div, "Div");
 }
 
@@ -595,7 +599,7 @@ fn arithmetic_bundle_accepts_and_rejects() {
 #[test]
 fn arithmetic_body_uses_ops() {
     ok(
-        "import Arithmetic from std.ops\nfn f[T: Arithmetic](a: T, b: T) -> T:\n    return ((a + b) - (a * b)) / a\nfn main():\n    print(f(8, 2))\nmain()\n",
+        "import Arithmetic from std.ops\nfn f[T: Arithmetic](a: T, b: T) -> T {\n    return ((a + b) - (a * b)) / a\n}\nfn main() {\n    print(f(8, 2))\n}\nmain()\n",
     );
 }
 
@@ -603,7 +607,7 @@ fn arithmetic_body_uses_ops() {
 #[test]
 fn user_protocol_embeds_arithmetic_and_own_methods() {
     ok(
-        "import Arithmetic, Add, Sub, Mul, Div from std.ops\nprotocol Field(Arithmetic):\n    fn zero(self) -> Self\nstruct V(Add, Sub, Mul, Div, Field):\n    n: int\n    fn add(self, other: V) -> V:\n        return V(self.n + other.n)\n    fn sub(self, other: V) -> V:\n        return V(self.n - other.n)\n    fn mul(self, other: V) -> V:\n        return V(self.n * other.n)\n    fn div(self, other: V) -> V:\n        return V(self.n / other.n)\n    fn zero(self) -> V:\n        return V(0)\nfn g[T: Field](a: T, b: T) -> T:\n    return a / b\nfn main():\n    print(g(V(9), V(3)).n)\nmain()\n",
+        "import Arithmetic, Add, Sub, Mul, Div from std.ops\nprotocol Field(Arithmetic) {\n    fn zero(self) -> Self\n}\nstruct V(Add, Sub, Mul, Div, Field) {\n    n: int\n    fn add(self, other: V) -> V {\n        return V(self.n + other.n)\n    }\n    fn sub(self, other: V) -> V {\n        return V(self.n - other.n)\n    }\n    fn mul(self, other: V) -> V {\n        return V(self.n * other.n)\n    }\n    fn div(self, other: V) -> V {\n        return V(self.n / other.n)\n    }\n    fn zero(self) -> V {\n        return V(0)\n    }\n}\nfn g[T: Field](a: T, b: T) -> T {\n    return a / b\n}\nfn main() {\n    print(g(V(9), V(3)).n)\n}\nmain()\n",
     );
 }
 
@@ -617,7 +621,7 @@ fn embed_diamond_dedup_ok() {
 #[test]
 fn own_fn_vs_embed_collision_errors() {
     rejects(
-        "import Add from std.ops\nprotocol P(Add):\n    fn add(self, other: Self) -> Self\n",
+        "import Add from std.ops\nprotocol P(Add) {\n    fn add(self, other: Self) -> Self\n}\n",
         "conflicts with embedded",
     );
 }
@@ -626,7 +630,7 @@ fn own_fn_vs_embed_collision_errors() {
 #[test]
 fn embed_sig_conflict_errors() {
     rejects(
-        "protocol P1:\n    fn m(self) -> int\nprotocol P2:\n    fn m(self, o: Self) -> int\nprotocol Q(P1, P2)\n",
+        "protocol P1 {\n    fn m(self) -> int\n}\nprotocol P2 {\n    fn m(self, o: Self) -> int\n}\nprotocol Q(P1, P2)\n",
         "conflicting signature",
     );
 }
@@ -650,7 +654,7 @@ fn embed_cycle_errors() {
 #[test]
 fn embedded_method_callable_through_interface_value() {
     ok(
-        "protocol Named:\n    fn name(self) -> str\nprotocol Person(Named):\n    fn age(self) -> int\nstruct Dev(Named, Person):\n    n: str\n    a: int\n    fn name(self) -> str:\n        return self.n\n    fn age(self) -> int:\n        return self.a\nfn show(p: Person) -> str:\n    return p.name()\nfn main():\n    print(show(Dev(\"ada\", 36)))\nmain()\n",
+        "protocol Named {\n    fn name(self) -> str\n}\nprotocol Person(Named) {\n    fn age(self) -> int\n}\nstruct Dev(Named, Person) {\n    n: str\n    a: int\n    fn name(self) -> str {\n        return self.n\n    }\n    fn age(self) -> int {\n        return self.a\n    }\n}\nfn show(p: Person) -> str {\n    return p.name()\n}\nfn main() {\n    print(show(Dev(\"ada\", 36)))\n}\nmain()\n",
     );
 }
 
@@ -658,7 +662,7 @@ fn embedded_method_callable_through_interface_value() {
 #[test]
 fn embedded_method_callable_through_bound() {
     ok(
-        "protocol Named:\n    fn name(self) -> str\nprotocol Person(Named):\n    fn age(self) -> int\nstruct Dev(Named, Person):\n    n: str\n    a: int\n    fn name(self) -> str:\n        return self.n\n    fn age(self) -> int:\n        return self.a\nfn show[T: Person](p: T) -> str:\n    return p.name()\nfn main():\n    print(show(Dev(\"ada\", 36)))\nmain()\n",
+        "protocol Named {\n    fn name(self) -> str\n}\nprotocol Person(Named) {\n    fn age(self) -> int\n}\nstruct Dev(Named, Person) {\n    n: str\n    a: int\n    fn name(self) -> str {\n        return self.n\n    }\n    fn age(self) -> int {\n        return self.a\n    }\n}\nfn show[T: Person](p: T) -> str {\n    return p.name()\n}\nfn main() {\n    print(show(Dev(\"ada\", 36)))\n}\nmain()\n",
     );
 }
 
@@ -666,7 +670,7 @@ fn embedded_method_callable_through_bound() {
 #[test]
 fn unembedded_method_still_rejected_on_interface_value() {
     rejects(
-        "protocol Named:\n    fn name(self) -> str\nprotocol Person(Named)\nfn f(p: Person) -> str:\n    return p.nope()\n",
+        "protocol Named {\n    fn name(self) -> str\n}\nprotocol Person(Named)\nfn f(p: Person) -> str {\n    return p.nope()\n}\n",
         "has no method 'nope'",
     );
 }
@@ -676,7 +680,7 @@ fn unembedded_method_still_rejected_on_interface_value() {
 #[test]
 fn protocol_value_satisfies_its_embedded_protocol() {
     ok(
-        "protocol Named:\n    fn name(self) -> str\nprotocol Person(Named):\n    fn age(self) -> int\nstruct Dev(Named, Person):\n    n: str\n    a: int\n    fn name(self) -> str:\n        return self.n\n    fn age(self) -> int:\n        return self.a\nfn only_named(n: Named) -> str:\n    return n.name()\nfn take(p: Person) -> str:\n    return only_named(p)\nfn main():\n    print(take(Dev(\"ada\", 36)))\nmain()\n",
+        "protocol Named {\n    fn name(self) -> str\n}\nprotocol Person(Named) {\n    fn age(self) -> int\n}\nstruct Dev(Named, Person) {\n    n: str\n    a: int\n    fn name(self) -> str {\n        return self.n\n    }\n    fn age(self) -> int {\n        return self.a\n    }\n}\nfn only_named(n: Named) -> str {\n    return n.name()\n}\nfn take(p: Person) -> str {\n    return only_named(p)\n}\nfn main() {\n    print(take(Dev(\"ada\", 36)))\n}\nmain()\n",
     );
 }
 
@@ -684,7 +688,7 @@ fn protocol_value_satisfies_its_embedded_protocol() {
 #[test]
 fn protocol_value_does_not_satisfy_an_unrelated_protocol() {
     rejects(
-        "protocol Named:\n    fn name(self) -> str\nprotocol Other:\n    fn zzz(self) -> int\nprotocol Person(Named)\nfn g(o: Other) -> int:\n    return o.zzz()\nfn f(p: Person) -> int:\n    return g(p)\n",
+        "protocol Named {\n    fn name(self) -> str\n}\nprotocol Other {\n    fn zzz(self) -> int\n}\nprotocol Person(Named)\nfn g(o: Other) -> int {\n    return o.zzz()\n}\nfn f(p: Person) -> int {\n    return g(p)\n}\n",
         "expected Other, found Person",
     );
 }
@@ -693,7 +697,7 @@ fn protocol_value_does_not_satisfy_an_unrelated_protocol() {
 #[test]
 fn protocol_value_arg_invariance_survives_embed_widening() {
     rejects(
-        "protocol Box2[T]:\n    fn get(self, i: int) -> T\nfn want(c: Box2[int]) -> int:\n    return c.get(0)\nfn f(c: Box2[str]) -> int:\n    return want(c)\n",
+        "protocol Box2[T] {\n    fn get(self, i: int) -> T\n}\nfn want(c: Box2[int]) -> int {\n    return c.get(0)\n}\nfn f(c: Box2[str]) -> int {\n    return want(c)\n}\n",
         "expected Box2[int], found Box2[str]",
     );
 }
@@ -702,7 +706,7 @@ fn protocol_value_arg_invariance_survives_embed_widening() {
 #[test]
 fn ordering_through_embedded_comparable_bound() {
     ok(
-        "import Comparable, Eq from std.cmp\nprotocol Ord2(Comparable):\n    fn tag(self) -> str\nstruct N(Comparable, Eq, Ord2):\n    v: int\n    fn compare(self, other: N) -> int:\n        return self.v - other.v\n    fn eq(self, other: N) -> bool:\n        return self.v == other.v\n    fn tag(self) -> str:\n        return \"n\"\nfn lt[T: Ord2](a: T, b: T) -> bool:\n    return a < b\nfn main():\n    print(lt(N(1), N(2)))\nmain()\n",
+        "import Comparable, Eq from std.cmp\nprotocol Ord2(Comparable) {\n    fn tag(self) -> str\n}\nstruct N(Comparable, Eq, Ord2) {\n    v: int\n    fn compare(self, other: N) -> int {\n        return self.v - other.v\n    }\n    fn eq(self, other: N) -> bool {\n        return self.v == other.v\n    }\n    fn tag(self) -> str {\n        return \"n\"\n    }\n}\nfn lt[T: Ord2](a: T, b: T) -> bool {\n    return a < b\n}\nfn main() {\n    print(lt(N(1), N(2)))\n}\nmain()\n",
     );
 }
 
@@ -710,7 +714,7 @@ fn ordering_through_embedded_comparable_bound() {
 #[test]
 fn membership_through_embedded_contains_bound() {
     ok(
-        "import Contains from std.ops\nprotocol Bag(Contains[int]):\n    fn tag(self) -> str\nstruct B(Contains[int], Bag):\n    xs: List[int]\n    fn contains(self, item: int) -> bool:\n        return item in self.xs\n    fn tag(self) -> str:\n        return \"b\"\nfn has[T: Bag](b: T, x: int) -> bool:\n    return x in b\nfn main():\n    print(has(B([1, 2]), 2))\nmain()\n",
+        "import Contains from std.ops\nprotocol Bag(Contains[int]) {\n    fn tag(self) -> str\n}\nstruct B(Contains[int], Bag) {\n    xs: List[int]\n    fn contains(self, item: int) -> bool {\n        return item in self.xs\n    }\n    fn tag(self) -> str {\n        return \"b\"\n    }\n}\nfn has[T: Bag](b: T, x: int) -> bool {\n    return x in b\n}\nfn main() {\n    print(has(B([1, 2]), 2))\n}\nmain()\n",
     );
 }
 
@@ -720,16 +724,16 @@ fn membership_through_embedded_contains_bound() {
 #[test]
 fn parameterized_embed_substitutes_its_arg_into_the_item_type() {
     ok(
-        "import Contains from std.ops\nprotocol Bag[T](Contains[T])\nfn has(b: Bag[int]) -> bool:\n    return 3 in b\n",
+        "import Contains from std.ops\nprotocol Bag[T](Contains[T])\nfn has(b: Bag[int]) -> bool {\n    return 3 in b\n}\n",
     );
     rejects(
-        "import Contains from std.ops\nprotocol Bag[T](Contains[T])\nfn has(b: Bag[int]) -> bool:\n    return \"x\" in b\n",
+        "import Contains from std.ops\nprotocol Bag[T](Contains[T])\nfn has(b: Bag[int]) -> bool {\n    return \"x\" in b\n}\n",
         "cannot test membership of str in Bag[int]",
     );
     // …and the same through a bound, where the ambient scope is the caller's params, not the
     // protocol's — the seam that made the arg resolve to the wrong `T` entirely.
     rejects(
-        "import Contains from std.ops\nprotocol Bag[T](Contains[T])\nfn has[C: Bag[int]](b: C) -> bool:\n    return \"x\" in b\n",
+        "import Contains from std.ops\nprotocol Bag[T](Contains[T])\nfn has[C: Bag[int]](b: C) -> bool {\n    return \"x\" in b\n}\n",
         "cannot test membership of str in C",
     );
 }
@@ -749,22 +753,22 @@ fn parameterized_embed_substitutes_its_arg_into_the_item_type() {
 #[test]
 fn operator_rejected_on_a_protocol_existential_pair() {
     rejects(
-        "protocol Vecish:\n    fn add(self, other: Self) -> Self\nstruct V(Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn plus(a: Vecish, b: Vecish) -> Vecish:\n    return a + b\n",
+        "protocol Vecish {\n    fn add(self, other: Self) -> Self\n}\nstruct V(Vecish) {\n    x: int\n    fn add(self, other: V) -> V {\n        return V(self.x + other.x)\n    }\n}\nfn plus(a: Vecish, b: Vecish) -> Vecish {\n    return a + b\n}\n",
         "cannot apply + to Vecish and Vecish",
     );
     // The builtin operator protocol used directly as the annotation is the same case…
     rejects(
-        "import Add from std.ops\nstruct V(Add):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn plus(a: Add, b: Add) -> Add:\n    return a + b\n",
+        "import Add from std.ops\nstruct V(Add) {\n    x: int\n    fn add(self, other: V) -> V {\n        return V(self.x + other.x)\n    }\n}\nfn plus(a: Add, b: Add) -> Add {\n    return a + b\n}\n",
         "cannot apply + to Add and Add",
     );
     // …and so is reaching it through an EMBED.
     rejects(
-        "import Add from std.ops\nprotocol Vecish(Add):\n    fn tag(self) -> str\nstruct V(Add, Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn plus(a: Vecish, b: Vecish) -> Vecish:\n    return a + b\n",
+        "import Add from std.ops\nprotocol Vecish(Add) {\n    fn tag(self) -> str\n}\nstruct V(Add, Vecish) {\n    x: int\n    fn add(self, other: V) -> V {\n        return V(self.x + other.x)\n    }\n    fn tag(self) -> str {\n        return \"v\"\n    }\n}\nfn plus(a: Vecish, b: Vecish) -> Vecish {\n    return a + b\n}\n",
         "cannot apply + to Vecish and Vecish",
     );
     // `<` through an embedded `Comparable` is the same shape (`compare(self, o: Self)`).
     rejects(
-        "import Comparable from std.cmp\nprotocol Ord2(Comparable):\n    fn tag(self) -> str\nfn lt(a: Ord2, b: Ord2) -> bool:\n    return a < b\n",
+        "import Comparable from std.cmp\nprotocol Ord2(Comparable) {\n    fn tag(self) -> str\n}\nfn lt(a: Ord2, b: Ord2) -> bool {\n    return a < b\n}\n",
         "cannot compare Ord2 and Ord2",
     );
 }
@@ -774,7 +778,7 @@ fn operator_rejected_on_a_protocol_existential_pair() {
 #[test]
 fn the_generic_bound_spelling_of_an_operator_over_a_protocol_is_accepted() {
     ok(
-        "import Add from std.ops\nprotocol Vecish(Add):\n    fn tag(self) -> str\nstruct V(Add, Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn plus[T: Vecish](a: T, b: T) -> T:\n    return a + b\nfn main():\n    print(plus(V(1), V(2)).tag())\nmain()\n",
+        "import Add from std.ops\nprotocol Vecish(Add) {\n    fn tag(self) -> str\n}\nstruct V(Add, Vecish) {\n    x: int\n    fn add(self, other: V) -> V {\n        return V(self.x + other.x)\n    }\n    fn tag(self) -> str {\n        return \"v\"\n    }\n}\nfn plus[T: Vecish](a: T, b: T) -> T {\n    return a + b\n}\nfn main() {\n    print(plus(V(1), V(2)).tag())\n}\nmain()\n",
     );
 }
 
@@ -783,7 +787,7 @@ fn the_generic_bound_spelling_of_an_operator_over_a_protocol_is_accepted() {
 #[test]
 fn self_typed_method_rejected_on_a_protocol_existential() {
     rejects(
-        "protocol Vecish:\n    fn add(self, other: Self) -> Self\nstruct V(Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\nfn plus(a: Vecish, b: Vecish) -> Vecish:\n    return a.add(b)\n",
+        "protocol Vecish {\n    fn add(self, other: Self) -> Self\n}\nstruct V(Vecish) {\n    x: int\n    fn add(self, other: V) -> V {\n        return V(self.x + other.x)\n    }\n}\nfn plus(a: Vecish, b: Vecish) -> Vecish {\n    return a.add(b)\n}\n",
         "not callable through the protocol value Vecish",
     );
 }
@@ -793,17 +797,17 @@ fn self_typed_method_rejected_on_a_protocol_existential() {
 /// by `main`), in the named entry `main` itself, and in the `check` entry `<main>`.
 #[test]
 fn messages_name_no_type_key() {
-    let decls = "protocol Pr:\n    fn add(self, other: Self) -> Self\nprotocol Gp[T]:\n    fn get(self) -> T\nstruct N:\n    x: int\nenum E:\n    A\n    B(int)\n";
+    let decls = "protocol Pr {\n    fn add(self, other: Self) -> Self\n}\nprotocol Gp[T] {\n    fn get(self) -> T\n}\nstruct N {\n    x: int\n}\nenum E {\n    A\n    B(int)\n}\n";
     let cells = [
-        "fn f(a: Pr, b: Pr) -> Pr:\n    return a.add(b)\n",
-        "fn f(a: Pr):\n    a.nope()\n",
-        "fn f(a: Gp[int]):\n    a.nope()\n",
-        "fn f(a: N):\n    a.nope()\n",
-        "fn f(a: E):\n    a.nope()\n",
+        "fn f(a: Pr, b: Pr) -> Pr {\n    return a.add(b)\n}\n",
+        "fn f(a: Pr) {\n    a.nope()\n}\n",
+        "fn f(a: Gp[int]) {\n    a.nope()\n}\n",
+        "fn f(a: N) {\n    a.nope()\n}\n",
+        "fn f(a: E) {\n    a.nope()\n}\n",
         "x := E.C\n",
-        "fn f(a: Pr):\n    pass\nf(N(1))\n",
+        "fn f(a: Pr) {}\nf(N(1))\n",
         "x: E = N(1)\n",
-        "fn f(a: Gp[int]):\n    x: Gp[str] = a\n    print(x)\n",
+        "fn f(a: Gp[int]) {\n    x: Gp[str] = a\n    print(x)\n}\n",
     ];
     let mut failed = Vec::new();
     for body in cells {
@@ -835,24 +839,24 @@ fn messages_name_no_type_key() {
 /// protocol's OWN or arrives through an EMBED, and whichever protocol the bound names.
 #[test]
 fn a_self_parameterized_protocol_value_cannot_witness_a_type_param() {
-    let v = "import Add from std.ops\nprotocol Vecish(Add):\n    fn tag(self) -> str\nstruct V(Add, Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\n";
+    let v = "import Add from std.ops\nprotocol Vecish(Add) {\n    fn tag(self) -> str\n}\nstruct V(Add, Vecish) {\n    x: int\n    fn add(self, other: V) -> V {\n        return V(self.x + other.x)\n    }\n    fn tag(self) -> str {\n        return \"v\"\n    }\n}\n";
     // `Self` via an EMBED — the spelling an own-methods-only guard misses.
     rejects(
         &format!(
-            "import Add from std.ops\n{v}fn sum2[T: Add](a: T, b: T) -> T:\n    return a + b\nfn f(a: Vecish, b: Vecish) -> Vecish:\n    return sum2(a, b)\n"
+            "import Add from std.ops\n{v}fn sum2[T: Add](a: T, b: T) -> T {{\n    return a + b\n}}\nfn f(a: Vecish, b: Vecish) -> Vecish {{\n    return sum2(a, b)\n}}\n"
         ),
         "cannot use the protocol value Vecish as type parameter 'T'",
     );
     // …and when the bound names the embedding protocol itself.
     rejects(
         &format!(
-            "{v}fn sum2[T: Vecish](a: T, b: T) -> T:\n    return a + b\nfn f(a: Vecish, b: Vecish) -> Vecish:\n    return sum2(a, b)\n"
+            "{v}fn sum2[T: Vecish](a: T, b: T) -> T {{\n    return a + b\n}}\nfn f(a: Vecish, b: Vecish) -> Vecish {{\n    return sum2(a, b)\n}}\n"
         ),
         "cannot use the protocol value Vecish as type parameter 'T'",
     );
     // `Self` declared directly on the protocol is the same rejection.
     rejects(
-        "protocol Vecish:\n    fn add(self, other: Self) -> Self\nfn sum2[T: Vecish](a: T, b: T) -> T:\n    return a.add(b)\nfn f(a: Vecish, b: Vecish) -> Vecish:\n    return sum2(a, b)\n",
+        "protocol Vecish {\n    fn add(self, other: Self) -> Self\n}\nfn sum2[T: Vecish](a: T, b: T) -> T {\n    return a.add(b)\n}\nfn f(a: Vecish, b: Vecish) -> Vecish {\n    return sum2(a, b)\n}\n",
         "cannot use the protocol value Vecish as type parameter 'T'",
     );
 }
@@ -864,12 +868,12 @@ fn a_self_parameterized_protocol_value_cannot_witness_a_type_param() {
 #[test]
 fn a_self_parameterized_protocol_value_still_passes_to_its_own_annotation() {
     ok(
-        "protocol Vecish:\n    fn add(self, other: Self) -> Self\n    fn tag(self) -> str\nstruct V(Vecish):\n    x: int\n    fn add(self, other: V) -> V:\n        return V(self.x + other.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn takes(p: Vecish) -> str:\n    return p.tag()\nfn forward(p: Vecish) -> str:\n    return takes(p)\nfn main():\n    a: Vecish = V(1)\n    print(takes(a))\n    print(forward(a))\nmain()\n",
+        "protocol Vecish {\n    fn add(self, other: Self) -> Self\n    fn tag(self) -> str\n}\nstruct V(Vecish) {\n    x: int\n    fn add(self, other: V) -> V {\n        return V(self.x + other.x)\n    }\n    fn tag(self) -> str {\n        return \"v\"\n    }\n}\nfn takes(p: Vecish) -> str {\n    return p.tag()\n}\nfn forward(p: Vecish) -> str {\n    return takes(p)\n}\nfn main() {\n    a: Vecish = V(1)\n    print(takes(a))\n    print(forward(a))\n}\nmain()\n",
     );
     // …and it still satisfies a protocol it EMBEDS (the interface-to-interface case), which also
     // routes through `satisfies_args_d` and so would have been collateral of the same misplacement.
     ok(
-        "import Add from std.ops\nprotocol Named:\n    fn name(self) -> str\nprotocol Person(Named):\n    fn add(self, other: Self) -> Self\nstruct Dev(Named, Person, Add):\n    n: str\n    fn name(self) -> str:\n        return self.n\n    fn add(self, other: Dev) -> Dev:\n        return self\nfn only_named(n: Named) -> str:\n    return n.name()\nfn take(p: Person) -> str:\n    return only_named(p)\nfn main():\n    print(take(Dev(\"ada\")))\nmain()\n",
+        "import Add from std.ops\nprotocol Named {\n    fn name(self) -> str\n}\nprotocol Person(Named) {\n    fn add(self, other: Self) -> Self\n}\nstruct Dev(Named, Person, Add) {\n    n: str\n    fn name(self) -> str {\n        return self.n\n    }\n    fn add(self, other: Dev) -> Dev {\n        return self\n    }\n}\nfn only_named(n: Named) -> str {\n    return n.name()\n}\nfn take(p: Person) -> str {\n    return only_named(p)\n}\nfn main() {\n    print(take(Dev(\"ada\")))\n}\nmain()\n",
     );
 }
 
@@ -877,7 +881,7 @@ fn a_self_parameterized_protocol_value_still_passes_to_its_own_annotation() {
 #[test]
 fn operator_rejects_mismatched_protocol_operands() {
     rejects(
-        "protocol Vecish:\n    fn add(self, other: Self) -> Self\nprotocol Other:\n    fn add(self, other: Self) -> Self\nfn plus(a: Vecish, b: Other) -> Vecish:\n    return a + b\n",
+        "protocol Vecish {\n    fn add(self, other: Self) -> Self\n}\nprotocol Other {\n    fn add(self, other: Self) -> Self\n}\nfn plus(a: Vecish, b: Other) -> Vecish {\n    return a + b\n}\n",
         "cannot apply + to Vecish and Other",
     );
 }
@@ -888,7 +892,7 @@ fn operator_rejects_mismatched_protocol_operands() {
 #[test]
 fn self_in_return_position_stays_callable_on_an_existential() {
     ok(
-        "protocol Negish:\n    fn neg(self) -> Self\n    fn tag(self) -> str\nstruct V(Negish):\n    x: int\n    fn neg(self) -> V:\n        return V(-self.x)\n    fn tag(self) -> str:\n        return \"v\"\nfn flip(a: Negish) -> Negish:\n    return a.neg()\nfn main():\n    print(flip(V(1)).tag())\nmain()\n",
+        "protocol Negish {\n    fn neg(self) -> Self\n    fn tag(self) -> str\n}\nstruct V(Negish) {\n    x: int\n    fn neg(self) -> V {\n        return V(-self.x)\n    }\n    fn tag(self) -> str {\n        return \"v\"\n    }\n}\nfn flip(a: Negish) -> Negish {\n    return a.neg()\n}\nfn main() {\n    print(flip(V(1)).tag())\n}\nmain()\n",
     );
 }
 
@@ -901,7 +905,7 @@ fn self_in_return_position_stays_callable_on_an_existential() {
 fn a_branching_embed_graph_terminates() {
     // On a method MISS through a cyclic graph.
     rejects(
-        "protocol A(B, C)\nprotocol B(A, C)\nprotocol C(A, B)\nfn f(x: A) -> int:\n    return x.nope()\n",
+        "protocol A(B, C)\nprotocol B(A, C)\nprotocol C(A, B)\nfn f(x: A) -> int {\n    return x.nope()\n}\n",
         "cyclic",
     );
     // On a legal, ACYCLIC, shared DAG — `Pi: P(i+1), P(i+2)`. Declaration alone hung `check` (and
@@ -915,12 +919,12 @@ fn a_branching_embed_graph_terminates() {
             .map(|p| format!("P{p}"))
             .collect();
         if parents.is_empty() {
-            src.push_str(&format!("protocol P{i}:\n    fn m{i}(self) -> int\n"));
+            src.push_str(&format!("protocol P{i} {{\n    fn m{i}(self) -> int\n}}\n"));
         } else {
             src.push_str(&format!("protocol P{i}({})\n", parents.join(", ")));
         }
     }
-    src.push_str("fn g[T: P0](t: T) -> int:\n    return 1\n");
+    src.push_str("fn g[T: P0](t: T) -> int {\n    return 1\n}\n");
     ok(&src);
 }
 
@@ -931,7 +935,7 @@ fn a_branching_embed_graph_terminates() {
 #[test]
 fn an_unknown_type_in_an_embed_arg_is_rejected() {
     rejects(
-        "import Contains from std.ops\nprotocol Bag(Contains[T])\nstruct B:\n    n: int\n    fn contains(self, item: int) -> bool:\n        return item + self.n > 0\nfn has(b: Bag) -> bool:\n    return \"oops\" in b\n",
+        "import Contains from std.ops\nprotocol Bag(Contains[T])\nstruct B {\n    n: int\n    fn contains(self, item: int) -> bool {\n        return item + self.n > 0\n    }\n}\nfn has(b: Bag) -> bool {\n    return \"oops\" in b\n}\n",
         "unknown type 'T' in the type argument",
     );
     ok("import Contains from std.ops\nprotocol Bag(Contains[int])\n");
@@ -942,12 +946,12 @@ fn an_unknown_type_in_an_embed_arg_is_rejected() {
 /// `o.index(0)` yielded the protocol.
 #[test]
 fn self_returning_operator_method_widens_through_the_operator_spelling() {
-    let src = "protocol Boxy:\n    fn index(self, k: int) -> Self\n    fn tag(self) -> str\nstruct S:\n    x: int\n    fn index(self, k: int) -> S:\n        return self\n    fn tag(self) -> str:\n        return \"s\"\n";
+    let src = "protocol Boxy {\n    fn index(self, k: int) -> Self\n    fn tag(self) -> str\n}\nstruct S {\n    x: int\n    fn index(self, k: int) -> S {\n        return self\n    }\n    fn tag(self) -> str {\n        return \"s\"\n    }\n}\n";
     ok(&format!(
-        "{src}fn read(o: Boxy) -> str:\n    return o[0].tag()\n"
+        "{src}fn read(o: Boxy) -> str {{\n    return o[0].tag()\n}}\n"
     ));
     ok(&format!(
-        "{src}fn read(o: Boxy) -> str:\n    return o.index(0).tag()\n"
+        "{src}fn read(o: Boxy) -> str {{\n    return o.index(0).tag()\n}}\n"
     ));
 }
 
@@ -957,10 +961,10 @@ fn self_returning_operator_method_widens_through_the_operator_spelling() {
 #[test]
 fn a_type_param_nested_in_an_embed_arg_is_substituted() {
     ok(
-        "import Contains from std.ops\nprotocol Bag[T](Contains[List[T]])\nfn has(b: Bag[int]) -> bool:\n    return [1] in b\n",
+        "import Contains from std.ops\nprotocol Bag[T](Contains[List[T]])\nfn has(b: Bag[int]) -> bool {\n    return [1] in b\n}\n",
     );
     rejects(
-        "import Contains from std.ops\nprotocol Bag[T](Contains[List[T]])\nfn has(b: Bag[int]) -> bool:\n    return [\"x\"] in b\n",
+        "import Contains from std.ops\nprotocol Bag[T](Contains[List[T]])\nfn has(b: Bag[int]) -> bool {\n    return [\"x\"] in b\n}\n",
         "cannot test membership of List[str]",
     );
 }
@@ -970,7 +974,7 @@ fn a_type_param_nested_in_an_embed_arg_is_substituted() {
 #[test]
 fn unary_neg_on_a_protocol_existential() {
     ok(
-        "import Neg from std.ops\nprotocol Negish(Neg):\n    fn tag(self) -> int\nstruct V(Neg, Negish):\n    x: int\n    fn neg(self) -> V:\n        return V(-self.x)\n    fn tag(self) -> int:\n        return 0\nfn flip(a: Negish) -> Negish:\n    return -a\nfn main():\n    print(flip(V(1)))\nmain()\n",
+        "import Neg from std.ops\nprotocol Negish(Neg) {\n    fn tag(self) -> int\n}\nstruct V(Neg, Negish) {\n    x: int\n    fn neg(self) -> V {\n        return V(-self.x)\n    }\n    fn tag(self) -> int {\n        return 0\n    }\n}\nfn flip(a: Negish) -> Negish {\n    return -a\n}\nfn main() {\n    print(flip(V(1)))\n}\nmain()\n",
     );
 }
 
@@ -978,14 +982,14 @@ fn unary_neg_on_a_protocol_existential() {
 #[test]
 fn index_and_slice_on_a_protocol_existential() {
     ok(
-        "import Index from std.ops\nstruct S(Index[int, int]):\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\nfn read(o: Index[int, int]) -> int:\n    return o[0]\nfn main():\n    print(read(S([7])))\nmain()\n",
+        "import Index from std.ops\nstruct S(Index[int, int]) {\n    xs: List[int]\n    fn index(self, k: int) -> int {\n        return self.xs[k]\n    }\n}\nfn read(o: Index[int, int]) -> int {\n    return o[0]\n}\nfn main() {\n    print(read(S([7])))\n}\nmain()\n",
     );
     ok(
-        "import Slice from std.ops\nstruct S(Slice[List[int]]):\n    xs: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        return self.xs\nfn cut(o: Slice[List[int]]) -> List[int]:\n    return o[0..1]\nfn main():\n    print(cut(S([7])))\nmain()\n",
+        "import Slice from std.ops\nstruct S(Slice[List[int]]) {\n    xs: List[int]\n    fn slice(self, r: Range) -> List[int] {\n        return self.xs\n    }\n}\nfn cut(o: Slice[List[int]]) -> List[int] {\n    return o[0..1]\n}\nfn main() {\n    print(cut(S([7])))\n}\nmain()\n",
     );
     // The key type still has to match.
     rejects(
-        "import Index from std.ops\nstruct S(Index[int, int]):\n    xs: List[int]\n    fn index(self, k: int) -> int:\n        return self.xs[k]\nfn read(o: Index[int, int]) -> int:\n    return o[\"a\"]\n",
+        "import Index from std.ops\nstruct S(Index[int, int]) {\n    xs: List[int]\n    fn index(self, k: int) -> int {\n        return self.xs[k]\n    }\n}\nfn read(o: Index[int, int]) -> int {\n    return o[\"a\"]\n}\n",
         "index must be int, found str",
     );
 }
@@ -1143,11 +1147,11 @@ fn native_fn_in_user_protocol_rejected() {
     // Retired everywhere, std included: a protocol line is only `fn` (a required method or a
     // bodied default), so `native` fails at the parser.
     parse_rejects(
-        "protocol P:\n    native fn f(self)\n",
+        "protocol P {\n    native fn f(self)\n}\n",
         "a protocol body holds only `fn` signatures",
     );
     parse_rejects(
-        "protocol P:\n    fn g(self) -> int\n    native fn f(self) -> int\n",
+        "protocol P {\n    fn g(self) -> int\n    native fn f(self) -> int\n}\n",
         "a protocol body holds only `fn` signatures",
     );
 }
@@ -1157,11 +1161,11 @@ fn native_fn_in_user_protocol_rejected() {
 #[test]
 fn native_struct_in_user_file_rejected() {
     rejects(
-        "native struct Foo:\n    a: int\n",
+        "native struct Foo {\n    a: int\n}\n",
         "native struct declarations are only allowed in standard-library modules",
     );
     entry_rejects(
-        "native struct Foo:\n    a: int\n",
+        "native struct Foo {\n    a: int\n}\n",
         "native struct declarations are only allowed in standard-library modules",
     );
 }
@@ -1172,11 +1176,11 @@ fn native_struct_in_user_file_rejected() {
 #[test]
 fn native_enum_in_user_file_rejected() {
     rejects(
-        "native enum Foo:\n    A\n    B\n",
+        "native enum Foo {\n    A\n    B\n}\n",
         "native enum declarations are only allowed in standard-library modules",
     );
     entry_rejects(
-        "native enum Foo:\n    A\n    B\n",
+        "native enum Foo {\n    A\n    B\n}\n",
         "native enum declarations are only allowed in standard-library modules",
     );
 }
@@ -1261,22 +1265,22 @@ fn width_ty_is_a_tag_on_its_scalar() {
     // TICKET-262: a width type is legal only in a C signature or a struct field's own type, so a
     // body that writes one anywhere else is a rule-1 error; a struct field and an extern stay clean.
     for body in [
-        "struct P:\n    a: int8\np := P(1)\nq := p.a + 1\n",
-        "extern \"libc.so.6\":\n    fn abs(x: int32) -> int32\nprint(abs(-3) + 1)\n",
+        "struct P {\n    a: int8\n}\np := P(1)\nq := p.a + 1\n",
+        "extern \"libc.so.6\" {\n    fn abs(x: int32) -> int32\n}\nprint(abs(-3) + 1)\n",
     ] {
         let errs = check_entry(&format!("{prefix}{body}"));
         assert!(errs.is_empty(), "{body:?}: {errs:?}");
     }
     for body in [
         "x: int8 = 5\ny: int = x + 1\nb := x < y\ns := \"{x:4d}\"\nt := \"{x}\"\n",
-        "l: List[int8] = [1, 2]\nn: int = l[0] + 1\nfor v in l:\n    n = n + v\n",
+        "l: List[int8] = [1, 2]\nn: int = l[0] + 1\nfor v in l {\n    n = n + v\n}\n",
         "m: Map[uint32, str] = {1: \"a\"}\nprint(m[1])\n",
-        "fn f(x: int8) -> int8:\n    return x\ny := f(3) + 1\n",
+        "fn f(x: int8) -> int8 {\n    return x\n}\ny := f(3) + 1\n",
         "g: float32 = 1.5\nh := g + 1.0\n",
-        "struct Box[T]:\n    v: T\nbx: Box[int8] = Box(1)\nw := bx.v + 1\n",
+        "struct Box[T] {\n    v: T\n}\nbx: Box[int8] = Box(1)\nw := bx.v + 1\n",
         "x: int8 = \"a\"\n",
         "x: int8 = 5\ny := x\ny = \"s\"\n",
-        "protocol A:\n    fn m(self, x: int8) -> None\nprotocol B:\n    fn m(self, x: int) -> None\nprotocol C(A, B)\n",
+        "protocol A {\n    fn m(self, x: int8) -> None\n}\nprotocol B {\n    fn m(self, x: int) -> None\n}\nprotocol C(A, B)\n",
     ] {
         rejects_entry(&format!("{prefix}{body}"), "describes the C boundary only");
     }
@@ -1290,14 +1294,14 @@ fn nested_width_reads_as_its_scalar() {
     let prefix = "import std.ffi\nimport int8, uint8 from std.ffi\n";
     // TICKET-262: only the struct field is a C position; every other body writes a width type under
     // a payload, an optional, a carrier, a tuple or a list, which is a rule-1 error.
-    let body = "struct P:\n    a: int8\n    b: int\np := P(1, 2)\nmatch p:\n    P(1, b): print(b)\n    _: print(0)\n";
+    let body = "struct P {\n    a: int8\n    b: int\n}\np := P(1, 2)\nmatch p {\n    P(1, b): print(b)\n    _: print(0)\n}\n";
     let errs = check_entry(&format!("{prefix}{body}"));
     assert!(errs.is_empty(), "{body:?}: {errs:?}");
     for body in [
-        "enum E:\n    A(int8)\ne := E.A(1)\nmatch e:\n    E.A(1): print(1)\n    E.A(2..5): print(2)\n    E.A(_): print(3)\n",
-        "o: int8? = ?1\nmatch o:\n    ?1: print(1)\n    ?2..5: print(2)\n    _: print(3)\n",
-        "r: int8!str = ?1\nmatch r:\n    ?1: print(1)\n    ?_: print(2)\n    !e: print(e)\n",
-        "t: (int8, int) = (1, 2)\nmatch t:\n    (1, _): print(1)\n    _: print(2)\n",
+        "enum E {\n    A(int8)\n}\ne := E.A(1)\nmatch e {\n    E.A(1): print(1)\n    E.A(2..5): print(2)\n    E.A(_): print(3)\n}\n",
+        "o: int8? = ?1\nmatch o {\n    ?1: print(1)\n    ?2..5: print(2)\n    _: print(3)\n}\n",
+        "r: int8!str = ?1\nmatch r {\n    ?1: print(1)\n    ?_: print(2)\n    !e: print(e)\n}\n",
+        "t: (int8, int) = (1, 2)\nmatch t {\n    (1, _): print(1)\n    _: print(2)\n}\n",
         "l: List[uint8] = [1, 2]\nb := bytes.from_iter(l)\n",
         "l: List[uint8] = [1, 2]\nba := bytearray.from_iter(l)\nba.extend(l)\n",
     ] {
@@ -1305,11 +1309,13 @@ fn nested_width_reads_as_its_scalar() {
     }
     // Must still fail: a non-int literal or a non-int element is still rejected, naming the slot.
     rejects_entry(
-        &format!("{prefix}o: int8? = ?1\nmatch o:\n    ?\"a\": print(1)\n    _: print(2)\n"),
+        &format!("{prefix}o: int8? = ?1\nmatch o {{\n    ?\"a\": print(1)\n    _: print(2)\n}}\n"),
         "describes the C boundary only",
     );
     rejects_entry(
-        &format!("{prefix}o: str? = ?\"a\"\nmatch o:\n    ?1..3: print(1)\n    _: print(2)\n"),
+        &format!(
+            "{prefix}o: str? = ?\"a\"\nmatch o {{\n    ?1..3: print(1)\n    _: print(2)\n}}\n"
+        ),
         "range pattern cannot match a value of type str",
     );
     rejects_entry(
@@ -1337,28 +1343,28 @@ fn ffi_width_constant_grid() {
     // `{w}` is the width, `{k}` the constant. TICKET-262: a width is legal at the C positions only (an
     // extern signature, a struct field's own type), and the constant meets its slot there.
     let c_sites: &[&str] = &[
-        "extern \"libc.so.6\":\n    fn idw(x: {w}) -> {w}\nidw({k})\n",
-        "struct S:\n    f: {w}\ns := S({k})\n",
-        "struct S:\n    f: {w}\ns := S(0)\ns.f = {k}\n",
-        "struct S:\n    f: {w} = {k}\n",
+        "extern \"libc.so.6\" {\n    fn idw(x: {w}) -> {w}\n}\nidw({k})\n",
+        "struct S {\n    f: {w}\n}\ns := S({k})\n",
+        "struct S {\n    f: {w}\n}\ns := S(0)\ns.f = {k}\n",
+        "struct S {\n    f: {w} = {k}\n}\n",
         "ffi.store_{w}(ffi.null(), {k})\n",
     ];
     // Every other position rejects the width type itself, whatever the constant.
     let sites: &[&str] = &[
-        "fn f(x: {w}) -> None:\n    pass\nf({k})\n",
-        "struct S:\n    n: int\n    fn m(self, x: {w}) -> None:\n        pass\ns := S(1)\ns.m({k})\n",
-        "protocol P:\n    fn m(self, x: {w}) -> None\nfn h(q: P) -> None:\n    q.m({k})\n",
-        "protocol P:\n    fn m(self, x: {w}) -> None\nfn g[T: P](t: T) -> None:\n    t.m({k})\n",
-        "enum E:\n    A({w})\ne := E.A({k})\n",
-        "enum G[T]:\n    B({w}, T)\ng := G.B({k}, 1)\n",
+        "fn f(x: {w}) -> None {}\nf({k})\n",
+        "struct S {\n    n: int\n    fn m(self, x: {w}) -> None {}\n}\ns := S(1)\ns.m({k})\n",
+        "protocol P {\n    fn m(self, x: {w}) -> None\n}\nfn h(q: P) -> None {\n    q.m({k})\n}\n",
+        "protocol P {\n    fn m(self, x: {w}) -> None\n}\nfn g[T: P](t: T) -> None {\n    t.m({k})\n}\n",
+        "enum E {\n    A({w})\n}\ne := E.A({k})\n",
+        "enum G[T] {\n    B({w}, T)\n}\ng := G.B({k}, 1)\n",
         "l: List[{w}] = [0]\nl[0] = {k}\n",
         "x: {w} = {k}\n",
         "x: {w} = 0\nx = {k}\n",
-        "fn g(x: {w} = {k}) -> None:\n    pass\n",
-        "fn setg() -> None:\n    G = {k}\nG: {w} = 0\n",
-        "fn r() -> {w}:\n    return {k}\n",
+        "fn g(x: {w} = {k}) -> None {}\n",
+        "fn setg() -> None {\n    G = {k}\n}\nG: {w} = 0\n",
+        "fn r() -> {w} {\n    return {k}\n}\n",
         "fn r() -> {w}: {k}\n",
-        "import Iterator from std.iter\nfn gen() -> Iterator[{w}]:\n    yield {k}\n",
+        "import Iterator from std.iter\nfn gen() -> Iterator[{w}] {\n    yield {k}\n}\n",
         "c := fn() -> {w}: {k}\n",
         "c := fn(x: {w}) -> int: 0\nc({k})\n",
         "l: List[{w}] = [{k}]\n",
@@ -1367,12 +1373,12 @@ fn ffi_width_constant_grid() {
         "t: ({w}, int) = ({k}, 1)\n",
         "o: {w}? = ?({k})\n",
         "r: {w}!str = ?({k})\n",
-        "struct Box[T]:\n    v: T\nb := Box[{w}]({k})\n",
+        "struct Box[T] {\n    v: T\n}\nb := Box[{w}]({k})\n",
         "l := List[{w}].from_iter([{k}])\n",
         "m := Map[str, {w}].from_iter([(\"a\", {k})])\n",
         "c := true\nx: {w} = if c: {k} else: 0\n",
         "c := true\nx: {w} = if c: 0 else: {k}\n",
-        "n := 1\nx: {w} = match n:\n    1: {k}\n    _: 0\n",
+        "n := 1\nx: {w} = match n {\n    1: {k}\n    _: 0\n}\n",
         "o: int? = None\nx: {w} = o ?? {k}\n",
     ];
     // Integer-only: `Set` (a float is not Hashable). A compound operand meets no slot (TICKET-258).
@@ -1461,7 +1467,7 @@ fn ffi_width_constant_grid() {
         ),
         (
             "lib.chz",
-            "import int8 from std.ffi\nstruct S:\n    f: int8\n",
+            "import int8 from std.ffi\nstruct S {\n    f: int8\n}\n",
         ),
     ];
     let errs = check_files(&two);
@@ -1551,11 +1557,11 @@ fn native_enum_option_result_register_as_ordinary_enums() {
 /// the graph path (prelude always-linked), complementing the single-module `ok()`-based tests.
 #[test]
 fn native_prelude_firstclassness_preserved_on_graph_path() {
-    entry_ok("fn w():\n    f := ord\n    print(f(\"a\"))\nw()\n");
-    entry_ok("fn w():\n    p := panic\n    p(\"boom\")\nw()\n");
+    entry_ok("fn w() {\n    f := ord\n    print(f(\"a\"))\n}\nw()\n");
+    entry_ok("fn w() {\n    p := panic\n    p(\"boom\")\n}\nw()\n");
     // A `native ctor` (scalar constructor) is NOT first-class — value-position use is rejected
     // (same fall-through path as `f := List`; the message names the offending `int`).
-    entry_rejects("fn w():\n    f := int\nw()\n", "int");
+    entry_rejects("fn w() {\n    f := int\n}\nw()\n", "int");
 }
 
 /// TICKET-160 — `Map.items()` and a shallow `copy()` on `List`/`Map`/`Set` type-check with the
@@ -2014,54 +2020,54 @@ fn receiver_write_table_matches_observed_behavior() {
 fn crossing_crossing_grid_compile_cells() {
     for write in ["xs.push(9)", "xs[0] = 9", "p.x = 9", "n += 1"] {
         ok(&format!(
-            "struct P:\n    x: int\nfn main():\n    xs := [1]\n    p := P(1)\n    n := 0\n    parallel:\n        spawn:\n            {write}\n    print(xs, p.x, n)\nmain()\n"
+            "struct P {{\n    x: int\n}}\nfn main() {{\n    xs := [1]\n    p := P(1)\n    n := 0\n    parallel {{\n        spawn {{\n            {write}\n        }}\n    }}\n    print(xs, p.x, n)\n}}\nmain()\n"
         ));
     }
     ok(
-        "struct P:\n    x: int\nfn main():\n    xs := [1]\n    p := P(1)\n    n := 0\n    parallel:\n        spawn:\n            _ := xs.len() + p.x + n\n    print(xs, p.x, n)\nmain()\n",
+        "struct P {\n    x: int\n}\nfn main() {\n    xs := [1]\n    p := P(1)\n    n := 0\n    parallel {\n        spawn {\n            _ := xs.len() + p.x + n\n        }\n    }\n    print(xs, p.x, n)\n}\nmain()\n",
     );
     // M3.1: a module global is the run's one copy, so a task's write to it is legal.
     ok(
-        "g := 0\nfn always():\n    g = 1\nfn main():\n    parallel:\n        spawn: always()\n    print(g)\nmain()\n",
+        "g := 0\nfn always() {\n    g = 1\n}\nfn main() {\n    parallel {\n        spawn: always()\n    }\n    print(g)\n}\nmain()\n",
     );
     // A callee that writes its PARAMETER, given a captured local, writes a crossing copy.
     ok(
-        "fn always(xs: List[int]):\n    xs.push(1)\nfn main():\n    xs := [0]\n    parallel:\n        spawn: always(xs)\n    print(xs)\nmain()\n",
+        "fn always(xs: List[int]) {\n    xs.push(1)\n}\nfn main() {\n    xs := [0]\n    parallel {\n        spawn: always(xs)\n    }\n    print(xs)\n}\nmain()\n",
     );
     // Layer A declines each of these: the write is reached on some paths only.
-    let spawned = "fn main():\n    xs := [0]\n    parallel:\n        spawn: f(xs, false)\n    print(xs)\nmain()\n";
+    let spawned = "fn main() {\n    xs := [0]\n    parallel {\n        spawn: f(xs, false)\n    }\n    print(xs)\n}\nmain()\n";
     ok(&format!(
-        "fn f(xs: List[int], flag: bool):\n    if flag:\n        xs.push(1)\n{spawned}"
+        "fn f(xs: List[int], flag: bool) {{\n    if flag {{\n        xs.push(1)\n    }}\n}}\n{spawned}"
     ));
     ok(&format!(
-        "fn f(xs: List[int], flag: bool):\n    if not flag:\n        return\n    xs.push(1)\n{spawned}"
+        "fn f(xs: List[int], flag: bool) {{\n    if not flag {{\n        return\n    }}\n    xs.push(1)\n}}\n{spawned}"
     ));
     ok(
-        "fn step(xs: List[int], o: int?) -> int?:\n    v := o?\n    xs.push(v)\n    return ?v\nfn main():\n    xs := [0]\n    parallel:\n        spawn: _ := step(xs, None)\n    print(xs)\nmain()\n",
+        "fn step(xs: List[int], o: int?) -> int? {\n    v := o?\n    xs.push(v)\n    return ?v\n}\nfn main() {\n    xs := [0]\n    parallel {\n        spawn { _ := step(xs, None) }\n    }\n    print(xs)\n}\nmain()\n",
     );
     ok(
-        "fn each(xs: List[int], ys: List[int]):\n    for y in ys:\n        xs.push(y)\nfn main():\n    xs := [0]\n    parallel:\n        spawn: each(xs, [])\n    print(xs)\nmain()\n",
+        "fn each(xs: List[int], ys: List[int]) {\n    for y in ys {\n        xs.push(y)\n    }\n}\nfn main() {\n    xs := [0]\n    parallel {\n        spawn: each(xs, [])\n    }\n    print(xs)\n}\nmain()\n",
     );
-    let w = "fn w(xs: List[int]) -> bool:\n    xs.push(1)\n    return true\nfn wi(xs: List[int]) -> int:\n    xs.push(1)\n    return 1\n";
+    let w = "fn w(xs: List[int]) -> bool {\n    xs.push(1)\n    return true\n}\nfn wi(xs: List[int]) -> int {\n    xs.push(1)\n    return 1\n}\n";
     for body in [
         "    _ := flag and w(xs)",
         "    _ := flag or w(xs)",
         "    o: int? = ?1\n    _ := o ?? wi(xs)",
-        "    while flag:\n        xs.push(1)",
-        "    match flag:\n        true: xs.push(1)\n        false: print(1)",
+        "    while flag {\n        xs.push(1)\n    }",
+        "    match flag {\n        true: xs.push(1)\n        false: print(1)\n    }",
     ] {
         ok(&format!(
-            "{w}fn f(xs: List[int], flag: bool):\n{body}\n{spawned}"
+            "{w}fn f(xs: List[int], flag: bool) {{\n{body}\n}}\n{spawned}"
         ));
     }
     // Must still fail: a write after a conditional, and a writer in the first `if` condition, run on
     // every path.
     for body in [
-        "    if flag:\n        print(1)\n    xs.push(1)",
-        "    if w(xs):\n        print(1)",
+        "    if flag {\n        print(1)\n    }\n    xs.push(1)",
+        "    if w(xs) {\n        print(1)\n    }",
     ] {
         ok(&format!(
-            "{w}fn f(xs: List[int], flag: bool):\n{body}\n{spawned}"
+            "{w}fn f(xs: List[int], flag: bool) {{\n{body}\n}}\n{spawned}"
         ));
     }
 }
@@ -2129,7 +2135,7 @@ fn type_arg_call_chain_checks_in_linear_time() {
     let receivers = |links: usize| {
         let chain = format!("Box(0){}", ".map[int](inc)".repeat(links));
         let src = format!(
-            "struct Box:\n    v: int\n    fn map[U](self, f: fn(int) -> int) -> Box:\n        return Box(f(self.v))\nfn inc(x: int) -> int:\n    return x + 1\nfn main():\n    print({chain}.v)\n"
+            "struct Box {{\n    v: int\n    fn map[U](self, f: fn(int) -> int) -> Box {{\n        return Box(f(self.v))\n    }}\n}}\nfn inc(x: int) -> int {{\n    return x + 1\n}}\nfn main() {{\n    print({chain}.v)\n}}\n"
         );
         let tokens = lexer::tokenize(&src).expect("lex should succeed");
         let module = parser::parse(tokens).expect("parse should succeed");
@@ -2151,7 +2157,7 @@ fn type_arg_call_chain_checks_in_linear_time() {
 /// before the type argument's, in source order.
 #[test]
 fn a_value_receiver_feeds_both_bracket_readings() {
-    let prelude = "struct Box:\n    v: int\n    fn map[U](self, f: fn(int) -> int) -> Box:\n        return Box(f(self.v))\nstruct H:\n    fs: List[fn(int) -> int]\nfn inc(x: int) -> int:\n    return x + 1\nfn mk(x: int) -> H:\n    return H([inc])\n";
+    let prelude = "struct Box {\n    v: int\n    fn map[U](self, f: fn(int) -> int) -> Box {\n        return Box(f(self.v))\n    }\n}\nstruct H {\n    fs: List[fn(int) -> int]\n}\nfn inc(x: int) -> int {\n    return x + 1\n}\nfn mk(x: int) -> H {\n    return H([inc])\n}\n";
     let cells: [(&str, &[&str]); 6] = [
         ("b := Box(0)\n    print(b.map[int](inc).v)", &[]),
         ("h := mk(0)\n    print(h.fs[k](1))", &[]),
@@ -2171,7 +2177,7 @@ fn a_value_receiver_feeds_both_bracket_readings() {
         ),
     ];
     for (line, want) in cells {
-        let src = format!("{prelude}fn main():\n    k := 0\n    {line}\n");
+        let src = format!("{prelude}fn main() {{\n    k := 0\n    {line}\n}}\n");
         let got = check_src(&src);
         assert!(
             got.len() == want.len() && got.iter().zip(want).all(|(g, w)| g.message.contains(w)),

@@ -2,14 +2,17 @@
 # no call) used to false-reject with "module 'lib' has no member 'Box'" + "unknown name 'int'".
 import qualified_turbofish_nullary_lib
 
-test fn qualified_turbofish_nullary_variant_value():
+test fn qualified_turbofish_nullary_variant_value() {
     x := qualified_turbofish_nullary_lib.Box[int].Empty
     assert "{x}" == "Empty", "unexpected: {x}"
+}
 
-test fn qualified_turbofish_payload_call_still_works():
+test fn qualified_turbofish_payload_call_still_works() {
     x := qualified_turbofish_nullary_lib.Box[int].Full(1)
     assert "{x}" == "Full(1)", "unexpected: {x}"
+}
 
-test fn unqualified_nullary_variant_still_works():
+test fn unqualified_nullary_variant_still_works() {
     x := qualified_turbofish_nullary_lib.Plain.A
     assert "{x}" == "A", "unexpected: {x}"
+}

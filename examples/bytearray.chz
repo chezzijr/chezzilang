@@ -4,7 +4,7 @@
 # pop / extend, len, == (incl. cross bytes==bytearray), shared mutation through two bindings, the
 # bytes <-> bytearray conversion round-trip, and the bytearray(b'...') Display / interpolation repr.
 
-fn main():
+fn main() {
     # Four constructor forms.
     print(bytearray())                 # bytearray(b'')
     print(bytearray.zeroed(3))                # bytearray(b'\x00\x00\x00') — N zero bytes
@@ -35,8 +35,9 @@ fn main():
 
     # for x in ba -> int: sum the bytes.
     total := 0
-    for x in ba:
+    for x in ba {
         total = total + x
+    }
     print(total)
 
     # len.
@@ -65,15 +66,20 @@ fn main():
     print(snap)                        # b'\x01\x02\x03' — snapshot unaffected
 
     # An out-of-range index write OR an out-of-range value (not 0..255) faults recoverably.
-    r1 := recover:
+    r1 := recover {
         back[99] = 1
-    match r1:
+    }
+    match r1 {
         ?v: print("ok")
         !e: print("caught oob write")
-    r2 := recover:
+    }
+    r2 := recover {
         back[0] = 999
-    match r2:
+    }
+    match r2 {
         ?v: print("ok")
         !e: print("caught bad value")
+    }
+}
 
 main()

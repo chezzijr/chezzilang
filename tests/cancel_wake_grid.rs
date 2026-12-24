@@ -88,12 +88,12 @@ const fn kind(name: &'static str, hooked: bool, wait: &'static str) -> Kind {
 const SLEEP: &str = "ready.send(1)\ntime.sleep_ms(3000)";
 const RECV: &str = "ready.send(1)\n_ := never.recv()";
 const SEND: &str = "ready.send(1)\nnever.send(1)";
-const WAIT: &str = "ready.send(1)\nwait:\n    _ := never.recv(): print(\"arm 1\")\n    _ := never2.recv(): print(\"arm 2\")";
+const WAIT: &str = "ready.send(1)\nwait {\n    _ := never.recv(): print(\"arm 1\")\n    _ := never2.recv(): print(\"arm 2\")\n}";
 const GUARD: &str = "_ := held.recv()\nready.send(1)\ns.update(fn(v: int) -> int: v + 1)";
 
 const EXEC_JOIN: &str =
     "ex2 := Executor.new(1)\n_ := ex2.submit(fn(_): park())\nready.send(1)\nex2.shutdown()";
-const NURSERY_JOIN: &str = "ready.send(1)\nparallel:\n    spawn park()";
+const NURSERY_JOIN: &str = "ready.send(1)\nparallel {\n    spawn park()\n}";
 
 const KINDS: &[Kind] = &[
     kind("sleep", false, SLEEP),
@@ -137,8 +137,9 @@ ready := Channel[int](1)
 never := Channel[int](0)
 never2 := Channel[int](0)
 
-fn park():
+fn park() {
     _ := never.recv()
+}
 ";
 
 const HOLDER: &str = "
@@ -146,20 +147,24 @@ s := Shared[int](0)
 held := Channel[int](1)
 hold := Channel[int](0)
 
-fn grab(v: int) -> int:
+fn grab(v: int) -> int {
     held.send(1)
     _ := hold.recv()
     return v
+}
 
-fn holder():
+fn holder() {
     s.update(grab)
+}
 ";
 
 const SOCKET: &str = "
-fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
+    }
+}
 
 ln := must(net.listen(\"127.0.0.1:0\"))
 c := must(net.connect(must(ln.addr())))
@@ -168,12 +173,14 @@ peer := must(ln.accept())
 
 const HOOK: &str = "
 import Eq, Hashable from std.cmp
-struct H(Eq, Hashable):
+struct H(Eq, Hashable) {
     n: int
-    fn eq(self, other: H) -> bool: return self.n == other.n
-    fn hash(self) -> int:
+    fn eq(self, other: H) -> bool { return self.n == other.n }
+    fn hash(self) -> int {
         hooked()
         return self.n
+    }
+}
 ";
 
 /// `text` with every line indented by `by` spaces.
@@ -193,13 +200,13 @@ fn program(k: &Kind, source: &str) -> (String, &'static str) {
     }
     let body = if k.hooked {
         s.push_str(HOOK);
-        s.push_str(&format!("\nfn hooked():\n{}", indent(k.wait, 4)));
+        s.push_str(&format!("\nfn hooked() {{\n{}\n}}", indent(k.wait, 4)));
         "m := {H(1): 2}\nprint(m[H(1)])"
     } else {
         k.wait
     };
     s.push_str(&format!(
-        "\nfn waiter():\n    defer: print(\"defer ran\")\n{}    print(\"after wait\")\n\n",
+        "\nfn waiter() {{\n    defer: print(\"defer ran\")\n{}    print(\"after wait\")\n}}\n\n",
         indent(body, 4)
     ));
     // The holder beside the waiter: a sibling task (8 or 12 spaces) or a job of `ex`.
@@ -221,25 +228,25 @@ fn program(k: &Kind, source: &str) -> (String, &'static str) {
     let cut = "_ := ready.recv()\n_ := time.timer(50).recv()\n";
     let main = match source {
         "fault" => format!(
-            "fn main():\n    r := recover:\n        parallel:\n{}            spawn waiter()\n            spawn:\n{}                panic(\"boom\")\n    print(r)\nmain()\n",
+            "fn main() {{\n    r := recover {{\n        parallel {{\n{}            spawn waiter()\n            spawn {{\n{}                panic(\"boom\")\n            }}\n        }}\n    }}\n    print(r)\n}}\nmain()\n",
             sib(12),
             indent(cut, 16)
         ),
         "exit" => format!(
-            "fn main():\n    parallel:\n{}        spawn waiter()\n        spawn:\n{}            os.exit(3)\nmain()\n",
+            "fn main() {{\n    parallel {{\n{}        spawn waiter()\n        spawn {{\n{}            os.exit(3)\n        }}\n    }}\n}}\nmain()\n",
             sib(8),
             indent(cut, 12)
         ),
         "timeout" => format!(
-            "test fn waits():\n    parallel:\n{}        spawn waiter()\n        spawn:\n            _ := time.timer(5000).recv()\n",
+            "test fn waits() {{\n    parallel {{\n{}        spawn waiter()\n        spawn {{\n            _ := time.timer(5000).recv()\n        }}\n    }}\n}}\n",
             sib(8)
         ),
         "job_exit" => format!(
-            "fn main():\n    ex := Executor.new({workers})\n{job}    _ := ex.submit(fn(_): waiter())\n{}    os.exit(3)\nmain()\n",
+            "fn main() {{\n    ex := Executor.new({workers})\n{job}    _ := ex.submit(fn(_): waiter())\n{}    os.exit(3)\n}}\nmain()\n",
             indent(cut, 4)
         ),
         "main_heap" => format!(
-            "test fn waits():\n    ex := Executor.new({workers})\n{job}    _ := ex.submit(fn(_): waiter())\n    _ := ready.recv()\n    xs := [\"\"]\n    for _i in 0..20000:\n        xs.push(\"x\".repeat(1000))\n    print(xs.len())\n    ex.shutdown()\n"
+            "test fn waits() {{\n    ex := Executor.new({workers})\n{job}    _ := ex.submit(fn(_): waiter())\n    _ := ready.recv()\n    xs := [\"\"]\n    for _i in 0..20000 {{\n        xs.push(\"x\".repeat(1000))\n    }}\n    print(xs.len())\n    ex.shutdown()\n}}\n"
         ),
         other => panic!("no source {other}"),
     };
@@ -495,11 +502,14 @@ fn golden_misses(r: &Ran, out: &str, max_wakes: Option<usize>) -> Vec<String> {
 fn two_thousand_sleepers_wake_on_their_timer_without_a_poll() {
     const SRC: &str = "import std.time
 
-fn main():
-    parallel:
-        for _ in 0..2000:
+fn main() {
+    parallel {
+        for _ in 0..2000 {
             spawn: time.sleep_ms(2000)
+        }
+    }
     print(\"done\")
+}
 main()
 ";
     let misses = each_count(
@@ -528,14 +538,18 @@ const WAKE_THREADS: &[Option<&str>] = &[Some("1"), Some("2"), Some("4"), Some("2
 /// (19,501 at T=28).
 #[test]
 fn two_thousand_quick_tasks_wake_no_worker_per_end() {
-    const SRC: &str = "fn work(i: int) -> int:
+    const SRC: &str = "fn work(i: int) -> int {
     return i + 1
+}
 
-fn main():
-    parallel:
-        for i in 0..2000:
+fn main() {
+    parallel {
+        for i in 0..2000 {
             spawn: work(i)
+        }
+    }
     print(\"done\")
+}
 main()
 ";
     let misses = each_count("quick_tasks", SRC, WAKE_THREADS, |r| {
@@ -556,14 +570,20 @@ fn a_task_end_still_wakes_what_it_frees() {
             "join_parked_owner",
             "import std.time
 
-fn main():
-    parallel:
-        for _ in 0..8:
-            spawn:
-                parallel:
-                    for _ in 0..4:
+fn main() {
+    parallel {
+        for _ in 0..8 {
+            spawn {
+                parallel {
+                    for _ in 0..4 {
                         spawn: time.sleep_ms(5)
+                    }
+                }
+            }
+        }
+    }
     print(\"done\")
+}
 main()
 ",
             "done\n",
@@ -573,17 +593,19 @@ main()
             "import std.time
 import Executor from std.concurrency.executor
 
-fn job() -> int:
+fn job() -> int {
     time.sleep_ms(10)
     return 1
+}
 
-fn main():
+fn main() {
     ex := Executor.new(1)
     _a := ex.submit(fn(_): job())
     _b := ex.submit(fn(_): job())
     _c := ex.submit(fn(_): job())
     ex.shutdown()
     print(\"done\")
+}
 main()
 ",
             "done\n",
@@ -592,14 +614,18 @@ main()
             "inline_owner",
             "import std.time
 
-fn main():
-    parallel:
+fn main() {
+    parallel {
         spawn: time.sleep_ms(20)
-        parallel:
-            for _ in 0..4:
+        parallel {
+            for _ in 0..4 {
                 spawn: time.sleep_ms(5)
+            }
+        }
         print(\"inner\")
+    }
     print(\"done\")
+}
 main()
 ",
             "inner\ndone\n",
@@ -608,15 +634,19 @@ main()
             "callback_owner",
             "import std.time
 
-fn inner(x: int) -> int:
-    parallel:
-        for _ in 0..4:
+fn inner(x: int) -> int {
+    parallel {
+        for _ in 0..4 {
             spawn: time.sleep_ms(5)
+        }
+    }
     return x
+}
 
-fn main():
+fn main() {
     xs := [1, 2, 3, 4].map(inner)
     print(xs)
+}
 main()
 ",
             "[1, 2, 3, 4]\n",
@@ -648,31 +678,39 @@ ready := Channel[int](1)
 never := Channel[int](0)
 line := \"x\".repeat(50000)
 
-fn park():
+fn park() {
     ready.send(1)
     _ := never.recv()
+}
 
 import Eq, Hashable from std.cmp
-struct H(Eq, Hashable):
+struct H(Eq, Hashable) {
     n: int
-    fn eq(self, other: H) -> bool: return self.n == other.n
-    fn hash(self) -> int:
-        parallel:
+    fn eq(self, other: H) -> bool { return self.n == other.n }
+    fn hash(self) -> int {
+        parallel {
             spawn park()
+        }
         return self.n
+    }
+}
 
-fn waiter():
-    defer:
+fn waiter() {
+    defer {
         m := {H(1): 2}
         print(m.len())
+    }
+}
 
-test fn waits():
+test fn waits() {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): waiter())
     _ := ready.recv()
-    for _i in 0..600:
+    for _i in 0..600 {
         _ := ex.submit(fn(_): print(line))
+    }
     ex.shutdown()
+}
 ";
     // The halt, then the failed test's output: the waiter's `defer` prints the map's length, then
     // the jobs' printed `line`s.

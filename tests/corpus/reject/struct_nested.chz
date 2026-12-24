@@ -1,5 +1,7 @@
 # rule: structDecl
 # expect: struct must be a top-level declaration
-fn f():
-    struct S:
+fn f() {
+    struct S {
         x: int
+    }
+}

@@ -6,17 +6,19 @@ import ptr, null, is_null from std.ffi
 
 # `libc` is a LOGICAL library name the loader resolves per host (docs/reference/syntax/ §12b).
 
-extern "libc":
+extern "libc" {
     fn fopen(path: str, mode: str) -> ptr
     fn fclose(f: ptr) -> int
+}
 
 # A real handle: /dev/null is always openable on Linux. The FILE* lives in the `ptr`; we hand it
 # straight back to fclose (which returns 0). Zero-copy — Chezzi never looks inside the handle.
 f := fopen("/dev/null", "r")
-if is_null(f):
+if is_null(f) {
     print("open failed")
-else:
+} else {
     print(fclose(f))            # 0
+}
 
 # A NULL handle: opening a non-existent path returns NULL. Detect it — don't deref it.
 bad := fopen("/no/such/chezzi/path/xyz", "r")

@@ -1,4 +1,5 @@
 # rule: primary, mapEntries
-fn main():
+fn main() {
     empty: Map[str, int] = {}
     m := {"a": 1, "b": 2}
+}

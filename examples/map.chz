@@ -1,6 +1,6 @@
 # map / dictionary (gap #5): literal, keyed get/set, methods, iteration.
 
-fn main():
+fn main() {
     # Insertion-ordered literal.
     scores := {"ada": 90, "linus": 85}
     print(scores)
@@ -19,16 +19,19 @@ fn main():
     print(scores.contains("ken"))
 
     # Safe accessor returns `V?`.
-    match scores.get("grace"):
+    match scores.get("grace") {
         ?v: print("grace: {v}")
         None: print("grace: absent")
-    match scores.get("ken"):
+    }
+    match scores.get("ken") {
         ?v: print("ken: {v}")
         None: print("ken: absent")
+    }
 
     # keys() / values() preserve insertion order.
-    for k in scores.keys():
+    for k in scores.keys() {
         print(k)
+    }
     print(scores.values())
 
     # Compound assignment on an existing key.
@@ -36,9 +39,10 @@ fn main():
     print(scores["ada"])
 
     # remove() returns the removed value as `V?`.
-    match scores.remove("linus"):
+    match scores.remove("linus") {
         ?v: print("removed {v}")
         None: print("nothing removed")
+    }
     print(scores)
 
     # Empty map.
@@ -49,5 +53,6 @@ fn main():
     # Non-str keys.
     by_id := {1: "one", 2: "two"}
     print(by_id[2])
+}
 
 main()

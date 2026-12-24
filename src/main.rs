@@ -1054,8 +1054,9 @@ fn scaffold_project(dir: &std::path::Path) -> Result<ScaffoldReport, String> {
         # Swap the function a bare `chezzi run` invokes by editing the part after the `:`. Run a\n\
         # *file* directly (`chezzi run src/main.chz`) and it is scripting-style: top-level only.\n\
         \n\
-        fn main():\n\
-        \x20   print(\"Hello from Chezzi!\")\n";
+        fn main() {\n\
+        \x20   print(\"Hello from Chezzi!\")\n\
+        }\n";
     let main_path = src.join("main.chz");
     let main = write_if_absent(&main_path, main_chz)?;
 
@@ -1064,11 +1065,13 @@ fn scaffold_project(dir: &std::path::Path) -> Result<ScaffoldReport, String> {
         # `chezzi test` discovers every `test fn` in *_test.chz files (see docs/reference/syntax/ \"9c\").\n\
         # Run it with:  chezzi test .\n\
         \n\
-        test fn arithmetic():\n\
+        test fn arithmetic() {\n\
         \x20   assert 1 + 1 == 2\n\
+        }\n\
         \n\
-        test fn strings():\n\
-        \x20   assert \"a\" + \"b\" == \"ab\", \"string concat\"\n";
+        test fn strings() {\n\
+        \x20   assert \"a\" + \"b\" == \"ab\", \"string concat\"\n\
+        }\n";
     let test_path = src.join("main_test.chz");
     let main_test = write_if_absent(&test_path, test_chz)?;
 

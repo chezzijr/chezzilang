@@ -1,7 +1,9 @@
 # rule: primary
-fn main():
+fn main() {
     r := recover: [1, 2][9]
-    match r:
+    match r {
         ?v: print(v)
         !e: print(e.error())
+    }
+}
 main()

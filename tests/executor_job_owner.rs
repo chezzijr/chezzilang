@@ -15,17 +15,20 @@ import std.time
 import std.concurrency
 import Executor, Task from std.concurrency.executor
 
-fn job(i: int) -> int:
-    if i == 1:
+fn job(i: int) -> int {
+    if i == 1 {
         time.sleep_ms(100)
         os.exit(17)
+    }
     print("job {i} ran")
     return i
-fn main():
+}
+fn main() {
     ex := Executor.new(1)
     h1 := ex.submit(fn(_) -> int: job(1))
     h2 := ex.submit(fn(_) -> int: job(2))
     print("h2 {h2.get()}")
+}
 main()
 "#;
 
@@ -202,25 +205,28 @@ import Executor, Task from std.concurrency.executor
 
 gate := Channel[int](0)
 g := concurrency.Shared[int](0)
-fn hold(x: int) -> int:
+fn hold(x: int) -> int {
     time.sleep_ms(300)
     return x
-fn holder():
+}
+fn holder() {
     g.update(fn(x: int) -> int: hold(x))
-fn boom():
+}
+fn boom() {
     time.sleep_ms(20)
     panic("boom")
-fn drop(x: int):
-    pass
-fn tgt():
+}
+fn drop(x: int) {}
+fn tgt() {
     drop(target())
+}
 "#;
 
 /// The target's state code, indented for a fn body.
 fn state_body(s: State) -> &'static str {
     match s {
         State::Held | State::Done => "",
-        State::Running => "    x := 0\n    for i in 0..300000:\n        x += i\n",
+        State::Running => "    x := 0\n    for i in 0..300000 {\n        x += i\n    }\n",
         State::ParkedRecv => "    _ := gate.recv()\n",
         State::ParkedGuard => "    g.update(fn(x: int) -> int: x + 1)\n",
         State::ParkedSleep => "    time.sleep_ms(300)\n",
@@ -268,25 +274,25 @@ fn prog(p: Party, h: Handle, s: State, e: Event) -> String {
     // The blocker carries the own event when the target is held.
     let blocker_act = if s == State::Held { own_action(e) } else { "" };
     src.push_str(&format!(
-        "fn blocker() -> int:\n    time.sleep_ms(300)\n{blocker_act}    return 1\n"
+        "fn blocker() -> int {{\n    time.sleep_ms(300)\n{blocker_act}    return 1\n}}\n"
     ));
     let target_act = if s == State::Held { "" } else { own_action(e) };
     src.push_str(&format!(
-        "fn target() -> int:\n    io.eprint(\"T start\")\n{}{target_act}    print(\"T end\")\n    return 7\n",
+        "fn target() -> int {{\n    io.eprint(\"T start\")\n{}{target_act}    print(\"T end\")\n    return 7\n}}\n",
         state_body(s)
     ));
     // The handle reader `rd` for a `defer:` read (event 3).
     match h {
         Handle::Submit => {}
         Handle::Kept => src.push_str(
-            "fn rd(h: Task[int]):\n    print(\"got {h.get()}\")\n    print(\"done {h.done()}\")\n",
+            "fn rd(h: Task[int]) {\n    print(\"got {h.get()}\")\n    print(\"done {h.done()}\")\n}\n",
         ),
     }
 
     // The body that submits and reads: main's, or the outer job's for creator cancel.
     let mut body: Vec<String> = Vec::new();
     if p == Party::Spawn {
-        body.push("parallel:".into());
+        body.push("parallel {".into());
         let mut inner = vec!["spawn tgt()".to_string(), "time.sleep_ms(50)".into()];
         match e {
             Event::OwnExit => {
@@ -307,6 +313,7 @@ fn prog(p: Party, h: Handle, s: State, e: Event) -> String {
             }
         }
         body.extend(inner.into_iter().map(|l| format!("    {l}")));
+        body.push("}".into());
         body.push("print(\"M end\")".into());
     } else {
         if s == State::ParkedGuard {
@@ -375,16 +382,17 @@ fn prog(p: Party, h: Handle, s: State, e: Event) -> String {
     }
     let creator = p != Party::Spawn && e == Event::CreatorCancel;
     src.push_str(if creator {
-        "fn inner():\n"
+        "fn inner() {\n"
     } else {
-        "fn main():\n"
+        "fn main() {\n"
     });
     for l in &body {
         src.push_str(&format!("    {l}\n"));
     }
+    src.push_str("}\n");
     if creator {
         src.push_str(
-            "fn main():\n    outer := Executor.new(1)\n    _ := outer.submit(fn(_): inner())\n    time.sleep_ms(50)\n    outer.cancel()\n    print(\"M end\")\n",
+            "fn main() {\n    outer := Executor.new(1)\n    _ := outer.submit(fn(_): inner())\n    time.sleep_ms(50)\n    outer.cancel()\n    print(\"M end\")\n}\n",
         );
     }
     src.push_str("main()\n");
@@ -579,18 +587,22 @@ const DHELD: &str = r#"import std.time
 import std.concurrency
 import Executor, Task from std.concurrency.executor
 
-fn blocker() -> int:
+fn blocker() -> int {
     time.sleep_ms(300)
     return 1
-fn target() -> int:
+}
+fn target() -> int {
     print("target ran")
     return 7
-fn boom():
+}
+fn boom() {
     time.sleep_ms(20)
     panic("boom")
-fn rd(h: Task[int]):
+}
+fn rd(h: Task[int]) {
     print("defer got {h.get()}")
-fn main():
+}
+fn main() {
     ex := Executor.new(1)
     _b := ex.submit(fn(_) -> int: blocker())
     h := ex.submit(fn(_) -> int: target())
@@ -599,6 +611,7 @@ fn main():
     _ := ex2.submit(fn(_): boom())
     time.sleep_ms(100)
     print("M end")
+}
 main()
 "#;
 
@@ -606,16 +619,19 @@ const DRUN: &str = r#"import std.time
 import std.concurrency
 import Executor, Task from std.concurrency.executor
 
-fn target() -> int:
+fn target() -> int {
     time.sleep_ms(300)
     print("target ran")
     return 7
-fn boom():
+}
+fn boom() {
     time.sleep_ms(20)
     panic("boom")
-fn rd(h: Task[int]):
+}
+fn rd(h: Task[int]) {
     print("defer got {h.get()}")
-fn main():
+}
+fn main() {
     ex := Executor.new(1)
     h := ex.submit(fn(_) -> int: target())
     defer: rd(h)
@@ -623,6 +639,7 @@ fn main():
     _ := ex2.submit(fn(_): boom())
     time.sleep_ms(100)
     print("M end")
+}
 main()
 "#;
 
@@ -647,20 +664,27 @@ fn defer_reader_gets_its_value_after_another_job_faults() {
 const TD2: &str = r#"import std.concurrency
 import Executor, Task from std.concurrency.executor
 
-fn main():
+fn main() {
     flips := concurrency.AtomicInt(0)
-    for r in 0..50:
+    for r in 0..50 {
         ex := Executor.new(1)
         t := ex.submit(fn(_) -> int: r)
         ex.shutdown()
-        parallel:
-            spawn:
-                for _ in 0..20000:
-                    if not t.done():
+        parallel {
+            spawn {
+                for _ in 0..20000 {
+                    if not t.done() {
                         flips.add(1)
-            spawn:
+                    }
+                }
+            }
+            spawn {
                 _ := t.get()
+            }
+        }
+    }
     print("flips {flips.load()}")
+}
 main()
 "#;
 

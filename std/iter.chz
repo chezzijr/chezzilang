@@ -20,333 +20,427 @@ import std.rand
 # `Iterator[Elem]` -- `next` yields the element, or `None` when the cursor is spent. The value type
 # `Iterator[T]` (a generator's type) and a bound `[T: Iterator[int]]` both need
 # `import Iterator from std.iter`; a `for` loop over a generator needs no import.
-protocol Iterator[Elem]:
+protocol Iterator[Elem] {
     # Yield the next element, or None when exhausted.
     fn next(self) -> Option[Elem]
+}
 
 # `Iterable[Elem]` — a value that can produce a fresh cursor via `iter()`.
 # Built-in collections satisfy it, and `Iterator[T]` is itself iterable. A user
 # struct satisfies it by listing `Iterable[Elem]` and implementing `iter`.
 # Import `Iterable` from `std.iter` to use it as a bound.
-protocol Iterable[Elem]:
+protocol Iterable[Elem] {
     # Return a fresh iterator over the elements.
     fn iter(self) -> Iterator[Elem]
+}
 
 # --- Sources ---
 
 # Endless arithmetic counter: start, start+step, start+2*step, … (Python `itertools.count`).
-fn count(start: int = 0, step: int = 1) -> Iterator[int]:
+fn count(start: int = 0, step: int = 1) -> Iterator[int] {
     i := start
-    while true:
+    while true {
         yield i
         i = i + step
+    }
+}
 
 # `x` forever (`n < 0`) or exactly `n` times (Python `itertools.repeat`).
-fn repeat[T](x: T, n: int = -1) -> Iterator[T]:
-    if n < 0:
-        while true:
+fn repeat[T](x: T, n: int = -1) -> Iterator[T] {
+    if n < 0 {
+        while true {
             yield x
-    else:
-        for _ in 0..n:
+        }
+    } else {
+        for _ in 0..n {
             yield x
+        }
+    }
+}
 
 # --- Lazy adapters ---
 
 # Apply `f` to each element.
-fn map[S: Iterable[T], T, U](it: S, f: fn(T) -> U) -> Iterator[U]:
-    for x in it:
+fn map[S: Iterable[T], T, U](it: S, f: fn(T) -> U) -> Iterator[U] {
+    for x in it {
         yield f(x)
+    }
+}
 
 # Keep the elements for which `pred` holds.
-fn filter[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> Iterator[T]:
-    for x in it:
-        if pred(x):
+fn filter[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> Iterator[T] {
+    for x in it {
+        if pred(x) {
             yield x
+        }
+    }
+}
 
 # Pair each element with its 0-based index: "ab" gives (0, "a"), (1, "b").
-fn enumerate[S: Iterable[T], T](it: S) -> Iterator[(int, T)]:
+fn enumerate[S: Iterable[T], T](it: S) -> Iterator[(int, T)] {
     i := 0
-    for x in it:
+    for x in it {
         yield (i, x)
         i += 1
+    }
+}
 
 # Pair the elements of two iterables, stopping at the shorter. As in Python, one extra element of `a`
 # is pulled when `b` ends first.
-fn zip[SA: Iterable[A], SB: Iterable[B], A, B](a: SA, b: SB) -> Iterator[(A, B)]:
+fn zip[SA: Iterable[A], SB: Iterable[B], A, B](a: SA, b: SB) -> Iterator[(A, B)] {
     other := b.iter()
-    for x in a:
-        y := other.next() else: break
+    for x in a {
+        y := other.next() else { break }
         yield (x, y)
+    }
+}
 
 # Zip to the LONGER length, padding the short side with `None` (Python `itertools.zip_longest`,
 # with `None` as the fill value): [1, 2] and ["a"] give (?1, ?"a"), (?2, None).
 # When `A` itself is optional the wrappers nest: a real `None` arrives as `?None`, a pad is `None`.
-fn zip_longest[SA: Iterable[A], SB: Iterable[B], A, B](a: SA, b: SB) -> Iterator[(A?, B?)]:
+fn zip_longest[SA: Iterable[A], SB: Iterable[B], A, B](a: SA, b: SB) -> Iterator[(A?, B?)] {
     other := b.iter()
-    for x in a:
+    for x in a {
         yield (?x, other.next())
-    for y in other:
+    }
+    for y in other {
         yield (None, ?y)
+    }
+}
 
 # All of `a`, then all of `b` (Python `itertools.chain`).
-fn chain[SA: Iterable[T], SB: Iterable[T], T](a: SA, b: SB) -> Iterator[T]:
-    for x in a:
+fn chain[SA: Iterable[T], SB: Iterable[T], T](a: SA, b: SB) -> Iterator[T] {
+    for x in a {
         yield x
-    for x in b:
+    }
+    for x in b {
         yield x
+    }
+}
 
 # The elements of each inner list in turn (one level of nesting).
-fn flatten[S: Iterable[List[T]], T](its: S) -> Iterator[T]:
-    for it in its:
-        for x in it:
+fn flatten[S: Iterable[List[T]], T](its: S) -> Iterator[T] {
+    for it in its {
+        for x in it {
             yield x
+        }
+    }
+}
 
 # The first `n` elements (`n <= 0` is empty). Pulls exactly `n` elements from its source, so the rest
 # of a shared iterator stays available (Python `itertools.islice(it, n)`).
-fn take[S: Iterable[T], T](it: S, n: int) -> Iterator[T]:
-    if n > 0:
+fn take[S: Iterable[T], T](it: S, n: int) -> Iterator[T] {
+    if n > 0 {
         i := 0
-        for x in it:
+        for x in it {
             yield x
             i += 1
-            if i >= n:
+            if i >= n {
                 break
+            }
+        }
+    }
+}
 
 # Everything after the first `n` elements (`n <= 0` is everything).
-fn drop[S: Iterable[T], T](it: S, n: int) -> Iterator[T]:
+fn drop[S: Iterable[T], T](it: S, n: int) -> Iterator[T] {
     i := 0
-    for x in it:
-        if i >= n:
+    for x in it {
+        if i >= n {
             yield x
-        else:
+        } else {
             i += 1
+        }
+    }
+}
 
 # Elements from the start while `pred` holds, then stop (Python `itertools.takewhile`).
 # Consumes one extra element to learn that the run ended, so do not use it where that pull matters.
-fn take_while[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> Iterator[T]:
-    for x in it:
-        if not pred(x):
+fn take_while[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> Iterator[T] {
+    for x in it {
+        if not pred(x) {
             break
+        }
         yield x
+    }
+}
 
 # Discard elements from the start while `pred` holds, then yield everything after (Python
 # `itertools.dropwhile`).
-fn drop_while[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> Iterator[T]:
+fn drop_while[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> Iterator[T] {
     dropping := true
-    for x in it:
-        if dropping and pred(x):
+    for x in it {
+        if dropping and pred(x) {
             continue
+        }
         dropping = false
         yield x
+    }
+}
 
 # Repeat the elements endlessly (Python `itertools.cycle`). It keeps a copy of each element for the
 # later rounds. An empty source is an empty iterator, not an endless spin.
-fn cycle[S: Iterable[T], T](it: S) -> Iterator[T]:
+fn cycle[S: Iterable[T], T](it: S) -> Iterator[T] {
     seen: List[T] = []
-    for x in it:
+    for x in it {
         yield x
         seen.push(x)
-    while seen.len() > 0:
-        for x in seen:
+    }
+    while seen.len() > 0 {
+        for x in seen {
             yield x
+        }
+    }
+}
 
 # Pair each element with the next one: [a, b, c] gives (a, b), (b, c) (Python `itertools.pairwise`).
 # Fewer than two elements yields nothing.
-fn pairwise[S: Iterable[T], T](it: S) -> Iterator[(T, T)]:
+fn pairwise[S: Iterable[T], T](it: S) -> Iterator[(T, T)] {
     rest := it.iter()
-    match rest.next():
-        None: pass
-        ?first:
+    match rest.next() {
+        None {}
+        ?first {
             prev := first
-            for x in rest:
+            for x in rest {
                 yield (prev, x)
                 prev = x
+            }
+        }
+    }
+}
 
 # Running fold: yield `init`, then the accumulator after each element (Python
 # `itertools.accumulate(it, f, initial=init)`), so it yields one value more than its source.
-fn scan[S: Iterable[T], T, A](it: S, init: A, f: fn(A, T) -> A) -> Iterator[A]:
+fn scan[S: Iterable[T], T, A](it: S, init: A, f: fn(A, T) -> A) -> Iterator[A] {
     acc := init
     yield acc
-    for x in it:
+    for x in it {
         acc = f(acc, x)
         yield acc
+    }
+}
 
 # Group CONSECUTIVE elements with an equal `key` into `(key, members)` pairs (Python
 # `itertools.groupby`, Rust `slice::chunk_by`). A key that repeats after a different key starts a new
 # group: [1, 1, 2, 1] by identity gives (1, [1, 1]), (2, [2]), (1, [1]). Use `group_by` when equal
 # keys anywhere belong together. `K` only needs `Eq`.
-fn chunk_by[S: Iterable[T], T, K: cmp.Eq](it: S, key: fn(T) -> K) -> Iterator[(K, List[T])]:
+fn chunk_by[S: Iterable[T], T, K: cmp.Eq](it: S, key: fn(T) -> K) -> Iterator[(K, List[T])] {
     run: List[(K, List[T])] = []    # the open group, or empty before the first element
-    for x in it:
+    for x in it {
         k := key(x)
-        if run.len() > 0 and run[0].0 == k:
+        if run.len() > 0 and run[0].0 == k {
             run[0].1.push(x)
-        else:
-            if run.len() > 0:
+        } else {
+            if run.len() > 0 {
                 yield run[0]
+            }
             run = [(k, [x])]
-    if run.len() > 0:
+        }
+    }
+    if run.len() > 0 {
         yield run[0]
+    }
+}
 
 # --- Direct results ---
 
 # Does `pred` hold for at least one element? Stops at the first one; false for an empty source.
-fn any[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> bool:
-    for x in it:
-        if pred(x):
+fn any[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> bool {
+    for x in it {
+        if pred(x) {
             return true
+        }
+    }
     return false
+}
 
 # Does `pred` hold for every element? Stops at the first failure; true for an empty source.
-fn all[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> bool:
-    for x in it:
-        if not pred(x):
+fn all[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> bool {
+    for x in it {
+        if not pred(x) {
             return false
+        }
+    }
     return true
+}
 
 # The first element for which `pred` holds, or `None` if there is none.
-fn find[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> T?:
-    for x in it:
-        if pred(x):
+fn find[S: Iterable[T], T](it: S, pred: fn(T) -> bool) -> T? {
+    for x in it {
+        if pred(x) {
             return ?x
+        }
+    }
     return None
+}
 
 # Left-fold: thread `acc` through `f(acc, x)` for each element, starting from `init`.
-fn fold[S: Iterable[T], T, A](it: S, init: A, f: fn(A, T) -> A) -> A:
+fn fold[S: Iterable[T], T, A](it: S, init: A, f: fn(A, T) -> A) -> A {
     acc := init
-    for x in it:
+    for x in it {
         acc = f(acc, x)
+    }
     return acc
+}
 
 # Left-fold with no seed: the accumulator starts at the first element. An empty source faults with
 # `reduce: empty list with no initial value` (Python raises the same-shaped TypeError); use
 # `fold` when it can be empty.
-fn reduce[S: Iterable[T], T](it: S, f: fn(T, T) -> T) -> T:
+fn reduce[S: Iterable[T], T](it: S, f: fn(T, T) -> T) -> T {
     rest := it.iter()
     acc := rest.next() else: panic("reduce: empty list with no initial value")
-    for x in rest:
+    for x in rest {
         acc = f(acc, x)
+    }
     return acc
+}
 
 # Group ALL elements by `key`, in first-seen key order, into `(key, members)` pairs. `K` must be
 # `Hashable`, like any map key. For runs of equal neighbours use `chunk_by`.
-fn group_by[S: Iterable[T], T, K: cmp.Hashable](it: S, key: fn(T) -> K) -> List[(K, List[T])]:
+fn group_by[S: Iterable[T], T, K: cmp.Hashable](it: S, key: fn(T) -> K) -> List[(K, List[T])] {
     groups: Map[K, List[T]] = {}
-    for x in it:
+    for x in it {
         k := key(x)
-        match groups.get(k):
+        match groups.get(k) {
             ?g: g.push(x)
-            None: groups[k] = [x]
+            None { groups[k] = [x] }
+        }
+    }
     return groups.items()
+}
 
 # Every `r`-element subset of `it`, in input order, as lists (Python `itertools.combinations`).
 # The order matches CPython: `combinations([1, 2, 3], 2)` → `[[1, 2], [1, 3], [2, 3]]`.
 # `r == 0` → `[[]]` (the one empty subset); `r < 0` or `r > len` → `[]`. A very large `r` may
 # hit the call-depth limit.
-fn combinations[S: Iterable[T], T](it: S, r: int) -> List[List[T]]:
+fn combinations[S: Iterable[T], T](it: S, r: int) -> List[List[T]] {
     xs := List.from_iter(it)
     out: List[List[T]] = []
-    if r < 0 or r > xs.len():
+    if r < 0 or r > xs.len() {
         return out
+    }
     cur: List[T] = []
     _combinations_from(xs, r, 0, cur, out)
     return out
+}
 
 # Recursive index walk for `combinations`; `start` is the first index still allowed, `cur` the
 # partial subset (one shared builder; each completed subset is copied out). The
 # `remaining < needed` break prunes every branch that cannot reach `r`, so the walk is
 # `O(C(n, r) * r)` rather than the `2^n` of visiting every prefix.
-fn _combinations_from[T](xs: List[T], r: int, start: int, cur: List[T], out: List[List[T]]):
-    if cur.len() == r:
+fn _combinations_from[T](xs: List[T], r: int, start: int, cur: List[T], out: List[List[T]]) {
+    if cur.len() == r {
         out.push(cur.copy())
         return
+    }
     i := start
-    while i < xs.len():
-        if xs.len() - i < r - cur.len():
+    while i < xs.len() {
+        if xs.len() - i < r - cur.len() {
             break
+        }
         cur.push(xs[i])
         _combinations_from(xs, r, i + 1, cur, out)
         _ := cur.pop()
         i += 1
+    }
+}
 
 # Every ordered arrangement of `r` elements from `it`, without repetition (Python
 # `itertools.permutations`). The order matches CPython: `permutations([1, 2, 3], 2)` →
 # `[[1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2]]`. `r == 0` → `[[]]`; `r < 0` or `r > len` → `[]`.
 # A very large `r` may hit the call-depth limit.
-fn permutations[S: Iterable[T], T](it: S, r: int) -> List[List[T]]:
+fn permutations[S: Iterable[T], T](it: S, r: int) -> List[List[T]] {
     xs := List.from_iter(it)
     out: List[List[T]] = []
-    if r < 0 or r > xs.len():
+    if r < 0 or r > xs.len() {
         return out
+    }
     used: List[bool] = []
-    for _ in 0..xs.len():
+    for _ in 0..xs.len() {
         used.push(false)
+    }
     cur: List[T] = []
     _permutations_from(xs, r, used, cur, out)
     return out
+}
 
 # Recursive index walk for `permutations`; `used[i]` marks an index already in `cur`.
-fn _permutations_from[T](xs: List[T], r: int, used: List[bool], cur: List[T], out: List[List[T]]):
-    if cur.len() == r:
+fn _permutations_from[T](xs: List[T], r: int, used: List[bool], cur: List[T], out: List[List[T]]) {
+    if cur.len() == r {
         out.push(cur.copy())
         return
-    for i in 0..xs.len():
-        if not used[i]:
+    }
+    for i in 0..xs.len() {
+        if not used[i] {
             used[i] = true
             cur.push(xs[i])
             _permutations_from(xs, r, used, cur, out)
             _ := cur.pop()
             used[i] = false
+        }
+    }
+}
 
 # Cartesian product as `(a, b)` pairs, `a` as the outer loop (Python `itertools.product(a, b)`):
 # [1, 2] and ["a", "b"] give (1, "a"), (1, "b"), (2, "a"), (2, "b"). Nest calls for three or more.
-fn product[SA: Iterable[A], SB: Iterable[B], A, B](a: SA, b: SB) -> List[(A, B)]:
+fn product[SA: Iterable[A], SB: Iterable[B], A, B](a: SA, b: SB) -> List[(A, B)] {
     ys := List.from_iter(b)
     out: List[(A, B)] = []
-    for x in a:
-        for y in ys:
+    for x in a {
+        for y in ys {
             out.push((x, y))
+        }
+    }
     return out
+}
 
 # --- Random helpers (call native rand.int; seed with rand.seed(n) for deterministic output) ---
 
 # Return a NEW list with the elements of `xs` randomly permuted (Fisher–Yates). Non-mutating:
 # `xs` is left untouched.
-fn shuffle[T](xs: List[T]) -> List[T]:
+fn shuffle[T](xs: List[T]) -> List[T] {
     out: List[T] = []
-    for x in xs:
+    for x in xs {
         out.push(x)
+    }
     # Walk from the high index down, swapping each element with a uniformly-chosen earlier-or-self.
     i := out.len() - 1
-    while i > 0:
+    while i > 0 {
         j := rand.int(0, i + 1)
         tmp := out[i]
         out[i] = out[j]
         out[j] = tmp
         i -= 1
+    }
     return out
+}
 
 # A uniformly-random element of `xs`, `?x`, or `None` if `xs` is empty.
-fn choice[T](xs: List[T]) -> T?:
-    if xs.len() == 0:
+fn choice[T](xs: List[T]) -> T? {
+    if xs.len() == 0 {
         return None
+    }
     return ?xs[rand.int(0, xs.len())]
+}
 
 # `k` elements drawn WITHOUT replacement (a random subset, in random order). `k` is clamped to
 # `[0, len]`. Uses a partial Fisher–Yates on a copy, then takes the first `k`. Non-mutating.
-fn sample[T](xs: List[T], k: int) -> List[T]:
+fn sample[T](xs: List[T], k: int) -> List[T] {
     n := xs.len()
     take_n := k
-    if take_n > n:
+    if take_n > n {
         take_n = n
-    if take_n < 0:
+    }
+    if take_n < 0 {
         take_n = 0
+    }
     pool: List[T] = []
-    for x in xs:
+    for x in xs {
         pool.push(x)
+    }
     out: List[T] = []
     i := 0
-    while i < take_n:
+    while i < take_n {
         # Pick from the unshuffled tail [i, n), swap into position i, then take it.
         j := rand.int(i, n)
         tmp := pool[i]
@@ -354,4 +448,6 @@ fn sample[T](xs: List[T], k: int) -> List[T]:
         pool[j] = tmp
         out.push(pool[i])
         i += 1
+    }
     return out
+}

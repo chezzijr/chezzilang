@@ -1,4 +1,6 @@
 # rule: forStmt
-fn main():
-    for item in items:
+fn main() {
+    for item in items {
         print(item)
+    }
+}

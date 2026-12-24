@@ -30,9 +30,9 @@ use super::*;
 fn parallel_try_escape_cancels_pending_silently() {
     // `main()?`, not a bare `main()`: a bare top-level drop no longer aborts, so the `?` is
     // what keeps the program faulting.
-    let src = "fn side():\n    0\n\
-                   fn boom() -> int!:\n    return !\"x\"\n\
-                   fn main() -> int!:\n    parallel:\n        spawn side()\n        y := boom()?\n        print(y)\n    return 0\nmain()?\n";
+    let src = "fn side() {\n    0\n}\n\
+                   fn boom() -> int! {\n    return !\"x\"\n}\n\
+                   fn main() -> int! {\n    parallel {\n        spawn side()\n        y := boom()?\n        print(y)\n    }\n    return 0\n}\nmain()?\n";
     let (vm_out, depth) = run_capture_nursery_len(src);
     assert!(vm_out.is_err(), "the uncaught ? faults the program");
     assert_eq!(
@@ -51,9 +51,9 @@ fn parallel_try_escape_cancels_pending_silently() {
 /// The `5` proves the escape's own value still wins,.
 #[test]
 fn an_escaped_nursery_cancels_a_started_task() {
-    let src = "fn side(ch: Channel[int]):\n    _ := ch.recv()\n\
-                   fn worker() -> int:\n    ch := Channel[int]()\n    parallel:\n        spawn side(ch)\n        return 5\n    99\n\
-                   fn main():\n    print(worker())\nmain()\n";
+    let src = "fn side(ch: Channel[int]) {\n    _ := ch.recv()\n}\n\
+                   fn worker() -> int {\n    ch := Channel[int]()\n    parallel {\n        spawn side(ch)\n        return 5\n    }\n    99\n}\n\
+                   fn main() {\n    print(worker())\n}\nmain()\n";
     assert_eq!(
         run(src),
         "5\n",
@@ -64,9 +64,9 @@ fn an_escaped_nursery_cancels_a_started_task() {
 /// `return` escape: the early `return` value still wins and the cancel is silent.
 #[test]
 fn parallel_return_escape_cancels_pending_silently() {
-    let src = "fn side():\n    0\n\
-                   fn worker() -> int:\n    parallel:\n        spawn side()\n        return 5\n    99\n\
-                   fn main():\n    print(worker())\nmain()\n";
+    let src = "fn side() {\n    0\n}\n\
+                   fn worker() -> int {\n    parallel {\n        spawn side()\n        return 5\n    }\n    99\n}\n\
+                   fn main() {\n    print(worker())\n}\nmain()\n";
     let expected = "5\n".to_string();
     let (vm_out, depth) = run_capture_nursery_len(src);
     assert_eq!(
@@ -98,8 +98,8 @@ fn parallel_return_escape_cancels_pending_silently() {
 /// cancel is silent. Byte-identical, depth 0.
 #[test]
 fn parallel_break_escape_cancels_pending_silently() {
-    let src = "fn side():\n    0\n\
-                   fn main():\n    for i in 0..3:\n        parallel:\n            spawn side()\n            if i == 0:\n                break\n            print(\"unreached\")\n    print(\"done\")\nmain()\n";
+    let src = "fn side() {\n    0\n}\n\
+                   fn main() {\n    for i in 0..3 {\n        parallel {\n            spawn side()\n            if i == 0 {\n                break\n            }\n            print(\"unreached\")\n        }\n    }\n    print(\"done\")\n}\nmain()\n";
     // i==0: spawn side(), then break out of the `parallel:` scope before the join → cancel, exit
     // the loop. "unreached" never prints.
     let expected = "done\n".to_string();
@@ -136,9 +136,9 @@ fn parallel_break_escape_cancels_pending_silently() {
 /// join completes and reports the producer's fault rather than deadlocking.
 #[test]
 fn parallel_recv_blocked_sibling_aborts_on_sibling_fault() {
-    let src = "fn boom(ch: Channel[int]):\n    xs := [1]\n    print(xs[9])\n\
-                   fn consumer(ch: Channel[int]):\n    ch.recv()\n    print(\"consumed\")\n\
-                   fn main():\n    ch := Channel[int]()\n    parallel:\n        spawn boom(ch)\n        spawn consumer(ch)\nmain()\n";
+    let src = "fn boom(ch: Channel[int]) {\n    xs := [1]\n    print(xs[9])\n}\n\
+                   fn consumer(ch: Channel[int]) {\n    ch.recv()\n    print(\"consumed\")\n}\n\
+                   fn main() {\n    ch := Channel[int]()\n    parallel {\n        spawn boom(ch)\n        spawn consumer(ch)\n    }\n}\nmain()\n";
     let err = run_capture(src).expect_err("expected the producer fault to propagate, not hang");
     assert!(
         err.message.contains("out of bounds"),
@@ -155,9 +155,9 @@ fn parallel_recv_blocked_sibling_aborts_on_sibling_fault() {
 /// was cancelled before completing; without the back-edge cancel check it would print `99`.
 #[test]
 fn parallel_cpu_sibling_aborts_on_sibling_fault() {
-    let src = "import Shared from std.concurrency\nfn looper(go: Channel[int], s: Shared[int]):\n    s.set(1)\n    go.send(0)\n    i := 0\n    while i < 1000000000:\n        i = i + 1\n    s.set(99)\n\
-                   fn trigger(go: Channel[int]):\n    go.recv()\n    xs := [1]\n    print(xs[9])\n\
-                   fn main():\n    go := Channel[int]()\n    s := Shared(0)\n    r := recover:\n        parallel:\n            spawn looper(go, s)\n            spawn trigger(go)\n        0\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn looper(go: Channel[int], s: Shared[int]) {\n    s.set(1)\n    go.send(0)\n    i := 0\n    while i < 1000000000 {\n        i = i + 1\n    }\n    s.set(99)\n}\n\
+                   fn trigger(go: Channel[int]) {\n    go.recv()\n    xs := [1]\n    print(xs[9])\n}\n\
+                   fn main() {\n    go := Channel[int]()\n    s := Shared(0)\n    r := recover {\n        parallel {\n            spawn looper(go, s)\n            spawn trigger(go)\n        }\n        0\n    }\n    print(s.get())\n}\nmain()\n";
     let out = run_capture(src).expect("the fault is recovered, so the program completes");
     assert_eq!(
         out, "1\n",
@@ -186,10 +186,10 @@ fn parallel_cpu_sibling_aborts_on_sibling_fault() {
 /// flaky token.
 #[test]
 fn parallel_defer_runs_on_cancelled_sibling() {
-    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]):\n    s.set(42)\n\
-                   fn consumer(ch: Channel[int], go: Channel[int], s: Shared[int]):\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n\
-                   fn boom(go: Channel[int]):\n    go.recv()\n    xs := [1]\n    print(xs[9])\n\
-                   fn main():\n    s := Shared(0)\n    r := recover:\n        ch := Channel[int]()\n        go := Channel[int]()\n        parallel:\n            spawn consumer(ch, go, s)\n            spawn boom(go)\n        0\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]) {\n    s.set(42)\n}\n\
+                   fn consumer(ch: Channel[int], go: Channel[int], s: Shared[int]) {\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n}\n\
+                   fn boom(go: Channel[int]) {\n    go.recv()\n    xs := [1]\n    print(xs[9])\n}\n\
+                   fn main() {\n    s := Shared(0)\n    r := recover {\n        ch := Channel[int]()\n        go := Channel[int]()\n        parallel {\n            spawn consumer(ch, go, s)\n            spawn boom(go)\n        }\n        0\n    }\n    print(s.get())\n}\nmain()\n";
     let out = run_capture(src).expect("the producer fault is recovered, so the program completes");
     assert_eq!(
         out, "42\n",
@@ -203,10 +203,10 @@ fn parallel_defer_runs_on_cancelled_sibling() {
 /// HANGS the nursery here instead of failing an assert.
 #[test]
 fn parallel_spinning_sibling_does_not_hang_the_nursery_under_cancel() {
-    let src = "import Shared from std.concurrency\nfn spinner(go: Channel[int], s: Shared[int]):\n    defer cleanup(s)\n    go.send(0)\n    i := 0\n    while true:\n        i = i + 1\n\
-                   fn cleanup(s: Shared[int]):\n    s.set(42)\n\
-                   fn trigger(go: Channel[int]):\n    go.recv()\n    xs := [1]\n    print(xs[9])\n\
-                   fn main():\n    go := Channel[int]()\n    s := Shared(0)\n    r := recover:\n        parallel:\n            spawn spinner(go, s)\n            spawn trigger(go)\n        0\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn spinner(go: Channel[int], s: Shared[int]) {\n    defer cleanup(s)\n    go.send(0)\n    i := 0\n    while true {\n        i = i + 1\n    }\n}\n\
+                   fn cleanup(s: Shared[int]) {\n    s.set(42)\n}\n\
+                   fn trigger(go: Channel[int]) {\n    go.recv()\n    xs := [1]\n    print(xs[9])\n}\n\
+                   fn main() {\n    go := Channel[int]()\n    s := Shared(0)\n    r := recover {\n        parallel {\n            spawn spinner(go, s)\n            spawn trigger(go)\n        }\n        0\n    }\n    print(s.get())\n}\nmain()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -233,11 +233,11 @@ fn parallel_spinning_sibling_does_not_hang_the_nursery_under_cancel() {
 /// 20/20 pre-fix and 0/20 after.
 #[test]
 fn parallel_defer_runs_when_enlisted_nursery_escapes() {
-    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]):\n    s.set(42)\n\
-                   fn task(ch: Channel[int], go: Channel[int], s: Shared[int]):\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n\
-                   fn gate(go: Channel[int]):\n    go.recv()\n\
-                   fn outer(ch: Channel[int], go: Channel[int], s: Shared[int]):\n    parallel:\n        spawn task(ch, go, s)\n        parallel:\n            spawn gate(go)\n        return\n\
-                   fn main():\n    ch := Channel[int]()\n    go := Channel[int]()\n    s := Shared(0)\n    outer(ch, go, s)\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]) {\n    s.set(42)\n}\n\
+                   fn task(ch: Channel[int], go: Channel[int], s: Shared[int]) {\n    defer cleanup(s)\n    go.send(0)\n    ch.recv()\n}\n\
+                   fn gate(go: Channel[int]) {\n    go.recv()\n}\n\
+                   fn outer(ch: Channel[int], go: Channel[int], s: Shared[int]) {\n    parallel {\n        spawn task(ch, go, s)\n        parallel {\n            spawn gate(go)\n        }\n        return\n    }\n}\n\
+                   fn main() {\n    ch := Channel[int]()\n    go := Channel[int]()\n    s := Shared(0)\n    outer(ch, go, s)\n    print(s.get())\n}\nmain()\n";
     let out = run_capture(src).expect("the escape is not a fault — the program completes");
     assert_eq!(
         out, "42\n",
@@ -350,10 +350,10 @@ fn an_aborting_outcome_trips_the_fibers_cancel_at_finish() {
 /// cancel unwinds through the `defer` drain. (Without the fix this prints `0`.)
 #[test]
 fn parallel_defer_runs_on_back_edge_cancel() {
-    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]):\n    s.set(42)\n\
-                   fn worker(go: Channel[int], s: Shared[int]):\n    defer cleanup(s)\n    go.send(0)\n    i := 0\n    while i < 1000000000:\n        i = i + 1\n\
-                   fn trigger(go: Channel[int]):\n    go.recv()\n    xs := [1]\n    print(xs[9])\n\
-                   fn main():\n    go := Channel[int]()\n    s := Shared(0)\n    r := recover:\n        parallel:\n            spawn worker(go, s)\n            spawn trigger(go)\n        0\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn cleanup(s: Shared[int]) {\n    s.set(42)\n}\n\
+                   fn worker(go: Channel[int], s: Shared[int]) {\n    defer cleanup(s)\n    go.send(0)\n    i := 0\n    while i < 1000000000 {\n        i = i + 1\n    }\n}\n\
+                   fn trigger(go: Channel[int]) {\n    go.recv()\n    xs := [1]\n    print(xs[9])\n}\n\
+                   fn main() {\n    go := Channel[int]()\n    s := Shared(0)\n    r := recover {\n        parallel {\n            spawn worker(go, s)\n            spawn trigger(go)\n        }\n        0\n    }\n    print(s.get())\n}\nmain()\n";
     let out = run_capture(src).expect("the trigger fault is recovered, so the program completes");
     assert_eq!(
         out, "42\n",
@@ -368,9 +368,9 @@ fn parallel_defer_runs_on_back_edge_cancel() {
 /// unwinds past the recover instead, so the sentinel stays at the pre-loop `1`. (Buggy: `99`.)
 #[test]
 fn parallel_recover_inside_worker_does_not_catch_cancel() {
-    let src = "import Shared from std.concurrency\nfn victim(go: Channel[int], s: Shared[int]):\n    s.set(1)\n    go.send(0)\n    r := recover:\n        i := 0\n        while i < 1000000000:\n            i = i + 1\n        0\n    s.set(99)\n\
-                   fn trigger(go: Channel[int]):\n    go.recv()\n    xs := [1]\n    print(xs[9])\n\
-                   fn main():\n    go := Channel[int]()\n    s := Shared(0)\n    r := recover:\n        parallel:\n            spawn victim(go, s)\n            spawn trigger(go)\n        0\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn victim(go: Channel[int], s: Shared[int]) {\n    s.set(1)\n    go.send(0)\n    r := recover {\n        i := 0\n        while i < 1000000000 {\n            i = i + 1\n        }\n        0\n    }\n    s.set(99)\n}\n\
+                   fn trigger(go: Channel[int]) {\n    go.recv()\n    xs := [1]\n    print(xs[9])\n}\n\
+                   fn main() {\n    go := Channel[int]()\n    s := Shared(0)\n    r := recover {\n        parallel {\n            spawn victim(go, s)\n            spawn trigger(go)\n        }\n        0\n    }\n    print(s.get())\n}\nmain()\n";
     let out = run_capture(src).expect("the trigger fault is recovered, so the program completes");
     assert_eq!(
         out, "1\n",
@@ -384,8 +384,8 @@ fn parallel_recover_inside_worker_does_not_catch_cancel() {
 fn parallel_atomic_add_is_exact() {
     let n = 300;
     let src = format!(
-        "import Atomic from std.concurrency\nfn work(a: Atomic[int]):\n    a.add(1)\n\
-             fn main():\n    a := Atomic(0)\n    parallel:\n        for _ in 0..{n}:\n            spawn work(a)\n    print(a.load())\nmain()\n"
+        "import Atomic from std.concurrency\nfn work(a: Atomic[int]) {{\n    a.add(1)\n}}\n\
+             fn main() {{\n    a := Atomic(0)\n    parallel {{\n        for _ in 0..{n} {{\n            spawn work(a)\n        }}\n    }}\n    print(a.load())\n}}\nmain()\n"
     );
     assert_eq!(run_capture(&src).expect("parallel"), format!("{n}\n"));
 }
@@ -397,8 +397,8 @@ fn parallel_atomic_add_is_exact() {
 fn parallel_atomic_cas_increment_is_exact() {
     let n = 200;
     let src = format!(
-        "import Atomic from std.concurrency\nfn bump(a: Atomic[int]):\n    while true:\n        cur := a.load()\n        if a.cas(cur, cur + 1):\n            break\n\
-             fn main():\n    a := Atomic(0)\n    parallel:\n        for _ in 0..{n}:\n            spawn bump(a)\n    print(a.load())\nmain()\n"
+        "import Atomic from std.concurrency\nfn bump(a: Atomic[int]) {{\n    while true {{\n        cur := a.load()\n        if a.cas(cur, cur + 1) {{\n            break\n        }}\n    }}\n}}\n\
+             fn main() {{\n    a := Atomic(0)\n    parallel {{\n        for _ in 0..{n} {{\n            spawn bump(a)\n        }}\n    }}\n    print(a.load())\n}}\nmain()\n"
     );
     assert_eq!(run_capture(&src).expect("parallel"), format!("{n}\n"));
 }
@@ -407,7 +407,7 @@ fn parallel_atomic_cas_increment_is_exact() {
 /// numeric-`T` arm for floats, not just ints).
 #[test]
 fn atomic_float_ops_runs() {
-    let src = "import Atomic from std.concurrency\nfn main():\n    a := Atomic(1.5)\n    print(a.add(2.0))\n    print(a.sub(0.5))\n    print(a.exchange(9.0))\n    print(a.cas(9.0, 4.0))\n    print(a.load())\nmain()\n";
+    let src = "import Atomic from std.concurrency\nfn main() {\n    a := Atomic(1.5)\n    print(a.add(2.0))\n    print(a.sub(0.5))\n    print(a.exchange(9.0))\n    print(a.cas(9.0, 4.0))\n    print(a.load())\n}\nmain()\n";
     // Hand-derived from `add`/`sub` returning the NEW value and `exchange` returning the OLD value
     // (the same contract `examples/atomic.chz`/`.expected` already pins): 1.5+2.0=3.5; 3.5-0.5=3.0;
     // exchange(9.0) returns the pre-swap 3.0 and sets 9.0; cas(9.0, 4.0) matches (holds 9.0) -> true,
@@ -420,7 +420,7 @@ fn atomic_float_ops_runs() {
 /// — the most distinctive Atomic code path.
 #[test]
 fn atomic_cas_on_list_runs() {
-    let src = "import Atomic from std.concurrency\nfn main():\n    a := Atomic([1, 2])\n    print(a.cas([1, 2], [9]))\n    print(a.load())\n    print(a.cas([1, 2], [0]))\n    print(a.load())\nmain()\n";
+    let src = "import Atomic from std.concurrency\nfn main() {\n    a := Atomic([1, 2])\n    print(a.cas([1, 2], [9]))\n    print(a.load())\n    print(a.cas([1, 2], [0]))\n    print(a.load())\n}\nmain()\n";
     // Hand-derived: current [1, 2] == expected [1, 2] (values_equal) -> cas #1 succeeds, swaps to
     // [9]; cas #2 compares the NEW current [9] against expected [1, 2] -> no match -> false, no
     // swap, so `load()` still reads [9] both times.
@@ -430,7 +430,7 @@ fn atomic_cas_on_list_runs() {
 /// `timer(0)` (and any already-elapsed deadline) delivers `true` immediately.
 #[test]
 fn timer_zero_delivers_immediately() {
-    let src = "import timer from std.time\nfn main():\n    print(timer(0).recv())\nmain()\n";
+    let src = "import timer from std.time\nfn main() {\n    print(timer(0).recv())\n}\nmain()\n";
     assert_eq!(run_capture(src).expect("vm"), "true\n");
 }
 
@@ -492,7 +492,7 @@ fn golden_channel_block_chz_matches_expected() {
 /// MULTISET against a literal one. 30s watchdog.
 #[test]
 fn parallel_cross_nursery_independent_3level_runs_all() {
-    let src = "fn inner():\n    parallel:\n        spawn:\n            print(\"inner\")\n        spawn:\n            print(\"inner2\")\nfn mid():\n    parallel:\n        spawn:\n            print(\"mid\")\n        inner()\n        spawn:\n            print(\"mid2\")\nfn top():\n    parallel:\n        spawn:\n            print(\"top\")\n        mid()\n        spawn:\n            print(\"top2\")\nfn main():\n    parallel:\n        spawn:\n            print(\"main\")\n        top()\n        spawn:\n            print(\"main2\")\n    print(\"done\")\nmain()\n";
+    let src = "fn inner() {\n    parallel {\n        spawn {\n            print(\"inner\")\n        }\n        spawn {\n            print(\"inner2\")\n        }\n    }\n}\nfn mid() {\n    parallel {\n        spawn {\n            print(\"mid\")\n        }\n        inner()\n        spawn {\n            print(\"mid2\")\n        }\n    }\n}\nfn top() {\n    parallel {\n        spawn {\n            print(\"top\")\n        }\n        mid()\n        spawn {\n            print(\"top2\")\n        }\n    }\n}\nfn main() {\n    parallel {\n        spawn {\n            print(\"main\")\n        }\n        top()\n        spawn {\n            print(\"main2\")\n        }\n    }\n    print(\"done\")\n}\nmain()\n";
     let s = src.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -523,7 +523,7 @@ fn parallel_cross_nursery_independent_3level_runs_all() {
 /// the test keeps the program and its expected outcome.
 #[test]
 fn parallel_cross_nursery_late_spawn_into_middle_runs() {
-    let src = "fn inner():\n    parallel:\n        spawn:\n            print(\"inner\")\nfn mid():\n    parallel:\n        spawn:\n            print(\"M1\")\n        inner()\n        spawn:\n            print(\"M2\")\nfn main():\n    parallel:\n        spawn:\n            print(\"O1\")\n        mid()\n    print(\"done\")\nmain()\n";
+    let src = "fn inner() {\n    parallel {\n        spawn {\n            print(\"inner\")\n        }\n    }\n}\nfn mid() {\n    parallel {\n        spawn {\n            print(\"M1\")\n        }\n        inner()\n        spawn {\n            print(\"M2\")\n        }\n    }\n}\nfn main() {\n    parallel {\n        spawn {\n            print(\"O1\")\n        }\n        mid()\n    }\n    print(\"done\")\n}\nmain()\n";
     let s = src.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -550,7 +550,7 @@ fn parallel_cross_nursery_late_spawn_into_middle_runs() {
 /// `deadlock` fault. M:N-only, 30s watchdog. (Replaces the old 2+-enlisting-levels gate assertion.)
 #[test]
 fn parallel_cross_nursery_contended_never_panics() {
-    let src = "fn inner():\n    parallel:\n        spawn:\n            print(\"i\")\nfn mid(cm: Channel[int]):\n    parallel:\n        spawn:\n            x := cm.recv()\n            print(\"M {x}\")\n        inner()\n        cm.send(2)\nfn main():\n    c := Channel[int]()\n    parallel:\n        spawn:\n            y := c.recv()\n            print(\"O {y}\")\n        mid(c)\n        c.send(1)\nmain()\n";
+    let src = "fn inner() {\n    parallel {\n        spawn {\n            print(\"i\")\n        }\n    }\n}\nfn mid(cm: Channel[int]) {\n    parallel {\n        spawn {\n            x := cm.recv()\n            print(\"M {x}\")\n        }\n        inner()\n        cm.send(2)\n    }\n}\nfn main() {\n    c := Channel[int]()\n    parallel {\n        spawn {\n            y := c.recv()\n            print(\"O {y}\")\n        }\n        mid(c)\n        c.send(1)\n    }\n}\nmain()\n";
     let s = src.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -606,7 +606,7 @@ fn parallel_cross_nursery_late_spawn_parked_never_hangs() {
 /// 30s watchdog. (charges #1/#2 risk.)
 #[test]
 fn parallel_cross_nursery_genuine_nested_deadlock_still_faults() {
-    let src = "fn inner(dead: Channel[int]):\n    parallel:\n        spawn:\n            v := dead.recv()\n            print(\"never {v}\")\nfn main():\n    dead := Channel[int]()\n    parallel:\n        spawn:\n            print(\"O ran\")\n        inner(dead)\n    print(\"done\")\nmain()\n";
+    let src = "fn inner(dead: Channel[int]) {\n    parallel {\n        spawn {\n            v := dead.recv()\n            print(\"never {v}\")\n        }\n    }\n}\nfn main() {\n    dead := Channel[int]()\n    parallel {\n        spawn {\n            print(\"O ran\")\n        }\n        inner(dead)\n    }\n    print(\"done\")\n}\nmain()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -637,7 +637,7 @@ fn parallel_cross_nursery_genuine_nested_deadlock_still_faults() {
 /// off to silence the false positive. 30s watchdog.
 #[test]
 fn parallel_cross_nursery_nested_no_send_still_deadlocks() {
-    let src = "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nfn main():\n    ready := Channel[int]()\n    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    print(\"grandchild ran\")\n        spawn:\n            v := ready.recv()\n            print(\"receiver got {v}\")\nmain()\n";
+    let src = "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nfn main() {\n    ready := Channel[int]()\n    parallel {\n        spawn {\n            parallel {\n                spawn {\n                    print(\"grandchild ran\")\n                }\n            }\n        }\n        spawn {\n            v := ready.recv()\n            print(\"receiver got {v}\")\n        }\n    }\n}\nmain()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -652,7 +652,7 @@ fn parallel_cross_nursery_nested_no_send_still_deadlocks() {
                 &err,
                 &[
                     ("waiting for a nursery join", 4),
-                    ("recv() on an empty channel", 10),
+                    ("recv() on an empty channel", 13),
                 ],
             );
         }
@@ -668,7 +668,7 @@ fn parallel_cross_nursery_nested_no_send_still_deadlocks() {
 /// error winning. 30s watchdog.
 #[test]
 fn parallel_cross_nursery_nested_real_fault_reports_real_error() {
-    let src = "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn main():\n    ready := Channel[int]()\n    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    xs := [1]\n                    ready.send(xs[9])\n        spawn:\n            v := ready.recv()\n            print(\"receiver got {v}\")\nmain()\n";
+    let src = "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn main() {\n    ready := Channel[int]()\n    parallel {\n        spawn {\n            parallel {\n                spawn {\n                    xs := [1]\n                    ready.send(xs[9])\n                }\n            }\n        }\n        spawn {\n            v := ready.recv()\n            print(\"receiver got {v}\")\n        }\n    }\n}\nmain()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -697,7 +697,7 @@ fn parallel_cross_nursery_nested_real_fault_reports_real_error() {
 /// bare accept-either-outcome test); now it must deterministically succeed. 30s watchdog.
 #[test]
 fn parallel_cross_nursery_parent_to_child_send_wakes_the_deeper_receiver() {
-    let src = "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn main():\n    ready := Channel[int]()\n    parallel:\n        spawn:\n            parallel:\n                spawn:\n                    v := ready.recv()\n                    print(\"got {v}\")\n        spawn:\n            ready.send(1)\nmain()\n";
+    let src = "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn main() {\n    ready := Channel[int]()\n    parallel {\n        spawn {\n            parallel {\n                spawn {\n                    v := ready.recv()\n                    print(\"got {v}\")\n                }\n            }\n        }\n        spawn {\n            ready.send(1)\n        }\n    }\n}\nmain()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -724,7 +724,7 @@ fn parallel_cross_nursery_parent_to_child_send_wakes_the_deeper_receiver() {
 /// path does not LEAK or HANG on that task — `after` still prints, inside the 30 s watchdog.
 #[test]
 fn parallel_cross_nursery_late_spawn_escape_reclaims_the_late_task() {
-    let src = "fn inner():\n    parallel:\n        spawn:\n            print(\"inner ran\")\nfn run():\n    parallel:\n        spawn:\n            print(\"O1 ran\")\n        inner()\n        spawn:\n            print(\"O2 ran\")\n        return\nfn main():\n    run()\n    print(\"after\")\nmain()\n";
+    let src = "fn inner() {\n    parallel {\n        spawn {\n            print(\"inner ran\")\n        }\n    }\n}\nfn run() {\n    parallel {\n        spawn {\n            print(\"O1 ran\")\n        }\n        inner()\n        spawn {\n            print(\"O2 ran\")\n        }\n        return\n    }\n}\nfn main() {\n    run()\n    print(\"after\")\n}\nmain()\n";
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -758,7 +758,7 @@ fn golden_parallel_deadlock_still_faults() {
             assert_deadlock(
                 &err,
                 &[
-                    ("waiting for a nursery join", 21),
+                    ("waiting for a nursery join", 22),
                     ("recv() on an empty channel", 15),
                     ("recv() on an empty channel", 15),
                 ],
@@ -793,7 +793,7 @@ fn golden_parallel_deadlock_still_faults() {
 /// suspend/resume cycles, which order-insensitive comparison still catches.
 #[test]
 fn fibers_ping_pong_interleaves() {
-    let src = "fn ping(a: Channel[int], b: Channel[int]):\n    i := 0\n    while i < 3:\n        b.send(i)\n        x := a.recv() else: panic(\"a closed\")\n        print(\"ping {x}\")\n        i = i + 1\nfn pong(a: Channel[int], b: Channel[int]):\n    i := 0\n    while i < 3:\n        y := b.recv() else: panic(\"b closed\")\n        print(\"pong {y}\")\n        a.send(y + 100)\n        i = i + 1\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel:\n        spawn ping(a, b)\n        spawn pong(a, b)\nmain()\n";
+    let src = "fn ping(a: Channel[int], b: Channel[int]) {\n    i := 0\n    while i < 3 {\n        b.send(i)\n        x := a.recv() else: panic(\"a closed\")\n        print(\"ping {x}\")\n        i = i + 1\n    }\n}\nfn pong(a: Channel[int], b: Channel[int]) {\n    i := 0\n    while i < 3 {\n        y := b.recv() else: panic(\"b closed\")\n        print(\"pong {y}\")\n        a.send(y + 100)\n        i = i + 1\n    }\n}\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel {\n        spawn ping(a, b)\n        spawn pong(a, b)\n    }\n}\nmain()\n";
     let expected = "pong 0\nping 100\npong 1\nping 101\npong 2\nping 102\n";
     crate::vm::assert_same_lines(&run(src), expected);
     // Same result under GC stress — parked fibers' frames/locals are rooted while they wait.
@@ -804,13 +804,13 @@ fn fibers_ping_pong_interleaves() {
 /// scheduler when no fiber is runnable yet not all are done).
 #[test]
 fn fibers_all_blocked_is_deadlock() {
-    let src = "fn waiter(c: Channel[int]):\n    c.recv()\nfn main():\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel:\n        spawn waiter(a)\n        spawn waiter(b)\nmain()\n";
+    let src = "fn waiter(c: Channel[int]) {\n    c.recv()\n}\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel {\n        spawn waiter(a)\n        spawn waiter(b)\n    }\n}\nmain()\n";
     let e = run_capture(src).expect_err("expected deadlock");
     // Go twin: fatal, all asleep; main at its join, both waiters in spawn order.
     assert_deadlock(
         &e,
         &[
-            ("waiting for a nursery join", 6),
+            ("waiting for a nursery join", 7),
             ("recv() on an empty channel", 2),
             ("recv() on an empty channel", 2),
         ],
@@ -824,7 +824,7 @@ fn fibers_all_blocked_is_deadlock() {
 /// sibling's send.
 #[test]
 fn fibers_recv_inside_map_callback_demotes_on_mn() {
-    let src = "fn use_map(ch: Channel[int]):\n    xs := [0]\n    ys := xs.map(fn(x): ch.recv())\n    print(ys)\nfn fill(ch: Channel[int]):\n    ch.send(1)\nfn main():\n    ch := Channel[int]()\n    parallel:\n        spawn use_map(ch)\n        spawn fill(ch)\nmain()\n";
+    let src = "fn use_map(ch: Channel[int]) {\n    xs := [0]\n    ys := xs.map(fn(x): ch.recv())\n    print(ys)\n}\nfn fill(ch: Channel[int]) {\n    ch.send(1)\n}\nfn main() {\n    ch := Channel[int]()\n    parallel {\n        spawn use_map(ch)\n        spawn fill(ch)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "[1]\n");
 }
 
@@ -833,7 +833,7 @@ fn fibers_recv_inside_map_callback_demotes_on_mn() {
 /// M:N's demotion path — same mechanism as `fibers_recv_inside_map_callback_demotes_on_mn`.
 #[test]
 fn fibers_recv_inside_index_overload_demotes_on_mn() {
-    let src = "import Index from std.ops\nstruct Src(Index[int, int]):\n    ch: Channel[int]\n    fn index(self, k: int) -> int:\n        return self.ch.recv()\nfn use_index(s: Src):\n    print(s[0])\nfn fill(ch: Channel[int]):\n    ch.send(7)\nfn main():\n    ch := Channel[int]()\n    s := Src(ch)\n    parallel:\n        spawn use_index(s)\n        spawn fill(ch)\nmain()\n";
+    let src = "import Index from std.ops\nstruct Src(Index[int, int]) {\n    ch: Channel[int]\n    fn index(self, k: int) -> int {\n        return self.ch.recv()\n    }\n}\nfn use_index(s: Src) {\n    print(s[0])\n}\nfn fill(ch: Channel[int]) {\n    ch.send(7)\n}\nfn main() {\n    ch := Channel[int]()\n    s := Src(ch)\n    parallel {\n        spawn use_index(s)\n        spawn fill(ch)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "7\n");
 }
 
@@ -849,7 +849,7 @@ fn fibers_recv_inside_defer_parks_on_mn() {
     if in_parent {
         return;
     }
-    let src = "fn consume(ch: Channel[int]):\n    ch.recv()\nfn worker(ch: Channel[int]):\n    defer consume(ch)\n    print(\"body\")\nfn sender(ch: Channel[int]):\n    ch.send(5)\nfn main():\n    ch := Channel[int]()\n    parallel:\n        spawn worker(ch)\n        spawn sender(ch)\nmain()\n";
+    let src = "fn consume(ch: Channel[int]) {\n    ch.recv()\n}\nfn worker(ch: Channel[int]) {\n    defer consume(ch)\n    print(\"body\")\n}\nfn sender(ch: Channel[int]) {\n    ch.send(5)\n}\nfn main() {\n    ch := Channel[int]()\n    parallel {\n        spawn worker(ch)\n        spawn sender(ch)\n    }\n}\nmain()\n";
     let before = crate::vm::demote_count();
     assert_eq!(run(src), "body\n");
     assert_eq!(
@@ -863,7 +863,7 @@ fn fibers_recv_inside_defer_parks_on_mn() {
 /// child resumes after its grandchildren join, and the outer sibling runs afterward.
 #[test]
 fn fibers_nested_parallel() {
-    let src = "fn child():\n    parallel:\n        spawn:\n            print(\"grandchild\")\n    print(\"child after nested\")\nfn main():\n    parallel:\n        spawn child()\n        spawn:\n            print(\"sibling\")\nmain()\n";
+    let src = "fn child() {\n    parallel {\n        spawn {\n            print(\"grandchild\")\n        }\n    }\n    print(\"child after nested\")\n}\nfn main() {\n    parallel {\n        spawn child()\n        spawn {\n            print(\"sibling\")\n        }\n    }\n}\nmain()\n";
     assert_eq!(run(src), "grandchild\nchild after nested\nsibling\n");
 }
 
@@ -878,8 +878,8 @@ fn fibers_nested_parallel() {
 fn fibers_scale_ready_queue_not_quadratic() {
     let n = 50_000;
     let src = format!(
-        "fn work(ch: Channel[int], k: int):\n    ch.send(k + 1)\n\
-             fn main():\n    ch := Channel[int]()\n    parallel:\n        for k in 0..{n}:\n            spawn work(ch, k)\n    ch.close()\n    total := 0\n    for v in ch:\n        total += v\n    print(total)\nmain()\n"
+        "fn work(ch: Channel[int], k: int) {{\n    ch.send(k + 1)\n}}\n\
+             fn main() {{\n    ch := Channel[int]()\n    parallel {{\n        for k in 0..{n} {{\n            spawn work(ch, k)\n        }}\n    }}\n    ch.close()\n    total := 0\n    for v in ch {{\n        total += v\n    }}\n    print(total)\n}}\nmain()\n"
     );
     let (out, picks) = run_capture_counting_picks(&src);
     let out = out.unwrap_or_else(|e| panic!("unexpected runtime error: {e}"));
@@ -904,14 +904,18 @@ fn fibers_scale_ready_queue_not_quadratic() {
 #[test]
 fn a_preempted_fiber_with_nothing_else_runnable_keeps_its_worker() {
     let src = [
-        "fn burn():",
+        "fn burn() {",
         "    i := 0",
-        "    while i < 200000:",
+        "    while i < 200000 {",
         "        i += 1",
-        "fn main():",
-        "    parallel:",
+        "    }",
+        "}",
+        "fn main() {",
+        "    parallel {",
         "        spawn burn()",
+        "    }",
         "    print(\"done\")",
+        "}",
         "main()",
     ]
     .join("\n");
@@ -942,15 +946,18 @@ fn oversubscribed_runners_keep_their_permit_across_slices() {
     crate::vm::set_worker_count(2);
     let src = "
 import Executor from std.concurrency.executor
-fn burn():
+fn burn() {
     i := 0
-    while i < 200000:
+    while i < 200000 {
         i += 1
+    }
+}
 a := Executor.new(1)
 b := Executor.new(1)
-for _ in 0..4:
+for _ in 0..4 {
     a.submit(fn(_): burn())
     b.submit(fn(_): burn())
+}
 a.shutdown()
 b.shutdown()
 print(\"done\")
@@ -978,9 +985,9 @@ print(\"done\")
 fn fibers_many_producers_one_consumer() {
     let n = 200;
     let src = format!(
-        "import Shared from std.concurrency\nfn produce(ch: Channel[int]):\n    ch.send(1)\n\
-             fn consume(ch: Channel[int], k: int, s: Shared[int]):\n    total := 0\n    for _ in 0..k:\n        v := ch.recv() else: panic(\"ch closed\")\n        total += v\n    s.set(total)\n\
-             fn main():\n    ch := Channel[int]()\n    s := Shared(0)\n    parallel:\n        spawn consume(ch, {n}, s)\n        for _ in 0..{n}:\n            spawn produce(ch)\n    print(s.get())\nmain()\n"
+        "import Shared from std.concurrency\nfn produce(ch: Channel[int]) {{\n    ch.send(1)\n}}\n\
+             fn consume(ch: Channel[int], k: int, s: Shared[int]) {{\n    total := 0\n    for _ in 0..k {{\n        v := ch.recv() else: panic(\"ch closed\")\n        total += v\n    }}\n    s.set(total)\n}}\n\
+             fn main() {{\n    ch := Channel[int]()\n    s := Shared(0)\n    parallel {{\n        spawn consume(ch, {n}, s)\n        for _ in 0..{n} {{\n            spawn produce(ch)\n        }}\n    }}\n    print(s.get())\n}}\nmain()\n"
     );
     assert_eq!(
         run(&src),
@@ -996,10 +1003,10 @@ fn fibers_many_producers_one_consumer() {
 /// turn, so this worked; the ready-set must preserve it.)
 #[test]
 fn fibers_cross_level_wakeup() {
-    let src = "import Shared from std.concurrency\nfn consumer(ch: Channel[int], s: Shared[int]):\n    s.set(ch.recv())\n\
-                   fn inner_sender(ch: Channel[int]):\n    ch.send(42)\n\
-                   fn middle(ch: Channel[int]):\n    parallel:\n        spawn inner_sender(ch)\n\
-                   fn main():\n    ch := Channel[int]()\n    s := Shared(0)\n    parallel:\n        spawn consumer(ch, s)\n        spawn middle(ch)\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn consumer(ch: Channel[int], s: Shared[int]) {\n    s.set(ch.recv())\n}\n\
+                   fn inner_sender(ch: Channel[int]) {\n    ch.send(42)\n}\n\
+                   fn middle(ch: Channel[int]) {\n    parallel {\n        spawn inner_sender(ch)\n    }\n}\n\
+                   fn main() {\n    ch := Channel[int]()\n    s := Shared(0)\n    parallel {\n        spawn consumer(ch, s)\n        spawn middle(ch)\n    }\n    print(s.get())\n}\nmain()\n";
     assert_eq!(
         run(src),
         "42\n",
@@ -1011,7 +1018,7 @@ fn fibers_cross_level_wakeup() {
 /// frames are per-fiber); the sibling is unaffected and runs normally.
 #[test]
 fn fibers_recover_inside_child_is_isolated() {
-    let src = "fn boom():\n    xs := [1]\n    print(xs[9])\nfn child():\n    r := recover:\n        boom()\n        0\n    print(\"caught\")\nfn main():\n    parallel:\n        spawn child()\n        spawn:\n            print(\"sibling ok\")\nmain()\n";
+    let src = "fn boom() {\n    xs := [1]\n    print(xs[9])\n}\nfn child() {\n    r := recover {\n        boom()\n        0\n    }\n    print(\"caught\")\n}\nfn main() {\n    parallel {\n        spawn child()\n        spawn {\n            print(\"sibling ok\")\n        }\n    }\n}\nmain()\n";
     assert_eq!(run(src), "caught\nsibling ok\n");
 }
 
@@ -1020,7 +1027,7 @@ fn fibers_recover_inside_child_is_isolated() {
 
 #[test]
 fn channel_send_recv_fifo() {
-    let src = "fn main():\n    ch := Channel[int]()\n    ch.send(1)\n    ch.send(2)\n    print(ch.recv())\n    print(ch.recv())\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    ch.send(1)\n    ch.send(2)\n    print(ch.recv())\n    print(ch.recv())\n}\nmain()\n";
     assert_eq!(run(src), "1\n2\n");
 }
 
@@ -1028,13 +1035,13 @@ fn channel_send_recv_fifo() {
 fn channel_send_moves_the_handle() {
     // M3.2: a send moves the list itself, so a push after the send is what the receiver gets. Go
     // (`rewrites.go`, M3.2 report): a map sent, then written, is received with the write (`3`).
-    let src = "fn main():\n    ch := Channel[List[int]]()\n    xs := [1, 2]\n    ch.send(xs)\n    xs.push(3)\n    print(ch.recv())\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[List[int]]()\n    xs := [1, 2]\n    ch.send(xs)\n    xs.push(3)\n    print(ch.recv())\n}\nmain()\n";
     assert_eq!(run(src), "[1, 2, 3]\n");
 }
 
 #[test]
 fn channel_recv_on_empty_is_deadlock_error() {
-    let e = run_capture("fn main():\n    ch := Channel[int]()\n    print(ch.recv())\nmain()\n")
+    let e = run_capture("fn main() {\n    ch := Channel[int]()\n    print(ch.recv())\n}\nmain()\n")
         .expect_err("expected deadlock");
     // Go twin: `<-ch` in main with no other goroutine: fatal, all asleep.
     assert_deadlock(&e, &[("recv() on an empty channel", 3)]);
@@ -1043,14 +1050,14 @@ fn channel_recv_on_empty_is_deadlock_error() {
 /// A1: `try_recv` on an empty channel returns `None` (never the `recv` deadlock fault).
 #[test]
 fn channel_try_recv_on_empty_returns_none() {
-    let src = "fn main():\n    ch := Channel[int]()\n    match ch.try_recv():\n        ?v: print(\"got {v}\")\n        None: print(\"empty\")\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    match ch.try_recv() {\n        ?v: print(\"got {v}\")\n        None: print(\"empty\")\n    }\n}\nmain()\n";
     assert_eq!(run(src), "empty\n");
 }
 
 /// A1: `try_recv` on a non-empty channel returns `Some(v)` (FIFO).
 #[test]
 fn channel_try_recv_with_value_returns_some() {
-    let src = "fn main():\n    ch := Channel[int]()\n    ch.send(42)\n    match ch.try_recv():\n        ?v: print(v)\n        None: print(\"empty\")\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int]()\n    ch.send(42)\n    match ch.try_recv() {\n        ?v: print(v)\n        None: print(\"empty\")\n    }\n}\nmain()\n";
     assert_eq!(run(src), "42\n");
 }
 
@@ -1064,7 +1071,7 @@ fn channel_try_recv_with_value_returns_some() {
 /// -- that stops testing the residue drain.
 #[test]
 fn try_recv_drains_residue_after_blocking_recv_resumes() {
-    let src = "fn producer(ch: Channel[int], ready: Channel[int]):\n    ch.send(1)\n    ch.send(2)\n    ready.send(0)\nfn consumer(ch: Channel[int], ready: Channel[int]):\n    a := ch.recv()\n    print(\"recv {a}\")\n    ready.recv()\n    match ch.try_recv():\n        ?v: print(\"try {v}\")\n        None: print(\"try empty\")\n    match ch.try_recv():\n        ?v: print(\"try {v}\")\n        None: print(\"try empty\")\nfn main():\n    ch := Channel[int]()\n    ready := Channel[int]()\n    parallel:\n        spawn consumer(ch, ready)\n        spawn producer(ch, ready)\nmain()\n";
+    let src = "fn producer(ch: Channel[int], ready: Channel[int]) {\n    ch.send(1)\n    ch.send(2)\n    ready.send(0)\n}\nfn consumer(ch: Channel[int], ready: Channel[int]) {\n    a := ch.recv()\n    print(\"recv {a}\")\n    ready.recv()\n    match ch.try_recv() {\n        ?v: print(\"try {v}\")\n        None: print(\"try empty\")\n    }\n    match ch.try_recv() {\n        ?v: print(\"try {v}\")\n        None: print(\"try empty\")\n    }\n}\nfn main() {\n    ch := Channel[int]()\n    ready := Channel[int]()\n    parallel {\n        spawn consumer(ch, ready)\n        spawn producer(ch, ready)\n    }\n}\nmain()\n";
     let expected = "recv 1\ntry 2\ntry empty\n";
     assert_eq!(run(src), expected);
     assert_eq!(run_capture_stress(src), expected);
@@ -1075,61 +1082,61 @@ fn try_recv_drains_residue_after_blocking_recv_resumes() {
 /// child and then deadlock, since no sibling can ever send). Pins try_recv as truly non-blocking.
 #[test]
 fn channel_try_recv_in_parallel_does_not_suspend() {
-    let src = "fn probe(ch: Channel[int]):\n    match ch.try_recv():\n        ?v: print(v)\n        None: print(\"empty\")\nfn main():\n    ch := Channel[int]()\n    parallel:\n        spawn probe(ch)\nmain()\n";
+    let src = "fn probe(ch: Channel[int]) {\n    match ch.try_recv() {\n        ?v: print(v)\n        None: print(\"empty\")\n    }\n}\nfn main() {\n    ch := Channel[int]()\n    parallel {\n        spawn probe(ch)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "empty\n");
     assert_eq!(run_capture_stress(src), "empty\n");
 }
 
 #[test]
 fn shared_get_set_round_trip() {
-    let src = "import Shared from std.concurrency\nfn main():\n    s := Shared(1)\n    print(s.get())\n    s.set(42)\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn main() {\n    s := Shared(1)\n    print(s.get())\n    s.set(42)\n    print(s.get())\n}\nmain()\n";
     assert_eq!(run(src), "1\n42\n");
 }
 
 #[test]
 fn shared_update_read_modify_write() {
-    let src = "import Shared from std.concurrency\nfn main():\n    s := Shared(10)\n    s.update(fn(x): x * 2)\n    s.update(fn(x): x + 1)\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn main() {\n    s := Shared(10)\n    s.update(fn(x): x * 2)\n    s.update(fn(x): x + 1)\n    print(s.get())\n}\nmain()\n";
     assert_eq!(run(src), "21\n");
 }
 
 #[test]
 fn shared_get_returns_the_live_value() {
     // M3.3: `get` returns the value the box holds (Go `handle/main.go`: `shared_get_write 2`).
-    let src = "import Shared from std.concurrency\nfn main():\n    s := Shared([1, 2])\n    xs := s.get()\n    xs.push(3)\n    print(s.get())\nmain()\n";
+    let src = "import Shared from std.concurrency\nfn main() {\n    s := Shared([1, 2])\n    xs := s.get()\n    xs.push(3)\n    print(s.get())\n}\nmain()\n";
     assert_eq!(run(src), "[1, 2, 3]\n");
 }
 
 #[test]
 fn vm_rwshared_get_set_read_write_roundtrip() {
     // `get`/`set` (write-lock replace) + `read` (R-poly snapshot) + `write` (write-locked RMW).
-    let src = "import RwShared from std.concurrency\nfn main():\n    r := RwShared(10)\n    print(r.get())\n    r.set(20)\n    print(r.read(fn(x): x + 1))\n    r.write(fn(x): x * 2)\n    print(r.get())\nmain()\n";
+    let src = "import RwShared from std.concurrency\nfn main() {\n    r := RwShared(10)\n    print(r.get())\n    r.set(20)\n    print(r.read(fn(x): x + 1))\n    r.write(fn(x): x * 2)\n    print(r.get())\n}\nmain()\n";
     assert_eq!(run(src), "10\n21\n40\n");
 }
 
 #[test]
 fn vm_rwshared_read_returns_closure_result_no_writeback() {
     // `read` returns the closure's value and does NOT write back (the box is unchanged).
-    let src = "import RwShared from std.concurrency\nfn main():\n    r := RwShared(5)\n    print(r.read(fn(x): \"{x * 3}\"))\n    print(r.get())\nmain()\n";
+    let src = "import RwShared from std.concurrency\nfn main() {\n    r := RwShared(5)\n    print(r.read(fn(x): \"{x * 3}\"))\n    print(r.get())\n}\nmain()\n";
     assert_eq!(run(src), "15\n5\n");
 }
 
 #[test]
 fn vm_rwshared_get_returns_the_live_value() {
     // M3.3: `get` returns the value the box holds (Go `handle/main.go`: `rwshared_get_write 2`).
-    let src = "import RwShared from std.concurrency\nfn main():\n    r := RwShared([1, 2])\n    xs := r.get()\n    xs.push(3)\n    print(r.get())\nmain()\n";
+    let src = "import RwShared from std.concurrency\nfn main() {\n    r := RwShared([1, 2])\n    xs := r.get()\n    xs.push(3)\n    print(r.get())\n}\nmain()\n";
     assert_eq!(run(src), "[1, 2, 3]\n");
 }
 
 #[test]
 fn executor_submit_runs_fifo_at_shutdown() {
-    let src = "import Executor from std.concurrency.executor\nfn j(n: int):\n    print(n)\nfn main():\n    ex := Executor.new(1)\n    ex.submit(fn(_): j(1))\n    ex.submit(fn(_): j(2))\n    print(0)\n    ex.shutdown()\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn j(n: int) {\n    print(n)\n}\nfn main() {\n    ex := Executor.new(1)\n    ex.submit(fn(_): j(1))\n    ex.submit(fn(_): j(2))\n    print(0)\n    ex.shutdown()\n}\nmain()\n";
     assert_eq!(run(src), "0\n1\n2\n");
 }
 
 #[test]
 fn executor_submit_after_shutdown_settles_the_task_with_the_refusal() {
     // TICKET-289: the refused submit returns an already-settled Task; the run does not fault.
-    let src = "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    ex.shutdown()\n    t := ex.submit(fn(_): print(1))\n    match t.get():\n        ?_: print(\"ran\")\n        !e: print(e.error())\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn main() {\n    ex := Executor.new(1)\n    ex.shutdown()\n    t := ex.submit(fn(_): print(1))\n    match t.get() {\n        ?_: print(\"ran\")\n        !e: print(e.error())\n    }\n}\nmain()\n";
     let out = run_capture(src).expect("a refused submit must not fault the run");
     assert_eq!(
         out,

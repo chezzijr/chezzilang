@@ -6,22 +6,29 @@
 # so the order of the `got` lines is scheduling, not semantics — `.expected` records one valid run;
 # `empty` last is the part that is guaranteed. See concurrency.md §"Output ordering".
 
-fn worker(id: int, out: Channel[int]):
+fn worker(id: int, out: Channel[int]) {
     out.send(id * 10)
+}
 
-fn main():
+fn main() {
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn worker(1, ch)
         spawn worker(2, ch)
         spawn worker(3, ch)
+    }
     # Four polls: three `?v` (the queued results), then `None` — the channel is drained, and
     # `try_recv` reports empty rather than blocking or faulting like `recv` would.
-    for _ in 0..4:
-        match ch.try_recv():
-            ?v:
+    for _ in 0..4 {
+        match ch.try_recv() {
+            ?v {
                 print("got {v}")
-            None:
+            }
+            None {
                 print("empty")
+            }
+        }
+    }
+}
 
 main()

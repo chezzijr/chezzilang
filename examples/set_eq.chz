@@ -2,9 +2,10 @@
 # struct or list. Top-level `set ==` was already unordered; this pins the nested
 # case (parity tech-debt fix). A set built in a different insertion order is still `==`.
 
-struct Tags:
+struct Tags {
     name: str
     ids: Set[int]
+}
 
 # Top-level: unordered.
 print({1, 2, 3} == {3, 2, 1})                 # true

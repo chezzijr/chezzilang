@@ -24,13 +24,13 @@ fn definition_local_use_jumps_to_binding() {
 
 #[test]
 fn definition_fn_call_jumps_to_decl() {
-    let loc = def("fn f() -> int:\n    return 1\nf()\n", 2, 0).expect("definition on fn call");
+    let loc = def("fn f() -> int {\n    return 1\n}\nf()\n", 3, 0).expect("definition on fn call");
     assert_eq!((loc.line, loc.col, loc.end_col), (0, 3, 4));
 }
 
 #[test]
 fn definition_param_use_jumps_to_param() {
-    let loc = def("fn f(a: int):\n    return a\n", 1, 11).expect("definition on param use");
+    let loc = def("fn f(a: int) {\n    return a\n}\n", 1, 11).expect("definition on param use");
     assert_eq!((loc.line, loc.col), (0, 5));
 }
 
@@ -42,19 +42,20 @@ fn definition_global_use_jumps_to_top_level_let() {
 
 #[test]
 fn definition_struct_annotation_jumps_to_struct_decl() {
-    let loc = def("struct P:\n    x: int\np: P = P(1)\n", 2, 3).expect("definition on type token");
+    let loc =
+        def("struct P {\n    x: int\n}\np: P = P(1)\n", 3, 3).expect("definition on type token");
     assert_eq!((loc.line, loc.col, loc.end_col), (0, 7, 8));
 }
 
 #[test]
 fn definition_enum_variant_jumps_to_variant_decl() {
-    let loc = def("enum E:\n    A\n    B\nx := E.A\n", 3, 7).expect("definition on variant");
+    let loc = def("enum E {\n    A\n    B\n}\nx := E.A\n", 4, 7).expect("definition on variant");
     assert_eq!((loc.line, loc.col, loc.end_col), (1, 4, 5));
 }
 
 #[test]
 fn definition_for_binding_use_jumps_to_loop_var() {
-    let loc = def("for i in [1,2]:\n    print(i)\n", 1, 10).expect("definition on loop var");
+    let loc = def("for i in [1,2] {\n    print(i)\n}\n", 1, 10).expect("definition on loop var");
     assert_eq!((loc.line, loc.col), (0, 4));
 }
 
@@ -79,7 +80,7 @@ fn definition_across_modules_jumps_to_the_source_decl() {
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.chz");
     let lib = dir.join("lib.chz");
-    std::fs::write(&lib, "fn helper() -> int:\n    return 7\n").unwrap();
+    std::fs::write(&lib, "fn helper() -> int {\n    return 7\n}\n").unwrap();
     std::fs::write(&main, "import lib\ny := lib.helper()\n").unwrap();
     let loc = definition(&main, "import lib\ny := lib.helper()\n", 1, 9)
         .expect("definition on cross-module member");
@@ -105,9 +106,9 @@ fn document_highlights_none_on_a_non_identifier() {
 
 #[test]
 fn definition_or_pattern_binder_jumps_to_first_alternative() {
-    let src = "enum E:\n    A(int)\n    B(int)\nfn f(v: E):\n    match v:\n        E.A(x) | E.B(x):\n            print(x)\n";
-    let loc = def(src, 6, 18).expect("definition on an or-pattern binder use");
-    assert_eq!((loc.line, loc.col, loc.end_col), (5, 12, 13));
+    let src = "enum E {\n    A(int)\n    B(int)\n}\nfn f(v: E) {\n    match v {\n        E.A(x) | E.B(x) {\n            print(x)\n        }\n    }\n}\n";
+    let loc = def(src, 7, 18).expect("definition on an or-pattern binder use");
+    assert_eq!((loc.line, loc.col, loc.end_col), (6, 12, 13));
 }
 
 // ---------------------------------------------------------------------------
@@ -129,29 +130,29 @@ fn ref_ranges(locs: &[Location]) -> Vec<(u32, u32)> {
 
 #[test]
 fn references_a_local_but_not_a_shadow() {
-    let src = "x := 1\nfn f():\n    x := 2\n    print(x)\nprint(x)\n";
+    let src = "x := 1\nfn f() {\n    x := 2\n    print(x)\n}\nprint(x)\n";
     let locs = refs(src, 0, 0);
-    assert_eq!(ref_ranges(&locs), vec![(0, 0), (4, 6)]);
+    assert_eq!(ref_ranges(&locs), vec![(0, 0), (5, 6)]);
 }
 
 #[test]
 fn references_none_on_a_value_receiver_method() {
     // A method reached through a VALUE (`p.bump()`) has no declaration span yet (the go-to-definition
     // gap this plan still carries), so references stay empty rather than guessing by spelling.
-    let src = "struct P:\n    n: int\n    fn bump(self) -> int:\n        return self.n\np := P(1)\np.bump()\n";
-    assert!(refs(src, 5, 3).is_empty());
+    let src = "struct P {\n    n: int\n    fn bump(self) -> int {\n        return self.n\n    }\n}\np := P(1)\np.bump()\n";
+    assert!(refs(src, 7, 3).is_empty());
 }
 
 #[test]
 fn references_a_struct_declaration() {
-    let src = "struct P:\n    x: int\np: P = P(1)\n";
-    assert_eq!(ref_ranges(&refs(src, 0, 7)), vec![(0, 7), (2, 3), (2, 7)]);
+    let src = "struct P {\n    x: int\n}\np: P = P(1)\n";
+    assert_eq!(ref_ranges(&refs(src, 0, 7)), vec![(0, 7), (3, 3), (3, 7)]);
 }
 
 #[test]
 fn references_an_enum_variant_declaration() {
-    let src = "enum E:\n    A\n    B\nx := E.A\n";
-    assert_eq!(ref_ranges(&refs(src, 1, 4)), vec![(1, 4), (3, 7)]);
+    let src = "enum E {\n    A\n    B\n}\nx := E.A\n";
+    assert_eq!(ref_ranges(&refs(src, 1, 4)), vec![(1, 4), (4, 7)]);
 }
 
 #[test]
@@ -165,7 +166,11 @@ fn references_a_free_function_across_modules() {
             .unwrap_or(0)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("lib.chz"), "fn helper() -> int:\n    return 1\n").unwrap();
+    std::fs::write(
+        dir.join("lib.chz"),
+        "fn helper() -> int {\n    return 1\n}\n",
+    )
+    .unwrap();
     let main = dir.join("main.chz");
     let src = "import lib\nprint(lib.helper())\n";
     std::fs::write(&main, src).unwrap();
@@ -216,7 +221,11 @@ fn rename_a_function_edits_every_module() {
             .unwrap_or(0)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("lib.chz"), "fn helper() -> int:\n    return 1\n").unwrap();
+    std::fs::write(
+        dir.join("lib.chz"),
+        "fn helper() -> int {\n    return 1\n}\n",
+    )
+    .unwrap();
     let main = dir.join("main.chz");
     let src = "import lib\nprint(lib.helper())\n";
     std::fs::write(&main, src).unwrap();
@@ -246,7 +255,11 @@ fn rename_refuses_an_import_alias() {
             .unwrap_or(0)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("lib.chz"), "fn helper() -> int:\n    return 1\n").unwrap();
+    std::fs::write(
+        dir.join("lib.chz"),
+        "fn helper() -> int {\n    return 1\n}\n",
+    )
+    .unwrap();
     let main = dir.join("main.chz");
     let src = "import helper as h from lib\nprint(h())\n";
     std::fs::write(&main, src).unwrap();
@@ -301,14 +314,14 @@ fn definition_through_another_modules_import_is_the_declaration() {
     for (src, want) in [
         ("import front\nprint(front.f|oo())\n", (0, 3)),
         ("import front\nprint(front.o|ther())\n", (0, 3)),
-        ("import front\nprint(front.B|ox(1))\n", (2, 7)),
-        ("import front\nprint(front.|K)\n", (4, 0)),
+        ("import front\nprint(front.B|ox(1))\n", (3, 7)),
+        ("import front\nprint(front.|K)\n", (6, 0)),
         ("import f|oo from front\n", (0, 3)),
         ("import foo from front\nprint(f|oo())\n", (0, 3)),
         ("import foo as g from front\nprint(|g())\n", (0, 3)),
         ("import other from front\nprint(o|ther())\n", (0, 3)),
-        ("import Box from front\nprint(B|ox(1))\n", (2, 7)),
-        ("import K from front\nprint(|K)\n", (4, 0)),
+        ("import Box from front\nprint(B|ox(1))\n", (3, 7)),
+        ("import K from front\nprint(|K)\n", (6, 0)),
     ] {
         let at = src.find('|').unwrap();
         let line = src[..at].matches('\n').count();

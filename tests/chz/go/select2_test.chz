@@ -3,20 +3,26 @@
 
 N := 10000  # Go: 100000 in each round
 
-fn sender(c: Channel[int], n: int):
-    for _ in 0..n:  # Go: for i := 0; i < n; i++ {
+fn sender(c: Channel[int], n: int) {
+    for _ in 0..n {  # Go: for i := 0; i < n; i++ {
         c.send(1)
+    }
+}
 
-fn receiver(c: Channel[int], dummy: Channel[int], n: int):
-    for _ in 0..n:  # Go: for i := 0; i < n; i++ {
-        wait:
-            _ := c.recv():
+fn receiver(c: Channel[int], dummy: Channel[int], n: int) {
+    for _ in 0..n {  # Go: for i := 0; i < n; i++ {
+        wait {
+            _ := c.recv() {
                 # nothing
-                pass
-            _ := dummy.recv():
+            }
+            _ := dummy.recv() {
                 assert false, "dummy"  # Go: panic("dummy")
+            }
+        }
+    }
+}
 
-test fn main_():
+test fn main_() {
     # Go: runtime.MemProfileRate = 0
     c := Channel[int](0)
     dummy := Channel[int](0)
@@ -32,3 +38,4 @@ test fn main_():
     # Go: runtime.GC(); runtime.ReadMemStats(memstats)
     # Go: if memstats.Alloc > alloc && memstats.Alloc-alloc > 1.1e5 { println("BUG: too much memory for 100,000 selects:", ...) }
     # Not ported: Chezzi has no runtime heap-stats API.
+}

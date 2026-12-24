@@ -5,11 +5,12 @@
 
 import std.json
 
-struct Address:
+struct Address {
     city: str
     zip: str
+}
 
-struct User:
+struct User {
     name: str
     age: int
     active: bool
@@ -17,30 +18,38 @@ struct User:
     nick: str?              # optional: absent or null → None
     tags: List[str]
     address: Address        # nested struct
+}
 
 src := "{{\"name\":\"Ada\",\"age\":36,\"active\":true,\"score\":9.5,\"tags\":[\"math\",\"cs\"],\"address\":{{\"city\":\"London\",\"zip\":\"NW1\"}},\"extra\":\"ignored\"}}"
 
-match json.decode[User](src):
-    ?u:
+match json.decode[User](src) {
+    ?u {
         print(u.name + ", age {u.age}, active={u.active}")
         print("score={u.score}, tags=" + ",".join(u.tags))
         print("city=" + u.address.city + " zip=" + u.address.zip)
-        match u.nick:
+        match u.nick {
             ?n: print("nick=" + n)
             None: print("no nick")
-    !e:
+        }
+    }
+    !e {
         print("decode failed: " + e.error())
+    }
+}
 
 # Decode straight into a typed map and a list.
-match json.decode[Map[str, int]]("{{\"a\":1,\"b\":2,\"c\":3}}"):
+match json.decode[Map[str, int]]("{{\"a\":1,\"b\":2,\"c\":3}}") {
     ?m: print("map total={m["a"] + m["b"] + m["c"]}")
     !e: print("err: " + e.error())
+}
 
-match json.decode[List[float]]("[1.5, 2.5, 3.0]"):
+match json.decode[List[float]]("[1.5, 2.5, 3.0]") {
     ?xs: print("list len={xs.len()}")
     !e: print("err: " + e.error())
+}
 
 # Type mismatches and missing keys come back as an error with a path.
-match json.decode[User]("{{\"name\":\"x\",\"age\":\"oops\"}}"):
+match json.decode[User]("{{\"name\":\"x\",\"age\":\"oops\"}}") {
     ?u: print(u.name)
     !e: print("rejected: " + e.error())
+}

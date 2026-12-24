@@ -1,5 +1,7 @@
 # rule: block
-# expect: indented
-parallel:
-    if true: spawn:
+# expect: a statement needs a block
+parallel {
+    if true: spawn {
         w()
+    }
+}

@@ -1,5 +1,5 @@
 # rule: assignStmt, lvalue, postfix
-fn main():
+fn main() {
     x := 10
     x *= 2
     x /= 3
@@ -11,3 +11,4 @@ fn main():
     x >>= 1
     xs := [1, 2]
     xs[0] *= 5
+}

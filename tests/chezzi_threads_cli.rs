@@ -171,7 +171,8 @@ fn chezzi_test_cli_honors_chezzi_threads_via_the_worker_count() {
     let dir = std::env::temp_dir().join(format!("chz-threads-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let test_path = dir.join("one_test.chz");
-    std::fs::write(&test_path, "test fn one():\n    assert true\n").expect("write test program");
+    std::fs::write(&test_path, "test fn one() {\n    assert true\n}\n")
+        .expect("write test program");
     let run_path = dir.join("one.chz");
     std::fs::write(&run_path, "print(1)\n").expect("write run program");
 
@@ -218,20 +219,20 @@ fn threads_one_serializes_cpu_bound_parallel_tasks() {
     let dir = std::env::temp_dir().join(format!("chz-threads-w8-8-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
 
-    let burn = "fn burn(n: int) -> int:\n    \
+    let burn = "fn burn(n: int) -> int {\n    \
                  x := 0\n    \
                  i := 0\n    \
-                 while i < n:\n        \
+                 while i < n {\n        \
                  x = (x + i * i - i) % 1000003\n        \
-                 i += 1\n    \
-                 return x\n\n";
+                 i += 1\n    }\n    \
+                 return x\n}\n\n";
 
     let path_b = dir.join("burn_eight.chz");
     let spawns = "        spawn: burn(75000)\n".repeat(8);
     std::fs::write(
         &path_b,
         child_rusage::scale_burns(&format!(
-            "{burn}fn main():\n    parallel:\n{spawns}main()\n"
+            "{burn}fn main() {{\n    parallel {{\n{spawns}    }}\n}}\nmain()\n"
         )),
     )
     .expect("write program B");
@@ -275,23 +276,23 @@ fn threads_one_serializes_a_cpu_bound_top_level_body_alongside_a_spawn() {
     let dir = std::env::temp_dir().join(format!("chz-w15-2-body-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
 
-    let burn = "fn burn(n: int) -> int:\n    \
+    let burn = "fn burn(n: int) -> int {\n    \
                  x := 0\n    \
                  i := 0\n    \
-                 while i < n:\n        \
+                 while i < n {\n        \
                  x = (x + i * i - i) % 1000003\n        \
-                 i += 1\n    \
-                 return x\n\n";
+                 i += 1\n    }\n    \
+                 return x\n}\n\n";
 
     let path_b = dir.join("body_and_spawn.chz");
     std::fs::write(
         &path_b,
         child_rusage::scale_burns(&format!(
-            "{burn}fn main():\n    \
-             parallel:\n        \
+            "{burn}fn main() {{\n    \
+             parallel {{\n        \
              spawn: burn(750000)\n        \
              y := burn(750000)\n        \
-             print(y)\n\
+             print(y)\n    }}\n}}\n\
              main()\n"
         )),
     )
@@ -336,23 +337,23 @@ fn threads_one_serializes_a_top_level_body_that_burns_after_a_blocking_recv() {
     std::fs::write(
         &path_b,
         child_rusage::scale_burns(
-            "fn burn(n: int) -> int:\n    \
+            "fn burn(n: int) -> int {\n    \
          x := 0\n    \
          i := 0\n    \
-         while i < n:\n        \
+         while i < n {\n        \
          x = (x + i * i - i) % 1000003\n        \
-         i += 1\n    \
-         return x\n\
-         fn main():\n    \
+         i += 1\n    }\n    \
+         return x\n}\n\
+         fn main() {\n    \
          go := Channel[int](1)\n    \
-         parallel:\n        \
-         spawn:\n            \
+         parallel {\n        \
+         spawn {\n            \
          burn(50000)\n            \
-         go.send(1)\n        \
+         go.send(1)\n        }\n        \
          spawn: burn(750000)\n        \
          spawn: burn(750000)\n        \
          v := go.recv() else: panic(\"go closed\")\n        \
-         print(burn(750000) + v)\n\
+         print(burn(750000) + v)\n    }\n}\n\
          main()\n",
         ),
     )
@@ -391,23 +392,23 @@ fn a_cpu_bound_top_level_body_alongside_a_spawn_stays_two_wide_at_two_workers_an
     let dir = std::env::temp_dir().join(format!("chz-w15-2-twowide-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
 
-    let burn = "fn burn(n: int) -> int:\n    \
+    let burn = "fn burn(n: int) -> int {\n    \
                  x := 0\n    \
                  i := 0\n    \
-                 while i < n:\n        \
+                 while i < n {\n        \
                  x = (x + i * i - i) % 1000003\n        \
-                 i += 1\n    \
-                 return x\n\n";
+                 i += 1\n    }\n    \
+                 return x\n}\n\n";
 
     let path_b = dir.join("body_and_spawn.chz");
     std::fs::write(
         &path_b,
         child_rusage::scale_burns(&format!(
-            "{burn}fn main():\n    \
-             parallel:\n        \
+            "{burn}fn main() {{\n    \
+             parallel {{\n        \
              spawn: burn(750000)\n        \
              y := burn(750000)\n        \
-             print(y)\n\
+             print(y)\n    }}\n}}\n\
              main()\n"
         )),
     )
@@ -438,221 +439,282 @@ fn a_cpu_bound_top_level_body_alongside_a_spawn_stays_two_wide_at_two_workers_an
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-const BODY_BP_BLOCKING: &str = "fn burn(n: int) -> int:
+const BODY_BP_BLOCKING: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
+}
 import std.fs
-fn main():
+fn main() {
     ch := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             burn(200000)
             ch.send(1)
+        }
         e := fs.exists(\"/tmp\")
         print(\"fs {e} {ch.recv()}\")
+    }
+}
 main()
 ";
 
-const BODY_BP_ESCAPE: &str = "fn burn(n: int) -> int:
+const BODY_BP_ESCAPE: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
-fn f() -> int:
+}
+fn f() -> int {
     ch := Channel[int]()
-    parallel:
+    parallel {
         spawn: ch.send(burn(100000))
         return 5
+    }
     return 0
-fn main():
+}
+fn main() {
     print(\"escape {f()}\")
+}
 main()
 ";
 
-const BODY_BP_HOF: &str = "fn burn(n: int) -> int:
+const BODY_BP_HOF: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
+}
 import AtomicInt from std.concurrency
-fn main():
+fn main() {
     flag := AtomicInt(0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             burn(200000)
             flag.store(1)
+        }
         _xs := [0].repeat(2000000).map(fn(i: int) -> int: flag.load()).filter(fn(v: int) -> bool: v == 1)
         print(\"hof done\")
+    }
+}
 main()
 ";
 
-const BODY_BP_NESTED: &str = "fn burn(n: int) -> int:
+const BODY_BP_NESTED: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
-fn main():
+}
+fn main() {
     ch := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             burn(200000)
             ch.send(3)
-        parallel:
+        }
+        parallel {
             spawn: print(\"inner {ch.recv()}\")
+        }
+    }
     print(\"nested ok\")
+}
 main()
 ";
 
-const BODY_BP_NET: &str = "fn burn(n: int) -> int:
+const BODY_BP_NET: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
+}
 import std.net
-fn main() -> int!:
+fn main() -> int! {
     ln := net.listen(\"127.0.0.1:0\")?
     addr := ln.addr()?
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             burn(200000)
             _c := net.connect(addr)
+        }
         peer := ln.accept()?
         print(\"accepted\")
+    }
     return ?0
+}
 _ := main()
 ";
 
-const BODY_BP_RECV: &str = "fn burn(n: int) -> int:
+const BODY_BP_RECV: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
-fn main():
+}
+fn main() {
     ch := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             burn(200000)
             ch.send(7)
+        }
         print(\"recv {ch.recv()}\")
+    }
+}
 main()
 ";
 
-const BODY_BP_SEND: &str = "fn burn(n: int) -> int:
+const BODY_BP_SEND: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
-fn main():
+}
+fn main() {
     ch := Channel[int](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             burn(200000)
-            for _ in 0..3:
+            for _ in 0..3 {
                 ch.recv()
-        for i in 0..3:
+            }
+        }
+        for i in 0..3 {
             ch.send(i)
+        }
         print(\"send ok\")
+    }
+}
 main()
 ";
 
 const BODY_BP_SHARED: &str = "import Shared from std.concurrency
-fn burn(n: int) -> int:
+fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
-fn hold(go: Channel[int], v: int) -> int:
+}
+fn hold(go: Channel[int], v: int) -> int {
     go.send(1)
     burn(200000)
     return v + 1
-fn main():
+}
+fn main() {
     box := Shared(0)
     go := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             box.update(fn(v: int) -> int: hold(go, v))
+        }
         go.recv()
         box.update(fn(v: int) -> int: v + 10)
+    }
     print(\"shared {box.get()}\")
+}
 main()
 ";
 
-const BODY_BP_SLEEP: &str = "fn burn(n: int) -> int:
+const BODY_BP_SLEEP: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
+}
 import std.time
 import AtomicInt from std.concurrency
-fn main():
+fn main() {
     flag := AtomicInt(0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             burn(20000)
             flag.store(1)
+        }
         time.sleep_ms(1500)
         print(\"sleep flag {flag.load()}\")
+    }
+}
 main()
 ";
 
-const BODY_BP_SPIN: &str = "fn burn(n: int) -> int:
+const BODY_BP_SPIN: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
+}
 import AtomicInt from std.concurrency
-fn main():
+fn main() {
     flag := AtomicInt(0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             burn(200000)
             flag.store(1)
+        }
         n := 0
-        while flag.load() == 0:
+        while flag.load() == 0 {
             n += 1
+        }
         print(\"spin saw it\")
+    }
+}
 main()
 ";
 
-const BODY_BP_WAIT: &str = "fn burn(n: int) -> int:
+const BODY_BP_WAIT: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
-fn main():
+}
+fn main() {
     a := Channel[int]()
     b := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             burn(200000)
             b.send(2)
-        wait:
+        }
+        wait {
             v := a.recv(): print(\"a {v}\")
             v := b.recv(): print(\"wait b {v}\")
+        }
+    }
+}
 main()
 ";
 
@@ -752,13 +814,13 @@ fn threads_one_serializes_cpu_bound_callback_tasks() {
     let dir = std::env::temp_dir().join(format!("chz-threads-w8-8-cb-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
 
-    let burn = "fn burn(n: int) -> int:\n    \
+    let burn = "fn burn(n: int) -> int {\n    \
                  x := 0\n    \
                  i := 0\n    \
-                 while i < n:\n        \
+                 while i < n {\n        \
                  x = (x + i * i - i) % 1000003\n        \
-                 i += 1\n    \
-                 return x\n\n";
+                 i += 1\n    }\n    \
+                 return x\n}\n\n";
 
     let path_b = dir.join("burn_eight_callback.chz");
     // Two callback spawns plus four plain ones. A callback-only program cannot tell a gated
@@ -768,13 +830,13 @@ fn threads_one_serializes_cpu_bound_callback_tasks() {
     // cores gated, 1.9 cores with the worker loop's `width_acquire` removed.
     let spawns = format!(
         "{}{}",
-        "        spawn:\n            ys := [0].map(fn(k): burn(75000) + k)\n".repeat(2),
+        "        spawn {\n            ys := [0].map(fn(k): burn(75000) + k)\n        }\n".repeat(2),
         "        spawn: burn(75000)\n".repeat(4)
     );
     std::fs::write(
         &path_b,
         child_rusage::scale_burns(&format!(
-            "{burn}fn main():\n    parallel:\n{spawns}main()\n"
+            "{burn}fn main() {{\n    parallel {{\n{spawns}    }}\n}}\nmain()\n"
         )),
     )
     .expect("write callback program");
@@ -826,13 +888,13 @@ fn threads_one_serializes_nested_eager_parallel_tasks() {
     let dir = std::env::temp_dir().join(format!("chz-threads-w8-8-nested-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
 
-    let burn = "fn burn(n: int) -> int:\n    \
+    let burn = "fn burn(n: int) -> int {\n    \
                  x := 0\n    \
                  i := 0\n    \
-                 while i < n:\n        \
+                 while i < n {\n        \
                  x = (x + i * i - i) % 1000003\n        \
-                 i += 1\n    \
-                 return x\n\n";
+                 i += 1\n    }\n    \
+                 return x\n}\n\n";
 
     // 16 spawns, not 8: measured, at 8 one reverted run in eleven read 0.755 cores -- inside the
     // healthy band, because the nested arm's second runner is the inline joiner, which covers less
@@ -843,10 +905,10 @@ fn threads_one_serializes_nested_eager_parallel_tasks() {
     std::fs::write(
         &path_b,
         child_rusage::scale_burns(&format!(
-            "{burn}fn work():\n    parallel:\n{spawns}\n\
-             fn main():\n    \
-             parallel:\n        \
-             work()\n\
+            "{burn}fn work() {{\n    parallel {{\n{spawns}\n    }}\n}}\n\
+             fn main() {{\n    \
+             parallel {{\n        \
+             work()\n    }}\n}}\n\
              main()\n"
         )),
     )
@@ -892,27 +954,27 @@ fn threads_one_serializes_a_cpu_bound_nursery_inside_an_executor_job() {
     std::fs::create_dir_all(&dir).expect("temp dir");
 
     let program = "import Executor from std.concurrency.executor\n\
-        fn burn(n: int) -> int:\n    \
+        fn burn(n: int) -> int {\n    \
             x := 0\n    \
-            for i in 0..n:\n        \
-                x = (x + i * 7) % 1000003\n    \
-            return x\n\
-        fn job():\n    \
-            parallel:\n        \
-                spawn:\n            burn(75000)\n        \
-                spawn:\n            burn(75000)\n        \
-                spawn:\n            burn(75000)\n        \
-                spawn:\n            burn(75000)\n        \
-                spawn:\n            burn(75000)\n        \
-                spawn:\n            burn(75000)\n        \
-                spawn:\n            burn(75000)\n        \
-                spawn:\n            burn(75000)\n\
-        fn main():\n    \
+            for i in 0..n {\n        \
+                x = (x + i * 7) % 1000003\n    }\n    \
+            return x\n}\n\
+        fn job() {\n    \
+            parallel {\n        \
+                spawn {\n            burn(75000)\n        }\n        \
+                spawn {\n            burn(75000)\n        }\n        \
+                spawn {\n            burn(75000)\n        }\n        \
+                spawn {\n            burn(75000)\n        }\n        \
+                spawn {\n            burn(75000)\n        }\n        \
+                spawn {\n            burn(75000)\n        }\n        \
+                spawn {\n            burn(75000)\n        }\n        \
+                spawn {\n            burn(75000)\n        }\n    }\n}\n\
+        fn main() {\n    \
             ex := Executor.new(1)\n    \
             ex.submit(fn(_): job())\n    \
             ex.submit(fn(_): burn(600000))\n    \
             ex.shutdown()\n    \
-            print(\"done\")\n\
+            print(\"done\")\n}\n\
         main()\n";
     let path = dir.join("burn.chz");
     std::fs::write(&path, child_rusage::scale_burns(program)).expect("write program");
@@ -996,23 +1058,23 @@ fn threads_eight_scales_nested_eager_parallel_tasks_in_body() {
     ));
     std::fs::create_dir_all(&dir).expect("temp dir");
 
-    let burn = "fn burn(n: int) -> int:\n    \
+    let burn = "fn burn(n: int) -> int {\n    \
                  x := 0\n    \
                  i := 0\n    \
-                 while i < n:\n        \
+                 while i < n {\n        \
                  x = (x + i * i - i) % 1000003\n        \
-                 i += 1\n    \
-                 return x\n\n";
+                 i += 1\n    }\n    \
+                 return x\n}\n\n";
 
     let path = dir.join("nested_burn_scale.chz");
     let spawns = "        spawn: burn(75000)\n".repeat(16);
     std::fs::write(
         &path,
         child_rusage::scale_burns(&format!(
-            "{burn}fn work():\n    parallel:\n{spawns}\n\
-             fn main():\n    \
-             parallel:\n        \
-             work()\n\
+            "{burn}fn work() {{\n    parallel {{\n{spawns}\n    }}\n}}\n\
+             fn main() {{\n    \
+             parallel {{\n        \
+             work()\n    }}\n}}\n\
              main()\n"
         )),
     )
@@ -1065,15 +1127,15 @@ fn threads_stay_bounded_for_a_nursery_nested_in_a_spawned_task() {
     std::fs::create_dir_all(&dir).expect("temp dir");
 
     let program = "import std.time\n\n\
-                    fn tree(d: int):\n    \
-                    if d == 0:\n        \
+                    fn tree(d: int) {\n    \
+                    if d == 0 {\n        \
                     time.sleep_ms(300)\n    \
-                    else:\n        \
-                    parallel:\n            \
+                    } else {\n        \
+                    parallel {\n            \
                     spawn: tree(d - 1)\n            \
-                    spawn: tree(d - 1)\n\n\
-                    fn main():\n    \
-                    tree(7)\n\
+                    spawn: tree(d - 1)\n        }\n    }\n}\n\n\
+                    fn main() {\n    \
+                    tree(7)\n}\n\
                     main()\n";
     let path = dir.join("thread_tree.chz");
     std::fs::write(&path, program).expect("write program");
@@ -1115,104 +1177,143 @@ fn threads_stay_bounded_for_a_nursery_nested_in_a_spawned_task() {
 }
 
 /// W13-3 (TICKET-117): the main body AND a nested owner body both channel-parked, leaf at depth 2.
-const NESTED_BODY_BLOCKED: &str = "fn main():
+const NESTED_BODY_BLOCKED: &str = "fn main() {
     never := Channel[int](0)
-    parallel:
-        spawn:
-            parallel:
-                spawn:
+    parallel {
+        spawn {
+            parallel {
+                spawn {
                     never.recv()
+                }
                 never.recv()
+            }
+        }
         never.recv()
+    }
     print(\"unreachable\")
+}
 main()
 ";
 
 /// Control: the same nesting with the main body NOT blocked; faults in milliseconds on base.
-const NESTED_OWNER_BLOCKED_ONLY: &str = "fn main():
+const NESTED_OWNER_BLOCKED_ONLY: &str = "fn main() {
     never := Channel[int](0)
-    parallel:
-        spawn:
-            parallel:
-                spawn:
+    parallel {
+        spawn {
+            parallel {
+                spawn {
                     _ := never.recv()
+                }
                 _ := never.recv()
+            }
+        }
+    }
     print(\"unreachable\")
+}
 main()
 ";
 
 /// Control: depth 3, the owner parked on a second `send` after one rendezvous; faults on base.
-const NESTED_OWNER_SECOND_SEND: &str = "fn main():
+const NESTED_OWNER_SECOND_SEND: &str = "fn main() {
     never := Channel[int](0)
-    parallel:
-        spawn:
-            parallel:
-                spawn:
-                    parallel:
-                        spawn:
+    parallel {
+        spawn {
+            parallel {
+                spawn {
+                    parallel {
+                        spawn {
                             _ := never.recv()
+                        }
                         never.send(1)
                         never.send(2)
+                    }
+                }
+            }
+        }
+    }
     print(\"unreachable\")
+}
 main()
 ";
 
 /// Control (W12-1): a LIVE nested rendezvous chain; it must complete, never hang or false-fault.
-const NESTED_LIVE_RENDEZVOUS: &str = "fn main():
+const NESTED_LIVE_RENDEZVOUS: &str = "fn main() {
     out := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             inner := Channel[int](0)
-            parallel:
-                spawn:
+            parallel {
+                spawn {
                     inner.send(1)
+                }
                 got_inner := inner.recv() else: panic(\"inner closed\")
                 out.send(got_inner + 1)
+            }
+        }
         got_out := out.recv() else: panic(\"out closed\")
         print(\"got {got_out}\")
+    }
+}
 main()
 ";
 
 /// Control (TICKET-125 step 1, `cousin_fed.chz`): a recoverer feeds a cousin BY CHANNEL after its own
 /// inner deadlock recovers. Must complete at every worker count.
-const COUSIN_FED: &str = "fn main():
+const COUSIN_FED: &str = "fn main() {
     never := Channel[int](0)
     x := Channel[int](0)
     y := Channel[int](0)
-    parallel:
-        spawn:
-            r := recover:
-                parallel:
-                    spawn:
+    parallel {
+        spawn {
+            r := recover {
+                parallel {
+                    spawn {
                         _ := never.recv()
-            match r:
+                    }
+                }
+            }
+            match r {
                 ?_: print(\"inner ok\")
                 !e: print(\"inner err\")
+            }
             x.send(1)
-        spawn:
-            parallel:
-                spawn:
+        }
+        spawn {
+            parallel {
+                spawn {
                     got_x := x.recv() else: panic(\"x closed\")
                     y.send(got_x + 1)
+                }
                 got_y := y.recv() else: panic(\"y closed\")
                 print(\"F got {got_y}\")
+            }
+        }
+    }
     print(\"done\")
+}
 main()
 ";
 
 /// Control (TICKET-125 step 1, `i6b.chz`): TWO siblings each recover an inner deadlock, no fan-in.
 /// Must complete at every worker count.
-const TWO_RECOVERERS_NO_FAN_IN: &str = "fn main():
-    parallel:
-        for i in 0..2:
-            spawn:
-                r := recover:
-                    parallel:
-                        spawn:
+const TWO_RECOVERERS_NO_FAN_IN: &str = "fn main() {
+    parallel {
+        for i in 0..2 {
+            spawn {
+                r := recover {
+                    parallel {
+                        spawn {
                             never := Channel[int](0)
                             never.recv()
+                        }
+                    }
+                }
                 print(\"recovered {i}\")
+            }
+        }
+    }
     print(\"done\")
+}
 main()
 ";
 
@@ -1362,89 +1463,128 @@ fn i6b_two_recoverers_without_fan_in_is_fatal_at_every_worker_count() {
 
 /// W13-4 (TICKET-125, split from TICKET-117): the ONLY channel-parked owner sits at depth 3. Must
 /// fault `deadlock` at every worker count; hangs instead at `CHEZZI_THREADS=1`.
-const CHANNEL_PARKED_OWNER_DEPTH_3: &str = "fn main():
+const CHANNEL_PARKED_OWNER_DEPTH_3: &str = "fn main() {
     never := Channel[int](0)
-    parallel:
-        spawn:
-            parallel:
-                spawn:
-                    parallel:
-                        spawn:
+    parallel {
+        spawn {
+            parallel {
+                spawn {
+                    parallel {
+                        spawn {
                             never.recv()
+                        }
                         never.recv()
+                    }
+                }
+            }
+        }
+    }
     print(\"unreachable\")
+}
 main()
 ";
 
 /// W13-5 (TICKET-125): a task recovers a genuine inner-nursery deadlock, then sends to a cousin whose
 /// owner sits at its join with a child doing `recv()`. Must print `err`, `cousin got 5`, `done` and
 /// exit 0; false-faults `deadlock` instead.
-const RECOVERED_DEADLOCK_THEN_COUSIN_JOIN: &str = "fn main():
+const RECOVERED_DEADLOCK_THEN_COUSIN_JOIN: &str = "fn main() {
     out := Channel[int](0)
-    parallel:
-        spawn:
-            r := recover:
-                parallel:
-                    spawn:
+    parallel {
+        spawn {
+            r := recover {
+                parallel {
+                    spawn {
                         never := Channel[int](0)
                         never.recv()
-            match r:
+                    }
+                }
+            }
+            match r {
                 ?_: print(\"ok\")
                 !e: print(\"err\")
+            }
             out.send(5)
-        spawn:
-            parallel:
-                spawn:
+        }
+        spawn {
+            parallel {
+                spawn {
                     print(\"cousin got {out.recv()}\")
+                }
+            }
+        }
+    }
     print(\"done\")
+}
 main()
 ";
 
 /// W13-5 (TICKET-125, `d2d.chz`): the SAME shape as [`RECOVERED_DEADLOCK_THEN_COUSIN_JOIN`] with the
 /// two roles swapped (the recoverer, not the cousin, sits at a nested join). Must print `err`,
 /// `task got 5`, `done` and exit 0.
-const RECOVERED_DEADLOCK_ROLES_SWAPPED: &str = "fn main():
+const RECOVERED_DEADLOCK_ROLES_SWAPPED: &str = "fn main() {
     out := Channel[int](0)
-    parallel:
-        spawn:
-            parallel:
-                spawn:
-                    r := recover:
-                        parallel:
-                            spawn:
+    parallel {
+        spawn {
+            parallel {
+                spawn {
+                    r := recover {
+                        parallel {
+                            spawn {
                                 never := Channel[int](0)
                                 never.recv()
-                    match r:
+                            }
+                        }
+                    }
+                    match r {
                         ?_: print(\"ok\")
                         !e: print(\"err\")
+                    }
                     print(\"task got {out.recv()}\")
-        spawn:
-            parallel:
-                spawn:
+                }
+            }
+        }
+        spawn {
+            parallel {
+                spawn {
                     out.send(5)
+                }
+            }
+        }
+    }
     print(\"done\")
+}
 main()
 ";
 
 /// W13-5 (TICKET-125, `g3.chz`): the recoverer catches a `panic(\"boom\")` instead of an inner
 /// deadlock, then still feeds the cousin. Must print `err`, `cousin got 5`, `done` and exit 0.
-const RECOVERED_PANIC_THEN_COUSIN_JOIN: &str = "fn main():
+const RECOVERED_PANIC_THEN_COUSIN_JOIN: &str = "fn main() {
     out := Channel[int](0)
-    parallel:
-        spawn:
-            r := recover:
-                parallel:
-                    spawn:
+    parallel {
+        spawn {
+            r := recover {
+                parallel {
+                    spawn {
                         panic(\"boom\")
-            match r:
+                    }
+                }
+            }
+            match r {
                 ?_: print(\"ok\")
                 !e: print(\"err\")
+            }
             out.send(5)
-        spawn:
-            parallel:
-                spawn:
+        }
+        spawn {
+            parallel {
+                spawn {
                     print(\"cousin got {out.recv()}\")
+                }
+            }
+        }
+    }
     print(\"done\")
+}
 main()
 ";
 
@@ -1582,18 +1722,26 @@ fn w13_5_g3_recovered_panic_then_cousin_join_completes_at_every_worker_count() {
 /// TICKET-125 — a GENUINE two-leaf deadlock on a channel created in `main` must still fault at every
 /// worker count: the licensed fallback (fault the lowest-index leaf, then re-judge; since M3.2 the
 /// only path, as no leaf is proven) must retire BOTH leaves rather than decline forever.
-const TWO_LEAF_DEADLOCK_ON_A_MAIN_CHANNEL: &str = "fn main():
+const TWO_LEAF_DEADLOCK_ON_A_MAIN_CHANNEL: &str = "fn main() {
     ch := Channel[int](0)
-    parallel:
-        spawn:
-            parallel:
-                spawn:
+    parallel {
+        spawn {
+            parallel {
+                spawn {
                     ch.recv()
-        spawn:
-            parallel:
-                spawn:
+                }
+            }
+        }
+        spawn {
+            parallel {
+                spawn {
                     ch.recv()
+                }
+            }
+        }
+    }
     print(\"unreachable\")
+}
 main()
 ";
 
@@ -1613,21 +1761,28 @@ fn two_leaf_deadlock_on_a_main_channel_still_faults_at_every_worker_count() {
 /// A broadcast-only wake that files the woken sender behind the receiver's blocking native
 /// stalls "sender resumed" until stdin is provided.
 const RENDEZVOUS_WAKE_STALL: &str = "import std.io
-fn main():
+fn main() {
     ch := Channel[int](0)
-    parallel:
-        spawn:
-            for i in 0..3:
+    parallel {
+        spawn {
+            for i in 0..3 {
                 ch.send(i)
+            }
             print(\"sender resumed\")
-        spawn:
-            for i in 0..3:
+        }
+        spawn {
+            for i in 0..3 {
                 t := 0
-                for j in 0..200000:
+                for j in 0..200000 {
                     t += j
+                }
                 v := ch.recv()
+            }
             s := io.input(\"\")
             print(\"got stdin\")
+        }
+    }
+}
 main()
 ";
 
@@ -1698,24 +1853,33 @@ fn a_rendezvous_wake_does_not_wait_for_the_receivers_blocking_native() {
 
 /// W13-6 (TICKET-125): two siblings each recover an inner deadlock, then fan in to the main body's
 /// `recv()` loop. Must print `t 2` and exit 0; hangs instead at `CHEZZI_THREADS=2`/default.
-const TWO_RECOVERERS_FAN_IN: &str = "fn main():
+const TWO_RECOVERERS_FAN_IN: &str = "fn main() {
     out := Channel[int](0)
-    parallel:
-        for i in 0..2:
-            spawn:
-                r := recover:
-                    parallel:
-                        spawn:
+    parallel {
+        for i in 0..2 {
+            spawn {
+                r := recover {
+                    parallel {
+                        spawn {
                             never := Channel[int](0)
                             _ := never.recv()
-                match r:
+                        }
+                    }
+                }
+                match r {
                     ?_: out.send(0)
                     !e: out.send(1)
+                }
+            }
+        }
         t := 0
-        for i in 0..2:
+        for i in 0..2 {
             got_out := out.recv() else: panic(\"out closed\")
             t = t + got_out
+        }
         print(\"t {t}\")
+    }
+}
 main()
 ";
 
@@ -1726,25 +1890,35 @@ main()
 const EXECUTOR_JOB_OWNER_BLOCKED_AT_NESTED_JOIN: &str =
     "import Executor from std.concurrency.executor
 
-fn job():
+fn job() {
     never := Channel[int](0)
-    r := recover:
-        parallel:
-            spawn:
-                parallel:
-                    spawn:
-                        parallel:
-                            spawn:
+    r := recover {
+        parallel {
+            spawn {
+                parallel {
+                    spawn {
+                        parallel {
+                            spawn {
                                 never.recv()
-    match r:
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    match r {
         ?_: print(\"job ok\")
         !e: print(\"job err\")
+    }
+}
 
-fn main():
+fn main() {
     ex := Executor.new(1)
     ex.submit(fn(_): job())
     ex.shutdown()
     print(\"done\")
+}
 main()
 ";
 
@@ -1864,23 +2038,31 @@ fn exec_join_owner_blocked_at_nested_join_is_fatal_at_every_worker_count() {
 /// b4a (TICKET-125) / TICKET-135 (D1): an Executor job recovers a nested deadlock; the abort surfaces
 /// at `shutdown()`, at every worker count.
 const B4A_EXECUTOR_JOB_RECOVERS_NESTED_DEADLOCK: &str =
-    "import Executor from std.concurrency.executor\nfn job():
+    "import Executor from std.concurrency.executor\nfn job() {
     never := Channel[int](0)
-    r := recover:
-        parallel:
-            spawn:
-                parallel:
-                    spawn:
+    r := recover {
+        parallel {
+            spawn {
+                parallel {
+                    spawn {
                         never.recv()
+                    }
+                }
+            }
             never.recv()
-    match r:
+        }
+    }
+    match r {
         ?_: print(\"job ok\")
         !e: print(\"job err\")
-fn main():
+    }
+}
+fn main() {
     ex := Executor.new(1)
     ex.submit(fn(_): job())
     ex.shutdown()
     print(\"done\")
+}
 main()
 ";
 
@@ -1900,18 +2082,24 @@ fn b4a_executor_job_recovered_nested_deadlock_is_fatal_at_every_worker_count() {
 /// e10 (TICKET-125): an Executor job's genuine nested deadlock still faults, at every worker count.
 const E10_EXECUTOR_JOB_NESTED_DEADLOCK_FAULTS: &str =
     "import Executor from std.concurrency.executor\nnever := Channel[int](0)
-fn job():
-    parallel:
-        spawn:
-            parallel:
-                spawn:
+fn job() {
+    parallel {
+        spawn {
+            parallel {
+                spawn {
                     never.recv()
+                }
+            }
             never.recv()
-fn main():
+        }
+    }
+}
+fn main() {
     ex := Executor.new(1)
     ex.submit(fn(_): job())
     ex.shutdown()
     print(\"unreachable\")
+}
 main()
 ";
 
@@ -1929,19 +2117,25 @@ fn e10_executor_job_nested_deadlock_faults_at_every_worker_count() {
 const E11_EXECUTOR_JOB_NESTED_DEADLOCK_REACHES_MAIN: &str =
     "import Executor from std.concurrency.executor\nnever := Channel[int](0)
 out := Channel[int](0)
-fn job():
-    parallel:
-        spawn:
-            parallel:
-                spawn:
+fn job() {
+    parallel {
+        spawn {
+            parallel {
+                spawn {
                     never.recv()
+                }
+            }
+        }
+    }
     out.send(1)
-fn main():
+}
+fn main() {
     ex := Executor.new(1)
     ex.submit(fn(_): job())
     print(\"main {out.recv()}\")
     ex.shutdown()
     print(\"unreachable\")
+}
 main()
 ";
 
@@ -1988,28 +2182,31 @@ fn exec_join_owner_blocked_at_nested_join_is_fatal_at_thread_two() {
 fn edge_table_cell(depth: usize, channel_owner: bool, recovered: bool) -> String {
     fn nested(level: usize, depth: usize, indent: usize, channel_owner: bool) -> String {
         let pad = |n: usize| " ".repeat(n);
-        let mut s = format!("{}parallel:\n{}spawn:\n", pad(indent), pad(indent + 4));
+        let mut s = format!("{}parallel {{\n{}spawn {{\n", pad(indent), pad(indent + 4));
         if level == depth {
             s.push_str(&format!("{}never.recv()\n", pad(indent + 8)));
+            s.push_str(&format!("{}}}\n", pad(indent + 4)));
             if channel_owner {
                 s.push_str(&format!("{}never.recv()\n", pad(indent + 4)));
             }
         } else {
             s.push_str(&nested(level + 1, depth, indent + 8, channel_owner));
+            s.push_str(&format!("{}}}\n", pad(indent + 4)));
         }
+        s.push_str(&format!("{}}}\n", pad(indent)));
         s
     }
     let body = nested(1, depth, 4, channel_owner);
     if recovered {
         format!(
-            "fn main():\n    never := Channel[int](0)\n    r := recover:\n{}    match r:\n        ?_: print(\"ok\")\n        !e: print(\"err\")\n    print(\"done\")\nmain()\n",
+            "fn main() {{\n    never := Channel[int](0)\n    r := recover {{\n{}    }}\n    match r {{\n        ?_: print(\"ok\")\n        !e: print(\"err\")\n    }}\n    print(\"done\")\n}}\nmain()\n",
             body.lines()
                 .map(|l| format!("    {l}\n"))
                 .collect::<String>()
         )
     } else {
         format!(
-            "fn main():\n    never := Channel[int](0)\n{body}    print(\"unreachable\")\nmain()\n"
+            "fn main() {{\n    never := Channel[int](0)\n{body}    print(\"unreachable\")\n}}\nmain()\n"
         )
     }
 }
@@ -2057,35 +2254,44 @@ fn nested_verdict_edge_table_matches_go_at_every_worker_count() {
 /// `outer`'s escape removed: the map join alone never hangs, 36/36 `done`). At `CHEZZI_THREADS=1`
 /// there is only one worker, so this cycle always forms: 12/12 runs hang past a 15 s deadline
 /// (measured 2026-09-17).
-const NAT_ANC: &str = "fn burn(n: int) -> int:
+const NAT_ANC: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
+}
 
-fn leaf(x: int) -> int:
-    parallel:
+fn leaf(x: int) -> int {
+    parallel {
         spawn: burn(2000000)
+    }
     return x
+}
 
-fn inner() -> int:
+fn inner() -> int {
     r := [1].map(leaf)
     return r[0]
+}
 
-fn outer() -> int:
-    parallel:
+fn outer() -> int {
+    parallel {
         spawn: inner()
         burn(300000)
         return 2
+    }
     return 0
+}
 
-fn main():
-    parallel:
+fn main() {
+    parallel {
         spawn: outer()
         spawn: outer()
+    }
     print(\"done\")
+}
 main()
 ";
 
@@ -2115,32 +2321,40 @@ fn nat_anc_nursery_join_under_native_reentry_hangs_at_thread_one() {
 /// `return` out of a nested `parallel:`) runs `abort_fiber_owned_nursery`, which also runs the
 /// scheduler loop INLINE on the owner's own OS worker. Same cycle as `nat_anc.chz`: 12/12 runs hang
 /// past a 15 s deadline at `CHEZZI_THREADS=1` (measured 2026-09-17).
-const ESC_ANC: &str = "fn burn(n: int) -> int:
+const ESC_ANC: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
+}
 
-fn inner() -> int:
-    parallel:
+fn inner() -> int {
+    parallel {
         spawn: burn(2000000)
         return 1
+    }
     return 0
+}
 
-fn outer() -> int:
-    parallel:
+fn outer() -> int {
+    parallel {
         spawn: inner()
         burn(300000)
         return 2
+    }
     return 0
+}
 
-fn main():
-    parallel:
+fn main() {
+    parallel {
         spawn: outer()
         spawn: outer()
+    }
     print(\"done\")
+}
 main()
 ";
 
@@ -2168,33 +2382,42 @@ fn esc_anc_nursery_escape_abort_hangs_at_thread_one() {
 
 /// TICKET-132 (`esc_brk.chz`): a `break` out of a fiber-owned nursery aborts it INLINE, same cycle as
 /// `esc_anc.chz`. 3/3 runs hang past a 15 s deadline at `CHEZZI_THREADS=1` (measured 2026-09-17).
-const ESC_BRK: &str = "fn burn(n: int) -> int:
+const ESC_BRK: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
+}
 
-fn inner() -> int:
-    for k in 0..1:
-        parallel:
+fn inner() -> int {
+    for k in 0..1 {
+        parallel {
             spawn: burn(2000000)
             break
+        }
+    }
     return 1
+}
 
-fn outer() -> int:
-    parallel:
+fn outer() -> int {
+    parallel {
         spawn: inner()
         burn(300000)
         return 2
+    }
     return 0
+}
 
-fn main():
-    parallel:
+fn main() {
+    parallel {
         spawn: outer()
         spawn: outer()
+    }
     print(\"done\")
+}
 main()
 ";
 
@@ -2222,34 +2445,43 @@ fn esc_brk_break_out_of_a_nursery_parks_at_thread_one() {
 /// TICKET-132 (`esc_impl.chz`): an escape through an outer `parallel:` (its `spawn:` plus a nested
 /// `parallel:` escaped by `return`) aborts it INLINE, same cycle as `esc_anc.chz`. 3/3 runs hung past
 /// a 15 s deadline at `CHEZZI_THREADS=1` (measured 2026-09-17, on the implicit-join shape).
-const ESC_IMPL: &str = "fn burn(n: int) -> int:
+const ESC_IMPL: &str = "fn burn(n: int) -> int {
     x := 0
     i := 0
-    while i < n:
+    while i < n {
         x = (x + i * i - i) % 1000003
         i += 1
+    }
     return x
+}
 
-fn inner() -> int:
-    parallel:
+fn inner() -> int {
+    parallel {
         spawn: burn(10)
-        parallel:
+        parallel {
             spawn: burn(2000000)
             return 1
+        }
+    }
     return 0
+}
 
-fn outer() -> int:
-    parallel:
+fn outer() -> int {
+    parallel {
         spawn: inner()
         burn(300000)
         return 2
+    }
     return 0
+}
 
-fn main():
-    parallel:
+fn main() {
+    parallel {
         spawn: outer()
         spawn: outer()
+    }
     print(\"done\")
+}
 main()
 ";
 

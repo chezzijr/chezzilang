@@ -18,14 +18,15 @@ const HEADER: &str = "deadlock: every task is blocked";
 const SRC: &str = r#"import Shared from std.concurrency
 import Executor from std.concurrency.executor
 import std.time
-fn main():
+fn main() {
     s := Shared(0)
     c := Channel[int](0)
     started := Channel[int](1)
-    fn hold(x: int) -> int:
+    fn hold(x: int) -> int {
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
+    }
     ex := Executor.new(1)
     _ := ex.submit(fn(_): s.update(hold))
     _ := started.recv()
@@ -34,6 +35,7 @@ fn main():
     time.sleep_ms(100)
     print("main: still running")
     ex.shutdown()
+}
 main()
 "#;
 
@@ -72,7 +74,7 @@ fn deadlock_on_a_held_guard_ends_the_run_at_the_first_party_site() {
                         let stdout = String::from_utf8_lossy(&out.stdout);
                         let stderr = String::from_utf8_lossy(&out.stderr);
                         if stdout.contains("main: past the guard")
-                            || !stderr.contains("G.chz:15:5")
+                            || !stderr.contains("G.chz:16:5")
                             || !stderr.contains(HEADER)
                         {
                             bad.push(format!("run {run}: stdout {stdout:?}"));
@@ -110,23 +112,25 @@ const ROWS: &[Row] = &[
         name: "ex_guard",
         src: r#"import Shared from std.concurrency
 import Executor from std.concurrency.executor
-fn main():
+fn main() {
     s := Shared(0)
     c := Channel[int](0)
     started := Channel[int](1)
-    fn hold(x: int) -> int:
+    fn hold(x: int) -> int {
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
+    }
     ex := Executor.new(1)
     _ := ex.submit(fn(_): s.update(hold))
     _ := started.recv()
     s.update(fn(x: int) -> int: x + 1)
     print("AFTER")
     ex.shutdown()
+}
 main()
 "#,
-        site: "14:5",
+        site: "15:5",
         after_ok: false,
         test_mode: false,
     },
@@ -134,14 +138,15 @@ main()
         name: "ex_send",
         src: r#"import Shared from std.concurrency
 import Executor from std.concurrency.executor
-fn main():
+fn main() {
     s := Shared(0)
     c := Channel[int](0)
     started := Channel[int](1)
-    fn hold(x: int) -> int:
+    fn hold(x: int) -> int {
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
+    }
     ex := Executor.new(1)
     _ := ex.submit(fn(_): s.update(hold))
     _ := started.recv()
@@ -149,9 +154,10 @@ fn main():
     c.send(1)
     print("AFTER")
     ex.shutdown()
+}
 main()
 "#,
-        site: "14:5",
+        site: "15:5",
         after_ok: false,
         test_mode: false,
     },
@@ -159,25 +165,27 @@ main()
         name: "ex_rw",
         src: r#"import RwShared from std.concurrency
 import Executor from std.concurrency.executor
-fn main():
+fn main() {
     r := RwShared(0)
     c := Channel[int](0)
     started := Channel[int](1)
-    fn hold(x: int) -> int:
+    fn hold(x: int) -> int {
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
+    }
     ex := Executor.new(1)
     _ := ex.submit(fn(_): r.write(hold))
     _ := started.recv()
     v := r.read(fn(x: int) -> int: x)
     print("AFTER {v}")
     ex.shutdown()
+}
 main()
 "#,
         // TICKET-246: a reader waits for a writer that holds the box, so main is the first party
         // at its `read`, as in `ex_guard`.
-        site: "14:10",
+        site: "15:10",
         after_ok: false,
         test_mode: false,
     },
@@ -185,13 +193,14 @@ main()
         name: "ex_chan",
         src: r#"import Executor from std.concurrency.executor
 import std.time
-fn main():
+fn main() {
     c := Channel[int](0)
     ex := Executor.new(1)
     _ := ex.submit(fn(_): print(c.recv()))
     time.sleep_ms(50)
     ex.shutdown()
     print("AFTER")
+}
 main()
 "#,
         // Main is task 1, at its `shutdown()` join (Go twin: fatal, all asleep).
@@ -203,25 +212,28 @@ main()
         name: "ex_cycle",
         src: r#"import Executor from std.concurrency.executor
 import std.time
-fn main():
+fn main() {
     a := Channel[int](0)
     b := Channel[int](0)
-    fn ab():
+    fn ab() {
         got_a := a.recv() else: panic("a closed")
         b.send(got_a)
-    fn ba():
+    }
+    fn ba() {
         got_b := b.recv() else: panic("b closed")
         a.send(got_b)
+    }
     ex := Executor.new(1)
     _ := ex.submit(fn(_): ab())
     _ := ex.submit(fn(_): ba())
     time.sleep_ms(50)
     ex.shutdown()
     print("AFTER")
+}
 main()
 "#,
         // Main is task 1, at its `shutdown()` join (Go twin: fatal, all asleep).
-        site: "16:5",
+        site: "18:5",
         after_ok: false,
         test_mode: false,
     },
@@ -229,65 +241,73 @@ main()
         name: "ex_nested",
         src: r#"import Executor from std.concurrency.executor
 import std.time
-fn inner(c: Channel[int]):
+fn inner(c: Channel[int]) {
     ex2 := Executor.new(1)
     _ := ex2.submit(fn(_): print(c.recv()))
     ex2.shutdown()
-fn main():
+}
+fn main() {
     c := Channel[int](0)
     ex := Executor.new(1)
     _ := ex.submit(fn(_): inner(c))
     time.sleep_ms(50)
     ex.shutdown()
     print("AFTER")
+}
 main()
 "#,
         // Main is task 1, at its own `shutdown()` join (Go twin: fatal, all asleep).
-        site: "12:5",
+        site: "13:5",
         after_ok: false,
         test_mode: false,
     },
     Row {
         name: "sp_guard",
         src: r#"import Shared from std.concurrency
-fn main():
+fn main() {
     s := Shared(0)
     c := Channel[int](0)
     started := Channel[int](1)
-    fn hold(x: int) -> int:
+    fn hold(x: int) -> int {
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
-    parallel:
+    }
+    parallel {
         spawn: s.update(hold)
         _ := started.recv()
         s.update(fn(x: int) -> int: x + 1)
         print("AFTER")
+    }
+}
 main()
 "#,
-        site: "13:9",
+        site: "14:9",
         after_ok: false,
         test_mode: false,
     },
     Row {
         name: "sp_rw",
         src: r#"import RwShared from std.concurrency
-fn main():
+fn main() {
     r := RwShared(0)
     c := Channel[int](0)
     started := Channel[int](1)
-    fn hold(x: int) -> int:
+    fn hold(x: int) -> int {
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
-    parallel:
+    }
+    parallel {
         spawn: r.write(hold)
         _ := started.recv()
         v := r.read(fn(x: int) -> int: x)
         print("AFTER {v}")
+    }
+}
 main()
 "#,
-        site: "13:14",
+        site: "14:14",
         after_ok: false,
         test_mode: false,
     },
@@ -295,14 +315,16 @@ main()
     // nobody sends. The body is the first party, so its `send` line is the report.
     Row {
         name: "sp_full_send",
-        src: r#"fn main():
+        src: r#"fn main() {
     a := Channel[int](0)
     full := Channel[int](1)
     full.send(0)
-    parallel:
+    parallel {
         spawn: print(a.recv())
         full.send(1)
         print("AFTER")
+    }
+}
 main()
 "#,
         site: "7:9",
@@ -312,12 +334,14 @@ main()
     Row {
         name: "sp_chan",
         src: r#"import std.time
-fn main():
+fn main() {
     c := Channel[int](0)
-    parallel:
+    parallel {
         spawn: print(c.recv())
         time.sleep_ms(50)
+    }
     print("AFTER")
+}
 main()
 "#,
         // Main is task 1, at its `parallel:` join (Go twin: fatal, all asleep).
@@ -328,18 +352,22 @@ main()
     Row {
         name: "sp_cycle",
         src: r#"import std.time
-fn main():
+fn main() {
     a := Channel[int](0)
     b := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             got_a := a.recv() else: panic("a closed")
             b.send(got_a)
-        spawn:
+        }
+        spawn {
             got_b := b.recv() else: panic("b closed")
             a.send(got_b)
+        }
         time.sleep_ms(50)
+    }
     print("AFTER")
+}
 main()
 "#,
         // Main is task 1, at its `parallel:` join (Go twin: fatal, all asleep).
@@ -355,26 +383,29 @@ main()
         src: r#"import Shared from std.concurrency
 import Executor from std.concurrency.executor
 
-test fn a_deadlocks():
+test fn a_deadlocks() {
     s := Shared(0)
     c := Channel[int](0)
     started := Channel[int](1)
-    fn hold(x: int) -> int:
+    fn hold(x: int) -> int {
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
+    }
     ex := Executor.new(1)
     _ := ex.submit(fn(_): s.update(hold))
     _ := started.recv()
     s.update(fn(x: int) -> int: x + 1)
     print("AFTER")
+}
 
-test fn b_runs():
+test fn b_runs() {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): print("B"))
     ex.shutdown()
+}
 "#,
-        site: "15:5",
+        site: "16:5",
         after_ok: false,
         test_mode: true,
     },
@@ -390,105 +421,130 @@ const CLEANUP_ROWS: &[Row] = &[
     Row {
         name: "cut_defer",
         src: r#"import std.time
-fn boomer():
+fn boomer() {
     time.sleep_ms(50)
     panic("boom")
-fn owner(stuck: Channel[int]):
-    parallel:
+}
+fn owner(stuck: Channel[int]) {
+    parallel {
         spawn boomer()
-        defer:
+        defer {
             print(stuck.recv())
+        }
         time.sleep_ms(1000)
-fn main():
+    }
+}
+fn main() {
     stuck := Channel[int](0)
     r := recover: owner(stuck)
     print("AFTER {r}")
+}
 main()
 "#,
-        site: "9:19",
+        site: "10:19",
         after_ok: false,
         test_mode: false,
     },
     Row {
         name: "cut_uncaught",
         src: r#"import std.time
-fn boomer():
+fn boomer() {
     time.sleep_ms(50)
     panic("boom")
-fn owner(stuck: Channel[int]):
-    parallel:
+}
+fn owner(stuck: Channel[int]) {
+    parallel {
         spawn boomer()
-        defer:
+        defer {
             print(stuck.recv())
+        }
         time.sleep_ms(1000)
-fn main():
+    }
+}
+fn main() {
     stuck := Channel[int](0)
     owner(stuck)
     print("AFTER")
+}
 main()
 "#,
-        site: "9:19",
+        site: "10:19",
         after_ok: false,
         test_mode: false,
     },
     Row {
         name: "cut_late",
         src: r#"import std.time
-fn boomer():
+fn boomer() {
     time.sleep_ms(50)
     panic("boom")
-fn owner(stuck: Channel[int]):
-    defer:
+}
+fn owner(stuck: Channel[int]) {
+    defer {
         print("AFTER late")
-    parallel:
+    }
+    parallel {
         spawn boomer()
-        defer:
+        defer {
             print(stuck.recv())
+        }
         time.sleep_ms(1000)
-fn main():
+    }
+}
+fn main() {
     stuck := Channel[int](0)
     owner(stuck)
+}
 main()
 "#,
-        site: "11:19",
+        site: "13:19",
         after_ok: false,
         test_mode: false,
     },
     Row {
         name: "try_defer",
-        src: r#"fn bad() -> int!str:
+        src: r#"fn bad() -> int!str {
     return !"bad"
-fn main():
+}
+fn main() {
     stuck := Channel[int](0)
-    r := recover:
-        defer:
+    r := recover {
+        defer {
             print(stuck.recv())
+        }
         x := bad()?
         x
+    }
     print("AFTER {r}")
+}
 main()
 "#,
-        site: "7:19",
+        site: "8:19",
         after_ok: false,
         test_mode: false,
     },
     Row {
         name: "try_par",
-        src: r#"fn bad() -> int!str:
+        src: r#"fn bad() -> int!str {
     return !"bad"
-fn main():
+}
+fn main() {
     stuck := Channel[int](0)
-    r := recover:
-        parallel:
-            defer:
+    r := recover {
+        parallel {
+            defer {
                 print(stuck.recv())
+            }
             x := bad()?
             print(x)
+        }
         0
+    }
     print("AFTER {r}")
+}
 main()
 "#,
-        site: "8:23",
+        site: "9:23",
         after_ok: false,
         test_mode: false,
     },
@@ -497,20 +553,23 @@ main()
     Row {
         name: "job_defer",
         src: r#"import Executor from std.concurrency.executor
-fn work(c: Channel[int], xs: List[int]):
+fn work(c: Channel[int], xs: List[int]) {
     c.send(xs[5])
-fn main():
+}
+fn main() {
     stuck := Channel[int](0)
     jch := Channel[int](0)
     ex := Executor.new(1)
     _ := ex.submit(fn(_): work(jch, [1, 2]))
-    defer:
+    defer {
         print(stuck.recv())
+    }
     print(jch.recv())
     print("AFTER")
+}
 main()
 "#,
-        site: "11:11",
+        site: "13:11",
         after_ok: false,
         test_mode: false,
     },
@@ -630,22 +689,25 @@ fn guard_deadlock_with_handshake_never_runs_the_body_after_the_verdict() {
     let row = Row {
         name: "sp_guard_handshake",
         src: r#"import Shared from std.concurrency
-fn main():
+fn main() {
     s := Shared(0)
     c := Channel[int](0)
     started := Channel[int](1)
-    fn hold(x: int) -> int:
+    fn hold(x: int) -> int {
         started.send(1)
         got_c := c.recv() else: panic("c closed")
         return x + got_c
-    parallel:
+    }
+    parallel {
         spawn: s.update(hold)
         _ := started.recv()
         s.update(fn(x: int) -> int: x + 1)
         print("AFTER")
+    }
+}
 main()
 "#,
-        site: "13:9",
+        site: "14:9",
         after_ok: false,
         test_mode: false,
     };

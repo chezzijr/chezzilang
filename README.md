@@ -5,11 +5,13 @@ A fast, statically-typed, **Python-feel** scripting language — hand-built in R
 Python-easy to write, Go/Rust-fast to run, and designed to be **LLM-friendly** so models codegen it reliably.
 
 ```chezzi
-fn greet(name: str) -> str:
+fn greet(name: str) -> str {
     return "hi {name}"
+}
 
-fn main():
+fn main() {
     print(greet("chezzi"))
+}
 ```
 
 ## Docs

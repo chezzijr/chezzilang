@@ -5,28 +5,33 @@
 #
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-test fn overlapping_separator_matches_at_the_right_end():
+test fn overlapping_separator_matches_at_the_right_end() {
     assert "aaa".rsplit("aa") == ["a", ""]
     assert "aaa".rsplit("aa", 1) == ["a", ""]
     assert "aaaa".rsplit("aa") == ["", "", ""]
     assert "aaaaa".rsplit("aa") == ["a", "", ""]
     assert "aaaaa".rsplit("aa", 1) == ["aaa", ""]
     assert "xaaay".rsplit("aa") == ["xa", "y"]
+}
 
-test fn ordinary_separators_and_maxsplit():
+test fn ordinary_separators_and_maxsplit() {
     assert "a,b,c".rsplit(",") == ["a", "b", "c"]
     assert "a,b,c".rsplit(",", 1) == ["a,b", "c"]
     assert "a,b,c".rsplit(",", 0) == ["a,b,c"]
     assert ",a,".rsplit(",") == ["", "a", ""]
     assert "abc".rsplit("x") == ["abc"]
     assert "".rsplit("x") == [""]
+}
 
-test fn non_ascii_text_and_separator():
+test fn non_ascii_text_and_separator() {
     assert "日本日本日".rsplit("日本", 1) == ["日本", "日"]
     assert "é-é-é".rsplit("-", 1) == ["é-é", "é"]
+}
 
-test fn empty_separator_faults():
+test fn empty_separator_faults() {
     r := recover: "abc".rsplit("")
-    match r:
-        ?_: assert false
-        !e: assert e.error().contains("rsplit: sep must not be empty")
+    match r {
+        ?_ { assert false }
+        !e { assert e.error().contains("rsplit: sep must not be empty") }
+    }
+}

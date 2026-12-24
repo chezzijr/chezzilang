@@ -5,9 +5,9 @@
 //!   - a **Pratt** (precedence-climbing) parser for expressions, following the binding powers
 //!     in `docs/reference/syntax/` §4.
 //!
-//! Layout tokens (`Newline`/`Indent`/`Dedent`) from the indentation-aware lexer drive block
-//! structure: a block opens after a `:` as either an indented `Newline Indent … Dedent` group or
-//! a single inline statement on the same line (used by `match` arms like `Circle(r): return …`).
+//! A body is a `{ … }` block of statements (`BlockOpen` … `BlockClose`, which the lexer tells apart
+//! from the braces of a map or a set), or `:` and one expression, the body's value. The lexer ends
+//! each statement with a `Newline`, also the last one before a `}`.
 
 use crate::ast::*;
 use crate::lexer::{Span, Tok, Token};
@@ -126,15 +126,6 @@ pub fn parse(tokens: Vec<Tok>) -> PResult<Module> {
     Parser::new(tokens).parse_module()
 }
 
-/// Parse a token stream into a `Module`, and return the tokens as the parser left them: the lexer's
-/// tokens plus the layout a block expression inside brackets asked for ([`crate::lexer::open_layout`]).
-/// The conformance test encodes that vector, which is the stream `docs/reference/grammar.bnf` describes.
-pub fn parse_with_tokens(tokens: Vec<Tok>) -> (PResult<Module>, Vec<Tok>) {
-    let mut p = Parser::new(tokens);
-    let module = p.parse_module();
-    (module, p.toks)
-}
-
 /// Parse the token stream of `source` into a `Module`, attaching doc-comments from the lexer
 /// side-channel, and the source text of each quote, macro argument and field default.
 ///
@@ -181,10 +172,16 @@ type ItemParser = fn(&mut Parser) -> PResult<StmtKind>;
 const ELSE_GUARD_PLACE: &str =
     "an `else` guard belongs on a `:=` binding or a bare call, not on an assignment or `return`";
 
-const IF_BRANCH: &str = "a one-line `if`/`else` takes an expression in each branch; write a statement branch, or an `else:` guard, on its own indented line";
-const ELIF_LINE: &str = "an `elif` body ends its line; write the next `elif` or `else:` on its own line, and an `else:` guard in an indented body";
+const IF_BRANCH: &str = "a one-line `if`/`else` takes an expression in each branch; write a statement branch in a block: `if c { … } else { … }`";
+const IF_VALUE_BLOCK: &str = "an `if` that gives a value takes one expression in each branch: `if c: a else: b`; an `if` with blocks is a statement and starts its line";
+const ELIF_LINE: &str = "a `:` body of an `elif` ends its line; write the next `elif` or `else` on its own line, or use blocks: `elif c { … } else { … }`";
+/// A `:` at the end of a line, where older Chezzi opened an indented block.
+const COLON_BLOCK: &str = "a block is written `{ … }`, not `:` and an indented body";
+const COLON_STATEMENT: &str =
+    "a statement needs a block: write `{ … }`; a `:` takes one expression, the value";
+const VALUE_ARM_BLOCK: &str = "a value `match` arm takes `:` and one expression, not a block; move the statements into a function";
 /// The one message for a block expression written where no whole value starts (TICKET-260, rule U8).
-const BLOCK_VALUE: &str = "a block expression (a multi-line `match`, a `recover:` block) is a whole value: write it after `:=`, `=`, `return` or `yield`, as a lambda or fn body, or as a default; bind it first: `v := match ...`";
+const BLOCK_VALUE: &str = "a block expression (a `match`, a `recover` block) is a whole value: write it after `:=`, `=`, `return` or `yield`, as a lambda or fn body, or as a default; bind it first: `v := match ...`";
 const WHERE_BOUND: &str = "a `where` entry needs a bound (`where T: Proto`)";
 const TYPE_LIST_HEAD: &str = "a type list in brackets needs a name before the '[' (`Name[T, U]`); on any other value '[' takes one index";
 
@@ -257,12 +254,6 @@ struct Parser {
     /// The token index where the value being parsed starts, set by [`Parser::parse_value`]. A block
     /// expression may start only at this exact token ([`Parser::block_ok`]).
     value_start: Option<usize>,
-    /// The inline body of the `if` / `elif` being parsed: the token index where it starts, and the
-    /// `depth` of its one statement.
-    if_line: Option<(usize, usize)>,
-    /// The statement being parsed is the one statement of an inline body (`parse_stmt_in(true)`),
-    /// so it does not start its line.
-    stmt_inline: bool,
     toks: Vec<Tok>,
     pos: usize,
     depth: usize,
@@ -317,8 +308,6 @@ impl Parser {
             .collect();
         Parser {
             value_start: None,
-            if_line: None,
-            stmt_inline: false,
             toks,
             pos: 0,
             depth: 0,

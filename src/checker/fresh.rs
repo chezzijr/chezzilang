@@ -263,7 +263,7 @@ impl Checker {
                 | ExprKind::RawStr(_)
                 | ExprKind::Bool(_)
                 | ExprKind::NoneLit
-                | ExprKind::Pass
+                | ExprKind::Void
                 | ExprKind::Ident(_)
                 | ExprKind::List(..)
                 | ExprKind::Tuple(_)
@@ -317,7 +317,7 @@ impl Checker {
                 },
             },
             ExprKind::Interp(_)
-            | ExprKind::Pass
+            | ExprKind::Void
             | ExprKind::Ident(_)
             | ExprKind::Binary { .. }
             | ExprKind::Compare { .. }

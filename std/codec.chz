@@ -32,7 +32,7 @@ import std.json
 
 # One value of a parsed document. An error says what was expected and what was found, without a
 # position: the `Decoder` adds the path.
-protocol Source:
+protocol Source {
     # The value's kind, for messages: `null`, `bool`, `number`, `string`, `array` or `object`.
     fn kind(self) -> str
     # The value as an int.
@@ -49,9 +49,10 @@ protocol Source:
     fn items(self) -> List[Source]!
     # The members of an object with their names, in document order.
     fn entries(self) -> List[(str, Source)]!
+}
 
 # A document being written, one call per token. Inside an object each value follows its `key`.
-protocol Sink:
+protocol Sink {
     # Write a null.
     fn null(self)
     # Write an int.
@@ -72,6 +73,7 @@ protocol Sink:
     fn begin_list(self)
     # End the innermost array.
     fn end_list(self)
+}
 
 # ----- what `read` and `write` use --------------------------------------------------------------
 
@@ -79,7 +81,7 @@ protocol Sink:
 #
 # A reader is a `fn(Decoder) -> T!`: `Decoder.int`, a `Schema` type's `User.read`, or one built from
 # another, as `Decoder.list_of(User.read)`.
-struct Decoder:
+struct Decoder {
     # The value at this place.
     src: Source
     # The enclosing object or array; None at the root.
@@ -93,274 +95,359 @@ struct Decoder:
     _prefix: List[str]? = None
 
     # The path of this value: `$.users[1].id`.
-    fn path(self) -> str:
+    fn path(self) -> str {
         parts: List[str] = []
         at := self
-        while true:
-            up := at.parent else:
+        while true {
+            up := at.parent else {
                 break
-            if at.index < 0:
+            }
+            if at.index < 0 {
                 parts.push("." + at.name)
-            else:
+            } else {
                 parts.push("[{at.index}]")
+            }
             at = up
+        }
         parts.reverse()
         return "".join((at._prefix ?? [at.name]) + parts)
+    }
 
     # `msg` with the path of this value, as an error text.
-    fn fail(self, msg: str) -> str:
+    fn fail(self, msg: str) -> str {
         return msg + " at " + self.path()
+    }
 
     # The int here.
-    fn int(self) -> int!:
-        v := self.src.int() else e:
+    fn int(self) -> int! {
+        v := self.src.int() else e {
             return !self.fail(e.error())
+        }
         return ?v
+    }
 
     # The float here.
-    fn float(self) -> float!:
-        v := self.src.float() else e:
+    fn float(self) -> float! {
+        v := self.src.float() else e {
             return !self.fail(e.error())
+        }
         return ?v
+    }
 
     # The str here.
-    fn str(self) -> str!:
-        v := self.src.str() else e:
+    fn str(self) -> str! {
+        v := self.src.str() else e {
             return !self.fail(e.error())
+        }
         return ?v
+    }
 
     # The bool here.
-    fn bool(self) -> bool!:
-        v := self.src.bool() else e:
+    fn bool(self) -> bool! {
+        v := self.src.bool() else e {
             return !self.fail(e.error())
+        }
         return ?v
+    }
 
     # This place, or an error when its value is not of the kind `kind`.
-    fn expect(self, kind: str) -> Decoder!:
+    fn expect(self, kind: str) -> Decoder! {
         found := self.src.kind()
-        if found != kind:
+        if found != kind {
             return !self.fail("expected " + kind + ", found " + found)
+        }
         return ?self
+    }
 
     # `"yes"` when the object here has the member `name`, else `"no"`: a str, because a generated
     # `match` arm can test a str and not a bool.
-    fn has(self, name: str) -> str:
-        match self.src.get(name):
-            ?_: return "yes"
-            None: return "no"
+    fn has(self, name: str) -> str {
+        match self.src.get(name) {
+            ?_ { return "yes" }
+            None { return "no" }
+        }
+    }
 
     # The member `name` of the object here.
-    fn field(self, name: str) -> Decoder!:
-        s := self.src.get(name) else:
+    fn field(self, name: str) -> Decoder! {
+        s := self.src.get(name) else {
             self.expect("object")?
             return !self.fail("missing key '" + name + "'")
+        }
         return ?Decoder(s, ?self, name)
+    }
 
     # Element `i` of the array here, which must have `n` elements.
-    fn elem(self, i: int, n: int) -> Decoder!:
-        xs := self.src.items() else e:
+    fn elem(self, i: int, n: int) -> Decoder! {
+        xs := self.src.items() else e {
             return !self.fail(e.error())
-        if xs.len() != n:
+        }
+        if xs.len() != n {
             return !self.fail("expected an array of {n} elements, found {xs.len()}")
+        }
         return ?Decoder(xs[i], ?self, "", i)
+    }
 
     # The variant name of the enum document here: the string itself, or the object's first key.
-    fn tag(self) -> str!:
-        if self.src.kind() == "string":
+    fn tag(self) -> str! {
+        if self.src.kind() == "string" {
             return self.str()
+        }
         self.expect("object")?
-        members := self.src.entries() else e:
+        members := self.src.entries() else e {
             return !self.fail(e.error())
-        if members.len() == 0:
+        }
+        if members.len() == 0 {
             return ?""
+        }
         return ?members[0].0
+    }
 
     # The error text for a variant name that the enum does not have.
-    fn unknown_variant(self) -> str:
-        name := self.tag() else:
+    fn unknown_variant(self) -> str {
+        name := self.tag() else {
             return self.fail("unknown variant")
+        }
         return self.fail("unknown variant '" + name + "'")
+    }
 
     # A reader for `List[T]` from a reader for `T`.
-    fn list_of[T](read: fn(Decoder) -> T!) -> fn(Decoder) -> List[T]!:
-        return fn(d: Decoder) -> List[T]!:
-            xs := d.src.items() else e:
+    fn list_of[T](read: fn(Decoder) -> T!) -> fn(Decoder) -> List[T]! {
+        return fn(d: Decoder) -> List[T]! {
+            xs := d.src.items() else e {
                 return !d.fail(e.error())
+            }
             out: List[T] = []
             i := 0
-            for x in xs:
+            for x in xs {
                 out.push(read(Decoder(x, ?d, "", i))?)
                 i += 1
+            }
             return ?out
+        }
+    }
 
     # A reader for `Map[str, T]` from a reader for `T`.
-    fn map_of[T](read: fn(Decoder) -> T!) -> fn(Decoder) -> Map[str, T]!:
-        return fn(d: Decoder) -> Map[str, T]!:
-            members := d.src.entries() else e:
+    fn map_of[T](read: fn(Decoder) -> T!) -> fn(Decoder) -> Map[str, T]! {
+        return fn(d: Decoder) -> Map[str, T]! {
+            members := d.src.entries() else e {
                 return !d.fail(e.error())
+            }
             out: Map[str, T] = {}
-            for k, x in members:
+            for k, x in members {
                 out[k] = read(Decoder(x, ?d, k))?
+            }
             return ?out
+        }
+    }
 
     # A reader for `T?` from a reader for `T`: null is None.
-    fn opt_of[T](read: fn(Decoder) -> T!) -> fn(Decoder) -> T?!:
-        return fn(d: Decoder) -> T?!:
-            if d.src.kind() == "null":
+    fn opt_of[T](read: fn(Decoder) -> T!) -> fn(Decoder) -> T?! {
+        return fn(d: Decoder) -> T?! {
+            if d.src.kind() == "null" {
                 return ?None
+            }
             v: T? = ?read(d)?
             return ?v
+        }
+    }
+}
 
 # A document being written.
 #
 # A writer is a `fn(T, Encoder)`: `Encoder.int`, a `Schema` type's `User.write`, or one built from
 # another, as `Encoder.list_of(User.write)`.
-struct Encoder:
+struct Encoder {
     # Where the document goes.
     out: Sink
 
     # Write an int.
-    fn int(n: int, e: Encoder):
+    fn int(n: int, e: Encoder) {
         e.out.int(n)
+    }
 
     # Write a float.
-    fn float(x: float, e: Encoder):
+    fn float(x: float, e: Encoder) {
         e.out.float(x)
+    }
 
     # Write a str.
-    fn str(s: str, e: Encoder):
+    fn str(s: str, e: Encoder) {
         e.out.str(s)
+    }
 
     # Write a bool.
-    fn bool(b: bool, e: Encoder):
+    fn bool(b: bool, e: Encoder) {
         e.out.bool(b)
+    }
 
     # Start an enum variant with `n` payload values, `n` at least 1.
-    fn begin_variant(self, name: str, n: int) -> Encoder:
+    fn begin_variant(self, name: str, n: int) -> Encoder {
         self.out.begin_object()
         self.out.key(name)
-        if n > 1:
+        if n > 1 {
             self.out.begin_list()
+        }
         return self
+    }
 
     # Write one payload value of the variant, with its writer.
-    fn put[T](self, v: T, write: fn(T, Encoder) -> None) -> Encoder:
+    fn put[T](self, v: T, write: fn(T, Encoder) -> None) -> Encoder {
         write(v, self)
         return self
+    }
 
     # End the variant that `begin_variant` started.
-    fn end_variant(self, n: int):
-        if n > 1:
+    fn end_variant(self, n: int) {
+        if n > 1 {
             self.out.end_list()
+        }
         self.out.end_object()
+    }
 
     # A writer for `List[T]` from a writer for `T`.
-    fn list_of[T](write: fn(T, Encoder) -> None) -> fn(List[T], Encoder) -> None:
-        return fn(xs: List[T], e: Encoder) -> None:
+    fn list_of[T](write: fn(T, Encoder) -> None) -> fn(List[T], Encoder) -> None {
+        return fn(xs: List[T], e: Encoder) -> None {
             e.out.begin_list()
-            for x in xs:
+            for x in xs {
                 write(x, e)
+            }
             e.out.end_list()
+        }
+    }
 
     # A writer for `Map[str, T]` from a writer for `T`.
-    fn map_of[T](write: fn(T, Encoder) -> None) -> fn(Map[str, T], Encoder) -> None:
-        return fn(m: Map[str, T], e: Encoder) -> None:
+    fn map_of[T](write: fn(T, Encoder) -> None) -> fn(Map[str, T], Encoder) -> None {
+        return fn(m: Map[str, T], e: Encoder) -> None {
             e.out.begin_object()
-            for k, x in m:
+            for k, x in m {
                 e.out.key(k)
                 write(x, e)
+            }
             e.out.end_object()
+        }
+    }
 
     # A writer for `T?` from a writer for `T`: None is null.
-    fn opt_of[T](write: fn(T, Encoder) -> None) -> fn(T?, Encoder) -> None:
-        return fn(v: T?, e: Encoder) -> None:
-            match v:
+    fn opt_of[T](write: fn(T, Encoder) -> None) -> fn(T?, Encoder) -> None {
+        return fn(v: T?, e: Encoder) -> None {
+            match v {
                 ?x: write(x, e)
                 None: e.out.null()
+            }
+        }
+    }
+}
 
 # ----- JSON ------------------------------------------------------------------------------------
 
 # A `json.Json` tree as a `Source`.
-struct JsonSource(Source):
+struct JsonSource(Source) {
     # The value.
     j: json.Json
 
     # The JSON kind, as `json.decode`'s errors name it.
-    fn kind(self) -> str:
-        match self.j:
-            json.Json.Null: return "null"
-            json.Json.Bool(_): return "bool"
-            json.Json.Int(_): return "number"
-            json.Json.Num(_): return "number"
-            json.Json.Str(_): return "string"
-            json.Json.Arr(_): return "array"
-            json.Json.Obj(_): return "object"
+    fn kind(self) -> str {
+        match self.j {
+            json.Json.Null { return "null" }
+            json.Json.Bool(_) { return "bool" }
+            json.Json.Int(_) { return "number" }
+            json.Json.Num(_) { return "number" }
+            json.Json.Str(_) { return "string" }
+            json.Json.Arr(_) { return "array" }
+            json.Json.Obj(_) { return "object" }
+        }
+    }
 
     # The number as an int; an integral number such as `1.0` counts.
-    fn int(self) -> int!:
-        match self.j:
-            json.Json.Int(n): return ?n
-            json.Json.Num(x):
+    fn int(self) -> int! {
+        match self.j {
+            json.Json.Int(n) { return ?n }
+            json.Json.Num(x) {
                 # An infinity gives NaN here, so it is refused too.
-                if x % 1.0 != 0.0:
+                if x % 1.0 != 0.0 {
                     return !"expected an integer, found {x}"
-                n := self.j.as_int() else:
+                }
+                n := self.j.as_int() else {
                     return !"integer {x} is out of range for int"
+                }
                 return ?n
-            _: return !("expected int, found " + self.kind())
+            }
+            _ { return !("expected int, found " + self.kind()) }
+        }
+    }
 
     # The number as a float; an int widens.
-    fn float(self) -> float!:
-        x := self.j.as_float() else:
+    fn float(self) -> float! {
+        x := self.j.as_float() else {
             return !("expected float, found " + self.kind())
+        }
         return ?x
+    }
 
     # The string.
-    fn str(self) -> str!:
-        match self.j:
-            json.Json.Str(s): return ?s
-            _: return !("expected str, found " + self.kind())
+    fn str(self) -> str! {
+        match self.j {
+            json.Json.Str(s) { return ?s }
+            _ { return !("expected str, found " + self.kind()) }
+        }
+    }
 
     # The bool.
-    fn bool(self) -> bool!:
-        match self.j:
-            json.Json.Bool(b): return ?b
-            _: return !("expected bool, found " + self.kind())
+    fn bool(self) -> bool! {
+        match self.j {
+            json.Json.Bool(b) { return ?b }
+            _ { return !("expected bool, found " + self.kind()) }
+        }
+    }
 
     # The member `name`, or None.
-    fn get(self, name: str) -> Source?:
-        match self.j:
-            json.Json.Obj(m):
-                v := m.get(name) else:
+    fn get(self, name: str) -> Source? {
+        match self.j {
+            json.Json.Obj(m) {
+                v := m.get(name) else {
                     return None
+                }
                 return ?JsonSource(v)
-            _: return None
+            }
+            _ { return None }
+        }
+    }
 
     # The elements.
-    fn items(self) -> List[Source]!:
-        match self.j:
-            json.Json.Arr(xs):
+    fn items(self) -> List[Source]! {
+        match self.j {
+            json.Json.Arr(xs) {
                 out: List[Source] = []
-                for x in xs:
+                for x in xs {
                     out.push(JsonSource(x))
+                }
                 return ?out
-            _: return !("expected array, found " + self.kind())
+            }
+            _ { return !("expected array, found " + self.kind()) }
+        }
+    }
 
     # The members.
-    fn entries(self) -> List[(str, Source)]!:
-        match self.j:
-            json.Json.Obj(m):
+    fn entries(self) -> List[(str, Source)]! {
+        match self.j {
+            json.Json.Obj(m) {
                 out: List[(str, Source)] = []
-                for k, x in m:
+                for k, x in m {
                     out.push((k, JsonSource(x)))
+                }
                 return ?out
-            _: return !("expected object, found " + self.kind())
+            }
+            _ { return !("expected object, found " + self.kind()) }
+        }
+    }
+}
 
 # The nesting `json.stringify` allows.
 _MAX_JSON_DEPTH := 2000
 
 # A `Sink` that builds JSON text.
-struct JsonSink(Sink):
+struct JsonSink(Sink) {
     # The text so far, in pieces.
     parts: List[str]
     # Whether the next value or key needs a comma before it.
@@ -369,100 +456,122 @@ struct JsonSink(Sink):
     depth: int
 
     # Add one value's text.
-    fn _value(self, text: str):
-        if self.comma:
+    fn _value(self, text: str) {
+        if self.comma {
             self.parts.push(",")
+        }
         self.parts.push(text)
         self.comma = true
+    }
 
     # Open an object or array.
-    fn _begin(self, text: str):
-        if self.depth >= _MAX_JSON_DEPTH:
+    fn _begin(self, text: str) {
+        if self.depth >= _MAX_JSON_DEPTH {
             panic("json.encode: exceeded max depth")
+        }
         self.depth += 1
         self._value(text)
         self.comma = false
+    }
 
     # Close an object or array.
-    fn _end(self, text: str):
+    fn _end(self, text: str) {
         self.depth -= 1
         self.parts.push(text)
         self.comma = true
+    }
 
     # Write a null.
-    fn null(self):
+    fn null(self) {
         self._value("null")
+    }
 
     # Write an int.
-    fn int(self, n: int):
+    fn int(self, n: int) {
         self._value("{n}")
+    }
 
     # Write a float; a non-finite one faults, as in `json.stringify`.
-    fn float(self, x: float):
+    fn float(self, x: float) {
         self._value(json.stringify(json.Json.Num(x)))
+    }
 
     # Write a str, quoted and escaped.
-    fn str(self, s: str):
+    fn str(self, s: str) {
         self._value(json.escape(s))
+    }
 
     # Write a bool.
-    fn bool(self, b: bool):
+    fn bool(self, b: bool) {
         self._value("{b}")
+    }
 
     # Start an object.
-    fn begin_object(self):
+    fn begin_object(self) {
         self._begin("{{")
+    }
 
     # Name the object's next value.
-    fn key(self, name: str):
+    fn key(self, name: str) {
         self._value(json.escape(name) + ":")
         self.comma = false
+    }
 
     # End the innermost object.
-    fn end_object(self):
+    fn end_object(self) {
         self._end("}}")
+    }
 
     # Start an array.
-    fn begin_list(self):
+    fn begin_list(self) {
         self._begin("[")
+    }
 
     # End the innermost array.
-    fn end_list(self):
+    fn end_list(self) {
         self._end("]")
+    }
+}
 
 # A decoder over a parsed JSON document: `User.read(json_decoder(json.parse(text)?))`.
-fn json_decoder(j: json.Json) -> Decoder:
+fn json_decoder(j: json.Json) -> Decoder {
     return Decoder(JsonSource(j))
+}
 
 # ----- shapes: a type's description as data ------------------------------------------------------
 
 # One field of a derived `Shape`: its name and its declared type as source text.
-struct ShapeField:
+struct ShapeField {
     # The field's wire name in the document.
     name: str
     # The field's declared Chezzi type as source text.
     ty: str
 
     # Render the field as `name: type`.
-    fn to_source(self) -> str:
+    fn to_source(self) -> str {
         return self.name + ": " + self.ty
+    }
+}
 
 # One variant of a derived enum `Shape`: its name and its positional payload types as text.
-struct ShapeVariant:
+struct ShapeVariant {
     # The variant's wire tag in the document.
     name: str
     # The variant's positional payload types as source text.
     payload: List[str]
 
     # Render the variant declaration.
-    fn to_source(self) -> str:
-        if self.payload.len() == 0:
+    fn to_source(self) -> str {
+        if self.payload.len() == 0 {
             return self.name
+        }
         return self.name + "(" + ", ".join(self.payload) + ")"
+    }
+}
 
 # What a derived `shape()` returns: the type's name, its struct fields (empty for an enum) and its
 # enum variants (empty for a struct), in declaration order.
-struct Shape:
+struct Shape {
     # The type's Chezzi name.
     name: str
     # The struct fields in declaration order; empty for an enum.
@@ -471,16 +580,21 @@ struct Shape:
     variants: List[ShapeVariant]
 
     # Render the shape as a source-shaped type description.
-    fn to_source(self) -> str:
-        if self.variants.len() > 0:
+    fn to_source(self) -> str {
+        if self.variants.len() > 0 {
             parts: List[str] = []
-            for v in self.variants:
+            for v in self.variants {
                 parts.push(v.to_source())
+            }
             return "enum " + self.name + "(" + ", ".join(parts) + ")"
+        }
         parts: List[str] = []
-        for f in self.fields:
+        for f in self.fields {
             parts.push(f.to_source())
+        }
         return self.name + "(" + ", ".join(parts) + ")"
+    }
+}
 
 # ----- the attribute macros --------------------------------------------------------------------
 
@@ -488,25 +602,28 @@ struct Shape:
 # validates its argument, so `@rename(42)` is refused at the annotation, not in the derive.
 @macro
 # Macro for `@rename("wire")` on a field, giving its document key.
-fn rename(wire: std.meta.Expr) -> std.meta.Attr:
-    match wire.kind:
-        std.meta.ExprKind.Str(_):
-            pass
-        _:
+fn rename(wire: std.meta.Expr) -> std.meta.Attr {
+    match wire.kind {
+        std.meta.ExprKind.Str(_) {}
+        _ {
             return std.meta.compile_error(
                 "`@rename` takes one string literal: `@rename(\"wire\")`", wire.span
             )
+        }
+    }
     return std.meta.Attr("rename", [wire.to_source()])
+}
 
 # `@rename_all("style")` on the type header: the default key for every field. The style itself is
 # checked by the derive, which reads it at the type's name span.
 @macro
 # Macro for `@rename_all("style")` on a type header.
-fn rename_all(style: std.meta.Expr) -> std.meta.Attr:
+fn rename_all(style: std.meta.Expr) -> std.meta.Attr {
     return std.meta.Attr("rename_all", [style.to_source()])
+}
 
 # A type that reads itself from a document and writes itself to one, in any format.
-protocol Schema:
+protocol Schema {
     @generated_by(derive_schema)
     # Read a value of this type.
     fn read(decoder: Decoder) -> Self!
@@ -515,234 +632,293 @@ protocol Schema:
     fn write(self, encoder: Encoder)
 
     # This value as JSON text. Nesting past 2000 and a non-finite float fault, as in `json.encode`.
-    fn to_json(self) -> str:
+    fn to_json(self) -> str {
         sink := JsonSink([], false, 0)
         self.write(Encoder(sink))
         return "".join(sink.parts)
+    }
+}
 
 # A type that describes its declaration as data, under its wire names.
-protocol Shaped:
+protocol Shaped {
     @generated_by(derive_shape)
     # The type's Shape description.
     fn shape() -> Shape
+}
 
 # ----- the derives -----------------------------------------------------------------------------
 
 # Build a string-literal syntax node. A macro that wants a name or literal in its
 # output builds one here, since runtime `str` holes are not auto-wrapped.
-fn str_expr(s: str) -> std.meta.Expr:
+fn str_expr(s: str) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+}
 
 # Build an integer literal expression node.
-fn int_expr(n: int) -> std.meta.Expr:
+fn int_expr(n: int) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(n))
+}
 
 # ----- the wire name ---------------------------------------------------------------------------
 
 # True when `s` is one of the supported `@rename_all` styles.
-fn is_wire_style(s: str) -> bool:
+fn is_wire_style(s: str) -> bool {
     return s == "snake_case" or s == "camelCase" or s == "PascalCase" or s == "kebab-case"
+}
 
 # True when `c` is an uppercase letter.
-fn is_upper(c: str) -> bool:
+fn is_upper(c: str) -> bool {
     return c.upper() == c and c.lower() != c
+}
 
 # True when `c` is a lowercase letter.
-fn is_lower(c: str) -> bool:
+fn is_lower(c: str) -> bool {
     return c.lower() == c and c.upper() != c
+}
 
 # A name's words, split on `_` and on a lower→upper boundary. An acronym run splits before its last
 # capital, so `HTTPCode` → `HTTP`, `Code`; `http_url` → `http`, `url`; `userName` → `user`, `Name`.
-fn words_of(name: str) -> List[str]:
+fn words_of(name: str) -> List[str] {
     cs := name.chars()
     words: List[str] = []
     word := ""
-    for i in 0..cs.len():
+    for i in 0..cs.len() {
         c := cs[i]
-        if c == "_":
-            if word != "":
+        if c == "_" {
+            if word != "" {
                 words.push(word)
                 word = ""
+            }
             continue
-        if is_upper(c) and word != "":
+        }
+        if is_upper(c) and word != "" {
             # `word` is non-empty here, so `i > 0` holds.
-            if is_lower(cs[i - 1]):
+            if is_lower(cs[i - 1]) {
                 words.push(word)
                 word = ""
-            elif is_upper(cs[i - 1]) and i + 1 < cs.len() and is_lower(cs[i + 1]):
+            } elif is_upper(cs[i - 1]) and i + 1 < cs.len() and is_lower(cs[i + 1]) {
                 words.push(word)
                 word = ""
+            }
+        }
         word = word + c
-    if word != "":
+    }
+    if word != "" {
         words.push(word)
+    }
     return words
+}
 
 # `words` re-joined in `style`. Every word is lowered first, so an acronym is cased as one word.
-fn styled(words: List[str], style: str) -> str:
+fn styled(words: List[str], style: str) -> str {
     lowered: List[str] = []
-    for w in words:
+    for w in words {
         lowered.push(w.lower())
-    if style == "kebab-case":
+    }
+    if style == "kebab-case" {
         return "-".join(lowered)
-    if style == "snake_case":
+    }
+    if style == "snake_case" {
         return "_".join(lowered)
+    }
     out := ""
-    for i in 0..lowered.len():
-        if i == 0 and style == "camelCase":
+    for i in 0..lowered.len() {
+        if i == 0 and style == "camelCase" {
             out = out + lowered[0]
-        else:
+        } else {
             out = out + lowered[i].capitalize()
+        }
+    }
     return out
+}
 
 # The value of an attribute argument that is a string literal, or None for any other source text:
 # `Attr.args` holds rendered source, where `std.meta` escapes a quote, a backslash, a line break and a
 # tab, and doubles a brace.
-fn literal_text(arg: str) -> str?:
-    if not arg.starts_with("\"") or not arg.ends_with("\""):
+fn literal_text(arg: str) -> str? {
+    if not arg.starts_with("\"") or not arg.ends_with("\"") {
         return None
+    }
     cs := arg.strip_prefix("\"").strip_suffix("\"").chars()
     out := ""
     i := 0
-    while i < cs.len():
+    while i < cs.len() {
         c := cs[i]
-        if c == "\\":
+        if c == "\\" {
             i += 1
-            match cs[i]:
-                "n": c = "\n"
-                "r": c = "\r"
-                "t": c = "\t"
-                other: c = other
-        elif c == "{{" or c == "}}":
+            match cs[i] {
+                "n" { c = "\n" }
+                "r" { c = "\r" }
+                "t" { c = "\t" }
+                other { c = other }
+            }
+        } elif c == "{{" or c == "}}" {
             i += 1
+        }
         out = out + c
         i += 1
+    }
     return ?out
+}
 
 # The type's one wire-name policy, or `""` for none. Both type views carry their attribute list and
 # name span, so the same reader serves a struct and an enum; every policy error points at the type's
 # name span. The policy is read once, from the declaration's own attributes, and only a known style
 # is accepted.
-fn wire_style(attrs: List[std.meta.Attr], span: std.meta.Span) -> str:
+fn wire_style(attrs: List[std.meta.Attr], span: std.meta.Span) -> str {
     style := ""
     found := false
-    for a in attrs:
-        if a.name == "rename":
+    for a in attrs {
+        if a.name == "rename" {
             return std.meta.compile_error(
                 "`@rename` belongs on a field or variant, not the type's header", span
             )
-        if a.name != "rename_all":
+        }
+        if a.name != "rename_all" {
             # Any other attribute (from another macro) is not this derive's to read.
             continue
-        if found:
+        }
+        if found {
             return std.meta.compile_error("`@rename_all` is written once per type", span)
-        if a.args.len() != 1:
+        }
+        if a.args.len() != 1 {
             return std.meta.compile_error("`@rename_all` takes one style string", span)
-        value := literal_text(a.args[0]) else:
+        }
+        value := literal_text(a.args[0]) else {
             return std.meta.compile_error("`@rename_all` takes a string literal", span)
+        }
         style = value
-        if not is_wire_style(style):
+        if not is_wire_style(style) {
             return std.meta.compile_error(
                 "unknown wire-name style '" + style + "': write snake_case, camelCase, PascalCase or kebab-case",
                 span
             )
+        }
         found = true
+    }
     return style
+}
 
 # The wire name of a field: its `@rename("…")` argument (which overrides the policy), else the type
 # policy applied to the field's Chezzi name, else that name. Every member generator reads this one
 # helper, so `shape`, `read` and `write` cannot disagree. `Attr.args` holds each argument's rendered
 # source, so a string literal still carries its quotes.
-fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.Span) -> str:
+fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.Span) -> str {
     wire := ""
     renamed := false
-    for a in attrs:
-        if a.name == "rename_all":
+    for a in attrs {
+        if a.name == "rename_all" {
             return std.meta.compile_error(
                 "`@rename_all` belongs on the type's header, not a field or variant", span
             )
-        if a.name != "rename":
+        }
+        if a.name != "rename" {
             continue
-        if renamed:
+        }
+        if renamed {
             return std.meta.compile_error("`@rename` is written once per field or variant", span)
-        if a.args.len() != 1:
+        }
+        if a.args.len() != 1 {
             return std.meta.compile_error(
                 "`@rename` takes one string: `@rename(\"wire\")`", span
             )
-        value := literal_text(a.args[0]) else:
+        }
+        value := literal_text(a.args[0]) else {
             return std.meta.compile_error("`@rename` takes a string literal", span)
+        }
         wire = value
         renamed = true
-    if renamed:
+    }
+    if renamed {
         return wire
-    if style == "":
+    }
+    if style == "" {
         return name
+    }
     return styled(words_of(name), style)
+}
 
 # ----- shape bodies ----------------------------------------------------------------------------
 
 # Build the ShapeField expression for one struct field.
-fn shape_field(f: std.meta.Field, style: str) -> std.meta.Expr:
+fn shape_field(f: std.meta.Field, style: str) -> std.meta.Expr {
     key := wire_name(f.name, f.attrs, style, f.span)
     return @quote: ShapeField($(str_expr(key)), $(str_expr(f.ty.text)))
+}
 
 # Build the Shape expression for a struct.
-fn struct_shape(s: std.meta.Struct, style: str) -> std.meta.Expr:
+fn struct_shape(s: std.meta.Struct, style: str) -> std.meta.Expr {
     parts: List[std.meta.Expr] = []
-    for f in s.fields:
+    for f in s.fields {
         parts.push(shape_field(f, style))
+    }
     return @quote: Shape($(str_expr(s.name)), [$(parts...)], [])
+}
 
 # One variant of the derived `Shape`, with its wire name and its positional payload types as text.
-fn variant_shape(v: std.meta.Variant, style: str) -> std.meta.Expr:
+fn variant_shape(v: std.meta.Variant, style: str) -> std.meta.Expr {
     parts: List[std.meta.Expr] = []
-    for p in v.payload:
+    for p in v.payload {
         parts.push(str_expr(p.text))
+    }
     key := wire_name(v.name, v.attrs, style, v.span)
     return @quote: ShapeVariant($(str_expr(key)), [$(parts...)])
+}
 
 # Build the Shape expression for an enum.
-fn enum_shape(e: std.meta.Enum, style: str) -> std.meta.Expr:
+fn enum_shape(e: std.meta.Enum, style: str) -> std.meta.Expr {
     parts: List[std.meta.Expr] = []
-    for v in e.variants:
+    for v in e.variants {
         parts.push(variant_shape(v, style))
+    }
     return @quote: Shape($(str_expr(e.name)), [], [$(parts...)])
+}
 
 # ----- a type's reader and writer --------------------------------------------------------------
 
 # The generic arguments in `text`, split at its top-level commas: `str, Map[str, int]` is two.
-fn split_args(text: str) -> List[str]:
+fn split_args(text: str) -> List[str] {
     out: List[str] = []
     arg := ""
     depth := 0
-    for c in text:
-        if c == "[" or c == "(":
+    for c in text {
+        if c == "[" or c == "(" {
             depth += 1
-        elif c == "]" or c == ")":
+        } elif c == "]" or c == ")" {
             depth -= 1
-        if c == "," and depth == 0:
+        }
+        if c == "," and depth == 0 {
             out.push(arg.trim())
             arg = ""
-        else:
+        } else {
             arg = arg + c
+        }
+    }
     out.push(arg.trim())
     return out
+}
 
 # True when `text` is a plain or dotted name whose last part starts with a capital letter.
-fn is_type_name(text: str) -> bool:
-    for c in text:
-        if not c.is_alnum() and c != "_" and c != ".":
+fn is_type_name(text: str) -> bool {
+    for c in text {
+        if not c.is_alnum() and c != "_" and c != "." {
             return false
+        }
+    }
     parts := text.split(".")
     last := parts[parts.len() - 1]
     return last != "" and is_upper(last.chars()[0])
+}
 
 # `a.b.C` as a name expression at `span`, so a type error about it points at the user's field.
-fn dotted(path: str, span: std.meta.Span) -> std.meta.Expr:
+fn dotted(path: str, span: std.meta.Span) -> std.meta.Expr {
     parts := path.split(".")
     e := std.meta.with_span(std.meta.ident(parts[0]), span)
-    for p in parts[1..]:
+    for p in parts[1..] {
         e = std.meta.Expr(span, std.meta.ExprKind.Field(e, p))
+    }
     return e
+}
 
 # The function that reads (`side` is `Decoder`, `member` is `read`) or writes (`Encoder`, `write`) a
 # value of type `ty`: `Decoder.int`, `User.read`, `Decoder.list_of(User.read)`. The ONE type table:
@@ -750,226 +926,278 @@ fn dotted(path: str, span: std.meta.Span) -> std.meta.Expr:
 # parameters: they are erased, so there is no `T.read` to call.
 fn codec_fn(
     ty: str, side: str, member: str, tps: List[str], span: std.meta.Span
-) -> std.meta.Expr:
+) -> std.meta.Expr {
     combinator := ""
     inner := ""
-    if ty.ends_with("?"):
+    if ty.ends_with("?") {
         combinator = "opt_of"
         inner = ty.strip_suffix("?")
-    elif ty.starts_with("List[") and ty.ends_with("]"):
+    } elif ty.starts_with("List[") and ty.ends_with("]") {
         combinator = "list_of"
         inner = ty.strip_prefix("List[").strip_suffix("]")
-    elif ty.starts_with("Map[") and ty.ends_with("]"):
+    } elif ty.starts_with("Map[") and ty.ends_with("]") {
         args := split_args(ty.strip_prefix("Map[").strip_suffix("]"))
-        if args[0] != "str":
+        if args[0] != "str" {
             return std.meta.compile_error(
                 "Schema: a map key must be `str`, found '" + args[0] + "' in '" + ty + "'", span
             )
+        }
         combinator = "map_of"
         inner = args[1]
-    if combinator != "":
+    }
+    if combinator != "" {
         make := dotted(side + "." + combinator, span)
         return @quote: $(make)($(codec_fn(inner, side, member, tps, span)))
-    if ty == "int" or ty == "float" or ty == "str" or ty == "bool":
+    }
+    if ty == "int" or ty == "float" or ty == "str" or ty == "bool" {
         return dotted(side + "." + ty, span)
-    if tps.contains(ty):
+    }
+    if tps.contains(ty) {
         return std.meta.compile_error(
             "Schema: a type parameter ('" + ty + "') is erased, so its `" + member + "` is unknown: write `" + member + "` by hand",
             span
         )
-    if is_type_name(ty):
+    }
+    if is_type_name(ty) {
         return dotted(ty + "." + member, span)
+    }
     return std.meta.compile_error(
         "Schema: unsupported type '" + ty + "': write `read` and `write` by hand", span
     )
+}
 
 # The function that reads a `ty`.
-fn reader(ty: str, tps: List[str], span: std.meta.Span) -> std.meta.Expr:
+fn reader(ty: str, tps: List[str], span: std.meta.Span) -> std.meta.Expr {
     return codec_fn(ty, "Decoder", "read", tps, span)
+}
 
 # The function that writes a `ty`.
-fn writer(ty: str, tps: List[str], span: std.meta.Span) -> std.meta.Expr:
+fn writer(ty: str, tps: List[str], span: std.meta.Span) -> std.meta.Expr {
     return codec_fn(ty, "Encoder", "write", tps, span)
+}
 
 # A generated body of several statements.
-fn block(stmts: List[std.meta.Stmt]) -> std.meta.Expr:
+fn block(stmts: List[std.meta.Stmt]) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Block(stmts))
+}
 
 # The protocol member `sig` with `body`: a statement block, or one expression.
-fn with_body(sig: std.meta.Member, body: std.meta.Expr) -> std.meta.Member:
+fn with_body(sig: std.meta.Member, body: std.meta.Expr) -> std.meta.Member {
     stmts := body
-    match body.kind:
-        std.meta.ExprKind.Block(_): pass
-        _: stmts = block([std.meta.Stmt.Plain(body)])
+    match body.kind {
+        std.meta.ExprKind.Block(_) {}
+        _ { stmts = block([std.meta.Stmt.Plain(body)]) }
+    }
     return std.meta.Member(
         sig.name, sig.params, sig.ret, sig.type_params, sig.where_bounds, ?stmts, sig.span, sig.doc
     )
+}
 
 # ----- structs ---------------------------------------------------------------------------------
 
 # The static method that holds a field's default. No source can spell its name, and the `_` keeps it
 # out of editor completion. In a function of its own the default sees the type's module and none of the names in `read`, and a fault in it is
 # reported in the user's file.
-fn default_member(f: std.meta.Field, value: std.meta.Expr) -> std.meta.Member:
+fn default_member(f: std.meta.Field, value: std.meta.Expr) -> std.meta.Member {
     body := block([std.meta.Stmt.Ret(?value)])
     return std.meta.Member("_default$" + f.name, [], f.ty, [], [], ?body, f.span)
+}
 
 # The expression that reads one struct field from the object at `d`. A default (`None` for a `T?`
 # without one) is an arm of a `match`, so it runs only when the key is missing.
 fn read_field(
     d: std.meta.Expr, owner: str, f: std.meta.Field, tps: List[str], style: str
-) -> std.meta.Expr:
+) -> std.meta.Expr {
     key := str_expr(wire_name(f.name, f.attrs, style, f.span))
     read := reader(f.ty.text, tps, f.span)
     call := @quote: $(read)($(d).field($(key))?)
     value := @quote: $(std.meta.with_span(call, f.span))?
     missing := @quote: None
-    if f.default != None:
+    if f.default != None {
         missing = @quote: $(dotted(owner + "._default$" + f.name, f.span))()
-    elif not f.ty.text.ends_with("?"):
+    } elif not f.ty.text.ends_with("?") {
         return value
+    }
     arms := [std.meta.Arm(std.meta.Pat.Str("no"), missing), std.meta.Arm(std.meta.Pat.Wild, value)]
     has := @quote: $(d).has($(key))
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Match(has, arms))
+}
 
 # The body of a struct's `read`.
-fn struct_read(s: std.meta.Struct, d: std.meta.Expr, style: str) -> std.meta.Expr:
+fn struct_read(s: std.meta.Struct, d: std.meta.Expr, style: str) -> std.meta.Expr {
     reads: List[std.meta.Expr] = []
-    for f in s.fields:
+    for f in s.fields {
         reads.push(read_field(d, s.name, f, s.type_params, style))
+    }
     # Without this a struct whose fields all have a default would read from any value.
     check := @quote: $(d).expect("object")?
     value := @quote: ?$(std.meta.ident(s.name))($(reads...))
     return block([std.meta.Stmt.Plain(check), std.meta.Stmt.Ret(?value)])
+}
 
 # The body of a struct's `write`.
-fn struct_write(s: std.meta.Struct, e: std.meta.Expr, style: str) -> std.meta.Expr:
+fn struct_write(s: std.meta.Struct, e: std.meta.Expr, style: str) -> std.meta.Expr {
     begin := @quote: $(e).out.begin_object()
     stmts := [std.meta.Stmt.Plain(begin)]
-    for f in s.fields:
+    for f in s.fields {
         key := @quote: $(e).out.key($(str_expr(wire_name(f.name, f.attrs, style, f.span))))
         write := writer(f.ty.text, s.type_params, f.span)
         value := @quote: $(write)($(dotted("self." + f.name, f.span)), $(e))
         stmts.push(std.meta.Stmt.Plain(key))
         stmts.push(std.meta.Stmt.Plain(std.meta.with_span(value, f.span)))
+    }
     end := @quote: $(e).out.end_object()
     stmts.push(std.meta.Stmt.Plain(end))
     return block(stmts)
+}
 
 # ----- enums: a wire tag selects the variant ---------------------------------------------------
 
 # `?Type.Variant` (unit) or `?Type.Variant(arg…)` (payload): the generated value is `Self!`.
-fn variant_value(ty: str, variant: str, args: List[std.meta.Expr]) -> std.meta.Expr:
+fn variant_value(ty: str, variant: str, args: List[std.meta.Expr]) -> std.meta.Expr {
     head := std.meta.Expr(
         std.meta.Span(0, 0), std.meta.ExprKind.Field(std.meta.ident(ty), variant)
     )
     inner := head
-    if args.len() > 0:
+    if args.len() > 0 {
         inner = std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Call(head, args))
+    }
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Unary("?", inner))
+}
 
 # The body of an enum's `read`: a `match` on the document's tag.
-fn enum_read(en: std.meta.Enum, d: std.meta.Expr, style: str) -> std.meta.Expr:
+fn enum_read(en: std.meta.Enum, d: std.meta.Expr, style: str) -> std.meta.Expr {
     arms: List[std.meta.Arm] = []
-    for v in en.variants:
+    for v in en.variants {
         wire := wire_name(v.name, v.attrs, style, v.span)
         n := v.payload.len()
         args: List[std.meta.Expr] = []
-        for i in 0..n:
+        for i in 0..n {
             read := reader(v.payload[i].text, en.type_params, v.span)
             at := @quote: $(d).field($(str_expr(wire)))?
-            if n > 1:
+            if n > 1 {
                 at = @quote: ($(at)).elem($(int_expr(i)), $(int_expr(n)))?
+            }
             call := @quote: $(read)($(at))
             arg := @quote: $(std.meta.with_span(call, v.span))?
             args.push(arg)
+        }
         arms.push(std.meta.Arm(std.meta.Pat.Str(wire), variant_value(en.name, v.name, args)))
+    }
     unknown := @quote: !$(d).unknown_variant()
     arms.push(std.meta.Arm(std.meta.Pat.Wild, unknown))
     tag := @quote: $(d).tag()?
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Match(tag, arms))
+}
 
 # The body of an enum's `write`. Payload binders are `gensym`-minted, so two payloads cannot collide
 # and a user name cannot capture one.
-fn enum_write(en: std.meta.Enum, e: std.meta.Expr, style: str) -> std.meta.Expr:
+fn enum_write(en: std.meta.Enum, e: std.meta.Expr, style: str) -> std.meta.Expr {
     arms: List[std.meta.Arm] = []
-    for v in en.variants:
+    for v in en.variants {
         wire := str_expr(wire_name(v.name, v.attrs, style, v.span))
         n := int_expr(v.payload.len())
         body := @quote: $(e).out.str($(wire))
         binders: List[str] = []
-        if v.payload.len() > 0:
+        if v.payload.len() > 0 {
             body = @quote: $(e).begin_variant($(wire), $(n))
-            for p in v.payload:
+            for p in v.payload {
                 bind := std.meta.gensym("payload")
                 binders.push(bind.to_source())
                 body = @quote: $(body).put($(bind), $(writer(p.text, en.type_params, v.span)))
+            }
             body = @quote: $(body).end_variant($(n))
+        }
         arms.push(std.meta.Arm(std.meta.Pat.Variant(en.name, v.name, binders), body))
+    }
     return std.meta.Expr(
         std.meta.Span(0, 0), std.meta.ExprKind.Match(std.meta.ident("self"), arms)
     )
+}
 
 # ----- the derive macros -----------------------------------------------------------------------
 
 # The wire-name style of a declaration, after the check that every derive makes: two members may not
 # share a wire name, or a document could not tell them apart. The check runs on the POST-policy
 # names, and the SECOND member owns the error.
-fn checked_style(item: std.meta.Item) -> str:
+fn checked_style(item: std.meta.Item) -> str {
     style := ""
     what := "fields"
     wires: List[(str, std.meta.Span)] = []
-    match item:
-        meta.Item.Struct(s):
+    match item {
+        meta.Item.Struct(s) {
             style = wire_style(s.attrs, s.span)
-            for f in s.fields:
+            for f in s.fields {
                 wires.push((wire_name(f.name, f.attrs, style, f.span), f.span))
-        meta.Item.Enum(e):
+            }
+        }
+        meta.Item.Enum(e) {
             style = wire_style(e.attrs, e.span)
             what = "variants"
-            for v in e.variants:
+            for v in e.variants {
                 wires.push((wire_name(v.name, v.attrs, style, v.span), v.span))
+            }
+        }
+    }
     seen: List[str] = []
-    for wire, span in wires:
-        if seen.contains(wire):
+    for wire, span in wires {
+        if seen.contains(wire) {
             return std.meta.compile_error("two " + what + " share the wire name '" + wire + "'", span)
+        }
         seen.push(wire)
+    }
     return style
+}
 
 @macro
 # Derive `read` and `write` for a struct or enum that lists Schema. A struct's `read` comes with one
 # method for each field default.
-fn derive_schema(sig: std.meta.Member, item: std.meta.Item) -> List[std.meta.Member]:
-    if sig.name != "read" and sig.name != "write":
+fn derive_schema(sig: std.meta.Member, item: std.meta.Item) -> List[std.meta.Member] {
+    if sig.name != "read" and sig.name != "write" {
         return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
+    }
     # `read` takes the decoder and `write` takes `self` and the encoder: the last parameter of each.
-    if sig.params.len() == 0:
+    if sig.params.len() == 0 {
         return std.meta.compile_error("`" + sig.name + "` must take a parameter", sig.span)
+    }
     place := std.meta.ident(sig.params[sig.params.len() - 1].name)
     style := checked_style(item)
-    match item:
-        meta.Item.Struct(s):
-            if sig.name == "write":
+    match item {
+        meta.Item.Struct(s) {
+            if sig.name == "write" {
                 return [with_body(sig, struct_write(s, place, style))]
+            }
             members := [with_body(sig, struct_read(s, place, style))]
-            for f in s.fields:
-                match f.default:
+            for f in s.fields {
+                match f.default {
                     ?value: members.push(default_member(f, value))
-                    None: pass
+                    None {}
+                }
+            }
             return members
-        meta.Item.Enum(e):
-            if sig.name == "read":
+        }
+        meta.Item.Enum(e) {
+            if sig.name == "read" {
                 return [with_body(sig, enum_read(e, place, style))]
+            }
             return [with_body(sig, enum_write(e, place, style))]
+        }
+    }
+}
 
 @macro
 # Derive `shape` for a struct or enum that lists Shaped.
-fn derive_shape(sig: std.meta.Member, item: std.meta.Item) -> std.meta.Expr:
-    if sig.name != "shape":
+fn derive_shape(sig: std.meta.Member, item: std.meta.Item) -> std.meta.Expr {
+    if sig.name != "shape" {
         return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
+    }
     style := checked_style(item)
-    match item:
-        meta.Item.Struct(s):
+    match item {
+        meta.Item.Struct(s) {
             return struct_shape(s, style)
-        meta.Item.Enum(e):
+        }
+        meta.Item.Enum(e) {
             return enum_shape(e, style)
+        }
+    }
+}

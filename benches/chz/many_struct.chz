@@ -1,11 +1,14 @@
-struct P:
+struct P {
     x: int
     y: int
-fn main():
+}
+fn main() {
     xs: List[P] = []
     i := 0
-    while i < 2000000:
+    while i < 2000000 {
         xs.push(P(i, i))
         i += 1
+    }
     print(xs.len())
+}
 main()

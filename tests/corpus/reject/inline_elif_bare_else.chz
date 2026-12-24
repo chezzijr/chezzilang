@@ -1,5 +1,6 @@
 # rule: ifStmt
-# expect: an `elif` body ends its line
-fn f(c: bool):
+# expect: of an `elif` ends its line
+fn f(c: bool) {
     if c: g()
-    elif c: g() else: return
+    elif c: g() else: g()
+}

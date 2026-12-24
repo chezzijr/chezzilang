@@ -585,8 +585,6 @@ impl Checker {
                     self.error(span, "continue outside loop");
                 }
             }
-            // `pass` — a no-op statement; nothing to check.
-            StmtKind::Pass => {}
             StmtKind::Expr(e) => self.check_discarded(e),
             StmtKind::Assert { cond, msg } => {
                 self.expect_bool(cond, "assert condition");
@@ -651,9 +649,9 @@ impl Checker {
     }
 
     /// Best-effort source span for a function declaration (FnDecl has no span of its own): the first
-    /// body statement, since a test fn / lifecycle hook always has a non-empty body.
+    /// body statement, or the name when the body is `{}`.
     pub(super) fn fn_span(decl: &FnDecl) -> Span {
-        decl.body.first().map(|s| s.span).unwrap_or_default()
+        decl.body.first().map_or(decl.name_span, |s| s.span)
     }
 
     /// A `test fn` takes no parameters (free) or only `self` (method) and returns nothing. Hard

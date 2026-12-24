@@ -149,23 +149,23 @@ fn rows() -> Vec<Row> {
         },
         Row {
             spec: "Wait",
-            body: "    wait:\n        v := ch.recv(): print(v)",
+            body: "    wait {\n        v := ch.recv(): print(v)\n    }",
             ..R
         },
         Row {
             spec: "Wait+send",
-            body: "    fc.send(1)\n    wait:\n        fc.send(2): print(\"sent\")",
+            body: "    fc.send(1)\n    wait {\n        fc.send(2): print(\"sent\")\n    }",
             ..R
         },
         Row {
             spec: "Wait+deadline",
-            body: "    wait:\n        v := ch.recv(): print(v)\n        _ := time.timer(DL).recv(): print(\"t\")",
+            body: "    wait {\n        v := ch.recv(): print(v)\n        _ := time.timer(DL).recv(): print(\"t\")\n    }",
             self_ends: true,
             ..R
         },
         Row {
             spec: "Wait+deadline+send",
-            body: "    fc.send(1)\n    wait:\n        fc.send(2): print(\"sent\")\n        _ := time.timer(DL).recv(): print(\"t\")",
+            body: "    fc.send(1)\n    wait {\n        fc.send(2): print(\"sent\")\n        _ := time.timer(DL).recv(): print(\"t\")\n    }",
             self_ends: true,
             ..R
         },
@@ -227,19 +227,19 @@ fn rows() -> Vec<Row> {
         },
         Row {
             spec: "Nursery",
-            body: "    parallel:\n        spawn:\n            print(ch.recv())",
+            body: "    parallel {\n        spawn {\n            print(ch.recv())\n        }\n    }",
             ..R
         },
         Row {
             spec: "Extern",
             body: "    _ := usleep(DL000)",
-            prelude: "extern \"libc\":\n    fn usleep(us: int) -> int",
+            prelude: "extern \"libc\" {\n    fn usleep(us: int) -> int\n}",
             self_ends: true,
             ..R
         },
         Row {
             spec: "Cpu",
-            body: "    while true:\n        pass",
+            body: "    while true {}",
             ..R
         },
     ]
@@ -256,44 +256,44 @@ s := Shared[int](0)
 g := Shared[int](0)
 sink := Channel[int](0)
 {PRELUDE}
-fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
-fn show[T](r: T!) -> str:
-    match r:
-        ?_: return \"ok\"
-        !e: return \"err \" + e.error()
-fn op(n: int) -> int:
+    }\n}\nfn show[T](r: T!) -> str {
+    match r {
+        ?_ { return \"ok\" }
+        !e { return \"err \" + e.error() }
+    }\n}\nfn op(n: int) -> int {
 {OP}
     return 0
-fn gen() -> Iterator[int]:
+}\nfn gen() -> Iterator[int] {
     yield op(0)
-fn viadefer():
-    defer:
+}\nfn viadefer() {
+    defer {
         _ := op(0)
-    pass
-fn bump(v: int) -> int:
+    }\n}\nfn bump(v: int) -> int {
     return v + op(0)
-fn inc(v: int) -> int:
+}\nfn inc(v: int) -> int {
     return v + 1
-fn hold3s(v: int) -> int:
+}\nfn hold3s(v: int) -> int {
     time.sleep_ms(3000)
     return v
-fn holder() -> None:
+}\nfn holder() -> None {
     g.update(hold3s)
-fn recv_job() -> None:
+}\nfn recv_job() -> None {
     print(ch.recv())
+}
 {OWNER}";
 
 /// The child every owner spawns: it faults at 50 ms.
-const CHILD: &str = "spawn:\n    time.sleep_ms(50)\n    panic(\"boom\")";
+const CHILD: &str = "spawn {\n    time.sleep_ms(50)\n    panic(\"boom\")\n}";
 
 /// Contexts: the `{CTX}` text that reaches `op`.
 const CONTEXTS: [(&str, &str); 5] = [
     ("plain", "_ := op(0)"),
     ("callback", "_ := [0].map(op)"),
-    ("generator", "for _ in gen():\n    pass"),
+    ("generator", "for _ in gen() {}"),
     ("update", "s.update(bump)"),
     ("defer", "viadefer()"),
 ];
@@ -321,20 +321,23 @@ fn owner_text(ctx: &str) -> String {
 fn owner_src(kind: &str, ctx: &str) -> String {
     let body = owner_text(ctx);
     match kind {
-        "main_body" => format!("parallel:\n{}", indent(&body, 4)),
-        "fn_in_main" => format!("fn owner():\n    parallel:\n{}owner()\n", indent(&body, 8)),
+        "main_body" => format!("parallel {{\n{}\n}}", indent(&body, 4)),
+        "fn_in_main" => format!(
+            "fn owner() {{\n    parallel {{\n{}    }}\n}}\nowner()\n",
+            indent(&body, 8)
+        ),
         "spawned_owner" => format!(
-            "fn owner():\n    parallel:\n{}{}parallel:\n    spawn:\n        owner()\n    spawn:\n        \
-             time.sleep_ms(300)\n        sink.send(1)\n        print(\"sibling sent\")\n",
+            "fn owner() {{\n    parallel {{\n{}{}    }}\n}}\nparallel {{\n    spawn {{\n        owner()\n    }}\n    spawn {{\n        \
+             time.sleep_ms(300)\n        sink.send(1)\n        print(\"sibling sent\")\n    }}\n}}\n",
             indent(&body, 8),
             indent("print(sink.recv())", 8),
         ),
         "fiber_nested" => format!(
-            "parallel:\n    spawn:\n        parallel:\n{}",
+            "parallel {{\n    spawn {{\n        parallel {{\n{}\n        }}\n    }}\n}}",
             indent(&body, 12)
         ),
         "executor_job" => format!(
-            "fn owner_job() -> None:\n    parallel:\n{}ex := Executor.new(1)\nt := ex.submit(fn(_): owner_job())\nex.shutdown()\nmatch t.get():\n    ?_: pass\n    !e: panic(e.error())\n",
+            "fn owner_job() -> None {{\n    parallel {{\n{}    }}\n}}\nex := Executor.new(1)\nt := ex.submit(fn(_): owner_job())\nex.shutdown()\nmatch t.get() {{\n    ?_ {{}}\n    !e: panic(e.error())\n}}\n",
             indent(&body, 8)
         ),
         _ => unreachable!("owner kind {kind}"),

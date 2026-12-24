@@ -2,12 +2,14 @@
 # arguments with the default separator, and one argument with `sep=`. 600000 lines; send stdout
 # to /dev/null. Every direct print goes through the one print routine (TICKET-264).
 
-fn main():
+fn main() {
     i := 0
-    while i < 200000:
+    while i < 200000 {
         print(i)
         print(i, i)
         print(i, sep="-")
         i += 1
+    }
+}
 
 main()

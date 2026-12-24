@@ -4,17 +4,20 @@
 import std.io
 import std.concurrency.sync as memoize
 
-struct Counter:
+struct Counter {
     count: int
 
-    fn bump(self):
+    fn bump(self) {
         self.count = self.count + 1
+    }
+}
 
-fn main():
+fn main() {
     c := Counter(0)
-    fn slow_square(n: int) -> int:
+    fn slow_square(n: int) -> int {
         c.bump()
         return n * n
+    }
     square := memoize.memoize1(slow_square)
 
     io.print("{square(3)}")   # 9
@@ -22,5 +25,6 @@ fn main():
     io.print("{square(4)}")   # 16
     io.print("{square(4)}")   # 16 (cache hit — no bump)
     io.print("{c.count}")     # 2  (one eval per distinct arg)
+}
 
 main()

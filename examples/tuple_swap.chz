@@ -3,11 +3,12 @@
 # correct even when the same place appears on both sides. Targets may be variables, list elements,
 # or struct fields. Only `=` is allowed (no compound op with multiple targets).
 
-struct Point:
+struct Point {
     x: int
     y: int
+}
 
-fn main():
+fn main() {
     # Plain variable swap.
     a := 1
     b := 2
@@ -39,8 +40,10 @@ fn main():
     a, b = compute()
     print(a)        # 7
     print(b)        # 8
+}
 
-fn compute() -> (int, int):
+fn compute() -> (int, int) {
     return (7, 8)
+}
 
 main()

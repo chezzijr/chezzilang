@@ -2,10 +2,13 @@
 # global its own top-level `parallel:` writes while the module is still initializing.
 X := 0
 
-fn bump_x():
+fn bump_x() {
     X += 1
+}
 
 L := 0
-parallel:
-    spawn:
+parallel {
+    spawn {
         L = 7
+    }
+}

@@ -27,91 +27,115 @@ import memoize1 from std.concurrency.sync
 import Executor from std.concurrency.executor
 
 # A handle carries a `T!E`; these tests read a job that did not fault.
-fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
+    }
+}
 
-fn mk() -> List[int]:
+fn mk() -> List[int] {
     return [1]
+}
 
-test fn copy_get_sees_owner_alias_as_of_the_crossing():
+test fn copy_get_sees_owner_alias_as_of_the_crossing() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): mk())
     ex.shutdown()
     xs := must(t.get())
     xs.push(99)
     out := Channel[str](2)
-    parallel:
+    parallel {
         spawn: out.send("captured xs: {xs}  must(t.get()): {must(t.get())}")
+    }
     assert out.recv() == ?"captured xs: [1, 99]  must(t.get()): [1, 99]"
+}
 
-fn one(k: int) -> List[int]:
+fn one(k: int) -> List[int] {
     return [k]
+}
 
-fn task_in_state(state: str) -> Task[List[int]]:
+fn task_in_state(state: str) -> Task[List[int]] {
     ex := Executor.new(1)
     t := ex.submit(fn(_): mk())
     ex.shutdown()
-    if state != "unobserved":
+    if state != "unobserved" {
         xs := must(t.get())
-        if state == "mutated":
+        if state == "mutated" {
             xs.push(99)
+        }
+    }
     return t
+}
 
-fn memo_in_state(state: str) -> fn(int) -> List[int]:
+fn memo_in_state(state: str) -> fn(int) -> List[int] {
     m := memoize1(one)
-    if state != "unobserved":
+    if state != "unobserved" {
         a := m(1)
-        if state == "mutated":
+        if state == "mutated" {
             a.push(99)
+        }
+    }
     return m
+}
 
-fn read_task(t: Task[List[int]], out: Channel[str]):
+fn read_task(t: Task[List[int]], out: Channel[str]) {
     out.send("{must(t.get())}")
+}
 
-fn read_memo(m: fn(int) -> List[int], out: Channel[str]):
+fn read_memo(m: fn(int) -> List[int], out: Channel[str]) {
     out.send("{m(1)}")
+}
 
-fn recv_read_task(hc: Channel[Task[List[int]]], out: Channel[str]):
+fn recv_read_task(hc: Channel[Task[List[int]]], out: Channel[str]) {
     t := hc.recv() else: panic("hc closed")
     read_task(t, out)
+}
 
-fn recv_read_memo(hc: Channel[fn(int) -> List[int]], out: Channel[str]):
+fn recv_read_memo(hc: Channel[fn(int) -> List[int]], out: Channel[str]) {
     m := hc.recv() else: panic("hc closed")
     read_memo(m, out)
+}
 
-fn states() -> List[str]:
+fn states() -> List[str] {
     return ["mutated", "observed", "unobserved"]
+}
 
-fn want() -> str:
+fn want() -> str {
     return "['mutated: copy [1, 99] owner [1, 99]', 'observed: copy [1] owner [1]', 'unobserved: copy [1] owner [1]']"
+}
 
-test fn task_copy_value_through_a_spawn_call():
+test fn task_copy_value_through_a_spawn_call() {
     got: List[str] = []
-    for s in states():
+    for s in states() {
         t := task_in_state(s)
         out := Channel[str](1)
-        parallel:
+        parallel {
             spawn read_task(t, out)
+        }
         c := out.recv() else: panic("out closed")
         got.push("{s}: copy {c} owner {must(t.get())}")
+    }
     assert "{got}" == want(), "{got}"
+}
 
-test fn task_copy_value_through_a_spawn_block():
+test fn task_copy_value_through_a_spawn_block() {
     got: List[str] = []
-    for s in states():
+    for s in states() {
         t := task_in_state(s)
         out := Channel[str](1)
-        parallel:
+        parallel {
             spawn: out.send("{must(t.get())}")
+        }
         c := out.recv() else: panic("out closed")
         got.push("{s}: copy {c} owner {must(t.get())}")
+    }
     assert "{got}" == want(), "{got}"
+}
 
-test fn task_copy_value_through_an_executor_job():
+test fn task_copy_value_through_an_executor_job() {
     got: List[str] = []
-    for s in states():
+    for s in states() {
         t := task_in_state(s)
         out := Channel[str](1)
         ex := Executor.new(1)
@@ -119,46 +143,57 @@ test fn task_copy_value_through_an_executor_job():
         ex.shutdown()
         c := out.recv() else: panic("out closed")
         got.push("{s}: copy {c} owner {must(t.get())}")
+    }
     assert "{got}" == want(), "{got}"
+}
 
-test fn task_copy_value_through_a_channel_send():
+test fn task_copy_value_through_a_channel_send() {
     got: List[str] = []
-    for s in states():
+    for s in states() {
         t := task_in_state(s)
         out := Channel[str](1)
         hc := Channel[Task[List[int]]](1)
         hc.send(t)
-        parallel:
+        parallel {
             spawn recv_read_task(hc, out)
+        }
         c := out.recv() else: panic("out closed")
         got.push("{s}: copy {c} owner {must(t.get())}")
+    }
     assert "{got}" == want(), "{got}"
+}
 
-test fn memo_copy_value_through_a_spawn_call():
+test fn memo_copy_value_through_a_spawn_call() {
     got: List[str] = []
-    for s in states():
+    for s in states() {
         m := memo_in_state(s)
         out := Channel[str](1)
-        parallel:
+        parallel {
             spawn read_memo(m, out)
+        }
         c := out.recv() else: panic("out closed")
         got.push("{s}: copy {c} owner {m(1)}")
+    }
     assert "{got}" == want(), "{got}"
+}
 
-test fn memo_copy_value_through_a_spawn_block():
+test fn memo_copy_value_through_a_spawn_block() {
     got: List[str] = []
-    for s in states():
+    for s in states() {
         m := memo_in_state(s)
         out := Channel[str](1)
-        parallel:
+        parallel {
             spawn: out.send("{m(1)}")
+        }
         c := out.recv() else: panic("out closed")
         got.push("{s}: copy {c} owner {m(1)}")
+    }
     assert "{got}" == want(), "{got}"
+}
 
-test fn memo_copy_value_through_an_executor_job():
+test fn memo_copy_value_through_an_executor_job() {
     got: List[str] = []
-    for s in states():
+    for s in states() {
         m := memo_in_state(s)
         out := Channel[str](1)
         ex := Executor.new(1)
@@ -166,28 +201,34 @@ test fn memo_copy_value_through_an_executor_job():
         ex.shutdown()
         c := out.recv() else: panic("out closed")
         got.push("{s}: copy {c} owner {m(1)}")
+    }
     assert "{got}" == want(), "{got}"
+}
 
-test fn memo_copy_value_through_a_channel_send():
+test fn memo_copy_value_through_a_channel_send() {
     got: List[str] = []
-    for s in states():
+    for s in states() {
         m := memo_in_state(s)
         out := Channel[str](1)
         hc := Channel[fn(int) -> List[int]](1)
         hc.send(m)
-        parallel:
+        parallel {
             spawn recv_read_memo(hc, out)
+        }
         c := out.recv() else: panic("out closed")
         got.push("{s}: copy {c} owner {m(1)}")
+    }
     assert "{got}" == want(), "{got}"
+}
 
-test fn owner_get_stays_one_object_after_a_crossing():
+test fn owner_get_stays_one_object_after_a_crossing() {
     t := task_in_state("mutated")
     m := memo_in_state("mutated")
     out := Channel[str](2)
-    parallel:
+    parallel {
         spawn read_task(t, out)
         spawn read_memo(m, out)
+    }
     _ := out.recv()
     _ := out.recv()
     a := must(t.get())
@@ -196,52 +237,63 @@ test fn owner_get_stays_one_object_after_a_crossing():
     b.push(7)
     assert "{must(t.get())}" == "[1, 99, 7]", "{must(t.get())}"
     assert "{m(1)}" == "[1, 99, 7]", "{m(1)}"
+}
 
-fn send_outcome[T](r: T!Error, out: Channel[str]):
-    match r:
+fn send_outcome[T](r: T!Error, out: Channel[str]) {
+    match r {
         ?_: out.send("write ok")
         !e: out.send(e.error())
+    }
+}
 
-fn copy_write(t: Task[List[int]], m: fn(int) -> List[int], out: Channel[str]):
+fn copy_write(t: Task[List[int]], m: fn(int) -> List[int], out: Channel[str]) {
     rt := recover: must(t.get()).push(5)
     send_outcome(rt, out)
     rm := recover: m(1).push(5)
     send_outcome(rm, out)
+}
 
-test fn a_copy_write_to_the_crossing_value_lands_on_the_one_object():
+test fn a_copy_write_to_the_crossing_value_lands_on_the_one_object() {
     t := task_in_state("mutated")
     m := memo_in_state("mutated")
     out := Channel[str](2)
-    parallel:
+    parallel {
         spawn copy_write(t, m, out)
+    }
     r1 := out.recv() else: panic("out closed")
     r2 := out.recv() else: panic("out closed")
     got := [r1, r2]
     assert got == ["write ok", "write ok"], "{got}"
     assert "{must(t.get())}" == "[1, 99, 5]", "{must(t.get())}"
     assert "{m(1)}" == "[1, 99, 5]", "{m(1)}"
+}
 
-fn want_owner(state: str) -> str:
-    if state == "mutated":
+fn want_owner(state: str) -> str {
+    if state == "mutated" {
         return "[1, 99, 5]"
+    }
     return "[1, 5]"
+}
 
-test fn a_copy_write_lands_in_every_owner_state():
-    for state in ["mutated", "observed", "unobserved"]:
+test fn a_copy_write_lands_in_every_owner_state() {
+    for state in ["mutated", "observed", "unobserved"] {
         t := task_in_state(state)
         m := memo_in_state(state)
         out := Channel[str](2)
-        parallel:
+        parallel {
             spawn copy_write(t, m, out)
+        }
         r1 := out.recv() else: panic("out closed")
         r2 := out.recv() else: panic("out closed")
         got := [r1, r2]
         assert got == ["write ok", "write ok"], "{state}: {got}"
         assert "{must(t.get())}" == want_owner(state), "{state}: {must(t.get())}"
         assert "{m(1)}" == want_owner(state), "{state}: {m(1)}"
+    }
+}
 
-test fn a_copy_write_lands_in_every_owner_state_in_an_executor_job():
-    for state in ["mutated", "observed", "unobserved"]:
+test fn a_copy_write_lands_in_every_owner_state_in_an_executor_job() {
+    for state in ["mutated", "observed", "unobserved"] {
         t := task_in_state(state)
         m := memo_in_state(state)
         out := Channel[str](2)
@@ -254,8 +306,10 @@ test fn a_copy_write_lands_in_every_owner_state_in_an_executor_job():
         assert got == ["write ok", "write ok"], "{state}: {got}"
         assert "{must(t.get())}" == want_owner(state), "{state}: {must(t.get())}"
         assert "{m(1)}" == want_owner(state), "{state}: {m(1)}"
+    }
+}
 
-fn handoff_write(tc: Channel[Task[List[int]]], mc: Channel[fn(int) -> List[int]], out: Channel[str]):
+fn handoff_write(tc: Channel[Task[List[int]]], mc: Channel[fn(int) -> List[int]], out: Channel[str]) {
     t := tc.recv() else: panic("tc closed")
     m := mc.recv() else: panic("mc closed")
     rt := recover: must(t.get()).push(5)
@@ -263,8 +317,9 @@ fn handoff_write(tc: Channel[Task[List[int]]], mc: Channel[fn(int) -> List[int]]
     out.send("{must(t.get())}")
     rm := recover: m(1).push(5)
     send_outcome(rm, out)
+}
 
-test fn a_handoff_receiver_write_is_never_silently_lost():
+test fn a_handoff_receiver_write_is_never_silently_lost() {
     t := task_in_state("unobserved")
     m := memo_in_state("unobserved")
     tc := Channel[Task[List[int]]](1)
@@ -272,8 +327,9 @@ test fn a_handoff_receiver_write_is_never_silently_lost():
     tc.send(t)
     mc.send(m)
     out := Channel[str](3)
-    parallel:
+    parallel {
         spawn handoff_write(tc, mc, out)
+    }
     r1 := out.recv() else: panic("out closed")
     r2 := out.recv() else: panic("out closed")
     r3 := out.recv() else: panic("out closed")
@@ -281,21 +337,26 @@ test fn a_handoff_receiver_write_is_never_silently_lost():
     assert got == ["write ok", "[1, 5]", "write ok"], "{got}"
     assert "{must(t.get())}" == "[1, 5]", "{must(t.get())}"
     assert "{m(1)}" == "[1, 5]", "{m(1)}"
+}
 
-struct Key(Eq, Hashable):
+struct Key(Eq, Hashable) {
     id: int
     log: List[int]
 
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.id
+    }
 
-    fn eq(self, other: Key) -> bool:
+    fn eq(self, other: Key) -> bool {
         return self.id == other.id
+    }
+}
 
-fn same(k: Key) -> Key:
+fn same(k: Key) -> Key {
     return k
+}
 
-fn own_key_write(m: fn(Key) -> Key, out: Channel[str]):
+fn own_key_write(m: fn(Key) -> Key, out: Channel[str]) {
     k := Key(7, [])
     r := m(k)
     rk := recover: k.log.push(1)
@@ -303,75 +364,93 @@ fn own_key_write(m: fn(Key) -> Key, out: Channel[str]):
     out.send("{k.log}")
     rr := recover: r.log.push(2)
     send_outcome(rr, out)
+}
 
-test fn a_task_owned_key_reachable_from_a_memo_result_stays_writable():
+test fn a_task_owned_key_reachable_from_a_memo_result_stays_writable() {
     m := memoize1(same)
     out := Channel[str](3)
-    parallel:
+    parallel {
         spawn own_key_write(m, out)
+    }
     r1 := out.recv() else: panic("out closed")
     r2 := out.recv() else: panic("out closed")
     r3 := out.recv() else: panic("out closed")
     got := [r1, r2, r3]
     assert got == ["write ok", "[1]", "write ok"], "{got}"
     assert "{m(Key(7, [])).log}" == "[1, 2]"
+}
 
-struct NeverEq(Eq, Hashable):
+struct NeverEq(Eq, Hashable) {
     id: int
 
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.id
+    }
 
-    fn eq(self, other: NeverEq) -> bool:
+    fn eq(self, other: NeverEq) -> bool {
         return false
+    }
+}
 
-fn never_list(k: NeverEq) -> List[int]:
+fn never_list(k: NeverEq) -> List[int] {
     return [k.id]
+}
 
-fn never_use(m: fn(NeverEq) -> List[int], out: Channel[str]):
+fn never_use(m: fn(NeverEq) -> List[int], out: Channel[str]) {
     out.send("{m(NeverEq(1))}")
+}
 
 # A key that never equals itself is not found by the copy's read-back: the fill's own value is
 # returned and the call ends (a retry loop there hangs).
-test fn a_copy_miss_on_a_key_that_never_equals_itself_returns_the_fill():
+test fn a_copy_miss_on_a_key_that_never_equals_itself_returns_the_fill() {
     m := memoize1(never_list)
     out := Channel[str](1)
-    parallel:
+    parallel {
         spawn never_use(m, out)
+    }
     assert out.recv() == ?"[1]"
+}
 
-struct FnBox:
+struct FnBox {
     f: fn(int) -> int
     xs: List[int]
+}
 
-fn inc(x: int) -> int:
+fn inc(x: int) -> int {
     return x + 1
+}
 
-fn mk_box(k: int) -> FnBox:
+fn mk_box(k: int) -> FnBox {
     return FnBox(inc, [k])
+}
 
 owner_global: List[int] = [1]
 
-fn send_memo(mc: Channel[fn(int) -> FnBox]):
+fn send_memo(mc: Channel[fn(int) -> FnBox]) {
     mc.send(memoize1(mk_box))
+}
 
 # A wrapper received from a channel is the sender's wrapper (M3.2), so its result is the one cached
 # object and takes a write (CPython `handoff.py`: `2 [1, 5]`). A function inside it points at the
 # run's module, and the reader's own global stays writable.
-test fn a_function_valued_channel_result_leaves_the_readers_globals_writable():
+test fn a_function_valued_channel_result_leaves_the_readers_globals_writable() {
     mc := Channel[fn(int) -> FnBox](1)
-    parallel:
+    parallel {
         spawn send_memo(mc)
+    }
     m := mc.recv() else: panic("mc closed")
     b := m(1)
     assert b.f(1) == 2
     rb := recover: b.xs.push(5)
-    match rb:
-        ?_: pass
-        !e: assert false, e.error()
+    match rb {
+        ?_ {}
+        !e { assert false, e.error() }
+    }
     assert m(1).xs == [1, 5]
     rg := recover: owner_global.push(3)
-    match rg:
-        ?_: pass
-        !e: assert false, e.error()
+    match rg {
+        ?_ {}
+        !e { assert false, e.error() }
+    }
     assert "{owner_global}" == "[1, 3]", "{owner_global}"
+}

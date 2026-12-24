@@ -1,4 +1,5 @@
 # rule: externFn, cVarParams
-extern "libc":
+extern "libc" {
     fn printf(fmt: str, ...) -> int
     fn vlog(...)
+}

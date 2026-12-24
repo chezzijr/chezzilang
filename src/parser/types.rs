@@ -5,58 +5,85 @@ use super::*;
 use crate::lexer::{Span, Token};
 
 impl Parser {
-    /// Open + parse a block after a `:`. Either an indented `Newline Indent … Dedent` group, or a
-    /// single inline statement on the same line.
+    /// A body: a `{ … }` block of statements, or `:` and one expression.
     pub(super) fn parse_block(&mut self) -> PResult<Block> {
-        self.expect(&Token::Colon)?;
-        self.parse_block_after_colon()
+        if self.check(&Token::Colon) {
+            return Ok(vec![self.parse_colon_body(ValueSite::Stmt)?]);
+        }
+        self.open_block()?;
+        self.parse_block_rest()
     }
 
-    /// Parse the statements of a block whose `:` has just been consumed: an indented
-    /// `Newline Indent … Dedent` group, or a single inline statement on the same line.
-    pub(super) fn parse_block_after_colon(&mut self) -> PResult<Block> {
-        if self.check(&Token::Newline) {
-            self.advance(); // the Newline
-            self.expect(&Token::Indent)?;
-            let mut stmts = Vec::new();
+    /// The statements of a block whose `{` has just been consumed, and its `}`.
+    pub(super) fn parse_block_rest(&mut self) -> PResult<Block> {
+        let stmts = self.parse_block_stmts()?;
+        self.expect(&Token::BlockClose)?;
+        Ok(stmts)
+    }
+
+    /// The statements up to a block's `}`, each ended by its line.
+    pub(super) fn parse_block_stmts(&mut self) -> PResult<Block> {
+        let mut stmts = Vec::new();
+        while !self.check(&Token::BlockClose) && !self.check(&Token::Eof) {
+            stmts.push(self.parse_stmt()?);
+            self.expect_stmt_end()?;
             self.skip_newlines();
-            while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
-                stmts.push(self.parse_stmt()?);
-                self.skip_newlines();
-            }
-            self.expect(&Token::Dedent)?;
-            Ok(stmts)
-        } else {
-            // inline single statement (e.g. a one-line `match` arm): one `<simpleStmt>`.
-            Ok(vec![self.parse_stmt_in(true)?])
         }
+        Ok(stmts)
     }
 
-    /// The `:` at token `colon` ends a block expression's head. Inside brackets the lexer emitted no
-    /// layout, so ask it to open the block now ([`crate::lexer::open_layout`]); at bracket depth 0 the
-    /// next token is already `Newline`, and a same-line body is left for the caller to reject.
-    /// Returns whether a block's layout now starts at `colon + 1`.
-    pub(super) fn request_layout(&mut self, colon: usize) -> PResult<bool> {
-        if self.toks[colon + 1].kind == Token::Newline {
-            return Ok(true);
-        }
-        let opened = crate::lexer::open_layout(&mut self.toks, colon).map_err(|e| ParseError {
-            message: e.message,
-            span: Span {
-                line: e.line as u32,
-                col: e.col as u32,
-                file: self.toks[self.pos].span.file,
-            },
-        })?;
-        Ok(opened)
-    }
-
-    /// Open an indented block for declarations whose bodies are not statements (`struct`, `enum`):
-    /// consumes `: Newline Indent`. The caller parses members until `Dedent`.
-    pub(super) fn open_block(&mut self) -> PResult<()> {
+    /// `:` and the one expression after it, as the body's expression statement. A statement there
+    /// needs a block, and a line end there is the block form of older Chezzi: each has its message.
+    pub(super) fn parse_colon_body(&mut self, site: ValueSite) -> PResult<Stmt> {
         self.expect(&Token::Colon)?;
-        self.expect(&Token::Newline)?;
-        self.expect(&Token::Indent)?;
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(self.err("statement nested too deeply".to_string()));
+        }
+        let (span, start) = (self.cur_span(), self.cur_start());
+        let value = self.parse_colon_value(site)?;
+        self.note_stmt(span, start);
+        self.depth -= 1;
+        Ok(Stmt {
+            kind: StmtKind::Expr(value),
+            span,
+        })
+    }
+
+    /// The expression after a body's `:`, whose `:` has just been consumed.
+    pub(super) fn parse_colon_value(&mut self, site: ValueSite) -> PResult<Expr> {
+        let first = &self.toks[self.pos];
+        if first.kind == Token::Newline
+            || (first.indent.is_some() && Self::starts_statement(&first.kind, self.peek_at(1)))
+        {
+            return Err(ParseError {
+                message: COLON_BLOCK.to_string(),
+                span: self.toks[self.pos - 1].span,
+            });
+        }
+        let needs_block = |span| ParseError {
+            message: COLON_STATEMENT.to_string(),
+            span,
+        };
+        let span = first.span;
+        if Self::starts_statement(&first.kind, self.peek_at(1)) {
+            return Err(needs_block(span));
+        }
+        self.reject_item()?;
+        let value = self.parse_value(site)?;
+        // `x = 1`, `x := 1`, `x: int = 1`, `x += 1`, `a, b = b, a`
+        if self.at_assignment(site) {
+            return Err(needs_block(span));
+        }
+        Ok(value)
+    }
+
+    /// Consume the `{` of a block.
+    pub(super) fn open_block(&mut self) -> PResult<()> {
+        if self.check(&Token::Colon) {
+            return Err(self.err(COLON_BLOCK.to_string()));
+        }
+        self.expect(&Token::BlockOpen)?;
         Ok(())
     }
 

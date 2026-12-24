@@ -76,8 +76,9 @@ outside. The lexer reads the hole's code once, in place, with the rules of the c
   (`{n:#x}`) is text.
 
 ```chezzi
-fn greet(name: str, greeting: str = "hi") -> str:
+fn greet(name: str, greeting: str = "hi") -> str {
     return "{greeting}, {name}"
+}
 
 print("{greet('ada')}")              # hi, ada          ← default applies inside a string
 print("{greet(greeting='yo', name='ada')}")   # yo, ada ← named args, any order

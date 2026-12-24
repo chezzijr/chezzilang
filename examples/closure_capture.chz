@@ -13,18 +13,21 @@
 #   - a capture read many times in a hot loop
 
 # --- one captured var ---
-fn make_adder(n: int) -> fn(int) -> int:
+fn make_adder(n: int) -> fn(int) -> int {
     return fn(x: int) -> int: x + n
+}
 
 # --- several captured vars ---
-fn make_combo(a: int, b: int, c: int) -> fn(int) -> int:
+fn make_combo(a: int, b: int, c: int) -> fn(int) -> int {
     return fn(x: int) -> int: x + a + b + c
+}
 
 # --- nested closure: inner captures the enclosing closure's `base` ---
-fn make_nested(base: int) -> fn(int) -> fn(int) -> int:
+fn make_nested(base: int) -> fn(int) -> fn(int) -> int {
     return fn(a: int): fn(b: int) -> int: base + a + b
+}
 
-fn main():
+fn main() {
     add10 := make_adder(10)
     print(add10(5))            # 15
 
@@ -58,9 +61,11 @@ fn main():
     f := fn(x: int) -> int: x + step
     total := 0
     i := 0
-    while i < 1000:
+    while i < 1000 {
         total = total + f(i)
         i = i + 1
+    }
     print(total)               # 501500
+}
 
 main()

@@ -6,34 +6,45 @@
 
 import Add, Neg from std.ops
 import Comparable, Eq from std.cmp
-struct Box[T](Add, Neg, Comparable, Eq):
+struct Box[T](Add, Neg, Comparable, Eq) {
     v: T
-    fn add(self, other: Box[T]) -> Box[T]:
+    fn add(self, other: Box[T]) -> Box[T] {
         return Box(self.v)
-    fn neg(self) -> Box[T]:
+    }
+    fn neg(self) -> Box[T] {
         return Box(self.v)
-    fn compare(self, other: Box[T]) -> int:
+    }
+    fn compare(self, other: Box[T]) -> int {
         return 0
-    fn eq(self, other: Box[T]) -> bool:
+    }
+    fn eq(self, other: Box[T]) -> bool {
         return true
+    }
+}
 
-enum Numeral[T](Add):
+enum Numeral[T](Add) {
     Val(T)
-    fn add(self, other: Numeral[T]) -> Numeral[T]:
+    fn add(self, other: Numeral[T]) -> Numeral[T] {
         return self
-    fn get(self) -> T:
-        match self:
-            Numeral.Val(x): return x
+    }
+    fn get(self) -> T {
+        match self {
+            Numeral.Val(x) { return x }
+        }
+    }
+}
 
-fn twice[T: Add](x: T) -> T:
+fn twice[T: Add](x: T) -> T {
     return x + x
+}
 
-fn main():
+fn main() {
     print((Box(5) + Box(10)).v)
     print((-Box(7)).v)
     print(Box(3) < Box(4))
     print(twice(Box(8)).v)
     print((Numeral.Val(1) + Numeral.Val(2)).get())
     print(twice(Numeral.Val(9)).get())
+}
 
 main()

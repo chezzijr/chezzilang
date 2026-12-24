@@ -26,16 +26,16 @@ fn capture_names_of(src: &str, proto: &str) -> Vec<Vec<String>> {
 const W_T: &str = "$w:T:default()";
 
 /// The shared preamble: a static requirement, a type that answers it, and a witness-taking free fn.
-const W_PRELUDE: &str = "protocol Default:\n    fn default() -> Self\n\
-     struct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
-     fn reset[T: Default](old: T) -> T:\n    return T.default()\n";
+const W_PRELUDE: &str = "protocol Default {\n    fn default() -> Self\n}\n\
+     struct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\n\
+     fn reset[T: Default](old: T) -> T {\n    return T.default()\n}\n";
 
 #[test]
 fn m24_2_a_nested_body_that_uses_no_witness_captures_none() {
     // `outer` is charged `$w:T` (its own body calls `T.default()`), but the closure only adds ints.
     let src = format!(
-        "{W_PRELUDE}fn outer[T: Default](x: int) -> int:\n    c := T.default()\n    \
-         f := fn(): x + 1\n    return f() + c.n\nprint(outer[Counter](1))\n"
+        "{W_PRELUDE}fn outer[T: Default](x: int) -> int {{\n    c := T.default()\n    \
+         f := fn(): x + 1\n    return f() + c.n\n}}\nprint(outer[Counter](1))\n"
     );
     let caps = capture_names_of(&src, "<closure>");
     assert_eq!(caps.len(), 1, "one closure proto");
@@ -50,8 +50,8 @@ fn m24_2_a_nested_body_that_uses_no_witness_captures_none() {
 fn m24_2_a_sibling_closure_that_calls_the_static_keeps_its_witness() {
     // Same frame, two closures: only the one naming `T` carries `$w:T`.
     let src = format!(
-        "{W_PRELUDE}fn outer[T: Default](x: int) -> int:\n    f := fn(): x + 1\n    \
-         g := fn(): T.default().n\n    return f() + g()\nprint(outer[Counter](1))\n"
+        "{W_PRELUDE}fn outer[T: Default](x: int) -> int {{\n    f := fn(): x + 1\n    \
+         g := fn(): T.default().n\n    return f() + g()\n}}\nprint(outer[Counter](1))\n"
     );
     let caps = capture_names_of(&src, "<closure>");
     assert_eq!(caps.len(), 2, "two closure protos");
@@ -73,9 +73,9 @@ fn m24_2_a_witness_two_levels_down_keeps_both_captures() {
     // snapshot. The free-name walk flattens a nested body's names into the enclosing one, which is
     // exactly what makes the outer capture survive.
     let src = format!(
-        "{W_PRELUDE}fn outer[T: Default]() -> int:\n    fn mid() -> int:\n        \
-         fn inner() -> int:\n            return T.default().n\n        return inner()\n    \
-         return mid()\nprint(outer[Counter]())\n"
+        "{W_PRELUDE}fn outer[T: Default]() -> int {{\n    fn mid() -> int {{\n        \
+         fn inner() -> int {{\n            return T.default().n\n        }}\n        return inner()\n    }}\n    \
+         return mid()\n}}\nprint(outer[Counter]())\n"
     );
     for name in ["mid", "inner"] {
         let caps = capture_names_of(&src, name);
@@ -93,8 +93,8 @@ fn m24_2_a_nested_body_that_only_forwards_keeps_its_witness() {
     // The closure never spells `T` — it calls a witness-TAKING fn with a non-concrete argument, so
     // the checker records a `Forward(T)` there and the compiler must have `$w:T` to push.
     let src = format!(
-        "{W_PRELUDE}fn outer[T: Default](v: T) -> int:\n    f := fn(): reset(v)\n    \
-         _ := f()\n    return 0\nprint(outer(Counter(1)))\n"
+        "{W_PRELUDE}fn outer[T: Default](v: T) -> int {{\n    f := fn(): reset(v)\n    \
+         _ := f()\n    return 0\n}}\nprint(outer(Counter(1)))\n"
     );
     let caps = capture_names_of(&src, "<closure>");
     assert_eq!(caps.len(), 1, "one closure proto");
@@ -112,9 +112,9 @@ fn m24_2_a_nested_body_forwarding_through_a_member_keeps_its_witness() {
     // collects) and the callee is a RECEIVER, not a module — so neither half of a name-only
     // predicate sees it. The checker still records `Forward(T)` here, so the witness must ride.
     let src = format!(
-        "{W_PRELUDE}struct Holder:\n    k: int\n    fn build[T: Default](self) -> T:\n        \
-         return T.default()\nfn outer[T: Default](h: Holder) -> int:\n    c := T.default()\n    \
-         f := fn(): h.build[T]()\n    _ := f()\n    return 1\nprint(outer[Counter](Holder(1)))\n"
+        "{W_PRELUDE}struct Holder {{\n    k: int\n    fn build[T: Default](self) -> T {{\n        \
+         return T.default()\n    }}\n}}\nfn outer[T: Default](h: Holder) -> int {{\n    c := T.default()\n    \
+         f := fn(): h.build[T]()\n    _ := f()\n    return 1\n}}\nprint(outer[Counter](Holder(1)))\n"
     );
     let caps = capture_names_of(&src, "<closure>");
     assert_eq!(caps.len(), 1, "one closure proto");
@@ -148,18 +148,18 @@ fn m24_2_a_parameter_shadowing_a_user_module_keeps_the_witness() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.chz"),
-        "protocol Default:\n    fn default() -> Self\n\
-         struct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
-         struct Holder:\n    k: int\n    fn build[T: Default](self, old: T) -> T:\n        \
-         return T.default()\n",
+        "protocol Default {\n    fn default() -> Self\n}\n\
+         struct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\n\
+         struct Holder {\n    k: int\n    fn build[T: Default](self, old: T) -> T {\n        \
+         return T.default()\n    }\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
         "import lib\nimport Counter, Holder, Default from lib\n\
-         fn outer[T: Default](v: T, lib: Holder) -> int:\n    z := T.default()\n    \
-         f := fn(): lib.build[T](v)\n    g := f()\n    return 14\n\
+         fn outer[T: Default](v: T, lib: Holder) -> int {\n    z := T.default()\n    \
+         f := fn(): lib.build[T](v)\n    g := f()\n    return 14\n}\n\
          print(outer(Counter(1), Holder(2)))\n",
     )
     .unwrap();
@@ -188,18 +188,18 @@ fn m24_2_a_type_named_like_a_user_module_is_rejected() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("Shape.chz"),
-        "fn area(k: int) -> int:\n    return k * 2\n",
+        "fn area(k: int) -> int {\n    return k * 2\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
     let main = |ty: &str| {
         format!(
-            "protocol Default:\n    fn default() -> Self\n\
-             struct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
+            "protocol Default {{\n    fn default() -> Self\n}}\n\
+             struct Counter(Default) {{\n    n: int\n    fn default() -> Counter {{\n        return Counter(0)\n    }}\n}}\n\
              import Shape\n\
-             struct {ty}:\n    k: int\n    fn mk[T: Default](x: T) -> T:\n        return T.default()\n\
-             fn outer[T: Default](x: T) -> T:\n    seed := T.default()\n    \
-             f := fn(): {ty}.mk[T](x)\n    return f()\n\
+             struct {ty} {{\n    k: int\n    fn mk[T: Default](x: T) -> T {{\n        return T.default()\n    }}\n}}\n\
+             fn outer[T: Default](x: T) -> T {{\n    seed := T.default()\n    \
+             f := fn(): {ty}.mk[T](x)\n    return f()\n}}\n\
              print(outer(Counter(9)).n)\n\
              print(Shape.area(2))\n"
         )
@@ -230,9 +230,9 @@ fn m24_2_a_type_named_like_a_user_module_is_rejected() {
 fn m24_2_a_spawn_and_defer_block_without_a_witness_capture_none() {
     // The other two capture sites (`spawn:` / `defer:` blocks), same rule.
     let src = format!(
-        "{W_PRELUDE}fn outer[T: Default](x: int) -> int:\n    c := T.default()\n    \
-         defer:\n        print(x)\n    parallel:\n        spawn:\n            print(x + 1)\n    \
-         return c.n\nprint(outer[Counter](1))\n"
+        "{W_PRELUDE}fn outer[T: Default](x: int) -> int {{\n    c := T.default()\n    \
+         defer {{\n        print(x)\n    }}\n    parallel {{\n        spawn {{\n            print(x + 1)\n        }}\n    }}\n    \
+         return c.n\n}}\nprint(outer[Counter](1))\n"
     );
     for name in ["<deferred block>", "<spawned task>"] {
         let caps = capture_names_of(&src, name);
@@ -275,11 +275,13 @@ fn a_spliced_default_does_not_alias_the_callers_keyword_call() {
         dir.join("lib.chz"),
         r#"# lib
 # two comment lines put `fn f` on line 6
-fn h(a: int, b: int) -> int:
+fn h(a: int, b: int) -> int {
     return a * 100 + b
+}
 g := h
-fn f(x: int = g(a=7, b=9)) -> int:
+fn f(x: int = g(a=7, b=9)) -> int {
     return x
+}
 "#,
     )
     .unwrap();
@@ -287,12 +289,14 @@ fn f(x: int = g(a=7, b=9)) -> int:
     std::fs::write(
         &entry,
         r#"import f from lib
-fn h2(a: int, b: int) -> int:
+fn h2(a: int, b: int) -> int {
     return a * 100 + b
+}
 g := h2
-fn probe() -> int:
+fn probe() -> int {
     vvvvvv := g(b=1, a=2)
     return vvvvvv
+}
 print(f())
 print(probe())
 "#,
@@ -332,10 +336,12 @@ fn a_spliced_default_carrier_does_not_alias_the_callers_carrier() {
 # `len` name token lands at exactly 5:26 — the
 # same line:col as main's Result-mode carrier.
 # The default is SELF-CONTAINED (no lib global).
-fn f(x: int? = (?"abc")?.len()) -> int:
-    match x:
-        ?n: return n
-        None: return -1
+fn f(x: int? = (?"abc")?.len()) -> int {
+    match x {
+        ?n { return n }
+        None { return -1 }
+    }
+}
 "#,
     )
     .unwrap();
@@ -343,15 +349,18 @@ fn f(x: int? = (?"abc")?.len()) -> int:
     std::fs::write(
         &entry,
         r#"import f from lib
-fn getr() -> str!str:
+fn getr() -> str!str {
     return ?"wxyz"
-fn probe() -> int!str:
+}
+fn probe() -> int!str {
     vvvvvvvvv := getr()?.len()
     return ?vvvvvvvvv
+}
 print(f())
-match probe():
+match probe() {
     ?n: print(n)
     !e: print(e)
+}
 "#,
     )
     .unwrap();
@@ -382,24 +391,31 @@ fn a_spliced_default_witness_does_not_alias_the_callers_witness() {
     // `empty` in `fn f`'s default sits at line 17, col 19.
     std::fs::write(
         dir.join("lib.chz"),
-        r#"protocol Default:
+        r#"protocol Default {
     fn default() -> Self
+}
 
-struct Counter(Default):
+struct Counter(Default) {
     n: int
-    fn default() -> Counter:
+    fn default() -> Counter {
         return Counter(7)
+    }
+}
 
-struct Other(Default):
+struct Other(Default) {
     s: str
-    fn default() -> Other:
+    fn default() -> Other {
         return Other("oth")
+    }
+}
 
-fn empty[T: Default]() -> T:
+fn empty[T: Default]() -> T {
     return T.default()
+}
 
-fn f(c: Counter = empty[Counter]()) -> int:
+fn f(c: Counter = empty[Counter]()) -> int {
     return c.n
+}
 "#,
     )
     .unwrap();
@@ -425,9 +441,10 @@ fn f(c: Counter = empty[Counter]()) -> int:
 # pad 13
 # pad 14
 # pad 15
-fn probe() -> str:
+fn probe() -> str {
     vvvv: Other = empty()
     return vvvv.s
+}
 print(f())
 print(probe())
 "#,
@@ -472,11 +489,13 @@ fn a_default_that_a_caller_local_shadows_still_resolves_in_its_definer() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.chz"),
-        r#"fn h(a: int, b: int) -> int:
+        r#"fn h(a: int, b: int) -> int {
     return a * 100 + b
+}
 g := h
-fn f(x: int = g(a=7, b=9)) -> int:
+fn f(x: int = g(a=7, b=9)) -> int {
     return x
+}
 "#,
     )
     .unwrap();
@@ -484,14 +503,17 @@ fn f(x: int = g(a=7, b=9)) -> int:
     std::fs::write(
         &entry,
         r#"import f from lib
-fn ab(a: int, b: int) -> int:
+fn ab(a: int, b: int) -> int {
     return a * 100 + b
-fn ba(b: int, a: int) -> int:
+}
+fn ba(b: int, a: int) -> int {
     return a * 100 + b
+}
 g := ab
-fn probe() -> int:
+fn probe() -> int {
     g := ba
     return f()
+}
 print(f())
 print(probe())
 "#,
@@ -532,7 +554,7 @@ fn a_cross_module_default_resolves_in_its_definer_not_the_caller() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("g.chz"),
-        "K := 7\nfn f(x: int = K) -> int:\n    return x\n",
+        "K := 7\nfn f(x: int = K) -> int {\n    return x\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -562,7 +584,7 @@ fn a_generic_structs_field_default_resolves_in_its_declaring_module() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.chz"),
-        "struct G[T]:\n    v: T\nfn mkl[T]() -> List[G[T]]:\n    xs: List[G[T]] = []\n    return xs\nstruct Holder[T]:\n    n: int\n    items: List[G[T]] = mkl()\n",
+        "struct G[T] {\n    v: T\n}\nfn mkl[T]() -> List[G[T]] {\n    xs: List[G[T]] = []\n    return xs\n}\nstruct Holder[T] {\n    n: int\n    items: List[G[T]] = mkl()\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -590,7 +612,7 @@ fn a_cross_module_default_may_call_the_definers_own_function() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("g.chz"),
-        "fn cval() -> int:\n    return 3\nfn f(x: int = cval()) -> int:\n    return x\n",
+        "fn cval() -> int {\n    return 3\n}\nfn f(x: int = cval()) -> int {\n    return x\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -620,10 +642,10 @@ fn a_cross_module_default_may_call_the_definers_own_function() {
 fn a_cross_module_default_may_call_through_the_definers_import() {
     let dir = std::env::temp_dir().join(format!("chezzi_w751_defimport_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("c2.chz"), "fn c() -> int:\n    return 3\n").unwrap();
+    std::fs::write(dir.join("c2.chz"), "fn c() -> int {\n    return 3\n}\n").unwrap();
     std::fs::write(
         dir.join("g.chz"),
-        "import c2\nfn f(x: int = c2.c()) -> int:\n    return x\n",
+        "import c2\nfn f(x: int = c2.c()) -> int {\n    return x\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -653,7 +675,7 @@ fn a_cross_module_default_may_call_through_the_definers_std_import() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("g.chz"),
-        "import std.math\nfn f(x: float = math.sqrt(16.0)) -> float:\n    return x\n",
+        "import std.math\nfn f(x: float = math.sqrt(16.0)) -> float {\n    return x\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -681,12 +703,12 @@ fn a_default_from_a_transitive_dependency_resolves_in_its_definer() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("deep.chz"),
-        "fn dv() -> int:\n    return 3\nstruct S:\n    n: int\n    fn mprobe(self, x: int = dv()) -> int:\n        return x + self.n\n",
+        "fn dv() -> int {\n    return 3\n}\nstruct S {\n    n: int\n    fn mprobe(self, x: int = dv()) -> int {\n        return x + self.n\n    }\n}\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("mid.chz"),
-        "import deep\nfn make() -> deep.S:\n    return deep.S(10)\n",
+        "import deep\nfn make() -> deep.S {\n    return deep.S(10)\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -729,17 +751,17 @@ fn a_default_in_a_diamonds_shared_base_is_the_same_in_either_import_order() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("base.chz"),
-            "K := 3\nstruct S:\n    n: int\n    fn mprobe(self, x: int = K) -> int:\n        return x + self.n\n",
+            "K := 3\nstruct S {\n    n: int\n    fn mprobe(self, x: int = K) -> int {\n        return x + self.n\n    }\n}\n",
         )
         .unwrap();
         std::fs::write(
             dir.join("l.chz"),
-            "import base\nfn make() -> base.S:\n    return base.S(10)\n",
+            "import base\nfn make() -> base.S {\n    return base.S(10)\n}\n",
         )
         .unwrap();
         std::fs::write(
             dir.join("r.chz"),
-            "import base\nfn make() -> base.S:\n    return base.S(20)\n",
+            "import base\nfn make() -> base.S {\n    return base.S(20)\n}\n",
         )
         .unwrap();
         let entry = dir.join("main.chz");
@@ -801,12 +823,12 @@ fn a_method_default_from_a_sibling_module_resolves_in_its_definer() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("a.chz"),
-            "fn av() -> int:\n    return 1\nstruct S:\n    n: int\n    fn mprobe(self, x: int = av()) -> int:\n        return x + self.n\n",
+            "fn av() -> int {\n    return 1\n}\nstruct S {\n    n: int\n    fn mprobe(self, x: int = av()) -> int {\n        return x + self.n\n    }\n}\n",
         )
         .unwrap();
         std::fs::write(
             dir.join("z.chz"),
-            "protocol HasM:\n    fn mprobe(self, x: int) -> int\nfn av() -> int:\n    return 500\nfn use_it(p: HasM) -> int:\n    return p.mprobe()\n",
+            "protocol HasM {\n    fn mprobe(self, x: int) -> int\n}\nfn av() -> int {\n    return 500\n}\nfn use_it(p: HasM) -> int {\n    return p.mprobe()\n}\n",
         )
         .unwrap();
         let entry = dir.join("main.chz");
@@ -839,15 +861,15 @@ fn a_protocol_call_omitting_an_implementors_default_is_an_arity_error() {
         let dir =
             std::env::temp_dir().join(format!("chezzi_w751_proto_{tag}_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("u.chz"), "fn av() -> int:\n    return 11\n").unwrap();
+        std::fs::write(dir.join("u.chz"), "fn av() -> int {\n    return 11\n}\n").unwrap();
         std::fs::write(
             dir.join("a.chz"),
-            "import u\nstruct S:\n    v: int\n    fn mprobe(self, x: int = u.av()) -> int:\n        return self.v + x\n",
+            "import u\nstruct S {\n    v: int\n    fn mprobe(self, x: int = u.av()) -> int {\n        return self.v + x\n    }\n}\n",
         )
         .unwrap();
         std::fs::write(
             dir.join("z.chz"),
-            "import u\nprotocol P:\n    fn mprobe(self, x: int) -> int\nfn use(p: P) -> int:\n    return p.mprobe()\n",
+            "import u\nprotocol P {\n    fn mprobe(self, x: int) -> int\n}\nfn use(p: P) -> int {\n    return p.mprobe()\n}\n",
         )
         .unwrap();
         let entry = dir.join("main.chz");
@@ -878,16 +900,16 @@ fn a_default_naming_an_import_the_caller_cannot_see_now_compiles_and_resolves_in
         let dir =
             std::env::temp_dir().join(format!("chezzi_w751_unseen_{tag}_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("u.chz"), "fn av() -> int:\n    return 11\n").unwrap();
+        std::fs::write(dir.join("u.chz"), "fn av() -> int {\n    return 11\n}\n").unwrap();
         std::fs::write(
             dir.join("a.chz"),
-            "import u\nstruct S:\n    v: int\n    fn mprobe(self, x: int = u.av()) -> int:\n        return self.v + x\n",
+            "import u\nstruct S {\n    v: int\n    fn mprobe(self, x: int = u.av()) -> int {\n        return self.v + x\n    }\n}\n",
         )
         .unwrap();
         // NOTE: no `import u` here — that is the whole point.
         std::fs::write(
             dir.join("z.chz"),
-            "protocol P:\n    fn mprobe(self, x: int) -> int\nfn use(p: P) -> int:\n    return p.mprobe()\n",
+            "protocol P {\n    fn mprobe(self, x: int) -> int\n}\nfn use(p: P) -> int {\n    return p.mprobe()\n}\n",
         )
         .unwrap();
         let entry = dir.join("main.chz");
@@ -908,21 +930,21 @@ fn a_default_naming_an_import_the_caller_cannot_see_now_compiles_and_resolves_in
 #[test]
 fn a_default_fills_through_a_first_class_function_value() {
     let out = run_capture(
-        "fn av() -> int:\n    return 4\nfn g(x: int = av()) -> int:\n    return x\nf := g\nprint(f())\nprint(f(9))\n",
+        "fn av() -> int {\n    return 4\n}\nfn g(x: int = av()) -> int {\n    return x\n}\nf := g\nprint(f())\nprint(f(9))\n",
     )
     .expect("run");
     assert_eq!(out, "4\n9\n");
 
     // A partial suffix: only the omitted tail is filled.
     let out = run_capture(
-        "fn g(a: int, x: int = 4, y: int = 5) -> int:\n    return a * 100 + x * 10 + y\nf := g\nprint(f(1))\nprint(f(1, 2))\nprint(f(1, 2, 3))\n",
+        "fn g(a: int, x: int = 4, y: int = 5) -> int {\n    return a * 100 + x * 10 + y\n}\nf := g\nprint(f(1))\nprint(f(1, 2))\nprint(f(1, 2, 3))\n",
     )
     .expect("run");
     assert_eq!(out, "145\n125\n123\n");
 
     // The defaults are the DEFINER's, evaluated per call, on a worker as well as on the host.
     let out = run_capture(
-        "fn av() -> int:\n    return 4\nfn g(x: int = av()) -> int:\n    return x\nfn main():\n    ch := Channel[int](1)\n    f := g\n    parallel:\n        spawn:\n            ch.send(f())\n    print(ch.recv())\nmain()\n",
+        "fn av() -> int {\n    return 4\n}\nfn g(x: int = av()) -> int {\n    return x\n}\nfn main() {\n    ch := Channel[int](1)\n    f := g\n    parallel {\n        spawn {\n            ch.send(f())\n        }\n    }\n    print(ch.recv())\n}\nmain()\n",
     )
     .expect("run");
     assert_eq!(out, "4\n");
@@ -940,13 +962,13 @@ fn a_generic_host_self_default_resolves_in_its_definer() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("a.chz"),
-        "struct G[T]:\n    v: T\n    fn all(self, xs: List[Self] = mkl()) -> int:\n        return xs.len()\nfn mkl[T]() -> List[G[T]]:\n    print(\"definer\")\n    return []\n",
+        "struct G[T] {\n    v: T\n    fn all(self, xs: List[Self] = mkl()) -> int {\n        return xs.len()\n    }\n}\nfn mkl[T]() -> List[G[T]] {\n    print(\"definer\")\n    return []\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import G from a\nfn mkl[T]() -> List[G[T]]:\n    print(\"caller\")\n    return []\nprint(G(1).all())\n",
+        "import G from a\nfn mkl[T]() -> List[G[T]] {\n    print(\"caller\")\n    return []\n}\nprint(G(1).all())\n",
     )
     .unwrap();
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
@@ -974,16 +996,16 @@ fn a_generic_host_self_default_resolves_in_its_definer() {
 fn an_out_of_closure_default_resolves_on_an_m_n_worker() {
     let dir = std::env::temp_dir().join(format!("chezzi_w751_worker_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("u.chz"), "fn av() -> int:\n    return 11\n").unwrap();
+    std::fs::write(dir.join("u.chz"), "fn av() -> int {\n    return 11\n}\n").unwrap();
     std::fs::write(
         dir.join("a.chz"),
-        "import u\nstruct S:\n    v: int\n    fn mprobe(self, x: int = u.av()) -> int:\n        return self.v + x\n",
+        "import u\nstruct S {\n    v: int\n    fn mprobe(self, x: int = u.av()) -> int {\n        return self.v + x\n    }\n}\n",
     )
     .unwrap();
     // `z` imports neither `a` nor `u`, and evaluates the default on a spawned worker.
     std::fs::write(
         dir.join("z.chz"),
-        "protocol P:\n    fn mprobe(self, x: int) -> int\nfn use(p: P) -> int:\n    ch := Channel[int](1)\n    parallel:\n        spawn:\n            ch.send(p.mprobe())\n    return ch.recv()\n",
+        "protocol P {\n    fn mprobe(self, x: int) -> int\n}\nfn use(p: P) -> int {\n    ch := Channel[int](1)\n    parallel {\n        spawn {\n            ch.send(p.mprobe())\n        }\n    }\n    return ch.recv()\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -1006,12 +1028,12 @@ fn an_out_of_closure_default_resolves_while_its_definers_toplevel_is_running() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("z.chz"),
-        "protocol P:\n    fn mprobe(self, x: int) -> int\nfn use(p: P) -> int:\n    return p.mprobe()\n",
+        "protocol P {\n    fn mprobe(self, x: int) -> int\n}\nfn use(p: P) -> int {\n    return p.mprobe()\n}\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("a.chz"),
-        "import z\nstruct S:\n    v: int\n    fn mprobe(self, x: int = av()) -> int:\n        return self.v + x\nprint(z.use(S(1)))\nfn av() -> int:\n    return 11\n",
+        "import z\nstruct S {\n    v: int\n    fn mprobe(self, x: int = av()) -> int {\n        return self.v + x\n    }\n}\nprint(z.use(S(1)))\nfn av() -> int {\n    return 11\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -1027,15 +1049,15 @@ fn an_out_of_closure_default_resolves_while_its_definers_toplevel_is_running() {
 fn an_explicit_argument_is_still_type_checked_where_a_default_would_be_relaxed() {
     let dir = std::env::temp_dir().join(format!("chezzi_w751_nobypass_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("u.chz"), "fn av() -> int:\n    return 11\n").unwrap();
+    std::fs::write(dir.join("u.chz"), "fn av() -> int {\n    return 11\n}\n").unwrap();
     std::fs::write(
         dir.join("a.chz"),
-        "import u\nstruct S:\n    v: int\n    fn mprobe(self, x: int = u.av()) -> int:\n        return self.v + x\n",
+        "import u\nstruct S {\n    v: int\n    fn mprobe(self, x: int = u.av()) -> int {\n        return self.v + x\n    }\n}\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("z.chz"),
-        "protocol P:\n    fn mprobe(self, x: int) -> int\nfn use(p: P) -> int:\n    return p.mprobe()\n",
+        "protocol P {\n    fn mprobe(self, x: int) -> int\n}\nfn use(p: P) -> int {\n    return p.mprobe()\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -1074,7 +1096,7 @@ fn a_default_whose_name_the_caller_also_declares_reads_the_definers() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("a.chz"),
-            "fn av() -> int:\n    return 1\nstruct S:\n    n: int\n    fn mprobe(self, x: int = av()) -> int:\n        return x + self.n\n",
+            "fn av() -> int {\n    return 1\n}\nstruct S {\n    n: int\n    fn mprobe(self, x: int = av()) -> int {\n        return x + self.n\n    }\n}\n",
         )
         .unwrap();
         // z declares an `av` too, and it agrees with a's. Under the old clone THIS one was read
@@ -1082,7 +1104,7 @@ fn a_default_whose_name_the_caller_also_declares_reads_the_definers() {
         // name as the intended one.
         std::fs::write(
             dir.join("z.chz"),
-            "protocol HasM:\n    fn mprobe(self, x: int) -> int\nfn av() -> int:\n    return 1\nfn use_it(p: HasM) -> int:\n    return p.mprobe()\n",
+            "protocol HasM {\n    fn mprobe(self, x: int) -> int\n}\nfn av() -> int {\n    return 1\n}\nfn use_it(p: HasM) -> int {\n    return p.mprobe()\n}\n",
         )
         .unwrap();
         let entry = dir.join("main.chz");
@@ -1111,12 +1133,12 @@ fn a_method_default_from_an_imported_module_case(tag: &str, entry_src: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("a.chz"),
-        "fn av() -> int:\n    return 1\nstruct S:\n    n: int\n    fn mprobe(self, x: int = av()) -> int:\n        return x + self.n\n",
+        "fn av() -> int {\n    return 1\n}\nstruct S {\n    n: int\n    fn mprobe(self, x: int = av()) -> int {\n        return x + self.n\n    }\n}\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("z.chz"),
-        "import a\nfn av() -> int:\n    return 500\nfn use_it(p: a.S) -> int:\n    return p.mprobe()\n",
+        "import a\nfn av() -> int {\n    return 500\n}\nfn use_it(p: a.S) -> int {\n    return p.mprobe()\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -1142,7 +1164,7 @@ fn a_provider_frame_in_a_trace_is_readable() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "fn boom() -> int:\n    return [1][9]\nfn f(x: int = boom()) -> int:\n    return x\nprint(f())\n",
+        "fn boom() -> int {\n    return [1][9]\n}\nfn f(x: int = boom()) -> int {\n    return x\n}\nprint(f())\n",
     )
     .unwrap();
     let (_o, _e, res, _c) = run_file(&entry);
@@ -1171,7 +1193,7 @@ fn nursery_deadlock_headline_has_a_real_position() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "ch := Channel[int](1)\nfn main():\n    parallel:\n        spawn:\n            for i in 0..5: ch.send(i)\n        spawn: print(ch.recv())\nmain()\n",
+        "ch := Channel[int](1)\nfn main() {\n    parallel {\n        spawn {\n            for i in 0..5: ch.send(i)\n        }\n        spawn: print(ch.recv())\n    }\n}\nmain()\n",
     )
     .unwrap();
     let (_o, _e, res, _c) = run_file(&entry);
@@ -1204,7 +1226,7 @@ fn fn_daemon_deadlock_headline_names_a_real_position() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "fn main():\n    a := Channel[int]()\n    spawn: a.recv()\n    spawn: a.recv()\n    a.recv()\nmain()\n",
+        "fn main() {\n    a := Channel[int]()\n    spawn: a.recv()\n    spawn: a.recv()\n    a.recv()\n}\nmain()\n",
     )
     .unwrap();
     let (_o, _e, res, _c) = run_file(&entry);
@@ -1279,7 +1301,7 @@ fn a_cross_module_default_is_evaluated_per_call_in_the_definers_module() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("g.chz"),
-        "n := 0\nfn bump() -> int:\n    n = n + 1\n    return n\nfn f(x: int = bump()) -> int:\n    return x\nfn seen() -> int:\n    return n\n",
+        "n := 0\nfn bump() -> int {\n    n = n + 1\n    return n\n}\nfn f(x: int = bump()) -> int {\n    return x\n}\nfn seen() -> int {\n    return n\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
@@ -1327,7 +1349,7 @@ fn concurrency_whole_module_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
             &entry,
-            "import Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn main():\n    s := Shared(0)\n    s.set(5)\n    r := RwShared(1)\n    a := Atomic(2)\n    ex := Executor.new(1)\n    ex.shutdown()\n    print(s.get())\n    print(r.get())\n    print(a.load())\nmain()\n",
+            "import Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nfn main() {\n    s := Shared(0)\n    s.set(5)\n    r := RwShared(1)\n    a := Atomic(2)\n    ex := Executor.new(1)\n    ex.shutdown()\n    print(s.get())\n    print(r.get())\n    print(a.load())\n}\nmain()\n",
         )
         .unwrap();
     let (vo, _ve, vr, _vc) = run_file(&entry);
@@ -1348,7 +1370,7 @@ fn concurrency_from_import_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import Shared from std.concurrency\nfn main():\n    print(Shared(0).get())\nmain()\n",
+        "import Shared from std.concurrency\nfn main() {\n    print(Shared(0).get())\n}\nmain()\n",
     )
     .unwrap();
     let (vo, _ve, vr, _vc) = run_file(&entry);
@@ -1367,8 +1389,8 @@ fn concurrency_from_import_runs() {
 #[test]
 fn net_from_import_runs() {
     for src in [
-        "import Socket from std.net\nfn use_sock(s: Socket) -> int!:\n    a := s.read(64)?\n    n := s.write(a)?\n    s.close()\n    return ?n\nfn main():\n    print(1)\nmain()\n",
-        "import Listener, Socket from std.net\nfn use_sock(s: Socket) -> int!:\n    a := s.read(64, ?100)?\n    n := s.write(a, ?100)?\n    s.close()\n    return ?n\nfn use_listener(l: Listener) -> str!:\n    c := l.accept()?\n    ad := l.addr()?\n    c.close()\n    l.close()\n    return ?ad\nfn main():\n    print(1)\nmain()\n",
+        "import Socket from std.net\nfn use_sock(s: Socket) -> int! {\n    a := s.read(64)?\n    n := s.write(a)?\n    s.close()\n    return ?n\n}\nfn main() {\n    print(1)\n}\nmain()\n",
+        "import Listener, Socket from std.net\nfn use_sock(s: Socket) -> int! {\n    a := s.read(64, ?100)?\n    n := s.write(a, ?100)?\n    s.close()\n    return ?n\n}\nfn use_listener(l: Listener) -> str! {\n    c := l.accept()?\n    ad := l.addr()?\n    c.close()\n    l.close()\n    return ?ad\n}\nfn main() {\n    print(1)\n}\nmain()\n",
     ] {
         let dir = std::env::temp_dir().join(format!("chezzi_vm_net_from_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1391,7 +1413,7 @@ fn timer_whole_module_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import timer from std.time\nfn main():\n    print(timer(50).recv())\nmain()\n",
+        "import timer from std.time\nfn main() {\n    print(timer(50).recv())\n}\nmain()\n",
     )
     .unwrap();
     let (vo, _ve, vr, _vc) = run_file(&entry);
@@ -1410,7 +1432,7 @@ fn timer_from_import_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import timer from std.time\nfn main():\n    print(timer(50).recv())\nmain()\n",
+        "import timer from std.time\nfn main() {\n    print(timer(50).recv())\n}\nmain()\n",
     )
     .unwrap();
     let (vo, _ve, vr, _vc) = run_file(&entry);
@@ -1432,14 +1454,14 @@ fn extern_qualified_return_struct_runs() {
     std::fs::create_dir_all(&core).unwrap();
     std::fs::write(
         core.join("cdefs.chz"),
-        "import int32 from std.ffi\n\nstruct DivT:\n    quot: int32\n    rem: int32\n",
+        "import int32 from std.ffi\n\nstruct DivT {\n    quot: int32\n    rem: int32\n}\n",
     )
     .unwrap();
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import core.cdefs\nimport int32 from std.ffi\n\nextern \"libc.so.6\":\n    \
-             fn div(numer: int32, denom: int32) -> cdefs.DivT\n\nr: cdefs.DivT = div(17, 5)\n\
+        "import core.cdefs\nimport int32 from std.ffi\n\nextern \"libc.so.6\" {\n    \
+             fn div(numer: int32, denom: int32) -> cdefs.DivT\n}\n\nr: cdefs.DivT = div(17, 5)\n\
              print(r.quot)\nprint(r.rem)\n",
     )
     .unwrap();
@@ -1471,7 +1493,7 @@ fn extern_qualified_width_alias_param_runs() {
     let entry = dir.join("main.chz");
     std::fs::write(
             &entry,
-            "import core.w3\n\nextern \"libc.so.6\":\n    fn abs(n: w3.Len) -> w3.Len\n\nprint(abs(-7))\n",
+            "import core.w3\n\nextern \"libc.so.6\" {\n    fn abs(n: w3.Len) -> w3.Len\n}\n\nprint(abs(-7))\n",
         )
         .unwrap();
     let (vm_out, _e, vm_res, _) = run_file(&entry);
@@ -1492,13 +1514,13 @@ fn a_nested_full_path_call_to_a_plain_fn_captures_no_witness() {
     std::fs::create_dir_all(dir.join("a")).expect("mkdir");
     std::fs::write(
         dir.join("a/b.chz"),
-        "fn plain(x: int) -> int:\n    return x + 1\n",
+        "fn plain(x: int) -> int {\n    return x + 1\n}\n",
     )
     .expect("write");
     let main = dir.join("main.chz");
     let src = format!(
-        "import a.b\n{W_PRELUDE}fn outer[T: Default](x: int) -> int:\n    c := T.default()\n    \
-         f := fn(): a.b.plain(x)\n    return f() + c.n\nprint(outer[Counter](1))\n"
+        "import a.b\n{W_PRELUDE}fn outer[T: Default](x: int) -> int {{\n    c := T.default()\n    \
+         f := fn(): a.b.plain(x)\n    return f() + c.n\n}}\nprint(outer[Counter](1))\n"
     );
     std::fs::write(&main, src).expect("write");
     let graph = crate::resolver::build_graph(&main).expect("graph");
@@ -1526,17 +1548,17 @@ fn a_nested_full_path_call_to_a_witness_fn_keeps_the_witness() {
     std::fs::create_dir_all(dir.join("a")).expect("mkdir");
     std::fs::write(
         dir.join("a/b.chz"),
-        "protocol Default:\n    fn default() -> Self\n\
-         struct Counter(Default):\n    n: int\n    fn default() -> Counter:\n        return Counter(0)\n\
-         fn build[T: Default](old: T) -> T:\n    return T.default()\n",
+        "protocol Default {\n    fn default() -> Self\n}\n\
+         struct Counter(Default) {\n    n: int\n    fn default() -> Counter {\n        return Counter(0)\n    }\n}\n\
+         fn build[T: Default](old: T) -> T {\n    return T.default()\n}\n",
     )
     .expect("write");
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
         "import a.b\nimport Counter, Default from a.b\n\
-         fn outer[T: Default](v: T) -> int:\n    f := fn(): a.b.build(v)\n    g := f()\n    \
-         return 14\nprint(outer(Counter(1)))\n",
+         fn outer[T: Default](v: T) -> int {\n    f := fn(): a.b.build(v)\n    g := f()\n    \
+         return 14\n}\nprint(outer(Counter(1)))\n",
     )
     .expect("write");
     let graph = crate::resolver::build_graph(&entry).expect("resolve");

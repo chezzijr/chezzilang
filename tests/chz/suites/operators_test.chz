@@ -4,32 +4,40 @@
 import Eq from std.cmp
 import Add, Mul, Sub from std.ops
 
-struct Vec2(Add, Eq, Mul, Sub):
+struct Vec2(Add, Eq, Mul, Sub) {
     x: int
     y: int
-    fn add(self, other: Vec2) -> Vec2:
+    fn add(self, other: Vec2) -> Vec2 {
         return Vec2(self.x + other.x, self.y + other.y)
-    fn sub(self, other: Vec2) -> Vec2:
+    }
+    fn sub(self, other: Vec2) -> Vec2 {
         return Vec2(self.x - other.x, self.y - other.y)
-    fn mul(self, other: Vec2) -> Vec2:
+    }
+    fn mul(self, other: Vec2) -> Vec2 {
         return Vec2(self.x * other.x, self.y * other.y)
-    fn eq(self, other: Vec2) -> bool:
+    }
+    fn eq(self, other: Vec2) -> bool {
         return self.x == other.x and self.y == other.y
+    }
+}
 
-test fn vec_add():
+test fn vec_add() {
     a := Vec2(1, 2)
     b := Vec2(3, 4)
     sum := a + b
     assert sum.x == 4 and sum.y == 6, "componentwise add"
+}
 
-test fn vec_sub():
+test fn vec_sub() {
     a := Vec2(5, 7)
     b := Vec2(1, 2)
     d := a - b
     assert d.x == 4 and d.y == 5
+}
 
-test fn vec_mul():
+test fn vec_mul() {
     a := Vec2(2, 3)
     b := Vec2(4, 5)
     p := a * b
     assert p.x == 8 and p.y == 15
+}

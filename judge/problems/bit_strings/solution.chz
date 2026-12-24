@@ -2,15 +2,18 @@
 # Stresses: a up-to-1e6-iteration modular-multiply loop (i64 mod arithmetic).
 import std.io
 
-fn main():
+fn main() {
     n := 0
-    match io.read_line():
-        ?l: n = l.trim().to_int() ?? panic("input is not an int")
-        None:    return
+    match io.read_line() {
+        ?l { n = l.trim().to_int() ?? panic("input is not an int") }
+        None { return }
+    }
     MOD := 1000000007
     r := 1
-    for i in 0..n:
+    for i in 0..n {
         r = (r * 2) % MOD
+    }
     io.print("{r}")
+}
 
 main()

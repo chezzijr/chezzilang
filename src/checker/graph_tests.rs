@@ -21,7 +21,7 @@ fn errors(entry: &Path) -> Vec<String> {
 #[test]
 fn module_member_type_resolves() {
     let t = TmpDir::new();
-    t.write("a.chz", "fn read() -> int: return 5\n");
+    t.write("a.chz", "fn read() -> int { return 5 }\n");
     let ok = t.write(
         "ok.chz",
         "import a\nx: int = a.read()\nfn main(): print(x)\n",
@@ -50,7 +50,7 @@ fn module_member_type_resolves() {
 fn type_error_across_module_boundary() {
     let t = TmpDir::new();
     // b returns str from an int-typed fn — a type error inside b.
-    t.write("b.chz", "fn helper() -> int: return \"nope\"\n");
+    t.write("b.chz", "fn helper() -> int { return \"nope\" }\n");
     let entry = t.write(
         "main.chz",
         // entry has its own error too: assigning int to a str var.
@@ -86,8 +86,14 @@ fn unknown_imported_member_rejected() {
 #[test]
 fn cross_module_same_type_name_no_collision() {
     let t = TmpDir::new();
-    t.write("a.chz", "struct Point:\n    x: int\nfn fa(): print(1)\n");
-    t.write("b.chz", "struct Point:\n    y: int\nfn fb(): print(2)\n");
+    t.write(
+        "a.chz",
+        "struct Point {\n    x: int\n}\nfn fa(): print(1)\n",
+    );
+    t.write(
+        "b.chz",
+        "struct Point {\n    y: int\n}\nfn fb(): print(2)\n",
+    );
     let entry = t.write("main.chz", "import a\nimport b\nfn main(): print(1)\n");
     assert!(
         check_entry(&entry).is_ok(),
@@ -100,7 +106,7 @@ fn cross_module_same_type_name_no_collision() {
 #[test]
 fn from_import_struct_usable() {
     let t = TmpDir::new();
-    t.write("types.chz", "struct S:\n    x: int\n");
+    t.write("types.chz", "struct S {\n    x: int\n}\n");
     let entry = t.write(
         "main.chz",
         "import S from types\ns := S(1)\nfn main(): print(s.x)\n",
@@ -116,7 +122,7 @@ fn from_import_struct_usable() {
 #[test]
 fn from_import_enum_usable() {
     let t = TmpDir::new();
-    t.write("types.chz", "enum Color:\n    Red\n    Green\n");
+    t.write("types.chz", "enum Color {\n    Red\n    Green\n}\n");
     let entry = t.write(
         "main.chz",
         "import Color from types\nc := Color.Red\nfn main(): print(\"ok\")\n",
@@ -135,11 +141,11 @@ fn imported_enum_methods_usable() {
     let t = TmpDir::new();
     t.write(
             "types.chz",
-            "enum Color:\n    Red\n    Green\n    fn cost(self) -> int:\n        match self:\n            Color.Red: return 1\n            Color.Green: return 2\n",
+            "enum Color {\n    Red\n    Green\n    fn cost(self) -> int {\n        match self {\n            Color.Red { return 1 }\n            Color.Green { return 2 }\n        }\n    }\n}\n",
         );
     let entry = t.write(
             "main.chz",
-            "import Color from types\nimport types\nfn main():\n    c := Color.Red\n    x: int = c.cost()\n    q: int = types.Color.Green.cost()\n    print(x + q)\nmain()\n",
+            "import Color from types\nimport types\nfn main() {\n    c := Color.Red\n    x: int = c.cost()\n    q: int = types.Color.Green.cost()\n    print(x + q)\n}\nmain()\n",
         );
     assert!(
         check_entry(&entry).is_ok(),
@@ -168,7 +174,7 @@ fn from_import_alias_usable() {
 #[test]
 fn qualified_struct_access() {
     let t = TmpDir::new();
-    t.write("geo.chz", "struct Point:\n    x: int\n    y: int\n");
+    t.write("geo.chz", "struct Point {\n    x: int\n    y: int\n}\n");
     let entry = t.write(
         "main.chz",
         "import geo\np: geo.Point = geo.Point(1, 2)\nfn main(): print(p.x)\n",
@@ -184,7 +190,7 @@ fn qualified_struct_access() {
 #[test]
 fn qualified_enum_access() {
     let t = TmpDir::new();
-    t.write("geo.chz", "enum Color:\n    Red\n    Green\n");
+    t.write("geo.chz", "enum Color {\n    Red\n    Green\n}\n");
     let entry = t.write(
         "main.chz",
         "import geo\nc := geo.Color.Red\nfn main(): print(\"ok\")\n",
@@ -201,7 +207,7 @@ fn qualified_enum_access() {
 #[test]
 fn bare_unimported_type_is_error() {
     let t = TmpDir::new();
-    t.write("geo.chz", "struct Point:\n    x: int\n");
+    t.write("geo.chz", "struct Point {\n    x: int\n}\n");
     let entry = t.write(
         "main.chz",
         "import geo\np := Point(1)\nfn main(): print(\"ok\")\n",
@@ -223,7 +229,7 @@ fn cross_module_width_alias_transparent() {
     t.write("m.chz", "import int32 from std.ffi\ntype Len = int32\n");
     let entry = t.write(
         "main.chz",
-        "import Len from m\nextern \"libc.so.6\":\n    fn strlen(s: str) -> Len\n",
+        "import Len from m\nextern \"libc.so.6\" {\n    fn strlen(s: str) -> Len\n}\n",
     );
     let errs = errors(&entry);
     assert!(
@@ -240,7 +246,7 @@ fn channel_try_recv_returns_option_of_elem() {
     let t = TmpDir::new();
     let ok = t.write(
             "ok.chz",
-            "fn f() -> int?:\n    ch := Channel[int]()\n    return ch.try_recv()\nfn main(): print(1)\n",
+            "fn f() -> int? {\n    ch := Channel[int]()\n    return ch.try_recv()\n}\nfn main(): print(1)\n",
         );
     assert!(
         check_entry(&ok).is_ok(),
@@ -250,7 +256,7 @@ fn channel_try_recv_returns_option_of_elem() {
 
     let bad = t.write(
             "bad.chz",
-            "fn f() -> str?:\n    ch := Channel[int]()\n    return ch.try_recv()\nfn main(): print(1)\n",
+            "fn f() -> str? {\n    ch := Channel[int]()\n    return ch.try_recv()\n}\nfn main(): print(1)\n",
         );
     let errs = errors(&bad);
     assert!(
@@ -265,7 +271,7 @@ fn channel_try_recv_arity_rejected() {
     let t = TmpDir::new();
     let bad = t.write(
             "bad.chz",
-            "fn f() -> int?:\n    ch := Channel[int]()\n    return ch.try_recv(5)\nfn main(): print(1)\n",
+            "fn f() -> int? {\n    ch := Channel[int]()\n    return ch.try_recv(5)\n}\nfn main(): print(1)\n",
         );
     let errs = errors(&bad);
     assert!(
@@ -282,7 +288,7 @@ fn qualified_nullary_variant_checks() {
     let t = TmpDir::new();
     let ok = t.write(
             "ok.chz",
-            "enum Color:\n    Red\n    Green\nfn f() -> Color:\n    return Color.Red\nfn main(): print(1)\n",
+            "enum Color {\n    Red\n    Green\n}\nfn f() -> Color {\n    return Color.Red\n}\nfn main(): print(1)\n",
         );
     assert!(
         check_entry(&ok).is_ok(),
@@ -292,7 +298,7 @@ fn qualified_nullary_variant_checks() {
 
     let bad = t.write(
             "bad.chz",
-            "enum Color:\n    Red\n    Green\nfn f() -> Color:\n    return Color.Bogus\nfn main(): print(1)\n",
+            "enum Color {\n    Red\n    Green\n}\nfn f() -> Color {\n    return Color.Bogus\n}\nfn main(): print(1)\n",
         );
     let errs = errors(&bad);
     assert!(
@@ -309,7 +315,7 @@ fn qualified_payload_variant_checks() {
     let t = TmpDir::new();
     let ok = t.write(
             "ok.chz",
-            "enum Shape:\n    Circle(int)\n    Dot\nfn f() -> Shape:\n    return Shape.Circle(2)\nfn main(): print(1)\n",
+            "enum Shape {\n    Circle(int)\n    Dot\n}\nfn f() -> Shape {\n    return Shape.Circle(2)\n}\nfn main(): print(1)\n",
         );
     assert!(
         check_entry(&ok).is_ok(),
@@ -319,7 +325,7 @@ fn qualified_payload_variant_checks() {
 
     let bad = t.write(
             "bad.chz",
-            "enum Shape:\n    Circle(int)\n    Dot\nfn f() -> Shape:\n    return Shape.Circle(\"x\")\nfn main(): print(1)\n",
+            "enum Shape {\n    Circle(int)\n    Dot\n}\nfn f() -> Shape {\n    return Shape.Circle(\"x\")\n}\nfn main(): print(1)\n",
         );
     let errs = errors(&bad);
     assert!(
@@ -336,7 +342,7 @@ fn binding_wins_over_enum_qualifier() {
     let t = TmpDir::new();
     let ok = t.write(
         "ok.chz",
-        "enum Color:\n    Red\nfn main():\n    pair := (1, 2)\n    print(pair.0)\n",
+        "enum Color {\n    Red\n}\nfn main() {\n    pair := (1, 2)\n    print(pair.0)\n}\n",
     );
     assert!(
         check_entry(&ok).is_ok(),
@@ -352,7 +358,7 @@ fn qualified_variant_pattern_checks() {
     let t = TmpDir::new();
     let ok = t.write(
             "ok.chz",
-            "enum Color:\n    Red\n    Green\nfn f(c: Color) -> str:\n    return match c:\n        Color.Red: \"r\"\n        Color.Green: \"g\"\nfn main(): print(f(Color.Red))\n",
+            "enum Color {\n    Red\n    Green\n}\nfn f(c: Color) -> str {\n    return match c {\n        Color.Red: \"r\"\n        Color.Green: \"g\"\n    }\n}\nfn main(): print(f(Color.Red))\n",
         );
     assert!(
         check_entry(&ok).is_ok(),
@@ -362,7 +368,7 @@ fn qualified_variant_pattern_checks() {
 
     let bad = t.write(
             "bad.chz",
-            "enum Color:\n    Red\n    Green\nenum Shape:\n    Circle(int)\nfn f(c: Color) -> str:\n    return match c:\n        Color.Circle: \"c\"\n        _: \"x\"\nfn main(): print(f(Color.Red))\n",
+            "enum Color {\n    Red\n    Green\n}\nenum Shape {\n    Circle(int)\n}\nfn f(c: Color) -> str {\n    return match c {\n        Color.Circle: \"c\"\n        _: \"x\"\n    }\n}\nfn main(): print(f(Color.Red))\n",
         );
     let errs = errors(&bad);
     assert!(
@@ -379,13 +385,13 @@ fn global_binding_beside_an_enum_reads_its_own_field() {
     let t = TmpDir::new();
     let good = t.write(
             "good.chz",
-            "enum Color:\n    Red\n    Green\nstruct Box:\n    Red: int\ncolor := Box(7)\nfn show() -> int:\n    return color.Red\nfn main(): print(show())\n",
+            "enum Color {\n    Red\n    Green\n}\nstruct Box {\n    Red: int\n}\ncolor := Box(7)\nfn show() -> int {\n    return color.Red\n}\nfn main(): print(show())\n",
         );
     let res = check_entry(&good);
     assert!(res.is_ok(), "expected no type errors, got: {res:?}");
     let bad = t.write(
             "bad.chz",
-            "enum Color:\n    Red\n    Green\nstruct Box:\n    Red: int\nColor := Box(7)\nfn main(): print(Color.Red)\n",
+            "enum Color {\n    Red\n    Green\n}\nstruct Box {\n    Red: int\n}\nColor := Box(7)\nfn main(): print(Color.Red)\n",
         );
     let errs = errors(&bad);
     assert!(
@@ -403,7 +409,7 @@ fn qualified_pattern_validated_under_literal_scrutinee() {
     let t = TmpDir::new();
     let bad = t.write(
             "bad.chz",
-            "enum Color:\n    Red\n    Green\nfn f(n: int) -> str:\n    return match n:\n        1: \"one\"\n        Color.Bogus: \"x\"\nfn main(): print(f(1))\n",
+            "enum Color {\n    Red\n    Green\n}\nfn f(n: int) -> str {\n    return match n {\n        1: \"one\"\n        Color.Bogus: \"x\"\n    }\n}\nfn main(): print(f(1))\n",
         );
     let errs = errors(&bad);
     assert!(
@@ -418,11 +424,11 @@ fn qualified_pattern_validated_under_literal_scrutinee() {
 #[test]
 fn collision_struct_field_resolves_via_qualified_key() {
     let t = TmpDir::new();
-    t.write("a.chz", "struct Point:\n    x: int\n");
-    t.write("b.chz", "struct Point:\n    y: int\n    z: int\n");
+    t.write("a.chz", "struct Point {\n    x: int\n}\n");
+    t.write("b.chz", "struct Point {\n    y: int\n    z: int\n}\n");
     let entry = t.write(
         "main.chz",
-        "import a\nimport b\nfn main():\n    pb := b.Point(2, 3)\n    print(pb.y)\n",
+        "import a\nimport b\nfn main() {\n    pb := b.Point(2, 3)\n    print(pb.y)\n}\n",
     );
     assert!(
         check_entry(&entry).is_ok(),
@@ -436,14 +442,14 @@ fn collision_struct_field_resolves_via_qualified_key() {
 #[test]
 fn collision_struct_method_resolves_via_qualified_key() {
     let t = TmpDir::new();
-    t.write("ba.chz", "struct Box:\n    v: int\n");
+    t.write("ba.chz", "struct Box {\n    v: int\n}\n");
     t.write(
         "bb.chz",
-        "struct Box:\n    v: int\n    fn dbl(self) -> int:\n        return self.v * 2\n",
+        "struct Box {\n    v: int\n    fn dbl(self) -> int {\n        return self.v * 2\n    }\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import ba\nimport bb\nfn main():\n    bb2 := bb.Box(5)\n    print(bb2.dbl())\n",
+        "import ba\nimport bb\nfn main() {\n    bb2 := bb.Box(5)\n    print(bb2.dbl())\n}\n",
     );
     assert!(
         check_entry(&entry).is_ok(),
@@ -458,10 +464,10 @@ fn collision_struct_method_resolves_via_qualified_key() {
 #[test]
 fn collision_enum_annotation_and_match_typecheck() {
     let t = TmpDir::new();
-    t.write("ca.chz", "enum Color:\n    Red\n    Green\n");
+    t.write("ca.chz", "enum Color {\n    Red\n    Green\n}\n");
     t.write(
             "cb.chz",
-            "enum Color:\n    Red\n    Green\nfn classify(c: Color) -> int:\n    return match c:\n        Color.Red: 1\n        Color.Green: 2\n",
+            "enum Color {\n    Red\n    Green\n}\nfn classify(c: Color) -> int {\n    return match c {\n        Color.Red: 1\n        Color.Green: 2\n    }\n}\n",
         );
     let entry = t.write(
         "cmain.chz",
@@ -480,11 +486,11 @@ fn collision_enum_annotation_and_match_typecheck() {
 #[test]
 fn foreign_variant_match_error_renders_bare_enum_name() {
     let t = TmpDir::new();
-    t.write("ea.chz", "enum Color:\n    Red\n    Green\n");
-    t.write("eb.chz", "enum Color:\n    Cyan\n    Magenta\n");
+    t.write("ea.chz", "enum Color {\n    Red\n    Green\n}\n");
+    t.write("eb.chz", "enum Color {\n    Cyan\n    Magenta\n}\n");
     let entry = t.write(
             "emain.chz",
-            "import Color from ea\nimport Color as C2 from eb\nfn main():\n    c := Color.Red\n    match c:\n        C2.Cyan: print(\"x\")\n        C2.Magenta: print(\"y\")\n",
+            "import Color from ea\nimport Color as C2 from eb\nfn main() {\n    c := Color.Red\n    match c {\n        C2.Cyan: print(\"x\")\n        C2.Magenta: print(\"y\")\n    }\n}\n",
         );
     let errs = errors(&entry);
     assert!(
@@ -501,10 +507,10 @@ fn foreign_variant_match_error_renders_bare_enum_name() {
 #[test]
 fn module_qualified_variant_pattern_type_checks_clean() {
     let t = TmpDir::new();
-    t.write("geo.chz", "enum Color:\n    Red\n    Green\n");
+    t.write("geo.chz", "enum Color {\n    Red\n    Green\n}\n");
     let entry = t.write(
             "main.chz",
-            "import geo\nfn main():\n    c := geo.Color.Red\n    match c:\n        geo.Color.Red: print(\"r\")\n        geo.Color.Green: print(\"g\")\nmain()\n",
+            "import geo\nfn main() {\n    c := geo.Color.Red\n    match c {\n        geo.Color.Red: print(\"r\")\n        geo.Color.Green: print(\"g\")\n    }\n}\nmain()\n",
         );
     assert!(
         check_entry(&entry).is_ok(),
@@ -516,10 +522,10 @@ fn module_qualified_variant_pattern_type_checks_clean() {
 #[test]
 fn module_qualified_variant_pattern_aliased_binder_clean() {
     let t = TmpDir::new();
-    t.write("geo.chz", "enum Color:\n    Red\n    Green\n");
+    t.write("geo.chz", "enum Color {\n    Red\n    Green\n}\n");
     let entry = t.write(
             "main.chz",
-            "import geo as g\nfn main():\n    c := g.Color.Red\n    match c:\n        g.Color.Red: print(\"r\")\n        g.Color.Green: print(\"g\")\nmain()\n",
+            "import geo as g\nfn main() {\n    c := g.Color.Red\n    match c {\n        g.Color.Red: print(\"r\")\n        g.Color.Green: print(\"g\")\n    }\n}\nmain()\n",
         );
     assert!(
         check_entry(&entry).is_ok(),
@@ -531,10 +537,13 @@ fn module_qualified_variant_pattern_aliased_binder_clean() {
 #[test]
 fn module_qualified_variant_pattern_payload_binds_clean() {
     let t = TmpDir::new();
-    t.write("geo.chz", "enum Shape:\n    Circle(int)\n    Square(int)\n");
+    t.write(
+        "geo.chz",
+        "enum Shape {\n    Circle(int)\n    Square(int)\n}\n",
+    );
     let entry = t.write(
             "main.chz",
-            "import geo\nfn main():\n    s := geo.Shape.Circle(3)\n    match s:\n        geo.Shape.Circle(r): print(r)\n        geo.Shape.Square(w): print(w)\nmain()\n",
+            "import geo\nfn main() {\n    s := geo.Shape.Circle(3)\n    match s {\n        geo.Shape.Circle(r): print(r)\n        geo.Shape.Square(w): print(w)\n    }\n}\nmain()\n",
         );
     assert!(
         check_entry(&entry).is_ok(),
@@ -546,10 +555,10 @@ fn module_qualified_variant_pattern_payload_binds_clean() {
 #[test]
 fn module_qualified_variant_pattern_wrong_variant_bare_error() {
     let t = TmpDir::new();
-    t.write("geo.chz", "enum Color:\n    Red\n    Green\n");
+    t.write("geo.chz", "enum Color {\n    Red\n    Green\n}\n");
     let entry = t.write(
             "main.chz",
-            "import geo\nfn main():\n    c := geo.Color.Red\n    match c:\n        geo.Color.Blue: print(\"b\")\n        _: print(\"x\")\nmain()\n",
+            "import geo\nfn main() {\n    c := geo.Color.Red\n    match c {\n        geo.Color.Blue: print(\"b\")\n        _: print(\"x\")\n    }\n}\nmain()\n",
         );
     let errs = errors(&entry);
     assert!(
@@ -566,10 +575,10 @@ fn module_qualified_variant_pattern_wrong_variant_bare_error() {
 #[test]
 fn module_qualified_variant_pattern_wrong_enum_bare_error() {
     let t = TmpDir::new();
-    t.write("geo.chz", "enum Color:\n    Red\n    Green\n");
+    t.write("geo.chz", "enum Color {\n    Red\n    Green\n}\n");
     let entry = t.write(
             "main.chz",
-            "import geo\nfn main():\n    c := geo.Color.Red\n    match c:\n        geo.Shape.Red: print(\"r\")\n        _: print(\"x\")\nmain()\n",
+            "import geo\nfn main() {\n    c := geo.Color.Red\n    match c {\n        geo.Shape.Red: print(\"r\")\n        _: print(\"x\")\n    }\n}\nmain()\n",
         );
     let errs = errors(&entry);
     assert!(
@@ -582,10 +591,10 @@ fn module_qualified_variant_pattern_wrong_enum_bare_error() {
 #[test]
 fn module_qualified_variant_pattern_unknown_module_error() {
     let t = TmpDir::new();
-    t.write("geo.chz", "enum Color:\n    Red\n    Green\n");
+    t.write("geo.chz", "enum Color {\n    Red\n    Green\n}\n");
     let entry = t.write(
             "main.chz",
-            "import geo\nfn main():\n    c := geo.Color.Red\n    match c:\n        nope.Color.Red: print(\"r\")\n        _: print(\"x\")\nmain()\n",
+            "import geo\nfn main() {\n    c := geo.Color.Red\n    match c {\n        nope.Color.Red: print(\"r\")\n        _: print(\"x\")\n    }\n}\nmain()\n",
         );
     let errs = errors(&entry);
     assert!(
@@ -597,11 +606,11 @@ fn module_qualified_variant_pattern_unknown_module_error() {
 #[test]
 fn module_qualified_variant_pattern_cross_enum_bare_error() {
     let t = TmpDir::new();
-    t.write("geo.chz", "enum Color:\n    Red\n    Green\n");
-    t.write("light.chz", "enum Light:\n    Red\n    Off\n");
+    t.write("geo.chz", "enum Color {\n    Red\n    Green\n}\n");
+    t.write("light.chz", "enum Light {\n    Red\n    Off\n}\n");
     let entry = t.write(
             "main.chz",
-            "import geo\nimport light\nfn main():\n    c := geo.Color.Red\n    match c:\n        light.Light.Red: print(\"r\")\n        _: print(\"x\")\nmain()\n",
+            "import geo\nimport light\nfn main() {\n    c := geo.Color.Red\n    match c {\n        light.Light.Red: print(\"r\")\n        _: print(\"x\")\n    }\n}\nmain()\n",
         );
     let errs = errors(&entry);
     assert!(
@@ -618,12 +627,12 @@ fn module_qualified_variant_pattern_cross_enum_bare_error() {
 #[test]
 fn module_qualified_variant_pattern_collision_no_cross_talk() {
     let t = TmpDir::new();
-    t.write("a.chz", "enum Color:\n    Red\n    Green\n");
-    t.write("b.chz", "enum Color:\n    Cyan\n    Magenta\n");
+    t.write("a.chz", "enum Color {\n    Red\n    Green\n}\n");
+    t.write("b.chz", "enum Color {\n    Cyan\n    Magenta\n}\n");
     // Exhaustive over a's Color via a.Color.* arms => clean.
     let ok = t.write(
             "ok.chz",
-            "import a\nimport b\nfn main():\n    c := a.Color.Red\n    match c:\n        a.Color.Red: print(\"r\")\n        a.Color.Green: print(\"g\")\nmain()\n",
+            "import a\nimport b\nfn main() {\n    c := a.Color.Red\n    match c {\n        a.Color.Red: print(\"r\")\n        a.Color.Green: print(\"g\")\n    }\n}\nmain()\n",
         );
     assert!(
         check_entry(&ok).is_ok(),
@@ -633,7 +642,7 @@ fn module_qualified_variant_pattern_collision_no_cross_talk() {
     // Using b's variant under a's enum => wrong-variant error (no cross-talk).
     let xtalk = t.write(
             "xtalk.chz",
-            "import a\nimport b\nfn main():\n    c := a.Color.Red\n    match c:\n        a.Color.Cyan: print(\"c\")\n        _: print(\"x\")\nmain()\n",
+            "import a\nimport b\nfn main() {\n    c := a.Color.Red\n    match c {\n        a.Color.Cyan: print(\"c\")\n        _: print(\"x\")\n    }\n}\nmain()\n",
         );
     let errs = errors(&xtalk);
     assert!(
@@ -644,7 +653,7 @@ fn module_qualified_variant_pattern_collision_no_cross_talk() {
     // Non-exhaustive over a's Color => missing Green (bare name).
     let nonex = t.write(
             "nonex.chz",
-            "import a\nimport b\nfn main():\n    c := a.Color.Red\n    match c:\n        a.Color.Red: print(\"r\")\nmain()\n",
+            "import a\nimport b\nfn main() {\n    c := a.Color.Red\n    match c {\n        a.Color.Red: print(\"r\")\n    }\n}\nmain()\n",
         );
     let errs = errors(&nonex);
     assert!(
@@ -665,7 +674,7 @@ fn match_unknown_param_missing_variant_rejects() {
     let t = TmpDir::new();
     let entry = t.write(
             "main.chz",
-            "enum E:\n    A\n    B\ng := fn(x) -> str: match x:\n    E.A: \"a\"\nfn main(): print(g(E.B))\n",
+            "enum E {\n    A\n    B\n}\ng := fn(x) -> str: match x {\n    E.A: \"a\"\n}\nfn main(): print(g(E.B))\n",
         );
     let errs = errors(&entry);
     assert!(
@@ -682,7 +691,7 @@ fn match_unknown_param_literals_no_wildcard_rejects() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "g := fn(x): match x:\n    1: \"one\"\nfn main(): print(g(99))\n",
+        "g := fn(x): match x {\n    1: \"one\"\n}\nfn main(): print(g(99))\n",
     );
     let errs = errors(&entry);
     assert!(
@@ -698,7 +707,7 @@ fn match_unknown_param_all_variants_accepts() {
     let t = TmpDir::new();
     let entry = t.write(
             "main.chz",
-            "enum E:\n    A\n    B\ng := fn(x) -> str: match x:\n    E.A: \"a\"\n    E.B: \"b\"\nfn main(): print(g(E.A))\n",
+            "enum E {\n    A\n    B\n}\ng := fn(x) -> str: match x {\n    E.A: \"a\"\n    E.B: \"b\"\n}\nfn main(): print(g(E.A))\n",
         );
     assert!(
         check_entry(&entry).is_ok(),
@@ -713,7 +722,7 @@ fn match_unknown_param_variants_plus_wildcard_accepts() {
     let t = TmpDir::new();
     let entry = t.write(
             "main.chz",
-            "enum E:\n    A\n    B\ng := fn(x) -> str: match x:\n    E.A: \"a\"\n    _: \"other\"\nfn main(): print(g(E.B))\n",
+            "enum E {\n    A\n    B\n}\ng := fn(x) -> str: match x {\n    E.A: \"a\"\n    _: \"other\"\n}\nfn main(): print(g(E.B))\n",
         );
     assert!(
         check_entry(&entry).is_ok(),
@@ -728,7 +737,7 @@ fn match_unknown_param_literals_plus_wildcard_accepts() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "g := fn(x) -> str: match x:\n    1: \"one\"\n    _: \"other\"\nfn main(): print(g(99))\n",
+        "g := fn(x) -> str: match x {\n    1: \"one\"\n    _: \"other\"\n}\nfn main(): print(g(99))\n",
     );
     assert!(
         check_entry(&entry).is_ok(),
@@ -747,7 +756,7 @@ fn match_unknown_param_hetero_literals_plus_wildcard_rejects() {
     let t = TmpDir::new();
     let entry = t.write(
             "main.chz",
-            "g := fn(x) -> str: match x:\n    1: \"a\"\n    \"b\": \"c\"\n    _: \"d\"\nfn main(): print(g(1))\n",
+            "g := fn(x) -> str: match x {\n    1: \"a\"\n    \"b\": \"c\"\n    _: \"d\"\n}\nfn main(): print(g(1))\n",
         );
     let errs = errors(&entry);
     assert!(
@@ -764,7 +773,7 @@ fn match_unknown_param_hetero_literals_no_wildcard_rejects() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "g := fn(x): match x:\n    1: \"a\"\n    \"b\": \"c\"\nfn main(): print(g(true))\n",
+        "g := fn(x): match x {\n    1: \"a\"\n    \"b\": \"c\"\n}\nfn main(): print(g(true))\n",
     );
     let errs = errors(&entry);
     assert!(
@@ -783,7 +792,7 @@ fn match_unknown_param_bare_ident_catchall_accepts() {
     let t = TmpDir::new();
     let entry = t.write(
             "main.chz",
-            "g := fn(x) -> str: match x:\n    0: \"zero\"\n    n: \"got {n}\"\nfn main(): print(g(7))\n",
+            "g := fn(x) -> str: match x {\n    0: \"zero\"\n    n: \"got {n}\"\n}\nfn main(): print(g(7))\n",
         );
     assert!(
         check_entry(&entry).is_ok(),
@@ -800,11 +809,11 @@ fn qualified_type_struct_static_ok() {
     let t = TmpDir::new();
     t.write(
         "counter.chz",
-        "struct Counter:\n    n: int\n    fn zero() -> Counter:\n        return Counter(0)\n",
+        "struct Counter {\n    n: int\n    fn zero() -> Counter {\n        return Counter(0)\n    }\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import counter\nfn main():\n    c := counter.Counter.zero()\n    print(c.n)\n",
+        "import counter\nfn main() {\n    c := counter.Counter.zero()\n    print(c.n)\n}\n",
     );
     assert!(
         check_entry(&entry).is_ok(),
@@ -819,11 +828,11 @@ fn qualified_type_struct_static_unknown_rejects() {
     let t = TmpDir::new();
     t.write(
         "counter.chz",
-        "struct Counter:\n    n: int\n    fn zero() -> Counter:\n        return Counter(0)\n",
+        "struct Counter {\n    n: int\n    fn zero() -> Counter {\n        return Counter(0)\n    }\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import counter\nfn main():\n    c := counter.Counter.no_such()\n    print(c)\n",
+        "import counter\nfn main() {\n    c := counter.Counter.no_such()\n    print(c)\n}\n",
     );
     let errs = errors(&entry);
     assert!(
@@ -839,11 +848,11 @@ fn qualified_type_enum_static_ok() {
     let t = TmpDir::new();
     t.write(
         "col.chz",
-        "enum Color:\n    Red\n    Green\n    fn first() -> Color:\n        return Color.Red\n",
+        "enum Color {\n    Red\n    Green\n    fn first() -> Color {\n        return Color.Red\n    }\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import col\nfn main():\n    c := col.Color.first()\n    print(c)\n",
+        "import col\nfn main() {\n    c := col.Color.first()\n    print(c)\n}\n",
     );
     assert!(
         check_entry(&entry).is_ok(),
@@ -858,11 +867,11 @@ fn qualified_keep_bare_static() {
     let t = TmpDir::new();
     t.write(
         "counter.chz",
-        "struct Counter:\n    n: int\n    fn zero() -> Counter:\n        return Counter(0)\n",
+        "struct Counter {\n    n: int\n    fn zero() -> Counter {\n        return Counter(0)\n    }\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import Counter from counter\nfn main():\n    c := Counter.zero()\n    print(c.n)\n",
+        "import Counter from counter\nfn main() {\n    c := Counter.zero()\n    print(c.n)\n}\n",
     );
     assert!(
         check_entry(&entry).is_ok(),
@@ -875,10 +884,10 @@ fn qualified_keep_bare_static() {
 #[test]
 fn qualified_keep_qualified_ctor() {
     let t = TmpDir::new();
-    t.write("counter.chz", "struct Counter:\n    n: int\n");
+    t.write("counter.chz", "struct Counter {\n    n: int\n}\n");
     let entry = t.write(
         "main.chz",
-        "import counter\nfn main():\n    c := counter.Counter(7)\n    print(c.n)\n",
+        "import counter\nfn main() {\n    c := counter.Counter(7)\n    print(c.n)\n}\n",
     );
     assert!(
         check_entry(&entry).is_ok(),
@@ -893,11 +902,11 @@ fn qualified_keep_enum_variant() {
     let t = TmpDir::new();
     t.write(
         "col.chz",
-        "enum Color:\n    Red\n    Green\n    fn first() -> Color:\n        return Color.Red\n",
+        "enum Color {\n    Red\n    Green\n    fn first() -> Color {\n        return Color.Red\n    }\n}\n",
     );
     let entry = t.write(
         "main.chz",
-        "import col\nfn main():\n    c := col.Color.Red\n    print(c)\n",
+        "import col\nfn main() {\n    c := col.Color.Red\n    print(c)\n}\n",
     );
     assert!(
         check_entry(&entry).is_ok(),
@@ -915,7 +924,7 @@ fn full_expr_path_of_an_imported_module_checks_clean() {
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "import std.concurrency\nfn main():\n    s := std.concurrency.Shared(0)\n    print(s)\n",
+        "import std.concurrency\nfn main() {\n    s := std.concurrency.Shared(0)\n    print(s)\n}\n",
     );
     let errs = check_entry(&entry).err().unwrap_or_default();
     assert!(errs.is_empty(), "expected no errors, got: {errs:?}");
@@ -928,7 +937,7 @@ fn aliased_module_full_path_names_its_bound_name() {
     let t = TmpDir::new();
     let entry = t.write(
             "main.chz",
-            "import std.concurrency\nimport std.net as n\nfn main():\n    s := std.net.Socket(0)\n    print(s)\n",
+            "import std.concurrency\nimport std.net as n\nfn main() {\n    s := std.net.Socket(0)\n    print(s)\n}\n",
         );
     let errs = errors(&entry);
     assert!(
@@ -949,7 +958,7 @@ fn full_path_prefix_of_a_deeper_import_is_not_imported() {
     let t = TmpDir::new();
     let entry = t.write(
             "main.chz",
-            "import std.concurrency.collection\nfn main():\n    c := std.concurrency.Nope(0)\n    print(c)\n",
+            "import std.concurrency.collection\nfn main() {\n    c := std.concurrency.Nope(0)\n    print(c)\n}\n",
         );
     let errs = errors(&entry);
     assert!(
@@ -963,7 +972,7 @@ fn full_path_prefix_of_a_deeper_import_is_not_imported() {
 #[test]
 fn multilevel_expr_real_typo_still_unknown_name() {
     let t = TmpDir::new();
-    let entry = t.write("main.chz", "fn main():\n    nope_xyz()\n");
+    let entry = t.write("main.chz", "fn main() {\n    nope_xyz()\n}\n");
     let errs = errors(&entry);
     assert!(
         errs.iter().any(|m| m.contains("unknown name 'nope_xyz'")),
@@ -990,7 +999,7 @@ fn multilevel_unknown_type_still_normal_error() {
 // ===== expected-type-hint inference: an ANNOTATION pins a generic ctor/fn-call's type params =====
 // (a self-contained Heap clone — fields `data: List[T]`, `less: fn(T,T)->bool` — exercises the
 // module-prefixed-key check_graph path, decoupled from the std.collections path.)
-const HEAP_MOD: &str = "struct H[T]:\n    data: List[T]\n    less: fn(T, T) -> bool\n\n    fn len(self) -> int:\n        return self.data.len()\n";
+const HEAP_MOD: &str = "struct H[T] {\n    data: List[T]\n    less: fn(T, T) -> bool\n\n    fn len(self) -> int {\n        return self.data.len()\n    }\n}\n";
 
 #[test]
 fn annotation_pins_generic_ctor_let() {
@@ -998,7 +1007,7 @@ fn annotation_pins_generic_ctor_let() {
     t.write("a.chz", HEAP_MOD);
     let entry = t.write(
         "main.chz",
-        "import H from a\nfn main():\n    h: H[int] = H([], fn(x, y): x < y)\n    print(h.len())\n",
+        "import H from a\nfn main() {\n    h: H[int] = H([], fn(x, y): x < y)\n    print(h.len())\n}\n",
     );
     assert!(
         check_entry(&entry).is_ok(),
@@ -1013,7 +1022,7 @@ fn annotation_pins_generic_ctor_return() {
     t.write("a.chz", HEAP_MOD);
     let entry = t.write(
             "main.chz",
-            "import H from a\nfn mk() -> H[int]:\n    return H([], fn(x, y): x < y)\nfn main():\n    print(mk().len())\n",
+            "import H from a\nfn mk() -> H[int] {\n    return H([], fn(x, y): x < y)\n}\nfn main() {\n    print(mk().len())\n}\n",
         );
     assert!(
         check_entry(&entry).is_ok(),
@@ -1028,7 +1037,7 @@ fn annotation_pins_generic_ctor_call_arg() {
     t.write("a.chz", HEAP_MOD);
     let entry = t.write(
             "main.chz",
-            "import H from a\nfn take(h: H[int]): print(h.len())\nfn main():\n    take(H([], fn(x, y): x < y))\n",
+            "import H from a\nfn take(h: H[int]): print(h.len())\nfn main() {\n    take(H([], fn(x, y): x < y))\n}\n",
         );
     assert!(
         check_entry(&entry).is_ok(),
@@ -1043,7 +1052,7 @@ fn annotation_pins_qualified_generic_ctor() {
     t.write("a.chz", HEAP_MOD);
     let entry = t.write(
         "main.chz",
-        "import a\nfn main():\n    h: a.H[int] = a.H([], fn(x, y): x < y)\n    print(h.len())\n",
+        "import a\nfn main() {\n    h: a.H[int] = a.H([], fn(x, y): x < y)\n    print(h.len())\n}\n",
     );
     assert!(
         check_entry(&entry).is_ok(),
@@ -1055,10 +1064,10 @@ fn annotation_pins_qualified_generic_ctor() {
 #[test]
 fn annotation_pins_generic_free_fn_return() {
     let t = TmpDir::new();
-    t.write("a.chz", "fn empty[T]() -> List[T]:\n    return []\n");
+    t.write("a.chz", "fn empty[T]() -> List[T] {\n    return []\n}\n");
     let entry = t.write(
         "main.chz",
-        "import empty from a\nfn main():\n    xs: List[int] = empty()\n    print(xs.len())\n",
+        "import empty from a\nfn main() {\n    xs: List[int] = empty()\n    print(xs.len())\n}\n",
     );
     let errs = errors_or_empty(&entry);
     assert!(
@@ -1078,13 +1087,13 @@ fn annotation_does_not_override_explicit_or_args() {
     // (a) turbofish, no annotation — still works.
     let tf = t.write(
             "tf.chz",
-            "import H from a\nfn main():\n    h := H[int]([], fn(x: int, y: int): x < y)\n    print(h.len())\n",
+            "import H from a\nfn main() {\n    h := H[int]([], fn(x: int, y: int): x < y)\n    print(h.len())\n}\n",
         );
     assert!(check_entry(&tf).is_ok(), "turbofish: {:?}", errors(&tf));
     // (b) annotated closure params, no annotation — still works.
     let ann = t.write(
             "ann.chz",
-            "import H from a\nfn main():\n    h := H([], fn(x: int, y: int): x < y)\n    print(h.len())\n",
+            "import H from a\nfn main() {\n    h := H([], fn(x: int, y: int): x < y)\n    print(h.len())\n}\n",
         );
     assert!(
         check_entry(&ann).is_ok(),
@@ -1095,7 +1104,7 @@ fn annotation_does_not_override_explicit_or_args() {
     // type error (the seed only fills params left FREE by args; it must not override a pinned T).
     let bad = t.write(
             "bad.chz",
-            "import H from a\nfn main():\n    h: H[str] = H([1], fn(x, y): x < y)\n    print(h.len())\n",
+            "import H from a\nfn main() {\n    h: H[str] = H([1], fn(x, y): x < y)\n    print(h.len())\n}\n",
         );
     assert!(
         check_entry(&bad).is_err(),
@@ -1113,7 +1122,7 @@ fn annotation_pins_generic_ctor_in_if_else_branches() {
     t.write("a.chz", HEAP_MOD);
     let e1 = t.write(
             "e1.chz",
-            "import H from a\nfn main():\n    r := true\n    h: H[int] = if r: H([], fn(x, y): x > y) else: H([], fn(x, y): x < y)\n    print(h.len())\n",
+            "import H from a\nfn main() {\n    r := true\n    h: H[int] = if r: H([], fn(x, y): x > y) else: H([], fn(x, y): x < y)\n    print(h.len())\n}\n",
         );
     assert!(
         check_entry(&e1).is_ok(),
@@ -1123,7 +1132,7 @@ fn annotation_pins_generic_ctor_in_if_else_branches() {
     // Swapping the branches must behave identically (no order dependence).
     let e2 = t.write(
             "e2.chz",
-            "import H from a\nfn main():\n    r := true\n    h: H[int] = if r: H([], fn(x, y): x < y) else: H([], fn(x, y): x > y)\n    print(h.len())\n",
+            "import H from a\nfn main() {\n    r := true\n    h: H[int] = if r: H([], fn(x, y): x < y) else: H([], fn(x, y): x > y)\n    print(h.len())\n}\n",
         );
     assert!(
         check_entry(&e2).is_ok(),
@@ -1140,7 +1149,7 @@ fn annotation_pins_generic_ctor_in_match_arms() {
     t.write("a.chz", HEAP_MOD);
     let e = t.write(
             "m.chz",
-            "import H from a\nfn main():\n    k := 1\n    h: H[int] = match k:\n        0: H([], fn(x, y): x > y)\n        _: H([], fn(x, y): x < y)\n    print(h.len())\n",
+            "import H from a\nfn main() {\n    k := 1\n    h: H[int] = match k {\n        0: H([], fn(x, y): x > y)\n        _: H([], fn(x, y): x < y)\n    }\n    print(h.len())\n}\n",
         );
     assert!(
         check_entry(&e).is_ok(),

@@ -9,13 +9,16 @@ use std::process::Command;
 const PROGRAM: &str = r#"import std.time
 import std.os
 import Executor from std.concurrency.executor
-fn spin():
+fn spin() {
     i := 0
-    while i < 400000000:
+    while i < 400000000 {
         i = i + 1
-fn exiter():
+    }
+}
+fn exiter() {
     time.sleep_ms(100)
     os.exit(3)
+}
 ex := Executor.new(1)
 ex.submit(fn(_): spin())
 ex2 := Executor.new(1)

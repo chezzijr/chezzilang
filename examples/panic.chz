@@ -6,33 +6,40 @@
 # as a comment here — running it would kill this golden. Every case below is recoverable.
 
 # `defer` targets a user fn/method (built-ins like `print` are wrapped), so wrap `print`.
-fn log(msg: str):
+fn log(msg: str) {
     print(msg)
+}
 
 # A fn that cleans up on its way out, then panics: the defer runs during the unwind.
-fn risky():
+fn risky() {
     defer log("cleanup ran")
     panic("kaboom")
+}
 
-fn main():
+fn main() {
     # Caught by `recover:` → an error whose `.error()` is the panic string.
-    a: None!Error = recover:
+    a: None!Error = recover {
         panic("boom")
-    match a:
+    }
+    match a {
         ?_: print("ok")
         !e: print("recovered: {e.error()}")
+    }
 
     # The defer fires as the panic unwinds, before the boundary regains control.
     # `recover:` over a VOID call yields `None!Error`, so the `?v` arm binds `_`: None has no
     # value form, and binding it (`?v` + `{v}`) is a type error.
-    b := recover:
+    b := recover {
         risky()
-    match b:
+    }
+    match b {
         ?_: print("ok")
         !e: print("recovered: {e.error()}")
+    }
 
     # `panic` is bottom-typed, so it type-checks in value position: the if-expression takes the
     # int branch's type and the panic branch is unreachable here (cond is true).
     x := if true: 1 else: panic("unreachable")
     print("x = {x}")
+}
 main()

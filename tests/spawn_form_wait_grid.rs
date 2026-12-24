@@ -195,7 +195,7 @@ fn spawn_lines(op: &WaitOp, form: Form, pad: &str) -> String {
     match form {
         Form::Native => format!("{pad}spawn {}\n", op.call),
         Form::Func => format!("{pad}spawn w({})\n", op.arg),
-        Form::Block => format!("{pad}spawn:\n{pad}    {}\n", op.call),
+        Form::Block => format!("{pad}spawn {{\n{pad}    {}\n{pad}}}\n", op.call),
     }
 }
 
@@ -203,30 +203,32 @@ fn program(op: &WaitOp, form: Form, outcome: Outcome) -> String {
     let mut s = String::from(
         "import std.time\nimport std.concurrency\nimport RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport std.net\n",
     );
-    s += "fn slow(x: int) -> int:\n    time.sleep_ms(30)\n    return x + 1\n";
-    s += "fn boom():\n    time.sleep_ms(30)\n    panic(\"boom\")\n";
-    s += &format!("fn w({}):\n    {}\n", op.param, op.call);
+    s += "fn slow(x: int) -> int {\n    time.sleep_ms(30)\n    return x + 1\n}\n";
+    s += "fn boom() {\n    time.sleep_ms(30)\n    panic(\"boom\")\n}\n";
+    s += &format!("fn w({}) {{\n    {}\n}}\n", op.param, op.call);
     if outcome == Outcome::Cut {
-        s += &format!("fn job({}):\n    parallel:\n", op.param);
+        s += &format!("fn job({}) {{\n    parallel {{\n", op.param);
         s += &spawn_lines(op, form, "        ");
+        s += "    }\n}\n";
     }
-    s += "fn main() -> None!:\n";
+    s += "fn main() -> None! {\n";
     for line in op.setup {
         s += &format!("    {line}\n");
     }
     match outcome {
         Outcome::Done => {
-            s += "    parallel:\n";
+            s += "    parallel {\n";
             s += &spawn_lines(op, form, "        ");
             for line in op.driver {
                 s += &format!("        {line}\n");
             }
+            s += "    }\n";
             s += "    print(\"end\")\n";
         }
         Outcome::Sibling => {
-            s += "    parallel:\n";
+            s += "    parallel {\n";
             s += &spawn_lines(op, form, "        ");
-            s += "        spawn boom()\n";
+            s += "        spawn boom()\n    }\n";
             s += "    print(\"end\")\n";
         }
         Outcome::Cut => {
@@ -235,7 +237,7 @@ fn program(op: &WaitOp, form: Form, outcome: Outcome) -> String {
             s += "    time.sleep_ms(40)\n    ex2.cancel()\n    print(\"cut\")\n";
         }
     }
-    s += "r := main()\n";
+    s += "}\nr := main()\n";
     s
 }
 
@@ -300,7 +302,7 @@ fn grid_cut_by_cancel() {
 /// `ex.submit(fn(_): ch.recv())` (a native METHOD value) is not expressible: the checker rejects it.
 #[test]
 fn fn_value_heads_complete() {
-    let src = "import std.time\nimport Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): time.now_ms())\n    ex.shutdown()\n    f := time.sleep_ms\n    fs := [time.sleep_ms]\n    parallel:\n        spawn f(20)\n        spawn fs[0](20)\n    print(\"end\")\nmain()\n";
+    let src = "import std.time\nimport Executor from std.concurrency.executor\nfn main() {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): time.now_ms())\n    ex.shutdown()\n    f := time.sleep_ms\n    fs := [time.sleep_ms]\n    parallel {\n        spawn f(20)\n        spawn fs[0](20)\n    }\n    print(\"end\")\n}\nmain()\n";
     let mut bad = Vec::new();
     for t in ["1", "2", "0"] {
         for seed in [None, Some(1), Some(2)] {

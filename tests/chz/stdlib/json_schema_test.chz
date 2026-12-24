@@ -9,85 +9,104 @@ import Schema as Codec, Decoder, Encoder, rename from std.codec
 
 # ----- the four kinds of `Schema` type -----------------------------------------------------------
 
-struct User(Codec):
+struct User(Codec) {
     @rename("userId")
     id: int
     name: str = "anon"
+}
 
-enum Event(codec.Schema):
+enum Event(codec.Schema) {
     Started
     @rename("halt")
     Stopped(int)
+}
 
-struct Node(Codec):
+struct Node(Codec) {
     @rename("val")
     v: int
     kids: List[Node] = []
     next: Node? = None
+}
 
 # A hand-written pair; `read` waits on a channel, so its frame parks inside the decode.
-struct Pair(Codec):
+struct Pair(Codec) {
     a: int
     b: int
 
-    fn read(decoder: Decoder) -> Pair!:
+    fn read(decoder: Decoder) -> Pair! {
         first := decoder.elem(0, 2)?.int()?
         ch: Channel[int] = Channel[int]()
-        spawn:
+        spawn {
             ch.send(first)
-        a := ch.recv() else:
+        }
+        a := ch.recv() else {
             return !"closed"
+        }
         return ?Pair(a, decoder.elem(1, 2)?.int()?)
+    }
 
-    fn write(self, encoder: Encoder):
+    fn write(self, encoder: Encoder) {
         encoder.out.begin_list()
         encoder.out.int(self.a)
         encoder.out.int(self.b)
         encoder.out.end_list()
+    }
+}
 
 # ----- the places --------------------------------------------------------------------------------
 
-struct UserIn:
+struct UserIn {
     n: int
     x: User
     last: str
+}
 
-struct EventIn:
+struct EventIn {
     n: int
     x: Event
     last: str
+}
 
-struct NodeIn:
+struct NodeIn {
     n: int
     x: Node
     last: str
+}
 
-struct PairIn:
+struct PairIn {
     n: int
     x: Pair
     last: str
+}
 
-fn err_of[T](r: T!) -> str:
-    match r:
-        ?_: return "ok"
-        !e: return e.error()
+fn err_of[T](r: T!) -> str {
+    match r {
+        ?_ { return "ok" }
+        !e { return e.error() }
+    }
+}
 
-fn fault_of(r: str!) -> str:
-    match r:
-        ?_: return "no fault"
-        !e: return e.error()
+fn fault_of(r: str!) -> str {
+    match r {
+        ?_ { return "no fault" }
+        !e { return e.error() }
+    }
+}
 
 # `text` decodes to `v` through the call and through the function value, and `v` encodes to `text`.
-fn same[T: Eq](direct: T!, decode: fn(str) -> T!, v: T, text: str):
+fn same[T: Eq](direct: T!, decode: fn(str) -> T!, v: T, text: str) {
     assert json.encode(v) == text
-    a := direct else e:
+    a := direct else e {
         panic(text + ": " + e.error())
+    }
     assert a == v
-    b := decode(text) else e:
+    b := decode(text) else e {
         panic(text + ": " + e.error())
+    }
     assert b == v
+}
 
-test fn a_derived_struct_at_every_place():
+test fn a_derived_struct_at_every_place() {
     v := User(1, "ann")
     s := r"""{"userId":1,"name":"ann"}"""
     f := r"""{"n":3,"x":""" + s + r""","last":"z"}"""
@@ -98,8 +117,9 @@ test fn a_derived_struct_at_every_place():
     same(json.decode[List[User]](l), json.decode[List[User]], [v, v], l)
     same(json.decode[Map[str, User]](m), json.decode[Map[str, User]], {"k": v, "j": v}, m)
     same(json.decode[User?](s), json.decode[User?], ?v, s)
+}
 
-test fn an_enum_at_every_place():
+test fn an_enum_at_every_place() {
     v := Event.Stopped(4)
     s := r"""{"halt":4}"""
     f := r"""{"n":3,"x":""" + s + r""","last":"z"}"""
@@ -112,8 +132,9 @@ test fn an_enum_at_every_place():
         json.decode[Map[str, Event]](m), json.decode[Map[str, Event]], {"k": v, "j": Event.Started}, m
     )
     same(json.decode[Event?](s), json.decode[Event?], ?v, s)
+}
 
-test fn a_recursive_struct_at_every_place():
+test fn a_recursive_struct_at_every_place() {
     v := Node(1, [Node(2)], ?Node(3))
     s := r"""{"val":1,"kids":[{"val":2,"kids":[],"next":null}],"next":{"val":3,"kids":[],"next":null}}"""
     f := r"""{"n":3,"x":""" + s + r""","last":"z"}"""
@@ -124,8 +145,9 @@ test fn a_recursive_struct_at_every_place():
     same(json.decode[List[Node]](l), json.decode[List[Node]], [v, v], l)
     same(json.decode[Map[str, Node]](m), json.decode[Map[str, Node]], {"k": v}, m)
     same(json.decode[Node?](s), json.decode[Node?], ?v, s)
+}
 
-test fn a_hand_written_pair_at_every_place():
+test fn a_hand_written_pair_at_every_place() {
     v := Pair(1, 2)
     s := "[1,2]"
     f := r"""{"n":3,"x":[1,2],"last":"z"}"""
@@ -136,38 +158,45 @@ test fn a_hand_written_pair_at_every_place():
     same(json.decode[List[Pair]](l), json.decode[List[Pair]], [v, v], l)
     same(json.decode[Map[str, Pair]](m), json.decode[Map[str, Pair]], {"k": v, "j": v}, m)
     same(json.decode[Pair?](s), json.decode[Pair?], ?v, s)
+}
 
 # ----- more places -------------------------------------------------------------------------------
 
-struct Deep:
+struct Deep {
     users: List[User?]
     pair: (Pair, Event)
     by: Map[str, List[User]] = {}
     lead: User? = None
+}
 
-test fn mixed_nesting_goes_both_ways():
+test fn mixed_nesting_goes_both_ways() {
     v := Deep([?User(1, "a"), None], (Pair(1, 2), Event.Started), {"t": [User(2, "b")]}, ?User(3, "c"))
     s := r"""{"users":[{"userId":1,"name":"a"},null],"pair":[[1,2],"Started"],"by":{"t":[{"userId":2,"name":"b"}]},"lead":{"userId":3,"name":"c"}}"""
     same(json.decode[Deep](s), json.decode[Deep], v, s)
+}
 
-test fn a_null_or_missing_optional_is_none():
+test fn a_null_or_missing_optional_is_none() {
     none: User? = None
     same(json.decode[User?]("null"), json.decode[User?], none, "null")
-    d := json.decode[Deep](r"""{"users":[],"pair":[[1,2],"Started"]}""") else:
+    d := json.decode[Deep](r"""{"users":[],"pair":[[1,2],"Started"]}""") else {
         panic("missing optional")
+    }
     assert d.lead == None
-    u := json.decode[User](r"""{"userId":5}""") else:
+    u := json.decode[User](r"""{"userId":5}""") else {
         panic("missing default")
+    }
     assert u == User(5, "anon")
+}
 
-test fn a_json_tree_beside_a_schema_value():
+test fn a_json_tree_beside_a_schema_value() {
     assert json.encode([json.Json.Arr([json.Json.Int(1)])]) == "[[1]]"
     mixed := {"a": User(1, "x")}
     assert json.encode((json.Json.Null, mixed, 2)) == r"""[null,{"a":{"userId":1,"name":"x"}},2]"""
+}
 
 # ----- error paths -------------------------------------------------------------------------------
 
-test fn an_error_names_the_whole_path():
+test fn an_error_names_the_whole_path() {
     one := r"""{"userId":1}"""
     bad := r"""{"userId":"x"}"""
     want := "expected int, found string at $"
@@ -182,166 +211,209 @@ test fn an_error_names_the_whole_path():
     assert err_of(json.decode[NodeIn](r"""{"n":1,"x":""" + tree + r""","last":""}""")) == "expected int, found null at $.x.kids[1].val"
     # A missing key of the plain struct is still the walk's own error.
     assert err_of(json.decode[UserIn](r"""{"n":1}""")) == "decode: missing key 'x' at $"
+}
 
-test fn an_error_ends_the_decode_and_the_next_one_works():
-    for _ in 0..50:
+test fn an_error_ends_the_decode_and_the_next_one_works() {
+    for _ in 0..50 {
         assert err_of(json.decode[List[User]]("[{{}},{{}}]")) == "missing key 'userId' at $[0]"
         assert json.decode[List[User]]("[]") == ?[]
+    }
+}
 
 # ----- identity, not spelling --------------------------------------------------------------------
 
-protocol Schema:
+protocol Schema {
     fn to_json(self) -> str
+}
 
-struct Fake(Schema):
+struct Fake(Schema) {
     id: int
 
-    fn to_json(self) -> str:
+    fn to_json(self) -> str {
         return "wrong"
+    }
 
-    fn read(n: int) -> int:
+    fn read(n: int) -> int {
         return n
+    }
+}
 
-test fn a_protocol_of_ones_own_named_schema_changes_nothing():
+test fn a_protocol_of_ones_own_named_schema_changes_nothing() {
     same(json.decode[Fake](r"""{"id":1}"""), json.decode[Fake], Fake(1), r"""{"id":1}""")
     assert err_of(json.decode[Fake](r"""{"id":"x"}""")) == "decode: expected int at $.id, found string"
+}
 
 # ----- one set of scalar rules -------------------------------------------------------------------
 
-struct PlainInt:
+struct PlainInt {
     x: int
+}
 
-struct SchemaInt(Codec):
+struct SchemaInt(Codec) {
     x: int
+}
 
-struct PlainFloat:
+struct PlainFloat {
     x: float
+}
 
-struct SchemaFloat(Codec):
+struct SchemaFloat(Codec) {
     x: float
+}
 
-test fn plain_and_schema_targets_take_the_same_scalars():
-    for text in ["1", "1.0", "1.5", "\"1\"", "null", "-0", "1e19", "9223372036854775807"]:
+test fn plain_and_schema_targets_take_the_same_scalars() {
+    for text in ["1", "1.0", "1.5", "\"1\"", "null", "-0", "1e19", "9223372036854775807"] {
         doc := r"""{"x":""" + text + "}}"
         ints := (json.decode[PlainInt](doc), json.decode[SchemaInt](doc))
-        match ints:
-            (?a, ?b): assert a.x == b.x
-            (!_, !_): pass
+        match ints {
+            (?a, ?b) { assert a.x == b.x }
+            (!_, !_) {}
             _: panic("int from " + text)
+        }
         floats := (json.decode[PlainFloat](doc), json.decode[SchemaFloat](doc))
-        match floats:
-            (?a, ?b): assert a.x == b.x
-            (!_, !_): pass
+        match floats {
+            (?a, ?b) { assert a.x == b.x }
+            (!_, !_) {}
             _: panic("float from " + text)
+        }
+    }
+}
 
 # ----- faults ------------------------------------------------------------------------------------
 
-struct Holder:
+struct Holder {
     node: Node
+}
 
-test fn a_value_cycle_is_a_recoverable_fault():
+test fn a_value_cycle_is_a_recoverable_fault() {
     n := Node(1)
     n.kids.push(n)
-    for _ in 0..3:
+    for _ in 0..3 {
         assert fault_of(recover: json.encode(n)).contains("depth")
         assert fault_of(recover: json.encode([Holder(n)])).contains("depth")
+    }
     assert json.encode(Node(1)) == r"""{"val":1,"kids":[],"next":null}"""
+}
 
-struct Panics(Codec):
+struct Panics(Codec) {
     x: int
 
-    fn read(decoder: Decoder) -> Panics!:
+    fn read(decoder: Decoder) -> Panics! {
         panic("read fault")
+    }
 
-    fn write(self, encoder: Encoder):
+    fn write(self, encoder: Encoder) {
         panic("write fault")
+    }
+}
 
-test fn a_fault_in_read_or_write_is_a_fault():
+test fn a_fault_in_read_or_write_is_a_fault() {
     r := recover: err_of(json.decode[List[Panics]]("[1]"))
     assert fault_of(r) == "read fault"
     assert fault_of(recover: json.encode([Panics(1)])) == "write fault"
+}
 
-test fn a_part_that_cannot_be_encoded_wins_over_a_schema_value():
+test fn a_part_that_cannot_be_encoded_wins_over_a_schema_value() {
     f := fn(x: int) -> int: x
     message := fault_of(recover: json.encode((Panics(1), f)))
     assert message.contains("json.encode: cannot encode")
+}
 
 # ----- `read` that decodes ------------------------------------------------------------------------
 
-struct Wrapped(Codec):
+struct Wrapped(Codec) {
     inner: User
 
-    fn read(decoder: Decoder) -> Wrapped!:
+    fn read(decoder: Decoder) -> Wrapped! {
         return ?Wrapped(json.decode[User](decoder.str()?)?)
+    }
 
-    fn write(self, encoder: Encoder):
+    fn write(self, encoder: Encoder) {
         encoder.out.str(json.encode(self.inner))
+    }
+}
 
-test fn a_read_may_decode_and_a_write_may_encode():
+test fn a_read_may_decode_and_a_write_may_encode() {
     s := r"""["{\"userId\":1,\"name\":\"a\"}"]"""
     same(json.decode[List[Wrapped]](s), json.decode[List[Wrapped]], [Wrapped(User(1, "a"))], s)
+}
 
 # ----- a node costs nothing for the keys above it ------------------------------------------------
 
-test fn a_long_key_is_not_copied_for_each_value_under_it():
+test fn a_long_key_is_not_copied_for_each_value_under_it() {
     key := "k".repeat(1000000)
     items := ",".join([r"""{"userId":1}""" for _ in 0..20000])
     doc := "{{\"" + key + "\":[" + items + "]}}"
     t := time.monotonic()
-    m := json.decode[Map[str, List[User]]](doc) else e:
+    m := json.decode[Map[str, List[User]]](doc) else e {
         panic(e.error())
+    }
     d := time.monotonic() - t
     assert m[key].len() == 20000
     # A copy per value is 20 GB: 19 s here, against 0.1 s.
     assert d < 8.0
     bad := doc.replace("1}}]", "\"x\"}}]")
     assert err_of(json.decode[Map[str, List[User]]](bad)) == "expected int, found string at $." + key + "[19999].userId"
+}
 
-struct ByHand(Codec):
+struct ByHand(Codec) {
     place: str
 
-    fn read(decoder: Decoder) -> ByHand!:
-        if decoder.src.kind() == "null":
+    fn read(decoder: Decoder) -> ByHand! {
+        if decoder.src.kind() == "null" {
             return !decoder.fail("no null")
+        }
         return ?ByHand(decoder.path())
+    }
 
-    fn write(self, encoder: Encoder):
+    fn write(self, encoder: Encoder) {
         encoder.out.str(self.place)
+    }
+}
 
-struct Hands:
+struct Hands {
     one: ByHand
     more: Map[str, (int, ByHand)]
+}
 
-test fn a_hand_written_read_sees_the_whole_path():
+test fn a_hand_written_read_sees_the_whole_path() {
     assert json.decode[ByHand]("1") == ?ByHand("$")
     assert json.decode[List[ByHand?]]("[1,null,2]") == ?[?ByHand("$[0]"), None, ?ByHand("$[2]")]
     got := json.decode[Hands](r"""{"one":1,"more":{"é.k":[7,8]}}""")
     assert got == ?Hands(ByHand("$.one"), {"é.k": (7, ByHand("$.more.é.k[1]"))})
     assert err_of(json.decode[Map[str, (int, ByHand)]](r"""{"a":[1,null]}""")) == "no null at $.a[1]"
+}
 
 # ----- one nesting cap ------------------------------------------------------------------------------
 
-struct Wrap:
+struct Wrap {
     inner: Wrap? = None
     node: Node? = None
+}
 
-fn wrapped(plain: int, schema: int) -> Wrap:
+fn wrapped(plain: int, schema: int) -> Wrap {
     node := Node(0)
-    for _ in 1..schema:
+    for _ in 1..schema {
         node = Node(0, [], ?node)
+    }
     w := Wrap(None, ?node)
-    for _ in 1..plain:
+    for _ in 1..plain {
         w = Wrap(?w)
+    }
     return w
+}
 
-test fn the_nesting_cap_counts_the_plain_part_and_the_schema_part():
+test fn the_nesting_cap_counts_the_plain_part_and_the_schema_part() {
     # A `Node`'s empty `kids` list is one level deeper than its object.
     text := json.encode(wrapped(1000, 999))
     assert err_of(json.parse(text)) == "ok"
-    for plain, schema in [(1000, 1000), (1500, 1500), (1, 2000)]:
-        message := match recover: json.encode(wrapped(plain, schema)):
+    for plain, schema in [(1000, 1000), (1500, 1500), (1, 2000)] {
+        message := match recover: json.encode(wrapped(plain, schema)) {
             ?_: "no fault"
             !e: e.error()
+        }
         assert message == "json.encode: exceeded max depth"
+    }
     # Brackets inside a string are no nesting.
     assert json.encode([User(1, "[\"{{[".repeat(3000))]).len() > 9000
+}

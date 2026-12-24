@@ -17,45 +17,55 @@ import std.net
 import std.time
 
 # Demo 1: accept(timeout_ms) with NO client connecting → the accept times out.
-fn accept_demo(listener: net.Listener):
-    match listener.accept(?100):
+fn accept_demo(listener: net.Listener) {
+    match listener.accept(?100) {
         ?_: print("accept: unexpectedly accepted")
         !e: print("accept: " + e.error())
+    }
     listener.close()
+}
 
 # Demo 2: the server accepts but never writes; the client's read(n, timeout_ms) times out.
-fn read_server(listener: net.Listener) -> int!:
+fn read_server(listener: net.Listener) -> int! {
     conn := listener.accept()?
     time.sleep_ms(400)   # outlast the client's read deadline, then hang up
     conn.close()
     listener.close()
     return ?0
+}
 
-fn read_client(addr: str) -> int!:
+fn read_client(addr: str) -> int! {
     sock := net.connect(addr)?
-    match sock.read(64, ?100):
+    match sock.read(64, ?100) {
         ?s: print("read: unexpectedly got " + s)
         !e: print("read: " + e.error())
+    }
     sock.close()
     return ?0
+}
 
-fn run() -> int!:
+fn run() -> int! {
     # Demo 1 — a lone listener, no client.
     lonely := net.listen("127.0.0.1:0")?
-    parallel:
+    parallel {
         spawn accept_demo(lonely)
+    }
 
     # Demo 2 — a server that accepts then stalls past the client's read timeout.
     server := net.listen("127.0.0.1:0")?
     addr := server.addr()?
-    parallel:
+    parallel {
         spawn read_server(server)
         spawn read_client(addr)
+    }
     return ?0
+}
 
-fn main():
-    match run():
+fn main() {
+    match run() {
         ?_: print("done")
         !e: print("error: " + e.error())
+    }
+}
 
 main()

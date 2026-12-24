@@ -27,38 +27,45 @@ const PRELUDE: &str = "import std.time
 import Shared from std.concurrency
 import Executor from std.concurrency.executor
 
-fn feed(c: Channel[int]):
+fn feed(c: Channel[int]) {
     time.sleep_ms(50)
     c.send(1)
+}
 
-fn drain(c: Channel[int]):
+fn drain(c: Channel[int]) {
     time.sleep_ms(50)
     _ := c.recv()
+}
 
-fn started(g: Channel[int]) -> int:
+fn started(g: Channel[int]) -> int {
     g.send(1)
     return 0
+}
 
-fn take(c: Channel[int]) -> int:
+fn take(c: Channel[int]) -> int {
     v := c.recv() else: panic(\"c closed\")
     return v
+}
 
-fn hold(s: Shared[int], c: Channel[int], g: Channel[int]):
+fn hold(s: Shared[int], c: Channel[int], g: Channel[int]) {
     s.update(fn(x: int) -> int: x + started(g) + take(c))
+}
 
-fn blockr(c: Channel[int]):
+fn blockr(c: Channel[int]) {
     _ := c.recv()
+}
 
-fn noop():
-    pass
+fn noop() {}
 
-fn runner(c: Channel[int], s: Shared[int], g: Channel[int]):
+fn runner(c: Channel[int], s: Shared[int], g: Channel[int]) {
     v := op(c, s, g)
     print(\"r {v}\")
+}
 
-fn runner_cb(c: Channel[int], s: Shared[int], g: Channel[int]):
+fn runner_cb(c: Channel[int], s: Shared[int], g: Channel[int]) {
     ys := [0].map(fn(i: int) -> int: op(c, s, g))
     print(\"r {ys[0]}\")
+}
 
 ";
 
@@ -71,11 +78,11 @@ fn op_body(op: &str) -> (&'static str, &'static str) {
         ),
         "send" => ("    c.send(1)\n    c.send(2)\n    return 0\n", "drain"),
         "wait" => (
-            "    wait:\n        r := c.recv():\n            v := r else: panic(\"c closed\")\n            return v\n    return 0\n",
+            "    wait {\n        r := c.recv() {\n            v := r else: panic(\"c closed\")\n            return v\n        }\n    }\n    return 0\n",
             "feed",
         ),
         "wait_timer" => (
-            "    t := time.timer(150)\n    wait:\n        r := c.recv():\n            v := r else: panic(\"c closed\")\n            return v\n        _ := t.recv():\n            return 9\n    return 0\n",
+            "    t := time.timer(150)\n    wait {\n        r := c.recv() {\n            v := r else: panic(\"c closed\")\n            return v\n        }\n        _ := t.recv() {\n            return 9\n        }\n    }\n    return 0\n",
             "feed",
         ),
         "guard" => (
@@ -87,7 +94,7 @@ fn op_body(op: &str) -> (&'static str, &'static str) {
             "feed",
         ),
         "nursery" => (
-            "    parallel:\n        spawn blockr(c)\n    return 0\n",
+            "    parallel {\n        spawn blockr(c)\n    }\n    return 0\n",
             "feed",
         ),
         other => panic!("no op {other}"),
@@ -99,17 +106,17 @@ fn ctx_lines(ctx: &str) -> &'static str {
     match ctx {
         "main" => "    v := op(c, s, g)\n    print(\"r {v}\")\n",
         "body" => {
-            "    parallel:\n        spawn noop()\n        v := op(c, s, g)\n        print(\"r {v}\")\n"
+            "    parallel {\n        spawn noop()\n        v := op(c, s, g)\n        print(\"r {v}\")\n    }\n"
         }
-        "task" => "    parallel:\n        spawn runner(c, s, g)\n",
-        "task_cb" => "    parallel:\n        spawn runner_cb(c, s, g)\n",
+        "task" => "    parallel {\n        spawn runner(c, s, g)\n    }\n",
+        "task_cb" => "    parallel {\n        spawn runner_cb(c, s, g)\n    }\n",
         "job" => {
-            "    jx := Executor.new(1)\n    t := jx.submit(fn(_) -> int: op(c, s, g))\n    match t.get():\n        ?v: print(\"r {v}\")\n        !e: print(\"e {e.error()}\")\n"
+            "    jx := Executor.new(1)\n    t := jx.submit(fn(_) -> int: op(c, s, g))\n    match t.get() {\n        ?v: print(\"r {v}\")\n        !e: print(\"e {e.error()}\")\n    }\n"
         }
         "main_cb" => {
             "    ys := [0].map(fn(i: int) -> int: op(c, s, g))\n    print(\"r {ys[0]}\")\n"
         }
-        "main_defer" => "    defer:\n        v := op(c, s, g)\n        print(\"r {v}\")\n",
+        "main_defer" => "    defer {\n        v := op(c, s, g)\n        print(\"r {v}\")\n    }\n",
         other => panic!("no context {other}"),
     }
 }
@@ -117,7 +124,7 @@ fn ctx_lines(ctx: &str) -> &'static str {
 fn program(op: &str, ctx: &str, live: bool) -> String {
     let (body, feeder) = op_body(op);
     let mut p = format!(
-        "{PRELUDE}fn op(c: Channel[int], s: Shared[int], g: Channel[int]) -> int:\n{body}\nfn main():\n    c := Channel[int](1)\n    s := Shared(0)\n    g := Channel[int](1)\n    fx := Executor.new(1)\n    hx := Executor.new(1)\n"
+        "{PRELUDE}fn op(c: Channel[int], s: Shared[int], g: Channel[int]) -> int {{\n{body}\n}}\nfn main() {{\n    c := Channel[int](1)\n    s := Shared(0)\n    g := Channel[int](1)\n    fx := Executor.new(1)\n    hx := Executor.new(1)\n"
     );
     if op == "guard" {
         p.push_str("    _ := hx.submit(fn(_): hold(s, c, g))\n");
@@ -126,7 +133,7 @@ fn program(op: &str, ctx: &str, live: bool) -> String {
         p.push_str(&format!("    _ := fx.submit(fn(_): {feeder}(c))\n"));
     }
     p.push_str(ctx_lines(ctx));
-    p.push_str("main()\nprint(\"end\")\n");
+    p.push_str("}\nmain()\nprint(\"end\")\n");
     p
 }
 

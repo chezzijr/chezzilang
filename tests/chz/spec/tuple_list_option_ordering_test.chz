@@ -4,52 +4,64 @@
 import Comparable, Eq from std.cmp
 import std.cmp
 
-struct P(Comparable, Eq):
+struct P(Comparable, Eq) {
     n: int
-    fn compare(self, other: P) -> int:
+    fn compare(self, other: P) -> int {
         return self.n - other.n
-    fn eq(self, other: P) -> bool:
+    }
+    fn eq(self, other: P) -> bool {
         return self.n == other.n
+    }
+}
 
-fn key(s: str) -> (int, str):
+fn key(s: str) -> (int, str) {
     return (s.len(), s)
+}
 
-fn c[T: Comparable](a: T, b: T) -> int:
+fn c[T: Comparable](a: T, b: T) -> int {
     return a.compare(b)
+}
 
-test fn tuple_less_than():
+test fn tuple_less_than() {
     assert (1, 2) < (1, 3)
     assert not ((2, 0) < (1, 9))
+}
 
-test fn sort_list_of_tuples():
+test fn sort_list_of_tuples() {
     xs := [(2, "b"), (1, "z")]
     xs.sort()
     assert xs == [(1, "z"), (2, "b")]
+}
 
-test fn list_less_than():
+test fn list_less_than() {
     assert [1, 2] < [1, 3]
     assert [1] < [1, 0]
+}
 
-test fn min_max_of_tuples():
+test fn min_max_of_tuples() {
     xs := [(2, 1), (1, 5)]
     assert (xs.min() ?? (0, 0)) == (1, 5)
     assert (xs.max() ?? (0, 0)) == (2, 1)
+}
 
-test fn sort_by_key_with_tuple_key():
+test fn sort_by_key_with_tuple_key() {
     xs := ["bb", "a", "ab", "c"]
     xs.sort_by_key(key)
     assert xs == ["a", "c", "ab", "bb"]
+}
 
-test fn cmp_module_on_tuples():
+test fn cmp_module_on_tuples() {
     assert cmp.max((1, 2), (1, 3)) == (1, 3)
     assert cmp.min((1, 2), (1, 3)) == (1, 2)
+}
 
-test fn sort_list_of_lists():
+test fn sort_list_of_lists() {
     xs := [[3], [1, 2], [1]]
     xs.sort()
     assert xs == [[1], [1, 2], [3]]
+}
 
-test fn all_four_operators():
+test fn all_four_operators() {
     assert (1, 2) <= (1, 2)
     assert not ((1, 2) < (1, 2))
     assert (1, 2) >= (1, 2)
@@ -59,43 +71,51 @@ test fn all_four_operators():
     assert (1, 2) <= (1, 3)
     assert not ((1, 3) <= (1, 2))
     assert not ((1, 2) >= (1, 3))
+}
 
-test fn struct_element_uses_its_compare():
+test fn struct_element_uses_its_compare() {
     assert (P(2), 0) > (P(1), 9)
     xs := [(P(3), 0), (P(1), 1), (P(2), 2)]
     xs.sort()
     assert xs[0].0.n == 1
     assert xs[1].0.n == 2
     assert xs[2].0.n == 3
+}
 
-test fn generic_compare_on_tuple():
+test fn generic_compare_on_tuple() {
     assert c((1, 2), (1, 3)) < 0
     assert c((1, 3), (1, 2)) > 0
     assert c((1, 2), (1, 2)) == 0
+}
 
 # DEC-015 / DEC-104 item 4: a tuple list sorts through the re-entrant path, so a `compare` that
 # grows the list being sorted must fault, not vanish.
 mut_xs := [(Mut(1), 0), (Mut(0), 1)]
 
-struct Mut(Comparable, Eq):
+struct Mut(Comparable, Eq) {
     n: int
-    fn compare(self, other: Mut) -> int:
+    fn compare(self, other: Mut) -> int {
         mut_xs.push((Mut(9), 9))
         return self.n - other.n
-    fn eq(self, other: Mut) -> bool:
+    }
+    fn eq(self, other: Mut) -> bool {
         return self.n == other.n
+    }
+}
 
-test fn sort_mutation_through_tuple_faults():
+test fn sort_mutation_through_tuple_faults() {
     r := recover: mut_xs.sort()
-    match r:
-        ?_: assert false, "tuple sort with a mutating compare did not fault"
-        !e: assert e.error().contains("modified during"), e.error()
+    match r {
+        ?_ { assert false, "tuple sort with a mutating compare did not fault" }
+        !e { assert e.error().contains("modified during"), e.error() }
+    }
+}
 
 # CPython 3.14.7: sorted([(1, 0.0), (1, -0.0)]) -> [(1, 0.0), (1, -0.0)]
 #                 min([(0, 0.0), (0, -0.0)])    -> (0, 0.0)
 #                 max([(0, 0.0), (0, -0.0)])    -> (0, 0.0)
 # DEC-144: +0.0 == -0.0 in every ordering, so a tuple's float element keeps input order.
-test fn float_zero_elements_use_float_order():
+test fn float_zero_elements_use_float_order() {
     xs := [(1, 0.0), (1, -0.0)]
     xs.sort()
     assert "{xs[0].1}" == "0.0"
@@ -105,13 +125,14 @@ test fn float_zero_elements_use_float_order():
     assert "{m.1}" == "0.0"
     n := zs.max() ?? (9, 9.0)
     assert "{n.1}" == "0.0"
+}
 
 # CPython 3.14.7: n=float('nan'); m=float('nan')
 #   (n,1)<(n,2) True   (n,1)<(m,2) False   (n,1)>(m,2) False   (n,1)<=(m,2) False
 #   [n]<=[n] True      [n]<=[m] False
 # An element is compared by identity first (one boxed NaN shared by both sides is "equal"); two
 # independently computed NaNs are unordered, so all four operators are false.
-test fn nan_elements_follow_cpython():
+test fn nan_elements_follow_cpython() {
     n := 0.0 / 0.0
     m := 0.0 / 0.0
     assert (n, 1) < (n, 2)
@@ -120,32 +141,41 @@ test fn nan_elements_follow_cpython():
     assert not ((n, 1) <= (m, 2))
     assert [n] <= [n]
     assert not ([n] <= [m])
+}
 
-test fn nested_containers_order():
+test fn nested_containers_order() {
     assert [(1, "a"), (1, "b")] < [(1, "a"), (2, "a")]
     assert [[1, 2], [1]] > [[1, 2], []]
+}
 
 # Ten list levels per call, so 1 200 calls nest 12 000 levels (past `MAX_STRUCTURAL_DEPTH`) and stay
 # under the call-depth cap.
-fn deep_lt[T: Comparable](a: T, b: T, k: int) -> bool:
-    if k == 0:
+fn deep_lt[T: Comparable](a: T, b: T, k: int) -> bool {
+    if k == 0 {
         return a < b
+    }
     return deep_lt([[[[[[[[[[a]]]]]]]]]], [[[[[[[[[[b]]]]]]]]]], k - 1)
+}
 
-fn deep_eq[T: Comparable](a: T, b: T, k: int) -> bool:
-    if k == 0:
+fn deep_eq[T: Comparable](a: T, b: T, k: int) -> bool {
+    if k == 0 {
         return a == b
+    }
     return deep_eq([[[[[[[[[[a]]]]]]]]]], [[[[[[[[[[b]]]]]]]]]], k - 1)
+}
 
-test fn a_too_deep_nested_list_order_faults_as_its_eq_does():
+test fn a_too_deep_nested_list_order_faults_as_its_eq_does() {
     # 9 990 levels fit the budget, for `<` as for `==`
     assert deep_lt(0, 1, 999)
     assert deep_eq(0, 0, 999)
     lt := recover: deep_lt(0, 1, 1200)
     eq := recover: deep_eq(0, 0, 1200)
-    match (lt, eq):
-        (!a, !b): assert a.error() == b.error(), a.error()
-        _: assert false, "a 12 000-deep `<` and `==` must both fault"
-    match lt:
-        ?_: pass
-        !e: assert e.error().contains("maximum structural depth"), e.error()
+    match (lt, eq) {
+        (!a, !b) { assert a.error() == b.error(), a.error() }
+        _ { assert false, "a 12 000-deep `<` and `==` must both fault" }
+    }
+    match lt {
+        ?_ {}
+        !e { assert e.error().contains("maximum structural depth"), e.error() }
+    }
+}

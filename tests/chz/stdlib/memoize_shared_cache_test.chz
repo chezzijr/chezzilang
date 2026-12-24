@@ -5,30 +5,37 @@
 
 import memoize1 from std.concurrency.sync
 
-fn double(x: int) -> int:
+fn double(x: int) -> int {
     return x * 2
+}
 
-fn _child_memo(m: fn(int) -> int, ch: Channel[str]):
+fn _child_memo(m: fn(int) -> int, ch: Channel[str]) {
     r := recover: m(21)
-    match r:
+    match r {
         ?v: ch.send("{v}")
         !e: ch.send(e.error())
+    }
+}
 
-test fn memoize_wrapper_called_in_spawned_task_returns_value():
+test fn memoize_wrapper_called_in_spawned_task_returns_value() {
     m := memoize1(double)
     ch := Channel[str](1)
-    parallel:
+    parallel {
         spawn _child_memo(m, ch)
+    }
     got := ch.recv() else: panic("ch closed")
     assert got == "42", got
+}
 
-fn listed(x: int) -> List[int]:
+fn listed(x: int) -> List[int] {
     return [x]
+}
 
 # The task holding the original wrapper gets the SAME object every call, as CPython
 # `functools.cache` (`f(1) is f(1)`): a mutation of the result shows on the next call (DEC-191).
-test fn memoize_owner_gets_the_same_object_every_call():
+test fn memoize_owner_gets_the_same_object_every_call() {
     m := memoize1(listed)
     a := m(1)
     a.push(9)
     assert m(1) == [1, 9], "{m(1)}"
+}

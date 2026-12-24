@@ -1,4 +1,5 @@
 MSG := "from-lib"
 
-fn who() -> str:
+fn who() -> str {
     return MSG
+}

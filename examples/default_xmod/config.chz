@@ -6,18 +6,23 @@ import std.math
 
 RETRIES := 3
 
-fn label() -> str:
+fn label() -> str {
     return "config"
+}
 
-fn connect(host: str, retries: int = RETRIES, tag: str = label()) -> str:
+fn connect(host: str, retries: int = RETRIES, tag: str = label()) -> str {
     return "{host} retries={retries} tag={tag}"
+}
 
-fn window(size: float = math.sqrt(16.0)) -> float:
+fn window(size: float = math.sqrt(16.0)) -> float {
     return size
+}
 
-struct Pool:
+struct Pool {
     name: str
     size: int = RETRIES * 2
 
-    fn describe(self, tag: str = label()) -> str:
+    fn describe(self, tag: str = label()) -> str {
         return "{self.name}/{self.size} tag={tag}"
+    }
+}

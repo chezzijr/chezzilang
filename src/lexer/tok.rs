@@ -13,7 +13,7 @@ pub struct Tok {
     pub start: u32,
     pub end: u32,
     /// The count of leading spaces of the physical line, set only on the first token of a line whose
-    /// leading whitespace is spaces only. The parser reads it through `open_layout`.
+    /// leading whitespace is spaces only.
     pub indent: Option<u32>,
     /// The first token of a line the LEXER joined onto the previous logical line as a method-chain
     /// continuation (`Lexer::chain_continues`). The parser refuses a `.` / `?.` that carries it as
@@ -24,7 +24,7 @@ pub struct Tok {
 }
 
 impl Tok {
-    /// A `Newline`, `Indent`, `Dedent` or `Eof` at char `at`: it has no text of its own.
+    /// A `Newline` or `Eof` at char `at`: it has no text of its own.
     pub fn layout(kind: Token, span: Span, at: u32) -> Tok {
         Tok {
             kind,
@@ -38,9 +38,6 @@ impl Tok {
 
     /// Whether the token is one that [`Tok::layout`] builds.
     pub fn is_layout(&self) -> bool {
-        matches!(
-            self.kind,
-            Token::Newline | Token::Indent | Token::Dedent | Token::Eof
-        )
+        matches!(self.kind, Token::Newline | Token::Eof)
     }
 }

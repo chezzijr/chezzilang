@@ -1,5 +1,6 @@
 # rule: enumDecl, variant
-enum Shape:
+enum Shape {
     Circle(int)
     Square(int)
     Point
+}

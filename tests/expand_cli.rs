@@ -45,12 +45,12 @@ fn an_expression_macro_reports_its_rendered_expansion() {
     let (out, err, ok) = expand(
         "import std.meta\n\
          @macro\n\
-         fn twice(e: std.meta.Expr) -> std.meta.Expr:\n    \
-             return @quote: $(e) + $(e)\n\
+         fn twice(e: std.meta.Expr) -> std.meta.Expr {\n    \
+             return @quote: $(e) + $(e)\n}\n\
          print(@twice(21))\n",
     );
     assert!(ok, "stderr: {err}");
-    assert_eq!(out.trim(), "5:7 @twice -> 21 + 21", "report: {out}");
+    assert_eq!(out.trim(), "6:7 @twice -> 21 + 21", "report: {out}");
 }
 
 #[test]
@@ -58,15 +58,15 @@ fn a_generated_member_reports_its_body() {
     let (out, err, ok) = expand(
         "import std.meta\n\
          import Item from std.meta\n\
-         protocol P:\n    \
+         protocol P {\n    \
              @generated_by(m)\n    \
-             fn shape() -> int\n\
-         struct S(P):\n    x: int\n\
+             fn shape() -> int\n}\n\
+         struct S(P) {\n    x: int\n}\n\
          @macro\n\
-         fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-             match item:\n        \
-                 Item.Struct(_):\n            return @quote: 7\n        \
-                 Item.Enum(_):\n            return std.meta.compile_error(\"struct only\", sig.span)\n",
+         fn m(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+             match item {\n        \
+                 Item.Struct(_) {\n            return @quote: 7\n        }\n        \
+                 Item.Enum(_) {\n            return std.meta.compile_error(\"struct only\", sig.span)\n        }\n    }\n}\n",
     );
     assert!(ok, "stderr: {err}");
     assert_eq!(
@@ -81,17 +81,17 @@ fn a_member_list_reports_one_line_per_spliced_member() {
     let (out, err, ok) = expand(
         "import std.meta\n\
          import Item from std.meta\n\
-         protocol P:\n    \
+         protocol P {\n    \
              @generated_by(m)\n    \
-             fn dump(self) -> str\n\
-         struct S(P):\n    x: int\n\
+             fn dump(self) -> str\n}\n\
+         struct S(P) {\n    x: int\n}\n\
          @macro\n\
-         fn m(sig: std.meta.Member, item: Item) -> List[std.meta.Member]:\n    \
-             return @quote:\n        \
-                 fn dump(self) -> str:\n            \
-                     return \"a\"\n        \
-                 fn dump_json(self) -> str:\n            \
-                     return \"b\"\n",
+         fn m(sig: std.meta.Member, item: Item) -> List[std.meta.Member] {\n    \
+             return @quote {\n        \
+                 fn dump(self) -> str {\n            \
+                     return \"a\"\n        }\n        \
+                 fn dump_json(self) -> str {\n            \
+                     return \"b\"\n        }\n    }\n}\n",
     );
     assert!(ok, "stderr: {err}");
     let lines: Vec<&str> = out.lines().collect();
@@ -128,32 +128,32 @@ fn expanding_the_same_file_twice_is_byte_identical() {
 fn quoted_code_prints_as_written_and_the_same_twice() {
     let src = "import std.meta\n\
                @macro\n\
-               fn m(e: std.meta.Expr) -> std.meta.Expr:\n    \
+               fn m(e: std.meta.Expr) -> std.meta.Expr {\n    \
                    t := std.meta.gensym(\"t\")\n    \
-                   return @quote: fn() -> int:\n        \
-                       for i in 0..2:\n            \
-                           print(i, \"\\n\", $(t))\n        \
-                       return 0\n\
+                   return @quote: fn() -> int {\n        \
+                       for i in 0..2 {\n            \
+                           print(i, \"\\n\", $(t))\n        }\n        \
+                       return 0\n    }\n}\n\
                print(@m(1))\n";
     let (first, err, ok) = expand(src);
     assert!(ok, "stderr: {err}");
     assert_eq!(first, expand(src).0);
     assert_eq!(
         first,
-        "9:7 @m -> fn() -> int:\n        for i in 0..2:\n            print(i, \"\\n\", t$1)\n        return 0\n"
+        "12:7 @m -> fn() -> int {\n        for i in 0..2 {\n            print(i, \"\\n\", t$1)\n        }\n        return 0\n    }\n"
     );
 }
 
 #[test]
 fn reports_arrive_in_source_order_across_macro_spellings() {
     // Expansion runs in phases (one batch per macro spelling, generated members first), but the
-    // contract is source order: lines 6, 7, 8 must be reported 6, 7, 8.
+    // contract is source order: lines 10, 11, 12 must be reported 10, 11, 12.
     let (out, err, ok) = expand(
         "import std.meta\n\
          @macro\n\
-         fn aa(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) + 1\n\
+         fn aa(e: std.meta.Expr) -> std.meta.Expr {\n    return @quote: $(e) + 1\n}\n\
          @macro\n\
-         fn bb(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) * 2\n\
+         fn bb(e: std.meta.Expr) -> std.meta.Expr {\n    return @quote: $(e) * 2\n}\n\
          print(@aa(1))\n\
          print(@bb(2))\n\
          print(@aa(3))\n",
@@ -161,9 +161,9 @@ fn reports_arrive_in_source_order_across_macro_spellings() {
     assert!(ok, "stderr: {err}");
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 3, "{out}");
-    assert!(lines[0].starts_with("8:7 @aa"), "{out}");
-    assert!(lines[1].starts_with("9:7 @bb"), "{out}");
-    assert!(lines[2].starts_with("10:7 @aa"), "{out}");
+    assert!(lines[0].starts_with("10:7 @aa"), "{out}");
+    assert!(lines[1].starts_with("11:7 @bb"), "{out}");
+    assert!(lines[2].starts_with("12:7 @aa"), "{out}");
 }
 
 #[test]
@@ -174,17 +174,17 @@ fn a_dep_marking_reports_at_the_entry_type_span() {
     let lib = "# padding\n# padding\n# padding\n\
                import std.meta\n\
                import Item from std.meta\n\
-               protocol Schema:\n    \
+               protocol Schema {\n    \
                    @generated_by(derive_schema)\n    \
-                   fn dump(self) -> str\n\
+                   fn dump(self) -> str\n}\n\
                @macro\n\
-               fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-                   match item:\n        \
-                       Item.Struct(_):\n            \
-                           return @quote: \"from lib\"\n        \
-                       Item.Enum(_):\n            \
-                           return std.meta.compile_error(\"structs only\", sig.span)\n";
-    let main = "import Schema from codec\nstruct User(Schema):\n    id: int\n";
+               fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+                   match item {\n        \
+                       Item.Struct(_) {\n            \
+                           return @quote: \"from lib\"\n        }\n        \
+                       Item.Enum(_) {\n            \
+                           return std.meta.compile_error(\"structs only\", sig.span)\n        }\n    }\n}\n";
+    let main = "import Schema from codec\nstruct User(Schema) {\n    id: int\n}\n";
     let files = [("main.chz", main), ("codec.chz", lib)];
     let (out, err, ok) = expand_files(&files);
     assert!(ok, "stderr: {err}");
@@ -202,7 +202,7 @@ fn a_dep_marking_reports_at_the_entry_type_span() {
 fn mixed_local_and_imported_markings_report_in_source_order() {
     // T4: expanding the T2 fixture (`tests/chz/macro/xmod_codec_test.chz` + its lib) reports the
     // local marking at its signature span (14:8, today's shape) and each imported marking at its
-    // entry type's name span (27:8 dotted, 30:8 aliased), in source order.
+    // entry type's name span (33:8 dotted, 37:8 aliased), in source order.
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/chz/macro");
     let main = std::fs::read_to_string(dir.join("xmod_codec_test.chz")).expect("read fixture");
     let lib = std::fs::read_to_string(dir.join("xmod_codec_lib.chz")).expect("read lib fixture");
@@ -211,8 +211,8 @@ fn mixed_local_and_imported_markings_report_in_source_order() {
     assert_eq!(
         out.trim(),
         "14:8 @generated_by(derive_local) dump -> \"from local\"\n\
-         27:8 @generated_by(derive_schema) dump -> \"from lib\"\n\
-         30:8 @generated_by(derive_schema) dump -> \"from lib\"",
+         33:8 @generated_by(derive_schema) dump -> \"from lib\"\n\
+         37:8 @generated_by(derive_schema) dump -> \"from lib\"",
         "report: {out}"
     );
 }
@@ -221,31 +221,31 @@ fn mixed_local_and_imported_markings_report_in_source_order() {
 fn a_report_holds_the_named_files_expansions_only() {
     let mac = "import std.meta\n\
                import Item from std.meta\n\
-               protocol Tagged:\n    @generated_by(derive)\n    fn tag(self) -> str\n\
+               protocol Tagged {\n    @generated_by(derive)\n    fn tag(self) -> str\n}\n\
                @macro\n\
-               fn derive(sig: std.meta.Member, item: Item) -> std.meta.Expr:\n    \
-                   return @quote: \"t\"\n\
+               fn derive(sig: std.meta.Member, item: Item) -> std.meta.Expr {\n    \
+                   return @quote: \"t\"\n}\n\
                @macro\n\
-               fn twice(e: std.meta.Expr) -> std.meta.Expr:\n    return @quote: $(e) + $(e)\n\
+               fn twice(e: std.meta.Expr) -> std.meta.Expr {\n    return @quote: $(e) + $(e)\n}\n\
                @macro\n\
-               fn key(e: std.meta.Expr) -> std.meta.Attr:\n    \
-                   return std.meta.Attr(\"key\", [e.to_source()])\n";
+               fn key(e: std.meta.Expr) -> std.meta.Attr {\n    \
+                   return std.meta.Attr(\"key\", [e.to_source()])\n}\n";
     let models = "import Tagged, twice, key from mac\n\
-                  struct User(Tagged):\n    @key(\"u\")\n    id: int\n\
-                  fn four() -> int:\n    return @twice(2)\n";
+                  struct User(Tagged) {\n    @key(\"u\")\n    id: int\n}\n\
+                  fn four() -> int {\n    return @twice(2)\n}\n";
     let main = "import Tagged, twice, key from mac\n\
                 import User, four from models\n\
-                struct Team(Tagged):\n    @key(\"t\")\n    lead: User\n\
+                struct Team(Tagged) {\n    @key(\"t\")\n    lead: User\n}\n\
                 print(@twice(3), four())\n";
     let files = [("mac.chz", mac), ("models.chz", models), ("main.chz", main)];
     for (file, want) in [
         (
             "main.chz",
-            ["3:8 @generated_by(derive) tag", "4:5 @key", "6:7 @twice"],
+            ["3:8 @generated_by(derive) tag", "4:5 @key", "7:7 @twice"],
         ),
         (
             "models.chz",
-            ["2:8 @generated_by(derive) tag", "3:5 @key", "6:12 @twice"],
+            ["2:8 @generated_by(derive) tag", "3:5 @key", "7:12 @twice"],
         ),
     ] {
         let (out, err, ok) = expand_one(&files, file);
@@ -261,7 +261,7 @@ fn a_report_holds_the_named_files_expansions_only() {
 #[test]
 fn a_refusal_in_an_imported_type_names_its_own_file_and_line() {
     let models = "import Schema, Decoder, Encoder from std.codec\n\
-                  struct User(Schema):\n    id: int\n    t: (int, int)\n";
+                  struct User(Schema) {\n    id: int\n    t: (int, int)\n}\n";
     let main = "import User from models\nprint(1)\n";
     let (_, err, ok) = expand_files(&[("models.chz", models), ("main.chz", main)]);
     assert!(!ok);
@@ -287,7 +287,7 @@ fn a_fault_in_a_copied_default_names_the_users_file() {
         "import std.json\n\
          import Schema, Decoder, Encoder from std.codec\n\
          zero := 0\n\
-         struct V(Schema):\n    a: int = 1 / zero\n\
+         struct V(Schema) {\n    a: int = 1 / zero\n}\n\
          print(json.decode[V](\"{{}}\"))\n",
     )
     .expect("write scratch file");

@@ -11,18 +11,20 @@ binding is never written after it is made, and it is one of:
 A write to either name voids an alias.
 
 ```chezzi
-fn greet(name: str, greeting: str):
+fn greet(name: str, greeting: str) {
     print(greeting, name)
+}
 
 g := greet
 g(name="Bob", greeting="Hi")           # "Hi Bob" — by label, through a value
 g(greeting="Hi", name="Bob")           # same — labels may be reordered
 g("Bob", "Hi")                         # positional through the value still works
 
-fn apply(f: fn(name: str) -> None):
+fn apply(f: fn(name: str) -> None) {
     f(name="X")     # ERROR: keyword arguments through a function value need a binding that
                     # holds one known function (...); pass the arguments positionally
     f("X")          # fine — positional through any value
+}
 ```
 
 Any other callee takes no keyword arguments, and the call is a compile error that names the positional
@@ -75,8 +77,9 @@ by a turbofish or by a known concrete `fn(...) -> ...` type (an annotation, a HO
 position, an assignment target). The value has the substituted concrete type.
 
 ```chezzi
-fn ident[T](x: T) -> T:
+fn ident[T](x: T) -> T {
     return x
+}
 
 g := ident[int]                      # turbofish pins T=int  ⇒ g : fn(int) -> int
 print(g(5) + 1)                      # 6
@@ -85,14 +88,16 @@ p := pair[str, int]                  # one type argument per parameter ⇒ p : f
 h: fn(int) -> int = ident            # annotation pins T=int
 print(h(5) + 1)                      # 6
 
-fn applyit(f: fn(int) -> int, x: int) -> int:
+fn applyit(f: fn(int) -> int, x: int) -> int {
     return f(x)
+}
 print(applyit(ident, 5) + 1)         # 6 — HOF parameter pins T against the param type
 
 print([1, 2, 3].map(ident))          # [1, 2, 3] — a builtin HOF slot fn(int) -> U also pins T=int
 
-fn getf() -> fn(int) -> int:
+fn getf() -> fn(int) -> int {
     return ident                     # return position pins T against the declared return type
+}
 ```
 
 The pin is strict:
@@ -132,11 +137,13 @@ variant and a builtin type name (`int`, `str`, `List`, `Shared`, `int32`, `Self`
 CPython accept a constructor as a value; Chezzi does not. Call the constructor, or wrap it in a closure:
 
 ```chezzi
-struct P:
+struct P {
     x: int
-enum E:
+}
+enum E {
     V(int)
     A
+}
 [1, 2].map(P)                  # error: 'P' is a type, not a value
 [1, 2].map(E.V)                # error: 'E.V' is a type, not a value
 [1, 2].map(str)                # error: 'str' is a type, not a value
@@ -158,12 +165,13 @@ an inline `recover: expr`. `(o ?? g)(5)` with `o: (fn(int) -> int)?` pins `T = i
 `if c: inc else: g`.
 
 ```chezzi
-fn main():
+fn main() {
     g := ident    # open until a use in this body pins it
     print(g(5))   # 5
     h := ident    # rejected when main's scope ends (at this line): 'ident' is generic and T is not determined here
                   # instantiate it (`ident[<T>]`), or give this position a concrete function
                   # type (`fn(<T>) -> <T>`), writing a real type in place of each `<…>`
+}
 ```
 
 - The same error holds in a `[...]`/`{...}` literal, in a `return` from a fn with an inferred return
@@ -220,42 +228,51 @@ rs := ["2"].map(fn(s: str) -> int!: ?(parse(s)? * 2))   # ? lands in the closure
 ## 6. Control flow
 
 ```chezzi
-if x > 0:
+if x > 0 {
     print("pos")
-elif x == 0:           # 'elif' (Python-style single keyword), chainable
+} elif x == 0 {           # 'elif' (Python-style single keyword), chainable
     print("zero")
-else:
+} else {
     print("neg")
+}
 
-for i in 0..10:        # range: 0..10 is 0 through 9 (end-exclusive, ascending only)
+for i in 0..10 {        # range: 0..10 is 0 through 9 (end-exclusive, ascending only)
     print(i)
-for i in 0..=10:       # inclusive: 0 through 10
+}
+for i in 0..=10 {}      # inclusive: 0 through 10
 
 r := 0..3              # a value: bind it, pass it, return it, store it, send it across a spawn
 print(r)               # 0..3       — display is the source form (`0..=3`, `..3`, `3..`; a stepped range prints `Range(0, 10, 3)`)
 print(3 in r, r.len()) # false 3    — `Contains[int]`; `len` needs a start and an end
 print(List.from_iter(r), Set.from_iter(r)) # [0, 1, 2] {0, 1, 2}  — `Iterable[int]` (NOT an `Iterator`: iterate it twice)
 print(r == 0..3)       # true      — Eq and Hashable on the four fields; a `Range` is a map key
-for i in (10..0).by(-1):   # 10, 9, 8, … , 1
+for i in (10..0).by(-1) {   # 10, 9, 8, … , 1
     print(i)
+}
 
-for item in items:     # iterate a list
+for item in items {     # iterate a list
     print(item)
+}
 
-for kv in counts:      # iterate a map → (key, value) pairs (insertion order)
+for kv in counts {      # iterate a map → (key, value) pairs (insertion order)
     print(kv)
+}
 
-for k in counts.keys():  # the keys are `counts.keys()`
+for k in counts.keys() {  # the keys are `counts.keys()`
     print(k)
+}
 
-for k, v in counts:    # two names unpack each (key, value) pair like any tuple element
+for k, v in counts {    # two names unpack each (key, value) pair like any tuple element
     print("{k}={v}")
+}
 
-for a, b in pairs:     # destructure a tuple element (see "One unpacking grammar" in §2)
+for a, b in pairs {     # destructure a tuple element (see "One unpacking grammar" in §2)
     print("{a}:{b}")
+}
 
-while cond:
+while cond {
     cond = step()
+}
 
 # `break` exits the innermost loop; `continue` skips to the next iteration.
 ```
@@ -291,8 +308,9 @@ not visited. Python raises instead:
 
 ```chezzi
 m := {"a": 1}
-for k in m.keys():         # runs ONCE. Chezzi: 1 visit, m.len() ends at 2, rc=0.
+for k in m.keys() {         # runs ONCE. Chezzi: 1 visit, m.len() ends at 2, rc=0.
     m["b"] = 2             # CPython: RuntimeError: dictionary changed size during iteration
+}
 ```
 
 - The snapshot holds element values, not slots: overwriting a slot in the body (`xs[2] = 30`,
@@ -308,18 +326,22 @@ A user struct with `next(self) -> T?` is iterable: `for` calls `next()` each ste
 `None` (an infinite iterator plus `break` terminates).
 
 ```chezzi
-struct Counter:
+struct Counter {
     n: int
     limit: int
-    fn next(self) -> int?:
-        if self.n >= self.limit:
+    fn next(self) -> int? {
+        if self.n >= self.limit {
             return None
+        }
         v := self.n
         self.n = self.n + 1
         return ?v
+    }
+}
 
-for x in Counter(0, 5):    # x binds the element type (int); a next() yielding a tuple destructures (for a, b in …)
+for x in Counter(0, 5) {    # x binds the element type (int); a next() yielding a tuple destructures (for a, b in …)
     print(x)
+}
 ```
 
 `Iterable[T]` is a protocol bound: a generic fn can take any iterable (list/set/map/str/bytes, a
@@ -329,17 +351,21 @@ also works as a plain parameter type:
 ```chezzi
 import Iterable from std.iter
 
-fn first_or[S: Iterable[T], T](xs: S, default: T) -> T:
-    for x in xs:           # x is typed `T`
+fn first_or[S: Iterable[T], T](xs: S, default: T) -> T {
+    for x in xs {           # x is typed `T`
         return x
+    }
     return default
+}
 first_or([10, 20], 0)      # 10   (T = int, recovered from the list element)
 first_or("hi", "?")        # "h"  (T = str)
-fn total(xs: Iterable[int]) -> int:
+fn total(xs: Iterable[int]) -> int {
     n := 0
-    for v in xs:           # v is typed `int`
+    for v in xs {           # v is typed `int`
         n += v
+    }
     return n
+}
 total([1, 2, 3])           # 6   (a set, a map's keys, a cursor or a generator work the same)
 ```
 
@@ -351,8 +377,9 @@ value per step, then `None` on every later call). It lets a plain collection ent
 
 ```chezzi
 pipe := Mapped(Take([10, 20, 30, 40].iter(), 2), fn(x): x * 2)   # a list → Take → Mapped
-for v in pipe:             # 20, 40
+for v in pipe {             # 20, 40
     print(v)
+}
 it := {1: "a", 2: "b"}.iter()   # map iterates (key, value) pairs; str → 1-char str; bytes/bytearray → int 0..=255
 print(it.next())           # 1
 ```
@@ -365,11 +392,13 @@ the value itself when its type has `next` and no `iter`. A user struct with only
 ```chezzi
 import Iterable from std.iter
 
-fn total[S: Iterable[int]](src: S) -> int:
+fn total[S: Iterable[int]](src: S) -> int {
     sum := 0
-    for x in src.iter():
+    for x in src.iter() {
         sum = sum + x
+    }
     return sum
+}
 total([1, 2, 3])           # 6   (a list)  — also accepts a generator or a `next`-struct
 List.from_iter([5, 6, 7].iter())     # [5, 6, 7]   (a cursor IS an Iterator[T], so List()/Set() drain it)
 ```
@@ -390,17 +419,21 @@ every `yield` must be assignable to `T`.
 ```chezzi
 import Iterator from std.iter
 
-fn count_up(n: int) -> Iterator[int]:
+fn count_up(n: int) -> Iterator[int] {
     i := 0
-    while i < n:
+    while i < n {
         yield i            # produce a value, suspend until the next .next()
         i = i + 1
-for x in count_up(3):      # drives the generator: prints 0, 1, 2
+    }
+}
+for x in count_up(3) {      # drives the generator: prints 0, 1, 2
     print(x)
+}
 g := count_up(2)
-match g.next():            # 0
+match g.next() {            # 0
     ?v: print(v)
     None: print(-1)
+}
 ```
 
 - A generator can be a struct method (`fn m(self)`). A generator value is an `Iterator[T]`: drive it by
@@ -430,11 +463,11 @@ branch, a `for`/`while` body, a statement `match` arm, a concurrency block) and 
 body. A function whose body is a lone `pass` returns `None`, like a lone `return`:
 
 ```chezzi
-fn todo():
-    pass                # empty body; returns None (same as `return`)
+fn todo() {  # empty body; returns None (same as `return`)
+}
 
-for x in xs:
-    pass                # a deliberately-empty loop body
+for x in xs {  # a deliberately-empty loop body
+}
 ```
 
 `pass` is a statement, so it is not valid in an expression-position `match` arm. The exception is a
@@ -444,11 +477,11 @@ closure body after `:` (`fn(): pass`), the no-op closure.
 `pass` line means "empty body":
 
 ```chezzi
-protocol Top:          # zero methods → an accept-all top type (like `Any`)
-    pass
+protocol Top {          # zero methods → an accept-all top type (like `Any`)
+}
 
-struct Unit:           # zero fields → `Unit()` takes no args
-    pass
+struct Unit {           # zero fields → `Unit()` takes no args
+}
 ```
 
 - Conformance is nominal, so a user empty protocol is a MARKER: a type satisfies `Top` only when its

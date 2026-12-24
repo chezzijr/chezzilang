@@ -4,49 +4,61 @@ import std.net
 # `Conn.Write`. The payload is larger than the kernel buffers, so the writer parks for room while
 # the sibling drains it; the writer closes its end so the drain sees EOF.
 
-fn count_text(r: int!) -> str:
-    match r:
-        ?n: return "Ok {n}"
-        !e: return e.error()
+fn count_text(r: int!) -> str {
+    match r {
+        ?n { return "Ok {n}" }
+        !e { return e.error() }
+    }
+}
 
-fn drain(peer: net.Socket) -> int:
+fn drain(peer: net.Socket) -> int {
     total := 0
-    while true:
-        match peer.read_bytes(65536):
-            ?b:
-                if b.len() == 0:
+    while true {
+        match peer.read_bytes(65536) {
+            ?b {
+                if b.len() == 0 {
                     return total
+                }
                 total += b.len()
-            !_: return total
+            }
+            !_ { return total }
+        }
+    }
     return total
+}
 
-fn write_all_case(op: str, timeout_ms: int) -> str!:
+fn write_all_case(op: str, timeout_ms: int) -> str! {
     ln := net.listen("127.0.0.1:0")?
     c := net.connect(ln.addr()?)?
     peer := ln.accept()?
     big := "x".repeat(16777216)
     out := Channel[str](1)
     got := Channel[int](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             r := ""
-            if op == "write" and timeout_ms == 0:
+            if op == "write" and timeout_ms == 0 {
                 r = count_text(c.write(big))
-            elif op == "write":
+            } elif op == "write" {
                 r = count_text(c.write(big, ?timeout_ms))
-            elif timeout_ms == 0:
+            } elif timeout_ms == 0 {
                 r = count_text(c.write_bytes(big.encode()))
-            else:
+            } else {
                 r = count_text(c.write_bytes(big.encode(), ?timeout_ms))
+            }
             c.close()
             out.send(r)
-        spawn:
+        }
+        spawn {
             got.send(drain(peer))
+        }
+    }
     peer.close()
     ln.close()
     return ?"{out.recv()} read {got.recv()}"
+}
 
-fn after_a_timed_out_write() -> str!:
+fn after_a_timed_out_write() -> str! {
     ln := net.listen("127.0.0.1:0")?
     stuck := net.connect(ln.addr()?)?
     stuck_peer := ln.accept()?
@@ -61,15 +73,20 @@ fn after_a_timed_out_write() -> str!:
     peer.close()
     ln.close()
     return ?"{first} / {second} / {got}"
+}
 
 # A timed-out write leaves its sent offset behind only if `drop_poll_latch` forgets it; the next
 # write on the same task would then skip that many bytes and report success without sending them.
-test fn a_write_after_a_timed_out_write_sends_every_byte():
+test fn a_write_after_a_timed_out_write_sends_every_byte() {
     msg := after_a_timed_out_write() ?? "setup failed"
     assert msg == "timeout / Ok 5 / hello", msg
+}
 
-test fn a_large_write_returns_ok_only_after_every_byte_is_sent():
-    for op in ["write", "write_bytes"]:
-        for t in [0, 60000]:
+test fn a_large_write_returns_ok_only_after_every_byte_is_sent() {
+    for op in ["write", "write_bytes"] {
+        for t in [0, 60000] {
             msg := write_all_case(op, t) ?? "setup failed"
             assert msg == "Ok 16777216 read 16777216", "{op} timeout_ms={t}: {msg}"
+        }
+    }
+}

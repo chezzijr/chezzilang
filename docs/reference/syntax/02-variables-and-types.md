@@ -107,11 +107,13 @@ A fn-local or block-local `:=`/`let` binding, a nested `fn` name, or a `for` loo
 is never read emits a **warning** (never an error; Rust's model):
 
 ```chezzi
-fn total(xs: List[int]) -> int:
+fn total(xs: List[int]) -> int {
     total := 0
-    for x in xs:
+    for x in xs {
         total := total + x    # `:=` typo instead of `=` — a new binding each iteration
+    }
     return total
+}
 print(total([1, 2, 3]))       # 0, silently wrong, before this rule
 ```
 
@@ -146,9 +148,10 @@ x := 1
 x := 2          # ✗ variable 'x' is already defined
 x = 2           # ✓ reassignment
 
-fn f():
+fn f() {
     y := 1
     y := "9"    # ✓ a fn-local re-declare is a FRESH binding (Rust's `let` shadowing)
+}
 ```
 
 | prior binding | `fn` / `extern` fn / `:=` | `struct` / `enum` / `type` / `protocol` |
@@ -173,10 +176,12 @@ too, a builtin or prelude name included (`print := fn(s: str): print(s)`).
 ```chezzi
 fact := fn(n: int) -> int: if n == 0: 1 else: n * fact(n - 1)   # ✗ unknown name 'fact'
 
-fn fact(n: int) -> int:             # ✓ recursion uses a fn declaration, top level or nested
-    if n == 0:
+fn fact(n: int) -> int {             # ✓ recursion uses a fn declaration, top level or nested
+    if n == 0 {
         return 1
+    }
     return n * fact(n - 1)
+}
 f := fact                           # ✓ a fn is a value
 ```
 
@@ -192,8 +197,9 @@ A separately declared fn may read a later global; a read before that global's le
   is `unknown name 'x'`, and `X = 7` above it is `cannot assign to undeclared variable 'X'`.
 
   ```chezzi
-  fn f() -> int:
+  fn f() -> int {
       return x        # ✓ x is declared below
+  }
   print(f())          # ✗ runtime error: 'x' is read before its initialization at line 4
   x := 5
   print(f())          # 5
@@ -296,12 +302,14 @@ with a name and a statement body.
   store on it changes a dropped copy, in a spawned function as anywhere; the checker warns:
 
   ```
-  fn t(grid: List[List[int]]):
+  fn t(grid: List[List[int]]) {
       grid[0..2].push([9])
+  }
 
   grid := [[1], [2], [3]]
-  parallel:
+  parallel {
       spawn t(grid)
+  }
   print(grid)
   ```
 
@@ -330,18 +338,22 @@ with a name and a statement body.
 `fn` is the only declaration allowed inside a block. `struct`, `enum`, `protocol`, `type`, `test fn`, `import`, `extern` and `native` are top-level only; inside any block each is a parse error (`struct must be a top-level declaration`).
 
 ```chezzi
-fn main():
+fn main() {
     n := 0
-    fn fact(k: int) -> int:          # recursive nested fn
-        if k <= 1:
+    fn fact(k: int) -> int {          # recursive nested fn
+        if k <= 1 {
             return 1
+        }
         return k * fact(k - 1)
-    fn bump():                       # statement body → can reassign a captured local
+    }
+    fn bump() {                       # statement body → can reassign a captured local
         n = n + 1
+    }
     bump()
     bump()
     print(fact(5))                   # 120
     print(n)                         # 2 (write is visible in the enclosing scope)
+}
 
 main()
 ```
@@ -408,8 +420,9 @@ carrier value: `?x` for present/success, `!e` for an error, `None` for absent. `
 `-> int?` is an error that names the fix:
 
 ```
-fn f() -> int?:
+fn f() -> int? {
     return 5      # expected return type int?, found int — write ?x (a plain value is never wrapped on its own)
+}
 ```
 
 A bare `return` (or falling off the end) in a `None!E` fn still succeeds: that is control flow, not

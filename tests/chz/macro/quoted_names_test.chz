@@ -4,39 +4,48 @@
 import std.meta
 import private, level, point, color_name, modules, callers, raise_level from quoted_names_lib
 
-fn _twice(n: int) -> int:
+fn _twice(n: int) -> int {
     return n * 1000
+}
 
-fn caller_only() -> str:
+fn caller_only() -> str {
     return "mine"
+}
 
-fn helper(n: int) -> int:
+fn helper(n: int) -> int {
     return n + 1
+}
 
 @macro
-fn next(e: std.meta.Expr) -> std.meta.Expr:
+fn next(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: helper($(e))
+}
 
-test fn a_quoted_name_needs_no_import():
+test fn a_quoted_name_needs_no_import() {
     assert @private(4) == 8
     assert @point(5).y == 2
     assert [@color_name(0), @color_name(1)] == ["red", "green"]
     assert @modules(4.0) == 4
+}
 
-test fn a_quoted_binding_is_read_live():
+test fn a_quoted_binding_is_read_live() {
     raise_level(3)
     assert @level() == 3
     raise_level(1)
     assert @level() == 1
+}
 
-test fn a_name_that_only_the_caller_has_is_the_callers():
+test fn a_name_that_only_the_caller_has_is_the_callers() {
     assert @callers() == ("mine", 3000)
+}
 
-fn with_parameter(helper: int) -> int:
+fn with_parameter(helper: int) -> int {
     # The quote's `helper` is the top-level fn, the argument's is the parameter.
     return @next(helper) + helper
+}
 
-test fn a_parameter_does_not_catch_a_quoted_name():
+test fn a_parameter_does_not_catch_a_quoted_name() {
     assert with_parameter(helper=10) == 21
     helper := 7
     assert @next(helper) == 8
+}

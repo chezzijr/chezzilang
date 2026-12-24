@@ -1,7 +1,7 @@
 //! Lexer (a.k.a. scanner): turns source text into a flat stream of `Token`s.
 //!
-//! Two parts: the scanning state machine, and the tricky one — indentation →
-//! INDENT/DEDENT tokens (the offside rule), suppressed inside bracket depth.
+//! Two parts: the scanning state machine, and layout — which `{` opens a block and which opens a map
+//! or a set ([`Lexer::opens_block`]), and which line ends are `Newline` tokens.
 
 use std::{collections::VecDeque, fmt};
 
@@ -43,10 +43,6 @@ pub enum Token {
     In,
     Break,
     Continue,
-    /// `pass` — a no-op statement (empty fn/method/control-flow body; alternative to `return`) and
-    /// the sole-line empty-body marker for `protocol`/`struct` declarations. A real reserved keyword
-    /// (never an identifier), so it can't be used as a name by construction.
-    Pass,
     Struct,
     Enum,
     Protocol,
@@ -144,10 +140,14 @@ pub enum Token {
     Dollar,
 
     // --- layout (the interesting part) ---
-    Newline, // end of a logical line
-    Indent,  // increase in indentation
-    Dedent,  // decrease in indentation
-    Eof,     // end of input
+    /// The end of a statement or a member: a line end outside brackets and literals, or the `}` of
+    /// the block it is the last line of. None follows a `BlockOpen`.
+    Newline,
+    /// The `{` of a block. The `{` of a map or a set is [`Token::LBrace`].
+    BlockOpen,
+    /// The `}` that closes a [`Token::BlockOpen`].
+    BlockClose,
+    Eof, // end of input
 }
 
 /// Source location of a token: 1-based line and 1-based column (column counts characters
@@ -462,97 +462,6 @@ pub const MAX_HOLE_NEST: usize = 149;
 /// The holes [`literal_len`] follows: far below [`MAX_HOLE_NEST`], and beyond what a line holds.
 pub const ONE_LINE_HOLE_NEST: usize = 8;
 
-/// One step of the indent stack for a content line at column `width`: `[Indent]` when deeper,
-/// one `Dedent` per closed level when shallower, `[]` at the same level. `scan_indentation` and
-/// [`open_layout`] share it, so the layout rule has one owner.
-fn indent_step(indents: &mut Vec<usize>, width: usize) -> Result<Vec<Token>, &'static str> {
-    let top = *indents.last().unwrap();
-    if width > top {
-        indents.push(width);
-        return Ok(vec![Token::Indent]);
-    }
-    if width == top {
-        return Ok(Vec::new());
-    }
-    let mut dedents = Vec::new();
-    while *indents.last().unwrap() > width {
-        indents.pop();
-        dedents.push(Token::Dedent);
-    }
-    // the new width must line up with some outer level we landed on
-    if *indents.last().unwrap() != width {
-        return Err("inconsistent dedent — does not match any outer indentation level");
-    }
-    Ok(dedents)
-}
-
-/// Open layout for a block whose line-ending `:` is `toks[colon]`, inside brackets where the lexer
-/// emitted none. The parser asks for it, so a map literal `{"a":` + newline + `1}` never gets layout.
-/// Returns `Ok(false)` and leaves `toks` unchanged when the next token is on the same line or is
-/// not indented deeper than the opener's line. Otherwise it splices `Newline` / `Indent` / `Dedent`
-/// tokens up to the block's end: a closer at its own bracket depth, `Eof`, or a line indented no
-/// deeper than the opener's line.
-pub fn open_layout(toks: &mut Vec<Tok>, colon: usize) -> Result<bool, LexError> {
-    let first = colon + 1;
-    let Some(first_indent) = toks.get(first).and_then(|t| t.indent) else {
-        return Ok(false);
-    };
-    let Some(base) = toks[..=colon].iter().rev().find_map(|t| t.indent) else {
-        return Ok(false);
-    };
-    let (base, first_indent) = (base as usize, first_indent as usize);
-    if first_indent <= base {
-        return Ok(false);
-    }
-    let mut stack = vec![base];
-    let mut depth = 0usize;
-    let mut out: Vec<Tok> = Vec::new();
-    let mut j = first;
-    let mk = |kind: Token, at: &Tok| Tok::layout(kind, at.span, at.start);
-    loop {
-        let t = &toks[j];
-        let closer = matches!(t.kind, Token::RParen | Token::RBracket | Token::RBrace);
-        if t.kind == Token::Eof || (closer && depth == 0) {
-            out.push(mk(Token::Newline, t));
-            for _ in 1..stack.len() {
-                out.push(mk(Token::Dedent, t));
-            }
-            break;
-        }
-        if depth == 0
-            && let Some(w) = t.indent
-        {
-            let w = w as usize;
-            out.push(mk(Token::Newline, t));
-            if w <= base {
-                for _ in 1..stack.len() {
-                    out.push(mk(Token::Dedent, t));
-                }
-                break;
-            }
-            match indent_step(&mut stack, w) {
-                Ok(layout) => out.extend(layout.into_iter().map(|k| mk(k, t))),
-                Err(msg) => {
-                    return Err(LexError {
-                        line: t.span.line as usize,
-                        col: t.span.col as usize,
-                        message: msg.to_string(),
-                    });
-                }
-            }
-        }
-        if matches!(t.kind, Token::LParen | Token::LBracket | Token::LBrace) {
-            depth += 1;
-        } else if closer {
-            depth -= 1;
-        }
-        out.push(t.clone());
-        j += 1;
-    }
-    toks.splice(first..j, out);
-    Ok(true)
-}
-
 /// A captured doc-comment line: its 1-based source `line` and the stripped comment text (the chars
 /// after `#`, with one optional leading space removed). Collected on the lexer side-channel so the
 /// parser can attach the contiguous run above a declaration as its doc; never enters the token stream.
@@ -608,7 +517,6 @@ pub const KEYWORDS: &[(&str, Token)] = &[
     ("in", Token::In),
     ("break", Token::Break),
     ("continue", Token::Continue),
-    ("pass", Token::Pass),
     ("struct", Token::Struct),
     ("enum", Token::Enum),
     ("protocol", Token::Protocol),
@@ -702,7 +610,7 @@ pub const PUNCTUATION: &[Token] = &[
 impl Token {
     /// The fixed source spelling of a keyword / operator / delimiter token (e.g. `Token::Fn` →
     /// `"fn"`, `Token::Walrus` → `":="`). `None` for tokens whose text varies (literals, idents) or
-    /// that have no spelling at all (layout: `Newline`/`Indent`/`Dedent`/`Eof`).
+    /// that have no spelling at all (layout: `Newline`/`Eof`).
     ///
     /// This is the single source for both the TextMate operator alternation and the fixed-token
     /// length used by the LSP semantic-token encoder.
@@ -755,8 +663,8 @@ impl Token {
             RParen => ")",
             LBracket => "[",
             RBracket => "]",
-            LBrace => "{",
-            RBrace => "}",
+            LBrace | BlockOpen => "{",
+            RBrace | BlockClose => "}",
             Comma => ",",
             Colon => ":",
             Dot => ".",
@@ -766,10 +674,10 @@ impl Token {
             At => "@",
             Dollar => "$",
             Int(_) | IntMinMagnitude | Float(_) | Str(_) | Bytes(_) | RawStr(_) | Ident(_) | Fn
-            | Return | If | Else | Elif | For | While | In | Break | Continue | Pass | Struct
-            | Enum | Protocol | Type | Match | Recover | Defer | Assert | Test | Spawn
-            | Parallel | Wait | Yield | Import | Extern | Native | From | As | Const | And | Or
-            | Not | True | False | NoneKw | SelfKw | Where | Newline | Indent | Dedent | Eof => {
+            | Return | If | Else | Elif | For | While | In | Break | Continue | Struct | Enum
+            | Protocol | Type | Match | Recover | Defer | Assert | Test | Spawn | Parallel
+            | Wait | Yield | Import | Extern | Native | From | As | Const | And | Or | Not
+            | True | False | NoneKw | SelfKw | Where | Newline | Eof => {
                 return None;
             }
         })
@@ -798,6 +706,16 @@ fn keyword(word: &str) -> Option<Token> {
         .map(|(_, t)| t.clone())
 }
 
+/// What an open bracket, brace or hole does to the line ends inside it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Open {
+    /// `(`, `[`, the `{` of a map or a set, or a hole: a line end is white space.
+    Group,
+    /// The `{` of a block: a line end ends a statement. Holds the `line_width` of the line around
+    /// it, so a method chain that holds a block goes on after it ([`Lexer::chain_continues`]).
+    Block { line_width: usize },
+}
+
 /// The lexer. Holds the source as a list of chars plus a cursor.
 ///
 /// LEARN: we collect into `Vec<char>` so indexing is by *character*, not byte. Rust `String`
@@ -811,11 +729,12 @@ pub struct Lexer {
     /// synthesized). Assigned by the one production graph lex seam, `resolver::Builder::parse`.
     file: u32,
     line_start: usize, // char index where the current line begins (for column tracking)
-    indents: Vec<usize>, // the indentation stack. Starts as vec![0].
     at_line_start: bool, // true when the next char begins a fresh logical line
-    pending: VecDeque<Tok>, // layout tokens computed together but emitted one-per-call (Dedents)
-    bracket_depth: usize, // nesting depth of (), [], {}; >0 suppresses layout (multi-line literals)
-    /// `bracket_depth` of the innermost hole whose code is being lexed, `0` outside every hole.
+    pending: VecDeque<Tok>, // tokens computed together but emitted one per call (`Newline` `}`)
+    /// The brackets, braces and holes open at the cursor, innermost last. A line end is a `Newline`
+    /// when the innermost is a block, or when none is open.
+    open: Vec<Open>,
+    /// The count of `open` at the innermost hole whose code is being lexed, `0` outside every hole.
     /// A `:` at this depth is the format-spec separator, so it never munches into `:=`; a backslash
     /// at any depth while this is set is an error (hole text is code, and code has no escapes).
     hole_base: usize,
@@ -832,6 +751,12 @@ pub struct Lexer {
     /// Whether the last emitted token ends an operand ([`ends_operand`]): a `??` after one can
     /// be the coalesce, a `??` after anything else is two prefix `?` ([`Lexer::question`]).
     after_operand: bool,
+    /// The last token was a `Newline`.
+    after_newline: bool,
+    /// The last token was a `BlockOpen`.
+    after_block_open: bool,
+    /// Whether a `{` here opens a block ([`Lexer::opens_block`]).
+    block_next: bool,
     /// The last non-layout token was `.` / `?.`: the line just ended mid-chain, so the NEXT line
     /// continues the same logical line (see [`Lexer::chain_continues`]).
     after_dot: bool,
@@ -858,15 +783,17 @@ impl Lexer {
             line: 1,
             file,
             line_start: 0,
-            indents: vec![0],
             at_line_start: true,
             pending: VecDeque::new(),
-            bracket_depth: 0,
+            open: Vec::new(),
             hole_base: 0,
             hole_nest: 0,
             hole_comment: None,
             doc_comments: Vec::new(),
             after_operand: false,
+            block_next: false,
+            after_newline: false,
+            after_block_open: false,
             after_dot: false,
             line_width: 0,
             spliced_line: false,
@@ -1026,18 +953,47 @@ impl Lexer {
     /// before it.
     fn next_token(&mut self) -> Result<Tok, LexError> {
         let tok = self.scan_token()?;
+        self.block_next = self.opens_block(&tok.kind);
+        self.after_newline = tok.kind == Token::Newline;
+        self.after_block_open = tok.kind == Token::BlockOpen;
         self.after_operand = ends_operand(&tok.kind, self.after_operand);
         Ok(tok)
     }
 
-    /// The body of [`Self::next_token`]: scan one token (it's fine for ONE call to also emit
-    /// layout tokens — see the indentation design note below; you may buffer pending Dedents in a
-    /// field).
+    /// Whether a `{` right after `tok` opens a block. The one owner of block or literal: a block
+    /// follows what can end a header (a value, a type, an open range `0..`) or a keyword that owns
+    /// a block; everywhere else a value starts, so the `{` is a map or a set. A `?` or `!` is
+    /// postfix, and ends a header, when the token before it does; a type's bare `!` follows `->`.
+    fn opens_block(&self, tok: &Token) -> bool {
+        if matches!(tok, Token::Question | Token::Bang) {
+            return self.block_next;
+        }
+        ends_operand(tok, false)
+            || matches!(
+                tok,
+                Token::Arrow
+                    | Token::DotDot
+                    | Token::Else
+                    | Token::Recover
+                    | Token::Spawn
+                    | Token::Defer
+                    | Token::Parallel
+                    | Token::Wait
+            )
+    }
+
+    /// Whether a line end at the cursor is a `Newline`.
+    fn layout_on(&self) -> bool {
+        matches!(self.open.last(), None | Some(Open::Block { .. }))
+    }
+
+    /// The body of [`Self::next_token`]: scan one token (ONE call may also queue the
+    /// next token in `pending`).
     ///
     /// LEARN — the overall shape of a scanner's core:
-    ///   1. Handle start-of-line indentation (1g/1h) — this is what makes Chezzi special.
+    ///   1. Find the next line that holds code (`start_line`).
     ///   2. Skip inline whitespace and comments (1f).
-    ///   3. If at end of input → flush dedents, then `Eof` (1i).
+    ///   3. If at end of input → close the last line, then `Eof` (1i).
     ///   4. Otherwise look at the current char and dispatch:
     ///      digit         → number (1c)
     ///      '"'           → string (1d)
@@ -1047,14 +1003,9 @@ impl Lexer {
     /// Build this up sub-step by sub-step. Start tiny: get `+` and `Eof` working, run the
     /// first guiding test, then add more. Don't try to write it all at once.
     ///
-    /// WORKED SKELETON: the structure + operator dispatch are provided as a teaching example
-    /// (like `peek`/`is_at_end` were). YOUR remaining work is the three helpers below —
-    /// `identifier` (1e), `number` (1c), `string` (1d) — and INDENTATION (1h), whose seam is
-    /// marked with `TODO(1h)` inside this function.
+    /// `identifier` (1e), `number` (1c) and `string` (1d) are helpers below.
     fn scan_token(&mut self) -> Result<Tok, LexError> {
-        // === STEP 0: drain queued layout tokens ===
-        // One source position can need several tokens at once (closing N blocks → N Dedents).
-        // We compute them together in `scan_indentation` and queue the extras here.
+        // === STEP 0: drain queued tokens ===
         if let Some(tok) = self.pending.pop_front() {
             return Ok(tok);
         }
@@ -1063,27 +1014,11 @@ impl Lexer {
         // recursing) so an unbounded run of blank lines inside a literal cannot overflow the
         // stack. Every other path returns, so the loop runs at most once per emitted token.
         'scan: loop {
-            // === STEP A: start-of-line indentation (1h) ===
-            // Inside brackets (multi-line literals) layout is suppressed: skip scan_indentation so
-            // the indent stack stays frozen. We deliberately leave `at_line_start` untouched —
-            // STEP B/C/D/E below still run, and STEP C's EOF guard depends on at_line_start, so
-            // clobbering it here would spin the loop on an unclosed bracket (the OOM tripwire).
-            if self.at_line_start && self.bracket_depth == 0 {
-                match self.scan_indentation()? {
-                    Some(layout) => {
-                        // a real content line begins here; emit its Indent/Dedent(s) before its tokens
-                        self.at_line_start = false;
-                        self.pending.extend(layout);
-                        if let Some(tok) = self.pending.pop_front() {
-                            return Ok(tok);
-                        }
-                        // empty layout = same indent level → fall through and scan the first token
-                    }
-                    None => {
-                        // only blank/comment lines remain, then EOF. Leave at_line_start = true;
-                        // STEP C closes the file out (trailing Dedents + Eof).
-                    }
-                }
+            // === STEP A: the start of a logical line ===
+            // Inside brackets (multi-line literals) layout is off: `at_line_start` stays as it is,
+            // because STEP C's EOF guard depends on it (the OOM tripwire on an unclosed bracket).
+            if self.at_line_start && self.layout_on() && self.start_line()? {
+                self.at_line_start = false;
             }
 
             // === STEP B: skip inline whitespace and `# comments` (NOT newlines) ===
@@ -1113,17 +1048,12 @@ impl Lexer {
                     self.at_line_start = true;
                     return Ok(Tok::layout(Token::Newline, span, self.pos as u32));
                 }
-                // 2. ...then emit one Dedent per still-open indent level...
-                if *self.indents.last().unwrap() > 0 {
-                    self.indents.pop();
-                    return Ok(Tok::layout(Token::Dedent, span, self.pos as u32));
-                }
-                // 3. ...and finally Eof.
+                // 2. ...and finally Eof.
                 return Ok(Tok::layout(Token::Eof, span, self.pos as u32));
             }
 
             // === STEP D: newline ===
-            // (Blank/comment-only lines never reach here — STEP A's scan_indentation skips them,
+            // (Blank/comment-only lines never reach here — STEP A's `start_line` skips them,
             // so when we see '\n' we're always ending a line that had real content.)
             if self.peek() == '\n' {
                 let span = self.span_at(self.pos);
@@ -1132,7 +1062,7 @@ impl Lexer {
                 self.advance();
                 self.line += 1;
                 self.line_start = self.pos;
-                if self.bracket_depth > 0 {
+                if !self.layout_on() {
                     // Inside a multi-line literal: keep spans honest (line/line_start bumped above)
                     // but suppress the Newline. `continue` (not recurse) so thousands of blank lines
                     // inside a bracket can't overflow the stack; `at_line_start` stays false so layout
@@ -1149,6 +1079,10 @@ impl Lexer {
                     continue 'scan;
                 }
                 self.at_line_start = true;
+                if self.after_block_open {
+                    // The line of a `{` holds no statement yet, so it ends none.
+                    continue 'scan;
+                }
                 return Ok(Tok::layout(Token::Newline, span, at));
             }
 
@@ -1206,7 +1140,7 @@ impl Lexer {
                 }
                 ':' => {
                     // At hole depth a `:` is the format-spec separator: `"{x:=5}"` is spec `=5`.
-                    let spec_colon = self.hole_base > 0 && self.bracket_depth == self.hole_base;
+                    let spec_colon = self.hole_base > 0 && self.open.len() == self.hole_base;
                     if !spec_colon && self.match_char('=') {
                         Token::Walrus
                     } else {
@@ -1276,36 +1210,40 @@ impl Lexer {
                     }
                 }
                 '?' => self.question(start)?,
-                // Openers/closers also drive `bracket_depth` (multi-line literal layout suppression).
                 '(' => {
-                    self.bracket_depth += 1;
+                    self.open.push(Open::Group);
                     Token::LParen
                 }
                 '[' => {
-                    self.bracket_depth += 1;
+                    self.open.push(Open::Group);
                     Token::LBracket
                 }
-                // `{` in token position is always a map/set literal — Chezzi blocks are
-                // `: NEWLINE INDENT`, never brace-delimited; interpolation `{}` lives inside
-                // Token::Str content and never reaches here.
+                '{' if self.block_next => {
+                    self.open.push(Open::Block {
+                        line_width: self.line_width,
+                    });
+                    Token::BlockOpen
+                }
                 '{' => {
-                    self.bracket_depth += 1;
+                    self.open.push(Open::Group);
                     Token::LBrace
                 }
-                // saturating_sub clamps a stray closer at 0 (no LexError; the parser reports the
-                // unmatched closer).
+                // A stray closer pops nothing (no LexError; the parser reports it).
                 ')' => {
-                    self.bracket_depth = self.bracket_depth.saturating_sub(1);
+                    self.open.pop();
                     Token::RParen
                 }
                 ']' => {
-                    self.bracket_depth = self.bracket_depth.saturating_sub(1);
+                    self.open.pop();
                     Token::RBracket
                 }
-                '}' => {
-                    self.bracket_depth = self.bracket_depth.saturating_sub(1);
-                    Token::RBrace
-                }
+                '}' => match self.open.pop() {
+                    Some(Open::Block { line_width }) => {
+                        self.line_width = line_width;
+                        Token::BlockClose
+                    }
+                    Some(Open::Group) | None => Token::RBrace,
+                },
                 ',' => Token::Comma,
                 '.' => {
                     if self.match_char('.') {
@@ -1377,14 +1315,22 @@ impl Lexer {
             };
             self.after_dot = matches!(kind, Token::Dot | Token::QuestionDot);
             let chain_continuation = std::mem::take(&mut self.spliced_line);
-            return Ok(Tok {
+            // The last line of a block ends at its `}`, so every statement ends in a `Newline`.
+            let ends_line =
+                kind == Token::BlockClose && !self.after_newline && !self.after_block_open;
+            let tok = Tok {
                 kind,
                 span,
                 start: start as u32,
                 end: self.pos as u32,
                 indent,
                 chain_continuation,
-            });
+            };
+            if ends_line {
+                self.pending.push_back(tok);
+                return Ok(Tok::layout(Token::Newline, span, start as u32));
+            }
+            return Ok(tok);
         }
     }
 
@@ -1427,20 +1373,10 @@ impl Lexer {
         }
     }
 
-    /// (1h) Handle the indentation at the start of a logical line — the heart of an
-    /// indentation-sensitive lexer.
-    ///
-    /// Consumes the leading spaces of the upcoming line, skipping blank lines (empty, or only
-    /// spaces and tabs) and comment-only lines (which never affect indentation). Then compares the line's indent width against the indent
-    /// stack `self.indents` and returns the layout tokens to emit:
-    ///   - `Ok(Some(vec![Indent]))`      — deeper than before (one level opened)
-    ///   - `Ok(Some(vec![Dedent, ...]))` — shallower (one Dedent per level closed)
-    ///   - `Ok(Some(vec![]))`            — same level (nothing to emit)
-    ///   - `Ok(None)`                    — no content line remains (only blanks/comments + EOF);
-    ///     caller falls through to end-of-input handling
-    ///
-    /// On return for a content line, the cursor sits at that line's first non-space char.
-    fn scan_indentation(&mut self) -> Result<Option<Vec<Tok>>, LexError> {
+    /// Move to the first char of the next logical line and record its width in `line_width`. Skips
+    /// blank lines (empty, or only spaces and tabs) and comment-only lines. False when only those
+    /// remain before the end of the input. A tab in the leading white space of code is an error.
+    fn start_line(&mut self) -> Result<bool, LexError> {
         loop {
             // 0. U14: a line that holds only spaces or tabs, or only them and then a comment, never
             //    affects indentation (CPython). Consume its whitespace, so step 2, 3 or 4 skips it
@@ -1489,23 +1425,12 @@ impl Lexer {
                 self.doc_comments.push((self.line, body));
                 continue;
             }
-            // 4. end of input → no content line; let the caller close out
+            // 4. end of input → no content line
             if self.is_at_end() {
-                return Ok(None);
+                return Ok(false);
             }
-
-            // 5. a real content line at column `width` — compare against the indent stack
-            let span = self.span_at(self.pos);
             self.line_width = width;
-            return match indent_step(&mut self.indents, width) {
-                Ok(layout) => Ok(Some(
-                    layout
-                        .into_iter()
-                        .map(|kind| Tok::layout(kind, span, self.pos as u32))
-                        .collect(),
-                )),
-                Err(msg) => Err(self.error(msg)),
-            };
+            return Ok(true);
         }
     }
 
@@ -1897,11 +1822,12 @@ impl Lexer {
     /// ended on the first `:` at hole depth (the spec separator) instead of on the closing `}`.
     /// Either way the cursor sits past the token that ended the code.
     fn hole_code(&mut self, brace: Span) -> Result<(Vec<Tok>, bool), LexError> {
-        self.bracket_depth += 1;
-        let base = self.bracket_depth;
+        self.open.push(Open::Group);
+        let base = self.open.len();
         let outer_base = std::mem::replace(&mut self.hole_base, base);
         // A hole's code starts a new expression: no operand sits before its first token.
         self.after_operand = false;
+        self.block_next = false;
         let result = self.hole_tokens(brace, base);
         self.hole_base = outer_base;
         result
@@ -1917,15 +1843,10 @@ impl Lexer {
                 Err(e) => return Err(e),
             };
             let kind = &tok.kind;
-            // Layout tokens appear only when the input ends (layout is off inside the hole).
-            if *kind == Token::Eof
-                || *kind == Token::Newline
-                || *kind == Token::Indent
-                || *kind == Token::Dedent
-            {
+            if *kind == Token::Eof {
                 return Err(self.unterminated_hole(brace));
             }
-            let closed_hole = self.bracket_depth < base;
+            let closed_hole = self.open.len() < base;
             // The `Eof` that ends the tokens sits where the code ended: on the `}` or the `:`.
             if closed_hole && *kind == Token::RBrace {
                 tokens.push(Tok::layout(Token::Eof, tok.span, tok.start));
@@ -1937,8 +1858,8 @@ impl Lexer {
                     "unmatched closing bracket in an interpolation hole",
                 ));
             }
-            if *kind == Token::Colon && self.bracket_depth == base {
-                self.bracket_depth -= 1;
+            if *kind == Token::Colon && self.open.len() == base {
+                self.open.pop();
                 tokens.push(Tok::layout(Token::Eof, tok.span, tok.start));
                 return Ok((tokens, true));
             }
@@ -2174,14 +2095,10 @@ impl Lexer {
         char::from_u32(cp).ok_or_else(|| self.error_at(brace, "invalid unicode code point"))
     }
 
-    // Indentation (offside rule) — implemented in `scan_indentation`:
-    //   Indent stack starts `vec![0]`. At the start of each logical (non-blank, non-comment-only)
-    //   line: width = leading spaces (tabs rejected); width > top → push + one `Indent`; width < top
-    //   → pop while top > width, one `Dedent` per pop (top != width after → "inconsistent dedent");
-    //   width == top → nothing. Blank/comment-only lines emit no `Newline` and no indent change.
-    //   At EOF: one `Dedent` per remaining level above 0, then `Eof`. One position can require
-    //   several `Dedent`s, so a small queue field is drained before scanning more source.
-    //   Indentation is suppressed inside bracket depth (`([{`).
+    // Layout: a line end is a `Newline` token when the innermost open brace is a block or none is
+    //   open (`layout_on`), and white space inside `( )`, `[ ]`, a map or a set. Blank and
+    //   comment-only lines emit nothing, and the line of a block's `{` ends no statement. The width
+    //   of a line has no meaning except to a method chain (`chain_continues`).
 }
 
 /// Convenience free function: `lexer::tokenize(src)`.
@@ -2309,15 +2226,15 @@ fn ends_operand(t: &Token, before: bool) -> bool {
     match t {
         Question => before,
         Int(_) | IntMinMagnitude | Float(_) | Str(_) | Bytes(_) | RawStr(_) | Ident(_) | True
-        | False | NoneKw | SelfKw | RParen | RBracket | RBrace => true,
-        Fn | Return | If | Else | Elif | For | While | In | Break | Continue | Pass | Struct
-        | Enum | Protocol | Type | Match | Recover | Defer | Assert | Test | Spawn | Parallel
-        | Wait | Yield | Import | Extern | Native | From | As | Const | And | Or | Not | Where
-        | Plus | Minus | Star | Slash | Percent | Assign | Walrus | EqEq | NotEq | Lt | LtEq
-        | Gt | GtEq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq
-        | CaretEq | ShlEq | ShrEq | Arrow | QuestionDot | QuestionQuestion | Bang | Amp | Caret
-        | BitOr | Shl | Shr | LParen | LBracket | LBrace | Comma | Colon | Dot | DotDot
-        | DotDotEq | DotDotDot | At | Dollar | Newline | Indent | Dedent | Eof => false,
+        | False | NoneKw | SelfKw | RParen | RBracket | RBrace | BlockClose => true,
+        Fn | Return | If | Else | Elif | For | While | In | Break | Continue | Struct | Enum
+        | Protocol | Type | Match | Recover | Defer | Assert | Test | Spawn | Parallel | Wait
+        | Yield | Import | Extern | Native | From | As | Const | And | Or | Not | Where | Plus
+        | Minus | Star | Slash | Percent | Assign | Walrus | EqEq | NotEq | Lt | LtEq | Gt
+        | GtEq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq | CaretEq
+        | ShlEq | ShrEq | Arrow | QuestionDot | QuestionQuestion | Bang | Amp | Caret | BitOr
+        | Shl | Shr | LParen | LBracket | LBrace | Comma | Colon | Dot | DotDot | DotDotEq
+        | DotDotDot | At | Dollar | Newline | BlockOpen | Eof => false,
     }
 }
 

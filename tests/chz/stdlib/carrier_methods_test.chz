@@ -1,103 +1,134 @@
 # The two force methods of a carrier: `x.unwrap()` and `x.expect(msg)`, on `T?` and on `T!E`. Each
 # gives the value or panics (Rust's `unwrap` / `expect`).
 
-struct Bad(Error):
+struct Bad(Error) {
     msg: str
-    fn error(self) -> str:
+    fn error(self) -> str {
         return self.msg
+    }
+}
 
-struct Payload:
+struct Payload {
     v: int
-    fn unwrap(self) -> str:
+    fn unwrap(self) -> str {
         return "payload {self.v}"
+    }
+}
 
-enum Option:
+enum Option {
     A
-    fn unwrap(self) -> str:
+    fn unwrap(self) -> str {
         return "user enum"
+    }
+}
 
-fn bad(fail: bool) -> int!Bad:
-    if fail:
+fn bad(fail: bool) -> int!Bad {
+    if fail {
         return !Bad("nope")
+    }
     return ?1
+}
 
-fn check_only(fail: bool) -> None!:
-    if fail:
+fn check_only(fail: bool) -> None! {
+    if fail {
         return !"unset"
+    }
+}
 
-fn boxed() -> Payload?:
+fn boxed() -> Payload? {
     return ?Payload(3)
+}
 
-fn chained() -> str?:
+fn chained() -> str? {
     return boxed()?.unwrap()
+}
 
-fn force[T](x: T?) -> T:
+fn force[T](x: T?) -> T {
     return x.unwrap()
+}
 
-fn force_or[T](x: T!, msg: str) -> T:
+fn force_or[T](x: T!, msg: str) -> T {
     return x.expect(msg)
+}
 
-fn text_of(f: fn() -> None) -> str:
+fn text_of(f: fn() -> None) -> str {
     r := recover: f()
-    match r:
-        ?_: return "no panic"
-        !e: return e.error()
+    match r {
+        ?_ { return "no panic" }
+        !e { return e.error() }
+    }
+}
 
-test fn a_present_value_comes_out():
+test fn a_present_value_comes_out() {
     x: int? = ?5
     assert x.unwrap() == 5
     assert x.expect("m") == 5
     y: int?? = ?None
     assert y.unwrap() == None
     assert y.expect("m") == None
+}
 
-test fn a_success_value_comes_out():
+test fn a_success_value_comes_out() {
     assert "42".to_int().unwrap() == 42
     assert "42".to_int().expect("m") == 42
     assert bad(false).unwrap() == 1
     assert bad(false).expect("m") == 1
     check_only(false).unwrap()
     check_only(false).expect("m")
+}
 
-test fn an_absent_value_panics():
+test fn an_absent_value_panics() {
     x: int? = None
     y: int?? = None
-    fn a():
+    fn a() {
         x.unwrap()
-    fn b():
+    }
+    fn b() {
         x.expect("no id")
-    fn c():
+    }
+    fn c() {
         _ := y.unwrap()
+    }
     assert text_of(a) == "unwrap: None"
     assert text_of(b) == "no id"
     assert text_of(c) == "unwrap: None"
+}
 
-test fn an_error_panics_with_its_text():
-    fn a():
+test fn an_error_panics_with_its_text() {
+    fn a() {
         "x".to_int().unwrap()
-    fn b():
+    }
+    fn b() {
         "x".to_int().expect("day 1")
-    fn c():
+    }
+    fn c() {
         bad(true).unwrap()
-    fn d():
+    }
+    fn d() {
         bad(true).expect("custom")
-    fn e():
+    }
+    fn e() {
         check_only(true).unwrap()
-    fn f():
+    }
+    fn f() {
         check_only(true).expect("m")
+    }
     assert text_of(a) == "unwrap: to_int: cannot parse 'x' as int"
     assert text_of(b) == "day 1: to_int: cannot parse 'x' as int"
     assert text_of(c) == "unwrap: nope"
     assert text_of(d) == "custom: nope"
     assert text_of(e) == "unwrap: unset"
     assert text_of(f) == "m: unset"
+}
 
-test fn a_generic_body_and_a_closure_body_can_force():
+test fn a_generic_body_and_a_closure_body_can_force() {
     assert force(?7) == 7
     assert force_or("7".to_int(), "m") == 7
     assert ["1", "2"].map(fn(s): s.to_int().unwrap()) == [1, 2]
+}
 
-test fn a_method_of_the_payload_or_of_a_user_enum_stays_its_own():
+test fn a_method_of_the_payload_or_of_a_user_enum_stays_its_own() {
     assert boxed().unwrap().v == 3
     assert chained() == ?"payload 3"
     assert Option.A.unwrap() == "user enum"
+}

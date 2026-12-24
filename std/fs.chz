@@ -34,7 +34,7 @@ import std.path
 # `mode` is the raw unix mode (permission and file-type bits; 0 on non-unix); `mtime`, `atime` and
 # `ctime` are UNIX-epoch seconds (0 if pre-epoch or unsupported); `uid`, `gid`, `ino`, `dev` and
 # `nlink` are the unix identity fields (0 on non-unix).
-native struct FileInfo:
+native struct FileInfo {
     # total size in bytes
     size: int
     # last modification time, UNIX-epoch seconds
@@ -61,6 +61,7 @@ native struct FileInfo:
     is_file: bool
     # true when the entry is a symbolic link
     is_symlink: bool
+}
 
 # --- the INTERNAL byte seam (W7-8) ---
 #
@@ -128,37 +129,44 @@ native fn _atomic_write(path: bytes, contents: str) -> None!
 # --- the PUBLIC surface: `PathLike` in, `path.Path` out ---
 
 # list_dir returns entry NAMES (not full paths), sorted by raw bytes for determinism.
-fn list_dir(p: PathLike) -> List[path.Path]!:
+fn list_dir(p: PathLike) -> List[path.Path]! {
     return _wrap_many(_list_dir(p.as_path()))
+}
 
 # true when the path names an existing entry
-fn exists(p: PathLike) -> bool:
+fn exists(p: PathLike) -> bool {
     return _exists(p.as_path())
+}
 
 # true when the path names an existing regular file
-fn is_file(p: PathLike) -> bool:
+fn is_file(p: PathLike) -> bool {
     return _is_file(p.as_path())
+}
 
 # true when the path names an existing directory
-fn is_dir(p: PathLike) -> bool:
+fn is_dir(p: PathLike) -> bool {
     return _is_dir(p.as_path())
+}
 
 # the file size in bytes (`!e` when the path is missing or unreadable)
-fn size(p: PathLike) -> int!:
+fn size(p: PathLike) -> int! {
     return _size(p.as_path())
+}
 
 # stat reads filesystem metadata into a FileInfo (FOLLOWS symlinks like `stat`/os.stat; is_symlink is
 # reported separately). Errs (recoverable) on a missing/unreadable path.
-fn stat(p: PathLike) -> FileInfo!:
+fn stat(p: PathLike) -> FileInfo! {
     return _stat(p.as_path())
+}
 
 # walk recursively lists every entry (files + dirs) under `path` as full paths, in a deterministic
 # per-directory-sorted, dir-before-children order. Does NOT follow symlinked dirs.
 # A directory below `p` that cannot be read is listed, and what is in it is SKIPPED without an error
 # (Python `os.walk`). `strict=true` gives an error that names it instead. An unreadable `p` is always an
 # error.
-fn walk(p: PathLike, strict: bool = false) -> List[path.Path]!:
+fn walk(p: PathLike, strict: bool = false) -> List[path.Path]! {
     return _wrap_many(_walk(p.as_path(), strict))
+}
 
 # glob is Go `filepath.Glob`: the `filepath.Match` dialect (`*`, `?`, `[abc]`, `[a-z]`, `[^abc]`) in
 # ANY component (`a/*/b.txt`), plus Python `pathlib`'s `**`: a component that is exactly `**` stands for
@@ -170,100 +178,127 @@ fn walk(p: PathLike, strict: bool = false) -> List[path.Path]!:
 # and a class's single character consume one Unicode SCALAR wherever the name is valid UTF-8 (Go
 # `filepath.Match` / Python `fnmatch` both count characters) and fall back to one raw byte only for a
 # byte that begins no valid sequence — where "one character" has no meaning.
-fn glob(pattern: PathLike) -> List[path.Path]!:
+fn glob(pattern: PathLike) -> List[path.Path]! {
     return _wrap_many(_glob(pattern.as_path()))
+}
 
 # canonicalize resolves symlinks + `.`/`..` against the REAL filesystem (unlike the purely lexical
 # path.normalize) → an absolute real path; the path must EXIST (errs otherwise).
-fn canonicalize(p: PathLike) -> path.Path!:
-    match _canonicalize(p.as_path()):
-        ?b: return ?path.Path(b)
-        !e: return !e
+fn canonicalize(p: PathLike) -> path.Path! {
+    match _canonicalize(p.as_path()) {
+        ?b { return ?path.Path(b) }
+        !e { return !e }
+    }
+}
 
 # create the directory and any missing parents (`!e` on failure)
-fn mkdir(p: PathLike) -> None!:
+fn mkdir(p: PathLike) -> None! {
     return _mkdir(p.as_path())
+}
 
 # remove the file (`!e` on failure)
-fn remove_file(p: PathLike) -> None!:
+fn remove_file(p: PathLike) -> None! {
     return _remove_file(p.as_path())
+}
 
 # remove an empty directory (`!e` when it is not empty or on failure)
-fn remove_dir(p: PathLike) -> None!:
+fn remove_dir(p: PathLike) -> None! {
     return _remove_dir(p.as_path())
+}
 
 # remove_dir_all removes the directory and everything under it.
-fn remove_dir_all(p: PathLike) -> None!:
+fn remove_dir_all(p: PathLike) -> None! {
     return _remove_dir_all(p.as_path())
+}
 
 # symlink creates a symbolic link at `link` pointing at `target` (Python `os.symlink(src, dst)`).
-fn symlink(target: PathLike, link: PathLike) -> None!:
+fn symlink(target: PathLike, link: PathLike) -> None! {
     return _symlink(target.as_path(), link.as_path())
+}
 
 # readlink returns the target of the symbolic link at `p` (`!e` when `p` is not a symlink).
-fn readlink(p: PathLike) -> path.Path!:
-    match _readlink(p.as_path()):
-        ?b: return ?path.Path(b)
-        !e: return !e
+fn readlink(p: PathLike) -> path.Path! {
+    match _readlink(p.as_path()) {
+        ?b { return ?path.Path(b) }
+        !e { return !e }
+    }
+}
 
 # link creates a hard link at `dst` for `src`.
-fn link(src: PathLike, dst: PathLike) -> None!:
+fn link(src: PathLike, dst: PathLike) -> None! {
     return _link(src.as_path(), dst.as_path())
+}
 
 # tempfile creates a uniquely named empty file in the system temp dir and returns its path.
-fn tempfile(prefix: str = "chz-", suffix: str = "") -> path.Path!:
-    match _tempfile(prefix, suffix):
-        ?b: return ?path.Path(b)
-        !e: return !e
+fn tempfile(prefix: str = "chz-", suffix: str = "") -> path.Path! {
+    match _tempfile(prefix, suffix) {
+        ?b { return ?path.Path(b) }
+        !e { return !e }
+    }
+}
 
 # tempdir creates a uniquely named empty directory in the system temp dir and returns its path.
-fn tempdir(prefix: str = "chz-") -> path.Path!:
-    match _tempdir(prefix):
-        ?b: return ?path.Path(b)
-        !e: return !e
+fn tempdir(prefix: str = "chz-") -> path.Path! {
+    match _tempdir(prefix) {
+        ?b { return ?path.Path(b) }
+        !e { return !e }
+    }
+}
 
 # truncate sets the file length to `len` bytes (shortening or zero-extending it).
-fn truncate(p: PathLike, len: int) -> None!:
+fn truncate(p: PathLike, len: int) -> None! {
     return _truncate(p.as_path(), len)
+}
 
 # utime sets the file's modification time to the UNIX-epoch second `mtime`.
-fn utime(p: PathLike, mtime: int) -> None!:
+fn utime(p: PathLike, mtime: int) -> None! {
     return _utime(p.as_path(), mtime)
+}
 
 # rename `src` to `dst`, replacing `dst` (`!e` on failure)
-fn rename(src: PathLike, dst: PathLike) -> None!:
+fn rename(src: PathLike, dst: PathLike) -> None! {
     return _rename(src.as_path(), dst.as_path())
+}
 
 # copy `src`'s bytes over `dst` (`!e` on failure)
-fn copy(src: PathLike, dst: PathLike) -> None!:
+fn copy(src: PathLike, dst: PathLike) -> None! {
     return _copy(src.as_path(), dst.as_path())
+}
 
 # copy the directory `src` and everything below it to the new directory `dst`, with permissions; a
 # symlink is copied as a symlink. `!e` when `dst` exists (Python `shutil.copytree`), when it is inside
 # `src`, or when a directory cannot be read: those create nothing. A later error leaves a partial copy,
 # whose directories only the owner can enter.
-fn copy_dir(src: PathLike, dst: PathLike) -> None!:
+fn copy_dir(src: PathLike, dst: PathLike) -> None! {
     return _copy_dir(src.as_path(), dst.as_path())
+}
 
 # append `text` to the file, creating it if absent (`!e` on failure)
-fn append(p: PathLike, text: str) -> None!:
+fn append(p: PathLike, text: str) -> None! {
     return _append(p.as_path(), text)
+}
 
 # chmod sets unix permission bits (e.g. 0o755); unix-only (errs "chmod is unix-only" elsewhere).
-fn chmod(p: PathLike, mode: int) -> None!:
+fn chmod(p: PathLike, mode: int) -> None! {
     return _chmod(p.as_path(), mode)
+}
 
 # atomic_write = write a same-dir temp then rename over `path` (a concurrent reader sees old-or-new,
 # never a half-written file; preserves the target's mode). Not fsync'd — no crash-durability guarantee.
-fn atomic_write(p: PathLike, contents: str) -> None!:
+fn atomic_write(p: PathLike, contents: str) -> None! {
     return _atomic_write(p.as_path(), contents)
+}
 
 # Shared tail of the three list-returning wrappers: re-wrap each raw byte path into a `path.Path`.
-fn _wrap_many(r: List[bytes]!) -> List[path.Path]!:
-    match r:
-        ?raws:
+fn _wrap_many(r: List[bytes]!) -> List[path.Path]! {
+    match r {
+        ?raws {
             out: List[path.Path] = []
-            for b in raws:
+            for b in raws {
                 out.push(path.Path(b))
+            }
             return ?out
-        !e: return !e
+        }
+        !e { return !e }
+    }
+}

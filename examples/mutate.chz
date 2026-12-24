@@ -1,33 +1,39 @@
 # Demonstrates in-place mutation: index assignment (xs[i] = v) and struct field
 # assignment (p.x = v), the two features that unblock array & object algorithms.
 
-struct Stats:
+struct Stats {
     count: int
     total: int
+}
 
 # In-place counting sort over small non-negative ints (0..=9).
-fn counting_sort(xs: List[int]) -> List[int]:
+fn counting_sort(xs: List[int]) -> List[int] {
     counts := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    for v in xs:
+    for v in xs {
         counts[v] += 1            # index compound-assign
+    }
     out: List[int] = []
     digit := 0
-    for c in counts:
+    for c in counts {
         i := 0
-        while i < c:
+        while i < c {
             out.push(digit)
             i += 1
+        }
         digit += 1
+    }
     return out
+}
 
-fn main():
+fn main() {
     data := [3, 1, 4, 1, 5, 9, 2, 6, 5, 3]
 
     # Accumulate into a mutable struct.
     s := Stats(0, 0)
-    for v in data:
+    for v in data {
         s.count += 1              # field compound-assign
         s.total = s.total + v     # field plain-assign
+    }
     print("count: {s.count}")
     print("total: {s.total}")
 
@@ -38,5 +44,6 @@ fn main():
     print("swapped: {data}")
 
     print("sorted: {counting_sort(data)}")
+}
 
 main()

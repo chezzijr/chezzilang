@@ -2,9 +2,13 @@
 import std.math
 import math as m from std
 x: a.b.Point = a.b.Point(1)
-fn main():
-    match c:
-        a.b.Color.Blue(n):
+fn main() {
+    match c {
+        a.b.Color.Blue(n) {
             print(n)
-        _:
+        }
+        _ {
             print(0)
+        }
+    }
+}

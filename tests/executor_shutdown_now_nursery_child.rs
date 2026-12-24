@@ -21,7 +21,7 @@ fn cancel_cancels_a_jobs_nursery_child_blocked_on_recv() {
     let path = dir.join("main.chz");
     std::fs::write(
         &path,
-        "import Executor from std.concurrency.executor\nimport std.time\nnever := Channel[int](0)\nfn job():\n    parallel:\n        spawn:\n            never.recv()\nfn main():\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): job())\n    time.sleep_ms(300)\n    print(\"awake\")\n    ex.cancel()\n    print(\"done\")\nmain()\n",
+        "import Executor from std.concurrency.executor\nimport std.time\nnever := Channel[int](0)\nfn job() {\n    parallel {\n        spawn {\n            never.recv()\n        }\n    }\n}\nfn main() {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): job())\n    time.sleep_ms(300)\n    print(\"awake\")\n    ex.cancel()\n    print(\"done\")\n}\nmain()\n",
     )
     .expect("write program");
 
@@ -94,19 +94,19 @@ fn cancel_cancels_a_depth_two_nursery_child() {
     let program = "import Executor from std.concurrency.executor\n\
         import std.time\n\
         never := Channel[int](0)\n\
-        fn job():\n    \
-            parallel:\n        \
-                spawn:\n            \
-                    parallel:\n                \
-                        spawn:\n                    \
-                            never.recv()\n\
-        fn main():\n    \
+        fn job() {\n    \
+            parallel {\n        \
+                spawn {\n            \
+                    parallel {\n                \
+                        spawn {\n                    \
+                            never.recv()\n                }\n            }\n        }\n    }\n}\n\
+        fn main() {\n    \
             ex := Executor.new(1)\n    \
             ex.submit(fn(_): job())\n    \
             time.sleep_ms(300)\n    \
             print(\"awake\")\n    \
             ex.cancel()\n    \
-            print(\"done\")\n\
+            print(\"done\")\n}\n\
         main()\n";
     assert_at_every_worker_count("h2b.chz", program, 5, |out| {
         assert_clean_run(out, "awake\ndone\n");
@@ -119,18 +119,18 @@ fn cancel_cancels_a_nursery_child_synchronised_by_a_handshake() {
     let program = "import Executor from std.concurrency.executor\n\
         never := Channel[int](0)\n\
         ready := Channel[int](1)\n\
-        fn job():\n    \
-            parallel:\n        \
-                spawn:\n            \
+        fn job() {\n    \
+            parallel {\n        \
+                spawn {\n            \
                     ready.send(1)\n            \
-                    never.recv()\n\
-        fn main():\n    \
+                    never.recv()\n        }\n    }\n}\n\
+        fn main() {\n    \
             ex := Executor.new(1)\n    \
             ex.submit(fn(_): job())\n    \
             r := ready.recv()\n    \
             print(\"awake {r}\")\n    \
             ex.cancel()\n    \
-            print(\"done\")\n\
+            print(\"done\")\n}\n\
         main()\n";
     assert_at_every_worker_count("hs.chz", program, 5, |out| {
         assert_clean_run(out, "awake 1\ndone\n");
@@ -145,17 +145,17 @@ fn a_job_nursery_deadlock_with_no_shutdown_still_faults() {
     let program = "import Executor from std.concurrency.executor\n\
         import std.time\n\
         never := Channel[int](0)\n\
-        fn job():\n    \
-            parallel:\n        \
-                spawn:\n            \
-                    never.recv()\n\
-        fn main():\n    \
+        fn job() {\n    \
+            parallel {\n        \
+                spawn {\n            \
+                    never.recv()\n        }\n    }\n}\n\
+        fn main() {\n    \
             ex := Executor.new(1)\n    \
             ex.submit(fn(_): job())\n    \
             time.sleep_ms(300)\n    \
             print(\"awake\")\n    \
             ex.shutdown()\n    \
-            print(\"done\")\n\
+            print(\"done\")\n}\n\
         main()\n";
     assert_at_every_worker_count("h2c_noshut.chz", program, 5, |out| {
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -178,7 +178,7 @@ fn a_job_nursery_deadlock_with_no_shutdown_still_faults() {
                     "task 1: recv() on an empty channel at std/concurrency/executor.chz:"
                 )
                 && stderr.contains("at shutdown (called at ")
-                && stderr.contains("h2c_noshut.chz:13:5)")
+                && stderr.contains("h2c_noshut.chz:16:5)")
                 && stderr.contains("task 2: waiting for a nursery join at ")
                 && stderr.contains("h2c_noshut.chz:5:5\n")
                 && stderr.contains("task 3: recv() on an empty channel at ")
@@ -195,21 +195,21 @@ fn a_job_nursery_deadlock_with_no_shutdown_still_faults() {
 #[test]
 fn cancel_races_a_parked_nursery_child_at_one_worker() {
     let program = "import Executor from std.concurrency.executor\n\
-        fn job(never: Channel[int], ready: Channel[int]):\n    \
-            parallel:\n        \
-                spawn:\n            \
+        fn job(never: Channel[int], ready: Channel[int]) {\n    \
+            parallel {\n        \
+                spawn {\n            \
                     ready.send(1)\n            \
-                    never.recv()\n\
-        fn main():\n    \
-            for i in 0..20:\n        \
+                    never.recv()\n        }\n    }\n}\n\
+        fn main() {\n    \
+            for i in 0..20 {\n        \
                 never := Channel[int](0)\n        \
                 ready := Channel[int](1)\n        \
                 ex := Executor.new(1)\n        \
                 ex.submit(fn(_): job(never, ready))\n        \
                 r := ready.recv()\n        \
-                ex.cancel()\n    \
+                ex.cancel()\n    }\n    \
             print(\"awake\")\n    \
-            print(\"done\")\n\
+            print(\"done\")\n}\n\
         main()\n";
     let dir = std::env::temp_dir().join(format!("chz-w13-8-race-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");

@@ -87,7 +87,7 @@ fn completion_bare_name_lists_a_builtin() {
 
 #[test]
 fn completion_bare_name_lists_a_param() {
-    let items = comp_all("fn f(beta: int):\n    be\n", 1, 6);
+    let items = comp_all("fn f(beta: int) {\n    be\n}\n", 1, 6);
     assert!(
         comp_labels(&items).contains(&"beta"),
         "got: {:?}",
@@ -97,7 +97,7 @@ fn completion_bare_name_lists_a_param() {
 
 #[test]
 fn completion_member_context_still_works() {
-    let items = comp_all("struct P:\n    x: int\np := P(1)\np.\n", 3, 2);
+    let items = comp_all("struct P {\n    x: int\n}\np := P(1)\np.\n", 4, 2);
     assert!(
         comp_labels(&items).contains(&"x"),
         "got: {:?}",
@@ -281,7 +281,7 @@ fn completion_name_grid() {
     ];
     let head = "import Config as Imported from util\nimport Atomic from std.concurrency\n\
                 import sqrt from std.math\n\
-                type Alias = Later\nfn later_fn():\n    pass\n";
+                type Alias = Later\nfn later_fn() {}\n";
     let values = [
         "    @",
         "    a := @",
@@ -293,7 +293,7 @@ fn completion_name_grid() {
         "    print(\n        1,\n        @",
         "    return @",
         "    if @",
-        "    if @:\n        pass",
+        "    if @ {}",
         "    for q in xs: print(@",
         "    a := xs.map(fn(q: int) -> int: @)",
         "    a := xs.map(fn(q: int) -> int: @",
@@ -302,7 +302,7 @@ fn completion_name_grid() {
         "    a := 1 + @",
         "    a += @",
         "    spawn @",
-        "    match s:\n        Shape.Circle(r): print(@",
+        "    match s {\n        Shape.Circle(r): print(@\n    }",
         "    print(\"{@}\")",
         "    print(\"{@",
         "    print(\"got {@",
@@ -320,18 +320,18 @@ fn completion_name_grid() {
         "    a: @?",
         "    fn g(a: @",
         "    fn g(a: @)",
-        "    fn g(a: @) -> int:\n        return 1",
+        "    fn g(a: @) -> int {\n        return 1\n    }",
         "    fn g() -> @",
         "    fn g(a: int, b: @",
         "    a := fn(q: @",
         "^fn g(a: @",
         "^fn g() -> @",
         "^type Z = @",
-        "^struct Q:\n    f: @",
-        "^struct Q:\n    f: @\n    g: int",
-        "^struct Q:\n    fn g(self, a: @",
-        "^enum Q:\n    A(@",
-        "^enum Q:\n    A(@)",
+        "^struct Q {\n    f: @",
+        "^struct Q {\n    f: @\n    g: int\n}",
+        "^struct Q {\n    fn g(self, a: @",
+        "^enum Q {\n    A(@",
+        "^enum Q {\n    A(@)\n}",
     ];
     let dir = member_grid_dir("name_grid");
     let mut failed = Vec::new();
@@ -371,50 +371,50 @@ fn completion_names_by_position() {
         ("    for quux in xs: print(qu|", "quux", ""),
         ("    a := [qu| for quux in xs]", "quux", ""),
         (
-            "    match s:\n        Shape.Circle(quux): print(qu|)\n        Shape.Square(n): pass",
+            "    match s {\n        Shape.Circle(quux): print(qu|)\n        Shape.Square(n) {}\n    }",
             "quux",
             "",
         ),
-        ("    match opt:\n        ?quux: qu|", "quux", ""),
+        ("    match opt {\n        ?quux: qu|\n    }", "quux", ""),
         ("    ret|", "return", ""),
         ("    @pri|", "print", ""),
         ("    a := @pri|(1)", "print", ""),
-        ("^@pri|\nstruct Q:\n    z: int", "print", ""),
+        ("^@pri|\nstruct Q {\n    z: int\n}", "print", ""),
         ("    x| = 1", "xs", ""),
-        ("    match s:\n        Sh|", "Shape", "xs"),
-        ("    match s:\n        Sh|: pass", "Shape", ""),
-        ("    match s:\n        |", "Shape", "xs"),
-        ("^fn g[T: Dr|](c: T):\n    pass", "Draw", "Dot"),
+        ("    match s {\n        Sh|\n    }", "Shape", "xs"),
+        ("    match s {\n        Sh| {}\n    }", "Shape", ""),
+        ("    match s {\n        |\n    }", "Shape", "xs"),
+        ("^fn g[T: Dr|](c: T) {}", "Draw", "Dot"),
         ("^fn g[T: Dr|", "Draw", "Dot"),
-        ("^struct Q(Dr|):\n    z: int", "Draw", "Dot"),
+        ("^struct Q(Dr|) {\n    z: int\n}", "Draw", "Dot"),
         ("^struct Q(Dr|", "Draw", "Dot"),
-        ("^struct Q(|):\n    z: int", "Error", "Iterator"),
+        ("^struct Q(|) {\n    z: int\n}", "Error", "Iterator"),
         ("    a: |", "int", "return"),
         ("^fn g[Tee](a: Te|", "Tee", ""),
         // Call labels.
         (
-            "^fn g(alpha: int, beta: int):\n    g(al|",
+            "^fn g(alpha: int, beta: int) {\n    g(al|",
             "alpha=",
             "beta=",
         ),
-        ("^fn g(alpha: int, beta: int):\n    g(|)", "beta=", ""),
+        ("^fn g(alpha: int, beta: int) {\n    g(|)\n}", "beta=", ""),
         (
-            "^fn g(alpha: int, beta: int):\n    g(1, |)",
+            "^fn g(alpha: int, beta: int) {\n    g(1, |)\n}",
             "beta=",
             "alpha=",
         ),
         (
-            "^fn g(alpha: int, beta: int):\n    g(beta=1, |)",
+            "^fn g(alpha: int, beta: int) {\n    g(beta=1, |)\n}",
             "alpha=",
             "beta=",
         ),
         (
-            "^fn g(alpha: int, beta: int):\n    g(beta=1, al|",
+            "^fn g(alpha: int, beta: int) {\n    g(beta=1, al|",
             "alpha=",
             "alpha",
         ),
         (
-            "^fn g(alpha: int, beta: int):\n    g(al|=1, beta=1)",
+            "^fn g(alpha: int, beta: int) {\n    g(al|=1, beta=1)\n}",
             "alpha=",
             "xs",
         ),
@@ -430,12 +430,12 @@ fn completion_names_by_position() {
             failed.push(format!("{stmt:?}: {labels:?}"));
         }
     }
-    let items = name_grid(&dir, "", "^struct Q:\n    fn g(self) -> Se|");
+    let items = name_grid(&dir, "", "^struct Q {\n    fn g(self) -> Se|");
     assert!(comp_labels(&items).contains(&"Self"), "{items:?}");
     // A closure parameter and a match binder show their types.
     for stmt in [
         "    a := xs.map(fn(quux): qu|)",
-        "    match s:\n        Shape.Circle(quux): print(qu|)\n        Shape.Square(n): pass",
+        "    match s {\n        Shape.Circle(quux): print(qu|)\n        Shape.Square(n) {}\n    }",
     ] {
         let items = name_grid(&dir, "", stmt);
         let hit = items.iter().find(|c| c.label == "quux");
@@ -455,7 +455,7 @@ fn completion_names_by_position() {
         "    pr| := 1",
         "    fn pr|",
         "    fn g(pr|",
-        "    for pr| in xs:\n        pass",
+        "    for pr| in xs {}",
         "^import util as pr|",
         "^struct pr|",
     ] {
@@ -568,17 +568,17 @@ fn completion_auto_import() {
         ),
         // After the last import above.
         (
-            "import util\n\nfn f():\n    print(Shar|(1))\n",
+            "import util\n\nfn f() {\n    print(Shar|(1))\n}\n",
             "Shared",
             conc,
-            "import util\nimport Shared from std.concurrency\n\nfn f():\n    print(Shared(1))\n",
+            "import util\nimport Shared from std.concurrency\n\nfn f() {\n    print(Shared(1))\n}\n",
         ),
         // A header comment stays first; the comment of the first function stays on it.
         (
-            "#!/usr/bin/env chezzi\n# header\n\n# doc\nfn f():\n    print(Shar|(1))\n",
+            "#!/usr/bin/env chezzi\n# header\n\n# doc\nfn f() {\n    print(Shar|(1))\n}\n",
             "Shared",
             conc,
-            "#!/usr/bin/env chezzi\n# header\n\nimport Shared from std.concurrency\n# doc\nfn f():\n    print(Shared(1))\n",
+            "#!/usr/bin/env chezzi\n# header\n\nimport Shared from std.concurrency\n# doc\nfn f() {\n    print(Shared(1))\n}\n",
         ),
         // A project module, and one name in two modules.
         (
@@ -595,23 +595,23 @@ fn completion_auto_import() {
         ),
         // A type, a bound.
         (
-            "fn f(a: Conf|):\n    pass\n",
+            "fn f(a: Conf|) {}\n",
             "Config",
             Some("util"),
-            "import Config from util\nfn f(a: Config):\n    pass\n",
+            "import Config from util\nfn f(a: Config) {}\n",
         ),
         (
-            "fn f[T: Show|](a: T):\n    pass\n",
+            "fn f[T: Show|](a: T) {}\n",
             "Shown",
             Some("util"),
-            "import Shown from util\nfn f[T: Shown](a: T):\n    pass\n",
+            "import Shown from util\nfn f[T: Shown](a: T) {}\n",
         ),
         // The enum is declared in a part internal to std, and offered from the public module.
         (
-            "fn f(a: Signa|):\n    pass\n",
+            "fn f(a: Signa|) {}\n",
             "Signal",
             Some("std.signal"),
-            "import Signal from std.signal\nfn f(a: Signal):\n    pass\n",
+            "import Signal from std.signal\nfn f(a: Signal) {}\n",
         ),
         // The whole import statement.
         (
@@ -631,16 +631,16 @@ fn completion_auto_import() {
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     std::fs::write(
         dir.join("sub/other.chz"),
-        "fn helper() -> int:\n    return 2\n",
+        "fn helper() -> int {\n    return 2\n}\n",
     )
     .unwrap();
-    std::fs::write(dir.join("broken.chz"), "fn half(:\n").unwrap();
-    let back = "import own from main\nfn back_to_main():\n    pass\n";
+    std::fs::write(dir.join("broken.chz"), "fn half( {\n").unwrap();
+    let back = "import own from main\nfn back_to_main() {}\n";
     std::fs::write(dir.join("back.chz"), back).unwrap();
     // It parses, but it does not load.
     std::fs::write(dir.join("lost.chz"), "import x from nowhere\n").unwrap();
     let main = dir.join("main.chz");
-    std::fs::write(&main, "fn own():\n    pass\n").unwrap();
+    std::fs::write(&main, "fn own() {}\n").unwrap();
     let mut failed = Vec::new();
     for (src, label, module, want) in cases {
         match accept(&main, src, label, module) {
@@ -662,20 +662,17 @@ fn completion_auto_import() {
     for (src, label) in [
         ("a := Sh|\n", "Shared"),
         ("import Shared from std.concurrency\na := Shar|\n", "Shared"),
-        ("fn helper():\n    pass\nhelp|\n", "helper"),
+        ("fn helper() {}\nhelp|\n", "helper"),
         ("a: help|\n", "helper"),
-        ("fn f[T: Conf|](a: T):\n    pass\n", "Config"),
+        ("fn f[T: Conf|](a: T) {}\n", "Config"),
         ("a := _ToJ|\n", "_ToJson"),
-        ("fn help|():\n    pass\n", "helper"),
+        ("fn help|() {}\n", "helper"),
         ("a := \"help|\"\n", "helper"),
         ("import |\n", "helper"),
         // A protocol is no value, a name is bound once, and a module that imports this file cannot be
         // imported here.
         ("a := Show|\n", "Shown"),
-        (
-            "fn Config():\n    pass\nfn f(a: Conf|):\n    pass\n",
-            "Config",
-        ),
+        ("fn Config() {}\nfn f(a: Conf|) {}\n", "Config"),
         ("import help| as h\n", "helper"),
         ("a := back|\n", "back_to_main"),
     ] {
@@ -699,11 +696,11 @@ fn completion_auto_import() {
             .unwrap();
         file.set_modified(at).unwrap();
     };
-    save("user.chz", "import util\nfn uses_util():\n    pass\n");
+    save("user.chz", "import util\nfn uses_util() {}\n");
     assert!(offered("uses_util", "user") && !offered("fresh_name", "util"));
-    save("util.chz", "fn fresh_name(:\n");
+    save("util.chz", "fn fresh_name( {\n");
     assert!(!offered("uses_util", "user"), "its import does not parse");
-    save("util.chz", "fn fresh_name():\n    pass\n");
+    save("util.chz", "fn fresh_name() {}\n");
     assert!(offered("uses_util", "user") && offered("fresh_name", "util"));
     // A module that cannot be imported hides no other one, and a cause outside the project neither.
     std::fs::create_dir_all(dir.join("std")).unwrap();
@@ -714,15 +711,15 @@ fn completion_auto_import() {
         "std.chz",
         "std/math.chz",
     ] {
-        save(file, "fn odd_one():\n    pass\n");
+        save(file, "fn odd_one() {}\n");
     }
     for i in 0..9 {
         save(
             &format!("lost{i}.chz"),
-            "import x from nowhere\nfn odd_one():\n    pass\n",
+            "import x from nowhere\nfn odd_one() {}\n",
         );
     }
-    save("late.chz", "fn late_name():\n    pass\n");
+    save("late.chz", "fn late_name() {}\n");
     assert!(offered("late_name", "late") && offered("fresh_name", "util"));
     let odd = completions(&main, "a := odd_one\n", 0, 12);
     assert!(odd.is_empty(), "{odd:?}");
@@ -753,14 +750,14 @@ fn completion_below_an_unfinished_line() {
         "b = = 2",
         "if a >",
         "if a",
-        "if a >:\n        q := 1",
+        "if a > {\n        q := 1\n    }",
         "for x in",
-        "for x in:\n        q := x",
-        "while true:",
-        "match a:",
-        "match a:\n        1 pass",
+        "for x in {\n        q := x\n    }",
+        "while true {",
+        "match a {",
+        "match a {\n        1 pass\n    }",
         "fn g(",
-        "fn g(a: int:\n        q := a",
+        "fn g(a: int {\n        q := a\n    }",
         "import x from",
         ")",
         "a b c",
@@ -768,14 +765,14 @@ fn completion_below_an_unfinished_line() {
         "b := 1 +\n    e := 2 *",
     ];
     // `@` is the unfinished statement, `|` the cursor: the same function, one further down, the module.
-    let body = "struct P:\n    x: int\n    fn next(self) -> P:\n        return self\n\n\
-                fn f(a: int, p: P) -> int:\n    c := 2\n    @\n    dd := 3\n    KEEP\n    return c\n\n\
-                fn two(pp: P):\n    ee := 4\n    CURSOR\n\nstruct Later:\n    y: int\n";
-    let same = body.replace("CURSOR", "pass");
+    let body = "struct P {\n    x: int\n    fn next(self) -> P {\n        return self\n    }\n}\n\n\
+                fn f(a: int, p: P) -> int {\n    c := 2\n    @\n    dd := 3\n    KEEP\n    return c\n}\n\n\
+                fn two(pp: P) {\n    ee := 4\n    CURSOR\n}\n\nstruct Later {\n    y: int\n}\n";
+    let same = body.replace("CURSOR", "");
     let other = body.replace("KEEP", "print(c)");
-    let module = format!("{}CURSOR\n", other.replace("CURSOR", "pass"));
-    let top = "@\nstruct P:\n    x: int\nfn two(pp: P):\n    CURSOR\n";
-    let method = "struct P:\n    x: int\n    fn m(self):\n        @\n    fn two(self, pp: P):\n        CURSOR\n";
+    let module = format!("{}CURSOR\n", other.replace("CURSOR", ""));
+    let top = "@\nstruct P {\n    x: int\n}\nfn two(pp: P) {\n    CURSOR\n}\n";
+    let method = "struct P {\n    x: int\n    fn m(self) {\n        @\n    }\n    fn two(self, pp: P) {\n        CURSOR\n    }\n}\n";
     // place, statement under the cursor, a name it offers
     let cases = [
         ("same", same.as_str(), "KEEP", "print(d|", "dd"),
@@ -822,52 +819,52 @@ fn completion_below_an_unfinished_line() {
     // An unfinished declaration or an indent too deep takes nothing else away, and keeps its own name.
     let cases: [(&str, &[&str]); 16] = [
         (
-            "struct Q:\n    ww: int\n    yy:\nfn f(q: Q):\n    q.|\n",
+            "struct Q {\n    ww: int\n    yy:\n}\nfn f(q: Q) {\n    q.|\n}\n",
             &["ww", "yy"],
         ),
         (
-            "enum Q:\n    Aa\n    Bb\n    Cc(int,\n    Dd\nfn f():\n    Q.|\n",
+            "enum Q {\n    Aa\n    Bb\n    Cc(int,\n    Dd\n}\nfn f() {\n    Q.|\n}\n",
             &["Aa", "Bb", "Cc"],
         ),
         (
-            "struct Q:\n    yy:\n    fn m(self, dd: int):\n        |\n",
+            "struct Q {\n    yy:\n    fn m(self, dd: int) {\n        |\n    }\n}\n",
             &["dd", "self"],
         ),
-        ("fn f(aa: int):\n    if aa:\n    |\n", &["aa", "f"]),
-        ("fn f(aa: int):\n    fn g():\n    |\n", &["aa", "g"]),
-        ("import\nfn f(aa: int):\n    |\n", &["aa"]),
-        ("@\nfn f(aa: int):\n    |\n", &["aa"]),
+        ("fn f(aa: int) {\n    if aa {\n    |\n}\n", &["aa", "f"]),
+        ("fn f(aa: int) {\n    fn g() {\n    |\n}\n", &["aa", "g"]),
+        ("import\nfn f(aa: int) {\n    |\n}\n", &["aa"]),
+        ("@\nfn f(aa: int) {\n    |\n}\n", &["aa"]),
         (
-            "struct P:\n    aa: int\n    bb:\n    cc: int\nfn f(p: P):\n    p.|\n",
+            "struct P {\n    aa: int\n    bb:\n    cc: int\n}\nfn f(p: P) {\n    p.|\n}\n",
             &["aa", "bb", "cc"],
         ),
         (
-            "struct P:\n    aa: int\n    bb: \nfn f(p: P):\n    p.|\n",
+            "struct P {\n    aa: int\n    bb: \n}\nfn f(p: P) {\n    p.|\n}\n",
             &["aa", "bb"],
         ),
         (
-            "struct P:\n    aa: int\n    bb: List[\nfn f(p: P):\n    p.|\n",
+            "struct P {\n    aa: int\n    bb: List[\n}\nfn f(p: P) {\n    p.|\n}\n",
             &["aa", "bb"],
         ),
         (
-            "struct P:\n    aa: int\n    fn m(\n    fn n(self):\n        pass\nfn f(p: P):\n    p.|\n",
+            "struct P {\n    aa: int\n    fn m(\n    fn n(self) {}\n}\nfn f(p: P) {\n    p.|\n}\n",
             &["aa", "n"],
         ),
         (
-            "enum E:\n    A\n    B(\n    C\nfn f():\n    E.|\n",
+            "enum E {\n    A\n    B(\n    C\n}\nfn f() {\n    E.|\n}\n",
             &["A", "B"],
         ),
         (
-            "fn f():\n    loc := 1\n        yy := 2\n    zz := 3\n    |\n",
+            "fn f() {\n    loc := 1\n        yy := 2\n    zz := 3\n    |\n}\n",
             &["loc", "yy", "zz"],
         ),
         (
-            "fn f():\n    loc := 1\n        yy := 2\n    |\n",
+            "fn f() {\n    loc := 1\n        yy := 2\n    |\n}\n",
             &["loc", "yy"],
         ),
-        ("fn g(aa: int, bb:\n    pass\nfn f():\n    |\n", &["f", "g"]),
+        ("fn g(aa: int, bb {}\nfn f() {\n    |\n}\n", &["f", "g"]),
         (
-            "fn f(aa: int:\n    bb := aa\n    for cc in\n        |\n",
+            "fn f(aa: int {\n    bb := aa\n    for cc in\n        |\n}\n",
             &["aa", "bb", "cc"],
         ),
     ];
@@ -883,7 +880,7 @@ fn completion_below_an_unfinished_line() {
         );
     }
     // The name an unfinished `:=` binds stays known; prose after it still offers nothing.
-    let src = "fn f():\n    total := 1 +\n    c := 2\n    tot\n";
+    let src = "fn f() {\n    total := 1 +\n    c := 2\n    tot\n}\n";
     assert!(comp_labels(&comp_all(src, 3, 7)).contains(&"total"));
     for (src, row, ch) in [
         ("b := 1 +\nc := 2\n# pri\n", 2, 5),

@@ -7,32 +7,39 @@
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 import Shared from std.concurrency
 
-struct Point:
+struct Point {
     x: int
     y: int
 
-    fn sum(self) -> int:
+    fn sum(self) -> int {
         return self.x + self.y
+    }
+}
 
 # (a) LOCAL Display resolves the type name from tid.
-test fn local_display_resolves_name():
+test fn local_display_resolves_name() {
     p := Point(1, 2)
     assert "{p}" == "Point(x=1, y=2)"
+}
 
 # (b) METHOD dispatch keys the method table by the tid-resolved name.
-test fn method_dispatch_resolves_name():
+test fn method_dispatch_resolves_name() {
     p := Point(3, 4)
     assert p.sum() == 7
+}
 
 # (c) CROSS-HEAP: struct crosses a Channel into a spawned task; the receiver resolves the name from
 # the SHARED Program's tid, so Display + method both stay correct on the other side.
-test fn cross_heap_resolves_name():
+test fn cross_heap_resolves_name() {
     ch := Channel[Point](1)
     result := Shared("")
     p := Point(1, 2)
     ch.send(p)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             q := ch.recv() else: panic("ch closed")
             result.set("{q}|{q.sum()}")
+        }
+    }
     assert result.get() == "Point(x=1, y=2)|3"
+}

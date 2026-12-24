@@ -2,11 +2,12 @@
 # `defer print(...)` is a bare first-class call (no wrapping); the same names also work in
 # value position (bound to a name, called back).
 
-fn greet():
+fn greet() {
     defer print("World")   # runs at frame exit, LIFO
     print("Hello")
+}
 
-fn main():
+fn main() {
     greet()
 
     # value position: bind a builtin fn to a name and call it back (HOF-style)
@@ -17,10 +18,13 @@ fn main():
 
     # panic-as-value: `p := panic` must raise the recoverable error (not return None)
     p := panic
-    r: None!Error = recover:
+    r: None!Error = recover {
         p("boom")
-    match r:
+    }
+    match r {
         ?v: print("no panic")
         !e: print("recovered: {e.error()}")
+    }
+}
 
 main()

@@ -4,33 +4,39 @@
 # word counts, group-bys and JSON-record pipelines. Keys are built once into a list so the loop
 # measures hashing and probing rather than string construction. Prints 1000000.
 
-fn main():
+fn main() {
     keys: List[str] = []
     i := 0
-    while i < 1000:
+    while i < 1000 {
         keys.push("key-{i}")
         i += 1
+    }
 
     m: Map[str, int] = {}
     n := 0
-    while n < 1000:
+    while n < 1000 {
         m[keys[n]] = 0
         n += 1
+    }
 
     r := 0
-    while r < 1000:
+    while r < 1000 {
         j := 0
-        while j < 1000:
+        while j < 1000 {
             k := keys[j]
             m[k] = m[k] + 1
             j += 1
+        }
         r += 1
+    }
 
     total := 0
     p := 0
-    while p < 1000:
+    while p < 1000 {
         total += m[keys[p]]
         p += 1
+    }
     print(total)
+}
 
 main()

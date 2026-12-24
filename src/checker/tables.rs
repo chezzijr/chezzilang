@@ -230,7 +230,7 @@ pub fn witness_key_span(callee: &Expr, call_span: Span) -> Span {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::List(..)
         | ExprKind::Tuple(_)
         | ExprKind::Map(_)

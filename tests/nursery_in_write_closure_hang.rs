@@ -6,21 +6,29 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const SRC: &str = "import AtomicInt, RwShared from std.concurrency
-fn one(c: AtomicInt):
+fn one(c: AtomicInt) {
     c.add(1)
-fn body(x: int) -> int:
+}
+fn body(x: int) -> int {
     c := AtomicInt(0)
-    parallel:
-        for _ in 0..4:
+    parallel {
+        for _ in 0..4 {
             spawn one(c)
+        }
+    }
     return x + c.load()
-fn caller(r: RwShared[int]):
-    for _ in 0..20:
+}
+fn caller(r: RwShared[int]) {
+    for _ in 0..20 {
         r.write(body)
+    }
+}
 r := RwShared(0)
-parallel:
-    for _ in 0..3:
+parallel {
+    for _ in 0..3 {
         spawn caller(r)
+    }
+}
 print(r.get())
 ";
 

@@ -14,77 +14,98 @@ import Task from std.concurrency.executor
 import Executor from std.concurrency.executor
 
 # A handle carries a `T!E`; these tests read a job that did not fault.
-fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
+    }
+}
 
-fn forty_two() -> int:
+fn forty_two() -> int {
     return 42
+}
 
-fn gated(gate: Channel[int]) -> int:
+fn gated(gate: Channel[int]) -> int {
     v := gate.recv() else: panic("gate closed")
     return v + 41
+}
 
-fn boom() -> int:
+fn boom() -> int {
     panic("boom")
     return 0
+}
 
-fn mk_list() -> List[int]:
+fn mk_list() -> List[int] {
     return [1, 2]
+}
 
-fn gated_boom(gate: Channel[int]) -> int:
+fn gated_boom(gate: Channel[int]) -> int {
     v := gate.recv() else: panic("gate closed")
-    if v > 0:
+    if v > 0 {
         panic("boom")
+    }
     return 0
+}
 
-fn show(t: Task[int]) -> str:
+fn show(t: Task[int]) -> str {
     r := recover: must(t.get())
-    match r:
-        ?v: return "{v}"
-        !e: return e.error()
+    match r {
+        ?v { return "{v}" }
+        !e { return e.error() }
+    }
+}
 
-fn child_show(t: Task[int], out: Channel[str]):
+fn child_show(t: Task[int], out: Channel[str]) {
     out.send(show(t))
+}
 
-fn child_done3(p: Task[int], ok: Task[int], bad: Task[int], out: Channel[str]):
+fn child_done3(p: Task[int], ok: Task[int], bad: Task[int], out: Channel[str]) {
     out.send("{p.done()} {ok.done()} {bad.done()}")
+}
 
-fn _child_get(t: Task[int], ch: Channel[str]):
+fn _child_get(t: Task[int], ch: Channel[str]) {
     r := recover: must(t.get())
-    match r:
+    match r {
         ?v: ch.send("{v}")
         !e: ch.send(e.error())
+    }
+}
 
-fn child_mutate(t: Task[List[int]], out: Channel[str]):
+fn child_mutate(t: Task[List[int]], out: Channel[str]) {
     r := recover: _mutate_then_get(t)
-    match r:
+    match r {
         ?s: out.send(s)
         !e: out.send(e.error())
+    }
+}
 
-fn _mutate_then_get(t: Task[List[int]]) -> str:
+fn _mutate_then_get(t: Task[List[int]]) -> str {
     a := must(t.get())
     r := recover: a.push(9)
-    match r:
-        ?_: return "push ok {must(t.get())}"
-        !e: return "{must(t.get())} {e.error()}"
+    match r {
+        ?_ { return "push ok {must(t.get())}" }
+        !e { return "{must(t.get())} {e.error()}" }
+    }
+}
 
-test fn task_get_in_spawned_task_then_parent_get_sees_same_result():
+test fn task_get_in_spawned_task_then_parent_get_sees_same_result() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): forty_two())
     ex.shutdown()
     ch := Channel[str](1)
-    parallel:
+    parallel {
         spawn _child_get(t, ch)
+    }
     child := ch.recv() else: panic("ch closed")
     assert child == "42", child
     r := recover: must(t.get())
-    match r:
-        ?v: assert v == 42, "parent get() after child get()"
-        !e: assert false, e.error()
+    match r {
+        ?v { assert v == 42, "parent get() after child get()" }
+        !e { assert false, e.error() }
+    }
+}
 
-test fn task_pending_parent_get_waits():
+test fn task_pending_parent_get_waits() {
     ex := Executor.new(1)
     gate := Channel[int](1)
     t := ex.submit(fn(_) -> int: gated(gate))
@@ -93,23 +114,26 @@ test fn task_pending_parent_get_waits():
     assert show(t) == "42"
     assert t.done()
     ex.shutdown()
+}
 
-test fn task_pending_spawned_and_two_at_once():
+test fn task_pending_spawned_and_two_at_once() {
     ex := Executor.new(1)
     gate := Channel[int](1)
     t := ex.submit(fn(_) -> int: gated(gate))
     out := Channel[str](2)
-    parallel:
+    parallel {
         spawn child_show(t, out)
         spawn child_show(t, out)
         gate.send(1)
+    }
     assert out.recv() == ?"42"
     assert out.recv() == ?"42"
     assert show(t) == "42"
     assert t.done()
     ex.shutdown()
+}
 
-test fn task_pending_executor_job_caller():
+test fn task_pending_executor_job_caller() {
     ex := Executor.new(1)
     gate := Channel[int](1)
     t := ex.submit(fn(_) -> int: gated(gate))
@@ -120,16 +144,18 @@ test fn task_pending_executor_job_caller():
     ex2.shutdown()
     assert show(t2) == "43"
     assert show(t) == "42"
+}
 
-test fn task_done_ok_every_caller():
+test fn task_done_ok_every_caller() {
     ex := Executor.new(1)
     t := ex.submit(fn(_) -> int: 42)
     ex.shutdown()
     assert t.done()
     out := Channel[str](3)
-    parallel:
+    parallel {
         spawn child_show(t, out)
         spawn child_show(t, out)
+    }
     ex2 := Executor.new(1)
     _ := ex2.submit(fn(_): child_show(t, out))
     ex2.shutdown()
@@ -137,16 +163,18 @@ test fn task_done_ok_every_caller():
     assert out.recv() == ?"42"
     assert out.recv() == ?"42"
     assert show(t) == "42"
+}
 
-test fn task_done_faulted_every_caller():
+test fn task_done_faulted_every_caller() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): boom())
     ex.shutdown()
     assert t.done()
     out := Channel[str](3)
-    parallel:
+    parallel {
         spawn child_show(t, out)
         spawn child_show(t, out)
+    }
     ex2 := Executor.new(1)
     _ := ex2.submit(fn(_): child_show(t, out))
     ex2.shutdown()
@@ -155,8 +183,9 @@ test fn task_done_faulted_every_caller():
     assert out.recv() == ?"boom"
     assert show(t) == "boom"
     assert t.done()
+}
 
-test fn task_mutable_result_parent_get_returns_the_same_object():
+test fn task_mutable_result_parent_get_returns_the_same_object() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): mk_list())
     ex.shutdown()
@@ -166,21 +195,24 @@ test fn task_mutable_result_parent_get_returns_the_same_object():
     b := must(t.get())
     b.push(4)
     assert "{a}" == "[1, 2, 3, 4]", "{a}"
+}
 
-test fn task_mutable_result_spawned_copy_writes_the_one_object():
+test fn task_mutable_result_spawned_copy_writes_the_one_object() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): mk_list())
     ex.shutdown()
     a := must(t.get())
     a.push(3)
     out := Channel[str](1)
-    parallel:
+    parallel {
         spawn child_mutate(t, out)
+    }
     got := out.recv() else: panic("out closed")
     assert got == "push ok [1, 2, 3, 9]", got
     assert "{must(t.get())}" == "[1, 2, 3, 9]", "{must(t.get())}"
+}
 
-test fn task_mutable_result_executor_job_copy_writes_the_one_object():
+test fn task_mutable_result_executor_job_copy_writes_the_one_object() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): mk_list())
     ex.shutdown()
@@ -193,20 +225,23 @@ test fn task_mutable_result_executor_job_copy_writes_the_one_object():
     got := out.recv() else: panic("out closed")
     assert got == "push ok [1, 2, 3, 9]", got
     assert "{must(t.get())}" == "[1, 2, 3, 9]", "{must(t.get())}"
+}
 
-test fn task_faulted_first_observer_is_a_spawned_task():
+test fn task_faulted_first_observer_is_a_spawned_task() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): boom())
     ex.shutdown()
     out := Channel[str](1)
-    parallel:
+    parallel {
         spawn child_show(t, out)
+    }
     got := out.recv() else: panic("out closed")
     assert got == "boom", got
     assert show(t) == "boom", show(t)
     assert t.done()
+}
 
-test fn task_faulted_first_observer_is_an_executor_job():
+test fn task_faulted_first_observer_is_an_executor_job() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): boom())
     ex.shutdown()
@@ -218,37 +253,42 @@ test fn task_faulted_first_observer_is_an_executor_job():
     assert got == "boom", got
     assert show(t) == "boom", show(t)
     assert t.done()
+}
 
-test fn task_faulted_first_observers_are_two_tasks_at_once():
+test fn task_faulted_first_observers_are_two_tasks_at_once() {
     ex := Executor.new(1)
     t := ex.submit(fn(_): boom())
     ex.shutdown()
     out := Channel[str](2)
-    parallel:
+    parallel {
         spawn child_show(t, out)
         spawn child_show(t, out)
+    }
     a := out.recv() else: panic("out closed")
     b := out.recv() else: panic("out closed")
     assert a == "boom", a
     assert b == "boom", b
     assert show(t) == "boom", show(t)
     assert t.done()
+}
 
-test fn task_pending_then_faulted_spawned_waiter_sees_the_fault():
+test fn task_pending_then_faulted_spawned_waiter_sees_the_fault() {
     ex := Executor.new(1)
     gate := Channel[int](1)
     t := ex.submit(fn(_) -> int: gated_boom(gate))
     out := Channel[str](1)
-    parallel:
+    parallel {
         spawn child_show(t, out)
         gate.send(1)
+    }
     got := out.recv() else: panic("out closed")
     assert got == "boom", got
     ex.shutdown()
     assert show(t) == "boom", show(t)
     assert t.done()
+}
 
-test fn task_done_from_a_spawned_task_in_every_state():
+test fn task_done_from_a_spawned_task_in_every_state() {
     ex_ok := Executor.new(1)
     ok := ex_ok.submit(fn(_): forty_two())
     ex_ok.shutdown()
@@ -259,8 +299,9 @@ test fn task_done_from_a_spawned_task_in_every_state():
     gate := Channel[int](1)
     p := ex_p.submit(fn(_) -> int: gated(gate))
     out := Channel[str](1)
-    parallel:
+    parallel {
         spawn child_done3(p, ok, bad, out)
+    }
     got := out.recv() else: panic("out closed")
     assert got == "false true true", got
     gate.send(1)
@@ -268,8 +309,9 @@ test fn task_done_from_a_spawned_task_in_every_state():
     assert show(p) == "42", show(p)
     assert show(ok) == "42", show(ok)
     assert show(bad) == "boom", show(bad)
+}
 
-test fn task_done_from_an_executor_job_in_every_state():
+test fn task_done_from_an_executor_job_in_every_state() {
     ex_ok := Executor.new(1)
     ok := ex_ok.submit(fn(_): forty_two())
     ex_ok.shutdown()
@@ -290,3 +332,4 @@ test fn task_done_from_an_executor_job_in_every_state():
     assert show(p) == "42", show(p)
     assert show(ok) == "42", show(ok)
     assert show(bad) == "boom", show(bad)
+}

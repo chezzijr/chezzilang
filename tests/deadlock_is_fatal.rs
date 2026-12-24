@@ -57,15 +57,19 @@ fn recover_does_not_catch_a_deadlock() {
 #[test]
 fn a_recovered_nursery_deadlock_aborts() {
     let src = [
-        "fn main():",
+        "fn main() {",
         "    c := Channel[int](0)",
         "    d := Channel[int](0)",
-        "    r := recover:",
-        "        parallel:",
-        "            spawn:",
+        "    r := recover {",
+        "        parallel {",
+        "            spawn {",
         "                c.send(1)",
+        "            }",
         "            d.recv()",
+        "        }",
+        "    }",
         "    print(c.try_recv())",
+        "}",
         "main()",
         "",
     ];
@@ -79,12 +83,13 @@ fn a_recovered_nursery_deadlock_aborts() {
 fn a_deadlocked_executor_job_aborts_shutdown() {
     let src = [
         "import Executor from std.concurrency.executor",
-        "fn main():",
+        "fn main() {",
         "    ch := Channel[int](0)",
         "    ex := Executor.new(1)",
         "    _ := ex.submit(fn(_): ch.recv())",
         "    r := recover: ex.shutdown()",
         "    print(\"after shutdown\")",
+        "}",
         "main()",
         "",
     ];

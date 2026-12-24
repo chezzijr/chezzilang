@@ -1,4 +1,5 @@
 # rule: argList
 # expect: positional argument after named argument
-fn main():
+fn main() {
     g(y=2, 1)
+}

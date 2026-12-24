@@ -18,13 +18,15 @@ several tasks write, use **`Shared[T]`** — a box whose writes run under its gu
 import Shared from std.concurrency
 
 s := Shared(0)             # one owner holds the value
-parallel:
+parallel {
     spawn bump(s)          # each task gets the box by handle: one box, one guard
     spawn bump(s)
+}
 print(s.get())             # 2
 
-fn bump(s: Shared[int]):
+fn bump(s: Shared[int]) {
     s.update(fn(x): x + 1)
+}
 ```
 
 | Method | Signature | Notes |
@@ -133,13 +135,16 @@ over any `T`; the arithmetic methods are restricted to numeric `T`.
 
 ```chezzi
 a := Atomic(0)
-parallel:
-    for _ in 0..100:
+parallel {
+    for _ in 0..100 {
         spawn bump(a)
+    }
+}
 print(a.load())            # 100 — every add is atomic, no lost update
 
-fn bump(a: Atomic[int]):
+fn bump(a: Atomic[int]) {
     a.add(1)
+}
 ```
 
 | Method | Signature | Notes |
@@ -205,13 +210,18 @@ int-typed, and `add`/`sub` are **always** available:
 ```chezzi
 import AtomicInt from std.concurrency
 a := AtomicInt(0)
-fn main():
-    parallel:
-        for _ in 0..8:
-            spawn:
-                for _ in 0..100000:
+fn main() {
+    parallel {
+        for _ in 0..8 {
+            spawn {
+                for _ in 0..100000 {
                     a.add(1)
+                }
+            }
+        }
+    }
     print(a.load())            # 800000 — lock-free, no lost update
+}
 main()
 ```
 
@@ -242,11 +252,13 @@ over `Shared` when reads dominate** (a shared config/registry/map read on every 
 don't exclude each other. Reach for `Shared` when access is write-heavy (one lock is simpler).
 
 ```chezzi
-fn put(r: RwShared[Map[str, int]], k: str, v: int):
+fn put(r: RwShared[Map[str, int]], k: str, v: int) {
     r.write(fn(m): m.merge({k: v}))      # exclusive write lock
+}
 
-fn total(r: RwShared[Map[str, int]]) -> int:
+fn total(r: RwShared[Map[str, int]]) -> int {
     return r.read(fn(m): m.values().sum())  # shared read lock (concurrent with other readers)
+}
 ```
 
 | Method | Signature | Notes |
@@ -319,11 +331,13 @@ import ConcurrentList, ConcurrentMap from std.concurrency.collection
 import RwShared from std.concurrency
 
 # Each spawned worker reduces its own view of the SAME shared container — no per-worker copy of the inner.
-fn sum_shard(xs: ConcurrentList[int]) -> int:
+fn sum_shard(xs: ConcurrentList[int]) -> int {
     return xs.fold(0, fn(a: int, x: int) -> int: a + x)   # one shallow copy of the list, then a loop
+}
 
-fn sum_values(m: ConcurrentMap[str, int]) -> int:
+fn sum_values(m: ConcurrentMap[str, int]) -> int {
     return m.fold_entries(0, fn(a: int, k: str, v: int) -> int: a + v)   # per-entry reduce over a shared map
+}
 
 big := ConcurrentList(RwShared(List.from_iter(0..1000000)))   # wrap existing data; `big.inner` is the box
 ```
@@ -389,13 +403,15 @@ which is why no separate `recv_timeout` exists. See `examples/wait_select.chz` a
 `examples/wait_send.chz`.
 
 ```chezzi
-fn step(orders: Channel[Order], cancels: Channel[str], outbox: Channel[Msg], next: Msg) -> !RecvError:
-    wait:
+fn step(orders: Channel[Order], cancels: Channel[str], outbox: Channel[Msg], next: Msg) -> !RecvError {
+    wait {
         r := orders.recv():        handle(r?)       # recv-arm: arm-local `r: Order!RecvError`; `?` passes a close up
-        last = cancels.recv():     n += 1           # `=` assigns an existing outer `last: str!RecvError` instead
-        outbox.send(next):         sent += 1        # SEND-arm: fires once `outbox` can accept `next`; binds nothing
+        last = cancels.recv() { n += 1 }           # `=` assigns an existing outer `last: str!RecvError` instead
+        outbox.send(next) { sent += 1 }        # SEND-arm: fires once `outbox` can accept `next`; binds nothing
         _ := timer(500).recv():    on_timeout()     # `_` discards; a timer arm is just a recv
         else:                      poll_miss()      # optional, non-blocking; if no arm is ready, run this
+    }
+}
 ```
 
 **A recv-arm binds what `recv` returns, `T!RecvError`.** `?v` is a received value; `!RecvError` means
@@ -407,13 +423,17 @@ c := Channel[int](1)
 c.send(5)
 c.close()
 idle := Channel[int](0)
-for _ in 0..2:
-    wait:
-        r := c.recv():
-            match r:
+for _ in 0..2 {
+    wait {
+        r := c.recv() {
+            match r {
                 ?v: print("got", v)          # got 5 — the buffered value first
                 !e: print(e.error())       # receiving on a closed channel
+            }
+        }
         _ := idle.recv(): print("idle")      # never: the closed arm above is ready
+    }
+}
 ```
 
 This is Go's rule (`select` picks `case v, ok := <-closed:` with zero and `false`) and crossbeam's
@@ -426,16 +446,22 @@ stop taking it, switch the arm off with a guard (see **Guards**) — Go sets the
 ```chezzi
 a_open := true
 b_open := true
-while a_open or b_open:
-    wait:
-        r := a.recv() if a_open:
-            match r:
+while a_open or b_open {
+    wait {
+        r := a.recv() if a_open {
+            match r {
                 ?v: use(v)
-                !_: a_open = false           # `a` is closed: switch its arm off
-        r := b.recv() if b_open:
-            match r:
+                !_ { a_open = false }           # `a` is closed: switch its arm off
+            }
+        }
+        r := b.recv() if b_open {
+            match r {
                 ?v: use(v)
-                !_: b_open = false
+                !_ { b_open = false }
+            }
+        }
+    }
+}
 ```
 
 **Selection is deterministic SOURCE ORDER** (first ready arm wins, recv OR send), **not** Go's
@@ -486,10 +512,12 @@ rule is tokio `select!`'s precondition (`, if cond`) and Ada's `when` guard.
 
 ```chezzi
 paused := false
-while true:
-    wait:
+while true {
+    wait {
         j := jobs.recv() if not paused: run(j?)      # in a fn that returns `!RecvError`
-        p := ctl.recv():                paused = p?
+        p := ctl.recv() { paused = p? }
+    }
+}
 ```
 
 **`break` and `continue` in an arm** act on the enclosing loop, as in Rust's `select!`: a `wait:` is

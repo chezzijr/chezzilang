@@ -1,6 +1,6 @@
 import Atomic from std.concurrency
 
-fn main():
+fn main() {
     a := Atomic[int](0)
     print(a.load())          # 0
     a.store(10)
@@ -13,4 +13,5 @@ fn main():
     print(a.load())          # 7
     print(a.cas(100, 9))     # false — holds 7, not 100
     print(a.load())          # 7
+}
 main()

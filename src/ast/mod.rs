@@ -264,11 +264,6 @@ pub enum StmtKind {
     Break,
     /// `continue` — skip to the next iteration of the innermost enclosing loop.
     Continue,
-    /// `pass` — a no-op statement. Does nothing; compiles to no bytecode. A function whose body is a
-    /// lone `pass` behaves exactly like a `return`-only body (falls off the end → nil). Valid in every
-    /// statement-block position (fn/method body, if/elif/else, for/while, statement-match arm,
-    /// concurrency block bodies). Carries only its `Span` (via `Stmt`).
-    Pass,
     /// An `import …` statement.
     Import(Import),
     /// `extern "lib":` — a block of body-less C function signatures bound to a shared library.
@@ -376,7 +371,6 @@ impl StmtKind {
             | StmtKind::Wait { .. }
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
@@ -987,7 +981,6 @@ pub fn classify_variant_imports(m: &mut Module, module_exists: &dyn Fn(&str) -> 
             | StmtKind::Wait { .. }
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
@@ -1385,10 +1378,10 @@ pub enum ExprKind {
     Bool(bool),
     /// `None` — the absent value. A keyword, so no binding can change what it means.
     NoneLit,
-    /// `fn(): pass` — the no-op closure body. Produced ONLY by `Parser::parse_closure`; `pass`
-    /// stays statement-only everywhere else (`StmtKind::Pass`). Types as `Ty::Nil`, lowers to
-    /// `Op::Nil` — a leaf, byte-identical at runtime to any other nil-valued expression.
-    Pass,
+    /// No value: the body of a closure that does nothing (`fn() {}`), and what the desugar writes
+    /// where a void call has none. It has no spelling of its own. Types as `Ty::Nil`, lowers to
+    /// `Op::Nil`, a leaf.
+    Void,
     /// `@quote: …` — a compile-time quote. The body is parsed with the ordinary statement and
     /// expression grammar (holes become [`ExprKind::Hole`]) but is not resolved or checked as
     /// ordinary code (M1: typed transparently; M2 lowers it to `std.meta` data).
@@ -1593,7 +1586,7 @@ fn expr_recover_blocks<'a>(e: &'a Expr, out: &mut Vec<&'a Block>) {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Ident(_) => {}
         // A hole's inner expression and a macro call's arguments are ordinary children. A quote
         // body is DATA (it is not evaluated here), so it contributes no `recover:` block.
@@ -1782,7 +1775,6 @@ pub fn stmt_blocks<'a>(s: &'a Stmt, out: &mut Vec<&'a Block>) {
         | StmtKind::TypeAlias { .. }
         | StmtKind::Break
         | StmtKind::Continue
-        | StmtKind::Pass
         | StmtKind::Import(_)
         | StmtKind::Extern { .. }
         | StmtKind::Native(_)
@@ -2033,7 +2025,6 @@ fn ids_in_stmt(s: &mut Stmt, f: &mut dyn FnMut(&mut NodeId, Span, u32)) {
         StmtKind::TypeAlias { .. }
         | StmtKind::Break
         | StmtKind::Continue
-        | StmtKind::Pass
         | StmtKind::NativeType { .. }
         | StmtKind::Import(_) => {}
     }
@@ -2073,7 +2064,7 @@ pub fn id_width(kind: &ExprKind) -> u32 {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Quote(_)
         | ExprKind::Hole { .. }
         | ExprKind::MacroCall { .. }
@@ -2110,7 +2101,7 @@ fn ids_in_expr(e: &mut Expr, f: &mut dyn FnMut(&mut NodeId, Span, u32)) {
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Ident(_) => {}
         ExprKind::Hole { expr, .. } => go(expr, f),
         ExprKind::MacroCall { args, .. } => {
@@ -2312,14 +2303,17 @@ mod tests {
             other => panic!("not a fn: {other:?}"),
         };
         assert_eq!(
-            min("fn vk(...xs: int, tail: int = 3) -> int:\n    return 0\n"),
+            min("fn vk(...xs: int, tail: int = 3) -> int {\n    return 0\n}\n"),
             1
         );
         assert_eq!(
-            min("fn dv(a: int, b: int = 10, ...rest: int) -> int:\n    return 0\n"),
+            min("fn dv(a: int, b: int = 10, ...rest: int) -> int {\n    return 0\n}\n"),
             3
         );
-        assert_eq!(min("fn rk(...xs: int, t: int) -> int:\n    return 0\n"), 2);
+        assert_eq!(
+            min("fn rk(...xs: int, t: int) -> int {\n    return 0\n}\n"),
+            2
+        );
     }
 
     /// TICKET-251 — a name or a named member heads a type application; a tuple index, a literal,
@@ -2342,7 +2336,7 @@ mod tests {
         assert!(first_expr("a.b\n").kind.as_ident().is_none());
         let stmt = parse_module("a\n").stmts.remove(0);
         assert!(stmt.kind.as_expr().is_some());
-        let stmt = parse_module("pass\n").stmts.remove(0);
+        let stmt = parse_module("return\n").stmts.remove(0);
         assert!(stmt.kind.as_expr().is_none());
     }
 
@@ -2359,7 +2353,7 @@ mod tests {
     /// TICKET-180 — renumbering the clone clears the duplicates.
     #[test]
     fn renumber_clears_a_duplicate() {
-        let mut m = parse_module("match x:\n    ?y: print(y)\n    None: pass\n");
+        let mut m = parse_module("match x {\n    ?y: print(y)\n    None {}\n}\n");
         let mut copy = m.stmts[0].clone();
         match &mut copy.kind {
             StmtKind::Match { scrutinee, arms } => {
@@ -2382,7 +2376,7 @@ mod tests {
     /// W12-21 / TICKET-109 — below the depth cap, `chezzi ast` prints exactly the pretty `{:#?}` form.
     #[test]
     fn ast_dump_keeps_the_pretty_form_below_the_depth_cap() {
-        let m = parse_module("fn f(x: int) -> int:\n    return x + 1\nprint(f(1))\n");
+        let m = parse_module("fn f(x: int) -> int {\n    return x + 1\n}\nprint(f(1))\n");
         let mut out = Vec::new();
         write_dump(&mut out, &m).expect("write to a Vec");
         assert_eq!(String::from_utf8(out).unwrap(), format!("{m:#?}\n"));
@@ -2429,7 +2423,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let local = "enum Color:\n    Red\n    Green\nimport Red, Green from Color\n";
+        let local = "enum Color {\n    Red\n    Green\n}\nimport Red, Green from Color\n";
         assert_eq!(
             classify(local, &|_| false),
             ["variants Color [(\"Red\", None), (\"Green\", None)]"]
@@ -2450,9 +2444,10 @@ mod tests {
         );
         // A dotted path is always a module, even when its last segment is a local enum.
         assert_eq!(
-            classify("enum Color:\n    Red\nimport Red from lib.Color\n", &|_| {
-                false
-            }),
+            classify(
+                "enum Color {\n    Red\n}\nimport Red from lib.Color\n",
+                &|_| { false }
+            ),
             ["from [\"lib\", \"Color\"]"]
         );
     }

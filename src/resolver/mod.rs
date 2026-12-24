@@ -1707,7 +1707,6 @@ impl Builder {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Extern { .. }
                 | StmtKind::Native(_)
                 | StmtKind::NativeStruct { .. }

@@ -12,73 +12,95 @@
 # Deterministic golden — byte-identical at every worker count, no time-dependent behavior.
 
 import From from std.convert
-protocol Default:
+protocol Default {
     fn default() -> Self
+}
 
-struct Counter(Default):
+struct Counter(Default) {
     n: int
-    fn default() -> Counter:          # STATIC: first param is not `self`
+    fn default() -> Counter {          # STATIC: first param is not `self`
         return Counter(0)
+    }
+}
 
-struct Tag(Default):
+struct Tag(Default) {
     s: str
-    fn default() -> Tag:
+    fn default() -> Tag {
         return Tag("none")
+    }
+}
 
-enum Color(Default):
+enum Color(Default) {
     Red
     Blue
-    fn default() -> Color:            # an enum hosts the static requirement too
+    fn default() -> Color {            # an enum hosts the static requirement too
         return Color.Blue
+    }
+}
 
 # The headline: `T.default()` on an abstract type parameter.
-fn reset[T: Default](old: T) -> T:
+fn reset[T: Default](old: T) -> T {
     return T.default()
+}
 
 # No value argument to infer `T` from — pin it with a turbofish or an annotated result.
-fn empty[T: Default]() -> T:
+fn empty[T: Default]() -> T {
     return T.default()
+}
 
 # The witness FORWARDS: `twice`'s own hidden parameter becomes `reset`'s argument, so a still-abstract
 # `T` can be passed on. Transitive and recursive.
-fn twice[T: Default](x: T) -> T:
+fn twice[T: Default](x: T) -> T {
     return reset(reset(x))
+}
 
 # A MEMBER may declare its own witnessed `[T]` — instance or static.
-struct Holder:
+struct Holder {
     k: int
-    fn make[T: Default](self, old: T) -> T:
+    fn make[T: Default](self, old: T) -> T {
         return T.default()
-    fn build[T: Default](old: T) -> T:
+    }
+    fn build[T: Default](old: T) -> T {
         return T.default()
+    }
+}
 
 # The witness reaches every nested body: a closure (even one that ESCAPES the defining frame), a
 # nested `fn`, a `defer:` block and a `spawn:` block (it runs in another task).
-fn factory[T: Default](x: T) -> fn() -> T:
+fn factory[T: Default](x: T) -> fn() -> T {
     return fn(): T.default()
+}
 
-fn logged[T: Default](x: T, sink: List[str], ch: Channel[str]):
-    fn note():
+fn logged[T: Default](x: T, sink: List[str], ch: Channel[str]) {
+    fn note() {
         sink.push("nested {T.default()}")
-    defer:
+    }
+    defer {
         sink.push("defer {T.default()}")
-    parallel:
-        spawn:
+    }
+    parallel {
+        spawn {
             # the spawned body reports back over a channel, which orders it with the parent
             ch.send("spawn {T.default()}")
+        }
+    }
     note()
+}
 
 # The reserved `From[S]` protocol is witnessed by a static `from(x: S) -> Self`, so it works
 # through a bound exactly the same way.
-struct Port(From[int]):
+struct Port(From[int]) {
     v: int
-    fn from(x: int) -> Port:
+    fn from(x: int) -> Port {
         return Port(x + 1)
+    }
+}
 
-fn make[T: From[int]](seed: T, n: int) -> T:
+fn make[T: From[int]](seed: T, n: int) -> T {
     return T.from(n)
+}
 
-fn main():
+fn main() {
     # one generic body, two different concrete types
     print(reset(Counter(9)).n)             # 0
     print(reset(Tag("hi")).s)              # none
@@ -113,5 +135,6 @@ fn main():
 
     # the reserved From[S] bound
     print(make(Port(0), 41).v)             # 42
+}
 
 main()

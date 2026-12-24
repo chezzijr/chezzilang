@@ -17,184 +17,231 @@ import std.concurrency
 
 # A thread-safe map over a shared Map[K, V] (K must be Hashable).
 # Lookups are concurrent reads; updates run under one write guard.
-struct ConcurrentMap[K: Hashable, V](Sized, Contains[K]):
+struct ConcurrentMap[K: Hashable, V](Sized, Contains[K]) {
     # The shared box holding the map.
     inner: concurrency.RwShared[Map[K, V]]
 
     # An empty map: `ConcurrentMap[str, int].new()`, or `m: ConcurrentMap[str, int] = ConcurrentMap.new()`.
-    fn new() -> ConcurrentMap[K, V]:
+    fn new() -> ConcurrentMap[K, V] {
         return ConcurrentMap(concurrency.RwShared({}))
+    }
 
     # Look up `key`. CONCURRENT READ. Returns ?value or None.
-    fn get(self, key: K) -> V?:
+    fn get(self, key: K) -> V? {
         return self.inner._get_key(key)
+    }
 
     # Insert or overwrite `key` -> `val`; returns the value it replaced, or None for a new key (Rust
     # `HashMap::insert`). One update guard. A statement that drops the `V?` warns: write `_ := m.insert(k, v)`.
-    fn insert(self, key: K, val: V) -> V?:
+    fn insert(self, key: K, val: V) -> V? {
         return self.inner._set_key(key, val)
+    }
 
     # Remove `key` and return its value, or None if absent (Rust `HashMap::remove`). One update guard.
-    fn remove(self, key: K) -> V?:
+    fn remove(self, key: K) -> V? {
         return self.inner._remove_key(key)
+    }
 
     # True iff `key` is present. CONCURRENT READ.
-    fn contains(self, item: K) -> bool:
+    fn contains(self, item: K) -> bool {
         return self.inner._has(item)
+    }
 
     # Number of entries. CONCURRENT READ.
-    fn len(self) -> int:
+    fn len(self) -> int {
         return self.inner._len()
+    }
 
     # COMPOUND-ATOMIC insert-if-absent: if `key` is present return its value; otherwise insert
     # `default` and return it. The probe and the insert run under ONE update guard with no user
     # closure, so a concurrent `remove` cannot slip between them.
-    fn get_or_insert(self, key: K, default: V) -> V:
+    fn get_or_insert(self, key: K, default: V) -> V {
         return self.inner._get_or_insert(key, default)
+    }
 
     # Call `f(key, value)` once per entry present when the walk starts (one snapshot).
-    fn for_each_entry[R](self, f: fn(K, V) -> R):
-        for k, v in self.inner.read(fn(m): m.copy()):
+    fn for_each_entry[R](self, f: fn(K, V) -> R) {
+        for k, v in self.inner.read(fn(m): m.copy()) {
             f(k, v)
+        }
+    }
 
     # Reduce the entries into `init` (same walk as `for_each_entry`).
-    fn fold_entries[R](self, init: R, f: fn(R, K, V) -> R) -> R:
+    fn fold_entries[R](self, init: R, f: fn(R, K, V) -> R) -> R {
         acc := init
-        for k, v in self.inner.read(fn(m): m.copy()):
+        for k, v in self.inner.read(fn(m): m.copy()) {
             acc = f(acc, k, v)
+        }
         return acc
+    }
 
     # A shallow COPY of the whole map (snapshot), taken under the read guard: later inserts and
     # removes do not change it; its values are the live ones, by handle.
-    fn snapshot(self) -> Map[K, V]:
+    fn snapshot(self) -> Map[K, V] {
         return self.inner.read(fn(m): m.copy())
+    }
+}
 
 # A thread-safe list over a shared List[E].
 # push takes the write guard; len, at, slice and snapshot are concurrent reads.
-struct ConcurrentList[E](Sized, Slice[List[E]]):
+struct ConcurrentList[E](Sized, Slice[List[E]]) {
     # The shared box holding the list.
     inner: concurrency.RwShared[List[E]]
 
     # An empty list: `ConcurrentList[int].new()`.
-    fn new() -> ConcurrentList[E]:
+    fn new() -> ConcurrentList[E] {
         return ConcurrentList(concurrency.RwShared([]))
+    }
 
     # Append `item`. One update guard.
-    fn push(self, item: E):
+    fn push(self, item: E) {
         self.inner._push(item)
+    }
 
     # Number of elements. CONCURRENT READ.
-    fn len(self) -> int:
+    fn len(self) -> int {
         return self.inner._len()
+    }
 
     # The element at `i`, or None when `i` is out of range (never a fault). A negative `i` counts
     # from the end, as `xs[i]` does. CONCURRENT READ.
-    fn at(self, i: int) -> E?:
+    fn at(self, i: int) -> E? {
         return self.inner._at(i)
+    }
 
     # A new list of the elements the `Range` selects, resolved exactly as `xs[r]` resolves it on a `List`
     # (`c[a..b]`, `c[3..]`, `c[(0..10).by(2)]`). CONCURRENT READ.
-    fn slice(self, r: Range) -> List[E]:
+    fn slice(self, r: Range) -> List[E] {
         return self.inner._slice(r)
+    }
 
     # Call `f(element)` once per element, in order.
-    fn for_each[R](self, f: fn(E) -> R):
-        for x in self.inner.read(fn(c): c.copy()):
+    fn for_each[R](self, f: fn(E) -> R) {
+        for x in self.inner.read(fn(c): c.copy()) {
             f(x)
+        }
+    }
 
     # Reduce the elements into `init`, in order.
-    fn fold[R](self, init: R, f: fn(R, E) -> R) -> R:
+    fn fold[R](self, init: R, f: fn(R, E) -> R) -> R {
         acc := init
-        for x in self.inner.read(fn(c): c.copy()):
+        for x in self.inner.read(fn(c): c.copy()) {
             acc = f(acc, x)
+        }
         return acc
+    }
 
     # A COPY of the whole list (snapshot). CONCURRENT READ.
-    fn snapshot(self) -> List[E]:
+    fn snapshot(self) -> List[E] {
         return self.inner.read(fn(xs): xs.copy())
+    }
+}
 
 # A thread-safe set over a shared Set[E] (E must be Hashable).
 # insert and remove take the write guard; contains, len and snapshot are concurrent reads.
-struct ConcurrentSet[E: Hashable](Sized, Contains[E]):
+struct ConcurrentSet[E: Hashable](Sized, Contains[E]) {
     # The shared box holding the set.
     inner: concurrency.RwShared[Set[E]]
 
     # An empty set: `ConcurrentSet[int].new()`.
-    fn new() -> ConcurrentSet[E]:
+    fn new() -> ConcurrentSet[E] {
         return ConcurrentSet(concurrency.RwShared(Set[E]()))
+    }
 
     # Insert `item`; true when it was new (Rust `HashSet::insert`). One update guard.
-    fn insert(self, item: E) -> bool:
+    fn insert(self, item: E) -> bool {
         return self.inner._add(item)
+    }
 
     # Remove `item`; true when it was present (Rust `HashSet::remove`). One update guard.
-    fn remove(self, item: E) -> bool:
+    fn remove(self, item: E) -> bool {
         return self.inner._remove(item)
+    }
 
     # True iff `item` is present. CONCURRENT READ.
-    fn contains(self, item: E) -> bool:
+    fn contains(self, item: E) -> bool {
         return self.inner._contains(item)
+    }
 
     # Number of elements. CONCURRENT READ.
-    fn len(self) -> int:
+    fn len(self) -> int {
         return self.inner._len()
+    }
 
     # Call `f(element)` once per element, in insertion order.
-    fn for_each[R](self, f: fn(E) -> R):
-        for x in self.inner.read(fn(c): c.copy()):
+    fn for_each[R](self, f: fn(E) -> R) {
+        for x in self.inner.read(fn(c): c.copy()) {
             f(x)
+        }
+    }
 
     # Reduce the elements into `init`, in insertion order.
-    fn fold[R](self, init: R, f: fn(R, E) -> R) -> R:
+    fn fold[R](self, init: R, f: fn(R, E) -> R) -> R {
         acc := init
-        for x in self.inner.read(fn(c): c.copy()):
+        for x in self.inner.read(fn(c): c.copy()) {
             acc = f(acc, x)
+        }
         return acc
+    }
 
     # A COPY of the whole set (snapshot). CONCURRENT READ.
-    fn snapshot(self) -> Set[E]:
+    fn snapshot(self) -> Set[E] {
         return self.inner.read(fn(s): s.copy())
+    }
+}
 
 # A thread-safe frequency table over a shared Map[K, int] (K must be Hashable).
 # increment and add update under one write guard; count and total are concurrent reads.
-struct ConcurrentCounter[K: Hashable]:
+struct ConcurrentCounter[K: Hashable] {
     # The shared box holding the counts.
     inner: concurrency.RwShared[Map[K, int]]
 
     # An empty counter: `ConcurrentCounter[str].new()`.
-    fn new() -> ConcurrentCounter[K]:
+    fn new() -> ConcurrentCounter[K] {
         return ConcurrentCounter(concurrency.RwShared({}))
+    }
 
     # Increment `key`'s count by 1 (created at 1 if absent). EXCLUSIVE WRITE, atomic RMW.
-    fn increment(self, key: K):
+    fn increment(self, key: K) {
         self.inner.write(fn(m): _inc(m, key, 1))
+    }
 
     # Add `n` (may be negative) to `key`'s count (created at `n` if absent). EXCLUSIVE WRITE, atomic RMW.
-    fn add(self, key: K, n: int):
+    fn add(self, key: K, n: int) {
         self.inner.write(fn(m): _inc(m, key, n))
+    }
 
     # `key`'s count, or 0 if absent. CONCURRENT READ.
-    fn count(self, key: K) -> int:
+    fn count(self, key: K) -> int {
         return self.inner.read(fn(m): _count(m, key))
+    }
 
     # Sum of all counts. CONCURRENT READ.
-    fn total(self) -> int:
+    fn total(self) -> int {
         return self.inner.read(fn(m): _sum(m))
+    }
+}
 
 # Read-modify-write `key` += `n` in ONE pass (called inside the exclusive write closure).
-fn _inc[K: Hashable](m: Map[K, int], key: K, n: int) -> Map[K, int]:
-    match m.get(key):
-        ?c: m[key] = c + n
-        None: m[key] = n
+fn _inc[K: Hashable](m: Map[K, int], key: K, n: int) -> Map[K, int] {
+    match m.get(key) {
+        ?c { m[key] = c + n }
+        None { m[key] = n }
+    }
     return m
+}
 
-fn _count[K: Hashable](m: Map[K, int], key: K) -> int:
-    match m.get(key):
-        ?c: return c
-        None: return 0
+fn _count[K: Hashable](m: Map[K, int], key: K) -> int {
+    match m.get(key) {
+        ?c { return c }
+        None { return 0 }
+    }
+}
 
-fn _sum[K: Hashable](m: Map[K, int]) -> int:
+fn _sum[K: Hashable](m: Map[K, int]) -> int {
     s := 0
-    for k in m.keys():
+    for k in m.keys() {
         s = s + m[k]
+    }
     return s
+}

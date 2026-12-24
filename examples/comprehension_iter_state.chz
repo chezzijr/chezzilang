@@ -7,16 +7,19 @@
 
 import Iterator from std.iter
 
-struct Counter(Iterator[int]):
+struct Counter(Iterator[int]) {
     n: int
-    fn next(self) -> int?:
+    fn next(self) -> int? {
         v := self.n
         self.n = self.n + 1
-        if v >= 3:
+        if v >= 3 {
             return None
+        }
         return ?v
+    }
+}
 
-fn main():
+fn main() {
     # Single clause: the element reads `c.n` after each step advanced it. With lazy iteration the
     # element for x=0 sees n=1, for x=1 sees n=2, for x=2 sees n=3 → [1, 102, 203].
     c := Counter(0)
@@ -30,5 +33,6 @@ fn main():
     # A guard that reads the live state still sees the per-step value (keep elements where n is odd).
     c3 := Counter(0)
     print([x for x in c3 if c3.n % 2 == 1])
+}
 
 main()

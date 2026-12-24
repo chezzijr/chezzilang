@@ -6,35 +6,44 @@
 
 import std.crypto
 
-test fn t_secure_bytes_len():
+test fn t_secure_bytes_len() {
     assert crypto.secure_bytes(0).len() == 0
     assert crypto.secure_bytes(1).len() == 1
     assert crypto.secure_bytes(32).len() == 32
+}
 
-test fn t_secure_bytes_differ():
+test fn t_secure_bytes_differ() {
     # Two draws differ with overwhelming probability.
     assert crypto.secure_bytes(32) != crypto.secure_bytes(32)
+}
 
-test fn t_token_hex_shape():
+test fn t_token_hex_shape() {
     t := crypto.token_hex(16)
     assert t.len() == 32          # 2n chars
-    for c in t:
+    for c in t {
         assert c in "0123456789abcdef", "non-lowercase-hex char: {c}"
+    }
     # token_hex(0) is the empty string.
     assert crypto.token_hex(0) == ""
+}
 
-test fn t_token_hex_differ():
+test fn t_token_hex_differ() {
     assert crypto.token_hex(16) != crypto.token_hex(16)
+}
 
-test fn t_secure_bytes_neg_fails_closed():
+test fn t_secure_bytes_neg_fails_closed() {
     # A negative n must FAULT (fail closed), catchable by recover: — never weak/degraded bytes.
     r := recover: crypto.secure_bytes(-1)
-    match r:
-        ?_: assert false, "secure_bytes(-1) must fault"
-        !_: assert true
+    match r {
+        ?_ { assert false, "secure_bytes(-1) must fault" }
+        !_ { assert true }
+    }
+}
 
-test fn t_token_hex_neg_fails_closed():
+test fn t_token_hex_neg_fails_closed() {
     r := recover: crypto.token_hex(-1)
-    match r:
-        ?_: assert false, "token_hex(-1) must fault"
-        !_: assert true
+    match r {
+        ?_ { assert false, "token_hex(-1) must fault" }
+        !_ { assert true }
+    }
+}

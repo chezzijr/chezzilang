@@ -59,6 +59,7 @@ impl Parser {
         self.skip_newlines();
         while !self.check(&Token::Eof) {
             stmts.push(self.parse_item()?);
+            self.expect_stmt_end()?;
             self.skip_newlines();
         }
         Ok(Module { stmts, doc: None })
@@ -107,7 +108,6 @@ impl Parser {
             | Token::In
             | Token::Break
             | Token::Continue
-            | Token::Pass
             | Token::Match
             | Token::Recover
             | Token::Defer
@@ -173,8 +173,8 @@ impl Parser {
             | Token::DotDotEq
             | Token::DotDotDot
             | Token::Newline
-            | Token::Indent
-            | Token::Dedent
+            | Token::BlockOpen
+            | Token::BlockClose
             | Token::At
             | Token::Dollar
             | Token::Eof => return None,
@@ -237,8 +237,8 @@ impl Parser {
     // ----- statements -----
 
     /// THE list of `<compoundStmt>` starts (`docs/reference/grammar.bnf`): the parser of each statement that
-    /// owns a block and ends at its `Dedent`. [`Self::parse_stmt_in`] dispatches through it, and
-    /// refuses every start on it as an inline body. `next` is the token after `tok`: `fn (` opens a
+    /// owns a block. [`Self::parse_stmt`] dispatches through it, and
+    /// [`Self::starts_statement`] refuses every start on it after a `:`. `next` is the token after `tok`: `fn (` opens a
     /// closure literal (an expression) and `spawn <call>` is a simple statement, so neither is here.
     /// Both `defer` forms are: `defer` is block-scoped, so an inline body would be its whole block.
     fn compound_keyword(tok: &Token, next: &Token) -> Option<ItemParser> {
@@ -251,7 +251,7 @@ impl Parser {
             Token::Parallel => Parser::parse_parallel,
             Token::Wait => Parser::parse_wait,
             Token::Defer => Parser::parse_defer,
-            Token::Spawn if next == &Token::Colon => Parser::parse_spawn,
+            Token::Spawn if matches!(next, Token::Colon | Token::BlockOpen) => Parser::parse_spawn,
             Token::Int(_)
             | Token::IntMinMagnitude
             | Token::Float(_)
@@ -266,7 +266,6 @@ impl Parser {
             | Token::In
             | Token::Break
             | Token::Continue
-            | Token::Pass
             | Token::Struct
             | Token::Enum
             | Token::Protocol
@@ -336,8 +335,8 @@ impl Parser {
             | Token::DotDotEq
             | Token::DotDotDot
             | Token::Newline
-            | Token::Indent
-            | Token::Dedent
+            | Token::BlockOpen
+            | Token::BlockClose
             | Token::At
             | Token::Dollar
             | Token::Eof => return None,
@@ -345,41 +344,56 @@ impl Parser {
         Some(parse)
     }
 
-    pub(super) fn parse_stmt(&mut self) -> PResult<Stmt> {
-        self.parse_stmt_in(false)
+    /// Does the token `tok`, followed by `next`, start a statement that is no expression? `if` and
+    /// `match` start an expression too, so they are not here.
+    pub(super) fn starts_statement(tok: &Token, next: &Token) -> bool {
+        if matches!(tok, Token::If | Token::Match) {
+            return false;
+        }
+        matches!(
+            tok,
+            Token::Return
+                | Token::Break
+                | Token::Continue
+                | Token::Assert
+                | Token::Yield
+                | Token::Spawn
+        ) || Self::compound_keyword(tok, next).is_some()
     }
 
-    /// `<stmt>`, or with `inline` the one statement written on the line of its block's `:`, which
-    /// is exactly a `<simpleStmt>`.
-    pub(super) fn parse_stmt_in(&mut self, inline: bool) -> PResult<Stmt> {
+    /// At an assignment operator, or at the `,` or `:` of an assignment's target: what a statement
+    /// has after its first expression and an expression body does not. After a lambda a `,` or a `:`
+    /// belongs to the call or the map around it.
+    pub(super) fn at_assignment(&self, site: ValueSite) -> bool {
+        matches!(self.peek(), Token::Assign | Token::Walrus)
+            || is_compound_assign(self.peek())
+            || (site != ValueSite::Lambda && self.check(&Token::Colon))
+            || (site != ValueSite::Lambda
+                && self.check(&Token::Comma)
+                && (self.rest_of_line_has(&Token::Assign) || self.rest_of_line_has(&Token::Walrus)))
+    }
+
+    /// A body never holds an item: `<stmts>` does not reach `<item>` (`docs/reference/grammar.bnf`).
+    pub(super) fn reject_item(&self) -> PResult<()> {
+        match Self::item_keyword(self.peek()) {
+            Some((kind, _)) => Err(self.err(format!("{kind} must be a top-level declaration"))),
+            None => Ok(()),
+        }
+    }
+
+    /// `<stmt>`: one statement of a block. The caller requires the line end after it.
+    pub(super) fn parse_stmt(&mut self) -> PResult<Stmt> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             return Err(self.err("statement nested too deeply".to_string()));
         }
-        // A block never holds an item: `<stmts>` does not reach `<item>` (`docs/reference/grammar.bnf`).
-        if let Some((kind, _)) = Self::item_keyword(self.peek()) {
-            return Err(self.err(format!("{kind} must be a top-level declaration")));
-        }
+        self.reject_item()?;
         let span = self.cur_span();
         let start = self.cur_start();
-        let outer_inline = std::mem::replace(&mut self.stmt_inline, inline);
-        // Compound statements own a block and end at its `Dedent`; line-oriented statements
-        // (let/assign/expr/return) must be followed by a line terminator.
         let kind = match Self::compound_keyword(self.peek(), self.peek_at(1)) {
-            // `if a: if b: x` would make a trailing `else` ambiguous (which `if`?), and a nested
-            // block has no indentation to end at. Force such nesting to use an indented block.
-            Some(_) if inline && matches!(self.peek(), Token::If | Token::Match) => {
-                self.parse_line_stmt()?
-            }
-            Some(_) if inline => {
-                return Err(self.err(
-                    "a nested block must be indented, not written inline after ':'".to_string(),
-                ));
-            }
             Some(parse) => parse(self)?,
             None => self.parse_line_stmt()?,
         };
-        self.stmt_inline = outer_inline;
         self.note_stmt(span, start);
         self.depth -= 1;
         Ok(Stmt { kind, span })
@@ -413,22 +427,6 @@ impl Parser {
                 self.advance();
                 self.expect_stmt_end()?;
                 StmtKind::Continue
-            }
-            Token::Pass => {
-                // `pass` is a reserved keyword; the likely misuse is trying to use it as a name
-                // (`pass := 5`, `pass = 5`, `pass: int`). Give a targeted message for those forms;
-                // otherwise it's a no-op statement.
-                if matches!(
-                    self.peek_at(1),
-                    Token::Walrus | Token::Assign | Token::Colon
-                ) {
-                    return Err(self
-                        .keyword_name_error(&Token::Pass)
-                        .expect("pass is a keyword"));
-                }
-                self.advance();
-                self.expect_stmt_end()?;
-                StmtKind::Pass
             }
             Token::Int(_)
             | Token::IntMinMagnitude
@@ -514,8 +512,8 @@ impl Parser {
             | Token::DotDotEq
             | Token::DotDotDot
             | Token::Newline
-            | Token::Indent
-            | Token::Dedent
+            | Token::BlockOpen
+            | Token::BlockClose
             | Token::At
             | Token::Dollar
             | Token::Eof => {
@@ -587,11 +585,7 @@ impl Parser {
             });
         }
 
-        let expr = if self.stmt_inline {
-            self.parse_expr()?
-        } else {
-            self.parse_value(ValueSite::Stmt)?
-        };
+        let expr = self.parse_value(ValueSite::Stmt)?;
 
         // `f() else e: <block>` -- the guard in statement form: the success value is discarded.
         if self.else_is_guard() {
@@ -698,7 +692,6 @@ impl Parser {
             | Token::In
             | Token::Break
             | Token::Continue
-            | Token::Pass
             | Token::Struct
             | Token::Enum
             | Token::Protocol
@@ -760,8 +753,8 @@ impl Parser {
             | Token::DotDotEq
             | Token::DotDotDot
             | Token::Newline
-            | Token::Indent
-            | Token::Dedent
+            | Token::BlockOpen
+            | Token::BlockClose
             | Token::At
             | Token::Dollar
             | Token::Eof => return Ok(StmtKind::Expr(expr)),
@@ -819,10 +812,10 @@ impl Parser {
     }
 
     /// `defer:` block (form 2) or `defer <call>` (form 1), the two forms of `spawn`: form 1 is
-    /// line-oriented (terminated here); form 2 is compound (its block ends at its own `Dedent`).
+    /// line-oriented (terminated here); form 2 is compound (it ends at its block).
     fn parse_defer(&mut self) -> PResult<StmtKind> {
         self.expect(&Token::Defer)?;
-        if self.check(&Token::Colon) {
+        if matches!(self.peek(), Token::Colon | Token::BlockOpen) {
             let body = self.parse_block()?;
             return Ok(StmtKind::Defer(DeferTarget::Block(body)));
         }
@@ -838,7 +831,7 @@ impl Parser {
         if !matches!(expr.kind, ExprKind::Call { .. }) {
             return Err(ParseError {
                 message: format!(
-                    "{kw} requires a function or method call (`{kw} f(x)`) or a block (`{kw}:`)"
+                    "{kw} requires a function or method call (`{kw} f(x)`) or a block (`{kw} {{ … }}`)"
                 ),
                 span: expr.span,
             });
@@ -847,15 +840,14 @@ impl Parser {
         Ok(expr)
     }
 
-    /// `parallel:` — a nursery whose body is an indented (or inline) block. Compound: ends at its
-    /// own `Dedent`, so the caller does not require a line terminator.
+    /// `parallel:` — a nursery whose body is a block, or `:` and one expression.
     fn parse_parallel(&mut self) -> PResult<StmtKind> {
         self.expect(&Token::Parallel)?;
         let body = self.parse_block()?;
         Ok(StmtKind::Parallel { body })
     }
 
-    /// `spawn:` block. Compound: its block ends at its own `Dedent`.
+    /// `spawn { … }`.
     fn parse_spawn(&mut self) -> PResult<StmtKind> {
         self.expect(&Token::Spawn)?;
         let body = self.parse_block()?;
@@ -876,16 +868,17 @@ impl Parser {
     /// A recv or send arm takes an optional guard `if <expr>` before its `:`; `else` takes none.
     fn parse_wait(&mut self) -> PResult<StmtKind> {
         self.expect(&Token::Wait)?;
-        self.open_block()?; // ':' Newline Indent
+        self.open_block()?;
         let mut arms = Vec::new();
         let mut else_block = None;
         self.skip_newlines();
-        while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+        while !self.check(&Token::BlockClose) && !self.check(&Token::Eof) {
             if self.check(&Token::Else) {
                 self.advance();
                 else_block = Some(self.parse_block()?);
+                self.expect_stmt_end()?;
                 self.skip_newlines();
-                if !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+                if !self.check(&Token::BlockClose) && !self.check(&Token::Eof) {
                     return Err(self.err("`else` must be the last arm of a `wait`".to_string()));
                 }
                 break;
@@ -914,6 +907,7 @@ impl Parser {
                 None
             };
             let mut body = self.parse_block()?;
+            self.expect_stmt_end()?;
             if let Some(stmt) = assign_first {
                 body.insert(0, stmt);
             }
@@ -925,7 +919,7 @@ impl Parser {
             });
             self.skip_newlines();
         }
-        self.expect(&Token::Dedent)?;
+        self.expect(&Token::BlockClose)?;
         if arms.is_empty() {
             return Err(self.err("`wait` needs at least one `recv` or `send` arm".to_string()));
         }

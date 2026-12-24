@@ -28,42 +28,52 @@ const PRINT_PRELUDE: &str = "import std.io as io
 import std.time as time
 import Executor from std.concurrency.executor
 
-fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
+    }
+}
 
-fn writer(path: str, share: Channel[io.Writer]):
+fn writer(path: str, share: Channel[io.Writer]) {
     w := must(io.create(path))
     share.send(w)
     _ := must(w.write(\"x\".repeat(200000)))
-    match w.close():
-        ?_: pass
+    match w.close() {
+        ?_ {}
         !e: panic(e.error())
+    }
+}
 
-fn next_writer(share: Channel[io.Writer]) -> io.Writer:
+fn next_writer(share: Channel[io.Writer]) -> io.Writer {
     w := share.recv() else: panic(\"share closed\")
     return w
+}
 
-fn show(w: io.Writer):
+fn show(w: io.Writer) {
     time.sleep_ms(50)
     s := \"{w}\"
     print(\"printer done\", s.len() > 0)
+}
 
-fn show_cb(w: io.Writer) -> int:
+fn show_cb(w: io.Writer) -> int {
     show(w)
     return 0
+}
 
-fn reader(path: str, got: Channel[int]):
+fn reader(path: str, got: Channel[int]) {
     r := must(io.open(path))
     time.sleep_ms(200)
     total := 0
-    while true:
+    while true {
         b := must(r.read_bytes(4096))
-        if b.len() == 0:
+        if b.len() == 0 {
             break
+        }
         total += b.len()
+    }
     got.send(total)
+}
 
 share := Channel[io.Writer](1)
 got := Channel[int](1)
@@ -73,16 +83,16 @@ got := Channel[int](1)
 fn body(op: &str, ctx: &str) -> &'static str {
     match (op, ctx) {
         ("print", "fiber") => {
-            "parallel:\n    spawn writer(\"@FIFO@\", share)\n    spawn:\n        show(next_writer(share))\n    spawn reader(\"@FIFO@\", got)\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\n"
+            "parallel {\n    spawn writer(\"@FIFO@\", share)\n    spawn {\n        show(next_writer(share))\n    }\n    spawn reader(\"@FIFO@\", got)\n}\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\n"
         }
         ("print", "fiber_cb") => {
-            "parallel:\n    spawn writer(\"@FIFO@\", share)\n    spawn:\n        _ := [next_writer(share)].map(show_cb)\n    spawn reader(\"@FIFO@\", got)\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\n"
+            "parallel {\n    spawn writer(\"@FIFO@\", share)\n    spawn {\n        _ := [next_writer(share)].map(show_cb)\n    }\n    spawn reader(\"@FIFO@\", got)\n}\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\n"
         }
         ("print", "main") => {
             "ex := Executor.new(2)\n_ := ex.submit(fn(_): writer(\"@FIFO@\", share))\n_ := ex.submit(fn(_): reader(\"@FIFO@\", got))\nshow(next_writer(share))\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\nex.shutdown()\n"
         }
         ("print", "job") => {
-            "ex := Executor.new(1)\n_ := ex.submit(fn(_): show(next_writer(share)))\nparallel:\n    spawn writer(\"@FIFO@\", share)\n    spawn reader(\"@FIFO@\", got)\nex.shutdown()\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\n"
+            "ex := Executor.new(1)\n_ := ex.submit(fn(_): show(next_writer(share)))\nparallel {\n    spawn writer(\"@FIFO@\", share)\n    spawn reader(\"@FIFO@\", got)\n}\nex.shutdown()\nn := got.recv() else: panic(\"got closed\")\nprint(\"reader got\", n)\n"
         }
         (op, ctx) => panic!("unknown cell {op}/{ctx}"),
     }

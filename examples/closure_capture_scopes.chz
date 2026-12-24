@@ -4,22 +4,26 @@
 
 g := 10                          # module global
 
-fn local_shared() -> int:
+fn local_shared() -> int {
     x := 10
     f := fn() -> int: x          # captures the local BY REFERENCE (shares the binding)
     x = 20
     return f()                   # 20 — the closure sees the later write
+}
 
-fn nested_mutate() -> int:
+fn nested_mutate() -> int {
     x := 10
-    fn bump():
+    fn bump() {
         x = 20                   # a nested fn writes the captured local through the shared binding
+    }
     bump()
     return x                     # 20 — the write is visible to the caller
+}
 
-fn read_global() -> int:
+fn read_global() -> int {
     f := fn() -> int: g          # `g` is global: referenced live
     return f()
+}
 
 print(local_shared())            # 20
 print(nested_mutate())           # 20

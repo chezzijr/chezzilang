@@ -177,7 +177,7 @@ fn call_args_and_params_trailing_comma() {
     assert_eq!(a.kind, b.kind);
     parse_err("f(,)\n");
     // fn params
-    parse_ok("fn g(a, b,):\n    a\n");
+    parse_ok("fn g(a, b,) {\n    a\n}\n");
     // closure params (closures live in expression position, e.g. a let RHS)
     let StmtKind::Let { value, .. } = only("c := fn(a, b,): a\n") else {
         panic!()
@@ -191,7 +191,7 @@ fn call_args_and_params_trailing_comma() {
 
 #[test]
 fn tuple_return_type_parses() {
-    let StmtKind::Fn(f) = only("fn pair() -> (int, int):\n    return (3, 4)\n") else {
+    let StmtKind::Fn(f) = only("fn pair() -> (int, int) {\n    return (3, 4)\n}\n") else {
         panic!()
     };
     assert_eq!(
@@ -203,7 +203,7 @@ fn tuple_return_type_parses() {
 /// `(T)` in type position unwraps to `T` (not a 1-tuple).
 #[test]
 fn paren_single_type_unwraps() {
-    let StmtKind::Fn(f) = only("fn f(x: (int)):\n    return x\n") else {
+    let StmtKind::Fn(f) = only("fn f(x: (int)) {\n    return x\n}\n") else {
         panic!()
     };
     assert_eq!(f.params[0].ty, Some(Type::named("int")));
@@ -273,7 +273,7 @@ fn field_carries_name_span() {
 fn fn_decl_carries_name_span() {
     // `fn foo(...)` — the FnDecl's `name_span` points at `foo` (line 1, col 4), for the LSP
     // semantic-token overlay (mark the decl name `function`).
-    let StmtKind::Fn(decl) = only("fn foo(x: int):\n    x\n") else {
+    let StmtKind::Fn(decl) = only("fn foo(x: int) {\n    x\n}\n") else {
         panic!()
     };
     assert_eq!(decl.name, "foo");
@@ -284,7 +284,7 @@ fn fn_decl_carries_name_span() {
 #[test]
 fn param_carries_name_span() {
     // `fn f(abc: int)` — param `abc` starts at col 6 (`fn f(` is 5 chars).
-    let StmtKind::Fn(decl) = only("fn f(abc: int):\n    abc\n") else {
+    let StmtKind::Fn(decl) = only("fn f(abc: int) {\n    abc\n}\n") else {
         panic!()
     };
     assert_eq!(decl.params[0].name, "abc");
@@ -295,7 +295,7 @@ fn param_carries_name_span() {
 #[test]
 fn struct_field_carries_name_span() {
     // `struct S:` then a 4-space-indented `fld: int` — the field name is at line 2, col 5.
-    let StmtKind::Struct { fields, .. } = only("struct S:\n    fld: int\n") else {
+    let StmtKind::Struct { fields, .. } = only("struct S {\n    fld: int\n}\n") else {
         panic!()
     };
     assert_eq!(fields[0].name, "fld");
@@ -321,7 +321,7 @@ fn type_named_carries_span() {
 
 #[test]
 fn param_default_parses() {
-    match only("fn f(x: int, y: int = 10):\n    print(x)\n") {
+    match only("fn f(x: int, y: int = 10) {\n    print(x)\n}\n") {
         StmtKind::Fn(f) => {
             assert_eq!(f.params.len(), 2);
             assert!(f.params[0].default.is_none());
@@ -382,21 +382,21 @@ fn positional_after_named_rejected() {
 fn non_const_default_parses() {
     // The parser accepts any expression as a default; the desugar pass (not the parser) rejects
     // a default that references another parameter.
-    parse_ok("fn f(x: int = g()):\n    print(x)\n");
-    parse_ok("fn f(x: int = 1 + 2):\n    print(x)\n");
+    parse_ok("fn f(x: int = g()) {\n    print(x)\n}\n");
+    parse_ok("fn f(x: int = 1 + 2) {\n    print(x)\n}\n");
 }
 
 #[test]
 fn const_collection_default_ok() {
     // literal collections of constants are allowed
-    parse_ok("fn f(xs: List[int] = [1, 2]):\n    print(xs)\n");
-    parse_ok("fn f(b: bool = false, s: str = \"hi\"):\n    print(b)\n");
+    parse_ok("fn f(xs: List[int] = [1, 2]) {\n    print(xs)\n}\n");
+    parse_ok("fn f(b: bool = false, s: str = \"hi\") {\n    print(b)\n}\n");
 }
 
 #[test]
 fn default_before_required_rejected() {
     assert!(
-        parse_err("fn f(x: int = 1, y: int):\n    print(x)\n")
+        parse_err("fn f(x: int = 1, y: int) {\n    print(x)\n}\n")
             .message
             .contains("required parameter")
     );
@@ -413,7 +413,7 @@ fn closure_default_rejected() {
 
 #[test]
 fn struct_field_default_parses() {
-    match only("struct S:\n    x: int\n    y: int = 0\n") {
+    match only("struct S {\n    x: int\n    y: int = 0\n}\n") {
         StmtKind::Struct { fields, .. } => {
             assert_eq!(fields.len(), 2);
             assert!(fields[0].default.is_none());
@@ -432,7 +432,7 @@ fn struct_field_default_parses() {
 #[test]
 fn struct_field_default_before_required_rejected() {
     assert!(
-        parse_err("struct S:\n    x: int = 0\n    y: int\n")
+        parse_err("struct S {\n    x: int = 0\n    y: int\n}\n")
             .message
             .contains("required field")
     );
@@ -442,7 +442,7 @@ fn struct_field_default_before_required_rejected() {
 fn method_default_param_allowed() {
     // Methods now accept constant-literal defaults (filled by the desugar pass at call sites).
     match only(
-        "struct S:\n    x: int\n    fn scale(self, k: int = 2) -> int:\n        return self.x * k\n",
+        "struct S {\n    x: int\n    fn scale(self, k: int = 2) -> int {\n        return self.x * k\n    }\n}\n",
     ) {
         StmtKind::Struct { methods, .. } => {
             assert!(methods[0].params[1].default.is_some());
@@ -456,7 +456,7 @@ fn method_required_after_default_rejected() {
     // The trailing-default rule still applies inside methods.
     assert!(
         parse_err(
-            "struct S:\n    x: int\n    fn f(self, a: int = 1, b: int) -> int:\n        return a\n"
+            "struct S {\n    x: int\n    fn f(self, a: int = 1, b: int) -> int {\n        return a\n    }\n}\n"
         )
         .message
         .contains("required parameter")
@@ -476,7 +476,7 @@ fn first_arm_pattern(src: &str) -> Pattern {
 #[test]
 fn or_pattern_top_level() {
     // `1 | 2 | 3` -> Or of three int literals.
-    match first_arm_pattern("match x:\n    1 | 2 | 3: print(1)\n    _: print(0)\n") {
+    match first_arm_pattern("match x {\n    1 | 2 | 3: print(1)\n    _: print(0)\n}\n") {
         Pattern::Or(alts) => {
             assert_eq!(alts.len(), 3);
             assert!(matches!(alts[0], Pattern::Literal(LitPattern::Int(1))));
@@ -491,12 +491,12 @@ fn or_pattern_top_level() {
 fn neg_int_literal_and_range_patterns_parse() {
     // Negative int literal pattern.
     assert_eq!(
-        first_arm_pattern("match x:\n    -3: print(1)\n    _: print(0)\n"),
+        first_arm_pattern("match x {\n    -3: print(1)\n    _: print(0)\n}\n"),
         Pattern::Literal(LitPattern::Int(-3))
     );
     // Negative-bounded range (both bounds negative).
     assert_eq!(
-        first_arm_pattern("match x:\n    -10..-5: print(1)\n    _: print(0)\n"),
+        first_arm_pattern("match x {\n    -10..-5: print(1)\n    _: print(0)\n}\n"),
         Pattern::Range {
             start: -10,
             end: -5,
@@ -505,7 +505,7 @@ fn neg_int_literal_and_range_patterns_parse() {
     );
     // Mixed range bounds: negative start, positive end.
     assert_eq!(
-        first_arm_pattern("match x:\n    -10..5: print(1)\n    _: print(0)\n"),
+        first_arm_pattern("match x {\n    -10..5: print(1)\n    _: print(0)\n}\n"),
         Pattern::Range {
             start: -10,
             end: 5,
@@ -514,7 +514,7 @@ fn neg_int_literal_and_range_patterns_parse() {
     );
     // Positive start, negative end (still parses; semantics: empty range).
     assert_eq!(
-        first_arm_pattern("match x:\n    0..-5: print(1)\n    _: print(0)\n"),
+        first_arm_pattern("match x {\n    0..-5: print(1)\n    _: print(0)\n}\n"),
         Pattern::Range {
             start: 0,
             end: -5,
@@ -522,7 +522,7 @@ fn neg_int_literal_and_range_patterns_parse() {
         }
     );
     // Negatives compose with or-patterns.
-    match first_arm_pattern("match x:\n    -1 | -2: print(1)\n    _: print(0)\n") {
+    match first_arm_pattern("match x {\n    -1 | -2: print(1)\n    _: print(0)\n}\n") {
         Pattern::Or(alts) => {
             assert_eq!(alts.len(), 2);
             assert_eq!(alts[0], Pattern::Literal(LitPattern::Int(-1)));
@@ -541,7 +541,9 @@ fn float_patterns_parse_and_a_float_range_is_rejected() {
         ("-0.0", -0.0),
         ("2e3", 2000.0),
     ] {
-        match first_arm_pattern(&format!("match x:\n    {src}: print(1)\n    _: print(0)\n")) {
+        match first_arm_pattern(&format!(
+            "match x {{\n    {src}: print(1)\n    _: print(0)\n}}\n"
+        )) {
             Pattern::Literal(LitPattern::Float(f)) => {
                 assert_eq!(f.to_bits(), f64::to_bits(want), "{src}");
             }
@@ -556,7 +558,9 @@ fn float_patterns_parse_and_a_float_range_is_rejected() {
         ("-1.5..=2", "found float -1.5"),
         ("1..2.5", "float"),
     ] {
-        let e = parse_err(&format!("match x:\n    {src}: print(1)\n    _: print(0)\n"));
+        let e = parse_err(&format!(
+            "match x {{\n    {src}: print(1)\n    _: print(0)\n}}\n"
+        ));
         assert!(
             e.to_string().contains(want),
             "{src}: expected {want:?}, got: {e}"
@@ -567,7 +571,7 @@ fn float_patterns_parse_and_a_float_range_is_rejected() {
 #[test]
 fn or_pattern_variants() {
     // `Red | Green` -> Or of two nullary variants (top position).
-    match first_arm_pattern("match c:\n    Red | Green: print(1)\n    _: print(0)\n") {
+    match first_arm_pattern("match c {\n    Red | Green: print(1)\n    _: print(0)\n}\n") {
         Pattern::Or(alts) => {
             assert_eq!(alts.len(), 2);
             assert!(
@@ -584,7 +588,7 @@ fn or_pattern_variants() {
 #[test]
 fn or_pattern_in_tuple() {
     // `(1 | 2, x)` -> Tuple([Or([1,2]), Ident(x)]).
-    match first_arm_pattern("match p:\n    (1 | 2, x): print(x)\n    _: print(0)\n") {
+    match first_arm_pattern("match p {\n    (1 | 2, x): print(x)\n    _: print(0)\n}\n") {
         Pattern::Tuple(elems) => {
             assert_eq!(elems.len(), 2);
             assert!(matches!(&elems[0], Pattern::Or(a) if a.len() == 2));
@@ -597,7 +601,7 @@ fn or_pattern_in_tuple() {
 #[test]
 fn qualified_variant_pattern_parses() {
     // `Color.Red` (nullary) -> Variant{name: "Red", enum_name: Some("Color")}.
-    match first_arm_pattern("match c:\n    Color.Red: print(0)\n    _: print(1)\n") {
+    match first_arm_pattern("match c {\n    Color.Red: print(0)\n    _: print(1)\n}\n") {
         Pattern::Variant {
             name,
             bindings,
@@ -611,7 +615,7 @@ fn qualified_variant_pattern_parses() {
         other => panic!("{other:?}"),
     }
     // `Shape.Circle(r)` (payload) -> Variant{name: "Circle", enum_name: Some("Shape"), [Ident r]}.
-    match first_arm_pattern("match s:\n    Shape.Circle(r): print(r)\n    _: print(0)\n") {
+    match first_arm_pattern("match s {\n    Shape.Circle(r): print(r)\n    _: print(0)\n}\n") {
         Pattern::Variant {
             name,
             bindings,
@@ -625,7 +629,7 @@ fn qualified_variant_pattern_parses() {
         other => panic!("{other:?}"),
     }
     // Bare `None` stays unqualified.
-    match first_arm_pattern("match o:\n    None: print(0)\n    _: print(1)\n") {
+    match first_arm_pattern("match o {\n    None: print(0)\n    _: print(1)\n}\n") {
         Pattern::Variant {
             name, enum_name, ..
         } => {
@@ -639,7 +643,7 @@ fn qualified_variant_pattern_parses() {
 #[test]
 fn four_segment_variant_pattern_keeps_a_dotted_module() {
     // `a.b.Color.Blue(n)` -> module `a.b`, enum `Color`, variant `Blue` (TICKET-175).
-    match first_arm_pattern("match c:\n    a.b.Color.Blue(n): print(n)\n    _: print(1)\n") {
+    match first_arm_pattern("match c {\n    a.b.Color.Blue(n): print(n)\n    _: print(1)\n}\n") {
         Pattern::Variant {
             name,
             enum_name,
@@ -658,7 +662,7 @@ fn four_segment_variant_pattern_keeps_a_dotted_module() {
 fn module_qualified_variant_pattern_parses() {
     // `geo.Color.Red` (nullary, module-qualified) ->
     // Variant{name:"Red", enum_name:Some("Color"), module_name:Some("geo")}.
-    match first_arm_pattern("match c:\n    geo.Color.Red: print(0)\n    _: print(1)\n") {
+    match first_arm_pattern("match c {\n    geo.Color.Red: print(0)\n    _: print(1)\n}\n") {
         Pattern::Variant {
             id: _,
             name,
@@ -674,7 +678,7 @@ fn module_qualified_variant_pattern_parses() {
         other => panic!("{other:?}"),
     }
     // Aliased binder `g.Color.Red`.
-    match first_arm_pattern("match c:\n    g.Color.Red: print(0)\n    _: print(1)\n") {
+    match first_arm_pattern("match c {\n    g.Color.Red: print(0)\n    _: print(1)\n}\n") {
         Pattern::Variant {
             name,
             enum_name,
@@ -688,7 +692,7 @@ fn module_qualified_variant_pattern_parses() {
         other => panic!("{other:?}"),
     }
     // Payload binding `geo.Shape.Circle(r)`.
-    match first_arm_pattern("match s:\n    geo.Shape.Circle(r): print(r)\n    _: print(0)\n") {
+    match first_arm_pattern("match s {\n    geo.Shape.Circle(r): print(r)\n    _: print(0)\n}\n") {
         Pattern::Variant {
             id: _,
             name,
@@ -704,7 +708,7 @@ fn module_qualified_variant_pattern_parses() {
         other => panic!("{other:?}"),
     }
     // Bare `Color.Red` keeps module_name:None.
-    match first_arm_pattern("match c:\n    Color.Red: print(0)\n    _: print(1)\n") {
+    match first_arm_pattern("match c {\n    Color.Red: print(0)\n    _: print(1)\n}\n") {
         Pattern::Variant {
             module_name,
             enum_name,
@@ -720,7 +724,7 @@ fn module_qualified_variant_pattern_parses() {
 #[test]
 fn or_pattern_in_payload() {
     // `?(a | b)` -> Carrier{Present, Or([Ident a, Ident b])}.
-    match first_arm_pattern("match o:\n    ?(a | b): print(a)\n    _: print(0)\n") {
+    match first_arm_pattern("match o {\n    ?(a | b): print(a)\n    _: print(0)\n}\n") {
         Pattern::Carrier { tag, inner, .. } => {
             assert_eq!(tag, CarrierTag::Present);
             match &*inner {
@@ -739,7 +743,7 @@ fn or_pattern_in_payload() {
 #[test]
 fn single_primary_unchanged() {
     // A single primary still parses to that primary unchanged (zero regression — no Or wrapper).
-    match first_arm_pattern("match x:\n    1: print(1)\n    _: print(0)\n") {
+    match first_arm_pattern("match x {\n    1: print(1)\n    _: print(0)\n}\n") {
         Pattern::Literal(LitPattern::Int(1)) => {}
         other => panic!("{other:?}"),
     }
@@ -748,7 +752,7 @@ fn single_primary_unchanged() {
 #[test]
 fn nested_nullary_parses() {
     // `?None` -> Carrier{Present, Variant("None")}: `None` is a keyword, never a binding.
-    match first_arm_pattern("match o:\n    ?None: print(0)\n    _: print(1)\n") {
+    match first_arm_pattern("match o {\n    ?None: print(0)\n    _: print(1)\n}\n") {
         Pattern::Carrier { tag, inner, .. } => {
             assert_eq!(tag, CarrierTag::Present);
             assert!(matches!(
@@ -763,7 +767,7 @@ fn nested_nullary_parses() {
 #[test]
 fn nested_nullary_in_result_parses() {
     // `?(!e)` -> Carrier{Present, Carrier{Error, Ident e}}.
-    match first_arm_pattern("match r:\n    ?(!e): print(e)\n    _: print(0)\n") {
+    match first_arm_pattern("match r {\n    ?(!e): print(e)\n    _: print(0)\n}\n") {
         Pattern::Carrier { tag, inner, .. } => {
             assert_eq!(tag, CarrierTag::Present);
             match &*inner {
@@ -806,7 +810,7 @@ fn two_level_type_path_parses() {
 
 #[test]
 fn one_tuple_type_parses() {
-    let StmtKind::Fn(f) = only("fn one() -> (int,):\n    return (1,)\n") else {
+    let StmtKind::Fn(f) = only("fn one() -> (int,) {\n    return (1,)\n}\n") else {
         panic!()
     };
     assert_eq!(f.ret, Some(Type::Tuple(vec![Type::named("int")])));
@@ -820,7 +824,7 @@ fn one_tuple_unpack_target_parses() {
 
 #[test]
 fn one_tuple_match_pattern_parses() {
-    match first_arm_pattern("match t:\n    (a,): print(a)\n    _: print(0)\n") {
+    match first_arm_pattern("match t {\n    (a,): print(a)\n    _: print(0)\n}\n") {
         Pattern::Tuple(elems) => assert_eq!(elems.len(), 1),
         other => panic!("{other:?}"),
     }
@@ -829,7 +833,7 @@ fn one_tuple_match_pattern_parses() {
 /// `for a, in xs` and `[a for a, in xs]` bind the element of a 1-tuple (S2-7).
 #[test]
 fn one_tuple_loop_and_comprehension_targets_parse() {
-    match only("for a, in xs:\n    print(a)\n") {
+    match only("for a, in xs {\n    print(a)\n}\n") {
         StmtKind::For {
             target: Pattern::Tuple(elems),
             ..
@@ -863,7 +867,7 @@ fn one_tuple_type_in_every_type_position() {
         other => panic!("{other:?}"),
     }
     parse_ok(
-        "l: List[(int,)] = []\no: (int,)? = None\nstruct S:\n    p: (int,)\nfn f(t: (str,)) -> (int, str,):\n    return 1, t.0\n",
+        "l: List[(int,)] = []\no: (int,)? = None\nstruct S {\n    p: (int,)\n}\nfn f(t: (str,)) -> (int, str,) {\n    return 1, t.0\n}\n",
     );
 }
 
@@ -873,7 +877,7 @@ fn one_tuple_type_in_every_type_position() {
 fn one_tuple_outer_parens_and_bare_trailing_comma_rejected() {
     assert!(parse_err("(a,) := t\n").message.contains("must be a name"));
     assert!(
-        parse_err("for (a,) in xs:\n    print(a)\n")
+        parse_err("for (a,) in xs {\n    print(a)\n}\n")
             .message
             .contains("outer parentheses")
     );

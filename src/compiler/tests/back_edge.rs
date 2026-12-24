@@ -20,11 +20,13 @@ fn has_back_edge(src: &str) -> bool {
 #[test]
 fn loop_back_edge_is_a_backward_jump() {
     assert!(
-        has_back_edge("fn f():\n    i := 0\n    while i < 3:\n        i = i + 1\nf()\n"),
+        has_back_edge(
+            "fn f() {\n    i := 0\n    while i < 3 {\n        i = i + 1\n    }\n}\nf()\n"
+        ),
         "`while` must lower to a backward Op::Jump (the cancellation checkpoint)"
     );
     assert!(
-        has_back_edge("fn f():\n    for x in [1, 2]:\n        print(x)\nf()\n"),
+        has_back_edge("fn f() {\n    for x in [1, 2] {\n        print(x)\n    }\n}\nf()\n"),
         "`for` must lower to a backward Op::Jump (the cancellation checkpoint)"
     );
 }

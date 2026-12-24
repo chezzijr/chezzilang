@@ -4,22 +4,27 @@
 # write, so the program has no race (Go `m34go/captures/main.go`: `owner_write 5`). Nesting `work()`
 # under `main`'s `parallel:` takes the M:N eager nested-nursery path, which starts the task at the
 # spawn.
-fn work():
+fn work() {
     x := [0]
     gate := Channel[int](1)
     seen := Channel[int](1)
-    f := fn(): match gate.recv():
+    f := fn(): match gate.recv() {
         ?g: seen.send(g + x[0])
         !e: panic("gate closed")
-    parallel:
+    }
+    parallel {
         spawn f()
         x[0] = 5
         gate.send(0)
+    }
     got := seen.recv() else: panic("seen closed")
     print(got)                  # 5
+}
 
-fn main():
-    parallel:
+fn main() {
+    parallel {
         spawn work()
+    }
+}
 
 main()

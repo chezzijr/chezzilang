@@ -5,54 +5,67 @@
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
 import Iterator from std.iter
-fn divmod(a: int, b: int) -> (int, int):
+fn divmod(a: int, b: int) -> (int, int) {
     return a / b, a % b
+}
 
-fn gen_pairs() -> Iterator[(int, (int, int))]:
+fn gen_pairs() -> Iterator[(int, (int, int))] {
     yield 1, (2, 3)
     yield 4, (5, 6)
+}
 
-test fn nested_walrus_binds_every_leaf():
+test fn nested_walrus_binds_every_leaf() {
     a, (b, c) := (1, (2, 3))
     assert a == 1 and b == 2 and c == 3
+}
 
-test fn blank_skips_a_slot():
+test fn blank_skips_a_slot() {
     a, _ := (1, 2)
     assert a == 1
     x, (_, z) := (1, (2, 3))
     assert x == 1 and z == 3
+}
 
-test fn nested_for_over_a_list():
+test fn nested_for_over_a_list() {
     out := ""
-    for a, (b, c) in [(1, (2, 3))]:
+    for a, (b, c) in [(1, (2, 3))] {
         out = "{a} {b} {c}"
+    }
     assert out == "1 2 3"
+}
 
-test fn pair_for_over_a_set_of_tuples():
+test fn pair_for_over_a_set_of_tuples() {
     out := ""
-    for a, b in {(1, "x")}:
+    for a, b in {(1, "x")} {
         out = "{a} {b}"
+    }
     assert out == "1 x"
+}
 
-test fn pair_for_over_a_map_is_the_ordinary_unpack():
+test fn pair_for_over_a_map_is_the_ordinary_unpack() {
     total := 0
-    for k, v in {1: 10, 2: 20}:
+    for k, v in {1: 10, 2: 20} {
         total += k * v
+    }
     assert total == 50
+}
 
-test fn nested_for_over_a_generator():
+test fn nested_for_over_a_generator() {
     total := 0
-    for a, (b, c) in gen_pairs():
+    for a, (b, c) in gen_pairs() {
         total += a + b + c
+    }
     assert total == 21
+}
 
-test fn nested_comprehension_target():
+test fn nested_comprehension_target() {
     got := {a: b + c for a, (b, c) in [(1, (2, 3))]}
     assert got == {1: 5}
     xs := [a for a, (_, c) in [(1, (2, 3)), (4, (5, 6))] if c > 3]
     assert xs == [4]
+}
 
-test fn nested_assign():
+test fn nested_assign() {
     p := 0
     q := 0
     r := 0
@@ -60,8 +73,9 @@ test fn nested_assign():
     assert p == 9 and q == 8 and r == 7
     p, (q, r) = (r, (p, q))
     assert p == 7 and q == 9 and r == 8
+}
 
-test fn bare_tuple_ends_a_statement():
+test fn bare_tuple_ends_a_statement() {
     x := 1, 2
     assert x == (1, 2)
     y: (int, int) = 3, 4
@@ -69,34 +83,42 @@ test fn bare_tuple_ends_a_statement():
     y = 5, 6
     assert y == (5, 6)
     assert divmod(7, 2) == (3, 1)
+}
 
 # D2: a wait arm binds one `T!RecvError`, so it takes no tuple target; the body unpacks.
-test fn nested_unpack_in_a_wait_arm_body():
+test fn nested_unpack_in_a_wait_arm_body() {
     ch := Channel[(int, (int, int))](1)
     ch.send((4, (5, 6)))
     got := 0
-    wait:
-        r := ch.recv():
+    wait {
+        r := ch.recv() {
             e, (f, g) := r else: panic("closed")
             got = e + f + g
+        }
+    }
     assert got == 15
+}
 
-test fn nested_assign_to_places_in_a_wait_arm_body():
+test fn nested_assign_to_places_in_a_wait_arm_body() {
     ch := Channel[(int, (int, int))](1)
     ch.send((4, (5, 6)))
     a := 0
     b := 0
     c := 0
-    wait:
-        r := ch.recv():
+    wait {
+        r := ch.recv() {
             v := r else: panic("closed")
             a, (b, c) = v
+        }
+    }
     assert a == 4 and b == 5 and c == 6
+}
 
-fn one() -> (int,):
+fn one() -> (int,) {
     return (1,)
+}
 
-test fn one_tuple_type_and_every_unpack():
+test fn one_tuple_type_and_every_unpack() {
     t := one()
     assert "{t}" == "(1,)"
     a, := t
@@ -104,20 +126,25 @@ test fn one_tuple_type_and_every_unpack():
     x, (y,) := (2, (3,))
     assert x == 2 and y == 3
     total := 0
-    for b, in [(4,), (5,)]:
+    for b, in [(4,), (5,)] {
         total += b
+    }
     assert total == 9
     assert [c for c, in [(6,), (7,)]] == [6, 7]
     a, = (8,)
     assert a == 8
     got := 0
-    match t:
-        (d,): got = d
+    match t {
+        (d,) { got = d }
+    }
     assert got == 1
     ch := Channel[(int,)](1)
     ch.send((9,))
-    wait:
-        r := ch.recv():
+    wait {
+        r := ch.recv() {
             e, := r else: panic("closed")
             got = e
+        }
+    }
     assert got == 9
+}

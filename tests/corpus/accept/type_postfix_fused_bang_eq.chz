@@ -1,7 +1,8 @@
 # rule: type, letStmt
 # `T!= v` lexes `!=` as one token; it is `T! = v`.
-struct P:
+struct P {
     a: int!= ?5
+}
 
 fn f(a: int!=?5) -> int!: a
 

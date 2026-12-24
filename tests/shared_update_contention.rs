@@ -7,16 +7,22 @@ use std::time::{Duration, Instant};
 
 const SRC: &str =
     "import std.concurrency\nimport Atomic, AtomicInt, RwShared, Shared from std.concurrency
-fn inc(n: int) -> int:
+fn inc(n: int) -> int {
     return n + 1
-fn main():
+}
+fn main() {
     s := Shared[int](0)
-    parallel:
-        for _ in 0..6:
-            spawn:
-                for _ in 0..2000:
+    parallel {
+        for _ in 0..6 {
+            spawn {
+                for _ in 0..2000 {
                     s.update(inc)
+                }
+            }
+        }
+    }
     print(s.get())
+}
 main()
 ";
 
@@ -122,18 +128,25 @@ fn grid_src(init: &str, body: &str, fin: &str, tasks: usize) -> String {
         "import std.concurrency\nimport Atomic, AtomicInt, RwShared, Shared from std.concurrency"
             .to_string(),
         "import ConcurrentMap from std.concurrency.collection".to_string(),
-        "fn inc(n: int) -> int:".to_string(),
+        "fn inc(n: int) -> int {".to_string(),
         "    return n + 1".to_string(),
-        "fn peek(n: int) -> int:".to_string(),
+        "}".to_string(),
+        "fn peek(n: int) -> int {".to_string(),
         "    return n".to_string(),
-        "fn main():".to_string(),
+        "}".to_string(),
+        "fn main() {".to_string(),
         format!("    {init}"),
-        "    parallel:".to_string(),
-        format!("        for _ in 0..{tasks}:"),
-        "            spawn:".to_string(),
-        format!("                for _ in 0..{per}:"),
+        "    parallel {".to_string(),
+        format!("        for _ in 0..{tasks} {{"),
+        "            spawn {".to_string(),
+        format!("                for _ in 0..{per} {{"),
         format!("                    {body}"),
+        "                }".to_string(),
+        "            }".to_string(),
+        "        }".to_string(),
+        "    }".to_string(),
         format!("    {fin}"),
+        "}".to_string(),
         "main()".to_string(),
         String::new(),
     ]
@@ -173,12 +186,16 @@ const TWO_BOX_SRC: &str =
     "import std.concurrency\nimport Atomic, AtomicInt, RwShared, Shared from std.concurrency
 a := Shared[int](0)
 b := Shared[int](0)
-parallel:
-    for _ in 0..6:
-        spawn:
-            for _ in 0..500:
+parallel {
+    for _ in 0..6 {
+        spawn {
+            for _ in 0..500 {
                 a.update(fn(x: int) -> int: x + 1)
                 b.update(fn(x: int) -> int: x + 1)
+            }
+        }
+    }
+}
 print(a.get(), b.get())
 ";
 

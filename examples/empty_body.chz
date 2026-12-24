@@ -1,0 +1,28 @@
+# `{}` is an empty body. A function with an empty body behaves exactly like a `return`-only body:
+# it runs, falls off the end, and returns None.
+fn empty_braces() {}
+
+fn empty_return() {
+    return
+}
+
+fn main() {
+    # An empty body runs and falls off the end (returns None), exactly like a lone-`return` body.
+    empty_braces()
+    empty_return()
+    print("both ran")
+    # `{}` as a control-flow body does nothing.
+    if true {} else {
+        print("unreachable")
+    }
+    print("after if")
+    for i in 0..3 {}
+    print("after for")
+    x := 0
+    while x < 2 {
+        x += 1
+    }
+    print(x)
+}
+
+main()

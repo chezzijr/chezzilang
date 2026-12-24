@@ -106,14 +106,18 @@ fn cell(src: &str, test: bool, args: &[&str], deadlocks: usize, check: impl Fn(&
 const LOST_TIMER: &str = "import std.time
 
 c := Channel[int](0)
-parallel:
-    spawn:
+parallel {
+    spawn {
         time.sleep_ms(50)
         c.send(1)
-    spawn:
-        wait:
+    }
+    spawn {
+        wait {
             r := c.recv(): print(\"got\")
-            _ := time.timer(600000).recv(): assert false
+            _ := time.timer(600000).recv() { assert false }
+        }
+    }
+}
 d := Channel[int](0)
 _ := d.recv()
 ";
@@ -129,20 +133,26 @@ fn a_timer_that_lost_its_wait_does_not_hide_a_deadlock() {
 fn a_timer_left_by_one_test_does_not_hide_the_next_tests_deadlock() {
     let src = "import std.time
 
-test fn a_timer_loses():
+test fn a_timer_loses() {
     c := Channel[int](0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             time.sleep_ms(50)
             c.send(1)
-        spawn:
-            wait:
+        }
+        spawn {
+            wait {
                 r := c.recv(): print(\"got\")
-                _ := time.timer(600000).recv(): assert false
+                _ := time.timer(600000).recv() { assert false }
+            }
+        }
+    }
+}
 
-test fn b_deadlock():
+test fn b_deadlock() {
     c := Channel[int](0)
     _ := c.recv()
+}
 ";
     cell(src, true, &[], 1, |r| {
         r.code == 1
@@ -159,13 +169,17 @@ fn a_reused_timer_counts_again_when_waited_on_alone() {
 
 c := Channel[int](0)
 t := time.timer(200)
-parallel:
-    spawn:
+parallel {
+    spawn {
         c.send(1)
-    spawn:
-        wait:
+    }
+    spawn {
+        wait {
             r := c.recv(): print(\"got\")
-            _ := t.recv(): assert false
+            _ := t.recv() { assert false }
+        }
+    }
+}
 _ := t.recv()
 print(\"fired\")
 ";
@@ -179,9 +193,10 @@ fn a_timer_arm_wins_a_wait_on_an_empty_channel() {
     let src = "import std.time
 
 c := Channel[int](0)
-wait:
+wait {
     r := c.recv(): print(\"c\")
     _ := time.timer(200).recv(): print(\"timeout\")
+}
 ";
     cell(src, false, &[], 0, |r| r.code == 0 && r.out == "timeout\n");
 }
@@ -205,15 +220,21 @@ fn an_early_timeout_wake_does_not_mark_the_timer_fired() {
 
 t := time.timer(300)
 
-test fn a_times_out():
-    parallel:
-        spawn:
+test fn a_times_out() {
+    parallel {
+        spawn {
             _ := t.recv()
+        }
+    }
+}
 
-test fn b_waits():
-    parallel:
-        spawn:
+test fn b_waits() {
+    parallel {
+        spawn {
             _ := t.recv()
+        }
+    }
+}
 ";
     cell(src, true, &["--timeout=200"], 0, |r| {
         r.code == 1

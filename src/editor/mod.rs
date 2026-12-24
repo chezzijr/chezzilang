@@ -547,7 +547,7 @@ fn utf16_to_char_col(line: &str, utf16_col: u32) -> usize {
 /// its **1-based** `(line, col)` start (the key the checker's hover probe matches). Each token's char
 /// length reuses the exact per-kind logic from [`semantic_tokens`] (Ident → `chars().count()`,
 /// numbers → [`measure_number`], strings → [`measure_string`], else the lexeme length); layout tokens
-/// (Newline/Indent/Dedent/Eof) yield `None`. The lossy stream is read: a lex error BELOW the cursor
+/// (Newline/Eof) yield `None`. The lossy stream is read: a lex error BELOW the cursor
 /// (a half-typed literal on a later line) leaves every token above it intact, and the probe's own
 /// repair decides whether the buffer is usable.
 fn token_at(source: &str, line0: usize, char_col: usize) -> Option<(u32, u32)> {
@@ -580,7 +580,6 @@ fn token_at(source: &str, line0: usize, char_col: usize) -> Option<(u32, u32)> {
             | other @ Token::In
             | other @ Token::Break
             | other @ Token::Continue
-            | other @ Token::Pass
             | other @ Token::Struct
             | other @ Token::Enum
             | other @ Token::Protocol
@@ -656,8 +655,8 @@ fn token_at(source: &str, line0: usize, char_col: usize) -> Option<(u32, u32)> {
             | other @ Token::At
             | other @ Token::Dollar
             | other @ Token::Newline
-            | other @ Token::Indent
-            | other @ Token::Dedent
+            | other @ Token::BlockOpen
+            | other @ Token::BlockClose
             | other @ Token::Eof => match other.lexeme() {
                 Some(lex) => lex.chars().count(),
                 None => continue, // layout token — no extent
@@ -796,7 +795,6 @@ fn semantic_tokens_inner(source: &str) -> Vec<SemTok> {
             | other @ Token::In
             | other @ Token::Break
             | other @ Token::Continue
-            | other @ Token::Pass
             | other @ Token::Struct
             | other @ Token::Enum
             | other @ Token::Protocol
@@ -871,8 +869,8 @@ fn semantic_tokens_inner(source: &str) -> Vec<SemTok> {
             | other @ Token::At
             | other @ Token::Dollar
             | other @ Token::Newline
-            | other @ Token::Indent
-            | other @ Token::Dedent
+            | other @ Token::BlockOpen
+            | other @ Token::BlockClose
             | other @ Token::Eof => match other.lexeme() {
                 // Keyword vs operator/delimiter: a keyword is in the KEYWORDS table.
                 Some(lex) => {
@@ -883,7 +881,7 @@ fn semantic_tokens_inner(source: &str) -> Vec<SemTok> {
                     };
                     (t, lex.chars().count())
                 }
-                // Layout (Newline/Indent/Dedent/Eof) — no highlight.
+                // Layout (Newline/Eof) — no highlight.
                 None => continue,
             },
         };
@@ -1123,11 +1121,7 @@ fn overlay_stmt(stmt: &crate::ast::Stmt, map: &mut std::collections::HashMap<(us
             }
         }
         StmtKind::Return(Some(e)) | StmtKind::Yield(e) | StmtKind::Expr(e) => overlay_expr(e, map),
-        StmtKind::Return(None)
-        | StmtKind::Break
-        | StmtKind::Continue
-        | StmtKind::Pass
-        | StmtKind::Import(_) => {}
+        StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::Import(_) => {}
         StmtKind::Defer(DeferTarget::Call(e)) => overlay_expr(e, map),
         StmtKind::Defer(DeferTarget::Block(b)) => overlay_block(b, map),
         StmtKind::Parallel { body } => overlay_block(body, map),
@@ -1249,7 +1243,7 @@ fn overlay_expr(expr: &crate::ast::Expr, map: &mut std::collections::HashMap<(us
                 | ExprKind::RawStr(_)
                 | ExprKind::Bool(_)
                 | ExprKind::NoneLit
-                | ExprKind::Pass
+                | ExprKind::Void
                 | ExprKind::List(..)
                 | ExprKind::Tuple(_)
                 | ExprKind::Map(_)
@@ -1295,7 +1289,7 @@ fn overlay_expr(expr: &crate::ast::Expr, map: &mut std::collections::HashMap<(us
         | ExprKind::RawStr(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
-        | ExprKind::Pass
+        | ExprKind::Void
         | ExprKind::Ident(_) => {}
         // A hole's expression and a macro call's arguments are ordinary children; a quote body is
         // data and gets no semantic overlay in M1.

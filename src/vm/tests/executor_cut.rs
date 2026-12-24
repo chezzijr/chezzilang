@@ -8,14 +8,18 @@ use super::*;
 #[test]
 fn cut_owner_defer_fault_ranks_below_the_child_fault() {
     let src = r#"import std.time
-r := recover:
-    parallel:
-        spawn:
+r := recover {
+    parallel {
+        spawn {
             time.sleep_ms(20)
             panic("boom")
-        defer:
+        }
+        defer {
             panic("cleanup failed")
+        }
         time.sleep_ms(1000)
+    }
+}
 print(r)
 "#;
     let entry = write_temp_chz("t195_c4", src);
@@ -36,17 +40,22 @@ print(r)
 #[test]
 fn cut_owner_trace_is_the_childs_trace() {
     let src = r#"import std.time
-fn b():
+fn b() {
     panic("boom")
-fn a():
+}
+fn a() {
     time.sleep_ms(50)
     b()
-fn waiter():
+}
+fn waiter() {
     time.sleep_ms(1000)
-fn owner():
-    parallel:
+}
+fn owner() {
+    parallel {
         spawn a()
         waiter()
+    }
+}
 owner()
 "#;
     let entry = write_temp_chz("t195_c5", src);
@@ -135,15 +144,15 @@ fn no_arm_text_prints_pattern_syntax() {
 fn standalone_path_lowers_carrier_patterns_like_the_graph_path() {
     let cells = [
         (
-            "ch := Channel[int]()\nmatch ch.try_recv():\n    ?v:\n        print(\"got {v}\")\n    None:\n        print(\"empty\")\n",
+            "ch := Channel[int]()\nmatch ch.try_recv() {\n    ?v {\n        print(\"got {v}\")\n    }\n    None {\n        print(\"empty\")\n    }\n}\n",
             "empty\n",
         ),
         (
-            "xs := [1]\nmatch xs.pop():\n    ?v:\n        print(v + 0)\n    None:\n        print(-1)\n",
+            "xs := [1]\nmatch xs.pop() {\n    ?v {\n        print(v + 0)\n    }\n    None {\n        print(-1)\n    }\n}\n",
             "1\n",
         ),
         (
-            "match \"7\".to_int():\n    ?v:\n        print(v + 0)\n    !e:\n        print(e)\n",
+            "match \"7\".to_int() {\n    ?v {\n        print(v + 0)\n    }\n    !e {\n        print(e)\n    }\n}\n",
             "7\n",
         ),
     ];
@@ -165,7 +174,7 @@ fn runtime_text_names_no_removed_spelling() {
         format!("x: int!str = 2\n{show}"),
         "x: int? = 1\nassert x == None\n".to_string(),
         "x := recover: panic(\"p\")\nprint(x)\nprint([x])\n".to_string(),
-        "fn f() -> int!str:\n    return !\"bad\"\nv := f()?\nprint(v)\n".to_string(),
+        "fn f() -> int!str {\n    return !\"bad\"\n}\nv := f()?\nprint(v)\n".to_string(),
     ];
     for src in &progs {
         let text = match run_capture(src) {
@@ -182,7 +191,7 @@ fn runtime_text_names_no_removed_spelling() {
 
 #[test]
 fn spawn_one_line_native_call_that_waits_does_not_panic() {
-    let src = "fn main():\n    ch := Channel[int](1)\n    n := 0\n    parallel:\n        for _ in 0..50:\n            spawn ch.send(1)\n        for _ in 0..50:\n            v := ch.recv() else: panic(\"ch closed\")\n            n += v\n    print(n)\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int](1)\n    n := 0\n    parallel {\n        for _ in 0..50 {\n            spawn ch.send(1)\n        }\n        for _ in 0..50 {\n            v := ch.recv() else: panic(\"ch closed\")\n            n += v\n        }\n    }\n    print(n)\n}\nmain()\n";
     assert_eq!(run_capture(src).expect("spawn ch.send"), "50\n");
 }
 
@@ -193,10 +202,10 @@ fn spawn_one_line_native_call_that_waits_does_not_panic() {
 #[test]
 fn spawn_call_operands_are_evaluated_in_the_parent() {
     assert_eq!(
-        run_capture("fn pick(c: Channel[int]) -> Channel[int]:\n    print(\"pick\")\n    return c\nfn val() -> int:\n    print(\"val\")\n    return 7\nfn main():\n    ch := Channel[int](1)\n    parallel:\n        spawn pick(ch).send(val())\n        print(\"body\")\n        print(ch.recv())\nmain()\n").unwrap(),
+        run_capture("fn pick(c: Channel[int]) -> Channel[int] {\n    print(\"pick\")\n    return c\n}\nfn val() -> int {\n    print(\"val\")\n    return 7\n}\nfn main() {\n    ch := Channel[int](1)\n    parallel {\n        spawn pick(ch).send(val())\n        print(\"body\")\n        print(ch.recv())\n    }\n}\nmain()\n").unwrap(),
         "pick\nval\nbody\n7\n"
     );
-    let e = run_capture("fn main():\n    a := Channel[int](1)\n    parallel:\n        spawn print(a.recv())\n        a.send(1)\nmain()\n")
+    let e = run_capture("fn main() {\n    a := Channel[int](1)\n    parallel {\n        spawn print(a.recv())\n        a.send(1)\n    }\n}\nmain()\n")
         .expect_err("the parent's recv has no sender yet");
     // Go twin: `go f(<-a)` receives in the parent before the `go`: fatal, all asleep.
     assert_deadlock(&e, &[("recv() on an empty channel", 4)]);
@@ -207,7 +216,7 @@ fn spawn_call_operands_are_evaluated_in_the_parent() {
 /// empty.
 #[test]
 fn a_fault_in_a_one_line_native_spawn_names_the_spawn_line() {
-    let src = "fn main():\n    ch := Channel[int](1)\n    ch.close()\n    parallel:\n        spawn ch.send(1)\n    print(\"ok\")\nmain()\n";
+    let src = "fn main() {\n    ch := Channel[int](1)\n    ch.close()\n    parallel {\n        spawn ch.send(1)\n    }\n    print(\"ok\")\n}\nmain()\n";
     let entry = write_temp_chz("t235_trace", src);
     let (_out, _err, res, _code) = run_file(&entry);
     let _ = std::fs::remove_file(&entry);
@@ -245,41 +254,47 @@ fn box_print_goes_to_caller_with_owns_side() {
     let src = r#"import Shared from std.concurrency
 import eprint from std.io
 
-fn note(tag: str, x: int) -> int:
+fn note(tag: str, x: int) -> int {
     print(tag + " inside")
     eprint(tag + " err inside")
     return x + 1
+}
 
-fn nested(t: Shared[int], tag: str, x: int) -> int:
+fn nested(t: Shared[int], tag: str, x: int) -> int {
     print(tag + " outer before")
     t.update(fn(y): note(tag + " nested", y))
     print(tag + " outer after")
     return x + 1
+}
 
-fn bump(s: Shared[int], t: Shared[int], tag: str, ch: Channel[int], waits: bool):
+fn bump(s: Shared[int], t: Shared[int], tag: str, ch: Channel[int], waits: bool) {
     print(tag + " before")
     eprint(tag + " err before")
     s.update(fn(x): note(tag, x))
-    if waits:
+    if waits {
         _ := ch.recv()
-    else:
+    } else {
         ch.send(1)
+    }
     print(tag + " between")
     s.update(fn(x): nested(t, tag, x))
     print(tag + " after")
     eprint(tag + " err after")
+}
 
-fn main():
+fn main() {
     s := Shared[int](0)
     t := Shared[int](0)
     ch := Channel[int]()
     print("main before")
     s.update(fn(x): note("main", x))
-    parallel:
+    parallel {
         spawn bump(s, t, "t1", ch, true)
         spawn bump(s, t, "t2", ch, false)
+    }
     s.update(fn(x): nested(t, "main2", x))
     print("main after")
+}
 
 main()
 "#;
@@ -731,7 +746,7 @@ fn a_value_with_two_self_edges_renders_fast_on_every_path() {
         rx.recv_timeout(std::time::Duration::from_secs(10))
             .unwrap_or_else(|_| panic!("{what}: no render in 10 s"))
     }
-    const HDR: &str = "import Shared from std.concurrency\nstruct N:\n    id: int\n    kids: List[Any]\n    fn error(self) -> str:\n        return \"m\"\nstruct E:\n    v: Any\n    fn error(self) -> str:\n        return \"e\"\nfn mk_s() -> N:\n    n := N(1, [])\n    n.kids.push(n)\n    n.kids.push(n)\n    return n\nfn mk_l() -> List[Any]:\n    xs: List[Any] = []\n    xs.push(xs)\n    xs.push(xs)\n    return xs\nfn mk_m() -> Map[str, Any]:\n    m: Map[str, Any] = {}\n    m[\"a\"] = m\n    m[\"b\"] = m\n    return m\nfn fail(v: Any) -> int!E:\n    return !E(v)\n";
+    const HDR: &str = "import Shared from std.concurrency\nstruct N {\n    id: int\n    kids: List[Any]\n    fn error(self) -> str {\n        return \"m\"\n    }\n}\nstruct E {\n    v: Any\n    fn error(self) -> str {\n        return \"e\"\n    }\n}\nfn mk_s() -> N {\n    n := N(1, [])\n    n.kids.push(n)\n    n.kids.push(n)\n    return n\n}\nfn mk_l() -> List[Any] {\n    xs: List[Any] = []\n    xs.push(xs)\n    xs.push(xs)\n    return xs\n}\nfn mk_m() -> Map[str, Any] {\n    m: Map[str, Any] = {}\n    m[\"a\"] = m\n    m[\"b\"] = m\n    return m\n}\nfn fail(v: Any) -> int!E {\n    return !E(v)\n}\n";
     let cells = [
         ("mk_s()", "N(id=1, kids=[..., ...])", "<...>"),
         ("mk_l()", "[[...], [...]]", "<...>"),

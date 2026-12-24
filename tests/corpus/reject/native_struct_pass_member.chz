@@ -1,5 +1,6 @@
 # rule: nativeStructDecl, nativeStructBody
-# expect: `pass` must be the only line in an empty native struct body
-native struct BoolLike:
+# expect: expected ':'
+native struct BoolLike {
     pass
     native fn str(self) -> str
+}

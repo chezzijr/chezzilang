@@ -52,6 +52,8 @@ struct Kind {
     head: &'static str,
     native: &'static str,
     twin: &'static str,
+    /// Closes what `head` left open.
+    tail: &'static str,
     /// (first parameter name, its value, defaulted parameter name, its value).
     params: (&'static str, &'static str, &'static str, &'static str),
 }
@@ -60,25 +62,28 @@ const KINDS: &[Kind] = &[
     // `io.buffered(w: Writer, size: int = 8192) -> Writer`.
     Kind {
         tag: "free",
-        head: "import std.io\nfn twin(w: io.Writer, size: int = 8192) -> io.Writer:\n    return w\nw := io.stdout()\n",
+        head: "import std.io\nfn twin(w: io.Writer, size: int = 8192) -> io.Writer {\n    return w\n}\nw := io.stdout()\n",
         native: "io.buffered",
         twin: "twin",
+        tail: "",
         params: ("w", "w", "size", "16"),
     },
     // `Socket.read(self, n: int, timeout_ms: int? = None) -> str!`, checked only.
     Kind {
         tag: "method",
-        head: "import std.net\nstruct Twin:\n    k: int\n    fn read(self, n: int, timeout_ms: int? = None) -> str!:\n        return ?\"\"\nfn go(s: net.Socket, t: Twin):\n",
+        head: "import std.net\nstruct Twin {\n    k: int\n    fn read(self, n: int, timeout_ms: int? = None) -> str! {\n        return ?\"\"\n    }\n}\nfn go(s: net.Socket, t: Twin) {\n",
         native: "    _ := s.read",
         twin: "    _ := t.read",
+        tail: "}\n",
         params: ("n", "2", "timeout_ms", "0"),
     },
     // `int.from_le_bytes(b: bytes, signed: bool = false) -> int!`, a native static.
     Kind {
         tag: "static",
-        head: "struct Twin:\n    k: int\n    fn from_le_bytes(b: bytes, signed: bool = false) -> int!:\n        return ?0\n",
+        head: "struct Twin {\n    k: int\n    fn from_le_bytes(b: bytes, signed: bool = false) -> int! {\n        return ?0\n    }\n}\n",
         native: "_ := int.from_le_bytes",
         twin: "_ := Twin.from_le_bytes",
+        tail: "",
         params: ("b", "b\"\\x01\"", "signed", "true"),
     },
 ];
@@ -109,8 +114,8 @@ fn a_native_binds_like_its_user_twin() {
     for k in KINDS {
         for (form, shape) in FORMS {
             let args = args_for(shape, k.params);
-            let native = format!("{}{}({args})\n", k.head, k.native);
-            let twin = format!("{}{}({args})\n", k.head, k.twin);
+            let native = format!("{}{}({args})\n{}", k.head, k.native, k.tail);
+            let twin = format!("{}{}({args})\n{}", k.head, k.twin, k.tail);
             let (n_ok, n_out) = chezzi(&format!("{}-{form}-n", k.tag), "check", &native);
             let (t_ok, t_out) = chezzi(&format!("{}-{form}-t", k.tag), "check", &twin);
             let twin_name = k.twin.rsplit('.').next().unwrap_or(k.twin).trim();

@@ -271,37 +271,43 @@ const CELLS: &[Cell] = &[
 const PRELUDE: &str = "import std.concurrency\nimport AtomicInt, RwShared from std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet, ConcurrentCounter from std.concurrency.collection
 
-fn sorted_list(xs: List[int]) -> List[int]:
+fn sorted_list(xs: List[int]) -> List[int] {
     xs.sort()
     return xs
+}
 
-fn set_sorted(s: Set[int]) -> List[int]:
+fn set_sorted(s: Set[int]) -> List[int] {
     out: List[int] = []
-    for x in s:
+    for x in s {
         out.push(x)
+    }
     out.sort()
     return out
+}
 
-fn list_each_sum(c: ConcurrentList[int]) -> int:
+fn list_each_sum(c: ConcurrentList[int]) -> int {
     acc := AtomicInt(0)
     c.for_each(fn(x: int): acc.add(x))
     return acc.load()
+}
 
-fn set_each_sum(c: ConcurrentSet[int]) -> int:
+fn set_each_sum(c: ConcurrentSet[int]) -> int {
     acc := AtomicInt(0)
     c.for_each(fn(x: int): acc.add(x))
     return acc.load()
+}
 
-fn map_each_sum(c: ConcurrentMap[int, int]) -> int:
+fn map_each_sum(c: ConcurrentMap[int, int]) -> int {
     acc := AtomicInt(0)
     c.for_each_entry(fn(k: int, v: int): acc.add(k + v))
     return acc.load()
+}
 
 ";
 
 /// `(source, expected stdout)` for one cell in one mode.
 fn program(cell: &Cell, eight: bool) -> (String, String) {
-    let mut src = format!("{PRELUDE}fn main():\n    {}\n", cell.setup);
+    let mut src = format!("{PRELUDE}fn main() {{\n    {}\n", cell.setup);
     let want = match (&cell.kind, eight) {
         (Read(expr, value), false) => {
             src.push_str(&format!("    print({expr})\n"));
@@ -309,25 +315,25 @@ fn program(cell: &Cell, eight: bool) -> (String, String) {
         }
         (Read(expr, value), true) => {
             src.push_str(&format!(
-                "    ch: Channel[str] = Channel(8)\n    parallel:\n        for _t in 0..8:\n            spawn:\n                ch.send(\"{{{expr}}}\")\n    for _j in 0..8:\n        print(ch.recv())\n"
+                "    ch: Channel[str] = Channel(8)\n    parallel {{\n        for _t in 0..8 {{\n            spawn {{\n                ch.send(\"{{{expr}}}\")\n            }}\n        }}\n    }}\n    for _j in 0..8 {{\n        print(ch.recv())\n    }}\n"
             ));
             [*value; 8].join("\n")
         }
         (Write(op, observe, one, _), false) => {
             // The single-task program reuses the eight-task statement at its indent, under `if`.
             src.push_str(&format!(
-                "    i := 0\n    if i == 0:\n        if i == 0:\n            if i == 0:\n                {op}\n    print({observe})\n"
+                "    i := 0\n    if i == 0 {{\n        if i == 0 {{\n            if i == 0 {{\n                {op}\n            }}\n        }}\n    }}\n    print({observe})\n"
             ));
             one.to_string()
         }
         (Write(op, observe, _, all), true) => {
             src.push_str(&format!(
-                "    parallel:\n        for i in 0..8:\n            spawn:\n                assert i >= 0\n                {op}\n    print({observe})\n"
+                "    parallel {{\n        for i in 0..8 {{\n            spawn {{\n                assert i >= 0\n                {op}\n            }}\n        }}\n    }}\n    print({observe})\n"
             ));
             all.to_string()
         }
     };
-    src.push_str("main()\n");
+    src.push_str("}\nmain()\n");
     (src, want)
 }
 

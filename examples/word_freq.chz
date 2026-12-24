@@ -6,28 +6,33 @@
 # (gap #14), then rank `(word, count)` pairs by count with a comparator (gap #11). Ties keep
 # first-seen order (sort_by is stable, map preserves insertion order).
 
-fn main():
+fn main() {
     text := "the quick brown fox the lazy dog the fox jumps the dog"
     counts: Map[str, int] = {}
-    for w in text.split(" "):
-        if counts.contains(w):
+    for w in text.split(" ") {
+        if counts.contains(w) {
             counts[w] = counts[w] + 1
-        else:
+        } else {
             counts[w] = 1
+        }
+    }
 
     print("unique words: {counts.len()}")
 
     # Build (word, count) pairs by iterating the map directly (gap #14).
     pairs: List[(str, int)] = []
-    for w, c in counts:
+    for w, c in counts {
         pairs.push((w, c))
+    }
 
     # Rank by count, descending — a comparator over tuples (gap #11).
     pairs.sort_by(fn(a: (str, int), b: (str, int)) -> int: b.1 - a.1)
 
     # Top 3.
-    for i in 0..3:
+    for i in 0..3 {
         p := pairs[i]
         print("{p.0}: {p.1}")
+    }
+}
 
 main()

@@ -13,8 +13,9 @@ print(total)
 
 # map can change the element type (int -> str)
 labels := xs.map(fn(x: int) -> str: "n{x}")
-for label in labels:
+for label in labels {
     print(label)
+}
 
 # fold can build a heap accumulator (string)
 joined := labels.fold("", fn(acc: str, s: str) -> str: acc + s)

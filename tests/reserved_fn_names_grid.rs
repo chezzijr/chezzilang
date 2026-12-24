@@ -66,11 +66,11 @@ fn check(tag: &str, src: &str) -> (bool, String) {
 }
 
 fn plain_fn(name: &str) -> String {
-    format!("fn {name}(x: float) -> float:\n    return x\n")
+    format!("fn {name}(x: float) -> float {{\n    return x\n}}\n")
 }
 
 fn extern_fn(name: &str) -> String {
-    format!("extern \"libm.so.6\":\n    fn {name}(x: float) -> float\n")
+    format!("extern \"libm.so.6\" {{\n    fn {name}(x: float) -> float\n}}\n")
 }
 
 #[test]
@@ -94,20 +94,20 @@ fn no_message_prints_a_line_the_file_does_not_have() {
     let programs: &[(&str, &str)] = &[
         (
             "fn",
-            "fn Range(a: int) -> int:\n    return a\nprint(Range(5))\n",
+            "fn Range(a: int) -> int {\n    return a\n}\nprint(Range(5))\n",
         ),
-        ("struct", "struct Range:\n    a: int\n"),
-        ("enum", "enum Range:\n    A\n    B\n"),
+        ("struct", "struct Range {\n    a: int\n}\n"),
+        ("enum", "enum Range {\n    A\n    B\n}\n"),
         ("alias", "type Range = int\n"),
-        ("protocol", "protocol Range:\n    fn f(self) -> int\n"),
+        ("protocol", "protocol Range {\n    fn f(self) -> int\n}\n"),
         ("let", "Range := 3\nprint(Range)\n"),
         (
             "param",
-            "fn f(Range: int) -> int:\n    return Range\nprint(f(2))\n",
+            "fn f(Range: int) -> int {\n    return Range\n}\nprint(f(2))\n",
         ),
         (
             "nested-fn",
-            "fn outer() -> int:\n    fn Range(a: int) -> int:\n        return a\n    return Range(5)\nprint(outer())\n",
+            "fn outer() -> int {\n    fn Range(a: int) -> int {\n        return a\n    }\n    return Range(5)\n}\nprint(outer())\n",
         ),
         (
             "explicit-import",
@@ -128,11 +128,11 @@ fn no_message_prints_a_line_the_file_does_not_have() {
         ("import-as-range", "import abs as Range from std.math\n"),
         (
             "fn-then-import",
-            "fn Range(a: int) -> int:\n    return a\nimport Range from std.prelude\n",
+            "fn Range(a: int) -> int {\n    return a\n}\nimport Range from std.prelude\n",
         ),
         (
             "import-then-fn",
-            "import Range from std.prelude\nfn Range(a: int) -> int:\n    return a\n",
+            "import Range from std.prelude\nfn Range(a: int) -> int {\n    return a\n}\n",
         ),
     ];
     for (tag, src) in programs {

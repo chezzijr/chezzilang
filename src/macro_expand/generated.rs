@@ -128,7 +128,6 @@ pub(super) fn expand_generated_members(
             | StmtKind::Wait { .. }
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
@@ -191,7 +190,6 @@ pub(super) fn expand_generated_members(
             | StmtKind::Wait { .. }
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
@@ -980,14 +978,13 @@ fn generated_method(sig: &MethodSig, where_bounds: &[TypeParam], result: Decoded
 /// return (the one rule both splice paths share — a quoted body reads the same written either
 /// way). Without a return type the statements stand as written.
 fn as_returning_body(mut stmts: Vec<Stmt>, has_ret: bool) -> Vec<Stmt> {
-    if has_ret
-        && let Some(last) = stmts.last_mut()
-        && matches!(last.kind, StmtKind::Expr(_))
-    {
-        let StmtKind::Expr(e) = std::mem::replace(&mut last.kind, StmtKind::Pass) else {
-            unreachable!("checked above")
+    if has_ret && let Some(last) = stmts.last_mut() {
+        let end = std::mem::replace(&mut last.kind, StmtKind::Return(None));
+        last.kind = if let StmtKind::Expr(e) = end {
+            StmtKind::Return(Some(e))
+        } else {
+            end
         };
-        last.kind = StmtKind::Return(Some(e));
     }
     stmts
 }
@@ -1027,16 +1024,13 @@ fn spliced_member(
         })
         .collect();
     let ret = m.ret.as_ref().map(|t| bind_type(t, &effective));
-    // A declaration-only member is spliced as an empty (`pass`) body: a void member is then a
+    // A declaration-only member is spliced with an empty body: a void member is then a
     // no-op, and a member with a return type gets the checker's ordinary "can fall off the end"
     // error instead of an expander veto. A carried body gets the same trailing-expression
     // rule as a body-only block (T39): a bare final expression is the return.
     let body = match &m.body {
         Some(stmts) => as_returning_body(stmts.clone(), m.ret.is_some()),
-        None => vec![Stmt {
-            kind: StmtKind::Pass,
-            span: m.span,
-        }],
+        None => Vec::new(),
     };
     Ok(FnDecl {
         name: m.name.clone(),

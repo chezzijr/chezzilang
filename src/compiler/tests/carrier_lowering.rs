@@ -61,7 +61,7 @@ fn assert_spellings_agree(template: &str) {
 
 #[test]
 fn result_carrier_compiles_identically_to_the_spaced_spelling() {
-    let src = "fn f() -> str!str:\n    return ?\"hi\"\nfn g() -> int!str:\n    return ?(f()?C?len())\ng()\n";
+    let src = "fn f() -> str!str {\n    return ?\"hi\"\n}\nfn g() -> int!str {\n    return ?(f()?C?len())\n}\ng()\n";
     assert_spellings_agree(src);
     // …and the emitted program really IS the try-then-dot one (a SHARED bug would also be
     // "identical"): `Op::Try` is present, which only the Result lowering emits.
@@ -77,7 +77,7 @@ fn result_carrier_compiles_identically_to_the_spaced_spelling() {
 #[test]
 fn result_carrier_method_with_args_compiles_identically() {
     assert_spellings_agree(
-        "struct B:\n    v: int\n    fn add(self, n: int) -> int:\n        return self.v + n\nfn f() -> B!str:\n    return ?B(1)\nfn g() -> int!str:\n    return ?(f()?C?add(5))\ng()\n",
+        "struct B {\n    v: int\n    fn add(self, n: int) -> int {\n        return self.v + n\n    }\n}\nfn f() -> B!str {\n    return ?B(1)\n}\nfn g() -> int!str {\n    return ?(f()?C?add(5))\n}\ng()\n",
     );
 }
 
@@ -87,7 +87,7 @@ fn result_carrier_with_named_args_compiles_identically() {
     // spelling is an ordinary `Call` bound the same way. Identical bytecode is the proof
     // that the two normalizations agree.
     assert_spellings_agree(
-        "struct B:\n    v: int\n    fn tag(self, prefix: str = \"p\", n: int = 1) -> str:\n        return \"{prefix}{self.v + n}\"\nfn f() -> B!str:\n    return ?B(1)\nfn g() -> str!str:\n    return ?(f()?C?tag(n=5))\ng()\n",
+        "struct B {\n    v: int\n    fn tag(self, prefix: str = \"p\", n: int = 1) -> str {\n        return \"{prefix}{self.v + n}\"\n    }\n}\nfn f() -> B!str {\n    return ?B(1)\n}\nfn g() -> str!str {\n    return ?(f()?C?tag(n=5))\n}\ng()\n",
     );
 }
 
@@ -96,7 +96,7 @@ fn result_carrier_inside_a_string_fragment_compiles_identically() {
     // Interpolation fragments are re-parsed after the module pass, so they carry their own
     // `kw_frag_ctx`/`kw_frag_ord` key discriminators — two fragments in one literal included.
     assert_spellings_agree(
-        "fn f() -> str!str:\n    return ?\"hi\"\nfn g() -> str!str:\n    return ?\"{f()?C?len()}|{f()?C?len()}\"\ng()\n",
+        "fn f() -> str!str {\n    return ?\"hi\"\n}\nfn g() -> str!str {\n    return ?\"{f()?C?len()}|{f()?C?len()}\"\n}\ng()\n",
     );
 }
 
@@ -107,7 +107,7 @@ fn a_mixed_chain_lowers_each_link_by_its_own_operand() {
     // `Op::Try`; the Option link emits the `match` lowering (a jump, and a `None` variant
     // construction). Both present in one proto = both links lowered on their own operand.
     let prog = compile(
-        "struct I:\n    c: int\nstruct O:\n    b: I?\nfn f() -> O!str:\n    return ?O(?I(7))\nfn g() -> int?!str:\n    return ?(f()?.b?.c)\ng()\n",
+        "struct I {\n    c: int\n}\nstruct O {\n    b: I?\n}\nfn f() -> O!str {\n    return ?O(?I(7))\n}\nfn g() -> int?!str {\n    return ?(f()?.b?.c)\n}\ng()\n",
     );
     let g = prog
         .protos
@@ -126,7 +126,7 @@ fn a_mixed_chain_lowers_each_link_by_its_own_operand() {
     );
     // And the whole thing is identical to spelling the Result link with a space.
     let spaced = compile(
-        "struct I:\n    c: int\nstruct O:\n    b: I?\nfn f() -> O!str:\n    return ?O(?I(7))\nfn g() -> int?!str:\n    return ?(f()? .b?.c)\ng()\n",
+        "struct I {\n    c: int\n}\nstruct O {\n    b: I?\n}\nfn f() -> O!str {\n    return ?O(?I(7))\n}\nfn g() -> int?!str {\n    return ?(f()? .b?.c)\n}\ng()\n",
     );
     assert_eq!(ops(&prog), ops(&spaced));
 }

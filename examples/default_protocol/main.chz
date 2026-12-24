@@ -22,5 +22,6 @@ print(boxes.Box(3, 4).area(2))
 # main's own `unit` is untouched by any of it.
 print(unit())
 
-fn unit() -> int:
+fn unit() -> int {
     return 7
+}

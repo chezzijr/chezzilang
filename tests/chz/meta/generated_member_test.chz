@@ -3,50 +3,67 @@
 import std.meta
 import Item from std.meta
 
-protocol Described:
+protocol Described {
     @generated_by(derive_describe)
     fn describe() -> str
+}
 
-struct User(Described):
+struct User(Described) {
     id: int
     name: str
+}
 
 @macro
-fn derive_describe(sig: std.meta.Member, item: Item) -> std.meta.Expr:
-    if sig.name != "describe":
+fn derive_describe(sig: std.meta.Member, item: Item) -> std.meta.Expr {
+    if sig.name != "describe" {
         return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
+    }
     parts: List[str] = []
-    match item:
-        Item.Struct(s):
-            for f in s.fields:
+    match item {
+        Item.Struct(s) {
+            for f in s.fields {
                 parts.push(f.to_source())
+            }
             text := s.name + "(" + ", ".join(parts) + ")"
             return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(text))
-        Item.Enum(_):
+        }
+        Item.Enum(_) {
             return std.meta.compile_error("@generated_by(derive_describe) needs a struct", sig.span)
+        }
+    }
+}
 
-test fn a_generated_static_member_is_callable():
+test fn a_generated_static_member_is_callable() {
     assert User.describe() == "User(id: int, name: str)"
+}
 
-struct Custom(Described):
-    fn describe() -> str:
+struct Custom(Described) {
+    fn describe() -> str {
         return "custom"
+    }
+}
 
-test fn a_user_written_member_wins():
+test fn a_user_written_member_wins() {
     assert Custom.describe() == "custom"
+}
 
-protocol Audited:
+protocol Audited {
     @generated_by(derive_audit)
     fn audit()
+}
 
-struct Order(Audited):
+struct Order(Audited) {
     total: int
+}
 
 @macro
-fn derive_audit(sig: std.meta.Member, item: std.meta.Item) -> std.meta.Expr:
-    if sig.ret.text != "None":
+fn derive_audit(sig: std.meta.Member, item: std.meta.Item) -> std.meta.Expr {
+    if sig.ret.text != "None" {
         return std.meta.compile_error("a void member has the None return view", sig.span)
+    }
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.NoneLit)
+}
 
-test fn a_void_generated_member_is_callable():
+test fn a_void_generated_member_is_callable() {
     Order.audit()
+}

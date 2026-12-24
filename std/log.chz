@@ -15,7 +15,7 @@
 import std.io
 
 # How serious a message is. Levels compare in the order they are listed.
-enum Level(Comparable, Hashable, Stringable):
+enum Level(Comparable, Hashable, Stringable) {
     # Details for debugging.
     Debug
     # Normal progress (the default minimum).
@@ -25,35 +25,43 @@ enum Level(Comparable, Hashable, Stringable):
     # A failure.
     Error
 
-    fn _rank(self) -> int:
-        match self:
-            Level.Debug: return 0
-            Level.Info: return 1
-            Level.Warn: return 2
-            Level.Error: return 3
+    fn _rank(self) -> int {
+        match self {
+            Level.Debug { return 0 }
+            Level.Info { return 1 }
+            Level.Warn { return 2 }
+            Level.Error { return 3 }
+        }
+    }
 
     # Negative, zero or positive as this level is below, equal to or above `other`.
-    fn compare(self, other: Level) -> int:
+    fn compare(self, other: Level) -> int {
         return self._rank() - other._rank()
+    }
 
     # Lets a level be a map key.
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self._rank()
+    }
 
     # The name in a log line: "DEBUG", "INFO", "WARN" or "ERROR".
-    fn str(self) -> str:
-        match self:
-            Level.Debug: return "DEBUG"
-            Level.Info: return "INFO"
-            Level.Warn: return "WARN"
-            Level.Error: return "ERROR"
+    fn str(self) -> str {
+        match self {
+            Level.Debug { return "DEBUG" }
+            Level.Info { return "INFO" }
+            Level.Warn { return "WARN" }
+            Level.Error { return "ERROR" }
+        }
+    }
+}
 
 # Format a log line as "LEVEL message", with no timestamp.
-fn format_line(level: Level, msg: str) -> str:
+fn format_line(level: Level, msg: str) -> str {
     return "{level} {msg}"
+}
 
 # A logger with a minimum level, an output target and an optional line prefix.
-struct Logger:
+struct Logger {
     # Messages below this level are dropped.
     min_level: Level
     # True writes to stderr (the default); false writes to stdout.
@@ -62,43 +70,55 @@ struct Logger:
     prefix: str
 
     # Set the minimum level; messages below it are dropped.
-    fn set_level(self, level: Level):
+    fn set_level(self, level: Level) {
         self.min_level = level
+    }
 
     # Set a prefix prepended (with a space) to every line, such as a timestamp or label. Pass ""
     # to clear it.
-    fn set_prefix(self, p: str):
+    fn set_prefix(self, p: str) {
         self.prefix = p
+    }
 
     # Write `msg` at `level` when it is at or above `min_level`, including the prefix if set.
-    fn log_at(self, level: Level, msg: str):
-        if level < self.min_level:
+    fn log_at(self, level: Level, msg: str) {
+        if level < self.min_level {
             return
+        }
         line := format_line(level, msg)
-        if self.prefix != "":
+        if self.prefix != "" {
             line = self.prefix + " " + line
-        if self.to_stderr:
+        }
+        if self.to_stderr {
             io.eprint(line)
-        else:
+        } else {
             io.print(line)
+        }
+    }
 
     # Log a debug message.
-    fn debug(self, msg: str):
+    fn debug(self, msg: str) {
         self.log_at(Level.Debug, msg)
+    }
 
     # Log an info message.
-    fn info(self, msg: str):
+    fn info(self, msg: str) {
         self.log_at(Level.Info, msg)
+    }
 
     # Log a warning message.
-    fn warn(self, msg: str):
+    fn warn(self, msg: str) {
         self.log_at(Level.Warn, msg)
+    }
 
     # Log an error message.
-    fn error(self, msg: str):
+    fn error(self, msg: str) {
         self.log_at(Level.Error, msg)
+    }
+}
 
 # Construct a Logger with minimum level `min_level` (default `Level.Info`), output to stderr (the default)
 # and no prefix. Pass `to_stderr=false` to write to stdout instead.
-fn new(min_level: Level = Level.Info, to_stderr: bool = true) -> Logger:
+fn new(min_level: Level = Level.Info, to_stderr: bool = true) -> Logger {
     return Logger(min_level, to_stderr, "")
+}

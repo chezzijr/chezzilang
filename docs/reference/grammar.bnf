@@ -8,7 +8,7 @@
 #
 # IMPORTANT — this grammar is written over the LEXER'S TOKEN STREAM, not raw source text.
 # Every terminal (e.g. WALRUS, IDENT, NEWLINE) is a `Token` class emitted by the lexer
-# (`src/lexer/mod.rs`). That is what makes indentation expressible: INDENT / DEDENT / NEWLINE
+# (`src/lexer/mod.rs`). That is what makes blocks expressible: BLOCKOPEN / BLOCKCLOSE / NEWLINE
 # are ordinary terminals the lexer produces. Terminal *values* (the 5 in INT, the name in
 # IDENT) are abstracted away — the grammar cares only about token class.
 #
@@ -27,9 +27,9 @@
 # `src/lexer/mod.rs` + `docs/reference/syntax/ §2/§10`.
 
 # ===== top level =====
-# A file is zero or more statements then EOF. The lexer always emits a trailing NEWLINE before
-# EOF when the last line had content, and one DEDENT per still-open block; blank lines (empty, or
-# only spaces and tabs) and comment-only lines (a comment after spaces or tabs) emit no tokens, so no stray NEWLINEs appear between statements.
+# A file is zero or more statements then EOF. The lexer ends every statement and member with a NEWLINE:
+# at its line end, before the `}` of the block it is the last line of, and before EOF. None follows a
+# block's `{`. Blank lines (empty, or only spaces and tabs) and comment-only lines emit no tokens.
 # A module-level statement is an <item> or a <stmt>. An <item> is a TOP-LEVEL-ONLY declaration:
 # the checker, compiler and resolver harvest declarations from module-level statements alone, so
 # an item in a block would parse and then do nothing. A <block> holds <stmts>, which never reach
@@ -47,7 +47,7 @@
 
 # Line-oriented statements each consume their terminating NEWLINE.
 <simpleStmt> ::= <letStmt> | <plainStmt> | <exprStmt>
-<plainStmt>  ::= <assignStmt> | <returnStmt> | <yieldStmt> | <breakStmt> | <continueStmt> | <passStmt> | <assertStmt> | <spawnCallStmt>
+<plainStmt>  ::= <assignStmt> | <returnStmt> | <yieldStmt> | <breakStmt> | <continueStmt> | <assertStmt> | <spawnCallStmt>
 
 # ===== simple statements =====
 # The third form is a destructuring binding: `a, (b, c) := expr` binds a tuple's elements
@@ -61,12 +61,12 @@
 # on a <param> type and on a destructuring (<bindList>) let.
 # The `else` guard (design D4) follows the whole value, a line or a block value: its block runs
 # when the value is absent or an error, and must leave (`return`, `break`, `continue`, `panic`).
-<letStmt>  ::= <plainLet> | <letLhs> <expr> <elseGuard> | <letLhs> <blockValue> <elseGuard>
+<letStmt>  ::= <plainLet> | <letLhs> <expr> <elseGuard> | <letLhs> <blockValue> <elseGuard> | <letLhs> <blockValue> "NEWLINE" <elseGuard>
 # A let with no guard ends as every simple statement does (<value>). A value list
 # (`x := 1, 2`, `a, b := 1, 2`) takes no guard and no block value.
 <plainLet> ::= <letLhs> <value>
              | <letLhs> <exprList> "COMMA" <expr> "NEWLINE"
-# On a destructuring (<bindList>) the guard takes the call's own error (`a, b := f() else e:`):
+# On a destructuring (<bindList>) the guard takes the call's own error (`a, b := f() else e { … }`):
 # splitting a tuple cannot fail.
 <letLhs>   ::= "IDENT" "WALRUS"
              | "IDENT" "COLON" <type> <typeAssign>
@@ -75,10 +75,10 @@
              | <groupedName> "WALRUS"
 # The `=` after a type. `T!= v` lexes `!=` as ONE token and means `T! = v`: the type takes the `!`.
 <typeAssign> ::= "ASSIGN" | "NOTEQ"
-# `else:` handles an absent `T?` (or ignores an error); `else e:` binds the error of a `T!E`.
-<elseGuard> ::= "ELSE" <block> | <errGuard>
-# The guard with a binder. On the line of an inline `if` / `elif` it is the only guard (<ifBlock>).
-<errGuard>  ::= "ELSE" "IDENT" <block>
+# `else { … }` handles an absent `T?` (or ignores an error); `else e { … }` binds the error of a `T!E`.
+<elseGuard> ::= "ELSE" <block> "NEWLINE" | <errGuard>
+# The guard with a binder.
+<errGuard>  ::= "ELSE" "IDENT" <block> "NEWLINE"
 # A binding target: a comma list of elements, each a name (`_` skips a slot) or a parenthesized
 # nested target. Used at `:=`, `for` and a comprehension clause. One optional trailing
 # comma ends the list; it makes one element a 1-tuple target (`a, := t`, nested `a, (b,) := t`).
@@ -125,20 +125,15 @@
 # Checker-enforced, not grammar. Suspends the generator.
 <yieldStmt> ::= "YIELD" <value> | "YIELD" <exprList> "COMMA" <expr> "NEWLINE"
 
-# `defer <call>` (form 1) takes a call, like `spawn <call>` (<taskCall>); `defer:` (form 2) takes an
-# indented block whose body runs top-to-bottom at scope exit. BOTH forms are compound, so neither is
-# legal as an inline body: `defer` is block-scoped, and an inline body would be the defer's whole
-# block (`if c: defer f()` would run `f` at once).
-<deferStmt> ::= "DEFER" <taskCall> "NEWLINE" | "DEFER" <block>
+# `defer <call>` (form 1) takes a call, like `spawn <call>` (<taskCall>); `defer { … }` (form 2) takes a
+# block whose body runs top-to-bottom at scope exit. BOTH forms are statements, so neither is legal
+# after a `:`: `defer` is block-scoped, and it would be the only statement of that body.
+<deferStmt> ::= "DEFER" <taskCall> "NEWLINE" | "DEFER" <block> "NEWLINE"
 
 # `break` / `continue` are bare line-oriented statements; "inside a loop" is enforced by the
 # checker (context-sensitive), not the grammar.
 <breakStmt>    ::= "BREAK" "NEWLINE"
 <continueStmt> ::= "CONTINUE" "NEWLINE"
-# `pass` is a no-op statement (an empty fn/method/control-flow body; an alternative to a bare `return`).
-# As the SOLE line of a `struct`/`protocol` body it is instead an empty-body marker (see <structDecl> /
-# <protocolDecl>); in an `enum` body it is a parse error (an enum needs at least one variant).
-<passStmt>     ::= "PASS" "NEWLINE"
 
 # An un-aliased `import a.b` binds `b` AND the full path `a.b` (TICKET-175); `import a.b as c` binds
 # only `c`. `import math from std` names std's module `math` (Python's `from os import path`).
@@ -161,41 +156,27 @@
 # The second form is the `else` guard on a discarded value: `save(p) else e: return !e`.
 # The guard exists on a let and on a bare call only: <assignStmt> and <returnStmt> take none
 # ("an `else` guard belongs on a `:=` binding or a bare call, not on an assignment or `return`").
-# A statement that starts its line is a whole value, so it may be a `recover:` block or a lambda with a
-# block body; both end at their DEDENT. A multi-line `match` at the start of a line is <matchStmt>.
-<exprStmt> ::= <expr> "NEWLINE" | <expr> <elseGuard> | <recoverBlock> | <recoverBlock> <elseGuard> | <blockLambda> | <quoteExpr>
+# A statement that starts its line is a whole value, so it may be a `recover { … }` block. A `match` at
+# the start of a line is <matchStmt>.
+<exprStmt> ::= <expr> "NEWLINE" | <expr> <elseGuard> | <recoverBlock> "NEWLINE" | <recoverBlock> <elseGuard> | <recoverBlock> "NEWLINE" <elseGuard>
 
 # ===== blocks =====
-# Indented block: ':' NEWLINE INDENT stmts DEDENT. Inline block: ':' followed by ONE simple
-# statement on the same line (its NEWLINE terminates the line). Inline bodies exclude compound
-# statements, so `if a: if b: x` cannot parse inline — a trailing `else` would be ambiguous.
-# An inline body is exactly ONE <inlineStmt>, which is <simpleStmt> without a guard after a block
-# value: a block expression ends at its DEDENT, and a dedented `else` there belongs to the header
-# that starts the line, not to the inline statement. `fn name`, `parallel:`, `wait:`, `spawn:` and both
-# `defer` forms need an indented line. A closure literal (`fn(x): x`) and `spawn f()` are simple.
-# A `<fnDecl>` inline body may still be an `<ifExpr>` (via `<exprStmt>`): `fn f(n): if n > 0: 1 else: 2`;
-# `else` is required there, so it is an expression, not a nested statement block.
-# An inline body that starts with `if` is the one-line `if … else` expression statement (the <ifExpr>
-# in an <exprStmt>); one that starts with a multi-line `match` or a `recover:` block is a block value,
-# legal only as the body of an inline `fn` (<fnBlock>).
-<block> ::= "COLON" "NEWLINE" "INDENT" <stmts> "DEDENT"
-          | "COLON" <inlineStmt>
-<inlineStmt> ::= <plainLet> | <letLhs> <expr> <elseGuard> | <plainStmt> | <expr> "NEWLINE" | <expr> <elseGuard> | <blockLambda>
-# The body of a `fn` declaration: a block, or a block value written after the `:` of an inline body
-# (`fn g() -> int: match n:` and its arms on the next lines). An inline fn body starts a whole value.
-<fnBlock> ::= <block> | "COLON" <blockValue>
+# A body is a block of statements, or a COLON and ONE expression, the body's value. The lexer decides
+# whether a `{` opens a block (BLOCKOPEN) or a map or a set (LBRACE) from the token before it. A
+# statement (`return`, an assignment, a loop) never follows the COLON; neither does an `else` guard.
+<block> ::= <braces> | <colonBody>
+<braces> ::= "BLOCKOPEN" "BLOCKCLOSE" | "BLOCKOPEN" <stmts> "BLOCKCLOSE"
+<colonBody> ::= "COLON" <valueExpr>
 
 # ===== declarations =====
 # An omitted "ARROW" <type> means "returns nothing" for a block body, and "the type of the one
 # expression" for an inline expression body. Param types remain required.
-# A MULTILINE body is a sequence of STATEMENTS: its return type comes from the body's `return`s
-# (None when no value is returned), and a DECLARED non-void "ARROW" <type> whose multiline body can
+# A `{ … }` body is a sequence of STATEMENTS: its return type comes from the body's `return`s
+# (None when no value is returned), and a DECLARED non-void "ARROW" <type> whose block can
 # fall off the end without a value `return` is rejected (add a `return`).
-# The INLINE-expr body (`<block> ::= COLON <simpleStmt>` where the simpleStmt is a bare exprStmt)
-# IMPLICITLY RETURNS that expression — exactly like a closure `fn(x): expr`. So `fn a(): 10` infers
-# `-> int`, and `fn a() -> int: 10` is valid (the expr is the implicit return, so the fall-off check
-# does not fire). An inline NON-expr statement (`fn a(): x = 5`, `fn a(): return e`) is not an
-# implicit return. A declaration with no "ARROW" infers its type and is exempt from the fall-off check.
+# The COLON body IMPLICITLY RETURNS its expression — exactly like a closure `fn(x): expr`. So
+# `fn a(): 10` infers `-> int`, and `fn a() -> int: 10` is valid (the expression is the implicit
+# return, so the fall-off check does not fire). A declaration with no "ARROW" infers its type and is exempt from the fall-off check.
 # A function may carry generic type parameters after its name: `fn max[T: Comparable](…)`. The
 # optional bound names a protocol the instantiating type must satisfy (a user type lists it; a
 # built-in meets only its std list). A generic fn may
@@ -206,21 +187,21 @@
 # (`fn from(x: int) -> Q`, called `Q.from(3)`); a free `fn from` is still a parse error.
 <methodDecl> ::= "FN" <memberName> <fnTail>
 <memberName> ::= "IDENT" | "FROM"
-<fnTail> ::= "LPAREN" "RPAREN" <fnBlock>
-           | "LPAREN" <params> "RPAREN" <fnBlock>
-           | "LPAREN" "RPAREN" "ARROW" <type> <fnBlock>
-           | "LPAREN" <params> "RPAREN" "ARROW" <type> <fnBlock>
-           | <typeParams> "LPAREN" "RPAREN" <fnBlock>
-           | <typeParams> "LPAREN" <params> "RPAREN" <fnBlock>
-           | <typeParams> "LPAREN" "RPAREN" "ARROW" <type> <fnBlock>
-           | <typeParams> "LPAREN" <params> "RPAREN" "ARROW" <type> <fnBlock>
-           | <typeParams> "LPAREN" "RPAREN" <whereClause> <fnBlock>
-           | <typeParams> "LPAREN" <params> "RPAREN" <whereClause> <fnBlock>
-           | <typeParams> "LPAREN" "RPAREN" "ARROW" <type> <whereClause> <fnBlock>
-           | <typeParams> "LPAREN" <params> "RPAREN" "ARROW" <type> <whereClause> <fnBlock>
+<fnTail> ::= "LPAREN" "RPAREN" <block> "NEWLINE"
+           | "LPAREN" <params> "RPAREN" <block> "NEWLINE"
+           | "LPAREN" "RPAREN" "ARROW" <type> <block> "NEWLINE"
+           | "LPAREN" <params> "RPAREN" "ARROW" <type> <block> "NEWLINE"
+           | <typeParams> "LPAREN" "RPAREN" <block> "NEWLINE"
+           | <typeParams> "LPAREN" <params> "RPAREN" <block> "NEWLINE"
+           | <typeParams> "LPAREN" "RPAREN" "ARROW" <type> <block> "NEWLINE"
+           | <typeParams> "LPAREN" <params> "RPAREN" "ARROW" <type> <block> "NEWLINE"
+           | <typeParams> "LPAREN" "RPAREN" <whereClause> <block> "NEWLINE"
+           | <typeParams> "LPAREN" <params> "RPAREN" <whereClause> <block> "NEWLINE"
+           | <typeParams> "LPAREN" "RPAREN" "ARROW" <type> <whereClause> <block> "NEWLINE"
+           | <typeParams> "LPAREN" <params> "RPAREN" "ARROW" <type> <whereClause> <block> "NEWLINE"
 
 # A `where T: Bound, U: Add + Mul, …` clause: a comma-separated list of `IDENT : bound (+ bound)*`
-# entries, reusing <boundList>. A bound is required: `where T:` and `where T, U: Eq` are rejected
+# entries, reusing <boundList>. A bound is required: `where T {` and `where T, U: Eq` are rejected
 # ("a `where` entry needs a bound (`where T: Proto`)"). Attaches after a fn/native-fn
 # signature; the checker merges each entry's bounds into the matching declared type parameter.
 # A bound name is normally a protocol; a SCALAR TYPE name (`int`/`float`/`bool`/`str`/`bytes`/
@@ -265,7 +246,7 @@
 <bound>         ::= <dottedPath> | <dottedPath> "LBRACKET" <typeList> "RBRACKET"
 
 # The protocols a struct, enum, native struct or native enum satisfies (Rust's `impl P for T`),
-# listed after its name and type parameters: `struct Sq(Shape):`, `struct Box[T](Comparable, m.P[T]):`.
+# listed after its name and type parameters: `struct Sq(Shape) {`, `struct Box[T](Comparable, m.P[T]) {`.
 # A protocol's header uses the same list for its parents (see <protocolDecl>).
 # Each entry is a <bound>; a trailing comma is allowed and an empty `()` is rejected ("a protocol
 # list needs at least one protocol"). The checker requires every method of each listed protocol, and of
@@ -273,14 +254,12 @@
 <protocolList>  ::= "LPAREN" <protocolRefs> "RPAREN"
 <protocolRefs>  ::= <bound> | <bound> "COMMA" | <bound> "COMMA" <protocolRefs>
 
-<structDecl>    ::= "STRUCT" "IDENT" "COLON" "NEWLINE" "INDENT" <structBody> "DEDENT"
-                  | "STRUCT" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <structBody> "DEDENT"
-                  | "STRUCT" "IDENT" <protocolList> "COLON" "NEWLINE" "INDENT" <structBody> "DEDENT"
-                  | "STRUCT" "IDENT" <typeParams> <protocolList> "COLON" "NEWLINE" "INDENT" <structBody> "DEDENT"
-# The body is either one-or-more members OR a SOLE `pass` line = an empty struct (zero fields, zero
-# methods; the ctor `S()` takes no args). Encoding `pass` as a whole-body alternative (not folded into
-# <structMember>) is what makes `pass`+member and `pass pass` both parse errors, matching the parser.
-<structBody>    ::= <structMembers> | "PASS" "NEWLINE"
+<structDecl>    ::= "STRUCT" "IDENT" <structBody>
+                  | "STRUCT" "IDENT" <typeParams> <structBody>
+                  | "STRUCT" "IDENT" <protocolList> <structBody>
+                  | "STRUCT" "IDENT" <typeParams> <protocolList> <structBody>
+# The body is zero or more members. An empty struct has a ctor `S()` that takes no args.
+<structBody>    ::= "BLOCKOPEN" <structMembers> "BLOCKCLOSE" "NEWLINE" | "BLOCKOPEN" "BLOCKCLOSE" "NEWLINE"
 <structMembers> ::= <structMember> | <structMember> <structMembers>
 <structMember>  ::= <field> | <methodDecl> | <testMethodDecl>
                   | <attributes> <field>
@@ -294,33 +273,32 @@
                   | "IDENT" "COLON" <type> <typeAssign> <value>
 
 # A protocol is a named contract: a block of method signatures, each required (body-less) or a
-# default (with a body, `<fnBlock>`). A type satisfies it only when its declaration lists it
-# (`struct Sq(Shape):`), as Rust's `impl P for T`. The
+# default (with a body, `<block>`). A type satisfies it only when its declaration lists it
+# (`struct Sq(Shape) {`), as Rust's `impl P for T`. The
 # protocols it builds on (its parents, Rust's `trait Ord: Eq`) go in its header, in the same
-# <protocolList> a struct uses: `protocol Comparable(Eq):`. With no body it is a bundle:
-# `protocol Arithmetic(Add, Sub, Mul, Div)`, a NEWLINE and no `:`. Listing a protocol requires
+# <protocolList> a struct uses: `protocol Comparable(Eq) {`. With no body it is a bundle:
+# `protocol Arithmetic(Add, Sub, Mul, Div)`, a NEWLINE and no `{`. Listing a protocol requires
 # satisfying every parent (transitively) AND writing every own required method; a default is
 # inherited unless the type writes it. A bundle is satisfied by its
 # parts and is never listed. It may carry type parameters
-# (`protocol Container[T]:`); a bound supplies concrete args (`[X: Container[int]]`). A body line that
+# (`protocol Container[T] {`); a bound supplies concrete args (`[X: Container[int]]`). A body line that
 # is not an `fn` signature is a parse error ("a protocol body holds only `fn` signatures").
-<protocolDecl> ::= "PROTOCOL" "IDENT" "COLON" "NEWLINE" "INDENT" <protoBody> "DEDENT"
-                 | "PROTOCOL" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <protoBody> "DEDENT"
-                 | "PROTOCOL" "IDENT" <protocolList> "COLON" "NEWLINE" "INDENT" <protoBody> "DEDENT"
-                 | "PROTOCOL" "IDENT" <typeParams> <protocolList> "COLON" "NEWLINE" "INDENT" <protoBody> "DEDENT"
+<protocolDecl> ::= "PROTOCOL" "IDENT" <protoBody>
+                 | "PROTOCOL" "IDENT" <typeParams> <protoBody>
+                 | "PROTOCOL" "IDENT" <protocolList> <protoBody>
+                 | "PROTOCOL" "IDENT" <typeParams> <protocolList> <protoBody>
                  | "PROTOCOL" "IDENT" <protocolList> "NEWLINE"
                  | "PROTOCOL" "IDENT" <typeParams> <protocolList> "NEWLINE"
-# A SOLE `pass` line = an empty protocol (zero methods): a MARKER that a type satisfies only when it
-# lists the protocol. The reserved `Any` is the one accept-all top type. As with <structBody>, `pass`
-# is a whole-body alternative so `pass`+member and `pass pass` are parse errors, matching the parser.
-<protoBody>    ::= <protoLines> | "PASS" "NEWLINE"
+# An empty body = an empty protocol (zero methods): a MARKER that a type satisfies only when it lists
+# the protocol. The reserved `Any` is the one accept-all top type.
+<protoBody>    ::= "BLOCKOPEN" <protoLines> "BLOCKCLOSE" "NEWLINE" | "BLOCKOPEN" "BLOCKCLOSE" "NEWLINE"
 <protoLines>   ::= <protoLine> | <protoLine> <protoLines>
 # A body-less line is a REQUIRED method. A line with a body is a DEFAULT: a type that lists the
 # protocol inherits it unless it writes its own method of the same signature (same parameters and
 # return type). A protocol line is never `native`: a default is the ordinary bodied form.
-<protoLine>    ::= <fnSig> | <fnSigHead> <fnBlock>
+<protoLine>    ::= <fnSig> | <fnSigHead> <block> "NEWLINE"
                  | <attributes> <fnSig>
-                 | <attributes> <fnSigHead> <fnBlock>
+                 | <attributes> <fnSigHead> <block> "NEWLINE"
 <fnSig>        ::= <fnSigHead> "NEWLINE"
 <fnSigHead>    ::= "FN" <memberName> "LPAREN" "RPAREN"
                  | "FN" <memberName> "LPAREN" <params> "RPAREN"
@@ -328,14 +306,14 @@
                  | "FN" <memberName> "LPAREN" <params> "RPAREN" "ARROW" <type>
 
 # A dynamic C-ABI FFI block: a body-less list of C function signatures bound to a shared library
-# (`extern "libc":` — the string is a literal; `libc`/`libm` are logical aliases the loader resolves
+# (`extern "libc" { … }` — the string is a literal; `libc`/`libm` are logical aliases the loader resolves
 # per platform, any other string is a verbatim dlopen name). Each `fn` becomes a module-global
 # callable dispatched via dlopen+libffi. The production itself is unchanged.
 # v1 marshals scalars (int/float/bool/str→char*), fixed-width ints (int8..uint64), opaque `ptr`
 # (↔ void*), C `float` (`float32`), and a struct by value (a `struct` <type> named in an extern sig,
 # nested to any depth) — all are ordinary <type> forms recognized only inside an extern sig.
-<externDecl> ::= "EXTERN" "STR" "COLON" "NEWLINE" "INDENT" <externFns> "DEDENT"
-              | "EXTERN" "RAWSTR" "COLON" "NEWLINE" "INDENT" <externFns> "DEDENT"
+<externDecl> ::= "EXTERN" "STR" "BLOCKOPEN" <externFns> "BLOCKCLOSE" "NEWLINE"
+              | "EXTERN" "RAWSTR" "BLOCKOPEN" <externFns> "BLOCKCLOSE" "NEWLINE"
 <externFns>  ::= <externFn> | <externFn> <externFns>
 <externFn>   ::= "FN" "IDENT" "LPAREN" "RPAREN" "NEWLINE"
               | "FN" "IDENT" "LPAREN" <params> "RPAREN" "NEWLINE"
@@ -369,7 +347,7 @@
 <nativeHead>  ::= "FN" | "IDENT"
 
 # `native struct` — the TYPE-level analog of `native fn`/`native ctor` (phase 4a). A body-less
-# `native struct NAME[T…]:` declares a native type's checker SIGNATURE (its field layout + method
+# `native struct NAME[T…] { … }` declares a native type's checker SIGNATURE (its field layout + method
 # table) in Chezzi; the runtime layout + method dispatch stay native (name-keyed). PRELUDE/STD-ONLY
 # (the checker rejects it in a user module) and TOP-LEVEL-only. The body is a sequence of members, each
 # a field (`IDENT COLON <type>`, no `= default` — a native layout carries no default) OR a bodyless
@@ -383,11 +361,11 @@
 # (`std/prelude.chz`'s `List[T]`/`Map[K: Hashable, V]`/`Set[T: Hashable]`, phase 5a) keep
 # resolving to `Ty::List`/`Ty::Map`/`Ty::Set`/etc — literal syntax + turbofish ctor stay compiler-wired.
 # A type param may carry a MULTI-bound (`Pair[A: Eq + Stringable, B]`, `<boundList>`) via `<typeParams>`.
-<nativeStructDecl> ::= "NATIVE" "STRUCT" "IDENT" "COLON" "NEWLINE" "INDENT" <nativeStructBody> "DEDENT"
-                     | "NATIVE" "STRUCT" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <nativeStructBody> "DEDENT"
-                     | "NATIVE" "STRUCT" "IDENT" <protocolList> "COLON" "NEWLINE" "INDENT" <nativeStructBody> "DEDENT"
-                     | "NATIVE" "STRUCT" "IDENT" <typeParams> <protocolList> "COLON" "NEWLINE" "INDENT" <nativeStructBody> "DEDENT"
-<nativeStructBody> ::= "PASS" "NEWLINE" | <nativeStructMembers>
+<nativeStructDecl> ::= "NATIVE" "STRUCT" "IDENT" <nativeStructBody>
+                     | "NATIVE" "STRUCT" "IDENT" <typeParams> <nativeStructBody>
+                     | "NATIVE" "STRUCT" "IDENT" <protocolList> <nativeStructBody>
+                     | "NATIVE" "STRUCT" "IDENT" <typeParams> <protocolList> <nativeStructBody>
+<nativeStructBody> ::= "BLOCKOPEN" <nativeStructMembers> "BLOCKCLOSE" "NEWLINE" | "BLOCKOPEN" "BLOCKCLOSE" "NEWLINE"
 <nativeStructMembers> ::= <nativeStructMember> | <nativeStructMember> <nativeStructMembers>
 <nativeStructMember> ::= <nativeFieldDecl> | <nativeMethodDecl>
 <nativeFieldDecl>  ::= "IDENT" "COLON" <type> "NEWLINE"
@@ -404,7 +382,7 @@
                      | "NATIVE" "FN" <memberName> <typeParams> "LPAREN" <params> "RPAREN" "ARROW" <type> "NEWLINE"
                      | "NATIVE" "FN" <memberName> <typeParams> "LPAREN" <params> "RPAREN" "ARROW" <type> <whereClause> "NEWLINE"
 
-# `native enum` — the ENUM analog of `native struct` (phase 5b). A body-less `native enum NAME[T…]:`
+# `native enum` — the ENUM analog of `native struct` (phase 5b). A body-less `native enum NAME[T…] { … }`
 # declares a RESERVED builtin enum's variant SHAPE (variant names + payload types) in Chezzi; it maps
 # ADDITIVELY onto an EXISTING reserved type (`Ty::Option`/`Ty::Result`), never a fresh nominal enum, and
 # the `?` operator / exhaustive `match` / top-level error propagation / `?x`/`!e`/`None`
@@ -415,10 +393,10 @@
 # A method MUST declare a leading bare `self` as its first parameter — a self-less one is a parse error. The only native enums are `std/prelude.chz`'s `Option[T]`
 # (`Some(T)`/`None`) and `Result[T, E]` (`Ok(T)`/`Err(E)`). A type param may carry a bound via
 # `<typeParams>`.
-<nativeEnumDecl> ::= "NATIVE" "ENUM" "IDENT" "COLON" "NEWLINE" "INDENT" <nativeEnumMembers> "DEDENT"
-                   | "NATIVE" "ENUM" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <nativeEnumMembers> "DEDENT"
-                   | "NATIVE" "ENUM" "IDENT" <protocolList> "COLON" "NEWLINE" "INDENT" <nativeEnumMembers> "DEDENT"
-                   | "NATIVE" "ENUM" "IDENT" <typeParams> <protocolList> "COLON" "NEWLINE" "INDENT" <nativeEnumMembers> "DEDENT"
+<nativeEnumDecl> ::= "NATIVE" "ENUM" "IDENT" "BLOCKOPEN" <nativeEnumMembers> "BLOCKCLOSE" "NEWLINE"
+                   | "NATIVE" "ENUM" "IDENT" <typeParams> "BLOCKOPEN" <nativeEnumMembers> "BLOCKCLOSE" "NEWLINE"
+                   | "NATIVE" "ENUM" "IDENT" <protocolList> "BLOCKOPEN" <nativeEnumMembers> "BLOCKCLOSE" "NEWLINE"
+                   | "NATIVE" "ENUM" "IDENT" <typeParams> <protocolList> "BLOCKOPEN" <nativeEnumMembers> "BLOCKCLOSE" "NEWLINE"
 <nativeEnumMembers> ::= <nativeVariants> | <nativeVariants> <nativeEnumMethods>
 <nativeVariants> ::= <nativeVariant> | <nativeVariant> <nativeVariants>
 <nativeVariant> ::= <variant> | "NONEKW" "NEWLINE"
@@ -436,10 +414,10 @@
 # An enum body is its variants, optionally followed by methods (`fn` only — unlike a struct, an enum
 # may NOT carry `test fn`: enum test suites aren't wired, so the parser rejects them).
 # Methods must come AFTER all variants (the parser rejects a variant after a method).
-<enumDecl> ::= "ENUM" "IDENT" "COLON" "NEWLINE" "INDENT" <enumMembers> "DEDENT"
-            | "ENUM" "IDENT" <typeParams> "COLON" "NEWLINE" "INDENT" <enumMembers> "DEDENT"
-            | "ENUM" "IDENT" <protocolList> "COLON" "NEWLINE" "INDENT" <enumMembers> "DEDENT"
-            | "ENUM" "IDENT" <typeParams> <protocolList> "COLON" "NEWLINE" "INDENT" <enumMembers> "DEDENT"
+<enumDecl> ::= "ENUM" "IDENT" "BLOCKOPEN" <enumMembers> "BLOCKCLOSE" "NEWLINE"
+            | "ENUM" "IDENT" <typeParams> "BLOCKOPEN" <enumMembers> "BLOCKCLOSE" "NEWLINE"
+            | "ENUM" "IDENT" <protocolList> "BLOCKOPEN" <enumMembers> "BLOCKCLOSE" "NEWLINE"
+            | "ENUM" "IDENT" <typeParams> <protocolList> "BLOCKOPEN" <enumMembers> "BLOCKCLOSE" "NEWLINE"
 <enumMembers> ::= <enumVariants> | <enumVariants> <enumMethods>
 <enumVariants> ::= <enumVariant> | <enumVariant> <enumVariants>
 <enumMethods> ::= <enumMethod> | <enumMethod> <enumMethods>
@@ -454,35 +432,28 @@
 <typeAliasDecl> ::= "TYPE" "IDENT" "ASSIGN" <type> "NEWLINE"
 
 # ===== control flow =====
-<ifStmt> ::= "IF" <expr> <ifBlock>
-           | "IF" <expr> <ifBlock> <elseChain>
-# The body of an `if` / `elif`. On the line of an inline body a bare `else:` or `elif` after its
-# one statement belongs to the `if`, so that statement takes no bare-`else:` guard (<ifLineStmt>
-# is <inlineStmt> without it); `else e:` stays a guard (<errGuard>). After a block value the
-# statement takes no guard at all: a dedented `else` belongs to the `if`. A nested block on the line
-# (a `recover:` body, a guard body) is a <block> and keeps its own `else:` guard. `if c: a() else:
-# b()` on one line is not an <ifStmt>: it is the <ifExpr> in an <exprStmt>, value discarded, and
-# each branch is an expression. A one-line `elif` body ends its line.
-<ifBlock> ::= "COLON" "NEWLINE" "INDENT" <stmts> "DEDENT"
-            | "COLON" <ifLineStmt>
-<ifLineStmt> ::= <plainLet> | <letLhs> <expr> <errGuard> | <plainStmt> | <expr> "NEWLINE" | <expr> <errGuard> | <blockLambda>
-# zero+ `elif` branches, optionally a final `else`; at least one clause here.
-<elseChain> ::= <elseIf> | <elseFinal> | <elseIf> <elseChain>
-<elseIf>    ::= "ELIF" <expr> <ifBlock>
-<elseFinal> ::= "ELSE" <block>
+# `else` / `elif` follows a `}` on its line or on the next one, and a COLON body on the next line. On
+# the line of a COLON body, `else { … }` is the statement's else; `if c: a() else: b()` on one line is
+# not an <ifStmt>: it is the <ifExpr> in an <exprStmt>, value discarded, and each branch is an
+# expression. A one-line `elif` body ends its line.
+<ifStmt> ::= "IF" <expr> <block> "NEWLINE"
+           | "IF" <expr> <braces> <elseChain>
+           | "IF" <expr> <block> "NEWLINE" <elseChain>
+           | "IF" <expr> <colonBody> "ELSE" <braces> "NEWLINE"
+<elseChain> ::= "ELIF" <expr> <block> "NEWLINE"
+           | "ELIF" <expr> <braces> <elseChain>
+           | "ELIF" <expr> <block> "NEWLINE" <elseChain>
+           | "ELSE" <block> "NEWLINE"
+<forStmt>   ::= "FOR" "IDENT" "IN" <expr> <block> "NEWLINE"
+            | "FOR" <bindList> "IN" <expr> <block> "NEWLINE"
+            | "FOR" <groupedName> "IN" <expr> <block> "NEWLINE"
+<whileStmt> ::= "WHILE" <expr> <block> "NEWLINE"
 
-<forStmt>   ::= "FOR" "IDENT" "IN" <expr> <block>
-            | "FOR" <bindList> "IN" <expr> <block>
-            | "FOR" <groupedName> "IN" <expr> <block>
-<whileStmt> ::= "WHILE" <expr> <block>
-
-# Concurrency (C1): a `parallel:` nursery and the two `spawn` forms. `parallel:` and the block form
-# of `spawn` are block-ending (no trailing NEWLINE), hence compound. The call form of `spawn` is a
-# simple statement (it consumes its NEWLINE), so it is legal as an inline body: `if c: spawn f()`.
+# Concurrency (C1): a `parallel` nursery and the two `spawn` forms.
 # The call form takes a call (<taskCall>, shared with `defer`); that the callee is a first-class
 # callable (no constructor) is the checker's rule.
-<parallelStmt> ::= "PARALLEL" <block>
-<spawnStmt>    ::= "SPAWN" <block>
+<parallelStmt> ::= "PARALLEL" <block> "NEWLINE"
+<spawnStmt>    ::= "SPAWN" <block> "NEWLINE"
 <spawnCallStmt> ::= "SPAWN" <taskCall> "NEWLINE"
 # The call alternatives of <postfix>: a call node, never a `?.` call (an optional chain).
 <taskCall> ::= <postfix> "LPAREN" "RPAREN"
@@ -492,9 +463,9 @@
              | <postfix> "DOT" <memberName> "LBRACKET" <typeList> "RBRACKET" "LPAREN" "RPAREN"
              | <postfix> "DOT" <memberName> "LBRACKET" <typeList> "RBRACKET" "LPAREN" <argList> "RPAREN"
 
-# Concurrency (C6d): `wait:` — Chezzi's `select`, racing channel `recv`s AND `send`s. A recv-arm is
+# Concurrency (C6d): `wait { … }` — Chezzi's `select`, racing channel `recv`s AND `send`s. A recv-arm is
 # `<target> (":=" | "=") <chanExpr> ".recv()" <block>` (<recvCall>); a SEND-arm is a bare
-# `<chanExpr> ".send(" v ")" <block>` (<sendCall>, no `:=`/`=`); the optional `else:` arm is the
+# `<chanExpr> ".send(" v ")" <block>` (<sendCall>, no `:=`/`=`); the optional `else` arm is the
 # non-blocking fallback. The method name (`recv` / `send`) and the rules "`:=` LHS is a name / `=` LHS
 # is an lvalue, never a tuple" (D2: the arm binds one `T!RecvError`; bind it, then unpack it in the
 # body), "`else` is last" and "≥1 arm" are the parser's; that `<chanExpr>` is a `Channel` is the
@@ -503,26 +474,26 @@
 # from Go's random `select` fairness, required for serial == M:N parity.
 # A recv or send arm may carry an `if <expr>` guard (a bool, checked once on entry before the arm's
 # operands, without the arm's binding in scope); a false guard switches the arm off. `else` takes none.
-<waitStmt> ::= "WAIT" "COLON" "NEWLINE" "INDENT" <waitArms> "DEDENT"
+<waitStmt> ::= "WAIT" "BLOCKOPEN" <waitArms> "BLOCKCLOSE" "NEWLINE"
 <waitArms> ::= <waitArm> | <waitArm> <waitArms>
-<waitArm>  ::= <expr> "WALRUS" <recvCall> <block>
-             | <expr> "WALRUS" <recvCall> "IF" <expr> <block>
-             | <groupedName> "WALRUS" <recvCall> <block>
-             | <groupedName> "WALRUS" <recvCall> "IF" <expr> <block>
-             | <expr> "ASSIGN" <recvCall> <block>
-             | <expr> "ASSIGN" <recvCall> "IF" <expr> <block>
-             | <sendCall> <block>
-             | <sendCall> "IF" <expr> <block>
-             | "ELSE" <block>
+<waitArm>  ::= <expr> "WALRUS" <recvCall> <block> "NEWLINE"
+             | <expr> "WALRUS" <recvCall> "IF" <expr> <block> "NEWLINE"
+             | <groupedName> "WALRUS" <recvCall> <block> "NEWLINE"
+             | <groupedName> "WALRUS" <recvCall> "IF" <expr> <block> "NEWLINE"
+             | <expr> "ASSIGN" <recvCall> <block> "NEWLINE"
+             | <expr> "ASSIGN" <recvCall> "IF" <expr> <block> "NEWLINE"
+             | <sendCall> <block> "NEWLINE"
+             | <sendCall> "IF" <expr> <block> "NEWLINE"
+             | "ELSE" <block> "NEWLINE"
 <recvCall> ::= <postfix> "DOT" "IDENT" "LPAREN" "RPAREN"
 <sendCall> ::= <postfix> "DOT" "IDENT" "LPAREN" <expr> "RPAREN"
 
-<matchStmt> ::= "MATCH" <expr> "COLON" "NEWLINE" "INDENT" <arms> "DEDENT"
+<matchStmt> ::= "MATCH" <expr> "BLOCKOPEN" <arms> "BLOCKCLOSE" "NEWLINE"
 <arms>      ::= <arm> | <arm> <arms>
 # An arm may carry an optional `if <expr>` guard: the arm matches only if the pattern binds AND the
 # guard (a bool, evaluated with the pattern's bindings in scope) is true.
-<arm>       ::= <pattern> <block>
-                | <pattern> "IF" <expr> <block>
+<arm>       ::= <pattern> <block> "NEWLINE"
+                | <pattern> "IF" <expr> <block> "NEWLINE"
 # A top-level arm pattern: one-or-more primaries joined by "|" (BITOR) — an or-pattern matches if
 # ANY alternative matches (first match wins). A single primary parses unchanged. Every alternative
 # must bind the same variables (checker-enforced). A primary: a bare "IDENT" is a BINDING (or, for the
@@ -848,55 +819,42 @@
 <compGuards>  ::= "IF" <expr> | "IF" <expr> <compGuards>
 
 # Expression-position `match`/`if` (value-producing, distinct from the statement forms above).
-# `matchExpr` arms are value-expressions (not blocks); it is multiline + exhaustive. A simple
-# statement whose value is a `matchExpr` is terminated by the arm block's DEDENT, not a trailing
-# NEWLINE (<value>), so it is not a <primary>. `ifExpr` is inline and requires `else`; the tail may
-# chain `elif` (right-associative), so the final `else:` stays mandatory at the end of the chain.
-<matchExpr> ::= "MATCH" <expr> "COLON" "NEWLINE" "INDENT" <exprArms> "DEDENT"
+# `matchExpr` arms are value-expressions (not blocks), and the match is exhaustive. It is a whole
+# value (<valueExpr>), so it is not a <primary>. `ifExpr` is inline and requires `else`; the tail may
+# chain `elif` (right-associative), so the final `else: …` stays mandatory at the end of the chain.
+<matchExpr> ::= "MATCH" <expr> "BLOCKOPEN" <exprArms> "BLOCKCLOSE"
 <exprArms>  ::= <exprArm> | <exprArm> <exprArms>
 <exprArm>   ::= <pattern> "COLON" <value>
                 | <pattern> "IF" <expr> "COLON" <value>
 <ifExpr>    ::= "IF" <expr> "COLON" <expr> <ifExprTail>
 <ifExprTail> ::= "ELSE" "COLON" <expr> | "ELIF" <expr> "COLON" <expr> <ifExprTail>
-# Panic-recovery boundary, block form: runs an indented block and yields `!` (no tail value; the
-# error is a caught runtime fault). Like <matchExpr> it is a whole value (<blockValue>), not a
-# <primary>. The inline form `recover: <expr>` (type `T!`) is a <primary>.
-# A WHOLE VALUE ends a statement: an expression and its NEWLINE, or a block expression, which ends at
-# its DEDENT (the lexer emits no NEWLINE after that DEDENT). A block expression (`match` with arms, or
-# `recover:` with an indented body) is legal only where a whole value starts (TICKET-260, rule U8):
-# the right side of `:=` and `=`, `return`, `yield`, a lambda body, an inline fn body, a field default,
-# a parameter default and a match-expression arm value. It is never an operand, an argument, an
-# element, a parenthesized value, an interpolation hole or an inline `if` body. `x := match n: ...`
-# and `fn g() -> int: match n: ...` are values; `1 + match n: ...` and `f(match n: ...)` are errors.
-# A CLOSURE BODY BLOCK is a different production (statements, not a block expression), so it is
-# legal wherever the closure itself is — an argument included: `f(fn(x) -> int:` + its indented
-# body + `)`. The parser opens that layout with `request_layout`, up to the matching `)`.
-# An INLINE quotation consumes the line end itself (its body is a statement without one), so it is a
-# whole value here; `return @quote: e`, `x := @quote: e` and a bare `@quote: e` statement each end at
-# that one line end. Inside brackets a quotation is refused (its body would have no line end).
-<value>       ::= <expr> "NEWLINE" | <blockValue> | <blockLambda> | <quoteExpr>
-# The value at a parameter default or a lambda's expression/block-value body: inside brackets
-# nothing ends it with a NEWLINE.
+# Panic-recovery boundary, block form: runs a block and yields `!` (no tail value; the error is a
+# caught runtime fault). Like <matchExpr> it is a whole value (<blockValue>), not a <primary>. The
+# inline form `recover: <expr>` (type `T!`) is a <primary>.
+# A block expression (`match`, or `recover` with a block) is legal only where a whole value starts
+# (TICKET-260, rule U8): the right side of `:=` and `=`, `return`, `yield`, the expression of a COLON
+# body, a field default, a parameter default and a match-expression arm value. It is never an operand,
+# an argument, an element, a parenthesized value, an interpolation hole or a branch of a one-line
+# `if`/`else`. `x := match n { … }` and `fn g() -> int: match n { … }` are values;
+# `1 + match n { … }` and `f(match n { … })` are errors.
+# A CLOSURE BODY BLOCK is a different production (statements, not a block expression), so it is legal
+# wherever the closure itself is — an argument included: `f(fn(x) -> int { … })`.
+<value>       ::= <valueExpr> "NEWLINE"
 <valueExpr>   ::= <expr> | <blockValue>
 # A block expression as a whole value; also the head of an `else` guard on a let.
 <blockValue>   ::= <matchExpr> | <recoverBlock>
-<recoverBlock> ::= "RECOVER" "COLON" "NEWLINE" "INDENT" <stmts> "DEDENT"
-# A lambda whose body is a block value, as a whole value (`f := fn(x): match x: ...`). Inside
-# brackets it is an ordinary <closure>.
-<blockLambda>  ::= <closureHead> <blockValue> | <closureHead> <blockLambda>
+<recoverBlock> ::= "RECOVER" <braces>
 
 <closure> ::= <closureHead> <closureBody>
-<closureHead> ::= "FN" "LPAREN" "RPAREN" "COLON"
-                | "FN" "LPAREN" <params> "RPAREN" "COLON"
-                | "FN" "LPAREN" "RPAREN" "ARROW" <type> "COLON"
-                | "FN" "LPAREN" <params> "RPAREN" "ARROW" <type> "COLON"
+<closureHead> ::= "FN" "LPAREN" "RPAREN"
+                | "FN" "LPAREN" <params> "RPAREN"
+                | "FN" "LPAREN" "RPAREN" "ARROW" <type>
+                | "FN" "LPAREN" <params> "RPAREN" "ARROW" <type>
 
-# A closure body is one value expression, `PASS` (`fn(): pass`), or an indented statement block.
-# The block form REQUIRES an annotated return type (`<closureHead>` with "ARROW" <type>); it has no
-# implicit return, so its `return`s (and a legal `-> None` fall-through) are its leaves. `PASS` is
-# legal ONLY here, never in statement position inside the closure's own body.
-<closureBody> ::= <valueExpr> | <closureBlock> | "PASS"
-<closureBlock> ::= "NEWLINE" "INDENT" <stmts> "DEDENT"
+# A closure body is one expression, or a statement block. A block with statements REQUIRES an
+# annotated return type (`<closureHead>` with "ARROW" <type>); it has no implicit return, so its
+# `return`s (and a legal `-> None` fall-through) are its leaves. `fn() {}` does nothing.
+<closureBody> ::= <colonBody> | <braces>
 
 # ===== macro surface =====
 # An ATTRIBUTE is a line (`@name` or `@name(args)`) that decorates the declaration below it. It is
@@ -905,7 +863,7 @@
 # attributes on `fn`, `struct` and `enum` at module level and on struct fields, enum variants, methods
 # and protocol members; the grammar lists exactly those positions. A name is one IDENT: every
 # `@name` is a macro call, so an attribute carries no namespace. The name is an IDENT, so the
-# grammar cannot tell `@quote:` from any other call (see GRAMMAR_LOOSER in `src/conformance.rs`).
+# grammar cannot tell `@quote` from any other call (see GRAMMAR_LOOSER in `src/conformance.rs`).
 <attributes> ::= <attribute> | <attribute> <attributes>
 <attrName>   ::= "IDENT"
 <attribute>  ::= "AT" <attrName> "NEWLINE"
@@ -917,10 +875,9 @@
 <macroCall>  ::= "AT" "IDENT" "LPAREN" "RPAREN"
                | "AT" "IDENT" "LPAREN" <macroArgs> "RPAREN"
 <macroArgs>  ::= <expr> | <expr> "COMMA" <macroArgs>
-# A quotation is `@quote:` plus a block body (indented, or one inline statement) — the ordinary block
-# shape, since a quote captures statements as data. Nesting is a parse-level context rule.
-<quoteExpr>  ::= "AT" "IDENT" "COLON" "NEWLINE" "INDENT" <stmts> "DEDENT"
-               | "AT" "IDENT" "COLON" <inlineStmt>
+# A quotation is `@quote` plus a body, the ordinary <block> shape, since a quote captures statements as
+# data. Nesting is a parse-level context rule.
+<quoteExpr>  ::= "AT" "IDENT" <block>
 # A splice hole: `$name`, `$(expr)` or `$(xs...)`. Legal only inside a quotation body, which is a
 # parser context (`quote_depth`), not a shape — hence its GRAMMAR_LOOSER entry.
 <hole>       ::= "DOLLAR" "IDENT"

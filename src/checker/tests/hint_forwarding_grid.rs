@@ -6,18 +6,24 @@ use super::*;
 
 /// `parse` returns `T!`, `opt` returns `T?`; only the expected type can pin `T`.
 const PRELUDE: &str = "import TryFrom from std.convert
-fn parse[T: TryFrom[str]](s: str) -> T!:
+fn parse[T: TryFrom[str]](s: str) -> T! {
     return T.try_from(s)
-fn opt[T: TryFrom[str]](s: str) -> T?:
-    v := T.try_from(s) else:
+}
+fn opt[T: TryFrom[str]](s: str) -> T? {
+    v := T.try_from(s) else {
         return None
+    }
     return ?v
-fn takes_int(x: int) -> int:
+}
+fn takes_int(x: int) -> int {
     return x
-fn takes_int_r(x: int!) -> int:
+}
+fn takes_int_r(x: int!) -> int {
     return x ?? 0
-fn takes_int_o(x: int?) -> int:
+}
+fn takes_int_o(x: int?) -> int {
     return x ?? 0
+}
 ";
 
 /// One cell: the statement(s) for `pos` with the value `e` in a slot of type `slot`.
@@ -37,7 +43,9 @@ fn cell_body(pos: &str, e: &str, slot: &str) -> String {
         "map" => format!("    m: Map[str, {slot}] = {{\"a\": {e}}}\n    print(m.len())\n"),
         "if" => format!("    n: {slot} = if c: {e} else: {zero}\n    print(n)\n"),
         "match" => {
-            format!("    n: {slot} = match k:\n        0: {e}\n        _: {zero}\n    print(n)\n")
+            format!(
+                "    n: {slot} = match k {{\n        0: {e}\n        _: {zero}\n    }}\n    print(n)\n"
+            )
         }
         "tuple" => format!("    p: ({slot}, int) = ({e}, 1)\n    print(p.1)\n"),
         other => unreachable!("no position {other}"),
@@ -57,8 +65,18 @@ fn a_return_only_generic_call_is_pinned_under_every_wrapper_in_every_position() 
         ("??", "parse(\"7\") ?? 0", "int", "int"),
         ("??", "opt(\"7\") ?? 0", "int", "int"),
         ("recover", "(recover: parse(\"7\")?)", "int!", "int!"),
-        ("else", "parse(\"7\") else:\n        return 0", "int", "int"),
-        ("else", "opt(\"7\") else:\n        return 0", "int", "int"),
+        (
+            "else",
+            "parse(\"7\") else {\n        return 0\n}",
+            "int",
+            "int",
+        ),
+        (
+            "else",
+            "opt(\"7\") else {\n        return 0\n}",
+            "int",
+            "int",
+        ),
     ];
     let positions = [
         "let", "return", "arg", "list", "map", "if", "match", "tuple",
@@ -92,7 +110,7 @@ fn a_return_only_generic_call_is_pinned_under_every_wrapper_in_every_position() 
                 "    return ?0\n"
             };
             let src = format!(
-                "{PRELUDE}fn cell(c: bool, k: int) -> {fn_ret}:\n{}{tail}print(cell(true, 0))\n",
+                "{PRELUDE}fn cell(c: bool, k: int) -> {fn_ret} {{\n{}{tail}}}\nprint(cell(true, 0))\n",
                 cell_body(pos, &e, slot)
             );
             cells += 1;
@@ -117,7 +135,7 @@ fn a_return_only_generic_call_is_pinned_under_every_wrapper_in_every_position() 
 #[test]
 fn a_branch_arm_keeps_the_payload_hint() {
     let cell = |ret: &str, body: &str| {
-        format!("{PRELUDE}fn cell(c: bool, k: int) -> {ret}:\n{body}print(cell(true, 0))\n")
+        format!("{PRELUDE}fn cell(c: bool, k: int) -> {ret} {{\n{body}}}\nprint(cell(true, 0))\n")
     };
     let arms = [
         ("int!", "parse(\"7\")", "parse(\"8\")"),
@@ -134,7 +152,7 @@ fn a_branch_arm_keeps_the_payload_hint() {
                 cell("int", &format!("    n: int = {v} ?? 0\n    return n\n")),
                 cell(
                     "int",
-                    &format!("    n: int = {v} else:\n        return 0\n    return n\n"),
+                    &format!("    n: int = {v} else {{\n        return 0\n    }}\n    return n\n"),
                 ),
             ] {
                 let errs = check_src(&src);
@@ -147,22 +165,28 @@ fn a_branch_arm_keeps_the_payload_hint() {
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
 }
 
-const LEAK_PRELUDE: &str = "struct Box[T]:
+const LEAK_PRELUDE: &str = "struct Box[T] {
     v: T
-fn mk[T]() -> Box[T]:
+}
+fn mk[T]() -> Box[T] {
     return mk[T]()
-fn mko[T]() -> Box[T]?:
+}
+fn mko[T]() -> Box[T]? {
     return None
-fn pick[T]() -> T:
+}
+fn pick[T]() -> T {
     return pick[T]()
-fn pair[T]() -> (T, int):
+}
+fn pair[T]() -> (T, int) {
     return pair[T]()
-fn g() -> int:
+}
+fn g() -> int {
     return 7
+}
 ";
 
 fn leak(body: &str) -> String {
-    format!("{LEAK_PRELUDE}fn main():\n{body}main()\n")
+    format!("{LEAK_PRELUDE}fn main() {{\n{body}}}\nmain()\n")
 }
 
 #[test]
@@ -207,28 +231,34 @@ fn a_child_the_table_gives_no_hint_sees_none() {
 }
 
 const SLOT_PRELUDE: &str = "import Into, TryInto from std.convert
-struct Rat(Into[float], Into[str], TryInto[int], TryInto[str]):
+struct Rat(Into[float], Into[str], TryInto[int], TryInto[str]) {
     n: int
     d: int
-    fn into(self) -> float:
+    fn into(self) -> float {
         return 1.0
-    fn into(self) -> str:
+    }
+    fn into(self) -> str {
         return \"s\"
-    fn try_into(self) -> int!:
+    }
+    fn try_into(self) -> int! {
         return ?self.n
-    fn try_into(self) -> str!:
+    }
+    fn try_into(self) -> str! {
         return ?\"{self.n}/{self.d}\"
+    }
+}
 ";
 
 #[test]
 fn a_payload_hint_picks_a_target_keyed_overload() {
     // The `Ret` key of `try_into(self) -> int!` is its payload `int`, so the payload hint under
     // `?` / `else:` names it (rustc: `let n: i64 = r.try_into()?`).
-    let cell = |body: &str| format!("{SLOT_PRELUDE}fn f(r: Rat) -> int!:\n{body}    return ?0\n");
+    let cell =
+        |body: &str| format!("{SLOT_PRELUDE}fn f(r: Rat) -> int! {{\n{body}    return ?0\n}}\n");
     ok(&cell("    n: int = r.try_into()?\n    print(n)\n"));
     ok(&cell("    t: str = r.try_into()?\n    print(t)\n"));
     ok(&cell(
-        "    n: int = r.try_into() else:\n        return ?0\n    print(n)\n",
+        "    n: int = r.try_into() else {\n        return ?0\n    }\n    print(n)\n",
     ));
     ok(&cell(
         "    xs: List[str] = [r.try_into()?]\n    print(xs)\n",

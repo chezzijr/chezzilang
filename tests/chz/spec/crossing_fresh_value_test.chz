@@ -3,55 +3,73 @@
 # these.
 
 import Iterator from std.iter
-fn t179_work(acc: List[int], out: Channel[str]):
+fn t179_work(acc: List[int], out: Channel[str]) {
     res_v := 0
-    res := recover:
+    res := recover {
         acc.push(1)
         acc.push(2)
         res_v = acc.len()
-    match res:
+    }
+    match res {
         ?_: out.send("{res_v}")
         !e: out.send(e.error())
+    }
+}
 
-test fn fresh_list_literal_spawn_arg_is_writable():
+test fn fresh_list_literal_spawn_arg_is_writable() {
     out := Channel[str](1)
-    parallel:
+    parallel {
         spawn t179_work([], out)
+    }
     assert out.recv() == ?"2"
+}
 
-test fn map_merge_inside_spawn_is_not_a_write():
+test fn map_merge_inside_spawn_is_not_a_write() {
     m := {"a": 1}
     r := Channel[str](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             res_v := 0
-            res := recover:
+            res := recover {
                 n := m.merge({"b": 2})
                 res_v = n.len()
-            match res:
+            }
+            match res {
                 ?_: r.send("{res_v}")
                 !e: r.send(e.error())
+            }
+        }
+    }
     assert r.recv() == ?"2"
+}
 
-fn t179_gen() -> Iterator[int]:
+fn t179_gen() -> Iterator[int] {
     acc: List[int] = []
-    for i in 0..3:
+    for i in 0..3 {
         acc.push(i)
         yield acc.len()
+    }
+}
 
-test fn started_generator_drained_in_spawn_runs():
+test fn started_generator_drained_in_spawn_runs() {
     g := t179_gen()
     _ := g.next()
     r := Channel[str](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             res_v := 0
-            res := recover:
+            res := recover {
                 total := 0
-                for v in g:
+                for v in g {
                     total += v
+                }
                 res_v = total
-            match res:
+            }
+            match res {
                 ?_: r.send("{res_v}")
                 !e: r.send(e.error())
+            }
+        }
+    }
     assert r.recv() == ?"5"
+}

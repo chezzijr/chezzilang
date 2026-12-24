@@ -24,7 +24,7 @@ fn returned(block: &[crate::ast::Stmt]) -> &Expr {
 
 #[test]
 fn macro_attribute_parses_on_a_fn() {
-    let f = macro_fn("@macro\nfn twice(x: int) -> int:\n    return x\n");
+    let f = macro_fn("@macro\nfn twice(x: int) -> int {\n    return x\n}\n");
     let attrs: &[Attr] = &f.attrs;
     assert_eq!(attrs.len(), 1);
     assert_eq!(attrs[0].name, "macro");
@@ -34,7 +34,7 @@ fn macro_attribute_parses_on_a_fn() {
 #[test]
 fn generated_by_parses_on_a_protocol_member() {
     let mut m =
-        parse_ok("protocol Schema:\n    @generated_by(derive_schema)\n    fn shape() -> int\n");
+        parse_ok("protocol Schema {\n    @generated_by(derive_schema)\n    fn shape() -> int\n}\n");
     let StmtKind::Protocol { methods, .. } = m.stmts.remove(0).kind else {
         panic!("expected a protocol");
     };
@@ -46,7 +46,7 @@ fn generated_by_parses_on_a_protocol_member() {
 
 #[test]
 fn attributes_parse_on_fields_and_variants() {
-    let mut m = parse_ok("struct S:\n    @skip\n    a: int\nenum E:\n    @skip\n    A\n");
+    let mut m = parse_ok("struct S {\n    @skip\n    a: int\n}\nenum E {\n    @skip\n    A\n}\n");
     let StmtKind::Struct { fields, .. } = m.stmts.remove(0).kind else {
         panic!("expected a struct");
     };
@@ -60,7 +60,7 @@ fn attributes_parse_on_fields_and_variants() {
 
 #[test]
 fn quote_block_parses_inline_and_indented() {
-    let f = macro_fn("@macro\nfn m() -> int:\n    return @quote: 1 + 2\n");
+    let f = macro_fn("@macro\nfn m() -> int {\n    return @quote: 1 + 2\n}\n");
     let e = returned(&f.body);
     let ExprKind::Quote(q) = &e.kind else {
         panic!("expected a quote, got {:?}", e.kind);
@@ -69,7 +69,7 @@ fn quote_block_parses_inline_and_indented() {
     assert!(matches!(q.body[0].kind, StmtKind::Expr(_)));
 
     let f = macro_fn(
-        "@macro\nfn m() -> int:\n    return @quote:\n        fn shape() -> int:\n            return 1\n",
+        "@macro\nfn m() -> int {\n    return @quote {\n        fn shape() -> int {\n            return 1\n        }\n    }\n}\n",
     );
     let e = returned(&f.body);
     let ExprKind::Quote(q) = &e.kind else {
@@ -80,8 +80,9 @@ fn quote_block_parses_inline_and_indented() {
 
 #[test]
 fn holes_parse_three_forms() {
-    let f =
-        macro_fn("@macro\nfn m() -> int:\n    return @quote: [$(1), $(xs...), $name, $(1 + 2)]\n");
+    let f = macro_fn(
+        "@macro\nfn m() -> int {\n    return @quote: [$(1), $(xs...), $name, $(1 + 2)]\n}\n",
+    );
     let e = returned(&f.body);
     let ExprKind::Quote(q) = &e.kind else {
         panic!("expected a quote");
@@ -128,7 +129,7 @@ fn macro_call_parses_in_expression_position() {
 
 #[test]
 fn stacked_attributes_all_attach_to_the_fn() {
-    let f = macro_fn("@macro\n@generated_by(derive_schema)\nfn f() -> int:\n    return 1\n");
+    let f = macro_fn("@macro\n@generated_by(derive_schema)\nfn f() -> int {\n    return 1\n}\n");
     assert_eq!(f.attrs.len(), 2);
     assert_eq!(f.attrs[0].name, "macro");
     assert_eq!(f.attrs[1].name, "generated_by");
@@ -149,7 +150,7 @@ fn quote_is_a_value_not_a_statement_when_at_statement_start() {
 
 #[test]
 fn nested_quotes_are_rejected() {
-    let e = parse_err("@macro\nfn m() -> int:\n    return @quote: @quote: 1\n");
+    let e = parse_err("@macro\nfn m() -> int {\n    return @quote: @quote: 1\n}\n");
     assert!(e.message.contains("nested"), "{}", e.message);
 }
 
@@ -157,7 +158,7 @@ fn nested_quotes_are_rejected() {
 fn an_attribute_name_is_one_identifier() {
     // Every `@name` is a macro call, so a name carries no namespace: `@rename("wire")` is one
     // attribute named `rename`.
-    let mut m = parse_ok("struct S:\n    @rename(\"wire\")\n    a: int\n");
+    let mut m = parse_ok("struct S {\n    @rename(\"wire\")\n    a: int\n}\n");
     let StmtKind::Struct { fields, .. } = m.stmts.remove(0).kind else {
         panic!("expected a struct");
     };
@@ -169,8 +170,8 @@ fn an_attribute_name_is_one_identifier() {
 #[test]
 fn an_attribute_may_decorate_a_struct_or_enum_declaration() {
     let mut m = parse_ok(
-        "@rename_all(\"camelCase\")\nstruct S:\n    a: int\n\
-         @rename_all(\"camelCase\")\nenum E:\n    A\n",
+        "@rename_all(\"camelCase\")\nstruct S {\n    a: int\n}\n\
+         @rename_all(\"camelCase\")\nenum E {\n    A\n}\n",
     );
     let StmtKind::Struct { attrs, .. } = m.stmts.remove(0).kind else {
         panic!("expected a struct");
@@ -186,7 +187,7 @@ fn an_attribute_may_decorate_a_struct_or_enum_declaration() {
 #[test]
 fn a_dotted_attribute_name_is_a_parse_error() {
     // `@a.b` is not an attribute and not a macro call: after the name a call needs `(`.
-    let e = parse_err("@a.b\nfn f():\n    pass\n");
+    let e = parse_err("@a.b\nfn f() {}\n");
     assert!(e.message.contains("("), "{}", e.message);
 }
 
@@ -270,7 +271,7 @@ fn quoted_code_keeps_its_source_text_and_hole_ranges() {
         let deeper = code.replace('\n', "\n    ");
         let one_line = quote_of(last_value(&format!("x := @quote: {code}\n")));
         let indented = quote_of(last_value(&format!(
-            "x := @quote:  # opens\n    # above\n    a := 1\n\n    {deeper}\n    b := 2\n"
+            "x := @quote {{  # opens\n    # above\n    a := 1\n\n    {deeper}\n    b := 2\n}}\n"
         )));
         let call = quote_of(last_value(&format!("x := @quote: @m(0, {code}\n)\n")));
         let StmtKind::Expr(call) = call.body.into_iter().next().expect("a call").kind else {
@@ -315,20 +316,20 @@ fn quoted_code_keeps_its_source_text_and_hole_ranges() {
 
 #[test]
 fn a_quoted_statement_keeps_its_source_text() {
-    let src = "x := @quote:\r\n    fn m(self) -> int:\r\n        \
-               t := match a:\r\n            1: \"\"\"p\r\n    q\"\"\"\r\n            _: $(e)\r\n        \
-               v := f() else err: return 0  # c\r\n        \
+    let src = "x := @quote {\r\n    fn m(self) -> int {\r\n        \
+               t := match a {\r\n            1: \"\"\"p\r\n    q\"\"\"\r\n            _: $(e)\r\n        }\r\n        \
+               v := f() else err { return 0 }  # c\r\n        \
                if t: g() else: h()\r\n        \
-               for i, j in xs: t += i\r\n        \
+               for i, j in xs { t += i }\r\n        \
                a, b = b, a\r\n        \
-               return t, v\r\n";
+               return t, v\r\n    }\r\n}\r\n";
     let mut quote = quote_of(last_value(src));
     let source = quote.source.take().expect("a source");
     assert_eq!(
         source.text,
-        "fn m(self) -> int:\n    t := match a:\n        1: \"\"\"p\n    q\"\"\"\n        _: $(e)\n    \
-         v := f() else err: return 0  # c\n    if t: g() else: h()\n    for i, j in xs: t += i\n    \
-         a, b = b, a\n    return t, v",
+        "fn m(self) -> int {\n    t := match a {\n        1: \"\"\"p\n    q\"\"\"\n        _: $(e)\n    }\n    \
+         v := f() else err { return 0 }  # c\n    if t: g() else: h()\n    for i, j in xs { t += i }\n    \
+         a, b = b, a\n    return t, v\n}",
         "the quote's own indentation goes away, a literal's does not"
     );
     let stmts: Vec<String> = source
@@ -339,13 +340,13 @@ fn a_quoted_statement_keeps_its_source_text() {
     assert_eq!(
         stmts[..8],
         [
-            "t := match a:\n        1: \"\"\"p\n    q\"\"\"\n        _: $(e)",
+            "t := match a {\n        1: \"\"\"p\n    q\"\"\"\n        _: $(e)\n    }",
             "return 0",
-            "v := f() else err: return 0",
+            "v := f() else err { return 0 }",
             "g()",
             "if t: g() else: h()",
             "t += i",
-            "for i, j in xs: t += i",
+            "for i, j in xs { t += i }",
             "a, b = b, a",
         ]
     );
@@ -363,7 +364,7 @@ fn a_quoted_statement_keeps_its_source_text() {
     let StmtKind::Let { value, .. } = &f.body[1].kind else {
         panic!("expected a let");
     };
-    assert_eq!(text_of(value), "f() else err: return 0");
+    assert_eq!(text_of(value), "f() else err { return 0 }");
     let StmtKind::Expr(value) = &f.body[2].kind else {
         panic!("expected an expression");
     };
@@ -392,7 +393,8 @@ fn a_rejected_reading_leaves_no_second_hole() {
 
 #[test]
 fn a_field_default_keeps_its_source_text() {
-    let mut m = parse_source("struct S:\n    a: int\n    b: fn(int) -> int = fn(x): x + 1  # c\n");
+    let mut m =
+        parse_source("struct S {\n    a: int\n    b: fn(int) -> int = fn(x): x + 1  # c\n}\n");
     let StmtKind::Struct { fields, .. } = m.stmts.remove(0).kind else {
         panic!("expected a struct");
     };

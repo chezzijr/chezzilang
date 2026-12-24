@@ -16,39 +16,49 @@ use std::time::{Duration, Instant};
 /// `w40.chz`: a CPU loop in a callback gates the thread, then a callback reads stdin.
 const W40: &str = r#"import std.concurrency
 import std.io
-fn spin(n: int) -> int:
+fn spin(n: int) -> int {
     t := 0
-    for i in 0..n:
+    for i in 0..n {
         t += i
+    }
     return t
-fn main():
+}
+fn main() {
     ch := Channel[int](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             ys := [40000000].map(fn(n: int) -> int: spin(n))
             print("map done")
             ch.send(1)
             zs := [1].map(fn(k: int) -> str?: io.input(""))
             print("read done")
-        spawn:
+        }
+        spawn {
             v := ch.recv()
             print("sibling woke", v)
+        }
+    }
+}
 main()
 "#;
 
 /// No callback and no spin: the fiber never preempts, so it holds no width permit.
 const DIRECT: &str = r#"import std.concurrency
 import std.io
-fn main():
+fn main() {
     ch := Channel[int](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             ch.send(1)
             z := io.input("")
             print("read done")
-        spawn:
+        }
+        spawn {
             v := ch.recv()
             print("sibling woke", v)
+        }
+    }
+}
 main()
 "#;
 
@@ -56,15 +66,19 @@ main()
 /// the user's input, so it must veto the deadlock verdict.
 const ONLY_READER: &str = r#"import std.concurrency
 import std.io
-fn main():
+fn main() {
     ch := Channel[str](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             print("reading")
             line := io.input("")
             ch.send(line ?? "none")
-        spawn:
+        }
+        spawn {
             print("got", ch.recv())
+        }
+    }
+}
 main()
 "#;
 

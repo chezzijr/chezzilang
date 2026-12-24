@@ -1,11 +1,16 @@
 # rule: type
-struct DbErr(Error):
+struct DbErr(Error) {
     code: int
-    fn error(self) -> str:
+    fn error(self) -> str {
         return "db {self.code}"
-fn q() -> int!DbErr:
+    }
+}
+fn q() -> int!DbErr {
     return !DbErr(1)
-fn p() -> int!:
+}
+fn p() -> int! {
     return !"oops"
-fn r() -> int!str:
+}
+fn r() -> int!str {
     return ?1
+}

@@ -143,9 +143,10 @@ The program states which structs are values and which are references, so the com
 escape proof:
 
 ```chezzi
-struct P:
+struct P {
     x: int
     y: int
+}
 
 xs: List[P] = []          # value elements: x, y stored inline, 16 B each
 rs: List[*P] = []         # reference elements: one GC slot each, today's behaviour
@@ -228,9 +229,10 @@ These are small microbenchmarks on one machine, not an application-level ranking
 For v1, `T` must be a concrete user struct whose fields are all `int`, `float`, or `bool`. Nested structs, `Any`, protocol values, lists, strings, and reference fields are excluded from this experiment. Empty construction names the type: `PackedList[Point]()`. The checker rejects an ineligible layout at construction.
 
 ```chezzi
-struct Point:
+struct Point {
     x: int
     y: int
+}
 
 points := PackedList[Point]()
 p := Point(1, 2)

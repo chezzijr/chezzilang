@@ -3,7 +3,7 @@
 #   2. \u{...} unicode escapes in strings
 #   3. single-quote strings (interchangeable with double quotes, incl. interpolation)
 
-fn main():
+fn main() {
     # --- scientific notation (always a float, even 1e3) ---
     print("thousand: {1e3}")
     print("avogadro: {6.022e23}")
@@ -20,5 +20,6 @@ fn main():
     print('single: {x}')
     print('inner "double" is literal')
     print('escaped quote: it\'s here')
+}
 
 main()

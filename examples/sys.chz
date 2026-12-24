@@ -10,20 +10,24 @@ import std.time
 # W7-8 — the fs listing fns hand back `path.Path` (raw OS bytes), so a non-UTF-8 filename survives.
 # Convert to `str` for display here: `p.str()` is the LOSSY display (it never faults); `p.decode()`
 # is the exact conversion that faults on a name that is not valid UTF-8.
-fn shown(ps: List[path.Path]) -> str:
+fn shown(ps: List[path.Path]) -> str {
     out: List[str] = []
-    for p in ps:
+    for p in ps {
         out.push(p.str())
+    }
     return ",".join(out)
+}
 
 # --- std.process: a command's output comes back as str! (success=stdout, an error=stderr) ---
-match process.cmd("echo hello from the shell"):
+match process.cmd("echo hello from the shell") {
     ?out: print("stdout: " + out.trim())
     !e: print("error: " + e.error().trim())
+}
 
-match process.cmd("exit 7"):
+match process.cmd("exit 7") {
     ?out: print("ok: " + out)
     !e: print("failed: " + e.error())
+}
 
 # --- std.fs: existence, type, size, listing, and a simple */? glob ---
 print("exists(Cargo.toml): {fs.exists("Cargo.toml")}")
@@ -31,17 +35,20 @@ print("exists(nope.xyz): {fs.exists("nope.xyz")}")
 print("is_dir(examples): {fs.is_dir("examples")}")
 print("is_file(examples): {fs.is_file("examples")}")
 
-match fs.list_dir("examples/sysfixture"):
+match fs.list_dir("examples/sysfixture") {
     ?names: print("list: " + shown(names))
     !e: print("error: " + e.error())
+}
 
-match fs.glob("examples/sysfixture/*.txt"):
+match fs.glob("examples/sysfixture/*.txt") {
     ?hits: print("glob: " + shown(hits))
     !e: print("error: " + e.error())
+}
 
-match fs.size("examples/sysfixture/a.txt"):
+match fs.size("examples/sysfixture/a.txt") {
     ?n: print("size: {n}")
     !e: print("error: " + e.error())
+}
 
 # --- std.time: wall clock (non-deterministic → booleans), then deterministic formatting ---
 print("now > 0: {time.now() > 0}")

@@ -6,23 +6,25 @@
 
 import std.path
 
-test fn t_is_abs():
+test fn t_is_abs() {
     assert path.is_abs("/a") == true
     assert path.is_abs("a") == false
     assert path.is_abs("") == false
     assert path.is_abs("/") == true
     assert path.is_rel("a") == true
     assert path.is_rel("/a") == false
+}
 
-test fn t_basename():
+test fn t_basename() {
     assert path.basename("a/b").str() == "b"
     assert path.basename("a/b/").str() == ""
     assert path.basename("/").str() == ""
     assert path.basename("").str() == ""
     assert path.basename("a").str() == "a"
     assert path.basename("/a/b.txt").str() == "b.txt"
+}
 
-test fn t_dirname():
+test fn t_dirname() {
     assert path.dirname("a/b").str() == "a"
     assert path.dirname("a/b/").str() == "a/b"
     assert path.dirname("/a").str() == "/"
@@ -35,8 +37,9 @@ test fn t_dirname():
     assert path.dirname("a///b").str() == "a"
     assert path.dirname("a///").str() == "a"
     assert path.dirname("/a//b").str() == "/a"
+}
 
-test fn t_split():
+test fn t_split() {
     d, b := path.split("a/b")
     assert d.str() == "a"
     assert b.str() == "b"
@@ -49,8 +52,9 @@ test fn t_split():
     d4, b4 := path.split("a//b")
     assert d4.str() == "a"
     assert b4.str() == "b"
+}
 
-test fn t_ext():
+test fn t_ext() {
     assert path.ext("a/b.tar.gz").str() == ".gz"
     assert path.ext("a.txt").str() == ".txt"
     assert path.ext("README").str() == ""
@@ -62,23 +66,26 @@ test fn t_ext():
     assert path.ext("..").str() == ""
     assert path.ext("...").str() == ""
     assert path.ext("..a.txt").str() == ".txt"
+}
 
-test fn t_stem():
+test fn t_stem() {
     assert path.stem("a/b.tar.gz").str() == "b.tar"
     assert path.stem(".bashrc").str() == ".bashrc"
     assert path.stem("a.txt").str() == "a"
     assert path.stem("a/b").str() == "b"
     assert path.stem("..gitignore").str() == "..gitignore"
+}
 
-test fn t_with_ext():
+test fn t_with_ext() {
     assert path.with_ext("a/b.txt", ".md").str() == "a/b.md"
     assert path.with_ext("a/b", ".md").str() == "a/b.md"
     assert path.with_ext("a/b.txt", "").str() == "a/b"
     assert path.with_ext("a/b.txt", "md").str() == "a/b.md"
     # the filename must not be dropped for a dot-only-prefixed name
     assert path.with_ext("..gitignore", "bak").str() == "..gitignore.bak"
+}
 
-test fn t_normalize():
+test fn t_normalize() {
     assert path.normalize("").str() == "."
     assert path.normalize("/").str() == "/"
     assert path.normalize("//").str() == "/"
@@ -91,14 +98,16 @@ test fn t_normalize():
     assert path.normalize("/..").str() == "/"
     assert path.normalize("/a/../../b").str() == "/b"
     assert path.normalize("a/../../b").str() == "../b"
+}
 
-test fn t_join():
+test fn t_join() {
     assert path.join(["a", "b", "c"]).str() == "a/b/c"
     assert path.join(["a/", "b"]).str() == "a/b"
     assert path.join(["", "b"]).str() == "b"
     assert path.join([]).str() == ""
     assert path.join(["a", "", "c"]).str() == "a/c"
     assert path.join(["/a", "b"]).str() == "/a/b"
+}
 
 # W7-8 review — `join` is the one helper whose path sits inside a CONTAINER, and Chezzi containers are
 # INVARIANT. A `parts: List[PathLike]` parameter was therefore callable ONLY with a list LITERAL: no
@@ -108,7 +117,7 @@ test fn t_join():
 # BOUND instead, so every homogeneous list is callable and invariance is untouched.
 # (A HETEROGENEOUS literal — `[a_path, "sub"]` — has no single element type and is rejected at the
 # literal itself, exactly as for any other list; spell the components in one type.)
-test fn t_join_of_variables():
+test fn t_join_of_variables() {
     xs: List[str] = ["a", "b"]
     assert path.join(xs).str() == "a/b"
     # …including a list handed over by another fn, not written out here.
@@ -119,11 +128,12 @@ test fn t_join_of_variables():
     assert path.join(ps).bytes() == b"x/A\xffB"
     # the empty list still needs no element type to infer
     assert path.join([]).str() == ""
+}
 
 # W7-8 — the whole point of `PathLike -> Path`: the lexical ops are BYTE-EXACT, so a filename that is
 # not valid UTF-8 survives them. Asserted on BYTES (a lossy decode is not injective, so a text-only
 # compare could pass a byte-divergent run).
-test fn t_byte_exact():
+test fn t_byte_exact() {
     assert path.basename(b"a/A\xffB.txt").bytes() == b"A\xffB.txt"
     assert path.dirname(b"a/A\xffB.txt").bytes() == b"a"
     assert path.ext(b"A\xffB.tar.gz").bytes() == b".gz"
@@ -132,13 +142,15 @@ test fn t_byte_exact():
     assert path.join([b"a", b"A\xffB"]).bytes() == b"a/A\xffB"
     assert path.with_ext(b"d/A\xffB.txt", "md").bytes() == b"d/A\xffB.md"
     assert path.is_abs(b"/A\xffB")
+}
 
 # Every input spelling reaches the same result, and the ops CHAIN (a `Path` is itself `PathLike`),
 # converting once at the very end.
-test fn t_pathlike_inputs_and_chaining():
+test fn t_pathlike_inputs_and_chaining() {
     assert path.basename("a/b.txt").str() == "b.txt"
     assert path.basename(b"a/b.txt").str() == "b.txt"
     assert path.basename(bytearray.from_iter(b"a/b.txt")).str() == "b.txt"
     assert path.basename(path.Path(b"a/b.txt")).str() == "b.txt"
     assert path.with_ext(path.join(["d", "sub", "f"]), "txt").str() == "d/sub/f.txt"
     assert path.stem(path.basename(path.normalize("x/./y/z.tar.gz"))).str() == "z.tar"
+}

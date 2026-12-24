@@ -1,5 +1,5 @@
 # rule: testFnDecl
 # expect: test fn must be a top-level declaration
-fn f():
-    test fn t():
-        pass
+fn f() {
+    test fn t() {}
+}

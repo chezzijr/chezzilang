@@ -7,42 +7,52 @@
 # ident, a call result (`W(1).cast[str](..)`), a field (`h.w.cast[..]`), or an index (`xs[0].cast[..]`).
 # Index-then-call of a fn-VALUED field therefore needs parens on ANY receiver — `(recv.name[k])(args)`.
 
-struct Box[T]:
+struct Box[T] {
     val: T
     # A generic STATIC method declaring its OWN `[U]`. `U` is inferred from the argument, or pinned
     # by the combined turbofish `Box[int].make[str](...)`.
-    fn make[U](x: U) -> Box[U]:
+    fn make[U](x: U) -> Box[U] {
         return Box(x)
-    fn get(self) -> T:
+    }
+    fn get(self) -> T {
         return self.val
+    }
+}
 
 # An instance method declaring its OWN `[A, B]` — the multi type-arg + multi value-arg turbofish
 # `pair.first[int, str](1, "x")` returns the first.
-struct Pair:
+struct Pair {
     tag: int
-    fn first[A, B](self, x: A, y: B) -> A:
+    fn first[A, B](self, x: A, y: B) -> A {
         return x
+    }
+}
 
 # A generic struct with an instance method that declares its OWN `[U]`. The receiver of `.cast[U]`
 # can be ANY expression (call result, field, index) — all parse as a member turbofish.
-struct W[T]:
+struct W[T] {
     v: T
-    fn cast[U](self, x: U) -> W[U]:
+    fn cast[U](self, x: U) -> W[U] {
         return W(x)
+    }
+}
 
 # Holds a W so a FIELD can be the receiver of a member turbofish (`h.w.cast[..]`).
-struct H:
+struct H {
     w: W[int]
+}
 
 # A fn-valued field on a struct. Index-then-call on an indexed receiver `arr[i].handlers[k](x)` now
 # parses as a member turbofish (the uniform rule), so the value-call form needs parens.
-struct Cell:
+struct Cell {
     handlers: List[fn(int) -> int]
+}
 
-fn mk() -> W[int]:
+fn mk() -> W[int] {
     return W(1)
+}
 
-fn main():
+fn main() {
     # Generic static own `[U]` — `U` INFERRED from the argument (no turbofish).
     a := Box[int].make(5)
     print(a.get())                      # 5
@@ -87,5 +97,6 @@ fn main():
     k := 0
     print((arr[i].handlers[k])(10))     # 11
     print(arr[0].handlers[0](20))       # 21
+}
 
 main()

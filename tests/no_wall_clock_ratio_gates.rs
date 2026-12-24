@@ -246,11 +246,49 @@ fn no_rust_test_divides_two_wall_clock_samples() {
     );
 }
 
+/// For each line of the Rust source `text`: does it start inside a string literal?
+fn lines_inside_strings(text: &str) -> Vec<bool> {
+    let b = text.as_bytes();
+    let mut starts = vec![false];
+    // `Some(None)`: a plain string; `Some(Some(n))`: a raw string that ends at `"` and `n` `#`.
+    let mut string: Option<Option<usize>> = None;
+    let mut i = 0;
+    while i < b.len() {
+        match string {
+            Some(None) if b[i] == b'\\' && b.get(i + 1) != Some(&b'\n') => i += 1,
+            Some(None) if b[i] == b'"' => string = None,
+            Some(Some(n)) if b[i] == b'"' && b[i + 1..].iter().take(n).all(|c| *c == b'#') => {
+                string = None;
+                i += n;
+            }
+            Some(_) => {}
+            None if b[i..].starts_with(b"//") => {
+                while i + 1 < b.len() && b[i + 1] != b'\n' {
+                    i += 1;
+                }
+            }
+            None if b[i..].starts_with(b"'\"'") || b[i..].starts_with(b"'\\") => i += 2,
+            None if b[i] == b'"' => {
+                let hashes = b[..i].iter().rev().take_while(|c| **c == b'#').count();
+                let raw = i > hashes && b[i - hashes - 1] == b'r';
+                string = Some(raw.then_some(hashes));
+            }
+            None => {}
+        }
+        if b.get(i) == Some(&b'\n') {
+            starts.push(string.is_some());
+        }
+        i += 1;
+    }
+    starts
+}
+
 /// The name of every `#[test]` fn under `src` and `tests` whose body contains any of `needles`.
 ///
 /// A body runs from the `fn` line to the first line that is exactly that `fn`'s own indentation
-/// followed by `}`. rustfmt guarantees that line closes the fn, and unlike brace counting the rule
-/// is immune to a brace inside a string literal: measured 2026-09-03, brace counting attributed a
+/// followed by `}`, outside a string literal (a Chezzi program in a multi-line string has such
+/// lines too). rustfmt guarantees that line closes the fn, and unlike brace counting the rule is
+/// immune to a brace inside a string literal: measured 2026-09-03, brace counting attributed a
 /// clock to `interpolation_multiline_reports_the_fragments_real_line` (which reads none) and
 /// missed `ticket_016_bounded_update_guard_acquire_yields_instead_of_blocking` (which reads one).
 ///
@@ -273,6 +311,7 @@ fn tests_matching(needles: &[&str]) -> BTreeSet<String> {
         let text =
             fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let lines: Vec<&str> = text.lines().collect();
+        let in_string = lines_inside_strings(&text);
         let mut i = 0;
         while i < lines.len() {
             if lines[i].trim() != "#[test]" {
@@ -295,7 +334,7 @@ fn tests_matching(needles: &[&str]) -> BTreeSet<String> {
                 .collect();
             let mut end = decl + 1;
             let mut hit = false;
-            while end < lines.len() && lines[end] != close {
+            while end < lines.len() && !(lines[end] == close && !in_string[end]) {
                 hit = hit || needles.iter().any(|n| lines[end].contains(n));
                 end += 1;
             }

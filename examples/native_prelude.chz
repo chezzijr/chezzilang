@@ -4,7 +4,7 @@
 # name-keyed, so every result is byte-identical regardless of worker count. This is the
 # golden-output guard for the migration.
 
-fn main():
+fn main() {
     # conversions are methods (`native struct str` / `float` in std/prelude.chz); each gives `T?`
     print("5".to_int())      # 5
     print((3.9).to_int())    # 3  (truncates toward zero)
@@ -25,15 +25,18 @@ fn main():
     print(chr(66))           # B
 
     # native fn panic — raised inside a recover: block, unwinds, is caught
-    r: None!Error = recover:
+    r: None!Error = recover {
         panic("boom")
-    match r:
+    }
+    match r {
         ?_: print("no panic")
         !e: print("caught: {e}")
+    }
 
     # print with sep= / end= (variadic — stays synthetic)
     print("x", "y", "z", sep="-")     # x-y-z
     print("no-newline", end="!")      # no-newline!
     print("")                          # newline
+}
 
 main()

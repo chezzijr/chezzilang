@@ -18,30 +18,36 @@ import Executor from std.concurrency.executor
 
 woke := concurrency.AtomicInt(0)
 
-fn napper():
+fn napper() {
     time.sleep_ms(200)
     woke.add(1)
+}
 
-fn short_nap():
+fn short_nap() {
     time.sleep_ms(200)
+}
 
-test fn a_sleeping_job_is_not_cut_by_t_cancel():
+test fn a_sleeping_job_is_not_cut_by_t_cancel() {
     woke.store(0)
     ex := Executor.new(1)
     t := ex.submit(fn(_): napper())
     time.sleep_ms(50)
     t.cancel()
-    match t.get():
-        ?_: pass
-        !e: assert false, "a running job is never cut: " + e.error()
+    match t.get() {
+        ?_ {}
+        !e { assert false, "a running job is never cut: " + e.error() }
+    }
     assert woke.load() == 1, "the job must finish its sleep and run its next line"
     ex.shutdown()
+}
 
-test fn a_sleep_still_sleeps():
+test fn a_sleep_still_sleeps() {
     # Inside a nursery, so it rides the M:N offload path (which re-arms its timer every 5 ms and must
     # still land on the absolute deadline).
     t0 := time.monotonic()
-    parallel:
+    parallel {
         spawn short_nap()
+    }
     d := time.monotonic() - t0
     assert d >= 0.195, "a sleep must still reach its deadline: {d}s"
+}

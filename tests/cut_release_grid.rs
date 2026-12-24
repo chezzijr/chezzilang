@@ -22,25 +22,33 @@ const SRC: &str = r#"import Shared from std.concurrency
 import sleep_ms from std.time
 s := Shared([0])
 never := Channel[int](0)
-fn stuck(xs: List[int]) -> List[int]:
+fn stuck(xs: List[int]) -> List[int] {
     xs.push(1)
     _ := never.recv()
     xs.push(2)
     return xs
-parallel:
-    spawn:
-        r := recover:
-            parallel:
-                spawn:
+}
+parallel {
+    spawn {
+        r := recover {
+            parallel {
+                spawn {
                     defer s.update(stuck)
                     sleep_ms(1000)
-                spawn:
+                }
+                spawn {
                     sleep_ms(20)
                     panic("boom")
+                }
+            }
+        }
         print("inner", r)
-    spawn:
+    }
+    spawn {
         sleep_ms(100)
         print("C sees", s.get())
+    }
+}
 print("end")
 "#;
 
@@ -281,52 +289,60 @@ s := @CTOR@
 never := Channel[int](0)
 got := Channel[List[int]](1)
 started := Channel[int](1)
-fn stuck(xs: List[int]) -> @HT@:
+fn stuck(xs: List[int]) -> @HT@ {
     xs.push(1)
     _ := never.recv()
     xs.push(2)
     @RET@
-fn slowc(xs: List[int]) -> @HT@:
+}
+fn slowc(xs: List[int]) -> @HT@ {
     xs.push(1)
     started.send(1)
     sleep_ms(1000)
     xs.push(2)
     @RET@
-fn stuckd(xs: List[int]) -> @HT@:
+}
+fn stuckd(xs: List[int]) -> @HT@ {
     xs.push(1)
     defer never.recv()
     sleep_ms(1000)
     xs.push(2)
     @RET@
-fn nest(xs: List[int]) -> @HT@:
+}
+fn nest(xs: List[int]) -> @HT@ {
     xs.push(1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             _ := never.recv()
+        }
+    }
     xs.push(2)
     @RET@
-fn peekw(xs: List[int]) -> List[int]:
+}
+fn peekw(xs: List[int]) -> List[int] {
     got.send(xs.copy())
     return xs
-fn waiter():
+}
+fn waiter() {
     sleep_ms(100)
     @WAIT@
     print(\"C sees\", got.recv())
+}
 ",
     );
     let family = |h: &str, tail: &str| {
         format!(
-            "parallel:\n    spawn:\n        r := recover:\n            parallel:\n                spawn:\n{h}                spawn:\n                    sleep_ms(20)\n                    panic(\"boom\")\n        print(\"inner\", r)\n{tail}"
+            "parallel {{\n    spawn {{\n        r := recover {{\n            parallel {{\n                spawn {{\n{h}                }}\n                spawn {{\n                    sleep_ms(20)\n                    panic(\"boom\")\n                }}\n            }}\n        }}\n        print(\"inner\", r)\n    }}\n{tail}"
         )
     };
     let i24 = " ".repeat(24);
-    let waiter_tail = "    spawn waiter()\nprint(\"end\")\n";
+    let waiter_tail = "    spawn waiter()\n}\nprint(\"end\")\n";
     let body = match c {
         Cause::SchedBody => format!(
-            "parallel:\n    spawn:\n        {usev}{hold}(stuck)\n    spawn waiter()\nprint(\"end\")\n"
+            "parallel {{\n    spawn {{\n        {usev}{hold}(stuck)\n    }}\n    spawn waiter()\n}}\nprint(\"end\")\n"
         ),
         Cause::SchedDefer => format!(
-            "parallel:\n    spawn:\n        defer {hold}(stuck)\n        sleep_ms(10)\n    spawn waiter()\nprint(\"end\")\n"
+            "parallel {{\n    spawn {{\n        defer {hold}(stuck)\n        sleep_ms(10)\n    }}\n    spawn waiter()\n}}\nprint(\"end\")\n"
         ),
         Cause::FamilyUpdateInDefer => family(
             &format!("{i24}defer {hold}(stuck)\n{i24}sleep_ms(1000)\n"),
@@ -336,23 +352,25 @@ fn waiter():
         Cause::CancelBody => family(&format!("{i24}{usev}{hold}(slowc)\n"), waiter_tail),
         Cause::FamilyNoWaiter => family(
             &format!("{i24}defer {hold}(stuck)\n{i24}sleep_ms(1000)\n"),
-            "print(\"end\")\n",
+            "}\nprint(\"end\")\n",
         ),
         Cause::FreshAfterFamily => family(
             &format!("{i24}defer {hold}(stuck)\n{i24}sleep_ms(1000)\n"),
-            "print(\"after\", s.get())\n",
+            "}\nprint(\"after\", s.get())\n",
         ),
         Cause::ExecCancelDefer => executor_cell(&format!(
-            "fn job():\n    started.send(1)\n    defer {hold}(stuck)\n    sleep_ms(1000)\n"
+            "fn job() {{\n    started.send(1)\n    defer {hold}(stuck)\n    sleep_ms(1000)\n}}\n"
         )),
         // The job's guard owns `slowc` before the cancel: `slowc` signals `started` from inside, so
         // the cancelling task never cancels a job still queued (which would never run at all).
-        Cause::ExecCancelBody => executor_cell(&format!("fn job():\n    {usev}{hold}(slowc)\n")),
+        Cause::ExecCancelBody => {
+            executor_cell(&format!("fn job() {{\n    {usev}{hold}(slowc)\n}}\n"))
+        }
         Cause::ExecCancelDeferMain => format!(
-            "fn job():\n    started.send(1)\n    defer {hold}(stuck)\n    sleep_ms(1000)\nex := Executor.new(1)\nt := ex.submit(fn(_): job())\n_ := started.recv()\nex.cancel()\nex.shutdown()\nprint(\"job\", t.get())\nwaiter()\nprint(\"end\")\n"
+            "fn job() {{\n    started.send(1)\n    defer {hold}(stuck)\n    sleep_ms(1000)\n}}\nex := Executor.new(1)\nt := ex.submit(fn(_): job())\n_ := started.recv()\nex.cancel()\nex.shutdown()\nprint(\"job\", t.get())\nwaiter()\nprint(\"end\")\n"
         ),
         Cause::OsExit => format!(
-            "parallel:\n    spawn:\n        {usev}{hold}(stuck)\n    spawn:\n        sleep_ms(50)\n        exit(3)\n    spawn waiter()\nprint(\"end\")\n"
+            "parallel {{\n    spawn {{\n        {usev}{hold}(stuck)\n    }}\n    spawn {{\n        sleep_ms(50)\n        exit(3)\n    }}\n    spawn waiter()\n}}\nprint(\"end\")\n"
         ),
         Cause::ReentryInDefer | Cause::ChildReentryJoin => {
             head = head.replace(
@@ -366,25 +384,29 @@ fn waiter():
             };
             let f = if c.index() == Cause::ReentryInDefer.index() {
                 format!(
-                    "fn f(xs: List[int]) -> {ht}:\n    xs.push(1)\n    sleep_ms(300)\n    defer {reentry}\n    {ret}\n"
+                    "fn f(xs: List[int]) -> {ht} {{\n    xs.push(1)\n    sleep_ms(300)\n    defer {reentry}\n    {ret}\n}}\n"
                 )
             } else {
                 format!(
-                    "fn f(xs: List[int]) -> {ht}:\n    xs.push(1)\n    parallel:\n        spawn:\n            sleep_ms(300)\n            t.update(fn(x: int) -> int: t.get() + x)\n    {ret}\n"
+                    "fn f(xs: List[int]) -> {ht} {{\n    xs.push(1)\n    parallel {{\n        spawn {{\n            sleep_ms(300)\n            t.update(fn(x: int) -> int: t.get() + x)\n        }}\n    }}\n    {ret}\n}}\n"
                 )
             };
             format!(
-                "{f}parallel:\n    spawn:\n        {usev}{hold}(f)\n    spawn waiter()\nprint(\"end\")\n"
+                "{f}parallel {{\n    spawn {{\n        {usev}{hold}(f)\n    }}\n    spawn waiter()\n}}\nprint(\"end\")\n"
             )
         }
         Cause::MainBody => {
-            format!("parallel:\n    spawn waiter()\n    {usev}{hold}(stuck)\nprint(\"end\")\n")
+            format!(
+                "parallel {{\n    spawn waiter()\n    {usev}{hold}(stuck)\n}}\nprint(\"end\")\n"
+            )
         }
         Cause::MainDeferInUpdate => {
-            format!("parallel:\n    spawn waiter()\n    {usev}{hold}(stuckd)\nprint(\"end\")\n")
+            format!(
+                "parallel {{\n    spawn waiter()\n    {usev}{hold}(stuckd)\n}}\nprint(\"end\")\n"
+            )
         }
         Cause::NurseryJoinInUpdate => format!(
-            "parallel:\n    spawn:\n        {usev}{hold}(nest)\n    spawn waiter()\nprint(\"end\")\n"
+            "parallel {{\n    spawn {{\n        {usev}{hold}(nest)\n    }}\n    spawn waiter()\n}}\nprint(\"end\")\n"
         ),
         Cause::LockCycle | Cause::SelfReentry | Cause::CancelDeferReentry => {
             unreachable!("returned above")
@@ -406,7 +428,7 @@ fn waiter():
 /// this (2026-12-12).
 fn executor_cell(job_body: &str) -> String {
     format!(
-        "{job_body}ex := Executor.new(1)\nt := ex.submit(fn(_): job())\nparallel:\n    spawn:\n        _ := started.recv()\n        ex.cancel()\n        ex.shutdown()\n        print(\"job\", t.get())\n    spawn waiter()\nprint(\"end\")\n"
+        "{job_body}ex := Executor.new(1)\nt := ex.submit(fn(_): job())\nparallel {{\n    spawn {{\n        _ := started.recv()\n        ex.cancel()\n        ex.shutdown()\n        print(\"job\", t.get())\n    }}\n    spawn waiter()\n}}\nprint(\"end\")\n"
     )
 }
 
@@ -429,30 +451,36 @@ fn lock_cycle(r: Res) -> String {
     };
     String::from(
         "import @IMP@ from std.concurrency
-fn inner(x: int, b: @IMP@[int], go: Channel[int], ready: Channel[int]) -> int:
+fn inner(x: int, b: @IMP@[int], go: Channel[int], ready: Channel[int]) -> int {
     ready.send(1)
     _ := go.recv()
     b.@INNER@(fn(y: int) -> int: y + 1)
-@TAIL@fn take(a: @IMP@[int], b: @IMP@[int], go: Channel[int], ready: Channel[int]) -> int:
+@TAIL@}
+fn take(a: @IMP@[int], b: @IMP@[int], go: Channel[int], ready: Channel[int]) -> int {
     @USE@a.@OUTER@(fn(x: int) -> int: inner(x, b, go, ready))
     return 0
-fn main_():
+}
+fn main_() {
     s1 := @IMP@(0)
     s2 := @IMP@(0)
     r1 := Channel[int](1)
     r2 := Channel[int](1)
     g1 := Channel[int](1)
     g2 := Channel[int](1)
-    r := recover:
-        parallel:
+    r := recover {
+        parallel {
             spawn take(s1, s2, g1, r1)
             spawn take(s2, s1, g2, r2)
-            spawn:
+            spawn {
                 _ := r1.recv()
                 _ := r2.recv()
                 g1.send(1)
                 g2.send(1)
+            }
+        }
+    }
     print(\"r={r}\")
+}
 main_()
 ",
     )
@@ -474,11 +502,13 @@ fn self_reentry(r: Res) -> String {
     String::from(
         "import @IMP@ from std.concurrency
 s := @IMP@(0)
-fn set_in(x: int) -> int:
+fn set_in(x: int) -> int {
     s.set(x)
     return x
-r := recover:
+}
+r := recover {
     @CALL@
+}
 print(\"r={r}\")
 ",
     )
@@ -499,19 +529,25 @@ fn cancel_defer_reentry(r: Res) -> String {
         "import @IMP@ from std.concurrency
 import sleep_ms from std.time
 s := @IMP@(0)
-fn set_in(x: int) -> int:
+fn set_in(x: int) -> int {
     s.set(x)
     return x
-fn bump(x: int) -> int:
+}
+fn bump(x: int) -> int {
     return @INNER@
-r := recover:
-    parallel:
-        spawn:
+}
+r := recover {
+    parallel {
+        spawn {
             defer @CALL@
             sleep_ms(1000)
-        spawn:
+        }
+        spawn {
             sleep_ms(20)
             panic(\"boom\")
+        }
+    }
+}
 print(\"inner\", r)
 print(\"end\")
 ",
@@ -620,27 +656,34 @@ fn later_test(r: Res, h: Hold) -> String {
         "import Shared, RwShared from std.concurrency
 s := @CTOR@
 never := Channel[int](0)
-fn stuck(xs: List[int]) -> @HT@:
+fn stuck(xs: List[int]) -> @HT@ {
     xs.push(1)
     _ := never.recv()
     xs.push(2)
     @RET@
-fn stuckd(xs: List[int]) -> @HT@:
+}
+fn stuckd(xs: List[int]) -> @HT@ {
     xs.push(1)
     defer never.recv()
     xs.push(2)
     @RET@
-fn nest(xs: List[int]) -> @HT@:
+}
+fn nest(xs: List[int]) -> @HT@ {
     xs.push(1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             _ := never.recv()
+        }
+    }
     xs.push(2)
     @RET@
-test fn holds():
+}
+test fn holds() {
     @USE@@HOLD@(@FN@)
-test fn after():
+}
+test fn after() {
     print(\"after\", s.get())
+}
 ",
     )
     .replace("@CTOR@", ctor)
@@ -710,53 +753,67 @@ fn a_later_test_cannot_take_a_box_a_fatal_holder_left() {
 /// `already holds` and `lock cycle` texts are gone.
 fn reentry_rows() -> Vec<(&'static str, String, &'static str)> {
     const SHARED: &str = "import Shared from std.concurrency
-fn inc(n: int) -> int:
+fn inc(n: int) -> int {
     return n + 1
-fn reenter(s: Shared[int], x: int) -> int:
+}
+fn reenter(s: Shared[int], x: int) -> int {
     s.update(inc)
     return x
-fn set_then(s: Shared[int], x: int) -> int:
+}
+fn set_then(s: Shared[int], x: int) -> int {
     s.set(0)
     return x
-fn update_then(s: Shared[int], x: int) -> int:
+}
+fn update_then(s: Shared[int], x: int) -> int {
     s.update(fn(y): y + 1)
     return x
-fn into_a(a: Shared[int], y: int) -> int:
+}
+fn into_a(a: Shared[int], y: int) -> int {
     a.update(fn(z): z + 1)
     return y
-fn a_then_b_then_a(a: Shared[int], b: Shared[int], x: int) -> int:
+}
+fn a_then_b_then_a(a: Shared[int], b: Shared[int], x: int) -> int {
     b.update(fn(y): into_a(a, y))
     return x
+}
 ";
     const RW: &str = "import RwShared from std.concurrency
 import std.time as time
-fn write_inside(r: RwShared[int], x: int) -> int:
+fn write_inside(r: RwShared[int], x: int) -> int {
     r.write(fn(n): n + 1)
     return x
-fn rset_then(s: RwShared[int], x: int) -> int:
+}
+fn rset_then(s: RwShared[int], x: int) -> int {
     s.set(0)
     return x
-fn rwrite_then(s: RwShared[int], x: int) -> int:
+}
+fn rwrite_then(s: RwShared[int], x: int) -> int {
     s.write(fn(y): y + 1)
     return x
-fn rwrite_from_read(s: RwShared[int], x: int) -> int:
+}
+fn rwrite_from_read(s: RwShared[int], x: int) -> int {
     s.write(fn(y): y + x)
     return x
-fn rinto_a(a: RwShared[int], y: int) -> int:
+}
+fn rinto_a(a: RwShared[int], y: int) -> int {
     a.write(fn(z): z + 1)
     return y
-fn ra_then_b_then_a(a: RwShared[int], b: RwShared[int], x: int) -> int:
+}
+fn ra_then_b_then_a(a: RwShared[int], b: RwShared[int], x: int) -> int {
     b.write(fn(y): rinto_a(a, y))
     return x
-fn read_again(r: RwShared[int], go: Channel[bool], wsig: Channel[bool], n: int) -> int:
+}
+fn read_again(r: RwShared[int], go: Channel[bool], wsig: Channel[bool], n: int) -> int {
     go.send(true)
     _ := wsig.recv() else: panic(\"wsig closed\")
     time.sleep_ms(30)
     return n + r.read(fn(m): m)
-fn writer_signal(r: RwShared[int], go: Channel[bool], wsig: Channel[bool]):
+}
+fn writer_signal(r: RwShared[int], go: Channel[bool], wsig: Channel[bool]) {
     _ := go.recv() else: panic(\"go closed\")
     wsig.send(true)
     r.write(fn(n): n * 10)
+}
 ";
     // The box kind the re-lock waits on: every `SHARED` row re-locks a `Shared`, every `RW` row an
     // `RwShared` (a write inside a read and a nested read past a waiting writer included).
@@ -766,11 +823,14 @@ fn writer_signal(r: RwShared[int], go: Channel[bool], wsig: Channel[bool]):
     let rw = |body: &str| format!("{RW}s := RwShared(1)\n{body}print(\"r\", r)\n");
     let nested_read = "go := Channel[bool](1)
 wsig := Channel[bool](1)
-r := recover:
-    parallel:
-        spawn:
+r := recover {
+    parallel {
+        spawn {
             _ := s.read(fn(n): read_again(s, go, wsig, n))
+        }
         spawn writer_signal(s, go, wsig)
+    }
+}
 ";
     vec![
         // tests/chz/spec/shared_handle_test.chz
@@ -920,7 +980,7 @@ impl Join {
     fn tail(self) -> &'static str {
         match self {
             Join::Get => "_ := t.get()\n",
-            Join::RecoveredGet => "r := recover:\n    _ := t.get()\nprint(\"r\", r)\n",
+            Join::RecoveredGet => "r := recover {\n    _ := t.get()\n}\nprint(\"r\", r)\n",
             Join::Shutdown => "ex.shutdown()\n",
         }
     }
@@ -974,7 +1034,7 @@ fn an_executor_job_reentry_is_fatal_whichever_way_it_is_joined() {
                     Res::RwRead => "_ := s.read(fn(x: int) -> int: set_in(x))",
                 };
                 let program = format!(
-                    "import {imp} from std.concurrency\nimport Executor from std.concurrency.executor\ns := {imp}(0)\nfn set_in(x: int) -> int:\n    s.set(x)\n    return x\nfn job() -> int:\n    {call}\n    return 1\nex := Executor.new(1)\nt := ex.submit(fn(_): job())\n{}",
+                    "import {imp} from std.concurrency\nimport Executor from std.concurrency.executor\ns := {imp}(0)\nfn set_in(x: int) -> int {{\n    s.set(x)\n    return x\n}}\nfn job() -> int {{\n    {call}\n    return 1\n}}\nex := Executor.new(1)\nt := ex.submit(fn(_): job())\n{}",
                     j.tail()
                 );
                 let path = dir.join(format!("{r:?}_{j:?}.chz"));

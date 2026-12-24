@@ -21,19 +21,23 @@ const LIMIT: Duration = Duration::from_secs(60);
 
 /// A busy loop each program shares: it runs enough instructions under stress to request many
 /// stops while another thread blocks.
-const BUSY: &str = "fn busy(n: int) -> int:
+const BUSY: &str = "fn busy(n: int) -> int {
     s := 0
     i := 0
-    while i < 50:
+    while i < 50 {
         s = s + i * n
         i = i + 1
+    }
     return s
+}
 ";
 
-const MUST: &str = "fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+const MUST: &str = "fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
+    }
+}
 ";
 
 /// (mode, program body after the shared prelude, golden stdout)
@@ -42,19 +46,23 @@ fn program(mode: &str) -> (String, &'static str) {
         // A recv inside a native callback on an M:N worker: the worker blocks in place.
         "demote" => (
             "",
-            "fn main():
+            "fn main() {
     ch := Channel[int]()
     out := Channel[int](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             xs := [1, 2, 3].map(fn(n: int) -> int: n + must(ch.recv()))
             out.send(xs[0] + xs[1] + xs[2])
-        spawn:
+        }
+        spawn {
             _ := busy(1)
             ch.send(10)
             ch.send(20)
             ch.send(30)
+        }
+    }
     print(must(out.recv()))
+}
 main()
 ",
             "66\n",
@@ -62,12 +70,13 @@ main()
         // `main` blocks on its own thread in a recv that an Executor job feeds.
         "in_place" => (
             "import Executor from std.concurrency.executor\n",
-            "fn main():
+            "fn main() {
     ch := Channel[int]()
     ex := Executor.new(1)
     ex.submit(fn(_): ch.send(busy(1)))
     print(must(ch.recv()))
     ex.shutdown()
+}
 main()
 ",
             "1225\n",
@@ -75,15 +84,18 @@ main()
         // `main` joins its outermost `parallel:` and may run the fibers on its own stack.
         "help" => (
             "",
-            "fn work(n: int, out: Channel[int]):
+            "fn work(n: int, out: Channel[int]) {
     out.send(busy(n))
-fn main():
+}
+fn main() {
     out := Channel[int](3)
-    parallel:
+    parallel {
         spawn work(1, out)
         spawn work(2, out)
         spawn work(3, out)
+    }
     print(must(out.recv()) + must(out.recv()) + must(out.recv()))
+}
 main()
 ",
             "7350\n",
@@ -91,7 +103,7 @@ main()
         // `main` sleeps on its own thread while an Executor job runs.
         "inline_sleep" => (
             "import Executor from std.concurrency.executor\nimport std.time\n",
-            "fn main():
+            "fn main() {
     out := Channel[int](1)
     ex := Executor.new(1)
     ex.submit(fn(_): out.send(busy(2)))
@@ -99,6 +111,7 @@ main()
     _ := time.timer(10).recv()
     print(must(out.recv()))
     ex.shutdown()
+}
 main()
 ",
             "2450\n",
@@ -106,28 +119,34 @@ main()
         // Two fibers hand values over an unbuffered channel.
         "rendezvous" => (
             "",
-            "fn ping(a: Channel[int], b: Channel[int]):
+            "fn ping(a: Channel[int], b: Channel[int]) {
     i := 0
-    while i < 20:
+    while i < 20 {
         a.send(i)
         _ := b.recv()
         i = i + 1
-fn pong(a: Channel[int], b: Channel[int], out: Channel[int]):
+    }
+}
+fn pong(a: Channel[int], b: Channel[int], out: Channel[int]) {
     s := 0
     i := 0
-    while i < 20:
+    while i < 20 {
         s = s + must(a.recv())
         b.send(0)
         i = i + 1
+    }
     out.send(s)
-fn main():
+}
+fn main() {
     a := Channel[int](0)
     b := Channel[int](0)
     out := Channel[int](1)
-    parallel:
+    parallel {
         spawn ping(a, b)
         spawn pong(a, b, out)
+    }
     print(must(out.recv()))
+}
 main()
 ",
             "190\n",
@@ -135,13 +154,14 @@ main()
         // `main` waits in `shutdown()` for two running jobs.
         "executor_join" => (
             "import Executor from std.concurrency.executor\n",
-            "fn main():
+            "fn main() {
     out := Channel[int](2)
     ex := Executor.new(1)
     ex.submit(fn(_): out.send(busy(1)))
     ex.submit(fn(_): out.send(busy(2)))
     ex.shutdown()
     print(must(out.recv()) + must(out.recv()))
+}
 main()
 ",
             "3675\n",
@@ -149,16 +169,21 @@ main()
         // A fiber joins a nested `parallel:` it opened.
         "nursery_join" => (
             "",
-            "fn work(n: int, out: Channel[int]):
+            "fn work(n: int, out: Channel[int]) {
     out.send(busy(n))
-fn main():
+}
+fn main() {
     out := Channel[int](2)
-    parallel:
-        spawn:
-            parallel:
+    parallel {
+        spawn {
+            parallel {
                 spawn work(1, out)
                 spawn work(2, out)
+            }
+        }
+    }
     print(must(out.recv()) + must(out.recv()))
+}
 main()
 ",
             "3675\n",
@@ -166,19 +191,23 @@ main()
         // Two fibers talk over a loopback socket: the waits park on the netpoller.
         "socket_park" => (
             "import std.net\n",
-            "fn main():
+            "fn main() {
     ln := must(net.listen(\"127.0.0.1:0\"))
     addr := must(ln.addr())
     out := Channel[str](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             peer := must(ln.accept())
             out.send(must(peer.read(5)))
-        spawn:
+        }
+        spawn {
             _ := busy(1)
             c := must(net.connect(addr))
             _ := c.write(\"hello\")
+        }
+    }
     print(must(out.recv()))
+}
 main()
 ",
             "hello\n",
@@ -186,11 +215,12 @@ main()
         // `main` accepts and reads a loopback socket on its own thread; an Executor job writes.
         "socket_in_place" => (
             "import Executor from std.concurrency.executor\nimport std.net\n",
-            "fn writer(addr: str):
+            "fn writer(addr: str) {
     _ := busy(1)
     c := must(net.connect(addr))
     _ := c.write(\"hello\")
-fn main():
+}
+fn main() {
     ln := must(net.listen(\"127.0.0.1:0\"))
     addr := must(ln.addr())
     ex := Executor.new(1)
@@ -198,6 +228,7 @@ fn main():
     peer := must(ln.accept())
     print(must(peer.read(5)))
     ex.shutdown()
+}
 main()
 ",
             "hello\n",
@@ -209,30 +240,36 @@ main()
         // (Go `entersyscall` detaches around each syscall).
         "fifo_open_rendezvous" => (
             "import std.io as io\n",
-            "fn reader(out: Channel[str], fin: Channel[int]):
+            "fn reader(out: Channel[str], fin: Channel[int]) {
     r := must(io.open(\"@FIFO_IN@\"))
     out.send(\"{r.read_line()}\")
     fin.send(1)
-fn writer(fin: Channel[int]):
+}
+fn writer(fin: Channel[int]) {
     w := must(io.create(\"@FIFO_OUT@\"))
     _ := w.write(\"bye\\n\")
     _ := w.flush()
     _ := w.close()
     fin.send(1)
-fn allocer(fin: Channel[int], done: Channel[str]):
-    while fin.len() < 2:
+}
+fn allocer(fin: Channel[int], done: Channel[str]) {
+    while fin.len() < 2 {
         _ := busy(1)
+    }
     done.send(\"allocer done\")
-fn main():
+}
+fn main() {
     out := Channel[str](1)
     fin := Channel[int](2)
     done := Channel[str](1)
-    parallel:
+    parallel {
         spawn reader(out, fin)
         spawn writer(fin)
         spawn allocer(fin, done)
+    }
     print(must(out.recv()))
     print(must(done.recv()))
+}
 main()
 ",
             "hi\nallocer done\n",
@@ -241,26 +278,32 @@ main()
         // keeps its GC token holds each stop for the whole call (`stw_max_us` >= 1.5 s).
         "extern_sleep_does_not_stall_stop" => (
             "",
-            "extern \"libc\":
+            "extern \"libc\" {
     fn usleep(us: int) -> int
-fn sleeper(out: Channel[str]):
+}
+fn sleeper(out: Channel[str]) {
     _ := usleep(1500000)
     out.send(\"sleeper done\")
-fn allocer(out: Channel[str]):
+}
+fn allocer(out: Channel[str]) {
     i := 0
     xs: List[str] = []
-    while i < 200:
+    while i < 200 {
         xs.push(\"{i}\")
         i += 1
+    }
     out.send(\"allocer done\")
-fn main():
+}
+fn main() {
     a := Channel[str](1)
     b := Channel[str](1)
-    parallel:
+    parallel {
         spawn sleeper(a)
         spawn allocer(b)
+    }
     print(must(b.recv()))
     print(must(a.recv()))
+}
 main()
 ",
             "allocer done\nsleeper done\n",
@@ -272,36 +315,43 @@ main()
         // after its sleep waits for that stop: the run hangs.
         "extern_callback_blocks" => (
             "import std.ffi\nimport std.time\n",
-            "extern \"libc\":
+            "extern \"libc\" {
     fn pthread_once(once: ffi.ptr, init: fn() -> None) -> int
-fn slow_init():
+}
+fn slow_init() {
     time.sleep_ms(1500)
-fn fast_init():
-    pass
-fn first(once: ffi.ptr, out: Channel[str]):
+}
+fn fast_init() {}
+fn first(once: ffi.ptr, out: Channel[str]) {
     _ := pthread_once(once, slow_init)
     out.send(\"first done\")
-fn second(once: ffi.ptr, out: Channel[str]):
+}
+fn second(once: ffi.ptr, out: Channel[str]) {
     time.sleep_ms(200)
     _ := pthread_once(once, fast_init)
     out.send(\"second done\")
-fn allocer(fin: Channel[str], out: Channel[str]):
-    while fin.len() < 1:
+}
+fn allocer(fin: Channel[str], out: Channel[str]) {
+    while fin.len() < 1 {
         _ := busy(1)
+    }
     out.send(\"allocer done\")
-fn main():
+}
+fn main() {
     once := ffi.alloc(8)
     ffi.store_int64_at(once, 0, 0)
     a := Channel[str](1)
     b := Channel[str](1)
     c := Channel[str](1)
-    parallel:
+    parallel {
         spawn first(once, a)
         spawn second(once, b)
         spawn allocer(b, c)
+    }
     print(must(c.recv()))
     print(must(a.recv()))
     print(must(b.recv()))
+}
 main()
 ",
             "allocer done\nfirst done\nsecond done\n",
@@ -313,27 +363,33 @@ main()
         // wait, so only the default thread count measures the stall.
         "print_busy_reader" => (
             "import std.io as io\nimport std.time\n",
-            "fn reader(r: io.Reader, out: Channel[str]):
+            "fn reader(r: io.Reader, out: Channel[str]) {
     out.send(\"{r.read_line()}\")
-fn printer(r: io.Reader, out: Channel[str]):
+}
+fn printer(r: io.Reader, out: Channel[str]) {
     time.sleep_ms(300)
     out.send(\"{r}\")
-fn allocer(fin: Channel[str], out: Channel[str]):
-    while fin.len() < 1:
+}
+fn allocer(fin: Channel[str], out: Channel[str]) {
+    while fin.len() < 1 {
         _ := busy(1)
+    }
     out.send(\"allocer done\")
-fn main():
+}
+fn main() {
     r := must(io.open(\"@FIFO_SLOW@\"))
     a := Channel[str](1)
     b := Channel[str](1)
     c := Channel[str](1)
-    parallel:
+    parallel {
         spawn reader(r, a)
         spawn printer(r, b)
         spawn allocer(b, c)
+    }
     print(must(c.recv()))
     print(must(b.recv()))
     print(must(a.recv()))
+}
 main()
 ",
             "allocer done\nReader(open)\nhi\n",

@@ -6,7 +6,7 @@
 # dispatch is unchanged (name-keyed `native_members("std.ffi")`).
 import std.ffi
 
-fn main():
+fn main() {
     # A raw 32-byte C buffer; store four int64 slots and read them back (round-trip).
     buf := ffi.alloc(32)
     ffi.store_int64_at(buf, 0, 10)
@@ -25,5 +25,6 @@ fn main():
     print("nullnull={ffi.is_null(ffi.null())}")
     ffi.free(buf)
     ffi.free(z)
+}
 
 main()

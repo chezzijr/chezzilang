@@ -6,25 +6,18 @@ use super::*;
 use crate::lexer::{Span, Token};
 
 impl Parser {
-    /// The body of an `if` / `elif` (the cursor is on its ':'), and whether a bare `else:` or `elif`
-    /// follows its one statement on the same line.
-    fn if_body(&mut self) -> PResult<(Block, bool)> {
-        // the cursor is on the ':'; `parse_stmt_in` runs the body's one statement one level down
-        let start = self.pos + 1;
-        let outer = self.if_line.replace((start, self.depth + 1));
-        let body = self.parse_block();
-        self.if_line = outer;
-        let body = body?;
-        Ok((body, self.bare_else_on_line(start)))
-    }
-
     pub(super) fn parse_if(&mut self) -> PResult<StmtKind> {
         let span = self.cur_span();
         let start = self.cur_start();
         self.expect(&Token::If)?;
         let cond = self.parse_expr()?;
-        let (mut body, on_line) = self.if_body()?;
-        if on_line {
+        let inline = self.check(&Token::Colon);
+        let mut body = self.parse_block()?;
+        if inline
+            && !self.ended_at_block()
+            && (self.check(&Token::Elif)
+                || (self.check(&Token::Else) && self.peek_at(1) == &Token::Colon))
+        {
             // TICKET-242 -- `if c: a() else: b()` on one line is the if-expression with its value
             // discarded: the body is its first branch, and the expression form's tail reads the rest.
             let Some(Stmt {
@@ -32,12 +25,11 @@ impl Parser {
                 ..
             }) = body.pop()
             else {
-                return Err(self.err(IF_BRANCH.to_string()));
+                unreachable!("a `:` body is one expression");
             };
             let expr = self.parse_if_expr_tail(span, cond, then)?;
             self.note_expr(expr.id, start);
-            // anything left on the line means the else branch was not an expression
-            // (`else: x = 2`, `else: return 2`)
+            // anything left on the line means the else branch was not an expression (`else: x = 2`)
             self.expect_stmt_end().map_err(|e| ParseError {
                 message: IF_BRANCH.to_string(),
                 span: e.span,
@@ -47,18 +39,19 @@ impl Parser {
         let mut branches = vec![(cond, body)];
         let mut else_block = None;
         loop {
-            // An indented body lands the cursor on `elif`/`else` directly (the `Dedent` precedes it);
-            // an inline body (`if x: y`) leaves a `Newline` first, so step over newlines before testing.
-            self.skip_newlines();
+            // `elif` / `else` follows on the same line, or starts the next one
+            if self.check(&Token::Newline) && matches!(self.peek_at(1), Token::Elif | Token::Else) {
+                self.advance();
+            }
             if self.check(&Token::Elif) {
                 // `elif` → another branch (Python-style single keyword; `else if` no longer parses)
                 self.expect(&Token::Elif)?;
                 let cond = self.parse_expr()?;
-                let (body, on_line) = self.if_body()?;
-                if on_line {
+                let inline = self.check(&Token::Colon);
+                branches.push((cond, self.parse_block()?));
+                if inline && matches!(self.peek(), Token::Elif | Token::Else) {
                     return Err(self.err(ELIF_LINE.to_string()));
                 }
-                branches.push((cond, body));
             } else if self.check(&Token::Else) {
                 self.expect(&Token::Else)?;
                 else_block = Some(self.parse_block()?);
@@ -127,7 +120,7 @@ impl Parser {
         self.open_block()?;
         let mut arms = Vec::new();
         self.skip_newlines();
-        while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+        while !self.check(&Token::BlockClose) && !self.check(&Token::Eof) {
             let arm_span = self.cur_span();
             let pattern = self.parse_pattern()?;
             let guard = if self.eat(&Token::If) {
@@ -136,6 +129,7 @@ impl Parser {
                 None
             };
             let body = self.parse_block()?;
+            self.expect_stmt_end()?;
             arms.push(MatchArm {
                 span: arm_span,
                 pattern,
@@ -144,11 +138,11 @@ impl Parser {
             });
             self.skip_newlines();
         }
-        self.expect(&Token::Dedent)?;
+        self.expect(&Token::BlockClose)?;
         Ok(StmtKind::Match { scrutinee, arms })
     }
 
-    /// Expression-position `match` (keyword already consumed): `match scrut:` then indented
+    /// Expression-position `match` (keyword already consumed): `match scrut { … }` with
     /// `pattern: value-expr` arms. Each arm body is a single expression (not a block).
     pub(super) fn parse_match_expr(&mut self, span: Span) -> PResult<Expr> {
         if !self.block_ok(self.pos - 1) {
@@ -158,13 +152,10 @@ impl Parser {
             });
         }
         let scrutinee = self.parse_expr()?;
-        self.expect(&Token::Colon)?;
-        self.request_layout(self.pos - 1)?;
-        self.expect(&Token::Newline)?;
-        self.expect(&Token::Indent)?;
+        self.open_block()?;
         let mut arms = Vec::new();
         self.skip_newlines();
-        while !self.check(&Token::Dedent) && !self.check(&Token::Eof) {
+        while !self.check(&Token::BlockClose) && !self.check(&Token::Eof) {
             let arm_span = self.cur_span();
             let pattern = self.parse_pattern()?;
             let guard = if self.eat(&Token::If) {
@@ -172,8 +163,11 @@ impl Parser {
             } else {
                 None
             };
+            if self.check(&Token::BlockOpen) {
+                return Err(self.err(VALUE_ARM_BLOCK.to_string()));
+            }
             self.expect(&Token::Colon)?;
-            let body = self.parse_value(ValueSite::MatchArm)?;
+            let body = self.parse_colon_value(ValueSite::MatchArm)?;
             self.expect_stmt_end()?;
             arms.push(MatchExprArm {
                 span: arm_span,
@@ -183,7 +177,7 @@ impl Parser {
             });
             self.skip_newlines();
         }
-        self.expect(&Token::Dedent)?;
+        self.expect(&Token::BlockClose)?;
         Ok(Expr {
             id: crate::ast::NodeId::fresh(),
             kind: ExprKind::Match {
@@ -198,6 +192,9 @@ impl Parser {
     /// `else` is mandatory; the `then`/`els` expressions stop at the `else` keyword / line end.
     pub(super) fn parse_if_expr(&mut self, span: Span) -> PResult<Expr> {
         let cond = self.parse_expr()?;
+        if self.check(&Token::BlockOpen) {
+            return Err(self.err(IF_VALUE_BLOCK.to_string()));
+        }
         self.expect(&Token::Colon)?;
         let then = self.if_branch()?;
         self.parse_if_expr_tail(span, cond, then)
@@ -246,33 +243,13 @@ impl Parser {
         })
     }
 
-    /// A bare `else:` or `elif` on the logical line that started at token `start`. The lexer emits no
-    /// layout token inside brackets, so "no `Newline` / `Indent` / `Dedent` since `start`" is "same
-    /// logical line". A body that ends in a block expression (`x := match n:` + arms) ends at a
-    /// `Dedent`, and an indented body starts with a `Newline`; both make it false.
-    fn bare_else_on_line(&self, start: usize) -> bool {
-        (self.check(&Token::Elif) || (self.check(&Token::Else) && self.peek_at(1) == &Token::Colon))
-            && !self.toks[start..self.pos]
-                .iter()
-                .any(|t| matches!(t.kind, Token::Newline | Token::Indent | Token::Dedent))
-    }
-
-    /// TICKET-242 -- a bare `else:` or `elif` that ends the one statement of an inline `if` body: it
-    /// belongs to the `if`. The one test the statement-level `else` readers share. The depth test
-    /// keeps a statement of a nested block (a `recover:` body, a guard body) out: it runs deeper,
-    /// and keeps the `else` reading it has everywhere else.
-    pub(super) fn if_line_else(&self) -> bool {
-        self.if_line
-            .is_some_and(|(start, depth)| self.depth == depth && self.bare_else_on_line(start))
-    }
-
-    /// An `else` here is THIS statement's guard. After a block expression the `else` starts a line at
-    /// the column of the line that holds the block's head; an inline-body statement starts deeper, so
-    /// that `else` belongs to the header (`if`, `elif`, a `wait` arm), not to the statement.
+    /// An `else` here is THIS statement's guard. After a block expression it may start the next line,
+    /// as the `else` of an `if` may.
     pub(super) fn else_is_guard(&self) -> bool {
         self.check(&Token::Else)
-            && !self.if_line_else()
-            && !(self.ended_at_block() && self.stmt_inline)
+            || (self.ended_at_block()
+                && self.check(&Token::Newline)
+                && self.peek_at(1) == &Token::Else)
     }
 
     /// `<value> else e: <block>` -- the `else` guard, read only after a let's whole value (an if
@@ -282,6 +259,7 @@ impl Parser {
         if !self.else_is_guard() {
             return Ok(value);
         }
+        self.skip_newlines();
         let span = self.cur_span();
         self.advance();
         let err = match self.peek() {
@@ -291,7 +269,7 @@ impl Parser {
                 // `else _:` binds nothing, the same as `else:`.
                 (!is_blank_name(&name)).then_some((name, name_span))
             }
-            Token::Colon => None,
+            Token::Colon | Token::BlockOpen => None,
             t @ Token::Int(_)
             | t @ Token::IntMinMagnitude
             | t @ Token::Float(_)
@@ -308,7 +286,6 @@ impl Parser {
             | t @ Token::In
             | t @ Token::Break
             | t @ Token::Continue
-            | t @ Token::Pass
             | t @ Token::Struct
             | t @ Token::Enum
             | t @ Token::Protocol
@@ -381,14 +358,13 @@ impl Parser {
             | t @ Token::DotDotEq
             | t @ Token::DotDotDot
             | t @ Token::Newline
-            | t @ Token::Indent
-            | t @ Token::Dedent
+            | t @ Token::BlockClose
             | t @ Token::At
             | t @ Token::Dollar
             | t @ Token::Eof => {
                 return Err(self
                     .keyword_name_error(t)
-                    .unwrap_or_else(|| self.err("expected ':'".to_string())));
+                    .unwrap_or_else(|| self.err("expected '{'".to_string())));
             }
         };
         let body = self.parse_block()?;
@@ -408,33 +384,39 @@ impl Parser {
     /// An `else` after the value of an assignment or a `return`: no guard exists there.
     pub(super) fn reject_else_guard(&self) -> PResult<()> {
         if self.else_is_guard() {
-            return Err(self.err(ELSE_GUARD_PLACE.to_string()));
+            // the `else` may start the next line; the error points at it, not at the line end
+            let at = self.pos + usize::from(self.check(&Token::Newline));
+            return Err(ParseError {
+                message: ELSE_GUARD_PLACE.to_string(),
+                span: self.toks[at].span,
+            });
         }
         Ok(())
     }
 
-    /// Expression-position `recover:` (keyword already consumed). `recover:` then a line break is the
-    /// block form (it has type `!`); `recover:` then an expression on the same line is the inline
-    /// form (`recover: expr`, type `T!`), an ordinary expression that extends to the right like a
-    /// lambda body.
+    /// Expression-position `recover` (keyword already consumed). `recover { … }` is the block form (it
+    /// has type `!`); `recover: expr` is the inline form (type `T!`), an ordinary expression that
+    /// extends to the right like a lambda body.
     pub(super) fn parse_recover_expr(&mut self, span: Span) -> PResult<Expr> {
         let kw = self.pos - 1;
-        let next = &self.toks[(self.pos + 1).min(self.toks.len() - 1)];
-        let block =
-            self.check(&Token::Colon) && (next.kind == Token::Newline || next.indent.is_some());
-        let (body, form) = if block {
+        let (body, form) = if !self.check(&Token::Colon) {
             if !self.block_ok(kw) {
                 return Err(ParseError {
                     message: BLOCK_VALUE.to_string(),
                     span,
                 });
             }
-            self.request_layout(self.pos)?;
             (self.parse_block()?, RecoverForm::Block)
         } else {
+            // an operand: the block forms stay at a whole value
             self.expect(&Token::Colon)?;
-            let body_span = self.cur_span();
-            let start = self.cur_start();
+            let (body_span, start) = (self.cur_span(), self.cur_start());
+            if self.check(&Token::Newline) {
+                return Err(ParseError {
+                    message: COLON_BLOCK.to_string(),
+                    span: self.toks[self.pos - 1].span,
+                });
+            }
             let value = self.parse_expr()?;
             self.note_stmt(body_span, start);
             (

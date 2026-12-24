@@ -90,6 +90,7 @@ impl Parser {
             Token::RParen => Token::LParen,
             Token::RBracket => Token::LBracket,
             Token::RBrace => Token::LBrace,
+            Token::BlockClose => Token::BlockOpen,
             Token::Int(_)
             | Token::IntMinMagnitude
             | Token::Float(_)
@@ -107,7 +108,6 @@ impl Parser {
             | Token::In
             | Token::Break
             | Token::Continue
-            | Token::Pass
             | Token::Struct
             | Token::Enum
             | Token::Protocol
@@ -178,8 +178,7 @@ impl Parser {
             | Token::DotDotEq
             | Token::DotDotDot
             | Token::Newline
-            | Token::Indent
-            | Token::Dedent
+            | Token::BlockOpen
             | Token::At
             | Token::Dollar
             | Token::Eof => return None,
@@ -255,7 +254,6 @@ impl Parser {
             | t @ Token::In
             | t @ Token::Break
             | t @ Token::Continue
-            | t @ Token::Pass
             | t @ Token::Struct
             | t @ Token::Enum
             | t @ Token::Protocol
@@ -329,8 +327,8 @@ impl Parser {
             | t @ Token::DotDotEq
             | t @ Token::DotDotDot
             | t @ Token::Newline
-            | t @ Token::Indent
-            | t @ Token::Dedent
+            | t @ Token::BlockOpen
+            | t @ Token::BlockClose
             | t @ Token::At
             | t @ Token::Dollar
             | t @ Token::Eof => Err(self.keyword_name_error(t).unwrap_or_else(|| {
@@ -389,7 +387,6 @@ impl Parser {
             | Token::In
             | Token::Break
             | Token::Continue
-            | Token::Pass
             | Token::Struct
             | Token::Enum
             | Token::Protocol
@@ -463,8 +460,8 @@ impl Parser {
             | Token::DotDotEq
             | Token::DotDotDot
             | Token::Newline
-            | Token::Indent
-            | Token::Dedent
+            | Token::BlockOpen
+            | Token::BlockClose
             | Token::At
             | Token::Dollar
             | Token::Eof => {
@@ -516,7 +513,6 @@ impl Parser {
                 | Token::In
                 | Token::Break
                 | Token::Continue
-                | Token::Pass
                 | Token::Struct
                 | Token::Enum
                 | Token::Protocol
@@ -590,8 +586,8 @@ impl Parser {
                 | Token::DotDotEq
                 | Token::DotDotDot
                 | Token::Newline
-                | Token::Indent
-                | Token::Dedent
+                | Token::BlockOpen
+                | Token::BlockClose
                 | Token::At
                 | Token::Dollar
                 | Token::Eof => unreachable!(),
@@ -611,7 +607,6 @@ impl Parser {
             | Token::In
             | Token::Break
             | Token::Continue
-            | Token::Pass
             | Token::Struct
             | Token::Enum
             | Token::Protocol
@@ -685,8 +680,8 @@ impl Parser {
             | Token::DotDotEq
             | Token::DotDotDot
             | Token::Newline
-            | Token::Indent
-            | Token::Dedent
+            | Token::BlockOpen
+            | Token::BlockClose
             | Token::At
             | Token::Dollar
             | Token::Eof => Err(self.err(format!(
@@ -696,17 +691,15 @@ impl Parser {
         }
     }
 
-    /// The cursor is where a simple statement's line ends: a layout token, or the bare `else:` /
-    /// `elif` that ends the one statement of an inline `if` body ([`Self::if_line_else`]).
+    /// The cursor is where a statement's line ends.
     pub(super) fn at_line_end(&self) -> bool {
-        matches!(self.peek(), Token::Newline | Token::Dedent | Token::Eof) || self.if_line_else()
+        matches!(self.peek(), Token::Newline | Token::Eof)
     }
 
-    /// The previous token is a `Dedent`: a block expression (`match`, `recover:` with an indented
-    /// body) just ended, so the expression and its statement end here. The lexer emits no `Newline`
-    /// after that `Dedent`, so the next token is the first token of the next line.
+    /// The previous token is the `}` of a block: a block expression (`match`, `recover`, a block
+    /// closure) just ended, and it is a whole value, so no operator or suffix continues it.
     pub(super) fn ended_at_block(&self) -> bool {
-        self.pos > 0 && matches!(self.toks[self.pos - 1].kind, Token::Dedent)
+        self.pos > 0 && matches!(self.toks[self.pos - 1].kind, Token::BlockClose)
     }
 
     /// Eat `t` as a continuation of the statement on this line (a `,` of a value or target list, the
@@ -743,12 +736,6 @@ impl Parser {
         if self.at_line_end() {
             return Ok(());
         }
-        // A simple statement whose value is a block-valued expression (`x := match s:` with
-        // indented arms) ended with that block ([`Self::ended_at_block`]): there is no separate
-        // line terminator left to require.
-        if self.ended_at_block() {
-            return Ok(());
-        }
         Err(self.err(format!(
             "expected end of line, found {}",
             describe(self.peek())
@@ -756,12 +743,9 @@ impl Parser {
     }
 
     /// A member of a `struct`/`enum`/native body must end its logical line: `docs/reference/grammar.bnf`'s
-    /// `<field>`, `<variant>` and `<nativeMethodDecl>` all end in `"NEWLINE"`. A block-valued field
-    /// default ends with its block ([`Self::ended_at_block`]), with no NEWLINE of its own.
+    /// `<field>`, `<variant>` and `<nativeMethodDecl>` all end in `"NEWLINE"`.
     pub(super) fn expect_member_end(&self, what: &str, name: &str) -> PResult<()> {
-        if matches!(self.peek(), Token::Newline | Token::Dedent | Token::Eof)
-            || self.ended_at_block()
-        {
+        if self.at_line_end() {
             return Ok(());
         }
         Err(self.err(format!(
@@ -790,7 +774,7 @@ impl Parser {
         let mut i = self.pos;
         while let Some(t) = self.toks.get(i) {
             match &t.kind {
-                Token::Newline | Token::Indent | Token::Dedent | Token::Eof => return false,
+                Token::Newline | Token::BlockOpen | Token::BlockClose | Token::Eof => return false,
                 k @ Token::Int(_)
                 | k @ Token::IntMinMagnitude
                 | k @ Token::Float(_)
@@ -808,7 +792,6 @@ impl Parser {
                 | k @ Token::In
                 | k @ Token::Break
                 | k @ Token::Continue
-                | k @ Token::Pass
                 | k @ Token::Struct
                 | k @ Token::Enum
                 | k @ Token::Protocol
@@ -902,7 +885,6 @@ impl Parser {
                 | Token::In
                 | Token::Break
                 | Token::Continue
-                | Token::Pass
                 | Token::Struct
                 | Token::Enum
                 | Token::Protocol
@@ -1011,16 +993,14 @@ pub(super) fn describe(tok: &Token) -> String {
         RParen => "')'",
         LBracket => "'['",
         RBracket => "']'",
-        LBrace => "'{'",
-        RBrace => "'}'",
+        LBrace | BlockOpen => "'{'",
+        RBrace | BlockClose => "'}'",
         Comma => "','",
         Colon => "':'",
         Dot => "'.'",
         DotDot => "'..'",
         DotDotEq => "'..='",
         Newline => "end of line",
-        Indent => "an indented block",
-        Dedent => "a dedent",
         Eof => "end of input",
         Ident(name) => return format!("identifier '{name}'"),
         Int(n) => return format!("integer {n}"),
@@ -1040,7 +1020,6 @@ pub(super) fn describe(tok: &Token) -> String {
         | other @ In
         | other @ Break
         | other @ Continue
-        | other @ Pass
         | other @ Struct
         | other @ Enum
         | other @ Protocol
@@ -1094,8 +1073,7 @@ pub(super) fn describe(tok: &Token) -> String {
 }
 
 /// [`describe`] without its leading article, for the two messages that put `unexpected` in front
-/// (`unexpected indented block in expression`, not `unexpected an indented block ...`). CPython 3.14
-/// on a stray indent prints `IndentationError: unexpected indent` — no article. The other callers
+/// (`unexpected string literal in expression`, not `unexpected a string literal ...`). The other callers
 /// read `found {}` / `expected {}` / `{} was never closed`, where the article is correct English.
 pub(super) fn describe_unexpected(tok: &Token) -> String {
     let d = describe(tok);

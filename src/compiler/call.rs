@@ -724,7 +724,7 @@ impl Compiler {
                 | ExprKind::RawStr(_)
                 | ExprKind::Bool(_)
                 | ExprKind::NoneLit
-                | ExprKind::Pass
+                | ExprKind::Void
                 | ExprKind::List(..)
                 | ExprKind::Tuple(_)
                 | ExprKind::Map(_)

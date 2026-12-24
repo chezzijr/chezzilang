@@ -15,19 +15,26 @@
 # the shipping engine. It is kept because the OBSERVABLE contract — every task runs, the joins nest
 # correctly, nothing is dropped — is the same one, and because `early_enlist_outer` still serves the
 # fallback path (`activate_eager_nursery` returning `None` when the OS refuses a drainer thread).
-fn inner():
-    parallel:
-        spawn:
+fn inner() {
+    parallel {
+        spawn {
             print("inner ran")
+        }
+    }
+}
 
-fn main():
-    parallel:                        # OUTER nursery
-        spawn:                       # O1: registered BEFORE the enlist
+fn main() {
+    parallel {                        # OUTER nursery
+        spawn {                       # O1: registered BEFORE the enlist
             print("O1 ran")
+        }
         inner()                      # nested join → early-enlists OUTER (drains its task vec)
-        spawn:                       # O2: registered AFTER the enlist — must NOT be dropped
+        spawn {                       # O2: registered AFTER the enlist — must NOT be dropped
             print("O2 ran")
+        }
+    }
 
     print("done")
+}
 
 main()

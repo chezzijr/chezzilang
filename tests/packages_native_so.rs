@@ -56,14 +56,14 @@ fn dependency_library_resolves_relative_to_its_package() {
     );
     t.write(
         "greeter/hello.chz",
-        "extern \"greet\":\n    fn greet(n: int) -> int\n\nextern \"libm\":\n    fn sqrt(x: float) -> float\n\nfn hi() -> int:\n    return greet(1)\n\nfn root() -> float:\n    return sqrt(4.0)\n",
+        "extern \"greet\" {\n    fn greet(n: int) -> int\n}\n\nextern \"libm\" {\n    fn sqrt(x: float) -> float\n}\n\nfn hi() -> int {\n    return greet(1)\n}\n\nfn root() -> float {\n    return sqrt(4.0)\n}\n",
     );
     let app = init_app(&t);
     let (_, err, ok) = run(&app, &["add", "../greeter"]);
     assert!(ok, "add failed:\n{err}");
     t.write(
         "app/src/main.chz",
-        "import greeter.hello\n\nfn main():\n    print(greeter.hello.hi())\n    print(greeter.hello.root())\n",
+        "import greeter.hello\n\nfn main() {\n    print(greeter.hello.hi())\n    print(greeter.hello.root())\n}\n",
     );
 
     // A nested cwd: the library path comes from the package root, never from where the CLI runs.
@@ -86,14 +86,14 @@ fn a_missing_library_file_is_named() {
     );
     t.write(
         "greeter/hello.chz",
-        "extern \"greet\":\n    fn greet(n: int) -> int\n\nfn hi() -> int:\n    return greet(1)\n",
+        "extern \"greet\" {\n    fn greet(n: int) -> int\n}\n\nfn hi() -> int {\n    return greet(1)\n}\n",
     );
     let app = init_app(&t);
     assert!(run(&app, &["add", "../greeter"]).2);
 
     t.write(
         "app/src/main.chz",
-        "import greeter.hello\n\nfn main():\n    print(greeter.hello.hi())\n",
+        "import greeter.hello\n\nfn main() {\n    print(greeter.hello.hi())\n}\n",
     );
     let (_, err, ok) = run(&app, &["run"]);
     assert!(!ok, "a missing .so must fail");
@@ -107,7 +107,7 @@ fn library_path_escape_is_rejected_at_parse_time() {
         "app/chezzi.toml",
         "[project]\nname = \"app\"\n\n[libraries]\ng = \"../evil.so\"\n",
     );
-    t.write("app/main.chz", "fn main():\n    pass\n");
+    t.write("app/main.chz", "fn main() {}\n");
     let (_, err, ok) = run(&t.join("app"), &["check", "main.chz"]);
     assert!(!ok, "an escaping library path must fail");
     assert!(err.contains("'..'"), "stderr:\n{err}");

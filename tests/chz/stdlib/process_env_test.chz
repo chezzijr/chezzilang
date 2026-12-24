@@ -7,42 +7,54 @@
 import std.os
 import std.process
 
-fn out(r: process.ProcResult!) -> str:
-    match r:
-        ?p: return p.stdout.decode_lossy()
-        !e: return "error: " + e.error()
+fn out(r: process.ProcResult!) -> str {
+    match r {
+        ?p { return p.stdout.decode_lossy() }
+        !e { return "error: " + e.error() }
+    }
+}
 
-fn text(r: str!) -> str:
-    match r:
-        ?s: return s
-        !e: return "error: " + e.error()
+fn text(r: str!) -> str {
+    match r {
+        ?s { return s }
+        !e { return "error: " + e.error() }
+    }
+}
 
-fn raw(r: bytes!) -> str:
-    match r:
-        ?b: return b.decode_lossy()
-        !e: return "error: " + e.error()
+fn raw(r: bytes!) -> str {
+    match r {
+        ?b { return b.decode_lossy() }
+        !e { return "error: " + e.error() }
+    }
+}
 
-fn spawned(r: process.Child!) -> str:
-    match r:
-        ?c:
+fn spawned(r: process.Child!) -> str {
+    match r {
+        ?c {
             got := raw(c.read_stdout(100))
             _ := c.wait_child()
             return got
-        !e: return "error: " + e.error()
+        }
+        !e { return "error: " + e.error() }
+    }
+}
 
-fn code(r: int!) -> int:
-    match r:
-        ?n: return n
-        !_: return -9
+fn code(r: int!) -> int {
+    match r {
+        ?n { return n }
+        !_ { return -9 }
+    }
+}
 
-test fn every_call_sees_setenv_and_unsetenv():
+test fn every_call_sees_setenv_and_unsetenv() {
     args := ["-c", "printf %s \"${{CHZ_PE1-unset}}\""]
     line := args[1]
-    for want in ["one", "two", "unset"]:
-        if want == "unset":
+    for want in ["one", "two", "unset"] {
+        if want == "unset" {
             os.unsetenv("CHZ_PE1")
-        else:
+        } else {
             os.setenv("CHZ_PE1", want)
+        }
         assert text(process.cmd(line)) == want
         assert out(process.run(line)) == want
         assert out(process.run_args("sh", args)) == want
@@ -50,22 +62,28 @@ test fn every_call_sees_setenv_and_unsetenv():
         assert raw(process.run_args_bytes("sh", args)) == want
         assert spawned(process.spawn_child("sh", args)) == want
         assert code(process.call("sh", ["-c", "test \"${{CHZ_PE1-unset}}\" = " + want])) == 0
+    }
+}
 
-test fn unsetenv_hides_an_inherited_variable():
+test fn unsetenv_hides_an_inherited_variable() {
     home := os.env("HOME") ?? ""
     os.unsetenv("HOME")
     assert out(process.run("printf %s \"${{HOME-unset}}\"")) == "unset"
     os.setenv("HOME", home)
     assert out(process.run("printf %s \"$HOME\"")) == home
+}
 
-test fn a_task_sees_and_sets_the_same_environment():
-    parallel:
-        spawn:
+test fn a_task_sees_and_sets_the_same_environment() {
+    parallel {
+        spawn {
             os.setenv("CHZ_PE2", "task")
             assert out(process.run("printf %s \"$CHZ_PE2\"")) == "task"
+        }
+    }
     assert out(process.run("printf %s \"$CHZ_PE2\"")) == "task"
+}
 
-test fn extra_env_adds_to_the_inherited_environment():
+test fn extra_env_adds_to_the_inherited_environment() {
     home := os.env("HOME") ?? ""
     extra := {"CHZ_PE3": "1"}
     line := "printf %s \"$CHZ_PE3,$HOME\""
@@ -74,17 +92,19 @@ test fn extra_env_adds_to_the_inherited_environment():
     assert spawned(process.spawn_child("sh", ["-c", line], extra_env=extra)) == "1," + home
     assert code(process.call("sh", ["-c", "test \"$CHZ_PE3\" = 1 && test -n \"$HOME\""], extra_env=extra)) == 0
     assert os.env("CHZ_PE3") == None, "extra_env must not change the parent"
+}
 
-test fn extra_env_wins_over_env_and_setenv():
+test fn extra_env_wins_over_env_and_setenv() {
     os.setenv("CHZ_PE4", "set")
     line := "printf %s \"${{CHZ_PE4-unset}},${{CHZ_PE5-unset}}\""
     assert out(process.run(line, extra_env={"CHZ_PE4": "extra"})) == "extra,unset"
     # `env` replaces everything, a `setenv` variable too.
     assert out(process.run(line, env={"CHZ_PE5": "env"})) == "unset,env"
     assert out(process.run(line, env={"CHZ_PE5": "env"}, extra_env={"CHZ_PE5": "extra"})) == "unset,extra"
+}
 
-test fn a_bad_variable_is_an_error_that_names_it():
-    for bad in ["", "CHZ=PE", "CHZ\0PE"]:
+test fn a_bad_variable_is_an_error_that_names_it() {
+    for bad in ["", "CHZ=PE", "CHZ\0PE"] {
         want := "invalid environment variable name"
         assert want in out(process.run("true", extra_env={bad: "v"}))
         assert want in out(process.run_args("true", [], env={bad: "v"}))
@@ -95,14 +115,18 @@ test fn a_bad_variable_is_an_error_that_names_it():
         assert want in raw(process.run_args_bytes("true", []))
         os.unsetenv(bad)
         assert text(process.cmd("true")) == ""
+    }
     assert "CHZ=PE" in out(process.run("true", extra_env={"CHZ=PE": "v"}))
     assert "CHZ_PE6" in out(process.run("true", extra_env={"CHZ_PE6": "a\0b"}))
+}
 
-test fn call_returns_the_exit_code():
+test fn call_returns_the_exit_code() {
     assert code(process.call("true")) == 0
     assert code(process.call("sh", ["-c", "exit 3"])) == 3
     assert code(process.call("sh", ["-c", "kill -9 $$"])) == -1
     assert code(process.call("sh", ["-c", "test \"$PWD\" = /"], cwd="/")) == 0
-    match process.call("definitely-no-such-prog-xyz"):
-        ?_: assert false, "a missing program must be an error"
-        !e: assert "failed to run command" in e.error(), e.error()
+    match process.call("definitely-no-such-prog-xyz") {
+        ?_ { assert false, "a missing program must be an error" }
+        !e { assert "failed to run command" in e.error(), e.error() }
+    }
+}

@@ -338,7 +338,7 @@ fn sample(kind: RecvKind) -> Sample {
             ..plain
         },
         RecvKind::Struct => Sample {
-            prelude: "import Iterable, Iterator from std.iter\nstruct Cur(Iterable[int], Iterator[int]):\n    fn next(self) -> int?:\n        return None\n    fn iter(self) -> Iterator[int]:\n        return [].iter()\n",
+            prelude: "import Iterable, Iterator from std.iter\nstruct Cur(Iterable[int], Iterator[int]) {\n    fn next(self) -> int? {\n        return None\n    }\n    fn iter(self) -> Iterator[int] {\n        return [].iter()\n    }\n}\n",
             value: "Cur()",
             ..plain
         },
@@ -347,27 +347,27 @@ fn sample(kind: RecvKind) -> Sample {
             ..plain
         },
         RecvKind::Enum => Sample {
-            prelude: "enum En:\n    A\n    B\n",
+            prelude: "enum En {\n    A\n    B\n}\n",
             value: "En.A",
             ..plain
         },
         RecvKind::Option => Sample {
-            prelude: "fn ho() -> int?:\n    return ?1\n",
+            prelude: "fn ho() -> int? {\n    return ?1\n}\n",
             value: "ho()",
             ..plain
         },
         RecvKind::Result => Sample {
-            prelude: "fn hr() -> int!str:\n    return ?1\n",
+            prelude: "fn hr() -> int!str {\n    return ?1\n}\n",
             value: "hr()",
             ..plain
         },
         RecvKind::Func => Sample {
-            prelude: "fn g(x: int) -> int:\n    return x\n",
+            prelude: "fn g(x: int) -> int {\n    return x\n}\n",
             value: "g",
             ..plain
         },
         RecvKind::Protocol => Sample {
-            prelude: "protocol Sized_:\n    fn size(self) -> int\nstruct Tag(Sized_):\n    n: int\n    fn size(self) -> int:\n        return self.n\nfn mkp() -> Sized_:\n    return Tag(1)\n",
+            prelude: "protocol Sized_ {\n    fn size(self) -> int\n}\nstruct Tag(Sized_) {\n    n: int\n    fn size(self) -> int {\n        return self.n\n    }\n}\nfn mkp() -> Sized_ {\n    return Tag(1)\n}\n",
             value: "mkp()",
             ..plain
         },
@@ -435,7 +435,7 @@ fn every_builtin_std_protocol_cell_matches_the_literal_table() {
                 format!("import {protocol} from {owner}\n")
             };
             let src = format!(
-                "{import}{}fn probe[T: {protocol}{args}](a: T):\n    pass\nprobe({})\n",
+                "{import}{}fn probe[T: {protocol}{args}](a: T) {{}}\nprobe({})\n",
                 recv.prelude, recv.value
             );
             std::fs::write(&entry, &src).unwrap();

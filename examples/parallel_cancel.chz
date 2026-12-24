@@ -10,21 +10,26 @@
 import Shared from std.concurrency
 import std.os
 
-fn quitter():
+fn quitter() {
     print("quitter: exiting with code 7")
     os.exit(7)
+}
 
-fn worker(s: Shared[int]):
+fn worker(s: Shared[int]) {
     i := 0
-    while i < 100000000:
+    while i < 100000000 {
         i = i + 1
+    }
     s.set(i)            # never reached — cancelled when the sibling exits
+}
 
-fn main():
+fn main() {
     s := Shared(0)
-    parallel:
+    parallel {
         spawn quitter()
         spawn worker(s)
+    }
     print("unreached")  # the post-parallel statement never runs after os.exit
+}
 
 main()

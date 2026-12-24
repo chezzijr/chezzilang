@@ -2,7 +2,7 @@
 # `if` guard. They desugar to a loop that accumulates into a fresh collection, so any iterable
 # works — lists, ranges, sets, maps, even a struct iterator.
 
-fn main():
+fn main() {
     nums := [1, 2, 3, 4, 5, 6]
 
     # list: map every element
@@ -20,5 +20,6 @@ fn main():
     # map: iterate another map's entries (two loop variables)
     scores := {"ada": 90, "linus": 85}
     print({name: s + 5 for name, s in scores})
+}
 
 main()

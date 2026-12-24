@@ -1,6 +1,6 @@
 # Range stepping golden. `.by(step)` sets a step on a range literal; `a..b` has none. Covers the
 # step form (up / down / by-N), the empty / wrong-direction cases, and slicing a list with a step.
-fn main():
+fn main() {
     # `(start..end).by(step)` counting up (half-open [start, end)).
     print(List.from_iter((0..10).by(2)))
     print(List.from_iter((1..7).by(3)))
@@ -22,4 +22,5 @@ fn main():
     print(List.from_iter(0..10)[(..).by(2)])
     print(List.from_iter(0..10)[(1..8).by(3)])
     print(List.from_iter(0..5).reversed())
+}
 main()

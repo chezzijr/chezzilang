@@ -258,23 +258,29 @@ fn a_nested_compiled_loop_yields_to_a_sibling_on_one_worker() {
     let src = "\
 import std.os
 
-fn spin() -> int:
+fn spin() -> int {
     i := 0
-    while true:
+    while true {
         i += 1
+    }
     return i
+}
 
-fn run_it() -> int:
+fn run_it() -> int {
     return spin()
+}
 
-fn ping():
+fn ping() {
     print(\"ping\")
     os.exit(0)
+}
 
-fn main():
-    parallel:
+fn main() {
+    parallel {
         spawn run_it()
         spawn ping()
+    }
+}
 
 main()
 ";

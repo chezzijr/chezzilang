@@ -310,7 +310,6 @@ fn main() {
                 | StmtKind::Wait { .. }
                 | StmtKind::Break
                 | StmtKind::Continue
-                | StmtKind::Pass
                 | StmtKind::Import(..)
                 | StmtKind::Extern { .. }
                 | StmtKind::Native(..)

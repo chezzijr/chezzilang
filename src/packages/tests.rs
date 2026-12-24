@@ -27,7 +27,7 @@ fn make_repo(base: &std::path::Path, name: &str, manifest: &str) -> std::path::P
     let dir = base.join(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("chezzi.toml"), manifest).unwrap();
-    std::fs::write(dir.join("hello.chz"), "fn hi() -> int:\n    return 1\n").unwrap();
+    std::fs::write(dir.join("hello.chz"), "fn hi() -> int {\n    return 1\n}\n").unwrap();
     git(&dir, &["init", "--quiet"]);
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "--quiet", "-m", "init"]);
@@ -44,7 +44,7 @@ fn project(t: &TmpDir, deps: &str) -> std::path::PathBuf {
         "app/chezzi.toml",
         &format!("[project]\nname = \"app\"\n\n[dependencies]\n{deps}\n"),
     );
-    t.write("app/main.chz", "fn main():\n    pass\n");
+    t.write("app/main.chz", "fn main() {}\n");
     std::fs::canonicalize(t.join("app")).unwrap()
 }
 
@@ -120,7 +120,11 @@ fn locked_rejects_a_dirty_checkout() {
     let dir = root
         .join(".chezzi/packages")
         .join(format!("{}-{}", slug(&url(&repo)), &rev[..12]));
-    std::fs::write(dir.join("hello.chz"), "fn hi() -> int:\n    return 99\n").unwrap();
+    std::fs::write(
+        dir.join("hello.chz"),
+        "fn hi() -> int {\n    return 99\n}\n",
+    )
+    .unwrap();
 
     let err = fetch(&root, true, false).unwrap_err();
     assert!(err.contains("modified"), "got: {err}");
@@ -202,7 +206,7 @@ fn git_package_rejects_a_path_dep() {
 fn path_dep_is_not_written_to_the_lock() {
     let t = TmpDir::new();
     t.write("greeter/chezzi.toml", "[project]\nname = \"greeter\"\n");
-    t.write("greeter/hello.chz", "fn hi():\n    pass\n");
+    t.write("greeter/hello.chz", "fn hi() {}\n");
     let root = project(&t, "greeter = { path = \"../greeter\" }");
 
     let lock = fetch(&root, false, false).expect("fetch");
@@ -287,7 +291,11 @@ fn a_changed_or_moved_tag_is_resolved_again() {
         .unwrap()
         .to_string();
 
-    std::fs::write(repo.join("hello.chz"), "fn hi() -> int:\n    return 2\n").unwrap();
+    std::fs::write(
+        repo.join("hello.chz"),
+        "fn hi() -> int {\n    return 2\n}\n",
+    )
+    .unwrap();
     git(&repo, &["commit", "-aqm", "v2"]);
     git(&repo, &["tag", "v0.2.0"]);
     t.write(
@@ -305,7 +313,11 @@ fn a_changed_or_moved_tag_is_resolved_again() {
     assert_ne!(rev1, rev2, "a changed tag must update the lock");
 
     // The same tag moved upstream is followed too: the manifest, not the old pin, is authoritative.
-    std::fs::write(repo.join("hello.chz"), "fn hi() -> int:\n    return 3\n").unwrap();
+    std::fs::write(
+        repo.join("hello.chz"),
+        "fn hi() -> int {\n    return 3\n}\n",
+    )
+    .unwrap();
     git(&repo, &["commit", "-aqm", "v3"]);
     git(&repo, &["tag", "-f", "v0.2.0"]);
     let rev3 = fetch(&root, false, false)
@@ -337,7 +349,11 @@ fn a_dirty_checkout_needs_force_to_be_repaired() {
     let dir = root
         .join(".chezzi/packages")
         .join(format!("{}-{}", slug(&url(&repo)), &rev[..12]));
-    std::fs::write(dir.join("hello.chz"), "fn hi() -> int:\n    return 99\n").unwrap();
+    std::fs::write(
+        dir.join("hello.chz"),
+        "fn hi() -> int {\n    return 99\n}\n",
+    )
+    .unwrap();
 
     let err = fetch(&root, false, false).unwrap_err();
     assert!(

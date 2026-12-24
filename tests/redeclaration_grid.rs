@@ -41,18 +41,18 @@ struct Prior {
 }
 
 const LIB: &[(&str, &str)] = &[
-    ("lib/f.chz", "fn abs(x: int) -> int:\n    return x\n"),
+    ("lib/f.chz", "fn abs(x: int) -> int {\n    return x\n}\n"),
     ("lib/v.chz", "abs := 5\n"),
-    ("lib/t.chz", "struct abs:\n    a: int\n"),
+    ("lib/t.chz", "struct abs {\n    a: int\n}\n"),
     ("lib/abs.chz", "K := 1\n"),
     ("lib/hc.chz", "abs: const int = 5\n"),
     (
         "lib/hx.chz",
-        "extern \"libc\":\n    fn abs(x: int) -> int\n",
+        "extern \"libc\" {\n    fn abs(x: int) -> int\n}\n",
     ),
-    ("lib/he.chz", "enum abs:\n    Z\n"),
+    ("lib/he.chz", "enum abs {\n    Z\n}\n"),
     ("lib/ha.chz", "type abs = int\n"),
-    ("lib/hp.chz", "protocol abs:\n    fn z(self) -> int\n"),
+    ("lib/hp.chz", "protocol abs {\n    fn z(self) -> int\n}\n"),
     ("lib/hrs.chz", "import abs from lib.t\n"),
     ("lib/hrf.chz", "import abs from lib.f\n"),
 ];
@@ -134,7 +134,7 @@ const PRIORS: &[Prior] = &[
         tag: "import-variant",
         name: "abs",
         origin: Origin::Import,
-        header: "import abs from Color\nenum Color:\n    abs\n    B\n",
+        header: "import abs from Color\nenum Color {\n    abs\n    B\n}\n",
         use_line: None,
         same_type: Some("Color.B"),
     },
@@ -158,7 +158,7 @@ const PRIORS: &[Prior] = &[
         tag: "own-fn",
         name: "abs",
         origin: Origin::Own,
-        header: "fn abs(x: int) -> int:\n    return x\n",
+        header: "fn abs(x: int) -> int {\n    return x\n}\n",
         use_line: None,
         same_type: Some("fn(x: int) -> int: x"),
     },
@@ -166,7 +166,7 @@ const PRIORS: &[Prior] = &[
         tag: "own-extern",
         name: "abs",
         origin: Origin::Own,
-        header: "extern \"libc\":\n    fn abs(x: int) -> int\n",
+        header: "extern \"libc\" {\n    fn abs(x: int) -> int\n}\n",
         use_line: None,
         same_type: Some("fn(x: int) -> int: x"),
     },
@@ -182,7 +182,7 @@ const PRIORS: &[Prior] = &[
         tag: "own-struct",
         name: "abs",
         origin: Origin::Own,
-        header: "struct abs:\n    a: int\n",
+        header: "struct abs {\n    a: int\n}\n",
         use_line: None,
         same_type: None,
     },
@@ -190,7 +190,7 @@ const PRIORS: &[Prior] = &[
         tag: "own-enum",
         name: "abs",
         origin: Origin::Own,
-        header: "enum abs:\n    A\n",
+        header: "enum abs {\n    A\n}\n",
         use_line: None,
         same_type: None,
     },
@@ -206,7 +206,7 @@ const PRIORS: &[Prior] = &[
         tag: "own-protocol",
         name: "abs",
         origin: Origin::Own,
-        header: "protocol abs:\n    fn a(self) -> int\n",
+        header: "protocol abs {\n    fn a(self) -> int\n}\n",
         use_line: None,
         same_type: None,
     },
@@ -253,21 +253,21 @@ impl Binder {
     /// of a prior that holds no value of a writable type).
     fn source(self, n: &str, same_type: Option<&str>) -> Option<String> {
         Some(match self {
-            Binder::Fn => format!("fn {n}(x: int) -> int:\n    return x\n"),
-            Binder::Extern => format!("extern \"libc\":\n    fn {n}(x: int) -> int\n"),
-            Binder::Struct => format!("struct {n}:\n    b: int\n"),
-            Binder::Enum => format!("enum {n}:\n    Z\n"),
+            Binder::Fn => format!("fn {n}(x: int) -> int {{\n    return x\n}}\n"),
+            Binder::Extern => format!("extern \"libc\" {{\n    fn {n}(x: int) -> int\n}}\n"),
+            Binder::Struct => format!("struct {n} {{\n    b: int\n}}\n"),
+            Binder::Enum => format!("enum {n} {{\n    Z\n}}\n"),
             Binder::Alias => format!("type {n} = str\n"),
-            Binder::Protocol => format!("protocol {n}:\n    fn z(self) -> int\n"),
+            Binder::Protocol => format!("protocol {n} {{\n    fn z(self) -> int\n}}\n"),
             Binder::LetSame => format!("{n} := {}\n", same_type?),
             Binder::LetOther => format!("{n} := \"s\"\n"),
-            Binder::LocalLet => format!("fn g():\n    {n} := \"s\"\n    print({n})\ng()\n"),
+            Binder::LocalLet => format!("fn g() {{\n    {n} := \"s\"\n    print({n})\n}}\ng()\n"),
             Binder::NestedFn => {
                 format!(
-                    "fn g():\n    fn {n}() -> str:\n        return \"s\"\n    print({n}())\ng()\n"
+                    "fn g() {{\n    fn {n}() -> str {{\n        return \"s\"\n    }}\n    print({n}())\n}}\ng()\n"
                 )
             }
-            Binder::Param => format!("fn g({n}: str):\n    print({n})\ng(\"s\")\n"),
+            Binder::Param => format!("fn g({n}: str) {{\n    print({n})\n}}\ng(\"s\")\n"),
         })
     }
 
@@ -330,7 +330,7 @@ fn every_redeclaration_cell_has_the_derived_answer() {
             };
             cells += 1;
             let reader = match p.use_line {
-                Some((stmt, _)) => format!("fn use_prior():\n    {stmt}\nuse_prior()\n"),
+                Some((stmt, _)) => format!("fn use_prior() {{\n    {stmt}\n}}\nuse_prior()\n"),
                 None => String::new(),
             };
             let src = format!("{}{reader}{binder}print(\"end\")\n", p.header);
@@ -358,7 +358,7 @@ fn every_redeclaration_cell_has_the_derived_answer() {
     }
     // The ticket repro: a type-only import, a read inside a fn, a later `:=` of the same name.
     std::fs::write(dir.join("lib2.chz"), "type Count = int\n").unwrap();
-    let repro = "import Count from lib2\nfn g() -> int:\n    return Count(3)\nprint(g())\nCount := fn(n: int) -> int: n * 10\n";
+    let repro = "import Count from lib2\nfn g() -> int {\n    return Count(3)\n}\nprint(g())\nCount := fn(n: int) -> int: n * 10\n";
     let (ok, text) = run(&dir, repro);
     cells += 1;
     if ok || !text.contains("type error") || !text.contains("'Count' is already imported") {
@@ -368,7 +368,10 @@ fn every_redeclaration_cell_has_the_derived_answer() {
         ));
     }
     // The prelude is no module binding: a variant import of the prelude's name shadows it.
-    let (ok, text) = run(&dir, "enum E:\n    Some\nimport Some from E\nprint(Some)\n");
+    let (ok, text) = run(
+        &dir,
+        "enum E {\n    Some\n}\nimport Some from E\nprint(Some)\n",
+    );
     cells += 1;
     if !ok || text != "Some\n" {
         wrong.push(format!("prelude cell: want `Some`, got {text:?}"));

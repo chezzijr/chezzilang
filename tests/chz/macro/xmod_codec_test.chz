@@ -9,28 +9,37 @@ import Item from std.meta
 import xmod_codec_lib
 import Schema as LibSchema from xmod_codec_lib
 
-protocol Schema:
+protocol Schema {
     @generated_by(derive_local)
     fn dump(self) -> str
+}
 
 @macro
-fn derive_local(sig: std.meta.Member, item: Item) -> std.meta.Expr:
-    match item:
-        Item.Struct(_):
+fn derive_local(sig: std.meta.Member, item: Item) -> std.meta.Expr {
+    match item {
+        Item.Struct(_) {
             return @quote: "from local"
-        Item.Enum(_):
+        }
+        Item.Enum(_) {
             return std.meta.compile_error("structs only", sig.span)
+        }
+    }
+}
 
-struct LocalOne(Schema):
+struct LocalOne(Schema) {
     id: int
+}
 
-struct DottedOne(xmod_codec_lib.Schema):
+struct DottedOne(xmod_codec_lib.Schema) {
     id: int
+}
 
-struct AliasedOne(LibSchema):
+struct AliasedOne(LibSchema) {
     id: int
+}
 
-test fn a_local_schema_does_not_steal_the_imported_trigger():
+test fn a_local_schema_does_not_steal_the_imported_trigger() {
     assert LocalOne(1).dump() == "from local"
     assert DottedOne(2).dump() == "from lib"
     assert AliasedOne(3).dump() == "from lib"
+}

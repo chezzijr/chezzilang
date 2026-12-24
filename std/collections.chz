@@ -9,12 +9,14 @@
 # `Sized` — a finite size (Python `collections.abc.Sized`). A bound needs
 # `import Sized from std.collections`. `is_empty` is a default: every sized type gets it, and
 # `Heap`/`Deque` (which listed `Sized` and used to write it) inherit it too.
-protocol Sized:
+protocol Sized {
     # Number of elements.
     fn len(self) -> int
     # True when there are no elements.
-    fn is_empty(self) -> bool:
+    fn is_empty(self) -> bool {
         return self.len() == 0
+    }
+}
 
 # `Collection[T]` — a same-element sized, iterable membership container. This is a pure bundle:
 # listing its three parts satisfies it without listing the alias. `Map[K, V]` is deliberately not
@@ -31,84 +33,103 @@ protocol Collection[T](Sized, Iterable[T], Contains[T])
 # to any T: floats, custom priorities, (priority, item) tuples — no Comparable impl required.
 #
 # COMPLEXITY: push O(log n) (sift-up), pop O(log n) (sift-down), peek/len/is_empty O(1).
-struct Heap[T](Sized, Iterable[T]):
+struct Heap[T](Sized, Iterable[T]) {
     # Backing list of heap elements.
     data: List[T]
     # Comparator: less(a, b) true means a pops before b.
     less: fn(T, T) -> bool
 
     # Insert `x`, restoring the heap invariant by sifting it up. O(log n).
-    fn push(self, x: T):
+    fn push(self, x: T) {
         self.data.push(x)
         i := self.data.len() - 1
-        while i > 0:
+        while i > 0 {
             parent := (i - 1) / 2
-            if self.less(self.data[i], self.data[parent]):
+            if self.less(self.data[i], self.data[parent]) {
                 tmp := self.data[i]
                 self.data[i] = self.data[parent]
                 self.data[parent] = tmp
                 i = parent
-            else:
+            } else {
                 break
+            }
+        }
+    }
 
     # Remove and return the extremum (`?top`), or `None` if empty. O(log n). Sift-down.
-    fn pop(self) -> T?:
+    fn pop(self) -> T? {
         n := self.data.len()
-        if n == 0:
+        if n == 0 {
             return None
+        }
         top := self.data[0]
         last := self.data[n - 1]
         _ := self.data.pop()
-        if n > 1:
+        if n > 1 {
             self.data[0] = last
             i := 0
             m := self.data.len()
-            while true:
+            while true {
                 l := 2 * i + 1
                 r := 2 * i + 2
                 best := i
-                if l < m and self.less(self.data[l], self.data[best]):
+                if l < m and self.less(self.data[l], self.data[best]) {
                     best = l
-                if r < m and self.less(self.data[r], self.data[best]):
+                }
+                if r < m and self.less(self.data[r], self.data[best]) {
                     best = r
-                if best == i:
+                }
+                if best == i {
                     break
+                }
                 tmp := self.data[i]
                 self.data[i] = self.data[best]
                 self.data[best] = tmp
                 i = best
+            }
+        }
         return ?top
+    }
 
     # The extremum without removing it (`?top`), or `None` if empty. O(1), non-mutating.
-    fn peek(self) -> T?:
-        if self.data.len() == 0:
+    fn peek(self) -> T? {
+        if self.data.len() == 0 {
             return None
+        }
         return ?self.data[0]
+    }
 
     # Number of elements. O(1).
-    fn len(self) -> int:
+    fn len(self) -> int {
         return self.data.len()
+    }
 
     # A cursor over the elements in NO particular order (Rust `BinaryHeap::iter`). Iterating does not
     # pop. It reads a snapshot taken when it is made. O(n).
-    fn iter(self) -> Iterator[T]:
+    fn iter(self) -> Iterator[T] {
         return self.data.iter()
+    }
+}
 
 # A MIN-heap of ints (smallest pops first). Ergonomic factory over the `a < b` comparator.
-fn min_heap() -> Heap[int]:
+fn min_heap() -> Heap[int] {
     return Heap([], fn(a: int, b: int) -> bool: a < b)
+}
 
 # A MAX-heap of ints (largest pops first). Ergonomic factory over the `a > b` comparator.
-fn max_heap() -> Heap[int]:
+fn max_heap() -> Heap[int] {
     return Heap([], fn(a: int, b: int) -> bool: a > b)
+}
 
 # Heapify a list into a fresh Heap using `less` (see the comparator contract above). Pushes each
 # element, so this is O(n log n), NOT the bottom-up O(n) build. `xs` is left untouched.
-fn from_list[T](xs: List[T], less: fn(T, T) -> bool) -> Heap[T]:
+fn from_list[T](xs: List[T], less: fn(T, T) -> bool) -> Heap[T] {
     h := Heap([], less)
-    for x in xs:
+    for x in xs {
         h.push(x)
+    }
     return h
+}
 
 # ============================================================================
 # Deque[T] — double-ended queue, amortized O(1) at BOTH ends (two-stack design).
@@ -121,71 +142,92 @@ fn from_list[T](xs: List[T], less: fn(T, T) -> bool) -> Heap[T]:
 # peek reads the head/tail without rebalancing, so peek is worst-case O(1).
 #
 # COMPLEXITY: push_front/push_back O(1); pop_front/pop_back amortized O(1); peek_*/len/is_empty O(1).
-struct Deque[T](Sized, Iterable[T]):
+struct Deque[T](Sized, Iterable[T]) {
     # Stack holding the front half.
     front: List[T]
     # Stack holding the back half.
     back: List[T]
 
     # Push `x` onto the front (it becomes the new head). O(1).
-    fn push_front(self, x: T):
+    fn push_front(self, x: T) {
         self.front.push(x)
+    }
 
     # Push `x` onto the back (it becomes the new tail). O(1).
-    fn push_back(self, x: T):
+    fn push_back(self, x: T) {
         self.back.push(x)
+    }
 
     # Remove and return the head (`?v`), or `None` if empty. Amortized O(1).
-    fn pop_front(self) -> T?:
-        if self.front.len() == 0:
-            while self.back.len() > 0:
-                match self.back.pop():
+    fn pop_front(self) -> T? {
+        if self.front.len() == 0 {
+            while self.back.len() > 0 {
+                match self.back.pop() {
                     ?v: self.front.push(v)
-                    None: break
+                    None { break }
+                }
+            }
+        }
         return self.front.pop()
+    }
 
     # Remove and return the tail (`?v`), or `None` if empty. Amortized O(1).
-    fn pop_back(self) -> T?:
-        if self.back.len() == 0:
-            while self.front.len() > 0:
-                match self.front.pop():
+    fn pop_back(self) -> T? {
+        if self.back.len() == 0 {
+            while self.front.len() > 0 {
+                match self.front.pop() {
                     ?v: self.back.push(v)
-                    None: break
+                    None { break }
+                }
+            }
+        }
         return self.back.pop()
+    }
 
     # The head without removing it (`?v`), or `None` if empty. O(1). When the near (`front`) stack
     # is empty the head lives at the FAR stack's index 0.
-    fn peek_front(self) -> T?:
-        if self.front.len() > 0:
+    fn peek_front(self) -> T? {
+        if self.front.len() > 0 {
             return ?self.front[self.front.len() - 1]
-        if self.back.len() > 0:
+        }
+        if self.back.len() > 0 {
             return ?self.back[0]
+        }
         return None
+    }
 
     # The tail without removing it (`?v`), or `None` if empty. O(1). When the near (`back`) stack
     # is empty the tail lives at the FAR stack's index 0.
-    fn peek_back(self) -> T?:
-        if self.back.len() > 0:
+    fn peek_back(self) -> T? {
+        if self.back.len() > 0 {
             return ?self.back[self.back.len() - 1]
-        if self.front.len() > 0:
+        }
+        if self.front.len() > 0 {
             return ?self.front[0]
+        }
         return None
+    }
 
     # Number of elements. O(1).
-    fn len(self) -> int:
+    fn len(self) -> int {
         return self.front.len() + self.back.len()
+    }
 
     # A cursor over the elements front to back (Python `deque`, Rust `VecDeque::iter`). It reads a
     # snapshot taken when it is made, so a later push or pop does not change it. O(n).
-    fn iter(self) -> Iterator[T]:
+    fn iter(self) -> Iterator[T] {
         out: List[T] = []
         i := self.front.len() - 1
-        while i >= 0:
+        while i >= 0 {
             out.push(self.front[i])
             i = i - 1
-        for x in self.back:
+        }
+        for x in self.back {
             out.push(x)
+        }
         return out.iter()
+    }
+}
 
 # NOTE: there is no `deque()` factory — a no-argument generic factory cannot bind T (it would return
 # an uninstantiable `Deque[T]` that will not unify with a `Deque[int]` annotation). Construct directly:
@@ -199,54 +241,67 @@ struct Deque[T](Sized, Iterable[T]):
 # ============================================================================
 #
 # COMPLEXITY: add/add_n/count O(1); total O(n); most_common O(n log n) (stable sort).
-struct Counter[T: Hashable](Iterable[(T, int)]):
+struct Counter[T: Hashable](Iterable[(T, int)]) {
     # Counts by element.
     data: Map[T, int]
 
     # Increment the count of `x` by 1. O(1).
-    fn add(self, x: T):
+    fn add(self, x: T) {
         self.add_n(x, 1)
+    }
 
     # Increment the count of `x` by `n` (may be negative; the entry is created if absent). O(1).
-    fn add_n(self, x: T, n: int):
-        match self.data.get(x):
-            ?c: self.data[x] = c + n
-            None: self.data[x] = n
+    fn add_n(self, x: T, n: int) {
+        match self.data.get(x) {
+            ?c { self.data[x] = c + n }
+            None { self.data[x] = n }
+        }
+    }
 
     # The count of `x`, or 0 if `x` was never added. O(1).
-    fn count(self, x: T) -> int:
-        match self.data.get(x):
-            ?c: return c
-            None: return 0
+    fn count(self, x: T) -> int {
+        match self.data.get(x) {
+            ?c { return c }
+            None { return 0 }
+        }
+    }
 
     # The sum of all counts. O(n).
-    fn total(self) -> int:
+    fn total(self) -> int {
         t := 0
-        for key in self.data.keys():
+        for key in self.data.keys() {
             t = t + self.data[key]
+        }
         return t
+    }
 
     # The top `k` (item, count) pairs by DESCENDING count. TIE-BREAK: equal counts keep INSERTION
     # ORDER (map.keys() yields insertion order AND the list sort is STABLE). `k` is clamped to
     # [0, len]: k <= 0 -> [], k >= len -> all. O(n log n).
-    fn most_common(self, k: int) -> List[(T, int)]:
+    fn most_common(self, k: int) -> List[(T, int)] {
         pairs: List[(T, int)] = []
-        for key in self.data.keys():
+        for key in self.data.keys() {
             pairs.push((key, self.data[key]))
+        }
         # Compare (don't subtract): `add_n` accepts arbitrary/negative counts, and `b.1 - a.1`
         # would trap with "integer overflow in Sub" when the two span > i64. DESCENDING by count.
         pairs.sort_by(fn(a: (T, int), b: (T, int)) -> int: if a.1 > b.1: -1 elif a.1 < b.1: 1 else: 0)
         kk := k
-        if kk < 0:
+        if kk < 0 {
             kk = 0
-        if kk > pairs.len():
+        }
+        if kk > pairs.len() {
             kk = pairs.len()
+        }
         return pairs[0..kk]
+    }
 
     # A cursor over the `(item, count)` pairs in insertion order, as a `Map[T, int]` iterates. It
     # reads a snapshot taken when it is made. O(n).
-    fn iter(self) -> Iterator[(T, int)]:
+    fn iter(self) -> Iterator[(T, int)] {
         return self.data.iter()
+    }
+}
 
 # NOTE: there is no `counter()` factory — same reason as Deque: a no-argument generic factory cannot
 # bind T. Construct directly: `c: Counter[str] = Counter({})` or `Counter[str]({})`. An unannotated
@@ -257,52 +312,63 @@ struct Counter[T: Hashable](Iterable[(T, int)]):
 
 # Leftmost index `i` in `[0, len]` such that inserting `x` at `i` keeps `xs` sorted and every element
 # before `i` is `< x` (equal elements end up to the RIGHT of `i`).
-fn bisect_left[T: Comparable](xs: List[T], x: T) -> int:
+fn bisect_left[T: Comparable](xs: List[T], x: T) -> int {
     lo := 0
     hi := xs.len()
-    while lo < hi:
+    while lo < hi {
         mid := (lo + hi) / 2
-        if xs[mid] < x:
+        if xs[mid] < x {
             lo = mid + 1
-        else:
+        } else {
             hi = mid
+        }
+    }
     return lo
+}
 
 # Rightmost index `i` in `[0, len]` such that inserting `x` at `i` keeps `xs` sorted and every element
 # before `i` is `<= x` (equal elements end up to the LEFT of `i`).
-fn bisect_right[T: Comparable](xs: List[T], x: T) -> int:
+fn bisect_right[T: Comparable](xs: List[T], x: T) -> int {
     lo := 0
     hi := xs.len()
-    while lo < hi:
+    while lo < hi {
         mid := (lo + hi) / 2
-        if x < xs[mid]:
+        if x < xs[mid] {
             hi = mid
-        else:
+        } else {
             lo = mid + 1
+        }
+    }
     return lo
+}
 
 # Alias for `bisect_right` (Python's `bisect.bisect`).
-fn bisect[T: Comparable](xs: List[T], x: T) -> int:
+fn bisect[T: Comparable](xs: List[T], x: T) -> int {
     return bisect_right(xs, x)
+}
 
 # Insert `x` into `xs` before any equal elements, keeping it sorted. O(n) grow-then-shift, same cost
 # as Python's `insort`. (`List.insert` exists and would do the same shift; the hand-rolled loop is
 # kept only because it is already here and equally O(n).)
-fn insort_left[T: Comparable](xs: List[T], x: T):
+fn insort_left[T: Comparable](xs: List[T], x: T) {
     i := bisect_left(xs, x)
     xs.push(x)
     j := xs.len() - 1
-    while j > i:
+    while j > i {
         xs[j] = xs[j - 1]
         j = j - 1
+    }
     xs[i] = x
+}
 
 # Insert `x` into `xs` after any equal elements, keeping it sorted.
-fn insort_right[T: Comparable](xs: List[T], x: T):
+fn insort_right[T: Comparable](xs: List[T], x: T) {
     i := bisect_right(xs, x)
     xs.push(x)
     j := xs.len() - 1
-    while j > i:
+    while j > i {
         xs[j] = xs[j - 1]
         j = j - 1
+    }
     xs[i] = x
+}

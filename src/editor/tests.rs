@@ -40,7 +40,9 @@ fn diag_type_error_pos() {
 /// TICKET-007 criterion 14: a near-miss `help` suggestion rides the LSP's `message` field.
 #[test]
 fn diag_help_appended_to_message() {
-    let ds = diag("struct T:\n    fn tick(self) -> int:\n        return 1\nt := T()\nt.tik()\n");
+    let ds = diag(
+        "struct T {\n    fn tick(self) -> int {\n        return 1\n    }\n}\nt := T()\nt.tik()\n",
+    );
     assert!(!ds.is_empty(), "method typo should produce a diagnostic");
     let d = &ds[0];
     assert!(d.message.contains("has no method 'tik'"), "got: {d:?}");
@@ -134,24 +136,24 @@ fn hover_local_type() {
 
 #[test]
 fn hover_for_binding_decl() {
-    // `for i in [1,2,3]:` — hovering the binding `i` at the decl site (right after `for `)
+    // `for i in [1,2,3] {` — hovering the binding `i` at the decl site (right after `for `)
     // reports its inferred element type `int`.
-    let h = hov("for i in [1,2,3]:\n    print(i)\n", 0, 4).expect("hover on for binding");
+    let h = hov("for i in [1,2,3] {\n    print(i)\n}\n", 0, 4).expect("hover on for binding");
     assert_eq!(h.display, "int");
 }
 
 #[test]
 fn hover_for_binding_body() {
     // The body use-site of the loop var still resolves (additive decl-site span must not regress).
-    let h = hov("for i in [1,2,3]:\n    print(i)\n", 1, 10).expect("hover on for body use");
+    let h = hov("for i in [1,2,3] {\n    print(i)\n}\n", 1, 10).expect("hover on for body use");
     assert_eq!(h.display, "int");
 }
 
 #[test]
 fn hover_prints_carrier_sugar() {
     // A hover reads the one type renderer, so it shows the sugar the user writes.
-    let h =
-        hov("fn f(x: Map[str, int!str]):\n    print(x)\n", 1, 10).expect("hover on param body use");
+    let h = hov("fn f(x: Map[str, int!str]) {\n    print(x)\n}\n", 1, 10)
+        .expect("hover on param body use");
     assert_eq!(h.display, "Map[str, int!str]");
 }
 
@@ -181,7 +183,7 @@ fn hover_typed_empty_decl_and_use_show_the_annotation() {
     // TICKET-238: a binding's type is known on its own statement, so the decl-site hover and a
     // use before any `push` both show it. The three `hover_refined_empty_*` tests were deleted:
     // their subject was a later `b.push(0)` refining `b := []`, which is now an error.
-    let src = "fn main():\n b: List[int] = []\n print(b)\n b.push(0)\nmain()\n";
+    let src = "fn main() {\n b: List[int] = []\n print(b)\n b.push(0)\n}\nmain()\n";
     let h = hov(src, 1, 1).expect("hover on empty-list decl");
     assert_eq!(h.display, "List[int]");
     let h = hov(src, 2, 7).expect("hover on a use of b before its first push");
@@ -191,16 +193,15 @@ fn hover_typed_empty_decl_and_use_show_the_annotation() {
 #[test]
 fn hover_match_variant_bind() {
     // The `n` binding inside a variant pattern `Col.Val(n)` reports the payload type.
-    let src =
-        "enum Col:\n    Val(int)\n\nc := Col.Val(3)\nmatch c:\n    Col.Val(n):\n        print(n)\n";
-    let h = hov(src, 5, 12).expect("hover on match variant bind");
+    let src = "enum Col {\n    Val(int)\n}\n\nc := Col.Val(3)\nmatch c {\n    Col.Val(n) {\n        print(n)\n    }\n}\n";
+    let h = hov(src, 6, 12).expect("hover on match variant bind");
     assert_eq!(h.display, "int");
 }
 
 #[test]
 fn hover_match_tuple_bind() {
     // The `a` binding inside a tuple pattern `(a, b)` reports its element type.
-    let src = "p := (1, 2)\nmatch p:\n    (a, b):\n        print(a)\n";
+    let src = "p := (1, 2)\nmatch p {\n    (a, b) {\n        print(a)\n    }\n}\n";
     let h = hov(src, 2, 5).expect("hover on match tuple bind");
     assert_eq!(h.display, "int");
 }
@@ -208,14 +209,14 @@ fn hover_match_tuple_bind() {
 #[test]
 fn hover_fn_param_type() {
     // The use of param `a` inside the body reports the declared param type `str`.
-    let h = hov("fn f(a: str):\n    a\n", 1, 4).expect("hover on param use");
+    let h = hov("fn f(a: str) {\n    a\n}\n", 1, 4).expect("hover on param use");
     assert_eq!(h.display, "str");
 }
 
 #[test]
 fn hover_fn_name() {
     // A bare use of a function name reports its function type.
-    let h = hov("fn f(a: int) -> int:\n    return a\nf\n", 2, 0).expect("hover on fn name");
+    let h = hov("fn f(a: int) -> int {\n    return a\n}\nf\n", 3, 0).expect("hover on fn name");
     assert_eq!(h.display, "fn(a: int) -> int");
 }
 
@@ -236,23 +237,31 @@ fn hover_type_alias_transparent() {
 #[test]
 fn hover_param_type_token() {
     // The `int` param-type token (line0 col8) hovers to `int`.
-    let h = hov("fn f(a: int) -> int:\n    return a\nprint(f(1))\n", 0, 8)
-        .expect("hover on param type token");
+    let h = hov(
+        "fn f(a: int) -> int {\n    return a\n}\nprint(f(1))\n",
+        0,
+        8,
+    )
+    .expect("hover on param type token");
     assert_eq!(h.display, "int");
 }
 
 #[test]
 fn hover_return_type_token() {
     // The return-type `int` token (line0 col16) hovers to `int`.
-    let h = hov("fn f(a: int) -> int:\n    return a\nprint(f(1))\n", 0, 16)
-        .expect("hover on return type token");
+    let h = hov(
+        "fn f(a: int) -> int {\n    return a\n}\nprint(f(1))\n",
+        0,
+        16,
+    )
+    .expect("hover on return type token");
     assert_eq!(h.display, "int");
 }
 
 #[test]
 fn hover_field_type_token() {
     // The struct field-type `int` token (line1 col7) hovers to `int`.
-    let h = hov("struct S:\n    x: int\ns := S(1)\nprint(s.x)\n", 1, 7)
+    let h = hov("struct S {\n    x: int\n}\ns := S(1)\nprint(s.x)\n", 1, 7)
         .expect("hover on field type token");
     assert_eq!(h.display, "int");
 }
@@ -261,8 +270,8 @@ fn hover_field_type_token() {
 fn hover_struct_name_type_token() {
     // The `P` param-type token (line2 col8) hovers to the struct `P`.
     let h = hov(
-        "struct P:\n    v: int\nfn g(p: P):\n    print(p.v)\ng(P(1))\n",
-        2,
+        "struct P {\n    v: int\n}\nfn g(p: P) {\n    print(p.v)\n}\ng(P(1))\n",
+        3,
         8,
     )
     .expect("hover on struct-name type token");
@@ -280,8 +289,12 @@ fn hover_generic_inner_type_token() {
 #[test]
 fn hover_generic_fn_param_type_no_latch() {
     // The param-type `T` (line0 col11) must show `T` (Ty::Param), not `?` (prepass-latch guard).
-    let h = hov("fn f[T](x: T) -> T:\n    return x\nprint(f(1))\n", 0, 11)
-        .expect("hover on generic fn param type token");
+    let h = hov(
+        "fn f[T](x: T) -> T {\n    return x\n}\nprint(f(1))\n",
+        0,
+        11,
+    )
+    .expect("hover on generic fn param type token");
     assert_eq!(h.display, "T");
 }
 
@@ -290,7 +303,7 @@ fn hover_native_type_import_shows_doc() {
     // A per-name import of a native/reserved TYPE (`import Shared from std.concurrency`) must
     // show its builtin blurb on the IMPORT-LINE token — not "No information available". `Shared`
     // is at line0 col7. (The annotation use `Shared[int]` already worked via builtin_type_doc.)
-    let src = "import Shared from std.concurrency\nfn main():\n    s: Shared[int] = Shared(0)\n    print(s.get())\n";
+    let src = "import Shared from std.concurrency\nfn main() {\n    s: Shared[int] = Shared(0)\n    print(s.get())\n}\n";
     let h = hov(src, 0, 7).expect("hover on native-type import token");
     assert!(h.display.contains("Shared"), "display: {:?}", h.display);
     assert!(
@@ -307,7 +320,7 @@ fn hover_timer_import_shows_func_doc() {
     // `timer` is an ordinary std.time FUNCTION (`timer(ms) -> Channel[bool]`); its import-line token
     // (`import timer from std.time`, `timer` at line0 col7) shows the `#` comment above its decl in
     // `std/time.chz` — the one owner of the text.
-    let src = "import timer from std.time\nfn main():\n    t := timer(10)\n    print(1)\n";
+    let src = "import timer from std.time\nfn main() {\n    t := timer(10)\n    print(1)\n}\n";
     let h = hov(src, 0, 7).expect("hover on timer import token");
     assert_eq!(
         h.doc.as_deref(),
@@ -322,8 +335,8 @@ fn hover_generic_param_shadowing_decl_no_doc_leak() {
     // an unrelated entity — so its annotation-token hover must NOT borrow the decl's docstring
     // (the name_docs fallback is keyed by bare name). `v: Item` is at line3 col20; the param
     // `Item` shadows the documented `struct Item`.
-    let src = "# an item\nstruct Item:\n    x: int\nfn process[Item](v: Item) -> Item:\n    return v\nprint(1)\n";
-    let h = hov(src, 3, 20).expect("hover on shadowing param type token");
+    let src = "# an item\nstruct Item {\n    x: int\n}\nfn process[Item](v: Item) -> Item {\n    return v\n}\nprint(1)\n";
+    let h = hov(src, 4, 20).expect("hover on shadowing param type token");
     assert_eq!(h.display, "Item");
     assert_eq!(
         h.doc, None,
@@ -341,7 +354,7 @@ fn hover_type_kind_is_type() {
 #[test]
 fn hover_fn_shows_doc() {
     // A `#` comment immediately above a `fn` becomes its doc, surfaced on hover of the fn's use.
-    let h = hov("# greet the world\nfn f():\n    1\nf\n", 3, 0).expect("hover on fn use");
+    let h = hov("# greet the world\nfn f() {\n    1\n}\nf\n", 4, 0).expect("hover on fn use");
     assert_eq!(h.display, "fn() -> None");
     assert_eq!(h.doc.as_deref(), Some("greet the world"));
 }
@@ -349,29 +362,31 @@ fn hover_fn_shows_doc() {
 #[test]
 fn hover_doc_multiline_joins() {
     // Stacked `#` lines (no gap) join with a newline.
-    let h = hov("# line one\n# line two\nfn f():\n    1\nf\n", 4, 0).expect("hover on fn use");
+    let h = hov("# line one\n# line two\nfn f() {\n    1\n}\nf\n", 5, 0).expect("hover on fn use");
     assert_eq!(h.doc.as_deref(), Some("line one\nline two"));
 }
 
 #[test]
 fn hover_doc_blank_line_detaches() {
     // A blank line between two comment blocks detaches the earlier one.
-    let h = hov("# detached\n\n# attached\nfn f():\n    1\nf\n", 5, 0).expect("hover on fn use");
+    let h =
+        hov("# detached\n\n# attached\nfn f() {\n    1\n}\nf\n", 6, 0).expect("hover on fn use");
     assert_eq!(h.doc.as_deref(), Some("attached"));
 }
 
 #[test]
 fn hover_doc_on_struct() {
     // Doc on a struct surfaces when hovering the struct constructor.
-    let h = hov("# a 2D point\nstruct P:\n    x: int\nP(1)\n", 3, 0).expect("hover on struct ctor");
+    let h =
+        hov("# a 2D point\nstruct P {\n    x: int\n}\nP(1)\n", 4, 0).expect("hover on struct ctor");
     assert_eq!(h.doc.as_deref(), Some("a 2D point"));
 }
 
 #[test]
 fn hover_doc_on_method() {
     // Doc on a method surfaces when hovering the method call.
-    let src = "struct C:\n    # double it\n    fn dbl(self) -> int:\n        return 2\nc := C()\nc.dbl()\n";
-    let h = hov(src, 5, 2).expect("hover on method call");
+    let src = "struct C {\n    # double it\n    fn dbl(self) -> int {\n        return 2\n    }\n}\nc := C()\nc.dbl()\n";
+    let h = hov(src, 7, 2).expect("hover on method call");
     assert_eq!(h.doc.as_deref(), Some("double it"));
 }
 
@@ -394,7 +409,7 @@ fn hover_inline_trailing_comment_not_doc() {
 fn hover_local_shadowing_documented_global_has_no_doc() {
     // A param/local that shadows a documented top-level name must NOT borrow the global's doc
     // (`name_docs` is keyed by bare name). Repro from the adversarial review.
-    let src = "# the seed value\nseed := 42\nfn f(seed: int) -> int:\n    return seed\n";
+    let src = "# the seed value\nseed := 42\nfn f(seed: int) -> int {\n    return seed\n}\n";
     // The param USE inside the body resolves to the local `seed` (scope 1) → no doc.
     let use_h = hov(src, 3, 11).expect("hover on param use");
     assert_eq!(use_h.kind, crate::checker::HoverKind::Local);
@@ -423,8 +438,8 @@ fn hover_on_the_erroneous_symbol_shows_unknown() {
 fn hover_field_access() {
     // Hovering the field name `x` in `p.x` reports the field's type (`int`) and `Field` kind.
     // The Field node anchors recording on the field-name span, not the receiver's start span.
-    let src = "struct P:\n    x: int\np := P(1)\np.x\n";
-    let h = hov(src, 3, 2).expect("hover on field name");
+    let src = "struct P {\n    x: int\n}\np := P(1)\np.x\n";
+    let h = hov(src, 4, 2).expect("hover on field name");
     assert_eq!(h.display, "int");
     assert_eq!(h.kind, crate::checker::HoverKind::Field);
 }
@@ -451,8 +466,8 @@ fn utf16_to_char_col_clamps_mid_surrogate() {
 #[test]
 fn hover_free_fn_callee() {
     // Hovering the CALLEE `inc` of a call `inc(3)` reports the function's signature.
-    let src = "fn inc(x: int) -> int:\n    return x + 1\ninc(3)\n";
-    let h = hov(src, 2, 0).expect("hover on free-fn callee");
+    let src = "fn inc(x: int) -> int {\n    return x + 1\n}\ninc(3)\n";
+    let h = hov(src, 3, 0).expect("hover on free-fn callee");
     assert_eq!(h.display, "fn(x: int) -> int");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
@@ -460,8 +475,8 @@ fn hover_free_fn_callee() {
 #[test]
 fn hover_struct_ctor_callee() {
     // Hovering the ctor callee `Vec2` of `Vec2(1, 2)` reports a fn from fields to the struct.
-    let src = "struct Vec2:\n    x: int\n    y: int\nVec2(1, 2)\n";
-    let h = hov(src, 3, 0).expect("hover on struct-ctor callee");
+    let src = "struct Vec2 {\n    x: int\n    y: int\n}\nVec2(1, 2)\n";
+    let h = hov(src, 4, 0).expect("hover on struct-ctor callee");
     assert_eq!(h.display, "fn(x: int, y: int) -> Vec2");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
@@ -469,8 +484,8 @@ fn hover_struct_ctor_callee() {
 #[test]
 fn hover_generic_fn_callee() {
     // A generic fn callee reports its DECLARED signature with the type parameters intact.
-    let src = "import Arithmetic from std.ops\nfn combine[T: Arithmetic](a: T, b: T) -> T:\n    return a + b\ncombine(1, 2)\n";
-    let h = hov(src, 3, 0).expect("hover on generic-fn callee");
+    let src = "import Arithmetic from std.ops\nfn combine[T: Arithmetic](a: T, b: T) -> T {\n    return a + b\n}\ncombine(1, 2)\n";
+    let h = hov(src, 4, 0).expect("hover on generic-fn callee");
     assert_eq!(h.display, "fn(a: T, b: T) -> T");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
@@ -521,8 +536,8 @@ fn hover_stdlib_module_fn() {
 #[test]
 fn hover_method_callee() {
     // Hovering a method name in `c.foo(2)` reports the method's CALL signature (receiver stripped).
-    let src = "struct C:\n    n: int\n    fn foo(self, n: int) -> int:\n        return n\nc := C(1)\nc.foo(2)\n";
-    let h = hov(src, 5, 2).expect("hover on method callee");
+    let src = "struct C {\n    n: int\n    fn foo(self, n: int) -> int {\n        return n\n    }\n}\nc := C(1)\nc.foo(2)\n";
+    let h = hov(src, 7, 2).expect("hover on method callee");
     assert_eq!(h.display, "fn(n: int) -> int");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
@@ -530,8 +545,8 @@ fn hover_method_callee() {
 #[test]
 fn hover_enum_variant_callee() {
     // Hovering the variant-name `Val` of `Col.Val(3)` reports the variant's ctor signature.
-    let src = "enum Col:\n    Red\n    Val(int)\nCol.Val(3)\n";
-    let h = hov(src, 3, 4).expect("hover on enum-variant callee");
+    let src = "enum Col {\n    Red\n    Val(int)\n}\nCol.Val(3)\n";
+    let h = hov(src, 4, 4).expect("hover on enum-variant callee");
     assert_eq!(h.display, "fn(int) -> Col");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
@@ -540,7 +555,7 @@ fn hover_enum_variant_callee() {
 fn hover_enum_variant_decl_name() {
     // Hovering the variant-name `Val` AT ITS DECLARATION (line 2, col 4) reports the variant's
     // ctor signature, matching the use-site hover (`fn(int) -> Col`).
-    let src = "enum Col:\n    Red\n    Val(int)\nCol.Val(3)\n";
+    let src = "enum Col {\n    Red\n    Val(int)\n}\nCol.Val(3)\n";
     let h = hov(src, 2, 4).expect("hover on enum-variant decl name");
     assert_eq!(h.display, "fn(int) -> Col");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
@@ -550,7 +565,7 @@ fn hover_enum_variant_decl_name() {
 fn hover_generic_enum_variant_decl_name() {
     // LATCH/shape guard: a generic enum's variant decl preserves the enum's `Ty::Param` shape —
     // `Full(T)` Displays "fn(T) -> Box[T]" (T not `?`/Unknown). `Full` token starts at line 1 col 4.
-    let src = "enum Box[T]:\n    Full(T)\n    Empty\nx := Box[int].Full(3)\n";
+    let src = "enum Box[T] {\n    Full(T)\n    Empty\n}\nx := Box[int].Full(3)\n";
     let h = hov(src, 1, 4).expect("hover on generic enum-variant decl name");
     assert_eq!(h.display, "fn(T) -> Box[T]");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
@@ -560,7 +575,7 @@ fn hover_generic_enum_variant_decl_name() {
 fn hover_nullary_enum_variant_decl_name() {
     // A no-payload variant decl `Red` (line 1, col 4) Displays "fn() -> Col" — the nullary
     // convention locked by hover_enum_variant_callee.
-    let src = "enum Col:\n    Red\n    Val(int)\nCol.Val(3)\n";
+    let src = "enum Col {\n    Red\n    Val(int)\n}\nCol.Val(3)\n";
     let h = hov(src, 1, 4).expect("hover on nullary enum-variant decl name");
     assert_eq!(h.display, "fn() -> Col");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
@@ -569,17 +584,16 @@ fn hover_nullary_enum_variant_decl_name() {
 #[test]
 fn hover_enum_variant_receiver() {
     // Hovering the receiver `Col` of `Col.Val(3)` reports the enum type.
-    let src = "enum Col:\n    Red\n    Val(int)\nCol.Val(3)\n";
-    let h = hov(src, 3, 0).expect("hover on enum-variant receiver");
+    let src = "enum Col {\n    Red\n    Val(int)\n}\nCol.Val(3)\n";
+    let h = hov(src, 4, 0).expect("hover on enum-variant receiver");
     assert_eq!(h.display, "Col");
 }
 
 #[test]
 fn hover_static_method_callee() {
     // Hovering the static-method name `default` of `Foo.default()` reports its call signature.
-    let src =
-        "struct Foo:\n    x: int\n    fn default() -> Foo:\n        return Foo(0)\nFoo.default()\n";
-    let h = hov(src, 4, 4).expect("hover on static-method callee");
+    let src = "struct Foo {\n    x: int\n    fn default() -> Foo {\n        return Foo(0)\n    }\n}\nFoo.default()\n";
+    let h = hov(src, 6, 4).expect("hover on static-method callee");
     assert_eq!(h.display, "fn() -> Foo");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
@@ -595,9 +609,8 @@ fn hover_builtin_static_method_shows_its_decl() {
 #[test]
 fn hover_static_method_receiver() {
     // Hovering the receiver `Foo` of `Foo.default()` reports the struct type.
-    let src =
-        "struct Foo:\n    x: int\n    fn default() -> Foo:\n        return Foo(0)\nFoo.default()\n";
-    let h = hov(src, 4, 0).expect("hover on static-method receiver");
+    let src = "struct Foo {\n    x: int\n    fn default() -> Foo {\n        return Foo(0)\n    }\n}\nFoo.default()\n";
+    let h = hov(src, 6, 0).expect("hover on static-method receiver");
     assert_eq!(h.display, "Foo");
 }
 
@@ -614,7 +627,7 @@ fn hover_builtin_callee_chr() {
 #[test]
 fn hover_fn_param_decl() {
     // Hovering the param `a` at its DECL site in the signature reports its declared type.
-    let h = hov("fn f(a: str):\n    a\n", 0, 5).expect("hover on fn param decl");
+    let h = hov("fn f(a: str) {\n    a\n}\n", 0, 5).expect("hover on fn param decl");
     assert_eq!(h.display, "str");
     assert_eq!(h.kind, crate::checker::HoverKind::Param);
 }
@@ -622,7 +635,7 @@ fn hover_fn_param_decl() {
 #[test]
 fn hover_method_param_decl() {
     // The same check_fn_body record also covers METHOD param decls.
-    let src = "struct C:\n    n: int\n    fn foo(self, n: int) -> int:\n        return n\nc := C(1)\nc.foo(2)\n";
+    let src = "struct C {\n    n: int\n    fn foo(self, n: int) -> int {\n        return n\n    }\n}\nc := C(1)\nc.foo(2)\n";
     let h = hov(src, 2, 17).expect("hover on method param decl");
     assert_eq!(h.display, "int");
     assert_eq!(h.kind, crate::checker::HoverKind::Param);
@@ -642,10 +655,9 @@ fn hover_unannotated_closure_param_decl_in_generic_arg() {
     // An UNANNOTATED closure param passed to a generic fn: its decl-site hover must report the
     // INFERRED type (`int`), not the `?` the generic-arg unification prepass forces. Regression
     // guard for the prepass first-hit-wins latch (the record is gated on `!generic_arg_prepass`).
-    let src =
-        "fn apply[T](x: T, g: fn(T) -> T) -> T:\n    return g(x)\nprint(apply(1, fn(a): a + 1))\n";
+    let src = "fn apply[T](x: T, g: fn(T) -> T) -> T {\n    return g(x)\n}\nprint(apply(1, fn(a): a + 1))\n";
     // line 2: `print(apply(1, fn(a): a + 1))` — the closure param `a` is at char 18.
-    let h = hov(src, 2, 18).expect("hover on unannotated closure param decl");
+    let h = hov(src, 3, 18).expect("hover on unannotated closure param decl");
     assert_eq!(h.display, "int");
     assert_eq!(h.kind, crate::checker::HoverKind::Param);
 }
@@ -653,7 +665,8 @@ fn hover_unannotated_closure_param_decl_in_generic_arg() {
 #[test]
 fn hover_struct_field_decl() {
     // Hovering the field `x` at its DECL site reports its declared type.
-    let h = hov("struct P:\n    x: int\np := P(1)\n", 1, 4).expect("hover on struct field decl");
+    let h =
+        hov("struct P {\n    x: int\n}\np := P(1)\n", 1, 4).expect("hover on struct field decl");
     assert_eq!(h.display, "int");
     assert_eq!(h.kind, crate::checker::HoverKind::Field);
 }
@@ -700,22 +713,22 @@ fn comp(src: &str, line: u32, ch: u32) -> Vec<String> {
 
 #[test]
 fn completion_struct_members() {
-    let src = "struct P:\n    x: int\n    y: str\n    fn sum(self) -> int:\n        return self.x\np := P(1, \"a\")\np.\n";
-    let names = comp(src, 6, 2);
+    let src = "struct P {\n    x: int\n    y: str\n    fn sum(self) -> int {\n        return self.x\n    }\n}\np := P(1, \"a\")\np.\n";
+    let names = comp(src, 8, 2);
     assert_eq!(names, ["sum", "x", "y"], "sorted field + method labels");
 }
 
 #[test]
 fn completion_enum_variants_and_methods() {
-    let src = "enum Col:\n    Red\n    Blue\n    fn label(self) -> str:\n        return \"c\"\nc := Col.Red\nc.\n";
-    assert_eq!(comp(src, 6, 2), ["label"], "a value has no variants");
+    let src = "enum Col {\n    Red\n    Blue\n    fn label(self) -> str {\n        return \"c\"\n    }\n}\nc := Col.Red\nc.\n";
+    assert_eq!(comp(src, 8, 2), ["label"], "a value has no variants");
     let src = src.replace("\nc.\n", "\nCol.\n");
-    assert_eq!(comp(&src, 6, 4), ["Blue", "Red", "label"]);
+    assert_eq!(comp(&src, 8, 4), ["Blue", "Red", "label"]);
 }
 
 #[test]
 fn completion_module_members() {
-    let src = "import std.math\nfn f():\n    math.\n";
+    let src = "import std.math\nfn f() {\n    math.\n}\n";
     let names = comp(src, 2, 9);
     assert!(names.contains(&"sqrt".to_string()), "got: {names:?}");
     assert!(names.contains(&"gcd".to_string()), "got: {names:?}");
@@ -768,14 +781,14 @@ fn completion_static_methods_are_listed_on_the_type_only() {
             .map(|m| m.kind)
     };
     let made = Some(crate::checker::MemberKind::Static);
-    let user = "struct P:\n    x: int\n    fn make() -> P:\n        return P(1)\n";
-    let shape = "enum E:\n    A\n    fn make() -> E:\n        return E.A\n";
+    let user = "struct P {\n    x: int\n    fn make() -> P {\n        return P(1)\n    }\n}\n";
+    let shape = "enum E {\n    A\n    fn make() -> E {\n        return E.A\n    }\n}\n";
     assert_eq!(statics("xs := [1]\nxs.\n", 1, "from_iter"), None);
     assert_eq!(statics("a := List[int].\n", 0, "from_iter"), made);
-    assert_eq!(statics(&format!("{user}p := P(1)\np.\n"), 5, "make"), None);
-    assert_eq!(statics(&format!("{user}a := P.\n"), 4, "make"), made);
-    assert_eq!(statics(&format!("{shape}e := E.A\ne.\n"), 5, "make"), None);
-    assert_eq!(statics(&format!("{shape}a := E.\n"), 4, "make"), made);
+    assert_eq!(statics(&format!("{user}p := P(1)\np.\n"), 7, "make"), None);
+    assert_eq!(statics(&format!("{user}a := P.\n"), 6, "make"), made);
+    assert_eq!(statics(&format!("{shape}e := E.A\ne.\n"), 7, "make"), None);
+    assert_eq!(statics(&format!("{shape}a := E.\n"), 6, "make"), made);
 }
 
 #[test]
@@ -783,10 +796,11 @@ fn completion_hides_the_methods_that_hold_schema_defaults() {
     for (receiver, offered) in [("User(1)", "write"), ("User", "read")] {
         let src = format!(
             "import Schema, Decoder, Encoder from std.codec\n\
-             struct User(Schema):\n    id: int = 1\na := {receiver}.\n"
+             struct User(Schema) {{\n    id: int = 1\n}}\n\
+             a := {receiver}.\n"
         );
         let ch = format!("a := {receiver}.").len() as u32;
-        let items = completion(Path::new("/nonexistent/chezzi_editor/buf.chz"), &src, 3, ch);
+        let items = completion(Path::new("/nonexistent/chezzi_editor/buf.chz"), &src, 4, ch);
         let names: Vec<&str> = items.iter().map(|m| m.name.as_str()).collect();
         assert!(names.contains(&offered), "{receiver}: {names:?}");
         assert!(!names.iter().any(|n| n.contains('$')), "{names:?}");
@@ -802,8 +816,8 @@ fn completion_none_outside_member_context() {
 #[test]
 fn completion_after_call_and_index_receivers() {
     // A call receiver: the members of the call's RESULT type (`List[int]`).
-    let src = "fn f() -> List[int]:\n    return [1]\nf().\n";
-    let names = comp(src, 2, 4);
+    let src = "fn f() -> List[int] {\n    return [1]\n}\nf().\n";
+    let names = comp(src, 3, 4);
     assert!(names.contains(&"push".to_string()), "got: {names:?}");
 
     // An index receiver.
@@ -823,15 +837,15 @@ fn completion_after_call_and_index_receivers() {
     assert!(names.contains(&"upper".to_string()), "got: {names:?}");
 
     // A `)` inside a string argument is not a closer.
-    let src = "fn f(s: str) -> List[int]:\n    return [1]\nf(\")\").\n";
-    let names = comp(src, 2, 7);
+    let src = "fn f(s: str) -> List[int] {\n    return [1]\n}\nf(\")\").\n";
+    let names = comp(src, 3, 7);
     assert!(names.contains(&"push".to_string()), "got: {names:?}");
 }
 
 #[test]
 fn completion_self_members_inside_a_method() {
-    let src = "struct Cfg:\n    name: str\nstruct App:\n    cfg: Cfg\n    fn go(self) -> str:\n        return self.cfg.\n";
-    let names = comp(src, 5, 24);
+    let src = "struct Cfg {\n    name: str\n}\nstruct App {\n    cfg: Cfg\n    fn go(self) -> str {\n        return self.cfg.\n    }\n}\n";
+    let names = comp(src, 6, 24);
     assert_eq!(names, ["name"]);
 }
 
@@ -839,51 +853,63 @@ fn completion_self_members_inside_a_method() {
 const MEMBER_GRID: &str = r#"import std.math
 import util
 
-struct P:
+struct P {
     x: int
 
-    fn mag(self) -> int:
+    fn mag(self) -> int {
         return self.x
+    }
 
-    fn next(self) -> P:
+    fn next(self) -> P {
         return self
+    }
 
-    fn maybe(self) -> P?:
+    fn maybe(self) -> P? {
         return ?self
+    }
 
-    fn load(self) -> P!:
+    fn load(self) -> P! {
         return ?self
+    }
 
-    fn make() -> P:
+    fn make() -> P {
         return P(1)
+    }
+}
 
-protocol Draw:
+protocol Draw {
     fn draw(self) -> int
     fn blank() -> int
-    fn twice(self) -> int:
+    fn twice(self) -> int {
         return self.draw() * 2
+    }
+}
 
-struct Dot(Draw):
+struct Dot(Draw) {
     y: int
 
-    fn draw(self) -> int:
+    fn draw(self) -> int {
         return 1
+    }
 
-    fn blank() -> int:
+    fn blank() -> int {
         return 0
+    }
+}
 
-fn on_param[T: Draw](v: T, d: util.Shown):
-    pass
+fn on_param[T: Draw](v: T, d: util.Shown) {
 @T
 
-enum Shape:
+enum Shape {
     Circle(int)
     Square(int)
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return 1
+    }
+}
 
-fn main() -> int!:
+fn main() -> int! {
     p := P(1)
     opt := ?p
     s := Shape.Circle(1)
@@ -892,22 +918,30 @@ fn main() -> int!:
 @
     print(p, opt, s, xs, m)
     return ?0
+}
 
-struct Later:
+struct Later {
     late: int
+}
 "#;
 
 /// The completions at the `|` of `stmt` in the [`MEMBER_GRID`] buffer, below the lines of `head`.
 fn name_grid(dir: &Path, head: &str, stmt: &str) -> Vec<Completion> {
     // `^` puts the statement into the function with a type parameter, not into `main`.
     let (in_param, in_main) = match stmt.strip_prefix('^') {
-        Some(s) => (s, "    pass"),
+        Some(s) => (s, ""),
         None => ("", stmt),
+    };
+    // One with no indent goes below that function.
+    let in_param = if in_param.starts_with(' ') {
+        format!("{in_param}\n}}")
+    } else {
+        format!("}}\n{in_param}")
     };
     let src = format!("{head}{MEMBER_GRID}")
         .replace("@T", "\0")
         .replace('@', in_main)
-        .replace('\0', in_param);
+        .replace('\0', &in_param);
     // The last `|`: an earlier one is an or-pattern's.
     let at = src.rfind('|').expect("a cursor");
     let line = src[..at].matches('\n').count() as u32;
@@ -935,7 +969,7 @@ fn member_grid_dir(name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("util.chz"),
-        "struct Config:\n    port: int\n    fn new() -> Config:\n        return Config(1)\nfn helper() -> int:\n    return 1\nprotocol Shown:\n    fn show(self) -> int\n",
+        "struct Config {\n    port: int\n    fn new() -> Config {\n        return Config(1)\n    }\n}\nfn helper() -> int {\n    return 1\n}\nprotocol Shown {\n    fn show(self) -> int\n}\n",
     )
     .unwrap();
     dir
@@ -985,15 +1019,15 @@ fn completion_member_grid() {
         "    a := [@]",
         "    a := [@",
         "    a := 1 + @",
-        "    if @:\n        pass",
+        "    if @ {}",
         "    if @",
         "    while @",
         "    match @",
-        "    for q in @:\n        pass",
+        "    for q in @ {}",
         "    for q in @",
         "    for q in xs: print(@)",
         "    for q in xs: print(@",
-        "    match s:\n        Shape.Circle(r): print(@)\n        Shape.Square(n): print(n)",
+        "    match s {\n        Shape.Circle(r): print(@)\n        Shape.Square(n): print(n)\n    }",
         "    a := xs.map(fn(q: int) -> int: @)",
         "    a := xs.map(fn(q: int) -> int: @",
         "    print(\n        1,\n        @\n    )",
@@ -1006,7 +1040,7 @@ fn completion_member_grid() {
         "    assert @",
         "    a, b := 1, @",
         "    a := 1\n    a += @",
-        "    if true:\n        pass\n    elif @",
+        "    if true {}\n    elif @",
         "    if true: @",
         "    a := ?@",
         "    a := if @",
@@ -1029,6 +1063,12 @@ fn completion_member_grid() {
             if ["    spawn @", "    defer @"].contains(&ctx) && recv.ends_with('?') {
                 continue;
             }
+            // `spawn {` opens a block, so a map literal there needs its parentheses.
+            let recv = if ["    spawn @", "    defer @"].contains(&ctx) && recv.starts_with('{') {
+                format!("({recv})")
+            } else {
+                recv.to_string()
+            };
             let names = member_grid(&dir, &ctx.replace('@', &format!("{recv}.|")));
             let has = |n: &str| names.iter().any(|x| x == n);
             if !has(offered) || has(hidden) {
@@ -1054,20 +1094,23 @@ fn completion_members_by_position() {
         ("    for q in [p]: print(q.|)", "mag"),
         ("    a := [q.| for q in [p]]", "mag"),
         (
-            "    match opt:\n        ?q: print(q.|)\n        None: pass",
+            "    match opt {\n        ?q: print(q.|)\n        None {}\n    }",
             "mag",
         ),
-        ("    match s:\n        Shape.|", "Circle"),
+        ("    match s {\n        Shape.|\n    }", "Circle"),
         (
-            "    match s:\n        Shape.Circle(r): pass\n        Shape.S|",
+            "    match s {\n        Shape.Circle(r) {}\n        Shape.S|\n    }",
             "Square",
         ),
-        ("    match s:\n        Shape.|(r): pass", "Circle"),
+        ("    match s {\n        Shape.|(r) {}\n    }", "Circle"),
         ("    c: util.|", "Config"),
         ("    c: util.| = 1", "Config"),
         ("    c: List[util.|]", "Config"),
         ("    fn g(c: util.|", "Config"),
-        ("    fn g(c: util.|) -> int:\n        return 1", "Config"),
+        (
+            "    fn g(c: util.|) -> int {\n        return 1\n    }",
+            "Config",
+        ),
         ("    p.|= 3", "x"),
         ("    p.m|ag()", "mag"),
         ("    p.|()", "mag"),
@@ -1078,10 +1121,13 @@ fn completion_members_by_position() {
         ("    a := p.next(\n    ).|", "mag"),
         ("    a := p.maybe()\n        ?.|", "mag"),
         (
-            "    match s:\n        Shape.Circle(_) | Shape.|: pass",
+            "    match s {\n        Shape.Circle(_) | Shape.| {}\n    }",
             "Square",
         ),
-        ("    match s:\n        Shape.Circle(_) | Shape.|", "Square"),
+        (
+            "    match s {\n        Shape.Circle(_) | Shape.|\n    }",
+            "Square",
+        ),
         ("    print(\"\"\"\n{p.|}\"\"\")", "mag"),
         ("    nope(a=p.|)", "mag"),
         ("    nope(p.|)", "mag"),
@@ -1091,14 +1137,11 @@ fn completion_members_by_position() {
         ("^    print(d.|)", "show"),
         ("^type Z = util.|", "Config"),
         // A later line is broken, and the cursor's line is a complete block header.
-        ("    if p.|x > 0:\n        pass\n    zz := )", "mag"),
-        ("    while p.|x > 0:\n        pass\n    zz := )", "mag"),
-        ("    for q in p.|:\n        pass\n    zz := )", "mag"),
-        ("    match p.|x:\n        _: pass\n    zz := )", "mag"),
-        (
-            "    fn g(c: util.|Config):\n        pass\n    zz := )",
-            "Config",
-        ),
+        ("    if p.|x > 0 {}\n    zz := )", "mag"),
+        ("    while p.|x > 0 {}\n    zz := )", "mag"),
+        ("    for q in p.| {}\n    zz := )", "mag"),
+        ("    match p.|x {\n        _ {}\n    }\n    zz := )", "mag"),
+        ("    fn g(c: util.|Config) {}\n    zz := )", "Config"),
     ];
     let dir = member_grid_dir("member_position");
     let mut failed = Vec::new();
@@ -1111,8 +1154,8 @@ fn completion_members_by_position() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     // Only a protocol can be a bound or a listed protocol.
     for stmt in [
-        "^fn g[T: util.|](c: T):\n    pass",
-        "^struct Q(util.|):\n    z: int",
+        "^fn g[T: util.|](c: T) {}",
+        "^struct Q(util.|) {\n    z: int\n}",
     ] {
         assert_eq!(member_grid(&dir, stmt), ["Shown"], "{stmt:?}");
     }
@@ -1129,7 +1172,7 @@ fn completion_members_by_position() {
 /// hover on an earlier line still shows the type.
 #[test]
 fn unterminated_string_after_the_cursor_keeps_completion_and_hover() {
-    let src = "fn f():\n    xs := [1]\n    xs.\n\"unclosed\n";
+    let src = "fn f() {\n    xs := [1]\n    xs.\n}\n\"unclosed\n";
     let names = comp(src, 2, 7);
     assert!(names.contains(&"push".to_string()), "got: {names:?}");
     let h = hov(src, 1, 4).expect("hover on xs above the broken line");
@@ -1140,7 +1183,7 @@ fn unterminated_string_after_the_cursor_keeps_completion_and_hover() {
 /// inside the broken text, so both answer nothing rather than guess.
 #[test]
 fn unterminated_string_before_the_cursor_fails_honestly() {
-    let src = "fn f():\n    \"unclosed\n    xs := [1]\n    xs.\n";
+    let src = "fn f() {\n    \"unclosed\n    xs := [1]\n    xs.\n}\n";
     assert!(comp(src, 3, 7).is_empty());
     assert!(hov(&src.replace("    xs.\n", ""), 2, 4).is_none());
 }
@@ -1150,7 +1193,7 @@ fn unterminated_string_before_the_cursor_fails_honestly() {
 /// first real error, at its real span.
 #[test]
 fn unclosed_paren_after_the_cursor_keeps_completion() {
-    let src = "fn f():\n    xs := [1]\n    xs.\nf(\n";
+    let src = "fn f() {\n    xs := [1]\n    xs.\n}\nf(\n";
     let names = comp(src, 2, 7);
     assert!(names.contains(&"push".to_string()), "got: {names:?}");
     let ds = diag(src);
@@ -1173,7 +1216,7 @@ fn repair_appends_the_closers_open_on_the_kept_prefix() {
 /// A valid buffer takes the ordinary path: no truncation, the normal probe.
 #[test]
 fn valid_buffer_probe_is_unchanged() {
-    let src = "fn f():\n    xs := [1]\n    xs\n";
+    let src = "fn f() {\n    xs := [1]\n    xs\n}\n";
     assert_eq!(hov(src, 1, 4).expect("hover on xs").display, "List[int]");
     assert!(comp(src, 2, 7).is_empty(), "no dot, no member context");
 }
@@ -1285,8 +1328,8 @@ fn hover_native_fn_value_and_call_show_the_same_doc() {
 fn hover_builtin_does_not_break_user_doc() {
     // The `.or_else(builtin_type_doc)` fallback must not shadow a user fn's own docstring:
     // a documented user fn still surfaces ITS doc at the call-callee hover (Tier A intact).
-    let src = "# doubles n\nfn dbl(n: int) -> int:\n    return n * 2\ndbl(3)\n";
-    let h = hov(src, 3, 0).expect("hover on user fn callee");
+    let src = "# doubles n\nfn dbl(n: int) -> int {\n    return n * 2\n}\ndbl(3)\n";
+    let h = hov(src, 4, 0).expect("hover on user fn callee");
     assert_eq!(h.doc.as_deref(), Some("doubles n"));
 }
 
@@ -1319,7 +1362,7 @@ fn hover_imported_type_shows_doc() {
 fn hover_imported_generic_head_shows_doc() {
     // Case (a)+(b) together: a later GENERIC use of the imported type (`Heap[int]` head) surfaces
     // the imported doc carried into name_docs by the import-line binding.
-    let src = "import Heap from std.collections\nfn f(h: Heap[int]):\n    print(h.len())\n";
+    let src = "import Heap from std.collections\nfn f(h: Heap[int]) {\n    print(h.len())\n}\n";
     let h = hov(src, 1, 8).expect("hover on Heap generic head in param annotation");
     assert!(
         h.doc.is_some(),
@@ -1332,8 +1375,8 @@ fn hover_imported_generic_head_shows_doc() {
 
 #[test]
 fn hover_struct_decl_name() {
-    // Hovering the declared name `P` at `struct P:` reports the struct type.
-    let h = hov("struct P:\n    x: int\n", 0, 7).expect("hover on struct decl name");
+    // Hovering the declared name `P` at `struct P {` reports the struct type.
+    let h = hov("struct P {\n    x: int\n}\n", 0, 7).expect("hover on struct decl name");
     assert_eq!(h.display, "P");
     assert_eq!(h.kind, crate::checker::HoverKind::Struct);
 }
@@ -1341,7 +1384,7 @@ fn hover_struct_decl_name() {
 #[test]
 fn hover_struct_decl_name_shows_doc() {
     // A `#` doc immediately above the struct surfaces on its decl-name hover.
-    let h = hov("# a point\nstruct P:\n    x: int\n", 1, 7)
+    let h = hov("# a point\nstruct P {\n    x: int\n}\n", 1, 7)
         .expect("hover on documented struct decl name");
     assert_eq!(h.display, "P");
     assert_eq!(h.doc.as_deref(), Some("a point"));
@@ -1349,7 +1392,7 @@ fn hover_struct_decl_name_shows_doc() {
 
 #[test]
 fn hover_enum_decl_name() {
-    let h = hov("enum Col:\n    Val(int)\n", 0, 5).expect("hover on enum decl name");
+    let h = hov("enum Col {\n    Val(int)\n}\n", 0, 5).expect("hover on enum decl name");
     assert_eq!(h.display, "Col");
     assert_eq!(h.kind, crate::checker::HoverKind::Struct);
 }
@@ -1364,7 +1407,7 @@ fn hover_type_alias_decl_name() {
 
 #[test]
 fn hover_protocol_decl_name() {
-    let h = hov("protocol Bar:\n    fn f(self)\n", 0, 9).expect("hover on protocol decl name");
+    let h = hov("protocol Bar {\n    fn f(self)\n}\n", 0, 9).expect("hover on protocol decl name");
     assert_eq!(h.display, "Bar");
     assert_eq!(h.kind, crate::checker::HoverKind::Struct);
 }
@@ -1372,24 +1415,25 @@ fn hover_protocol_decl_name() {
 #[test]
 fn hover_listed_protocol() {
     // A protocol in a struct's or enum's list hovers as the protocol.
-    let src = "protocol Bar:\n    fn f(self) -> int\nstruct S(Bar):\n    x: int\n    fn f(self) -> int:\n        return 1\nenum E(Bar):\n    A\n    fn f(self) -> int:\n        return 2\n";
-    let h = hov(src, 2, 9).expect("hover on a struct's listed protocol");
+    let src = "protocol Bar {\n    fn f(self) -> int\n}\nstruct S(Bar) {\n    x: int\n    fn f(self) -> int {\n        return 1\n    }\n}\nenum E(Bar) {\n    A\n    fn f(self) -> int {\n        return 2\n    }\n}\n";
+    let h = hov(src, 3, 9).expect("hover on a struct's listed protocol");
     assert_eq!(h.display, "Bar");
-    let h = hov(src, 6, 7).expect("hover on an enum's listed protocol");
+    let h = hov(src, 9, 7).expect("hover on an enum's listed protocol");
     assert_eq!(h.display, "Bar");
 }
 
 #[test]
 fn hover_type_param_decl_fn() {
     // Hovering `T` at the fn DECLARATION `fn id[T](...)` reports the param name.
-    let h = hov("fn id[T](x: T) -> T:\n    return x\n", 0, 6).expect("hover on fn type-param decl");
+    let h =
+        hov("fn id[T](x: T) -> T {\n    return x\n}\n", 0, 6).expect("hover on fn type-param decl");
     assert_eq!(h.display, "T");
 }
 
 #[test]
 fn hover_type_param_decl_struct() {
     // The same enter_type_params record covers a struct's `[T]`.
-    let h = hov("struct Box[T]:\n    x: T\n", 0, 11).expect("hover on struct type-param decl");
+    let h = hov("struct Box[T] {\n    x: T\n}\n", 0, 11).expect("hover on struct type-param decl");
     assert_eq!(h.display, "T");
 }
 
@@ -1405,7 +1449,8 @@ fn hover_assign_lhs() {
 fn hover_method_decl_name() {
     // Hovering the method name at its definition reports the call signature (receiver stripped),
     // matching the call-site method hover.
-    let src = "struct C:\n    n: int\n    fn dbl(self) -> int:\n        return self.n * 2\n";
+    let src =
+        "struct C {\n    n: int\n    fn dbl(self) -> int {\n        return self.n * 2\n    }\n}\n";
     let h = hov(src, 2, 7).expect("hover on method decl name");
     assert_eq!(h.display, "fn() -> int");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
@@ -1415,7 +1460,7 @@ fn hover_method_decl_name() {
 fn hover_free_fn_decl_name() {
     // Hovering the free-function name at its definition reports the function signature (no `self`
     // to strip for a free fn), matching the call-site hover. `foo` token starts at col 3.
-    let h = hov("fn foo(bar: int) -> int:\n    return bar\n", 0, 3)
+    let h = hov("fn foo(bar: int) -> int {\n    return bar\n}\n", 0, 3)
         .expect("hover on free fn decl name");
     assert_eq!(h.display, "fn(bar: int) -> int");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
@@ -1425,7 +1470,7 @@ fn hover_free_fn_decl_name() {
 fn hover_free_fn_decl_name_shows_doc() {
     // The fn-name token surfaces the decl's doc-comment (unlike a param, which has none).
     let h = hov(
-        "# doubles it\nfn foo(bar: int) -> int:\n    return bar\n",
+        "# doubles it\nfn foo(bar: int) -> int {\n    return bar\n}\n",
         1,
         3,
     )
@@ -1438,7 +1483,7 @@ fn hover_free_fn_decl_name_shows_doc() {
 fn hover_generic_free_fn_decl_name() {
     // LATCH guard: the generic-arg prepass must NOT latch a `?`/Unknown at the fn name; the
     // generic sig Displays its type params. `pick` token starts at col 3.
-    let h = hov("fn pick[T](a: T, b: T) -> T:\n    return a\n", 0, 3)
+    let h = hov("fn pick[T](a: T, b: T) -> T {\n    return a\n}\n", 0, 3)
         .expect("hover on generic free fn decl name");
     assert_eq!(h.display, "fn(a: T, b: T) -> T");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
@@ -1473,7 +1518,7 @@ fn role_at(toks: &[SemTok], line: u32, start: u32) -> Option<u32> {
 #[test]
 fn overlay_roles() {
     // One buffer exercising every AST-derived role. Columns are 0-based UTF-16 (all ASCII here).
-    let src = "fn f(p: int) -> int:\n    return p\nstruct S:\n    fld: int\nm := S(1)\na := m.fld\nb := f(2)\nc := 5\n";
+    let src = "fn f(p: int) -> int {\n    return p\n}\nstruct S {\n    fld: int\n}\nm := S(1)\na := m.fld\nb := f(2)\nc := 5\n";
     let toks = semantic_tokens(src);
     // fn-decl name → function; param decl → parameter; type annotations (param + return) → type.
     assert_eq!(role_at(&toks, 0, 3), Some(FUNCTION), "fn-decl name");
@@ -1481,47 +1526,51 @@ fn overlay_roles() {
     assert_eq!(role_at(&toks, 0, 8), Some(TYPE), "param type annotation");
     assert_eq!(role_at(&toks, 0, 16), Some(TYPE), "return type annotation");
     // struct field decl → property; its type annotation → type.
-    assert_eq!(role_at(&toks, 3, 4), Some(PROPERTY), "struct field decl");
-    assert_eq!(role_at(&toks, 3, 9), Some(TYPE), "field type annotation");
+    assert_eq!(role_at(&toks, 4, 4), Some(PROPERTY), "struct field decl");
+    assert_eq!(role_at(&toks, 4, 9), Some(TYPE), "field type annotation");
     // ctor / fn-call callee → function; field access → property.
-    assert_eq!(role_at(&toks, 4, 5), Some(FUNCTION), "ctor callee");
-    assert_eq!(role_at(&toks, 5, 7), Some(PROPERTY), "field access");
-    assert_eq!(role_at(&toks, 6, 5), Some(FUNCTION), "fn-call callee");
+    assert_eq!(role_at(&toks, 6, 5), Some(FUNCTION), "ctor callee");
+    assert_eq!(role_at(&toks, 7, 7), Some(PROPERTY), "field access");
+    assert_eq!(role_at(&toks, 8, 5), Some(FUNCTION), "fn-call callee");
     // A plain local binding + a param USE stay variable (only DECL sites are roled).
-    assert_eq!(role_at(&toks, 7, 0), Some(VARIABLE), "plain local");
+    assert_eq!(role_at(&toks, 9, 0), Some(VARIABLE), "plain local");
     assert_eq!(role_at(&toks, 1, 11), Some(VARIABLE), "param use");
 }
 
 /// Each protocol a struct or enum lists is a type name, and so is a type argument of one.
 #[test]
 fn protocol_list_roles() {
-    let src = "protocol P:\n    fn f(self) -> int\nstruct S(P, m.Q[int]):\n    x: int\nenum E(P):\n    A\n";
+    let src = "protocol P {\n    fn f(self) -> int\n}\nstruct S(P, m.Q[int]) {\n    x: int\n}\nenum E(P) {\n    A\n}\n";
     let toks = semantic_tokens(src);
-    assert_eq!(role_at(&toks, 2, 9), Some(TYPE), "listed protocol");
+    assert_eq!(role_at(&toks, 3, 9), Some(TYPE), "listed protocol");
     assert_eq!(
-        role_at(&toks, 2, 12),
+        role_at(&toks, 3, 12),
         Some(TYPE),
         "qualified listed protocol"
     );
     assert_eq!(
-        role_at(&toks, 2, 16),
+        role_at(&toks, 3, 16),
         Some(TYPE),
         "listed protocol's type argument"
     );
-    assert_eq!(role_at(&toks, 4, 7), Some(TYPE), "enum's listed protocol");
+    assert_eq!(role_at(&toks, 6, 7), Some(TYPE), "enum's listed protocol");
 }
 
 /// `from` is a keyword, but as a member or method name it is highlighted as one; `import a from m`
 /// keeps the keyword.
 #[test]
 fn from_member_name_roles() {
-    let src = "import a from m\nstruct Q:\n    fn from(x: int) -> int:\n        return x\nprotocol P:\n    fn from(x: int) -> int\nb := Q.from(2)\nc := q?.from\n";
+    let src = "import a from m\nstruct Q {\n    fn from(x: int) -> int {\n        return x\n    }\n}\nprotocol P {\n    fn from(x: int) -> int\n}\nb := Q.from(2)\nc := q?.from\n";
     let toks = semantic_tokens(src);
     assert_eq!(role_at(&toks, 0, 9), Some(KEYWORD), "import ... from");
     assert_eq!(role_at(&toks, 2, 7), Some(FUNCTION), "struct method name");
-    assert_eq!(role_at(&toks, 5, 7), Some(FUNCTION), "protocol method name");
-    assert_eq!(role_at(&toks, 6, 7), Some(FUNCTION), "static call");
-    assert_ne!(role_at(&toks, 7, 8), Some(KEYWORD), "optional-chain member");
+    assert_eq!(role_at(&toks, 7, 7), Some(FUNCTION), "protocol method name");
+    assert_eq!(role_at(&toks, 9, 7), Some(FUNCTION), "static call");
+    assert_ne!(
+        role_at(&toks, 10, 8),
+        Some(KEYWORD),
+        "optional-chain member"
+    );
 }
 
 #[test]
@@ -1764,7 +1813,7 @@ fn diag_utf16_astral_column() {
 fn hover_module_fn_value_member_call() {
     let dir = std::env::temp_dir().join(format!("chezzi_hov_w721_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("k.chz"), "fn one() -> int:\n    return 1\n").unwrap();
+    std::fs::write(dir.join("k.chz"), "fn one() -> int {\n    return 1\n}\n").unwrap();
     std::fs::write(
         dir.join("l.chz"),
         "import k\n# the bare fn value\nBARE := k.one\n",
@@ -1794,8 +1843,8 @@ fn hover_module_fn_value_member_call() {
 /// a symbol that checks cleanly on another line.
 #[test]
 fn hover_survives_an_unrelated_error() {
-    let src = "fn f(a: int) -> int:\n    return a\nbad: int = \"no\"\nf(1)\n";
-    let h = hov(src, 3, 0).expect("hover on a good symbol beside an unrelated error");
+    let src = "fn f(a: int) -> int {\n    return a\n}\nbad: int = \"no\"\nf(1)\n";
+    let h = hov(src, 4, 0).expect("hover on a good symbol beside an unrelated error");
     assert_eq!(h.display, "fn(a: int) -> int");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
@@ -1808,7 +1857,7 @@ fn hover_qualified_struct_ctor_shows_fields_and_doc() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.chz"),
-        "# a point\nstruct Point:\n    x: int\n    y: int\n",
+        "# a point\nstruct Point {\n    x: int\n    y: int\n}\n",
     )
     .unwrap();
     let src = "import lib\np := lib.Point(1, 2)\n";
@@ -2035,8 +2084,8 @@ fn hover_and_diagnostics_name_no_removed_spelling() {
         ("xs := [1]\ny := xs.pop()\n", 1, 8, "fn() -> int?"),
         ("xs := [1]\ny := xs.pop()\n", 1, 0, "int?"),
         (
-            "fn f() -> int!str:\n    return ?1\nz := f()\n",
-            2,
+            "fn f() -> int!str {\n    return ?1\n}\nz := f()\n",
+            3,
             5,
             "fn() -> int!str",
         ),
@@ -2106,16 +2155,16 @@ fn a_crlf_file_highlights_and_hovers_like_lf() {
 /// `struct str` shows its own docstring, not the builtin `str` blurb.
 #[test]
 fn hover_user_struct_str_annotation_shows_its_own_doc() {
-    let src = "# my text\nstruct str:\n    x: int\nfn f(s: str):\n    pass\n";
-    let h = hov(src, 3, 8).expect("hover on user str annotation");
+    let src = "# my text\nstruct str {\n    x: int\n}\nfn f(s: str) {}\n";
+    let h = hov(src, 4, 8).expect("hover on user str annotation");
     assert_eq!(h.doc.as_deref(), Some("my text"));
 }
 
 /// TICKET-281 — same for a generic head: a user `struct List[T]` shows its own docstring.
 #[test]
 fn hover_user_generic_list_head_shows_its_own_doc() {
-    let src = "# my list\nstruct List[T]:\n    v: T\nfn f(xs: List[int]):\n    pass\n";
-    let h = hov(src, 3, 9).expect("hover on user List head");
+    let src = "# my list\nstruct List[T] {\n    v: T\n}\nfn f(xs: List[int]) {}\n";
+    let h = hov(src, 4, 9).expect("hover on user List head");
     assert_eq!(h.doc.as_deref(), Some("my list"));
 }
 
@@ -2138,8 +2187,8 @@ fn hints(src: &str) -> Vec<InlayHint> {
 
 #[test]
 fn signature_help_lists_a_direct_call() {
-    let src = "fn add(a: int, b: str) -> bool:\n    return true\nx := add(\n";
-    let s = sig(src, 2, 9).expect("cursor in the argument list");
+    let src = "fn add(a: int, b: str) -> bool {\n    return true\n}\nx := add(\n";
+    let s = sig(src, 3, 9).expect("cursor in the argument list");
     assert_eq!(s.signature, "fn(a: int, b: str) -> bool");
     assert_eq!(s.params, ["a: int", "b: str"]);
     assert_eq!(s.active, 0);
@@ -2147,17 +2196,17 @@ fn signature_help_lists_a_direct_call() {
 
 #[test]
 fn signature_help_tracks_the_active_parameter() {
-    let src = "fn add(a: int, b: str) -> bool:\n    return true\nx := add(1, \n";
-    assert_eq!(sig(src, 2, 12).expect("second argument").active, 1);
+    let src = "fn add(a: int, b: str) -> bool {\n    return true\n}\nx := add(1, \n";
+    assert_eq!(sig(src, 3, 12).expect("second argument").active, 1);
     // The outermost call wins: the inner one is closed.
-    let src = "fn add(a: int, b: int) -> int:\n    return a\nx := add(add(1, 2), \n";
-    assert_eq!(sig(src, 2, 20).expect("outer call").active, 1);
+    let src = "fn add(a: int, b: int) -> int {\n    return a\n}\nx := add(add(1, 2), \n";
+    assert_eq!(sig(src, 3, 20).expect("outer call").active, 1);
 }
 
 #[test]
 fn signature_help_reports_a_method_without_the_receiver() {
-    let src = "struct P:\n    n: int\n    fn bump(self, by: int) -> int:\n        return by\np := P(1)\np.bump(\n";
-    let s = sig(src, 5, 8).expect("cursor in the method's argument list");
+    let src = "struct P {\n    n: int\n    fn bump(self, by: int) -> int {\n        return by\n    }\n}\np := P(1)\np.bump(\n";
+    let s = sig(src, 7, 8).expect("cursor in the method's argument list");
     assert_eq!(s.signature, "fn(by: int) -> int");
     assert_eq!(s.params, ["by: int"]);
 }
@@ -2173,17 +2222,17 @@ fn signature_help_none_outside_a_call() {
 
 #[test]
 fn inlay_hints_name_each_argument() {
-    let src = "fn add(a: int, b: str) -> bool:\n    return true\nx := add(1, \"s\")\n";
+    let src = "fn add(a: int, b: str) -> bool {\n    return true\n}\nx := add(1, \"s\")\n";
     assert_eq!(
         hints(src),
         vec![
             InlayHint {
-                line: 2,
+                line: 3,
                 col: 9,
                 label: "a:".into()
             },
             InlayHint {
-                line: 2,
+                line: 3,
                 col: 12,
                 label: "b:".into()
             },
@@ -2193,14 +2242,14 @@ fn inlay_hints_name_each_argument() {
 
 #[test]
 fn inlay_hints_skip_a_keyword_argument() {
-    let src = "fn add(a: int, b: str) -> bool:\n    return true\nx := add(a=1, b=\"s\")\n";
+    let src = "fn add(a: int, b: str) -> bool {\n    return true\n}\nx := add(a=1, b=\"s\")\n";
     assert_eq!(hints(src), Vec::new());
     // A mixed call labels only the positional argument.
-    let src = "fn add(a: int, b: str) -> bool:\n    return true\nx := add(1, b=\"s\")\n";
+    let src = "fn add(a: int, b: str) -> bool {\n    return true\n}\nx := add(1, b=\"s\")\n";
     assert_eq!(
         hints(src),
         vec![InlayHint {
-            line: 2,
+            line: 3,
             col: 9,
             label: "a:".into()
         }]
@@ -2209,11 +2258,11 @@ fn inlay_hints_skip_a_keyword_argument() {
 
 #[test]
 fn inlay_hints_skip_a_defaulted_slot() {
-    let src = "fn f(a: int, b: int = 2) -> int:\n    return a\nx := f(1)\n";
+    let src = "fn f(a: int, b: int = 2) -> int {\n    return a\n}\nx := f(1)\n";
     assert_eq!(
         hints(src),
         vec![InlayHint {
-            line: 2,
+            line: 3,
             col: 7,
             label: "a:".into()
         }]
@@ -2222,17 +2271,17 @@ fn inlay_hints_skip_a_defaulted_slot() {
 
 #[test]
 fn inlay_hints_ignore_commas_inside_a_string() {
-    let src = "fn f(a: str, b: str) -> None:\n    pass\nf(\"x, y\", \"z\")\n";
+    let src = "fn f(a: str, b: str) -> None {}\nf(\"x, y\", \"z\")\n";
     assert_eq!(
         hints(src),
         vec![
             InlayHint {
-                line: 2,
+                line: 1,
                 col: 2,
                 label: "a:".into()
             },
             InlayHint {
-                line: 2,
+                line: 1,
                 col: 10,
                 label: "b:".into()
             },
@@ -2241,7 +2290,8 @@ fn inlay_hints_ignore_commas_inside_a_string() {
 }
 
 /// `front.chz` declares nothing: each name it holds is `lib.chz`'s, under the same name or another.
-const REEXPORT_LIB: &str = "fn foo() -> int:\n    return 1\nstruct Box:\n    n: int\nK := 3\n";
+const REEXPORT_LIB: &str =
+    "fn foo() -> int {\n    return 1\n}\nstruct Box {\n    n: int\n}\nK := 3\n";
 const REEXPORT_FRONT: &str =
     "import foo, Box, K from lib\nimport foo as other from lib\nimport foo as _foo from lib\n";
 

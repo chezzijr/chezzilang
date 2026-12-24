@@ -21,7 +21,7 @@ fn bitwise_precedence_below_comparison_parity() {
 #[test]
 fn xor_fold_single_number_parity() {
     assert_golden_out(
-        "xs := [4,1,2,1,4,2,7]\nacc := 0\nfor x in xs:\n    acc = acc ^ x\nprint(acc)\n",
+        "xs := [4,1,2,1,4,2,7]\nacc := 0\nfor x in xs {\n    acc = acc ^ x\n}\nprint(acc)\n",
         "7\n",
     );
 }
@@ -42,7 +42,7 @@ fn shift_out_of_range_error_parity() {
 #[test]
 fn match_tuple_pattern_parity() {
     assert_golden_out(
-        "p := (3, 4)\nmatch p:\n    (0, y): print(y)\n    (x, y): print(x + y)\n",
+        "p := (3, 4)\nmatch p {\n    (0, y): print(y)\n    (x, y): print(x + y)\n}\n",
         "7\n",
     );
 }
@@ -50,7 +50,7 @@ fn match_tuple_pattern_parity() {
 #[test]
 fn match_tuple_literal_arm_parity() {
     assert_golden_out(
-        "p := (1, 9)\nlabel := match p:\n    (1, n): \"one {n}\"\n    _: \"other\"\nprint(label)\n",
+        "p := (1, 9)\nlabel := match p {\n    (1, n): \"one {n}\"\n    _: \"other\"\n}\nprint(label)\n",
         "one 9\n",
     );
 }
@@ -58,7 +58,7 @@ fn match_tuple_literal_arm_parity() {
 #[test]
 fn match_nested_variant_in_tuple_parity() {
     assert_golden_out(
-        "o: (int, int)? = ?(10, 20)\nmatch o:\n    None: print(\"none\")\n    ?(a, b): print(a + b)\n",
+        "o: (int, int)? = ?(10, 20)\nmatch o {\n    None: print(\"none\")\n    ?(a, b): print(a + b)\n}\n",
         "30\n",
     );
 }
@@ -67,7 +67,7 @@ fn match_nested_variant_in_tuple_parity() {
 fn match_nested_heap_payload_gc_stress() {
     // Nested pattern binding heap values (strings) inside a tuple inside a variant; a GC mid-bind
     // must not collect the still-referenced payload.
-    let src = "o: (str, str)? = ?(\"a\" + \"b\", \"c\" + \"d\")\nmatch o:\n    None: print(\"none\")\n    ?(x, y): print(x + y)\n";
+    let src = "o: (str, str)? = ?(\"a\" + \"b\", \"c\" + \"d\")\nmatch o {\n    None: print(\"none\")\n    ?(x, y): print(x + y)\n}\n";
     assert_golden_out(src, "abcd\n");
     assert_eq!(vm_outcome(src).unwrap(), "abcd\n");
     assert_eq!(
@@ -81,7 +81,7 @@ fn match_nested_heap_payload_gc_stress() {
 fn match_guard_fallthrough_parity() {
     // The first arm's pattern binds but its guard is false → fall through to the next arm.
     assert_golden_out(
-        "n := 5\nmatch n:\n    x if x < 0: print(\"neg\")\n    x if x > 10: print(\"big\")\n    _: print(\"mid\")\n",
+        "n := 5\nmatch n {\n    x if x < 0: print(\"neg\")\n    x if x > 10: print(\"big\")\n    _: print(\"mid\")\n}\n",
         "mid\n",
     );
 }
@@ -89,7 +89,7 @@ fn match_guard_fallthrough_parity() {
 #[test]
 fn match_guard_first_true_parity() {
     assert_golden_out(
-        "n := -2\nlabel := match n:\n    x if x < 0: \"neg\"\n    _: \"nonneg\"\nprint(label)\n",
+        "n := -2\nlabel := match n {\n    x if x < 0: \"neg\"\n    _: \"nonneg\"\n}\nprint(label)\n",
         "neg\n",
     );
 }
@@ -98,7 +98,7 @@ fn match_guard_first_true_parity() {
 fn match_range_boundaries_parity() {
     // Half-open: start is inclusive, end is exclusive.
     assert_golden_out(
-        "fn b(n: int) -> str:\n    return match n:\n        0..10: \"lo\"\n        10..20: \"hi\"\n        _: \"out\"\nprint(b(0))\nprint(b(9))\nprint(b(10))\nprint(b(19))\nprint(b(20))\n",
+        "fn b(n: int) -> str {\n    return match n {\n        0..10: \"lo\"\n        10..20: \"hi\"\n        _: \"out\"\n    }\n}\nprint(b(0))\nprint(b(9))\nprint(b(10))\nprint(b(19))\nprint(b(20))\n",
         "lo\nlo\nhi\nhi\nout\n",
     );
 }
@@ -107,7 +107,7 @@ fn match_range_boundaries_parity() {
 fn match_range_with_literal_mix_parity() {
     // A match mixing int literals and ranges still routes through the literal path.
     assert_golden_out(
-        "fn f(n: int) -> str:\n    return match n:\n        0: \"zero\"\n        1..100: \"small\"\n        _: \"big\"\nprint(f(0))\nprint(f(50))\nprint(f(500))\n",
+        "fn f(n: int) -> str {\n    return match n {\n        0: \"zero\"\n        1..100: \"small\"\n        _: \"big\"\n    }\n}\nprint(f(0))\nprint(f(50))\nprint(f(500))\n",
         "zero\nsmall\nbig\n",
     );
 }
@@ -115,7 +115,7 @@ fn match_range_with_literal_mix_parity() {
 #[test]
 fn for_over_map_keys_parity() {
     assert_golden_out(
-        "m := {\"a\": 1, \"b\": 2, \"c\": 3}\nfor k in m.keys():\n    print(k)\n",
+        "m := {\"a\": 1, \"b\": 2, \"c\": 3}\nfor k in m.keys() {\n    print(k)\n}\n",
         "a\nb\nc\n",
     );
 }
@@ -125,7 +125,7 @@ fn for_over_map_keys_parity() {
 #[test]
 fn field_named_decode_is_indexable_parity() {
     let out = golden_entry(
-        "struct Box:\n    decode: List[int]\nb := Box([10, 20, 30])\nprint(b.decode[1])\nprint(b.decode[0] + b.decode[2])\n",
+        "struct Box {\n    decode: List[int]\n}\nb := Box([10, 20, 30])\nprint(b.decode[1])\nprint(b.decode[0] + b.decode[2])\n",
     );
     assert_eq!(out, "20\n40\n");
 }
@@ -135,7 +135,7 @@ fn field_named_decode_is_indexable_parity() {
 #[test]
 fn json_malformed_numbers_are_errors_parity() {
     let out = golden_entry(
-        "import std.json\nfn tp(s: str) -> str:\n    match json.parse(s):\n        ?j: return \"OK \" + json.stringify(j)\n        !e: return \"ERR\"\nprint(tp(\"1e\"))\nprint(tp(\"1.\"))\nprint(tp(\"100000000000000000000\"))\n",
+        "import std.json\nfn tp(s: str) -> str {\n    match json.parse(s) {\n        ?j { return \"OK \" + json.stringify(j) }\n        !e { return \"ERR\" }\n    }\n}\nprint(tp(\"1e\"))\nprint(tp(\"1.\"))\nprint(tp(\"100000000000000000000\"))\n",
     );
     assert_eq!(out, "ERR\nERR\nOK 1e+20\n");
 }
@@ -146,7 +146,7 @@ fn json_malformed_numbers_are_errors_parity() {
 #[test]
 fn json_control_char_escape_roundtrip_parity() {
     let out = golden_entry(
-        "import std.json\ns := \"x\" + chr(1) + chr(31) + chr(0) + \"y\"\nout := json.stringify(json.Json.Str(s))\ncodes := List[int]()\nfor c in out.chars():\n    codes.push(ord(c))\nprint(codes)\nmatch json.parse(out):\n    ?j:\n        match j:\n            json.Json.Str(back):\n                if back == s:\n                    print(\"RT_OK\")\n                else:\n                    print(\"RT_FAIL\")\n            _: print(\"NOT_STR\")\n    !e: print(\"PARSE_ERR\")\n",
+        "import std.json\ns := \"x\" + chr(1) + chr(31) + chr(0) + \"y\"\nout := json.stringify(json.Json.Str(s))\ncodes := List[int]()\nfor c in out.chars() {\n    codes.push(ord(c))\n}\nprint(codes)\nmatch json.parse(out) {\n    ?j {\n        match j {\n            json.Json.Str(back) {\n                if back == s {\n                    print(\"RT_OK\")\n                } else {\n                    print(\"RT_FAIL\")\n                }\n            }\n            _: print(\"NOT_STR\")\n        }\n    }\n    !e: print(\"PARSE_ERR\")\n}\n",
     );
     assert_eq!(
         out,
@@ -159,7 +159,7 @@ fn json_control_char_escape_roundtrip_parity() {
 #[test]
 fn json_leading_zero_numbers_are_errors_parity() {
     let out = golden_entry(
-        "import std.json\nfn tp(s: str) -> str:\n    match json.parse(s):\n        ?j: return \"OK \" + json.stringify(j)\n        !e: return \"ERR\"\nprint(tp(\"01\"))\nprint(tp(\"007\"))\nprint(tp(\"-01\"))\nprint(tp(\"01.5\"))\nprint(tp(\"08\"))\nprint(tp(\"0\"))\nprint(tp(\"-0\"))\nprint(tp(\"0.5\"))\nprint(tp(\"10\"))\nprint(tp(\"0e1\"))\n",
+        "import std.json\nfn tp(s: str) -> str {\n    match json.parse(s) {\n        ?j { return \"OK \" + json.stringify(j) }\n        !e { return \"ERR\" }\n    }\n}\nprint(tp(\"01\"))\nprint(tp(\"007\"))\nprint(tp(\"-01\"))\nprint(tp(\"01.5\"))\nprint(tp(\"08\"))\nprint(tp(\"0\"))\nprint(tp(\"-0\"))\nprint(tp(\"0.5\"))\nprint(tp(\"10\"))\nprint(tp(\"0e1\"))\n",
     );
     assert_eq!(
         out,
@@ -173,7 +173,7 @@ fn json_leading_zero_numbers_are_errors_parity() {
 #[test]
 fn json_raw_control_char_in_string_is_error_parity() {
     let out = golden_entry(
-        "import std.json\nfn tp(s: str) -> str:\n    match json.parse(s):\n        ?j: return \"OK\"\n        !e: return \"ERR\"\nraw := \"\\\"x\" + chr(10) + \"y\\\"\"\nprint(tp(raw))\nprint(tp(\"\\\"a\\\\nb\\\"\"))\n",
+        "import std.json\nfn tp(s: str) -> str {\n    match json.parse(s) {\n        ?j { return \"OK\" }\n        !e { return \"ERR\" }\n    }\n}\nraw := \"\\\"x\" + chr(10) + \"y\\\"\"\nprint(tp(raw))\nprint(tp(\"\\\"a\\\\nb\\\"\"))\n",
     );
     assert_eq!(out, "ERR\nOK\n");
 }
@@ -185,7 +185,7 @@ fn json_raw_control_char_in_string_is_error_parity() {
 #[test]
 fn json_stringify_non_finite_faults_parity() {
     let out = golden_entry(
-        "import std.json\nfn tp(x: float) -> str:\n    doc := json.Json.Obj({\"v\": json.Json.Num(x)})\n    r := recover:\n        json.stringify(doc)\n    match r:\n        ?s: return \"OK \" + s\n        !e: return e.error()\nprint(tp(1.0 / 0.0))\nprint(tp(-1.0 / 0.0))\nprint(tp(0.0 / 0.0))\n",
+        "import std.json\nfn tp(x: float) -> str {\n    doc := json.Json.Obj({\"v\": json.Json.Num(x)})\n    r := recover {\n        json.stringify(doc)\n    }\n    match r {\n        ?s { return \"OK \" + s }\n        !e { return e.error() }\n    }\n}\nprint(tp(1.0 / 0.0))\nprint(tp(-1.0 / 0.0))\nprint(tp(0.0 / 0.0))\n",
     );
     assert_eq!(
         out,
@@ -221,7 +221,7 @@ fn python_float_repr_str_parity() {
 #[test]
 fn json_stringify_finite_roundtrip_unchanged_parity() {
     let out = golden_entry(
-        "import std.json\ndoc := json.Json.Arr([json.Json.Num(3.0), json.Json.Num(1.5), json.Json.Num(1e300), json.Json.Num(0.0 - 2.5), json.Json.Str(\"hi\"), json.Json.Obj({\"k\": json.Json.Num(42.0)})])\ns := json.stringify(doc)\nprint(s)\nmatch json.parse(s):\n    ?v: print(\"roundtrip \" + json.stringify(v))\n    !e: print(\"ERR \" + e.error())\n",
+        "import std.json\ndoc := json.Json.Arr([json.Json.Num(3.0), json.Json.Num(1.5), json.Json.Num(1e300), json.Json.Num(0.0 - 2.5), json.Json.Str(\"hi\"), json.Json.Obj({\"k\": json.Json.Num(42.0)})])\ns := json.stringify(doc)\nprint(s)\nmatch json.parse(s) {\n    ?v: print(\"roundtrip \" + json.stringify(v))\n    !e: print(\"ERR \" + e.error())\n}\n",
     );
     // 1e300 is FINITE and far outside the i64 window: it must stringify normally (via `str(f)`),
     // NOT fault. `str(1e300)` renders in scientific notation (CPython repr parity, exponent >= 16):
@@ -234,7 +234,7 @@ fn json_stringify_finite_roundtrip_unchanged_parity() {
 #[test]
 fn json_decode_struct_parity() {
     let out = golden_entry(
-        "import std.json\nstruct P:\n    x: int\n    y: int\nmatch json.decode[P](\"{{\\\"x\\\":1,\\\"y\\\":2}}\"):\n    ?p: print(p.x + p.y)\n    !e: print(e)\n",
+        "import std.json\nstruct P {\n    x: int\n    y: int\n}\nmatch json.decode[P](\"{{\\\"x\\\":1,\\\"y\\\":2}}\") {\n    ?p: print(p.x + p.y)\n    !e: print(e)\n}\n",
     );
     assert_eq!(out, "3\n");
 }
@@ -242,7 +242,7 @@ fn json_decode_struct_parity() {
 #[test]
 fn json_decode_error_parity() {
     let out = golden_entry(
-        "import std.json\nstruct P:\n    x: int\nmatch json.decode[P](\"{{\\\"y\\\":2}}\"):\n    ?p: print(p.x)\n    !e: print(e)\n",
+        "import std.json\nstruct P {\n    x: int\n}\nmatch json.decode[P](\"{{\\\"y\\\":2}}\") {\n    ?p: print(p.x)\n    !e: print(e)\n}\n",
     );
     assert_eq!(out, "decode: missing key 'x' at $\n");
 }
@@ -254,7 +254,7 @@ fn json_decode_error_parity() {
 #[test]
 fn json_as_int_out_of_range_parity() {
     let out = golden_entry(
-        "import std.json\nfn a(s: str) -> str:\n    match json.parse(s):\n        ?j:\n            match j.as_int():\n                ?v: return \"SOME \" + \"{v}\"\n                None: return \"NONE\"\n        !e: return \"PARSEERR\"\nprint(a(\"9999999999999999999\"))\nprint(a(\"42\"))\nprint(a(\"9223372036854775807\"))\nprint(a(\"-9223372036854775808\"))\nprint(a(\"2.5\"))\nprint(a(\"1e400\"))\n",
+        "import std.json\nfn a(s: str) -> str {\n    match json.parse(s) {\n        ?j {\n            match j.as_int() {\n                ?v { return \"SOME \" + \"{v}\" }\n                None { return \"NONE\" }\n            }\n        }\n        !e { return \"PARSEERR\" }\n    }\n}\nprint(a(\"9999999999999999999\"))\nprint(a(\"42\"))\nprint(a(\"9223372036854775807\"))\nprint(a(\"-9223372036854775808\"))\nprint(a(\"2.5\"))\nprint(a(\"1e400\"))\n",
     );
     assert_eq!(
         out,
@@ -270,7 +270,7 @@ fn json_as_int_out_of_range_parity() {
 #[test]
 fn json_parse_rejects_non_finite_parity() {
     let out = golden_entry(
-        "import std.json\nfn p(s: str) -> str:\n    match json.parse(s):\n        ?j: return \"OK\"\n        !e: return \"PARSEERR\"\nprint(p(\"1e400\"))\nprint(p(\"-1e400\"))\nprint(p(\"[1e400]\"))\nprint(p(\"1.5\"))\nprint(p(\"123\"))\nprint(p(\"1e-400\"))\n",
+        "import std.json\nfn p(s: str) -> str {\n    match json.parse(s) {\n        ?j { return \"OK\" }\n        !e { return \"PARSEERR\" }\n    }\n}\nprint(p(\"1e400\"))\nprint(p(\"-1e400\"))\nprint(p(\"[1e400]\"))\nprint(p(\"1.5\"))\nprint(p(\"123\"))\nprint(p(\"1e-400\"))\n",
     );
     assert_eq!(out, "PARSEERR\nPARSEERR\nPARSEERR\nOK\nOK\nOK\n");
 }
@@ -294,7 +294,7 @@ fn str_empty_split_returns_single_empty_element_parity() {
 #[test]
 fn i64_min_literal_runs_parity() {
     let out = golden_entry(
-        "print(-9223372036854775808)\nprint(-9223372036854775808 + 1)\nprint(-9223372036854775807 - 1 == -9223372036854775808)\nmatch -9223372036854775808:\n    -9223372036854775808: print(\"min\")\n    _: print(\"other\")\n",
+        "print(-9223372036854775808)\nprint(-9223372036854775808 + 1)\nprint(-9223372036854775807 - 1 == -9223372036854775808)\nmatch -9223372036854775808 {\n    -9223372036854775808: print(\"min\")\n    _: print(\"other\")\n}\n",
     );
     assert_eq!(
         out,
@@ -307,7 +307,7 @@ fn i64_min_literal_runs_parity() {
 #[test]
 fn json_decode_int_out_of_range_parity() {
     let out = golden_entry(
-        "import std.json\nfn d(s: str) -> str:\n    match json.decode[int](s):\n        ?v: return \"OK \" + \"{v}\"\n        !e: return \"ERR\"\nprint(d(\"1000000000000000000000000000000\"))\nprint(d(\"-1000000000000000000000000000000\"))\nprint(d(\"18446744073709551615\"))\nprint(d(\"9223372036854775807\"))\nprint(d(\"-9223372036854775808\"))\nprint(d(\"42\"))\n",
+        "import std.json\nfn d(s: str) -> str {\n    match json.decode[int](s) {\n        ?v { return \"OK \" + \"{v}\" }\n        !e { return \"ERR\" }\n    }\n}\nprint(d(\"1000000000000000000000000000000\"))\nprint(d(\"-1000000000000000000000000000000\"))\nprint(d(\"18446744073709551615\"))\nprint(d(\"9223372036854775807\"))\nprint(d(\"-9223372036854775808\"))\nprint(d(\"42\"))\n",
     );
     assert_eq!(
         out,
@@ -320,7 +320,7 @@ fn json_decode_int_out_of_range_parity() {
 #[test]
 fn json_int_boundary_consistency_parity() {
     let out = golden_entry(
-        "import std.json\ns := \"9999999999999999999\"\nmatch json.decode[int](s):\n    ?v: print(\"decode OK\")\n    !e: print(\"decode ERR\")\nmatch json.parse(s):\n    ?j:\n        match j.as_int():\n            ?v: print(\"as_int SOME\")\n            None: print(\"as_int NONE\")\n    !e: print(\"parse ERR\")\n",
+        "import std.json\ns := \"9999999999999999999\"\nmatch json.decode[int](s) {\n    ?v: print(\"decode OK\")\n    !e: print(\"decode ERR\")\n}\nmatch json.parse(s) {\n    ?j {\n        match j.as_int() {\n            ?v: print(\"as_int SOME\")\n            None: print(\"as_int NONE\")\n        }\n    }\n    !e: print(\"parse ERR\")\n}\n",
     );
     assert_eq!(out, "decode ERR\nas_int NONE\n");
 }
@@ -328,7 +328,7 @@ fn json_int_boundary_consistency_parity() {
 #[test]
 fn process_cmd_ok_and_err_parity() {
     let out = golden_entry(
-        "import std.process\nmatch process.cmd(\"printf abc\"):\n    ?s: print(\"ok:\" + s)\n    !e: print(\"err:\" + e)\nmatch process.cmd(\"exit 2\"):\n    ?s: print(\"ok\")\n    !e: print(\"err:\" + e)\n",
+        "import std.process\nmatch process.cmd(\"printf abc\") {\n    ?s: print(\"ok:\" + s)\n    !e: print(\"err:\" + e)\n}\nmatch process.cmd(\"exit 2\") {\n    ?s: print(\"ok\")\n    !e: print(\"err:\" + e)\n}\n",
     );
     assert_eq!(out, "ok:abc\nerr:command exited with status 2\n");
 }
@@ -361,17 +361,22 @@ fn fs_stat_walk_fileinfo_parity() {
     let src = format!(
         "import std.fs\n\
          import FileInfo from std.fs\n\
-         match fs.stat(\"{file}\"):\n\
-         \x20   ?fi:\n\
+         match fs.stat(\"{file}\") {{\n\
+         \x20   ?fi {{\n\
          \x20       print(\"{{fi.size}}\")\n\
          \x20       print(\"{{fi.is_file}}\")\n\
          \x20       print(\"{{fi.is_dir}}\")\n\
+         \x20   }}\n\
          \x20   !e: print(\"staterr\")\n\
-         match fs.walk(\"{root}\"):\n\
-         \x20   ?xs:\n\
-         \x20       for p in xs:\n\
+         }}\n\
+         match fs.walk(\"{root}\") {{\n\
+         \x20   ?xs {{\n\
+         \x20       for p in xs {{\n\
          \x20           print(p)\n\
-         \x20   !e: print(\"walkerr\")\n",
+         \x20       }}\n\
+         \x20   }}\n\
+         \x20   !e: print(\"walkerr\")\n\
+         }}\n",
     );
     let out = golden_entry(&src);
     let expected = format!(
@@ -403,7 +408,7 @@ fn set_dedup_and_algebra_parity() {
 #[test]
 fn set_mutation_and_iteration_parity() {
     assert_golden_out(
-        "s := Set()\ns.insert(10)\ns.insert(10)\ns.insert(20)\nprint(s.len())\nprint(s.remove(10))\nprint(s.remove(10))\ntotal := 0\nfor x in {5, 15, 25}:\n    total += x\nprint(total)\n",
+        "s := Set()\ns.insert(10)\ns.insert(10)\ns.insert(20)\nprint(s.len())\nprint(s.remove(10))\nprint(s.remove(10))\ntotal := 0\nfor x in {5, 15, 25} {\n    total += x\n}\nprint(total)\n",
         "2\ntrue\nfalse\n45\n",
     );
 }
@@ -424,20 +429,20 @@ fn str_chars_parity() {
 #[test]
 fn for_over_str_parity() {
     assert_golden_out(
-        "out := \"\"\nfor c in \"abc\":\n    out = out + c + \"-\"\nprint(out)\n",
+        "out := \"\"\nfor c in \"abc\" {\n    out = out + c + \"-\"\n}\nprint(out)\n",
         "a-b-c-\n",
     );
 }
 
 #[test]
 fn for_over_empty_str_parity() {
-    assert_golden_out("n := 0\nfor c in \"\":\n    n += 1\nprint(n)\n", "0\n");
+    assert_golden_out("n := 0\nfor c in \"\" {\n    n += 1\n}\nprint(n)\n", "0\n");
 }
 
 #[test]
 fn for_over_map_key_value_parity() {
     assert_golden_out(
-        "m := {\"a\": 1, \"b\": 2}\ns := 0\nfor k, v in m:\n    print(\"{k}={v}\")\n    s += v\nprint(s)\n",
+        "m := {\"a\": 1, \"b\": 2}\ns := 0\nfor k, v in m {\n    print(\"{k}={v}\")\n    s += v\n}\nprint(s)\n",
         "a=1\nb=2\n3\n",
     );
 }
@@ -447,7 +452,7 @@ fn for_over_map_kv_mutation_during_iteration_parity() {
     // The body reassigns a not-yet-visited key (snapshot semantics:
     // the value bound is the one captured at loop start, like list iteration).
     assert_golden_out(
-        "m := {\"a\": 1, \"b\": 2, \"c\": 3}\nout := 0\nfor k, v in m:\n    m[\"c\"] = 99\n    out += v\nprint(out)\n",
+        "m := {\"a\": 1, \"b\": 2, \"c\": 3}\nout := 0\nfor k, v in m {\n    m[\"c\"] = 99\n    out += v\n}\nprint(out)\n",
         "6\n",
     );
 }
@@ -456,7 +461,7 @@ fn for_over_map_kv_mutation_during_iteration_parity() {
 fn for_over_map_kv_remove_during_iteration_parity() {
     // Removing a future key mid-iteration must not crash one engine while the other succeeds.
     assert_golden_out(
-        "m := {\"a\": 1, \"b\": 2}\nfirst := true\nsum := 0\nfor k, v in m:\n    if first:\n        m.remove(\"b\")\n        first = false\n    sum += v\nprint(sum)\n",
+        "m := {\"a\": 1, \"b\": 2}\nfirst := true\nsum := 0\nfor k, v in m {\n    if first {\n        m.remove(\"b\")\n        first = false\n    }\n    sum += v\n}\nprint(sum)\n",
         "3\n",
     );
 }
@@ -465,7 +470,7 @@ fn for_over_map_kv_remove_during_iteration_parity() {
 fn for_over_map_break_continue_parity() {
     // break/continue still target the index increment over the keys sequence.
     assert_golden_out(
-        "m := {\"a\": 1, \"b\": 2, \"c\": 3, \"d\": 4}\nfor k, v in m:\n    if v == 2: continue\n    if v == 4: break\n    print(k)\n",
+        "m := {\"a\": 1, \"b\": 2, \"c\": 3, \"d\": 4}\nfor k, v in m {\n    if v == 2 { continue }\n    if v == 4 { break }\n    print(k)\n}\n",
         "a\nc\n",
     );
 }
@@ -474,7 +479,7 @@ fn for_over_map_break_continue_parity() {
 fn cmp_max_int_parity() {
     // Generic min/max now live in std.cmp; abs stays in std.math. File/graph path required.
     let out = golden_entry(
-        "import std.cmp\nimport std.math\nfn main():\n    print(cmp.max(3, 5))\n    print(cmp.min(3, 5))\n    print(math.abs(-5))\nmain()\n",
+        "import std.cmp\nimport std.math\nfn main() {\n    print(cmp.max(3, 5))\n    print(cmp.min(3, 5))\n    print(math.abs(-5))\n}\nmain()\n",
     );
     assert_eq!(out, "5\n3\n5\n");
 }
@@ -482,7 +487,7 @@ fn cmp_max_int_parity() {
 #[test]
 fn cmp_max_float_parity() {
     let out = golden_entry(
-        "import std.cmp\nimport std.math\nfn main():\n    print(cmp.max(3.0, 5.0))\n    print(math.abs(-2.5))\nmain()\n",
+        "import std.cmp\nimport std.math\nfn main() {\n    print(cmp.max(3.0, 5.0))\n    print(math.abs(-2.5))\n}\nmain()\n",
     );
     assert_eq!(out, "5.0\n2.5\n");
 }
@@ -490,7 +495,7 @@ fn cmp_max_float_parity() {
 #[test]
 fn cmp_max_struct_parity() {
     // The generic max over a Comparable struct must be byte-identical.
-    let src = "import std.cmp\nimport Comparable, Eq from std.cmp\nstruct P(Comparable, Eq):\n    n: int\n    fn compare(self, other: P) -> int:\n        return self.n - other.n\n    fn eq(self, other: P) -> bool:\n        return self.n == other.n\nfn main():\n    print(cmp.max(P(2), P(9)).n)\n    print(cmp.min(P(2), P(9)).n)\nmain()\n";
+    let src = "import std.cmp\nimport Comparable, Eq from std.cmp\nstruct P(Comparable, Eq) {\n    n: int\n    fn compare(self, other: P) -> int {\n        return self.n - other.n\n    }\n    fn eq(self, other: P) -> bool {\n        return self.n == other.n\n    }\n}\nfn main() {\n    print(cmp.max(P(2), P(9)).n)\n    print(cmp.min(P(2), P(9)).n)\n}\nmain()\n";
     assert_eq!(golden_entry(src), "9\n2\n");
 }
 
@@ -552,7 +557,7 @@ fn sort_by_stable_by_key_parity() {
 fn sort_by_comparator_mutating_the_list_faults() {
     // The in-comparator `xs[0] = 100` is now detected against the rooted snapshot and faulted,
     // matching CPython's `ValueError: list modified during sort` — never discarded.
-    let src = "xs := [3, 1, 2]\nfn cmp(a: int, b: int) -> int:\n    xs[0] = 100\n    return a - b\nxs.sort_by(cmp)\nprint(xs)\n";
+    let src = "xs := [3, 1, 2]\nfn cmp(a: int, b: int) -> int {\n    xs[0] = 100\n    return a - b\n}\nxs.sort_by(cmp)\nprint(xs)\n";
     assert!(
         vm_outcome(src)
             .unwrap_err()
@@ -573,7 +578,7 @@ fn sort_by_empty_and_singleton_parity() {
 #[test]
 fn break_early_for_parity() {
     assert_golden_out(
-        "s := 0\nfor i in 0..10:\n    if i == 5: break\n    s += i\nprint(s)\n",
+        "s := 0\nfor i in 0..10 {\n    if i == 5 { break }\n    s += i\n}\nprint(s)\n",
         "10\n",
     );
 }
@@ -583,7 +588,7 @@ fn continue_for_terminates_parity() {
     // THE increment-landing guard: `continue` must reach the loop's `i += 1`, never the
     // condition (would re-test the same `i` forever). If this hangs, the target is wrong.
     assert_golden_out(
-        "for i in 0..5:\n    if i == 1: continue\n    if i == 3: continue\n    print(i)\n",
+        "for i in 0..5 {\n    if i == 1 { continue }\n    if i == 3 { continue }\n    print(i)\n}\n",
         "0\n2\n4\n",
     );
 }
@@ -591,7 +596,7 @@ fn continue_for_terminates_parity() {
 #[test]
 fn while_break_parity() {
     assert_golden_out(
-        "i := 0\nwhile true:\n    if i == 3: break\n    i += 1\nprint(i)\n",
+        "i := 0\nwhile true {\n    if i == 3 { break }\n    i += 1\n}\nprint(i)\n",
         "3\n",
     );
 }
@@ -600,7 +605,7 @@ fn while_break_parity() {
 fn while_continue_progresses_parity() {
     // The counter advances BEFORE the `continue`, so the `while` still terminates.
     assert_golden_out(
-        "i := 0\ns := 0\nwhile i < 5:\n    i += 1\n    if i == 2: continue\n    s += i\nprint(s)\n",
+        "i := 0\ns := 0\nwhile i < 5 {\n    i += 1\n    if i == 2 { continue }\n    s += i\n}\nprint(s)\n",
         "13\n",
     );
 }
@@ -608,7 +613,7 @@ fn while_continue_progresses_parity() {
 #[test]
 fn break_in_if_in_loop_parity() {
     assert_golden_out(
-        "for i in 0..10:\n    if i > 2:\n        break\n    print(i)\n",
+        "for i in 0..10 {\n    if i > 2 {\n        break\n    }\n    print(i)\n}\n",
         "0\n1\n2\n",
     );
 }
@@ -617,7 +622,7 @@ fn break_in_if_in_loop_parity() {
 fn return_from_loop_parity() {
     // `return` inside a loop still returns the whole function (break/continue don't intercept it).
     assert_golden_out(
-        "fn f() -> int:\n    for i in 0..10:\n        if i == 2: return i\n    return -1\nprint(f())\n",
+        "fn f() -> int {\n    for i in 0..10 {\n        if i == 2 { return i }\n    }\n    return -1\n}\nprint(f())\n",
         "2\n",
     );
 }
@@ -626,7 +631,7 @@ fn return_from_loop_parity() {
 fn nested_loop_inner_break_parity() {
     // Inner `break` does not break the outer loop: the outer runs all 3 iterations.
     assert_golden_out(
-        "n := 0\nfor i in 0..3:\n    for j in 0..3:\n        break\n    n += 1\nprint(n)\n",
+        "n := 0\nfor i in 0..3 {\n    for j in 0..3 {\n        break\n    }\n    n += 1\n}\nprint(n)\n",
         "3\n",
     );
 }
@@ -635,7 +640,7 @@ fn nested_loop_inner_break_parity() {
 fn continue_list_for_parity() {
     // `continue` over a LIST for-loop (not just range) advances to the next element.
     assert_golden_out(
-        "for x in [1,2,3,4]:\n    if x % 2 == 0: continue\n    print(x)\n",
+        "for x in [1,2,3,4] {\n    if x % 2 == 0 { continue }\n    print(x)\n}\n",
         "1\n3\n",
     );
 }
@@ -643,7 +648,7 @@ fn continue_list_for_parity() {
 #[test]
 fn break_list_for_parity() {
     assert_golden_out(
-        "for x in [10,20,30,40]:\n    if x == 30: break\n    print(x)\n",
+        "for x in [10,20,30,40] {\n    if x == 30 { break }\n    print(x)\n}\n",
         "10\n20\n",
     );
 }
@@ -653,7 +658,7 @@ fn break_list_for_parity() {
 #[test]
 fn match_int_literals_stmt_parity() {
     assert_golden_out(
-        "n := 2\nmatch n:\n    0: print(\"zero\")\n    1: print(\"one\")\n    _: print(\"many\")\n",
+        "n := 2\nmatch n {\n    0: print(\"zero\")\n    1: print(\"one\")\n    _: print(\"many\")\n}\n",
         "many\n",
     );
 }
@@ -661,7 +666,7 @@ fn match_int_literals_stmt_parity() {
 #[test]
 fn match_str_literals_expr_parity() {
     assert_golden_out(
-        "c := \"x\"\ns := match c:\n    \"a\": \"first\"\n    _: \"other\"\nprint(s)\n",
+        "c := \"x\"\ns := match c {\n    \"a\": \"first\"\n    _: \"other\"\n}\nprint(s)\n",
         "other\n",
     );
 }
@@ -669,7 +674,7 @@ fn match_str_literals_expr_parity() {
 #[test]
 fn match_bool_literals_parity() {
     assert_golden_out(
-        "b := false\nmatch b:\n    true: print(\"yes\")\n    false: print(\"no\")\n    _: print(\"?\")\n",
+        "b := false\nmatch b {\n    true: print(\"yes\")\n    false: print(\"no\")\n    _: print(\"?\")\n}\n",
         "no\n",
     );
 }
@@ -678,7 +683,7 @@ fn match_bool_literals_parity() {
 fn match_literal_matched_arm_parity() {
     // The matching literal arm fires (wildcard not reached).
     assert_golden_out(
-        "n := 1\ns := match n:\n    0: \"a\"\n    1: \"b\"\n    _: \"z\"\nprint(s)\n",
+        "n := 1\ns := match n {\n    0: \"a\"\n    1: \"b\"\n    _: \"z\"\n}\nprint(s)\n",
         "b\n",
     );
 }
@@ -687,7 +692,7 @@ fn match_literal_matched_arm_parity() {
 fn match_wildcard_reached_parity() {
     // No literal matches → the `_` arm fires.
     assert_golden_out(
-        "n := 9\ns := match n:\n    0: \"a\"\n    1: \"b\"\n    _: \"z\"\nprint(s)\n",
+        "n := 9\ns := match n {\n    0: \"a\"\n    1: \"b\"\n    _: \"z\"\n}\nprint(s)\n",
         "z\n",
     );
 }
@@ -696,7 +701,7 @@ fn match_wildcard_reached_parity() {
 fn match_variant_regression_parity() {
     // A variant match still lowers via the variant path unchanged.
     assert_golden_out(
-        "o := ?5\nmatch o:\n    ?v: print(\"got {v}\")\n    None: print(\"none\")\n",
+        "o := ?5\nmatch o {\n    ?v: print(\"got {v}\")\n    None: print(\"none\")\n}\n",
         "got 5\n",
     );
 }
@@ -705,7 +710,7 @@ fn match_variant_regression_parity() {
 fn std_math() {
     let src = "\
 import std.math
-fn main():
+fn main() {
     print(math.floor(2.7))
     print(math.ceil(2.1))
     print(math.sqrt(16.0))
@@ -713,6 +718,7 @@ fn main():
     print(math.abs(0.0 - 3.5))
     print(math.round(2.5))
     print(math.PI)
+}
 main()";
     assert_eq!(
         golden_entry(src),
@@ -723,21 +729,21 @@ main()";
 #[test]
 fn std_math_sqrt_negative_is_nan() {
     // math.sqrt of a negative is IEEE NaN — never faults, identical.
-    let src = "import std.math\nfn main():\n    print(math.sqrt(0.0 - 1.0))\nmain()";
+    let src = "import std.math\nfn main() {\n    print(math.sqrt(0.0 - 1.0))\n}\nmain()";
     assert_eq!(golden_entry(src), "NaN\n");
 }
 
 #[test]
 fn float_ieee_div_mod() {
     // Float division/modulo by zero is total IEEE-754: inf / NaN, never a fault.
-    let src = "fn main():\n    print(1.0 / 0.0)\n    print(-1.0 / 0.0)\n    print(0.0 / 0.0)\n    print(5.0 % 0.0)\nmain()";
+    let src = "fn main() {\n    print(1.0 / 0.0)\n    print(-1.0 / 0.0)\n    print(0.0 / 0.0)\n    print(5.0 % 0.0)\n}\nmain()";
     assert_eq!(golden_entry(src), "inf\n-inf\nNaN\nNaN\n");
 }
 
 #[test]
 fn int_div_by_zero_still_faults() {
     // INTEGER division by zero still faults — caught + printed identically.
-    let src = "fn run() -> int!:\n    r := recover:\n        1 / 0\n    match r:\n        ?v: return ?v\n        !e: print(e.error())\n    return ?0\nfn main():\n    _ := run()\nmain()";
+    let src = "fn run() -> int! {\n    r := recover {\n        1 / 0\n    }\n    match r {\n        ?v { return ?v }\n        !e: print(e.error())\n    }\n    return ?0\n}\nfn main() {\n    _ := run()\n}\nmain()";
     assert_eq!(golden_entry(src), "division by zero\n");
 }
 
@@ -746,7 +752,7 @@ fn large_int_equality_is_exact() {
     // Two distinct i64 values above 2^53 must NOT compare equal (Python parity). Previously ints
     // were compared via `as_f64`, so 2^62+1 and 2^62+2 (both round to 2^62 in f64) wrongly
     // compared EQUAL. Cross-type `1 == 1.0` must STILL be true (int/float interop preserved).
-    let src = "fn main():\n    a := 4611686018427387905\n    b := 4611686018427387906\n    print(a == b)\n    print(a != b)\n    print(a == a)\n    print(1 == 1.0)\n    print(2 == 3)\nmain()";
+    let src = "fn main() {\n    a := 4611686018427387905\n    b := 4611686018427387906\n    print(a == b)\n    print(a != b)\n    print(a == a)\n    print(1 == 1.0)\n    print(2 == 3)\n}\nmain()";
     assert_golden_out(src, "false\ntrue\ntrue\ntrue\nfalse\n");
 }
 
@@ -754,7 +760,7 @@ fn large_int_equality_is_exact() {
 fn large_int_map_keys_distinct() {
     // Two distinct large ints are distinct map keys (they were collapsed to one when eq was f64).
     // `1` and `1.0` still collapse to a single key (cross-type numeric key equality preserved).
-    let src = "fn main():\n    m := {4611686018427387905: 1, 4611686018427387906: 2}\n    print(m.len())\n    n := {1: 10, 1.0: 20}\n    print(n.len())\nmain()";
+    let src = "fn main() {\n    m := {4611686018427387905: 1, 4611686018427387906: 2}\n    print(m.len())\n    n := {1: 10, 1.0: 20}\n    print(n.len())\n}\nmain()";
     assert_golden_out(src, "2\n1\n");
 }
 
@@ -762,7 +768,7 @@ fn large_int_map_keys_distinct() {
 fn recover_tail_match_value_catches_fault_is_err() {
     // Must-not-break: even though the block is now value-typed, a fault raised BEFORE the tail-match
     // is still caught and converted to `Err` (single-Result stack invariant preserved).
-    let src = "fn main():\n    r := recover:\n        xs := [1, 2]\n        y := xs[9]\n        match y:\n            _: 100\n    match r:\n        ?v: print(\"ok={v}\")\n        !e: print(\"err\")\nmain()";
+    let src = "fn main() {\n    r := recover {\n        xs := [1, 2]\n        y := xs[9]\n        match y {\n            _: 100\n        }\n    }\n    match r {\n        ?v: print(\"ok={v}\")\n        !e: print(\"err\")\n    }\n}\nmain()";
     assert_golden_out(src, "err\n");
 }
 
@@ -772,21 +778,21 @@ fn recover_tail_match_heterogeneous_arms_run_parity() {
     // checker but the compiler still compiles the tail as a value — whichever arm runs, its value is
     // `Ok`-wrapped and simply IGNORED by `Ok(_)`. The program must check + RUN identically
     // (the first cut of the feature rejected it at `check`).
-    let src = "fn foo(cmd: str):\n    r := recover:\n        match cmd:\n            \"a\": \"hello\"\n            _: 42\n    match r:\n        ?_: print(\"done\")\n        !e: print(\"failed\")\nfoo(\"a\")";
+    let src = "fn foo(cmd: str) {\n    r := recover {\n        match cmd {\n            \"a\": \"hello\"\n            _: 42\n        }\n    }\n    match r {\n        ?_: print(\"done\")\n        !e: print(\"failed\")\n    }\n}\nfoo(\"a\")";
     assert_golden_out(src, "done\n");
 }
 
 #[test]
 fn recover_tail_if_heterogeneous_branches_run_parity() {
     // The `if/else` analog of the heterogeneous fall-back: runs, value ignored.
-    let src = "fn foo(n: int):\n    r := recover:\n        if n == 0:\n            \"zero\"\n        else:\n            n\n    match r:\n        ?_: print(\"done\")\n        !e: print(\"failed\")\nfoo(0)";
+    let src = "fn foo(n: int) {\n    r := recover {\n        if n == 0 {\n            \"zero\"\n        } else {\n            n\n        }\n    }\n    match r {\n        ?_: print(\"done\")\n        !e: print(\"failed\")\n    }\n}\nfoo(0)";
     assert_golden_out(src, "done\n");
 }
 
 #[test]
 fn std_math_predicates() {
     // is_nan / is_inf / is_finite — float predicates returning bool, identical.
-    let src = "import std.math\nfn main():\n    print(math.is_nan(0.0 / 0.0))\n    print(math.is_inf(1.0 / 0.0))\n    print(math.is_finite(1.0))\n    print(math.is_finite(1.0 / 0.0))\nmain()";
+    let src = "import std.math\nfn main() {\n    print(math.is_nan(0.0 / 0.0))\n    print(math.is_inf(1.0 / 0.0))\n    print(math.is_finite(1.0))\n    print(math.is_finite(1.0 / 0.0))\n}\nmain()";
     assert_eq!(golden_entry(src), "true\ntrue\ntrue\nfalse\n");
 }
 
@@ -795,7 +801,7 @@ fn nan_ordered_compare_is_false() {
     // Ordered comparisons (`< <= > >=`) involving NaN are ALWAYS false — never a
     // fault — matching IEEE-754 / Python / Rust. Equality is untouched (`nan == nan` → false,
     // `nan != nan` → true). Normal float compares still work (regression guard).
-    let src = "fn main():\n    nan := 0.0 / 0.0\n    print(nan < 1.0)\n    print(nan <= 1.0)\n    print(nan > 1.0)\n    print(nan >= 1.0)\n    print(1.0 < nan)\n    print(1.0 > nan)\n    print((1.0 / 0.0) < nan)\n    print(1.0 < 2.0)\n    print(2.0 > 1.0)\n    print(nan == nan)\n    print(nan != nan)\nmain()";
+    let src = "fn main() {\n    nan := 0.0 / 0.0\n    print(nan < 1.0)\n    print(nan <= 1.0)\n    print(nan > 1.0)\n    print(nan >= 1.0)\n    print(1.0 < nan)\n    print(1.0 > nan)\n    print((1.0 / 0.0) < nan)\n    print(1.0 < 2.0)\n    print(2.0 > 1.0)\n    print(nan == nan)\n    print(nan != nan)\n}\nmain()";
     assert_golden_out(
         src,
         "false\nfalse\nfalse\nfalse\nfalse\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\n",
@@ -810,7 +816,7 @@ fn sort_by_key_nan_float_key_deterministic() {
     // possibly positive elsewhere), so we do NOT bake an absolute position into a golden — that
     // would be a non-portable test. `assert_golden_out` proves the real guarantees portably: the sort
     // never faults and puts the NaNs at one end.
-    let src = "fn main():\n    xs := [1.0, 0.0 / 0.0, 2.0, 0.0 / 0.0, 0.5]\n    xs.sort_by_key(fn(x: float) -> float: x)\n    for v in xs:\n        print(v)\nmain()";
+    let src = "fn main() {\n    xs := [1.0, 0.0 / 0.0, 2.0, 0.0 / 0.0, 0.5]\n    xs.sort_by_key(fn(x: float) -> float: x)\n    for v in xs {\n        print(v)\n    }\n}\nmain()";
     assert_golden_out(src, "NaN\nNaN\n0.5\n1.0\n2.0\n");
 }
 
@@ -820,11 +826,11 @@ fn sort_and_sort_by_key_keep_signed_zeros_in_input_order() {
     // order — CPython `sorted([0.0, -0.0])` is `[0.0, -0.0]`. Observe the sign via `1.0/x`
     // (`inf` for `+0.0`, `-inf` for `-0.0`): input `[0.0, -0.0]` must print `inf` then `-inf`,
     // and input `[-0.0, 0.0]` must print `-inf` then `inf`. Platform-independent (no NaN sign).
-    let by_sort = "fn main():\n    xs := [0.0, -1.0 * 0.0]\n    xs.sort()\n    for v in xs:\n        print(1.0 / v)\nmain()";
+    let by_sort = "fn main() {\n    xs := [0.0, -1.0 * 0.0]\n    xs.sort()\n    for v in xs {\n        print(1.0 / v)\n    }\n}\nmain()";
     assert_golden_out(by_sort, "inf\n-inf\n");
-    let by_key = "fn main():\n    xs := [0.0, -1.0 * 0.0]\n    xs.sort_by_key(fn(x: float) -> float: x)\n    for v in xs:\n        print(1.0 / v)\nmain()";
+    let by_key = "fn main() {\n    xs := [0.0, -1.0 * 0.0]\n    xs.sort_by_key(fn(x: float) -> float: x)\n    for v in xs {\n        print(1.0 / v)\n    }\n}\nmain()";
     assert_golden_out(by_key, "inf\n-inf\n");
-    let flipped = "fn main():\n    xs := [-1.0 * 0.0, 0.0]\n    xs.sort()\n    for v in xs:\n        print(1.0 / v)\nmain()";
+    let flipped = "fn main() {\n    xs := [-1.0 * 0.0, 0.0]\n    xs.sort()\n    for v in xs {\n        print(1.0 / v)\n    }\n}\nmain()";
     assert_golden_out(flipped, "-inf\ninf\n");
 }
 
@@ -832,9 +838,9 @@ fn sort_and_sort_by_key_keep_signed_zeros_in_input_order() {
 fn sort_by_key_normal_key_unchanged() {
     // Behavior-preserving guard: non-NaN float keys and int keys sort exactly as before — Part B
     // touches only the NaN float-key path.
-    let fsrc = "fn main():\n    xs := [3.0, 1.0, 2.0]\n    xs.sort_by_key(fn(x: float) -> float: x)\n    for v in xs:\n        print(v)\nmain()";
+    let fsrc = "fn main() {\n    xs := [3.0, 1.0, 2.0]\n    xs.sort_by_key(fn(x: float) -> float: x)\n    for v in xs {\n        print(v)\n    }\n}\nmain()";
     assert_golden_out(fsrc, "1.0\n2.0\n3.0\n");
-    let isrc = "fn main():\n    xs := [3, 1, 2]\n    xs.sort_by_key(fn(x: int) -> int: x)\n    for v in xs:\n        print(v)\nmain()";
+    let isrc = "fn main() {\n    xs := [3, 1, 2]\n    xs.sort_by_key(fn(x: int) -> int: x)\n    for v in xs {\n        print(v)\n    }\n}\nmain()";
     assert_golden_out(isrc, "1\n2\n3\n");
 }
 
@@ -844,7 +850,7 @@ fn math_abs_min_overflows() {
     // wrap (release); the native fn must surface a recoverable overflow like every other op,
     // identically. i64::MIN is built as `-MAX - 1` (the literal
     // `9223372036854775808` overflows the lexer).
-    let src = "import std.math\nfn main():\n    x := -9223372036854775807 - 1\n    print(math.abs(x))\nmain()";
+    let src = "import std.math\nfn main() {\n    x := -9223372036854775807 - 1\n    print(math.abs(x))\n}\nmain()";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
     let ie = run_file(&entry).2.unwrap_err().to_string();
@@ -856,7 +862,7 @@ fn math_abs_min_overflows() {
 #[test]
 fn math_abs_min_overflow_is_recoverable() {
     // The overflow is a normal recoverable fault: `recover:` turns it into an Err, not a crash.
-    let src = "import std.math\nfn main():\n    x := -9223372036854775807 - 1\n    r := recover:\n        math.abs(x)\n    match r:\n        ?v: print(v)\n        !e: print(e.error())\nmain()";
+    let src = "import std.math\nfn main() {\n    x := -9223372036854775807 - 1\n    r := recover {\n        math.abs(x)\n    }\n    match r {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\nmain()";
     let out = golden_entry(src);
     assert!(out.contains("integer overflow in abs"), "{out}");
 }
@@ -865,7 +871,7 @@ fn math_abs_min_overflow_is_recoverable() {
 fn exit_threads_code_through() {
     // `std.os.exit(code)` halts the program with that exit code: output before
     // the call is preserved, the statement after it never runs, and the run is not an error.
-    let src = "import std.os\nfn main():\n    print(\"before\")\n    os.exit(3)\n    print(\"after\")\nmain()";
+    let src = "import std.os\nfn main() {\n    print(\"before\")\n    os.exit(3)\n    print(\"after\")\n}\nmain()";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
     let (vo, _ve, vr, vc) = run_file(&entry);
@@ -878,7 +884,7 @@ fn exit_threads_code_through() {
 fn defer_top_level_skipped_by_os_exit() {
     // `std.os.exit` is a hard halt — top-level defers do NOT run through it (matches Go's
     // `os.Exit`, and the existing frame/recover bypass).
-    let src = "import std.os\nfn log(s: str):\n    print(s)\ndefer log(\"cleanup\")\nprint(\"before\")\nos.exit(2)\nprint(\"after\")\n";
+    let src = "import std.os\nfn log(s: str) {\n    print(s)\n}\ndefer log(\"cleanup\")\nprint(\"before\")\nos.exit(2)\nprint(\"after\")\n";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
     let (vo, _ve, vr, vc) = run_file(&entry);
@@ -894,7 +900,7 @@ fn exit_negative_code_masks_to_255() {
     // SUCCESS to the shell/CI. The process-status side of this rule is pinned by tests/exit_status.rs;
     // this pins the in-VM code (including the cross-thread re-store in sched.rs).
     for (code, want) in [("-1", 255), ("300", 44), ("-256", 0), ("0", 0)] {
-        let src = format!("import std.os\nfn main():\n    os.exit({code})\nmain()");
+        let src = format!("import std.os\nfn main() {{\n    os.exit({code})\n}}\nmain()");
         let t = TmpDir::new();
         let entry = t.write("main.chz", &src);
         let (_vo, _ve, vr, vc) = run_file(&entry);
@@ -915,16 +921,19 @@ fn generator_reentrant_next_faults() {
     let src = r#"
 holder: List[Iterator[int]] = []
 
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
     print("reentrant: {holder[0].next()}")
     yield 2
+}
 
-fn main():
+fn main() {
     g := gen()
     holder.push(g)
-    for x in g:
+    for x in g {
         print(x)
+    }
+}
 main()
 "#;
     assert_eq!(
@@ -952,23 +961,29 @@ fn generator_reentrancy_fault_is_recoverable() {
     let src = r#"
 holder: List[Iterator[int]] = []
 
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     yield 1
-    for y in holder[0]:
+    for y in holder[0] {
         print("never: {y}")
+    }
     yield 2
+}
 
-fn main():
+fn main() {
     g := gen()
     holder.push(g)
-    x := recover:
-        for v in g:
+    x := recover {
+        for v in g {
             print(v)
+        }
         0
-    match x:
+    }
+    match x {
         ?_: print("no fault")
         !e: print("caught: {e.error()}")
+    }
     print("still alive")
+}
 main()
 "#;
     assert_golden_out(src, "1\ncaught: generator already running\nstill alive\n");
@@ -994,21 +1009,24 @@ fn a_running_generator_sent_over_a_channel_is_the_same_generator() {
     // one generator after it yields: `2`, then exhausted. Go (`rewrites.go`): a stateful closure
     // sent while it runs is the same closure, `orig 1` then `copy 2 false`.
     let src = r#"
-struct H:
+struct H {
     g: Iterator[int]?
+}
 h := H(None)
 ch := Channel[H](1)
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     ch.send(h)
     yield 1
     yield 2
+}
 g := gen()
 h.g = ?g
 print("orig", g.next())
 got := ch.recv() else: panic("ch closed")
-match got.g:
+match got.g {
     ?x: print("copy", x.next(), x.next())
     None: print("none")
+}
 "#;
     assert_golden_out(src, "orig 1\ncopy 2 None\n");
 }
@@ -1020,20 +1038,23 @@ fn a_running_generator_stored_in_an_atomic_is_the_same_generator() {
     // `copy 2 false`.
     let src = r#"
 import Atomic from std.concurrency
-struct H:
+struct H {
     g: Iterator[int]?
+}
 h := H(None)
 a := Atomic(H(None))
-fn gen() -> Iterator[int]:
+fn gen() -> Iterator[int] {
     a.store(h)
     yield 1
     yield 2
+}
 g := gen()
 h.g = ?g
 print("orig", g.next())
-match a.load().g:
+match a.load().g {
     ?x: print("copy", x.next(), x.next())
     None: print("none")
+}
 "#;
     assert_golden_out(src, "orig 1\ncopy 2 None\n");
 }

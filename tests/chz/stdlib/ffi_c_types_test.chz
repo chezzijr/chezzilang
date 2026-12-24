@@ -4,25 +4,30 @@
 import std.ffi
 import float32, int32 from std.ffi
 
-extern "libm":
+extern "libm" {
     fn sqrtf(x: float32) -> float32
     fn fabsf(x: float32) -> float32
+}
 
-extern "libc":
+extern "libc" {
     fn snprintf(buf: ffi.ptr, n: int, fmt: str, ...) -> int32
+}
 
-test fn float32_return_is_the_c_float_value():
+test fn float32_return_is_the_c_float_value() {
     assert sqrtf(2.0) == 1.4142135381698608
     assert fabsf(-2.5) == 2.5
+}
 
-test fn snprintf_formats_mixed_varargs():
+test fn snprintf_formats_mixed_varargs() {
     buf := ffi.alloc(64)
     defer ffi.free(buf)
     assert snprintf(buf, 64, "%s-%ld-%.2f", "x", 42, 3.14159) == 9
     assert ffi.load_str(buf) == "x-42-3.14"
+}
 
-test fn a_variadic_call_with_only_the_fixed_args():
+test fn a_variadic_call_with_only_the_fixed_args() {
     buf := ffi.alloc(16)
     defer ffi.free(buf)
     assert snprintf(buf, 16, "plain") == 5
     assert ffi.load_str(buf) == "plain"
+}

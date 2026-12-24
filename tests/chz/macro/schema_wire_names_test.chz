@@ -6,71 +6,99 @@ import Schema, Decoder, Encoder, json_decoder, rename, rename_all from std.codec
 import Shaped, Shape, ShapeField from std.codec
 
 @rename_all("camelCase")
-struct User(Schema, Shaped):
+struct User(Schema, Shaped) {
     user_name: str
     @rename("id")
     user_id: int
+}
 
 @rename_all("snake_case")
-struct Snake(Schema, Shaped):
+struct Snake(Schema, Shaped) {
     userName: str
+}
 
 @rename_all("PascalCase")
-struct Pascal(Schema, Shaped):
+struct Pascal(Schema, Shaped) {
     user_name: str
+}
 
 @rename_all("kebab-case")
-struct Kebab(Schema, Shaped):
+struct Kebab(Schema, Shaped) {
     userName: str
+}
 
 @rename_all("camelCase")
-struct Acronym(Schema, Shaped):
+struct Acronym(Schema, Shaped) {
     HTTPCode: str
     http_url: str
+}
 
-test fn shape_uses_the_policy_and_the_field_override():
+test fn shape_uses_the_policy_and_the_field_override() {
     assert User.shape().to_source() == "User(userName: str, id: int)"
+}
 
-test fn write_uses_the_policy_and_the_field_override():
-    match json.parse(User("ann", 7).to_json()):
-        ?written:
-            match json.parse(r"""{"userName": "ann", "id": 7}"""):
-                ?want:
+test fn write_uses_the_policy_and_the_field_override() {
+    match json.parse(User("ann", 7).to_json()) {
+        ?written {
+            match json.parse(r"""{"userName": "ann", "id": 7}""") {
+                ?want {
                     assert written == want
-                !e:
+                }
+                !e {
                     assert false
-        !e:
+                }
+            }
+        }
+        !e {
             assert false
+        }
+    }
+}
 
-test fn read_uses_the_policy_names():
-    match json.parse(r"""{"userName": "bob", "id": 9}"""):
-        ?j:
-            match User.read(json_decoder(j)):
-                ?u:
+test fn read_uses_the_policy_names() {
+    match json.parse(r"""{"userName": "bob", "id": 9}""") {
+        ?j {
+            match User.read(json_decoder(j)) {
+                ?u {
                     assert u.user_name == "bob"
                     assert u.user_id == 9
-                !e:
+                }
+                !e {
                     assert false
-        !e:
+                }
+            }
+        }
+        !e {
             assert false
+        }
+    }
+}
 
-test fn to_json_and_read_round_trip_under_the_policy_names():
+test fn to_json_and_read_round_trip_under_the_policy_names() {
     text := User("ann", 7).to_json()
     assert text.contains("userName")
     assert text.contains("\"id\"")
-    match json.parse(text):
-        ?j:
-            match User.read(json_decoder(j)):
-                ?u:
+    match json.parse(text) {
+        ?j {
+            match User.read(json_decoder(j)) {
+                ?u {
                     assert u.user_name == "ann"
                     assert u.user_id == 7
-                !e:
+                }
+                !e {
                     assert false
-        !e:
+                }
+            }
+        }
+        !e {
             assert false
+        }
+    }
+}
 
-test fn every_style_and_word_boundary():
+test fn every_style_and_word_boundary() {
     assert Snake.shape().to_source() == "Snake(user_name: str)"
     assert Pascal.shape().to_source() == "Pascal(UserName: str)"
     assert Kebab.shape().to_source() == "Kebab(user-name: str)"
     assert Acronym.shape().to_source() == "Acronym(httpCode: str, httpUrl: str)"
+}

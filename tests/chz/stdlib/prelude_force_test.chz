@@ -1,44 +1,60 @@
 # The force methods `x.unwrap()` and `x.expect(msg)` of a carrier need NO import. This file has no
 # import line at all — that is the assertion.
 
-struct Bad(Error):
+struct Bad(Error) {
     msg: str
-    fn error(self) -> str:
+    fn error(self) -> str {
         return self.msg
+    }
+}
 
-fn parse_int(s: str) -> int:
+fn parse_int(s: str) -> int {
     return s.to_int().expect("parse_int")
+}
 
-fn fail() -> int!Bad:
+fn fail() -> int!Bad {
     return !Bad("nope")
+}
 
-test fn unwraps_a_present_value():
+test fn unwraps_a_present_value() {
     x: int? = ?5
     assert x.unwrap() == 5
+}
 
-test fn unwrap_of_none_panics_with_its_text():
-    r := recover:
+test fn unwrap_of_none_panics_with_its_text() {
+    r := recover {
         x: int? = None
         _ := x.unwrap()
-    match r:
-        ?_: assert false, "unwrap(None) should panic"
-        !e: assert e.error() == "unwrap: None"
+    }
+    match r {
+        ?_ { assert false, "unwrap(None) should panic" }
+        !e { assert e.error() == "unwrap: None" }
+    }
+}
 
-test fn expect_returns_the_success_value():
+test fn expect_returns_the_success_value() {
     assert "42".to_int().expect("m") == 42
     assert parse_int("7") == 7
+}
 
-test fn expect_panics_with_the_message_and_the_error():
-    r := recover:
+test fn expect_panics_with_the_message_and_the_error() {
+    r := recover {
         _ := "x".to_int().expect("parse_int")
-    match r:
-        ?_: assert false, "expect on an error should panic"
-        !e:
+    }
+    match r {
+        ?_ { assert false, "expect on an error should panic" }
+        !e {
             assert e.error() == "parse_int: to_int: cannot parse 'x' as int"
+        }
+    }
+}
 
-test fn expect_accepts_a_custom_error_type():
-    r := recover:
+test fn expect_accepts_a_custom_error_type() {
+    r := recover {
         _ := fail().expect("custom")
-    match r:
-        ?_: assert false, "expect on an error should panic"
-        !e: assert e.error() == "custom: nope"
+    }
+    match r {
+        ?_ { assert false, "expect on an error should panic" }
+        !e { assert e.error() == "custom: nope" }
+    }
+}

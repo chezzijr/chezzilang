@@ -6,86 +6,110 @@
 # refuses the proto, so its caller deopts and runs the same op interpreted). The `test fn` bodies
 # stay interpreted; the parity gate compares this file's output on both engines.
 
-fn fib(n: int) -> int:
-    if n < 2:
+fn fib(n: int) -> int {
+    if n < 2 {
         return n
+    }
     return fib(n - 1) + fib(n - 2)
+}
 
-test fn a_self_recursive_callee_uses_call_proto():
+test fn a_self_recursive_callee_uses_call_proto() {
     assert fib(20) == 6765
+}
 
 # Forward-declared: `even` is defined AFTER `odd`, so `odd`'s call site cannot carry a static
 # proto id and stays `Op::Call`; both still run compiled.
-fn odd(n: int) -> bool:
-    if n == 0:
+fn odd(n: int) -> bool {
+    if n == 0 {
         return false
+    }
     return even(n - 1)
+}
 
-fn even(n: int) -> bool:
-    if n == 0:
+fn even(n: int) -> bool {
+    if n == 0 {
         return true
+    }
     return odd(n - 1)
+}
 
-test fn a_forward_declared_callee_stays_op_call():
+test fn a_forward_declared_callee_stays_op_call() {
     assert even(10)
     assert odd(7)
+}
 
 # A compiled method body: `area` is entered through `CallMethod` inside `total_area`.
-struct Sq:
+struct Sq {
     s: int
 
-    fn area(self) -> int:
+    fn area(self) -> int {
         return self.s * self.s
+    }
+}
 
-fn total_area(xs: List[Sq]) -> int:
+fn total_area(xs: List[Sq]) -> int {
     acc := 0
-    for s in xs:
+    for s in xs {
         acc = acc + s.area()
+    }
     return acc
+}
 
-test fn a_method_body_runs_in_the_helper():
+test fn a_method_body_runs_in_the_helper() {
     assert total_area([Sq(3), Sq(4)]) == 25
+}
 
 # A small pure method body is inlined into the caller behind the site's pid compare; the parity
 # gate compares its result under both engines.
-struct Acc:
+struct Acc {
     n: int
 
-    fn bump_by(self, k: int) -> int:
+    fn bump_by(self, k: int) -> int {
         return self.n + k
+    }
+}
 
-fn drive(acc: Acc, n: int) -> int:
+fn drive(acc: Acc, n: int) -> int {
     total := 0
     i := 0
-    while i < n:
+    while i < n {
         total = total + acc.bump_by(2)
         i += 1
+    }
     return total
+}
 
-test fn a_pure_method_body_is_inlined_and_matches():
+test fn a_pure_method_body_is_inlined_and_matches() {
     assert drive(Acc(1), 100) == 300
+}
 
 # A callee that writes its parameter: a budget yield keeps the slot as the compiled code wrote it,
 # a deopt restores the original argument — both must compute the same sum.
-fn bump(acc: int, n: int) -> int:
+fn bump(acc: int, n: int) -> int {
     acc = acc + n
-    if n == 0:
+    if n == 0 {
         return acc
+    }
     return bump(acc, n - 1)
+}
 
-test fn a_parameter_writing_callee_yields_without_replay():
+test fn a_parameter_writing_callee_yields_without_replay() {
     assert bump(0, 100) == 5050
+}
 
 # An ineligible callee: a `for` over a `str` iterand is not a list, so `IterableToCursor` deopts
 # and the same op runs interpreted; the caller's compiled prefix must not replay.
-fn count_chars(s: str) -> int:
+fn count_chars(s: str) -> int {
     acc := 0
-    for _c in s:
+    for _c in s {
         acc = acc + 1
+    }
     return acc
+}
 
-test fn an_ineligible_iterand_deopts_and_matches():
+test fn an_ineligible_iterand_deopts_and_matches() {
     assert count_chars("abcde") == 5
+}
 
 print(fib(20))
 print(even(10))

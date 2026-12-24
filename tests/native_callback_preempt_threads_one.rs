@@ -13,18 +13,23 @@ use std::process::{Command, ExitStatus};
 const SH7: &str = r#"import AtomicInt from std.concurrency
 import std.time
 flag := AtomicInt(0)
-fn waitflag(f: AtomicInt, x: int) -> int:
+fn waitflag(f: AtomicInt, x: int) -> int {
     n := 0
-    while f.load() == 0:
+    while f.load() == 0 {
         n += 1
+    }
     return x
-parallel:
-    spawn:
+}
+parallel {
+    spawn {
         ys := [1].map(fn(x): waitflag(flag, x))
         print("mapped {ys}")
-    spawn:
+    }
+    spawn {
         time.sleep_ms(20)
         flag.store(1)
+    }
+}
 print("done")
 "#;
 
@@ -33,15 +38,19 @@ const SH8: &str = r#"import AtomicInt, Shared from std.concurrency
 import std.time
 flag := AtomicInt(0)
 s := Shared(0)
-fn waitflag(f: AtomicInt, x: int) -> int:
-    while f.load() == 0:
+fn waitflag(f: AtomicInt, x: int) -> int {
+    while f.load() == 0 {
         x += 0
+    }
     return x + 1
-parallel:
+}
+parallel {
     spawn s.update(fn(x): waitflag(flag, x))
-    spawn:
+    spawn {
         time.sleep_ms(20)
         flag.store(1)
+    }
+}
 print("done {s.get()}")
 "#;
 
@@ -50,16 +59,21 @@ const C4: &str = r#"import AtomicInt, Shared from std.concurrency
 import std.time
 flag := AtomicInt(0)
 s := Shared(0)
-fn spinflag(f: AtomicInt, x: int) -> int:
-    while f.load() == 0:
+fn spinflag(f: AtomicInt, x: int) -> int {
+    while f.load() == 0 {
         x += 0
+    }
     return x + 1000
-r := recover:
-    parallel:
+}
+r := recover {
+    parallel {
         spawn s.update(fn(x): spinflag(flag, x))
-        spawn:
+        spawn {
             time.sleep_ms(20)
             panic("sib")
+        }
+    }
+}
 print("{r} {s.get()}")
 "#;
 
@@ -67,45 +81,59 @@ print("{r} {s.get()}")
 const C6: &str = r#"import AtomicInt from std.concurrency
 import std.time
 flag := AtomicInt(0)
-fn spin(f: AtomicInt, n: int) -> int:
+fn spin(f: AtomicInt, n: int) -> int {
     i := 0
-    while i < n and f.load() == 0:
+    while i < n and f.load() == 0 {
         i += 1
+    }
     return i
-parallel:
-    spawn:
+}
+parallel {
+    spawn {
         ys := [3000000].map(fn(n): spin(flag, n))
-        if ys[0] < 3000000:
+        if ys[0] < 3000000 {
             print("stopped early")
-        else:
+        } else {
             print("ran to the end")
-    spawn:
+        }
+    }
+    spawn {
         time.sleep_ms(20)
         print("sleeper woke")
         flag.store(1)
+    }
+}
 "#;
 
 /// Shape `d`: a nursery opened and joined inside a preempted callback.
 const D: &str = r#"import AtomicInt from std.concurrency
 flag := AtomicInt(0)
 ch := Channel[int](0)
-fn wait_then_join(f: AtomicInt, c: Channel[int], x: int) -> int:
-    while f.load() == 0:
+fn wait_then_join(f: AtomicInt, c: Channel[int], x: int) -> int {
+    while f.load() == 0 {
         x += 0
+    }
     got := AtomicInt(0)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             got_c := c.recv() else: panic("c closed")
             got.store(got_c)
+        }
+    }
     return x + got.load()
-parallel:
-    spawn:
+}
+parallel {
+    spawn {
         ys := [1].map(fn(x): wait_then_join(flag, ch, x))
         print("mapped {ys}")
-    spawn:
+    }
+    spawn {
         flag.store(1)
-    spawn:
+    }
+    spawn {
         ch.send(41)
+    }
+}
 print("done")
 "#;
 

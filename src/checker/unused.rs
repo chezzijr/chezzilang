@@ -164,7 +164,7 @@ impl Scan {
                     | ExprKind::RawStr(_)
                     | ExprKind::Bool(_)
                     | ExprKind::NoneLit
-                    | ExprKind::Pass
+                    | ExprKind::Void
                     | ExprKind::Ident(_)
                     | ExprKind::List(..)
                     | ExprKind::Tuple(_)
@@ -292,7 +292,6 @@ impl Scan {
             | StmtKind::Return(_)
             | StmtKind::Break
             | StmtKind::Continue
-            | StmtKind::Pass
             | StmtKind::Import(_)
             | StmtKind::Extern { .. }
             | StmtKind::Native(_)
@@ -315,7 +314,7 @@ impl Scan {
             | ExprKind::RawStr(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit
-            | ExprKind::Pass => {}
+            | ExprKind::Void => {}
             // A hole's inner expression and a macro call's arguments are read; a quote body is data
             // and names inside it are not uses of the enclosing function's bindings.
             ExprKind::Hole { expr, .. } => self.expr(expr),

@@ -7,14 +7,19 @@
 import std.meta
 import Item from std.meta
 
-protocol Schema:
+protocol Schema {
     @generated_by(derive_schema)
     fn dump(self) -> str
+}
 
 @macro
-fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr:
-    match item:
-        Item.Struct(_):
+fn derive_schema(sig: std.meta.Member, item: Item) -> std.meta.Expr {
+    match item {
+        Item.Struct(_) {
             return @quote: "from lib"
-        Item.Enum(_):
+        }
+        Item.Enum(_) {
             return std.meta.compile_error("structs only", sig.span)
+        }
+    }
+}

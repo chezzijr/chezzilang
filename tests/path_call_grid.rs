@@ -11,65 +11,92 @@ mod grid_cell;
 
 use grid_cell::{Cell, Expect, run_grid};
 
-const PRE: &str = "struct P:
+const PRE: &str = "struct P {
     n: int
-    fn get(self) -> int:
+    fn get(self) -> int {
         return self.n
-    fn set(self, v: int):
+    }
+    fn set(self, v: int) {
         self.n = v
-    fn mk(n: int) -> P:
+    }
+    fn mk(n: int) -> P {
         return P(n)
-struct Bx[T]:
+    }
+}
+struct Bx[T] {
     v: T
-    fn make(v: T) -> Bx[T]:
+    fn make(v: T) -> Bx[T] {
         return Bx(v)
-    fn get(self) -> T:
+    }
+    fn get(self) -> T {
         return self.v
-    fn put[U](self, u: U) -> U:
+    }
+    fn put[U](self, u: U) -> U {
         return u
-enum E:
+    }
+}
+enum E {
     A(int)
     B
-    fn tag(self) -> int:
-        match self:
-            E.A(n):
+    fn tag(self) -> int {
+        match self {
+            E.A(n) {
                 return n
-            E.B:
+            }
+            E.B {
                 return 0
-enum R[T]:
+            }
+        }
+    }
+}
+enum R[T] {
     L(T)
     N
+}
 type BI = Bx[int]
 type RI = R[int]
-fn top(x: int) -> int:
+fn top(x: int) -> int {
     return x + 1
-fn idt[T](x: T) -> T:
+}
+fn idt[T](x: T) -> T {
     return x
-fn ap[A, B](f: fn(A) -> B, a: A) -> B:
+}
+fn ap[A, B](f: fn(A) -> B, a: A) -> B {
     return f(a)
+}
 ";
 
-const LIB: &str = "struct Bx[T]:
+const LIB: &str = "struct Bx[T] {
     v: T
-    fn get(self) -> T:
+    fn get(self) -> T {
         return self.v
-struct L:
+    }
+}
+struct L {
     n: int
-    fn get(self) -> int:
+    fn get(self) -> int {
         return self.n
-    fn bump(self, k: int = 1) -> int:
+    }
+    fn bump(self, k: int = 1) -> int {
         return self.n + k
-fn f(x: int) -> int:
+    }
+}
+fn f(x: int) -> int {
     return x * 10
-fn a(x: int) -> int:
+}
+fn a(x: int) -> int {
     return x + 1
-fn b(x: int) -> int:
+}
+fn b(x: int) -> int {
     return x + 2
+}
 fs := [a, b]
-fn pa(x: int):
+fn pa(x: int) {
     print(x + 1)
-fn pb(x: int):
+}
+fn pb(x: int) {
     print(x + 2)
+}
 ps := [pa, pb]
 ";
 
@@ -249,7 +276,7 @@ fn path_cells(out: &mut Vec<Cell>) {
                 _ => (
                     "spawn",
                     format!(
-                        "r := Channel[int](1)\nparallel:\n    spawn:\n        r.send({path}({args}){suf})\nprint(r.recv())"
+                        "r := Channel[int](1)\nparallel {{\n    spawn {{\n        r.send({path}({args}){suf})\n    }}\n}}\nprint(r.recv())"
                     ),
                 ),
             };
@@ -284,8 +311,9 @@ fn abstract_cells(out: &mut Vec<Cell>) {
         ];
         for (n, b) in cases {
             let b = b.replace("{cp}", cp);
-            let body =
-                format!("fn o[{cp}](x: {cp}) -> {cp}:\n    {b}\nprint(o(1))\nprint(o(\"s\"))");
+            let body = format!(
+                "fn o[{cp}](x: {cp}) -> {cp} {{\n    {b}\n}}\nprint(o(1))\nprint(o(\"s\"))"
+            );
             out.push(cell(format!("abstract_{cp}/{n}"), &body, prints("1\ns")));
         }
     }
@@ -379,16 +407,16 @@ fn extra_cells(out: &mut Vec<Cell>) {
 
 /// K5: a value head re-reads its call bracket as an index.
 fn shadow_cells(out: &mut Vec<Cell>) {
-    const AB: &str = "struct K:\n    n: int\nfn a(x: int) -> int:\n    return x + 1\nfn b(x: int) -> int:\n    return x + 2\n";
+    const AB: &str = "struct K {\n    n: int\n}\nfn a(x: int) -> int {\n    return x + 1\n}\nfn b(x: int) -> int {\n    return x + 2\n}\n";
     let cases: &[(&str, &str, Expect)] = &[
         (
             "local",
-            "fn run() -> int:\n    K := 1\n    fs := [a, b]\n    return fs[K](10)\nprint(run())",
+            "fn run() -> int {\n    K := 1\n    fs := [a, b]\n    return fs[K](10)\n}\nprint(run())",
             prints("12"),
         ),
         (
             "param",
-            "fn run(K: int) -> int:\n    ps := [P(5), P(6)]\n    fs := [a, a]\n    return ps[K].get() + fs[K](0)\nprint(run(1))",
+            "fn run(K: int) -> int {\n    ps := [P(5), P(6)]\n    fs := [a, a]\n    return ps[K].get() + fs[K](0)\n}\nprint(run(1))",
             prints("7"),
         ),
         (
@@ -398,18 +426,18 @@ fn shadow_cells(out: &mut Vec<Cell>) {
         ),
         (
             "local_named_like_generic_fn",
-            "fn run() -> int:\n    idt := [a, b]\n    K := 0\n    return idt[K](1)\nprint(run())",
+            "fn run() -> int {\n    idt := [a, b]\n    K := 0\n    return idt[K](1)\n}\nprint(run())",
             prints("2"),
         ),
         ("generic_still_wins", "print(idt[int](3))", prints("3")),
         (
             "field",
-            "struct H:\n    fs: List[fn(int) -> int]\nh := H([a, b])\nk := 1\nprint(h.fs[k](10))",
+            "struct H {\n    fs: List[fn(int) -> int]\n}\nh := H([a, b])\nk := 1\nprint(h.fs[k](10))",
             prints("12"),
         ),
         (
             "deep_field",
-            "struct H:\n    fs: List[fn(int) -> int]\nhs := [H([a, b])]\nk := 1\nprint(hs[0].fs[k](10))",
+            "struct H {\n    fs: List[fn(int) -> int]\n}\nhs := [H([a, b])]\nk := 1\nprint(hs[0].fs[k](10))",
             prints("12"),
         ),
         (
@@ -419,42 +447,42 @@ fn shadow_cells(out: &mut Vec<Cell>) {
         ),
         (
             "defer_local",
-            "fn pa(x: int):\n    print(x + 1)\nfn pb(x: int):\n    print(x + 2)\nfn run():\n    fs := [pa, pb]\n    k := 1\n    defer fs[k](1)\n    print(\"body\")\nrun()",
+            "fn pa(x: int) {\n    print(x + 1)\n}\nfn pb(x: int) {\n    print(x + 2)\n}\nfn run() {\n    fs := [pa, pb]\n    k := 1\n    defer fs[k](1)\n    print(\"body\")\n}\nrun()",
             prints("body\n3"),
         ),
         (
             "defer_field",
-            "fn pa(x: int):\n    print(x + 1)\nfn pb(x: int):\n    print(x + 2)\nstruct H:\n    fs: List[fn(int) -> None]\nfn run():\n    h := H([pa, pb])\n    k := 1\n    defer h.fs[k](1)\n    print(\"body\")\nrun()",
+            "fn pa(x: int) {\n    print(x + 1)\n}\nfn pb(x: int) {\n    print(x + 2)\n}\nstruct H {\n    fs: List[fn(int) -> None]\n}\nfn run() {\n    h := H([pa, pb])\n    k := 1\n    defer h.fs[k](1)\n    print(\"body\")\n}\nrun()",
             prints("body\n3"),
         ),
         (
             "defer_module_global",
-            "import lib\nfn run():\n    k := 1\n    defer lib.ps[k](1)\n    print(\"body\")\nrun()",
+            "import lib\nfn run() {\n    k := 1\n    defer lib.ps[k](1)\n    print(\"body\")\n}\nrun()",
             prints("body\n3"),
         ),
         (
             "spawn_local",
-            "fn pa(x: int):\n    print(x + 1)\nfn pb(x: int):\n    print(x + 2)\nfs := [pa, pb]\nk := 1\nparallel:\n    spawn fs[k](10)\nprint(\"after\")",
+            "fn pa(x: int) {\n    print(x + 1)\n}\nfn pb(x: int) {\n    print(x + 2)\n}\nfs := [pa, pb]\nk := 1\nparallel {\n    spawn fs[k](10)\n}\nprint(\"after\")",
             prints("12\nafter"),
         ),
         (
             "spawn_field",
-            "fn pa(x: int):\n    print(x + 1)\nfn pb(x: int):\n    print(x + 2)\nstruct H:\n    fs: List[fn(int) -> None]\nh := H([pa, pb])\nk := 1\nparallel:\n    spawn h.fs[k](10)\nprint(\"after\")",
+            "fn pa(x: int) {\n    print(x + 1)\n}\nfn pb(x: int) {\n    print(x + 2)\n}\nstruct H {\n    fs: List[fn(int) -> None]\n}\nh := H([pa, pb])\nk := 1\nparallel {\n    spawn h.fs[k](10)\n}\nprint(\"after\")",
             prints("12\nafter"),
         ),
         (
             "spawn_module_global",
-            "import lib\nk := 1\nparallel:\n    spawn lib.ps[k](10)\nprint(\"after\")",
+            "import lib\nk := 1\nparallel {\n    spawn lib.ps[k](10)\n}\nprint(\"after\")",
             prints("12\nafter"),
         ),
         (
             "method_turbofish_wins",
-            "struct W:\n    n: int\n    fn cast[U](self, u: U) -> U:\n        return u\nprint(W(1).cast[str](\"a\"))",
+            "struct W {\n    n: int\n    fn cast[U](self, u: U) -> U {\n        return u\n    }\n}\nprint(W(1).cast[str](\"a\"))",
             prints("a"),
         ),
         (
             "fn_field_rejects",
-            "struct H2:\n    f: fn(int) -> int\nh := H2(a)\nprint(h.f[int](3))",
+            "struct H2 {\n    f: fn(int) -> int\n}\nh := H2(a)\nprint(h.f[int](3))",
             Expect::Rejects("cannot index into"),
         ),
     ];
@@ -467,51 +495,51 @@ fn shadow_cells(out: &mut Vec<Cell>) {
 /// K2 decl-site defaults, hint positions and `hint_want`, each in two spellings of `ident`.
 fn hint_cells(out: &mut Vec<Cell>) {
     for s in ["T", "U"] {
-        let id = format!("fn ident[{s}](x: {s}) -> {s}:\n    return x\n");
+        let id = format!("fn ident[{s}](x: {s}) -> {s} {{\n    return x\n}}\n");
         let cases: &[(&str, &str, &str)] = &[
             (
                 "default_param",
-                "fn g[U](x: U, f: fn(U) -> U = ident) -> U:\n    return f(x)\nprint(g(1))\nprint(g(\"s\"))",
+                "fn g[U](x: U, f: fn(U) -> U = ident) -> U {\n    return f(x)\n}\nprint(g(1))\nprint(g(\"s\"))",
                 "1\ns",
             ),
             (
                 "default_field",
-                "struct H[U]:\n    n: U\n    f: fn(U) -> U = ident\nh := H[int](3)\nprint(h.f(h.n))",
+                "struct H[U] {\n    n: U\n    f: fn(U) -> U = ident\n}\nh := H[int](3)\nprint(h.f(h.n))",
                 "3",
             ),
             (
                 "default_method_param",
-                "struct W[U]:\n    n: U\n    fn ap(self, f: fn(U) -> U = ident) -> U:\n        return f(self.n)\nprint(W(4).ap())",
+                "struct W[U] {\n    n: U\n    fn ap(self, f: fn(U) -> U = ident) -> U {\n        return f(self.n)\n    }\n}\nprint(W(4).ap())",
                 "4",
             ),
             (
                 "reassign",
-                "fn o[U](x: U) -> U:\n    h: fn(U) -> U = fn(y): y\n    h = ident\n    return h(x)\nprint(o(1))",
+                "fn o[U](x: U) -> U {\n    h: fn(U) -> U = fn(y): y\n    h = ident\n    return h(x)\n}\nprint(o(1))",
                 "1",
             ),
             (
                 "some",
-                "fn o[U](x: U) -> U:\n    h: (fn(U) -> U)? = ?ident\n    match h:\n        ?f:\n            return f(x)\n        None:\n            return x\nprint(o(2))",
+                "fn o[U](x: U) -> U {\n    h: (fn(U) -> U)? = ?ident\n    match h {\n        ?f {\n            return f(x)\n        }\n        None {\n            return x\n        }\n    }\n}\nprint(o(2))",
                 "2",
             ),
             (
                 "some_reassign",
-                "fn o[U](x: U) -> U:\n    h: (fn(U) -> U)? = None\n    h = ?ident\n    match h:\n        ?f:\n            return f(x)\n        None:\n            return x\nprint(o(2))",
+                "fn o[U](x: U) -> U {\n    h: (fn(U) -> U)? = None\n    h = ?ident\n    match h {\n        ?f {\n            return f(x)\n        }\n        None {\n            return x\n        }\n    }\n}\nprint(o(2))",
                 "2",
             ),
             (
                 "ok",
-                "fn o[U](x: U) -> (fn(U) -> U)!str:\n    return ?ident\nmatch o(1):\n    ?f:\n        print(f(4))\n    !e:\n        print(e)",
+                "fn o[U](x: U) -> (fn(U) -> U)!str {\n    return ?ident\n}\nmatch o(1) {\n    ?f {\n        print(f(4))\n    }\n    !e {\n        print(e)\n    }\n}",
                 "4",
             ),
             (
                 "tuple",
-                "fn o[U](x: U) -> U:\n    t: (fn(U) -> U, int) = (ident, 1)\n    return t.0(x)\nprint(o(3))",
+                "fn o[U](x: U) -> U {\n    t: (fn(U) -> U, int) = (ident, 1)\n    return t.0(x)\n}\nprint(o(3))",
                 "3",
             ),
             (
                 "list_map_ctor",
-                "struct H[V]:\n    f: fn(V) -> V\nfn o[U](x: U) -> U:\n    xs: List[fn(U) -> U] = [ident]\n    m: Map[str, fn(U) -> U] = {\"a\": ident}\n    h := H[U](ident)\n    return h.f(m[\"a\"](xs[0](x)))\nprint(o(5))",
+                "struct H[V] {\n    f: fn(V) -> V\n}\nfn o[U](x: U) -> U {\n    xs: List[fn(U) -> U] = [ident]\n    m: Map[str, fn(U) -> U] = {\"a\": ident}\n    h := H[U](ident)\n    return h.f(m[\"a\"](xs[0](x)))\n}\nprint(o(5))",
                 "5",
             ),
             (
@@ -521,7 +549,7 @@ fn hint_cells(out: &mut Vec<Cell>) {
             ),
             (
                 "hint_want",
-                "struct H[V]:\n    f: fn(V) -> V\nenum Q[V]:\n    A(fn(V) -> V)\n    B\nfn o[U](x: U) -> U:\n    h: H[U] = H(ident)\n    return h.f(x)\nfn o2[U](x: U) -> U:\n    r: Q[U] = Q.A(ident)\n    match r:\n        Q.A(g):\n            return g(x)\n        Q.B:\n            return x\nprint(o(7))\nprint(o2(8))",
+                "struct H[V] {\n    f: fn(V) -> V\n}\nenum Q[V] {\n    A(fn(V) -> V)\n    B\n}\nfn o[U](x: U) -> U {\n    h: H[U] = H(ident)\n    return h.f(x)\n}\nfn o2[U](x: U) -> U {\n    r: Q[U] = Q.A(ident)\n    match r {\n        Q.A(g) {\n            return g(x)\n        }\n        Q.B {\n            return x\n        }\n    }\n}\nprint(o(7))\nprint(o2(8))",
                 "7\n8",
             ),
         ];
@@ -535,80 +563,80 @@ fn hint_cells(out: &mut Vec<Cell>) {
         out.push(bare(
             &format!("k2_{s}/two_default_rejects"),
             &format!(
-                "fn two[{s}, B](a: {s}) -> {s}:\n    return a\nfn g[U](x: U, f: fn(U) -> U = two) -> U:\n    return f(x)\nprint(g(1))"
+                "fn two[{s}, B](a: {s}) -> {s} {{\n    return a\n}}\nfn g[U](x: U, f: fn(U) -> U = two) -> U {{\n    return f(x)\n}}\nprint(g(1))"
             ),
             Expect::Rejects("is generic and"),
         ));
     }
     out.push(bare(
         "k2/hint_want_control",
-        "struct H[V]:\n    f: fn(V) -> V\nenum Q[V]:\n    A(fn(V) -> V)\n    B\nfn ident[T](x: T) -> T:\n    return x\nh: H[int] = H(ident)\nprint(h.f(5))\nr: Q[int] = Q.A(ident)\nmatch r:\n    Q.A(g):\n        print(g(6))\n    Q.B:\n        print(0)",
+        "struct H[V] {\n    f: fn(V) -> V\n}\nenum Q[V] {\n    A(fn(V) -> V)\n    B\n}\nfn ident[T](x: T) -> T {\n    return x\n}\nh: H[int] = H(ident)\nprint(h.f(5))\nr: Q[int] = Q.A(ident)\nmatch r {\n    Q.A(g) {\n        print(g(6))\n    }\n    Q.B {\n        print(0)\n    }\n}",
         prints("5\n6"),
     ));
     out.push(bare(
         "k2/typed_let_two_rejects",
-        "fn two[A, B](a: A) -> A:\n    return a\nfn o[V](x: V) -> V:\n    h: fn(V) -> V = two\n    return h(x)\nprint(o(1))",
+        "fn two[A, B](a: A) -> A {\n    return a\n}\nfn o[V](x: V) -> V {\n    h: fn(V) -> V = two\n    return h(x)\n}\nprint(o(1))",
         Expect::Rejects("is generic and"),
     ));
     out.push(bare(
         "k2/tuple_two_rejects",
-        "fn two[A, B](a: A) -> A:\n    return a\nfn o[U](x: U) -> U:\n    t: (fn(U) -> U, int) = (two, 1)\n    return t.0(x)\nprint(o(1))",
+        "fn two[A, B](a: A) -> A {\n    return a\n}\nfn o[U](x: U) -> U {\n    t: (fn(U) -> U, int) = (two, 1)\n    return t.0(x)\n}\nprint(o(1))",
         Expect::Rejects("is generic and"),
     ));
 }
 
 /// A bound's instance method through its type parameter.
 fn param_cells(out: &mut Vec<Cell>) {
-    const G: &str = "protocol Getter:\n    fn get(self) -> int\nprotocol Setter:\n    fn set(self, n: int)\nprotocol Mk:\n    fn mk() -> Self\nstruct P(Getter, Setter, Mk):\n    n: int\n    fn get(self) -> int:\n        return self.n\n    fn set(self, n: int):\n        self.n = n\n    fn mk() -> P:\n        return P(9)\nfn ap[A](f: fn(A) -> int, a: A) -> int:\n    return f(a)\n";
+    const G: &str = "protocol Getter {\n    fn get(self) -> int\n}\nprotocol Setter {\n    fn set(self, n: int)\n}\nprotocol Mk {\n    fn mk() -> Self\n}\nstruct P(Getter, Setter, Mk) {\n    n: int\n    fn get(self) -> int {\n        return self.n\n    }\n    fn set(self, n: int) {\n        self.n = n\n    }\n    fn mk() -> P {\n        return P(9)\n    }\n}\nfn ap[A](f: fn(A) -> int, a: A) -> int {\n    return f(a)\n}\n";
     let cases: &[(&str, &str, Expect)] = &[
         (
             "call",
-            "fn f[T: Getter](v: T) -> int:\n    return T.get(v)\nprint(f(P(1)))",
+            "fn f[T: Getter](v: T) -> int {\n    return T.get(v)\n}\nprint(f(P(1)))",
             prints("1"),
         ),
         (
             "let",
-            "fn f[T: Getter](v: T) -> int:\n    g := T.get\n    return g(v)\nprint(f(P(2)))",
+            "fn f[T: Getter](v: T) -> int {\n    g := T.get\n    return g(v)\n}\nprint(f(P(2)))",
             prints("2"),
         ),
         (
             "typed",
-            "fn f[T: Getter](v: T) -> int:\n    g: fn(T) -> int = T.get\n    return g(v)\nprint(f(P(2)))",
+            "fn f[T: Getter](v: T) -> int {\n    g: fn(T) -> int = T.get\n    return g(v)\n}\nprint(f(P(2)))",
             prints("2"),
         ),
         (
             "paren_hof",
-            "fn f[T: Getter](v: T) -> int:\n    return (T.get)(v) + ap(T.get, v)\nprint(f(P(3)))",
+            "fn f[T: Getter](v: T) -> int {\n    return (T.get)(v) + ap(T.get, v)\n}\nprint(f(P(3)))",
             prints("6"),
         ),
         (
             "generic_struct_method",
-            "struct Bx[T: Getter]:\n    v: T\n    fn via(self) -> int:\n        return T.get(self.v)\nprint(Bx(P(4)).via())",
+            "struct Bx[T: Getter] {\n    v: T\n    fn via(self) -> int {\n        return T.get(self.v)\n    }\n}\nprint(Bx(P(4)).via())",
             prints("4"),
         ),
         (
             "spawn",
-            "fn f[T: Getter](v: T) -> int:\n    r := Channel[int](1)\n    parallel:\n        spawn:\n            r.send(T.get(v))\n    got := r.recv() else: panic(\"r closed\")\n    return got\nprint(f(P(5)))",
+            "fn f[T: Getter](v: T) -> int {\n    r := Channel[int](1)\n    parallel {\n        spawn {\n            r.send(T.get(v))\n        }\n    }\n    got := r.recv() else: panic(\"r closed\")\n    return got\n}\nprint(f(P(5)))",
             prints("5"),
         ),
         (
             "defer",
-            "fn f[T: Setter](v: T):\n    defer T.set(v, 9)\n    print(\"body\")\np := P(1)\nf(p)\nprint(p.n)",
+            "fn f[T: Setter](v: T) {\n    defer T.set(v, 9)\n    print(\"body\")\n}\np := P(1)\nf(p)\nprint(p.n)",
             prints("body\n9"),
         ),
         (
             "static_guard",
-            "fn make[T: Mk]() -> T:\n    return T.mk()\nprint(make[P]().n)",
+            "fn make[T: Mk]() -> T {\n    return T.mk()\n}\nprint(make[P]().n)",
             prints("9"),
         ),
         (
             "miss_call",
-            "fn f[T: Getter](v: T) -> int:\n    return T.nope(v)\nprint(f(P(1)))",
+            "fn f[T: Getter](v: T) -> int {\n    return T.nope(v)\n}\nprint(f(P(1)))",
             Expect::Rejects("no bound on 'T' declares a static method 'nope'"),
         ),
         (
             "miss_value",
-            "fn f[T: Getter](v: T) -> int:\n    g := T.nope\n    return 0\nprint(f(P(1)))",
+            "fn f[T: Getter](v: T) -> int {\n    g := T.nope\n    return 0\n}\nprint(f(P(1)))",
             Expect::Rejects("a type parameter has no member 'nope'"),
         ),
     ];
@@ -630,19 +658,25 @@ fn path_call_grid() {
     run_grid("path-call", &cells, &[]);
 }
 
-const GLIB: &str = "fn g[T](x: T) -> T:
+const GLIB: &str = "fn g[T](x: T) -> T {
     return x
-fn f(x: int) -> int:
+}
+fn f(x: int) -> int {
     return x
-struct Bx[T]:
+}
+struct Bx[T] {
     v: T
-    fn make(v: T) -> Bx[T]:
+    fn make(v: T) -> Bx[T] {
         return Bx(v=v)
-    fn get(self) -> T:
+    }
+    fn get(self) -> T {
         return self.v
-enum E[T]:
+    }
+}
+enum E[T] {
     A(T)
     N
+}
 ";
 
 /// TICKET-222: a parenthesised path callee is the path value applied, for every head, with and
@@ -655,10 +689,12 @@ import lib
 import lib as L
 import a.b
 import Bx, E from lib
-fn idt[T](x: T) -> T:
+fn idt[T](x: T) -> T {
     return x
-fn top(x: int) -> int:
+}
+fn top(x: int) -> int {
     return x
+}
 type BX = Bx[int]
 ";
     // (head, path, argument, show of the result, printed)

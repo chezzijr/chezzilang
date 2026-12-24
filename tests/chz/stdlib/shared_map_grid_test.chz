@@ -17,37 +17,48 @@ import memoize1 from std.concurrency.sync
 import Executor from std.concurrency.executor
 
 # A handle carries a `T!E`; these tests read a job that did not fault.
-fn must[T](r: T!) -> T:
-    match r:
-        ?v: return v
+fn must[T](r: T!) -> T {
+    match r {
+        ?v { return v }
         !e: panic(e.error())
+    }
+}
 
-struct P(Eq, Hashable):
+struct P(Eq, Hashable) {
     n: int
-    fn hash(self) -> int:
+    fn hash(self) -> int {
         return self.n % 2
-    fn eq(self, other: P) -> bool:
+    }
+    fn eq(self, other: P) -> bool {
         return self.n == other.n
+    }
+}
 
-enum Tag(Eq, Hashable):
+enum Tag(Eq, Hashable) {
     A
     B(int)
-    fn rank(self) -> int:
-        return match self:
+    fn rank(self) -> int {
+        return match self {
             Tag.A: 0
             Tag.B(n): n
-    fn hash(self) -> int:
+        }
+    }
+    fn hash(self) -> int {
         return self.rank()
-    fn eq(self, other: Tag) -> bool:
+    }
+    fn eq(self, other: Tag) -> bool {
         return self.rank() == other.rank()
+    }
+}
 
 # ---- the one op sequence -------------------------------------------------------------------------
 # keys[0..5] are inserted; keys[5] is never inserted before the last `goi` (the miss probe).
-fn _ops[K: Hashable + Eq](keys: List[K], put: fn(K, int) -> None, del: fn(K) -> None, get: fn(K) -> int?, has: fn(K) -> bool, len: fn() -> int, goi: fn(K, int) -> int, items: fn() -> str) -> str:
+fn _ops[K: Hashable + Eq](keys: List[K], put: fn(K, int) -> None, del: fn(K) -> None, get: fn(K) -> int?, has: fn(K) -> bool, len: fn() -> int, goi: fn(K, int) -> int, items: fn() -> str) -> str {
     i := 0
-    while i < 5:
+    while i < 5 {
         put(keys[i], i)
         i = i + 1
+    }
     put(keys[1], 10)
     del(keys[2])
     put(keys[2], 20)
@@ -56,121 +67,158 @@ fn _ops[K: Hashable + Eq](keys: List[K], put: fn(K, int) -> None, del: fn(K) -> 
     log = log + "|{has(keys[3])}{has(keys[5])}|{len()}"
     log = log + "|{goi(keys[0], 99)}{goi(keys[5], 55)}|{len()}"
     return log
+}
 
-fn _show[K](k: K, v: int) -> str:
+fn _show[K](k: K, v: int) -> str {
     return "{k}={v};"
+}
 
 # ---- holders ---------------------------------------------------------------------------------------
-fn _map_ops[K: Hashable + Eq](keys: List[K]) -> str:
+fn _map_ops[K: Hashable + Eq](keys: List[K]) -> str {
     m: Map[K, int] = {}
     return _ops(keys, fn(k: K, v: int): _map_put(m, k, v), fn(k: K): _map_del(m, k), fn(k: K) -> int?: m.get(k), fn(k: K) -> bool: m.contains(k), fn() -> int: m.len(), fn(k: K, v: int) -> int: _map_goi(m, k, v), fn() -> str: _map_items(m))
+}
 
-fn _map_put[K: Hashable + Eq](m: Map[K, int], k: K, v: int):
+fn _map_put[K: Hashable + Eq](m: Map[K, int], k: K, v: int) {
     m[k] = v
+}
 
-fn _map_del[K: Hashable + Eq](m: Map[K, int], k: K):
+fn _map_del[K: Hashable + Eq](m: Map[K, int], k: K) {
     _ := m.remove(k)
+}
 
-fn _map_goi[K: Hashable + Eq](m: Map[K, int], k: K, v: int) -> int:
-    match m.get(k):
-        ?x:
+fn _map_goi[K: Hashable + Eq](m: Map[K, int], k: K, v: int) -> int {
+    match m.get(k) {
+        ?x {
             return x
-        None:
+        }
+        None {
             m[k] = v
             return v
+        }
+    }
+}
 
-fn _map_items[K: Hashable + Eq](m: Map[K, int]) -> str:
+fn _map_items[K: Hashable + Eq](m: Map[K, int]) -> str {
     s := ""
-    for k, v in m:
+    for k, v in m {
         s = s + _show(k, v)
+    }
     return s
+}
 
-fn _map_put_ret[K: Hashable + Eq, V](m: Map[K, V], k: K, v: V) -> Map[K, V]:
+fn _map_put_ret[K: Hashable + Eq, V](m: Map[K, V], k: K, v: V) -> Map[K, V] {
     m[k] = v
     return m
+}
 
-fn _map_del_ret[K: Hashable + Eq, V](m: Map[K, V], k: K) -> Map[K, V]:
+fn _map_del_ret[K: Hashable + Eq, V](m: Map[K, V], k: K) -> Map[K, V] {
     _ := m.remove(k)
     return m
+}
 
-fn _shared_ops[K: Hashable + Eq](s: concurrency.Shared[Map[K, int]], keys: List[K]) -> str:
+fn _shared_ops[K: Hashable + Eq](s: concurrency.Shared[Map[K, int]], keys: List[K]) -> str {
     return _ops(keys, fn(k: K, v: int): s.update(fn(m): _map_put_ret(m, k, v)), fn(k: K): s.update(fn(m): _map_del_ret(m, k)), fn(k: K) -> int?: s.get().get(k), fn(k: K) -> bool: s.get().contains(k), fn() -> int: s.get().len(), fn(k: K, v: int) -> int: _shared_goi(s, k, v), fn() -> str: _map_items(s.get()))
+}
 
-fn _shared_goi[K: Hashable + Eq](s: concurrency.Shared[Map[K, int]], k: K, v: int) -> int:
-    match s.get().get(k):
-        ?x:
+fn _shared_goi[K: Hashable + Eq](s: concurrency.Shared[Map[K, int]], k: K, v: int) -> int {
+    match s.get().get(k) {
+        ?x {
             return x
-        None:
+        }
+        None {
             s.update(fn(m): _map_put_ret(m, k, v))
             return v
+        }
+    }
+}
 
 # The RwShared single-entry writers (see the header).
-fn _rw_put[K: Hashable + Eq, V](b: concurrency.RwShared[Map[K, V]], k: K, v: V):
+fn _rw_put[K: Hashable + Eq, V](b: concurrency.RwShared[Map[K, V]], k: K, v: V) {
     _ := ConcurrentMap(b).insert(k, v)
+}
 
-fn _rw_del[K: Hashable + Eq, V](b: concurrency.RwShared[Map[K, V]], k: K):
+fn _rw_del[K: Hashable + Eq, V](b: concurrency.RwShared[Map[K, V]], k: K) {
     _ := ConcurrentMap(b).remove(k)
+}
 
-fn _rw_goi[K: Hashable + Eq, V](b: concurrency.RwShared[Map[K, V]], k: K, v: V) -> V:
+fn _rw_goi[K: Hashable + Eq, V](b: concurrency.RwShared[Map[K, V]], k: K, v: V) -> V {
     return ConcurrentMap(b).get_or_insert(k, v)
+}
 
-fn _rw_ops[K: Hashable + Eq](b: concurrency.RwShared[Map[K, int]], keys: List[K]) -> str:
+fn _rw_ops[K: Hashable + Eq](b: concurrency.RwShared[Map[K, int]], keys: List[K]) -> str {
     return _ops(keys, fn(k: K, v: int): _rw_put(b, k, v), fn(k: K): _rw_del(b, k), fn(k: K) -> int?: ConcurrentMap(b).get(k), fn(k: K) -> bool: ConcurrentMap(b).contains(k), fn() -> int: ConcurrentMap(b).len(), fn(k: K, v: int) -> int: _rw_goi(b, k, v), fn() -> str: _rw_items(b))
+}
 
-fn _rw_items[K: Hashable + Eq](b: concurrency.RwShared[Map[K, int]]) -> str:
+fn _rw_items[K: Hashable + Eq](b: concurrency.RwShared[Map[K, int]]) -> str {
     return ConcurrentMap(b).fold_entries("", fn(a, k, v): a + _show(k, v))
+}
 
-fn _cm_put[K: Hashable + Eq](c: ConcurrentMap[K, int], k: K, v: int):
+fn _cm_put[K: Hashable + Eq](c: ConcurrentMap[K, int], k: K, v: int) {
     _ := c.insert(k, v)
+}
 
-fn _cm_del[K: Hashable + Eq](c: ConcurrentMap[K, int], k: K):
+fn _cm_del[K: Hashable + Eq](c: ConcurrentMap[K, int], k: K) {
     _ := c.remove(k)
+}
 
-fn _cm_ops[K: Hashable + Eq](c: ConcurrentMap[K, int], keys: List[K]) -> str:
+fn _cm_ops[K: Hashable + Eq](c: ConcurrentMap[K, int], keys: List[K]) -> str {
     return _ops(keys, fn(k: K, v: int): _cm_put(c, k, v), fn(k: K): _cm_del(c, k), fn(k: K) -> int?: c.get(k), fn(k: K) -> bool: c.contains(k), fn() -> int: c.len(), fn(k: K, v: int) -> int: c.get_or_insert(k, v), fn() -> str: _map_items(c.snapshot()))
+}
 
 # ---- callers ---------------------------------------------------------------------------------------
-fn _child_shared[K: Hashable + Eq](s: concurrency.Shared[Map[K, int]], keys: List[K], ch: Channel[str]):
+fn _child_shared[K: Hashable + Eq](s: concurrency.Shared[Map[K, int]], keys: List[K], ch: Channel[str]) {
     ch.send(_shared_ops(s, keys))
+}
 
-fn _child_rw[K: Hashable + Eq](b: concurrency.RwShared[Map[K, int]], keys: List[K], ch: Channel[str]):
+fn _child_rw[K: Hashable + Eq](b: concurrency.RwShared[Map[K, int]], keys: List[K], ch: Channel[str]) {
     ch.send(_rw_ops(b, keys))
+}
 
-fn _child_cm[K: Hashable + Eq](c: ConcurrentMap[K, int], keys: List[K], ch: Channel[str]):
+fn _child_cm[K: Hashable + Eq](c: ConcurrentMap[K, int], keys: List[K], ch: Channel[str]) {
     ch.send(_cm_ops(c, keys))
+}
 
 # The final state after `_ops`: its logged items plus the `goi(keys[5], 55)` insert at the end.
-fn _final[K](want: str, keys: List[K]) -> str:
+fn _final[K](want: str, keys: List[K]) -> str {
     return want.split("|")[0] + _show(keys[5], 55)
+}
 
 # Every holder x caller cell for one key kind. Returns "" when every cell matches the oracle,
 # else one line per mismatching cell.
-fn _grid[K: Hashable + Eq](keys: List[K]) -> str:
+fn _grid[K: Hashable + Eq](keys: List[K]) -> str {
     want := _map_ops(keys)
     bad := ""
     # parent
     s0: concurrency.Shared[Map[K, int]] = concurrency.Shared({})
     b0: concurrency.RwShared[Map[K, int]] = concurrency.RwShared({})
     c0: ConcurrentMap[K, int] = ConcurrentMap(concurrency.RwShared({}))
-    for got in [_shared_ops(s0, keys), _rw_ops(b0, keys), _cm_ops(c0, keys)]:
-        if got != want:
+    for got in [_shared_ops(s0, keys), _rw_ops(b0, keys), _cm_ops(c0, keys)] {
+        if got != want {
             bad = bad + "parent: " + got + " != " + want + "\n"
+        }
+    }
     # spawned task: the child runs the ops; the parent then reads the child's writes
     s1: concurrency.Shared[Map[K, int]] = concurrency.Shared({})
     b1: concurrency.RwShared[Map[K, int]] = concurrency.RwShared({})
     c1: ConcurrentMap[K, int] = ConcurrentMap(concurrency.RwShared({}))
     ch := Channel[str](3)
-    parallel:
+    parallel {
         spawn _child_shared(s1, keys, ch)
         spawn _child_rw(b1, keys, ch)
         spawn _child_cm(c1, keys, ch)
-    for _ in 0..3:
+    }
+    for _ in 0..3 {
         got := ch.recv() else: panic("ch closed")
-        if got != want:
+        if got != want {
             bad = bad + "spawn: " + got + " != " + want + "\n"
-    for seen in [_map_items(s1.get()), _rw_items(b1), _map_items(c1.snapshot())]:
-        if seen != _final(want, keys):
+        }
+    }
+    for seen in [_map_items(s1.get()), _rw_items(b1), _map_items(c1.snapshot())] {
+        if seen != _final(want, keys) {
             bad = bad + "spawn, parent view: " + seen + "\n"
+        }
+    }
     # Executor job: same, through a kept submit
     s2: concurrency.Shared[Map[K, int]] = concurrency.Shared({})
     b2: concurrency.RwShared[Map[K, int]] = concurrency.RwShared({})
@@ -180,98 +228,122 @@ fn _grid[K: Hashable + Eq](keys: List[K]) -> str:
     o2 := ex.submit(fn(_): _rw_ops(b2, keys))
     o3 := ex.submit(fn(_): _cm_ops(c2, keys))
     ex.shutdown()
-    for got in [must(o1.get()), must(o2.get()), must(o3.get())]:
-        if got != want:
+    for got in [must(o1.get()), must(o2.get()), must(o3.get())] {
+        if got != want {
             bad = bad + "executor: " + got + " != " + want + "\n"
-    for seen in [_map_items(s2.get()), _rw_items(b2), _map_items(c2.snapshot())]:
-        if seen != _final(want, keys):
+        }
+    }
+    for seen in [_map_items(s2.get()), _rw_items(b2), _map_items(c2.snapshot())] {
+        if seen != _final(want, keys) {
             bad = bad + "executor, parent view: " + seen + "\n"
+        }
+    }
     return bad
+}
 
 # ---- memoize ---------------------------------------------------------------------------------------
-fn _tagged[K](calls: concurrency.AtomicInt, k: K) -> str:
+fn _tagged[K](calls: concurrency.AtomicInt, k: K) -> str {
     calls.add(1)
     return "v{k}"
+}
 
-fn _child_memo[K: Hashable + Eq](m: fn(K) -> str, keys: List[K], ch: Channel[str]):
+fn _child_memo[K: Hashable + Eq](m: fn(K) -> str, keys: List[K], ch: Channel[str]) {
     r := recover: _call_all(m, keys)
-    match r:
+    match r {
         ?v: ch.send(v)
         !e: ch.send(e.error())
+    }
+}
 
-fn _call_all[K: Hashable + Eq](m: fn(K) -> str, keys: List[K]) -> str:
+fn _call_all[K: Hashable + Eq](m: fn(K) -> str, keys: List[K]) -> str {
     s := ""
-    for k in keys:
+    for k in keys {
         s = s + m(k) + ";"
+    }
     return s
+}
 
 # Every caller cell for one key kind: the values are right, and `f` runs once per distinct key no
 # matter which task filled the cache.
-fn _memo_grid[K: Hashable + Eq](keys: List[K]) -> str:
+fn _memo_grid[K: Hashable + Eq](keys: List[K]) -> str {
     want := ""
-    for k in keys:
+    for k in keys {
         want = want + "v{k};"
+    }
     bad := ""
     c0 := concurrency.AtomicInt(0)
     m0 := memoize1(fn(k: K) -> str: _tagged(c0, k))
-    if _call_all(m0, keys) != want or _call_all(m0, keys) != want or c0.load() != keys.len():
+    if _call_all(m0, keys) != want or _call_all(m0, keys) != want or c0.load() != keys.len() {
         bad = bad + "parent: calls={c0.load()}\n"
+    }
     c1 := concurrency.AtomicInt(0)
     m1 := memoize1(fn(k: K) -> str: _tagged(c1, k))
     ch := Channel[str](1)
-    parallel:
+    parallel {
         spawn _child_memo(m1, keys, ch)
+    }
     got := ch.recv() else: panic("ch closed")
-    if got != want or _call_all(m1, keys) != want or c1.load() != keys.len():
+    if got != want or _call_all(m1, keys) != want or c1.load() != keys.len() {
         bad = bad + "spawn: " + got + " calls={c1.load()}\n"
+    }
     c2 := concurrency.AtomicInt(0)
     m2 := memoize1(fn(k: K) -> str: _tagged(c2, k))
     ex := Executor.new(1)
     o := ex.submit(fn(_): _call_all(m2, keys))
     ex.shutdown()
     got2 := must(o.get())
-    if got2 != want or _call_all(m2, keys) != want or c2.load() != keys.len():
+    if got2 != want or _call_all(m2, keys) != want or c2.load() != keys.len() {
         bad = bad + "executor: " + got2 + " calls={c2.load()}\n"
+    }
     return bad
+}
 
 # ---- the map grid ----------------------------------------------------------------------------------
-test fn shared_map_grid_int_keys():
+test fn shared_map_grid_int_keys() {
     r := _grid([0, 1, 2, 3, 4, 5])
     assert r == "", r
+}
 
-test fn shared_map_grid_str_keys():
+test fn shared_map_grid_str_keys() {
     r := _grid(["a", "b", "c", "d", "e", "f"])
     assert r == "", r
+}
 
-test fn shared_map_grid_struct_keys_with_colliding_hash():
+test fn shared_map_grid_struct_keys_with_colliding_hash() {
     r := _grid([P(0), P(1), P(2), P(3), P(4), P(5)])
     assert r == "", r
+}
 
-test fn shared_map_grid_enum_keys():
+test fn shared_map_grid_enum_keys() {
     r := _grid([Tag.A, Tag.B(1), Tag.B(2), Tag.B(3), Tag.B(4), Tag.B(5)])
     assert r == "", r
+}
 
 # ---- the memoize grid ------------------------------------------------------------------------------
-test fn memoize_grid_int_keys():
+test fn memoize_grid_int_keys() {
     r := _memo_grid([0, 1, 2, 3, 4, 5])
     assert r == "", r
+}
 
-test fn memoize_grid_str_keys():
+test fn memoize_grid_str_keys() {
     r := _memo_grid(["a", "b", "c", "d", "e", "f"])
     assert r == "", r
+}
 
-test fn memoize_grid_struct_keys_with_colliding_hash():
+test fn memoize_grid_struct_keys_with_colliding_hash() {
     r := _memo_grid([P(0), P(1), P(2), P(3), P(4), P(5)])
     assert r == "", r
+}
 
-test fn memoize_grid_enum_keys():
+test fn memoize_grid_enum_keys() {
     r := _memo_grid([Tag.A, Tag.B(1), Tag.B(2), Tag.B(3), Tag.B(4), Tag.B(5)])
     assert r == "", r
+}
 
 # ---- alias identity under single-entry writes ------------------------------------------------------
 # Each single-entry write stores one entry by handle (M3.3), so a whole `get()` must not tie entry b's
 # inner list to entry a's.
-test fn single_entry_writes_keep_their_own_aliases():
+test fn single_entry_writes_keep_their_own_aliases() {
     b: concurrency.RwShared[Map[str, List[List[int]]]] = concurrency.RwShared({})
     xs := [1]
     _rw_put(b, "a", [xs, xs])
@@ -281,21 +353,25 @@ test fn single_entry_writes_keep_their_own_aliases():
     m["a"][0].push(7)
     assert m["a"][1] == [1, 7], "{m}"
     assert m["b"] == [[2], [2]], "{m}"
+}
 
 # The same with cells, where an id collision IS visible: a rebuild reuses the first cell it built for
 # an id, so entry b's closure would share entry a's counter. Fails with the splice memo seeded at 0, or
 # without raising the ceiling after a splice. The closure only READS its cell: a write through a
 # closure read back out of the box faults (TICKET-291), so `bump` runs here, before the store.
-fn _counter(start: int) -> fn() -> int:
+fn _counter(start: int) -> fn() -> int {
     n := start
-    fn bump():
+    fn bump() {
         n = n + 1
-    fn get() -> int:
+    }
+    fn get() -> int {
         return n
+    }
     bump()
     return get
+}
 
-test fn single_entry_writes_keep_their_own_cells():
+test fn single_entry_writes_keep_their_own_cells() {
     b: concurrency.RwShared[Map[str, fn() -> int]] = concurrency.RwShared({})
     _rw_put(b, "a", _counter(0))
     _rw_put(b, "b", _counter(100))
@@ -303,10 +379,11 @@ test fn single_entry_writes_keep_their_own_cells():
     a := m["a"]()
     c := m["b"]()
     assert a == 1 and c == 101, "a() = {a}, b() = {c}"
+}
 
 # A store whose entries alias one list across entries is not piece-self-contained: removing or
 # overwriting the entry that defines the list must not leave the other entry's back-reference dangling.
-test fn remove_and_overwrite_keep_a_cross_entry_alias_alive():
+test fn remove_and_overwrite_keep_a_cross_entry_alias_alive() {
     xs := [1, 2]
     m: Map[str, List[int]] = {}
     m["a"] = xs
@@ -314,13 +391,15 @@ test fn remove_and_overwrite_keep_a_cross_entry_alias_alive():
     m["c"] = [3]
     b := concurrency.RwShared(m)
     _rw_del(b, "a")
-    match ConcurrentMap(b).get("b"):
-        ?v: assert v == [1, 2], "{v}"
-        None: assert false, "b missing after removing a"
+    match ConcurrentMap(b).get("b") {
+        ?v { assert v == [1, 2], "{v}" }
+        None { assert false, "b missing after removing a" }
+    }
     _rw_put(b, "c", [4])
     _rw_put(b, "b", [5])
     want: Map[str, List[int]] = {"b": [5], "c": [4]}
     assert b.get() == want, "{b.get()}"
+}
 
 # ---- lookup under a concurrent remove of a colliding key ------------------------------------------
 # Every even `P` hashes alike. One task keeps removing the oldest other colliding key and putting it
@@ -328,37 +407,49 @@ test fn remove_and_overwrite_keep_a_cross_entry_alias_alive():
 # it sits behind the churned keys; `has`/`get_key` of `P(14)` must never report it missing, since only
 # the looker writes it. Base (a scan, no write generation) missed 1113 / 590 / 174 of 20000 lookups
 # at CHEZZI_THREADS=2 / 0 / 1.
-fn _churn(b: concurrency.RwShared[Map[P, int]], stop: concurrency.AtomicInt):
+fn _churn(b: concurrency.RwShared[Map[P, int]], stop: concurrency.AtomicInt) {
     i := 0
-    while stop.load() == 0:
+    while stop.load() == 0 {
         _rw_del(b, P(i))
         _rw_put(b, P(i), i)
         i = (i + 2) % 14
+    }
+}
 
-fn _look(b: concurrency.RwShared[Map[P, int]], stop: concurrency.AtomicInt, ch: Channel[int]):
+fn _look(b: concurrency.RwShared[Map[P, int]], stop: concurrency.AtomicInt, ch: Channel[int]) {
     misses := 0
-    for _ in 0..10000:
+    for _ in 0..10000 {
         _rw_del(b, P(14))
         _rw_put(b, P(14), 14)
-        if not ConcurrentMap(b).contains(P(14)):
+        if not ConcurrentMap(b).contains(P(14)) {
             misses = misses + 1
-        match ConcurrentMap(b).get(P(14)):
-            ?v:
-                if v != 14:
+        }
+        match ConcurrentMap(b).get(P(14)) {
+            ?v {
+                if v != 14 {
                     misses = misses + 1
-            None:
+                }
+            }
+            None {
                 misses = misses + 1
+            }
+        }
+    }
     stop.store(1)
     ch.send(misses)
+}
 
-test fn colliding_key_lookup_never_misses_under_concurrent_churn():
+test fn colliding_key_lookup_never_misses_under_concurrent_churn() {
     b: concurrency.RwShared[Map[P, int]] = concurrency.RwShared({})
-    for i in 0..8:
+    for i in 0..8 {
         _rw_put(b, P(2 * i), 2 * i)
+    }
     stop := concurrency.AtomicInt(0)
     ch := Channel[int](1)
-    parallel:
+    parallel {
         spawn _churn(b, stop)
         spawn _look(b, stop, ch)
+    }
     misses := ch.recv() else: panic("ch closed")
     assert misses == 0, "P(14) reported missing {misses} times"
+}

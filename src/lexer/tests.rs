@@ -8,24 +8,16 @@ fn kinds(src: &str) -> Vec<Token> {
     tokenize(src).unwrap().into_iter().map(|t| t.kind).collect()
 }
 
-/// The `open_layout` result and the kinds after the first `Colon` of `src`.
-fn after_first_colon(src: &str) -> (Result<bool, LexError>, Vec<Token>) {
-    let mut toks = tokenize(src).unwrap();
-    let colon = toks.iter().position(|t| t.kind == Token::Colon).unwrap();
-    let r = open_layout(&mut toks, colon);
-    let rest = toks[colon + 1..].iter().map(|t| t.kind.clone()).collect();
-    (r, rest)
-}
-
 #[test]
-fn open_layout_opens_a_block_inside_parens() {
-    let (r, rest) = after_first_colon("f(match 1:\n    1: 5\n    _: 6)");
-    assert_eq!(r, Ok(true));
+fn a_block_inside_parens_ends_its_lines() {
     assert_eq!(
-        rest,
+        kinds("f(match 1 {\n    1: 5\n    _: 6})"),
         vec![
-            Token::Newline,
-            Token::Indent,
+            Token::Ident("f".into()),
+            Token::LParen,
+            Token::Match,
+            Token::Int(1),
+            Token::BlockOpen,
             Token::Int(1),
             Token::Colon,
             Token::Int(5),
@@ -34,7 +26,7 @@ fn open_layout_opens_a_block_inside_parens() {
             Token::Colon,
             Token::Int(6),
             Token::Newline,
-            Token::Dedent,
+            Token::BlockClose,
             Token::RParen,
             Token::Newline,
             Token::Eof
@@ -43,15 +35,13 @@ fn open_layout_opens_a_block_inside_parens() {
 }
 
 #[test]
-fn open_layout_closes_at_a_dedented_line() {
-    let (r, rest) = after_first_colon("f(x = match 1:\n    _: 6\n)");
-    assert_eq!(r, Ok(true));
-    let tail: Vec<Token> = rest[rest.len() - 5..].to_vec();
+fn line_ends_are_white_space_again_after_a_block_in_parens() {
+    let ks = kinds("f(x = match 1 {\n    _: 6\n}\n)");
     assert_eq!(
-        tail,
-        vec![
+        ks[ks.len() - 5..],
+        [
             Token::Newline,
-            Token::Dedent,
+            Token::BlockClose,
             Token::RParen,
             Token::Newline,
             Token::Eof
@@ -60,18 +50,20 @@ fn open_layout_closes_at_a_dedented_line() {
 }
 
 #[test]
-fn open_layout_declines_a_same_line_body() {
-    let mut toks = tokenize("f(match 1: 2)").unwrap();
-    let before = toks.clone();
-    let colon = toks.iter().position(|t| t.kind == Token::Colon).unwrap();
-    assert_eq!(open_layout(&mut toks, colon), Ok(false));
-    assert_eq!(toks, before);
+fn a_brace_after_an_opener_is_a_literal() {
+    let ks = kinds("f({1: 2})");
+    assert!(
+        ks.contains(&Token::LBrace) && ks.contains(&Token::RBrace),
+        "{ks:?}"
+    );
+    assert!(!ks.contains(&Token::BlockOpen), "{ks:?}");
 }
 
 #[test]
-fn map_literal_line_end_colon_has_no_layout() {
+fn a_map_literal_has_no_line_ends() {
     let ks = kinds("m := {\"a\":\n    1}");
-    assert!(!ks.contains(&Token::Indent), "{ks:?}");
+    let newlines = ks.iter().filter(|k| **k == Token::Newline).count();
+    assert_eq!(newlines, 1, "{ks:?}");
 }
 
 // GUIDING TESTS — make these pass one at a time. They define "correct" for M1.
@@ -349,10 +341,10 @@ fn comment_is_skipped() {
 fn doc_comments_captured_with_line_numbers() {
     // Comment-only lines are captured on the side channel with their line numbers + stripped body
     // (one leading space removed). The token stream is unchanged.
-    let (toks, comments) = tokenize_with_comments("# a\n# b\nfn f():\n    1\n", 0).unwrap();
+    let (toks, comments) = tokenize_with_comments("# a\n# b\nfn f() {\n    1\n}\n", 0).unwrap();
     assert_eq!(comments, vec![(1, "a".to_string()), (2, "b".to_string())]);
     // token stream byte-identical to plain tokenize (no Comment tokens leaked in)
-    let plain = tokenize("# a\n# b\nfn f():\n    1\n").unwrap();
+    let plain = tokenize("# a\n# b\nfn f() {\n    1\n}\n").unwrap();
     assert_eq!(toks, plain);
 }
 
@@ -364,19 +356,17 @@ fn inline_trailing_comment_not_captured() {
 }
 
 #[test]
-fn indentation_emits_indent_dedent() {
-    // Two logical lines; the second is indented under the first.
+fn a_block_emits_open_and_close() {
     assert_eq!(
-        kinds("if x:\n    y\n"),
+        kinds("if x {\n    y\n}\n"),
         vec![
             Token::If,
             Token::Ident("x".to_string()),
-            Token::Colon,
-            Token::Newline,
-            Token::Indent,
+            Token::BlockOpen,
             Token::Ident("y".to_string()),
             Token::Newline,
-            Token::Dedent,
+            Token::BlockClose,
+            Token::Newline,
             Token::Eof,
         ]
     );
@@ -385,7 +375,7 @@ fn indentation_emits_indent_dedent() {
 #[test]
 fn spans_track_line_and_column() {
     // `y` sits on line 2, indented 4 spaces → column 5.
-    let toks = tokenize("if x:\n    y\n").unwrap();
+    let toks = tokenize("if x {\n    y\n}\n").unwrap();
     let y = toks
         .iter()
         .find(|t| t.kind == Token::Ident("y".to_string()))
@@ -405,11 +395,11 @@ fn spans_track_line_and_column() {
 
 #[test]
 fn layout_token_spans() {
-    // if x:\n    y\n  →  the Indent is at the start of line 2, the trailing Dedent + Eof
-    // land at the final position on line 3 (end of input).
-    let toks = tokenize("if x:\n    y\n").unwrap();
-    let indent = toks.iter().find(|t| t.kind == Token::Indent).unwrap();
-    assert_eq!(indent.span.line, 2);
+    // The `Newline` the lexer puts before a `}` sits on that brace; the Eof lands at the final
+    // position on line 3 (end of input).
+    let toks = tokenize("if x {\n    y }\n").unwrap();
+    let end = toks.iter().find(|t| t.kind == Token::Newline).unwrap();
+    assert_eq!((end.span.line, end.span.col), (2, 7));
 
     let eof = toks.last().unwrap();
     assert_eq!(eof.kind, Token::Eof);
@@ -1080,7 +1070,7 @@ fn string_braces_not_counted() {
     assert_eq!(hole_kinds, vec![&Token::Ident("y".into()), &Token::Eof]);
 }
 
-/// Newlines/Indent/Dedent inside `[...]` are suppressed; a Newline appears after the closer.
+/// Newlines inside `[...]` are suppressed; a Newline appears after the closer.
 #[test]
 fn newline_suppressed_inside_brackets() {
     assert_eq!(
@@ -1201,11 +1191,12 @@ fn lexes_test_keyword() {
 }
 
 #[test]
-fn lexes_pass_keyword() {
-    assert_eq!(keyword("pass"), Some(Token::Pass));
-    assert_eq!(kinds("pass"), vec![Token::Pass, Token::Newline, Token::Eof]);
-    // `pass` is a keyword, never an identifier.
-    assert!(!matches!(kinds("pass").first(), Some(Token::Ident(_))));
+fn pass_is_a_plain_name() {
+    assert_eq!(keyword("pass"), None);
+    assert_eq!(
+        kinds("pass"),
+        vec![Token::Ident("pass".into()), Token::Newline, Token::Eof]
+    );
 }
 
 #[test]
@@ -1224,11 +1215,11 @@ fn newtype_is_an_ordinary_identifier() {
 fn lexes_elif_keyword() {
     assert_eq!(keyword("elif"), Some(Token::Elif));
     assert_eq!(
-        kinds("elif x:"),
+        kinds("elif x {"),
         vec![
             Token::Elif,
             Token::Ident("x".to_string()),
-            Token::Colon,
+            Token::BlockOpen,
             Token::Newline,
             Token::Eof
         ]
@@ -1244,10 +1235,10 @@ fn kw_table_is_single_source() {
     assert_eq!(keyword("notakw"), None);
     // The table must cover the full keyword surface the lexer recognizes.
     for w in [
-        "fn", "return", "if", "else", "elif", "for", "while", "in", "break", "continue", "pass",
-        "struct", "enum", "protocol", "type", "match", "recover", "defer", "assert", "test",
-        "spawn", "parallel", "wait", "yield", "import", "extern", "from", "as", "and", "or", "not",
-        "true", "false", "None",
+        "fn", "return", "if", "else", "elif", "for", "while", "in", "break", "continue", "struct",
+        "enum", "protocol", "type", "match", "recover", "defer", "assert", "test", "spawn",
+        "parallel", "wait", "yield", "import", "extern", "from", "as", "and", "or", "not", "true",
+        "false", "None",
     ] {
         assert!(
             KEYWORDS.iter().any(|(k, _)| *k == w),
@@ -1383,7 +1374,7 @@ fn a_hole_is_one_bracket_deep() {
         };
         for t in &h.tokens {
             assert!(
-                !matches!(t.kind, Token::Newline | Token::Indent | Token::Dedent),
+                t.kind != Token::Newline,
                 "layout token {:?} in a hole of {src:?}",
                 t.kind
             );
@@ -1477,7 +1468,7 @@ fn a_spec_starts_at_the_first_colon_at_hole_depth() {
 // the fragment keys would alias across modules again).
 #[test]
 fn span_file_is_stamped_by_the_lex_and_carried_by_hole_tokens() {
-    let src = "x := 1\nfn f() -> int:\n    return x\n";
+    let src = "x := 1\nfn f() -> int {\n    return x\n}\n";
 
     // plain `tokenize` — the standalone/synthesized sentinel, 0 everywhere.
     for t in tokenize(src).unwrap() {
@@ -1821,7 +1812,7 @@ fn render_snippet_tab_keeps_columns() {
 /// and a spec field included. A keyword, a comment and plain string text are not words.
 #[test]
 fn ident_words_reads_holes_and_skips_comments_and_text() {
-    let src = "x := f(1) # g\ns := \"h {k(y)} {z:{w}}\"\nif true:\n    return\n";
+    let src = "x := f(1) # g\ns := \"h {k(y)} {z:{w}}\"\nif true {\n    return\n}\n";
     let toks = tokenize(src).unwrap();
     let mut words = Vec::new();
     ident_words(&toks, &mut |l, w| words.push((l, w.to_string())));
@@ -1842,7 +1833,7 @@ fn ident_words_reads_holes_and_skips_comments_and_text() {
 
 #[test]
 fn crlf_blank_line_lexes_like_lf() {
-    let lf = "fn main():\n    x := 1\n\n    print(x)\nmain()\n";
+    let lf = "fn main() {\n    x := 1\n\n    print(x)\n}\nmain()\n";
     let crlf = lf.replace('\n', "\r\n");
     assert_eq!(kinds(&crlf), kinds(lf));
 }
@@ -1868,13 +1859,13 @@ fn crlf_reads_as_lf_at_every_lexer_site() {
     let cells = [
         (
             "blank line in a block",
-            "fn main():\n    x := 1\n\n    print(x)\nmain()\n",
+            "fn main() {\n    x := 1\n\n    print(x)\n}\nmain()\n",
         ),
         (
             "comment line in a block",
-            "fn main():\n    x := 1\n    # c\n    print(x)\n",
+            "fn main() {\n    x := 1\n    # c\n    print(x)\n}\n",
         ),
-        ("doc comment", "# a\n# b\nfn f():\n    1\n"),
+        ("doc comment", "# a\n# b\nfn f() {\n    1\n}\n"),
         ("trailing comment", "x := 1  # c\ny := 2\n"),
         ("plain string", "s := \"a\nb\"\n"),
         ("triple string", "s := \"\"\"a\n\nb\"\"\"\n"),
@@ -1914,18 +1905,18 @@ fn a_whitespace_only_line_lexes_like_a_blank_line() {
         for (shape, blank) in [
             (
                 "in a block",
-                "fn main():\n    x := 1\n@\n    print(x)\nmain()\n",
+                "fn main() {\n    x := 1\n@\n    print(x)\n}\nmain()\n",
             ),
-            ("after a block", "fn f():\n    1\n@\nf()\n"),
+            ("after a block", "fn f() {\n    1\n}\n@\nf()\n"),
             ("top level", "x := 1\n@\ny := 2\n"),
-            ("before a doc comment", "@\n# a\nfn f():\n    1\n"),
+            ("before a doc comment", "@\n# a\nfn f() {\n    1\n}\n"),
             ("last line, no newline", "x := 1\n@"),
             (
                 "comment line in a block",
-                "fn main():\n    x := 1\n@# c\n    print(x)\nmain()\n",
+                "fn main() {\n    x := 1\n@# c\n    print(x)\n}\nmain()\n",
             ),
             ("comment line at top level", "print(1)\n@# c\nprint(2)\n"),
-            ("doc comment", "@# a\nfn f():\n    1\n"),
+            ("doc comment", "@# a\nfn f() {\n    1\n}\n"),
         ] {
             let want = tokenize_with_comments(&blank.replace('@', &ws.replace('\t', " ")), 0)
                 .map(|(t, d)| (format!("{t:?}"), d));
@@ -1942,9 +1933,9 @@ fn a_whitespace_only_line_lexes_like_a_blank_line() {
         "a whitespace-only line lexes unlike a blank one in: {red:?}"
     );
     for src in [
-        "fn f():\n\tx := 1\n",
-        "fn f():\n    x := 1\n\ty := 2\n",
-        "fn f():\n  \tx := 1\n",
+        "fn f() {\n\tx := 1\n}\n",
+        "fn f() {\n    x := 1\n\ty := 2\n}\n",
+        "fn f() {\n  \tx := 1\n}\n",
     ] {
         let err = tokenize(src).expect_err(src);
         assert!(
@@ -2138,7 +2129,7 @@ fn tokenize_lossy_returns_the_partial_stream() {
 /// so the compiler's input cannot drift from the editor's.
 #[test]
 fn tokenize_lossy_matches_strict_without_an_error() {
-    let src = "fn f(x: int) -> int:\n    y := [x, 2]\n    return y[0]\n";
+    let src = "fn f(x: int) -> int {\n    y := [x, 2]\n    return y[0]\n}\n";
     let (toks, err) = Lexer::new(src).tokenize_lossy();
     assert!(err.is_none());
     assert_eq!(toks, Lexer::new(src).tokenize().unwrap());

@@ -8,18 +8,21 @@
 # by a buffer that already exists, so no test can drive it past memory).
 import std.concurrency
 
-fn outcome(op: fn() -> int) -> str:
+fn outcome(op: fn() -> int) -> str {
     r := recover: op()
-    match r:
-        ?n: return "ok {n}"
-        !e: return "fault: {e.error()}"
+    match r {
+        ?n { return "ok {n}" }
+        !e { return "fault: {e.error()}" }
+    }
+}
 
-fn byte_past_u32() -> int:
+fn byte_past_u32() -> int {
     b := bytearray.zeroed(4294967297)
     b[4294967296] = 7
     return b.len() + b[4294967296]
+}
 
-fn ops() -> List[fn() -> int]:
+fn ops() -> List[fn() -> int] {
     return [
         fn() -> int: bytearray.zeroed(4611686018427387904).len(),
         fn() -> int: bytearray.zeroed(4294967296).len(),
@@ -32,6 +35,7 @@ fn ops() -> List[fn() -> int]:
         fn() -> int: "ab".repeat(9223372036854775807).len(),
         fn() -> int: "a".pad_left(9223372036854775807, "x").len(),
     ]
+}
 
 GOLDEN := [
     "fault: bytearray.zeroed() size 4611686018427387904 is too large to allocate",
@@ -46,14 +50,18 @@ GOLDEN := [
     "fault: string pad capacity overflow",
 ]
 
-test fn alloc_faults_in_the_entry_task():
+test fn alloc_faults_in_the_entry_task() {
     got := [outcome(op) for op in ops()]
     assert got == GOLDEN, "{got}"
+}
 
-test fn alloc_faults_in_a_spawned_task():
+test fn alloc_faults_in_a_spawned_task() {
     out := Channel[List[str]](1)
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             out.send([outcome(op) for op in ops()])
+        }
+    }
     got := out.recv() else: panic("out closed")
     assert got == GOLDEN, "{got}"
+}

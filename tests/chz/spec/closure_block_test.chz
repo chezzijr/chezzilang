@@ -4,70 +4,92 @@
 # Compile-time rejects (no `-> T`; a non-None block with no return) live in
 # `src/checker/tests/statements.rs`.
 
-fn twice(n: int) -> int:
+fn twice(n: int) -> int {
     return n * 2
+}
 
-test fn block_closure_inside_a_call():
-    assert ["1", "2"].map(fn(s: str) -> int:
-        n := s.to_int() else e:
+test fn block_closure_inside_a_call() {
+    assert ["1", "2"].map(fn(s: str) -> int {
+        n := s.to_int() else e {
             panic("Not an int: {e}")
+        }
         return n
-    ) == [1, 2]
+    }) == [1, 2]
+}
 
-test fn block_closure_assigned_and_called():
-    add := fn(a: int, b: int) -> int:
+test fn block_closure_assigned_and_called() {
+    add := fn(a: int, b: int) -> int {
         return a + b
+    }
     assert add(2, 3) == 5
+}
 
-test fn return_inside_a_block_leaves_the_closure():
-    fn outer() -> int:
-        f := fn(x: int) -> int:
-            if x > 0:
+test fn return_inside_a_block_leaves_the_closure() {
+    fn outer() -> int {
+        f := fn(x: int) -> int {
+            if x > 0 {
                 return x
+            }
             return -x
+        }
         return f(-7) + 100
+    }
     assert outer() == 107
+}
 
-test fn question_targets_the_closure_carrier():
-    fn add_parsed(a: str, b: str) -> int!:
-        add := fn(s: str) -> int!:
+test fn question_targets_the_closure_carrier() {
+    fn add_parsed(a: str, b: str) -> int! {
+        add := fn(s: str) -> int! {
             n := s.to_int()?
             return ?n
+        }
         total := add(a)? + add(b)?
         return ?total
+    }
     assert (add_parsed("2", "3") ?? -1) == 5
+}
 
-test fn block_closure_with_a_loop_and_a_nested_call():
-    assert [[1, 2], [3]].map(fn(xs: List[int]) -> int:
+test fn block_closure_with_a_loop_and_a_nested_call() {
+    assert [[1, 2], [3]].map(fn(xs: List[int]) -> int {
         total := 0
-        for x in xs:
+        for x in xs {
             total += x
+        }
         return total
-    ) == [3, 3]
+    }) == [3, 3]
+}
 
-test fn none_block_closure_runs_its_statements():
+test fn none_block_closure_runs_its_statements() {
     seen := 0
-    f := fn() -> None:
+    f := fn() -> None {
         seen += 1
         seen += 1
+    }
     f()
     assert seen == 2
+}
 
-test fn block_closure_captures_and_writes_a_local():
+test fn block_closure_captures_and_writes_a_local() {
     n := 0
-    bump := fn() -> None:
+    bump := fn() -> None {
         n += 1
+    }
     bump()
     bump()
     assert n == 2
+}
 
-test fn nested_closure_captures_a_block_local():
-    f := fn() -> int:
+test fn nested_closure_captures_a_block_local() {
+    f := fn() -> int {
         n := 1
-        g := fn() -> int:
+        g := fn() -> int {
             return n
+        }
         return g()
+    }
     assert f() == 1
+}
 
-test fn inline_expression_closures_are_unchanged():
+test fn inline_expression_closures_are_unchanged() {
     assert [1, 2, 3].map(fn(x: int) -> int: twice(x)) == [2, 4, 6]
+}

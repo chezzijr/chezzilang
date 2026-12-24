@@ -58,7 +58,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
         for prim in *names {
             let name = prim.name();
             let src = format!(
-                "import RwShared from std.concurrency\nfn main():\n    r := RwShared({init})\n    r.{name}()\nmain()\n"
+                "import RwShared from std.concurrency\nfn main() {{\n    r := RwShared({init})\n    r.{name}()\n}}\nmain()\n"
             );
             let errs = check_entry(&src);
             assert!(
@@ -219,7 +219,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
         fields, want_fields,
         "a std `_` field needs a read cell below before it joins this set"
     );
-    let task = "import Executor from std.concurrency.executor\nimport std.cancel\nfn f(_: cancel.Token) -> int: return 1\nex := Executor.new(1)\nt := ex.submit(f)\n";
+    let task = "import Executor from std.concurrency.executor\nimport std.cancel\nfn f(_: cancel.Token) -> int { return 1 }\nex := Executor.new(1)\nt := ex.submit(f)\n";
     let bcast = "import Broadcast from std.concurrency.broadcast\nb := Broadcast[int].new(2)\nrx := b.subscribe()\n";
     let codec =
         "import json_decoder from std.codec\nimport std.json\nd := json_decoder(json.Json.Null)\n";
@@ -294,7 +294,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
     );
     entry_ok("import std.log\nprint(log.Level.Info < log.Level.Warn)\n");
     entry_rejects(
-        "import std.process\nmatch process.spawn_child(\"true\"):\n    ?c: _ := c._signal(\"INT\")\n    !_: pass\n",
+        "import std.process\nmatch process.spawn_child(\"true\") {\n    ?c { _ := c._signal(\"INT\") }\n    !_ {}\n}\n",
         "type Child has no method '_signal'",
     );
     // TICKET-288: a `Receiver`'s `_` methods are hidden as `Token._mark` is; `recv` stays public.
@@ -310,14 +310,14 @@ fn std_internal_names_are_hidden_from_user_modules() {
         "import Broadcast from std.concurrency.broadcast\nb := Broadcast[int].new(2)\nrx := b.subscribe()\nb.send(1)\nprint(rx.recv())\n",
     );
     entry_ok(
-        "struct S:\n    n: int\n    fn _helper(self) -> int:\n        return self.n\nprint(S(1)._helper())\n",
+        "struct S {\n    n: int\n    fn _helper(self) -> int {\n        return self.n\n    }\n}\nprint(S(1)._helper())\n",
     );
     entry_ok("import pmap from std.concurrency\nprint(pmap([1], fn(x: int) -> int: x))\n");
     // The seal is for EVERY module: a user module's `_` member and `_` type are private too.
     let errs = check_files(&[
         (
             "lib.chz",
-            "fn _secret() -> int:\n    return 7\nstruct _Hid:\n    n: int\n",
+            "fn _secret() -> int {\n    return 7\n}\nstruct _Hid {\n    n: int\n}\n",
         ),
         (
             "main.chz",
@@ -337,7 +337,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
         "has no field '_len'",
     );
     entry_rejects(
-        "import RwShared from std.concurrency\nprotocol P:\n    fn _len(self) -> int\nfn f[T: P](x: T) -> int:\n    return x._len()\nprint(f(RwShared([1])))\n",
+        "import RwShared from std.concurrency\nprotocol P {\n    fn _len(self) -> int\n}\nfn f[T: P](x: T) -> int {\n    return x._len()\n}\nprint(f(RwShared([1])))\n",
         "does not satisfy P",
     );
 
@@ -366,7 +366,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
 #[test]
 fn shared_has_a_read_method() {
     entry_ok(
-        "import Shared from std.concurrency\nfn main():\n    s := Shared([1, 2, 3])\n    n := s.read(fn(l: List[int]) -> int: l.len())\n    print(n)\nmain()\n",
+        "import Shared from std.concurrency\nfn main() {\n    s := Shared([1, 2, 3])\n    n := s.read(fn(l: List[int]) -> int: l.len())\n    print(n)\n}\nmain()\n",
     );
 }
 
@@ -409,19 +409,19 @@ fn every_closure_method_accepts_a_captured_write() {
         ),
     ];
     entry_ok(
-        "import Executor from std.concurrency.executor\nfn main():\n    ex := Executor.new(1)\n    t := ex.submit(fn(_) -> int: 1)\n    print(t.get())\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main() {\n    ex := Executor.new(1)\n    t := ex.submit(fn(_) -> int: 1)\n    print(t.get())\n    ex.shutdown()\n}\nmain()\n",
     );
     // A pool job still holds its captures by handle: submitting a closure that writes a captured
     // list is legal, as a box closure's write is (no method has a capture floor).
     entry_ok(
-        "import Executor from std.concurrency.executor\nfn main():\n    seen: List[int] = []\n    ex := Executor.new(1)\n    ex.submit(fn(_): seen.push(1))\n    ex.shutdown()\nmain()\n",
+        "import Executor from std.concurrency.executor\nfn main() {\n    seen: List[int] = []\n    ex := Executor.new(1)\n    ex.submit(fn(_): seen.push(1))\n    ex.shutdown()\n}\nmain()\n",
     );
     for (owner, method, setup, call, param) in user_rows {
         let ret = if param.is_empty() { "None" } else { "int" };
         let tail = if param.is_empty() { "" } else { "x + " };
         let program = |pre: &str, f: &str| {
             format!(
-                "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nfn keep(xs: List[int]) -> int:\n    xs.push(1)\n    return 1\nfn main():\n    seen: List[int] = []\n    {setup}\n{pre}    {}\n    print(seen)\nmain()\n",
+                "import Atomic, AtomicInt, RwShared, Shared from std.concurrency\nfn keep(xs: List[int]) -> int {{\n    xs.push(1)\n    return 1\n}}\nfn main() {{\n    seen: List[int] = []\n    {setup}\n{pre}    {}\n    print(seen)\n}}\nmain()\n",
                 call.replace("{F}", f)
             )
         };
@@ -461,20 +461,20 @@ fn every_closure_method_accepts_a_captured_write() {
     }
     // A closure that mutates only its PARAMETER is the point of the box: `ok`.
     entry_ok(
-        "import RwShared, Shared from std.concurrency\nfn bump(xs: List[int]) -> List[int]:\n    xs.push(1)\n    return xs\nfn main():\n    s := Shared([1])\n    s.update(fn(xs): bump(xs))\n    w := RwShared([1])\n    w.write(fn(xs): bump(xs))\n    print(s.read(fn(xs): xs.len()), w.get())\nmain()\n",
+        "import RwShared, Shared from std.concurrency\nfn bump(xs: List[int]) -> List[int] {\n    xs.push(1)\n    return xs\n}\nfn main() {\n    s := Shared([1])\n    s.update(fn(xs): bump(xs))\n    w := RwShared([1])\n    w.write(fn(xs): bump(xs))\n    print(s.read(fn(xs): xs.len()), w.get())\n}\nmain()\n",
     );
 }
 
 #[test]
 fn inline_optional_never_satisfies_a_bound_through_its_payload() {
-    let num = "import Num from std.ops\nfn double[T: Num](x: T) -> T:\n    return x + x\n";
-    let loc = "protocol Located:\n    fn line(self) -> int\nstruct Tok:\n    n: int\n    fn line(self) -> int:\n        return self.n\nfn where_is[T: Located](x: T) -> int:\n    return x.line()\n";
+    let num = "import Num from std.ops\nfn double[T: Num](x: T) -> T {\n    return x + x\n}\n";
+    let loc = "protocol Located {\n    fn line(self) -> int\n}\nstruct Tok {\n    n: int\n    fn line(self) -> int {\n        return self.n\n    }\n}\nfn where_is[T: Located](x: T) -> int {\n    return x.line()\n}\n";
     let cells: Vec<(&str, String)> = vec![
         ("num", format!("{num}print(double(?5))\n")),
         ("user-protocol", format!("{loc}n: int = where_is(?Tok(7))\n")),
         (
             "comparable",
-            "import Comparable from std.cmp\nfn mx[T: Comparable](a: T, b: T) -> T:\n    return if a < b: b else: a\nstruct NC:\n    n: int\nprint(mx(?NC(1), ?NC(2)))\n".to_string(),
+            "import Comparable from std.cmp\nfn mx[T: Comparable](a: T, b: T) -> T {\n    return if a < b: b else: a\n}\nstruct NC {\n    n: int\n}\nprint(mx(?NC(1), ?NC(2)))\n".to_string(),
         ),
     ];
     let mut missed = Vec::new();
@@ -499,34 +499,39 @@ fn static_method_is_not_a_hook_for_the_operator() {
     let cells = [
         (
             "index",
-            r"fn index(a: int, k: int) -> int:
-        return k",
+            r"fn index(a: int, k: int) -> int {
+        return k
+}",
             "print(c[2])",
         ),
         (
             "iter",
-            r"fn iter(a: int) -> Iterator[int]:
-        return [1].iter()",
-            r"for x in c:
-    print(x)",
+            r"fn iter(a: int) -> Iterator[int] {
+        return [1].iter()
+}",
+            r"for x in c {
+    print(x)
+}",
         ),
         (
             "contains",
-            r"fn contains(a: int, k: int) -> bool:
-        return true",
+            r"fn contains(a: int, k: int) -> bool {
+        return true
+}",
             "print(2 in c)",
         ),
         (
             "set_index",
-            r"fn set_index(a: int, k: int, v: int):
-        return",
+            r"fn set_index(a: int, k: int, v: int) {
+        return
+}",
             "c[1] = 2",
         ),
     ];
     let mut accepted = Vec::new();
     for (hook, method, use_site) in cells {
         let src = format!(
-            "import Iterator from std.iter\nstruct C:\n    n: int\n    {method}\nc := C(1)\n{use_site}\n"
+            "import Iterator from std.iter\nstruct C {{\n    n: int\n    {method}\n}}\nc := C(1)\n{use_site}\n"
         );
         if check_src(&src).is_empty() {
             accepted.push(hook);
@@ -547,26 +552,28 @@ fn static_method_is_not_a_hook_for_the_operator() {
 fn a_near_miss_hook_warns_only_where_the_operator_silently_skips_it() {
     // NOMINAL: the near-miss warning is gone. An unlisted method of a hook's name is an ordinary
     // method: no warning, and the operator skips it exactly as for an owner with no such method.
-    let p = |m: &str| format!("struct P:\n    v: int\n{m}x := P(1)\nprint(x.v)\n");
+    let p = |m: &str| format!("struct P {{\n    v: int\n{m}}}\nx := P(1)\nprint(x.v)\n");
     let cases = [
-        "    fn eq(self, o: P) -> bool:\n        return true\n",
-        "    fn eq[U](self, o: U) -> bool:\n        return true\n",
-        "    fn eq(self, other: P) -> int:\n        return 1\n",
-        "    fn str(self) -> List[str]:\n        return [\"x\"]\n",
-        "    fn str[T](self) -> str:\n        return \"x\"\n",
-        "    fn eq(a: P, b: P) -> bool:\n        return true\n",
-        "    fn str(reading: int) -> str:\n        return \"x\"\n",
-        "    fn add(self, item: int):\n        pass\n",
-        "    fn index(self, a: int, b: int) -> int:\n        return a + b\n",
-        "    fn hash(self) -> str:\n        return \"h\"\n",
-        "    fn compare(self, other: P) -> int:\n        return 0\n",
+        "    fn eq(self, o: P) -> bool {\n        return true\n    }\n",
+        "    fn eq[U](self, o: U) -> bool {\n        return true\n    }\n",
+        "    fn eq(self, other: P) -> int {\n        return 1\n    }\n",
+        "    fn str(self) -> List[str] {\n        return [\"x\"]\n    }\n",
+        "    fn str[T](self) -> str {\n        return \"x\"\n    }\n",
+        "    fn eq(a: P, b: P) -> bool {\n        return true\n    }\n",
+        "    fn str(reading: int) -> str {\n        return \"x\"\n    }\n",
+        "    fn add(self, item: int) {}\n",
+        "    fn index(self, a: int, b: int) -> int {\n        return a + b\n    }\n",
+        "    fn hash(self) -> str {\n        return \"h\"\n    }\n",
+        "    fn compare(self, other: P) -> int {\n        return 0\n    }\n",
     ];
     for m in cases {
         no_warn(&p(m));
     }
-    no_warn("struct Z:\n    fn hash(self) -> str:\n        return \"h\"\nz := Z()\nprint(z)\n");
     no_warn(
-        "import Iterator from std.iter\nstruct C:\n    n: int\n    fn next(self) -> int?:\n        return None\n    fn iter(self, k: int) -> Iterator[int]:\n        return [k].iter()\nc := C(1)\nprint(c.n)\n",
+        "struct Z {\n    fn hash(self) -> str {\n        return \"h\"\n    }\n}\nz := Z()\nprint(z)\n",
+    );
+    no_warn(
+        "import Iterator from std.iter\nstruct C {\n    n: int\n    fn next(self) -> int? {\n        return None\n    }\n    fn iter(self, k: int) -> Iterator[int] {\n        return [k].iter()\n    }\n}\nc := C(1)\nprint(c.n)\n",
     );
 }
 
@@ -575,18 +582,18 @@ fn a_near_miss_hook_warns_only_where_the_operator_silently_skips_it() {
 /// The negative rows prove a deferred obligation still runs.
 #[test]
 fn a_type_may_ask_conformance_of_a_type_declared_later() {
-    let hash = "    fn hash(self) -> int:\n        return self.id\n    fn eq(self, other: Self) -> bool:\n        return self.id == other.id\n";
+    let hash = "    fn hash(self) -> int {\n        return self.id\n    }\n    fn eq(self, other: Self) -> bool {\n        return self.id == other.id\n    }\n";
     // A method returns a `Set` of its own type.
     let own_set = |h: &str| {
         format!(
-            "import Eq, Hashable from std.cmp\nstruct Node{list}:\n    id: int\n{h}    fn peers(self) -> Set[Node]:\n        return Set.from_iter([self, self])\nprint(Node(1).peers().len())\n",
+            "import Eq, Hashable from std.cmp\nstruct Node{list} {{\n    id: int\n{h}    fn peers(self) -> Set[Node] {{\n        return Set.from_iter([self, self])\n    }}\n}}\nprint(Node(1).peers().len())\n",
             list = if h.is_empty() { "" } else { "(Hashable)" }
         )
     };
     // A field is a `Map` keyed by a struct declared later.
     let later_key = |h: &str| {
         format!(
-            "import Eq, Hashable from std.cmp\nstruct Reg:\n    m: Map[R, int]\nstruct R{list}:\n    id: int\n{h}r := Reg({{}})\nprint(r.m.len())\n",
+            "import Eq, Hashable from std.cmp\nstruct Reg {{\n    m: Map[R, int]\n}}\nstruct R{list} {{\n    id: int\n{h}}}\nr := Reg({{}})\nprint(r.m.len())\n",
             list = if h.is_empty() { "" } else { "(Hashable)" }
         )
     };
@@ -594,17 +601,17 @@ fn a_type_may_ask_conformance_of_a_type_declared_later() {
     ok(&later_key(hash));
     // A bounded generic applied to the type being declared.
     ok(
-        "protocol Named:\n    fn name(self) -> str\nstruct Box[T: Named]:\n    v: T\nstruct A(Named):\n    nxt: Box[A]?\n    fn name(self) -> str:\n        return \"a\"\na := A(None)\nprint(a.name())\n",
+        "protocol Named {\n    fn name(self) -> str\n}\nstruct Box[T: Named] {\n    v: T\n}\nstruct A(Named) {\n    nxt: Box[A]?\n    fn name(self) -> str {\n        return \"a\"\n    }\n}\na := A(None)\nprint(a.name())\n",
     );
     rejects(&own_set(""), "Set element type must implement Hashable");
     rejects(&later_key(""), "Map key type must implement Hashable");
     rejects(
-        "protocol Named:\n    fn name(self) -> str\nstruct Box[T: Named]:\n    v: T\nstruct A:\n    nxt: Box[A]?\na := A(None)\nprint(a)\n",
+        "protocol Named {\n    fn name(self) -> str\n}\nstruct Box[T: Named] {\n    v: T\n}\nstruct A {\n    nxt: Box[A]?\n}\na := A(None)\nprint(a)\n",
         "does not satisfy Named",
     );
     // A bounded type parameter keeps its bound when the obligation runs late.
     ok(
-        "import Eq, Hashable from std.cmp\nstruct Reg[K: Hashable + Eq]:\n    m: Map[K, int]\nr: Reg[int] = Reg({})\nprint(r.m.len())\n",
+        "import Eq, Hashable from std.cmp\nstruct Reg[K: Hashable + Eq] {\n    m: Map[K, int]\n}\nr: Reg[int] = Reg({})\nprint(r.m.len())\n",
     );
 }
 
@@ -613,31 +620,31 @@ fn a_type_may_ask_conformance_of_a_type_declared_later() {
 /// `int` are ordinary methods: the payload compares structurally, so `cas` and `==` agree.
 #[test]
 fn an_atomic_payload_with_a_non_hook_eq_is_legal() {
-    for owner in ["struct P:\n    v: int\n", "enum P:\n    A(int)\n"] {
+    for owner in ["struct P {\n    v: int\n", "enum P {\n    A(int)\n"] {
         let mk = if owner.starts_with("struct") {
             "P(1)"
         } else {
             "P.A(1)"
         };
         for eq in [
-            "    fn eq(a: int, b: int) -> bool:\n        return true\n",
-            "    fn eq(self, other: P) -> int:\n        return 1\n",
+            "    fn eq(a: int, b: int) -> bool {\n        return true\n    }\n",
+            "    fn eq(self, other: P) -> int {\n        return 1\n    }\n",
         ] {
             entry_ok(&format!(
-                "import Atomic from std.concurrency\n{owner}{eq}a := Atomic({mk})\nprint(a.load() == {mk})\n"
+                "import Atomic from std.concurrency\n{owner}{eq}}}\na := Atomic({mk})\nprint(a.load() == {mk})\n"
             ));
         }
         // The hook itself is refused — listed or not (an exact-shape `eq` is free).
         entry_rejects(
             &format!(
-                "import Atomic from std.concurrency\nimport Eq from std.cmp\n{}    fn eq(self, other: P) -> bool:\n        return true\na := Atomic({mk})\nprint(a.load() == {mk})\n",
-                owner.replacen(":", "(Eq):", 1)
+                "import Atomic from std.concurrency\nimport Eq from std.cmp\n{}    fn eq(self, other: P) -> bool {{\n        return true\n    }}\n}}\na := Atomic({mk})\nprint(a.load() == {mk})\n",
+                owner.replacen(" {", "(Eq) {", 1)
             ),
             "payload defines its own 'eq'",
         );
         entry_rejects(
             &format!(
-                "import Atomic from std.concurrency\n{owner}    fn eq(self, o: P) -> bool:\n        return true\na := Atomic({mk})\nprint(a.load() == {mk})\n"
+                "import Atomic from std.concurrency\n{owner}    fn eq(self, o: P) -> bool {{\n        return true\n    }}\n}}\na := Atomic({mk})\nprint(a.load() == {mk})\n"
             ),
             "payload defines its own 'eq'",
         );
@@ -655,26 +662,31 @@ fn self_is_the_receiver_only_as_a_methods_first_parameter() {
     let kinds: [(&str, &str, &str, bool); 7] = [
         (
             "struct method",
-            "struct S:\n    v: int\n    fn m({P}) -> int:\n        return 1\n",
+            "struct S {\n    v: int\n    fn m({P}) -> int {\n        return 1\n    }\n}\n",
             "S",
             true,
         ),
         (
             "enum method",
-            "enum E:\n    A\n    fn m({P}) -> int:\n        return 1\n",
+            "enum E {\n    A\n    fn m({P}) -> int {\n        return 1\n    }\n}\n",
             "E",
             true,
         ),
         (
             "protocol method",
-            "protocol Pr:\n    fn m({P}) -> int\n",
+            "protocol Pr {\n    fn m({P}) -> int\n}\n",
             "Self",
             true,
         ),
-        ("free fn", "fn m({P}) -> int:\n    return 1\n", "int", false),
+        (
+            "free fn",
+            "fn m({P}) -> int {\n    return 1\n}\n",
+            "int",
+            false,
+        ),
         (
             "nested fn in a method",
-            "struct S:\n    v: int\n    fn outer(self) -> int:\n        fn m({P}) -> int:\n            return 1\n        return self.v\n",
+            "struct S {\n    v: int\n    fn outer(self) -> int {\n        fn m({P}) -> int {\n            return 1\n        }\n        return self.v\n    }\n}\n",
             "S",
             false,
         ),
@@ -686,7 +698,7 @@ fn self_is_the_receiver_only_as_a_methods_first_parameter() {
         ),
         (
             "extern fn",
-            "extern \"libc\":\n    fn m({P}) -> int\n",
+            "extern \"libc\" {\n    fn m({P}) -> int\n}\n",
             "int",
             false,
         ),
@@ -756,8 +768,8 @@ fn self_is_the_receiver_only_as_a_methods_first_parameter() {
 /// payload with the `eq` hook reached `Atomic` by substitution: `==` said `true`, `cas` said `false`.
 #[test]
 fn an_atomic_payload_parameter_must_carry_structural_eq() {
-    const MK: &str = "(v: T) -> Atomic[T]:\n    return Atomic(v)\n";
-    const HOOKED: &str = "import Eq from std.cmp\nstruct P(Eq):\n    n: int\n    fn eq(self, other: P) -> bool:\n        return true\n";
+    const MK: &str = "(v: T) -> Atomic[T] {\n    return Atomic(v)\n}\n";
+    const HOOKED: &str = "import Eq from std.cmp\nstruct P(Eq) {\n    n: int\n    fn eq(self, other: P) -> bool {\n        return true\n    }\n}\n";
     const UNKNOWN: &str = "unknown name 'StructuralEq' in bound on 'T'; import it from std.concurrency (`import StructuralEq from std.concurrency`)";
     // The unbounded parameter is refused, in a signature and in a struct field.
     entry_rejects(
@@ -765,12 +777,12 @@ fn an_atomic_payload_parameter_must_carry_structural_eq() {
         "Atomic[T] payload 'T' must carry the bound StructuralEq (import it from std.concurrency)",
     );
     entry_rejects(
-        "import Atomic from std.concurrency\nstruct H[T]:\n    a: Atomic[T]\n",
+        "import Atomic from std.concurrency\nstruct H[T] {\n    a: Atomic[T]\n}\n",
         "payload 'T' must carry the bound StructuralEq",
     );
     // A parameter nested in the payload is the same hole.
     entry_rejects(
-        "import Atomic from std.concurrency\nfn f[T](a: Atomic[List[T]]) -> int:\n    return 1\n",
+        "import Atomic from std.concurrency\nfn f[T](a: Atomic[List[T]]) -> int {\n    return 1\n}\n",
         "payload 'T' must carry the bound StructuralEq",
     );
     // Another bound does not stand in for it.
@@ -788,16 +800,19 @@ fn an_atomic_payload_parameter_must_carry_structural_eq() {
         "import Atomic, StructuralEq from std.concurrency\nfn mk[T: StructuralEq]{MK}print(mk([1]).load())\n"
     ));
     entry_ok(
-        "import Atomic, StructuralEq from std.concurrency\nstruct H[T: StructuralEq]:\n    a: Atomic[T]\nh := H(Atomic(1))\n",
+        "import Atomic, StructuralEq from std.concurrency\nstruct H[T: StructuralEq] {\n    a: Atomic[T]\n}\nh := H(Atomic(1))\n",
     );
     // `Atomic` alone does not license the bound's name; neither does no import at all.
     entry_rejects(
         &format!("import Atomic from std.concurrency\nfn mk[T: StructuralEq]{MK}"),
         UNKNOWN,
     );
-    rejects("fn f[T: StructuralEq](v: T) -> T:\n    return v\n", UNKNOWN);
+    rejects(
+        "fn f[T: StructuralEq](v: T) -> T {\n    return v\n}\n",
+        UNKNOWN,
+    );
     // A module's own `protocol StructuralEq` wins over the imported name.
-    const OWN: &str = "import std.concurrency\nprotocol StructuralEq:\n    fn tag(self) -> int\nstruct Q(StructuralEq):\n    fn tag(self) -> int:\n        return 7\nfn f[T: StructuralEq](v: T) -> int:\n    return v.tag()\n";
+    const OWN: &str = "import std.concurrency\nprotocol StructuralEq {\n    fn tag(self) -> int\n}\nstruct Q(StructuralEq) {\n    fn tag(self) -> int {\n        return 7\n    }\n}\nfn f[T: StructuralEq](v: T) -> int {\n    return v.tag()\n}\n";
     entry_ok(&format!("{OWN}print(f(Q()))\n"));
     entry_rejects(
         &format!("{OWN}print(f(3))\n"),
@@ -815,22 +830,22 @@ fn an_atomic_payload_parameter_must_carry_structural_eq() {
     // A method named `eq` that is not the hook leaves the type structural: a legal payload, direct
     // and through the bound, for a struct and for an enum.
     for eq in [
-        "fn eq(a: P, b: P) -> bool:\n        return true",
-        "fn eq(self, other: P) -> int:\n        return 1",
+        "fn eq(a: P, b: P) -> bool {\n        return true\n    }",
+        "fn eq(self, other: P) -> int {\n        return 1\n    }",
     ] {
         for (decl, val) in [
-            ("struct P:\n    n: int", "P(1)"),
-            ("enum P:\n    A(int)", "P.A(1)"),
+            ("struct P {\n    n: int\n", "P(1)"),
+            ("enum P {\n    A(int)\n", "P.A(1)"),
         ] {
             entry_ok(&format!(
-                "import Atomic, StructuralEq from std.concurrency\n{decl}\n    {eq}\nfn mk[T: StructuralEq]{MK}a := Atomic({val})\nb := mk({val})\n"
+                "import Atomic, StructuralEq from std.concurrency\n{decl}    {eq}\n}}\nfn mk[T: StructuralEq]{MK}a := Atomic({val})\nb := mk({val})\n"
             ));
         }
     }
     // An UNLISTED exact-shape `eq` is the hook too, so it breaks the structural bound.
     entry_rejects(
         &format!(
-            "import Atomic, StructuralEq from std.concurrency\nstruct P:\n    n: int\n    fn eq(self, o: P) -> bool:\n        return true\nfn mk[T: StructuralEq]{MK}x := mk(P(1))\n"
+            "import Atomic, StructuralEq from std.concurrency\nstruct P {{\n    n: int\n    fn eq(self, o: P) -> bool {{\n        return true\n    }}\n}}\nfn mk[T: StructuralEq]{MK}x := mk(P(1))\n"
         ),
         "does not satisfy StructuralEq",
     );
@@ -844,13 +859,13 @@ fn an_atomic_payload_parameter_must_carry_structural_eq() {
 #[test]
 fn range_is_a_value_bound_to_a_name_and_passed_as_iterable() {
     ok(
-        "import Iterable from std.iter\nfn total(r: Iterable[int]) -> int:\n    return 0\nr := 0..3\nx := total(0..3)\n",
+        "import Iterable from std.iter\nfn total(r: Iterable[int]) -> int {\n    return 0\n}\nr := 0..3\nx := total(0..3)\n",
     );
 }
 
 #[test]
 fn range_struct_is_in_scope_with_no_import() {
-    ok("r := 0..3\nfn f(q: Range) -> int:\n    return q.step\n");
+    ok("r := 0..3\nfn f(q: Range) -> int {\n    return q.step\n}\n");
 }
 
 /// Each index is typed once: `xs[xs[xs[..i..]]]` costs one `index_value` entry per subscript, so
@@ -878,12 +893,12 @@ fn nested_subscripts_type_each_index_once() {
 fn a_literal_range_with_a_missing_bound_checks_like_a_value() {
     // `Range.iter` / `Range.len` in `std/prelude.chz` refuse a missing bound at run time, for a
     // literal and a value alike (`tests/operand_shape_grid.rs` runs the faults).
-    ok("for i in ..5:\n    print(i)\n");
+    ok("for i in ..5 {\n    print(i)\n}\n");
     ok("xs := [i for i in ..5]\n");
     ok("n := (5..).len()\n");
     ok("n := (..5).len()\n");
     ok("r := ..5\nxs := 3 in r\n");
-    ok("for i in 2..:\n    break\n");
+    ok("for i in 2.. {\n    break\n}\n");
     ok("n := (2..5).len()\n");
 }
 
@@ -898,7 +913,7 @@ fn a_list_built_from_an_endless_literal_range_type_checks() {
 fn range_slice_and_range_index_on_one_type_is_a_declaration_error() {
     // TICKET-254 part A: a type takes a range as a slice or as a key, not both.
     rejects(
-        "import Index, Slice from std.ops\nstruct Both(Slice[List[int]], Index[Range, str]):\n    data: List[int]\n    fn slice(self, r: Range) -> List[int]:\n        return self.data[r]\n    fn index(self, k: Range) -> str:\n        return \"i\"\nb := Both([1, 2, 3, 4])\nprint(b[1..3])\n",
+        "import Index, Slice from std.ops\nstruct Both(Slice[List[int]], Index[Range, str]) {\n    data: List[int]\n    fn slice(self, r: Range) -> List[int] {\n        return self.data[r]\n    }\n    fn index(self, k: Range) -> str {\n        return \"i\"\n    }\n}\nb := Both([1, 2, 3, 4])\nprint(b[1..3])\n",
         "a type takes a range as a slice or as a key, not both",
     );
 }

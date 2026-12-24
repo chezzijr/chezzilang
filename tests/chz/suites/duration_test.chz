@@ -5,24 +5,33 @@ import std.duration
 import std.time
 
 # construct -> str -> parse -> equal (integer-ms round-trip, incl. negatives).
-test fn t_roundtrip():
-    for ms in [0, 5, 50, 250, 500, 1000, 1500, 90000, 3600000, 5400000, 3661000, -1500, -250, -5400000]:
-        match duration.parse(duration.millis(ms).str()):
-            ?g:
+test fn t_roundtrip() {
+    for ms in [0, 5, 50, 250, 500, 1000, 1500, 90000, 3600000, 5400000, 3661000, -1500, -250, -5400000] {
+        match duration.parse(duration.millis(ms).str()) {
+            ?g {
                 assert g.as_millis() == ms, "roundtrip failed for {ms}"
-            !_e:
+            }
+            !_e {
                 assert false, "parse errored for {ms}"
+            }
+        }
+    }
+}
 
 # Parse-or-sentinel helper (test fn returns None, so no `?`; a parse an error surfaces as -1 and fails the eq).
-fn pm(text: str) -> int:
-    match duration.parse(text):
-        ?g:
+fn pm(text: str) -> int {
+    match duration.parse(text) {
+        ?g {
             return g.as_millis()
-        !_e:
+        }
+        !_e {
             return -1
+        }
+    }
+}
 
 # canonical (string, ms) pairs: parse yields the ms; the canonical-output forms also str back.
-test fn t_canonical():
+test fn t_canonical() {
     assert pm("0s") == 0
     assert pm("5ms") == 5
     assert pm("250ms") == 250
@@ -50,18 +59,24 @@ test fn t_canonical():
     assert duration.millis(1005).str() == "1.005s"
     assert duration.millis(1050).str() == "1.05s"
     assert duration.millis(1500).str() == "1.5s"
+}
 
 # malformed input -> clean an error (never a fault; esp. the overflow case).
-test fn t_malformed():
+test fn t_malformed() {
     bad := ["", "abc", "1", "1x", "1.2.3s", "1us", "1ns", "1h30", "-", "+", "1.s", "s", ".5", "1..5s", "99999999999999h", "1h30mZ", "µs", "1µs"]
-    for b in bad:
-        match duration.parse(b):
-            ?_g:
+    for b in bad {
+        match duration.parse(b) {
+            ?_g {
                 assert false, "expected Err for '" + b + "'"
-            !_e:
+            }
+            !_e {
                 assert true
+            }
+        }
+    }
+}
 
-test fn t_accessors_arith():
+test fn t_accessors_arith() {
     assert duration.millis(1500).as_seconds() == 1.5
     assert duration.millis(90000).as_minutes() == 1.5
     assert duration.millis(3600000).as_hours() == 1.0
@@ -73,14 +88,16 @@ test fn t_accessors_arith():
     assert duration.seconds(1).as_millis() == 1000
     assert duration.minutes(1).as_millis() == 60000
     assert duration.hours(1).as_millis() == 3600000
+}
 
 # clock convenience: bounds-only (clock-dependent, not a deterministic vector).
-test fn t_since_smoke():
+test fn t_since_smoke() {
     start := time.monotonic()
     d := duration.since(start)
     assert d.as_millis() >= 0
+}
 
-test fn t_compare_and_print():
+test fn t_compare_and_print() {
     assert duration.seconds(1) < duration.minutes(1)
     assert [duration.hours(1), duration.millis(-5), duration.seconds(1)].sorted() == [duration.millis(-5), duration.seconds(1), duration.hours(1)]
     # The ends of the i64 range compare without an overflow.
@@ -88,3 +105,4 @@ test fn t_compare_and_print():
     assert "{duration.millis(1500)}" == "1.5s"
     counts := {duration.seconds(60): 1}
     assert counts[duration.minutes(1)] == 1
+}

@@ -3,22 +3,26 @@
 
 import std.collections as col
 
-fn drain_heap(h: col.Heap[int]) -> List[int]:
+fn drain_heap(h: col.Heap[int]) -> List[int] {
     out: List[int] = []
-    while true:
-        match h.pop():
+    while true {
+        match h.pop() {
             ?v: out.push(v)
-            None: break
+            None { break }
+        }
+    }
     return out
+}
 
-fn main():
+fn main() {
     # --- Heap: min and max over the same scramble ---
     scramble := [5, 3, 8, 1, 9, 2, 7]
     mn := col.min_heap()
     mx := col.max_heap()
-    for x in scramble:
+    for x in scramble {
         mn.push(x)
         mx.push(x)
+    }
     print("min-heap: {drain_heap(mn)}")
     print("max-heap: {drain_heap(mx)}")
 
@@ -35,10 +39,12 @@ fn main():
     print("deque len: {d.len()}")
     print("peek_front: {d.peek_front()}, peek_back: {d.peek_back()}")
     seq: List[int] = []
-    while true:
-        match d.pop_front():
+    while true {
+        match d.pop_front() {
             ?v: seq.push(v)
-            None: break
+            None { break }
+        }
+    }
     print("deque drained front->back: {seq}")
 
     # LIFO use of the same structure
@@ -47,19 +53,23 @@ fn main():
     st.push_back(20)
     st.push_back(30)
     lifo: List[int] = []
-    while true:
-        match st.pop_back():
+    while true {
+        match st.pop_back() {
             ?v: lifo.push(v)
-            None: break
+            None { break }
+        }
+    }
     print("stack (pop_back): {lifo}")
 
     # --- Counter: counts, total, most_common with a tie ---
     c: col.Counter[str] = col.Counter({})
-    for w in ["red", "blue", "red", "green", "blue", "red", "green"]:
+    for w in ["red", "blue", "red", "green", "blue", "red", "green"] {
         c.add(w)
+    }
     print("count red: {c.count('red')}, missing: {c.count('purple')}")
     print("total: {c.total()}")
     print("most_common(2): {c.most_common(2)}")
     print("most_common(all): {c.most_common(99)}")
+}
 
 main()

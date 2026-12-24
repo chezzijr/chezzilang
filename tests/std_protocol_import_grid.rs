@@ -34,7 +34,7 @@ fn std_protocols() -> Vec<(String, usize, String)> {
             let Some(rest) = line.strip_prefix("protocol ") else {
                 continue;
             };
-            let head = rest.split(':').next().unwrap_or("").trim();
+            let head = rest.split('{').next().unwrap_or("").trim();
             let (name, params) = match head.split_once('[') {
                 Some((name, params)) => {
                     let params = params.split(']').next().expect("closed type parameters");
@@ -57,37 +57,37 @@ fn std_protocols() -> Vec<(String, usize, String)> {
 const SITES: [(&str, &str, &str); 7] = [
     (
         "fn bound",
-        "fn f[T: {b}](x: T) -> int:\n    return 0\n",
+        "fn f[T: {b}](x: T) -> int {\n    return 0\n}\n",
         "in bound on 'T'",
     ),
     (
         "where clause",
-        "fn f[T](x: T) -> int where T: {b}:\n    return 0\n",
+        "fn f[T](x: T) -> int where T: {b} {\n    return 0\n}\n",
         "in bound on 'T'",
     ),
     (
         "method bound",
-        "struct S:\n    v: int\n    fn m[T: {b}](self, x: T) -> int:\n        return 0\n",
+        "struct S {\n    v: int\n    fn m[T: {b}](self, x: T) -> int {\n        return 0\n    }\n}\n",
         "in bound on 'T'",
     ),
     (
         "struct bound",
-        "struct S[T: {b}]:\n    v: T\n",
+        "struct S[T: {b}] {\n    v: T\n}\n",
         "in bound on 'T'",
     ),
     (
         "enum bound",
-        "enum E[T: {b}]:\n    A(T)\n",
+        "enum E[T: {b}] {\n    A(T)\n}\n",
         "in bound on 'T'",
     ),
     (
         "protocol bound",
-        "protocol Q[T: {b}]:\n    fn q(self) -> int\n",
+        "protocol Q[T: {b}] {\n    fn q(self) -> int\n}\n",
         "in bound on 'T'",
     ),
     (
         "protocol embed",
-        "protocol Q({b}):\n    fn q(self) -> int\n",
+        "protocol Q({b}) {\n    fn q(self) -> int\n}\n",
         "embedded in 'Q'",
     ),
 ];

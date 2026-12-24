@@ -11,27 +11,37 @@
 # §2c1 — as with its sibling, the trailing-scope registration this guards is now reached only on the
 # lazy fallback: every M:N nursery is eager, so M1/M2 are injected live at their own `spawn`. The
 # observable contract is unchanged, which is why the golden is unchanged.
-fn inner():
-    parallel:
-        spawn:
+fn inner() {
+    parallel {
+        spawn {
             print("inner")
+        }
+    }
+}
 
-fn mid():
-    parallel:
-        spawn:
+fn mid() {
+    parallel {
+        spawn {
             print("M1")
+        }
         inner()
-        spawn:                       # late spawn into a MIDDLE nursery -> fresh trailing scope
+        spawn {                       # late spawn into a MIDDLE nursery -> fresh trailing scope
             print("M2")
+        }
+    }
+}
 
-fn main():
+fn main() {
     c := Channel[int]()
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             x := c.recv()            # O parks here until the inline body sends
             print("O {x}")
+        }
         mid()
         c.send(1)                    # wakes the parked O
+    }
     print("done")
+}
 
 main()

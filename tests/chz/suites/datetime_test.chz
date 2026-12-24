@@ -5,7 +5,7 @@
 import std.datetime
 import std.duration
 
-test fn t_leap():
+test fn t_leap() {
     assert datetime.is_leap_year(2000) == true
     assert datetime.is_leap_year(1900) == false
     assert datetime.is_leap_year(2024) == true
@@ -15,14 +15,16 @@ test fn t_leap():
     assert datetime.days_in_month(2024, 4) == 30
     assert datetime.days_in_month(2024, 1) == 31
     assert datetime.days_in_month(2024, 12) == 31
+}
 
-test fn t_days_from_civil():
+test fn t_days_from_civil() {
     assert datetime.days_from_civil(1970, 1, 1) == 0
     assert datetime.days_from_civil(2023, 11, 14) == 19675
     assert datetime.days_from_civil(1969, 12, 31) == -1
     assert datetime.days_from_civil(2024, 2, 29) == 19782
+}
 
-test fn t_civil_from_days():
+test fn t_civil_from_days() {
     y, m, d := datetime.civil_from_days(0)
     assert y == 1970 and m == 1 and d == 1
     y2, m2, d2 := datetime.civil_from_days(19675)
@@ -33,8 +35,9 @@ test fn t_civil_from_days():
     z := datetime.days_from_civil(2000, 2, 29)
     y4, m4, d4 := datetime.civil_from_days(z)
     assert y4 == 2000 and m4 == 2 and d4 == 29
+}
 
-test fn t_from_epoch():
+test fn t_from_epoch() {
     a := datetime.from_epoch(0)
     assert a.year == 1970 and a.month == 1 and a.day == 1
     assert a.hour == 0 and a.minute == 0 and a.second == 0
@@ -46,8 +49,9 @@ test fn t_from_epoch():
     assert c.year == 1969 and c.month == 12 and c.day == 31
     assert c.hour == 23 and c.minute == 59 and c.second == 59
     assert c.weekday == 3    # Wednesday
+}
 
-test fn t_to_epoch_roundtrip():
+test fn t_to_epoch_roundtrip() {
     # spread incl. negatives, leap day, day boundaries
     assert datetime.from_epoch(0).to_epoch() == 0
     assert datetime.from_epoch(1700000000).to_epoch() == 1700000000
@@ -56,8 +60,9 @@ test fn t_to_epoch_roundtrip():
     assert datetime.from_epoch(-86400).to_epoch() == -86400
     assert datetime.from_epoch(951782400).to_epoch() == 951782400   # 2000-02-29 00:00:00
     assert datetime.from_epoch(1709164800).to_epoch() == 1709164800 # 2024-02-29 00:00:00
+}
 
-test fn t_format():
+test fn t_format() {
     dt := datetime.from_epoch(1700000000)
     assert dt.to_iso8601() == "2023-11-14T22:13:20Z"
     assert dt.to_date_string() == "2023-11-14"
@@ -71,8 +76,9 @@ test fn t_format():
     assert datetime.DateTime(999, 1, 1, 0, 0, 0, 0).to_date_string() == "0999-01-01"
     assert datetime.DateTime(0, 1, 1, 0, 0, 0, 0).to_date_string() == "0000-01-01"
     assert datetime.DateTime(-44, 3, 15, 0, 0, 0, 0).to_date_string() == "-0044-03-15"
+}
 
-test fn t_duration():
+test fn t_duration() {
     epoch := datetime.from_epoch(0)
     assert epoch.add(duration.hours(2)).to_iso8601() == "1970-01-01T02:00:00Z"
     assert epoch.add(duration.hours(24)).to_epoch() == 86400
@@ -82,10 +88,12 @@ test fn t_duration():
     assert before.to_iso8601() == "1969-12-31T23:59:59.999Z"
     assert before.since(epoch).as_millis() == -1
     a := datetime.DateTime(2026, 9, 21, 12, 34, 56, 1, 789)
-    for b in [epoch, before, a]:
+    for b in [epoch, before, a] {
         assert a.add(b.since(a)) == b, "{b}"
+    }
+}
 
-test fn t_compare():
+test fn t_compare() {
     a := datetime.DateTime(2026, 9, 21, 12, 34, 56, 1, 7)
     b := datetime.DateTime(2026, 9, 21, 12, 34, 56, 1, 789)
     old := datetime.from_epoch(-1)
@@ -103,8 +111,9 @@ test fn t_compare():
     lo := datetime.from_epoch(-9223372036854775807)
     hi := datetime.from_epoch(9223372036854775807)
     assert lo < hi
+}
 
-test fn t_weekday():
+test fn t_weekday() {
     assert datetime.weekday(0) == 4    # Thursday
     assert datetime.weekday(-1) == 3   # Wednesday
     assert datetime.weekday(1700000000) == 2   # 2023-11-14 is Tuesday
@@ -113,11 +122,13 @@ test fn t_weekday():
     assert datetime.weekday_name(6) == "Saturday"
     # Out-of-range faults via `panic` (not `assert`), so the message carries the offending value.
     r := recover: datetime.weekday_name(7)
-    match r:
-        ?_: assert false, "expected a fault"
-        !e: assert e.error().contains("7"), "message must name the offending value"
+    match r {
+        ?_ { assert false, "expected a fault" }
+        !e { assert e.error().contains("7"), "message must name the offending value" }
+    }
+}
 
-test fn t_now():
+test fn t_now() {
     # smoke: deterministic bounds only, NOT an exact value (clock-dependent).
     n := datetime.now()
     assert n.year >= 2024
@@ -127,71 +138,96 @@ test fn t_now():
     assert n.minute >= 0 and n.minute <= 59
     assert n.second >= 0 and n.second <= 59
     assert n.weekday >= 0 and n.weekday <= 6
+}
 
-test fn t_parse_roundtrip():
+test fn t_parse_roundtrip() {
     # parse_iso8601(to_iso8601(dt)) == dt for representative from_epoch-derived values.
-    for e in [0, 1700000000, -1, 951782400, 86399]:
+    for e in [0, 1700000000, -1, 951782400, 86399] {
         dt := datetime.from_epoch(e)
-        match datetime.parse_iso8601(dt.to_iso8601()):
-            ?got: assert got == dt and got.weekday == dt.weekday, "roundtrip failed for epoch {e}"
-            !msg: assert false, "unexpected Err for epoch {e}: {msg}"
+        match datetime.parse_iso8601(dt.to_iso8601()) {
+            ?got { assert got == dt and got.weekday == dt.weekday, "roundtrip failed for epoch {e}" }
+            !msg { assert false, "unexpected Err for epoch {e}: {msg}" }
+        }
+    }
+}
 
-test fn t_parse_forms():
+test fn t_parse_forms() {
     # date-only -> midnight, correct weekday
-    match datetime.parse_iso8601("2023-11-14"):
-        ?d: assert d.year == 2023 and d.month == 11 and d.day == 14 and d.hour == 0 and d.minute == 0 and d.second == 0 and d.weekday == 2
-        !_: assert false, "date-only should parse"
+    match datetime.parse_iso8601("2023-11-14") {
+        ?d { assert d.year == 2023 and d.month == 11 and d.day == 14 and d.hour == 0 and d.minute == 0 and d.second == 0 and d.weekday == 2 }
+        !_ { assert false, "date-only should parse" }
+    }
     # 'T' separator, no tz (naive == UTC)
-    match datetime.parse_iso8601("2023-11-14T22:13:20"):
-        ?d: assert d.to_epoch() == 1700000000
-        !_: assert false, "T-form should parse"
+    match datetime.parse_iso8601("2023-11-14T22:13:20") {
+        ?d { assert d.to_epoch() == 1700000000 }
+        !_ { assert false, "T-form should parse" }
+    }
     # ' ' (space) separator, equals the 'T' form
-    match datetime.parse_iso8601("2023-11-14 22:13:20"):
-        ?d: assert d.to_epoch() == 1700000000
-        !_: assert false, "space-form should parse"
+    match datetime.parse_iso8601("2023-11-14 22:13:20") {
+        ?d { assert d.to_epoch() == 1700000000 }
+        !_ { assert false, "space-form should parse" }
+    }
+}
 
-test fn t_parse_tz():
-    match datetime.parse_iso8601("1970-01-01T00:00:00Z"):
-        ?d: assert d.to_epoch() == 0
-        !_: assert false, "Z should parse"
-    match datetime.parse_iso8601("1970-01-01T05:00:00+05:00"):
-        ?d: assert d.to_epoch() == 0
-        !_: assert false, "+offset should normalize to UTC"
-    match datetime.parse_iso8601("1970-01-01T00:00:00-05:00"):
-        ?d: assert d.to_epoch() == 18000
-        !_: assert false, "-offset should normalize to UTC"
+test fn t_parse_tz() {
+    match datetime.parse_iso8601("1970-01-01T00:00:00Z") {
+        ?d { assert d.to_epoch() == 0 }
+        !_ { assert false, "Z should parse" }
+    }
+    match datetime.parse_iso8601("1970-01-01T05:00:00+05:00") {
+        ?d { assert d.to_epoch() == 0 }
+        !_ { assert false, "+offset should normalize to UTC" }
+    }
+    match datetime.parse_iso8601("1970-01-01T00:00:00-05:00") {
+        ?d { assert d.to_epoch() == 18000 }
+        !_ { assert false, "-offset should normalize to UTC" }
+    }
+}
 
-test fn t_parse_frac():
-    match datetime.parse_iso8601("2023-11-14T22:13:20.5Z"):
-        ?d: assert d.to_epoch() == 1700000000
-        !_: assert false, "fractional seconds should be accepted+truncated"
+test fn t_parse_frac() {
+    match datetime.parse_iso8601("2023-11-14T22:13:20.5Z") {
+        ?d { assert d.to_epoch() == 1700000000 }
+        !_ { assert false, "fractional seconds should be accepted+truncated" }
+    }
+}
 
-test fn t_parse_err():
+test fn t_parse_err() {
     # every malformed / out-of-range input must be a clean an error (never a fault/abort)
-    for bad in ["2023-13-01", "2023-01-32", "2023-01-01T25:00:00Z", "2023-01-01T00:00:60Z", "2023-1x-01", "2023-1-1", "hello", "", "999999999999-01-01", "99999999999999999999-01-01"]:
-        match datetime.parse_iso8601(bad):
-            ?_: assert false, "expected Err for '{bad}'"
-            !_: assert true
+    for bad in ["2023-13-01", "2023-01-32", "2023-01-01T25:00:00Z", "2023-01-01T00:00:60Z", "2023-1x-01", "2023-1-1", "hello", "", "999999999999-01-01", "99999999999999999999-01-01"] {
+        match datetime.parse_iso8601(bad) {
+            ?_ { assert false, "expected Err for '{bad}'" }
+            !_ { assert true }
+        }
+    }
+}
 
 # W6-12 — the YEAR is width-checked like every other field: a short year was silently accepted
 # ("24-01-01" parsed as year 24) while "2024-1-1" (short month) correctly an error'd.
-test fn t_parse_year_width():
-    for bad in ["24-01-01", "4-01-01", "024-01-01", "-24-01-01", "24-01-01T00:00:00Z"]:
-        match datetime.parse_iso8601(bad):
-            ?_: assert false, "expected Err for short year '{bad}'"
-            !_: assert true
+test fn t_parse_year_width() {
+    for bad in ["24-01-01", "4-01-01", "024-01-01", "-24-01-01", "24-01-01T00:00:00Z"] {
+        match datetime.parse_iso8601(bad) {
+            ?_ { assert false, "expected Err for short year '{bad}'" }
+            !_ { assert true }
+        }
+    }
     # The bound MIRRORS the emitter (`pad_year` writes >=4 digits, more for an extended year), so a
     # padded, a negative-padded and an oversized-but-<=9-digit year all still parse.
-    for good in ["0999-01-01", "-0044-03-15", "0000-01-01", "20244-01-01"]:
-        match datetime.parse_iso8601(good):
-            ?_: assert true
-            !msg: assert false, "expected Ok for '{good}', got: {msg}"
+    for good in ["0999-01-01", "-0044-03-15", "0000-01-01", "20244-01-01"] {
+        match datetime.parse_iso8601(good) {
+            ?_ { assert true }
+            !msg { assert false, "expected Ok for '{good}', got: {msg}" }
+        }
+    }
+}
 
 # W6-13 — a month outside 1..12 is a domain violation: it FAULTS (recoverable), instead of returning
 # a plausible-looking 31 that a `if d > days_in_month(y, m)` validator would silently accept.
-test fn t_days_in_month_domain():
-    for bad in [13, 0, -1, 100]:
+test fn t_days_in_month_domain() {
+    for bad in [13, 0, -1, 100] {
         r := recover: datetime.days_in_month(2024, bad)
-        match r:
-            ?_: assert false, "expected a fault for month {bad}"
-            !e: assert e.error().contains("month out of range"), "wrong message: {e.error()}"
+        match r {
+            ?_ { assert false, "expected a fault for month {bad}" }
+            !e { assert e.error().contains("month out of range"), "wrong message: {e.error()}" }
+        }
+    }
+}

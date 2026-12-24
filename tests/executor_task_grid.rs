@@ -195,53 +195,71 @@ out := Channel[str](4)
 hs := Channel[int](8)
 stuck := Channel[int](0)
 flag := Shared[bool](false)
-fn nest(f: fn() -> None):
-    parallel:
+fn nest(f: fn() -> None) {
+    parallel {
         spawn f()
-fn resubmit(e: Executor, f: fn() -> None):
+    }
+}
+fn resubmit(e: Executor, f: fn() -> None) {
     e.submit(fn(_): f())
-fn own_ex(f: fn() -> None):
+}
+fn own_ex(f: fn() -> None) {
     e2 := Executor.new(1)
     e2.submit(fn(_): f())
     e2.shutdown()
-fn show1():
+}
+fn show1() {
     out.send(\"1 {xs}\")
-fn show2():
+}
+fn show2() {
     out.send(\"2 {xs}\")
-fn wr():
+}
+fn wr() {
     hs.send(1)
     xs.push(9)
-fn wr_recovered():
+}
+fn wr_recovered() {
     r := recover: xs.push(9)
-    match r:
+    match r {
         ?_: out.send(\"no fault\")
         !e: out.send(e.error())
-fn parked():
+    }
+}
+fn parked() {
     hs.send(1)
     _ := stuck.recv()
     flag.set(true)
     print(\"ran\")
-fn sleeper():
+}
+fn sleeper() {
     hs.send(1)
     time.sleep_ms(3000)
     print(\"ran\")
-fn deferring():
-    defer:
+}
+fn deferring() {
+    defer {
         print(\"d\")
+    }
     hs.send(1)
     _ := stuck.recv()
-fn boomer():
+}
+fn boomer() {
     hs.send(1)
     panic(\"boom\")
-fn bad_int() -> int:
+}
+fn bad_int() -> int {
     panic(\"boom\")
-fn slow():
+}
+fn slow() {
     time.sleep_ms(6000)
-fn burn():
+}
+fn burn() {
     t0 := time.now_ms()
     i := 0
-    while time.now_ms() - t0 < 600:
+    while time.now_ms() - t0 < 600 {
         i += 1
+    }
+}
 ";
 
 /// `PRELUDE`, `decls`, then `body` run by the party's context: inside `parallel:` for a nursery
@@ -251,12 +269,12 @@ fn prog(p: &Party, decls: &str, body: &[&str], end: &str, test: bool) -> String 
     let mut s = String::from(PRELUDE);
     s.push_str(decls);
     s.push_str(if test {
-        "test fn cell():\n"
+        "test fn cell() {\n"
     } else {
-        "fn main():\n"
+        "fn main() {\n"
     });
     let pad = if p.nursery {
-        s.push_str("    parallel:\n");
+        s.push_str("    parallel {\n");
         "        "
     } else {
         s.push_str("    ex := Executor.new(1)\n");
@@ -279,6 +297,10 @@ fn prog(p: &Party, decls: &str, body: &[&str], end: &str, test: bool) -> String 
         s.push_str(&line);
         s.push('\n');
     }
+    if p.nursery {
+        s.push_str("    }\n");
+    }
+    s.push_str("}\n");
     if !test {
         s.push_str("main()\n");
     }
@@ -405,19 +427,23 @@ fn cancel_reaches_every_party() {
     judge(misses);
 }
 
-const HANDLE_DECLS: &str = "fn h(e: Executor):
+const HANDLE_DECLS: &str = "fn h(e: Executor) {
     t := e.submit(fn(_): bad_int())
-    match t.get():
+    match t.get() {
         ?_: print(\"ok\")
         !x: print(\"err \" + x.error())
+    }
     hs.send(1)
-fn h_own():
+}
+fn h_own() {
     e := Executor.new(1)
     h(e)
     e.shutdown()
-fn exits() -> int:
+}
+fn exits() -> int {
     os.exit(3)
     return 1
+}
 ";
 
 #[test]
@@ -535,9 +561,10 @@ fn one_runner_at_one_worker_for_every_party() {
 fn executor_limit_cancel_ends_held_jobs() {
     let src = "import std.time
 import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
-fn job():
+fn job() {
     time.sleep_ms(300)
     print(\"ran\")
+}
 ex := Executor.new(1)
 ex.submit(fn(_): job())
 ex.submit(fn(_): job())
@@ -561,11 +588,13 @@ print(\"done\")
 fn executor_limit_cancel_never_starts_a_held_job() {
     let src = "import std.time
 import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
-fn slow():
+fn slow() {
     time.sleep_ms(300)
     print(\"slow ran\")
-fn quick():
+}
+fn quick() {
     print(\"quick ran\")
+}
 ex := Executor.new(1)
 ex.submit(fn(_): slow())
 ex.submit(fn(_): quick())
@@ -608,10 +637,12 @@ ex := Executor.new(0)
 fn executor_limit_deadlock_on_a_held_job_faults() {
     let src = "import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 ch := Channel[int](0)
-fn waiter():
+fn waiter() {
     print(\"got\", ch.recv())
-fn feeder():
+}
+fn feeder() {
     ch.send(1)
+}
 ex := Executor.new(1)
 ex.submit(fn(_): waiter())
 ex.submit(fn(_): feeder())
@@ -627,7 +658,7 @@ print(\"after\")
                 .err
                 .contains("task 1: recv() on an empty channel at std/concurrency/executor.chz:")
             || !g.err.contains("at shutdown (called at ")
-            || !g.err.contains("main.chz:12:1)")
+            || !g.err.contains("main.chz:14:1)")
             || !g.err.contains("task 2: recv() on an empty channel at ")
             || !g.err.contains("main.chz:6:18\n")
             || g.out.contains("got")
@@ -646,14 +677,17 @@ import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Ex
 cur := AtomicInt(0)
 over := AtomicInt(0)
 two := AtomicInt(0)
-fn job():
+fn job() {
     v := cur.add(1)
-    if v > 2:
+    if v > 2 {
         over.store(1)
-    if v == 2:
+    }
+    if v == 2 {
         two.store(1)
+    }
     time.sleep_ms(100)
     cur.sub(1)
+}
 ex := Executor.new(2)
 ex.submit(fn(_): job())
 ex.submit(fn(_): job())
@@ -676,16 +710,19 @@ print(\"over={over.load()} two={two.load()}\")
 fn a_test_run_ignores_a_top_level_job_fault() {
     let src = "import std.time
 import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
-fn slowbad():
+fn slowbad() {
     time.sleep_ms(200)
     xs := [1]
     print(xs[3])
+}
 ex := Executor.new(1)
 _ := ex.submit(fn(_): slowbad())
-test fn a():
+test fn a() {
     time.sleep_ms(500)
-test fn b():
+}
+test fn b() {
     assert true
+}
 ";
     let mut misses = Vec::new();
     for t in THREADS {
@@ -719,9 +756,10 @@ fn the_grid_holds_inside_a_test_fn() {
         if !p.nursery {
             body.extend([
                 "t := ex.submit(fn(_): bad_int())",
-                "match t.get():",
-                "    ?_: assert false",
-                "    !e: assert e.error().contains(\"boom\")",
+                "match t.get() {",
+                "    ?_ { assert false }",
+                "    !e { assert e.error().contains(\"boom\") }",
+                "}",
                 "$S(parked)",
                 "_ := hs.recv()",
                 "ex.cancel()",
@@ -748,13 +786,15 @@ import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Ex
 ex := Executor.new(1)
 started := Channel[int](1)
 done := Channel[int](1)
-fn job():
+fn job() {
     started.send(1)
     time.sleep_ms(3000)
     done.send(1)
-fn boomer():
+}
+fn boomer() {
     started.recv()
     panic(\"boom\")
+}
 ";
     const TAIL: &str = "_ := ex.submit(fn(_): job())
 r := recover: owner()
@@ -763,18 +803,23 @@ done.recv()
 print(\"job done\")
 ";
     let sibling = format!(
-        "{HEAD}fn owner():
-    parallel:
+        "{HEAD}fn owner() {{
+    parallel {{
         spawn boomer()
         ex.shutdown()
+    }}
+}}
 {TAIL}"
     );
     let cancel = format!(
-        "{HEAD}fn owner():
-    parallel:
+        "{HEAD}fn owner() {{
+    parallel {{
         spawn boomer()
-        spawn:
+        spawn {{
             ex.shutdown()
+        }}
+    }}
+}}
 {TAIL}"
     );
     let mut misses = Vec::new();
@@ -797,12 +842,14 @@ print(\"job done\")
     let timeout = "import std.time
 import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 ex := Executor.new(1)
-fn job():
+fn job() {
     time.sleep_ms(3000)
     print(\"job ran\")
-test fn cell():
+}
+test fn cell() {
     ex.submit(fn(_): job())
     ex.shutdown()
+}
 ";
     for t in THREADS {
         let g = run("cutjoin-to", timeout, Mode::TestTimeout, t, None);
@@ -821,26 +868,32 @@ fn a_fire_and_forget_fault_leaves_main_running_in_every_state() {
     const HEAD: &str = "import std.time
 import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
 import std.io
-fn bad():
+fn bad() {
     time.sleep_ms(100)
     panic(\"boom\")
-fn double(x: int) -> int:
+}
+fn double(x: int) -> int {
     return x * 2
-fn keep(a: int, b: int) -> int:
+}
+fn keep(a: int, b: int) -> int {
     return b
-fn slow():
+}
+fn slow() {
     time.sleep_ms(6000)
+}
 c := Channel[int](0)
-fn feeder():
+fn feeder() {
     time.sleep_ms(300)
     c.send(1)
-fn waiter():
+}
+fn waiter() {
     _v := c.recv()
+}
 ex := Executor.new(1)
 _ := ex.submit(fn(_): bad())
 ";
     let states: [(&str, &str); 7] = [
-        ("loop", "n := 0\nwhile n < 300000:\n    n += 1\n"),
+        ("loop", "n := 0\nwhile n < 300000 {\n    n += 1\n}\n"),
         (
             "native-hof",
             "n := List.from_iter(0..200000).map(double).fold(0, keep)\n",
@@ -853,7 +906,7 @@ _ := ex.submit(fn(_): bad())
         ("shutdown", "ex.shutdown()\n"),
         (
             "nursery-join",
-            "ex2 := Executor.new(1)\n_ := ex2.submit(fn(_): feeder())\nparallel:\n    spawn waiter()\n",
+            "ex2 := Executor.new(1)\n_ := ex2.submit(fn(_): feeder())\nparallel {\n    spawn waiter()\n}\n",
         ),
         ("stdin-read", "_line := io.read_line()\n"),
     ];
@@ -882,14 +935,17 @@ fn a_test_run_ignores_a_job_fault_that_lands_past_a_passing_test() {
         let src = format!(
             "import std.time
 import std.concurrency\nimport AtomicInt, Shared from std.concurrency\nimport Executor from std.concurrency.executor
-fn bad():
+fn bad() {{
     time.sleep_ms({d})
     panic(\"boom\")
+}}
 ex := Executor.new(1)
-test fn one():
+test fn one() {{
     _ := ex.submit(fn(_): bad())
-test fn two():
+}}
+test fn two() {{
     assert true
+}}
 "
         );
         for t in THREADS {
@@ -910,42 +966,52 @@ test fn two():
 const SUBMIT_DECLS: &str = r#"import std.time
 import Executor from std.concurrency.executor
 import Task from std.concurrency.executor
-fn seven() -> int:
+fn seven() -> int {
     return 7
-fn own() -> int!str:
+}
+fn own() -> int!str {
     return !"mine"
-fn sib(g: Channel[int]) -> int:
+}
+fn sib(g: Channel[int]) -> int {
     g.recv()
     print("sib done")
     return 1
-fn sibling(ready: Channel[int]) -> int:
+}
+fn sibling(ready: Channel[int]) -> int {
     ready.recv()
     n := 0
-    while n < 2000000:
+    while n < 2000000 {
         n += 1
+    }
     print("sib done")
     return 1
-fn faulter(ready: Channel[int]) -> int:
+}
+fn faulter(ready: Channel[int]) -> int {
     ready.send(1)
     panic("boom")
-fn at_recv(started: Channel[int], gate: Channel[int]) -> int:
+}
+fn at_recv(started: Channel[int], gate: Channel[int]) -> int {
     started.send(1)
     gate.recv()
     return 1
-fn at_sleep(started: Channel[int]) -> int:
+}
+fn at_sleep(started: Channel[int]) -> int {
     started.send(1)
     time.sleep_ms(60000)
     return 1
-fn at_cpu(started: Channel[int]) -> int:
+}
+fn at_cpu(started: Channel[int]) -> int {
     started.send(1)
     n := 0
-    while n < 2000000000:
+    while n < 2000000000 {
         n += 1
+    }
     return n
+}
 "#;
 
 const READ_TASK: &str =
-    "match t.get():\n    ?v: print(\"ok {v}\")\n    !e: print(\"err {e.error()}\")\n";
+    "match t.get() {\n    ?v: print(\"ok {v}\")\n    !e: print(\"err {e.error()}\")\n}\n";
 
 /// One grid cell: `form` x `outcome` x main `step`. Returns the program and the stdout lines
 /// (as a multiset: a sibling job prints on its own schedule).
@@ -1012,7 +1078,7 @@ fn submit_cell(form: &str, outcome: &str, step: &str) -> (String, Vec<String>) {
         "shutdown" => m += "ex.shutdown()\n",
         "recover" => {
             m += "r := recover: ex.shutdown()\n";
-            m += "match r:\n    ?_: print(\"clean\")\n    !e: print(\"caught {e.error()}\")\n";
+            m += "match r {\n    ?_: print(\"clean\")\n    !e: print(\"caught {e.error()}\")\n}\n";
             want.push("clean".into());
         }
         "exit" => {}
@@ -1026,7 +1092,7 @@ fn submit_cell(form: &str, outcome: &str, step: &str) -> (String, Vec<String>) {
     if tcancel {
         want.push("sib ok 1".into());
         want.push("sib done".into());
-        m += "match s.get():\n    ?v: print(\"sib ok {v}\")\n    !e: print(\"sib err {e.error()}\")\n";
+        m += "match s.get() {\n    ?v: print(\"sib ok {v}\")\n    !e: print(\"sib err {e.error()}\")\n}\n";
     }
     if form == "kept" {
         m += READ_TASK;
@@ -1133,11 +1199,14 @@ fn a_deadlock_in_a_job_ends_the_run_and_is_not_its_tasks_outcome() {
 import Executor from std.concurrency.executor
 import Task from std.concurrency.executor
 c := Channel[int](0)
-fn stuck() -> int:
-    parallel:
-        spawn:
+fn stuck() -> int {
+    parallel {
+        spawn {
             _ := c.recv()
+        }
+    }
     return 1
+}
 ex := Executor.new(1)
 t := ex.submit(fn(_): stuck())
 ex.shutdown()
@@ -1151,7 +1220,7 @@ print(t.get())
             && g.err
                 .contains("task 1: recv() on an empty channel at std/concurrency/executor.chz:")
             && g.err.contains("at shutdown (called at ")
-            && g.err.contains("main.chz:12:1)")
+            && g.err.contains("main.chz:15:1)")
             && g.err.contains("task 2: waiting for a nursery join at ")
             && g.err.contains("main.chz:6:5\n")
             && g.err.contains("task 3: recv() on an empty channel at ")
@@ -1168,15 +1237,17 @@ print(t.get())
 /// asserts carry the evidence.
 #[test]
 fn a_hard_abort_in_a_job_is_never_a_task_outcome() {
-    let grow = r#"fn grow() -> int:
+    let grow = r#"fn grow() -> int {
     xs: List[str] = []
     i := 0
-    while true:
+    while true {
         xs.push("{i} abcdefghijklmnopqrstuvwxyz0123456789abcd")
         i += 1
+    }
     return 0
+}
 "#;
-    let spin = "fn spin() -> int:\n    n := 0\n    while true:\n        n += 1\n    return n\n";
+    let spin = "fn spin() -> int {\n    n := 0\n    while true {\n        n += 1\n    }\n    return n\n}\n";
     let mut misses = Vec::new();
     for (cell, mode, name, decl, verdict) in [
         (
@@ -1201,7 +1272,7 @@ fn a_hard_abort_in_a_job_is_never_a_task_outcome() {
                 "    r := recover: ex.shutdown()\n    assert false, \"REACHED shutdown\"\n"
             };
             let src = format!(
-                "import Executor from std.concurrency.executor\nimport Task from std.concurrency.executor\n{decl}test fn t():\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): {name}())\n{main}"
+                "import Executor from std.concurrency.executor\nimport Task from std.concurrency.executor\n{decl}test fn t() {{\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): {name}())\n{main}}}\n"
             );
             for th in THREADS {
                 let g = run(cell, &src, mode, th, None);

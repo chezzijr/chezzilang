@@ -1,41 +1,54 @@
 # TICKET-107 (W12-11): a bare, unqualified, payload-free name that is not a registered variant is a
 # whole-value catch-all on an enum/`T?`/`T!E` scrutinee, not just a struct/tuple/int one. rustc
 # 1.98.1 reference (2026-09-10): `g a b` / `wSome(5)` for the guarded-enum and a `T?` value shapes.
-enum E:
+enum E {
     A(int)
     B
+}
 
-fn f(e: E, n: int) -> str:
-    return match e:
+fn f(e: E, n: int) -> str {
+    return match e {
         x if n > 0: "g"
         E.A(1): "one"
         E.A(_): "a"
         E.B: "b"
+    }
+}
 
-fn shape(o: int?) -> str:
-    match o:
-        ?v: return "some {v + 0}"
-        None: return "none"
+fn shape(o: int?) -> str {
+    match o {
+        ?v { return "some {v + 0}" }
+        None { return "none" }
+    }
+}
 
-fn whole(o: int?) -> str:
-    return match o:
+fn whole(o: int?) -> str {
+    return match o {
         w: shape(w)
+    }
+}
 
-fn rest_of(e: E) -> E:
-    return match e:
+fn rest_of(e: E) -> E {
+    return match e {
         E.B: E.A(0)
         rest: rest
+    }
+}
 
-test fn a_guarded_bare_name_arm_runs_only_when_its_guard_holds():
+test fn a_guarded_bare_name_arm_runs_only_when_its_guard_holds() {
     assert f(E.A(1), 1) == "g"
     assert f(E.A(2), 0) == "a"
     assert f(E.B, 0) == "b"
+}
 
-test fn a_bare_name_binds_the_whole_option():
+test fn a_bare_name_binds_the_whole_option() {
     assert whole(?5) == "some 5"
     assert whole(None) == "none"
+}
 
-test fn a_bare_name_binds_the_whole_enum_value():
-    match rest_of(E.A(3)):
-        E.A(v): assert v == 3
-        E.B: assert false
+test fn a_bare_name_binds_the_whole_enum_value() {
+    match rest_of(E.A(3)) {
+        E.A(v) { assert v == 3 }
+        E.B { assert false }
+    }
+}

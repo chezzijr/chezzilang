@@ -7,22 +7,29 @@
 
 import Comparable, Eq from std.cmp
 
-struct Point(Comparable, Eq):
+struct Point(Comparable, Eq) {
     n: int
-    fn compare(self, other: Point) -> int:
+    fn compare(self, other: Point) -> int {
         return self.n - other.n
-    fn eq(self, other: Point) -> bool:
+    }
+    fn eq(self, other: Point) -> bool {
         return self.n == other.n
+    }
+}
 
-fn show_ints(xs: List[int]):
-    for x in xs:
+fn show_ints(xs: List[int]) {
+    for x in xs {
         print(x)
+    }
+}
 
-fn show_floats(xs: List[float]):
-    for x in xs:
+fn show_floats(xs: List[float]) {
+    for x in xs {
         print(x)
+    }
+}
 
-fn main():
+fn main() {
     a := [3, 1, 2]
     a.sort()                 # int list, intrinsic Comparable
     show_ints(a)             # 1 2 3
@@ -33,10 +40,12 @@ fn main():
 
     ps := [Point(3), Point(1), Point(2)]
     ps.sort()                # struct list, Comparable via `compare`
-    for p in ps:
+    for p in ps {
         print(p.n)           # 1 2 3
+    }
 
     print([1, 2, 3, 4].sum())      # 10 — int sum, T: Add satisfied intrinsically
     print([1.0, 2.0, 3.5].sum())   # 6.5 — float sum
+}
 
 main()

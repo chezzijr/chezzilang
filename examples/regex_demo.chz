@@ -4,40 +4,52 @@
 import std.regex
 
 # --- is_match: does the subject contain a run of digits? ---
-match regex.is_match("[0-9]+", "abc123"):
-    ?b:
-        if b:
+match regex.is_match("[0-9]+", "abc123") {
+    ?b {
+        if b {
             print("has digits")
-        else:
+        } else {
             print("no digits")
+        }
+    }
     !e: print(e)
+}
 
 # --- find: first match, with capture groups and codepoint offset ---
-match regex.find("([a-z]+)@([a-z]+)\\.com", "mail: ann@host.com done"):
-    ?opt:
-        match opt:
+match regex.find("([a-z]+)@([a-z]+)\\.com", "mail: ann@host.com done") {
+    ?opt {
+        match opt {
             ?m: print(m.text + " user=" + ",".join(m.groups) + " at {m.start}")
             None: print("no match")
+        }
+    }
     !e: print(e)
+}
 
 # --- find_all: every match ---
-match regex.find_all("[0-9]+", "a1 b22 c333"):
-    ?ms:
-        for m in ms:
+match regex.find_all("[0-9]+", "a1 b22 c333") {
+    ?ms {
+        for m in ms {
             print("num: " + m.text)
+        }
+    }
     !e: print(e)
+}
 
 # --- replace_all: swap every vowel ---
-match regex.replace_all("[aeiou]", "banana", "*"):
+match regex.replace_all("[aeiou]", "banana", "*") {
     ?s: print(s)
     !e: print(e)
+}
 
 # --- split: on a comma plus optional whitespace ---
-match regex.split(",\\s*", "a, b,c,  d"):
+match regex.split(",\\s*", "a, b,c,  d") {
     ?parts: print("|".join(parts))
     !e: print(e)
+}
 
 # --- a bad pattern surfaces as an error ---
-match regex.is_match("(unclosed", "x"):
+match regex.is_match("(unclosed", "x") {
     ?b: print("ok")
     !e: print("bad pattern")
+}

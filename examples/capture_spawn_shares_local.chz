@@ -3,11 +3,14 @@
 # (Go `m34go/captures/main.go`: `shares_local 1`). Two tasks that write one variable without a lock
 # race, as in Go; share it through `Shared[T]` (`update` runs under the box's guard) when more than
 # one task writes.
-fn main():
+fn main() {
     x := 0
-    parallel:
-        spawn:
+    parallel {
+        spawn {
             x = x + 1
+        }
+    }
     print(x)                 # 1
+}
 
 main()
