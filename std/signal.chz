@@ -37,7 +37,7 @@ fn notify(signals: List[Signal]) -> Channel[Signal]:
         !e: panic("signal.notify: {e.error()}")
 
 # Ignore `signals`, and take them away from every channel. A child process that starts later ignores
-# them too. Faults as `notify` does.
+# them too. A signal that arrived before the call still reaches its channels. Faults as `notify` does.
 fn ignore(signals: List[Signal]):
     match _signal.ignore(_names(signals)):
         ?_: pass
@@ -45,6 +45,7 @@ fn ignore(signals: List[Signal]):
 
 # End `notify` and `ignore` for `signals`: each has the action that it had when the program started.
 # That is the default action, except for a signal that the parent process made the program ignore.
+# A signal that arrived before the call still reaches its channels.
 fn reset(signals: List[Signal]):
     _signal.reset(_names(signals))
 

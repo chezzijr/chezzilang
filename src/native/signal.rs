@@ -22,8 +22,8 @@ use std::os::fd::IntoRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ExitStatus};
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// The variants of `Signal` in `std/signal/_names.chz` and their numbers here (they differ per OS).
@@ -54,8 +54,18 @@ static PID: AtomicI32 = AtomicI32::new(0);
 /// The write end the handler uses, or -1 while no channel was ever asked for. Never closed.
 static WAKE: AtomicI32 = AtomicI32::new(-1);
 
+/// The handlers that run now, the signals they put on the socket, and those that [`deliver`] handed
+/// on. They tell [`take_away`] when every caught signal has arrived.
+static HANDLING: AtomicUsize = AtomicUsize::new(0);
+static CAUGHT: AtomicUsize = AtomicUsize::new(0);
+static DELIVERED: AtomicUsize = AtomicUsize::new(0);
+
+/// Held by the one [`take_away`] that runs. Taken before `STATE`, never inside it.
+static TAKING: Mutex<()> = Mutex::new(());
+
 static STATE: Mutex<State> = Mutex::new(State {
     subscribers: Vec::new(),
+    leaving: Vec::new(),
     ignored: BTreeSet::new(),
     calls: 0,
     fatal: None,
@@ -64,6 +74,8 @@ static STATE: Mutex<State> = Mutex::new(State {
 
 struct State {
     subscribers: Vec<Subscriber>,
+    /// What [`take_away`] takes from the subscribers: they still get a signal caught before it.
+    leaving: Vec<Subscriber>,
     /// The signals the program ignores.
     ignored: BTreeSet<c_int>,
     /// The running `process.call`s.
@@ -77,7 +89,23 @@ struct State {
 struct Subscriber {
     /// Each signal, with the byte that means it on `sock`: its place in the list of the `notify`.
     signals: Vec<(c_int, u8)>,
-    sock: UnixStream,
+    /// Shared with the subscriber's part in `State::leaving`. The last one closes it.
+    sock: Arc<UnixStream>,
+}
+
+impl Subscriber {
+    /// Hand `sig` over, if it is one of this subscriber's. `false`: the reader is gone (its run is
+    /// over).
+    fn hand(&self, sig: c_int) -> bool {
+        let Some(&(_, id)) = self.signals.iter().find(|&&(n, _)| n == sig) else {
+            return true;
+        };
+        match (&*self.sock).write_all(&[id]) {
+            Ok(()) => true,
+            // A full socket: a reader this far behind loses the signal.
+            Err(e) => e.kind() == ErrorKind::WouldBlock,
+        }
+    }
 }
 
 fn state() -> MutexGuard<'static, State> {
@@ -102,6 +130,7 @@ extern "C" fn on_signal(sig: c_int) {
         }
         return;
     }
+    HANDLING.fetch_add(1, Ordering::SeqCst);
     if let Some(n) = SEEN.get(sig as usize) {
         n.fetch_add(1, Ordering::SeqCst);
     }
@@ -109,8 +138,11 @@ extern "C" fn on_signal(sig: c_int) {
     if fd >= 0 {
         let byte = sig as u8;
         // SAFETY: `write` is async-signal-safe; it reads one byte of a live local.
-        unsafe { libc::write(fd, (&raw const byte).cast(), 1) };
+        if unsafe { libc::write(fd, (&raw const byte).cast(), 1) } == 1 {
+            CAUGHT.fetch_add(1, Ordering::SeqCst);
+        }
     }
+    HANDLING.fetch_sub(1, Ordering::SeqCst);
     // SAFETY: as above.
     unsafe { *errno = saved };
 }
@@ -187,13 +219,67 @@ impl State {
             .any(|s| s.signals.iter().any(|&(n, _)| n == sig))
     }
 
-    /// Take `signals` from every channel. One with none left goes, which closes its socket.
+    /// Move `signals` from the subscribers to `leaving`.
     fn unsubscribe(&mut self, signals: &[c_int]) {
-        self.subscribers.retain_mut(|s| {
-            s.signals.retain(|(n, _)| !signals.contains(n));
-            !s.signals.is_empty()
-        });
+        for s in &mut self.subscribers {
+            let (gone, kept) = s.signals.iter().partition(|(n, _)| signals.contains(n));
+            s.signals = kept;
+            self.leaving.push(Subscriber {
+                signals: gone,
+                sock: Arc::clone(&s.sock),
+            });
+        }
+        self.subscribers.retain(|s| !s.signals.is_empty());
     }
+}
+
+/// Take the ones of `signals` that the OS holds for this process: their handlers run here, now. The OS
+/// gives such a signal to a thread that may still wait for a CPU, and until it runs, a new action
+/// would apply to the signal too. POSIX: unblocking a pending signal delivers it before the return.
+fn take_pending(signals: &[c_int]) {
+    // SAFETY: the sets are live locals, and this thread's mask is as before at the end.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        let mut before: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for &sig in signals {
+            libc::sigaddset(&mut set, sig);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut before);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &before, std::ptr::null_mut());
+    }
+}
+
+/// End `notify` and `ignore` for `signals`, or ignore them from now on. A signal caught before this
+/// still reaches its channels (Go's `signal.Stop`): take the pending ones, change the action, wait
+/// for the caught ones to arrive, then close the channels with no signal left.
+fn take_away(signals: &[c_int], ignore: bool) {
+    let _one = TAKING.lock().unwrap_or_else(|e| e.into_inner());
+    take_pending(signals);
+    {
+        let mut st = state();
+        st.unsubscribe(signals);
+        for &sig in signals {
+            if ignore {
+                st.ignored.insert(sig);
+            } else {
+                st.ignored.remove(&sig);
+            }
+            // An untouched signal still has its first action.
+            if ignore || st.original.contains_key(&sig) {
+                st.apply(sig);
+            }
+        }
+    }
+    let wait = |done: &dyn Fn() -> bool| {
+        while !done() {
+            std::thread::sleep(Duration::from_micros(20));
+        }
+    };
+    wait(&|| HANDLING.load(Ordering::SeqCst) == 0);
+    let caught = CAUGHT.load(Ordering::SeqCst);
+    wait(&|| DELIVERED.load(Ordering::SeqCst) >= caught);
+    state().leaving.clear();
 }
 
 /// The thread that hands each signal to its subscribers.
@@ -209,26 +295,23 @@ fn deliver(mut wake: UnixStream) {
         let mut st = state();
         for &byte in &buf[..n] {
             let sig = c_int::from(byte);
+            for s in &st.leaving {
+                s.hand(sig);
+            }
             let mut gone = Vec::new();
             st.subscribers.retain(|s| {
-                let Some(&(_, id)) = s.signals.iter().find(|&&(n, _)| n == sig) else {
-                    return true;
-                };
-                match (&s.sock).write(&[id]) {
-                    Ok(_) => true,
-                    // A full socket: a reader this far behind loses the signal.
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => true,
-                    // The reader is gone (its run is over).
-                    Err(_) => {
-                        gone.extend(s.signals.iter().map(|&(n, _)| n));
-                        false
-                    }
+                let there = s.hand(sig);
+                if !there {
+                    gone.extend(s.signals.iter().map(|&(n, _)| n));
                 }
+                there
             });
             for sig in gone {
                 st.apply(sig);
             }
         }
+        drop(st);
+        DELIVERED.fetch_add(n, Ordering::SeqCst);
     }
 }
 
@@ -287,7 +370,10 @@ pub fn open(names: &[String]) -> std::result::Result<UnixStream, String> {
     }
     let mut st = state();
     start_delivery(&st).map_err(io)?;
-    st.subscribers.push(Subscriber { signals, sock: tx });
+    st.subscribers.push(Subscriber {
+        signals,
+        sock: Arc::new(tx),
+    });
     for sig in numbers {
         st.ignored.remove(&sig);
         st.apply(sig);
@@ -298,30 +384,20 @@ pub fn open(names: &[String]) -> std::result::Result<UnixStream, String> {
 /// `ignore(names)`: ignore the signals, and take them from the channels.
 fn ignore(h: &mut dyn Host) -> std::result::Result<NativeRet, HostError> {
     expect_args(h, "ignore", 1)?;
-    let r = parse(&h.arg_str_list(0)?).map(|signals| {
-        let mut st = state();
-        st.unsubscribe(&signals);
-        for sig in signals {
-            st.ignored.insert(sig);
-            st.apply(sig);
-        }
-    });
+    let r = parse(&h.arg_str_list(0)?).map(|signals| take_away(&signals, true));
     Ok(result_of(r, |()| NativeRet::Nil))
 }
 
 /// `reset(names)`: end `notify` and `ignore` for the signals. KILL and STOP never had either.
 fn reset(h: &mut dyn Host) -> std::result::Result<NativeRet, HostError> {
     expect_args(h, "reset", 1)?;
-    for name in h.arg_str_list(0)? {
-        let sig = number(&name).map_err(|message| HostError { message })?;
-        let mut st = state();
-        st.unsubscribe(&[sig]);
-        st.ignored.remove(&sig);
-        // An untouched signal still has its first action.
-        if st.original.contains_key(&sig) {
-            st.apply(sig);
-        }
-    }
+    let signals = h
+        .arg_str_list(0)?
+        .iter()
+        .map(|name| number(name))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|message| HostError { message })?;
+    take_away(&signals, false);
     Ok(NativeRet::Nil)
 }
 
@@ -402,10 +478,19 @@ fn end_by(sig: c_int) -> ! {
     std::process::exit(128 + sig)
 }
 
-/// Send `sig` to the process `pid`.
+/// Send `sig` to the process `pid`. To this process it goes through this thread, so its handler has
+/// run when this returns. A `kill` may go to another thread, and between taking the signal and
+/// running the handler that thread is where [`take_pending`] cannot see the signal.
 pub fn kill(pid: i32, sig: c_int) -> Result<()> {
-    // SAFETY: `kill` touches no memory of ours.
-    match unsafe { libc::kill(pid, sig) } {
+    // SAFETY: `kill` and `raise` touch no memory of ours.
+    let rc = unsafe {
+        if pid == libc::getpid() {
+            libc::raise(sig)
+        } else {
+            libc::kill(pid, sig)
+        }
+    };
+    match rc {
         0 => Ok(()),
         _ => Err(Error::last_os_error()),
     }

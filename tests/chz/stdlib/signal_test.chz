@@ -47,6 +47,22 @@ test fn reset_closes_a_channel_that_has_no_signal_left():
     left := [s for s in ch]
     assert left.len() == 0, "{left}"
 
+# Go `signal.Stop`: a signal that arrived before the call is delivered. CONT ends nothing when it is lost.
+test fn a_signal_before_reset_or_ignore_is_delivered():
+    defer signal.reset([signal.CONT])
+    lost := 0
+    for i in 0..1000:
+        ch := signal.notify([signal.CONT])
+        send_self(signal.CONT)
+        if i % 2 == 0:
+            signal.reset([signal.CONT])
+        else:
+            signal.ignore([signal.CONT])
+        got := [s for s in ch]
+        if got != [signal.CONT]:
+            lost += 1
+    assert lost == 0, "{lost} of 1000 signals lost"
+
 test fn ignore_takes_the_signal_from_the_channels():
     defer signal.reset([signal.QUIT])
     ch := signal.notify([signal.QUIT])

@@ -206,6 +206,34 @@ time.sleep_ms(60000)
     }
 }
 
+/// `kill` has ended when `reset` runs, so the signal arrived before. Under load the OS still holds it,
+/// for a thread that waits for a CPU: a `reset` that forgot it would let TERM end the program.
+///
+/// Not 100 of 100: a thread that took the signal and lost its CPU before the first instruction of the
+/// handler is seen by nobody. Measured: 1 of 2400.
+#[test]
+fn a_signal_from_another_process_before_reset_is_delivered() {
+    let src = r#"
+import std.os
+import std.process
+import std.signal
+fn spin():
+    x := 0
+    while true: x = (x + 1) % 1000003
+for _ in 0..32: spawn spin()
+got := 0
+for _ in 0..100:
+    ch := signal.notify([signal.TERM])
+    _ := process.run("kill -TERM $PPID")
+    signal.reset([signal.TERM])
+    got += [s for s in ch].len()
+print(got >= 95)
+os.exit(0)
+"#;
+    let (out, err, status) = start(src, "28").end();
+    assert_eq!((out.as_str(), err.as_str()), ("true\n", ""), "{status:?}");
+}
+
 /// `reset` puts back the action the process started with, and that is not always the default one.
 #[test]
 fn a_signal_ignored_at_the_start_can_be_asked_for_and_is_ignored_again() {
