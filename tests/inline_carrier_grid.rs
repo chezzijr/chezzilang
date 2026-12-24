@@ -243,7 +243,7 @@ fn consumers() -> Vec<Consumer> {
             "5",
             "int",
             "a := [{S}, !\"e\"]\nprint(a)",
-            Join("[5, !'e']", "list elements differ: int? vs _!str"),
+            Join("[5, !'e']", "list elements differ: int? vs int!str"),
         ),
         consumer(
             "join-err-ok",
@@ -251,7 +251,7 @@ fn consumers() -> Vec<Consumer> {
             "5",
             "int",
             "a := [!\"e\", {S}]\nprint(a)",
-            Join("[!'e', 5]", "list elements differ: _!str vs int?"),
+            Join("[!'e', 5]", "list elements differ: int!str vs int?"),
         ),
     ]
 }
