@@ -30,24 +30,24 @@ test fn duration_parse_bounds_by_value_not_digit_count():
     r3 := duration.parse("2562047788016h")
     match r3:
         !_: assert true
-        ?d: assert false, "expected out-of-range Err, got Ok(" + d.to_string() + ")"
+        ?d: assert false, "expected out-of-range Err, got Ok(" + d.str() + ")"
     # 24 digits of ms is grossly out of range; must be a clean an error, never an overflow fault.
     r4 := duration.parse("999999999999999999999999ms")
     match r4:
         !_: assert true
-        ?d: assert false, "expected out-of-range Err, got Ok(" + d.to_string() + ")"
+        ?d: assert false, "expected out-of-range Err, got Ok(" + d.str() + ")"
     # whole=9223372036854000000ms + frac=3240000ms sums above i64::MAX; must stay a clean an error.
     r5 := duration.parse("2562047788015.9h")
     match r5:
         !_: assert true
-        ?d: assert false, "expected out-of-range Err, got Ok(" + d.to_string() + ")"
+        ?d: assert false, "expected out-of-range Err, got Ok(" + d.str() + ")"
 
 test fn duration_round_trips_the_int_extremes():
     i64max := 9223372036854775807
     i64min := -9223372036854775807 - 1
     for ms in [i64max, i64min]:
         d := duration.millis(ms)
-        match duration.parse(d.to_string()):
+        match duration.parse(d.str()):
             ?g: assert g.as_millis() == ms, "roundtrip failed for {ms}"
             !e: assert false, "roundtrip Err for {ms}: " + e.error()
 
@@ -64,7 +64,7 @@ test fn flagset_parse_resets_positionals_per_call():
 
 test fn flagset_help_flag_reaches_usage():
     fs := flag.new()
-    fs.str_flag("name", "world", "who to greet")
+    _ := fs.str("name", "world", "who to greet")
     expected := "flag: help requested\n  --name (str) default=world: who to greet"
     for arg in ["--help", "-h"]:
         match fs.parse([arg]):
@@ -72,9 +72,9 @@ test fn flagset_help_flag_reaches_usage():
             ?pos: assert false, "expected Err(help requested), got Ok({pos})"
 
     owns_help := flag.new()
-    owns_help.bool_flag("help", false, "my own help")
+    help := owns_help.bool("help", false, "my own help")
     match owns_help.parse(["--help"]):
-        ?_: assert owns_help.get_bool("help") == true
+        ?_: assert help.value == true
         !e: assert false, "user-registered help flag should win, got Err(" + e.error() + ")"
 
 test fn datetime_parse_iso8601_accepts_cpython_forms():
@@ -91,13 +91,13 @@ test fn datetime_parse_iso8601_accepts_cpython_forms():
         ?_: assert true
         !e: assert false, "colonless offset: " + e.error()
     match datetime.parse_iso8601("2024-01-01T12:34"):
-        ?d: assert datetime.to_epoch(d) == 1704112440
+        ?d: assert d.to_epoch() == 1704112440
         !e: assert false, "minute-precision epoch: " + e.error()
     match datetime.parse_iso8601("20240101T123456Z"):
-        ?d: assert datetime.to_epoch(d) == 1704112496
+        ?d: assert d.to_epoch() == 1704112496
         !e: assert false, "basic/compact epoch: " + e.error()
     match datetime.parse_iso8601("2024-01-01T12:34:56+0530"):
-        ?d: assert datetime.to_epoch(d) == 1704092696
+        ?d: assert d.to_epoch() == 1704092696
         !e: assert false, "colonless offset epoch: " + e.error()
 
 fn cleanup_glob_dir(d: str):

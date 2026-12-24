@@ -304,14 +304,14 @@ struct JsonSource(Source):
                 # An infinity gives NaN here, so it is refused too.
                 if x % 1.0 != 0.0:
                     return !"expected an integer, found {x}"
-                n := json.as_int(self.j) else:
+                n := self.j.as_int() else:
                     return !"integer {x} is out of range for int"
                 return ?n
             _: return !("expected int, found " + self.kind())
 
     # The number as a float; an int widens.
     fn float(self) -> float!:
-        x := json.as_float(self.j) else:
+        x := self.j.as_float() else:
             return !("expected float, found " + self.kind())
         return ?x
 

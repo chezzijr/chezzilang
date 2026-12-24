@@ -277,12 +277,12 @@ fn flag_parse_value_and_eq_form_parity() {
     let out = golden_entry(
         "import std.flag\n\
          fs := flag.new()\n\
-         fs.str_flag(\"name\", \"def\", \"the name\")\n\
-         fs.int_flag(\"count\", 0, \"how many\")\n\
+         name := fs.str(\"name\", \"def\", \"the name\")\n\
+         count := fs.int(\"count\", 0, \"how many\")\n\
          match fs.parse([\"--name\", \"alice\", \"--count=3\", \"pos1\"]):\n\
          \x20   ?p:\n\
-         \x20       print(fs.get_str(\"name\"))\n\
-         \x20       print(fs.get_int(\"count\"))\n\
+         \x20       print(name.value)\n\
+         \x20       print(count.value)\n\
          \x20       print(p[0])\n\
          \x20   !e:\n\
          \x20       print(e.error())\n",
@@ -296,10 +296,10 @@ fn flag_bool_presence_and_terminator_parity() {
     let out = golden_entry(
         "import std.flag\n\
          fs := flag.new()\n\
-         fs.bool_flag(\"verbose\", false, \"v\")\n\
+         verbose := fs.bool(\"verbose\", false, \"v\")\n\
          match fs.parse([\"--verbose\", \"--\", \"--notaflag\", \"x\"]):\n\
          \x20   ?p:\n\
-         \x20       print(fs.get_bool(\"verbose\"))\n\
+         \x20       print(verbose.value)\n\
          \x20       print(\" \".join(fs.positionals()))\n\
          \x20   !e:\n\
          \x20       print(e.error())\n",
@@ -322,7 +322,7 @@ fn flag_error_paths_parity() {
     let missing = golden_entry(
         "import std.flag\n\
          fs := flag.new()\n\
-         fs.str_flag(\"name\", \"\", \"n\")\n\
+         _ := fs.str(\"name\", \"\", \"n\")\n\
          match fs.parse([\"--name\"]):\n\
          \x20   ?p: print(\"ok\")\n\
          \x20   !e: print(e.error())\n",
@@ -332,7 +332,7 @@ fn flag_error_paths_parity() {
     let badint = golden_entry(
         "import std.flag\n\
          fs := flag.new()\n\
-         fs.int_flag(\"count\", 0, \"c\")\n\
+         _ := fs.int(\"count\", 0, \"c\")\n\
          match fs.parse([\"--count\", \"abc\"]):\n\
          \x20   ?p: print(\"ok\")\n\
          \x20   !e: print(\"errored\")\n",
@@ -346,9 +346,9 @@ fn flag_usage_deterministic_parity() {
     let out = golden_entry(
         "import std.flag\n\
          fs := flag.new()\n\
-         fs.str_flag(\"name\", \"def\", \"the name\")\n\
-         fs.bool_flag(\"verbose\", false, \"be loud\")\n\
-         fs.int_flag(\"count\", 5, \"how many\")\n\
+         _ := fs.str(\"name\", \"def\", \"the name\")\n\
+         _ := fs.bool(\"verbose\", false, \"be loud\")\n\
+         _ := fs.int(\"count\", 5, \"how many\")\n\
          print(fs.usage())\n",
     );
     assert_eq!(

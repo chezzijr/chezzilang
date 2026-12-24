@@ -4,32 +4,32 @@ import std.flag
 # A successful parse: `--name value`, `--count=3` (=-form), `--verbose` (bool presence), then the
 # `--` terminator makes the trailing dash-token a positional.
 fs := flag.new()
-fs.str_flag("name", "world", "who to greet")
-fs.int_flag("count", 1, "how many times")
-fs.bool_flag("verbose", false, "chatty output")
+name := fs.str("name", "world", "who to greet")
+count := fs.int("count", 1, "how many times")
+verbose := fs.bool("verbose", false, "chatty output")
 
 match fs.parse(["--name", "alice", "--count=3", "--verbose", "--", "--extra", "pos"]):
     ?pos:
-        print("name    = {fs.get_str("name")}")
-        print("count   = {fs.get_int("count")}")
-        print("verbose = {fs.get_bool("verbose")}")
+        print("name    = {name.value}")
+        print("count   = {count.value}")
+        print("verbose = {verbose.value}")
         print("pos     = {" ".join(pos)}")
     !e:
         print("parse failed: {e.error()}")
 
-# get_* reads the LIVE value; usage() reads the registered default
-print("live name = {fs.get_str("name")}")   # still "alice" after the parse above
+# `.value` is the LIVE value; usage() prints the registered default
+print("live name = {name.value}")   # still "alice" after the parse above
 
 # bool `=`-form accepts the Go strconv.ParseBool set (1/t/T/TRUE/True, 0/f/F/FALSE/False).
 v1 := flag.new()
-v1.bool_flag("verbose", false, "v")
+loud1 := v1.bool("verbose", false, "v")
 match v1.parse(["--verbose=1"]):
-    ?p: print("verbose=1 -> {v1.get_bool("verbose")}")
+    ?p: print("verbose=1 -> {loud1.value}")
     !e: print("err: {e.error()}")
 v0 := flag.new()
-v0.bool_flag("verbose", true, "v")
+loud0 := v0.bool("verbose", true, "v")
 match v0.parse(["--verbose=F"]):
-    ?p: print("verbose=F -> {v0.get_bool("verbose")}")
+    ?p: print("verbose=F -> {loud0.value}")
     !e: print("err: {e.error()}")
 
 # ----- error paths (a clean an error, never a fault) -----
@@ -39,13 +39,13 @@ match u.parse(["--nope"]):
     !e: print("err: {e.error()}")
 
 m := flag.new()
-m.str_flag("name", "", "n")
+_ := m.str("name", "", "n")
 match m.parse(["--name"]):
     ?p: print("unexpected ok")
     !e: print("err: {e.error()}")
 
 b := flag.new()
-b.int_flag("count", 0, "c")
+_ := b.int("count", 0, "c")
 match b.parse(["--count", "abc"]):
     ?p: print("unexpected ok")
     !e: print("err: {e.error()}")
@@ -56,7 +56,7 @@ print(fs.usage())
 
 # ----- --help -----
 h := flag.new()
-h.str_flag("name", "world", "who to greet")
+_ := h.str("name", "world", "who to greet")
 print("--- help ---")
 match h.parse(["--help"]):
     ?p: print("unexpected ok")

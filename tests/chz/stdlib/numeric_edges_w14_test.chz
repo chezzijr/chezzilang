@@ -118,10 +118,10 @@ test fn with_ext_trims_trailing_slashes_like_pathlib():
 
 test fn datetime_epoch_roundtrips_at_the_i64_edge():
     lo := -9223372036854775807 - 1
-    assert datetime.to_epoch(datetime.from_epoch(lo)) == lo
-    assert datetime.to_epoch(datetime.from_epoch(lo + 1)) == lo + 1
+    assert datetime.from_epoch(lo).to_epoch() == lo
+    assert datetime.from_epoch(lo + 1).to_epoch() == lo + 1
     hi := 9223372036854775807
-    assert datetime.to_epoch(datetime.from_epoch(hi)) == hi
+    assert datetime.from_epoch(hi).to_epoch() == hi
 
 test fn days_from_civil_rejects_invalid_dates():
     r := recover: datetime.days_from_civil(2023, 13, 1)

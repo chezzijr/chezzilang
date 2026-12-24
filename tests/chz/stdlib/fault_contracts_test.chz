@@ -246,20 +246,14 @@ test fn json_stringify_faults():
         ?_: assert false, "past the depth ceiling must fault"
         !e: assert e.error() == "json.stringify: exceeded max depth"
 
-test fn flag_get_unregistered_faults():
+test fn flag_registered_twice_faults():
     fs := flag.new()
-    r1 := recover: fs.get_str("nope")
-    match r1:
-        ?_: assert false, "unregistered str flag must fault"
-        !e: assert e.error() == "flag: unregistered str flag --nope"
-    r2 := recover: fs.get_bool("nope")
-    match r2:
-        ?_: assert false, "unregistered bool flag must fault"
-        !e: assert e.error() == "flag: unregistered bool flag --nope"
-    r3 := recover: fs.get_int("nope")
-    match r3:
-        ?_: assert false, "unregistered int flag must fault"
-        !e: assert e.error() == "flag: unregistered int flag --nope"
+    _ := fs.int("count", 1, "first")
+    # Go: "flag redefined". The second handle would cut the first one off from `parse`.
+    r := recover: fs.str("count", "x", "second")
+    match r:
+        ?_: assert false, "a second registration must fault"
+        !e: assert e.error() == "flag: --count is registered twice"
 
 # `os.setenv` is the "swallow" direction, not a fault — it never validates its key/value (it writes an
 # in-process Map, not the real OS environment), so a key Python/Go would reject is silently accepted.

@@ -1,13 +1,13 @@
 # tests/chz/suites/duration_test.chz — TDD table for std.duration (pure-Chezzi Go-like time spans).
-# Load-bearing surface = to_string <-> parse round-trip. Run: `cargo run -- test tests/chz/suites/duration_test.chz`.
+# Load-bearing surface = str <-> parse round-trip. Run: `cargo run -- test tests/chz/suites/duration_test.chz`.
 
 import std.duration
 import std.time
 
-# construct -> to_string -> parse -> equal (integer-ms round-trip, incl. negatives).
+# construct -> str -> parse -> equal (integer-ms round-trip, incl. negatives).
 test fn t_roundtrip():
     for ms in [0, 5, 50, 250, 500, 1000, 1500, 90000, 3600000, 5400000, 3661000, -1500, -250, -5400000]:
-        match duration.parse(duration.millis(ms).to_string()):
+        match duration.parse(duration.millis(ms).str()):
             ?g:
                 assert g.as_millis() == ms, "roundtrip failed for {ms}"
             !_e:
@@ -21,7 +21,7 @@ fn pm(text: str) -> int:
         !_e:
             return -1
 
-# canonical (string, ms) pairs: parse yields the ms; the canonical-output forms also to_string back.
+# canonical (string, ms) pairs: parse yields the ms; the canonical-output forms also str back.
 test fn t_canonical():
     assert pm("0s") == 0
     assert pm("5ms") == 5
@@ -35,21 +35,21 @@ test fn t_canonical():
     assert pm(".5s") == 500
     assert pm("0.25s") == 250
     assert pm("1h30m") == 5400000
-    # canonical to_string forms
-    assert duration.millis(0).to_string() == "0s"
-    assert duration.millis(5).to_string() == "5ms"
-    assert duration.millis(250).to_string() == "250ms"
-    assert duration.millis(1000).to_string() == "1s"
-    assert duration.millis(1500).to_string() == "1.5s"
-    assert duration.millis(90000).to_string() == "1m30s"
-    assert duration.millis(3600000).to_string() == "1h0m0s"
-    assert duration.millis(5400000).to_string() == "1h30m0s"
-    assert duration.millis(-1500).to_string() == "-1.5s"
+    # canonical str forms
+    assert duration.millis(0).str() == "0s"
+    assert duration.millis(5).str() == "5ms"
+    assert duration.millis(250).str() == "250ms"
+    assert duration.millis(1000).str() == "1s"
+    assert duration.millis(1500).str() == "1.5s"
+    assert duration.millis(90000).str() == "1m30s"
+    assert duration.millis(3600000).str() == "1h0m0s"
+    assert duration.millis(5400000).str() == "1h30m0s"
+    assert duration.millis(-1500).str() == "-1.5s"
     # fractional-ms padding edges
-    assert duration.millis(5).to_string() == "5ms"
-    assert duration.millis(1005).to_string() == "1.005s"
-    assert duration.millis(1050).to_string() == "1.05s"
-    assert duration.millis(1500).to_string() == "1.5s"
+    assert duration.millis(5).str() == "5ms"
+    assert duration.millis(1005).str() == "1.005s"
+    assert duration.millis(1050).str() == "1.05s"
+    assert duration.millis(1500).str() == "1.5s"
 
 # malformed input -> clean an error (never a fault; esp. the overflow case).
 test fn t_malformed():
@@ -79,3 +79,12 @@ test fn t_since_smoke():
     start := time.monotonic()
     d := duration.since(start)
     assert d.as_millis() >= 0
+
+test fn t_compare_and_print():
+    assert duration.seconds(1) < duration.minutes(1)
+    assert [duration.hours(1), duration.millis(-5), duration.seconds(1)].sorted() == [duration.millis(-5), duration.seconds(1), duration.hours(1)]
+    # The ends of the i64 range compare without an overflow.
+    assert duration.millis(-9223372036854775807) < duration.millis(9223372036854775807)
+    assert "{duration.millis(1500)}" == "1.5s"
+    counts := {duration.seconds(60): 1}
+    assert counts[duration.minutes(1)] == 1

@@ -3,9 +3,9 @@
 import std.duration
 
 fn show(d: duration.Duration):
-    print(d.to_string())
+    print(d)
 
-# to_string across the shape space
+# printed form across the shape space
 show(duration.millis(0))
 show(duration.millis(5))
 show(duration.millis(250))
@@ -21,7 +21,7 @@ show(duration.millis(3661000))
 for txt in ["1h30m", "250ms", ".5s", "0.25s", "1h30m0s"]:
     match duration.parse(txt):
         ?g:
-            print(txt + " -> {g.as_millis()}ms -> " + g.to_string())
+            print(txt + " -> {g.as_millis()}ms -> " + g.str())
         !_e:
             print(txt + " -> ERR")
 

@@ -247,14 +247,14 @@ fn json_decode_error_parity() {
     assert_eq!(out, "decode: missing key 'x' at $\n");
 }
 
-/// `json.as_int` is a total `-> Option[int]`: an in-range finite value (incl. the i64::MAX/MIN
+/// `Json.as_int` is a total `-> Option[int]`: an in-range finite value (incl. the i64::MAX/MIN
 /// boundaries) returns `Some`, an out-of-i64-range-but-finite number returns `None` (never faults),
 /// and a fractional number still truncates. (Non-finite numbers can no longer arrive here — `parse`
 /// rejects `1e400` at the source, so that input takes the `PARSEERR` arm below.)
 #[test]
 fn json_as_int_out_of_range_parity() {
     let out = golden_entry(
-        "import std.json\nfn a(s: str) -> str:\n    match json.parse(s):\n        ?j:\n            match json.as_int(j):\n                ?v: return \"SOME \" + \"{v}\"\n                None: return \"NONE\"\n        !e: return \"PARSEERR\"\nprint(a(\"9999999999999999999\"))\nprint(a(\"42\"))\nprint(a(\"9223372036854775807\"))\nprint(a(\"-9223372036854775808\"))\nprint(a(\"2.5\"))\nprint(a(\"1e400\"))\n",
+        "import std.json\nfn a(s: str) -> str:\n    match json.parse(s):\n        ?j:\n            match j.as_int():\n                ?v: return \"SOME \" + \"{v}\"\n                None: return \"NONE\"\n        !e: return \"PARSEERR\"\nprint(a(\"9999999999999999999\"))\nprint(a(\"42\"))\nprint(a(\"9223372036854775807\"))\nprint(a(\"-9223372036854775808\"))\nprint(a(\"2.5\"))\nprint(a(\"1e400\"))\n",
     );
     assert_eq!(
         out,
@@ -320,7 +320,7 @@ fn json_decode_int_out_of_range_parity() {
 #[test]
 fn json_int_boundary_consistency_parity() {
     let out = golden_entry(
-        "import std.json\ns := \"9999999999999999999\"\nmatch json.decode[int](s):\n    ?v: print(\"decode OK\")\n    !e: print(\"decode ERR\")\nmatch json.parse(s):\n    ?j:\n        match json.as_int(j):\n            ?v: print(\"as_int SOME\")\n            None: print(\"as_int NONE\")\n    !e: print(\"parse ERR\")\n",
+        "import std.json\ns := \"9999999999999999999\"\nmatch json.decode[int](s):\n    ?v: print(\"decode OK\")\n    !e: print(\"decode ERR\")\nmatch json.parse(s):\n    ?j:\n        match j.as_int():\n            ?v: print(\"as_int SOME\")\n            None: print(\"as_int NONE\")\n    !e: print(\"parse ERR\")\n",
     );
     assert_eq!(out, "decode ERR\nas_int NONE\n");
 }

@@ -1,9 +1,15 @@
 # std.flag — a Go-`flag`-style command-line argument parser.
 #
-# Build a `FlagSet` with `flag.new()`, register `str`/`bool`/`int` flags on it, then `parse` a
-# `List[str]` (typically `os.args()`, which excludes the program name). Read values back with
-# `get_str`/`get_bool`/`get_int`, the leftover positionals with `positionals()`, and a
-# Go-`PrintDefaults`-style help block with `usage()`.
+# Build a `FlagSet` with `flag.new()` and register flags on it: `str`, `bool` and `int` each return a
+# typed handle. Then `parse` a `List[str]` (typically `os.args()`, which excludes the program name)
+# and read `handle.value`:
+#
+#     fs := flag.new()
+#     count := fs.int("count", 1, "how many times")
+#     fs.parse(["--count", "3"])?
+#     print(count.value + 1)      # 4
+#
+# `positionals()` gives the leftover arguments and `usage()` a Go-`PrintDefaults`-style help block.
 #
 # Recognised syntax:
 #   --name value      # str/int consume the next token
@@ -21,7 +27,7 @@
 # octal (`010` = 8), `_` between digits, no whitespace; out of i64 range is an error.
 #
 # Bad user input never faults: an unknown flag, a missing value, or a non-int for an int flag
-# returns a clean `!e`. `get_*` on an unregistered name is a programmer error and panics.
+# returns a clean `!e`. Registering one name twice is a programmer error and panics.
 # `--help`/`-h` return `!e` without printing or exiting, so the caller decides what to do.
 # `parse` replaces the positionals on every call but never resets flag values.
 #
@@ -90,48 +96,58 @@ fn _parse_go_int(s: str) -> int!str:
         ?v: return ?v
         !_: return !("'" + s + "' overflows i64 (range -9223372036854775808..=9223372036854775807)")
 
-# A set of command-line flags and the values parsed for them.
+# One registered flag, returned by `FlagSet.str`, `bool` and `int`.
+struct Flag[T]:
+    # The flag's name, without dashes.
+    name: str
+    # The current value: the default until `parse` finds the flag.
+    value: T
+    # The value given at registration; `parse` never changes it.
+    default: T
+    # Help text for `usage()`.
+    help: str
+
+    # This flag's `usage()` line, with `kind` as its type name.
+    fn _usage(self, kind: str) -> str:
+        return "  --{self.name} ({kind}) default={self.default}: {self.help}"
+
+# A registered flag of any type.
+enum _Entry:
+    Str(Flag[str])
+    Bool(Flag[bool])
+    Int(Flag[int])
+
+# A set of command-line flags.
 struct FlagSet:
-    # Registered flag names in registration order (used by `usage()`).
-    names: List[str]
-    # Registered flag kind by name: `"str"`, `"bool"` or `"int"`.
-    kind: Map[str, str]
-    # Help text by flag name.
-    help: Map[str, str]
-    # Default values by flag name, rendered as strings for `usage()`; `parse` never changes them.
-    defs: Map[str, str]
-    # Current string flag values by name (seeded with defaults at registration).
-    strs: Map[str, str]
-    # Current bool flag values by name.
-    bools: Map[str, bool]
-    # Current int flag values by name.
-    ints: Map[str, int]
+    # Registered flags by name, in registration order (used by `usage()`).
+    flags: Map[str, _Entry]
     # Leftover non-flag arguments from the last `parse`.
     pos: List[str]
 
+    # Keep `entry` under `name`. A second registration would cut the first handle off from `parse`, so
+    # it panics (Go: "flag redefined").
+    fn _add(self, name: str, entry: _Entry):
+        if self.flags.contains(name):
+            panic("flag: --" + name + " is registered twice")
+        self.flags[name] = entry
+
     # Register a string flag with a default value and help text.
-    fn str_flag(self, name: str, default: str, help: str):
-        self.names.push(name)
-        self.kind[name] = "str"
-        self.help[name] = help
-        self.strs[name] = default
-        self.defs[name] = default
+    fn str(self, name: str, default: str, help: str) -> Flag[str]:
+        f := Flag(name, default, default, help)
+        self._add(name, _Entry.Str(f))
+        return f
 
     # Register a bool flag (presence => true) with a default value and help text.
-    fn bool_flag(self, name: str, default: bool, help: str):
-        self.names.push(name)
-        self.kind[name] = "bool"
-        self.help[name] = help
-        self.bools[name] = default
-        self.defs[name] = "{default}"
+    fn bool(self, name: str, default: bool, help: str) -> Flag[bool]:
+        f := Flag(name, default, default, help)
+        self._add(name, _Entry.Bool(f))
+        return f
 
     # Register an int flag with a default value and help text.
-    fn int_flag(self, name: str, default: int, help: str):
-        self.names.push(name)
-        self.kind[name] = "int"
-        self.help[name] = help
-        self.ints[name] = default
-        self.defs[name] = "{default}"
+    fn int(self, name: str, default: int, help: str) -> Flag[int]:
+        f := Flag(name, default, default, help)
+        self._add(name, _Entry.Int(f))
+        return f
 
     # Parse `args` into the registered flags. Returns `?positionals` on success, or `!e` on an
     # unknown flag, a missing value or an invalid int. Never faults on bad input.
@@ -168,101 +184,63 @@ struct FlagSet:
                     name = body[0..eq]
                     inline = body[eq + 1..body.len()]
                     has_inline = true
-                kind := ""
-                match self.kind.get(name):
-                    ?k: kind = k
-                    None:
-                        # Checked in the UNREGISTERED arm so a user-registered `help`/`h` flag wins,
-                        # matching Go. Returns an error (ContinueOnError analog of Go's ErrHelp) — it
-                        # never prints or exits, leaving that choice to the caller.
-                        if name == "help" or name == "h":
-                            return !("flag: help requested\n" + self.usage())
-                        return !("unknown flag --" + name)
-                if kind == "bool":
-                    if has_inline:
+                entry := self.flags.get(name) else:
+                    # Checked for an UNREGISTERED name only, so a user-registered `help`/`h` flag
+                    # wins, matching Go. Returns an error (ContinueOnError analog of Go's ErrHelp) — it
+                    # never prints or exits, leaving that choice to the caller.
+                    if name == "help" or name == "h":
+                        return !("flag: help requested\n" + self.usage())
+                    return !("unknown flag --" + name)
+                match entry:
+                    _Entry.Bool(f):
+                        if not has_inline:
+                            f.value = true
                         # Go strconv.ParseBool accepted set (matches Go flag.Bool).
-                        if ["1", "t", "T", "TRUE", "true", "True"].contains(inline):
-                            self.bools[name] = true
+                        elif ["1", "t", "T", "TRUE", "true", "True"].contains(inline):
+                            f.value = true
                         elif ["0", "f", "F", "FALSE", "false", "False"].contains(inline):
-                            self.bools[name] = false
+                            f.value = false
                         else:
                             return !("flag --" + name + ": invalid bool '" + inline + "'")
-                    else:
-                        self.bools[name] = true
-                    i += 1
-                    continue
+                        i += 1
+                        continue
+                    _: pass
                 # str / int: needs a value — inline `=` form, or consume the next token.
-                val := ""
-                if has_inline:
-                    val = inline
-                    i += 1
-                else:
+                val := inline
+                if not has_inline:
                     if i + 1 >= n:
                         return !("flag --" + name + ": missing value")
                     val = args[i + 1]
-                    i += 2
-                if kind == "int":
-                    match _parse_go_int(val):
-                        ?iv: self.ints[name] = iv
-                        !m: return !("flag --" + name + ": " + m)
-                else:
-                    self.strs[name] = val
+                    i += 1
+                i += 1
+                match entry:
+                    _Entry.Int(f):
+                        match _parse_go_int(val):
+                            ?iv: f.value = iv
+                            !m: return !("flag --" + name + ": " + m)
+                    _Entry.Str(f): f.value = val
+                    _Entry.Bool(_): pass
                 continue
             # a bare non-flag token is a positional
             self.pos.push(tok)
             i += 1
         return ?self.pos
 
-    # The string value of registered flag `name` (its default until parse overwrites it). Panics on
-    # an unregistered name.
-    fn get_str(self, name: str) -> str:
-        match self.strs.get(name):
-            ?v: return v
-            None: panic("flag: unregistered str flag --" + name)
-
-    # The bool value of registered flag `name`. Panics on an unregistered name.
-    fn get_bool(self, name: str) -> bool:
-        match self.bools.get(name):
-            ?v: return v
-            None: panic("flag: unregistered bool flag --" + name)
-
-    # The int value of registered flag `name`. Panics on an unregistered name.
-    fn get_int(self, name: str) -> int:
-        match self.ints.get(name):
-            ?v: return v
-            None: panic("flag: unregistered int flag --" + name)
-
     # The leftover non-flag arguments, in order (Go `flag.Args()`).
     fn positionals(self) -> List[str]:
         return self.pos
 
-    # The default value registered for `name` (of kind `kind`), rendered as a string for `usage()`;
-    # never the parsed value.
-    fn default_str(self, name: str, kind: str) -> str:
-        match self.defs.get(name):
-            ?v: return v
-            None:
-                if kind == "str":
-                    return ""
-                if kind == "int":
-                    return "0"
-                return "false"
-
     # A Go-`PrintDefaults`-style help block: one line per registered flag, in registration order.
     fn usage(self) -> str:
         lines: List[str] = []
-        for name in self.names:
-            kind := ""
-            match self.kind.get(name):
-                ?k: kind = k
-                None: kind = ""
-            h := ""
-            match self.help.get(name):
-                ?x: h = x
-                None: h = ""
-            lines.push("  --" + name + " (" + kind + ") default=" + self.default_str(name, kind) + ": " + h)
+        for _, entry in self.flags:
+            line := match entry:
+                _Entry.Str(f): f._usage("str")
+                _Entry.Bool(f): f._usage("bool")
+                _Entry.Int(f): f._usage("int")
+            lines.push(line)
         return "\n".join(lines)
 
 # Construct a fresh, empty FlagSet.
 fn new() -> FlagSet:
-    return FlagSet([], {}, {}, {}, {}, {}, {}, [])
+    return FlagSet({}, [])

@@ -95,12 +95,12 @@ fn three_module_fault_names_each_frame_distinct_file() {
     );
 }
 
-/// Case 3 — a fault raised from `std.flag` (`std/flag.chz`, an unregistered `get_str` flag) names
-/// `flag.chz`, never a bare `line 132` that would read as the user's own file. Beyond just naming the
+/// Case 3 — a fault raised from `std.datetime` (`weekday_name(9)`) names
+/// `datetime.chz`, never a bare `line 132` that would read as the user's own file. Beyond just naming the
 /// file, this pins the *form* (F4): `render_span` relativizes a path under the process cwd and leaves
 /// one outside it absolute (`src/lexer/mod.rs::display_path`) — that is a deliberate, ancestor-matched
 /// design (CPython/Go both print absolute stdlib paths), not something to weaken. A test that only
-/// checks `contains("flag.chz:")` passes for a relative path, an absolute path, or a bare filename
+/// checks `contains("datetime.chz:")` passes for a relative path, an absolute path, or a bare filename
 /// alike, so it is blind to a regression that flips either direction. This test therefore checks BOTH
 /// halves in one run: the std-module frame (outside the temp-dir cwd, under the compiled-in
 /// `std_root()`) must render absolute, and the project-local call-site frame (`main.chz`, under the
@@ -110,7 +110,7 @@ fn std_module_fault_names_the_std_file_not_a_bare_line() {
     let t = TmpDir::new();
     t.write(
         "main.chz",
-        "import std.flag\n\nfs := flag.new()\nfs.get_str(\"zz\")\n",
+        "import std.datetime\n\n_ := datetime.weekday_name(9)\n",
     );
     let (_stdout, stderr, ok) = run(&t.0, &["run", "main.chz"]);
     assert!(!ok, "the program must fault");
@@ -134,11 +134,11 @@ fn std_module_fault_names_the_std_file_not_a_bare_line() {
         "a std-module fault outside the cwd must render an ABSOLUTE path, got {std_path:?} in:\n{stderr}"
     );
     assert!(
-        std_path.ends_with("flag.chz"),
-        "headline must name flag.chz, got {std_path:?} in:\n{stderr}"
+        std_path.ends_with("datetime.chz"),
+        "headline must name datetime.chz, got {std_path:?} in:\n{stderr}"
     );
 
-    // Frame coordinate: `at get_str (called at <path>:<line>:<col>)` — the call site, in the user's
+    // Frame coordinate: `at weekday_name (called at <path>:<line>:<col>)` — the call site, in the user's
     // own `main.chz`, which IS under the cwd, so it MUST render relative (no leading '/').
     let frame_prefix = "called at ";
     let frame_idx = stderr
@@ -163,21 +163,25 @@ fn std_native_fault_in_a_nursery_fiber_keeps_the_users_frame() {
     let t = TmpDir::new();
     t.write(
         "main.chz",
-        "import std.flag\nfn mk() -> int:\n    fs := flag.new()\n    fs.get_str(\"zz\")\n    return 1\nparallel:\n    spawn: mk()\n",
+        "import std.datetime\nfn mk() -> int:\n    _ := datetime.weekday_name(9)\n    return 1\nparallel:\n    spawn: mk()\n",
     );
     let (_stdout, stderr, ok) = run(&t.0, &["run", "main.chz"]);
     assert!(!ok, "the program must fault");
     assert!(
-        stderr.lines().next().unwrap_or("").contains("flag.chz:"),
+        stderr
+            .lines()
+            .next()
+            .unwrap_or("")
+            .contains("datetime.chz:"),
         "headline must name the std file, got:\n{stderr}"
     );
     assert!(!stderr.contains("<native:"), "got:\n{stderr}");
     assert!(
-        stderr.contains("at get_str (called at main.chz:4:5)"),
+        stderr.contains("at weekday_name (called at main.chz:3:10)"),
         "the user's call frame must stay, got:\n{stderr}"
     );
     assert!(
-        stderr.contains("at mk (called at main.chz:7:12)"),
+        stderr.contains("at mk (called at main.chz:6:12)"),
         "the user's fiber frame must stay, got:\n{stderr}"
     );
 }

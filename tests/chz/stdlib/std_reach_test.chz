@@ -14,6 +14,6 @@ test fn a_std_fn_value_runs():
 test fn a_std_fn_reached_from_a_closure_runs():
     assert memoize.memoize1(fn(k: int) -> int: k)(2) == 2
 
-# `_fmt_pos` is reached only from the method `Duration.to_string`
+# `_fmt_pos` is reached only from the method `Duration.str`
 test fn a_std_fn_reached_from_a_method_runs():
-    assert d.millis(1500).to_string() == "1.5s"
+    assert d.millis(1500).str() == "1.5s"

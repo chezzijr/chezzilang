@@ -5,8 +5,8 @@
 # and written to stderr by default, or to stdout when the logger is constructed with
 # `to_stderr=false`.
 #
-# Levels, from lowest to highest: DEBUG(0) < INFO(1) < WARN(2) < ERROR(3). They are exposed as
-# module functions, so callers pass them explicitly: `lg.set_level(log.WARN())`.
+# Levels, from lowest to highest: `Level.Debug < Level.Info < Level.Warn < Level.Error`, as in
+# `lg.set_level(log.Level.Warn)`. A level prints as its name in capitals ("WARN").
 #
 # Timestamps are opt-in: `set_prefix(...)` prepends a caller-supplied prefix (for example a
 # timestamp from `std.time` or `std.datetime`) to every line; `format_line(level, msg)` formats a
@@ -14,40 +14,55 @@
 
 import std.io
 
-# The integer level for debug messages.
-fn DEBUG() -> int: return 0
-# The integer level for info messages.
-fn INFO() -> int: return 1
-# The integer level for warning messages.
-fn WARN() -> int: return 2
-# The integer level for error messages.
-fn ERROR() -> int: return 3
+# How serious a message is. Levels compare in the order they are listed.
+enum Level(Comparable, Hashable, Stringable):
+    # Details for debugging.
+    Debug
+    # Normal progress (the default minimum).
+    Info
+    # Something unexpected that the program handled.
+    Warn
+    # A failure.
+    Error
 
-# The name of a level int, for the log-line prefix.
-fn level_name(level: int) -> str:
-    if level <= 0:
-        return "DEBUG"
-    if level == 1:
-        return "INFO"
-    if level == 2:
-        return "WARN"
-    return "ERROR"
+    fn _rank(self) -> int:
+        match self:
+            Level.Debug: return 0
+            Level.Info: return 1
+            Level.Warn: return 2
+            Level.Error: return 3
+
+    # Negative, zero or positive as this level is below, equal to or above `other`.
+    fn compare(self, other: Level) -> int:
+        return self._rank() - other._rank()
+
+    # Lets a level be a map key.
+    fn hash(self) -> int:
+        return self._rank()
+
+    # The name in a log line: "DEBUG", "INFO", "WARN" or "ERROR".
+    fn str(self) -> str:
+        match self:
+            Level.Debug: return "DEBUG"
+            Level.Info: return "INFO"
+            Level.Warn: return "WARN"
+            Level.Error: return "ERROR"
 
 # Format a log line as "LEVEL message", with no timestamp.
-fn format_line(level: int, msg: str) -> str:
-    return level_name(level) + " " + msg
+fn format_line(level: Level, msg: str) -> str:
+    return "{level} {msg}"
 
 # A logger with a minimum level, an output target and an optional line prefix.
 struct Logger:
     # Messages below this level are dropped.
-    min_level: int
+    min_level: Level
     # True writes to stderr (the default); false writes to stdout.
     to_stderr: bool
     # Optional prefix prepended (with a space) to every line; "" means none.
     prefix: str
 
     # Set the minimum level; messages below it are dropped.
-    fn set_level(self, level: int):
+    fn set_level(self, level: Level):
         self.min_level = level
 
     # Set a prefix prepended (with a space) to every line, such as a timestamp or label. Pass ""
@@ -56,7 +71,7 @@ struct Logger:
         self.prefix = p
 
     # Write `msg` at `level` when it is at or above `min_level`, including the prefix if set.
-    fn log_at(self, level: int, msg: str):
+    fn log_at(self, level: Level, msg: str):
         if level < self.min_level:
             return
         line := format_line(level, msg)
@@ -69,21 +84,21 @@ struct Logger:
 
     # Log a debug message.
     fn debug(self, msg: str):
-        self.log_at(DEBUG(), msg)
+        self.log_at(Level.Debug, msg)
 
     # Log an info message.
     fn info(self, msg: str):
-        self.log_at(INFO(), msg)
+        self.log_at(Level.Info, msg)
 
     # Log a warning message.
     fn warn(self, msg: str):
-        self.log_at(WARN(), msg)
+        self.log_at(Level.Warn, msg)
 
     # Log an error message.
     fn error(self, msg: str):
-        self.log_at(ERROR(), msg)
+        self.log_at(Level.Error, msg)
 
-# Construct a Logger with minimum level `min_level` (default INFO), output to stderr (the default)
+# Construct a Logger with minimum level `min_level` (default `Level.Info`), output to stderr (the default)
 # and no prefix. Pass `to_stderr=false` to write to stdout instead.
-fn new(min_level: int = 1, to_stderr: bool = true) -> Logger:   # 1 == INFO()
+fn new(min_level: Level = Level.Info, to_stderr: bool = true) -> Logger:
     return Logger(min_level, to_stderr, "")

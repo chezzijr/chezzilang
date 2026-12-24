@@ -3,10 +3,11 @@
 # and matches examples/datetime.expected.
 
 import std.datetime as dt
+import std.duration
 
 fn show(epoch: int):
     d := dt.from_epoch(epoch)
-    print("{epoch} -> {dt.to_iso8601(d)}  ({dt.weekday_name(d.weekday)})")
+    print("{epoch} -> {d.to_iso8601()}  ({dt.weekday_name(d.weekday)})")
 
 fn main():
     print("== from_epoch / formatters ==")
@@ -15,15 +16,15 @@ fn main():
     show(-1)
     show(951782400)     # 2000-02-29 00:00:00 (leap day)
 
-    print("== to_string / date / time ==")
+    print("== printed / date / time ==")
     m := dt.from_epoch(1700000000)
-    print(dt.to_string(m))
-    print(dt.to_date_string(m))
-    print(dt.to_time_string(m))
+    print(m)
+    print(m.to_date_string())
+    print(m.to_time_string())
 
     print("== round-trip ==")
-    print("to_epoch(from_epoch(1700000000)) = {dt.to_epoch(dt.from_epoch(1700000000))}")
-    print("to_epoch(from_epoch(-1))         = {dt.to_epoch(dt.from_epoch(-1))}")
+    print("to_epoch(from_epoch(1700000000)) = {dt.from_epoch(1700000000).to_epoch()}")
+    print("to_epoch(from_epoch(-1))         = {dt.from_epoch(-1).to_epoch()}")
 
     print("== days_from_civil / civil_from_days ==")
     print("days_from_civil(2024,2,29) = {dt.days_from_civil(2024, 2, 29)}")
@@ -35,9 +36,10 @@ fn main():
     print("days_in_month(2024,2)={dt.days_in_month(2024, 2)} days_in_month(2023,2)={dt.days_in_month(2023, 2)}")
 
     print("== duration ==")
-    print("add_days(0,7)={dt.add_days(0, 7)} add_seconds(0,90)={dt.add_seconds(0, 90)}")
-    print("diff_days(1700000000,1699913600)={dt.diff_days(1700000000, 1699913600)}")
-    print("diff_seconds(90,0)={dt.diff_seconds(90, 0)}")
+    print(m.add(duration.hours(24 * 7)))
+    print(m.add(duration.seconds(-90)))
+    print(m.since(dt.from_epoch(1699913600)))
+    print(dt.from_epoch(0) < m)
 
     print("== weekday ==")
     print("weekday(0)={dt.weekday(0)} weekday(-1)={dt.weekday(-1)} weekday(1700000000)={dt.weekday(1700000000)}")
@@ -51,7 +53,7 @@ fn main():
 
 fn show_parse(iso: str):
     match dt.parse_iso8601(iso):
-        ?d: print("{iso} -> epoch {dt.to_epoch(d)}  ({dt.weekday_name(d.weekday)})")
+        ?d: print("{iso} -> epoch {d.to_epoch()}  ({dt.weekday_name(d.weekday)})")
         !msg: print("{iso} -> Err: {msg}")
 
 main()

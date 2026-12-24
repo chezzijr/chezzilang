@@ -162,6 +162,9 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.codec", "JsonSink", "_value"),
         ("std.codec", "JsonSink", "_begin"),
         ("std.codec", "JsonSink", "_end"),
+        ("std.flag", "Flag", "_usage"),
+        ("std.flag", "FlagSet", "_add"),
+        ("std.log", "Level", "_rank"),
         ("std.concurrency.executor", "Executor", "_worker"),
         ("std.concurrency.broadcast", "Receiver", "_accept"),
         ("std.concurrency.broadcast", "Receiver", "_step"),
@@ -274,6 +277,21 @@ fn std_internal_names_are_hidden_from_user_modules() {
             &format!("'{name}' is private to module 'std.codec'"),
         );
     }
+    let flag = "import std.flag\nfs := flag.new()\nf := fs.int(\"n\", 1, \"h\")\n";
+    entry_rejects(
+        &format!("{flag}print(f._usage(\"int\"))\n"),
+        "'_usage' is private to module 'std.flag'",
+    );
+    entry_rejects(
+        &format!("{flag}fs._add(\"m\", fs.flags[\"n\"])\n"),
+        "'_add' is private to module 'std.flag'",
+    );
+    entry_ok(&format!("{flag}print(f.value, fs.usage())\n"));
+    entry_rejects(
+        "import std.log\nprint(log.Level.Info._rank())\n",
+        "'_rank' is private to module 'std.log'",
+    );
+    entry_ok("import std.log\nprint(log.Level.Info < log.Level.Warn)\n");
     // TICKET-288: a `Receiver`'s `_` methods are hidden as `Token._mark` is; `recv` stays public.
     for (call, name) in [("rx._accept(1)", "_accept"), ("rx._step(true)", "_step")] {
         entry_rejects(

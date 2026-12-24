@@ -1,7 +1,7 @@
-# tests/chz/stdlib/json_test.chz — std.json depth guard + json.len's scalar fault.
+# tests/chz/stdlib/json_test.chz — std.json depth guard + `Json.len`'s scalar fault.
 #
 # Past 2000 levels of nesting in the INPUT, `parse` returns a clean `!e` (`docs/contributing/gaps.md` W8-5). `stringify` has no `T!E` to put an error in, so it faults instead, with a
-# message naming the cause. `json.len` faults on the three scalar variants instead of silently
+# message naming the cause. `Json.len` faults on the three scalar variants instead of silently
 # returning `0`. Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
 import std.json
@@ -78,21 +78,21 @@ test fn stringify_past_depth_limit_faults_with_own_name():
     assert true, "still alive"
 
 test fn len_containers_count_scalars_fault():
-    assert json.len(json.Json.Arr([json.Json.Num(1.0), json.Json.Num(2.0)])) == 2
-    assert json.len(json.Json.Obj({"a": json.Json.Num(1.0)})) == 1
-    assert json.len(json.Json.Str("hi")) == 2
+    assert json.Json.Arr([json.Json.Num(1.0), json.Json.Num(2.0)]).len() == 2
+    assert json.Json.Obj({"a": json.Json.Num(1.0)}).len() == 1
+    assert json.Json.Str("hi").len() == 2
 
-    r1 := recover: json.len(json.Json.Null)
+    r1 := recover: json.Json.Null.len()
     match r1:
         ?_: assert false, "Null has no length"
         !e: assert e.error() == "json.len: Null has no length"
 
-    r2 := recover: json.len(json.Json.Bool(true))
+    r2 := recover: json.Json.Bool(true).len()
     match r2:
         ?_: assert false, "Bool has no length"
         !e: assert e.error() == "json.len: Bool has no length"
 
-    r3 := recover: json.len(json.Json.Num(3.0))
+    r3 := recover: json.Json.Num(3.0).len()
     match r3:
         ?_: assert false, "Num has no length"
         !e: assert e.error() == "json.len: Num has no length"
@@ -115,3 +115,18 @@ test fn parse_error_names_a_location():
  "b": }'):
         ?_: assert false, "expected a parse Err"
         !e: assert e.error().contains("line") and e.error().contains("column")
+
+test fn key_lookup_walks_objects_and_faults_where_get_gives_none():
+    j := json.parse("{{\"a\": {{\"b\": 7}}, \"xs\": [1]}}") else: panic("must parse")
+    assert j["a"]["b"].as_int() == ?7
+    assert j["xs"].at(0) == ?json.Json.Int(1)
+    assert j.get("zz") == None
+    assert j["xs"].get("b") == None
+    missing := recover: j["zz"]
+    match missing:
+        ?_: assert false, "a missing key must fault"
+        !e: assert e.error() == "json: no key 'zz'", e.error()
+    not_object := recover: j["xs"]["b"]
+    match not_object:
+        ?_: assert false, "a key of an array must fault"
+        !e: assert e.error() == "json: cannot look up key 'b' in a value that is not an object", e.error()

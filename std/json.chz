@@ -2,7 +2,8 @@
 #
 # `Json` is the dynamic representation: every JSON value is exactly one of six shapes.
 # Use `parse` to read a string into a `Json` tree, `stringify` to serialize one back, and
-# the `as_*` / `get` / `at` accessors to pull typed values out without a full `match`.
+# the methods to pull typed values out without a full `match`: `j["user"]["id"].as_int()`,
+# or `get` / `at`, which give None instead of a fault.
 # (For decoding straight into a struct or typed map, see `json.decode[T]` — built on top.)
 #
 # `json.decode[T]` and `encode` use a type's own `read` and `write` when the type lists `std.codec`'s
@@ -11,7 +12,7 @@
 # `expected int, found string at $.users[1].id`.
 
 # A JSON value: one of null, bool, int, float, str, array or object.
-enum Json:
+enum Json(Index[str, Json]):
     # JSON null.
     Null
     # JSON boolean.
@@ -27,6 +28,94 @@ enum Json:
     Arr(List[Json])
     # JSON object.
     Obj(Map[str, Json])
+
+    # True when this value is Json.Null.
+    fn is_null(self) -> bool:
+        match self:
+            Json.Null: return true
+            _: return false
+
+    # The bool inside, or None for another kind.
+    fn as_bool(self) -> bool?:
+        match self:
+            Json.Bool(b): return ?b
+            _: return None
+
+    # The float inside, or None for another kind.
+    fn as_float(self) -> float?:
+        match self:
+            Json.Int(i): return ?i.to_float()
+            Json.Num(n): return ?n
+            _: return None
+
+    # The int inside, or None for another kind.
+    fn as_int(self) -> int?:
+        match self:
+            Json.Int(i): return ?i
+            Json.Num(n):
+                # JSON stores every number as f64; `to_int` gives None outside i64 and for a non-finite
+                # `n`. i64::MAX rounds to 2^63 as an f64, so this branch maps 2^63 back to i64::MAX.
+                if n == 9223372036854775808.0:
+                    return ?9223372036854775807
+                return n.to_int()
+            _: return None
+
+    # The str inside, or None for another kind.
+    fn as_str(self) -> str?:
+        match self:
+            Json.Str(s): return ?s
+            _: return None
+
+    # The object's underlying `Map[str, Json]` (None if this is not an object).
+    fn as_object(self) -> Map[str, Json]?:
+        match self:
+            Json.Obj(m): return ?m
+            _: return None
+
+    # The array's underlying `List[Json]` (None if this is not an array).
+    fn as_array(self) -> List[Json]?:
+        match self:
+            Json.Arr(xs): return ?xs
+            _: return None
+
+    # Look up a key in an object (None if not an object or key is absent).
+    fn get(self, key: str) -> Json?:
+        match self:
+            Json.Obj(m): return m.get(key)
+            _: return None
+
+    # Index into an array (None if not an array or out of bounds).
+    fn at(self, i: int) -> Json?:
+        match self:
+            Json.Arr(xs):
+                if i < 0 or i >= xs.len():
+                    return None
+                return ?xs[i]
+            _: return None
+
+    # Element count: array length, object size, or string length. Faults on `Null`/`Bool`/`Num` — a
+    # scalar has no length, and returning `0` was indistinguishable from an empty array/object/string
+    # (a caller writing `if j.len() == 0` to mean "empty array" got `true` for a `null`). CPython's
+    # `len(None)` raises `TypeError: object of type 'NoneType' has no len()`; same shape here.
+    fn len(self) -> int:
+        match self:
+            Json.Arr(xs): return xs.len()
+            Json.Obj(m): return m.len()
+            Json.Str(s): return s.len()
+            Json.Null: panic("json.len: Null has no length")
+            Json.Bool(_): panic("json.len: Bool has no length")
+            Json.Int(_): panic("json.len: Int has no length")
+            Json.Num(_): panic("json.len: Num has no length")
+
+    # `j[key]`: the value under `key` in an object, so `j["a"]["b"]` walks nested objects. Faults on a
+    # missing key and on a value that is not an object (Python `d[key]`); `get` is the safe form.
+    fn index(self, k: str) -> Json:
+        match self.get(k):
+            ?v: return v
+            None: pass
+        match self:
+            Json.Obj(_): panic("json: no key '" + k + "'")
+            _: panic("json: cannot look up key '" + k + "' in a value that is not an object")
 
 # The runtime half of `parse`, `stringify`, `escape` and `encode`: the compiler lowers each bare
 # call to `Op::Json`. Module-private: the module-export pass has no `StmtKind::Native` arm, so
@@ -85,84 +174,3 @@ fn escape(s: str) -> str:
 # faults recoverably. A non-finite float faults instead of emitting invalid JSON.
 fn stringify(j: Json) -> str:
     return _stringify(j)
-
-# ----- accessors -----------------------------------------------------------------------------
-# (Enums can't carry methods yet, so these are free functions: `json.as_int(j)`.)
-
-# True when `j` is Json.Null.
-fn is_null(j: Json) -> bool:
-    match j:
-        Json.Null: return true
-        _: return false
-
-# The bool inside `j`, or None for another kind.
-fn as_bool(j: Json) -> bool?:
-    match j:
-        Json.Bool(b): return ?b
-        _: return None
-
-# The float inside `j`, or None for another kind.
-fn as_float(j: Json) -> float?:
-    match j:
-        Json.Int(i): return ?i.to_float()
-        Json.Num(n): return ?n
-        _: return None
-
-# The int inside `j`, or None for another kind.
-fn as_int(j: Json) -> int?:
-    match j:
-        Json.Int(i): return ?i
-        Json.Num(n):
-            # JSON stores every number as f64; `to_int` gives None outside i64 and for a non-finite
-            # `n`. i64::MAX rounds to 2^63 as an f64, so this branch maps 2^63 back to i64::MAX.
-            if n == 9223372036854775808.0:
-                return ?9223372036854775807
-            return n.to_int()
-        _: return None
-
-# The str inside `j`, or None for another kind.
-fn as_str(j: Json) -> str?:
-    match j:
-        Json.Str(s): return ?s
-        _: return None
-
-# The object's underlying `Map[str, Json]` (None if `j` is not an object).
-fn as_object(j: Json) -> Map[str, Json]?:
-    match j:
-        Json.Obj(m): return ?m
-        _: return None
-
-# The array's underlying `List[Json]` (None if `j` is not an array).
-fn as_array(j: Json) -> List[Json]?:
-    match j:
-        Json.Arr(xs): return ?xs
-        _: return None
-
-# Look up a key in an object (None if not an object or key is absent).
-fn get(j: Json, key: str) -> Json?:
-    match j:
-        Json.Obj(m): return m.get(key)
-        _: return None
-
-# Index into an array (None if not an array or out of bounds).
-fn at(j: Json, i: int) -> Json?:
-    match j:
-        Json.Arr(xs):
-            if i < 0 or i >= xs.len():
-                return None
-            return ?xs[i]
-        _: return None
-
-# Element count: array length, object size, or string length. Faults on `Null`/`Bool`/`Num` — a
-# scalar has no length, and returning `0` was indistinguishable from an empty array/object/string
-# (a caller writing `if json.len(j) == 0` to mean "empty array" got `true` for a `null`). CPython's
-# `len(None)` raises `TypeError: object of type 'NoneType' has no len()`; same shape here.
-fn len(j: Json) -> int:
-    match j:
-        Json.Arr(xs): return xs.len()
-        Json.Obj(m): return m.len()
-        Json.Str(s): return s.len()
-        Json.Null: panic("json.len: Null has no length")
-        Json.Bool(_): panic("json.len: Bool has no length")
-        Json.Int(_): panic("json.len: Int has no length")
-        Json.Num(_): panic("json.len: Num has no length")

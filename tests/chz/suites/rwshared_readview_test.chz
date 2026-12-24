@@ -8,7 +8,7 @@ import std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collection
 
 # len / at (incl. negative index) / slice. `at` is the SAFE index: out of range is None, never a
-# fault (`[]` is the dangerous one). Same split as `ConcurrentMap.get` below and `std.json.at`.
+# fault (`[]` is the dangerous one). Same split as `ConcurrentMap.get` below and `Json.at`.
 test fn read_view_indexing():
     box := ConcurrentList(concurrency.RwShared(List.from_iter(1..1001)))   # [1, 2, ..., 1000]
     assert box.len() == 1000

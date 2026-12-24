@@ -1,24 +1,23 @@
 # tests/chz/stdlib/flag_default_str_test.chz — TICKET-046(a): `--help` reports the parsed value,
 # not the registered default.
 #
-# `default_str` (std/flag.chz) reads the live `self.ints`/`self.strs`/`self.bools` maps, which
-# `parse` overwrites — there is no separate defaults map. Go's `flag.PrintDefaults` reads
+# `usage()` prints `Flag.default`, which `parse` never changes. Go's `flag.PrintDefaults` reads
 # `Flag.DefValue`, captured once at registration; measured `flag.NewFlagSet` with `ContinueOnError`.
 
 import std.flag as flag
 
 test fn help_after_parse_reports_the_registered_default_not_the_parsed_value():
     fs := flag.new()
-    fs.int_flag("count", 1, "how many")
+    _ := fs.int("count", 1, "how many")
     match fs.parse(["--count", "3", "--help"]):
         !e: assert e.error().contains("default=1"), e.error()
         ?_: assert false, "--help must return Err(help requested)"
 
 test fn usage_reports_the_registered_default_for_every_kind_after_a_parse():
     fs := flag.new()
-    fs.str_flag("name", "world", "who")
-    fs.int_flag("count", 1, "how many")
-    fs.bool_flag("verbose", false, "chatty")
+    name := fs.str("name", "world", "who")
+    count := fs.int("count", 1, "how many")
+    verbose := fs.bool("verbose", false, "chatty")
     match fs.parse(["--name", "alice", "--count=3", "--verbose"]):
         ?_: pass
         !e: assert false, "unexpected Err(" + e.error() + ")"
@@ -27,11 +26,12 @@ test fn usage_reports_the_registered_default_for_every_kind_after_a_parse():
     assert u.contains("--count (int) default=1:"), u
     assert u.contains("--verbose (bool) default=false:"), u
     assert not u.contains("default=alice"), u
-    assert fs.get_str("name") == "alice", fs.get_str("name")
+    assert name.value == "alice", name.value
+    assert count.value + 1 == 4 and verbose.value
 
 test fn flags_are_still_parsed_after_the_first_positional():
     fs := flag.new()
-    fs.str_flag("name", "world", "who")
+    name := fs.str("name", "world", "who")
     # Measured Go 1.26.6: `Parse` stops at the first non-flag, leaving `name` at "world" and
     # `Args() = [a --name x b]`. Measured CPython 3.14.7 `argparse.parse_known_args(["a","--name",
     # "x","b"])` gives `(Namespace(name='x'), ['a', 'b'])` — this parser keeps CPython's behaviour
@@ -39,4 +39,4 @@ test fn flags_are_still_parsed_after_the_first_positional():
     match fs.parse(["a", "--name", "x", "b"]):
         ?pos: assert pos == ["a", "b"], "{pos}"
         !e: assert false, "unexpected Err(" + e.error() + ")"
-    assert fs.get_str("name") == "x", fs.get_str("name")
+    assert name.value == "x", name.value

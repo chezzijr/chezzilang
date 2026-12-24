@@ -8,11 +8,11 @@
 # Timezones are lookups, not fields: `zone(name)` reads a named zone from the system
 # timezone database (Linux only) and `in_zone(dt, z)` returns a `Zoned` local-time
 # view with its own offset, abbreviation, formatting, and parsing. `DateTime` itself
-# never carries an offset; `to_iso8601(dt)` always renders UTC.
+# never carries an offset; `dt.to_iso8601()` always renders UTC.
 #
 # Format and parse with `strftime`/`strptime`, `to_iso8601`/`parse_iso8601`,
-# `to_date_string`, `to_time_string`, and `to_string`. Use `add_seconds`, `add_days`,
-# `diff_seconds`, and `diff_days` for arithmetic on epoch-second or epoch-day values.
+# `to_date_string`, `to_time_string`, or by printing the value. `dt.add(d)` moves a value by a
+# `std.duration` span, `a.since(b)` is the span between two, and `<` compares them.
 # Pre-1970 (negative) epochs are handled correctly.
 
 # Internal notes: pure-Chezzi module over the native clock and OS zone files, using
@@ -22,6 +22,7 @@
 import std.time as time
 import std.io as io
 import std.os as os
+import std.duration
 
 # ---- floor-division helpers (Chezzi /,% truncate toward zero; we need floor for negative epochs) ----
 
@@ -49,7 +50,7 @@ fn fmod(a: int, b: int) -> int:
 
 # A UTC civil date/time value. A timezone is applied with `in_zone`, which returns a
 # `Zoned` local-time view rather than changing the `DateTime`.
-struct DateTime:
+struct DateTime(Comparable, Hashable, Stringable):
     # Calendar year (proleptic Gregorian; negative for BCE years).
     year: int
     # Month, 1..12.
@@ -68,14 +69,87 @@ struct DateTime:
     milli: int = 0
 
     # This instant as a local wall clock in `z`: `Zoned(local fields, offset, abbreviation)`. `self` is
-    # UTC, so the instant is `to_epoch(self)` and the local fields are that instant plus the zone's
+    # UTC, so the instant is `self.to_epoch()` and the local fields are that instant plus the zone's
     # offset. The result keeps `milli`.
     fn in_zone(self, z: Zone) -> Zoned:
-        e := to_epoch(self)
+        e := self.to_epoch()
         off, abbr := _zone_at(z, e)
         local := _from_epoch_shift(e, off)
         local.milli = self.milli
         return Zoned(local, off, abbr)
+
+    # This instant as Unix epoch-seconds (UTC). Round-trips from_epoch.
+    fn to_epoch(self) -> int:
+        days := days_from_civil(self.year, self.month, self.day)
+        secs := self.hour * 3600 + self.minute * 60 + self.second
+        # `days * 86400` alone overflows within 86399 of i64::MIN, though the sum fits: fold the last
+        # day of the product into `secs` first (`(days + 1) * 86400 + (secs - 86400)`).
+        if days < 0:
+            return (days + 1) * 86400 + (secs - 86400)
+        return days * 86400 + secs
+
+    # This instant as Unix epoch MILLISECONDS (UTC): `to_epoch` (still seconds) * 1000 + milli.
+    # A `to_epoch` beyond about +-9.2e15 s faults `integer overflow in Mul`. `milli` is not validated.
+    fn to_epoch_ms(self) -> int:
+        return self.to_epoch() * 1000 + self.milli
+
+    # ISO-8601 UTC: "YYYY-MM-DDTHH:MM:SSZ", or "YYYY-MM-DDTHH:MM:SS.SSSZ" when `milli` is non-zero
+    # (the CPython `isoformat` rule).
+    fn to_iso8601(self) -> str:
+        frac := ""
+        if self.milli != 0:
+            frac = "." + "{self.milli}".pad_left(3, "0")
+        return self.to_date_string() + "T" + self.to_time_string() + frac + "Z"
+
+    # Date only: "YYYY-MM-DD".
+    fn to_date_string(self) -> str:
+        yr := pad_year(self.year)
+        mo := "{self.month}".pad_left(2, "0")
+        dy := "{self.day}".pad_left(2, "0")
+        return yr + "-" + mo + "-" + dy
+
+    # Time only: "HH:MM:SS".
+    fn to_time_string(self) -> str:
+        hh := "{self.hour}".pad_left(2, "0")
+        mm := "{self.minute}".pad_left(2, "0")
+        ss := "{self.second}".pad_left(2, "0")
+        return hh + ":" + mm + ":" + ss
+
+    # "YYYY-MM-DD HH:MM:SS" (Stringable).
+    fn str(self) -> str:
+        return self.to_date_string() + " " + self.to_time_string()
+
+    # Format this UTC value with `fmt`.
+    fn strftime(self, fmt: str) -> str:
+        return _strftime(self, fmt, 0, "UTC")
+
+    # This instant moved by `d` (a negative `d` moves it back), to the millisecond.
+    fn add(self, d: duration.Duration) -> DateTime:
+        ms := self.milli + fmod(d.ms, 1000)
+        out := from_epoch(self.to_epoch() + fdiv(d.ms, 1000) + fdiv(ms, 1000))
+        out.milli = fmod(ms, 1000)
+        return out
+
+    # The span from `earlier` to this instant; negative when `earlier` is later.
+    fn since(self, earlier: DateTime) -> duration.Duration:
+        secs := self.to_epoch() - earlier.to_epoch()
+        return duration.millis(secs * 1000 + self.milli - earlier.milli)
+
+    # Negative, zero or positive as this instant is before, equal to or after `other`.
+    fn compare(self, other: DateTime) -> int:
+        by_second := self.to_epoch().compare(other.to_epoch())
+        if by_second != 0:
+            return by_second
+        return self.milli.compare(other.milli)
+
+    # True for the same instant, as `compare` is 0: `weekday` and the way the fields spell the instant
+    # (hour 24, or 0 on the next day) do not count.
+    fn eq(self, other: DateTime) -> bool:
+        return self.compare(other) == 0
+
+    # Equal instants hash equal.
+    fn hash(self) -> int:
+        return (self.to_epoch(), self.milli).hash()
 
 # ---- leap year / month length ----
 
@@ -180,21 +254,6 @@ fn _from_epoch_shift(epoch: int, shift: int) -> DateTime:
     ss := tod % 60
     wd := weekday_from_days(days)
     return DateTime(y, m, d, hh, mm, ss, wd)
-
-# Recompose a DateTime back into Unix epoch-seconds (UTC). Round-trips from_epoch.
-fn to_epoch(dt: DateTime) -> int:
-    days := days_from_civil(dt.year, dt.month, dt.day)
-    secs := dt.hour * 3600 + dt.minute * 60 + dt.second
-    # `days * 86400` alone overflows within 86399 of i64::MIN, though the sum fits: fold the last
-    # day of the product into `secs` first (`(days + 1) * 86400 + (secs - 86400)`).
-    if days < 0:
-        return (days + 1) * 86400 + (secs - 86400)
-    return days * 86400 + secs
-
-# Recompose a DateTime into Unix epoch MILLISECONDS (UTC): `to_epoch` (still seconds) * 1000 + milli.
-# A `to_epoch` beyond about +-9.2e15 s faults `integer overflow in Mul`. `milli` is not validated.
-fn to_epoch_ms(dt: DateTime) -> int:
-    return to_epoch(dt) * 1000 + dt.milli
 
 # Current UTC date/time from the system clock, millisecond precision.
 fn now() -> DateTime:
@@ -319,7 +378,7 @@ fn _zone_at(z: Zone, epoch: int) -> (int, str):
     return (z.offsets[i], z.abbrs[i])
 
 # A local-time view of one instant: the wall-clock fields, the zone's UTC offset and abbreviation.
-# It is separate from `DateTime`, so `to_iso8601(dt)` keeps rendering `DateTime` values as UTC.
+# It is separate from `DateTime`, so `dt.to_iso8601()` keeps rendering `DateTime` values as UTC.
 struct Zoned(Stringable):
     # The instant as a UTC `DateTime`.
     dt: DateTime
@@ -328,9 +387,9 @@ struct Zoned(Stringable):
     # Zone abbreviation, such as "EDT".
     abbr: str
 
-    # The instant as Unix epoch seconds (`to_epoch(dt) - offset`).
+    # The instant as Unix epoch seconds (`dt.to_epoch() - offset`).
     fn epoch(self) -> int:
-        return to_epoch(self.dt) - self.offset
+        return self.dt.to_epoch() - self.offset
 
     # "YYYY-MM-DDTHH:MM:SS+HH:MM" (``…Z`` at offset 0), with ".SSS" only when `milli != 0` — the same
     # fractional rule as `to_iso8601`.
@@ -338,11 +397,11 @@ struct Zoned(Stringable):
         frac := ""
         if self.dt.milli != 0:
             frac = "." + "{self.dt.milli}".pad_left(3, "0")
-        return to_date_string(self.dt) + "T" + to_time_string(self.dt) + frac + _offset_text(self.offset, true)
+        return self.dt.to_date_string() + "T" + self.dt.to_time_string() + frac + _offset_text(self.offset, true)
 
-    # `to_string` shape plus the abbreviation: "2026-07-01 08:00:00 EDT" (Stringable).
+    # `DateTime.str` shape plus the abbreviation: "2026-07-01 08:00:00 EDT" (Stringable).
     fn str(self) -> str:
-        return to_date_string(self.dt) + " " + to_time_string(self.dt) + " " + self.abbr
+        return self.dt.to_date_string() + " " + self.dt.to_time_string() + " " + self.abbr
 
     # `strftime` with this view's own %z/%Z.
     fn strftime(self, fmt: str) -> str:
@@ -744,14 +803,6 @@ fn _offset_text(off: int, colon: bool) -> str:
 
 # ---- fixed formatters (the strftime pattern formatter lives below) ----
 
-# ISO-8601 UTC: "YYYY-MM-DDTHH:MM:SSZ", or "YYYY-MM-DDTHH:MM:SS.SSSZ" when `milli` is non-zero
-# (the CPython `isoformat` rule).
-fn to_iso8601(dt: DateTime) -> str:
-    frac := ""
-    if dt.milli != 0:
-        frac = "." + "{dt.milli}".pad_left(3, "0")
-    return to_date_string(dt) + "T" + to_time_string(dt) + frac + "Z"
-
 # Zero-pad a year to at least 4 digits, keeping the sign in front for negative (BCE) years:
 # 2024 -> "2024", 999 -> "0999", 0 -> "0000", -44 -> "-0044".
 fn pad_year(y: int) -> str:
@@ -759,28 +810,10 @@ fn pad_year(y: int) -> str:
         return "-" + "{-y}".pad_left(4, "0")
     return "{y}".pad_left(4, "0")
 
-# Date only: "YYYY-MM-DD".
-fn to_date_string(dt: DateTime) -> str:
-    yr := pad_year(dt.year)
-    mo := "{dt.month}".pad_left(2, "0")
-    dy := "{dt.day}".pad_left(2, "0")
-    return yr + "-" + mo + "-" + dy
-
-# Time only: "HH:MM:SS".
-fn to_time_string(dt: DateTime) -> str:
-    hh := "{dt.hour}".pad_left(2, "0")
-    mm := "{dt.minute}".pad_left(2, "0")
-    ss := "{dt.second}".pad_left(2, "0")
-    return hh + ":" + mm + ":" + ss
-
-# std.time.format style: "YYYY-MM-DD HH:MM:SS".
-fn to_string(dt: DateTime) -> str:
-    return to_date_string(dt) + " " + to_time_string(dt)
-
 # ---- strftime / strptime (pure Chezzi; a locale-free subset of CPython's directives) ----
 #
-# strftime supports %Y %y %m %d %H %M %S %j %a %A %b %B %p %I %s %z %Z %%. `dt` is UTC, so the free
-# form emits "+0000"/"UTC" for %z/%Z; a `Zoned.strftime` emits its own offset/abbreviation. An
+# strftime supports %Y %y %m %d %H %M %S %j %a %A %b %B %p %I %s %z %Z %%. A `DateTime` is UTC, so
+# its form emits "+0000"/"UTC" for %z/%Z; a `Zoned.strftime` emits its own offset/abbreviation. An
 # unknown directive is copied through as `%X` (CPython's behavior).
 #
 # strptime is the inverse for the NUMERIC fields: %Y %m %d %H %M %S %j and %%. Every numeric field
@@ -788,10 +821,6 @@ fn to_string(dt: DateTime) -> str:
 # `f` omits takes its default (time 00:00:00) and `milli` has no directive. %Y plus (%m and %d) or
 # %j are required. Text directives, out-of-range fields and trailing input are clean errors, never
 # faults.
-
-# Format `dt` — UTC — with `fmt`.
-fn strftime(dt: DateTime, fmt: str) -> str:
-    return _strftime(dt, fmt, 0, "UTC")
 
 # English month name, guarded like `weekday_name` (a domain violation faults WITH the value, so
 # `%b` cannot silently wrap month 0 to "December" or panic with a bare index error).
@@ -853,7 +882,7 @@ fn _strftime(dt: DateTime, fmt: str, off: int, abbr: str) -> str:
                 h = 12
             out = out + "{h}".pad_left(2, "0")
         elif d == "s":
-            out = out + "{to_epoch(dt) - off}"
+            out = out + "{dt.to_epoch() - off}"
         elif d == "z":
             out = out + _offset_text(off, false)
         elif d == "Z":
@@ -973,8 +1002,8 @@ fn strptime(s: str, fmt: str) -> DateTime!:
 # optional '.fff' fractional part (the first three digits become `milli`, a shorter fraction is
 # right-padded with zeros, digits past the third are truncated — as CPython `fromisoformat`); and an optional trailing 'Z', '+HH:MM'/'-HH:MM', or the colonless
 # '+HHMM'/'-HHMM' offset (normalized to UTC, per RFC-3339 / Go time.Parse). Date and time may be
-# separated by 'T' (to_iso8601) or ' ' (to_string). A malformed / out-of-range string is a clean
-# an error — never a fault/abort. Round-trips: parse_iso8601(to_iso8601(dt)) == dt (weekday included,
+# separated by 'T' (to_iso8601) or ' ' (`str`). A malformed / out-of-range string is a clean
+# an error — never a fault/abort. Round-trips: parse_iso8601(dt.to_iso8601()) == dt (weekday included,
 # rebuilt via from_epoch).
 #
 # This is a SUBSET of CPython 3.14.7's `datetime.fromisoformat`, not a match. Measured forms
@@ -1010,7 +1039,7 @@ fn field2(x: str) -> int!:
 # (milliseconds), and an optional "Z" or "+HH:MM"/"+HHMM" offset. A malformed or out-of-range
 # string returns a clean error, never a fault.
 fn parse_iso8601(input: str) -> DateTime!:
-    # 1. split date from time on the first 'T' (to_iso8601) or ' ' (to_string); no separator = date-only
+    # 1. split date from time on the first 'T' (to_iso8601) or ' ' (`str`); no separator = date-only
     date_part := input
     time_part := ""
     has_time := false
@@ -1130,25 +1159,7 @@ fn parse_iso8601(input: str) -> DateTime!:
         return !("second out of range: {ss}")
 
     # 5. reuse to_epoch/from_epoch: normalizes any non-Z offset to UTC + fills the contractual weekday.
-    epoch := to_epoch(DateTime(y, m, d, hh, mm, ss, 0)) - off
+    epoch := DateTime(y, m, d, hh, mm, ss, 0).to_epoch() - off
     out := from_epoch(epoch)
     out.milli = milli
     return ?out
-
-# ---- duration arithmetic (epoch ints, seconds) ----
-
-# Add `n` seconds to an epoch value.
-fn add_seconds(epoch: int, n: int) -> int:
-    return epoch + n
-
-# Add `n` whole days (n*86400 seconds) to an epoch value. Negative `n` subtracts.
-fn add_days(epoch: int, n: int) -> int:
-    return epoch + n * 86400
-
-# Seconds from `b` to `a` (a - b); negative if `a` is earlier.
-fn diff_seconds(a: int, b: int) -> int:
-    return a - b
-
-# Whole days from `b` to `a`, floored (so a one-second-before is -1 day, not 0).
-fn diff_days(a: int, b: int) -> int:
-    return fdiv(a - b, 86400)

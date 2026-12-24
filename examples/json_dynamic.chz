@@ -1,5 +1,5 @@
 # examples/json_dynamic.chz — std.json layer A: the dynamic `Json` enum (parse / stringify /
-# accessors). NOTE: a JSON literal written in Chezzi source must DOUBLE its braces ({{ }}),
+# methods). NOTE: a JSON literal written in Chezzi source must DOUBLE its braces ({{ }}),
 # because bare {…} is string interpolation. The parser itself accepts ordinary JSON.
 
 import std.json
@@ -12,18 +12,17 @@ match json.parse(src):
         # Re-serialize: object key order is preserved (insertion-ordered map).
         print(json.stringify(doc))
 
-        # Pull out typed values with the accessors (each returns a `T?` value).
-        print(json.as_str(json.get(doc, "name")?)?)
-        print("{json.as_int(json.get(doc, "version")?)?}")
-        print("{json.as_bool(json.get(doc, "debug")?)?}")
+        # Pull out typed values with the methods (each `as_*` returns a `T?` value).
+        print(doc["name"].as_str()?)
+        print("{doc["version"].as_int()?}")
+        print("{doc["debug"].as_bool()?}")
 
-        # Walk into nested containers.
-        langs := json.get(doc, "langs")?
-        print("{json.len(langs)}")
-        print(json.as_str(json.at(langs, 0)?)?)
-        stars := json.get(json.get(doc, "meta")?, "stars")?
-        print("{json.as_float(stars)?}")
-        print("{json.is_null(json.get(json.get(doc, "meta")?, "home")?)}")
+        # Walk into nested containers. `get` and `at` give None where `[...]` would fault.
+        langs := doc.get("langs")?
+        print("{langs.len()}")
+        print(langs.at(0)?.as_str()?)
+        print("{doc["meta"]["stars"].as_float()?}")
+        print("{doc["meta"]["home"].is_null()}")
     !e:
         print("parse failed: " + e.error())
 
@@ -36,5 +35,5 @@ match json.parse("[1, 2,]"):
 
 # Unicode escapes (incl. surrogate pairs) decode to real codepoints.
 match json.parse("\"sn\\u00f6 \\ud83d\\ude04\""):
-    ?j: print(json.as_str(j)?)
+    ?j: print(j.as_str()?)
     !e: print("error: " + e.error())

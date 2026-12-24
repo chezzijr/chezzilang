@@ -967,7 +967,7 @@ impl Checker {
                             }
                             // `at(i) -> Option[E]`: out of range is `None`, never a fault, matching the
                             // language's other named accessors (`get_key -> Option[V]` below,
-                            // `std.json.at -> Option[Json]`). `RwShared` has no `[]` of its own (it
+                            // `Json.at -> Option[Json]`). `RwShared` has no `[]` of its own (it
                             // does not satisfy `Index`), so this is its only read accessor.
                             RwSharedPrim::At => {
                                 self.check_args_range("_at", &[Ty::Int], 1, args, span);

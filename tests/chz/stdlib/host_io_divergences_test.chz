@@ -7,19 +7,19 @@ import std.encoding as encoding
 
 test fn flag_int_accepts_go_prefixed_bases():
     fs := flag.new()
-    fs.int_flag("n", 0, "count")
+    n := fs.int("n", 0, "count")
     match fs.parse(["-n", "0x10"]):
         ?_: pass
         !e: assert false, "unexpected Err(" + e.error() + ")"
-    assert fs.get_int("n") == 16, "{fs.get_int("n")}"
+    assert n.value == 16, "{n.value}"
 
 test fn flag_int_leading_zero_is_octal():
     fs := flag.new()
-    fs.int_flag("n", 0, "count")
+    n := fs.int("n", 0, "count")
     match fs.parse(["-n", "010"]):
         ?_: pass
         !e: assert false, "unexpected Err(" + e.error() + ")"
-    assert fs.get_int("n") == 8, "{fs.get_int("n")}"
+    assert n.value == 8, "{n.value}"
 
 test fn base64_decode_ignores_newlines():
     match encoding.base64_decode("Zm9v\r\nYmFy\n"):
@@ -29,9 +29,9 @@ test fn base64_decode_ignores_newlines():
 # Parse one `-n <val>` against an int flag; `?n` or the `!e` message.
 fn parse_n(val: str) -> int!str:
     fs := flag.new()
-    fs.int_flag("n", 0, "count")
+    n := fs.int("n", 0, "count")
     match fs.parse(["-n", val]):
-        ?_: return ?fs.get_int("n")
+        ?_: return ?n.value
         !e: return !e.error()
 
 fn expect_n(val: str, want: int):
@@ -82,7 +82,7 @@ test fn flag_int_i64_boundary():
 
 fn bad_syntax(args: List[str]) -> str:
     fs := flag.new()
-    fs.str_flag("name", "", "n")
+    _ := fs.str("name", "", "n")
     match fs.parse(args):
         ?_: return "OK"
         !e: return e.error()

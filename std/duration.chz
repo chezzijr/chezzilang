@@ -1,11 +1,11 @@
 # std.duration — signed time spans with millisecond precision.
 #
 # `Duration` stores a signed integer number of milliseconds. Build one with `millis`,
-# `seconds`, `minutes`, `hours`, `parse`, or `since`, then format it with `to_string`
-# or inspect it with `as_millis`, `as_seconds`, `as_minutes`, `as_hours`. Use `add`,
-# `sub`, and `scale` to combine or scale spans, and `sleep` to pause for a span.
+# `seconds`, `minutes`, `hours`, `parse`, or `since`, then print it
+# (`"{d}"`, `d.str()`) or inspect it with `as_millis`, `as_seconds`, `as_minutes`, `as_hours`. Use `add`,
+# `sub` (`+`, `-`), and `scale` to combine or scale spans, `<` to compare them, and `sleep` to pause for a span.
 #
-# `to_string` emits the familiar decimal-seconds shape ("1h30m0s", "1.5s", "250ms",
+# `str` emits the familiar decimal-seconds shape ("1h30m0s", "1.5s", "250ms",
 # "0s", "-1.5s"). `parse` accepts those strings and looser Go-style forms ("1h30m",
 # ".5s", "0.25s", unordered/summed units). Microseconds and nanoseconds are below the
 # millisecond ceiling and are not representable: sub-millisecond fractions floor to 0 ms,
@@ -19,7 +19,7 @@ import std.time as time
 # ---- the Duration value (access as duration.Duration) ----
 
 # A signed time span stored as a whole number of milliseconds.
-struct Duration(Add, Sub):
+struct Duration(Add, Sub, Comparable, Hashable, Stringable):
     # Milliseconds in the span; sub-millisecond values are unrepresentable.
     ms: int
 
@@ -47,12 +47,16 @@ struct Duration(Add, Sub):
     fn sub(self, other: Duration) -> Duration:
         return Duration(self.ms - other.ms)
 
+    # Negative, zero or positive as this span is shorter than, equal to or longer than `other`.
+    fn compare(self, other: Duration) -> int:
+        return self.ms.compare(other.ms)
+
     # self scaled by an integer factor.
     fn scale(self, k: int) -> Duration:
         return Duration(self.ms * k)
 
     # Go time.Duration.String() shape: "0s", "250ms", "1.5s", "1m30s", "1h0m0s", negatives prefixed "-".
-    fn to_string(self) -> str:
+    fn str(self) -> str:
         if self.ms == 0:
             return "0s"
         if self.ms == -9223372036854775807 - 1:
@@ -81,7 +85,7 @@ fn minutes(n: int) -> Duration:
 fn hours(n: int) -> Duration:
     return Duration(n * 3600000)
 
-# ---- to_string helpers ----
+# ---- str helpers ----
 
 # Strip trailing zeros from a fractional-digit string, keeping at least one char. "500"->"5",
 # "050"->"05", "005"->"005". Callers only pass a non-all-zero string (rem==0 is handled separately),
@@ -113,7 +117,7 @@ fn _fmt_pos(ms: int) -> str:
         out = out + "{sec}." + frac + "s"
     return out
 
-# ---- parse (inverse of to_string; also accepts Go's looser forms) ----
+# ---- parse (inverse of `str`; also accepts Go's looser forms) ----
 
 # ASCII digits -> non-negative int. Caller MUST `is_digit`-guard first.
 fn _to_uint(x: str) -> int:

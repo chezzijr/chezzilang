@@ -127,9 +127,9 @@ const ROWS: &[Row] = &[
         kept: &["max"],
         skipped: &["min", "clamp"],
     },
-    // reached only from a method body: `Duration.to_string` calls `_fmt_pos`
+    // reached only from a method body: `Duration.str` calls `_fmt_pos`
     Row {
-        src: "import std.duration as d\nprint(d.millis(1500).to_string())\n",
+        src: "import std.duration as d\nprint(d.millis(1500).str())\n",
         module: &["std", "duration"],
         kept: &["millis", "_fmt_pos"],
         skipped: &["parse", "since"],

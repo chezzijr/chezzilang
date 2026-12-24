@@ -56,7 +56,7 @@ fn utc_round_trip() -> None!:
         assert z.offset == 0
         assert z.abbr == "UTC"
         assert z.epoch() == e
-        assert dt.to_epoch(z.dt) == e
+        assert z.dt.to_epoch() == e
     assert dt.from_epoch(0).in_zone(u).to_iso8601() == "1970-01-01T00:00:00Z"
 
 fn other_zones() -> None!:
@@ -87,16 +87,19 @@ fn name_errors() -> None!:
 
 fn format_round_trip() -> None!:
     d := dt.DateTime(2026, 7, 1, 12, 34, 56, 3)    # 2026-07-01 is a Wednesday (weekday 3)
-    assert dt.strftime(d, "%Y-%m-%d %H:%M:%S") == "2026-07-01 12:34:56"
-    assert dt.strftime(d, "%a %A %b %B") == "Wed Wednesday Jul July"
-    assert dt.strftime(d, "%j %I %p %y") == "182 12 PM 26"
-    assert dt.strftime(d, "%z %Z %%") == "+0000 UTC %"
-    assert dt.strftime(d, "%Q") == "%Q"    # unknown directive is copied through (CPython)
+    assert d.strftime("%Y-%m-%d %H:%M:%S") == "2026-07-01 12:34:56"
+    assert d.strftime("%a %A %b %B") == "Wed Wednesday Jul July"
+    assert d.strftime("%j %I %p %y") == "182 12 PM 26"
+    assert d.strftime("%z %Z %%") == "+0000 UTC %"
+    assert d.strftime("%Q") == "%Q"    # unknown directive is copied through (CPython)
     assert dt.strptime("2026-07-01 12:34:56", "%Y-%m-%d %H:%M:%S")? == d
+    assert dt.strptime("2026-07-01 12:34:56", "%Y-%m-%d %H:%M:%S")?.weekday == d.weekday
     s := "1999-12-31 23:59:59"
-    assert dt.strftime(dt.strptime(s, "%Y-%m-%d %H:%M:%S")?, "%Y-%m-%d %H:%M:%S") == s
+    assert dt.strptime(s, "%Y-%m-%d %H:%M:%S")?.strftime("%Y-%m-%d %H:%M:%S") == s
     assert dt.strptime("2026-182", "%Y-%j")? == dt.DateTime(2026, 7, 1, 0, 0, 0, 3)
+    assert dt.strptime("2026-182", "%Y-%j")?.weekday == 3
     assert dt.strptime("2024-366", "%Y-%j")? == dt.DateTime(2024, 12, 31, 0, 0, 0, 2)
+    assert dt.strptime("2024-366", "%Y-%j")?.weekday == 2
 
 fn parse_errors() -> None!:
     assert err_text(dt.strptime("2026-13-01", "%Y-%m-%d")) != "returned Ok"
@@ -109,13 +112,13 @@ fn parse_errors() -> None!:
 # A caller-built DateTime can carry an out-of-range month/weekday; the name directives fault WITH the
 # value (never a silent wrap or a bare index error).
 fn out_of_range_month() -> None:
-    r := recover: dt.strftime(dt.DateTime(2026, 0, 1, 0, 0, 0, 4), "%b")
+    r := recover: dt.DateTime(2026, 0, 1, 0, 0, 0, 4).strftime("%b")
     match r:
         ?_: assert false, "month 0 must fault"
         !e: assert e.error() == "month_name: month out of range: 0", e.error()
 
 fn out_of_range_weekday() -> None:
-    r := recover: dt.strftime(dt.DateTime(2026, 7, 1, 0, 0, 0, 9), "%a")
+    r := recover: dt.DateTime(2026, 7, 1, 0, 0, 0, 9).strftime("%a")
     match r:
         ?_: assert false, "weekday 9 must fault"
         !e: assert e.error() == "weekday_name: wd must be 0..6 (0=Sunday), got 9", e.error()

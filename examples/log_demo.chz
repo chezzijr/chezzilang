@@ -11,7 +11,7 @@ lg.warn("careful")
 lg.error("boom")
 
 # (2) Lower the level: debug now passes.
-lg.set_level(log.DEBUG())
+lg.set_level(log.Level.Debug)
 lg.debug("now-visible")
 
 # (3) Injectable, caller-owned prefix (the deterministic opt-in timestamp seam).
@@ -21,8 +21,8 @@ lg.error("stamped")
 # (4) The pure, deterministic core → STDOUT. `log_demo.expected` pins the STDERR stream only; these
 # two stdout lines are asserted separately by `golden_log_demo_via_run_file`, which also checks the
 # stderr logger's lines do NOT reach stdout (and vice versa).
-print(log.format_line(log.WARN(), "pure"))
+print(log.format_line(log.Level.Warn, "pure"))
 
 # (5) A stdout-target logger (to_stderr=false) → STDOUT.
-so := log.new(log.DEBUG(), false)
+so := log.new(log.Level.Debug, false)
 so.info("stdout-line")
