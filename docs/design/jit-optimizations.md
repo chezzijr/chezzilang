@@ -17,6 +17,7 @@ this page is the comparison and the fit verdict per lever. Live numbers are in
 | Resolved-callee cache per `Op::Call` site | `CallCache` (`vm/jit.rs:189`) | skips the heap walk and arity check |
 | Static-callee opcode (`CallProto`) | `Op::CallProto` (`base/op.rs`) | no callee value, no `GetGlobal` load |
 | Resumable call chains (spent budget, nested loop back-edge, nest cap, nested deopt) | `run_compiled` (`vm/jit_host.rs`), `jit_back_edge`, `try_run_jit` (`vm/jit.rs`) | no replay, no deopt storm |
+| Compiled list callbacks without a frame (`map`, `filter`, `fold`, ...) | `Vm::run_callback` (`vm/jit_host.rs`), `hof_step` (`vm/list_hof.rs`) | `hof` 1.9x fewer instructions |
 | One shared object per ASCII character | `CharTable` (`vm/char_table.rs`) | `for c in s`, `s[i]` and `chr` allocate nothing for ASCII |
 | Cached string hash, sized strings | `ChzStr` (`vm/rvec.rs`) | map and interpolation cost |
 | Run an op without a lowering in the interpreter, then go back into compiled code | `op_class`, `resume_points` (`vm/jit_ops.rs`) | one op no longer keeps a whole body interpreted |

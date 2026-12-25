@@ -537,7 +537,7 @@ A `Call`-materialized frame keeps its callee word just below slot 0, so its retu
 and the result lands on that slot exactly as `do_call`'s dropped callee would. Compiled calls nest on
 the host Rust stack, so at `JIT_MAX_NEST` (256) the chain moves to
 interpreter frames (`CALL_YIELD`) and the pending call goes on compiled at nest 0; heap frames carry deep
-recursion.
+recursion. A **list callback** (`map`, `filter`, `fold` and the other loops of `hof_step`) that has a compiled body is called the same way, from the interpreter's loop at nest 0 (`Vm::run_callback`, 2026-12-25). When it stops, its outermost frame gets the loop's `RetAction::Hof`, so its return runs the loop on. Each element charges one reduction unit; at zero the loop pushes a plain frame and the dispatcher yields at its own check.
 
 A **parity cell** is a Chezzi program (a `tests/chz/**/*_test.chz` test or a golden) that reaches the
 opcode and whose output is deterministic under the suite's rule (order-dependent output is compared

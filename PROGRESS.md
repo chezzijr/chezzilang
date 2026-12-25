@@ -234,6 +234,7 @@ A **direct call** may leave out trailing default arguments, and carries the call
 compiled caller becomes an interpreter frame and no call runs again (2026-12-25). It runs a callee that prints or changes data (2026-12-25), but never one that needs its own frame
 (`needs_frame`; the interpreter performs that call in its own frame); a nested loop back-edge whose reduction
 budget is spent yields the chain in place (frame parked at the loop header), like a spent call charge.
+A list callback (`map`, `filter`, `fold`, ...) with a compiled body runs without a frame too (`Vm::run_callback`, 2026-12-25).
 The parity gate (`tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at
 the default worker count and `CHEZZI_THREADS=2`; `CHEZZI_JIT=0` runs the interpreter on a default
 build. The root `chezzi` crate defaults `jit` on (`default = ["jit"]`); the `chezzi-vm` library keeps
