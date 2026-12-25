@@ -1,7 +1,7 @@
 # JIT wave 1b — the generic list `for` sequence (`IterableToCursor`, the kind predicates,
 # `ListClone`, `ArrLen`, `GetIndex`) in a compiled proto must match the interpreter byte for byte.
-# `assert` lowers to ops the JIT refuses, so every `test fn` body stays interpreted and calls a
-# plain helper whose body is the compiled proto.
+# The interpreter runs `assert`, so every `test fn` calls a plain helper whose whole body is the
+# compiled code under test.
 
 fn sum_for(xs: List[int]) -> int {
     total := 0

@@ -1,7 +1,7 @@
 # JIT wave 1b — string interpolation (`ConstStr`, `ToStr`, `BuildStr`) and `Str.len`/`Str.join` in
-# a compiled proto must match the interpreter byte for byte. `assert` lowers to ops the JIT
-# refuses, so every `test fn` body stays interpreted and calls a plain helper whose body is the
-# compiled proto.
+# a compiled proto must match the interpreter byte for byte. The interpreter runs
+# `assert`, so every `test fn` calls a plain helper whose whole body is the compiled code under
+# test.
 
 fn tag_len(i: int) -> int {
     s := "item-{i}"

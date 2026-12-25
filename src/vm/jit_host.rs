@@ -144,6 +144,62 @@ pub(super) extern "C" fn host_get_global(vm: *mut Vm, home: u64, slot: u64) -> u
     }
 }
 
+/// `SetGlobalSlot` / `DefineGlobalSlot`: cannot fail.
+pub(super) extern "C" fn host_set_global(vm: *mut Vm, home: u64, slot: u64, word: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    vm.set_global_slot(GcRef(home as u32), slot as u32, Value::from_bits(word));
+    OK
+}
+
+/// `GetCaptured`. The top frame is this body's own: `Effects::needs_frame` refuses a direct call. A
+/// fault deopts, and the interpreter raises it.
+pub(super) extern "C" fn host_get_captured(vm: *mut Vm, slot: u64, out: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    match vm.captured_value(slot as u32, Span::RUNTIME) {
+        Ok(v) => {
+            write_out(out, v);
+            OK
+        }
+        Err(_) => BAIL_BASE,
+    }
+}
+
+/// `ConstFloat`: a fresh box, as the interpreter makes. The lowering synced the operands below it, so
+/// they are rooted across the poll; the allocation itself never collects.
+pub(super) extern "C" fn host_const_float(vm: *mut Vm, bits: u64, out: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    vm.gc_poll();
+    vm.jit_gc_check();
+    let v = vm.box_float(f64::from_bits(bits));
+    write_out(out, v);
+    OK
+}
+
+/// `Eq` / `NotEq` on operands that are not two inline ints: the interpreter's own compare, when no
+/// `eq` hook can run. That needs a side with nothing inside to compare (a flat scalar, or an enum
+/// value with no payload, such as `None`) and no hook on the pair itself. Any other pair deopts
+/// before it starts.
+pub(super) extern "C" fn host_eq(vm: *mut Vm, l: u64, r: u64, negate: u64, out: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    let (l, r) = (Value::from_bits(l), Value::from_bits(r));
+    let is_leaf = |v: Value| {
+        vm.is_flat_hash_key(v)
+            || v.as_obj()
+                .and_then(|h| vm.heap.get(h).as_enum())
+                .is_some_and(|(_, payload)| payload.is_empty())
+    };
+    if !(is_leaf(l) || is_leaf(r)) || vm.eq_hook_applies(l, r) {
+        return BAIL_BASE;
+    }
+    match vm.eq_run(l, r, 0, None, Span::RUNTIME) {
+        Ok(Some(eq)) => {
+            write_out(out, Value::bool(eq ^ (negate != 0)));
+            OK
+        }
+        Ok(None) | Err(_) => BAIL_BASE,
+    }
+}
+
 /// Rebuild a name the compiler embedded as `(ptr, len)`. The bytes belong to an op in the
 /// `Arc<Program>` the compiled code runs against; see `Lower::name_const`.
 fn embedded_str(ptr: u64, len: u64) -> &'static str {
@@ -967,7 +1023,8 @@ fn run_compiled(
     // `prints` covers replayed output; `mutates_heap` covers a replayed field write (and any
     // future heap mutation arm must set it). Both are refused for the same reason: a deopt here
     // sends the interpreter back to the caller's `Call`, which runs the callee again.
-    if effects.prints || effects.mutates_heap {
+    // `needs_frame`: the callee reads its own `CallFrame`, and here it would read its caller's.
+    if effects.prints || effects.mutates_heap || effects.needs_frame {
         return BAIL_BASE;
     }
     // A compiled direct call is a host Rust frame. Deep plain recursion relies on the interpreter's
@@ -1061,6 +1118,7 @@ fn run_compiled(
             base: at,
             callee_below: operands_at < at,
             yield_parked: true,
+            jit_resume: NO_RESUME,
             home,
             closure: None,
             counted: true,

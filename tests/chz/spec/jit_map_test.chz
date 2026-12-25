@@ -1,6 +1,6 @@
 # tests/chz/spec/jit_map_test.chz — JIT wave 2, Task 2: `NewMap`, `SetIndex` and map
 # `GetIndex` compile as one body. Every helper below is a plain fn, so its body is a compiled
-# proto under the parity gate; the `test fn` bodies stay interpreted (they contain `assert`).
+# proto under the parity gate; the interpreter runs the `assert`s of the `test fn` bodies.
 # The missing-key cell proves a helper fault deopts to the interpreter's identical error.
 
 fn sum_int_map(n: int) -> int {

@@ -31,6 +31,7 @@ embedded declaration ASTs.
 | [backlog.md](contributing/backlog.md) | Open design and ergonomics items |
 | [bug-discovery.md](contributing/bug-discovery.md) | Bug-hunt strategy, oracles, fuzz/difftest/judge/schedfuzz harnesses |
 | [benchmarks.md](contributing/benchmarks.md) | Current performance numbers and how to measure |
+| [benchmarks-jit.md](contributing/benchmarks-jit.md) | JIT coverage numbers and the compile threshold |
 
 ## Design (open proposals and accepted decisions)
 

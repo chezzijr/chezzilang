@@ -18,6 +18,8 @@ this page is the comparison and the fit verdict per lever. Live numbers are in
 | Static-callee opcode (`CallProto`) | `Op::CallProto` (`base/op.rs`) | no callee value, no `GetGlobal` load |
 | Resumable budget yields (call chain, nested loop back-edge) | `jit_back_edge`, `try_run_jit` (`vm/jit.rs`) | no replay, no deopt storm |
 | Cached string hash, sized strings | `ChzStr` (`vm/rvec.rs`) | map and interpolation cost |
+| Run an op without a lowering in the interpreter, then go back into compiled code | `op_class`, `resume_points` (`vm/jit_ops.rs`) | one op no longer keeps a whole body interpreted |
+| Compile only a hot proto; enter compiled code from a running loop | `Heat`, `jit_heat_loop` (`vm/jit_heat.rs`) | a start pays no compile for code that runs once |
 | One JIT module per run, shared by every `Vm` | `SharedJit` (`vm/jit.rs`) | no per-task compile |
 
 ## 2. What other engines do that Chezzi does not
@@ -36,7 +38,7 @@ stack, and a frozen ABI.
 | **Escape analysis + stack allocation** | HotSpot, V8, Go | **later** | every struct and list is heap-allocated. Real but needs dataflow plus GC-root awareness; a fresh, mutable, non-escaping struct is the only safe case. |
 | **Unboxed float arithmetic** | V8 unboxed doubles, HotSpot | **later** | floats are always boxed (`jit-abi.md` §3). Needs an unboxed SSA double path and boxing on escape; touches the value representation. |
 | **Loop optimizations (LICM, unrolling, strength reduction)** | HotSpot, V8 | **later** | our lowering is one block per straight-line run. Cranelift does local ones; cross-block needs loop IR we do not build. |
-| **OSR / tiered recompilation** | HotSpot, V8 | **maybe** | a proto compiles once, all or nothing, on first call. Matters only for a long interpreted loop that turns hot mid-run. No measurement yet. |
+| **Tiered recompilation** | HotSpot, V8 | **maybe** | a proto compiles once, when it is hot (entering a running loop is done: `jit_heat.rs`). No measurement yet. |
 | **Tracing JIT** | PyPy, LuaJIT | **no** | conflicts with the per-proto Cranelift module and the byte-identical-output gate; high cost and unpredictable deopt points. |
 | **Reference counting** | CPython | **no** | we use a tracing GC with safepoints. RC would add a write barrier to every slot write. |
 | **Generational GC** | HotSpot, V8 | **no (measured)** | full-heap STW already fits the benches; no bench moves on GC time (roadmap §4). |

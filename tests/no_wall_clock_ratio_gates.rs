@@ -368,7 +368,7 @@ fn sleep_synchronised_tests() -> BTreeSet<String> {
 /// rejected it (the walk returns 68). Obtain it by compiling once with an empty array and copying
 /// the "sleeps but is not listed" list `no_new_rust_test_sleeps_to_order_two_events` reports,
 /// verbatim, the same way `stack_trace_reports_call_chain`'s golden was obtained.
-const SLEEP_SYNCHRONISED_TESTS: [&str; 109] = [
+const SLEEP_SYNCHRONISED_TESTS: [&str; 110] = [
     // `tests/signal_cli.rs`. The sleep is the input under test: each round sends the Ctrl-C a few
     // microseconds later, to hit every moment of a child's start (`fork`, `exec`). Nothing can signal
     // from there. The assertions hold for every moment.
@@ -604,6 +604,10 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 109] = [
     // assert the wake/cut, and hold for either arrival order once parked.
     "p2_udp_recv_from_parks_and_wakes_on_data",
     "p2_udp_recv_from_cancelled_waiter_is_cut",
+    // `src/vm/jit_tests.rs`. The `time.sleep_ms` is inside a `defer` in the fixture .chz program's
+    // SOURCE STRING: it keeps the cancelled child alive while the owner parks to join it, the state
+    // under test. No channel can prove that park. The assertion holds for either order.
+    "a_cancel_in_compiled_code_parks_the_owner",
 ];
 
 #[test]

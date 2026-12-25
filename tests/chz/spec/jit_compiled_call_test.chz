@@ -2,9 +2,9 @@
 # Every helper below is a compiled proto under the parity gate: a self-recursive callee (a static
 # `CallProto` that calls itself), a forward-declared callee (declared later, so its site stays
 # `Op::Call`), a method body (a compiled method entered through `CallMethod`), a callee that writes
-# a parameter (a yield must not replay it), and an ineligible callee (a struct iterator in a `for`
-# refuses the proto, so its caller deopts and runs the same op interpreted). The `test fn` bodies
-# stay interpreted; the parity gate compares this file's output on both engines.
+# a parameter (a yield must not replay it), and a callee that deopts (a struct iterator in a
+# `for`: the interpreter runs the steps of the iterator). The interpreter also runs `assert`; the
+# parity gate compares this file's output on both engines.
 
 fn fib(n: int) -> int {
     if n < 2 {

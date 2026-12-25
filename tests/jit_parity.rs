@@ -45,6 +45,8 @@ fn base_cmd(interpreter: bool, threads: Option<&str>) -> Command {
     // One seed for both engines: the suite's concurrent tests pick their interleaving from it, so a
     // seed-dependent difference is a real finding rather than a scheduling accident.
     cmd.env("CHEZZI_SCHED_SEED", "1");
+    // Compile every eligible proto on its first entry: a short test never gets hot.
+    cmd.env("CHEZZI_JIT_HOT", "0");
     if interpreter {
         cmd.env("CHEZZI_JIT", "0");
     }
@@ -201,8 +203,8 @@ fn the_cpython_corpus_matches_at_two_workers() {
     }
 }
 
-/// The three hot integer benches are the next codegen targets (Task 6); compare their raw output
-/// on both engines too, so the first growing step has a baseline.
+/// Compare the hot benches' raw output on both engines, compiled from the first entry and at the
+/// default heat threshold, where a loop moves to compiled code while it runs.
 #[test]
 fn the_hot_benches_match_on_both_engines() {
     for name in ["fib", "loop", "list", "primes", "str"] {
@@ -213,34 +215,36 @@ fn the_hot_benches_match_on_both_engines() {
             .arg(path)
             .output()
             .expect("spawn chezzi run");
-        let jit = base_cmd(false, None)
-            .arg("run")
-            .arg(path)
-            .output()
-            .expect("spawn chezzi run");
         assert!(
             interp.status.success(),
             "bench {name} (interpreter) failed\n{}",
             tail(&interp)
         );
-        assert!(
-            jit.status.success(),
-            "bench {name} (JIT) failed\n{}",
-            tail(&jit)
-        );
-        assert_eq!(
-            interp.stdout, jit.stdout,
-            "bench {name} stdout differs between engines"
-        );
-        assert_eq!(
-            interp.stderr, jit.stderr,
-            "bench {name} stderr differs between engines"
-        );
-        assert_eq!(
-            interp.status.code(),
-            jit.status.code(),
-            "bench {name} exit code differs"
-        );
+        for default_heat in [false, true] {
+            let mut cmd = base_cmd(false, None);
+            if default_heat {
+                cmd.env_remove("CHEZZI_JIT_HOT");
+            }
+            let jit = cmd.arg("run").arg(path).output().expect("spawn chezzi run");
+            assert!(
+                jit.status.success(),
+                "bench {name} (JIT, default_heat={default_heat}) failed\n{}",
+                tail(&jit)
+            );
+            assert_eq!(
+                interp.stdout, jit.stdout,
+                "bench {name} stdout differs between engines (default_heat={default_heat})"
+            );
+            assert_eq!(
+                interp.stderr, jit.stderr,
+                "bench {name} stderr differs between engines (default_heat={default_heat})"
+            );
+            assert_eq!(
+                interp.status.code(),
+                jit.status.code(),
+                "bench {name} exit code differs (default_heat={default_heat})"
+            );
+        }
     }
 }
 

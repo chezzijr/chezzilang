@@ -128,6 +128,7 @@ impl Vm {
             base,
             callee_below: false,
             yield_parked: false,
+            jit_resume: NO_RESUME,
             home,
             closure: None,
             counted: false,

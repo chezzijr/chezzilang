@@ -1261,6 +1261,7 @@ fn fiber_roots_equal_vm_roots_after_swap() {
         base: 0,
         callee_below: false,
         yield_parked: false,
+        jit_resume: NO_RESUME,
         home,
         closure: Some(clo),
         counted: false,

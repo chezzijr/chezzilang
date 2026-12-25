@@ -1,20 +1,12 @@
 //! VM: the optional Cranelift JIT (feature `jit`) — DEC-301 Task 4 spike, Task 6 coverage, and
 //! direct slot access (the second-gate plan's Task 1).
 //!
-//! One proto shape, grown from `fib` in benchmark order: a function whose reachable ops are locals
-//! (read, write, `+=`), `ConstInt`/`ConstStr`/`Nil`, `Add`/`Sub`/`Mul`/`Div`/`Mod`, the four
-//! ordered compares, `Eq` on ints, `AsBool`, `Jump`/`JumpIfFalse` (a backward jump is a loop
-//! back-edge and polls), `GetGlobalSlot`, `NewStruct`/`NewList`/`GetField`/`SetField`, the list
-//! `for` sequence (`IterableToCursor`, the kind tests, `ListClone`/`ArrLen`/`GetIndex`), string
-//! interpolation (`ToStr`/`BuildStr`, hook-free scalar parts only), a narrow
-//! `CallMethod` (`List.push`/`List.len`, `Str.len`/`Str.join`), `Call` (self or another eligible
-//! proto), `CallPrint`/`Pop`, and `Return`. The struct and list ops are helper arms that take their
-//! operand words directly and call the interpreter's own field/constructor/list cores (see
-//! [`host_get_field`]); a failure deopts. A method call resolves the runtime receiver's
-//! method-table entry in the `jit_native_method` seam and runs the same core the interpreter runs,
-//! so any receiver outside that set deopts at the call. Arguments, locals and
-//! returns carry any `Value` word; the
-//! arithmetic lowering tests the inline-int tag and deopts on anything else. It is the smallest
+//! `op_class` (`jit_ops.rs`) says which ops are lowered here. The struct, list and map ops are helper
+//! arms that take their operand words directly and call the interpreter's own field/constructor/list
+//! cores (see [`host_get_field`]); a failure deopts. A method call resolves the runtime receiver's
+//! method-table entry in the `jit_native_method` seam and runs the same core the interpreter runs, so
+//! any receiver outside that set deopts at the call. Arguments, locals and returns carry any `Value`
+//! word; the arithmetic lowering tests the inline-int tag and deopts on anything else. It is the smallest
 //! honest slice of the ABI in
 //! [`docs/design/jit-abi.md`](../../../docs/design/jit-abi.md):
 //!
@@ -28,40 +20,46 @@
 //!   `Op::Call` does; a loop back-edge runs the interpreter's own checkpoint (deadline, cancel,
 //!   run-wide halt, GC collection, reduction budget) and leaves a pending fault for
 //!   [`Vm::on_step_fault`];
-//! - the compiled function returns through [`Vm::return_finish`], so `defer`s, `RetAction` and the
-//!   operand-stack truncation stay the interpreter's one implementation.
+//! - the compiled function returns through [`Vm::return_finish`], so `RetAction` and the operand-stack
+//!   truncation stay the interpreter's one implementation. A body with a `defer` or a `parallel` block
+//!   returns in the interpreter, which runs them.
 //!
-//! **Eligibility is a refusal, not a shipping arm** (ABI §4.6): a proto with any unsupported
-//! reachable op, an out-of-range jump target, a backward `JumpIfFalse`, or a generator is never
-//! compiled and simply runs interpreted. A compiled function that meets a non-inline int, an
-//! arithmetic overflow, a non-int comparison, a zero divisor, a callee that is not an eligible proto
-//! or that prints or writes a field, or an out-of-range result **deopts**: the operand stack is left
+//! **An op without a lowering is a planned exit** (ABI §4.6): the interpreter runs it, then the frame
+//! goes back into compiled code. Only a proto with an out-of-range jump target or a backward conditional
+//! jump, or a generator, is never compiled. A compiled function that meets a non-inline int, an
+//! arithmetic overflow, a non-int comparison, a zero divisor, a callee that is not compiled
+//! or that prints, writes a field or a global or needs its own frame, or an out-of-range result **deopts**: the operand stack is left
 //! at that op's entry and [`Vm::try_run_jit`] resumes the interpreter at that same instruction,
 //! with the locals the compiled code already wrote. A deopt never restarts the proto, so no side
 //! effect replays; a side-effecting callee is refused before it runs, because the caller's deopt
 //! would re-run the whole call. A reduction yield re-enters the compiled loop at its header. The
-//! interpreter therefore stays the engine of record for every input the spike does not cover.
+//! interpreter therefore stays the engine of record for every input the lowering does not cover.
 //!
 //! The `jit` feature is off by default in the `chezzi-vm` library and on in the `chezzi` CLI's
-//! default build. With it on, eligible protos compile and run; a test
+//! default build. With it on, hot protos compile and run; a test
 //! that needs the interpreter clears `Vm::jit_enabled`. One Cranelift module and eligibility table
 //! serves the whole run ([`SharedJit`]): the root `Vm` makes it, every worker clones the `Arc`, and
 //! each `Vm` keeps a lock-free local copy of the entry table for its per-call lookup. Why each
 //! helper exists and what it owns is in [`docs/design/jit-abi.md`] §10.
 
+use super::jit_heat::{Heat, hot_from_env};
 use super::jit_host::*;
+use super::jit_ops::{
+    OpClass, helper_method, inline_implementors, needs_frame, op_class, reachable_ips,
+    resume_points, returns_interpreted,
+};
 use super::*;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
     AbiParam, Block, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, UserFuncName, types,
 };
 use cranelift_codegen::settings::{self, Configurable};
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use std::collections::{HashMap, HashSet};
 use std::mem;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A compiled function closed successfully.
 pub(super) const OK: u64 = 0;
@@ -106,6 +104,10 @@ struct Helpers {
     as_bool: FuncId,
     pop_bool: FuncId,
     get_global: FuncId,
+    set_global: FuncId,
+    get_captured: FuncId,
+    const_float: FuncId,
+    eq: FuncId,
     new_struct: FuncId,
     new_list: FuncId,
     new_map: FuncId,
@@ -158,6 +160,9 @@ pub(super) struct Effects {
     /// callee already performed would happen twice. Nothing can restore a heap write (unlike a
     /// saved argument word), so the safe set of direct-callable protos is the side-effect-free one.
     pub(super) mutates_heap: bool,
+    /// The body needs its own `CallFrame` ([`needs_frame`]). A direct-called body has none: the top
+    /// frame is its caller's. Such a proto is never direct-called.
+    pub(super) needs_frame: bool,
 }
 
 /// A `Vm`'s handle on the run's JIT state and its lock-free per-call lookup cache.
@@ -244,6 +249,9 @@ pub(super) struct SharedJit {
     /// Total `Op::Call` ops in the program (the cache's length).
     call_site_count: usize,
     state: Mutex<SharedState>,
+    pub(super) heat: Heat,
+    /// `resume[pid]`: the [`resume_points`] of a compiled proto, set once with its entry.
+    resume: Vec<OnceLock<Box<[usize]>>>,
     /// Test-only: `Jit::compile` calls for this run, one eligibility scan each. Proves a proto is
     /// scanned and compiled once even when several `Vm`s or threads ask for it.
     #[cfg(test)]
@@ -281,7 +289,7 @@ unsafe impl Send for SharedJit {}
 unsafe impl Sync for SharedJit {}
 
 impl SharedJit {
-    pub(super) fn new(program: Arc<Program>) -> SharedJit {
+    pub(super) fn new(program: Arc<Program>, hot: u32) -> SharedJit {
         let mut call_site_base = Vec::with_capacity(program.protos.len());
         let mut total = 0;
         for proto in &program.protos {
@@ -293,6 +301,8 @@ impl SharedJit {
                 .count();
         }
         SharedJit {
+            heat: Heat::new(&program, hot),
+            resume: program.protos.iter().map(|_| OnceLock::new()).collect(),
             program,
             call_site_base,
             call_site_count: total,
@@ -355,6 +365,19 @@ impl Cranelift {
             "chezzi_jit_get_global",
             host_get_global as *const () as *const u8,
         );
+        builder.symbol(
+            "chezzi_jit_set_global",
+            host_set_global as *const () as *const u8,
+        );
+        builder.symbol(
+            "chezzi_jit_get_captured",
+            host_get_captured as *const () as *const u8,
+        );
+        builder.symbol(
+            "chezzi_jit_const_float",
+            host_const_float as *const () as *const u8,
+        );
+        builder.symbol("chezzi_jit_eq", host_eq as *const () as *const u8);
         builder.symbol(
             "chezzi_jit_new_struct",
             host_new_struct as *const () as *const u8,
@@ -443,6 +466,10 @@ impl Cranelift {
             as_bool: declare_helper(&mut module, "chezzi_jit_as_bool", 1),
             pop_bool: declare_helper(&mut module, "chezzi_jit_pop_bool", 1),
             get_global: declare_helper(&mut module, "chezzi_jit_get_global", 3),
+            set_global: declare_helper(&mut module, "chezzi_jit_set_global", 4),
+            get_captured: declare_helper(&mut module, "chezzi_jit_get_captured", 3),
+            const_float: declare_helper(&mut module, "chezzi_jit_const_float", 3),
+            eq: declare_helper(&mut module, "chezzi_jit_eq", 5),
             new_struct: declare_helper(&mut module, "chezzi_jit_new_struct", 4),
             new_list: declare_helper(&mut module, "chezzi_jit_new_list", 2),
             new_map: declare_helper(&mut module, "chezzi_jit_new_map", 5),
@@ -478,8 +505,8 @@ impl Cranelift {
 }
 
 impl Jit {
-    /// The finalised entry point for `pid`, compiling it once for the run if this is its first
-    /// call. `None` means the proto is (or became) ineligible; the interpreter runs it.
+    /// The finalised entry point for `pid`, compiled once for the run when the proto is hot
+    /// ([`Heat`]). `None` means the proto is cold or ineligible; the interpreter runs it.
     ///
     /// The hot path is the local table. A proto this `Vm` has not seen is looked up in the run's
     /// table under the mutex (and compiled there against the table's program if it is still
@@ -489,6 +516,9 @@ impl Jit {
         let state = match self.funcs[pid] {
             FuncState::Compiled { .. } | FuncState::Ineligible => self.funcs[pid],
             FuncState::Unknown => {
+                if !self.shared.heat.add(pid) {
+                    return None;
+                }
                 let call_base = self.shared.call_site_base[pid];
                 let mut shared = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
                 if shared.funcs.is_empty() {
@@ -504,7 +534,10 @@ impl Jit {
                         self.shared.scans.fetch_add(1, Ordering::Relaxed);
                         let state =
                             match Self::compile(program, pid, &mut shared.cranelift, call_base) {
-                                Ok((ptr, effects)) => FuncState::Compiled { ptr, effects },
+                                Ok((ptr, effects, resume)) => {
+                                    let _ = self.shared.resume[pid].set(resume);
+                                    FuncState::Compiled { ptr, effects }
+                                }
                                 Err(_) => FuncState::Ineligible,
                             };
                         shared.funcs[pid] = state;
@@ -519,6 +552,23 @@ impl Jit {
         match state {
             FuncState::Compiled { ptr, .. } => Some(ptr),
             FuncState::Unknown | FuncState::Ineligible => None,
+        }
+    }
+
+    /// Where a frame of the compiled proto `pid` that the interpreter runs at `ip` goes back into
+    /// compiled code ([`resume_points`]).
+    pub(super) fn resume_at(&self, pid: ProtoId, ip: usize) -> usize {
+        self.shared.resume[pid].get().map_or(NO_RESUME, |t| t[ip])
+    }
+
+    /// Where an interpreted back-edge of `pid` to `target` goes on compiled. It heats a proto that is
+    /// not compiled yet; `entry` then compiles it.
+    pub(super) fn loop_resume(&self, pid: ProtoId, target: usize) -> usize {
+        match self.funcs.get(pid) {
+            Some(FuncState::Compiled { .. }) => self.resume_at(pid, target),
+            Some(FuncState::Unknown) if self.shared.heat.add(pid) => target,
+            // `None`: one of the interpreter's own trampolines.
+            Some(FuncState::Unknown | FuncState::Ineligible) | None => NO_RESUME,
         }
     }
 
@@ -541,10 +591,13 @@ impl Jit {
         pid: ProtoId,
         cranelift: &mut Option<Box<Cranelift>>,
         call_base: usize,
-    ) -> Result<(*const u8, Effects), ()> {
+    ) -> Result<(*const u8, Effects, Box<[usize]>), ()> {
         let proto = &program.protos[pid];
         let reachable = reachable_ips(proto).ok_or(())?;
-        if !reachable.iter().all(|&ip| op_supported(&proto.code[ip])) {
+        if reachable
+            .iter()
+            .any(|&ip| matches!(op_class(&proto.code[ip]), OpClass::Refused))
+        {
             return Err(());
         }
         // From here the proto compiles: build the Cranelift module (now, not at construction, so
@@ -555,7 +608,10 @@ impl Jit {
             func_ctx,
         } = &mut **cranelift.get_or_insert_with(|| Box::new(Cranelift::build()));
         // Filled in by the lowering arms that own each fact (see `Effects`).
-        let mut effects = Effects::default();
+        let mut effects = Effects {
+            needs_frame: needs_frame(program, proto),
+            ..Effects::default()
+        };
         let mut sig = module.make_signature();
         for _ in 0..PARAMS {
             sig.params.push(AbiParam::new(types::I64));
@@ -570,6 +626,7 @@ impl Jit {
         ctx.func.signature = sig;
         ctx.func.name = UserFuncName::user(0, id.as_u32());
 
+        let resume;
         {
             let mut bcx = FunctionBuilder::new(&mut ctx.func, func_ctx);
             let entry = bcx.create_block();
@@ -591,9 +648,9 @@ impl Jit {
             let mut starts: HashSet<usize> = HashSet::new();
             starts.insert(0);
             for &ip in &reachable {
-                if let Op::Jump(t) | Op::JumpIfFalse(t) = &proto.code[ip] {
-                    starts.insert(*t);
-                }
+                proto.code[ip].jump_targets(|t| {
+                    starts.insert(t);
+                });
                 // Task 3 — a `CALL_YIELD` parks the deepest materialized frame AT its pending
                 // call, and it resumes compiled there; the call must start a block so the start
                 // selector can dispatch to it. The call's operands are synced on the stack by
@@ -611,18 +668,29 @@ impl Jit {
                     &proto.code[ip],
                     Op::Jump(_)
                         | Op::JumpIfFalse(_)
+                        | Op::JumpIfFalseKeep(_)
+                        | Op::JumpIfTrueKeep(_)
                         | Op::Return
                         | Op::Call(_)
                         | Op::CallProto { .. }
                         | Op::CallPrint(_)
                         | Op::GetGlobalSlot(_)
-                );
+                ) || matches!(op_class(&proto.code[ip]), OpClass::Interpreted);
                 if ends && reachable.contains(&(ip + 1)) {
                     starts.insert(ip + 1);
+                }
+                if helper_method(program, &proto.code[ip]) {
+                    // A result that is dropped at once stays out of `vm.stack`.
+                    let drop = matches!(proto.code.get(ip + 1), Some(Op::Pop));
+                    let next = ip + 1 + drop as usize;
+                    if reachable.contains(&next) {
+                        starts.insert(next);
+                    }
                 }
             }
             let mut starts: Vec<usize> = starts.into_iter().collect();
             starts.sort_unstable();
+            resume = resume_points(proto, &starts);
 
             // Every block carries the frame's slot base (`&mut stack[base]`) as a parameter, so a
             // run reloads it once per incoming edge instead of once per local access. A push helper
@@ -645,22 +713,6 @@ impl Jit {
             // every block start in `starts`, not only backward-jump headers: at any block start
             // the operands are already on the operand stack (`sync` materialized them before
             // the call), so entering the block directly is valid.
-            let mut headers: Vec<usize> = Vec::new();
-            for &ip in &reachable {
-                if let Op::Jump(t) = &proto.code[ip]
-                    && *t <= ip
-                    && !headers.contains(t)
-                {
-                    headers.push(*t);
-                }
-            }
-            for &s in &starts {
-                if s != 0 && !headers.contains(&s) {
-                    headers.push(s);
-                }
-            }
-            headers.sort_unstable();
-
             let prologue = bcx.create_block();
             let dispatch = bcx.create_block();
             let is_prologue = bcx.ins().icmp_imm_s(IntCC::Equal, start, 0);
@@ -669,16 +721,20 @@ impl Jit {
             let slot_base_fn = declare(module, &mut bcx, helpers.slot_base);
             let dispatch_call = bcx.ins().call(slot_base_fn, &[vm, base]);
             let dispatch_base = bcx.inst_results(dispatch_call)[0];
-            for &header in &headers {
-                let hit = bcx
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, start, (header + 1) as i64);
-                let next = bcx.create_block();
-                bcx.ins()
-                    .brif(hit, blocks[&header], &[barg(dispatch_base)], next, &[]);
-                bcx.switch_to_block(next);
+            let dispatch_end = bcx.create_block();
+            bcx.ins().jump(dispatch_end, &[]);
+            let mut select = Switch::new();
+            for &ip in &starts {
+                let enter = bcx.create_block();
+                select.set_entry((ip + 1) as u128, enter);
+                bcx.switch_to_block(enter);
+                bcx.ins().jump(blocks[&ip], &[barg(dispatch_base)]);
             }
-            // Not a header: hand the encoded ip back and let the interpreter run it.
+            let unknown_start = bcx.create_block();
+            bcx.switch_to_block(dispatch_end);
+            select.emit(&mut bcx, start, unknown_start);
+            bcx.switch_to_block(unknown_start);
+            // Not a block start: hand the encoded ip back and let the interpreter run it.
             let unknown = bcx.ins().iadd_imm_s(start, (BAIL_BASE - 1) as i64);
             bcx.ins().return_(&[unknown]);
 
@@ -710,6 +766,7 @@ impl Jit {
                 floor,
                 home,
                 arity: proto.arity,
+                returns_interpreted: returns_interpreted(proto),
                 bail,
                 blocks: &blocks,
                 slot_base: entry_base,
@@ -760,7 +817,7 @@ impl Jit {
         module.define_function(id, &mut ctx).map_err(|_| ())?;
         module.clear_context(&mut ctx);
         module.finalize_definitions().map_err(|_| ())?;
-        Ok((module.get_finalized_function(id), effects))
+        Ok((module.get_finalized_function(id), effects, resume))
     }
 }
 
@@ -855,6 +912,7 @@ struct Lower<'a, 'b> {
     floor: cranelift_codegen::ir::Value,
     home: cranelift_codegen::ir::Value,
     arity: usize,
+    returns_interpreted: bool,
     bail: Block,
     blocks: &'a HashMap<usize, Block>,
     slot_base: cranelift_codegen::ir::Value,
@@ -989,6 +1047,21 @@ impl Lower<'_, '_> {
             .ins()
             .iconst(types::I64, Value::bool(false).to_bits() as i64);
         self.bcx.ins().select(b, t, f)
+    }
+
+    /// `(is false, is not a bool)` for a `Value` word.
+    fn bool_tests(
+        &mut self,
+        word: cranelift_codegen::ir::Value,
+    ) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {
+        let f = Value::bool(false).to_bits() as i64;
+        let t = Value::bool(true).to_bits() as i64;
+        let is_false = self.bcx.ins().icmp_imm_s(IntCC::Equal, word, f);
+        let is_true = self.bcx.ins().icmp_imm_s(IntCC::Equal, word, t);
+        let ok = self.bcx.ins().bor(is_false, is_true);
+        // `bnot` would leave `0xFE` for "true" and still read as a failing flag.
+        let not_bool = self.bcx.ins().icmp_imm_s(IntCC::Equal, ok, 0);
+        (is_false, not_bool)
     }
 
     /// An 8-byte compiler stack slot a helper can write one `Value` word into. It keeps a
@@ -1322,29 +1395,66 @@ impl Lower<'_, '_> {
                 let bad = self.bcx.ins().bor(bl, br);
                 self.lower_bin(lv, rv, bad, kind, ip)?;
             }
-            Op::Eq => {
-                let r = self.pop();
-                let l = self.pop();
-                let (rv, br) = int_of(self.bcx, r);
-                let (lv, bl) = int_of(self.bcx, l);
-                let bad = self.bcx.ins().bor(bl, br);
-                let cmp = self.bcx.ins().icmp(IntCC::Equal, lv, rv);
-                let word = self.bool_word(cmp);
+            Op::Eq => self.lower_eq(false, ip),
+            Op::NotEq => self.lower_eq(true, ip),
+            Op::AsInt => {
+                // Keeps its operand. A boxed int is an int too; the interpreter answers for it.
+                let word = self.pop();
+                let (_, not_int) = int_of(self.bcx, word);
+                self.guard(not_int, ip);
+                self.vst.push(word);
+            }
+            Op::Not => {
+                let word = self.pop();
+                let (is_false, not_bool) = self.bool_tests(word);
+                self.guard(not_bool, ip);
+                let word = self.bool_word(is_false);
+                self.vst.push(word);
+            }
+            Op::Neg => {
+                let word = self.pop();
+                let (x, not_int) = int_of(self.bcx, word);
+                let value = self.bcx.ins().ineg(x);
+                // `-(-2^62)` does not fit inline.
+                let (word, wide) = encode_int_checked(self.bcx, value);
+                let bad = self.bcx.ins().bor(not_int, wide);
                 self.guard(bad, ip);
                 self.vst.push(word);
             }
-            Op::NotEq => {
-                // Mirrors `Eq` with the inverse condition. `op_supported` admits it, so a body
-                // containing it compiles standalone and can be inlined (§Task 4).
+            Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shr => {
                 let r = self.pop();
                 let l = self.pop();
                 let (rv, br) = int_of(self.bcx, r);
                 let (lv, bl) = int_of(self.bcx, l);
-                let bad = self.bcx.ins().bor(bl, br);
-                let cmp = self.bcx.ins().icmp(IntCC::NotEqual, lv, rv);
-                let word = self.bool_word(cmp);
+                let mut bad = self.bcx.ins().bor(bl, br);
+                // Each result of two inline ints is inline, so it needs no range test.
+                let value = if matches!(op, Op::BitAnd) {
+                    self.bcx.ins().band(lv, rv)
+                } else if matches!(op, Op::BitOr) {
+                    self.bcx.ins().bor(lv, rv)
+                } else if matches!(op, Op::BitXor) {
+                    self.bcx.ins().bxor(lv, rv)
+                } else {
+                    // A count outside 0..=63 faults; unsigned, a negative one is above 63.
+                    let range = self
+                        .bcx
+                        .ins()
+                        .icmp_imm_s(IntCC::UnsignedGreaterThan, rv, 63);
+                    bad = self.bcx.ins().bor(bad, range);
+                    self.bcx.ins().sshr(lv, rv)
+                };
                 self.guard(bad, ip);
+                let word = encode_int(self.bcx, value);
                 self.vst.push(word);
+            }
+            Op::Dup => {
+                let word = self.pop();
+                self.vst.extend([word, word]);
+            }
+            Op::Dup2 => {
+                let b = self.pop();
+                let a = self.pop();
+                self.vst.extend([a, b, a, b]);
             }
             Op::AsBool => self.lower_as_bool(ip)?,
             Op::Jump(t) => {
@@ -1393,19 +1503,7 @@ impl Lower<'_, '_> {
                     );
                 } else {
                     let word = self.pop();
-                    let is_false = self.bcx.ins().icmp_imm_s(
-                        IntCC::Equal,
-                        word,
-                        Value::bool(false).to_bits() as i64,
-                    );
-                    let is_true = self.bcx.ins().icmp_imm_s(
-                        IntCC::Equal,
-                        word,
-                        Value::bool(true).to_bits() as i64,
-                    );
-                    let ok = self.bcx.ins().bor(is_false, is_true);
-                    // `bnot` would leave `0xFE` for "true" and still read as a failing flag.
-                    let not_bool = self.bcx.ins().icmp_imm_s(IntCC::Equal, ok, 0);
+                    let (is_false, not_bool) = self.bool_tests(word);
                     self.guard(not_bool, ip);
                     self.sync();
                     self.bcx.ins().brif(
@@ -1417,6 +1515,38 @@ impl Lower<'_, '_> {
                     );
                 }
                 self.terminated = true;
+            }
+            Op::JumpIfFalseKeep(t) | Op::JumpIfTrueKeep(t) => {
+                let (Some(&target), Some(&next)) = (self.blocks.get(t), self.blocks.get(&(ip + 1)))
+                else {
+                    return Err(());
+                };
+                let word = self.pop();
+                self.vst.push(word);
+                self.sync();
+                // The interpreter does not check for a bool here: any other value falls through.
+                let jumps = Value::bool(matches!(op, Op::JumpIfTrueKeep(_))).to_bits() as i64;
+                let taken = self.bcx.ins().icmp_imm_s(IntCC::Equal, word, jumps);
+                let base = [barg(self.slot_base)];
+                self.bcx.ins().brif(taken, target, &base, next, &base);
+                self.terminated = true;
+            }
+            Op::DefineGlobalSlot(slot) | Op::SetGlobalSlot(slot) => {
+                self.effects.mutates_heap = true;
+                let word = self.pop();
+                let f = declare(self.module, self.bcx, self.helpers.set_global);
+                let slot = self.bcx.ins().iconst(types::I64, *slot as i64);
+                self.bcx.ins().call(f, &[self.vm, self.home, slot, word]);
+            }
+            Op::GetCaptured(slot) => {
+                let slot = self.bcx.ins().iconst(types::I64, *slot as i64);
+                self.lower_out_helper(self.helpers.get_captured, &[slot], ip);
+            }
+            Op::ConstFloat(x) => {
+                // Allocates, so the operands below it are rooted first.
+                self.sync();
+                let bits = self.bcx.ins().iconst(types::I64, x.to_bits() as i64);
+                self.lower_out_helper(self.helpers.const_float, &[bits], ip);
             }
             Op::GetGlobalSlot(slot) => {
                 // Materialise the operands below the pushed global, then read it.
@@ -1555,6 +1685,7 @@ impl Lower<'_, '_> {
             } => {
                 self.lower_method(*method, *argc, Some(*hook), *ic, ip, span)?;
             }
+            Op::Return if self.returns_interpreted => self.plain_bail(ip),
             Op::Return => {
                 self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.ret);
@@ -1575,28 +1706,12 @@ impl Lower<'_, '_> {
                     self.guard(bad, ip);
                 }
             }
-            // `op_supported` admitted it, so this is unreachable; a deopt keeps the match
-            // exhaustive without a wildcard arm. The lazy `for` ops (`ChanRecvOrClosed`,
-            // `EnsureEnum`, `MatchArm`, `MatchNoArm`) are admitted by D4 and deopt here on
-            // purpose: a struct iterator, cursor or channel makes the interpreter run that step.
-            Op::ConstFloat(_)
-            | Op::ConstBytes(_)
+            // `OpClass::Interpreted`: a planned exit. (`Yield` never gets here: it refuses the proto.)
+            Op::ConstBytes(_)
             | Op::Assert { .. }
             | Op::LoadBuiltin(_)
-            | Op::DefineGlobalSlot(_)
-            | Op::SetGlobalSlot(_)
-            | Op::GetCaptured(_)
-            | Op::Neg
-            | Op::Not
-            | Op::BitAnd
-            | Op::BitOr
-            | Op::BitXor
             | Op::Shl
-            | Op::Shr
             | Op::Contains
-            | Op::AsInt
-            | Op::JumpIfFalseKeep(_)
-            | Op::JumpIfTrueKeep(_)
             | Op::PushHandler(_)
             | Op::PopHandler
             | Op::CallStatic { .. }
@@ -1628,8 +1743,6 @@ impl Lower<'_, '_> {
             | Op::MakeCffi(_)
             | Op::MakeClosure(..)
             | Op::SliceRange
-            | Op::Dup
-            | Op::Dup2
             | Op::ToStrFmt(_)
             | Op::ChanRecvOrClosed
             | Op::EnsureEnum(_)
@@ -1667,16 +1780,15 @@ impl Lower<'_, '_> {
         span: crate::lexer::Span,
     ) -> Result<(), ()> {
         if self.program.methods.name(method) == crate::base::hooks::Hook::Next.method() {
-            // The generic `for`'s lazy step. It is admitted so a proto with the protocol prologue
-            // compiles, but a struct iterator, cursor or channel deopts here and the interpreter
-            // drives the rest of the loop.
+            // The generic `for`'s lazy step. A struct iterator or a cursor needs a frame of its own for
+            // `next`, so the interpreter makes the call and the loop body goes on compiled.
             self.plain_bail(ip);
             return Ok(());
         }
         // Inline a small pure body behind the site's per-implementor pid compare when the method
         // has at most four distinct eligible bodies and this is a plain `CallMethod`.
         if hook.is_none()
-            && let Some(implementors) = self.inline_implementors(method, argc)
+            && let Some(implementors) = inline_implementors(self.program, method, argc)
         {
             return self.lower_method_inline(method, argc, ic, ip, span, implementors);
         }
@@ -1713,28 +1825,6 @@ impl Lower<'_, '_> {
             .load(types::I64, MemFlagsData::trusted(), out, 0);
         self.vst.push(word);
         Ok(())
-    }
-
-    /// The static implementor set of `method` when every body is a small pure straight-line
-    /// function of the call's arguments: at most four distinct protos, each with `n_slots == arity`
-    /// (so the receiver and arguments are the whole slot file) and an eligible op set. Each pid is
-    /// paired with its terminal `Return` index (`inline_body_end`), so the arm loop never re-checks
-    /// eligibility. `None` means the site keeps the generic helper path.
-    fn inline_implementors(
-        &self,
-        method: crate::base::method_table::MethodId,
-        argc: usize,
-    ) -> Option<Vec<(ProtoId, usize)>> {
-        let pids = self.program.methods.implementors(method)?;
-        if pids.len() > METHOD_WAYS {
-            return None;
-        }
-        let argc_total = argc + 1;
-        pids.iter()
-            .map(|&pid| {
-                inline_body_end(&self.program.protos[pid], argc_total).map(|end| (pid, end))
-            })
-            .collect()
     }
 
     /// Inline each implementor's body into the caller behind a runtime pid compare. The dispatch
@@ -1918,9 +2008,24 @@ impl Lower<'_, '_> {
     /// `vm.stack`, so `guard` can restore a popped word or a pending SSA value exactly.
     fn lower_word_helper(&mut self, helper: FuncId, ip: usize) -> Result<(), ()> {
         let word = self.pop();
+        self.lower_out_helper(helper, &[word], ip);
+        Ok(())
+    }
+
+    /// Call `(vm, args…, out) -> status` and push the `Value` word it wrote; a non-`OK` status deopts
+    /// at `ip`. The helper never touches `vm.stack`.
+    fn lower_out_helper(
+        &mut self,
+        helper: FuncId,
+        args: &[cranelift_codegen::ir::Value],
+        ip: usize,
+    ) {
         let f = declare(self.module, self.bcx, helper);
         let out = self.out_slot();
-        let call = self.bcx.ins().call(f, &[self.vm, word, out]);
+        let mut all = vec![self.vm];
+        all.extend_from_slice(args);
+        all.push(out);
+        let call = self.bcx.ins().call(f, &all);
         let status = self.bcx.inst_results(call)[0];
         let bad = self
             .bcx
@@ -1932,7 +2037,37 @@ impl Lower<'_, '_> {
             .ins()
             .load(types::I64, MemFlagsData::trusted(), out, 0);
         self.vst.push(word);
-        Ok(())
+    }
+
+    /// `==` (`negate`: `!=`). Two inline ints compare natively; any other pair asks `host_eq`, which
+    /// answers when no `eq` hook can run and else deopts at `ip` before one does.
+    fn lower_eq(&mut self, negate: bool, ip: usize) {
+        let r = self.pop();
+        let l = self.pop();
+        let (rv, br) = int_of(self.bcx, r);
+        let (lv, bl) = int_of(self.bcx, l);
+        let not_ints = self.bcx.ins().bor(bl, br);
+        let ints = self.bcx.create_block();
+        let other = self.bcx.create_block();
+        let join = self.bcx.create_block();
+        self.bcx.append_block_param(join, types::I64);
+        self.bcx.ins().brif(not_ints, other, &[], ints, &[]);
+        self.bcx.switch_to_block(ints);
+        let cc = if negate {
+            IntCC::NotEqual
+        } else {
+            IntCC::Equal
+        };
+        let cmp = self.bcx.ins().icmp(cc, lv, rv);
+        let word = self.bool_word(cmp);
+        self.bcx.ins().jump(join, &[barg(word)]);
+        self.bcx.switch_to_block(other);
+        let negate = self.bcx.ins().iconst(types::I64, negate as i64);
+        self.lower_out_helper(self.helpers.eq, &[l, r, negate], ip);
+        let word = self.vst.pop().expect("lower_out_helper pushed a word");
+        self.bcx.ins().jump(join, &[barg(word)]);
+        self.bcx.switch_to_block(join);
+        self.vst.push(self.bcx.block_params(join)[0]);
     }
 
     /// Split a helper's status when the op's entry stack is already materialised on `vm.stack`:
@@ -1979,17 +2114,7 @@ impl Lower<'_, '_> {
             self.guard(bad, ip);
         } else {
             let word = *self.vst.last().expect("the stack is not empty");
-            let is_true =
-                self.bcx
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, word, Value::bool(true).to_bits() as i64);
-            let is_false =
-                self.bcx
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, word, Value::bool(false).to_bits() as i64);
-            let ok = self.bcx.ins().bor(is_true, is_false);
-            // `bnot` would leave `0xFE` for "true" and still read as a failing flag.
-            let bad = self.bcx.ins().icmp_imm_s(IntCC::Equal, ok, 0);
+            let (_, bad) = self.bool_tests(word);
             self.guard(bad, ip);
         }
         Ok(())
@@ -2068,198 +2193,22 @@ fn int_bin(
     (value, bad)
 }
 
-/// The reachable instruction indices from 0, or `None` when the shape is not eligible: an
-/// out-of-range jump target, a backward `JumpIfFalse`, an unreachable fall-off, or an empty body. A
-/// backward `Jump` is a loop back-edge; its edge is lowered to a safepoint (`back_edge_poll`). The
-/// compiler patches every `JumpIfFalse` forward (loops branch with a backward `Jump`), so a backward
-/// one is a shape no lowering needs to survive — its `YIELD` resume would land on the false target
-/// with the condition already popped.
-fn reachable_ips(proto: &crate::base::op::Proto) -> Option<HashSet<usize>> {
-    if proto.is_generator || proto.code.is_empty() {
-        return None;
-    }
-    let code = &proto.code;
-    let mut seen = HashSet::new();
-    let mut work = vec![0usize];
-    while let Some(ip) = work.pop() {
-        if ip >= code.len() {
-            return None;
-        }
-        if !seen.insert(ip) {
-            continue;
-        }
-        if matches!(&code[ip], Op::Return) {
-            continue;
-        }
-        if let Op::Jump(t) = &code[ip] {
-            if *t >= code.len() {
-                return None;
-            }
-            work.push(*t);
-        } else if let Op::JumpIfFalse(t) = &code[ip] {
-            if *t >= code.len() || *t <= ip {
-                return None;
-            }
-            work.push(*t);
-            work.push(ip + 1);
-        } else {
-            work.push(ip + 1);
-        }
-    }
-    Some(seen)
-}
-
-/// The index of `proto`'s terminal `Return` when `proto` is a small pure straight-line body this
-/// JIT can inline into a caller, else `None`. The body's slots are exactly the receiver and
-/// arguments (`n_slots == arity == argc_total`), its reachable body is at most eight ops through
-/// the first `Return` (a method proto may carry unreachable panic ops after it), and every op is a
-/// literal, a parameter read, a field read or an int stack binop/compare. A depth simulation from 0
-/// proves every op has its operands and the terminal `Return` leaves exactly one value.
-fn inline_body_end(proto: &crate::base::op::Proto, argc_total: usize) -> Option<usize> {
-    if proto.is_generator || proto.n_slots != proto.arity || proto.arity != argc_total {
-        return None;
-    }
-    let end = proto.code.iter().position(|op| matches!(op, Op::Return))?;
-    // The cap counts the body through its `Return`; dead ops after it are not part of the body.
-    if end + 1 > 8 {
-        return None;
-    }
-    let mut depth: i64 = 0;
-    for op in &proto.code[..=end] {
-        if let Op::ConstInt(n) = op {
-            if !(Value::INT_MIN_INLINE..=Value::INT_MAX_INLINE).contains(n) {
-                return None;
-            }
-            depth += 1;
-            continue;
-        }
-        if let Op::GetLocal(slot) = op {
-            if *slot >= proto.arity {
-                return None;
-            }
-            depth += 1;
-            continue;
-        }
-        if matches!(op, Op::GetField { .. }) {
-            if depth < 1 {
-                return None;
-            }
-            continue;
-        }
-        if matches!(
-            op,
-            Op::Add
-                | Op::Sub
-                | Op::Mul
-                | Op::Div
-                | Op::Mod
-                | Op::Lt
-                | Op::LtEq
-                | Op::Gt
-                | Op::GtEq
-                | Op::Eq
-                | Op::NotEq
-        ) {
-            if depth < 2 {
-                return None;
-            }
-            depth -= 1;
-            continue;
-        }
-        if matches!(op, Op::Return) {
-            if depth != 1 {
-                return None;
-            }
-            continue;
-        }
-        // Any op outside the set (a call, a jump, a store, a print, a heap write, …) refuses.
-        return None;
-    }
-    Some(end)
-}
-
-/// The one op set the spike lowers. Everything else (mutation of globals, hooks, containers,
-/// floats, builtins) is a deterministic refusal.
-fn op_supported(op: &Op) -> bool {
-    use crate::base::op::BinKind;
-    matches!(
-        op,
-        Op::ConstInt(_)
-            | Op::ConstStr(_)
-            | Op::True
-            | Op::False
-            | Op::Nil
-            | Op::Pop
-            | Op::GetLocal(_)
-            | Op::SetLocal(_)
-            | Op::IncLocal { .. }
-            | Op::Add
-            | Op::Sub
-            | Op::Mul
-            | Op::Div
-            | Op::Mod
-            | Op::Lt
-            | Op::LtEq
-            | Op::Gt
-            | Op::GtEq
-            | Op::Eq
-            | Op::NotEq
-            | Op::AsBool
-            | Op::Jump(_)
-            | Op::JumpIfFalse(_)
-            | Op::GetGlobalSlot(_)
-            | Op::NewStruct(..)
-            | Op::NewList(_)
-            | Op::NewMap(_)
-            | Op::GetField { .. }
-            | Op::SetField { .. }
-            | Op::SetIndex
-            | Op::Call(_)
-            | Op::CallProto { .. }
-            | Op::CallPrint(_)
-            | Op::Return
-            | Op::IterableToCursor
-            | Op::IsChannel
-            | Op::HasNextHook
-            | Op::IsGenerator
-            | Op::IsCursor
-            | Op::ListClone
-            | Op::ArrLen
-            | Op::GetIndex
-            | Op::ChanRecvOrClosed
-            | Op::EnsureEnum(_)
-            | Op::MatchArm { .. }
-            | Op::MatchNoArm(_)
-            | Op::ToStr
-            | Op::BuildStr(_)
-    ) || matches!(
-        op,
-        Op::BinLocalConst { kind, .. } | Op::BinLocalLocal { kind, .. }
-            if matches!(
-                kind,
-                BinKind::Add
-                    | BinKind::Sub
-                    | BinKind::Mul
-                    | BinKind::Div
-                    | BinKind::Mod
-                    | BinKind::Lt
-                    | BinKind::LtEq
-                    | BinKind::Gt
-                    | BinKind::GtEq
-            )
-    ) || matches!(op, Op::CallMethod { .. } | Op::CallHook { .. })
-}
-
 impl Vm {
     /// The interpreter dispatch loop's per-op collection check (`gc_stress || should_collect()`),
     /// for a compiled call or return safepoint. `gc_poll` (the stop handshake) is the caller's.
-    /// `--max-heap`'s over-cap check stays at the back-edge poll (ABI §8.3 item 8).
-    pub(super) fn jit_gc_check(&mut self) -> bool {
+    /// `--max-heap`'s over-cap check waits for [`Vm::jit_over_cap`] (ABI §8.3 item 8).
+    pub(super) fn jit_gc_check(&mut self) {
         if self.gc_stress || self.heap.should_collect() {
             self.gc_collect();
-            return true;
+            self.jit_collected = true;
         }
-        false
+    }
+
+    /// The `--max-heap` abort, when a collection in compiled code since the last check found the live
+    /// heap over the cap. A helper cannot unwind, so the next back-edge or exit asks here.
+    fn jit_over_cap(&mut self, span: Span) -> Option<RuntimeError> {
+        (mem::take(&mut self.jit_collected) && self.heap.over_cap())
+            .then(|| self.quiesce.over_memory_trip(self.heap.mem_cap(), span))
     }
 
     /// The interpreter's loop back-edge checkpoint for compiled code. Mirrors
@@ -2287,8 +2236,9 @@ impl Vm {
             return HALT;
         }
         self.gc_poll();
-        if self.jit_gc_check() && self.heap.over_cap() {
-            self.jit_halt = Some(self.quiesce.over_memory_trip(self.heap.mem_cap(), span));
+        self.jit_gc_check();
+        if let Some(e) = self.jit_over_cap(span) {
+            self.jit_halt = Some(e);
             return HALT;
         }
         if self.mn.is_some() {
@@ -2348,10 +2298,9 @@ impl Vm {
             return Ok(false);
         }
         if self.jit.is_none() {
-            let shared = Arc::clone(
-                self.jit_shared
-                    .get_or_insert_with(|| Arc::new(SharedJit::new(Arc::clone(&self.program)))),
-            );
+            let shared = Arc::clone(self.jit_shared.get_or_insert_with(|| {
+                Arc::new(SharedJit::new(Arc::clone(&self.program), hot_from_env()))
+            }));
             self.jit = Some(Jit::new(shared));
         }
         let Some(ptr) = self.jit.as_mut().and_then(|j| j.entry(pid)) else {
@@ -2404,14 +2353,11 @@ impl Vm {
             {
                 let ci = self.frames.len() - 1;
                 let cip = caller.ip;
-                self.jit_reenter = Some((ci, cip));
+                self.frames[ci].jit_resume = cip;
             }
-            match r {
-                Ok(()) => Ok(true),
-                Err(e) => match self.on_step_fault(base_level, e) {
-                    Ok(()) => Ok(true),
-                    Err(e) => Err(e),
-                },
+            match r.err().or_else(|| self.jit_over_cap(Span::default())) {
+                None => Ok(true),
+                Some(e) => self.on_step_fault(base_level, e).map(|()| true),
             }
         } else if status == HALT {
             let e = self
@@ -2427,7 +2373,7 @@ impl Vm {
             // marker re-enters the compiled loop at its header when the fiber next runs.
             let ip = self.jit_resume_ip;
             self.frames[fi].ip = ip;
-            self.jit_reenter = Some((fi, ip));
+            self.frames[fi].jit_resume = ip;
             Ok(true)
         } else if status == CALL_YIELD {
             // Materialized frames land above this frame in call order (deepest last, on top).
@@ -2460,21 +2406,41 @@ impl Vm {
             // already on the operand stack. `entry_ip > 0` in the `OK` arm then resumes each
             // caller past its call as its callee returns.
             let tip = self.frames[top].ip;
-            self.jit_reenter = Some((top, tip));
+            self.frames[top].jit_resume = tip;
             self.cur_base = self.frames[top].base;
             Ok(true)
         } else {
-            // A deopt: the compiled code already put the operand stack back at this op's entry,
+            // A deopt or a planned exit: the compiled code already put the operand stack back at this op's entry,
             // so the interpreter runs exactly this instruction. Slots keep their values.
-            self.jit_bails
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let ip = if status >= BAIL_BASE {
                 (status - BAIL_BASE) as usize
             } else {
                 entry_ip
             };
             self.frames[fi].ip = ip;
-            Ok(false)
+            let op = &self.program.protos[pid].code[ip];
+            // The module body is not counted: it runs once, and its call of a printing function exits
+            // by design.
+            if !matches!(op_class(op), OpClass::Interpreted)
+                && !matches!(op, Op::Return)
+                && !self.frames[fi].is_toplevel
+            {
+                #[cfg(test)]
+                if let Some(shared) = &self.jit_shared {
+                    shared.heat.bails[pid].fetch_add(1, Ordering::Relaxed);
+                }
+                self.jit_bails
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            // The next compiled block after this op, if it runs to its end.
+            self.frames[fi].jit_resume = self
+                .jit
+                .as_ref()
+                .map_or(NO_RESUME, |jit| jit.resume_at(pid, ip + 1));
+            match self.jit_over_cap(Span::default()) {
+                None => Ok(false),
+                Some(e) => self.on_step_fault(base_level, e).map(|()| true),
+            }
         }
     }
 }

@@ -646,6 +646,136 @@ pub enum Op {
     NewAtomicInt,
 }
 
+impl Op {
+    /// Every absolute jump target of this op, `WaitPoll`'s arms included. The next instruction is not
+    /// one. The peephole pass and the JIT read the control flow from here.
+    pub fn jump_targets(&self, mut visit: impl FnMut(usize)) {
+        match self {
+            Op::Jump(t)
+            | Op::JumpIfFalse(t)
+            | Op::JumpIfFalseKeep(t)
+            | Op::JumpIfTrueKeep(t)
+            | Op::PushHandler(t)
+            // The other `usize`/`u32` fields of these two are SLOT indices.
+            | Op::MatchArm { next: t, .. }
+            | Op::JumpIfProvided(_, t) => visit(*t),
+            Op::WaitPoll(meta) => {
+                for &t in meta.arm_targets.iter().chain(&meta.else_target) {
+                    visit(t);
+                }
+            }
+            Op::ConstInt(_)
+            | Op::ConstFloat(_)
+            | Op::ConstStr(_)
+            | Op::ConstBytes(_)
+            | Op::True
+            | Op::False
+            | Op::Nil
+            | Op::Pop
+            | Op::Assert { .. }
+            | Op::LoadBuiltin(_)
+            | Op::GetLocal(_)
+            | Op::SetLocal(_)
+            | Op::GetGlobalSlot(_)
+            | Op::DefineGlobalSlot(_)
+            | Op::SetGlobalSlot(_)
+            | Op::GetCaptured(_)
+            | Op::Add
+            | Op::Sub
+            | Op::Mul
+            | Op::Div
+            | Op::Mod
+            | Op::Neg
+            | Op::Not
+            | Op::Lt
+            | Op::LtEq
+            | Op::Gt
+            | Op::GtEq
+            | Op::Eq
+            | Op::NotEq
+            | Op::BitAnd
+            | Op::BitOr
+            | Op::BitXor
+            | Op::Shl
+            | Op::Shr
+            | Op::Contains
+            | Op::AsBool
+            | Op::AsInt
+            | Op::BinLocalLocal { .. }
+            | Op::BinLocalConst { .. }
+            | Op::IncLocal { .. }
+            | Op::PopHandler
+            | Op::Call(_)
+            | Op::CallProto { .. }
+            | Op::CallMethod { .. }
+            | Op::CallHook { .. }
+            | Op::CallStatic { .. }
+            | Op::CallStaticDyn { .. }
+            | Op::CallBuiltin(..)
+            | Op::CallNativeStatic(..)
+            | Op::CallPrint(_)
+            | Op::CallPrintSep { .. }
+            | Op::Return
+            | Op::Yield
+            | Op::DeferCall(_)
+            | Op::DeferMethod(..)
+            | Op::EnterDeferScope
+            | Op::LeaveDeferScope
+            | Op::DrainHandlerDefers
+            | Op::Drain(_)
+            | Op::Try
+            | Op::JsonDecode(_)
+            | Op::Json(_)
+            | Op::ErrorOrigin
+            | Op::NewList(_)
+            | Op::NewTuple(_)
+            | Op::NewMap(_)
+            | Op::NewSet(_)
+            | Op::NewStruct(..)
+            | Op::NewCell
+            | Op::CellLoad
+            | Op::CellStore
+            | Op::NewEnum { .. }
+            | Op::MakeFunc(_)
+            | Op::MakeFuncIn(_)
+            | Op::MakeMethodFunc { .. }
+            | Op::MakeCffi(_)
+            | Op::MakeClosure(..)
+            | Op::GetField { .. }
+            | Op::GetIndex
+            | Op::SliceRange
+            | Op::SetField { .. }
+            | Op::SetIndex
+            | Op::Dup
+            | Op::Dup2
+            | Op::ToStr
+            | Op::ToStrFmt(_)
+            | Op::BuildStr(_)
+            | Op::ListClone
+            | Op::ArrLen
+            | Op::HasNextHook
+            | Op::IsGenerator
+            | Op::IsCursor
+            | Op::IterableToCursor
+            | Op::IsChannel
+            | Op::ChanRecvOrClosed
+            | Op::EnsureEnum(_)
+            | Op::MatchNoArm(_)
+            | Op::EnterNursery
+            | Op::JoinNursery
+            | Op::ReclaimNursery
+            | Op::SpawnCall(..)
+            | Op::SpawnRecv(..)
+            | Op::SpawnBlock(..)
+            | Op::NewChannel(_)
+            | Op::NewShared
+            | Op::NewRwShared
+            | Op::NewAtomic
+            | Op::NewAtomicInt => {}
+        }
+    }
+}
+
 /// Static layout for an [`Op::WaitPoll`]: the arm count `n`, each arm's body target ip (the
 /// bind/assign/discard prologue for recv, or the bare body for send), the optional `else` block
 /// target, and `is_send` per arm. A recv arm leaves ONE handle on the stack (the channel); a SEND arm

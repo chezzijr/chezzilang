@@ -5,12 +5,18 @@ use super::*;
 
 /// A `Jit` over its own shared state: a compile-only test does not need a run's `Vm`.
 fn standalone(program: &Arc<Program>) -> Jit {
-    Jit::new(Arc::new(SharedJit::new(Arc::clone(program))))
+    Jit::new(Arc::new(SharedJit::new(Arc::clone(program), 0)))
 }
 
 fn run_vm(src: &str, jit: bool) -> Vm {
-    let program = crate::compiler::compile_source(src).expect("compiles");
-    let mut vm = Vm::new(Arc::new(program));
+    run_vm_at(src, jit, 0)
+}
+
+/// [`run_vm`] at a given heat threshold (`0` compiles on the first entry).
+fn run_vm_at(src: &str, jit: bool, hot: u32) -> Vm {
+    let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
+    let mut vm = Vm::new(Arc::clone(&program));
+    vm.jit_shared = Some(Arc::new(SharedJit::new(program, hot)));
     // The `jit` feature turns the engine on; this test needs the interpreter too, so it flips
     // the one bit directly (a child module of `vm` may read its private field).
     vm.jit_enabled = jit;
@@ -200,6 +206,50 @@ fn every_lowered_op_family_compiles_and_matches() {
             "cross-proto call",
             "fn inc(a: int) -> int {\n    return a + 1\n}\nfn op() -> int {\n    return inc(41)\n}\nprint(op())\n",
         ),
+        (
+            "as_int/range for",
+            "fn op(n: int) -> int {\n    t := 0\n    for i in 0..n {\n        t += i\n    }\n    return t\n}\nprint(op(9))\n",
+        ),
+        (
+            "not",
+            "fn op(a: bool) -> bool {\n    return not a\n}\nprint(op(true))\nprint(op(false))\n",
+        ),
+        (
+            "neg",
+            "fn op(a: int) -> int {\n    return -a\n}\nprint(op(7))\nprint(op(-7))\nprint(op(0))\n",
+        ),
+        (
+            "bit and/or/xor",
+            "fn op(a: int, b: int) -> int {\n    return (a & b) * 10000 + (a | b) * 100 + (a ^ b)\n}\nprint(op(12, 10))\nprint(op(-12, 10))\n",
+        ),
+        (
+            "shr",
+            "fn op(a: int, b: int) -> int {\n    return a >> b\n}\nprint(op(1000, 3))\nprint(op(-1000, 3))\nprint(op(-1, 63))\n",
+        ),
+        (
+            "and/or",
+            "fn op(a: int, b: int) -> bool {\n    return (a > 0 and b > 0) or a == b\n}\nprint(op(1, 1))\nprint(op(1, -1))\nprint(op(-1, -1))\nprint(op(-1, 1))\n",
+        ),
+        (
+            "dup2 (item +=)",
+            "fn op(xs: List[int]) -> int {\n    xs[1] += 5\n    xs[0] -= 1\n    return xs[0] * 100 + xs[1]\n}\nfn main() {\n    print(op([1, 2]))\n}\n_m := {1: 2}\nmain()\n",
+        ),
+        (
+            "dup (field +=)",
+            "struct C {\n    a: int\n}\nfn op(c: C) -> int {\n    c.a += 5\n    return c.a\n}\n_m := {1: 2}\nprint(op(C(3)))\n",
+        ),
+        (
+            "global write",
+            "g := 1\nfn op(n: int) -> int {\n    i := 0\n    while i < n {\n        g += i\n        i += 1\n    }\n    return g\n}\n_m := {1: 2}\nprint(op(5))\nprint(g)\n",
+        ),
+        (
+            "const float",
+            "fn op(a: int) -> float {\n    if a > 0 {\n        return 1.5\n    }\n    return -2.25\n}\nprint(op(1))\nprint(op(0))\n",
+        ),
+        (
+            "eq on str/bool/None/float",
+            "fn op(a: str, b: bool, c: int?, e: int?, d: float) -> int {\n    n := 0\n    if a == \"x\" {\n        n += 1\n    }\n    if b != true {\n        n += 10\n    }\n    if c == e {\n        n += 100\n    }\n    if d == 0.5 {\n        n += 1000\n    }\n    return n\n}\nprint(op(\"x\", false, None, None, 0.5))\nprint(op(\"y\", true, 3, None, 0.25))\n",
+        ),
     ] {
         let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
         let pid = program
@@ -212,8 +262,14 @@ fn every_lowered_op_family_compiles_and_matches() {
         let (interpreted, _, _) = run(src, false);
         let (compiled, runs, bails) = run(src, true);
         assert!(runs > 0, "{family}: compiled code never ran");
-        // `op` prints in this one: its caller deopts before the direct call by design.
-        if family != "call_print/pop" {
+        // `op` prints or writes the heap in these: its caller deopts before the direct call by design.
+        let not_direct = [
+            "call_print/pop",
+            "dup2 (item +=)",
+            "dup (field +=)",
+            "global write",
+        ];
+        if !not_direct.contains(&family) {
             assert_eq!(bails, 0, "{family}: a deopt; the compiled body must run");
         }
         assert_eq!(compiled, interpreted, "{family}: output differs");
@@ -446,9 +502,8 @@ fn fib(n: int) -> int {
     return fib(n - 1) + fib(n - 2)
 }
 
-fn uses_set() -> int {
-    s := {1, 2}
-    return s.len()
+fn generates() -> Iterator[int] {
+    yield 1
 }
 
 print(fib(10))
@@ -462,8 +517,8 @@ print(fib(10))
     let ineligible = program
         .protos
         .iter()
-        .position(|p| p.name == "uses_set")
-        .expect("set proto");
+        .position(|p| p.name == "generates")
+        .expect("generator proto");
     let root = Vm::new(Arc::clone(&program));
     let shared = Arc::clone(
         root.jit_shared
@@ -487,7 +542,7 @@ print(fib(10))
         first, second,
         "the second JIT compiled its own copy instead of sharing the run's entry"
     );
-    assert!(a.entry(ineligible).is_none(), "a set op refuses");
+    assert!(a.entry(ineligible).is_none(), "a generator refuses");
     assert!(
         b.entry(ineligible).is_none(),
         "the shared refusal is reused"
@@ -519,7 +574,7 @@ print(fib(10))
         .iter()
         .position(|p| p.name == "fib")
         .expect("fib proto");
-    let shared = Arc::new(SharedJit::new(Arc::clone(&program)));
+    let shared = Arc::new(SharedJit::new(Arc::clone(&program), 0));
     let a = Jit::new(Arc::clone(&shared));
     let b = Jit::new(Arc::clone(&shared));
     let (first, second) = std::thread::scope(|s| {
@@ -817,7 +872,7 @@ main()
 }
 
 /// Task 4 — a `!=` body inlines: `NotEq` is admitted by `inline_body_end` and, since Task 4, by
-/// `op_supported` too, so the standalone compile the dispatch cache needs succeeds. Before that
+/// `op_class` too, so the standalone compile the dispatch cache needs succeeds. Before that
 /// every call deopted at dispatch (counter 0). Now the loop never deopts and matches the
 /// interpreter.
 #[test]
@@ -1418,7 +1473,7 @@ print(\"done\")
 }
 
 /// A loop longer than the reduction budget is compiled, yielded, and re-entered at its header
-/// (`YIELD` → `jit_reenter`), then returns through compiled code.
+/// (`YIELD` → `CallFrame::jit_resume`), then returns through compiled code.
 #[test]
 fn a_loop_past_the_reduction_budget_still_returns_compiled() {
     let src = "\
@@ -1635,16 +1690,19 @@ _t := ex.submit(fn(_): flip(flag))
 print(spin(flag, 0) < 20000000)
 ";
     let (interpreted, _, _) = run_one(src, false);
-    let (compiled, _, bails) = run_one(src, true);
-    assert_eq!(String::from_utf8(compiled.clone()).unwrap(), "true\n");
-    // The executor's own machinery protos may deopt once each; the spin chain itself never
-    // deopts — `spin`'s zero-bail pin is
-    // `a_spent_budget_yields_and_reenters_the_call_chain` above.
-    assert!(
-        bails <= 2,
-        "the spinning recursion deopted {bails} times; it must yield in place"
+    let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
+    let mut vm = Vm::new(Arc::clone(&program));
+    vm.run_one_worker().expect("runs");
+    assert_eq!(String::from_utf8(vm.out.clone()).unwrap(), "true\n");
+    // The executor's own protos may deopt; the spin chain never does.
+    let spin = program.protos.iter().position(|p| p.name == "spin");
+    let shared = vm.jit_shared.as_ref().expect("the run's JIT table");
+    let bails = shared.heat.bails[spin.expect("spin proto")].load(Ordering::Relaxed);
+    assert_eq!(
+        bails, 0,
+        "the spinning recursion deopted; it must yield in place"
     );
-    assert_eq!(compiled, interpreted);
+    assert_eq!(vm.out, interpreted);
 }
 
 /// Task 4 — a bare module `fn` call lowers to `CallProto` (the proto id rides in the op, no callee
@@ -1755,4 +1813,589 @@ print(fib(25))
         bails == 0,
         "a static call deopted {bails} times (runs={runs}); it must yield and re-enter"
     );
+}
+
+/// The run's counters: compile attempts, compiled returns, deopts, interpreted back-edges.
+fn counters(vm: &Vm) -> (usize, usize, usize, usize) {
+    let shared = vm.jit_shared.as_ref().expect("the run's JIT table");
+    (
+        shared.scans.load(Ordering::Relaxed),
+        vm.jit_runs.load(Ordering::Relaxed),
+        vm.jit_bails.load(Ordering::Relaxed),
+        shared.heat.back_edges.load(Ordering::Relaxed),
+    )
+}
+
+/// A compile costs far more than a few interpreted calls, so a cold proto is not compiled.
+#[test]
+fn a_cold_proto_is_not_compiled() {
+    let src = "\
+fn f(a: int) -> int {
+    return a + 1
+}
+
+print(f(1))
+print(f(2))
+print(f(3))
+";
+    let vm = run_vm_at(src, true, 1000);
+    let (scans, runs, _, _) = counters(&vm);
+    assert_eq!((scans, runs), (0, 0), "a cold proto was compiled");
+    assert_eq!(String::from_utf8(vm.out).unwrap(), "2\n3\n4\n");
+}
+
+/// One deopt must not leave the rest of the loop interpreted: the next back-edge goes back in.
+#[test]
+fn a_loop_that_deopts_once_returns_to_compiled_code() {
+    let src = "\
+fn f(n: int) -> int {
+    t := 4611686018427387904
+    i := 0
+    while i < n {
+        if i == 0 {
+            t = 0
+        }
+        t += i
+        i += 1
+    }
+    return t
+}
+
+print(f(100000))
+";
+    let vm = run_vm(src, true);
+    let (_, runs, bails, back_edges) = counters(&vm);
+    assert!(runs >= 1, "the loop did not return through compiled code");
+    assert!((1..=2).contains(&bails), "{bails} deopts");
+    assert!(back_edges < 10, "{back_edges} back-edges ran interpreted");
+    assert_eq!(String::from_utf8(vm.out).unwrap(), "4999950000\n");
+}
+
+/// A function called once is hot when its loop is: the running loop moves to compiled code.
+#[test]
+fn a_single_call_with_a_long_loop_becomes_compiled() {
+    let src = "\
+fn main() {
+    t := 0
+    i := 0
+    while i < 100000 {
+        t += i
+        i += 1
+    }
+    print(t)
+}
+
+main()
+";
+    let vm = run_vm_at(src, true, 1000);
+    let (_, runs, _, back_edges) = counters(&vm);
+    assert!(runs >= 1, "the loop did not return through compiled code");
+    assert!(
+        (900..10_000).contains(&back_edges),
+        "{back_edges} back-edges ran interpreted; the threshold is 1000 per 8 ops"
+    );
+    assert_eq!(String::from_utf8(vm.out).unwrap(), "4999950000\n");
+}
+
+/// The ops of a plain loop body stay in compiled code: no deopt in 1000 steps.
+#[test]
+fn the_simple_ops_run_with_zero_bails() {
+    let src = "\
+g := 0
+
+struct C {
+    a: int
+}
+
+fn main() {
+    xs := [1, 2, 3]
+    c := C(0)
+    t := 0
+    for i in 0..1000 {
+        odd := i & 1 == 1
+        if odd and not (i > 900) {
+            xs[i % 3] += 1
+        }
+        if i < 10 or i > 990 {
+            c.a += i >> 1
+        }
+        g += i ^ 3
+        t += -i | 1
+    }
+    print(t, c.a, g, xs[0], xs[1], xs[2])
+}
+
+main()
+";
+    assert!(compiles(src, "main"), "main is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let vm = run_vm(src, true);
+    let (_, _, bails, back_edges) = counters(&vm);
+    // `main` prints, so a compiled module body may deopt at the call; the loop itself never does.
+    assert!(bails <= 1, "{bails} deopts");
+    assert_eq!(back_edges, 0, "the loop ran interpreted");
+    assert_eq!(vm.out, interpreted);
+}
+
+/// The edges of the simple ops: the interpreter's value or its exact fault.
+#[test]
+fn the_edges_of_the_simple_ops_match_the_interpreter() {
+    let shr = |n: &str| {
+        format!("fn op(a: int, b: int) -> int {{\n    return a >> b\n}}\nprint(op(-9, {n}))\n")
+    };
+    for src in [
+        // `-(-2^62)` leaves the inline range, and `-(-2^63)` overflows.
+        "fn op(a: int) -> int {\n    return -a\n}\nprint(op(-4611686018427387904))\n".to_string(),
+        "fn op(a: int) -> int {\n    return -a\n}\nprint(op(-9223372036854775807 - 1))\n".to_string(),
+        shr("-1"),
+        shr("63"),
+        shr("64"),
+        // A boxed int reaches the int guards.
+        "fn op(a: int) -> int {\n    return (a & 255) + (a >> 60)\n}\nprint(op(4611686018427387905))\n"
+            .to_string(),
+        "fn op(n: int) -> int {\n    t := 0\n    for i in n..n + 3 {\n        t += i % 7\n    }\n    return t\n}\nprint(op(4611686018427387904))\n"
+            .to_string(),
+    ] {
+        let run_at = |jit: bool| {
+            let program = crate::compiler::compile_source(&src).expect("compiles");
+            let mut vm = Vm::new(Arc::new(program));
+            vm.jit_enabled = jit;
+            let err = vm.run().err().map(|e| (e.message, e.span));
+            (vm.out, err)
+        };
+        assert_eq!(run_at(true), run_at(false), "{src}");
+        assert!(compiles(&src, "op"), "op is not compiled: {src}");
+    }
+}
+
+/// A struct `==` reaches user code: the compiled op deopts before the hook, so it runs once.
+#[test]
+fn a_printing_eq_hook_runs_once_per_compare() {
+    let src = "\
+struct P {
+    x: int
+
+    fn eq(self, o: P) -> bool {
+        print(\"eq\")
+        return self.x == o.x
+    }
+}
+
+fn op(a: P, b: P) -> bool {
+    return a == b
+}
+
+print(op(P(1), P(1)))
+print(op(P(1), P(2)))
+";
+    assert!(compiles(src, "op"), "op is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, _, _) = run(src, true);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "eq\ntrue\neq\nfalse\n"
+    );
+}
+
+/// A captured value is read from the frame's closure. A compiled caller never direct-calls such a
+/// body (it would have no frame): two closures of one proto must each read their own capture.
+#[test]
+fn a_closure_reads_its_own_capture() {
+    let src = "\
+fn adder(k: int) -> fn(int) -> int {
+    return fn(x: int): x + k
+}
+
+fn counter() -> fn() -> int {
+    n := 0
+    return fn() -> int {
+        n += 1
+        return n
+    }
+}
+
+fn use_both(f: fn(int) -> int, g: fn(int) -> int) -> int {
+    t := 0
+    i := 0
+    while i < 50 {
+        t += f(i) * 1000 + g(i)
+        i += 1
+    }
+    return t
+}
+
+print(use_both(adder(1), adder(500)))
+c := counter()
+d := counter()
+c()
+c()
+print(c(), d())
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, _, _) = run(src, true);
+    assert_eq!(compiled, interpreted);
+}
+
+/// A global written by a compiled loop is seen by the function the loop calls.
+#[test]
+fn a_global_written_in_a_loop_is_read_by_the_callee() {
+    let src = "\
+g := 0
+
+fn read() -> int {
+    return g * 2
+}
+
+fn op(n: int) -> int {
+    t := 0
+    i := 0
+    while i < n {
+        g = i
+        t += read()
+        i += 1
+    }
+    return t
+}
+
+print(op(100))
+print(g)
+";
+    assert!(compiles(src, "op"), "op is not compiled");
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, _, _) = run(src, true);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(String::from_utf8(compiled).unwrap(), "9900\n99\n");
+}
+
+/// Run on both engines, assert the same output, and return the compiled run's `Vm` and the output.
+fn both(src: &str) -> (Vm, Vec<u8>) {
+    // One `Vm` at a time: a root `Vm` holds its thread's GC token.
+    let (interpreted, _, _) = run(src, false);
+    let compiled = run_vm(src, true);
+    assert_eq!(
+        String::from_utf8_lossy(&compiled.out),
+        String::from_utf8_lossy(&interpreted),
+        "{src}"
+    );
+    (compiled, interpreted)
+}
+
+/// An op without a native lowering is run by the interpreter, and the loop goes on compiled.
+#[test]
+fn an_interpreted_op_does_not_stop_the_proto() {
+    let src = "\
+fn main() {
+    t := 0
+    i := 0
+    while i < 100000 {
+        _, step := (i, 1)
+        t += i
+        t += 1
+        i += step
+    }
+    print(t)
+}
+
+main()
+";
+    assert!(compiles(src, "main"), "main is not compiled");
+    let (vm, _) = both(src);
+    let (_, runs, bails, back_edges) = counters(&vm);
+    assert!(runs > 0, "main did not return through compiled code");
+    assert!(back_edges < 10, "{back_edges} back-edges ran interpreted");
+    assert!(bails < 10, "{bails} unplanned deopts");
+}
+
+/// Every op has a class, and only `Yield` keeps a proto out of compiled code.
+#[test]
+fn every_op_has_a_class_and_only_yield_refuses() {
+    for (family, src) in [
+        (
+            "tuple",
+            "fn op() -> int {\n    a, b := (1, 2)\n    return a + b\n}\nprint(op())\n",
+        ),
+        (
+            "set/contains",
+            "fn op() -> bool {\n    s := {1, 2}\n    return 2 in s\n}\nprint(op())\n",
+        ),
+        (
+            "shl",
+            "fn op(a: int) -> int {\n    return a << 3\n}\nprint(op(5))\n",
+        ),
+        (
+            "bytes",
+            "fn op() -> int {\n    return b\"ab\".len()\n}\nprint(op())\n",
+        ),
+        (
+            "slice",
+            "fn op(xs: List[int]) -> int {\n    return xs[1..].len()\n}\nprint(op([1, 2, 3]))\n",
+        ),
+        (
+            "format spec",
+            "fn op(a: int) -> str {\n    return \"{a:>5}\"\n}\nprint(op(5))\n",
+        ),
+        (
+            "builtin value",
+            "fn op() -> int {\n    f := ord\n    return f(\"a\")\n}\nprint(op())\n",
+        ),
+        (
+            "builtin call",
+            "fn op() -> int {\n    return ord(\"a\")\n}\nprint(op())\n",
+        ),
+        (
+            "print sep",
+            "fn op() {\n    print(1, 2, sep=\"-\")\n}\nop()\n",
+        ),
+        (
+            "enum/match",
+            "enum E {\n    A(int)\n    B\n}\nfn op(e: E) -> int {\n    match e {\n        E.A(n) {\n            return n\n        }\n        E.B {\n            return 0\n        }\n    }\n}\nprint(op(E.A(4)))\nprint(op(E.B))\n",
+        ),
+        (
+            "option/try",
+            "fn half(n: int) -> int? {\n    if n % 2 == 0 {\n        return ?(n / 2)\n    }\n    return None\n}\nfn op(n: int) -> int? {\n    h := half(n)?\n    return ?(h + 1)\n}\nprint(op(4))\nprint(op(5))\n",
+        ),
+        (
+            "default param",
+            "fn op(a: int, b: int = 7) -> int {\n    return a + b\n}\nprint(op(1))\nprint(op(1, 2))\n",
+        ),
+        (
+            "closure/cell",
+            "fn op() -> int {\n    n := 0\n    f := fn() -> int {\n        n += 1\n        return n\n    }\n    f()\n    return f() + n\n}\nprint(op())\n",
+        ),
+        (
+            "recover",
+            "fn op(a: int) -> int {\n    v := 0\n    r := recover {\n        v = 10 / a\n    }\n    match r {\n        ?_ {\n            return v\n        }\n        !_ {\n            return -1\n        }\n    }\n}\nprint(op(2))\nprint(op(0))\n",
+        ),
+        (
+            "defer",
+            "fn op() {\n    defer print(\"bye\")\n    print(\"hi\")\n}\nop()\n",
+        ),
+        (
+            "channel/spawn/wait",
+            "fn op() -> int {\n    ch: Channel[int] = Channel(1)\n    parallel {\n        spawn ch.send(3)\n    }\n    wait {\n        v := ch.recv() {\n            match v {\n                ?x {\n                    return x\n                }\n                !_ {\n                    return 0\n                }\n            }\n        }\n    }\n}\nprint(op())\n",
+        ),
+        (
+            "assert",
+            "fn op(a: int) -> int {\n    assert a > 0, \"neg\"\n    return a\n}\nprint(op(1))\n",
+        ),
+    ] {
+        assert!(compiles(src, "op"), "{family}: op is not compiled");
+        both(src);
+    }
+    let generator = "import Iterator from std.iter\nfn op() -> Iterator[int] {\n    yield 1\n    yield 2\n}\nfor x in op() {\n    print(x)\n}\n";
+    assert!(!compiles(generator, "op"), "a generator is refused");
+    both(generator);
+}
+
+/// A compiled return does not run `defer`s, so a body with one returns through the interpreter.
+#[test]
+fn a_defer_in_a_compiled_proto_runs_once() {
+    let src = "\
+fn work(n: int) -> int {
+    defer print(\"bye\", n)
+    t := 0
+    i := 0
+    while i < 50 {
+        t += i
+        i += 1
+    }
+    if n == 2 {
+        return -1
+    }
+    return t
+}
+
+fn main() {
+    i := 0
+    while i < 4 {
+        print(work(i))
+        i += 1
+    }
+}
+
+main()
+";
+    assert!(compiles(src, "work"), "work is not compiled");
+    let (_, out) = both(src);
+    assert_eq!(String::from_utf8(out).unwrap().matches("bye").count(), 4);
+}
+
+/// A fault under compiled code lands on the `recover` that encloses it, with the same message.
+#[test]
+fn a_recover_in_a_compiled_loop_catches_the_same_fault() {
+    let src = "\
+fn risky(n: int) -> int {
+    if n % 3 == 0 {
+        panic(\"three {n}\")
+    }
+    return 100 / (n % 5)
+}
+
+fn main() {
+    ok := 0
+    i := 1
+    while i < 40 {
+        r := recover {
+            ok += risky(i)
+        }
+        match r {
+            ?_ {
+                ok += 1
+            }
+            !e {
+                print(i, e)
+            }
+        }
+        i += 1
+    }
+    print(ok)
+}
+
+main()
+";
+    assert!(compiles(src, "main"), "main is not compiled");
+    both(src);
+}
+
+/// Each frame keeps its own resume point: two fibers that park in turn both go on in their loops.
+#[test]
+fn a_fiber_parked_on_a_channel_resumes_its_compiled_loop() {
+    let src = "\
+fn produce(ch: Channel[int], n: int) {
+    i := 0
+    while i < n {
+        ch.send(i)
+        i += 1
+    }
+    ch.close()
+}
+
+fn consume(ch: Channel[int]) -> int {
+    t := 0
+    for v in ch {
+        t += v
+        t += 1
+    }
+    return t
+}
+
+fn main() {
+    ch: Channel[int] = Channel(0)
+    parallel {
+        spawn produce(ch, 500)
+        print(consume(ch))
+    }
+}
+
+main()
+";
+    assert!(compiles(src, "produce"), "produce is not compiled");
+    assert!(compiles(src, "consume"), "consume is not compiled");
+    let (vm, out) = both(src);
+    assert_eq!(String::from_utf8(out).unwrap(), "125250\n");
+    let (_, _, _, back_edges) = counters(&vm);
+    assert!(back_edges < 20, "{back_edges} back-edges ran interpreted");
+}
+
+/// A `Return` out of a `parallel` block leaves its level through the interpreter.
+#[test]
+fn a_return_out_of_a_nursery_leaves_its_level() {
+    let src = "\
+fn op(n: int) -> int {
+    parallel {
+        spawn print(\"task\")
+        if n > 0 {
+            return n
+        }
+    }
+    return 0
+}
+
+print(op(0))
+print(op(0))
+";
+    assert!(compiles(src, "op"), "op is not compiled");
+    both(src);
+}
+
+/// The cost of a compile grows with the body, so its threshold does too: a long module body with one
+/// short loop stays interpreted.
+#[test]
+fn a_big_body_needs_more_heat() {
+    let mut src = String::new();
+    for i in 0..400 {
+        src += &format!("x{i} := {i} + 1\n");
+    }
+    src += "t := 0\ni := 0\nwhile i < 3000 {\n    t += i\n    i += 1\n}\nprint(t)\n";
+    let vm = run_vm_at(&src, true, 1000);
+    let (scans, _, _, back_edges) = counters(&vm);
+    assert_eq!(
+        (scans, back_edges),
+        (0, 3000),
+        "a big cold body was compiled"
+    );
+}
+
+/// A cancel that reaches compiled code can park the owner until a cancelled child's `defer` ends.
+/// The dispatch loop must stop there: one more op would run on the unwound stack.
+#[test]
+fn a_cancel_in_compiled_code_parks_the_owner() {
+    for body in [
+        "i := 0\n            while i < 40000000000 { i += 1 }",
+        "spin()",
+        "print(spin())",
+    ] {
+        let src = format!(
+            "\
+import std.time
+
+fn spin() -> int {{
+    i := 0
+    while i < 40000000000 {{ i += 1 }}
+    return i
+}}
+
+fn owner() {{
+    ready := Channel[int]()
+    never := Channel[int]()
+    r := recover {{
+        parallel {{
+            spawn {{
+                defer {{
+                    time.sleep_ms(100)
+                    print(\"child defer done\")
+                }}
+                ready.send(1)
+                _ := never.recv()
+            }}
+            spawn {{
+                _ := ready.recv()
+                panic(\"boom\")
+            }}
+            {body}
+        }}
+    }}
+    print(\"r={{r}}\")
+}}
+
+fn main() {{
+    parallel {{
+        spawn owner()
+    }}
+    print(\"main end\")
+}}
+
+main()
+"
+        );
+        assert!(compiles(&src, "owner"), "owner is not compiled");
+        assert!(compiles(&src, "spin"), "spin is not compiled");
+        let (_, out) = both(&src);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "child defer done\nr=!boom\nmain end\n",
+            "{body}"
+        );
+    }
 }

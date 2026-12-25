@@ -175,6 +175,70 @@ impl Vm {
         }
     }
 
+    /// The value a closure body reads at capture `slot` of the top frame.
+    pub(super) fn captured_value(&self, slot: u32, span: Span) -> Result<Value, RuntimeError> {
+        // Lever #3: hot path is a pure `captured[slot]` index — no string hash. The slot is
+        // always in range (one capture per snapshot entry, populated at MakeClosure), and a
+        // nested missing parent capture is stored as `Value::nil()` (byte-identical to the old
+        // `get(name) -> Some(Nil)`).
+        let frame = self.frames.last().unwrap();
+        let (clo, home) = (frame.closure, frame.home);
+        let v = clo.and_then(|h| match self.heap.get(h) {
+            Obj::Closure { captured, .. } => captured.try_get(slot as usize),
+            Obj::Str(_)
+            | Obj::Bytes(_)
+            | Obj::ByteArray(_)
+            | Obj::BigInt(_)
+            | Obj::FloatBox(_)
+            | Obj::Iter { .. }
+            | Obj::List(_)
+            | Obj::Tuple(_)
+            | Obj::Map(_)
+            | Obj::Set(_)
+            | Obj::Struct { .. }
+            | Obj::Enum { .. }
+            | Obj::Cell(_)
+            | Obj::Func { .. }
+            | Obj::Module(_)
+            | Obj::Native { .. }
+            | Obj::Builtin(_)
+            | Obj::Cffi(_)
+            | Obj::Ptr(_)
+            | Obj::Channel(_)
+            | Obj::Shared(_)
+            | Obj::RwShared(_)
+            | Obj::Atomic(_)
+            | Obj::AtomicInt(_)
+            | Obj::Socket(_)
+            | Obj::Udp(_)
+            | Obj::Listener(_)
+            | Obj::Writer(_)
+            | Obj::Reader(_)
+            | Obj::Child(_)
+            | Obj::Generator(_) => None,
+        });
+        match v {
+            Some(v) => Ok(v),
+            None => {
+                // Cold path: not a closure frame, or slot out of range. Recover the name
+                // from the proto's capture_names and fall back to a home global.
+                let proto = self.frames.last().unwrap().proto;
+                let name = self.program.protos[proto]
+                    .capture_names
+                    .get(slot as usize)
+                    .cloned();
+                let idx = name
+                    .as_deref()
+                    .and_then(|n| self.slot_index(home, n))
+                    .ok_or_else(|| {
+                        let label = name.clone().unwrap_or_else(|| format!("capture#{slot}"));
+                        self.err(format!("undefined name '{label}'"), span)
+                    })?;
+                self.read_slot(home, idx, span)
+            }
+        }
+    }
+
     /// Define (or overwrite) a global by name. M19 Phase 2b — if `name` already has a slot (the
     /// common case: the run driver pre-sized + indexed the module from `global_slots`, so imports
     /// and `DefineGlobalSlot` targets are already present) the value lands in that slot; otherwise

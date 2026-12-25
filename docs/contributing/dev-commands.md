@@ -78,9 +78,10 @@ UPDATE_EDITOR_ASSETS=1 cargo test --test editor_tmlanguage    # regenerate the V
 
 # Cranelift JIT (DEC-301; the `chezzi` crate's default engine since 2026-12-08).
 cargo build --release                # includes the JIT; `CHEZZI_JIT=0` runs the interpreter
+CHEZZI_JIT_HOT=0 chezzi run f.chz    # test switch: compile a proto on its first entry (default: when it is hot)
 cargo build --release --no-default-features   # the small interpreter-only binary (~17.6 MB)
 cargo test --no-default-features     # the interpreter-only suite (the parity gate compiles out)
-cargo run -- run fib.chz             # compile eligible protos; anything else falls back
+cargo run -- run fib.chz             # compiles hot code; the interpreter runs the ops without a lowering
 cargo test -p chezzi-vm --features jit --lib jit::tests  # fib parity, non-int bail, defer trampoline
 cargo test --features jit --test jit_parity  # both engines on tests/chz + the CPython corpus, default and T=2
 # ^ the root crate defaults `jit` on, so plain `cargo test` runs the parity gate too. The pipeline's

@@ -1,0 +1,46 @@
+# Chezzi: JIT benchmarks
+
+Measurements of the JIT's coverage and of its compile rule. The rules to measure are in
+[`benchmarks.md`](benchmarks.md#measurement-rules).
+
+## Everyday shapes (2026-12-25)
+
+Base `523c9293`, default release build (JIT on), CPython 3.14.7, user CPU ms from
+`perf stat -e task-clock:u`, median of 5 [min-max], base and branch interleaved in both orders, load average 5-9.
+
+| bench | base ms | now ms | speedup | CPython ms | now ÷ CPython |
+|---|---:|---:|---:|---:|---:|
+| `for_range` | 1373 [1336-1463] | 553 [552-648] | 2.5× | 459 | 1.2× |
+| `toplevel` | 2036 [2020-2086] | 588 [578-620] | 3.5× | 983 | 0.6× |
+| `str_scan` | 1251 [1183-1296] | 630 [587-640] | 2.0× | 97 | 6.5× |
+| `mixed_ops` | 919 [888-952] | 521 [481-711] | 1.8× | 242 | 2.2× |
+| `float` | 2161 [2139-2204] | 2191 [2165-2222] | 1.0× | 606 | 3.6× |
+
+A float is a heap box, so `float` deopts at each operation. A loop that calls a small float function ran
+6% slower than on the base (411 to 436 ms). The other 11 benches of the driver stay within 5% of the base
+(pinned cycles where the wall figures were noisier).
+
+## When a proto is compiled (2026-12-25)
+
+A compile costs millions of instructions, so a proto is compiled after 1000 entries plus loop back-edges
+(`DEFAULT_HOT`, `src/vm/jit_heat.rs`), times its length over 8 ops. Without the length factor a module body
+of 3000 lines with one 3000-step loop took 1410 ms; it takes 108 ms with it, and 106 ms with the JIT off.
+The table is from before that factor: one threshold for every proto. User CPU ms, median (5 runs above the line, 3 below), load average 6,
+one binary with `CHEZZI_JIT_HOT` set; "base" is `523c9293`, which compiled on the first entry.
+
+| program | base | JIT off | 200 | **1000** | 2000 | 5000 |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 functions, one call each | 114 | 39 | 36 | **36** | | 36 |
+| `empty` | 24 | 25 | 23 | **24** | | 25 |
+| `fib` | 194 | 510 | 203 | **196** | | 206 |
+| `loop` | 373 | 1847 | 359 | **373** | | 382 |
+| `poly_method` | 838 | 2992 | 823 | **838** | | 842 |
+| 100 functions, 500 calls each | | 56 | 113 | **63** | 57 | 53 |
+| 100 functions, 3000 calls each | | 164 | 130 | **159** | 172 | 212 |
+| 20 functions, 20k calls each | | 184 | 85 | **91** | 98 | 103 |
+| 100 functions, one 500-step loop each | | 43 | 114 | **50** | 44 | 44 |
+| 100 functions, one 3000-step loop each | | 73 | 113 | **138** | 153 | 77 |
+| 20 functions, one 20k-step loop each | | 78 | 55 | **55** | 55 | 65 |
+
+Over the last six rows 1000 runs the fewest instructions (2050 M; 200: 2286 M, 2000: 2282 M, 5000: 2510 M).
+Every threshold has a band just above it where a compile does not pay back: about 0.7 ms per function.

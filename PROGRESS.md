@@ -217,19 +217,22 @@ The bounded W25 sweep and the ABI freeze are done (DEC-301). The JIT is the CLI'
 plain `cargo build`/`cargo build --release` of the `chezzi` crate enables its `jit` feature, while
 `--no-default-features` builds the interpreter alone. `CHEZZI_JIT=0` still runs the interpreter on a
 default build. The interpreter remains the engine of record. The Cranelift JIT (`chezzi-vm`'s optional `jit` feature,
-owner approved 2026-12-05) compiles mutable locals, `ConstInt`/`Nil`/bools, `Add`/`Sub`/`Mul`/
-`Div`/`Mod`, the ordered compares and int `Eq`, `AsBool`, forward/backward jumps (a back-edge runs
-the interpreter's checkpoint), `GetGlobalSlot`, `NewStruct`/`NewList`/`NewMap`/`GetField`/`SetField`/
+owner approved 2026-12-05) compiles mutable locals, int/float/`Nil`/bool constants, `Add`/`Sub`/`Mul`/
+`Div`/`Mod`, `Neg`/`Not`, the bit ops but `Shl`, the ordered compares, `Eq`/`NotEq` without a hook,
+`AsBool`/`AsInt`, `Dup`/`Dup2`, forward/backward and `and`/`or` jumps (a back-edge runs
+the interpreter's checkpoint), global reads and writes, captured reads, `NewStruct`/`NewList`/`NewMap`/`GetField`/`SetField`/
 `SetIndex` (helper arms that call the interpreter's one implementation; a map literal sets no heap
 effect, so a pure map-building proto stays direct-callable), any `CallMethod`/`CallHook`
 site (a user or protocol-dispatched method direct-called when print-free and heap-pure, a narrow
 builtin seam, everything else deopts before it runs), `Call` to any eligible proto (through a
 per-site resolved-callee cache), `CallPrint`/`Pop`
-and `Return`; anything else is refused. A **deopt** resumes at the failing op with its exact entry stack
-(no restart, no replayed side effect), and a reduction yield re-enters a compiled loop at its header.
+and `Return`. The interpreter runs any other op and the frame then goes back into compiled code
+(2026-12-25); only a generator is refused. A **deopt** resumes at the failing op with its exact entry stack
+(no restart, no replayed side effect), and a compiled loop is re-entered at its header after a deopt or a reduction yield. A proto is compiled
+only when it is hot (entries plus loop back-edges, 2026-12-25).
 A **direct call** carries the callee's home module, restores its argument words when the callee
-deopts, and never runs a callee that prints or mutates reachable heap (a field write, a lowered method
-call; the interpreter performs that call in
+deopts, and never runs a callee that prints or mutates reachable heap (a field or global write, a lowered method
+call) or needs its own frame (`needs_frame`; the interpreter performs that call in
 its own frame, so no output and no heap write replays); a nested loop back-edge whose reduction
 budget is spent yields the chain in place (frame parked at the loop header), like a spent call charge.
 The parity gate (`tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at

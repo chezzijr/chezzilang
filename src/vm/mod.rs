@@ -15,7 +15,11 @@ mod heap_slab;
 #[cfg(feature = "jit")]
 mod jit;
 #[cfg(feature = "jit")]
+mod jit_heat;
+#[cfg(feature = "jit")]
 mod jit_host;
+#[cfg(feature = "jit")]
+mod jit_ops;
 mod map_data;
 mod module_data;
 mod module_table;
@@ -641,6 +645,9 @@ pub fn deadlock_count() -> usize {
     DEADLOCKS.load(Ordering::Relaxed)
 }
 
+/// [`CallFrame::jit_resume`] of a frame with no compiled entry waiting. No proto has this `ip`.
+const NO_RESUME: usize = usize::MAX;
+
 /// One activation record.
 // `Clone` is only used to snapshot a generator's suspended frames (experimental); the hot call
 // paths never clone a frame.
@@ -664,6 +671,13 @@ struct CallFrame {
     /// its back-edge: `poly_method_compiles_with_zero_bails`).
     #[cfg_attr(not(feature = "jit"), allow(dead_code))]
     yield_parked: bool,
+    /// The `ip` at which this frame may go back into compiled code ([`NO_RESUME`]: none): the header
+    /// of a loop whose proto is compiled, or the op a yield parked the frame at. The dispatcher
+    /// enters there when the frame reaches that `ip`. A hint only: at a block start every operand
+    /// is on the operand stack, and the compiled selector hands any other `ip` straight back. It is
+    /// the frame's, so a call it makes, or another fiber on this `Vm`, does not lose it.
+    #[cfg_attr(not(feature = "jit"), allow(dead_code))]
+    jit_resume: usize,
     /// Module globals this frame resolves top-level names against (home-globals).
     home: GcRef,
     /// The closure object backing this frame, if it is a closure call (for `GetCaptured`).
@@ -1075,19 +1089,17 @@ pub struct Vm {
     /// Successful compiled entries, shared by every shell of the run (the spike's test reads it).
     #[cfg(feature = "jit")]
     jit_runs: Arc<std::sync::atomic::AtomicUsize>,
-    /// Compiled entries that deopted to the interpreter, shared like `jit_runs`. A zero count is
-    /// how a test proves the compiled body itself ran, not just an outer trampoline.
+    /// Compiled entries that deopted to the interpreter, shared like `jit_runs`. Not counted: a
+    /// planned exit (an interpreted op, a `return` the interpreter runs) and any exit of a module body.
+    /// So a zero count proves that no native op of a function body deopted.
     #[cfg(feature = "jit")]
     jit_bails: Arc<std::sync::atomic::AtomicUsize>,
-    /// DEC-301 Task 6 — the loop header a `YIELD` parked this fiber at: `(frame index, ip)`. The
-    /// dispatcher re-enters compiled code there when the fiber next runs (`ip == 0` is always an
-    /// entry). It is only a hint: an entry needs a matching (frame index, ip), and the compiled
-    /// selector treats a header it does not know as a deopt to that same `ip`.
-    #[cfg(feature = "jit")]
-    jit_reenter: Option<(usize, usize)>,
     /// A fault captured by a compiled loop back-edge, waiting for `Vm::on_step_fault`.
     #[cfg(feature = "jit")]
     jit_halt: Option<RuntimeError>,
+    /// A compiled safepoint collected since the last `--max-heap` check ([`Vm::jit_over_cap`]).
+    #[cfg(feature = "jit")]
+    jit_collected: bool,
     /// The interpreter `ip` a `YIELD` status resumes at (a loop header).
     #[cfg(feature = "jit")]
     jit_resume_ip: usize,

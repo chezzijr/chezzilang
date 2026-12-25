@@ -1,6 +1,6 @@
 # Wave 1a — struct construction, field reads and field writes a compiled proto must match byte for
-# byte. `assert` lowers to ops the JIT refuses, so every `test fn` body stays interpreted and calls
-# a plain helper whose body is the compiled proto (the parity gate runs this file on both engines).
+# byte. The interpreter runs `assert`, so every `test fn` calls a plain helper whose whole
+# body is the compiled code under test (the parity gate runs this file on both engines).
 
 struct Point {
     x: int

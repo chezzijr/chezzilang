@@ -142,130 +142,6 @@ fn bin_kind(op: &Op) -> Option<BinKind> {
     })
 }
 
-/// Read a jump-like op's absolute target (the same op set `Compiler::patch_jump` writes). `None`
-/// for non-jump ops. `MatchArm::next` is a jump target; its `scrut`/`bind_start` are slots, not.
-fn jump_target(op: &Op) -> Option<usize> {
-    match op {
-        Op::Jump(t)
-        | Op::JumpIfFalse(t)
-        | Op::JumpIfFalseKeep(t)
-        | Op::JumpIfTrueKeep(t)
-        | Op::PushHandler(t)
-        | Op::MatchArm { next: t, .. } => Some(*t),
-        // The SECOND field is the target; the first is a SLOT index and must never be relocated.
-        Op::JumpIfProvided(_, t) => Some(*t),
-        Op::ConstInt(_)
-        | Op::ConstFloat(_)
-        | Op::ConstStr(_)
-        | Op::ConstBytes(_)
-        | Op::True
-        | Op::False
-        | Op::Nil
-        | Op::Pop
-        | Op::Assert { .. }
-        | Op::LoadBuiltin(_)
-        | Op::GetLocal(_)
-        | Op::SetLocal(_)
-        | Op::GetGlobalSlot(_)
-        | Op::DefineGlobalSlot(_)
-        | Op::SetGlobalSlot(_)
-        | Op::GetCaptured(_)
-        | Op::Add
-        | Op::Sub
-        | Op::Mul
-        | Op::Div
-        | Op::Mod
-        | Op::Neg
-        | Op::Not
-        | Op::Lt
-        | Op::LtEq
-        | Op::Gt
-        | Op::GtEq
-        | Op::Eq
-        | Op::NotEq
-        | Op::BitAnd
-        | Op::BitOr
-        | Op::BitXor
-        | Op::Shl
-        | Op::Shr
-        | Op::Contains
-        | Op::AsBool
-        | Op::AsInt
-        | Op::BinLocalLocal { .. }
-        | Op::BinLocalConst { .. }
-        | Op::IncLocal { .. }
-        | Op::PopHandler
-        | Op::Call(_)
-        | Op::CallProto { .. }
-        | Op::CallMethod { .. }
-        | Op::CallHook { .. }
-        | Op::CallStatic { .. }
-        | Op::CallStaticDyn { .. }
-        | Op::CallBuiltin(..)
-        | Op::CallNativeStatic(..)
-        | Op::CallPrint(_)
-        | Op::CallPrintSep { .. }
-        | Op::Return
-        | Op::Yield
-        | Op::DeferCall(_)
-        | Op::DeferMethod(..)
-        | Op::EnterDeferScope
-        | Op::LeaveDeferScope
-        | Op::DrainHandlerDefers
-        | Op::Drain(_)
-        | Op::Try
-        | Op::JsonDecode(_)
-        | Op::Json(_)
-        | Op::ErrorOrigin
-        | Op::NewList(_)
-        | Op::NewTuple(_)
-        | Op::NewMap(_)
-        | Op::NewSet(_)
-        | Op::NewStruct(..)
-        | Op::NewCell
-        | Op::CellLoad
-        | Op::CellStore
-        | Op::NewEnum { .. }
-        | Op::MakeFunc(_)
-        | Op::MakeFuncIn(_)
-        | Op::MakeMethodFunc { .. }
-        | Op::MakeCffi(_)
-        | Op::MakeClosure(..)
-        | Op::GetField { .. }
-        | Op::GetIndex
-        | Op::SliceRange
-        | Op::SetField { .. }
-        | Op::SetIndex
-        | Op::Dup
-        | Op::Dup2
-        | Op::ToStr
-        | Op::ToStrFmt(_)
-        | Op::BuildStr(_)
-        | Op::ListClone
-        | Op::ArrLen
-        | Op::HasNextHook
-        | Op::IsGenerator
-        | Op::IsCursor
-        | Op::IterableToCursor
-        | Op::IsChannel
-        | Op::ChanRecvOrClosed
-        | Op::EnsureEnum(_)
-        | Op::MatchNoArm(_)
-        | Op::EnterNursery
-        | Op::JoinNursery
-        | Op::ReclaimNursery
-        | Op::SpawnCall(..)
-        | Op::SpawnRecv(..)
-        | Op::SpawnBlock(..)
-        | Op::WaitPoll(_)
-        | Op::NewChannel(_)
-        | Op::NewShared
-        | Op::NewRwShared
-        | Op::NewAtomic
-        | Op::NewAtomicInt => None,
-    }
-}
-
 /// Mutable view of a jump-like op's absolute target, for relocation.
 fn jump_target_mut(op: &mut Op) -> Option<&mut usize> {
     match op {
@@ -638,20 +514,12 @@ pub fn optimize(code: Vec<Op>, lines: Vec<Span>) -> (Vec<Op>, Vec<Span>) {
     // Absolute jump targets in the *original* stream (indices into `code`, may equal `n`).
     let mut is_target = vec![false; n + 1];
     for op in &code {
-        if let Some(t) = jump_target(op)
-            && t <= n
-        {
-            is_target[t] = true;
-        }
-        // `WaitPoll` carries N arm targets + an optional `else` target (all absolute jump targets);
-        // each marks an entry point a fold must not erase, exactly like a `Jump` target.
-        if let Op::WaitPoll(m) = op {
-            for &t in m.arm_targets.iter().chain(m.else_target.iter()) {
-                if t <= n {
-                    is_target[t] = true;
-                }
+        // Each target marks an entry point a fold must not erase.
+        op.jump_targets(|t| {
+            if t <= n {
+                is_target[t] = true;
             }
-        }
+        });
     }
 
     let mut out: Vec<Op> = Vec::with_capacity(n);

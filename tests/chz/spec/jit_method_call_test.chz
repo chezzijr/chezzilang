@@ -1,7 +1,7 @@
 # tests/chz/spec/jit_method_call_test.chz — JIT wave 2, Task 3: a general `CallMethod`/`CallHook`.
 # Each plain fn below is a compiled proto under the parity gate: a protocol-dispatched struct method
 # across two layouts, a native method, and a method that prints (the helper deopts BEFORE it runs,
-# so the interpreter prints each call exactly once). The `test fn` bodies stay interpreted.
+# so the interpreter prints each call exactly once). The interpreter runs `assert`.
 
 protocol Shape {
     fn area(self) -> int

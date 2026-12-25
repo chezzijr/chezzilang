@@ -138,7 +138,10 @@ impl Vm {
         // the same `Arc` to clone. It is created even when `CHEZZI_JIT=0`: the runtime switch then
         // skips every scan and compiled call, so the table stays empty and unused.
         #[cfg(feature = "jit")]
-        let jit_shared = Some(Arc::new(jit::SharedJit::new(Arc::clone(&program))));
+        let jit_shared = Some(Arc::new(jit::SharedJit::new(
+            Arc::clone(&program),
+            jit_heat::hot_from_env(),
+        )));
         let vm = Vm::with_heap(program, Heap::new());
         #[cfg(feature = "jit")]
         let mut vm = vm;
@@ -210,9 +213,9 @@ impl Vm {
             #[cfg(feature = "jit")]
             jit_bails: Arc::default(),
             #[cfg(feature = "jit")]
-            jit_reenter: None,
-            #[cfg(feature = "jit")]
             jit_halt: None,
+            #[cfg(feature = "jit")]
+            jit_collected: false,
             #[cfg(feature = "jit")]
             jit_resume_ip: 0,
             #[cfg(feature = "jit")]

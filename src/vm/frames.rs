@@ -272,6 +272,7 @@ impl Vm {
             base,
             callee_below: false,
             yield_parked: false,
+            jit_resume: NO_RESUME,
             home,
             closure,
             counted,
@@ -436,9 +437,14 @@ impl Vm {
             // the interpreter must run (its operand stack is already restored), so execution falls
             // through to the dispatch below with the refreshed `ip`.
             #[cfg(feature = "jit")]
-            let ip = if self.jit_enabled && (ip == 0 || self.jit_reenter == Some((fi, ip))) {
-                self.jit_reenter = None;
+            let ip = if self.jit_enabled && (ip == 0 || self.frames[fi].jit_resume == ip) {
+                self.frames[fi].jit_resume = NO_RESUME;
                 if self.try_run_jit(pid, base_level, ip)? {
+                    // A fault delivered in there can park this fiber (it joins a cancelled child
+                    // whose `defer` still runs), as one from an interpreted op can.
+                    if self.paused() {
+                        return Ok(());
+                    }
                     continue;
                 }
                 self.frames[fi].ip
@@ -1325,6 +1331,8 @@ impl Vm {
     }
 
     pub(super) fn jump(&mut self, target: usize) {
+        #[cfg(feature = "jit")]
+        self.jit_follow_jump(target);
         self.frames.last_mut().unwrap().ip = target;
     }
 
@@ -1343,7 +1351,8 @@ impl Vm {
     /// A run-wide halt also lands at a function entry ([`Vm::call_halt`], TICKET-224); a cancel does not.
     pub(super) fn jump_checked(&mut self, target: usize, span: Span) -> Result<(), RuntimeError> {
         let ip = self.frames.last().unwrap().ip;
-        if target < ip {
+        let backward = target < ip;
+        if backward {
             // `chezzi test --timeout` — observe the wall-clock deadline at THE loop back-edge, the
             // hottest engine-independent checkpoint. It covers both the top-level test body
             // (`invoke_test → run_proto → run_until`, which runs OUTSIDE the fiber scheduler) AND a
@@ -1382,6 +1391,10 @@ impl Vm {
             }
         }
         self.frames.last_mut().unwrap().ip = target;
+        #[cfg(feature = "jit")]
+        if backward && self.jit_enabled {
+            self.jit_heat_loop(target);
+        }
         Ok(())
     }
 

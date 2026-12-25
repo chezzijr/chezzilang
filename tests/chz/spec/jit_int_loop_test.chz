@@ -1,7 +1,7 @@
 # DEC-301 Task 6 — the integer loop slice a compiled proto must match byte for byte: mutable
 # locals (`SetLocal`/`IncLocal`), a loop back-edge (the compiled safepoint), `Div`/`Mod`, the four
-# ordered compares and `Eq` on ints. `assert` lowers to `Assert`/`Dup2`, which the JIT refuses, so
-# every `test fn` body stays interpreted and calls a plain helper whose body is the compiled proto.
+# ordered compares and `Eq` on ints. The interpreter runs `assert`, so every `test fn`
+# calls a plain helper whose whole body is the compiled code under test.
 
 fn sum_to(n: int) -> int {
     total := 0
