@@ -1443,7 +1443,12 @@ impl Checker {
     /// its open slots filled from the second (`merge_unknown`). Every fold over branch or element
     /// types calls this, so no fold keeps the first sibling's open type.
     pub(super) fn join_fill(&self, a: &Ty, b: &Ty) -> Option<Ty> {
-        self.join_ty(a, b).then(|| super::merge_unknown(a, b))
+        self.join_read(a, b).then(|| super::merge_unknown(a, b))
+    }
+
+    /// [`Self::join_ty`] where `b` is only read into the place of an `a`, so a `never` in it fits.
+    pub(super) fn join_read(&self, a: &Ty, b: &Ty) -> bool {
+        self.join_ty(a, &super::widen_never(a, b))
     }
 }
 

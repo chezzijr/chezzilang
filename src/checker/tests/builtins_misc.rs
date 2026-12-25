@@ -1392,6 +1392,115 @@ fn never_fn_must_not_return_or_fall_off() {
     }
 }
 
+/// "A `never` fn fits a fn slot with any return" goes one way, and only for a value that nobody
+/// writes through. A container's type argument is invariant: `gs.push(five)` through an alias of a
+/// `List[fn() -> never]` would make `fs[1]()` return. One grid: container x direction.
+#[test]
+fn never_does_not_make_a_type_argument_covariant() {
+    // (name, the type with `{F}` as its argument)
+    let containers = [
+        ("list", "List[{F}]"),
+        ("map value", "Map[str, {F}]"),
+        ("channel", "Channel[{F}]"),
+        ("shared", "Shared[{F}]"),
+        ("rwshared", "RwShared[{F}]"),
+        ("struct", "B[{F}]"),
+        ("enum", "E[{F}]"),
+        ("list of lists", "List[List[{F}]]"),
+        ("list of options", "List[({F})?]"),
+        ("list of tuples", "List[(int, {F})]"),
+        ("struct of lists", "B[List[{F}]]"),
+        ("option of list", "List[{F}]?"),
+        ("tuple of list", "(int, List[{F}])"),
+        ("fn param", "fn({F})"),
+        ("fn returning a list", "fn() -> List[{F}]"),
+    ];
+    let head = "import Shared from std.concurrency\nimport RwShared from std.concurrency\nstruct B[T] {\n    v: T\n}\nenum E[T] {\n    A(T)\n}\n";
+    let mut wrong = Vec::new();
+    for (name, ty) in containers {
+        for (from, to, ok) in [
+            ("fn() -> never", "fn() -> int", false),
+            ("fn() -> int", "fn() -> never", false),
+            ("fn() -> never", "fn() -> never", true),
+            ("fn() -> int", "fn() -> int", true),
+        ] {
+            let (from_ty, to_ty) = (ty.replace("{F}", from), ty.replace("{F}", to));
+            for (slot, body) in [
+                (
+                    "let",
+                    format!("fn f(a: {from_ty}) {{\n    b: {to_ty} = a\n    print(b)\n}}\n"),
+                ),
+                (
+                    "argument",
+                    format!(
+                        "fn g(b: {to_ty}) {{\n    print(b)\n}}\nfn f(a: {from_ty}) {{\n    g(a)\n}}\n"
+                    ),
+                ),
+                (
+                    "return",
+                    format!("fn f(a: {from_ty}) -> {to_ty} {{\n    return a\n}}\n"),
+                ),
+            ] {
+                let errs = check_entry(&format!("{head}{body}print(f)\n"));
+                if errs.is_empty() != ok {
+                    wrong.push(format!("{name} x {slot}, {from} to {to}: {errs:?}"));
+                }
+            }
+        }
+    }
+    let fns = "fn die() -> never { panic(\"die\") }\nfn five() -> int { return 5 }\n";
+    // The element type an open literal took from its first value is the same argument.
+    for src in [
+        "fs := [die]\ngs: List[fn() -> int] = fs\nprint(gs)\n",
+        "b := B(die)\nc: B[fn() -> int] = b\nprint(c)\n",
+        "fs := []\nfs.push(die)\ngs: List[fn() -> int] = fs\nprint(gs)\n",
+        "fs := [die]\nfs.push(five)\nprint(fs)\n",
+        "print([[five], [die]])\n",
+        "ks := [five]\nds := [die]\nprint([ks, ds])\n",
+        "ks := [five]\nds := [die]\nv := if ks.len() > 0: ks else: ds\nprint(v)\n",
+        "d := die\nd = five\nprint(d)\n",
+    ] {
+        if check_entry(&format!("{head}{fns}{src}")).is_empty() {
+            wrong.push(format!("must be rejected: {src}"));
+        }
+    }
+    // A protocol that promises `never` is not met by a method that returns.
+    for (promised, given, ok) in [
+        ("never", "int", false),
+        ("int", "never", true),
+        ("never", "never", true),
+    ] {
+        let end = if given == "never" {
+            "panic(\"x\")"
+        } else {
+            "return 1"
+        };
+        let errs = check_entry(&format!(
+            "protocol P {{\n    fn m(self) -> {promised}\n}}\nstruct S (P) {{\n    fn m(self) -> {given} {{\n        {end}\n    }}\n}}\np: P = S()\nprint(p)\n"
+        ));
+        if errs.is_empty() != ok {
+            wrong.push(format!("protocol {promised}, method {given}: {errs:?}"));
+        }
+    }
+    for src in [
+        "f: fn() -> int = die\nprint(f)\n",
+        "fn g(f: fn() -> int) {\n    print(f)\n}\ng(die)\n",
+        "struct H {\n    f: fn() -> int\n}\nh := H(die)\nh.f = die\nprint(h)\n",
+        "fn g() -> fn() -> int {\n    return die\n}\nprint(g)\n",
+        "fs: List[fn() -> int] = [die, five]\nfs.push(die)\nfs[0] = die\nprint(fs)\n",
+        "f: (fn() -> int)? = ?die\nprint(f)\n",
+        "print([five, die], [five] + [die])\n",
+        "ys: List[int] = [1].map(fn(n): panic(\"{n}\"))\nprint(ys)\n",
+        "b: B[fn() -> int] = B(die)\nprint(b)\n",
+    ] {
+        let errs = check_entry(&format!("{head}{fns}{src}"));
+        if !errs.is_empty() {
+            wrong.push(format!("must be accepted: {src} {errs:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// TICKET-266 — `never` is only a whole return type.
 #[test]
 fn never_is_legal_only_as_a_whole_return() {

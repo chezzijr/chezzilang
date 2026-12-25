@@ -875,8 +875,6 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
     use Ty::*;
     match (expected, actual) {
         (Unknown, _) | (_, Unknown) => true,
-        // A fn that never returns stands in for one that returns anything, and not the reverse.
-        (_, Never) => true,
         // A pure caller has no var store, so it declines on a var other than the same one.
         (Var(a), Var(b)) => a == b,
         // A C width is a tag on its scalar (TICKET-218): compatibility ignores it, nested too.
@@ -888,7 +886,9 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
         | (Str, Str)
         | (Bytes, Bytes)
         | (ByteArray, ByteArray)
-        | (Nil, Nil) => true,
+        | (Nil, Nil)
+        // `never` fits any return only one way, so that rule is `Checker::assignable`'s.
+        | (Never, Never) => true,
         (List(a), List(b))
         | (Option(a), Option(b))
         | (Channel(a), Channel(b))

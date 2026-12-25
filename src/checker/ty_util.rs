@@ -296,6 +296,37 @@ pub(super) fn pin_generic_fn_value(
     FnValuePin::Pinned(pinned, refined)
 }
 
+/// `actual` with each `never` that a read of it can reach (itself, a fn's return, a payload of an
+/// immutable carrier) replaced by `expected`'s type there: a fn that never returns stands in for one
+/// that returns anything. A mutable container's type argument is not entered: it stays invariant.
+pub(super) fn widen_never(expected: &Ty, actual: &Ty) -> Ty {
+    use Ty::*;
+    let sub = |e: &Ty, a: &Ty| Box::new(widen_never(e, a));
+    match (expected, actual) {
+        (e, Never) => e.clone(),
+        (Option(e), Option(a)) => Option(sub(e, a)),
+        (Result(et, ee), Result(at, ae)) => Result(sub(et, at), sub(ee, ae)),
+        (Tuple(es), Tuple(xs)) if es.len() == xs.len() => {
+            Tuple(es.iter().zip(xs).map(|(e, a)| widen_never(e, a)).collect())
+        }
+        (
+            Func { ret: er, .. },
+            Func {
+                params,
+                ret,
+                labels,
+                variadic,
+            },
+        ) => Func {
+            params: params.clone(),
+            ret: sub(er, ret),
+            labels: labels.clone(),
+            variadic: *variadic,
+        },
+        _ => actual.clone(),
+    }
+}
+
 /// Structural merge for same-statement solving: fill `Ty::Unknown` slots in `a` with the corresponding
 /// concrete slot from `shape`, recursing to arbitrary depth (so `list[Option[Box[int]]]` fills in a
 /// single merge). A bare `Unknown` in `a` becomes `shape` (when `shape` is concrete). For matching
@@ -704,7 +735,7 @@ impl Checker {
             .iter()
             .zip(&actual.params)
             .all(|(p, a)| self.join_ty(&subst(p, &map), a))
-            && self.join_ty(&subst(&proto.ret, &map), &actual.ret)
+            && self.join_read(&subst(&proto.ret, &map), &actual.ret)
     }
 }
 

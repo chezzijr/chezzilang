@@ -415,7 +415,9 @@ fn pick(n: int) -> int {
 
 Such a call leaves its block and fits every type (`x := if ok: 1 else: die("no")` is an `int`), also as a
 method or a `fn(str) -> never` value. A `-> never` fn cannot `return` or reach its end, and `never`
-is only a whole return type: `x: never`, `List[never]` and `never!E` are errors.
+is only a whole return type: `x: never`, `List[never]` and `never!E` are errors. A `fn() -> never` fits a
+`fn() -> int` slot, but a `List[fn() -> never]` is no `List[fn() -> int]`: a container's type argument is
+strictly invariant, because a write through one name shows through the other.
 
 A `for` body may run zero times, so a `return` in it does not terminate. Inline-expr bodies are exempt.
 
