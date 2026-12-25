@@ -222,9 +222,8 @@ owner approved 2026-12-05) compiles mutable locals, int/float/`Nil`/bool constan
 `Div`/`Mod`, `Neg`/`Not`, the bit ops but `Shl`, the ordered compares, `Eq`/`NotEq` without a hook,
 `AsBool`/`AsInt`, `Dup`/`Dup2`, forward/backward and `and`/`or` jumps (a back-edge runs
 the interpreter's checkpoint), global reads and writes, captured reads, `NewStruct`/`NewList`/`NewMap`/`GetField`/`SetField`/
-`SetIndex` (helper arms that call the interpreter's one implementation; a map literal sets no heap
-effect, so a pure map-building proto stays direct-callable), any `CallMethod`/`CallHook`
-site (a user or protocol-dispatched method direct-called when print-free and heap-pure, a narrow
+`SetIndex` (helper arms that call the interpreter's one implementation), any `CallMethod`/`CallHook`
+site (a user or protocol-dispatched method direct-called unless it needs its own frame, a narrow
 builtin seam, everything else deopts before it runs), `Call` to any eligible proto (through a
 per-site resolved-callee cache), `CallPrint`/`Pop`
 and `Return`. The interpreter runs any other op and the frame then goes back into compiled code
@@ -232,9 +231,8 @@ and `Return`. The interpreter runs any other op and the frame then goes back int
 (no restart, no replayed side effect), and a compiled loop is re-entered at its header after a deopt or a reduction yield. A proto is compiled
 only when it is hot (entries plus loop back-edges, 2026-12-25).
 A **direct call** may leave out trailing default arguments, and carries the callee's home module. When the callee deopts, or the chain is 256 calls deep, every
-compiled caller becomes an interpreter frame and no call runs again (2026-12-25). It never runs a callee that prints or mutates reachable heap (a field or global write, a lowered method
-call) or needs its own frame (`needs_frame`; the interpreter performs that call in
-its own frame); a nested loop back-edge whose reduction
+compiled caller becomes an interpreter frame and no call runs again (2026-12-25). It runs a callee that prints or changes data (2026-12-25), but never one that needs its own frame
+(`needs_frame`; the interpreter performs that call in its own frame); a nested loop back-edge whose reduction
 budget is spent yields the chain in place (frame parked at the loop header), like a spent call charge.
 The parity gate (`tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at
 the default worker count and `CHEZZI_THREADS=2`; `CHEZZI_JIT=0` runs the interpreter on a default
