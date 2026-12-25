@@ -164,18 +164,25 @@ pub(super) extern "C" fn host_get_captured(vm: *mut Vm, slot: u64, out: u64) -> 
     }
 }
 
-/// `ConstFloat`: a fresh box, as the interpreter makes. The lowering synced the operands below it, so
+/// The word of a float result (`f64` bits in, `Value` word out), boxed when it does not fit inline. It
+/// never collects: the lowering keeps other words in SSA here. The next safepoint counts the box.
+pub(super) extern "C" fn host_make_float(vm: *mut Vm, bits: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    vm.make_float(f64::from_bits(bits)).to_bits()
+}
+
+/// `ConstFloat` of a number that does not fit inline: a fresh box, as the interpreter makes. The lowering synced the operands below it, so
 /// they are rooted across the poll; the allocation itself never collects.
 pub(super) extern "C" fn host_const_float(vm: *mut Vm, bits: u64, out: u64) -> u64 {
     let vm = unsafe { &mut *vm };
     vm.gc_poll();
     vm.jit_gc_check();
-    let v = vm.box_float(f64::from_bits(bits));
+    let v = vm.make_float(f64::from_bits(bits));
     write_out(out, v);
     OK
 }
 
-/// `Eq` / `NotEq` on operands that are not two inline ints: the interpreter's own compare, when no
+/// `Eq` / `NotEq` on operands that are not two inline ints or two inline floats: the interpreter's own compare, when no
 /// `eq` hook can run. That needs a side with nothing inside to compare (a flat scalar, or an enum
 /// value with no payload, such as `None`) and no hook on the pair itself. Any other pair deopts
 /// before it starts.

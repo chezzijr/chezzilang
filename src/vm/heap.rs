@@ -157,10 +157,9 @@ pub enum Obj {
     /// aliasing two `Value`s to one box is invisible. UNUSED until the 8B-`Value` swap (Phase 1); the
     /// behavior arms exist so a `BigInt(n)` behaves identically to the inline `Int(n)`.
     BigInt(i64),
-    /// A heap-boxed `f64` (8B-`Value` milestone: floats do not fit inline). A GC LEAF: one raw `f64`,
-    /// no `GcRef`s. Immutable, so aliasing two `Value`s to one box is invisible. UNUSED until the
-    /// 8B-`Value` swap (Phase 1); the behavior arms exist so a `FloatBox(f)` behaves identically to
-    /// the inline `Float(f)`.
+    /// A heap-boxed `f64`: NaN, an infinity, `-0.0`, or a magnitude the value word cannot hold
+    /// (`vm/value.rs`). A GC LEAF: one raw `f64`, no `GcRef`s. Immutable, so aliasing two `Value`s to
+    /// one box is invisible. A `FloatBox(f)` behaves identically to the inline float.
     FloatBox(f64),
     /// `Iter` — a composable cursor (the `Iterable[T]` `.iter()` result), the heap payload behind the
     /// existential `Iterator[T]` type. A frozen SNAPSHOT (`items`) of a collection's contents at the
@@ -1056,7 +1055,7 @@ impl Heap {
     pub fn children(&self, h: GcRef) -> Vec<GcRef> {
         let mut out = Vec::new();
         // `child_gcref` returns the handle for BOTH a true `Obj` (tag 000, incl. boxed `BigInt`) AND a
-        // boxed float (Float tag 010) — a boxed float inside a container must be traced or it is swept.
+        // boxed float — a boxed float inside a container must be traced or it is swept.
         let mut push = |v: &Value| {
             if let Some(c) = v.child_gcref() {
                 out.push(c);

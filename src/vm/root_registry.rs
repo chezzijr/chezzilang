@@ -44,7 +44,7 @@ pub(super) struct HeapCaches<'a> {
 impl RootView<'_> {
     /// THE root walk of one execution context: append every root it holds to `out`.
     pub(super) fn walk(&self, out: &mut Vec<GcRef>) {
-        // `child_gcref` roots boxed floats (Float tag) too, not just true `Obj`s.
+        // `child_gcref` roots boxed floats too, not just true `Obj`s.
         out.extend(self.stack.iter().filter_map(|v| v.child_gcref()));
         for f in self.frames {
             out.push(f.home);

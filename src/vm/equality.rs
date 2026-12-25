@@ -9,7 +9,7 @@ impl Vm {
     pub(super) fn compare(&self, l: Value, r: Value) -> Option<std::cmp::Ordering> {
         // Both integral (inline or boxed) → exact i64 order. The both-integral arm above has
         // already returned, so at most one side of a mixed numeric pair is integral here — the
-        // other side is always a boxed float (`is_numeric` is int | float | integral), so
+        // other side is always a float (`is_numeric` is int | float | integral), so
         // `cmp_int_f64` compares the int exactly instead of coercing it through f64 (NaN → None).
         if self.is_integral(l) && self.is_integral(r) {
             return Some(self.int_of(l).cmp(&self.int_of(r)));
@@ -55,10 +55,10 @@ impl Vm {
     }
 
     /// Per-ELEMENT equality inside a container: CPython's `x is y or x == y`. The raw-word compare
-    /// IS identity here — a float is heap-boxed per alloc (`Obj::FloatBox` behind its own Float tag),
-    /// so ONE `nan` value stored into two containers carries the same word and compares equal, while
-    /// two independently-computed NaNs keep distinct boxes and stay unequal. NaN is the only behavior
-    /// change: for every other value raw-word equality already implied `==`.
+    /// IS identity here — a NaN never fits the value word, so it is heap-boxed per alloc
+    /// (`Obj::FloatBox`): ONE `nan` value stored into two containers carries the same word and
+    /// compares equal, while two independently-computed NaNs keep distinct boxes and stay unequal. NaN
+    /// is the only behavior change: for every other value raw-word equality already implied `==`.
     ///
     /// NOT for the `==` OPERATOR — bare `nan == nan` must stay false (Python parity). Use this only
     /// where an element/field/entry is being matched (a map/set probe, the set algebra); the

@@ -219,7 +219,7 @@ plain `cargo build`/`cargo build --release` of the `chezzi` crate enables its `j
 `--no-default-features` builds the interpreter alone. `CHEZZI_JIT=0` still runs the interpreter on a
 default build. The interpreter remains the engine of record. The Cranelift JIT (`chezzi-vm`'s optional `jit` feature,
 owner approved 2026-12-05) compiles mutable locals, int/float/`Nil`/bool constants, `Add`/`Sub`/`Mul`/
-`Div`/`Mod`, `Neg`/`Not`, the bit ops but `Shl`, the ordered compares, `Eq`/`NotEq` without a hook,
+`Div`/`Neg` on ints and on floats, `Mod`, `Not`, the bit ops but `Shl`, the ordered compares, `Eq`/`NotEq` without a hook,
 `AsBool`/`AsInt`, `Dup`/`Dup2`, forward/backward and `and`/`or` jumps (a back-edge runs
 the interpreter's checkpoint), global reads and writes, captured reads, `NewStruct`/`NewList`/`NewMap`/`GetField`/`SetField`/
 `SetIndex` (helper arms that call the interpreter's one implementation; a map literal sets no heap

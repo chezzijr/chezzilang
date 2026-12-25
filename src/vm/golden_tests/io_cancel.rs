@@ -1100,7 +1100,7 @@ fn main() {
     parallel {
         spawn {
             ci.send(4611686018427387905)
-            cf.send(1.5)
+            cf.send(1.5e300)
         }
     }
     x := ci.recv() else: panic(\"ci closed\")
@@ -1108,10 +1108,10 @@ fn main() {
     print(x)
     print(x == 4611686018427387905)
     print(f)
-    print(f == 1.5)
+    print(f == 1.5e300)
 }
 main()";
-    assert_golden_out(src, "4611686018427387905\ntrue\n1.5\ntrue\n");
+    assert_golden_out(src, "4611686018427387905\ntrue\n1.5e+300\ntrue\n");
 }
 
 #[test]

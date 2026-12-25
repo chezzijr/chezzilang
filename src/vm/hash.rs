@@ -25,7 +25,7 @@ impl Vm {
             return Err(self.depth_exceeded_err(span));
         }
         // A struct key dispatches its user `hash()` (re-entrant). Everything else is scalar. A boxed
-        // float is Float-tagged (not `as_obj`) so it falls to the scalar arm below; a boxed `BigInt`
+        // float is not `as_obj`, so it falls to the scalar arm below; a boxed `BigInt`
         // is Obj-tagged and must be treated as the integral scalar it is.
         if let Some(h) = v.as_obj() {
             match self.heap.get(h) {
@@ -131,16 +131,13 @@ impl Vm {
     /// correctness-safe degenerate hash — `values_equal` still confirms each probe).
     pub(super) fn scalar_hash(&self, v: Value) -> u64 {
         use std::hash::{Hash, Hasher};
-        // A boxed float is Float-tagged; unwrap it heap-side. Normalise zero so `+0.0`/`-0.0` (both
-        // `values_equal`) hash identically.
-        if v.is_float() {
-            let f = self.float_of(v);
-            return (if f == 0.0 { 0.0 } else { f }).to_bits();
-        }
+        // Zero is normalised: `+0.0` and `-0.0` are `values_equal`, so they hash identically.
+        let float = |f: f64| (if f == 0.0 { 0.0 } else { f }).to_bits();
         match v.view() {
             // Normalise zero so `Int(0)`, `+0.0`, and `-0.0` (all `values_equal`) hash identically —
             // `(-0.0).to_bits() != (0.0).to_bits()` would otherwise break the hash invariant.
             ValueView::Int(n) => (if n == 0 { 0.0 } else { n as f64 }).to_bits(),
+            ValueView::Float(f) => float(f),
             ValueView::Bool(b) => b as u64,
             ValueView::Nil => 0,
             ValueView::Obj(h) => match self.heap.get(h) {
@@ -156,7 +153,7 @@ impl Vm {
                 // (same zero-normalised f64-bits scheme as the `Value::Int`/`Value::Float` arms
                 // above) — mandatory for the "behaves like inline" invariant.
                 Obj::BigInt(n) => (if *n == 0 { 0.0 } else { *n as f64 }).to_bits(),
-                Obj::FloatBox(f) => (if *f == 0.0 { 0.0 } else { *f }).to_bits(),
+                Obj::FloatBox(f) => float(*f),
                 Obj::ByteArray(_)
                 | Obj::Iter { .. }
                 | Obj::List(_)
@@ -189,7 +186,7 @@ impl Vm {
         }
     }
 
-    /// Whether `v` is a flat scalar hash key: inline `Int`/`Bool`/`Nil`, a Float-tagged box, or
+    /// Whether `v` is a flat scalar hash key: inline `Int`/`Bool`/`Nil`, a float, or
     /// `Obj::Str`/`Obj::Bytes`/`Obj::BigInt`. `Struct`/`Enum` are excluded because their
     /// `hash`/`eq` re-enter the VM and `unique()` requires no `hash` at all; `ByteArray` is excluded
     /// because `bytes == bytearray` is content-equal; containers are excluded because `hash_value`
@@ -284,7 +281,11 @@ impl Vm {
                 let mut visited = super::fxhash::FxHashMap::default();
                 self.snapshot_value(key, &mut visited, 0)
             }
-            ValueView::Int(_) | ValueView::Bool(_) | ValueView::Nil | ValueView::Obj(_) => key,
+            ValueView::Int(_)
+            | ValueView::Float(_)
+            | ValueView::Bool(_)
+            | ValueView::Nil
+            | ValueView::Obj(_) => key,
         }
     }
 

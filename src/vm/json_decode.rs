@@ -603,7 +603,7 @@ impl Vm {
                 let f = self
                     .json_num(variant, &payload)
                     .ok_or_else(|| mismatch("float"))?;
-                Ok(self.box_float(f))
+                Ok(self.make_float(f))
             }
             D::Bool => match (variant, p0.as_bool()) {
                 (J::Bool, Some(b)) => Ok(Value::bool(b)),
