@@ -1090,7 +1090,7 @@ impl Parser {
 }
 
 /// An infix operator: a normal binary op, the range marker `..`, or the coalesce `??`.
-enum InfixOp {
+pub(super) enum InfixOp {
     Bin(BinaryOp),
     Range,
     /// Null-coalescing `??` — right-associative carrier. It SURVIVES desugar (W7-43); the checker
@@ -1148,7 +1148,7 @@ fn token_ends_range(t: &Token) -> bool {
 
 /// Map a token to its infix operator and (left, right) binding powers, per `docs/reference/syntax/` §4.
 /// All operators are left-associative (`right = left + 1`). `None` means "not an infix operator".
-fn infix_op(tok: &Token) -> Option<(InfixOp, u8, u8)> {
+pub(super) fn infix_op(tok: &Token) -> Option<(InfixOp, u8, u8)> {
     use BinaryOp::*;
     use InfixOp::*;
     // Precedence ladder (loosest → tightest). Bitwise ops follow Python's relative order: comparison

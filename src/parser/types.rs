@@ -1,9 +1,10 @@
 //! Parser: blocks and layout, types and type postfixes.
 //! Split out of `src/parser/mod.rs`. `super::*` is the parent module.
 
+use super::expr::infix_op;
 use super::pattern::is_compound_assign;
 use super::*;
-use crate::lexer::{Span, Token};
+use crate::lexer::{Span, Token, ends_operand};
 
 impl Parser {
     /// A body: a `{ … }` block of statements, or `:` and one expression.
@@ -53,7 +54,7 @@ impl Parser {
 
     /// The expression after a body's `:`, whose `:` has just been consumed.
     pub(super) fn parse_colon_value(&mut self, site: ValueSite) -> PResult<Expr> {
-        self.reject_block_after_colon()?;
+        self.reject_block_after_colon(site)?;
         let first = &self.toks[self.pos];
         let needs_block = |span| ParseError {
             message: COLON_STATEMENT.to_string(),
@@ -74,14 +75,19 @@ impl Parser {
 
     /// A block where the `:` just consumed takes one expression: the indented body of older Chezzi, or
     /// a `{ … }` of statements. The error is at the `:`.
-    pub(super) fn reject_block_after_colon(&self) -> PResult<()> {
+    pub(super) fn reject_block_after_colon(&self, site: ValueSite) -> PResult<()> {
         let first = &self.toks[self.pos];
         let message = if first.kind == Token::Newline
             || (first.indent.is_some() && Self::starts_statement(&first.kind, self.peek_at(1)))
         {
             COLON_BLOCK
         } else if self.braces_hold_statements() {
-            COLON_AND_BRACE
+            // a value arm takes no block, so there it does not help to remove the `:`
+            if site == ValueSite::MatchArm {
+                VALUE_ARM_BLOCK
+            } else {
+                COLON_AND_BRACE
+            }
         } else {
             return Ok(());
         };
@@ -92,7 +98,7 @@ impl Parser {
     }
 
     /// Does the literal `{` at the cursor, right after a body's `:`, hold statements? It does when its
-    /// first line starts or assigns as a statement does, and also when that line stands below the `{`
+    /// first entry starts or assigns as a statement does, and also when that entry stands below the `{`
     /// and is no `key: value`: so a set after a `:` starts on the line of its `{`.
     fn braces_hold_statements(&self) -> bool {
         let first = self.peek_at(1);
@@ -102,14 +108,19 @@ impl Parser {
         let body = &self.toks[self.pos + 1..];
         let below = body[0].span.line > self.cur_span().line;
         if Self::starts_statement(first, self.peek_at(2))
-            || (below && matches!(first, Token::If | Token::Match))
+            || (below && matches!(first, Token::If | Token::Match | Token::Recover))
         {
             return true;
         }
         let mut depth = 0usize;
         let mut pair = false;
         for (i, tok) in body.iter().enumerate() {
-            if depth == 0 && i > 0 && tok.indent.is_some() {
+            if depth == 0
+                && i > 0
+                && tok.indent.is_some()
+                && ends_operand(&body[i - 1].kind, true)
+                && !Self::continues_operand(&tok.kind)
+            {
                 break;
             }
             match tok.kind.lexeme() {
@@ -123,6 +134,21 @@ impl Parser {
             }
         }
         below && !pair
+    }
+
+    /// Can `tok`, at the start of a line in a literal, belong to the operand that ends the line above?
+    fn continues_operand(tok: &Token) -> bool {
+        infix_op(tok).is_some()
+            || matches!(
+                tok,
+                Token::Dot
+                    | Token::QuestionDot
+                    | Token::Question
+                    | Token::Bang
+                    | Token::LParen
+                    | Token::LBracket
+                    | Token::Colon
+            )
     }
 
     /// Consume the `{` of a block.

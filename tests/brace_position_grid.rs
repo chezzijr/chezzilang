@@ -952,6 +952,10 @@ fn a_colon_before_a_block_is_the_error() {
             ("an assignment", "{\n    y = 2\n}"),
             ("a nested if", "{\n    if true { print(1) }\n}"),
             (
+                "a recover first",
+                "{\n    recover: print(1)\n    print(2)\n}",
+            ),
+            (
                 "a call, then a one-line if",
                 "{\n    print(1)\n    if true: print(2)\n}",
             ),
@@ -976,6 +980,36 @@ fn a_colon_before_a_block_is_the_error() {
         ),
         ("map on the line", "{\"a\": 1}", "{'a': 1}"),
         ("map with a call as key", "{\n    chr(97): 1\n}", "{'a': 1}"),
+        (
+            "key that ends its line in an operator",
+            "{\n    \"a\" +\n        \"b\": 1\n}",
+            "{'ab': 1}",
+        ),
+        (
+            "key with an operator on the next line",
+            "{\n    \"a\"\n        + \"b\": 1\n}",
+            "{'ab': 1}",
+        ),
+        (
+            "key with a method on the next line",
+            "{\n    \"a\"\n        .upper(): 1\n}",
+            "{'A': 1}",
+        ),
+        (
+            "key with its dot on the line before",
+            "{\n    \"a\".\n        upper(): 1\n}",
+            "{'A': 1}",
+        ),
+        (
+            "key with an index on the next line",
+            "{\n    [\"a\"]\n        [0]: 1\n}",
+            "{'a': 1}",
+        ),
+        (
+            "key with its colon on the next line",
+            "{\n    \"a\"\n        : 1\n}",
+            "{'a': 1}",
+        ),
         (
             "map comprehension",
             "{\n    chr(97 + i): i for i in 0..1\n}",
@@ -1005,6 +1039,18 @@ fn a_colon_before_a_block_is_the_error() {
         "expected '}'",
         3,
     ));
+    // Without the `:` a value arm is an error too, so the message there must not say to remove it.
+    for (name, body) in [
+        ("a set below", "{\n        \"a\", \"b\"\n    }"),
+        ("a return", "{ return 1 }"),
+    ] {
+        rows.push(err(
+            &format!("value match arm, {name}"),
+            &format!("x := match 1 {{\n    1: {body}\n    _: 0\n}}\n"),
+            "a value `match` arm takes `:` and one expression, not a block",
+            2,
+        ));
+    }
     check("extra_colon", rows);
 }
 

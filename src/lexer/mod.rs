@@ -2221,7 +2221,7 @@ pub fn word_end_col(source: &str, line1: usize, col1: usize) -> u32 {
 /// Whether `t` can be the last token of an operand: a literal, a name or a closer. A `?` is
 /// postfix exactly when an operand ends before it, so it keeps `before`, the reading of the token
 /// before it: `x?` still ends an operand, a prefix `?` still starts one.
-fn ends_operand(t: &Token, before: bool) -> bool {
+pub(crate) fn ends_operand(t: &Token, before: bool) -> bool {
     use Token::*;
     match t {
         Question => before,

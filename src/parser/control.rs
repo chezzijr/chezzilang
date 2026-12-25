@@ -411,7 +411,7 @@ impl Parser {
             // an operand: the block forms stay at a whole value
             self.expect(&Token::Colon)?;
             let (body_span, start) = (self.cur_span(), self.cur_start());
-            self.reject_block_after_colon()?;
+            self.reject_block_after_colon(ValueSite::Stmt)?;
             let value = self.parse_expr()?;
             self.note_stmt(body_span, start);
             (
