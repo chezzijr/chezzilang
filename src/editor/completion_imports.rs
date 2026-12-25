@@ -16,7 +16,9 @@ use crate::checker::{Export, MemberKind, NameList, NamePlace};
 use crate::lexer::{Tok, Token};
 use crate::resolver::ModuleGraph;
 
-use super::completion_names::{Completion, ImportEdit, ModuleEntry, is_content, module_index};
+use super::completion_names::{
+    Completion, Completions, ImportEdit, ModuleEntry, is_content, module_index,
+};
 
 /// The fewest letters that offer a name not in scope. Fewer would list most of std.
 const MIN_PREFIX: usize = 3;
@@ -29,6 +31,10 @@ const MAX_PROJECT_MODULES: usize = 300;
 /// index does not know (a dependency of a dependency), so no file time tells when to look again.
 const RETRY: Duration = Duration::from_secs(10);
 
+/// How long one request reads project modules. A module with macros can take long, so a count alone
+/// does not bound the wait. The next request reads the rest.
+const READ_BUDGET: Duration = Duration::from_millis(500);
+
 /// Items for a bare name that is not in scope: the exports that start with `prefix`, fit the place and
 /// are bound to nothing here. Accepting one also imports it.
 pub(super) fn unimported_names(
@@ -37,15 +43,16 @@ pub(super) fn unimported_names(
     line0: usize,
     prefix: &str,
     list: &NameList,
-) -> Vec<Completion> {
+) -> Completions {
     let Some(place) = list.place else {
-        return Vec::new();
+        return Completions::default();
     };
     if prefix.chars().count() < MIN_PREFIX {
-        return Vec::new();
+        return Completions::default();
     }
     let toks = crate::lexer::tokenize_lossy(source).0;
-    matching(entry, module_index(entry), prefix)
+    let (exports, partial) = matching(entry, module_index(entry), prefix);
+    let items = exports
         .into_iter()
         .filter(|e| match place {
             // A protocol is not a value.
@@ -62,7 +69,8 @@ pub(super) fn unimported_names(
                 ..Completion::from_member(e.member)
             }
         })
-        .collect()
+        .collect();
+    Completions { items, partial }
 }
 
 /// Items for `import sq|` with no `from` yet: each completes the whole statement.
@@ -71,11 +79,12 @@ pub(super) fn import_statements(
     modules: Vec<ModuleEntry>,
     prefix: &str,
     replace: (u32, u32),
-) -> Vec<Completion> {
+) -> Completions {
     if prefix.is_empty() {
-        return Vec::new();
+        return Completions::default();
     }
-    matching(entry, modules, prefix)
+    let (exports, partial) = matching(entry, modules, prefix);
+    let items = exports
         .into_iter()
         .map(|e| Completion {
             insert_text: Some(format!("{} from {}", e.member.name, e.module)),
@@ -83,11 +92,13 @@ pub(super) fn import_statements(
             module: Some(e.module),
             ..Completion::from_member(e.member)
         })
-        .collect()
+        .collect();
+    Completions { items, partial }
 }
 
-/// Every export of `modules` whose name starts with `prefix`, sorted by name, then by module.
-fn matching(entry: &Path, modules: Vec<ModuleEntry>, prefix: &str) -> Vec<Export> {
+/// Every export of `modules` whose name starts with `prefix`, sorted by name, then by module, and
+/// whether some modules are still unread.
+fn matching(entry: &Path, modules: Vec<ModuleEntry>, prefix: &str) -> (Vec<Export>, bool) {
     let entry = entry.to_path_buf();
     let prefix = prefix.to_string();
     crate::on_frontend_stack(move || {
@@ -105,7 +116,7 @@ fn matching(entry: &Path, modules: Vec<ModuleEntry>, prefix: &str) -> Vec<Export
         static PROJECT: Mutex<Option<Project>> = Mutex::new(None);
         let mut project = PROJECT.lock().unwrap_or_else(PoisonError::into_inner);
         let project = project.get_or_insert_default();
-        for (path, names) in project.exports(&entry, &modules) {
+        for (path, names) in project.exports(&entry, &modules, READ_BUDGET) {
             // Another project may reach the same file by another path.
             out.extend(names.iter().filter(named).map(|e| Export {
                 module: path.clone(),
@@ -113,7 +124,7 @@ fn matching(entry: &Path, modules: Vec<ModuleEntry>, prefix: &str) -> Vec<Export
             }));
         }
         out.sort_by(|a, b| (&a.member.name, &a.module).cmp(&(&b.member.name, &b.module)));
-        out
+        (out, project.unread)
     })
 }
 
@@ -123,6 +134,8 @@ struct Project {
     /// The paths each file imports, and the file time they were read at. `None`: it does not parse.
     imports: HashMap<PathBuf, (SystemTime, Option<Vec<String>>)>,
     names: HashMap<PathBuf, Names>,
+    /// The last request left modules out, because its time was up.
+    unread: bool,
 }
 
 /// What one project file exports.
@@ -139,17 +152,20 @@ type OnDisk<'f> = HashMap<&'f PathBuf, Option<(PathBuf, SystemTime)>>;
 
 impl Project {
     /// The exports of each project module in `modules` that the entry can import, by module path. Only
-    /// what changed is read again, all of it in one check.
+    /// what changed is read again, until `budget` is spent: at least one module, so a later request
+    /// always finds more read.
     fn exports<'a>(
         &'a mut self,
         entry: &Path,
         modules: &'a [ModuleEntry],
+        budget: Duration,
     ) -> impl Iterator<Item = (&'a String, &'a Vec<Export>)> {
         let own = crate::resolver::canonical_or_abs(entry);
         let files: HashMap<&str, &PathBuf> = modules
             .iter()
             .filter_map(|m| Some((&*m.path, m.file.as_ref()?)))
             .collect();
+        self.unread = false;
         let mut found = Vec::new();
         let mut stale = Vec::new();
         let mut on_disk = HashMap::new();
@@ -165,26 +181,30 @@ impl Project {
             if !known {
                 stale.push((&*m.path, file, stamp));
             }
-            found.push((&m.path, file));
+            found.push((&m.path, file, stamp));
         }
+        // A module that failed before is tried after the others.
+        stale.sort_by_key(|(_, file, _)| self.names.get(*file).is_some_and(|n| n.failed.is_some()));
         let wanted: Vec<&str> = stale.iter().map(|(path, ..)| *path).collect();
-        let loaded = loadable(entry, &wanted);
-        let mut exports: HashMap<String, Vec<Export>> = HashMap::new();
-        for e in read_exports(entry, &loaded).unwrap_or_default() {
-            exports.entry(e.module.clone()).or_default().push(e);
-        }
+        let mut read = read_within(entry, &wanted, budget);
         for (path, file, stamp) in stale {
+            let Some(exports) = read.remove(path) else {
+                self.unread = true;
+                continue;
+            };
             let names = Names {
                 stamp,
-                exports: exports.remove(path).unwrap_or_default(),
-                failed: (!loaded.contains(&path)).then(Instant::now),
+                failed: exports.is_none().then(Instant::now),
+                exports: exports.unwrap_or_default(),
             };
             self.names.insert(file.clone(), names);
         }
         let names = &self.names;
-        found
-            .into_iter()
-            .filter_map(|(path, file)| Some((path, &names.get(file)?.exports)))
+        found.into_iter().filter_map(move |(path, file, stamp)| {
+            // Not read since it changed: its old names may be gone.
+            let names = names.get(file).filter(|n| n.stamp == stamp)?;
+            Some((path, &names.exports))
+        })
     }
 
     /// A value that changes when `module` or a project file it reaches does. `None` when the entry
@@ -250,19 +270,47 @@ fn read_imports(file: &Path) -> Option<Vec<String>> {
     Some(paths.collect())
 }
 
-/// The ones of `modules` that load. One that does not fails the graph of every group it is in, and the
-/// error does not always name it, so a failing group is split until the bad ones are alone.
-fn loadable<'m>(entry: &Path, modules: &[&'m str]) -> Vec<&'m str> {
-    if modules.is_empty() || import_all(entry, modules).is_some() {
-        return modules.to_vec();
+/// What each of `modules` exports, `None` for one that does not load. A module not reached within
+/// `budget` is left out. They are read in groups that grow, so modules that share imports are not
+/// checked one by one. One that does not load fails its group, and the error does not always name it, so
+/// that group is split until the bad ones are alone.
+fn read_within<'m>(
+    entry: &Path,
+    modules: &[&'m str],
+    budget: Duration,
+) -> HashMap<&'m str, Option<Vec<Export>>> {
+    let start = Instant::now();
+    let mut read = HashMap::new();
+    let (mut rest, mut size) = (modules, 1);
+    while !rest.is_empty() {
+        let (group, later) = rest.split_at(size.min(rest.len()));
+        rest = later;
+        let before = start.elapsed();
+        let mut groups = vec![group];
+        while let Some(group) = groups.pop() {
+            if !read.is_empty() && start.elapsed() >= budget {
+                return read;
+            }
+            if let Some(exports) = read_exports(entry, group) {
+                read.extend(group.iter().map(|m| (*m, Some(Vec::new()))));
+                for e in exports {
+                    if let Some(Some(of)) = read.get_mut(&*e.module) {
+                        of.push(e);
+                    }
+                }
+            } else if let [one] = group {
+                read.insert(*one, None);
+            } else {
+                let (left, right) = group.split_at(group.len() / 2);
+                groups.extend([right, left]);
+            }
+        }
+        // A larger group only while there is time for it: one group cannot be stopped.
+        if (start.elapsed() - before) * 4 <= budget.saturating_sub(start.elapsed()) {
+            size *= 2;
+        }
     }
-    if modules.len() == 1 {
-        return Vec::new();
-    }
-    let (left, right) = modules.split_at(modules.len() / 2);
-    let mut out = loadable(entry, left);
-    out.extend(loadable(entry, right));
-    out
+    read
 }
 
 /// What `modules` export. `None` when one of them does not load.
@@ -345,5 +393,46 @@ fn ident(tok: &Tok) -> Option<&str> {
         Some(word)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With no time at all each request still reads one module more, a broken one does not stop the
+    /// rest, and at the end every name is there.
+    #[test]
+    fn a_spent_budget_leaves_the_rest_to_the_next_request() {
+        let dir = crate::test_support::TmpDir::new();
+        let entry = dir.write("main.chz", "");
+        for i in 0..6 {
+            let import = if i % 3 == 1 {
+                "import x from nowhere\n"
+            } else {
+                ""
+            };
+            dir.write(
+                &format!("m{i}.chz"),
+                &format!("{import}fn name{i}() {{}}\n"),
+            );
+        }
+        let modules = module_index(&entry);
+        let mut project = Project::default();
+        let mut request = |budget| -> Vec<String> {
+            let found = project.exports(&entry, &modules, budget);
+            found
+                .flat_map(|(_, names)| names.iter().map(|e| e.member.name.clone()))
+                .collect()
+        };
+        let mut offered = Vec::new();
+        for _ in 0..6 {
+            offered.push(request(Duration::ZERO).len());
+        }
+        assert_eq!(offered, [1, 1, 2, 3, 3, 4]);
+        assert_eq!(
+            request(Duration::ZERO),
+            ["name0", "name2", "name3", "name5"]
+        );
     }
 }

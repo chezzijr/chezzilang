@@ -108,12 +108,29 @@ impl Completion {
     }
 }
 
+/// The items of one completion request.
+#[derive(Debug, Default)]
+pub struct Completions {
+    pub items: Vec<Completion>,
+    /// Some project modules are not read yet: the client must ask again as the word grows.
+    pub partial: bool,
+}
+
+impl From<Vec<Completion>> for Completions {
+    fn from(items: Vec<Completion>) -> Self {
+        Self {
+            items,
+            partial: false,
+        }
+    }
+}
+
 /// The completion items for the cursor at a **0-based** LSP position: import path, then a member
 /// context, else bare names. Empty when the line cannot be read or completed.
-pub fn completions(path: &Path, source: &str, line: u32, character: u32) -> Vec<Completion> {
+pub fn completions(path: &Path, source: &str, line: u32, character: u32) -> Completions {
     let source = crate::lexer::strip_bom(source);
     let Some(line_str) = super::line_at(source, line) else {
-        return Vec::new();
+        return Completions::default();
     };
     let char_col = super::utf16_to_char_col(line_str, character);
     if let Some(items) = import_completions(path, source, line as usize, line_str, char_col) {
@@ -124,7 +141,8 @@ pub fn completions(path: &Path, source: &str, line: u32, character: u32) -> Vec<
         return super::completion(path, source, line, character)
             .into_iter()
             .map(Completion::from_member)
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
     }
     name_completions(path, source, line, line_str, char_col)
 }
@@ -141,7 +159,7 @@ fn import_completions(
     line0: usize,
     line_str: &str,
     char_col: usize,
-) -> Option<Vec<Completion>> {
+) -> Option<Completions> {
     use crate::lexer::{self, Token};
     let toks = lexer::tokenize_lossy(source).0;
     let mut line_toks = toks
@@ -171,17 +189,28 @@ fn import_completions(
                 None | Some(Token::Comma) if from.is_some() => {
                     let members =
                         super::completion::members(entry, source, line0 as u32, start, &prefix);
-                    return Some(members.into_iter().map(Completion::from_member).collect());
+                    return Some(
+                        members
+                            .into_iter()
+                            .map(Completion::from_member)
+                            .collect::<Vec<_>>()
+                            .into(),
+                    );
                 }
                 None | Some(Token::Dot) => import_end,
                 Some(Token::Ident(_)) => {
                     let dotted = toks.iter().any(|t| t.kind == Token::Dot);
                     let words: &[&str] = if dotted { &["as"] } else { &["as", "from"] };
                     let words = words.iter().filter(|w| w.starts_with(&prefix));
-                    return Some(words.map(|w| Completion::keyword(w)).collect());
+                    return Some(
+                        words
+                            .map(|w| Completion::keyword(w))
+                            .collect::<Vec<_>>()
+                            .into(),
+                    );
                 }
                 // A new name after `as`, or a list whose module is not written yet.
-                Some(_) => return Some(Vec::new()),
+                Some(_) => return Some(Completions::default()),
             }
         }
     };
@@ -218,11 +247,12 @@ fn import_completions(
     // A whole statement fits only where nothing follows the name (`import sq| as s`).
     let alone = toks.iter().all(|t| col(t) < end);
     if from.is_none() && alone && !prefix.contains('.') {
-        items.extend(super::completion_imports::import_statements(
-            entry, modules, &prefix, replace,
-        ));
+        let whole = super::completion_imports::import_statements(entry, modules, &prefix, replace);
+        items.extend(whole.items);
+        let partial = whole.partial;
+        return Some(Completions { items, partial });
     }
-    Some(items)
+    Some(items.into())
 }
 
 /// Bare-name completion: the names the checker finds at the cursor, filtered by the typed prefix.
@@ -232,21 +262,24 @@ fn name_completions(
     line: u32,
     line_str: &str,
     char_col: usize,
-) -> Vec<Completion> {
+) -> Completions {
     let chars: Vec<char> = line_str.chars().collect();
     let (prefix, start) = name_prefix(&chars, char_col);
     let Some(list) = super::completion::probe(entry, source, line, start, crate::checker::names_at)
     else {
-        return Vec::new();
+        return Completions::default();
     };
     let unimported =
         super::completion_imports::unimported_names(entry, source, line as usize, &prefix, &list);
-    list.names
+    let partial = unimported.partial;
+    let items = list
+        .names
         .into_iter()
         .filter(|h| h.name.starts_with(&prefix))
         .map(Completion::from_name)
-        .chain(unimported)
-        .collect()
+        .chain(unimported.items)
+        .collect();
+    Completions { items, partial }
 }
 
 /// Is `tok` written in the source? A layout token carries the position of a content token.

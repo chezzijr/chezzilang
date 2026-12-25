@@ -501,7 +501,7 @@ mod tests {
         let hover = editor::hover(&path, src, 13, 6).expect("a hover");
         assert!(format!("{hover:?}").contains("n: int"), "{hover:?}");
         assert!(!format!("{hover:?}").contains('$'), "{hover:?}");
-        let names = editor::completions(&path, src, 11, 11);
+        let names = editor::completions(&path, src, 11, 11).items;
         let labels = format!("{names:?}");
         assert!(
             labels.contains("\"n\"") && !labels.contains('$'),

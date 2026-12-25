@@ -952,6 +952,7 @@ fn name_grid(dir: &Path, head: &str, stmt: &str) -> Vec<Completion> {
         line,
         ch,
     )
+    .items
 }
 
 /// Completion labels at the `|` of `stmt`, written into [`MEMBER_GRID`] beside a `util` module in
