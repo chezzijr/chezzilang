@@ -295,8 +295,7 @@ pub(super) fn resume_points(proto: &Proto, starts: &[usize]) -> Box<[usize]> {
 }
 
 /// Whether a body needs a `CallFrame` of its own, so it is never direct-called: it reads the frame, or
-/// a direct call would reach an [`OpClass::Interpreted`] op, leave there, and run the whole call again
-/// in the interpreter. The lazy steps of a `for` do not count (a list never reaches them), nor does an
+/// a direct call would reach an [`OpClass::Interpreted`] op and leave compiled code there each time. The lazy steps of a `for` do not count (a list never reaches them), nor does an
 /// op that only faults.
 pub(super) fn needs_frame(program: &Program, proto: &Proto) -> bool {
     let mut seen = HashSet::new();

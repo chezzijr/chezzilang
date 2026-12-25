@@ -1106,17 +1106,16 @@ pub struct Vm {
     /// Frames a `CALL_YIELD` unwind materialized (`run_compiled`), innermost first — the unwind
     /// meets the deepest callee first, but the frames Vec wants call order. `try_run_jit` drains
     /// this buffer above its own frame, reversed, when the yield reaches it. Empty outside a
-    /// yield unwind.
+    /// `CALL_YIELD` unwind.
     #[cfg(feature = "jit")]
     jit_yield_frames: Vec<CallFrame>,
-    /// Compiled-call nesting depth while `try_run_jit`'s entry is on the Rust stack. A reduction
-    /// yield is only safe at the outermost compiled frame (where the interpreter can resume at a
-    /// loop header); a nested one deopts so the interpreter re-enters the call as an outer frame.
+    /// Compiled-call nesting depth while `try_run_jit`'s entry is on the Rust stack. Only the outermost
+    /// compiled frame has an interpreter frame; a nested one gets its own when the chain stops
+    /// (`CALL_YIELD`).
     #[cfg(feature = "jit")]
     jit_nest: u32,
-    /// Argument values of direct compiled calls whose callee may write a parameter slot. Saved
-    /// around the call and restored on a deopt, so the interpreter re-runs the `Call` with the
-    /// arguments it originally had. Any `Value` can cross, so the walker roots this buffer.
+    /// Field values of a `NewStruct` helper, put back on a deopt so the interpreter builds the struct
+    /// from the operands it had. Any `Value` can cross, so the walker roots this buffer.
     #[cfg(feature = "jit")]
     jit_saved_args: Vec<Value>,
     /// The run has exactly one runner slot (`worker_count() == 1`), so nothing else can pick up

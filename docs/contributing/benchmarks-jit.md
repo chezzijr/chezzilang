@@ -16,9 +16,25 @@ Base `523c9293`, default release build (JIT on), CPython 3.14.7, user CPU ms fro
 | `mixed_ops` | 919 [888-952] | 521 [481-711] | 1.8× | 242 | 2.2× |
 | `float` | 2161 [2139-2204] | 2191 [2165-2222] | 1.0× | 606 | 3.6× |
 
-A float is a heap box, so `float` deopts at each operation. A loop that calls a small float function ran
-6% slower than on the base (411 to 436 ms). The other 11 benches of the driver stay within 5% of the base
+A float is a heap box, so `float` deopts at each operation. A loop that calls a small float function runs
+2% more instructions than on the base. The other 11 benches of the driver stay within 5% of the base
 (pinned cycles where the wall figures were noisier).
+
+## Recursion (2026-12-25)
+
+A deopt in a nested compiled call used to restart the whole chain of calls, once per level. Now the chain
+becomes interpreter frames and nothing runs again (`run_compiled`, `src/vm/jit_host.rs`). Same method as
+above, load average 11. "Coverage" is `303d9ed8`, the commit before the fix. CPython takes 216 ms for `recurse`.
+
+| program | base | coverage | now | JIT off |
+|---|---:|---:|---:|---:|
+| `recurse` (ms) | 9224 | 11671 | 359 | 457 |
+| float result, 20 deep (Minstr, 200k calls) | 552 | 1380 | 427 | 534 |
+| float result, 1000 deep | 548 | 16345 | 402 | 531 |
+| int result past 2^62, 1000 deep | 16421 | 16225 | 341 | 471 |
+| int method, 1000 deep | 15748 | 15654 | 223 | 465 |
+
+The other benches run at most 2% more instructions than before the fix.
 
 ## When a proto is compiled (2026-12-25)
 

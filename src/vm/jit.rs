@@ -31,8 +31,8 @@
 //! or that prints, writes a field or a global or needs its own frame, or an out-of-range result **deopts**: the operand stack is left
 //! at that op's entry and [`Vm::try_run_jit`] resumes the interpreter at that same instruction,
 //! with the locals the compiled code already wrote. A deopt never restarts the proto, so no side
-//! effect replays; a side-effecting callee is refused before it runs, because the caller's deopt
-//! would re-run the whole call. A reduction yield re-enters the compiled loop at its header. The
+//! effect replays. In a nested call, every compiled caller becomes an interpreter frame at its pending
+//! call ([`CALL_YIELD`]), so the calls that led there do not run again. A reduction yield re-enters the compiled loop at its header. The
 //! interpreter therefore stays the engine of record for every input the lowering does not cover.
 //!
 //! The `jit` feature is off by default in the `chezzi-vm` library and on in the `chezzi` CLI's
@@ -69,11 +69,11 @@ pub(super) const HALT: u64 = 1;
 /// The reduction budget ran out at the outermost compiled back-edge; resume the interpreter at
 /// `Vm::jit_resume_ip` so the dispatcher can yield this fiber at its safepoint.
 const YIELD: u64 = 2;
-/// The reduction budget ran out at a compiled call (`run_compiled`'s charge). Unlike a deopt the
-/// nested compiled frames on the way out materialize themselves as interpreter frames parked at
-/// their pending calls (`Vm::jit_resume_ip` carries each pending call's ip, rewritten per level),
-/// so the fiber yields with the whole chain intact and resumes at the deepest pending call — no
-/// completed subcall is replayed. A deopt for any other reason keeps the bail path.
+/// A nested compiled call stopped before its end: the reduction budget ran out (`run_compiled`'s
+/// charge), the chain reached [`JIT_MAX_NEST`], or a callee deopted. The nested compiled frames on the
+/// way out materialize themselves as interpreter frames parked at their pending calls
+/// (`Vm::jit_resume_ip` carries each pending call's ip, rewritten per level), so the whole chain stays
+/// and the deepest frame goes on — no completed subcall is replayed.
 pub(super) const CALL_YIELD: u64 = 3;
 /// A deopt status carries the instruction to resume the interpreter at: `BAIL_BASE | ip`. At a
 /// bail the operand stack is back at that op's entry state, so the interpreter runs exactly that
@@ -85,8 +85,8 @@ pub(super) const POPPED_FALSE: u64 = 1;
 pub(super) const POPPED_NOT_BOOL: u64 = 2;
 /// Compiled calls that may nest on the host Rust stack. A compiled frame is a host frame; the
 /// interpreter's call flattening (its heap `frames` `Vec`) is what lets a deep plain recursion run on
-/// a 1 MiB stack, so past this depth a direct call deopts and the interpreter runs the callee on a
-/// heap frame. The hot benchmarks nest well below it (`fib(30)` is depth 30).
+/// a 1 MiB stack, so past this depth the compiled chain moves to heap frames ([`CALL_YIELD`]) and goes
+/// on compiled above them. The hot benchmarks nest well below it (`fib(30)` is depth 30).
 pub(super) const JIT_MAX_NEST: u32 = 256;
 
 /// The C-ABI signature every compiled proto uses: `(vm, base, argc)` plus the proto's start
@@ -147,18 +147,12 @@ enum FuncState {
 /// What a proto's compiled body can do that a caller must know before it invokes it directly.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Effects {
-    /// A reachable op writes a parameter slot (slot < arity). A direct call then copies its argument
-    /// words to `Vm::jit_saved_args` so a deopt can hand the interpreter the original arguments.
-    pub(super) writes_param: bool,
-    /// A reachable op prints. Such a proto is never direct-called: a deopt would replay its output.
+    /// A reachable op prints. Such a proto is never direct-called: the interpreter makes the call.
     pub(super) prints: bool,
     /// A reachable op may write reachable heap state. A lowered `CallMethod` sets it only when the
-    /// site's method name is `push` (`len`/`join` allocate but write nothing reachable, and a fresh
-    /// allocation replays harmlessly); a helper arm that writes (`SetField`, `SetIndex`) sets it
-    /// directly. Such a proto is never direct-called: a deopt
-    /// returns to the caller's `Call`, whose interpreter frame re-runs the call, so a write the
-    /// callee already performed would happen twice. Nothing can restore a heap write (unlike a
-    /// saved argument word), so the safe set of direct-callable protos is the side-effect-free one.
+    /// site's method name is `push` (`len`/`join` allocate but write nothing reachable); a helper arm
+    /// that writes (`SetField`, `SetIndex`) sets it directly. Such a proto is never direct-called: the
+    /// interpreter makes the call.
     pub(super) mutates_heap: bool,
     /// The body needs its own `CallFrame` ([`needs_frame`]). A direct-called body has none: the top
     /// frame is its caller's. Such a proto is never direct-called.
@@ -765,7 +759,6 @@ impl Jit {
                 base,
                 floor,
                 home,
-                arity: proto.arity,
                 returns_interpreted: returns_interpreted(proto),
                 bail,
                 blocks: &blocks,
@@ -911,7 +904,6 @@ struct Lower<'a, 'b> {
     base: cranelift_codegen::ir::Value,
     floor: cranelift_codegen::ir::Value,
     home: cranelift_codegen::ir::Value,
-    arity: usize,
     returns_interpreted: bool,
     bail: Block,
     blocks: &'a HashMap<usize, Block>,
@@ -1329,12 +1321,10 @@ impl Lower<'_, '_> {
                 self.vst.push(word);
             }
             Op::SetLocal(slot) => {
-                self.effects.writes_param |= *slot < self.arity;
                 let word = self.pop();
                 self.store_slot(*slot, word);
             }
             Op::IncLocal { slot, delta } => {
-                self.effects.writes_param |= *slot < self.arity;
                 let cur = self.load_slot(*slot);
                 let (x, not_int) = int_of(self.bcx, cur);
                 let d = self.bcx.ins().iconst(types::I64, *delta);
@@ -1793,7 +1783,7 @@ impl Lower<'_, '_> {
             return self.lower_method_inline(method, argc, ic, ip, span, implementors);
         }
         // The one helper-admitted native that changes reachable heap is `push`. A proto whose body
-        // may run it is never direct-called: a deopt there would replay the push. Every other
+        // may run it is never direct-called. Every other
         // admitted shape (a pure compiled body, `len`, `join`) leaves no reachable effect.
         self.effects.mutates_heap |= self.program.methods.name(method) == "push";
         self.sync();
@@ -2072,7 +2062,7 @@ impl Lower<'_, '_> {
 
     /// Split a helper's status when the op's entry stack is already materialised on `vm.stack`:
     /// `OK` continues in a fresh block, `HALT` returns the captured fault to the interpreter's
-    /// funnel, `CALL_YIELD` (a method body's spent budget) returns straight out like `HALT`, and
+    /// funnel, `CALL_YIELD` (the chain stopped in the method body) returns straight out like `HALT`, and
     /// any other status deopts at `ip` (the helper left the stack as it found it).
     fn finish_synced_status(&mut self, status: cranelift_codegen::ir::Value, ip: usize) {
         let ok = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, OK as i64);
@@ -2260,12 +2250,7 @@ impl Vm {
                     self.jit_resume_ip = target;
                     return YIELD;
                 }
-                // A nested frame has no interpreter resume point of its own, so a deopt here sends
-                // the interpreter back to the caller's `Call`, which re-enters this callee as an
-                // outer frame — but the caller frame itself deopts then too and never re-enters
-                // compiled code mid-loop, so one back-edge bail evicts the whole compiled chain
-                // (the `poly_method` regression: `main` deopted at its `CallProto` once and ran
-                // interpreted for a million iterations). Yield the chain instead, exactly like a
+                // A nested frame has no interpreter frame to park, so yield the chain, exactly like a
                 // call-charge exhaustion: `run_compiled` materializes this frame parked at the
                 // loop header (`target`, where the `Jump` would have landed — operands are synced
                 // before the poll), the yield propagates to `try_run_jit`, and the deepest pending
@@ -2377,9 +2362,9 @@ impl Vm {
             Ok(true)
         } else if status == CALL_YIELD {
             // Materialized frames land above this frame in call order (deepest last, on top).
-            // Every frame but the deepest completed its pending call into the chain below it,
-            // so it parks just past that `Call` (`ip + 1`); the deepest frame's call never ran,
-            // so it stays parked AT it and resumes compiled there.
+            // Every frame but the deepest completed its pending call into the chain below it, so it
+            // parks just past that `Call` (`ip + 1`). The deepest carries its own `ip` and resume
+            // point (`run_compiled`).
             let mut pending = std::mem::take(&mut self.jit_yield_frames);
             pending.reverse();
             let n_inter = pending.len().saturating_sub(1);
@@ -2387,28 +2372,24 @@ impl Vm {
                 f.ip += 1;
             }
             self.frames.extend(pending);
-            // The budget ran out at a compiled call. Nested frames materialized themselves above
-            // `fi`, each parked at its pending call; `jit_resume_ip` is this frame's call ip
-            // (the last stash on the way out). With nothing materialized this frame's call is
-            // itself pending; otherwise its call is complete into the materialized chain, so it
-            // resumes after the `Call`. Stop this iteration: the dispatcher's reduction check
-            // yields the fiber, and the next slice runs the deepest pending call, whose callee
-            // frame re-enters compiled code at its prologue.
+            // `jit_resume_ip` is this frame's call ip (the last stash on the way out). With nothing
+            // materialized the call is still pending: go back in at the call's block, which runs it
+            // through `host_call` with the callee slot and args already on the operand stack.
+            // Otherwise the call is complete into the chain, so this frame, which often holds the hot
+            // loop, goes back in after it. After a spent budget the dispatcher's reduction check
+            // yields the fiber first, and the next slice goes on here.
             let top = self.frames.len() - 1;
-            if top == fi {
-                self.frames[fi].ip = self.jit_resume_ip;
+            let call_ip = self.jit_resume_ip;
+            (self.frames[fi].ip, self.frames[fi].jit_resume) = if top == fi {
+                (call_ip, call_ip)
             } else {
-                self.frames[fi].ip = self.jit_resume_ip + 1;
-            }
-            // The deepest materialized frame parks at its pending `Call`. Mark it for compiled
-            // re-entry at that ip (not ip 0): the start selector dispatches it to the call's
-            // block, which re-runs the call through `host_call` — the callee slot and args are
-            // already on the operand stack. `entry_ip > 0` in the `OK` arm then resumes each
-            // caller past its call as its callee returns.
-            let tip = self.frames[top].ip;
-            self.frames[top].jit_resume = tip;
+                (call_ip + 1, self.jit_resume_after(pid, call_ip))
+            };
             self.cur_base = self.frames[top].base;
-            Ok(true)
+            match self.jit_over_cap(Span::default()) {
+                None => Ok(true),
+                Some(e) => self.on_step_fault(base_level, e).map(|()| true),
+            }
         } else {
             // A deopt or a planned exit: the compiled code already put the operand stack back at this op's entry,
             // so the interpreter runs exactly this instruction. Slots keep their values.
@@ -2418,30 +2399,38 @@ impl Vm {
                 entry_ip
             };
             self.frames[fi].ip = ip;
-            let op = &self.program.protos[pid].code[ip];
             // The module body is not counted: it runs once, and its call of a printing function exits
             // by design.
-            if !matches!(op_class(op), OpClass::Interpreted)
-                && !matches!(op, Op::Return)
-                && !self.frames[fi].is_toplevel
-            {
-                #[cfg(test)]
-                if let Some(shared) = &self.jit_shared {
-                    shared.heat.bails[pid].fetch_add(1, Ordering::Relaxed);
-                }
-                self.jit_bails
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if !self.frames[fi].is_toplevel {
+                self.jit_count_bail(pid, ip);
             }
-            // The next compiled block after this op, if it runs to its end.
-            self.frames[fi].jit_resume = self
-                .jit
-                .as_ref()
-                .map_or(NO_RESUME, |jit| jit.resume_at(pid, ip + 1));
+            self.frames[fi].jit_resume = self.jit_resume_after(pid, ip);
             match self.jit_over_cap(Span::default()) {
                 None => Ok(false),
                 Some(e) => self.on_step_fault(base_level, e).map(|()| true),
             }
         }
+    }
+
+    /// Count a deopt of `pid` at `ip`. A planned exit is not one.
+    pub(super) fn jit_count_bail(&self, pid: ProtoId, ip: usize) {
+        let op = &self.program.protos[pid].code[ip];
+        if matches!(op_class(op), OpClass::Interpreted) || matches!(op, Op::Return) {
+            return;
+        }
+        #[cfg(test)]
+        if let Some(shared) = &self.jit_shared {
+            shared.heat.bails[pid].fetch_add(1, Ordering::Relaxed);
+        }
+        self.jit_bails.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Where a frame that left compiled code at `ip` goes back in: the next compiled block after that
+    /// op, if it runs to its end.
+    pub(super) fn jit_resume_after(&self, pid: ProtoId, ip: usize) -> usize {
+        self.jit
+            .as_ref()
+            .map_or(NO_RESUME, |jit| jit.resume_at(pid, ip + 1))
     }
 }
 

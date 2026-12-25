@@ -360,10 +360,10 @@ print(op())
     assert_eq!(calls, 4, "one resolution per (site, shape)");
 }
 
-/// C1 — a callee that writes a parameter leaves the mutated word in its slot. A deopt must
-/// restore the argument the interpreter re-reads when it re-runs the `Call`.
+/// C1 — a callee that writes a parameter leaves the changed word in its slot. After a deopt the
+/// interpreter goes on with that word; it does not run the write again.
 #[test]
-fn a_callee_that_mutates_a_parameter_is_restored_on_a_deopt() {
+fn a_callee_that_mutates_a_parameter_goes_on_after_a_deopt() {
     let src = "\
 fn bump(a: int) -> int {
     a += 100
@@ -1331,8 +1331,8 @@ print(diff(Point(3, 2), Point(1, 9)))
 }
 
 /// A direct call that deopts must not replay a heap write it already performed. The callee
-/// writes `c.n`, then its wide add deopts; the interpreter re-runs the *caller's* call, so the
-/// callee must never have been run in a replayable compiled call (D8). The counter is 1.
+/// writes `c.n`, then its wide add deopts; the interpreter goes on at that add, in the callee's own
+/// frame. The counter is 1.
 #[test]
 fn a_direct_called_callee_that_wrote_a_field_does_not_replay() {
     let src = "\
@@ -2398,4 +2398,127 @@ main()
             "{body}"
         );
     }
+}
+
+/// Runs `src` on both engines, checks the output, and returns how many bodies compiled callers started.
+fn body_starts(src: &str, want: &str) -> usize {
+    let (vm, out) = both(src);
+    assert_eq!(String::from_utf8(out).unwrap(), want, "{src}");
+    let shared = vm.jit_shared.as_ref().expect("the run's JIT table");
+    shared.heat.starts.load(Ordering::Relaxed)
+}
+
+/// Past `JIT_MAX_NEST` the chain goes on in interpreter frames. Its compiled callers used to deopt one
+/// by one, and each deopt started the rest of the chain again.
+#[test]
+fn a_recursion_past_the_nest_cap_does_not_restart() {
+    let starts = body_starts(
+        "\
+fn down(n: int) -> int {
+    if n == 0 { return 0 }
+    return down(n - 1) + 1
+}
+
+print(down(600))
+",
+        "600\n",
+    );
+    assert!(starts <= 700, "{starts} compiled body starts for 601 calls");
+}
+
+/// A deopt keeps the chain of compiled callers, whatever the op that deopts.
+#[test]
+fn a_deopt_deep_in_a_chain_does_not_restart_it() {
+    for (ret, leaf, step, show, want) in [
+        ("float", "0.5", "1.5", "f(200) > 300.0", "true\n"),
+        (
+            "int",
+            "4611686018427387904",
+            "1",
+            "f(200)",
+            "4611686018427388104\n",
+        ),
+        ("int", "grow()", "1", "f(200)", "202\n"),
+    ] {
+        let src = format!(
+            "\
+fn grow() -> int {{
+    xs := [1]
+    xs.push(1)
+    return xs.len()
+}}
+
+fn f(n: int) -> {ret} {{
+    if n == 0 {{ return {leaf} }}
+    return f(n - 1) + {step}
+}}
+
+print({show})
+"
+        );
+        let starts = body_starts(&src, want);
+        assert!(
+            starts <= 300,
+            "{starts} compiled body starts for 201 calls: {leaf}"
+        );
+    }
+}
+
+#[test]
+fn a_deep_fault_in_recover_matches_the_interpreter() {
+    let starts = body_starts(
+        "\
+fn f(n: int, d: int) -> int {
+    if n == 0 { return 7 / d }
+    return f(n - 1, d) + 1
+}
+
+r := recover: f(400, 0)
+print(\"{r}\")
+print(f(400, 1))
+print(f(3, 7))
+",
+        "!division by zero\n407\n4\n",
+    );
+    assert!(
+        starts <= 1000,
+        "{starts} compiled body starts for 806 calls"
+    );
+}
+
+#[test]
+fn a_leaf_effect_runs_once_under_a_deep_chain() {
+    // The effect is in a function of its own: one that prints or pushes is never direct-called.
+    let starts = body_starts(
+        "\
+fn say() -> int {
+    print(\"leaf\")
+    return 0
+}
+
+fn grow(xs: List[int]) -> int {
+    xs.push(1)
+    return 0
+}
+
+fn p(n: int) -> int {
+    if n == 0 { return say() }
+    return p(n - 1) + 1
+}
+
+fn add(xs: List[int], n: int) -> int {
+    if n == 0 { return grow(xs) }
+    return add(xs, n - 1) + 1
+}
+
+xs: List[int] = []
+print(p(300))
+print(add(xs, 300), xs.len())
+",
+        "leaf\n300\n300 1\n",
+    );
+    assert!(
+        (500..=700).contains(&starts),
+        "{starts} compiled body starts for 602 calls"
+    );
 }

@@ -230,10 +230,10 @@ and `Return`. The interpreter runs any other op and the frame then goes back int
 (2026-12-25); only a generator is refused. A **deopt** resumes at the failing op with its exact entry stack
 (no restart, no replayed side effect), and a compiled loop is re-entered at its header after a deopt or a reduction yield. A proto is compiled
 only when it is hot (entries plus loop back-edges, 2026-12-25).
-A **direct call** carries the callee's home module, restores its argument words when the callee
-deopts, and never runs a callee that prints or mutates reachable heap (a field or global write, a lowered method
+A **direct call** carries the callee's home module. When the callee deopts, or the chain is 256 calls deep, every
+compiled caller becomes an interpreter frame and no call runs again (2026-12-25). It never runs a callee that prints or mutates reachable heap (a field or global write, a lowered method
 call) or needs its own frame (`needs_frame`; the interpreter performs that call in
-its own frame, so no output and no heap write replays); a nested loop back-edge whose reduction
+its own frame); a nested loop back-edge whose reduction
 budget is spent yields the chain in place (frame parked at the loop header), like a spent call charge.
 The parity gate (`tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at
 the default worker count and `CHEZZI_THREADS=2`; `CHEZZI_JIT=0` runs the interpreter on a default
@@ -242,7 +242,7 @@ it opt-in for a direct embedder. A run with ONE runner charges a direct call one
 reduction unit (a call chain has no back-edge, so a loop-free compiled recursion would otherwise
 never yield to a queued `Executor` job's `os.exit`; with more runners an idle worker takes that work,
 and charging unconditionally cost `fib` 2.77×→1.56×). Compiled calls nest on the host Rust stack, so
-past 256 they deopt to the interpreter's heap frames: deep plain recursion still runs on a small host
+past 256 the chain moves to the interpreter's heap frames: deep plain recursion still runs on a small host
 stack. The Cranelift ISA, module and eligibility table are built once per run, not per task
 `Vm`: the root `Vm` owns a `SharedJit` and every worker clones the `Arc`, so a spawn-heavy program
 compiles and scans each proto once (release: old `ab02c8e7` JIT on 2.524±0.046 s, new JIT on

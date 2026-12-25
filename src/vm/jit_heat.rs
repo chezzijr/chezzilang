@@ -27,6 +27,10 @@ pub(super) struct Heat {
     /// Test-only: `Vm::jit_bails` per proto.
     #[cfg(test)]
     pub(super) bails: Vec<AtomicU32>,
+    /// Test-only: bodies a compiled caller started. A chain that restarts after a deopt starts them
+    /// again.
+    #[cfg(test)]
+    pub(super) starts: std::sync::atomic::AtomicUsize,
 }
 
 impl Heat {
@@ -45,6 +49,8 @@ impl Heat {
             back_edges: Default::default(),
             #[cfg(test)]
             bails: program.protos.iter().map(|_| AtomicU32::new(0)).collect(),
+            #[cfg(test)]
+            starts: Default::default(),
         }
     }
 

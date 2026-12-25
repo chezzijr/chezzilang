@@ -31,7 +31,7 @@ pub(super) struct RootView<'a> {
     pub(super) module_objs: Option<&'a super::module_table::ModuleTable>,
     /// The heap-keyed caches, `None` for a context that has none (a generator's).
     pub(super) caches: Option<HeapCaches<'a>>,
-    /// Direct-call argument words saved around a compiled call (Task 2: any `Value` may cross).
+    /// `Vm::jit_saved_args`: the operands a `NewStruct` helper holds.
     #[cfg(feature = "jit")]
     pub(super) jit_saved_args: &'a [Value],
 }

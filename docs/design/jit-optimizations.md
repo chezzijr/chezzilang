@@ -16,7 +16,7 @@ this page is the comparison and the fit verdict per lever. Live numbers are in
 | 4-way method IC (shape + method id) | `MethodWay`, `METHOD_WAYS` (`vm/jit.rs:200`) | skips `method_entry`, arity, entry, effects |
 | Resolved-callee cache per `Op::Call` site | `CallCache` (`vm/jit.rs:189`) | skips the heap walk and arity check |
 | Static-callee opcode (`CallProto`) | `Op::CallProto` (`base/op.rs`) | no callee value, no `GetGlobal` load |
-| Resumable budget yields (call chain, nested loop back-edge) | `jit_back_edge`, `try_run_jit` (`vm/jit.rs`) | no replay, no deopt storm |
+| Resumable call chains (spent budget, nested loop back-edge, nest cap, nested deopt) | `run_compiled` (`vm/jit_host.rs`), `jit_back_edge`, `try_run_jit` (`vm/jit.rs`) | no replay, no deopt storm |
 | Cached string hash, sized strings | `ChzStr` (`vm/rvec.rs`) | map and interpolation cost |
 | Run an op without a lowering in the interpreter, then go back into compiled code | `op_class`, `resume_points` (`vm/jit_ops.rs`) | one op no longer keeps a whole body interpreted |
 | Compile only a hot proto; enter compiled code from a running loop | `Heat`, `jit_heat_loop` (`vm/jit_heat.rs`) | a start pays no compile for code that runs once |
@@ -93,8 +93,8 @@ not a micro-optimization.
 - **Reference counting (CPython).** A write barrier on every slot write, against a tracing GC that
   already keeps pause off the benches.
 - **Speculative inlining that drops the effects gate.** A callee that prints or mutates reachable
-  heap must never run inside a virtual frame: a deopt would replay it. That gate is not a
-  performance knob.
+  heap does not run inside a virtual frame. A deopt no longer runs the callee again (2026-12-25), so
+  the gate can be lifted, but only as its own measured change.
 
 ## 5. Rules for every new lever
 

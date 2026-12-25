@@ -69,7 +69,14 @@ fn stems(dir: &str, ext: &str) -> std::collections::BTreeSet<String> {
 fn the_everyday_shapes_have_a_python_paired_bench() {
     let chz = stems("benches/chz", ".chz");
     let py = stems("benches/py", ".py");
-    for name in ["for_range", "float", "str_scan", "toplevel", "mixed_ops"] {
+    for name in [
+        "for_range",
+        "float",
+        "str_scan",
+        "toplevel",
+        "mixed_ops",
+        "recurse",
+    ] {
         assert!(chz.contains(name), "benches/chz/{name}.chz is missing");
         assert!(py.contains(name), "benches/py/{name}.py is missing");
     }

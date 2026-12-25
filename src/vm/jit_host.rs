@@ -226,8 +226,8 @@ pub(super) extern "C" fn host_new_struct(
         return BAIL_BASE;
     }
     let at = vm.stack.len() - argc;
-    // `new_struct` may split the arguments off before it fails; keep a GC-rooted copy (the same
-    // buffer a direct call uses) so the deopt hands the interpreter its entry stack.
+    // `new_struct` may split the arguments off before it fails; keep a GC-rooted copy
+    // so the deopt hands the interpreter its entry stack.
     let mark = vm.jit_saved_args.len();
     vm.jit_saved_args.extend_from_slice(&vm.stack[at..]);
     let name = embedded_str(name_ptr, name_len);
@@ -1001,8 +1001,7 @@ pub(super) extern "C" fn host_set_field(
 
 /// The guard-and-call half of a direct call, with the callee's entry and effects already resolved
 /// (freshly, or from a call site's cache). Runs the body, then leaves its result on the stack.
-/// `pid`/`call_span` name the callee frame a budget yield materializes (see the `CALL_YIELD`
-/// arm below); the caller passes its own call site's span.
+/// `pid`/`call_span` name the callee frame that a stopped chain materializes (below); the caller passes its own call site's span.
 #[allow(clippy::too_many_arguments)]
 fn run_compiled(
     vm: &mut Vm,
@@ -1016,22 +1015,19 @@ fn run_compiled(
     n_slots: usize,
     effects: Effects,
 ) -> u64 {
-    // A callee that prints is never run in this virtual frame: if it deopted, the interpreter would
-    // replay that output when it re-runs the call. Refusing here makes the interpreter perform the
-    // call, so the callee gets its own frame and resumes at its failing op. `fib`/`is_prime` print
-    // nothing, and a safe callee that calls a printing one deopts before that call runs.
-    // `prints` covers replayed output; `mutates_heap` covers a replayed field write (and any
-    // future heap mutation arm must set it). Both are refused for the same reason: a deopt here
-    // sends the interpreter back to the caller's `Call`, which runs the callee again.
+    // A callee that prints or changes the heap is never run in this virtual frame: the interpreter
+    // makes the call, so the callee gets its own frame and its own compiled entry. A deopt no longer
+    // runs the callee again, so this refusal is not needed for correctness; lifting it is not measured.
     // `needs_frame`: the callee reads its own `CallFrame`, and here it would read its caller's.
     if effects.prints || effects.mutates_heap || effects.needs_frame {
         return BAIL_BASE;
     }
     // A compiled direct call is a host Rust frame. Deep plain recursion relies on the interpreter's
-    // call flattening (heap frames) to run on a small host stack, so past the cap the interpreter
-    // takes the call: its own frame, and every deeper call, costs no host stack.
+    // call flattening (heap frames) to run on a small host stack, so past the cap the chain moves to
+    // interpreter frames (`CALL_YIELD`), and the pending call goes on compiled at nest 0. No helper runs
+    // the dispatcher, so `try_run_jit` always starts at nest 0 and the call makes progress.
     if vm.jit_nest >= JIT_MAX_NEST {
-        return BAIL_BASE;
+        return CALL_YIELD;
     }
     // The interpreter charges one reduction unit per dispatched op and the dispatcher yields when
     // the budget hits zero. A compiled call chain has no back-edge and dispatches nothing, so a
@@ -1043,8 +1039,6 @@ fn run_compiled(
     // dispatcher's next slice sees `reds == 0`, yields the fiber with every frame intact, and the
     // deepest pending call re-enters compiled code when the fiber next runs. No completed subcall
     // replays — the frames keep the slots and operand stacks the compiled code already wrote.
-    // The effects gate above still refuses a printing/mutating callee with a bail before this
-    // charge, so a yield never carries a callee whose prefix a redo would replay.
     //
     // Only at ONE runner: with more, an idle worker picks the queued or woken work up directly
     // (`notify_woken`'s `wake_idle`), so a yield here is pure overhead — measured on `fib`, charging
@@ -1078,34 +1072,33 @@ fn run_compiled(
     if vm.stack.len() < at + n_slots {
         vm.stack.resize(at + n_slots, Value::nil());
     }
-    // The callee's slots are the argument values themselves, so a callee that writes a parameter
-    // would leave the mutated value where the interpreter re-reads the arguments on a deopt. Copy
-    // the values aside (the root walker roots this buffer) and put them back at `at..at + argc`.
-    let saved = if effects.writes_param {
-        let mark = vm.jit_saved_args.len();
-        for i in 0..argc {
-            let v = vm.stack[at + i];
-            vm.jit_saved_args.push(v);
-        }
-        Some(mark)
-    } else {
-        None
-    };
     // SAFETY: `ptr` is a finalised function of `vm.jit`'s module with this exact signature.
     let f: extern "C" fn(*mut Vm, u64, u64, u64, u64) -> u64 = unsafe { mem::transmute(ptr) };
+    #[cfg(test)]
+    if let Some(shared) = &vm.jit_shared {
+        shared.heat.starts.fetch_add(1, Ordering::Relaxed);
+    }
     vm.jit_nest += 1;
     let status = f(vm as *mut Vm, at as u64, argc as u64, 0, home.0 as u64);
     vm.jit_nest -= 1;
-    if status == CALL_YIELD {
-        // The budget ran out at a call inside this callee. Materialize the callee as an
-        // interpreter frame parked at its pending call (`jit_resume_ip`, stashed by the host
-        // helper that forwarded the yield) with its slots and operand stack exactly as the
-        // compiled code left them — nothing truncates, param writes stay. `call_depth` keeps
-        // this frame's bump: it is a counted frame now, and `return_finish` releases it when
-        // the frame eventually returns. The saved-args copies are discarded, not restored:
-        // this frame continues, it is not redone. The yield keeps propagating to
-        // `try_run_jit`.
-        //
+    if status == CALL_YIELD || status >= BAIL_BASE {
+        // The chain stops here: at a call inside this callee that did not run (a spent budget, the nest
+        // cap), at a call whose callee stopped, or at an op of its own that deopted. Materialize the
+        // callee as an interpreter frame with its slots and operand stack exactly as the compiled code
+        // left them, so nothing runs twice. `call_depth` keeps this frame's bump: it is a counted frame
+        // now, and `return_finish` releases it when the frame returns. Every caller does the same, up
+        // to `try_run_jit`.
+        let (ip, jit_resume) = if status >= BAIL_BASE {
+            // The interpreter runs the op that deopted, so the frame must not go back in at `ip`.
+            let ip = (status - BAIL_BASE) as usize;
+            vm.jit_count_bail(pid, ip);
+            (ip, vm.jit_resume_after(pid, ip))
+        } else if vm.jit_yield_frames.is_empty() {
+            // The deepest frame: its pending call or loop header runs compiled.
+            (vm.jit_resume_ip, vm.jit_resume_ip)
+        } else {
+            (vm.jit_resume_ip, NO_RESUME)
+        };
         // A `Call`'s callee word sits just below the slots (`operands_at == at - 1`) and is
         // the caller's pending operand, so it stays: the frame's `callee_below` tells
         // `return_finish` to truncate there when the result lands. A method call's receiver
@@ -1114,11 +1107,11 @@ fn run_compiled(
         // order (deepest last). `try_run_jit` drains reversed.
         vm.jit_yield_frames.push(CallFrame {
             proto: pid,
-            ip: vm.jit_resume_ip,
+            ip,
             base: at,
             callee_below: operands_at < at,
             yield_parked: true,
-            jit_resume: NO_RESUME,
+            jit_resume,
             home,
             closure: None,
             counted: true,
@@ -1130,29 +1123,14 @@ fn run_compiled(
             argc,
             ret: RetAction::Push,
         });
-        if let Some(mark) = saved {
-            vm.jit_saved_args.truncate(mark);
-        }
         return CALL_YIELD;
     }
     vm.call_depth -= 1;
-    if let Some(mark) = saved {
-        if status >= BAIL_BASE {
-            for i in 0..argc {
-                vm.stack[at + i] = vm.jit_saved_args[mark + i];
-            }
-        }
-        vm.jit_saved_args.truncate(mark);
-    }
     if status == OK
         && let Some(result) = vm.stack.pop()
     {
         vm.stack.truncate(operands_at);
         vm.stack.push(result);
-    } else if status >= BAIL_BASE {
-        // The callee deopted at its own op. Its slots and operand stack are discarded; the
-        // caller deopts at the `Call` op and the interpreter redoes the call.
-        vm.stack.truncate(at + argc);
     }
     status
 }

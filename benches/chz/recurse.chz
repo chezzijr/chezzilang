@@ -1,0 +1,27 @@
+# Bench: deep recursion. An int recursion 900 calls deep and a float recursion 100 calls deep,
+# 1.8M calls in all. Prints 900000 and true.
+
+fn down(n: int) -> int {
+    if n == 0 { return 0 }
+    return down(n - 1) + 1
+}
+
+fn half(n: int) -> float {
+    if n == 0 { return 0.5 }
+    return half(n - 1) + 0.5
+}
+
+fn main() {
+    total := 0
+    for _ in 0..1000 {
+        total += down(900)
+    }
+    ok := true
+    for _ in 0..9000 {
+        if half(100) != 50.5 { ok = false }
+    }
+    print(total)
+    print(ok)
+}
+
+main()
