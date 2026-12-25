@@ -289,9 +289,8 @@ impl Vm {
         self.rewind_if_parked(h, args, r)
     }
 
-    /// The `Option` value a RwShared map primitive returns (`_set_key` the value it replaced,
-    /// `_remove_key` the value it removed, `_at` / `_get_key` the value found).
-    fn option_of(&mut self, v: Option<Value>) -> Value {
+    /// `?v`, or `None`.
+    pub(super) fn option_of(&mut self, v: Option<Value>) -> Value {
         match v {
             Some(v) => self.alloc_enum("Option", "Some", &[v]),
             None => self.alloc_enum("Option", "None", &[]),
@@ -700,7 +699,7 @@ impl Vm {
         // hard halt (an exit, a `--timeout`) or main's own fault (Go: a panic in `main` exits with
         // goroutines running) dropped tasks unfinished.
         self.end_daemons();
-        self.flush_finished_daemon_output();
+        self.flush_daemon_output();
         self.quiesce.awake.task_ended();
         let halt = self.quiesce.run_halt();
         debug_assert!(
@@ -712,10 +711,10 @@ impl Vm {
         r
     }
 
-    /// Flush what a daemon that has ALREADY ended printed. `main`'s end joins no daemon (Go's exit
-    /// rule), so a buffered run (a test helper, `chezzi test`) would otherwise drop those bytes. Never
-    /// waits for a daemon still running: a live daemon is killed where it is.
-    fn flush_finished_daemon_output(&mut self) {
+    /// Flush what the daemons printed so far. `main`'s end joins no daemon (Go's exit rule), so a
+    /// buffered run (a test helper, `chezzi test`) would otherwise drop those bytes. Never waits for a
+    /// daemon still running: a live daemon is killed where it is, and its prints are kept.
+    pub(super) fn flush_daemon_output(&mut self) {
         if let Some(core) = self.daemons.get()
             && let Some(sched) = core.sched()
         {

@@ -377,13 +377,7 @@ impl Checker {
             // TICKET-227: the value owns the annotation as its slot (a plain value is rejected
             // with the `?x` fix).
             Some(expected) => self.infer_arg(value, Some(expected)),
-            // A discarded `else` guard (`save(p) else e { … }`, `_ := save(p) else e { … }`) may
-            // guard a `None!E` call: its success value is nothing, and nothing binds it.
-            None if matches!(value.kind, ExprKind::ElseGuard { .. })
-                && matches!(target, Pattern::Wildcard) =>
-            {
-                self.infer(value)
-            }
+            None if matches!(target, Pattern::Wildcard) => self.infer_ignored(value),
             None => self.infer_value(value),
         };
         // A local unannotated binding may keep its open slots across statements: its owner record
@@ -905,6 +899,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::Param(_)
             | Ty::AtomicInt
             | Ty::Socket

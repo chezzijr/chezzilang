@@ -434,41 +434,11 @@ impl Checker {
         id.0 != crate::ast::NodeId::SYNTH.0 && !self.generic_arg_prepass && !self.resolving_returns
     }
 
-    /// TICKET-184 — whether a callee resolved to `r` never returns: only the `panic` builtin. A fn
-    /// call never diverges to the checker, however its body ends, and `std.os.exit` is an ordinary
-    /// fn (TICKET-263, Go `os.Exit`). Never a name test: a user fn, method, local or parameter
-    /// named `panic` returns normally.
-    pub(super) fn resolution_diverges(&self, r: &Resolution) -> bool {
-        match r {
-            Resolution::Builtin(b) => *b == Builtin::Panic,
-            Resolution::Fn { .. }
-            | Resolution::ModuleMember { .. }
-            | Resolution::Local
-            | Resolution::Global { .. }
-            | Resolution::StructCtor(_)
-            | Resolution::Provider
-            | Resolution::ParamMethodFn { .. }
-            | Resolution::IndexCall
-            | Resolution::TypeArgsCall
-            | Resolution::Variant { .. }
-            | Resolution::MethodFn { .. }
-            | Resolution::NativeStatic(_)
-            | Resolution::VariantFn { .. }
-            | Resolution::WitnessStatic(_)
-            | Resolution::ProtocolMember { .. }
-            | Resolution::Module(_)
-            | Resolution::Member
-            | Resolution::PatBinding
-            | Resolution::PatStruct(_)
-            | Resolution::Decode(_) => false,
-        }
-    }
-
-    /// TICKET-184 — whether `e` is a call whose resolved callee never returns (the divergence oracle
-    /// of `flow::stmt`). Reads what [`Self::resolve_path`] recorded for the callee.
+    /// TICKET-266 — whether `e` is a call that never returns (the divergence oracle of
+    /// `flow::stmt`): its type is `never`, as [`Self::infer`] recorded.
     pub(super) fn call_diverges(&self, e: &Expr) -> bool {
-        matches!(&e.kind, ExprKind::Call { callee, .. }
-            if self.callee_diverges.get(&(self.graph_module_idx, callee.id.0)) == Some(&true))
+        self.diverging_calls
+            .contains(&(self.graph_module_idx, e.id.0))
     }
 
     /// The [`Resolution::Fn`] of a module-level fn bound as `name` in the current module.

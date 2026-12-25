@@ -355,7 +355,7 @@ fn hover_type_kind_is_type() {
 fn hover_fn_shows_doc() {
     // A `#` comment immediately above a `fn` becomes its doc, surfaced on hover of the fn's use.
     let h = hov("# greet the world\nfn f() {\n    1\n}\nf\n", 4, 0).expect("hover on fn use");
-    assert_eq!(h.display, "fn() -> None");
+    assert_eq!(h.display, "fn()");
     assert_eq!(h.doc.as_deref(), Some("greet the world"));
 }
 
@@ -494,12 +494,9 @@ fn hover_generic_fn_callee() {
 fn hover_builtin_callee_print() {
     // `print` is the file-backed variadic decl `native fn print(...args: Any, sep, end)`, so hover
     // shows its fn type: the variadic `...Any`, then the defaulted keyword-only `sep`/`end` (part of
-    // the fn type, `FnLabels::kw_fits`), returning `None`.
+    // the fn type, `FnLabels::kw_fits`), returning `()`.
     let h = hov("print(\"hi\")\n", 0, 0).expect("hover on builtin print callee");
-    assert_eq!(
-        h.display,
-        "fn(...args: Any, sep: str = …, end: str = …) -> None"
-    );
+    assert_eq!(h.display, "fn(...args: Any, sep: str = …, end: str = …)");
     assert_eq!(h.kind, crate::checker::HoverKind::Func);
 }
 
@@ -761,10 +758,7 @@ fn completion_includes_the_method_doc_and_detail() {
     let src = "xs := [1]\nxs.pu\n";
     let items = completion(Path::new("/nonexistent/chezzi_editor/buf.chz"), src, 1, 5);
     let push = items.first().expect("push item");
-    assert_eq!(
-        push.display, "fn(v: T) -> None",
-        "declared receiverless sig"
-    );
+    assert_eq!(push.display, "fn(v: T)", "declared receiverless sig");
     assert_eq!(push.doc.as_deref(), Some("append `v` to the end"));
     assert_eq!(push.kind, crate::checker::MemberKind::Method);
 }
@@ -952,6 +946,7 @@ fn name_grid(dir: &Path, head: &str, stmt: &str) -> Vec<Completion> {
         line,
         ch,
     )
+    .items
 }
 
 /// Completion labels at the `|` of `stmt`, written into [`MEMBER_GRID`] beside a `util` module in
@@ -2279,7 +2274,7 @@ fn inlay_hints_skip_a_defaulted_slot() {
 
 #[test]
 fn inlay_hints_ignore_commas_inside_a_string() {
-    let src = "fn f(a: str, b: str) -> None {}\nf(\"x, y\", \"z\")\n";
+    let src = "fn f(a: str, b: str) {}\nf(\"x, y\", \"z\")\n";
     assert_eq!(
         hints(src),
         vec![

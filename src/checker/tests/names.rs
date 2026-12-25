@@ -397,7 +397,7 @@ fn hook_param_name_grid() {
     for ((k, v), bad) in [(("i", "val"), true), (("k", "v"), false)] {
         cells.push((
             "set_index".to_string(),
-            format!("    fn index(self, k: int) -> int {{\n        return self.n\n    }}\n    fn set_index(self, {k}: int, {v}: int) -> None {{\n        self.n = {v}\n    }}\n"),
+            format!("    fn index(self, k: int) -> int {{\n        return self.n\n    }}\n    fn set_index(self, {k}: int, {v}: int) {{\n        self.n = {v}\n    }}\n"),
             "v := V(1)\nv[0] = 4\nprint(v.n)\n".to_string(),
             bad.then_some("i"),
         ));
@@ -1834,7 +1834,7 @@ fn untyped_constant_width_grid() {
     let slots: &[(&str, bool)] = &[
         ("x: {W} = {K}\nprint(x)\n", false),
         ("x: {W} = 0\nx = {K}\nprint(x)\n", false),
-        ("fn take(x: {W}) -> None {}\ntake({K})\n", false),
+        ("fn take(x: {W}) {}\ntake({K})\n", false),
         ("fn r() -> {W} {\n    return {K}\n}\nprint(r())\n", false),
         ("struct S {\n    v: {W}\n}\ns := S({K})\nprint(s)\n", false),
         (
@@ -1923,7 +1923,7 @@ fn untyped_constant_width_grid() {
         "fn n(a: int) -> int8 {\n    return 0\n}\nx: int8 = n(300)\nprint(x)\n",
         // An index subscript is an `int`, not the slot's width (Go: `var x int8 = xs[200]`).
         "xs: List[int8] = [1]\nx: int8 = xs[200]\nprint(x)\n",
-        "xs: List[int8] = [1]\nfn take(v: int8) -> None {}\ntake(xs[200])\n",
+        "xs: List[int8] = [1]\nfn take(v: int8) {}\ntake(xs[200])\n",
         "xs: List[int8] = [1]\nfn r() -> int8 {\n    return xs[200]\n}\nprint(r())\n",
         "xs: List[int8] = [1]\nx: int8 = xs[200] + 1\nprint(x)\n",
         "xs: List[int8] = [1]\nx: int8 = xs[0..200][0]\nprint(x)\n",
@@ -1991,18 +1991,22 @@ fn prefix_bang_applies_to_the_whole_postfix_operand() {
 }
 
 #[test]
-fn none_is_the_void_type_name() {
-    ok("fn log(m: str) -> None {\n    print(m)\n}\nlog(\"hi\")\n");
-    rejects(
-        "fn log(m: str) -> None {\n    print(m)\n}\nx := log(\"hi\")\n",
-        "cannot be used as a value",
+fn a_fn_without_an_arrow_returns_unit() {
+    ok("fn log(m: str) {\n    print(m)\n}\nlog(\"hi\")\n");
+    warns(
+        "fn log(m: str) {\n    print(m)\n}\nx := log(\"hi\")\n",
+        "'log' always returns ()",
     );
     ok(
-        "fn save(p: str) -> None!str {\n    if p == \"\" {\n        return !\"empty\"\n    }\n    print(p)\n}\n",
+        "fn save(p: str) -> !str {\n    if p == \"\" {\n        return !\"empty\"\n    }\n    print(p)\n}\n",
+    );
+    // The success of a `!E` is a `()` value: it binds, and it is no int.
+    no_warn(
+        "fn save() -> !str {\n    return\n}\nfn f() -> !str {\n    x := save()?\n    print(x)\n}\n_ := f()\n",
     );
     rejects(
-        "fn save() -> None!str {\n    return\n}\nx := save()?\n",
-        "cannot be used as a value",
+        "fn save() -> !str {\n    return\n}\nfn f() -> !str {\n    x: int = save()?\n    print(x)\n}\n",
+        "cannot assign () to variable of type int",
     );
 }
 

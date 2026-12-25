@@ -389,16 +389,16 @@ A concurrent task's stdout is a **private per-task buffer flushed at the join, i
 the **buffered** sink — every Rust test helper and every embedder. `chezzi run` **streams** instead:
 a `print` reaches the real fd at the moment it runs (line-atomic, never withheld), so on the real CLI
 a task's output interleaves with the parent's and with its siblings' in **completion** order.
-A daemon has no join: under the buffered sink, a daemon that returned hands over its output in the
-order the daemons ended.
+A daemon has no join, so its group shares one buffer: what a daemon prints is kept at the print, also
+when `main` ends while the daemon still runs.
 Cross-task print order is nondeterministic by contract; do not build a program (or a golden) on it.
 `examples/implicit_nursery.chz` shows a daemon and a `parallel` join, and orders its output with a
 channel and the join, so it prints the same under every sink. A cancelled task's
 already-printed lines are kept, not retracted.
 
 **This covers pool jobs exactly as it covers `spawn`ed tasks.** A job runs inside a worker daemon,
-so its output is handed over with that daemon's at the join (or streamed at the moment it prints
-under the CLI) — in completion order, never submission order. Three jobs that each `print` once and
+so its output is kept (or streamed under the CLI) at the moment it prints — in completion order, never
+submission order. Three jobs that each `print` once and
 return usually seem ordered because they are too short to overlap; give them real work and they
 interleave. If you need ordered output, collect the results (`submit` and `Task.get()`) and print
 them yourself after `shutdown()`.

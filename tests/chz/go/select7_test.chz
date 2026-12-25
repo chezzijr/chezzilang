@@ -20,14 +20,14 @@ fn recv3(c: Channel[int]) {
     }
 }
 
-fn send1(recv: fn(Channel[int]) -> None) {
+fn send1(recv: fn(Channel[int])) {
     c := Channel[int](0)
     spawn recv(c)
     time.sleep_ms(1)  # Go: runtime.Gosched() (a yield; Chezzi has none and sleep_ms(0) returns at once)
     c.send(1)
 }
 
-fn send2(recv: fn(Channel[int]) -> None) {
+fn send2(recv: fn(Channel[int])) {
     c := Channel[int](0)
     spawn recv(c)
     time.sleep_ms(1)  # Go: runtime.Gosched() (a yield; Chezzi has none and sleep_ms(0) returns at once)
@@ -36,7 +36,7 @@ fn send2(recv: fn(Channel[int]) -> None) {
     }
 }
 
-fn send3(recv: fn(Channel[int]) -> None) {
+fn send3(recv: fn(Channel[int])) {
     c := Channel[int](0)
     spawn recv(c)
     time.sleep_ms(1)  # Go: runtime.Gosched() (a yield; Chezzi has none and sleep_ms(0) returns at once)

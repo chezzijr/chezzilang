@@ -937,7 +937,7 @@ main()
 fn crossing_module_global_shared_binding_survives_gc_stress() {
     let src = "\
 struct Ctr {
-    inc: fn() -> None
+    inc: fn()
     get: fn() -> int
 }
 fn make() -> Ctr {
@@ -985,7 +985,7 @@ fn crossing_cross_module_shared_binding_is_one_cell() {
         dir.join("k.chz"),
         "\
 struct Ctr {
-    inc: fn() -> None
+    inc: fn()
     get: fn() -> int
 }
 fn make() -> Ctr {
@@ -1052,7 +1052,7 @@ fn crossing_handle_bearing_cell_keeps_one_binding() {
         "\
 import k
 struct Sw {
-    add: fn() -> None
+    add: fn()
     count: fn() -> int
 }
 fn make() -> Sw {
@@ -1150,7 +1150,7 @@ fn crossing_shared_cell_takes_the_spawn_time_value() {
         &entry,
         "\
 struct Ctr {
-    inc: fn() -> None
+    inc: fn()
     get: fn() -> int
 }
 fn make() -> Ctr {
@@ -1206,7 +1206,7 @@ fn crossing_discarded_wire_attempt_does_not_forge_a_backref() {
         dir.join("k.chz"),
         "\
 struct Ctr {
-    inc: fn() -> None
+    inc: fn()
     get: fn() -> int
 }
 fn make() -> Ctr {

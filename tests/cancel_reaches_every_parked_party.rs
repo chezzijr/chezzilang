@@ -91,7 +91,7 @@ fn hold3s(v: int) -> int {
     time.sleep_ms(3000)
     return v
 }
-fn holder() -> None {
+fn holder() {
     g.update(hold3s)
 }
 fn bump(v: int) -> int {

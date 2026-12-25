@@ -86,7 +86,7 @@ test fn child_kill_is_reaped_not_an_error() {
     }
 }
 
-fn must(r: None!) {
+fn must(r: !) {
     match r {
         ?_ {}
         !e { assert false, e.error() }

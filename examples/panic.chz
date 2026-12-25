@@ -18,7 +18,7 @@ fn risky() {
 
 fn main() {
     # Caught by `recover` → an error whose `.error()` is the panic string.
-    a: None!Error = recover {
+    a: !Error = recover {
         panic("boom")
     }
     match a {
@@ -27,8 +27,8 @@ fn main() {
     }
 
     # The defer fires as the panic unwinds, before the boundary regains control.
-    # `recover` over a VOID call yields `None!Error`, so the `?v` arm binds `_`: None has no
-    # value form, and binding it (`?v` + `{v}`) is a type error.
+    # A `recover` block has no tail value: its type is `!Error`, so its success is `()` and the
+    # `?_` arm ignores it.
     b := recover {
         risky()
     }

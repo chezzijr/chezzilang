@@ -8,7 +8,7 @@ protocol Sized {
 }
 
 protocol Sortable {
-    fn sort(self) -> None
+    fn sort(self)
 }
 
 protocol Has {

@@ -253,7 +253,7 @@ struct Param {
 
     # Render the parameter as it appears in a signature.
     fn to_source(self) -> str {
-        # `self` is written bare; its view carries the void text `None`, which is not a source
+        # `self` is written bare; its view carries the unit text `()`, which is not a source
         # annotation (the checker accepts an un-annotated receiver).
         if self.name == "self" {
             return "self"

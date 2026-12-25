@@ -617,6 +617,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(..)
             | Ty::Map(..)
             | Ty::Set(..)
@@ -784,6 +785,7 @@ impl Checker {
             | want @ Ty::Bytes
             | want @ Ty::ByteArray
             | want @ Ty::Nil
+            | want @ Ty::Never
             | want @ Ty::List(_)
             | want @ Ty::Map(..)
             | want @ Ty::Set(_)

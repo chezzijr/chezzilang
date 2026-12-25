@@ -685,6 +685,11 @@ impl QuiesceState {
         super::exec::over_memory_err(cap, span)
     }
 
+    /// Did the running invoke trip `--max-heap` already?
+    pub(super) fn over_memory_tripped(&self) -> bool {
+        self.over_memory_seq.load(Ordering::SeqCst) != 0
+    }
+
     /// The invoke's one `--max-heap` trip's stamp: the first call takes the next, every later one
     /// reuses it.
     fn trip_seq(&self) -> u64 {

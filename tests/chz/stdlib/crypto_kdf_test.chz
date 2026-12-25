@@ -14,7 +14,7 @@
 import std.crypto
 import std.binary as bin
 
-fn expect_ok(r: None!) {
+fn expect_ok(r: !) {
     match r {
         ?_ {}
         !e { assert false, e.error() }
@@ -28,14 +28,14 @@ fn err_text[T](r: T!) -> str {
     }
 }
 
-fn pbkdf2_vectors() -> None! {
+fn pbkdf2_vectors() -> ! {
     got := crypto.pbkdf2_sha256(b"passwd", b"salt", 1, 64)?
     assert bin.hex(got) == "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783", bin.hex(got)
     # A zero-length output is legal and allocates nothing.
     assert crypto.pbkdf2_sha256(b"p", b"s", 1, 0)?.len() == 0
 }
 
-fn argon2id_vectors() -> None! {
+fn argon2id_vectors() -> ! {
     p1 := crypto.argon2id(b"password", b"somesalt", 256, 2, 1)?
     assert bin.hex(p1) == "9dfeb910e80bad0311fee20f9c0e2b12c17987b4cac90c2ef54d5b3021c68bfe", bin.hex(p1)
     p2 := crypto.argon2id(b"password", b"somesalt", 256, 2, 2)?
@@ -49,7 +49,7 @@ fn argon2id_vectors() -> None! {
     assert not crypto.argon2id_verify(b"password", b"somesalt", p1[0..16], 256, 2, 1)?
 }
 
-fn aead_rfc8439_vector() -> None! {
+fn aead_rfc8439_vector() -> ! {
     key := bin.from_hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")?
     nonce := bin.from_hex("070000004041424344454647")?
     aad := bin.from_hex("50515253c0c1c2c3c4c5c6c7")?

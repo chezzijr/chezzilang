@@ -399,10 +399,10 @@ fn block_forms_are_values_only_and_one_line_forms_are_expressions() {
     );
 }
 
-/// Rows whose output is pinned: the block form has type `!`, so `print(s)` prints `None`, and a read
+/// Rows whose output is pinned: the block form has type `!`, so `print(s)` prints `()`, and a read
 /// of its tail as a `T` is a type error that names the rule.
 #[test]
-fn a_recover_block_prints_none_and_has_no_tail_value() {
+fn a_recover_block_prints_a_unit_and_has_no_tail_value() {
     let root = std::env::temp_dir().join(format!("chezzi-recover-tail-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -413,7 +413,7 @@ fn a_recover_block_prints_none_and_has_no_tail_value() {
     .unwrap();
     let run = chezzi(&root, "run");
     assert!(run.ok, "{}", run.stderr);
-    assert_eq!(run.stdout.trim_end(), "None");
+    assert_eq!(run.stdout.trim_end(), "()");
     std::fs::write(
         root.join("main.chz"),
         "s := recover {\n    x := 10\n    x / 2\n}\nt: int! = s\nprint(t)\n",

@@ -139,12 +139,17 @@ impl Checker {
             consumed: false,
             bracket: bracket.cloned(),
             payload_hint: self.expected_hint.as_ref().is_some_and(|h| h.payload),
+            recv: None,
         };
         let saved = self.call_ctx.replace(ctx);
         let t = self.infer_call_dispatch(callee, args, named, type_args, span);
         // TICKET-269: a handed receiver lives for this call only; a later pass re-infers the node.
         self.handed_recv = None;
-        let consumed = std::mem::replace(&mut self.call_ctx, saved).is_some_and(|c| c.consumed);
+        let ctx = std::mem::replace(&mut self.call_ctx, saved);
+        let (consumed, recv) = ctx.map_or((false, None), |c| (c.consumed, c.recv));
+        if t == Ty::Nil {
+            self.note_unit_call(callee, call_id, recv.as_ref());
+        }
         // A call whose named arguments no binder and no refusal consumed: its callee binds none.
         if !named.is_empty() && !consumed {
             self.error(
@@ -157,6 +162,131 @@ impl Checker {
             }
         }
         t
+    }
+
+    /// Record the call `call_id`, which typed to `()`, when its callee's DECLARATION says so: a
+    /// generic `T` that is `()` here is a value the caller asked for.
+    fn note_unit_call(&mut self, callee: &Expr, call_id: crate::ast::NodeId, recv: Option<&Ty>) {
+        let indexed = self.resolutions.get(&(self.graph_module_idx, call_id.0))
+            == Some(&Resolution::IndexCall);
+        let name = if indexed {
+            None
+        } else if let ExprKind::Field { obj, name, .. } = &callee.kind {
+            // The `$opt.m(..)` of a `u?.m(..)` lowering: the user wrote no direct call.
+            if obj
+                .kind
+                .as_ident()
+                .is_some_and(|n| crate::ast::is_private_name(n))
+            {
+                return;
+            }
+            Some(name)
+        } else {
+            callee.kind.as_ident()
+        };
+        if indexed || self.declares_unit(callee, recv) {
+            self.unit_call = Some((call_id, name.cloned()));
+        }
+    }
+
+    /// Is the declared return of `callee`, before any type argument is put in, `()`? `recv` is the
+    /// receiver's type of a method call. A function VALUE has no declaration but its type, which is
+    /// already `fn(..)` here.
+    fn declares_unit(&mut self, callee: &Expr, recv: Option<&Ty>) -> bool {
+        let unit = |sig: &FnSig| sig.ret == Ty::Nil;
+        let Some(res) = self.resolve_path(callee) else {
+            return true;
+        };
+        let field = if let ExprKind::Field { obj, name, .. } = &callee.kind {
+            Some((obj, name))
+        } else {
+            None
+        };
+        match res {
+            Resolution::Local
+            | Resolution::Global { .. }
+            | Resolution::ParamMethodFn { .. }
+            | Resolution::IndexCall
+            | Resolution::TypeArgsCall => true,
+            Resolution::Builtin(b) => self.builtin_sig(b.name()).as_ref().is_some_and(unit),
+            Resolution::Fn { .. } => match field {
+                Some((obj, name)) => self
+                    .head_name(obj)
+                    .and_then(|m| self.module_fn(&m, name))
+                    .is_some_and(|(_, sig)| unit(&sig)),
+                None => callee
+                    .kind
+                    .as_ident()
+                    .and_then(|n| self.functions.get(n))
+                    .is_some_and(unit),
+            },
+            Resolution::MethodFn { type_key, method } => {
+                let of = |ms: Option<&HashMap<String, FnSig>>| {
+                    ms.and_then(|ms| ms.get(&method)).is_some_and(unit)
+                };
+                of(self.struct_shape(&type_key).map(|i| &i.methods))
+                    || of(self.enum_methods_of(&type_key))
+            }
+            Resolution::ProtocolMember {
+                protocol, method, ..
+            } => self
+                .protocol_method_sig(&protocol, &method)
+                .as_ref()
+                .is_some_and(unit),
+            Resolution::WitnessStatic(t) => field
+                .and_then(|(_, name)| self.bound_method(&t, name, &|_| true))
+                .is_some_and(|(_, sig, _)| unit(&sig)),
+            Resolution::Member | Resolution::ModuleMember { .. } => field
+                .zip(recv)
+                .is_some_and(|((_, name), recv)| self.method_declares_unit(recv, name)),
+            Resolution::StructCtor(_)
+            | Resolution::Provider
+            | Resolution::Variant { .. }
+            | Resolution::NativeStatic(_)
+            | Resolution::VariantFn { .. }
+            | Resolution::Module(_)
+            | Resolution::PatBinding
+            | Resolution::PatStruct(_)
+            | Resolution::Decode(_) => false,
+        }
+    }
+
+    fn method_declares_unit(&self, recv: &Ty, method: &str) -> bool {
+        let unit = |sig: &FnSig| sig.ret == Ty::Nil;
+        if let Ty::Protocol(p, _) = recv {
+            return self
+                .protocol_method_sig(p, method)
+                .as_ref()
+                .is_some_and(unit);
+        }
+        if let Ty::Param(t) = recv {
+            return self
+                .bound_method(t, method, &|_| true)
+                .is_some_and(|(_, sig, _)| unit(&sig));
+        }
+        let declared = self.nominal_method_table(recv).or_else(|| {
+            BuiltinType::of(recv)
+                .and_then(|b| self.struct_shape(b.name()))
+                .map(|info| &info.methods)
+        });
+        if let Some(sig) = declared.and_then(|ms| ms.get(method)) {
+            return unit(sig);
+        }
+        if self.intrinsic_method(recv, method).is_some() {
+            return self.protocols.iter().any(|(protocol, p)| {
+                p.defaults.iter().any(|d| d.name == method && unit(&d.sig))
+                    && self.inherits_default(recv, protocol)
+            });
+        }
+        // A field that holds a function: its declared type decides, so a `fn() -> T` field does not.
+        if let Ty::Struct(key, _) = recv {
+            return self
+                .struct_shape(key)
+                .and_then(|info| info.fields.iter().find(|(n, _)| n == method))
+                .is_some_and(|(_, t)| matches!(t, Ty::Func { ret, .. } if **ret == Ty::Nil));
+        }
+        // A module global: its type says so.
+        matches!(recv, Ty::Module(_))
     }
 
     fn infer_call_dispatch(
@@ -909,6 +1039,7 @@ impl Checker {
             | other @ Ty::Bytes
             | other @ Ty::ByteArray
             | other @ Ty::Nil
+            | other @ Ty::Never
             | other @ Ty::List(_)
             | other @ Ty::Map(..)
             | other @ Ty::Set(_)
@@ -1142,6 +1273,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -1325,6 +1457,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)

@@ -100,7 +100,7 @@ fn bare_value_never_coerces_at_result_sink() {
 /// W8-21 — a bare `return` at a `Result[nil, E]` sink coerces to DEC-017's zero-arg `Ok()`.
 #[test]
 fn bare_return_coerces_at_result_nil_sink() {
-    ok("fn f() -> None!str {\n    return\n}\nfn main() {}\n");
+    ok("fn f() -> !str {\n    return\n}\nfn main() {}\n");
 }
 
 /// No wrap at a closure's declared return sink either, both for a closure literal and for a fn's own

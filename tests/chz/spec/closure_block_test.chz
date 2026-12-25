@@ -61,7 +61,7 @@ test fn block_closure_with_a_loop_and_a_nested_call() {
 
 test fn none_block_closure_runs_its_statements() {
     seen := 0
-    f := fn() -> None {
+    f := fn() {
         seen += 1
         seen += 1
     }
@@ -71,7 +71,7 @@ test fn none_block_closure_runs_its_statements() {
 
 test fn block_closure_captures_and_writes_a_local() {
     n := 0
-    bump := fn() -> None {
+    bump := fn() {
         n += 1
     }
     bump()
@@ -96,7 +96,7 @@ test fn inline_expression_closures_are_unchanged() {
 
 test fn a_block_closure_with_no_return_type_returns_none() {
     seen: List[int] = []
-    each := fn(xs: List[int], f: fn(int) -> None) {
+    each := fn(xs: List[int], f: fn(int)) {
         for x in xs { f(x) }
     }
     each([1, 2, 3], fn(x) {

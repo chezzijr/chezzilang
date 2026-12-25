@@ -242,7 +242,7 @@ impl Checker {
                     | other @ Ty::Float
                     | other @ Ty::Bool
                     | other @ Ty::Bytes
-                    | other @ Ty::Nil
+                    | other @ Ty::Nil | other @ Ty::Never
                     | other @ Ty::Set(_)
                     | other @ Ty::Func { .. }
                     | other @ Ty::Tuple(_)
@@ -371,7 +371,7 @@ impl Checker {
                     | other @ Ty::Str
                     | other @ Ty::Bytes
                     | other @ Ty::ByteArray
-                    | other @ Ty::Nil
+                    | other @ Ty::Nil | other @ Ty::Never
                     | other @ Ty::List(_)
                     | other @ Ty::Map(..)
                     | other @ Ty::Set(_)

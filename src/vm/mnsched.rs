@@ -72,22 +72,10 @@ impl SchedCore {
         self.awake.task_ended();
     }
 
-    /// A daemon returned: its slot goes back to [`Self::free_slots`] and stays `None`, and what it
-    /// printed waits in [`Self::ended_out`]. `charge` is what `finish` added to the scope's `bytes`
-    /// for this task (zero with no `--max-heap`): only the printed bytes stay charged.
-    pub(super) fn free_daemon_slot(
-        &mut self,
-        task_index: usize,
-        scope_id: usize,
-        done: WorkerResult,
-        charge: usize,
-    ) {
-        if charge != 0 {
-            let s = &mut self.scopes[scope_id];
-            s.bytes = s.bytes - charge + done.out.len() + done.stderr.len();
-        }
-        self.ended_out.extend_from_slice(&done.out);
-        self.ended_err.extend_from_slice(&done.stderr);
+    /// A daemon returned: its slot goes back to [`Self::free_slots`] and stays `None`. `charge` is what
+    /// `finish` added to the scope's `bytes` for this task (zero with no `--max-heap`).
+    pub(super) fn free_daemon_slot(&mut self, task_index: usize, scope_id: usize, charge: usize) {
+        self.scopes[scope_id].bytes -= charge;
         self.free_slots.push((task_index, scope_id));
     }
 
@@ -200,8 +188,6 @@ impl MnSched {
                 runner_wids: vec![false; nworkers.max(1)],
                 exec_tail: 0,
                 free_slots: Vec::new(),
-                ended_out: Vec::new(),
-                ended_err: Vec::new(),
                 charged: 0,
                 deadline_armed: None,
             }),
@@ -730,10 +716,10 @@ impl MnSched {
             }
         };
         let exits = self.hold_exit_output(c.slots.iter().flatten());
-        let (mut out, mut err) = (
-            std::mem::take(&mut c.ended_out),
-            std::mem::take(&mut c.ended_err),
-        );
+        let WorkerResult {
+            mut out,
+            stderr: mut err,
+        } = self.take_daemon_prints();
         for o in c.slots.iter_mut().flatten() {
             let (o_out, o_err) = match o {
                 TaskOutcome::Done(wr) => (&mut wr.out, &mut wr.stderr),

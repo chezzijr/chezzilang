@@ -1,7 +1,7 @@
-//! TICKET-228: a carrier prints as the user writes it. Carrier {`T?`, `T!E`, `None!E`, `T??`,
+//! TICKET-228: a carrier prints as the user writes it. Carrier {`T?`, `T!E`, `!E`, `T??`,
 //! `T?!E`} x position {print, interpolation, `str()`, list element, map value, fault text,
 //! `recover` text}. A present or successful value prints as its payload, an error as `!` then
-//! the error, an absent value as `None`. `?` prints only in front of an absent payload, so a
+//! the error, an absent value as `None`, the success of a `!E` as `()`. `?` prints only in front of an absent payload, so a
 //! present-but-absent `T??` (`?None`) stays distinct from `None`. One generated program per cell,
 //! run through the built `chezzi` binary.
 
@@ -10,7 +10,7 @@ mod grid_cell;
 
 use grid_cell::{Cell, Expect, run_grid};
 
-const LIB: &str = "fn save(n: int) -> None!str {
+const LIB: &str = "fn save(n: int) -> !str {
     if n > 0 {
         return
     }
@@ -62,14 +62,10 @@ fn carrier_display_grid() {
         prints("T!E error concat", "print(\"{e}\" + \".\")", "!boom."),
         prints("T!E error list", "print([e, r])", "[!'boom', 5]"),
         prints("T!E error map value", "print({\"k\": e})", "{'k': !'boom'}"),
-        // ---- None!E
-        prints("None!E success print", "print(save(1))", "None"),
-        prints("None!E error print", "print(save(0))", "!full"),
-        prints(
-            "None!E list",
-            "print([save(1), save(0)])",
-            "[None, !'full']",
-        ),
+        // ---- !E
+        prints("!E success print", "print(save(1))", "()"),
+        prints("!E error print", "print(save(0))", "!full"),
+        prints("!E list", "print([save(1), save(0)])", "[(), !'full']"),
         // ---- T??: `?` prints only in front of an absent payload.
         prints("T?? present absent", "print(some_none)", "?None"),
         prints("T?? present present", "print(some_some)", "5"),

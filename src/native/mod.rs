@@ -849,6 +849,17 @@ pub fn is_mutating_native_kind(kind: &str, method: &str) -> bool {
     }
 }
 
+/// The ONE table of native methods whose plain answer (no `T?` or `T!`) is the only sign that nothing
+/// was done: a discarded one warns. It gives the builtin types that have such a `method`. `Set.insert`
+/// is not here: the value is in the set either way.
+pub fn must_use_native_kinds(method: &str) -> &'static [&'static str] {
+    if method == "set" {
+        &["List", "bytearray"]
+    } else {
+        &[]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -837,7 +837,7 @@ fn type_expr_opt(t: Option<&Type>, span: Span, names: &MetaNames) -> Result<Expr
             let ty = names.get("TypeExpr")?;
             Ok(ctor(
                 &ty,
-                vec![str_lit("None", span), span_value(span, names)?],
+                vec![str_lit(crate::lexer::UNIT, span), span_value(span, names)?],
                 span,
             ))
         }

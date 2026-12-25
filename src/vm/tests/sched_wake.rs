@@ -1446,7 +1446,7 @@ fn bump(v: int) -> int {
         }),
         ("executor_job", |b| {
             format!(
-                "fn owner_job() -> None {{\n    parallel {{\n{}    }}\n}}\nex := Executor.new(1)\nt := ex.submit(fn(_): owner_job())\n\
+                "fn owner_job() {{\n    parallel {{\n{}    }}\n}}\nex := Executor.new(1)\nt := ex.submit(fn(_): owner_job())\n\
                  ex.shutdown()\nmatch t.get() {{\n    ?_ {{}}\n    !e: panic(e.error())\n}}\n",
                 indent(b, 8)
             )
@@ -1570,7 +1570,7 @@ import std.time
 
 fc := Channel[int](1)
 
-fn owner_job() -> None {
+fn owner_job() {
     parallel {
         spawn {
             time.sleep_ms(50)
@@ -2137,11 +2137,11 @@ fn extern_in_spawn_parallel_snapshot() {
 #[test]
 #[cfg(target_os = "linux")]
 fn extern_explicit_nil_return_runs() {
-    let src = "extern \"libc.so.6\" {\n    fn srand(seed: int) -> None\n}\n\nsrand(1)\nprint(42)\n";
+    let src = "extern \"libc.so.6\" {\n    fn srand(seed: int)\n}\n\nsrand(1)\nprint(42)\n";
     let entry = write_temp_chz("ffi_nilret", src);
     let (out, _e, res, _) = run_file(&entry);
     let _ = std::fs::remove_file(&entry);
-    assert!(res.is_ok(), "VM faulted on `-> None` extern: {res:?}");
+    assert!(res.is_ok(), "VM faulted on `` extern: {res:?}");
     assert_eq!(out, "42\n");
 }
 
@@ -2400,10 +2400,9 @@ main()
 ///
 /// BLOCKED (plan 2026-11-27-executor-in-std, Open question 2): it passes on `main` only because
 /// the old held-job cap charged the 600 queued closures before any ran, so the abort landed
-/// mid-join. The std pool charges a job's output only when its worker ends, so the abort is too
-/// late and the run hangs; using a live allocation as the trigger (one job holding 9 MB) also
-/// hangs, and the same shape hangs on `main` (`v5`), so that is a pre-existing halt/handover bug.
-#[ignore = "TICKET-302: --max-heap does not charge a daemon's buffered output until its worker ends"]
+/// mid-join. A pool job's print now trips the cap itself, and the run still hangs; using a live
+/// allocation as the trigger (one job holding 9 MB) also hangs, and the same shape hangs on `main` (`v5`), so that is a pre-existing halt/handover bug.
+#[ignore = "the run hangs when --max-heap trips while a join in a hash hook waits"]
 #[test]
 fn a_halted_defer_join_never_runs_children_on_a_handed_over_stack() {
     if crate::vm::rerun_in_child(
@@ -2583,7 +2582,7 @@ fn sender(s: net.UdpSocket) {
     }
 }
 
-fn run() -> None! {
+fn run() -> ! {
     s := net.udp_bind(\"127.0.0.1:0\")?
     parallel {
         spawn receiver(s)
@@ -2675,7 +2674,7 @@ fn p2_udp_recv_from_cancelled_waiter_is_cut() {
 import std.net
 import std.time
 
-fn waiter(s: net.UdpSocket) -> None! {
+fn waiter(s: net.UdpSocket) -> ! {
     _pair := s.recv_from(64)?
     return ?None
 }
@@ -2685,7 +2684,7 @@ fn failer() {
     assert false, \"boom\"
 }
 
-fn run() -> None! {
+fn run() -> ! {
     s := net.udp_bind(\"127.0.0.1:0\")?
     parallel {
         spawn waiter(s)

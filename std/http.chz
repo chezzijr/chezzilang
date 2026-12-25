@@ -311,7 +311,7 @@ fn _read_request(sock: net.Socket, timeout_ms: int, deadline: int) -> Request! {
     return ?req
 }
 
-fn _send(sock: net.Socket, resp: Response, head_only: bool, timeout_ms: int) -> None {
+fn _send(sock: net.Socket, resp: Response, head_only: bool, timeout_ms: int) {
     out := "HTTP/1.1 {resp.status} {_reason(resp.status)}\r\n"
     for k, v in resp.headers {
         name := k.lower()
@@ -346,7 +346,7 @@ fn _respond(
     handler: fn(Request) -> Response,
     req: Request,
     timeout_ms: int,
-) -> None {
+) {
     resp := Response(500, {}, b"")
     rec := recover {
         resp = handler(req)
@@ -358,7 +358,7 @@ fn _respond(
     _send(sock, resp, req.method == "HEAD", timeout_ms)
 }
 
-# One connection, end to end. Its own `None!` so `_handle` can put ONE `recover` boundary around
+# One connection, end to end. Its own `!` so `_handle` can put ONE `recover` boundary around
 # the whole request: a fault in reading/parsing answers 400, and a spawned connection task can never
 # take the run down with it (a fault that escapes a daemon ends the program).
 fn _serve_connection(
@@ -366,13 +366,13 @@ fn _serve_connection(
     handler: fn(Request) -> Response,
     timeout_ms: int,
     deadline: int,
-) -> None! {
+) -> ! {
     req := _read_request(sock, timeout_ms, deadline)?
     _respond(sock, handler, req, timeout_ms)
     return
 }
 
-fn _handle(sock: net.Socket, handler: fn(Request) -> Response, timeout_ms: int) -> None {
+fn _handle(sock: net.Socket, handler: fn(Request) -> Response, timeout_ms: int) {
     defer sock.close()
     deadline := _deadline(timeout_ms)
     rec := recover {
@@ -397,7 +397,7 @@ fn serve(
     l: net.Listener,
     handler: fn(Request) -> Response,
     read_timeout_ms: int = 30000,
-) -> None! {
+) -> ! {
     while true {
         match l.accept() {
             ?c {

@@ -99,11 +99,18 @@ pub fn type_source(t: &Type) -> String {
         Type::Generic(head, args, _) if unprivate(head) == "Option" && args.len() == 1 => {
             format!("{}?", postfix_base(&args[0]))
         }
-        Type::Generic(head, args, _) if unprivate(head) == "Result" && args.len() == 1 => {
-            format!("{}!", postfix_base(&args[0]))
-        }
-        Type::Generic(head, args, _) if unprivate(head) == "Result" && args.len() == 2 => {
-            format!("{}!{}", postfix_base(&args[0]), type_source(&args[1]))
+        Type::Generic(head, args, _)
+            if unprivate(head) == "Result" && matches!(args.len(), 1 | 2) =>
+        {
+            let ok = match &args[0] {
+                Type::Nil(_) => String::new(),
+                ok @ (Type::Named { .. }
+                | Type::Qualified { .. }
+                | Type::Generic(..)
+                | Type::Func { .. }
+                | Type::Tuple(_)) => postfix_base(ok),
+            };
+            format!("{ok}!{}", args.get(1).map(type_source).unwrap_or_default())
         }
         Type::Generic(head, args, _) => format!("{head}[{}]", type_list(args)),
         Type::Func {
@@ -132,10 +139,18 @@ pub fn type_source(t: &Type) -> String {
                 }
                 Variadic::C => parts.push("...".to_string()),
             }
-            format!("fn({}) -> {}", parts.join(", "), type_source(ret))
+            let head = format!("fn({})", parts.join(", "));
+            match **ret {
+                Type::Nil(_) => head,
+                Type::Named { .. }
+                | Type::Qualified { .. }
+                | Type::Generic(..)
+                | Type::Func { .. }
+                | Type::Tuple(_) => format!("{head} -> {}", type_source(ret)),
+            }
         }
         Type::Tuple(ts) => format!("({})", type_list(ts)),
-        Type::Nil(_) => "None".to_string(),
+        Type::Nil(_) => crate::lexer::UNIT.to_string(),
     }
 }
 

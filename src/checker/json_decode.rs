@@ -89,6 +89,7 @@ pub fn from_ty<F: Clone>(
         other @ Ty::Bytes
         | other @ Ty::ByteArray
         | other @ Ty::Nil
+        | other @ Ty::Never
         | other @ Ty::Set(_)
         | other @ Ty::Func { .. }
         | other @ Ty::Enum(..)

@@ -33,11 +33,20 @@ impl Checker {
             return;
         }
         let ret = self.current_ret.clone();
+        if ret == Ty::Never {
+            if let Some(e) = value {
+                self.infer(e);
+            }
+            self.error(
+                span,
+                "a fn declared `-> never` cannot `return`; end it in a call that never returns, such as `panic(...)`",
+            );
+            return;
+        }
         match value {
             Some(e) => {
-                // A return keeps plain `infer` (NOT `infer_value`): returning `nil` just makes a void fn — it
-                // is not "using nil as a value", so it must not get `infer_value`'s nil-rejection on
-                // top of check_return's own `function returns nothing` diagnostic.
+                // A return keeps plain `infer` (NOT `infer_value`): `return log("a")` in a fn that
+                // returns `()` needs no value, so it must not get `infer_value`'s warning.
                 let ty = {
                     // Expected-type checking-mode: thread the declared return type as a hint so a
                     // returned generic ctor / generic fn-call pre-seeds its type params from it —
@@ -54,25 +63,25 @@ impl Checker {
                     self.hint_owner = None;
                     t
                 };
-                if ret == Ty::Nil && !self.ret_declared && self.ret_owner.is_some() {
+                if ret == Ty::Nil
+                    && !self.ret_declared
+                    && self.ret_owner.is_some()
+                    && !matches!(ty, Ty::Nil | Ty::Unknown)
+                {
                     if super::tyvar::open_err(&ty) {
                         self.error(e.span, super::tyvar::ERR_VALUE_NEEDS_TYPE.to_string());
                     } else {
                         let owner = self.ret_owner.clone().unwrap_or_default();
-                        let fix = if ty_fully_concrete(&ty) && ty != Ty::Nil {
+                        let fix = if ty_fully_concrete(&ty) {
                             format!("add '-> {ty}' to {owner}")
                         } else {
                             format!("add a '->' return type to {owner}")
                         };
                         self.error(
                             e.span,
-                            format!(
-                                "{owner} declares no return type, so it returns nothing; {fix}"
-                            ),
+                            format!("{owner} declares no return type, so it returns (); {fix}"),
                         );
                     }
-                } else if ret == Ty::Nil {
-                    self.error(e.span, "function returns nothing, cannot return a value");
                 } else if !self.assignable(&ret, &ty) && !self.in_default_provider {
                     // A default provider's return IS the parameter's default: the decl-site check
                     // (`check_fn_body`, *default value for parameter 'x': …*) owns its mismatch.
@@ -126,21 +135,29 @@ impl Checker {
         }
     }
 
+    /// The error of a `-> never` fn or closure (`subject`) whose end control can reach.
+    pub(super) fn never_reaches_end(&mut self, subject: &str, span: Span) {
+        self.error(
+            span,
+            format!(
+                "{subject} has return type never but can reach its end; end every path in a call that never returns, such as `panic(...)`"
+            ),
+        );
+    }
+
     /// TICKET-184 — the control-flow summary of `body` ([`flow::block`]), with divergence read from
-    /// each call's resolved callee. Read it only after `body` has been walked in this pass.
+    /// each call's type. Read it only after `body` has been walked in this pass.
     pub(super) fn block_flow(&self, body: &[Stmt]) -> flow::Flow {
         flow::block(body, &|e| self.call_diverges(e))
     }
 
-    /// TICKET-263 — could this trailing callee be a call that never returns? Only a direct user
-    /// or std-module call is given the hint (`os.exit`, a user `die()` helper); builtins, methods,
-    /// calls through a binding, and std-library calls other than `std.os.exit` get none. The
-    /// missing-return hint names `panic(...)` only when this answers true.
+    /// TICKET-263 — could the author mean this trailing callee to never return? Only a direct call
+    /// of a program's own fn (a `die()` helper) gets the missing-return hint `-> never`; builtins,
+    /// methods, calls through a binding and std calls get none.
     fn callee_may_not_return(&self, callee: &Expr) -> bool {
         match self.resolutions.get(&(self.graph_module_idx, callee.id.0)) {
-            Some(Resolution::Fn { module, name } | Resolution::ModuleMember { module, name }) => {
-                let label = self.module_label_at(*module);
-                (label == "std.os" && name == "exit") || !label.starts_with("std.")
+            Some(Resolution::Fn { module, .. } | Resolution::ModuleMember { module, .. }) => {
+                !self.module_label_at(*module).starts_with("std.")
             }
             Some(Resolution::Local)
             | Some(Resolution::Global { .. })
@@ -261,7 +278,9 @@ impl Checker {
     /// reads). A user struct of the same name has `StructOrigin::User` and never matches.
     pub(super) fn is_must_use(&self, t: &Ty) -> bool {
         match t {
-            Ty::Result(..) | Ty::Option(_) => true,
+            // A `()?` is what `u?.log()` gives, directly or through a closure: no value is lost.
+            Ty::Option(p) => **p != Ty::Nil,
+            Ty::Result(..) => true,
             Ty::Struct(key, _) => {
                 MUST_USE_STD_STRUCTS.contains(&key.as_str())
                     && self
@@ -275,6 +294,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -300,6 +320,17 @@ impl Checker {
             | Ty::Unknown
             | Ty::Var(_) => false,
         }
+    }
+
+    /// Is `e` a builtin method call whose plain answer must be read (`xs.set(9, 0)`)? The name decides
+    /// first: a probe checks the receiver again, and a probe per call is exponential in nested closures.
+    fn drops_native_answer(&mut self, e: &Expr) -> bool {
+        let Some((obj, method)) = fn_writes::method_call_parts(e) else {
+            return false;
+        };
+        let kinds = crate::native::must_use_native_kinds(method);
+        !kinds.is_empty()
+            && BuiltinType::of(&self.probe_ty(obj)).is_some_and(|b| kinds.contains(&b.name()))
     }
 
     /// An expression whose value is discarded (an expression statement). The one place that
@@ -349,7 +380,7 @@ impl Checker {
             }
         }
         // `Unknown` lands here too: an already-reported expression must not cascade.
-        if !self.is_must_use(&t) {
+        if !self.is_must_use(&t) && !self.drops_native_answer(e) {
             return;
         }
         // Name the callee when there is one, so the warning points at the culprit rather
@@ -512,6 +543,7 @@ impl Checker {
                 | Ty::Bytes
                 | Ty::ByteArray
                 | Ty::Nil
+                | Ty::Never
                 | Ty::List(_)
                 | Ty::Map(..)
                 | Ty::Set(_)
@@ -769,27 +801,18 @@ impl Checker {
             // TICKET-227: a declared inline body is a typed slot; a plain value is rejected with
             // `?x`.
             let ty = self.infer_in_slot(e, decl.ret.is_some().then(|| ret.clone()));
-            if ret == Ty::Nil {
-                // A NON-nil expr against `-> nil` is a void fn that actually returns a value —
-                // reject it, mirroring the multiline `return <expr>` path. A nil-typed inline expr
-                // (e.g. a bare void call) implicitly returns nil and stays legal.
-                if ty != Ty::Nil && !ty.is_unknown() {
-                    self.error(e.span, "function returns nothing, cannot return a value");
-                }
-            } else {
-                // An inline-expr body implicitly returns its single expression; the slot compare
-                // reports a plain value (write `?x`).
-                if !self.assignable(&ret, &ty) {
-                    let note = self.protocol_note(&ret, &ty);
-                    let [ret_s, ty_s] = Ty::render_distinct([&ret, &ty]);
-                    self.error(
-                        e.span,
-                        format!(
-                            "expected return type {ret_s}, found {ty_s}{note}{}",
-                            self.slot_note(&ret, &ty)
-                        ),
-                    );
-                }
+            // An inline-expr body implicitly returns its single expression; the slot compare
+            // reports a plain value (write `?x`).
+            if !self.assignable(&ret, &ty) {
+                let note = self.protocol_note(&ret, &ty);
+                let [ret_s, ty_s] = Ty::render_distinct([&ret, &ty]);
+                self.error(
+                    e.span,
+                    format!(
+                        "expected return type {ret_s}, found {ty_s}{note}{}",
+                        self.slot_note(&ret, &ty)
+                    ),
+                );
             }
         } else {
             for stmt in &decl.body {
@@ -809,7 +832,7 @@ impl Checker {
             && decl.ret.is_some()
             && sig.ret != Ty::Nil;
         let falls_through = self.block_flow(&decl.body).falls_through;
-        // TICKET-227: a `None!E` fn's end is a success, `Ok(nil)`, like a bare `return`.
+        // TICKET-227: a `!E` fn's end is a success, `Ok(nil)`, like a bare `return`.
         let ok_nil =
             matches!(&sig.ret, Ty::Result(t, _) if **t == Ty::Nil) && ty_fully_concrete(&sig.ret);
         // TICKET-184: a proved-unreachable end is recorded, so the compiler traps there instead of
@@ -830,22 +853,24 @@ impl Checker {
             self.fall_off
                 .insert((self.graph_module_idx, decl.name_span), f);
         }
-        if must_return && falls_through && !ok_nil {
-            let span = decl.body.last().map_or(decl.name_span, |s| s.span);
+        let last_span = decl.body.last().map_or(decl.name_span, |s| s.span);
+        if sig.ret == Ty::Never && must_return && falls_through {
+            self.never_reaches_end(&format!("function '{}'", decl.name), last_span);
+        } else if must_return && falls_through && !ok_nil {
             let ret = &sig.ret;
-            // TICKET-263: a call the checker does not know never returns (`os.exit`, a `die()`
-            // helper) leaves the fn falling off; the hint names the fix.
+            // TICKET-266: a `die()` helper that is not declared `-> never` leaves the fn falling
+            // off; the hint names the fix.
             let hint = match decl.body.last().and_then(|s| s.kind.as_expr()) {
                 Some(Expr {
                     kind: ExprKind::Call { callee, .. },
                     ..
                 }) if self.callee_may_not_return(callee) => {
-                    "; if a call above never returns, write `panic(...)` after it"
+                    "; if the call above never returns, declare its fn `-> never`"
                 }
                 _ => "",
             };
             self.error(
-                span,
+                last_span,
                 format!(
                     "function '{}' has return type {ret} but can fall off the end without returning a value; add an explicit `return`, or write the body as an inline expression after `:` (it returns that expression implicitly){hint}",
                     decl.name

@@ -243,8 +243,8 @@ test fn a_copied_struct_set_index_writing_through_a_shared_field_is_silent() {
 # crossing_task_write_lands_test.chz's a_closure_visited_first_in_one_channel_send_shares_the_capture.
 test fn a_list_visited_first_in_one_channel_send_shares_the_capture() {
     xs := [1]
-    f := fn() -> None: xs.push(2)
-    ch := Channel[(List[int], fn() -> None)](1)
+    f := fn(): xs.push(2)
+    ch := Channel[(List[int], fn())](1)
     ch.send((xs, f))
     r1 := Channel[str](1)
     r2 := Channel[str](1)

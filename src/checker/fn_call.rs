@@ -245,7 +245,14 @@ impl Checker {
                         .is_some_and(|sig| !sig.type_params.is_empty()),
                 )
             }
-            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Bytes | Ty::ByteArray | Ty::Nil => {
+            Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::ByteArray
+            | Ty::Nil
+            | Ty::Never => {
                 // Scalars keep their harvested methods in `structs`; a protocol default or an
                 // intrinsic row is the other way a member exists. No member -> `None`, so the ONE
                 // missing-method diagnostic answers instead of a turbofish arity error.

@@ -6,7 +6,7 @@ import std.io
 import std.path
 import std.process
 
-fn text(r: None!) -> str {
+fn text(r: !) -> str {
     match r {
         ?_ { return "ok" }
         !e { return e.error() }

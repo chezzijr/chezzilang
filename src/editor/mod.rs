@@ -1720,7 +1720,7 @@ mod completion;
 mod repair;
 pub use completion::completion;
 mod completion_names;
-pub use completion_names::{Completion, CompletionKind, ImportEdit, completions};
+pub use completion_names::{Completion, CompletionKind, Completions, ImportEdit, completions};
 mod completion_imports;
 mod signature;
 pub use signature::{Signature, signature_help};

@@ -246,6 +246,7 @@ impl Vm {
                 self.push(Value::obj(h));
             }
             Op::NewTuple(n) => {
+                debug_assert!(*n > 0, "`()` is the immediate nil, never a tuple object");
                 let at = self.stack.len() - *n;
                 let items: Vec<Value> = self.stack.split_off(at);
                 let h = self.heap.alloc(Obj::Tuple(items));

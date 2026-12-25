@@ -248,8 +248,7 @@ impl Checker {
         ty.scalar().clone()
     }
 
-    /// [`Self::resolve_type`] for a position where `None` ("returns nothing") is legal: a declared
-    /// return, a fn-type return, the success side of a carrier.
+    /// [`Self::resolve_type`] for a declared return.
     pub(super) fn resolve_ret_type(&mut self, t: &Type, span: Span) -> Ty {
         self.resolve_type_at(t, span, TypePos::Void)
     }
@@ -266,24 +265,10 @@ impl Checker {
                 || self.enum_names.contains(n))
     }
 
-    /// Resolve a spelled type at `pos`. `resolve_type` is the value-position default, so a new
-    /// container or annotation site rejects `None` with no edit.
+    /// Resolve a spelled type at `pos`. `resolve_type` is the value-position default.
     pub(super) fn resolve_type_at(&mut self, t: &Type, span: Span, pos: TypePos) -> Ty {
         match t {
-            // The one arm that resolves the type `None`: it is no value type, so every value
-            // position rejects it here.
-            Type::Nil(_) => {
-                if !pos.void_ok() {
-                    self.error(
-                        span,
-                        "'None' is not a value type: None means \"returns nothing\" and is \
-                         legal only as a return type or as the success side of `None!E`",
-                    );
-                    Ty::Unknown
-                } else {
-                    Ty::Nil
-                }
-            }
+            Type::Nil(_) => Ty::Nil,
             Type::Named {
                 name: n,
                 span: name_span,
@@ -295,6 +280,10 @@ impl Checker {
                 let resolved = match arm {
                     NamedArm::Scalar(_, t) | NamedArm::SelfTy(t) => t,
                     NamedArm::Param => Ty::Param(n.clone()),
+                    NamedArm::Builtin(BuiltinType::Never, _) if !pos.never_ok() => {
+                        self.error(span, super::sig::NEVER_IS_A_RETURN);
+                        Ty::Unknown
+                    }
                     NamedArm::Builtin(b, t) => self.builtin_gate(b, t, span),
                     // A bare generic box (`Shared`, `RwShared`, `Atomic`) written without its type
                     // argument.
@@ -476,7 +465,8 @@ impl Checker {
                             | BuiltinType::Child
                             | BuiltinType::Ptr
                             | BuiltinType::OwnedStr
-                            | BuiltinType::AtomicInt => {}
+                            | BuiltinType::AtomicInt
+                            | BuiltinType::Never => {}
                         }
                         b.applied_ty(resolved)
                             .expect("generic_arm checked the argument count")
@@ -494,44 +484,22 @@ impl Checker {
                         Ty::Struct(key, resolved)
                     }
                     GenericArm::Enum(key) => {
-                        // The success side of a carrier may be `None` (`None!E`; `None?` has
-                        // its own reject below).
-                        let carrier = key == "Option" || key == "Result";
-                        let resolved: Vec<Ty> = args
-                            .iter()
-                            .enumerate()
-                            .map(|(i, a)| {
-                                if carrier && i == 0 {
-                                    self.resolve_ret_type(a, span)
-                                } else {
-                                    self.resolve_type(a, span)
-                                }
-                            })
-                            .collect();
+                        let resolved: Vec<Ty> =
+                            args.iter().map(|a| self.resolve_type(a, span)).collect();
                         let resolved = self.carrier_default_args(&key, resolved);
                         if key == "Result"
                             && let Some(err) = resolved.get(1).cloned()
                         {
                             self.conformance_obligation(Obligation::ErrorType { ty: err, span });
                         }
-                        if key == "Option" && resolved.first() == Some(&Ty::Nil) {
-                            self.error(
-                                span,
-                                "'None?' is not a type: None means \"returns nothing\", so it has \
-                                 no optional form"
-                                    .to_string(),
-                            );
-                            Ty::Unknown
-                        } else {
-                            self.conformance_obligation(Obligation::Bound {
-                                name: n.to_string(),
-                                key: key.clone(),
-                                is_struct: false,
-                                args: resolved.clone(),
-                                span,
-                            });
-                            Ty::enum_ty(key, resolved)
-                        }
+                        self.conformance_obligation(Obligation::Bound {
+                            name: n.to_string(),
+                            key: key.clone(),
+                            is_struct: false,
+                            args: resolved.clone(),
+                            span,
+                        });
+                        Ty::enum_ty(key, resolved)
                     }
                     GenericArm::Protocol(key) => {
                         let resolved: Vec<Ty> =

@@ -286,7 +286,7 @@ erased generic body, or through a protocol-typed value (the method set is owned 
   but only on a CONCRETE receiver: **through a protocol bound, `a.eq(b)` is always the protocol's
   equality**, so `≡ a == b` holds there unconditionally (as rustc resolves `a.eq(b)` under `T: Eq` to
   `<T as PartialEq>::eq`, not to an inherent same-named method).
-- `c.index(k)` ≡ `c[k]`, `c.set_index(k, v)` ≡ `c[k] = v` (returns `None`), `c.slice(r)` ≡ `c[r]`
+- `c.index(k)` ≡ `c[k]`, `c.set_index(k, v)` ≡ `c[k] = v` (returns `()`), `c.slice(r)` ≡ `c[r]`
   (`r` is a `Range`).
 - `x.hash()` is exactly the hash `x` gets as a map/set key. Its numeric value is **unspecified** (a
   build-dependent 64-bit hash, possibly negative); only consistency is guaranteed: equal values hash

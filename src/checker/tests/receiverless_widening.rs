@@ -384,7 +384,7 @@ fn builtin_user_protocol_shape_mismatch_rejected_ticket_024() {
         "a built-in type satisfies only the std protocols it lists",
     );
     rejects(
-        "protocol Pushy {\n    fn push(self, v: int) -> None\n}\n\nfn total(x: Pushy) {\n    x.push(1)\n}\n\nfn main() {\n    xs: List[str] = []\n    total(xs)\n}\n",
+        "protocol Pushy {\n    fn push(self, v: int)\n}\n\nfn total(x: Pushy) {\n    x.push(1)\n}\n\nfn main() {\n    xs: List[str] = []\n    total(xs)\n}\n",
         "a built-in type satisfies only the std protocols it lists",
     );
     rejects(
@@ -403,11 +403,11 @@ fn builtin_user_protocol_shape_mismatch_rejected_ticket_024() {
 #[test]
 fn builtin_native_method_gates_bound_protocol_satisfaction_ticket_024() {
     rejects(
-        "protocol Sortable {\n    fn sort(self) -> None\n}\n\nfn srt(x: Sortable) {\n    x.sort()\n}\n\nfn main() {\n    xs := [3,1,2]\n    srt(xs)\n}\n",
+        "protocol Sortable {\n    fn sort(self)\n}\n\nfn srt(x: Sortable) {\n    x.sort()\n}\n\nfn main() {\n    xs := [3,1,2]\n    srt(xs)\n}\n",
         "a built-in type satisfies only the std protocols it lists",
     );
     rejects(
-        "struct Foo {\n    v: int\n}\n\nprotocol Sortable {\n    fn sort(self) -> None\n}\n\nfn srt(x: Sortable) {\n    x.sort()\n}\n\nfn main() {\n    xs: List[Foo] = [Foo(v=1)]\n    srt(xs)\n}\n",
+        "struct Foo {\n    v: int\n}\n\nprotocol Sortable {\n    fn sort(self)\n}\n\nfn srt(x: Sortable) {\n    x.sort()\n}\n\nfn main() {\n    xs: List[Foo] = [Foo(v=1)]\n    srt(xs)\n}\n",
         "type List[Foo] does not satisfy Sortable",
     );
     rejects(
@@ -807,7 +807,7 @@ fn ticket_066_an_empty_closure_body_is_a_no_op() {
 }
 
 // TICKET-066 W10-20 boundary: an empty closure body gives no value, so a closure whose return type
-// does not accept `None` rejects it.
+// is not `()` rejects it.
 #[test]
 fn ticket_066_an_empty_closure_body_gives_no_value() {
     // `pass` is a plain name, not a value that does nothing.
@@ -815,7 +815,7 @@ fn ticket_066_an_empty_closure_body_gives_no_value() {
 
     rejects(
         "f := fn() -> int {}\n",
-        "closure body has type None, but its return type is int",
+        "closure body has type (), but its return type is int",
     );
 }
 

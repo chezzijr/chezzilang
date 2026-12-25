@@ -833,7 +833,7 @@ fn native_cells(out: &mut Vec<Cell>) {
     // method is no longer a subject here; `native_io`/`native_net` keep the native-method case.
     out.push(main_only(
         "native_hof",
-        "import std.io\nfn ap(f: fn(io.Reader) -> None!) -> int {\n    return 0\n}\nprint(ap(io.Reader.close))",
+        "import std.io\nfn ap(f: fn(io.Reader) -> !) -> int {\n    return 0\n}\nprint(ap(io.Reader.close))",
         not_value(),
     ));
     out.push(main_only(

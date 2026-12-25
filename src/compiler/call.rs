@@ -1126,7 +1126,7 @@ impl Compiler {
                 child.emit(Op::Return, span);
             }
             // The block is the closure's own frame: its `return`s leave here, and a fall-through
-            // (legal only for `-> None`, checked by the checker) returns None.
+            // (legal only for a `()` result, checked by the checker) returns `()`.
             ClosureBody::Block(block) => {
                 self.compile_block_scoped(&mut child, block)?;
                 child.emit(Op::Nil, span);

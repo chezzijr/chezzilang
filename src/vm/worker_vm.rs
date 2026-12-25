@@ -145,6 +145,7 @@ impl Vm {
         let mut worker = self.spawn_worker();
         worker.task = self.task.child();
         worker.daemons = Arc::clone(&self.daemons);
+        worker.daemon_streams = self.daemon_streams.clone();
         Ok(ReadyWorker {
             worker,
             call: ReadyCall::Invoke { callee, args },
@@ -355,13 +356,12 @@ impl Vm {
             || matches!(self.cut, Some(crate::vm::block::Cut::RunFault))
     }
 
-    /// Flush the finished daemons' buffered output for a join that leaves early. Waits for every
+    /// Flush what the daemons printed so far, for a join that leaves early. Waits for every
     /// exiting fiber's slot ([`MnSched::take_finished_streams`]) so an `os.exit`'s output in flight
     /// reaches the sink, and adopts the exit counts it took.
     pub(super) fn take_daemon_streams(&mut self, sched: &MnSched) {
         let (out, stderr, exits) = self.wait_door(&[], |_| sched.take_finished_streams());
-        self.out.extend_from_slice(&out);
-        self.stderr.extend_from_slice(&stderr);
+        self.keep_output(&out, &stderr);
         self.adopt_exit_output(exits);
     }
 }

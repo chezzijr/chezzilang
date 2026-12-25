@@ -150,7 +150,7 @@ impl TyVars {
 
     /// Replace every nested `Unknown` hole of `t` with a fresh `Ty::Var` (the empty-collection
     /// sentinel becomes a real identity). A top-level `Unknown` and a `fn` return `Unknown`
-    /// (never-returns bottom) stay as they are.
+    /// (no hole, see `Ty::has_hole`) stay as they are.
     pub(super) fn freshen_open(&mut self, t: &Ty) -> Ty {
         if t.is_unknown() {
             return Ty::Unknown;
@@ -425,6 +425,7 @@ impl TyVars {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -489,6 +490,20 @@ pub(super) fn has_var(t: &Ty) -> bool {
     found
 }
 
+/// Does `t` hold `never` anywhere but as the whole return of a fn type?
+pub(super) fn misplaces_never(t: &Ty) -> bool {
+    let mut found = false;
+    map_ty(t, &mut |x| {
+        found |= *x == Ty::Never;
+        let Ty::Func { params, ret, .. } = x else {
+            return None;
+        };
+        found |= params.iter().any(misplaces_never) || **ret != Ty::Never && misplaces_never(ret);
+        Some(Ty::Unknown)
+    });
+    found
+}
+
 /// Rebuild `t`, replacing each node `f` answers `Some` for (its children are not visited).
 pub(super) fn map_ty(t: &Ty, f: &mut dyn FnMut(&Ty) -> Option<Ty>) -> Ty {
     if let Some(r) = f(t) {
@@ -529,6 +544,7 @@ pub(super) fn map_ty(t: &Ty, f: &mut dyn FnMut(&Ty) -> Option<Ty>) -> Ty {
         | other @ Ty::Bytes
         | other @ Ty::ByteArray
         | other @ Ty::Nil
+        | other @ Ty::Never
         | other @ Ty::Param(_)
         | other @ Ty::AtomicInt
         | other @ Ty::Socket
@@ -581,6 +597,8 @@ impl Checker {
                     st.bind(from, Ty::Var(to));
                 }
             }
+            // `never` is no type argument, as in `unify`.
+            (Ty::Var(_), Ty::Never) | (Ty::Never, Ty::Var(_)) => {}
             (Ty::Var(x), t) | (t, Ty::Var(x)) => {
                 if t.is_unknown() && top {
                     return;
@@ -595,6 +613,7 @@ impl Checker {
                         | Ty::Bytes
                         | Ty::ByteArray
                         | Ty::Nil
+                        | Ty::Never
                         | Ty::List(_)
                         | Ty::Map(..)
                         | Ty::Set(_)
@@ -1278,6 +1297,7 @@ impl Checker {
                 | z @ Ty::Bytes
                 | z @ Ty::ByteArray
                 | z @ Ty::Nil
+                | z @ Ty::Never
                 | z @ Ty::List(_)
                 | z @ Ty::Map(..)
                 | z @ Ty::Set(_)
@@ -1341,6 +1361,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -1422,7 +1443,12 @@ impl Checker {
     /// its open slots filled from the second (`merge_unknown`). Every fold over branch or element
     /// types calls this, so no fold keeps the first sibling's open type.
     pub(super) fn join_fill(&self, a: &Ty, b: &Ty) -> Option<Ty> {
-        self.join_ty(a, b).then(|| super::merge_unknown(a, b))
+        self.join_read(a, b).then(|| super::merge_unknown(a, b))
+    }
+
+    /// [`Self::join_ty`] where `b` is only read into the place of an `a`, so a `never` in it fits.
+    pub(super) fn join_read(&self, a: &Ty, b: &Ty) -> bool {
+        self.join_ty(a, &super::widen_never(a, b))
     }
 }
 
@@ -1437,7 +1463,7 @@ fn older_var(t: &Ty, n: usize) -> bool {
 }
 
 /// Rebuild `t` replacing each nested `Unknown` with `fresh()`. The top-level call is expected to
-/// skip a bare top-level `Unknown` itself; a `fn` return `Unknown` is the never-returns bottom.
+/// skip a bare top-level `Unknown` itself; a `fn` return `Unknown` is no hole (`Ty::has_hole`).
 fn freshen_ty(t: &Ty, fresh: &mut dyn FnMut() -> u32) -> Ty {
     let v = |ts: &[Ty], f: &mut dyn FnMut() -> u32| ts.iter().map(|x| freshen_ty(x, f)).collect();
     let b = |x: &Ty, f: &mut dyn FnMut() -> u32| Box::new(freshen_ty(x, f));
@@ -1478,6 +1504,7 @@ fn freshen_ty(t: &Ty, fresh: &mut dyn FnMut() -> u32) -> Ty {
         | other @ Ty::Bytes
         | other @ Ty::ByteArray
         | other @ Ty::Nil
+        | other @ Ty::Never
         | other @ Ty::Param(_)
         | other @ Ty::AtomicInt
         | other @ Ty::Socket

@@ -99,9 +99,9 @@ const FORMS: &[Form] = &[
         inline_fn: "=2",
         inline_loop: "=2",
         stmt_arm: "=2",
-        expr_arm: "!expression returns no value (None) and cannot be used as a value",
+        expr_arm: "=2",
         paren: "=2",
-        arg: "!expression returns no value (None) and cannot be used as a value",
+        arg: "=2\n()",
     },
     Form {
         name: "if/elif/else calls",
@@ -111,9 +111,9 @@ const FORMS: &[Form] = &[
         inline_fn: "=2",
         inline_loop: "=2",
         stmt_arm: "=2",
-        expr_arm: "!expression returns no value (None) and cannot be used as a value",
+        expr_arm: "=2",
         paren: "=2",
-        arg: "!expression returns no value (None) and cannot be used as a value",
+        arg: "=2\n()",
     },
     Form {
         name: "nested ternary in the else branch",
@@ -123,9 +123,9 @@ const FORMS: &[Form] = &[
         inline_fn: "=3",
         inline_loop: "=3",
         stmt_arm: "=3",
-        expr_arm: "!expression returns no value (None) and cannot be used as a value",
+        expr_arm: "=3",
         paren: "=3",
-        arg: "!expression returns no value (None) and cannot be used as a value",
+        arg: "=3\n()",
     },
     Form {
         name: "literal branches",
@@ -593,7 +593,7 @@ fn mixed_branch_types_grid() {
         (
             "statement in a recover block",
             "c := false\nr := recover {\n    if c: pi() else: ps()\n    3\n}\nprint(r)",
-            "=ps\nNone",
+            "=ps\n()",
         ),
         (
             "inline loop body, parenthesized",
@@ -645,7 +645,7 @@ fn mixed_branch_types_grid() {
         (
             "recover block tail",
             "c := false\nr := recover {\n    if c: 1 else: \"a\"\n}\nprint(r)",
-            "=None",
+            "=()",
         ),
         (
             "closure body",

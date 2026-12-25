@@ -12,6 +12,9 @@ impl Checker {
     /// (un-imported) module: a type is private to its declaring module and must be imported. Picks
     /// the first declaring module in graph (deps-first) order.
     pub(super) fn unknown_type_msg(&self, n: &str) -> String {
+        if n == crate::lexer::NONE {
+            return crate::parser::NONE_TYPE.to_string();
+        }
         format!("unknown type '{n}'{}", self.import_hint(n))
     }
 
@@ -142,7 +145,8 @@ impl Checker {
             | BuiltinType::Set
             | BuiltinType::Map
             | BuiltinType::Channel
-            | BuiltinType::Range => None,
+            | BuiltinType::Range
+            | BuiltinType::Never => None,
         }
     }
 
@@ -566,6 +570,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::Param(_)
             | Ty::AtomicInt
             | Ty::Socket

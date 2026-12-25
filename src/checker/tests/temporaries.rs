@@ -501,8 +501,8 @@ fn t254_program(
                 "{decls}{root}parallel {{\n    spawn {{\n        {stmt}\n    }}\n}}\nprint({show})\n"
             )
         }
-        // A job runs inside a worker daemon, so its output is handed over at the daemon group's
-        // join (after this `print`) and never in print order. Mark the result line instead of
+        // A job runs inside a worker daemon, so its output is in the group's buffer, which a reader
+        // takes after this `print`, not in print order. Mark the result line instead of
         // reading the last line (docs/reference/concurrency/01-model.md, "Output ordering").
         T254Ctx::ExecutorJob => format!(
             "import Executor from std.concurrency.executor\n{decls}{work}{root}ex := Executor.new(1)\n_ := ex.submit(fn(_): work({args}))\nex.shutdown()\nprint(\"RESULT:{{{show}}}\")\n"

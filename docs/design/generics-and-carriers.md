@@ -73,7 +73,8 @@ No code writes `Option`, `Result`, `Some`, `Ok` or `Err`. The table is the whole
 |---|---|---|
 | optional type | `int?` | Zig `?i32`, Swift `Int?` |
 | error type | `int!E`, `int!` (= `int!Error`) | Zig `E!i32` |
-| nothing, or an error | `None!E`, `None!` | Zig `E!void` |
+| no value, or an error | `!E`, `!` (= `()!E`, `()!`) | Rust `Result<(), E>`, Zig `E!void` |
+| no value | `()` | Rust `()` |
 | absent | `None` | Python `None` |
 | present / success | `?x` (the expected type picks the carrier); a plain `T` is rejected | Rust `Some`/`Ok`; TypeScript `x?: T` |
 | an error value | `!e` | Zig `error.X` |
@@ -86,17 +87,22 @@ No code writes `Option`, `Result`, `Some`, `Ok` or `Err`. The table is the whole
 
 Error messages print the sugar (`int?`, `str!IoErr`).
 
-### D1. One "nothing" word: `None`
+### D1. "No result" is `()`, "absent" is `None`
 
-`nil` is deleted. `None` as a **type** means "returns nothing" (`fn log(msg: str) -> None`); a
-`-> None` fn produces no value. `None` as a **value** is "absent", legal only where a `T?` is
-expected.
+A fn with no result returns `()`, as in Rust. `()` is an ordinary value, and it is the one value of
+the type `()`. So `[1, 2].map(fn(n) { print(n) })` is a `List[()]`, and a generic `T` can be `()`.
+`None` means only "absent": it is a value, legal only where a `T?` is expected, and it is no type.
+`nil` is deleted.
 
-| | Python | Chezzi |
-|---|---|---|
-| `x := log("hi")` | `x = None`, silently | error: `log returns nothing; it cannot be used as a value` |
-| `None` as a value | anywhere | only where a `T?` is expected |
-| `None?` as a type | — | rejected |
+A fn with no result has no `->`: `fn log(msg: str) { … }`, and its type is `fn(str)`. `-> ()` is legal
+too. `-> None` is a parse error that says so.
+
+| | Python | Rust | Chezzi |
+|---|---|---|---|
+| `x := log("hi")` | `x = None`, silently | legal, clippy warns | legal, with the warning `'log' always returns ()` |
+| `x: () = log("hi")` | — | legal | legal, no warning |
+| `None` as a value | anywhere | where an `Option` is expected | where a `T?` is expected |
+| `()?` as a type | — | `Option<()>` | legal: `u?.log()` has this type |
 
 ### D2. Errors are values: keep `Error`, hide `Err`; `!e` builds one
 
@@ -105,10 +111,12 @@ expected.
 - Prefix `!` builds an error value from the whole operand: `!IoErr("disk")`, `!wrap(e)`. The operand
   must satisfy `Error` (`!5`: `int does not satisfy Error`).
 - `return !e` returns an error. No `fail` keyword: the `!` tells success from failure in `str!str`.
-- "Nothing, or an error" is `None!E` (Zig `E!void`), never `!E` (Zig's `!void` drops the error set).
+- "No value, or an error" is `!E`, the short form of `()!E`. Messages print `!E`. It succeeds by a
+  bare `return`, by falling off the end, or by `return ?()`. Zig reads `!void` the other way (the
+  error set is left out); Chezzi has no such form, so the two do not meet.
 - **Signatures are written, bodies are inferred.** A `T!E` type is never inferred from `return`s; a
   `!e` takes its type from an annotation or an expected type. A named fn's return type is written. A
-  block body with no `->` returns `None`. An inline expression body (`fn dbl(x: int): x * 2`) takes
+  block body with no `->` returns `()`. An inline expression body (`fn dbl(x: int): x * 2`) takes
   its expression's type, as a lambda does (Kotlin's rule). A generator writes `-> Iterator[T]`.
 
 ### D3. No implicit wrap
@@ -174,7 +182,7 @@ for s in lines {
 | generator | `return` ends it; `return !e` only if it yields `T!E` |
 | `else e` on a `T?` | error: write `else` |
 | `else` on a `T!E` | allowed |
-| a `None!E` call | still must leave; "log and continue" is a `match` |
+| a `!E` call | still must leave; "log and continue" is a `match` |
 | `int?!E` | `else` handles the outer error; `v` is `int?` |
 
 | job | tool |
@@ -206,9 +214,9 @@ for s in lines {
 
 | removed | replacement |
 |---|---|
-| `Option[T]`, `Result[T, E]`, `Result[nil, E]` | `T?`, `T!E`, `None!E` |
+| `Option[T]`, `Result[T, E]`, `Result[nil, E]` | `T?`, `T!E`, `!E` |
 | `Some(x)`, `Ok(x)` | plain `x`, or `?x` |
-| `Ok()` | falling off the end / bare `return` in a `None!E` fn |
+| `Ok()` | falling off the end / bare `return` in a `!E` fn |
 | `Err(e)`, `return Err(e)` | `!e`, `return !e` |
 | patterns `Some(v)`, `Ok(v)`, `Err(e)` | `?v`, `?v`, `!e` |
 
@@ -217,7 +225,9 @@ for s in lines {
 - `if v := x`: brings back the nesting `else` removes.
 - A force-unwrap operator: dropped.
 - A `fail` keyword: `return !e` says it.
-- `!E` for "nothing or an error": Zig's `!void` means the opposite (error set dropped).
+- `None` as the type of "no result" (the rule until 2026-12-25): it gave one word two meanings, and a
+  call with no result needed its own rules in generics, closures and `?.`.
+- A type word `void`: `()` is a type and a value in one spelling, as in Rust.
 - Inferring a return type from `return`s: Go and Rust require the written type.
 - Pinning an open `None` by name from a later statement (TICKET-234): replaced by the owner-scoped
   `Ty::Var` rule (2026-12-15). A local binding keeps open `Ty::Var` slots unified by the one solver
@@ -230,9 +240,9 @@ for s in lines {
 | 2026-10-06 | generics follow Rust's architecture (Part 1); keep `[]` for type args |
 | 2026-10-07 | R1 is one `resolve_path` decider inside the checker (not a pre-pass), the only writer |
 | 2026-10-07 | hide `Option`/`Result` behind `T?`/`T!E`; same enum model underneath |
-| 2026-10-07 | one "nothing" word: `None`; `nil` removed |
+| 2026-10-07 | one "nothing" word: `None`; `nil` removed (the type part is superseded on 2026-12-25) |
 | 2026-10-07 | errors are values: `Error` stays, `Err` removed; prefix `!e` builds an error, `return !e` returns it; no `fail` keyword |
-| 2026-10-07 | `None` as a type is an annotation only; "nothing or an error" is `None!E` |
+| 2026-10-07 | `None` as a type is an annotation only (superseded on 2026-12-25) |
 | 2026-10-07 | prefix `?x` builds a present/success value; `?None` is the inner absent of `int??` |
 | 2026-10-07 | the long names are removed from the surface (D6) |
 | 2026-10-07 | `else` must leave; values only from `??` / `match` |
@@ -241,3 +251,4 @@ for s in lines {
 | 2026-10-10 | TICKET-238: inference never reads a later statement; `z := None`, `xs := []`, `g := ident`, `w := !e` are errors on their own line |
 | 2026-10-11 | TICKET-248: an un-hinted `?x` binds only to a carrier; `?x` judged before `!e`; a carrier never meets a bound through its payload |
 | 2026-12-15 | local variable inference (plan `2026-12-15-local-type-inference`), supersedes TICKET-238 for fn/block locals: an unannotated local binding keeps open `Ty::Var` slots owned by the binding across statements; later uses unify them through the one solver until the scope ends. Conflict errors at the use, unresolved at the binding line, unbound use at that use with no lowering decision. Module globals keep TICKET-238 (own-line annotation/type args) |
+| 2026-12-25 | a fn with no result returns `()`, a value and a type; `None` is no type; `!E` is the short form of `()!E`; a fn type with no result is `fn(int)` |

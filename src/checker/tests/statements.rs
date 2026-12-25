@@ -129,15 +129,15 @@ fn list_map_ok() {
 
 #[test]
 fn block_closure_without_a_return_type_returns_nothing() {
-    ok("f := fn(x: int) {\n    y := x\n    print(y)\n}\nf(1)\ng: fn(int) -> None = f\ng(2)\n");
+    ok("f := fn(x: int) {\n    y := x\n    print(y)\n}\nf(1)\ng: fn(int) = f\ng(2)\n");
     ok("f := fn(x: int) {\n    if x > 1 { return }\n    print(x)\n}\nf(1)\n");
-    ok("fn each(f: fn(int) -> None) { f(1) }\neach(fn(x) { print(x) })\n");
+    ok("fn each(f: fn(int)) { f(1) }\neach(fn(x) { print(x) })\n");
     ok("fn f() -> int {\n    g := fn() { print(1) }\n    g()\n    return 2\n}\nprint(f())\n");
 }
 
 #[test]
 fn a_value_returned_from_a_block_closure_without_a_return_type_is_one_error_at_the_value() {
-    const VOID: &str = "the closure declares no return type, so it returns nothing";
+    const VOID: &str = "the closure declares no return type, so it returns ()";
     for (src, at, fix) in [
         (
             "f := fn(x: int) {\n    return x\n}\n",
@@ -162,13 +162,16 @@ fn a_value_returned_from_a_block_closure_without_a_return_type_is_one_error_at_t
     // After the closure, the enclosing fn is the owner again.
     rejects(
         "fn m() {\n    g := fn() { print(1) }\n    g()\n    return 1\n}\n",
-        "'m' declares no return type, so it returns nothing; add '-> int' to 'm'",
+        "'m' declares no return type, so it returns (); add '-> int' to 'm'",
     );
     rejects(
         "fn ap(f: fn(int) -> int) -> int: f(1)\nap(fn(x) { print(x) })\n",
         "expected fn(int) -> int",
     );
-    rejects("x := (fn() { print(1) })()\n", "returns no value");
+    warns(
+        "x := (fn() { print(1) })()\n",
+        "this call always returns ()",
+    );
     rejects("f := fn(r: int!str) {\n    print(r?)\n}\n", "'?'");
 }
 
@@ -212,8 +215,8 @@ fn fn_falloff_suggests_an_inline_body_not_a_closure() {
     );
     assert!(!errs[0].message.contains("closure"), "{errs:?}");
     assert!(
-        !errs[0].message.contains("write `panic(...)`"),
-        "a builtin call like print returns; it must not get the panic hint: {errs:?}"
+        !errs[0].message.contains("declare its fn"),
+        "a builtin call like print returns; it must not get the never hint: {errs:?}"
     );
 }
 
@@ -236,15 +239,15 @@ fn falloff_hint_skips_builtins_methods_aliases_and_std_calls() {
         let errs = check_src(src);
         assert_eq!(errs.len(), 1, "{why}: {errs:?}");
         assert!(
-            !errs[0].message.contains("write `panic(...)`"),
-            "{why} must not get the panic hint: {errs:?}"
+            !errs[0].message.contains("declare its fn"),
+            "{why} must not get the never hint: {errs:?}"
         );
     }
-    let errs = check_src("import std.os\nfn a() -> int {\n    os.exit(1)\n}\n");
+    let errs = check_src("fn die() {}\nfn a() -> int {\n    die()\n}\n");
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(
-        errs[0].message.contains("write `panic(...)`"),
-        "os.exit must keep the panic hint: {errs:?}"
+        errs[0].message.contains("declare its fn `-> never`"),
+        "a program's own fn must keep the never hint: {errs:?}"
     );
 }
 

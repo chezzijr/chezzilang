@@ -11,7 +11,7 @@ import std.concurrency
 import ConcurrentList, ConcurrentMap from std.concurrency.collection
 
 struct Ctr {
-    inc: fn() -> None
+    inc: fn()
     get: fn() -> int
 }
 
@@ -189,7 +189,7 @@ test fn channel_send_to_a_different_task_shares_the_binding() {
 test fn spawn_named_args_keep_one_binding() {
     c := make()
     r := Channel[str](1)
-    fn work(i: fn() -> None, g: fn() -> int, out: Channel[str]) {
+    fn work(i: fn(), g: fn() -> int, out: Channel[str]) {
         res := recover {
             i()
         }

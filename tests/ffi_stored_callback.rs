@@ -447,7 +447,7 @@ import std.ffi
 import ptr from std.ffi
 
 extern "libc.so.6" {{
-    fn qsort(base: ffi.ptr, n: int, size: int, cmp: fn(ffi.ptr, ffi.ptr) -> int) -> None
+    fn qsort(base: ffi.ptr, n: int, size: int, cmp: fn(ffi.ptr, ffi.ptr) -> int)
 }}
 
 fn cmp(a: ffi.ptr, b: ffi.ptr) -> int {{

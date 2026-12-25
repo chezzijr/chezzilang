@@ -205,20 +205,20 @@ fn extern_callback_nonscalar_ret_part_rejected() {
 
 #[test]
 fn extern_callback_void_return_accepted() {
-    // TICKET-061 W10-7: a callback param's return is `nil` (void) — the commonest C callback shape
+    // TICKET-061 W10-7: a callback param's return is `()` (void) — the commonest C callback shape
     // (foreach/twalk-style). Must be accepted like the top-level extern-fn return-slot `allow_void`
-    // case; the checker currently rejects a `nil` callback RETURN even though it accepts `nil` as
-    // the extern fn's own return type.
-    ok("extern \"libt.so\" {\n    fn each(n: int, f: fn(int) -> None)\n}\n");
+    // case; both spellings of the void return are.
+    ok("extern \"libt.so\" {\n    fn each(n: int, f: fn(int) -> ())\n}\n");
+    ok("extern \"libt.so\" {\n    fn each(n: int, f: fn(int))\n}\n");
 }
 
 #[test]
 fn extern_callback_nil_param_still_rejected() {
-    // The widening is on the callback's RETURN slot only — a `nil` callback PARAM has no `CType`
+    // The widening is on the callback's RETURN slot only — a `()` callback PARAM has no `CType`
     // lowering and must stay rejected.
     rejects(
-        "extern \"libt.so\" {\n    fn each(n: int, f: fn(None) -> int)\n}\n",
-        "'None' is not a value type",
+        "extern \"libt.so\" {\n    fn each(n: int, f: fn(()) -> int)\n}\n",
+        "not C-marshallable",
     );
 }
 
@@ -970,10 +970,10 @@ fn ffi_alloc_layer_typechecks() {
     entry_ok(
         "import std.ffi\nfn main() {\n    p: ffi.ptr = ffi.alloc(8)\n    print(ffi.is_null(p))\n    ffi.free(p)\n}\n",
     );
-    // free returns nil — using it as an int is a type error.
+    // free returns `()` — using it as an int is a type error.
     entry_rejects(
         "import std.ffi\nfn main() {\n    p := ffi.alloc(8)\n    n: int = ffi.free(p)\n    print(n)\n}\n",
-        "returns no value (None)",
+        "cannot assign () to variable of type int",
     );
     // alloc's arg is an int; passing a str is a type error.
     entry_rejects(
@@ -994,10 +994,10 @@ fn ffi_deref_wrong_arg_type_rejected() {
         "import std.ffi\nfn main() {\n    p := ffi.null()\n    ffi.store_int(p, \"x\")\n}\n",
         "store_int",
     );
-    // store returns nil — using it as an int is a type error.
+    // store returns `()` — using it as an int is a type error.
     entry_rejects(
         "import std.ffi\nfn main() {\n    p := ffi.null()\n    n: int = ffi.store_int(p, 1)\n    print(n)\n}\n",
-        "returns no value (None)",
+        "cannot assign () to variable of type int",
     );
 }
 
@@ -1405,12 +1405,12 @@ fn extern_type_alias_param_ok() {
 
 #[test]
 fn extern_nil_param_rejected() {
-    // `nil` is a valid VOID return but NOT a valid parameter (the backend's `ctype_of` has no nil
+    // `()` is a valid VOID return but NOT a valid parameter (the backend's `ctype_of` has no nil
     // case, so accepting it as a param would panic the VM on a checked program). A
-    // void-returning extern yields a `Nil` value, which would otherwise satisfy a `nil` param.
+    // void-returning extern yields a `()` value, which would otherwise satisfy a `()` param.
     rejects(
-        "extern \"libc.so.6\" {\n    fn f(x: None) -> int\n}\n",
-        "'None' is not a value type",
+        "extern \"libc.so.6\" {\n    fn f(x: ()) -> int\n}\n",
+        "not C-marshallable",
     );
 }
 

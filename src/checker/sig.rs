@@ -5,12 +5,12 @@ use super::proto::HookMiss;
 use super::*;
 use crate::base::provider_name::written_name;
 
-/// Where a spelled type sits: `None` ("returns nothing") is a type only in a `Void` position.
+/// Where a spelled type sits.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum TypePos {
     /// A value position: a parameter, a field, an element, a type argument.
     Value,
-    /// A declared return, a fn-type return, the success side of a carrier.
+    /// A declared return, a fn-type return.
     Void,
     /// A parameter of an `extern` or `native` fn signature, or of a fn type written in one.
     CParam,
@@ -38,8 +38,9 @@ impl TypePos {
         }
     }
 
-    /// May `None` ("returns nothing") be written here?
-    pub(super) fn void_ok(self) -> bool {
+    /// May `never` be written here? Only as a whole return. An extern C return resolves too, and
+    /// `assert_marshallable` rejects it: C has no such type.
+    pub(super) fn never_ok(self) -> bool {
         match self {
             TypePos::Void | TypePos::CRet => true,
             TypePos::Value | TypePos::CParam | TypePos::Field => false,
@@ -55,6 +56,9 @@ impl TypePos {
         }
     }
 }
+
+/// The error for a `never` where [`TypePos::never_ok`] says no.
+pub(super) const NEVER_IS_A_RETURN: &str = "'never' is only a return type: write it as the whole return of a fn that never returns (`fn die(msg: str) -> never`)";
 
 /// TICKET-262 — the text of the owner-rule-1 error for the width type `name`.
 pub(super) fn width_outside_c_msg(name: &str) -> String {
@@ -339,6 +343,7 @@ impl Checker {
                         | Ty::Bytes
                         | Ty::ByteArray
                         | Ty::Nil
+                        | Ty::Never
                         | Ty::List(_)
                         | Ty::Map(..)
                         | Ty::Set(_)
@@ -430,6 +435,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)

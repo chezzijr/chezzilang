@@ -20,7 +20,7 @@
 # dispatched via `native_members("std.fs")`); the public functions are BODIED pure-Chezzi wrappers
 # over them. The backends compile NOTHING for a `native fn`.
 #
-# Mutations are all `None!`. `mkdir` is recursive (mkdir -p); `remove_dir` is non-recursive
+# Mutations are all `!`. `mkdir` is recursive (mkdir -p); `remove_dir` is non-recursive
 # (faults on a non-empty dir); `append` creates-if-absent + never truncates.
 
 import std.path
@@ -92,39 +92,39 @@ native fn _glob(pattern: bytes) -> List[bytes]!
 # the absolute real path with symlinks resolved (`!e` when the path does not exist)
 native fn _canonicalize(path: bytes) -> bytes!
 # create the directory and any missing parents (`!e` on failure)
-native fn _mkdir(path: bytes) -> None!
+native fn _mkdir(path: bytes) -> !
 # remove the file (`!e` on failure)
-native fn _remove_file(path: bytes) -> None!
+native fn _remove_file(path: bytes) -> !
 # remove the empty directory (`!e` when it is not empty)
-native fn _remove_dir(path: bytes) -> None!
+native fn _remove_dir(path: bytes) -> !
 # remove the directory and everything under it (`!e` on failure)
-native fn _remove_dir_all(path: bytes) -> None!
+native fn _remove_dir_all(path: bytes) -> !
 # create a symbolic link at `link` that points at `target` (`!e` on failure)
-native fn _symlink(target: bytes, link: bytes) -> None!
+native fn _symlink(target: bytes, link: bytes) -> !
 # the target of the symbolic link (`!e` when `path` is not a symlink)
 native fn _readlink(path: bytes) -> bytes!
 # create a hard link at `dst` for `src` (`!e` on failure)
-native fn _link(src: bytes, dst: bytes) -> None!
+native fn _link(src: bytes, dst: bytes) -> !
 # create a uniquely named file in the temp dir and return its path (`!e` on failure)
 native fn _tempfile(prefix: str, suffix: str) -> bytes!
 # create a uniquely named directory in the temp dir and return its path (`!e` on failure)
 native fn _tempdir(prefix: str) -> bytes!
 # set the file length to `len` bytes, truncating or zero-extending (`!e` on failure)
-native fn _truncate(path: bytes, len: int) -> None!
+native fn _truncate(path: bytes, len: int) -> !
 # set the file's modification time to the UNIX-epoch second `mtime` (`!e` on failure)
-native fn _utime(path: bytes, mtime: int) -> None!
+native fn _utime(path: bytes, mtime: int) -> !
 # rename `src` to `dst`, replacing `dst` (`!e` on failure)
-native fn _rename(src: bytes, dst: bytes) -> None!
+native fn _rename(src: bytes, dst: bytes) -> !
 # copy `src`'s bytes over `dst` (`!e` on failure)
-native fn _copy(src: bytes, dst: bytes) -> None!
+native fn _copy(src: bytes, dst: bytes) -> !
 # copy the directory `src` to the new directory `dst` (`!e` on failure)
-native fn _copy_dir(src: bytes, dst: bytes) -> None!
+native fn _copy_dir(src: bytes, dst: bytes) -> !
 # append `text` to the file, creating it if absent (`!e` on failure)
-native fn _append(path: bytes, text: str) -> None!
+native fn _append(path: bytes, text: str) -> !
 # set the unix permission bits of the path (`!e` off unix, or on failure)
-native fn _chmod(path: bytes, mode: int) -> None!
+native fn _chmod(path: bytes, mode: int) -> !
 # write `contents` through a same-directory temp then rename over the path (`!e` on failure)
-native fn _atomic_write(path: bytes, contents: str) -> None!
+native fn _atomic_write(path: bytes, contents: str) -> !
 
 # --- the PUBLIC surface: `PathLike` in, `path.Path` out ---
 
@@ -192,27 +192,27 @@ fn canonicalize(p: PathLike) -> path.Path! {
 }
 
 # create the directory and any missing parents (`!e` on failure)
-fn mkdir(p: PathLike) -> None! {
+fn mkdir(p: PathLike) -> ! {
     return _mkdir(p.as_path())
 }
 
 # remove the file (`!e` on failure)
-fn remove_file(p: PathLike) -> None! {
+fn remove_file(p: PathLike) -> ! {
     return _remove_file(p.as_path())
 }
 
 # remove an empty directory (`!e` when it is not empty or on failure)
-fn remove_dir(p: PathLike) -> None! {
+fn remove_dir(p: PathLike) -> ! {
     return _remove_dir(p.as_path())
 }
 
 # remove_dir_all removes the directory and everything under it.
-fn remove_dir_all(p: PathLike) -> None! {
+fn remove_dir_all(p: PathLike) -> ! {
     return _remove_dir_all(p.as_path())
 }
 
 # symlink creates a symbolic link at `link` pointing at `target` (Python `os.symlink(src, dst)`).
-fn symlink(target: PathLike, link: PathLike) -> None! {
+fn symlink(target: PathLike, link: PathLike) -> ! {
     return _symlink(target.as_path(), link.as_path())
 }
 
@@ -225,7 +225,7 @@ fn readlink(p: PathLike) -> path.Path! {
 }
 
 # link creates a hard link at `dst` for `src`.
-fn link(src: PathLike, dst: PathLike) -> None! {
+fn link(src: PathLike, dst: PathLike) -> ! {
     return _link(src.as_path(), dst.as_path())
 }
 
@@ -246,22 +246,22 @@ fn tempdir(prefix: str = "chz-") -> path.Path! {
 }
 
 # truncate sets the file length to `len` bytes (shortening or zero-extending it).
-fn truncate(p: PathLike, len: int) -> None! {
+fn truncate(p: PathLike, len: int) -> ! {
     return _truncate(p.as_path(), len)
 }
 
 # utime sets the file's modification time to the UNIX-epoch second `mtime`.
-fn utime(p: PathLike, mtime: int) -> None! {
+fn utime(p: PathLike, mtime: int) -> ! {
     return _utime(p.as_path(), mtime)
 }
 
 # rename `src` to `dst`, replacing `dst` (`!e` on failure)
-fn rename(src: PathLike, dst: PathLike) -> None! {
+fn rename(src: PathLike, dst: PathLike) -> ! {
     return _rename(src.as_path(), dst.as_path())
 }
 
 # copy `src`'s bytes over `dst` (`!e` on failure)
-fn copy(src: PathLike, dst: PathLike) -> None! {
+fn copy(src: PathLike, dst: PathLike) -> ! {
     return _copy(src.as_path(), dst.as_path())
 }
 
@@ -269,23 +269,23 @@ fn copy(src: PathLike, dst: PathLike) -> None! {
 # symlink is copied as a symlink. `!e` when `dst` exists (Python `shutil.copytree`), when it is inside
 # `src`, or when a directory cannot be read: those create nothing. A later error leaves a partial copy,
 # whose directories only the owner can enter.
-fn copy_dir(src: PathLike, dst: PathLike) -> None! {
+fn copy_dir(src: PathLike, dst: PathLike) -> ! {
     return _copy_dir(src.as_path(), dst.as_path())
 }
 
 # append `text` to the file, creating it if absent (`!e` on failure)
-fn append(p: PathLike, text: str) -> None! {
+fn append(p: PathLike, text: str) -> ! {
     return _append(p.as_path(), text)
 }
 
 # chmod sets unix permission bits (e.g. 0o755); unix-only (errs "chmod is unix-only" elsewhere).
-fn chmod(p: PathLike, mode: int) -> None! {
+fn chmod(p: PathLike, mode: int) -> ! {
     return _chmod(p.as_path(), mode)
 }
 
 # atomic_write = write a same-dir temp then rename over `path` (a concurrent reader sees old-or-new,
 # never a half-written file; preserves the target's mode). Not fsync'd — no crash-durability guarantee.
-fn atomic_write(p: PathLike, contents: str) -> None! {
+fn atomic_write(p: PathLike, contents: str) -> ! {
     return _atomic_write(p.as_path(), contents)
 }
 

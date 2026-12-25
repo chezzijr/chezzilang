@@ -1,5 +1,5 @@
 # TICKET-066 W10-20: `fn() {}` is the no-op closure.
-fn run(g: fn() -> None) {
+fn run(g: fn()) {
     g()
 }
 

@@ -571,7 +571,8 @@ impl Vm {
         match recv.view() {
             ValueView::Int(_) => ShapeKey::Row(MethodRow::Int),
             ValueView::Bool(_) => ShapeKey::Row(MethodRow::Bool),
-            ValueView::Nil => ShapeKey::Row(MethodRow::Nil),
+            // `()` is the tuple with no elements.
+            ValueView::Nil => ShapeKey::Row(MethodRow::Tuple),
             ValueView::Obj(_) if recv.is_float() => ShapeKey::Row(MethodRow::Float),
             ValueView::Obj(h) => match self.heap.get(h) {
                 Obj::Struct { tid, .. } => ShapeKey::Struct(*tid),
@@ -771,7 +772,7 @@ impl Vm {
             // streamed reader has died. `writer_method` then returns `Ok`, so — exactly like
             // `print` and `invoke_native` — the deterministic broken-pipe halt must be raised HERE
             // at the call site, or a `loop: w.write(...)` into a dead pipe spins forever, growing
-            // the unbounded stream queue without bound (6f8bb5c). `stream_halt` is inert off the
+            // the unbounded stream queue without bound (6f8bb5c). `print_halt` is inert off the
             // streaming CLI path.
             //
             // W7-5d — gated on THIS call having emitted to stdout, for the reason spelled out at
@@ -782,14 +783,14 @@ impl Vm {
                 let writes_before = self.stdout_writes;
                 let r = self.writer_method(recv.as_gcref(), m, &args, span)?;
                 if self.stdout_writes != writes_before
-                    && let Some(halt) = self.stream_halt(span)
+                    && let Some(halt) = self.print_halt(span)
                 {
                     return Err(halt);
                 }
                 r
             }
             // R2b: `Reader` ops are synchronous blocking file reads — no netpoller/`poll_park`, and
-            // NO `stream_halt` check (a Reader never emits to stdout/stderr).
+            // NO `print_halt` check (a Reader never emits to stdout/stderr).
             NativeArm::Reader(m) => {
                 self.sched_seed_point();
                 self.reader_method(recv.as_gcref(), m, &args, span)?

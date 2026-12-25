@@ -169,7 +169,8 @@ impl Checker {
             | BuiltinType::Shared
             | BuiltinType::RwShared
             | BuiltinType::Atomic
-            | BuiltinType::AtomicInt => None,
+            | BuiltinType::AtomicInt
+            | BuiltinType::Never => None,
         }
     }
 
@@ -205,6 +206,7 @@ impl Checker {
                     | Ty::Bytes
                     | Ty::ByteArray
                     | Ty::Nil
+                    | Ty::Never
                     | Ty::List(_)
                     | Ty::Map(..)
                     | Ty::Set(_)
@@ -245,6 +247,7 @@ impl Checker {
                     | Ty::Bytes
                     | Ty::ByteArray
                     | Ty::Nil
+                    | Ty::Never
                     | Ty::List(_)
                     | Ty::Map(..)
                     | Ty::Set(_)
@@ -300,6 +303,7 @@ impl Checker {
                 | Ty::Bytes
                 | Ty::ByteArray
                 | Ty::Nil
+                | Ty::Never
                 | Ty::List(_)
                 | Ty::Map(..)
                 | Ty::Set(_)
@@ -508,6 +512,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -649,6 +654,7 @@ impl Checker {
             }
             Ty::Enum(..)
             | Ty::Nil
+            | Ty::Never
             | Ty::Func { .. }
             | Ty::Tuple(_)
             | Ty::Param(_)
@@ -875,6 +881,7 @@ fn is_holey(t: &Ty) -> bool {
         | Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::Param(_)
         | Ty::AtomicInt
         | Ty::Socket
@@ -905,6 +912,7 @@ fn arg_matches(listed: &Ty, required: &Ty, join: impl Fn(&Ty, &Ty) -> bool) -> b
         | Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::List(_)
         | Ty::Map(..)
         | Ty::Set(_)
@@ -959,6 +967,7 @@ fn element_tys(ty: &Ty) -> Option<Vec<Ty>> {
         | Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::Func { .. }
         | Ty::Struct(..)
         | Ty::Enum(..)
@@ -1004,6 +1013,7 @@ fn own_type_args(ty: &Ty) -> Vec<Ty> {
         | Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::Func { .. }
         | Ty::Tuple(_)
         | Ty::Param(_)

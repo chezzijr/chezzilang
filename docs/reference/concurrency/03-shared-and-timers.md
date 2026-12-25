@@ -32,8 +32,8 @@ fn bump(s: Shared[int]) {
 | Method | Signature | Notes |
 |--------|-----------|-------|
 | `get`    | `get(self) -> T` | the live value, by handle (takes the guard for the read) |
-| `set`    | `set(self, v: T) -> None` | store `v` (by handle) |
-| `update` | `update(self, f: fn(T) -> T) -> None` | read-modify-write: `f` runs in the caller's task on the live value while the task holds the guard; `f`'s result is the new value |
+| `set`    | `set(self, v: T)` | store `v` (by handle) |
+| `update` | `update(self, f: fn(T) -> T)` | read-modify-write: `f` runs in the caller's task on the live value while the task holds the guard; `f`'s result is the new value |
 | `read`   | `read(self, f: fn(T) -> R) -> R` | run `f` on the live value under the guard; return `f`'s result |
 
 > **`get()` returns the live value; write it only inside `update`.** M3.3: a box holds ONE value by
@@ -150,7 +150,7 @@ fn bump(a: Atomic[int]) {
 | Method | Signature | Notes |
 |--------|-----------|-------|
 | `load`     | `load(self) -> T` | read out |
-| `store`    | `store(self, v: T) -> None` | overwrite |
+| `store`    | `store(self, v: T)` | overwrite |
 | `exchange` | `exchange(self, v: T) -> T` | swap; returns the **old** value |
 | `cas`      | `cas(self, expected: T, new: T) -> bool` | compare-and-swap; swaps iff the box equals `expected`; returns whether it did |
 | `add`      | `add(self, x: T) -> T` | numeric `T` only; returns the **new** value |
@@ -228,7 +228,7 @@ main()
 | Method | Signature | Notes |
 |--------|-----------|-------|
 | `load`     | `load(self) -> int` | read out |
-| `store`    | `store(self, v: int) -> None` | overwrite |
+| `store`    | `store(self, v: int)` | overwrite |
 | `exchange` | `exchange(self, v: int) -> int` | swap; returns the **old** value |
 | `cas`      | `cas(self, expected: int, new: int) -> bool` | compare-and-swap; swaps iff the box equals `expected` |
 | `add`      | `add(self, x: int) -> int` | returns the **new** value; overflow **faults** |
@@ -264,9 +264,9 @@ fn total(r: RwShared[Map[str, int]]) -> int {
 | Method | Signature | Notes |
 |--------|-----------|-------|
 | `get`   | `get(self) -> T` | shared read guard; the live value, by handle (== `read(identity)`); write it only inside `write` |
-| `set`   | `set(self, v: T) -> None` | exclusive write guard; overwrite |
+| `set`   | `set(self, v: T)` | exclusive write guard; overwrite |
 | `read`  | `read(self, f: fn(T) -> R) -> R` | **shared** read guard: run `f` against the current value, return `f`'s result; **no** write-back. Many `read`s run concurrently |
-| `write` | `write(self, f: fn(T) -> T) -> None` | **exclusive** write guard: `Shared.update` under the write lock — read-modify-write, store `f`'s return |
+| `write` | `write(self, f: fn(T) -> T)` | **exclusive** write guard: `Shared.update` under the write lock — read-modify-write, store `f`'s return |
 
 `write`'s read-modify-write is atomic across threads, exactly like `Shared.update`: the whole
 `write`/`set` is serialised by the box's **update guard** (a process-wide wait-for graph, not a bare

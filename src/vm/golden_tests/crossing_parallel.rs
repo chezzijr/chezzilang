@@ -344,13 +344,13 @@ fn crossing_same_task_closure_round_trip_mutates_module_list_in_place() {
     // of the live module slot.
     let src = r#"
 xs := [1]
-fn mk() -> fn() -> None {
+fn mk() -> fn() {
     fn f() {
         xs.push(9)
     }
     return f
 }
-ch := Channel[fn() -> None](2)
+ch := Channel[fn()](2)
 ch.send(mk())
 got := ch.recv() else: panic("ch closed")
 got()

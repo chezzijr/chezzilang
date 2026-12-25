@@ -2,6 +2,7 @@
 //! Split out of `src/vm/tests.rs`. `super::*` is the parent module.
 
 use super::*;
+use crate::test_support::TmpDir;
 
 /// Build a VM `Map[str, str]` value with the given pairs (insertion order preserved), so the
 /// host-side map readers can be unit-tested without compiling a program.
@@ -176,6 +177,21 @@ fn module_top_daemon_is_not_joined_at_exit() {
     let src = "never := Channel[int]()\nfn w() {\n    _ := never.recv()\n    print(\"w\")\n}\nprint(\"end\")\nspawn w()\n";
     assert_eq!(run(src), "end\n");
     assert_eq!(run_capture(src).expect("parallel"), "end\n");
+}
+
+/// What a daemon printed before `main`'s end is in the captured output, as it is on a real stdout: the
+/// print happened before the signal, and the signal before the end. The daemon is still alive then, so
+/// it never hands anything over. `inner` and `live` print in a `parallel` of the daemon, and `live` is
+/// alive too.
+#[test]
+fn a_live_daemons_prints_are_captured_at_mains_end() {
+    let src = "import eprint from std.io\nfn work(done: Channel[int], never: Channel[int]) {\n    print(\"direct\")\n    eprint(\"err\")\n    parallel {\n        spawn print(\"inner\")\n    }\n    parallel {\n        spawn {\n            print(\"live\")\n            done.send(1)\n            _ := never.recv()\n        }\n    }\n}\nfn main() {\n    done := Channel[int]()\n    never := Channel[int]()\n    spawn work(done, never)\n    _ := done.recv()\n    print(\"end\")\n}\nmain()\n";
+    let t = TmpDir::new();
+    let entry = t.write("main.chz", src);
+    let (out, err, res, _) = run_file(&entry);
+    assert!(res.is_ok(), "{res:?}");
+    assert_same_lines(&out, "direct\ninner\nlive\nend\n");
+    assert_eq!(err, "err\n");
 }
 
 /// A frame's `defer`s run without waiting for the daemon it started.

@@ -279,9 +279,9 @@ fn must[T](r: T!) -> T {
 }\nfn hold3s(v: int) -> int {
     time.sleep_ms(3000)
     return v
-}\nfn holder() -> None {
+}\nfn holder() {
     g.update(hold3s)
-}\nfn recv_job() -> None {
+}\nfn recv_job() {
     print(ch.recv())
 }
 {OWNER}";
@@ -337,7 +337,7 @@ fn owner_src(kind: &str, ctx: &str) -> String {
             indent(&body, 12)
         ),
         "executor_job" => format!(
-            "fn owner_job() -> None {{\n    parallel {{\n{}    }}\n}}\nex := Executor.new(1)\nt := ex.submit(fn(_): owner_job())\nex.shutdown()\nmatch t.get() {{\n    ?_ {{}}\n    !e: panic(e.error())\n}}\n",
+            "fn owner_job() {{\n    parallel {{\n{}    }}\n}}\nex := Executor.new(1)\nt := ex.submit(fn(_): owner_job())\nex.shutdown()\nmatch t.get() {{\n    ?_ {{}}\n    !e: panic(e.error())\n}}\n",
             indent(&body, 8)
         ),
         _ => unreachable!("owner kind {kind}"),

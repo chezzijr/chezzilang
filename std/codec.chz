@@ -292,7 +292,7 @@ struct Encoder {
     }
 
     # Write one payload value of the variant, with its writer.
-    fn put[T](self, v: T, write: fn(T, Encoder) -> None) -> Encoder {
+    fn put[T](self, v: T, write: fn(T, Encoder)) -> Encoder {
         write(v, self)
         return self
     }
@@ -306,8 +306,8 @@ struct Encoder {
     }
 
     # A writer for `List[T]` from a writer for `T`.
-    fn list_of[T](write: fn(T, Encoder) -> None) -> fn(List[T], Encoder) -> None {
-        return fn(xs: List[T], e: Encoder) -> None {
+    fn list_of[T](write: fn(T, Encoder)) -> fn(List[T], Encoder) {
+        return fn(xs: List[T], e: Encoder) {
             e.out.begin_list()
             for x in xs {
                 write(x, e)
@@ -317,8 +317,8 @@ struct Encoder {
     }
 
     # A writer for `Map[str, T]` from a writer for `T`.
-    fn map_of[T](write: fn(T, Encoder) -> None) -> fn(Map[str, T], Encoder) -> None {
-        return fn(m: Map[str, T], e: Encoder) -> None {
+    fn map_of[T](write: fn(T, Encoder)) -> fn(Map[str, T], Encoder) {
+        return fn(m: Map[str, T], e: Encoder) {
             e.out.begin_object()
             for k, x in m {
                 e.out.key(k)
@@ -329,8 +329,8 @@ struct Encoder {
     }
 
     # A writer for `T?` from a writer for `T`: None is null.
-    fn opt_of[T](write: fn(T, Encoder) -> None) -> fn(T?, Encoder) -> None {
-        return fn(v: T?, e: Encoder) -> None {
+    fn opt_of[T](write: fn(T, Encoder)) -> fn(T?, Encoder) {
+        return fn(v: T?, e: Encoder) {
             match v {
                 ?x: write(x, e)
                 None: e.out.null()

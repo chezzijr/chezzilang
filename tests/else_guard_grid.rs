@@ -1,5 +1,5 @@
 //! TICKET-228 (D4): the `else` guard, `v := f() else e: <block>`. It binds `v` on success; on
-//! failure the block runs and must leave. Carrier {`T?`, `T!E`, `None!E`, `int?!E`} x position
+//! failure the block runs and must leave. Carrier {`T?`, `T!E`, `!E`, `int?!E`} x position
 //! {fn, nested fn, top level, loop, generator, `spawn`, `defer`} x block {each leave statement,
 //! falls through, produces a value}. One generated program per cell, run through the built
 //! `chezzi` binary; every accept cell RUNS.
@@ -22,7 +22,7 @@ fn r(n: int) -> int!str {
     }
     return !\"bad\"
 }
-fn save(n: int) -> None!str {
+fn save(n: int) -> !str {
     if n > 0 {
         return
     }
@@ -89,12 +89,12 @@ fn else_guard_grid() {
             "3\n0",
         ),
         prints(
-            "fn None!E statement form",
+            "fn !E statement form",
             "fn f(n: int) -> str {\n    save(n) else e {\n        return e\n    }\n    return \"saved\"\n}\nprint(f(1))\nprint(f(0))",
             "saved\nfull",
         ),
         prints(
-            "fn None!E discard form",
+            "fn !E discard form",
             "fn f(n: int) -> str {\n    _ := save(n) else e {\n        return e\n    }\n    return \"saved\"\n}\nprint(f(1))\nprint(f(0))",
             "saved\nfull",
         ),
@@ -111,12 +111,12 @@ fn else_guard_grid() {
         ),
         prints(
             "os.exit leaves",
-            "fn f(n: int) -> int {\n    v := r(n) else e {\n        os.exit(3)\n        panic(\"unreachable\")\n    }\n    return v\n}\nprint(f(2))",
+            "fn f(n: int) -> int {\n    v := r(n) else e {\n        os.exit(3)\n    }\n    return v\n}\nprint(f(2))",
             "2",
         ),
         rejects(
             "os.exit runs on failure",
-            "fn f(n: int) -> int {\n    v := r(n) else e {\n        os.exit(3)\n        panic(\"unreachable\")\n    }\n    return v\n}\nprint(f(0))",
+            "fn f(n: int) -> int {\n    v := r(n) else e {\n        os.exit(3)\n    }\n    return v\n}\nprint(f(0))",
             "",
         ),
         prints(
@@ -196,7 +196,7 @@ fn else_guard_grid() {
             MUST_LEAVE,
         ),
         rejects(
-            "None!E call still must leave",
+            "!E call still must leave",
             "fn f(n: int) {\n    save(n) else e {\n        print(e)\n    }\n}\nf(1)",
             MUST_LEAVE,
         ),
@@ -206,10 +206,15 @@ fn else_guard_grid() {
             MUST_LEAVE,
         ),
         // ---- the operand and the binder must fit.
+        prints(
+            "!E success bound to a name",
+            "fn f(n: int) -> int {\n    v := save(n) else e {\n        return 0\n    }\n    print(v)\n    return 1\n}\nprint(f(1))\nprint(f(0))",
+            "()\n1\n0",
+        ),
         rejects(
-            "None!E success bound to a name",
-            "fn f(n: int) -> int {\n    v := save(n) else e {\n        return 0\n    }\n    return 1\n}\nprint(f(1))",
-            "expression returns no value (None) and cannot be used as a value",
+            "!E success is no int",
+            "fn f(n: int) -> int {\n    v := save(n) else e {\n        return 0\n    }\n    return v\n}\nprint(f(1))",
+            "expected return type int, found ()",
         ),
         rejects(
             "else e on T?",
@@ -240,7 +245,8 @@ fn r2(n: int) -> (int, int)!str {
 }
 ";
 
-const NO_VALUE: &str = "expression returns no value (None) and cannot be used as a value";
+/// The success of a `!E` is a `()`, which is no int.
+const UNIT_NO_INT: &str = "expected return type int, found ()";
 const WALRUS_NAME: &str = "left side of ':=' must be a name";
 const GUARD_PLACE: &str =
     "an `else` guard belongs on a `:=` binding or a bare call, not on an assignment or `return`";
@@ -260,7 +266,7 @@ fn else_guard_binding_form_grid() {
     let carriers = [
         ("T?", "o(n)", "o2(n)", "else {"),
         ("T!E", "r(n)", "r2(n)", "else e {"),
-        ("None!E", "save(n)", "save(n)", "else e {"),
+        ("!E", "save(n)", "save(n)", "else e {"),
     ];
     // (form, setup line, statement head, takes the pair call, value returned on success,
     //  verdict per carrier in the order above)
@@ -272,7 +278,7 @@ fn else_guard_binding_form_grid() {
             "x := ",
             false,
             "x",
-            [Runs("3"), Runs("3"), Rejects(NO_VALUE)],
+            [Runs("3"), Runs("3"), Rejects(UNIT_NO_INT)],
         ),
         (
             "x: T =",
@@ -280,7 +286,7 @@ fn else_guard_binding_form_grid() {
             "x: int = ",
             false,
             "x",
-            [Runs("3"), Runs("3"), Rejects(NO_VALUE)],
+            [Runs("3"), Runs("3"), Rejects(UNIT_NO_INT)],
         ),
         (
             "x: const T =",
@@ -288,7 +294,7 @@ fn else_guard_binding_form_grid() {
             "x: const int = ",
             false,
             "x",
-            [Runs("3"), Runs("3"), Rejects(NO_VALUE)],
+            [Runs("3"), Runs("3"), Rejects(UNIT_NO_INT)],
         ),
         (
             "_ :=",
@@ -312,7 +318,11 @@ fn else_guard_binding_form_grid() {
             "a, b := ",
             true,
             "a + b",
-            [Runs("7"), Runs("7"), Rejects(NO_VALUE)],
+            [
+                Runs("7"),
+                Runs("7"),
+                Rejects("tuple pattern cannot match a value of type ()"),
+            ],
         ),
         (
             "(a, b) :=",
@@ -404,8 +414,8 @@ fn else_guard_binding_form_grid() {
         for ((carrier, one, two, guard), want) in carriers.iter().zip(wants) {
             let call = if pair { two } else { one };
             // The typed-let rows declare the carrier's own success type.
-            let head = if *carrier == "None!E" {
-                head.replace("int", "None")
+            let head = if *carrier == "!E" {
+                head.replace("int", "()")
             } else {
                 head.to_string()
             };

@@ -13,7 +13,7 @@
 //
 // A writer thread NEVER decides the program's fate — it only records. On a failed write it marks its
 // stream dead and drops the rest (a dead fd never recovers); the VM notices at its next `print`
-// ([`super::Vm::stream_halt`]) and raises an ORDINARY runtime fault, so the run ends non-zero with a
+// ([`super::Vm::print_halt`]) and raises an ORDINARY runtime fault, so the run ends non-zero with a
 // trace on the still-live stderr. It deliberately does NOT borrow the `std.os.exit` channel: that
 // outranks a fault, and using it made `chezzi run x.chz | head -1` report SUCCESS for a program that
 // crashed. Nothing here calls `std::process::exit` either: this is library code (`chezzi-lsp`,
@@ -83,7 +83,7 @@ fn spawn_writer<W: Write + Send + 'static>(mut w: W, is_stdout: bool) -> Sender<
 }
 
 /// Queue `b` for the process's real stdout (the writer thread does the syscall). Once stdout is dead
-/// the bytes are dropped; the run is halted separately by [`super::Vm::stream_halt`] at the print site.
+/// the bytes are dropped; the run is halted separately by [`super::Vm::print_halt`] at the print site.
 ///
 /// Takes the writing `Vm` because the bump of `Vm::stdout_writes` and the queue push are ONE
 /// statement here (`gaps.md` W7-5e): that counter is what gates the broken-pipe halt at native call

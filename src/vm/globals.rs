@@ -299,7 +299,7 @@ impl Vm {
 
     // ----- display / type names -----
 
-    /// The text of the void value, in every display and in a fault's `type None`.
+    /// The text of the absent value, in every display.
     pub(super) const NONE_TEXT: &str = "None";
 
     /// The fault for an iterator whose `next()` gave something that is not a `T?` value.

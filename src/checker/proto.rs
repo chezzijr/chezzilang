@@ -85,11 +85,11 @@ impl Checker {
             Ty::Str => Some(RecvKind::Str),
             Ty::Bytes => Some(RecvKind::Bytes),
             Ty::ByteArray => Some(RecvKind::ByteArray),
-            Ty::Nil => None,
             Ty::List(_) => Some(RecvKind::List),
             Ty::Map(_, _) => Some(RecvKind::Map),
             Ty::Set(_) => Some(RecvKind::Set),
-            Ty::Tuple(_) => Some(RecvKind::Tuple),
+            // `()` is the tuple with no elements.
+            Ty::Tuple(_) | Ty::Nil => Some(RecvKind::Tuple),
             Ty::Struct(n, a) if BuiltinType::is_cursor(n, a) => Some(RecvKind::Cursor),
             Ty::Struct(..) => Some(RecvKind::Struct),
             Ty::Enum(..) => Some(RecvKind::Enum),
@@ -115,7 +115,9 @@ impl Checker {
             Ty::Socket | Ty::Udp | Ty::Listener | Ty::Writer | Ty::Reader | Ty::Child | Ty::Ptr => {
                 Some(RecvKind::Handle)
             }
-            Ty::Param(_) | Ty::Width(_) | Ty::Module(_) | Ty::Unknown | Ty::Var(_) => None,
+            Ty::Never | Ty::Param(_) | Ty::Width(_) | Ty::Module(_) | Ty::Unknown | Ty::Var(_) => {
+                None
+            }
         }
     }
 
@@ -152,7 +154,8 @@ impl Checker {
             | BuiltinType::Shared
             | BuiltinType::RwShared
             | BuiltinType::Atomic
-            | BuiltinType::AtomicInt => None,
+            | BuiltinType::AtomicInt
+            | BuiltinType::Never => None,
         }
     }
 
@@ -222,7 +225,7 @@ impl Checker {
     /// name, a type param through its bound, a protocol value through an embed), or is it a builtin
     /// whose std declaration lists it? A free `Eq`/`Stringable` grant is NOT a listing, so it never
     /// brings a default (plan 2's rule: only a listing type inherits).
-    fn inherits_default(&self, ty: &Ty, protocol: &str) -> bool {
+    pub(super) fn inherits_default(&self, ty: &Ty, protocol: &str) -> bool {
         let is_user_decl = match ty {
             Ty::Struct(k, _) => self
                 .struct_shape(k)
@@ -235,6 +238,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)

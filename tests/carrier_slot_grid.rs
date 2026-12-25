@@ -409,7 +409,7 @@ const OPTIONAL_SLOTS: &[Slot] = &[
 /// innermost payload in an operation of its own type.
 const SHOW_OPT: &str = "fn show(x: int?) {\n    match x {\n        ?v {\n            print(\"some {v + 0}\")\n        }\n        None {\n            print(\"none\")\n        }\n    }\n}\n";
 const SHOW_RES: &str = "fn show(x: int!str) {\n    match x {\n        ?v {\n            print(\"ok {v + 0}\")\n        }\n        !e {\n            print(\"err {e.upper()}\")\n        }\n    }\n}\n";
-const SHOW_VOID: &str = "fn show(x: None!str) {\n    match x {\n        ?_ {\n            print(\"ok\")\n        }\n        !e {\n            print(\"err {e.upper()}\")\n        }\n    }\n}\n";
+const SHOW_VOID: &str = "fn show(x: !str) {\n    match x {\n        ?_ {\n            print(\"ok\")\n        }\n        !e {\n            print(\"err {e.upper()}\")\n        }\n    }\n}\n";
 const SHOW_OPT2: &str = "fn show(x: int??) {\n    match x {\n        ?(?v) {\n            print(\"some some {v + 0}\")\n        }\n        ?None {\n            print(\"some none\")\n        }\n        None {\n            print(\"none\")\n        }\n    }\n}\n";
 
 /// How a value fares at a carrier: the text `show` prints, the slot's own rejection, or a named one.
@@ -422,7 +422,7 @@ enum Out {
 
 const HAVE_OPT: &str = "fn have(n: int) -> int? {\n    return ?n\n}\n";
 const HAVE_RES: &str = "fn have(n: int) -> int!str {\n    return ?n\n}\n";
-const HAVE_VOID: &str = "fn have() -> None!str {\n    return\n}\n";
+const HAVE_VOID: &str = "fn have() -> !str {\n    return\n}\n";
 
 struct Carrier {
     ty: &'static str,
@@ -476,7 +476,7 @@ const CARRIERS: &[Carrier] = &[
         shapes: Some(("have(6)", "!\"e\"", "ok 5")),
     },
     Carrier {
-        ty: "None!str",
+        ty: "!str",
         show: SHOW_VOID,
         have: HAVE_VOID,
         seed: "have()",
@@ -485,8 +485,8 @@ const CARRIERS: &[Carrier] = &[
             ("None", Out::SlotRejects, Out::SlotRejects),
             (
                 "?5",
-                Out::Rejects("'?' has no value to wrap here"),
-                Out::Rejects("'?' has no value to wrap here"),
+                Out::Rejects("'?' value: expected (), found int"),
+                Out::Rejects("'?' value: expected (), found int"),
             ),
             ("!\"e\"", Out::Prints("err E"), Out::Prints("err E")),
             ("have()", Out::Prints("ok"), Out::Prints("ok")),
@@ -531,11 +531,11 @@ fn value_src(c: &Carrier, v: &str) -> String {
     let (plain, written) = match c.ty {
         "int?" => ("5", "?5"),
         "int!str" => ("5", "?5"),
-        "None!str" => ("5", "have()"),
+        "!str" => ("5", "have()"),
         _ => ("5", "??5"),
     };
     let alt = match c.ty {
-        "int!str" | "None!str" => "!\"e\"",
+        "int!str" | "!str" => "!\"e\"",
         _ => "None",
     };
     match v {
@@ -688,11 +688,11 @@ fn conversion_cells(cells: &mut Vec<Cell>) {
             ],
         ),
         (
-            "None!str",
+            "!str",
             &[
                 ("5", ELEM),
                 ("None", ELEM),
-                ("?5", Out::Rejects("'?' has no value to wrap here")),
+                ("?5", Out::Rejects("'?' value: expected (), found int")),
                 ("!\"e\"", Out::Prints("err E")),
                 ("have()", Out::Prints("ok")),
             ],
@@ -886,10 +886,11 @@ fn extra_cells(cells: &mut Vec<Cell>) {
         ms("bang_whole_operand", SHOW_RES, "fn wrap(s: str) -> str {\n    return s + \"!\"\n}\nfn f() -> int!str {\n    return !wrap(\"x\")\n}\nshow(f())", prints("err X!")),
         ms("bang_in_list", SHOW_RES, "rs: List[int!str] = [?1, !\"disk\", ?3]\nfor r in rs {\n    show(r)\n}", prints("ok 1\nerr DISK\nok 3")),
         m("plain_in_bang_list", "rs: List[int!str] = [1, !\"disk\"]\nprint(rs)", r("list element")),
-        // A `None!E` fn succeeds by falling off the end or by a bare `return`: control flow, no wrap.
-        ms("none_bang_falls_off", SHOW_VOID, "fn save(p: str) -> None!str {\n    if p == \"\" {\n        return !\"empty\"\n    }\n}\nshow(save(\"a\"))", prints("ok")),
-        ms("none_bang_bare_return", SHOW_VOID, "fn save(p: str) -> None!str {\n    if p == \"\" {\n        return !\"empty\"\n    }\n    return\n}\nshow(save(\"a\"))\nshow(save(\"\"))", prints("ok\nerr EMPTY")),
-        m("none_bang_is_not_a_value", "fn save() -> None!str {\n    return\n}\nfn main() {\n    x := save()?\n}\nmain()", r("cannot be used as a value")),
+        // A `!E` fn succeeds by falling off the end or by a bare `return`: control flow, no wrap.
+        ms("none_bang_falls_off", SHOW_VOID, "fn save(p: str) -> !str {\n    if p == \"\" {\n        return !\"empty\"\n    }\n}\nshow(save(\"a\"))", prints("ok")),
+        ms("none_bang_bare_return", SHOW_VOID, "fn save(p: str) -> !str {\n    if p == \"\" {\n        return !\"empty\"\n    }\n    return\n}\nshow(save(\"a\"))\nshow(save(\"\"))", prints("ok\nerr EMPTY")),
+        m("none_bang_success_is_a_unit", "fn save() -> !str {\n    return\n}\nfn main() -> !str {\n    x := save()?\n    print(x)\n}\n_ := main()", prints("()")),
+        m("none_bang_success_is_no_int", "fn save() -> !str {\n    return\n}\nfn main() -> !str {\n    x: int = save()?\n    print(x)\n}\n_ := main()", r("cannot assign () to variable of type int")),
         m("generic_slot_declines", "fn f[T](x: T) -> T? {\n    return x\n}\nprint(f(1))", r("expected return type")),
         m("no_int_float", "fn f() -> float? {\n    return 1\n}\nprint(f())", r("expected return type")),
         m("no_int_float_optional", "fn f(x: float? = None) {\n    print(x)\n}\nf(1)", r("argument 1 of 'f'")),

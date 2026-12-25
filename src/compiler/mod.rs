@@ -1500,6 +1500,6 @@ fn ffi_type_display(ty: Option<&Type>) -> String {
         Some(Type::Qualified { module, name, .. }) => format!("{module}.{name}"),
         Some(Type::Generic(n, ..)) => crate::ast::unprivate(n).to_string(),
         Some(_) => "<unsupported>".to_string(),
-        None => "None".to_string(),
+        None => crate::lexer::UNIT.to_string(),
     }
 }

@@ -675,39 +675,22 @@ impl Parser {
             p.depth = save_depth;
             p.fold_depth = save_fold;
         };
-        let mut types = Vec::new();
-        let mut end = None;
         self.advance(); // '['
-        loop {
-            match self.parse_type() {
-                Ok(t) => types.push(t),
-                Err(_) => {
-                    types.clear();
-                    break;
-                }
-            }
-            if !self.eat(&Token::Comma) {
-                break;
-            }
-        }
-        if !types.is_empty() && self.eat(&Token::RBracket) {
-            end = Some(self.pos);
-        } else {
-            types.clear();
-        }
+        let read = self.bracket_types().filter(|_| self.eat(&Token::RBracket));
+        let end = read.is_some().then_some(self.pos);
+        let (types, none) = read.unwrap_or_default();
         restore(self, save);
         let Some(end) = end.filter(|_| headed) else {
             let bracket = self.cur_span();
             self.advance(); // '['
             return self.parse_subscript(obj, span).map_err(|e| {
-                if end.is_some() {
-                    ParseError {
-                        message: TYPE_LIST_HEAD.to_string(),
-                        span: bracket,
-                    }
-                } else {
-                    e
+                if end.is_none() {
+                    return e;
                 }
+                none.unwrap_or(ParseError {
+                    message: TYPE_LIST_HEAD.to_string(),
+                    span: bracket,
+                })
             });
         };
         self.advance(); // '['
@@ -718,6 +701,10 @@ impl Parser {
             }) if self.pos == end => index,
             _ => None,
         };
+        // A `None` in a bracket that is no index stands for a type.
+        if let (None, Some(e)) = (&index, none) {
+            return Err(e);
+        }
         restore(self, end);
         Ok(Expr {
             id: crate::ast::NodeId::fresh(),
@@ -768,31 +755,26 @@ impl Parser {
         let save_depth = self.depth;
         let save_fold = self.fold_depth;
         self.advance(); // '['
-        let mut type_args = Vec::new();
-        loop {
-            match self.parse_type() {
-                Ok(t) => type_args.push(t),
-                Err(_) => {
-                    self.pos = save;
-                    self.depth = save_depth;
-                    self.fold_depth = save_fold;
-                    return None;
-                }
-            }
-            if !self.eat(&Token::Comma) {
-                break;
-            }
-        }
-        if !self.eat(&Token::RBracket) || !self.check(&Token::LParen) {
+        let read = self
+            .bracket_types()
+            .filter(|_| self.eat(&Token::RBracket) && self.check(&Token::LParen));
+        let Some((type_args, none)) = read else {
+            self.pos = save;
+            self.depth = save_depth;
+            self.fold_depth = save_fold;
+            return None;
+        };
+        // A one-arg bracket on a bare-name or member head keeps its expression reading too: the
+        // checker, which knows the scope, chooses index-then-call when the head denotes data
+        // (`fs[k](10)`). The parser reads no scope (DEC-204).
+        let bracket = self.bracket_expression(headed, &type_args, save, save_depth, save_fold);
+        // A `None` in a bracket that is no index: `parse_bracket` reports it.
+        if bracket.is_none() && none.is_some() {
             self.pos = save;
             self.depth = save_depth;
             self.fold_depth = save_fold;
             return None;
         }
-        // A one-arg bracket on a bare-name or member head keeps its expression reading too: the
-        // checker, which knows the scope, chooses index-then-call when the head denotes data
-        // (`fs[k](10)`). The parser reads no scope (DEC-204).
-        let bracket = self.bracket_expression(headed, &type_args, save, save_depth, save_fold);
         Some((type_args, bracket))
     }
 
@@ -887,19 +869,20 @@ impl Parser {
             Token::Dollar => self.parse_quote_hole(span)?,
             Token::Ident(name) => ExprKind::Ident(name),
             Token::LParen => {
-                // `()` is an error; `(e)` is grouping; `(e,)` and `(e1, e2, …)` are tuples.
-                if self.check(&Token::RParen) {
-                    return Err(self.err("unexpected ')' in expression".to_string()));
+                // `()` is the unit value; `(e)` is grouping; `(e,)` and `(e1, e2, …)` are tuples.
+                if self.eat(&Token::RParen) {
+                    ExprKind::Void
+                } else {
+                    let first = self.parse_expr()?;
+                    let (mut elems, comma) =
+                        self.comma_tail(first, &[Token::RParen], Self::parse_expr)?;
+                    self.expect(&Token::RParen)?;
+                    if !comma {
+                        // grouped — keep the inner expr (and its span)
+                        return Ok(elems.pop().expect("one element"));
+                    }
+                    ExprKind::Tuple(elems)
                 }
-                let first = self.parse_expr()?;
-                let (mut elems, comma) =
-                    self.comma_tail(first, &[Token::RParen], Self::parse_expr)?;
-                self.expect(&Token::RParen)?;
-                if !comma {
-                    // grouped — keep the inner expr (and its span)
-                    return Ok(elems.pop().expect("one element"));
-                }
-                ExprKind::Tuple(elems)
             }
             Token::LBracket => {
                 // `[]` is the empty list. A first element followed by `for` is a list

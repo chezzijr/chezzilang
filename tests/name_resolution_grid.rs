@@ -997,7 +997,7 @@ fn full_path_body(b: Binder) -> &'static str {
             "fn f() -> int!A {\n    return !A(b=B(K=9))\n}\nfn g() -> int {\n    x := f() else a {\n        return a.b.K\n    }\n    return x\n}\nprint(g())\n"
         }
         Binder::StmtElseErr => {
-            "fn f() -> None!A {\n    return !A(b=B(K=9))\n}\nfn g() {\n    f() else a {\n        print(a.b.K)\n        return\n    }\n}\ng()\n"
+            "fn f() -> !A {\n    return !A(b=B(K=9))\n}\nfn g() {\n    f() else a {\n        print(a.b.K)\n        return\n    }\n}\ng()\n"
         }
     }
 }

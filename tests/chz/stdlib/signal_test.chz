@@ -97,7 +97,7 @@ test fn a_signal_named_twice_arrives_once() {
     assert left.len() == 0, "{left}"
 }
 
-fn fault(f: fn() -> None) -> str {
+fn fault(f: fn()) -> str {
     match recover: f() {
         ?_ { return "no fault" }
         !e { return e.error() }

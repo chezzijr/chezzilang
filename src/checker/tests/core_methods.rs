@@ -235,10 +235,12 @@ fn list_sort_float_ok() {
 }
 
 #[test]
-fn list_sort_returns_nil_rejected_as_value() {
-    // sort() mutates in place and yields nil — using its result as a value (a binary operand) is
-    // now rejected up-front (Part 2: nil in value position).
-    rejects("xs := [3, 1, 2]\nn := xs.sort() + 1\n", "no value (None)");
+fn list_sort_returns_unit_rejected_as_operand() {
+    // sort() mutates in place and yields `()`, which no binary operator takes.
+    rejects(
+        "xs := [3, 1, 2]\nn := xs.sort() + 1\n",
+        "cannot apply + to () and int",
+    );
 }
 
 #[test]

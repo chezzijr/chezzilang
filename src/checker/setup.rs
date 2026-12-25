@@ -114,6 +114,7 @@ impl Checker {
             ret_declared: false,
             ret_owner: None,
             untyped_call: None,
+            unit_call: None,
             module_sigs: HashMap::new(),
             imported_modules: HashMap::new(),
             json_module: None,
@@ -150,7 +151,7 @@ impl Checker {
             wraps: crate::checker::WrapTable::new(),
             table_conflicts: Vec::new(),
             resolutions: HashMap::new(),
-            callee_diverges: HashMap::new(),
+            diverging_calls: HashSet::new(),
             fall_off: FallOffTable::new(),
             module_idx_of: HashMap::new(),
             fn_homes: HashMap::new(),
@@ -275,6 +276,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -361,6 +363,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -411,6 +414,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -591,6 +595,7 @@ impl Checker {
                 | Ty::Bytes
                 | Ty::ByteArray
                 | Ty::Nil
+                | Ty::Never
                 | Ty::List(_)
                 | Ty::Map(..)
                 | Ty::Set(_)
@@ -760,7 +765,7 @@ impl Checker {
                     .filter(|p| is_global_protocol(&p.name))
                     .map(|p| p.name.clone()),
             )
-            .chain([crate::lexer::NONE.to_string(), "tuple".to_string()])
+            .chain(["tuple".to_string()])
             .collect();
         names.sort();
         names.dedup();
@@ -848,6 +853,7 @@ pub(super) fn c_vararg_ctype(ty: &Ty) -> Option<CType> {
         Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::List(_)
         | Ty::Map(..)
         | Ty::Set(_)
@@ -922,6 +928,7 @@ fn builtin_ctor_head(ty: &Ty) -> Option<(Builtin, Vec<Ty>)> {
         Ty::Atomic(e) => (Builtin::Atomic, vec![(**e).clone()]),
         Ty::AtomicInt => (Builtin::AtomicInt, Vec::new()),
         Ty::Nil
+        | Ty::Never
         | Ty::Func { .. }
         | Ty::Tuple(_)
         | Ty::Struct(..)
@@ -956,6 +963,7 @@ pub(super) fn alias_type_head(name: &str, spelled: String, body: Ty) -> Option<T
         | other @ Ty::Bytes
         | other @ Ty::ByteArray
         | other @ Ty::Nil
+        | other @ Ty::Never
         | other @ Ty::List(_)
         | other @ Ty::Map(..)
         | other @ Ty::Set(_)
@@ -1044,6 +1052,7 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
             | other @ Ty::Bytes
             | other @ Ty::ByteArray
             | other @ Ty::Nil
+            | other @ Ty::Never
             | other @ Ty::Param(_)
             | other @ Ty::AtomicInt
             | other @ Ty::Socket
@@ -1078,6 +1087,7 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
         | Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::Func { .. }
         | Ty::Tuple(_)
         | Ty::Param(_)

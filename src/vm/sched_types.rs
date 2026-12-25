@@ -96,6 +96,8 @@ pub(super) struct FiberCtx {
     /// lands in its caller's stream, so a box context's buffers stay empty.
     pub(super) out: Vec<u8>,
     pub(super) stderr: Vec<u8>,
+    /// See [`Vm::daemon_streams`]; moves with the output stream.
+    pub(super) daemon_streams: Option<DaemonStreams>,
     /// This task's place in the spawn tree ([`Vm::task`]); a task switch moves it with the
     /// output stream.
     pub(super) task: super::deadlock::TaskPath,
@@ -312,10 +314,24 @@ pub(super) struct Handler {
 /// (decision F — buffer-per-worker, returned to the parent rather than interleaved live), flushed
 /// at the join. The join discards each task's return value (data exits a spawn via
 /// `Shared`/`Channel`, and an Executor job's value via its Task channel), so none is kept.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct WorkerResult {
     pub(super) out: Vec<u8>,
     pub(super) stderr: Vec<u8>,
+}
+
+/// What the daemons of one group printed, in print order, until a reader takes it
+/// ([`MnSched::take_slots`], [`MnSched::take_finished_streams`]). A daemon has no join that would hand
+/// over a buffer of its own, and `main` can end while it runs.
+pub(super) type DaemonStreams = Arc<Mutex<DaemonPrints>>;
+
+/// The buffer behind a [`DaemonStreams`].
+#[derive(Debug, Default)]
+pub(super) struct DaemonPrints {
+    pub(super) kept: WorkerResult,
+    /// A print here tripped `--max-heap`: no later one does, so the group's `defer`s can print. A take
+    /// empties the buffer and clears this.
+    pub(super) tripped: bool,
 }
 
 /// B3.4 — how a `--parallel` task ended, recorded in its slot. The join ([`Vm::reduce_task_slots`])
@@ -1012,11 +1028,6 @@ pub(super) struct SchedCore {
     /// takes one ([`MnSched::reserve_tail_slot`]), so a server that starts daemons forever holds
     /// slots for its peak of live daemons. Always empty on any other sched.
     pub(super) free_slots: Vec<(usize, usize)>,
-    /// What the daemons behind [`Self::free_slots`] printed, in the order they ended, until a
-    /// reader takes it ([`MnSched::take_slots`], [`MnSched::take_finished_streams`]).
-    pub(super) ended_out: Vec<u8>,
-    /// The stderr half of [`Self::ended_out`].
-    pub(super) ended_err: Vec<u8>,
     /// A deadlocked fiber of this sched is reported at its own blocking op. True for a detached
     /// sched (an `Executor`) alone: a nursery sched reports at the nursery.
     /// How much of the scopes' retained-output `bytes` [`MnSched::take_charge`] already reported.

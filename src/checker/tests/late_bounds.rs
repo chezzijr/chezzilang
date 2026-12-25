@@ -417,7 +417,7 @@ fn every_closure_method_accepts_a_captured_write() {
         "import Executor from std.concurrency.executor\nfn main() {\n    seen: List[int] = []\n    ex := Executor.new(1)\n    ex.submit(fn(_): seen.push(1))\n    ex.shutdown()\n}\nmain()\n",
     );
     for (owner, method, setup, call, param) in user_rows {
-        let ret = if param.is_empty() { "None" } else { "int" };
+        let ret = if param.is_empty() { "()" } else { "int" };
         let tail = if param.is_empty() { "" } else { "x + " };
         let program = |pre: &str, f: &str| {
             format!(

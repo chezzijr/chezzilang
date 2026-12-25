@@ -118,7 +118,7 @@ fn add(a: int, b: int) -> int {     # param types REQUIRED; '-> T' optional
 
 fn double(x: int): x * 2           # inline expression body, no '-> T' → the expression's type (int)
 
-fn log(msg: str) {                  # block body, no '-> T' → returns nothing ('None')
+fn log(msg: str) {                  # block body, no '-> T' → returns '()'
     print(msg)
 }
 
@@ -139,8 +139,8 @@ parse := fn(s: str) -> int {
 (`fn(x): x * 2`) implicitly returns its value, as before. A block body (`fn(x) -> int { … }`)
 has no implicit return: it **requires** the `-> T`, its `return`s leave the
 closure, `?` targets the closure's own carrier, and `break`/`continue` target a loop inside the
-closure. A block that falls off the end returns `None`; that is legal only for `-> None` (a
-non-`None` return type must `return` on every path). The block form works inside brackets too,
+closure. A block that falls off the end returns `()`; that is legal only with no `-> T`, `-> ()` or
+`-> !E` (any other return type must `return` on every path). The block form works inside brackets too,
 including as a call argument: `xs.map(fn(x) -> int { … })`. An empty block needs no `-> T`: `fn() {}` does nothing.
 
 **Closure-parameter inference.** An unannotated closure parameter gets a concrete type from its
@@ -291,10 +291,10 @@ fn adder(n: int) -> fn(int) -> int: fn(x: int) -> int: x + n    # adder(1)(2) ==
 ```
 
 A closure's own body may be a block of statements instead of one expression. As for a named fn, a
-block with no `-> T` returns nothing (`fn(s) { print(s) }`), and one that returns a value writes its
+block with no `-> T` returns `()` (`fn(s) { print(s) }`), and one that returns a value writes its
 type: `fn(s: str) -> int { … }`. That block is the closure's frame — `return` leaves the closure, not the function that defines it; `?` targets the closure's
 carrier; a `break`/`continue` targets a loop inside the closure. Unlike an inline expression body it
-does **not** return implicitly, and a non-`None` return type must return on every path. A block body
+does **not** return implicitly, and a return type other than `()` and `!E` must return on every path. A block body
 is also legal inside brackets, including as a call argument.
 
 ```chezzi
@@ -305,7 +305,7 @@ print(apply(fn(x) -> int {      # a block closure in the middle of a call
 }, 4))                          # 9
 
 n := 0
-tick := fn() {                  # no `-> T`: returns nothing
+tick := fn() {                  # no `-> T`: returns `()`
     n = n + 1
     print(n)
 }
@@ -345,23 +345,20 @@ if c: return 1          # a statement needs a block: write `{ … }`; a `:` take
   and `defer f()` are statements: `if c { return 1 }`, `if c { spawn f() }`.
 - One statement may mix the forms: `if a { f() } else: g()`.
 
-Only an expression body returns implicitly. `fn a(): foo()` returns `foo()`'s value (`None` if `foo` is
-void). An annotated inline body is checked like `return <expr>`: `fn a() -> int: "x"` is a type error,
-and a non-None expr against `-> None` (`fn a() -> None: 10`) is *"function returns nothing, cannot
-return a value"* (a void call against `-> None` is legal).
-
-**A block body never returns implicitly**, even with one statement: `fn a() { 10 }` evaluates
-`10` and returns `None`. Use `return`.
+Only an expression body returns implicitly (`fn a() { 10 }` evaluates `10` and returns `()`).
+`fn a(): foo()` returns `foo()`'s value (`()` if `foo` has no result). An annotated inline body is checked
+like `return <expr>`: `fn a() -> int: "x"` is a type error, and so is `fn a() -> (): 10`
+(*"expected return type (), found int"*; a call that returns `()` is legal there).
 
 **Return types.** A named function's return type is written, never inferred from `return` statements.
 Param types are required. With no `-> T` the body shape decides:
 
 | Body | No `-> T` means | Example |
 |---|---|---|
-| **block** (statements) | returns nothing (`None`) | `fn log(m: str) { print(m) }` |
+| **block** (statements) | returns `()` | `fn log(m: str) { print(m) }` |
 | **inline expression** | the type of that one expression, as for a lambda | `fn ten(): 10` is `-> int` |
 
-- A block body with no `-> T` that returns a value is an error at the returned expression:
+- A block body with no `-> T` may `return ()` or `return log("x")`. Another value is an error there:
   `'f' declares no return type, so it returns nothing; add '-> int' to 'f'`
   (`add a '->' return type to 'f'` when the value's type is not fully known).
 - An inline body is typed only if every call in it has a type. A callee declared below is fine
@@ -370,8 +367,7 @@ Param types are required. With no `-> T` the body shape decides:
   `cannot infer return type of 'fact': a call in its body has no known type yet (return types that depend on each other are not inferred); add a -> annotation`.
   A function that only calls such a function reports the same text.
 - An inline body with an open slot (`fn f(): []`) is `cannot infer return type of 'f'; add a -> annotation`.
-- A function whose sole body is a diverging call (`fn boom(): panic("msg")`) is
-  `None` (named function or lambda). `fn b() -> int: panic(...)` is valid: bottom fits any return.
+- `fn boom(): panic("msg")` returns `()`; `fn b() -> int: panic("msg")` is valid too.
 - A generator writes `-> Iterator[T]` (§6).
 - An inline body that forwards a call has that call's declared type: `fn f(): g()` with
   `g() -> int!str` is `-> int!str`.
@@ -397,33 +393,37 @@ value on every path:
 
 ```chezzi
 fn a() -> int {             # ERROR: function 'a' has return type int but can fall off the end
-    10                     #   without returning a value (a multiline 1-stmt body does NOT
-                           #   implicitly return)
+    10                     #   without returning a value; write `return 10`
 }
-fn a() -> int {
-    return 10              # fix: an explicit `return`
-}
-fn a() -> int: 10          # OK: an inline-expr body implicitly returns its expression
 ```
 
 These terminate:
 - an `if`/`else`, exhaustive `match` or `wait` whose every branch (and `else`) returns
 - a `return` inside `parallel`
 - `while true` with no `break` of its own (a `break` in an `if`/`match`/`wait` arm or a `parallel` body counts)
-- a tail call to `panic`. Any other call does not terminate, however its callee ends: `os.exit(n)`
-  and a `die()` helper that only panics are ordinary calls (Go has no never type). Write
-  `panic("unreachable")` after such a call; the error says so when the last statement is a direct
-  user or std-module call (builtins, methods and calls through a binding get no hint; std calls
-  other than `os.exit` are treated as returning).
-  A user fn, method, local or parameter named `panic` does not count.
+- a call of a fn declared `-> never`
+
+**`-> never` is the return type of a fn that never returns** (Rust's `!`), as `panic` and `os.exit` are:
+
+```chezzi
+fn die(msg: str) -> never { panic(msg) }
+fn pick(n: int) -> int {
+    if n > 0 { return n }
+    die("no")                  # leaves `pick`: no `return` needed after it
+}
+```
+
+Such a call leaves its block and fits every type (`x := if ok: 1 else: die("no")` is an `int`), also as a
+method or a `fn(str) -> never` value. A `-> never` fn cannot `return` or reach its end, and `never`
+is only a whole return type: `x: never`, `List[never]` and `never!E` are errors. A `fn() -> never` fits a
+`fn() -> int` slot, but a `List[fn() -> never]` is no `List[fn() -> int]`: type arguments are invariant.
 
 A `for` body may run zero times, so a `return` in it does not terminate. Inline-expr bodies are exempt.
 
-**`None` is the one "nothing" word.** As a type it means "returns nothing" (a return annotation only;
-`None?` is not a type). As a value it means absent, legal only where a `T?` is expected. `nil` is an
-ordinary identifier. A void result (`print(...)`, `list.push(...)`, `list.sort()`) cannot be a value:
-`x := print("hi")`, `print(print("hi"))`, `[print("hi")]` and `1 + print("hi")` are *"expression
-returns no value (None) and cannot be used as a value"*. A void call as a statement is legal.
+**A fn with no result returns `()`**, an ordinary value of the type `()`: `[1, 2].map(fn(n) { print(n) })`
+gives `[(), ()]`. A call that always returns `()` [warns where a value is
+needed](04-function-values-and-control-flow.md#a-call-that-always-returns-). `None` means only "absent" and
+is no type. `nil` is an ordinary identifier.
 
 ### Default and named arguments
 
@@ -496,7 +496,7 @@ Rules:
   `'Set' takes no named arguments; pass its arguments positionally`. `print` takes `sep=` (default
   `" "`) and `end=` (default `"\n"`), both `str` (see `chezzi docs std.prelude`):
   `print("a", end="")` writes `a` with no newline; `print("a","b", sep="-", end="!")` writes `a-b!`.
-  Its decl is `native fn print(...args: Any, sep: str = " ", end: str = "\n") -> None`.
+  Its decl is `native fn print(...args: Any, sep: str = " ", end: str = "\n")`.
 - A static method (no `self`) takes defaults; `S.mk()` fills them.
 - Closures and enum variant constructors take no defaults (enum methods do).
 - **A default never wraps a supplied argument.** `fn f(n: int, t: int? = None)` omits `t` or takes
@@ -582,7 +582,7 @@ labeled("dash: ", 4, 5, 6, sep="-")    # keyword-only `sep`
 - A keyword-only param is part of the fn type, and the type prints it: `fn g(...xs: int, sep: str)`
   has the type `fn(...int, str) -> str`. A slot may hold a value that takes more keyword-only params
   only when the extra ones have defaults, as for positional defaults: `print` fits
-  `fn(...Any) -> None`, `[g, d]` over `fn d(...xs: int, sep: str = "-")` checks, and `[g, k]` or
+  `fn(...Any)`, `[g, d]` over `fn d(...xs: int, sep: str = "-")` checks, and `[g, k]` or
   `[k, g]` over `fn k(...xs: int)` reports `list elements differ` in either order.
 - A call through a value that is not a certain binding (next chapter) omits the keyword-only params,
   and the callee fills their defaults. A required one makes such a call an error:
@@ -593,7 +593,7 @@ labeled("dash: ", 4, 5, 6, sep="-")    # keyword-only `sep`
 `Any` is the top type: every type satisfies it, scalars and `None` included (a USER empty protocol is a
 marker and must be listed). It is the
 element type of a universal slot such as `print(...args: Any)`, and can annotate any binding or
-parameter (`x: Any = 42`, `fn log(v: Any) -> None`). An `Any` value has no methods: you can pass and
+parameter (`x: Any = 42`, `fn log(v: Any)`). An `Any` value has no methods: you can pass and
 display it, not call methods on it (a downcast `cast[T]` is future work, see
 [`roadmap.md`](../../design/roadmap.md)). The prelude defines it as `protocol Any {}`.
 A user empty protocol is only a MARKER (see [the empty body](04-function-values-and-control-flow.md#the-empty-body-)).

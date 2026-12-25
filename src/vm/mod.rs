@@ -144,7 +144,7 @@ impl RuntimeError {
 /// marker ran at `--threads=1`, both ran at `--threads=3+`, and `--threads=2` gave
 /// either answer across repeated runs. **CPython's `ThreadPoolExecutor` — the ancestor that owns
 /// `Executor` semantics — runs every submitted job at `max_workers` 1/2/4**, so a broken pipe kills
-/// the printer, not its siblings. (The `invoke_native` `stream_halt` gate is the same fix applied to
+/// the printer, not its siblings. (The `invoke_native` `print_halt` gate is the same fix applied to
 /// the second global read; see there.) Pinned by
 /// `dead_stdout_does_not_{cancel_sibling_executor_jobs,tear_a_multi_native_sibling}_*` in
 /// `tests/interactive.rs`.
@@ -157,7 +157,7 @@ impl RuntimeError {
 /// loop back-edge is a cancellation point, and `cancel` trips the per-core cancel flag).
 /// CPython hangs on the identical `ThreadPoolExecutor` shape (measured), so this follows the owning
 /// ancestor. Go exits — but by taking SIGPIPE on fd 1 and killing the process, a signal policy Chezzi
-/// does not adopt ([`Vm::stream_halt`] records why: restoring SIGPIPE would break `std.net`'s
+/// does not adopt ([`Vm::print_halt`] records why: restoring SIGPIPE would break `std.net`'s
 /// EPIPE-as-an-error contract — though note Go splits BY FD NUMBER, fd 1/2 signalling and every other
 /// fd returning `EPIPE`, so that conflict is not actually forced). A `parallel`/`spawn` nursery is
 /// unaffected either way — structured concurrency aborts siblings on ANY fault, by design, so the
@@ -1031,6 +1031,9 @@ pub struct Vm {
     out: Vec<u8>,
     /// Captured stderr (written by `std.io.eprint`). Separate from `out` so streams don't mix.
     stderr: Vec<u8>,
+    /// `Some` while a daemon runs: a buffered run keeps what it prints in its group's streams, at the
+    /// print. `out` and `stderr` reach a reader only at the task's end, and `main` can end first.
+    daemon_streams: Option<DaemonStreams>,
     /// Runtime configuration the native std modules read (args/env/stdin). Default = inert.
     host: crate::native::HostConfig,
     call_depth: usize,
@@ -1363,7 +1366,7 @@ pub struct Vm {
     /// leak across a yield — the flag is per-`Vm` and always cleared on the same statement that set it.
     eq_hook_off: bool,
     /// Monotonic count of streamed stdout writes made by this `Vm`. Read ONLY as a before/after delta
-    /// around a native call, to answer "did THIS call emit to stdout" — see the `stream_halt` gate in
+    /// around a native call, to answer "did THIS call emit to stdout" — see the `print_halt` gate in
     /// `call.rs`'s `invoke_native`. A counter, not a flag, so a native that re-enters Chezzi
     /// (`[1].map(f)` where `f` prints) still reports the write to every frame that spans it. Never
     /// reset; wrapping is unreachable (2^64 writes).

@@ -211,7 +211,7 @@ fn program(op: &WaitOp, form: Form, outcome: Outcome) -> String {
         s += &spawn_lines(op, form, "        ");
         s += "    }\n}\n";
     }
-    s += "fn main() -> None! {\n";
+    s += "fn main() -> ! {\n";
     for line in op.setup {
         s += &format!("    {line}\n");
     }

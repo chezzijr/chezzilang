@@ -18,9 +18,10 @@ Finished work is in git (`git log`) and in this month's dated log.
 The core language is implemented through M24 and still evolves:
 
 - scalars, `List`/`Map`/`Set`/`tuple`, generic structs and enums;
-- `T!E` / `T?` with `?`, `!e`, `?x`; `None` is a keyword; a plain `T` is never wrapped, at any
-  slot (an optional parameter included); ranges take a step with `.by(n)`; the
-  carrier methods `x.unwrap()`/`x.expect(msg)` are the two force forms;
+- `T!E` / `T?` with `?`, `!e`, `?x`; a plain `T` is never wrapped, at any slot; a fn with no result
+  returns `()`, a value and a type; `None` means only "absent" (2026-12-25, breaking); a fn that never
+  returns is declared `-> never`, and a call of it leaves its block (TICKET-266); ranges take a
+  step with `.by(n)`; `x.unwrap()`/`x.expect(msg)` are the two force forms;
 - generics with nominal protocols (a type lists what it conforms to), user `==` and display through
   an unlisted exact-shape `eq`/`str` hook, static protocol requirements through witness passing,
   UFCS `Protocol.method(value, …)`, and a field-wise derived `hash`/`compare` for a listed struct;
@@ -369,41 +370,38 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
    `base/intrinsic.rs`) and the program's types; the VM's 13 name-keyed deciders are gone.
    `Error`'s requirement is `error(self) -> str` (2026-11-15, owner decision, Go's `Error() string`):
    `message()` is renamed with no alias, so a type with only `message()` no longer satisfies `Error`.
-1. **TICKET-266, a `never` return type.** `exit` and `panic` declare `-> never`, and a call of that
-   type leaves its block (Rust `-> !`). It deletes the `panic("unreachable")` lines after `os.exit`.
-   Escalated; branch `ticket/266` kept.
-2. **U5 sibling gaps** (the rest of TICKET-265, group C, builtin types and protocols).
-3. **Grammar vs parser** (`owners.md` DUPLICATE, group F row 25): waits on G5.
-4. **Std check and compile caching** (item 6 of the old list). Std modules are parsed at build time
+1. **U5 sibling gaps** (the rest of TICKET-265, group C, builtin types and protocols).
+2. **Grammar vs parser** (`owners.md` DUPLICATE, group F row 25): waits on G5.
+3. **Std check and compile caching** (item 6 of the old list). Std modules are parsed at build time
    (`crates/chezzi-native/build.rs`). A std import still costs about 2.5 ms over `print(1)`
    (graph build, check, compile). The reach set (`resolver::unreached_std_fns`) and the program-wide
    slot and type keys depend on the importing program.
-5. **A job parked in a stuck `defer` after a nursery child fault**, with a cut sleeping body, is not
+4. **A job parked in a stuck `defer` after a nursery child fault**, with a cut sleeping body, is not
    reported as a deadlock (base too).
-6. **A cancelled task whose `defer` waits on a socket that never fires hangs**: a socket wait is
+5. **A cancelled task whose `defer` waits on a socket that never fires hangs**: a socket wait is
    awake in the deadlock count (Go never reports a netpoll waiter as deadlocked either).
-7. **Branch-join seed questions.** `infer_match` hides the `None` sibling slot under a seed:
+6. **Branch-join seed questions.** `infer_match` hides the `None` sibling slot under a seed:
    `b: bool = (match … { … }) == o` (arms `5` and `None`) rejects `branches have incompatible types: int and None`.
    Reading the slot makes `fn f(o: int?) -> int?: o ?? None` accept (cell `coalesce_none_arm`
    pins the reject). Owner question: accept it? Rust accepts `o.or(None)`. Also
    `a: Any = 5; o: int? = 5; print(a == o)` prints `false`.
-8. **`io.read_line` faults on invalid UTF-8 at EOF** (`std/io.chz`, `src/native/io.rs`); it should
+7. **`io.read_line` faults on invalid UTF-8 at EOF** (`std/io.chz`, `src/native/io.rs`); it should
    give an error, as `b.decode()` does.
-9. **Flaky floor:** `threads_one_serializes_cpu_bound_{callback,parallel}_tasks`
+8. **Flaky floor:** `threads_one_serializes_cpu_bound_{callback,parallel}_tasks`
    (`tests/chezzi_threads_cli.rs`) trip their "finished too fast" floor at times. `burn(750000)` at
    T=1 is bimodal across processes; with ASLR off (`setarch -R`) it is not. `child_rusage::burn_scale`
    calibrates in one process and the test measures in another.
-10. **Native defaults, review lows.** The native fn-value cache key `FnKey::Native(name, ptr)`
+9. **Native defaults, review lows.** The native fn-value cache key `FnKey::Native(name, ptr)`
     (`src/vm/exec.rs`) has no module; `native_decl_defaults` (`src/base/builtin_method.rs`) returns
     `DeclDefaults::NONE` when a defaulted decl finds no row, where it should fail;
     `print(1, sep=1)` names "argument 2", not `sep`. `print(1)` is +1.9% instructions over
     `5e4033b6`, so the next prelude decl will probably cross the 2% line.
-11. **Go `test/chan` ports.** 17 of 20 files in `tests/chz/go/`; select3 has 15 of its 24 cases (the 9
+10. **Go `test/chan` ports.** 17 of 20 files in `tests/chz/go/`; select3 has 15 of its 24 cases (the 9
     left are always-block cases). Not ported: select5 (a generator), perm (directional channels),
     select2's heap check.
-12. **`Set.map` / `Set.filter`:** later.
-13. **Bug-hunt sweeps** resume after the refactor. They count toward the JIT entry rule below.
-14. **Protocol defaults** (plan `2026-11-27-protocol-defaults`, branch `feat/protocol-defaults`,
+11. **`Set.map` / `Set.filter`:** later.
+12. **Bug-hunt sweeps** resume after the refactor. They count toward the JIT entry rule below.
+13. **Protocol defaults** (plan `2026-11-27-protocol-defaults`, branch `feat/protocol-defaults`,
     plan 2 of 2). Nominal protocol conformance (plan 1) is merged: a struct, enum, `native struct`
     or `native enum` lists its protocols after its name and type parameters (`struct Sq(Shape)`,
     Rust's `impl P for T`), checked at the declaration; a protocol names its parents in its header

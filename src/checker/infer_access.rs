@@ -281,6 +281,7 @@ impl Checker {
             | other @ Ty::Bytes
             | other @ Ty::ByteArray
             | other @ Ty::Nil
+            | other @ Ty::Never
             | other @ Ty::List(_)
             | other @ Ty::Map(..)
             | other @ Ty::Set(_)
@@ -453,6 +454,7 @@ impl Checker {
             | other @ Ty::Bytes
             | other @ Ty::ByteArray
             | other @ Ty::Nil
+            | other @ Ty::Never
             | other @ Ty::Set(_)
             | other @ Ty::Func { .. }
             | other @ Ty::Tuple(_)
@@ -566,6 +568,7 @@ impl Checker {
             | Ty::Float
             | Ty::Bool
             | Ty::Nil
+            | Ty::Never
             | Ty::Map(..)
             | Ty::Set(_)
             | Ty::Func { .. }
@@ -768,39 +771,6 @@ impl Checker {
                 r
             }
             Ty::Option(..) => {
-                // TICKET-239: a CALL that returns nothing has no value (a field read always has
-                // one). Try the void lowering and keep it when it types `Nil`, with whatever
-                // errors its arguments reported: the value form would re-infer them and add a
-                // "returns no value" error. `infer_value` then rejects it wherever a value is
-                // needed. The mode is recorded only after this attempt decides: `carriers` is
-                // not rolled back.
-                let mut failed = false;
-                if matches!(carrier.kind, ExprKind::OptChain { call: Some(_), .. }) {
-                    let mut c = carrier.clone();
-                    let scratch = self.scratch_operand(carrier.id, t.clone());
-                    if let ExprKind::OptChain { obj, .. } = &mut c.kind {
-                        **obj = scratch;
-                    }
-                    crate::desugar::lower_carrier_option_void(&mut c);
-                    let mark = self.diag_mark();
-                    // The attempt is a trial: the caller's expected type stays for the value
-                    // form (`d: str? = r?.into()` picks by it).
-                    let hint = (self.expected_hint.clone(), self.hint_owner);
-                    // A call that types `Unknown` (its own error: a failed pick) is not void:
-                    // the `Void` arm alone makes the match `Nil`. The value form keeps that one
-                    // error, with no "returns no value" after it.
-                    let armed = self.untyped_call.replace(None);
-                    let r = self.infer(&c);
-                    let untyped = std::mem::replace(&mut self.untyped_call, armed).flatten();
-                    self.pop_scope();
-                    failed = untyped == Some(span);
-                    if r == Ty::Nil && !failed {
-                        self.record_carrier(key, CarrierMode::OptionVoid, span, "?.");
-                        return Ty::Nil;
-                    }
-                    self.diag_rollback(mark);
-                    (self.expected_hint, self.hint_owner) = hint;
-                }
                 self.record_carrier(key, CarrierMode::Option, span, "?.");
                 let mut c = carrier.clone();
                 let scratch = self.scratch_operand(carrier.id, t.clone());
@@ -812,11 +782,17 @@ impl Checker {
                 if let Some(h) = self.expected_hint.take_if(|h| h.payload) {
                     self.expected_hint = Some(Hint::plain(Ty::Option(Box::new(h.ty))));
                 }
+                let armed = self.untyped_call.replace(None);
                 let r = self.infer(&c);
+                let untyped = std::mem::replace(&mut self.untyped_call, armed).flatten();
                 self.pop_scope();
                 // A failed call has no value, as under `.`: `Unknown`, not `Option[Unknown]`,
                 // so no reader (the discarded-value warning, a binding) cascades on it.
-                if failed { Ty::Unknown } else { r }
+                if untyped == Some(span) {
+                    Ty::Unknown
+                } else {
+                    r
+                }
             }
             // The operand already errored (its diagnostic stands, un-truncated) — adding a second
             // one here would be the cascade `Ty::Unknown` exists to suppress.
@@ -832,6 +808,7 @@ impl Checker {
             | other @ Ty::Bytes
             | other @ Ty::ByteArray
             | other @ Ty::Nil
+            | other @ Ty::Never
             | other @ Ty::List(_)
             | other @ Ty::Map(..)
             | other @ Ty::Set(_)
@@ -970,6 +947,7 @@ impl Checker {
             | other @ Ty::Bytes
             | other @ Ty::ByteArray
             | other @ Ty::Nil
+            | other @ Ty::Never
             | other @ Ty::List(_)
             | other @ Ty::Map(..)
             | other @ Ty::Set(_)
@@ -1062,6 +1040,7 @@ impl Checker {
                 | other @ Ty::Bytes
                 | other @ Ty::ByteArray
                 | other @ Ty::Nil
+                | other @ Ty::Never
                 | other @ Ty::List(_)
                 | other @ Ty::Map(..)
                 | other @ Ty::Set(_)
@@ -1112,6 +1091,7 @@ impl Checker {
                 | other @ Ty::Bytes
                 | other @ Ty::ByteArray
                 | other @ Ty::Nil
+                | other @ Ty::Never
                 | other @ Ty::List(_)
                 | other @ Ty::Map(..)
                 | other @ Ty::Set(_)
@@ -1183,6 +1163,7 @@ impl Checker {
                     | other @ Ty::Bytes
                     | other @ Ty::ByteArray
                     | other @ Ty::Nil
+                    | other @ Ty::Never
                     | other @ Ty::List(_)
                     | other @ Ty::Map(..)
                     | other @ Ty::Set(_)
@@ -1231,6 +1212,7 @@ impl Checker {
                     | other @ Ty::Bytes
                     | other @ Ty::ByteArray
                     | other @ Ty::Nil
+                    | other @ Ty::Never
                     | other @ Ty::List(_)
                     | other @ Ty::Map(..)
                     | other @ Ty::Set(_)
@@ -1269,6 +1251,7 @@ impl Checker {
             | other @ Ty::Bytes
             | other @ Ty::ByteArray
             | other @ Ty::Nil
+            | other @ Ty::Never
             | other @ Ty::List(_)
             | other @ Ty::Map(..)
             | other @ Ty::Set(_)
@@ -1347,6 +1330,7 @@ impl Checker {
                 | Ty::Bytes
                 | Ty::ByteArray
                 | Ty::Nil
+                | Ty::Never
                 | Ty::List(_)
                 | Ty::Map(..)
                 | Ty::Set(_)
@@ -1381,6 +1365,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)

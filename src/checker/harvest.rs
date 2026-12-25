@@ -356,7 +356,10 @@ impl Checker {
             .collect();
         let ret = match &decl.ret {
             Some(t) => self.resolve_type_at(t, decl.span, TypePos::CRet),
-            None => Ty::Unknown,
+            // No `->` is `()`, as for any fn, but a decl with an untyped parameter
+            // (`Shared.read(f)`) is typed at its call.
+            None if params.contains(&Ty::Unknown) => Ty::Unknown,
+            None => Ty::Nil,
         };
         // TICKET-202: resolve the bounds BEFORE the scope closes, while the enclosing native
         // struct's `[T]` is still entered (`List.sort`'s `where T: Comparable`).

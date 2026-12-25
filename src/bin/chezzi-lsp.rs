@@ -381,57 +381,61 @@ impl LanguageServer for Backend {
         let path = uri
             .to_file_path()
             .unwrap_or_else(|_| std::path::PathBuf::from(uri.path()));
-        let items: Vec<CompletionItem> =
-            chezzi::editor::completions(&path, &text, pos.line, pos.character)
-                .into_iter()
-                .map(|c| {
-                    let kind = match c.kind {
-                        chezzi::editor::CompletionKind::Field => CompletionItemKind::FIELD,
-                        chezzi::editor::CompletionKind::Method => CompletionItemKind::METHOD,
-                        chezzi::editor::CompletionKind::Function => CompletionItemKind::FUNCTION,
-                        chezzi::editor::CompletionKind::Variant => CompletionItemKind::ENUM_MEMBER,
-                        chezzi::editor::CompletionKind::Value => CompletionItemKind::VARIABLE,
-                        chezzi::editor::CompletionKind::Const => CompletionItemKind::CONSTANT,
-                        chezzi::editor::CompletionKind::Type => CompletionItemKind::STRUCT,
-                        chezzi::editor::CompletionKind::Module => CompletionItemKind::MODULE,
-                        chezzi::editor::CompletionKind::Keyword => CompletionItemKind::KEYWORD,
-                    };
-                    let text_edit = c.replace.map(|(start, end)| {
-                        CompletionTextEdit::Edit(TextEdit {
-                            range: Range {
-                                start: Position::new(pos.line, start),
-                                end: Position::new(pos.line, end),
-                            },
-                            new_text: c.insert_text.unwrap_or_default(),
+        let found = chezzi::editor::completions(&path, &text, pos.line, pos.character);
+        let items: Vec<CompletionItem> = found
+            .items
+            .into_iter()
+            .map(|c| {
+                let kind = match c.kind {
+                    chezzi::editor::CompletionKind::Field => CompletionItemKind::FIELD,
+                    chezzi::editor::CompletionKind::Method => CompletionItemKind::METHOD,
+                    chezzi::editor::CompletionKind::Function => CompletionItemKind::FUNCTION,
+                    chezzi::editor::CompletionKind::Variant => CompletionItemKind::ENUM_MEMBER,
+                    chezzi::editor::CompletionKind::Value => CompletionItemKind::VARIABLE,
+                    chezzi::editor::CompletionKind::Const => CompletionItemKind::CONSTANT,
+                    chezzi::editor::CompletionKind::Type => CompletionItemKind::STRUCT,
+                    chezzi::editor::CompletionKind::Module => CompletionItemKind::MODULE,
+                    chezzi::editor::CompletionKind::Keyword => CompletionItemKind::KEYWORD,
+                };
+                let text_edit = c.replace.map(|(start, end)| {
+                    CompletionTextEdit::Edit(TextEdit {
+                        range: Range {
+                            start: Position::new(pos.line, start),
+                            end: Position::new(pos.line, end),
+                        },
+                        new_text: c.insert_text.unwrap_or_default(),
+                    })
+                });
+                let import = c.import.map(|e| {
+                    let at = Position::new(e.line, e.col);
+                    vec![TextEdit::new(Range::new(at, at), e.text)]
+                });
+                CompletionItem {
+                    // `~` sorts after every letter: a name in scope comes first.
+                    sort_text: c.module.as_ref().map(|_| format!("~{}", c.label)),
+                    label_details: c.module.map(|m| CompletionItemLabelDetails {
+                        detail: None,
+                        description: Some(m),
+                    }),
+                    additional_text_edits: import,
+                    label: c.label,
+                    kind: Some(kind),
+                    detail: c.detail,
+                    documentation: c.doc.map(|d| {
+                        Documentation::MarkupContent(MarkupContent {
+                            kind: MarkupKind::Markdown,
+                            value: escape_brackets_outside_code(&untag_fences(&d)),
                         })
-                    });
-                    let import = c.import.map(|e| {
-                        let at = Position::new(e.line, e.col);
-                        vec![TextEdit::new(Range::new(at, at), e.text)]
-                    });
-                    CompletionItem {
-                        // `~` sorts after every letter: a name in scope comes first.
-                        sort_text: c.module.as_ref().map(|_| format!("~{}", c.label)),
-                        label_details: c.module.map(|m| CompletionItemLabelDetails {
-                            detail: None,
-                            description: Some(m),
-                        }),
-                        additional_text_edits: import,
-                        label: c.label,
-                        kind: Some(kind),
-                        detail: c.detail,
-                        documentation: c.doc.map(|d| {
-                            Documentation::MarkupContent(MarkupContent {
-                                kind: MarkupKind::Markdown,
-                                value: escape_brackets_outside_code(&untag_fences(&d)),
-                            })
-                        }),
-                        text_edit,
-                        ..Default::default()
-                    }
-                })
-                .collect();
-        Ok(Some(CompletionResponse::Array(items)))
+                    }),
+                    text_edit,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        Ok(Some(CompletionResponse::List(CompletionList {
+            is_incomplete: found.partial,
+            items,
+        })))
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {

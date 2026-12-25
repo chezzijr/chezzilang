@@ -6,7 +6,7 @@ body the engine implements, bound by name. The universe builtins are declared th
 
 ```chezzi
 native fn ord(c: str) -> int      # first-class universe FUNCTION
-native fn panic(msg: str)         # no `-> ret` → native-controlled/never
+native fn panic(msg: str) -> never
 native ctor int() -> int          # non-first-class scalar CONSTRUCTOR: the zero value, no parameter
 native ctor bytearray() -> bytearray
 ```
@@ -14,8 +14,8 @@ native ctor bytearray() -> bytearray
 - **`native fn`** declares a first-class function (`f := ord` works). **`native ctor`** declares a
   constructor that is not a value (`f := int` is a type error, as `f := List` is).
 - Bodyless and newline-terminated, like an `extern` signature. It compiles to no code.
-- Within `native` decls only: an unannotated param accepts anything, and no `-> ret` means
-  native-controlled/never (how `panic` diverges). User code has no `any`/`never`.
+- No `-> ret` means `()`, as for any fn. Within `native` decls only, an unannotated param accepts
+  anything, and a decl that has one and no `-> ret` is typed at its call. User code has no `any`.
 - Std-only: in a user `.chz` it is *native fn/ctor declarations are only allowed in standard-library
   modules*. Top-level only.
 - **Parameters bind like a user fn's.** A call passes them by position or by name, and a parameter
@@ -27,7 +27,7 @@ native ctor bytearray() -> bytearray
 
 The universe builtins `print`, `ord`, `chr`, `panic` (fns) and `int`, `float`, `str`, `bytes`,
 `bytearray` (ctors) are declared in `std/prelude.chz`. `print` is
-`native fn print(...args: Any, sep: str = " ", end: str = "\n") -> None` (the decl is the checker's
+`native fn print(...args: Any, sep: str = " ", end: str = "\n")` (the decl is the checker's
 signature; the call still uses dedicated opcodes). The `List`/`Map`/`Set` ctors stay built in.
 
 ## 12d. `native struct` — native-type signatures in Chezzi (prelude/std-only)
@@ -77,7 +77,7 @@ native fn find(pat: str, s: str) -> Match?!   # a native MODULE MEMBER
   (`native fn map[U](self, f: fn(T) -> U) -> List[U]`); the solver recovers a return-position type param
   from a closure argument's body, for user methods too (`Box(3).apply(fn(x): x + 1)` on
   `fn apply[U](self, f: fn(T) -> U) -> U` gives `U = int`). `sort` is
-  `native fn sort(self) -> None where T: Comparable`; `sum` is `native fn sum(self) -> T where T: Add`
+  `native fn sort(self) where T: Comparable`; `sum` is `native fn sum(self) -> T where T: Add`
   plus a numeric check.
 - **A protocol list** follows the name and type parameters, as on a user struct (§7):
   `native struct List[T](Iterable[T])`. It names the std protocols the built-in satisfies; the

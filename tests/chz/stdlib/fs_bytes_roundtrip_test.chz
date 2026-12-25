@@ -45,7 +45,7 @@ fn one(r: path.Path!) -> path.Path {
     }
 }
 
-fn ok_nil(r: None!, what: str) {
+fn ok_nil(r: !, what: str) {
     match r {
         ?_ {}
         !e { assert false, what + ": " + e.error() }

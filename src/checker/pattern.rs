@@ -45,6 +45,11 @@ impl BareName {
     }
 }
 
+/// The text for a bare variant name that must be written qualified.
+fn variant_hint(en: &str, name: &str) -> String {
+    format!("'{name}' is a variant of enum '{en}'; write it qualified as '{en}.{name}'")
+}
+
 impl Checker {
     /// The variant that an `import V from Enum` of this module binds to the pattern head `name`. A
     /// macro may quote a bare head that only the caller imports, which its `@quote` took for a
@@ -113,6 +118,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -238,12 +244,7 @@ impl Checker {
                 .variants
                 .contains_key(&(en.to_string(), name.to_string()))
         {
-            self.error(
-                span,
-                format!(
-                    "'{name}' is a variant of enum '{en}'; write it qualified as '{en}.{name}'"
-                ),
-            );
+            self.error(span, variant_hint(en, name));
         }
         if let Some(h) = hover {
             self.hover_record_at(h, &ty, HoverKind::Local, None);
@@ -422,6 +423,8 @@ impl Checker {
                 false
             }
             Pattern::Tuple(subs) => match ty {
+                // `()`, the pattern of no element, is the one value of the unit type.
+                Ty::Nil if subs.is_empty() => true,
                 Ty::Tuple(tys) => {
                     if tys.len() != subs.len() {
                         self.error(
@@ -471,6 +474,7 @@ impl Checker {
                 | other @ Ty::Bytes
                 | other @ Ty::ByteArray
                 | other @ Ty::Nil
+                | other @ Ty::Never
                 | other @ Ty::List(_)
                 | other @ Ty::Map(..)
                 | other @ Ty::Set(_)
@@ -726,10 +730,11 @@ impl Checker {
                 );
                 break;
             }
-            // Same key set — check per-name type compatibility (in either direction).
+            // Same key set — check per-name type compatibility (in either direction). The name takes
+            // the FIRST alternative's type, so a `never` fits only from a later one.
             for (name, lt) in first.iter() {
                 if let Some(rt) = other.get(name)
-                    && !self.join_ty(lt, rt)
+                    && !self.join_read(lt, rt)
                     && !self.join_ty(rt, lt)
                 {
                     self.error(
@@ -1159,7 +1164,7 @@ impl Checker {
                     }
                 }
             }
-            MatchKind::Tuple(tys) => {
+            MatchKind::Tuple(_) => {
                 self.push_scope();
                 // TICKET-139/W14-36 + DEC-107: a BARE payload-free unqualified non-variant name is a
                 // whole-scrutinee catch-all on a tuple too (`rest:`), the same predicate the struct
@@ -1178,12 +1183,12 @@ impl Checker {
                             span,
                             format!(
                                 "'{name}' is a variant name and cannot bind a scrutinee of type {}; rename the binding",
-                                Ty::Tuple(tys.clone())
+                                kind.scrut_ty()
                             ),
                         );
                         return false;
                     }
-                    return self.bind_pattern_name(*id, name, Ty::Tuple(tys.clone()), span, None);
+                    return self.bind_pattern_name(*id, name, kind.scrut_ty(), span, None);
                 }
                 self.error(
                     span,
@@ -1462,9 +1467,7 @@ impl Checker {
     pub(super) fn qualify_hint(&self, name: &str) -> String {
         let name = written_name(name);
         match self.variant_owners.get(name).map(Vec::as_slice) {
-            Some([en]) => {
-                format!("'{name}' is a variant of enum '{en}'; write it qualified as '{en}.{name}'")
-            }
+            Some([en]) => variant_hint(en, name),
             Some(ens @ [_, _, ..]) => {
                 let opts = ens
                     .iter()

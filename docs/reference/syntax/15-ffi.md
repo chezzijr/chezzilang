@@ -56,7 +56,7 @@ or alias of its name it is the value a call reaches.
 | `bool` | `_Bool` (1 byte) | a pre-C99 predicate that returns any nonzero `int` (`isdigit`) must be bound `-> int` and tested `!= 0` |
 | `str` | `const char*` | a `char*` return is copied into a `str`; see `owned_str` and `str?` below |
 | `ptr` | `void*` | opaque handle (below) |
-| no return / `-> None` | `void` | `None` is return-only |
+| no `->`, or `-> ()` | `void` | `()` is return-only |
 | a `struct` of these | struct by value | below |
 
 Any other param or return (list/map/set/tuple/enum/generic struct/…) is a *not C-marshallable* error.
@@ -205,7 +205,7 @@ ffi.unpin(h)            # release the root; poison the stored pointer
   until `ffi.unpin`. Pinning an already-pinned callback is a recoverable error:
   `ffi.pin: this callback is already pinned; unpin it before pinning it again`. A non-callable
   argument is rejected by the checker (`ffi.pin: expected a function value, found int`).
-- `ffi.unpin[F](cb: F) -> None` removes the root and poisons every trampoline created for that pin
+- `ffi.unpin[F](cb: F)` removes the root and poisons every trampoline created for that pin
   (the pointer is leaked, never freed, because C may still hold it). Unpinning a callback that is not
   pinned is a recoverable error: `ffi.unpin: this callback is not pinned`.
 - A pinned callback runs only when the CURRENT thread has an active extern call (`signal` above fired

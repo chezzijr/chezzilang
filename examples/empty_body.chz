@@ -7,7 +7,7 @@ fn empty_return() {
 }
 
 fn main() {
-    # An empty body runs and falls off the end (returns None), exactly like a lone-`return` body.
+    # An empty body runs and falls off the end (returns `()`), exactly like a lone-`return` body.
     empty_braces()
     empty_return()
     print("both ran")

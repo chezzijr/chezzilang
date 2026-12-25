@@ -13,9 +13,9 @@ native struct Shared[T](Eq, Stringable) {
     # the live value (write it only inside `update`)
     native fn get(self) -> T
     # store `v`
-    native fn set(self, v: T) -> None
+    native fn set(self, v: T)
     # run `f` on the live value under the guard; the value it returns is the new value
-    native fn update(self, f: fn(T) -> T) -> None
+    native fn update(self, f: fn(T) -> T)
     # run `f` under the guard and return its result (a mutation it makes persists)
     native fn read(self, f)
 }
@@ -26,9 +26,9 @@ native struct RwShared[T](Eq, Stringable) {
     # the live value under a shared read (write it only inside `write`)
     native fn get(self) -> T
     # replace the value
-    native fn set(self, v: T) -> None
+    native fn set(self, v: T)
     # run `f` on the live value with exclusive access; the value it returns is the new value
-    native fn write(self, f: fn(T) -> T) -> None
+    native fn write(self, f: fn(T) -> T)
     # run `f` under a read guard and return its result
     native fn read(self, f)
 }
@@ -38,7 +38,7 @@ native struct Atomic[T](Eq, Stringable) {
     # the current value
     native fn load(self) -> T
     # store `v`
-    native fn store(self, v: T) -> None
+    native fn store(self, v: T)
     # store `v` and return the previous value
     native fn exchange(self, v: T) -> T
     # store `new` when the value equals `expected`; true when it did
@@ -55,7 +55,7 @@ native struct AtomicInt(Eq, Stringable) {
     # the current value
     native fn load(self) -> int
     # store `v`
-    native fn store(self, v: int) -> None
+    native fn store(self, v: int)
     # store `v` and return the previous value
     native fn exchange(self, v: int) -> int
     # store `new` when the value equals `expected`; true when it did

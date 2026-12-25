@@ -128,7 +128,7 @@ impl Checker {
         }
         // A first-class universe builtin fn used in value position (`f := ord`, HOF arg, bare
         // `defer print(...)`). Its prelude declaration is the one signature, so `p := print` is
-        // `fn(...Any) -> None` and a call through it binds like the direct call. Only the four
+        // `fn(...Any)` and a call through it binds like the direct call. Only the four
         // first-class fns; type/ctor names fall through to the "unknown/not first-class" arms below
         // (uniform with `f := Point`).
         //
@@ -1099,6 +1099,7 @@ impl Checker {
                     | other @ Ty::Float
                     | other @ Ty::Bool
                     | other @ Ty::Nil
+                    | other @ Ty::Never
                     | other @ Ty::Func { .. }
                     | other @ Ty::Tuple(_)
                     | other @ Ty::Struct(..)

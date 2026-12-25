@@ -260,7 +260,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "set_index",
         fix: Fix::Task(2),
-        prelude: "struct I(Index[int, int], IndexSet[int, int]) {\n    n: int\n    fn index(self, k: int) -> int { return k }\n    fn set_index(self, k: int, v: int) -> None {\n        self.n = k + v + w()\n    }\n}",
+        prelude: "struct I(Index[int, int], IndexSet[int, int]) {\n    n: int\n    fn index(self, k: int) -> int { return k }\n    fn set_index(self, k: int, v: int) {\n        self.n = k + v + w()\n    }\n}",
         act: "x := I(1)\nx[2] = 3\nprint(x.n)",
         out: "12\n",
         fault: None,
@@ -577,7 +577,7 @@ const KINDS: &[Kind] = &[
         fix: Fix::Walk,
         prelude: "import std.time",
         act: "print([5, 5].map(time.sleep_ms))\nprint(w())",
-        out: "[None, None]\n7\n",
+        out: "[(), ()]\n7\n",
         fault: None,
     },
     // a box closure that is a native: it sleeps holding the guard

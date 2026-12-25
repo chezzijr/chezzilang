@@ -29,6 +29,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -69,6 +70,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -149,6 +151,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -199,6 +202,7 @@ impl Checker {
             | Ty::Float
             | Ty::Bool
             | Ty::Nil
+            | Ty::Never
             | Ty::Func { .. }
             | Ty::Tuple(_)
             | Ty::Struct(..)
@@ -252,6 +256,7 @@ impl Checker {
             | Ty::Float
             | Ty::Bool
             | Ty::Nil
+            | Ty::Never
             | Ty::Set(_)
             | Ty::Func { .. }
             | Ty::Tuple(_)
@@ -453,6 +458,7 @@ impl Checker {
             | Ty::Float
             | Ty::Bool
             | Ty::Nil
+            | Ty::Never
             | Ty::Map(..)
             | Ty::Set(_)
             | Ty::Func { .. }
@@ -585,6 +591,7 @@ impl Checker {
             Ty::Str => MatchKind::Literal(Ty::Str),
             Ty::Bool => MatchKind::Literal(Ty::Bool),
             Ty::Tuple(tys) => MatchKind::Tuple(tys.clone()),
+            Ty::Nil => MatchKind::Tuple(Vec::new()),
             // A USER struct scrutinee (L2) matches positional field patterns (`Point(x, y)`). Gated
             // to user-declared structs via `struct_fields_of`: a native/reserved handle
             // (Socket/Iterator — a `Ty::Struct` with a `struct_shape` but `StructOrigin::Builtin`)
@@ -603,7 +610,7 @@ impl Checker {
             Ty::Unknown => self.reconstruct_unknown_kind(patterns, scrutinee.span),
             other @ Ty::Bytes
             | other @ Ty::ByteArray
-            | other @ Ty::Nil
+            | other @ Ty::Never
             | other @ Ty::List(_)
             | other @ Ty::Map(..)
             | other @ Ty::Set(_)

@@ -33,7 +33,7 @@ test fn nest_cell_1() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 Shared/Shared outer=none inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 Shared/Shared outer=none inner=fn"
 }
 test fn nest_cell_2() {
     b0 := Shared(1)
@@ -46,7 +46,7 @@ test fn nest_cell_2() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 9", "d2 Shared/Shared outer=none inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 9", "d2 Shared/Shared outer=none inner=scalar"
 }
 test fn nest_cell_3() {
     b0 := Shared(1)
@@ -59,7 +59,7 @@ test fn nest_cell_3() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 5", "d2 Shared/Shared outer=none inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 5", "d2 Shared/Shared outer=none inner=aggregate"
 }
 test fn nest_cell_4() {
     b0 := Shared(1)
@@ -72,7 +72,7 @@ test fn nest_cell_4() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 Shared/Shared outer=none inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 Shared/Shared outer=none inner=none"
 }
 test fn nest_cell_5() {
     b0 := Shared(1)
@@ -85,7 +85,7 @@ test fn nest_cell_5() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 Shared/Shared outer=none inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 Shared/Shared outer=none inner=qualified"
 }
 test fn nest_cell_6() {
     b0 := Shared(1)
@@ -98,7 +98,7 @@ test fn nest_cell_6() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 Shared/Shared outer=scalar inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 Shared/Shared outer=scalar inner=fn"
 }
 test fn nest_cell_7() {
     b0 := Shared(1)
@@ -111,7 +111,7 @@ test fn nest_cell_7() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 9", "d2 Shared/Shared outer=scalar inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 9", "d2 Shared/Shared outer=scalar inner=scalar"
 }
 test fn nest_cell_8() {
     b0 := Shared(1)
@@ -124,7 +124,7 @@ test fn nest_cell_8() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 5", "d2 Shared/Shared outer=scalar inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 5", "d2 Shared/Shared outer=scalar inner=aggregate"
 }
 test fn nest_cell_9() {
     b0 := Shared(1)
@@ -137,7 +137,7 @@ test fn nest_cell_9() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 Shared/Shared outer=scalar inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 Shared/Shared outer=scalar inner=none"
 }
 test fn nest_cell_10() {
     b0 := Shared(1)
@@ -150,7 +150,7 @@ test fn nest_cell_10() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 Shared/Shared outer=scalar inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 Shared/Shared outer=scalar inner=qualified"
 }
 test fn nest_cell_11() {
     b0 := Shared(1)
@@ -163,7 +163,7 @@ test fn nest_cell_11() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 Shared/Shared outer=aggregate inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 Shared/Shared outer=aggregate inner=fn"
 }
 test fn nest_cell_12() {
     b0 := Shared(1)
@@ -176,7 +176,7 @@ test fn nest_cell_12() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 9", "d2 Shared/Shared outer=aggregate inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 9", "d2 Shared/Shared outer=aggregate inner=scalar"
 }
 test fn nest_cell_13() {
     b0 := Shared(1)
@@ -189,7 +189,7 @@ test fn nest_cell_13() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 5", "d2 Shared/Shared outer=aggregate inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 5", "d2 Shared/Shared outer=aggregate inner=aggregate"
 }
 test fn nest_cell_14() {
     b0 := Shared(1)
@@ -202,7 +202,7 @@ test fn nest_cell_14() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 Shared/Shared outer=aggregate inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 Shared/Shared outer=aggregate inner=none"
 }
 test fn nest_cell_15() {
     b0 := Shared(1)
@@ -215,7 +215,7 @@ test fn nest_cell_15() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 Shared/Shared outer=aggregate inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 Shared/Shared outer=aggregate inner=qualified"
 }
 test fn nest_cell_16() {
     b0 := RwShared(1)
@@ -228,7 +228,7 @@ test fn nest_cell_16() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 RwShared/RwShared outer=none inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 RwShared/RwShared outer=none inner=fn"
 }
 test fn nest_cell_17() {
     b0 := RwShared(1)
@@ -241,7 +241,7 @@ test fn nest_cell_17() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 9", "d2 RwShared/RwShared outer=none inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 9", "d2 RwShared/RwShared outer=none inner=scalar"
 }
 test fn nest_cell_18() {
     b0 := RwShared(1)
@@ -254,7 +254,7 @@ test fn nest_cell_18() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 5", "d2 RwShared/RwShared outer=none inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 5", "d2 RwShared/RwShared outer=none inner=aggregate"
 }
 test fn nest_cell_19() {
     b0 := RwShared(1)
@@ -267,7 +267,7 @@ test fn nest_cell_19() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 RwShared/RwShared outer=none inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 RwShared/RwShared outer=none inner=none"
 }
 test fn nest_cell_20() {
     b0 := RwShared(1)
@@ -280,7 +280,7 @@ test fn nest_cell_20() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 RwShared/RwShared outer=none inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 RwShared/RwShared outer=none inner=qualified"
 }
 test fn nest_cell_21() {
     b0 := RwShared(1)
@@ -293,7 +293,7 @@ test fn nest_cell_21() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 RwShared/RwShared outer=scalar inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 RwShared/RwShared outer=scalar inner=fn"
 }
 test fn nest_cell_22() {
     b0 := RwShared(1)
@@ -306,7 +306,7 @@ test fn nest_cell_22() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 9", "d2 RwShared/RwShared outer=scalar inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 9", "d2 RwShared/RwShared outer=scalar inner=scalar"
 }
 test fn nest_cell_23() {
     b0 := RwShared(1)
@@ -319,7 +319,7 @@ test fn nest_cell_23() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 5", "d2 RwShared/RwShared outer=scalar inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 5", "d2 RwShared/RwShared outer=scalar inner=aggregate"
 }
 test fn nest_cell_24() {
     b0 := RwShared(1)
@@ -332,7 +332,7 @@ test fn nest_cell_24() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 RwShared/RwShared outer=scalar inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 RwShared/RwShared outer=scalar inner=none"
 }
 test fn nest_cell_25() {
     b0 := RwShared(1)
@@ -345,7 +345,7 @@ test fn nest_cell_25() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 RwShared/RwShared outer=scalar inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 RwShared/RwShared outer=scalar inner=qualified"
 }
 test fn nest_cell_26() {
     b0 := RwShared(1)
@@ -358,7 +358,7 @@ test fn nest_cell_26() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 RwShared/RwShared outer=aggregate inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 RwShared/RwShared outer=aggregate inner=fn"
 }
 test fn nest_cell_27() {
     b0 := RwShared(1)
@@ -371,7 +371,7 @@ test fn nest_cell_27() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 9", "d2 RwShared/RwShared outer=aggregate inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 9", "d2 RwShared/RwShared outer=aggregate inner=scalar"
 }
 test fn nest_cell_28() {
     b0 := RwShared(1)
@@ -384,7 +384,7 @@ test fn nest_cell_28() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 5", "d2 RwShared/RwShared outer=aggregate inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 5", "d2 RwShared/RwShared outer=aggregate inner=aggregate"
 }
 test fn nest_cell_29() {
     b0 := RwShared(1)
@@ -397,7 +397,7 @@ test fn nest_cell_29() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 RwShared/RwShared outer=aggregate inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 RwShared/RwShared outer=aggregate inner=none"
 }
 test fn nest_cell_30() {
     b0 := RwShared(1)
@@ -410,7 +410,7 @@ test fn nest_cell_30() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 RwShared/RwShared outer=aggregate inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 RwShared/RwShared outer=aggregate inner=qualified"
 }
 test fn nest_cell_31() {
     b0 := Shared(1)
@@ -423,7 +423,7 @@ test fn nest_cell_31() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 Shared/RwShared outer=none inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 Shared/RwShared outer=none inner=fn"
 }
 test fn nest_cell_32() {
     b0 := Shared(1)
@@ -436,7 +436,7 @@ test fn nest_cell_32() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 9", "d2 Shared/RwShared outer=none inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 9", "d2 Shared/RwShared outer=none inner=scalar"
 }
 test fn nest_cell_33() {
     b0 := Shared(1)
@@ -449,7 +449,7 @@ test fn nest_cell_33() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 5", "d2 Shared/RwShared outer=none inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 5", "d2 Shared/RwShared outer=none inner=aggregate"
 }
 test fn nest_cell_34() {
     b0 := Shared(1)
@@ -462,7 +462,7 @@ test fn nest_cell_34() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 Shared/RwShared outer=none inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 Shared/RwShared outer=none inner=none"
 }
 test fn nest_cell_35() {
     b0 := Shared(1)
@@ -475,7 +475,7 @@ test fn nest_cell_35() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 Shared/RwShared outer=none inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 Shared/RwShared outer=none inner=qualified"
 }
 test fn nest_cell_36() {
     b0 := Shared(1)
@@ -488,7 +488,7 @@ test fn nest_cell_36() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 Shared/RwShared outer=scalar inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 Shared/RwShared outer=scalar inner=fn"
 }
 test fn nest_cell_37() {
     b0 := Shared(1)
@@ -501,7 +501,7 @@ test fn nest_cell_37() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 9", "d2 Shared/RwShared outer=scalar inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 9", "d2 Shared/RwShared outer=scalar inner=scalar"
 }
 test fn nest_cell_38() {
     b0 := Shared(1)
@@ -514,7 +514,7 @@ test fn nest_cell_38() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 5", "d2 Shared/RwShared outer=scalar inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 5", "d2 Shared/RwShared outer=scalar inner=aggregate"
 }
 test fn nest_cell_39() {
     b0 := Shared(1)
@@ -527,7 +527,7 @@ test fn nest_cell_39() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 Shared/RwShared outer=scalar inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 Shared/RwShared outer=scalar inner=none"
 }
 test fn nest_cell_40() {
     b0 := Shared(1)
@@ -540,7 +540,7 @@ test fn nest_cell_40() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 Shared/RwShared outer=scalar inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 Shared/RwShared outer=scalar inner=qualified"
 }
 test fn nest_cell_41() {
     b0 := Shared(1)
@@ -553,7 +553,7 @@ test fn nest_cell_41() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 Shared/RwShared outer=aggregate inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 Shared/RwShared outer=aggregate inner=fn"
 }
 test fn nest_cell_42() {
     b0 := Shared(1)
@@ -566,7 +566,7 @@ test fn nest_cell_42() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 9", "d2 Shared/RwShared outer=aggregate inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 9", "d2 Shared/RwShared outer=aggregate inner=scalar"
 }
 test fn nest_cell_43() {
     b0 := Shared(1)
@@ -579,7 +579,7 @@ test fn nest_cell_43() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 5", "d2 Shared/RwShared outer=aggregate inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 5", "d2 Shared/RwShared outer=aggregate inner=aggregate"
 }
 test fn nest_cell_44() {
     b0 := Shared(1)
@@ -592,7 +592,7 @@ test fn nest_cell_44() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 Shared/RwShared outer=aggregate inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 Shared/RwShared outer=aggregate inner=none"
 }
 test fn nest_cell_45() {
     b0 := Shared(1)
@@ -605,7 +605,7 @@ test fn nest_cell_45() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 Shared/RwShared outer=aggregate inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 Shared/RwShared outer=aggregate inner=qualified"
 }
 test fn nest_cell_46() {
     b0 := RwShared(1)
@@ -618,7 +618,7 @@ test fn nest_cell_46() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 RwShared/Shared outer=none inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 RwShared/Shared outer=none inner=fn"
 }
 test fn nest_cell_47() {
     b0 := RwShared(1)
@@ -631,7 +631,7 @@ test fn nest_cell_47() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 9", "d2 RwShared/Shared outer=none inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 9", "d2 RwShared/Shared outer=none inner=scalar"
 }
 test fn nest_cell_48() {
     b0 := RwShared(1)
@@ -644,7 +644,7 @@ test fn nest_cell_48() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 5", "d2 RwShared/Shared outer=none inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 5", "d2 RwShared/Shared outer=none inner=aggregate"
 }
 test fn nest_cell_49() {
     b0 := RwShared(1)
@@ -657,7 +657,7 @@ test fn nest_cell_49() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 RwShared/Shared outer=none inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 RwShared/Shared outer=none inner=none"
 }
 test fn nest_cell_50() {
     b0 := RwShared(1)
@@ -670,7 +670,7 @@ test fn nest_cell_50() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 3", "d2 RwShared/Shared outer=none inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 3", "d2 RwShared/Shared outer=none inner=qualified"
 }
 test fn nest_cell_51() {
     b0 := RwShared(1)
@@ -683,7 +683,7 @@ test fn nest_cell_51() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 RwShared/Shared outer=scalar inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 RwShared/Shared outer=scalar inner=fn"
 }
 test fn nest_cell_52() {
     b0 := RwShared(1)
@@ -696,7 +696,7 @@ test fn nest_cell_52() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 9", "d2 RwShared/Shared outer=scalar inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 9", "d2 RwShared/Shared outer=scalar inner=scalar"
 }
 test fn nest_cell_53() {
     b0 := RwShared(1)
@@ -709,7 +709,7 @@ test fn nest_cell_53() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 5", "d2 RwShared/Shared outer=scalar inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 5", "d2 RwShared/Shared outer=scalar inner=aggregate"
 }
 test fn nest_cell_54() {
     b0 := RwShared(1)
@@ -722,7 +722,7 @@ test fn nest_cell_54() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 RwShared/Shared outer=scalar inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 RwShared/Shared outer=scalar inner=none"
 }
 test fn nest_cell_55() {
     b0 := RwShared(1)
@@ -735,7 +735,7 @@ test fn nest_cell_55() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 3", "d2 RwShared/Shared outer=scalar inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 3", "d2 RwShared/Shared outer=scalar inner=qualified"
 }
 test fn nest_cell_56() {
     b0 := RwShared(1)
@@ -748,7 +748,7 @@ test fn nest_cell_56() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 RwShared/Shared outer=aggregate inner=fn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 RwShared/Shared outer=aggregate inner=fn"
 }
 test fn nest_cell_57() {
     b0 := RwShared(1)
@@ -761,7 +761,7 @@ test fn nest_cell_57() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 9", "d2 RwShared/Shared outer=aggregate inner=scalar"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 9", "d2 RwShared/Shared outer=aggregate inner=scalar"
 }
 test fn nest_cell_58() {
     b0 := RwShared(1)
@@ -774,7 +774,7 @@ test fn nest_cell_58() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 5", "d2 RwShared/Shared outer=aggregate inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 5", "d2 RwShared/Shared outer=aggregate inner=aggregate"
 }
 test fn nest_cell_59() {
     b0 := RwShared(1)
@@ -787,7 +787,7 @@ test fn nest_cell_59() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 RwShared/Shared outer=aggregate inner=none"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 RwShared/Shared outer=aggregate inner=none"
 }
 test fn nest_cell_60() {
     b0 := RwShared(1)
@@ -800,7 +800,7 @@ test fn nest_cell_60() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 3", "d2 RwShared/Shared outer=aggregate inner=qualified"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 3", "d2 RwShared/Shared outer=aggregate inner=qualified"
 }
 test fn nest_cell_61() {
     b0 := Shared(1)
@@ -818,7 +818,7 @@ test fn nest_cell_61() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 4", "d3 Shared/RwShared/Shared outer=none inner=fn"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 4", "d3 Shared/RwShared/Shared outer=none inner=fn"
 }
 test fn nest_cell_62() {
     b0 := Shared(1)
@@ -836,7 +836,7 @@ test fn nest_cell_62() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 10", "d3 Shared/RwShared/Shared outer=none inner=scalar"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 10", "d3 Shared/RwShared/Shared outer=none inner=scalar"
 }
 test fn nest_cell_63() {
     b0 := Shared(1)
@@ -854,7 +854,7 @@ test fn nest_cell_63() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 6", "d3 Shared/RwShared/Shared outer=none inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 6", "d3 Shared/RwShared/Shared outer=none inner=aggregate"
 }
 test fn nest_cell_64() {
     b0 := Shared(1)
@@ -872,7 +872,7 @@ test fn nest_cell_64() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 4", "d3 Shared/RwShared/Shared outer=none inner=none"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 4", "d3 Shared/RwShared/Shared outer=none inner=none"
 }
 test fn nest_cell_65() {
     b0 := Shared(1)
@@ -890,7 +890,7 @@ test fn nest_cell_65() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 4", "d3 Shared/RwShared/Shared outer=none inner=qualified"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 4", "d3 Shared/RwShared/Shared outer=none inner=qualified"
 }
 test fn nest_cell_66() {
     b0 := Shared(1)
@@ -908,7 +908,7 @@ test fn nest_cell_66() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 4", "d3 Shared/RwShared/Shared outer=scalar inner=fn"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 4", "d3 Shared/RwShared/Shared outer=scalar inner=fn"
 }
 test fn nest_cell_67() {
     b0 := Shared(1)
@@ -926,7 +926,7 @@ test fn nest_cell_67() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 10", "d3 Shared/RwShared/Shared outer=scalar inner=scalar"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 10", "d3 Shared/RwShared/Shared outer=scalar inner=scalar"
 }
 test fn nest_cell_68() {
     b0 := Shared(1)
@@ -944,7 +944,7 @@ test fn nest_cell_68() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 6", "d3 Shared/RwShared/Shared outer=scalar inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 6", "d3 Shared/RwShared/Shared outer=scalar inner=aggregate"
 }
 test fn nest_cell_69() {
     b0 := Shared(1)
@@ -962,7 +962,7 @@ test fn nest_cell_69() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 4", "d3 Shared/RwShared/Shared outer=scalar inner=none"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 4", "d3 Shared/RwShared/Shared outer=scalar inner=none"
 }
 test fn nest_cell_70() {
     b0 := Shared(1)
@@ -980,7 +980,7 @@ test fn nest_cell_70() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 4", "d3 Shared/RwShared/Shared outer=scalar inner=qualified"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 4", "d3 Shared/RwShared/Shared outer=scalar inner=qualified"
 }
 test fn nest_cell_71() {
     b0 := Shared(1)
@@ -998,7 +998,7 @@ test fn nest_cell_71() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 4", "d3 Shared/RwShared/Shared outer=aggregate inner=fn"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 4", "d3 Shared/RwShared/Shared outer=aggregate inner=fn"
 }
 test fn nest_cell_72() {
     b0 := Shared(1)
@@ -1016,7 +1016,7 @@ test fn nest_cell_72() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 10", "d3 Shared/RwShared/Shared outer=aggregate inner=scalar"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 10", "d3 Shared/RwShared/Shared outer=aggregate inner=scalar"
 }
 test fn nest_cell_73() {
     b0 := Shared(1)
@@ -1034,7 +1034,7 @@ test fn nest_cell_73() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 6", "d3 Shared/RwShared/Shared outer=aggregate inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 6", "d3 Shared/RwShared/Shared outer=aggregate inner=aggregate"
 }
 test fn nest_cell_74() {
     b0 := Shared(1)
@@ -1052,7 +1052,7 @@ test fn nest_cell_74() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 4", "d3 Shared/RwShared/Shared outer=aggregate inner=none"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 4", "d3 Shared/RwShared/Shared outer=aggregate inner=none"
 }
 test fn nest_cell_75() {
     b0 := Shared(1)
@@ -1070,7 +1070,7 @@ test fn nest_cell_75() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 4", "d3 Shared/RwShared/Shared outer=aggregate inner=qualified"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 4", "d3 Shared/RwShared/Shared outer=aggregate inner=qualified"
 }
 test fn nest_cell_76() {
     b0 := RwShared(1)
@@ -1088,7 +1088,7 @@ test fn nest_cell_76() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 4", "d3 RwShared/Shared/RwShared outer=none inner=fn"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 4", "d3 RwShared/Shared/RwShared outer=none inner=fn"
 }
 test fn nest_cell_77() {
     b0 := RwShared(1)
@@ -1106,7 +1106,7 @@ test fn nest_cell_77() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 10", "d3 RwShared/Shared/RwShared outer=none inner=scalar"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 10", "d3 RwShared/Shared/RwShared outer=none inner=scalar"
 }
 test fn nest_cell_78() {
     b0 := RwShared(1)
@@ -1124,7 +1124,7 @@ test fn nest_cell_78() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 6", "d3 RwShared/Shared/RwShared outer=none inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 6", "d3 RwShared/Shared/RwShared outer=none inner=aggregate"
 }
 test fn nest_cell_79() {
     b0 := RwShared(1)
@@ -1142,7 +1142,7 @@ test fn nest_cell_79() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 4", "d3 RwShared/Shared/RwShared outer=none inner=none"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 4", "d3 RwShared/Shared/RwShared outer=none inner=none"
 }
 test fn nest_cell_80() {
     b0 := RwShared(1)
@@ -1160,7 +1160,7 @@ test fn nest_cell_80() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 4", "d3 RwShared/Shared/RwShared outer=none inner=qualified"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 4", "d3 RwShared/Shared/RwShared outer=none inner=qualified"
 }
 test fn nest_cell_81() {
     b0 := RwShared(1)
@@ -1178,7 +1178,7 @@ test fn nest_cell_81() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 4", "d3 RwShared/Shared/RwShared outer=scalar inner=fn"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 4", "d3 RwShared/Shared/RwShared outer=scalar inner=fn"
 }
 test fn nest_cell_82() {
     b0 := RwShared(1)
@@ -1196,7 +1196,7 @@ test fn nest_cell_82() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 10", "d3 RwShared/Shared/RwShared outer=scalar inner=scalar"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 10", "d3 RwShared/Shared/RwShared outer=scalar inner=scalar"
 }
 test fn nest_cell_83() {
     b0 := RwShared(1)
@@ -1214,7 +1214,7 @@ test fn nest_cell_83() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 6", "d3 RwShared/Shared/RwShared outer=scalar inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 6", "d3 RwShared/Shared/RwShared outer=scalar inner=aggregate"
 }
 test fn nest_cell_84() {
     b0 := RwShared(1)
@@ -1232,7 +1232,7 @@ test fn nest_cell_84() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 4", "d3 RwShared/Shared/RwShared outer=scalar inner=none"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 4", "d3 RwShared/Shared/RwShared outer=scalar inner=none"
 }
 test fn nest_cell_85() {
     b0 := RwShared(1)
@@ -1250,7 +1250,7 @@ test fn nest_cell_85() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 4", "d3 RwShared/Shared/RwShared outer=scalar inner=qualified"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 4", "d3 RwShared/Shared/RwShared outer=scalar inner=qualified"
 }
 test fn nest_cell_86() {
     b0 := RwShared(1)
@@ -1268,7 +1268,7 @@ test fn nest_cell_86() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 4", "d3 RwShared/Shared/RwShared outer=aggregate inner=fn"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 4", "d3 RwShared/Shared/RwShared outer=aggregate inner=fn"
 }
 test fn nest_cell_87() {
     b0 := RwShared(1)
@@ -1286,7 +1286,7 @@ test fn nest_cell_87() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 10", "d3 RwShared/Shared/RwShared outer=aggregate inner=scalar"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 10", "d3 RwShared/Shared/RwShared outer=aggregate inner=scalar"
 }
 test fn nest_cell_88() {
     b0 := RwShared(1)
@@ -1304,7 +1304,7 @@ test fn nest_cell_88() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 6", "d3 RwShared/Shared/RwShared outer=aggregate inner=aggregate"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 6", "d3 RwShared/Shared/RwShared outer=aggregate inner=aggregate"
 }
 test fn nest_cell_89() {
     b0 := RwShared(1)
@@ -1322,7 +1322,7 @@ test fn nest_cell_89() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 4", "d3 RwShared/Shared/RwShared outer=aggregate inner=none"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 4", "d3 RwShared/Shared/RwShared outer=aggregate inner=none"
 }
 test fn nest_cell_90() {
     b0 := RwShared(1)
@@ -1340,7 +1340,7 @@ test fn nest_cell_90() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 4", "d3 RwShared/Shared/RwShared outer=aggregate inner=qualified"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 4", "d3 RwShared/Shared/RwShared outer=aggregate inner=qualified"
 }
 test fn nest_cell_91() {
     b0 := Shared(1)
@@ -1358,7 +1358,7 @@ test fn nest_cell_91() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 12", "d2 Shared/Shared outer=none inner=spawn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 12", "d2 Shared/Shared outer=none inner=spawn"
 }
 test fn nest_cell_92() {
     b0 := Shared(1)
@@ -1374,7 +1374,7 @@ test fn nest_cell_92() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 12", "d2 Shared/Shared outer=none inner=submit"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 12", "d2 Shared/Shared outer=none inner=submit"
 }
 test fn nest_cell_93() {
     b0 := Shared(1)
@@ -1392,7 +1392,7 @@ test fn nest_cell_93() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 12", "d2 Shared/Shared outer=scalar inner=spawn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 12", "d2 Shared/Shared outer=scalar inner=spawn"
 }
 test fn nest_cell_94() {
     b0 := Shared(1)
@@ -1408,7 +1408,7 @@ test fn nest_cell_94() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 12", "d2 Shared/Shared outer=scalar inner=submit"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 12", "d2 Shared/Shared outer=scalar inner=submit"
 }
 test fn nest_cell_95() {
     b0 := Shared(1)
@@ -1426,7 +1426,7 @@ test fn nest_cell_95() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 12", "d2 Shared/Shared outer=aggregate inner=spawn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 12", "d2 Shared/Shared outer=aggregate inner=spawn"
 }
 test fn nest_cell_96() {
     b0 := Shared(1)
@@ -1442,7 +1442,7 @@ test fn nest_cell_96() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 12", "d2 Shared/Shared outer=aggregate inner=submit"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 12", "d2 Shared/Shared outer=aggregate inner=submit"
 }
 test fn nest_cell_97() {
     b0 := RwShared(1)
@@ -1460,7 +1460,7 @@ test fn nest_cell_97() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 12", "d2 RwShared/RwShared outer=none inner=spawn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 12", "d2 RwShared/RwShared outer=none inner=spawn"
 }
 test fn nest_cell_98() {
     b0 := RwShared(1)
@@ -1476,7 +1476,7 @@ test fn nest_cell_98() {
         return x + 1
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 2 12", "d2 RwShared/RwShared outer=none inner=submit"
+    assert "{r} {b0.get()} {b1.get()}" == "() 2 12", "d2 RwShared/RwShared outer=none inner=submit"
 }
 test fn nest_cell_99() {
     b0 := RwShared(1)
@@ -1494,7 +1494,7 @@ test fn nest_cell_99() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 12", "d2 RwShared/RwShared outer=scalar inner=spawn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 12", "d2 RwShared/RwShared outer=scalar inner=spawn"
 }
 test fn nest_cell_100() {
     b0 := RwShared(1)
@@ -1510,7 +1510,7 @@ test fn nest_cell_100() {
         return x + K
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 8 12", "d2 RwShared/RwShared outer=scalar inner=submit"
+    assert "{r} {b0.get()} {b1.get()}" == "() 8 12", "d2 RwShared/RwShared outer=scalar inner=submit"
 }
 test fn nest_cell_101() {
     b0 := RwShared(1)
@@ -1528,7 +1528,7 @@ test fn nest_cell_101() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 12", "d2 RwShared/RwShared outer=aggregate inner=spawn"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 12", "d2 RwShared/RwShared outer=aggregate inner=spawn"
 }
 test fn nest_cell_102() {
     b0 := RwShared(1)
@@ -1544,7 +1544,7 @@ test fn nest_cell_102() {
         return x + G.len()
     }
     r := recover: b0.write(f0)
-    assert "{r} {b0.get()} {b1.get()}" == "None 4 12", "d2 RwShared/RwShared outer=aggregate inner=submit"
+    assert "{r} {b0.get()} {b1.get()}" == "() 4 12", "d2 RwShared/RwShared outer=aggregate inner=submit"
 }
 test fn nest_cell_103() {
     b0 := Shared(1)
@@ -1567,7 +1567,7 @@ test fn nest_cell_103() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 13", "d3 Shared/RwShared/Shared outer=none inner=spawn"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 13", "d3 Shared/RwShared/Shared outer=none inner=spawn"
 }
 test fn nest_cell_104() {
     b0 := Shared(1)
@@ -1588,7 +1588,7 @@ test fn nest_cell_104() {
         return x + 1
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 2 3 13", "d3 Shared/RwShared/Shared outer=none inner=submit"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 2 3 13", "d3 Shared/RwShared/Shared outer=none inner=submit"
 }
 test fn nest_cell_105() {
     b0 := Shared(1)
@@ -1611,7 +1611,7 @@ test fn nest_cell_105() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 13", "d3 Shared/RwShared/Shared outer=scalar inner=spawn"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 13", "d3 Shared/RwShared/Shared outer=scalar inner=spawn"
 }
 test fn nest_cell_106() {
     b0 := Shared(1)
@@ -1632,7 +1632,7 @@ test fn nest_cell_106() {
         return x + K
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 8 9 13", "d3 Shared/RwShared/Shared outer=scalar inner=submit"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 8 9 13", "d3 Shared/RwShared/Shared outer=scalar inner=submit"
 }
 test fn nest_cell_107() {
     b0 := Shared(1)
@@ -1655,7 +1655,7 @@ test fn nest_cell_107() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 13", "d3 Shared/RwShared/Shared outer=aggregate inner=spawn"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 13", "d3 Shared/RwShared/Shared outer=aggregate inner=spawn"
 }
 test fn nest_cell_108() {
     b0 := Shared(1)
@@ -1676,7 +1676,7 @@ test fn nest_cell_108() {
         return x + G.len()
     }
     r := recover: b0.update(f0)
-    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "None 4 5 13", "d3 Shared/RwShared/Shared outer=aggregate inner=submit"
+    assert "{r} {b0.get()} {b1.get()} {b2.get()}" == "() 4 5 13", "d3 Shared/RwShared/Shared outer=aggregate inner=submit"
 }
 ga := Shared(1)
 gb := RwShared(2)
@@ -1701,13 +1701,13 @@ fn h1(x: int) -> int {
     return x + K
 }
 r1 := recover: ga.update(g1)
-assert "{r1} {ga.get()} {gb.get()}" == "None 2 103", "top d2 later-box"
+assert "{r1} {ga.get()} {gb.get()}" == "() 2 103", "top d2 later-box"
 r2 := recover: ga.update(h1)
-assert "{r2} {ga.get()} {gb.get()} {gc.get()}" == "None 9 104 106", "top d3 later-box"
+assert "{r2} {ga.get()} {gb.get()} {gc.get()}" == "() 9 104 106", "top d3 later-box"
 G.push(4)
 K = 8
 r3 := recover: ga.update(h1)
-assert "{r3} {ga.get()} {gb.get()} {gc.get()}" == "None 17 105 210", "top d3 after rebinding"
+assert "{r3} {ga.get()} {gb.get()} {gc.get()}" == "() 17 105 210", "top d3 after rebinding"
 va := Shared(1)
 vb := Shared(2)
 fn bumpb(x: int) -> int {

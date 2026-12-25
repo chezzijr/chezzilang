@@ -8,7 +8,7 @@ fn messages(src: &str) -> Vec<String> {
 }
 
 /// A plain value at a carrier slot names `?x` (`??x` for a `T??`), at every kind of slot; a
-/// `?x` at a `None!E` slot says the function succeeds with a bare `return`.
+/// `?x` at a `!E` slot says the function succeeds with a bare `return`.
 #[test]
 fn plain_value_at_carrier_slot_names_the_fix() {
     let fix = " — write ?x (a plain value is never wrapped on its own)";
@@ -51,8 +51,8 @@ fn plain_value_at_carrier_slot_names_the_fix() {
                 .to_string(),
         ),
         (
-            "fn s() -> None!str {\n    return ?None\n}\nprint(s())\n",
-            "'?' has no value to wrap here: a None!E function succeeds with a bare `return`"
+            "fn s() -> !str {\n    return ?None\n}\nprint(s())\n",
+            "'?' value: expected (), found None: a !E function succeeds with a bare `return`"
                 .to_string(),
         ),
         (

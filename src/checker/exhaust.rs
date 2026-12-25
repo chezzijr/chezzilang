@@ -66,6 +66,7 @@ const MAX_DEPTH: usize = 12;
 fn dom_of_ty(chk: &Checker, ty: &Ty) -> Dom {
     match ty {
         Ty::Tuple(tys) => Dom::Prod(String::new(), tys.clone()),
+        Ty::Nil => Dom::Prod(String::new(), Vec::new()),
         Ty::Struct(name, _) => match chk.struct_fields_of(ty) {
             Some(fields) => Dom::Prod(name.clone(), fields),
             None => Dom::Open,
@@ -76,7 +77,7 @@ fn dom_of_ty(chk: &Checker, ty: &Ty) -> Dom {
         | Ty::Str
         | Ty::Bytes
         | Ty::ByteArray
-        | Ty::Nil
+        | Ty::Never
         | Ty::List(_)
         | Ty::Map(..)
         | Ty::Set(_)
@@ -122,10 +123,10 @@ fn display_of(dom_prefix_or_label: &str, name: &str) -> String {
 fn render_wit(w: &Wit) -> String {
     match w {
         Wit::Wild => "_".to_string(),
-        Wit::Ctor(name, args) if args.is_empty() => name.clone(),
         Wit::Ctor(name, args) if name.is_empty() => {
             crate::base::words::tuple_text(args.iter().map(render_wit))
         }
+        Wit::Ctor(name, args) if args.is_empty() => name.clone(),
         Wit::Ctor(name, args) => {
             format!(
                 "{name}({})",

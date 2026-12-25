@@ -615,7 +615,7 @@ impl Checker {
             &mut subst_map,
             span,
         );
-        // `std.ffi.pin` / `unpin` are typed `native fn pin[F](cb: F) -> F` / `unpin[F](cb: F) -> None`.
+        // `std.ffi.pin` / `unpin` are typed `native fn pin[F](cb: F) -> F` / `unpin[F](cb: F)`.
         // The generic pass would happily instantiate `F` to any value type; a pin only makes sense for
         // a callable (and the checker preserves that same fn type for the pin), so reject a non-fn F
         // here with one clear message. Gated on `sig.native.is_some()` so a user generic `fn pin[F]`

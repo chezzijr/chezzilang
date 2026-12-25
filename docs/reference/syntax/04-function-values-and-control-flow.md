@@ -20,7 +20,7 @@ g(name="Bob", greeting="Hi")           # "Hi Bob" — by label, through a value
 g(greeting="Hi", name="Bob")           # same — labels may be reordered
 g("Bob", "Hi")                         # positional through the value still works
 
-fn apply(f: fn(name: str) -> None) {
+fn apply(f: fn(name: str)) {
     f(name="X")     # ERROR: keyword arguments through a function value need a binding that
                     # holds one known function (...); pass the arguments positionally
     f("X")          # fine — positional through any value
@@ -34,7 +34,7 @@ from a nested fn; `h := f; h = f2` with identical labels too). Labels are surfac
 `fn(a: int, b: int)` and `fn(b: int, a: int)` are one type, so `fs := [f, ren]; fs[1](a=1, b=2)` could
 bind by the wrong function's labels.
 
-- `fn(str) -> None` and `fn(name: str) -> None` are the same type and assign both ways.
+- `fn(str)` and `fn(name: str)` are the same type and assign both ways.
 - A value call through a binding certain to hold one fn binds that fn's slots and fills every default
   it can, a hole before a supplied argument included: `h := f; h(1, c=9)` over `fn f(a, b=2, c=3)`
   passes `b=2` (CPython agrees).
@@ -60,7 +60,7 @@ bind by the wrong function's labels.
 (`fn(int, ...str) -> R` with a fixed param first), and `fn(T, ...) -> R` the type of a C variadic
 (`extern`). The variadic part sits last. `fn(int, ...str) -> R` and `fn(int, List[str]) -> R` are
 different types, and a call through any value of a variadic type packs its surplus positionals as a
-direct call does. `print` is a `fn(...Any, str = …, str = …) -> None` (its defaulted `sep` and `end` let it fit a `fn(...Any) -> None` slot), so a `fn(Any) -> None` slot does not accept it.
+direct call does. `print` is a `fn(...Any, str = …, str = …)` (its defaulted `sep` and `end` let it fit a `fn(...Any)` slot), so a `fn(Any)` slot does not accept it.
 Go rejects the same shape: `cannot use fmt.Println (value of type func(a ...any) (n int, err error))
 as func(any) value in argument to ap`.
 
@@ -458,10 +458,10 @@ match g.next() {            # 0
 
 `{}` is an empty body, for every construct that takes statements. A `wait` and an `enum` need at least
 one member, and a `match` needs the arms its value has. A function with an empty body returns
-`None`, like a lone `return`:
+`()`, like a lone `return`:
 
 ```chezzi
-fn todo() {}            # returns None (same as `return`)
+fn todo() {}            # returns `()` (same as `return`)
 for x in xs {}          # a deliberately empty loop body
 noop := fn() {}         # the no-op closure
 ```
@@ -482,6 +482,25 @@ struct Unit {}          # zero fields: `Unit()` takes no args
   key on its own: a `Set` element or `Map` key needs `hash` and `eq`. It still heap-allocates.
 - An empty enum is not supported: an enum body with no variant (`{}`, methods only, `test` blocks only) is rejected at the enum name.
 - There is no `pass` statement: `pass` is an ordinary name.
+
+### A call that always returns `()`
+
+It warns where a value is needed, because the value says nothing:
+
+```chezzi
+fn log(s: str) { print(s) }
+
+x := log("a")          # warning: 'log' always returns (); call it in a statement of its own, or, if the `()` is meant, bind it with its type: `x: () = ..`
+print([2, 1].sort())   # the same warning for 'sort'; `sorted()` gives the list
+x: () = log("a")       # no warning: the type says it is meant
+_ := log("a")          # no warning
+log("a")               # no warning: a statement
+```
+
+- The warning reads the declared return type of the called fn, method or fn value. A generic result that
+  happens to be `()` gives none (`id(())`), nor does the body of a closure (`xs.map(fn(n): log(n))`).
+- A slot whose own type is known gives only its error: `x: int = log("a")` is `cannot assign () to variable of type int`.
+- `1 + print("hi")` is an error, as for any operand of the wrong type: `cannot apply + to int and ()`.
 
 ## 6b. Indexing & slicing
 

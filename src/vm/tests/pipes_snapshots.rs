@@ -1203,14 +1203,14 @@ print(\"never\")
     let _ = std::fs::remove_file(&entry);
     let (_out, _err, res, _code) =
         result.expect("expected the guard waiter to fault within 15s, not hang");
-    // Go twin: fatal, all asleep. Main is task 1 at its `set` (line 7) or, when its `set` won the
+    // Go twin: fatal, all asleep. Main is task 1 at its `set` (line 8) or, when its `set` won the
     // race, at its join (line 4); the holder is listed at its `recv` either way.
     let e = res.expect_err("expected the one deadlock report");
     let listed = e.parts().2;
     let main_at = listed.first().map(|t| (t.wait.as_str(), t.span.line));
     assert!(
         e.message == DEADLOCK_HEADER
-            && (main_at == Some(("waiting for the Shared guard", 7))
+            && (main_at == Some(("waiting for the Shared guard", 8))
                 || main_at == Some(("waiting for a nursery join", 4)))
             && listed
                 .iter()

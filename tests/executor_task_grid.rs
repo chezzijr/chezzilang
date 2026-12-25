@@ -195,15 +195,15 @@ out := Channel[str](4)
 hs := Channel[int](8)
 stuck := Channel[int](0)
 flag := Shared[bool](false)
-fn nest(f: fn() -> None) {
+fn nest(f: fn()) {
     parallel {
         spawn f()
     }
 }
-fn resubmit(e: Executor, f: fn() -> None) {
+fn resubmit(e: Executor, f: fn()) {
     e.submit(fn(_): f())
 }
-fn own_ex(f: fn() -> None) {
+fn own_ex(f: fn()) {
     e2 := Executor.new(1)
     e2.submit(fn(_): f())
     e2.shutdown()

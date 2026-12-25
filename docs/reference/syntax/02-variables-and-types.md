@@ -386,16 +386,22 @@ main()
 | `Map[K, V]` | `{"a": 1}` | insertion-ordered hash map; `K` is any `Hashable` type |
 | `Set[T]` | `{1, 2, 3}` | deduped, insertion-ordered hash set; `T` any `Hashable` type; empty is `Set()` |
 | `tuple` | `(1, "a")` | fixed-arity, immutable |
-| `T!E` | `x` / `?x` / `!e` | §9; `T!` means `T!Error`; a `None!E` fn succeeds by falling off the end or by a bare `return` |
+| `T!E` | `x` / `?x` / `!e` | §9; `T!` means `T!Error`; a `!E` fn succeeds by falling off the end or by a bare `return` |
 | `T?` | `?x` / `None` | §9; shorthand `T?` |
+| `()` | `()` | what a fn with no result returns; §5 |
 
 - Diagnostics print a type in shorthand: `int?`, `str!IoErr`, `int!` (E = `Error`), `!E`.
 - `T!` is `T!Error` (`Error` is the built-in protocol).
-- The prefix type `!E` is `None!E` (a bare `!` is `None!`): a fallible call with no value, as in
+- The prefix type `!E` is `()!E` (a bare `!` is `()!`): a fallible call with no value, as in
   `fn save(p: str) -> !IoErr`.
-- As a type, `None` means "returns nothing". It is legal only as a return type (`-> None`,
-  `fn() -> None`) and as the success side of `None!E`. Every value position (`List[None]`, `x: None`,
-  `int!None`) is `'None' is not a value type`.
+- `()` is a type with one value, also written `()`. It is legal in every position: `x: () = ()`,
+  `List[()]`, `()?`, `Channel[()](1)`. `()` is equal to itself, it is `Hashable`, it prints `()`, and
+  in JSON it is `null`.
+- A function type with no result has no `->`: `fn(int)`. `fn(int) -> ()` is the same type. Before a
+  `?` or a `!` it needs parentheses: `(fn(int))?`; `fn(int)?` is an error that says so.
+- `None` is a value and no type. `x: None` is the error `` `None` is a value; the type is `()` ``,
+  `-> None` is `` leave out `-> None`: a fn with no `->` returns `()` ``, and `-> None!str` is
+  `` leave out `None`: write `!str` ``.
 - The containers spell type and constructor in PascalCase: `List`/`Map`/`Set` (`List[int]`,
   `Set.from_iter(xs)`). `tuple` stays lowercase.
 
@@ -425,7 +431,7 @@ fn f() -> int? {
 }
 ```
 
-A bare `return` (or falling off the end) in a `None!E` fn still succeeds: that is control flow, not
+A bare `return` (or falling off the end) in a `!E` fn still succeeds: that is control flow, not
 a wrap.
 
 **A default does not change the rule.** A parameter or field with a default is still a typed slot:

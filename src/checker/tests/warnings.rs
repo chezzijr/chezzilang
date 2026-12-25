@@ -109,6 +109,18 @@ fn check_graph_diags_keeps_warnings_out_of_the_result() {
     assert!(warns[0].message.contains("is discarded"), "got: {warns:?}");
 }
 
+/// A discarded method call infers its receiver once: 20 nested closure chains check at once. A second
+/// inference per call doubles the work at each level, so this test would take minutes.
+#[test]
+fn a_discarded_method_call_does_not_infer_its_receiver_again() {
+    let depth = 20;
+    let open = "b.on(fn() {\n".repeat(depth);
+    let close = "}).end()\n".repeat(depth);
+    entry_ok(&format!(
+        "struct B {{\n    n: int\n    fn on(self, f: fn()) -> B {{\n        f()\n        return self\n    }}\n    fn end(self) {{\n        print(self.n)\n    }}\n}}\nb := B(1)\n{open}print(1)\n{close}"
+    ));
+}
+
 // ===== W8-2 — the discarded-`Result`/`Option` warning (`sig.rs`, the `StmtKind::Expr` arm) =====
 
 /// A `Result`/`Option` dropped on the floor **where it is genuinely lost** — inside a non-top-level
@@ -166,6 +178,23 @@ fn discarded_carrier_warns() {
         "fn f() {\n    xs := [1, 2]\n    xs.pop()\n}\nf()\n",
         "the `int?` value returned by 'pop' is discarded",
     );
+    // `false` is the only sign that `set` stored nothing. A set's `insert` gives a `bool` too, but the
+    // value is in the set either way; `_ :=` and a use of the answer are the escapes.
+    for src in [
+        "xs := [1]\nxs.set(9, 0)\n",
+        "ba := bytearray.zeroed(1)\nba.set(9, 0)\n",
+    ] {
+        warns(src, "the `bool` value returned by 'set' is discarded");
+    }
+    for src in [
+        "xs := [1]\n_ := xs.set(9, 0)\n",
+        "xs := [1]\nif xs.set(0, 2) {\n    print(xs)\n}\n",
+        "s := {1}\ns.insert(2)\ns.remove(2)\n",
+        "struct Box {\n    n: int\n    fn set(self, i: int, v: int) -> bool {\n        return i == v\n    }\n}\nBox(1).set(1, 2)\n",
+        "import Shared from std.concurrency\ns := Shared(1)\ns.set(2)\n",
+    ] {
+        entry_no_warn(src);
+    }
     // Not a call, so there is no callee to name — the message falls back to the position.
     warns(
         &format!("{o}fn f() {{\n    x := o()\n    x\n}}\nf()\n"),
@@ -716,7 +745,7 @@ fn d4_user_method_write_inference_declines() {
         "struct C {\n    n: int\n    fn get(self) -> int {\n        return self.n\n    }\n}\nfn f() {\n    c := C(1)\n    parallel {\n        spawn {\n            print(c.get())\n        }\n    }\n}\nf()\n",
         "struct C {\n    n: int\n    fn local(self) {\n        x := 0\n        x = 1\n        print(x)\n    }\n}\nfn f() {\n    c := C(1)\n    parallel {\n        spawn {\n            c.local()\n        }\n    }\n}\nf()\n",
         "G := 0\nstruct C {\n    fn global(self) {\n        G = 1\n    }\n}\nfn f() {\n    c := C()\n    parallel {\n        spawn {\n            c.global()\n        }\n    }\n}\nf()\n",
-        "struct C {\n    inc: fn() -> None\n}\nfn f() {\n    c := C(fn(): print(1))\n    parallel {\n        spawn {\n            c.inc()\n        }\n    }\n}\nf()\n",
+        "struct C {\n    inc: fn()\n}\nfn f() {\n    c := C(fn(): print(1))\n    parallel {\n        spawn {\n            c.inc()\n        }\n    }\n}\nf()\n",
         "protocol P {\n    fn bump(self)\n}\nfn f(p: P) {\n    parallel {\n        spawn {\n            p.bump()\n        }\n    }\n}\n",
         "protocol P {\n    fn bump(self)\n}\nfn f[T: P](v: T) {\n    parallel {\n        spawn {\n            v.bump()\n        }\n    }\n}\n",
         "struct C {\n    xs: List[int]\n    fn later(self) {\n        f := fn(): self.xs.push(1)\n        f()\n    }\n}\nfn run() {\n    c := C([1])\n    parallel {\n        spawn {\n            c.later()\n        }\n    }\n}\nrun()\n",
@@ -757,9 +786,9 @@ fn d4_rule3_writing_closure_crossing_a_task_checks_clean() {
 #[test]
 fn d4_rule3_declines() {
     for src in [
-        "fn run(g: fn() -> None) {\n    print(\"not called\")\n}\nfn f() {\n    xs := [1]\n    g := fn(): xs.push(3)\n    parallel {\n        spawn run(g)\n    }\n    print(xs)\n}\nf()\n",
-        "fn run(g: fn() -> None) {\n    print(\"not called\")\n}\nfn f() {\n    xs := [1]\n    parallel {\n        spawn run(fn(): xs.push(3))\n    }\n    print(xs)\n}\nf()\n",
-        "fn f() {\n    xs := [1]\n    ch := Channel[fn() -> None](1)\n    ch.send(fn(): xs.push(2))\n    g := ch.recv() else: panic(\"ch closed\")\n    print(xs)\n    print(g)\n}\nf()\n",
+        "fn run(g: fn()) {\n    print(\"not called\")\n}\nfn f() {\n    xs := [1]\n    g := fn(): xs.push(3)\n    parallel {\n        spawn run(g)\n    }\n    print(xs)\n}\nf()\n",
+        "fn run(g: fn()) {\n    print(\"not called\")\n}\nfn f() {\n    xs := [1]\n    parallel {\n        spawn run(fn(): xs.push(3))\n    }\n    print(xs)\n}\nf()\n",
+        "fn f() {\n    xs := [1]\n    ch := Channel[fn()](1)\n    ch.send(fn(): xs.push(2))\n    g := ch.recv() else: panic(\"ch closed\")\n    print(xs)\n    print(g)\n}\nf()\n",
         "fn f() {\n    xs := [1]\n    g := fn(): print(xs[0])\n    parallel {\n        spawn g()\n    }\n}\nf()\n",
         "fn f() {\n    xs := [1]\n    parallel {\n        spawn {\n            g := fn(): xs.push(2)\n            g()\n        }\n    }\n    print(xs)\n}\nf()\n",
         "fn f() {\n    xs := [1]\n    g := fn(): xs.push(2)\n    g = fn(): print(1)\n    parallel {\n        spawn g()\n    }\n    print(xs)\n}\nf()\n",

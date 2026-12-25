@@ -84,6 +84,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -140,6 +141,8 @@ impl Checker {
         use Ty::*;
         match (expected, actual) {
             (Unknown, _) | (_, Unknown) => true,
+            // A fn that never returns stands in for one that returns anything, and not the reverse.
+            (_, Never) => true,
             // A C width is a tag on its scalar (TICKET-218): assignability ignores it, nested too.
             (Width(_), _) => self.assignable(expected.scalar(), actual),
             (_, Width(_)) => self.assignable(expected, actual.scalar()),
@@ -238,6 +241,8 @@ impl Checker {
         match (l, r) {
             // A prior error, or a consumed empty literal's element — never cascade off it.
             (Unknown, _) | (_, Unknown) => true,
+            // The return of a fn type: one fn value can have both types.
+            (Never, _) | (_, Never) => true,
             // ERASED: a generic body is checked once with `T` abstract, so any concrete pairing is
             // possible at some call site. (A `where T: <scalar>` param is NOT erased — it is an
             // equality bound pinning `T` to that scalar, and `infer_binary`'s `Eq` arm substitutes
@@ -372,6 +377,7 @@ impl Checker {
                 | Ty::Bytes
                 | Ty::ByteArray
                 | Ty::Nil
+                | Ty::Never
                 | Ty::List(_)
                 | Ty::Map(..)
                 | Ty::Set(_)
@@ -406,6 +412,7 @@ impl Checker {
                 | Ty::Bool
                 | Ty::Str
                 | Ty::Nil
+                | Ty::Never
                 | Ty::List(_)
                 | Ty::Map(..)
                 | Ty::Set(_)
@@ -436,6 +443,7 @@ impl Checker {
             | Ty::Float
             | Ty::Bool
             | Ty::Nil
+            | Ty::Never
             | Ty::Tuple(_)
             | Ty::Struct(..)
             | Ty::Enum(..)

@@ -2202,7 +2202,7 @@ impl GridCoverage {
 /// TICKET-281 — resolve each annotation through `resolve_ty_ro` (read-only) and `resolve_type_at`
 /// (mutable) over one checker built from `decls` (and the module `dep`, imported as `m`), and list
 /// each annotation whose `Ty` differs. Both resolve at `TypePos::CRet` with `in_extern_sig` set: the
-/// one position where `None`, a width and `owned_str` are all legal. `seed` sets checker state
+/// one position where `()`, a width and `owned_str` are all legal. `seed` sets checker state
 /// (`Self`, type parameters, import binds) that a module check would clear.
 fn resolver_diffs(
     decls: &str,
@@ -2332,7 +2332,7 @@ fn resolve_type_and_resolve_ty_ro_map_every_annotation_to_the_same_ty() {
         "Al2",
         "int?",
         "int!str",
-        "None!str",
+        "!str",
         "(int, str)",
         "fn(int) -> str",
         "fn(a: int, ...b: str) -> int",
@@ -2343,7 +2343,7 @@ fn resolve_type_and_resolve_ty_ro_map_every_annotation_to_the_same_ty() {
         "Channel[int]",
         "Iterator[int]",
         "Atomic[int]",
-        "None",
+        "()",
         "T",
         "Exec",
         "Sh",

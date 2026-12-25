@@ -206,7 +206,7 @@ fn callback_void_return_runs() {
     // callback shape (foreach/twalk-style). `each(3, show)` prints "0", "1", "2".
     let so = build_callback_so();
     let src = format!(
-        "extern \"{}\" {{\n    fn each(n: int, f: fn(int) -> None)\n}}\n\nfn show(i: int) {{\n    print(i)\n}}\n\neach(3, show)\n",
+        "extern \"{}\" {{\n    fn each(n: int, f: fn(int))\n}}\n\nfn show(i: int) {{\n    print(i)\n}}\n\neach(3, show)\n",
         so.to_str().unwrap()
     );
     let out = crate::vm::run_capture(&src).expect("run");

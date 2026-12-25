@@ -38,8 +38,8 @@ struct TaskCancelled(Error, Stringable) {
 struct _Job {
     tok: cancel.Token
     state: concurrency.AtomicInt
-    run: fn() -> None
-    drop_job: fn() -> None
+    run: fn()
+    drop_job: fn()
 }
 
 # Run `f` under the worker's `recover` and put its outcome in the Task's channel. The channel is

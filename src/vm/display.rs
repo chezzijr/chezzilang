@@ -98,7 +98,7 @@ impl Vm {
         match v.view() {
             ValueView::Int(_) => "int",
             ValueView::Bool(_) => "bool",
-            ValueView::Nil => Self::NONE_TEXT,
+            ValueView::Nil => crate::lexer::UNIT,
             ValueView::Obj(h) => match self.heap.get(h) {
                 Obj::Str(_) => "str",
                 Obj::Bytes(_) => "bytes",
@@ -167,7 +167,7 @@ impl Vm {
         match v.view() {
             ValueView::Int(n) => Ok(n.to_string()),
             ValueView::Bool(b) => Ok(b.to_string()),
-            ValueView::Nil => Ok(Self::NONE_TEXT.to_string()),
+            ValueView::Nil => Ok(crate::lexer::UNIT.to_string()),
             // A boxed float/big-int is heap-tagged → the `Obj::FloatBox`/`Obj::BigInt` arms below.
             ValueView::Obj(h) => match self.heap.get(h) {
                 // NESTED (`depth > 0`) means this string sits inside a container / field / payload,
@@ -733,7 +733,7 @@ impl Vm {
             return true;
         }
         if v.is_nil() {
-            out.push_str(Self::NONE_TEXT);
+            out.push_str(crate::lexer::UNIT);
             return true;
         }
         if let Some(h) = v.as_obj()
@@ -1037,7 +1037,7 @@ impl Vm {
             return Ok(Got::Done);
         }
         let Some(h) = v.as_obj() else {
-            out.push_str(Self::NONE_TEXT);
+            out.push_str(crate::lexer::UNIT);
             return Ok(Got::Done);
         };
         match self.heap.get(h) {

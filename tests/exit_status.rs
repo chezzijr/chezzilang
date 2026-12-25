@@ -90,13 +90,12 @@ fn a_program_that_never_exits_explicitly_succeeds() {
 
 #[test]
 fn os_exit_in_a_match_arm_exits_with_that_status() {
-    // TICKET-263 (owner, 2026-10-18; Go `os.Exit`): `os.exit` is an ordinary call to the checker, so
-    // a statement arm calls it and writes `panic("unreachable")` after it. The process exits with
-    // that status and the `print("after")` after the match never runs.
+    // TICKET-266: `os.exit` is declared `-> never`, so a statement arm calls it and leaves. The
+    // process exits with that status and the `print("after")` after the match never runs.
     let t = TmpDir::new();
     let entry = t.write(
         "main.chz",
-        "import std.os\nfn main() {\n    r: int!str = !\"boom\"\n    match r {\n        ?v: print(v)\n        !e {\n            os.exit(2)\n            panic(\"unreachable\")\n        }\n    }\n    print(\"after\")\n}\nmain()\n",
+        "import std.os\nfn main() {\n    r: int!str = !\"boom\"\n    match r {\n        ?v: print(v)\n        !e {\n            os.exit(2)\n        }\n    }\n    print(\"after\")\n}\nmain()\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
@@ -179,7 +178,7 @@ fn closing_a_listener_wakes_a_parked_accept() {
     let entry = t.write(
         "main.chz",
         r#"import std.net
-fn main() -> None! {
+fn main() -> ! {
     for _i in 0..200 {
         ln := net.listen("127.0.0.1:0")?
         parallel {
@@ -229,7 +228,7 @@ fn closing_a_socket_wakes_a_parked_read() {
     let entry = t.write(
         "main.chz",
         r#"import std.net
-fn main() -> None! {
+fn main() -> ! {
     ln := net.listen("127.0.0.1:0")?
     addr := ln.addr()?
     for _i in 0..200 {

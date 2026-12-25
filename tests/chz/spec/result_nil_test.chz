@@ -1,12 +1,12 @@
-# W8-30: `None!E`'s success value is spelled zero-arg `success` — see TICKET-017 `## Decisions`.
+# W8-30: `!E`'s success value is spelled zero-arg `success` — see TICKET-017 `## Decisions`.
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
-fn done() -> None!str {
+fn done() -> !str {
     return
 }
 
 test fn ok_zero_arg_constructs_a_result_nil() {
     r := done()
-    assert "{r}" == "None"
+    assert "{r}" == "()"
     match r {
         ?_ {
             assert true

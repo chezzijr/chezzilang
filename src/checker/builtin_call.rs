@@ -38,9 +38,7 @@ impl Checker {
             }
             // `panic(msg)` raises the same recoverable `RuntimeError` the runtime uses for overflow/
             // OOB/decode faults (caught by the nearest `recover` as `Err`, else aborts the program).
-            // It never returns, so it is bottom-typed (`Ty::Unknown`): in value position it absorbs
-            // into the other branch's concrete type via `unify_branch`, and in tail position
-            // `flow::stmt` (via `call_diverges` on this Resolution) treats it as a divergence.
+            // Its prelude decl returns `never`, so it diverges as any `-> never` fn does.
             Builtin::Panic => {
                 self.check_arity("panic", 1, args, span);
                 if let Some(a) = args.first() {
@@ -52,6 +50,7 @@ impl Checker {
                         | other @ Ty::Bytes
                         | other @ Ty::ByteArray
                         | other @ Ty::Nil
+                        | other @ Ty::Never
                         | other @ Ty::List(_)
                         | other @ Ty::Map(..)
                         | other @ Ty::Set(_)
@@ -82,7 +81,7 @@ impl Checker {
                         }
                     }
                 }
-                Some(Ty::Unknown)
+                Some(self.builtin_sig("panic")?.ret)
             }
             // A call on a scalar type's name sets no field, so it gives the zero value; a
             // conversion is a method on the source value (`ctor_takes_no_argument` names it).
@@ -113,6 +112,7 @@ impl Checker {
                         | other @ Ty::Bytes
                         | other @ Ty::ByteArray
                         | other @ Ty::Nil
+                        | other @ Ty::Never
                         | other @ Ty::List(_)
                         | other @ Ty::Map(..)
                         | other @ Ty::Set(_)
@@ -156,6 +156,7 @@ impl Checker {
                         | other @ Ty::Bytes
                         | other @ Ty::ByteArray
                         | other @ Ty::Nil
+                        | other @ Ty::Never
                         | other @ Ty::List(_)
                         | other @ Ty::Map(..)
                         | other @ Ty::Set(_)

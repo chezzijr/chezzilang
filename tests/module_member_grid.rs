@@ -259,7 +259,7 @@ fn an_imported_std_member_shadows_a_builtin_of_its_name() {
         };
         let r = reference(m);
         let annotate = |module: &str, name: &str| {
-            format!("import {name} as int from {module}\nfn f(x: int{targs}) -> None {{}}\nf(3)\n")
+            format!("import {name} as int from {module}\nfn f(x: int{targs}) {{}}\nf(3)\n")
         };
         let mut cells = vec![(
             "annotation",

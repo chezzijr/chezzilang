@@ -128,6 +128,7 @@ pub(super) fn ty_all_holes(ty: &Ty, ok: &dyn Fn(&Ty) -> bool) -> bool {
         | Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::Channel(_)
         | Ty::Shared(_)
         | Ty::Atomic(_)
@@ -252,6 +253,7 @@ pub(super) fn pin_generic_fn_value(
         | Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::List(_)
         | Ty::Map(..)
         | Ty::Set(_)
@@ -292,6 +294,37 @@ pub(super) fn pin_generic_fn_value(
         })
         .collect();
     FnValuePin::Pinned(pinned, refined)
+}
+
+/// `actual` with each `never` that a read of it can reach (itself, a fn's return, a payload of an
+/// immutable carrier) replaced by `expected`'s type there: a fn that never returns stands in for one
+/// that returns anything. A mutable container's type argument is not entered: it stays invariant.
+pub(super) fn widen_never(expected: &Ty, actual: &Ty) -> Ty {
+    use Ty::*;
+    let sub = |e: &Ty, a: &Ty| Box::new(widen_never(e, a));
+    match (expected, actual) {
+        (e, Never) => e.clone(),
+        (Option(e), Option(a)) => Option(sub(e, a)),
+        (Result(et, ee), Result(at, ae)) => Result(sub(et, at), sub(ee, ae)),
+        (Tuple(es), Tuple(xs)) if es.len() == xs.len() => {
+            Tuple(es.iter().zip(xs).map(|(e, a)| widen_never(e, a)).collect())
+        }
+        (
+            Func { ret: er, .. },
+            Func {
+                params,
+                ret,
+                labels,
+                variadic,
+            },
+        ) => Func {
+            params: params.clone(),
+            ret: sub(er, ret),
+            labels: labels.clone(),
+            variadic: *variadic,
+        },
+        _ => actual.clone(),
+    }
 }
 
 /// Structural merge for same-statement solving: fill `Ty::Unknown` slots in `a` with the corresponding
@@ -350,9 +383,7 @@ pub(crate) fn merge_unknown(a: &Ty, shape: &Ty) -> Ty {
         // carrier value takes the arm above and is never re-wrapped; `Option`-only, because only a
         // `T?` has a wrap that needs no second type.
         (Option(ae), s)
-            if ae.is_unknown()
-                && !matches!(s, Option(_) | Result(..) | Nil)
-                && ty_fully_concrete(s) =>
+            if ae.is_unknown() && !matches!(s, Option(_) | Result(..)) && ty_fully_concrete(s) =>
         {
             Option(Box::new(s.clone()))
         }
@@ -429,6 +460,7 @@ pub(super) fn subst(ty: &Ty, map: &HashMap<String, Ty>) -> Ty {
         | other @ Ty::Bytes
         | other @ Ty::ByteArray
         | other @ Ty::Nil
+        | other @ Ty::Never
         | other @ Ty::AtomicInt
         | other @ Ty::Socket
         | other @ Ty::Udp
@@ -630,20 +662,19 @@ pub(super) fn name_mismatch_text(
     )
 }
 
-/// The `?x` at a `None!E` slot's success has no value to carry, so its diagnostic names the bare
-/// `return`. Keyed on the carrier, not on a `Nil` payload alone: a `None?` slot is not a type
-/// (`'None?' is not a type`), so no source shape reaches `Option(Nil)` — the predicate is the grid.
+/// The success of a `!E` slot is usually a bare `return`, so the diagnostic of a `?1` there names it.
+/// Keyed on the carrier, not on a `Nil` payload alone: a bare `return` is no value of a `()?`.
 pub(super) fn none_bang_bare_return(carrier: Wrap, payload: &Ty) -> bool {
     carrier == Wrap::Ok && *payload == Ty::Nil
 }
 
 impl Checker {
-    /// The one text for a `?x` whose operand does not fit the payload of its carrier. A `None!E`
-    /// success has no value, so the text names the bare `return`.
+    /// The one text for a `?x` whose operand does not fit the payload of its carrier.
     pub(super) fn wrap_payload_mismatch(&self, carrier: Wrap, payload: &Ty, t: &Ty) -> String {
         if none_bang_bare_return(carrier, payload) {
-            return "'?' has no value to wrap here: a None!E function succeeds with a bare `return`"
-                .to_string();
+            return format!(
+                "'?' value: expected {payload}, found {t}: a !E function succeeds with a bare `return`"
+            );
         }
         format!(
             "'?' value: expected {payload}, found {t}{}",
@@ -704,7 +735,7 @@ impl Checker {
             .iter()
             .zip(&actual.params)
             .all(|(p, a)| self.join_ty(&subst(p, &map), a))
-            && self.join_ty(&subst(&proto.ret, &map), &actual.ret)
+            && self.join_read(&subst(&proto.ret, &map), &actual.ret)
     }
 }
 
@@ -784,6 +815,7 @@ pub(super) fn mask_closure_ret(actual: &Ty) -> Ty {
         | other @ Ty::Bytes
         | other @ Ty::ByteArray
         | other @ Ty::Nil
+        | other @ Ty::Never
         | other @ Ty::List(_)
         | other @ Ty::Map(..)
         | other @ Ty::Set(_)
@@ -815,6 +847,8 @@ pub(super) fn mask_closure_ret(actual: &Ty) -> Ty {
 
 pub(super) fn unify(decl: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
     match (decl, actual) {
+        // `never` is no type argument, so a fn that never returns leaves its `-> U` to the others.
+        (Ty::Param(_), Ty::Never) => {}
         (Ty::Param(n), a) => {
             if !a.is_unknown() && !map.contains_key(n) {
                 map.insert(n.clone(), a.clone());
@@ -925,6 +959,7 @@ pub(super) fn ty_collect_params(
         | Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::AtomicInt
         | Ty::Socket
         | Ty::Udp
@@ -987,8 +1022,7 @@ pub(super) fn op_sym(op: BinaryOp) -> &'static str {
 mod tests {
     use super::*;
 
-    /// Only a `None!E` slot (`Wrap::Ok` over a `Nil` payload) gets the bare-return text. A `None?`
-    /// slot is not a type, so no source shape reaches it; the predicate is the proof.
+    /// Only a `!E` slot (`Wrap::Ok` over a `Nil` payload) gets the bare-return text.
     #[test]
     fn none_bang_bare_return_is_keyed_on_the_carrier() {
         assert!(none_bang_bare_return(Wrap::Ok, &Ty::Nil));

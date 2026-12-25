@@ -57,7 +57,7 @@ fn reset(signals: List[Signal]) {
 
 # Send `s` to the process `pid`. An error when there is no such process, when the user may not signal
 # it, or when `pid` is not positive (the OS takes such a number as a group of processes).
-fn send(pid: int, s: Signal) -> None! {
+fn send(pid: int, s: Signal) -> ! {
     return _signal.send(pid, "{s}")
 }
 

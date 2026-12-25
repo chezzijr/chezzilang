@@ -126,9 +126,6 @@ pub type CarrierKey = (usize, Span, usize, Span);
 pub enum CarrierMode {
     /// Operand is an `Option[T]` — the `match x { Some($opt{id}): Some(…); None: None }` lowering.
     Option,
-    /// Operand is an `Option[T]` and the call returns nothing — the
-    /// `match x { Some($opt{id}): $opt{id}.m(..), None {} }` lowering. The expression has no value.
-    OptionVoid,
     /// Operand is a `Result[T, E]` — `?` then `.`, byte-identical to the spaced `x? .f` spelling.
     Try,
     /// `??` operand is a `Result[T, E]` — `match x { Ok($opt{id}): $opt{id}; Err(_): rhs }`, discarding the
@@ -286,7 +283,7 @@ impl FnLabels {
     /// parameters are `self`? Each slot parameter must be the value's parameter at the same place,
     /// with the invariance of `params`. The value may take more: a call through the slot never names
     /// them, and the fewest-args check (`min_or`) refuses a value whose extra one is required. So
-    /// `print` fits `fn(...Any) -> None`, and `fn k(...xs: int)` does not fit `fn(...int, str) -> str`.
+    /// `print` fits `fn(...Any)`, and `fn k(...xs: int)` does not fit `fn(...int, str) -> str`.
     pub fn kw_fits(&self, actual: &FnLabels) -> bool {
         self.kw.len() <= actual.kw.len()
             && self
@@ -319,6 +316,10 @@ pub enum Ty {
     /// like `list`). A task gets it by handle (like `list`, M3.4).
     ByteArray,
     Nil,
+    /// The return of a fn that never returns (Rust `!`). Legal only as a whole return type
+    /// (`TypePos::never_ok`), so it lives in signatures and fn types; no expression has it, because
+    /// [`Checker::infer`] turns it into `Unknown`, which fits every slot.
+    Never,
     List(Box<Ty>),
     /// `map[K, V]` — insertion-ordered hash map. `K` is any `Hashable` type (int/str/bool or a
     /// struct implementing `hash(self) -> int`).
@@ -436,6 +437,14 @@ pub(crate) const VAR_OPEN: char = '\u{E000}';
 pub(crate) const VAR_CLOSE: char = '\u{E001}';
 
 impl Ty {
+    /// The ` -> T` a signature prints after its parameters: nothing for `()`.
+    pub fn arrow(&self) -> String {
+        if *self == Ty::Nil {
+            String::new()
+        } else {
+            format!(" -> {self}")
+        }
+    }
     pub fn list(inner: Ty) -> Ty {
         Ty::List(Box::new(inner))
     }
@@ -486,6 +495,7 @@ impl Ty {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -542,6 +552,7 @@ impl Ty {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -592,6 +603,7 @@ impl Ty {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -636,6 +648,7 @@ impl Ty {
             | other @ Ty::Bytes
             | other @ Ty::ByteArray
             | other @ Ty::Nil
+            | other @ Ty::Never
             | other @ Ty::List(_)
             | other @ Ty::Map(..)
             | other @ Ty::Set(_)
@@ -691,8 +704,8 @@ impl Ty {
                 Ty::Map(k, v) | Ty::Result(k, v) => open(k) || open(v),
                 Ty::Struct(_, a) | Ty::Enum(_, a) | Ty::Protocol(_, a) => a.iter().any(open),
                 Ty::Tuple(ts) => ts.iter().any(open),
-                // A return of `Unknown` is bottom, a fn that never returns (`panic`), not a hole:
-                // no annotation spells it, and the value `p := panic` is legal.
+                // A return of `Unknown` is not a hole: a closure built in an untyped one has it, and
+                // `g := b.read(fn(s): fn(): s.push(9))` is legal.
                 Ty::Func { params, ret, .. } => {
                     params.iter().any(open) || (!ret.is_unknown() && open(ret))
                 }
@@ -703,6 +716,7 @@ impl Ty {
                 | Ty::Bytes
                 | Ty::ByteArray
                 | Ty::Nil
+                | Ty::Never
                 | Ty::Param(_)
                 | Ty::AtomicInt
                 | Ty::Socket
@@ -748,6 +762,7 @@ impl Ty {
                 | Ty::Bytes
                 | Ty::ByteArray
                 | Ty::Nil
+                | Ty::Never
                 | Ty::Param(_)
                 | Ty::AtomicInt
                 | Ty::Socket
@@ -781,6 +796,7 @@ impl Ty {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -870,7 +886,9 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
         | (Str, Str)
         | (Bytes, Bytes)
         | (ByteArray, ByteArray)
-        | (Nil, Nil) => true,
+        | (Nil, Nil)
+        // `never` fits any return only one way, so that rule is `Checker::assignable`'s.
+        | (Never, Never) => true,
         (List(a), List(b))
         | (Option(a), Option(b))
         | (Channel(a), Channel(b))
@@ -987,6 +1005,7 @@ impl fmt::Display for Operand<'_> {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -1145,6 +1164,7 @@ impl Ty {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::Param(_)
             | Ty::AtomicInt
             | Ty::Socket
@@ -1203,7 +1223,8 @@ impl Ty {
             Ty::Str => write!(f, "str"),
             Ty::Bytes => write!(f, "bytes"),
             Ty::ByteArray => write!(f, "bytearray"),
-            Ty::Nil => write!(f, "None"),
+            Ty::Nil => write!(f, "{}", crate::lexer::UNIT),
+            Ty::Never => write!(f, "never"),
             Ty::List(t) => write!(f, "List[{}]", Named(t, names, show_labels)),
             Ty::Map(k, v) => write!(
                 f,
@@ -1303,7 +1324,11 @@ impl Ty {
                         write!(f, " = …")?;
                     }
                 }
-                write!(f, ") -> {}", Named(ret, names, show_labels))
+                write!(f, ")")?;
+                if **ret != Ty::Nil {
+                    write!(f, " -> {}", Named(ret, names, show_labels))?;
+                }
+                Ok(())
             }
             Ty::Tuple(elems) => f.write_str(&crate::base::words::tuple_text(
                 elems
@@ -1398,10 +1423,10 @@ mod tests {
             labels,
             variadic: crate::ast::Variadic::Pack,
         };
-        assert_eq!(v.to_string(), "fn(...?, str = …, str = …) -> None");
+        assert_eq!(v.to_string(), "fn(...?, str = …, str = …)");
         assert_eq!(
             v.hover_display(),
-            "fn(...args: ?, sep: str = …, end: str = …) -> None"
+            "fn(...args: ?, sep: str = …, end: str = …)"
         );
     }
 
@@ -1570,7 +1595,7 @@ pub enum FallOff {
     /// TICKET-184: the checker proved the end unreachable; the compiler traps there instead of
     /// returning a silent `nil`.
     Trap,
-    /// TICKET-227: a `None!E` fn falling off its end succeeds with `Ok(nil)` (DEC-017's lowering
+    /// TICKET-227: a `!E` fn falling off its end succeeds with `Ok(nil)` (DEC-017's lowering
     /// of a bare `return`).
     OkNil,
 }

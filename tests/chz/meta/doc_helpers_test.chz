@@ -78,7 +78,7 @@ test fn variant_renders_a_bullet_with_its_payload_and_doc() {
 }
 
 test fn member_renders_a_signature_without_its_body() {
-    params := [std.meta.Param("self", ty("None"), span())]
+    params := [std.meta.Param("self", ty("()"), span())]
     documented := std.meta.Member("get", params, ty("int"), [], [], None, span(), "Read it.")
     assert std.doc.member(documented) == "### `fn get(self) -> int`\n\nRead it."
     bare := std.meta.Member("get", params, ty("int"), [], [], None, span())

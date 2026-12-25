@@ -18,14 +18,14 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
 
 | Method | Signature | Notes |
 |--------|-----------|-------|
-| `send` | `send(self, v: T) -> None` | enqueue the value itself (M3.2); the sender MAY keep using it, and its later writes ARE seen by the receiver (one object, Go). On a **bounded** channel a `send` **blocks/parks** while the queue is at capacity (backpressure), resuming once a `recv` frees a slot. On a **rendezvous** channel (`cap == 0`) a `send` blocks until a receiver is already waiting. A blocked sender (rendezvous or full bounded) publishes its value as an OFFER, so a poll can take it, and `send` returns only once a receiver took it; `len()` does not count it |
+| `send` | `send(self, v: T)` | enqueue the value itself (M3.2); the sender MAY keep using it, and its later writes ARE seen by the receiver (one object, Go). On a **bounded** channel a `send` **blocks/parks** while the queue is at capacity (backpressure), resuming once a `recv` frees a slot. On a **rendezvous** channel (`cap == 0`) a `send` blocks until a receiver is already waiting. A blocked sender (rendezvous or full bounded) publishes its value as an OFFER, so a poll can take it, and `send` returns only once a receiver took it; `len()` does not count it |
 | `try_send` | `try_send(self, v: T) -> !TrySendError` | **non-blocking** send: success once the value is queued or taken, `!TrySendError.Closed` on a **closed** channel, `!TrySendError.Full` when a **bounded** channel is full or a **rendezvous** channel has no receiver already waiting. Never blocks/parks |
 | `recv` | `recv(self) -> T!RecvError` | dequeue (FIFO); blocking surface (see below). `?v`, or `!RecvError` on every call once the channel is closed and drained, with no fault (see "Closing a channel") |
 | `try_recv` | `try_recv(self) -> T?` | **non-blocking** poll: `?v` if queued, `None` if empty (or closed), or a value handed over by a parked rendezvous sender — never blocks, never faults, never suspends a fiber. Drain a mailbox without guarding on `len()` |
 | `len`  | `len(self) -> int` | queued count — use to guard a `recv` |
 | `cap`  | `cap(self) -> int` | capacity: `-1` for an unbounded `Channel[T]()`, `0` for a rendezvous `Channel[T](0)`, or the bound passed to `Channel[T](cap)` |
-| `close` | `close(self) -> None` | idempotent; wakes every parked/demoted receiver (see "Closing a channel") |
-| `trip` | `trip(self) -> None where T: bool` | permanent level-trigger latch ([§6c'](#6c-channeltrip--the-manual-level-trigger-latch)) |
+| `close` | `close(self)` | idempotent; wakes every parked/demoted receiver (see "Closing a channel") |
+| `trip` | `trip(self) where T: bool` | permanent level-trigger latch ([§6c'](#6c-channeltrip--the-manual-level-trigger-latch)) |
 
 - **Three shapes: unbounded, rendezvous, bounded.** `Channel[T]()` is an **unbounded FIFO** — `send`
   never blocks. `Channel[T](0)` is a **rendezvous** channel — `send` blocks until a receiver is
@@ -226,7 +226,7 @@ channels. Each Task owns one cap-1 `Channel[T!]` for the job's outcome and a `Sh
 the handle is future-style: every copy, in any task, reads the same outcome.
 
 - `ex.submit(f) -> Task[T]` — queue `f` and get its handle at once; never blocks. The job takes its
-  Task's `cancel.Token`; write `fn(_): …` to ignore it. `Task[None]` is a job with no value. A
+  Task's `cancel.Token`; write `fn(_): …` to ignore it. `Task[()]` is a job with no result. A
   submit on a shut-down (or cancelled) pool returns an already-settled Task, so `submit` never
   faults.
 - `Task.get() -> T!` — block until the outcome lands, then return `?value` or `!e`; idempotent, and
@@ -235,7 +235,7 @@ the handle is future-style: every copy, in any task, reads the same outcome.
   Task's error has no origin. A job fault appears ONLY here: `shutdown()` returns normally, and a
   job fault never cancels a sibling. `get()` does **not** flatten: when `f` itself returns `U!`,
   `get()` is `U!!` — write `t.get()??` or match twice.
-- `Task.cancel() -> None` — a queued job is dropped at once and `get()` is `!TaskCancelled()`
+- `Task.cancel()` — a queued job is dropped at once and `get()` is `!TaskCancelled()`
   (`error()` = `task cancelled`); a running job's token is tripped and the job decides when to
   return; an ended job keeps its value. Never blocks.
 - `Task.done() -> bool` — non-blocking readiness poll; `true` once the job has finished, faulted,
@@ -257,8 +257,8 @@ over `Channel`, `Shared` and `AtomicInt`; the runtime has no broadcast code.
 |---|---|---|
 | `Broadcast[T].new(cap)` | `new(cap: int) -> Broadcast[T]` | Each receiver holds at most `cap` values. A `cap` below 1 faults `Broadcast capacity must be at least 1, got <cap>` |
 | `subscribe` | `subscribe(self) -> Receiver[T]` | A receiver for every value sent after this call, in send order. After `close` it is closed and empty |
-| `send` | `send(self, v: T) -> None` | Does not wait for receivers; it waits only while another `send`, `subscribe` or `close` holds the hub guard. Every receiver gets `v` itself, by handle (M3.3), as from a channel. A full mailbox drops its oldest value. With no receiver the value is dropped. After `close` it faults `send on a closed Broadcast` |
-| `close` | `close(self) -> None` | Idempotent. Every receiver's `for` ends after the values already sent |
+| `send` | `send(self, v: T)` | Does not wait for receivers; it waits only while another `send`, `subscribe` or `close` holds the hub guard. Every receiver gets `v` itself, by handle (M3.3), as from a channel. A full mailbox drops its oldest value. With no receiver the value is dropped. After `close` it faults `send on a closed Broadcast` |
+| `close` | `close(self)` | Idempotent. Every receiver's `for` ends after the values already sent |
 | `Receiver.recv` | `recv(self) -> T!BroadcastError` | Blocks. `?v`, or `!BroadcastError.Lagged(l)` when the broadcast dropped `l.missed` values before the next one. On a closed and drained broadcast it gives `!BroadcastError.Closed` on every call, with no fault (tokio `RecvError::{Closed, Lagged}`). `error()` is `receiving on a closed channel` for `Closed` and the `Lagged` message for `Lagged` |
 | `Receiver.try_recv` | `try_recv(self) -> (T!Lagged)?` | Never blocks. `None` when no value waits, when another task is inside a receive on this receiver, or when the broadcast is closed and drained |
 | `for r in rx` | `r: T!Lagged` | `?v` or `!Lagged(missed)`, until the broadcast is closed and drained. `Receiver[T]` is an `Iterable[T!Lagged]` |

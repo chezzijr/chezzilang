@@ -69,7 +69,7 @@ native struct Child(Eq, Stringable) {
     # write `data` to the child's stdin, returning the byte count (`!e` on a closed/broken pipe)
     native fn write_stdin(self, data: bytes) -> int!
     # close the child's stdin (idempotent); a child reading to EOF then sees it
-    native fn close_stdin(self) -> None!
+    native fn close_stdin(self) -> !
     # up to `n` bytes from stdout (`b""` at EOF; `!e` on an I/O error)
     native fn read_stdout(self, n: int) -> bytes!
     # up to `n` bytes from stderr (`b""` at EOF; `!e` on an I/O error)
@@ -79,14 +79,14 @@ native struct Child(Eq, Stringable) {
     # `wait_child` because `wait` is a language keyword.
     native fn wait_child(self, timeout_ms: int = 0) -> ProcResult!
     # send `SIGKILL` (unix) / terminate the child (other targets); `!e` if the signal fails
-    native fn kill(self) -> None!
+    native fn kill(self) -> !
     # send `s` of `std.signal` to the child, such as `signal.TERM` to ask it to end. A child that has ended is no
     # error, as for `kill`. `!e` if the signal fails.
-    fn signal(self, s: Signal) -> None! {
+    fn signal(self, s: Signal) -> ! {
         return self._signal("{s}")
     }
     # `signal` by the name of the signal
-    native fn _signal(self, name: str) -> None!
+    native fn _signal(self, name: str) -> !
 }
 
 # run `command` through the shell and return its stdout, or `!e` on a non-zero exit

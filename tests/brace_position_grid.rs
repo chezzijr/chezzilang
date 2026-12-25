@@ -108,7 +108,7 @@ const fn owner(name: &'static str, src: &'static str) -> Owner {
 
 const OWNERS: &[Owner] = &[
     owner("fn", "fn f() @B\nf()\n"),
-    owner("fn arrow none", "fn f() -> None @B\nf()\n"),
+    owner("fn arrow unit", "fn f() -> () @B\nf()\n"),
     owner("generic fn", "fn f[T](x: T) @B\nf(1)\n"),
     owner(
         "where fn",
@@ -124,21 +124,21 @@ const OWNERS: &[Owner] = &[
         "protocol default",
         "protocol P {\n    fn m(self) @B\n}\nstruct S(P) {}\nS().m()\n",
     ),
-    owner("closure let", "f := fn() -> None @B\nf()\n"),
+    owner("closure let", "f := fn() -> () @B\nf()\n"),
     owner(
         "closure argument",
-        "fn call(f: fn() -> None) { f() }\ncall(fn() -> None @B)\n",
+        "fn call(f: fn()) { f() }\ncall(fn() -> () @B)\n",
     ),
     owner(
         "closure first argument",
-        "fn call(f: fn() -> None, n: int) { f() }\ncall(fn() -> None @B, 1)\n",
+        "fn call(f: fn(), n: int) { f() }\ncall(fn() -> () @B, 1)\n",
     ),
-    owner("closure in list", "fs := [fn() -> None @B]\nfs[0]()\n"),
+    owner("closure in list", "fs := [fn() -> () @B]\nfs[0]()\n"),
     owner(
         "closure in map",
-        "fs := {\"a\": fn() -> None @B, \"b\": fn() -> None {}}\nfs[\"a\"]()\n",
+        "fs := {\"a\": fn() -> () @B, \"b\": fn() -> () {}}\nfs[\"a\"]()\n",
     ),
-    owner("closure called", "(fn() -> None @B)()\n"),
+    owner("closure called", "(fn() -> () @B)()\n"),
     owner("if", "if true @B\n"),
     owner("elif", "if false {} elif true @B\n"),
     owner("else", "if false {} else @B\n"),
@@ -405,7 +405,7 @@ fn a_block_opens_after_every_header_end() {
     // a return type's last token
     for (ty, value) in [
         ("int", "1"),
-        ("None", ""),
+        ("()", ""),
         ("int?", "?1"),
         ("int!", "?1"),
         ("int!str", "?1"),

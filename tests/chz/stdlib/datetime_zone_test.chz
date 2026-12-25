@@ -11,7 +11,7 @@
 
 import std.datetime as dt
 
-fn expect_ok(r: None!) {
+fn expect_ok(r: !) {
     match r {
         ?_ {}
         !e { assert false, e.error() }
@@ -28,7 +28,7 @@ fn err_text[T](r: T!) -> str {
 # 2026-03-08T06:59:59Z / 07:00:00Z: the last EST second and the first EDT second.
 # 2026-11-01T05:59:59Z / 06:00:00Z: the last EDT second and the first EST second.
 # 2050 is past the last explicit transition (2037-11-01): only the POSIX footer rule can answer.
-fn dst_boundaries() -> None! {
+fn dst_boundaries() -> ! {
     ny := dt.zone("America/New_York")?
     assert ny.offset_at(1772953199) == -18000
     assert ny.offset_at(1772953200) == -14400
@@ -38,7 +38,7 @@ fn dst_boundaries() -> None! {
     assert ny.offset_at(2540289600) == -14400    # 2050-07-01T12:00:00Z, EDT
 }
 
-fn in_zone_is_a_local_view() -> None! {
+fn in_zone_is_a_local_view() -> ! {
     ny := dt.zone("America/New_York")?
     z := dt.from_epoch(1782907200).in_zone(ny)    # 2026-07-01T12:00:00Z
     assert z.dt.hour == 8
@@ -55,7 +55,7 @@ fn in_zone_is_a_local_view() -> None! {
     assert m.in_zone(ny).to_iso8601() == "2026-07-01T08:00:00.789-04:00"
 }
 
-fn utc_round_trip() -> None! {
+fn utc_round_trip() -> ! {
     u := dt.zone("UTC")?
     for e in [0, 1782907200, -1] {
         z := dt.from_epoch(e).in_zone(u)
@@ -67,7 +67,7 @@ fn utc_round_trip() -> None! {
     assert dt.from_epoch(0).in_zone(u).to_iso8601() == "1970-01-01T00:00:00Z"
 }
 
-fn other_zones() -> None! {
+fn other_zones() -> ! {
     syd := dt.zone("Australia/Sydney")?
     assert syd.offset_at(1768478400) == 39600    # 2026-01-15, AEDT (southern summer)
     assert syd.offset_at(1784116800) == 36000    # 2026-07-15, AEST
@@ -81,7 +81,7 @@ fn other_zones() -> None! {
 
 # A pre-1900 local-mean-time offset is not a whole number of minutes: Monrovia was -2670 s
 # (-00:44:30). The rendered offset must keep the seconds or it names a different instant.
-fn sub_minute_offsets() -> None! {
+fn sub_minute_offsets() -> ! {
     mon := dt.zone("Africa/Monrovia")?
     z := dt.from_epoch(13089600).in_zone(mon)    # 1970-06-01T12:00:00Z
     assert z.offset == -2670
@@ -89,14 +89,14 @@ fn sub_minute_offsets() -> None! {
     assert z.strftime("%z") == "-004430"
 }
 
-fn name_errors() -> None! {
+fn name_errors() -> ! {
     assert err_text(dt.zone("No/Such_Zone")) != "returned Ok"
     assert err_text(dt.zone("")) != "returned Ok"
     assert err_text(dt.zone("/etc/passwd")) != "returned Ok"
     assert err_text(dt.zone("America/../../etc/passwd")) != "returned Ok"
 }
 
-fn format_round_trip() -> None! {
+fn format_round_trip() -> ! {
     d := dt.DateTime(2026, 7, 1, 12, 34, 56, 3)    # 2026-07-01 is a Wednesday (weekday 3)
     assert d.strftime("%Y-%m-%d %H:%M:%S") == "2026-07-01 12:34:56"
     assert d.strftime("%a %A %b %B") == "Wed Wednesday Jul July"
@@ -113,7 +113,7 @@ fn format_round_trip() -> None! {
     assert dt.strptime("2024-366", "%Y-%j")?.weekday == 2
 }
 
-fn parse_errors() -> None! {
+fn parse_errors() -> ! {
     assert err_text(dt.strptime("2026-13-01", "%Y-%m-%d")) != "returned Ok"
     assert err_text(dt.strptime("2026-02-30", "%Y-%m-%d")) != "returned Ok"
     assert err_text(dt.strptime("2026-07-01x", "%Y-%m-%d")) != "returned Ok"
@@ -124,7 +124,7 @@ fn parse_errors() -> None! {
 
 # A caller-built DateTime can carry an out-of-range month/weekday; the name directives fault WITH the
 # value (never a silent wrap or a bare index error).
-fn out_of_range_month() -> None {
+fn out_of_range_month() {
     r := recover: dt.DateTime(2026, 0, 1, 0, 0, 0, 4).strftime("%b")
     match r {
         ?_ { assert false, "month 0 must fault" }
@@ -132,7 +132,7 @@ fn out_of_range_month() -> None {
     }
 }
 
-fn out_of_range_weekday() -> None {
+fn out_of_range_weekday() {
     r := recover: dt.DateTime(2026, 7, 1, 0, 0, 0, 9).strftime("%a")
     match r {
         ?_ { assert false, "weekday 9 must fault" }

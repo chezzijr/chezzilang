@@ -1,7 +1,7 @@
 # No implicit success-coercion: a success value at a declared `T?`/`T!E` return sink is written `?v`
 # (a plain value never wraps on its own). These pin the VALUE each written form gives at a return,
 # an inline body, a closure body and the branches of an if/match value; a bare `return` in a
-# `None!E` function is its success. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
+# `!E` function is its success. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 fn opt() -> int? {
     return ?1
 }
@@ -10,7 +10,7 @@ fn res() -> int! {
     return ?1
 }
 
-fn resnil() -> None!str {
+fn resnil() -> !str {
     return
 }
 

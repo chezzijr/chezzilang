@@ -98,10 +98,8 @@ impl MnSched {
         match outcome {
             // A daemon that returned has nothing left to report, so it keeps no slot. Any other
             // end stays for the reader of the fault, the exit or the cancel.
-            TaskOutcome::Done(done)
-                if self.daemon_core().is_some() && c.is_daemon_slot(scope_id) =>
-            {
-                c.free_daemon_slot(task_index, scope_id, done, charge);
+            TaskOutcome::Done(_) if self.daemon_core().is_some() && c.is_daemon_slot(scope_id) => {
+                c.free_daemon_slot(task_index, scope_id, charge);
             }
             kept @ (TaskOutcome::Done(_)
             | TaskOutcome::Cancelled { .. }
@@ -151,6 +149,13 @@ impl MnSched {
     /// The daemon group this sched serves. `None` on a nursery's sched.
     fn daemon_core(&self) -> Option<Arc<DaemonCore>> {
         self.detached.as_ref().and_then(std::sync::Weak::upgrade)
+    }
+
+    /// Take what the group's daemons printed so far. Empty on a nursery's sched.
+    pub(super) fn take_daemon_prints(&self) -> WorkerResult {
+        self.daemon_core().map_or_else(WorkerResult::default, |d| {
+            std::mem::take(&mut *d.streams.lock().unwrap_or_else(|e| e.into_inner())).kept
+        })
     }
 
     /// TICKET-270 — THE publisher of the task ends that halt the run: a daemon's fault (Go: a
@@ -484,12 +489,9 @@ impl MnSched {
         self.hold_exit_output(slots.iter().flatten());
         // The free indices named the slots just taken.
         c.free_slots.clear();
-        if !c.ended_out.is_empty() || !c.ended_err.is_empty() {
-            let ended = WorkerResult {
-                out: std::mem::take(&mut c.ended_out),
-                stderr: std::mem::take(&mut c.ended_err),
-            };
-            slots.insert(0, Some(TaskOutcome::Done(ended)));
+        let printed = self.take_daemon_prints();
+        if !printed.out.is_empty() || !printed.stderr.is_empty() {
+            slots.insert(0, Some(TaskOutcome::Done(printed)));
         }
         slots
     }

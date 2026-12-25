@@ -13,6 +13,7 @@ fn comp_all(src: &str, line: u32, ch: u32) -> Vec<Completion> {
         line,
         ch,
     )
+    .items
 }
 
 fn comp_labels(items: &[Completion]) -> Vec<&str> {
@@ -57,7 +58,7 @@ fn completion_import_lists_project_modules() {
     std::fs::write(dir.join("lib.chz"), "").unwrap();
     std::fs::create_dir_all(dir.join("core")).unwrap();
     std::fs::write(dir.join("core").join("db.chz"), "").unwrap();
-    let items = completions(&main, "import \n", 0, 7);
+    let items = completions(&main, "import \n", 0, 7).items;
     let names = comp_labels(&items);
     assert!(names.contains(&"lib"), "got: {names:?}");
     assert!(names.contains(&"core.db"), "got: {names:?}");
@@ -242,7 +243,7 @@ fn completion_import_lists_only_direct_dependencies() {
     let main = app.join("main.chz");
     std::fs::write(&main, "").unwrap();
 
-    let items = completions(&main, "import \n", 0, 7);
+    let items = completions(&main, "import \n", 0, 7).items;
     let names = comp_labels(&items);
     assert!(names.contains(&"lib"), "got: {names:?}");
     assert!(names.contains(&"hello.hello"), "got: {names:?}");
@@ -390,6 +391,7 @@ fn completion_names_by_position() {
         ("^struct Q(Dr|", "Draw", "Dot"),
         ("^struct Q(|) {\n    z: int\n}", "Error", "Iterator"),
         ("    a: |", "int", "return"),
+        ("    a: |", "fn", "None"),
         ("^fn g[Tee](a: Te|", "Tee", ""),
         // Call labels.
         (
@@ -518,6 +520,7 @@ fn accept(path: &Path, src: &str, label: &str, module: Option<&str>) -> Option<S
     let line = src[..at].matches('\n').count();
     let line_start = src[..at].rfind('\n').map_or(0, |n| n + 1);
     let item = completions(path, &src, line as u32, (at - line_start) as u32)
+        .items
         .into_iter()
         .find(|c| c.label == label && c.module.as_deref() == module)?;
     let (start, end) = match item.replace {
@@ -721,9 +724,9 @@ fn completion_auto_import() {
     }
     save("late.chz", "fn late_name() {}\n");
     assert!(offered("late_name", "late") && offered("fresh_name", "util"));
-    let odd = completions(&main, "a := odd_one\n", 0, 12);
+    let odd = completions(&main, "a := odd_one\n", 0, 12).items;
     assert!(odd.is_empty(), "{odd:?}");
-    let paths = completions(&main, "import \n", 0, 7);
+    let paths = completions(&main, "import \n", 0, 7).items;
     let paths = comp_labels(&paths);
     for bad in ["my-tool", "01_intro", "match", "std"] {
         assert!(!paths.contains(&bad), "{bad} is no import path");
@@ -963,7 +966,7 @@ fn completion_below_an_unfinished_line() {
 fn completion_through_another_modules_import() {
     let dir = reexport_dir("reexport_complete");
     let main = dir.join("main.chz");
-    let hits = completions(&main, "import front\nfront.\n", 1, 6);
+    let hits = completions(&main, "import front\nfront.\n", 1, 6).items;
     let mut labels = comp_labels(&hits);
     labels.sort_unstable();
     assert_eq!(labels, ["Box", "K", "foo", "other"]);

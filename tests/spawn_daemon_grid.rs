@@ -754,7 +754,7 @@ fn a_finished_daemon_is_not_charged_to_the_heap_cap() {
 }
 
 /// What a finished daemon printed outlives its slot: the next daemon reuses the slot, and a test's
-/// captured output still holds every line, in the order the daemons ended.
+/// captured output still holds every line, in print order.
 #[test]
 fn a_reused_slot_keeps_the_output_of_the_daemon_before_it() {
     const SRC: &str = "fn say(i: int, done: Channel[int]) {\n    print(\"line {i}\")\n    done.send(1)\n}\n\ntest fn a_prints() {\n    done := Channel[int](1)\n    for i in 0..3 {\n        spawn say(i, done)\n        _ := done.recv()\n    }\n    assert false, \"show\"\n}\n";
@@ -765,6 +765,109 @@ fn a_reused_slot_keeps_the_output_of_the_daemon_before_it() {
             "{threads}: code={:?}\n{}{}",
             got.code,
             got.out,
+            got.err,
+        );
+    }
+}
+
+/// A print that ran before a test ended is in that test's output, whatever became of the task that
+/// made it: every task below is still alive then. A reader that waits for the task's end drops it.
+#[test]
+fn a_live_tasks_print_is_in_the_tests_output() {
+    const HEAD: &str = "import std.os\ndone := Channel[int]()\nnever := Channel[int]()\nfn work(s: str) {\n    print(s)\n    done.send(1)\n    _ := never.recv()\n}\nfn nested() {\n    parallel {\n        spawn work(\"nested\")\n    }\n}\n";
+    let cases = [
+        (
+            "direct",
+            "test fn a() {\n    spawn work(\"direct\")\n    _ := done.recv()\n    assert false, \"show\"\n}\n",
+        ),
+        (
+            "nested",
+            "test fn a() {\n    spawn nested()\n    _ := done.recv()\n    assert false, \"show\"\n}\n",
+        ),
+        (
+            "exit",
+            "test fn a() {\n    spawn work(\"exit\")\n    _ := done.recv()\n    os.exit(3)\n}\n",
+        ),
+        (
+            "top",
+            "spawn work(\"top\")\n_ := done.recv()\ntest fn a() {\n    assert false, \"show\"\n}\n",
+        ),
+        (
+            "file",
+            "go := Channel[int]()\nfn serve() {\n    _ := go.recv()\n    work(\"file\")\n}\nspawn serve()\ntest fn a() {\n    go.send(1)\n    _ := done.recv()\n    assert false, \"show\"\n}\n",
+        ),
+    ];
+    let mut red = Vec::new();
+    for (line, body) in cases {
+        for threads in ["t1", "t2", "tdefault"] {
+            let src = format!("{HEAD}{body}");
+            let got = exec(&["test", "--show-output"], "live_test.chz", &src, threads);
+            if got.out.lines().filter(|l| l.trim() == line).count() != 1 {
+                red.push(format!("{line} {threads}: {}{}", got.out, got.err));
+            }
+        }
+    }
+    assert!(red.is_empty(), "{}", red.join("\n"));
+}
+
+/// `--max-heap` counts what a daemon printed while it still runs: nothing takes that output before the
+/// group ends. The tasks of a `parallel` in a daemon print into the same buffer.
+#[test]
+fn a_live_daemons_output_trips_the_heap_cap() {
+    let mut red = Vec::new();
+    for call in ["flood()", "parallel {\n        spawn flood()\n    }"] {
+        let src = format!(
+            "line := \"x\".repeat(100000)\nfn flood() {{\n    for _ in 0..200 {{\n        print(line)\n    }}\n    print(\"PAST THE CAP\")\n}}\nfn run(done: Channel[int]) {{\n    {call}\n    done.send(1)\n}}\ntest fn a() {{\n    done := Channel[int]()\n    spawn run(done)\n    _ := done.recv()\n}}\n"
+        );
+        for threads in ["t1", "t2", "tdefault"] {
+            let args = ["test", "--show-output", "--max-heap=8000000"];
+            let got = exec(&args, "cap_test.chz", &src, threads);
+            if !got.out.contains("exceeded --max-heap") || got.out.contains("PAST THE CAP") {
+                let end = got.out.len().saturating_sub(300);
+                red.push(format!(
+                    "{call} {threads}: {:?} {}",
+                    got.code,
+                    &got.out[end..]
+                ));
+            }
+        }
+    }
+    assert!(red.is_empty(), "{}", red.join("\n"));
+}
+
+/// What a file daemon printed during a suite hook is on that hook's row, also when the hook fails.
+#[test]
+fn a_hooks_daemon_prints_on_the_hooks_row() {
+    const SRC: &str = "done := Channel[int]()\nnever := Channel[int]()\nfn work(s: str) {\n    print(s)\n    done.send(1)\n    _ := never.recv()\n}\nstruct S {\n    fn HOOK(self) {\n        spawn work(\"from daemon\")\n        _ := done.recv()\n        assert false, \"hook\"\n    }\n    test fn a(self) {\n    }\n}\nstruct T {\n    test fn b(self) {\n        assert false, \"later\"\n    }\n}\n";
+    let mut red = Vec::new();
+    for hook in ["before_all", "after_all"] {
+        for threads in ["t1", "t2", "tdefault"] {
+            let src = SRC.replace("HOOK", hook);
+            let got = exec(&["test", "--show-output"], "hook_test.chz", &src, threads);
+            let (line, later) = (got.out.find("from daemon"), got.out.find("T::b"));
+            if line.is_none() || later.is_none() || line > later {
+                red.push(format!("{hook} {threads}: {}{}", got.out, got.err));
+            }
+        }
+    }
+    assert!(red.is_empty(), "{}", red.join("\n"));
+}
+
+/// The `--max-heap` abort of one daemon's prints stops its siblings, and their `defer`s still print
+/// everything, also while `after_each` runs.
+#[test]
+fn a_flooded_groups_defers_print_to_the_end() {
+    const SRC: &str = "gate := Channel[int](1)\nline := \"x\".repeat(100000)\nfn flood() {\n    for _ in 0..200 {\n        print(line)\n    }\n}\nfn cleanup() {\n    _ := gate.recv()\n    print(\"closing\")\n    print(\"closed\")\n}\nfn parked(ready: Channel[int], never: Channel[int]) {\n    defer cleanup()\n    ready.send(1)\n    _ := never.recv()\n}\nstruct S {\n    fn after_each(self) {\n        gate.send(1)\n    }\n    test fn a(self) {\n        ready := Channel[int]()\n        never := Channel[int]()\n        spawn parked(ready, never)\n        _ := ready.recv()\n        spawn flood()\n        _ := never.recv()\n    }\n}\n";
+    for threads in ["t1", "t2", "tdefault"] {
+        let args = ["test", "--show-output", "--max-heap=8000000"];
+        let got = exec(&args, "defer_test.chz", SRC, threads);
+        let seen = |want: &str| got.out.lines().any(|l| l.trim() == want);
+        assert!(
+            got.out.contains("exceeded --max-heap") && seen("closing") && seen("closed"),
+            "{threads}: code={:?} closing={} closed={} {}",
+            got.code,
+            seen("closing"),
+            seen("closed"),
             got.err,
         );
     }
