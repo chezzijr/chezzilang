@@ -480,6 +480,11 @@ impl Checker {
                 if let Type::Qualified { module, name, .. } = ty {
                     self.qualified_type_module(module, name, span);
                 }
+                // An importer reads the body already resolved, so a misplaced `never` is reported
+                // here, at the declaration.
+                if super::tyvar::misplaces_never(&self.resolve_ty_ro(ty)) {
+                    self.error(span, super::sig::NEVER_IS_A_RETURN);
+                }
                 // Editor hover (decl-site): record the ALIASED type at the alias-name token. Gated
                 // strictly on the probe so the extra `resolve_type` never runs in normal checking; on
                 // an invalid alias it may add a duplicate error, but the hover path never reads the

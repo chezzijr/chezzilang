@@ -1099,6 +1099,7 @@ impl Checker {
                     | other @ Ty::Float
                     | other @ Ty::Bool
                     | other @ Ty::Nil
+                    | other @ Ty::Never
                     | other @ Ty::Func { .. }
                     | other @ Ty::Tuple(_)
                     | other @ Ty::Struct(..)

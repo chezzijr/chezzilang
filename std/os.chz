@@ -12,9 +12,6 @@
 #
 # Every declaration is BODY-LESS: the implementations stay native (name-keyed in `src/native/os.rs`,
 # dispatched via `native_members("std.os")`). The backends compile NOTHING for a `native fn`.
-#
-# `exit(code)` never returns, but the checker does not know it (Go `os.Exit`): write `panic(...)`
-# after the call when a value is required.
 
 import std.path
 
@@ -36,8 +33,8 @@ native fn uid() -> int
 native fn gid() -> int
 # the login name of the current user (`None` when the lookup fails)
 native fn username() -> str?
-# halt the program with `code` as the exit status (does not run `defer`s)
-native fn exit(code: int)
+# halt the program with `code` as the exit status (does not run `defer`s); the call leaves its block
+native fn exit(code: int) -> never
 
 # W7-8 — the INTERNAL byte seam (raw OS `bytes` in/out); see std/fs.chz for the convention.
 native fn _getcwd() -> bytes!

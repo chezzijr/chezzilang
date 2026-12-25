@@ -329,7 +329,7 @@
 # rejects it in a user module) and TOP-LEVEL-only. The body is bound natively (name-keyed dispatch);
 # the front-end reads only the signature. `native fn` is a first-class function intrinsic; `native
 # ctor` a non-first-class scalar/type constructor. `ctor` is a plain IDENT (not a keyword). An
-# UNANNOTATED param = dynamic ("accepts anything"); a missing `-> ret` = native-controlled/never.
+# UNANNOTATED param = dynamic ("accepts anything"); a missing `-> ret` = `()`.
 # The universe builtins ord/chr/panic/int/float/str/bytes/bytearray are declared this way in
 # std/prelude.chz. (`ctor` shows as IDENT below; the checker enforces the exact spelling.)
 <nativeDecl>  ::= "NATIVE" <nativeHead> "IDENT" "LPAREN" "RPAREN" "NEWLINE"

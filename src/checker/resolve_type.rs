@@ -280,6 +280,10 @@ impl Checker {
                 let resolved = match arm {
                     NamedArm::Scalar(_, t) | NamedArm::SelfTy(t) => t,
                     NamedArm::Param => Ty::Param(n.clone()),
+                    NamedArm::Builtin(BuiltinType::Never, _) if !pos.never_ok() => {
+                        self.error(span, super::sig::NEVER_IS_A_RETURN);
+                        Ty::Unknown
+                    }
                     NamedArm::Builtin(b, t) => self.builtin_gate(b, t, span),
                     // A bare generic box (`Shared`, `RwShared`, `Atomic`) written without its type
                     // argument.
@@ -461,7 +465,8 @@ impl Checker {
                             | BuiltinType::Child
                             | BuiltinType::Ptr
                             | BuiltinType::OwnedStr
-                            | BuiltinType::AtomicInt => {}
+                            | BuiltinType::AtomicInt
+                            | BuiltinType::Never => {}
                         }
                         b.applied_ty(resolved)
                             .expect("generic_arm checked the argument count")

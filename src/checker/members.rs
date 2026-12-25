@@ -207,7 +207,7 @@ impl Checker {
             }
             Ty::Param(tname) => return self.members_of_type_param(tname, true),
             // No member table: a tuple has no names, and a closure has no declared members to offer.
-            Ty::Func { .. } | Ty::Tuple(_) | Ty::Nil | Ty::Unknown | Ty::Var(_) => {}
+            Ty::Func { .. } | Ty::Tuple(_) | Ty::Nil | Ty::Never | Ty::Unknown | Ty::Var(_) => {}
         }
         // `value.static_method()` is a type error.
         out.retain(|m| m.kind != MemberKind::Static);

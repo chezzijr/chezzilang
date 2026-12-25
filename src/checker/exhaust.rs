@@ -77,6 +77,7 @@ fn dom_of_ty(chk: &Checker, ty: &Ty) -> Dom {
         | Ty::Str
         | Ty::Bytes
         | Ty::ByteArray
+        | Ty::Never
         | Ty::List(_)
         | Ty::Map(..)
         | Ty::Set(_)

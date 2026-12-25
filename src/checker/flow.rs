@@ -2,12 +2,11 @@
 //! `break` leaves it?". Every consumer derives from [`stmt`] / [`block`]:
 //!
 //! 1. missing-return (`check_fn_body_inner`: an annotated non-nil fn whose body falls through),
-//! 2. the inline `recover: expr` tail (`infer_recover`: a body that cannot fall through is bottom-typed),
-//! 3. inline-body inference (`infer_inline_fn_ret`, via [`super::Checker::call_diverges`]),
-//! 4. the `else` guard's must-leave check (`infer_else_guard`).
+//! 2. inline-body inference (`infer_inline_fn_ret`, via [`super::Checker::call_diverges`]),
+//! 3. the `else` guard's must-leave check (`infer_else_guard`).
 //!
 //! The walker's one non-AST input is the divergence oracle: whether an expression statement is a
-//! call whose RESOLVED callee never returns ([`super::Checker::call_diverges`]). It never tests a
+//! call whose declared return type is `never` ([`super::Checker::call_diverges`]). It never tests a
 //! name, so a user fn, method, local or parameter named `exit`/`panic` returns normally.
 //!
 //! `wait` falls through only if an arm or its `else` does: a `wait` without `else` runs exactly one

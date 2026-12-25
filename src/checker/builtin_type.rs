@@ -29,10 +29,11 @@ pub(crate) enum BuiltinType {
     RwShared,
     Atomic,
     AtomicInt,
+    Never,
 }
 
 impl BuiltinType {
-    pub(crate) const ALL: [BuiltinType; 24] = [
+    pub(crate) const ALL: [BuiltinType; 25] = [
         BuiltinType::Int,
         BuiltinType::Float,
         BuiltinType::Bool,
@@ -57,6 +58,7 @@ impl BuiltinType {
         BuiltinType::RwShared,
         BuiltinType::Atomic,
         BuiltinType::AtomicInt,
+        BuiltinType::Never,
     ];
 
     pub(crate) const fn name(self) -> &'static str {
@@ -85,6 +87,7 @@ impl BuiltinType {
             BuiltinType::RwShared => "RwShared",
             BuiltinType::Atomic => "Atomic",
             BuiltinType::AtomicInt => "AtomicInt",
+            BuiltinType::Never => "never",
         }
     }
 
@@ -118,6 +121,7 @@ impl BuiltinType {
             Ty::Reader => BuiltinType::Reader,
             Ty::Child => BuiltinType::Child,
             Ty::Ptr => BuiltinType::Ptr,
+            Ty::Never => BuiltinType::Never,
             Ty::Nil
             | Ty::Func { .. }
             | Ty::Tuple(_)
@@ -167,7 +171,8 @@ impl BuiltinType {
             | BuiltinType::Shared
             | BuiltinType::RwShared
             | BuiltinType::Atomic
-            | BuiltinType::AtomicInt => None,
+            | BuiltinType::AtomicInt
+            | BuiltinType::Never => None,
         }
     }
 
@@ -182,6 +187,7 @@ impl BuiltinType {
             BuiltinType::Child => Some(Ty::Child),
             BuiltinType::Ptr => Some(Ty::Ptr),
             BuiltinType::AtomicInt => Some(Ty::AtomicInt),
+            BuiltinType::Never => Some(Ty::Never),
             BuiltinType::OwnedStr => Some(Ty::Str),
             BuiltinType::Int
             | BuiltinType::Float
@@ -232,7 +238,8 @@ impl BuiltinType {
             | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
-            | BuiltinType::AtomicInt => None,
+            | BuiltinType::AtomicInt
+            | BuiltinType::Never => None,
         }
     }
 
@@ -261,7 +268,8 @@ impl BuiltinType {
             | BuiltinType::Set
             | BuiltinType::Map
             | BuiltinType::Channel
-            | BuiltinType::Range => None,
+            | BuiltinType::Range
+            | BuiltinType::Never => None,
             BuiltinType::Iterator => super::graph_pass::std_protocol_owner(self.name()),
             BuiltinType::Socket | BuiltinType::Udp | BuiltinType::Listener => Some("std.net"),
             BuiltinType::Writer | BuiltinType::Reader => Some("std.io"),

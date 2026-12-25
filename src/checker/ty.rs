@@ -316,6 +316,10 @@ pub enum Ty {
     /// like `list`). A task gets it by handle (like `list`, M3.4).
     ByteArray,
     Nil,
+    /// The return of a fn that never returns (Rust `!`). Legal only as a whole return type
+    /// (`TypePos::never_ok`), so it lives in signatures and fn types; no expression has it, because
+    /// [`Checker::infer`] turns it into `Unknown`, which fits every slot.
+    Never,
     List(Box<Ty>),
     /// `map[K, V]` — insertion-ordered hash map. `K` is any `Hashable` type (int/str/bool or a
     /// struct implementing `hash(self) -> int`).
@@ -491,6 +495,7 @@ impl Ty {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -547,6 +552,7 @@ impl Ty {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -597,6 +603,7 @@ impl Ty {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -641,6 +648,7 @@ impl Ty {
             | other @ Ty::Bytes
             | other @ Ty::ByteArray
             | other @ Ty::Nil
+            | other @ Ty::Never
             | other @ Ty::List(_)
             | other @ Ty::Map(..)
             | other @ Ty::Set(_)
@@ -696,8 +704,8 @@ impl Ty {
                 Ty::Map(k, v) | Ty::Result(k, v) => open(k) || open(v),
                 Ty::Struct(_, a) | Ty::Enum(_, a) | Ty::Protocol(_, a) => a.iter().any(open),
                 Ty::Tuple(ts) => ts.iter().any(open),
-                // A return of `Unknown` is bottom, a fn that never returns (`panic`), not a hole:
-                // no annotation spells it, and the value `p := panic` is legal.
+                // A return of `Unknown` is not a hole: a closure built in an untyped one has it, and
+                // `g := b.read(fn(s): fn(): s.push(9))` is legal.
                 Ty::Func { params, ret, .. } => {
                     params.iter().any(open) || (!ret.is_unknown() && open(ret))
                 }
@@ -708,6 +716,7 @@ impl Ty {
                 | Ty::Bytes
                 | Ty::ByteArray
                 | Ty::Nil
+                | Ty::Never
                 | Ty::Param(_)
                 | Ty::AtomicInt
                 | Ty::Socket
@@ -753,6 +762,7 @@ impl Ty {
                 | Ty::Bytes
                 | Ty::ByteArray
                 | Ty::Nil
+                | Ty::Never
                 | Ty::Param(_)
                 | Ty::AtomicInt
                 | Ty::Socket
@@ -786,6 +796,7 @@ impl Ty {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -864,6 +875,8 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
     use Ty::*;
     match (expected, actual) {
         (Unknown, _) | (_, Unknown) => true,
+        // A fn that never returns stands in for one that returns anything, and not the reverse.
+        (_, Never) => true,
         // A pure caller has no var store, so it declines on a var other than the same one.
         (Var(a), Var(b)) => a == b,
         // A C width is a tag on its scalar (TICKET-218): compatibility ignores it, nested too.
@@ -992,6 +1005,7 @@ impl fmt::Display for Operand<'_> {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -1150,6 +1164,7 @@ impl Ty {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::Param(_)
             | Ty::AtomicInt
             | Ty::Socket
@@ -1209,6 +1224,7 @@ impl Ty {
             Ty::Bytes => write!(f, "bytes"),
             Ty::ByteArray => write!(f, "bytearray"),
             Ty::Nil => write!(f, "{}", crate::lexer::UNIT),
+            Ty::Never => write!(f, "never"),
             Ty::List(t) => write!(f, "List[{}]", Named(t, names, show_labels)),
             Ty::Map(k, v) => write!(
                 f,

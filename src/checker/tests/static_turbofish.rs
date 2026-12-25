@@ -1099,7 +1099,7 @@ fn prelude_table_is_single_source_of_truth() {
     let hist: &[(&str, Vec<Ty>, Ty)] = &[
         ("ord", vec![Ty::Str], Ty::Int),
         ("chr", vec![Ty::Int], Ty::Str),
-        ("panic", vec![Ty::Str], Ty::Unknown),
+        ("panic", vec![Ty::Str], Ty::Never),
         ("int", vec![], Ty::Int),
         ("float", vec![], Ty::Float),
         ("str", vec![], Ty::Str),

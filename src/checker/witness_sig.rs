@@ -145,7 +145,8 @@ impl Checker {
             | BuiltinType::Set
             | BuiltinType::Map
             | BuiltinType::Channel
-            | BuiltinType::Range => None,
+            | BuiltinType::Range
+            | BuiltinType::Never => None,
         }
     }
 
@@ -569,6 +570,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::Param(_)
             | Ty::AtomicInt
             | Ty::Socket

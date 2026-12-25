@@ -270,7 +270,7 @@ match r {
 `print(1 + recover: 1)`. Its body is one expression that extends to the right like a lambda body
 (`recover: a + b` recovers `a + b`); use parentheses to end it earlier (`(recover: a) + b`). For an
 assignment, an `assert` or a `return`, use the block form. A body that diverges
-(`recover: panic(…)`) is bottom-typed.
+(`recover: panic(…)`) fits any success type.
 
 **The block form has no tail value.** Its type is `!` (short for `()!`). The last statement is an ordinary
 statement (`x / 2` there is discarded). To get a value out, assign inside the block (`v := 0`, then
@@ -301,9 +301,9 @@ inside a recover block: a recover block produces a value and cannot leave to the
 **`panic(msg: str)` raises the same recoverable fault from your code.** It unwinds and returns no value
 (it is not `return !e`). The nearest `recover` catches it as `!e` with `e.error() == msg`;
 uncaught, it ends the program with that message and a non-zero exit code. `defer`s run during the
-unwind; if a `defer` panics during the unwind, the newer panic replaces the old one. `panic` is
-bottom-typed: it fits any position (a statement, the tail of a branch with no `return`, or
-`x := if ok: v else: panic("no")`, which takes `v`'s type).
+unwind; if a `defer` panics during the unwind, the newer panic replaces the old one. `panic` is declared
+[`-> never`](03-operators-and-functions.md#5-functions), so it fits any position (a statement, the tail of
+a branch with no `return`, or `x := if ok: v else: panic("no")`, which takes `v`'s type).
 
 ```chezzi
 r := recover {
@@ -454,9 +454,9 @@ fn handle(conn: Conn) {
 
 **`else` = handle and leave.** `v := f() else e { … }` binds `v` on success. On failure the block
 runs with the error bound to `e` (`else _` binds nothing, like `else`) and MUST leave: `return`
-(including `return !e`), `break`, `continue`, `panic(...)`, or an `if` / `match` whose every branch
-leaves. `os.exit(n)` is an ordinary call to the checker (Go's `os.Exit`): write `panic("unreachable")`
-after it. The block never produces a value; use `??` for a default and `match` for a computed value.
+(including `return !e`), `break`, `continue`, a call of a `-> never` fn (`panic(...)`, `os.exit(n)`), or
+an `if` / `match` whose every branch leaves. The block never produces a value; use `??` for a
+default and `match` for a computed value.
 
 ```chezzi
 fn load(path: str) -> Config!str {

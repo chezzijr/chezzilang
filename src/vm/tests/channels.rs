@@ -98,7 +98,7 @@ fn bounded_channel_try_send_full_gives_full() {
                print(c.try_send(3))\n\
                print(c.recv())\n";
     let out = run(src);
-    assert_eq!(out, "None\n!Full\n1\nNone\n3\n");
+    assert_eq!(out, "()\n!Full\n1\n()\n3\n");
 }
 
 /// A `send` on a FULL bounded channel with NO possible consumer (top level, no nursery) is a

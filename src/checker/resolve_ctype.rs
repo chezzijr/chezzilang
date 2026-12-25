@@ -31,7 +31,8 @@ fn builtin_ctype(b: BuiltinType) -> Option<CType> {
         | BuiltinType::Listener
         | BuiltinType::Writer
         | BuiltinType::Reader
-        | BuiltinType::Child => None,
+        | BuiltinType::Child
+        | BuiltinType::Never => None,
     }
 }
 

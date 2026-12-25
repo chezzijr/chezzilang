@@ -1013,38 +1013,33 @@ fn non_void_fn_termination_no_false_positive() {
 }
 
 #[test]
-fn non_void_fn_ending_in_os_exit_falls_off() {
-    // TICKET-263 (owner, 2026-10-18; Go `os.Exit` is an ordinary call): the checker does not know
-    // `os.exit` never returns, so the fn falls off the end and the error says to write `panic(...)`.
-    entry_rejects(
-        "import std.os\nfn a() -> int {\n    os.exit(1)\n}\nfn main() {\n    print(a())\n}\nmain()\n",
-        "if a call above never returns, write `panic(...)` after it",
-    );
+fn non_void_fn_ending_in_os_exit_leaves() {
+    // TICKET-266 (Rust `std::process::exit`): `os.exit` is declared `-> never`.
     entry_ok(
-        "import std.os\nfn a() -> int {\n    os.exit(1)\n    panic(\"unreachable\")\n}\nfn main() {\n    print(a())\n}\nmain()\n",
+        "import std.os\nfn a() -> int {\n    os.exit(1)\n}\nfn main() {\n    print(a())\n}\nmain()\n",
     );
 }
 
 #[test]
-fn a_fall_off_after_a_call_hints_panic() {
-    // TICKET-263 part 4: a user fn that only panics is an ordinary call (Go has no never type).
+fn a_fall_off_after_a_call_hints_never() {
+    // TICKET-266: a fn that only panics returns to the checker until its declaration says `-> never`.
     // The hint appears only when the last statement is a call.
     let die = "fn die(m: str) {\n    panic(m)\n}\n";
     rejects(
         &format!(
             "{die}fn f(x: int) -> int {{\n    if x > 0 {{\n        return x\n    }}\n    die(\"no\")\n}}\nprint(f(1))\n"
         ),
-        "if a call above never returns, write `panic(...)` after it",
+        "if the call above never returns, declare its fn `-> never`",
     );
     let errs = check_src(&format!(
         "{die}fn f(x: int) -> int {{\n    if x > 0 {{\n        return x\n    }}\n    if x < 0 {{\n        print(x)\n    }}\n}}\nprint(f(1))\n"
     ));
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].message.contains("fall off the end"), "{errs:?}");
-    assert!(!errs[0].message.contains("write `panic(...)`"), "{errs:?}");
-    ok(&format!(
-        "{die}fn f(x: int) -> int {{\n    if x > 0 {{\n        return x\n    }}\n    die(\"no\")\n    panic(\"unreachable\")\n}}\nprint(f(1))\n"
-    ));
+    assert!(!errs[0].message.contains("declare its fn"), "{errs:?}");
+    ok(
+        "fn die(m: str) -> never {\n    panic(m)\n}\nfn f(x: int) -> int {\n    if x > 0 {\n        return x\n    }\n    die(\"no\")\n}\nprint(f(1))\n",
+    );
 }
 
 #[test]
@@ -1219,35 +1214,276 @@ fn a_mixed_type_link_in_a_chain_is_rejected() {
 }
 
 #[test]
-fn an_else_block_ending_in_os_exit_must_still_leave() {
-    // TICKET-263: `os.exit` is an ordinary call, so an `else` block that ends in it does not leave
-    // (the pre-change binary accepted it). `panic(...)` after it leaves.
+fn an_else_block_ending_in_os_exit_leaves() {
+    // TICKET-266: `os.exit` is declared `-> never`, so an `else` block that ends in it leaves.
     let head = "import std.os\nfn f() -> int!str {\n    return !\"bad\"\n}\n";
-    entry_rejects(
-        &format!("{head}v := f() else e {{\n    print(e)\n    os.exit(5)\n}}\nprint(v)\n"),
-        "else block must leave",
-    );
     entry_ok(&format!(
-        "{head}v := f() else e {{\n    print(e)\n    os.exit(5)\n    panic(\"unreachable\")\n}}\nprint(v)\n"
+        "{head}v := f() else e {{\n    print(e)\n    os.exit(5)\n}}\nprint(v)\n"
     ));
 }
 
 #[test]
-fn os_exit_in_value_position_is_an_ordinary_call() {
-    // TICKET-263 (owner, 2026-10-18; Go `os.Exit`): `os.exit` returns `None` to the checker, so a
-    // `match` arm that calls it is `None`, qualified or imported. `panic` stays bottom (above).
+fn os_exit_in_value_position_is_bottom() {
+    // TICKET-266: a `match` arm that calls `os.exit` takes the type of the other arms, qualified or
+    // imported, as one that calls `panic` does (above).
     for call in ["os.exit(2)", "exit(2)"] {
         let import = if call == "exit(2)" {
             "import exit from std.os"
         } else {
             "import std.os"
         };
+        entry_ok(&format!(
+            "{import}\nfn main() {{\n    r: int!str = !\"boom\"\n    x := match r {{\n        ?v: v\n        !e: {call}\n    }}\n    x_int: int = x\n    print(x_int)\n}}\nmain()\n"
+        ));
+    }
+}
+
+/// TICKET-266 — a call leaves its block when the callee's declared return type is `never`, and it
+/// fits every expected type. One grid: callee form x context; no cell names a builtin.
+#[test]
+fn never_call_leaves_its_block_grid() {
+    // (form, head of the program, parameters of `f`, the call)
+    let forms = [
+        ("os.exit", "import std.os\n", "", "os.exit(3)"),
+        ("imported", "import exit from std.os\n", "", "exit(3)"),
+        (
+            "import alias",
+            "import exit as quit from std.os\n",
+            "",
+            "quit(3)",
+        ),
+        ("panic", "", "", "panic(\"no\")"),
+        (
+            "fn",
+            "fn die(m: str) -> never {\n    panic(m)\n}\n",
+            "",
+            "die(\"no\")",
+        ),
+        (
+            "generic fn",
+            "fn die[T](m: T) -> never {\n    panic(\"{m}\")\n}\n",
+            "",
+            "die(1)",
+        ),
+        (
+            "method",
+            "struct S {\n    fn die(self, m: str) -> never {\n        panic(m)\n    }\n}\n",
+            "s: S, ",
+            "s.die(\"no\")",
+        ),
+        (
+            "static method",
+            "struct S {\n    fn die(m: str) -> never {\n        panic(m)\n    }\n}\n",
+            "",
+            "S.die(\"no\")",
+        ),
+        (
+            "protocol method",
+            "protocol P {\n    fn die(self, m: str) -> never\n}\n",
+            "s: P, ",
+            "s.die(\"no\")",
+        ),
+        (
+            "bound method",
+            "protocol P {\n    fn die(self, m: str) -> never\n}\nstruct S (P) {\n    fn die(self, m: str) -> never {\n        panic(m)\n    }\n}\nfn g[T: P](s: T, x: int) -> int {\n    if x > 0 {\n        return x\n    }\n    s.die(\"no\")\n}\nprint(g(S(), 1))\n",
+            "s: S, ",
+            "s.die(\"no\")",
+        ),
+        ("fn value", "", "d: fn(str) -> never, ", "d(\"no\")"),
+        (
+            "fn field",
+            "struct S {\n    d: fn(str) -> never\n}\n",
+            "s: S, ",
+            "s.d(\"no\")",
+        ),
+        (
+            "closure",
+            "c := fn(m: str) -> never {\n    panic(m)\n}\n",
+            "",
+            "c(\"no\")",
+        ),
+        (
+            "fn alias type",
+            "type D = fn(str) -> never\n",
+            "d: D, ",
+            "d(\"no\")",
+        ),
+    ];
+    // (context, body of `fn f(<params>x: int, o: int?) -> int`, `{C}` is the call)
+    let contexts = [
+        ("else guard", "v := r(x) else {\n{C}\n}\nreturn v"),
+        ("match arm", "match x {\n1 {\nreturn 1\n}\n_: {C}\n}"),
+        ("if and else", "if x > 0 {\nreturn x\n} else {\n{C}\n}"),
+        ("fn end", "if x > 0 {\nreturn x\n}\n{C}"),
+        ("if value", "v := if x > 0: 1 else: {C}\nreturn v"),
+        ("match value", "v := match x {\n1: 1\n_: {C}\n}\nreturn v"),
+        ("?? value", "return o ?? {C}"),
+        ("typed let", "v: int = {C}\nreturn v"),
+        (
+            "inline recover",
+            "v := recover: {C}\nw: int! = v\nreturn w ?? 1",
+        ),
+        (
+            "closure end",
+            "k := fn(y: int) -> int {\nif y > 0 {\nreturn y\n}\n{C}\n}\nreturn k(x)",
+        ),
+        ("never fn end", "fn inner() -> never {\n{C}\n}\ninner()"),
+    ];
+    let mut wrong = Vec::new();
+    for (form, head, params, call) in forms {
+        for (context, body) in contexts {
+            let body = body.replace("{C}", call);
+            let src = format!(
+                "{head}fn r(n: int) -> int! {{\n    return ?n\n}}\nfn f({params}x: int, o: int?) -> int {{\nif x > 9 {{\nprint(r(x), o)\n}}\n{body}\n}}\nprint(f)\n"
+            );
+            let errs = check_entry(&src);
+            if errs.is_empty() {
+                entry_no_warn(&src);
+            } else {
+                wrong.push(format!("{form} x {context}: {errs:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// TICKET-266 — a fn, a method and a closure declared `-> never` must not come back: no `return`,
+/// no end that control can reach (Rust E0308 on a `-> !` fn).
+#[test]
+fn never_fn_must_not_return_or_fall_off() {
+    let (end, ret) = ("can reach its end", "cannot `return`");
+    for (body, want) in [
+        ("print(x)", end),
+        ("", end),
+        ("if x > 0 {\n    panic(\"x\")\n}", end),
+        ("while x > 0 {\n    panic(\"x\")\n}", end),
+        ("while true {\n    break\n}", end),
+        ("if x > 0 {\n    return\n}\npanic(\"x\")", ret),
+        ("return 1", ret),
+        ("return ()", ret),
+        ("return panic(\"x\")", ret),
+    ] {
+        entry_rejects(
+            &format!("fn bad(x: int) -> never {{\n{body}\n}}\nbad(1)\n"),
+            want,
+        );
         entry_rejects(
             &format!(
-                "{import}\nfn main() {{\n    r: int!str = !\"boom\"\n    x := match r {{\n        ?v: v\n        !e: {call}\n    }}\n    print(x)\n}}\nmain()\n"
+                "struct S {{\n    fn bad(self, x: int) -> never {{\n{body}\n}}\n}}\nS().bad(1)\n"
             ),
-            "branches have incompatible types: int and ()",
+            want,
         );
+        entry_rejects(
+            &format!("bad := fn(x: int) -> never {{\n{body}\n}}\nbad(1)\n"),
+            // An empty closure block is the value `()`.
+            if body.is_empty() { "never" } else { want },
+        );
+    }
+    for body in ["1", "()", "print(\"x\")", "None"] {
+        entry_rejects(&format!("fn bad() -> never: {body}\nbad()\n"), "never");
+        entry_rejects(&format!("bad := fn() -> never: {body}\nbad()\n"), "never");
+    }
+    for ok in [
+        "fn die() -> never: panic(\"x\")\ndie()\n",
+        "die := fn() -> never: panic(\"x\")\ndie()\n",
+        "fn serve() -> never {\n    while true {\n        print(1)\n    }\n}\nserve()\n",
+    ] {
+        entry_ok(ok);
+    }
+}
+
+/// TICKET-266 — `never` is only a whole return type.
+#[test]
+fn never_is_legal_only_as_a_whole_return() {
+    let mut wrong = Vec::new();
+    for src in [
+        "x: never = 1\nprint(x)\n",
+        "x: never = panic(\"x\")\nprint(x)\n",
+        "fn f(x: never) {\n    print(x)\n}\n",
+        "fn f(...x: never) {\n    print(x)\n}\n",
+        "c := fn(x: never) {\n    print(x)\n}\n",
+        "struct S {\n    f: never\n}\n",
+        "enum E {\n    A(never)\n}\n",
+        "fn f() -> List[never] {\n    return []\n}\n",
+        "fn f() -> Map[str, never] {\n    return {}\n}\n",
+        "fn f() -> (int, never) {\n    return (1, panic(\"x\"))\n}\n",
+        "fn f() -> never? {\n    return None\n}\n",
+        "fn f() -> never!str {\n    return !\"x\"\n}\n",
+        "fn f() -> never! {\n    panic(\"x\")\n}\n",
+        "fn f() -> int!never {\n    return ?1\n}\n",
+        "fn f(d: fn(never)) {\n    print(d)\n}\n",
+        "fn f(d: fn() -> never?) {\n    print(d)\n}\n",
+        "protocol P {\n    fn m(self, x: never)\n}\n",
+        "type N = never\n",
+        "type N = never\nfn f() -> N: panic(\"x\")\n",
+        "type L = List[never]\n",
+        "type F = fn(never)\n",
+        "fn id[T](x: T) -> T {\n    return x\n}\nprint(id[never](1))\n",
+        "c := Channel[never](1)\nprint(c)\n",
+        "struct B[T] {\n    v: T\n}\nfn f(b: B[never]) {\n    print(b)\n}\n",
+        "import Iterator from std.iter\nfn f() -> Iterator[never] {\n    yield 1\n}\n",
+    ] {
+        let errs = check_src(src);
+        if !errs
+            .iter()
+            .any(|e| e.message.contains("'never' is only a return type"))
+        {
+            wrong.push(format!("{src:?}: {errs:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // C has no `never`: an extern fn and a C callback keep the marshalling error.
+    for sig in ["fn abort() -> never", "fn atexit(f: fn() -> never) -> int"] {
+        let errs = check_src(&format!("extern \"libc.so.6\" {{\n    {sig}\n}}\n"));
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].message.contains("not C-marshallable"), "{errs:?}");
+    }
+}
+
+/// TICKET-266 — a fn that never returns stands in for one that returns a value (Rust coerces `!` to
+/// every type), and not the reverse.
+#[test]
+fn never_fn_value_fits_every_return_and_only_never_fits_never() {
+    let head = "fn die(m: str) -> never {\n    panic(m)\n}\nfn k(m: str) -> int {\n    return m.len()\n}\n";
+    for ok in [
+        "g: fn(str) -> int = die\nprint(g)\n",
+        "g: fn(str) = die\nprint(g)\n",
+        "g: fn(str) -> never = die\nprint(g)\n",
+        "g: fn(str) -> never = panic\nprint(g)\n",
+        "g: fn(str) -> int = fn(m): panic(m)\nprint(g)\n",
+        "g := fn(m: str) -> int: panic(m)\nprint(g)\n",
+        "g: fn(str) -> never = fn(m): panic(m)\nprint(g)\n",
+        "print([\"a\"].map(die).len())\n",
+        "print([k, die][0](\"a\") + 1)\n",
+        "g := if k(\"a\") > 1: k else: die\nprint(g(\"a\") + 1)\n",
+        "print(die == k, k == die)\n",
+        "for x in [\"a\"].map(die) {\n    print(x)\n}\n",
+        "protocol P {\n    fn m(self) -> int\n}\nstruct S (P) {\n    fn m(self) -> never {\n        panic(\"m\")\n    }\n}\np: P = S()\nprint(p.m())\n",
+    ] {
+        entry_ok(&format!("{head}{ok}"));
+    }
+    for bad in [
+        "g: fn(str) -> never = k\nprint(g)\n",
+        "g: fn(str) -> never = print\nprint(g)\n",
+        "g: fn(str) -> never = fn(m): print(m)\nprint(g)\n",
+        "g: fn(str) -> never = fn(m) {\n    print(m)\n}\nprint(g)\n",
+        "protocol P {\n    fn m(self) -> never\n}\nstruct S (P) {\n    fn m(self) -> int {\n        return 1\n    }\n}\nprint(S())\n",
+    ] {
+        entry_rejects(&format!("{head}{bad}"), "never");
+    }
+}
+
+/// Only keywords are reserved: a type, a type parameter or a value named `never` that the program
+/// declares is that name, as for every builtin type.
+#[test]
+fn a_declared_never_shadows_the_builtin_type() {
+    for src in [
+        "struct never {\n    x: int\n}\nfn f(n: never) -> List[never] {\n    return [n]\n}\nprint(f(never(1)))\n",
+        "type never = int\nx: never = 1\nprint(x)\n",
+        "fn id[never](x: never) -> never {\n    return x\n}\nprint(id(1) + 1)\n",
+        "never := 1\nprint(never + 1)\n",
+    ] {
+        ok(src);
     }
 }
 

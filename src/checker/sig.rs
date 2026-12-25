@@ -38,6 +38,15 @@ impl TypePos {
         }
     }
 
+    /// May `never` be written here? Only as a whole return. An extern C return resolves too, and
+    /// `assert_marshallable` rejects it: C has no such type.
+    pub(super) fn never_ok(self) -> bool {
+        match self {
+            TypePos::Void | TypePos::CRet => true,
+            TypePos::Value | TypePos::CParam | TypePos::Field => false,
+        }
+    }
+
     /// The positions of the params and the return of a fn type written at `self`: a callback type
     /// in a C signature stays at the C boundary; anywhere else it is a program fn type.
     pub(super) fn func_parts(self) -> (TypePos, TypePos) {
@@ -47,6 +56,9 @@ impl TypePos {
         }
     }
 }
+
+/// The error for a `never` where [`TypePos::never_ok`] says no.
+pub(super) const NEVER_IS_A_RETURN: &str = "'never' is only a return type: write it as the whole return of a fn that never returns (`fn die(msg: str) -> never`)";
 
 /// TICKET-262 — the text of the owner-rule-1 error for the width type `name`.
 pub(super) fn width_outside_c_msg(name: &str) -> String {
@@ -331,6 +343,7 @@ impl Checker {
                         | Ty::Bytes
                         | Ty::ByteArray
                         | Ty::Nil
+                        | Ty::Never
                         | Ty::List(_)
                         | Ty::Map(..)
                         | Ty::Set(_)
@@ -422,6 +435,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)

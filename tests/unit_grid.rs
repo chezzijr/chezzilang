@@ -926,3 +926,45 @@ fn none_is_no_type() {
     ));
     check("none", rows);
 }
+
+/// A fn declared `-> never` leaves its caller at run time as the checker says.
+#[test]
+fn never_leaves_the_caller() {
+    let die = "fn die(m: str) -> never { panic(m) }\nfn pick(n: int) -> int {\n    if n > 0 { return n }\n    die(\"no\")\n}\n";
+    check(
+        "never",
+        vec![
+            out(
+                "pick",
+                format!(
+                    "{die}print(pick(1))\nmatch recover: pick(0) {{\n    ?v: print(v)\n    !e: print(e.error())\n}}\n"
+                ),
+                "1\nno\n",
+            ),
+            out(
+                "a -> never fn in a -> int slot",
+                format!(
+                    "{die}fn run(f: fn(str) -> int) -> int! {{ return ?f(\"x\") }}\nr := recover: run(die)\nprint(r)\n"
+                ),
+                "!x\n",
+            ),
+            out(
+                "os.exit",
+                "import std.os\nfn f(o: int?) -> int {\n    v := o else { os.exit(0) }\n    return v\n}\nprint(f(?1))\nprint(f(None))\n",
+                "1\n",
+            ),
+            err(
+                "a reachable end",
+                "fn bad() -> never {\n    print(1)\n}\n",
+                "function 'bad' has return type never but can reach its end",
+                2,
+            ),
+            err(
+                "a value",
+                "x: never = 1\n",
+                "'never' is only a return type",
+                1,
+            ),
+        ],
+    );
+}

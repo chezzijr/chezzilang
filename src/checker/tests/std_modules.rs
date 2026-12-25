@@ -879,7 +879,7 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
     assert_eq!(os.certain_fn("env").unwrap().ret, Ty::option(Ty::Str));
     let exit = os.certain_fn("exit").expect("os.exit");
     assert_eq!(exit.params, vec![Ty::Int]);
-    assert_eq!(exit.ret, Ty::Nil);
+    assert_eq!(exit.ret, Ty::Never);
     // gaps §6 system query + mutation fns.
     assert_eq!(os.certain_fn("getpid").unwrap().ret, Ty::Int);
     assert_eq!(os.certain_fn("platform").unwrap().ret, Ty::Str);

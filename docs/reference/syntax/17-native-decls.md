@@ -6,7 +6,7 @@ body the engine implements, bound by name. The universe builtins are declared th
 
 ```chezzi
 native fn ord(c: str) -> int      # first-class universe FUNCTION
-native fn panic(msg: str)         # no `-> ret` → native-controlled/never
+native fn panic(msg: str) -> never
 native ctor int() -> int          # non-first-class scalar CONSTRUCTOR: the zero value, no parameter
 native ctor bytearray() -> bytearray
 ```
@@ -14,8 +14,8 @@ native ctor bytearray() -> bytearray
 - **`native fn`** declares a first-class function (`f := ord` works). **`native ctor`** declares a
   constructor that is not a value (`f := int` is a type error, as `f := List` is).
 - Bodyless and newline-terminated, like an `extern` signature. It compiles to no code.
-- Within `native` decls only: an unannotated param accepts anything, and no `-> ret` means
-  native-controlled/never (how `panic` diverges). User code has no `any`/`never`.
+- No `-> ret` means `()`, as for any fn. Within `native` decls only, an unannotated param accepts
+  anything, and a decl that has one and no `-> ret` is typed at its call. User code has no `any`.
 - Std-only: in a user `.chz` it is *native fn/ctor declarations are only allowed in standard-library
   modules*. Top-level only.
 - **Parameters bind like a user fn's.** A call passes them by position or by name, and a parameter

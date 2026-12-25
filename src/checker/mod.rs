@@ -1350,11 +1350,11 @@ struct Checker {
     table_conflicts: Vec<(Span, String)>,
     /// TICKET-180 — the one record of what each name head means; see [`Resolution`].
     resolutions: ResolutionTable,
-    /// TICKET-184 — whether each call head never returns, keyed like `resolutions`: the one input
-    /// `flow::stmt` takes beyond the AST ([`Checker::call_diverges`]). Written by
-    /// `resolve_path` in EVERY walk and overwritten, because inference passes read it; the
-    /// Resolution table itself stays main-pass-only (DEC-180).
-    callee_diverges: HashMap<(usize, u32), bool>,
+    /// TICKET-266 — the calls that never return, keyed like `resolutions`: the one input `flow::stmt`
+    /// takes beyond the AST ([`Checker::call_diverges`]). Written by [`Checker::infer`] on EVERY
+    /// walk, because inference passes read it; the Resolution table itself stays main-pass-only
+    /// (DEC-180).
+    diverging_calls: HashSet<(usize, u32)>,
     /// TICKET-184 — fns proved unable to fall off their end; see [`FallOffTable`].
     fall_off: FallOffTable,
     /// Graph index of every module, so a from-imported fn's [`Resolution::Fn`] names its home.

@@ -1203,17 +1203,17 @@ fn ticket184_flow_grid() {
         ),
         (
             "D2",
-            "import std.os\nfn g() -> int {\n    os.exit(1)\n    panic(\"unreachable\")\n}\nprint(g())\n",
+            "import std.os\nfn g() -> int {\n    os.exit(1)\n}\nprint(g())\n",
             "ok",
         ),
         (
             "D3",
-            "import exit from std.os\nfn g() -> int {\n    exit(1)\n    panic(\"unreachable\")\n}\nprint(g())\n",
+            "import exit from std.os\nfn g() -> int {\n    exit(1)\n}\nprint(g())\n",
             "ok",
         ),
         (
             "D4",
-            "import exit as quit from std.os\nfn g() -> int {\n    quit(1)\n    panic(\"unreachable\")\n}\nprint(g())\n",
+            "import exit as quit from std.os\nfn g() -> int {\n    quit(1)\n}\nprint(g())\n",
             "ok",
         ),
         (
@@ -1315,7 +1315,7 @@ fn ticket184_flow_grid() {
         (
             "V1",
             "import exit as quit from std.os\nfn main() {\n    r: int!str = !\"boom\"\n    x := match r {\n        ?v: v\n        !e: quit(2)\n    }\n    print(x)\n}\nmain()\n",
-            "branches have incompatible types: int and ()",
+            "ok",
         ),
         (
             "V2",

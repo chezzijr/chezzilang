@@ -462,13 +462,12 @@ impl Checker {
     }
 
     /// The type of an inline expression body, for a named fn (`infer_inline_fn_ret`) and for a
-    /// lambda (`infer_closure`). A sole diverging call (`panic(...)`) never returns
-    /// a value, so it is `None` and not an un-inferable `Unknown`. This is the one place that
-    /// decides it.
+    /// lambda (`infer_closure`). A sole diverging call (`panic(...)`) fits the slot; with no slot
+    /// it is `()` and not an un-inferable `Unknown`. This is the one place that decides it.
     pub(super) fn inline_body_ty(&mut self, body: &Expr, slot: Option<Ty>) -> Ty {
-        let t = self.infer_in_slot(body, slot);
+        let t = self.infer_in_slot(body, slot.clone());
         if t.is_unknown() && self.call_diverges(body) {
-            Ty::Nil
+            slot.unwrap_or(Ty::Nil)
         } else {
             t
         }
@@ -664,8 +663,10 @@ impl Checker {
         let ret_ty = match (body, ret) {
             (ClosureBody::Block(block), _) => {
                 let declared = declared_ret.clone();
-                if block_falls_through && declared != Ty::Nil && !declared.is_unknown() {
-                    let span = block.last().map_or(body_span, |s| s.span);
+                let span = block.last().map_or(body_span, |s| s.span);
+                if block_falls_through && declared == Ty::Never {
+                    self.never_reaches_end("closure", span);
+                } else if block_falls_through && declared != Ty::Nil && !declared.is_unknown() {
                     self.error(
                         span,
                         format!(

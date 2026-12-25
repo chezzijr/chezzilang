@@ -47,8 +47,8 @@ native fn print(...args: Any, sep: str = " ", end: str = "\n")
 native fn ord(c: str) -> int
 # the one-character string for a Unicode codepoint
 native fn chr(n: int) -> str
-# fault with `msg` (recoverable with `recover`)
-native fn panic(msg: str)
+# fault with `msg` (recoverable with `recover`); it never returns, so the call leaves its block
+native fn panic(msg: str) -> never
 
 # A call on a scalar type's name sets no field, so it gives the zero value: `int()` is 0, `float()`
 # is 0.0, `bool()` is false, `str()` is "", and the byte types are empty. A conversion is a method on

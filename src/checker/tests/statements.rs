@@ -215,8 +215,8 @@ fn fn_falloff_suggests_an_inline_body_not_a_closure() {
     );
     assert!(!errs[0].message.contains("closure"), "{errs:?}");
     assert!(
-        !errs[0].message.contains("write `panic(...)`"),
-        "a builtin call like print returns; it must not get the panic hint: {errs:?}"
+        !errs[0].message.contains("declare its fn"),
+        "a builtin call like print returns; it must not get the never hint: {errs:?}"
     );
 }
 
@@ -239,15 +239,15 @@ fn falloff_hint_skips_builtins_methods_aliases_and_std_calls() {
         let errs = check_src(src);
         assert_eq!(errs.len(), 1, "{why}: {errs:?}");
         assert!(
-            !errs[0].message.contains("write `panic(...)`"),
-            "{why} must not get the panic hint: {errs:?}"
+            !errs[0].message.contains("declare its fn"),
+            "{why} must not get the never hint: {errs:?}"
         );
     }
-    let errs = check_src("import std.os\nfn a() -> int {\n    os.exit(1)\n}\n");
+    let errs = check_src("fn die() {}\nfn a() -> int {\n    die()\n}\n");
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(
-        errs[0].message.contains("write `panic(...)`"),
-        "os.exit must keep the panic hint: {errs:?}"
+        errs[0].message.contains("declare its fn `-> never`"),
+        "a program's own fn must keep the never hint: {errs:?}"
     );
 }
 

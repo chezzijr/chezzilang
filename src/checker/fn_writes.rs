@@ -106,6 +106,7 @@ pub(super) fn native_receiver(t: &Ty) -> Option<&'static str> {
         Ty::Float => Some("float"),
         Ty::Bool => Some("bool"),
         Ty::Nil
+        | Ty::Never
         | Ty::Func { .. }
         | Ty::Tuple(_)
         | Ty::Struct(..)
@@ -143,6 +144,7 @@ pub(super) fn builtin_slice(t: &Ty) -> bool {
         | Ty::Float
         | Ty::Bool
         | Ty::Nil
+        | Ty::Never
         | Ty::Map(..)
         | Ty::Set(_)
         | Ty::Func { .. }
@@ -183,6 +185,7 @@ pub(super) fn native_container(t: &Ty) -> bool {
         | Ty::Float
         | Ty::Bool
         | Ty::Nil
+        | Ty::Never
         | Ty::Func { .. }
         | Ty::Tuple(_)
         | Ty::Struct(..)

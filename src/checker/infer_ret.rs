@@ -899,6 +899,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::Param(_)
             | Ty::AtomicInt
             | Ty::Socket

@@ -294,7 +294,8 @@ fn builtin_type_of_round_trip_grid() {
             | BuiltinType::Shared
             | BuiltinType::RwShared
             | BuiltinType::Atomic
-            | BuiltinType::AtomicInt => Some(b),
+            | BuiltinType::AtomicInt
+            | BuiltinType::Never => Some(b),
         };
         let got = ty.as_ref().and_then(BuiltinType::of);
         if got != want {
@@ -543,6 +544,7 @@ enum F {
             BuiltinType::OwnedStr => {
                 "extern \"libc\" {\n    fn getenv(name: str) -> owned_str\n}\n".to_string()
             }
+            BuiltinType::Never => format!("fn f() -> {n}: panic(\"x\")\n"),
         };
         let src = format!("{owned}{annotation}");
         let errs = check_files(&[("main.chz", &src)]);

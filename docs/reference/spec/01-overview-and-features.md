@@ -99,8 +99,10 @@ exhaustiveness treat them like a user enum. Any module can import the variants o
 - **Transparent type aliases**: `type UserId = int`.
 - **Bitwise ops**: `& | ^ << >>` (int-only).
 - **`recover` block**: panic-recovery boundary → `T!Error` that catches any runtime fault beneath it.
-- **`panic(msg: str)`**: user-raised recoverable fault (bottom-typed; unwinds, runs `defer`s, caught by
-  `recover` as `!e`, else aborts).
+- **`panic(msg: str)`**: user-raised recoverable fault (unwinds, runs `defer`s, caught by `recover` as
+  `!e`, else aborts).
+- **`-> never`**: the return type of a fn that never returns (`panic`, `os.exit`, your own `die`); a call
+  leaves its block and fits every type.
 
 **Also in the language:** user-defined generics + nominal protocols (`Comparable`, `Eq`,
 `Stringable`, `Hashable`, the operator protocols, protocol embedding, `Num`); generic enums and enum

@@ -356,11 +356,9 @@ impl Checker {
             .collect();
         let ret = match &decl.ret {
             Some(t) => self.resolve_type_at(t, decl.span, TypePos::CRet),
-            // No `->` is `()`, as for any fn. Two decls say no result type at all: `panic` gives no
-            // value, and one with an untyped parameter (`Shared.read(f)`) is typed at its call.
-            None if decl.name == Builtin::Panic.name() || params.contains(&Ty::Unknown) => {
-                Ty::Unknown
-            }
+            // No `->` is `()`, as for any fn, but a decl with an untyped parameter
+            // (`Shared.read(f)`) is typed at its call.
+            None if params.contains(&Ty::Unknown) => Ty::Unknown,
             None => Ty::Nil,
         };
         // TICKET-202: resolve the bounds BEFORE the scope closes, while the enclosing native

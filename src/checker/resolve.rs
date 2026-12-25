@@ -16,16 +16,9 @@ use super::setup::{HeadBinding, TypeHeadKind};
 use super::*;
 
 impl Checker {
-    /// The one table write: fills `callee_diverges` on every walk, and the resolutions table on
-    /// the recording walk only. A second, different write for one NodeId is a checker bug
-    /// (`debug_assert` here, `reject_table_conflicts` in release).
+    /// The one table write, on the recording walk only. A second, different write for one NodeId is
+    /// a checker bug (`debug_assert` here, `reject_table_conflicts` in release).
     fn commit_resolution(&mut self, id: crate::ast::NodeId, r: Resolution, span: Span) {
-        // Every walk (inference passes included) records divergence, before the main-pass guard.
-        if id.0 != crate::ast::NodeId::SYNTH.0 {
-            let d = self.resolution_diverges(&r);
-            self.callee_diverges
-                .insert((self.graph_module_idx, id.0), d);
-        }
         if !self.records_node(id) {
             return;
         }
@@ -49,9 +42,9 @@ impl Checker {
 
     /// What the path `e` denotes, from the one rule table, memoised per NodeId
     /// on the recording walk. A non-recording walk (a SYNTH id, the generic-arg prepass,
-    /// `resolving_returns`) classifies afresh and writes only `callee_diverges` (DEC-180,
-    /// DEC-025). `None` when `e` names nothing this table classifies (a type parameter, a type
-    /// path's miss, std.json's decode); nothing is written then. Every reader matches on the answer.
+    /// `resolving_returns`) classifies afresh and writes nothing (DEC-180, DEC-025). `None` when `e`
+    /// names nothing this table classifies (a type parameter, a type path's miss, std.json's
+    /// decode); nothing is written then. Every reader matches on the answer.
     pub(super) fn resolve_path(&mut self, e: &Expr) -> Option<Resolution> {
         if self.records_node(e.id)
             && let Some(r) = self

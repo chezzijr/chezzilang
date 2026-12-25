@@ -33,6 +33,16 @@ impl Checker {
             return;
         }
         let ret = self.current_ret.clone();
+        if ret == Ty::Never {
+            if let Some(e) = value {
+                self.infer(e);
+            }
+            self.error(
+                span,
+                "a fn declared `-> never` cannot `return`; end it in a call that never returns, such as `panic(...)`",
+            );
+            return;
+        }
         match value {
             Some(e) => {
                 // A return keeps plain `infer` (NOT `infer_value`): `return log("a")` in a fn that
@@ -127,21 +137,29 @@ impl Checker {
         }
     }
 
+    /// The error of a `-> never` fn or closure (`subject`) whose end control can reach.
+    pub(super) fn never_reaches_end(&mut self, subject: &str, span: Span) {
+        self.error(
+            span,
+            format!(
+                "{subject} has return type never but can reach its end; end every path in a call that never returns, such as `panic(...)`"
+            ),
+        );
+    }
+
     /// TICKET-184 — the control-flow summary of `body` ([`flow::block`]), with divergence read from
-    /// each call's resolved callee. Read it only after `body` has been walked in this pass.
+    /// each call's type. Read it only after `body` has been walked in this pass.
     pub(super) fn block_flow(&self, body: &[Stmt]) -> flow::Flow {
         flow::block(body, &|e| self.call_diverges(e))
     }
 
-    /// TICKET-263 — could this trailing callee be a call that never returns? Only a direct user
-    /// or std-module call is given the hint (`os.exit`, a user `die()` helper); builtins, methods,
-    /// calls through a binding, and std-library calls other than `std.os.exit` get none. The
-    /// missing-return hint names `panic(...)` only when this answers true.
+    /// TICKET-263 — could the author mean this trailing callee to never return? Only a direct call
+    /// of a program's own fn (a `die()` helper) gets the missing-return hint `-> never`; builtins,
+    /// methods, calls through a binding and std calls get none.
     fn callee_may_not_return(&self, callee: &Expr) -> bool {
         match self.resolutions.get(&(self.graph_module_idx, callee.id.0)) {
-            Some(Resolution::Fn { module, name } | Resolution::ModuleMember { module, name }) => {
-                let label = self.module_label_at(*module);
-                (label == "std.os" && name == "exit") || !label.starts_with("std.")
+            Some(Resolution::Fn { module, .. } | Resolution::ModuleMember { module, .. }) => {
+                !self.module_label_at(*module).starts_with("std.")
             }
             Some(Resolution::Local)
             | Some(Resolution::Global { .. })
@@ -278,6 +296,7 @@ impl Checker {
             | Ty::Bytes
             | Ty::ByteArray
             | Ty::Nil
+            | Ty::Never
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::Set(_)
@@ -526,6 +545,7 @@ impl Checker {
                 | Ty::Bytes
                 | Ty::ByteArray
                 | Ty::Nil
+                | Ty::Never
                 | Ty::List(_)
                 | Ty::Map(..)
                 | Ty::Set(_)
@@ -835,22 +855,24 @@ impl Checker {
             self.fall_off
                 .insert((self.graph_module_idx, decl.name_span), f);
         }
-        if must_return && falls_through && !ok_nil {
-            let span = decl.body.last().map_or(decl.name_span, |s| s.span);
+        let last_span = decl.body.last().map_or(decl.name_span, |s| s.span);
+        if sig.ret == Ty::Never && must_return && falls_through {
+            self.never_reaches_end(&format!("function '{}'", decl.name), last_span);
+        } else if must_return && falls_through && !ok_nil {
             let ret = &sig.ret;
-            // TICKET-263: a call the checker does not know never returns (`os.exit`, a `die()`
-            // helper) leaves the fn falling off; the hint names the fix.
+            // TICKET-266: a `die()` helper that is not declared `-> never` leaves the fn falling
+            // off; the hint names the fix.
             let hint = match decl.body.last().and_then(|s| s.kind.as_expr()) {
                 Some(Expr {
                     kind: ExprKind::Call { callee, .. },
                     ..
                 }) if self.callee_may_not_return(callee) => {
-                    "; if a call above never returns, write `panic(...)` after it"
+                    "; if the call above never returns, declare its fn `-> never`"
                 }
                 _ => "",
             };
             self.error(
-                span,
+                last_span,
                 format!(
                     "function '{}' has return type {ret} but can fall off the end without returning a value; add an explicit `return`, or write the body as an inline expression after `:` (it returns that expression implicitly){hint}",
                     decl.name

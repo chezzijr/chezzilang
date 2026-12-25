@@ -940,7 +940,7 @@ fn n3_cells() -> Vec<Cell> {
         ),
         cell(
             "n3/diverge/import",
-            &format!("import exit from std.os\n{div_open}    panic(\"unreachable\")\n}}\nprint(f(1))\n"),
+            &format!("import exit from std.os\n{div_open}}}\nprint(f(1))\n"),
             prints("1"),
         ),
         cell(

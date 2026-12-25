@@ -90,6 +90,7 @@ write a second copy next to it (AGENTS.md "Derive, don't mirror").
 | A `spawn`/`defer` callee is a first-class callable (no constructor) | `check_task_call` (`checker/stmt.rs`), over the callee's resolution from `classify_path` (`checker/resolve.rs`) | wave 24 F6: one verdict for both keywords, read from the rule table, not the spelling |
 | A wait arm's channel is a `Channel` (recv and send) | `wait_channel_elem` (`checker/branch.rs`) | wave 24 F6: the compiler lowers each arm as a raw channel op, so a user type with a `recv`/`send` method is refused here |
 | Type lattice | `Ty` (`checker/ty.rs`) | |
+| Does a call leave its block (never return) | `diverging_calls`, written by `infer` (`checker/infer.rs`) when the call's type is `never` | read through `call_diverges` (`checker/ctor_call.rs`). A fn says so with `-> never`; never test a name |
 | Type variables, solving | `solve` (`checker/tyvar.rs`) | |
 | Is a fn value fully pinned | `pin_generic_fn_value` (`checker/ty_util.rs`) | |
 | What expected type each child of an expression kind gets | `child_hint` (`checker/infer.rs`, exhaustive over `ExprKind`) | applied by `with_child_hint` at each child site (field / `?.` receiver, fragment, range bound, `?` / `??` / `else` operand, `recover` expression); `Same` and `Element` kinds forward in their own arm. A payload hint is read by `hint_shape` (`checker/targs.rs`). `checker::tests::hint_forwarding_grid` runs every cell |

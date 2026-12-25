@@ -128,6 +128,7 @@ pub(super) fn ty_all_holes(ty: &Ty, ok: &dyn Fn(&Ty) -> bool) -> bool {
         | Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::Channel(_)
         | Ty::Shared(_)
         | Ty::Atomic(_)
@@ -252,6 +253,7 @@ pub(super) fn pin_generic_fn_value(
         | Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::List(_)
         | Ty::Map(..)
         | Ty::Set(_)
@@ -427,6 +429,7 @@ pub(super) fn subst(ty: &Ty, map: &HashMap<String, Ty>) -> Ty {
         | other @ Ty::Bytes
         | other @ Ty::ByteArray
         | other @ Ty::Nil
+        | other @ Ty::Never
         | other @ Ty::AtomicInt
         | other @ Ty::Socket
         | other @ Ty::Udp
@@ -781,6 +784,7 @@ pub(super) fn mask_closure_ret(actual: &Ty) -> Ty {
         | other @ Ty::Bytes
         | other @ Ty::ByteArray
         | other @ Ty::Nil
+        | other @ Ty::Never
         | other @ Ty::List(_)
         | other @ Ty::Map(..)
         | other @ Ty::Set(_)
@@ -812,6 +816,8 @@ pub(super) fn mask_closure_ret(actual: &Ty) -> Ty {
 
 pub(super) fn unify(decl: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
     match (decl, actual) {
+        // `never` is no type argument, so a fn that never returns leaves its `-> U` to the others.
+        (Ty::Param(_), Ty::Never) => {}
         (Ty::Param(n), a) => {
             if !a.is_unknown() && !map.contains_key(n) {
                 map.insert(n.clone(), a.clone());
@@ -922,6 +928,7 @@ pub(super) fn ty_collect_params(
         | Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::AtomicInt
         | Ty::Socket
         | Ty::Udp

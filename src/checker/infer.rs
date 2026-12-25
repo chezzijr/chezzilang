@@ -258,6 +258,18 @@ impl Checker {
         } else {
             ty
         };
+        // TICKET-266: `never` in the callee's declared return is the one source of divergence,
+        // whatever the callee's form. No value has that type, so the expression fits every slot.
+        let diverges = ty == Ty::Never;
+        if matches!(expr.kind, ExprKind::Call { .. }) && expr.id.0 != crate::ast::NodeId::SYNTH.0 {
+            let call = (self.graph_module_idx, expr.id.0);
+            if diverges {
+                self.diverging_calls.insert(call);
+            } else {
+                self.diverging_calls.remove(&call);
+            }
+        }
+        let ty = if diverges { Ty::Unknown } else { ty };
         // The LAST call to type `Unknown` wins: calls finish inner to outer, so the `?.` void
         // attempt asks about its own call, not about a failed call in its argument.
         if self.untyped_call.is_some()
@@ -344,6 +356,7 @@ impl Checker {
             | t @ Ty::Bytes
             | t @ Ty::ByteArray
             | t @ Ty::Nil
+            | t @ Ty::Never
             | t @ Ty::List(_)
             | t @ Ty::Map(..)
             | t @ Ty::Set(_)
@@ -824,6 +837,7 @@ impl Checker {
             | other @ Ty::Bytes
             | other @ Ty::ByteArray
             | other @ Ty::Nil
+            | other @ Ty::Never
             | other @ Ty::List(_)
             | other @ Ty::Map(..)
             | other @ Ty::Set(_)
@@ -918,15 +932,7 @@ impl Checker {
                 let StmtKind::Expr(e) = &stmt.kind else {
                     unreachable!("an inline recover holds one expression statement")
                 };
-                let ty = c.with_child_hint(rule, |c| c.infer(e));
-                // A body that provably diverges (`recover: panic(...)`) yields no normal value, so its
-                // `Ok` payload is bottom (`Unknown`), not `nil`. Reuses the sound, conservative
-                // `flow::stmt` summary (divergence read from the resolved callee).
-                if ty == Ty::Nil && !flow::stmt(stmt, &|e| c.call_diverges(e)).falls_through {
-                    Ty::Unknown
-                } else {
-                    ty
-                }
+                c.with_child_hint(rule, |c| c.infer(e))
             }
         });
         self.pop_scope();
@@ -949,6 +955,7 @@ fn scalar_kind_of(ty: &Ty) -> Option<crate::fmtspec::ScalarKind> {
         Ty::Bytes
         | Ty::ByteArray
         | Ty::Nil
+        | Ty::Never
         | Ty::List(_)
         | Ty::Map(..)
         | Ty::Set(_)
@@ -1015,6 +1022,7 @@ fn renders_as_text(ty: &Ty) -> bool {
         | Ty::Bool
         | Ty::Str
         | Ty::Nil
+        | Ty::Never
         | Ty::Param(_)
         | Ty::Protocol(..)
         | Ty::Module(_)

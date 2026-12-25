@@ -345,13 +345,10 @@ if c: return 1          # a statement needs a block: write `{ … }`; a `:` take
   and `defer f()` are statements: `if c { return 1 }`, `if c { spawn f() }`.
 - One statement may mix the forms: `if a { f() } else: g()`.
 
-Only an expression body returns implicitly. `fn a(): foo()` returns `foo()`'s value (`()` if `foo` has no
-result). An annotated inline body is checked like `return <expr>`: `fn a() -> int: "x"` is a type error,
-and so is `fn a() -> (): 10` (*"expected return type (), found int"*; a call that returns `()` is
-legal there).
-
-**A block body never returns implicitly**, even with one statement: `fn a() { 10 }` evaluates
-`10` and returns `()`. Use `return`.
+Only an expression body returns implicitly (`fn a() { 10 }` evaluates `10` and returns `()`).
+`fn a(): foo()` returns `foo()`'s value (`()` if `foo` has no result). An annotated inline body is checked
+like `return <expr>`: `fn a() -> int: "x"` is a type error, and so is `fn a() -> (): 10`
+(*"expected return type (), found int"*; a call that returns `()` is legal there).
 
 **Return types.** A named function's return type is written, never inferred from `return` statements.
 Param types are required. With no `-> T` the body shape decides:
@@ -370,8 +367,7 @@ Param types are required. With no `-> T` the body shape decides:
   `cannot infer return type of 'fact': a call in its body has no known type yet (return types that depend on each other are not inferred); add a -> annotation`.
   A function that only calls such a function reports the same text.
 - An inline body with an open slot (`fn f(): []`) is `cannot infer return type of 'f'; add a -> annotation`.
-- A function whose sole body is a diverging call (`fn boom(): panic("msg")`) is
-  `None` (named function or lambda). `fn b() -> int: panic(...)` is valid: bottom fits any return.
+- `fn boom(): panic("msg")` returns `()`; `fn b() -> int: panic("msg")` is valid too.
 - A generator writes `-> Iterator[T]` (§6).
 - An inline body that forwards a call has that call's declared type: `fn f(): g()` with
   `g() -> int!str` is `-> int!str`.
@@ -397,25 +393,29 @@ value on every path:
 
 ```chezzi
 fn a() -> int {             # ERROR: function 'a' has return type int but can fall off the end
-    10                     #   without returning a value (a multiline 1-stmt body does NOT
-                           #   implicitly return)
+    10                     #   without returning a value; write `return 10`
 }
-fn a() -> int {
-    return 10              # fix: an explicit `return`
-}
-fn a() -> int: 10          # OK: an inline-expr body implicitly returns its expression
 ```
 
 These terminate:
 - an `if`/`else`, exhaustive `match` or `wait` whose every branch (and `else`) returns
 - a `return` inside `parallel`
 - `while true` with no `break` of its own (a `break` in an `if`/`match`/`wait` arm or a `parallel` body counts)
-- a tail call to `panic`. Any other call does not terminate, however its callee ends: `os.exit(n)`
-  and a `die()` helper that only panics are ordinary calls (Go has no never type). Write
-  `panic("unreachable")` after such a call; the error says so when the last statement is a direct
-  user or std-module call (builtins, methods and calls through a binding get no hint; std calls
-  other than `os.exit` are treated as returning).
-  A user fn, method, local or parameter named `panic` does not count.
+- a call of a fn declared `-> never`
+
+**`-> never` is the return type of a fn that never returns** (Rust's `!`), as `panic` and `os.exit` are:
+
+```chezzi
+fn die(msg: str) -> never { panic(msg) }
+fn pick(n: int) -> int {
+    if n > 0 { return n }
+    die("no")                  # leaves `pick`: no `return` needed after it
+}
+```
+
+Such a call leaves its block and fits every type (`x := if ok: 1 else: die("no")` is an `int`), also as a
+method or a `fn(str) -> never` value. A `-> never` fn cannot `return` or reach its end, and `never`
+is only a whole return type: `x: never`, `List[never]` and `never!E` are errors.
 
 A `for` body may run zero times, so a `return` in it does not terminate. Inline-expr bodies are exempt.
 
