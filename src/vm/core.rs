@@ -1748,6 +1748,8 @@ pub struct DaemonCore {
     pub cancel: Arc<AtomicBool>,
     /// The span of the `spawn` that built this group, for a listing with no site of its own.
     pub(super) created_at: Span,
+    /// What this group's daemons printed in a buffered run.
+    pub(super) streams: super::DaemonStreams,
     /// Runner threads this group has started, over its whole life. Observability only.
     pub(super) runner_starts: AtomicUsize,
 }

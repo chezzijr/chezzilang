@@ -2400,10 +2400,9 @@ main()
 ///
 /// BLOCKED (plan 2026-11-27-executor-in-std, Open question 2): it passes on `main` only because
 /// the old held-job cap charged the 600 queued closures before any ran, so the abort landed
-/// mid-join. The std pool charges a job's output only when its worker ends, so the abort is too
-/// late and the run hangs; using a live allocation as the trigger (one job holding 9 MB) also
-/// hangs, and the same shape hangs on `main` (`v5`), so that is a pre-existing halt/handover bug.
-#[ignore = "TICKET-302: --max-heap does not charge a daemon's buffered output until its worker ends"]
+/// mid-join. A pool job's print now trips the cap itself, and the run still hangs; using a live
+/// allocation as the trigger (one job holding 9 MB) also hangs, and the same shape hangs on `main` (`v5`), so that is a pre-existing halt/handover bug.
+#[ignore = "the run hangs when --max-heap trips while a join in a hash hook waits"]
 #[test]
 fn a_halted_defer_join_never_runs_children_on_a_handed_over_stack() {
     if crate::vm::rerun_in_child(

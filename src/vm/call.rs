@@ -818,14 +818,14 @@ impl Vm {
         // the `Writer` arm (line ~1121).
         //
         // W7-5d — the gate is "did THIS native emit to stdout", NOT the bare
-        // `stream_halt`. `stream_halt` reads the process-GLOBAL `out_dead_reason()`, so unguarded it
+        // `print_halt`. `print_halt` reads the process-GLOBAL `out_dead_reason()`, so unguarded it
         // fired after EVERY native once stdout died anywhere: a job doing three `fs.atomic_write`s
         // completed only the first, and how many completed varied with the thread count and across
         // runs. The old comment here claimed "this only ever fires for the print natives" — it did
         // not, and nothing made it so. The counter delta does. Re-entrancy is covered: a native that
         // re-enters Chezzi and prints there bumps the same counter (see [`Vm::stdout_writes`]).
         if self.stdout_writes != writes_before
-            && let Some(halt) = self.stream_halt(span)
+            && let Some(halt) = self.print_halt(span)
         {
             return Err(halt);
         }

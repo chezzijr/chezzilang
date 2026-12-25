@@ -57,7 +57,7 @@ impl Vm {
     ///
     /// If stdout has DIED (a closed reader, a full disk), the writer thread has marked it and dropped
     /// the bytes. Writing is then a NO-OP: `emit_out` never touches control flow. The halt is raised
-    /// separately, at the print SITE, by [`Vm::stream_halt`].
+    /// separately, at the print SITE, by [`Vm::print_halt`].
     ///
     /// It MUST NOT signal the death through `pending_exit`: that is the `std.os.exit` channel, and it
     /// OUTRANKS a fault everywhere (`run_file_with_entry` returns `Ok(())` + the code and DISCARDS the
@@ -80,10 +80,23 @@ impl Vm {
         if self.host.stream {
             // `write_out` counts the write itself, so `invoke_native` can ask "did THIS native emit
             // to stdout" — see [`Vm::stdout_writes`]. Only the streamed branch: off the CLI path
-            // `stream_halt` is inert anyway, so a buffered write has nothing to gate.
+            // `print_halt` is inert anyway, so a buffered write has nothing to gate.
             stream::write_out(self, b);
         } else {
-            self.out.extend_from_slice(b);
+            self.keep_output(b, &[]);
+        }
+    }
+
+    /// Append to this task's buffered streams. A daemon's are its group's ([`Vm::daemon_streams`]).
+    pub(super) fn keep_output(&mut self, out: &[u8], stderr: &[u8]) {
+        if let Some(group) = &self.daemon_streams {
+            let mut group = group.lock().unwrap_or_else(|e| e.into_inner());
+            group.kept.out.extend_from_slice(out);
+            group.kept.stderr.extend_from_slice(stderr);
+            self.stdout_writes += 1;
+        } else {
+            self.out.extend_from_slice(out);
+            self.stderr.extend_from_slice(stderr);
         }
     }
 
@@ -102,9 +115,9 @@ impl Vm {
     /// message replaces the original's (the run still exits non-zero, with a trace — only the message
     /// names the pipe instead of the first cause). Threading an `in_unwind` flag through the unwind
     /// path would preserve it; not worth it until someone is actually confused by it.
-    pub(super) fn stream_halt(&self, span: Span) -> Option<RuntimeError> {
+    pub(super) fn print_halt(&self, span: Span) -> Option<RuntimeError> {
         if !self.host.stream {
-            return None;
+            return self.daemon_output_halt(span);
         }
         stream::out_dead_reason().map(|why| RuntimeError {
             message: why,
@@ -114,6 +127,21 @@ impl Vm {
             is_timed_out: false,
             is_panic: false,
         })
+    }
+
+    /// The `--max-heap` abort of a print into a daemon group's buffer that alone is over the cap. No
+    /// join sees that buffer until the group ends, so the printer looks. Not after an abort, of the
+    /// invoke or of this buffer: a `defer` that prints while the abort unwinds runs on.
+    fn daemon_output_halt(&self, span: Span) -> Option<RuntimeError> {
+        let cap = self.heap.mem_cap();
+        let group = self.daemon_streams.as_ref().filter(|_| cap != 0)?;
+        let mut g = group.lock().unwrap_or_else(|e| e.into_inner());
+        let over = g.kept.out.len() + g.kept.stderr.len() > cap;
+        if !over || g.tripped || self.quiesce.over_memory_tripped() {
+            return None;
+        }
+        g.tripped = true;
+        Some(self.quiesce.over_memory_trip(cap, span))
     }
 
     /// The stderr sink — same contract as [`Vm::emit_out`], on a SEPARATE writer + lock (so a task's
@@ -127,7 +155,7 @@ impl Vm {
         if self.host.stream {
             stream::write_err(b);
         } else {
-            self.stderr.extend_from_slice(b);
+            self.keep_output(&[], b);
         }
     }
 
@@ -190,6 +218,7 @@ impl Vm {
             frames: Vec::new(),
             out: Vec::new(),
             stderr: Vec::new(),
+            daemon_streams: None,
             host: crate::native::HostConfig::default(),
             call_depth: 0,
             module_objs,
@@ -316,6 +345,7 @@ impl Vm {
         self.swap_ctx(ctx);
         std::mem::swap(&mut self.out, &mut ctx.out);
         std::mem::swap(&mut self.stderr, &mut ctx.stderr);
+        std::mem::swap(&mut self.daemon_streams, &mut ctx.daemon_streams);
         std::mem::swap(&mut self.task, &mut ctx.task);
     }
 
@@ -1320,6 +1350,7 @@ impl Vm {
             return Ok(());
         };
         if self.quiesce.pending().is_some() {
+            self.take_daemon_streams(&sched);
             return Ok(());
         }
         super::mnsched_verdict::cancel(
@@ -1488,7 +1519,9 @@ impl Vm {
     /// The byte-exact sibling of [`Vm::take_out`] — take + clear whatever a test printed to stdout,
     /// with no UTF-8 hop. `chezzi test --show-output` uses this so non-UTF-8 captured stdout
     /// (`b"\xff\xfe"`) reaches fd 1 unchanged, matching `chezzi run` (W6-9) and `go test`.
+    /// The file's daemons live on between tests, so what they printed so far is part of it.
     pub fn take_out_bytes(&mut self) -> Vec<u8> {
+        self.flush_daemon_output();
         std::mem::take(&mut self.out)
     }
 
@@ -1496,6 +1529,7 @@ impl Vm {
     /// `io.eprint`. `chezzi test --show-output` writes this straight to fd 2, the way `go test`
     /// passes a test's stderr straight through.
     pub fn take_err_bytes(&mut self) -> Vec<u8> {
+        self.flush_daemon_output();
         std::mem::take(&mut self.stderr)
     }
 

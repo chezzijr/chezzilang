@@ -44,9 +44,8 @@
 //! pinned the deleted "`ex.cancel()`/`t.cancel()` cuts a running job's parked wait"; a std pool's
 //! cancel is cooperative, so a job parked in one of these waits is never woken and the run
 //! deadlocks instead. The token's `done()` wake is pinned by `tests/chz/stdlib/cancel_test.chz`
-//! (C5) and the pool's cancel rules by `tests/chz/stdlib/executor_std_test.chz`. `backlog` pinned
-//! the over-memory trip on 600 jobs' output, which a daemon's buffered output no longer charges
-//! until its worker ends (TICKET-302).
+//! (C5) and the pool's cancel rules by `tests/chz/stdlib/executor_std_test.chz`. The over-memory
+//! trip on a pool job's output is `tests/spawn_daemon_grid.rs::a_live_daemons_output_trips_the_heap_cap`.
 //!
 //! Goldens: `CANCEL_WAKE_GRID_BASE=<base chezzi> cargo test --test cancel_wake_grid` runs that
 //! binary instead and prints the table [`GOLDEN`] is pasted from.
@@ -665,11 +664,10 @@ main()
 /// `defer` runs whole under a job fault, so the join must end although the run's workers left.
 /// The task signals `ready` from inside the nursery, so the halt always finds it there. A nursery
 /// a `defer` opens AFTER the halt, on a value nobody sends, is the open gap W23-1.
-/// TICKET-302: `--max-heap` does not charge a daemon's buffered output until its worker ends, so
-/// this 600-job backlog never trips and `ex.shutdown()` waits on the parked waiter. The same gap
-/// is `src/vm/tests/sched_wake.rs::a_halted_defer_join_never_runs_children_on_a_handed_over_stack`
+/// The one worker is parked in the waiter, so the 600 jobs behind it never print, nothing trips
+/// `--max-heap`, and `ex.shutdown()` waits on the waiter. The hang with free workers is `src/vm/tests/sched_wake.rs::a_halted_defer_join_never_runs_children_on_a_handed_over_stack`
 /// (ignored too).
-#[ignore = "TICKET-302: a daemon's buffered output is uncharged until its worker ends"]
+#[ignore = "the one worker is parked, so the printing jobs never run and nothing trips the cap"]
 #[test]
 fn a_join_in_a_defer_hook_ends_at_a_job_fault() {
     const SRC: &str = "import Executor from std.concurrency.executor

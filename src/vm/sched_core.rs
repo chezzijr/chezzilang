@@ -293,6 +293,7 @@ impl ReadyWorker {
             owns_side: true,
             module_objs: worker.module_objs,
             daemons: worker.daemons,
+            daemon_streams: worker.daemon_streams,
             // M19 Phase 3 — the intern cache holds the worker's own strings; they are this fiber's.
             str_intern: worker.str_intern,
             task: worker.task,

@@ -1092,12 +1092,10 @@ impl Vm {
             exits += usize::from(outcome.holds_exit_output());
             match outcome {
                 TaskOutcome::Done(wr) => {
-                    self.out.extend_from_slice(&wr.out);
-                    self.stderr.extend_from_slice(&wr.stderr);
+                    self.keep_output(&wr.out, &wr.stderr);
                 }
                 TaskOutcome::Exit { code, out, stderr } => {
-                    self.out.extend_from_slice(&out);
-                    self.stderr.extend_from_slice(&stderr);
+                    self.keep_output(&out, &stderr);
                     if first_exit.is_none() {
                         first_exit = Some(code);
                     }
@@ -1133,8 +1131,7 @@ impl Vm {
                     if first_hard_fault.is_none() && hard_halt(&err) {
                         first_hard_fault = Some((err.clone(), trace.clone()));
                     }
-                    self.out.extend_from_slice(&out);
-                    self.stderr.extend_from_slice(&stderr);
+                    self.keep_output(&out, &stderr);
                     if first_fault.is_none() {
                         first_fault = Some((err, trace));
                     }
@@ -1154,15 +1151,13 @@ impl Vm {
                     // `terminate` before the detector fires, but the terminal `match` below applies a
                     // strict `Exit` > `Fault` > `Deadlocked` precedence so a mixed vector (were one to
                     // arise under a race) still resolves deterministically.
-                    self.out.extend_from_slice(&out);
-                    self.stderr.extend_from_slice(&stderr);
+                    self.keep_output(&out, &stderr);
                     if deadlock_err.is_none() && latched == Some(verdict) {
                         deadlock_err = Some(err);
                     }
                 }
                 TaskOutcome::CancelledFault { err, out, stderr } => {
-                    self.out.extend_from_slice(&out);
-                    self.stderr.extend_from_slice(&stderr);
+                    self.keep_output(&out, &stderr);
                     if first_cancel_fault.is_none() {
                         first_cancel_fault = Some((err, Vec::new()));
                     }
@@ -1172,8 +1167,7 @@ impl Vm {
                     // printed those bytes — with cancellation points a started task always completes
                     // its prologue), matching serial, which prints live and cannot un-print. Cross-task
                     // ORDER stays nondeterministic; the line SET is the contract.
-                    self.out.extend_from_slice(&out);
-                    self.stderr.extend_from_slice(&stderr);
+                    self.keep_output(&out, &stderr);
                 }
             }
         }

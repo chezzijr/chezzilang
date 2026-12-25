@@ -73,7 +73,7 @@ impl Vm {
         // line-atomic across tasks. Byte-identical in buffered mode.
         line.push_str(end);
         self.emit_out(&line);
-        if let Some(halt) = self.stream_halt(span) {
+        if let Some(halt) = self.print_halt(span) {
             return Err(halt); // stdout died (closed reader / unwritable): halt like `os.exit`
         }
         self.push(Value::nil());

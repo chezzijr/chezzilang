@@ -205,6 +205,7 @@ impl Vm {
         // A task's values are objects of the run's one heap, which `live_bytes` counts already, so
         // the starter is charged no worker heap of its own.
         let mut fiber = rw.into_fiber(0, 0);
+        fiber.ctx.daemon_streams = self.daemons.get().map(|d| Arc::clone(&d.streams));
         // Reserve the slot and claim the runners it needs in ONE core-lock hold.
         let wids = {
             let mut c = sched.lock();
