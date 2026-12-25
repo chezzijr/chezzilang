@@ -8,10 +8,10 @@ use crate::base::hooks::Hook;
 impl Vm {
     // ===== 8-byte `Value` boxing helpers =====
     //
-    // An i64 outside ±2^62 is heap-boxed as `Obj::BigInt` (an Obj-tagged `Value`); a float is
-    // heap-boxed as `Obj::FloatBox` (a Float-tagged `Value`). These are the ONLY producers of
-    // wide-int / float `Value`s and the canonical readers. The inline-int fast path stays first in
-    // every reader so the int-heavy hot loops never touch the heap.
+    // An i64 outside ±2^62 is heap-boxed as `Obj::BigInt` (an Obj-tagged `Value`); a float that
+    // does not fit the value word is heap-boxed as `Obj::FloatBox`. These are the ONLY producers of
+    // wide-int / float `Value`s and the canonical readers. The inline fast path stays first in
+    // every reader so the hot loops never touch the heap.
 
     /// Make an int `Value`: inline if in ±2^62, else box as `Obj::BigInt`. The single guard that
     /// keeps the canonical-representation invariant (an i64 is inline XOR boxed, never both).
@@ -52,24 +52,30 @@ impl Vm {
         self.int_val(v).expect("int_of on non-int")
     }
 
-    /// Box a float as `Obj::FloatBox`, returning a Float-tagged `Value`.
+    /// Make a float `Value`: inline if it fits the word, else box as `Obj::FloatBox`.
     #[inline]
-    pub(super) fn box_float(&mut self, f: f64) -> Value {
-        Value::float_ref(self.heap.alloc(Obj::FloatBox(f)))
+    pub(super) fn make_float(&mut self, f: f64) -> Value {
+        match Value::float_inline(f) {
+            Some(v) => v,
+            None => Value::float_ref(self.heap.alloc(Obj::FloatBox(f))),
+        }
     }
 
-    /// Unwrap a boxed float's f64. Panics on a non-float.
+    /// Unwrap a float (inline or boxed). Panics on a non-float.
     #[inline]
     pub(super) fn float_of(&self, v: Value) -> f64 {
-        debug_assert!(v.is_float(), "float_of on non-float");
-        if let Obj::FloatBox(f) = self.heap.get(v.as_gcref()) {
+        if let Some(f) = v.as_float_inline() {
+            return f;
+        }
+        let h = v.boxed_float_ref().expect("float_of on non-float");
+        if let Obj::FloatBox(f) = self.heap.get(h) {
             *f
         } else {
             unreachable!("float_of on non-FloatBox")
         }
     }
 
-    /// Is `v` a number (int inline/boxed, or a boxed float)?
+    /// Is `v` a number (int or float, inline or boxed)?
     #[inline]
     pub(super) fn is_numeric(&self, v: Value) -> bool {
         v.is_int() || v.is_float() || self.is_integral(v)
@@ -288,7 +294,7 @@ impl Vm {
             self.stack[at] = self.make_int(v);
         } else if cur.is_float() {
             let f = self.float_of(cur);
-            self.stack[at] = self.box_float(f + delta as f64);
+            self.stack[at] = self.make_float(f + delta as f64);
         } else {
             // A boxed big-int local, or a non-numeric — route through the exact `arith` path.
             self.push(cur);
@@ -619,7 +625,7 @@ impl Vm {
                 | Op::NewAtomic
                 | Op::NewAtomicInt => unreachable!(),
             };
-            self.box_float(f)
+            self.make_float(f)
         } else {
             match (l.view(), r.view()) {
                 // Arithmetic overloading: `+`/`-`/`*` on two structs (or two enums) dispatch to
@@ -719,7 +725,7 @@ impl Vm {
             Ok(())
         } else if v.is_float() {
             let f = self.float_of(v);
-            let r = self.box_float(-f);
+            let r = self.make_float(-f);
             self.push(r);
             Ok(())
         } else if let Some(h) = v.as_obj()

@@ -6,7 +6,8 @@
 //! cores (see [`host_get_field`]); a failure deopts. A method call resolves the runtime receiver's
 //! method-table entry in the `jit_native_method` seam and runs the same core the interpreter runs, so
 //! any receiver outside that set deopts at the call. Arguments, locals and returns carry any `Value`
-//! word; the arithmetic lowering tests the inline-int tag and deopts on anything else. It is the smallest
+//! word; the arithmetic lowering takes two inline ints or two inline floats (`jit_float.rs`) and deopts
+//! on anything else. It is the smallest
 //! honest slice of the ABI in
 //! [`docs/design/jit-abi.md`](../../../docs/design/jit-abi.md):
 //!
@@ -107,6 +108,7 @@ struct Helpers {
     set_global: FuncId,
     get_captured: FuncId,
     const_float: FuncId,
+    make_float: FuncId,
     eq: FuncId,
     new_struct: FuncId,
     new_list: FuncId,
@@ -364,6 +366,10 @@ impl Cranelift {
             "chezzi_jit_const_float",
             host_const_float as *const () as *const u8,
         );
+        builder.symbol(
+            "chezzi_jit_make_float",
+            host_make_float as *const () as *const u8,
+        );
         builder.symbol("chezzi_jit_eq", host_eq as *const () as *const u8);
         builder.symbol(
             "chezzi_jit_new_struct",
@@ -456,6 +462,7 @@ impl Cranelift {
             set_global: declare_helper(&mut module, "chezzi_jit_set_global", 4),
             get_captured: declare_helper(&mut module, "chezzi_jit_get_captured", 3),
             const_float: declare_helper(&mut module, "chezzi_jit_const_float", 3),
+            make_float: declare_helper(&mut module, "chezzi_jit_make_float", 2),
             eq: declare_helper(&mut module, "chezzi_jit_eq", 5),
             new_struct: declare_helper(&mut module, "chezzi_jit_new_struct", 4),
             new_list: declare_helper(&mut module, "chezzi_jit_new_list", 2),
@@ -1340,15 +1347,12 @@ impl Lower<'_, '_> {
                 let cur = self.load_slot(*slot);
                 let (x, not_int) = int_of(self.bcx, cur);
                 let r = self.bcx.ins().iconst(types::I64, *val);
-                self.lower_bin(x, r, not_int, *kind, ip)?;
+                self.lower_bin(x, r, Some(not_int), *kind, ip)?;
             }
             Op::BinLocalLocal { a, b, kind } => {
                 let la = self.load_slot(*a);
                 let lb = self.load_slot(*b);
-                let (x, bx) = int_of(self.bcx, la);
-                let (y, by) = int_of(self.bcx, lb);
-                let bad = self.bcx.ins().bor(bx, by);
-                self.lower_bin(x, y, bad, *kind, ip)?;
+                self.lower_bin_words(la, lb, *kind, ip)?;
             }
             Op::Add
             | Op::Sub
@@ -1382,10 +1386,7 @@ impl Lower<'_, '_> {
                 };
                 let r = self.pop();
                 let l = self.pop();
-                let (rv, br) = int_of(self.bcx, r);
-                let (lv, bl) = int_of(self.bcx, l);
-                let bad = self.bcx.ins().bor(bl, br);
-                self.lower_bin(lv, rv, bad, kind, ip)?;
+                self.lower_bin_words(l, r, kind, ip)?;
             }
             Op::Eq => self.lower_eq(false, ip),
             Op::NotEq => self.lower_eq(true, ip),
@@ -1403,16 +1404,7 @@ impl Lower<'_, '_> {
                 let word = self.bool_word(is_false);
                 self.vst.push(word);
             }
-            Op::Neg => {
-                let word = self.pop();
-                let (x, not_int) = int_of(self.bcx, word);
-                let value = self.bcx.ins().ineg(x);
-                // `-(-2^62)` does not fit inline.
-                let (word, wide) = encode_int_checked(self.bcx, value);
-                let bad = self.bcx.ins().bor(not_int, wide);
-                self.guard(bad, ip);
-                self.vst.push(word);
-            }
+            Op::Neg => self.lower_neg(ip),
             Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shr => {
                 let r = self.pop();
                 let l = self.pop();
@@ -1549,6 +1541,11 @@ impl Lower<'_, '_> {
                 self.lower_out_helper(self.helpers.get_captured, &[slot], ip);
             }
             Op::ConstFloat(x) => {
+                if let Some(v) = Value::float_inline(*x) {
+                    let word = self.bcx.ins().iconst(types::I64, v.to_bits() as i64);
+                    self.vst.push(word);
+                    return Ok(());
+                }
                 // Allocates, so the operands below it are rooted first.
                 self.sync();
                 let bits = self.bcx.ins().iconst(types::I64, x.to_bits() as i64);
@@ -1954,12 +1951,13 @@ impl Lower<'_, '_> {
 
     /// Lower one binary op over two decoded ints. Ordering pushes a bool; `Add`/`Sub`/`Mul`
     /// push the checked result; `Div`/`Mod` guard a zero divisor *before* the trapping machine
-    /// instruction. A failure deopts at this op with the entry stack restored.
+    /// instruction. A failure, or `bad0` ("an operand is not an inline int") when the caller has not
+    /// tested it, deopts at this op with the entry stack restored.
     fn lower_bin(
         &mut self,
         l: cranelift_codegen::ir::Value,
         r: cranelift_codegen::ir::Value,
-        bad0: cranelift_codegen::ir::Value,
+        bad0: Option<cranelift_codegen::ir::Value>,
         kind: crate::base::op::BinKind,
         ip: usize,
     ) -> Result<(), ()> {
@@ -1967,7 +1965,9 @@ impl Lower<'_, '_> {
         if let Some(cc) = ordered_cc(kind) {
             let cmp = self.bcx.ins().icmp(cc, l, r);
             let word = self.bool_word(cmp);
-            self.guard(bad0, ip);
+            if let Some(bad) = bad0 {
+                self.guard(bad, ip);
+            }
             self.vst.push(word);
             return Ok(());
         }
@@ -1978,7 +1978,7 @@ impl Lower<'_, '_> {
                 // guard must branch, not `select`: the latter still evaluates the `sdiv`. The
                 // quotient can still leave the inline range, so the result is re-tested.
                 let zero = self.bcx.ins().icmp_imm_s(IntCC::Equal, r, 0);
-                let bad = self.bcx.ins().bor(bad0, zero);
+                let bad = bad0.map_or(zero, |bad| self.bcx.ins().bor(bad, zero));
                 self.guard(bad, ip);
                 let value = if matches!(kind, BinKind::Div) {
                     self.bcx.ins().sdiv(l, r)
@@ -1991,7 +1991,7 @@ impl Lower<'_, '_> {
             }
             BinKind::Add | BinKind::Sub | BinKind::Mul => {
                 let (value, overflow) = int_bin(self.bcx, l, r, kind);
-                let bad = self.bcx.ins().bor(bad0, overflow);
+                let bad = bad0.map_or(overflow, |bad| self.bcx.ins().bor(bad, overflow));
                 self.guard(bad, ip);
                 let word = encode_int(self.bcx, value);
                 self.vst.push(word);
@@ -2039,8 +2039,8 @@ impl Lower<'_, '_> {
         self.vst.push(word);
     }
 
-    /// `==` (`negate`: `!=`). Two inline ints compare natively; any other pair asks `host_eq`, which
-    /// answers when no `eq` hook can run and else deopts at `ip` before one does.
+    /// `==` (`negate`: `!=`). Two inline ints or two inline floats compare natively; any other pair asks
+    /// `host_eq`, which answers when no `eq` hook can run and else deopts at `ip` before one does.
     fn lower_eq(&mut self, negate: bool, ip: usize) {
         let r = self.pop();
         let l = self.pop();
@@ -2062,9 +2062,7 @@ impl Lower<'_, '_> {
         let word = self.bool_word(cmp);
         self.bcx.ins().jump(join, &[barg(word)]);
         self.bcx.switch_to_block(other);
-        let negate = self.bcx.ins().iconst(types::I64, negate as i64);
-        self.lower_out_helper(self.helpers.eq, &[l, r, negate], ip);
-        let word = self.vst.pop().expect("lower_out_helper pushed a word");
+        let word = self.eq_floats_or_helper(l, r, negate, ip);
         self.bcx.ins().jump(join, &[barg(word)]);
         self.bcx.switch_to_block(join);
         self.vst.push(self.bcx.block_params(join)[0]);
@@ -2445,6 +2443,9 @@ impl Vm {
             .map_or(NO_RESUME, |jit| jit.resume_at(pid, ip + 1))
     }
 }
+
+#[path = "jit_float.rs"]
+mod float;
 
 #[cfg(test)]
 #[path = "jit_tests.rs"]

@@ -25,7 +25,7 @@ fn kind_of(o: &Obj) -> &'static str {
         Obj::Bytes(_) => "bytes",
         Obj::ByteArray(_) => "bytearray",
         Obj::BigInt(_) => "bigint",
-        // A float is always a Float-tagged value, never a receiver `Obj` (`Value::as_obj`).
+        // A float is inline or a boxed-float word, never a receiver `Obj` (`Value::as_obj`).
         Obj::FloatBox(_) => "float",
         Obj::Iter { .. } => "cursor",
         Obj::List(_) => "list",

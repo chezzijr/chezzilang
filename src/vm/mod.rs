@@ -821,7 +821,7 @@ impl GeneratorCore {
         self.parked.with(|p| {
             if let Some(p) = p {
                 if let GenState::Pending(args) = &p.state {
-                    // `child_gcref` roots boxed floats (Float tag) too, not just true `Obj`s.
+                    // `child_gcref` roots boxed floats too, not just true `Obj`s.
                     out.extend(args.iter().filter_map(|v| v.child_gcref()));
                 }
                 p.ctx.root_view().walk(&mut out);
@@ -869,7 +869,7 @@ impl Deferred {
             Deferred::Call { callee, args, .. } => (callee, args),
             Deferred::Method { recv, args, .. } => (recv, args),
         };
-        // `child_gcref` roots BOTH true `Obj`s and boxed floats (Float tag) — a deferred/spawn arg may
+        // `child_gcref` roots BOTH true `Obj`s and boxed floats — a deferred/spawn arg may
         // be a boxed float and must stay alive until the call runs.
         std::iter::once(head)
             .chain(args.iter())
@@ -901,7 +901,7 @@ impl PendingCall {
         let PendingCall::Call {
             callee: head, args, ..
         } = self;
-        // `child_gcref` roots BOTH true `Obj`s and boxed floats (Float tag) — a deferred/spawn arg may
+        // `child_gcref` roots BOTH true `Obj`s and boxed floats — a deferred/spawn arg may
         // be a boxed float and must stay alive until the call runs.
         std::iter::once(head)
             .chain(args.iter())

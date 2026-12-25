@@ -12,7 +12,7 @@ impl Vm {
                 self.push(v);
             }
             Op::ConstFloat(x) => {
-                let v = self.box_float(*x);
+                let v = self.make_float(*x);
                 self.push(v);
             }
             Op::ConstStr(s) => {
@@ -565,7 +565,10 @@ impl Vm {
                 let v = self.stack[self.base() + *slot];
                 let id = match v.view() {
                     ValueView::Obj(h) => self.heap.get(h).as_enum().map(|(id, _)| id),
-                    ValueView::Int(_) | ValueView::Bool(_) | ValueView::Nil => None,
+                    ValueView::Int(_)
+                    | ValueView::Float(_)
+                    | ValueView::Bool(_)
+                    | ValueView::Nil => None,
                 };
                 // A carrier is named by the pattern that would match it, a user variant by name.
                 let message = match id.and_then(Self::carrier_pattern_text) {

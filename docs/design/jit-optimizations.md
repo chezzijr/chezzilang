@@ -9,7 +9,8 @@ this page is the comparison and the fit verdict per lever. Live numbers are in
 
 | Technique | Where | Effect |
 |---|---|---|
-| 8-byte tagged `Value`, inline ints (63-bit), boxed floats | [jit-abi.md](jit-abi.md) §3 | no pointer chase for int arithmetic |
+| 8-byte tagged `Value`, inline ints (63-bit) and most floats | [jit-abi.md](jit-abi.md) §5 | no heap object and no pointer chase for arithmetic |
+| Native float `+ - * /`, unary `-` and compares | `lower_bin_words` (`vm/jit_float.rs`) | `float` 2095 to 231 ms (2026-12-25) |
 | Superinstructions (`GetLocal+GetLocal+binop`, `local⊕const`, `IncLocal`) | `peephole::try_fuse_tail` (`compiler/peephole.rs`) | fewer dispatches per source op |
 | Adaptive specialization (per-site quicksand cell) | `q_arith`/`q_eq` (`vm/arith.rs`) | int fast path after the first run |
 | Struct field inline cache (`tid` + index) | `get_field_value` (`vm/field_index.rs:37`) | one int compare replaces the name probe |
@@ -33,12 +34,12 @@ stack, and a frozen ABI.
 | Technique | Who uses it | Fit here | Why |
 |---|---|---|---|
 | **Method inlining / devirtualization behind a shape guard** | HotSpot C2, V8, PyPy | **landed 2026-12-09** | receiver `tid` is stable, the method table is immutable per program, and an inlined body is small and pure. Spike first (pinned, 400k calls): guards 16 ns/call, dispatch work 7.5 ns, body entry/exit + result round-trip ≈35 ns removable (gate was 20 ns). Landed as true inline behind a pid compare: a lean dispatch helper keeps the arity, one-runner budget and GC guards; the body ops splice with a slot base derived from the receiver's stack index; any in-body guard truncates to the call's entry stack and deopts to the call op. `poly_method` 813 → 710 ms pinned (−13%). |
-| **Shape-specialized field loads inside compiled code** | V8 hidden classes, SpiderMonkey | **later (ABI rev 3)** | the interpreter's field IC already computes `(tid, index)`, and heap slots never move (`vm/heap_slab.rs:1`), so a cached field address is viable. But `Obj` is `repr(Rust)` and `Struct`'s `Fields` is an inline-or-spill enum (`vm/heap.rs:34`), so no offset is guaranteed and no compiled load reads heap bytes today. Needs pinned offsets in the ABI first. |
-| **Direct module-global load behind a generation guard** | CPython 3.11 `LOAD_GLOBAL` specialization | **later (ABI rev 3)** | `CallProto` removed 11.7% of `fib` by deleting a `GetGlobal` helper call, so the family pays. But `read_slot` walks `Obj::Module` into a boxed `ModuleData` (`vm/globals.rs:58`), the same repr problem as fields. |
+| **Shape-specialized field loads inside compiled code** | V8 hidden classes, SpiderMonkey | **later (ABI revision)** | the interpreter's field IC already computes `(tid, index)`, and heap slots never move (`vm/heap_slab.rs:1`), so a cached field address is viable. But `Obj` is `repr(Rust)` and `Struct`'s `Fields` is an inline-or-spill enum (`vm/heap.rs:34`), so no offset is guaranteed and no compiled load reads heap bytes today. Needs pinned offsets in the ABI first. |
+| **Direct module-global load behind a generation guard** | CPython 3.11 `LOAD_GLOBAL` specialization | **later (ABI revision)** | `CallProto` removed 11.7% of `fib` by deleting a `GetGlobal` helper call, so the family pays. But `read_slot` walks `Obj::Module` into a boxed `ModuleData` (`vm/globals.rs:58`), the same repr problem as fields. |
 | **Map probe / hash inlining** | PyPy | **now (listed)** | `map_str`/`map` still call a helper per get or set. Hash is already cached; the probe loop is the remaining cost. |
 | **Arena allocation for short-lived objects** | Go, V8 | **now (listed)** | `str` builds many short-lived strings. An arena per safepoint window removes per-object free. |
 | **Escape analysis + stack allocation** | HotSpot, V8, Go | **later** | every struct and list is heap-allocated. Real but needs dataflow plus GC-root awareness; a fresh, mutable, non-escaping struct is the only safe case. |
-| **Unboxed float arithmetic** | V8 unboxed doubles, HotSpot | **later** | floats are always boxed (`jit-abi.md` §3). Needs an unboxed SSA double path and boxing on escape; touches the value representation. |
+| **Unboxed float arithmetic** | V8 unboxed doubles, HotSpot | **later** | each op decodes and encodes the value word (`vm/jit_float.rs`, 2026-12-25). Keeping a double in SSA across ops would remove that. Measure first. |
 | **Loop optimizations (LICM, unrolling, strength reduction)** | HotSpot, V8 | **later** | our lowering is one block per straight-line run. Cranelift does local ones; cross-block needs loop IR we do not build. |
 | **Tiered recompilation** | HotSpot, V8 | **maybe** | a proto compiles once, when it is hot (entering a running loop is done: `jit_heat.rs`). No measurement yet. |
 | **Tracing JIT** | PyPy, LuaJIT | **no** | conflicts with the per-proto Cranelift module and the byte-identical-output gate; high cost and unpredictable deopt points. |

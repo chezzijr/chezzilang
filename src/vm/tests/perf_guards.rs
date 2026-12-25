@@ -1207,6 +1207,24 @@ main()
 
 // ----- M6c: native function values -----
 
+/// A float in the inline range lives in its value word: 10k float adds make no heap object.
+#[test]
+fn a_float_loop_allocates_nothing() {
+    let live = |steps: usize| {
+        let src =
+            format!("x := 0.0\ni := 0\nwhile i < {steps} {{\n    x = x + 1.5\n    i += 1\n}}\n");
+        let program = crate::compiler::compile_source(&src).expect("compiles");
+        let mut vm = Vm::new(Arc::new(program));
+        vm.run().expect("runs");
+        vm.heap.live()
+    };
+    let (short, long) = (live(1), live(10_000));
+    assert!(
+        long < short + 10,
+        "{short} objects after 1 step, {long} after 10k"
+    );
+}
+
 /// A boxed `BigInt`/`FloatBox` must be observationally identical to the inline `Int`/`Float` of the
 /// same value — display, hash (the f64-bits scheme, NOT `*n as u64`), equality, and ordering. These
 /// variants are unreachable from real programs this phase, so this direct test is their only exercise.
@@ -1221,7 +1239,7 @@ fn bigint_floatbox_behave_like_inline() {
     // Display matches the inline scalar.
     assert_eq!(vm.display(bi), "5");
     assert_eq!(vm.display(bi), vm.display(Value::int(5)));
-    let ref15 = vm.box_float(1.5);
+    let ref15 = vm.make_float(1.5);
     assert_eq!(vm.display(fb), vm.display(ref15));
     // Hash matches the inline scalar (validates the canonical f64-bits scheme, not `*n as u64`).
     assert_eq!(vm.scalar_hash(bi), vm.scalar_hash(Value::int(5)));

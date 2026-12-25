@@ -187,7 +187,7 @@ impl Vm {
         // Exact i64 equality when BOTH operands are integral (inline `Int` OR boxed `BigInt`) —
         // Python parity. MUST precede the mixed arm below: the both-integral arm has already
         // returned there, so at most one side of a mixed numeric pair is integral, and the other
-        // side is always a boxed float. The canonical-rep invariant (inline XOR boxed) makes this
+        // side is always a float. The canonical-rep invariant (inline XOR boxed) makes this
         // correct across kinds: an inline int and a boxed big-int are never equal.
         if self.is_integral(l) && self.is_integral(r) {
             return Ok(Pair::Done(self.int_of(l) == self.int_of(r)));
@@ -891,7 +891,7 @@ fn scan_answer(kind: Scan, found: Option<usize>) -> Value {
 }
 
 /// An element compare's identity shortcut: CPython's `x is y or x == y`. The raw-word compare IS
-/// identity here — a float is heap-boxed per alloc, so ONE `nan` stored into two containers
+/// identity here — a NaN is heap-boxed per alloc, so ONE `nan` stored into two containers
 /// compares equal while two computed NaNs stay unequal. Counted in tests (`ELEM_COMPARES`).
 #[inline(always)]
 fn same_elem(l: Value, r: Value) -> bool {

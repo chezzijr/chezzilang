@@ -570,10 +570,10 @@ impl Vm {
     pub(super) fn method_shape(&self, recv: Value) -> ShapeKey {
         match recv.view() {
             ValueView::Int(_) => ShapeKey::Row(MethodRow::Int),
+            ValueView::Float(_) => ShapeKey::Row(MethodRow::Float),
             ValueView::Bool(_) => ShapeKey::Row(MethodRow::Bool),
             // `()` is the tuple with no elements.
             ValueView::Nil => ShapeKey::Row(MethodRow::Tuple),
-            ValueView::Obj(_) if recv.is_float() => ShapeKey::Row(MethodRow::Float),
             ValueView::Obj(h) => match self.heap.get(h) {
                 Obj::Struct { tid, .. } => ShapeKey::Struct(*tid),
                 Obj::Enum { variant_id, .. } => ShapeKey::Enum(*variant_id),

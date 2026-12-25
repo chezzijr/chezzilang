@@ -16,8 +16,8 @@ Base `523c9293`, default release build (JIT on), CPython 3.14.7, user CPU ms fro
 | `mixed_ops` | 919 [888-952] | 521 [481-711] | 1.8× | 242 | 2.2× |
 | `float` | 2161 [2139-2204] | 2191 [2165-2222] | 1.0× | 606 | 3.6× |
 
-A float is a heap box, so `float` deopts at each operation. A loop that calls a small float function runs
-2% more instructions than on the base. The other 11 benches of the driver stay within 5% of the base
+A float was a heap box in this measurement, so `float` deopts at each operation ("Inline floats" below
+changed that). A loop that calls a small float function runs 2% more instructions than on the base. The other 11 benches of the driver stay within 5% of the base
 (pinned cycles where the wall figures were noisier).
 
 ## Recursion (2026-12-25)
@@ -35,6 +35,23 @@ above, load average 11. "Coverage" is `303d9ed8`, the commit before the fix. CPy
 | int method, 1000 deep | 15748 | 15654 | 223 | 465 |
 
 The other benches run at most 2% more instructions than before the fix.
+
+## Inline floats (2026-12-25)
+
+A float in about 1.73e-77 to 2.31e77 lives in the value word (`src/vm/value.rs`), and compiled code computes
+on it directly (`src/vm/jit_float.rs`). Base `1e8d1e87`, user CPU ms, median of 7, base and branch
+interleaved in both orders, load average 6.
+
+| bench | base ms | now ms | base Minstr | now Minstr | CPython ms |
+|---|---:|---:|---:|---:|---:|
+| `float` | 2095 | 231 | 16822 | 1683 | 610 |
+| `loop` | 347 | 356 | 3510 | 3531 | |
+| `fib` | 157 | 164 | 1266 | 1267 | |
+| `primes` | 312 | 298 | 2011 | 1913 | |
+| `toplevel` | 580 | 576 | 4897 | 4810 | |
+
+The word alone, with each operation still a deopt, takes `float` to 1387 ms (best of 3). The other
+benches with a twin run at most 2% more instructions. Outside the range each operation still deopts.
 
 ## Defaults, writes, characters and list callbacks (2026-12-25)
 

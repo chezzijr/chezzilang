@@ -611,7 +611,7 @@ impl Vm {
                     self.make_int(n)
                 } else if cur.is_float() && delta.is_float() {
                     let (a, b) = (self.float_of(cur), self.float_of(delta));
-                    self.box_float(if which == AtomicMethod::Add {
+                    self.make_float(if which == AtomicMethod::Add {
                         a + b
                     } else {
                         a - b

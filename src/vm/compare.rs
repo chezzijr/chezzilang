@@ -232,8 +232,11 @@ impl Vm {
                     ));
                 }
             },
-            ValueView::Int(_) | ValueView::Bool(_) | ValueView::Nil => {
-                return Err(self.missing_hook(container, Hook::Contains, span));
+            ValueView::Int(_) | ValueView::Float(_) | ValueView::Bool(_) | ValueView::Nil => {
+                return Err(self.err(
+                    format!("cannot use `in` on {}", self.type_name(container)),
+                    span,
+                ));
             }
         };
         self.push(Value::bool(found));
@@ -632,7 +635,7 @@ impl Vm {
     ///
     /// Two same-kind tuples / lists order lexicographically (TICKET-146): elements left to right,
     /// the first non-equal pair decides, a shorter prefix sorts first. An element pair is equal by
-    /// identity first (CPython's `x is y or x == y`: the raw word is identity, a float is boxed
+    /// identity first (CPython's `x is y or x == y`: the raw word is identity, a NaN is boxed
     /// per allocation), which keeps `<=` agreeing with the container `==`. `MAX_STRUCTURAL_DEPTH`
     /// is tested against `walk_base + depth` at every pair, as the `==` walk's.
     #[inline]

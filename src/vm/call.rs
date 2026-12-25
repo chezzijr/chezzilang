@@ -580,7 +580,7 @@ impl Vm {
         for d in &defaults.values[args.len().min(arity) - defaults.min..] {
             let v = match *d {
                 DeclDefault::Int(n) => self.make_int(n),
-                DeclDefault::Float(x) => self.box_float(x),
+                DeclDefault::Float(x) => self.make_float(x),
                 DeclDefault::Bool(b) => Value::bool(b),
                 DeclDefault::Str(s) => self.alloc_str(s.to_string()),
                 DeclDefault::None => self.alloc_enum("Option", "None", &[]),
@@ -887,7 +887,7 @@ impl Vm {
         use crate::native::NativeRet as N;
         Ok(match ret {
             N::Int(n) => self.make_int(n),
-            N::Float(f) => self.box_float(f),
+            N::Float(f) => self.make_float(f),
             N::Bool(b) => Value::bool(b),
             N::Nil => Value::nil(),
             N::Ptr(a) => Value::obj(self.heap.alloc(Obj::Ptr(a))),

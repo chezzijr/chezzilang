@@ -2,7 +2,7 @@
 # `x is y or x == y`, so ONE nan value stored in a container is found by `in` / `index_of` / `==`,
 # even though bare `nan == nan` stays false (IEEE, Python parity).
 #
-# Identity here is the raw `Value` word: a float is heap-boxed per alloc, so copying one nan into two
+# Identity here is the raw `Value` word: a nan is heap-boxed per alloc, so copying one nan into two
 # containers keeps the same box, while two independently-computed nans keep distinct boxes.
 
 import std.math

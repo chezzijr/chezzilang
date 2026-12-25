@@ -2420,6 +2420,7 @@ print(down(600))
 fn a_deopt_deep_in_a_chain_does_not_restart_it() {
     for (ret, leaf, step, show, want) in [
         ("float", "0.5", "1.5", "f(200) > 300.0", "true\n"),
+        ("float", "1e300", "1.5", "f(200) == 1e300", "true\n"),
         (
             "int",
             "4611686018427387904",
@@ -2509,6 +2510,115 @@ print(add(xs, 300), xs.len())
     assert!(
         (500..=700).contains(&starts),
         "{starts} compiled body starts for 602 calls"
+    );
+}
+
+/// Two inline floats run natively: a loop of `+`, `-`, `*`, `/`, unary `-` and compares has no deopt.
+#[test]
+fn a_float_loop_runs_with_zero_bails() {
+    let src = "\
+fn spring(n: int) -> float {
+    x := 0.0
+    v := 1.0
+    i := 0
+    while i < n {
+        a := 0.0 - x * 0.5
+        v = v + a * 0.001
+        x = x + v / 1000.0
+        if x > 0.5 and v != 2.0 {
+            v = -v
+        }
+        i += 1
+    }
+    return x
+}
+
+print(spring(10000))
+";
+    assert!(
+        compiles(src, "spring"),
+        "the float function is not compiled"
+    );
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "compiled code never ran");
+    assert_eq!(compiled, interpreted);
+    if super::worker_count() > 1 {
+        assert_eq!(bails, 0, "the float loop deopted");
+    }
+}
+
+/// Every pair of an edge-value grid through every float op, compiled and interpreted. The grid mixes the
+/// inline and the boxed form, and results leave and enter the inline range.
+#[test]
+fn float_ops_match_the_interpreter_on_a_grid() {
+    // `%` leaves compiled code, so it has a function of its own.
+    let fns = "\
+fn ops(a: float, b: float) -> str {
+    s := \"{a + b} {a - b} {a * b} {a / b} {-a}\"
+    t := \"{a < b} {a <= b} {a > b} {a >= b} {a == b} {a != b}\"
+    c := a + b
+    d := (c - b) * 2.0
+    return \"{s} {t} {c == b} {d}\"
+}
+
+fn rem(a: float, b: float) -> float {
+    return a % b
+}
+";
+    let (_, runs, bails) = run(&format!("{fns}\n_s := ops(1.5, 2.25)\n"), true);
+    assert!(runs > 0, "compiled code never ran");
+    assert_eq!(bails, 0, "an op of `ops` left compiled code");
+    let grid = "\
+fn main() {
+    big := 1e300
+    tiny := 1.7272337110188893e-77
+    zero := 0.0
+    xs := [
+        0.0, -0.0, 1.5, -1.5, 0.1, 3.0, tiny, -tiny, tiny * 1.0000000000000002, 1e-77, 1e-40, 1e40,
+        1.2e77, 2.315841784746323e77, 2.315841784746324e77, big, -big, big * big, -(big * big),
+        zero / zero,
+    ]
+    for a in xs {
+        for b in xs {
+            s := ops(a, b)
+            print(\"{s} {rem(a, b)}\")
+        }
+    }
+}
+
+main()
+";
+    let src = format!("{fns}\n{grid}");
+    let (interpreted, _, _) = run(&src, false);
+    let (compiled, _, _) = run(&src, true);
+    let text = String::from_utf8(compiled).unwrap();
+    assert_eq!(text, String::from_utf8(interpreted).unwrap());
+    // CPython: 1.5 and 0.0 (the interpreter writes inf and NaN for `/` and `%` by zero).
+    let row = "1.5 1.5 0.0 inf -1.5 false false true true false true false 3.0 NaN";
+    assert!(text.lines().any(|l| l == row), "no row {row}");
+}
+
+/// One site that sees two ints first and two floats later.
+#[test]
+fn a_site_takes_ints_then_floats() {
+    let src = "\
+fn add(a, b) {
+    return a + b
+}
+
+print(add(1, 2))
+print(add(1.5, 2.25))
+print(add(4611686018427387903, 1))
+print(add(1e300, 1.0))
+print(add(1, 2))
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, _, _) = run(src, true);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "3\n3.75\n4611686018427387904\n1e+300\n3\n"
     );
 }
 

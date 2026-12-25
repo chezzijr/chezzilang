@@ -581,7 +581,7 @@ GC is 0% on `fib`, `loop` and `primes`, and scalars are unboxed.
 - The contained interpreter backlog is spent. The last three levers (struct type-id guard, SSO, FxHash)
   landed in 2026-06.
 - NaN-boxing stays blocked by the full 64-bit int. The 8-byte `Value` uses an int-favoring pointer tag
-  instead: inline ints up to ±2^62, wide ints and every `f64` boxed on the heap.
+  instead: ints up to ±2^62 and most floats are inline ([jit-abi.md](../design/jit-abi.md) §5), the rest boxed.
 - Interpreter levers can only narrow the gap. The JIT (Cranelift, roadmap Tier 3) is the path to match
   CPython on compute.
 - The only GC lever the data supports is generational collection per heap. It is not a JIT
