@@ -516,7 +516,13 @@ impl Parser {
     /// The bool says the right side was a list.
     pub(super) fn parse_value_list(&mut self, site: ValueSite) -> PResult<(Expr, bool)> {
         let first = self.parse_value(site)?;
-        if self.ended_at_block() || self.peek() != &Token::Comma {
+        // A block expression is a whole value and ends its line; a closure that ends in a block is an
+        // ordinary element.
+        let whole = matches!(
+            first.kind,
+            ExprKind::Match { .. } | ExprKind::Recover(_, RecoverForm::Block)
+        );
+        if whole || self.peek() != &Token::Comma {
             return Ok((first, false));
         }
         let span = first.span;

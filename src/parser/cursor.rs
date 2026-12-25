@@ -66,11 +66,6 @@ impl Parser {
     pub(super) fn expect(&mut self, kind: &Token) -> PResult<Tok> {
         if self.check(kind) {
             Ok(self.advance())
-        } else if let Some(open) = self.unclosed_opener(kind) {
-            Err(ParseError {
-                message: format!("{} was never closed", describe(&open.kind)),
-                span: open.span,
-            })
         } else {
             Err(self.err(format!(
                 "expected {}, found {}",
@@ -80,132 +75,46 @@ impl Parser {
         }
     }
 
-    /// When `close` is a closing delimiter (`)`/`]`/`}`) and the token stream never closes the
-    /// nearest matching opener before `self.pos`, return that opener. STATELESS by design — three
-    /// backtracking sites restore `self.pos` by hand, so a delimiter stack maintained in `advance`
-    /// would desync there. A forward scan runs FIRST: `f(a b)` must keep reporting `expected ')'`,
-    /// because its `(` IS closed later, just not where `expect` looked.
-    fn unclosed_opener(&self, close: &Token) -> Option<Tok> {
-        let open_kind = match close {
-            Token::RParen => Token::LParen,
-            Token::RBracket => Token::LBracket,
-            Token::RBrace => Token::LBrace,
-            Token::BlockClose => Token::BlockOpen,
-            Token::Int(_)
-            | Token::IntMinMagnitude
-            | Token::Float(_)
-            | Token::Str(_)
-            | Token::Bytes(_)
-            | Token::RawStr(_)
-            | Token::Ident(_)
-            | Token::Fn
-            | Token::Return
-            | Token::If
-            | Token::Else
-            | Token::Elif
-            | Token::For
-            | Token::While
-            | Token::In
-            | Token::Break
-            | Token::Continue
-            | Token::Struct
-            | Token::Enum
-            | Token::Protocol
-            | Token::Type
-            | Token::Match
-            | Token::Recover
-            | Token::Defer
-            | Token::Assert
-            | Token::Test
-            | Token::Spawn
-            | Token::Parallel
-            | Token::Wait
-            | Token::Yield
-            | Token::Import
-            | Token::Extern
-            | Token::Native
-            | Token::From
-            | Token::As
-            | Token::Const
-            | Token::And
-            | Token::Or
-            | Token::Not
-            | Token::True
-            | Token::False
-            | Token::NoneKw
-            | Token::SelfKw
-            | Token::Where
-            | Token::Plus
-            | Token::Minus
-            | Token::Star
-            | Token::Slash
-            | Token::Percent
-            | Token::Assign
-            | Token::Walrus
-            | Token::EqEq
-            | Token::NotEq
-            | Token::Lt
-            | Token::LtEq
-            | Token::Gt
-            | Token::GtEq
-            | Token::PlusEq
-            | Token::MinusEq
-            | Token::StarEq
-            | Token::SlashEq
-            | Token::PercentEq
-            | Token::AmpEq
-            | Token::PipeEq
-            | Token::CaretEq
-            | Token::ShlEq
-            | Token::ShrEq
-            | Token::Arrow
-            | Token::Question
-            | Token::QuestionDot
-            | Token::QuestionQuestion
-            | Token::Bang
-            | Token::Amp
-            | Token::Caret
-            | Token::BitOr
-            | Token::Shl
-            | Token::Shr
-            | Token::LParen
-            | Token::LBracket
-            | Token::LBrace
-            | Token::Comma
-            | Token::Colon
-            | Token::Dot
-            | Token::DotDot
-            | Token::DotDotEq
-            | Token::DotDotDot
-            | Token::Newline
-            | Token::BlockOpen
-            | Token::At
-            | Token::Dollar
-            | Token::Eof => return None,
-        };
-        let mut depth: usize = 0;
-        for t in &self.toks[self.pos..] {
-            if t.kind == open_kind {
-                depth += 1;
-            } else if &t.kind == close {
-                if depth == 0 {
-                    return None;
+    /// `err`, or the innermost opener before it that nothing closes. A bracket left open moves the
+    /// parse error to the next line that does not fit, so the opener is what to fix; the whole token
+    /// stream decides, so `f(a b)` keeps `expected ')'`. A closer ends the nearest opener of its
+    /// kind and leaves the ones inside it unclosed. With no such opener it ends one that was left so
+    /// (`f(1 } )`: the `}` is the stray one), or else stands for the innermost (`f(a]`).
+    pub(super) fn blame_unclosed(&self, err: ParseError) -> ParseError {
+        let mut open: Vec<&Tok> = Vec::new();
+        let mut unclosed: Vec<&Tok> = Vec::new();
+        for tok in &self.toks {
+            let opener = match tok.kind.lexeme() {
+                Some("(" | "[" | "{") => {
+                    open.push(tok);
+                    continue;
                 }
-                depth -= 1;
+                Some(")") => "(",
+                Some("]") => "[",
+                Some("}") => "{",
+                Some(_) | None => continue,
+            };
+            let matching = |t: &&Tok| t.kind.lexeme() == Some(opener);
+            if let Some(at) = open.iter().rposition(matching) {
+                unclosed.extend(open.drain(at..).skip(1));
+            } else if let Some(at) = unclosed.iter().rposition(matching) {
+                unclosed.remove(at);
+            } else {
+                open.pop();
             }
         }
-        let mut depth: usize = 0;
-        for t in self.toks[..self.pos].iter().rev() {
-            if &t.kind == close {
-                depth += 1;
-            } else if t.kind == open_kind {
-                if depth == 0 {
-                    return Some(t.clone());
-                }
-                depth -= 1;
-            }
+        unclosed.extend(open);
+        let start = |s: Span| (s.line, s.col);
+        let before = unclosed
+            .into_iter()
+            .filter(|t| start(t.span) < start(err.span));
+        match before.max_by_key(|t| start(t.span)) {
+            Some(tok) => ParseError {
+                message: format!("{} was never closed", describe(&tok.kind)),
+                span: tok.span,
+            },
+            None => err,
         }
-        None
     }
 
     /// `expect_ident`, but the `None` keyword is a name too. Only for the two prelude-only
@@ -702,8 +611,7 @@ impl Parser {
         self.pos > 0 && matches!(self.toks[self.pos - 1].kind, Token::BlockClose)
     }
 
-    /// Eat `t` as a continuation of the statement on this line (a `,` of a value or target list, the
-    /// `:=` / `=` of a target list or a `wait` arm); never across a block's end.
+    /// Eat `t`, the `:=` / `=` of a target list or a `wait` arm; never after a block, which is no target.
     pub(super) fn eat_in_line(&mut self, t: &Token) -> bool {
         !self.ended_at_block() && self.eat(t)
     }
@@ -720,7 +628,7 @@ impl Parser {
     ) -> PResult<(Vec<T>, bool)> {
         let mut elems = vec![first];
         let mut comma = false;
-        while self.eat_in_line(&Token::Comma) {
+        while self.eat(&Token::Comma) {
             comma = true;
             if end.iter().any(|t| self.check(t)) {
                 break;

@@ -439,12 +439,12 @@ pub fn document_highlights(source: &str, line: u32, character: u32) -> Vec<Highl
     out
 }
 
-/// The graph a hover/completion probe runs on. The live buffer is usually mid-edit, and the one
-/// place that legitimately breaks it is BELOW the line being probed (an unterminated literal, an
-/// unclosed bracket on a later line). When the first resolve/lex/parse error sits after
-/// `probe_line0`, retry [`editor_graph`] on [`repair_after`]'s copy; when it sits on or before that
-/// line the probe is inside the broken text, and the caller answers nothing (honest failure). An
-/// error in an IMPORTED module is never repaired: only the entry buffer's text is ours to rewrite.
+/// The graph a hover/completion probe runs on. The live buffer is usually mid-edit, and what breaks
+/// it legitimately is BELOW the line being probed, or a bracket that is still open there. So when it
+/// does not load, retry [`editor_graph`] on [`repair_through`]'s copy; when the text through the line
+/// is broken in some other way, that copy does not load either and the caller answers nothing (honest
+/// failure). An error in an IMPORTED module is never repaired: only the entry buffer's text is ours
+/// to rewrite.
 fn probe_graph(
     path: &Path,
     source: &str,
@@ -460,10 +460,6 @@ fn probe_graph(
             {
                 return None;
             }
-            let err_line0 = e.span.line.checked_sub(1)? as usize;
-            if err_line0 <= probe_line0 {
-                return None;
-            }
             editor_graph(path, &repair_through(source, probe_line0)).ok()
         }
     }
@@ -475,8 +471,7 @@ fn probe_graph(
 /// error stops the lexer before the parser sees an earlier parse error). The prefix's own token
 /// stream (never a char scan, so a bracket inside a string or comment does not count) supplies the
 /// closers; a prefix that does not even lex, or closes a bracket it did not open, is returned
-/// unclosed, and the caller's `.ok()` fails it. An unterminated literal needs no closer here: its
-/// error span points at the opener, which lies on or before the probe line, so the gate refuses it.
+/// unclosed, and the caller's `.ok()` fails it.
 fn repair_through(source: &str, probe_line0: usize) -> String {
     let kept: Vec<&str> = source.lines().take(probe_line0 + 1).collect();
     close_brackets(kept.join("\n"))

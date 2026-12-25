@@ -764,6 +764,161 @@ fn a_colon_takes_one_expression() {
     );
 }
 
+/// A closure is an ordinary value, so a `,` may follow the `}` of its body. Only a bare `match` or
+/// `recover` block is a whole value that ends its line.
+#[test]
+fn a_comma_follows_a_closure_that_ends_in_a_block() {
+    let mut rows = Vec::new();
+    for (name, closure) in [
+        ("block", "fn() -> int { return 1 }"),
+        ("lines", "fn() -> int {\n    return 1\n}"),
+        ("match body", "fn(): match 1 {\n    1: 1\n    _: 0\n}"),
+        ("recover body", "fn(): recover {\n    panic(\"x\")\n}"),
+        ("empty", "fn() {}"),
+    ] {
+        for (place, src) in [
+            ("tuple, first", format!("t := ({closure}, 2)\nprint(t.1)\n")),
+            (
+                "tuple, middle",
+                format!("t := (0, {closure}, 2)\nprint(t.2)\n"),
+            ),
+            (
+                "tuple, trailing comma",
+                format!("t := (2, {closure},)\nprint(t.0)\n"),
+            ),
+            (
+                "value list",
+                format!("f, n := {closure}, 2\nprint(n)\n_ := f\n"),
+            ),
+            (
+                "value list, middle",
+                format!("a, f, n := 0, {closure}, 2\nprint(n)\n_ := (a, f)\n"),
+            ),
+            (
+                "return list",
+                format!("fn g() -> (Any, int) {{\n    return {closure}, 2\n}}\nprint(g().1)\n"),
+            ),
+            (
+                "list",
+                format!("fs := [{closure}, {closure}]\nprint(fs.len())\n"),
+            ),
+            (
+                "argument",
+                format!("fn g(f: Any, n: int) {{ print(n) }}\ng({closure}, 2)\n"),
+            ),
+        ] {
+            rows.push(out(&format!("{name}, {place}"), &src, "2\n"));
+        }
+    }
+    for (name, block) in [
+        ("match", "match 1 {\n    1: 1\n    _: 0\n}"),
+        ("recover", "recover {\n    panic(\"x\")\n}"),
+    ] {
+        rows.push(err(
+            &format!("bare {name}"),
+            &format!("a, b := {block}, 2\n"),
+            "expected end of line, found ','",
+            if name == "match" { 4 } else { 3 },
+        ));
+    }
+    check("comma", rows);
+}
+
+#[test]
+fn an_unclosed_bracket_is_named_when_code_follows_it() {
+    const BRACE: &str = "'{' was never closed";
+    let tail = "fn main() {\n    print(1)\n}\nmain()\n";
+    let mut rows = Vec::new();
+    for (name, open) in [
+        ("fn", "fn f() {\n    print(1)\n"),
+        ("if", "if true {\n    print(1)\n"),
+        ("else", "if true {\n    print(1)\n} else {\n    print(2)\n"),
+        ("for", "for i in 0..2 {\n    print(i)\n"),
+        ("while", "while false {\n    print(1)\n"),
+        ("match", "match 1 {\n    1: print(1)\n    _: print(2)\n"),
+        ("recover", "r := recover {\n    print(1)\n"),
+        ("spawn", "spawn {\n    print(1)\n"),
+        ("defer", "defer {\n    print(1)\n"),
+        ("parallel", "parallel {\n    spawn print(1)\n"),
+        ("struct", "struct P {\n    x: int\n"),
+        (
+            "method",
+            "struct P {\n    x: int\n    fn m(self) {\n        print(1)\n}\n",
+        ),
+        ("enum", "enum E {\n    A\n"),
+        ("protocol", "protocol Q {\n    fn q(self) -> int\n"),
+        ("map", "m := {\"a\": 1\n"),
+    ] {
+        // The innermost opener that nothing closes; a method's `}` at column 1 closes the method.
+        let line = if name == "else" { 3 } else { 1 };
+        for (end, after) in [
+            ("end", ""),
+            ("fn after", tail),
+            ("call after", "print(1)\n"),
+        ] {
+            rows.push(err(
+                &format!("{name}, {end}"),
+                &format!("{open}{after}"),
+                BRACE,
+                line,
+            ));
+        }
+    }
+    for (name, src, message, line) in [
+        (
+            "match in a fn",
+            "fn f(x: int) {\n    match x {\n        1: print(1)\n        _: print(2)\n\n    print(3)\n}\nf(1)\n",
+            BRACE,
+            1,
+        ),
+        (
+            "map in a fn",
+            "fn a() {\n    m := {\"a\": 1\n    print(m)\n}\na()\n",
+            BRACE,
+            1,
+        ),
+        (
+            "paren in a fn",
+            "fn a() {\n    print(1\n}\na()\n",
+            "'(' was never closed",
+            2,
+        ),
+        (
+            "paren in a list",
+            "xs := [1, (2, 3]\nprint(xs)\n",
+            "'(' was never closed",
+            1,
+        ),
+        (
+            "closed, wrong inside",
+            "fn a() {\n    print(1 2)\n}\n",
+            "expected ')'",
+            2,
+        ),
+        (
+            "stray brace in a call",
+            "fn a() {\n    print(1 } )\n}\n",
+            "expected ')', found '}'",
+            2,
+        ),
+        (
+            "stray brace in a nested list",
+            "fn a() {\n    print([1, [2 } ]])\n}\n",
+            "expected ']', found '}'",
+            2,
+        ),
+        (
+            "unclosed after the error",
+            "x := 1 2\nfn a() {\n",
+            "integer 2",
+            1,
+        ),
+    ] {
+        rows.push(err(name, src, message, line));
+    }
+    check("unclosed", rows);
+}
+
 #[test]
 fn broken_and_old_forms_say_what_to_write() {
     const OLD: &str = "a block is written `{ … }`";
@@ -793,6 +948,12 @@ fn broken_and_old_forms_say_what_to_write() {
                 "fn f() {\n    if true {\n        print(1)\n}\n",
                 "never closed",
                 1,
+            ),
+            err(
+                "a comment line hides the end of a hole",
+                "s := \"{fn() -> int {\n    # c }}\"\n",
+                "'#' starts a comment inside an interpolation hole",
+                2,
             ),
             err("extra closer", "if true { print(1) } }\n", "}", 1),
             err("closer of the wrong kind", "if true { print(1) )\n", ")", 1),

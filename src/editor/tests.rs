@@ -2211,6 +2211,14 @@ fn signature_help_reports_a_method_without_the_receiver() {
     assert_eq!(s.params, ["by: int"]);
 }
 
+/// The error of an unclosed `{` or `(` stands at the opener, above or on the cursor's line.
+#[test]
+fn an_unclosed_opener_above_the_cursor_keeps_hover_and_signature_help() {
+    let src = "fn add(a: int, b: str) -> bool {\n    return true\n}\nfn g() {\n    n := 3\n    print(n)\n    x := add(1,\n\nfn h() {\n}\n";
+    assert_eq!(hov(src, 5, 10).expect("hover").display, "int");
+    assert_eq!(sig(src, 6, 15).expect("in the call").active, 1);
+}
+
 #[test]
 fn signature_help_none_outside_a_call() {
     assert_eq!(sig("x := 1\n", 0, 6), None);

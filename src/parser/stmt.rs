@@ -55,6 +55,10 @@ fn wait_arm_call<const N: usize>(head: Expr, method: &str) -> PResult<(Expr, [Ex
 
 impl Parser {
     pub(super) fn parse_module(&mut self) -> PResult<Module> {
+        self.module_items().map_err(|e| self.blame_unclosed(e))
+    }
+
+    fn module_items(&mut self) -> PResult<Module> {
         let mut stmts = Vec::new();
         self.skip_newlines();
         while !self.check(&Token::Eof) {
@@ -587,7 +591,7 @@ impl Parser {
 
         let expr = self.parse_value(ValueSite::Stmt)?;
 
-        // `f() else e: <block>` -- the guard in statement form: the success value is discarded.
+        // `f() else e { … }` -- the guard in statement form: the success value is discarded.
         if self.else_is_guard() {
             let value = self.parse_else_guard(expr)?;
             return Ok(StmtKind::Let {
@@ -803,7 +807,7 @@ impl Parser {
     fn parse_assert(&mut self) -> PResult<StmtKind> {
         self.expect(&Token::Assert)?;
         let cond = self.parse_expr()?;
-        let msg = if self.eat_in_line(&Token::Comma) {
+        let msg = if self.eat(&Token::Comma) {
             Some(self.parse_expr()?)
         } else {
             None
@@ -862,10 +866,10 @@ impl Parser {
         )))
     }
 
-    /// `wait` — Chezzi's `select` (see [`StmtKind::Wait`]). Indented arms `<target> (:=|=)
+    /// `wait` — Chezzi's `select` (see [`StmtKind::Wait`]). Arms `<target> (:=|=)
     /// <chan>.recv(): <body>` and `<chan>.send(v): <body>`, with an optional non-blocking `else`
     /// that must be the last arm. Any other arm head is a parse error (`wait_arm_call`).
-    /// A recv or send arm takes an optional guard `if <expr>` before its `:`; `else` takes none.
+    /// The body may be a block. A recv or send arm takes an optional guard `if <expr>` before it; `else` takes none.
     fn parse_wait(&mut self) -> PResult<StmtKind> {
         self.expect(&Token::Wait)?;
         self.open_block()?;

@@ -1027,15 +1027,7 @@ impl Lexer {
                     ' ' | '\t' | '\r' => {
                         self.advance();
                     }
-                    '#' => {
-                        if self.hole_base > 0 && self.hole_comment.is_none() {
-                            self.hole_comment = Some(self.span_at(self.pos));
-                        }
-                        // comment runs to end of line; leave the '\n' for the newline rule below
-                        while !self.is_at_end() && self.peek() != '\n' {
-                            self.advance();
-                        }
-                    }
+                    '#' => self.skip_comment(),
                     _ => break,
                 }
             }
@@ -1373,6 +1365,16 @@ impl Lexer {
         }
     }
 
+    /// Skip a comment, from its `#` up to the line end, and note the first one of a hole.
+    fn skip_comment(&mut self) {
+        if self.hole_base > 0 && self.hole_comment.is_none() {
+            self.hole_comment = Some(self.span_at(self.pos));
+        }
+        while !self.is_at_end() && self.peek() != '\n' {
+            self.advance();
+        }
+    }
+
     /// Move to the first char of the next logical line and record its width in `line_width`. Skips
     /// blank lines (empty, or only spaces and tabs) and comment-only lines. False when only those
     /// remain before the end of the input. A tab in the leading white space of code is an error.
@@ -1413,9 +1415,7 @@ impl Lexer {
             //    branch above, when it later consumes the trailing `\n`, does), so it's still correct.
             if self.peek() == '#' {
                 let hash = self.pos; // index of '#'
-                while !self.is_at_end() && self.peek() != '\n' {
-                    self.advance();
-                }
+                self.skip_comment();
                 // body = chars after '#', with at most one leading space stripped (so `# foo` → `foo`).
                 let mut body_start = hash + 1;
                 if self.chars.get(body_start) == Some(&' ') {
