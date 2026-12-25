@@ -117,7 +117,7 @@ fn a_discarded_method_call_does_not_infer_its_receiver_again() {
     let open = "b.on(fn() {\n".repeat(depth);
     let close = "}).end()\n".repeat(depth);
     entry_ok(&format!(
-        "struct B {{\n    n: int\n    fn on(self, f: fn() -> None) -> B {{\n        f()\n        return self\n    }}\n    fn end(self) {{\n        print(self.n)\n    }}\n}}\nb := B(1)\n{open}print(1)\n{close}"
+        "struct B {{\n    n: int\n    fn on(self, f: fn()) -> B {{\n        f()\n        return self\n    }}\n    fn end(self) {{\n        print(self.n)\n    }}\n}}\nb := B(1)\n{open}print(1)\n{close}"
     ));
 }
 

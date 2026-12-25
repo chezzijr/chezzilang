@@ -217,6 +217,8 @@ f()
 warning (line 4, col 5): the `int!` value returned by 'g' is discarded — bind it (`r := g()`), or discard it explicitly (`_ := g()`)
 ```
 
+A `()?` is the exception: it gives no warning, from `u?.log()` or from any fn declared `-> ()?`.
+
 The warning is non-fatal. Bind the value (`r := g()`) or discard it explicitly (`_ := g()`). The hint
 spells the call back only for a nullary call like `g()`; a call with arguments (`takes(1, "a")`) or a
 method call (`xs.pop()`) shows `r := …`.

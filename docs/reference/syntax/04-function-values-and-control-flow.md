@@ -499,7 +499,7 @@ log("a")               # no warning: a statement
 
 - The warning reads the declared return type of the called fn, method or fn value. A generic result that
   happens to be `()` gives none (`id(())`), nor does the body of a closure (`xs.map(fn(n): log(n))`).
-- A slot of another type gives only its own error: `x: int = log("a")` is `cannot assign () to variable of type int`.
+- A slot whose own type is known gives only its error: `x: int = log("a")` is `cannot assign () to variable of type int`.
 - `1 + print("hi")` is an error, as for any operand of the wrong type: `cannot apply + to int and ()`.
 
 ## 6b. Indexing & slicing

@@ -730,10 +730,11 @@ impl Checker {
                 );
                 break;
             }
-            // Same key set — check per-name type compatibility (in either direction).
+            // Same key set — check per-name type compatibility (in either direction). The name takes
+            // the FIRST alternative's type, so a `never` fits only from a later one.
             for (name, lt) in first.iter() {
                 if let Some(rt) = other.get(name)
-                    && !self.join_ty(lt, rt)
+                    && !self.join_read(lt, rt)
                     && !self.join_ty(rt, lt)
                 {
                     self.error(
