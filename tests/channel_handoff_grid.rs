@@ -32,7 +32,9 @@
 //! try-send/none      (select { case ch <- v: default: } loop, receiver parked): got=[1 2] sent=[1 2] st=ok
 //! ```
 //!
-//! Go has no try-send close cells in this grid: a spinning `try_send` never observes a close.
+//! A spinning `try_send` observes a close too: Go's `select { case ch <- v: default: }` panics `send on
+//! closed channel`, and the harness raises the same fault on `TrySendError.Closed`. So its close cells
+//! are the `send` ones.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -98,7 +100,8 @@ fn run_with(
     (status, out, err)
 }
 
-const HARNESS: &str = r#"import Shared from std.concurrency
+const HARNESS: &str = r#"import std.time
+import Shared from std.concurrency
 import Executor from std.concurrency.executor
 
 fn spin(n: int) {
@@ -199,12 +202,14 @@ fn send_one(sk: int, ch: Channel[int], never: Channel[int], v: int) -> bool {
         ch.send(v)
         return true
     }
-    if sk == 1 {
+    if sk == 1 or sk == 3 {
         while true {
             match ch.try_send(v) {
                 ?_ { return true }
-                !TrySendError.Full: spin(1)
-                !TrySendError.Closed: panic("ch closed")
+                !TrySendError.Full {
+                    if sk == 3 { time.sleep_ms(1) } else { spin(1) }
+                }
+                !TrySendError.Closed: panic("send on a closed channel")
             }
         }
     }
@@ -310,10 +315,6 @@ fn channel_handoff_grid_cells(ctx: usize, sk: usize) -> (Vec<Cell>, String) {
     let mut src = HARNESS.to_string();
     let mut v1 = 10i64;
     for (close, close_name) in CLOSES.iter().enumerate() {
-        // A spinning `try_send` never observes a close (Go twin: it spins forever).
-        if sk == 1 && close != 0 {
-            continue;
-        }
         for (rk, rk_name) in RKS.iter().enumerate() {
             // Close while parked has no receiver, so the receiver axis collapses to one row.
             if close == 2 && rk != 0 {
@@ -328,6 +329,9 @@ fn channel_handoff_grid_cells(ctx: usize, sk: usize) -> (Vec<Cell>, String) {
                 if sk == 1 && rk == 1 && cap == 0 {
                     continue;
                 }
+                // The close cells of `try_send` sleep between two polls (harness kind 3): at T=1 a main
+                // that spins holds the one worker for seconds per cell before the closer runs.
+                let kind = if sk == 1 && close != 0 { 3 } else { sk };
                 for (order, order_name) in ORDERS.iter().enumerate() {
                     let rk_label = if close == 2 { "none" } else { rk_name };
                     let name = format!(
@@ -335,7 +339,7 @@ fn channel_handoff_grid_cells(ctx: usize, sk: usize) -> (Vec<Cell>, String) {
                         CTXS[ctx], SKS[sk], rk_label, cap, order_name, close_name
                     );
                     src.push_str(&format!(
-                        "    cell(\"{name}\", {ctx}, {sk}, {rk}, {cap}, {order}, {close}, {v1})\n"
+                        "    cell(\"{name}\", {ctx}, {kind}, {rk}, {cap}, {order}, {close}, {v1})\n"
                     ));
                     cells.push(Cell {
                         name,
