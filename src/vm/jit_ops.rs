@@ -218,7 +218,8 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::Jump(_)
         | Op::JumpIfFalse(_)
         | Op::JumpIfFalseKeep(_)
-        | Op::JumpIfTrueKeep(_) => OpClass::Native,
+        | Op::JumpIfTrueKeep(_)
+        | Op::JumpIfProvided(..) => OpClass::Native,
         Op::ConstBytes(_)
         | Op::Assert { .. }
         | Op::LoadBuiltin(_)
@@ -269,7 +270,6 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::NewAtomicInt
         | Op::PushHandler(_)
         | Op::MatchArm { .. }
-        | Op::JumpIfProvided(..)
         | Op::WaitPoll(_) => OpClass::Interpreted,
         // A generator's frame leaves and comes back by value.
         Op::Yield => OpClass::Refused,

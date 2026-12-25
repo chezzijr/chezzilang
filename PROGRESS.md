@@ -231,7 +231,7 @@ and `Return`. The interpreter runs any other op and the frame then goes back int
 (2026-12-25); only a generator is refused. A **deopt** resumes at the failing op with its exact entry stack
 (no restart, no replayed side effect), and a compiled loop is re-entered at its header after a deopt or a reduction yield. A proto is compiled
 only when it is hot (entries plus loop back-edges, 2026-12-25).
-A **direct call** carries the callee's home module. When the callee deopts, or the chain is 256 calls deep, every
+A **direct call** may leave out trailing default arguments, and carries the callee's home module. When the callee deopts, or the chain is 256 calls deep, every
 compiled caller becomes an interpreter frame and no call runs again (2026-12-25). It never runs a callee that prints or mutates reachable heap (a field or global write, a lowered method
 call) or needs its own frame (`needs_frame`; the interpreter performs that call in
 its own frame); a nested loop back-edge whose reduction
