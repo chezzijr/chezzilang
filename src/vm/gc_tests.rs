@@ -2880,3 +2880,17 @@ C := BIG.iter()"
     let by_op = panics_by_op(panics);
     assert!(by_op.is_empty(), "panics by op (of {names:?}): {by_op:#?}");
 }
+
+/// A shared one-character string lives while only the run's table holds it.
+#[test]
+fn a_shared_character_survives_a_collection() {
+    let program = crate::compiler::compile_source("print(1)\n").expect("compiles");
+    let mut vm = Vm::new(Arc::new(program));
+    let a = vm.alloc_char('a');
+    vm.collect();
+    // A swept slot is the first one the next allocation takes.
+    let other = vm.alloc_str("other".to_string());
+    assert_eq!(vm.display(a), "a");
+    assert_eq!(vm.display(other), "other");
+    assert_eq!(vm.alloc_char('a').to_bits(), a.to_bits());
+}
