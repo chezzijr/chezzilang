@@ -172,25 +172,35 @@ impl Checker {
     }
 
     /// Infer an expression that is used in **value position** (assignment RHS, a call/collection
-    /// argument, a binary/unary operand, an index/range bound, …). `nil` is a return-only / void
-    /// type, never a writable value: a void call's result must not silently propagate into a binding
-    /// or another expression. So if the expr is exactly `Ty::Nil`, report it and degrade to `Unknown`
-    /// (suppressing the cascade). A bare void call AS A STATEMENT keeps using plain `infer` (legal),
-    /// as does a fn/closure RETURN expr (returning nil just makes a void fn — not "using nil").
+    /// argument, a binary/unary operand, an index/range bound, …). A call whose declaration returns
+    /// `()` gives no information there, so it warns, unless the slot asks for a `()`. A bare void call
+    /// AS A STATEMENT keeps using plain `infer`, as does a fn/closure RETURN expr.
     pub(super) fn infer_value(&mut self, expr: &Expr) -> Ty {
+        let wanted = matches!(&self.expected_hint, Some(h) if h.ty == Ty::Nil);
+        let ty = self.infer_ignored(expr);
+        if ty == Ty::Nil
+            && !wanted
+            && let Some((_, name)) = self.unit_call.take_if(|(id, _)| id.0 == expr.id.0)
+        {
+            let subject = name.map_or("this call".to_string(), |n| format!("'{n}'"));
+            self.warn(
+                expr.span,
+                format!(
+                    "{subject} always returns (); write it as a statement, or annotate the value as `()`"
+                ),
+            );
+        }
+        ty
+    }
+
+    /// Infer the value of `_ := e` or `_ = e`: any type but a module, and no value is read.
+    pub(super) fn infer_ignored(&mut self, expr: &Expr) -> Ty {
         let ty = self.infer(expr);
         if let Ty::Module(m) = &ty {
             let m = m.clone();
             self.error(
                 expr.span,
                 format!("module '{m}' is not a value — a module is only a qualifier, write '{m}.<member>'"),
-            );
-            return Ty::Unknown;
-        }
-        if ty == Ty::Nil {
-            self.error(
-                expr.span,
-                "expression returns no value (None) and cannot be used as a value".to_string(),
             );
             return Ty::Unknown;
         }

@@ -9,7 +9,7 @@
 import std.compression
 import std.binary as bin
 
-fn expect_ok(r: None!) {
+fn expect_ok(r: !) {
     match r {
         ?_ {}
         !e { assert false, e.error() }
@@ -23,7 +23,7 @@ fn err_text[T](r: T!) -> str {
     }
 }
 
-fn round_trips() -> None! {
+fn round_trips() -> ! {
     binary := bytes.from_iter(0..256)
     for payload in [b"", b"the quick brown fox jumps over the lazy dog\n", binary] {
         gz := compression.gzip(payload)
@@ -36,7 +36,7 @@ fn round_trips() -> None! {
     }
 }
 
-fn corrupt_streams_fault() -> None! {
+fn corrupt_streams_fault() -> ! {
     text := b"compression round trip payload"
     gz := compression.gzip(text)
     # A flipped byte in the deflate body breaks the gzip CRC-32.

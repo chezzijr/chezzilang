@@ -422,6 +422,8 @@ impl Checker {
                 false
             }
             Pattern::Tuple(subs) => match ty {
+                // `()`, the pattern of no element, is the one value of the unit type.
+                Ty::Nil if subs.is_empty() => true,
                 Ty::Tuple(tys) => {
                     if tys.len() != subs.len() {
                         self.error(
@@ -1159,7 +1161,7 @@ impl Checker {
                     }
                 }
             }
-            MatchKind::Tuple(tys) => {
+            MatchKind::Tuple(_) => {
                 self.push_scope();
                 // TICKET-139/W14-36 + DEC-107: a BARE payload-free unqualified non-variant name is a
                 // whole-scrutinee catch-all on a tuple too (`rest:`), the same predicate the struct
@@ -1178,12 +1180,12 @@ impl Checker {
                             span,
                             format!(
                                 "'{name}' is a variant name and cannot bind a scrutinee of type {}; rename the binding",
-                                Ty::Tuple(tys.clone())
+                                kind.scrut_ty()
                             ),
                         );
                         return false;
                     }
-                    return self.bind_pattern_name(*id, name, Ty::Tuple(tys.clone()), span, None);
+                    return self.bind_pattern_name(*id, name, kind.scrut_ty(), span, None);
                 }
                 self.error(
                     span,

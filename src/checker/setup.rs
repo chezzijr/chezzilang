@@ -114,6 +114,7 @@ impl Checker {
             ret_declared: false,
             ret_owner: None,
             untyped_call: None,
+            unit_call: None,
             module_sigs: HashMap::new(),
             imported_modules: HashMap::new(),
             json_module: None,
@@ -760,7 +761,7 @@ impl Checker {
                     .filter(|p| is_global_protocol(&p.name))
                     .map(|p| p.name.clone()),
             )
-            .chain([crate::lexer::NONE.to_string(), "tuple".to_string()])
+            .chain(["tuple".to_string()])
             .collect();
         names.sort();
         names.dedup();

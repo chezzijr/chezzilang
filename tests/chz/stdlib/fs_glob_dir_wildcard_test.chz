@@ -10,7 +10,7 @@ import std.os
 import std.path
 import std.time
 
-fn ok_nil(r: None!, what: str) {
+fn ok_nil(r: !, what: str) {
     match r {
         ?_ {}
         !e { assert false, what + ": " + e.error() }

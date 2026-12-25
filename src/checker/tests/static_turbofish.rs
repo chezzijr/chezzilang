@@ -1280,7 +1280,7 @@ fn width_ty_is_a_tag_on_its_scalar() {
         "struct Box[T] {\n    v: T\n}\nbx: Box[int8] = Box(1)\nw := bx.v + 1\n",
         "x: int8 = \"a\"\n",
         "x: int8 = 5\ny := x\ny = \"s\"\n",
-        "protocol A {\n    fn m(self, x: int8) -> None\n}\nprotocol B {\n    fn m(self, x: int) -> None\n}\nprotocol C(A, B)\n",
+        "protocol A {\n    fn m(self, x: int8)\n}\nprotocol B {\n    fn m(self, x: int)\n}\nprotocol C(A, B)\n",
     ] {
         rejects_entry(&format!("{prefix}{body}"), "describes the C boundary only");
     }
@@ -1351,17 +1351,17 @@ fn ffi_width_constant_grid() {
     ];
     // Every other position rejects the width type itself, whatever the constant.
     let sites: &[&str] = &[
-        "fn f(x: {w}) -> None {}\nf({k})\n",
-        "struct S {\n    n: int\n    fn m(self, x: {w}) -> None {}\n}\ns := S(1)\ns.m({k})\n",
-        "protocol P {\n    fn m(self, x: {w}) -> None\n}\nfn h(q: P) -> None {\n    q.m({k})\n}\n",
-        "protocol P {\n    fn m(self, x: {w}) -> None\n}\nfn g[T: P](t: T) -> None {\n    t.m({k})\n}\n",
+        "fn f(x: {w}) {}\nf({k})\n",
+        "struct S {\n    n: int\n    fn m(self, x: {w}) {}\n}\ns := S(1)\ns.m({k})\n",
+        "protocol P {\n    fn m(self, x: {w})\n}\nfn h(q: P) {\n    q.m({k})\n}\n",
+        "protocol P {\n    fn m(self, x: {w})\n}\nfn g[T: P](t: T) {\n    t.m({k})\n}\n",
         "enum E {\n    A({w})\n}\ne := E.A({k})\n",
         "enum G[T] {\n    B({w}, T)\n}\ng := G.B({k}, 1)\n",
         "l: List[{w}] = [0]\nl[0] = {k}\n",
         "x: {w} = {k}\n",
         "x: {w} = 0\nx = {k}\n",
-        "fn g(x: {w} = {k}) -> None {}\n",
-        "fn setg() -> None {\n    G = {k}\n}\nG: {w} = 0\n",
+        "fn g(x: {w} = {k}) {}\n",
+        "fn setg() {\n    G = {k}\n}\nG: {w} = 0\n",
         "fn r() -> {w} {\n    return {k}\n}\n",
         "fn r() -> {w}: {k}\n",
         "import Iterator from std.iter\nfn gen() -> Iterator[{w}] {\n    yield {k}\n}\n",

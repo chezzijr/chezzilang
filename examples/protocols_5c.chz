@@ -71,7 +71,7 @@ struct Grid(Index[int, int], IndexSet[int, int]) {
     fn index(self, k: int) -> int {
         return self.cells[k]
     }
-    fn set_index(self, k: int, v: int) -> None {
+    fn set_index(self, k: int, v: int) {
         self.cells[k] = v
     }
 }

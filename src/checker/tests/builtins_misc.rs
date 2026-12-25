@@ -523,15 +523,14 @@ fn uninferable_guard_does_not_overfire_on_harmless_closure_body() {
     // closure-param slot textually mentions an unbound `T`. A body that imposes NO constraint on
     // `T` (e.g. `print(x)` / a constant) stays inferable-free and must keep type-checking clean —
     // these compiled and ran on `main`; rejecting them breaks the don't-reject-valid-code contract.
-    ok("fn each[T](xs: List[T], f: fn(T) -> None) {\n    return\n}\neach([], fn(x): print(x))\n");
+    ok("fn each[T](xs: List[T], f: fn(T)) {\n    return\n}\neach([], fn(x): print(x))\n");
     ok(
         "fn mapper[T, U](xs: List[T], f: fn(T) -> U) -> List[U] {\n    return []\n}\nx := mapper([], fn(x): 42)\n",
     );
     // An UNRELATED body error (not about `T`) must surface as itself, not be masked by the
     // inference-deadlock message.
-    let errs = check_src(
-        "fn each[T](xs: List[T], f: fn(T) -> None) {\n    return\n}\neach([], fn(x): nope)\n",
-    );
+    let errs =
+        check_src("fn each[T](xs: List[T], f: fn(T)) {\n    return\n}\neach([], fn(x): nope)\n");
     assert!(
         !errs
             .iter()
@@ -1088,36 +1087,36 @@ fn multiline_nonvoid_still_required() {
 #[test]
 fn inline_non_expr_body_stays_nil() {
     // An inline NON-expression statement (assignment) does NOT implicitly return; it stays void.
-    // Using the void result as a value is then rejected (Part 2).
-    rejects(
+    // Binding the void result warns.
+    warns(
         "fn a() {\n    x := 5\n}\nfn main() {\n    y := a()\n}\nmain()\n",
-        "no value (None)",
+        "'a' always returns ()",
     );
 }
 
-// ===== nil used as a value is rejected (Part 2) =====
+// ===== a void call used as a value warns, and its `()` fits no other type =====
 
 #[test]
-fn nil_in_value_position_rejected() {
+fn unit_in_value_position_warns() {
     // assignment RHS
-    rejects(
+    warns(
         "fn main() {\n    x := print(\"hi\")\n}\nmain()\n",
-        "no value (None)",
+        "'print' always returns ()",
     );
     // function/call argument
-    rejects(
+    warns(
         "fn main() {\n    print(print(\"hi\"))\n}\nmain()\n",
-        "no value (None)",
+        "'print' always returns ()",
     );
     // collection-literal element
-    rejects(
+    warns(
         "fn main() {\n    xs := [print(\"hi\")]\n}\nmain()\n",
-        "no value (None)",
+        "'print' always returns ()",
     );
-    // binary operand
+    // binary operand: no operator takes a `()`
     rejects(
         "fn main() {\n    x := 1 + print(\"hi\")\n}\nmain()\n",
-        "no value (None)",
+        "cannot apply + to int and ()",
     );
 }
 
@@ -1129,12 +1128,12 @@ fn bare_void_call_statement_ok() {
 
 #[test]
 fn void_fn_then_used_as_value() {
-    // `fn a(): print("x")` infers `-> nil` (a void fn) — the declaration itself is fine.
+    // `fn a(): print("x")` infers `()` (a void fn) — the declaration itself is fine.
     ok("fn a(): print(\"x\")\nfn main() {\n    a()\n}\nmain()\n");
-    // but using its void result as a value is rejected.
-    rejects(
+    // but binding its void result warns.
+    warns(
         "fn a(): print(\"x\")\nfn main() {\n    y := a()\n}\nmain()\n",
-        "no value (None)",
+        "'a' always returns ()",
     );
 }
 
@@ -1143,7 +1142,7 @@ fn user_fn_arg_nil_rejected() {
     // a void result passed as a USER function's argument (not a builtin).
     rejects(
         "fn takes(n: int) {\n    print(\"{n}\")\n}\nfn main() {\n    takes(print(\"hi\"))\n}\nmain()\n",
-        "no value (None)",
+        "expected int, found ()",
     );
 }
 
@@ -1172,16 +1171,16 @@ fn inline_expr_error_reported_once() {
 
 #[test]
 fn inline_nonnil_expr_against_nil_ret_rejected() {
-    // A NON-nil inline expr against an explicit `-> nil` is a soundness hole if accepted: the
-    // engines emit Return(10) for a void-typed fn. Reject it with the same diagnostic the
+    // A non-`()` inline expr against an explicit `-> ()` is a soundness hole if accepted: the
+    // engine emits Return(10) for a void-typed fn. Reject it with the same diagnostic the
     // multiline path uses.
     rejects(
-        "fn a() -> None: 10\nfn main() {\n    a()\n}\nmain()\n",
-        "function returns nothing, cannot return a value",
+        "fn a() -> (): 10\nfn main() {\n    a()\n}\nmain()\n",
+        "expected return type (), found int",
     );
-    // A void fn whose inline expr is itself nil-typed stays legal (implicitly returns nil).
+    // A void fn whose inline expr is itself `()` stays legal, with the type written or not.
+    ok("fn a() -> (): print(\"x\")\nfn main() {\n    a()\n}\nmain()\n");
     ok("fn a(): print(\"x\")\nfn main() {\n    a()\n}\nmain()\n");
-    ok("fn a() -> None: print(\"x\")\nfn main() {\n    a()\n}\nmain()\n");
 }
 
 // ===== user-callable panic(msg) builtin (raises a recoverable RuntimeError; bottom-typed) =====
@@ -1247,7 +1246,7 @@ fn os_exit_in_value_position_is_an_ordinary_call() {
             &format!(
                 "{import}\nfn main() {{\n    r: int!str = !\"boom\"\n    x := match r {{\n        ?v: v\n        !e: {call}\n    }}\n    print(x)\n}}\nmain()\n"
             ),
-            "branches have incompatible types: int and None",
+            "branches have incompatible types: int and ()",
         );
     }
 }
@@ -1269,7 +1268,7 @@ fn panic_arity_is_exactly_one() {
 #[test]
 fn inline_diverging_body_infers_nil() {
     // L3-1: a fn whose SOLE body is a diverging call (`fn f(): panic(...)`) has no annotation and
-    // no `return` — its inline-expr type is bottom (Unknown). It must default to `-> nil` (matching
+    // no `return` — its inline-expr type is bottom (Unknown). It must default to `()` (matching
     // a void body), NOT trip "cannot infer return type". The caller can't use a value anyway.
     ok("fn boom(): panic(\"x\")\nfn main() {\n    boom()\n}\nmain()\n");
     // Regression: a void body still infers nil; an annotated diverging body still ok.
@@ -1339,12 +1338,10 @@ fn enum_add_bound_into_generic_fn_ok() {
 }
 
 #[test]
-fn ok_nil_cannot_be_spelled() {
-    // W8-30: `Result[nil, E]` is returned all over the stdlib but there is no way to CONSTRUCT its
-    // success value. Per `## Decisions` the chosen spelling is zero-arg `Ok()`, not `Ok(nil)` — `nil`
-    // has no expression form (`infer_value` rejects any `Ty::Nil` operand as "returns no value").
-    // Until the zero-arg checker arm lands, `Ok()` fails arity checking instead.
-    ok("fn f() -> None!str {\n    return\n}\nfn main() {}\nmain()\n");
+fn a_fallible_void_success_is_a_bare_return_or_a_wrapped_unit() {
+    // W8-30: a `!E` is returned all over the stdlib; its success is a bare `return` or `return ?()`.
+    ok("fn f() -> !str {\n    return ?()\n}\nfn main() {}\nmain()\n");
+    ok("fn f() -> !str {\n    return\n}\nfn main() {}\nmain()\n");
 }
 
 #[test]

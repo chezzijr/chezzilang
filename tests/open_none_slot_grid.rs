@@ -2430,7 +2430,7 @@ const TWINS_ROWS: &[Row] = &[
     z := None
     z = print(1)
 "#,
-        R(r#"expression returns no value (None) and cannot be used as a value"#),
+        R(r#"cannot assign () to int?"#),
     ),
     one(
         "twins/openmatch",

@@ -26,6 +26,8 @@ impl Vm {
         match (l.view(), r.view()) {
             // `false` before `true` (Python `False < True`, Rust `bool: Ord`).
             (ValueView::Bool(a), ValueView::Bool(b)) => Some(a.cmp(&b)),
+            // Two tuples with no elements.
+            (ValueView::Nil, ValueView::Nil) => Some(std::cmp::Ordering::Equal),
             (ValueView::Obj(ha), ValueView::Obj(hb)) => {
                 match (self.heap.get(ha), self.heap.get(hb)) {
                     (Obj::Str(a), Obj::Str(b)) => Some(a.cmp(b)),

@@ -169,10 +169,10 @@
 <colonBody> ::= "COLON" <valueExpr>
 
 # ===== declarations =====
-# An omitted "ARROW" <type> means "returns nothing" for a block body, and "the type of the one
+# An omitted "ARROW" <type> means `()` for a block body, and "the type of the one
 # expression" for an inline expression body. Param types remain required.
 # A `{ … }` body is a sequence of STATEMENTS: its return type comes from the body's `return`s
-# (None when no value is returned), and a DECLARED non-void "ARROW" <type> whose block can
+# (`()` when no value is returned), and a DECLARED non-void "ARROW" <type> whose block can
 # fall off the end without a value `return` is rejected (add a `return`).
 # The COLON body IMPLICITLY RETURNS its expression — exactly like a closure `fn(x): expr`. So
 # `fn a(): 10` infers `-> int`, and `fn a() -> int: 10` is valid (the expression is the implicit
@@ -567,7 +567,8 @@
                 | "INT" "DOTDOT" "INT"
 <subpatterns> ::= <subpattern> | <subpattern> "COMMA" <subpatterns>
 # One sub-pattern is grouping (`(p)` is `p`); a trailing comma makes it a 1-tuple pattern (`(a,)`).
-<tuplePattern> ::= "LPAREN" <subpatterns> "RPAREN" | "LPAREN" <subpatterns> "COMMA" "RPAREN"
+# `()` matches the unit value.
+<tuplePattern> ::= "LPAREN" "RPAREN" | "LPAREN" <subpatterns> "RPAREN" | "LPAREN" <subpatterns> "COMMA" "RPAREN"
 # A carrier pattern compares the outer tag and binds inside it: `?v` is a present `T?` or a
 # successful `T!E`, `!e` is the error of a `T!E`. The operand is one sub-pattern primary, so an
 # or-alternation or a tuple payload takes parentheses (`?(a | b)`, `?(a, b)`); `??v` lexes as two
@@ -579,25 +580,31 @@
 # Postfix sugar on a base type: `T?` = an optional T, `T!` = T or an `Error`, `T!E` = T or an E
 # (stacks left-to-right). A parenthesized type is grouping when it has one element and no comma
 # (`(T)` ⇒ `T`), and a tuple type when it has a comma (`(T,)`, `(T1, T2, …)`, one optional trailing
-# comma).
+# comma). `()` is the unit type, which a fn with no `->` returns; its one value is `()`. `None` is a
+# value and no type.
 # A `IDENT.IDENT` (optionally with `[typeList]`) is a MODULE-QUALIFIED type (`geo.Point`,
 # `geo.Box[int]`): the first ident is a bound module name (the same name `geo.func()` uses), the
 # second is a type in that module. Types are module-scoped — a type declared in one module is
 # reachable elsewhere only via import (qualified `m.Type` or bare after `import Type from m`). A
 # longer path (`pkg.deep.Point`) names the module by its full path: the last segment is the type,
 # and the rest must be a module imported un-aliased in this file (`import pkg.deep`, TICKET-175).
-<type>     ::= "IDENT" | "NONEKW" | "SELFKW" | "IDENT" "LBRACKET" <typeList> "RBRACKET"
+# A fn type with no `->` returns `()`. A type that ENDS in one takes no postfix: `fn(int)?` is an
+# error that asks for `(fn(int))?`.
+<type>     ::= <closedType> | <openFnType>
+<openFnType> ::= <fnTypeHead> | <fnTypeHead> "ARROW" <openFnType>
+             | <closedType> "BANG" <openFnType> | "BANG" <openFnType>
+<fnTypeHead> ::= "FN" "LPAREN" "RPAREN" | "FN" "LPAREN" <fnParamList> "RPAREN"
+<closedType> ::= "IDENT" | "SELFKW" | "IDENT" "LBRACKET" <typeList> "RBRACKET"
              | "IDENT" "DOT" <dottedPath> | "IDENT" "DOT" <dottedPath> "LBRACKET" <typeList> "RBRACKET"
-             | "FN" "LPAREN" "RPAREN" "ARROW" <type>
-             | "FN" "LPAREN" <fnParamList> "RPAREN" "ARROW" <type>
-             | "LPAREN" <typeList> "RPAREN" | "LPAREN" <typeList> "COMMA" "RPAREN"
-             | <type> "QUESTION" | <type> "BANG" | <type> "BANG" <type>
-             # Prefix `!E` is `None!E`, a bare `!` is `None!`: a fallible call with no value.
-             | "BANG" | "BANG" <type>
+             | <fnTypeHead> "ARROW" <closedType>
+             | "LPAREN" "RPAREN" | "LPAREN" <typeList> "RPAREN" | "LPAREN" <typeList> "COMMA" "RPAREN"
+             | <closedType> "QUESTION" | <closedType> "BANG" | <closedType> "BANG" <closedType>
+             # Prefix `!E` is `()!E`, a bare `!` is `()!`: a fallible call with no value.
+             | "BANG" | "BANG" <closedType>
 <typeList> ::= <type> | <type> "COMMA" <typeList>
 # A `fn(...)` TYPE parameter may carry an OPTIONAL Swift-style LABEL (`IDENT ":"`) before its type
-# (`fn(name: str, greeting: str) -> None`), enabling keyword arguments through a function VALUE
-# (`g := greet; g(name="Bob")`). Labels are SURFACE-ONLY: `fn(str)->None` and `fn(name:str)->None` are
+# (`fn(name: str, greeting: str)`), enabling keyword arguments through a function VALUE
+# (`g := greet; g(name="Bob")`). Labels are SURFACE-ONLY: `fn(str)` and `fn(name: str)` are
 # the same type (mutually assignable). A bare param (no label) is still valid. A variadic param (`...T`,
 # `...name: T`, or a bare C `...`) is part of the type and only the last param may be one.
 <fnParamList> ::= <fnParams> | <fnParams> "COMMA" <fnVariadic> | <fnVariadic>
@@ -759,7 +766,7 @@
 <subscript> ::= <expr>
 
 # A parenthesized expression is grouping when it holds one expr (`(e)`); a comma makes it a tuple
-# — `(e,)` is a 1-element tuple and `(e1, e2, …)` an N-tuple. The empty `()` is not valid.
+# — `(e,)` is a 1-element tuple and `(e1, e2, …)` an N-tuple. The empty `()` is the unit value.
 # Collection literals and the parenthesised forms accept ONE optional trailing comma before the
 # closer (`[1, 2,]`, `{1, 2,}`, `{a: 1,}`, `(1, 2,)`). A `(e)` is grouping; a lone `(e,)` (comma
 # then `)`) is a 1-element tuple. Comprehension forms take no trailing comma.
@@ -778,6 +785,7 @@
 # (braces are literal) — so the lexer never looks for a hole in it. Its type is plain `str`.
 # The short form cannot contain its closing quote; the triple form embeds lone quotes (e.g. JSON).
 <primary> ::= "INT" | "FLOAT" | "STR" | "BYTES" | "RAWSTR" | "TRUE" | "FALSE" | "NONEKW" | "SELFKW" | "IDENT"
+            | "LPAREN" "RPAREN"
             | "LPAREN" <expr> "RPAREN"
             | "RECOVER" "COLON" <expr>
             | "LPAREN" <expr> "COMMA" "RPAREN"

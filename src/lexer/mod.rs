@@ -488,10 +488,14 @@ impl fmt::Display for LexError {
     }
 }
 
-/// The spelling of the `None` keyword: the absent value, the void type, and the name of the
-/// prelude variant it denotes. Its `KEYWORDS` row is the one owner of that fact; later phases read
-/// the node the parser builds from the token and never test this spelling.
+/// The spelling of the `None` keyword: the absent value, and the name of the prelude variant it
+/// denotes. It is no type: [`UNIT`] is the type of a fn with no result. Its `KEYWORDS` row is the one
+/// owner of that fact; later phases read the node the parser builds from the token. The one that tests
+/// this spelling is the checker's unknown-type message, for a `None` in a bracket (`f[None](x)`).
 pub const NONE: &str = "None";
+
+/// The spelling of the unit value and of its type, in source, in messages and in printed values.
+pub const UNIT: &str = "()";
 
 /// The spelling of the `Self` keyword: inside a method, the enclosing type. Its `KEYWORDS` row is the
 /// one owner of the fact that no declaration takes the name.

@@ -1253,8 +1253,8 @@ fn ticket184_flow_grid() {
         ),
         (
             "T1",
-            "fn exit(c: int) {\n    print(c)\n}\nfn f() {\n    r := recover {\n        exit(1)\n    }\n    match r {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\nf()\n",
-            "returns no value",
+            "fn exit(c: int) {\n    print(c)\n}\nfn f() {\n    r := recover {\n        exit(1)\n    }\n    match r {\n        ?v {\n            n: int = v\n            print(n)\n        }\n        !e: print(e.error())\n    }\n}\nf()\n",
+            "cannot assign () to variable of type int",
         ),
         (
             "T2",
@@ -1315,7 +1315,7 @@ fn ticket184_flow_grid() {
         (
             "V1",
             "import exit as quit from std.os\nfn main() {\n    r: int!str = !\"boom\"\n    x := match r {\n        ?v: v\n        !e: quit(2)\n    }\n    print(x)\n}\nmain()\n",
-            "branches have incompatible types: int and None",
+            "branches have incompatible types: int and ()",
         ),
         (
             "V2",

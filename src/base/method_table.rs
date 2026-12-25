@@ -84,8 +84,6 @@ pub enum MethodRow {
     Int,
     Float,
     Bool,
-    /// The absent value an expression with no value gives.
-    Nil,
     Str,
     Bytes,
     ByteArray,
@@ -116,11 +114,10 @@ pub enum MethodRow {
 }
 
 impl MethodRow {
-    pub const ALL: [MethodRow; 28] = [
+    pub const ALL: [MethodRow; 27] = [
         MethodRow::Int,
         MethodRow::Float,
         MethodRow::Bool,
-        MethodRow::Nil,
         MethodRow::Str,
         MethodRow::Bytes,
         MethodRow::ByteArray,
@@ -172,8 +169,7 @@ impl MethodRow {
             MethodRow::Reader => Some("Reader"),
             MethodRow::Child => Some("Child"),
             MethodRow::Ptr => Some("ptr"),
-            MethodRow::Nil
-            | MethodRow::Tuple
+            MethodRow::Tuple
             | MethodRow::Func
             | MethodRow::Cell
             | MethodRow::Cursor
@@ -217,7 +213,6 @@ impl MethodRow {
             MethodRow::Reader => all(ReaderMethod::ALL, NativeArm::Reader),
             MethodRow::Child => all(ChildMethod::ALL, NativeArm::Child),
             MethodRow::Bool
-            | MethodRow::Nil
             | MethodRow::Tuple
             | MethodRow::Func
             | MethodRow::Ptr
@@ -251,7 +246,6 @@ impl MethodRow {
             MethodRow::Int
             | MethodRow::Float
             | MethodRow::Bool
-            | MethodRow::Nil
             | MethodRow::Tuple
             | MethodRow::Func
             | MethodRow::Ptr

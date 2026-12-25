@@ -105,6 +105,9 @@ impl Checker {
     ) -> Ty {
         let obj_ty = self.infer(obj);
         let obj_ty = self.default_present_var(obj_ty);
+        if let Some(c) = &mut self.call_ctx {
+            c.recv = Some(obj_ty.clone());
+        }
         // An unbound receiver variable has no method table to resolve against: one clear error
         // before any resolution/table decision.
         if matches!(obj_ty, Ty::Var(_)) {

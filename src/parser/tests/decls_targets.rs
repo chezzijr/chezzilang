@@ -766,8 +766,7 @@ fn variadic_param_parses() {
 #[test]
 fn variadic_param_native_and_keyword_only_tail() {
     // native decl may be variadic; a post-variadic param is legal (keyword-only).
-    let StmtKind::Native(d) = only("native fn print(...args: int, sep: str = \" \") -> None\n")
-    else {
+    let StmtKind::Native(d) = only("native fn print(...args: int, sep: str = \" \")\n") else {
         panic!("expected native");
     };
     assert!(d.params[0].is_variadic);
@@ -854,7 +853,7 @@ fn native_fn_method_own_type_params_parse() {
 
     // A bounded method type param (`sort_by_key[K: Comparable]`) carries its bound.
     let StmtKind::NativeStruct { methods, .. } = only(
-        "native struct List[T] {\n    native fn sort_by_key[K: Comparable](self, f: fn(T) -> K) -> None\n}\n",
+        "native struct List[T] {\n    native fn sort_by_key[K: Comparable](self, f: fn(T) -> K)\n}\n",
     ) else {
         panic!("expected StmtKind::NativeStruct");
     };
@@ -904,7 +903,7 @@ fn fn_where_clause_parses_into_where_bounds() {
 
     // A `native fn` method sig inside a `native struct` carries `where_bounds` too.
     let StmtKind::NativeStruct { methods, .. } =
-        only("native struct L[T] {\n    native fn sort(self) -> None where T: Comparable\n}\n")
+        only("native struct L[T] {\n    native fn sort(self) where T: Comparable\n}\n")
     else {
         panic!("expected StmtKind::NativeStruct");
     };

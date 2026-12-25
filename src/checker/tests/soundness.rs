@@ -302,10 +302,9 @@ fn fn_declared_in_defer_block_gets_own_q_context() {
         "fn g() -> int! {\n    return !\"x\"\n}\nfn f() {\n    defer {\n        fn inner() {\n            v := g()?\n            print(v)\n        }\n        inner()\n    }\n    print(\"b\")\n}\nf()\n",
     );
     assert!(
-        errs.iter().any(|e| e
-            .message
-            .contains("returns None, not a `T?` or `T!E` value")),
-        "a None fn declared inside a defer block must still reject `?`, got: {errs:?}"
+        errs.iter()
+            .any(|e| e.message.contains("returns (), not a `T?` or `T!E` value")),
+        "a void fn declared inside a defer block must still reject `?`, got: {errs:?}"
     );
     entry_ok(
         "fn src() -> int! {\n    return ?5\n}\nfn f() {\n    defer {\n        fn inner() -> int! {\n            return ?(src()? + 1)\n        }\n        print(\"in {inner()}\")\n    }\n    print(\"b\")\n}\nf()\n",

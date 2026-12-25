@@ -143,7 +143,7 @@ test fn grid_module_global() {
     assert t179_glist == [9, 9]
 }
 
-fn t179_call(f: fn() -> None, out: Channel[str]) {
+fn t179_call(f: fn(), out: Channel[str]) {
     res := recover {
         f()
     }

@@ -629,7 +629,7 @@ impl<'a> Wire<'a, '_, '_> {
         self.ws();
         self.expect(b')')?;
         let ret = match split_module_name(&ret_text).map_or(ret_text.as_str(), |(_, t)| t) {
-            "None" => None,
+            crate::lexer::UNIT => None,
             _ => Some(returned_type(&ret_text, ret_span, &[])?),
         };
         Ok(QuotedMember {
@@ -715,7 +715,11 @@ impl<'a> Wire<'a, '_, '_> {
             "none" => ExprKind::NoneLit,
             "ident" => ExprKind::Ident(self.wire()?),
             "list" => ExprKind::List(self.exprs()?, None),
-            "tuple" => ExprKind::Tuple(self.exprs()?),
+            "tuple" => match self.exprs()? {
+                // a tuple of no element is the unit value
+                xs if xs.is_empty() => ExprKind::Void,
+                xs => ExprKind::Tuple(xs),
+            },
             "map" => {
                 let flat = self.exprs()?;
                 if flat.len() % 2 != 0 {

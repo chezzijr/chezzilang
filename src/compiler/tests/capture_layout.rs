@@ -110,7 +110,7 @@ fn fall_off_trap_only_after_a_proved_unreachable_end() {
     );
     assert_eq!(traps("fn b() {\n    print(1)\n}\nb()\n"), base);
     assert_eq!(
-        traps("type N = None\nfn f() -> N {\n    print(1)\n}\nf()\n"),
+        traps("type N = ()\nfn f() -> N {\n    print(1)\n}\nf()\n"),
         base
     );
 }

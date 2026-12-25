@@ -154,7 +154,7 @@ struct BuiltinInput {
 fn builtin_input(b: Builtin) -> Option<BuiltinInput> {
     match b {
         Builtin::Print => Some(BuiltinInput {
-            ty: "fn(...Any) -> None",
+            ty: "fn(...Any)",
             ret: "",
             stmt: true,
             shapes: &[

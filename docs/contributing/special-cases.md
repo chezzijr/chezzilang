@@ -96,13 +96,12 @@ These settle rules U5 to U10, U15 and U16. Ancestor output is from programs that
   returns the box's live value (M3.3).
 
 **`recover` (decided 2026-10-12).** The block form (`recover { … }`) has no
-tail value: its type is `!` (`None!`, "the error, or nothing"), like Rust's `Result<(), Error>`. The
+tail value: its type is `!` (`()!`, "no value, or the error"), like Rust's `Result<(), Error>`. The
 inline form `recover: expr` has type `T!` (the value, or the error). To take a value out of a block,
 assign inside it. At audit time the last expression of a block was its value (`s := recover` +
 `x := 10` + `x / 2` gave `5`, type `int!`); the repo had 144 block uses and 360 inline uses, and the
-number of blocks that read a tail value was not measured. `None` in `None!` means "returns nothing": it
-is not a value type (`x: None = None` is an error), `None?` is not a type, and success is a bare
-`return`. Docs and diagnostics use the short spelling `!` for this type.
+number of blocks that read a tail value was not measured. The success value of the block is `()`. Docs and
+diagnostics use the short spelling `!` for this type.
 
 ## Owner design decisions (2026-11-09, bug hunt wave 24)
 

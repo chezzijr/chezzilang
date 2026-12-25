@@ -703,22 +703,17 @@ fn free_closure_pinned_by_member_in_interpolation() {
 }
 
 // BUG 4/6 — a non-closure return expression must keep using plain `infer` (not `infer_value`): a
-// `return <void-call>` must report ONLY "function returns nothing", not ALSO the value-position
-// nil-rejection.
+// `return <void-call>` in a fn that returns `()` is legal, and gets no value-position warning.
 #[test]
-fn return_void_call_single_diagnostic() {
-    let errs = check_entry("fn f() {\n    return print(\"x\")\n}\nfn main(): f()\n");
+fn return_void_call_is_legal_and_silent() {
+    no_warn("fn f() {\n    return print(\"x\")\n}\nfn main(): f()\n");
+    let errs = check_entry("fn f() -> int {\n    return print(\"x\")\n}\nfn main(): f()\n");
+    assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(
-        errs.iter().any(|e| e
+        errs[0]
             .message
-            .contains("declares no return type, so it returns nothing")),
-        "expected the 'declares no return type' error, got: {errs:?}"
-    );
-    assert!(
-        !errs
-            .iter()
-            .any(|e| e.message.contains("returns no value (None)")),
-        "a return expr must not get the value-position None rejection, got: {errs:?}"
+            .contains("expected return type int, found ()"),
+        "{errs:?}"
     );
 }
 
@@ -916,12 +911,12 @@ fn ffi_qualified_width_in_extern_sig() {
 fn kw_labels_are_surface_only() {
     // A labelled user-fn value flows into an UNLABELLED fn param.
     ok(
-        "fn use_it(f: fn(str) -> None) {\n    f(\"a\")\n}\nfn greet(name: str) {\n    print(name)\n}\nuse_it(greet)\n",
+        "fn use_it(f: fn(str)) {\n    f(\"a\")\n}\nfn greet(name: str) {\n    print(name)\n}\nuse_it(greet)\n",
     );
     // A closure passed to a LABELLED fn param (labels ignored in the arity/assignability check).
-    ok("fn use_it(f: fn(name: str) -> None) {\n    f(\"a\")\n}\nuse_it(fn(s: str): print(s))\n");
+    ok("fn use_it(f: fn(name: str)) {\n    f(\"a\")\n}\nuse_it(fn(s: str): print(s))\n");
     entry_ok(
-        "fn use_it(f: fn(str) -> None) {\n    f(\"a\")\n}\nfn greet(name: str) {\n    print(name)\n}\nfn main() {\n    use_it(greet)\n}\nmain()\n",
+        "fn use_it(f: fn(str)) {\n    f(\"a\")\n}\nfn greet(name: str) {\n    print(name)\n}\nfn main() {\n    use_it(greet)\n}\nmain()\n",
     );
 }
 
@@ -950,11 +945,11 @@ fn kw_value_call_accepts() {
 #[test]
 fn kw_value_call_through_a_param_is_rejected() {
     rejects(
-        "fn apply(f: fn(name: str) -> None) {\n    f(name=\"X\")\n}\napply(fn(name: str): print(name))\n",
+        "fn apply(f: fn(name: str)) {\n    f(name=\"X\")\n}\napply(fn(name: str): print(name))\n",
         "need a binding that holds one known function",
     );
     entry_rejects(
-        "fn apply(f: fn(name: str) -> None) {\n    f(name=\"X\")\n}\nfn main() {\n    apply(fn(name: str): print(name))\n}\nmain()\n",
+        "fn apply(f: fn(name: str)) {\n    f(name=\"X\")\n}\nfn main() {\n    apply(fn(name: str): print(name))\n}\nmain()\n",
         "need a binding that holds one known function",
     );
 }
@@ -1147,7 +1142,7 @@ fn any_top_type_accepts_scalars() {
 #[test]
 fn any_param_accepts_anything() {
     entry_ok(
-        "struct P {\n    x: int\n}\n\nfn g(v: Any) -> None {\n    return\n}\n\nfn main() {\n    g(1)\n    g(P(x=1))\n    g(\"hi\")\n}\n",
+        "struct P {\n    x: int\n}\n\nfn g(v: Any) {\n    return\n}\n\nfn main() {\n    g(1)\n    g(P(x=1))\n    g(\"hi\")\n}\n",
     );
 }
 

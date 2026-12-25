@@ -134,17 +134,17 @@ fn recover_payload_consistent_direct_vs_match_panic() {
 
 // Regression fence: a concrete-tail recover keeps its concrete payload (the divergence upgrade only
 // fires on a provably-diverging nil tail), and a non-diverging statement tail (a `let`) still yields
-// `Result[nil]` so its `Ok(v)` is correctly nil-banned in value position.
+// `!` so its `?v` is a `()` and no other type.
 #[test]
 fn recover_non_never_value_unaffected() {
     // Concrete value tail -> Ok payload is `int`, interpolation accepts.
     entry_ok(
         "fn main() {\n    r := recover: 5\n    match r {\n        ?v: print(\"v={v}\")\n        !e: print(\"err\")\n    }\n}\nmain()\n",
     );
-    // Non-diverging statement tail (a `let`) -> Ok payload stays nil -> value use rejected.
+    // Non-diverging statement tail (a `let`) -> the success stays `()` -> no int.
     entry_rejects(
-        "fn main() {\n    r := recover {\n        x := 5\n    }\n    match r {\n        ?v: print(\"{v}\")\n        !e: print(\"err\")\n    }\n}\nmain()\n",
-        "expression returns no value (None) and cannot be used as a value",
+        "fn main() {\n    r := recover {\n        x := 5\n    }\n    match r {\n        ?v {\n            n: int = v\n            print(n)\n        }\n        !e: print(\"err\")\n    }\n}\nmain()\n",
+        "cannot assign () to variable of type int",
     );
 }
 
@@ -163,11 +163,11 @@ fn recover_tail_stmt_match_heterogeneous_arms_falls_back_to_nil() {
     entry_ok(
         "fn logit() {\n    print(\"log\")\n}\nfn foo(cmd: str) {\n    r := recover {\n        match cmd {\n            \"log\": logit()\n            _: 42\n        }\n    }\n    match r {\n        ?_: print(\"done\")\n        !e: print(\"failed\")\n    }\n}\nfoo(\"log\")\n",
     );
-    // Because the block is `Result[nil]`, binding the value and USING it is still nil-banned (proves
-    // the fall-back really is nil, so the heterogeneous runtime payload is never observable).
+    // Because the block is `Result[nil]`, binding the value gives a `()` and no str (proves
+    // the fall-back really is `()`, so the heterogeneous runtime payload is never observable).
     entry_rejects(
-        "fn foo(cmd: str) {\n    r := recover {\n        match cmd {\n            \"a\": \"hello\"\n            _: 42\n        }\n    }\n    match r {\n        ?v: print(v)\n        !e: print(\"failed\")\n    }\n}\nfoo(\"a\")\n",
-        "expression returns no value (None) and cannot be used as a value",
+        "fn foo(cmd: str) {\n    r := recover {\n        match cmd {\n            \"a\": \"hello\"\n            _: 42\n        }\n    }\n    match r {\n        ?v {\n            s: str = v\n            print(s)\n        }\n        !e: print(\"failed\")\n    }\n}\nfoo(\"a\")\n",
+        "cannot assign () to variable of type str",
     );
 }
 
@@ -180,26 +180,27 @@ fn recover_tail_stmt_if_heterogeneous_branches_falls_back_to_nil() {
     );
 }
 
-// A void-call fragment inside an interpolated string is a real nil-in-value-position error, but the
+// A void-call fragment inside an interpolated string warns as any value position does, and the
 // span must point at the string literal (the print call line), never the fallback (1,1).
 #[test]
-fn interpolation_void_fragment_error_span_is_not_one_one() {
-    let errs = check_entry(
+fn interpolation_void_fragment_warning_span_is_not_one_one() {
+    let (errs, warns) = warn_src(
         "fn f() {\n    print(\"hi\")\n}\nfn main() {\n    print(\"got {f()}\")\n}\nmain()\n",
     );
-    let nil_errs: Vec<_> = errs
-        .iter()
-        .filter(|e| e.message.contains("cannot be used as a value"))
-        .collect();
+    assert!(errs.is_empty(), "{errs:?}");
     assert_eq!(
-        nil_errs.len(),
+        warns.len(),
         1,
-        "expected exactly one None error, got: {errs:?}"
+        "expected exactly one warning, got: {warns:?}"
     );
-    let span = nil_errs[0].span;
+    assert!(
+        warns[0].message.contains("'f' always returns ()"),
+        "{warns:?}"
+    );
+    let span = warns[0].span;
     assert_eq!(
         span.line, 5,
-        "None-fragment error should point at the print line, got: {span}"
+        "void-fragment warning should point at the print line, got: {span}"
     );
     assert_ne!(
         (span.line, span.col),
@@ -1342,7 +1343,7 @@ fn opt_chain_on_non_option_does_not_leak_temp_name() {
 }
 
 /// A call under `?.` that fails reports what `.` reports, once: no `$opt` temp in the message
-/// (the receiver is not printed) and no "returns no value" / index cascade after it. A void call
+/// (the receiver is not printed) and no index cascade after it. A void call
 /// with a bad argument still reports the argument once (TICKET-239).
 #[test]
 fn a_failed_optchain_call_reports_once_and_names_no_temp() {
@@ -1595,7 +1596,7 @@ fn opt_chain_on_result_inherits_infer_trys_gates() {
             &format!(
                 "fn f() -> str!str {{\n    return ?\"hi\"\n}}\nfn g() {{\n    n := {carrier}\n    print(n)\n}}\n"
             ),
-            "'?' used in a function that returns None, not a `T?` or `T!E` value",
+            "'?' used in a function that returns (), not a `T?` or `T!E` value",
         );
         // (b) an Option-returning fn: kinds may not be mixed.
         rejects_desugared(

@@ -126,9 +126,6 @@ pub type CarrierKey = (usize, Span, usize, Span);
 pub enum CarrierMode {
     /// Operand is an `Option[T]` — the `match x { Some($opt{id}): Some(…); None: None }` lowering.
     Option,
-    /// Operand is an `Option[T]` and the call returns nothing — the
-    /// `match x { Some($opt{id}): $opt{id}.m(..), None {} }` lowering. The expression has no value.
-    OptionVoid,
     /// Operand is a `Result[T, E]` — `?` then `.`, byte-identical to the spaced `x? .f` spelling.
     Try,
     /// `??` operand is a `Result[T, E]` — `match x { Ok($opt{id}): $opt{id}; Err(_): rhs }`, discarding the
@@ -286,7 +283,7 @@ impl FnLabels {
     /// parameters are `self`? Each slot parameter must be the value's parameter at the same place,
     /// with the invariance of `params`. The value may take more: a call through the slot never names
     /// them, and the fewest-args check (`min_or`) refuses a value whose extra one is required. So
-    /// `print` fits `fn(...Any) -> None`, and `fn k(...xs: int)` does not fit `fn(...int, str) -> str`.
+    /// `print` fits `fn(...Any)`, and `fn k(...xs: int)` does not fit `fn(...int, str) -> str`.
     pub fn kw_fits(&self, actual: &FnLabels) -> bool {
         self.kw.len() <= actual.kw.len()
             && self
@@ -436,6 +433,14 @@ pub(crate) const VAR_OPEN: char = '\u{E000}';
 pub(crate) const VAR_CLOSE: char = '\u{E001}';
 
 impl Ty {
+    /// The ` -> T` a signature prints after its parameters: nothing for `()`.
+    pub fn arrow(&self) -> String {
+        if *self == Ty::Nil {
+            String::new()
+        } else {
+            format!(" -> {self}")
+        }
+    }
     pub fn list(inner: Ty) -> Ty {
         Ty::List(Box::new(inner))
     }
@@ -1203,7 +1208,7 @@ impl Ty {
             Ty::Str => write!(f, "str"),
             Ty::Bytes => write!(f, "bytes"),
             Ty::ByteArray => write!(f, "bytearray"),
-            Ty::Nil => write!(f, "None"),
+            Ty::Nil => write!(f, "{}", crate::lexer::UNIT),
             Ty::List(t) => write!(f, "List[{}]", Named(t, names, show_labels)),
             Ty::Map(k, v) => write!(
                 f,
@@ -1303,7 +1308,11 @@ impl Ty {
                         write!(f, " = …")?;
                     }
                 }
-                write!(f, ") -> {}", Named(ret, names, show_labels))
+                write!(f, ")")?;
+                if **ret != Ty::Nil {
+                    write!(f, " -> {}", Named(ret, names, show_labels))?;
+                }
+                Ok(())
             }
             Ty::Tuple(elems) => f.write_str(&crate::base::words::tuple_text(
                 elems
@@ -1398,10 +1407,10 @@ mod tests {
             labels,
             variadic: crate::ast::Variadic::Pack,
         };
-        assert_eq!(v.to_string(), "fn(...?, str = …, str = …) -> None");
+        assert_eq!(v.to_string(), "fn(...?, str = …, str = …)");
         assert_eq!(
             v.hover_display(),
-            "fn(...args: ?, sep: str = …, end: str = …) -> None"
+            "fn(...args: ?, sep: str = …, end: str = …)"
         );
     }
 
@@ -1570,7 +1579,7 @@ pub enum FallOff {
     /// TICKET-184: the checker proved the end unreachable; the compiler traps there instead of
     /// returning a silent `nil`.
     Trap,
-    /// TICKET-227: a `None!E` fn falling off its end succeeds with `Ok(nil)` (DEC-017's lowering
+    /// TICKET-227: a `!E` fn falling off its end succeeds with `Ok(nil)` (DEC-017's lowering
     /// of a bare `return`).
     OkNil,
 }

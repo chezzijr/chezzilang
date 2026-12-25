@@ -699,7 +699,7 @@ fn executor_faulting_job_does_not_hang_shutdown() {
     let src = "import Executor from std.concurrency.executor\n\
                ex := Executor.new(1)\n\
                t := ex.submit(fn(_): panic(\"boom\"))\n\
-               r: None!Error = recover: ex.shutdown()\n\
+               r: !Error = recover: ex.shutdown()\n\
                match r {\n    \
                    ?_: print(\"no fault\")\n    \
                    !e: print(\"caught: {e.error()}\")\n}\n\

@@ -612,7 +612,7 @@ fn main() {
     print(ma.update(mb))
 }
 main()";
-    assert_eq!(run_capture_stress(src), "8\n8\n0\n8\nNone\n");
+    assert_eq!(run_capture_stress(src), "8\n8\n0\n8\n()\n");
 }
 
 /// Same hazard via `sort_by` with an allocating comparator on an inline-temporary list.
@@ -2717,7 +2717,7 @@ struct Q {
 }
 
 struct Ctr {
-    inc: fn() -> None
+    inc: fn()
     get: fn() -> int
 }
 

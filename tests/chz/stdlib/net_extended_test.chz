@@ -4,9 +4,9 @@ import std.os
 
 # P2 Unit 1 — `std.net` breadth: UDP, Unix stream sockets, DNS resolve, socket options and
 # `reuseaddr`. Every case binds an ephemeral port ("127.0.0.1:0") so the tests can run in parallel,
-# and every helper returns `None!` so a failure names its own fault instead of a bare `false`.
+# and every helper returns `!` so a failure names its own fault instead of a bare `false`.
 
-fn expect_ok(r: None!) {
+fn expect_ok(r: !) {
     match r {
         ?_ {}
         !e { assert false, e.error() }
@@ -22,7 +22,7 @@ fn err_text[T](r: T!) -> str {
 
 # UDP: `local_addr` names the bound ephemeral port, `send_to`/`recv_from` round-trip one datagram
 # with the sender's address, and a poll-once `recv_from` on an empty socket says `timeout`.
-fn udp_round_trip() -> None! {
+fn udp_round_trip() -> ! {
     a := net.udp_bind("127.0.0.1:0")?
     b := net.udp_bind("127.0.0.1:0")?
     a_addr := a.local_addr()?.str()
@@ -45,7 +45,7 @@ fn udp_round_trip() -> None! {
 # Unix stream: listen + connect on a path, both directions, and the addresses are the path. A
 # second `listen_unix` on a live path is `!e` (EADDRINUSE). The caller owns the path, so the test
 # removes it and asserts `connect_unix` to a missing path is `!e`.
-fn unix_stream_round_trip() -> None! {
+fn unix_stream_round_trip() -> ! {
     p := os.temp_dir().str() + "/chz_net_ext_{os.getpid()}.sock"
     ln := net.listen_unix(p)?
     c := net.connect_unix(p)?
@@ -67,7 +67,7 @@ fn unix_stream_round_trip() -> None! {
 }
 
 # `resolve` hands back at least one numeric address; localhost must include its loopback entry.
-fn resolve_localhost() -> None! {
+fn resolve_localhost() -> ! {
     xs := net.resolve("localhost")?
     assert xs.len() > 0, "resolve(localhost) is empty"
     has_loopback := false
@@ -88,7 +88,7 @@ fn port_of(addr: str) -> str {
 # P2 review R1 — `send_to` with a HOSTNAME picks an address of the socket's own family, as
 # `connect` does. A 127.0.0.1 socket + "localhost" must send (today: the first resolved address,
 # ::1 here, is EAFNOSUPPORT).
-fn udp_send_to_hostname() -> None! {
+fn udp_send_to_hostname() -> ! {
     a := net.udp_bind("127.0.0.1:0")?
     b := net.udp_bind("127.0.0.1:0")?
     target := "localhost:" + port_of(b.local_addr()?.str())
@@ -103,7 +103,7 @@ fn udp_send_to_hostname() -> None! {
 
 # P2 review R1 — `listen` tries every resolved address, like `TcpListener::bind`: with the v6 twin
 # of the port held, "localhost:<port>" still binds its free v4 address.
-fn listen_hostname_falls_back() -> None! {
+fn listen_hostname_falls_back() -> ! {
     v6 := net.listen("[::1]:0")?
     port := port_of(v6.addr()?)
     ln := net.listen("localhost:" + port)?
@@ -113,7 +113,7 @@ fn listen_hostname_falls_back() -> None! {
 }
 
 # The live-fd options succeed on a connected socket and are `!e` after `close`.
-fn socket_options() -> None! {
+fn socket_options() -> ! {
     ln := net.listen("127.0.0.1:0")?
     c := net.connect(ln.addr()?)?
     s := ln.accept()?
@@ -131,7 +131,7 @@ fn socket_options() -> None! {
 
 # `reuseaddr` is applied before bind. A server-side active close leaves the port in TIME_WAIT, so a
 # rebind without the flag is `!e` and with it succeeds (the OS that enforces TIME_WAIT is Linux).
-fn reuseaddr_before_bind() -> None! {
+fn reuseaddr_before_bind() -> ! {
     ln := net.listen("127.0.0.1:0", true)?
     addr := ln.addr()?
     c := net.connect(addr)?

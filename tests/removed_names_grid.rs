@@ -71,7 +71,7 @@ fn chz_files() -> Vec<PathBuf> {
 #[test]
 fn each_name_is_an_ordinary_unknown_name() {
     let positions = [
-        ("type", "fn f(x: NAME) -> None {}\n"),
+        ("type", "fn f(x: NAME) {}\n"),
         ("expression", "x := NAME(1)\nprint(x)\n"),
         (
             "pattern",

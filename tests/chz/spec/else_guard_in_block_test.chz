@@ -16,7 +16,7 @@ fn r(n: int) -> int!str {
     return !"bad"
 }
 
-fn save(n: int) -> None!str {
+fn save(n: int) -> !str {
     if n > 0 {
         return
     }

@@ -145,7 +145,7 @@ test fn a_parallel_nursery_inside_a_box_closure_from_three_tasks() {
 }
 
 struct Ctr {
-    inc: fn() -> None
+    inc: fn()
     get: fn() -> int
 }
 

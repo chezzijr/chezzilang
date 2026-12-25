@@ -366,7 +366,7 @@ test fn shared_get_result_is_the_live_value() {
 }
 
 struct Ctr {
-    inc: fn() -> None
+    inc: fn()
     get: fn() -> int
 }
 

@@ -178,7 +178,7 @@ fn prog(spinner: &str, victim: &str, action: &str) -> String {
     };
     if panics && !victim_is_job {
         let inner = main.into_iter().map(|l| format!("    {l}"));
-        main = std::iter::once("r: None!Error = recover {".to_string())
+        main = std::iter::once("r: !Error = recover {".to_string())
             .chain(inner)
             .chain(["}".to_string(), "os.exit(7)".to_string()])
             .collect();

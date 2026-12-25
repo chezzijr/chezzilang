@@ -41,7 +41,7 @@ fn a_type_view_is_the_surface_spelling() {
             Type::Tuple(vec![Type::named("int"), Type::named("str")]),
             "(int, str)",
         ),
-        (Type::Nil(Span::default()), "None"),
+        (Type::Nil(Span::default()), "()"),
         (
             Type::Qualified {
                 module: "lib".to_string(),

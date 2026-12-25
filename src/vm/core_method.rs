@@ -1598,7 +1598,7 @@ impl Vm {
                 let bytes = b.to_vec();
                 Ok(self.decode_utf8(&bytes))
             }
-            // `reverse() -> None` reverses in place, `reversed() -> bytearray` returns a NEW buffer
+            // `reverse()` reverses in place, `reversed() -> bytearray` returns a NEW buffer
             // (Python `bytearray.reverse()`, `bytearray(reversed(b))`).
             BytearrayMethod::Reverse => {
                 self.arity_err("reverse", args, 0, span)?;

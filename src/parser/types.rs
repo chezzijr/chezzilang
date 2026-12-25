@@ -215,7 +215,7 @@ impl Parser {
 
     /// [`Self::parse_type`]'s body — everything but the depth/fold bookkeeping.
     fn parse_type_body(&mut self) -> PResult<Type> {
-        // `fn(T1, …) -> R` — a function type in type position.
+        // `fn(T1, …) -> R` — a function type in type position; with no `->` it returns `()`.
         if self.eat(&Token::Fn) {
             self.expect(&Token::LParen)?;
             let mut params = Vec::new();
@@ -241,20 +241,43 @@ impl Parser {
                 }
             }
             self.expect(&Token::RParen)?;
-            self.expect(&Token::Arrow)?;
-            let ret = self.parse_type()?;
-            let mut ty = Type::Func {
+            if self.eat(&Token::Arrow) {
+                let ret = self.parse_type()?;
+                let ty = Type::Func {
+                    params,
+                    ret: Box::new(ret),
+                    labels,
+                    variadic,
+                };
+                return self.parse_type_postfix(ty);
+            }
+            let ty = Type::Func {
                 params,
-                ret: Box::new(ret),
+                ret: Box::new(Type::Nil(Span::default())),
                 labels,
                 variadic,
             };
-            ty = self.parse_type_postfix(ty)?;
-            return Ok(ty);
+            // With no `->`, a `?` or `!` here could mark the result or the fn: ask for the one that
+            // `->` does not spell.
+            let postfix = if self.check(&Token::Question) {
+                "?"
+            } else if matches!(self.peek(), Token::Bang | Token::NotEq) {
+                "!"
+            } else {
+                return Ok(ty);
+            };
+            return Err(self.err(format!(
+                "a fn type before `{postfix}` needs parentheses: write `({}){postfix}`",
+                crate::ast::type_source(&ty)
+            )));
         }
-        // `(T)` unwraps to `T`; `(T,)` and `(T1, T2, …)` are tuple types. The `?`/`!` postfix
-        // still applies.
+        // `()` is the unit type; `(T)` unwraps to `T`; `(T,)` and `(T1, T2, …)` are tuple types. The
+        // `?`/`!` postfix still applies.
+        let open = self.cur_span();
         if self.eat(&Token::LParen) {
+            if self.eat(&Token::RParen) {
+                return self.parse_type_postfix(Type::Nil(open));
+            }
             let first = self.parse_type()?;
             let (mut types, comma) = self.comma_tail(first, &[Token::RParen], Self::parse_type)?;
             self.expect(&Token::RParen)?;
@@ -266,15 +289,14 @@ impl Parser {
             ty = self.parse_type_postfix(ty)?;
             return Ok(ty);
         }
-        // Prefix `!E` (and a bare `!`): `None!E`, the type of a fallible call with no value. The
+        // Prefix `!E` (and a bare `!`): `()!E`, the type of a fallible call with no value. The
         // `!` is left for `parse_type_postfix`, so both spellings are one production.
         if self.check(&Token::Bang) {
             let ty = Type::Nil(self.cur_span());
             return self.parse_type_postfix(ty);
         }
         if self.check(&Token::NoneKw) {
-            let ty = Type::Nil(self.cur_span());
-            self.advance();
+            let ty = self.none_type()?;
             return self.parse_type_postfix(ty);
         }
         let name_span = self.cur_span();
@@ -329,6 +351,54 @@ impl Parser {
             }
         };
         self.parse_type_postfix(ty)
+    }
+
+    /// `None` where a type stands is an error that says what to write. In a bracket that may be an
+    /// index (`bracket_none`) the error waits, and the type keeps the name, which no type has.
+    fn none_type(&mut self) -> PResult<Type> {
+        let span = self.cur_span();
+        let result = self.pos > 0 && self.toks[self.pos - 1].kind == Token::Arrow;
+        self.advance();
+        let mut ty = Type::Named {
+            name: crate::lexer::NONE.to_string(),
+            span,
+        };
+        let message = if self.check(&Token::Bang) {
+            ty = self.parse_type()?;
+            format!("leave out `None`: write `{}`", crate::ast::type_source(&ty))
+        } else if self.check(&Token::NotEq) {
+            "leave out `None`: write `!`".to_string()
+        } else if result && !self.check(&Token::Question) {
+            "leave out `-> None`: a fn with no `->` returns `()`".to_string()
+        } else {
+            NONE_TYPE.to_string()
+        };
+        let error = ParseError { message, span };
+        match &mut self.bracket_none {
+            Some(errors) => {
+                errors.push(error);
+                Ok(ty)
+            }
+            None => Err(error),
+        }
+    }
+
+    /// The comma-separated types of a bracket after an expression, and the first error of a `None`
+    /// among them. `None` when one of them is no type.
+    pub(super) fn bracket_types(&mut self) -> Option<(Vec<Type>, Option<ParseError>)> {
+        self.bracket_none = Some(Vec::new());
+        let mut types = Vec::new();
+        let read = loop {
+            match self.parse_type() {
+                Ok(t) => types.push(t),
+                Err(_) => break false,
+            }
+            if !self.eat(&Token::Comma) {
+                break true;
+            }
+        };
+        let none = self.bracket_none.take().and_then(|e| e.into_iter().next());
+        read.then_some((types, none))
     }
 
     /// Postfix shorthand on a fully-parsed base type: `T?` = Option[T], `T!` = Result[T, Error],

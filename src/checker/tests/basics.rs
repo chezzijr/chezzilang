@@ -271,11 +271,11 @@ fn inferred_return_from_expression() {
 
 #[test]
 fn void_preserved_when_no_value_return() {
-    // No value-return → infers `nil`; binding the void result to a value (`x := log(...)`) is now
-    // rejected up-front (Part 2: nil in value position), before it can flow into an arithmetic op.
+    // No value-return → infers `()`; the bound result is an ordinary `()`, which no arithmetic op
+    // takes.
     rejects(
         "fn log(m: str) {\n    print(m)\n}\nx := log(\"h\")\ny := x + 1\n",
-        "no value (None)",
+        "cannot apply + to () and int",
     );
 }
 
@@ -2049,7 +2049,7 @@ fn try_in_named_nil_fn_rejected() {
                fn f() {\n    x := g()?\n    print(x)\n}\n";
     rejects(
         src,
-        "'?' used in a function that returns None, not a `T?` or `T!E` value",
+        "'?' used in a function that returns (), not a `T?` or `T!E` value",
     );
 }
 
@@ -2060,7 +2060,7 @@ fn try_in_named_nil_main_rejected() {
                fn main() {\n    x := g()?\n    print(x)\n}\n";
     rejects(
         src,
-        "'?' used in a function that returns None, not a `T?` or `T!E` value",
+        "'?' used in a function that returns (), not a `T?` or `T!E` value",
     );
 }
 
@@ -2072,7 +2072,7 @@ fn try_in_nested_nil_fn_rejected() {
                fn outer() -> int! {\n    fn inner() {\n        x := helper()?\n        print(x)\n    }\n    inner()\n    return ?0\n}\n";
     rejects(
         src,
-        "'?' used in a function that returns None, not a `T?` or `T!E` value",
+        "'?' used in a function that returns (), not a `T?` or `T!E` value",
     );
 }
 

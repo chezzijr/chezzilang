@@ -112,7 +112,7 @@ impl Checker {
                 // TICKET-142 (W14-32): `_ = e` is the blank identifier — evaluate and discard, at
                 // every scope. A compound `_ += 1` keeps the ordinary path (and its error).
                 if *op == AssignOp::Eq && target.is_blank() {
-                    self.infer_value(value);
+                    self.infer_ignored(value);
                     return;
                 }
                 let val_ty = if matches!(

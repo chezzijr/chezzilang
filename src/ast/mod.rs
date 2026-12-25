@@ -1161,7 +1161,8 @@ pub enum Type {
     },
     /// `(T1, T2, …)` — a tuple type (always ≥2 elements; a 1-element `(T)` unwraps to `T`).
     Tuple(Vec<Type>),
-    /// `None` — the void type: a return type, or the success side of `None!E` (also spelled `!E`).
+    /// `()` — the unit type, whose one value is `()`: what a fn with no `->` returns, and the
+    /// success side of `!E`.
     Nil(Span),
 }
 
@@ -1376,9 +1377,7 @@ pub enum ExprKind {
     Bool(bool),
     /// `None` — the absent value. A keyword, so no binding can change what it means.
     NoneLit,
-    /// No value: the body of a closure that does nothing (`fn() {}`), and what the desugar writes
-    /// where a void call has none. It has no spelling of its own. Types as `Ty::Nil`, lowers to
-    /// `Op::Nil`, a leaf.
+    /// `()` — the unit value. Types as `Ty::Nil`, lowers to `Op::Nil`, a leaf.
     Void,
     /// `@quote: …` — a compile-time quote. The body is parsed with the ordinary statement and
     /// expression grammar (holes become [`ExprKind::Hole`]) but is not resolved or checked as

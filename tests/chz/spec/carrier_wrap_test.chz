@@ -26,7 +26,7 @@ fn pick[T](x: T? = None) -> str {
     }
 }
 
-fn save(p: str) -> None!str {
+fn save(p: str) -> !str {
     if p == "" {
         return !"empty"
     }

@@ -38,11 +38,11 @@
 # keyword-only `sep`/`end` follow the variadic. This decl is the one authority: the checker binds
 # every `print` call (direct or through a value) from its slots, the compiler reads its `sep`/`end`
 # defaults into `Program.print_defaults`, and the VM joins with them. The VALUE form (`p := print`)
-# is `fn(...Any) -> None`, as a call through it packs like the direct call. range + List/Map/Set:
+# is `fn(...Any)`, as a call through it packs like the direct call. range + List/Map/Set:
 # phase 2b (still hard-coded).
 
 # write the values to stdout, separated by `sep` and followed by `end`
-native fn print(...args: Any, sep: str = " ", end: str = "\n") -> None
+native fn print(...args: Any, sep: str = " ", end: str = "\n")
 # the Unicode codepoint of a one-character string
 native fn ord(c: str) -> int
 # the one-character string for a Unicode codepoint
@@ -99,11 +99,11 @@ native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Inde
     # the number of elements
     native fn len(self) -> int
     # append `v` to the end
-    native fn push(self, v: T) -> None
+    native fn push(self, v: T)
     # remove and return the last element (`None` when empty)
     native fn pop(self) -> Option[T]
     # reverse the list in place
-    native fn reverse(self) -> None
+    native fn reverse(self)
     # true when `item` is in the list
     native fn contains(self, item: T) -> bool where T: Eq
     # SENTINEL, NOT A CARRIER — `-1` on a miss, the shape of Python's `str.find`. HAZARD: indexing is
@@ -113,9 +113,9 @@ native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Inde
     # a new list of this list's elements, then `other`'s
     native fn concat(self, other: List[T]) -> List[T]
     # append every element of `other` to this list
-    native fn extend(self, other: List[T]) -> None
+    native fn extend(self, other: List[T])
     # sort in place, ascending
-    native fn sort(self) -> None where T: Comparable
+    native fn sort(self) where T: Comparable
     # Fold `T`'s `+` across the list (an empty list gives `T`'s zero). An `int` list faults
     # `integer overflow in Add` when the running total leaves the 64-bit range.
     native fn sum(self) -> T where T: Add
@@ -126,9 +126,9 @@ native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Inde
     # fold `f` over the elements left to right, starting from `init`
     native fn fold[U](self, init: U, f: fn(U, T) -> U) -> U
     # sort in place with `cmp` (negative before, positive after, zero equal)
-    native fn sort_by(self, cmp: fn(T, T) -> int) -> None
+    native fn sort_by(self, cmp: fn(T, T) -> int)
     # sort in place by the key `f` returns, ascending
-    native fn sort_by_key[K: Comparable](self, f: fn(T) -> K) -> None
+    native fn sort_by_key[K: Comparable](self, f: fn(T) -> K)
     # the smallest element (`None` when empty)
     native fn min(self) -> Option[T] where T: Comparable
     # the largest element (`None` when empty)
@@ -153,7 +153,7 @@ native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Inde
     # `list repeat capacity overflow`. `*` on a List is not a repeat: it means multiply only.
     native fn repeat(self, n: int) -> List[T]
     # insert `x` at index `i`, shifting the rest right (an index past the end appends)
-    native fn insert(self, i: int, x: T) -> None
+    native fn insert(self, i: int, x: T)
     # remove the element at index `i` and return it; `i` follows the `xs[i]` negative-index rule and
     # a bad index faults like `xs[i]` does.
     native fn remove(self, i: int) -> T
@@ -269,7 +269,7 @@ native struct Map[K: Hashable, V](Eq, Stringable, Contains[K], Iterable[(K, V)],
     # a new map of this map's entries with `other`'s added (last wins)
     native fn merge(self, other: Map[K, V]) -> Map[K, V]
     # insert every entry of `other` into this map (last wins)
-    native fn update(self, other: Map[K, V]) -> None
+    native fn update(self, other: Map[K, V])
     # the entries as `(key, value)` pairs, in insertion order.
     native fn items(self) -> List[(K, V)]
     # a new map holding the same entries (shallow)
@@ -315,7 +315,7 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized) {
     # `send(v)` hands `v` to the receiver by handle (Go `chan T`).
     # Faults `send on a closed channel` after `close()` (Go: `panic: send on closed channel`,
     # identical). `try_send` is the non-faulting sibling.
-    native fn send(self, v: T) -> None
+    native fn send(self, v: T)
     # Send without blocking (the partner of `send`, as `try_recv` is of `recv`). The error says why the
     # value was not taken: `Closed` on a closed channel, `Full` when a bounded channel is full or a
     # rendezvous channel (`Channel[T](0)`) has no receiver waiting. `Closed` is final; after `Full` a
@@ -329,11 +329,11 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized) {
     native fn try_recv(self) -> Option[T]
     # `close()` marks the channel closed (idempotent); a later `send` faults, `recv` drains then gives
     # `!RecvError`, and `for v in ch` ends cleanly once drained.
-    native fn close(self) -> None
+    native fn close(self)
     # `trip()` flips a permanent level-trigger latch: the channel then reports ready (`true`) on every
     # `recv`/`try_recv`/`wait`, fanning out to any number of receivers (the primitive behind
     # `std.cancel`'s `done()`). Idempotent; takes no args.
-    native fn trip(self) -> None where T: bool
+    native fn trip(self) where T: bool
     # how many values are queued right now
     native fn len(self) -> int
     # `cap()` reports the channel's capacity: `-1` for an unbounded `Channel[T]()`, `0` for a
@@ -707,14 +707,14 @@ native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Con
     # the number of bytes
     native fn len(self) -> int
     # append one byte (int in 0..=255)
-    native fn push(self, b: int) -> None
+    native fn push(self, b: int)
     # the byte at `i` (`None` when `b[i]` faults); a negative `i` counts from the end
     native fn get(self, i: int) -> Option[int]
     # Store the byte `v` at `i` and give `true`. A bad index, or a `v` outside 0..=255, changes nothing
     # and gives `false`.
     native fn set(self, i: int, v: int) -> bool
     # append every byte of a `bytes`, `bytearray` or `List[int]`
-    native fn extend(self, other) -> None
+    native fn extend(self, other)
     # remove and return the last byte (`None` when empty)
     native fn pop(self) -> Option[int]
     # the bytes as a string, or `!e` when they are not valid UTF-8
@@ -722,7 +722,7 @@ native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Con
     # a new buffer holding the same bytes
     native fn copy(self) -> bytearray
     # reverse the bytes in place
-    native fn reverse(self) -> None
+    native fn reverse(self)
     # a new buffer with the bytes in reverse order
     native fn reversed(self) -> bytearray
 }

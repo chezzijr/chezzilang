@@ -29,7 +29,7 @@ native fn _which(name: str, path: str) -> bytes?
 # the parent process id
 native fn getppid() -> int
 # remove an environment variable for this program and the children it starts later
-native fn unsetenv(key: str) -> None
+native fn unsetenv(key: str)
 # the real user id (0 on non-unix)
 native fn uid() -> int
 # the real group id (0 on non-unix)
@@ -37,12 +37,12 @@ native fn gid() -> int
 # the login name of the current user (`None` when the lookup fails)
 native fn username() -> str?
 # halt the program with `code` as the exit status (does not run `defer`s)
-native fn exit(code: int) -> None
+native fn exit(code: int)
 
 # W7-8 — the INTERNAL byte seam (raw OS `bytes` in/out); see std/fs.chz for the convention.
 native fn _getcwd() -> bytes!
 # set the process working directory from the path bytes (`!e` on failure)
-native fn _chdir(path: bytes) -> None!
+native fn _chdir(path: bytes) -> !
 
 # `which` returns the OUTPUT position `path.Path`, as `getcwd`/`temp_dir` do: a PATH entry can be
 # non-UTF-8. A name containing `/` is checked directly; otherwise each PATH component is tried in
@@ -89,9 +89,9 @@ native fn environ() -> Map[str, str]
 # Set an environment variable for this program and the children it starts later. env and
 # environ see it, in every task. A name or value that no environment can hold is accepted here;
 # starting a child with it is an error.
-native fn setenv(key: str, value: str) -> None
+native fn setenv(key: str, value: str)
 # Change the process working directory (`!e` on failure). Process-global: a task's
 # chdir affects every task's relative paths.
-fn chdir(p: PathLike) -> None! {
+fn chdir(p: PathLike) -> ! {
     return _chdir(p.as_path())
 }

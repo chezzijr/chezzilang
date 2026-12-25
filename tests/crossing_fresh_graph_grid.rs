@@ -301,7 +301,7 @@ struct N {
         return N(self.kids)
     }
 }
-fn verdict(r: Channel[str], tag: str, res: None!) {
+fn verdict(r: Channel[str], tag: str, res: !) {
     match res {
         ?_: r.send(tag + \" runs\")
         !e: r.send(tag + \" other \" + e.error())

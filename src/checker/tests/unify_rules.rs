@@ -648,20 +648,14 @@ fn width_position_grid() {
         match pos {
             TypePos::Value => &[
                 ("x: {W} = {K}\nprint(x)\n", Outside),
-                ("fn f(a: {W}) -> None {\n    print(a)\n}\nf({K})\n", Outside),
-                (
-                    "fn f(a: {W} = {K}) -> None {\n    print(a)\n}\nf()\n",
-                    Outside,
-                ),
+                ("fn f(a: {W}) {\n    print(a)\n}\nf({K})\n", Outside),
+                ("fn f(a: {W} = {K}) {\n    print(a)\n}\nf()\n", Outside),
                 ("c := fn(a: {W}) -> int: 0\nprint(c({K}))\n", Outside),
                 (
-                    "struct M {\n    n: int\n    fn m(self, a: {W}) -> None {\n        print(a)\n    }\n}\nM(1).m({K})\n",
+                    "struct M {\n    n: int\n    fn m(self, a: {W}) {\n        print(a)\n    }\n}\nM(1).m({K})\n",
                     Outside,
                 ),
-                (
-                    "protocol Pr {\n    fn m(self, a: {W}) -> None\n}\n",
-                    Outside,
-                ),
+                ("protocol Pr {\n    fn m(self, a: {W})\n}\n", Outside),
                 ("enum E {\n    A({W})\n}\nprint(E.A({K}))\n", Outside),
                 ("l: List[{W}] = [{K}]\nprint(l)\n", Outside),
                 ("o: {W}? = ?({K})\nprint(o)\n", Outside),
@@ -686,7 +680,7 @@ fn width_position_grid() {
                 ("type A = {W}\n", Outside),
                 ("x: ffi.{W} = {K}\nprint(x)\n", Outside),
                 (
-                    "G: {W} = {Z}\nfn setg() -> None {\n    G = {K}\n}\nsetg()\nprint(G)\n",
+                    "G: {W} = {Z}\nfn setg() {\n    G = {K}\n}\nsetg()\nprint(G)\n",
                     Outside,
                 ),
             ],

@@ -27,7 +27,7 @@ native ctor bytearray() -> bytearray
 
 The universe builtins `print`, `ord`, `chr`, `panic` (fns) and `int`, `float`, `str`, `bytes`,
 `bytearray` (ctors) are declared in `std/prelude.chz`. `print` is
-`native fn print(...args: Any, sep: str = " ", end: str = "\n") -> None` (the decl is the checker's
+`native fn print(...args: Any, sep: str = " ", end: str = "\n")` (the decl is the checker's
 signature; the call still uses dedicated opcodes). The `List`/`Map`/`Set` ctors stay built in.
 
 ## 12d. `native struct` — native-type signatures in Chezzi (prelude/std-only)
@@ -77,7 +77,7 @@ native fn find(pat: str, s: str) -> Match?!   # a native MODULE MEMBER
   (`native fn map[U](self, f: fn(T) -> U) -> List[U]`); the solver recovers a return-position type param
   from a closure argument's body, for user methods too (`Box(3).apply(fn(x): x + 1)` on
   `fn apply[U](self, f: fn(T) -> U) -> U` gives `U = int`). `sort` is
-  `native fn sort(self) -> None where T: Comparable`; `sum` is `native fn sum(self) -> T where T: Add`
+  `native fn sort(self) where T: Comparable`; `sum` is `native fn sum(self) -> T where T: Add`
   plus a numeric check.
 - **A protocol list** follows the name and type parameters, as on a user struct (§7):
   `native struct List[T](Iterable[T])`. It names the std protocols the built-in satisfies; the

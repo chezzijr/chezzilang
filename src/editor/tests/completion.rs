@@ -391,6 +391,7 @@ fn completion_names_by_position() {
         ("^struct Q(Dr|", "Draw", "Dot"),
         ("^struct Q(|) {\n    z: int\n}", "Error", "Iterator"),
         ("    a: |", "int", "return"),
+        ("    a: |", "fn", "None"),
         ("^fn g[Tee](a: Te|", "Tee", ""),
         // Call labels.
         (

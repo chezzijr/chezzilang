@@ -98,7 +98,7 @@ protocol Index[K, V] {
 # compound `obj[k] += v` reads first.
 protocol IndexSet[K, V](Index[K, V]) {
     # Store `v` at `k`.
-    fn set_index(self, k: K, v: V) -> None
+    fn set_index(self, k: K, v: V)
 }
 
 # Slicing: `xs[a..b]`, `xs[a..]`, `xs[..b]`, `xs[..]` and `xs[(a..b).by(step)]` hand the `Range` value

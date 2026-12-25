@@ -1412,7 +1412,7 @@ impl Checker {
                         .skip(1)
                         .map(|p| format!(", {p}"))
                         .collect();
-                    format!("fn {dname}(self{}) -> {}", rest.concat(), dsig.ret)
+                    format!("fn {dname}(self{}){}", rest.concat(), dsig.ret.arrow())
                 };
                 // An own method of the name (any signature) is the `d.m()` answer; the default is
                 // still inherited and reachable as `Protocol.m(d)`.
@@ -1671,9 +1671,9 @@ fn requirement_text(mname: &str, req: &FnSig, pmap: &HashMap<String, Ty>) -> Str
         })
         .collect();
     format!(
-        "fn {mname}({}) -> {}",
+        "fn {mname}({}){}",
         params.join(", "),
-        subst(&req.ret, pmap)
+        subst(&req.ret, pmap).arrow()
     )
 }
 

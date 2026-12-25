@@ -123,6 +123,7 @@ impl MatchKind {
         match self {
             MatchKind::Variants { scrut, .. } => scrut.clone(),
             MatchKind::Literal(ty) => ty.clone(),
+            MatchKind::Tuple(tys) if tys.is_empty() => Ty::Nil,
             MatchKind::Tuple(tys) => Ty::Tuple(tys.clone()),
             MatchKind::Struct { label, targs, .. } => Ty::Struct(label.clone(), targs.clone()),
             // Reported upstream (`reconstruct_unknown_kind`).
@@ -354,7 +355,7 @@ pub(crate) fn carrier_join_note(a: &Ty, b: &Ty) -> String {
         if let Ty::Option(q) = k
             && q.is_unknown()
         {
-            p.carrier_parts().is_none() && !p.is_unknown() && !matches!(p, Ty::Nil | Ty::Var(_))
+            p.carrier_parts().is_none() && !p.is_unknown() && !matches!(p, Ty::Var(_))
         } else {
             k.carrier_parts().is_some_and(|c| c.1 == p)
         }
@@ -441,6 +442,8 @@ struct CallCtx {
     /// The call's expected type is a payload hint (`Hint::payload`): a carrier result
     /// binds its payload against it (`Checker::hint_shape`).
     payload_hint: bool,
+    /// The receiver type of a call `obj.method(..)`, once `infer_method_call` has it.
+    recv: Option<Ty>,
 }
 
 /// The expected type `Checker::expected_hint` carries, with how it is read. One value, so a take,
@@ -1211,6 +1214,9 @@ struct Checker {
     /// call to finish (an outer call after the calls in its arguments). `Checker::infer` is the one
     /// writer; no call site knows about it.
     untyped_call: Option<Option<Span>>,
+    /// The last call to finish whose declaration returns `()`, and the name its callee is written
+    /// with. Written by `infer_call`, read by `infer_value` for the node it has just inferred.
+    unit_call: Option<(crate::ast::NodeId, Option<String>)>,
     /// Public surfaces of already-checked modules (multi-file programs), keyed by module id.
     module_sigs: HashMap<ModuleId, ModuleSig>,
     /// Names bound to an imported module in the *current* module → which module they refer to.

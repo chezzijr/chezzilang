@@ -13,7 +13,7 @@ fn first(xs: List[int]) -> int? {
     return ?xs[0]
 }
 
-fn save(p: str) -> None!str {
+fn save(p: str) -> !str {
     if p == "" {
         return !"no path"
     }

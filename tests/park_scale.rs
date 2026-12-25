@@ -96,7 +96,7 @@ fn main() {
         for _ in 0..100 {
             spawn {
                 ex := Executor.new(1)
-                _ := ex.submit(fn(_) -> None {
+                _ := ex.submit(fn(_) {
                     match ch.recv() {
                         ?v: total.send(v)
                         !e: print(e.error())

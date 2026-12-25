@@ -24,8 +24,8 @@ fn calc() -> int! {
 |---|---|---|
 | `T?` | `T` or absent (`T?`) | `?x`, `None` only; a plain `T` is rejected |
 | `T!E` / `T!` | `T` or an error `E` (`T!E`; `T!` = `T!Error`) | `?x`, `!e` |
-| `None` | returns nothing (an annotation only: `fn log(m: str) -> None`) | — |
-| `None!E` | nothing, or an error (also written `!E`) | `!e`; a bare `return` or falling off the end is success |
+| `!E` / `!` | no value, or an error (short for `()!E`; `!` = `!Error`) | `!e`; a bare `return`, falling off the end or `?()` is success |
+| `()?` | `()` or absent | `?()` / `None` |
 | `T??` | nested optional (`T??`) | `??x` / `?None` / `None` (value / inner absent / outer absent) |
 
 ```chezzi
@@ -36,7 +36,7 @@ fn safe_div(a: int, b: int) -> int! {        # int! == int!Error
     return ?(a / b)                          # write the success value
 }
 
-fn save(path: str) -> None!str {
+fn save(path: str) -> !str {
     if path == "" {
         return !"empty path"     # prefix `!` builds an error value; there is no `fail` keyword
     }
@@ -94,15 +94,15 @@ rs: List[int!str] = [?1, !"disk", ?3]   # [1, !disk, 3]
   `cannot assign None to variable of type int`.
 - **Set elements and map keys** never wrap: no carrier is `Hashable`.
 
-**`None!E`'s success value** prints `None`, as Python prints its void value:
+**The success value of a `!E`** is `()`, and it prints `()`:
 
 ```chezzi
-fn f() -> None!str {
+fn f() -> !str {
     return
 }
 
 fn main() {
-    print(f())      # None
+    print(f())      # ()
 }
 ```
 
@@ -167,10 +167,10 @@ n    := fetch()?.len()                  # T!E: propagate the error (`?`), then `
 
 - **On a `T?`**, `x?.field` / `x?.method(args)`: `None` gives `None`; `?v` applies the access to `v`
   and re-wraps, so the result is a `T?` (a `T?` field is not flattened: `U??`).
-- A method that returns nothing (`c?.bump()`) runs when `c` is present and has no value (Swift and
-  Kotlin's `x?.m()`). It is legal where a plain void call is (a statement, an inline fn or closure
-  body, an `if` / `match` / `for` body) and gets no discarded-value warning. As a value
-  (`x := c?.bump()`) it is `expression returns no value (None) and cannot be used as a value`.
+- A method with no result follows the same rule: `c?.bump()` is a `()?`, `?()` when `c` is present
+  and `None` when it is absent (Swift's `Void?`). As a statement it gets no discarded-value warning.
+  A closure `fn(c): c?.bump()` returns that `()?`, so it does not fit a `fn(T)` slot; write
+  `fn(c) { c?.bump() }`.
 - **On a `T!E`**, `x?.field` means `?` then `.`: propagate the `!e` out of the fn, then access the
   `T`. It is identical to `x? .field`, with the same return-kind rule (module top level accepts
   either), the same behaviour in `recover`, and the same rejection inside `spawn` and `defer`.
@@ -272,7 +272,7 @@ match r {
 assignment, an `assert` or a `return`, use the block form. A body that diverges
 (`recover: panic(…)`) is bottom-typed.
 
-**The block form has no tail value.** Its type is `!` (`None!`). The last statement is an ordinary
+**The block form has no tail value.** Its type is `!` (short for `()!`). The last statement is an ordinary
 statement (`x / 2` there is discarded). To get a value out, assign inside the block (`v := 0`, then
 `v = <value>`) and read `v` after. Reading the block as a `T` is
 `` expected int!, found ! — this value has type `!`: a `recover` block has no tail value; assign inside it (`v := 0`, then `v = <value>` in the block) ``.
@@ -467,7 +467,7 @@ fn load(path: str) -> Config!str {
     port := text.to_int() else {        # `else` ignores the error (the only form for a `T?`)
         return !"not a number"
     }
-    save(path) else e {                 # a `None!E` call: the statement form (or `_ := … else e { … }`)
+    save(path) else e {                 # a `!E` call: the statement form (or `_ := … else e { … }`)
         return !e
     }
     return Config(port)
@@ -537,6 +537,6 @@ carry its own span, or a test needs its distinct FAIL classification.
 
 **How a carrier prints** (`print`, interpolation, a container element, an `assert` message, a
 fault text): a present or success value prints as its payload (`5`), an absent one as `None`, an
-error as `!` and the error (`!boom`; `!'boom'` inside a list), a `None!E` success as `None`. A `?`
+error as `!` and the error (`!boom`; `!'boom'` inside a list), the success of a `!E` as `()`. A `?`
 prints only before an absent payload, so a present `None` of an `int??` prints `?None`. The text does
 not show the wrap depth or carrier kind (`5` at `int?` and `int??`); test those with `match`.

@@ -24,7 +24,7 @@ test fn recover_inside_defer_of_cancelled_task_catches() {
             spawn {
                 defer {
                     log.update(fn(s: str) -> str: s + "A")
-                    r: None!Error = recover: panic("cleanup step 1 failed")
+                    r: !Error = recover: panic("cleanup step 1 failed")
                     assert "{r}" == "!cleanup step 1 failed"
                     log.update(fn(s: str) -> str: s + "B")
                 }
@@ -95,7 +95,7 @@ test fn recover_outside_defer_cannot_catch_a_fault_raised_inside_it() {
         }
     }
     assert log.get() == "E", "log={log.get()} outer={outer}"
-    assert "{outer}" != "None", "an outer recover: resumed a CANCELLED task; outer={outer}"
+    assert "{outer}" != "()", "an outer recover: resumed a CANCELLED task; outer={outer}"
 }
 
 # (c) FENCE (N6d): a faulting defer does not swallow the LIFO-next defer of a cancelled task.

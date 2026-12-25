@@ -259,14 +259,14 @@ fn cell(name: str, ctx: int, sk: int, rk: int, cap: int, order: int, close: int,
         }
     } elif ctx == 1 {
         ex := Executor.new(1)
-        ex.submit(fn(_) -> None: sender(sk, ch, never, order, v1, sent, st))
+        ex.submit(fn(_): sender(sk, ch, never, order, v1, sent, st))
         parallel {
             spawn: receiver(rk, ch, never, order, close, got)
         }
         ex.shutdown()
     } elif ctx == 2 {
         ex := Executor.new(1)
-        ex.submit(fn(_) -> None: receiver(rk, ch, never, order, close, got))
+        ex.submit(fn(_): receiver(rk, ch, never, order, close, got))
         sender(sk, ch, never, order, v1, sent, st)
         ex.shutdown()
     } elif ctx == 3 {

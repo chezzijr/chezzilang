@@ -585,6 +585,7 @@ impl Checker {
             Ty::Str => MatchKind::Literal(Ty::Str),
             Ty::Bool => MatchKind::Literal(Ty::Bool),
             Ty::Tuple(tys) => MatchKind::Tuple(tys.clone()),
+            Ty::Nil => MatchKind::Tuple(Vec::new()),
             // A USER struct scrutinee (L2) matches positional field patterns (`Point(x, y)`). Gated
             // to user-declared structs via `struct_fields_of`: a native/reserved handle
             // (Socket/Iterator — a `Ty::Struct` with a `struct_shape` but `StructOrigin::Builtin`)
@@ -603,7 +604,6 @@ impl Checker {
             Ty::Unknown => self.reconstruct_unknown_kind(patterns, scrutinee.span),
             other @ Ty::Bytes
             | other @ Ty::ByteArray
-            | other @ Ty::Nil
             | other @ Ty::List(_)
             | other @ Ty::Map(..)
             | other @ Ty::Set(_)

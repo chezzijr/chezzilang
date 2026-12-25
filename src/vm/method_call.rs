@@ -571,7 +571,8 @@ impl Vm {
         match recv.view() {
             ValueView::Int(_) => ShapeKey::Row(MethodRow::Int),
             ValueView::Bool(_) => ShapeKey::Row(MethodRow::Bool),
-            ValueView::Nil => ShapeKey::Row(MethodRow::Nil),
+            // `()` is the tuple with no elements.
+            ValueView::Nil => ShapeKey::Row(MethodRow::Tuple),
             ValueView::Obj(_) if recv.is_float() => ShapeKey::Row(MethodRow::Float),
             ValueView::Obj(h) => match self.heap.get(h) {
                 Obj::Struct { tid, .. } => ShapeKey::Struct(*tid),

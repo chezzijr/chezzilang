@@ -601,7 +601,7 @@ fn lower_member(
         let text =
             p.ty.as_ref()
                 .map(type_source)
-                .unwrap_or_else(|| "None".to_string());
+                .unwrap_or_else(|| crate::lexer::UNIT.to_string());
         let ty = call(
             &type_name,
             vec![
@@ -631,7 +631,7 @@ fn lower_member(
         .ret
         .as_ref()
         .map(type_source)
-        .unwrap_or_else(|| "None".to_string());
+        .unwrap_or_else(|| crate::lexer::UNIT.to_string());
     let ret = call(
         &type_name,
         vec![str_lit(ret_text, span), span_cell(span, access), home()],

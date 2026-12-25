@@ -487,7 +487,6 @@ impl Checker {
                 }
             }
             NamePlace::Type => {
-                push(crate::lexer::NONE, NameKind::Keyword, String::new());
                 push("fn", NameKind::Keyword, String::new());
                 if self.current_self_ty.is_some() {
                     push(crate::lexer::SELF_KW, NameKind::Keyword, String::new());

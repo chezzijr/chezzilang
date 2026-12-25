@@ -479,7 +479,7 @@ test fn a_member_encodes_its_new_fields() {
     )
     m := std.meta.Member(
         "dump",
-        [std.meta.Param("self", std.meta.TypeExpr("None", s), s)],
+        [std.meta.Param("self", std.meta.TypeExpr("()", s), s)],
         std.meta.TypeExpr("str", s),
         ["T"],
         ["T: Schema"],
@@ -489,7 +489,7 @@ test fn a_member_encodes_its_new_fields() {
     )
     wire := m.encode()
     assert wire.starts_with("(member 4:5 |dump| |the dump member|"), wire
-    assert wire.contains("(param |self| 4:5 |None| 4:5)"), wire
+    assert wire.contains("(param |self| 4:5 |()| 4:5)"), wire
     assert wire.contains("|str| 4:5"), wire
     assert wire.contains("1 |T|"), wire
     assert wire.contains("1 |T: Schema|"), wire

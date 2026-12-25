@@ -316,7 +316,7 @@ main()
         "extern_callback_blocks" => (
             "import std.ffi\nimport std.time\n",
             "extern \"libc\" {
-    fn pthread_once(once: ffi.ptr, init: fn() -> None) -> int
+    fn pthread_once(once: ffi.ptr, init: fn()) -> int
 }
 fn slow_init() {
     time.sleep_ms(1500)

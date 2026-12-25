@@ -658,8 +658,7 @@ fn join_grid() {
 const VOID_C: &str = "struct C {\n    n: int\n    fn bump(self) {\n        self.n += 1\n    }\n}\n";
 
 /// receiver x position, each cell RUN and read through the receiver printed after the call; then
-/// the three value positions, which stay the existing error. Red before TICKET-239 in every
-/// position: `expression returns no value (None) and cannot be used as a value`.
+/// the three value positions, where the call is a `()?`.
 #[test]
 fn void_chain_grid() {
     let positions: &[(&str, &str)] = &[
@@ -696,11 +695,22 @@ fn void_chain_grid() {
             ));
         }
     }
-    for value_use in ["x := c?.bump()", "print(c?.bump())", "xs := [c?.bump()]"] {
+    for (recv, unit) in [("?C(0)", "()"), ("None", "None")] {
+        for (value_use, printed) in [
+            ("x := c?.bump()\nprint(x)", unit.to_string()),
+            ("print(c?.bump())", unit.to_string()),
+            ("xs := [c?.bump()]\nprint(xs)", format!("[{unit}]")),
+        ] {
+            cells.push(main_only(
+                format!("value_position/{recv}/{value_use}"),
+                format!("{VOID_C}c: C? = {recv}\n{value_use}\n"),
+                Expect::Prints(printed),
+            ));
+        }
         cells.push(main_only(
-            format!("value_position/{value_use}"),
-            format!("{VOID_C}c: C? = ?C(0)\n{value_use}\n"),
-            Expect::Rejects("expression returns no value"),
+            format!("value_position/{recv}/no unit"),
+            format!("{VOID_C}c: C? = {recv}\nx: () = c?.bump()\n"),
+            Expect::Rejects("cannot assign ()? to variable of type ()"),
         ));
     }
     run_grid("expected-type-void-chain", &cells, &[]);

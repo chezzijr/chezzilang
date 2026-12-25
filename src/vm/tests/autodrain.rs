@@ -63,7 +63,7 @@ fn main() {
     ex := Executor.new(1)
     ta := ex.submit(fn(_): boom_a())
     tb := ex.submit(fn(_): boom_b())
-    r: None!Error = recover: ex.shutdown()
+    r: !Error = recover: ex.shutdown()
     match r {
         ?_: print("no fault")
         !e: print("fault: {e.error()}")

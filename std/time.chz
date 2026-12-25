@@ -21,7 +21,7 @@ native fn now_ms() -> int
 # a monotonic clock in seconds, for measuring elapsed time
 native fn monotonic() -> float
 # suspend the current task for `ms` milliseconds (cancellable)
-native fn sleep_ms(ms: int) -> None
+native fn sleep_ms(ms: int)
 # epoch seconds `ts` as `YYYY-MM-DD HH:MM:SS` in UTC
 native fn format(ts: int) -> str
 # a channel that delivers `true` once after `ms` milliseconds

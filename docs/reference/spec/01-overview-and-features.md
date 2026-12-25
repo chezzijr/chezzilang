@@ -41,9 +41,9 @@ inheritance. |
 exhaustiveness treat them like a user enum. Any module can import the variants of its own enum with
 `import Red, Green from Color` ([`syntax.md` §12 "Variant import"](../syntax/14-imports.md)).
 - `T!E` has two params, and `T!` = `T!Error` (E defaults to the built-in `Error` protocol).
-  Diagnostics print types in this sugar (`int?`, `str!IoErr`, `int!`, `None!E`).
-- `None` as a type means "returns nothing". A `None!E` fn (also written `!E`) succeeds by a bare
-  `return` or by falling off the end.
+  Diagnostics print types in this sugar (`int?`, `str!IoErr`, `int!`, `!E`).
+- A fn with no result returns `()`, an ordinary value of the type `()`. `None` means only "absent"
+  and is no type. A `!E` fn (short for `()!E`) succeeds by a bare `return` or by falling off the end.
 - A plain `T` at a typed slot (binding, assignment, argument, field, element, return, yield, default)
   is rejected; code writes `?x`. There is no exception, not even for an argument to a parameter with
   a default (`syntax.md` §3). Prefix `!e` builds an error value (`return !e`; `e` must satisfy
@@ -139,7 +139,7 @@ parameter labels, so `g := greet; g(name="Bob")` works):
   nested `fn`, never reassigned). A keyword call through a HOF parameter, list slot or reassigned
   binding is a compile error (the callee's parameter names are not statically certain; pass
   positionally).
-- Labels are **surface-only** (SE-0111): `fn(str)->None` ≡ `fn(name:str)->None`, so HOF/callback/
+- Labels are **surface-only** (SE-0111): `fn(str)` ≡ `fn(name: str)`, so HOF/callback/
   protocol typing is unaffected.
 - A value call must supply every parameter: declaration-site **defaults do not fill through a value**
   (a direct call still fills them), and built-in fn values take no keywords.
@@ -304,7 +304,7 @@ collection/`<params>`/`<argList>` productions in [`grammar.bnf`](../grammar.bnf)
   positions (Rust's `unused_must_use`; `r := …` / `_ := …` are the escapes). See
   [`syntax.md` §9](../syntax/10-errors.md) for the position table.
 - `?` is valid at module top level (the runtime unwinds the propagated `!e`/`None` at the program
-  boundary) and inside a `T!E`/`T?`-returning fn. A **None-returning fn (a `main` you write included)
+  boundary) and inside a `T!E`/`T?`-returning fn. A **fn that returns `()` (a `main` you write included)
   may not use `?`**: it would swallow the error.
 - A bare `chezzi run` (no file argument) runs the project manifest's `[project] entrypoint`: a **dotted
   module path**, optionally suffixed with **`:function`** (e.g. `"src.main:main"`). The module runs

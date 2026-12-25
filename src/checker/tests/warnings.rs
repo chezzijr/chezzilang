@@ -745,7 +745,7 @@ fn d4_user_method_write_inference_declines() {
         "struct C {\n    n: int\n    fn get(self) -> int {\n        return self.n\n    }\n}\nfn f() {\n    c := C(1)\n    parallel {\n        spawn {\n            print(c.get())\n        }\n    }\n}\nf()\n",
         "struct C {\n    n: int\n    fn local(self) {\n        x := 0\n        x = 1\n        print(x)\n    }\n}\nfn f() {\n    c := C(1)\n    parallel {\n        spawn {\n            c.local()\n        }\n    }\n}\nf()\n",
         "G := 0\nstruct C {\n    fn global(self) {\n        G = 1\n    }\n}\nfn f() {\n    c := C()\n    parallel {\n        spawn {\n            c.global()\n        }\n    }\n}\nf()\n",
-        "struct C {\n    inc: fn() -> None\n}\nfn f() {\n    c := C(fn(): print(1))\n    parallel {\n        spawn {\n            c.inc()\n        }\n    }\n}\nf()\n",
+        "struct C {\n    inc: fn()\n}\nfn f() {\n    c := C(fn(): print(1))\n    parallel {\n        spawn {\n            c.inc()\n        }\n    }\n}\nf()\n",
         "protocol P {\n    fn bump(self)\n}\nfn f(p: P) {\n    parallel {\n        spawn {\n            p.bump()\n        }\n    }\n}\n",
         "protocol P {\n    fn bump(self)\n}\nfn f[T: P](v: T) {\n    parallel {\n        spawn {\n            v.bump()\n        }\n    }\n}\n",
         "struct C {\n    xs: List[int]\n    fn later(self) {\n        f := fn(): self.xs.push(1)\n        f()\n    }\n}\nfn run() {\n    c := C([1])\n    parallel {\n        spawn {\n            c.later()\n        }\n    }\n}\nrun()\n",
@@ -786,9 +786,9 @@ fn d4_rule3_writing_closure_crossing_a_task_checks_clean() {
 #[test]
 fn d4_rule3_declines() {
     for src in [
-        "fn run(g: fn() -> None) {\n    print(\"not called\")\n}\nfn f() {\n    xs := [1]\n    g := fn(): xs.push(3)\n    parallel {\n        spawn run(g)\n    }\n    print(xs)\n}\nf()\n",
-        "fn run(g: fn() -> None) {\n    print(\"not called\")\n}\nfn f() {\n    xs := [1]\n    parallel {\n        spawn run(fn(): xs.push(3))\n    }\n    print(xs)\n}\nf()\n",
-        "fn f() {\n    xs := [1]\n    ch := Channel[fn() -> None](1)\n    ch.send(fn(): xs.push(2))\n    g := ch.recv() else: panic(\"ch closed\")\n    print(xs)\n    print(g)\n}\nf()\n",
+        "fn run(g: fn()) {\n    print(\"not called\")\n}\nfn f() {\n    xs := [1]\n    g := fn(): xs.push(3)\n    parallel {\n        spawn run(g)\n    }\n    print(xs)\n}\nf()\n",
+        "fn run(g: fn()) {\n    print(\"not called\")\n}\nfn f() {\n    xs := [1]\n    parallel {\n        spawn run(fn(): xs.push(3))\n    }\n    print(xs)\n}\nf()\n",
+        "fn f() {\n    xs := [1]\n    ch := Channel[fn()](1)\n    ch.send(fn(): xs.push(2))\n    g := ch.recv() else: panic(\"ch closed\")\n    print(xs)\n    print(g)\n}\nf()\n",
         "fn f() {\n    xs := [1]\n    g := fn(): print(xs[0])\n    parallel {\n        spawn g()\n    }\n}\nf()\n",
         "fn f() {\n    xs := [1]\n    parallel {\n        spawn {\n            g := fn(): xs.push(2)\n            g()\n        }\n    }\n    print(xs)\n}\nf()\n",
         "fn f() {\n    xs := [1]\n    g := fn(): xs.push(2)\n    g = fn(): print(1)\n    parallel {\n        spawn g()\n    }\n    print(xs)\n}\nf()\n",

@@ -21,7 +21,7 @@ mod ticket_231_none_word {
             ("int?", "int?"),
             ("int!str", "int!str"),
             ("int!", "int!"),
-            ("None!str", "!str"),
+            ("!str", "!str"),
             ("List[int?]", "List[int?]"),
             ("Map[str, int!str]", "Map[str, int!str]"),
             ("int??", "int??"),
@@ -42,40 +42,51 @@ mod ticket_231_none_word {
                 red.push(format!("{written} -> want {needle:?}, got {errs:?}"));
             }
         }
-        let errs = check_src("fn f() -> None {}\nx := f()\nprint(x)\n");
-        if !errs
-            .iter()
-            .any(|e| e.message.contains("returns no value (None)"))
+        let (errs, warns) = warn_src("fn f() {}\nx := f()\nprint(x)\n");
+        if !errs.is_empty()
+            || !warns
+                .iter()
+                .any(|w| w.message.contains("'f' always returns ()"))
         {
             red.push(format!(
-                "void use -> want \"returns no value (None)\", got {errs:?}"
+                "void use -> want one warning, got {errs:?} {warns:?}"
             ));
         }
         assert!(red.is_empty(), "red cells:\n{}", red.join("\n"));
     }
 
-    /// D1: `None` is the one "nothing" word. As a type it is a return annotation only; as a value
-    /// it is the absent `T?`; `nil` is an ordinary identifier.
+    /// D1: `None` is a value only, the absent `T?`; a fn with no result returns `()`, a value of
+    /// the type `()`; `nil` is an ordinary identifier.
     #[test]
     fn none_word_grid() {
-        const LOG: &str = "fn log(m: str) -> None {\n    print(m)\n}\n";
+        const LOG: &str = "fn log(m: str) {\n    print(m)\n}\n";
         let log_call = format!("{LOG}log(\"a\")\n");
         let log_bound = format!("{LOG}x := log(\"a\")\n");
+        let log_int = format!("{LOG}x: int = log(\"a\")\n");
         let cells: [(&str, Option<&str>); 11] = [
             (&log_call, None),
-            (&log_bound, Some("returns no value (None)")),
-            ("x: None? = 5\n", Some("'None?' is not a type")),
-            ("x: None? = 5\n", Some("'None?' is not a type")),
-            ("type N = None\nx: N? = 5\n", Some("'None?' is not a type")),
+            (&log_bound, None),
+            (&log_int, Some("cannot assign () to variable of type int")),
+            (
+                "x: ()? = 5\n",
+                Some("cannot assign int to variable of type ()?"),
+            ),
+            (
+                "type N = ()\nx: N? = 5\n",
+                Some("cannot assign int to variable of type ()?"),
+            ),
             ("nil := 5\nprint(nil)\n", None),
             ("fn nil() -> int {\n    return 1\n}\nprint(nil())\n", None),
             ("fn f() -> nil {}\n", Some("unknown type 'nil'")),
-            ("fn f() -> None!str {\n    return\n}\nprint(f())\n", None),
-            ("fn f() -> None!str {\n    return\n}\nprint(f())\n", None),
+            ("fn f() -> !str {\n    return\n}\nprint(f())\n", None),
+            ("fn f() -> ()!str {\n    return\n}\nprint(f())\n", None),
             ("x: int? = None\nprint(x)\n", None),
         ];
         // `None` is a keyword (TICKET-237): `struct None` no longer reaches the checker.
         parse_rejects("struct None {\n    a: int\n}\n", "reserved keyword");
+        for src in ["x: None? = 5\n", "type N = None\nx: N? = 5\n"] {
+            parse_rejects(src, "`None` is a value; the type is `()`");
+        }
         let mut red = Vec::new();
         for (src, want) in cells {
             let errs = check_src(src);
@@ -87,12 +98,12 @@ mod ticket_231_none_word {
                 red.push(format!("{src:?} -> want {want:?}, got {errs:?}"));
             }
         }
-        // The void value prints `None`, as Python's does.
+        // The unit value prints `()`.
         let out = crate::compiler::run_for_tests::run_capture(
-            "fn f() -> None!str {\n    return\n}\nprint(f())\n",
+            "fn f() -> !str {\n    return\n}\nprint(f())\n",
         );
-        if out.as_deref().ok() != Some("None\n") {
-            red.push(format!("void print -> want \"None\", got {out:?}"));
+        if out.as_deref().ok() != Some("()\n") {
+            red.push(format!("void print -> want \"()\", got {out:?}"));
         }
         assert!(red.is_empty(), "red cells:\n{}", red.join("\n"));
     }
@@ -370,11 +381,11 @@ fn a_dropped_insert_result_warns_like_every_carrier() {
     assert_eq!(lines, vec![3, 6], "{warns:?}");
 }
 
-/// TICKET-228 — the prefix type `!E` is `None!E` (and `!` is `None!`): one type in every
+/// TICKET-228 — the prefix type `!E` is `()!E` (and `!` is `()!`): one type in every
 /// position, printed in the short form.
 #[test]
 fn prefix_error_type_grid() {
-    for (short, long) in [("!str", "None!str"), ("!", "None!")] {
+    for (short, long) in [("!str", "()!str"), ("!", "()!")] {
         // One value flows between the two spellings in each position: equal types, no error.
         let positions = [
             format!(
@@ -409,20 +420,19 @@ fn prefix_error_type_grid() {
                 "{spelled}: {errs:?}"
             );
             assert!(
-                !errs.iter().any(|e| e.message.contains("None!")),
+                !errs.iter().any(|e| e.message.contains("()!")),
                 "{spelled}: {errs:?}"
             );
         }
     }
 }
 
-/// TICKET-228 — `None` as a TYPE means "returns nothing": legal as a return type and as the
-/// success side of `None!E`, rejected in every value position. The whole position grid.
+/// `None` is no type and `()` is one, in every value position: the same program is a parse error with
+/// the first and checks with the second. The whole position grid.
 #[test]
 fn none_type_position_grid() {
-    const MSG: &str = "'None' is not a value type";
-    // Value positions: exactly one error, and it is this one.
-    let reject_once = [
+    const MSG: &str = "`None` is a value; the type is `()`";
+    let positions = [
         ("List", "fn f(x: List[None]) {\n    print(1)\n}\n"),
         ("Map value", "x: Map[str, None] = {}\n"),
         ("Channel", "fn f(c: Channel[None]) {\n    print(1)\n}\n"),
@@ -439,10 +449,6 @@ fn none_type_position_grid() {
         ("struct field", "struct S {\n    x: None\n}\n"),
         ("parameter", "fn f(x: None) {\n    print(1)\n}\n"),
         (
-            "error side of T!E",
-            "fn f(g: fn() -> int!None) {\n    print(1)\n}\n",
-        ),
-        (
             "alias of None as an element",
             "type V = None\nfn f(x: List[V]) {\n    print(1)\n}\n",
         ),
@@ -454,74 +460,79 @@ fn none_type_position_grid() {
             "alias body, at its use",
             "type V = List[None]\nfn f(x: V) {\n    print(1)\n}\n",
         ),
-    ];
-    for (label, src) in reject_once {
-        let errs = check_src(src);
-        assert_eq!(errs.len(), 1, "{label}: {errs:?}");
-        assert!(errs[0].message.contains(MSG), "{label}: {errs:?}");
-    }
-    // Value positions where the unresolved type may add a follow-on error: this one is among them.
-    for (label, src) in [
+        ("unused alias body", "type V = List[None]\nprint(1)\n"),
         (
             "let annotation",
             "fn g() {\n    print(1)\n}\nx: None = g()\n",
         ),
-        (
-            "turbofish",
-            "fn id[T](x: T) -> T {\n    return x\n}\nfn main() {\n    print(id[None](1))\n}\n",
-        ),
         ("Set", "fn f(x: Set[None]) {\n    print(1)\n}\n"),
-    ] {
-        rejects(src, MSG);
-        let _ = label;
-    }
-    // Every return-type holder, the success side of a carrier, and positions that spell no
-    // value type.
-    for (label, src) in [
-        ("top-level fn", "fn f() -> None {\n    print(1)\n}\n"),
-        (
-            "method",
-            "struct S {\n    x: int\n    fn m(self) -> None {\n        print(self.x)\n    }\n}\n",
-        ),
-        (
-            "protocol requirement",
-            "protocol P {\n    fn m(self) -> None\n}\n",
-        ),
-        (
-            "nested fn",
-            "fn f() {\n    fn g() -> None {\n        print(1)\n    }\n    g()\n}\n",
-        ),
-        (
-            "extern fn",
-            "extern \"libc.so.6\" {\n    fn srand(seed: int) -> None\n}\n\nsrand(1)\n",
-        ),
-        ("lambda", "h := fn() -> None: print(1)\nh()\n"),
-        (
-            "lambda against an expected fn type",
-            "fn run(g: fn() -> None) {\n    g()\n}\nrun(fn() -> None: print(1))\n",
-        ),
-        ("None!E return", "fn f() -> None!str {\n    return\n}\n"),
-        ("prefix !E return", "fn f() -> !str {\n    return\n}\n"),
-        ("fn-type return", "fn run(g: fn() -> None) {\n    g()\n}\n"),
+        ("optional", "fn f(x: None?) {\n    print(1)\n}\n"),
         (
             "alias of None as a return",
             "type V = None\nfn f() -> V {\n    print(1)\n}\n",
         ),
-        ("unused alias body", "type V = List[None]\nprint(1)\n"),
+    ];
+    for (label, src) in positions {
+        parse_rejects(src, MSG);
+        let errs = check_src(&src.replace("None", "()"));
+        assert!(errs.is_empty(), "{label}: {errs:?}");
+    }
+    // The error side needs an `Error`, which neither is.
+    let error_side = "fn f(g: fn() -> int!None) {\n    print(1)\n}\n";
+    parse_rejects(error_side, MSG);
+    rejects(
+        &error_side.replace("None", "()"),
+        "() does not satisfy Error",
+    );
+    // A bracket after a name may hold a type or an index: the checker decides, with the same text.
+    let turbofish =
+        "fn id[T](x: T) -> T {\n    return x\n}\nfn main() {\n    print(id[None](1))\n}\n";
+    rejects(turbofish, MSG);
+    rejects(
+        &turbofish.replace("None", "()"),
+        "has type int, expected ()",
+    );
+    // A near miss of a type name does not suggest it.
+    let near = check_src("x: Nome = 1\n");
+    assert!(
+        near.iter()
+            .any(|e| e.message.contains("unknown type 'Nome'")),
+        "{near:?}"
+    );
+    assert!(!format!("{near:?}").contains("None'"), "{near:?}");
+    // Every return-type holder, and the success side of a carrier.
+    for (label, src) in [
+        ("top-level fn", "fn f() {\n    print(1)\n}\n"),
         (
-            "None!E as an element",
-            "fn f(x: List[None!str]) {\n    print(1)\n}\n",
+            "method",
+            "struct S {\n    x: int\n    fn m(self) {\n        print(self.x)\n    }\n}\n",
+        ),
+        ("protocol requirement", "protocol P {\n    fn m(self)\n}\n"),
+        (
+            "nested fn",
+            "fn f() {\n    fn g() {\n        print(1)\n    }\n    g()\n}\n",
         ),
         (
-            "None!E as a parameter",
-            "fn f(x: !str) {\n    print(1)\n}\n",
+            "extern fn",
+            "extern \"libc.so.6\" {\n    fn srand(seed: int)\n}\n\nsrand(1)\n",
         ),
+        ("lambda", "h := fn(): print(1)\nh()\n"),
+        (
+            "lambda against an expected fn type",
+            "fn run(g: fn()) {\n    g()\n}\nrun(fn(): print(1))\n",
+        ),
+        ("()!E return", "fn f() -> ()!str {\n    return\n}\n"),
+        ("prefix !E return", "fn f() -> !str {\n    return\n}\n"),
+        ("fn-type return", "fn run(g: fn()) {\n    g()\n}\n"),
+        (
+            "!E as an element",
+            "fn f(x: List[!str]) {\n    print(1)\n}\n",
+        ),
+        ("!E as a parameter", "fn f(x: !str) {\n    print(1)\n}\n"),
     ] {
         let errs = check_src(src);
         assert!(errs.is_empty(), "{label}: {errs:?}");
     }
-    // DEC-231's own reject keeps its own text.
-    rejects("x: None? = 5\n", "'None?' is not a type");
 }
 
 /// TICKET-228 — an unknown return type reports once.
@@ -831,14 +842,14 @@ fn carrier_wrap_check_grid() {
         "o: int8!str = ?300\n",
         "fn r() -> int8? {\n    return 300\n}\n",
         "fn r() -> int8? {\n    return ?300\n}\n",
-        "fn g(x: int8? = 300) -> None {}\n",
-        "fn g(x: int8? = ?300) -> None {}\n",
+        "fn g(x: int8? = 300) {}\n",
+        "fn g(x: int8? = ?300) {}\n",
         "l: List[int8?] = [300]\n",
         "l: List[int8?] = [?300]\n",
         "m: Map[str, int8?] = {\"a\": 300}\n",
         "m: Map[str, int8?] = {\"a\": ?300}\n",
-        "fn g(x: int8?) -> None {}\ng(300)\n",
-        "fn g(x: int8?) -> None {}\ng(?300)\n",
+        "fn g(x: int8?) {}\ng(300)\n",
+        "fn g(x: int8?) {}\ng(?300)\n",
         "o: int8? = None\no = 300\n",
         "o: int8? = None\no = ?300\n",
         "struct S {\n    v: int8?\n}\ns := S(300)\n",
@@ -949,8 +960,7 @@ fn carrier_wrap_check_grid() {
         Clean,
     ));
     // A generic sibling argument: the typed side decides on the call's own statement.
-    const G: &str =
-        "fn mv[T](a: List[T], b: List[T]) -> None {}\nfn same[T](a: T, b: T) -> None {}\n";
+    const G: &str = "fn mv[T](a: List[T], b: List[T]) {}\nfn same[T](a: T, b: T) {}\n";
     for (lines, want) in [
         (&["xs := []", "mv([?5], xs)"][..], Clean),
         (
@@ -973,7 +983,7 @@ fn carrier_wrap_check_grid() {
         "x: float? = ?1\n",
         "x: float?? = ?1\n",
         "fn r() -> float? {\n    return ?1\n}\n",
-        "fn g(x: float? = ?1) -> None {}\n",
+        "fn g(x: float? = ?1) {}\n",
         "l: List[float?] = [?1]\n",
         "m: Map[str, float?] = {\"a\": ?1}\n",
         "x: float!str = ?1\n",
@@ -1010,7 +1020,7 @@ fn carrier_wrap_check_grid() {
     const S: &str = "struct S {\n    n: int\n}\n";
     for prog in [
         "fn r() -> int!S {\n    return !S(1)\n}\n",
-        "fn g(x: int!S = !S(1)) -> None {}\n",
+        "fn g(x: int!S = !S(1)) {}\n",
         "l: List[int!S] = [!S(1)]\n",
     ] {
         cells.push((
@@ -1237,8 +1247,7 @@ fn none_cannot_be_rebound_by_a_binder() {
     }
 }
 
-/// TICKET-237 — must still pass: `None` as a value, a default, a pattern, a return type and the
-/// success side of `None!E`. Red if the keyword stops parsing in any of those positions.
+/// TICKET-237 — must still pass: `None` as a value, a default and a pattern.
 #[test]
 fn none_keyword_stays_legal_where_it_was() {
     let src = "x: int? = None
@@ -1249,11 +1258,11 @@ fn f(a: int, b: int? = None) -> int {
     return a + (b ?? 10)
 }
 print(f(1))
-fn v() -> None {
+fn v() {
     print(\"v\")
 }
 v()
-fn e() -> None!str {
+fn e() -> !str {
     return !\"bad\"
 }
 fn e2() -> !str {
@@ -1280,7 +1289,7 @@ print([None, ?1])
     let out = crate::compiler::run_for_tests::run_capture(src);
     assert_eq!(
         out.as_deref().ok(),
-        Some("None\ntrue\n4\n11\nv\nbad\nNone\nnone arm\nsome none\nNone\n[None, 1]\n")
+        Some("None\ntrue\n4\n11\nv\nbad\n()\nnone arm\nsome none\nNone\n[None, 1]\n")
     );
 }
 
@@ -1627,7 +1636,7 @@ fn a_carrier_seed_reaches_only_the_bare_parameter_slot() {
 }
 
 /// TICKET-239: a `?.` call that returns nothing reports a bad argument ONCE, and nothing else: the
-/// void lowering is kept on its type alone, so no value-form error or discard warning follows.
+/// failed call has no value to discard, so no warning follows.
 #[test]
 fn optional_chain_void_call_reports_an_argument_error_once() {
     let c = "struct C {\n    n: int\n    fn add(self, k: int) {\n        self.n += k\n    }\n    fn get(self, k: int) -> int {\n        return self.n + k\n    }\n}\n";
@@ -1635,7 +1644,7 @@ fn optional_chain_void_call_reports_an_argument_error_once() {
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].message.contains("unknown name 'undefined_name'"));
     assert!(warns.is_empty(), "{warns:?}");
-    // The value form re-infers after a missed void attempt: still one error.
+    // The value form: still one error.
     let (errs, _) = warn_src(&format!("{c}x: C? = ?C(0)\nv := x?.get(undefined_name)\n"));
     assert_eq!(errs.len(), 1, "{errs:?}");
     let (errs, _) = warn_src(&format!("{c}x: C? = ?C(0)\nv := x?.get(1 + \"s\")\n"));
@@ -1749,14 +1758,12 @@ fn coalesce_mismatch_names_the_operator() {
     );
 }
 
-/// TICKET-239: `x?.m()` on a method that returns nothing has no value. It is legal wherever a
-/// plain call that returns nothing is legal (`infer` against `infer_value` decides, no statement
-/// flag), and an error wherever a value is needed.
+/// TICKET-239: `x?.m()` on a method that returns nothing is a `()?`, by the ordinary `?.` rule. As a
+/// statement it loses no value, so it does not warn; as a value it is a `()?` and no `()`.
 #[test]
-fn optional_chain_void_call_has_no_value() {
+fn optional_chain_void_call_is_an_optional_unit() {
     let c = "struct C {\n    n: int\n    fn bump(self) {\n        self.n += 1\n    }\n    fn get(self) -> int {\n        return self.n\n    }\n}\n";
-    let each =
-        "fn each[T](xs: List[T], f: fn(T) -> None) {\n    for x in xs {\n        f(x)\n    }\n}\n";
+    let each = "fn each[T](xs: List[T], f: fn(T)) {\n    for x in xs {\n        f(x)\n    }\n}\n";
     for prog in [
         "c: C? = ?C(0)\nc?.bump()\n",
         "fn main() {\n    c: C? = ?C(0)\n    c?.bump()\n}\n",
@@ -1768,15 +1775,21 @@ fn optional_chain_void_call_has_no_value() {
         ok(&format!("{c}{prog}"));
         no_warn(&format!("{c}{prog}"));
     }
-    let gen_closure = format!("{c}{each}xs: List[C?] = [?C(0)]\neach(xs, fn(a): a?.bump())\n");
-    ok(&gen_closure);
-    no_warn(&gen_closure);
+    // A block body drops the `()?`; an inline body returns it, and `fn(T)` takes no result.
+    no_warn(&format!(
+        "{c}{each}xs: List[C?] = [?C(0)]\neach(xs, fn(a) {{ a?.bump() }})\n"
+    ));
+    rejects(
+        &format!("{c}{each}xs: List[C?] = [?C(0)]\neach(xs, fn(a): a?.bump())\n"),
+        "()?",
+    );
     for value_use in ["x := c?.bump()", "print(c?.bump())", "xs := [c?.bump()]"] {
-        rejects(
-            &format!("{c}c: C? = ?C(0)\n{value_use}\n"),
-            "expression returns no value",
-        );
+        no_warn(&format!("{c}c: C? = ?C(0)\n{value_use}\n_ := 1\n"));
     }
+    rejects(
+        &format!("{c}c: C? = ?C(0)\nx: () = c?.bump()\n"),
+        "cannot assign ()? to variable of type ()",
+    );
     // A call that returns a value keeps the value lowering and its discarded-value warning.
     warns(
         &format!("{c}c: C? = ?C(0)\nc?.get()\n"),

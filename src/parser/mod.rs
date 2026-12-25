@@ -185,6 +185,9 @@ const VALUE_ARM_BLOCK: &str = "a value `match` arm takes `:` and one expression,
 /// The one message for a block expression written where no whole value starts (TICKET-260, rule U8).
 const BLOCK_VALUE: &str = "a block expression (a `match`, a `recover` block) is a whole value: write it after `:=`, `=`, `return` or `yield`, as a lambda or fn body, or as a default; bind it first: `v := match ...`";
 const WHERE_BOUND: &str = "a `where` entry needs a bound (`where T: Proto`)";
+/// `None` where a type stands. The checker reads it too: in `f[None](x)` only the head decides between a
+/// type and an index.
+pub const NONE_TYPE: &str = "`None` is a value; the type is `()`";
 const TYPE_LIST_HEAD: &str = "a type list in brackets needs a name before the '[' (`Name[T, U]`); on any other value '[' takes one index";
 
 /// Each position where a whole value starts, and so where a block expression may start (rule U8).
@@ -287,6 +290,9 @@ struct Parser {
     /// (a failed speculative type parse restores `pos` only). [`Parser::eat_type_assign`] is the
     /// only reader.
     bang_eq: Option<usize>,
+    /// While the types of a bracket after an expression are read: the errors of each `None` in them.
+    /// The bracket may be an index instead, so they wait ([`Parser::bracket_types`]).
+    bracket_none: Option<Vec<ParseError>>,
     /// A hole has been parsed on this parser. A depth error after that says so: a hole spends the
     /// same budget as the code around it, and a bare "too deeply" would not tell the user why.
     hole_parsed: bool,
@@ -318,6 +324,7 @@ impl Parser {
             docs: std::collections::HashMap::new(),
             native_enums,
             bang_eq: None,
+            bracket_none: None,
             hole_parsed: false,
             quote_depth: 0,
             source: None,

@@ -121,7 +121,7 @@ impl Compiler {
             );
             fc.emit(Op::CallBuiltin(Builtin::Panic, 1), Span::RUNTIME);
         }
-        // Fall off the end → return Nil; a `None!E` fn
+        // Fall off the end → return Nil; a `!E` fn
         // returns `Ok(nil)` (TICKET-227).
         fc.emit(Op::Nil, Span::RUNTIME);
         if fall_off == Some(crate::checker::FallOff::OkNil) {

@@ -129,9 +129,9 @@ fn list_map_ok() {
 
 #[test]
 fn block_closure_without_a_return_type_returns_nothing() {
-    ok("f := fn(x: int) {\n    y := x\n    print(y)\n}\nf(1)\ng: fn(int) -> None = f\ng(2)\n");
+    ok("f := fn(x: int) {\n    y := x\n    print(y)\n}\nf(1)\ng: fn(int) = f\ng(2)\n");
     ok("f := fn(x: int) {\n    if x > 1 { return }\n    print(x)\n}\nf(1)\n");
-    ok("fn each(f: fn(int) -> None) { f(1) }\neach(fn(x) { print(x) })\n");
+    ok("fn each(f: fn(int)) { f(1) }\neach(fn(x) { print(x) })\n");
     ok("fn f() -> int {\n    g := fn() { print(1) }\n    g()\n    return 2\n}\nprint(f())\n");
 }
 
@@ -168,7 +168,10 @@ fn a_value_returned_from_a_block_closure_without_a_return_type_is_one_error_at_t
         "fn ap(f: fn(int) -> int) -> int: f(1)\nap(fn(x) { print(x) })\n",
         "expected fn(int) -> int",
     );
-    rejects("x := (fn() { print(1) })()\n", "returns no value");
+    warns(
+        "x := (fn() { print(1) })()\n",
+        "this call always returns ()",
+    );
     rejects("f := fn(r: int!str) {\n    print(r?)\n}\n", "'?'");
 }
 

@@ -394,8 +394,14 @@ impl Parser {
     }
 
     /// Parse `( p1, p2, … )`. A single parenthesised pattern `(p)` is grouping (returns `p`);
-    /// two-or-more elements form a `Tuple` matching a tuple value of that arity.
+    /// two-or-more elements form a `Tuple` matching a tuple value of that arity. `()` is the
+    /// `Tuple` of no element, which matches the unit value.
     fn parse_tuple_pattern(&mut self) -> PResult<Pattern> {
+        if *self.peek_at(1) == Token::RParen {
+            self.advance();
+            self.advance();
+            return Ok(Pattern::Tuple(Vec::new()));
+        }
         self.parse_paren_list(Self::parse_subpattern)
     }
 

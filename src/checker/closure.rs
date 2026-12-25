@@ -339,6 +339,7 @@ impl Checker {
             Pattern::Or(alts) => alts.first().and_then(|a| self.pin_ty_of_pattern(a)),
             // `?v` fits a `T?` and a `T!E` alike: no pin.
             Pattern::Carrier { .. } => None,
+            Pattern::Tuple(subs) if subs.is_empty() => Some(Ty::Nil),
             Pattern::Tuple(subs) => Some(Ty::Tuple(vec![Ty::Unknown; subs.len()])),
             Pattern::Literal(lit) => Some(lit_pattern_ty(lit)),
             Pattern::Range { .. } => Some(Ty::Int),

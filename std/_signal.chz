@@ -9,8 +9,8 @@ import std.net
 # them was taken away.
 native fn open(names: List[str]) -> net.Socket!
 # Ignore the signals, and take them from every open socket.
-native fn ignore(names: List[str]) -> None!
+native fn ignore(names: List[str]) -> !
 # End `open` and `ignore` for the signals.
-native fn reset(names: List[str]) -> None
+native fn reset(names: List[str])
 # Send one signal to one process.
-native fn send(pid: int, name: str) -> None!
+native fn send(pid: int, name: str) -> !

@@ -29,7 +29,7 @@ fn bad(fail: bool) -> int!Bad {
     return ?1
 }
 
-fn check_only(fail: bool) -> None! {
+fn check_only(fail: bool) -> ! {
     if fail {
         return !"unset"
     }
@@ -51,7 +51,7 @@ fn force_or[T](x: T!, msg: str) -> T {
     return x.expect(msg)
 }
 
-fn text_of(f: fn() -> None) -> str {
+fn text_of(f: fn()) -> str {
     r := recover: f()
     match r {
         ?_ { return "no panic" }

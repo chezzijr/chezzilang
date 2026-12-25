@@ -35,9 +35,8 @@ impl Checker {
         let ret = self.current_ret.clone();
         match value {
             Some(e) => {
-                // A return keeps plain `infer` (NOT `infer_value`): returning `nil` just makes a void fn — it
-                // is not "using nil as a value", so it must not get `infer_value`'s nil-rejection on
-                // top of check_return's own `function returns nothing` diagnostic.
+                // A return keeps plain `infer` (NOT `infer_value`): `return log("a")` in a fn that
+                // returns `()` needs no value, so it must not get `infer_value`'s warning.
                 let ty = {
                     // Expected-type checking-mode: thread the declared return type as a hint so a
                     // returned generic ctor / generic fn-call pre-seeds its type params from it —
@@ -54,12 +53,16 @@ impl Checker {
                     self.hint_owner = None;
                     t
                 };
-                if ret == Ty::Nil && !self.ret_declared && self.ret_owner.is_some() {
+                if ret == Ty::Nil
+                    && !self.ret_declared
+                    && self.ret_owner.is_some()
+                    && !matches!(ty, Ty::Nil | Ty::Unknown)
+                {
                     if super::tyvar::open_err(&ty) {
                         self.error(e.span, super::tyvar::ERR_VALUE_NEEDS_TYPE.to_string());
                     } else {
                         let owner = self.ret_owner.clone().unwrap_or_default();
-                        let fix = if ty_fully_concrete(&ty) && ty != Ty::Nil {
+                        let fix = if ty_fully_concrete(&ty) {
                             format!("add '-> {ty}' to {owner}")
                         } else {
                             format!("add a '->' return type to {owner}")
@@ -71,8 +74,6 @@ impl Checker {
                             ),
                         );
                     }
-                } else if ret == Ty::Nil {
-                    self.error(e.span, "function returns nothing, cannot return a value");
                 } else if !self.assignable(&ret, &ty) && !self.in_default_provider {
                     // A default provider's return IS the parameter's default: the decl-site check
                     // (`check_fn_body`, *default value for parameter 'x': …*) owns its mismatch.
@@ -261,7 +262,9 @@ impl Checker {
     /// reads). A user struct of the same name has `StructOrigin::User` and never matches.
     pub(super) fn is_must_use(&self, t: &Ty) -> bool {
         match t {
-            Ty::Result(..) | Ty::Option(_) => true,
+            // A `()?` is what `u?.log()` gives, directly or through a closure: no value is lost.
+            Ty::Option(p) => **p != Ty::Nil,
+            Ty::Result(..) => true,
             Ty::Struct(key, _) => {
                 MUST_USE_STD_STRUCTS.contains(&key.as_str())
                     && self
@@ -780,27 +783,18 @@ impl Checker {
             // TICKET-227: a declared inline body is a typed slot; a plain value is rejected with
             // `?x`.
             let ty = self.infer_in_slot(e, decl.ret.is_some().then(|| ret.clone()));
-            if ret == Ty::Nil {
-                // A NON-nil expr against `-> nil` is a void fn that actually returns a value —
-                // reject it, mirroring the multiline `return <expr>` path. A nil-typed inline expr
-                // (e.g. a bare void call) implicitly returns nil and stays legal.
-                if ty != Ty::Nil && !ty.is_unknown() {
-                    self.error(e.span, "function returns nothing, cannot return a value");
-                }
-            } else {
-                // An inline-expr body implicitly returns its single expression; the slot compare
-                // reports a plain value (write `?x`).
-                if !self.assignable(&ret, &ty) {
-                    let note = self.protocol_note(&ret, &ty);
-                    let [ret_s, ty_s] = Ty::render_distinct([&ret, &ty]);
-                    self.error(
-                        e.span,
-                        format!(
-                            "expected return type {ret_s}, found {ty_s}{note}{}",
-                            self.slot_note(&ret, &ty)
-                        ),
-                    );
-                }
+            // An inline-expr body implicitly returns its single expression; the slot compare
+            // reports a plain value (write `?x`).
+            if !self.assignable(&ret, &ty) {
+                let note = self.protocol_note(&ret, &ty);
+                let [ret_s, ty_s] = Ty::render_distinct([&ret, &ty]);
+                self.error(
+                    e.span,
+                    format!(
+                        "expected return type {ret_s}, found {ty_s}{note}{}",
+                        self.slot_note(&ret, &ty)
+                    ),
+                );
             }
         } else {
             for stmt in &decl.body {
@@ -820,7 +814,7 @@ impl Checker {
             && decl.ret.is_some()
             && sig.ret != Ty::Nil;
         let falls_through = self.block_flow(&decl.body).falls_through;
-        // TICKET-227: a `None!E` fn's end is a success, `Ok(nil)`, like a bare `return`.
+        // TICKET-227: a `!E` fn's end is a success, `Ok(nil)`, like a bare `return`.
         let ok_nil =
             matches!(&sig.ret, Ty::Result(t, _) if **t == Ty::Nil) && ty_fully_concrete(&sig.ret);
         // TICKET-184: a proved-unreachable end is recorded, so the compiler traps there instead of

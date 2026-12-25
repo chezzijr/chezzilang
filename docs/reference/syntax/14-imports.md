@@ -158,7 +158,7 @@ for true in [1, 2]:    # error: expected identifier, found reserved keyword 'tru
 Self := 5              # error: expected identifier, found reserved keyword 'Self' (a keyword cannot be used as a name)
 ```
 
-So `None` always means the absent value (or "returns nothing"), and no enum has a variant `None`. A
+So `None` always means the absent value, and no enum has a variant `None`. A
 local, a parameter or a loop variable may shadow a builtin function or type name (`print := 5`,
 `fn f(int: int)`, `for len in xs`); a later call of the shadowed name reports `int is not callable`.
 `self` is not a keyword: `self := 5` in a method rebinds it for the rest of the body.

@@ -5,12 +5,12 @@ use super::proto::HookMiss;
 use super::*;
 use crate::base::provider_name::written_name;
 
-/// Where a spelled type sits: `None` ("returns nothing") is a type only in a `Void` position.
+/// Where a spelled type sits.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum TypePos {
     /// A value position: a parameter, a field, an element, a type argument.
     Value,
-    /// A declared return, a fn-type return, the success side of a carrier.
+    /// A declared return, a fn-type return.
     Void,
     /// A parameter of an `extern` or `native` fn signature, or of a fn type written in one.
     CParam,
@@ -35,14 +35,6 @@ impl TypePos {
         match self {
             TypePos::CParam | TypePos::CRet | TypePos::Field => true,
             TypePos::Value | TypePos::Void => false,
-        }
-    }
-
-    /// May `None` ("returns nothing") be written here?
-    pub(super) fn void_ok(self) -> bool {
-        match self {
-            TypePos::Void | TypePos::CRet => true,
-            TypePos::Value | TypePos::CParam | TypePos::Field => false,
         }
     }
 

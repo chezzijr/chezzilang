@@ -720,7 +720,7 @@ fn a_harvested_native_struct_reads_without_its_import() {
         ("lib.chz", lib),
         (
             "main.chz",
-            "import lib\nfn main() -> None! {\n    n: int = lib.m()?.start\n    g: List[str] = lib.m()?.groups\n    c: int = lib.p()?.code\n    d: bool = lib.f()?.is_dir\n    print(\"{n}{g}{c}{d}\")\n}\n",
+            "import lib\nfn main() -> ! {\n    n: int = lib.m()?.start\n    g: List[str] = lib.m()?.groups\n    c: int = lib.p()?.code\n    d: bool = lib.f()?.is_dir\n    print(\"{n}{g}{c}{d}\")\n}\n",
         ),
     ]);
     files_reject(
@@ -728,7 +728,7 @@ fn a_harvested_native_struct_reads_without_its_import() {
             ("lib.chz", lib),
             (
                 "main.chz",
-                "import lib\nfn main() -> None! {\n    t: str = lib.m()?.start\n}\n",
+                "import lib\nfn main() -> ! {\n    t: str = lib.m()?.start\n}\n",
             ),
         ],
         "int",
@@ -1578,7 +1578,7 @@ fn ffi_fn_sigs_exact() {
         expected.push((format!("cast_{w}"), vec![Ty::Int], Ty::Int));
     }
     expected.push(("cast_float32".to_string(), vec![Ty::Float], Ty::Float));
-    // pin/unpin are the generic callback-pinning pair: `pin[F](cb: F) -> F`, `unpin[F](cb: F) -> None`.
+    // pin/unpin are the generic callback-pinning pair: `pin[F](cb: F) -> F`, `unpin[F](cb: F)`.
     let fparam = Ty::Param("F".to_string());
     expected.push(("pin".to_string(), vec![fparam.clone()], fparam.clone()));
     expected.push(("unpin".to_string(), vec![fparam], Ty::Nil));
@@ -1745,7 +1745,7 @@ fn signal_fn_sigs_exact() {
         assert_eq!(&fs.ret, ret, "fn '{name}' return drifted");
     }
     entry_ok(
-        "import std.process\nimport std.signal\nch: Channel[signal.Signal] = signal.notify([signal.INT])\nsignal.ignore([signal.HUP])\nsignal.reset([signal.INT, signal.HUP])\nr: None! = signal.send(1, signal.Signal.TERM)\nfn f(c: process.Child) -> None! {\n    return c.signal(signal.TERM)\n}\n",
+        "import std.process\nimport std.signal\nch: Channel[signal.Signal] = signal.notify([signal.INT])\nsignal.ignore([signal.HUP])\nsignal.reset([signal.INT, signal.HUP])\nr: ! = signal.send(1, signal.Signal.TERM)\nfn f(c: process.Child) -> ! {\n    return c.signal(signal.TERM)\n}\n",
     );
     entry_rejects("import std.signal\nch := signal.notify([2])\n", "Signal");
 }

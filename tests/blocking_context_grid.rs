@@ -117,7 +117,7 @@ fn c1_timed_wait_in_fiber_callback_completes() {
 /// Go at GOMAXPROCS=1 and CPython complete.
 #[test]
 fn x1_executor_shutdown_in_fiber_releases_the_runner() {
-    let src = "import Executor from std.concurrency.executor\nfn main() {\n    ch := Channel[int](0)\n    parallel {\n        spawn {\n            ex := Executor.new(1)\n            _ := ex.submit(fn(_) -> None {\n                print(ch.recv())\n            })\n            ex.shutdown()\n            print(\"done\")\n        }\n        spawn {\n            ch.send(7)\n        }\n    }\n}\nmain()\n";
+    let src = "import Executor from std.concurrency.executor\nfn main() {\n    ch := Channel[int](0)\n    parallel {\n        spawn {\n            ex := Executor.new(1)\n            _ := ex.submit(fn(_) {\n                print(ch.recv())\n            })\n            ex.shutdown()\n            print(\"done\")\n        }\n        spawn {\n            ch.send(7)\n        }\n    }\n}\nmain()\n";
     assert_cell("x1", src, "7\ndone\n");
 }
 
@@ -208,16 +208,16 @@ fn must[T](r: T!) -> T {
         _ := op(0)
     }\n}\nfn bump(v: int) -> int {
     return v + op(0)
-}\nfn job() -> None {
+}\nfn job() {
     _ := op(0)
-}\nfn job_cb() -> None {
+}\nfn job_cb() {
     _ := [0].map(op)
 }\nfn inc(v: int) -> int {
     return v + 1
 }\nfn hold(v: int) -> int {
     time.sleep_ms(50)
     return v
-}\nfn recv_job() -> None {
+}\nfn recv_job() {
     print(must(ch.recv()))
 }\nfn recv7() -> int {
     return must(ch.recv())
