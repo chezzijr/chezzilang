@@ -27,8 +27,8 @@
 # bytecode for a native decl (it is never a callable user fn).
 #
 # DYNAMIC-PARAM CONVENTION (native-decl-scoped — Chezzi stays statically typed for user code, this
-# introduces NO user-facing `any`/`never`): an UNANNOTATED param means the dynamic "accepts anything"
-# type; a native decl with NO `-> ret` means native-controlled/never (both map to the internal `?`).
+# introduces NO user-facing `any`): an UNANNOTATED param means the dynamic "accepts anything"
+# type; a native decl with NO `-> ret` means a native-controlled return (both map to the internal `?`).
 #
 # `native fn`  => a FIRST-CLASS universe function (bindable, passable, `defer`-able as a bare call).
 # `native ctor` => a NON-first-class scalar/type constructor (value-position use is rejected, uniform

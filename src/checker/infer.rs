@@ -176,17 +176,24 @@ impl Checker {
     /// `()` gives no information there, so it warns, unless the slot asks for a `()`. A bare void call
     /// AS A STATEMENT keeps using plain `infer`, as does a fn/closure RETURN expr.
     pub(super) fn infer_value(&mut self, expr: &Expr) -> Ty {
-        let wanted = matches!(&self.expected_hint, Some(h) if h.ty == Ty::Nil);
+        let owned = self.hint_owner.is_some_and(|id| id.0 == expr.id.0);
+        let slot = self
+            .expected_hint
+            .as_ref()
+            .filter(|h| owned || h.ty == Ty::Nil)
+            .map(|h| h.ty.clone());
         let ty = self.infer_ignored(expr);
+        // A slot of type `()` asks for it. A slot of another type that `expr` owns reports the
+        // mismatch itself, so a warning beside that error would say the same thing twice.
         if ty == Ty::Nil
-            && !wanted
             && let Some((_, name)) = self.unit_call.take_if(|(id, _)| id.0 == expr.id.0)
+            && !slot.is_some_and(|t| t == Ty::Nil || !self.assignable(&t, &Ty::Nil))
         {
             let subject = name.map_or("this call".to_string(), |n| format!("'{n}'"));
             self.warn(
                 expr.span,
                 format!(
-                    "{subject} always returns (); write it as a statement, or annotate the value as `()`"
+                    "{subject} always returns (); call it in a statement of its own, or, if the `()` is meant, bind it with its type: `x: () = ..`"
                 ),
             );
         }

@@ -490,7 +490,7 @@ It warns where a value is needed, because the value says nothing:
 ```chezzi
 fn log(s: str) { print(s) }
 
-x := log("a")          # warning: 'log' always returns (); write it as a statement, or annotate the value as `()`
+x := log("a")          # warning: 'log' always returns (); call it in a statement of its own, or, if the `()` is meant, bind it with its type: `x: () = ..`
 print([2, 1].sort())   # the same warning for 'sort'; `sorted()` gives the list
 x: () = log("a")       # no warning: the type says it is meant
 _ := log("a")          # no warning
@@ -499,6 +499,7 @@ log("a")               # no warning: a statement
 
 - The warning reads the declared return type of the called fn, method or fn value. A generic result that
   happens to be `()` gives none (`id(())`), nor does the body of a closure (`xs.map(fn(n): log(n))`).
+- A slot of another type gives only its own error: `x: int = log("a")` is `cannot assign () to variable of type int`.
 - `1 + print("hi")` is an error, as for any operand of the wrong type: `cannot apply + to int and ()`.
 
 ## 6b. Indexing & slicing

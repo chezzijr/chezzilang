@@ -409,7 +409,7 @@ pub enum NativeKind {
 /// an INTERNAL universe builtin: no library, and it carries the [`NativeKind`] first-class flag.
 /// DYNAMIC-PARAM CONVENTION (native-decl-scoped, no user-facing `any`): an UNANNOTATED param (`ty ==
 /// None`) means the dynamic "accepts anything" type (`Ty::Unknown`); a missing `-> ret` (`ret ==
-/// None`) means native-controlled/never (`Ty::Unknown` return, e.g. `panic`).
+/// None`) means a native-controlled return (`Ty::Unknown`).
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub struct NativeDecl {
     pub name: String,
@@ -558,7 +558,7 @@ pub struct FnDecl {
     /// A where entry naming no declared type parameter is a checker error. Runtime-inert (behavior-neutral).
     pub where_bounds: Vec<TypeParam>,
     pub params: Vec<Param>,
-    pub ret: Option<Type>, // None ⇒ returns nothing
+    pub ret: Option<Type>, // None ⇒ returns `()`
     pub body: Block,
     /// True if the body contains a `yield` (computed by the parser). A generator function is not
     /// run on call — it allocates a suspendable generator object. Experimental, VM-only.

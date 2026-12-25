@@ -79,9 +79,7 @@ impl Checker {
                         };
                         self.error(
                             e.span,
-                            format!(
-                                "{owner} declares no return type, so it returns nothing; {fix}"
-                            ),
+                            format!("{owner} declares no return type, so it returns (); {fix}"),
                         );
                     }
                 } else if !self.assignable(&ret, &ty) && !self.in_default_provider {

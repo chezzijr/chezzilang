@@ -137,7 +137,7 @@ fn block_closure_without_a_return_type_returns_nothing() {
 
 #[test]
 fn a_value_returned_from_a_block_closure_without_a_return_type_is_one_error_at_the_value() {
-    const VOID: &str = "the closure declares no return type, so it returns nothing";
+    const VOID: &str = "the closure declares no return type, so it returns ()";
     for (src, at, fix) in [
         (
             "f := fn(x: int) {\n    return x\n}\n",
@@ -162,7 +162,7 @@ fn a_value_returned_from_a_block_closure_without_a_return_type_is_one_error_at_t
     // After the closure, the enclosing fn is the owner again.
     rejects(
         "fn m() {\n    g := fn() { print(1) }\n    g()\n    return 1\n}\n",
-        "'m' declares no return type, so it returns nothing; add '-> int' to 'm'",
+        "'m' declares no return type, so it returns (); add '-> int' to 'm'",
     );
     rejects(
         "fn ap(f: fn(int) -> int) -> int: f(1)\nap(fn(x) { print(x) })\n",

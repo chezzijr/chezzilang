@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 enum Want {
     /// The stdout, and the warnings as (line, fragment).
     Out(String, Vec<(usize, String)>),
-    /// A fragment of the message, and the 1-based line it points at.
+    /// A fragment of the message, and the 1-based line it points at. No "always returns ()" warning
+    /// beside it: the error already says that the value is `()`.
     Err(String, usize),
 }
 
@@ -92,6 +93,7 @@ fn check(table: &str, rows: Vec<Row>) {
                             !run.status.success()
                                 && stderr.contains(message.as_str())
                                 && stderr.contains(&at(*line))
+                                && !stderr.contains("always returns ()")
                         }
                     };
                     if !ok {
@@ -506,6 +508,52 @@ fn a_call_that_always_returns_unit_warns_where_a_value_is_needed() {
         }
     }
     check("warnings", rows);
+}
+
+/// A slot of another type gives the error alone: the warning would say the same thing twice.
+#[test]
+fn a_unit_call_in_a_slot_of_another_type_is_one_error() {
+    let first = DECLS.lines().count() + 2;
+    // (slot, program, message, line after the setup)
+    let slots = [
+        ("annotated bind", "x: int = @\n", "cannot assign () to", 0),
+        ("optional bind", "x: ()? = @\n", "cannot assign () to", 0),
+        ("reassign", "x := 0\nx = @\n", "cannot assign () to int", 1),
+        ("argument", "fn a(x: int) { print(x) }\na(@)\n", "()", 1),
+        ("field", "struct F {\n    n: int\n}\nprint(F(@))\n", "()", 3),
+        (
+            "field write",
+            "struct F {\n    n: int\n}\nv := F(1)\nv.n = @\n",
+            "()",
+            4,
+        ),
+        ("list slot", "x: List[int] = [@]\n", "()", 0),
+        ("push", "x := [1]\nx.push(@)\n", "()", 1),
+        ("return", "fn b() -> int {\n    return @\n}\n", "()", 1),
+        ("inline body", "fn b() -> int: @\n", "()", 0),
+    ];
+    let mut rows = Vec::new();
+    for (way, setup, expr, _, callee) in WAYS {
+        if callee.is_none() {
+            continue;
+        }
+        for (slot, program, message, at) in slots {
+            rows.push(err(
+                format!("{way} / {slot}"),
+                format!("{DECLS}{setup}\n{}", program.replace('@', expr)),
+                message,
+                first + at,
+            ));
+        }
+    }
+    // No slot asks for the operand's value, so nothing else says it.
+    rows.push(warned(
+        "an operand below a typed slot",
+        format!("{DECLS}\nx: bool = log(\"a\") == ()\nprint(x)\n"),
+        "a\ntrue\n",
+        vec![(first, "'log' always returns ()".to_string())],
+    ));
+    check("wrong_slots", rows);
 }
 
 /// `u?.log()` is a `()?`, by the ordinary `?.` rule.

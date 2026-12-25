@@ -265,7 +265,7 @@ fn inferred_return_type_used_as_int() {
 fn inferred_return_from_expression() {
     rejects(
         "fn add(a: int, b: int) {\n    return a + b\n}\nx := add(1, 2)\ny := x + 1\n",
-        "declares no return type, so it returns nothing",
+        "declares no return type, so it returns ()",
     );
 }
 
@@ -283,7 +283,7 @@ fn void_preserved_when_no_value_return() {
 fn inferred_return_in_if_branch() {
     rejects(
         "fn f(c: bool) {\n    if c {\n        return 1\n    }\n    return 2\n}\nx := f(true)\ny := x + 1\n",
-        "declares no return type, so it returns nothing",
+        "declares no return type, so it returns ()",
     );
 }
 
@@ -306,7 +306,7 @@ fn inferred_return_recursive() {
 fn inferred_result_return() {
     rejects(
         "fn d(a: int, b: int) {\n    if b == 0 {\n        return !(\"divide by zero\")\n    }\n    return ?(a / b)\n}\nmatch d(10, 2) {\n    ?v: print(\"got {v}\")\n    !e: print(e)\n}\n",
-        "declares no return type, so it returns nothing",
+        "declares no return type, so it returns ()",
     );
 }
 
@@ -323,7 +323,7 @@ fn inferred_return_feeds_typed_let_mismatch() {
 fn inferred_list_return() {
     rejects(
         "fn mk() {\n    return [1, 2, 3]\n}\nxs := mk()\ny := xs[0] + 1\n",
-        "declares no return type, so it returns nothing",
+        "declares no return type, so it returns ()",
     );
 }
 
@@ -331,7 +331,7 @@ fn inferred_list_return() {
 fn inferred_struct_return() {
     rejects(
         "struct P {\n    x: int\n}\nfn mk() {\n    return P(1)\n}\np := mk()\nq := p.x + 1\n",
-        "declares no return type, so it returns nothing",
+        "declares no return type, so it returns ()",
     );
 }
 
@@ -428,7 +428,7 @@ fn multibranch_return_ok_err_no_error() {
     // A block fn with no `->` returns nothing: no `T!E` type is joined from its `return`s.
     entry_rejects(
         "fn f(c: bool) {\n    if c {\n        return ?5\n    }\n    return !\"x\"\n}\nfn main() {\n    match f(true) {\n        ?v: print(v)\n        !e: print(e)\n    }\n}\n",
-        "declares no return type, so it returns nothing",
+        "declares no return type, so it returns ()",
     );
 }
 

@@ -615,7 +615,7 @@ fn ret_grid_program(h: RetHolder, fns: &[RetFn], uses: &str) -> String {
 /// `return` statements. Every accept cell also RUNS.
 #[test]
 fn named_fn_return_grid() {
-    const NO_RET: &str = "declares no return type, so it returns nothing";
+    const NO_RET: &str = "declares no return type, so it returns ()";
     const CYCLE: &str = "a call in its body has no known type yet";
     let msgs =
         |src: &str| -> Vec<String> { check_src(src).into_iter().map(|e| e.message).collect() };
