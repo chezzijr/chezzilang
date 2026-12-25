@@ -569,7 +569,7 @@ impl Vm {
             }
             Op::ChanRecvOrClosed => {
                 self.sched_seed_point();
-                // `for v in ch:` step: pop a value (parking on empty-open exactly like `recv`) and push
+                // `for v in ch` step: pop a value (parking on empty-open exactly like `recv`) and push
                 // `Some(v)`, or push `None` once the channel is closed-and-drained (the loop's clean
                 // exit). It DOES run inside a native re-entry when the loop sits in a generator body,
                 // a callback or a `defer` (TICKET-136, W14-16), so it goes through
@@ -645,7 +645,7 @@ impl Vm {
                 self.join_nursery_released()?;
                 self.cancel_at_join(span)?;
             }
-            // TICKET-299: a `break`/`continue` leaves one `parallel:` level per op, innermost first
+            // TICKET-299: a `break`/`continue` leaves one `parallel` level per op, innermost first
             // (`Vm::leave_level`); the compiler emits one per escaped level.
             Op::ReclaimNursery => self.leave_level(LevelThen::Jump)?,
             Op::SpawnCall(argc, entry, place) => {

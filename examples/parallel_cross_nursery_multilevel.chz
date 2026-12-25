@@ -1,6 +1,6 @@
 # Cross-nursery flat scheduler — independent multi-level nesting (M:N / --parallel).
 #
-# Three `parallel:` blocks nested four levels deep (main → top → mid → inner), each with a sibling
+# Three `parallel` blocks nested four levels deep (main → top → mid → inner), each with a sibling
 # `spawn` that prints AFTER the nested call. There are NO shared channels, so this is ordinary
 # multi-level nesting — NOT a contended-channel case. The old "2+ enlisting levels" gate wrongly
 # faulted it under --parallel; it now RUNS.

@@ -1,6 +1,6 @@
 //! §2c1 — a bounded-channel RENDEZVOUS across the nursery boundary must complete.
 //!
-//! The `parallel:` body blocks on a channel while a `spawn`ed sibling works the other end. Each side
+//! The `parallel` body blocks on a channel while a `spawn`ed sibling works the other end. Each side
 //! is the other's only way forward, so each must be visible to the verdict that judges the other:
 //! the body is a counted party in `quiesce`, the sibling is a fiber in an `MnSched`, and neither
 //! bookkeeping saw the other until eager start put them in the same program at the same time.

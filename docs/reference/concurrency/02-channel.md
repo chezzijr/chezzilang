@@ -39,15 +39,15 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   `try_send`'s full-vs-not decision is nondeterministic, the same class as `try_recv`'s
   `None`-vs-`?v` under contention.
 - **One hand-off protocol (Go's `hchan` model).** A value is delivered at exactly one commit point,
-  under the channel lock. A blocked sender (plain `send` or a `wait:` send arm, in any context, on a
+  under the channel lock. A blocked sender (plain `send` or a `wait` send arm, in any context, on a
   rendezvous or FULL bounded channel) publishes an OFFER; a receiver takes it (`recv`, `try_recv`,
-  `for`, a `wait:` recv arm), and on a bounded channel a receiver that frees a buffer place moves the
+  `for`, a `wait` recv arm), and on a bounded channel a receiver that frees a buffer place moves the
   next parked offer into it in the same hold. A blocked rendezvous receiver publishes a SLOT; a sender
-  (`send`, `try_send`, a `wait:` send-arm poll) fills it. `send` returns only once its value was taken,
+  (`send`, `try_send`, a `wait` send-arm poll) fills it. `send` returns only once its value was taken,
   so a value is received exactly once and never by its own sender. `close()` closes every live offer
   (that sender faults `send on a closed channel`) but a value already taken stays delivered — a
   receiver that takes a parked sender's value and then closes lets that send complete, as Go prints
-  `sent both`. A `wait:` publishes ONE pending record for all its arms, so the commit that moves a
+  `sent both`. A `wait` publishes ONE pending record for all its arms, so the commit that moves a
   value also picks the arm. Pinned by `tests/channel_handoff_grid.rs`.
 - **DIVERGENCE from Go: `Channel[T]()` is NOT `make(chan T)`.** Go's no-argument channel is the
   rendezvous shape; Chezzi's no-argument `Channel[T]()` is UNBOUNDED instead, and this is
@@ -71,7 +71,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   ```
 
   **The deadlock fault is FATAL, like Go.** Go's `fatal error: all goroutines are asleep -
-  deadlock!` cannot be recovered, and neither can Chezzi's: `recover:` does not catch it, and the
+  deadlock!` cannot be recovered, and neither can Chezzi's: `recover` does not catch it, and the
   program aborts at rc=1 with the report:
 
   ```chezzi
@@ -86,7 +86,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
           }
       }
   }
-  print("unreachable")   # the `recover:` never binds `r`; rc=1
+  print("unreachable")   # the `recover` never binds `r`; rc=1
   ```
 
   ```text
@@ -118,7 +118,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   panicking goroutine blocked in a deferred call ends `all goroutines are asleep`).
 
   **What the deadlock report names.** Every task of the run, each at its own wait with its frames,
-  joins included: main at a `parallel:` block's end is `waiting for a nursery join`, a test's daemon
+  joins included: main at a `parallel` block's end is `waiting for a nursery join`, a test's daemon
   reap is `waiting for a daemon join`, and a pool's `shutdown()`/`t.get()` waits on a channel, so it
   lists as `recv() on an empty channel`. Order: main is task 1, a task before the tasks it spawned.
   A pool job is the worker task's current frame, so it lists under that worker; a queued job is not a
@@ -128,7 +128,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   `CUT`. How the count is kept without false faults:
   [`concurrency-runtime.md`](../../design/concurrency-runtime.md#the-deadlock-check).
 
-  A wait that cannot block where it is at all (the inline `parallel:` builder when the OS refused its
+  A wait that cannot block where it is at all (the inline `parallel` builder when the OS refused its
   thread) faults at once with `deadlock: <wait>: <why>`, an ordinary recoverable fault.
 - **A send shares, as Go's does** (M3.2). A sender that keeps using the value it sent is legal: both
   sides hold the one object, and a write by either is seen by the other. Measured: `ch.send(xs)`
@@ -139,11 +139,11 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   blocks, faults, or suspends a fiber. `recv -> T!RecvError` stays primary; reach for `try_recv` to poll
   without guarding on `len()`. On a rendezvous channel, `try_recv` also takes a value handed over by a
   parked rendezvous sender — matching Go's `select`/`default` against a parked sender — and the same
-  is true of a `wait:` recv arm.
+  is true of a `wait` recv arm.
 
 ### Closing a channel
 
-- **`for v in ch:`** — blocking iteration; drains buffered + future values, ends cleanly when
+- **`for v in ch`** — blocking iteration; drains buffered + future values, ends cleanly when
   closed-and-drained (Go's `for v := range ch`).
 - **`close()`** — idempotent, wakes every parked/demoted receiver.
 - **`send` after close → faults** `"send on a closed channel"`.
@@ -178,7 +178,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
 
   A bare `ch.recv()` statement warns: it discards a `T!E`. Write `_ := ch.recv()` to wait and drop
   the value.
-- **A `wait:` recv arm on a closed channel is ready** and binds the same `!RecvError` (its binding is
+- **A `wait` recv arm on a closed channel is ready** and binds the same `!RecvError` (its binding is
   `T!RecvError`, what `recv` returns). It is picked like any ready arm, in source order, after the
   buffered values drain; in a loop it fires on every pass until a guard switches it off (Go's `select`
   picks `<-closed` the same way). Rules and examples:
@@ -249,7 +249,7 @@ over `Channel`, `Shared` and `AtomicInt`; the runtime has no broadcast code.
 | `close` | `close(self) -> None` | Idempotent. Every receiver's `for` ends after the values already sent |
 | `Receiver.recv` | `recv(self) -> T!BroadcastError` | Blocks. `?v`, or `!BroadcastError.Lagged(l)` when the broadcast dropped `l.missed` values before the next one. On a closed and drained broadcast it gives `!BroadcastError.Closed` on every call, with no fault (tokio `RecvError::{Closed, Lagged}`). `error()` is `receiving on a closed channel` for `Closed` and the `Lagged` message for `Lagged` |
 | `Receiver.try_recv` | `try_recv(self) -> (T!Lagged)?` | Never blocks. `None` when no value waits, when another task is inside a receive on this receiver, or when the broadcast is closed and drained |
-| `for r in rx:` | `r: T!Lagged` | `?v` or `!Lagged(missed)`, until the broadcast is closed and drained. `Receiver[T]` is an `Iterable[T!Lagged]` |
+| `for r in rx` | `r: T!Lagged` | `?v` or `!Lagged(missed)`, until the broadcast is closed and drained. `Receiver[T]` is an `Iterable[T!Lagged]` |
 
 A receiver that falls behind loses its oldest values. Its next receive reports the count, then
 continues with the oldest value still held (tokio `RecvError::Lagged(n)`):
@@ -267,7 +267,7 @@ _ := rx.recv()       # 5
 print(rx.recv())     # !Closed
 ```
 
-`Broadcast` and `Receiver` cross `spawn`, `parallel:` and an `Executor` job as shared handles, as a
+`Broadcast` and `Receiver` cross `spawn`, `parallel` and an `Executor` job as shared handles, as a
 `Channel` does. Two tasks that read one `Receiver` compete for its values: each value reaches
 exactly one of them, as with a `Channel`, and a `Lagged` report counts only the values the broadcast
 dropped. A receive holds the receiver for its whole step, so `try_recv` returns `None` while another
@@ -283,4 +283,4 @@ channel then reports ready (`recv`/`try_recv`/`wait` → `true`) on **every** ca
 out to any number of receivers — like a passed `timer` deadline, but flipped on demand. (An ordinary
 `Channel[bool]` can't be a fan-out `done()`: one `recv` takes each value, so a value reaches one
 receiver once.) `trip()` is idempotent and reuses `close()`'s wake fan-out (minus the `closed` flag, so a
-`wait:` arm binds `?true` rather than the `!RecvError` of a closed channel). See `examples/channel_trip.chz`.
+`wait` arm binds `?true` rather than the `!RecvError` of a closed channel). See `examples/channel_trip.chz`.

@@ -2085,7 +2085,7 @@ fn operand_keywords_are_the_keywords_that_end_an_operand() {
 }
 
 /// The macro surface adds two punctuation tokens. `$` is a plain token at lex time; whether it is
-/// legal depends on parser context (only inside `@quote:`), so a lone `$` must NOT be a lex error.
+/// legal depends on parser context (only inside `@quote`), so a lone `$` must NOT be a lex error.
 #[test]
 fn at_and_dollar_lex_as_punctuation() {
     assert_eq!(

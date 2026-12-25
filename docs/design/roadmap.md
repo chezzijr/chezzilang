@@ -30,7 +30,7 @@ Chezzi has one engine, so every oracle compares it against a reference or a lite
 
 **The open item.** Write each Go twin so that its outcome is deterministic under a nondeterministic
 schedule. Sort the output lines where only the order can vary. Go's channels, `select`, close and
-backpressure map almost 1:1 to `Channel[T]` and `wait:`. Use this oracle only in that range: Go has
+backpressure map almost 1:1 to `Channel[T]` and `wait`. Use this oracle only in that range: Go has
 no equivalent for structured nurseries. Nothing in the repo generates or runs Go
 programs today.
 
@@ -84,7 +84,7 @@ signature, `Error.origin` is one, and the std set is `Sized.is_empty` and `Eq.ne
 | `cast[T](val: Any) -> T?` | no consumer: the owner ruled against leaning on `Any`. If it returns, only `cast[Scalar]`, `cast[str]`, a bare container kind and a named struct/enum are sound; a parameterized target needs runtime type tags |
 | `Into` | done (2026-11-06): an instance `into(self) -> T` / `try_into(self) -> T!` per target, picked by `x.into[T]()` (bottom-up inference, so the target is written); no blanket `into` from a `from`; several owners of one conversion pair are allowed (no blanket impl). `Into[T]`/`TryInto[T]` are bounds too: the type lists the target it provides ([`03-semantics-and-conversions.md`](../reference/spec/03-semantics-and-conversions.md)) |
 | `TryFrom` | done (2026-11-05): `try_from(x: S) -> Self!`, the fallible twin of `from`, as a bound `[T: TryFrom[S]]`; a `Self!` `from` cannot meet `From[S]`. `int`/`float` witness `From[bool]` and `TryFrom[str]` ([`03-semantics-and-conversions.md`](../reference/spec/03-semantics-and-conversions.md)) |
-| multi-source `From` | done (2026-11-05): one static `from` overload per source type, picked by the argument's type ([`03-semantics-and-conversions.md`](../reference/spec/03-semantics-and-conversions.md)); since 2026-11-06 any parameterized protocol the declaring module sees keys overloads ([`07-protocols.md`](../reference/syntax/07-protocols.md#a-parameterized-protocol-keys-overloads)); free overloading of plain methods stays banned |
+| multi-source `From` | done (2026-11-05): one static `from` overload per source type, picked by the argument's type ([`03-semantics-and-conversions.md`](../reference/spec/03-semantics-and-conversions.md)); since 2026-11-06 any parameterized protocol the declaring module sees keys overloads ([`08-protocol-hooks.md`](../reference/syntax/08-protocol-hooks.md#a-parameterized-protocol-keys-overloads)); free overloading of plain methods stays banned |
 
 ---
 
@@ -97,7 +97,7 @@ reference docs.
 **Open:**
 
 1. **Table-driven subtests** (Go `t.Run`, Rust `rstest`, pytest `parametrize`). Today a
-   `for case in cases:` loop in a `test fn` stops at the first bad case with no per-case verdict.
+   `for case in cases` loop in a `test fn` stops at the first bad case with no per-case verdict.
    Design open: a `subtest "name":` block, or a `cases`-driven helper.
 2. **skip / xfail** (Go `t.Skip`, pytest `skip`/`xfail`). Needs a skip signal that the runner counts
    separately (`S skipped`).

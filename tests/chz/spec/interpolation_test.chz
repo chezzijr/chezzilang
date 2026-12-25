@@ -34,7 +34,7 @@ test fn three_nesting_levels_still_render() {
     # `desugar` re-enters its own expression walk on each parsed fragment, which is what makes
     # `parser::MAX_AST_DEPTH` a GLOBAL bound (W7-50: before that, each level bought a fresh budget
     # and three deep levels SIGABRTed `chezzi run`). Shallow here on purpose — the depth REFUSAL is
-    # a compile-time resolve error, which `recover:` cannot catch, so it is pinned in Rust by
+    # a compile-time resolve error, which `recover` cannot catch, so it is pinned in Rust by
     # `check_errors_json::composed_interp_depth_is_bounded_globally`. What this pins is that the
     # walk that now carries the counter still renders every level. A nested literal may reuse the
     # enclosing quote, so no level needs an escape.

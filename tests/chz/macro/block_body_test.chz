@@ -1,6 +1,6 @@
 # T32 / coverage 9.1: a generated member body may be a statement list, not just one expression.
 #
-# `@generated_by(derive_block)` returns an indented `@quote:` whose body is two statements: a local
+# `@generated_by(derive_block)` returns an `@quote { … }` whose body is two statements: a local
 # built from a spliced `Map` expression, then a result. `dump` ends with a bare expression (the
 # trailing `Plain` becomes the return because the member has a return type) and `dump_ret` spells
 # the `return` explicitly. Both are ordinary checker-visible methods after the splice.

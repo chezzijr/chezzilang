@@ -9,7 +9,7 @@
 # Three rows from that table CANNOT be pinned here and are skipped with a comment below instead of a
 # `test fn`:
 #   * `ffi.load_*`/`ffi.free` on a bad pointer — a SIGSEGV, not a recoverable Chezzi fault. There is
-#     nothing for `recover:` to catch, and a test that triggered it would kill the runner.
+#     nothing for `recover` to catch, and a test that triggered it would kill the runner.
 #   * `crypto.token_hex`/`crypto.secure_bytes`/`uuid.v4` entropy-unavailable — there is no way to force
 #     `getrandom`/`/dev/urandom` to fail from user code in this environment (an OS-level condition).
 #   * `io.read_all()` on non-UTF-8 stdin — the `chezzi test` harness has no per-test stdin-feeding

@@ -18,10 +18,10 @@
 //! | `sleep` | `time.sleep_ms(3000)` | no |
 //! | `recv` | `never.recv()` | no |
 //! | `send` | `never.send(1)` on an unbuffered channel | no |
-//! | `wait` | `wait:` on two silent channels | no |
+//! | `wait` | `wait` on two silent channels | no |
 //! | `guard` | `s.update(..)` while `holder` holds `s` | no |
 //! | `exec_join` | `shutdown()` of an Executor whose job waits in `recv()` | no |
-//! | `nursery_join` | the join of a `parallel:` whose task waits in `recv()` | no |
+//! | `nursery_join` | the join of a `parallel` whose task waits in `recv()` | no |
 //! | `d_recv`, `d_send`, `d_wait`, `d_sleep`, `d_guard`, `d_exec_join`, `d_nursery_join` | the same wait in a `hash` hook | yes |
 //! | `d_socket` | `peer.read(1)` in a `hash` hook, the peer sends nothing | yes |
 //!
@@ -29,9 +29,9 @@
 //!
 //! | source | the waiter runs | the cancel |
 //! |---|---|---|
-//! | `fault` | a `parallel:` task under `recover:` | a sibling's `panic("boom")` |
-//! | `exit` | a `parallel:` task | a sibling's `os.exit(3)` |
-//! | `timeout` | a `parallel:` task of a test fn | `chezzi test --timeout=200` |
+//! | `fault` | a `parallel` task under `recover` | a sibling's `panic("boom")` |
+//! | `exit` | a `parallel` task | a sibling's `os.exit(3)` |
+//! | `timeout` | a `parallel` task of a test fn | `chezzi test --timeout=200` |
 //! | `job_exit` | an Executor job (a daemon) | main's `os.exit(3)` |
 //! | `main_heap` | an Executor job of a test fn | the test fn's own allocation passes `--max-heap=8000000` |
 //!
@@ -560,7 +560,7 @@ main()
 
 /// The ends a task's `finish` must still wake for, one program each: a fiber-owned nested nursery
 /// whose last child requeues the join-parked owner (TICKET-103), an `Executor.new(1)` whose job end
-/// starts the next held job, a nested `parallel:` in `main`, and a `parallel:` inside a native
+/// starts the next held job, a nested `parallel` in `main`, and a `parallel` inside a native
 /// callback, whose owner joins inline on its thread (`join_nursery`: a fiber that cannot park).
 /// Each must print its golden at every worker count, with no hang.
 #[test]

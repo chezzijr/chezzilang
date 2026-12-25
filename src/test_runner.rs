@@ -2,7 +2,7 @@
 //!
 //! Discovers `*_test.chz` files, compiles each as its own entry graph, and invokes every `test fn`
 //! (free tests + suite methods) on a reusable VM. The runner is Rust-side by necessity: a Chezzi
-//! `recover:` only hands back the fault *message*, not its `span`, so only Rust catching the
+//! `recover` only hands back the fault *message*, not its `span`, so only Rust catching the
 //! `RuntimeError` directly gets the `.span` (hence `file:line`) the headline feature needs.
 //!
 //! This orchestration's output is Rust-formatted `PASS/FAIL`, not Chezzi program stdout, so no

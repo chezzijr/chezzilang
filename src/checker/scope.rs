@@ -758,7 +758,7 @@ impl Checker {
         self.none_slot_from(first)
     }
     /// [`Checker::none_sibling_slot`] for a site whose branches bring their own binders (a `match`
-    /// arm's pattern, a `recover:` tail branch's statements): called inside each branch, after its
+    /// arm's pattern, a `recover` tail branch's statements): called inside each branch, after its
     /// binders are in scope. The first branch that is not `None` decides `slot`.
     pub(super) fn branch_slot(
         &mut self,

@@ -271,7 +271,7 @@ impl Vm {
     /// of [`Vm::demote_recv_block`]: account `running → a registered waiter`, register EVERY arm,
     /// then loop.
     ///
-    /// TICKET-185 — the `wait:`'s offers (send arms) and slots (rendezvous recv arms) are published
+    /// TICKET-185 — the `wait`'s offers (send arms) and slots (rendezvous recv arms) are published
     /// under `p` before this is called, so a send arm blocks here like a recv arm (Go blocks it
     /// too). Ready == `p` settled, a recv arm has a value to take (a buffered value or another
     /// party's live offer), a `trip()` latch or a close (D2: the re-poll takes a closed arm), or the
@@ -307,7 +307,7 @@ impl Vm {
             let refs: Vec<&Arc<ChannelCore>> = arms.iter().map(|(c, _)| c).collect();
             self.gated_register(&refs, &wake)
         };
-        // A timed `wait:` returns at its deadline whatever anyone does: the table accounts it
+        // A timed `wait` returns at its deadline whatever anyone does: the table accounts it
         // `inflight`, an untimed one a waiter on its arms (`block::wait_steps`).
         let has_send = arms.iter().any(|(_, is_send)| *is_send);
         let spec = WaitSpec::Wait {

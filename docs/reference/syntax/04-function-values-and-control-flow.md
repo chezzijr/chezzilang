@@ -291,7 +291,7 @@ A range is a value of type `Range` (the struct of `std/prelude.chz`, in scope in
 - The raw constructor `Range(a, b, step = 1, inclusive = false)` still builds a range, and is the
   escape hatch when a value is not a literal. A bound is `int?`: `Range(?a)` is `a..` and `Range()`
   is `..` (a plain `a` at the `int?` slot is rejected, like everywhere else).
-- `for i in 5..:` runs until a `break` (at the top of `int` it faults with `integer overflow in Add`).
+- `for i in 5..` runs until a `break` (at the top of `int` it faults with `integer overflow in Add`).
   `3 in 5..` and `xs[5..]` work. `List.from_iter(5..)` runs until memory ends.
 - A range with no start (`..5`, `..`) cannot be iterated: `a range with no start cannot be iterated`,
   a run-time fault of `Range.iter` for a literal and a value alike. `(..5).len()` faults the same way
@@ -438,7 +438,7 @@ match g.next() {            # 0
 
 - A generator can be a struct method (`fn m(self)`). A generator value is an `Iterator[T]`: drive it by
   `for`, pass it to an `[S: Iterator[T], T]` bound, or call `.next()` (`v` per yield, then `None`).
-- A bare `return` stops a generator early. `defer`/`spawn`/`parallel:`/`wait:` are not allowed inside one
+- A bare `return` stops a generator early. `defer`/`spawn`/`parallel`/`wait` are not allowed inside one
   (`'defer' is not allowed inside a generator body: a suspended generator does not manage frame defers`).
 - A generator body runs on its caller's frame stack (since 2026-11-07): a channel wait inside it
   parks the task that drives it, as any call does, and a `main` that waits there with no sender
@@ -454,45 +454,33 @@ match g.next() {            # 0
   [`examples/generators_inferred.chz`](../../../examples/generators_inferred.chz),
   [`examples/generators_basic.chz`](../../../examples/generators_basic.chz).
 
-### The `pass` keyword
+### The empty body: `{}`
 
-`pass` is a reserved keyword with two roles.
-
-**(1) A no-op statement.** `pass` is valid anywhere a statement is (a fn/method body, an `if`/`else`
-branch, a `for`/`while` body, a statement `match` arm, a concurrency block) and is the idiomatic empty
-body. A function whose body is a lone `pass` returns `None`, like a lone `return`:
+`{}` is an empty body, for every construct that takes a block. A function with an empty body returns
+`None`, like a lone `return`:
 
 ```chezzi
-fn todo() {  # empty body; returns None (same as `return`)
-}
-
-for x in xs {  # a deliberately-empty loop body
-}
+fn todo() {}            # returns None (same as `return`)
+for x in xs {}          # a deliberately empty loop body
+noop := fn() {}         # the no-op closure
 ```
 
-`pass` is a statement, so it is not valid in an expression-position `match` arm. The exception is a
-closure body after `:` (`fn(): pass`), the no-op closure.
+An arm of a `match` that is used as a value needs a value, so `{}` is an error there.
 
-**(2) An empty-body marker for `protocol` and `struct`.** These bodies hold declarations, so a sole
-`pass` line means "empty body":
+An empty `protocol` or `struct` declares no members:
 
 ```chezzi
-protocol Top {          # zero methods → an accept-all top type (like `Any`)
-}
-
-struct Unit {           # zero fields → `Unit()` takes no args
-}
+protocol Top {}         # zero methods: a marker
+struct Unit {}          # zero fields: `Unit()` takes no args
 ```
 
 - Conformance is nominal, so a user empty protocol is a MARKER: a type satisfies `Top` only when its
-  declaration lists it (`struct S(Top):`). The reserved `Any` (§5) is the one accept-all top type:
+  declaration lists it (`struct S(Top)`). The reserved `Any` (§5) is the one accept-all top type:
   `fn f(x: Any)` accepts an `int`, a `str`, a struct; `xs: List[Any] = [1, "a", true]` checks.
 - An empty struct: `Unit()` constructs it, prints as `Unit()`, and two `Unit()` are equal. It is no
   key on its own: a `Set` element or `Map` key needs `hash` and `eq`. It still heap-allocates.
-- `pass` must be the only line of such a body; mixed with a field/method or repeated it is a parse error.
-- An empty enum is not supported: an enum body with no variant (`pass`, methods only, `test` blocks only) is rejected at the enum name.
-
-`pass` cannot be a name (variable, parameter, field, function, type, module alias): `pass := 5` is an error.
+- An empty enum is not supported: an enum body with no variant (`{}`, methods only, `test` blocks only) is rejected at the enum name.
+- There is no `pass` statement: `pass` is an ordinary name.
 
 ## 6b. Indexing & slicing
 

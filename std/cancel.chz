@@ -14,7 +14,7 @@
 # a `trip()`-able `Channel[bool]` for manual cancel). See docs/reference/concurrency/ §6e.
 #
 # Cooperative contract: a token SIGNALS cancellation; it cannot forcibly interrupt. A CPU loop must
-# poll `cancelled()`; an IO loop must `wait:` on `done()`. A self-polling timeout loop stops on time;
+# poll `cancelled()`; an IO loop must `wait` on `done()`. A self-polling timeout loop stops on time;
 # a manual cancel of a non-polling pure-CPU sibling is preempted only because the M:N engine runs the
 # sibling on a real OS thread.
 #
@@ -31,7 +31,7 @@
 # duplicate of the downward cascade, it is its SAFETY NET: the cascade pops children out of `kids`
 # (`try_recv` REMOVES them), so a cancelling task torn down mid-cascade takes the already-popped
 # subtree with it and those descendants would never learn — permanently, a second `cancel()` cannot
-# recover them. Measured: a 500-deep chain, `parallel:` with one task calling `root.cancel()` and a
+# recover them. Measured: a 500-deep chain, `parallel` with one task calling `root.cancel()` and a
 # sibling faulting, `leaf.cancelled()` was **false** 3/3 without the link and **true** 3/3 with it.
 # (Go is NOT immune by having the same shape — Go has no way to abandon a goroutine mid-function, so
 # `cancelCtx.cancel`'s drain always completes. Chezzi's nursery teardown does abandon tasks, so the
@@ -125,7 +125,7 @@ struct Token {
     }
 
     # Manual cancel, callable anytime, from any task (the handle is shared). Idempotent. Trips the
-    # done() channel so a sibling parked in `wait:` wakes, then cascades DOWN: drain this token's
+    # done() channel so a sibling parked in `wait` wakes, then cascades DOWN: drain this token's
     # immediate children, mark each, and recurse into theirs, so every transitive descendant is
     # reached. An explicit work-list, not recursion — a 12 000-deep tree would blow the call stack.
     # SELF is the work-list's first pop, so `_mark()` runs on it BEFORE `self.kids` is drained —
@@ -155,7 +155,7 @@ struct Token {
         }
     }
 
-    # A channel that becomes ready (recv -> true) when this token is done. Use in a `wait:` arm.
+    # A channel that becomes ready (recv -> true) when this token is done. Use in a `wait` arm.
     # Same handle every call, so re-polling in a loop is stable and a later cancel() reaches a waiter.
     fn done(self) -> Channel[bool] {
         return self.dl

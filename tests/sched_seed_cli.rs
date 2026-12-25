@@ -86,12 +86,12 @@ fn a_passing_run_under_sched_seed_changes_no_output() {
 ///
 /// One fixture per wait site that holds 80 of 80 on an oversubscribed box (40 CPU hogs on 28
 /// cores, debug and release): a fiber-owned nested fan-out, a flat fan-out, a body `recv` on a
-/// rendezvous and on a bounded channel, a body `wait:`, and a `send` inside a native callback. This
+/// rendezvous and on a bounded channel, a body `wait`, and a `send` inside a native callback. This
 /// test goes red when a gated thread picks or draws from the seeded RNG without the runner permit,
 /// when an in-place channel wait stops listing its slot (`Vm::gated_register`), or when a channel
 /// wake bypasses `ChannelCore::wake_all`. `docs/contributing/gaps.md` **W15-10** lists the waits that are NOT
 /// byte-for-byte yet; their fixtures are in `tests/sched_seed/open/`, which no test reads. A `recv`
-/// and a `wait:` inside a native callback are there since TICKET-206: 80 of 80 on an idle box, a
+/// and a `wait` inside a native callback are there since TICKET-206: 80 of 80 on an idle box, a
 /// measured rate under 40 hogs. Both Executor fixtures (`executor_join.chz`,
 /// `executor_interleave.chz`) stay in `open/` with a measured rate after TICKET-208 and TICKET-213
 /// (join 72 of 80, job start one differing run in 480, under 40 hogs). The nursery join and the
@@ -209,7 +209,7 @@ const SMOKE_SEEDS: std::ops::RangeInclusive<u64> = 1..=64;
 
 /// The two-leaf nested-nursery deadlock always faults at `CHEZZI_THREADS=1`, for every smoke
 /// seed. This asserts a FAULT, not an output order, so the `docs/contributing/gaps.md` W15-10 residual replay
-/// races do not affect it (there is no top-level `parallel:` racing a drainer here -- the whole
+/// races do not affect it (there is no top-level `parallel` racing a drainer here -- the whole
 /// program is one fiber tree under the eager nursery). Used by step 4 to prove the gate goes red on
 /// a reverted fix: the mutant must hang instead of faulting, so the seed's assertion catches it.
 #[test]

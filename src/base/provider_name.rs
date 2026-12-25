@@ -68,7 +68,7 @@ pub fn method_owner(host: &str, method: &str, nth: usize) -> String {
 /// [`display_fn_name`] cuts the name at it.
 pub const OVERLOAD_SEP: char = '$';
 
-/// What stands between a name that an `@quote:` binds and the number that hides it (`t$q41`): no
+/// What stands between a name that an `@quote` binds and the number that hides it (`t$q41`): no
 /// source can spell it, so code in a `$` hole never means it.
 const HIDDEN_SEP: &str = "$q";
 

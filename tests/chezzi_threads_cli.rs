@@ -54,7 +54,7 @@ const MAX_CORES_AT_ONE_WORKER: f64 = 1.20;
 #[cfg(unix)]
 const SERIALIZATION_RUNS: usize = 3;
 /// Bound for a shape that must stay two-wide (not one-wide) at `CHEZZI_THREADS=2` and at the
-/// default (all-cores) count: a top-level `parallel:` body burning CPU alongside one spawned
+/// default (all-cores) count: a top-level `parallel` body burning CPU alongside one spawned
 /// sibling. This pins ONLY that shape — it does NOT claim the N-runner contract holds at T>=2 in
 /// general. `docs/contributing/gaps.md` W15-9 is the open counter-example: a body that blocks once then burns
 /// runs n+1 runners once T>=2 helpers are involved.
@@ -203,7 +203,7 @@ fn chezzi_test_cli_honors_chezzi_threads_via_the_worker_count() {
 /// W8-8 — `--threads=1` (via `CHEZZI_THREADS=1`) must run exactly ONE CPU runner, not two. Before the
 /// fix the inline joiner ran a fiber loop ALONGSIDE the unconditional `chezzi-eager` drainer thread
 /// even at a budget of 1, so an 8x CPU workload only ran ~4.4x slower than a 1x workload (two runners
-/// splitting the work) instead of ~8x. Program B runs eight copies of `burn(75000)` in one `parallel:`
+/// splitting the work) instead of ~8x. Program B runs eight copies of `burn(75000)` in one `parallel`
 /// nursery under `CHEZZI_THREADS=1`; each run measures child CPU time (`user + sys` via `wait4`
 /// rusage) against child wall time, asserting `cpu <= wall * MAX_CORES_AT_ONE_WORKER` — a single
 /// `--threads=1` runner cannot exceed 1.00 cores, so a healthy binary can never trip this, while a
@@ -263,7 +263,7 @@ fn threads_one_serializes_cpu_bound_parallel_tasks() {
 }
 
 /// W15-2 (TICKET-168) — `threads_one_serializes_cpu_bound_parallel_tasks` above puts ALL the CPU
-/// work inside spawned tasks, so it never exercises the shape where the top-level `parallel:` BODY
+/// work inside spawned tasks, so it never exercises the shape where the top-level `parallel` BODY
 /// itself burns CPU on the main thread while a spawned sibling burns CPU on the `chezzi-eager`
 /// drainer. `activate_eager_nursery` (`src/vm/sched.rs`) started that drainer unconditionally;
 /// nothing gated the two against each other at a budget of 1. Measured on the debug binary:
@@ -866,8 +866,8 @@ fn threads_one_serializes_cpu_bound_callback_tasks() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// T1-fix — the same W8-8 defect on the NESTED eager-nursery arm: `fn work(): parallel: ...`
-/// **called (not spawned)** from a top-level `parallel:` body, so `work()`'s `parallel:` runs
+/// T1-fix — the same W8-8 defect on the NESTED eager-nursery arm: `fn work(): parallel ...`
+/// **called (not spawned)** from a top-level `parallel` body, so `work()`'s `parallel` runs
 /// synchronously on `main` while the outer scope's body is still open — `activate_eager_nursery`'s
 /// `self.mn.is_none() && an outer eager scope is open` branch (`src/vm/sched.rs:764`), which
 /// returned `EagerScope { drainer: None, .. }` and relied entirely on the OUTER scope's
@@ -940,7 +940,7 @@ fn threads_one_serializes_nested_eager_parallel_tasks() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// W8-8 residual (TICKET-118, W13-7) — a CPU-bound nursery INSIDE an `Executor` job's `parallel:`
+/// W8-8 residual (TICKET-118, W13-7) — a CPU-bound nursery INSIDE an `Executor` job's `parallel`
 /// must not gain a second runner at `--threads=1`: the job's nursery and the queued sibling `burn`
 /// job share the run's one worker. The bug this pins was a joiner handing its pool slot to a
 /// replacement thread that ran the sibling job beside the nursery (the pool and its joiner yield
@@ -1034,7 +1034,7 @@ fn cancel_c5_gate_at_eight_workers() {
     );
 }
 
-/// TICKET-073(a) — a `parallel:` reached from inside another `parallel:` **body** (called, not
+/// TICKET-073(a) — a `parallel` reached from inside another `parallel` **body** (called, not
 /// spawned — same shape as `threads_one_serializes_nested_eager_parallel_tasks` above) must SCALE
 /// with `--threads` the way the identical call does at top level. `activate_eager_nursery`'s nested
 /// arm (`src/vm/sched.rs`, `self.mn.is_none() && an outer eager scope is open`) returned
@@ -1111,7 +1111,7 @@ fn threads_eight_scales_nested_eager_parallel_tasks_in_body() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// TICKET-073(b) — a `parallel:` nested inside a SPAWNED task (not called from a body) must keep
+/// TICKET-073(b) — a `parallel` nested inside a SPAWNED task (not called from a body) must keep
 /// live OS threads bounded at `N + (joining threads)` (a nursery adds no thread), at every
 /// `--threads` setting, not just `=1`. A spawned task runs on a worker shell whose `self.mn` is
 /// already `Some`, so the old `activate_eager_nursery` took the general (non-shared) path and built
@@ -1435,7 +1435,7 @@ fn nested_deadlock_controls_hold_at_every_worker_count() {
 }
 
 /// TICKET-125 step 1 / TICKET-135 (D1): a recoverer that would feed a cousin after its own inner
-/// deadlock recovers now aborts instead: `recover:` is transparent to the verdict.
+/// deadlock recovers now aborts instead: `recover` is transparent to the verdict.
 #[test]
 fn cousin_fed_is_fatal_at_every_worker_count() {
     assert_at_every_worker_count(
@@ -1885,7 +1885,7 @@ main()
 
 /// exec_join (TICKET-125, filed by TICKET-112): an Executor job whose OUTERMOST nursery's only undone
 /// fiber is an owner blocked at a nested join (the nested `spawn` has no statement after its own
-/// `parallel:`, so it waits at ITS join rather than on a channel op). Must complete and exit 0; hangs
+/// `parallel`, so it waits at ITS join rather than on a channel op). Must complete and exit 0; hangs
 /// instead at `CHEZZI_THREADS=2`/default.
 const EXECUTOR_JOB_OWNER_BLOCKED_AT_NESTED_JOIN: &str =
     "import Executor from std.concurrency.executor
@@ -2010,7 +2010,7 @@ fn w13_6_two_recoverers_fan_in_is_fatal_at_thread_two() {
 }
 
 /// W13-6 (TICKET-131) / TICKET-135 (D1): the same fan-in aborts at every worker count, five runs each.
-/// This also covers a `recover:` INSIDE a spawned task: the marker survives the task-slot crossing.
+/// This also covers a `recover` INSIDE a spawned task: the marker survives the task-slot crossing.
 #[test]
 fn w13_6_two_recoverers_fan_in_is_fatal_at_every_worker_count() {
     assert_at_every_worker_count(
@@ -2174,11 +2174,11 @@ fn exec_join_owner_blocked_at_nested_join_is_fatal_at_thread_two() {
     );
 }
 
-/// TICKET-125 step 16 — builds one edge-table cell: `depth` nested `parallel:`/`spawn:` levels ending
+/// TICKET-125 step 16 — builds one edge-table cell: `depth` nested `parallel`/`spawn` levels ending
 /// in an innermost `spawn: never.recv()`. `channel_owner` additionally runs `never.recv()` in the
-/// DEEPEST nursery's BODY (right after its own `spawn:`, still inside that same `parallel:` block) —
+/// DEEPEST nursery's BODY (right after its own `spawn`, still inside that same `parallel` block) —
 /// `b2d.chz`'s shape; when `false` every body is empty (a pure join-blocked owner chain). `recovered`
-/// wraps the whole nested structure in `r := recover:` and prints `err`/`ok` then `done`.
+/// wraps the whole nested structure in `r := recover` and prints `err`/`ok` then `done`.
 fn edge_table_cell(depth: usize, channel_owner: bool, recovered: bool) -> String {
     fn nested(level: usize, depth: usize, indent: usize, channel_owner: bool) -> String {
         let pad = |n: usize| " ".repeat(n);
@@ -2213,7 +2213,7 @@ fn edge_table_cell(depth: usize, channel_owner: bool, recovered: bool) -> String
 
 /// TICKET-125 step 16 — the full owner (join/channel) × depth (1..4) × recovered (no/yes) edge table:
 /// every non-recovered cell must fault `deadlock` at every worker count, and every recovered cell
-/// must fault `deadlock` too (TICKET-135, D1: `recover:` is transparent to the verdict).
+/// must fault `deadlock` too (TICKET-135, D1: `recover` is transparent to the verdict).
 #[test]
 fn nested_verdict_edge_table_matches_go_at_every_worker_count() {
     for &channel_owner in &[false, true] {
@@ -2233,7 +2233,7 @@ fn nested_verdict_edge_table_matches_go_at_every_worker_count() {
                             faulted_deadlock(out)
                                 && !String::from_utf8_lossy(&out.stdout).contains("err")
                         },
-                        "a fatal `deadlock` through `recover:`",
+                        "a fatal `deadlock` through `recover`",
                     );
                 } else {
                     assert_at_every_worker_count(
@@ -2249,7 +2249,7 @@ fn nested_verdict_edge_table_matches_go_at_every_worker_count() {
 }
 
 /// TICKET-132 (`nat_anc.chz`, `docs/contributing/gaps.md` W13-6 residual): `leaf`'s inline `native_reentry > 0`
-/// join loop pops its own ancestor `outer` off the global queue, then `outer`'s escaped `parallel:`
+/// join loop pops its own ancestor `outer` off the global queue, then `outer`'s escaped `parallel`
 /// aborts its nursery INLINE on a family holding `inner` beneath it (measured via `nat_noesc.chz`,
 /// `outer`'s escape removed: the map join alone never hangs, 36/36 `done`). At `CHEZZI_THREADS=1`
 /// there is only one worker, so this cycle always forms: 12/12 runs hang past a 15 s deadline
@@ -2318,7 +2318,7 @@ fn nat_anc_nursery_join_under_native_reentry_hangs_at_thread_one() {
 }
 
 /// TICKET-132 (`esc_anc.chz`, `docs/contributing/gaps.md` W13-6 residual): a body that escapes its nursery (a
-/// `return` out of a nested `parallel:`) runs `abort_fiber_owned_nursery`, which also runs the
+/// `return` out of a nested `parallel`) runs `abort_fiber_owned_nursery`, which also runs the
 /// scheduler loop INLINE on the owner's own OS worker. Same cycle as `nat_anc.chz`: 12/12 runs hang
 /// past a 15 s deadline at `CHEZZI_THREADS=1` (measured 2026-09-17).
 const ESC_ANC: &str = "fn burn(n: int) -> int {
@@ -2442,8 +2442,8 @@ fn esc_brk_break_out_of_a_nursery_parks_at_thread_one() {
     );
 }
 
-/// TICKET-132 (`esc_impl.chz`): an escape through an outer `parallel:` (its `spawn:` plus a nested
-/// `parallel:` escaped by `return`) aborts it INLINE, same cycle as `esc_anc.chz`. 3/3 runs hung past
+/// TICKET-132 (`esc_impl.chz`): an escape through an outer `parallel` (its `spawn` plus a nested
+/// `parallel` escaped by `return`) aborts it INLINE, same cycle as `esc_anc.chz`. 3/3 runs hung past
 /// a 15 s deadline at `CHEZZI_THREADS=1` (measured 2026-09-17, on the implicit-join shape).
 const ESC_IMPL: &str = "fn burn(n: int) -> int {
     x := 0
@@ -2495,7 +2495,7 @@ fn esc_impl_escape_through_an_outer_parallel_parks_at_thread_one() {
     let _ = std::fs::remove_dir_all(&dir);
     let out = out.expect(
         "esc_impl.chz hung past its 15 s deadline at CHEZZI_THREADS=1 (TICKET-132): an escape through \
-         an outer `parallel:` aborts it INLINE",
+         an outer `parallel` aborts it INLINE",
     );
     assert!(
         out.status.success() && String::from_utf8_lossy(&out.stdout).contains("done"),

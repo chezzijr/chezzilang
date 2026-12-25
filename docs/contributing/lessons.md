@@ -11,8 +11,8 @@ Live bug rows are in [`gaps.md`](gaps.md); the hunt strategy is in [`bug-discove
 
 | surface | ancestor | examples |
 |---|---|---|
-| syntax, scripting feel, `Executor` ergonomics | Python | indentation, interpolation, slicing, truthiness |
-| interfaces + concurrency | Go | nominal `protocol`s (list to conform), `spawn`/`parallel:` nursery, `Channel`, cancellation points, `defer` |
+| syntax, scripting feel, `Executor` ergonomics | Python | interpolation, slicing, comprehensions, truthiness. Not the blocks: `{ }` is Go's and Rust's (owner, 2026-12-24) |
+| interfaces + concurrency | Go | nominal `protocol`s (list to conform), `spawn`/`parallel` nursery, `Channel`, cancellation points, `defer` |
 | types, errors, control flow | Rust | `enum` + exhaustive `match`, `T!E`/`T?` + `?`, `panic`/`recover` |
 
 - **Correctness is judged against the ancestor's measured output.** Write the Go, Python or Rust
@@ -281,7 +281,7 @@ check-OK-then-broken program, and a JIT would trust the static type.
 
 - **Testing is hybrid: Chezzi first** (`tests/chz/`, run at two worker counts). Use Rust
   `#[cfg(test)]` only for what `assert` cannot express. Fault paths are testable in Chezzi via
-  `recover:`.
+  `recover`.
 - **Order assertions: exact when causally forced, multiset when concurrent, never blanket-sorted.** An
   in-process capture splices task output in spawn-slot order; the CLI streams line-atomically. CPU
   contention looks like flakiness: check `uptime` and `pgrep cargo` first, and do not relax an

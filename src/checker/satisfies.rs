@@ -1030,6 +1030,6 @@ fn missing_list_text(ty: &Ty, key: &str, want: &str, is_enum: bool) -> String {
     let kw = if is_enum { "enum" } else { "struct" };
     format!(
         "type {ty} does not satisfy {proto} \
-         ({name} does not list {proto}; add it: `{kw} {name}({proto}):`)"
+         ({name} does not list {proto}; add it: `{kw} {name}({proto})`)"
     )
 }

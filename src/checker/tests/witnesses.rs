@@ -45,7 +45,7 @@ fn witness_static_call_accepted_shapes_ok() {
     entry_ok(&format!(
         "{dflt}struct Other(Default) {{\n    m: int\n    fn default() -> Other {{\n        return Other(7)\n    }}\n}}\nfn two[T: Default, U: Default](a: T, b: U) -> T {{\n    y := U.default()\n    return T.default()\n}}\nfn main() {{\n    print(two(Counter(1), Other(2)).n)\n}}\nmain()\n"
     ));
-    // The CALL SITE (not the witness call) inside a closure / `spawn:` / `defer:`: `T` is concrete
+    // The CALL SITE (not the witness call) inside a closure / `spawn` / `defer`: `T` is concrete
     // there, so the witness is just a constant pushed at that site — nothing has to be captured.
     entry_ok(&format!(
         "{dflt}fn main() {{\n    c := Counter(9)\n    f := fn(): reset(c).n\n    print(f())\n}}\nmain()\n"
@@ -244,9 +244,9 @@ fn witness_unreachable_names_the_declarer_of_the_type_param() {
 }
 
 /// M24 Task 4 — the `$w:T` binding REACHES a nested body: `with_witness_captures` appends it to the
-/// capture entries of every closure, nested `fn`, `spawn:` block and `defer:` block, so `T.static()`
+/// capture entries of every closure, nested `fn`, `spawn` block and `defer` block, so `T.static()`
 /// inside one lowers to the same `CallStaticDyn`. The witness is an immutable `str`, so
-/// an escaping closure and a `spawn:` block both stay correct. The RUNNING half (that the value
+/// an escaping closure and a `spawn` block both stay correct. The RUNNING half (that the value
 /// captured is the right type) is `tests/chz/spec/static_witness_test.chz`.
 #[test]
 fn witness_static_call_inside_a_nested_body_ok() {
@@ -255,11 +255,11 @@ fn witness_static_call_inside_a_nested_body_ok() {
     entry_ok(&format!(
         "{head}fn build[T: Default](x: T) -> fn() -> T {{\n    return fn(): T.default()\n}}\nfn main() {{\n    print(build(Counter(1))().n)\n}}\nmain()\n"
     ));
-    // a `spawn:` block (the task shares the parent's `str`)
+    // a `spawn` block (the task shares the parent's `str`)
     entry_ok(&format!(
         "{head}fn go[T: Default](x: T) -> int {{\n    parallel {{\n        spawn {{\n            y := T.default()\n        }}\n    }}\n    return 1\n}}\nfn main() {{\n    print(go(Counter(1)))\n}}\nmain()\n"
     ));
-    // a `defer:` block (its own child proto)
+    // a `defer` block (its own child proto)
     entry_ok(&format!(
         "{head}fn go[T: Default](x: T) -> int {{\n    defer {{\n        y := T.default()\n    }}\n    return 1\n}}\nfn main() {{\n    print(go(Counter(1)))\n}}\nmain()\n"
     ));
@@ -699,7 +699,7 @@ fn witness_forwarding_accepted_shapes_ok() {
 
 /// The permit predicate is `witness_scope`: the caller's witness for `U` must be reachable at the
 /// call. Task 4 — that now includes every NESTED body of the declaring fn (a closure, a
-/// `spawn:`/`defer:` block, a nested `fn`), because the compiler appends the `$w:U` capture entry
+/// `spawn`/`defer` block, a nested `fn`), because the compiler appends the `$w:U` capture entry
 /// there; so a forward written inside one lowers, loading the capture instead of the local.
 #[test]
 fn witness_forwarding_from_a_nested_body_ok() {
@@ -707,11 +707,11 @@ fn witness_forwarding_from_a_nested_body_ok() {
     entry_ok(&format!(
         "{FWD_HEAD}fn go[T: Default](x: T) -> fn() -> T {{\n    return fn(): reset(x)\n}}\nfn main() {{\n    print(go(Counter(1))().n)\n}}\nmain()\n"
     ));
-    // a `spawn:` block
+    // a `spawn` block
     entry_ok(&format!(
         "{FWD_HEAD}fn go[T: Default](x: T) -> int {{\n    parallel {{\n        spawn {{\n            y := reset(x)\n        }}\n    }}\n    return 1\n}}\nfn main() {{\n    print(go(Counter(1)))\n}}\nmain()\n"
     ));
-    // a `defer:` block
+    // a `defer` block
     entry_ok(&format!(
         "{FWD_HEAD}fn go[T: Default](x: T) -> int {{\n    defer {{\n        y := reset(x)\n    }}\n    return 1\n}}\nfn main() {{\n    print(go(Counter(1)))\n}}\nmain()\n"
     ));
@@ -1075,7 +1075,7 @@ fn witness_forwarding_still_charges_every_unpinned_shape_rejected() {
     charged(
         "fn mk2[T: Default](n: int) -> T {\n    return T.default()\n}\nfn f[T: Default](x: T) -> T {\n    return mk2[T](1)\n}\n",
     );
-    // a forward from a NESTED body (`defer:` block / closure), which the walk descends into
+    // a forward from a NESTED body (`defer` block / closure), which the walk descends into
     charged(
         "fn f[T: Default](x: T) -> int {\n    defer {\n        y := reset(x)\n        print(y)\n    }\n    return 1\n}\n",
     );

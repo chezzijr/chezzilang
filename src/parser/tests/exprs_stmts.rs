@@ -19,7 +19,7 @@ fn in_expr_parses_as_binary() {
 
 #[test]
 fn for_in_still_parses() {
-    // `in` as an operator must NOT break `for x in xs:` or `for x in 0..3:`.
+    // `in` as an operator must NOT break `for x in xs` or `for x in 0..3`.
     match only("for x in xs {\n    print(x)\n}\n") {
         StmtKind::For { .. } => {}
         other => panic!("expected For, got {other:?}"),
@@ -85,7 +85,7 @@ fn parses_extern_void_return() {
 
 #[test]
 fn extern_colon_block_is_error() {
-    // Blocks use braces; the old `extern "x":` form must not parse.
+    // Blocks use braces; the old `extern "x"` form must not parse.
     parse_err("extern \"libc.so.6\":\n    fn strlen(s: str) -> int\n");
 }
 
@@ -185,7 +185,7 @@ fn yield_in_nested_block_marks_generator() {
 
 #[test]
 fn yield_inside_recover_block_marks_generator() {
-    // A `yield` reachable only through a `recover:` expression block still makes the fn a
+    // A `yield` reachable only through a `recover` expression block still makes the fn a
     // generator (the detection walk descends into recover blocks).
     match only(
         "fn g() -> Iterator[int] {\n    x := recover {\n        yield 1\n        1\n    }\n    print(x)\n}\n",
@@ -251,7 +251,7 @@ fn parses_wait_with_bind_assign_discard_and_else() {
 
 #[test]
 fn parses_wait_bare_send_arm() {
-    // A bare `ch.send(v):` arm (no `:=`/`=`) parses to `Send{chan, value}`: the parser decides
+    // A bare `ch.send(v)` arm (no `:=`/`=`) parses to `Send{chan, value}`: the parser decides
     // the shape.
     let src = "wait {\n    v := ch.recv(): use(v)\n    out.send(7): done()\n}\n";
     match only(src) {
@@ -289,7 +289,7 @@ fn wait_arm_non_recv_rhs_rejected() {
     assert!(
         parse_err("wait {\n    v := f(): g()\n}\n")
             .message
-            .contains("a wait arm must be a recv (`v := ch.recv():`), a send (`ch.send(v):`)")
+            .contains("a wait arm must be a recv (`v := ch.recv()`), a send (`ch.send(v)`)")
     );
 }
 
@@ -1737,7 +1737,7 @@ fn parses_hello_example() {
 
 #[test]
 fn reports_error_with_location() {
-    // `fn :` — missing function name (`fn (` opens a closure literal)
+    // `fn ` — missing function name (`fn (` opens a closure literal)
     let err = parse(lexer::tokenize("fn :\n").unwrap()).unwrap_err();
     assert!(err.message.contains("identifier"), "{}", err.message);
     assert_eq!(err.span.line, 1);

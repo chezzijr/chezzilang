@@ -228,7 +228,7 @@ fn m24_2_a_type_named_like_a_user_module_is_rejected() {
 
 #[test]
 fn m24_2_a_spawn_and_defer_block_without_a_witness_capture_none() {
-    // The other two capture sites (`spawn:` / `defer:` blocks), same rule.
+    // The other two capture sites (`spawn` / `defer` blocks), same rule.
     let src = format!(
         "{W_PRELUDE}fn outer[T: Default](x: int) -> int {{\n    c := T.default()\n    \
          defer {{\n        print(x)\n    }}\n    parallel {{\n        spawn {{\n            print(x + 1)\n        }}\n    }}\n    \
@@ -986,7 +986,7 @@ fn a_generic_host_self_default_resolves_in_its_definer() {
 }
 
 /// **The M:N half, and the one that a `chezzi check` cannot see.** Here the out-of-closure default
-/// is evaluated inside a `spawn` in a `parallel:` nursery, on a worker whose `module_objs` table is
+/// is evaluated inside a `spawn` in a `parallel` nursery, on a worker whose `module_objs` table is
 /// the run's (M3.1). It resolves because the provider's own frame reads its home through
 /// `Op::GetGlobalSlot` on the definer's one module object.
 /// TICKET-187 (supersedes DEC-075): a protocol call binds by the protocol's own parameter list, so
@@ -1185,7 +1185,7 @@ fn a_provider_frame_in_a_trace_is_readable() {
 /// position, not the placeholder `Span::RUNTIME` the outermost builder (since deleted) used at its
 /// nursery deadlock sites. It rendered `line 1, col 1` with no file, unlike an ordinary in-task
 /// fault one line away. One global report (plan 2026-11-17): the headline is task 1's own wait,
-/// here main at its `parallel:` join (3:5), and the sender follows (Go twin: fatal, all asleep).
+/// here main at its `parallel` join (3:5), and the sender follows (Go twin: fatal, all asleep).
 #[test]
 fn nursery_deadlock_headline_has_a_real_position() {
     let dir = std::env::temp_dir().join(format!("chezzi_t048_deadlock_{}", std::process::id()));

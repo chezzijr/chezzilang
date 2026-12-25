@@ -1,6 +1,6 @@
 # examples/echo_server.chz — a tiny TCP echo server on the --parallel netpoller (D6).
 #
-# One `parallel:` runs an acceptor fiber that serves N connections (reading a line and echoing it
+# One `parallel` runs an acceptor fiber that serves N connections (reading a line and echoing it
 # back with an "echo:" prefix) plus N client fibers that each connect, ping, and read the reply.
 # All N+1 fibers multiplex over a core-sized worker pool: a would-block accept/read parks the fiber
 # on the epoll/kqueue netpoller instead of pinning a thread, so #connections >> #workers.

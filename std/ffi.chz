@@ -5,7 +5,7 @@
 # raw memory load/store helpers, buffer allocation and explicit integer/float casts,
 # and the C range constants.
 #
-# `extern "libc":` and `extern "libm":` are portable logical library aliases; every
+# `extern "libc"` and `extern "libm"` are portable logical library aliases; every
 # other extern library name is passed to dlopen as written.
 
 # --- the exported types ---
@@ -45,7 +45,7 @@ native fn is_null(p: ptr) -> bool
 #     `float`, and `bool`/`ptr`/`str` as their own kind. A NULL base is a recoverable runtime error.
 #     A non-null but DANGLING, MISALIGNED, or out-of-bounds `ptr` is NOT: it is a raw C dereference,
 #     so it is a SIGSEGV (or silent memory corruption) like the equivalent `ctypes`/`cgo` call — there
-#     is nothing for `recover:` to catch, unlike the recoverable faults in this module.
+#     is nothing for `recover` to catch, unlike the recoverable faults in this module.
 #     table. `store_*`/`alloc`/`free` below carry the identical hazard.
 
 # read a C int at `p` (a NULL `p` is an error)

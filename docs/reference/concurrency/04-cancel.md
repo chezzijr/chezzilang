@@ -2,7 +2,7 @@
 
 `std.cancel` is a Go-`context`-inspired **cancellation token**, adapted to Chezzi. A `Token` is an
 explicit handle you thread down a call tree (like `Channel`/`Shared`): poll `cancelled()` in
-CPU loops, race `done()` in a `wait:` for IO loops, and `cancel()` it from anywhere. It is written
+CPU loops, race `done()` in a `wait` for IO loops, and `cancel()` it from anywhere. It is written
 entirely in Chezzi (`std/cancel.chz`) over existing primitives, plus the one native `Channel.trip()`
 latch ([§6c'](02-channel.md#6c-channeltrip--the-manual-level-trigger-latch)).
 
@@ -18,7 +18,7 @@ child := c.derive()              # a CHILD token — cancelled when c (or any an
 |--------|---------|-------|
 | `cancelled()` | `bool` | own `flag` (an ancestor cancel is *pushed* into it) OR own deadline passed OR the `parent` chain says so. Polls, never blocks. Cost grows faster than linear in depth (see below). |
 | `reason()` | `str?` | `"cancelled"` (manual or cascaded) \| `"timeout"` (own/inherited deadline) \| `None` (live). NEAREST cause wins (own first, else the ancestor's), and the FIRST cause **latches**: a cascaded cancel beats a later own deadline, while an already-elapsed own deadline stays `"timeout"` even under an explicit `cancel()`. |
-| `done()` | `Channel[bool]` | ready (recv → `true`) when done — for a `wait:` arm. Same handle every call. |
+| `done()` | `Channel[bool]` | ready (recv → `true`) when done — for a `wait` arm. Same handle every call. |
 | `cancel()` | `None` | manual cancel, anytime, any task; idempotent; sets the cancel bit, then wakes `done()` waiters and **cascades down** to every transitive descendant (work-list, not recursion). |
 | `derive()` | `Token` | a child token: cancelled when self (or an ancestor) is; tightest deadline; one-directional. **O(1)** — one send into self's registry. Also `cancel.derive(parent)`. |
 | `deadline_at()` | `float` | absolute monotonic secs, or `0.0` if none. |
@@ -54,7 +54,7 @@ fn serve(tok: Token, io: Channel[str]) -> !RecvError {
 - **`done()` cascades transitively** through that same walk: a `cancel()` at *any* depth above trips a
   grandchild's `done()`, so a task parked in `wait: leaf.done()` wakes on a grandparent cancel.
 - **The link is live across tasks.** A parent flip is observed by an already-derived child, *including
-  a child that a `spawn`/`parallel:` task or a `Channel` receiver holds*, in **both** directions (a task on the
+  a child that a `spawn`/`parallel` task or a `Channel` receiver holds*, in **both** directions (a task on the
   far side of a `spawn` can `derive()` into a registry the canceller drains).
 - **Deadlines.** A child inherits the **tightest** deadline (the soonest absolute deadline of itself
   and its ancestors), copied into its own `deadline` field at derive time, so a timeout needs no
@@ -96,7 +96,7 @@ background canceller task — so a self-polling timeout loop stops on time ident
 preempts a pure-CPU sibling on its OS thread and the cancel lands, but WHERE it lands is a scheduling
 fact, so a *manual* cancel of a non-polling CPU sibling is **timing-dependent** (this is why
 `examples/cancel_cpu.chz` and `examples/parallel_cancel.chz` carry no golden `.expected`); a
-self-polling *timeout* does not. Guidance: **poll `cancelled()` in CPU loops; `wait:` on `done()` in
+self-polling *timeout* does not. Guidance: **poll `cancelled()` in CPU loops; `wait` on `done()` in
 IO loops** — Go's `ctx.Done()` contract. The automatic cancel that structured concurrency issues when
 a sibling faults has the same root: a task cancelled mid-loop emits a different **line set** from run
 to run, because how far it got is a scheduling fact. This is not a bug.
@@ -109,8 +109,8 @@ A cancel (a sibling's fault, an `os.exit`, a scope teardown) is observed only at
 points**, never at every instruction:
 
 - **loop back-edges**;
-- **blocking / park ops** (`recv`, `wait:`, a socket op, a blocking native like `sleep_ms`);
-- **a nursery join** (a `parallel:` dedent, a `chezzi test` daemon reap). A cancelled owner never runs the code after its join —
+- **blocking / park ops** (`recv`, `wait`, a socket op, a blocking native like `sleep_ms`);
+- **a nursery join** (the `}` of a `parallel`, a `chezzi test` daemon reap). A cancelled owner never runs the code after its join —
   the join itself raises the cancel (asyncio never runs code after a cancelled `async with`). The
   join checks the cancel the owner holds from an ENCLOSING scope, never its own nursery's fault, and
   never inside a `defer`.
@@ -118,9 +118,9 @@ points**, never at every instruction:
 Precisions:
 
 - **A blocking op is a cancellation point only when it is about to WAIT.** A send with room, a recv
-  with a value ready, a ready `wait:` arm, an `else`, a `try_*` op, a socket op a pool job
+  with a value ready, a ready `wait` arm, an `else`, a `try_*` op, a socket op a pool job
   refuses (`would block`), and a `Shared.update`/`RwShared.read`/`write` whose guard is free are never
-  cut: the op completes and the task is cut at its next wait or back-edge. At a `recv`/`wait:`, a
+  cut: the op completes and the task is cut at its next wait or back-edge. At a `recv`/`wait`, a
   queued value, a tripped `done()` latch and a fired timer win over a cancel.
 - A task that waited for a guard re-reads the halts before it takes the guard, so a guard freed by a
   cancel, a child fault or `os.exit` that cut its holder is not taken (Go's `os.Exit` runs nothing
@@ -143,12 +143,12 @@ Consequences (Trio-style structured concurrency; Go never preemptively kills a g
   *before* anything can kill it.
 - **A long-running CPU loop is still cancelled promptly** — the loop back-edge is the checkpoint.
 - **A child's fault reaches its owner at every wait.** A nursery owner is cut when its child faults
-  while it is blocked in `peer.read(10)`, `ln.accept()`, `recv`, `sleep_ms` or `wait:` — in `main`,
+  while it is blocked in `peer.read(10)`, `ln.accept()`, `recv`, `sleep_ms` or `wait` — in `main`,
   in a fn body, in a spawned task and in a pool job. An owner parked at an inner join is freed
   too. A blocking host call (offload, stdin) is cut at its return: a value that completes together
   with the fault is dropped. At the two CPU checkpoints (loop back-edge, native-HOF re-entry) the
   owner checks on a 1-in-1024 sample, so a CPU-bound owner may run up to that many further
-  iterations. A `defer` body is never truncated by it, and a `recover:` outside the `parallel:` still
+  iterations. A `defer` body is never truncated by it, and a `recover` outside the `parallel` still
   catches the child's fault.
 - A pool created outside the nursery is not cancelled: its owner is cut at `shutdown()` (by a child's
   fault or a cancel), and its workers are daemons of the scope that created it, so they end at
@@ -159,13 +159,13 @@ native is ENTRY-only:
 
 | wait | checkpoint | a cancel arriving *during* it |
 |---|---|---|
-| `time.sleep_ms(ms)`, `time.timer(ms).recv()`, a `wait:` timer arm | **continuous** | ends the wait at once |
-| `ch.recv()`, `ch.send()` on a full channel, `wait:`, a socket op | continuous | ends the wait at once (a socket op under a host frame: within 5 ms) |
+| `time.sleep_ms(ms)`, `time.timer(ms).recv()`, a `wait` timer arm | **continuous** | ends the wait at once |
+| `ch.recv()`, `ch.send()` on a full channel, `wait`, a socket op | continuous | ends the wait at once (a socket op under a host frame: within 5 ms) |
 | `fs.*`, `request*`, `process*`, `io.*` file I/O | **entry only** | observed after the syscall returns |
 | a `stdin` read, a C call | none while it runs | observed after it returns |
 
 A timer deadline is ours to cut short; a `read(2)` already in the kernel is not. The split holds in a
-`parallel:` nursery, in a pool job and on the top-level `main` thread, so `cancel()` and
+`parallel` nursery, in a pool job and on the top-level `main` thread, so `cancel()` and
 a sibling's fault reach a sleeping task the same way, and the task still unwinds through its
 `defer`s. Killing a subprocess on cancel is an open proposal:
 [`killable-subprocess.md`](../../design/killable-subprocess.md).
@@ -174,9 +174,9 @@ Resource caps, measured:
 
 - **`chezzi test --timeout` reaches every blocking wait** — `sleep_ms` and `timer(ms).recv()`,
   top-level, in a nursery and in a pool job, blocked in place or parked, and inside a callback
-  (`[0].map(f)` whose `f` waits on a `recv`, a `send`, a `wait:`, a `time.sleep_ms` or a
+  (`[0].map(f)` whose `f` waits on a `recv`, a `send`, a `wait`, a `time.sleep_ms` or a
   `time.timer(ms).recv()`). A parked `send` reads it when it wakes, as a parked `recv` does.
-  A `recv`, `send` or `wait:` parked in a `parallel:` task wakes at the deadline even when no other task wakes it.
+  A `recv`, `send` or `wait` parked in a `parallel` task wakes at the deadline even when no other task wakes it.
   A parked timer is armed
   for the *sooner* of its own deadline and the run's. A netpoller op (`accept`/`read`/`write`/
   `connect`) registers with the sooner of the op's own `timeout_ms` and the run deadline: the op's own
@@ -303,18 +303,18 @@ at an `await`, so neither stops a running recursion either. Bound a recursive co
 a task must tear down promptly. A run-wide halt (`os.exit`, a deadlock) does
 stop it, at its next function entry.
 
-**Cancelling a scope cancels its nested scopes — at their CHECKPOINTS.** A `parallel:` entered from a
+**Cancelling a scope cancels its nested scopes — at their CHECKPOINTS.** A `parallel` entered from a
 task that is then cancelled dies with it: its children observe the enclosing cancel at their own
 checkpoints (a spinning grandchild cannot wedge the teardown). A nested nursery keeps its own cancel
 token for its own faults: an inner fault never cancels an *outer sibling*. One limit: a grandchild
-that is already **parked** (`recv`/`wait:`) when the *outer* scope is cancelled is not re-driven, so it
+that is already **parked** (`recv`/`wait`) when the *outer* scope is cancelled is not re-driven, so it
 ends with the run's deadlock **without running its `defer`s** (the deadlock exception below;
 `gaps.md` **N5**). A grandchild that is *running* (or parks *after* the cancel) unwinds normally.
 
 A deadlock is one global check, so a nested nursery has none of its own: tasks stuck inside an
 inner nursery are reported only once every task of the run is blocked, and then every task is
-listed, the owners at their `parallel:` joins included. If a task outside it still runs, the run
-hangs, as in Go. The deadlock is fatal, so no `recover:` returns. The report is the same at every
+listed, the owners at their `parallel` joins included. If a task outside it still runs, the run
+hangs, as in Go. The deadlock is fatal, so no `recover` returns. The report is the same at every
 worker count, `--threads=1` included.
 
 ---
@@ -322,15 +322,15 @@ worker count, `--threads=1` included.
 ### `defer` under cancellation
 
 A cancelled task unwinds through its `defer`s — cancelled while running (back-edge), while parked on a
-`recv`/`wait:`, while parked on a socket, or while parked when a *sibling*'s fault tore the nursery
-down. A cancelled task first cancels and joins every `parallel:` it is inside, so its own children
+`recv`/`wait`, while parked on a socket, or while parked when a *sibling*'s fault tore the nursery
+down. A cancelled task first cancels and joins every `parallel` it is inside, so its own children
 finish before its `defer`s run. `defer` is the language's only cleanup mechanism (no destructors, no
 `with`), so this is the guarantee cleanup rests on.
 
 **`std.os.exit` skips `defer`s.** `os.exit` runs no `defer` in any task, and cuts a `defer` body that
 is running; buffered stdout is flushed (Go `os.Exit`, Python `os._exit`). The task that calls it, its
 siblings and every pool job stop where they are: a `defer` not yet started never starts, in a
-frame's remaining `defer`s and in a fault unwind alike, and no `recover:` catches the unwind. (An
+frame's remaining `defer`s and in a fault unwind alike, and no `recover` catches the unwind. (An
 `os.exit` executed *by* a `defer` is honored — it beats the sibling's fault and sets the process exit
 code.)
 
@@ -343,7 +343,7 @@ where the exit reaches it (`print` is a call); it runs no `defer`.
 **A `defer` is never itself cancelled** (by a cancel; an `os.exit` does cut it). No cancellation point fires *inside* a deferred call. Every registered `defer` of
 a cancelled task runs, in LIFO order (loops, blocking ops and HOF callbacks inside a defer body
 included), whether the task was cancelled at a checkpoint, returned normally, or faulted on its own
-while a sibling had already tripped the scope cancel. A `spawn` / `parallel:` opened inside a `defer`
+while a sibling had already tripped the scope cancel. A `spawn` / `parallel` opened inside a `defer`
 gets a **clean slate** — it does not inherit the already-tripped enclosing cancel, so its children run
 to completion (they are still cancellable by their *own* nursery's faults).
 
@@ -358,17 +358,17 @@ and its own `defer` fault ranks below it (Go prints `panic: boom`), unless a `--
 `--max-heap` halt lands in that cleanup. A
 party's own fault keeps Go's rule: a `defer` that faults while it unwinds supersedes it.
 
-**A `recover:` INSIDE a defer body catches — even while the task is being torn down.** A fault raised
-*beneath* a `recover:` that the defer body itself installed is caught there, and the rest of the
+**A `recover` INSIDE a defer body catches — even while the task is being torn down.** A fault raised
+*beneath* a `recover` that the defer body itself installed is caught there, and the rest of the
 cleanup runs: a panic in cleanup step 1 does not skip cleanup step 2 (Go's rule — a deferred function
 running during a panic completes normally and its own `recover()` works). It buys the **defer body**,
 not the task's life: once the body finishes the pending cancel resumes travelling up — the task still
-dies and the nursery still reports the original sibling fault. A `recover:` **outside** the defer
+dies and the nursery still reports the original sibling fault. A `recover` **outside** the defer
 still cannot defeat a cancel. `chezzi test`'s `--timeout` / `--max-heap` hard aborts stay
 **un-swallowable everywhere**, inside a defer included. That covers a `defer` that meets the halt
-while an ordinary fault unwinds, or while a `recover:` block drains its own `defer`s after a
-`panic` or a recover-scoped `?`: the halt supersedes the fault and no `recover:` catches it. A
-`defer` fault that happens BEFORE the deadline is an ordinary superseding fault, and `recover:`
+while an ordinary fault unwinds, or while a `recover` block drains its own `defer`s after a
+`panic` or a recover-scoped `?`: the halt supersedes the fault and no `recover` catches it. A
+`defer` fault that happens BEFORE the deadline is an ordinary superseding fault, and `recover`
 still catches it.
 
 **Cleanup that blocks, blocks the teardown.** A `defer` that sleeps, waits on a socket or sends a last
@@ -384,9 +384,9 @@ any other wait. Once every task of the run is asleep, the run ends with `deadloc
 blocked` and lists every task, the stuck cleanup at its wait. This holds after a fault and after a
 cancel alike: the fault or cancel the cleanup ran under is not printed, as Go's `all goroutines are
 asleep` replaces a panic whose goroutine blocks in a deferred call. It holds in every context (a
-`defer` in `main`, at module top level, in a `parallel:` body, a `spawn`, a callback, a pool
+`defer` in `main`, at module top level, in a `parallel` body, a `spawn`, a callback, a pool
 job). An owner that faults beside a child whose cleanup can never complete ends the same way: the
-owner waits at its `parallel:` join, the child at its wait, and the report lists both. A stuck
+owner waits at its `parallel` join, the child at its wait, and the report lists both. A stuck
 cleanup that holds a `Shared` or `RwShared` guard is listed at its wait the same way. A pending
 `os.exit` from another party outranks the deadlock (Go: the exit status). A cleanup a live task WILL
 feed waits for it. So does a wait on a socket: the other end may still write, so a cleanup that
@@ -451,7 +451,7 @@ tasks are dropped (no `defer` runs), a `Shared`/`RwShared` guard one of them hel
 --errors=json` gives the header as the test's `message` and the entries as `tasks`:
 `[{"wait", "file", "line", "col", "frames": [{"function", "file", "line", "col"}]}]`.
 
-A wait that cannot block where it is at all (the inline `parallel:` builder when the OS refused its
+A wait that cannot block where it is at all (the inline `parallel` builder when the OS refused its
 thread) faults at once with `deadlock: <wait>: <why>`, e.g. `deadlock: recv() on an empty channel:
 no runnable task can send.` That fault is an ordinary fault, not the run's deadlock, and lists no
 tasks.

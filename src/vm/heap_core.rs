@@ -132,7 +132,7 @@ pub struct HeapCore {
     over_cap: AtomicBool,
     /// `live_bytes()` as of the last `sweep()`: the cap-off byte goal (`Heap::bytes_gc_threshold`).
     last_live_bytes: AtomicUsize,
-    /// W8-22: the origin span of an error (its first `!x` or the `recover:` that caught it), keyed
+    /// W8-22: the origin span of an error (its first `!x` or the `recover` that caught it), keyed
     /// on the RAW SLOT INDEX of the `Err` payload's `GcRef`. The key is a reused index (`alloc` reuses freed slots), so `sweep()`'s free branch
     /// is what makes this table sound: leaving an entry behind would hand a dead error's coordinates
     /// to whatever `alloc` reuses the slot for next.

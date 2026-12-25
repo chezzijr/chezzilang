@@ -4,7 +4,7 @@
 # must see the owner's alias as copied (including the owner's later push), not the core's fill-time value.
 #
 # Grid: {Task.get, memoize1} x owner state {observed and mutated, observed, not observed before the
-# crossing} x carrier {spawn call, `spawn:` block, Executor job, Channel send of the handle} x reader
+# crossing} x carrier {spawn call, `spawn` block, Executor job, Channel send of the handle} x reader
 # {copy, owner}, judged against CPython (`Future.result()`, `functools.cache`: the one object) and
 # Chezzi's spawn rule (the value current at the crossing). Plus: the owner's `get()` stays one object
 # after a crossing. M3.3: a Task and a memo wrapper hold their result by handle (no alias cache, no

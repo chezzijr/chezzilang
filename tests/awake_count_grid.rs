@@ -8,7 +8,7 @@
 //!   wake (a parked task made runnable without its +1), never a flake to retry.
 //! - `nothing`: the report (`deadlock` on stderr, nonzero exit) and `deadlocks=1`. Main runs as
 //!   fiber 1 (plan 2026-11-17 Task 3), so its waits park and count asleep like any task's: at the
-//!   wait itself (`main`), at its `parallel:` join (`task`, `callback`, `defer`) or at `t.get()`
+//!   wait itself (`main`), at its `parallel` join (`task`, `callback`, `defer`) or at `t.get()`
 //!   (`job`). The count's debug asserts (`awake <= alive` at every write, both 0 at the run's
 //!   end) run on every cell of this debug binary.
 //! - `nothing` cells of a wait that is awake as in Go (a pending `timer`/`sleep`, a socket

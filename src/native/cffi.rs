@@ -1,4 +1,4 @@
-//! Dynamic C-ABI FFI (v1): the runtime machinery behind an `extern "lib":` block. A [`Cffi`]
+//! Dynamic C-ABI FFI (v1): the runtime machinery behind an `extern "lib"` block. A [`Cffi`]
 //! wraps a `dlopen`'d shared library, a resolved symbol address, and the C signature (as
 //! [`CType`]s), and exposes `call(&mut dyn Host)` — reusing the engine-neutral [`Host`]/[`NativeRet`]
 //! seam (`src/native/mod.rs`) used by the sole M:N VM engine.
@@ -1081,7 +1081,7 @@ impl Cffi {
         params: Vec<CType>,
         ret: Option<CType>,
     ) -> Result<Self, HostError> {
-        // SAFETY: dlopen of an arbitrary shared library. The caller (the `extern "lib":` author)
+        // SAFETY: dlopen of an arbitrary shared library. The caller (the `extern "lib"` author)
         // is responsible for naming a real library; we surface any loader error rather than UB.
         let library = match resolve_lib_candidates(lib) {
             None => unsafe { Library::new(lib) }.map_err(|e| HostError {
@@ -1628,7 +1628,7 @@ impl Cffi {
                         // The extern is statically typed to return `str`, a non-null type. Yielding
                         // `nil` here would silently break that guarantee (a later `len(v)` would fault
                         // far from the cause). Fault honestly at the boundary instead — recoverable via
-                        // `recover:`. (A genuinely-nullable C return opts in with `str?`; an owned
+                        // `recover`. (A genuinely-nullable C return opts in with `str?`; an owned
                         // malloc'd return that should be freed opts in with `owned_str`.)
                         return Err(HostError {
                             message: format!(

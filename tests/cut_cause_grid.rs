@@ -11,7 +11,7 @@
 //! A stuck cleanup meets the one global check (plan 2026-11-17): once it is the last task awake,
 //! every task is asleep and the run ends with `deadlock: every task is blocked`, whichever party it
 //! sits in, a cancelled sibling's included. The fault it cleans up after is not the report, no
-//! `recover:` catches the deadlock, and no other `defer` runs (Go twin: a deferred receive that
+//! `recover` catches the deadlock, and no other `defer` runs (Go twin: a deferred receive that
 //! blocks while panicking is fatal, all asleep). A stuck cleanup beside a task that is still awake
 //! waits until that task ends or blocks (the `Nested` party's 2 s sleeper). The fault stays the
 //! report when no cleanup gets stuck.
@@ -219,7 +219,7 @@ enum Cleanup {
     ChildStuck,
     /// `ChildStuck`, and the owner has a `defer` that prints `cleanup`
     ChildStuckLogged,
-    /// `ChildStuck` under `r := recover:` in the party
+    /// `ChildStuck` under `r := recover` in the party
     ChildStuckCaught,
     /// `ChildStuckCaught`, then a `live.recv()` that a sibling feeds at 300 ms
     ChildStuckLive,
@@ -227,7 +227,7 @@ enum Cleanup {
     ChildStuckDead,
     /// `SiblingFault` only: the owner is still in its body when the child faults
     InBody,
-    /// under `r := recover:`, an owner whose own `defer` can never finish, beside a stuck child
+    /// under `r := recover`, an owner whose own `defer` can never finish, beside a stuck child
     OwnerStuckCaught,
     /// `OwnerStuckCaught` with no child
     OwnerStuckCaughtNoKid,
@@ -362,7 +362,7 @@ fn body(cause: Cause, c: Cleanup) -> Vec<String> {
 }
 
 /// Axis 2: the party wrapper W(B), as (declarations, module-level statements). Test mode moves
-/// the statements into `test fn cell():`.
+/// the statements into `test fn cell()`.
 fn wrap(party: Party, b: Vec<String>) -> (Vec<String>, Vec<String>) {
     let owner = |b: &[String]| {
         let mut d = vec!["fn owner() {".to_string()];
@@ -591,7 +591,7 @@ enum Expect {
     OwnStuck,
     /// a job party: its Task holds the body fault, and `t.get()` prints it (TICKET-289)
     HeldBodyFault,
-    /// a `deadlock` fault that supersedes the caught fault is fatal: no `recover:` binds it
+    /// a `deadlock` fault that supersedes the caught fault is fatal: no `recover` binds it
     /// (DEC-135; Go: `fatal error: all goroutines are asleep - deadlock!`)
     FatalDeadlock,
 }
@@ -699,7 +699,7 @@ fn cells() -> Vec<Cell> {
                     // in every party (Go twin: fatal, all asleep).
                     K::Child | K::Cancel | K::Join if c == C::Stuck => Expect::Deadlock,
                     K::Child | K::Cancel | K::Join if party == P::Job => job_party(cause, c),
-                    // A job's own stuck `defer` faults `deadlock`, which no `recover:` binds, the
+                    // A job's own stuck `defer` faults `deadlock`, which no `recover` binds, the
                     // Task's included: it aborts at `shutdown()` (DEC-135).
                     K::Own if party == P::Job && c == C::Stuck => Expect::Deadlock,
                     K::Own if party == P::Job => Expect::Held,
@@ -722,7 +722,7 @@ fn cells() -> Vec<Cell> {
     // Run mode: the owner's own body fault × 7 parties × 9 cleanups. With no stuck cleanup the body
     // fault is the report (DEC-147). A child stuck in its `defer` keeps the owner at its join: once
     // nothing else is awake (the `ChildStuckLive` feeder blocks at its send), every task is asleep
-    // and the deadlock is the report, under `recover:` too (Go twin: fatal, all asleep).
+    // and the deadlock is the report, under `recover` too (Go twin: fatal, all asleep).
     let own_parties = [
         P::Main,
         P::Fn,
@@ -784,8 +784,8 @@ fn cells() -> Vec<Cell> {
         }
     }
     // Run mode: a child's fault while its sibling's `defer` is stuck × 7 parties × {owner at its
-    // join, owner in its body, under `recover:`}: once the child faults, the stuck sibling is the
-    // last task awake, so every task is asleep and the deadlock is the report, under `recover:`
+    // join, owner in its body, under `recover`}: once the child faults, the stuck sibling is the
+    // last task awake, so every task is asleep and the deadlock is the report, under `recover`
     // too (Go twin: fatal, all asleep). A job party's main waits at `t.get()`.
     for party in own_parties {
         for c in [C::None, C::InBody, C::ChildStuckCaught] {

@@ -239,7 +239,7 @@ pub(super) struct IsolatedRun {
 
 /// How a [`ReadyWorker`]'s task is invoked: the spawner's values, by handle (M3.4).
 pub(super) enum ReadyCall {
-    /// A `spawn f(x)` / `spawn:` block — invoke the callable with its args.
+    /// A `spawn f(x)` / `spawn` block — invoke the callable with its args.
     Invoke { callee: Value, args: Vec<Value> },
 }
 

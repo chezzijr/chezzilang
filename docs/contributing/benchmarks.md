@@ -348,9 +348,9 @@ legacy-decoder uops (`idq.mite_uops`, 439M against 658M) track it. So gate a cha
 `instructions:u`, not on cycles or wall time. The levers (shrink `step`/`run_until`, layout
 control) are in [`roadmap.md §4`](../design/roadmap.md#4-optimizations-open-levers).
 
-### `spawn` outside `parallel:` is a daemon (2026-11-24)
+### `spawn` outside `parallel` is a daemon (2026-11-24)
 
-Plan `2026-11-23-spawn-detached-executor-std`: a `spawn` outside `parallel:` starts on the run's
+Plan `2026-11-23-spawn-detached-executor-std`: a `spawn` outside `parallel` starts on the run's
 daemon group, and a daemon that returned gives its slot back. `benches/sched/ab_pair.py`, release,
 T=4, n=5 interleaved, wall ms median (spread = max - min) and max RSS. Base `baf9eed9` (the phase 2
 snapshot) built in its own target dir, loadavg 2.8. Budget: at most 3% over the base median plus
@@ -388,7 +388,7 @@ reuse, 16.2 MB at both after it.
 
 Plan `2026-11-21-cancel-is-a-wake`: every cancel goes through one `cancel`, a fiber's `sleep_ms`
 parks with one timer, and no wait polls for a cancel except a demoted socket. Release, 28-core box,
-base `615881a3` built in its own target dir. Program: a `parallel:` of 2000
+base `615881a3` built in its own target dir. Program: a `parallel` of 2000
 `spawn: time.sleep_ms(2000)`. n=5, median CPU (user + sys) and wall; `ticks` from
 `CHEZZI_SCHED_STATS=1`.
 

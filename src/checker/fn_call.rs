@@ -281,7 +281,7 @@ impl Checker {
         }
     }
 
-    /// Record a DECL-site method-name hover (the `dbl` in `fn dbl(self) -> int:`). Mirrors the
+    /// Record a DECL-site method-name hover (the `dbl` in `fn dbl(self) -> int`). Mirrors the
     /// CALL-site method hover ([`infer_method_call`]): the receiver `self` is stripped for an
     /// instance method (so `fn dbl(self) -> int` displays "fn() -> int"), but a STATIC method (no
     /// receiver) keeps all its params. Probe-gated no-op like [`record_method_hover`].

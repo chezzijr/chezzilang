@@ -1,4 +1,4 @@
-# A closure body may be an indented statement block when it declares `-> T`.
+# A closure body may be a statement block when it declares `-> T`.
 # The block is the closure's own frame: `return` leaves the closure, `?` targets the
 # closure's carrier, and a loop inside the block owns its own break/continue.
 # Compile-time rejects (no `-> T`; a non-None block with no return) live in

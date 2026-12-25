@@ -293,7 +293,7 @@ fn source_cells(c: &Consumer) -> Vec<Cell> {
         .collect()
 }
 
-/// `body` inside `fn main():`, after the top-level `decls`.
+/// `body` inside `fn main()`, after the top-level `decls`.
 fn in_main(decls: &str, body: &[&str]) -> String {
     let lines: Vec<String> = body.iter().map(|l| format!("    {l}\n")).collect();
     format!("{decls}fn main() {{\n{}}}\nmain()\n", lines.concat())

@@ -1,6 +1,6 @@
-# Channel.close() + `for v in ch:` golden: the canonical producer→consumer pipeline with clean
+# Channel.close() + `for v in ch` golden: the canonical producer→consumer pipeline with clean
 # termination. The producer sends a fixed run of values then `close()`s the channel; the consumer
-# loops `for v in ch:`, which drains every value and ENDS cleanly once the channel is closed-and-empty
+# loops `for v in ch`, which drains every value and ENDS cleanly once the channel is closed-and-empty
 # (instead of deadlock-faulting on the next `recv`, the old behaviour). `try_send` is the safe partner
 # of `send`: it returns `false` after close rather than faulting.
 #
@@ -30,7 +30,7 @@ fn main() {
     out := Channel[int]()
     parallel {
         spawn produce(ch)               # task[0] — runs inline, sends then closes
-        spawn consume(ch, out)          # task[1] — drains via `for v in ch:`, reports the sum
+        spawn consume(ch, out)          # task[1] — drains via `for v in ch`, reports the sum
     }
     print(out.recv())                   # 15, however the threads interleave
 

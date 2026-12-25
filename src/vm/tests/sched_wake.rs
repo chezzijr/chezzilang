@@ -1979,7 +1979,7 @@ main()
     let _ = std::fs::remove_file(&entry);
     match result {
         Ok((_out, _err, res, _code)) => match res {
-            // As the recv cell above: main at its join, the task at its `wait:` (plan 2026-11-17).
+            // As the recv cell above: main at its join, the task at its `wait` (plan 2026-11-17).
             Err(e) => assert_deadlock(
                 &e,
                 &[
@@ -2114,7 +2114,7 @@ main()
     }
 }
 
-/// C-ABI FFI under the M:N engine: an extern fn called INSIDE a `spawn:` block reads the run's
+/// C-ABI FFI under the M:N engine: an extern fn called INSIDE a `spawn` block reads the run's
 /// module global that holds it (M3.1; one `Obj::Cffi` over the shared `Arc` — no re-dlopen, same
 /// address space). Must produce deterministic output.
 /// Linux-only (needs libm.so.6). This is the hard proof from the FFI plan.
@@ -2394,7 +2394,7 @@ main()
     );
 }
 
-/// A task's `defer` joins a `parallel:` inside a `hash` hook (a `Reentered` joiner, which hands
+/// A task's `defer` joins a `parallel` inside a `hash` hook (a `Reentered` joiner, which hands
 /// its runner slot over) when a pool job's output passes `--max-heap`. The halted join must wait
 /// for a runner and never run the family's fibers on its own stack.
 ///

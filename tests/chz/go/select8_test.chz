@@ -6,7 +6,7 @@
 # and two-case selects.
 #
 # Go's `break` leaves the select; a Chezzi `break` in a wait arm leaves the enclosing loop, so each
-# select sits in a `while true:` that its `break` ends.
+# select sits in a `while true` that its `break` ends.
 
 ch := Channel[int](0)  # Go: var ch = make(chan int)
 

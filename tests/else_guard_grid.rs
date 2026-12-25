@@ -1,6 +1,6 @@
 //! TICKET-228 (D4): the `else` guard, `v := f() else e: <block>`. It binds `v` on success; on
 //! failure the block runs and must leave. Carrier {`T?`, `T!E`, `None!E`, `int?!E`} x position
-//! {fn, nested fn, top level, loop, generator, `spawn:`, `defer:`} x block {each leave statement,
+//! {fn, nested fn, top level, loop, generator, `spawn`, `defer`} x block {each leave statement,
 //! falls through, produces a value}. One generated program per cell, run through the built
 //! `chezzi` binary; every accept cell RUNS.
 
@@ -214,7 +214,7 @@ fn else_guard_grid() {
         rejects(
             "else e on T?",
             "fn f(n: int) -> int {\n    v := o(n) else e {\n        return 0\n    }\n    return v\n}\nprint(f(1))",
-            "`else e:` needs an error to bind, and int? has none; write `else:`",
+            "`else e` needs an error to bind, and int? has none; write `else`",
         ),
         rejects(
             "else on int",

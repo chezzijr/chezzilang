@@ -1,4 +1,4 @@
-//! TICKET-287 (E1): a task whose `parallel:` body faults while a child is parked must report the
+//! TICKET-287 (E1): a task whose `parallel` body faults while a child is parked must report the
 //! fault, not run an unrelated spinning sibling on the joiner's own stack forever.
 
 #[path = "support/hang_deadline.rs"]
@@ -34,18 +34,18 @@ fn owner_fault_with_parked_child_is_reported_beside_a_spinner_at_one_worker() {
 /// The grid's axes. `OWNERS`: who runs the `owner()` call (a spawned task, main's own body, an
 /// Executor job, a task spawned by a parent whose body spins: the DEC-103 ancestor shape, a task
 /// that calls `owner()` from a `map` callback: an owner under a native frame).
-/// `ESCAPES`: how the family's wait starts. `fault`: an uncaught fault in the `parallel:` body.
-/// `caught`: a fault a `recover:` catches, then a second `parallel:` with two tasks. `question`: a
-/// `?` to a same-frame `recover:`. `cancelled`: a task whose nursery waits is cancelled by its
-/// parent's fault. `child_fault`: a child's fault delivered under a `recover:` inside the body.
+/// `ESCAPES`: how the family's wait starts. `fault`: an uncaught fault in the `parallel` body.
+/// `caught`: a fault a `recover` catches, then a second `parallel` with two tasks. `question`: a
+/// `?` to a same-frame `recover`. `cancelled`: a task whose nursery waits is cancelled by its
+/// parent's fault. `child_fault`: a child's fault delivered under a `recover` inside the body.
 /// `return_defer` and `question_defer`: a `return` or a recover-scoped `?` whose body `defer`
-/// faults (the `defer` fault must reach the `recover:`). Every form ends with `inner boom`.
+/// faults (the `defer` fault must reach the `recover`). Every form ends with `inner boom`.
 /// `CHILDREN`: what the cancelled child waits in. `NEIGHBOURS`: the
 /// fibers outside the family: none; a spinner (re-run as the kept fiber); a ping-pong pair and a
 /// nursery churn loop (picked while other work is queued); a task blocked IN PLACE in a callback,
 /// on a dead channel or in a 60 s sleep (no fiber boundary ever comes back); a task that sleeps 150 ms
 /// and then blocks in place (it wakes while the owner waits for an outer level). `DEPTHS`: how many
-/// nested `parallel:` levels the `NESTED` escapes open (TICKET-294); the other escapes run at depth 1.
+/// nested `parallel` levels the `NESTED` escapes open (TICKET-294); the other escapes run at depth 1.
 const ESCAPES: [&str; 7] = [
     "fault",
     "caught",
@@ -75,7 +75,7 @@ const DEPTHS: [usize; 3] = [1, 2, 3];
 
 const PRELUDE: &str = "import std.time\nimport Executor from std.concurrency.executor\ndead: Channel[int] = Channel()\ndead2: Channel[int] = Channel()\na: Channel[int] = Channel()\nb: Channel[int] = Channel()\ngo: Channel[int] = Channel(1)\nfn spin() {\n    i := 0\n    while true {\n        i = i + 1\n    }\n}\nfn ping() {\n    while true {\n        a.send(1)\n        _ := b.recv()\n    }\n}\nfn pong() {\n    while true {\n        _ := a.recv()\n        b.send(1)\n    }\n}\nfn churn() {\n    while true {\n        parallel {\n            spawn {}\n        }\n    }\n}\nfn on_dead(x: int) -> int {\n    v := dead2.recv() else: panic(\"dead2 closed\")\n    return x + v\n}\nfn on_sleep(x: int) -> int {\n    time.sleep_ms(60000)\n    return x\n}\nfn inplace_recv() {\n    print([0].map(on_dead))\n}\nfn inplace_sleep() {\n    print([0].map(on_sleep))\n}\nfn late_inplace() {\n    time.sleep_ms(150)\n    print([0].map(on_dead))\n}\nfn bad() -> int!str {\n    return !\"q boom\"\n}\nfn boom() {\n    assert false, \"defer boom\"\n}\nfn via_cb(x: int) -> int {\n    owner()\n    return x\n}\nfn cb_owner() {\n    print([0].map(via_cb))\n}\nfn parent() {\n    parallel {\n        spawn {\n            owner()\n        }\n        i := 0\n        while true {\n            i = i + 1\n        }\n    }\n}\n";
 
-/// `depth` nested `parallel:` levels at column `indent`, each with one child that waits in `wait`.
+/// `depth` nested `parallel` levels at column `indent`, each with one child that waits in `wait`.
 /// Past depth 1 each child sleeps in a `defer` (50 ms at the innermost level, 600 ms above it), so
 /// an outer level's family is still open after the inner level is done (TICKET-294).
 fn levels(indent: usize, depth: usize, wait: &str) -> String {
@@ -239,8 +239,8 @@ fn assert_owner_grid(owner: &str) {
                         String::from_utf8_lossy(&o.stdout),
                         String::from_utf8_lossy(&o.stderr)
                     );
-                    // The `caught` form must also run its second `parallel:` to the end, and a
-                    // defer form must keep its `defer` fault as the `recover:` value.
+                    // The `caught` form must also run its second `parallel` to the end, and a
+                    // defer form must keep its `defer` fault as the `recover` value.
                     let needed = match escape {
                         "caught" => "second done",
                         "return_defer" | "question_defer" => "defer boom",
@@ -264,7 +264,7 @@ fn assert_owner_grid(owner: &str) {
     );
 }
 
-/// An owner asleep in its `parallel:` body is woken by a child fault into a `recover:` outside the
+/// An owner asleep in its `parallel` body is woken by a child fault into a `recover` outside the
 /// nursery. The catch parks at the resume (`on_step_fault` from the offload resume), and the run
 /// must not resume that park at once: the cancelled child holds its family open for 700 ms, and a
 /// neighbour that wakes meanwhile and blocks in place must not land on the owner's stack. Which
@@ -323,7 +323,7 @@ fn caught_fault_woken_at_an_offload_resume_parks_before_it_waits() {
     );
 }
 
-/// TICKET-294: a `recover:` around `depth` nested `parallel:` levels. Every level has a child that
+/// TICKET-294: a `recover` around `depth` nested `parallel` levels. Every level has a child that
 /// waits on a dead channel and sleeps in a `defer`, so the fault unwind parks at each level in turn.
 /// The catch resume must park per level too; a neighbour that wakes late and blocks in place in a
 /// callback must not land on the owner's stack. Which runner takes the neighbour is a race.

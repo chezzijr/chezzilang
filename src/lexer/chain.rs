@@ -15,7 +15,7 @@ impl Lexer {
     ///     member name follows it (a leading `.5` is not a chain).
     ///
     /// Either way the continuation line must be indented DEEPER than the line the chain started on
-    /// (`line_width`, unchanged across suppressed lines), as in Python; a same-indent or dedented
+    /// (`line_width`, unchanged across suppressed lines), as in Python; a same-indent or shallower
     /// dot keeps normal layout and stays a syntax error. Blank and comment-only lines between are
     /// skipped. A tab in the continuation's indentation is not a chain: `start_line` rejects
     /// it with its own message.

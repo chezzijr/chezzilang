@@ -1,5 +1,5 @@
 # tests/chz/spec/slice_huge_step_test.chz — a slice step near i64::MAX must not overflow the stepping
-# index (it wrapped negative and panicked the VM thread, even under `recover:`; bug-hunt wave 16 S1).
+# index (it wrapped negative and panicked the VM thread, even under `recover`; bug-hunt wave 16 S1).
 # Every expectation is the CPython 3.14.7 value of the same slice with M = 2**63-1.
 #
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).

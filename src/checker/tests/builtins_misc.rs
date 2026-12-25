@@ -123,13 +123,13 @@ fn generator_defer_rejected() {
 fn generator_spawn_rejected() {
     rejects(
         "import Iterator from std.iter\nfn g() -> Iterator[int] {\n    parallel {\n        spawn print(0)\n    }\n    yield 1\n}\n",
-        "'parallel:' is not allowed inside a generator body",
+        "'parallel' is not allowed inside a generator body",
     );
 }
 
 #[test]
 fn generator_yield_only_in_recover_ok() {
-    // A generator whose only `yield` lives in a `recover:` block is valid (detected as a generator,
+    // A generator whose only `yield` lives in a `recover` block is valid (detected as a generator,
     // so `yield` is legal there) — guards the parser/checker recover-descent fix.
     ok(
         "import Iterator from std.iter\nfn g() -> Iterator[int] {\n    x := recover {\n        yield 1\n        1\n    }\n    print(x)\n}\n",
@@ -138,7 +138,7 @@ fn generator_yield_only_in_recover_ok() {
 
 #[test]
 fn generator_defer_in_recover_rejected() {
-    // The `defer` ban must not be bypassable by nesting inside a `recover:` block.
+    // The `defer` ban must not be bypassable by nesting inside a `recover` block.
     rejects(
         "import Iterator from std.iter\nfn cleanup() {\n    print(\"c\")\n}\nfn g() -> Iterator[int] {\n    yield 0\n    x := recover {\n        defer cleanup()\n        1\n    }\n    print(x)\n}\n",
         "'defer' is not allowed inside a generator body",
@@ -1007,7 +1007,7 @@ fn non_void_fn_termination_no_false_positive() {
     ok(
         "fn a(x: int) -> int {\n    match x {\n        0 { return 1 }\n        _ { return 2 }\n    }\n}\nfn main() {\n    print(a(0))\n}\nmain()\n",
     );
-    // fn ending in `while true:` with no break never falls off the end -> terminates.
+    // fn ending in `while true` with no break never falls off the end -> terminates.
     ok(
         "fn a() -> int {\n    while true {\n        return 1\n    }\n}\nfn main() {\n    print(a())\n}\nmain()\n",
     );
@@ -1050,7 +1050,7 @@ fn a_fall_off_after_a_call_hints_panic() {
 
 #[test]
 fn non_void_fn_while_true_with_break_still_rejected() {
-    // a `while true:` that CAN break does fall through -> must reject (soundness guard).
+    // a `while true` that CAN break does fall through -> must reject (soundness guard).
     rejects(
         "fn a() -> int {\n    while true {\n        break\n    }\n}\nfn main() {\n    print(a())\n}\nmain()\n",
         "fall off the end",
@@ -1422,7 +1422,7 @@ fn raw_string_is_str_type() {
 
 #[test]
 fn generator_ban_messages_do_not_say_experimental() {
-    // The generator ban on `defer` / `spawn` / `parallel:` is a rule, not an experiment.
+    // The generator ban on `defer` / `spawn` / `parallel` is a rule, not an experiment.
     for body in [
         "defer print(0)",
         "parallel {\n        spawn print(0)\n}",

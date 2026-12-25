@@ -162,7 +162,7 @@ fn program(
             ("int".to_string(), "    yield 0\n".to_string())
         }
         "ret" => {
-            // A `match` or an `else:` guard leaves a path with no `return`.
+            // A `match` or an `else` guard leaves a path with no `return`.
             let end = if body.contains("match") || body.contains("else {\n") {
                 "    panic(\"unreachable\")\n"
             } else {

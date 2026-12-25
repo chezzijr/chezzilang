@@ -58,7 +58,7 @@ pub(super) enum DrainCont {
     /// A `return` (or a function-scoped `?`): the rest of `do_return`; `err` is the fault the
     /// escaped levels raised.
     Return { err: Option<RuntimeError> },
-    /// The body `defer`s of the `parallel:` level `top` a non-normal exit leaves
+    /// The body `defer`s of the `parallel` level `top` a non-normal exit leaves
     /// ([`Vm::leave_level`]).
     Level { top: usize, then: LevelThen },
     /// `Op::LeaveDeferScope` / `Op::DrainHandlerDefers`: the fault is the op's.
@@ -73,7 +73,7 @@ pub(super) enum DrainCont {
     /// A fault or cancel unwind ran the `defer`s of the frame it is at. Boxed: a drain moves its
     /// continuation on every return, and an unwind is the one large one.
     Unwind(Box<Unwind>),
-    /// A `recover:` that caught a fault ran its recover block's `defer`s ([`Vm::catch_drained`]).
+    /// A `recover` that caught a fault ran its recover block's `defer`s ([`Vm::catch_drained`]).
     /// Boxed like [`DrainCont::Unwind`].
     Catch(Box<Caught>),
 }

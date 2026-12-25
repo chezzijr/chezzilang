@@ -1,4 +1,4 @@
-# gaps.md B5 — a `send` from inside a NESTED (child) `parallel:` nursery must wake a receiver
+# gaps.md B5 — a `send` from inside a NESTED (child) `parallel` nursery must wake a receiver
 # parked on that channel in an OUTER/ancestor nursery. Before the eager child→parent wake-routing
 # fix, the M:N engine spuriously faulted `deadlock` here (the value landed in the shared ChannelCore
 # but the parked outer receiver was never woken across sched scopes); the since-removed cooperative

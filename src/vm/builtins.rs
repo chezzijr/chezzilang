@@ -104,7 +104,7 @@ impl Vm {
     }
 
     /// THE stamp of where a value was first made an error: an `!x` (its payload) or a caught
-    /// fault's message string at a `recover:` boundary. The first stamp wins, so a later `!e` of
+    /// fault's message string at a `recover` boundary. The first stamp wins, so a later `!e` of
     /// the same value keeps where it was made. A span inside the stdlib is not stamped (a
     /// coordinate the user cannot act on), so the user's own `!e` of a std error is its origin.
     /// An inline value (int, float, bool, `None`) carries no stamp; none satisfies `Error`.
@@ -158,7 +158,7 @@ impl Vm {
     }
 
     /// The error `panic(msg)` raises: the SAME recoverable `RuntimeError` (`self.err`) the runtime
-    /// uses for overflow/OOB/decode, so it unwinds (running `defer`s) to the nearest `recover:` as
+    /// uses for overflow/OOB/decode, so it unwinds (running `defer`s) to the nearest `recover` as
     /// `Err(e)` with `e.error() == msg`, else aborts. The checker guarantees a single `str` arg;
     /// a non-str falls back to the value's type name. Shared by the direct call and the value call.
     pub(super) fn builtin_panic(&mut self, args: &[Value], span: Span) -> RuntimeError {
@@ -876,7 +876,7 @@ impl Vm {
     /// `ord("éa")` faults. A multi-char string used to return the first char's codepoint silently
     /// (measured: `ord("ab")` → 97), where CPython 3.14 raises `TypeError: ord() expected a
     /// character, but string of length 2 found` — a plausible wrong value with rc=0, so it faulted
-    /// nothing and reported nothing. Now it faults like the ancestor (recoverably, via `recover:`).
+    /// nothing and reported nothing. Now it faults like the ancestor (recoverably, via `recover`).
     pub(super) fn builtin_ord(
         &mut self,
         args: &[Value],

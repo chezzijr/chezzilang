@@ -442,7 +442,7 @@ fn int_box(r: Res) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// An AB-BA cycle across two boxes, inside `recover:`.
+/// An AB-BA cycle across two boxes, inside `recover`.
 fn lock_cycle(r: Res) -> String {
     let (imp, outer, inner) = int_box(r);
     let (tail, use_outer) = match r {
@@ -491,7 +491,7 @@ main_()
     .replace("@USE@", use_outer)
 }
 
-/// The same task re-enters its own guard, inside `recover:`.
+/// The same task re-enters its own guard, inside `recover`.
 fn self_reentry(r: Res) -> String {
     let (imp, _, _) = int_box(r);
     let call = match r {
@@ -617,7 +617,7 @@ fn every_cut_cause_releases_the_guard_by_its_cause() {
 }
 
 /// Where a holder that a fatal deadlock cuts waits: in the closure body, in a `defer` inside the
-/// closure, or at the join of a `parallel:` inside the closure.
+/// closure, or at the join of a `parallel` inside the closure.
 #[derive(Clone, Copy, Debug)]
 enum Hold {
     Body,
@@ -746,9 +746,9 @@ fn a_later_test_cannot_take_a_box_a_fatal_holder_left() {
     );
 }
 
-/// One row per `recover:` shape of the `.chz` test fns that used to pin a re-entry or a lock
+/// One row per `recover` shape of the `.chz` test fns that used to pin a re-entry or a lock
 /// cycle as a recoverable fault: (row name, program, stderr fragment). Each program is that test
-/// fn's body with its helper fns, the `recover:` kept and every `assert` removed. A re-lock or a
+/// fn's body with its helper fns, the `recover` kept and every `assert` removed. A re-lock or a
 /// cycle blocks (owner, 2026-11-16), so the fragment is the guard wait the report lists; the old
 /// `already holds` and `lock cycle` texts are gone.
 fn reentry_rows() -> Vec<(&'static str, String, &'static str)> {
@@ -915,7 +915,7 @@ r := recover {
 }
 
 /// A re-entry, a write inside a read and a lock cycle block, and the run ends with the one fatal
-/// report: no `recover:` catches it (owner, 2026-11-16; Go twin: a re-`Lock` is fatal, all asleep).
+/// report: no `recover` catches it (owner, 2026-11-16; Go twin: a re-`Lock` is fatal, all asleep).
 #[test]
 fn a_recovered_reentry_or_lock_cycle_is_fatal() {
     let dir = std::env::temp_dir().join(format!("chz-ticket298-reentry-{}", std::process::id()));

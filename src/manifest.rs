@@ -36,7 +36,7 @@ pub struct Manifest {
     pub entrypoint: Option<String>,
     /// `[dependencies]`: local aliases a package may import.
     pub dependencies: Vec<Dependency>,
-    /// `[libraries]`: `extern "name":` targets shipped inside the package.
+    /// `[libraries]`: `extern "name"` targets shipped inside the package.
     pub libraries: Vec<Library>,
 }
 

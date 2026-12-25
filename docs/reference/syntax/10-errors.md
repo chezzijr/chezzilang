@@ -173,7 +173,7 @@ n    := fetch()?.len()                  # T!E: propagate the error (`?`), then `
   (`x := c?.bump()`) it is `expression returns no value (None) and cannot be used as a value`.
 - **On a `T!E`**, `x?.field` means `?` then `.`: propagate the `!e` out of the fn, then access the
   `T`. It is identical to `x? .field`, with the same return-kind rule (module top level accepts
-  either), the same behaviour in `recover:`, and the same rejection inside `spawn:` and `defer:`.
+  either), the same behaviour in `recover`, and the same rejection inside `spawn` and `defer`.
   `f()?.len()` is Rust's idiom.
 - The `T!E` form does not chain tries through a nested carrier: with `a: X?` and `a.b: Y!E`,
   `a?.b?.c` is an `(Y!E)?` followed by a field access on a `T!E`, an error.
@@ -227,14 +227,14 @@ method call (`xs.pop()`) shows `r := …`.
 | `defer g()` / `spawn g()` — the **call** forms, in any position | silently swallowed | no — *deliberate*, see below |
 | the drop happens on a value typed by a **type parameter** (`fn drop_it[T](x: T): x`) | silently swallowed | no — *a known limit*, see below |
 
-- "Any position" includes nesting in `if`/`for`/`while`/`match`/`parallel:`/`recover:`/`wait:`, a
-  `spawn:` or `defer:` block, and a function body.
+- "Any position" includes nesting in `if`/`for`/`while`/`match`/`parallel`/`recover`/`wait`, a
+  `spawn` or `defer` block, and a function body.
 - No warning where a bare carrier is not a drop: an inline-expr body (`fn f() -> T!: g()`), the
   trailing expression of a value-`match`/value-`if`, and `g()?` / `x ?? d`. The last statement of a
-  `recover:` block is an ordinary statement. `o()?.len()` warns (`?.` re-wraps).
+  `recover` block is an ordinary statement. `o()?.len()` warns (`?.` re-wraps).
 - **`defer` is excluded on purpose:** `defer f.close()` is Go's unchecked idiom. Wrap it in a function
   if you want the error. `spawn g()` is excluded too (a task's return value is discarded). The block
-  forms `defer:` / `spawn:` warn.
+  forms `defer` / `spawn` warn.
 - **A carrier passed through a type parameter is not seen** (as in Rust):
 
 ```chezzi
@@ -246,10 +246,10 @@ drop_it(g())           # prints "after", rc=0; the error is gone
 print("after")
 ```
 
-### `recover:` — the panic-recovery boundary
+### `recover` — the panic-recovery boundary
 
 A **runtime fault** (index out of bounds, divide by zero, integer overflow, a missing map key) is a
-*panic* and ends the program by default. A `recover:` block catches any panic beneath it, at any
+*panic* and ends the program by default. A `recover` block catches any panic beneath it, at any
 depth, and yields a `!` (the error or nothing):
 
 ```chezzi
@@ -274,9 +274,9 @@ assignment, an `assert` or a `return`, use the block form. A body that diverges
 **The block form has no tail value.** Its type is `!` (`None!`). The last statement is an ordinary
 statement (`x / 2` there is discarded). To get a value out, assign inside the block (`v := 0`, then
 `v = <value>`) and read `v` after. Reading the block as a `T` is
-`` expected int!, found ! — this value has type `!`: a `recover:` block has no tail value; assign inside it (`v := 0`, then `v = <value>` in the block) ``.
+`` expected int!, found ! — this value has type `!`: a `recover` block has no tail value; assign inside it (`v := 0`, then `v = <value>` in the block) ``.
 
-A `?` inside the block goes to the boundary (the `!e` lands in `r`), so one `recover:` handles panics
+A `?` inside the block goes to the boundary (the `!e` lands in `r`), so one `recover` handles panics
 and propagated errors, even in a function that does not return `T!E`:
 
 ```chezzi
@@ -292,13 +292,13 @@ fn run() -> str {                       # not a `T!E`-returning function
 }
 ```
 
-`return`/`break`/`continue` that would leave a `recover:` are rejected (`'break' is not allowed
+`return`/`break`/`continue` that would leave a `recover` are rejected (`'break' is not allowed
 inside a recover block: a recover block produces a value and cannot leave to the loop`). A `?` on a
-`T?` inside it is rejected (use `match`). A `yield` may appear inside it. Use `recover:` at boundaries (a request, a REPL line, a plugin, a test); use
+`T?` inside it is rejected (use `match`). A `yield` may appear inside it. Use `recover` at boundaries (a request, a REPL line, a plugin, a test); use
 `T!E`/`?` for expected failures.
 
 **`panic(msg: str)` raises the same recoverable fault from your code.** It unwinds and returns no value
-(it is not `return !e`). The nearest `recover:` catches it as `!e` with `e.error() == msg`;
+(it is not `return !e`). The nearest `recover` catches it as `!e` with `e.error() == msg`;
 uncaught, it ends the program with that message and a non-zero exit code. `defer`s run during the
 unwind; if a `defer` panics during the unwind, the newer panic replaces the old one. `panic` is
 bottom-typed: it fits any position (a statement, the tail of a branch with no `return`, or
@@ -315,7 +315,7 @@ match r {
 ```
 
 **An error carries its origin:** `e.origin() -> Location?`, with `Location(line, col, file)` (Rust's
-`panic::Location`, Python's `__traceback__`). For a fault caught by `recover:` it is the coordinate an
+`panic::Location`, Python's `__traceback__`). For a fault caught by `recover` it is the coordinate an
 uncaught fault prints (`runtime error (file:line:col): message`). For a value it is where `!x` first
 made it an error (Python's rule: the traceback starts at the `raise`). It is an ordinary bodied
 default of `protocol Error` (`std/prelude.chz`), whose body asks a private engine seam for the stored
@@ -335,17 +335,17 @@ match e.origin() {
   (`origin: fn() -> str`) shadows the default: `d.origin()` calls the field. A type that does not
   list `Error` has no rule. Fields named `line`, `col` or `file` are the type's own.
 
-- The first stamp wins: a `?`, a later `!e` of the same value and a `recover:` keep it. A value
+- The first stamp wins: a `?`, a later `!e` of the same value and a `recover` keep it. A value
   made once and raised from two places names the first.
 - A value never made an error (`MyErr(1)` held as an `Error`) has `None`.
 - A `!x` inside the stdlib names no origin (`None`), so your own `!e` of a std error is its origin.
 - `panic(e.error())` re-raises at `e`'s origin, not at the `panic` line, when `e` is a `str`
-  error or a fault caught by `recover:`. A struct error's `error()` builds a new `str`, so that
+  error or a fault caught by `recover`. A struct error's `error()` builds a new `str`, so that
   `panic` names its own line (`e.origin()` still gives the struct's origin).
 - A fault raised inside a stdlib function (for example an `AtomicInt.add` that overflows) is located
   at your call into the stdlib (Rust's `#[track_caller]`), caught or uncaught; the trace keeps its
   frames. A stdlib `panic(...)` stays unstamped (`None`).
-- A fault that `recover:` catches leaves no trace behind, a fault in a recover-block `defer`'s
+- A fault that `recover` catches leaves no trace behind, a fault in a recover-block `defer`'s
   callback included: a later uncaught fault prints its own trace (fixed 2026-11-07; before, it
   could print the caught `defer` callback's frames).
 
@@ -355,13 +355,13 @@ match e.origin() {
 `break`/`continue`, return, a `?` short-circuit, or a panic.
 
 - Deferred calls run **LIFO**. An unwind across several blocks runs inner blocks' defers first.
-- A `return`, `?`, `break` or `continue` that leaves a `parallel:` block runs that block's defers,
+- A `return`, `?`, `break` or `continue` that leaves a `parallel` block runs that block's defers,
   cancels its children and waits for them (their defers run), then runs enclosing blocks' defers.
 - The receiver and arguments are evaluated **at the `defer` statement** (Go semantics).
-- Every indented block is a defer scope: a function body, a loop body, an `if`/`elif`/`else` branch,
-  a `recover:` block, a statement `match` arm, and the module top level.
-- A `defer` is never an inline body: `if c: defer f()` is a parse error (`a nested block must be
-  indented, not written inline after ':'`).
+- Every block is a defer scope: a function body, a loop body, an `if`/`elif`/`else` branch,
+  a `recover` block, a statement `match` arm, and the module top level.
+- `defer` is a statement, so it needs a block: `if c: defer f()` is a parse error, write
+  `if c { defer f() }`.
 
 ```chezzi
 fn process(path: str) -> int! {
@@ -380,7 +380,7 @@ for path in paths {
 
 **What `defer` (and `spawn`) can call.** The target is a call: `defer x`, `defer 1 + 2` and
 `defer xs.push` are parse errors,
-``defer requires a function or method call (`defer f(x)`) or a block (`defer:`) `` (`spawn` says the
+``defer requires a function or method call (`defer f(x)`) or a block (`defer`) `` (`spawn` says the
 same with its own name).
 
 - A method call, or a call to a first-class callable value (a function, a closure, or a name bound to one).
@@ -406,22 +406,22 @@ same with its own name).
   `print` call takes.
 - A value bound to one of the four builtins (`f := ord`) can go to a `spawn` and runs in the task.
 - A user binding shadows these names in value position (`fn f(ord: int): print(ord)`,
-  `for chr in xs:`, a top-level `chr := "…"`). At top level a read above a same-named global's `:=` is
+  `for chr in xs`, a top-level `chr := "…"`). At top level a read above a same-named global's `:=` is
   the builtin (as in CPython); inside a body the name is the global in both source orders.
 
-`defer` inside a `recover:` block runs as the block unwinds, before the boundary binds its value.
+`defer` inside a `recover` block runs as the block unwinds, before the boundary binds its value.
 Top-level defers run LIFO when the program ends (or while unwinding an unhandled top-level error).
 `std.os.exit` halts at once and does not run defers (Go's `os.Exit`).
 
-**Block form `defer:`** groups several cleanup actions (like `spawn`'s two forms).
+**Block form `defer`** groups several cleanup actions (like `spawn`'s two forms).
 
 - The body runs top-to-bottom at scope exit and is LIFO as a unit relative to other `defer`s. It is
   ordinary statements, so builtins are fine.
 - It runs in the same task and captures free variables by reference: `x := 1; defer: print(x); x = 99`
   prints `99`, and reassigning an enclosing local mutates it. (The call form evaluates its arguments at
   the `defer` point.)
-- A `?` in the block (also `?.` on a `T!E`) is ``'?' is not allowed inside a defer block: a deferred block has no caller to propagate to; handle the error in the block with `match` or `??` ``, whatever the function returns. A `?` in a `recover:`, a nested `fn` or a closure in the block targets that construct. Rust rejects `?` in `Drop::drop`, and a Go deferred func cannot return an error to its caller.
-- `return` anywhere in the block (also in an `if`/`for`/`match`/`wait:` arm) is
+- A `?` in the block (also `?.` on a `T!E`) is ``'?' is not allowed inside a defer block: a deferred block has no caller to propagate to; handle the error in the block with `match` or `??` ``, whatever the function returns. A `?` in a `recover`, a nested `fn` or a closure in the block targets that construct. Rust rejects `?` in `Drop::drop`, and a Go deferred func cannot return an error to its caller.
+- `return` anywhere in the block (also in an `if`/`for`/`match`/`wait` arm) is
   `'return' is not allowed inside a defer block: a deferred block has no caller to return to`. A
   `break` or `continue` that would leave the block is `'break' is not allowed inside a defer block: a
   deferred block runs at scope exit, outside the loop`. A `return` in a nested `fn` declared in the
@@ -452,7 +452,7 @@ fn handle(conn: Conn) {
 | `match f(): ?v: … !e: …` | handles every outcome by pattern, and may produce a value | no |
 
 **`else` = handle and leave.** `v := f() else e: <block>` binds `v` on success. On failure the block
-runs with the error bound to `e` (`else _:` binds nothing, like `else:`) and MUST leave: `return`
+runs with the error bound to `e` (`else _` binds nothing, like `else`) and MUST leave: `return`
 (including `return !e`), `break`, `continue`, `panic(...)`, or an `if` / `match` whose every branch
 leaves. `os.exit(n)` is an ordinary call to the checker (Go's `os.Exit`): write `panic("unreachable")`
 after it. The block never produces a value; use `??` for a default and `match` for a computed value.
@@ -463,17 +463,17 @@ fn load(path: str) -> Config!str {
         log("cannot read {path}: {e}")
         return !e
     }
-    port := text.to_int() else {        # `else:` ignores the error (the only form for a `T?`)
+    port := text.to_int() else {        # `else` ignores the error (the only form for a `T?`)
         return !"not a number"
     }
-    save(path) else e {                 # a `None!E` call: the statement form (or `_ := … else e:`)
+    save(path) else e {                 # a `None!E` call: the statement form (or `_ := … else e { … }`)
         return !e
     }
     return Config(port)
 }
 ```
 
-A destructuring binding takes the guard too; the error is the call's own. For a `T?` the form is `else:`.
+A destructuring binding takes the guard too; the error is the call's own. For a `T?` the form is `else`.
 
 ```chezzi
 fn span(path: str) -> int!str {
@@ -488,26 +488,22 @@ fn span(path: str) -> int!str {
 ```
 
 - A block that can fall through is `else block must leave (return, break, continue, panic)`.
-- A guard may stand in any block, a `spawn:`, `defer:` or `recover:` block too. The statement that
-  leaves the guard's block is judged as it would be outside a guard: in a `spawn:` block a
+- A guard may stand in any block, a `spawn`, `defer` or `recover` block too. The statement that
+  leaves the guard's block is judged as it would be outside a guard: in a `spawn` block a
   `continue` to a loop inside the task and a `panic` are fine, and a `return` is `'return' is not
   allowed inside a spawn block: …`.
-- The guard exists on a `:=` or typed binding and on a bare call. An assignment (`x = f() else e:`,
-  `a, b = …`, `self.f = …`, `xs[i] = …`, `x += …`) and `return f() else e:` are parse errors:
+- The guard exists on a `:=` or typed binding and on a bare call. An assignment (`x = f() else e { … }`,
+  `a, b = …`, `self.f = …`, `xs[i] = …`, `x += …`) and `return f() else e { … }` are parse errors:
   ``an `else` guard belongs on a `:=` binding or a bare call, not on an assignment or `return` ``.
   A value list (`a, b := 1, 2`) takes no guard.
-- On the line of an inline `if` or `elif` body, a bare `else:` or `elif` after the body's statement
-  belongs to the `if` (`if c: f() else: g()` is the if-expression). `else e:` stays a guard there:
-  `if c: save(p) else e: return`. A bare-`else:` guard on that statement needs the indented form:
-  `if c: f() else: return` is `` a one-line `if`/`else` takes an expression in each branch; … ``.
-  The same error applies to `if c: r := recover: f() else: panic("p")` (an inline `recover:` takes one
-  expression). A one-line `elif` takes no `else:` or `elif` after its body:
-  ``an `elif` body ends its line; write the next `elif` or `else:` on its own line, and an `else:` guard in an indented body``.
-- `else e:` on a `T?` is an error: `` `else e:` needs an error to bind, and int? has none; write `else:` ``.
+- After an `if` or `elif` with a `:` body, an `else` or `elif` belongs to the `if`
+  (`if c: f() else: g()` is the if-expression). To guard the call, use a block:
+  `if c { save(p) else e { return } }`.
+- `else e` on a `T?` is an error: `` `else e` needs an error to bind, and int? has none; write `else` ``.
 - On an `int?!E` value `else` handles the outer error, and `v` is the `int?`.
 - At module top level there is no `return`: leave with `panic`, `break` / `continue` in a
   loop, or use `?`. `os.exit` ends the program but does not count as leaving for the checker. Inside a nested fn or a generator `return` leaves that fn.
-- A `spawn:` block and a `defer:` block reject it, as they reject `?`.
+- A `spawn` block and a `defer` block reject it, as they reject `?`.
 
 ### Force methods: `x.unwrap()` and `x.expect(msg)`
 
@@ -526,9 +522,9 @@ m := "42".to_int().expect("day 1")    # 42
 | `x.unwrap() -> T` | `panic("unwrap: None")` | `panic("unwrap: <error>")` |
 | `x.expect(msg: str) -> T` | `panic("<msg>")` | `panic("<msg>: <error>")` |
 
-Both panic (a recoverable fault, catchable by `recover:`) rather than returning a carrier. `x.m()`
-calls the carrier's method and `x?.m()` the payload's. Prefer `?`, `??`, `else:` or `match` for an
-expected failure. `else:` is a statement form, so a one-line closure body cannot hold it; `expect` is the expression-shaped force form there:
+Both panic (a recoverable fault, catchable by `recover`) rather than returning a carrier. `x.m()`
+calls the carrier's method and `x?.m()` the payload's. Prefer `?`, `??`, `else` or `match` for an
+expected failure. `else` is a statement form, so a one-line closure body cannot hold it; `expect` is the expression-shaped force form there:
 
 ```chezzi
 nums := text.split_lines().map(fn(s): s.to_int().expect("day 1"))

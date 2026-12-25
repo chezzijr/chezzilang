@@ -497,7 +497,7 @@ enum F {
     }
 
     // `Self` is a type inside an inherent method body. A nested fn now INHERITS it (DEC-302), so
-    // the `fn f():` position is a legal `Self`, not a type-as-value cell.
+    // the `fn f()` position is a legal `Self`, not a type-as-value cell.
     for pos in positions.iter().filter(|p| !p.starts_with("fn f()")) {
         let indented: String = pos
             .replace('T', "Self")
@@ -580,7 +580,7 @@ enum F {
     );
 }
 
-// TICKET-260 (U8): a `recover:` block has no tail value; its type is `!`.
+// TICKET-260 (U8): a `recover` block has no tail value; its type is `!`.
 #[test]
 fn recover_block_tail_value_is_rejected() {
     rejects(
@@ -1056,7 +1056,7 @@ fn width_type_local_annotation_rejected() {
     );
 }
 
-/// `_` is the blank identifier at the `else` guard's error binder too: `else _:` binds nothing, so a
+/// `_` is the blank identifier at the `else` guard's error binder too: `else _` binds nothing, so a
 /// read of `_` in the guard body is the blank-read error. It was check-OK and then a compiler panic
 /// (`global '_' has no slot`): the checker bound `_` as a local and the compiler did not.
 #[test]

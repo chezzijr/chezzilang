@@ -52,7 +52,7 @@ test fn parse_at_depth_limit_still_ok() {
 }
 
 test fn parse_past_depth_limit_returns_err_and_keeps_running() {
-    # No `recover:` needed here — the whole point of the fix is that the depth guard turns what
+    # No `recover` needed here — the whole point of the fix is that the depth guard turns what
     # used to be an uncaught VM abort into an ordinary `!e`, in-band with the `T!E` contract.
     deep := "[".repeat(2001) + "]".repeat(2001)
     match json.parse(deep) {

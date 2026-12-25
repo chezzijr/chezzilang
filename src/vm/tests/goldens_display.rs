@@ -58,7 +58,7 @@ fn pad_left_empty_fill_is_recoverable_fault() {
         );
     }
 
-    // The fault is CATCHABLE by `recover:` (a recoverable fault, not a host panic).
+    // The fault is CATCHABLE by `recover` (a recoverable fault, not a host panic).
     let rec = "fn main() {\n\
                \x20   r := recover {\n\
                \x20       \"a\".pad_left(5, \"\")\n\

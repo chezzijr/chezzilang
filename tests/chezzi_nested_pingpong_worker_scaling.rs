@@ -2,10 +2,10 @@
 //! `MnSched::wake_run_wide` (`src/vm/mod.rs`) calls `wake_key` on every other live sched once per
 //! channel wake, and `wake_key` used to call `notify_waiters()` even when its bucket drain requeued
 //! NO fiber. The pin runs a ping-pong inside an `Executor` job: a job's VM has no `mn`, so its
-//! `parallel:` builds a top-level eager sched that is a live peer of main's sched, whose workers sit
+//! `parallel` builds a top-level eager sched that is a live peer of main's sched, whose workers sit
 //! idle while main waits on `done.recv()`. Debug binary, 2026-09-18, 12 rounds: fixed 1,479-10,144
 //! switches at T=2 and T=8; with `wake_key`'s `if n > 0` guard removed, 159,558-190,230. It used to
-//! run the ping-pong four nested `parallel: spawn:` levels deep, where each level built a private
+//! run the ping-pong four nested `parallel spawn:` levels deep, where each level built a private
 //! eager sched. TICKET-131 made those levels fiber-owned scopes on main's sched, so that shape has no
 //! peer: with the guard removed on top of TICKET-131 it ran the same distribution as without. Do not
 //! move this pin back to a nested shape. Its leftover debug-only slow mode is W13-28.

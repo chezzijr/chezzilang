@@ -295,7 +295,7 @@ impl Compiler {
     /// bytecode its eager form emits, and there is no second dispatch list to keep in sync.
     ///
     /// The wrapper is a `MakeClosure` rather than a `MakeFunc` only so it can reach the enclosing
-    /// frame's `$w:T` witnesses the way a `defer:` block does ([`Self::with_witness_captures`]); nothing
+    /// frame's `$w:T` witnesses the way a `defer` block does ([`Self::with_witness_captures`]); nothing
     /// else is captured, so a witness-free target is still a capture-free callee. Returns the operand count for `DeferCall`/`SpawnCall`.
     pub(super) fn compile_receiverless_target(
         &mut self,
@@ -499,7 +499,7 @@ impl Compiler {
     }
 
     /// M24 Task 4 — append the enclosing frame's hidden `$w:T` bindings to a nested body's capture
-    /// entries (closure, nested `fn`, `spawn:`/`defer:` block). They can never survive the
+    /// entries (closure, nested `fn`, `spawn`/`defer` block). They can never survive the
     /// free-variable filter — `$` is unspellable, so no source name makes one free — so a child proto
     /// reaches its witness only because this puts it back. `snapshot` is the SAME `snapshot_entries()`
     /// the free filter ran over, so a `$w:T` the enclosing frame itself only CAPTURED (a closure in a

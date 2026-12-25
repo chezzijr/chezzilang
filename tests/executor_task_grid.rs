@@ -139,7 +139,7 @@ fn run(name: &str, src: &str, mode: Mode, threads: &str, stdin_after: Option<Dur
     }
 }
 
-/// How a party is started. `nursery` parties start inside a `parallel:` body; the others start on
+/// How a party is started. `nursery` parties start inside a `parallel` body; the others start on
 /// the Executor `ex`. `start` has `$F` where the party's zero-argument function goes.
 struct Party {
     name: &'static str,
@@ -262,9 +262,9 @@ fn burn() {
 }
 ";
 
-/// `PRELUDE`, `decls`, then `body` run by the party's context: inside `parallel:` for a nursery
+/// `PRELUDE`, `decls`, then `body` run by the party's context: inside `parallel` for a nursery
 /// party, between `ex := Executor.new(1)` and `end` for the others. `$S(f)` in a body line expands to
-/// the party's start of `f`. `test` wraps the context in `test fn cell():` instead of `main`.
+/// the party's start of `f`. `test` wraps the context in `test fn cell()` instead of `main`.
 fn prog(p: &Party, decls: &str, body: &[&str], end: &str, test: bool) -> String {
     let mut s = String::from(PRELUDE);
     s.push_str(decls);
@@ -1191,7 +1191,7 @@ fn a_refused_submit_is_a_settled_task() {
 /// The deadlock verdict is a run end, never a Task outcome: a job whose nursery waits on a channel
 /// nobody sends to ends the run with the deadlock report, rc 1, and the code after `shutdown()`
 /// never runs (the owner contract keeps the verdict as it was). Every task is asleep: main at its
-/// `shutdown()` join (task 1), the job at its `parallel:` join, then the job's child at its
+/// `shutdown()` join (task 1), the job at its `parallel` join, then the job's child at its
 /// `recv()` (pre-order; Go twin: fatal, all asleep).
 #[test]
 fn a_deadlock_in_a_job_ends_the_run_and_is_not_its_tasks_outcome() {

@@ -1,4 +1,4 @@
-# tests/chz/spec/nursery_escape_defer_order_test.chz — W14-4: an escape (`return`) from `parallel:`
+# tests/chz/spec/nursery_escape_defer_order_test.chz — W14-4: an escape (`return`) from `parallel`
 # must let the nursery's cancelled children finish unwinding (their defers run) BEFORE any
 # enclosing block's defer runs. Go twin: cancel + wg.Wait() before return.
 # The child parks on `hold`, which nobody sends on, so only the escape's cancel ends it; `started`
@@ -41,7 +41,7 @@ test fn return_from_nursery_runs_child_defers_before_enclosing_defers() {
 }
 
 
-# Every escape kind: the block's own defers, then the cancelled children's defers (a `parallel:`
+# Every escape kind: the block's own defers, then the cancelled children's defers (a `parallel`
 # child parks on `hold`, which nobody sends on), then the enclosing blocks' defers.
 fn child(log: Shared[str], ready: Channel[int], hold: Channel[int]) {
     defer log.update(fn(s: str) -> str: s + "C")
@@ -237,8 +237,8 @@ fn fault_order(log: Shared[str]) {
 }
 
 
-# TICKET-299 (wave 24 F2): a fault leaves a `parallel:` level as an escape does, wherever the
-# `recover:` sits: the level's defers, then its cancelled children's, then the enclosing ones.
+# TICKET-299 (wave 24 F2): a fault leaves a `parallel` level as an escape does, wherever the
+# `recover` sits: the level's defers, then its cancelled children's, then the enclosing ones.
 test fn a_fault_caught_by_the_caller_runs_body_then_child_then_owner_defers() {
     log := Shared("")
     r := recover {

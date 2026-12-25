@@ -1,5 +1,5 @@
 # Bench: `defer` drain throughput (plan 2026-11-07-defer-drain-frames). Each of 500k calls
-# registers two defers, a closure (`defer:` block) and a native method call (`xs.pop`), and
+# registers two defers, a closure (`defer` block) and a native method call (`xs.pop`), and
 # drains both when it returns: one drain trampoline per return. Prints 125000250000.
 
 fn step(xs: List[int], acc: List[int], i: int) {

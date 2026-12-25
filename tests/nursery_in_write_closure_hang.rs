@@ -1,4 +1,4 @@
-//! TICKET-245 — a `parallel:` nursery inside a `RwShared.write` closure, called from 3 tasks,
+//! TICKET-245 — a `parallel` nursery inside a `RwShared.write` closure, called from 3 tasks,
 //! hangs silently at `CHEZZI_THREADS=1` and `2` (expected `240`, as at the default worker count).
 
 use std::io::{Read, Write};

@@ -1,4 +1,4 @@
-//! TICKET-103 (W12-1 / W12-4) — at `CHEZZI_THREADS=1`, a nested `parallel:` nursery whose OWNER
+//! TICKET-103 (W12-1 / W12-4) — at `CHEZZI_THREADS=1`, a nested `parallel` nursery whose OWNER
 //! body blocks on a channel op is falsely `deadlock`-faulted even though a live sibling can still
 //! unblock it, and a task that RECOVERS a genuine inner-nursery `deadlock` poisons the enclosing
 //! nursery's bookkeeping so a later live rendezvous is also falsely reported as `deadlock`.
@@ -64,8 +64,8 @@ fn nested_nursery_owner_blocked_on_channel_op_completes_at_threads_1() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// W12-4 (TICKET-135, D1): a task `recover:`s a genuine inner-nursery `deadlock`. The verdict is
-/// FATAL, so `recover:` is transparent to it: the program aborts, `inner err` never prints, and the
+/// W12-4 (TICKET-135, D1): a task `recover`s a genuine inner-nursery `deadlock`. The verdict is
+/// FATAL, so `recover` is transparent to it: the program aborts, `inner err` never prints, and the
 /// later `out` rendezvous and the outer join never run.
 #[test]
 fn a_recovered_inner_deadlock_is_fatal_at_threads_1() {
@@ -85,7 +85,7 @@ fn a_recovered_inner_deadlock_is_fatal_at_threads_1() {
         );
         assert!(
             !stdout.contains("inner err") && !stdout.contains("done"),
-            "round {round}: `recover:` must not catch the verdict, got stdout: {stdout}"
+            "round {round}: `recover` must not catch the verdict, got stdout: {stdout}"
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -594,7 +594,7 @@ fn recursive_depth(_threads: Option<&str>) -> usize {
 
 /// TICKET-103 (W12-1, W12-4) — every live nested-nursery shape completes with Go's output at every
 /// worker count: an owner blocked on its own child's channel, a recursion of that shape (30 deep at
-/// T=1), a fn whose `parallel:` joins before its fall-through, `return` or `?` while a caller feeds
+/// T=1), a fn whose `parallel` joins before its fall-through, `return` or `?` while a caller feeds
 /// its child, and a sibling spawned after the inner nursery opened. (The recovered-inner-deadlock
 /// shapes moved to the fatal test below: TICKET-135, D1.)
 ///
@@ -670,7 +670,7 @@ fn fixed_nested_nursery_shapes_complete_at_every_worker_count() {
 /// TICKET-103 — the fix must not turn a genuine nested deadlock into a hang: an owner blocked on a
 /// child that waits on a channel nobody sends, and a recovered inner deadlock whose task then
 /// waits on a channel nobody sends, both still fault `deadlock` at every worker count. TICKET-135
-/// (D1): the shapes that `recover:` an inner deadlock (`recovered`, `recovered_swapped`,
+/// (D1): the shapes that `recover` an inner deadlock (`recovered`, `recovered_swapped`,
 /// `late_recover`, `cousin_fed`, `exec_nested`) abort too, before any post-recover line prints.
 #[test]
 fn nested_nursery_genuine_deadlocks_still_fault_at_every_worker_count() {

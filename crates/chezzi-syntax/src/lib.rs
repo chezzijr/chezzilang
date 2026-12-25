@@ -22,7 +22,7 @@ pub mod slice;
 ///
 /// The front-end walks the AST with several *recursive* tree-walkers — `desugar::walk_expr`, the
 /// checker's type-inference walk, and the compiler's lowering — each recursing once per AST node.
-/// A **deep-but-valid** AST therefore overflows the host stack (SIGABRT, uncatchable by `recover:`).
+/// A **deep-but-valid** AST therefore overflows the host stack (SIGABRT, uncatchable by `recover`).
 /// The parser's `MAX_DEPTH` recursion guard bounds *recursively*-parsed nesting, but left-associative
 /// binary chains (`a + b + c …`) and postfix chains (`x.f.f…`, `a[0][0]…`, `f().g()…`) parse in
 /// *iterative* loops, so they build a left-leaning AST far deeper than `MAX_DEPTH` without ever

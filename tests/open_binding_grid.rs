@@ -62,7 +62,7 @@ enum Verdict {
     Print,
 }
 
-/// `top` goes after the prelude and `body` inside `fn main():`; an empty `body` is a top-level
+/// `top` goes after the prelude and `body` inside `fn main()`; an empty `body` is a top-level
 /// cell. `read` is appended for `?5`, whose untyped cells are accepted and read by `match`.
 struct Site {
     name: &'static str,
@@ -509,7 +509,7 @@ fn counted_cells() -> Vec<(String, String, usize, Vec<&'static str>)> {
         1,
         vec![],
     ));
-    // TICKET-260: a `recover:` block has no tail value, so `r` is `!` and never open; each cell below
+    // TICKET-260: a `recover` block has no tail value, so `r` is `!` and never open; each cell below
     // keeps the nested statement and reports only the poisoned `xs` (once).
     out.push((
         "(j) a nested read does not silence the outer binding".into(),

@@ -281,7 +281,7 @@ fn prog(p: Party, h: Handle, s: State, e: Event) -> String {
         "fn target() -> int {{\n    io.eprint(\"T start\")\n{}{target_act}    print(\"T end\")\n    return 7\n}}\n",
         state_body(s)
     ));
-    // The handle reader `rd` for a `defer:` read (event 3).
+    // The handle reader `rd` for a `defer` read (event 3).
     match h {
         Handle::Submit => {}
         Handle::Kept => src.push_str(
@@ -327,7 +327,7 @@ fn prog(p: Party, h: Handle, s: State, e: Event) -> String {
             body.push(bind(h, "b", submit_expr(h, "ex", "blocker()")));
         }
         body.push(bind(h, "h", submit_expr(h, "ex", "target()")));
-        // A fire-and-forget fault leaves main sleeping (TICKET-289); only a `defer:` reads the handle.
+        // A fire-and-forget fault leaves main sleeping (TICKET-289); only a `defer` reads the handle.
         let ff = e == Event::FireAndForgetFault || (e == Event::HandleFault && h == Handle::Submit);
         if ff {
             if h != Handle::Submit {

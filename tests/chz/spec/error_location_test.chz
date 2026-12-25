@@ -1,6 +1,6 @@
 # tests/chz/spec/error_location_test.chz — a caught Error's origin span (W8-22, TICKET-026).
 #
-# A fault caught by `recover:` carries where it happened (`origin()`), and so does a
+# A fault caught by `recover` carries where it happened (`origin()`), and so does a
 # user `!...`: where it was first made an error, kept through `?`. `error()` stays byte-identical
 # in both cases. The full grid is `error_origin_grid_test.chz`.
 

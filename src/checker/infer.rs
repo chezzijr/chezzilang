@@ -205,7 +205,7 @@ impl Checker {
     }
 
     /// [`Self::install_hint`] with the hint's payload marker kept: a branch arm forwards its
-    /// node's whole hint ([`ChildHint::Same`]), a payload hint under `?`, `??` or `else:` included.
+    /// node's whole hint ([`ChildHint::Same`]), a payload hint under `?`, `??` or `else` included.
     pub(super) fn install_whole_hint(&mut self, e: &Expr, hint: Hint, slot: bool) {
         self.expected_hint = Some(hint);
         self.hint_owner = (slot && e.id.0 != crate::ast::NodeId::SYNTH.0).then_some(e.id);
@@ -854,7 +854,7 @@ impl Checker {
                 self.error(
                     *name_span,
                     format!(
-                        "`else {name}:` needs an error to bind, and {ty} has none; write `else:`"
+                        "`else {name}` needs an error to bind, and {ty} has none; write `else`"
                     ),
                 );
                 Ty::Unknown
@@ -880,7 +880,7 @@ impl Checker {
         payload
     }
 
-    /// `recover:` types as `Result[T]`. The inline form `recover: expr` carries the expression's type.
+    /// `recover` types as `Result[T]`. The inline form `recover: expr` carries the expression's type.
     /// The block form has no tail value (U8): every statement is an ordinary statement and the block
     /// is `!` (`Result[nil]`), the error or nothing.
     /// `rule` is the node's [`child_hint`]: the inline expression's; a block's statements see none.

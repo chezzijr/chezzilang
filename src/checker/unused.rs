@@ -8,7 +8,7 @@
 //! The warn/silent table is measured against the runtime (`docs/reference/syntax/` §"Unused locals warn"):
 //! candidates are fn-local and block-local `:=`/`let` names, nested `fn` names and `for` loop
 //! variables. Never a candidate: module-scope bindings (an importer may read them), parameters (Go
-//! does not warn), `match`/`wait:`/comprehension bindings, and any `_`-prefixed name. A call inside a
+//! does not warn), `match`/`wait`/comprehension bindings, and any `_`-prefixed name. A call inside a
 //! nested fn's own body is not a read of its name (rustc `dead_code`). A plain `=` is a write, not a
 //! read; a compound `+=` counts as a read (Go counts it as a use).
 

@@ -135,7 +135,7 @@ fn value_slot_protocol_note_matches_the_generic_bound_wording() {
     assert_eq!(errs.len(), 1, "expected exactly one error, got: {errs:?}");
     assert_eq!(
         errs[0].message,
-        "argument 1 of 'viaSlot': expected Named, found Dog \u{2014} type Dog does not satisfy Named (Dog does not list Named; add it: `struct Dog(Named):`)"
+        "argument 1 of 'viaSlot': expected Named, found Dog \u{2014} type Dog does not satisfy Named (Dog does not list Named; add it: `struct Dog(Named)`)"
     );
 }
 
@@ -1607,7 +1607,7 @@ fn a_bound_naming_a_generic_protocol_alias_is_refused_by_name() {
     );
 }
 
-/// TICKET-109 (W12-12): N nested `fn` declarations (`fn f0(): fn f1(): ... pass`) made `check`
+/// TICKET-109 (W12-12): N nested `fn` declarations (`fn f0() { fn f1() { ... } }`) made `check`
 /// exponential in N. The checker walks an un-annotated nested fn's body twice (`infer_fn_ret`, then
 /// `check_fn_body`), and every enclosing inference walk repeats both. TICKET-157 memoizes the
 /// speculative `infer_fn_ret` per nested-fn decl span, so the body is walked once per encounter.

@@ -44,17 +44,17 @@ day's binary.
 
 | # | Rule | Removes | Status | Decision needed |
 |---|---|---|---|---|
-| U1 | A dedent ends a block expression; an `else` belongs to the statement whose header starts at its column | Family A of wave 23, S1-1, S1-2 | TICKET-249 (landed) | no (owner: indentation decides) |
+| U1 | The `}` ends a block expression. An `else` belongs to the header or value whose `}` stands before it, on the same line or the next; on the next line it never belongs to a `:` body | Family A of wave 23, S1-1, S1-2 | TICKET-249 (landed) | no (owner, 2026-12-24: braces decide; before that, indentation) |
 | U2 | A hook is the method that satisfies the builtin protocol; a declared type with methods is one kind (struct and enum alike) | Family D of wave 23, enum half-hooks, `List.from_iter(s)` for a bounded parameter | TICKET-250 (done) | no |
 | U3 | A receiver is the first parameter of a method and nothing else | the `self` universal cast (P0) | TICKET-250 (note added) | no (owner: `self` is the special word) |
 | U4 | An un-hinted `?x` is a carrier from creation; a wrapper holds its operand | Families B and C of wave 23 | TICKET-248, TICKET-247 (landed) | no |
-| U5 | An operator accepts a type exactly when the type satisfies the operator's protocol; builtin types declare their protocols like user types | `in`/`Contains`, `+`/`Add`, `==`/`Eq`, display/`Stringable`, sibling-type holes | TICKET-257 (landed); re-run 2026-10-16; `false < true`, `bytes.zeroed(2)`, `"ab" * 3` (now `.repeat`) and `match 1.5:` landed 2026-11-03; still open: `{1, 2}.map(f)` (enum `.copy()` settled by wave 24 F4: `copy` exists only when declared) | decided, see below |
+| U5 | An operator accepts a type exactly when the type satisfies the operator's protocol; builtin types declare their protocols like user types | `in`/`Contains`, `+`/`Add`, `==`/`Eq`, display/`Stringable`, sibling-type holes | TICKET-257 (landed); re-run 2026-10-16; `false < true`, `bytes.zeroed(2)`, `"ab" * 3` (now `.repeat`) and `match 1.5` landed 2026-11-03; still open: `{1, 2}.map(f)` (enum `.copy()` settled by wave 24 F4: `copy` exists only when declared) | decided, see below |
 | U6 | One iteration source: `for`, comprehensions, `List()`/`Set()`/`Map()`, destructuring and `Iterable` ask one function | range, channel, Set of tuples, std containers, `std.iter` | TICKET-253 (ranges), TICKET-257 (channels) | decided, see below |
 | U7 | A range is a value | every "a range is only valid as" site, `range()`, slice spelling | TICKET-253, TICKET-254 (landed) | decided, see below |
-| U8 | A block expression is an expression wherever layout exists, and layout exists inside brackets and interpolation holes | `match`/`recover:` rejected inside brackets, parameter default against field default, inline fn body against lambda body, line breaks in a hole | TICKET-260 (landed); re-run 2026-10-16: still open a line break inside a hole | decided, see below |
+| U8 | A block expression is an expression wherever layout exists, and layout exists inside brackets and interpolation holes | `match`/`recover` rejected inside brackets, parameter default against field default, inline fn body against lambda body, line breaks in a hole | TICKET-260 (landed); re-run 2026-10-16: still open a line break inside a hole | decided, see below |
 | U9 | One pattern grammar at every binding site; a bare tuple is a tuple wherever an expression list ends a statement | destructuring differences, `return a, b`, 1-tuple types | TICKET-257 (map pairs only); re-run 2026-10-16: bare tuples fixed; 1-tuple fixed by TICKET-273 | decided, see below |
 | U10 | A function is a function: one parameter-list grammar and one "is a value" rule for every callable | defaults/variadics/generics by function kind, constructors and builtins as values | TICKET-259 ("a type name is never a value") | decided, see below |
-| U11 | A boundary block (`spawn:`, `defer:`, `recover:`, generator body) states once what may cross it | six separate checks, three message families | closed 2026-11-02: one table, `boundary::RULES` (`checker/boundary.rs`), and one message shape; an `else` guard is no construct of its own (its leaving statement decides); `tests/boundary_grid.rs` runs every cell | no |
+| U11 | A boundary block (`spawn`, `defer`, `recover`, generator body) states once what may cross it | six separate checks, three message families | closed 2026-11-02: one table, `boundary::RULES` (`checker/boundary.rs`), and one message shape; an `else` guard is no construct of its own (its leaving statement decides); `tests/boundary_grid.rs` runs every cell | no |
 | U12 | The string / hole seam has one owner: the hole scanner sees what was written, not what escapes produced | escapes live as syntax, nested literals unescaped twice | TICKET-252 (landed) | no |
 | U13 | One name-resolution rule and one reserved set | user type named like a builtin, std import against user import, "unknown name 'str'" | `ea2ecda3`, `b19dab23`, `8c90e406` (a declaration shadows a builtin; one reserved set; one binding per name); re-run 2026-10-16: still open a divergent fn (`panic` inside) is not bottom-typed | small |
 | U14 | A physical line has one definition | CRLF blank line, CRLF in strings, tab on a blank line | TICKET-271 (CRLF, landed); a whitespace-only line with a tab, or one with a tab then a comment, is blank (2026-11-03, CPython runs both) | no |
@@ -76,7 +76,7 @@ These settle rules U5 to U10, U15 and U16. Ancestor output is from programs that
 | U7, negative bounds | A negative bound means "count from the end" in every slice form. One function resolves a `Range` against a length `n`: a missing start is 0 and a missing end is `n`; a negative bound `b` becomes `b + n`; an inclusive end adds 1 after that; both bounds clamp to `0..n`; start >= end gives an empty result. `xs[0..=-1]` is the whole list. A plain index stays strict: `xs[-4]` faults. Rust has no negative index; CPython owns this rule. |
 | U16, reverse | `reversed()` returns a new value on `List`, `str`, `bytes`, `bytearray`. `reverse()` changes in place and exists on `List` and `bytearray` only. `str.reverse()` is deleted. |
 | U6, channels | `Channel[T]` satisfies `Iterable[T]`. `for v in ch` ends when the channel is closed and empty; `List.from_iter(ch)` blocks until then (Rust: `rx.iter().collect()`). The comprehension veto and the `for`-only arms go away. |
-| U8 | A block expression is legal in value position only: the right side of `:=`, `=`, `return`, `yield`, and a lambda body. The `if` form is an expression only on one line (`if a: b else: c`, with `elif`); an `if` with an indented block is a statement, because a Chezzi block has no tail value. A `match` used as a value has expression arms. Open: the `recover:` block (see below). |
+| U8 | A block expression is legal in value position only: the right side of `:=`, `=`, `return`, `yield`, and the one expression after any `:` (`if c: match n { … }`, a lambda or fn body, an arm). The `if` form is an expression only on one line (`if a: b else: c`, with `elif`); an `if` with a `{ }` block is a statement, because a Chezzi block has no tail value. A `match` used as a value has expression arms. Open: the `recover` block (see below). |
 | U9 | One unpacking grammar at `:=`, `for`, comprehensions and `match`. No outer parentheses (`a, b := t`, as Python); a nested pattern takes parentheses (`a, (b, c) := t`); `_` skips a slot; a bare tuple is a tuple at the end of a statement (`return a, b`, `x := 1, 2`). Only shapes whose size the checker knows unpack outside `match`: tuples and struct fields. No list unpack and no `*rest`. An enum variant unpacks in `match` only. |
 | U10 | A type name is never a value. A parameter of type `fn(T) -> U` accepts a function; `xs.map(MyStruct)`, `xs.map(E.Variant)` and `xs.map(str)` are errors that say the name is a type, and the user writes `fn(e): MyStruct(e)`. |
 | U15 | An operator returns a new value and never mutates an operand, for every builtin and std type. `x OP= v` means `x = x OP v` for every type; `xs += [v]` no longer mutates in place (this reverses DEC-015 and DEC-032). In-place change is a method: `xs.push(v)`, `xs.extend(ys)`. A user type can break the rule; the docs state it as a convention. |
@@ -95,10 +95,10 @@ These settle rules U5 to U10, U15 and U16. Ancestor output is from programs that
   function alike. `s.get().push(2)` gets no warning: `get()`
   returns the box's live value (M3.3).
 
-**`recover:` (decided 2026-10-12).** The block form (`recover:` followed by an indented block) has no
+**`recover` (decided 2026-10-12).** The block form (`recover { … }`) has no
 tail value: its type is `!` (`None!`, "the error, or nothing"), like Rust's `Result<(), Error>`. The
 inline form `recover: expr` has type `T!` (the value, or the error). To take a value out of a block,
-assign inside it. At audit time the last expression of a block was its value (`s := recover:` +
+assign inside it. At audit time the last expression of a block was its value (`s := recover` +
 `x := 10` + `x / 2` gave `5`, type `int!`); the repo had 144 block uses and 360 inline uses, and the
 number of blocks that read a tail value was not measured. `None` in `None!` means "returns nothing": it
 is not a value type (`x: None = None` is an error), `None?` is not a type, and success is a bare
@@ -111,8 +111,8 @@ Decided before any fix. Families, repros and sites: `~/.claude/plans/2026-11-09-
 
 | Family | Decision | Ancestor (run) |
 |---|---|---|
-| F1 cut and verdict | Replaced 2026-11-16/17 by the one global deadlock check (plan `2026-11-17-checkdead`). A run deadlocks only when every task is blocked: `deadlock: every task is blocked`, every task listed at its wait, always fatal, no `recover:` catches it. A lock cycle (write or read guard) and a task re-entering its own guard block and are reported by that check, not by a fault of their own (owner, 2026-11-16). A partial deadlock hangs, as in Go. Q3 closed: the report lists every task at a join (`waiting for a nursery join`, `waiting for an Executor join`), as Go lists `WaitGroup.Wait` (owner, 2026-11-17). Q4 closed: `CUT` is kept only for a guard held by a task dropped at a `chezzi test` per-test deadlock; a cancel of a holder releases its guard as it unwinds and publishes its partial change, as a Go `defer mu.Unlock()` does (owner, 2026-11-17). | Go: `fatal error: all goroutines are asleep - deadlock!` |
-| F2 `parallel:` defer order | A level's body `defer`s run before its children are cancelled and joined on every non-normal exit (fault, `?`, `return`, `break`/`continue`, cancel), wherever the `recover:` sits. Normal fall-through keeps the order of 43cdc74e (after the join). | Go `defer` + `wg.Wait`, Python `TaskGroup` + `finally`: cleanup first in both shapes |
+| F1 cut and verdict | Replaced 2026-11-16/17 by the one global deadlock check (plan `2026-11-17-checkdead`). A run deadlocks only when every task is blocked: `deadlock: every task is blocked`, every task listed at its wait, always fatal, no `recover` catches it. A lock cycle (write or read guard) and a task re-entering its own guard block and are reported by that check, not by a fault of their own (owner, 2026-11-16). A partial deadlock hangs, as in Go. Q3 closed: the report lists every task at a join (`waiting for a nursery join`, `waiting for an Executor join`), as Go lists `WaitGroup.Wait` (owner, 2026-11-17). Q4 closed: `CUT` is kept only for a guard held by a task dropped at a `chezzi test` per-test deadlock; a cancel of a holder releases its guard as it unwinds and publishes its partial change, as a Go `defer mu.Unlock()` does (owner, 2026-11-17). | Go: `fatal error: all goroutines are asleep - deadlock!` |
+| F2 `parallel` defer order | A level's body `defer`s run before its children are cancelled and joined on every non-normal exit (fault, `?`, `return`, `break`/`continue`, cancel), wherever the `recover` sits. Normal fall-through keeps the order of 43cdc74e (after the join). | Go `defer` + `wg.Wait`, Python `TaskGroup` + `finally`: cleanup first in both shapes |
 | F3 names | `Self` is a keyword (`struct Self` is an error). Inside a method `Self(...)` and `Self.m()` are values. Compiler temps use the private `$` names (`__opt{n}` / `__optrecv{n}` go). Every binder kind hides a full module path (`match` bare capture, `else` err name, nested `fn` included), as `14-imports.md` says. The no-inference rule of TICKET-238 now covers module globals, unresolved locals and untyped closure parameters only (2026-12-15, plan `2026-12-15-local-type-inference`): an unannotated fn/block local `xs := []` keeps open `Ty::Var` slots across statements and errors at its binding line only when its scope ends unresolved. Still open: (Q4) `std := 1` beside `import std.math` is accepted while `math := 1` is rejected; intended? | Rust: `Self` is a keyword; Go `fmt := 1; fmt.Println` and Python `case os: os.path`: the local wins |
 | F4 `copy` and the method set | No intrinsic struct `copy`. A type has `copy` only when it declares one, and the author picks shallow or deep. `List.copy` stays shallow. This is not the report's recommendation (a std `Copy` protocol), which also gave enums a `copy`: an enum now gets `copy` only by declaring it, as a struct. Owner 2026-11-14, landed with F4: hook methods are ordinary methods (`(5).str()` is `5`); a built-in never satisfies a user protocol (a user type lists it); a function value compares by identity everywhere, and `Atomic.cas` follows `==`. One method set per type: `Checker::declares_member` + `Checker::intrinsic_method`. | Rust `Clone` is opt-in; CPython `list.copy()` is shallow; Go structural interfaces; CPython/Rust fn identity |
 | F5 conversions | `[1].map(Rat.from[int])` (a picked overload as a value) works. Other F5 questions take the report's recommendations unless the owner changes them. | Rust: `<Rat as From<i64>>::from` as a value works |
@@ -161,7 +161,7 @@ were not iterable by any consumer.
 
 Block and colon expressions by position ("no" is a parse or type error):
 
-| Position | one-line `if` | `match` | `recover:` | lambda |
+| Position | one-line `if` | `match` | `recover` | lambda |
 |---|---|---|---|---|
 | `x := E`, typed let, `return E`, `yield E` | ok | ok | ok | ok |
 | struct field default | ok | ok | ok | ok |
@@ -211,11 +211,11 @@ box's contents print it `(int,)` / `(false,)` / `Shared((1,))` through one helpe
 `Self.A` work; a pattern `Self.A` does not (Rust accepts it).
 
 Boundary blocks: one table, `boundary::RULES` (`checker/boundary.rs`), says what may cross
-`spawn:`, `defer:`, `recover:` and a generator body, and every check reads it. Each rejection reads
+`spawn`, `defer`, `recover` and a generator body, and every check reads it. Each rejection reads
 `'<construct>' is not allowed inside a <block>: <reason>`. An `else` guard crosses every block: the
 statement that leaves its block decides. A `break` with no loop at all is `break outside loop`. A
 generator body rejects `defer`, `spawn`,
-`parallel:` and `wait:`: a generator opens no nursery (DEC-040).
+`parallel` and `wait`: a generator opens no nursery (DEC-040).
 
 Top level against a function body: a recursive lambda works as a global and is `unknown name` as a local;
 a nested `fn` may be redefined silently and a top-level one may not. The other differences (`?`, `return`,
@@ -235,7 +235,7 @@ Rows (S1-1, S1-2, S2-8 and S2-1 went to TICKET-249, 250 and 252):
 | S2-7 | P3 | 1-tuple type and pattern | parse error; renders `(int)` | Rust `(i64,)` | fixed by TICKET-273 (one comma-list reader, `comma_tail`; one tuple writer, `tuple_tail`) |
 | S3-1 ✔ | P1 | check and run are exponential in a `recv.name[X](args)` chain: `.map[int](inc)` repeated | 12 links 224 ms, 16 links 3.5 s, 18 links over 10 s; without `[int]` 30 links take 8 ms | rustc: 30 links in 81 ms | fixed by TICKET-269 (debug `chezzi check`, 16 links: 7243 ms -> 27 ms) |
 | S3-3 ✔ | P2 | `t.0[i](5)` on a tuple whose element 0 is a list of functions | `unknown type 'i'` (read as a type argument); `t.0[0](5)` works | Rust, CPython `4` | fixed (re-run 2026-11-08, release `5dc9f69c`: `t.0[i](5)` prints `4`) |
-| S3-4 ✔ | P2 | the generator ban on `spawn`/`defer`/`parallel:`/`wait:` is bypassed inside a `recover:` block in an `assert`; same gap gives a false "`yield` can only appear inside a generator" | check OK; the task outlives the generator | the checker's own rule | latent: no program reaches it (a block-form `recover:` sits only after `:=`, `=`, `return`); the copy is deleted, `ast::stmt_blocks` is the one walk (2026-11-08, `tests/stmt_blocks_grid.rs`) |
+| S3-4 ✔ | P2 | the generator ban on `spawn`/`defer`/`parallel`/`wait` is bypassed inside a `recover` block in an `assert`; same gap gives a false "`yield` can only appear inside a generator" | check OK; the task outlives the generator | the checker's own rule | latent: no program reaches it (a block-form `recover` sits only after `:=`, `=`, `return`); the copy is deleted, `ast::stmt_blocks` is the one walk (2026-11-08, `tests/stmt_blocks_grid.rs`) |
 | S3-6 | P3 | grammar and parser drift that the conformance test cannot see: `(x) := 5`, `enum E: A()`, `where T: None` | parser and `docs/reference/grammar.bnf` disagree on accept/reject | — | not filed; the negative literal in a sub-pattern (`(-1.5, -2):`) is in the grammar since 2026-11-03 |
 
 Facts with several deciders (from the grammar hunter's table):
@@ -333,7 +333,7 @@ Owner direction (2026-10-11): fixes are done outside the pipeline for now.
 - Protocol conformance includes parameter names (TICKET-187; Go accepts any names).
 - `defer` is block-scoped (Go: function-scoped).
 - Return type is inferred only for an inline-expression body.
-- `recover:` and `match` are not allowed inside brackets because layout is off there.
+- `recover` and `match` are not allowed inside brackets because layout is off there.
 
 Several of these are the documented half of a rule in the table above (U5, U8). Documenting a special
 case does not make it consistent.
@@ -343,7 +343,7 @@ case does not make it consistent.
 Items fixed since the audit are dropped (the generator annotation, `range()` in the syntax reference).
 
 - `docs/reference/grammar.bnf` (the Concurrency comment) says the parser and checker enforce "spawn only
-  inside a `parallel:`".
+  inside a `parallel`".
 - The syntax reference says `iter()` on an `Iterator` returns itself; on a struct with only `next`, the
   `iter` method does not exist.
 - False diagnostics: "named arguments are only supported on

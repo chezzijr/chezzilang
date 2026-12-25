@@ -219,7 +219,7 @@ fn a_child_in_a_host_call_does_not_cut_the_next_test_after_a_timeout() {
     );
 }
 
-/// TICKET-299 (wave 24 F2): a `--timeout` hard halt inside the inner of two `parallel:` levels.
+/// TICKET-299 (wave 24 F2): a `--timeout` hard halt inside the inner of two `parallel` levels.
 /// The halt unwinds synchronously with no level abort (TICKET-135 keeps `report` false for a
 /// hard halt): every body `defer` runs, innermost first, and no child is joined, so a child's
 /// `defer` output is not asserted (measured: `C` at `CHEZZI_THREADS=1` only).
@@ -279,7 +279,7 @@ fn a_hard_halt_inside_two_levels_runs_both_body_defers_innermost_first() {
     }
 }
 
-/// TICKET-299 (wave 24 F2): a hard halt in a CANCELLED task, inside two `parallel:` levels.
+/// TICKET-299 (wave 24 F2): a hard halt in a CANCELLED task, inside two `parallel` levels.
 /// `faulty`'s fault cancels `victim`; `victim` leaves its inner level (body `defer`s `B1`, then
 /// `B2`) and `B1` halts. The kids park on `hold`, so only a level abort ends them; their `defer`
 /// waits on the gate the level's `B2` / `b` sends on. `@HALT@` and `@CHECK@` are whole lines.

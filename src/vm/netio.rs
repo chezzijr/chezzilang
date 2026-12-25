@@ -23,7 +23,7 @@ macro_rules! core_accessor {
 const GUARD_SPINS: usize = 4;
 const GUARD_SPIN_LOOPS: usize = 64;
 
-/// The shared fault for a `send` to a CLOSED channel. ONE const: the top-of-`send` guard, the `wait:` send arm and the eager
+/// The shared fault for a `send` to a CLOSED channel. ONE const: the top-of-`send` guard, the `wait` send arm and the eager
 /// blocked-sender loop must all emit byte-identical text. Go panics `send on closed channel` here.
 pub(super) const CLOSED_SEND: &str = "send on a closed channel";
 

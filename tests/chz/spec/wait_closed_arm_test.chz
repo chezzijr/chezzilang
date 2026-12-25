@@ -1,4 +1,4 @@
-# D2 — a `wait:` recv arm on a closed, drained channel is READY: it is picked like any ready arm
+# D2 — a `wait` recv arm on a closed, drained channel is READY: it is picked like any ready arm
 # (first ready arm in source order wins) and binds `!RecvError`, as Go's `select` picks `<-closed`
 # (zero value, ok false) and crossbeam's `select!` gives an error (`RecvError`). Its binding is
 # `T!RecvError`, the same type `ch.recv()` returns. A guard switches a closed arm off.

@@ -257,7 +257,7 @@ fn caller(r: RwShared[int]) {
 }
 ";
 
-/// `p1b`: `main` buries itself. The outer `parallel:` body calls `r.write(body)` beside 40 tasks.
+/// `p1b`: `main` buries itself. The outer `parallel` body calls `r.write(body)` beside 40 tasks.
 fn p1b() -> String {
     format!(
         "{NEST}r := RwShared(0)\nparallel {{\n    for _ in 0..40 {{\n        spawn caller(r)\n    }}\n    \

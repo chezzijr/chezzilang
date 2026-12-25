@@ -70,7 +70,7 @@ test fn min_max_scalar() {
 }
 
 # Empty is `None`, NOT a fault — the whole family (`min`/`max`/`min_by`/`max_by`) matches its
-# `first`/`last`/`pop` siblings (Rust's `Iterator::min`), so no `recover:` is needed.
+# `first`/`last`/`pop` siblings (Rust's `Iterator::min`), so no `recover` is needed.
 test fn min_max_empty_is_none() {
     xs: List[int] = []
     assert xs.min() == None

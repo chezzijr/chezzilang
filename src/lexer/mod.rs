@@ -133,10 +133,10 @@ pub enum Token {
     DotDotDot, // ... (variadic param marker, e.g. `...args: T`)
 
     // --- macro surface ---
-    /// `@` — starts an attribute (`@macro`, `@generated_by(m)`), a quote (`@quote:`), or a macro
+    /// `@` — starts an attribute (`@macro`, `@generated_by(m)`), a quote (`@quote`), or a macro
     /// call (`@name(args)`). Which one is the parser's decision.
     At,
-    /// `$` — starts a quote hole: `$(expr)`, `$(xs...)`, `$name`. Legal only inside `@quote:`.
+    /// `$` — starts a quote hole: `$(expr)`, `$(xs...)`, `$name`. Legal only inside `@quote`.
     Dollar,
 
     // --- layout (the interesting part) ---
@@ -497,7 +497,7 @@ pub const NONE: &str = "None";
 /// one owner of the fact that no declaration takes the name.
 pub const SELF_KW: &str = "Self";
 
-/// The name after `@` that opens a quote (`@quote:`). Not a reserved keyword: it is recognized only
+/// The name after `@` that opens a quote (`@quote`). Not a reserved keyword: it is recognized only
 /// in the `@…` position, where a user macro/attribute named `quote` would shadow it, so the spelling
 /// is reserved after `@` (a bare `quote` name is unaffected).
 pub const QUOTE_KW: &str = "quote";
@@ -1096,7 +1096,7 @@ impl Lexer {
             let c = self.advance();
             let kind = match c {
                 // `@` and `$` are the macro surface: `@macro` / `@generated_by(…)` attributes,
-                // `@quote:` and `@name(…)` calls, and `$(…)` / `$name` quote holes. Both are plain
+                // `@quote` and `@name(…)` calls, and `$(…)` / `$name` quote holes. Both are plain
                 // tokens here; the parser decides whether the position allows them.
                 '@' => Token::At,
                 '$' => Token::Dollar,

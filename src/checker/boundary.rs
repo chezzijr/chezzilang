@@ -1,4 +1,4 @@
-//! Checker: the one table of what may cross a `spawn:`, `defer:` or `recover:` block, or sit in a
+//! Checker: the one table of what may cross a `spawn`, `defer` or `recover` block, or sit in a
 //! generator body, and the stack of blocks the walk is inside.
 
 use super::*;
@@ -12,7 +12,7 @@ pub(super) enum Block {
     Generator,
 }
 
-/// A construct a block can limit. A `spawn:`, `defer:` or `recover:` block limits a jump (`Break` to
+/// A construct a block can limit. A `spawn`, `defer` or `recover` block limits a jump (`Break` to
 /// `Try`); a generator body limits the statements `Defer` to `Wait`. An `else` guard is none: its
 /// block leaves by one of these, and that statement's cell decides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +31,7 @@ pub(super) enum Construct {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rule {
     /// The block is the construct's target, so outer blocks do not see it. A `T?` operand is
-    /// rejected for the reason (`?` in `recover:`: the block's result is a `T!E` value).
+    /// rejected for the reason (`?` in `recover`: the block's result is a `T!E` value).
     Target(&'static str),
     /// The block rejects the construct for the reason.
     Rejected(&'static str),
@@ -149,8 +149,8 @@ impl Construct {
             Construct::Try => "'?'",
             Construct::Defer => "'defer'",
             Construct::Spawn => "'spawn'",
-            Construct::Parallel => "'parallel:'",
-            Construct::Wait => "'wait:'",
+            Construct::Parallel => "'parallel'",
+            Construct::Wait => "'wait'",
         }
     }
 

@@ -41,7 +41,7 @@ const ONE_ALIVE: u64 = 1 << 32;
 ///
 /// A pending timer is a task of the count while a task is parked on it
 /// ([`super::core::ChannelCore::timer_wait`]), as Go 1.23's `checkdead` counts a timer only while
-/// a goroutine waits on its channel: a timer a `wait:` left behind keeps nothing awake.
+/// a goroutine waits on its channel: a timer a `wait` left behind keeps nothing awake.
 #[derive(Default)]
 pub(super) struct Awake(AtomicU64);
 
@@ -719,7 +719,7 @@ impl QuiesceState {
         }
     }
 
-    /// A `recover:` handled the fault that took the own-fault stamp
+    /// A `recover` handled the fault that took the own-fault stamp
     /// (`Vm::set_aside_caught_trace`, `Vm::restore_outer_trace`).
     pub(super) fn clear_own_seq(&self) {
         self.own_seq.store(0, Ordering::SeqCst);

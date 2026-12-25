@@ -4,11 +4,11 @@
 
 use super::*;
 
-// ----- concurrency C1: spawn / parallel: nursery scoping -----
+// ----- concurrency C1: spawn / parallel nursery scoping -----
 
 #[test]
 fn spawn_at_function_scope_ok() {
-    // A bare `spawn` (no enclosing `parallel:`) is legal anywhere in a function. It is a daemon:
+    // A bare `spawn` (no enclosing `parallel`) is legal anywhere in a function. It is a daemon:
     // nothing waits for it.
     ok("fn w() {\n    print(1)\n}\nfn main() {\n    spawn w()\n}\nmain()\n");
 }
@@ -129,7 +129,7 @@ fn wait_assign_target_typechecks() {
 
 #[test]
 fn wait_send_arm_typechecks() {
-    // A bare `ch.send(v):` arm is legal — `v` must match the channel element type.
+    // A bare `ch.send(v)` arm is legal — `v` must match the channel element type.
     ok(
         "fn main() {\n    ch := Channel[int](1)\n    wait {\n        ch.send(9): print(\"sent\")\n        else: print(\"full\")\n    }\n}\nmain()\n",
     );
@@ -398,7 +398,7 @@ fn sendable_recursive_struct_ok() {
 
 #[test]
 fn reassign_captured_local_in_spawn_block_ok() {
-    // Uniform by-reference capture (M3.4): a `spawn:` task shares the parent's cell of a captured
+    // Uniform by-reference capture (M3.4): a `spawn` task shares the parent's cell of a captured
     // LOCAL, so reassigning it is allowed — the write lands on the parent's local, as in Go.
     ok(
         "fn main() {\n    counter := 0\n    parallel {\n        spawn {\n            counter = counter + 1\n        }\n    }\n}\nmain()\n",
@@ -453,8 +453,8 @@ fn task_local_binding_in_spawn_block_assignable() {
 
 #[test]
 fn spawn_in_plain_fn_ok() {
-    // A `spawn` in a function with no explicit `parallel:` is legal, and it is a daemon even when
-    // the caller sits in a `parallel:`: "directly in `parallel:`" is lexical, so the caller's block
+    // A `spawn` in a function with no explicit `parallel` is legal, and it is a daemon even when
+    // the caller sits in a `parallel`: "directly in `parallel`" is lexical, so the caller's block
     // does not join it.
     ok(
         "fn w() {\n    spawn other()\n}\nfn other() {\n    print(1)\n}\nfn main() {\n    parallel {\n        w()\n    }\n}\nmain()\n",
@@ -1054,7 +1054,7 @@ fn net_handle_bare_construction_rejected_after_import() {
     }
 }
 
-// ----- C5 refinement #1: a non-sendable value merely *read* inside a `spawn:` block -----
+// ----- C5 refinement #1: a non-sendable value merely *read* inside a `spawn` block -----
 
 #[test]
 fn read_captured_capturefree_closure_in_spawn_block_ok() {
@@ -1107,7 +1107,7 @@ fn spawn_on_module_qualified_fn_ok() {
     entry_ok(
         "import std.math as m\nfn main() {\n    parallel {\n        spawn m.abs(-3)\n    }\n}\nmain()\n",
     );
-    // …and without a `parallel:` nursery, where the task is a daemon.
+    // …and without a `parallel` nursery, where the task is a daemon.
     entry_ok("import std.math\nfn main() {\n    spawn math.abs(-3)\n}\nmain()\n");
 }
 
@@ -1166,7 +1166,7 @@ fn spawn_module_argument_is_not_a_value() {
 #[test]
 fn top_level_closure_used_in_spawn_block_ok() {
     // Regression: a top-level (module-scope) binding is a global, not a per-task capture — reading
-    // it inside a `spawn:` block is fine even when it's non-sendable.
+    // it inside a `spawn` block is fine even when it's non-sendable.
     ok(
         "g := fn() -> int: 7\nfn main() {\n    parallel {\n        spawn {\n            print(g())\n        }\n    }\n}\nmain()\n",
     );
@@ -1175,7 +1175,7 @@ fn top_level_closure_used_in_spawn_block_ok() {
 #[test]
 fn read_captured_capturefree_closure_through_nested_closure_in_spawn_block_ok() {
     // B3.3 (Task 2a): a capture-free function-local closure reached through a NESTED closure inside a
-    // `spawn:` block is now ACCEPTED — both closures are sendable (they cross by handle). Previously rejected under the old "Func non-sendable" rule. The only remaining hole —
+    // `spawn` block is now ACCEPTED — both closures are sendable (they cross by handle). Previously rejected under the old "Func non-sendable" rule. The only remaining hole —
     // a nested closure that ITSELF captures a `ref` — is caught by the runtime backstop (Task 2b).
     ok(
         "fn main() {\n    g := fn() -> int: 1\n    parallel {\n        spawn {\n            h := fn() -> int: g()\n            print(h())\n        }\n    }\n}\nmain()\n",
@@ -1243,7 +1243,7 @@ fn top_level_closure_submitted_ok() {
 // ----- B3.3 (Task 2a): capture-sendability gate at the spawn CALLEE + ARG sites -----
 // A closure/nested-fn value crosses by handle (`sendable(Func)` is permissive), so the
 // bare `fn` type type-checks; the per-closure capture check moves to the spawn SITES. A captured
-// protocol existential at a spawn callee/arg type-checks (Task 2), matching the `spawn:` block
+// protocol existential at a spawn callee/arg type-checks (Task 2), matching the `spawn` block
 // form. A MODULE-GLOBAL is NOT a capture — never gated. (The probe was once non-sendable.)
 
 #[test]

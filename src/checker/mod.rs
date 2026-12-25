@@ -264,9 +264,9 @@ fn int_where_float(expected: &Ty, actual: &Ty) -> bool {
     }
 }
 
-/// U8 (TICKET-260): the note for a `!` value (a `recover:` block, or a fn that returns `!`) read where
+/// U8 (TICKET-260): the note for a `!` value (a `recover` block, or a fn that returns `!`) read where
 /// a `T!` is expected. The block has no tail value; the fix is to assign inside it.
-pub(crate) const NO_VALUE_NOTE: &str = " — this value has type `!`: a `recover:` block has no tail value; assign inside it (`v := 0`, then `v = <value>` in the block)";
+pub(crate) const NO_VALUE_NOTE: &str = " — this value has type `!`: a `recover` block has no tail value; assign inside it (`v := 0`, then `v = <value>` in the block)";
 
 /// Is `actual` a `!` (`Result[nil, _]`) where `expected` is a `Result` that carries a value? It only
 /// picks whether a failed slot check carries [`NO_VALUE_NOTE`]; it never decides what is accepted.
@@ -707,7 +707,7 @@ struct StructInfo {
     /// in declaration order. `methods` keeps one entry per name.
     overloads: from_overload::Overloads,
     origin: StructOrigin,
-    /// The struct's own decl docstring (the `#` block above `struct X:`), captured in `capture_sig`
+    /// The struct's own decl docstring (the `#` block above `struct X`), captured in `capture_sig`
     /// from `name_docs` so it crosses the module boundary to an importer's hover. Editor-only; `None`
     /// for a builtin/native struct and until `capture_sig` populates it. Never read by checking/codegen.
     doc: Option<String>,
@@ -718,7 +718,7 @@ struct StructInfo {
     /// The ctor's call-binding slots, one per field (see [`FnSig::slots`]). `None` for a native or
     /// builtin struct.
     field_slots: Option<Vec<crate::desugar::SlotSpec>>,
-    /// The protocols the declaration lists (`struct Sq(Shape):`), each keyed and its args resolved
+    /// The protocols the declaration lists (`struct Sq(Shape)`), each keyed and its args resolved
     /// in the declaring scope, in list order. A listed protocol lists every protocol it embeds.
     listed: Vec<TyBound>,
     /// The graph index of the module that DECLARED this struct: a `_` field or method is private to
@@ -745,14 +745,14 @@ struct ProtocolInfo {
     /// type's own method of the name wins ([`Checker::intrinsic_method`]), and the member rule
     /// ([`Checker::check_default_members`]) admits only a method of the default's signature.
     defaults: std::sync::Arc<Vec<ProtocolDefault>>,
-    /// Parents (M22), from the header: `protocol Vector(Add, Sub):` carries `[Add, Sub]`. A type
+    /// Parents (M22), from the header: `protocol Vector(Add, Sub)` carries `[Add, Sub]`. A type
     /// satisfies this protocol iff it satisfies every embed (transitively) AND has every OWN method
     /// in `methods`. Empty for an ordinary protocol. Reuses [`Bound`] — an embed ref is identical to
     /// a type-param bound (name + optional `[args]`). The builtin `Arithmetic` bundle is built with
     /// this same field (`embeds: [Add, Sub, Mul, Div]`, no own methods) — uniform machinery.
     embeds: Vec<TyBound>,
     /// True for a protocol a std module declares (the seeded shape). A user protocol of a builtin's
-    /// name (`protocol Hashable:`) shadows it with `false`, so a derive never fires on the shadow.
+    /// name (`protocol Hashable`) shadows it with `false`, so a derive never fires on the shadow.
     is_std: bool,
 }
 
@@ -1365,14 +1365,14 @@ struct Checker {
     /// enclosing MEMBER (Task 5 — a method/static method declares its own `[T]`, and the hidden
     /// argument rides on its frame the same way), and empty everywhere else.
     ///
-    /// Task 4 — it CARRIES INTO every nested body (a closure, a `spawn:`/`defer:` block, a nested
+    /// Task 4 — it CARRIES INTO every nested body (a closure, a `spawn`/`defer` block, a nested
     /// `fn`), because the compiler appends the enclosing frame's `$w:T` bindings to that body's
     /// capture entries (`compiler::with_witness_captures`). M24-2 narrowed the compiler side to the
     /// bodies that can REACH a witness, and this side deliberately did NOT follow: the compiler's
     /// capture set is a provable SUPERSET of this scope
     /// (`compiler::nested_body_needs_witness` states why), so a mirroring narrowing here would be a
     /// second, similar-looking rule that can never change an outcome. The witness is a plain
-    /// `str` — a closure outliving its defining frame, and a `spawn:` task, both stay correct. `T.static_method()` is accepted ONLY when `T` is in here, which
+    /// `str` — a closure outliving its defining frame, and a `spawn` task, both stay correct. `T.static_method()` is accepted ONLY when `T` is in here, which
     /// is exactly what the compiler can lower (`compiler::FnComp::witness_ref` is the other half).
     /// A type param of the enclosing TYPE (`struct Bx[T]`) is never in here: its
     /// witness would have to live in the instance, which is a different mechanism.
@@ -1414,7 +1414,7 @@ struct Checker {
     /// boundary.
     kw_frag_ctx: Span,
     kw_frag_ord: usize,
-    /// True only while resolving an `extern "lib":` fn's param/return signature. `owned_str` is a
+    /// True only while resolving an `extern "lib"` fn's param/return signature. `owned_str` is a
     /// RETURN-ONLY C marshalling form that collapses to `str`; it is legal ONLY inside an extern
     /// signature. This flag licenses `resolve_type`'s `owned_str` arm there and rejects a bare
     /// `owned_str` used as a general type annotation (where it would silently collapse to `str`

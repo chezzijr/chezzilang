@@ -44,7 +44,7 @@ fn eqb(res: bytes!, want: bytes) -> bool {
     }
 }
 
-# Drain `r.lines()` into a List — used under `recover:` so the generator's fault is catchable.
+# Drain `r.lines()` into a List — used under `recover` so the generator's fault is catchable.
 fn collect_lines(r: io.Reader) -> List[str] {
     out: List[str] = []
     for l in r.lines() {

@@ -1,6 +1,6 @@
 //! A `timer(ms)` is a task of the run's awake count (`quiesce::Awake`) only while a task is parked
 //! on its channel and it has not fired, Go 1.23's rule: a timer nobody waits on keeps nothing
-//! awake. A `wait:` that another arm wins leaves its timer pending with no waiter, so a later
+//! awake. A `wait` that another arm wins leaves its timer pending with no waiter, so a later
 //! deadlock is reported at once (Go: `fatal error: all goroutines are asleep - deadlock!`), and a
 //! task parked on a pending timer is never part of a deadlock.
 //!
@@ -102,7 +102,7 @@ fn cell(src: &str, test: bool, args: &[&str], deadlocks: usize, check: impl Fn(&
     assert!(misses.is_empty(), "{}", misses.join("\n\n"));
 }
 
-/// A `wait:` arm wins over a 10-minute timer; then main blocks on a channel nobody sends to.
+/// A `wait` arm wins over a 10-minute timer; then main blocks on a channel nobody sends to.
 const LOST_TIMER: &str = "import std.time
 
 c := Channel[int](0)

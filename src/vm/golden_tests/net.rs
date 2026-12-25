@@ -1082,7 +1082,7 @@ main()
     );
 }
 
-/// D6b — the production-ready gate (regression for the documented HANG): a `parallel:` runs a
+/// D6b — the production-ready gate (regression for the documented HANG): a `parallel` runs a
 /// fiber parked on `accept` (no client ever connects, so it parks on the netpoller forever) beside
 /// a sibling that faults. Before D6b's `poller::drain_family`, the faulting sibling tripped cancel
 /// but never reached the poller-parked acceptor — its task stayed `inflight`, the fault never
@@ -1230,7 +1230,7 @@ fn net_connect_top_level_dead_port_errors_not_hangs() {
 
 /// D6 — the headline netpoller test: an echo server services **far more connections than there are
 /// workers**, without a thread per connection. One acceptor fiber + N=100 client fibers run in a
-/// single `parallel:` over a core-sized pool (100 ≫ cores). Every client parks on its `read` and
+/// single `parallel` over a core-sized pool (100 ≫ cores). Every client parks on its `read` and
 /// the acceptor parks on each `accept`/`read` — on the netpoller, not a pinned worker — so all 100
 /// round-trips complete. Without the poller (thread-per-park) the bounded pool would starve and the
 /// watchdog would fire. (N stays under the TCP backlog so the v1 *blocking* connect never pins a
@@ -1295,12 +1295,12 @@ main()
 }
 
 /// Per-connection spawn — the spec's canonical shape: the acceptor `spawn`s a `handle(conn)`
-/// fiber PER connection inside its `parallel:` instead of serving inline, and the inner nursery
+/// fiber PER connection inside its `parallel` instead of serving inline, and the inner nursery
 /// joins them. `#conns ≫ #workers` still completes (handlers multiplex over the core-sized pool).
 /// Exercises the eager-nursery + `MnSched::inject` path end-to-end with the bytecode engine.
 #[test]
 fn net_echo_server_spawns_handler_per_connection() {
-    // Nested socket nurseries (an acceptor's `parallel:` servicing outer-sibling clients) need
+    // Nested socket nurseries (an acceptor's `parallel` servicing outer-sibling clients) need
     // ≥2 hw threads: the inner join blocks the parent's outer worker (decision B), so on a single
     // core the outer clients can't progress to drain the echoes — a pre-existing M:N limit that
     // per-connection spawn is the first to exercise. Skip on 1 core (CI is ≥2 core) rather than hang.
@@ -1549,7 +1549,7 @@ main()
     );
 }
 
-/// Per-connection spawn — the DEGENERATE nursery: a `parallel:` body inside a fiber that injects
+/// Per-connection spawn — the DEGENERATE nursery: a `parallel` body inside a fiber that injects
 /// NOTHING. `activate_fiber_owned_nursery` registers a `total==0` scope; `JoinNursery` must find
 /// its family done at once (`done==0==total`) and go on — not hang on the empty scope.
 #[test]

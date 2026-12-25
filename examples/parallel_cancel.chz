@@ -4,7 +4,7 @@
 # nursery's cancel flag, so the CPU-bound `worker` running on a pool thread observes the flag at its
 # next loop back-edge and aborts mid-flight (its partial output is dropped, and it never writes `s`).
 # The exiting child's buffered output is flushed, the exit code propagates up the join to halt the
-# whole process, and the post-`parallel:` statement never runs.
+# whole process, and the post-`parallel` statement never runs.
 #
 # Run:  chezzi run --parallel examples/parallel_cancel.chz ; echo $?   # prints the line, then 7
 import Shared from std.concurrency

@@ -328,7 +328,7 @@ impl Checker {
         // Also NOT reached by: `defer f.close()` (its own arm above — Go's canonical
         // unchecked idiom), a `fn f(): g()` inline-expr body (an implicit return, inferred
         // off `check_fn_body`), and a value-block's trailing expression (inferred directly
-        // by the value-`match`/`if` tails; a `recover:` block ends in an ordinary statement). `?`/`??`/`?.` already yield
+        // by the value-`match`/`if` tails; a `recover` block ends in an ordinary statement). `?`/`??`/`?.` already yield
         // the UNWRAPPED payload, so they are not carriers here.
         let t = self.infer(e);
         // TICKET-254 — a bare mutating call on a temporary copy (`xs.copy().push(1)`) drops the

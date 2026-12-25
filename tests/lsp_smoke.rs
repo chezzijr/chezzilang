@@ -147,15 +147,19 @@ fn hover_inside_a_deeply_nested_fn_chain_reports_the_binding_type() {
     const DEPTH: usize = 20;
     let (mut stdin, rx, _guard, _init_resp) = start_server();
 
-    // `fn f0():` .. `fn f19():`, each nested in the last, then `n := 41` and `print(n)` innermost.
+    // `fn f0()` .. `fn f19()`, each nested in the last, then `n := 41` and `print(n)` innermost.
     // The JSON string carries the newlines as the two-character escape `\n`.
     let mut text = String::new();
     for i in 0..DEPTH {
         text.push_str(&"    ".repeat(i));
-        text.push_str(&format!("fn f{i}():\\n"));
+        text.push_str(&format!("fn f{i}() {{\\n"));
     }
     let indent = "    ".repeat(DEPTH);
     text.push_str(&format!("{indent}n := 41\\n{indent}print(n)\\n"));
+    for i in (0..DEPTH).rev() {
+        text.push_str(&"    ".repeat(i));
+        text.push_str("}\\n");
+    }
     send(
         &mut stdin,
         &format!(
@@ -1093,7 +1097,7 @@ fn signature_help_round_trip() {
         init_resp.contains("signatureHelpProvider"),
         "initialize did not advertise signatureHelpProvider: {init_resp}"
     );
-    let text = "fn add(a: int, b: str) -> bool:\\n    return true\\nx := add(1, \\n";
+    let text = "fn add(a: int, b: str) -> bool {\\n    return true\\n}\\nx := add(1, \\n";
     send(
         &mut stdin,
         &format!(
@@ -1102,7 +1106,7 @@ fn signature_help_round_trip() {
     );
     send(
         &mut stdin,
-        r#"{"jsonrpc":"2.0","id":6,"method":"textDocument/signatureHelp","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_sig.chz"},"position":{"line":2,"character":12}}}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"textDocument/signatureHelp","params":{"textDocument":{"uri":"file:///tmp/chezzi_lsp_sig.chz"},"position":{"line":3,"character":12}}}"#,
     );
 
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
@@ -1137,7 +1141,7 @@ fn inlay_hint_round_trip() {
         init_resp.contains("inlayHintProvider"),
         "initialize did not advertise inlayHintProvider: {init_resp}"
     );
-    let text = "fn add(a: int, b: int) -> bool:\\n    return true\\ns := add(1, 2)\\n";
+    let text = "fn add(a: int, b: int) -> bool {\\n    return true\\n}\\ns := add(1, 2)\\n";
     send(
         &mut stdin,
         &format!(

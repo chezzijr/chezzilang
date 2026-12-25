@@ -5,7 +5,7 @@ Grammar: dot paths, `import..from`, alias at both levels, **no** `from..import`:
 ```chezzi
 import std.io                       # whole module → io.read()
 import std.io as fs                 # module alias → fs.read()
-import read, write from std.io      # named (no braces — indentation lang)
+import read, write from std.io      # named (no braces)
 import read as r from std.io        # named + alias
 import math from std                # a std module by name, like `import std.math`
 ```
@@ -145,7 +145,7 @@ manifest**: the resolver checks for its *presence* to fix the root, and the tool
 
 ```
 source.chz
-  → Lexer        (indent-aware: INDENT/DEDENT tokens)
+  → Lexer        (decides whether a `{` opens a block or a map/set)
   → Parser       (Pratt expr parsing + recursive-descent stmts) → AST
   → Desugar      (AST → AST lowering: comprehensions, defaults, interpolation)
   → Checker      (local inference; explicit fn sigs; machine-readable errors) → typed AST

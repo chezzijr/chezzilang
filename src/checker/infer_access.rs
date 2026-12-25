@@ -1037,7 +1037,7 @@ impl Checker {
         if let boundary::Verdict::Target(block, reason) = verdict {
             return match t {
                 Ty::Result(ok, err) => {
-                    // A `recover:` result's error slot is the built-in `Error` existential, so a
+                    // A `recover` result's error slot is the built-in `Error` existential, so a
                     // propagated error must satisfy Error.
                     if self.satisfies(&err, "Error").is_err() {
                         self.error(

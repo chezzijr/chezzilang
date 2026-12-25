@@ -8,7 +8,7 @@
 //!   on a mutex holds no P.
 //!
 //! Contexts: `fiber` (a `spawn` task), `fiber_cb` (the same inside a `[0].map` callback), `main`
-//! (the `parallel:` body or top-level `main`), `job` (an `Executor` job).
+//! (the `parallel` body or top-level `main`), `job` (an `Executor` job).
 //!
 //! Each run is its own process and must exit 0 with its golden stdout within [`LIMIT`]. A run that
 //! outlives the bound is killed and FAILS. It is never retried.

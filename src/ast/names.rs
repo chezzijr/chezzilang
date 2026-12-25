@@ -82,7 +82,7 @@ pub fn dotted_path(e: &Expr) -> Option<String> {
 
 /// The SURFACE spelling of a type as the user would write it, so the text parses back to the same
 /// shape. The one renderer for every caller that must hand a type to source text: the macro runner's
-/// `TypeExpr` view and the `@quote:` lowering of a quoted member signature.
+/// `TypeExpr` view and the `@quote` lowering of a quoted member signature.
 pub fn type_source(t: &Type) -> String {
     match t {
         Type::Named { name, .. } => name.clone(),

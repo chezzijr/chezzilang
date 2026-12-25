@@ -81,7 +81,7 @@ main()
 ",
             "1225\n",
         ),
-        // `main` joins its outermost `parallel:` and may run the fibers on its own stack.
+        // `main` joins its outermost `parallel` and may run the fibers on its own stack.
         "help" => (
             "",
             "fn work(n: int, out: Channel[int]) {
@@ -166,7 +166,7 @@ main()
 ",
             "3675\n",
         ),
-        // A fiber joins a nested `parallel:` it opened.
+        // A fiber joins a nested `parallel` it opened.
         "nursery_join" => (
             "",
             "fn work(n: int, out: Channel[int]) {

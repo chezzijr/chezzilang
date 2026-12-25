@@ -69,25 +69,25 @@ the box waits.
   closure blocks on the guard its own task holds, as Go's `Lock` inside `Lock` does. So does a lock
   cycle (two tasks that take two boxes in opposite order). There is no fault of its own: once every
   task is blocked, the run's one deadlock check ends it with `deadlock: every task is blocked`, each
-  task listed as `waiting for the Shared guard` at its inner call; exit status 1, and no `recover:`
+  task listed as `waiting for the Shared guard` at its inner call; exit status 1, and no `recover`
   catches it (Go: `fatal error: all goroutines are asleep - deadlock!`). If another task still runs,
   the run hangs, as in Go. A `print` of the box takes no guard (Go's `fmt` takes no lock): it shows
   the box's value as it is.
-- A fault inside the closure is raised in the caller, `recover:` catches it, the box keeps serving
+- A fault inside the closure is raised in the caller, `recover` catches it, the box keeps serving
   and the state is what the closure left.
 - In `chezzi test`, a guard held by a task of a test that deadlocked is released cut when that test's
   tasks are dropped: a cut box refuses every later acquire for the rest of the run (Go: a `Mutex`
   nobody unlocks blocks every later `Lock`).
 - A slow closure blocks every user of the box and holds its worker (the Elixir `Agent` warning
-  applies: keep it short). A child of a `parallel:` inside the closure that reads or writes the
+  applies: keep it short). A child of a `parallel` inside the closure that reads or writes the
   **same** box can never be served (the closure holds the box until the nursery joins), so the run
   stops with a `deadlock` that lists the child as `waiting for the Shared guard` at its own `get`; it
   does not hang. Pass
   the child the value it needs instead of the box.
-- A task's open nurseries stay its own inside a box closure: when a child of an enclosing `parallel:`
-  faults, an owner that waits inside the closure is cut there, and a `recover:` inside the closure
-  does not catch the child's fault. A `parallel:` opened inside the closure joins the scheduler of the
-  task's enclosing `parallel:`, so a nursery deadlock there is reported the same way
+- A task's open nurseries stay its own inside a box closure: when a child of an enclosing `parallel`
+  faults, an owner that waits inside the closure is cut there, and a `recover` inside the closure
+  does not catch the child's fault. A `parallel` opened inside the closure joins the scheduler of the
+  task's enclosing `parallel`, so a nursery deadlock there is reported the same way
   (`deadlock: every task is blocked`, then each task, exit 1).
 - A reader of a `RwShared` whose writer is blocked for good is listed as `waiting for the RwShared
   guard` at its own `read` / `get`, as a `Shared` user is.
@@ -366,7 +366,7 @@ ones atomic in one lock). See
 
 `timer(ms)` returns a `Channel[bool]` that becomes ready (`recv()` → `?true`) once `ms` milliseconds have
 elapsed. It is the **composable timeout primitive**: instead of a bespoke timeout argument on `recv`, a
-timeout is another channel you can receive from — and race against real channels in a `wait:`
+timeout is another channel you can receive from — and race against real channels in a `wait`
 ([§6d](#6d-wait--racing-multiple-channel-receives)).
 
 `timer` is an ordinary `std.time` function: `time.timer(ms)` after `import std.time`, or
@@ -382,7 +382,7 @@ It is **level-triggered**: any `recv` at or after the deadline yields `?true` (t
 once). Delivery is handled at `recv` time, in the receiver's own engine, so a `timer` created at the top
 level can be `recv`'d inside a spawned task. A fiber receiver parks and a background job (on the
 netpoller timer thread) `send`s `true` at the deadline, accounted so it can't trip a false deadlock. A timer keeps the run
-awake only while a task waits on it, as in Go 1.23: after a `wait:` whose other arm won, the pending
+awake only while a task waits on it, as in Go 1.23: after a `wait` whose other arm won, the pending
 timer does not hide a later deadlock (`deadlock: every task is blocked` at once). Every waiter is a
 fiber (`main`, a task, a pool job), so a live timer arm is one more bucket of its park, and a
 sibling value that arrives first wins.
@@ -392,9 +392,9 @@ sibling value that arrives first wins.
 ## 6d. `wait` — racing multiple channel receives
 
 `wait` is Chezzi's `select`: block until **whichever of several channels is ready first**, run that
-arm. Both directions are supported — **recv-arms** (`r := ch.recv():`, bind what `ch.recv()` returns,
+arm. Both directions are supported — **recv-arms** (`r := ch.recv()`, bind what `ch.recv()` returns,
 `T!RecvError`) and
-**send-arms** (`ch.send(v):`, no `:=`/`=`, run the body once the send goes through). A send-arm is ready
+**send-arms** (`ch.send(v)`, no `:=`/`=`, run the body once the send goes through). A send-arm is ready
 when the channel can accept the value: a **bounded** channel with a free slot, an **unbounded** channel
 (always), or a **closed** channel — a send-arm on a closed channel is *selected and faults*
 `"send on a closed channel"` (Go's panic-on-send-to-closed), never skipped. Combined with `timer`,
@@ -437,7 +437,7 @@ for _ in 0..2 {
 ```
 
 This is Go's rule (`select` picks `case v, ok := <-closed:` with zero and `false`) and crossbeam's
-(`select!` gives a `RecvError`). A `wait:` whose recv channels are all closed does not fault: it
+(`select!` gives a `RecvError`). A `wait` whose recv channels are all closed does not fault: it
 takes the first one.
 
 **A closed arm in a loop fires on every pass**, as in Go: nothing makes a closed channel un-ready. To
@@ -465,48 +465,48 @@ while a_open or b_open {
 ```
 
 **Selection is deterministic SOURCE ORDER** (first ready arm wins, recv OR send), **not** Go's
-uniform-random `select` fairness. This is a deliberate divergence from Go: a `wait:` over
+uniform-random `select` fairness. This is a deliberate divergence from Go: a `wait` over
 already-ready arms gives the same answer on every run and at every worker count, which makes a
-`wait:`-using program goldenable. All arm channel handles and send values are evaluated **once**,
+`wait`-using program goldenable. All arm channel handles and send values are evaluated **once**,
 top to bottom, on entry (Go's rule). `else` runs only if **no** arm is ready — so a `wait`
 containing an unbounded or closed send-arm, or a closed recv-arm, never blocks (that arm is always
 ready).
 
 **Surface & grammar.** A compound statement (sibling to `match`/`parallel`):
-`wait : NEWLINE INDENT <arm>+ DEDENT`. An arm is one of:
+`wait { <arm>+ }`, one arm per line. An arm is a head, then `: <expr>` or `{ … }`. A head is one of:
 
-- a **recv-arm** `<target> ( ":=" | "=" ) <chanExpr> ".recv()" ":" <block>` — the RHS **must** be a
-  `.recv()` on an expression of type `Channel[T]` (a non-`.recv()` RHS like `v := f():` is a parse
+- a **recv-arm** `<target> ( ":=" | "=" ) <chanExpr> ".recv()"` — the RHS **must** be a
+  `.recv()` on an expression of type `Channel[T]` (a non-`.recv()` RHS like `v := f()` is a parse
   error). The `<chanExpr>` can be any expression (`ch`, `chans[i]`, `get_chan()`, `timer(500)`),
   evaluated **once**. The target is `:=` (a fresh arm-scoped binding), `=` (assign an existing outer
   lvalue of type `T!RecvError` — arm bodies are lexical sub-scopes, not closures, so outer mutation
   is normal), or `_` (discard).
-- a **send-arm** — a *bare* `<chanExpr> ".send(" <value> ")" ":" <block>` (no `:=`/`=`), with
+- a **send-arm** — a *bare* `<chanExpr> ".send(" <value> ")"` (no `:=`/`=`), with
   `chan: Channel[T]`, `value: T`. A send-arm binds nothing.
-- `else:` — optional, at most one, and must be **last**.
+- `else` — optional, at most one, and must be **last**.
 
 The **parser** decides an arm's shape, one error per malformation for both directions:
 `` `recv` in a wait arm takes no arguments `` / `` `send` in a wait arm takes one argument ``, and any
 other head (`try_recv`, `try_send`, an arbitrary call or value) is
-``a wait arm must be a recv (`v := ch.recv():`), a send (`ch.send(v):`), or `else` ``. The
+``a wait arm must be a recv (`v := ch.recv()`), a send (`ch.send(v)`), or `else` ``. The
 **checker** decides that the channel is a `Channel`, for both directions:
 `a wait arm must recv from or send to a Channel, found Box` (a user type with a `recv`/`send` method
 is not a channel).
 
-**Guards.** A recv-arm or send-arm may end its head with `if <guard>` before the `:` —
-`j := jobs.recv() if not paused:`, `n = c.recv() if ok:`, `_ := c.recv() if g:`,
-`out.send(v) if ready:`. `else` takes no guard (`else if c:` is a parse error). A false guard switches
-the arm **off** for this `wait:`, the way Go switches a `select` case off with a `nil` channel; the
+**Guards.** A recv-arm or send-arm may end its head with `if <guard>` —
+`j := jobs.recv() if not paused`, `n = c.recv() if ok`, `_ := c.recv() if g`,
+`out.send(v) if ready`. `else` takes no guard (`else if c` is a parse error). A false guard switches
+the arm **off** for this `wait`, the way Go switches a `select` case off with a `nil` channel; the
 rule is tokio `select!`'s precondition (`, if cond`) and Ada's `when` guard.
 
 - The guard is a `bool` (`wait guard must be bool` otherwise). It is checked before the arm binds, so
-  it cannot see the arm's own binding (`j := c.recv() if j > 0:` is `unknown name 'j'`).
+  it cannot see the arm's own binding (`j := c.recv() if j > 0` is `unknown name 'j'`).
 - Guards run **once** on entry, top to bottom, interleaved with the operands: arm 1's guard, then
   (only if true) arm 1's channel and value, then arm 2's guard, and so on. An off arm's channel and
   value expressions do not run.
 - An off arm is never ready, even when its channel is closed: a guard is how a loop stops taking a
   closed arm.
-- With every arm off: an `else` runs; with no `else`, the `wait:` faults at once, before any park,
+- With every arm off: an `else` runs; with no `else`, the `wait` faults at once, before any park,
   `"wait: every arm is off (its guard is false) and there is no else"` — guards are not re-checked,
   so nothing could ever finish it (tokio panics here too). The fault is recoverable.
 
@@ -520,7 +520,7 @@ while true {
 }
 ```
 
-**`break` and `continue` in an arm** act on the enclosing loop, as in Rust's `select!`: a `wait:` is
+**`break` and `continue` in an arm** act on the enclosing loop, as in Rust's `select!`: a `wait` is
 not a loop, so `while true: wait: _ := c.recv(): break` leaves the `while`. With no enclosing loop,
 `break` is the `break outside loop` type error. Go's `break` in a `select` case leaves only the
 `select`, so a Go port drops a `break` that ends a case.
@@ -546,10 +546,10 @@ is **not** exhaustive (it's a runtime race, not a type match); ≥1 recv or send
    arm channels and re-poll on the first wake. A recv-arm wakes on a **sender** or a **close**; a
    bounded send-arm wakes on a **receiver** freeing a slot.
 
-**Where a blocking `wait:` waits.** The mode depends on the waiter (full table:
+**Where a blocking `wait` waits.** The mode depends on the waiter (full table:
 [05-blocking-tasks.md](05-blocking-tasks.md#blocking-context-table)):
 
-| waiter | untimed `wait:` | `wait:` with a live timer arm |
+| waiter | untimed `wait` | `wait` with a live timer arm |
 |---|---|---|
 | a fiber (`main`, a spawned task, a pool job), inside any callback that runs as a frame too (a `Shared.update` closure, a list HOF, a hook or a nested `==`/`str`/`<` walk, a sort comparator, a generator, a `json.decode` default, a `defer` drain) | parks on every arm's channel | parks; the timer is one more bucket |
 | a fiber under a host frame (an FFI callback, a hook reached from a map/set probe) | demotes and blocks in place | demotes; the deadline bounds the wait |
@@ -557,7 +557,7 @@ is **not** exhaustive (it's a runtime race, not a type match); ≥1 recv or send
 - A value that arrives before the deadline wins the wait; the deadline wins only if nothing else did.
 - A send-arm that cannot move its value under a host frame demotes and blocks on its offer, as Go
   blocks — like a plain full `send` there.
-- A wait in place stays awake in the run's deadlock count, so a `wait:` under a host frame that
+- A wait in place stays awake in the run's deadlock count, so a `wait` under a host frame that
   nothing can satisfy hangs (a deliberate difference from Go, see
   [05-blocking-tasks.md](05-blocking-tasks.md#blocking-context-table)).
 

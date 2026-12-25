@@ -111,7 +111,7 @@ test fn rendezvous_send_never_queues_ahead() {
     assert max_len.get() <= 1
 }
 
-# TICKET-042(a) — a `wait:` recv arm polls exactly like `try_recv` under the hood; it must take a
+# TICKET-042(a) — a `wait` recv arm polls exactly like `try_recv` under the hood; it must take a
 # parked rendezvous sender's value too, matching Go's `select`/`default` on the same shape.
 test fn wait_else_takes_a_parked_rendezvous_sender() {
     rz := Channel[int](0)
@@ -290,7 +290,7 @@ fn pool_worker(done: Channel[bool], work: Channel[int], n: AtomicInt) {
     }
 }
 
-# TICKET-185 (H1) — the worker-pool idiom: every rendezvous value reaches a `wait:` worker and none
+# TICKET-185 (H1) — the worker-pool idiom: every rendezvous value reaches a `wait` worker and none
 # is left in the channel (Go: 0 of 200 runs bad). It used to strand values: a `send` returned while
 # its value still sat in the channel.
 test fn a_wait_receiver_never_strands_a_rendezvous_value() {

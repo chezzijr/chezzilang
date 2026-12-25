@@ -3,7 +3,7 @@
 //! `std::env::args()` and `std::env::vars()` PANIC on a non-UTF-8 item, so a non-UTF-8 program
 //! argument, script path, or environment variable aborted `chezzi` with rc=101 and a
 //! `panicked at library/std/src/env.rs` before the program ever started. It is a HOST panic, so
-//! `recover:` cannot see it and no in-VM assertion can pin it — hence a spawned-process test.
+//! `recover` cannot see it and no in-VM assertion can pin it — hence a spawned-process test.
 //! `args_os()` / `vars_os()` are the non-panicking forms; the CLI now decodes them lossily.
 //!
 //! Unix-only: constructing a non-UTF-8 `OsString` needs `OsStringExt::from_vec`.

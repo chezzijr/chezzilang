@@ -2,8 +2,8 @@
 
 **Protocols** are named contracts: a block of method signatures, each required (body-less) or a
 **default** (with a body). A type satisfies a
-protocol only when its declaration **lists** it, as Rust's `impl P for T`: `struct Sq(Shape):`,
-`enum E(P):`, `struct Box[T](Comparable):`. A listed protocol's own required methods must be written
+protocol only when its declaration **lists** it, as Rust's `impl P for T`: `struct Sq(Shape)`,
+`enum E(P)`, `struct Box[T](Comparable)`. A listed protocol's own required methods must be written
 with the protocol's signature; the declaration is checked. The list is the declaration. `Self` in a
 signature is the conforming type. Another module uses a protocol after
 `import Drawable from shapes` or as the qualified `shapes.Drawable`.
@@ -33,7 +33,7 @@ display is the default). An `eq(self, other: Self) -> bool` or `str(self) -> str
 parameter TYPES is the hook whether or not the type lists the protocol; parameter names are not
 checked. Listing `Eq`/`Stringable` changes no behaviour. A type lists another protocol to satisfy a
 bound that names it. Listing a protocol that builds on
-another requires listing that parent too (`protocol Greeter(Named):`), except the free `Eq`/
+another requires listing that parent too (`protocol Greeter(Named)`), except the free `Eq`/
 `Stringable`; a pure bundle (`Arithmetic`, `Collection`) is satisfied by listing its parts and is
 never listed itself. A user protocol never matches a built-in: a built-in satisfies only the std
 protocols its `native struct` declaration lists. A generic `struct Box[T](P)` satisfies the
@@ -196,7 +196,7 @@ function value, a protocol-typed (existential) value, and every handle (`Channel
   and Rust agree; Go rejects `f == g`).
 - A named fn is one value: `P.mk == P.mk`, `E.A == E.A`, `PA.mk == P.mk`, `lib.Q.mk == Q.mk`,
   `T.get == T.get`, `math.sqrt == math.sqrt`, `json.decode[int] == json.decode[int]` and an `extern`
-  fn are `true` in any module, in a spawned task, after a `spawn:` capture, a `Channel` or an
+  fn are `true` in any module, in a spawned task, after a `spawn` capture, a `Channel` or an
   `Atomic.load`.
 - A native, builtin or extern fn value spawns (`g := math.sqrt; spawn g(9.0)`) and submits
   (`ex.submit(time.now_ms)`) like any fn.
@@ -412,22 +412,22 @@ print((-Vec2(1, 2)).x)               # -1   — unary `-` calls Vec2.neg
 ### Protocol embedding (super-protocols)
 
 A protocol names the protocols it builds on (its **parents**, Rust's supertraits `trait Ord: Eq`) in
-its header, in the list a struct uses: `protocol Ord2(Comparable):`. A protocol with parents and no
+its header, in the list a struct uses: `protocol Ord2(Comparable)`. A protocol with parents and no
 body is a **bundle**, written with no `:`: `protocol Arithmetic(Add, Sub, Mul, Div)`. A body holds
 only `fn` signatures; a protocol name on a body line is a parse error (*a protocol body holds only
 `fn` signatures; name the protocols it builds on in its header*). A type satisfies the protocol if it
 satisfies every parent (transitively) and has every own method. A type that fails a parent is
 reported under the protocol you asked for, with the parent's reason: `type N does not satisfy Ord2
-(missing method 'compare')` for `protocol Ord2(Comparable):`.
+(missing method 'compare')` for `protocol Ord2(Comparable)`.
 
-A struct that **lists** a protocol (`struct G(Greeter):`, §7) writes that protocol's own methods and
-must satisfy each of its parents: `struct G(Greeter):` where `protocol Greeter(Named):` is an error
+A struct that **lists** a protocol (`struct G(Greeter)`, §7) writes that protocol's own methods and
+must satisfy each of its parents: `struct G(Greeter)` where `protocol Greeter(Named)` is an error
 at `Greeter` (*'G' lists Greeter, which needs Named: list (Named)*) until `G` satisfies `Named`.
 Listing a protocol does not list its parents for CONFORMANCE: `G` must still satisfy `Named` on its
 own. The operator HOOKS are the exception: a listed protocol's parent chain counts, so a type that
 lists `Hashable` (or `Comparable`) and writes `eq` has that `eq` drive `==` and be the equality a
 `Map`/`Set` key uses — listing `Eq` directly is not required. A bundle cannot be listed (*Arithmetic
-is a bundle; list its parts*): `struct V(Add, Sub, Mul, Div):` lists the parts, and `V` then meets a
+is a bundle; list its parts*): `struct V(Add, Sub, Mul, Div)` lists the parts, and `V` then meets a
 `[T: Arithmetic]` bound.
 
 - **`Arithmetic`** is `(Add, Sub, Mul, Div)`.
@@ -553,86 +553,3 @@ b := Bag([1, 2, 3])
 print(2 in b)          # true   — `contains` dispatched
 print(9 in b)          # false
 ```
-
-### Parameterized protocols
-
-A protocol may take type parameters (`protocol Container[T]:`). A bound supplies the arguments, and a
-type satisfies it with them substituted:
-
-```chezzi
-protocol Container[T] {
-    fn get(self, i: int) -> T
-}
-
-fn first[X: Container[int]](c: X) -> int {   # T pinned to int; c.get(0) is int
-    return c.get(0)
-}
-```
-
-- The number of args must match the arity (a bare protocol takes none).
-- A parameterized protocol is a value type too: `c: Container[int]` is a valid parameter, return,
-  field or reassignment slot (an existential). Its methods and its embeds' methods are callable,
-  except a method taking `Self`. The args are checked at every store/pass and erased at runtime. A
-  method that returns the protocol's param recovers the arg: `c.get(0)` on a `Container[int]` is `int`.
-- Value-position protocols are invariant: `Container[int]`, `Container[str]` and bare `Container` are
-  three distinct types (no `Iterator[int]`→`Iterable[int]` subsumption). A bare generic protocol as a
-  value type has unbound params, so a struct with a concrete-typed method does not conform; supply the args.
-
-```chezzi
-fn first(c: Container[int]) -> int {   # existential value slot
-    return c.get(0) + 1               # c.get(0) recovers to int
-}
-```
-
-#### A parameterized protocol keys overloads
-
-A type may declare one method name several times when its declaration lists a parameterized protocol
-that keys it, one declaration per argument (Rust's several `impl Parse<S> for W`). The key is the
-requirement's parameter that names the protocol's type parameter (a static `fn parse(x: S) -> Self`:
-the argument picks), or the return of a `self`-only method that is the type parameter
-(`fn into(self) -> T`: the call's `[T]` or its annotation picks). `m[X]` names the type at the key,
-one declaration or several: `W.parse[str]("ab")` runs the `str` overload, `r.into[float]()` the
-`float` one. `std.convert`'s `From`, `TryFrom`, `Into` and `TryInto` are such protocols; any user
-protocol is too:
-
-```chezzi
-protocol Parse[S] {
-    fn parse(x: S) -> Self
-}
-
-struct W(Parse[int], Parse[str]) {
-    n: int
-    fn parse(x: int) -> W {
-        return W(x)
-    }
-    fn parse(x: str) -> W {
-        return W(x.len())
-    }
-}
-
-a := W.parse(3)       # the int overload
-b := W.parse("ab")    # the str overload
-```
-
-- Only a parameterized protocol the DECLARATION LISTS keys its methods: overloading `from` needs
-  `From[int]`/`From[str]` in the struct's list (and `import From from std.convert` to spell the
-  name). Without one, a repeat is *method 'parse' is already defined*, as is every repeated plain
-  method (no free overloading, as in Rust, Go and Python).
-- The key is decided once, at the declaration, and travels with the type: a module that imports only
-  `W` calls `W.parse("a")` with no import of `Parse`.
-- The receiver decides which protocols can key a method: a static `parse` is keyed only by a
-  static requirement (`Parse[S]`'s `parse(x: S)`), an instance one only by an instance requirement
-  (`Emit[T]`'s `parse(self) -> T`), so two listed protocols do not conflict. Two listed protocols
-  whose requirements of one receiver key one name differently (`parse(x: S)` and
-  `parse(n: int, x: S)`) are *protocols Parse[S] and Pick[S] both declare 'parse' with different
-  overload keys*.
-- The key may be a later parameter: `protocol Build[S]: fn build(n: int, x: S) -> Self` picks by
-  the second argument (`M.build(1, "ab")`, `M.build(1, x="ab")`, `M.build[str](1, "ab")`).
-- The declaration rules (shape, overlap) and the picks are the conversions' rules:
-  [`03-semantics-and-conversions.md`](../spec/03-semantics-and-conversions.md).
-
-> **A protocol crosses a module boundary like any other declaration.** `mod.Named` and
-> `import Named from mod` (with or without `as`) resolve, in a bound too: `[T: mod.Named]`,
-> `where T: mod.Named`, `[T: mod.A + mod.B]`, `[S: mod.Container[int]]` and a parent
-> `protocol P(mod.Named):`. A static requirement dispatches as for `[T: Named]`. The last segment is the protocol
-> and the rest is the module: `[T: a.b.Named]` names module `a.b` and needs an un-aliased `import a.b`.

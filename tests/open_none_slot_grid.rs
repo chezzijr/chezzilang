@@ -13,7 +13,7 @@
 //! verdict the checker gives it.
 //!
 //! Row order follows the tables of the ticket: sites, depth, places, aliases, method and call
-//! arguments, closure arguments, `recover:` tails.
+//! arguments, closure arguments, `recover` tails.
 
 #[path = "support/grid_cell.rs"]
 mod grid_cell;
@@ -35,7 +35,7 @@ enum Wants {
     One(W),
 }
 
-/// `pre` goes at top level and `body` inside `fn main():`. `{V}` is the value and `{C}` the
+/// `pre` goes at top level and `body` inside `fn main()`. `{V}` is the value and `{C}` the
 /// conflicting value of the cell's spelling.
 struct Row {
     name: &'static str,
@@ -2530,7 +2530,7 @@ const TWINS_ROWS: &[Row] = &[
     ),
 ];
 
-// Places: a write through a field, `+=`, a nested fn, a `spawn:` body.
+// Places: a write through a field, `+=`, a nested fn, a `spawn` body.
 const FIELD_ROWS: &[Row] = &[
     row(
         "field/c_cap_nested",
@@ -4270,7 +4270,7 @@ const CLO2_ROWS: &[Row] = &[
     ),
 ];
 
-// Inline `recover:` bodies (a block has no tail value) and arms with binders.
+// Inline `recover` bodies (a block has no tail value) and arms with binders.
 const REC_ROWS: &[Row] = &[
     row(
         "rec/rdirect_typed",

@@ -10,7 +10,7 @@
 # This file is the RUNNING half. It is the only thing that proves the CHECKER's identity key equals
 # the COMPILER's/VM's runtime key — a checker-only test passes even if the wrong type is
 # constructed. The compile-time rejections (cross-module, forwarding, fn-as-value, unpinned `T`, a
-# witness call inside a closure/`spawn:`/`defer:`/nested-fn/method) are `src/checker/tests.rs`
+# witness call inside a closure/`spawn`/`defer`/nested-fn/method) are `src/checker/tests.rs`
 # (`// ===== M24` section), not here: they never reach a runtime.
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
@@ -815,7 +815,7 @@ test fn a_spawned_target_forwards_the_enclosing_witness_across_tasks() {
 
 # ===== Task 4 — the witness REACHES a nested body =====
 #
-# A closure, a nested `fn`, a `spawn:` block and a `defer:` block each compile to their own proto and
+# A closure, a nested `fn`, a `spawn` block and a `defer` block each compile to their own proto and
 # capture only the FREE VARIABLES of their source text; `$w:T` is unspellable, so it is never free.
 # `with_witness_captures` appends it to those capture entries unconditionally, so the nested body
 # reads the witness out of its own capture env. It travels BY VALUE (a `str`) — which is what the
@@ -858,7 +858,7 @@ test fn a_nested_fn_reaches_the_witness() {
     assert via_nested(Tag("hi")).s == "none"
 }
 
-# ---- 3: a `defer:` block, and a `defer` of a closure that constructs ----
+# ---- 3: a `defer` block, and a `defer` of a closure that constructs ----
 
 fn defer_block[T: Default](x: T, sink: List[str]) {
     defer {
@@ -887,7 +887,7 @@ test fn a_deferred_closure_reaches_the_witness() {
     assert sink == ["body", "Counter(n=0)", "body", "Tag(s='none')"]
 }
 
-# ---- 4: a `spawn:` block — the witness `str` is one more capture ----
+# ---- 4: a `spawn` block — the witness `str` is one more capture ----
 
 fn spawn_block[T: Default](x: T, ch: Channel[str]) {
     parallel {
@@ -1270,7 +1270,7 @@ test fn a_deferred_turbofish_static_constructs_its_own_type() {
 }
 
 # The WITNESS head — `T.default()` inside a generic fn — is the same statement target, reached
-# through the enclosing frame's hidden `$w:T` (captured into the wrapper exactly as a `defer:` block
+# through the enclosing frame's hidden `$w:T` (captured into the wrapper exactly as a `defer` block
 # captures it). Two concrete types, so a wrong witness cannot pass by coincidence.
 
 fn deferred_witness_static[T: Default](x: T, box: Shared[str]) {

@@ -1,4 +1,4 @@
-# M3.2 — a channel, a `wait:` arm, an `Atomic` and a sealed Task hold the value by handle: a send,
+# M3.2 — a channel, a `wait` arm, an `Atomic` and a sealed Task hold the value by handle: a send,
 # a store and a seal copy one word, so a write after the send is seen by the receiver and a write by
 # the receiver is seen by the sender. Goldens: the Go program `core_handle.go` (go1.27.0, in the
 # M3.2 report) prints `send 2`, `send_back 3`, `select_send 2`, `select_recv 2`, `range 2`,

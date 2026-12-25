@@ -842,7 +842,7 @@ fn t187_cells() -> Vec<Cell> {
         Expect::Rejects("keyword arguments through 'g' are ambiguous"),
     ));
     let local_print = "    print := fn(x: int, sep: str) -> int: x\n";
-    // Only a `spawn` in `parallel:` is joined, and these cells read what it printed.
+    // Only a `spawn` in `parallel` is joined, and these cells read what it printed.
     for (stmt, site, close) in [
         ("defer", "    defer", ""),
         ("spawn", "    parallel {\n        spawn", "    }\n"),

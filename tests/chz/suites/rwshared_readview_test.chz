@@ -44,7 +44,7 @@ test fn read_view_fold_str() {
     assert s == "123"
 }
 
-# The real fan-out use case: reduce the shared list from inside a spawned task under parallel:.
+# The real fan-out use case: reduce the shared list from inside a spawned task under parallel.
 # Assert the scalar reduced value (order-insensitive) so M:N output ordering can't flake.
 test fn read_view_fold_under_parallel() {
     box := ConcurrentList(concurrency.RwShared(List.from_iter(1..1001)))
@@ -159,7 +159,7 @@ test fn map_read_view_for_each_entry() {
     assert n.load() == 23
 }
 
-# The fan-out use case: reduce the shared map from inside a spawned task under parallel:.
+# The fan-out use case: reduce the shared map from inside a spawned task under parallel.
 test fn map_read_view_fold_entries_under_parallel() {
     box := ConcurrentMap(concurrency.RwShared({"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}))
     out := concurrency.AtomicInt(0)
@@ -193,7 +193,7 @@ test fn set_read_view_for_each() {
     assert n.load() == 12
 }
 
-# contains from inside a spawned task under parallel:.
+# contains from inside a spawned task under parallel.
 test fn set_read_view_contains_under_parallel() {
     box := ConcurrentSet(concurrency.RwShared(Set.from_iter([10, 20, 30])))
     hit := concurrency.AtomicInt(0)

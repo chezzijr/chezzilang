@@ -11,7 +11,7 @@ fn str_expr(s: str, span: std.meta.Span) -> std.meta.Expr {
 }
 
 # A same-module helper the macro reaches ACROSS the module boundary: the runner keeps the DEFINING
-# module's reachable fns, not the caller's. Its `@quote:` lowers with this module's `$meta` alias.
+# module's reachable fns, not the caller's. Its `@quote` lowers with this module's `$meta` alias.
 fn doubled(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: $(e) + $(e)
 }

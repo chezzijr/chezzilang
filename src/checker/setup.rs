@@ -467,7 +467,7 @@ impl Checker {
         implicit: bool,
     ) {
         // A module's own declaration shadows the import no one wrote (only keywords are reserved):
-        // `struct Range:` in a user module is that module's `Range`.
+        // `struct Range` in a user module is that module's `Range`.
         if implicit && self.bare_types.get(bind).is_some_and(|own| own != key) {
             return;
         }

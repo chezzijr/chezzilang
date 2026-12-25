@@ -67,7 +67,7 @@ fn genuine_deadlock_two_nurseries_deep_faults_instead_of_hanging() {
              {status} (stderr: {stderr})"
         );
         // One global check (plan 2026-11-17): every task waits, so every task is listed in
-        // pre-order, main first at its `parallel:` join (Go twin: fatal, all asleep).
+        // pre-order, main first at its `parallel` join (Go twin: fatal, all asleep).
         assert!(
             status.code() == Some(1)
                 && stderr.contains("deadlock: every task is blocked\n")

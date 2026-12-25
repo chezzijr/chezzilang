@@ -181,7 +181,7 @@ fn is_leap_year(y: int) -> bool {
 }
 
 # Number of days in month `m` (1..12) of year `y`. February is leap-aware. A month outside
-# 1..12 faults (recoverable via `recover:`) instead of returning a value.
+# 1..12 faults (recoverable via `recover`) instead of returning a value.
 fn days_in_month(y: int, m: int) -> int {
     if m < 1 or m > 12 {
         panic("days_in_month: month out of range: {m}")
@@ -261,7 +261,7 @@ fn weekday(epoch: int) -> int {
 }
 
 # Full English weekday name for a weekday index (0=Sunday .. 6=Saturday). A `wd` outside
-# 0..6 faults (recoverable via `recover:`) and includes the offending value in the message.
+# 0..6 faults (recoverable via `recover`) and includes the offending value in the message.
 fn weekday_name(wd: int) -> str {
     if wd < 0 or wd > 6 {
         panic("weekday_name: wd must be 0..6 (0=Sunday), got {wd}")

@@ -2,7 +2,7 @@
 
 The full text of every convention, moved out of `AGENTS.md` (which every agent turn reads). `AGENTS.md` keeps one line per rule. Read the entry for the area you touch before you change it.
 
-- Commits: single-line conventional (`feat:`, `fix:`, `chore:`, `docs:`, `test:`). No body.
+- Commits: single-line conventional (`feat:`, `fix:`, `chore:`, `docs:`, `test`). No body.
 - The phases are `lexer` → `parser` → `ast` → `desugar` → `checker` → `compiler` → `vm` (the engine
   of record), plus `native` (builtins / std), `resolver` (module paths), `base` (what both the front
   end and the VM read: bytecode, hooks, message words) and `run` (the CLI's run drivers). Each layer

@@ -1,4 +1,4 @@
-# A `spawn` directly in a `parallel:` block joins at the block's end. Any other `spawn` is a daemon,
+# A `spawn` directly in a `parallel` block joins at the block's end. Any other `spawn` is a daemon,
 # as with Go's `go f()`: nothing waits for it, and it dies when `main` ends without running its
 # `defer`s. Only a channel can wait for a daemon, so this output has one order under every sink.
 
@@ -22,7 +22,7 @@ fn start(out: Channel[str]) -> int {
     return 0
 }
 
-# A `parallel:` block: its task has finished when the block ends.
+# A `parallel` block: its task has finished when the block ends.
 fn joined() {
     parallel {
         spawn worker("joined")

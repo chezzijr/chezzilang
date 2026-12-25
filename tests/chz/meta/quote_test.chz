@@ -1,4 +1,4 @@
-# M2: `@quote:` lowers to `std.meta` values, and holes splice an expression or a literal.
+# M2: `@quote` lowers to `std.meta` values, and holes splice an expression or a literal.
 
 import std.meta
 

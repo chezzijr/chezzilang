@@ -1,4 +1,4 @@
-# std.cancel — timeouts and `wait:` integration. All cases are deterministic (pre-loaded channels /
+# std.cancel — timeouts and `wait` integration. All cases are deterministic (pre-loaded channels /
 # already-elapsed deadlines), so this is golden on every engine.
 import std.cancel
 
@@ -11,7 +11,7 @@ fn main() {
         None:    print("reason: none")
     }
 
-    # 2. `wait:` racing real work vs the token's done(). The work channel is pre-loaded, so the work
+    # 2. `wait` racing real work vs the token's done(). The work channel is pre-loaded, so the work
     #    arm wins by source order — no race, deterministic.
     tok := cancel.manual()
     work := Channel[str]()
@@ -21,7 +21,7 @@ fn main() {
         _ := tok.done().recv():  print("cancelled before work")
     }
 
-    # 3. `wait:` where the token is already cancelled and the work channel is empty → done() wins.
+    # 3. `wait` where the token is already cancelled and the work channel is empty → done() wins.
     tok2 := cancel.manual()
     tok2.cancel()
     empty := Channel[str]()

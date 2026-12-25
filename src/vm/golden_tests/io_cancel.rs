@@ -91,7 +91,7 @@ fn native_hof_loop_is_cancellable() {
 }
 
 /// A NESTED nursery's deadlock, with an outer sibling PARKED and holding a registered `defer`, is
-/// FATAL through an outer `recover:` (TICKET-135, D1): the `recover:` is transparent to the verdict,
+/// FATAL through an outer `recover` (TICKET-135, D1): the `recover` is transparent to the verdict,
 /// so the program aborts and the `print(s.get())` after it never runs.
 #[test]
 fn nested_deadlock_is_fatal_through_an_outer_recover() {
@@ -115,7 +115,7 @@ fn nested_deadlock_is_fatal_through_an_outer_recover() {
 }
 
 /// A GENUINE deadlock (every task parked, nothing cancelled) is still DETECTED — not hung — and is
-/// FATAL through `recover:` (TICKET-135, D1). The cancel drain must never swallow it: it is reported
+/// FATAL through `recover` (TICKET-135, D1). The cancel drain must never swallow it: it is reported
 /// from `run_scheduler_level`'s `None` arm, which never routes through `drain_cancelled_children`.
 #[test]
 fn genuine_deadlock_is_detected_and_fatal() {
@@ -152,7 +152,7 @@ fn every_defer_of_a_normally_returning_task_runs_under_a_tripped_cancel() {
     );
 }
 
-/// Structured concurrency — cancelling a scope cancels its DESCENDANT scopes. A nested `parallel:`
+/// Structured concurrency — cancelling a scope cancels its DESCENDANT scopes. A nested `parallel`
 /// entered from a cancelled task INHERITS its enclosing scopes' cancel flags
 /// (`JoinScope::ancestors` / `Vm::cancel_outer`), so the nested spinner's back-edge checkpoint sees
 /// the tripped flag; with a fresh flag it loops forever and the program hangs.
@@ -273,7 +273,7 @@ fn a_blocking_defer_body_completes_when_the_task_is_cancelled() {
     );
 }
 
-/// The cleanup's OWN work must survive too: a `parallel:` (or `spawn`) opened INSIDE a cancelled task's
+/// The cleanup's OWN work must survive too: a `parallel` (or `spawn`) opened INSIDE a cancelled task's
 /// `defer` runs to completion. The `in_defer()` suppression that makes a defer uncancellable is
 /// per-task and does NOT cross a spawn — a worker fiber starts with no drain — while the cancel-flag
 /// chain DOES cross it (`Vm::scope_ancestors` → `JoinScope::ancestors` → `cancel_outer`). So
@@ -845,7 +845,7 @@ fn module_global_spawned_callee_mutation_lands() {
     assert_eq!(golden_entry(src), "9\n");
 }
 
-/// Task 1 — a NESTED spawn (a task that itself opens a `parallel:` nursery and spawns): both writes
+/// Task 1 — a NESTED spawn (a task that itself opens a `parallel` nursery and spawns): both writes
 /// land in the run's one `g` (M3.1). Go (go1.27.0, `m31go/rust`): `101`.
 #[test]
 fn nested_spawn_module_global_writes_land() {
@@ -881,7 +881,7 @@ main()
     assert_eq!(golden_entry(src), "task sees 1 got 7\nparent sees 1\n");
 }
 
-/// W6-2 — a task that writes a module global and THEN opens a NESTED `parallel:` gives its
+/// W6-2 — a task that writes a module global and THEN opens a NESTED `parallel` gives its
 /// grandchild the write, at every depth (M3.1: one `g` for the run). Go (go1.27.0, `m31go/rust`):
 /// `1`.
 #[test]

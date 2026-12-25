@@ -12,7 +12,7 @@ pub(super) fn block_has_defer(stmts: &[Stmt]) -> bool {
 
 // ===== Uniform by-reference capture (Task A): the compile-time capture pre-pass. =====
 // Purely syntactic, name-based over-approximation (spec B7). Computes THIS frame's local names that
-// are captured by a directly-nested capture boundary (a closure body, `defer:` block, or `spawn:`
+// are captured by a directly-nested capture boundary (a closure body, `defer` block, or `spawn`
 // block) so their slots must be boxed (`Obj::Cell`). Never DROPS a captured name (the free-var side
 // is conservative); intersects with this frame's binds so only slots that live in this frame box.
 // UNWIRED this task — nothing reads the result yet (emit-routing + boxing land in a later task).
@@ -125,7 +125,7 @@ pub(crate) fn collect_frame_binds(stmts: &[Stmt], out: &mut impl Extend<String>)
             StmtKind::Defer(DeferTarget::Call(e)) | StmtKind::Spawn(SpawnTarget::Call(e)) => {
                 collect_frame_binds_expr(e, out)
             }
-            // `defer:` / `spawn:` blocks are SEPARATE frames — their binds are not this frame's.
+            // `defer` / `spawn` blocks are SEPARATE frames — their binds are not this frame's.
             // Everything else binds no frame-local name.
             StmtKind::Struct { .. }
             | StmtKind::Protocol { .. }
@@ -146,7 +146,7 @@ pub(crate) fn collect_frame_binds(stmts: &[Stmt], out: &mut impl Extend<String>)
     }
 }
 
-/// Walk `stmts`, and at each DIRECTLY-nested capture boundary (closure / `defer:` / `spawn:` block)
+/// Walk `stmts`, and at each DIRECTLY-nested capture boundary (closure / `defer` / `spawn` block)
 /// add that boundary's FREE names to `out`. Descends non-boundary structure to find boundaries, but
 /// does NOT descend past a boundary (its transitive captures are already in its free set).
 pub(super) fn find_boundary_free_block(stmts: &[Stmt], out: &mut HashSet<String>) {
@@ -214,7 +214,7 @@ pub(super) fn find_boundary_free_block(stmts: &[Stmt], out: &mut HashSet<String>
                     find_boundary_free_block(eb, out);
                 }
             }
-            // `defer:` / `spawn:` blocks ARE capture boundaries — collect their free names (relative
+            // `defer` / `spawn` blocks ARE capture boundaries — collect their free names (relative
             // to an empty scope) and stop. `defer f(x)` / `spawn f(x)` evaluate the call in THIS
             // frame, so scan the call expression for closure boundaries instead.
             StmtKind::Defer(DeferTarget::Block(b)) | StmtKind::Spawn(SpawnTarget::Block(b)) => {
@@ -386,7 +386,7 @@ pub(super) fn find_boundary_free_expr(e: &Expr, out: &mut HashSet<String>) {
 }
 
 /// Keep only the capture entries whose name is FREE in a statement-block body (`bound` = the body's
-/// own params). Used at the nested-fn / `spawn:` / `defer:` MakeClosure sites so a closure captures
+/// own params). Used at the nested-fn / `spawn` / `defer` MakeClosure sites so a closure captures
 /// only the names it references, not every visible local. Positional GetCaptured slot indices stay aligned
 /// because both `MakeClosure`'s entries and the child's `captured_names` derive from THIS filtered vec.
 ///
@@ -737,7 +737,7 @@ pub(super) fn closed_expr(e: &Expr, bound: &HashSet<String>, heads: &mut Vec<Str
     }
 }
 
-/// M24-2 — can this nested body (closure, nested `fn`, `spawn:`/`defer:` block) REACH a witness for
+/// M24-2 — can this nested body (closure, nested `fn`, `spawn`/`defer` block) REACH a witness for
 /// the enclosing frame's type param `t`? `free` is the body's already-computed free-name walk;
 /// `is_witness_fn` answers "could this recorded call take hidden witness arguments?" from the
 /// call's own recorded Resolution (`CallSite::callee`), never from its spelling.
@@ -817,7 +817,7 @@ pub(crate) fn free_names_of_expr(e: &Expr, bound: &HashSet<String>) -> HashSet<S
     f.names
 }
 
-/// Free names of a capture-boundary BLOCK body (`defer:`/`spawn:`): names referenced but not bound
+/// Free names of a capture-boundary BLOCK body (`defer`/`spawn`): names referenced but not bound
 /// within, relative to `bound`. Threads bindings left-to-right (a later stmt sees earlier lets).
 pub(crate) fn free_names_block(stmts: &[Stmt], bound: &HashSet<String>, out: &mut FreeNames) {
     let mut b = bound.clone();

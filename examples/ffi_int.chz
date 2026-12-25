@@ -1,4 +1,4 @@
-# Fixed-width integer C-ABI marshalling through `extern "lib":` — int8..uint64 marshalling type
+# Fixed-width integer C-ABI marshalling through `extern "lib"` — int8..uint64 marshalling type
 # names. They are NOT global builtins: a module that names a width type must import it per-name from
 # `std.ffi` (Chezzi's first type imports), exactly like `null`/`is_null`. Unlike `owned_str`, these are
 # BIDIRECTIONAL (param AND return). A return SIGN-extends (signed) or ZERO-extends (unsigned) the C

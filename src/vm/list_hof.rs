@@ -83,7 +83,7 @@ impl HofKind {
 /// The slots a HOF loop keeps on the caller's operand stack, below each callback frame:
 /// `[src, snap, acc, f, i]` — the receiver, its snapshot, the accumulator (the result list, the
 /// fold value, the count, the found index or the keys list), the callback and the current index.
-/// The stack roots them for the GC, and a `recover:` catch truncates them with its saved length.
+/// The stack roots them for the GC, and a `recover` catch truncates them with its saved length.
 const HOF_SLOTS: usize = 5;
 
 /// A list method that orders by a comparator that may be user code (`sort_by`, `sort` over

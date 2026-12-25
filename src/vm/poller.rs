@@ -29,7 +29,7 @@
 //! fiber of the cancelled family parked on its sockets (TICKET-200). The
 //! re-injected fiber resumes and hits the cancel check at [`super::Vm::run_until`]'s loop-top BEFORE
 //! its rewound socket op re-runs, so it unwinds as `cancelled` and the fault propagates — the
-//! `parallel:` joins instead of wedging. A net server may now share a nursery with a fallible sibling.
+//! `parallel` joins instead of wedging. A net server may now share a nursery with a fallible sibling.
 //! (Deadlock detection still needs no drain: an `inflight` poller-parked fiber vetoes a false
 //! deadlock, so the predicate can't fire while one is parked — only the cancel/fault path could
 //! strand them, and that is now drained.)

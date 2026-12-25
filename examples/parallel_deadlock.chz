@@ -1,7 +1,7 @@
 # A genuine deadlock: every task of the run is blocked.
 #
 # Both tasks block on a `recv` from a channel that nobody ever sends to, and `main` waits at its
-# `parallel:` join, so every task is asleep. The run's awake count reaches 0 and the run ends with
+# `parallel` join, so every task is asleep. The run's awake count reaches 0 and the run ends with
 # one report (Go's `all goroutines are asleep - deadlock!`), listing every task at its wait:
 #
 #   chezzi run examples/parallel_deadlock.chz   # → runtime error: deadlock: every task is blocked

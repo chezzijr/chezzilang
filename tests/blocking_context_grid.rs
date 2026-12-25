@@ -105,7 +105,7 @@ fn assert_cell(name: &str, src: &str, want_stdout: &str) {
     }
 }
 
-/// C1: a timed `wait:` in a native callback (`.map`) inside a spawned fiber. Go (`select` with
+/// C1: a timed `wait` in a native callback (`.map`) inside a spawned fiber. Go (`select` with
 /// `time.After` in a helper called from a goroutine) prints `[10 20]`-shaped output and exits 0.
 #[test]
 fn c1_timed_wait_in_fiber_callback_completes() {
@@ -455,14 +455,14 @@ fn ops() -> Vec<Op> {
 /// The expected outcome of `op` in `ctx` with `sat`: `out`, unless a documented table cell
 /// (`docs/reference/concurrency/` "Blocking-context table") says otherwise.
 fn expect(op: &Op, ctx: &Ctx, sat: Sat, out: &'static str) -> Expect {
-    // TICKET-185: a full send (or a `wait:` send arm) under a host frame blocks on its offer, as
+    // TICKET-185: a full send (or a `wait` send arm) under a host frame blocks on its offer, as
     // Go blocks, so it takes the generic rule below.
     // A stuck nested nursery leaves every task of the run asleep: Go faults, and so does every
     // context.
     if op.name == "nested" && sat == Sat::Nothing {
         return Expect::Fault(DEADLOCK);
     }
-    // Guards are checked once, so an all-off `wait:` can never finish: it faults before any park.
+    // Guards are checked once, so an all-off `wait` can never finish: it faults before any park.
     // An Executor job's fault lands in its `Task`, which the job contexts discard.
     if op.name == "wait_all_off" {
         return if ctx.name.starts_with("job") {

@@ -1,4 +1,4 @@
-# A `wait:` arm guard (`x := ch.recv() if g:`, `ch.send(v) if g:`) switches the arm off, the way Go
+# A `wait` arm guard (`x := ch.recv() if g`, `ch.send(v) if g`) switches the arm off, the way Go
 # switches a `select` case off with a nil channel (tokio `select!` precondition, Ada `when`).
 # Gated by chz_suite_passes (tests/chz_suite.rs).
 import std.time

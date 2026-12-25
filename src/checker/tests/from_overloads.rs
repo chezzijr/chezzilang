@@ -769,7 +769,7 @@ fn slot_pick_grid() {
                 "f: fn(int, str) -> M = M.mk\n    g: fn(int, int) -> M = M.mk\n    print(f(1, \"ab\").n + g(2, 3).n)",
             ),
         ),
-        // A payload hint (`?`, `??`, `else:`) names the `T` of a `T?` target as of a `T!` one.
+        // A payload hint (`?`, `??`, `else`) names the `T` of a `T?` target as of a `T!` one.
         (
             "?? picks an into -> int? beside into -> float",
             prog(opt_f, "k: int = R(1).into() ?? 7\n    print(k)"),

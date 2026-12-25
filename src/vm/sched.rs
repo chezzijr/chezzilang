@@ -6,7 +6,7 @@ use super::*;
 
 /// Where [`Vm::spawn_into`] puts the task it starts.
 pub(super) enum SpawnTarget {
-    /// The innermost open `parallel:` of the calling party (`spawn` directly in the block).
+    /// The innermost open `parallel` of the calling party (`spawn` directly in the block).
     Nursery,
     /// The daemon group of the calling party (`spawn` anywhere else): nothing joins the task.
     Daemon,

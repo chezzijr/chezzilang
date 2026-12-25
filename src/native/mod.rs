@@ -328,7 +328,7 @@ pub enum NativeRet {
     None,
     Nil,
     /// An opaque C-ABI handle: a raw pointer address (`void*`), carried as a `usize` so it stays
-    /// `Send` and never touches the GC. Produced by an `extern "lib":` fn declared `-> ptr`
+    /// `Send` and never touches the GC. Produced by an `extern "lib"` fn declared `-> ptr`
     /// (`src/native/cffi.rs`) and by `std.ffi.null()`. A NULL return lowers to `Ptr(0)` — it does
     /// **not** fault (unlike a `str` return), since NULL is a legitimate "creation failed" signal for
     /// handle APIs. Each engine lowers this to its own opaque pointer value (`Obj::Ptr`/`Value::Ptr`).
@@ -564,7 +564,7 @@ pub trait Host {
     }
 
     /// Record a cooperative-exit request (`std.os.exit(code)`). The engine stores the code and the
-    /// native fn returns an error sentinel that unwinds past any `recover:` to the top level, where
+    /// native fn returns an error sentinel that unwinds past any `recover` to the top level, where
     /// the driver reports the code as the process exit status. The status is the LOW 8 BITS of the
     /// code (`code & 0xff`), like POSIX `exit(3)`/bash/Python/Go: `-1` → 255, `300` → 44, `0` → 0.
     /// Default: no-op (test hosts).

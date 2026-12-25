@@ -68,7 +68,7 @@ field, mutated through `self`.
   a passing test's output. Output from shared setup (module top-level code, a suite's fields,
   `before_all`) goes with the first test that runs after it, as pytest does; when that setup fails,
   it goes on the failure's row (the file's `ERROR` line, or the suite's first `ERROR` row).
-  A test cut by `--timeout` or `--max-heap` has its open `parallel:` tasks and its daemons (a pool's
+  A test cut by `--timeout` or `--max-heap` has its open `parallel` tasks and its daemons (a pool's
   workers included) stopped and joined before the next test starts, so their `defer`s run and a later test
   never sees them. A task inside a blocking host call delays the next test until that call returns.
 - A suite runs `before_all? → [before_each? → test → after_each? (always, even on failure)]* →
@@ -115,7 +115,7 @@ entrypoint = "src.main:main"   # run src/main.chz's top-level, then call its `ma
 - `chezzi run src/main.chz` (an explicit file) always runs the top level only.
 
 **`chezzi init [dir]`** creates a new project (`dir` defaults to the current directory and is created
-if missing): a `chezzi.toml`, `src/main.chz` (a `fn main():` with no trailing call, since the
+if missing): a `chezzi.toml`, `src/main.chz` (a `fn main()` with no trailing call, since the
 entrypoint is `"src.main:main"`), and an example `src/main_test.chz` with `test fn`s.
 It never overwrites a file that is already there.
 

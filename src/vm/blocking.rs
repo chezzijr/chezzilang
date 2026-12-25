@@ -30,7 +30,7 @@ impl Vm {
     /// W7-47 — a run-wide `os.exit` issued by SOMEBODY ELSE (typically an eager `Executor` job), for
     /// the blocking loops whose party would otherwise never learn of it. Produces verbatim the shape
     /// `reduce_task_slots` already produces for a joined child's exit (`sched.rs`): `pending_exit` set
-    /// plus the `"exit"` sentinel `Err`, which unwinds past every `recover:` to the driver.
+    /// plus the `"exit"` sentinel `Err`, which unwinds past every `recover` to the driver.
     ///
     /// The one funnel for all three causes of a run halt, in this order: an exit, a job fault
     /// (TICKET-208), then the deadlock verdict that `QuiesceState::decide` latched (TICKET-223).
@@ -54,7 +54,7 @@ impl Vm {
             return Some(e);
         }
         // TICKET-208 — an `Executor` job hit its `--max-heap` limit: the run ends with THAT abort, and
-        // no `recover:` of this party catches it (`Cut::RunFault`).
+        // no `recover` of this party catches it (`Cut::RunFault`).
         if let Some((err, trace)) = self.quiesce.run_fault_pending() {
             self.adopt_run_fault(trace);
             return Some(err);
@@ -148,16 +148,16 @@ impl Vm {
         Ok(())
     }
 
-    /// `wait:` runtime (§6d) — execute [`Op::WaitPoll`]. The `n` arm channel handles are on the
+    /// `wait` runtime (§6d) — execute [`Op::WaitPoll`]. The `n` arm channel handles are on the
     /// operand stack (`stack[base..base+n]`, source order). Poll source order: the first channel with
     /// a queued value (or a fired timer) wins → drop the handles, push `?value`, jump to that arm's
     /// body. A closed+empty recv arm is ready too and pushes `!RecvError` (D2). Nothing ready → run
     /// `else` (jump), else block: a snapshot-park, or a demote under a host frame. A live timer arm
     /// is just another arm on both.
     ///
-    /// TICKET-185 — a `wait:` that blocks publishes ONE [`Pending`] for all its arms: an OFFER per
+    /// TICKET-185 — a `wait` that blocks publishes ONE [`Pending`] for all its arms: an OFFER per
     /// send arm and (rendezvous only) a SLOT per recv arm. The CAS that takes an offer or fills a
-    /// slot also decides the arm, so no `wait:` ever fires two arms. Every re-run of this op settles
+    /// slot also decides the arm, so no `wait` ever fires two arms. Every re-run of this op settles
     /// that `Pending` FIRST — before the deadline and cancel checkpoints — and only then polls.
     pub(super) fn op_wait_poll(&mut self, meta: &WaitMeta, span: Span) -> Result<(), RuntimeError> {
         let n = meta.n;
@@ -175,7 +175,7 @@ impl Vm {
         // W7-17 — `--timeout` above the cancellation checkpoint and suppressed inside a `defer`, for
         // exactly the reasons `chan_recv_step` documents at the same seam: the deadline outranks a
         // cancel (and ending a timer arm early trips this fiber's cancel to close the park gap), while
-        // a cleanup body's already-satisfiable `wait:` must still complete.
+        // a cleanup body's already-satisfiable `wait` must still complete.
         if !self.in_defer() {
             self.deadline_halt(span)?;
         }
@@ -209,7 +209,7 @@ impl Vm {
             let ready = self.recv_ready(&core, &mut core.q.lock().unwrap());
             match ready {
                 core::RecvReady::Value(v) => {
-                    self.wake_senders(h); // a `wait:` arm freed a slot — wake a parked bounded sender
+                    self.wake_senders(h); // a `wait` arm freed a slot — wake a parked bounded sender
                     self.take_wait_arm(base, Some(v), meta.arm_targets[i]);
                     return Ok(());
                 }
@@ -241,7 +241,7 @@ impl Vm {
         // TICKET-194 — a ready arm or an `else` never waits, so neither is a cancellation point.
         self.wait_halt(span)?;
         // D5 — every arm off and no `else`: guards are checked once, so nothing can ever make this
-        // `wait:` ready. Fault before any park.
+        // `wait` ready. Fault before any park.
         if !any_on {
             return Err(self.err(
                 "wait: every arm is off (its guard is false) and there is no else".to_string(),
@@ -424,7 +424,7 @@ impl Vm {
         Ok(())
     }
 
-    /// TICKET-185 — act on a `wait:`'s settled [`Pending`]: `Some` when it decided the `wait:` (an
+    /// TICKET-185 — act on a `wait`'s settled [`Pending`]: `Some` when it decided the `wait` (an
     /// offer was taken, a slot was filled, or a closed send arm faults), `None` when it was
     /// cancelled and the arms must be polled again.
     fn wait_settled(

@@ -49,7 +49,7 @@ fn run_fixture(threads: &str) -> Result<(), String> {
 }
 
 /// The false verdict is a race: on the debug binary one run ends clean in 7 of 120 runs, and 16
-/// more blame main's `out.recv()` instead of the `parallel:` block. Six runs over three worker
+/// more blame main's `out.recv()` instead of the `parallel` block. Six runs over three worker
 /// counts (`0` is the default count), every failure reported, leave neither outcome to chance.
 #[test]
 fn nursery_reader_of_cut_job_is_not_a_false_deadlock() {

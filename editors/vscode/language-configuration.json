@@ -22,7 +22,7 @@
     ["'", "'"]
   ],
   "indentationRules": {
-    "increaseIndentPattern": ":\\s*(#.*)?$",
-    "decreaseIndentPattern": "^\\s*(return|break|continue|pass)\\b"
+    "increaseIndentPattern": "[({\\[]\\s*(#.*)?$",
+    "decreaseIndentPattern": "^\\s*[)}\\]]"
   }
 }

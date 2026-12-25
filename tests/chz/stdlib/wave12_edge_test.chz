@@ -16,7 +16,7 @@ test fn to_int_overflow_says_out_of_range_not_cannot_parse() {
 
 # W12-19: a single-line hole's `#` comments out its own closing `}` and is a compile error — pinned
 # in src/checker/tests.rs (hash_comment_in_a_hole_runs_to_the_real_end_of_line) because a compile
-# error aborts the whole test file and `recover:` cannot catch it. Here we pin only the accepted
+# error aborts the whole test file and `recover` cannot catch it. Here we pin only the accepted
 # neighbours: a `#` inside a nested string or a format spec, and a multi-line hole's comment ending
 # at the real line break.
 test fn hash_in_a_hole_keeps_its_accepted_neighbours() {

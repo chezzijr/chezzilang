@@ -1,7 +1,7 @@
 # W7-4: a captured local is ONE BINDING, so two sibling closures over it share ONE cell in every
 # task they reach. `docs/reference/syntax/` says a write through a capture is visible "across
 # sibling closures". TICKET-100: a DATA DAG alias (`pair := [xs, xs]`) is one object in a task too.
-# M3.4: a spawn, a `spawn:` capture and an Executor job hold the parent's closures and data by
+# M3.4: a spawn, a `spawn` capture and an Executor job hold the parent's closures and data by
 # handle, so a task's write through a capture lands on the parent's one binding (Go
 # `m34go/binding/main.go`, go1.27.0: `spawn_named_args 1`, `spawn_block_two_captures 1`,
 # `separate_tasks 1 1`, `data_dag_alias_across_args [1 2]`).
@@ -206,7 +206,7 @@ test fn spawn_named_args_keep_one_binding() {
     assert c.get() == 1
 }
 
-# `spawn:` block with TWO separate captured locals over one cell — one binding, from inside the block.
+# `spawn` block with TWO separate captured locals over one cell — one binding, from inside the block.
 test fn spawn_block_two_captures_keeps_one_binding() {
     c := make()
     gi := c.inc

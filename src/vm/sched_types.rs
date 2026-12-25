@@ -285,7 +285,7 @@ const _: fn() = || {
     assert_send::<Fiber>();
 };
 
-/// A snapshot taken at a `recover:` boundary (`Op::PushHandler`). On a caught fault the VM restores
+/// A snapshot taken at a `recover` boundary (`Op::PushHandler`). On a caught fault the VM restores
 /// the operand stack, call frames, and call-depth to these values, then jumps to `ip` in the
 /// boundary's frame with the fault message pushed as the operand.
 #[derive(Clone, Copy, Debug)]
@@ -302,7 +302,7 @@ pub(super) struct Handler {
     /// past the `LeaveDeferScope`s of any defer scopes opened *inside* the recover block, so their
     /// markers would leak; the catch paths truncate `defer_markers` back to this length.
     pub(super) markers_len: usize,
-    /// `eager_scheds.len()` at install. A fault inside a `parallel:` body or a spawned task jumps past
+    /// `eager_scheds.len()` at install. A fault inside a `parallel` body or a spawned task jumps past
     /// the `JoinNursery` that would pop the nursery; the catch path truncates `eager_scheds` back to
     /// this length so the stale nursery (and its aborted siblings) is reclaimed.
     pub(super) nursery_len: usize,
@@ -321,7 +321,7 @@ pub(super) struct WorkerResult {
 /// B3.4 — how a `--parallel` task ended, recorded in its slot. The join ([`Vm::reduce_task_slots`])
 /// scans these in task order: `Done`/`Exit` flush their buffered output; the lowest-index `Exit` or
 /// `Fault` propagates (an `Exit` hard-halts the parent, a `Fault` unwinds normally so an outer
-/// `recover:` can catch it); `Cancelled` is swallowed (a sibling-abort, its partial output dropped).
+/// `recover` can catch it); `Cancelled` is swallowed (a sibling-abort, its partial output dropped).
 /// The terminal (lowest-index propagating) `Fault` ALSO flushes its buffered output at its task-order
 /// slot instead of dropping it, so a faulting task's already-printed partial output survives.
 /// Higher-index racy faults and `Cancelled` still drop (no deterministic slot).
@@ -420,7 +420,7 @@ impl TaskOutcome {
 pub(super) const EXEC_NO_RUNNER_MSG: &str =
     "Executor.submit could not start a runner thread (OS thread limit reached)";
 
-/// D2b — the M:N scheduler shared by every worker enlisted on one `parallel:` nursery (the joining
+/// D2b — the M:N scheduler shared by every worker enlisted on one `parallel` nursery (the joining
 /// thread + the pool shells it farms). It replaces the legacy `--parallel` "one OS thread per task,
 /// block the thread on `recv`" model with **lightweight fibers parked on `recv`** multiplexed over a
 /// core-sized pool: an empty `recv` files the running fiber into `parked` (keyed by `ChannelCore`
@@ -552,12 +552,12 @@ impl LocalQ {
     }
 }
 
-/// Per-connection spawn — the open state of an EAGER `parallel:` nursery (one activated at
+/// Per-connection spawn — the open state of an EAGER `parallel` nursery (one activated at
 /// `EnterNursery` under `--parallel` inside a live fiber, rather than lazily built at `JoinNursery`).
 /// A `spawn` in the body injects a handler fiber into `sched` immediately (see [`MnSched::inject`]),
 /// so the acceptor keeps running while handlers execute on the sched's farmed workers. Lives on a
 /// per-fiber stack ([`FiberCtx::eager_scheds`]), one entry per open nursery level, so an early
-/// `?`/`return`/`break`/`recover:` reclaims it with its level.
+/// `?`/`return`/`break`/`recover` reclaims it with its level.
 pub(super) struct EagerScope {
     /// The live inner sched handlers are injected into; the acceptor becomes its inline worker at join.
     pub(super) sched: Arc<MnSched>,
@@ -571,7 +571,7 @@ pub(super) struct EagerScope {
     /// thread's chain must share one sched — the reason is the FAULT predicate. Giving each nursery
     /// its own sched reintroduced exactly the cross-nursery deadlock the flat scheduler was built to
     /// kill — measured, `examples/parallel_cross_nursery_{circular,fanout}.chz` both faulted
-    /// `deadlock: every task in this parallel: block is blocked…`. One sched with one scope per
+    /// `deadlock: every task in this parallel block is blocked…`. One sched with one scope per
     /// nursery restores it: the inline owner drains the GLOBAL queue, so it runs a sibling scope's
     /// fiber, and the body stays counted awake until it parks.
     pub(super) scope: usize,
@@ -603,8 +603,8 @@ pub(super) struct WaitPark {
     pub(super) fiber: Mutex<Option<Fiber>>,
     /// Every bucket key this token was filed under — the sweep set the winner removes itself from.
     pub(super) keys: Vec<usize>,
-    /// TICKET-185 — the `wait:`'s one `Pending` (the fiber's `pending.p`), readable without taking
-    /// `fiber`. A [`WakeKind::Settled`] wake claims this token only once it left QUEUED; two `wait:`
+    /// TICKET-185 — the `wait`'s one `Pending` (the fiber's `pending.p`), readable without taking
+    /// `fiber`. A [`WakeKind::Settled`] wake claims this token only once it left QUEUED; two `wait`
     /// fibers each holding a RECV arm on one cap-0 channel would otherwise claim each other's tokens
     /// forever (DEC-028's hot livelock).
     pub(super) p: Option<Arc<crate::vm::core::Pending>>,
@@ -810,7 +810,7 @@ pub(super) struct JoinScope {
     /// W7-26r — the bytes this scope's finished tasks have RETAINED in `SchedCore::slots` (buffered
     /// stdout/stderr, held to the join for the task-order flush). Accumulated by `finish` and
     /// compared against `MnSched::mem_cap` there, because these slots live outside every `Heap` and
-    /// so are reachable by `Heap::live_bytes` NOWHERE — a `parallel:` of 300 tasks each printing
+    /// so are reachable by `Heap::live_bytes` NOWHERE — a `parallel` of 300 tasks each printing
     /// ~1 MB measured PASS at 733 MB against an 8 MB cap. Per-scope, not per-sched: a nested nursery
     /// reduces (and frees) its own slots at its own join.
     pub(super) bytes: usize,
@@ -1110,11 +1110,11 @@ pub(super) enum SockPoll {
 /// The outcome of one blocking-`recv` step ([`Vm::chan_recv_step`] / [`Vm::demote_recv_block`]):
 /// a value was dequeued, the channel is closed-and-drained, or the fiber parked (re-runs on wake).
 /// Shared by bare `recv` (`Got` → `Ok(v)`, `ClosedEmpty` → `Err(RecvError)`, no fault) and
-/// the `ChanRecvOrClosed` op driving `for v in ch:` (`Got` → `Some(v)`, `ClosedEmpty` → `None`).
+/// the `ChanRecvOrClosed` op driving `for v in ch` (`Got` → `Some(v)`, `ClosedEmpty` → `None`).
 ///
 /// TICKET-185 — `Filled` is a value a sender's `give` put into this receiver's own slot. That
 /// `give` committed the receiver and nobody else, and the giver has already returned, so the
-/// caller wakes no sender for it (the `wait:` settle path in `Vm::op_wait_poll` never did). `Got`
+/// caller wakes no sender for it (the `wait` settle path in `Vm::op_wait_poll` never did). `Got`
 /// is every other value — a buffered one, or a parked sender's offer, whose sender must be woken.
 pub(super) enum RecvStep {
     Got(Value),

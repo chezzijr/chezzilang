@@ -66,7 +66,7 @@ fn struct_error_without_message_rejected_as_error() {
 
 #[test]
 fn recover_yields_result_of_block_value() {
-    // `recover:` evaluates to Result[T, Error]; matching Ok/Err is well-typed.
+    // `recover` evaluates to Result[T, Error]; matching Ok/Err is well-typed.
     ok(
         "fn main() {\n    r := recover: [1, 2][0]\n    match r {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\nmain()\n",
     );
@@ -148,11 +148,11 @@ fn recover_non_never_value_unaffected() {
     );
 }
 
-// REGRESSION GUARD: a `recover:` tail `match`/`if` whose arms are genuinely HETEROGENEOUS (a
+// REGRESSION GUARD: a `recover` tail `match`/`if` whose arms are genuinely HETEROGENEOUS (a
 // `str` arm and an `int` arm, or a void `print(...)` arm mixed with a value arm) has no single value
 // type. It must FALL BACK to `Result[nil]` (value dropped, consumed only via `Ok(_)`), NOT be rejected
 // with "branches have incompatible types" — which was the over-strict regression of the first cut of
-// this feature (previously-valid fault-isolation `recover:`s stopped compiling).
+// this feature (previously-valid fault-isolation `recover`s stopped compiling).
 #[test]
 fn recover_tail_stmt_match_heterogeneous_arms_falls_back_to_nil() {
     // str vs int arms — value ignored (`Ok(_)`): accepted, typed `Result[nil]`, no incompat error.
@@ -1111,9 +1111,9 @@ fn firstclass_builtin_fn_value_position() {
 fn print_value_not_usable_as_bool_condition() {
     // Bug 5: a `print` value in a bool-required position must be a TYPE ERROR (it is a function, not
     // bool) — it must NOT be silently accepted. Typing `print` as `Ty::Unknown` (an earlier attempt
-    // at variadic value-form print) let `if p:` slip through the checker, and then the VM ran the
+    // at variadic value-form print) let `if p` slip through the checker, and then the VM ran the
     // then-branch (an `Obj::Builtin` is truthy). `print` now types as a `Ty::Func`, which
-    // (like the other three) `expect_bool` rejects. `if print:` (the bare form) is rejected too.
+    // (like the other three) `expect_bool` rejects. `if print` (the bare form) is rejected too.
     rejects(
         "fn main() {\n    p := print\n    if p {\n        print(\"t\")\n    }\n}\nmain()\n",
         "must be bool",
@@ -1215,7 +1215,7 @@ fn defer_block_type_errors_still_caught() {
 
 #[test]
 fn defer_block_reassign_capture_ok() {
-    // Uniform by-reference capture: a `defer:` block runs in the same task and shares the enclosing
+    // Uniform by-reference capture: a `defer` block runs in the same task and shares the enclosing
     // binding's cell, so reassigning a captured local is now allowed (it mutates the shared cell,
     // visible in the owner — A2/A3/E1). No reassign gate.
     ok("fn w() {\n    x := 1\n    defer {\n        x = 2\n    }\n}\n");
@@ -1604,7 +1604,7 @@ fn opt_chain_on_result_inherits_infer_trys_gates() {
             ),
             "'?' propagates an error, but the enclosing function returns a `T?` value, not a `T!E` value",
         );
-        // (c) inside `recover:` the `?` short-circuits to the boundary, whose error slot is the
+        // (c) inside `recover` the `?` short-circuits to the boundary, whose error slot is the
         // `Error` existential — so the propagated error must satisfy `Error`.
         rejects_desugared(
             &format!(

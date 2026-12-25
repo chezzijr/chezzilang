@@ -129,7 +129,7 @@ pub struct PreludeStruct {
 /// The structs of `std.prelude` that every module sees with no `import` line: the one list the
 /// resolver's implicit import ([`prelude_import`]) and the
 /// TICKET-255 method gate ([`PreludeUse`]) read. `RecvError` is built by `Channel.recv`, so a
-/// `recv` in the source (a call or a `wait:` recv arm) uses it. `Location` is built by `origin()`.
+/// `recv` in the source (a call or a `wait` recv arm) uses it. `Location` is built by `origin()`.
 pub const PRELUDE_STRUCTS: [PreludeStruct; 3] = [
     PreludeStruct {
         name: RANGE_STRUCT,
@@ -1006,7 +1006,7 @@ pub fn module_file_under(root: &Path, segs: &[String]) -> PathBuf {
     p
 }
 
-/// Replace each `extern "name":` whose name this package declares in `[libraries]` with the
+/// Replace each `extern "name"` whose name this package declares in `[libraries]` with the
 /// absolute `.so` path. A name the package does not declare (`libc`, `libm`, a system library)
 /// stays the literal the user wrote, so `dlopen` resolves it exactly as before.
 fn rewrite_library_refs(ast: &mut Module, package: &Package) {

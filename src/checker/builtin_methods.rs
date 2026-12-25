@@ -104,9 +104,9 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
     let usage: &str = match name {
         // Containers (own a method table) --------------------------------------------------------
         "List" => {
-            "growable ordered sequence — List[T](); index with xs[i], iterate with `for x in xs:`"
+            "growable ordered sequence — List[T](); index with xs[i], iterate with `for x in xs`"
         }
-        "Map" => "key→value hash map — Map[K, V](); index with m[k], iterate with `for k, v in m:`",
+        "Map" => "key→value hash map — Map[K, V](); index with m[k], iterate with `for k, v in m`",
         "Set" => "unordered collection of unique elements — Set[T](); operators | & - ^",
         "int" => "64-bit signed integer; int() is 0",
         "float" => "64-bit float; float() is 0.0; to_int() is None for NaN, ±inf and outside i64",
@@ -119,7 +119,7 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
         }
         // Concurrency / runtime types (own a method table) ---------------------------------------
         "Channel" => {
-            "FIFO mailbox between tasks — Channel[T](); iterate received values with `for v in ch:`"
+            "FIFO mailbox between tasks — Channel[T](); iterate received values with `for v in ch`"
         }
         "Shared" => "cross-task shared cell — Shared(v) (import std.concurrency)",
         "RwShared" => {
@@ -154,7 +154,7 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
         }
         "tuple" => "fixed-size heterogeneous group — (a, b); destructure with `x, y := t`",
         "Iterator" => {
-            "lazy element cursor — Iterator[T] from a generator or `.iter()`; drive with `for x in it:`"
+            "lazy element cursor — Iterator[T] from a generator or `.iter()`; drive with `for x in it`"
         }
         _ => return None,
     };

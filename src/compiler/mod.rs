@@ -1477,8 +1477,8 @@ struct LoopCtx {
     /// own defer scope). A `break`/`continue` drains every defer scope from the break point down to
     /// (and including) the loop-body scope — i.e. `fc.defer_scopes - defer_floor` of them.
     defer_floor: usize,
-    /// TASK B — number of open `parallel:` nursery scopes enclosing this loop (captured at loop entry).
-    /// A `break`/`continue` inside the loop body leaves every `parallel:` scope opened within it before
+    /// TASK B — number of open `parallel` nursery scopes enclosing this loop (captured at loop entry).
+    /// A `break`/`continue` inside the loop body leaves every `parallel` scope opened within it before
     /// the matching `JoinNursery` runs; the compiler emits one `ReclaimNursery` per such escaped scope
     /// (`fc.nursery_scopes - nursery_floor`), mirroring the `LeaveDeferScope` drain for defers.
     nursery_floor: usize,

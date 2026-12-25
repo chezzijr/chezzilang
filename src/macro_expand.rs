@@ -18,7 +18,7 @@
 //! `std.time`/`std.rand`/`std.process`/`std.fs`/`std.ffi`/`std.uuid`/`std.datetime`/`std.crypto`/
 //! `std.log`/`std.request`/`std.signal` or the universe `print`. Macros are pure; `compile_error` (a `panic`) is
 //! how one reports failure. A VM fuel budget (`MACRO_FUEL`, M7) bounds a runaway macro's steps; it
-//! is a hard halt, so `recover:` cannot swallow it.
+//! is a hard halt, so `recover` cannot swallow it.
 //!
 //! Scope: derives, declaration attributes and `@macro` calls work in every USER module; std modules
 //! hold none. A macro may be declared in another module of the graph and imported by name (`import m
@@ -1014,7 +1014,7 @@ struct ProtocolFacts {
     /// Its required members marked `@generated_by`. A std protocol's listing drops mid-splice
     /// only for one of these (T5); its unmarked requirements keep the listing, as before.
     generated: Vec<String>,
-    /// Its parent protocols (`protocol B(A):` → `[A]`), the supertrait rule's input.
+    /// Its parent protocols (`protocol B(A)` → `[A]`), the supertrait rule's input.
     embeds: Vec<crate::ast::Bound>,
 }
 

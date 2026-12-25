@@ -2,7 +2,7 @@
 
 How the M:N engine implements the user-facing rules in
 [`docs/reference/concurrency/`](../reference/concurrency/01-model.md). Read this before you change the
-scheduler, the deadlock check, the width gate or `wait:`. Each rule names its ticket, so
+scheduler, the deadlock check, the width gate or `wait`. Each rule names its ticket, so
 `git log --grep TICKET-NNN` finds the commit and test that own it.
 
 ## Runner claims
@@ -10,7 +10,7 @@ scheduler, the deadlock check, the width gate or `wait:`. Each rule names its ti
 One run has one scheduler, the root sched (`Vm::run_root`). Its runners are fixed at build, as Go
 starts one M per P: the run's own thread is worker 0, and one `chezzi-mn` thread runs each other wid
 up to `worker_count()`, all born before main's fiber is seeded (`MnSched::mark_all_runners_claimed`).
-Every `parallel:` nursery and every spawned task is a fiber of that sched, so a nursery starts no
+Every `parallel` nursery and every spawned task is a fiber of that sched, so a nursery starts no
 thread, and an `Executor`'s jobs run on the same workers (`QuiesceState::host`). A worker thread the
 OS refuses to start gives its wid back and is not retried: the run goes on with one worker fewer
 (2026-11-20). `MnSched::claim_runners` (TICKET-211) is the demand of an `Executor` sched with no host:
@@ -33,12 +33,12 @@ inside the lock hold that requeues the woken fiber) and end (`Awake::task_ended`
 its own fact: it is not a sum of a sched's `running`, `runnable` or `inflight`, so no judge walks
 the scheds to decide it.
 
-**Who is asleep.** A fiber parked on a channel, `wait:`, guard or join bucket. Main is fiber 1, so
+**Who is asleep.** A fiber parked on a channel, `wait`, guard or join bucket. Main is fiber 1, so
 its waits are parks like any task's. A task waiting in place is awake: a stdin read, a blocking
 native, a socket, a C call, a demoted wait (an FFI callback, a map/set probe hook), as a goroutine
 in a syscall keeps its M busy in Go. A timer is a task of the count while a task is parked on its
 channel and it has not fired (`ChannelCore::timer_wait` / `ChannelCore::timer_fired`), Go 1.23's
-rule: a timer nobody waits on (a `wait:` another arm won) keeps nothing awake, so a later deadlock
+rule: a timer nobody waits on (a `wait` another arm won) keeps nothing awake, so a later deadlock
 is reported at once. The wait ends at the task's resume or with its fiber.
 
 **The order rule.** A wake adds its +1 inside the lock hold that publishes it, before the waker can
@@ -61,7 +61,7 @@ ends last, so main's end lets the driver render the listing with every other tas
 `RuntimeError` carries no deadlock flag: every reader asks `run_halt() == RunHalt::Deadlock`
 (`Vm::deadlocked`).
 
-**Always fatal.** `recover:` does not catch it, and no `defer` runs after it (Go prints
+**Always fatal.** `recover` does not catch it, and no `defer` runs after it (Go prints
 `fatal error: all goroutines are asleep - deadlock!` and nothing after). A lock cycle or a re-lock
 is not a fault of its own: its tasks park on the guard, and the check reports them like any other
 wait. A partial deadlock (some tasks stuck while another runs) is not reported: the run hangs, as in
@@ -164,7 +164,7 @@ a callback of a deferred native method (`defer xs.map(f)`), parks its task. Ever
 `DrainCont::Unwind`), so its wait parks and its deadlock is reported. The `--timeout` deadline
 still cuts every wait inside such a `defer` (TICKET-286): a `defer` that waits past it does not
 finish, and no deadlock is reported. The grid is `tests/callback_park_grid.rs`: every callback kind
-× `main`, a helper, top level, `spawn:` and a `test fn`, with no sender (`deadlock`, the same text
+× `main`, a helper, top level, `spawn` and a `test fn`, with no sender (`deadlock`, the same text
 at T=1, 2, 4) and with a live sender (the golden output, `demotes=0`, no false deadlock).
 
 ## Wait implementation
@@ -184,7 +184,7 @@ the poll→park window is seen by the re-check (a closed arm is READY), so it is
 *Superseded 2026-11-04 by D2 (plan `2026-11-04-closed-channel-recv`):* before D2 the poll **skipped** a
 closed+empty recv arm, which the re-check called **DEAD**; requeueing on one dead arm among live ones
 spun, so a dead arm was never READY, and an all-dead re-check requeued into the all-closed fault. The W7-13r(a) rule "`closed` is not a recv arm's wake condition" and the
-DEC-176 rule "judge an all-closed `wait:` as a whole" served that skip. D2 makes a closed arm a taken
+DEC-176 rule "judge an all-closed `wait` as a whole" served that skip. D2 makes a closed arm a taken
 arm, so `closed` is a ready condition on every wake predicate (park re-check, demoted wait, eager
 in-place wait), the re-run poll settles on it (no spin), and the fault is gone.
 
@@ -256,10 +256,10 @@ passed. A `defer` is never cut by a cancel (`Fiber::honours_cancel`); `os.exit`,
 
 | wait | what a cancel does |
 |---|---|
-| a parked `recv`, `send`, `wait:`, guard or join | the drain requeues the fiber; it re-runs its op and reads the halt |
+| a parked `recv`, `send`, `wait`, guard or join | the drain requeues the fiber; it re-runs its op and reads the halt |
 | a socket on the netpoller | the drain re-injects the fiber |
 | `time.sleep_ms` in a fiber | parked as `ParkedEntry::Sleep(Arc<SleepPark>)` with one timer at the sooner of its deadline and the run's; the timer and the drain race on a claim-once flag; the halt order is `sleep_halt`. A sleeping fiber counts awake |
-| a demoted `recv`, `send`, `wait:`, sleep, guard or `Executor` join | its `Waiter` holds a wake handle (`block::Wake`), and `wake_demoted` kicks it |
+| a demoted `recv`, `send`, `wait`, sleep, guard or `Executor` join | its `Waiter` holds a wake handle (`block::Wake`), and `wake_demoted` kicks it |
 | a nursery join under a host frame | runs the worker loop in place; the poke wakes it |
 | a demoted socket | seen within 5 ms: no condvar can wake a `poll(2)` |
 | a C call, a `stdin` read | read after the call returns |
@@ -276,7 +276,7 @@ in `CHEZZI_SCHED_STATS=1` counts only the first:
 **A sleep a cancel ended stops its timer.** The party that wins a sleep's claim stops its timer
 (`timer::stop`; `TimerStop` in `vm/poller.rs`, as Go's `Timer.Stop`), and the timer job holds its
 sched weakly. Stopped entries leave the timer heap once they pass a quarter of it (Go 1.27's rule,
-`runtime/time.go`), so the heap stays within 4/3 of its live timers. A timed `recv`, a `wait:`
+`runtime/time.go`), so the heap stays within 4/3 of its live timers. A timed `recv`, a `wait`
 timer arm and the deadline wake still keep their entry until their deadline.
 
 **A job fault halts the run once.** The first job end that publishes a `--max-heap` fault
@@ -398,7 +398,7 @@ until the loop ended (`os.exit` from a second executor's job landed after 23 s; 
   fiber still yields to `global`. Seeded mode keeps its replayed yield order.
 - **Seeded replay is exact only where that is free (owner decision 2026-10-05).** The seed is a
   fuzzer first. A nursery join in place, a `Shared` guard wait, an `Executor` join and job start,
-  and a `recv` or `wait:` inside a native callback replay at a measured rate (`docs/contributing/gaps.md`
+  and a `recv` or `wait` inside a native callback replay at a measured rate (`docs/contributing/gaps.md`
   W15-10). A fix that makes one exact ships only if unseeded runs pay nothing for it, and never as
   a seeded-only gate, queue or park path. A direct guard hand-off (the releaser gives the guard to
   the first queued waiter) is ruled out: every contended update then costs one thread switch
@@ -425,7 +425,7 @@ slot promise holds at T=1 too. A `Kind::HostWait` native
 (the `std.io` stdin readers) demotes the worker and gives its slot back for the read, direct or
 inside a callback, so a runnable sibling runs while stdin is withheld, as under Go's `sysmon`.
 
-**At `--threads=1`, a top-level `parallel:` body ALSO counts as a CPU runner (TICKET-168, W15-2,
+**At `--threads=1`, a top-level `parallel` body ALSO counts as a CPU runner (TICKET-168, W15-2,
 fixed 2026-09-23).** Before this fix, a top-level body doing CPU work raced its own `chezzi-eager`
 drainer — the two ran at once (196% measured), even though W8-8 had already made every OTHER T=1
 shape correctly serial. The fix made the body and the drainer share one width permit
@@ -455,15 +455,15 @@ shape adds a table row, never a new list.
 **Cells TICKET-181 changed**, each red in the grid before the fix and judged against Go 1.27 at
 `GOMAXPROCS=1` (or CPython where Go has no twin):
 
-1. A timed `wait:` in a Demote context is `inflight` (C1, E1-E4). It faulted `deadlock` at every
+1. A timed `wait` in a Demote context is `inflight` (C1, E1-E4). It faulted `deadlock` at every
    worker count; Go's `select` with `time.After` in a goroutine callback returns.
-2. A socket op on a thread that owns itself blocks in a callback or `defer:` (X2). It returned
+2. A socket op on a thread that owns itself blocks in a callback or `defer` (X2). It returned
    `!"read would block: an Executor job doesn't own its thread …"`; CPython and Go block and
    read.
 3. An Executor join (`ex.shutdown()`) in a fiber demotes (X1). It held the only runner and hung at
    T=1; Go and CPython complete. Today it is a channel `recv` in `std/concurrency/executor.chz`,
    woken by the last worker's `_done` send (phase 4 Part B): no thread per joiner, as in Go.
-4. A `wait:` send arm on a thread that owns itself (or a job) blocks in a callback or `defer:`. It
+4. A `wait` send arm on a thread that owns itself (or a job) blocks in a callback or `defer`. It
    faulted `send on a full channel: deadlock`; Go blocks until a receiver frees the slot.
 5. A `timer(ms).recv()` in a Demote context demotes. It pinned its worker, so at T=1 a sibling it
    then sent to never ran (`send on a rendezvous channel: deadlock`); Go prints the value.
@@ -472,7 +472,7 @@ shape adds a table row, never a new list.
 
 The table had six contexts then. Since plan `2026-11-18-every-wait-parks` (2026-11-20) it has two,
 Park and Reentered (the "Demote" context above), and every cell of the shapes in 2 and 4 parks:
-`main`, a `defer:` and an `Executor` job are fibers.
+`main`, a `defer` and an `Executor` job are fibers.
 
 ## Concurrency — open items
 
@@ -484,7 +484,7 @@ open-row ledger is [`gaps.md`](../contributing/gaps.md). User-facing rules:
 
 | item | behaviour today | why it stays |
 |---|---|---|
-| Contended shared channel across nested nurseries | 2+ live receivers racing ONE channel across nested `parallel:` scopes get a nondeterministic delivery order, or, once every task is blocked, the deadlock report. It must never panic and never hang (`parallel_cross_nursery_contended_never_panics`). | Concurrent by design; not gated, not special-cased. |
+| Contended shared channel across nested nurseries | 2+ live receivers racing ONE channel across nested `parallel` scopes get a nondeterministic delivery order, or, once every task is blocked, the deadlock report. It must never panic and never hang (`parallel_cross_nursery_contended_never_panics`). | Concurrent by design; not gated, not special-cased. |
 | A wait under a host frame (an FFI callback, a map/set probe hook) with no possible sender | Demotes, waits in place and hangs, in `main` and in a spawned task (`gaps.md` W23-1). Every other wait parks its fiber, so its deadlock is reported (plan `2026-11-18-every-wait-parks`). | A wait in place counts awake in the run's deadlock count (owner, 2026-11-17), so every task is never asleep. A probe hook runs inside a map/set lookup on the Rust stack, and an FFI callback has a C frame under it, as in Go's cgo. |
 | Partial deadlock | Some tasks stuck while another runs on (a loop, a ticker, a server) is not reported: the run hangs. `chezzi test --timeout` is the backstop. | Go's rule: `checkdead` fires only when every goroutine is asleep (owner, 2026-11-17). |
 | `Shared.update` hold-and-wait | A closure that waits on something only another user of the same box can give deadlocks. | Won't-fix by design (Elixir `Agent` rule: keep the closure short). |
@@ -502,7 +502,7 @@ open-row ledger is [`gaps.md`](../contributing/gaps.md). User-facing rules:
   (2026-10-22) and left it to a separate ticket; `t.cancel()` and `ex.cancel()` cut a job at its next wait or
   loop back-edge without it.
 - **Seeded replay is exact only where that is free.** A nursery join in place, a `Shared` guard wait,
-  an `Executor` join and job start, and a `recv` or `wait:` inside a native callback replay at a
+  an `Executor` join and job start, and a `recv` or `wait` inside a native callback replay at a
   measured rate (`gaps.md` W15-10). A fix ships only if unseeded runs pay nothing for it.
 - **`std.cancel` depth cost.** `cancelled()` is quadratic in token depth (2360 µs at depth 400, where
   Go's `ctx.Err()` is O(1)), and an uncancelled long-lived parent retains every derived child until it

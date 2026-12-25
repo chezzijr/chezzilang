@@ -111,7 +111,7 @@ fn std_io_input_prompt_then_line_and_flush_is_a_noop() {
 }
 
 /// stdin is ONE shared, consumable source that EVERY task reads (Go's `os.Stdin` / Python's
-/// `sys.stdin`), at the `spawn:`/nursery task-entry path: 3 lines, 2 spawned readers + the entry
+/// `sys.stdin`), at the `spawn`/nursery task-entry path: 3 lines, 2 spawned readers + the entry
 /// reader ⇒ each line is read exactly ONCE, by SOME reader, and nobody sees a false EOF.
 ///
 /// Every reader prints the same `got {v}` tag, so the line MULTISET is assignment-independent —

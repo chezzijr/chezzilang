@@ -1,4 +1,4 @@
-# M3.4 — `spawn f(args)`, `spawn obj.m()`, `spawn:` captures and `Executor.submit(fn(_): f())` hand the task
+# M3.4 — `spawn f(args)`, `spawn obj.m()`, `spawn` captures and `Executor.submit(fn(_): f())` hand the task
 # the parent's values by handle (Go `go f(x)`, `go func() { ... }()`): a task's write lands on the
 # parent's object and a captured local is one shared binding. Goldens: the Go program in the M3.4
 # report (`m34go/spawn/main.go`, go1.27.0) prints `block_and_call 2 5`, `loop_capture 0 10 20`,

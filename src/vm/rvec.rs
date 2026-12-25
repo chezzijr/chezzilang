@@ -28,7 +28,7 @@
 //!   would drop twice.
 //! - A read loads the pointer (Acquire), then that block's `len` (Acquire), then a slot below
 //!   `len`. [`get`](RVec::get) and [`set`](RVec::set) panic on an index at or past `len`, and a
-//!   panic is no fault `recover:` catches (in a spawned task it is "internal error: a parallel
+//!   panic is no fault `recover` catches (in a spawned task it is "internal error: a parallel
 //!   task panicked"; in the entry task it ends the process). M3.0a — so they serve only a vec
 //!   whose `len` no other thread can lower (a private snapshot, a fixed block); an op on a vec
 //!   that another thread can shrink checks its index against the one snapshot it reads

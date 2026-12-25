@@ -289,7 +289,7 @@ pub fn run_capture_stress(src: &str) -> String {
 }
 
 /// Run a single-file program, returning stdout (or error) plus the **final nursery-stack depth**
-/// (`self.eager_scheds.len()` after the run). A clean program leaves it at 0; a leaked `parallel:`
+/// (`self.eager_scheds.len()` after the run). A clean program leaves it at 0; a leaked `parallel`
 /// nursery (a `?`/return that skipped its `JoinNursery`) shows up as a non-zero residual — the
 /// white-box check for the `do_return` nursery-truncation fix (test helper).
 #[cfg(test)]

@@ -228,7 +228,7 @@ through Rust; a wait there parks the fiber. A compiled direct call is a host fra
 
 | opcode | stack | contract |
 |---|---|---|
-| `EnterNursery`, `JoinNursery`, `ReclaimNursery` | `no change` | open a `parallel:` scope; wait for every task (may park/collect; the first fault propagates); cancel one escaped level |
+| `EnterNursery`, `JoinNursery`, `ReclaimNursery` | `no change` | open a `parallel` scope; wait for every task (may park/collect; the first fault propagates); cancel one escaped level |
 | `SpawnCall(argc,entry,where)`, `SpawnRecv(argc,entry,where)` | `[head, arg0..argN] → []` | start a task; values pass by handle |
 | `SpawnBlock(proto,entries,where)` | `[] → []` | builds a zero-arg closure over the captured cells |
 | `WaitPoll(meta)` | `[arm slots] → [recv result]` or `[]` | see below |
@@ -245,7 +245,7 @@ ready and no `else`, the op parks with the arm slots still on the stack and re-p
 
 `BinKind` — `Add`, `Sub`, `Mul`, `Div`, `Mod`, `Lt`, `LtEq`, `Gt`, `GtEq` (arith + ordered compare;
 `Eq`/`NotEq` are excluded). `AssertCmp` — `Lt`, `LtEq`, `Gt`, `GtEq`, `Eq`, `NotEq` (the operator in
-a failed assert). `SpawnWhere` — `Nursery` (a `parallel:` joins it) or `Daemon` (nothing joins it).
+a failed assert). `SpawnWhere` — `Nursery` (a `parallel` joins it) or `Daemon` (nothing joins it).
 `DrainStep` — `Call` or `Next`. `CapSrc` — `Slot(i)` or `Captured(parent_slot)`; `CapEntry { name,
 src }`. `WaitMeta { n, arm_targets, else_target, is_send }`. `ProtoId = usize`; `MethodId` is the
 method table's id. Sentinels: `NO_IC = u32::MAX`, `TID_NONE = u32::MAX`, `VID_NONE = u32::MAX`.
@@ -298,7 +298,7 @@ A witness value is always the `<type key>\u{1}<method>` pair (a `str`), even for
 `CallStaticDyn` is the consumer that splits it into type key and method.
 
 - A defaulted slot is never short-entered when the proto carries a witness; `min_arity == arity`.
-- A nested `fn`, closure, `spawn:` block or `defer:` block reaches the enclosing witness through a
+- A nested `fn`, closure, `spawn` block or `defer` block reaches the enclosing witness through a
   positional capture (`GetCaptured`), not a second hidden parameter.
 - A type parameter of an enclosing **type** has no witness; only a function or member parameter does.
 
@@ -318,7 +318,7 @@ from the plan.
 `Return` runs the frame's registered `defer`s LIFO (a defer fault wins over the return value), then
 `return_finish` pops the value, pops the frame and decrements the call depth if `counted`, truncates
 the operand stack to `frame.base`, sets the new `cur_base`, pushes the value, reclaims any escaped
-nursery and pops the frame's `recover:` handlers. `RetAction` then applies: `Push`, `Discard`,
+nursery and pops the frame's `recover` handlers. `RetAction` then applies: `Push`, `Discard`,
 `ToBool`, `EqBool`, `CmpOp`, `StringifyWalk`, `Hof`, `Drain`, `Sort`, `MinMax`, `Box`, `Gen`,
 `EqWalk`, `CmpWalk`, `JsonDefault`, `JsonRead`. A JIT must produce the same `RetAction` outcome; it never bypasses
 this path.
@@ -505,13 +505,13 @@ does, and the compiled frame below it must already satisfy 1 and 5.
 ## 9. Faults, parks and unwinding
 
 A fault is a `RuntimeError` (a message and a `Span`). The VM's fault funnel (1) runs the current
-frame's `defer`s LIFO (a defer fault replaces the original); (2) catches at the nearest `recover:`
+frame's `defer`s LIFO (a defer fault replaces the original); (2) catches at the nearest `recover`
 handler whose `frame_len` is still live — truncate the operand stack to the handler's `stack_len`,
 push `Err(message)`, jump to the catch target; (3) otherwise pops frames (running their defers)
 until a frame with a handler, or the top level.
 
 `?` (`Op::Try`) on `Err`/`None` pushes the carrier back and performs a return-like escape; a
-same-frame `recover:` catches it as the recover's result.
+same-frame `recover` catches it as the recover's result.
 
 A **park** is not a fault. The op leaves the frame and stack intact, sets its park marker (the
 scheduler's suspend flag for that wait kind), rewinds `ip`, and returns; on resume the op re-runs, so

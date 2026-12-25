@@ -148,7 +148,7 @@ fn range_use_grid_matches_the_compiled_methods() {
 }
 
 /// The prelude's `RecvError` methods follow the same gate as `Range`'s: compiled only for a graph
-/// whose non-prelude source holds a `recv` (a `.recv()` call or a `wait:` recv arm) or names the
+/// whose non-prelude source holds a `recv` (a `.recv()` call or a `wait` recv arm) or names the
 /// struct.
 #[test]
 fn recv_error_methods_are_compiled_only_for_a_graph_that_receives() {

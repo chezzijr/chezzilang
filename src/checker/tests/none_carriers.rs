@@ -1334,7 +1334,7 @@ fn open_binding_conflicts_at_the_use() {
 
 #[test]
 fn nested_statement_in_a_rolled_back_walk_keeps_the_statement_mark() {
-    // TICKET-238: the `recover:` arm is walked speculatively for its `None` sibling, then for
+    // TICKET-238: the `recover` arm is walked speculatively for its `None` sibling, then for
     // real. The rolled-back walk's nested `print(xs)` must leave the `match` statement's mark as
     // it found it: no underflow, and the statement's own error is still reported.
     let errs = check_src(
@@ -1817,7 +1817,7 @@ fn one_line_if_statement_branches_need_not_join() {
         "a := false\nb := true\nif a: 1 elif b: \"s\" else: [1]\n",
         "a := false\nb := false\nif a: 1 else: if b: \"s\" else: print(0)\n",
         "c := false\n(if c: print(1) else: 2)\n",
-        // a `recover:` block has no tail value: its last statement is a discarded one-line `if`
+        // a `recover` block has no tail value: its last statement is a discarded one-line `if`
         "c := false\nr := recover {\n    if c: 1 else: \"a\"\n}\n",
         // an `Any` argument (print's `...args: Any`) joins both branches, as `fn oa(x: Any)` does
         "c := false\nprint(if c: 1 else: \"a\")\n",

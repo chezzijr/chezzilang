@@ -9,7 +9,7 @@ use super::*;
 /// M3.3 (Q4): `s.get()`, `r.get()` and `a.load()` return the live value, so a mutating call or a
 /// store on one lands in the box, and no warning fires (Go `vet` has no such check). One row per
 /// shape the deleted TICKET-089 warning covered: each method family, a field and an index store, the
-/// top level and a `spawn:` body. `remove` returns an `Option`, so only the carrier warning is left.
+/// top level and a `spawn` body. `remove` returns an `Option`, so only the carrier warning is left.
 #[test]
 fn a_write_to_a_box_read_is_not_warned() {
     for src in [
@@ -1105,7 +1105,7 @@ fn ticket184_user_fn_named_exit_does_not_diverge() {
     );
 }
 
-// TICKET-184: a `break` inside a `wait:` arm leaves `while true:`, so the fn can fall off.
+// TICKET-184: a `break` inside a `wait` arm leaves `while true`, so the fn can fall off.
 #[test]
 fn ticket184_break_in_wait_arm_leaves_while_true() {
     rejects(
@@ -1409,7 +1409,7 @@ fn t186_module_level_return_rejected() {
 #[test]
 fn module_return_in_top_level_block_reports_once() {
     // Named outside the `t186_` filter, which the acceptance criteria pin at 6 tests.
-    // A top-level `defer:` / `recover:` / `spawn:` block rejects its own `return`; the
+    // A top-level `defer` / `recover` / `spawn` block rejects its own `return`; the
     // module-level rule must not report the same token a second time.
     for (src, want) in [
         ("defer {\n    return\n}\nprint(1)\n", "inside a defer block"),
@@ -1430,7 +1430,7 @@ fn module_return_in_top_level_block_reports_once() {
 /// TICKET-186 grid: one record per module slot. Axes: the fact (Option refinement,
 /// empty-collection refinement, const, keyword labels, init) x the writer's position (a body
 /// above the first let, below it, between two lets, none) x the reader's position (a fn body, a
-/// closure, a `defer:`/`spawn:` block, a top-level statement). `None` = check clean, `Some("")` =
+/// closure, a `defer`/`spawn` block, a top-level statement). `None` = check clean, `Some("")` =
 /// any error, `Some(s)` = an error containing `s`.
 #[test]
 fn t186_module_global_record_grid() {

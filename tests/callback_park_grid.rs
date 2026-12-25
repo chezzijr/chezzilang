@@ -394,7 +394,7 @@ const KINDS: &[Kind] = &[
         out: "7\ncaught: division by zero\n",
         fault: None,
     },
-    // a defer inside the `recover:` block that catches the fault; the catch still runs after it
+    // a defer inside the `recover` block that catches the fault; the catch still runs after it
     Kind {
         name: "defer_recover",
         fix: Fix::Drain(3),
@@ -423,7 +423,7 @@ const KINDS: &[Kind] = &[
     },
     // a task cancelled by a sibling's fault runs its defer, which waits; the fault is caught after.
     // With no sender the stuck cleanup leaves every task asleep (the body at its join, the task in
-    // its defer), so the run ends in the deadlock and `recover:` never sees the fault (Go twin: a
+    // its defer), so the run ends in the deadlock and `recover` never sees the fault (Go twin: a
     // deferred `<-ch` that blocks while the program unwinds is fatal, all asleep)
     Kind {
         name: "defer_cancel",
@@ -665,15 +665,15 @@ fn w() -> int {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Caller {
-    /// in `main`'s `parallel:` body
+    /// in `main`'s `parallel` body
     Main,
-    /// in a fn that `main`'s `parallel:` body calls
+    /// in a fn that `main`'s `parallel` body calls
     Helper,
-    /// in a top-level `parallel:` body (no `main`)
+    /// in a top-level `parallel` body (no `main`)
     Toplevel,
-    /// in a `spawn:` task
+    /// in a `spawn` task
     Spawn,
-    /// in a `test fn`'s `parallel:` body, run by `chezzi test`
+    /// in a `test fn`'s `parallel` body, run by `chezzi test`
     TestFn,
 }
 
@@ -747,7 +747,7 @@ fn expect(kind: &Kind, caller: Caller, live: bool) -> Expect {
         return kind.fault.map_or(Expect::Out, Expect::Fault);
     }
     // A residual hook runs its wait in place on the worker (a map-key probe), and an in-place wait
-    // is awake (plan 2026-11-17), so every caller hangs, `spawn:` included: the one global check
+    // is awake (plan 2026-11-17), so every caller hangs, `spawn` included: the one global check
     // never sees every task asleep. Go has no such wait (its twin is fatal, all asleep);
     // `chezzi test --timeout` is the backstop.
     if kind.fix == Fix::Residual {
@@ -756,7 +756,7 @@ fn expect(kind: &Kind, caller: Caller, live: bool) -> Expect {
     if kind.fix == Fix::Walk {
         return Expect::Deadlock;
     }
-    // A `spawn:` task parks: every task is asleep.
+    // A `spawn` task parks: every task is asleep.
     if caller == Caller::Spawn {
         return Expect::Deadlock;
     }
@@ -969,7 +969,7 @@ grid_tests!(KIND_ROWS x CALLER_ROWS: [
     drain_iter_hook, gen_next_off_loop, json_default, map_key_hash,
 ] x [main, helper, toplevel, spawn, test_fn] => crate::run_cell);
 
-/// A fault inside a generator body after the body parked: `recover:` catches it (the generator
+/// A fault inside a generator body after the body parked: `recover` catches it (the generator
 /// is done), and the uncaught one prints the base binary's trace (`97012a20`), byte-identical,
 /// at T=1 and T=4: the generator frame's caller is the `for` that resumed it.
 #[test]
@@ -1077,7 +1077,7 @@ test fn b_uses_gen() {
 /// A sibling's fault cancels the scope of a task parked in its return-path `defer` that nothing
 /// can finish. Seeds 2 and 4 give the task a reduction budget it spends mid-drain, so the task
 /// yields inside its cleanup. One global check (plan 2026-11-17): the stuck cleanup and main at its
-/// `parallel:` join leave every task asleep, so the deadlock is the one report at every seed, at
+/// `parallel` join leave every task asleep, so the deadlock is the one report at every seed, at
 /// main's join (task 1), and the fault it cleans up after is not reported. Go twin: a deferred
 /// `<-ch` that blocks while the program unwinds is fatal, all asleep.
 #[test]
@@ -1134,7 +1134,7 @@ sib_nursery()
 /// (the aborting-family cut, the sched-wide verdict, a joined leaf, a join-parked owner, a sleep
 /// before the wait). One global check (plan 2026-11-17): the stuck cleanup is the last task awake,
 /// so each shape ends with every task asleep and the deadlock is the one report, at main's
-/// `parallel:` join (task 1); the fault it cleans up after is not reported and `recover:` never
+/// `parallel` join (task 1); the fault it cleans up after is not reported and `recover` never
 /// runs. Go twin: a deferred `<-ch` that blocks while the program unwinds is fatal, all asleep.
 /// `stderr` is compared on its first line only.
 #[test]
@@ -1203,7 +1203,7 @@ fn stuck_cleanup_is_the_deadlock_on_every_former_verdict_path() {
 
 /// A genuine deadlock's stuck cleanup (a task's return-path `defer` waits on a channel nothing
 /// sends to, no fault anywhere) is listed with its OWN wait and site, after main at its
-/// `parallel:` join (task 1, plan 2026-11-17; Go twin: fatal, all asleep, goroutine 1 first).
+/// `parallel` join (task 1, plan 2026-11-17; Go twin: fatal, all asleep, goroutine 1 first).
 /// `--errors=json` adds only the checker's `[]` line, so this one golden owns both.
 #[test]
 fn a_stuck_defer_is_listed_with_its_own_wait() {

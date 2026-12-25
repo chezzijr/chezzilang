@@ -168,7 +168,7 @@ fn a_job_nursery_deadlock_with_no_shutdown_still_faults() {
         );
         // One global check (plan 2026-11-17): the run is awake through main's sleep, so the
         // verdict lands at `shutdown()`, with every task listed in pre-order: main at its
-        // Executor join, the job at its `parallel:` join, the job's child at its `recv()`. Go
+        // Executor join, the job at its `parallel` join, the job's child at its `recv()`. Go
         // twin: fatal, all goroutines asleep.
         assert!(
             out.status.code() == Some(1)

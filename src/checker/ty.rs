@@ -127,7 +127,7 @@ pub enum CarrierMode {
     /// Operand is an `Option[T]` — the `match x: Some($opt{id}): Some(…); None: None` lowering.
     Option,
     /// Operand is an `Option[T]` and the call returns nothing — the
-    /// `match x: Some($opt{id}): $opt{id}.m(..); None: pass` lowering. The expression has no value.
+    /// `match x { Some($opt{id}): $opt{id}.m(..), None {} }` lowering. The expression has no value.
     OptionVoid,
     /// Operand is a `Result[T, E]` — `?` then `.`, byte-identical to the spaced `x? .f` spelling.
     Try,
@@ -397,7 +397,7 @@ pub enum Ty {
     /// stdin/stdout/stderr are pipes. Non-generic; a `spawn`ed fiber can drive it.
     Child,
     /// `ptr` — an opaque C-ABI pointer handle (a raw `void*`). A builtin marshalling primitive (peer
-    /// of `int`/`float`/`bool`/`str`) usable in `extern "lib":` signatures. Fully opaque: no methods,
+    /// of `int`/`float`/`bool`/`str`) usable in `extern "lib"` signatures. Fully opaque: no methods,
     /// no fields; only `==`/`!=` against another `ptr` (incl. `std.ffi.null()`) and pass/return.
     /// Untyped (one `ptr` for every handle), never auto-freed. Sendable (a plain address).
     Ptr,

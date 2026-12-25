@@ -651,7 +651,7 @@ fn token_hex(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 //
 // A declared `T!E` native must hand back `NativeRet::Ok`/`NativeRet::Err`: the VM lowers those to
 // the built-in Result value the caller matches on. (`HostError` is the OTHER channel — a hard,
-// `recover:`-only fault — and is used here only for a checker-prevented argument-shape error.)
+// `recover`-only fault — and is used here only for a checker-prevented argument-shape error.)
 
 const PBKDF2_MAX_ITERATIONS: u32 = 10_000_000;
 /// Total PBKDF2 work: `iterations × ceil(length / 32)` HMAC-SHA-256 rounds. Bounding the two

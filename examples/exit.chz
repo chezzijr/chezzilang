@@ -2,7 +2,7 @@
 import std.os
 
 # `std.os.exit(code)` lets a script signal failure: it halts immediately with the given process
-# exit status, unwinding past any `recover:` (a hard, uncatchable exit). Output already written is
+# exit status, unwinding past any `recover` (a hard, uncatchable exit). Output already written is
 # preserved; nothing after the call runs.
 fn check(n: int) {
     if n < 0 {

@@ -1,16 +1,16 @@
-//! VM tests: spawn-cancel on `parallel:` escape, fibers, runner permits.
+//! VM tests: spawn-cancel on `parallel` escape, fibers, runner permits.
 //! Split out of `src/vm/tests.rs`. `super::*` is the parent module.
 
 use super::*;
 
-// ----- TASK B / §2c1: spawn-cancel on early `parallel:` escape -----
-// Policy: a spawn task on a `parallel:` that escapes early (`?`/`return`/`break`) before its join
+// ----- TASK B / §2c1: spawn-cancel on early `parallel` escape -----
+// Policy: a spawn task on a `parallel` that escapes early (`?`/`return`/`break`) before its join
 // is CANCELLED. The escape propagates unchanged and the nursery stack stays leak-free (depth 0).
 //
 // §2c1 CHANGED WHAT IS ASSERTABLE HERE, twice.
 //
 // 1. **No report line.** These tests used to pin `"{n} pending task(s) cancelled on early exit from
-//    parallel:"` on stdout. That line is deleted: a task now starts at its `spawn`, so there are no
+//    parallel"` on stdout. That line is deleted: a task now starts at its `spawn`, so there are no
 //    unstarted tasks to count, and a residual count would be racy.
 // 2. **"the task did NOT run" is no longer a fact on the M:N engine.** The task is a live fiber by
 //    the time the body escapes, so whether its straight-line prologue got a slice is a RACE — the
@@ -46,7 +46,7 @@ fn parallel_try_escape_cancels_pending_silently() {
 }
 
 /// §2c1 — the cancel still BITES on a task that HAS started. `side()` parks forever on a channel
-/// nobody feeds; the body then `return`s out of the `parallel:` before its join. If the escape did
+/// nobody feeds; the body then `return`s out of the `parallel` before its join. If the escape did
 /// not cancel the live fiber, the reclaim would wait for it and the program would never terminate.
 /// The `5` proves the escape's own value still wins,.
 #[test]
@@ -93,14 +93,14 @@ fn parallel_return_escape_cancels_pending_silently() {
     );
 }
 
-/// `break`-in-loop escape: the NET-NEW VM site (a `break` that leaves a `parallel:` scope via the
+/// `break`-in-loop escape: the NET-NEW VM site (a `break` that leaves a `parallel` scope via the
 /// in-frame loop-exit Jump, NOT via `do_return`). The loop exits, the function continues, the
 /// cancel is silent. Byte-identical, depth 0.
 #[test]
 fn parallel_break_escape_cancels_pending_silently() {
     let src = "fn side() {\n    0\n}\n\
                    fn main() {\n    for i in 0..3 {\n        parallel {\n            spawn side()\n            if i == 0 {\n                break\n            }\n            print(\"unreached\")\n        }\n    }\n    print(\"done\")\n}\nmain()\n";
-    // i==0: spawn side(), then break out of the `parallel:` scope before the join → cancel, exit
+    // i==0: spawn side(), then break out of the `parallel` scope before the join → cancel, exit
     // the loop. "unreached" never prints.
     let expected = "done\n".to_string();
     let (vm_out, depth) = run_capture_nursery_len(src);
@@ -197,7 +197,7 @@ fn parallel_defer_runs_on_cancelled_sibling() {
     );
 }
 
-/// Cancellation points: a task spinning in an UNBOUNDED `while true:` loop must still be cancelled
+/// Cancellation points: a task spinning in an UNBOUNDED `while true` loop must still be cancelled
 /// promptly when a sibling faults — that is exactly what the loop BACK-EDGE checkpoint is for
 /// (`Vm::jump_checked`). A regression (e.g. only one of the two `Op::Jump` dispatch sites wired)
 /// HANGS the nursery here instead of failing an assert.
@@ -219,7 +219,7 @@ fn parallel_spinning_sibling_does_not_hang_the_nursery_under_cancel() {
 }
 
 /// N4 (second seam — once `abort_enlisted_scope`): a cancelled task's `defer` must run when the
-/// cancel comes from an outer nursery whose body ESCAPES past its join with a nested `parallel:`
+/// cancel comes from an outer nursery whose body ESCAPES past its join with a nested `parallel`
 /// inside it (`drain_escaped_nursery`). The early-enlist seam this was written for (the outermost
 /// builder seeded the outer scope's tasks as live fibers) once left a window where a spurious
 /// DEADLOCK dropped the parked `task` fiber without a `defer` drain — its `defer` never ran,
@@ -361,10 +361,10 @@ fn parallel_defer_runs_on_back_edge_cancel() {
     );
 }
 
-/// B3.4: cancellation is NOT catchable by a `recover:` inside a worker — a cancelled task must
+/// B3.4: cancellation is NOT catchable by a `recover` inside a worker — a cancelled task must
 /// die, not resume. `victim` (inline) writes `1`, signals it has started, then wraps a long loop
-/// in `recover:` and would write `99` after it. If the cancel sentinel were an ordinary catchable
-/// fault, the inner `recover:` would swallow it and `victim` would reach `s.set(99)`; the bypass
+/// in `recover` and would write `99` after it. If the cancel sentinel were an ordinary catchable
+/// fault, the inner `recover` would swallow it and `victim` would reach `s.set(99)`; the bypass
 /// unwinds past the recover instead, so the sentinel stays at the pre-loop `1`. (Buggy: `99`.)
 #[test]
 fn parallel_recover_inside_worker_does_not_catch_cancel() {
@@ -435,7 +435,7 @@ fn timer_zero_delivers_immediately() {
 }
 
 /// A1 golden: `Channel[T].try_recv()` — a non-blocking poll returning `T?`. Workers `send` at the
-/// dedent; the parent drains with `try_recv` (`Some` per value, then `None`). Never blocks/faults.
+/// `}`; the parent drains with `try_recv` (`Some` per value, then `None`). Never blocks/faults.
 ///
 /// **The three `got` lines are a SET, not a sequence, and this test used to assert the sequence.**
 /// Three workers `send` into one channel concurrently, so which arrives first is scheduling, not
@@ -485,7 +485,7 @@ fn golden_channel_block_chz_matches_expected() {
 }
 
 /// Cross-nursery flat scheduler — independent multi-level nesting (no shared channel): three nested
-/// `parallel:` blocks, each just printing, with sibling `spawn`s at each level. This is ordinary
+/// `parallel` blocks, each just printing, with sibling `spawn`s at each level. This is ordinary
 /// nesting that does NOT contend a channel, so it must RUN — it must NOT fault (the old "2+
 /// enlisting levels" gate wrongly rejected it). Data-dependent so the inner level prints before the
 /// enclosing level finishes; order may still interleave under threads, so we assert the line
@@ -513,10 +513,10 @@ fn parallel_cross_nursery_independent_3level_runs_all() {
     }
 }
 
-/// Cross-nursery flat scheduler — a late `spawn:` into a NON-OUTERMOST (middle) nursery must RUN, not
+/// Cross-nursery flat scheduler — a late `spawn` into a NON-OUTERMOST (middle) nursery must RUN, not
 /// be dropped and not panic `index out of bounds` at `join_enlisted_scope` (the old gate faulted it;
 /// removing the gate alone clobbered the held sched). The middle nursery is early-enlisted, then
-/// refilled by a `spawn:` after `inner()`; that late task runs at the join on the HELD sched as a
+/// refilled by a `spawn` after `inner()`; that late task runs at the join on the HELD sched as a
 /// fresh trailing scope. Must print the literal line multiset (incl. "M2"). 30s watchdog.
 /// The inline builder and the sched it held are gone (plan 2026-11-18-every-wait-parks
 /// Task 6): `main` is a fiber, so every nursery here is a fiber-owned scope and the late task runs on it;
@@ -614,7 +614,7 @@ fn parallel_cross_nursery_genuine_nested_deadlock_still_faults() {
     match rx.recv_timeout(std::time::Duration::from_secs(30)) {
         Ok(r) => {
             let err = r.expect_err("a genuine nested no-sender recv must still fault deadlock");
-            // Go twin: fatal, all asleep; main at its innermost real wait, `inner`'s `parallel:`
+            // Go twin: fatal, all asleep; main at its innermost real wait, `inner`'s `parallel`
             // join (line 2), then the task `inner` spawned at its `recv`.
             assert_deadlock(
                 &err,
@@ -715,7 +715,7 @@ fn parallel_cross_nursery_parent_to_child_send_wakes_the_deeper_receiver() {
 }
 
 /// Cross-nursery flat scheduler — on an EARLY EXIT (`return`) past a join whose nursery holds a
-/// late `spawn:`, the escape must reclaim that task and let the caller continue. Guards the
+/// late `spawn`, the escape must reclaim that task and let the caller continue. Guards the
 /// `drain_escaped_nursery` half of charge #3. M:N-only.
 ///
 /// §2c1 — this used to assert the `"pending task(s) cancelled"` report line, which is deleted (and
@@ -859,7 +859,7 @@ fn fibers_recv_inside_defer_parks_on_mn() {
     );
 }
 
-/// A nested `parallel:` inside a child fiber runs its own scheduler level (recursively); the
+/// A nested `parallel` inside a child fiber runs its own scheduler level (recursively); the
 /// child resumes after its grandchildren join, and the outer sibling runs afterward.
 #[test]
 fn fibers_nested_parallel() {
@@ -996,7 +996,7 @@ fn fibers_many_producers_one_consumer() {
     );
 }
 
-/// D0 — cross-level wakeup: a fiber nested in an INNER `parallel:` `send`s to a channel an
+/// D0 — cross-level wakeup: a fiber nested in an INNER `parallel` `send`s to a channel an
 /// OUTER-level sibling is parked on. The `send` arm must drain the blocked set of EVERY scheduler
 /// level (not just the innermost), or the outer consumer never wakes and the nursery faults
 /// `deadlock` after the inner level joins. (The old `pick_runnable` re-scanned all levels each
@@ -1014,7 +1014,7 @@ fn fibers_cross_level_wakeup() {
     );
 }
 
-/// A `recover:` inside a child fiber catches a fault in that fiber's own context (its handlers /
+/// A `recover` inside a child fiber catches a fault in that fiber's own context (its handlers /
 /// frames are per-fiber); the sibling is unaffected and runs normally.
 #[test]
 fn fibers_recover_inside_child_is_isolated() {
@@ -1077,7 +1077,7 @@ fn try_recv_drains_residue_after_blocking_recv_resumes() {
     assert_eq!(run_capture_stress(src), expected);
 }
 
-/// A1 regression guard: `try_recv` on an empty channel INSIDE an active `parallel:` scheduler must
+/// A1 regression guard: `try_recv` on an empty channel INSIDE an active `parallel` scheduler must
 /// return `None` — it must NOT route through the `recv` park path (which would suspend the lone
 /// child and then deadlock, since no sibling can ever send). Pins try_recv as truly non-blocking.
 #[test]

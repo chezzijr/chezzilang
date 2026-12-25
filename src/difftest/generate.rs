@@ -487,7 +487,7 @@ impl Gen {
 
     fn gen_while(&mut self, depth: usize) -> Option<Stmt> {
         // Counter-bounded while so it always terminates. The counter + loop are wrapped in an
-        // `if true:` block so the counter is scoped exactly to the loop in BOTH the generated
+        // `if true` block so the counter is scoped exactly to the loop in BOTH the generated
         // scope and the emitted source (no leak to later statements).
         let mark = self.scope_mark();
         let counter = self.fresh_var();

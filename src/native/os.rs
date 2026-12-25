@@ -5,7 +5,7 @@
 //! directory (an inherent process property).
 //!
 //! `exit(code)` is a cooperative hard exit: it records the code on the host and returns an error
-//! sentinel that unwinds past any `recover:` to the top level, where the driver reports it as the
+//! sentinel that unwinds past any `recover` to the top level, where the driver reports it as the
 //! process exit status (clamped to `0..=255`). It is *not* catchable.
 
 use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};

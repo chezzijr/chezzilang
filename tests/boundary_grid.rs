@@ -1,4 +1,4 @@
-//! What may cross a `spawn:`, `defer:` or `recover:` block, or sit in a generator body. Block
+//! What may cross a `spawn`, `defer` or `recover` block, or sit in a generator body. Block
 //! {spawn, defer, recover, `if` as the control} x construct {break, continue, return, `?` on a
 //! `T?`, `?` on a `T!E`, `else` guard leaving by `panic`, `return` or `break`, yield} x {loop
 //! around the block, no loop} x {fn, generator}, plus each statement a generator body rejects. The
@@ -141,7 +141,7 @@ fn expect(b: Block, c: Construct, looped: bool, ctx: Ctx) -> Option<Expect> {
     };
     if ctx == Ctx::Generator {
         match b {
-            Block::Spawn => return rej("'parallel:' is not allowed inside a generator body"),
+            Block::Spawn => return rej("'parallel' is not allowed inside a generator body"),
             Block::Defer => return rej(GEN_DEFER),
             Block::Recover | Block::If => {}
         }

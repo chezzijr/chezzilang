@@ -43,7 +43,7 @@ impl MnSched {
         };
         // A concurrent `trip()` (between `recv`'s empty-check and here) sets `done_latch` then runs
         // `close_wake`, which finds no parked fiber yet — so close the gap by re-checking the latch too
-        // (a tripped done() channel is "ready", like `closed`), else a `wait:`/`recv` on a manually
+        // (a tripped done() channel is "ready", like `closed`), else a `wait`/`recv` on a manually
         // cancelled token's `done()` strands forever under the OS-thread engine.
         let latched = core.done_latch.load(Ordering::Relaxed);
         // Cross-nursery flat scheduler — read the PARKING fiber's SCOPE cancel (not the sched's global
@@ -384,10 +384,10 @@ impl MnSched {
     /// matches `park`, so no ABBA; no `cv` notify on the park path (parking creates no runnable work —
     /// an all-parked deadlock is caught by the next `take_runnable`).
     ///
-    /// TICKET-185 — the `wait:`'s ONE `Pending` rides in `fiber.pending`: `op_wait_poll` already
+    /// TICKET-185 — the `wait`'s ONE `Pending` rides in `fiber.pending`: `op_wait_poll` already
     /// published every SEND arm's offer under it, and this re-check publishes every rendezvous RECV
     /// arm's slot under it, in the same `core.q` hold that saw the arm not ready. Readiness ignores
-    /// the `wait:`'s own entries ([`ChanState::recv_ready_for`]`(Some(p))`), so a send arm and a recv
+    /// the `wait`'s own entries ([`ChanState::recv_ready_for`]`(Some(p))`), so a send arm and a recv
     /// arm on one channel never see each other.
     /// Each arm is `(SOURCE arm index, key, core, is_send)`: an off arm is not in `arms`, so a slot
     /// is published under the arm's source index, never its position here.
@@ -751,7 +751,7 @@ impl MnSched {
     /// TICKET-130 (W13-26) — a drain that requeued NO fiber changes no `runnable`/`parked_n`/`global`
     /// a worker of this sched reads, so it notifies nobody. `wake_run_wide` calls this on every peer
     /// sched once per wake, and the old unconditional `notify_waiters` woke every idle worker of
-    /// every peer on every rendezvous message: a ping-pong nested four `parallel:` levels deep went
+    /// every peer on every rendezvous message: a ping-pong nested four `parallel` levels deep went
     /// from ~1.6 s to ~7.7 s at 8 workers. Skipping it is live because every parker re-checks the
     /// channel under this same core lock (`park`, `park_send`, `park_wait`): a racing fiber is either
     /// already in the bucket (`n > 0`, notified here) or sees the new state and requeues itself.
@@ -805,8 +805,8 @@ impl MnSched {
 
     /// A `close()` on channel `key`: wake EVERY fiber parked on it (not just one, as a `send` would —
     /// a close has no value to deliver, it just unblocks all receivers) so each re-runs its `recv` /
-    /// `ChanRecvOrClosed` and observes the now-closed channel (a `for v in ch:` ends, a bare `recv`
-    /// gives `!RecvError`, a `wait:` takes the closed arm). Atomic under the core lock so it
+    /// `ChanRecvOrClosed` and observes the now-closed channel (a `for v in ch` ends, a bare `recv`
+    /// gives `!RecvError`, a `wait` takes the closed arm). Atomic under the core lock so it
     /// serializes with [`MnSched::park`]'s gap re-check (the `closed` flag is already set by the
     /// caller before this call). Same lock discipline as
     /// `send_wake`; `core.cv.notify_all` also wakes any thread DEMOTED on this channel.

@@ -136,7 +136,7 @@ its std module: `Add`, `Sub`, `Mul`, `Div`, `Mod`, `Neg`, `BitAnd`, `BitOr`, `Bi
   conformance (for example `int` satisfies `Add` with no method) and operator binding (`+`→`add`,
   `<`→`compare`, `for`→`Iterator`, `[]`→`Index`, `[a..b]`→`Slice`) are built into the compiler.
 - The syntax a protocol backs (an operator, indexing, `for`, `in`, `T.from(...)`, interpolation, map
-  keys, `!` and `recover:`) needs no import. Only a bound or a value type that names the protocol
+  keys, `!` and `recover`) needs no import. Only a bound or a value type that names the protocol
   does, and so does declaring overloads it keys: the declaration lists the protocol per key
   (`struct Rat(From[int], From[str])`, which needs `import From from std.convert` to spell the
   name); calling them needs none.
@@ -160,7 +160,7 @@ Self := 5              # error: expected identifier, found reserved keyword 'Sel
 
 So `None` always means the absent value (or "returns nothing"), and no enum has a variant `None`. A
 local, a parameter or a loop variable may shadow a builtin function or type name (`print := 5`,
-`fn f(int: int)`, `for len in xs:`); a later call of the shadowed name reports `int is not callable`.
+`fn f(int: int)`, `for len in xs`); a later call of the shadowed name reports `int is not callable`.
 `self` is not a keyword: `self := 5` in a method rebinds it for the rest of the body.
 One exception: `from` may be a MEMBER name, a method in a struct, enum, native-struct or protocol
 body (`fn from(x: int) -> Q`) and a name after `.` or `?.` (`Q.from(3)`, `q.from`). A free

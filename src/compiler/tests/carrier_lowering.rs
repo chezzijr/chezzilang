@@ -1,6 +1,6 @@
 //! W7-43 — `?.` on a `Result` is `?` then `.`. THE load-bearing test in the change: the two
 //! spellings must compile to byte-identical bytecode. If that holds, the VM and the
-//! `recover:`/`defer:`/nursery interactions are green BY CONSTRUCTION —
+//! `recover`/`defer`/nursery interactions are green BY CONSTRUCTION —
 //! there is no second code path to disagree about.
 use super::*;
 use crate::base::op::Op;

@@ -3,13 +3,13 @@
 **Status: proposal, not started** (cross-thread callbacks / VM re-entry — same-thread stored
 callbacks ship via `ffi.pin`/`ffi.unpin`, §1b — the opaque-handle "userdata" value,
 and the package registry). The shipped FFI surface is in
-[`spec.md`](../reference/spec/01-overview-and-features.md) "Native FFI" and the `extern "lib":` chapter of the syntax
+[`spec.md`](../reference/spec/01-overview-and-features.md) "Native FFI" and the `extern "lib"` chapter of the syntax
 reference.
 
 ## TL;DR
 
 - **The FFI has two seams**, both stateless (value in, value out): Level-2 compiled-in Rust natives,
-  and Level-3 `extern "lib":` (dlopen + libffi).
+  and Level-3 `extern "lib"` (dlopen + libffi).
 - **Strong libraries (Burn, torch-class) are blocked, even Rust ones.** The blocker is the value
   model, not linking: no `Value` can hold a live foreign object, so a stateful `Tensor`/`Model` has
   nowhere to live.
@@ -23,11 +23,11 @@ reference.
 
 ## 1. Where FFI stands
 
-| | Level-2 native seam | Level-3 dynamic C-ABI (`extern "lib":`) |
+| | Level-2 native seam | Level-3 dynamic C-ABI (`extern "lib"`) |
 |---|---|---|
 | Mechanism | Rust `fn` compiled into the `chezzi` binary, registered in `native_members` | `dlopen` + `dlsym` + `libffi` at module init |
 | Lives in | `src/native/` (`Host`/`NativeRet`/`NativeFn`) | `src/native/cffi.rs` |
-| Used by | `std.math`/`io`/`os`/`fs`/`time`/`regex`/`request`/`net` | user `extern "lib":` blocks |
+| Used by | `std.math`/`io`/`os`/`fs`/`time`/`regex`/`request`/`net` | user `extern "lib"` blocks |
 | Crosses | `NativeRet`/`NativeArg` (primitives, list, struct, map, `T!E`, `T?`) | C scalars, fixed-width ints, `float32`, `bool` ↔ `_Bool`, `str` → `char*`, opaque `ptr`, flat-scalar structs by value, C varargs, sync callbacks (C-scalar or borrowed-`str` params, C-scalar/`ptr`/void returns) |
 | State | none: `NativeFn` is a bare `fn` pointer | none |
 | Recompile to add? | yes: statically linked | no: dlopen at runtime |
@@ -204,7 +204,7 @@ cannot `chezzi add burn` against an installed binary.
 |---|---|---|
 | **A. Recompile-the-world** (Zig-like) | vendored Rust crate + glue; `chezzi build` links a project-specific binary | ABI-safe and simple; every native dep is a Rust rebuild; needs the Rust toolchain |
 | **B. Dynamic plugins** (CPython C-ext) | prebuilt `cdylib`; `chezzi` dlopens it at module init | no user rebuild; needs a frozen `repr(C)` seam ABI |
-| **C. C-ABI wrapper** (`extern "lib":`) | manifest → a system `.so` + Chezzi wrapper source | mostly built (see §1); unpinned stored callbacks abort and cross-thread callbacks abort (§1b; same-thread stored callbacks use `ffi.pin`/`ffi.unpin`) |
+| **C. C-ABI wrapper** (`extern "lib"`) | manifest → a system `.so` + Chezzi wrapper source | mostly built (see §1); unpinned stored callbacks abort and cross-thread callbacks abort (§1b; same-thread stored callbacks use `ffi.pin`/`ffi.unpin`) |
 
 ### 6.3 Rust has no stable ABI
 

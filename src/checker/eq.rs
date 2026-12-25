@@ -199,7 +199,7 @@ thread_local! {
 /// measures. Measured counter-example: `struct Node: v: int; next: Option[Node]` builds a 20 000-deep
 /// value whose `chezzi check` is `ok: no type errors` (obligation depth 2 — the type graph is tiny)
 /// while `chezzi run` is `runtime error: maximum structural depth (10000) exceeded`. That runtime fault
-/// is clean and `recover:`-able, so it is not a soundness hole — but the checker-VM window it leaves is
+/// is clean and `recover`-able, so it is not a soundness hole — but the checker-VM window it leaves is
 /// real, and pretending the constants close it is worse than admitting they do not. What this budget
 /// DOES buy is the direction W7-55 actually complained about: the checker no longer REFUSES type graphs
 /// the VM compares happily (the old 160-obligation cap refused at `S160` what the runtime handled to
@@ -707,7 +707,7 @@ impl Checker {
             // where `where T: Eq` is grammar, AND from a decl-site type annotation
             // (`struct Reg[K: Hashable]: m: Map[K, int]`, via `key_ty_reject` → `resolve_type`'s
             // `Map`/`Set` arms) where `where` does not exist at all (`<whereClause>` is `fn`/`native
-            // fn`-only, `docs/reference/grammar.bnf`) — `struct Reg[K: Hashable] where K: Eq:` is a PARSE
+            // fn`-only, `docs/reference/grammar.bnf`) — `struct Reg[K: Hashable] where K: Eq` is a PARSE
             // error. So the message must name both spellings rather than assume a fn body.
             // TICKET-053: the where-only mode declines here too. An unbounded `T` reached through an
             // erasure gate — `fn wrap[T](x: Box[T]) -> Tagged` — is never compared unless `Box`'s own

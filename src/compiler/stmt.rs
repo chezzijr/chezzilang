@@ -1,4 +1,4 @@
-//! Compiler: blocks, defer scopes, `compile_stmt`, `wait`, `parallel:`, `spawn`.
+//! Compiler: blocks, defer scopes, `compile_stmt`, `wait`, `parallel`, `spawn`.
 //! Split out of `src/compiler/mod.rs`. `super::*` is the parent module.
 
 use super::*;
@@ -78,11 +78,11 @@ impl Compiler {
 
     /// Drain everything a `break`/`continue` leaves, innermost-first, on the jump path only (the
     /// blocks' own `LeaveDeferScope`/`JoinNursery` are skipped by the jump, so each is emitted
-    /// exactly once). W14-4: one `ReclaimNursery` per `parallel:` level the escape leaves; the VM
+    /// exactly once). W14-4: one `ReclaimNursery` per `parallel` level the escape leaves; the VM
     /// runs that level's OWN body defers, then cancels and waits for its children
     /// (`Vm::leave_level`), the order `Vm::return_levels` gives `return`/`?`. Only then do the
     /// defers of the enclosing blocks down to the loop body (inclusive) run, as `LeaveDeferScope`s.
-    /// Every level between a loop and its `break` is a `parallel:` level. The compiler's
+    /// Every level between a loop and its `break` is a `parallel` level. The compiler's
     /// `defer_scopes`/`nursery_scopes` counts are unchanged: the scopes stay lexically open and
     /// emit their natural ops on the fall-through path.
     fn emit_loop_escape_drain(&mut self, fc: &mut FnComp, span: Span) {
@@ -92,7 +92,7 @@ impl Compiler {
             return; // no enclosing loop — the checker rejects this `break`/`continue`
         };
         let escaped = fc.nursery_scopes - nursery_floor;
-        // TICKET-299: each escaped `parallel:` level leaves through `Vm::leave_level` (its body defers
+        // TICKET-299: each escaped `parallel` level leaves through `Vm::leave_level` (its body defers
         // and the scopes it opened, then its children); only the scopes between the outermost escaped
         // level and the loop body drain here.
         for _ in 0..escaped {
@@ -242,7 +242,7 @@ impl Compiler {
                 Ok(())
             }
             StmtKind::Break => {
-                // Drain the current iteration's defers and cancel any `parallel:` nursery this `break`
+                // Drain the current iteration's defers and cancel any `parallel` nursery this `break`
                 // leaves (TASK B, silent cancel §2c1), innermost-first (W14-4): a nursery's body
                 // defers, then its reclaim (its children unwind), then the enclosing blocks' defers.
                 // They run at the `break`, not at function return.
@@ -339,11 +339,11 @@ impl Compiler {
         }
     }
 
-    /// `wait:` — Chezzi's `select` (§6d). Evaluate each arm's channel once (source order) → N handles
+    /// `wait` — Chezzi's `select` (§6d). Evaluate each arm's channel once (source order) → N handles
     /// on the stack, then a single `Op::WaitPoll` that polls them and jumps to the chosen arm's body
     /// (or `else`), or parks. Each arm body is a lexical sub-scope (like a `match` arm): the selected
     /// value arrives on the stack top and the prologue binds (`:=`) / assigns (`=`) / drops (`_`) it.
-    /// A SEND arm (`ch.send(v):`) instead leaves `[chan, value]` and binds nothing. An arm whose
+    /// A SEND arm (`ch.send(v)`) instead leaves `[chan, value]` and binds nothing. An arm whose
     /// `if` guard is false leaves off sentinels in its slots; the poll never takes it.
     fn compile_wait(
         &mut self,
@@ -543,8 +543,8 @@ impl Compiler {
         Ok(())
     }
 
-    /// `parallel:` — open a nursery, run the body (spawns register tasks; inline statements run
-    /// immediately); fall-through joins at the dedent, then flushes the block's defers; every other
+    /// `parallel` — open a nursery, run the body (spawns register tasks; inline statements run
+    /// immediately); fall-through joins at the `}`, then flushes the block's defers; every other
     /// exit leaves the level through `Vm::leave_level` (body defers first). The defer scope brackets
     /// the body but its closing `LeaveDeferScope` lands AFTER `JoinNursery`, so a `defer` inside the
     /// block runs after its spawned children join on fall-through. Emit sequence: EnterNursery,
@@ -619,12 +619,12 @@ impl Compiler {
         self.finish(child)
     }
 
-    /// `spawn` — start a task. Directly in a `parallel:` of this body it joins that block; anywhere
+    /// `spawn` — start a task. Directly in a `parallel` of this body it joins that block; anywhere
     /// else it is a daemon (Go's `go f()`). `fc.nursery_scopes` is the one decider. Form 1 (`spawn f(args)` / `spawn
     /// recv.m(args)`) evaluates the callee/receiver + args here, in the parent, and emits
     /// `SpawnCall`/`SpawnRecv` carrying the site's entry thunk ([`Self::spawn_entry_proto`]): a
     /// head that pushes no frame by itself (a receiver, a native fn value) runs as argument 0 of
-    /// that thunk, so every task starts in a frame (TICKET-235). Form 2 (`spawn:` block) compiles
+    /// that thunk, so every task starts in a frame (TICKET-235). Form 2 (`spawn` block) compiles
     /// the block as a synthetic zero-arg proto and emits `SpawnBlock`, capturing the enclosing
     /// bindings (like a closure).
     fn compile_spawn(

@@ -12,7 +12,7 @@
 //! such import is a resolve error at the `@` — a quote cannot be quietly unshadowable without an
 //! import to name the types it builds.
 //!
-//! Scope: expression quotes, (plan D35) an indented statement-list quote that lowers to a
+//! Scope: expression quotes, (plan D35) a statement-list quote that lowers to a
 //! `std.meta.ExprKind.Block`, and (plan T33) a member quote whose body is one or more `fn`
 //! declarations. A member quote lowers each `fn` to a `std.meta.Member` value (one `fn` → a
 //! `Member`, several → a `List[Member]`), so a derive can return a whole member signature instead of
@@ -495,7 +495,7 @@ pub(super) fn lower_quote(
         }
     }
     // One expression keeps the expression shape every existing derive depends on (plan D35): an
-    // indented quote is only a `Block` when it actually holds a statement list.
+    // block quote is only a `Block` when it actually holds a statement list.
     if body.len() == 1 && matches!(body[0].kind, StmtKind::Expr(_)) {
         let Some(StmtKind::Expr(e)) = body.pop().map(|s| s.kind) else {
             unreachable!("checked above")
@@ -509,7 +509,7 @@ pub(super) fn lower_quote(
     if body.is_empty() && quote.written {
         return Err(err(span, "an `@quote` needs a body".to_string()));
     }
-    // A member quote (plan T33) is an indented `@quote` whose body is `fn` declarations: each
+    // A member quote (plan T33) is an `@quote { … }` whose body is `fn` declarations: each
     // lowers to a `std.meta.Member` VALUE, not to syntax data. Mixing them with ordinary
     // statements has no meaning, so it is refused here instead of silently picking one shape.
     let fns = body
@@ -529,7 +529,7 @@ pub(super) fn lower_quote(
     lower_block(span, body, access)
 }
 
-/// An indented expression quote: the statement list as a `std.meta.ExprKind.Block` value.
+/// A block quote: the statement list as a `std.meta.ExprKind.Block` value.
 fn lower_block(span: Span, body: Vec<Stmt>, access: &Lower) -> Result<Expr, ResolveError> {
     let Some(stmt_name) = access.stmt.clone() else {
         return Err(err(
@@ -690,7 +690,7 @@ fn span_cell(span: Span, access: &Lower) -> Expr {
     )
 }
 
-/// One statement of an indented `@quote`. A plain `name := …`, a `return` and an expression have a
+/// One statement of an `@quote { … }`. A plain `name := …`, a `return` and an expression have a
 /// `std.meta.Stmt` variant; every other statement is a [`Template`] inside `Stmt.Plain`.
 fn lower_stmt(s: Stmt, stmt_name: &str, a: &Lower) -> Result<Expr, ResolveError> {
     let span = s.span;

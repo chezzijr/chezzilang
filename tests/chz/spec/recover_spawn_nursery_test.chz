@@ -1,7 +1,7 @@
-# tests/chz/spec/recover_spawn_nursery_test.chz — TICKET-040: a bare `spawn` inside a `recover:`
+# tests/chz/spec/recover_spawn_nursery_test.chz — TICKET-040: a bare `spawn` inside a `recover`
 # block (fn body, or closure body) is a daemon, and does not fault with "spawn must be inside a
-# parallel: block". `compile_recover` compiles the `recover:` block INLINE into the enclosing frame,
-# so there is no `recover:`-owned nursery. Nothing joins the task, so each test waits on its channel.
+# parallel block". `compile_recover` compiles the `recover` block INLINE into the enclosing frame,
+# so there is no `recover`-owned nursery. Nothing joins the task, so each test waits on its channel.
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 import std.concurrency
 

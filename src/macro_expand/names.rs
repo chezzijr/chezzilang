@@ -1,4 +1,4 @@
-//! What a quoted name means after the splice. `desugar/quote.rs` gives a free name of an `@quote:` the
+//! What a quoted name means after the splice. `desugar/quote.rs` gives a free name of an `@quote` the
 //! spelling `$m<module>$name` ([`module_name`]). [`settle`] binds it, in the module that got the code:
 //!
 //! - a name that the quote's module does not bind at its top level is the caller's: `name`;

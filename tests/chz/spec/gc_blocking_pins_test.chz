@@ -247,7 +247,7 @@ test fn main_accept_in_place_on_a_fresh_listener_gets_its_peer() {
     assert must(t.get()) == 3
 }
 
-# `main` joins its `parallel:` in the Help mode: it waits detached and runs the fibers on a
+# `main` joins its `parallel` in the Help mode: it waits detached and runs the fibers on a
 # joiner shell. Its own values are in the roots it published.
 test fn a_helping_join_keeps_the_joiners_values() {
     keep := ["{busy(1)}", "k"]

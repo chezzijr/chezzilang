@@ -5,7 +5,7 @@ use super::pattern::BindMode;
 use super::*;
 
 impl Checker {
-    /// `wait:` — Chezzi's `select` (§6d). Each arm's channel expr must be a `Channel[T]`; the arm's
+    /// `wait` — Chezzi's `select` (§6d). Each arm's channel expr must be a `Channel[T]`; the arm's
     /// target binds (`:=`)/assigns (`=`)/discards (`_`) what `recv` returns, `T!RecvError`. `wait` is
     /// a runtime race, not a type match, so it is **not** exhaustive — no coverage analysis, ≥1 arm is the only structural
     /// rule (parser-enforced). Each arm body is its own lexical sub-scope (like a `match` arm). An
@@ -264,7 +264,7 @@ impl Checker {
         // slot on its own.
         // A seed that is not a carrier tells a branch nothing it may use: an `!e` branch takes no
         // success type from `bool` or `Any`, so it stays open for the frame close to judge.
-        // A payload hint (`?`, `??`, `else:` over the `if`) forwards whole: it names a carrier.
+        // A payload hint (`?`, `??`, `else` over the `if`) forwards whole: it names a carrier.
         let branch_hint = match whole {
             Some(w) if w.payload && hint.as_ref() == Some(&w.ty) => Some(w),
             _ => hint.clone().map(Hint::plain),

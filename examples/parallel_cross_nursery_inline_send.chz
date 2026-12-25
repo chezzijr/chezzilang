@@ -1,6 +1,6 @@
 # Cross-nursery INLINE-BODY send (M:N / --parallel ONLY) — regression guard for the routing leak.
 #
-# The outer `parallel:` spawns sibling O (recvs t, prints) and then calls inner(), whose nested
+# The outer `parallel` spawns sibling O (recvs t, prints) and then calls inner(), whose nested
 # nursery join EARLY-ENLISTS the outer nursery (O) into the one global MnSched. AFTER inner() returns,
 # the OUTER BODY itself does `t.send(42)` — a send issued on the inline builder VM (self.mn == None,
 # the sched held only in mn_enlist_sched). The wake of the enlisted, parked receiver O must route

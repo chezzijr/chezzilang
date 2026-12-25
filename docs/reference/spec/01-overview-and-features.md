@@ -3,7 +3,7 @@
 A fast, statically-typed, Python-feel scripting language. Hand-built in Rust.
 
 > **Status:** the core language, generics and nominal protocols, modules, iterators and
-> generators, `defer` + `recover:`, and concurrency (`spawn` / `parallel:`, `Channel`/`Shared`,
+> generators, `defer` + `recover`, and concurrency (`spawn` / `parallel`, `Channel`/`Shared`,
 > the `std.concurrency.executor` pool, an OS-thread M:N scheduler + netpoller + `std.net`) are
 > implemented. This spec owns the
 > *language design*. Build status and what comes next live in [`PROGRESS.md`](../../../PROGRESS.md).
@@ -23,7 +23,7 @@ Closest existing cousins (read, don't copy): **Crystal**, **Nim**.
 | Implementation host | **Rust** |
 | Execution model | **Bytecode stack VM** (the only engine) |
 | Type system | **Static, local inference** (explicit param and return types; inferred locals; an inline expression body takes its expression's type) |
-| Surface syntax | **Indentation blocks** (Python-feel; lexer emits INDENT/DEDENT) |
+| Surface syntax | **Brace blocks** (`{ … }` holds statements, `:` takes one expression; Python-feel elsewhere) |
 | Errors | **`T!E` / `T?` + `?`** (errors as values, no hidden control flow) |
 | Code organization | **Composition, not inheritance**: structs + methods + interfaces (nominal `protocol`s: a type lists what it conforms to), like Rust. No classes, no
 inheritance. |
@@ -98,9 +98,9 @@ exhaustiveness treat them like a user enum. Any module can import the variants o
 - **Tuples**: `(1, "a")`, fixed-arity, immutable; nestable in patterns.
 - **Transparent type aliases**: `type UserId = int`.
 - **Bitwise ops**: `& | ^ << >>` (int-only).
-- **`recover:` block**: panic-recovery boundary → `T!Error` that catches any runtime fault beneath it.
+- **`recover` block**: panic-recovery boundary → `T!Error` that catches any runtime fault beneath it.
 - **`panic(msg: str)`**: user-raised recoverable fault (bottom-typed; unwinds, runs `defer`s, caught by
-  `recover:` as `!e`, else aborts).
+  `recover` as `!e`, else aborts).
 
 **Also in the language:** user-defined generics + nominal protocols (`Comparable`, `Eq`,
 `Stringable`, `Hashable`, the operator protocols, protocol embedding, `Num`); generic enums and enum
@@ -128,7 +128,7 @@ trailing positional args into a `List[T]`, sugar over "pass an explicit `list`".
 
 **`Any`**: the top type, satisfied by every type, scalars included. It is the element type of a
 universal display slot (`print(...args: Any)`); it carries no methods, so it is not dynamic typing.
-A USER empty protocol (`protocol Name:` with a lone `pass` body) is a MARKER and must be listed;
+A USER empty protocol (`protocol Name {}`) is a MARKER and must be listed;
 only the reserved `Any` is the top type. A checked downcast off `Any`,
 `cast[T](val: Any) -> T?`, is **deferred** (it needs runtime type tags; see
 [`roadmap.md`](../../design/roadmap.md)).
@@ -145,19 +145,19 @@ parameter labels, so `g := greet; g(name="Bob")` works):
   (a direct call still fills them), and built-in fn values take no keywords.
 - The checker rewrites the keyword call to positional, so the runtime ABI stays positional.
 
-**Concurrency.** Go's shared-heap model: `spawn` cheap tasks that share one heap + a `parallel:`
+**Concurrency.** Go's shared-heap model: `spawn` cheap tasks that share one heap + a `parallel`
 structured-concurrency nursery, `Channel[T]` (a send hands over the value by handle; unbounded `Channel[T]()`, rendezvous
 `Channel[T](0)`, or bounded `Channel[T](cap)` with backpressure; `close`/`for v in ch`/`try_send`/
 `cap`), `Shared[T]`, and a pool (`std.concurrency.executor`). `chezzi run` uses the OS-thread engine, the only engine (size its
 worker pool with `--threads=N` / `CHEZZI_THREADS`, `0` = all cores). It is an **M:N work-stealing
 scheduler** with reduction-counting preemption, a dirty/blocking pool for opaque blocking natives, and
-an epoll/kqueue netpoller for non-blocking `std.net` TCP. A `spawn` directly in a `parallel:` block
+an epoll/kqueue netpoller for non-blocking `std.net` TCP. A `spawn` directly in a `parallel` block
 joins at the block's end. Any other `spawn` is a **daemon**, as with Go's `go f()`: nothing waits for
 it, and it dies when the main task ends. Full design in
 [`concurrency.md`](../concurrency/01-model.md).
 
 **Cancellation semantics.** A cancel (a sibling's fault, an `os.exit`, a scope teardown) arrives at
-**cancellation points**: **loop back-edges**, **blocking/park ops** (`recv`, `wait:`, socket ops,
+**cancellation points**: **loop back-edges**, **blocking/park ops** (`recv`, `wait`, socket ops,
 blocking natives) and **native→user-code re-entries** (a `map`/`filter`/`fold`/`sort` callback). Not
 at every instruction.
 - A **task always runs its straight-line prologue**, so a `defer` it registers is always registered
@@ -168,9 +168,9 @@ at every instruction.
   deadlock) also lands at every function entry, so it stops a
   recursion at its next call.
 - A **`defer` is never itself cancelled**: no checkpoint fires inside a deferred call, so every
-  registered `defer` runs in full (LIFO). A `recover:` *inside* a defer body catches faults raised
+  registered `defer` runs in full (LIFO). A `recover` *inside* a defer body catches faults raised
   beneath it, so a panic in cleanup step 1 does not skip cleanup step 2.
-- Cancelling a scope also cancels its **nested** scopes. A `recover:` *outside* the defer in a cancelled
+- Cancelling a scope also cancels its **nested** scopes. A `recover` *outside* the defer in a cancelled
   task never catches the cancel.
 - `std.os.exit` is the one thing that skips `defer`s by design: it runs no `defer` in any task and cuts
   a `defer` body that is running (Go `os.Exit`).
@@ -178,7 +178,7 @@ at every instruction.
   line *set*, the exit code and whether a `defer` ran are guaranteed.
 
 **Still deferred:** a package registry and a native (AOT) backend; the Cranelift method
-JIT is the CLI's default engine since 2026-12-08. Dynamic C-ABI FFI (`extern "lib":`) is partly shipped; see
+JIT is the CLI's default engine since 2026-12-08. Dynamic C-ABI FFI (`extern "lib"`) is partly shipped; see
 [Native FFI](03-semantics-and-conversions.md#native-ffi) and the open design in
 [`ffi-and-packaging.md`](../../design/ffi-and-packaging.md).
 
@@ -220,10 +220,10 @@ composable cursor); `Iterator[T]` also promises `.next()`, so every `Iterator` I
 - There is **no** compile-time multi-pass safety (it needs move/ownership): each `.iter()` is a fresh
   cursor, but an exhausted one yields nothing.
 
-**Capture is by reference.** Closure/`defer:`/`spawn:` capture is **uniformly by reference**: a
+**Capture is by reference.** Closure/`defer`/`spawn` capture is **uniformly by reference**: a
 capturing frame shares the closest binding of a captured name, and reads and writes are live. A
 captured **loop variable** gets a fresh cell per iteration (Go ≥1.22). A spawned task shares the
-binding too (M3.4, Go): `spawn:` captures, `spawn f(xs)` arguments, a `spawn obj.m()` receiver and
+binding too (M3.4, Go): `spawn` captures, `spawn f(xs)` arguments, a `spawn obj.m()` receiver and
 a pool job's captures are the parent's values, by handle. A module global is the run's one
 copy (M3.1). Two tasks that write one value without a join, a `Channel` or a box (`Shared[T]`)
 between them race, and a race is the program's bug. See `syntax.md` "Closure capture".
@@ -280,20 +280,18 @@ main()                                 # no auto-entry — `main` is a normal fn
                                        #   (its returned error would auto-raise at top level, rc=1)
 ```
 
-**`pass`** is a reserved keyword that does nothing (so it cannot be a name).
-- As a **statement** it is valid in any statement position (empty fn/method body, `if`/`for`/`while`
-  body, statement `match` arm, concurrency block); a lone-`pass` body is identical to a lone `return`.
-  It is not valid in a closure or an expression-match arm, EXCEPT a closure body right after `:`
-  (`fn(): pass` is the no-op closure).
-- As the **sole line** of a `protocol` body it makes a zero-method **marker**: a type satisfies it
+**`{}`** is the empty body; there is no `pass` statement (`pass` is an ordinary name).
+- As a **statement body** it does nothing: an empty fn/method body, `if`/`for`/`while` body, statement
+  `match` arm or concurrency block. A function with an empty body behaves like a lone `return`, and
+  `fn() {}` is the no-op closure.
+- An empty `protocol` body makes a zero-method **marker**: a type satisfies it
   only by listing it (nominal conformance). The reserved `Any` is the one accept-all top type.
-- As the sole line of a `struct` body it makes a **zero-field struct** whose ctor `Name()` takes no args
+- An empty `struct` body makes a **zero-field struct** whose ctor `Name()` takes no args
   (it prints as `Name()`, equals another `Name()`, and is no map key unless it defines `hash` and `eq`; it still
   heap-allocates).
-- An **empty enum** is not supported: an enum body with no variant is rejected (`pass`, methods only or `test` blocks only); an enum needs ≥1 variant.
+- An **empty enum** is not supported: an enum body with no variant is rejected (`{}`, methods only or `test` blocks only); an enum needs ≥1 variant.
 
-**Multi-line literals.** Inside `[]`, `{}`, and `()` the lexer suppresses layout (newlines /
-indentation), so collection literals, call arguments, and parameter lists may span lines. A single
+**Multi-line literals.** Inside `[]`, `{}`, and `()` the lexer ignores newlines, so collection literals, call arguments, and parameter lists may span lines. A single
 optional trailing comma is accepted before the closer (`[1, 2,]` ≡ `[1, 2]`); a lone comma is still
 an error. `(x)` is grouping; `(x,)` is a one-element tuple. (See [`syntax.md` §2](../syntax/01-lexical-and-literals.md) and the
 collection/`<params>`/`<argList>` productions in [`grammar.bnf`](../grammar.bnf).)
@@ -301,7 +299,7 @@ collection/`<params>`/`<argList>` productions in [`grammar.bnf`](../grammar.bnf)
 **Entry model.** Programs run top-to-bottom; there is no automatic `main`.
 - Only a top-level `?` that hits an `!e`/`None`, or a manifest `module:function` entrypoint whose entry
   fn *returns* `!e`/`None`, exits the program with `unhandled error: …` and a non-zero code.
-- **A bare discarded `T!E`/`T?`** (at module top level, inside a function, or inside a `spawn:`/`defer:`
+- **A bare discarded `T!E`/`T?`** (at module top level, inside a function, or inside a `spawn`/`defer`
   block) is thrown away at run time, in every position alike. `chezzi check` **warns** on exactly those
   positions (Rust's `unused_must_use`; `r := …` / `_ := …` are the escapes). See
   [`syntax.md` §9](../syntax/10-errors.md) for the position table.

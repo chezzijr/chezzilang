@@ -57,7 +57,7 @@ pub(super) enum WaitSpec {
     Timer,
     /// a full `send`
     Send,
-    /// a multi-arm `wait:`; `deadline` = a timer arm, `has_send` = a send arm
+    /// a multi-arm `wait`; `deadline` = a timer arm, `has_send` = a send arm
     Wait { deadline: bool, has_send: bool },
     /// `time.sleep_ms` (`Kind::TimedWait`)
     Sleep,
@@ -74,7 +74,7 @@ pub(super) enum WaitSpec {
     Guard,
     /// `Executor.shutdown()` / an Executor join
     Join,
-    /// a `parallel:` nursery join
+    /// a `parallel` nursery join
     Nursery,
     /// an `extern` C call: it keeps its permit, and the watcher hands over the permit of a long
     /// one (`sysmon`)
@@ -318,11 +318,11 @@ pub(super) enum Cut {
     /// a cancel flag this party holds tripped (a sibling faulted or exited); latches for the unwind
     Cancelled,
     /// another party's fault was delivered to this one: a child's halt (`floor = Some(n)`, the
-    /// nursery below which a `recover:` must not catch, DEC-096), a join that reduced a child's or
+    /// nursery below which a `recover` must not catch, DEC-096), a join that reduced a child's or
     /// a job's fault, or an unjoined job fault reported in place of a verdict (`floor = None`)
     Delivered { floor: Option<usize> },
     /// TICKET-208 — the run-wide job abort was delivered to this party: a
-    /// `Executor` job hit its `--max-heap` limit, which ends the run. No `recover:` catches it (Go: a goroutine's
+    /// `Executor` job hit its `--max-heap` limit, which ends the run. No `recover` catches it (Go: a goroutine's
     /// panic cannot be recovered from `main`); the party's `defer`s still run.
     RunFault,
 }
@@ -333,7 +333,7 @@ pub(super) enum Halt {
     /// a cancel flag this party holds is tripped
     Cancelled,
     /// a child of a nursery this party owns faulted; `floor` is that nursery's `eager_scheds` index,
-    /// below which a `recover:` must not catch the fault (DEC-096)
+    /// below which a `recover` must not catch the fault (DEC-096)
     /// TICKET-195: `trace` is the faulting child's own stack trace
     ChildFault {
         floor: usize,
@@ -459,7 +459,7 @@ pub(super) struct Waiter {
 
 /// A demoted wait's wake handle, filed with its [`Waiter`] for the length of the wait
 /// ([`Vm::wait_begin_woken`]). A waker whose change the wait's own predicate does not read (a
-/// [`super::mnsched_verdict::cancel`], the run's verdict cut, a value on a `wait:` arm the wait
+/// [`super::mnsched_verdict::cancel`], the run's verdict cut, a value on a `wait` arm the wait
 /// does not sleep on) calls [`Wake::kick`]: it bumps `kicks`, then notifies the condvar the wait
 /// sleeps on while holding that condvar's mutex. The wait reads [`Wake::seen`] before it reads its
 /// halts and sleeps only while [`Wake::kicked`] is false, so a kick cannot land between its last
@@ -472,7 +472,7 @@ pub(super) struct Wake {
 
 /// The condvar a demoted wait sleeps on, by the mutex it waits under.
 pub(super) enum WakeOn {
-    /// a channel's `q` and `cv`: a recv, a send, the first arm of a `wait:`
+    /// a channel's `q` and `cv`: a recv, a send, the first arm of a `wait`
     Chan(Arc<super::ChannelCore>),
     /// the guard registry's: an update-guard wait ([`super::core::notify_guard_waiters`])
     Guard,
@@ -937,7 +937,7 @@ impl Vm {
     }
 
     /// TICKET-194 — THE cancellation check an op makes before it waits. An op calls it only after
-    /// its own ready check failed: a send with room, a recv with a value ready, a ready `wait:` arm
+    /// its own ready check failed: a send with room, a recv with a value ready, a ready `wait` arm
     /// or a free update guard completes and is never cut here (owner decision:
     /// only a wait or a loop back-edge is a cancellation point). `!BlockCtx::reentered` gates it, as
     /// it gates the park: inside a callback the host stack cannot unwind.

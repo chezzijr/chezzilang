@@ -45,7 +45,7 @@ impl Vm {
     /// THE one read of the halts that cut a `defer` (`RunHalt::cuts_cleanup`: an exit or the
     /// latched verdict), asked before EACH record of frame `fi` above `marker` runs: `Ok(false)`
     /// when no `defer` is left or this party is already exiting; `Err` when another party's exit
-    /// is published with a `defer` still pending. The exit is delivered here, so no `recover:`
+    /// is published with a `defer` still pending. The exit is delivered here, so no `recover`
     /// catches the unwind and no caller runs on. Stops a drain between two `defer`s too (Go:
     /// `os.Exit` does not run deferred calls). The record stays in the frame while it runs, so it
     /// stays GC-rooted; the drain pops it after.
@@ -74,9 +74,9 @@ impl Vm {
     /// (`has_next_deferred` delivered the exit), the deadlock verdict is latched (DEC-135), or
     /// `rte` itself is a hard halt (`--timeout`, `--max-heap`: [`hard_halt`]), which a
     /// cleanup met while a fault unwound or a recover block drained (TICKET-289). `Err` carries
-    /// `rte`, so no `recover:` catches it; `has_next_deferred` already stops the
+    /// `rte`, so no `recover` catches it; `has_next_deferred` already stops the
     /// remaining `defer`s (DEC-152). `rte` keeps its message, so a delivered cause still outranks
-    /// its stuck cleanup in the report (DEC-147). Every route that binds a `recover:`'s `Err`
+    /// its stuck cleanup in the report (DEC-147). Every route that binds a `recover`'s `Err`
     /// reads it: `finish_catch` and the recover-scoped `?` catch in `stmt.rs`.
     pub(super) fn cleanup_halt(&self, rte: RuntimeError) -> Result<RuntimeError, RuntimeError> {
         if self.pending_exit.is_some() || hard_halt(&rte) || self.deadlocked() {
@@ -178,13 +178,13 @@ impl Vm {
         }
     }
 
-    /// TICKET-299: the nursery count below frame `fi`'s `parallel:` levels. An unwind reports the
+    /// TICKET-299: the nursery count below frame `fi`'s `parallel` levels. An unwind reports the
     /// nurseries above it as escaped, innermost-first, before the frame's `defer`s.
     pub(super) fn level_floor(&self, fi: usize) -> usize {
         self.frames[fi].nursery_len.min(self.eager_scheds.len())
     }
 
-    /// Drop the top frame of an unwind, after its `defer`s, with the `recover:` handlers it
+    /// Drop the top frame of an unwind, after its `defer`s, with the `recover` handlers it
     /// installed. A guard the frame holds releases as [`Vm::cut_held_guards`] marked it.
     pub(super) fn pop_unwound_frame(&mut self) {
         let frame = self.frames.pop().unwrap();
@@ -230,10 +230,10 @@ impl Vm {
                 // and another thread collects the run's one heap), and the stack is a root, a Rust
                 // local is not. `do_return` keeps its return value there for the same reason.
                 self.push(v);
-                // A `?` directly inside a `recover:` block (a handler installed in THIS frame)
+                // A `?` directly inside a `recover` block (a handler installed in THIS frame)
                 // short-circuits to that boundary (try-block style): the `Err`/`None` value becomes
                 // the recover's result. Function-scoped `?` (no same-frame handler) falls through.
-                // Every `parallel:` level opened inside the recover block is left first
+                // Every `parallel` level opened inside the recover block is left first
                 // (`try_levels`), before the handler pops so the TICKET-287 park can still rewind
                 // this `?`. A re-run finds the drained levels gone and takes back the fault the
                 // first run parked with.
@@ -255,7 +255,7 @@ impl Vm {
         ))
     }
 
-    /// The `recover:` handler installed in the top frame, if any.
+    /// The `recover` handler installed in the top frame, if any.
     fn same_frame_handler(&self) -> Option<Handler> {
         let frame_len = self.frames.len();
         self.handlers
@@ -264,7 +264,7 @@ impl Vm {
             .filter(|h| h.frame_len == frame_len)
     }
 
-    /// A recover-scoped `?` leaves the `parallel:` levels opened inside its recover block,
+    /// A recover-scoped `?` leaves the `parallel` levels opened inside its recover block,
     /// innermost first ([`Vm::leave_level`]), then [`Vm::try_escape`] (TICKET-299). `err`: the
     /// fault in hand (a body `defer`'s, or the one an earlier run of the `?` parked with).
     pub(super) fn try_levels(
@@ -300,7 +300,7 @@ impl Vm {
                 .unwrap()
                 .defer_markers
                 .truncate(h.markers_len);
-            // TASK B / TICKET-299 — the `?` jumped past the `JoinNursery` of every `parallel:`
+            // TASK B / TICKET-299 — the `?` jumped past the `JoinNursery` of every `parallel`
             // opened inside the recover block; `try_levels` already left each one (its body
             // `defer`s, then its cancelled children), so a recover-caught `?` reports as early as
             // an uncaught one: before the recover's value is produced. The recover block's own

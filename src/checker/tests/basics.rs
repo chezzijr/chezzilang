@@ -48,7 +48,7 @@ fn an_unknown_type_is_never_suggested_the_removed_name_range() {
 }
 
 /// TICKET-079/TICKET-080 (b): the span carets the TYPE NAME, not column 1. `Strng` starts at
-/// 1-based column 9 in `fn f(a: Strng) -> int:`.
+/// 1-based column 9 in `fn f(a: Strng) -> int`.
 #[test]
 fn unknown_type_in_a_param_spans_the_type_name() {
     let errs = check_src("fn f(a: Strng) -> int {\n    return 1\n}\n");

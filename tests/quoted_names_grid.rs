@@ -1,4 +1,4 @@
-//! A free name in an `@quote:` means the top-level name of the module that holds the quote: one
+//! A free name in an `@quote` means the top-level name of the module that holds the quote: one
 //! program per (kind of name, where the caller is, what the caller itself binds under that name).
 
 #[path = "support/grid_cell.rs"]

@@ -130,7 +130,7 @@ test fn a_guard_waiter_behind_a_holder_that_waits_on_a_channel_is_no_deadlock() 
 }
 
 # A same-box re-entry, a write inside a read and a nested read past a waiting writer block (plan
-# 2026-11-17: no re-entry check), so the run ends in the one fatal deadlock report: `recover:`
+# 2026-11-17: no re-entry check), so the run ends in the one fatal deadlock report: `recover`
 # cannot catch it, so `tests/cut_release_grid.rs` (`a_recovered_reentry_or_lock_cycle_is_fatal`)
 # holds them.
 

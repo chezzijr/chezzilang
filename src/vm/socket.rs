@@ -109,7 +109,7 @@ impl Vm {
     /// * `error_len() == None` — TRUNCATED tail: the bytes so far are a valid prefix of a codepoint. Keep
     ///   the (≤3-byte) tail in [`SocketCore::carry`] and prepend it to the next read. If the chunk holds
     ///   no complete codepoint at all, return `None` = "need more bytes" — the caller re-reads (it must
-    ///   NOT return `Ok("")`, which every `while chunk != "":` loop reads as EOF).
+    ///   NOT return `Ok("")`, which every `while chunk != ""` loop reads as EOF).
     /// * `error_len() == Some(_)` — genuinely INVALID bytes: a recoverable `Err` naming the real limit
     ///   (the str seam decodes; binary payloads are read with `read_bytes`), never a silent U+FFFD.
     ///
@@ -321,7 +321,7 @@ impl Vm {
                             // rung raises the run deadline as a HARD `Err` within 5 ms, so this fires only
                             // if a future change re-clamps the op deadline (see above) or reorders that
                             // loop's two deadline checks — either of which would let a `--timeout` come
-                            // back as the CATCHABLE `Err("timeout")` and be swallowed by a `recover:`,
+                            // back as the CATCHABLE `Err("timeout")` and be swallowed by a `recover`,
                             // exactly what the hard-abort contract forbids. It costs one `Instant::now()`,
                             // and only when a `--timeout` is armed at all.
                             self.deadline_halt(span)?;
@@ -1468,7 +1468,7 @@ impl Vm {
     /// The two wake causes are told apart by the CLOCK, not by a second marker: `park_on_fd` clamped
     /// the park to `min(op deadline, run deadline)`, both are absolute `Instant`s, and `self.deadline`
     /// is `Some` only under `chezzi test --timeout` — so `now >= self.deadline` at resume is true iff
-    /// the RUN deadline is what expired. A run-deadline expiry must be a hard, `recover:`-proof halt;
+    /// the RUN deadline is what expired. A run-deadline expiry must be a hard, `recover`-proof halt;
     /// an op-timeout expiry must stay an ordinary catchable value.
     ///
     /// Two orderings here are load-bearing and both were got wrong in the obvious version:

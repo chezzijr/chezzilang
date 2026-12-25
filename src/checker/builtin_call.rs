@@ -37,7 +37,7 @@ impl Checker {
                 Some(Ty::Nil)
             }
             // `panic(msg)` raises the same recoverable `RuntimeError` the runtime uses for overflow/
-            // OOB/decode faults (caught by the nearest `recover:` as `Err`, else aborts the program).
+            // OOB/decode faults (caught by the nearest `recover` as `Err`, else aborts the program).
             // It never returns, so it is bottom-typed (`Ty::Unknown`): in value position it absorbs
             // into the other branch's concrete type via `unify_branch`, and in tail position
             // `flow::stmt` (via `call_diverges` on this Resolution) treats it as a divergence.

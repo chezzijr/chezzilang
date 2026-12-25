@@ -301,7 +301,7 @@ fn golden_timer_selective_import() {
     assert_eq!(vm_out, "true\n");
 }
 
-/// `timer(ms)` in a `parallel:` nursery: a spawned fiber recv-blocks on the timeout channel, PARKS,
+/// `timer(ms)` in a `parallel` nursery: a spawned fiber recv-blocks on the timeout channel, PARKS,
 /// and
 /// is woken by the background timer `send` at the deadline — not a false deadlock (the pending
 /// timer is accounted as `inflight`, vetoing the predicate while the lone fiber waits). Proves the
@@ -420,7 +420,7 @@ fn builtin_value_crosses_tasks() {
 }
 
 /// A first-class builtin fn value spawned as a DIRECT CALL callee (`f := print; spawn f(x)`,
-/// distinct from the `spawn:` block form above) must lower + run against a literal golden. The
+/// distinct from the `spawn` block form above) must lower + run against a literal golden. The
 /// callee reaches `prepare_worker`'s `PendingCall::Call` arm, which only handled Closure/Func —
 /// a raw `Obj::Builtin` hit the reject `_` (`spawn: 'function' is not an isolable task`) on a
 /// checker-accepted program. Fixed by `Lowered::Value` (TICKET-226; since M3.4 the task gets the

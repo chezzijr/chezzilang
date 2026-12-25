@@ -393,7 +393,7 @@ fn parser_rules_match_fns() {
         ("type", "parse_type"),
         ("expr", "parse_expr"),
         // The macro surface (plan M12): attributes decorate a declaration, `@name(…)` is a macro
-        // call, `@quote:` a quotation and `$…` a splice hole.
+        // call, `@quote` a quotation and `$…` a splice hole.
         ("attributes", "parse_attrs"),
         ("macroCall", "parse_macro_or_quote"),
         ("quoteExpr", "parse_quote_body"),

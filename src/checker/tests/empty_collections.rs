@@ -220,7 +220,7 @@ fn empty_into_typed_binding_value_ok() {
 
 #[test]
 fn empty_captured_then_push_ok() {
-    // REGRESSION (bug #2): `acc := []` then a `spawn:` body that supplies the element via
+    // REGRESSION (bug #2): `acc := []` then a `spawn` body that supplies the element via
     // `acc.push(1)` constrains acc — the capture early-return in the receiver refine must still drop
     // the pending annotation site. Base accepts this; the element type IS supplied (via push).
     ok("fn main() {\n acc := []\n spawn {\n  acc.push(1)\n }\n print(acc)\n}\nmain()");
@@ -426,7 +426,7 @@ fn all_shipped_examples_typecheck() {
     let dir = crate::native::std_embed::checkout_root().join("examples");
     // NO allow-list: every shipped example type-checks. (Two used to be exempt. `explicit_type_args.chz`
     // was wrongly rejected by a `name_is_generic` keying bug. `panic.chz` bound `Ok(v)` + `{v}` over a
-    // `recover:` of a VOID call — that yields `Result[nil, Error]`, so the interpolation was a real
+    // `recover` of a VOID call — that yields `Result[nil, Error]`, so the interpolation was a real
     // nil-in-value-position error, NOT the "bottom-typed `panic` in value position" the old comment
     // blamed: `x := if true: 1 else: panic(...)` checks clean on its own. Both fixed and verified here.)
     let mut entries: Vec<_> = std::fs::read_dir(&dir)

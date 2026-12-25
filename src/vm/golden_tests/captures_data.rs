@@ -606,7 +606,7 @@ main()";
     assert_golden_out(src, "0\n1\n2\n");
 }
 
-/// NF#8 — a nested fn capturing an outer local, invoked via `spawn bump()` inside `parallel:`.
+/// NF#8 — a nested fn capturing an outer local, invoked via `spawn bump()` inside `parallel`.
 /// M3.4: the task holds the parent's `x` cell, so `x = x + 1` lands (Go `nested_fn_spawn 1`).
 #[test]
 fn nested_fn_spawn_shares_the_parents_cell() {
@@ -848,7 +848,7 @@ fn vm_bytes_ops() {
 
 #[test]
 fn vm_bytes_index_out_of_range_recoverable() {
-    // An out-of-range index faults recoverably (catchable by `recover:`), like list/str.
+    // An out-of-range index faults recoverably (catchable by `recover`), like list/str.
     let src = concat!(
         "fn main() {\n",
         "    b := b\"\\x01\\x02\"\n",

@@ -1,5 +1,5 @@
 //! `std.ffi` — the small C-ABI vocabulary that pairs with the opaque `ptr` handle type used by
-//! `extern "lib":` blocks (`src/native/cffi.rs`).
+//! `extern "lib"` blocks (`src/native/cffi.rs`).
 //!
 //! The `ptr` *type* is a builtin marshalling primitive (a peer of `int`/`float`/`bool`/`str`, so it
 //! can be named in an `extern` signature with no import). This module supplies the *values/helpers*

@@ -1,6 +1,6 @@
 ## 12c. `native fn` / `native ctor` — universe-builtin signatures in Chezzi (prelude/std-only)
 
-The internal analog of `extern "lib":`. A `native` decl declares the **signature** of a built-in whose
+The internal analog of `extern "lib"`. A `native` decl declares the **signature** of a built-in whose
 body the engine implements, bound by name. The universe builtins are declared this way in
 `std/prelude.chz`, which is linked into every program.
 
@@ -32,7 +32,7 @@ signature; the call still uses dedicated opcodes). The `List`/`Map`/`Set` ctors 
 
 ## 12d. `native struct` — native-type signatures in Chezzi (prelude/std-only)
 
-A body-less `native struct Name:` declares a native type's checker signature (its fields) in Chezzi;
+A body-less `native struct Name` declares a native type's checker signature (its fields) in Chezzi;
 the runtime layout and method dispatch stay native. Std-only and top-level only.
 
 ```chezzi
@@ -63,9 +63,9 @@ native fn find(pat: str, s: str) -> Match?!   # a native MODULE MEMBER
   module's top level may mix bodyless `native fn`s and bodied `fn`s too (`std.math`'s `divmod` beside
   native `gcd`/`lcm`), and may `import` other modules.
 - A `test` method or a field `= default` in the body is a parse error. A `native enum` takes a bodied
-  `fn` method with `self` too. A native struct with no members uses a sole
-  `pass` line, exactly like an empty user struct; `bool` is the prelude's intrinsic-only example.
-- **Generic native structs** (`native struct Shared[T]:`) may use their type params in method sigs
+  `fn` method with `self` too. A native struct with no members has the
+  body `{}`, exactly like an empty user struct; `bool` is the prelude's intrinsic-only example.
+- **Generic native structs** (`native struct Shared[T]`) may use their type params in method sigs
   (`native fn get(self) -> T`); each call site substitutes the element type (`Shared[int].set` expects
   `int`). `std.concurrency` declares `Shared[T]`/`RwShared[T]`/`Atomic[T]` and `Executor` this way. A
   method whose type a flat decl cannot express (`RwShared.read`, `submit`) is declared with an
@@ -80,7 +80,7 @@ native fn find(pat: str, s: str) -> Match?!   # a native MODULE MEMBER
   `native fn sort(self) -> None where T: Comparable`; `sum` is `native fn sum(self) -> T where T: Add`
   plus a numeric check.
 - **A protocol list** follows the name and type parameters, as on a user struct (§7):
-  `native struct List[T](Iterable[T]):`. It names the std protocols the built-in satisfies; the
+  `native struct List[T](Iterable[T])`. It names the std protocols the built-in satisfies; the
   harvest keeps it on the type's signature.
 - Std-only: in a user `.chz` it is *native struct declarations are only allowed in standard-library
   modules*; nesting is a parse error.
@@ -93,7 +93,7 @@ native fn find(pat: str, s: str) -> Match?!   # a native MODULE MEMBER
 
 ## 12e. `native enum` — reserved builtin-enum variant shape in Chezzi (prelude/std-only)
 
-A body-less `native enum Name[T…]:` declares a reserved builtin enum's variant shape. Std-only,
+A body-less `native enum Name[T…]` declares a reserved builtin enum's variant shape. Std-only,
 top-level only, and it maps onto an existing reserved type. The only native enums are the two carrier
 enums in `std/prelude.chz`:
 
@@ -108,7 +108,7 @@ native enum Carrier[T] {    # the shape of a declaration; the prelude's two are 
   or bodied `fn` methods with `self` first (variants come first; a self-less method is a parse error).
   The carrier enums have two, `unwrap` and `expect`. Type params work as in an ordinary enum.
 - A protocol list after the name and type parameters parses as on `native struct`
-  (`native enum Carrier[T](P):`); the carrier enums list none.
+  (`native enum Carrier[T](P)`); the carrier enums list none.
 - Only the shape is file-backed. `?`, exhaustive `match`, top-level error propagation and
   `?x`/`!e`/`None` construction are built into the compiler, and the checker verifies the decl matches
   its built-in shape. The error carrier is declared with two slots; `T!` → `E = Error` is applied by

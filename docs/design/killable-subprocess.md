@@ -72,10 +72,10 @@ case — the one that motivated this milestone — still broken.
 ### Semantics to pin before writing code
 
 - **A killed child surfaces as the CANCELLATION, not as a command failure.** If it returns
-  `!"exited with signal 15"` a `recover:` swallows it and the task keeps running, which defeats the
+  `!"exited with signal 15"` a `recover` swallows it and the task keeps running, which defeats the
   feature. It must carry the cancel/exit marker the surrounding halt already uses, so the existing
   precedence (`Exit` > hard fault > fault > deadlock) applies unchanged.
-- **`defer` interaction.** A `defer:` body that itself shells out must not be truncated mid-cleanup —
+- **`defer` interaction.** A `defer` body that itself shells out must not be truncated mid-cleanup —
   the same rule `W7-57` settled for the CPU rungs (`in_defer()` suppresses the halt at the shared
   funnel). Decide explicitly whether a *cleanup* subprocess is killable; the default should be no.
 - **Idempotence + reaping.** Kill must be safe to call twice and after natural exit, and must always

@@ -162,7 +162,7 @@ fn first_or(xs: List[int], d: int) -> int {
     return v
 }
 
-# `else _:` binds nothing, like `else:`, so it also guards an optional (which has no error to bind).
+# `else _` binds nothing, like `else`, so it also guards an optional (which has no error to bind).
 test fn else_guard_with_a_blank_binder_on_an_optional() {
     assert first_or([4, 5], 0) == 4
     assert first_or([], 7) == 7

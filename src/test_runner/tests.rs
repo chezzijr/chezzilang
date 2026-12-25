@@ -1166,7 +1166,7 @@ fn under_cap_still_passes_with_many_handles_to_one_core() {
 
 #[test]
 fn timed_out_bucket_for_infinite_loop() {
-    // THE regression test for the prior hang bug: a top-level `while true: pass` runs OUTSIDE the
+    // THE regression test for the prior hang bug: a top-level `while true {}` runs OUTSIDE the
     // fiber scheduler (`invoke_test → run_proto → run_until`), so the reds checkpoint never gates
     // it — only the loop back-edge does. Under a 50ms cap it MUST terminate and bucket TimedOut.
     let d = TmpDir::new();
@@ -1214,7 +1214,7 @@ fn timeout_control_passes_under_generous_timeout() {
 
 #[test]
 fn recover_does_not_catch_timeout() {
-    // The wall-clock abort unwinds PAST `recover:`: `r := recover: <infinite loop>` cannot swallow
+    // The wall-clock abort unwinds PAST `recover`: `r := recover: <infinite loop>` cannot swallow
     // it, so control never reaches the trailing `assert false` and the test lands TimedOut.
     let d = TmpDir::new();
     let f = d.write(
@@ -1232,7 +1232,7 @@ fn recover_does_not_catch_timeout() {
 
 #[test]
 fn recover_inside_defer_does_not_catch_timeout() {
-    // W7-3 boundary: the cancel-bypass carve-out is (a)-ONLY. A `recover:` installed inside a
+    // W7-3 boundary: the cancel-bypass carve-out is (a)-ONLY. A `recover` installed inside a
     // `defer` body now catches a CANCEL-time fault, but a `--timeout` wall-clock abort is still
     // recover-proof there too — `is_timed_out` is not gated on `in_defer()`.
     //
@@ -1240,7 +1240,7 @@ fn recover_inside_defer_does_not_catch_timeout() {
     // body (`!in_defer()`), takes the unconditional bypass, and the funnel re-stamps
     // `.timed_out()` onto whatever error emerges (exec.rs), so the bucket is TimedOut either way.
     // The load-bearing assertion is therefore the SWALLOWED marker: it can only appear if the
-    // in-defer `recover:` caught the abort and execution continued past it.
+    // in-defer `recover` caught the abort and execution continued past it.
     let d = TmpDir::new();
     let f = d.write(
             "recdefertimeout_test.chz",
@@ -1288,7 +1288,7 @@ fn timed_out_across_spawn() {
 
 #[test]
 fn a_job_fault_does_not_end_a_test_so_its_spinning_sibling_times_out() {
-    // TICKET-289 — job 0's fault is its Task's outcome: it cancels no sibling and cuts no `recover:`.
+    // TICKET-289 — job 0's fault is its Task's outcome: it cancels no sibling and cuts no `recover`.
     // Job 1's spin keeps `ex.shutdown()` waiting, so the wall-clock cap ends the test, and the
     // job fault never reaches the report. (TICKET-208 had the fault end the run at once.)
     let d = TmpDir::new();
@@ -1325,8 +1325,8 @@ fn timeout_reaches_a_job_blocked_on_a_channel_and_on_wait() {
     // `jump_checked`'s loop back-edge, where every other path observes it.
     //
     // Both blocking shapes are covered because they use different mechanisms — `recv` waits on the
-    // one channel's condvar, while `wait:` has N arms and no single condvar to wait on, so it
-    // bounded-polls. The `wait:` arm is the one that would silently spin forever if the shared
+    // one channel's condvar, while `wait` has N arms and no single condvar to wait on, so it
+    // bounded-polls. The `wait` arm is the one that would silently spin forever if the shared
     // halt check were dropped from it.
     //
     // The SPINNING sibling job is load-bearing since W7-12: with the blocked job alone, the
@@ -1396,7 +1396,7 @@ fn timeout_aborts_a_sleeping_test_everywhere() {
     //
     // W7-17 — the last two fixtures are the PARK mechanism, the one W7-16 left open and this test
     // was once named `..._on_every_block_in_place_path` to fence by omission: a `timer(ms)` wait
-    // inside a `parallel:` nursery does not block in place, it snapshot-parks (`chan_recv_step`'s
+    // inside a `parallel` nursery does not block in place, it snapshot-parks (`chan_recv_step`'s
     // M:N timer branch, and `op_wait_poll`'s timer arm), so it reaches neither `block_halts`
     // nor a loop back-edge. Measured pre-fix: 3004 ms under `--timeout=300` for BOTH, with the
     // post-wait `assert false` running. **No runnable sibling in either fixture** — a spinning
@@ -1427,7 +1427,7 @@ fn timeout_aborts_a_sleeping_test_everywhere() {
             "nurserytimer_test.chz",
             "import std.time\nfn nap() {\n    tm := time.timer(3000)\n    _ := tm.recv()\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n    }\n    assert false, \"SWALLOWED\"\n}\n",
         ),
-        // W7-17 — the `wait:` timer-ARM park (`op_wait_poll`), a second `submit_at` site with its
+        // W7-17 — the `wait` timer-ARM park (`op_wait_poll`), a second `submit_at` site with its
         // own arm-once CAS. The sibling arm's channel is never sent to, so only the timer is live.
         (
             "nurserywaittimer_test.chz",
@@ -1634,7 +1634,7 @@ fn a_live_timer_still_delivers_under_a_generous_timeout() {
             "livetimer_test.chz",
             "import std.time\nfn nap() {\n    tm := time.timer(120)\n    assert tm.recv() == ?true\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n    }\n}\n",
         ),
-        // The `wait:` timer-arm park with NO competing value: the timer arm is taken.
+        // The `wait` timer-arm park with NO competing value: the timer arm is taken.
         (
             "livewaittimer_test.chz",
             "import std.time\nch: Channel[int] = Channel[int](1)\nfn nap() {\n    wait {\n        v := ch.recv() { assert false, \"NOVALUE\" }\n        _ := time.timer(120).recv() {}\n    }\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n    }\n}\n",
@@ -1687,7 +1687,7 @@ fn run_tests_timed_watchdog(tag: &str, path: &std::path::Path, timeout_ms: u64) 
 
 /// W7-18 — **the gap itself**: `--timeout` must reach a fiber parked on the NETPOLLER.
 ///
-/// A `parallel:` nursery `spawn`s an `accept()` with no `timeout_ms` on a listener nothing ever
+/// A `parallel` nursery `spawn`s an `accept()` with no `timeout_ms` on a listener nothing ever
 /// connects to. Pre-fix `PollPark.deadline` carried only the socket op's own D6c budget, so
 /// `None` was invisible to both `next_timeout` and `fire_due_socket_timeouts` and the run's wall
 /// clock had no path to the park at all: measured **10001 ms, no verdict, no output**. Go is the
@@ -1823,7 +1823,7 @@ fn a_netpoller_aborted_task_still_runs_its_defers() {
 }
 
 /// A `--timeout` join waits for the jobs it cancelled, so their `defer`s run before the test ends,
-/// and a job inside a blocking host call delays that end until the call returns, as a `parallel:`
+/// and a job inside a blocking host call delays that end until the call returns, as a `parallel`
 /// task does (owner, 2026-11-25, plan `2026-11-25-timeout-executor-settle`;
 /// `docs/reference/syntax/11-testing-and-entry.md`). This reverses W7-60 (`919cd9d6`), whose join
 /// left at the deadline (509 ms) and freed the job unrun.
@@ -2122,7 +2122,7 @@ fn over_memory_control_passes_under_generous_cap() {
 
 #[test]
 fn recover_does_not_catch_over_memory() {
-    // The hard-abort unwinds PAST `recover:` — a `r := recover: <runaway>` cannot swallow it, so
+    // The hard-abort unwinds PAST `recover` — a `r := recover: <runaway>` cannot swallow it, so
     // the test still lands OverMemory (control never reaches the trailing assert).
     let d = TmpDir::new();
     let f = d.write(
@@ -2140,9 +2140,9 @@ fn recover_does_not_catch_over_memory() {
 
 #[test]
 fn recover_does_not_catch_over_memory_via_native_reentry() {
-    // The hard-abort must bypass `recover:` even when the runaway alloc trips inside a NATIVE
+    // The hard-abort must bypass `recover` even when the runaway alloc trips inside a NATIVE
     // RE-ENTRY (a HOF callback) — a nested `run_until` whose `Err` bubbles to the outer loop. The
-    // outer Err funnel must recognise the over-memory marker and keep bypassing `recover:`, or the
+    // outer Err funnel must recognise the over-memory marker and keep bypassing `recover`, or the
     // guard is defeated by `r := recover: <list>.map(<runaway closure>)` and the test wrongly PASSES.
     let d = TmpDir::new();
     let f = d.write(
@@ -2967,14 +2967,14 @@ fn run_tests_halt_watchdog(
     }
 }
 
-/// TICKET-289 — a `defer` that meets `--timeout` or `--max-heap` is a hard halt, and no `recover:`
-/// binds it as its `Err`, whichever route the `recover:` takes to bind. `Vm::cleanup_halt` is the
+/// TICKET-289 — a `defer` that meets `--timeout` or `--max-heap` is a hard halt, and no `recover`
+/// binds it as its `Err`, whichever route the `recover` takes to bind. `Vm::cleanup_halt` is the
 /// one post-drain read every route shares. Routes:
 /// - `unwind`: the `defer` is in a callee that panics; the fault unwinds past it to the handler
-///   (`finish_fault`, the frames below the `recover:`).
-/// - `block_panic`: the `defer` is inside the `recover:` block, whose body panics (`finish_fault`,
+///   (`finish_fault`, the frames below the `recover`).
+/// - `block_panic`: the `defer` is inside the `recover` block, whose body panics (`finish_fault`,
 ///   the handler's own drain, `DrainCont::Catch`).
-/// - `block_try`: the `defer` is inside the `recover:` block, whose body ends in a recover-scoped
+/// - `block_try`: the `defer` is inside the `recover` block, whose body ends in a recover-scoped
 ///   `?` on an `Err` (`stmt.rs`, the inline catch).
 /// - `block_clean` (negative): the same `defer`, no fault. It was already correct before the fix.
 ///
@@ -3057,8 +3057,8 @@ fn a_hard_halt_in_a_defer_is_never_bound_by_recover_at_every_route() {
 }
 
 /// The neighbour of the test above: a `defer` that ends before the deadline, with a fault of its
-/// own, is an ordinary superseding fault, and `recover:` still catches it. Without this cell a
-/// fix that rejects every `recover:` over a faulting `defer` would pass the test above.
+/// own, is an ordinary superseding fault, and `recover` still catches it. Without this cell a
+/// fix that rejects every `recover` over a faulting `defer` would pass the test above.
 #[test]
 fn a_defer_fault_before_the_deadline_is_still_caught_by_recover() {
     let d = TmpDir::new();

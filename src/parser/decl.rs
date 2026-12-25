@@ -196,7 +196,7 @@ impl Parser {
 
     /// A method signature inside a `protocol` block: `fn name(params) -> ret`, then either NEWLINE
     /// (a required method) or a body (a default the listing type inherits). The body is parsed
-    /// exactly like an [`parse_fn`] body (inline single statement or indented block). A `native fn`
+    /// exactly like an [`parse_fn`] body (inline single statement or block). A `native fn`
     /// line is not a protocol method (the mechanism is retired), so `native` fails `expect(fn)`.
     fn parse_fn_sig(&mut self) -> PResult<MethodSig> {
         let doc = self.doc_above(self.cur_span().line);
@@ -237,9 +237,9 @@ impl Parser {
         self.expect(&Token::Protocol)?;
         let name_span = self.cur_span();
         let name = self.expect_ident()?;
-        // `protocol Container[T]:` — optional type parameters, reusing the generic fn/struct parser.
+        // `protocol Container[T]` — optional type parameters, reusing the generic fn/struct parser.
         let type_params = self.parse_type_params()?;
-        // `protocol Comparable(Eq):` — the protocols this one builds on (Rust's `trait Ord: Eq`), in
+        // `protocol Comparable(Eq)` — the protocols this one builds on (Rust's `trait Ord: Eq`), in
         // the same list a struct uses. With no `:` after it the protocol is a bodyless bundle:
         // `protocol Arithmetic(Add, Sub, Mul, Div)`.
         let embeds: Vec<Bound> = self
@@ -285,7 +285,7 @@ impl Parser {
         })
     }
 
-    /// A body-less C function signature inside an `extern "lib":` block: `fn name(params) -> ret`
+    /// A body-less C function signature inside an `extern "lib"` block: `fn name(params) -> ret`
     /// then NEWLINE. Mirrors [`parse_fn_sig`] but produces an [`ExternFn`] carrying its own span (for
     /// per-fn marshallability diagnostics) and forbids default arguments.
     fn parse_extern_fn(&mut self) -> PResult<ExternFn> {
@@ -309,8 +309,8 @@ impl Parser {
         })
     }
 
-    /// Dispatch a top-level `native …` declaration: `native struct Name:` and `native enum Name:` own
-    /// an indented block (like `struct`/`enum`); the bodyless `native fn`/`native ctor` forms are
+    /// Dispatch a top-level `native …` declaration: `native struct Name` and `native enum Name` own
+    /// a block (like `struct`/`enum`); the bodyless `native fn`/`native ctor` forms are
     /// line-terminated. Dispatch on the word after `native`. `#[inline(never)]` keeps its
     /// `StmtKind`-sized call slots out of the recursive [`parse_stmt`] frame (see the call site).
     #[inline(never)]
@@ -435,7 +435,7 @@ impl Parser {
         }))
     }
 
-    /// `native struct NAME[T…]:` then an INDENT block of body-less field declarations — the TYPE-level
+    /// `native struct NAME[T…]` then a block of body-less field declarations — the TYPE-level
     /// analog of [`parse_native`] (`native fn`/`native ctor`). Prelude/std-only (the checker's hoist
     /// rejects it in a user module); a nested one is already rejected in [`parse_stmt`], which refuses
     /// every [`Self::item_keyword`] (`native` included) in a block. Fields-only for phase 4a: a method sig (`fn`/`test`) or a field
@@ -522,7 +522,7 @@ impl Parser {
         })
     }
 
-    /// `native enum NAME[T…]:` then an INDENT block of body-less variants (optionally followed by
+    /// `native enum NAME[T…]` then a block of body-less variants (optionally followed by
     /// body-less `native fn` methods) — the ENUM-level analog of [`parse_native_struct`]. Prelude/std-
     /// only (the checker's hoist rejects it in a user module); a nested one is already rejected in
     /// [`parse_stmt`], which refuses every [`Self::item_keyword`] (`native` included) in a block. Reuses [`parse_enum`]'s variant loop (an IDENT
@@ -634,7 +634,7 @@ impl Parser {
         })
     }
 
-    /// `extern "lib":` then an INDENT block of body-less C function signatures. Mirrors
+    /// `extern "lib"` then a block of body-less C function signatures. Mirrors
     /// [`parse_protocol`]: the library name is a string literal, the body is `open_block` + a loop of
     /// `parse_extern_fn` until the `}`.
     pub(super) fn parse_extern(&mut self) -> PResult<StmtKind> {

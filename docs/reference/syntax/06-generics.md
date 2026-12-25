@@ -116,7 +116,7 @@ static factory (`fn of(x: T) -> Box[T] where T: Comparable` rejects `Box.of(q)` 
 `Comparable`).
 
 **Conditional conformance.** A type that lists a protocol still satisfies it only for the
-instantiations that meet the method's own `where` bound: `struct Box[T](Comparable):` with
+instantiations that meet the method's own `where` bound: `struct Box[T](Comparable)` with
 `compare(self, other: Self) -> int where T: Comparable` makes `Box[int]` `Comparable` (`Box(1) <
 Box(2)` and a `[U: Comparable]` generic accept it) and `Box[Tag]` not. The derive rule holds:
 `Box[X]` satisfies the element-derived protocols (`Comparable`, `Eq`, `Hashable`) only when `X`

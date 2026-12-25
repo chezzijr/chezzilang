@@ -4,14 +4,14 @@
 # `Channel` types with their methods, the `str`, `bytes`, `bytearray`, `int` and `float` methods, the
 # `Any` and `Error` protocols, and the `Location`, `RecvError` and `Range` types. `T?` is a value
 # that may be absent (`?v` makes a present value; `None` is the absent case; read it with `match`,
-# `??`, `else:` or `if x:`) and `T!E` is a value or an error (`!e` makes an error; `?` propagates it;
-# read it with `match`, `?`, `else:` or `recover:`). Both are ordinary enums, so `match` and the
-# `?` / `else:` forms read them like any other value.
+# `??`, `else` or `if x`) and `T!E` is a value or an error (`!e` makes an error; `?` propagates it;
+# read it with `match`, `?`, `else` or `recover`). Both are ordinary enums, so `match` and the
+# `?` / `else` forms read them like any other value.
 #
 # These names are in scope everywhere and form no namespace: write `print(x)`, not `prelude.print(x)`.
 # A declaration of your own with the same name shadows the builtin in that module. `x.unwrap()`
 # and `x.expect(msg)` take the value out of a `T?` or a `T!E` and panic when there is none, so reach for
-# them only when a failure is a bug. When a failure is expected, use `?`, `??`, `else:` or `match`.
+# them only when a failure is a bug. When a failure is expected, use `?`, `??`, `else` or `match`.
 #
 # ```chezzi
 # xs := [3, 1, 2]
@@ -47,7 +47,7 @@ native fn print(...args: Any, sep: str = " ", end: str = "\n") -> None
 native fn ord(c: str) -> int
 # the one-character string for a Unicode codepoint
 native fn chr(n: int) -> str
-# fault with `msg` (recoverable with `recover:`)
+# fault with `msg` (recoverable with `recover`)
 native fn panic(msg: str)
 
 # A call on a scalar type's name sets no field, so it gives the zero value: `int()` is 0, `float()`
@@ -302,7 +302,7 @@ native struct Set[T: Hashable](Eq, Stringable, Contains[T], Iterable[T], Sub, Bi
 
 # `Channel[T]` — a typed channel between tasks: `Channel[T]()` is unbounded and `Channel[T](n)` holds
 # at most `n` queued values (`Channel[T](0)` is a rendezvous, where a send waits for a receiver).
-# One side `send`s and the other `recv`s; `for v in ch:` ends cleanly once the channel is closed and
+# One side `send`s and the other `recv`s; `for v in ch` ends cleanly once the channel is closed and
 # drained.
 native struct Channel[T](Eq, Stringable, Iterable[T], Sized) {
     # `send(v)` hands `v` to the receiver by handle (Go `chan T`).
@@ -321,7 +321,7 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized) {
     # the next value without blocking (`None` when closed, drained, or empty)
     native fn try_recv(self) -> Option[T]
     # `close()` marks the channel closed (idempotent); a later `send` faults, `recv` drains then gives
-    # `!RecvError`, and `for v in ch:` ends cleanly once drained.
+    # `!RecvError`, and `for v in ch` ends cleanly once drained.
     native fn close(self) -> None
     # `trip()` flips a permanent level-trigger latch: the channel then reports ready (`true`) on every
     # `recv`/`try_recv`/`wait`, fanning out to any number of receivers (the primitive behind
@@ -697,7 +697,7 @@ native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Con
 # construction stay runtime-wired on the fixed variant ids.
 
 # `T?` — a value that may be absent. `?v` makes a present value; `None` is the absent case. Read it
-# with `match`, `??`, `else:` or `if x:`.
+# with `match`, `??`, `else` or `if x`.
 native enum Option[T] {
     # a present value
     Some(T)
@@ -722,8 +722,8 @@ native enum Option[T] {
 }
 
 # `T!E` — a value or an error of type `E`. `!e` makes an error, and a plain `return` inside a
-# function declared `-> T!E` carries the value as a success. Read it with `match`, `?`, `else:` or
-# `recover:`, which turns a caught fault into the error.
+# function declared `-> T!E` carries the value as a success. Read it with `match`, `?`, `else` or
+# `recover`, which turns a caught fault into the error.
 native enum Result[T, E] {
     # the value
     Ok(T)

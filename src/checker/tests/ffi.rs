@@ -1063,7 +1063,7 @@ fn extern_struct_with_str_field_is_rejected() {
 #[test]
 fn extern_struct_with_no_fields_is_rejected() {
     // W6-5 — a ZERO-field struct at an extern boundary used to pass `check` and then PANIC the VM
-    // unrecoverably (libffi's `prep_cif` → `Typedef`, `recover:` cannot catch a Rust panic). C itself
+    // unrecoverably (libffi's `prep_cif` → `Typedef`, `recover` cannot catch a Rust panic). C itself
     // has no empty struct (GCC/Clang size-1 extension), and libffi cannot build a CIF for one, so
     // reject it at check time like the other 7 marshalling rejects. BOTH directions (the guard lives
     // in the shared `struct_fields_marshallable`, which both flow through).

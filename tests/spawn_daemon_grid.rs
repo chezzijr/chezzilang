@@ -1,6 +1,6 @@
 //! The daemon grid: where a `spawn` sits x what happens next x worker count.
 //!
-//! The rule (Go's `go f()`): a `spawn` directly in a `parallel:` block joins at the block's end. A
+//! The rule (Go's `go f()`): a `spawn` directly in a `parallel` block joins at the block's end. A
 //! `spawn` anywhere else is a daemon: nothing waits for it, its fault ends the run, its parent's
 //! fault does not reach it, and it dies with `main` without running its `defer`s. Each cell is one
 //! generated program run through the built binary, judged by a literal stdout, stderr fragments
@@ -147,7 +147,7 @@ fn place_code(place: &str, indent: usize, parent_faults: bool) -> (String, Strin
     }
 }
 
-/// A `spawn` at this place joins at the end of its `parallel:` block.
+/// A `spawn` at this place joins at the end of its `parallel` block.
 fn joins(place: &str) -> bool {
     matches!(place, "if_for" | "direct")
 }
@@ -282,13 +282,13 @@ grid_tests!(PLACES x EVENTS x WORKERS:
     x [t1, t2, tdefault]
     => crate::cell);
 
-/// A `spawn:` that reports on `done`, at `indent`.
+/// A `spawn` that reports on `done`, at `indent`.
 fn task_block(indent: usize) -> String {
     let pad = " ".repeat(indent);
     format!("{pad}spawn {{\n{pad}    print(\"task\")\n{pad}    done.send(1)\n{pad}}}\n")
 }
 
-/// A `spawn` inside a `recover:` runs wherever the `recover:` sits. It is a daemon there, so each
+/// A `spawn` inside a `recover` runs wherever the `recover` sits. It is a daemon there, so each
 /// program waits for it on `done`.
 fn recover_program(name: &str) -> (String, &'static str) {
     let body = match name {

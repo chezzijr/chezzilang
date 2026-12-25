@@ -125,7 +125,7 @@ pub const KNOWN_TARGETS: &[KnownTarget] = &[
     KnownTarget {
         file_name: "generator_channel_test.chz",
         row: "W15-6",
-        reason: "a generator resumed from `for v in ch:` inside a spawned task can hang at CHEZZI_THREADS=0",
+        reason: "a generator resumed from `for v in ch` inside a spawned task can hang at CHEZZI_THREADS=0",
     },
     KnownTarget {
         file_name: "cancel_test.chz",

@@ -175,7 +175,7 @@ const ELSE_GUARD_PLACE: &str =
 const IF_BRANCH: &str = "a one-line `if`/`else` takes an expression in each branch; write a statement branch in a block: `if c { … } else { … }`";
 const IF_VALUE_BLOCK: &str = "an `if` that gives a value takes one expression in each branch: `if c: a else: b`; an `if` with blocks is a statement and starts its line";
 const ELIF_LINE: &str = "a `:` body of an `elif` ends its line; write the next `elif` or `else` on its own line, or use blocks: `elif c { … } else { … }`";
-/// A `:` at the end of a line, where older Chezzi opened an indented block.
+/// A `:` at the end of a line, where older Chezzi opened a block.
 const COLON_BLOCK: &str = "a block is written `{ … }`, not `:` and an indented body";
 const COLON_STATEMENT: &str =
     "a statement needs a block: write `{ … }`; a `:` takes one expression, the value";
@@ -288,7 +288,7 @@ struct Parser {
     /// A hole has been parsed on this parser. A depth error after that says so: a hole spends the
     /// same budget as the code around it, and a bare "too deeply" would not tell the user why.
     hole_parsed: bool,
-    /// How many `@quote:` bodies enclose the current position. A `$` hole is legal only when this
+    /// How many `@quote` bodies enclose the current position. A `$` hole is legal only when this
     /// is non-zero; a nested quote is rejected in M1.
     quote_depth: usize,
     /// The chars the tokens' `start` / `end` index. `None` for [`parse`], which gets tokens only.

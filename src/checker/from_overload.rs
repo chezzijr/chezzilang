@@ -25,7 +25,7 @@ impl OverloadSlot {
         }
     }
 
-    /// The type a payload hint (the operand of `?`, `??` or `else:`, which names a carrier's
+    /// The type a payload hint (the operand of `?`, `??` or `else`, which names a carrier's
     /// `T`) reads at this slot: a target's carrier payload, the `int` of `-> int?` as of
     /// `-> int!` (whose [`Self::key`] is that same `int`). `None` for a source or a plain target.
     fn payload_key(self, sig: &FnSig) -> Option<&Ty> {
@@ -934,7 +934,7 @@ impl Checker {
 
     /// The target an annotation `hint` names for a call of the target-keyed `set`, and whether
     /// it is read as a payload ([`Self::fitting_overloads`]): a payload hint (the call is the
-    /// operand of `?`, `??` or `else:`) when an overload's carrier payload is it (`k: int =
+    /// operand of `?`, `??` or `else`) when an overload's carrier payload is it (`k: int =
     /// r.into() ?? 7` picks `into(self) -> int?`); else the hint itself when an overload returns
     /// it, else a carrier hint's payload (`n: int! = k.try_into()` picks `try_into(self) -> int!`;
     /// a plain `int` does not wrap into `int!`), else the hint, for the misfit message. `None` with no

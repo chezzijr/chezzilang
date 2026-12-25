@@ -488,7 +488,7 @@ impl Parser {
         }
     }
 
-    /// Expect a string literal (used for the library name in an `extern "lib":` header). A raw
+    /// Expect a string literal (used for the library name in an `extern "lib"` header). A raw
     /// string (`r"lib"`) is an ordinary `str` literal and is accepted here too.
     pub(super) fn expect_str(&mut self) -> PResult<String> {
         match self.peek() {

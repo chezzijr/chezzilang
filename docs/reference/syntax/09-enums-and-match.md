@@ -16,11 +16,11 @@ fn area(s: Shape) -> float {
 }
 ```
 
-An enum body takes one variant per line: `enum E:` then `A B` is a parse error naming the token after
+An enum body takes one variant per line: `enum E` then `A B` is a parse error naming the token after
 the variant (as Rust's `enum E { A B }`).
 
 An enum takes a protocol list after its name and type parameters, as a struct does (§7):
-`enum Col(Stringable):`, `enum Tree[T](Shape):`. The declaration must write every method of each listed
+`enum Col(Stringable)`, `enum Tree[T](Shape)`. The declaration must write every method of each listed
 protocol with the protocol's signature and satisfy each of the protocol's parents.
 
 **Generic enums** take type parameters like generic structs; a payload may use them, and the enum's
@@ -50,8 +50,8 @@ args a payload cannot bind (a nullary variant: `Box[int].Empty`) and drives a ge
 
 **Enum methods** are `fn name(self, …)` blocks after all variants. `self` is the whole enum value
 (a body usually does `match self`). A generic enum's methods may use its type parameters
-(`fn get(self) -> T`). An enum satisfies a protocol only by listing it (`enum Col(Stringable):`,
-`enum E(Eq):`); its methods then become the hooks. `str`/`eq` are free with nothing listed (default
+(`fn get(self) -> T`). An enum satisfies a protocol only by listing it (`enum Col(Stringable)`,
+`enum E(Eq)`); its methods then become the hooks. `str`/`eq` are free with nothing listed (default
 display, structural `==`). It can write `str`, `hash` with `eq`, and
 `add`/`sub`/`mul`/`div`/`mod`/`neg`/`compare` for the operator protocols, pass into
 bound generics (`fn twice[T: Add](x: T)`) and overload operators (`a + b`, `a / b`, `-a`, `a < b`), as
@@ -84,7 +84,7 @@ print(Light.Red.next().cost())      # 2
 ```
 
 **Variants are qualified** as `Enum.Variant` everywhere: as a value (`Shape.Point`), a constructor
-(`Shape.Circle(2)`) and a `match` arm (`Shape.Circle(r):`). A bare user-variant name is a compile error
+(`Shape.Circle(2)`) and a `match` arm (`Shape.Circle(r): …`). A bare user-variant name is a compile error
 that names the enum (unless imported, §12 "Variant import"). Two enums may share a variant name
 (`Color.Red`, `Light.Red`). A local or parameter named like the enum wins over it. The built-in
 `?x`/`!e`/`None` stay bare.
@@ -193,8 +193,8 @@ match p {
 }
 ```
 
-- A bare non-variant name is a whole-value catch-all on any scrutinee: `match (1, 2): (0, y): ..;
-  rest: print(rest)` prints `(1, 2)`. A guarded one (`x if c:`) closes nothing. A bare variant name
+- A bare non-variant name is a whole-value catch-all on any scrutinee: a `match (1, 2)` with the arms
+  `(0, y): …` and `rest: print(rest)` prints `(1, 2)`. A guarded one (`x if c:`) closes nothing. A bare variant name
   (`None`, an unqualified user variant) is never a binding.
 - Write the constructor bare (`Point(x, y)`, for a local or `from`-imported struct) or qualified
   (`geo.Point(x, y)`, needed after a whole-module `import geo`).
@@ -325,41 +325,31 @@ if n > 0: print("pos") else: print("neg")
 if s >= 90: print("A") elif s >= 80: print("B") else: print("F")
 ```
 
-**A block expression is legal where a whole value starts.** A block expression is a multi-line `match`
-used as a value, or `recover:` with an indented block.
+**A block expression is legal where a whole value starts.** A block expression is a `match` used as a
+value, or `recover { … }`.
 
-- Legal: the right side of `:=` and `=` (typed let and destructuring too), a `return` or `yield`
-  value, a lambda body, an inline fn body (`fn g() -> int: match n:` + arms), a field or parameter
-  default, a statement at the start of a line, a match-expression arm value (a nested `match`).
+- Legal: after every `:` that takes one expression (`if c: match n { … }`, an inline fn body, a lambda
+  body, a `match` or `wait` arm), the right side of `:=` and `=` (typed let and destructuring too), a
+  `return` or `yield` value, a field or parameter default, and a statement at the start of a line.
 - Elsewhere it is an error that names the fix: a call argument, a list/tuple/map element, `(E)`, an
-  interpolation hole, the body of an inline `if c: E`, an operand (`1 + match n:`, `-match n:`,
-  `x ?? match n:`), a branch of the one-line `if … else`, an `assert` or `defer` operand, a compound
-  assignment value (`x += match n:`). Bind it first: `v := match n: …`.
-- The one-line forms have no such limit: `if a: b else: c`, the inline `recover: expr`, a lambda, a
+  interpolation hole, an operand (`1 + match n { … }`, `-match n { … }`, `x ?? match n { … }`), a branch
+  of the one-line `if … else`, an `assert` operand, a compound assignment value
+  (`x += match n { … }`). Bind it first: `v := match n { … }`.
+- The one-line forms have no such limit: `if a: b else: c`, `recover: expr`, a lambda, a
   `match` arm that is an expression.
 
-Inside brackets a block expression is legal where a value starts: a parameter default
-(`fn f(x: int = match n:` + arms + `)`) or a lambda body in a call (`f(fn(x): match x:` + arms + `)`).
-The block ends at a closing bracket of its level, at end of file, or at a line indented no deeper than
-its opening line; a `,` does not end it. A map literal that breaks after `:` stays one line
-(`{"a":` + newline + `1}`).
+A block expression ends at its `}`, and the statement ends with it.
 
-A block expression ends at its dedent; the next line is a new statement or arm, whatever its first
-token (`(c.bump())`, `[1, 2]`, `-1`, `?g()`, or an arm `?_: v`, `(x, _): v`, `-1: v` after a nested
-`match`).
-
-- A line that starts with a binary operator, `.`, `?.`, `,` or an assignment operator there is a
-  parse error.
-- Only an `else` guard may follow a block-valued binding (`x := match n:` + arms, then `else:`).
+- Only an `else` guard may follow a block-valued binding (`x := match n { … } else e { … }`), on the
+  line of the `}` or on the next one.
 - Each match-expression arm ends its line (`1: 10 _: 20` on one line is an error).
-- After a block inside an inline body (`if c: x := match n:` + arms) a dedented `else` belongs to the
-  header (`if`, `elif`, a `wait` arm); after a `for`, `while` or match-arm header it is an error.
+- An `else` on the next line never belongs to a body after a `:`. It belongs to the header before it
+  (`if`, `elif`, a `wait` arm); after a `for`, `while` or match-arm header it is an error.
 
 **The one-line `if … else` statement is the if-expression**, its value discarded. Each branch is an
-expression. A statement branch (`if c: return 1 else: return 2`, `if c: x = 1 else: x = 2`,
-`if c: break else: continue`, `if c: return else: f()`) is a parse error:
-``a one-line `if`/`else` takes an expression in each branch; write a statement branch, or an `else:` guard, on its own indented line``.
-Use indented blocks for those. `if c: a()` followed by `else:` or `elif` on the next line is the
+expression. A statement branch (`if c: return 1 else: return 2`, `if c: x = 1 else: x = 2`) is a
+parse error; write `if c { return 1 } else { return 2 }`. An `if` with blocks gives no value:
+`x := if c { 1 } else { 2 }` is an error. `if c: a()` followed by `else` or `elif` on the next line is the
 statement `if`.
 
 Because the value is discarded, **the statement form's branches may differ in type**:
@@ -382,5 +372,4 @@ x.to_float())` (the same for `match`).
   `f(1, if n > 0: ?n else: None)`.
 - An unannotated if/match expression never rewrites an error type: two `int!str` branches give
   `int!str`, and `x := if c: ?1 else: ?2` is `int?`. An annotation (`x: int!DbErr = …`) types every branch.
-- Statement forms (`match s:` / `if c:` with indented blocks) are unchanged. Loops and multiline
-  function bodies are statement sequences; only an inline-expr body (`fn a(): <expr>`, §5) returns implicitly.
+- A block is a statement sequence with no value; only an expression body (`fn a(): <expr>`, §5) returns implicitly.

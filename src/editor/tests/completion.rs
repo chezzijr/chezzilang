@@ -879,6 +879,74 @@ fn completion_below_an_unfinished_line() {
             "{src:?}: {labels:?}"
         );
     }
+    // A bracket that is missing or one too many: the indentation says where the block ends, and the
+    // declarations on both sides of the cursor stay.
+    let tail = "struct Later {\n    y: int\n}\n";
+    let cases: [(&str, &[&str]); 12] = [
+        // No `}` for a block above, around and at the end.
+        (
+            "fn f(aa: int) {\n    if aa > 1 {\n        q := 1\n    dd := 2\n    |\n}\n",
+            &["aa", "dd", "Later"],
+        ),
+        (
+            "fn f(aa: int) {\n    dd := 1\n    |\n",
+            &["aa", "dd", "Later"],
+        ),
+        (
+            "fn f(aa: int) {\n    match aa {\n        1: |\n}\n",
+            &["aa", "Later"],
+        ),
+        (
+            "struct Q {\n    ww: int\nfn f(q: Q) {\n    |\n}\n",
+            &["q", "Q", "Later"],
+        ),
+        (
+            "fn g() {\n    a := 1 # no } here\nfn f(aa: int) {\n    |\n}\n",
+            &["aa", "g", "Later"],
+        ),
+        (
+            "fn f(aa: int) {\n    for q in 0..2 {\n        |\n}\n",
+            &["aa", "q", "Later"],
+        ),
+        // One `}` too many.
+        (
+            "fn g() {\n}\n}\nfn f(aa: int) {\n    |\n}\n",
+            &["aa", "g", "Later"],
+        ),
+        (
+            "fn f(aa: int) {\n    if aa > 1 {\n    }\n    }\n    |\n}\n",
+            &["aa", "Later"],
+        ),
+        // A header that lost its `{`.
+        (
+            "fn f(aa: int) {\n    if aa > 1\n        q := 1\n    }\n    |\n}\n",
+            &["aa", "Later"],
+        ),
+        (
+            "fn g(bb: int)\n    q := 1\n}\nfn f(aa: int) {\n    |\n}\n",
+            &["aa", "g", "Later"],
+        ),
+        // An `else` chain.
+        (
+            "fn f(aa: int) {\n    if aa > 1 {\n        q := 1\n    } elif aa > {\n        q := 2\n    } else {\n        zz := 3\n        |\n    }\n}\n",
+            &["aa", "zz", "Later"],
+        ),
+        (
+            "fn f(aa: int) {\n    if aa > 1 {\n        q := 1\n    } else {\n        zz := 3\n    dd := 1\n    |\n}\n",
+            &["aa", "dd", "Later"],
+        ),
+    ];
+    for (src, want) in cases {
+        let at = src.find('|').unwrap();
+        let row = src[..at].matches('\n').count() as u32;
+        let ch = (at - src[..at].rfind('\n').unwrap() - 1) as u32;
+        let items = comp_all(&format!("{}{tail}", src.replace('|', "")), row, ch);
+        let labels = comp_labels(&items);
+        assert!(
+            want.iter().all(|w| labels.contains(w)),
+            "{src:?}: {labels:?}"
+        );
+    }
     // The name an unfinished `:=` binds stays known; prose after it still offers nothing.
     let src = "fn f() {\n    total := 1 +\n    c := 2\n    tot\n}\n";
     assert!(comp_labels(&comp_all(src, 3, 7)).contains(&"total"));

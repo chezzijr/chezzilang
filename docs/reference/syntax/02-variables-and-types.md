@@ -127,8 +127,8 @@ These never warn:
 - a **parameter** (Go does not warn either)
 - `x += e`: a compound assign reads `x`. A plain `x = e` is a write only, and only `:=`/`let`/`for`
   make `x` a candidate
-- a `match` / `wait:` arm binding, or a comprehension `for` variable
-- a name read only inside a closure, `defer:`, `spawn:`/`parallel:` body, a nested `fn`, or an
+- a `match` / `wait` arm binding, or a comprehension `for` variable
+- a name read only inside a closure, `defer`, `spawn`/`parallel` body, a nested `fn`, or an
   interpolated fragment (`"{x}"`, `"{s:<{w}}"`): all are reads. The one exception: a call inside a
   nested `fn`'s own body is not a read of its name, so `fn lone(n: int) -> int: return lone(n)`
   that nothing else calls warns `function 'lone' is never used`
@@ -161,7 +161,7 @@ fn f() {
 | whole-module or variant import | ✗ already imported | ✗ already imported |
 | builtin (`ord`, `str`) | ✓ shadows | ✓ shadows |
 
-A binding inside a fn or block body (a param, a `:=`, a nested `fn`, a top-level `if:` body) shadows
+A binding inside a fn or block body (a param, a `:=`, a nested `fn`, a top-level `if` body) shadows
 every row. Where Go and Rust split, Chezzi follows Rust. `tests/redeclaration_grid.rs` runs every cell.
 
 #### A binder is not readable in its own value
@@ -224,7 +224,7 @@ A separately declared fn may read a later global; a read before that global's le
     `ord := fn..`) is an ordinary global: a body sees it in both orders, and a call before the let
     runs faults as for any other global.
 - **A fn-local (or block-local) re-declare is a fresh binding**: it may change type, and a closure made
-  earlier keeps the old one (Rust's `let` shadowing). A top-level `if:`/`for:`/`while:` body is an
+  earlier keeps the old one (Rust's `let` shadowing). A top-level `if`/`for`/`while` body is an
   inner scope too.
 - **A module global's first declaration must be complete on its own line; a local's may stay open
   until its scope ends**: at module level `x := []`, `y := {}` and `z := None` are each an error
@@ -253,7 +253,7 @@ A separately declared fn may read a later global; a read before that global's le
 
 ### Closure capture — uniformly by reference
 
-A closure (and a `spawn:` / `parallel:` / `defer:` block) shares the *closest binding* of each
+A closure (and a `spawn` / `parallel` / `defer` block) shares the *closest binding* of each
 captured name: reads see later writes, and a write through the capture is visible in the defining
 scope and in sibling closures. A plain local and a global behave the same.
 
@@ -267,7 +267,7 @@ A closure captures only the names its body references (its free variables).
 1. **Capture is by reference.** A captured **loop variable** rebinds into a fresh cell each iteration
    (Go ≥1.22), so `for i in [0,1,2]: fns.push(fn() -> int: i)` gives closures that return `0`, `1`,
    `2`. A variable declared outside the loop stays one shared cell.
-2. **A task shares the binding too (M3.4, the Go rule).** Across `spawn` / `parallel:` (a real OS
+2. **A task shares the binding too (M3.4, the Go rule).** Across `spawn` / `parallel` (a real OS
    thread) a captured local is the parent's own cell, so a write inside the task lands:
    `x := 0; parallel: spawn: x = x + 1; print(x)` prints `1`, as Go does. Two tasks that write one
    binding without a join, a `Channel` or a box between them race (the program's bug). For mutation
@@ -279,9 +279,9 @@ A closure captures only the names its body references (its free variables).
 
 - a **method call** (an expression): `bump := fn(): xs.push(2)`
 - a **block-bodied closure** (a statement body, requiring `-> T`):
-  `bump := fn() -> None:` then `n = n + 1` on an indented line
-- a **`defer:` / `spawn:` block** (a statement body): `defer: n = n + 1`
-- a **nested `fn` declaration** (below): `fn bump(): n = n + 1`
+  `bump := fn() -> None { n = n + 1 }`
+- a **`defer` / `spawn` block** (a statement body): `defer { n = n + 1 }`
+- a **nested `fn` declaration** (below): `fn bump() { n = n + 1 }`
 
 To freeze a value, capture a fresh copy: `snap := x`, then capture `snap`.
 Runnable demo: [`examples/closure_capture_scopes.chz`](../../../examples/closure_capture_scopes.chz).
@@ -296,7 +296,7 @@ with a name and a statement body.
   check-time arity error).
 - **Recursion.** A nested fn may call itself (`fn fact(n: int) -> int: … fact(n - 1)`).
 - **By-reference capture,** as for any closure. Its statement body can reassign a captured local
-  (`fn bump(): x = x + 1`). Across `spawn` / `parallel:` the task shares it (rule 2 above, M3.4).
+  (`fn bump(): x = x + 1`). Across `spawn` / `parallel` the task shares it (rule 2 above, M3.4).
 
   A builtin slice is a new value, not a place. `grid[0..2]` builds a new list, so a mutating call or a
   store on it changes a dropped copy, in a spawned function as anywhere; the checker warns:

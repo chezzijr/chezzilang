@@ -25,7 +25,7 @@ impl Vm {
     }
 
     /// What a receive gives, `T!RecvError`: `Some(v)` → `?v`, `None` (closed and drained) →
-    /// `!RecvError` (the prelude struct). Both `recv` and a `wait:` recv arm build it here.
+    /// `!RecvError` (the prelude struct). Both `recv` and a `wait` recv arm build it here.
     pub(super) fn recv_result(&mut self, got: Option<Value>) -> Value {
         match got {
             Some(v) => self.alloc_enum("Result", "Ok", &[v]),
@@ -119,7 +119,7 @@ impl Vm {
                 })
             }
             // `close()` marks the channel closed (idempotent) and wakes every parked / demoted
-            // receiver so each re-runs and observes the close: a `for v in ch:` ends, a bare `recv`
+            // receiver so each re-runs and observes the close: a `for v in ch` ends, a bare `recv`
             // gives `!RecvError`. Mirrors `send`'s wake fan-out but delivers no value.
             ChannelMethod::Close => {
                 self.arity_err("close", args, 0, span)?;
@@ -337,7 +337,7 @@ impl Vm {
     }
 
     /// The ONE entry for a `recv` that may run inside a native re-entry (TICKET-136, W14-16): the
-    /// `recv` method and `for v in ch:`. A native re-entry — a callback, a `defer`, a generator
+    /// `recv` method and `for v in ch`. A native re-entry — a callback, a `defer`, a generator
     /// resume — has a host-stack loop frame that cannot be snapshot-parked, so an M:N fiber DEMOTES
     /// (block in place, spin a replacement worker) instead of faulting. A `timer(ms)` channel is
     /// excluded: it has no sibling sender, and [`Vm::chan_recv_step`] synthesises its value at any
@@ -374,7 +374,7 @@ impl Vm {
     /// in-callback demote path, which [`Vm::recv_step_or_demote`] takes first). Pops a value if one is waiting,
     /// signals `ClosedEmpty` on a closed-and-drained channel, or parks the running fiber (re-rooting
     /// the receiver + rewinding `ip` so the calling op re-runs on resume, setting `suspend`). Shared
-    /// by `recv` (`CallMethod`) and the `ChanRecvOrClosed` op (`for v in ch:`).
+    /// by `recv` (`CallMethod`) and the `ChanRecvOrClosed` op (`for v in ch`).
     pub(super) fn chan_recv_step(
         &mut self,
         h: GcRef,

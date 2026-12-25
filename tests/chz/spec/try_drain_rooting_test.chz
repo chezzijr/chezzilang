@@ -1,6 +1,6 @@
 # tests/chz/spec/try_drain_rooting_test.chz — a value an escape carries stays rooted across its drains.
 #
-# A `?` or a `return` that leaves a `parallel:` or a `recover:` runs drains before it delivers its
+# A `?` or a `return` that leaves a `parallel` or a `recover` runs drains before it delivers its
 # value: the escaped body's defers, the cancel + wait of the escaped nursery, the recover block's
 # defers. Each drain can collect the run's one heap (a defer runs code; a wait detaches this
 # thread, and another thread collects). The carried value must be a root during each drain.
@@ -29,7 +29,7 @@ fn err_text(r: int!str) -> str {
     }
 }
 
-# A `?` error out of a `parallel:`, caught by `recover:`: the nursery cancel + wait (do_try).
+# A `?` error out of a `parallel`, caught by `recover`: the nursery cancel + wait (do_try).
 test fn a_caught_err_survives_the_escaped_nursery_wait() {
     r := recover {
         parallel {
@@ -46,7 +46,7 @@ test fn a_caught_err_survives_the_escaped_nursery_wait() {
     }
 }
 
-# A `?` success inside a `parallel:`: the unwrapped payload, no drain.
+# A `?` success inside a `parallel`: the unwrapped payload, no drain.
 test fn an_ok_unwraps_inside_a_parallel_body() {
     got := 0
     r := recover {
@@ -64,7 +64,7 @@ test fn an_ok_unwraps_inside_a_parallel_body() {
     }
 }
 
-# A `?` error out of a `parallel:` with a body defer: the body defer drain, then the wait.
+# A `?` error out of a `parallel` with a body defer: the body defer drain, then the wait.
 test fn a_caught_err_survives_the_escaped_body_defers() {
     r := recover {
         parallel {
@@ -127,7 +127,7 @@ fn propagate() -> int!str {
     return ?0
 }
 
-# A function-scoped `?` out of a `parallel:`: the frame return path (do_return).
+# A function-scoped `?` out of a `parallel`: the frame return path (do_return).
 test fn a_propagated_err_survives_the_return_drains() {
     assert err_text(propagate()) == "q boom"
 }
@@ -144,7 +144,7 @@ fn give_list() -> List[int] {
     return []
 }
 
-# `return` of a heap value out of a `parallel:`, with defers: the frame return path.
+# `return` of a heap value out of a `parallel`, with defers: the frame return path.
 test fn a_returned_list_survives_the_return_drains() {
     assert give_list() == [1, 2]
 }

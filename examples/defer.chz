@@ -1,6 +1,6 @@
 # `defer` — block-scoped cleanup that runs when the enclosing lexical block exits, LIFO, on every
 # exit path: fall-through, `break`/`continue`, normal return, `?` short-circuit, and panic. Every
-# indented block is a scope (function body, loop body, `if`/branch, `recover:`, `match` arm, and the
+# block is a scope (function body, loop body, `if`/branch, `recover`, `match` arm, and the
 # module top level). The receiver + arguments are evaluated at the `defer` statement; only the call
 # is delayed. (`std.os.exit` is a hard halt and skips defers.)
 
@@ -67,8 +67,8 @@ fn block_scope() {
     log("loop exited")
 }
 
-# --- `defer:` block form: a multi-statement cleanup body. Runs top-to-bottom at scope exit, but is
-#     LIFO *as a unit* relative to other `defer`s. A `defer:` block runs in the same task and shares
+# --- `defer` block form: a multi-statement cleanup body. Runs top-to-bottom at scope exit, but is
+#     LIFO *as a unit* relative to other `defer`s. A `defer` block runs in the same task and shares
 #     the enclosing binding by reference, so it sees the LATEST value of a captured local (unlike the
 #     `defer f(x)` CALL form, which evaluates its args eagerly at the defer point). ---
 fn block_form() {
@@ -86,7 +86,7 @@ fn block_form() {
     log("block_form body, x now {x}")
 }
 
-# --- a `defer:` block runs on the `?` short-circuit path too (block-scoped, all exit paths) ---
+# --- a `defer` block runs on the `?` short-circuit path too (block-scoped, all exit paths) ---
 fn block_q(ok: bool) -> int! {
     defer {
         log("block_q cleanup 1")
@@ -98,7 +98,7 @@ fn block_q(ok: bool) -> int! {
     return ?1
 }
 
-# --- defers run as a panic unwinds, before a `recover:` boundary regains control ---
+# --- defers run as a panic unwinds, before a `recover` boundary regains control ---
 fn faults() {
     defer log("faults cleanup")
     xs := [10, 20]

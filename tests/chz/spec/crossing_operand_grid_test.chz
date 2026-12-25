@@ -10,7 +10,7 @@
 # `crossing_generator_route_test.chz` (TICKET-190).
 #
 # Each row sends "ok <len>" when the task's push succeeded, or "fault" when it faulted. M3.4: a
-# spawn, a `spawn:` capture and an Executor job hold the parent's values by handle, so no row faults
+# spawn, a `spawn` capture and an Executor job hold the parent's values by handle, so no row faults
 # and the parent sees the push (Go `m34go/policy/main.go`, go1.27.0: every named row `ok 2 [1 3]`,
 # `r28_receiver_named ok 2 2`, `r29b_ctor_holding_named ok 2 [1 2]`, `r30_receiver_call_result ok 2`).
 

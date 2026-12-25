@@ -20,7 +20,7 @@ fn main() {
 - [`docs/README.md`](docs/README.md): index of every doc
 - [Syntax reference](docs/reference/syntax/01-lexical-and-literals.md): every construct, by example
 - [Standard library](docs/README.md#reference-for-people-who-write-chezzi): generated from `std/**/*.chz` by `chezzi docs std` / `chezzi docs std.<module>`
-- [Concurrency](docs/reference/concurrency/01-model.md): `spawn`, `parallel:`, channels
+- [Concurrency](docs/reference/concurrency/01-model.md): `spawn`, `parallel`, channels
 - [Lessons](docs/contributing/lessons.md): engineering rules; read them before you contribute
 
 `chezzi docs` prints the full reference.
@@ -32,7 +32,7 @@ fn main() {
   multicore (M:N) scheduler; size the worker pool with `--threads=N` / `CHEZZI_THREADS` (`0` = all
   cores).
 - **Types:** static with local inference — explicit function signatures, inferred locals (`x := 5`).
-- **Syntax:** indentation blocks (Python-feel).
+- **Syntax:** `{ }` blocks of statements, `:` for one expression; Python-feel elsewhere.
 - **Errors:** `T!E`/`T?` + `?` — errors as values, no hidden control flow.
 
 ## Build

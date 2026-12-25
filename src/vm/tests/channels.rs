@@ -164,7 +164,7 @@ fn bounded_channel_fanout_golden() {
     assert_eq!(out, "0\n1\n2\n3\n4\n");
 }
 
-// ===== §6d `wait:` SEND-arms (Go-`select` symmetry) =====
+// ===== §6d `wait` SEND-arms (Go-`select` symmetry) =====
 
 /// Stress the send-arm park + receiver-wake (the delicate M:N scheduler change): a bounded cap-1
 /// send-arm producer that parks on every full slot, drained by a single consumer, run many trials on
@@ -339,7 +339,7 @@ fn bounded_channel_try_send_atomic_no_overfill() {
     assert_eq!(run_capture(src).expect("M:N run"), "0\n");
 }
 
-/// Bug 2 — a full bounded `send` issued on the INLINE outermost-`parallel:` builder VM (`self.mn ==
+/// Bug 2 — a full bounded `send` issued on the INLINE outermost-`parallel` builder VM (`self.mn ==
 /// None`, sched held only by the builder) has NO worker loop to drive `send_suspend` →
 /// `Disp::SendPark`, so it must NOT snapshot-park: parking there leaks `send_suspend` set forever
 /// (`paused()` stays true → the main VM silently halts / hangs). It must FAULT with the shared
@@ -425,7 +425,7 @@ fn pmap_limited_matches_pmap() {
 /// threads. The thread count replaced a wall-time test of `nested_closed`
 /// (`nested_nursery_in_spawned_task_uses_all_workers`), which failed 1 run in 10 under CPU load.
 ///
-/// TICKET-230 — every shape, plus two pools, a pool beside a `parallel:`, a pool
+/// TICKET-230 — every shape, plus two pools, a pool beside a `parallel`, a pool
 /// beside a busy main and a body that blocks once then burns (W15-9), at T {1, 2, 4, 8}: the run's
 /// peak runner permit holders is at least 1 (main holds one from `Vm::run`) and at most T. The
 /// thread assertion above stays on the first 8 shapes at T >= 2.
@@ -676,7 +676,7 @@ fn nursery_rounds_reuse_their_runner_threads() {
     );
 }
 
-/// TICKET-211 — a `parallel:` body that waits leaves its worker to its tasks, so they run on every
+/// TICKET-211 — a `parallel` body that waits leaves its worker to its tasks, so they run on every
 /// worker while it waits: one cell per wait kind the body can reach. At 2 workers the run's peak
 /// runner threads must reach 2.
 #[test]
@@ -995,7 +995,7 @@ fn swap_task_round_trips_output_and_owns_side_state() {
     );
 }
 
-/// Per-connection spawn: a fiber running an eager `parallel:` body can PARK (its acceptor blocks
+/// Per-connection spawn: a fiber running an eager `parallel` body can PARK (its acceptor blocks
 /// on `accept`) between `EnterNursery` and `JoinNursery`, so the open eager scope — the live
 /// inner sched + its monotonic spawn index — MUST travel with the fiber across `swap_ctx`, just
 /// like its nursery depth. Otherwise the scope leaks onto whatever fiber the shell schedules next.

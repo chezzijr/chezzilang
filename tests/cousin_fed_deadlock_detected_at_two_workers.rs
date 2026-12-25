@@ -4,7 +4,7 @@
 //! T=1 once TICKET-103 landed): `inner err`, `F got 2`, `done`, rc=0. Measured on this branch at
 //! `af156f81`-equivalent: T=1 now passes (TICKET-103), but T=2/4 hang with NO output at all
 //! (rc=124), because the inner nursery's genuine deadlock on `never.recv()` is never faulted.
-//! TICKET-135 (D1): the verdict is now FATAL through `recover:`, so the expected outcome is a
+//! TICKET-135 (D1): the verdict is now FATAL through `recover`, so the expected outcome is a
 //! `deadlock` abort at rc!=0 within the deadline, with no `inner err` / `F got 2` / `done`.
 //!
 //! Spawns and polls rather than calling `output()`: a hung child never closes its pipes, so
@@ -116,7 +116,7 @@ fn cousin_fed_recovered_deadlock_is_fatal_not_a_hang_at_two_and_four_workers() {
             !stdout.contains("inner err")
                 && !stdout.contains("F got 2")
                 && !stdout.contains("done"),
-            "CHEZZI_THREADS={threads}: `recover:` must not catch the verdict, got stdout: \
+            "CHEZZI_THREADS={threads}: `recover` must not catch the verdict, got stdout: \
              {stdout} stderr: {stderr}"
         );
 

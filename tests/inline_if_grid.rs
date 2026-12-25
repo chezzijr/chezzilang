@@ -1,6 +1,6 @@
 //! TICKET-242: the one-line `if … else` statement is the if-expression with its value discarded,
 //! and the inline `recover: <expr>` is an ordinary expression (TICKET-260 lifted the TICKET-242 position limits). Form {calls,
-//! `elif`, nested, literals, assignment, `return`, guards, `recover:`, block-expression bodies} x
+//! `elif`, nested, literals, assignment, `return`, guards, `recover`, block-expression bodies} x
 //! position {top level, fn body, loop body, inline fn body, inline loop body, statement `match`
 //! arm, match-expression arm, parentheses, call argument}. One generated program per cell, run
 //! through the built `chezzi` binary; every accept cell RUNS.
@@ -294,8 +294,8 @@ fn form_by_position_grid() {
     }
 
     // The three block-expression bodies need layout, so they exist in the three indented-capable
-    // positions only: top level, fn body, loop body. A dedented `elif` / `else:` is not on the
-    // `if` line. After the block a dedented `else:` is the `if`'s own, never a guard on `y`
+    // positions only: top level, fn body, loop body. An `elif` / `else` on the next line is not on the
+    // `if` line. After the block an `else` on the next line is the `if`'s own, never a guard on `y`
     // (TICKET-249), so it runs exactly when the condition is false.
     let arms = "    1: 10\n    _: 20";
     let opt_arms = "    1: g()\n    _: g()";
@@ -441,7 +441,7 @@ fn recover_inline_grid() {
 /// Whose `else` is it: the `if` line, a nested block on it, a later line, a bare `return`.
 #[test]
 fn else_owner_grid() {
-    // each body is the statement inside `fn h():`, followed by `print("after")`
+    // each body is the statement inside `fn h()`, followed by `print("after")`
     let in_h: &[(&str, &'static str)] = &[
         (
             "if f {\n    print(0)\n} elif t: print(1) else: print(2)",
@@ -463,7 +463,7 @@ fn else_owner_grid() {
             "if f: print(1)\nelif f: return else: return",
             "!a statement needs a block",
         ),
-        // the inline `recover:` is an ordinary expression: these parse, and only the unused `y` warns
+        // the inline `recover` is an ordinary expression: these parse, and only the unused `y` warns
         (
             "if t { y := if f: recover: 1 else: 2 }",
             "!unused variable 'y'",
@@ -489,7 +489,7 @@ fn else_owner_grid() {
         ),
         ("if f: return else: print(2)", "!a statement needs a block"),
         ("if f: return else: return", "!a statement needs a block"),
-        // a nested inline block on the `if` line keeps its own `else:` guard
+        // a nested inline block on the `if` line keeps its own `else` guard
         (
             "if true: _ := recover: g() else: panic(\"p\")",
             "!a statement needs a block",
@@ -506,7 +506,7 @@ fn else_owner_grid() {
             "if true { r := recover {\n    g() else: panic(\"p\")\n} }\nelif true {\n    print(1)\n}",
             "=after",
         ),
-        // the `if`'s own `else` after a bracket that holds an if-expression or a `recover:`
+        // the `if`'s own `else` after a bracket that holds an if-expression or a `recover`
         ("if f: print((if f: 1 else: 2)) else: print(3)", "=3\nafter"),
         ("if f: print(if f: 1 else: 2) else: print(3)", "=3\nafter"),
         (

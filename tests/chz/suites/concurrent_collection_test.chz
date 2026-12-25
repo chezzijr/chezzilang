@@ -7,7 +7,7 @@ import std.concurrency.collection
 import Eq, Hashable from std.cmp
 
 # CRUX GUARD — a spawned task must hold the parent's wrapper struct by handle.
-# 1 pre-bind increment + 100 spawned increments on the SAME key under `parallel:` must total exactly
+# 1 pre-bind increment + 100 spawned increments on the SAME key under `parallel` must total exactly
 # 101, observed by the PARENT after the join. If the struct were deep-copied, the parent would see 1.
 # If the RMW raced (get-then-set instead of one write closure), it would be < 101.
 test fn spawned_task_shares_the_wrapper_handle() {

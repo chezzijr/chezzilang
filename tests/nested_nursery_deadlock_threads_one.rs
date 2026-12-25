@@ -65,7 +65,7 @@ fn nested_nursery_deadlock_faults_at_one_worker_like_every_other_count() {
         !status.success(),
         "expected a nonzero exit for an undetected deadlock, got {status} (stderr: {stderr})"
     );
-    // One global check (plan 2026-11-17): main waits at the module's `parallel:` join and `f` at its
+    // One global check (plan 2026-11-17): main waits at the module's `parallel` join and `f` at its
     // own, so every task is asleep; the inner task is listed third, after main and `f` (pre-order;
     // Go twin: fatal, all asleep). The sites of the two joins are not pinned here.
     assert!(
@@ -143,7 +143,7 @@ fn recovered_nested_nursery_deadlock_is_fatal_at_one_worker() {
     }
     assert!(
         status.code() == Some(1) && stderr.contains("deadlock: every task is blocked\n"),
-        "expected a fatal `deadlock` (`recover:` is transparent to it), got {status} (stdout: {stdout}, stderr: {stderr})"
+        "expected a fatal `deadlock` (`recover` is transparent to it), got {status} (stdout: {stdout}, stderr: {stderr})"
     );
     assert!(
         !stdout.contains("still running") && !stdout.contains("Err('deadlock:"),

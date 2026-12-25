@@ -1,4 +1,4 @@
-//! Golden tests: closures and module globals handed to tasks, `parallel:` programs, deadlock and
+//! Golden tests: closures and module globals handed to tasks, `parallel` programs, deadlock and
 //! cancel trips.
 //! Split out of `src/vm/golden_tests.rs`. `super::*` is the parent module.
 
@@ -978,7 +978,7 @@ fn generator_guard_clears_on_every_unwind_path() {
     // unwind of the body frame (`RetAction::Gen`) puts one back — so it can never poison a
     // generator as permanently "running". One case per unwind path.
     // (a) normal exhaustion, (b) an early `break` then a legitimate resume of the SAME generator,
-    // (c) a generator whose body FAULTS inside a `recover:` — after recovery a fresh generator still
+    // (c) a generator whose body FAULTS inside a `recover` — after recovery a fresh generator still
     //     runs to completion (and the faulted one is closed, like a Python generator: `.next()` → None),
     // (d) a generator driving a DIFFERENT generator (distinct GcRefs) — no over-rejection.
     let src = r#"
@@ -1068,7 +1068,7 @@ fn defer_top_level_runs_on_unhandled_error() {
 
 #[test]
 fn exit_is_not_caught_by_recover() {
-    // A hard exit unwinds past a `recover:` boundary — it is NOT converted to an `Err` value.
+    // A hard exit unwinds past a `recover` boundary — it is NOT converted to an `Err` value.
     let src = "import std.os\nfn main() {\n    x := recover {\n        os.exit(7)\n    }\n    print(\"unreachable\")\n}\nmain()";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
@@ -1079,7 +1079,7 @@ fn exit_is_not_caught_by_recover() {
 
 #[test]
 fn exit_in_spawned_child_aborts_siblings() {
-    // B1/B2: `std.os.exit` inside a child is a hard halt for the PROGRAM — the post-`parallel:`
+    // B1/B2: `std.os.exit` inside a child is a hard halt for the PROGRAM — the post-`parallel`
     // statement never runs and the exit code propagates. Whether the sibling `b` prints depends on
     // the schedule: since TICKET-224 a run-wide halt lands at every function entry, and `print` is a
     // call, so `b` is cut before printing when the exit is already published (measured: T=1 100/100
@@ -1103,7 +1103,7 @@ fn exit_in_spawned_child_aborts_siblings() {
 
 /// B3.4: a child `std.os.exit(code)` on the `--parallel` OS-thread pool is a clean hard-halt,
 /// not a fault. Cross-thread: the worker's `pending_exit` propagates up the join to the parent
-/// VM, the exiting child's buffered output is flushed, and the post-`parallel:` statement never
+/// VM, the exiting child's buffered output is flushed, and the post-`parallel` statement never
 /// runs. The `--parallel` counterpart of `exit_in_spawned_child_aborts_siblings`.
 #[test]
 fn parallel_child_os_exit_halts_with_code() {
@@ -1151,7 +1151,7 @@ fn parallel_os_exit_aborts_recv_blocked_sibling() {
     );
 }
 
-/// gaps.md B5 — cross-nursery child→parent wake parity: a `send` from a nested (eager) `parallel:`
+/// gaps.md B5 — cross-nursery child→parent wake parity: a `send` from a nested (eager) `parallel`
 /// nursery must wake a receiver parked in the OUTER nursery. Uncontended 1-send / 1-recv, so a plain
 /// run must match `.expected`. Pre-fix it false-faulted `deadlock` (the right output is
 /// "receiver got 1"). Then 10 more rounds run under a watchdog (repeated on purpose) so a
@@ -1217,7 +1217,7 @@ fn parallel_nested_deadlock_at_channel_parked_owner_faults() {
     );
 }
 
-/// A blocking `for v in ch:` (recv) with no producer and no runnable sibling deadlocks with an
+/// A blocking `for v in ch` (recv) with no producer and no runnable sibling deadlocks with an
 /// ENGINE-AGNOSTIC message — the old text hardcoded "sequential executor", which
 /// is misleading under the default M:N (real-thread) engine.
 #[test]
@@ -1229,7 +1229,7 @@ fn deadlock_fault_message_is_engine_agnostic() {
     assert!(!msg.contains("sequential executor"), "got: {msg}");
 }
 
-/// `recover:` is transparent to the deadlock verdict (TICKET-135, D1): the program aborts with the
+/// `recover` is transparent to the deadlock verdict (TICKET-135, D1): the program aborts with the
 /// engine-agnostic text instead of binding `Err` (a scheduler verdict is fatal, like Go's
 /// `all goroutines are asleep`).
 #[test]
@@ -1335,7 +1335,7 @@ fn parallel_chained_near_miss_no_false_positive() {
     assert!(out.contains("ok"), "the nursery joined: {out:?}");
 }
 
-/// D6 — single-connection loopback over `std.net` on the M:N engine: a `parallel:` runs a server
+/// D6 — single-connection loopback over `std.net` on the M:N engine: a `parallel` runs a server
 /// fiber (`listen`/`accept`/`read`/`write`) and a client fiber (`connect`/`write`/`read`) in one
 /// program. A would-block `accept`/`read` parks on the netpoller and resumes on readiness, so the
 /// round-trip completes without a thread per op. `Listener.addr()` surfaces the OS-assigned port so
@@ -1397,7 +1397,7 @@ main()
     );
 }
 
-/// TICKET-299 (wave 24 F2): the callee-frame `recover:` shape of the owner's repro.
+/// TICKET-299 (wave 24 F2): the callee-frame `recover` shape of the owner's repro.
 const CALLEE_RECOVER_REPRO: &str = r#"
 fn feeder(c: Channel[int]) {
     for i in 0..3 {
@@ -1426,18 +1426,18 @@ const CALLEE_RECOVER_WANT: &str = "got 0\ngot 100\ngot 200\ncallee -> !body boom
 
 #[test]
 fn parallel_body_fault_defers_run_before_join_in_callee_frame() {
-    // TICKET-299 (wave 24 F2). A faulting `parallel:` body drains its `defer`s BEFORE the children
-    // are cancelled and joined, in every frame shape. Same-frame `recover:` already did; a caller's
-    // `recover:` drained the nursery first, so the deferred `recv` deadlocked.
+    // TICKET-299 (wave 24 F2). A faulting `parallel` body drains its `defer`s BEFORE the children
+    // are cancelled and joined, in every frame shape. Same-frame `recover` already did; a caller's
+    // `recover` drained the nursery first, so the deferred `recv` deadlocked.
     assert_golden_out(CALLEE_RECOVER_REPRO, CALLEE_RECOVER_WANT);
 }
 
-/// TICKET-299 (wave 24 F2, owner option B): the exit x `recover:`-placement x worker-count grid of
-/// a two-level `parallel:`. Inner level: body defer `B`, child `C`; outer level: body defer `b`,
+/// TICKET-299 (wave 24 F2, owner option B): the exit x `recover`-placement x worker-count grid of
+/// a two-level `parallel`. Inner level: body defer `B`, child `C`; outer level: body defer `b`,
 /// child `c`; recover-block defer `K`. A child's defer waits on a gate its level's body defer sends
 /// on, so the order is causal: a level that cancels and joins before its body defers deadlocks or
 /// hangs (5 s watchdog per cell), and no cell races. Every cell must print `B C b c`, then `K`,
-/// except `Return` x `SameFrame|Nested`: `return` cannot leave a `recover:` block, so those two
+/// except `Return` x `SameFrame|Nested`: `return` cannot leave a `recover` block, so those two
 /// programs must be type rejects.
 #[derive(Clone, Copy, Debug)]
 enum Exit {
@@ -1485,9 +1485,9 @@ const PLACES: [Place; 6] = [
 ];
 const LEAVE_HEAD: &str = "import std.time\nimport std.json as json\nimport Eq, Hashable from std.cmp\nup: Channel[int] = Channel[int](2)\ng1: Channel[int] = Channel[int](1)\ng2: Channel[int] = Channel[int](1)\nready: Channel[int] = Channel[int](1)\nfn kid(tag: str, gate: Channel[int]) {\n    defer {\n        _ := gate.recv()\n        print(tag)\n    }\n    up.send(1)\n    while true {\n        time.sleep_ms(1)\n    }\n}\nfn bad() -> int!str {\n    return !\"q\"\n}\nfn boom() {\n    panic(\"child boom\")\n}\nfn faulty() {\n    _ := ready.recv()\n    panic(\"sib\")\n}\n";
 const LEAVE_SPIN: &str = "while true {\n    time.sleep_ms(1)\n}";
-/// TICKET-299: a same-frame `recover:` catches a child fault (the owner's cut is
+/// TICKET-299: a same-frame `recover` catches a child fault (the owner's cut is
 /// `Cut::Delivered`) while a level is open. The level leaves first (`B C`), then the recover block's
-/// defer (`K`); after the catch the cut is cleared, so a later `recover:` catches and a later level joins.
+/// defer (`K`); after the catch the cut is cleared, so a later `recover` catches and a later level joins.
 const DELIVERED_CUT: &str = "import std.time\nup: Channel[int] = Channel[int](2)\ng1: Channel[int] = Channel[int](1)\nfn kid(tag: str, gate: Channel[int]) {\n    defer {\n        _ := gate.recv()\n        print(tag)\n    }\n    up.send(1)\n    while true {\n        time.sleep_ms(1)\n    }\n}\nfn boom() {\n    panic(\"child boom\")\n}\nfn noop() {}\nfn main() {\n    r := recover {\n        defer {\n            print(\"K\")\n        }\n        parallel {\n            spawn kid(\"C\", g1)\n            _ := up.recv()\n            defer {\n                print(\"B\")\n                g1.send(1)\n            }\n            spawn boom()\n            while true {\n                time.sleep_ms(1)\n            }\n        }\n    }\n    print(\"first -> {r}\")\n    r2 := recover {\n        panic(\"second\")\n    }\n    print(\"second -> {r2}\")\n    parallel {\n        spawn noop()\n    }\n    print(\"joined\")\n}\nmain()\n";
 const DELIVERED_CUT_WANT: &str = "B\nC\nK\nfirst -> !child boom\nsecond -> !second\njoined\n";
 fn leave_indent(text: &str, n: usize) -> String {
@@ -1621,7 +1621,7 @@ fn parallel_level_leave_order_at_every_exit_and_recover_site() {
         crate::vm::set_worker_count(t);
         for exit in EXITS {
             for place in PLACES {
-                // `return` cannot leave a `recover:` block: the checker rejects these two programs.
+                // `return` cannot leave a `recover` block: the checker rejects these two programs.
                 if let (Exit::Return, Place::SameFrame | Place::Nested) = (exit, place) {
                     let why = leave_check_errors(&leave_program(exit, place));
                     if !(why.contains("'return'") && why.contains("recover block")) {

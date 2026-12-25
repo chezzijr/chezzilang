@@ -83,7 +83,7 @@ fn report_cells(grid: &str, total: usize, failed: &[String]) {
 }
 
 /// TICKET-249 -- the family's grid: block kind x position x first token of the next line. A
-/// block expression ends at its dedent, so the next line is its own statement or arm (Split),
+/// block expression ends at its `}`, so the next line is its own statement or arm (Split),
 /// an `else` guard on the block-valued binding (Guard), or a parse error on that line (Reject).
 /// Each cell asserts where the line lands in the tree, never accept / reject alone. A new first
 /// token or position is a new row of these tables.
@@ -329,7 +329,7 @@ fn block_end_grid() {
     report_cells("block-end", total, &failed);
 }
 
-/// TICKET-249 -- after a block expression in an inline body, a dedented `else` belongs to the
+/// TICKET-249 -- after a block expression in an inline body, an `else` on the next line belongs to the
 /// header that starts the line, never to the inline statement: header x inline statement x
 /// block kind x next line. Each cell asserts the owner in the tree or the error's line.
 #[test]
@@ -365,7 +365,7 @@ fn else_owner_after_block_grid() {
     for &(header, before, prefix, after) in HEADERS {
         for stmt in STMTS {
             for &(head, body) in KINDS {
-                // the bare statement is a block expression only for `recover:`
+                // the bare statement is a block expression only for `recover`
                 if stmt.is_empty() && head != "recover {" {
                     continue;
                 }
@@ -1094,7 +1094,7 @@ fn native_bad_kind_word_is_error() {
 
 #[test]
 fn native_struct_parses_fields_only() {
-    // `native struct Name:` with an indented block of body-less field decls → StmtKind::NativeStruct.
+    // `native struct Name` with a block of body-less field decls → StmtKind::NativeStruct.
     let StmtKind::NativeStruct {
         name,
         type_params,
@@ -1221,7 +1221,7 @@ fn native_struct_field_default_rejected() {
 
 #[test]
 fn native_enum_parses_variants_and_generics() {
-    // Phase 5b — `native enum Name[T]:` with an indented block of body-less variants →
+    // Phase 5b — `native enum Name[T]` with a block of body-less variants →
     // StmtKind::NativeEnum. Mirrors `native_struct_parses_fields_only` but for the enum shape.
     let StmtKind::NativeEnum {
         name,
@@ -1249,7 +1249,7 @@ fn native_enum_parses_variants_and_generics() {
 
 #[test]
 fn native_enum_parses_two_type_params() {
-    // `native enum Result[T, E]:` — two type params, Err carries E.
+    // `native enum Result[T, E]` — two type params, Err carries E.
     let StmtKind::NativeEnum {
         name,
         type_params,

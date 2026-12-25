@@ -1,8 +1,8 @@
 # tests/chz/stdlib/executor_dropped_task_fault_test.chz — TICKET-289.
 #
 # A job's fault appears ONLY in its Task's `t.get()`. A Task the program drops (`ex.submit(fn(_): f())` as an
-# expression statement) keeps its fault there too: `ex.shutdown()` raises nothing, so a `recover:`
-# around it finds `?_`. The fault no longer ends the run and no `recover:` has to catch it.
+# expression statement) keeps its fault there too: `ex.shutdown()` raises nothing, so a `recover`
+# around it finds `?_`. The fault no longer ends the run and no `recover` has to catch it.
 # (The test keeps its first name, a stale reading of the earlier contract.)
 
 import std.concurrency

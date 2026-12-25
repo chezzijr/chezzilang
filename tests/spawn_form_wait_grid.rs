@@ -79,7 +79,7 @@ struct WaitOp {
     arg: &'static str,
     setup: &'static [&'static str],
     call: &'static str,
-    /// The `parallel:` body lines that let the `done` outcome finish.
+    /// The `parallel` body lines that let the `done` outcome finish.
     driver: &'static [&'static str],
     done_stdout: &'static str,
 }
@@ -173,7 +173,7 @@ enum Form {
     Native,
     /// `spawn w(<arg>)`, `w` a Chezzi fn whose body is the call
     Func,
-    /// `spawn:` with the call on the next line
+    /// `spawn` with the call on the next line
     Block,
 }
 

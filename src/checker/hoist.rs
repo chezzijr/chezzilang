@@ -1604,7 +1604,7 @@ impl Checker {
         };
         // A ZERO-field struct has no C counterpart — C has no empty struct (GCC/Clang give it size 1
         // as an extension) and libffi's `prep_cif` errors `Typedef` on an empty element list, which
-        // libffi-rs `unwrap`s into a Rust PANIC (unrecoverable — `recover:` can't catch it). Reject it
+        // libffi-rs `unwrap`s into a Rust PANIC (unrecoverable — `recover` can't catch it). Reject it
         // here, alongside the other marshalling rejects, so the panic path is statically unreachable.
         if fields.is_empty() {
             self.error(

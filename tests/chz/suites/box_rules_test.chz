@@ -19,7 +19,7 @@ fn msg_of[T](r: T!Error, where_: str) -> str {
 }
 
 # ---- rule 3: an AB-BA cycle in ONE task blocks: the one fatal deadlock report ----
-# (plan 2026-11-17) `recover:` cannot catch it, so `tests/cut_release_grid.rs`
+# (plan 2026-11-17) `recover` cannot catch it, so `tests/cut_release_grid.rs`
 # (`a_recovered_reentry_or_lock_cycle_is_fatal`) holds it.
 
 # ---- rule 5: what a closure may do inside the box ----
@@ -129,7 +129,7 @@ fn rw_caller(w: RwShared[int]) {
     }
 }
 
-# The TICKET-245 cells: a `parallel:` nursery inside the closure, called from three tasks.
+# The TICKET-245 cells: a `parallel` nursery inside the closure, called from three tasks.
 test fn a_parallel_nursery_inside_a_box_closure_from_three_tasks() {
     s := Shared(0)
     w := RwShared(0)

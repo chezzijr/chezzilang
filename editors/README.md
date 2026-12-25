@@ -7,7 +7,7 @@ Two layers are single-sourced from the compiler, so language changes flow throug
 | --- | --- | --- |
 | `chezzi-lsp` (LSP server) | Diagnostics + semantic-token highlighting + hover types (`K`) + completion (members, imports, bare names) + go-to-definition (`gd`) + document highlight + signature help + parameter-name inlay hints + find references + rename in any LSP editor (neovim, VSCode, …) | The compiler front-end (lexer / parser / checker). A new keyword in the lexer highlights with **no** extra config. |
 | `vscode/syntaxes/chezzi.tmLanguage.json` (TextMate grammar) | Static syntax highlighting in VSCode (works with no server) | Generated from the lexer's `KEYWORDS` / `PUNCTUATION` tables — **never hand-edit it.** |
-| `nvim/` (Neovim runtime files) | The `.chz` filetype, comments (`gc`), and indentation (after `:` and an open bracket, `else`/`elif`, 4 spaces) | Hand-written; tested by `cargo test --test editor_nvim`. |
+| `nvim/` (Neovim runtime files) | The `.chz` filetype, comments (`gc`), and indentation (one step deeper inside an open bracket, 4 spaces) | Hand-written; tested by `cargo test --test editor_nvim`. |
 
 The LSP is the primary, auto-extending path; the TextMate grammar is a static fallback for VSCode.
 
@@ -115,8 +115,8 @@ does not):
 ```
 
 With them, `gc` comments a selection, and a `#` typed on a new line keeps its indent (Neovim's
-`smartindent` moves it to column 0 in a file whose type it does not know). `=` leaves every line that
-has text as it is, because a guessed indent could change the program.
+`smartindent` moves it to column 0 in a file whose type it does not know). `=` re-indents code by its
+brackets and leaves the text of a multi-line string as it is.
 
 LunarVim comments with the Comment.nvim plugin, which fails with `[Comment.nvim] nil` on Neovim 0.12
 for a filetype that has no treesitter parser. Give it the comment string:

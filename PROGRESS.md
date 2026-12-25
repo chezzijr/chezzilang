@@ -28,7 +28,7 @@ The core language is implemented through M24 and still evolves:
   slots across statements and later uses unify them through the solver until its scope ends;
   module globals and closure parameters still need a written type;
 - exhaustive `match` with guards, closures and higher-order functions; a closure body is one
-  expression or an indented statement block (the block requires `-> T` and has no implicit return);
+  expression or a `{ }` block of statements (the block requires `-> T` and has no implicit return);
 - text helpers as `str` methods and eager list helpers as `List` methods, written in Chezzi in
   `std/prelude.chz`; `std.iter` takes any `Iterable` and its adapters are lazy (2026-12-24, breaking:
   `std.string` holds only `Stringable`; `imap`/`ifilter`/`islice` are `map`/`filter`/`take`);
@@ -38,7 +38,7 @@ The core language is implemented through M24 and still evolves:
   names as members of the importing module (2026-12-24);
 - attribute macros: every `@name` is a macro call (the import is the gate), a declaration-position
   macro returns `std.meta.Attr`, and `std.codec`'s `rename`/`rename_all` set Schema wire names;
-  derives and macro calls work in every user module (2026-12-23), not only in the entry; a `@quote:`
+  derives and macro calls work in every user module (2026-12-23), not only in the entry; a `@quote`
   and a macro argument hold any expression or statement, a local of a quote cannot clash, and a name
   in a quote is the macro module's own, `_` names included, and macro calls nest (2026-12-23);
 - a list or string repeat/pad larger than the memory available to the run (host free memory or a
@@ -57,6 +57,8 @@ The core language is implemented through M24 and still evolves:
   temp files/dirs, `truncate`/`utime`, `Reader.seek`/`tell`, and the full `FileInfo`; `std.process`
   one-shot `stdin`/`env`/`cwd`/`timeout_ms` and a live `Child` handle with streaming pipes; `std.os`
   `cpu_count`/`which`/`getppid`/`uid`/`gid`/`username`/`unsetenv`;
+- `{ }` blocks (2026-12-24, breaking): `{ … }` holds statements, `:` takes one expression, `{}` is the empty body,
+  indentation has no meaning, `pass` is an ordinary name;
 - files and processes for scripts (2026-12-24, breaking): `Path` methods, `**` in `fs.glob`, `fs.copy_dir`,
   a `fs.walk` that skips unreadable directories, `process.call` on the user's terminal, `extra_env`, and
   children that see `os.setenv`;
@@ -93,10 +95,10 @@ The core language is implemented through M24 and still evolves:
 - packages from a local path or a git tag/commit: per-package import aliases, a `chezzi.lock` that
   pins a full commit, `chezzi add`/`fetch`/`vendor`, and a package-shipped `.so` through
   `[libraries]` (2026-12-07, plan `2026-12-07-package-manager`);
-- GC, interpolation, `defer`, `recover:`, `Iterator[T]`, slicing and indexing protocols, ranges
+- GC, interpolation, `defer`, `recover`, `Iterator[T]`, slicing and indexing protocols, ranges
   as values.
 
-Concurrency is complete through Tier-D: `spawn`, the `parallel:` nursery, `Channel[T]`,
+Concurrency is complete through Tier-D: `spawn`, the `parallel` nursery, `Channel[T]`,
 `Broadcast[T]` (`std.concurrency.broadcast`), `Shared[T]`, `Executor`, the OS-thread M:N engine,
 the netpoller and `std.net`. There is one engine: the bytecode VM on its M:N scheduler. Tasks share
 one heap and get values by handle, as in Go
@@ -105,7 +107,7 @@ one heap and get values by handle, as in Go
 A deadlock is decided once, as Go's `checkdead` decides it (2026-11-18): a run-wide count of the
 tasks that are not asleep (`quiesce::Awake`) reaches 0 while tasks are alive, and the run ends with
 `deadlock: every task is blocked`, every task listed at its wait, joins included. It is always
-fatal; `recover:` does not catch it. A lock cycle or a re-lock blocks and is reported by it. A
+fatal; `recover` does not catch it. A lock cycle or a re-lock blocks and is reported by it. A
 partial deadlock hangs, as in Go (`chezzi test --timeout` is the backstop). `chezzi test` decides it
 per test: the test fails, its tasks are dropped, a guard one held is released `CUT`, and the rest
 of the file runs. Main runs as fiber 1.
@@ -147,8 +149,8 @@ T=2, 0.33 s at the default count (28 workers; it was 2.2-2.5 s, 36,836 wakes -> 
 **Limit:** the default count stays above the 0.2 s goal; the rest is the spinners' steal scan
 (`docs/contributing/benchmarks.md`).
 
-`spawn` outside `parallel:` is a daemon, as Go's `go f()` (2026-11-24, plan
-`2026-11-23-spawn-detached-executor-std`, Part A). A `spawn` directly in a `parallel:` block joins
+`spawn` outside `parallel` is a daemon, as Go's `go f()` (2026-11-24, plan
+`2026-11-23-spawn-detached-executor-std`, Part A). A `spawn` directly in a `parallel` block joins
 at the block's end. Any other `spawn` starts on the run's daemon group: nothing waits for it, its
 fault ends the run, a parent's fault or cancel does not reach it, and `main`'s end kills it without
 running its `defer`s. Under `chezzi test`, a test's daemons are
@@ -180,9 +182,9 @@ in `src/test_runner.rs` (2026-11-24, reverses `109bfb65`'s "keep default = disca
 `2026-11-25-test-runner-fault-owner`): a test's first fault is its verdict, each later one an
 `  also` line under it (JSON `"also"`), a phase prefix only for a hook's own fault, the first fault
 per daemon or job source. Owners: the VM's sourced, stamped fault list (`Vm::rank_sourced`) and the
-runner's `RowFaults`. A `recover:` drops only the trace of the fault it caught, so a `recover:` in
+runner's `RowFaults`. A `recover` drops only the trace of the fault it caught, so a `recover` in
 an unwinding fault's `defer` no longer drops that fault's frames, under `chezzi run` too
-(`Vm::set_aside_caught_trace`). A fault a newer `recover:` catches (a `hash` hook's, say) never
+(`Vm::set_aside_caught_trace`). A fault a newer `recover` catches (a `hash` hook's, say) never
 replaces the outer fault's trace, and a delivered child fault takes its order stamp at delivery.
 A row reports the `--max-heap` cap once, as its first over-memory fault (before, the reap re-reported
 the root's over-memory as `also OVER-MEMORY` in ~3-5% of scheduler seeds at T=2). The abort takes
@@ -319,7 +321,7 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
 
 0. **Bug hunt wave 24 (2026-11-09): file one ticket per family.** 8 families, each with a P0 cell
    (F1 a cancelled cleanup's guard gives a waiter a half-done value, landed as TICKET-298, its
-   Q3/Q4 closed by the one deadlock check (2026-11-18); F2 `parallel:` defer order (landed, TICKET-299); F3 a name's meaning
+   Q3/Q4 closed by the one deadlock check (2026-11-18); F2 `parallel` defer order (landed, TICKET-299); F3 a name's meaning
    has one decider (landed, TICKET-300, except its open question Q4: `Self` is a keyword, the
    compiler's temps are private `$` names, a binder hides a full module path in the checker alone,
    and a bracketed call always has a recorded reading); F4 to F8 design inconsistencies). Owner
@@ -398,9 +400,9 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
 13. **Bug-hunt sweeps** resume after the refactor. They count toward the JIT entry rule below.
 14. **Protocol defaults** (plan `2026-11-27-protocol-defaults`, branch `feat/protocol-defaults`,
     plan 2 of 2). Nominal protocol conformance (plan 1) is merged: a struct, enum, `native struct`
-    or `native enum` lists its protocols after its name and type parameters (`struct Sq(Shape):`,
+    or `native enum` lists its protocols after its name and type parameters (`struct Sq(Shape)`,
     Rust's `impl P for T`), checked at the declaration; a protocol names its parents in its header
-    (`protocol Comparable(Eq):`, bodyless `protocol Arithmetic(Add, Sub, Mul, Div)`), a bundle is
+    (`protocol Comparable(Eq)`, bodyless `protocol Arithmetic(Add, Sub, Mul, Div)`), a bundle is
     listed by its parts, and a hook applies only when listed. Task 1 landed: a protocol method may
     carry a body, parsed and desugared as a default. Task 2 landed: a default is inherited only by a
     listing type, an override must keep the signature, a field of the name or two listed defaults

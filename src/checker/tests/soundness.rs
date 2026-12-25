@@ -156,10 +156,10 @@ fn qualified_not_a_type_turbofish_clean_error() {
     );
 }
 
-// --- `return` inside a `defer:` / `spawn:` block: a check-time error (was: silently discarded at
+// --- `return` inside a `defer` / `spawn` block: a check-time error (was: silently discarded at
 // runtime). Chezzi has no named return values, so such a `return` could never mean anything — the
 // defer block is its own closure and a spawned task outlives the frame. Same escaping-flow guard
-// `recover:` uses.
+// `recover` uses.
 
 #[test]
 fn defer_block_rejects_return() {
@@ -210,16 +210,16 @@ fn parallel_body_still_allows_return() {
     );
 }
 
-/// TICKET-274 — the `defer:`-block `?` diagnostic.
+/// TICKET-274 — the `defer`-block `?` diagnostic.
 const DEFER_Q: &str = "'?' is not allowed inside a defer block";
 
 #[test]
 fn defer_block_q_rejects_whatever_the_enclosing_frame_returns() {
-    // A `defer:` block runs at scope exit with no caller, so a `?` / `?.` directly in it is
+    // A `defer` block runs at scope exit with no caller, so a `?` / `?.` directly in it is
     // rejected whatever the enclosing frame returns (owner decision 2026-10-19: Rust rejects `?` in
     // `Drop::drop`, a Go deferred func cannot return an error to its caller). Before TICKET-274
-    // every cell checked clean and the fired error was dropped. A `spawn:` OUTSIDE the `defer:`
-    // does not win: the `defer:` is the inner boundary, so its message is the one reported.
+    // every cell checked clean and the fired error was dropped. A `spawn` OUTSIDE the `defer`
+    // does not win: the `defer` is the inner boundary, so its message is the one reported.
     let head = "import std.concurrency\nfn g() -> int! {\n    return !\"x\"\n}\nfn o() -> int? {\n    return None\n}\nfn s() -> str! {\n    return !\"x\"\n}\n";
     let tries = [
         "v := g()?",
@@ -258,7 +258,7 @@ fn defer_block_q_rejects_whatever_the_enclosing_frame_returns() {
             );
             assert!(
                 !errs.iter().any(|e| e.message.contains(SPAWN_Q)),
-                "the inner `defer:` boundary must win over an outer `spawn:` for:\n{src}\ngot: {errs:?}"
+                "the inner `defer` boundary must win over an outer `spawn` for:\n{src}\ngot: {errs:?}"
             );
         }
     }
@@ -266,7 +266,7 @@ fn defer_block_q_rejects_whatever_the_enclosing_frame_returns() {
 
 #[test]
 fn q_inside_a_defer_block_keeps_its_own_target() {
-    // The neighbours of the TICKET-274 reject stay legal: a `recover:`, a nested `fn` or a closure
+    // The neighbours of the TICKET-274 reject stay legal: a `recover`, a nested `fn` or a closure
     // declared in the block is the `?`'s own target, and the call form evaluates its argument in
     // the enclosing frame at the `defer` point.
     let head = "fn g() -> int! {\n    return !\"x\"\n}\n";
@@ -330,7 +330,7 @@ fn spawn_block_in_defer_reports_the_spawn_q() {
 /// W7-48 — the spawn-block `?` diagnostic.
 const SPAWN_Q: &str = "'?' is not allowed inside a spawn block";
 
-/// W7-48 — a `?`/`?.` inside a `spawn:` BLOCK is rejected regardless of the enclosing fn's return
+/// W7-48 — a `?`/`?.` inside a `spawn` BLOCK is rejected regardless of the enclosing fn's return
 /// kind. Pre-fix the arm carried the enclosing frame's `current_ret`/`in_fn_body`/`recover_depth`
 /// across the task boundary, so a carrier-returning enclosing fn (or the module top level) made the
 /// `?` check clean — and at runtime the task's `Err` was discarded by the nursery. A silent swallow.
@@ -361,7 +361,7 @@ fn q_inside_a_spawn_block_is_rejected_whatever_the_enclosing_fn_returns() {
         "import std.concurrency\nfn g() -> int!str {\n    return !\"x\"\n}\nfn main() {\n    spawn {\n        v := g()?\n        print(v)\n    }\n}\nmain()\n",
         SPAWN_Q,
     );
-    // The second hole: a `recover:` OUTSIDE the spawn used to catch the `?` via `recover_depth`, so
+    // The second hole: a `recover` OUTSIDE the spawn used to catch the `?` via `recover_depth`, so
     // the whole shape checked clean and the recover reported `Ok(nil)` at runtime while the error
     // vanished. The task boundary now zeroes `recover_depth`, so this falls through to the gate.
     rejects_entry(
@@ -375,7 +375,7 @@ fn q_inside_a_spawn_block_is_rejected_whatever_the_enclosing_fn_returns() {
 #[test]
 fn q_next_to_a_spawn_block_stays_legal() {
     let head = "import std.concurrency\nfn g() -> int!str {\n    return ?7\n}\n";
-    // A `parallel:` body runs in the PARENT frame — its `?` targets the enclosing fn.
+    // A `parallel` body runs in the PARENT frame — its `?` targets the enclosing fn.
     entry_ok(&format!(
         "{head}fn main() -> int!str {{\n    parallel {{\n        v := g()?\n        print(v)\n    }}\n    return ?0\n}}\nprint(main())\n"
     ));
@@ -391,7 +391,7 @@ fn q_next_to_a_spawn_block_stays_legal() {
     entry_ok(&format!(
         "{head}fn h(n: int) {{\n    print(n)\n}}\nfn main() -> int!str {{\n    spawn h(g()?)\n    return ?0\n}}\nprint(main())\n"
     ));
-    // A `recover:` INSIDE the spawn: its boundary is in the same frame as the `?`, so
+    // A `recover` INSIDE the spawn: its boundary is in the same frame as the `?`, so
     // short-circuiting to it is correct.
     entry_ok(&format!(
         "{head}fn main() -> int!str {{\n    spawn {{\n        r := recover {{\n            v := g()?\n            print(v)\n        }}\n        print(r)\n    }}\n    return ?0\n}}\nprint(main())\n"
@@ -420,7 +420,7 @@ fn spawn_block_return_does_not_claim_the_enclosing_fn_returns_nothing() {
     );
 }
 
-/// W7-48 — the spawn gate is shaped like the `recover:`/`defer:` gates above it: a NON-CARRIER
+/// W7-48 — the spawn gate is shaped like the `recover`/`defer` gates above it: a NON-CARRIER
 /// operand keeps the type diagnostic (the spawn message would hide the real defect), and an
 /// already-`Unknown` operand stays silent rather than cascading a second error.
 #[test]
@@ -449,7 +449,7 @@ fn q_on_a_non_carrier_in_a_spawn_block_still_reports_the_type() {
     );
 }
 
-// --- the guard must be exhaustive over block-bearing statements: a `wait:` arm body (and its
+// --- the guard must be exhaustive over block-bearing statements: a `wait` arm body (and its
 // `else`) is inside the block too, so a `return` there escapes the same way.
 
 #[test]
@@ -1430,7 +1430,7 @@ fn channel_send_sendable_error_literal_ok() {
     );
 }
 
-/// Task 2 (option a) — a `?` propagating `GErr{w: Odd}` inside a `recover:` block is now ACCEPTED:
+/// Task 2 (option a) — a `?` propagating `GErr{w: Odd}` inside a `recover` block is now ACCEPTED:
 /// `GErr` satisfies `Error` (has `error`) AND is sendable (its `Odd` field is a sendable protocol),
 /// so the recover result `Result[_, Error]` accepts it. Was rejected with the "satisfies Error but
 /// isn't sendable" split message under the old rule, when a protocol field made the witness
@@ -2118,7 +2118,7 @@ fn interpolation_fragment_checked_without_desugar() {
 
 #[test]
 fn question_mark_in_defer_block_is_rejected() {
-    // A `defer:` block has no caller to take a fired error, as a `spawn:` block has none. The
+    // A `defer` block has no caller to take a fired error, as a `spawn` block has none. The
     // checker used to type `?` against a discarding context and drop the error with no trace.
     rejects(
         "fn g() -> int! {\n    return !\"bad\"\n}\nfn h() -> int! {\n    defer {\n        g()?\n    }\n    return 1\n}\nprint(h())\n",

@@ -19,7 +19,7 @@ prints one module page. In short:
 ## Numeric semantics
 
 **Integers.** The one integer type is `i64`. Every overflow is a *recoverable panic*
-(`"integer overflow in <op>"`, catchable by `recover:`), never a silent wrap and never a host crash:
+(`"integer overflow in <op>"`, catchable by `recover`), never a silent wrap and never a host crash:
 arithmetic (`+ - * /`), left shift (`<<`, when a significant bit is shifted out), negation,
 `MIN / -1`, `math.abs(MIN)`, and integer `List.sum()` (checked add). `%` never overflows: `MIN % -1`
 is `0` (as in Go and Python), because a true remainder always fits the dividend's range. Integer `/`
@@ -29,7 +29,7 @@ constant divisor of zero, or a constant shift amount outside `0..64`, is a type 
 whatever the int left operand is: `x / 0`, `x % 0`, `x << 64`, `x >> -1`, and each compound form
 (`x /= 0`, `x <<= 64`). Go and rustc reject the same forms. A float left operand (`1.5 / 0`, `1.0 / 0.0`), a left operand of a
 type with a `div` hook, and a generic `T` left operand stay legal. A divisor or shift amount that is
-not a constant faults at run time, and `recover:` catches it. Integer `/` truncates toward zero and `%`
+not a constant faults at run time, and `recover` catches it. Integer `/` truncates toward zero and `%`
 takes the dividend's sign.
 
 **Floats are total IEEE-754.** A `float` op *never* faults: `1.0/0.0` is `inf`, `-1.0/0.0` is `-inf`,
@@ -126,7 +126,7 @@ struct Meters {
   left free (precedence: **turbofish > arguments > annotation**), so `h: Heap[int] = Heap([], fn(x, y):
   x < y)` type-checks. A generic fn used as a VALUE is pinned the same way (`g := ident[int]`,
   `h: fn(int) -> int = ident`); an unpinned one is solved within ONE statement, else rejected at the
-  read. It reaches the operand of `?`, `??` and `else:` as the payload of its carrier
+  read. It reaches the operand of `?`, `??` and `else` as the payload of its carrier
   (`n: int = parse("7")?` pins `T` in `-> T!`, as rustc does), and never a field receiver, an
   interpolation fragment or a range bound (`s: str = "{pick()}"` is `cannot infer type parameter
   T`). The hint does not reach a generic ctor nested inside a container literal. **Untyped constants**
@@ -149,7 +149,7 @@ bind a Rust fn and expose it as a module member instead of reimplementing it in 
   (`std.regex`), `ureq`+TLS (`std.request`), `libc`/`polling`/`socket2` (the netpoller + `std.net`), and
   `libffi`/`libloading` (the dynamic C-ABI FFI). See `Cargo.toml`.
 
-**Dynamic C-ABI FFI (`extern "lib":`).** An indentation block of statically-typed C signatures, bound at
+**Dynamic C-ABI FFI (`extern "lib"`).** A block of statically-typed C signatures, bound at
 module init by `dlopen`+`dlsym` and called at runtime through `libffi`, on the same `Host`/`NativeRet`
 seam as any native fn. `extern` fns become ordinary module globals, so normal call dispatch and type
 checking apply. The checker enforces **C-marshallability** on the resolved type, so a
@@ -244,7 +244,7 @@ whose help names the form below for the argument's type.
 | `"{x}"` | **anything** → `str` | never fails: the `Stringable` display (`print` uses the same path, Go `fmt.Sprint`) |
 | `ord(s)` / `chr(n)` | `str` ↔ codepoint `int` | narrow, single-purpose |
 
-There is no `bool` conversion (Go, Rust): test the value with `x != 0` or `s.len() > 0` (`if 0:`
+There is no `bool` conversion (Go, Rust): test the value with `x != 0` or `s.len() > 0` (`if 0`
 is already a type error). A `bool` is not a number (`true + 1` is a type error); convert it with
 `int.from(b)` or `float.from(b)`. There is no `float.from(int)`: an `int` past 2^53 does not
 round-trip (rustc: `f64: From<i64>` is E0277); write `n.to_float()`. There is no `str.from(x)`:
@@ -333,7 +333,7 @@ collection holds no cursor position); iterate it with `for`, or call `.iter()` f
   because generics are erased ([`roadmap.md`](../../design/roadmap.md)).
 
 **`From[S]`: bound-only conversion protocol.** A reserved builtin protocol. A type satisfies
-`From[S]` by LISTING it in its declaration (`struct Rat(From[int], From[str]):`) and writing a
+`From[S]` by LISTING it in its declaration (`struct Rat(From[int], From[str])`) and writing a
 **static** method `fn from(x: S) -> Self` (no `self` receiver); an instance `from(self, …)` does NOT
 satisfy it.
 - It is usable **only as a generic bound** `[T: From[S]]`. It is rejected as a value-annotation type
@@ -364,7 +364,7 @@ satisfy it.
 **Several `from`s: overloads.** A struct or enum may declare one static `from` per source type,
 as Rust's several `impl From<S>`, and one static `try_from` per source type, as several
 `impl TryFrom<S>`. The declaration LISTS the protocol per source (`struct Rat(From[int],
-From[str]):`), and the name must be imported to write it; a caller needs no import. The argument's
+From[str])`), and the name must be imported to write it; a caller needs no import. The argument's
 type picks the overload:
 
 ```chezzi
@@ -411,7 +411,7 @@ b := Rat.from("ab")    # the str overload: Rat(2, 3)
   two protocols always overlap. The error names the fitted value: *conflicting from for int:
   from(x: int) at 3:8*.
 - A repeated method name overloads when the declaration LISTS a parameterized protocol that keys it
-  ([protocols](../syntax/07-protocols.md#a-parameterized-protocol-keys-overloads)):
+  ([protocols](../syntax/08-protocol-hooks.md#a-parameterized-protocol-keys-overloads)):
   `From[S]`'s `from` and `TryFrom[S]`'s `try_from` by the parameter, `Into[T]`'s `into` and
   `TryInto[T]`'s `try_into` by the return, a user `Parse[S]`'s `parse(x: S)` the same way. With no
   such protocol in the list (`from` overloads without `From[int]`/`From[str]`), any other repeated
@@ -444,7 +444,7 @@ b := Rat.from("ab")    # the str overload: Rat(2, 3)
 `fn into(self) -> T` (Rust `impl Into<T> for Rat`), one per target type, and with
 `fn try_into(self) -> T!` (Rust `impl TryInto<T>`) when the conversion can fail. The protocols
 `Into[T]` and `TryInto[T]` in `std.convert` give the shape; the declaration lists each target it
-provides (`struct Rat(Into[float], Into[str], TryInto[int]):`). A call on an overload set names the
+provides (`struct Rat(Into[float], Into[str], TryInto[int])`). A call on an overload set names the
 target:
 
 ```chezzi
@@ -476,7 +476,7 @@ n := r.try_into[int]()     # an error value: 1/2 is not an int
 - Two or more `into`s are an overload set. The `[T]` picks the overload whose return is `T`, exactly
   (Rust's `Into<T>`). With no `[T]`, the annotation picks (Rust `let f: f64 = r.into()`):
   `f: float = r.into()`, and a carrier annotation picks a `try_into` by its payload
-  (`n: int! = r.try_into()`). Under `?`, `??` or `else:` the annotation names the payload of a
+  (`n: int! = r.try_into()`). Under `?`, `??` or `else` the annotation names the payload of a
   carrier target: `k: int = r.into() ?? 7` picks `into(self) -> int?` (and `n: int =
   r.try_into()?` the `-> int!`); with no carrier target of that payload it picks as a plain
   annotation. `[T]` wins over the annotation, so `x: int = r.into[str]()` is the

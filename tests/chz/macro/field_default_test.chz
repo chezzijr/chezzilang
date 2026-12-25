@@ -1,4 +1,4 @@
-# `Field.default`: a derive reads a field's default as syntax, captured by the rules of `@quote:`.
+# `Field.default`: a derive reads a field's default as syntax, captured by the rules of `@quote`.
 
 import std.meta
 import Item from std.meta

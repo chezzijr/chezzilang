@@ -35,8 +35,8 @@ xs.
     map(fn(x: int) -> int: x * 2)
 ```
 
-The continuation line must be indented deeper than the line the chain started on; a same-indent or
-dedented dot is a syntax error, as in Python. No binary operator continues: `a + b` newline `.foo`
+The continuation line must be indented deeper than the line the chain started on; a dot at the same
+indent or a smaller one is a syntax error. No binary operator continues: `a + b` newline `.foo`
 ends the statement at `b`. The lexer joins the lines into ONE logical line (the `tokens` view shows
 no Newline between them), so the chain is an ordinary postfix chain and the AST, checker and engine
 are unchanged. `1.` is Int then Dot, so `1.to_float()` stays a method call and a leading `.5` is
@@ -122,11 +122,11 @@ fn log(msg: str) {                  # block body, no '-> T' → returns nothing 
     print(msg)
 }
 
-# closures / anonymous functions — body after ':'
+# closures / anonymous functions — one expression after ':'
 twice := fn(x: int) -> int: x * 2
 nums.map(fn(x): x * 2)             # param/return types inferred in closures
 
-# a closure may take an indented statement block; it declares its return type
+# a closure may take a block of statements; it declares its return type
 parse := fn(s: str) -> int {
     n := s.to_int() else e {
         panic("Not an int: {e}")
@@ -135,13 +135,13 @@ parse := fn(s: str) -> int {
 }
 ```
 
-**A closure body is one expression or an indented statement block.** An expression body
-(`fn(x): x * 2`) implicitly returns its value, as before. A block body (`fn(x) -> int:` plus
-indented statements) has no implicit return: it **requires** the `-> T`, its `return`s leave the
+**A closure body is one expression or a block of statements.** An expression body
+(`fn(x): x * 2`) implicitly returns its value, as before. A block body (`fn(x) -> int { … }`)
+has no implicit return: it **requires** the `-> T`, its `return`s leave the
 closure, `?` targets the closure's own carrier, and `break`/`continue` target a loop inside the
 closure. A block that falls off the end returns `None`; that is legal only for `-> None` (a
 non-`None` return type must `return` on every path). The block form works inside brackets too,
-including as a call argument: `xs.map(fn(x) -> int:` + the indented body + `)`.
+including as a call argument: `xs.map(fn(x) -> int { … })`. An empty block needs no `-> T`: `fn() {}` does nothing.
 
 **Closure-parameter inference.** An unannotated closure parameter gets a concrete type from its
 context (never dynamic). Sources, in priority order:
@@ -181,7 +181,7 @@ type each pin the called generic's type parameters, which then fix dependent clo
   (`h: Heap[int] = if rev: Heap([], fn(x, y): x > y) else: Heap([], fn(x, y): x < y)`) and both
   operands of a binary operator (`xs: List[G[int]] = mkl() + mkl()`). So `c: List[Any] = [1] + ["a"]`
   prints `[1, 'a']`, as CPython does.
-- It reaches through `?`, `??` and `else:` to the payload of the carrier they unwrap:
+- It reaches through `?`, `??` and `else` to the payload of the carrier they unwrap:
   `n: int = parse("7")?`, `n: int = opt("7") ?? 0` and `n: int = parse(s) else: return 0` pin `T`
   in `fn parse[T: TryFrom[str]](s: str) -> T!` / `fn opt[...](s: str) -> T?` (rustc infers
   `let n: i64 = parse("7")?`). A field receiver (`mk().v`), an interpolation fragment
@@ -266,8 +266,8 @@ judged at the call: `xs := empty()` then `xs.push(1)` is still `cannot infer typ
 
 ### Bodies and return types
 
-**An inline expression body returns its value.** A named function whose body is on the same line
-after `:` and is a bare expression returns that value, like `fn(x): expr`. This is the only implicit return:
+**An inline expression body returns its value.** A named function whose body is one
+expression after `:` returns that value, like `fn(x): expr`. This is the only implicit return:
 
 ```chezzi
 fn ten(): 10               # inferred '-> int'; ten() == 10
@@ -277,8 +277,8 @@ fn answer() -> int: 42     # annotated inline-expr body is valid (the expr is th
 
 An inline body may be an **if-expression** (the implicit return; `else` is required). On its own line,
 and after any `:` (`for i in xs: if c: a() else: b()`, a statement `match` arm), `if c: a() else: b()`
-is that if-expression used as a statement. An inline `fn` body may also be a multi-line `match` or a
-`recover:` block (`fn g() -> int: match n:` + arms). Other compound statements need an indented block.
+is that if-expression used as a statement. The expression after a `:` may also be a
+`match` or a `recover` block (`fn g() -> int: match n { … }`). A statement needs a block.
 
 ```chezzi
 fn pick(n: int) -> int: if n > 0: 1 else: 2     # pick(5) == 1, pick(-5) == 2
@@ -290,31 +290,32 @@ An inline body may be a **closure literal**: `fn (` opens a closure, `fn name` a
 fn adder(n: int) -> fn(int) -> int: fn(x: int) -> int: x + n    # adder(1)(2) == 3
 ```
 
-A closure's own body may be an indented statement block instead of one expression, but only with a
-written return type: `fn(s: str) -> int:` then indented statements. That block is the closure's
+A closure's own body may be a block of statements instead of one expression, but only with a
+written return type: `fn(s: str) -> int { … }`. That block is the closure's
 frame — `return` leaves the closure, not the function that defines it; `?` targets the closure's
 carrier; a `break`/`continue` targets a loop inside the closure. Unlike an inline expression body it
 does **not** return implicitly, and a non-`None` return type must return on every path. A block body
 is also legal inside brackets, including as a call argument.
 
-**An inline body is exactly one simple statement**, after every `:` that opens a block (a fn, a
-method, `if`, `for`, `while`, a `match` arm, `parallel:`, an `else` guard).
+**After a `:` stands exactly one expression**, for a fn, a method, `if`, `for`, `while`, a `match`
+arm, `spawn`, `defer`, `recover` and an `else` guard. A statement there is a parse error:
 
-- Simple statements: a let, an assignment, `return`, `yield`, `break`, `continue`, `pass`, `assert`,
-  an expression (a closure literal and the one-line `if … else` included), `spawn f()`. So
-  `if c: spawn f()` is legal.
-- `for`, `while`, `fn name`, `parallel:`, `wait:`, `spawn:` and both `defer` forms need an indented
-  line. Inline, each is `a nested block must be indented, not written inline after ':'`.
-- An inline `if` is the if-expression and needs its `else`. An inline `match` is a block expression,
-  which is no whole value after the `:` of an `if` or `for`.
+```chezzi
+if c: return 1          # a statement needs a block: write `{ … }`; a `:` takes one expression, the value
+fn a(): x = 5           # the same error
+```
 
-Only a bare-expression inline body returns implicitly. `fn a(): x = 5` returns `None`;
-`fn a(): return 10` is an explicit return. `fn a(): foo()` returns `foo()`'s value (`None` if `foo` is
+- A let, an assignment, `return`, `yield`, `break`, `continue`, `assert`, `for`, `while`, `spawn f()`
+  and `defer f()` are statements: `if c { return 1 }`, `if c { spawn f() }`.
+- One statement may mix the forms: `if a { f() } else: g()`.
+- `if c: a() else: b()` after a `:` is the if-expression and needs its `else`.
+
+Only an expression body returns implicitly. `fn a(): foo()` returns `foo()`'s value (`None` if `foo` is
 void). An annotated inline body is checked like `return <expr>`: `fn a() -> int: "x"` is a type error,
 and a non-None expr against `-> None` (`fn a() -> None: 10`) is *"function returns nothing, cannot
 return a value"* (a void call against `-> None` is legal).
 
-**A multiline body never returns implicitly**, even with one statement: `fn a():\n    10` evaluates
+**A block body never returns implicitly**, even with one statement: `fn a() { 10 }` evaluates
 `10` and returns `None`. Use `return`.
 
 **Return types.** A named function's return type is written, never inferred from `return` statements.
@@ -322,7 +323,7 @@ Param types are required. With no `-> T` the body shape decides:
 
 | Body | No `-> T` means | Example |
 |---|---|---|
-| **block** (statements) | returns nothing (`None`) | `fn log(m: str):` + `print(m)` |
+| **block** (statements) | returns nothing (`None`) | `fn log(m: str) { print(m) }` |
 | **inline expression** | the type of that one expression, as for a lambda | `fn ten(): 10` is `-> int` |
 
 - A block body with no `-> T` that returns a value is an error at the returned expression:
@@ -341,7 +342,7 @@ Param types are required. With no `-> T` the body shape decides:
   `g() -> int!str` is `-> int!str`.
 
 **A `!e` value takes its type from an annotation or an expected type**, never from sibling `return`s
-or branches. `fn f(c: bool) -> int!str:` returns `?1` and `!"bad"`, both typed by the written return
+or branches. `fn f(c: bool) -> int!str` returns `?1` and `!"bad"`, both typed by the written return
 type; `x: int!str = if c: ?1 else: !"bad"` and `take(!"bad")` are typed the same way. With neither,
 the `!e` reports once:
 ``a `!` value needs its type from an annotation: add `-> T!E` to the function, or annotate the binding, e.g. `w: int!str = !e` ``.
@@ -371,9 +372,9 @@ fn a() -> int: 10          # OK: an inline-expr body implicitly returns its expr
 ```
 
 These terminate:
-- an `if`/`else`, exhaustive `match` or `wait:` whose every branch (and `else`) returns
-- a `return` inside `parallel:`
-- `while true:` with no `break` of its own (a `break` in an `if`/`match`/`wait:` arm or a `parallel:` body counts)
+- an `if`/`else`, exhaustive `match` or `wait` whose every branch (and `else`) returns
+- a `return` inside `parallel`
+- `while true` with no `break` of its own (a `break` in an `if`/`match`/`wait` arm or a `parallel` body counts)
 - a tail call to `panic`. Any other call does not terminate, however its callee ends: `os.exit(n)`
   and a `die()` helper that only panics are ordinary calls (Go has no never type). Write
   `panic("unreachable")` after such a call; the error says so when the last statement is a direct
@@ -559,6 +560,6 @@ marker and must be listed). It is the
 element type of a universal slot such as `print(...args: Any)`, and can annotate any binding or
 parameter (`x: Any = 42`, `fn log(v: Any) -> None`). An `Any` value has no methods: you can pass and
 display it, not call methods on it (a downcast `cast[T]` is future work, see
-[`roadmap.md`](../../design/roadmap.md)). The prelude defines it as `protocol Any:` with a lone `pass`
-body. A user empty protocol is only a MARKER (see [`pass`](04-function-values-and-control-flow.md#the-pass-keyword)).
+[`roadmap.md`](../../design/roadmap.md)). The prelude defines it as `protocol Any {}`.
+A user empty protocol is only a MARKER (see [the empty body](04-function-values-and-control-flow.md#the-empty-body-)).
 A module that declares its own `Any` shadows it.

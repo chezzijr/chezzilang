@@ -1,4 +1,4 @@
-# M2.7: every op that sizes a buffer from a user int, run under `recover:` in the entry task and in
+# M2.7: every op that sizes a buffer from a user int, run under `recover` in the entry task and in
 # a spawned task. A size that cannot be allocated is a clean fault; a size past `u32::MAX`
 # allocates (an `RVec` length is 64-bit, as a Go slice's `int`). Each golden is the base binary's
 # output (main, a `Vec` per buffer), one op per run: base writes the zeros of each 4 GiB bytearray,

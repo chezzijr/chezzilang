@@ -41,7 +41,7 @@ pub(super) fn compile_error_at(message: &str, fallback: Span) -> Option<(Span, S
 }
 
 /// A macro's decoded result. An expression is the only legal result at a call site; a statement
-/// block (an indented `@quote:` body) is legal only as a `@generated_by` member body (plan D35),
+/// block (an `@quote { … }` body) is legal only as a `@generated_by` member body (plan D35),
 /// a member list is legal only as a derive result that splices whole members (plan D36/T33), and
 /// an attribute (or attribute list) is legal only in declaration-attribute position (T2).
 pub(crate) enum Decoded {
@@ -199,7 +199,7 @@ pub(super) fn parse_type_text(text: &str, span: Span) -> Result<Type, String> {
         .ok_or_else(|| format!("a member's type `{text}` is not one type"))
 }
 
-/// [`parse_type_text`] for a type that a macro returned: the text of one that an `@quote:` wrote has the
+/// [`parse_type_text`] for a type that a macro returned: the text of one that an `@quote` wrote has the
 /// quote's module (`homed` in `std/meta.chz`). `own` are the type parameters in scope.
 pub(super) fn returned_type(text: &str, span: Span, own: &[String]) -> Result<Type, String> {
     let (home, text) = split_module_name(text).unwrap_or((0, text));

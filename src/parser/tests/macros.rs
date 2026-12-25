@@ -1,4 +1,4 @@
-//! Parser tests: the macro surface — attributes, `@quote:` blocks, `$(…)` holes and `@name(…)`
+//! Parser tests: the macro surface — attributes, `@quote` blocks, `$(…)` holes and `@name(…)`
 //! expression calls. M1 parses the surface only; nothing here is resolved or expanded.
 //! `super::*` is `parser::tests`.
 
@@ -137,7 +137,7 @@ fn stacked_attributes_all_attach_to_the_fn() {
 
 #[test]
 fn quote_is_a_value_not_a_statement_when_at_statement_start() {
-    // `@quote:` starts with `:` after the name, so the attribute lookahead must not eat it.
+    // `@quote` starts with `:` after the name, so the attribute lookahead must not eat it.
     let m = parse_ok("x := @quote: 1\n");
     let StmtKind::Let { value, .. } = &m.stmts[0].kind else {
         panic!("expected a let");

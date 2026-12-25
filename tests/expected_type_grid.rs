@@ -33,7 +33,7 @@ fn leak(s: String) -> &'static str {
 
 // ===== grid I: slot kind x value x scope =====
 
-/// One typed slot. `decls` go at top level; `stmt` goes at top level or inside `fn main():`.
+/// One typed slot. `decls` go at top level; `stmt` goes at top level or inside `fn main()`.
 /// `{T}` is the slot type, `{v}` the value, `{SEED}` another value of type `{T}`. `stmt` hands
 /// the stored value to `show`.
 struct Slot {
@@ -560,7 +560,7 @@ fn verdict(k: &str, p: &Pair) -> Result<String, Vec<&'static str>> {
         ("set", Join::Ty(t)) => Ok(format!("Set[{t}]")),
         ("list", Join::Ty(t)) => Ok(format!("List[{t}]")),
         ("map", Join::Ty(t)) => Ok(format!("Map[str, {t}]")),
-        // An inline `recover:` body is `T!`; the body is one `if` expression, so a failed join is the `if` rejection.
+        // An inline `recover` body is `T!`; the body is one `if` expression, so a failed join is the `if` rejection.
         ("recover", Join::Ty(t)) if t.contains('!') => Ok(format!("({t})!")),
         ("recover", Join::Ty(t)) => Ok(format!("{t}!")),
         (_, Join::Ty(t)) => Ok(t.to_string()),

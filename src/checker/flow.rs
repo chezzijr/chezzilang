@@ -10,12 +10,12 @@
 //! call whose RESOLVED callee never returns ([`super::Checker::call_diverges`]). It never tests a
 //! name, so a user fn, method, local or parameter named `exit`/`panic` returns normally.
 //!
-//! `wait:` falls through only if an arm or its `else` does: a `wait:` without `else` runs exactly one
-//! arm or faults (every arm off, or a deadlock; a closed recv arm is ready, D2). If `wait:` ever
+//! `wait` falls through only if an arm or its `else` does: a `wait` without `else` runs exactly one
+//! arm or faults (every arm off, or a deadlock; a closed recv arm is ready, D2). If `wait` ever
 //! completes without running an arm, the `Wait` arm of [`stmt`] must join [`Flow::NEXT`].
 //!
-//! A `break` is lexical: one after a `return` in the same block still counts. A `spawn:` /
-//! `defer:` block and a nested `fn` are their own frames, so nothing inside them escapes this
+//! A `break` is lexical: one after a `return` in the same block still counts. A `spawn` /
+//! `defer` block and a nested `fn` are their own frames, so nothing inside them escapes this
 //! statement. What may cross a block is `boundary::RULES`.
 
 use crate::ast::{Expr, ExprKind, Stmt, StmtKind};
@@ -108,7 +108,7 @@ pub(super) fn stmt(s: &Stmt, diverges: &dyn Fn(&Expr) -> bool) -> Flow {
             }
         }
         StmtKind::For { .. } => Flow::NEXT,
-        // A `parallel:` body runs in this fn's frame.
+        // A `parallel` body runs in this fn's frame.
         StmtKind::Parallel { body } => block(body, diverges),
         StmtKind::Spawn(_) | StmtKind::Defer(_) | StmtKind::Fn(_) => Flow::NEXT,
         StmtKind::Expr(e) => Flow {

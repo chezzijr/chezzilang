@@ -504,7 +504,7 @@ fn writer_stdout_broken_pipe_terminates_with_fault_mn() {
 /// ranks `Exit` above `Fault`). With that hijack in place, `chezzi run x.chz | head -1` on a program
 /// that then faulted exited **0 with no trace** — a crashing program reporting SUCCESS to CI.
 ///
-/// The `defer:` that prints is load-bearing: it is what runs a `print` DURING the fault unwind, on the
+/// The `defer` that prints is load-bearing: it is what runs a `print` DURING the fault unwind, on the
 /// now-dead pipe. The first cut's own broken-pipe test could not see the bug because its program
 /// printed nothing on the unwind path.
 fn fault_under_broken_pipe_is_not_success() {
@@ -544,7 +544,7 @@ fn fault_under_broken_pipe_is_not_success_mn() {
 /// that fails again the moment either gate becomes reachable.
 ///
 /// A broken pipe is an ORDINARY fault (`Vm::stream_halt` sets neither `is_over_memory` nor
-/// `is_timed_out`), so `recover:` catches it and a HANDLE job carries it as `Err` — a handle job's
+/// `is_timed_out`), so `recover` catches it and a HANDLE job carries it as `Err` — a handle job's
 /// fault cancels nobody (TICKET-208). `writes` picks which half this run fences: 1 marker write per
 /// job exercises (1) alone, 3 exercise (2) as well.
 ///
@@ -1184,7 +1184,7 @@ fn show_output_reports_failure_on_unwritable_stdout() {
 }
 
 /// `io.read_all()` on non-UTF-8 stdin faults with the exact message the `std.io` fault contract
-/// quotes, and the fault is RECOVERABLE (`recover:` catches it, rc stays 0).
+/// quotes, and the fault is RECOVERABLE (`recover` catches it, rc stays 0).
 ///
 /// This lives here, not in `tests/chz/stdlib/fault_contracts_test.chz` where the rest of that table's
 /// rows are pinned, for one reason: the `chezzi test` harness has no way to feed a test its own stdin,

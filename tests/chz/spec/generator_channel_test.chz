@@ -1,4 +1,4 @@
-# TICKET-136 (W14-16) — `for v in ch:` inside a generator, driven from a spawned task.
+# TICKET-136 (W14-16) — `for v in ch` inside a generator, driven from a spawned task.
 # A generator resume is a native re-entry, which cannot snapshot-park, so an M:N fiber must demote
 # the recv instead of faulting `recv on an empty channel: deadlock` while a sibling still sends.
 #

@@ -697,7 +697,7 @@ impl Vm {
         // TICKET-096 review fix — a delivered cut's floor indexes THIS fiber's `eager_scheds` (swapped
         // by `swap_ctx`, not carried in `FiberCtx`), so a cut left by the fiber that just parked/died
         // on this shell must not survive into the next fiber scheduled in here, or an unrelated
-        // `recover:` in that fiber is wrongly bypassed (`run_until`'s `owner_bypass`). The cut and
+        // `recover` in that fiber is wrongly bypassed (`run_until`'s `owner_bypass`). The cut and
         // its latch are this fiber's own: saved at every leave below and taken back here, so an
         // unwind that parks or yields (a `defer` drain on frames, a fault park) keeps its cut.
         self.cut = fiber.cut.take();
@@ -727,7 +727,7 @@ impl Vm {
             // *values* and arg types are checker-guaranteed). Either way the task faults.
             // TICKET-188 — a halt observed at the resume (a cancel, or a child fault of a nursery this
             // fiber owns — the timer job ends a sleep on either) goes through `run_until`'s own fault
-            // arm, so defers run and a `recover:` outside the faulting nursery still catches a child
+            // arm, so defers run and a `recover` outside the faulting nursery still catches a child
             // fault (DEC-096). A value that completed together with the halt is dropped. A hard halt
             // (`--timeout` / over-memory) keeps its own funnel below.
             let resume_native = match resume_native {
@@ -1068,7 +1068,7 @@ impl Vm {
         // W7-5 review Fix 1: the lowest-index HARD-HALT fault (`hard_halt` —
         // over-memory/timeout), tracked separately from `first_fault` above. It must win
         // final propagation over an earlier ordinary fault, or a later `--max-heap`/`--timeout` abort
-        // gets demoted to a catchable error by an earlier sibling's plain fault (letting `recover:`
+        // gets demoted to a catchable error by an earlier sibling's plain fault (letting `recover`
         // swallow a hard halt it must never be able to catch — `exec.rs`'s cancel-bypass check is
         // keyed on these markers). This does NOT change flush behavior — every fault flushes its
         // buffered output regardless of index (W7-5c) — only which error `reduce_task_slots` returns.
@@ -1188,7 +1188,7 @@ impl Vm {
         // report a `deadlock` — a confident WRONG verdict, the `parked-is-not-stuck` class. The
         // `run_exit_err` guard below delivers that run-wide exit, inside a `defer` too (TICKET-213).
         // TICKET-208 — the run-wide halt, read through its one funnel after a slot's own exit and
-        // before any slot fault: a `recover:` around this nursery must not catch a sibling fault
+        // before any slot fault: a `recover` around this nursery must not catch a sibling fault
         // and outlive a job fault that ends the run. Every slot's output is already flushed.
         // `JobRung::Leave` (a `chezzi test` root): the job fault stays in its cell for the
         // invoke's ranker, and the slots' own fault is the result.
@@ -1204,7 +1204,7 @@ impl Vm {
         match (first_exit, fault, deadlock_err) {
             // A child `os.exit` hard-halts the parent: set `pending_exit` and return the exit
             // sentinel. The op→`step`→`run_until` chain sees `pending_exit` and unwinds past every
-            // `recover:` to the driver, which reports `code` as the process exit status (decision C).
+            // `recover` to the driver, which reports `code` as the process exit status (decision C).
             // It wins over any sibling fault — a hard halt is never demoted to a catchable error.
             (Some(code), _, _) => {
                 self.pending_exit = Some(code);
@@ -1213,9 +1213,9 @@ impl Vm {
                 self.adopt_exit_output(exits);
                 (Err(self.err("exit".to_string(), Span::RUNTIME)), None)
             }
-            // A real fault propagates normally so an outer `recover:` can still catch it (unless it
+            // A real fault propagates normally so an outer `recover` can still catch it (unless it
             // carries a hard-halt marker, in which case `first_hard_fault` already selected it above
-            // and `exec.rs`'s cancel-bypass check keeps `recover:` from swallowing it anyway).
+            // and `exec.rs`'s cancel-bypass check keeps `recover` from swallowing it anyway).
             (None, Some((e, trace)), _) => (Err(e), Some(trace)),
             // Deadlock abort: all parked buffers already flushed above; propagate ONE deadlock error.
             (None, None, Some(e)) => (Err(e), None),
@@ -1421,7 +1421,7 @@ impl Vm {
     /// own measurement.
     ///
     /// SCOPE — [`start_task`](Vm::start_task), which every task is dispatched through: `spawn`,
-    /// `parallel:` and `Executor` jobs alike. The byte pacing (`Heap::should_collect`) is the
+    /// `parallel` and `Executor` jobs alike. The byte pacing (`Heap::should_collect`) is the
     /// second mechanism (see [`spawn_worker`](Vm::spawn_worker)).
     ///
     /// COST CEILING (M1.7): every task shares the run's one heap, so a full mark-sweep per start
@@ -1440,7 +1440,7 @@ impl Vm {
     ///
     /// No `defer` drain: at this point no frame is pushed and no `defer` is registered. The
     /// `is_over_memory` marker alone is what buckets the verdict `OverMemory` and makes it
-    /// uncatchable by `recover:`.
+    /// uncatchable by `recover`.
     pub(super) fn sample_mem_cap(&mut self, span: Span) -> Result<(), RuntimeError> {
         if self.heap.run_bytes_estimate() > self.heap.mem_cap() {
             self.gc_collect();

@@ -4,7 +4,7 @@
 # src/vm/tests.rs (map/set comprehensions + equality). Run: `cargo run -- test tests/chz/`.
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 #
-# Compound-assign / missing-hash fault-path and gc-stress rooting stay in Rust (`recover:` ports a
+# Compound-assign / missing-hash fault-path and gc-stress rooting stay in Rust (`recover` ports a
 # missing-key READ fault's message, below — see `missing_key_names_the_key`).
 
 # ---- literal, display, insertion order, dup-key-last-wins ----

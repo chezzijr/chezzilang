@@ -9,7 +9,7 @@ use super::*;
 // A child token derived from a parent observes the parent's cancellation/timeout transitively
 // (root-to-leaves, one-directional). The link is LIVE (each node's `Shared` flag + the immediate
 // parent's `Channel[Token]` registry cross a spawn as live cores), so a parent cancel is pushed
-// into every already-derived descendant — including children that crossed `spawn`/`parallel:`.
+// into every already-derived descendant — including children that crossed `spawn`/`parallel`.
 // Cancelling a child never touches the parent.
 //
 // Each test runs an inline Chezzi snippet through the real module graph (`import std.cancel`
@@ -57,7 +57,7 @@ fn cancel_child_done_ready_after_parent_cancel() {
 
 /// `done()` cascades TRANSITIVELY: a manual GRANDPARENT cancel makes a grandchild's `done()`
 /// channel ready, not just `cancelled()`. `cancel()` drains each node's immediate-child registry and
-/// recurses down, so the grandparent's cascade reaches it (a `wait:` waiter wakes).
+/// recurses down, so the grandparent's cascade reaches it (a `wait` waiter wakes).
 #[test]
 fn cancel_grandchild_done_ready_after_grandparent_cancel() {
     let out = run_cancel_snippet(
@@ -92,7 +92,7 @@ fn cancel_child_inherits_tightest_deadline() {
     );
 }
 
-/// The live link survives a task boundary: a derived child crosses `spawn`/`parallel:`,
+/// The live link survives a task boundary: a derived child crosses `spawn`/`parallel`,
 /// and a parent cancel done in the parent task BEFORE the nursery is observed by the spawned task.
 /// (The name is historical — `Token` no longer has a `parent` field. The link is the child's OWN
 /// `Shared` flag, which the parent's downward cascade already set, and it crosses as a LIVE core,
@@ -164,7 +164,7 @@ fn cancel_cascade_crosses_tasks() {
     );
 }
 
-/// C-ABI FFI golden: the `extern "lib":` block calls
+/// C-ABI FFI golden: the `extern "lib"` block calls
 /// `cos`/`sqrt` (libm) and `strlen` (libc) via dlopen+libffi on the VM, byte-matches `.expected`.
 /// Runs wherever the `libc`/`libm` aliases resolve; otherwise prints a SKIP line naming the reason.
 #[test]
@@ -180,7 +180,7 @@ fn golden_ffi_chz_via_run_file() {
     assert_eq!(out, expected);
 }
 
-/// C-ABI opaque `ptr` handle golden: the `extern "lib":`
+/// C-ABI opaque `ptr` handle golden: the `extern "lib"`
 /// block opens a libc `FILE*` (`fopen -> ptr`), hands the handle back to `fclose`, and detects a
 /// NULL handle via `std.ffi.is_null` / `== std.ffi.null()`. Byte-matches `.expected`.
 /// Runs wherever the `libc`/`libm` aliases resolve; otherwise prints a SKIP line naming the reason.
@@ -197,7 +197,7 @@ fn golden_ffi_ptr_chz_via_run_file() {
     assert_eq!(out, expected);
 }
 
-/// C struct BY VALUE golden: the `extern "lib":`
+/// C struct BY VALUE golden: the `extern "lib"`
 /// block binds `div_t div(int, int)` — a libc fn taking two scalars and returning a small POD
 /// struct BY VALUE — to a Chezzi `struct DivT{quot, rem}`. `div(17, 5) == {3, 2}` (pure, always
 /// present). Byte-matches `.expected`. No task is spawned here; the returned
@@ -414,7 +414,7 @@ fn reduce_empty_list_faults_with_named_message() {
 
 #[test]
 fn reduce_empty_is_recoverable_and_nonempty_still_works() {
-    // The fault is catchable by `recover:` (not a host panic), and the BOUNDARY — an ordinary
+    // The fault is catchable by `recover` (not a host panic), and the BOUNDARY — an ordinary
     // non-empty reduce — is unaffected.
     let src = r#"
 import std.iter as iter
@@ -679,7 +679,7 @@ fn nested_generator_fault_trace_lists_every_frame() {
     assert_eq!(names, vec!["h", "inner", "outer", "drive", "main"]);
 }
 
-/// W13-20 guard: a generator fault CAUGHT by the driver's own `recover:` must not leave a stale
+/// W13-20 guard: a generator fault CAUGHT by the driver's own `recover` must not leave a stale
 /// prefix behind to decorate a later, unrelated fault.
 #[test]
 fn a_generator_fault_caught_by_the_driver_leaves_no_frames_behind() {
@@ -696,7 +696,7 @@ fn a_generator_fault_caught_by_the_driver_leaves_no_frames_behind() {
 }
 
 /// W13-20 guard: a generator fault raised by a DEFERRED `.next()` call, during an unwind a
-/// `recover:` catches, must not leave its trace latched for a later, unrelated fault to pick up.
+/// `recover` catches, must not leave its trace latched for a later, unrelated fault to pick up.
 /// The unwind's `defer` drain (`Vm::drain_then`) runs the deferred `.next()`, whose fault captures
 /// its own trace; it must be cleared when the OUTER fault is caught instead.
 #[test]
@@ -714,7 +714,7 @@ fn a_deferred_generator_fault_does_not_leak_its_prefix_to_a_later_fault() {
 }
 
 /// Review finding (2026-09-15): the prior fix closed the leak only for a `defer it.next()` OUTSIDE
-/// the `recover:` block. A `defer it.next()` DIRECTLY INSIDE the `recover:` block still leaked: the
+/// the `recover` block. A `defer it.next()` DIRECTLY INSIDE the `recover` block still leaked: the
 /// clear used to run BEFORE the recover block's own defer drain (now `DrainCont::Catch`), so a deferred generator fault drained AFTER the clear set the prefix again and it
 /// survived to decorate the next uncaught fault.
 #[test]
@@ -733,7 +733,7 @@ fn a_defer_inside_the_recover_block_does_not_leak_its_prefix_to_a_later_fault() 
 
 /// Review finding (2026-09-15), the `?` catch path sibling: a recover-scoped `?` (`stmt.rs`'s
 /// `do_try`, which drains the recover block's own defers at its own boundary) had NO clear site at
-/// all — the same leak shape as the `recover:`-catch path, one level lower.
+/// all — the same leak shape as the `recover`-catch path, one level lower.
 #[test]
 fn a_defer_inside_a_recover_scoped_question_mark_does_not_leak_its_prefix() {
     let src = "fn h() -> int {\n    xs: List[int] = []\n    return xs[3]\n}\nfn g() -> Iterator[int] {\n    yield h()\n}\nfn maybe() -> int!str {\n    return !\"boom\"\n}\nfn main() {\n    it := g()\n    r := recover {\n        defer it.next()\n        maybe()?\n    }\n    print(\"caught\")\n    zs: List[int] = []\n    print(zs[9])\n}\nmain()\n";
@@ -772,8 +772,8 @@ fn a_recover_block_defer_callback_fault_does_not_leak_its_trace() {
     }
 }
 
-/// A fault a newer `recover:` catches never replaces the trace of the outer fault still unwinding:
-/// `X` unwinds `h`, and a `recover:` in `h`'s `defer` catches a fault raised in each kind of call
+/// A fault a newer `recover` catches never replaces the trace of the outer fault still unwinding:
+/// `X` unwinds `h`, and a `recover` in `h`'s `defer` catches a fault raised in each kind of call
 /// (a plain call, the control, and each hook or callback run in a nested loop). `X` keeps `h` and
 /// `main`, as with the plain call. Before the capture guard, the `hash` rows lost both.
 #[test]
@@ -945,7 +945,7 @@ fn format_trace_cap_never_orphans_collapse_marker() {
     }
 }
 
-/// A `recover:`-caught fault leaves no stale frames: a *later* uncaught fault's trace shows only
+/// A `recover`-caught fault leaves no stale frames: a *later* uncaught fault's trace shows only
 /// its own chain, not the recovered call.
 #[test]
 fn recovered_fault_does_not_pollute_later_trace() {

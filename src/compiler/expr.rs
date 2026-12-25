@@ -52,7 +52,7 @@ impl Compiler {
             ExprKind::Quote(_) | ExprKind::Hole { .. } | ExprKind::MacroCall { .. } => {
                 return Err(CompileError {
                     message: "the macro surface parses but is not lowered yet (M1 experiment): \
-                              `@quote:`, `$` holes and `@name(…)` calls need the M2/M3 expansion pass"
+                              `@quote`, `$` holes and `@name(…)` calls need the M2/M3 expansion pass"
                         .to_string(),
                     span: expr.span,
                 });
@@ -689,7 +689,7 @@ impl Compiler {
         let call = match target {
             DeferTarget::Call(call) => call,
             DeferTarget::Block(body) => {
-                // `defer:` block → a synthetic zero-arg closure capturing the referenced bindings by
+                // `defer` block → a synthetic zero-arg closure capturing the referenced bindings by
                 // reference at the defer point (exactly `compile_spawn`'s Block arm), then
                 // defer-invoke it with 0 args. Reuses `MakeClosure` + `DeferCall` — no
                 // new op. Free-variable capture (Finding D): only names the block references.

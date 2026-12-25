@@ -7,7 +7,7 @@
 #   l := net.listen("127.0.0.1:8080")?
 #   http.serve(l, fn (q: http.Request) -> http.Response: http.text(200, "hi"))
 #
-# The handler always returns a `Response`: the serve loop runs the call under `recover:` and
+# The handler always returns a `Response`: the serve loop runs the call under `recover` and
 # answers a fault with a `500` whose body carries the fault text. A malformed request is a `400`
 # before the handler runs.
 #
@@ -358,7 +358,7 @@ fn _respond(
     _send(sock, resp, req.method == "HEAD", timeout_ms)
 }
 
-# One connection, end to end. Its own `None!` so `_handle` can put ONE `recover:` boundary around
+# One connection, end to end. Its own `None!` so `_handle` can put ONE `recover` boundary around
 # the whole request: a fault in reading/parsing answers 400, and a spawned connection task can never
 # take the run down with it (a fault that escapes a daemon ends the program).
 fn _serve_connection(

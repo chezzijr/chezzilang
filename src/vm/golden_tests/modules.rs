@@ -174,7 +174,7 @@ fn ffi_handle_crosses_shared_set() {
     );
 }
 
-/// The FFI-over-`Channel` send now SUCCEEDS (Ok), byte-identical: `recover:` sees an
+/// The FFI-over-`Channel` send now SUCCEEDS (Ok), byte-identical: `recover` sees an
 /// `Ok` → prints `false`. (Was `true` when the send rejected; the flip proves the send accepts it.)
 #[test]
 fn ffi_handle_send_succeeds() {

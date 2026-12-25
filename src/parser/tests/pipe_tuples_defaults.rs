@@ -294,7 +294,7 @@ fn param_carries_name_span() {
 
 #[test]
 fn struct_field_carries_name_span() {
-    // `struct S:` then a 4-space-indented `fld: int` — the field name is at line 2, col 5.
+    // `struct S` then a 4-space-indented `fld: int` — the field name is at line 2, col 5.
     let StmtKind::Struct { fields, .. } = only("struct S {\n    fld: int\n}\n") else {
         panic!()
     };
@@ -465,7 +465,7 @@ fn method_required_after_default_rejected() {
 
 // --- or-patterns + nested nullary -----------------------------------------------------------
 
-/// The pattern of the first arm of `match x:` in a one-statement program.
+/// The pattern of the first arm of `match x` in a one-statement program.
 fn first_arm_pattern(src: &str) -> Pattern {
     match only(src) {
         StmtKind::Match { mut arms, .. } => arms.remove(0).pattern,

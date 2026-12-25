@@ -42,7 +42,7 @@ struct _Job {
     drop_job: fn() -> None
 }
 
-# Run `f` under the worker's `recover:` and put its outcome in the Task's channel. The channel is
+# Run `f` under the worker's `recover` and put its outcome in the Task's channel. The channel is
 # bounded at one value: the first send wins, so a result racing a cancel never blocks a worker.
 fn _run_job[T](f: fn(cancel.Token) -> T, tok: cancel.Token, ch: Channel[T!]) {
     r := recover: f(tok)

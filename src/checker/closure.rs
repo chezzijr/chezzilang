@@ -9,7 +9,7 @@ impl Checker {
     /// A free closure's param type, inferred from how its body USES the param (sources #2/#3 — only
     /// when there is no expected/slot type). **Shallow + precise** (closes the bare-param structural
     /// trap without over-pinning): source #2 — a `match` whose scrutinee is the BARE param identifier
-    /// (`match x:`, not `match x.f:` / `match g(x):`), pinned from its first concrete arm; source #3 —
+    /// (`match x`, not `match x.f` / `match g(x)`), pinned from its first concrete arm; source #3 —
     /// a member access on the bare param (`x.f` / `x.m()`) whose name is declared by exactly one struct.
     /// Source #2 wins. Does NOT descend into nested closures (an inner param shadowing the name is
     /// unrelated). Read-only; returns `None` when nothing pins the param.
@@ -185,7 +185,7 @@ impl Checker {
                 for arm in arms {
                     // Scope-awareness: an arm whose pattern BINDS `name` (a tuple/variant sub-position
                     // or a bare catch-all of the same spelling) shadows the closure param inside the
-                    // guard + body — a `match <name>:` there reads that binding, not the param, so it
+                    // guard + body — a `match <name>` there reads that binding, not the param, so it
                     // must NOT pin. Skip the shadowed arm's guard/body.
                     if arm.pattern.binders().iter().any(|(n, _)| *n == name) {
                         continue;
@@ -305,9 +305,9 @@ impl Checker {
                     }
                 }
             }
-            // `?.`/`??` carriers are lowered before checking. `recover:` carries a statement block
+            // `?.`/`??` carriers are lowered before checking. `recover` carries a statement block
             // (which can introduce its own bindings); it is NOT scanned — a param pinnable only from
-            // inside a `recover:` body stays un-inferable and requires an annotation (sound: this is
+            // inside a `recover` body stays un-inferable and requires an annotation (sound: this is
             // the conservative v1 fallback, never a mis-pin). Leaves (`Ident`/literals/`RawStr`)
             // have no child to scan.
             ExprKind::Int(_)
@@ -492,7 +492,7 @@ impl Checker {
         if block_missing_ret {
             self.error(
                 closure_span,
-                "a block-bodied closure needs a return type: write `fn(…) -> T:`",
+                "a block-bodied closure needs a return type: write `fn(…) -> T { … }`",
             );
         }
         // Source #1 — the *expected* type of the slot the closure literal sits in. When it is a

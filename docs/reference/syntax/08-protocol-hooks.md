@@ -1,3 +1,86 @@
+### Parameterized protocols
+
+A protocol may take type parameters (`protocol Container[T]`). A bound supplies the arguments, and a
+type satisfies it with them substituted:
+
+```chezzi
+protocol Container[T] {
+    fn get(self, i: int) -> T
+}
+
+fn first[X: Container[int]](c: X) -> int {   # T pinned to int; c.get(0) is int
+    return c.get(0)
+}
+```
+
+- The number of args must match the arity (a bare protocol takes none).
+- A parameterized protocol is a value type too: `c: Container[int]` is a valid parameter, return,
+  field or reassignment slot (an existential). Its methods and its embeds' methods are callable,
+  except a method taking `Self`. The args are checked at every store/pass and erased at runtime. A
+  method that returns the protocol's param recovers the arg: `c.get(0)` on a `Container[int]` is `int`.
+- Value-position protocols are invariant: `Container[int]`, `Container[str]` and bare `Container` are
+  three distinct types (no `Iterator[int]`→`Iterable[int]` subsumption). A bare generic protocol as a
+  value type has unbound params, so a struct with a concrete-typed method does not conform; supply the args.
+
+```chezzi
+fn first(c: Container[int]) -> int {   # existential value slot
+    return c.get(0) + 1               # c.get(0) recovers to int
+}
+```
+
+#### A parameterized protocol keys overloads
+
+A type may declare one method name several times when its declaration lists a parameterized protocol
+that keys it, one declaration per argument (Rust's several `impl Parse<S> for W`). The key is the
+requirement's parameter that names the protocol's type parameter (a static `fn parse(x: S) -> Self`:
+the argument picks), or the return of a `self`-only method that is the type parameter
+(`fn into(self) -> T`: the call's `[T]` or its annotation picks). `m[X]` names the type at the key,
+one declaration or several: `W.parse[str]("ab")` runs the `str` overload, `r.into[float]()` the
+`float` one. `std.convert`'s `From`, `TryFrom`, `Into` and `TryInto` are such protocols; any user
+protocol is too:
+
+```chezzi
+protocol Parse[S] {
+    fn parse(x: S) -> Self
+}
+
+struct W(Parse[int], Parse[str]) {
+    n: int
+    fn parse(x: int) -> W {
+        return W(x)
+    }
+    fn parse(x: str) -> W {
+        return W(x.len())
+    }
+}
+
+a := W.parse(3)       # the int overload
+b := W.parse("ab")    # the str overload
+```
+
+- Only a parameterized protocol the DECLARATION LISTS keys its methods: overloading `from` needs
+  `From[int]`/`From[str]` in the struct's list (and `import From from std.convert` to spell the
+  name). Without one, a repeat is *method 'parse' is already defined*, as is every repeated plain
+  method (no free overloading, as in Rust, Go and Python).
+- The key is decided once, at the declaration, and travels with the type: a module that imports only
+  `W` calls `W.parse("a")` with no import of `Parse`.
+- The receiver decides which protocols can key a method: a static `parse` is keyed only by a
+  static requirement (`Parse[S]`'s `parse(x: S)`), an instance one only by an instance requirement
+  (`Emit[T]`'s `parse(self) -> T`), so two listed protocols do not conflict. Two listed protocols
+  whose requirements of one receiver key one name differently (`parse(x: S)` and
+  `parse(n: int, x: S)`) are *protocols Parse[S] and Pick[S] both declare 'parse' with different
+  overload keys*.
+- The key may be a later parameter: `protocol Build[S]: fn build(n: int, x: S) -> Self` picks by
+  the second argument (`M.build(1, "ab")`, `M.build(1, x="ab")`, `M.build[str](1, "ab")`).
+- The declaration rules (shape, overlap) and the picks are the conversions' rules:
+  [`03-semantics-and-conversions.md`](../spec/03-semantics-and-conversions.md).
+
+> **A protocol crosses a module boundary like any other declaration.** `mod.Named` and
+> `import Named from mod` (with or without `as`) resolve, in a bound too: `[T: mod.Named]`,
+> `where T: mod.Named`, `[T: mod.A + mod.B]`, `[S: mod.Container[int]]` and a parent
+> `protocol P(mod.Named)`. A static requirement dispatches as for `[T: Named]`. The last segment is the protocol
+> and the rest is the module: `[T: a.b.Named]` names module `a.b` and needs an un-aliased `import a.b`.
+
 ### Iteration: `Iterable[T]` and `Iterator[T]`
 
 The `std.iter` protocols `Iterable[T]` and `Iterator[T]` are parameterized bounds that **recover** `T` from the
@@ -66,8 +149,8 @@ not an `Iterable[Any]`. A bare `Iterable` with no arg is not iterable. An `Itera
 
 A method is the hook an operator calls (`iter` / `next` for `for`, `str` for `print`, `index` /
 `slice` / `set_index` for `x[k]`, `contains` for `in`, `eq` for `==`, `hash`, `compare`, the arithmetic
-methods) exactly when the type **lists** the hook's protocol (`struct P(Stringable):`,
-`struct V(Add):`, `enum E(Eq):`) and writes the method with the builtin protocol's requirement:
+methods) exactly when the type **lists** the hook's protocol (`struct P(Stringable)`,
+`struct V(Add)`, `enum E(Eq)`) and writes the method with the builtin protocol's requirement:
 `self` first, the protocol's parameter and return types, no type parameters of its own — with ONE
 exception. **`Eq` and `Stringable` are free**: every struct/enum has them, so an
 `eq(self, other: Self) -> bool` or `str(self) -> str` with those exact parameter TYPES is the hook
@@ -177,7 +260,7 @@ print([x, x])                 # [[], []]       — shared, not cyclic
 ```
 
 A `str(self)` hook is not guarded. `==` and hashing on cyclic data fault with `maximum structural
-depth` (`recover:` catches it). An acyclic nest deeper than 10 000 levels faults on print.
+depth` (`recover` catches it). An acyclic nest deeper than 10 000 levels faults on print.
 
 ### Hashing: `Hashable`
 

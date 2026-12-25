@@ -898,7 +898,7 @@ test fn u() {
     );
 }
 
-// Cell 33: as cell 31, after a `recover:` caught an earlier fault of the body. The caught fault
+// Cell 33: as cell 31, after a `recover` caught an earlier fault of the body. The caught fault
 // is handled, so it leaves no stamp: the daemon's fault still came first and is the verdict.
 #[test]
 fn c33_recovered_fault_leaves_no_stamp() {
@@ -940,7 +940,7 @@ test fn t() {
     );
 }
 
-// Cell 34: the body's own fault `X` unwinds first, and a `recover:` inside its `defer` catches
+// Cell 34: the body's own fault `X` unwinds first, and a `recover` inside its `defer` catches
 // another fault. That catch handles only its own fault: `X` keeps its frames and its stamp, so it
 // stays the verdict ahead of the later daemon fault.
 #[test]
@@ -1027,7 +1027,7 @@ test fn t() {
     );
 }
 
-// Cell 36: a `parallel:` child's fault cuts `h`, and a `recover:` in `h`'s `defer` catches another
+// Cell 36: a `parallel` child's fault cuts `h`, and a `recover` in `h`'s `defer` catches another
 // fault: the child's fault keeps its frames.
 #[test]
 fn c36_recover_in_defer_keeps_delivered_fault() {
@@ -1068,7 +1068,7 @@ test fn t() {
 }
 
 // Cell 37: as cell 34, with the caught fault raised in a `hash` hook (a nested loop): the hook's
-// fault is caught by the newer `recover:`, so it never replaces `X`'s frames or its place.
+// fault is caught by the newer `recover`, so it never replaces `X`'s frames or its place.
 #[test]
 fn c37_recover_in_defer_hook_fault_keeps_outer_fault() {
     cell(
@@ -1114,7 +1114,7 @@ test fn t() {
     );
 }
 
-// Cell 38: a `parallel:` child faults at 20 ms and a daemon at 100 ms, while a `recover:` in `h`'s
+// Cell 38: a `parallel` child faults at 20 ms and a daemon at 100 ms, while a `recover` in `h`'s
 // `defer` catches another fault: the delivered child fault keeps its place ahead of the daemon's.
 #[test]
 fn c38_delivered_fault_keeps_its_place() {

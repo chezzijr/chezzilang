@@ -1,4 +1,4 @@
-//! A struct's or enum's protocol list (`struct Sq(Shape):`) is checked at the declaration, as
+//! A struct's or enum's protocol list (`struct Sq(Shape)`) is checked at the declaration, as
 //! Rust checks `impl P for T`: each entry names a protocol with as many type arguments as it takes,
 //! the type writes every method of each listed protocol with the protocol's signature and satisfies
 //! each of its parents (supertraits), and a bundle (`Arithmetic`) is listed by its parts. Each cell is one program run through `chezzi check`: it must fail with

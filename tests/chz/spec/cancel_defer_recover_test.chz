@@ -1,8 +1,8 @@
-# tests/chz/spec/cancel_defer_recover_test.chz — W7-3: the `recover:` / cancel-teardown boundary.
+# tests/chz/spec/cancel_defer_recover_test.chz — W7-3: the `recover` / cancel-teardown boundary.
 #
-# A `defer` is never itself cancelled (docs/reference/concurrency/), so a `recover:` installed INSIDE a
+# A `defer` is never itself cancelled (docs/reference/concurrency/), so a `recover` installed INSIDE a
 # defer body must catch faults raised beneath it even while the task is being torn down by a
-# nursery cancel — while a `recover:` OUTSIDE the defer still must NOT defeat the cancel, and the
+# nursery cancel — while a `recover` OUTSIDE the defer still must NOT defeat the cancel, and the
 # pending cancel must resume travelling up once the defer body finishes.
 #
 # Asserts on a Shared accumulator read AFTER the join (never inter-task print order). Orders the
@@ -13,7 +13,7 @@
 # by `chz_suite_passes` (`tests/chz_suite.rs`).
 import std.concurrency
 
-# (a) THE FIX: a `recover:` inside a cancelled task's defer body catches, so the rest of the defer
+# (a) THE FIX: a `recover` inside a cancelled task's defer body catches, so the rest of the defer
 # body still runs ("AB", not "A") — and the original sibling fault still surfaces at the nursery.
 test fn recover_inside_defer_of_cancelled_task_catches() {
     log := concurrency.Shared("")
@@ -41,7 +41,7 @@ test fn recover_inside_defer_of_cancelled_task_catches() {
     assert "{outer}" == "!sibling-fault", "outer={outer}"
 }
 
-# (b) FENCE: a `recover:` OUTSIDE the defer body still cannot defeat the cancel — the statement
+# (b) FENCE: a `recover` OUTSIDE the defer body still cannot defeat the cancel — the statement
 # after it never runs.
 test fn recover_outside_defer_cannot_defeat_cancel() {
     log := concurrency.Shared("")
@@ -66,7 +66,7 @@ test fn recover_outside_defer_cannot_defeat_cancel() {
     assert log.get() == "D", "log={log.get()} outer={outer}"
 }
 
-# (b2) FENCE — a fault raised INSIDE the defer body (`in_defer()`) while the only live `recover:`
+# (b2) FENCE — a fault raised INSIDE the defer body (`in_defer()`) while the only live `recover`
 # sits OUTSIDE the defer must NOT resume the cancelled task. This pins the observable CONTRACT, not
 # the `caught_here` term: measured on the real binary, replacing `!(in_defer() && caught_here)`
 # with `!in_defer()` leaves every test here byte-identical, so no program we could construct

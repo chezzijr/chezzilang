@@ -1,4 +1,4 @@
-# `panic(msg)` — raise the same recoverable fault the runtime uses for overflow/OOB. A `recover:`
+# `panic(msg)` — raise the same recoverable fault the runtime uses for overflow/OOB. A `recover`
 # beneath it catches it as `!e` with `e.error() == msg`; uncaught, it aborts the program with
 # that message (same as an integer overflow). `defer`s run as it unwinds.
 #
@@ -17,7 +17,7 @@ fn risky() {
 }
 
 fn main() {
-    # Caught by `recover:` → an error whose `.error()` is the panic string.
+    # Caught by `recover` → an error whose `.error()` is the panic string.
     a: None!Error = recover {
         panic("boom")
     }
@@ -27,7 +27,7 @@ fn main() {
     }
 
     # The defer fires as the panic unwinds, before the boundary regains control.
-    # `recover:` over a VOID call yields `None!Error`, so the `?v` arm binds `_`: None has no
+    # `recover` over a VOID call yields `None!Error`, so the `?v` arm binds `_`: None has no
     # value form, and binding it (`?v` + `{v}`) is a type error.
     b := recover {
         risky()

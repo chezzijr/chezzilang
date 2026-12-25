@@ -1,8 +1,8 @@
 #![allow(clippy::wildcard_enum_match_arm)]
 //! TICKET-240 (wave 22 Family D): the grid is wrapper path x inner value x write depth.
-//! Every cell does its write inside `recover:` in the task and sends `runs`, or `other` with the
+//! Every cell does its write inside `recover` in the task and sends `runs`, or `other` with the
 //! fault's message; the parent prints its own named values after the join. M3.4 (Go model): a
-//! spawn, a `spawn:` capture and an Executor job hold the parent's values by handle, so every cell
+//! spawn, a `spawn` capture and an Executor job hold the parent's values by handle, so every cell
 //! runs and a write to a value the parent can reach lands in the parent's view (Go, a goroutine
 //! writes through a pointer: the parent sees the write). Each cell writes its own `named{n}` /
 //! `nn{n}`: one value written by two tasks would be a race (the user's bug). Each program runs in

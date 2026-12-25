@@ -151,7 +151,7 @@ test fn r10_box_closure_write() {
     assert s.get() == 40, "box is {s.get()}"
 }
 
-# A module whose own top-level `parallel:` writes its global while it initializes. Go: 7.
+# A module whose own top-level `parallel` writes its global while it initializes. Go: 7.
 test fn r11_late_module_init_write() {
     assert lib.L == 7, "lib.L is {lib.L}"
 }

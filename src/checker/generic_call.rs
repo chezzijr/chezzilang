@@ -85,7 +85,7 @@ impl Checker {
             self.error(
                 span,
                 format!(
-                    "`{tname}.{method}(...)`: no hidden type witness for '{tname}' is reachable here. One exists only where '{tname}' is declared by a FUNCTION or a MEMBER (`fn f[{tname}: <bound>](...)`) — in that body and in any closure, `spawn:`/`defer:` block or nested `fn` inside it. A type parameter of an enclosing TYPE (`struct Bx[{tname}]`) never has one: the concrete type is erased once a value exists. Declare '{tname}' on the function or member, or pass a factory function (a `fn(...) -> {tname}` parameter)"
+                    "`{tname}.{method}(...)`: no hidden type witness for '{tname}' is reachable here. One exists only where '{tname}' is declared by a FUNCTION or a MEMBER (`fn f[{tname}: <bound>](...)`) — in that body and in any closure, `spawn`/`defer` block or nested `fn` inside it. A type parameter of an enclosing TYPE (`struct Bx[{tname}]`) never has one: the concrete type is erased once a value exists. Declare '{tname}' on the function or member, or pass a factory function (a `fn(...) -> {tname}` parameter)"
                 ),
             );
             return Ty::Unknown;
@@ -294,7 +294,7 @@ impl Checker {
                                  abstract here, and no hidden type witness for '{p}' is reachable \
                                  at this call site. One exists only where '{p}' is declared by a \
                                  FUNCTION or a MEMBER — in that body and in any closure, \
-                                 `spawn:`/`defer:` block or nested `fn` inside it. A type \
+                                 `spawn`/`defer` block or nested `fn` inside it. A type \
                                  parameter of an enclosing TYPE (`struct Bx[{p}]`) never has one: \
                                  the concrete type is erased once a value exists. Declare '{p}' on \
                                  the member instead (`fn m[{p}: <bound>](self, ...)`), or take a \

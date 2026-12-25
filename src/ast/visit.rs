@@ -1,11 +1,11 @@
 //! AST: the expression-order traversal the `@macro` expander and its reachability scan walk (M3).
 //!
 //! [`visit_exprs_in_block`] visits every expression a statement list contains — nested fn, struct,
-//! enum and protocol bodies, closures, match arms, comprehensions and `wait:` arms included — in
+//! enum and protocol bodies, closures, match arms, comprehensions and `wait` arms included — in
 //! source order. `f` returns `false` to stop the whole walk, which is how the expander finds and
 //! replaces ONE `MacroCall` at a time.
 //!
-//! A `@quote:` body is DATA (a captured fragment) and is skipped by [`visit_exprs_in_block`]; use
+//! A `@quote` body is DATA (a captured fragment) and is skipped by [`visit_exprs_in_block`]; use
 //! [`visit_exprs_in_block_all`] to enter it too. That variant exists for the macro runner's
 //! REACHABILITY scan: a `$(…)` hole inside a quote IS macro code (evaluated when the macro runs), and
 //! a quoted identifier may still name a module-level binding the runner must keep. Expansion itself
@@ -39,7 +39,7 @@ pub trait Visitor {
 
 /// Where names are bound.
 pub enum Binder<'a> {
-    /// The target of a `let`, a `for`, a comprehension clause or a `wait:` arm.
+    /// The target of a `let`, a `for`, a comprehension clause or a `wait` arm.
     Target(&'a mut Pattern),
     /// The pattern of a `match` arm: a bare name in it can be a variant.
     Arm(&'a mut Pattern),
@@ -69,23 +69,23 @@ impl Visitor for Exprs<'_, '_> {
     }
 }
 
-/// Visit every expression of `stmts` in source order, skipping `@quote:` bodies.
+/// Visit every expression of `stmts` in source order, skipping `@quote` bodies.
 /// Returns `false` when `f` stopped the walk.
 pub fn visit_exprs_in_block(stmts: &mut [Stmt], f: &mut Visit<'_>) -> bool {
     visit_block(stmts, &mut Exprs(f), false)
 }
 
-/// Like [`visit_exprs_in_block`], but also enters `@quote:` bodies and `$(…)` holes.
+/// Like [`visit_exprs_in_block`], but also enters `@quote` bodies and `$(…)` holes.
 pub fn visit_exprs_in_block_all(stmts: &mut [Stmt], f: &mut Visit<'_>) -> bool {
     visit_block(stmts, &mut Exprs(f), true)
 }
 
-/// Visit `e`, then its children, skipping `@quote:` bodies. `f` returning `false` stops the walk.
+/// Visit `e`, then its children, skipping `@quote` bodies. `f` returning `false` stops the walk.
 pub fn visit_exprs(e: &mut Expr, f: &mut Visit<'_>) -> bool {
     visit_expr(e, &mut Exprs(f), false)
 }
 
-/// Walk `stmts` with `v`, skipping `@quote:` bodies.
+/// Walk `stmts` with `v`, skipping `@quote` bodies.
 pub fn walk_block(stmts: &mut Block, v: &mut dyn Visitor) -> bool {
     visit_block_ref(stmts, v, false)
 }

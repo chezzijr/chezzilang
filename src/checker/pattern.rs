@@ -47,7 +47,7 @@ impl BareName {
 
 impl Checker {
     /// The variant that an `import V from Enum` of this module binds to the pattern head `name`. A
-    /// macro may quote a bare head that only the caller imports, which its `@quote:` took for a
+    /// macro may quote a bare head that only the caller imports, which its `@quote` took for a
     /// binder.
     pub(super) fn imported_variant(&self, name: &str) -> Option<&ImportedVariant> {
         self.imported_variants.get(written_name(name))

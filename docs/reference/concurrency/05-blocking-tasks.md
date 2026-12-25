@@ -7,21 +7,21 @@ T=1, T=2 and T=0 against the Go answer. Changing a cell means changing `block::m
 this table in one commit.
 
 The steps a wait takes come from one more table, `block::wait_steps(spec, ctx)`. `Vm::wait_begin`
-takes steps 2 and 3 once at the start of the wait and `Vm::wait_end` undoes them at its end (an in-place channel or `wait:` loop returns to its caller between ticks, so it brackets each tick) (Go
+takes steps 2 and 3 once at the start of the wait and `Vm::wait_end` undoes them at its end (an in-place channel or `wait` loop returns to its caller between ticks, so it brackets each tick) (Go
 `entersyscall` / `exitsyscall`); the one wait door, `Vm::wait_door`, takes step 1 on each tick:
 
 | step | when |
 |---|---|
 | 1. detach the thread from the run's one heap | every wait |
-| 2. hold no runner permit for the whole wait, and give a `parallel:` body's runner slot to its sched | every row of the table below but `extern`, when the thread holds one; the end takes a free permit first, else queues |
+| 2. hold no runner permit for the whole wait, and give a `parallel` body's runner slot to its sched | every row of the table below but `extern`, when the thread holds one; the end takes a free permit first, else queues |
 | 3. demote (hand the runner slot to a replacement) | the `D` cells below; a nursery join hands its slot over in its own joiner, in its `D` cell |
 
 The run's one deadlock check does not read this table. It reads one run-wide count of the tasks
 that are not asleep, which changes only when a task starts, parks, is woken or ends (Go's
-`checkdead`). A parked fiber is asleep: a channel, `wait:`, guard or join wait parks it. A task
+`checkdead`). A parked fiber is asleep: a channel, `wait`, guard or join wait parks it. A task
 that waits in place stays awake: a stdin read, a demoted wait (an FFI callback, a map/set probe
 hook), a blocking native, a socket, a C call. A pending timer counts as awake while a task waits on it and it has not fired, so a
-`wait:` whose timer arm is live returns at the deadline, as Go's `select` with `time.After` does.
+`wait` whose timer arm is live returns at the deadline, as Go's `select` with `time.After` does.
 When the count reaches 0 with tasks alive, the run ends with `deadlock: every task is blocked`
 ([02-channel.md](02-channel.md)). `tests/wait_counts_grid.rs` runs each wait kind in each context as
 a deadlock and as a live program, and `tests/awake_count_grid.rs` pins the count itself.
@@ -54,7 +54,7 @@ Contexts:
 
 | context | what it is |
 |---|---|
-| **Park** | a fiber with no host frame under it. Every party that runs Chezzi code is a fiber (`main` is fiber 1, a `spawn:` task, a pool job), and every callback runs as a frame on it, so its waits are **Park** too: a hook, an operator, a nested `==`/`!=`/`in`/`str`/`<` walk (`contains`, `index_of`, `unique`, `dedup`, `sort`, `sort_by_key`, `min`/`max`, `x.eq(y)`, `x.str()`, `x.compare(y)`, `print`, an f-string, a failed `assert`'s operand text), a HOF callback (a native callee such as `xs.map(time.sleep_ms)` included), a sort comparator, a `T.from_iter(it)` or `ch.iter()` drain, a `json.decode` `default` thunk, a `Shared`/`RwShared` closure, a generator body and every `defer` drain, a hard-halt one (`--timeout`, `--max-heap`, a cancel) included |
+| **Park** | a fiber with no host frame under it. Every party that runs Chezzi code is a fiber (`main` is fiber 1, a `spawn` task, a pool job), and every callback runs as a frame on it, so its waits are **Park** too: a hook, an operator, a nested `==`/`!=`/`in`/`str`/`<` walk (`contains`, `index_of`, `unique`, `dedup`, `sort`, `sort_by_key`, `min`/`max`, `x.eq(y)`, `x.str()`, `x.compare(y)`, `print`, an f-string, a failed `assert`'s operand text), a HOF callback (a native callee such as `xs.map(time.sleep_ms)` included), a sort comparator, a `T.from_iter(it)` or `ch.iter()` drain, a `json.decode` `default` thunk, a `Shared`/`RwShared` closure, a generator body and every `defer` drain, a hard-halt one (`--timeout`, `--max-heap`, a cancel) included |
 | **Reentered** | a fiber with a host frame under it: an FFI callback (a C frame is under it, as under Go's cgo callback), a map/set probe hook (`hash`, or a key's `eq` during a lookup or set algebra), or a `defer` drain under one of those. An `Inline` native or a builtin (`ord`, `chr`, `panic`) still runs its callee nested, but none of them can wait or call user code |
 
 Modes:
@@ -70,10 +70,10 @@ Modes:
 | `recv` (empty) | P | D | no |
 | `timer(ms).recv()` | P | D | yes |
 | full `send` | P | D | no |
-| `wait:` (recv arms) | P | D | no |
-| `wait:` with a send arm | P | D | no |
-| `wait:` with a timer arm | P | D | yes |
-| `wait:` with timer + send arms | P | D | yes |
+| `wait` (recv arms) | P | D | no |
+| `wait` with a send arm | P | D | no |
+| `wait` with a timer arm | P | D | yes |
+| `wait` with timer + send arms | P | D | yes |
 | `sleep_ms` | P | D | yes |
 | blocking native (`fs`, `request`, `process`) | P | D | yes |
 | stdin (`io.input`, …), a `Writer`/`Reader` on a FIFO, pipe or device | D | D | yes |
@@ -81,7 +81,7 @@ Modes:
 | `net.connect` handshake | P | I | yes |
 | `Shared` update guard | P | D | no |
 | a pool's `shutdown()` (a channel wait) | P | D | no |
-| `parallel:` nursery join | P | D | no |
+| `parallel` nursery join | P | D | no |
 | `extern` C call (the watcher hands over a long call's permit) | I | I | yes |
 
 A program that waits on a `signal.notify` channel is no deadlock: the daemon that fills the channel
@@ -108,11 +108,11 @@ How `will_return` drives the deadlock accounting, and the cells judged against G
 
 ### `std.net` — where a would-block socket op blocks
 
-A fiber parks on the netpoller: `main`, a `spawn`/`parallel:` task and a pool job alike. A
+A fiber parks on the netpoller: `main`, a `spawn`/`parallel` task and a pool job alike. A
 socket op **blocks its thread in place** only in the Reentered context (an FFI callback or a map/set
 probe hook): `accept`/`read`/`read_bytes`/`write`/`recv_from` demote the worker first (a replacement
 worker runs the other fibers), and a `connect` handshake blocks in place and keeps its slot, since the
-kernel completes it and it starves no Chezzi party. Use `spawn`/`parallel:` for socket work.
+kernel completes it and it starves no Chezzi party. Use `spawn`/`parallel` for socket work.
 
 - **On top-level `main`, an untimed op has NO escape but a signal.** SIGINT ends the program, or a task that waits
   on `signal.notify([signal.INT])` closes the socket. The other escapes are the op's own
@@ -161,7 +161,7 @@ make the program deterministic by construction, before calling a diff a defect. 
 
 ## 7. What crosses a task boundary
 
-**The model — a task shares the parent's values (the Go rule).** A `spawn`ed task, a `spawn:`
+**The model — a task shares the parent's values (the Go rule).** A `spawn`ed task, a `spawn`
 block and a pool job hold the values they get by handle, as a goroutine does: a captured
 local is one cell the task and the parent share (a loop variable gets a cell per iteration), and a
 `spawn f(xs)` argument, a `spawn obj.m()` receiver and a job's captures are the parent's objects
@@ -232,12 +232,12 @@ write.
 A live generator is an object like any other: a task that gets one drives the parent's generator,
 so the parent's `next()` after the join continues where the task left it. Two tasks that drive one
 generator at once race; the one that calls `next()` while the other runs the body faults
-`generator already running` (CPython: `ValueError: generator already executing`), and `recover:`
+`generator already running` (CPython: `ValueError: generator already executing`), and `recover`
 catches it.
 
 ## 8. Daemon / background tasks
 
-A `spawn` that is not directly in a `parallel:` block ([§3](01-model.md#nursery-scoping-rules)) is a
+A `spawn` that is not directly in a `parallel` block ([§3](01-model.md#nursery-scoping-rules)) is a
 **daemon**, as with Go's `go f()`. Nothing waits for it:
 
 ```chezzi
@@ -257,7 +257,7 @@ print("main ends")      # the only line printed; rc=0
   entry module's top level, so a `fn main()` that returns while the top level runs on ends nothing.
   A daemon parked at that point is not a deadlock.
 - **A daemon's fault ends the run**, as a panicking goroutine ends a Go process.
-- **A parent's fault or cancel does not reach a daemon.** A `recover:` that catches the parent's
+- **A parent's fault or cancel does not reach a daemon.** A `recover` that catches the parent's
   fault leaves the daemon running.
 - **A deadlock counts daemons.** When every task is blocked, daemons included, the run ends with
   the deadlock report, which lists them.
@@ -342,12 +342,12 @@ fn main() {
 - **A job's captures are shared** (M3.4, Go): the job holds the submitter's captured values by handle,
   so its writes land on them and it sees the submitter's later writes. Order the two with a `Channel`,
   a box or `shutdown()`, or they race.
-- **Reach for `parallel:` first.** A pool is for work that must outlive the block that starts it, and
+- **Reach for `parallel` first.** A pool is for work that must outlive the block that starts it, and
   it does not restart a job (no supervision policies).
 
 #### Faults and `Task.get()`
 
-- **A job's fault or cancel appears only in `t.get()`.** The worker calls the job under `recover:` and
+- **A job's fault or cancel appears only in `t.get()`.** The worker calls the job under `recover` and
   puts the outcome in the Task: `shutdown()` raises nothing, the run does not end, and every sibling
   still runs. `get()` returns the job's own `!e` (its `error()` and `origin()`).
 - **`get()` does not flatten.** A job that returns `U!` gives `t.get() -> U!!`: the outer `!` is the
@@ -376,7 +376,7 @@ fn main() {
 
 #### Blocking inside a job, and the deadlock
 
-A job is a task like a `spawn`ed one: on an empty `recv`, a full `send`, a `wait:` or a join it parks.
+A job is a task like a `spawn`ed one: on an empty `recv`, a full `send`, a `wait` or a join it parks.
 The deadlock check is one global rule over every task of the run (main, every spawned task, every job),
 Go's `all goroutines are asleep`. A one-worker pool whose job `get()`s another job of the same pool is
 the shape to know:

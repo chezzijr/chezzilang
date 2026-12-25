@@ -181,7 +181,7 @@ fn json_raw_control_char_in_string_is_error_parity() {
 /// Finding C: `json.stringify` FAULTS (recoverable, Go-style) on a non-finite `Json.Num`
 /// (NaN / +inf / -inf) instead of emitting the invalid bare tokens `NaN`/`inf`/`-inf` — which are
 /// not valid JSON and are rejected by Chezzi's own `json.parse`. The fault is catchable under
-/// `recover:` with a byte-identical message.
+/// `recover` with a byte-identical message.
 #[test]
 fn json_stringify_non_finite_faults_parity() {
     let out = golden_entry(
@@ -861,7 +861,7 @@ fn math_abs_min_overflows() {
 
 #[test]
 fn math_abs_min_overflow_is_recoverable() {
-    // The overflow is a normal recoverable fault: `recover:` turns it into an Err, not a crash.
+    // The overflow is a normal recoverable fault: `recover` turns it into an Err, not a crash.
     let src = "import std.math\nfn main() {\n    x := -9223372036854775807 - 1\n    r := recover {\n        math.abs(x)\n    }\n    match r {\n        ?v: print(v)\n        !e: print(e.error())\n    }\n}\nmain()";
     let out = golden_entry(src);
     assert!(out.contains("integer overflow in abs"), "{out}");
@@ -955,7 +955,7 @@ main()
 
 #[test]
 fn generator_reentrancy_fault_is_recoverable() {
-    // The fault is an ordinary RuntimeError: catchable by `recover:`, never a host panic. Also
+    // The fault is an ordinary RuntimeError: catchable by `recover`, never a host panic. Also
     // fires when the re-entrancy is a `for` over the SAME generator (the for-loop intrinsic routes
     // through the same resume path as an explicit `.next()`).
     let src = r#"

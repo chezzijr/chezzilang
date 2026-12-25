@@ -1,4 +1,4 @@
-# `Executor` — DETACHED work queue (the escape hatch when work outlives a `parallel:` scope).
+# `Executor` — DETACHED work queue (the escape hatch when work outlives a `parallel` scope).
 # Same task as demo_spawn.chz. `submit` STARTS a detached job at once; `shutdown()` waits for the
 # submitted work. No lexical scope ties the jobs — you own the wait point.
 

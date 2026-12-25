@@ -1,6 +1,6 @@
 //! W8-7 — the sys-time gate. `docs/contributing/gaps.md` row W8-7: the DEFAULT worker count (all cores) was the
 //! SLOWEST setting, because every reduction-budget preemption (`MnSched::yield_fiber`, `src/vm/mod.rs`)
-//! broadcast `cv.notify_all()`. On a CPU-bound `parallel:` scope with more cores than tasks, each
+//! broadcast `cv.notify_all()`. On a CPU-bound `parallel` scope with more cores than tasks, each
 //! broadcast wakes every idle worker into an O(W) `try_steal` probe that finds nothing and re-parks —
 //! O(W^2) mutex/futex churn per time slice, tens of thousands of slices a second. The fix deleted the
 //! `notify_all` (the liveness argument lives on `MnSched::yield_fiber`'s doc comment); the observable
@@ -9,7 +9,7 @@
 //! **Deliberately its own file/target, not folded into `tests/chezzi_threads_cli.rs`.** Cargo runs
 //! separate integration-test targets SEQUENTIALLY (confirmed empirically: each "Running tests/X.rs"
 //! block completes before the next starts), but multiple `#[test]` fns WITHIN one target run
-//! concurrently up to `--test-threads`. This test spawns a genuinely CPU-bound 4-task `parallel:`
+//! concurrently up to `--test-threads`. This test spawns a genuinely CPU-bound 4-task `parallel`
 //! subprocess that consumes ~4 real cores for about a second; putting it in the same file as
 //! `chezzi_threads_cli.rs`'s W8-8 timing tests measurably destabilized them under
 //! `RUST_TEST_THREADS=4` — reproduced directly: 1 failure in 4 runs of the combined file vs 0 once
@@ -51,7 +51,7 @@ const HERD_WORKERS: usize = 32;
 const MAX_SYS_OVER_USER: f64 = 0.015;
 
 /// W8-7 — with many more workers than tasks (`HERD_WORKERS`, driven explicitly), a reduction-budget
-/// preemption must not thundering-herd every idle worker. A FLAT top-level `parallel:` (never
+/// preemption must not thundering-herd every idle worker. A FLAT top-level `parallel` (never
 /// nested — a nested eager scope farms no pool helpers at all and is capped at 2 runners regardless
 /// of worker count, so it would never raise this herd and would give a false green), 4 real
 /// CPU-bound prime-counting tasks (branchy/modulo work, mirroring `examples/primes_parallel.chz`'s

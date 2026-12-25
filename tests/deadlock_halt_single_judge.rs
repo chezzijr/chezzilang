@@ -344,7 +344,7 @@ fn main() {
 }
 main()
 "#,
-        // Main is task 1, at its `parallel:` join (Go twin: fatal, all asleep).
+        // Main is task 1, at its `parallel` join (Go twin: fatal, all asleep).
         site: "4:5",
         after_ok: false,
         test_mode: false,
@@ -370,7 +370,7 @@ fn main() {
 }
 main()
 "#,
-        // Main is task 1, at its `parallel:` join (Go twin: fatal, all asleep).
+        // Main is task 1, at its `parallel` join (Go twin: fatal, all asleep).
         site: "5:5",
         after_ok: false,
         test_mode: false,
@@ -413,7 +413,7 @@ test fn b_runs() {
 
 /// TICKET-223 — one row per cleanup funnel that can meet the verdict: the `on_step_fault` catch arm,
 /// its uncaught arm, a later `defer` in the same unwind, `do_try`'s recover-block and
-/// `parallel:`-body drains, and a stuck `defer` while a job fault waits. In every row the stuck `defer` is the last task awake, so it ends with every task
+/// `parallel`-body drains, and a stuck `defer` while a job fault waits. In every row the stuck `defer` is the last task awake, so it ends with every task
 /// asleep: the deadlock is the one report at that `defer`'s wait, the fault it cleans up after is
 /// not reported, and no later `defer` runs (Go twin: a deferred receive that blocks while
 /// panicking is fatal, all asleep).
@@ -646,10 +646,10 @@ fn run_cell(path: &std::path::Path, row: &Row, t: &str, seed: u32) -> Option<Str
 /// The run always ends at the first party's site with one report, and nothing prints after the
 /// verdict (since TICKET-246 a `RwShared.read` waits for a writer too: ex_rw, sp_rw); plus
 /// `CLEANUP_ROWS`, where nothing prints after the verdict and the cause keeps the report.
-/// Since TICKET-256 a `parallel:` body that waits at its own blocking op is the first party, so its
+/// Since TICKET-256 a `parallel` body that waits at its own blocking op is the first party, so its
 /// op is the report (`sp_guard`, `sp_rw`, `sp_full_send`). The report's position is task 1's own
 /// wait, and `main` is task 1, listed at its join too (plan 2026-11-17): `sp_chan` and `sp_cycle`
-/// report main's `parallel:`, and `ex_chan`, `ex_cycle` and `ex_nested` main's `shutdown()`.
+/// report main's `parallel`, and `ex_chan`, `ex_cycle` and `ex_nested` main's `shutdown()`.
 #[test]
 fn deadlock_verdict_grid_ends_at_the_first_party_site() {
     let dir = std::env::temp_dir().join(format!("chz-ticket223-grid-{}", std::process::id()));

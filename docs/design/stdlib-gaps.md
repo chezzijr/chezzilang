@@ -76,8 +76,8 @@ beside a bytes field later: that is a second carrier and violates rule 2.
 | read-write lock over one value | `RwShared[T]` (`std/concurrency.chz:56`) |
 | atomic scalar | `AtomicInt` (lock-free int), `Atomic[T]` |
 | FIFO queue / hand-over | `Channel[T]` |
-| select | `wait:` (`docs/reference/concurrency/03-shared-and-timers.md`) |
-| structured join | `parallel:` nursery |
+| select | `wait` (`docs/reference/concurrency/03-shared-and-timers.md`) |
+| structured join | `parallel` nursery |
 | background work / pool | `spawn` daemon, `Executor` |
 | pub/sub | `Broadcast[T]` (`std/concurrency/broadcast.chz`) |
 | cancellation | `cancel.Token` (`std/cancel.chz`) |
@@ -103,8 +103,8 @@ because `wait` is a keyword. The remaining rows need a VM change (`cancel.curren
 
 | item | why not | ancestor rule |
 |---|---|---|
-| `WaitGroup` | the `parallel:` nursery is the join; a manual `Add`/`Done`/`Wait` can leak or deadlock | structured concurrency is the project rule (`docs/reference/concurrency/01-model.md:270`) |
-| `Cond` / condition variable | channels plus `wait:` cover it; Go discourages `sync.Cond` for new code | Go |
+| `WaitGroup` | the `parallel` nursery is the join; a manual `Add`/`Done`/`Wait` can leak or deadlock | structured concurrency is the project rule (`docs/reference/concurrency/01-model.md:270`) |
+| `Cond` / condition variable | channels plus `wait` cover it; Go discourages `sync.Cond` for new code | Go |
 | `Barrier` / cyclic barrier | low demand; `Broadcast`/`Channel` can emulate | Python `threading.Barrier` exists, but no program has needed it |
 | countdown `Latch` | a `Channel` with N sends (or `Broadcast`) is the idiom | Java `CountDownLatch` |
 | `sync.Pool` buffer reuse | `bytearray` + `Shared` is enough until a benchmark shows allocation pressure | Go `sync.Pool` |
@@ -221,7 +221,7 @@ Correctness notes after S1-S3:
 |---|---|---|
 | serialization | YAML, TOML, MessagePack, CBOR (JSON and CSV exist; `std.codec`'s `Schema` types work with any format that implements its `Source` and `Sink`) | serde ecosystem |
 | testing | table-driven subtests, skip/xfail, benchmark helper | Go `testing`, pytest |
-| concurrency | a `Task` arm in `wait:` and `Task.run(f)` (see §2.2) | Rust `JoinHandle`, tokio `select!` |
+| concurrency | a `Task` arm in `wait` and `Task.run(f)` (see §2.2) | Rust `JoinHandle`, tokio `select!` |
 | checksums | `crc32`, `adler32`, `fnv` | Python `zlib.crc32`, Go `hash/crc32` |
 | regex | a compiled `Regex` handle, named groups (the per-worker cache exists, the handle does not) | Python `re`, Rust `regex` |
 | json | streaming parser, JSON pointer/patch | serde_json, Go `encoding/json` |

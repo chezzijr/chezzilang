@@ -21,7 +21,7 @@ fn executor_autodrain_not_redrained_after_explicit_shutdown() {
 fn a_job_fault_stays_in_its_task_and_ends_nothing() {
     // TICKET-289 (replaces TICKET-208 owner decision 3, where a fire-and-forget job's fault ended
     // the whole run) — a job's fault appears only in its Task. `shutdown()` raises nothing, the
-    // `recover:` around it has nothing to catch, the siblings run, and `done` prints.
+    // `recover` around it has nothing to catch, the siblings run, and `done` prints.
     let src = "import Executor from std.concurrency.executor\nfn boom() {\n    x := [1]\n    print(x[9])\n}\nfn run() {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): print(\"A\"))\n    t := ex.submit(fn(_): boom())\n    _ := ex.submit(fn(_): print(\"C\"))\n    ex.shutdown()\n    match t.get() {\n        ?_: print(\"no fault\")\n        !e: print(\"fault: {e.error()}\")\n    }\n}\nfn main() {\n    r := recover {\n        run()\n        0\n    }\n    match r {\n        ?_: print(\"nothing raised\")\n        !e: print(\"recovered: {e.error()}\")\n    }\n    print(\"done\")\n}\nmain()\n";
     let (out, res) = run_program(src);
     res.expect("a job's fault must not end the run");
@@ -95,14 +95,14 @@ main()
 
 #[test]
 fn spawn_first_error_aborts_siblings() {
-    // The first task to fault aborts the remaining siblings and propagates out of `parallel:`.
+    // The first task to fault aborts the remaining siblings and propagates out of `parallel`.
     let src = "fn boom() {\n    x := [1]\n    print(x[5])\n}\nfn quiet() {\n    print(\"ran\")\n}\nfn main() {\n    parallel {\n        spawn boom()\n        spawn quiet()\n    }\n}\nmain()\n";
     assert_eq!(run_err(src), "index 5 out of bounds (len 1)");
 }
 
 #[test]
 fn spawn_composes_with_recover() {
-    // A task fault is catchable by a `recover:` enclosing the nursery.
+    // A task fault is catchable by a `recover` enclosing the nursery.
     let src = "fn boom() {\n    x := [1]\n    print(x[9])\n}\nfn main() {\n    r := recover {\n        parallel {\n            spawn boom()\n        }\n        0\n    }\n    print(\"recovered\")\n}\nmain()\n";
     let vm = run_capture(src).expect("vm run");
     assert_eq!(vm, "recovered\n");
@@ -160,7 +160,7 @@ fn defer_break_continue_drain_loop_body() {
     );
 }
 
-/// `defer:` block form — the body runs top-to-bottom at scope exit, but is LIFO *as a unit*
+/// `defer` block form — the body runs top-to-bottom at scope exit, but is LIFO *as a unit*
 /// relative to a surrounding single-call defer. `MakeClosure` + `DeferCall(0)` on the VM.
 /// Asserted byte-identical.
 #[test]
@@ -171,7 +171,7 @@ fn defer_block_form_runs_in_order_lifo_as_unit() {
     );
 }
 
-/// Uniform by-reference capture (E1): a `defer:` block shares the enclosing binding's cell (it runs
+/// Uniform by-reference capture (E1): a `defer` block shares the enclosing binding's cell (it runs
 /// in the same task), so it sees the LATEST value of a captured local when it runs at frame exit —
 /// `x` is `2` by then, not the `1` it held at the defer point.
 #[test]
@@ -182,8 +182,8 @@ fn defer_block_form_shares_latest_value() {
     );
 }
 
-/// An error handled INSIDE a `defer:` block: a `?` there is a check error (TICKET-274: the block
-/// has no caller), so the cleanup `match`es the error or catches it in a nested `recover:`, and the
+/// An error handled INSIDE a `defer` block: a `?` there is a check error (TICKET-274: the block
+/// has no caller), so the cleanup `match`es the error or catches it in a nested `recover`, and the
 /// rest of the block still runs.
 #[test]
 fn defer_block_form_handles_an_error_inside_the_block() {
@@ -193,7 +193,7 @@ fn defer_block_form_handles_an_error_inside_the_block() {
     );
 }
 
-/// A `defer:` block in a loop body runs per-iteration and drains on `break` (exercises
+/// A `defer` block in a loop body runs per-iteration and drains on `break` (exercises
 /// `EnterDeferScope`/`LeaveDeferScope` wrapping the closure-thunk defer).
 #[test]
 fn defer_block_form_per_iteration_and_break() {
@@ -214,7 +214,7 @@ fn defer_break_inside_if_drains_inner_first() {
     );
 }
 
-/// A `recover:`-block defer runs at the recover boundary on the **Ok** path — after the trailing
+/// A `recover`-block defer runs at the recover boundary on the **Ok** path — after the trailing
 /// expression is evaluated, before the result is bound.
 #[test]
 fn defer_recover_runs_on_ok_path() {
@@ -224,7 +224,7 @@ fn defer_recover_runs_on_ok_path() {
     );
 }
 
-/// A `recover:`-block defer runs on the **`?` short-circuit** path, before the propagated
+/// A `recover`-block defer runs on the **`?` short-circuit** path, before the propagated
 /// `Err`/`None` is bound as the recover's result.
 #[test]
 fn defer_recover_runs_on_try_path() {
@@ -234,7 +234,7 @@ fn defer_recover_runs_on_try_path() {
     );
 }
 
-/// A `recover:`-block defer runs on the **genuine-fault** path, as the panic unwinds to the
+/// A `recover`-block defer runs on the **genuine-fault** path, as the panic unwinds to the
 /// boundary, before the `Err(message)` is bound.
 #[test]
 fn defer_recover_runs_on_fault_path() {
@@ -244,7 +244,7 @@ fn defer_recover_runs_on_fault_path() {
     );
 }
 
-/// A defer that itself faults during a `recover:` unwind supersedes the in-flight result — its
+/// A defer that itself faults during a `recover` unwind supersedes the in-flight result — its
 /// fault becomes the recover's `Err`.
 #[test]
 fn defer_recover_fault_supersedes() {
@@ -264,7 +264,7 @@ fn defer_inner_loop_break_drains_only_inner() {
     );
 }
 
-/// A defer scope (here an `if`) nested INSIDE a `recover:` block that faults must not leak its
+/// A defer scope (here an `if`) nested INSIDE a `recover` block that faults must not leak its
 /// scope marker past the recover boundary: the enclosing loop-body defer still drains at each
 /// iteration's end, not at function return. (Regression: VM leaked `defer_markers` on the recover
 /// catch path, corrupting later `LeaveDeferScope`s.)

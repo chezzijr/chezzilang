@@ -303,9 +303,9 @@ test fn result_coalesce_in_a_spliced_default() {
     assert with_result_default() == 42
 }
 
-# ---- 6: `?.` on a `T!E` value inside `recover:` ----
+# ---- 6: `?.` on a `T!E` value inside `recover` ----
 #
-# Inside a `recover:` block a `?` short-circuits to the BOUNDARY (try-block style), so the block's
+# Inside a `recover` block a `?` short-circuits to the BOUNDARY (try-block style), so the block's
 # `T!E` carries the propagated error. Its error slot is the `Error` existential → `e.error()`.
 
 test fn result_carrier_inside_recover_short_circuits_to_the_boundary() {
@@ -325,10 +325,10 @@ test fn result_carrier_inside_recover_short_circuits_to_the_boundary() {
     assert "{good}" == "{good_spaced}"
 }
 
-# ---- 7: `?.` on a `T!E` value in a `recover:` inside `defer:` — observable side effects ----
+# ---- 7: `?.` on a `T!E` value in a `recover` inside `defer` — observable side effects ----
 #
-# A `?` directly in a `defer:` block is a check error: the block has no caller. A `recover:` nested
-# in the block is the `?`'s own target, so a fired `!e` ends the `recover:` and the rest of the
+# A `?` directly in a `defer` block is a check error: the block has no caller. A `recover` nested
+# in the block is the `?`'s own target, so a fired `!e` ends the `recover` and the rest of the
 # cleanup still runs. Assert that through a Shared accumulator, never through print order.
 
 fn run_defer_dot(log: Shared[str], good: bool) {
@@ -374,7 +374,7 @@ test fn result_carrier_inside_defer_matches_the_spaced_spelling() {
     run_defer_dot(err_dot, false)
     err_spaced := Shared("")
     run_defer_spaced(err_spaced, false)
-    # the error ends the `recover:` only: the cleanup handles it and runs to the end
+    # the error ends the `recover` only: the cleanup handles it and runs to the end
     assert err_dot.get() == "AEB", "got {err_dot.get()}"
     assert err_dot.get() == err_spaced.get()
 }
@@ -405,9 +405,9 @@ test fn result_carrier_in_a_closure_and_a_nested_fn() {
     assert "{closure_and_nested_dot()}" == "{closure_and_nested_spaced()}"
 }
 
-# ---- 9: inside `parallel:` and inside `spawn:` ----
+# ---- 9: inside `parallel` and inside `spawn` ----
 #
-# The `?` sits in the `parallel:` body, NOT inside the `spawn:` blocks: a nursery body runs in the
+# The `?` sits in the `parallel` body, NOT inside the `spawn` blocks: a nursery body runs in the
 # PARENT frame, so its `?` propagates out of the enclosing fn normally, while a spawned task is its
 # own frame with no caller to propagate to — a `?` there is rejected (W7-48). The spawned tasks
 # still capture and use the carrier's payload, so the dot-vs-spaced equivalence is unchanged.

@@ -13,7 +13,7 @@ const WAIT_TUPLE_TARGET: &str =
 
 /// A wait arm head that is neither a recv nor a send, the one text for both directions.
 pub(super) const WAIT_ARM_FORMS: &str =
-    "a wait arm must be a recv (`v := ch.recv():`), a send (`ch.send(v):`), or `else`";
+    "a wait arm must be a recv (`v := ch.recv()`), a send (`ch.send(v)`), or `else`";
 
 /// A wait arm's head call `<chan>.<method>(args)`, the one shape decider for both directions:
 /// `method` called on a receiver with exactly `N` positional arguments and no named ones gives
@@ -603,7 +603,7 @@ impl Parser {
         // never reaches here (`try_parse_walrus_target` took it); a `:=` here has a target that is
         // not a name list, and `bind_target_error` reports it. The other shape is tuple assignment
         // `a, b = b, a` / `data[0], (data[1], x.f) = …` (lvalues, `=`; op==Eq only).
-        // `for k, v in m:` never reaches here (parse_for handles it); a parenthesized `(a, b)` is a
+        // `for k, v in m` never reaches here (parse_for handles it); a parenthesized `(a, b)` is a
         // single expr (no top-level comma). A trailing comma before `=` or `:=` ends the list
         // (`a, = t` assigns a 1-tuple's element).
         if self.ended_at_block() {
@@ -811,7 +811,7 @@ impl Parser {
         Ok(StmtKind::Assert { cond, msg })
     }
 
-    /// `defer:` block (form 2) or `defer <call>` (form 1), the two forms of `spawn`: form 1 is
+    /// `defer` block (form 2) or `defer <call>` (form 1), the two forms of `spawn`: form 1 is
     /// line-oriented (terminated here); form 2 is compound (it ends at its block).
     fn parse_defer(&mut self) -> PResult<StmtKind> {
         self.expect(&Token::Defer)?;
@@ -840,7 +840,7 @@ impl Parser {
         Ok(expr)
     }
 
-    /// `parallel:` — a nursery whose body is a block, or `:` and one expression.
+    /// `parallel` — a nursery whose body is a block, or `:` and one expression.
     fn parse_parallel(&mut self) -> PResult<StmtKind> {
         self.expect(&Token::Parallel)?;
         let body = self.parse_block()?;
@@ -862,8 +862,8 @@ impl Parser {
         )))
     }
 
-    /// `wait:` — Chezzi's `select` (see [`StmtKind::Wait`]). Indented arms `<target> (:=|=)
-    /// <chan>.recv(): <body>` and `<chan>.send(v): <body>`, with an optional non-blocking `else:`
+    /// `wait` — Chezzi's `select` (see [`StmtKind::Wait`]). Indented arms `<target> (:=|=)
+    /// <chan>.recv(): <body>` and `<chan>.send(v): <body>`, with an optional non-blocking `else`
     /// that must be the last arm. Any other arm head is a parse error (`wait_arm_call`).
     /// A recv or send arm takes an optional guard `if <expr>` before its `:`; `else` takes none.
     fn parse_wait(&mut self) -> PResult<StmtKind> {
@@ -885,7 +885,7 @@ impl Parser {
             }
             let arm_span = self.cur_span();
             let mut assign_first: Option<Stmt> = None;
-            // `a := ch.recv():`, `_ := …`: the one binding-target parse. A tuple target is
+            // `a := ch.recv()`, `_ := …`: the one binding-target parse. A tuple target is
             // rejected: the arm binds one `T!RecvError`, which no tuple pattern unpacks (D2).
             let kind = if let Some(target) = self.try_parse_walrus_target()? {
                 if matches!(target, Pattern::Tuple(_)) {
@@ -928,7 +928,7 @@ impl Parser {
 
     /// A wait arm whose head is an expression: a `:=` with a target that is not a name list (the
     /// error path, `bind_target_error` reports it), a `=` recv arm (`y = ch.recv():`; a tuple of
-    /// places is rejected, D2), or a bare send arm (`ch.send(v):`).
+    /// places is rejected, D2), or a bare send arm (`ch.send(v)`).
     /// A `=` arm binds a fresh `$waitN` and sets `assign_first` to the assignment `lhs = $waitN`
     /// for the arm body's first statement (TICKET-227), so the assigned value has a node (it can
     /// wrap into a carrier target like any assignment).
@@ -998,7 +998,7 @@ impl Parser {
         })
     }
 
-    /// The RHS of a recv `wait:` arm: a bare `<chan>.recv()` (no args). Returns the channel expr.
+    /// The RHS of a recv `wait` arm: a bare `<chan>.recv()` (no args). Returns the channel expr.
     fn parse_recv_chan(&mut self) -> PResult<Expr> {
         let rhs = self.parse_expr()?;
         let (chan, []) = wait_arm_call(rhs, "recv")?;

@@ -1,5 +1,5 @@
 //! Checker tests: the expected-type table (`child_hint`, `checker/infer.rs`) over every wrapper a
-//! return-only generic call can sit under (none, `?`, `??`, `else:`, `recover:`) in every hinted
+//! return-only generic call can sit under (none, `?`, `??`, `else`, `recover`) in every hinted
 //! position, plus the leak cells: a child the table gives no hint sees none.
 
 use super::*;
@@ -86,7 +86,7 @@ fn a_return_only_generic_call_is_pinned_under_every_wrapper_in_every_position() 
     for &(w, e, slot, ret) in wrappers {
         for pos in positions {
             // An `else` guard stands only on a binding (a parse error elsewhere); an inline
-            // `recover:` is not a `return` value (the block form is).
+            // `recover` is not a `return` value (the block form is).
             if (w == "else" && pos != "let") || (w == "recover" && pos == "return") {
                 continue;
             }
@@ -130,7 +130,7 @@ fn a_return_only_generic_call_is_pinned_under_every_wrapper_in_every_position() 
 }
 
 /// An `if` arm forwards its node's hint whole (`ChildHint::Same`): under `?`, `??` and
-/// `else:` that is the payload hint, so a return-only generic call in an arm is pinned as it is
+/// `else` that is the payload hint, so a return-only generic call in an arm is pinned as it is
 /// outside one (rustc: `let n: i64 = (if c { parse("7") } else { parse("8") })?`).
 #[test]
 fn a_branch_arm_keeps_the_payload_hint() {
@@ -252,7 +252,7 @@ struct Rat(Into[float], Into[str], TryInto[int], TryInto[str]) {
 #[test]
 fn a_payload_hint_picks_a_target_keyed_overload() {
     // The `Ret` key of `try_into(self) -> int!` is its payload `int`, so the payload hint under
-    // `?` / `else:` names it (rustc: `let n: i64 = r.try_into()?`).
+    // `?` / `else` names it (rustc: `let n: i64 = r.try_into()?`).
     let cell =
         |body: &str| format!("{SLOT_PRELUDE}fn f(r: Rat) -> int! {{\n{body}    return ?0\n}}\n");
     ok(&cell("    n: int = r.try_into()?\n    print(n)\n"));

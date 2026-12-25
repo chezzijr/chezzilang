@@ -9,11 +9,11 @@
 #
 # It deliberately touches EVERY concurrency primitive Chezzi offers:
 #   Channel (send/recv/try_send/try_recv/close/len/cap/for-drain, unbounded + bounded-cap backpressure) ·
-#   wait: (recv / = / _ / else / timer / cancel-done arms) · parallel: nursery · spawn expr + spawn:
+#   wait: (recv / = / _ / else / timer / cancel-done arms) · parallel nursery · spawn expr + spawn:
 #   block · Executor (submit/cancel/shutdown) ·
 #   Shared · RwShared · Atomic · std.concurrency.collection (ConcurrentMap/ConcurrentCounter) ·
 #   std.cancel (manual/timeout/derive/done/cancelled/reason/cancel) · std.time.timer · defer cleanup ·
-#   and task crossings: recursive-closure + protocol-existential + mid-`recover:` generator.
+#   and task crossings: recursive-closure + protocol-existential + mid-`recover` generator.
 #
 # Determinism discipline (why every schedule agrees): all concurrent accumulation is commutative or lock-RMW
 # (order-independent); no RNG / no wall-clock in any asserted value; `timer` is only used where it
@@ -111,7 +111,7 @@ fn shard_fold(lo: int, hi: int, out: Channel[int]) {
 
 # =====================================================================================================
 # Phase 3 — crossing stress, verified: polymorphic Jobs carrying recursive closures cross a Channel[Job],
-# and live generators (incl. one paused mid-`recover:`) cross a Channel[Iterator[int]].
+# and live generators (incl. one paused mid-`recover`) cross a Channel[Iterator[int]].
 # =====================================================================================================
 protocol Job {
     fn run(self) -> int
@@ -175,7 +175,7 @@ fn squares(n: int) -> Iterator[int] {
     }
 }
 
-# a generator suspended mid-`recover:`: the 2nd pull faults (1/0), recover catches, so it yields 20.
+# a generator suspended mid-`recover`: the 2nd pull faults (1/0), recover catches, so it yields 20.
 fn guarded() -> Iterator[int] {
     r := recover {
         yield 10
@@ -355,7 +355,7 @@ fn main() {
     gens: Channel[Iterator[int]] = Channel[Iterator[int]]()
     gout := Channel[int]()
     g_mid := guarded()
-    first := g_mid.next()                  # pull once → suspends mid-`recover:`
+    first := g_mid.next()                  # pull once → suspends mid-`recover`
     parallel {
         spawn drain_gens(gens, gout, 3)
         spawn {

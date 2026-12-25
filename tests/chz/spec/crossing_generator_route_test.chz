@@ -71,7 +71,7 @@ test fn generator_crossing_cost_is_independent_of_parent_heap() {
 # ---- TICKET-190 route grid: every crossing route x generator state x slot kind x writer ----
 # Every route hands the task the one generator: a module global is the run's one copy (M3.1), a
 # Channel or an Atomic holds the generator itself (M3.2), a box too (M3.3), and a spawn, a
-# `spawn:` capture and an Executor job hold it by handle (M3.4). So the task drives the one
+# `spawn` capture and an Executor job hold it by handle (M3.4). So the task drives the one
 # generator and every write runs and lands (CPython `m34py/gen_routes.py`: `route_row
 # 3,3,2,2,3,3,2,2,3,2,3,2,1,0 [[1, 2], [1, 2], [1, 2], [1, 2]] [[1]]`).
 

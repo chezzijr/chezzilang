@@ -237,7 +237,7 @@ impl Checker {
         }
         // Reuse the whole-body free-name walker (the same one the nested-fn capture record uses): it
         // is exhaustive over statements and expressions and descends into closures, nested fns,
-        // `recover:` blocks and string interpolation, so a `T.default()` anywhere in the body is seen.
+        // `recover` blocks and string interpolation, so a `T.default()` anywhere in the body is seen.
         // The fn's OWN PARAM NAMES are subtracted: a param shadows a module-level fn of the same
         // name, so `reset` in the body of `fn f(reset: int)` is that param and forwards nothing.
         // (Subtracting them cannot hide a `T` mention — a type param and a value param never share a

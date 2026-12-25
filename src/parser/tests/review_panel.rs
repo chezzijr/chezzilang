@@ -119,7 +119,7 @@ fn primary_error_is_readable() {
 /// Error messages render tokens in source form, not Rust enum names.
 #[test]
 fn error_messages_use_source_spelling() {
-    // `for in xs:` — missing loop variable; expected identifier, found keyword `in`
+    // `for in xs` — missing loop variable; expected identifier, found keyword `in`
     let err = parse_err("for in xs {\n    f()\n}\n");
     assert!(err.message.contains("'in'"), "{}", err.message);
     assert!(
@@ -923,7 +923,7 @@ fn hello_example_inner_structure() {
     let src = include_str!("../../../examples/hello.chz");
     let module = parse(lexer::tokenize(src).unwrap()).unwrap();
 
-    // index 4 = `fn safe_div(...) -> Result[int]:` — check its return type and `?` usage.
+    // index 4 = `fn safe_div(...) -> Result[int]` — check its return type and `?` usage.
     let StmtKind::Fn(safe_div) = &module.stmts[4].kind else {
         panic!("stmts[4] should be safe_div")
     };
@@ -936,11 +936,11 @@ fn hello_example_inner_structure() {
             Span::default()
         ))
     );
-    // body: `if b == 0:` then `return Ok(a / b)`
+    // body: `if b == 0` then `return Ok(a / b)`
     assert!(matches!(safe_div.body[0].kind, StmtKind::If { .. }));
     assert!(matches!(safe_div.body[1].kind, StmtKind::Return(Some(_))));
 
-    // index 3 = `fn area(s: Shape) -> float:` containing a `match` with 2 arms.
+    // index 3 = `fn area(s: Shape) -> float` containing a `match` with 2 arms.
     let StmtKind::Fn(area) = &module.stmts[3].kind else {
         panic!("stmts[3] should be area")
     };

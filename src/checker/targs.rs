@@ -175,7 +175,7 @@ impl Checker {
 
     /// The expected type a generic call's seeds ([`Self::slot_seed`], `seed_from_hint`,
     /// [`Self::widen_targs_from_hint`]) read, and the result shape they read it against. A payload
-    /// hint (`CallCtx::payload_hint`: the call is the operand of `?`, `??` or `else:`) names the
+    /// hint (`CallCtx::payload_hint`: the call is the operand of `?`, `??` or `else`) names the
     /// `T` of a carrier result, so the seeds read the result's payload: `n: int = parse("7")?`
     /// binds `T := int` in `-> T!`, as rustc infers `let n: i64 = parse("7")?`. A seed only: the
     /// call keeps its carrier type. A result that is no carrier gets no hint.
@@ -560,7 +560,7 @@ impl Checker {
         let mut pmap: HashMap<String, Ty> = HashMap::new();
         // Own methods AND those pulled in through an EMBED, transitively. `pinfo.methods` alone
         // never walked `pinfo.embeds`, so a param supplied by an embedded protocol recovered
-        // nothing: measured, `protocol Q[R]:` + an embed line `Produces[R]`, used as `[T: Q[R]]`,
+        // nothing: measured, `protocol Q[R]` + an embed line `Produces[R]`, used as `[T: Q[R]]`,
         // gave *cannot infer type parameter R for 'use_q'*. `protocol_method_names` /
         // `protocol_method_sig` are the existing pair for this — cycle-guarded, and the sig comes
         // back RE-SPELLED in this protocol's own type-param vocabulary (the embed args resolved at the declaration), so

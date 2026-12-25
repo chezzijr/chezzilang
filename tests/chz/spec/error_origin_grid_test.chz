@@ -5,7 +5,7 @@
 # CONCRETE value declaring `fn origin(self) -> Location?` answers with it; through an `Error`
 # receiver the default answers (the raise stamp), and the type's own `line`/`col` stay its own.
 # The first `!x` of a value stamps it (Python: the traceback starts at the `raise`); a later `!e`,
-# a `?` and a `recover:` boundary keep that stamp. A std `!x` or `panic` names none.
+# a `?` and a `recover` boundary keep that stamp. A std `!x` or `panic` names none.
 
 import std.cmp
 import std.json

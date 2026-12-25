@@ -149,11 +149,11 @@ pub fn native_decl_op(name: &str) -> Option<Op> {
     }
 }
 
-/// Where a `spawn` site starts its task. The compiler decides it from the `parallel:` blocks open
+/// Where a `spawn` site starts its task. The compiler decides it from the `parallel` blocks open
 /// around the site in its own body (`compile_spawn`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpawnWhere {
-    /// Directly in a `parallel:`: the block's end joins the task.
+    /// Directly in a `parallel`: the block's end joins the task.
     Nursery,
     /// Anywhere else: nothing joins the task (Go's `go f()`).
     Daemon,
@@ -272,7 +272,7 @@ pub enum Op {
     /// Peek; jump if top is `true`, leaving it on the stack (`or` short-circuit).
     JumpIfTrueKeep(usize),
 
-    // ----- panic recovery (`recover:` boundary) -----
+    // ----- panic recovery (`recover` boundary) -----
     /// Install a handler covering the following region. On a runtime fault before the matching
     /// `PopHandler`, the VM unwinds the operand stack / call frames / call-depth to this point,
     /// pushes the `Err(message)` carrier (the message is a stamped `str`) as the operand, and
@@ -368,7 +368,7 @@ pub enum Op {
     /// Leave such a block: run (LIFO) and discard the defers registered since the matching
     /// `EnterDeferScope`, then pop the marker.
     LeaveDeferScope,
-    /// Drain (LIFO) the defers a `recover:` block registered, down to the live handler's snapshot.
+    /// Drain (LIFO) the defers a `recover` block registered, down to the live handler's snapshot.
     /// Emitted on the recover Ok path (before wrapping the value in `Ok`) so the block's cleanup
     /// runs at the recover boundary, like the fault and `?`-short-circuit paths. Keyed off the
     /// top handler's marker, so it touches no `EnterDeferScope` bookkeeping.
@@ -534,7 +534,7 @@ pub enum Op {
     /// (type-erased: the compiler can't tell a generator result from a struct statically).
     IsGenerator,
     /// Pop a value; push `true` if it is a builtin cursor (`Obj::Iter`, the `.iter()` result), else
-    /// `false`. Used by `for x in it:` to route a NAMED/converted cursor into the same lazy `next()`
+    /// `false`. Used by `for x in it` to route a NAMED/converted cursor into the same lazy `next()`
     /// step as a struct iterator, so `for` DRIVES the shared cursor in place (advancing the original)
     /// instead of snapshotting a private copy — keeping `for`/`List()`/`Set()` consistent with
     /// `.next()`. Emitted right after `IsGenerator` (so it runs post-`IterableToCursor` conversion).
@@ -545,12 +545,12 @@ pub enum Op {
     /// pushed back UNCHANGED, so a generator and a collection stay on their existing fast paths
     /// byte-for-byte (this op is a no-op for them).
     IterableToCursor,
-    /// Pop a value; push `true` if it is a `Channel`, else `false`. Used by `for v in ch:` to pick
+    /// Pop a value; push `true` if it is a `Channel`, else `false`. Used by `for v in ch` to pick
     /// the blocking channel-iteration path vs the struct/sequence paths at runtime (type-erased).
     IsChannel,
     /// Pop a `Channel` handle; push `Option[T]`: `Some(v)` once a value is available (parking the
     /// fiber on an empty-open channel exactly like `recv`), or `None` when the channel is
-    /// closed-and-drained. The lazy step driving `for v in ch:` — `None` ends the loop cleanly.
+    /// closed-and-drained. The lazy step driving `for v in ch` — `None` ends the loop cleanly.
     ChanRecvOrClosed,
 
     // ----- match -----
@@ -581,20 +581,20 @@ pub enum Op {
     MatchNoArm(usize),
 
     // ----- concurrency (the M:N OS-thread engine — the sole engine) -----
-    /// `parallel:` entry — open a nursery scope.
+    /// `parallel` entry — open a nursery scope.
     ///
     /// On the M:N engine (§2c1) this ACTIVATES a live scheduler for the scope, so a `spawn` in the
     /// body injects a running fiber immediately — Go's `go f()`. On the LAZY fallback (taken when the
     /// OS refuses the scope's drainer thread) it pushes a fresh, empty task list on the VM's nursery
     /// stack instead, and the matching `JoinNursery` drains it.
     EnterNursery,
-    /// `parallel:` dedent (the join BARRIER) — wait for every task of the innermost nursery to
+    /// `parallel` `}` (the join BARRIER) — wait for every task of the innermost nursery to
     /// finish, then reduce their buffered output in spawn order. It guarantees COMPLETION by this
     /// point, never that a task could not have started earlier. On the lazy path it also RUNS the
     /// queued tasks here (results discarded). The first task to fault aborts the remaining siblings
-    /// and propagates (composing with `recover:` / `defer`).
+    /// and propagates (composing with `recover` / `defer`).
     JoinNursery,
-    /// TASK B — emitted on the `break`/`continue` jump path for each `parallel:` scope the jump leaves
+    /// TASK B — emitted on the `break`/`continue` jump path for each `parallel` scope the jump leaves
     /// before its `JoinNursery` runs (mirrors the `LeaveDeferScope` drain `break`/`continue` emit for
     /// defer scopes). Pops the innermost nursery and CANCELS its tasks via `drain_escaped_nursery`
     /// — the block-scoped reclaim for the net-new in-frame escape site (`do_return` covers the
@@ -617,12 +617,12 @@ pub enum Op {
     /// TICKET-235: the head is a receiver and always enters through the site's entry thunk (the
     /// `ProtoId`), whose body is the `Op::CallMethod` the block form runs.
     SpawnRecv(usize, ProtoId, SpawnWhere),
-    /// `spawn:` block — snapshot each `CapEntry`'s value from the enclosing frame (like
+    /// `spawn` block — snapshot each `CapEntry`'s value from the enclosing frame (like
     /// `MakeClosure`), build a zero-arg closure over `ProtoId` that holds the same captured cells
     /// (one binding, shared with the parent, M3.4), and register it as a `Call` task. (Form 2; the block was compiled to a
     /// synthetic zero-arg proto.)
     SpawnBlock(ProtoId, Vec<CapEntry>, SpawnWhere),
-    /// `wait:` — Chezzi's `select` (§6d). The N arm channel handles are on the operand stack
+    /// `wait` — Chezzi's `select` (§6d). The N arm channel handles are on the operand stack
     /// (source order; arm 0 deepest). Poll source order: the first channel with a queued value (or a
     /// fired timer) wins → pop the N handles, push `?value`, and jump to that arm's body target. A
     /// closed+empty recv arm is ready too and pushes `!RecvError` (D2). Nothing ready → jump to
@@ -686,7 +686,7 @@ pub struct Proto {
     /// inspects it.
     pub is_test: bool,
     /// W13-21 — the span of this proto's declaration NAME (`FnDecl::name_span`), or `Span::RUNTIME`
-    /// for a proto with no user declaration: a module top level, a closure, a `spawn:`/`defer:`
+    /// for a proto with no user declaration: a module top level, a closure, a `spawn`/`defer`
     /// block, a suite thunk. Read by `Vm::entry_decl_span` so a manifest entrypoint's synthetic
     /// call site can report a true coordinate instead of a bare `line 1, col 1`.
     pub decl_span: Span,
@@ -754,7 +754,7 @@ pub struct ModuleProto {
     /// `NativeFn`s injected at run time, and its (empty) `toplevel` is never executed.
     pub native: Option<&'static str>,
     /// Whether this module is stdlib source. A fault raised inside the stdlib itself carries a
-    /// coordinate the user cannot act on, so the `recover:` boundaries do not stamp it.
+    /// coordinate the user cannot act on, so the `recover` boundaries do not stamp it.
     pub std: bool,
     /// M19 Phase 2b — global names in compile-time slot order (slot `i` ⇒ `global_slots[i]`). The
     /// run driver pre-sizes the module's `slots` vector to this length and builds its name→slot
@@ -870,7 +870,7 @@ pub struct Program {
     /// behind a task whose callable head pushes no frame by itself (a native fn value). See
     /// `Vm::task_entry`.
     pub task_entry: ProtoId,
-    /// C-ABI FFI — one entry per `extern "lib":` function, referenced by `Op::MakeCffi(id)`. The
+    /// C-ABI FFI — one entry per `extern "lib"` function, referenced by `Op::MakeCffi(id)`. The
     /// resolved symbol address is *not* stored here (it is per-process, resolved at `MakeCffi` via
     /// `dlopen`+`dlsym`); only the library path, name, and marshalling signature are.
     pub cffi_defs: Vec<CffiDef>,

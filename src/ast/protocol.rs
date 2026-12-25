@@ -15,7 +15,7 @@ pub struct Bound {
     pub args: Vec<Type>,
 }
 
-/// One entry of a struct's, enum's or native decl's protocol list (`Shape` in `struct Sq(Shape):`):
+/// One entry of a struct's, enum's or native decl's protocol list (`Shape` in `struct Sq(Shape)`):
 /// a [`Bound`] and the span of its first name token (the checker's error site, the editor's role).
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub struct ListedProtocol {

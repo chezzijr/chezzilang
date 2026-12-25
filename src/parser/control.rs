@@ -68,7 +68,7 @@ impl Parser {
 
     pub(super) fn parse_for(&mut self) -> PResult<StmtKind> {
         self.expect(&Token::For)?;
-        // One binding (`for x in …`), or a comma-separated target (`for k, (a, b) in m:`) that
+        // One binding (`for x in …`), or a comma-separated target (`for k, (a, b) in m`) that
         // unpacks each element. The checker enforces which iterands yield which shapes.
         let target = self.parse_loop_target()?;
         self.expect(&Token::In)?;
@@ -217,7 +217,7 @@ impl Parser {
         })
     }
 
-    /// The `elif` / `else:` tail of an if-expression whose condition and first branch are parsed.
+    /// The `elif` / `else` tail of an if-expression whose condition and first branch are parsed.
     /// The one-line statement form ([`Self::parse_if`]) enters here too.
     fn parse_if_expr_tail(&mut self, span: Span, cond: Expr, then: Expr) -> PResult<Expr> {
         // `elif ...` chains: recurse into another expression-`if` for the else-branch
@@ -266,7 +266,7 @@ impl Parser {
             Token::Ident(_) => {
                 let name_span = self.cur_span();
                 let name = self.expect_ident()?;
-                // `else _:` binds nothing, the same as `else:`.
+                // `else _` binds nothing, the same as `else`.
                 (!is_blank_name(&name)).then_some((name, name_span))
             }
             Token::Colon | Token::BlockOpen => None,

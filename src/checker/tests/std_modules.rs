@@ -1948,7 +1948,7 @@ fn deque_is_iterable_in_for() {
 /// One row of the Iterable grid: what iterating one type yields, from the ancestor's run output.
 struct IterRow {
     name: &'static str,
-    /// Lines before `fn main():` (imports, declarations).
+    /// Lines before `fn main()` (imports, declarations).
     head: &'static str,
     /// The statements that bind `v` inside `main`.
     make: &'static str,

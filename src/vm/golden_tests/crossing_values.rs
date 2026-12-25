@@ -99,7 +99,7 @@ fn d_used_sibling_closure_crosses_by_value_parity() {
 
 #[test]
 fn d_spawn_block_free_capture_parity() {
-    // Site 4: `spawn:` block references one outer local while an unused non-sendable sibling is in scope.
+    // Site 4: `spawn` block references one outer local while an unused non-sendable sibling is in scope.
     assert_golden_out(
         "fn main() {\n    sibling := fn(x: int): x + 1\n    n := 5\n    parallel {\n        spawn {\n            print(n)\n        }\n    }\n}\nmain()\n",
         "5\n",
@@ -108,7 +108,7 @@ fn d_spawn_block_free_capture_parity() {
 
 #[test]
 fn d_defer_block_free_capture_parity() {
-    // Site 5: `defer:` block references one outer local while an unused non-sendable sibling is in scope.
+    // Site 5: `defer` block references one outer local while an unused non-sendable sibling is in scope.
     assert_golden_out(
         "fn main() {\n    sibling := fn(x: int): x + 1\n    n := 9\n    defer {\n        print(n)\n    }\n    print(\"body\")\n}\nmain()\n",
         "body\n9\n",
@@ -256,7 +256,7 @@ main()";
 // `closure_backed [101, 102, 0]`, `deep_parked_slot [1]`, `got 1` twice). All tests run on the M:N
 // engine against a literal golden.
 
-/// A PENDING generator (never driven) captured into a `spawn:` block: the task drives it fully, so
+/// A PENDING generator (never driven) captured into a `spawn` block: the task drives it fully, so
 /// the sender's loop then yields nothing (CPython `pending [1, 2, 3, 0]`).
 #[test]
 fn generator_pending_captured_by_spawn_is_the_one_generator() {
@@ -290,7 +290,7 @@ main()";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
 }
 
-/// A SUSPENDED generator (driven once → one parked frame) captured into a `spawn:` block: the task
+/// A SUSPENDED generator (driven once → one parked frame) captured into a `spawn` block: the task
 /// drives the REMAINDER and the sender's loop yields nothing (CPython `suspended [2, 3, 0]`).
 #[test]
 fn generator_suspended_captured_by_spawn_is_the_one_generator() {
@@ -324,7 +324,7 @@ main()";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
 }
 
-/// A CLOSURE-backed generator (a nested `fn` capturing a local) captured into a `spawn:` block: the
+/// A CLOSURE-backed generator (a nested `fn` capturing a local) captured into a `spawn` block: the
 /// task drives it over the captured `base`, and the sender's loop yields nothing (CPython
 /// `closure_backed [101, 102, 0]`).
 #[test]
@@ -744,7 +744,7 @@ main()";
     assert_eq!(vm_outcome(src).expect("program should run"), expect);
 }
 
-/// Backlog arm (b) — a generator suspended INSIDE a `recover:` block (a LIVE handler in its parked
+/// Backlog arm (b) — a generator suspended INSIDE a `recover` block (a LIVE handler in its parked
 /// context) now CROSSES a spawn and RESUMES with its recover boundary intact. The generator is
 /// advanced once at top level (suspending at `yield 1`, inside the recover), sent into a spawned
 /// task, and driven to exhaustion there. The recover block completes NORMALLY after crossing (the
@@ -787,7 +787,7 @@ main()";
 }
 
 /// Backlog arm (b), the item-#2 SEMANTIC guard (not just a non-faulting round-trip): after crossing
-/// a spawn, the generator's `recover:` must actually CATCH a post-crossing fault and produce the
+/// a spawn, the generator's `recover` must actually CATCH a post-crossing fault and produce the
 /// correct recovered value — not silently drop the handler and let the fault abort the task. The
 /// generator suspends at `yield 10` inside the recover; when resumed in the spawned task the `1 / 0`
 /// fires, the recover catches it (`r = Err`), and the post-recover `match` yields `99`
@@ -859,10 +859,10 @@ main()";
     assert_golden_out(src, "20\n99\n");
 }
 
-/// Backlog arm (b), the nursery-floor rebase (load-bearing). A generator's `recover:`
+/// Backlog arm (b), the nursery-floor rebase (load-bearing). A generator's `recover`
 /// handler captures an ABSOLUTE `nursery_len` at `PushHandler` — here `0` (the recover is entered by
-/// the top-level `it.next()`, before any `parallel:`). The generator is then RESUMED at a DEEPER
-/// nursery floor: inside a `parallel:` (nurseries==1) in the parent fiber, alongside a sibling
+/// the top-level `it.next()`, before any `parallel`). The generator is then RESUMED at a DEEPER
+/// nursery floor: inside a `parallel` (nurseries==1) in the parent fiber, alongside a sibling
 /// `spawn`. When the resumed `1 / 0` is caught, the recover-catch path calls
 /// `drain_escaped_nursery(handler.nursery_len)`. Without the resume-time rebase that stale `0` would
 /// truncate the LIVE parallel nursery to `0`, cancelling the sibling `spawn` (`out.send(77)`), and
@@ -1040,8 +1040,8 @@ main()";
 
 #[test]
 fn parallel_block_defer_flushes_after_join_parity() {
-    // A `defer` inside an explicit `parallel:` block flushes AFTER the block's children join at the
-    // dedent. Pre-fix the defer fired BEFORE the spawned child joined
+    // A `defer` inside an explicit `parallel` block flushes AFTER the block's children join at the
+    // `}`. Pre-fix the defer fired BEFORE the spawned child joined
     // (block-defer/child-body/after); now: child-body/block-defer/after.
     let src = "\
 fn log(m: str): print(m)
@@ -1059,7 +1059,7 @@ main()";
 
 #[test]
 fn parallel_block_defer_close_after_join_parity() {
-    // A deferred channel close inside `parallel:` must run AFTER the spawned send joins — the natural
+    // A deferred channel close inside `parallel` must run AFTER the spawned send joins — the natural
     // cleanup pattern. Pre-fix the close raced ahead of the send ("send on a closed channel"); now the
     // send buffers before close, so `ch.len()` is 1.
     let src = "\
@@ -1084,7 +1084,7 @@ main()";
 
 #[test]
 fn parallel_block_defer_break_flushes_once_parity() {
-    // Regression for the break/early-jump path: a loop whose body is a `parallel:` block with a
+    // Regression for the break/early-jump path: a loop whose body is a `parallel` block with a
     // `defer` then a `break` still flushes the block's defer EXACTLY once (the jump path drains it;
     // the fall-through JoinNursery+LeaveDeferScope is skipped). Guards that the reorder didn't botch
     // the defer_scopes/nursery_scopes counter bracketing.

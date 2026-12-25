@@ -271,7 +271,7 @@ print("NO ABORT")
 
 /// The poison-and-leak is for trampolines C might have STORED. A call that faults while marshalling a
 /// LATER argument never reaches `ffi_call`, so C provably never saw the code pointer — freeing it is
-/// the only correct choice, and leaking it would grow the exec-closure pool on a pure `recover:` retry
+/// the only correct choice, and leaking it would grow the exec-closure pool on a pure `recover` retry
 /// loop that never enters C at all.
 #[test]
 fn unarmed_callback_trampoline_is_freed_not_leaked() {

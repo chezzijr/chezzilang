@@ -26,12 +26,12 @@ inside the declaration; a free fn's parameter or a top-level annotation still re
 'Self'` (see §9, "`Self` in a struct/enum declaration").
 
 **A protocol list** names the protocols the struct satisfies, after its name and type parameters
-(Rust's `impl P for T`): `struct Sq(Shape):`, `struct Box[T](Comparable, m.Tagged):`,
-`struct Rat(From[int], From[str]):`. Each entry is a protocol (bare, module-qualified, or with type
+(Rust's `impl P for T`): `struct Sq(Shape)`, `struct Box[T](Comparable, m.Tagged)`,
+`struct Rat(From[int], From[str])`. Each entry is a protocol (bare, module-qualified, or with type
 arguments, like a type-parameter bound); a trailing comma is allowed and an empty `()` is a parse
 error. The list is checked at the declaration (Rust's `impl P for T` with supertraits): each listed
 protocol must have its own methods written on the struct with the protocol's signature, and the
-struct must satisfy each of the protocol's parents (`protocol Greeter(Named):` needs `Named`; listing
+struct must satisfy each of the protocol's parents (`protocol Greeter(Named)` needs `Named`; listing
 `Greeter` does not list `Named`). A miss is an error at the entry:
 
 ```chezzi
@@ -46,12 +46,12 @@ struct P(Stringable) {
 }
 ```
 
-An entry that is a type (`struct S(Pt):`, `struct S(int):`), an unknown name, or a protocol with the
+An entry that is a type (`struct S(Pt)`, `struct S(int)`), an unknown name, or a protocol with the
 wrong number of type arguments (`From` for `From[int]`) is an error at the entry, and so is a bundle
-(`struct W(Arithmetic):` is *'W' lists Arithmetic, but Arithmetic is a bundle; list its parts: (Add,
+(`struct W(Arithmetic)` is *'W' lists Arithmetic, but Arithmetic is a bundle; list its parts: (Add,
 Sub, Mul, Div)*): list the parts, and the struct then meets the bundle (§9). A missing parent reads
 *'G' lists Greeter, which needs Named: list (Named)*. A method's own
-`where` bound is a condition of the instantiation, not a miss: `struct Box[T](Comparable):` with
+`where` bound is a condition of the instantiation, not a miss: `struct Box[T](Comparable)` with
 `fn compare(self, other: Box[T]) -> int where T: Comparable` is accepted. Satisfaction is NOMINAL: a struct or enum satisfies a protocol only when its declaration
 lists it. Every struct and enum is free `Eq` and `Stringable` with nothing listed (structural `==`,
 default display); an unlisted `eq(self, other: Self) -> bool` or `str(self) -> str` is already the
@@ -111,7 +111,7 @@ the field and `p.str()` still reaches the intrinsic. A fn-typed field shadows th
 invokes the stored value). Like a native method it has no proto, so `P.str` is not a value: *'str' is an intrinsic
 method of 'P' -- an intrinsic method is not a value*; wrap it (`fn(x): x.str()`).
 
-A struct is snapshotted only as a `Map`/`Set` **key** or a `Set` **element** (see [Hashing](08-protocol-hooks.md#hashing-hashable)). A `spawn:`/`parallel:` boundary copies nothing: a task gets the struct by handle (M3.4, §11b).
+A struct is snapshotted only as a `Map`/`Set` **key** or a `Set` **element** (see [Hashing](08-protocol-hooks.md#hashing-hashable)). A `spawn`/`parallel` boundary copies nothing: a task gets the struct by handle (M3.4, §11b).
 
 **A bound method is not a value; a method named through its type is** (Rust's path rule). Reading
 `p.dist` is a check-time error (Rust E0615): `type Point has no field 'dist' ('dist' is a method — a
@@ -190,7 +190,7 @@ may not share a name (a declaration-time error), so `Color.Red` is always the va
 
 A type declares each method name once (`method 'show' is already defined`). The one exception is a
 method a parameterized protocol keys, when the declaration lists that protocol
-([`07-protocols.md`](07-protocols.md#a-parameterized-protocol-keys-overloads)): a static `from`
+([`08-protocol-hooks.md`](08-protocol-hooks.md#a-parameterized-protocol-keys-overloads)): a static `from`
 (after `import From from std.convert`, with `From[int]`/`From[str]` in the type's list), one per
 source type, picked by the argument's type
 (`Rat.from(3)`, `Rat.from("1/3")`) or by a `[S]` naming the source (`Rat.from[str]("1/3")`). A conversion that can fail is a static
@@ -279,7 +279,7 @@ that only *has* such a bound (`fn tagged[T: Spawnable](x: T) -> str: return x.ta
 - forwarding an abstract `T` into another generic, transitively, recursively and mutually
 - a type parameter declared by a member, instance or static, on a plain or generic host
   (`h.make(x)`, `Holder.build(x)`, `h.make[Counter](x)`)
-- the call inside a closure (also one that escapes), a nested `fn`, `defer:`, and `spawn:`/`parallel:`
+- the call inside a closure (also one that escapes), a nested `fn`, `defer`, and `spawn`/`parallel`
   (the witness is a value, so it crosses)
 - the reserved `From[S]` protocol, whose witness is a static `from(x: S) -> Self`, and its fallible
   twin `TryFrom[S]` (`try_from(x: S) -> Self!`); the builtins `int` and `float` witness both

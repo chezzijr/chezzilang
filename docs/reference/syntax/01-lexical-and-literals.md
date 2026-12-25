@@ -44,9 +44,18 @@ struct Point {
 }
 ```
 
-- **Blocks = indentation** (spaces only; a tab in indentation is a lex error). A block opens after a
-  `:` line. A line that holds only spaces or tabs, or only spaces or tabs and then a comment, is
-  skipped as a blank line, as in CPython. A tab before code is still an error.
+- **Blocks = `{ … }`.** A block holds statements; a newline or the `}` ends each one, and `;` is an
+  error. After a `:` stands exactly one expression, which is the value: `fn dbl(n: int) -> int: n * 2`,
+  `if c: print(1)`, `1: "one"`. A statement needs a block: `if c: return 1` is ``a statement needs a
+  block: write `{ … }`; a `:` takes one expression, the value``. `{}` is an empty body.
+- **A `{` opens a block or a map/set.** After what can end a value or a type (a name, a literal, a
+  closing bracket, a postfix `?`/`!`), after `..`, and after `else`, `recover`, `spawn`, `defer`,
+  `parallel` and `wait` it opens a block. Everywhere else (after an operator, `:`, `:=`, `return`, `in`,
+  or at the start of a line) it is a map or a set. So `spawn` and `defer` on a map literal need
+  parentheses: `defer ({"a": 1}).keys()`.
+- **Indentation has no meaning**, except that a method chain continues on a deeper line (below). A tab
+  in indentation is a lex error. A line that holds only spaces or tabs, or only spaces or tabs and then
+  a comment, is skipped as a blank line.
 - **Source encoding:** files are UTF-8. One byte-order mark (`U+FEFF`) at the start of a file is
   stripped, as CPython and Go do. A `U+FEFF` anywhere else, including a second one at the start, is a
   lex error. A `chezzi.toml` whose first bytes are `EF BB BF` parses as the same file without them.
@@ -55,9 +64,9 @@ struct Point {
   or native body takes one declaration per logical line: two fields, two variants, or a variant and a
   method on one line is a parse error.
 - **A method chain continues a logical line across a newline** when the next content line is indented
-  deeper and either it opens with `.` / `?.` or the line before ends with `.` / `?.`. Those lines emit
-  no NEWLINE / INDENT / DEDENT: the chain is one logical line. Any other next line ends the statement.
-  A same-indent or dedented dot stays a syntax error. See
+  deeper and either it opens with `.` / `?.` or the line before ends with `.` / `?.`. Those lines
+  are one logical line. Any other next line ends the statement.
+  A dot at the same indent or a smaller one is a syntax error. See
   [operators](03-operators-and-functions.md#4-operators--precedence).
 - **Identifiers:** letter or `_`, then letters/digits/`_`. Case-sensitive.
 - **Doc-comments:** the plain `#` lines *immediately above* a declaration (`fn`/method, `struct`,
@@ -198,7 +207,7 @@ makes only an empty value: `List([1])` is a type error whose help names `List.fr
 > `xs.map(f)` is the `List` method. `Map.from_iter([(1, "a")])` builds a `Map[int, str]` while
 > `[1, 2].map(double)` transforms a list.
 
-**Multi-line literals & trailing commas.** Inside `[]`, `{}` and `()` newlines and indentation are
+**Multi-line literals & trailing commas.** Inside `[]`, `()` and a map or set newlines are
 ignored, so a literal, a call's arguments or a parameter list may span lines. One optional trailing
 comma is allowed before the closing delimiter: `[1, 2,]` is `[1, 2]` (a lone `[,]` / `(,)` / `f(,)`
 is an error):
@@ -241,7 +250,7 @@ x := 1, 2         # a bare tuple ends a statement: `x` is `(1, 2)` (CPython); so
                   # `return a / b, a % b` and `yield a, b`
 ```
 
-**One unpacking grammar.** `:=`, `=`, `for`, a comprehension clause and a `wait:` arm share one
+**One unpacking grammar.** `:=`, `=`, `for`, a comprehension clause and a `wait` arm share one
 target grammar: names separated by commas, a nested target in parentheses, `_` for a skipped slot
 (`a, (b, c) := t`, `for k, (a, b) in xs`, `[a for a, (_, c) in xs]`).
 

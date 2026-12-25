@@ -1,4 +1,4 @@
-# Every expression and statement kind of the language goes through a macro: written in a `@quote:`,
+# Every expression and statement kind of the language goes through a macro: written in a `@quote`,
 # as a macro argument and as a field default, with a `$` hole where one fits. Each test compares the
 # value the spliced code has and the text `to_source()` gives. `src/macro_expand/tests.rs`
 # (`every_kind_has_a_quoted_program`) names the test here of each `ExprKind` and `StmtKind`, so a new

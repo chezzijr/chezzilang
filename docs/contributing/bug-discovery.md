@@ -259,7 +259,7 @@ contract as `difftest` (gaps rows **W7-34**, **W7-35**). Only `HostPanic` and `C
 
 1. random UTF-8-ish byte strings;
 2. a token-alphabet sampler over keyword, punctuation and operator spellings, plus random identifiers,
-   numbers, newlines and indentation (reaches deep parser states);
+   numbers, newlines and braces (reaches deep parser states);
 3. raw-byte mutation of the `examples/*.chz` corpus (byte flips, truncation, duplicated or removed
    lines, inserted braces, colons and indentation).
 
@@ -509,12 +509,12 @@ done: 177 targets, 8496 runs, 0 finding(s), 0 unstable, 11 known
 
 1. Byte-for-byte for the six wait shapes of
    `tests/sched_seed_cli.rs::the_same_seed_replays_byte_for_byte_at_one_worker`: a fiber-owned nested
-   fan-out, a flat fan-out, a body `recv` on a rendezvous and on a bounded channel, a body `wait:`, a
+   fan-out, a flat fan-out, a body `recv` on a rendezvous and on a bounded channel, a body `wait`, a
    `send` inside a native callback. 80/80 each, idle, under 8 and under 40 CPU hogs (seeds 1-8 × 10
    runs, release). A gated thread picks and draws only while it holds the runner permit
    ([`concurrency-runtime.md`](../design/concurrency-runtime.md#one-runner-budget)).
 2. A measured rate for the waits in gaps row **W15-10**: an in-place nursery join, a `Shared` guard
-   wait, an `Executor` join and job start, a `recv` and a `wait:` inside a native callback (80/80 idle,
+   wait, an `Executor` join and job start, a `recv` and a `wait` inside a native callback (80/80 idle,
    a rate under 40 hogs). W15-10 carries the numbers.
 3. Timers, sockets, blocking natives and eager-nursery programs are outside the RNG stream.
 

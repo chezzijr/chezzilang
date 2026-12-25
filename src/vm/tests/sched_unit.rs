@@ -9,7 +9,7 @@ use super::*;
 /// TICKET-096 review finding — a delivered cut's floor indexes the RUNNING fiber's `eager_scheds`
 /// stack (per-fiber, swapped by `swap_ctx`), but `Vm::cut` lives on the worker-shell `Vm` and is
 /// not carried in `FiberCtx`. A floor left by the fiber that just died on this shell must not
-/// leak into the next fiber scheduled in here, or an unrelated `recover:` in that fiber is wrongly
+/// leak into the next fiber scheduled in here, or an unrelated `recover` in that fiber is wrongly
 /// bypassed by `run_until`'s `owner_bypass` check. `run_one_fiber` must reset it on every swap-in,
 /// exactly like a `Cut::Cancelled` (TICKET-195 merged both into `Vm::cut`).
 #[test]
@@ -111,7 +111,7 @@ fn rendezvous_park_publishes_a_bound_slot() {
     ));
 }
 
-/// TICKET-028 — the pair-spin guard: two `wait:` fibers each holding ONE recv arm on the same
+/// TICKET-028 — the pair-spin guard: two `wait` fibers each holding ONE recv arm on the same
 /// cap-0 channel must NOT wake each other (that would livelock forever with no `deadlock` fault).
 #[test]
 fn rendezvous_wait_recv_arms_do_not_wake_each_other() {
@@ -619,7 +619,7 @@ fn mn_wait_park_close_wake_claims_and_sweeps() {
 // A lone wait-parked fiber is a deadlock through the global awake count, not a per-sched
 // predicate (plan 2026-11-17). Covered by `tests/awake_count_grid.rs` cell `wait::task` (nothing).
 
-/// W7-2 — the `close()`-vs-`wait:`-park lost wakeup. `op_wait_poll` takes a closed+EMPTY recv arm
+/// W7-2 — the `close()`-vs-`wait`-park lost wakeup. `op_wait_poll` takes a closed+EMPTY recv arm
 /// (D2: it is READY and binds `!RecvError`). `park_wait`'s gap re-check must classify arms the SAME
 /// way: a `close()` landing between the empty poll and the park runs `close_wake` against a bucket
 /// that is still empty, so the re-check is the only thing left that can see it. Pre-fix the recv
@@ -700,7 +700,7 @@ fn mn_park_wait_one_closed_one_live_requeues_to_take_the_closed_arm() {
 // A parked recv whose channel closed is woken by the close, not judged by a predicate (plan
 // 2026-11-17). Covered by `tests/awake_count_grid.rs` cell `recv::task`.
 
-/// W7-2 end-to-end (RACY — loop it): a `close()` racing a sibling's `wait:` park must never produce
+/// W7-2 end-to-end (RACY — loop it): a `close()` racing a sibling's `wait` park must never produce
 /// a spurious `deadlock:` fault. Pre-fix the scheduler lost the wakeup whenever the `close` landed
 /// inside the poll→park window.
 ///
@@ -896,7 +896,7 @@ fn chan_state_offer_commits_exactly_once() {
 /// TICKET-185 — a `recv` whose own slot a sender's `give` filled wakes no sender: the giver
 /// committed and already returned, and a slot fill commits nobody else. The wake it used to run
 /// took the registry and sched locks on the hand-off's critical path while the other side ran,
-/// which is most of `rendezvous_pingpong`'s cost at T>=2. The `wait:` settle path already skips it.
+/// which is most of `rendezvous_pingpong`'s cost at T>=2. The `wait` settle path already skips it.
 #[test]
 fn a_recv_settled_from_its_own_filled_slot_wakes_no_sender() {
     use crate::vm::core::{Pending, PendingOp, SendOutcome};
@@ -956,7 +956,7 @@ fn a_recv_that_takes_an_offer_still_wakes_its_sender() {
 }
 
 /// TICKET-185: `give` fills only a live, unfilled slot that is not the caller's own. A cancelled
-/// slot is skipped (and dropped), a filled one is skipped, and the caller's own slot — a `wait:`
+/// slot is skipped (and dropped), a filled one is skipped, and the caller's own slot — a `wait`
 /// with a send arm and a recv arm on one cap-0 channel — is never committed.
 #[test]
 fn chan_state_give_fills_only_a_live_slot() {
@@ -1043,7 +1043,7 @@ fn chan_state_close_closes_offers_and_keeps_filled_slots() {
     ));
 }
 
-/// TICKET-185: readiness ignores the caller's own entries, so a `wait:` with a send arm and a recv
+/// TICKET-185: readiness ignores the caller's own entries, so a `wait` with a send arm and a recv
 /// arm on one cap-0 channel neither takes back its own value nor reads itself as ready.
 #[test]
 fn chan_state_readiness_ignores_the_callers_own_entries() {

@@ -1,5 +1,5 @@
 # TICKET-189 -- module-qualified spawn callees for `crossing_operand_grid_test.chz`. Every
-# body pushes under `recover:` and sends "ok <len>" or "fault".
+# body pushes under `recover` and sends "ok <len>" or "fault".
 
 fn policy_out(res: !, got: int) -> str {
     match res {

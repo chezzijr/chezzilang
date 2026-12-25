@@ -1,4 +1,4 @@
-# A USER empty protocol (`protocol Foo: pass`) is a MARKER: it must be listed, unlike the reserved
+# A USER empty protocol (`protocol Foo {}`) is a MARKER: it must be listed, unlike the reserved
 # `Any` top type. `Any` still accepts every value.
 protocol Foo {}
 

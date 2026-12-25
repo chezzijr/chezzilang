@@ -179,7 +179,7 @@ fn with_lib(name: String, lib: (&str, &str), main: String, expect: Expect) -> Ce
     )
 }
 
-/// The channel block that runs `send` inside a `spawn:` and prints what it sent.
+/// The channel block that runs `send` inside a `spawn` and prints what it sent.
 fn spawn_block(send: &str) -> String {
     format!(
         "r := Channel[str](1)\nparallel {{\n    spawn {{\n        r.send('{{{send}}}')\n    }}\n}}\nprint(r.recv())"

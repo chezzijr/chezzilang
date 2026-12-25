@@ -1,6 +1,6 @@
 # tests/chz/spec/hint_through_try_test.chz: the expected type reaches a return-only generic call
 # through the wrapper that unwraps it (`child_hint` in `src/checker/infer.rs`): under `?`, `??` and
-# `else:` the call's `T` is the slot's type, as rustc infers `let n: i64 = parse("7")?`,
+# `else` the call's `T` is the slot's type, as rustc infers `let n: i64 = parse("7")?`,
 # `opt("7").unwrap_or(0)`, `if c { parse("7")? } else { 0 }` and `vec![parse("7")?]`.
 # The checker grid is `src/checker/tests/hint_forwarding_grid.rs`.
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).

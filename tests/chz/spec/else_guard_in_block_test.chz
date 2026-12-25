@@ -1,4 +1,4 @@
-# U11: an `else` guard crosses a `spawn:` or `defer:` block. Its block leaves by its own statement,
+# U11: an `else` guard crosses a `spawn` or `defer` block. Its block leaves by its own statement,
 # and `boundary::RULES` judges that statement (`tests/boundary_grid.rs` has the rejected cells).
 # Gated by chz_suite_passes (tests/chz_suite.rs).
 

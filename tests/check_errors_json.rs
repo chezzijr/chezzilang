@@ -356,7 +356,7 @@ fn interp_nest(levels: usize, k: usize, folds: usize) -> String {
 /// profiles: `code() == None` in debug, a missing diagnostic in release. Driven through the real
 /// binary in a subprocess so a regression is an assertion failure instead of killing the test run.
 ///
-/// This cannot be a `tests/chz/` test: `recover:` catches runtime faults, and this refusal is a
+/// This cannot be a `tests/chz/` test: `recover` catches runtime faults, and this refusal is a
 /// compile-time resolve error — and a host SIGABRT is not observable from inside the program at all.
 #[test]
 fn composed_interp_depth_is_bounded_globally() {

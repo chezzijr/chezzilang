@@ -365,7 +365,7 @@ pub(crate) fn field_slots(
 
 /// Desugar every module in place: synthesize default providers, lower carriers, bound fn nesting. Errors carry the offending node's span. Call arguments are bound by
 /// the checker (`Checker::bind_call`), not here; default legality is the checker's too
-/// (`Checker::check_default_scope`, TICKET-201). Returns the quoted code the graph's `@quote:`s hold,
+/// (`Checker::check_default_scope`, TICKET-201). Returns the quoted code the graph's `@quote`s hold,
 /// for the macro runner.
 pub fn run(graph: &mut ModuleGraph) -> Result<Templates, ResolveError> {
     run_modules(graph, None)
@@ -990,7 +990,7 @@ fn walk_idents_and_types(e: &Expr, f: &mut impl FnMut(&str), tf: &mut impl FnMut
             walk_idents_and_types(then, f, tf);
             walk_idents_and_types(els, f, tf);
         }
-        // A `recover:` block is never a realistic default expression; its block statements are not
+        // A `recover` block is never a realistic default expression; its block statements are not
         // walked (conservative under-detection only for this absurd case).
         ExprKind::Recover(..) => {}
         // The parser builds a guard only as a let's value, never inside a default expression.
@@ -1012,7 +1012,7 @@ struct Walker {
     /// ([`crate::ast::counting_range`]), so the `Range` arm must not record a use.
     counting_iterand: bool,
     /// How this module's imports spell `std.meta`'s `Expr`/`Span`/`ExprKind` (`None` = no such
-    /// import). Read by the `@quote:` lowering; see [`quote`].
+    /// import). Read by the `@quote` lowering; see [`quote`].
     meta: Option<quote::MetaAccess>,
     /// The quoted code found so far; see [`Template`].
     templates: Templates,
@@ -1493,7 +1493,7 @@ pub fn lower_carrier_option(expr: &mut Expr) {
 }
 
 /// TICKET-239 — the `?.` lowering for a CALL that returns nothing (`CarrierMode::OptionVoid`):
-///   `x?.m(args)` → `match x: Some($opt{id}): $opt{id}.m(args); None: pass`
+///   `x?.m(args)` → `match x { Some($opt{id}): $opt{id}.m(args), None {} }`
 /// The call runs when the value is present and the expression has no value. Same builder as
 /// [`lower_carrier_option`], so both forms give every shared node the same id.
 pub fn lower_carrier_option_void(expr: &mut Expr) {

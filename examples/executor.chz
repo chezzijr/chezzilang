@@ -1,4 +1,4 @@
-# C5 concurrency: `Executor` — the escape hatch for detached work that outlives a `parallel:` scope.
+# C5 concurrency: `Executor` — the escape hatch for detached work that outlives a `parallel` scope.
 # An Executor is an explicitly-owned pool handle in plain Chezzi (std.concurrency.executor):
 # `submit` queues a job and returns its Task at once, `shutdown` waits for the submitted work,
 # `cancel` asks it to stop early. Same shape as Python's `ThreadPoolExecutor` and Java's

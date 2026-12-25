@@ -12,7 +12,7 @@
 //! - `main_cb` (main inside a `map` callback): the callback runs as a frame and parks (W23-1's
 //!   narrowing), so a dead wait there is all asleep too (Go twin: fatal, all asleep).
 //! - `job` reports the deadlock of a job's own wait, main listed at its `t.get()`, as Go does.
-//! - `main_defer` (main's `defer:`) reports the deadlock, as Go's deferred receive does.
+//! - `main_defer` (main's `defer`) reports the deadlock, as Go's deferred receive does.
 //!
 //! Each program's `time.sleep_ms` delays a feeder; a cell's outcome does not depend on the order of
 //! the feed and the wait.

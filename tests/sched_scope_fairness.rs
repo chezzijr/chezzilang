@@ -345,7 +345,7 @@ fn assert_h1_cell(nest: &str, cancel: &str) {
     );
 }
 
-/// `parallel:` with one `spawn:` per item.
+/// `parallel` with one `spawn` per item.
 fn par(items: &[&str]) -> String {
     let mut s = String::from("parallel {\n");
     for item in items {

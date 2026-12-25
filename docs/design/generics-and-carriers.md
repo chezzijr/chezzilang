@@ -81,7 +81,7 @@ No code writes `Option`, `Result`, `Some`, `Ok` or `Err`. The table is the whole
 | pass it up | `f()?` | Rust `?`, Zig `try` |
 | default | `f() ?? 0` | Zig `orelse` / `catch 0` |
 | chain | `u?.name` | Swift, Kotlin |
-| handle and leave | `v := f() else e:` + block | Swift `guard`, Rust `let-else` |
+| handle and leave | `v := f() else e` + block | Swift `guard`, Rust `let-else` |
 | both arms | `match` with `?v` / `!e` / `None` | Swift `case let v?` |
 
 Error messages print the sugar (`int?`, `str!IoErr`).
@@ -170,10 +170,10 @@ for s in lines {
 |---|---|
 | module top level | no `return`; use `?` to end the run (rc=1), or `panic` / `os.exit` / `break` / `continue` |
 | closure | `return` leaves the closure |
-| `spawn:` block, `defer:` block | rejected |
+| `spawn` block, `defer` block | rejected |
 | generator | `return` ends it; `return !e` only if it yields `T!E` |
-| `else e:` on a `T?` | error: write `else:` |
-| `else:` on a `T!E` | allowed |
+| `else e` on a `T?` | error: write `else` |
+| `else` on a `T!E` | allowed |
 | a `None!E` call | still must leave; "log and continue" is a `match` |
 | `int?!E` | `else` handles the outer error; `v` is `int?` |
 
@@ -214,7 +214,7 @@ for s in lines {
 
 **Rejected alternatives:**
 
-- `if v := x:`: brings back the nesting `else` removes.
+- `if v := x`: brings back the nesting `else` removes.
 - A force-unwrap operator: dropped.
 - A `fail` keyword: `return !e` says it.
 - `!E` for "nothing or an error": Zig's `!void` means the opposite (error set dropped).

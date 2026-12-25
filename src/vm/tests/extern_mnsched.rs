@@ -775,7 +775,7 @@ fn scope_cancel_leaves_a_join_parked_owner_filed() {
 // Two scheds blocked one after the other end in the deadlock in
 // `tests/cousin_fed_deadlock_detected_at_two_workers.rs`.
 
-// Main at a `parallel:` join is asleep in the awake count (plan 2026-11-17). Covered by
+// Main at a `parallel` join is asleep in the awake count (plan 2026-11-17). Covered by
 // `tests/awake_count_grid.rs` cells `nursery::main`, `nursery::task`.
 
 /// D2b: `finish` records a task's outcome in its slot, drops it from `running`, and flips

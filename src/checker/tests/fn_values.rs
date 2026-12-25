@@ -594,7 +594,7 @@ fn concrete_nested_ok_subpattern_accepts() {
 #[test]
 fn residual_unknown_top_level_structural_rejected() {
     // Unannotated `x`: source #2 pins it to `(Unknown, Unknown)` from the `(a, b)` arm, so the
-    // tuple-element binding `a` is Unknown; the inner `match a:` is a top-level structural match on a
+    // tuple-element binding `a` is Unknown; the inner `match a` is a top-level structural match on a
     // residual-Unknown scrutinee → reject (caught by match_kind/reconstruct, not bind_subpattern).
     entry_rejects(
         "enum E {\n    A\n    B\n}\ng := fn(x): match x {\n    (a, b): match a {\n        E.A: \"a\"\n        E.B: \"b\"\n    }\n}\nfn main(): print(g((E.A, 1)))\n",
@@ -651,10 +651,10 @@ fn annotated_free_closure_match_ok() {
 
 // ===== Adversarial-review fixes (closure-param inference) =====
 
-// BUG 1 — the free-closure match-scrutinee scan (source #2) must be scope-aware: a `match x:` whose
+// BUG 1 — the free-closure match-scrutinee scan (source #2) must be scope-aware: a `match x` whose
 // scrutinee `x` is a SHADOWING binding introduced by an enclosing tuple/variant sub-pattern is NOT
 // the closure param, so it must not pin the param. Here the param `x` is never used (the inner
-// `match x:` reads the `(x, _)` tuple binding), so the param is genuinely un-inferable → annotate.
+// `match x` reads the `(x, _)` tuple binding), so the param is genuinely un-inferable → annotate.
 // Pre-fix: param wrongly pinned to `E` → spurious call-site reject "expected E, found str".
 #[test]
 fn free_closure_shadowing_match_does_not_pin_param() {

@@ -228,7 +228,7 @@ fn module_top_level_defer_that_can_never_complete_faults_deadlock() {
 #[test]
 fn executor_job_and_main_nested_nursery_trees_fault_deadlock() {
     // h1 (W14-10): fixed by TICKET-135's D1; pinned here at every worker count. Every task of both
-    // trees waits (main at `parallel:`, then at `shutdown()`; the job's tree at its joins and
+    // trees waits (main at `parallel`, then at `shutdown()`; the job's tree at its joins and
     // receives), so the one global check sees all asleep. Go twin: fatal, all asleep.
     let src = [
         "import std.concurrency\nimport Executor from std.concurrency.executor",

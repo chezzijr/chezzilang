@@ -1,5 +1,5 @@
 //! A nursery join reduces its task slots where they lie (`MnSched::drain_scopes`): a join of 100k
-//! tasks builds no copy of its slots. Each cell compares one 100k-task `parallel:` with 100
+//! tasks builds no copy of its slots. Each cell compares one 100k-task `parallel` with 100
 //! nurseries of 1000 tasks each (the same tasks, slots retired every 1000), at `CHEZZI_THREADS=4`,
 //! in `main` and nested one nursery down. The slots themselves cost the difference (about 11 MiB
 //! on the debug binary); a join that copies them costs about 21 MiB more.

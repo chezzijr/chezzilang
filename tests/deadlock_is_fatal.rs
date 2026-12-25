@@ -1,6 +1,6 @@
 //! TICKET-135 (W14 D1) — a deadlock is FATAL (Go's `all goroutines are asleep`), not
-//! `recover:`-able. Boundary: value/operation faults recover; scheduler / whole-program faults
-//! (deadlock, `os.exit`, resource caps) do not. Before the fix `recover:` turns the verdict into an
+//! `recover`-able. Boundary: value/operation faults recover; scheduler / whole-program faults
+//! (deadlock, `os.exit`, resource caps) do not. Before the fix `recover` turns the verdict into an
 //! `Err` and the program keeps running.
 
 use std::process::{Command, Output};
@@ -28,7 +28,7 @@ fn assert_fatal_deadlock(out: &Output, forbidden_stdout: &str, what: &str) {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         !stdout.contains(forbidden_stdout),
-        "{what}: a deadlock verdict must abort the program, but `recover:` caught it (stdout: {stdout:?})"
+        "{what}: a deadlock verdict must abort the program, but `recover` caught it (stdout: {stdout:?})"
     );
     assert!(
         out.status.code() == Some(1) && stderr.contains(HEADER),

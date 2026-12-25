@@ -535,7 +535,7 @@ impl Checker {
             StmtKind::Return(value) => self.check_return(value.as_ref(), span),
             StmtKind::Yield(e) => self.check_yield(e, span),
             StmtKind::Defer(DeferTarget::Call(e)) => {
-                // Block-scoped defer: any indented block — including the module body — is a defer
+                // Block-scoped defer: any block — including the module body — is a defer
                 // scope, so top-level `defer` is legal (no `in_fn` requirement).
                 self.check_task_call("defer", e);
             }
@@ -553,7 +553,7 @@ impl Checker {
                 self.pop_scope();
             }
             StmtKind::Spawn(target) => {
-                // A `spawn` is legal anywhere. Directly in a `parallel:` it joins at the block's
+                // A `spawn` is legal anywhere. Directly in a `parallel` it joins at the block's
                 // end; anywhere else it is a daemon, as Go's `go f()` is (`compile_spawn` decides).
                 match target {
                     SpawnTarget::Call(e) => self.check_task_call("spawn", e),

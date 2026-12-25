@@ -636,7 +636,7 @@ struct MyErr[T](Error, Eq) {
     ));
 
     // TICKET-053 step 8: the three shapes `tests/chz/spec/eq_protocol_existential_test.chz` used to
-    // pin as RUNTIME faults (`recover:` + a message check) no longer compile at all, since
+    // pin as RUNTIME faults (`recover` + a message check) no longer compile at all, since
     // `x: Sized_ = Box(Tag(1), "x")` is refused at the erasure. CLAUDE.md puts a compile-time
     // REJECTION in the Rust suite, so these are compile-time rows here instead, over that file's own
     // `Sized_`/`Tag`/`Box[T]` fixture.
@@ -2211,7 +2211,7 @@ fn mx[T: Comparable](a: T, b: T) -> T {
 }
 print(mx(Ver(1), Ver(2)))
 ",
-        "type Ver does not satisfy Comparable (Ver does not list Comparable; add it: `struct Ver(Comparable):`)",
+        "type Ver does not satisfy Comparable (Ver does not list Comparable; add it: `struct Ver(Comparable)`)",
     );
     // (2) A bare `T: Eq` bound over a struct whose `==` is the structural derive is SATISFIED (D1) —
     // this used to be the "not the ratchet, keep it bare" control and is now simply legal code.
@@ -2245,7 +2245,7 @@ fn u[T: MyCmp](a: T) -> int {
 }
 print(u(Ver(1)))
 ",
-        "type Ver does not satisfy MyCmp (Ver does not list MyCmp; add it: `struct Ver(MyCmp):`)",
+        "type Ver does not satisfy MyCmp (Ver does not list MyCmp; add it: `struct Ver(MyCmp)`)",
     );
 }
 

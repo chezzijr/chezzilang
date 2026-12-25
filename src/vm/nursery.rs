@@ -22,7 +22,7 @@ pub(crate) static INLINE_AFTER_HANDOVER: std::sync::atomic::AtomicUsize =
 pub(crate) static HANDOVER_WAITS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// TICKET-299: where an open `parallel:` level starts in its frame, captured at `Op::EnterNursery`:
+/// TICKET-299: where an open `parallel` level starts in its frame, captured at `Op::EnterNursery`:
 /// the frame's `defer` count (the level's body `defer`s sit above it) and its defer-scope marker
 /// count (the scopes the level opened sit above it).
 #[derive(Clone, Copy, Debug)]
@@ -31,13 +31,13 @@ pub(super) struct LevelFloor {
     pub(super) markers: usize,
 }
 
-/// TICKET-299: what a non-normal exit goes on with once it left one `parallel:` level.
+/// TICKET-299: what a non-normal exit goes on with once it left one `parallel` level.
 pub(super) enum LevelThen {
     /// `return` and function-scoped `?` ([`Vm::return_levels`]); `err`: the fault in hand.
     Return { err: Option<RuntimeError> },
     /// A fault or cancel unwind ([`Vm::unwind_on`]) leaves the top level of the frame it is at.
     Unwind(Box<Unwind>),
-    /// A `recover:` that caught a fault leaves a level the fault left inside its recover block
+    /// A `recover` that caught a fault leaves a level the fault left inside its recover block
     /// ([`Vm::reclaim_caught`]).
     Catch(Box<Caught>),
     /// A recover-scoped `?` ([`Vm::try_levels`]) leaves the levels opened inside its recover block;
@@ -237,7 +237,7 @@ impl Vm {
         Ok(())
     }
 
-    /// `spawn:` block — snapshot the captured bindings from the current frame (like `MakeClosure`),
+    /// `spawn` block — snapshot the captured bindings from the current frame (like `MakeClosure`),
     /// build a zero-arg closure over the synthetic block proto, and register it as a `Call` task.
     /// A captured local is its frame's cell (uniform by-reference capture), so the task and the
     /// parent share one binding (M3.4, a Go closure in `go func() { ... }()`); a loop variable has
@@ -314,7 +314,7 @@ impl Vm {
     /// and [`MnSched::inject`] it straight into the running sched — it runs concurrently with the
     /// rest of the body. The `task_index` is the scope's monotonic `next_index` (spawn order), so
     /// Decision-F output stays deterministic. The compiler routes only a `spawn` inside a
-    /// `parallel:` here; a `Vm` that is no worker shell has no scope to take it.
+    /// `parallel` here; a `Vm` that is no worker shell has no scope to take it.
     pub(super) fn register_task(
         &mut self,
         task: PendingCall,
@@ -324,7 +324,7 @@ impl Vm {
         // a worker shell enters has its scope (`Vm::op_enter_nursery`).
         let Some(Some(scope)) = self.eager_scheds.last() else {
             return Err(self.err(
-                "internal error: a `parallel:` spawn found no open scope".to_string(),
+                "internal error: a `parallel` spawn found no open scope".to_string(),
                 span,
             ));
         };
@@ -347,14 +347,14 @@ impl Vm {
         Ok(())
     }
 
-    /// `parallel:` dedent — run the nursery's spawned tasks as cooperative fibers (B1/B2). The
+    /// `parallel` `}` — run the nursery's spawned tasks as cooperative fibers (B1/B2). The
     /// joining (parent) fiber is parked while the children run; a child that blocks on an empty
     /// `recv` suspends and the scheduler switches to a runnable sibling, resuming it once a sibling
     /// `send`s. A child that never blocks runs to completion before the next starts — identical to
     /// the old FIFO run-to-completion drain, so non-blocking programs are byte-for-byte unchanged.
     /// The first child fault (or `std.os.exit`) aborts the remaining siblings and propagates; on that
-    /// path the parent's restored `run_until` handles `recover:`/unwind in its own context.
-    /// TASK B — cancel a `parallel:` body's tasks when it escapes its `JoinNursery` early (`?` /
+    /// path the parent's restored `run_until` handles `recover`/unwind in its own context.
+    /// TASK B — cancel a `parallel` body's tasks when it escapes its `JoinNursery` early (`?` /
     /// `return` / `break` / `continue`) or when a fault unwinds past it. Pop every nursery entry ABOVE
     /// `from_len` (the level the escaping construct should restore to), innermost-first: an eager
     /// nursery's tasks are LIVE fibers, so they are cancelled + drained + flushed; a
@@ -363,7 +363,7 @@ impl Vm {
     /// — at every reclaim site.
     ///
     /// §2c1 — this used to write ONE observable line per lazy nursery
-    /// (`"{n} pending task(s) cancelled on early exit from parallel:"`). **That report is deleted.**
+    /// (`"{n} pending task(s) cancelled on early exit from parallel"`). **That report is deleted.**
     /// A task now starts at its `spawn`, so on the M:N engine there are no unstarted tasks to count,
     /// and any residual count would be racy — a task injected into the run queue may or may not have
     /// been picked up before the escape. A confident wrong number on stdout is worse than no line
@@ -447,7 +447,7 @@ impl Vm {
         None
     }
 
-    /// THE leave of the top `parallel:` level on every exit but fall-through (TICKET-299, owner rule
+    /// THE leave of the top `parallel` level on every exit but fall-through (TICKET-299, owner rule
     /// F2): drop the defer scopes it opened, run its body `defer`s down to its floor, then
     /// ([`Vm::level_drained`]) park or cancel and wait for its children, then `then`. Enclosing
     /// defers therefore run after the cancelled children unwind (Go cancel + `wg.Wait()`, asyncio
@@ -533,7 +533,7 @@ impl Vm {
         false
     }
 
-    /// W14-4 -- a `return` escapes every `parallel:` level above the frame's own nurseries,
+    /// W14-4 -- a `return` escapes every `parallel` level above the frame's own nurseries,
     /// innermost-first ([`Vm::leave_level`]); then the frame's remaining defers. `err` is the
     /// fault in hand.
     pub(super) fn return_levels(&mut self, err: Option<RuntimeError>) -> Result<(), RuntimeError> {
@@ -566,7 +566,7 @@ impl Vm {
         // Consume this nursery's tasks (FIFO). Popping the entry now (as the old drain did at the
         // end) keeps the parent's `Handler::nursery_len` accounting correct on a later fault.
         self.nursery_defer_floors.pop(); // keep the parallel floor stack in lockstep with `eager_scheds`
-        // TICKET-048 — lockstep with `eager_scheds`: the span of the parallel: construct this join is
+        // TICKET-048 — lockstep with `eager_scheds`: the span of the parallel construct this join is
         // about.
         self.nursery_spans.pop();
         // Per-connection spawn — pop the scope in lockstep. Its tasks were injected live; its join
@@ -592,7 +592,7 @@ impl Vm {
             .filter(|_| self.pending_exit.is_none())
     }
 
-    /// The private [`MnSched`] of `core` (a daemon group: a `spawn` outside `parallel:`, a std pool's
+    /// The private [`MnSched`] of `core` (a daemon group: a `spawn` outside `parallel`, a std pool's
     /// workers, a test's daemons), with one open scope (scope 0) whose cancel
     /// parents are `ancestors`, registered with the run (TICKET-208). The one builder of a sched
     /// that is not a scope of an enclosing one.
@@ -792,7 +792,7 @@ impl Vm {
     }
 
     /// TICKET-103/TICKET-132 — reclaim a nursery whose body ESCAPED early (`?`/`return`/`break`/
-    /// `continue` or a `recover:` catch jumped past its `JoinNursery`): trip the family's
+    /// `continue` or a `recover` catch jumped past its `JoinNursery`): trip the family's
     /// one cancel token, requeue its parked and socket-parked fibers, then settle them. It waits
     /// inline ONLY where [`Vm::park_abort_origin`] declines: `native_reentry > 0` (the Rust stack holds
     /// the native frame), a nested dispatch loop, or a lower level with no scope. A fault

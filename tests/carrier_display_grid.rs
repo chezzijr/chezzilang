@@ -1,6 +1,6 @@
 //! TICKET-228: a carrier prints as the user writes it. Carrier {`T?`, `T!E`, `None!E`, `T??`,
 //! `T?!E`} x position {print, interpolation, `str()`, list element, map value, fault text,
-//! `recover:` text}. A present or successful value prints as its payload, an error as `!` then
+//! `recover` text}. A present or successful value prints as its payload, an error as `!` then
 //! the error, an absent value as `None`. `?` prints only in front of an absent payload, so a
 //! present-but-absent `T??` (`?None`) stays distinct from `None`. One generated program per cell,
 //! run through the built `chezzi` binary.

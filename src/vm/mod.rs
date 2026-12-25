@@ -65,8 +65,8 @@ use crate::{lexer, parser};
 /// set at the abort site and FORCED onto whatever error emerges from the unwind, so it travels WITH
 /// the error across every propagation boundary — a nested native-reentry `run_until`, and a spawned
 /// worker's fault crossing back to the parent. That marker (there is no per-VM flag) is what makes the
-/// abort un-catchable by `recover:` and correctly bucketed `OverMemory`: the `run_until` Err funnel
-/// bypasses `recover:` whenever it is set, and `verdict_from_fault` reads it first. Like `is_assert`,
+/// abort un-catchable by `recover` and correctly bucketed `OverMemory`: the `run_until` Err funnel
+/// bypasses `recover` whenever it is set, and `verdict_from_fault` reads it first. Like `is_assert`,
 /// it is excluded from `Display`, so the error-string comparison is unaffected. Always `false` on the
 /// common path (`chezzi run`, and `--max-heap` off).
 ///
@@ -74,7 +74,7 @@ use crate::{lexer, parser};
 /// machinery as `is_over_memory` — set at the abort site (the loop back-edge in `jump_checked`),
 /// forced back onto whatever error emerges from the unwind, and read first by `verdict_from_fault`
 /// (bucket `TimedOut`). The abort site differs (a back-edge deadline check, not a GC boundary), but
-/// the recover-bypass is identical: the `run_until` Err funnel bypasses `recover:` whenever it is set.
+/// the recover-bypass is identical: the `run_until` Err funnel bypasses `recover` whenever it is set.
 /// A wall-clock trip is non-deterministic, so this is always `false` off the `chezzi test --timeout`
 /// path — which is the only place that sets a deadline at all. The deterministic FUEL cap
 /// ([`Vm::fuel`], armed only by the macro expander) reuses this marker for its own hard halt: it is
@@ -107,7 +107,7 @@ impl RuntimeError {
 
     /// Stamp the timed-out marker onto this error (see [`RuntimeError::is_timed_out`]). Sibling of
     /// [`RuntimeError::over_memory`] — forces the marker back on after an unwind so a mid-unwind
-    /// `defer` fault cannot strip it and let `recover:` catch the abort.
+    /// `defer` fault cannot strip it and let `recover` catch the abort.
     pub(crate) fn timed_out(mut self) -> Self {
         self.is_timed_out = true;
         self
@@ -155,13 +155,13 @@ impl RuntimeError {
 /// ancestor. Go exits — but by taking SIGPIPE on fd 1 and killing the process, a signal policy Chezzi
 /// does not adopt ([`Vm::stream_halt`] records why: restoring SIGPIPE would break `std.net`'s
 /// EPIPE-as-an-error contract — though note Go splits BY FD NUMBER, fd 1/2 signalling and every other
-/// fd returning `EPIPE`, so that conflict is not actually forced). A `parallel:`/`spawn` nursery is
+/// fd returning `EPIPE`, so that conflict is not actually forced). A `parallel`/`spawn` nursery is
 /// unaffected either way — structured concurrency aborts siblings on ANY fault, by design, so the
 /// same program under `spawn` still terminates promptly.
 ///
 /// Not Executor-only despite the name: it is also `reduce_task_slots`'s hard-halt-over-ordinary error
 /// precedence predicate (W7-5 review Fix 1), and `reduce_task_slots` is shared by every M:N nursery
-/// join (`parallel:`, `spawn`) as well as the Executor drain. Read every use of this predicate as "is
+/// join (`parallel`, `spawn`) as well as the Executor drain. Read every use of this predicate as "is
 /// this fault a hard halt", not "is this an Executor".
 pub(super) fn hard_halt(err: &RuntimeError) -> bool {
     err.is_over_memory || err.is_timed_out
@@ -181,7 +181,7 @@ pub struct TraceFrame {
 }
 
 /// Where [`Vm::fault_trace`] was written: at what frame depth (the deepest fault wins; `usize::MAX`
-/// pins another party's trace) and under how many `recover:` handlers (a catch drops only a trace
+/// pins another party's trace) and under how many `recover` handlers (a catch drops only a trace
 /// written under its own handler).
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct TraceMark {
@@ -683,7 +683,7 @@ struct CallFrame {
     /// a block's defers run when that block exits, not when the whole frame does.
     defer_markers: Vec<usize>,
     /// `eager_scheds.len()` at frame entry (mirrors [`Handler::nursery_len`]). A `?`/return that escapes
-    /// a `parallel:` body in this frame jumps past the `JoinNursery` that would pop the nursery;
+    /// a `parallel` body in this frame jumps past the `JoinNursery` that would pop the nursery;
     /// `do_return` truncates `eager_scheds` back to this length so the stale nursery (and its GC-rooted
     /// pending-task args) is reclaimed instead of leaking to program exit.
     nursery_len: usize,
@@ -704,7 +704,7 @@ struct CallFrame {
 }
 
 /// Experimental generators — a suspended generator's body: its one frame (a `yield` sits only in
-/// the body frame, never in a call below it), the frame's stack slots and the `recover:` handlers
+/// the body frame, never in a call below it), the frame's stack slots and the `recover` handlers
 /// it installed. A resume copies them onto the caller's stacks ([`Vm::gen_resume`]) and a `yield`
 /// copies them back ([`Vm::gen_yield`]), so `frame.base` is 0 here and each handler's
 /// `stack_len`/`frame_len`/`call_depth` counts from the frame.
@@ -864,13 +864,13 @@ impl Deferred {
 
 /// A task registered by `spawn`, awaiting its nursery's join barrier (C4). The callee/receiver and
 /// arguments are evaluated at the `spawn` statement (Go's arg-evaluation timing) and held by
-/// handle (M3.4); the body runs at the `parallel:` dedent. A `spawn:` block is lowered to
+/// handle (M3.4); the body runs at the `parallel` `}`. A `spawn` block is lowered to
 /// a zero-arg closure, so it rides the `Call` variant.
 /// The held values are GC roots while the task is pending (see [`Vm::collect`]).
 /// `Clone` is shallow (a `Value`/`GcRef` copy — both originals and clones stay rooted).
 #[derive(Clone)]
 enum PendingCall {
-    /// `spawn f(args)` (or a `spawn:` block, lowered to a zero-arg closure) — invoke the callable.
+    /// `spawn f(args)` (or a `spawn` block, lowered to a zero-arg closure) — invoke the callable.
     /// `spawn recv.m(args)` is this shape too: its callee is the site's entry thunk and the
     /// receiver is argument 0 (TICKET-235, `Vm::task_entry`).
     Call {
@@ -1136,11 +1136,11 @@ pub struct Vm {
     quicken_base: Vec<u32>,
     /// The current frame's slot base — cached so local access doesn't re-walk `frames` each op.
     cur_base: usize,
-    /// Active `recover:` boundaries (a stack; the innermost is last). A runtime fault unwinds to the
+    /// Active `recover` boundaries (a stack; the innermost is last). A runtime fault unwinds to the
     /// nearest handler whose frame is owned by the currently-running dispatch loop.
     handlers: Vec<Handler>,
     /// Set by `std.os.exit(code)` (clamped to `0..=255`). While set, the fault dispatch bypasses
-    /// every `recover:` handler and unwinds to the top — a hard, uncatchable halt; the driver then
+    /// every `recover` handler and unwinds to the top — a hard, uncatchable halt; the driver then
     /// reports `code` as the process exit status.
     pending_exit: Option<i32>,
     /// TICKET-270 — this party is a fiber that called `os.exit` and counted itself with
@@ -1154,8 +1154,8 @@ pub struct Vm {
     /// **deepest** fault wins (`fault_trace_mark.depth` = frame count at capture): the original
     /// fault site captures first; a `defer`red call that itself faults runs while its owning frame
     /// is still on the stack (so it is deeper) and supersedes — matching Go's defer-supersedes
-    /// semantics. A fault a `recover:` entered after the write catches never supersedes it
-    /// ([`Vm::on_step_fault`]'s capture). Dropped when the `recover:` it was written under catches
+    /// semantics. A fault a `recover` entered after the write catches never supersedes it
+    /// ([`Vm::on_step_fault`]'s capture). Dropped when the `recover` it was written under catches
     /// its fault ([`Vm::set_aside_caught_trace`]). Read by the driver.
     fault_trace: Option<Vec<TraceFrame>>,
     fault_trace_mark: TraceMark,
@@ -1166,16 +1166,16 @@ pub struct Vm {
     gc_stress: bool,
     /// TASK B — parallel to [`Vm::eager_scheds`] (same length, pushed/popped in lockstep): the value of
     /// the current frame's `deferred.len()` captured when each nursery was entered (`EnterNursery`),
-    /// i.e. the defer floor of that `parallel:` body (plus its defer-scope marker count). Every
+    /// i.e. the defer floor of that `parallel` body (plus its defer-scope marker count). Every
     /// exit but fall-through (`return`, `?`, `break`/`continue`, a fault, a cancel) reads it in
     /// `Vm::leave_level` / `Vm::leave_level_now`: the body's defers (those at `deferred[floor..]`)
     /// run BEFORE the nursery is reclaimed, and only THEN the enclosing blocks' defers.
     nursery_defer_floors: Vec<LevelFloor>,
     /// TICKET-048 — parallel to [`Vm::eager_scheds`] (same length, pushed and popped in lockstep): the
-    /// source span of the `parallel:` keyword that OPENED each nursery. Read when building the `DEADLOCK_MSG` fault so its
+    /// source span of the `parallel` keyword that OPENED each nursery. Read when building the `DEADLOCK_MSG` fault so its
     /// headline names a real `path:line:col` instead of `Span::RUNTIME`.
     nursery_spans: Vec<Span>,
-    /// Active `parallel:` nurseries (C4), innermost last: `EnterNursery` pushes, `JoinNursery` and
+    /// Active `parallel` nurseries (C4), innermost last: `EnterNursery` pushes, `JoinNursery` and
     /// an escape pop. Its length is the nursery depth that [`CallFrame::nursery_len`] and
     /// [`Handler::nursery_len`] record. `Some` holds the nursery's scope on the fiber's sched; a
     /// `spawn` injects its task fiber there, to run concurrently with the body. See [`EagerScope`].
@@ -1183,7 +1183,7 @@ pub struct Vm {
     /// TICKET-103 — the scope id of the fiber this shell is running; set on every swap-in by
     /// `run_one_fiber`.
     fiber_scope: Option<usize>,
-    /// The daemon group of the running task: where a `spawn` outside `parallel:` starts its task.
+    /// The daemon group of the running task: where a `spawn` outside `parallel` starts its task.
     /// Built at its first such `spawn`. `run_root` hands it to the root fiber and each task inherits
     /// it ([`ReadyWorker::into_fiber`]).
     daemons: DaemonGroup,
@@ -1214,7 +1214,7 @@ pub struct Vm {
     /// moved into `Fiber::fault_park` at the park and back at the resume.
     fault_park: Option<frames::FaultPark>,
     /// `wait` (§6d) — the multi-channel analogue of `suspend`: the live arm-channel handles a blocking
-    /// `wait:` parked the running fiber on. Set by [`Vm::op_wait_poll`]'s M:N snapshot-park, consumed
+    /// `wait` parked the running fiber on. Set by [`Vm::op_wait_poll`]'s M:N snapshot-park, consumed
     /// by [`Vm::run_one_fiber`]'s dispatch (`Disp::WaitPark`), which files the fiber under every key
     /// so any sibling `send` re-runs the `WaitPoll` and re-polls. Mutually exclusive with `suspend`
     /// (a fiber parks via one or the other, never both). A VM-global like `suspend` (one fiber runs
@@ -1255,7 +1255,7 @@ pub struct Vm {
     /// the first party's ([`Vm::run_exit_err`]).
     wait_site: Option<(&'static str, Span)>,
     /// TICKET-185 — the blocked party this `Vm` is running (a parked `send`'s offer, a parked
-    /// `recv`'s slot, a `wait:`'s offers and slots), carried across a park by [`Fiber::pending`].
+    /// `recv`'s slot, a `wait`'s offers and slots), carried across a park by [`Fiber::pending`].
     /// The re-run op settles it first ([`crate::vm::core::PendingOp::settle`]).
     pending: Option<crate::vm::core::PendingOp>,
     /// D5 — set when a blocking native call ([`crate::native::Kind::blocks`]) is reached under the M:N
@@ -1339,7 +1339,7 @@ pub struct Vm {
     /// as Go keeps such state on the goroutine. Not in [`GenCtx`]: a `yield` runs in the generator
     /// body frame, never under a hook frame, so the value at a `yield` is the one its resume found.
     ///
-    /// `recover:` needs no restoration: a guarded walk unwinds through Rust `?` and restores, and a
+    /// `recover` needs no restoration: a guarded walk unwinds through Rust `?` and restores, and a
     /// walk's hook frame restores in [`Vm::drop_ret`] as the unwind pops it.
     walk_base: usize,
     /// While `true`, [`Vm::values_equal_guarded`] does NOT dispatch a user `eq` — it compares
@@ -1364,7 +1364,7 @@ pub struct Vm {
     /// means a sibling thread's write during my native call fires MY halt — the same cross-job
     /// contamination W7-5d removed, one layer down. Per-`Vm` is the correct shape.
     stdout_writes: u64,
-    /// B3.4: the cancel flag of the `parallel:` nursery this worker `Vm` runs under, cloned in when
+    /// B3.4: the cancel flag of the `parallel` nursery this worker `Vm` runs under, cloned in when
     /// the worker is spawned (`sched.rs`). The first sibling to fault or `os.exit`
     /// sets it; every other worker observes it at a dispatch back-edge (loop top) or inside a
     /// blocking `recv`'s re-checking wait, and unwinds as the `cancelled` sentinel — so a faulted
@@ -1382,7 +1382,7 @@ pub struct Vm {
     /// `Cut::Cancelled` (B3.4): this worker observed [`Vm::cancel`] and bailed, so the join can tell
     /// a swallowed cooperative abort apart from a real fault. `Cut::Delivered { floor }`
     /// (TICKET-096): a recorded child fault — or a reduced job fault — is unwinding this owner; with
-    /// `floor = Some(n)`, a `recover:` installed INSIDE nursery `n`'s body must not catch it, while
+    /// `floor = Some(n)`, a `recover` installed INSIDE nursery `n`'s body must not catch it, while
     /// one installed outside it still must (`tests/chz/spec/nursery_fault_verdict_test.chz`). Not in
     /// [`FiberCtx`] — like `pending_exit`, it is reset at every fiber schedule-in.
     cut: Option<block::Cut>,
@@ -1442,7 +1442,7 @@ pub struct Vm {
     /// arm already (an unwind's or a catch's continuation): [`Vm::on_step_fault`] hands it on
     /// unchanged. Set and read inside one step.
     unwound: bool,
-    /// D2b — set on an M:N **worker shell** to the scheduler of the `parallel:` nursery it is draining.
+    /// D2b — set on an M:N **worker shell** to the scheduler of the `parallel` nursery it is draining.
     /// `Some` flips the `recv`/`send` arms onto the park/wake protocol ([`MnSched`]) instead of the
     /// legacy condvar-block; `None` on the run's top-level `Vm`, which runs no code of its own
     /// (`main` is fiber 1 on a shell, [`Vm::run_root`]), and on a bare test `Vm`.
@@ -1452,7 +1452,7 @@ pub struct Vm {
     /// on every schedule-in ([`Vm::run_one_fiber`]) and decremented at the `run_until` loop-top
     /// safepoint. Live per-VM scratch (like `pending_exit`/`cancelled`), NOT part of [`FiberCtx`]:
     /// it is reset per schedule, never preserved across a park. Only consulted under the M:N engine
-    /// (`mn.is_some()`); when `mn` is `None` (the top-level VM, the inline outermost-`parallel:`
+    /// (`mn.is_some()`); when `mn` is `None` (the top-level VM, the inline outermost-`parallel`
     /// builder VM, or an eager `Executor` job's `Vm`) there is no scheduler loop driving preemption, so
     /// it goes unused.
     reds: u32,
@@ -1533,7 +1533,7 @@ const MAX_SOCKET_READ: usize = 16 * 1024 * 1024;
 /// top of every iteration and raises it as a HARD `Err`, while its own deadline expiring yields the
 /// CATCHABLE `Err("timeout")` — so clamping the two to the same instant would not shorten anything,
 /// it would only make which of the two fires a race, and half of that race is a `--timeout` a
-/// `recover:` can swallow.
+/// `recover` can swallow.
 const CONNECT_BLOCK_TIMEOUT_SECS: u64 = 10;
 
 /// The 5 ms cap of two timed sleeps: a demoted socket wait's `poll(2)` (`Vm::demote_block_socket`),

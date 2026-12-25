@@ -146,15 +146,15 @@ pub enum StmtKind {
     },
     /// A top-level or method function definition.
     Fn(FnDecl),
-    /// `struct Name:` (or `struct Name[A, B]:`) with fields and (optionally) methods.
+    /// `struct Name` (or `struct Name[A, B]`) with fields and (optionally) methods.
     Struct {
         name: String,
-        /// Source span of the declared-NAME token (`P` in `struct P:`). Diagnostic-only (the LSP
+        /// Source span of the declared-NAME token (`P` in `struct P`). Diagnostic-only (the LSP
         /// records a decl-site hover at the type name); runtime-inert, like `Field.name_span` /
         /// `Param.name_span`. `Span::default()` for any synthesized decl.
         name_span: Span,
         type_params: Vec<TypeParam>,
-        /// The protocol list after the name and type params (`struct Sq(Shape):`), maybe empty.
+        /// The protocol list after the name and type params (`struct Sq(Shape)`), maybe empty.
         protocols: Vec<ListedProtocol>,
         fields: Vec<Field>,
         methods: Vec<FnDecl>,
@@ -164,19 +164,19 @@ pub enum StmtKind {
         /// APPENDED: empty for a decl without any; a derive reads them through `std.meta.Struct`.
         attrs: Vec<Attr>,
     },
-    /// `protocol Name:` (or `protocol Name[T]:`) — a nominal interface: a list of method
+    /// `protocol Name` (or `protocol Name[T]`) — a nominal interface: a list of method
     /// signatures, each either required (body-less) or a default (with a body). A type satisfies it
-    /// only when its declaration lists it (`struct Sq(Shape):`), as Rust's `impl P for T`.
+    /// only when its declaration lists it (`struct Sq(Shape)`), as Rust's `impl P for T`.
     /// `type_params` is empty for a bare protocol; for `protocol Container[T]` the method signatures
     /// may reference `T`, and a bound names concrete args (`[X: Container[int]]`).
     Protocol {
         name: String,
-        /// Source span of the declared-NAME token (`Bar` in `protocol Bar:`). Diagnostic-only
+        /// Source span of the declared-NAME token (`Bar` in `protocol Bar`). Diagnostic-only
         /// (decl-site hover); runtime-inert, like `Struct::name_span`.
         name_span: Span,
         type_params: Vec<TypeParam>,
         methods: Vec<MethodSig>,
-        /// The parent protocols its header lists: `protocol Vector(Add, Sub):` → `[Add, Sub]`; a
+        /// The parent protocols its header lists: `protocol Vector(Add, Sub)` → `[Add, Sub]`; a
         /// bodyless `protocol Arithmetic(Add, Sub, Mul, Div)` is a bundle. A type satisfies it iff it
         /// satisfies every parent (transitively) AND has every method in `methods`. Empty for an
         /// ordinary protocol. Reuses [`Bound`] (name + optional `[args]`, as a type-param bound).
@@ -184,12 +184,12 @@ pub enum StmtKind {
         /// Doc-comment (see `Let::doc`). Runtime-inert; surfaced on hover for the protocol name.
         doc: Option<String>,
     },
-    /// `enum Name:` (or `enum Name[T]:`) with its variants. `type_params` is empty for a
+    /// `enum Name` (or `enum Name[T]`) with its variants. `type_params` is empty for a
     /// non-generic enum; for `enum Tree[T]` a variant payload may reference `T`. Type-erased like
     /// generic structs — the parameters matter only to the checker.
     Enum {
         name: String,
-        /// Source span of the declared-NAME token (`Col` in `enum Col:`). Diagnostic-only
+        /// Source span of the declared-NAME token (`Col` in `enum Col`). Diagnostic-only
         /// (decl-site hover); runtime-inert, like `Struct::name_span`.
         name_span: Span,
         type_params: Vec<TypeParam>,
@@ -218,16 +218,16 @@ pub enum StmtKind {
         branches: Vec<(Expr, Block)>,
         else_block: Option<Block>,
     },
-    /// `for target in iter:` — `iter` may be a range (`0..10`) or any iterable expression. `target`
-    /// is one `Ident`, or a `Tuple` (`for k, (a, b) in m:`) that unpacks each element.
+    /// `for target in iter` — `iter` may be a range (`0..10`) or any iterable expression. `target`
+    /// is one `Ident`, or a `Tuple` (`for k, (a, b) in m`) that unpacks each element.
     For {
         target: Pattern,
         iter: Expr,
         body: Block,
     },
-    /// `while cond:`.
+    /// `while cond`.
     While { cond: Expr, body: Block },
-    /// `match scrutinee:` with its arms.
+    /// `match scrutinee` with its arms.
     Match {
         scrutinee: Expr,
         arms: Vec<MatchArm>,
@@ -237,20 +237,20 @@ pub enum StmtKind {
     /// `yield <expr>` — produce a value from a generator function and suspend until the next
     /// `.next()` resumes the body. Generators hold live VM frame state (VM-only by construction).
     Yield(Expr),
-    /// `defer <call>` (form 1) or `defer:` block (form 2) — register cleanup to run when the
+    /// `defer <call>` (form 1) or `defer` block (form 2) — register cleanup to run when the
     /// enclosing block/frame exits (normal return, `?` short-circuit, `break`/`continue`, or panic),
     /// in LIFO order. Form 1's receiver + arguments are evaluated at the `defer` statement (Go
     /// semantics); form 2's free variables are snapshotted by value at the `defer` point. The
     /// deferred body itself runs at scope exit.
     Defer(DeferTarget),
-    /// `parallel:` — a structured-concurrency nursery. Spawned children run to completion at the
-    /// block's dedent (the join barrier); the first child error aborts the rest and propagates.
+    /// `parallel` — a structured-concurrency nursery. Spawned children run to completion at the
+    /// block's `}` (the join barrier); the first child error aborts the rest and propagates.
     Parallel { body: Block },
-    /// `spawn <call>` (form 1) or `spawn:` block (form 2) — register a task on the innermost
-    /// enclosing `parallel:` nursery. Legal only inside a `parallel:` (checker-enforced). Under the
-    /// sequential executor the task is registered here and run at the nursery's dedent.
+    /// `spawn <call>` (form 1) or `spawn` block (form 2) — register a task on the innermost
+    /// enclosing `parallel` nursery. Legal only inside a `parallel` (checker-enforced). Under the
+    /// sequential executor the task is registered here and run at the nursery's `}`.
     Spawn(SpawnTarget),
-    /// `wait:` — Chezzi's `select`. Race the `recv`s in `arms`: block until whichever channel has a
+    /// `wait` — Chezzi's `select`. Race the `recv`s in `arms`: block until whichever channel has a
     /// value first, bind what `recv` returns (`T!RecvError`) to the arm's target, and run that arm's
     /// body. Source-order poll (deterministic, not Go-random); a closed+empty arm is ready and binds
     /// `!RecvError` (D2); `else_block` (optional,
@@ -266,7 +266,7 @@ pub enum StmtKind {
     Continue,
     /// An `import …` statement.
     Import(Import),
-    /// `extern "lib":` — a block of body-less C function signatures bound to a shared library.
+    /// `extern "lib"` — a block of body-less C function signatures bound to a shared library.
     /// Each `fn` becomes a module-global callable dispatched at runtime via dlopen + libffi. v1
     /// marshals scalars only (int/float/bool/str→char*).
     Extern { lib: String, fns: Vec<ExternFn> },
@@ -276,7 +276,7 @@ pub enum StmtKind {
     /// native decl (never a callable user fn). The checker reads it as the signature source for the
     /// eight migrated universe builtins (`ord`/`chr`/`panic`/`int`/`float`/`str`/`bytes`/`bytearray`).
     Native(NativeDecl),
-    /// `native struct NAME:` with an indented block of body-less field declarations — the TYPE-level
+    /// `native struct NAME` with a block of body-less field declarations — the TYPE-level
     /// analog of [`StmtKind::Native`] (prelude/std-only; rejected in user modules). Declares a native
     /// type's checker SIGNATURE (its field layout + type params) in Chezzi; the runtime layout + method
     /// dispatch stay native (name-keyed). The backends compile NOTHING for it (never a user struct).
@@ -301,7 +301,7 @@ pub enum StmtKind {
         /// `native struct`. Surfaced by generated docs; runtime-inert.
         doc: Option<String>,
     },
-    /// `native enum NAME[T…]:` with an indented block of body-less variants — the ENUM analog of
+    /// `native enum NAME[T…]` with a block of body-less variants — the ENUM analog of
     /// [`StmtKind::NativeStruct`] (prelude/std-only; rejected in user modules). Declares a reserved
     /// builtin enum's variant SHAPE (variant names + payload types) in Chezzi. Phase 5b: file-backs the
     /// reserved `Option`/`Result` variant shape ADDITIVELY — the checker maps it onto the EXISTING
@@ -382,7 +382,7 @@ impl StmtKind {
     }
 }
 
-/// A single C function signature inside an `extern "lib":` block — like a body-less [`FnDecl`],
+/// A single C function signature inside an `extern "lib"` block — like a body-less [`FnDecl`],
 /// mirroring [`MethodSig`] but carrying its own [`Span`] (for per-fn marshallability errors).
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub struct ExternFn {
@@ -436,7 +436,7 @@ pub struct NativeDecl {
 }
 
 /// The target of a `defer` statement: a single call (`defer f(x)` / `defer obj.m(x)`) or an
-/// indented block (`defer:`), the same two forms as [`SpawnTarget`]: form 1 sidesteps the
+/// block (`defer`), the same two forms as [`SpawnTarget`]: form 1 sidesteps the
 /// single-expression closure limit for the common case; form 2 allows a multi-statement cleanup
 /// body that runs top-to-bottom at scope exit (LIFO relative to other `defer`s). Unlike `spawn`,
 /// the block runs in the same task, so its captured free variables are not read-only.
@@ -445,23 +445,23 @@ pub enum DeferTarget {
     /// `defer f(args)` / `defer obj.m(args)` — always an `ExprKind::Call`: the parser builds this
     /// arm from a call only (`Parser::parse_task_call`).
     Call(Expr),
-    /// `defer:` followed by an indented block.
+    /// `defer` followed by a block.
     Block(Block),
 }
 
-/// The target of a `spawn` statement: a named call (`spawn f(x)`) or an anonymous indented block
-/// (`spawn:`). Form 1 sidesteps the single-expression closure limit for the common case; form 2
+/// The target of a `spawn` statement: a named call (`spawn f(x)`) or an anonymous block
+/// (`spawn`). Form 1 sidesteps the single-expression closure limit for the common case; form 2
 /// allows a multi-statement task body.
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub enum SpawnTarget {
     /// `spawn f(args)` — always an `ExprKind::Call`: the parser builds this arm from a call only
     /// (`Parser::parse_task_call`).
     Call(Expr),
-    /// `spawn:` followed by an indented block.
+    /// `spawn` followed by a block.
     Block(Block),
 }
 
-/// One arm of a `wait:` — either a recv-arm `<target> (:= | =) <chan>.recv(): <body>` or a send-arm
+/// One arm of a `wait` — either a recv-arm `<target> (:= | =) <chan>.recv(): <body>` or a send-arm
 /// `<chan>.send(v): <body>`. The parser decides the arm's shape (any other head is a parse error);
 /// the checker decides that `chan` is a `Channel` and that the value fits it.
 /// An optional `if <guard>` after the head switches the arm off when false (§6d): the guard runs
@@ -474,15 +474,15 @@ pub struct WaitArm {
     pub span: Span,
 }
 
-/// The two `wait:` arm shapes. A recv-arm blocks until its channel has a value (bound per `target`);
+/// The two `wait` arm shapes. A recv-arm blocks until its channel has a value (bound per `target`);
 /// a send-arm blocks until its channel can accept `v` (bounded-with-space / unbounded / closed →
 /// faults), then runs its body binding nothing. Both are gated on readiness and selected in
 /// deterministic source order (§6d).
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub enum WaitArmKind {
-    /// `x := ch.recv():` / `y = ch.recv():` / `_ := ch.recv():` — `chan` is evaluated once.
+    /// `x := ch.recv()` / `y = ch.recv():` / `_ := ch.recv()` — `chan` is evaluated once.
     Recv { target: Pattern, chan: Expr },
-    /// `ch.send(v):` — `chan` then `value` are evaluated once, in that order.
+    /// `ch.send(v)` — `chan` then `value` are evaluated once, in that order.
     Send { chan: Expr, value: Expr },
 }
 
@@ -570,7 +570,7 @@ pub struct FnDecl {
     /// True iff the body is the INLINE form (`: <stmt>` on the same line) AND that single statement
     /// is a bare expression. Such a body IMPLICITLY RETURNS the expression's value — exactly like a
     /// closure `fn(x): expr` — instead of evaluating it and falling through to nil. Computed by the
-    /// parser (it alone knows the body was written inline vs. a 1-statement indented block, which the
+    /// parser (it alone knows the body was written inline vs. a 1-statement block, which the
     /// `Block = Vec<Stmt>` shape otherwise erases). `false` for multiline bodies, non-expr inline
     /// bodies (`: x = 5`, `: return e`), and generators.
     pub inline_expr_body: bool,
@@ -1263,8 +1263,8 @@ pub struct Expr {
     pub id: NodeId,
 }
 
-/// An `@quote:` fragment. `body` is the quoted block: an inline quote (`@quote: expr`) is one
-/// `StmtKind::Expr` statement; an indented quote is a statement list (so a nested `fn` — a
+/// An `@quote` fragment. `body` is the quoted block: an inline quote (`@quote: expr`) is one
+/// `StmtKind::Expr` statement; an `@quote { … }` is a statement list (so a nested `fn` — a
 /// statement — is how a generated method is quoted). Field/item member quotes need the member
 /// grammar and are M2+. Position-typed: whether the quote is an `Expr` quote or a `Member` quote is
 /// decided by the macro's return type and the hole position (M2), not by a separate grammar.
@@ -1276,7 +1276,7 @@ pub struct Quote {
     /// The body as written. `None` when no source text came with the tokens (`parser::parse`) or
     /// the compiler built the quote.
     pub source: Option<SourceText>,
-    /// Whether this is an `@quote:`. `false` when the compiler quoted the caller's code, a macro
+    /// Whether this is an `@quote`. `false` when the compiler quoted the caller's code, a macro
     /// argument or a field default: the names in it are the caller's. So is what fills a `$` hole in an
     /// argument of a macro call that a macro returned, because that call takes the argument as syntax.
     pub written: bool,
@@ -1302,7 +1302,7 @@ pub type TextRange = (u32, u32);
 /// and `a`, `a.b` and `a.b + c` share one.
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub struct SourceText {
-    /// From the first token to the last, comments between them included. The body of an indented
+    /// From the first token to the last, comments between them included. The body of a block
     /// quote loses the quote's own indentation, except inside a multi-line literal.
     pub text: String,
     /// Each `$` hole, in source order.
@@ -1339,16 +1339,16 @@ pub enum Chunk {
     Expr(Expr, Option<crate::fmtspec::FormatSpec>, Vec<Expr>),
 }
 
-/// Which form of `recover:` the parser read. The parser decides it once; no later phase re-derives it.
+/// Which form of `recover` the parser read. The parser decides it once; no later phase re-derives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub enum RecoverForm {
     /// `recover: expr` on one line: an ordinary expression of type `T!`.
     Inline,
-    /// `recover:` + an indented block: no tail value, type `!`.
+    /// `recover` + a block: no tail value, type `!`.
     Block,
 }
 
-/// A closure body: one expression (implicit return), or an indented statement block (a declared
+/// A closure body: one expression (implicit return), or a statement block (a declared
 /// return type; `return` leaves the closure). One type decides the form; no second flag.
 #[derive(Debug, Clone, PartialEq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub enum ClosureBody {
@@ -1387,7 +1387,7 @@ pub enum ExprKind {
     /// ordinary code (M1: typed transparently; M2 lowers it to `std.meta` data).
     Quote(Box<Quote>),
     /// One quote hole: `$(expr)`, `$(xs...)` (`spread = true`), or the `$name` sugar. Legal only
-    /// inside an `@quote:` body; the parser rejects it elsewhere on the `$`.
+    /// inside an `@quote` body; the parser rejects it elsewhere on the `$`.
     Hole {
         expr: Box<Expr>,
         spread: bool,
@@ -1538,13 +1538,13 @@ pub enum ExprKind {
         op_span: Span,
     },
     /// `fn(params) [-> ret]: body` — an anonymous function. The body is one expression or an
-    /// indented statement block (see [`ClosureBody`]).
+    /// statement block (see [`ClosureBody`]).
     Closure {
         params: Vec<Param>,
         ret: Option<Type>,
         body: ClosureBody,
     },
-    /// Expression-position `match` (`x := match s:` with `pattern: expr` arms). Distinct from the
+    /// Expression-position `match` (`x := match s` with `pattern: expr` arms). Distinct from the
     /// statement form (`StmtKind::Match`, block arms): every arm body is a single value-expression
     /// and the whole `match` evaluates to the chosen arm's value.
     Match {
@@ -1558,7 +1558,7 @@ pub enum ExprKind {
         then: Box<Expr>,
         els: Box<Expr>,
     },
-    /// `recover:` — a panic-recovery boundary. Runs the body; any runtime fault occurring
+    /// `recover` — a panic-recovery boundary. Runs the body; any runtime fault occurring
     /// transitively beneath it is caught and converted to `Err(Error)`. The [`RecoverForm`] says what
     /// the success side holds: the inline form `recover: expr` wraps the expression in `Ok` (type
     /// `T!`); the block form has no tail value (type `!`).
@@ -1589,12 +1589,12 @@ fn expr_recover_blocks<'a>(e: &'a Expr, out: &mut Vec<&'a Block>) {
         | ExprKind::Void
         | ExprKind::Ident(_) => {}
         // A hole's inner expression and a macro call's arguments are ordinary children. A quote
-        // body is DATA (it is not evaluated here), so it contributes no `recover:` block.
+        // body is DATA (it is not evaluated here), so it contributes no `recover` block.
         ExprKind::Hole { expr, .. } => expr_recover_blocks(expr, out),
         ExprKind::MacroCall { args, .. } => args.iter().for_each(go),
         ExprKind::Quote(_) => {}
         // An interpolation fragment is an ordinary expression, so walk it like any other child.
-        // (No fragment can currently hold a `recover:` — the first `:` at hole depth starts the
+        // (No fragment can currently hold a `recover` — the first `:` at hole depth starts the
         // spec — so this arm is a structural completeness guard, not a live path.)
         ExprKind::Interp(chunks) => chunks.iter().for_each(|c| {
             if let Chunk::Expr(e, _, fields) = c {
@@ -1686,7 +1686,7 @@ fn expr_recover_blocks<'a>(e: &'a Expr, out: &mut Vec<&'a Block>) {
         // The one block-carrying expression: record it; the caller recurses into its statements.
         ExprKind::Recover(block, _) => out.push(block),
         // The `else` guard carries a block too: its statements run in this frame, so a
-        // statement-level walk must see them exactly as it sees a `recover:` block's.
+        // statement-level walk must see them exactly as it sees a `recover` block's.
         ExprKind::ElseGuard { value, body, .. } => {
             go(value);
             out.push(body);
@@ -1694,7 +1694,7 @@ fn expr_recover_blocks<'a>(e: &'a Expr, out: &mut Vec<&'a Block>) {
     }
 }
 
-/// Every block a statement holds in its own frame: its sub-blocks, and each `recover:` or `else:`
+/// Every block a statement holds in its own frame: its sub-blocks, and each `recover` or `else`
 /// block in the expressions it holds directly. Not a nested declaration's bodies (a `fn`, a type's
 /// methods): those are frames of their own. The blocks' own statements are not walked; a caller
 /// recurses into them.

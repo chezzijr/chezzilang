@@ -1,4 +1,4 @@
-# std.meta — compile-time syntax values for `@quote:` and the macro runner.
+# std.meta — compile-time syntax values for `@quote` and the macro runner.
 #
 # A macro sees code as ordinary data through these types: `@quote: 1 + 2` builds an `Expr` whose
 # `kind` is `ExprKind.Binary("+", Expr(1), Expr(2))`, and `to_source()` renders it back to source
@@ -88,7 +88,7 @@ enum ExprKind {
     Try(Expr)
     # A `match` expression: scrutinee and arms in source order (no guards).
     Match(Expr, List[Arm])
-    # A statement block captured from an indented `@quote:`. Legal only as the body of a
+    # A statement block captured from an `@quote { … }`. Legal only as the body of a
     # `@generated_by` member; a block at an expression call site is a compile error.
     Block(List[Stmt])
     # Any other code, as its source text (a closure, an interpolated string, `xs[a..b]`, a loop). A
@@ -105,7 +105,7 @@ struct Expr {
     kind: ExprKind
     # The code of an `ExprKind.Other` that came from source, or None.
     code: Code? = None
-    # Internal: for a name that a `@quote:` wrote, the id of that quote's module; 0 is the caller's
+    # Internal: for a name that a `@quote` wrote, the id of that quote's module; 0 is the caller's
     # name, as `ident` gives.
     home: int = 0
 
@@ -133,7 +133,7 @@ struct Code {
     # Whether the text needs parentheses as an operand.
     open: bool = false
 
-    # Internal: a lowered `@quote:` calls this. `parts` is the text around the holes; `forms` says
+    # Internal: a lowered `@quote` calls this. `parts` is the text around the holes; `forms` says
     # how each hole's text is written: "whole", "operand" (in parentheses when it needs them) or
     # "list" (its elements).
     fn node(
@@ -284,7 +284,7 @@ struct Param {
 
 # One protocol member signature as a macro sees it: its name, parameters, return
 # type, type parameter names, where bounds, optional body and span.
-# A derive may return new members too: `body` holds the indented `@quote:` block
+# A derive may return new members too: `body` holds the `@quote` block
 # for a generated member, or None for a signature only. `type_params` are names;
 # `where_bounds` are source texts such as `"T: Schema"`.
 struct Member {
@@ -662,7 +662,7 @@ fn stmt_source(s: Stmt) -> str {
     }
 }
 
-# A name as its author wrote it: a local of a `@quote:` is `t$q41`, which nothing outside it can mean.
+# A name as its author wrote it: a local of a `@quote` is `t$q41`, which nothing outside it can mean.
 fn written_name(name: str) -> str {
     return name.split("$q")[0]
 }

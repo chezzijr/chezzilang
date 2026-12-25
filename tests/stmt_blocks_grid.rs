@@ -1,7 +1,7 @@
 //! Which blocks a statement holds. A generator body's rules (`yield` makes the fn a generator,
 //! `spawn` and `defer` are rejected) must reach a statement in every block the body holds, at any
-//! depth. Grid: container {none, `if`, `for`, `while`, `match` arm} x holder {`recover:` after `:=`,
-//! `recover:` after `=`, `else:` guard} x content {`yield`, `spawn`, `defer`}. The owner is
+//! depth. Grid: container {none, `if`, `for`, `while`, `match` arm} x holder {`recover` after `:=`,
+//! `recover` after `=`, `else` guard} x content {`yield`, `spawn`, `defer`}. The owner is
 //! `ast::stmt_blocks` (`src/ast/mod.rs`). One generated program per cell, run through the built
 //! `chezzi` binary.
 

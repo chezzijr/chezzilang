@@ -28,7 +28,7 @@ pub(super) struct FnComp {
     /// Names this function captures from an enclosing scope (closures only).
     pub(super) captured_names: Vec<String>,
     /// Uniform by-reference capture — this frame's local names that are captured by a nested
-    /// closure / `defer:` / `spawn:` body, so their slots are BOXED (`Obj::Cell`): declared with a
+    /// closure / `defer` / `spawn` body, so their slots are BOXED (`Obj::Cell`): declared with a
     /// `NewCell`, read via `CellLoad`, written via `CellStore` (see [`emit_get_named`]/
     /// [`emit_set_named`]). Computed by [`captured_names_of_body`] at each fn/closure body construction.
     pub(super) boxed_names: std::collections::HashSet<String>,
@@ -40,11 +40,11 @@ pub(super) struct FnComp {
     /// decremented at the matching `LeaveDeferScope`). Read by `break`/`continue` to know how many
     /// scopes to drain down to the loop body.
     pub(super) defer_scopes: usize,
-    /// TASK B — count of `parallel:` nursery scopes currently open during compilation (incremented at
+    /// TASK B — count of `parallel` nursery scopes currently open during compilation (incremented at
     /// the `EnterNursery` emit in `compile_parallel`, decremented at the matching `JoinNursery`). Read
     /// by `break`/`continue` to know how many `ReclaimNursery`s to emit before jumping out of the loop.
     pub(super) nursery_scopes: usize,
-    /// W14-4 -- one entry per open `parallel:` level, innermost last: the `defer_scopes` count when
+    /// W14-4 -- one entry per open `parallel` level, innermost last: the `defer_scopes` count when
     /// the level was entered, before its body's `EnterDeferScope`.
     pub(super) nursery_defer_marks: Vec<usize>,
     /// Experimental — this proto is a generator body (its `Op::Yield`s suspend the generator).

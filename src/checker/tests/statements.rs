@@ -648,7 +648,7 @@ fn fn_local_redeclare_changing_type_ok() {
 
 #[test]
 fn top_level_block_redeclare_changing_type_ok() {
-    // A top-level `if:`/`for:` body is scope > 1 and routes to `add_local`, NOT to a global slot —
+    // A top-level `if`/`for` body is scope > 1 and routes to `add_local`, NOT to a global slot —
     // which is why `scopes.len() == 1` is the discriminator and `in_fn_body` would over-reject here.
     ok("x := 1\nc := true\nif c {\n    x := \"s\"\n    print(x)\n}\n");
     ok("x := \"s\"\nfor x in 0..3 {\n    print(x)\n}\n");
@@ -878,7 +878,7 @@ fn read_above_import_shadowed_by_an_inner_binding_ok() {
             "fn f() -> int {\n    s := 0\n    for COUNT in [1, 2] {\n        s = s + COUNT\n    }\n    return s\n}\nimport COUNT from lib.st\nprint(f())\nprint(COUNT)\n",
         ),
     ]);
-    // `if:` block scope
+    // `if` block scope
     files_ok(&[
         st,
         (
@@ -886,7 +886,7 @@ fn read_above_import_shadowed_by_an_inner_binding_ok() {
             "fn f() -> int {\n    if true {\n        COUNT := 9\n        return COUNT\n    }\n    return 0\n}\nimport COUNT from lib.st\nprint(f())\nprint(COUNT)\n",
         ),
     ]);
-    // `while:` block scope
+    // `while` block scope
     files_ok(&[
         st,
         (
@@ -933,7 +933,7 @@ fn read_above_import_shadowed_by_an_inner_binding_ok() {
             "fn f() -> int {\n    s := 0\n    for h in [1, 2] {\n        s = s + h\n    }\n    return s\n}\nimport h from lib.f\nprint(f())\nprint(h())\n",
         ),
     ]);
-    // `if:` block scope, call spelling
+    // `if` block scope, call spelling
     files_ok(&[
         fns,
         (

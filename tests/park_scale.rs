@@ -8,7 +8,7 @@
 //! The guard deadlocks end with the one global report (plan 2026-11-17) at T=1, 2 and 4: an AB-BA
 //! lock cycle just blocks, and a guard wait in a `defer` of a cancelled task that nothing releases
 //! blocks too; once every task is asleep the run lists each one at its wait, `main` first at its
-//! `parallel:` join (Go twin of each: fatal `all goroutines are asleep - deadlock!`).
+//! `parallel` join (Go twin of each: fatal `all goroutines are asleep - deadlock!`).
 
 use std::process::{Command, Stdio};
 

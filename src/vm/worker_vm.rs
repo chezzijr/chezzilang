@@ -60,7 +60,7 @@ impl Vm {
         }
 
         // `chezzi test --timeout` — thread the SAME absolute deadline onto the worker so a `spawn`/
-        // `parallel:` task's loop trips the wall-clock cap on the M:N engine too (a fresh `Vm::new`
+        // `parallel` task's loop trips the wall-clock cap on the M:N engine too (a fresh `Vm::new`
         // starts with `deadline = None`). `None` when the cap is off, so the common path is untouched.
         worker.set_deadline(self.deadline);
         // …and the raw `timeout_ms` too — the deadline drives the TRIP, but the abort MESSAGE
@@ -70,7 +70,7 @@ impl Vm {
         // …and the deterministic step budget (the macro sandbox's fuel), SHARED rather than
         // copied: a spawned fiber or a compiled loop spends the same allowance, never a fresh one.
         worker.set_fuel_shared(self.fuel.clone());
-        // Workers run on the pool too, so a nested `parallel:` inside a task recurses onto threads
+        // Workers run on the pool too, so a nested `parallel` inside a task recurses onto threads
         // (and a worker's `recv` blocks on the condvar, not a fiber). B3.3-threads.
         // M3.1 — and the run's one module table and fn-value table, so the worker reads the
         // run's module globals, a module that initializes later included.

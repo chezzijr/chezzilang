@@ -401,7 +401,7 @@ fn g() {
 }
 
 /// TICKET-242 -- the one-line `if … else` statement is the if-expression in an expression
-/// statement. After the one statement of an inline `if` body a bare `else:` or `elif` on the
+/// statement. After the one statement of an inline `if` body a bare `else` or `elif` on the
 /// line belongs to the `if`; a nested block on the line, and a later line, keep the `else`
 /// reading they have everywhere else.
 #[test]
@@ -419,7 +419,7 @@ fn one_line_if_statement_is_the_if_expression() {
                 if matches!(&value.kind, ExprKind::ElseGuard { value, .. }
                     if matches!(value.kind, ExprKind::Call { .. })))
     }
-    /// `e` is a `recover:` whose first statement is a guarded call.
+    /// `e` is a `recover` whose first statement is a guarded call.
     fn guarded_recover(e: &Expr) -> bool {
         matches!(&e.kind, ExprKind::Recover(block, _) if guard_on_call(&block[0]))
     }
@@ -493,12 +493,12 @@ fn one_line_if_statement_is_the_if_expression() {
         ExprKind::Match { .. }
     ));
 
-    // `else e:` stays a guard on the body's statement
+    // `else e` stays a guard on the body's statement
     let (branches, else_block) = stmt_if(only("if c { g() else e { return } }\n"));
     assert!(else_block.is_none());
     assert!(guard_on_call(&branches[0].1[0]));
 
-    // the inline `recover:` body is ONE expression, so a same-line `else:` belongs to the inline
+    // the inline `recover` body is ONE expression, so a same-line `else` belongs to the inline
     // `if` (`if_line_else`), and a statement is no branch of it
     let rejects = |src: &str, want: &str| match parse(crate::lexer::tokenize(src).unwrap()) {
         Ok(_) => panic!("{src:?} must be rejected"),
@@ -519,7 +519,7 @@ fn one_line_if_statement_is_the_if_expression() {
         "if true { v := match n {\n    1: recover: g() else: panic(\"p\")\n    _: recover: 1\n} }\n",
         "expected end of line, found 'else'",
     );
-    // in an indented body the `else:` is a guard on the `:=` value
+    // in a block the `else` is a guard on the `:=` value
     let (branches, _) = stmt_if(only(
         "if true {\n    r := recover: g() else: panic(\"p\")\n}\n",
     ));
@@ -527,7 +527,7 @@ fn one_line_if_statement_is_the_if_expression() {
         panic!("expected a guard");
     };
     assert!(matches!(value.kind, ExprKind::Recover(..)));
-    // a block-form `recover:` keeps a guard on its own indented line
+    // a block-form `recover` keeps a guard on its own line
     let (branches, _) = stmt_if(only(
         "if true { r := recover {\n    g() else: panic(\"p\")\n} }\nelif true {\n    print(1)\n}\n",
     ));
@@ -622,7 +622,7 @@ fn one_line_if_statement_is_the_if_expression() {
     ] {
         expect(src, TYPE_LIST_HEAD, true);
     }
-    // the inline `recover:` is an ordinary expression: it parses in every expression position
+    // the inline `recover` is an ordinary expression: it parses in every expression position
     for src in [
         "print(1 + recover: 1)\n",
         "x := (?1 == recover: 1)\n",

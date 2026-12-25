@@ -1,9 +1,9 @@
 # examples/echo_server_spawn.chz — a TCP echo server with PER-CONNECTION spawn (D-tier).
 #
 # Unlike examples/echo_server.chz (which services each connection INLINE in the accept loop), here
-# the acceptor `spawn`s a `handle(conn)` fiber PER accepted connection inside its own `parallel:`.
+# the acceptor `spawn`s a `handle(conn)` fiber PER accepted connection inside its own `parallel`.
 # The acceptor returns to `accept()` immediately while handlers run concurrently on the M:N pool —
-# the structured-concurrency shape a real server wants. The inner `parallel:` is EAGER: a spawn
+# the structured-concurrency shape a real server wants. The inner `parallel` is EAGER: a spawn
 # injects a live fiber into the running scheduler (not queued for the join), so the handler runs
 # now, not after the loop. The inner nursery joins (waits for every handler) when the loop ends.
 #

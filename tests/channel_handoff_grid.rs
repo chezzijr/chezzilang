@@ -495,7 +495,7 @@ fn main() {
 main()
 "#;
 
-/// H3 — a fiber's rendezvous `wait:` send arm, the receiver inside a native callback. Go: `[1]`.
+/// H3 — a fiber's rendezvous `wait` send arm, the receiver inside a native callback. Go: `[1]`.
 const H3: &str = r#"fn main() {
     ch := Channel[int](0)
     never := Channel[int](0)

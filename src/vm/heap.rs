@@ -257,12 +257,12 @@ pub enum Obj {
     /// `invoke_value`) routes back into the same builtin logic direct calls use. A GC LEAF (no
     /// `GcRef`s), like `Native`. Pure code: any task can call it.
     Builtin(crate::base::builtin::Builtin),
-    /// A dynamic C-ABI FFI function (`extern "lib":`). Wraps the `dlopen`'d library + resolved
+    /// A dynamic C-ABI FFI function (`extern "lib"`). Wraps the `dlopen`'d library + resolved
     /// symbol + marshalling signature behind an `Arc` (so it is `Send` for `--parallel` and shared
     /// across tasks without re-`dlopen`). Holds no `GcRef`s, so it has no GC children.
     Cffi(Arc<crate::native::cffi::Cffi>),
     /// An opaque C-ABI pointer handle (`ptr`) — a raw `void*` address carried as a `usize`. Produced
-    /// by an `extern "lib":` fn returning `ptr` and by `std.ffi.null()`. Untyped, never auto-freed
+    /// by an `extern "lib"` fn returning `ptr` and by `std.ffi.null()`. Untyped, never auto-freed
     /// (the program calls the library's own destroy), and holds no `GcRef`s, so it has no GC children.
     Ptr(usize),
     /// `Channel[T]` (C2) — a *handle* to the shared mailbox [`ChannelCore`]. B3.1: the queue itself
@@ -1132,7 +1132,7 @@ impl Heap {
     }
 
     /// The origin span stamped on `r`, or `None` if it was never stamped (a value no user `!x`
-    /// or `recover:` made an error, or a slot swept since the stamp). Returns `Span` by value: `Span` is
+    /// or `recover` made an error, or a slot swept since the stamp). Returns `Span` by value: `Span` is
     /// `Copy`, so the core's `err_spans` lock is released here rather than held across a caller's
     /// subsequent `alloc`/`alloc_str`.
     pub fn err_span(&self, r: GcRef) -> Option<Span> {

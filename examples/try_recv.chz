@@ -1,6 +1,6 @@
 # golden: unordered (concurrent prints; tests/examples_golden.rs compares the sorted line sets)
 # Concurrency A1: `Channel[T].try_recv()` — a non-blocking poll returning `T?`. Workers run at the
-# nursery's dedent and queue their results FIFO; the parent then DRAINS the mailbox with `try_recv`
+# nursery's `}` and queue their results FIFO; the parent then DRAINS the mailbox with `try_recv`
 # (`?v` per queued value, `None` once empty) instead of guarding every `recv` with `len()`.
 # `try_recv` never blocks and never faults on an empty channel. The three workers send CONCURRENTLY,
 # so the order of the `got` lines is scheduling, not semantics — `.expected` records one valid run;

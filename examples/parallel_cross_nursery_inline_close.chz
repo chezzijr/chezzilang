@@ -1,6 +1,6 @@
 # Cross-nursery INLINE-BODY close (M:N / --parallel ONLY) — companion to the inline-send guard.
 #
-# The outer `parallel:` spawns sibling O, which RANGES over channel t (`for v in t:`) until it is
+# The outer `parallel` spawns sibling O, which RANGES over channel t (`for v in t`) until it is
 # closed. inner()'s nested join early-enlists the outer nursery (O) into the global MnSched. The OUTER
 # BODY then `t.send(1)` (wakes O with a value) and `t.close()` (ends O's range) — both issued on the
 # inline builder VM (self.mn == None). Each must route through the held `mn_enlist_sched` to wake the

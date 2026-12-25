@@ -971,7 +971,7 @@ fn overlay_type(ty: &crate::ast::Type, map: &mut std::collections::HashMap<(usiz
     }
 }
 
-/// Mark each entry of a protocol list (`struct Sq(Shape, From[int]):`) `TYPE`, and its type args.
+/// Mark each entry of a protocol list (`struct Sq(Shape, From[int])`) `TYPE`, and its type args.
 fn overlay_listed(
     protocols: &[crate::ast::ListedProtocol],
     map: &mut std::collections::HashMap<(usize, usize), u32>,

@@ -14,14 +14,13 @@ use crate::checker::{Member, PROBE_BINDER};
 use crate::resolver::ModuleGraph;
 
 /// What completes a line that is cut off at the cursor. The first one that parses is the answer.
-const LINE_ENDS: [&str; 11] = [
+const LINE_ENDS: [&str; 10] = [
     "",
-    // A block header with its body below, one with no body, a `match` or a `struct` with none.
-    ":",
-    ": pass",
-    ":\n_: int",
-    // The same two bodies for a header that has its `:`, when the lines below are dropped.
-    " pass",
+    // A block header with its body below, one with an empty body, a `match` with one arm.
+    " {",
+    " {}",
+    " {\n_: 0\n}",
+    // The arm of a `match` whose `{` is on the line, when the lines below are dropped.
     "\n_: 0",
     // A typed binding, and `spawn`/`defer`, which take a call.
     " = 0",
@@ -30,7 +29,7 @@ const LINE_ENDS: [&str; 11] = [
     ": 0 else: 0",
     " else: 0",
     // A generic function cut off in its type parameters.
-    "(): pass",
+    "() {}",
 ];
 
 /// The members of the expression before the `.` under the cursor, filtered by the identifier prefix
@@ -108,38 +107,59 @@ fn probe_inner<T>(
     }
     let indent: String = head.chars().take_while(|c| c.is_whitespace()).collect();
     // With everything closed, an error above the line is one that no end of the line helps.
-    let upto = format!("{above}{head}{PROBE_BINDER}");
-    let closers = open_ends(&upto).unwrap_or_default();
-    let broken_above = parses(&format!("{upto}{closers}")).is_err_and(|at| at < line0);
-    if !broken_above && let Some(text) = complete_line(&above, head, &tail, &below, &indent) {
-        return read(&super::editor_graph(path, &text).ok()?);
+    let broken_above = |above: &str| {
+        let upto = format!("{above}{head}{PROBE_BINDER}");
+        let closers = open_ends(&upto).unwrap_or_default();
+        parses(&format!("{upto}{closers}")).is_err_and(|at| at < line0)
+    };
+    let graph = |text: String| read(&super::editor_graph(path, &text).ok()?);
+    if !broken_above(&above)
+        && let Some(text) = complete_line(&above, head, &tail, Some(&below), &indent)
+    {
+        return graph(text);
     }
-    let mut fixed = above;
+    let probed = format!("{head}{PROBE_BINDER}{tail}");
+    let closed = super::repair::close_by_indent(&above, &probed, &below);
+    let (mut fixed, below) = closed.unwrap_or((above, below));
     // Most errors show above the cursor's line. One that shows on it is told from the unfinished line
     // under the cursor only when no end of that line helps.
-    for up_to_cursor in [false, true] {
-        let repaired = super::repair::repair_above(&fixed, &indent, up_to_cursor)?;
-        if repaired == fixed {
-            continue;
+    for repair in [None, Some(false), Some(true)] {
+        match repair {
+            None if broken_above(&fixed) => continue,
+            None => {}
+            Some(up_to_cursor) => {
+                let repaired = super::repair::repair_above(&fixed, &indent, up_to_cursor)?;
+                if repaired == fixed {
+                    continue;
+                }
+                fixed = repaired;
+            }
         }
-        fixed = repaired;
         if in_text(&fixed) {
             return None;
         }
-        if let Some(text) = complete_line(&fixed, head, &tail, &below, &indent) {
-            return read(&super::editor_graph(path, &text).ok()?);
+        let text = complete_line(&fixed, head, &tail, Some(&below), &indent)
+            .or_else(|| complete_line(&fixed, head, &tail, None, &indent));
+        if let Some(text) = text {
+            return graph(text);
         }
     }
     None
 }
 
 /// The buffer with the placeholder between `head` and `tail`, and that line completed so that it all
-/// parses. Each way of [`LINE_ENDS`] is tried first with the lines `below`, whose declarations the
-/// line may name, then without them, when they are broken too.
+/// parses. The lines `below` stay, whose declarations the line may name; with `None` they are dropped,
+/// because they are broken too, and every open bracket is closed after the line.
 ///
 /// The first text that parses is final, also when the checker then finds nothing: a name being
 /// declared (`fn g(al|`) is never reached, and each try would check the whole buffer.
-fn complete_line(above: &str, head: &str, tail: &str, below: &str, indent: &str) -> Option<String> {
+fn complete_line(
+    above: &str,
+    head: &str,
+    tail: &str,
+    below: Option<&str>,
+    indent: &str,
+) -> Option<String> {
     // `f(a=1, <placeholder>)`: only a named argument may follow one. The rest of the line goes last:
     // an editor closes a quote (`"got {xs.|"`) before the hole is closed.
     let names = [PROBE_BINDER.to_string(), format!("{PROBE_BINDER}=0")];
@@ -148,31 +168,39 @@ fn complete_line(above: &str, head: &str, tail: &str, below: &str, indent: &str)
     } else {
         &[tail, ""]
     };
+    let ends = LINE_ENDS.map(|end| end.replace('\n', &format!("\n{indent}")));
     for tail in tails {
         for name in &names {
             let probed = format!("{head}{name}{tail}");
-            let whole = format!("{above}{probed}\n{below}");
             let closers = open_ends(&probed).unwrap_or_default();
-            // The brackets and strings opened on the lines above, too.
-            let all_closers = open_ends(&format!("{above}{probed}")).unwrap_or_default();
-            let ends = LINE_ENDS.map(|end| end.replace('\n', &format!("\n{indent}    ")));
-            let mut texts = std::iter::once(whole)
-                .chain(
-                    ends.iter()
-                        .map(|end| format!("{above}{probed}{closers}{end}\n{below}")),
-                )
-                .chain(
-                    ends.iter()
-                        .filter(|_| all_closers != closers)
-                        .map(|end| format!("{above}{probed}{all_closers}{end}\n{below}")),
-                )
-                .chain(ends.iter().map(|end| {
-                    let kept = format!("{above}{probed}{closers}{end}");
-                    let rest = open_ends(&kept).unwrap_or_default();
-                    format!("{kept}\n{rest}")
-                }));
-            if let Some(text) = texts.find(|t| parses(t).is_ok()) {
-                return Some(text);
+            let text = match below {
+                None => ends
+                    .iter()
+                    .map(|end| {
+                        let kept = format!("{above}{probed}{closers}{end}");
+                        let rest = open_ends(&kept).unwrap_or_default();
+                        format!("{kept}\n{rest}")
+                    })
+                    .find(|t| parses(t).is_ok()),
+                Some(below) => {
+                    // The brackets and strings opened on the lines above, too, but not the blocks: the
+                    // lines below close them.
+                    let all_ends = open_ends(&format!("{above}{probed}")).unwrap_or_default();
+                    let all_closers = all_ends.trim_end_matches('}');
+                    let more = (all_closers.len() > closers.len()).then_some(all_closers);
+                    let completed = |closers: &str| {
+                        ends.iter()
+                            .map(|end| format!("{above}{probed}{closers}{end}\n{below}"))
+                            .find(|t| parses(t).is_ok())
+                    };
+                    let whole = format!("{above}{probed}\n{below}");
+                    (parses(&whole).is_ok().then_some(whole))
+                        .or_else(|| completed(&closers))
+                        .or_else(|| more.and_then(completed))
+                }
+            };
+            if text.is_some() {
+                return text;
             }
         }
     }
@@ -202,7 +230,7 @@ pub(super) fn parses(text: &str) -> Result<(), usize> {
 
 /// What closes the brackets, string holes and strings still open at the end of `text`, innermost
 /// first. `None` when `text` cannot be closed.
-fn open_ends(text: &str) -> Option<String> {
+pub(super) fn open_ends(text: &str) -> Option<String> {
     let (_, Some(err)) = crate::lexer::tokenize_lossy(text) else {
         return super::open_closers(text);
     };

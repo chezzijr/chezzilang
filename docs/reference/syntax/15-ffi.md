@@ -1,6 +1,6 @@
-## 12b. Dynamic C-ABI FFI — `extern "lib":`
+## 12b. Dynamic C-ABI FFI — `extern "lib"`
 
-Call C functions in a shared library, with static type-checking. An `extern "lib":` block (indentation,
+Call C functions in a shared library, with static type-checking. An `extern "lib"` block (indentation,
 not braces; `{` is a map literal) lists body-less C signatures. Each becomes a module-global callable,
 bound at module init by `dlopen` + `dlsym` and called through `libffi`. A missing library or symbol
 fails at startup. An extern fn exports like a top-level `fn` (`mod.name(...)`, `import name from mod`)
@@ -9,7 +9,7 @@ and is a first-class value.
 > **The library name goes to `dlopen` as written, except the two aliases `libc` / `libm`.** Those try
 > a per-platform list in order (Linux: `libc.so.6`/`libc.so`, `libm.so.6`/`libm.so`; macOS:
 > `libSystem.B.dylib`/`libc.dylib` or `libSystem.B.dylib`/`libm.dylib`; other unix:
-> `libc.so`/`libm.so`), so `extern "libc":` and `extern "libm":` work on Linux and macOS. Every other
+> `libc.so`/`libm.so`), so `extern "libc"` and `extern "libm"` work on Linux and macOS. Every other
 > name is platform-specific; choosing a portable name is your job.
 
 **Packaged libraries.** A package can map an `extern` name to a `.so` it ships, instead of a bare
@@ -21,7 +21,7 @@ greet = "native/libgreet.so"
 greet.macos = "native/libgreet.dylib"
 ```
 
-The path is relative to the package root and may not contain a `..` component. `extern "greet":` in
+The path is relative to the package root and may not contain a `..` component. `extern "greet"` in
 that package binds the absolute path when the module graph is built; `name.<os>` wins over `name`
 for the current OS. A name with no entry (`libc`, `libm`, a system library) still goes to `dlopen`
 as written. Only the declaring package's `extern` blocks see the mapping: a consumer calls the
@@ -42,7 +42,7 @@ print(sqrt(4.0))       # 2.0
 print(strlen("hello")) # 5
 ```
 
-An `extern "lib":` block is top-level only (a parse error inside `if`/`for`/`fn`). An extern fn named
+An `extern "lib"` block is top-level only (a parse error inside `if`/`for`/`fn`). An extern fn named
 after a builtin (`print`, `int`, `Channel`) shadows it in its module. It is a value, so it follows the
 redeclaration rule of a `fn` (§3, "Declaring one name twice at module level"): beside a `struct`, `enum`
 or alias of its name it is the value a call reaches.

@@ -375,7 +375,7 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 109] = [
     "ctrl_c_while_the_child_starts_is_not_lost",
     "a_child_on_its_way_to_exec_does_not_report_its_signal_to_the_program",
     // `tests/timer_wait_count.rs`. Its `time.sleep_ms(50)` is inside the fixture .chz program's
-    // SOURCE STRING: the sender waits so the `wait:` parks with its timer arm armed before the recv
+    // SOURCE STRING: the sender waits so the `wait` parks with its timer arm armed before the recv
     // arm wins (the shape under test is a timer left armed with no waiter). The Rust test orders
     // nothing with it; the deadlock assertion holds for either order.
     "a_timer_left_by_one_test_does_not_hide_the_next_tests_deadlock",
@@ -482,7 +482,7 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 109] = [
     "nested_nursery_genuine_deadlocks_still_fault_at_every_worker_count",
     "net_read_partial_timeout_then_clean_timeout_is_not_incomplete",
     // TICKET-095. Same reason as the entry above — a poll interval against a deadline, not a
-    // happens-before edge — over the `recover:` variant of the same repro.
+    // happens-before edge — over the `recover` variant of the same repro.
     "recovered_nested_nursery_deadlock_is_fatal_at_one_worker",
     // TICKET-135 (W14-39): a deadline poll, not a happens-before edge.
     "a_sibling_fault_cancels_a_task_parked_in_its_nested_nursery_body_at_every_worker_count",
@@ -716,7 +716,7 @@ const CHZ_SLEEP_SITES: [(&str, &str); 25] = [
     // nothing, and select7's send completes whether or not the receiver parked first.
     ("tests/chz/go/nonblock_test.chz", "time.sleep_ms(1)"),
     ("tests/chz/go/select7_test.chz", "time.sleep_ms(1)"),
-    // D1 and D2: the sleep lets the receiver or `wait:` park before another task closes its
+    // D1 and D2: the sleep lets the receiver or `wait` park before another task closes its
     // channel, so the row covers the wake of a parked waiter. It orders no result: a close that
     // lands first makes the recv or arm ready at once, with the same value. No handshake can say
     // "the other task is parked".
@@ -728,7 +728,7 @@ const CHZ_SLEEP_SITES: [(&str, &str); 25] = [
         "tests/chz/spec/wait_closed_arm_test.chz",
         "time.sleep_ms(50)",
     ),
-    // The wait guard: line 72 lets the `wait:` park before the send (a send that lands first makes
+    // The wait guard: line 72 lets the `wait` park before the send (a send that lands first makes
     // the arm ready with the same value); line 172 asserts a window nothing may change across (no
     // job runs while the arm is off).
     ("tests/chz/spec/wait_guard_test.chz", "time.sleep_ms(20)"),

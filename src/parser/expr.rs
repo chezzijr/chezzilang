@@ -1158,7 +1158,7 @@ fn infix_op(tok: &Token) -> Option<(InfixOp, u8, u8)> {
         Token::And => (Bin(And), 5),
         Token::EqEq => (Bin(Eq), 7),
         Token::NotEq => (Bin(NotEq), 7),
-        // `in` membership — comparison-level precedence (same as `==`). `for x in xs:` never
+        // `in` membership — comparison-level precedence (same as `==`). `for x in xs` never
         // reaches here: `parse_for`/`parse_comp_clause` consume `in` explicitly via `expect`.
         Token::In => (Bin(In), 7),
         // TICKET-077: all seven comparisons (`==`/`!=`/`in`/`<`/`<=`/`>`/`>=`) share ONE level and

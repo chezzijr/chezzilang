@@ -484,14 +484,14 @@ print(\"after\")";
 
 /// L3-1: a pure-panic assertion helper with NO return annotation (`fn boom(): panic(...)`) now
 /// type-checks (infers `-> nil`) — verify the CALLER runs and FAULTS with the panic message, and
-/// that a `recover:`-wrapped call yields `Err("x")`.
+/// that a `recover`-wrapped call yields `Err("x")`.
 #[test]
 fn inline_panic_body_faults() {
     let src = "fn boom(): panic(\"x\")\nfn main() {\n    print(\"start\")\n    boom()\n}\nmain()\n";
     let (out, res) = run_program(src);
     assert_eq!(out, "start\n");
     assert_eq!(res.unwrap_err().message, "x");
-    // A `recover:` around the call catches it as `Err("x")` — recoverable.
+    // A `recover` around the call catches it as `Err("x")` — recoverable.
     let rec = "fn boom(): panic(\"x\")\nfn main() {\n    r := recover {\n        boom()\n        0\n    }\n    match r {\n        ?v: print(\"ok {v}\")\n        !e: print(\"caught {e.error()}\")\n    }\n}\nmain()\n";
     assert_eq!(run_capture(rec).unwrap(), "caught x\n");
 }
@@ -1327,7 +1327,7 @@ fn vm_generator_survives_gc_stress() {
 }
 
 /// `int_binop` against the real VM: each op x each operand pair runs as `a OP b` on runtime
-/// values inside `recover:`, and the VM's value or fault must be what `int_binop` predicts.
+/// values inside `recover`, and the VM's value or fault must be what `int_binop` predicts.
 #[test]
 fn consteval_matches_vm_arith() {
     use crate::ast::BinaryOp;

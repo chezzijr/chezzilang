@@ -16,7 +16,7 @@
 # the report sits where the gap is, also when the hub drops a value during that receive.
 #
 # HANDLES: every field of `Broadcast` and `Receiver` is a channel, a box or the fixed `_cap`, so both
-# cross `spawn`, `parallel:` and `Executor` as shared handles, as a `Channel` does. Two tasks that
+# cross `spawn`, `parallel` and `Executor` as shared handles, as a `Channel` does. Two tasks that
 # read one `Receiver` compete for its values: each value reaches exactly one of them, and a `Lagged`
 # counts only the values the hub dropped. A receive holds the receiver's token for its whole step,
 # so `try_recv` returns `None` while another task is inside a receive. Give each reader its own
@@ -102,7 +102,7 @@ struct Receiver[T](Iterable[T!Lagged]) {
         return self._step(false)
     }
 
-    # `for r in rx:` gives what `recv` gives, one value per step, and ends once the broadcast is
+    # `for r in rx` gives what `recv` gives, one value per step, and ends once the broadcast is
     # closed and drained (tokio-stream `BroadcastStream`).
     fn iter(self) -> Iterator[T!Lagged] {
         return _drain(self)

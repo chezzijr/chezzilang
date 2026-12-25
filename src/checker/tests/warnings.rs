@@ -129,10 +129,10 @@ fn discarded_carrier_warns() {
         &format!("{o}fn f() {{\n    o()\n}}\nf()\n"),
         "the `int?` value returned by 'o' is discarded",
     );
-    // A `spawn:` block and a `defer:` block each compile to their OWN child proto, so a drop in one
+    // A `spawn` block and a `defer` block each compile to their OWN child proto, so a drop in one
     // is swallowed even at MODULE TOP LEVEL (measured: both print the following statement and exit
     // 0). These are the two cases an `in_fn_body`-only gate would wrongly suppress — `in_fn_body` is
-    // deliberately not set at a `spawn:` block boundary.
+    // deliberately not set at a `spawn` block boundary.
     warns(
         &format!("{g}parallel {{\n    spawn {{\n        g()\n    }}\n}}\n"),
         "the `int!` value returned by 'g' is discarded",
@@ -260,7 +260,7 @@ fn a_top_level_drop_warns() {
 }
 
 /// The escapes. `_` is an ordinary identifier in LET position (it is special-cased only in pattern
-/// position and as a `wait:` arm target), so `_ := g()` parses as a plain `StmtKind::Let` and never
+/// position and as a `wait` arm target), so `_ := g()` parses as a plain `StmtKind::Let` and never
 /// reaches the `StmtKind::Expr` arm at all — no special-casing in the rule, asserted rather than
 /// assumed. Binding for real is the other escape.
 #[test]
@@ -299,7 +299,7 @@ fn a_carrier_that_is_not_discarded_does_not_warn() {
     no_warn(&format!(
         "{g}fn f() -> int!Error {{\n    return g()\n}}\nprint(f())\n"
     ));
-    // 2. A `recover:` block has no tail value (TICKET-260), so its last statement is an ordinary
+    // 2. A `recover` block has no tail value (TICKET-260), so its last statement is an ordinary
     //    statement: a carrier dropped there warns like any other, in a plain tail, a `match` arm
     //    and an `if` branch.
     let dropped = "the `int!` value returned by 'g' is discarded";
@@ -345,7 +345,7 @@ fn a_carrier_that_is_not_discarded_does_not_warn() {
     ));
     no_warn(&format!("{g}defer g()\nprint(1)\n"));
     // …and `spawn <call>`, the same fire-and-forget shape: a spawned task's return value is
-    // discarded by construction (measured: `parallel:\n    spawn g()` with `g()` returning `Err`
+    // discarded by construction (measured: `parallel\n    spawn g()` with `g()` returning `Err`
     // prints the following statement and exits 0). Silent on purpose, like `defer`.
     no_warn(&format!("{g}parallel {{\n    spawn g()\n}}\nprint(1)\n"));
 }
@@ -435,7 +435,7 @@ fn a_task_side_write_read_after_the_join_checks_clean() {
     ok(
         "struct P {\n    x: int\n    s: str\n}\nfn f() {\n    p := P(1, \"a\")\n    parallel {\n        spawn {\n            p = P(9, \"z\")\n        }\n    }\n    print(p.s)\n}\nf()\n",
     );
-    // A daemon (a bare `spawn:` with no `parallel:`) is the same spawn.
+    // A daemon (a bare `spawn` with no `parallel`) is the same spawn.
     ok(
         "fn f() {\n    xs: List[int] = []\n    spawn {\n        xs.push(1)\n    }\n    print(xs.len())\n}\nf()\n",
     );
@@ -848,7 +848,7 @@ fn a_granular_read_of_a_granular_task_write_declines() {
 }
 
 /// Build the fn-body row shape shared by the TICKET-165 crossing table tests: `PRE` (the `T`/`S`
-/// structs the table's INIT strings construct against) + `fn main():` + `init` + a `parallel: /
+/// structs the table's INIT strings construct against) + `fn main()` + `init` + a `parallel /
 /// spawn:` block holding `writes` (12-space indent) + `reads` after the join (4-space indent).
 fn crossing_src(init: &str, writes: &[&str], reads: &[&str]) -> String {
     const PRE: &str = "struct T {\n    v: int\n}\nstruct S {\n    v: int\n    w: int\n    xs: List[int]\n    t: T\n}\n";
@@ -865,7 +865,7 @@ fn crossing_src(init: &str, writes: &[&str], reads: &[&str]) -> String {
 }
 
 /// TICKET-165 (W11-13) — the gate is keyed on the READ SHAPE (a bare whole-binding interpolation)
-/// rather than on "a captured binding written inside `spawn:` is read after the join". Measured on
+/// rather than on "a captured binding written inside `spawn` is read after the join". Measured on
 /// the release binary at 00af4e3b: a task-side `s.v = 2` read back via `print(s.v)` prints `1` (the
 /// pre-spawn value, genuinely stale — CPython's `threading` equivalent prints `2`), the same as the
 /// `print("{s}")` shape that already warns. `a_granular_read_of_a_granular_task_write_declines`
@@ -954,7 +954,7 @@ fn a_mutator_on_a_projected_receiver_in_a_task_checks_clean() {
 }
 
 /// TICKET-165: the warning fires at every position a task write to a captured LOCAL can occur — a
-/// nested `parallel:` and a `spawn:` inside a loop — for both a whole-field write (P2-P3) and a
+/// nested `parallel` and a `spawn` inside a loop — for both a whole-field write (P2-P3) and a
 /// projected-mutator write on a list element (P5). At module top level the binding is a module
 /// global, the run's one copy (M3.1), so the task write is legal there (P1, P4).
 #[test]
@@ -965,7 +965,7 @@ fn a_projected_task_write_checks_clean_at_every_position() {
     ok(&format!(
         "{PRE}s := S(1, 5, [1], T(1))\nparallel {{\n    spawn {{\n        s.v = 2\n    }}\n}}\nprint(s.v)\n"
     ));
-    // P2 — nested parallel:/spawn:.
+    // P2 — nested parallel/spawn:.
     ok(&format!(
         "{PRE}fn main() {{\n{MK}    parallel {{\n        spawn {{\n            parallel {{\n                spawn {{\n                    s.v = 2\n                }}\n            }}\n        }}\n    }}\n    print(s.v)\n}}\nmain()\n"
     ));
@@ -1115,9 +1115,9 @@ fn a_write_through_a_handle_type_checks_clean() {
 /// block deeper.
 #[test]
 fn a_write_that_is_not_lost_checks_clean() {
-    // A `defer:` block in the PARENT runs in the parent frame and shares the enclosing cell, so its
+    // A `defer` block in the PARENT runs in the parent frame and shares the enclosing cell, so its
     // write is not a task write and taints nothing (measured: `defer: xs.push(1)` beside a later
-    // `defer: print(xs.len())` prints 1). Its task-side twin — a `defer:` nested INSIDE the `spawn:` —
+    // `defer: print(xs.len())` prints 1). Its task-side twin — a `defer` nested INSIDE the `spawn` —
     // checks clean too; see `a_defer_inside_the_task_checks_clean`.
     no_warn(
         "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            print(1)\n        }\n    }\n    defer {\n        xs.push(1)\n    }\n    print(xs.len())\n}\nf()\n",
@@ -1272,17 +1272,17 @@ fn a_body_declared_inside_the_task_checks_clean() {
     );
 }
 
-/// A `defer:` block nested INSIDE a `spawn:` body runs in the task like any other task statement;
+/// A `defer` block nested INSIDE a `spawn` body runs in the task like any other task statement;
 /// M3.4: its write lands (`1`, `5`). Under the deleted copy step it was lost. Measured then:
 /// `spawn: defer: xs.push(1)` leaves `xs.len() == 0` after the join, and `spawn: defer: n = 5` leaves
-/// `n == 0`. The code comment and `docs/reference/syntax/` both claimed the opposite (that a `defer:` never
+/// `n == 0`. The code comment and `docs/reference/syntax/` both claimed the opposite (that a `defer` never
 /// reaches the write path as a task write) — a claim written without running the program.
 #[test]
 fn a_defer_inside_the_task_checks_clean() {
     ok(
         "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            defer {\n                xs.push(1)\n            }\n            print(1)\n        }\n    }\n    print(xs.len())\n}\nf()\n",
     );
-    // The reassignment spelling, which only a `defer:`/`spawn:` statement body can hold.
+    // The reassignment spelling, which only a `defer`/`spawn` statement body can hold.
     ok(
         "fn f() {\n    n := 0\n    parallel {\n        spawn {\n            defer {\n                n = 5\n            }\n            print(1)\n        }\n    }\n    print(n)\n}\nf()\n",
     );
@@ -1324,7 +1324,7 @@ fn a_fresh_binding_after_a_task_write_checks_clean() {
         "    t := (7, 8)\n    n, y := t\n    print(n + y)\n",
         // `match` payload binding
         "    o: int? = ?3\n    match o {\n        ?n: print(n)\n        None:    print(0)\n    }\n",
-        // `wait:` arm binding
+        // `wait` arm binding
         "    ch := Channel[int](1)\n    ch.send(4)\n    wait {\n        n := ch.recv(): print(n)\n    }\n",
         // closure parameter
         "    g := fn(n: int) -> int: n + 1\n    print(g(2))\n",

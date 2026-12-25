@@ -1,5 +1,5 @@
 # M7: the runner spells `std.meta` as an unspellable `$meta` alias, so a macro's own bindings can
-# never shadow the names a lowered `@quote:` builds with. Before M7 these failed, or (in a nested
+# never shadow the names a lowered `@quote` builds with. Before M7 these failed, or (in a nested
 # frame) silently built the wrong value.
 
 import Expr, Span, ExprKind, Pat, Arm from std.meta
@@ -152,7 +152,7 @@ test fn concurrent_gensym_names_never_repeat() {
 
 # ----- a local of a quote ----------------------------------------------------------------------
 
-# Each macro below binds `t` in its `@quote:` around a hole. The caller has a `t` of its own, so a
+# Each macro below binds `t` in its `@quote` around a hole. The caller has a `t` of its own, so a
 # hole that mentions `t` must give the caller's value.
 
 @macro

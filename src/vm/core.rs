@@ -649,7 +649,7 @@ pub struct ChannelCore {
     /// recvs it once, in a `wait` arm). Delivery is handled at `recv` time in the receiver's own
     /// scheduler ([`Vm::chan_recv_step`]): an M:N worker outside a native callback
     /// (`mn.is_some() && native_reentry == 0`) schedules a background `send(true)` + parks; otherwise
-    /// (`mn.is_none()` — the top-level VM, the inline outermost-`parallel:` builder VM, or an eager
+    /// (`mn.is_none()` — the top-level VM, the inline outermost-`parallel` builder VM, or an eager
     /// `Executor` job's `Vm` — or inside a native callback, `native_reentry > 0`) it inline-sleeps to
     /// the deadline and synthesises `true`.
     /// `None` for an ordinary `Channel[T]`.
@@ -676,7 +676,7 @@ pub struct ChannelCore {
 }
 
 /// TICKET-205 — one gated in-place waiter of a channel: its permit slot, and the wake of a wait
-/// that sleeps on another channel's condvar (a `wait:` sleeps on its first arm).
+/// that sleeps on another channel's condvar (a `wait` sleeps on its first arm).
 pub(super) type GatedWaiter = (Arc<super::width::Slot>, Option<Arc<super::block::Wake>>);
 
 /// The locked interior of a [`ChannelCore`]: the message FIFO plus a `closed` flag. Folding `closed`
@@ -684,10 +684,10 @@ pub(super) type GatedWaiter = (Arc<super::width::Slot>, Option<Arc<super::block:
 /// `send_wake`, the recv arm, the demote loop) re-checks the queue under this lock, so "a value is
 /// waiting OR the channel is closed" is one atomic observation. A separate `AtomicBool` would leave a
 /// TOCTOU gap (check empty, then close happens, then park) that could strand a parked fiber. Once
-/// `closed`: `send`/`try_send` are rejected, `recv` drains then faults, and `for v in ch:` ends once
+/// `closed`: `send`/`try_send` are rejected, `recv` drains then faults, and `for v in ch` ends once
 /// drained. `close()` wakes every parked/demoted receiver via `cv` + the scheduler.
 /// TICKET-185 — a blocked party's commit record (Go's `sudog` + `selectDone`). One `Pending` per
-/// blocked `send`, `recv` or `wait:`; a `wait:` shares ONE across all its arms, so the CAS that
+/// blocked `send`, `recv` or `wait`; a `wait` shares ONE across all its arms, so the CAS that
 /// takes a value also decides which arm fired. Every commit is a CAS from [`PENDING_QUEUED`] made
 /// under the channel lock `core.q` of the entry it commits ([`ChanState::give`] fills a slot,
 /// [`ChanState::pop`] takes an offer). Nothing else decides "delivered".
@@ -789,7 +789,7 @@ pub enum RecvReady {
 impl ChannelCore {
     /// TICKET-205 — THE wake of every thread waiting in place on this channel: the waker queues each
     /// gated waiter for the runner permit before it notifies, so the hand-over order is the waker's.
-    /// A `wait:` that sleeps on another arm's condvar is kicked ([`super::block::Wake::kick`]),
+    /// A `wait` that sleeps on another arm's condvar is kicked ([`super::block::Wake::kick`]),
     /// after the list lock is released: its predicate does not read this channel.
     pub(super) fn wake_all(&self) {
         let elsewhere: Vec<Arc<super::block::Wake>> = {
@@ -1679,7 +1679,7 @@ pub(super) fn outcome_summary(o: &super::TaskOutcome) -> usize {
 ///
 /// **Why the producer decides, and not the joining parent.** `over_cap` is assigned only in
 /// `Heap::sweep()`, which runs only at the parent fiber's own instruction boundary — and a parent
-/// blocked inside `Executor.shutdown()`'s join or a `parallel:` join reaches none. Measured on the
+/// blocked inside `Executor.shutdown()`'s join or a `parallel` join reaches none. Measured on the
 /// release binary against an 8 MB cap: 300 jobs each printing ~1 MB PASSED at **622 MB** (executor)
 /// and **733 MB** (nursery). Both owning ancestors put the observation on the ALLOCATOR, never on
 /// the blocked consumer (measured 2026-08-06): CPython's `ThreadPoolExecutor` under a 300 MB
@@ -1698,7 +1698,7 @@ pub(super) fn outcome_summary(o: &super::TaskOutcome) -> usize {
 /// demoting one would lose an `os.exit` or a real fault. The replacement KEEPS the task's buffered
 /// output (it flushes at its task-order slot like any fault's, W7-5c) and is the same size, so the
 /// caller's already-computed [`outcome_summary`] stays accurate. The fault is the `--max-heap`
-/// abort ([`over_memory_err`](super::exec::over_memory_err)): a hard halt `recover:` cannot catch,
+/// abort ([`over_memory_err`](super::exec::over_memory_err)): a hard halt `recover` cannot catch,
 /// bucketed `OVER-MEMORY`, as the parent-side abort in `Vm::run_until`. It takes no stamp here:
 /// every later end of the scope converts too, and only the first is published (and stamped).
 pub(super) fn halt_over_backlog(
@@ -1738,7 +1738,7 @@ pub(super) fn halt_over_backlog(
 }
 
 /// A bare-`spawn` daemon group's core: the sched its daemons run on, built at the group's first
-/// `spawn`. Part A made a `spawn` outside `parallel:` a daemon; this is the detached scope those
+/// `spawn`. Part A made a `spawn` outside `parallel` a daemon; this is the detached scope those
 /// daemons start on. It is NOT an `Executor`: no cap, no `Task`, no settle record, no registry.
 #[derive(Default)]
 pub struct DaemonCore {
@@ -1769,7 +1769,7 @@ impl std::fmt::Debug for DaemonCore {
     }
 }
 
-/// A task's daemon group: the core its `spawn`s outside `parallel:` start on, built at the first one.
+/// A task's daemon group: the core its `spawn`s outside `parallel` start on, built at the first one.
 pub type DaemonGroup = Arc<std::sync::OnceLock<Arc<DaemonCore>>>;
 
 #[cfg(test)]

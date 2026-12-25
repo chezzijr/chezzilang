@@ -89,14 +89,14 @@ impl Vm {
 
     /// The fault to raise at a print site once the streamed stdout is dead — an ORDINARY recoverable
     /// `RuntimeError`, which is what composes correctly with everything the exit channel broke: it
-    /// unwinds through defers, can be caught by `recover:`, loses to nothing at a cross-task join, and
+    /// unwinds through defers, can be caught by `recover`, loses to nothing at a cross-task join, and
     /// exits NON-ZERO with a trace on stderr (still live — `| head` closes only stdout). Python raises
     /// `BrokenPipeError` here for the same reason. Without a halt at all, `chezzi run x.chz | head -1`
     /// would spin forever on a dead pipe: Rust ignores SIGPIPE, and restoring it process-wide would
     /// break `std.net`'s EPIPE-as-an-error contract. (Note the "process-wide": Go scopes SIGPIPE by
     /// FD — fd 1/2 signal, every other fd returns `EPIPE` — and so has both. See the safe-direction
     /// observation under `gaps.md` W7-5e. Not ruled out, just not what we do: an in-VM fault composes
-    /// with `defer`/`recover:`/task joins in ways a signal cannot, and `chezzi` is also library code.)
+    /// with `defer`/`recover`/task joins in ways a signal cannot, and `chezzi` is also library code.)
     ///
     /// ponytail: a defer that prints while a REAL fault is unwinding raises this fault too, so its
     /// message replaces the original's (the run still exits non-zero, with a trace — only the message
@@ -547,7 +547,7 @@ impl Vm {
         //
         // TICKET-155: the tick also runs while a nursery is open on this fiber (`eager_scheds` is
         // non-empty), for the width yield at the bottom. (The owner-fault rung that first rode this
-        // sample is now the `take_halt` below, TICKET-188.) A program with no `parallel:` and no cap
+        // sample is now the `take_halt` below, TICKET-188.) A program with no `parallel` and no cap
         // still neither ticks nor takes a lock.
         let sampled = if self.deadline.is_some() || self.owns_nursery() {
             self.hof_sampled_tick()?
@@ -684,7 +684,7 @@ impl Vm {
                     .take()
                     .expect("a suspended generator holds its frame");
                 // The resumed body reports THIS resume as its call site (W14-35c; CPython names
-                // the faulting `next(g)` line), and opens no nursery (`spawn` / `parallel:` are
+                // the faulting `next(g)` line), and opens no nursery (`spawn` / `parallel` are
                 // checker-banned in a generator), so its floor is the driver's.
                 frame.base = base;
                 frame.call_span = span;
@@ -711,7 +711,7 @@ impl Vm {
     }
 
     /// `Op::Yield` in a generator body frame (the top frame, `RetAction::Gen`): copy the frame, its
-    /// slots and its `recover:` handlers back into the generator, pop them and the handle below
+    /// slots and its `recover` handlers back into the generator, pop them and the handle below
     /// them, and hand `Some(v)` to the resume's `then`.
     pub(super) fn gen_yield(&mut self) -> Result<(), RuntimeError> {
         let v = self.pop();
@@ -1251,7 +1251,7 @@ impl Vm {
         self.run_invoke(proto, vec![recv])
     }
 
-    /// A test's `spawn`s outside `parallel:` start on a daemon group of its own, from its first
+    /// A test's `spawn`s outside `parallel` start on a daemon group of its own, from its first
     /// invoke to its reap ([`Vm::end_test_daemons`]). The file's group waits here, so a daemon from
     /// the module's top level or `before_all` keeps serving every test.
     fn open_test_daemons(&mut self) {
@@ -1390,7 +1390,7 @@ impl Vm {
     }
 
     /// `chezzi test --max-heap=<N>` — set the per-test live-heap cap in bytes (`0` = OFF, the
-    /// default). A test whose live heap exceeds `N` is hard-aborted (bypassing `recover:`) and
+    /// default). A test whose live heap exceeds `N` is hard-aborted (bypassing `recover`) and
     /// bucketed `OverMemory`. Deterministic-in-VM (not OS RSS). M1.7: the cap is run-wide: every
     /// task allocates into the run's one heap, and any sweep measures it, so tasks whose live bytes
     /// only sum over the cap trip it too (`max_heap_caps_the_run_not_each_task`).
@@ -1399,7 +1399,7 @@ impl Vm {
     }
 
     /// `chezzi test --timeout=<MS>` — set the per-test wall-clock cap in ms (`0` = OFF, the default).
-    /// A test running longer than `MS` is hard-aborted (bypassing `recover:`) and bucketed `TimedOut`.
+    /// A test running longer than `MS` is hard-aborted (bypassing `recover`) and bucketed `TimedOut`.
     /// A wall-clock trip is non-deterministic, which is why it is OFF unless a test asks for it.
     /// Observed at the loop back-edge (+ spawned fibers), and —
     /// for the ops a back-edge cannot reach — in the demoted waits' halt reads (`block_halts`) and at
@@ -1441,7 +1441,7 @@ impl Vm {
     }
 
     /// The fuel cap's hard halt. It carries the `timed_out` resource-cap marker (see
-    /// [`RuntimeError::is_timed_out`]) so `recover:` cannot swallow it and a macro cannot outrun
+    /// [`RuntimeError::is_timed_out`]) so `recover` cannot swallow it and a macro cannot outrun
     /// its budget by catching the abort.
     #[cold]
     #[inline(never)]

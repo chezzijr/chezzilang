@@ -126,7 +126,7 @@ fn os_exit_inside_a_box_closure_exits_with_its_status() {
 /// A CHILD task of a nursery inside a box closure that reads the same box can never be served:
 /// the closure holds the box until the nursery joins, and the nursery waits for the child. The
 /// run reports a deadlock and exits 1; it never hangs. Every task is asleep: main is task 1 at its
-/// `parallel:` join, the child task 2 at the guard (Go twin: fatal, all asleep). On the base binary (encoded store) the
+/// `parallel` join, the child task 2 at the guard (Go twin: fatal, all asleep). On the base binary (encoded store) the
 /// child read the pre-update value and the program printed `ok 21`. The compiler cannot see this
 /// shape (the box reaches the child through a parameter), so it is pinned and documented.
 #[test]
@@ -157,8 +157,8 @@ fn a_child_task_reading_the_box_inside_its_own_closure_is_a_deadlock_fault_not_a
 
 /// A child task's fault cuts its owner wherever the owner waits (TICKET-188), a box closure
 /// included: the nurseries a task has open belong to the task, not to the heap its code runs in.
-/// A `recover:` inside the closure sits inside the faulting nursery and must not catch (DEC-096).
-/// With the caller's nurseries invisible inside the box, the plain wait hung and the `recover:`
+/// A `recover` inside the closure sits inside the faulting nursery and must not catch (DEC-096).
+/// With the caller's nurseries invisible inside the box, the plain wait hung and the `recover`
 /// cell printed `caught`.
 #[test]
 fn a_child_fault_cuts_its_owner_inside_a_box_closure() {
@@ -199,11 +199,11 @@ fn a_child_fault_cuts_its_owner_inside_a_box_closure() {
     }
 }
 
-/// The no-fault deadlock column: an outer `parallel:` whose sibling can never be fed, and a box
+/// The no-fault deadlock column: an outer `parallel` whose sibling can never be fed, and a box
 /// closure that waits forever. The expectation of each `update` / `write` cell is the BASE
 /// binary's measured behaviour (`Shared.read` has no base; it follows `update`).
 ///
-/// - `nursery`: the closure opens its own `parallel:` whose child waits. Base reports
+/// - `nursery`: the closure opens its own `parallel` whose child waits. Base reports
 ///   `deadlock` and exits 1 at every worker count. The inner nursery must join the task's
 ///   enclosing sched (M3.3: the closure runs in the caller's context, so it is the caller's own).
 /// - `direct`: the closure waits on the channel itself. Base hangs (its verdict declined a body

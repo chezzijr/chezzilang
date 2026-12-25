@@ -142,7 +142,7 @@ impl Compiler {
             self.patch_loop(fc, inc_target);
         } else {
             // The iterand may be a sequence (list/map-keys/set/str), a user struct implementing the
-            // iterator protocol (`next(self) -> Option[T]`), OR a `Channel[T]` (`for v in ch:` — block
+            // iterator protocol (`next(self) -> Option[T]`), OR a `Channel[T]` (`for v in ch` — block
             // per value, end on close). The compiler is type-erased, so we branch at RUNTIME on
             // `IsChannel`/`HasNextHook`: the channel and struct paths are both driven LAZILY by an
             // `Option`-producing step (so an infinite iterator with a `break` terminates, and a channel

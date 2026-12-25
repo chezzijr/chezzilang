@@ -209,7 +209,7 @@ fn executor_has_no_submit_outcome() {
 
 /// TICKET-196 Family D2: a module exports ONE record per slot (`ModuleSig::members`). Every read path
 /// of another module's name (qualified call, from-import call, qualified/from-import value, `defer` /
-/// `spawn` / `spawn:` call forms, turbofish member, generic caller) reads labels / defaults /
+/// `spawn` / `spawn` call forms, turbofish member, generic caller) reads labels / defaults /
 /// variadic / type params / witnesses / escape summary from the one declaration. A module that binds
 /// a value name twice is rejected at home (`GlobalBinding::clashes`), so no importer sees two.
 #[test]

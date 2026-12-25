@@ -10,7 +10,7 @@ import std.os
 import spawn_module_target_lib
 import spawn_module_target_lib as blib
 
-# A USER module's function, spawned under a `parallel:` nursery.
+# A USER module's function, spawned under a `parallel` nursery.
 test fn spawn_user_module_fn() {
     box := Shared(0)
     parallel {
@@ -28,7 +28,7 @@ test fn spawn_aliased_module_fn() {
     assert box.get() == 7, "spawned aliased-module fn did not run: {box.get()}"
 }
 
-# A bare `spawn` (no `parallel:` nursery) is a daemon, so the test waits on a channel for the write.
+# A bare `spawn` (no `parallel` nursery) is a daemon, so the test waits on a channel for the write.
 fn bare_spawner(box: Shared[int], done: Channel[int]) {
     spawn spawn_module_target_lib.bump_then_signal(box, 9, done)
 }

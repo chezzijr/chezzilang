@@ -1360,11 +1360,11 @@ test fn hof_spins() {
     );
 }
 
-// ===== TICKET-096: the module top-level nursery treats `main` differently from a `parallel:`
+// ===== TICKET-096: the module top-level nursery treats `main` differently from a `parallel`
 // sibling =====
 
 /// Defect A — a nursery OWNER (the module top level) is now a cancel participant in its own scope:
-/// a `recover:` installed INSIDE the faulting nursery's body does not catch the cancel, and the
+/// a `recover` installed INSIDE the faulting nursery's body does not catch the cancel, and the
 /// program aborts exactly once at rc=1 (`docs/reference/spec/`).
 #[test]
 fn module_top_level_fault_is_delivered_twice_and_truncates_after_recover() {
@@ -1406,7 +1406,7 @@ parallel {
 /// Defect B — the top-level `main` fiber's `while` loop back-edge is not a cancel checkpoint, so a
 /// sibling task's fault does not cancel a doomed CPU loop promptly. `docs/reference/concurrency/`
 /// claims "the loop back-edge is the checkpoint" on the top-level `main` thread too, and the
-/// identical loop inside a `parallel:` sibling IS cancelled promptly (measured ~33 ms in the
+/// identical loop inside a `parallel` sibling IS cancelled promptly (measured ~33 ms in the
 /// ticket). Here the loop is sized so an UNCANCELLED run takes several seconds; a correct run
 /// must finish in well under a second.
 #[test]
@@ -1546,7 +1546,7 @@ fn timeout_reaches_a_guard_waiter_parked_behind_a_recv() {
 //
 // Go's report: one header, then every blocked task with its own wait and its frames, in task order.
 // Before, the first cut task to wake faulted, cancelled its sibling, and alone was reported, with
-// the nursery's text (`deadlock: every task in this parallel: block …`) or the guard waiter's own
+// the nursery's text (`deadlock: every task in this parallel block …`) or the guard waiter's own
 // (`update guard wait: deadlock …`) depending on which woke first. `held` makes the holder take the
 // guard before its sibling asks for it, so the program has one schedule: without it the sibling
 // may `set` before the holder's `update` and finish, which is a different, correct run (Go's
@@ -1609,7 +1609,7 @@ fn concurrent_test_runs(
 fn a_guard_waiter_deadlock_lists_both_tasks_the_same_every_run() {
     let t = TmpDir::new();
     let entry = t.write("guard_waiter_test.chz", GUARD_WAITER_HELD);
-    // The test's own task is listed first, at its `parallel:` join (Go twin: fatal, all asleep,
+    // The test's own task is listed first, at its `parallel` join (Go twin: fatal, all asleep,
     // goroutine 1 first).
     let want = "ERROR guard_waiter_hangs (<dir>/guard_waiter_test.chz:13:5) deadlock: every task is \
                 blocked\n  \
@@ -1631,7 +1631,7 @@ fn a_guard_waiter_deadlock_lists_both_tasks_the_same_every_run() {
     }
 }
 
-// A `parallel:` body waits for the guard that its spawned task holds while that task blocks in
+// A `parallel` body waits for the guard that its spawned task holds while that task blocks in
 // `recv()` inside `update`. The body's cut unwinds past the nursery it opened, and that abort's
 // blocked task joins the listing ahead of the body's own wait (a nursery's tasks in place of the
 // task that opened it). Before, the body alone was listed (`1 task is blocked`): the abort's
@@ -1873,7 +1873,7 @@ fn mask_durations(out: &str) -> String {
 
 // A deadlock whose blocked tasks sit in two Executors and a nursery: the reap drains every
 // Executor, so each one's blocked job is listed, in Executor creation order after the test's own
-// tasks (the test's task at its `parallel:` join, then its child; Go twin: fatal, all asleep).
+// tasks (the test's task at its `parallel` join, then its child; Go twin: fatal, all asleep).
 // Before, the drain stopped at the first Executor's deadlock and the second one's job was
 // reported apart, as an `(executor job)` error.
 #[test]
@@ -1937,7 +1937,7 @@ test fn two_executors() {
 // `joiner` blocks in `ex.shutdown()` on its own pool's stuck job, its sibling and `main`'s pool
 // job wait on `b`. A pool is a set of daemons now, so the verdict lists `main`'s jobs by creation
 // and the cut joiner's `shutdown()` as an ordinary wait. Each run must report the same five tasks:
-// `main` at its `parallel:` join first (Go twin: fatal, all asleep).
+// `main` at its `parallel` join first (Go twin: fatal, all asleep).
 #[test]
 fn a_deadlock_with_an_unjoined_finished_executor_reports_every_run() {
     let t = TmpDir::new();

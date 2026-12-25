@@ -28,7 +28,7 @@ pub const RESULT_VALUE_WORD: &str = "a result value (`T!E`)";
 /// each re-entry restarted this counter at 0. Neither guard then fired — call depth stayed far below
 /// 10 000 while the *product* of hook-nesting depth × per-hook walk depth grew without bound — and
 /// checker-clean pure Chezzi killed the process by host stack overflow (rc=134, uncatchable by
-/// `recover:`, measured), which is exactly the outcome this constant's first paragraph promises to
+/// `recover`, measured), which is exactly the outcome this constant's first paragraph promises to
 /// prevent. `walk_base` restores the O(1)-frames-per-level assumption by making the budget ONE
 /// shared allowance across the whole nest, matching CPython's single recursion budget.
 pub const MAX_STRUCTURAL_DEPTH: usize = 10_000;

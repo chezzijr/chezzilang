@@ -1,4 +1,4 @@
-# A name in a `@quote:` means the top-level name of the module that holds the quote. `tests/quoted_names_grid.rs`
+# A name in a `@quote` means the top-level name of the module that holds the quote. `tests/quoted_names_grid.rs`
 # has every kind of name in every kind of caller; this file has the behaviour in one program.
 
 import std.meta

@@ -267,7 +267,7 @@ impl Compiler {
         match fc.resolve_local(name) {
             // A boxed owner-side local writes through its cell (`emit_set_named`).
             Some(slot) => fc.emit_set_named(slot, span),
-            // Uniform by-reference capture: a `defer:`/`spawn:` frame WRITING a captured name mutates
+            // Uniform by-reference capture: a `defer`/`spawn` frame WRITING a captured name mutates
             // the shared cell. Captures are uniformly cells (spec B4), so this is `GetCaptured; <val
             // already on stack>; CellStore` (CellStore pops handle-first, then value — the Task-A
             // operand convention). This REPLACES the old fall-through to `SetGlobalSlot` (the

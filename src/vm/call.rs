@@ -193,7 +193,7 @@ impl Vm {
         span: Span,
     ) -> Result<(), RuntimeError> {
         // Arity check BEFORE disturbing the stack — identical messages to `invoke_value`, and the
-        // error path leaves `[callee, args…]` / `[args…]` intact for the trace / `recover:`.
+        // error path leaves `[callee, args…]` / `[args…]` intact for the trace / `recover`.
         let arity = self.program.protos[proto].arity;
         // A closure proto with defaults (a nested `fn`) may be entered short too; a lambda cannot
         // declare a default, so it keeps the exact-arity check and its message.
@@ -231,7 +231,7 @@ impl Vm {
         // this `Call` (on the captured caller index, before `step`), so the next iteration
         // runs the callee from its start. The callee's eventual `Op::Return` → `do_return`
         // pushes the result onto the caller's stack and pops the frame, and the loop resumes
-        // the caller — no synchronous result to push here. Pause/`recover:`/`defer` are caught
+        // the caller — no synchronous result to push here. Pause/`recover`/`defer` are caught
         // by the loop body's own checks (they operate on `self.frames`, not the Rust stack).
         self.push_frame_in_place(proto, home, closure, base, span)
     }
@@ -1008,16 +1008,16 @@ impl Vm {
         self.stack.truncate(keep);
         self.cur_base = self.frames.last().map(|f| f.base).unwrap_or(0);
         self.push(ret); // rooted across the reclaim below, which can wait and so collect
-        // Reclaim any `parallel:` nursery this frame opened but whose `JoinNursery` was skipped by a
+        // Reclaim any `parallel` nursery this frame opened but whose `JoinNursery` was skipped by a
         // `?`/return escape (no-op on the normal fall-through path — `JoinNursery` already popped it,
-        // so `eager_scheds.len() == frame.nursery_len`). Mirrors the `recover:` catch path; a nested frame keeps the parent's
+        // so `eager_scheds.len() == frame.nursery_len`). Mirrors the `recover` catch path; a nested frame keeps the parent's
         // nursery (it captured the parent depth
         // at entry). TASK B: route through `drain_escaped_nursery` so the unstarted tasks are
         // cancelled-and-reported (not silently dropped). NB: within-frame `break`/`continue` out of a
-        // `parallel:` no longer rely on this — the compiler emits one `ReclaimNursery` per escaped
+        // `parallel` no longer rely on this — the compiler emits one `ReclaimNursery` per escaped
         // level (`Vm::leave_level`) before their loop-exit `Jump`.
         let escaped = self.drain_escaped_nursery(frame.nursery_len);
-        // Drop any `recover:` handlers installed in the frame we just left (e.g. a `?` early-return
+        // Drop any `recover` handlers installed in the frame we just left (e.g. a `?` early-return
         // out of a recover block) — they must not survive to catch a later, unrelated fault.
         while self
             .handlers
@@ -1100,7 +1100,7 @@ impl Vm {
         // calls `guarded`, which CATCHES a re-entered FFI callback's Rust panic and `resume_unwind`s it,
         // so a plain `-= 1` after the call would be skipped on that unwind and leak `deferring` at +1 for
         // the VM's lifetime. Since W7-3 that leak is worse than "the task stops hitting checkpoints": it
-        // would also permanently disable the cancel bypass, letting an ordinary outer `recover:` defeat a
+        // would also permanently disable the cancel bypass, letting an ordinary outer `recover` defeat a
         // nursery cancel. A `Drop` guard can't be used (it would alias `self` across the call).
         self.deferring += 1;
         // Guarded: a synchronous drain is Rust-stack state (under an FFI callback or a probe hook),

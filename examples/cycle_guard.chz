@@ -1,7 +1,7 @@
 # examples/cycle_guard.chz — a cyclic data structure (built with ordinary type-safe code) used to
 # crash the host with an UNCATCHABLE stack overflow on `print` / `==`. `print` now renders the back
 # edge like CPython (`[...]`, `...`), and the equality walk is depth-guarded, so `==` faults with a
-# recoverable RuntimeError that `recover:` catches.
+# recoverable RuntimeError that `recover` catches.
 
 struct Node {
     val: int

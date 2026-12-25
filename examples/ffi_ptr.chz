@@ -1,4 +1,4 @@
-# Opaque C-ABI pointer handles (`ptr`) through `extern "lib":`.
+# Opaque C-ABI pointer handles (`ptr`) through `extern "lib"`.
 # A C handle (`FILE*`) round-trips through Chezzi as an opaque `ptr` value: returned by one extern
 # call, passed back into another. NULL is a detectable "failed" signal, not a crash. The `ptr` type
 # and the `null`/`is_null` vocabulary all live in `std.ffi` — import what you use.

@@ -497,7 +497,7 @@ fn div_mod_neg_struct_overload_typechecks() {
     );
 }
 
-/// GENERALIZATION GUARD: a USER empty protocol (`protocol Foo:\n    pass`) is an accept-all top type
+/// GENERALIZATION GUARD: a USER empty protocol (`protocol Foo {}`) is an accept-all top type
 /// byte-identical to the reserved `Any` — accepts scalars + structs as a param and types a
 /// heterogeneous list. The accept-all behaviour is NOT special-cased on the literal name "Any".
 #[test]
@@ -514,7 +514,7 @@ fn empty_protocol_accepts_all_like_any() {
     }
 }
 
-/// TICKET-280 (owner decision U15): a zero-field struct (`struct S:\n    pass`) is no `Hashable` on
+/// TICKET-280 (owner decision U15): a zero-field struct (`struct S {}`) is no `Hashable` on
 /// its own, so it is neither a Set element nor a Map key without `hash` and `eq`.
 #[test]
 fn empty_struct_is_not_hashable() {

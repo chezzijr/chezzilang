@@ -163,7 +163,7 @@ fn standalone_path_lowers_carrier_patterns_like_the_graph_path() {
 }
 
 /// TICKET-228 (D6) — no runtime text (print, str, interpolation, a container element, an assert
-/// or fault message, `recover:` text) names a removed spelling.
+/// or fault message, `recover` text) names a removed spelling.
 #[test]
 fn runtime_text_names_no_removed_spelling() {
     let show = "print(x)\nprint(\"{x}\")\nprint(\"{x}\")\nprint([x])\nprint({\"k\": x})\n";

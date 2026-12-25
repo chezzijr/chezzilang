@@ -153,7 +153,7 @@ fn vm_host_arg_str_list_reads_live_list() {
     assert!(host.arg_str_list(2).is_err(), "a non-list arg must error");
 }
 
-/// A `spawn` outside `parallel:` is a daemon: its function's end does not wait for it. Each daemon
+/// A `spawn` outside `parallel` is a daemon: its function's end does not wait for it. Each daemon
 /// below parks on `never`, so its print cannot race the literal output.
 #[test]
 fn daemon_is_not_joined_at_the_function_end() {
@@ -190,7 +190,7 @@ fn daemon_does_not_delay_its_frames_defers() {
 /// M:N engine. Pre-fix the M:N engine dropped the
 /// task's partial output (the `Fault` outcome carried no buffered output); it now flushes the
 /// terminal (lowest-index propagating) fault's buffer before the fault propagates to the outer
-/// `recover:`.
+/// `recover`.
 ///
 /// The nursery here has EXACTLY ONE task, deliberately. That is the only configuration in which
 /// fault-output is DETERMINISTIC: the M:N engine runs siblings concurrently and buffers/flushes
@@ -217,7 +217,7 @@ fn parallel_faulting_task_flushes_partial_output() {
     assert_mc_parity(src, "SOLO-PARTIAL\ncaught boom\n");
 }
 
-/// Deadlock-abort output-flush: when a `parallel:` nursery is aborted by the scheduler's deadlock
+/// Deadlock-abort output-flush: when a `parallel` nursery is aborted by the scheduler's deadlock
 /// detector, a still-PARKED task's ALREADY-BUFFERED stdout must be preserved at its task-order
 /// slot: `SchedCore::record_deadlocked` writes each parked fiber's `Deadlocked` slot WITH its
 /// buffer, never an empty one.
@@ -253,7 +253,7 @@ main()
     }
 }
 
-/// Deadlock-abort MULTI-PARKED output-flush: when a `parallel:` nursery deadlocks with TWO
+/// Deadlock-abort MULTI-PARKED output-flush: when a `parallel` nursery deadlocks with TWO
 /// OR MORE parked fibers, EVERY parked fiber's already-buffered stdout must be flushed at its
 /// task-order slot: `reduce_task_slots` flushes every fault's buffer, not only the LOWEST-index
 /// propagating one (else a HIGHER-index parked printer whose LOWER-index sibling parks silently
@@ -356,7 +356,7 @@ fn list_hof_runs() {
 /// Phase 4c-concurrency REGRESSION GUARD: the std.concurrency migration to a file-backed
 /// std/concurrency.chz is CHECKER-ONLY — the ctors still lower to `Op::NewShared`/etc by name and
 /// runtime dispatch is untouched. This drives all four primitives (Shared set/update, RwShared
-/// write/read closure-recovery, Atomic add/cas, Executor submit/shutdown) PLUS a `parallel:` nursery
+/// write/read closure-recovery, Atomic add/cas, Executor submit/shutdown) PLUS a `parallel` nursery
 /// that increments a `Shared` counter, and asserts byte-identical output against a literal golden.
 /// Green before AND after the migration.
 #[test]
@@ -396,7 +396,7 @@ fn try_does_not_wait_for_a_daemon() {
     assert_mc_parity(src, "done\n");
 }
 
-/// "Directly in `parallel:`" is lexical: a `spawn` in a helper the block's task calls is a daemon,
+/// "Directly in `parallel`" is lexical: a `spawn` in a helper the block's task calls is a daemon,
 /// so the block does not wait for it.
 #[test]
 fn spawn_in_a_helper_under_parallel_is_a_daemon() {
@@ -419,7 +419,7 @@ fn try_with_a_daemon_keeps_the_error_value() {
     assert_mc_parity(src, "after: !boom-value\n");
 }
 
-/// Regression (review-panel BUG): a bare `spawn` inside a `defer:` block is legal. It starts a
+/// Regression (review-panel BUG): a bare `spawn` inside a `defer` block is legal. It starts a
 /// daemon that outlives the block and its frame, so `main` reads its value from a channel.
 #[test]
 fn spawn_in_a_defer_block_is_a_daemon() {
@@ -427,7 +427,7 @@ fn spawn_in_a_defer_block_is_a_daemon() {
     assert_mc_parity(src, "body\n1\n");
 }
 
-/// A body fault caught by `recover:` cancels the tasks of the `parallel:` it leaves, and the recover
+/// A body fault caught by `recover` cancels the tasks of the `parallel` it leaves, and the recover
 /// continues.
 ///
 /// §2c1 — the spawned body is SILENT and no report line is expected. The task starts at its
@@ -460,14 +460,14 @@ fn uncaught_fault_with_a_daemon_is_silent() {
     assert_fault_parity(src, "");
 }
 
-/// Parity gap fix (T2), §2c1 rewrite: the explicit-`parallel:` form of the same — silent reclaim.
+/// Parity gap fix (T2), §2c1 rewrite: the explicit-`parallel` form of the same — silent reclaim.
 #[test]
 fn uncaught_fault_reclaims_explicit_parallel_silently() {
     let src = "fn w() {\n    0\n}\nfn main() {\n    parallel {\n        spawn w()\n        x := [1]\n        print(x[9])\n    }\n}\nmain()\n";
     assert_fault_parity(src, "");
 }
 
-/// T3, §2c1 rewrite: TWO stacked `parallel:` nurseries are BOTH reclaimed as the fault unwinds —
+/// T3, §2c1 rewrite: TWO stacked `parallel` nurseries are BOTH reclaimed as the fault unwinds —
 /// innermost first, each silently, and the fault still propagates. The old assertion (two report
 /// lines, not one combined `2 pending`) went with the report; what survives is that a second,
 /// outer nursery on the unwind path neither leaks nor hangs the teardown.

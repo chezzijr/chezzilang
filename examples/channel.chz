@@ -1,5 +1,5 @@
 # golden: unordered (concurrent prints; tests/examples_golden.rs compares the sorted line sets)
-# C2 concurrency: `Channel[T]` fan-out. Workers run at the nursery's dedent and drop their results
+# C2 concurrency: `Channel[T]` fan-out. Workers run at the nursery's `}` and drop their results
 # into a shared mailbox; the parent collects them after the join. A send hands the receiver the
 # value by handle (Go `chan T`): every task shares the run's one heap.
 #

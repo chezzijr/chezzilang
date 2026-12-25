@@ -63,7 +63,7 @@ outside. The lexer reads the hole's code once, in place, with the rules of the c
 2. **Hole code has no backslash.** `"{d[\"k\"]}"` and `"{x\t+ 1}"` are errors that name the fix.
    Escapes work in a literal's text, a format spec's text, and a nested literal: `"{'\\n'.len()}"` is `2`.
 3. **The first `:` at hole depth** (outside brackets and nested literals) **starts the format spec.**
-   `{if c: 1 else: 2}`, `{fn(): 1}` and a bare `match` or `recover:` are errors that say to add
+   `{if c: 1 else: 2}`, `{fn(): 1}` and a bare `match` or `recover` are errors that say to add
    parentheses: `{(if c: 1 else: 2)}`, `{(if c: 1 else: 2):>5}`. `{x:=5}` is the spec `=5`. A `:` in an
    index, string key or slice (`{m["a:b"]}`, `{xs[1..2]}`) is not the separator.
 
@@ -99,7 +99,7 @@ needs the other quote style.
 - Every literal interpolates, a nested one too, so a brace in it is doubled: `"{'}}'}"` is `}` (CPython
   `f"{'}'}"`), and a lone `}` in a nested literal is `unmatched '}'`.
 - An all-digit hole is text: `"a{4}b"` is `a{4}b` (CPython `a4b`).
-- An `extern "lib":` header takes a plain string: `extern "lib{x}"` is
+- An `extern "lib"` header takes a plain string: `extern "lib{x}"` is
   `an extern library name cannot interpolate`.
 
 ### Format specifiers
@@ -219,7 +219,7 @@ s.len()          s.upper()        s.lower()
 s.trim()         s.strip()        s.split(",")
 s.starts_with("ab")  s.ends_with("yz")  s.contains("b")
 ",".join(parts)  # join: separator.join(List[str])
-s.chars()        # → List[str] of 1-char strings; also `for c in s:` iterates them
+s.chars()        # → List[str] of 1-char strings; also `for c in s` iterates them
 s.replace("a","b")  s.repeat(3)   s.reversed()     s.pad_left(4,"0")  s.pad_right(4," ")
 s.index_of("x")  s.count("x")     s.strip_prefix("p")  s.strip_suffix("s")
 s.split_lines()  # → List[str] split on a newline (LF, CRLF, or lone CR)
@@ -237,7 +237,7 @@ s.to_int()       s.to_float()     # → int! / float! (the value / an error that
 ```
 
 None of them needs an import. A character is a 1-char `str` (there is no
-`char` type): index with `s[i]`, iterate with `for c in s:` or `s.chars()`, convert with `ord`/`chr`.
+`char` type): index with `s[i]`, iterate with `for c in s` or `s.chars()`, convert with `ord`/`chr`.
 
 **List methods:** `xs.push(x)` `xs.pop()` `xs.len()` `xs.reverse()` `xs.contains(v)` `xs.index_of(v)`
 `xs.sum()` (numeric; empty `-> 0`, or `0.0` for a `List[float]`), `xs.sort()` (ascending, in place),
@@ -249,7 +249,7 @@ with `compare`; stable, in place), `xs.sorted()→list` (new list), `xs.any(p)` 
 `xs.flat_map(f)→list`, `xs.partition(p)→(matching, rest)`.
 
 A set, a map, a string, a range or a generator uses the lazy functions of `std.iter`, which take any
-iterable: `for i, c in iter.enumerate("ab"):`, `List.from_iter(iter.map(gen(), f))`.
+iterable: `for i, c in iter.enumerate("ab")`, `List.from_iter(iter.map(gen(), f))`.
 
 **Map methods:** `m.get(k)→V?` `m.contains(k)` `m.keys()` `m.values()` `m.remove(k)` `m.len()`,
 `m.items()→List[(K, V)]` (insertion order, so `Map.from_iter(m.items()) == m`), `m.copy()→map` (shallow),
@@ -280,7 +280,7 @@ function bodies are typed before top-level statements.
 | tuple destructuring of an open element: `buckets := [[] for _ in 0..2]; for r, c in buckets[0]: ...; buckets[0].push((1, 2))` | accepted: the destructure binds the element to a tuple of fresh type variables, then `push` unifies it |
 | `xs: List[int] = []`, `xs := List[int]()`, `z: int? = None`, `Box[int].new()`, `Bx[int].Empty`, `f([])` into a typed parameter, `return []` in a typed fn, a typed field or element slot | accepted: the same statement supplies the type |
 | `xs := [1, 2]`, `[None, ?7]` (`List[int?]`), `if c: None else: ?7`, `z := ?5` (`int?`), lambdas, `id(5)` | accepted: same-line inference |
-| `print(None)`, `print([])`, `[] == []`, `for x in []:`, `[].len()` | accepted: the open value is consumed, never stored |
+| `print(None)`, `print([])`, `[] == []`, `for x in []`, `[].len()` | accepted: the open value is consumed, never stored |
 
 Known heads work with open parts: `List[T].push`, `Map[K, V]` index/assignment, `Set[T].insert`
 and structs. A concrete expected slot (an `int` index, an argument's parameter type, a

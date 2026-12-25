@@ -763,7 +763,7 @@ fn main() {
     }
 }
 main()";
-    // Measured (20/20 identical on the M:N engine): `ch.len()` is deterministic (`parallel:`
+    // Measured (20/20 identical on the M:N engine): `ch.len()` is deterministic (`parallel`
     // joins all three spawns before the block continues), but which of the two racing `work`
     // sends and the block `spawn` lands first in `recv` order is a genuine race — compare
     // order-insensitively against the real measured line set, same shape as

@@ -42,7 +42,7 @@ const TYPE: &str = "type error";
 
 /// The one text for a wait arm head that is neither `v := ch.recv()` nor `ch.send(v)`.
 const ARM_FORMS: &str =
-    "a wait arm must be a recv (`v := ch.recv():`), a send (`ch.send(v):`), or `else`";
+    "a wait arm must be a recv (`v := ch.recv()`), a send (`ch.send(v)`), or `else`";
 const NOT_CHANNEL: &str = "a wait arm must recv from or send to a Channel, found Box";
 
 fn wait_src(arm: &str) -> String {
@@ -147,7 +147,7 @@ fn wait_arm_accept_cells() {
 }
 
 fn task_src(kw: &str, target: &str) -> String {
-    // Only a `spawn` in `parallel:` is joined, and the accept cells read what it printed.
+    // Only a `spawn` in `parallel` is joined, and the accept cells read what it printed.
     let site = if kw == "spawn" {
         "    parallel {\n        spawn"
     } else {

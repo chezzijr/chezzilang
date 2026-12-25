@@ -27,7 +27,7 @@ fn main_only(name: String, src: String, expect: Expect) -> Cell {
     cell(name, vec![("main.chz", src)], expect)
 }
 
-/// One typed slot: `decls` go at top level, `body` inside `fn main():`. `{C}` is the carrier type,
+/// One typed slot: `decls` go at top level, `body` inside `fn main()`. `{C}` is the carrier type,
 /// `{v}` the value, `{SEED}` a value of type `{C}`. A multi-line value continues at the indent of
 /// the line it lands on.
 struct Slot {

@@ -238,7 +238,7 @@ impl<In: Transport> Transport for LenientHead<In> {
         if ours < amount || theirs < amount {
             // Equal by construction today: both buffers are sized from the same `details.config`.
             // The guard is here because the copy below would otherwise PANIC on a mismatch, and a
-            // panic on a transport thread inside a native call aborts the process where `recover:`
+            // panic on a transport thread inside a native call aborts the process where `recover`
             // cannot reach it. Never truncate to the shorter length: a short write sends a
             // truncated request, which is worse than a clean failure.
             return Err(Error::Io(io::Error::new(

@@ -19,7 +19,7 @@
 //! `visit_exprs` renames the uses in it. The binders in a template's holes are already renamed
 //! ([`freshen_values`]). Fresh names are `{old}${n}`.
 //!
-//! A name that an `@quote:` binds is hidden already (`t$q41`, `desugar/quote.rs`), and code in a
+//! A name that an `@quote` binds is hidden already (`t$q41`, `desugar/quote.rs`), and code in a
 //! `$` hole never holds it, except a second copy of the same quote. The code of an inner copy
 //! stands in a scope of its own, or it is a block whose statements join those of the outer block:
 //! [`number_copy`] gives each block its own number.

@@ -342,7 +342,7 @@ test fn shared_captured_local_read_is_fine() {
 }
 
 # A re-entry of the box's own guard (`get`, `read`, `set`, `update` inside `update`/`read`) blocks,
-# so the run ends in the one fatal deadlock report (plan 2026-11-17): `recover:` cannot catch it, so
+# so the run ends in the one fatal deadlock report (plan 2026-11-17): `recover` cannot catch it, so
 # `tests/cut_release_grid.rs` (`a_recovered_reentry_or_lock_cycle_is_fatal`) holds it.
 
 # M3.3: a print reads the box's one slot and takes no guard (Go's `fmt` takes no lock), so a box

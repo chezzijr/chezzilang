@@ -84,7 +84,7 @@ fn nursery_verdict_deadlock_runs_no_defer() {
     for threads in WORKER_COUNTS {
         let (stdout, stderr, code) = run_at("nursery_verdict.chz", &src, threads);
         assert_eq!(code, Some(1), "threads={threads:?} stderr: {stderr}");
-        // Main is listed at its `parallel:` join, then both workers (Go twin: fatal, all asleep).
+        // Main is listed at its `parallel` join, then both workers (Go twin: fatal, all asleep).
         assert!(
             stderr.contains(HEADER)
                 && stderr.contains("task 1: waiting for a nursery join at ")

@@ -5,7 +5,7 @@
 # Go's testBlock(never, f) runs f beside a 10 s sleeper and checks f finishes first. Go: the sleeper
 # goroutine leaks when main returns; a Chezzi task cannot leak, so each never-blocking body is called
 # directly: returning at all is the check.
-# Go's testPanic(always, f) -> `recover:` around the body, then match the fault text.
+# Go's testPanic(always, f) -> `recover` around the body, then match the fault text.
 # Go's nil channel has no Chezzi form: its arm is switched off by an `if false` guard, so the
 # `Channel[int](0)` stand-in is never touched.
 #

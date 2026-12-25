@@ -17,8 +17,8 @@ fn list_sum_of_an_empty_list_is_zero() {
     assert_eq!(out, "6\n0\n");
 }
 
-/// Regression net for the check-time `return`-in-`defer:`/`spawn:` rejection: every legal nesting
-/// of `defer:`/`spawn:`/`parallel:` (plus a nested `fn` that DOES `return`, declared inside each block)
+/// Regression net for the check-time `return`-in-`defer`/`spawn` rejection: every legal nesting
+/// of `defer`/`spawn`/`parallel` (plus a nested `fn` that DOES `return`, declared inside each block)
 /// must keep running identically. If the checker guard over-rejects, this goes red.
 #[test]
 fn defer_spawn_nesting_matrix_parity() {
@@ -1303,7 +1303,7 @@ print(\"done\")
 /// per DEC-016). The state lives in the box, so no pre-update copy exists: `get` inside the box's
 /// own `update` takes the update guard and is a certain self-deadlock. The re-lock blocks (plan
 /// 2026-11-17: no re-entry check), so the run ends in the one deadlock report with main at its
-/// `get`, as Go's `fatal error: all goroutines are asleep - deadlock!`; `recover:` does not catch it.
+/// `get`, as Go's `fatal error: all goroutines are asleep - deadlock!`; `recover` does not catch it.
 #[test]
 fn ticket_016_get_inside_update_is_fatal() {
     let src = "\
@@ -1329,7 +1329,7 @@ print(s.get())
     );
     assert!(
         !out.contains("no fault") && !out.contains("true"),
-        "`recover:` must not catch it: {out:?}"
+        "`recover` must not catch it: {out:?}"
     );
 }
 
@@ -1377,14 +1377,14 @@ match r {
     );
     assert!(
         !out.contains("no fault") && !out.contains("true"),
-        "`recover:` must not catch it: {out:?}"
+        "`recover` must not catch it: {out:?}"
     );
 }
 
 /// TICKET-016 / W8-3 — M3.3 (Q2): `write` nested in the same task's `read` waits for that read, a
 /// certain deadlock (Go `RLock(); Lock()`: `fatal error: all goroutines are asleep - deadlock!`).
 /// The `write` blocks (plan 2026-11-17: no re-entry check), so the run ends in the one deadlock
-/// report with main at its `write`, and `recover:` does not catch it.
+/// report with main at its `write`, and `recover` does not catch it.
 #[test]
 fn ticket_016_rwshared_write_inside_read_is_fatal() {
     let src = "\
@@ -1410,11 +1410,11 @@ print(r.read(fn(v: int) -> int: v))
     );
     assert!(
         !out.contains("no fault") && !out.contains('5'),
-        "`recover:` must not catch it: {out:?}"
+        "`recover` must not catch it: {out:?}"
     );
 }
 
-/// TICKET-016 / W8-25 — the module-global closure crossing INTO a `spawn:` sees the module global
+/// TICKET-016 / W8-25 — the module-global closure crossing INTO a `spawn` sees the module global
 /// (M3.1: the run's one copy).
 #[test]
 fn ticket_016_closure_over_module_global_crossing_into_spawn() {
@@ -1824,7 +1824,7 @@ fn a_user_err_records_its_origin_and_an_unraised_value_none() {
     assert_eq!(run(src_struct), "true\nNone\n");
 }
 
-/// W8-22: a fault caught by `recover:` carries the ORIGIN of the fault, not the `recover:` site.
+/// W8-22: a fault caught by `recover` carries the ORIGIN of the fault, not the `recover` site.
 /// The uncaught form of this source faults at line 3 col 15 (`xs[9]`).
 #[test]
 fn caught_error_carries_the_fault_origin_span() {

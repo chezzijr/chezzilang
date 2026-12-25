@@ -9,7 +9,7 @@ use super::*;
 impl Checker {
     /// The element type produced by iterating `iter` in a `for` loop.
     /// The per-iteration bindings of a `for` loop: one name for the common form, or two
-    /// (`for k, v in m:`) to destructure a map's entries. A range/list/str binds a single value; a
+    /// (`for k, v in m`) to destructure a map's entries. A range/list/str binds a single value; a
     /// map binds its key (1 name) or key+value (2 names). Any other arity/iterand combination is an
     /// error (a dummy `Unknown` binding is returned per name so checking continues).
     /// The element type the `next` hook of declared type `ty` yields, or `None` when `ty` has no

@@ -1,6 +1,6 @@
 # T33 / coverage 9.2: a derive may emit whole members, not just a body.
 #
-# The macro returns a LIST of `std.meta.Member` values, built by an indented `@quote:` whose body
+# The macro returns a LIST of `std.meta.Member` values, built by an `@quote { … }` whose body
 # is `fn` declarations. `dump` is the protocol's marked member, so its own signature is spliced and
 # the protocol conformance check still runs; `dump_json` is an extra helper added to the type. A
 # hole inside a member body works exactly as it does in an expression quote.

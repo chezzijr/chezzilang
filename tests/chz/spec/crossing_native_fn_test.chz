@@ -1,6 +1,6 @@
 # NATIVE (`Obj::Native`) function values handed to another task. A native fn (`math.sqrt`) is pure
 # code (a fn pointer + name): Channel.send, Shared and a spawn fn-arg hand over the one fn value
-# (M3.2-M3.4), as a `spawn:` block capturing it does.
+# (M3.2-M3.4), as a `spawn` block capturing it does.
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 import std.math
 import Shared from std.concurrency
@@ -31,7 +31,7 @@ test fn native_crosses_spawn_arg() {
     assert out.get() == 4.0
 }
 
-# A native captured by a `spawn:` BLOCK: the task calls the same fn value.
+# A native captured by a `spawn` BLOCK: the task calls the same fn value.
 test fn native_crosses_spawn_block() {
     out := Shared(0.0)
     sq := math.sqrt

@@ -280,7 +280,7 @@ impl MnSched {
             deadlock_err: None,
             parent_scope: None,
         });
-        // Cross-nursery flat scheduler — a late `spawn:` into a non-outermost nursery registers a
+        // Cross-nursery flat scheduler — a late `spawn` into a non-outermost nursery registers a
         // fresh TRAILING scope on the fiber's own sched (`Vm::activate_fiber_owned_nursery`) AFTER
         // every prior scope finished, which may already have latched global `terminate` (`finish`'s
         // `all_scopes_done`). A newly-registered scope has unfinished work (`done=0 < total`), so

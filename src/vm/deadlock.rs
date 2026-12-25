@@ -23,9 +23,9 @@ pub(crate) enum Wait {
     Send,
     /// A `send()` on a rendezvous (`Channel[T](0)`) channel.
     RendezvousSend,
-    /// A `wait:` whose arms are all receives on empty channels.
+    /// A `wait` whose arms are all receives on empty channels.
     Select,
-    /// A `wait:` with a send arm, none of whose arms can proceed.
+    /// A `wait` with a send arm, none of whose arms can proceed.
     SelectSend,
     /// A `Shared` update guard.
     SharedGuard,
@@ -35,7 +35,7 @@ pub(crate) enum Wait {
     DaemonJoin,
     /// A socket op.
     Socket,
-    /// A task parked at the join of its `parallel:` block, sited at the `parallel` keyword.
+    /// A task parked at the join of its `parallel` block, sited at the `parallel` keyword.
     Nursery,
 }
 
@@ -65,7 +65,7 @@ impl Wait {
         }
     }
 
-    /// The `wait:` wait, by whether it has a send arm.
+    /// The `wait` wait, by whether it has a send arm.
     pub(crate) fn select(has_send: bool) -> Self {
         if has_send {
             Wait::SelectSend
@@ -88,11 +88,11 @@ impl Wait {
         let why = match self {
             Wait::Recv | Wait::Select => {
                 "no runnable task can send. (Make sure a task that sends to this channel is \
-                 spawned with `spawn:` and is still running.)"
+                 spawned with `spawn` and is still running.)"
             }
             Wait::Send | Wait::RendezvousSend | Wait::SelectSend => {
                 "no runnable task can receive. (Make sure a task that receives from this channel \
-                 is spawned with `spawn:` and is still running.)"
+                 is spawned with `spawn` and is still running.)"
             }
             Wait::SharedGuard | Wait::RwSharedGuard => {
                 "the task holding the guard is blocked and no runnable task can release it"

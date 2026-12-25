@@ -1,7 +1,7 @@
 # Bench: benches/chz/hof.chz with a nursery open, so TICKET-155's owner rung at
 # `Vm::guarded_checkpoint` actually ticks. In `hof.chz` `eager_scheds` is empty for the whole
 # run, the rung's gate is false, and neither the 1-in-1024 tick nor `MnSched::scope_fault`'s
-# sched lock ever runs. Here the owner runs the same map+filter+fold loop inside a `parallel:`
+# sched lock ever runs. Here the owner runs the same map+filter+fold loop inside a `parallel`
 # block, so each of the ~6M re-entries reaches the gate and one in 1024 takes the lock.
 # Prints 501000000, the same total as hof.chz.
 

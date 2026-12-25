@@ -5,7 +5,7 @@ use super::*;
 
 // ---- user-callable panic(msg) builtin ----
 
-/// `panic(msg)` beneath `recover:` materializes as `Err(e)` whose `.error()` == msg on the VM
+/// `panic(msg)` beneath `recover` materializes as `Err(e)` whose `.error()` == msg on the VM
 /// too — byte-identical against a literal golden.
 #[test]
 fn vm_panic_under_recover_yields_err_with_message() {
@@ -28,7 +28,7 @@ fn vm_panic_runs_defers_during_unwind() {
     assert_eq!(run(src), "cleanup ran\nrecovered: kaboom\n");
 }
 
-// ----- concurrency C4 (spawn / parallel: / Channel / Shared) -----
+// ----- concurrency C4 (spawn / parallel / Channel / Shared) -----
 
 /// Crossing identity: a `RwShared` mutated from a spawned task is observed by the parent — the
 /// handle crosses as a SHARED `Arc` core (not a deep-copy), so both reach the one box.
@@ -138,7 +138,7 @@ fn vm_wait_live_empty_no_else_top_level_deadlocks() {
     assert_deadlock(&e, &[("wait: on channels that are all empty", 3)]);
 }
 
-/// W7-2 anti-detector-weakening fence: a GENUINE all-parked nursery (a `wait:` on live, empty
+/// W7-2 anti-detector-weakening fence: a GENUINE all-parked nursery (a `wait` on live, empty
 /// channels with no possible waker) must still be reported promptly as a deadlock on M:N. The W7-2
 /// fix must deliver the missing wakeup, never blunt the detector.
 #[test]
@@ -148,7 +148,7 @@ fn vm_wait_real_deadlock_still_reported_parallel() {
         Ok(o) => panic!("expected a deadlock fault, got {o:?}"),
         Err(e) => e,
     };
-    // Go twin: fatal, all asleep; main at its join, the task at its `wait:`.
+    // Go twin: fatal, all asleep; main at its join, the task at its `wait`.
     assert_deadlock(
         &e,
         &[
@@ -206,7 +206,7 @@ fn vm_wait_single_arm_takes_ready_value() {
 fn vm_wait_lone_blocked_parallel_deadlocks() {
     let src = "fn consumer(a: Channel[int], b: Channel[int]) {\n    wait {\n        v := a.recv(): print(v)\n        w := b.recv(): print(w)\n    }\n}\nfn main() {\n    a := Channel[int]()\n    b := Channel[int]()\n    parallel {\n        spawn consumer(a, b)\n    }\n}\nmain()\n";
     let err = run_capture(src).expect_err("lone blocked wait under --parallel must deadlock");
-    // Go twin: fatal, all asleep; main at its join, the consumer at its `wait:`.
+    // Go twin: fatal, all asleep; main at its join, the consumer at its `wait`.
     assert_deadlock(
         &err,
         &[
@@ -355,7 +355,7 @@ fn vm_wait_in_loop_reparks_parallel() {
     assert_eq!(run_capture(src).expect("parallel repark loop"), "60\n");
 }
 
-/// A `spawn` in a `wait` arm inside `parallel:` is lexically in the block, so the block joins it
+/// A `spawn` in a `wait` arm inside `parallel` is lexically in the block, so the block joins it
 /// before the next line. Byte-identical against the golden.
 #[test]
 fn vm_wait_arm_spawn_joins_at_the_parallel_block() {
@@ -432,7 +432,7 @@ fn vm_for_over_channel_drains_then_exits() {
     assert_eq!(run(src), "6\n");
 }
 
-/// `--parallel`: a `for v in ch:` consumer that runs ahead of the producer PARKS on the empty
+/// `--parallel`: a `for v in ch` consumer that runs ahead of the producer PARKS on the empty
 /// channel; a sibling `close()` (no value sent) wakes it and the loop ends cleanly (0 iterations).
 #[test]
 fn parallel_close_wakes_parked_receiver() {
@@ -496,7 +496,7 @@ main()
 }
 
 /// `--parallel`: a consumer that loops `recv` past the producer's last value used to deadlock-fault;
-/// with `for v in ch:` + a producer `close()` it drains the buffered values and exits cleanly.
+/// with `for v in ch` + a producer `close()` it drains the buffered values and exits cleanly.
 #[test]
 fn parallel_consumer_loop_terminates_on_close() {
     let src = "\
@@ -674,7 +674,7 @@ fn executor_submit_shares_captures_by_handle() {
     );
 }
 
-/// B3.3-threads: a nested `parallel:` runs on the same bounded pool without exploding the thread
+/// B3.3-threads: a nested `parallel` runs on the same bounded pool without exploding the thread
 /// count (each join level adds only its own participating thread). Two outer tasks each spawn two
 /// inner tasks, all bumping one `Shared` → `4`, deterministic.
 #[test]
@@ -749,12 +749,12 @@ fn parallel_pool_task_fault_propagates() {
     );
 }
 
-/// gap #2: a plain `return` inside a `parallel:` body jumps past `JoinNursery`, so the nursery is
-/// never popped at the dedent. It must truncate `self.nurseries` back to the frame's entry
+/// gap #2: a plain `return` inside a `parallel` body jumps past `JoinNursery`, so the nursery is
+/// never popped at the `}`. It must truncate `self.nurseries` back to the frame's entry
 /// depth (via `do_return`/`drain_escaped_nursery`), or the stale nursery leaks. TASK B: the escape
 /// now also CANCELS-AND-REPORTS the unstarted
 /// `noop()` — one report line precedes the early-return value. White-box residual-depth check.
-/// A subsequent `parallel:` runs on a clean stack (its empty join is silent).
+/// A subsequent `parallel` runs on a clean stack (its empty join is silent).
 #[test]
 fn parallel_return_escape_leaves_clean_nursery_stack() {
     let src = "fn noop() {\n    0\n}\n\
@@ -762,9 +762,9 @@ fn parallel_return_escape_leaves_clean_nursery_stack() {
                    fn main() {\n    print(worker())\n    parallel {\n        spawn noop()\n    }\n}\nmain()\n";
     let (vm_out, nursery_depth) = run_capture_nursery_len(src);
     let vm_out = vm_out.expect("vm run");
-    // `worker`'s parallel: escapes via `return` with one pending task → cancel+report, then `5`.
-    // `main`'s trailing parallel: dedents normally to its join (NOT an escape), so it runs `noop()`
-    // silently — no report, proving a later parallel: still works on the reclaimed stack.
+    // `worker`'s parallel escapes via `return` with one pending task → cancel+report, then `5`.
+    // `main`'s trailing parallel block falls through to its join (NOT an escape), so it runs `noop()`
+    // silently — no report, proving a later parallel still works on the reclaimed stack.
     assert_eq!(
         vm_out, "5\n",
         "early return wins; the escaped nursery is reclaimed silently"
@@ -775,8 +775,8 @@ fn parallel_return_escape_leaves_clean_nursery_stack() {
     );
 }
 
-/// gap #2, second escape form: an uncaught `?` that propagates out of the frame (no `recover:`
-/// between the `parallel:` and the program top) must also reclaim the skipped nursery via
+/// gap #2, second escape form: an uncaught `?` that propagates out of the frame (no `recover`
+/// between the `parallel` and the program top) must also reclaim the skipped nursery via
 /// `do_return`. The whole program faults, but the run-so-far must leave no leaked nursery. TASK B:
 /// the unstarted `noop()` is cancelled-and-reported — the report is silent (§2c1).
 #[test]
@@ -798,13 +798,13 @@ fn parallel_try_escape_leaves_clean_nursery_stack() {
     assert_eq!(vm_so_far, "", "VM: nothing on stdout before the fault");
 }
 
-/// gap #2, boundary: a `?` inside a `parallel:` that IS caught by a same-frame `recover:` must
+/// gap #2, boundary: a `?` inside a `parallel` that IS caught by a same-frame `recover` must
 /// stay on the **existing** handler-catch reclaim (`Handler::nursery_len`), NOT the new
 /// `do_return` truncate — the two paths are mutually exclusive in `do_try` (recover-scoped `?`
 /// jumps to the handler and never calls `do_return`). TASK B: that recover-catch reclaim site now
 /// routes through `drain_escaped_nursery`, so a recover-caught `?` cancels the pending
 /// `noop()` IDENTICALLY to an uncaught `?`, silently (§2c1). Asserts the two
-/// reclaim paths don't fight: the recovered program continues, a later `parallel:` runs, stack clean.
+/// reclaim paths don't fight: the recovered program continues, a later `parallel` runs, stack clean.
 #[test]
 fn parallel_try_caught_by_recover_leaves_clean_nursery_stack() {
     let src = "fn noop() {\n    0\n}\n\
@@ -813,7 +813,7 @@ fn parallel_try_caught_by_recover_leaves_clean_nursery_stack() {
     let (vm_out, nursery_depth) = run_capture_nursery_len(src);
     let vm_out = vm_out.expect("the ? is caught by recover, so the program completes");
     // The recover-caught `?` cancels its one pending task and reports, THEN the recover continues.
-    // `main`'s trailing parallel: joins normally (not an escape) → silent.
+    // `main`'s trailing parallel joins normally (not an escape) → silent.
     assert_eq!(
         vm_out, "recovered\n",
         "recover swallows the fault; the cancel is silent"
@@ -824,7 +824,7 @@ fn parallel_try_caught_by_recover_leaves_clean_nursery_stack() {
     );
 }
 
-/// gap #2, ordering boundary: a recover-scoped `?` escaping a `parallel:` whose BODY has a
+/// gap #2, ordering boundary: a recover-scoped `?` escaping a `parallel` whose BODY has a
 /// `defer` must run that defer BEFORE the recover
 /// continues — `exec_parallel` reports only after the body's
 /// `exec_scoped_block` has drained its defers. Regression for the do_try report-before-body-defer

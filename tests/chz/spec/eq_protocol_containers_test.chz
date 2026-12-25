@@ -398,7 +398,7 @@ test fn a_satisfied_conditional_eq_dispatches_from_set_and_map_on_a_collision() 
 # re-entry started a FRESH depth-0 structural walk, so neither guard could fire: call depth stayed
 # far below its 10 000 cap while the PRODUCT of hook-nesting depth x per-hook walk depth grew
 # unbounded, and the process died by host stack overflow — rc=134, core dumped, uncatchable by
-# `recover:`. CPython gives a catchable `RecursionError` for the same shape, and Python is the
+# `recover`. CPython gives a catchable `RecursionError` for the same shape, and Python is the
 # owning ancestor for protocol semantics: ONE recursion budget across nested re-entries.
 #
 # Depth is deliberately 200, not the 5 000 the bug was first measured at. Both measured on the

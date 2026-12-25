@@ -1,4 +1,4 @@
-//! TICKET-260 (owner rule U8): a block expression (a multi-line `match`, a `recover:` block) is legal
+//! TICKET-260 (owner rule U8): a block expression (a multi-line `match`, a `recover` block) is legal
 //! where a whole value starts and nowhere else; the one-line forms (the inline `recover: expr`, the
 //! one-line `if … else`, a lambda) are ordinary expressions legal in every expression position.
 //!

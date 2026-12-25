@@ -50,7 +50,7 @@ test fn a_top_level_fn_is_read_through_its_slot() {
 }
 
 test fn block_scope_redeclare_does_not_touch_the_global() {
-    # A top-level `if:` body is scope > 1, so `gb := "s"` inside it is a fresh LOCAL shadow; it may
+    # A top-level `if` body is scope > 1, so `gb := "s"` inside it is a fresh LOCAL shadow; it may
     # change type and it leaves the module slot alone.
     assert gb == 1, "global is {gb}"
     assert gbseen() == 1, "closure saw {gbseen()}"
