@@ -17,8 +17,9 @@ cargo run --release --bin chezzi -- run benches/run.chz --jit  # plus the JIT-on
 
 `benches/run.chz` needs `hyperfine` and `python3` on `PATH`. It runs `hyperfine --warmup 2 -N` per pair,
 writes `benches/last-<name>.md` (gitignored), and covers `fib`, `str`, `primes`, `loop`, `list`, `struct`,
-`poly_method`, `map`, `map_str`, `unique`, `empty`. The default release binary includes the JIT (since
-2026-12-08), so a plain run measures compiled code on the six eligible benches (`fib`, `loop`, `primes`, `struct`, `list`, `str`); `--jit` times it against `CHEZZI_JIT=0`.
+`poly_method`, `map`, `map_str`, `unique`, `for_range`, `float`, `str_scan`, `toplevel`, `mixed_ops`,
+`empty`. The default release binary includes the JIT (since 2026-12-08); `--jit` also times each bench
+against `CHEZZI_JIT=0`.
 
 The other files in `benches/chz/` have no CPython twin: `./target/release/chezzi run benches/chz/closure.chz`.
 
@@ -107,6 +108,8 @@ The last sweep with a CPython column ran on 2026-12-08 (default build, JIT on; C
 | `empty` | 8.7 | 16.7 | 1.92× faster |
 
 Compare ratios, not absolutes, across records (machine and load); the 2026-08-14 numbers are in git.
+
+`for_range`, `float`, `str_scan`, `toplevel`, `mixed_ops` and the JIT's compile threshold: [`benchmarks-jit.md`](benchmarks-jit.md).
 
 ### Startup of `chezzi run`
 

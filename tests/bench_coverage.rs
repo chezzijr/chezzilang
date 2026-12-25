@@ -51,3 +51,33 @@ fn a_string_keyed_map_bench_exists_alongside_the_int_keyed_one() {
         );
     }
 }
+
+/// The stems of `dir`'s `ext` files.
+fn stems(dir: &str, ext: &str) -> std::collections::BTreeSet<String> {
+    fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("read_dir {dir}: {e}"))
+        .filter_map(|e| {
+            let name = e.expect("dir entry").file_name();
+            Some(name.to_str()?.strip_suffix(ext)?.to_string())
+        })
+        .collect()
+}
+
+/// The shapes everyday code uses each have a bench with a CPython twin, and the driver runs every
+/// such pair: a shape no bench covers can stay interpreted, or slow, and nobody sees it.
+#[test]
+fn the_everyday_shapes_have_a_python_paired_bench() {
+    let chz = stems("benches/chz", ".chz");
+    let py = stems("benches/py", ".py");
+    for name in ["for_range", "float", "str_scan", "toplevel", "mixed_ops"] {
+        assert!(chz.contains(name), "benches/chz/{name}.chz is missing");
+        assert!(py.contains(name), "benches/py/{name}.py is missing");
+    }
+    let driver = fs::read_to_string("benches/run.chz").expect("read benches/run.chz");
+    for name in chz.intersection(&py) {
+        assert!(
+            driver.contains(&format!("\"{name}\"")),
+            "benches/run.chz does not run the pair \"{name}\""
+        );
+    }
+}

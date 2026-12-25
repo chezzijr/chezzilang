@@ -8,7 +8,7 @@ roadmap **M19**) is moving the numbers. The baseline lives in **[`docs/contribut
 
 ```
 benches/
-  chz/   one .chz per bench   # fib str primes loop list empty
+  chz/   one .chz per bench   # fib str primes loop list empty …
   py/    one .py  per bench   # same workload, identical stdout
   run.chz                     # the driver — written in Chezzi, shells out to hyperfine
   sched/ two concurrency shapes, hand-timed, no CPython twin
@@ -27,6 +27,11 @@ before its timing means anything.
 | `list`  | push + sum, 2M elements           | `1999999000000` |
 | `map`   | int-keyed map, 200k insert + 1M lookup | `199999000000` |
 | `map_str` | string-keyed map, 1M get-then-increment | `1000000` |
+| `for_range` | sieve below 2M with `for i in a..b` | `148933` |
+| `float` | float add and multiply, 3M steps | `true` |
+| `str_scan` | `for c in s`, 2.6M characters   | `240000` |
+| `toplevel` | loop over globals at module top level, 5M steps | `14999995` |
+| `mixed_ops` | `and`, `not`, `&`, `-x`, item and field `+=`, tuple, closure, method | `375003999963` |
 | `empty` | startup — empty program           | (no output) |
 
 > `primes` here is the **sequential** single-task variant. The spawned/parallel version

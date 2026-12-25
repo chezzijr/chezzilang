@@ -52,7 +52,7 @@ fn main() {
         }
     }
 
-    benches := ["fib", "str", "primes", "loop", "list", "struct", "poly_method", "map", "map_str", "unique", "empty"]
+    benches := ["fib", "str", "primes", "loop", "list", "struct", "poly_method", "map", "map_str", "unique", "for_range", "float", "str_scan", "toplevel", "mixed_ops", "empty"]
     for name in benches {
         print("=== {name} ===")
         bench(name)
@@ -67,8 +67,7 @@ fn main() {
                 return
             }
         }
-        # Only the protos the JIT compiles today: `loop`, `fib`, `primes`.
-        for name in ["fib", "primes", "loop"] {
+        for name in benches {
             print("=== {name} (JIT vs interpreter) ===")
             bench_jit(name)
         }

@@ -1,0 +1,28 @@
+# Bench: `for i in a..b` over a list. A sieve of primes below 2M, whose fill and count loops are
+# counting loops. Prints 148933.
+
+fn main() {
+    n := 2000000
+    xs: List[bool] = []
+    for _ in 0..n {
+        xs.push(true)
+    }
+    i := 2
+    while i * i < n {
+        if xs[i] {
+            for k in i..(n - 1) / i + 1 {
+                xs[k * i] = false
+            }
+        }
+        i += 1
+    }
+    count := 0
+    for k in 2..n {
+        if xs[k] {
+            count += 1
+        }
+    }
+    print(count)
+}
+
+main()
