@@ -48,6 +48,9 @@ struct Point {
   error (in the inline examples of this reference a `;` stands for a line end). After a `:` stands exactly one expression, which is the value: `fn dbl(n: int) -> int: n * 2`,
   `if c: print(1)`, `1: "one"`. A statement needs a block: `if c: return 1` is ``a statement needs a
   block: write `{ … }`; a `:` takes one expression, the value``. `{}` is an empty body.
+- **A `{` after a body's `:` is a map or a set, so `if c: {` with statements below it is an error**:
+  ``remove the ':' before the '{'``. A set there starts on the line of its `{` (`fn f() -> Set[int]: {1, 2}`)
+  or stands in parentheses. A map may start on the next line.
 - **A `{` opens a block or a map/set.** After what can end a value or a type (a name, a literal, a
   closing bracket, a postfix `?`/`!`), after `..`, and after `else`, `recover`, `spawn`, `defer`,
   `parallel` and `wait` it opens a block. Everywhere else (after an operator, `:`, `:=`, `return`, `in`,

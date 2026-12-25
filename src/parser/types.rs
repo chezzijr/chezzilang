@@ -1,6 +1,7 @@
 //! Parser: blocks and layout, types and type postfixes.
 //! Split out of `src/parser/mod.rs`. `super::*` is the parent module.
 
+use super::pattern::is_compound_assign;
 use super::*;
 use crate::lexer::{Span, Token};
 
@@ -52,15 +53,8 @@ impl Parser {
 
     /// The expression after a body's `:`, whose `:` has just been consumed.
     pub(super) fn parse_colon_value(&mut self, site: ValueSite) -> PResult<Expr> {
+        self.reject_block_after_colon()?;
         let first = &self.toks[self.pos];
-        if first.kind == Token::Newline
-            || (first.indent.is_some() && Self::starts_statement(&first.kind, self.peek_at(1)))
-        {
-            return Err(ParseError {
-                message: COLON_BLOCK.to_string(),
-                span: self.toks[self.pos - 1].span,
-            });
-        }
         let needs_block = |span| ParseError {
             message: COLON_STATEMENT.to_string(),
             span,
@@ -76,6 +70,59 @@ impl Parser {
             return Err(needs_block(span));
         }
         Ok(value)
+    }
+
+    /// A block where the `:` just consumed takes one expression: the indented body of older Chezzi, or
+    /// a `{ … }` of statements. The error is at the `:`.
+    pub(super) fn reject_block_after_colon(&self) -> PResult<()> {
+        let first = &self.toks[self.pos];
+        let message = if first.kind == Token::Newline
+            || (first.indent.is_some() && Self::starts_statement(&first.kind, self.peek_at(1)))
+        {
+            COLON_BLOCK
+        } else if self.braces_hold_statements() {
+            COLON_AND_BRACE
+        } else {
+            return Ok(());
+        };
+        Err(ParseError {
+            message: message.to_string(),
+            span: self.toks[self.pos - 1].span,
+        })
+    }
+
+    /// Does the literal `{` at the cursor, right after a body's `:`, hold statements? It does when its
+    /// first line starts or assigns as a statement does, and also when that line stands below the `{`
+    /// and is no `key: value`: so a set after a `:` starts on the line of its `{`.
+    fn braces_hold_statements(&self) -> bool {
+        let first = self.peek_at(1);
+        if !self.check(&Token::LBrace) || matches!(first, Token::RBrace | Token::Eof) {
+            return false;
+        }
+        let body = &self.toks[self.pos + 1..];
+        let below = body[0].span.line > self.cur_span().line;
+        if Self::starts_statement(first, self.peek_at(2))
+            || (below && matches!(first, Token::If | Token::Match))
+        {
+            return true;
+        }
+        let mut depth = 0usize;
+        let mut pair = false;
+        for (i, tok) in body.iter().enumerate() {
+            if depth == 0 && i > 0 && tok.indent.is_some() {
+                break;
+            }
+            match tok.kind.lexeme() {
+                Some("(" | "[" | "{") => depth += 1,
+                Some(")" | "]" | "}") if depth == 0 => break,
+                Some(")" | "]" | "}") => depth -= 1,
+                Some(":") if depth == 0 => pair = true,
+                Some(":=" | "=") if depth == 0 => return true,
+                Some(_) if depth == 0 && is_compound_assign(&tok.kind) => return true,
+                Some(_) | None => {}
+            }
+        }
+        below && !pair
     }
 
     /// Consume the `{` of a block.

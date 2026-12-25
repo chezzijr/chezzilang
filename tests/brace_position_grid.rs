@@ -919,6 +919,95 @@ fn an_unclosed_bracket_is_named_when_code_follows_it() {
     check("unclosed", rows);
 }
 
+/// `if c: {` mixes the two body forms. After a `:` a `{` is a map or a set, so a body of statements
+/// there is an error at the `:`; a map, an empty literal and a set on the `:` line stay values.
+#[test]
+fn a_colon_before_a_block_is_the_error() {
+    const EXTRA: &str = "remove the ':' before the '{'";
+    let mut rows = Vec::new();
+    for (owner, head, tail) in [
+        ("fn", "fn f(): ", ""),
+        ("fn with a type", "fn f() -> int: ", ""),
+        ("test fn", "test fn t(): ", ""),
+        ("if", "if true: ", ""),
+        ("for", "for i in 0..2: ", ""),
+        ("while", "while true: ", ""),
+        ("closure", "f := fn(): ", ""),
+        ("else", "if true {\n} else: ", ""),
+        ("elif", "if true {\n} elif false: ", ""),
+        ("spawn", "spawn: ", ""),
+        ("defer", "defer: ", ""),
+        ("parallel", "parallel: ", ""),
+        ("recover", "r := recover: ", ""),
+        ("match arm", "match 1 {\n    _: ", "\n}"),
+        ("else guard", "x := g() else: ", ""),
+    ] {
+        let line = 1 + head.matches('\n').count();
+        for (body, src) in [
+            ("a call", "{\n    print(1)\n}"),
+            ("a set", "{\n    1, 2\n}"),
+            ("a comment first", "{ # why\n    # more\n    print(1)\n}"),
+            ("a let", "{\n    y := 2\n    print(y)\n}"),
+            ("a typed let", "{\n    y: int = 2\n    print(y)\n}"),
+            ("an assignment", "{\n    y = 2\n}"),
+            ("a nested if", "{\n    if true { print(1) }\n}"),
+            (
+                "a call, then a one-line if",
+                "{\n    print(1)\n    if true: print(2)\n}",
+            ),
+            ("return on the line", "{ return 1 }"),
+            ("a let on the line", "{ y := 2 }"),
+        ] {
+            rows.push(err(
+                &format!("{owner}, {body}"),
+                &format!("{head}{src}{tail}\n"),
+                EXTRA,
+                line,
+            ));
+        }
+    }
+    for (name, value, want) in [
+        ("empty", "{}", "{}"),
+        ("empty on two lines", "{\n}", "{}"),
+        (
+            "map",
+            "{\n    \"a\": 1,\n    \"b\": 2,\n}",
+            "{'a': 1, 'b': 2}",
+        ),
+        ("map on the line", "{\"a\": 1}", "{'a': 1}"),
+        ("map with a call as key", "{\n    chr(97): 1\n}", "{'a': 1}"),
+        (
+            "map comprehension",
+            "{\n    chr(97 + i): i for i in 0..1\n}",
+            "{'a': 0}",
+        ),
+    ] {
+        rows.push(out(
+            name,
+            &format!("fn f() -> Map[str, int]: {value}\nprint(f())\n"),
+            &format!("{want}\n"),
+        ));
+    }
+    for (name, value, want) in [
+        ("set on the line", "{1, 2}", "{1, 2}"),
+        ("set that starts on the line", "{1,\n    2}", "{1, 2}"),
+        ("set in parentheses", "({\n    1, 2\n})", "{1, 2}"),
+    ] {
+        rows.push(out(
+            name,
+            &format!("fn f() -> Set[int]: {value}\nprint(f())\n"),
+            &format!("{want}\n"),
+        ));
+    }
+    rows.push(err(
+        "a mistake in a map stays its own error",
+        "fn f() -> Map[str, int]: {\n    \"a\": 1\n    \"b\": 2\n}\n",
+        "expected '}'",
+        3,
+    ));
+    check("extra_colon", rows);
+}
+
 #[test]
 fn broken_and_old_forms_say_what_to_write() {
     const OLD: &str = "a block is written `{ … }`";

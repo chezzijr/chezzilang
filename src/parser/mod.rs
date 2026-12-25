@@ -177,6 +177,8 @@ const IF_VALUE_BLOCK: &str = "an `if` that gives a value takes one expression in
 const ELIF_LINE: &str = "a `:` body of an `elif` ends its line; write the next `elif` or `else` on its own line, or use blocks: `elif c { … } else { … }`";
 /// A `:` at the end of a line, where older Chezzi opened a block.
 const COLON_BLOCK: &str = "a block is written `{ … }`, not `:` and an indented body";
+/// A `:` and a `{` with statements in it, the two body forms at once.
+const COLON_AND_BRACE: &str = "remove the ':' before the '{': a block is written `if c { … }`; after a ':' a `{ … }` is a set or a map";
 const COLON_STATEMENT: &str =
     "a statement needs a block: write `{ … }`; a `:` takes one expression, the value";
 const VALUE_ARM_BLOCK: &str = "a value `match` arm takes `:` and one expression, not a block; move the statements into a function";
