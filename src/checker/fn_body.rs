@@ -302,6 +302,17 @@ impl Checker {
         }
     }
 
+    /// Is `e` a builtin method call whose plain answer must be read (`xs.set(9, 0)`)? The name decides
+    /// first: a probe checks the receiver again, and a probe per call is exponential in nested closures.
+    fn drops_native_answer(&mut self, e: &Expr) -> bool {
+        let Some((obj, method)) = fn_writes::method_call_parts(e) else {
+            return false;
+        };
+        let kinds = crate::native::must_use_native_kinds(method);
+        !kinds.is_empty()
+            && BuiltinType::of(&self.probe_ty(obj)).is_some_and(|b| kinds.contains(&b.name()))
+    }
+
     /// An expression whose value is discarded (an expression statement). The one place that
     /// decides it: the carrier and lost-write warnings fire here, and a one-line `if`/`else`
     /// statement checks each branch here instead of joining the branch types.
@@ -349,7 +360,7 @@ impl Checker {
             }
         }
         // `Unknown` lands here too: an already-reported expression must not cascade.
-        if !self.is_must_use(&t) {
+        if !self.is_must_use(&t) && !self.drops_native_answer(e) {
             return;
         }
         // Name the callee when there is one, so the warning points at the culprit rather

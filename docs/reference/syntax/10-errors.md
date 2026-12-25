@@ -235,6 +235,7 @@ method call (`xs.pop()`) shows `r := …`.
 - **`defer` is excluded on purpose:** `defer f.close()` is Go's unchecked idiom. Wrap it in a function
   if you want the error. `spawn g()` is excluded too (a task's return value is discarded). The block
   forms `defer` / `spawn` warn.
+- `xs.set(i, v)` on a `List` or a `bytearray` warns too: its `false` is the only sign that nothing was stored.
 - **A carrier passed through a type parameter is not seen** (as in Rust):
 
 ```chezzi

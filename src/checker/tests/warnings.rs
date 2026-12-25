@@ -109,6 +109,18 @@ fn check_graph_diags_keeps_warnings_out_of_the_result() {
     assert!(warns[0].message.contains("is discarded"), "got: {warns:?}");
 }
 
+/// A discarded method call infers its receiver once: 20 nested closure chains check at once. A second
+/// inference per call doubles the work at each level, so this test would take minutes.
+#[test]
+fn a_discarded_method_call_does_not_infer_its_receiver_again() {
+    let depth = 20;
+    let open = "b.on(fn() {\n".repeat(depth);
+    let close = "}).end()\n".repeat(depth);
+    entry_ok(&format!(
+        "struct B {{\n    n: int\n    fn on(self, f: fn() -> None) -> B {{\n        f()\n        return self\n    }}\n    fn end(self) {{\n        print(self.n)\n    }}\n}}\nb := B(1)\n{open}print(1)\n{close}"
+    ));
+}
+
 // ===== W8-2 — the discarded-`Result`/`Option` warning (`sig.rs`, the `StmtKind::Expr` arm) =====
 
 /// A `Result`/`Option` dropped on the floor **where it is genuinely lost** — inside a non-top-level
@@ -166,6 +178,23 @@ fn discarded_carrier_warns() {
         "fn f() {\n    xs := [1, 2]\n    xs.pop()\n}\nf()\n",
         "the `int?` value returned by 'pop' is discarded",
     );
+    // `false` is the only sign that `set` stored nothing. A set's `insert` gives a `bool` too, but the
+    // value is in the set either way; `_ :=` and a use of the answer are the escapes.
+    for src in [
+        "xs := [1]\nxs.set(9, 0)\n",
+        "ba := bytearray.zeroed(1)\nba.set(9, 0)\n",
+    ] {
+        warns(src, "the `bool` value returned by 'set' is discarded");
+    }
+    for src in [
+        "xs := [1]\n_ := xs.set(9, 0)\n",
+        "xs := [1]\nif xs.set(0, 2) {\n    print(xs)\n}\n",
+        "s := {1}\ns.insert(2)\ns.remove(2)\n",
+        "struct Box {\n    n: int\n    fn set(self, i: int, v: int) -> bool {\n        return i == v\n    }\n}\nBox(1).set(1, 2)\n",
+        "import Shared from std.concurrency\ns := Shared(1)\ns.set(2)\n",
+    ] {
+        entry_no_warn(src);
+    }
     // Not a call, so there is no callee to name — the message falls back to the position.
     warns(
         &format!("{o}fn f() {{\n    x := o()\n    x\n}}\nf()\n"),
