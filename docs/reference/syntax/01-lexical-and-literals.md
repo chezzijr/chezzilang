@@ -164,6 +164,7 @@ any iterable of `int`: a `bytes`, a `bytearray`, a `List[int]`, a `Range`; each 
 - `ba[i]` → `int` 0–255. `ba[i] = x` mutates in place; the value must be 0–255 and the index in range,
   else a recoverable panic. `ba[a..b]` → a NEW `bytearray` (copy, byte offsets).
 - `for x in ba` yields `int`. Methods: `ba.len()`, `.push(int)`, `.pop() -> int?`,
+  `.get(i) -> int?`, `.set(i, x) -> bool` (`None` / `false` where the index forms panic),
   `.extend(bytes | bytearray | List[int])`.
 - `==`/`!=` are structural; `b"a" == bytearray.from_iter([97])` is content-equal (as in Python).
 - `bytearray` is NOT `Hashable` (mutable, like `list`/`set`/`map`).

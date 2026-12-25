@@ -1,0 +1,170 @@
+# tests/chz/spec/safe_ops_test.chz — the safe form of a core operation agrees with the panicking form.
+#
+# Each cell runs the panicking form inside `recover`: the safe form gives `None` (or `false`) exactly
+# when the panicking form panics, and otherwise both give the same value. So the panicking form is the
+# oracle, and a second rule for a bound or an overflow turns a cell red.
+#
+# Axes: {List, str, bytes, bytearray} x length {0, 1, 3} x index {first, last, -1, -len, len, -len-1,
+# MIN, MAX} x {get, set, try_remove}; every int operation x {MIN, -1, 0, 1, 2, 63, 64, MAX} pairs;
+# codepoints at each edge of the valid range; strings of 0, 1 and 2 characters.
+
+fn min_int() -> int {
+    return -9223372036854775807 - 1
+}
+
+fn max_int() -> int {
+    return 9223372036854775807
+}
+
+fn indexes(n: int) -> List[int] {
+    return [0, n - 1, -1, -n, n, -n - 1, min_int(), max_int()]
+}
+
+# The value of a panicking form, or `None` when it panics.
+fn kept[T](r: T!) -> T? {
+    return match r {
+        ?v: ?v
+        !_: None
+    }
+}
+
+test fn get_agrees_with_index() {
+    for xs in [List[int](), [10], [10, 20, 30]] {
+        for i in indexes(xs.len()) {
+            assert xs.get(i) == kept(recover: xs[i]), "List {xs} {i}"
+        }
+    }
+    for s in ["", "a", "abc", "é", "aé漢"] {
+        for i in indexes(s.len()) {
+            assert s.get(i) == kept(recover: s[i]), "str {s} {i}"
+        }
+    }
+    for b in [b"", b"a", b"a\x00\xff"] {
+        for i in indexes(b.len()) {
+            assert b.get(i) == kept(recover: b[i]), "bytes {b} {i}"
+            ba := bytearray.from_iter(b)
+            assert ba.get(i) == kept(recover: ba[i]), "bytearray {b} {i}"
+        }
+    }
+}
+
+test fn get_values() {
+    assert [1, 2].get(5) == None
+    assert [1, 2].get(1) == ?2
+    assert [1, 2].get(-1) == ?2
+    assert "aé".get(1) == ?"é"
+    assert b"ab".get(-2) == ?97
+    # an element that is itself absent is a present `None`, not a miss
+    holes: List[int?] = [None]
+    assert holes.get(0) == ?None
+    assert holes.get(1) == None
+}
+
+fn put(xs: List[int], i: int) -> int {
+    xs[i] = 7
+    return 0
+}
+
+fn put_byte(ba: bytearray, i: int, v: int) -> int {
+    ba[i] = v
+    return 0
+}
+
+test fn set_agrees_with_index_assignment() {
+    for start in [List[int](), [10], [10, 20, 30]] {
+        for i in indexes(start.len()) {
+            safe := start.copy()
+            hard := start.copy()
+            assert safe.set(i, 7) == (kept(recover: put(hard, i)) != None), "List {start} {i}"
+            assert safe == hard, "List {start} {i}"
+        }
+    }
+    for start in [b"", b"a", b"abc"] {
+        for i in indexes(start.len()) {
+            for v in [min_int(), -1, 0, 255, 256, max_int()] {
+                safe := bytearray.from_iter(start)
+                hard := bytearray.from_iter(start)
+                assert safe.set(i, v) == (kept(recover: put_byte(hard, i, v)) != None), "bytearray {start} {i} {v}"
+                assert safe == hard, "bytearray {start} {i} {v}"
+            }
+        }
+    }
+}
+
+test fn try_remove_agrees_with_remove() {
+    for start in [List[int](), [10], [10, 20, 30]] {
+        for i in indexes(start.len()) {
+            safe := start.copy()
+            hard := start.copy()
+            assert safe.try_remove(i) == kept(recover: hard.remove(i)), "{start} {i}"
+            assert safe == hard, "{start} {i}"
+        }
+    }
+}
+
+test fn checked_ops_agree_with_operators() {
+    edges := [min_int(), min_int() + 1, -64, -1, 0, 1, 2, 63, 64, max_int()]
+    for a in edges {
+        assert a.checked_neg() == kept(recover: -a), "-{a}"
+        for b in edges {
+            assert a.checked_add(b) == kept(recover: a + b), "{a} + {b}"
+            assert a.checked_sub(b) == kept(recover: a - b), "{a} - {b}"
+            assert a.checked_mul(b) == kept(recover: a * b), "{a} * {b}"
+            assert a.checked_div(b) == kept(recover: a / b), "{a} / {b}"
+            assert a.checked_rem(b) == kept(recover: a % b), "{a} % {b}"
+            assert a.checked_shl(b) == kept(recover: a << b), "{a} << {b}"
+            assert a.checked_shr(b) == kept(recover: a >> b), "{a} >> {b}"
+        }
+    }
+}
+
+test fn checked_values() {
+    assert 9223372036854775807.checked_add(1) == None
+    assert 1.checked_div(0) == None
+    assert 1.checked_shl(64) == None
+    assert 2.checked_mul(3) == ?6
+    assert min_int().checked_rem(-1) == ?0
+    assert min_int().checked_neg() == None
+}
+
+test fn to_chr_agrees_with_chr() {
+    for n in [min_int(), -1, 0, 97, 233, 0xd7ff, 0xd800, 0xdfff, 0xe000, 0x10ffff, 0x110000, 4294967296, 4294967393, max_int()] {
+        assert n.to_chr() == kept(recover: chr(n)), "{n}"
+    }
+    assert 233.to_chr() == ?"é"
+    assert (-1).to_chr() == None
+}
+
+test fn to_ord_agrees_with_ord() {
+    for s in ["", "a", "é", "漢", "ab", "éa"] {
+        assert s.to_ord() == kept(recover: ord(s)), "{s}"
+    }
+    assert "é".to_ord() == ?233
+    assert "ab".to_ord() == None
+}
+
+# The new methods in a hot loop, where the caller is compiled by the JIT.
+test fn hot_loop() {
+    xs := [0, 0, 0]
+    hits := 0
+    misses := 0
+    for i in 0..20000 {
+        if xs.set(i % 4, i) {
+            hits += 1
+        }
+        if xs.get(i % 4) == None {
+            misses += 1
+        }
+    }
+    assert hits == 15000
+    assert misses == 5000
+    assert xs == [19996, 19997, 19998]
+}
+
+# `get` gives the element itself, not a copy.
+test fn get_shares_the_element() {
+    xs := [[1], [2]]
+    first := xs.get(0) else { panic("missing") }
+    first.push(9)
+    assert xs == [[1, 9], [2]]
+}

@@ -131,6 +131,8 @@ const T254_CALLS: &[(&str, &str, &str)] = &[
     ("List", "extend", "extend([$])"),
     ("List", "insert", "insert(0, $)"),
     ("List", "remove", "remove(0)"),
+    ("List", "set", "set(0, $)"),
+    ("List", "try_remove", "try_remove(0)"),
     ("Map", "remove", "remove(\"a\")"),
     ("Map", "update", "update({\"z\": $})"),
     ("Map", "insert", "insert(\"z\", $)"),
@@ -140,6 +142,7 @@ const T254_CALLS: &[(&str, &str, &str)] = &[
     ("bytearray", "pop", "pop()"),
     ("bytearray", "extend", "extend(b\"c\")"),
     ("bytearray", "reverse", "reverse()"),
+    ("bytearray", "set", "set(0, $)"),
 ];
 
 /// The call templates of every method of `kind` that `is_mutating_native_kind` flags, read from the

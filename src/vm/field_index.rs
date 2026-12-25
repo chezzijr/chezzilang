@@ -1,8 +1,66 @@
 //! VM: field and index reads and writes, slices, match arms.
 //! Split out of `src/vm/stmt.rs`. `super::*` is the parent module.
 
+use super::chzstr::ChzStr;
+use super::rvec::RVec;
 use super::*;
 use crate::base::hooks::Hook;
+use crate::slice::norm_index;
+
+// One element of a sequence by the `xs[i]` rule. `[]` and the safe methods (`get`, `set`) both call
+// these. `Err` holds the length the index missed. One snapshot answers the bound and the access:
+// another thread can shrink the buffer between two reads (M3.0a).
+
+#[inline]
+pub(super) fn list_at(items: &RVec<Value>, i: i64) -> Result<Value, usize> {
+    let s = items.view();
+    norm_index(i, s.len()).map(|i| s.get(i)).ok_or(s.len())
+}
+
+#[inline]
+pub(super) fn list_put(items: &RVec<Value>, i: i64, v: Value) -> Result<(), usize> {
+    let s = items.view();
+    norm_index(i, s.len()).map(|i| s.set(i, v)).ok_or(s.len())
+}
+
+#[inline]
+pub(super) fn byte_at(b: &[u8], i: i64) -> Result<i64, usize> {
+    norm_index(i, b.len()).map(|i| b[i] as i64).ok_or(b.len())
+}
+
+#[inline]
+pub(super) fn bytearray_at(b: &RVec<u8>, i: i64) -> Result<i64, usize> {
+    let s = b.view();
+    norm_index(i, s.len())
+        .map(|i| s.get(i) as i64)
+        .ok_or(s.len())
+}
+
+#[inline]
+pub(super) fn bytearray_put(b: &RVec<u8>, i: i64, v: u8) -> Result<(), usize> {
+    let s = b.view();
+    norm_index(i, s.len()).map(|i| s.set(i, v)).ok_or(s.len())
+}
+
+/// ASCII arm: a byte index IS a codepoint index, so this is O(1) per subscript. The `None` arm stays
+/// O(n) per subscript.
+pub(super) fn char_at(s: &ChzStr, i: i64) -> Result<char, usize> {
+    match s.ascii_bytes() {
+        Some(b) => {
+            #[cfg(test)]
+            super::STR_INDEX_CHARS.with(|c| c.set(c.get() + 1));
+            norm_index(i, b.len()).map(|i| b[i] as char).ok_or(b.len())
+        }
+        None => {
+            let chars: Vec<char> = s.chars().collect();
+            #[cfg(test)]
+            super::STR_INDEX_CHARS.with(|c| c.set(c.get() + chars.len()));
+            norm_index(i, chars.len())
+                .map(|i| chars[i])
+                .ok_or(chars.len())
+        }
+    }
+}
 
 impl Vm {
     /// Stack `[obj]` → `[value]`.
@@ -280,29 +338,14 @@ impl Vm {
                 }
                 // `bytes[i]`/`bytearray[i]` → `int` (0–255); out-of-range faults recoverably.
                 Obj::Bytes(b) => {
-                    return match crate::slice::norm_index(n, b.len()).map(|i| b[i] as i64) {
-                        Some(v) => {
-                            self.push(Value::int(v));
-                            Ok(())
-                        }
-                        None => {
-                            Err(self
-                                .err(format!("index {n} out of bounds (len {})", b.len()), span))
-                        }
-                    };
+                    let v = byte_at(b, n).map_err(|len| self.bad_index(n, len, span))?;
+                    self.push(Value::int(v));
+                    return Ok(());
                 }
                 Obj::ByteArray(b) => {
-                    let s = b.view();
-                    return match crate::slice::norm_index(n, s.len()).map(|i| s.get(i) as i64) {
-                        Some(v) => {
-                            self.push(Value::int(v));
-                            Ok(())
-                        }
-                        None => {
-                            Err(self
-                                .err(format!("index {n} out of bounds (len {})", s.len()), span))
-                        }
-                    };
+                    let v = bytearray_at(b, n).map_err(|len| self.bad_index(n, len, span))?;
+                    self.push(Value::int(v));
+                    return Ok(());
                 }
                 Obj::Map(_) => {
                     let hk = self.scalar_hash(key);
@@ -361,56 +404,22 @@ impl Vm {
             }
             Obj::Str(s) => {
                 let idx = int_idx(self)?;
-                // ASCII arm: a byte index IS a codepoint index, so this is O(1) per subscript.
-                // The `None` arm is the pre-change code verbatim and stays O(n) per subscript.
-                let (c, n) = match s.ascii_bytes() {
-                    Some(b) => {
-                        let n = b.len();
-                        #[cfg(test)]
-                        super::STR_INDEX_CHARS.with(|c| c.set(c.get() + 1));
-                        (crate::slice::norm_index(idx, n).map(|i| b[i] as char), n)
-                    }
-                    None => {
-                        let chars: Vec<char> = s.chars().collect();
-                        let n = chars.len();
-                        #[cfg(test)]
-                        super::STR_INDEX_CHARS.with(|c| c.set(c.get() + n));
-                        (crate::slice::norm_index(idx, n).map(|i| chars[i]), n)
-                    }
-                };
-                match c {
-                    Some(c) => {
-                        let nh = self.alloc_char(c);
-                        self.push(nh);
-                        Ok(())
-                    }
-                    None => Err(self.err(format!("index {idx} out of bounds (len {n})"), span)),
-                }
+                let c = char_at(s, idx).map_err(|len| self.bad_index(idx, len, span))?;
+                let nh = self.alloc_char(c);
+                self.push(nh);
+                Ok(())
             }
             Obj::Bytes(b) => {
                 let idx = int_idx(self)?;
-                match crate::slice::norm_index(idx, b.len()).map(|i| b[i] as i64) {
-                    Some(v) => {
-                        self.push(Value::int(v));
-                        Ok(())
-                    }
-                    None => {
-                        Err(self.err(format!("index {idx} out of bounds (len {})", b.len()), span))
-                    }
-                }
+                let v = byte_at(b, idx).map_err(|len| self.bad_index(idx, len, span))?;
+                self.push(Value::int(v));
+                Ok(())
             }
             Obj::ByteArray(b) => {
                 let idx = int_idx(self)?;
-                let s = b.view();
-                match crate::slice::norm_index(idx, s.len()).map(|i| s.get(i) as i64) {
-                    Some(v) => {
-                        self.push(Value::int(v));
-                        Ok(())
-                    }
-                    None => {
-                        Err(self.err(format!("index {idx} out of bounds (len {})", s.len()), span))
-                    }
-                }
+                let v = bytearray_at(b, idx).map_err(|len| self.bad_index(idx, len, span))?;
+                self.push(Value::int(v));
+                Ok(())
             }
             Obj::Map(_) => {
                 let hk = self.hash_key_rooted(key, &[obj, key], span)?;
@@ -478,11 +487,13 @@ impl Vm {
         let Some(idx) = self.int_val(key) else {
             return Err(self.err(format!("expected int, found {}", self.type_name(key)), span));
         };
-        let s = items.view();
-        match crate::slice::norm_index(idx, s.len()).map(|i| s.get(i)) {
-            Some(v) => Ok(v),
-            None => Err(self.err(format!("index {idx} out of bounds (len {})", s.len()), span)),
-        }
+        list_at(items, idx).map_err(|len| self.bad_index(idx, len, span))
+    }
+
+    /// The fault of an index outside a sequence of `len` elements.
+    #[cold]
+    pub(super) fn bad_index(&self, i: i64, len: usize, span: Span) -> RuntimeError {
+        self.err(format!("index {i} out of bounds (len {len})"), span)
     }
 
     /// Stack `[obj, value]` → `[]`.
@@ -768,28 +779,11 @@ impl Vm {
             let Obj::ByteArray(b) = self.heap.write(h).get(h) else {
                 unreachable!()
             };
-            // M3.0a — one snapshot answers the bound and the store (see `slice_range`).
-            let s = b.view();
-            let len = s.len();
-            return match crate::slice::norm_index(idx, len) {
-                Some(i) => {
-                    s.set(i, byte);
-                    Ok(())
-                }
-                None => Err(self.err(format!("index {idx} out of bounds (len {len})"), span)),
-            };
+            return bytearray_put(b, idx, byte).map_err(|len| self.bad_index(idx, len, span));
         }
         match self.heap.write(h).get(h) {
             Obj::List(items) => {
-                let s = items.view();
-                let len = s.len();
-                match crate::slice::norm_index(idx, len) {
-                    Some(i) => {
-                        s.set(i, val);
-                        Ok(())
-                    }
-                    None => Err(self.err(format!("index {idx} out of bounds (len {len})"), span)),
-                }
+                list_put(items, idx, val).map_err(|len| self.bad_index(idx, len, span))
             }
             Obj::Str(_)
             | Obj::Bytes(_)

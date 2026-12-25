@@ -519,7 +519,8 @@ With `xs = [10, 20, 30]`: `xs[-2..]` is `[20, 30]`, `xs[0..=-1]` is `[10, 20, 30
 
 - A plain index is strict: `xs[-4]` faults, and `xs[-100]` on a short list is
   `index -100 out of bounds (len N)`. A slice bound `xs[-100..]` clamps (Python's asymmetry).
-  Negative indexes work as assignment targets.
+  Negative indexes work as assignment targets. `xs.get(-4)` gives `None` where `xs[-4]` faults, and
+  `xs.set(i, v)` gives `false` where `xs[i] = v` faults.
 - A `step` of `0` cannot be built (`Range() step cannot be zero`).
 - A subscript by a `Range` is a slice, or a key lookup on a `Map[Range, V]`. A type that declares both
   a range `slice` and an `index` whose key accepts a `Range` is the declaration error

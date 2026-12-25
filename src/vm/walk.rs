@@ -97,6 +97,9 @@ impl Scan {
             | ListMethod::Repeat
             | ListMethod::Insert
             | ListMethod::Remove
+            | ListMethod::TryRemove
+            | ListMethod::Get
+            | ListMethod::Set
             | ListMethod::Chunk
             | ListMethod::Windows
             | ListMethod::Copy

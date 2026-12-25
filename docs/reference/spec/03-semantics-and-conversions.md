@@ -29,7 +29,10 @@ constant divisor of zero, or a constant shift amount outside `0..64`, is a type 
 whatever the int left operand is: `x / 0`, `x % 0`, `x << 64`, `x >> -1`, and each compound form
 (`x /= 0`, `x <<= 64`). Go and rustc reject the same forms. A float left operand (`1.5 / 0`, `1.0 / 0.0`), a left operand of a
 type with a `div` hook, and a generic `T` left operand stay legal. A divisor or shift amount that is
-not a constant faults at run time, and `recover` catches it. Integer `/` truncates toward zero and `%`
+not a constant faults at run time, and `recover` catches it.
+`a.checked_add(b)`, `checked_sub`, `checked_mul`, `checked_div`, `checked_rem`, `checked_shl`, `checked_shr`
+and `a.checked_neg()` give an `int?`: the operator's value, or `None` where the operator faults
+(`1.checked_div(0)`, `1.checked_shl(64)`). Integer `/` truncates toward zero and `%`
 takes the dividend's sign.
 
 **Floats are total IEEE-754.** A `float` op *never* faults: `1.0/0.0` is `inf`, `-1.0/0.0` is `-inf`,
@@ -242,7 +245,8 @@ whose help names the form below for the argument's type.
 | `int.from(b)` / `float.from(b)` | `bool` → `int` / `float` | never fails: `true` is `1` / `1.0`, `false` is `0` / `0.0` (Rust `i64::from(true)`) |
 | `int.try_from(s)` / `float.try_from(s)` | `str` → `int!` / `float!` | the parse of `s.to_int()` / `s.to_float()`, same errors (Rust `str::parse`) |
 | `"{x}"` | **anything** → `str` | never fails: the `Stringable` display (`print` uses the same path, Go `fmt.Sprint`) |
-| `ord(s)` / `chr(n)` | `str` ↔ codepoint `int` | narrow, single-purpose |
+| `ord(s)` / `chr(n)` | `str` ↔ codepoint `int` | narrow, single-purpose; a bad input faults |
+| `s.to_ord()` / `n.to_chr()` | `str` → `int?` / `int` → `str?` | the same conversions; a bad input is `None` |
 
 There is no `bool` conversion (Go, Rust): test the value with `x != 0` or `s.len() > 0` (`if 0`
 is already a type error). A `bool` is not a number (`true + 1` is a type error); convert it with

@@ -54,7 +54,7 @@ multi-line chains.
 - An **all-constant** int expression under `+ - * / % & | ^ << >>` and unary `-` that overflows `i64`
   (`print(9223372036854775807 + 1)`, `print(1 << 63)`) is a **compile error** (as in Go). With a
   non-constant operand (`m := 9223372036854775807; m + 1`) it is the runtime fault. A constant zero
-  divisor and a constant shift amount outside `0..64` are runtime faults too.
+  divisor and a constant shift amount outside `0..64` are runtime faults too. `a.checked_add(b)` gives `None` there.
 
 **`??` and `not`.** `??` binds tighter than every binary operator, so `m.get("a") ?? 0 + 1` is
 `(m.get("a") ?? 0) + 1`, yielding `2`. `not` binds looser than the comparisons, so `not x in xs` is

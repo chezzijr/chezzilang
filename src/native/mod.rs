@@ -839,10 +839,12 @@ pub fn is_mutating_native_kind(kind: &str, method: &str) -> bool {
                 | "extend"
                 | "insert"
                 | "remove"
+                | "set"
+                | "try_remove"
         ),
         "Map" => matches!(method, "insert" | "remove" | "update"),
         "Set" => matches!(method, "insert" | "remove"),
-        "bytearray" => matches!(method, "push" | "pop" | "extend" | "reverse"),
+        "bytearray" => matches!(method, "push" | "pop" | "extend" | "reverse" | "set"),
         _ => false,
     }
 }

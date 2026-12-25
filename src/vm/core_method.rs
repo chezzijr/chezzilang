@@ -1,9 +1,12 @@
 //! VM: intrinsic protocol methods and the core methods of str, list, map, set, bytes and bytearray.
 //! Split out of `src/vm/call.rs`. `super::*` is the parent module.
 
+use super::builtins::{codepoint, only_char};
 use super::call::py_blank;
+use super::field_index::{byte_at, bytearray_at, bytearray_put, char_at, list_at, list_put};
 use super::*;
 use crate::ast::BinaryOp;
+use crate::ast::consteval::{int_binop, int_neg};
 use crate::base::builtin_method::{
     BytearrayMethod, BytesMethod, FloatMethod, IntMethod, ListMethod, MapMethod, SetMethod,
     StrMethod,
@@ -304,10 +307,27 @@ impl Vm {
         span: Span,
     ) -> Result<Value, RuntimeError> {
         let n = self.int_val(recv).expect("the int row holds ints");
-        match which {
+        let bin = match which {
+            IntMethod::CheckedAdd => BinaryOp::Add,
+            IntMethod::CheckedSub => BinaryOp::Sub,
+            IntMethod::CheckedMul => BinaryOp::Mul,
+            IntMethod::CheckedDiv => BinaryOp::Div,
+            IntMethod::CheckedRem => BinaryOp::Mod,
+            IntMethod::CheckedShl => BinaryOp::Shl,
+            IntMethod::CheckedShr => BinaryOp::Shr,
+            IntMethod::CheckedNeg => {
+                self.arity_err("checked_neg", args, 0, span)?;
+                let v = int_neg(n).ok().map(|n| self.make_int(n));
+                return Ok(self.alloc_option(v));
+            }
+            IntMethod::ToChr => {
+                self.arity_err("to_chr", args, 0, span)?;
+                let v = codepoint(n).map(|c| self.alloc_char(c));
+                return Ok(self.alloc_option(v));
+            }
             IntMethod::ToFloat => {
                 self.arity_err("to_float", args, 0, span)?;
-                Ok(self.box_float(n as f64))
+                return Ok(self.box_float(n as f64));
             }
             // `to_be_bytes(len, signed = false)`: the checker admits one or two arguments.
             // `to_be_bytes(len, signed)`: the call site fills `signed = false` from the decl.
@@ -319,7 +339,7 @@ impl Vm {
                     return Err(self.err(format!("{name}() expects a bool signed"), span));
                 };
                 let big = matches!(which, IntMethod::ToBeBytes);
-                Ok(match int_to_bytes(name, n, len, signed, big) {
+                return Ok(match int_to_bytes(name, n, len, signed, big) {
                     Ok(b) => {
                         let bv = Value::obj(self.heap.alloc(Obj::Bytes(b.into_boxed_slice())));
                         self.alloc_enum("Result", "Ok", &[bv])
@@ -328,8 +348,23 @@ impl Vm {
                         let msg = self.alloc_str(text);
                         self.alloc_enum("Result", "Err", &[msg])
                     }
-                })
+                });
             }
+        };
+        // `checked_*`: the operator's own rule, its fault as `None`.
+        self.arity_err(which.name(), args, 1, span)?;
+        let b = self.int_arg(which.name(), &args[0], span)?;
+        let v = int_binop(bin, n, b)
+            .and_then(Result::ok)
+            .map(|n| self.make_int(n));
+        Ok(self.alloc_option(v))
+    }
+
+    /// `?v`, or `None`.
+    fn alloc_option(&mut self, v: Option<Value>) -> Value {
+        match v {
+            Some(v) => self.alloc_enum("Option", "Some", &[v]),
+            None => self.alloc_enum("Option", "None", &[]),
         }
     }
 
@@ -451,6 +486,18 @@ impl Vm {
                         });
                         return Ok(Value::int(hit.unwrap_or(-1)));
                     }
+                    StrMethod::Get => {
+                        self.arity_err("get", args, 1, span)?;
+                        let i = self.int_arg("get", &args[0], span)?;
+                        let c = char_at(s, i).ok();
+                        let v = c.map(|c| self.alloc_char(c));
+                        return Ok(self.alloc_option(v));
+                    }
+                    StrMethod::ToOrd => {
+                        self.arity_err("to_ord", args, 0, span)?;
+                        let v = only_char(s).map(|c| Value::int(c as i64));
+                        return Ok(self.alloc_option(v));
+                    }
                     StrMethod::Upper
                     | StrMethod::Lower
                     | StrMethod::Trim
@@ -479,7 +526,9 @@ impl Vm {
                     | StrMethod::StartsWith
                     | StrMethod::EndsWith
                     | StrMethod::Contains
-                    | StrMethod::IndexOf => unreachable!("answered under the borrow above"),
+                    | StrMethod::IndexOf
+                    | StrMethod::Get
+                    | StrMethod::ToOrd => unreachable!("answered under the borrow above"),
                     StrMethod::Upper => {
                         self.arity_err("upper", args, 0, span)?;
                         Ok(self.alloc_str(s.to_uppercase()))
@@ -967,6 +1016,23 @@ impl Vm {
                             None => self.alloc_enum("Option", "None", &[]),
                         })
                     }
+                    ListMethod::Get => {
+                        self.arity_err("get", args, 1, span)?;
+                        let i = self.int_arg("get", &args[0], span)?;
+                        let Obj::List(items) = self.heap.get(h) else {
+                            unreachable!()
+                        };
+                        let v = list_at(items, i).ok();
+                        Ok(self.alloc_option(v))
+                    }
+                    ListMethod::Set => {
+                        self.arity_err("set", args, 2, span)?;
+                        let i = self.int_arg("set", &args[0], span)?;
+                        let Obj::List(items) = self.heap.write(h).get(h) else {
+                            unreachable!()
+                        };
+                        Ok(Value::bool(list_put(items, i, args[1]).is_ok()))
+                    }
                     ListMethod::Repeat => {
                         self.arity_err("repeat", args, 1, span)?;
                         let n = self.int_arg("repeat", &args[0], span)?;
@@ -1032,9 +1098,10 @@ impl Vm {
                         items.insert(heap, idx, x);
                         Ok(Value::nil())
                     }
-                    ListMethod::Remove => {
-                        // Returns the removed element; the `xs[i]` negative-index rule; true OOB faults.
-                        self.arity_err("remove", args, 1, span)?;
+                    ListMethod::Remove | ListMethod::TryRemove => {
+                        // Returns the removed element; the `xs[i]` negative-index rule. A true OOB
+                        // faults in `remove` and gives `None` in `try_remove`.
+                        self.arity_err(method, args, 1, span)?;
                         let Some(i) = self.int_val(args[0]) else {
                             unreachable!()
                         };
@@ -1044,12 +1111,11 @@ impl Vm {
                         let len = items.len();
                         // M3.0a — `remove` checks `idx` against its own snapshot: another thread
                         // can shrink the list after `len` was read.
-                        match crate::slice::norm_index(i, len).and_then(|idx| items.remove(idx)) {
-                            Some(v) => Ok(v),
-                            None => {
-                                Err(self.err(format!("index {i} out of bounds (len {len})"), span))
-                            }
+                        let v = crate::slice::norm_index(i, len).and_then(|idx| items.remove(idx));
+                        if which == ListMethod::TryRemove {
+                            return Ok(self.alloc_option(v));
                         }
+                        v.ok_or_else(|| self.bad_index(i, len, span))
                     }
                     // `do_method_call` runs these before it gets here; a direct caller runs the
                     // same scan nested.
@@ -1499,6 +1565,26 @@ impl Vm {
                     None => self.alloc_enum("Option", "None", &[]),
                 })
             }
+            BytearrayMethod::Get => {
+                self.arity_err("get", args, 1, span)?;
+                let i = self.int_arg("get", &args[0], span)?;
+                let Obj::ByteArray(b) = self.heap.get(h) else {
+                    unreachable!()
+                };
+                let v = bytearray_at(b, i).ok().map(Value::int);
+                Ok(self.alloc_option(v))
+            }
+            BytearrayMethod::Set => {
+                self.arity_err("set", args, 2, span)?;
+                let i = self.int_arg("set", &args[0], span)?;
+                let Ok(byte) = u8::try_from(self.int_arg("set", &args[1], span)?) else {
+                    return Ok(Value::bool(false));
+                };
+                let Obj::ByteArray(b) = self.heap.write(h).get(h) else {
+                    unreachable!()
+                };
+                Ok(Value::bool(bytearray_put(b, i, byte).is_ok()))
+            }
             BytearrayMethod::Extend => {
                 self.arity_err("extend", args, 1, span)?;
                 // Snapshot the other side first (so `ba.extend(ba)` terminates) — also validates
@@ -1590,6 +1676,15 @@ impl Vm {
                     unreachable!()
                 };
                 Ok(Value::int(b.len() as i64))
+            }
+            BytesMethod::Get => {
+                self.arity_err("get", args, 1, span)?;
+                let i = self.int_arg("get", &args[0], span)?;
+                let Obj::Bytes(b) = self.heap.get(h) else {
+                    unreachable!()
+                };
+                let v = byte_at(b, i).ok().map(Value::int);
+                Ok(self.alloc_option(v))
             }
             // A NEW `bytes` with the bytes in reverse order.
             BytesMethod::Reversed => {

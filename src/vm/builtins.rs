@@ -887,11 +887,10 @@ impl Vm {
         if let Some(h) = v.as_obj()
             && let Obj::Str(s) = self.heap.get(h)
         {
-            let mut it = s.chars();
-            return match (it.next(), it.next()) {
-                (Some(c), None) => Ok(Value::int(c as i64)),
-                (None, _) => Err(self.err("ord() of an empty string".to_string(), span)),
-                (Some(_), Some(_)) => {
+            return match only_char(s) {
+                Some(c) => Ok(Value::int(c as i64)),
+                None if s.is_empty() => Err(self.err("ord() of an empty string".to_string(), span)),
+                None => {
                     let n = s.chars().count();
                     Err(self.err(
                         format!("ord() expects a 1-character str, got {n} characters"),
@@ -915,13 +914,9 @@ impl Vm {
         self.arity_err("chr", args, 1, span)?;
         let v = args[0];
         match self.int_val(v) {
-            Some(n) => u32::try_from(n)
-                .ok()
-                .and_then(char::from_u32)
-                .map(|c| self.alloc_char(c))
-                .ok_or_else(|| {
-                    self.err(format!("chr(): {n} is not a valid Unicode codepoint"), span)
-                }),
+            Some(n) => codepoint(n).map(|c| self.alloc_char(c)).ok_or_else(|| {
+                self.err(format!("chr(): {n} is not a valid Unicode codepoint"), span)
+            }),
             None => Err(self.err(
                 format!("chr() expects an int, got {}", self.type_name(v)),
                 span,
@@ -930,4 +925,15 @@ impl Vm {
     }
 
     // ----- module namespace helpers -----
+}
+
+/// The one character of `s`, or `None` for any other length (`ord`, `str.to_ord`).
+pub(super) fn only_char(s: &str) -> Option<char> {
+    let mut it = s.chars();
+    it.next().filter(|_| it.next().is_none())
+}
+
+/// The character of codepoint `n`, or `None` when `n` is not one (`chr`, `int.to_chr`).
+pub(super) fn codepoint(n: i64) -> Option<char> {
+    u32::try_from(n).ok().and_then(char::from_u32)
 }

@@ -141,6 +141,11 @@ native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Inde
     native fn first(self) -> Option[T]
     # the last element (`None` when empty)
     native fn last(self) -> Option[T]
+    # the element at `i` (`None` when `xs[i]` faults); a negative `i` counts from the end
+    native fn get(self, i: int) -> Option[T]
+    # Store `v` at `i` and give `true`. An index where `xs[i] = v` faults changes nothing and gives
+    # `false`. A negative `i` counts from the end.
+    native fn set(self, i: int, v: T) -> bool
     # a new list with the elements in reverse order
     native fn reversed(self) -> List[T]
     # A new list that holds `n` copies of the elements, in order (Rust `vec.repeat(n)`, the rules of
@@ -152,6 +157,8 @@ native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Inde
     # remove the element at index `i` and return it; `i` follows the `xs[i]` negative-index rule and
     # a bad index faults like `xs[i]` does.
     native fn remove(self, i: int) -> T
+    # remove the element at `i` and return it (`None`, and no change, when `remove` faults)
+    native fn try_remove(self, i: int) -> Option[T]
     # a new list with ALL duplicates removed, first-occurrence order
     native fn unique(self) -> List[T] where T: Eq
     # a new list with CONSECUTIVE equal elements collapsed
@@ -404,6 +411,10 @@ native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, Contain
     native fn to_int(self) -> int!
     # parse the string as a float, or `!e` when it is not one
     native fn to_float(self) -> float!
+    # the codepoint of a one-character string (`None` for any other length, where `ord` faults)
+    native fn to_ord(self) -> Option[int]
+    # the character at `i` (`None` when `s[i]` faults); a negative `i` counts from the end
+    native fn get(self, i: int) -> Option[str]
     # Split on `sep` from the RIGHT, at most `maxsplit + 1` pieces (Python `str.rsplit(sep, maxsplit)`);
     # a negative `maxsplit` is unlimited and an empty `sep` faults. Matching from the right is matching
     # from the left in the reversed string, so a separator that overlaps itself ("aaa" on "aa") matches
@@ -606,6 +617,25 @@ native struct bool(Eq, Comparable, Hashable, Stringable, StructuralEq) {}
 native struct int(Comparable, Eq, Stringable, Hashable, Add, Sub, Mul, Div, Mod, Neg, BitAnd, BitOr, BitXor, Shl, Shr, From[bool], TryFrom[str]) {
     # the int as a float (rounds to the nearest representable past 2^53)
     native fn to_float(self) -> float
+    # `self + x` (`None` when `+` faults). Each `checked_*` method gives the operator's value, and
+    # `None` where the operator faults: an overflow, a zero divisor, a shift amount outside `0..64`.
+    native fn checked_add(self, x: int) -> Option[int]
+    # `self - x` (`None` on an overflow)
+    native fn checked_sub(self, x: int) -> Option[int]
+    # `self * x` (`None` on an overflow)
+    native fn checked_mul(self, x: int) -> Option[int]
+    # `self / x` (`None` when `x` is 0, and for the smallest int divided by -1)
+    native fn checked_div(self, x: int) -> Option[int]
+    # `self % x` (`None` when `x` is 0)
+    native fn checked_rem(self, x: int) -> Option[int]
+    # `-self` (`None` for the smallest int)
+    native fn checked_neg(self) -> Option[int]
+    # `self << n` (`None` when `n` is outside `0..64` or a significant bit is lost)
+    native fn checked_shl(self, n: int) -> Option[int]
+    # `self >> n` (`None` when `n` is outside `0..64`)
+    native fn checked_shr(self, n: int) -> Option[int]
+    # the one-character string of this codepoint (`None` when it is not valid, where `chr` faults)
+    native fn to_chr(self) -> Option[str]
     # The int as `len` bytes (1 to 8), big- or little-endian (Rust `to_be_bytes`, Python
     # `n.to_bytes(len, "big")`). Unsigned by default, as Python: a negative int needs `signed=true`
     # (two's complement). A value that does not fit gives an error that names it.
@@ -659,6 +689,8 @@ native struct bytes(Comparable, Eq, Stringable, Hashable, PathLike, Contains[int
     native fn decode_lossy(self) -> str
     # the number of bytes
     native fn len(self) -> int
+    # the byte at `i` (`None` when `b[i]` faults); a negative `i` counts from the end
+    native fn get(self, i: int) -> Option[int]
     # a new byte sequence with the bytes in reverse order
     native fn reversed(self) -> bytes
 }
@@ -676,6 +708,11 @@ native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Con
     native fn len(self) -> int
     # append one byte (int in 0..=255)
     native fn push(self, b: int) -> None
+    # the byte at `i` (`None` when `b[i]` faults); a negative `i` counts from the end
+    native fn get(self, i: int) -> Option[int]
+    # Store the byte `v` at `i` and give `true`. A bad index, or a `v` outside 0..=255, changes nothing
+    # and gives `false`.
+    native fn set(self, i: int, v: int) -> bool
     # append every byte of a `bytes`, `bytearray` or `List[int]`
     native fn extend(self, other) -> None
     # remove and return the last byte (`None` when empty)

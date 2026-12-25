@@ -1725,8 +1725,8 @@ fn container_method_sigs_byte_match() {
             .is_some()
     );
     assert!(
-        c.native_handle_method("List", "get", &[Ty::Int]).is_none(),
-        "List.get is not a method"
+        c.native_handle_method("List", "at", &[Ty::Int]).is_none(),
+        "List.at is not a method"
     );
 }
 
@@ -1850,6 +1850,9 @@ fn receiver_write_table_matches_observed_behavior() {
                 "repeat(2)",
                 "insert(0, 9)",
                 "remove(0)",
+                "get(0)",
+                "set(0, 9)",
+                "try_remove(0)",
                 "unique()",
                 "dedup()",
                 "chunk(2)",
@@ -1908,6 +1911,8 @@ fn receiver_write_table_matches_observed_behavior() {
                 "pop()",
                 "decode()",
                 r#"extend(b"c")"#,
+                "get(0)",
+                "set(0, 1)",
                 "copy()",
                 "reverse()",
                 "reversed()",
@@ -1942,6 +1947,8 @@ fn receiver_write_table_matches_observed_behavior() {
                 "strip()",
                 "to_int()",
                 "to_float()",
+                "to_ord()",
+                "get(0)",
                 r#"rsplit(",")"#,
                 "split_whitespace()",
                 r#"partition(",")"#,
@@ -1965,7 +1972,13 @@ fn receiver_write_table_matches_observed_behavior() {
         (
             "bytes",
             r#"x := b"ab""#,
-            &["decode()", "decode_lossy()", "len()", "reversed()"],
+            &[
+                "decode()",
+                "decode_lossy()",
+                "len()",
+                "get(0)",
+                "reversed()",
+            ],
         ),
     ];
     let mut bad: Vec<String> = Vec::new();

@@ -56,6 +56,9 @@ impl HofKind {
             | ListMethod::Repeat
             | ListMethod::Insert
             | ListMethod::Remove
+            | ListMethod::TryRemove
+            | ListMethod::Get
+            | ListMethod::Set
             | ListMethod::Unique
             | ListMethod::Dedup
             | ListMethod::Chunk
@@ -121,6 +124,9 @@ impl CmpMethod {
             | ListMethod::Repeat
             | ListMethod::Insert
             | ListMethod::Remove
+            | ListMethod::TryRemove
+            | ListMethod::Get
+            | ListMethod::Set
             | ListMethod::Unique
             | ListMethod::Dedup
             | ListMethod::Chunk

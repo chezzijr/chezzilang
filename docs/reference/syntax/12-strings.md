@@ -233,11 +233,13 @@ s.center(9,"*")  s.zfill(5)       s.expandtabs(4)
 s.capitalize()   s.title()        s.swapcase()     s.casefold()
 s.is_digit()     s.is_alpha()     s.is_alnum()     s.is_space()     s.is_cased()
 s.to_int()       s.to_float()     # → int! / float! (the value / an error that names the cause)
+s.get(i)         s.to_ord()       # → str? / int?: `s[i]` and `ord(s)`, with None where they fault
 "a" + "b"        # concatenation
 ```
 
 None of them needs an import. A character is a 1-char `str` (there is no
-`char` type): index with `s[i]`, iterate with `for c in s` or `s.chars()`, convert with `ord`/`chr`.
+`char` type): index with `s[i]`, iterate with `for c in s` or `s.chars()`, convert with `ord`/`chr`,
+or with `s.to_ord()→int?`/`n.to_chr()→str?` when the input may be bad.
 
 **List methods:** `xs.push(x)` `xs.pop()` `xs.len()` `xs.reverse()` `xs.contains(v)` `xs.index_of(v)`
 `xs.sum()` (numeric; empty `-> 0`, or `0.0` for a `List[float]`), `xs.sort()` (ascending, in place),
@@ -247,6 +249,15 @@ None of them needs an import. A character is a 1-char `str` (there is no
 with `compare`; stable, in place), `xs.sorted()→list` (new list), `xs.any(p)` `xs.all(p)`,
 `xs.find(p)→T?` (the first match), `xs.reduce(f)` (no seed; faults on an empty list),
 `xs.flat_map(f)→list`, `xs.partition(p)→(matching, rest)`.
+
+An index that may be out of range has a form that does not fault. The index rule is the one of
+`xs[i]`, so `-1` is the last element:
+
+| Faults | Does not fault |
+|---|---|
+| `xs[i]` (also on `str`, `bytes`, `bytearray`) | `xs.get(i)→T?` |
+| `xs[i] = v` (also on `bytearray`) | `xs.set(i, v)→bool`: `false` and no change on a bad index (or a bad byte) |
+| `xs.remove(i)` | `xs.try_remove(i)→T?` |
 
 A set, a map, a string, a range or a generator uses the lazy functions of `std.iter`, which take any
 iterable: `for i, c in iter.enumerate("ab")`, `List.from_iter(iter.map(gen(), f))`.
