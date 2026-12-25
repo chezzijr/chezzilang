@@ -1203,8 +1203,8 @@ struct Checker {
     /// `false` at module top level. Saved/restored 1:1 beside `current_ret` at every fn/closure
     /// boundary.
     ret_declared: bool,
-    /// The name of the fn whose body `check_fn_body` is walking, for the "declares no return
-    /// type" text of `check_return`. Saved/restored beside `ret_declared`.
+    /// The fn (`'f'`) or closure (`the closure`) whose body is being walked, for the "declares no
+    /// return type" text of `check_return`. Saved/restored beside `ret_declared`.
     ret_owner: Option<String>,
     /// The untyped-call probe of `infer_inline_fn_ret`: `Some(None)` while an inline body is
     /// walked, `Some(Some(span))` once a call in it typed to `Unknown`, `span` being the last such

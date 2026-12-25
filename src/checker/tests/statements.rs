@@ -128,16 +128,48 @@ fn list_map_ok() {
 }
 
 #[test]
-fn block_closure_without_a_return_type_is_rejected_at_its_fn_token() {
-    let errs = check_src("f := fn(x: int) {\n    return x\n}\n");
-    let e = errs
-        .iter()
-        .find(|e| {
-            e.message
-                .contains("block-bodied closure needs a return type")
-        })
-        .unwrap_or_else(|| panic!("expected the block-body error, got: {errs:?}"));
-    assert_eq!((e.span.line, e.span.col), (1, 6), "got: {e:?}");
+fn block_closure_without_a_return_type_returns_nothing() {
+    ok("f := fn(x: int) {\n    y := x\n    print(y)\n}\nf(1)\ng: fn(int) -> None = f\ng(2)\n");
+    ok("f := fn(x: int) {\n    if x > 1 { return }\n    print(x)\n}\nf(1)\n");
+    ok("fn each(f: fn(int) -> None) { f(1) }\neach(fn(x) { print(x) })\n");
+    ok("fn f() -> int {\n    g := fn() { print(1) }\n    g()\n    return 2\n}\nprint(f())\n");
+}
+
+#[test]
+fn a_value_returned_from_a_block_closure_without_a_return_type_is_one_error_at_the_value() {
+    const VOID: &str = "the closure declares no return type, so it returns nothing";
+    for (src, at, fix) in [
+        (
+            "f := fn(x: int) {\n    return x\n}\n",
+            (2, 12),
+            "; add '-> int' to the closure",
+        ),
+        // The slot does not supply the type: a block with no `-> T` means the same everywhere.
+        (
+            "fn ap(f: fn(int) -> int) -> int: f(1)\nfn m() -> str {\n    print([1].map(fn(x) { return x * 2 }))\n    return \"s\"\n}\n",
+            (3, 34),
+            "; add '-> int' to the closure",
+        ),
+    ] {
+        let errs = check_src(src);
+        let e = errs
+            .iter()
+            .find(|e| e.message.contains(VOID))
+            .unwrap_or_else(|| panic!("no such error in: {errs:?}"));
+        assert_eq!((e.span.line, e.span.col), at, "got: {e:?}");
+        assert!(e.message.ends_with(fix), "got: {e:?}");
+    }
+    // After the closure, the enclosing fn is the owner again.
+    rejects(
+        "fn m() {\n    g := fn() { print(1) }\n    g()\n    return 1\n}\n",
+        "'m' declares no return type, so it returns nothing; add '-> int' to 'm'",
+    );
+    rejects(
+        "fn ap(f: fn(int) -> int) -> int: f(1)\nap(fn(x) { print(x) })\n",
+        "expected fn(int) -> int",
+    );
+    rejects("x := (fn() { print(1) })()\n", "returns no value");
+    rejects("f := fn(r: int!str) {\n    print(r?)\n}\n", "'?'");
 }
 
 #[test]

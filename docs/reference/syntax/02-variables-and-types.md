@@ -278,8 +278,8 @@ A closure captures only the names its body references (its free variables).
 `fn(): n = n + 1` is a parse error. Four ways to write through a captured binding:
 
 - a **method call** (an expression): `bump := fn(): xs.push(2)`
-- a **block-bodied closure** (a statement body, requiring `-> T`):
-  `bump := fn() -> None { n = n + 1 }`
+- a **block-bodied closure** (a statement body):
+  `bump := fn() { n = n + 1 }`
 - a **`defer` / `spawn` block** (a statement body): `defer { n = n + 1 }`
 - a **nested `fn` declaration** (below): `fn bump() { n = n + 1 }`
 

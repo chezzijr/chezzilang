@@ -290,25 +290,60 @@ An inline body may be a **closure literal**: `fn (` opens a closure, `fn name` a
 fn adder(n: int) -> fn(int) -> int: fn(x: int) -> int: x + n    # adder(1)(2) == 3
 ```
 
-A closure's own body may be a block of statements instead of one expression, but only with a
-written return type: `fn(s: str) -> int { … }`. That block is the closure's
-frame — `return` leaves the closure, not the function that defines it; `?` targets the closure's
+A closure's own body may be a block of statements instead of one expression. As for a named fn, a
+block with no `-> T` returns nothing (`fn(s) { print(s) }`), and one that returns a value writes its
+type: `fn(s: str) -> int { … }`. That block is the closure's frame — `return` leaves the closure, not the function that defines it; `?` targets the closure's
 carrier; a `break`/`continue` targets a loop inside the closure. Unlike an inline expression body it
 does **not** return implicitly, and a non-`None` return type must return on every path. A block body
 is also legal inside brackets, including as a call argument.
 
-**After a `:` stands exactly one expression**, for a fn, a method, `if`, `for`, `while`, a `match`
-arm, `spawn`, `defer`, `recover` and an `else` guard. A statement there is a parse error:
+```chezzi
+fn apply(f: fn(int) -> int, n: int) -> int: f(n)
+
+print(apply(fn(x) -> int {      # a block closure in the middle of a call
+    return x * 2 + 1
+}, 4))                          # 9
+
+n := 0
+tick := fn() {                  # no `-> T`: returns nothing
+    n = n + 1
+    print(n)
+}
+tick()                          # 1
+print((fn() -> int { return 7 })())   # 7: calling it on the spot needs parentheses
+```
+
+**After a `:` stands exactly one expression.** Where the construct has a value, that expression is the
+value. Everywhere else it runs and its value is dropped.
+
+| The expression is the value | `{ … }` in the same place |
+|---|---|
+| `fn f(): 5`, a method, a `test fn` | statements; a value needs `return` and a written `-> T` |
+| closure `fn(x: int): x + 1` | statements; a value needs `return` and a written `-> T` |
+| `x := if c: 1 elif d: 2 else: 3` | not allowed: an `if` with blocks has no value |
+| an arm of a `match` that gives a value: `1: "a"` | not allowed: the arm has no value |
+| `@quote: expr` (§19) | a list of statements |
+| `x := recover: f()`, of type `T!` | statements; the type is `!`, with no value |
+
+| The value is dropped | Example |
+|---|---|
+| `if`, `elif`, `else` as statements | `if c: print(1)` |
+| `for`, `while` | `for i in 0..2: print(i)` |
+| an arm of a statement `match` | `1: print("a")` |
+| a `wait` arm and its `else` | `v := c.recv(): print(v)` |
+| `parallel`, `spawn`, `defer` | `defer: print(1)` |
+| an `else` guard, which must still leave | `x := f() else: panic("no")` |
+
+`struct`, `enum`, `protocol`, `extern` and the arms list of `match` and `wait` take only `{ … }`.
+A statement after a `:` is a parse error:
 
 ```chezzi
 if c: return 1          # a statement needs a block: write `{ … }`; a `:` takes one expression, the value
-fn a(): x = 5           # the same error
 ```
 
 - A let, an assignment, `return`, `yield`, `break`, `continue`, `assert`, `for`, `while`, `spawn f()`
   and `defer f()` are statements: `if c { return 1 }`, `if c { spawn f() }`.
 - One statement may mix the forms: `if a { f() } else: g()`.
-- `if c: a() else: b()` after a `:` is the if-expression and needs its `else`.
 
 Only an expression body returns implicitly. `fn a(): foo()` returns `foo()`'s value (`None` if `foo` is
 void). An annotated inline body is checked like `return <expr>`: `fn a() -> int: "x"` is a type error,

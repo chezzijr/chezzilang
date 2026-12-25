@@ -58,16 +58,16 @@ impl Checker {
                     if super::tyvar::open_err(&ty) {
                         self.error(e.span, super::tyvar::ERR_VALUE_NEEDS_TYPE.to_string());
                     } else {
-                        let name = self.ret_owner.clone().unwrap_or_default();
+                        let owner = self.ret_owner.clone().unwrap_or_default();
                         let fix = if ty_fully_concrete(&ty) && ty != Ty::Nil {
-                            format!("add '-> {ty}' to '{name}'")
+                            format!("add '-> {ty}' to {owner}")
                         } else {
-                            format!("add a '->' return type to '{name}'")
+                            format!("add a '->' return type to {owner}")
                         };
                         self.error(
                             e.span,
                             format!(
-                                "'{name}' declares no return type, so it returns nothing; {fix}"
+                                "{owner} declares no return type, so it returns nothing; {fix}"
                             ),
                         );
                     }
@@ -475,7 +475,7 @@ impl Checker {
         // W8-21 — is this sink DECLARED? Gates the success-coercion sinks: an un-annotated fn's
         // `sig.ret` is INFERRED from the body, so gating on it would be circular.
         let saved_ret_decl = std::mem::replace(&mut self.ret_declared, decl.ret.is_some());
-        let saved_ret_owner = self.ret_owner.replace(decl.name.clone());
+        let saved_ret_owner = self.ret_owner.replace(format!("'{}'", decl.name));
         // Inside a fn body now: a `?` on a `Nil`-returning body must be REJECTED (would swallow the
         // Err/None), unlike module top-level where `Nil` accepts either. Saved/restored beside
         // `current_ret`.

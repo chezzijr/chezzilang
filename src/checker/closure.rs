@@ -486,15 +486,9 @@ impl Checker {
             ClosureBody::Block(block) => block.first().map_or(closure_span, |stmt| stmt.span),
         };
         self.receiver_or_report(params, None, body_span);
-        // A block body has no implicit return, so its return type is required: without `-> T`
-        // there is no type to check the block's `return`s against (a named fn has the same rule).
-        let block_missing_ret = matches!(body, ClosureBody::Block(_)) && ret.is_none();
-        if block_missing_ret {
-            self.error(
-                closure_span,
-                "a block-bodied closure needs a return type: write `fn(…) -> T { … }`",
-            );
-        }
+        // A block body with no `-> T` returns nothing, whatever the slot expects (a named fn has the
+        // same rule); a `return` of a value in it is `check_return`'s error.
+        let void_block = matches!(body, ClosureBody::Block(_)) && ret.is_none();
         // Source #1 — the *expected* type of the slot the closure literal sits in. When it is a
         // `fn(..)` whose arity matches, an UNANNOTATED param binds to the expected param type
         // (checking-mode), and a non-`Unknown` expected return becomes the body's return context.
@@ -526,19 +520,16 @@ impl Checker {
         // annotation there is no Result/Option context, so `?` is rejected (`Unknown` → `infer_try`
         // errors). Mirrors `check_fn_body`'s `current_ret` handling. An expected (slot) return type
         // supplies that context when the closure is unannotated.
-        let declared_ret = ret
-            .map(|t| self.resolve_ret_type(t, body_span))
-            .or_else(|| exp_ret.clone().filter(|r| !r.is_unknown()))
-            .unwrap_or(Ty::Unknown);
-        // A block whose `-> T` is missing already got its one error above; keep the body's `?` from
-        // cascading a second one against a type the user never wrote.
-        let check_ret = if block_missing_ret {
-            Ty::Unknown
+        let declared_ret = if void_block {
+            Ty::Nil
         } else {
-            declared_ret.clone()
+            ret.map(|t| self.resolve_ret_type(t, body_span))
+                .or_else(|| exp_ret.clone().filter(|r| !r.is_unknown()))
+                .unwrap_or(Ty::Unknown)
         };
         let saved_ret_decl = std::mem::replace(&mut self.ret_declared, ret.is_some());
-        let saved_ret = std::mem::replace(&mut self.current_ret, check_ret);
+        let saved_ret_owner = self.ret_owner.replace("the closure".to_string());
+        let saved_ret = std::mem::replace(&mut self.current_ret, declared_ret.clone());
         // A closure body is a fn body: a `?` on a `Nil`-returning closure is rejected here (already the
         // pre-existing behavior via `current_ret == Unknown` for an unannotated closure; this keeps the
         // signal exact for an explicitly `-> nil` closure too). Saved/restored beside `current_ret`.
@@ -663,16 +654,14 @@ impl Checker {
         self.loop_depth = saved_loop_depth;
         self.current_ret = saved_ret;
         self.ret_declared = saved_ret_decl;
+        self.ret_owner = saved_ret_owner;
         self.in_fn_body = saved_in_fn;
         self.in_default_provider = saved_in_dflt;
         self.exit_own_frame(saved_frame);
         self.yield_ty = saved_yield;
         self.in_generator = saved_ig;
         let ret_ty = match (body, ret) {
-            // A block with no `-> T` already reported its one error; its value is None, matching a
-            // named fn's block body.
-            (ClosureBody::Block(_), None) => Ty::Nil,
-            (ClosureBody::Block(block), Some(_)) => {
+            (ClosureBody::Block(block), _) => {
                 let declared = declared_ret.clone();
                 if block_falls_through && declared != Ty::Nil && !declared.is_unknown() {
                     let span = block.last().map_or(body_span, |s| s.span);

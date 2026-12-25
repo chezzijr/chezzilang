@@ -851,9 +851,8 @@
                 | "FN" "LPAREN" "RPAREN" "ARROW" <type>
                 | "FN" "LPAREN" <params> "RPAREN" "ARROW" <type>
 
-# A closure body is one expression, or a statement block. A block with statements REQUIRES an
-# annotated return type (`<closureHead>` with "ARROW" <type>); it has no implicit return, so its
-# `return`s (and a legal `-> None` fall-through) are its leaves. `fn() {}` does nothing.
+# A closure body is one expression, or a statement block. A block has no implicit return, so
+# its `return`s are its leaves; without "ARROW" <type> it returns nothing, as a named fn's block does.
 <closureBody> ::= <colonBody> | <braces>
 
 # ===== macro surface =====
