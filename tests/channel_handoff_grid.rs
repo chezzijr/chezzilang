@@ -10,7 +10,7 @@
 //!
 //! The order axis is SHAPED by a 200000-iteration spin on the other side; no expectation depends
 //! on the spin winning. The Go rule every line is judged by ([`judge`]):
-//! 1. every value whose `send` returned (or whose `try_send` returned `true`) is received exactly
+//! 1. every value whose `send` returned (or whose `try_send` succeeded) is received exactly
 //!    once, in order, and nothing else is received (`got == sent`);
 //! 2. close none: both sends complete (`st=ok`);
 //! 3. close after take (the receiver closes only after it holds the first value, then drains the
@@ -200,10 +200,13 @@ fn send_one(sk: int, ch: Channel[int], never: Channel[int], v: int) -> bool {
         return true
     }
     if sk == 1 {
-        while not ch.try_send(v) {
-            spin(1)
+        while true {
+            match ch.try_send(v) {
+                ?_ { return true }
+                !TrySendError.Full: spin(1)
+                !TrySendError.Closed: panic("ch closed")
+            }
         }
-        return true
     }
     wait {
         ch.send(v) {

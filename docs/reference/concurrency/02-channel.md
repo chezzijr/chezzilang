@@ -19,7 +19,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
 | Method | Signature | Notes |
 |--------|-----------|-------|
 | `send` | `send(self, v: T) -> None` | enqueue the value itself (M3.2); the sender MAY keep using it, and its later writes ARE seen by the receiver (one object, Go). On a **bounded** channel a `send` **blocks/parks** while the queue is at capacity (backpressure), resuming once a `recv` frees a slot. On a **rendezvous** channel (`cap == 0`) a `send` blocks until a receiver is already waiting. A blocked sender (rendezvous or full bounded) publishes its value as an OFFER, so a poll can take it, and `send` returns only once a receiver took it; `len()` does not count it |
-| `try_send` | `try_send(self, v: T) -> bool` | **non-blocking** send: `true` once queued, `false` if the send can't proceed — the channel is **closed**, a **bounded** channel is **full**, or a **rendezvous** channel has no receiver already waiting. Never blocks/parks |
+| `try_send` | `try_send(self, v: T) -> !TrySendError` | **non-blocking** send: success once the value is queued or taken, `!TrySendError.Closed` on a **closed** channel, `!TrySendError.Full` when a **bounded** channel is full or a **rendezvous** channel has no receiver already waiting. Never blocks/parks |
 | `recv` | `recv(self) -> T!RecvError` | dequeue (FIFO); blocking surface (see below). `?v`, or `!RecvError` on every call once the channel is closed and drained, with no fault (see "Closing a channel") |
 | `try_recv` | `try_recv(self) -> T?` | **non-blocking** poll: `?v` if queued, `None` if empty (or closed), or a value handed over by a parked rendezvous sender — never blocks, never faults, never suspends a fiber. Drain a mailbox without guarding on `len()` |
 | `len`  | `len(self) -> int` | queued count — use to guard a `recv` |
@@ -192,7 +192,19 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
       _ := Channel[int](0).recv() {}
   }
   ```
-- `try_recv` reads a closed channel as `None`; `try_send` returns `false`.
+- `try_recv` reads a closed channel as `None`; `try_send` gives `!TrySendError.Closed`, also when the
+  channel is full (Rust's `mpsc::TrySendError`). `TrySendError` is a prelude enum (no import). `Closed`
+  is final, so retry on `Full` only:
+
+  ```chezzi
+  fn offer(ch: Channel[int], v: int) -> str {
+      return match ch.try_send(v) {
+          ?_: "sent"
+          !TrySendError.Full: "try again later"
+          !TrySendError.Closed: "give up"
+      }
+  }
+  ```
 - A `Channel[T]` is an `Iterable[T]`: `for v in ch`, a comprehension and `List.from_iter(ch)` / `Set.from_iter(ch)` drain
   it until it is closed and empty (Rust `rx.iter().collect()`, Go `for v := range ch`), so `List.from_iter(ch)`
   blocks until a sender closes it.

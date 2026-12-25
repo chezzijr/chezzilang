@@ -24,7 +24,7 @@ test fn send_then_write_is_seen_by_the_receiver() {
 test fn try_send_and_try_recv_hold_the_handle() {
     ch := Channel[Map[str, int]](1)
     m := {"a": 1}
-    assert ch.try_send(m)
+    ch.try_send(m).unwrap()
     m["b"] = 2
     match ch.try_recv() {
         ?got { assert got.len() == 2 }

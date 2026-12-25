@@ -87,10 +87,10 @@ fn rendezvous_negative_cap_still_faults() {
     assert!(e.contains("Channel capacity must be >= 0"), "{e}");
 }
 
-/// `try_send` on a FULL bounded channel returns `false` (not true — the old unbounded contract);
-/// after a `recv` frees a slot it returns `true`. Single fiber, so fully deterministic on both.
+/// `try_send` on a FULL bounded channel gives `!Full` (not success — the old unbounded contract);
+/// after a `recv` frees a slot it succeeds. Single fiber, so fully deterministic on both.
 #[test]
-fn bounded_channel_try_send_full_returns_false() {
+fn bounded_channel_try_send_full_gives_full() {
     let src = "c := Channel[int](1)\n\
                print(c.try_send(1))\n\
                print(c.try_send(2))\n\
@@ -98,7 +98,7 @@ fn bounded_channel_try_send_full_returns_false() {
                print(c.try_send(3))\n\
                print(c.recv())\n";
     let out = run(src);
-    assert_eq!(out, "true\nfalse\n1\ntrue\n3\n");
+    assert_eq!(out, "None\n!Full\n1\nNone\n3\n");
 }
 
 /// A `send` on a FULL bounded channel with NO possible consumer (top level, no nursery) is a
@@ -317,7 +317,7 @@ fn wait_send_source_order_first_ready_wins() {
 #[test]
 fn bounded_channel_try_send_atomic_no_overfill() {
     let src = "fn producer(c: Channel[int]) {\n\
-               \x20   c.try_send(1)\n\
+               \x20   _ := c.try_send(1)\n\
                }\n\
                fn main() {\n\
                \x20   over := 0\n\
@@ -369,7 +369,7 @@ fn bounded_channel_inline_builder_full_send_faults_not_hang() {
                \x20           g.recv()\n\
                \x20       }\n\
                \x20       inner()\n\
-               \x20       t.try_send(7)\n\
+               \x20       _ := t.try_send(7)\n\
                \x20       t.send(42)\n\
                \x20   }\n\
                \x20   print(\"done\")\n\

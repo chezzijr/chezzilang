@@ -230,6 +230,21 @@ impl Checker {
             );
             return true;
         }
+        // `variant_owners` holds no variant of an enum no one imported (`TrySendError`), so its names
+        // stay free. Against a value of that enum, a bare one is still the bare→binding trap.
+        if let Some(en) = Self::scrutinee_enum(&ty)
+            && crate::resolver::PRELUDE_TYPES.iter().any(|p| p.name == en)
+            && self
+                .variants
+                .contains_key(&(en.to_string(), name.to_string()))
+        {
+            self.error(
+                span,
+                format!(
+                    "'{name}' is a variant of enum '{en}'; write it qualified as '{en}.{name}'"
+                ),
+            );
+        }
         if let Some(h) = hover {
             self.hover_record_at(h, &ty, HoverKind::Local, None);
         }

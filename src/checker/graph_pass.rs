@@ -196,7 +196,7 @@ impl Checker {
             }
         }
         c.module_labels = graph.modules.iter().map(|m| m.label()).collect();
-        c.range_key = crate::resolver::prelude_struct_key(graph, crate::resolver::RANGE_STRUCT);
+        c.range_key = crate::resolver::prelude_type_key(graph, crate::resolver::RANGE_STRUCT);
         // ROOT REDESIGN — module-scoped IDENTITY KEYS: scan every non-native module's struct/enum/alias
         // names and key EACH one `<module-key>::Name` (via the shared `resolver::module_keys`, the SAME
         // derivation the compiler uses), so the checker, compiler, and VM agree on every key (parity) and
@@ -266,7 +266,7 @@ impl Checker {
         c.graph_binds = std::rc::Rc::clone(&binds);
         for (idx, lm) in graph.modules.iter().enumerate() {
             c.module_idx_of.insert(lm.id.clone(), idx);
-            c.skipped_prelude_structs = graph.skipped_prelude_structs(lm);
+            c.skipped_prelude_types = graph.skipped_prelude_types(lm);
             c.skip_fn_bodies = graph.fn_skips(lm);
             c.native_body_skips = graph.native_body_skips(lm);
             // A default declared in a std module is checked only when its name is spelled after a

@@ -176,7 +176,7 @@ impl Checker {
             carrier_seeds: CarrierSeeds::default(),
             imported_variants: HashMap::new(),
             native_prelude_sigs: HashMap::new(),
-            skipped_prelude_structs: Vec::new(),
+            skipped_prelude_types: Vec::new(),
             skip_fn_bodies: crate::resolver::SkippedFns::default(),
             native_body_skips: crate::resolver::SkippedFns::default(),
             keep_default_names: None,

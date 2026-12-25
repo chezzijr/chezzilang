@@ -219,16 +219,10 @@ fn _publish[T](h: _Hub[T], v: T) -> _Hub[T] {
     s := _Stamped(seq=h.seq, v=v)
     h.seq += 1
     for ch in h.subs {
-        while not ch.try_send(s) {
-            match ch.try_recv() {
-                ?_ {}
-                None {
-                    # The receiver drained its mailbox after the failed `try_send`: send once
-                    # more. It fails only on a closed mailbox, so the loop still ends.
-                    _ := ch.try_send(s)
-                    break
-                }
-            }
+        # A full mailbox drops its oldest value. The publisher is the only sender, so the next try
+        # finds room; a closed mailbox ends the loop.
+        while ch.try_send(s) == !TrySendError.Full {
+            _ := ch.try_recv()
         }
     }
     return h

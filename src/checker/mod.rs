@@ -1218,7 +1218,7 @@ struct Checker {
     /// TICKET-187 — the `std.json` module's id, when the graph holds it. `decode[T](s)` on this
     /// module (and only this one) is JSON decode (`Resolution::Decode`).
     json_module: Option<ModuleId>,
-    /// The runtime key of the `Range` struct `a..b` builds ([`crate::resolver::prelude_struct_key`]).
+    /// The runtime key of the `Range` struct `a..b` builds ([`crate::resolver::prelude_type_key`]).
     range_key: String,
     /// Every dotted (2+ segment) whole-module import in the current module, as `(path, bound name,
     /// full path bound)` (TICKET-175). The third field is `false` for `import a.b as c`, which binds
@@ -1527,10 +1527,10 @@ struct Checker {
     /// the prelude module is hoisted (it's always linked before the entry, so this is filled before any
     /// user module's inference reads it).
     native_prelude_sigs: HashMap<String, FnSig>,
-    /// TICKET-255 — set per module by `run_graph_pass` from [`ModuleGraph::skipped_prelude_structs`]:
-    /// the prelude structs whose method bodies are not checked, because the graph builds no value
+    /// TICKET-255 — set per module by `run_graph_pass` from [`ModuleGraph::skipped_prelude_types`]:
+    /// the prelude types whose method bodies are not checked, because the graph builds no value
     /// of them.
-    skipped_prelude_structs: Vec<&'static str>,
+    skipped_prelude_types: Vec<&'static str>,
     /// TICKET-265 — set per module by `run_graph_pass` from [`ModuleGraph::fn_skips`]: the top-level
     /// fns of a std module that the program does not reach. Their bodies are not checked.
     skip_fn_bodies: crate::resolver::SkippedFns,

@@ -32,6 +32,8 @@ The core language is implemented through M24 and still evolves:
 - text helpers as `str` methods and eager list helpers as `List` methods, written in Chezzi in
   `std/prelude.chz`; `std.iter` takes any `Iterable` and its adapters are lazy (2026-12-24, breaking:
   `std.string` holds only `Stringable`; `imap`/`ifilter`/`islice` are `map`/`filter`/`take`);
+- a form that does not fault for the core operations (`xs.get(i)`, `n.checked_add(x)`, `s.to_ord()`), and
+  `ch.try_send(v)` that gives `Full` or `Closed` (2026-12-25, breaking);
 - `std.json`, `duration`, `datetime`, `flag` and `log` use methods, protocols and generics (2026-12-24,
   breaking): `j["a"].as_int()`, `dt.add(d)`, `a < b`, `count := fs.int(...)`, `log.Level.Warn`;
 - modules, including Python full paths (`a.b.X`), `_` names private to their module, and imported

@@ -62,18 +62,30 @@ impl Vm {
                     SendStep::Sent | SendStep::Parked => Ok(Value::nil()),
                 }
             }
-            // `try_send` is the non-blocking partner of `send`: it never parks. It returns `false` when
-            // the send can't proceed — the channel is CLOSED, a BOUNDED channel is FULL (queue at
-            // capacity), or a rendezvous channel has no parked receiver — and `true` once the value
-            // moved. (An unbounded channel is never full.) The decision is `send`'s own
-            // (`Vm::send_commit`), with no offer: a `try_send` never waits for a taker.
+            // `try_send` is the non-blocking partner of `send`: it never parks. It gives `!Closed` on a
+            // CLOSED channel, `!Full` when a BOUNDED channel is at capacity or a rendezvous channel has
+            // no parked receiver, and success once the value moved. (An unbounded channel is never
+            // full.) The decision is `send`'s own (`Vm::send_commit`, one lock), with no offer: a
+            // `try_send` never waits for a taker.
             // NOTE: the full-vs-not decision on a bounded channel under multi-sender contention is the
             // SAME nondeterminism class as `try_recv` returning `None`-vs-`Some` under contention.
             ChannelMethod::TrySend => {
                 self.arity_err("try_send", args, 1, span)?;
                 let core = self.channel_core(h);
-                let sent = matches!(self.send_commit(h, &core, args[0], None), SendOutcome::Sent);
-                Ok(Value::bool(sent))
+                let [full, closed] = self.program.try_send_error_vids;
+                let variant_id = match self.send_commit(h, &core, args[0], None) {
+                    SendOutcome::Sent => {
+                        return Ok(self.alloc_enum("Result", "Ok", &[Value::nil()]));
+                    }
+                    SendOutcome::Full => full,
+                    SendOutcome::Closed => closed,
+                    SendOutcome::Offered => unreachable!("a try_send publishes no offer"),
+                };
+                let e = self.heap.alloc(Obj::Enum {
+                    variant_id,
+                    payload: RVec::new(),
+                });
+                Ok(self.alloc_enum("Result", "Err", &[Value::obj(e)]))
             }
             ChannelMethod::Recv => {
                 self.arity_err("recv", args, 0, span)?;

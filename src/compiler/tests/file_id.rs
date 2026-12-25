@@ -200,6 +200,24 @@ print(e.error())
     }
 }
 
+/// `TrySendError.error` follows the same gate: compiled only for a graph whose non-prelude source
+/// holds a `try_send` or names the enum.
+#[test]
+fn try_send_error_methods_are_compiled_only_for_a_graph_that_uses_them() {
+    let rows: &[(&str, bool)] = &[
+        ("c := Channel[int](1)\nc.send(1)\n", false),
+        ("c := Channel[int](1)\nprint(c.try_send(1))\n", true),
+        ("print(TrySendError.Full.error())\n", true),
+    ];
+    for (src, used) in rows {
+        let graph = graph_of(src);
+        let program = compile_graph(&graph).unwrap_or_else(|e| panic!("{src:?}: {}", e.message));
+        let key = crate::resolver::prelude_type_key(&graph, crate::resolver::TRY_SEND_ERROR_ENUM);
+        let has = program.enum_methods[&key].contains_key("error");
+        assert_eq!(has, *used, "{src:?} compiled TrySendError.error: {has}");
+    }
+}
+
 #[test]
 fn module_protos_carry_their_graph_file_ids() {
     let graph = build_diamond();

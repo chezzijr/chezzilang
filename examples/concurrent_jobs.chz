@@ -44,6 +44,13 @@ fn check(name: str, got: int, want: int) {
     }
 }
 
+fn sent(r: !TrySendError) -> bool {
+    return match r {
+        ?_: true
+        !_: false
+    }
+}
+
 fn b2i(b: bool) -> int {
     if b {
         return 1
@@ -442,12 +449,12 @@ fn main() {
     check("p4.wait_closedfirst_assign", wa, 9)
     # Channel try_send / try_recv / len / for-drain after close
     ch := Channel[int]()
-    ok1 := ch.try_send(1)
-    ch.try_send(2)
-    ch.try_send(3)
+    ok1 := sent(ch.try_send(1))
+    _ := ch.try_send(2)
+    _ := ch.try_send(3)
     l := ch.len()
     ch.close()
-    ok2 := ch.try_send(9)
+    ok2 := ch.try_send(9) != !TrySendError.Closed
     drained := 0
     for v in ch {
         drained = drained + v
@@ -465,11 +472,11 @@ fn main() {
     # bounded Channel[T](cap): cap() + try_send backpressure on a FULL channel. Single-threaded, so the
     # full-vs-not decision is deterministic (under multi-sender contention it would not be) → serial==M:N.
     bc := Channel[int](2)
-    bs1 := bc.try_send(1)                  # 1 queued
-    bc.try_send(2)                         # 2 queued → at capacity
-    bs3 := bc.try_send(3)                  # full (cap 2) → rejected
+    bs1 := sent(bc.try_send(1))           # 1 queued
+    _ := bc.try_send(2)                    # 2 queued → at capacity
+    bs3 := bc.try_send(3) != !TrySendError.Full # full (cap 2) → rejected
     _ := bc.recv()                         # free a slot
-    bs4 := bc.try_send(4)                  # fits again
+    bs4 := sent(bc.try_send(4))           # fits again
     check("p4.bounded_cap", bc.cap(), 2)
     check("p4.unbounded_cap", Channel[int]().cap(), -1)
     check("p4.bounded_send_ok", b2i(bs1), 1)

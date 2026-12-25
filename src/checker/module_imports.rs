@@ -545,9 +545,15 @@ impl Checker {
             // each variant's payload under the declaring module's runtime key; expose
             // it bare under the bind name.
             let key = self.type_key(&imp.target, member);
+            // As for a struct (`bind_imported_struct_name`): a module's own declaration shadows the
+            // name an import no one wrote binds. The shape stays: `try_send` still gives this enum.
+            let implicit = imp.span.is_nowhere();
+            let shadowed = implicit && self.bare_types.get(bind).is_some_and(|own| *own != key);
             self.enums.insert(key.clone(), edef.variant_names.clone());
-            self.enum_names.insert(bind.clone());
-            self.bare_types.insert(bind.clone(), key.clone());
+            if !shadowed {
+                self.enum_names.insert(bind.clone());
+                self.bare_types.insert(bind.clone(), key.clone());
+            }
             self.enum_type_params
                 .insert(key.clone(), edef.type_params.clone());
             self.enum_methods.insert(key.clone(), edef.methods.clone());
@@ -558,10 +564,13 @@ impl Checker {
                 let mut vi = vinfo.clone();
                 vi.enum_name = key.clone();
                 self.variants.insert((key.clone(), vname.clone()), vi);
-                self.variant_owners
-                    .entry(vname.clone())
-                    .or_default()
-                    .push(bind.clone());
+                // The import no one wrote reserves no variant name.
+                if !implicit {
+                    self.variant_owners
+                        .entry(vname.clone())
+                        .or_default()
+                        .push(bind.clone());
+                }
             }
             self.record_imported_type_hover(
                 bind,

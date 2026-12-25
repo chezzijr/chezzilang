@@ -401,9 +401,9 @@ fn vm_channel_drains_buffered_after_close() {
 }
 
 #[test]
-fn vm_channel_try_send_false_when_closed() {
+fn vm_channel_try_send_gives_closed_when_closed() {
     let src = "fn main() {\n    ch := Channel[int]()\n    print(ch.try_send(1))\n    ch.close()\n    print(ch.try_send(2))\n}\nmain()\n";
-    assert_eq!(run(src), "true\nfalse\n");
+    assert_eq!(run(src), "None\n!Closed\n");
 }
 
 #[test]

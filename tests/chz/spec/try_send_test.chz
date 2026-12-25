@@ -1,0 +1,110 @@
+# tests/chz/spec/try_send_test.chz — `Channel.try_send` says why it did not send: `!TrySendError`.
+#
+# Axes: channel kind {unbounded, bounded with room, bounded full, rendezvous with no receiver,
+# rendezvous with a parked receiver} x {open, closed}. A closed channel gives `Closed` for every kind,
+# also when it is full (Rust `mpsc::SyncSender::try_send`). An open one gives `Full` when nothing can
+# take the value, and success otherwise.
+
+# The outcome of one `try_send`, as a word.
+fn word(r: !TrySendError) -> str {
+    return match r {
+        ?_: "sent"
+        !TrySendError.Full: "full"
+        !TrySendError.Closed: "closed"
+    }
+}
+
+fn channel(kind: str) -> Channel[int] {
+    ch := match kind {
+        "unbounded": Channel[int]()
+        "room": Channel[int](2)
+        "full": Channel[int](1)
+        _: Channel[int](0)
+    }
+    if kind != "rendezvous" {
+        ch.send(1)
+    }
+    return ch
+}
+
+test fn try_send_grid() {
+    rows := [("unbounded", "sent"), ("room", "sent"), ("full", "full"), ("rendezvous", "full")]
+    for kind, open in rows {
+        ch := channel(kind)
+        before := ch.len()
+        assert word(ch.try_send(7)) == open, kind
+        assert ch.len() == (if open == "sent": before + 1 else: before), kind
+        ch.close()
+        left := ch.len()
+        for _ in 0..2 {
+            assert word(ch.try_send(7)) == "closed", "{kind}, closed"
+        }
+        assert ch.len() == left, "{kind}, closed"
+    }
+}
+
+# A rendezvous channel gives `Full` until the receiver parks, then success; `Closed` after `close`.
+test fn rendezvous_with_a_receiver() {
+    ch := Channel[int](0)
+    got := Channel[int](1)
+    parallel {
+        spawn {
+            got.send(ch.recv().unwrap())
+        }
+        spawn {
+            last := word(ch.try_send(5))
+            while last == "full" {
+                last = word(ch.try_send(5))
+            }
+            assert last == "sent"
+        }
+    }
+    assert got.recv().unwrap() == 5
+    ch.close()
+    assert word(ch.try_send(6)) == "closed"
+}
+
+# A receiver parked when the channel closes: the sender sees `Full`, `Closed`, or a taken value, and
+# the retry loop on `Full` ends.
+test fn a_retry_loop_on_full_ends_on_close() {
+    for _ in 0..200 {
+        ch := Channel[int](1)
+        ch.send(0)
+        parallel {
+            spawn {
+                while ch.try_send(1) == !TrySendError.Full {}
+            }
+            spawn {
+                ch.close()
+            }
+        }
+        assert ch.try_send(1) == !TrySendError.Closed
+    }
+}
+
+fn push(ch: Channel[int], v: int) -> !TrySendError {
+    ch.try_send(v)?
+}
+
+test fn the_error_is_an_ordinary_error() {
+    ch := Channel[int](1)
+    push(ch, 1).unwrap()
+    full: Error = match push(ch, 2) {
+        ?_: panic("sent")
+        !e: e
+    }
+    assert full.error() == "sending on a full channel"
+    ch.close()
+    ch.try_send(3) else e {
+        assert e.error() == "sending on a closed channel"
+        assert "{e}" == "Closed"
+        return
+    }
+    assert false, "sent on a closed channel"
+}
+
+# The name needs no import, and a declaration of the program's own shadows it.
+test fn the_name_is_in_scope() {
+    e := TrySendError.Full
+    assert e != TrySendError.Closed
+}

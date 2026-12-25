@@ -97,7 +97,7 @@ pub fn compile_entry_file(
 /// Compile a whole resolved module graph in dependency order.
 pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
     let mut c = Compiler::new();
-    c.unused_prelude_structs = graph.prelude_used.unused();
+    c.unused_prelude_types = graph.prelude_used.unused();
     // FFI ROOT FIX (fix4): resolve every extern fn's C signature ONCE in the checker (module-scoped,
     // every alias spelling), then lower each extern from that table — never re-resolving alias names
     // in the backend's flat bare map (the collision whack-a-mole's root). Keyed by graph module idx.
@@ -220,11 +220,15 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
     c.program.field_ic_sites = c.field_ic_next;
     c.program.task_entry = c.spawn_entry_proto("<task entry>", None, 0, Span::RUNTIME);
     c.program.method_ic_sites = c.method_ic_next;
-    c.program.range_key = crate::resolver::prelude_struct_key(graph, crate::resolver::RANGE_STRUCT);
+    c.program.range_key = crate::resolver::prelude_type_key(graph, crate::resolver::RANGE_STRUCT);
     c.program.recv_error_key =
-        crate::resolver::prelude_struct_key(graph, crate::resolver::RECV_ERROR_STRUCT);
+        crate::resolver::prelude_type_key(graph, crate::resolver::RECV_ERROR_STRUCT);
+    let try_send_error =
+        crate::resolver::prelude_type_key(graph, crate::resolver::TRY_SEND_ERROR_ENUM);
+    c.program.try_send_error_vids =
+        ["Full", "Closed"].map(|v| c.variant_id_of_key(&try_send_error, v));
     c.program.location_key =
-        crate::resolver::prelude_struct_key(graph, crate::resolver::LOCATION_STRUCT);
+        crate::resolver::prelude_type_key(graph, crate::resolver::LOCATION_STRUCT);
     // Module 0 of a graph is the prelude.
     let prelude = graph.modules.first().map(|lm| &lm.ast.stmts[..]);
     c.program.print_defaults = call::prelude_print_defaults(prelude.unwrap_or_default())?;
@@ -320,10 +324,10 @@ struct PendingInherit {
 
 struct Compiler {
     program: Program,
-    /// TICKET-255 — the prelude structs the graph records no use of ([`ModuleGraph::prelude_used`]):
+    /// TICKET-255 — the prelude types the graph records no use of ([`ModuleGraph::prelude_used`]):
     /// their prelude methods are not compiled, and [`Compiler::emit_new_struct`] stops a build that
     /// emits one.
-    unused_prelude_structs: Vec<&'static str>,
+    unused_prelude_types: Vec<&'static str>,
     /// Set per module from [`ModuleGraph::native_body_skips`]: the prelude's bodied
     /// native methods (`int.from`, `Option.unwrap`) that no source names get no proto.
     native_body_skips: crate::resolver::SkippedFns,
@@ -580,6 +584,7 @@ impl Compiler {
             structs: HashMap::new(),
             range_key: crate::resolver::RANGE_STRUCT.to_string(),
             recv_error_key: crate::resolver::RECV_ERROR_STRUCT.to_string(),
+            try_send_error_vids: [crate::base::op::VID_NONE; 2],
             location_key: crate::resolver::LOCATION_STRUCT.to_string(),
             print_defaults: [String::new(), String::new()],
             protocol_defaults: Vec::new(),
@@ -647,7 +652,7 @@ impl Compiler {
         }
         Compiler {
             program,
-            unused_prelude_structs: Vec::new(),
+            unused_prelude_types: Vec::new(),
             native_body_skips: Default::default(),
             skip_fns: crate::resolver::SkippedFns::default(),
             hook_table: crate::checker::HookTable::new(),
@@ -987,7 +992,7 @@ impl Compiler {
                     self.hook_sets.insert(key.clone(), *set);
                 }
                 // TICKET-255 — a prelude struct's methods are compiled only for a graph that uses it.
-                let skip = module_idx == 0 && self.unused_prelude_structs.contains(&name.as_str());
+                let skip = module_idx == 0 && self.unused_prelude_types.contains(&name.as_str());
                 for m in methods.iter().filter(|_| !skip) {
                     let mname = self.method_name(module_idx, m);
                     self.pending_witnesses = self.member_witnesses(module_idx, &key, &mname);
@@ -1050,11 +1055,13 @@ impl Compiler {
                 if methods.is_empty() && listed.is_empty() {
                     continue;
                 }
+                // As for a prelude struct: compiled only for a graph that uses it.
+                let skip = module_idx == 0 && self.unused_prelude_types.contains(&name.as_str());
                 let mut compiled: HashMap<String, ProtoId> = HashMap::new();
                 if let Some(set) = self.hook_table.get(&(module_idx, key.clone())) {
                     self.hook_sets.insert(key.clone(), *set);
                 }
-                for m in methods {
+                for m in methods.iter().filter(|_| !skip) {
                     let mname = self.method_name(module_idx, m);
                     self.pending_witnesses = self.member_witnesses(module_idx, &key, &mname);
                     let pid = self.compile_fn(m, false)?;
@@ -1249,7 +1256,7 @@ impl Compiler {
         span: Span,
     ) -> Result<(), CompileError> {
         if let Some(name) = self
-            .unused_prelude_structs
+            .unused_prelude_types
             .iter()
             .find(|n| key == self.type_key(0, n))
         {

@@ -34,7 +34,7 @@ fn main() {
     }
     print(out.recv())                   # 15, however the threads interleave
 
-    # `try_send` after close returns false (never faults) — the safe, verbose partner of `send`.
+    # `try_send` after close gives `!Closed` (never faults) — the safe, verbose partner of `send`.
     done := Channel[int]()
     done.close()
     print(done.try_send(99))

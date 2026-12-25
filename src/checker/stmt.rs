@@ -338,7 +338,7 @@ impl Checker {
                 }
                 for (i, m) in methods.iter().enumerate() {
                     // TICKET-255 — a graph that builds no value of a prelude struct skips its bodies.
-                    if self.skipped_prelude_structs.contains(&name.as_str()) {
+                    if self.skipped_prelude_types.contains(&name.as_str()) {
                         continue;
                     }
                     if m.is_test {
@@ -423,6 +423,10 @@ impl Checker {
                     self.check_overload_decls(methods, &ov, type_params, &self_ty);
                 }
                 for (i, m) in methods.iter().enumerate() {
+                    // As for a prelude struct (TICKET-255).
+                    if self.skipped_prelude_types.contains(&name.as_str()) {
+                        continue;
+                    }
                     if m.is_test {
                         self.validate_test_fn_shape(m, Some(&host_key));
                     } else if is_suite && is_lifecycle_hook(&m.name) {

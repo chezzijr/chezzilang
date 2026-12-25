@@ -623,7 +623,7 @@ pub fn acquire_update_guard_within<'a>(
 /// `push_back`; `recv`/`try_recv` lock + `pop_front`; `len` locks + len. `cap` is `None` for an
 /// unbounded `Channel[T]()` (the default — `send` never blocks) and `Some(n)` for a bounded
 /// `Channel[T](n)`: once `n` messages are queued a `send` BLOCKS/parks until a `recv` frees a slot
-/// (backpressure), and `try_send` returns `false`. A freed slot wakes parked senders exactly as a
+/// (backpressure), and `try_send` gives `!Full`. A freed slot wakes parked senders exactly as a
 /// `send` wakes parked receivers (the not-full waiter set mirrors the not-empty one).
 ///
 /// B3.3-threads: `cv` is the real-OS-thread blocking primitive. A `recv` on an empty queue waits on
@@ -641,7 +641,7 @@ pub struct ChannelCore {
     /// Bounded-channel capacity: `None` = unbounded (`send` never blocks); `Some(0)` = rendezvous
     /// (TICKET-028) — a send moves only into a parked receiver's slot (TICKET-185,
     /// [`ChanState::send`]), because a cap-0 channel has no buffer; `Some(n>0)` = a bounded FIFO whose `send` parks
-    /// the fiber once `n` messages are queued and whose `try_send` returns `false` when full.
+    /// the fiber once `n` messages are queued and whose `try_send` gives `!Full` when full.
     /// Immutable after construction (set once by `Op::NewChannel`).
     pub cap: Option<usize>,
     /// `timer(ms)` timeout channel: `Some(deadline)` iff this channel was built by `timer`. It is

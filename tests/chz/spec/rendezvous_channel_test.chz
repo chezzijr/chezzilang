@@ -61,8 +61,8 @@ test fn try_recv_sees_a_parked_rendezvous_sender() {
 }
 
 test fn rendezvous_try_send_declines_with_no_receiver() {
-    assert Channel[int](0).try_send(1) == false
-    assert Channel[int]().try_send(1) == true
+    assert Channel[int](0).try_send(1) == !TrySendError.Full
+    Channel[int]().try_send(1).unwrap()
 }
 
 test fn rendezvous_send_hands_off_to_a_waiting_receiver() {
@@ -313,7 +313,7 @@ test fn a_wait_receiver_never_strands_a_rendezvous_value() {
 }
 
 # TICKET-185 — `try_send` succeeds once a receiver is parked on a rendezvous channel (Go:
-# `try_send true` / `got 5`): the receiver's slot takes the value. It returns `false` until then,
+# `try_send true` / `got 5`): the receiver's slot takes the value. It gives `!Full` until then,
 # so the spin ends exactly when the receiver is parked.
 test fn try_send_hands_off_to_a_parked_receiver() {
     ch := Channel[int](0)
@@ -326,7 +326,7 @@ test fn try_send_hands_off_to_a_parked_receiver() {
         }
         spawn {
             n := 1
-            while not ch.try_send(5) {
+            while ch.try_send(5) == !TrySendError.Full {
                 n += 1
             }
             tries.set(n)

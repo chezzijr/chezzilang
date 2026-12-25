@@ -118,51 +118,58 @@ pub const RECV_ERROR_STRUCT: &str = "RecvError";
 /// The prelude struct `Error.origin` answers with (`Some(Location(line, col, file))`); the VM builds it.
 pub const LOCATION_STRUCT: &str = "Location";
 
-/// One struct of `std.prelude` that every module sees with no `import` line.
-pub struct PreludeStruct {
+/// The prelude enum `Channel.try_send` answers with on a full or a closed channel; the VM builds it.
+pub const TRY_SEND_ERROR_ENUM: &str = "TrySendError";
+
+/// One struct or enum of `std.prelude` that every module sees with no `import` line.
+pub struct PreludeType {
     pub name: &'static str,
     /// TICKET-255 — the words whose presence in a non-prelude source marks the graph as able to
     /// build this struct ([`PreludeUse::named_in`]).
     pub words: &'static [&'static str],
 }
 
-/// The structs of `std.prelude` that every module sees with no `import` line: the one list the
+/// The structs and enums of `std.prelude` that every module sees with no `import` line: the one list the
 /// resolver's implicit import ([`prelude_import`]) and the
 /// TICKET-255 method gate ([`PreludeUse`]) read. `RecvError` is built by `Channel.recv`, so a
 /// `recv` in the source (a call or a `wait` recv arm) uses it. `Location` is built by `origin()`.
-pub const PRELUDE_STRUCTS: [PreludeStruct; 3] = [
-    PreludeStruct {
+pub const PRELUDE_TYPES: [PreludeType; 4] = [
+    PreludeType {
         name: RANGE_STRUCT,
         words: &[RANGE_STRUCT],
     },
-    PreludeStruct {
+    PreludeType {
         name: RECV_ERROR_STRUCT,
         words: &[RECV_ERROR_STRUCT, "recv"],
     },
-    PreludeStruct {
+    PreludeType {
         name: LOCATION_STRUCT,
         words: &[LOCATION_STRUCT],
     },
+    PreludeType {
+        name: TRY_SEND_ERROR_ENUM,
+        words: &[TRY_SEND_ERROR_ENUM, "try_send"],
+    },
 ];
 
-/// TICKET-255 — which [`PRELUDE_STRUCTS`] a graph can build, by position in that list, and whether
+/// TICKET-255 — which [`PRELUDE_TYPES`] a graph can build, by position in that list, and whether
 /// it names a bodied method of a prelude `native struct` or `native enum` (`int.from`,
-/// `Option.unwrap`). The checker and the compiler skip the method bodies of every prelude struct the
+/// `Option.unwrap`). The checker and the compiler skip the method bodies of every prelude type the
 /// graph does not use, and the bodied native methods when it names none of them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PreludeUse([bool; PRELUDE_STRUCTS.len()], bool);
+pub struct PreludeUse([bool; PRELUDE_TYPES.len()], bool);
 
 impl PreludeUse {
-    /// Every prelude struct used: the test graph ([`standalone_graph`]) and a run of the prelude itself.
-    pub const ALL: Self = Self([true; PRELUDE_STRUCTS.len()], true);
+    /// Every prelude type used: the test graph ([`standalone_graph`]) and a run of the prelude itself.
+    pub const ALL: Self = Self([true; PRELUDE_TYPES.len()], true);
 
-    /// The prelude structs whose [`PreludeStruct::words`] `source` holds, and whether its tokens
+    /// The prelude types whose [`PreludeType::words`] `source` holds, and whether its tokens
     /// read a bodied prelude native method ([`prelude_native_body_names`]) as a member
     /// (`words.members`): such a method is reached only through a member path (`int.from(x)`,
     /// `T.from(x)`, `?.from`), and `from` alone is the import keyword.
     fn named_in(source: &str, words: &Words) -> Self {
         Self(
-            PRELUDE_STRUCTS.map(|p| p.words.iter().any(|w| source.contains(w))),
+            PRELUDE_TYPES.map(|p| p.words.iter().any(|w| source.contains(w))),
             prelude_native_body_names()
                 .iter()
                 .any(|n| words.members.binary_search(n).is_ok()),
@@ -174,9 +181,9 @@ impl PreludeUse {
         self.1
     }
 
-    /// Record a use of prelude struct `name`.
+    /// Record a use of prelude type `name`.
     pub fn mark(&mut self, name: &str) {
-        for (used, p) in self.0.iter_mut().zip(&PRELUDE_STRUCTS) {
+        for (used, p) in self.0.iter_mut().zip(&PRELUDE_TYPES) {
             *used |= p.name == name;
         }
     }
@@ -189,19 +196,19 @@ impl PreludeUse {
         self.1 |= other.1;
     }
 
-    /// True when prelude struct `name` is used.
+    /// True when prelude type `name` is used.
     pub fn uses(&self, name: &str) -> bool {
         self.0
             .iter()
-            .zip(&PRELUDE_STRUCTS)
+            .zip(&PRELUDE_TYPES)
             .any(|(used, p)| *used && p.name == name)
     }
 
-    /// The names of the prelude structs not used.
+    /// The names of the prelude types not used.
     pub fn unused(&self) -> Vec<&'static str> {
         self.0
             .iter()
-            .zip(&PRELUDE_STRUCTS)
+            .zip(&PRELUDE_TYPES)
             .filter(|(used, _)| !**used)
             .map(|(_, p)| p.name)
             .collect()
@@ -213,8 +220,8 @@ impl PreludeUse {
 pub struct ModuleGraph {
     pub entry: ModuleId,
     pub modules: Vec<LoadedModule>,
-    /// TICKET-255 — the one answer to "can this graph build prelude struct X" for each of
-    /// [`PRELUDE_STRUCTS`]. X is used when a module other than the prelude holds one of its words in
+    /// TICKET-255 — the one answer to "can this graph build prelude type X" for each of
+    /// [`PRELUDE_TYPES`]. X is used when a module other than the prelude holds one of its words in
     /// its source, when the entry IS the prelude, or (for `Range`) when `desugar::run` walks a range
     /// literal that is not a counting-loop iterand. For an unused X, the checker and the compiler
     /// skip the bodies of its prelude methods.
@@ -258,11 +265,11 @@ pub const CODEC_MODULE: &[&str] = &["std", "codec"];
 /// rooted as [`JSON_DECODE_PARSE`] is.
 pub const CODEC_JSON_DECODER: &str = "json_decoder";
 
-/// The runtime key of the prelude struct `name` (one of [`PRELUDE_STRUCTS`]): the struct of that name
+/// The runtime key of the prelude type `name` (one of [`PRELUDE_TYPES`]): the type of that name
 /// graph module 0 declares. Module 0 is the prelude (the resolver visits it first), and a std type
 /// keeps its bare name. The test-only standalone graph has one module, which carries the prelude's
 /// declaration.
-pub fn prelude_struct_key(graph: &ModuleGraph, name: &str) -> String {
+pub fn prelude_type_key(graph: &ModuleGraph, name: &str) -> String {
     user_type_keys(graph)
         .into_iter()
         .find(|k| k.module == 0 && k.name == name)
@@ -270,9 +277,9 @@ pub fn prelude_struct_key(graph: &ModuleGraph, name: &str) -> String {
 }
 
 impl ModuleGraph {
-    /// TICKET-255 — the prelude structs whose method bodies the checker skips in `lm`: the unused
+    /// TICKET-255 — the prelude types whose method bodies the checker skips in `lm`: the unused
     /// ones when `lm` is the prelude, else none (the struct, fields and signatures stay).
-    pub fn skipped_prelude_structs(&self, lm: &LoadedModule) -> Vec<&'static str> {
+    pub fn skipped_prelude_types(&self, lm: &LoadedModule) -> Vec<&'static str> {
         if lm.dotted == ["std", "prelude"] {
             self.prelude_used.unused()
         } else {
@@ -695,17 +702,17 @@ pub fn graph_global_binds(graph: &ModuleGraph) -> Vec<Vec<(String, GlobalSource)
     out
 }
 
-/// The import no one wrote that gives every module but the prelude the [`PRELUDE_STRUCTS`]:
-/// `import Range, RecvError, Location from std.prelude`, with `prelude` the prelude's id.
+/// The import no one wrote that gives every module but the prelude the [`PRELUDE_TYPES`]:
+/// `import Range, RecvError, Location, TrySendError from std.prelude`, with `prelude` the prelude's id.
 /// `Span::NOWHERE` marks it as written by no one (no unused-import or duplicate diagnostic).
 pub fn prelude_import(prelude: ModuleId) -> ResolvedImport {
     ResolvedImport {
         target: prelude,
         import: Import::From {
             path: vec!["std".to_string(), "prelude".to_string()],
-            names: PRELUDE_STRUCTS.map(|p| (p.name.to_string(), None)).to_vec(),
-            name_spans: vec![Span::NOWHERE; PRELUDE_STRUCTS.len()],
-            member_spans: vec![Span::NOWHERE; PRELUDE_STRUCTS.len()],
+            names: PRELUDE_TYPES.map(|p| (p.name.to_string(), None)).to_vec(),
+            name_spans: vec![Span::NOWHERE; PRELUDE_TYPES.len()],
+            member_spans: vec![Span::NOWHERE; PRELUDE_TYPES.len()],
         },
         span: Span::NOWHERE,
     }
@@ -1236,7 +1243,7 @@ struct Builder {
     /// Monotonic source of [`LoadedModule::file`] ids. A `Cell` because `parse` runs from `&self`
     /// contexts; the first module lexed gets 1, so 0 stays the synthesized/standalone sentinel.
     file_seq: std::cell::Cell<u32>,
-    /// TICKET-255 — the prelude structs whose words a non-prelude module's source holds. Feeds
+    /// TICKET-255 — the prelude types whose words a non-prelude module's source holds. Feeds
     /// [`ModuleGraph::prelude_used`].
     prelude_named: std::cell::Cell<PreludeUse>,
     /// TICKET-265 — each parsed module's identifier words with their lines ([`lexer::ident_words`]),
@@ -1568,10 +1575,10 @@ impl Builder {
                 });
             }
         }
-        // TICKET-253: the [`PRELUDE_STRUCTS`] (`Range`, `RecvError`, `Location`) are structs of
+        // TICKET-253: the [`PRELUDE_TYPES`] (`Range`, `RecvError`, `Location`, `TrySendError`) are types of
         // `std.prelude` that every module sees with no `import` line. The one seam that makes it so:
-        // each module but the prelude itself resolves the import `import Range, RecvError, Location
-        // from std.prelude`, so the checker, compiler and VM carry the types through the ordinary
+        // each module but the prelude itself resolves the import `import Range, RecvError, Location,
+        // TrySendError from std.prelude`, so the checker, compiler and VM carry the types through the ordinary
         // from-import path. `Span::NOWHERE` marks it as written by no one.
         if dotted != ["std".to_string(), "prelude".to_string()] {
             let prelude_path = ["std".to_string(), "prelude".to_string()];
@@ -1762,7 +1769,7 @@ fn lex_and_parse(
 struct SharedStdParse {
     module: Module,
     words: Words,
-    /// The prelude structs whose words the source holds (none for the prelude).
+    /// The prelude types whose words the source holds (none for the prelude).
     prelude_named: PreludeUse,
     file: u32,
 }

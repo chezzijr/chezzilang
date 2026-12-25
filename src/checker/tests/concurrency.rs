@@ -233,9 +233,36 @@ fn channel_close_rejects_args() {
 }
 
 #[test]
-fn channel_try_send_returns_bool() {
+fn channel_try_send_returns_the_reason() {
     ok(
-        "fn main() {\n    ch := Channel[int]()\n    sent: bool = ch.try_send(1)\n    print(sent)\n}\nmain()\n",
+        "fn main() {\n    ch := Channel[int]()\n    sent: !TrySendError = ch.try_send(1)\n    print(sent)\n}\nmain()\n",
+    );
+    // A result is not a condition: the old `bool` form is an error at its own line.
+    rejects(
+        "ch := Channel[int]()\nif ch.try_send(1) {\n    print(1)\n}\n",
+        "TrySendError",
+    );
+}
+
+/// No program imports `TrySendError`, so its variant names stay free: a binder, a constant, an enum of
+/// the program's own. Against a `TrySendError` value a bare variant name is an error, not a catch-all.
+#[test]
+fn try_send_error_reserves_no_variant_name() {
+    entry_ok("n := 4\nv := match n {\n    1: 0\n    Full: Full + 1\n}\nprint(v)\n");
+    entry_ok("Closed := 3\nprint(Closed)\n");
+    entry_ok(
+        "enum TrySendError {\n    Full\n    Mine\n}\nv := match TrySendError.Full {\n    TrySendError.Full: 1\n    TrySendError.Mine: 2\n}\nprint(v)\n",
+    );
+    for src in [
+        "e := TrySendError.Full\nv := match e {\n    Closed: 1\n    TrySendError.Full: 2\n}\nprint(v)\n",
+        "c := Channel[int](1)\nv := match c.try_send(1) {\n    ?_: 1\n    !Closed: 2\n    !TrySendError.Full: 3\n}\nprint(v)\n",
+    ] {
+        entry_rejects(src, "write it qualified as 'TrySendError.Closed'");
+    }
+    // The program's own enum shadows the name, and `try_send` still gives the prelude's: the trap holds.
+    entry_rejects(
+        "enum TrySendError {\n    Mine\n}\nc := Channel[int](0)\nv := match c.try_send(1) {\n    ?_: 1\n    !Closed: 2\n}\nprint(v)\n",
+        "'Closed' is a variant of enum 'TrySendError'",
     );
 }
 

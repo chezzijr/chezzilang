@@ -23,7 +23,7 @@ test fn channel_send_recv_len_cap() {
 
 test fn channel_try_send_try_recv() {
     ch := Channel[int]()
-    assert ch.try_send(10) == true, "unbounded try_send always succeeds"
+    ch.try_send(10).expect("unbounded try_send always succeeds")
     match ch.try_recv() {
         ?v { assert v == 10 }
         None { assert false, "queued value must be Some" }

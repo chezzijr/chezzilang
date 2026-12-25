@@ -2,7 +2,7 @@
 #
 # The core surface lives here: `print` and the scalar constructors, the `List`, `Map`, `Set` and
 # `Channel` types with their methods, the `str`, `bytes`, `bytearray`, `int` and `float` methods, the
-# `Any` and `Error` protocols, and the `Location`, `RecvError` and `Range` types. `T?` is a value
+# `Any` and `Error` protocols, and the `Location`, `RecvError`, `TrySendError` and `Range` types. `T?` is a value
 # that may be absent (`?v` makes a present value; `None` is the absent case; read it with `match`,
 # `??`, `else` or `if x`) and `T!E` is a value or an error (`!e` makes an error; `?` propagates it;
 # read it with `match`, `?`, `else` or `recover`). Both are ordinary enums, so `match` and the
@@ -316,11 +316,11 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized) {
     # Faults `send on a closed channel` after `close()` (Go: `panic: send on closed channel`,
     # identical). `try_send` is the non-faulting sibling.
     native fn send(self, v: T) -> None
-    # `try_send` is the non-blocking partner of `send` (mirrors `try_recv` vs `recv`): returns `false`
-    # when the send can't proceed — the channel is CLOSED, a BOUNDED channel is FULL, or a RENDEZVOUS
-    # channel (`Channel[T](0)`) has no receiver already waiting — and `true` once the value is queued.
-    # (An unbounded channel is never full, so its only `false` there is closed.)
-    native fn try_send(self, v: T) -> bool
+    # Send without blocking (the partner of `send`, as `try_recv` is of `recv`). The error says why the
+    # value was not taken: `Closed` on a closed channel, `Full` when a bounded channel is full or a
+    # rendezvous channel (`Channel[T](0)`) has no receiver waiting. `Closed` is final; after `Full` a
+    # later try can succeed. An unbounded channel is never full.
+    native fn try_send(self, v: T) -> !TrySendError
     # `?v` for the next value; `!RecvError` once the channel is closed AND drained, on every later
     # receive too, with no fault (Rust `mpsc::Receiver::recv` gives a `RecvError`, Go's
     # `v, ok := <-ch` gives `ok` false). `try_recv` (below) is the non-blocking, `T?` sibling.
@@ -836,6 +836,23 @@ struct RecvError(Error) {
     # the message `"receiving on a closed channel"`
     fn error(self) -> str {
         return "receiving on a closed channel"
+    }
+}
+
+# `TrySendError` — why `Channel.try_send` did not send (Rust std `mpsc::TrySendError`, same
+# messages). Like `Range`, every module sees it with no import.
+enum TrySendError(Error) {
+    # The channel is at its bound, or a rendezvous channel has no receiver waiting.
+    Full
+    # The channel is closed, so no later send can succeed.
+    Closed
+
+    # the message `"sending on a full channel"` or `"sending on a closed channel"`
+    fn error(self) -> str {
+        return match self {
+            TrySendError.Full: "sending on a full channel"
+            TrySendError.Closed: "sending on a closed channel"
+        }
     }
 }
 

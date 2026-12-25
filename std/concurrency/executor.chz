@@ -192,9 +192,10 @@ struct Executor {
         }
         job := _Job(tok=tok, state=state, run=fn(): _run_job(f, tok, ch),
                     drop_job=fn(): _drop_job(ch, state))
-        if not self._q.try_send(job) {
+        self._q.try_send(job) else {
             _refuse(ch)
             state.store(2)
+            return task
         }
         return task
     }
