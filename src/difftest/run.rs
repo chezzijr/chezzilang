@@ -941,7 +941,7 @@ mod tests {
         let outcome = run_sources(
             &cfg,
             "while true {\n    x := 0\n}\n",
-            "while True {\n    x = 0\n}\n",
+            "while True:\n    x = 0\n",
             None,
         );
         assert!(

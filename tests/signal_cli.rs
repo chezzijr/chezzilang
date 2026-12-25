@@ -374,7 +374,7 @@ fn ctrl_c_in_a_call_ends_the_program_when_it_ends_the_child() {
     let args = ["run", child.to_str().unwrap()];
     for threads in ["1", "4"] {
         for sig in [libc::SIGINT, libc::SIGQUIT] {
-            let src = calls_program("pass", env!("CARGO_BIN_EXE_chezzi"), &args);
+            let src = calls_program("", env!("CARGO_BIN_EXE_chezzi"), &args);
             let mut p = start(&src, threads);
             p.wait_line("ready");
             p.signal_group(sig);
@@ -450,7 +450,7 @@ fn ctrl_c_in_a_call_leaves_the_program_alive_when_the_child_or_the_program_takes
     let ignoring = "echo ready; sleep 0.5; exit 3";
     let notify = "ch := signal.notify([signal.INT])\n    defer: print(\"got {ch.recv()}\")";
     for (before, child, want) in [
-        ("pass", trap, "returned 7\nafter\n"),
+        ("", trap, "returned 7\nafter\n"),
         (notify, sleep, "returned -1\nafter\ngot INT\n"),
         (notify, trap, "returned 7\nafter\ngot INT\n"),
         (
@@ -478,7 +478,7 @@ fn ctrl_c_in_a_call_leaves_the_program_alive_when_the_child_or_the_program_takes
 /// ordinary result. After the call, the default action is back.
 #[test]
 fn a_child_that_alone_dies_of_int_is_a_result() {
-    let src = calls("pass", "kill -INT $$")
+    let src = calls("", "kill -INT $$")
         + "import std.io\nprint(\"ready\")\nio.flush()\n_ := signal.notify([signal.USR1]).recv()\n";
     let mut p = start(&src, "4");
     p.wait_line("returned -1");
