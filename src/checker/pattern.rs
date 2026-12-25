@@ -45,6 +45,11 @@ impl BareName {
     }
 }
 
+/// The text for a bare variant name that must be written qualified.
+fn variant_hint(en: &str, name: &str) -> String {
+    format!("'{name}' is a variant of enum '{en}'; write it qualified as '{en}.{name}'")
+}
+
 impl Checker {
     /// The variant that an `import V from Enum` of this module binds to the pattern head `name`. A
     /// macro may quote a bare head that only the caller imports, which its `@quote` took for a
@@ -238,12 +243,7 @@ impl Checker {
                 .variants
                 .contains_key(&(en.to_string(), name.to_string()))
         {
-            self.error(
-                span,
-                format!(
-                    "'{name}' is a variant of enum '{en}'; write it qualified as '{en}.{name}'"
-                ),
-            );
+            self.error(span, variant_hint(en, name));
         }
         if let Some(h) = hover {
             self.hover_record_at(h, &ty, HoverKind::Local, None);
@@ -1462,9 +1462,7 @@ impl Checker {
     pub(super) fn qualify_hint(&self, name: &str) -> String {
         let name = written_name(name);
         match self.variant_owners.get(name).map(Vec::as_slice) {
-            Some([en]) => {
-                format!("'{name}' is a variant of enum '{en}'; write it qualified as '{en}.{name}'")
-            }
+            Some([en]) => variant_hint(en, name),
             Some(ens @ [_, _, ..]) => {
                 let opts = ens
                     .iter()

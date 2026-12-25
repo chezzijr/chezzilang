@@ -289,9 +289,8 @@ impl Vm {
         self.rewind_if_parked(h, args, r)
     }
 
-    /// The `Option` value a RwShared map primitive returns (`_set_key` the value it replaced,
-    /// `_remove_key` the value it removed, `_at` / `_get_key` the value found).
-    fn option_of(&mut self, v: Option<Value>) -> Value {
+    /// `?v`, or `None`.
+    pub(super) fn option_of(&mut self, v: Option<Value>) -> Value {
         match v {
             Some(v) => self.alloc_enum("Option", "Some", &[v]),
             None => self.alloc_enum("Option", "None", &[]),

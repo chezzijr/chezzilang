@@ -318,12 +318,12 @@ impl Vm {
             IntMethod::CheckedNeg => {
                 self.arity_err("checked_neg", args, 0, span)?;
                 let v = int_neg(n).ok().map(|n| self.make_int(n));
-                return Ok(self.alloc_option(v));
+                return Ok(self.option_of(v));
             }
             IntMethod::ToChr => {
                 self.arity_err("to_chr", args, 0, span)?;
                 let v = codepoint(n).map(|c| self.alloc_char(c));
-                return Ok(self.alloc_option(v));
+                return Ok(self.option_of(v));
             }
             IntMethod::ToFloat => {
                 self.arity_err("to_float", args, 0, span)?;
@@ -357,15 +357,7 @@ impl Vm {
         let v = int_binop(bin, n, b)
             .and_then(Result::ok)
             .map(|n| self.make_int(n));
-        Ok(self.alloc_option(v))
-    }
-
-    /// `?v`, or `None`.
-    fn alloc_option(&mut self, v: Option<Value>) -> Value {
-        match v {
-            Some(v) => self.alloc_enum("Option", "Some", &[v]),
-            None => self.alloc_enum("Option", "None", &[]),
-        }
+        Ok(self.option_of(v))
     }
 
     /// A `float` method (`native struct float`).
@@ -491,12 +483,12 @@ impl Vm {
                         let i = self.int_arg("get", &args[0], span)?;
                         let c = char_at(s, i).ok();
                         let v = c.map(|c| self.alloc_char(c));
-                        return Ok(self.alloc_option(v));
+                        return Ok(self.option_of(v));
                     }
                     StrMethod::ToOrd => {
                         self.arity_err("to_ord", args, 0, span)?;
                         let v = only_char(s).map(|c| Value::int(c as i64));
-                        return Ok(self.alloc_option(v));
+                        return Ok(self.option_of(v));
                     }
                     StrMethod::Upper
                     | StrMethod::Lower
@@ -1023,7 +1015,7 @@ impl Vm {
                             unreachable!()
                         };
                         let v = list_at(items, i).ok();
-                        Ok(self.alloc_option(v))
+                        Ok(self.option_of(v))
                     }
                     ListMethod::Set => {
                         self.arity_err("set", args, 2, span)?;
@@ -1113,7 +1105,7 @@ impl Vm {
                         // can shrink the list after `len` was read.
                         let v = crate::slice::norm_index(i, len).and_then(|idx| items.remove(idx));
                         if which == ListMethod::TryRemove {
-                            return Ok(self.alloc_option(v));
+                            return Ok(self.option_of(v));
                         }
                         v.ok_or_else(|| self.bad_index(i, len, span))
                     }
@@ -1572,7 +1564,7 @@ impl Vm {
                     unreachable!()
                 };
                 let v = bytearray_at(b, i).ok().map(Value::int);
-                Ok(self.alloc_option(v))
+                Ok(self.option_of(v))
             }
             BytearrayMethod::Set => {
                 self.arity_err("set", args, 2, span)?;
@@ -1684,7 +1676,7 @@ impl Vm {
                     unreachable!()
                 };
                 let v = byte_at(b, i).ok().map(Value::int);
-                Ok(self.alloc_option(v))
+                Ok(self.option_of(v))
             }
             // A NEW `bytes` with the bytes in reverse order.
             BytesMethod::Reversed => {
