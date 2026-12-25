@@ -275,9 +275,9 @@ function bodies are typed before top-level statements.
 | You write | Verdict |
 |---|---|
 | an unannotated module global with an open type: `xs := []`, `m := {}`, `s := Set()`, `z := None`, `h := [None]`, `t := ([], 1)`, `c := Cell(None)`, `v := Box.new()`, `e := Bx.Empty`, `ys := id([])` | error at the module line |
-| an unannotated local with no use resolving it before its scope ends: `fn f(): xs := []` | error at the binding line when the scope ends |
+| an unannotated local with no use resolving it before its scope ends: `fn f() { xs := [] }` | error at the binding line when the scope ends |
 | a local resolved later in the same scope: `xs := []; xs.push(1)`, `m := {}; m["a"] = 2`, `s := Set(); s.insert(3)`, `ys := [xs]; ys[0].push(1)`, `g := ident; g(5)`, `g := fn(): xs.push(7); g()` | accepted: later uses bind the open slots |
-| tuple destructuring of an open element: `buckets := [[] for _ in 0..2]; for r, c in buckets[0]: ...; buckets[0].push((1, 2))` | accepted: the destructure binds the element to a tuple of fresh type variables, then `push` unifies it |
+| tuple destructuring of an open element: `buckets := [[] for _ in 0..2]; for r, c in buckets[0] { … }; buckets[0].push((1, 2))` | accepted: the destructure binds the element to a tuple of fresh type variables, then `push` unifies it |
 | `xs: List[int] = []`, `xs := List[int]()`, `z: int? = None`, `Box[int].new()`, `Bx[int].Empty`, `f([])` into a typed parameter, `return []` in a typed fn, a typed field or element slot | accepted: the same statement supplies the type |
 | `xs := [1, 2]`, `[None, ?7]` (`List[int?]`), `if c: None else: ?7`, `z := ?5` (`int?`), lambdas, `id(5)` | accepted: same-line inference |
 | `print(None)`, `print([])`, `[] == []`, `for x in []`, `[].len()` | accepted: the open value is consumed, never stored |

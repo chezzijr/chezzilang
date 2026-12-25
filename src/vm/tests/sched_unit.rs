@@ -725,7 +725,7 @@ fn wait_park_close_race_no_spurious_deadlock_parallel() {
     assert!(
         failures.is_empty(),
         "close() racing a wait: park lost the wakeup (pre-fix this loop failed 43-56/200 across four \
-         runs with `deadlock: every task in this parallel: block is blocked...` on a 12-core box); \
+         runs with `deadlock: every task in this parallel block is blocked...` on a 12-core box); \
          {} failures, first: {}",
         failures.len(),
         failures.first().map_or("", |s| s.as_str())

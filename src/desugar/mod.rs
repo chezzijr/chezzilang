@@ -437,7 +437,7 @@ pub fn run_standalone(module: &mut Module) -> Result<(), ResolveError> {
     Ok(())
 }
 
-/// One synthesized provider: `fn <name>() -> <ret>: return <default>`.
+/// One synthesized provider: `fn <name>() -> <ret>: <default>`.
 ///
 /// `ret` is the parameter's **declared** type, never `None` — `None` means *inferred*
 /// (`checker::sig`), and inference errors out on a `None`-only / `[]`-only return.
@@ -679,7 +679,7 @@ fn synthesize_providers_into(stmts: &mut Vec<Stmt>, file: u32) {
 /// than relying on that.
 ///
 /// **What this scan does NOT catch, deliberately:** a cycle that leaves the provider graph. It walks
-/// provider→provider edges only, so `fn f(x: int = helper())` with `fn helper() -> int: return f()`
+/// provider→provider edges only, so `fn f(x: int = helper())` with `fn helper() -> int: f()`
 /// passes it and recurses at RUNTIME instead — a clean `maximum call depth (10000) exceeded`, rc 1,
 /// the same shape as CPython's `RecursionError`. Following ordinary
 /// call edges too would mean deciding recursion over the whole program's call graph, which is a
@@ -1478,9 +1478,9 @@ fn variant_pat(id: crate::ast::NodeId, name: &str, bindings: Vec<Pattern>) -> Pa
 
 /// Lower an `OptChain` / `NullCoalesce` carrier (in place) to an expression-position `match` —
 /// the **Option** lowering:
-///   `a ?? b`     → `match a: Some($opt{id}): $opt{id}; None: b`
-///   `x?.field`   → `match x: Some($opt{id}): Some($opt{id}.field); None: None`
-///   `x?.m(args)` → `match x: Some($opt{id}): Some($opt{id}.m(args)); None: None`
+///   `a ?? b`     → `match a { Some($opt{id}): $opt{id}; None: b }`
+///   `x?.field`   → `match x { Some($opt{id}): Some($opt{id}.field); None: None }`
+///   `x?.m(args)` → `match x { Some($opt{id}): Some($opt{id}.m(args)); None: None }`
 /// The scrutinee is evaluated once by `match`; the payload binds to `$opt{id}`, numbered by the carrier's
 /// node id, so temps stay unique within one expression. The arm bodies and field/method access use
 /// only nodes the checker + the compiler already handle.
@@ -1655,7 +1655,7 @@ fn lower_carrier_option_as(expr: &mut Expr, void: bool) {
 }
 
 /// Lower a `NullCoalesce` carrier (in place) to the **Result-discard** lowering:
-///   `r ?? b` → `match r: Ok($opt{id}): $opt{id}; Err(_): b`
+///   `r ?? b` → `match r { Ok($opt{id}): $opt{id}; Err(_): b }`
 /// The `Err` arm binds NOTHING — `Pattern::Wildcard` — so the error payload is discarded. This is
 /// Rust's `Result::unwrap_or`, not `?`: it never propagates. Nothing is required of `E`, because
 /// Chezzi is GC'd and has no destructor to run on the dropped value.
@@ -2152,7 +2152,7 @@ mod tests {
             };
             lower_carrier_option(obj);
             lower_carrier_option(&mut outer);
-            // `match <inner>: Some($opt{id}): Some($opt{id}.n(c)) …`
+            // `match <inner> { Some($opt{id}): Some($opt{id}.n(c)) … }`
             let callee_name_span = |e: &Expr| -> Span {
                 let ExprKind::Match { arms, .. } = &e.kind else {
                     panic!("match")

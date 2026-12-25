@@ -16,7 +16,7 @@ pub fn protocol_default_provider(protocol: &str, method: &str) -> String {
 }
 
 /// Which kind of slot a provider was synthesized for. The name embeds it because `owner.param` alone
-/// is NOT injective: a struct field (`struct S: m: int = g()`, owner `S`, param `m`) and a same-named
+/// is NOT injective: a struct field (`struct S { m: int = g() }`, owner `S`, param `m`) and a same-named
 /// free function's parameter (`fn S(m: int = g())`, owner `S`, param `m`) produced the SAME name, and
 /// both declarations are legal today — measured on `b1307258` the pair type-checked clean, and with
 /// one name for both providers the checker reported `function '$def$2$S.m$' is already defined`
@@ -185,7 +185,7 @@ pub fn display_fn_name(name: &str) -> std::borrow::Cow<'_, str> {
 /// Decode a provider name back into a human phrase for a diagnostic (`'x' of 'f'`), which every
 /// caller prefixes with its own "the default for …". Deliberately noun-free: the name does not
 /// record whether the slot is a **parameter** or a struct **field**, and calling a field a parameter
-/// was measurable (`struct S: n: int = S().n` reported `the default value for parameter 'n' of 'S'
+/// was measurable (`struct S { n: int = S().n }` reported `the default value for parameter 'n' of 'S'
 /// is cyclic`). Total: an unparseable name (impossible for one [`provider_name`] built) degrades to
 /// itself.
 pub fn provider_label(name: &str) -> String {

@@ -123,7 +123,7 @@ impl Checker {
         let type_params = sig.type_params.clone();
         let declared = fn_value_ty(sig);
         // A hint of `Unknown` DETERMINES NOTHING and must count as no hint at all, or the rule
-        // cancels itself on an INFERRED return type (`fn get(): return id`): the
+        // cancels itself on an INFERRED return type (`fn get() { return id }`): the
         // return-inference pass reads the body, takes the `Ty::Unknown` this arm returns as the
         // inferred return, and the real pass re-checks the same `return id` against a
         // `Some(Unknown)` hint — turning a reject into a silent ACCEPT (measured: `g := get();

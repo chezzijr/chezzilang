@@ -915,7 +915,7 @@ impl Drop for CallbackActivation {
         {
             if !ever_armed && self.fresh {
                 // Never armed and never cached before → free it (CallbackClosure::drop frees an
-                // unarmed allocation), so a recover: retry loop that never reaches C does not grow
+                // unarmed allocation), so a recover retry loop that never reaches C does not grow
                 // the cache.
                 drop(entries.remove(pos));
             } else {

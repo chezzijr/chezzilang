@@ -236,9 +236,9 @@ earlier arm already matches every value`); the exit code is unchanged. A guarded
 does not trigger it.
 
 **Matching on an unannotated closure parameter.** The parameter is inferred from context (§5), so
-`fn(x): match x: E.A: …; E.B: …` gives `x: E` with the ordinary exhaustiveness rules. A structural
+`fn(x): match x { E.A: …; E.B: … }` gives `x: E` with the ordinary exhaustiveness rules. A structural
 pattern (variant, tuple, or a `?v`/`!e`/`None` payload) on a value whose type cannot be inferred (for
-example `a` in `match x: (a, b): match a: E.A: …` where `x` was only shape-pinned) is
+example `a` in `match x { (a, b): match a { E.A: … } }` where `x` was only shape-pinned) is
 `cannot match a <tuple|variant> pattern on a value of un-inferable type; annotate it`; a trailing `_`
 cannot rescue it. Literal/range/`_`/binding patterns are allowed there. A mixed literal match (`1` then
 `"b"`) is rejected. Annotate the parameter (`fn(x: (E, int)): …`).
@@ -344,7 +344,8 @@ A block expression ends at its `}`, and the statement ends with it.
   line of the `}` or on the next one.
 - Each match-expression arm ends its line (`1: 10 _: 20` on one line is an error).
 - An `else` on the next line never belongs to a body after a `:`. It belongs to the header before it
-  (`if`, `elif`, a `wait` arm); after a `for`, `while` or match-arm header it is an error.
+  (a statement `if`, `elif`, a `wait` arm); after a `for`, `while` or match-arm header it is an error,
+  and an `if` that gives a value (`x := if c: 1 else: 2`) keeps its `else` on its line.
 
 **The one-line `if … else` statement is the if-expression**, its value discarded. Each branch is an
 expression. A statement branch (`if c: return 1 else: return 2`, `if c: x = 1 else: x = 2`) is a

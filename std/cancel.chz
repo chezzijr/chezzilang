@@ -112,7 +112,7 @@ struct Token {
     # already-timed-out token that is then cancel()ed keeps reason() == "timeout", like Go's
     # `context.DeadlineExceeded`; an unconditional set here reported "cancelled" instead.
     # THE ORDER IS LOAD-BEARING (C5, the Go-context invariant "once done() unblocks, the token is
-    # cancelled"): trip() wakes a task parked in `wait: tok.done().recv()`, so anything the woken task
+    # cancelled"): trip() wakes a task parked in `wait { _ := tok.done().recv() { … } }`, so anything the woken task
     # must be able to observe has to be true BEFORE the trip. Tripping first is a real, measured race —
     # 141/400 rounds read cancelled()==false at CHEZZI_THREADS=8. When the guard SKIPS flag.set the
     # order is still safe: the skip only happens when this token's own deadline has already elapsed,

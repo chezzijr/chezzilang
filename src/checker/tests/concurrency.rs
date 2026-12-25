@@ -409,7 +409,7 @@ fn reassign_captured_local_in_spawn_block_ok() {
 
 #[test]
 fn mutate_fn_local_aggregate_in_spawn_block_ok() {
-    // A fn-LOCAL aggregate captured into a spawn: is the parent's (M3.4), so its in-place mutation
+    // A fn-LOCAL aggregate captured into a spawn is the parent's (M3.4), so its in-place mutation
     // is ACCEPTED.
     ok(
         "fn main() {\n    xs := [1, 2, 3]\n    parallel {\n        spawn {\n            xs.push(99)\n        }\n    }\n    print(xs.len())\n}\nmain()\n",

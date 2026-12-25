@@ -130,7 +130,7 @@ These never warn:
 - a `match` / `wait` arm binding, or a comprehension `for` variable
 - a name read only inside a closure, `defer`, `spawn`/`parallel` body, a nested `fn`, or an
   interpolated fragment (`"{x}"`, `"{s:<{w}}"`): all are reads. The one exception: a call inside a
-  nested `fn`'s own body is not a read of its name, so `fn lone(n: int) -> int: return lone(n)`
+  nested `fn`'s own body is not a read of its name, so `fn lone(n: int) -> int: lone(n)`
   that nothing else calls warns `function 'lone' is never used`
 - a module-scope global (an importer may read it)
 - anything inside a `std.*` module
@@ -216,7 +216,7 @@ A separately declared fn may read a later global; a read before that global's le
     (see "Inference" in §10). A body above it that reads it also reports
     `'xs' is declared below this function and its type is not known here`.
   - An `import` below a body that uses it is rejected (`'pi' is used before its import`, Go's rule).
-  - A body never decides a global's type: with `fn w(): z = ?"ab"` above `z := None`, the error is at
+  - A body never decides a global's type: with `fn w() { z = ?"ab" }` above `z := None`, the error is at
     `z := None`. Write `z: str? = None`; the body then checks against `str?`.
   - A module-level `return` is `'return' outside a function` (CPython's `SyntaxError`).
   - A keyword call through a module `fn` binds that fn's labels.
@@ -269,7 +269,7 @@ A closure captures only the names its body references (its free variables).
    `2`. A variable declared outside the loop stays one shared cell.
 2. **A task shares the binding too (M3.4, the Go rule).** Across `spawn` / `parallel` (a real OS
    thread) a captured local is the parent's own cell, so a write inside the task lands:
-   `x := 0; parallel: spawn: x = x + 1; print(x)` prints `1`, as Go does. Two tasks that write one
+   `x := 0; parallel { spawn { x = x + 1 } }; print(x)` prints `1`, as Go does. Two tasks that write one
    binding without a join, a `Channel` or a box between them race (the program's bug). For mutation
    that several tasks make, use `Shared[T]` / `RwShared[T]` / `Atomic` / `Channel[T]`
    (see [`concurrency.md`](../concurrency/01-model.md)).
@@ -296,7 +296,7 @@ with a name and a statement body.
   check-time arity error).
 - **Recursion.** A nested fn may call itself (`fn fact(n: int) -> int: … fact(n - 1)`).
 - **By-reference capture,** as for any closure. Its statement body can reassign a captured local
-  (`fn bump(): x = x + 1`). Across `spawn` / `parallel` the task shares it (rule 2 above, M3.4).
+  (`fn bump() { x = x + 1 }`). Across `spawn` / `parallel` the task shares it (rule 2 above, M3.4).
 
   A builtin slice is a new value, not a place. `grid[0..2]` builds a new list, so a mutating call or a
   store on it changes a dropped copy, in a spawned function as anywhere; the checker warns:
@@ -444,9 +444,9 @@ inline or closure body, and a parameter or field default.
 - The message names the fix `?x`; at a `T??` slot it names `??x`.
 - `None` and `!e` stay explicit, and a value already at the slot's carrier is never re-wrapped:
   `x: int?? = ?5` is an error; the three values are `??5`, `?None` and `None`.
-- A slot that mentions an unpinned type parameter does not wrap: `fn f[T](x: T) -> T?: return x` is
+- A slot that mentions an unpinned type parameter does not wrap: `fn f[T](x: T) -> T?: x` is
   an error.
-- No chain with the int→float rule: `fn f() -> float?: return 1` is an error.
+- No chain with the int→float rule: `fn f() -> float?: 1` is an error.
 - An operator operand is not a slot: `x: int? = 1 + 2` is an error, write `?(1 + 2)`. Nor is the
   return of a fn with no `->`.
 

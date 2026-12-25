@@ -985,7 +985,7 @@ impl Checker {
                 // structural satisfaction: such a `T` is EXACTLY that scalar, at any nesting depth.
                 // Substitute the pins away so the pair is judged concretely — without this the
                 // blanket "an erased param is never provably disjoint" rule would wave through
-                // `fn f[T](a: T, b: int) -> bool where T: str: return a == b`.
+                // `fn f[T](a: T, b: int) -> bool where T: str: a == b`.
                 let pins: HashMap<String, Ty> = self
                     .type_params
                     .iter()
@@ -1025,7 +1025,7 @@ impl Checker {
                 // (`invalid operation: a == b (incomparable types in type set)`). `fn f[T](x: Box[T],
                 // y: Box[T])` that never compares stays accepted (nothing walks `T`); a CONCRETE part
                 // of the same type (`Map[T, Box[Tag]]`) was always judged and still is. This CLOSES
-                // W7-41's known ceiling: `fn f[T](a: T, b: T) -> bool: return a == b` now rejects at
+                // W7-41's known ceiling: `fn f[T](a: T, b: T) -> bool: a == b` now rejects at
                 // its OWN definition (`add \`where T: Eq\``) instead of type-checking clean and
                 // faulting on a `Box[Tag]` three calls later.
                 // `!either_unknown` leads DELIBERATELY: on a cascade the predicate is not run at all,

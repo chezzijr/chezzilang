@@ -23,7 +23,7 @@ pub(super) enum ChildHint {
     /// item, a tuple element, a comprehension element, a closure body, a call argument's
     /// parameter, the payload of a prefix `?x`, the error of a prefix `!e`.
     Element,
-    /// The child is the carrier the node unwraps (`x?`, `x ?? d`'s `x`, `x else: ...`): it gets a
+    /// The child is the carrier the node unwraps (`x?`, `x ?? d`'s `x`, `x else { … }`): it gets a
     /// payload hint (`Hint::payload`), "a `T!E` or `T?` whose `T` is the hint's payload".
     /// A generic call binds its carrier result's payload against it (`Checker::hint_shape`). A
     /// seed, never a wrap (TICKET-227). `d` of `x ?? d` is the node's value: it keeps the hint.
@@ -788,9 +788,9 @@ impl Checker {
         None
     }
 
-    /// `recover: <block>` yields `Result[T, Error]` where `T` is the type of the block's trailing
+    /// `recover { … }` yields `Result[T, Error]` where `T` is the type of the block's trailing
     /// expression (or `nil`). Non-final statements are checked for their effects.
-    /// `value else e: <block>` (design D4): the payload of a present / successful `value`. On
+    /// `value else e { … }` (design D4): the payload of a present / successful `value`. On
     /// failure the block runs with the error bound to `err`, and must leave.
     fn infer_else_guard(
         &mut self,

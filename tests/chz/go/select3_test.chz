@@ -74,7 +74,7 @@ test fn send_on_closed_panics() {
 
 # selects with default cases don't block
 test fn select_with_default_never_blocks() {
-    # Go: select { default: }  (an else-only wait: is an error in Chezzi, so the default body stands alone)
+    # Go: select { default: }  (an else-only wait is an error in Chezzi, so the default body stands alone)
     wait {  # Go: select {
         _ := nilch.recv() if false {  # Go: case <-nilch:
             assert false, "control flow shouldn't reach here"

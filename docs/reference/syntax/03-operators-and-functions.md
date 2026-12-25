@@ -150,7 +150,7 @@ context (never dynamic). Sources, in priority order:
    (`s.update(fn(x): x + 1)` → `x: T` of `Shared[T]`; `[1,2,3].map(fn(x): x + 1)` → `x: int`;
    `Mapped(it, fn(x): x * 2)` → `x` from the field type), an assignment/`:=` to a `fn`-typed target,
    a struct `fn`-field, or a `fn`-typed return position.
-2. A `match` whose scrutinee is the bare param (`fn(x): match x: E.A: …; E.B: …` → `x: E`).
+2. A `match` whose scrutinee is the bare param (`fn(x): match x { E.A: …; E.B: … }` → `x: E`).
 3. A member access owned by exactly one type: a method only `str`/`bytes` has
    (`fn(x): x.upper()` → `x: str`) or a field/method one struct declares (`fn(x): x.f`).
 
@@ -173,7 +173,7 @@ it (`fn(x): "{x}"` is a type error). `fn make[U]() -> U` stays un-inferable.
 type each pin the called generic's type parameters, which then fix dependent closure params:
 
 - `h: Heap[int] = Heap([], fn(x, y): x < y)` checks (`T=int` gives `x, y: int`). The same works for
-  `fn mk() -> Heap[int]: return Heap([], fn(x, y): x < y)` and `take(Heap([], fn(x, y): x < y))`
+  `fn mk() -> Heap[int]: Heap([], fn(x, y): x < y)` and `take(Heap([], fn(x, y): x < y))`
   with `take(h: Heap[int])`.
 - The annotation fills only type params the arguments leave free. A turbofish or a concrete argument
   wins; a conflict is the usual mismatch error.
@@ -182,7 +182,7 @@ type each pin the called generic's type parameters, which then fix dependent clo
   operands of a binary operator (`xs: List[G[int]] = mkl() + mkl()`). So `c: List[Any] = [1] + ["a"]`
   prints `[1, 'a']`, as CPython does.
 - It reaches through `?`, `??` and `else` to the payload of the carrier they unwrap:
-  `n: int = parse("7")?`, `n: int = opt("7") ?? 0` and `n: int = parse(s) else: return 0` pin `T`
+  `n: int = parse("7")?`, `n: int = opt("7") ?? 0` and `n: int = parse(s) else { return 0 }` pin `T`
   in `fn parse[T: TryFrom[str]](s: str) -> T!` / `fn opt[...](s: str) -> T?` (rustc infers
   `let n: i64 = parse("7")?`). A field receiver (`mk().v`), an interpolation fragment
   (`"{pick()}"`) and a range bound get no hint.
@@ -219,7 +219,7 @@ x := produce_as(IntProducer())   # R = int
   `Produces[int]` gives `R = int`), or an **embedded** protocol (`protocol Q[S](Produces[S])`, used
   as `[T: Q[S]]`, recovers `S`). A builtin never satisfies a user protocol.
 - The one case it cannot reach: no requirement method mentions the param
-  (`protocol Tagged[R]: fn tag(self) -> str`). The error is `cannot infer type parameter R for
+  (`protocol Tagged[R] { fn tag(self) -> str }`). The error is `cannot infer type parameter R for
   'produce_as'; add a result annotation or explicit type arguments`, and both escapes work.
 
 ```
@@ -414,10 +414,10 @@ expression that does not reference another parameter (`= 10`, `= 1 + 2`, `= GLOB
   binding)"*. A lambda cannot declare a default.
 - **Struct field and method defaults** run in module scope too. A read of a name bound in the type body
   (an earlier field with a default, or a method) is declined: with `a := 100`,
-  `struct S: a: int = 1; b: int = a` is *"default value cannot read 'a': 'a' is bound in the body of 'S'
+  `struct S { a: int = 1; b: int = a }` is *"default value cannot read 'a': 'a' is bound in the body of 'S'
   where the default is written (an earlier field default or method), but a default runs in module
   scope; pass it explicitly or read a module-level binding"*. The field that owns the default is not
-  its own binder: `k := 1; struct S: k: int = k` reads module `k`. `Self` in a field default is an unknown name.
+  its own binder: `k := 1; struct S { k: int = k }` reads module `k`. `Self` in a field default is an unknown name.
 
 Callers may pass arguments **by name**:
 
@@ -494,17 +494,17 @@ in the declaring module; an omitting call calls it. A self-contained literal (`=
    whose type mentions a type parameter (or `Self` on a generic host) is filled by the callee's
    prologue in the declaring module. A struct **field** in that shape gets a provider generic in the
    struct's type parameters, filled by forwarding the call's turbofish:
-   `struct Holder[T]: n: int, items: List[G[T]] = mkl()` runs as `Holder[int](1)`, but `Holder(1)`
+   `struct Holder[T] { n: int; items: List[G[T]] = mkl() }` runs as `Holder[int](1)`, but `Holder(1)`
    (no turbofish) or a struct whose type parameter has a bound keeps the field required. A keyword
    call that supplies a later parameter while omitting an earlier callee-filled one
    (`G(1).m(k=3)` over `fn m(self, xs: List[Self] = mkl(), k: int = 9)`) is a compile error naming the
    parameter to pass.
-5. **A cycle through an ordinary function is a runtime fault.** `struct S: n: int = mk().n` with
-   `fn mk() -> S: return S()` checks and then faults with
+5. **A cycle through an ordinary function is a runtime fault.** `struct S { n: int = mk().n }` with
+   `fn mk() -> S: S()` checks and then faults with
    `maximum call depth (10000) exceeded (infinite recursion?)`, rc 1 (CPython: `RecursionError`).
 6. **A protocol-typed or protocol-bounded receiver binds against the PROTOCOL's parameter list** and
-   never borrows an implementor's default. With `protocol P: fn f(self, a: int, b: int)` and
-   `struct A: fn f(self, a: int, b: int = 10)`, `x: P = A(100)` rejects `x.f(1)` with
+   never borrows an implementor's default. With `protocol P { fn f(self, a: int, b: int) }` and
+   `struct A { fn f(self, a: int, b: int = 10) … }`, `x: P = A(100)` rejects `x.f(1)` with
    `'f' expects 2 argument(s), got 1`. An `A`-typed receiver takes the default. Go and Rust agree.
    Named arguments bind by the protocol's names (see "Protocol parameter names" in §7b).
 

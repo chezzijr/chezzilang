@@ -567,12 +567,10 @@ pub struct FnDecl {
     /// test; a `test fn name(self)` method makes its struct a test suite. `chezzi test` discovers
     /// these by this compiler-set tag (no name-prefix scan). Default `false` everywhere else.
     pub is_test: bool,
-    /// True iff the body is the INLINE form (`: <stmt>` on the same line) AND that single statement
-    /// is a bare expression. Such a body IMPLICITLY RETURNS the expression's value — exactly like a
+    /// True iff the body is the INLINE form (`: <expr>`). Such a body IMPLICITLY RETURNS the expression's value — exactly like a
     /// closure `fn(x): expr` — instead of evaluating it and falling through to nil. Computed by the
     /// parser (it alone knows the body was written inline vs. a 1-statement block, which the
-    /// `Block = Vec<Stmt>` shape otherwise erases). `false` for multiline bodies, non-expr inline
-    /// bodies (`: x = 5`, `: return e`), and generators.
+    /// `Block = Vec<Stmt>` shape otherwise erases). `false` for a `{ … }` body and for generators.
     pub inline_expr_body: bool,
     /// Doc-comment: the contiguous run of `#` comment lines immediately above this `fn` (blank line
     /// detaches; one leading `# ` stripped per line, lines joined with `\n`). Covers free fns AND
@@ -1563,7 +1561,7 @@ pub enum ExprKind {
     /// the success side holds: the inline form `recover: expr` wraps the expression in `Ok` (type
     /// `T!`); the block form has no tail value (type `!`).
     Recover(Block, RecoverForm),
-    /// `value else e: <block>` — the `else` guard (design D4). Evaluates to the present / success
+    /// `value else e { … }` — the `else` guard (design D4). Evaluates to the present / success
     /// payload of `value`; on an absent or error `value` the block runs, with the error bound to
     /// `err` when named, and must leave (the checker proves it). Built by the parser only as the
     /// whole value of a `let` or of an expression statement.

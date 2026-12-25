@@ -459,10 +459,10 @@ impl Compiler {
         Ok(())
     }
 
-    /// `recover: <block>` — install a handler over the block; on the happy path wrap the block's
+    /// `recover { … }` — install a handler over the block; on the happy path wrap the block's
     /// trailing-expression value in `Ok`, on a caught fault the VM has pushed the message `str` and
     /// we wrap it in `Err`. Both paths leave exactly one `Result` value on the stack.
-    /// `value else e: <block>`: test `value` for the success variant the checker recorded on the
+    /// `value else e { … }`: test `value` for the success variant the checker recorded on the
     /// guard, leaving its payload; otherwise bind the error and run the block. The checker proved
     /// the block leaves, so the code after it is a trap, never a fall-through.
     fn compile_else_guard(

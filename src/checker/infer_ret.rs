@@ -377,7 +377,7 @@ impl Checker {
             // TICKET-227: the value owns the annotation as its slot (a plain value is rejected
             // with the `?x` fix).
             Some(expected) => self.infer_arg(value, Some(expected)),
-            // A discarded `else` guard (`save(p) else e: ...`, `_ := save(p) else e: ...`) may
+            // A discarded `else` guard (`save(p) else e { … }`, `_ := save(p) else e { … }`) may
             // guard a `None!E` call: its success value is nothing, and nothing binds it.
             None if matches!(value.kind, ExprKind::ElseGuard { .. })
                 && matches!(target, Pattern::Wildcard) =>
@@ -739,7 +739,7 @@ impl Checker {
         // An inline expression body is never a generator: a stray `yield` in it is diagnosed.
         let saved_ig = std::mem::replace(&mut self.in_generator, false);
         // M24 — same rule as `check_fn_body` (a module-level free fn or a member, never a nested fn).
-        // Without it an UNANNOTATED `fn reset[T: Default](old: T): return T.default()` would infer
+        // Without it an UNANNOTATED `fn reset[T: Default](old: T): T.default()` would infer
         // its return as `Unknown` here (the pass-1 error is truncated), and that residual Unknown is
         // a type-check bypass. Read the ONE stored answer (the hoist's fixpoint) off the caller's
         // signature, not a fresh derivation: forwarding makes the set transitive, so a recomputation

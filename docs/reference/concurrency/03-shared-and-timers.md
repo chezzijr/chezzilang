@@ -521,7 +521,7 @@ while true {
 ```
 
 **`break` and `continue` in an arm** act on the enclosing loop, as in Rust's `select!`: a `wait` is
-not a loop, so `while true: wait: _ := c.recv(): break` leaves the `while`. With no enclosing loop,
+not a loop, so `while true { wait { _ := c.recv() { break } } }` leaves the `while`. With no enclosing loop,
 `break` is the `break outside loop` type error. Go's `break` in a `select` case leaves only the
 `select`, so a Go port drops a `break` that ends a case.
 

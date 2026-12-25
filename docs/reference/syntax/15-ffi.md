@@ -1,7 +1,6 @@
 ## 12b. Dynamic C-ABI FFI — `extern "lib"`
 
-Call C functions in a shared library, with static type-checking. An `extern "lib"` block (indentation,
-not braces; `{` is a map literal) lists body-less C signatures. Each becomes a module-global callable,
+Call C functions in a shared library, with static type-checking. An `extern "lib" { … }` block lists body-less C signatures. Each becomes a module-global callable,
 bound at module init by `dlopen` + `dlsym` and called through `libffi`. A missing library or symbol
 fails at startup. An extern fn exports like a top-level `fn` (`mod.name(...)`, `import name from mod`)
 and is a first-class value.

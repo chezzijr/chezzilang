@@ -319,7 +319,7 @@ impl Checker {
                 let Some(pinfo) = self.protocol_shape(&b.name) else {
                     continue;
                 };
-                // Own `contains` OR one an embed requires (`protocol Bag: Contains[int]`).
+                // Own `contains` OR one an embed requires (`protocol Bag(Contains[int])`).
                 let Some(sig) = self.protocol_method_sig(&b.name, Hook::Contains.method()) else {
                     continue;
                 };
@@ -559,7 +559,7 @@ impl Checker {
     ///
     /// `patterns` are the arms' top-level patterns — used ONLY to recover exhaustiveness when the
     /// scrutinee is un-inferable (`Ty::Unknown`, e.g. an unannotated closure param): a `Skip` there
-    /// would bypass coverage entirely (soundness hole — `match x: E.A: ..` over `enum E{A,B}` checked
+    /// would bypass coverage entirely (soundness hole — `match x { E.A: … }` over `enum E{A,B}` checked
     /// ok then trapped at runtime). See `reconstruct_unknown_kind`.
     pub(super) fn match_kind(&mut self, scrutinee: &Expr, patterns: &[&Pattern]) -> MatchKind {
         let m = self.tyvar_mark();

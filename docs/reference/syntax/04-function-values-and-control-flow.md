@@ -456,7 +456,8 @@ match g.next() {            # 0
 
 ### The empty body: `{}`
 
-`{}` is an empty body, for every construct that takes a block. A function with an empty body returns
+`{}` is an empty body, for every construct that takes statements. A `wait` and an `enum` need at least
+one member, and a `match` needs the arms its value has. A function with an empty body returns
 `None`, like a lone `return`:
 
 ```chezzi

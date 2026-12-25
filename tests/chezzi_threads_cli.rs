@@ -314,7 +314,7 @@ fn threads_one_serializes_a_cpu_bound_top_level_body_alongside_a_spawn() {
         );
         assert!(
             cpu <= wall.mul_f64(MAX_CORES_AT_ONE_WORKER),
-            "--threads=1 must run at most one CPU runner when a top-level parallel: BODY burns CPU \
+            "--threads=1 must run at most one CPU runner when a top-level parallel BODY burns CPU \
              alongside a spawned sibling (run {run}): cpu={cpu:?} wall={wall:?} (cpu must be <= \
              wall * {MAX_CORES_AT_ONE_WORKER}). A second runner means the main-thread body and the \
              chezzi-eager drainer ran concurrently at a budget of 1 (W15-2)."
@@ -373,7 +373,7 @@ fn threads_one_serializes_a_top_level_body_that_burns_after_a_blocking_recv() {
         );
         assert!(
             cpu <= wall.mul_f64(MAX_CORES_AT_ONE_WORKER),
-            "--threads=1 must run at most one CPU runner when a top-level parallel: BODY blocks on \
+            "--threads=1 must run at most one CPU runner when a top-level parallel BODY blocks on \
              a recv then burns CPU alongside spawned siblings (run {run}): cpu={cpu:?} wall={wall:?} \
              (cpu must be <= wall * {MAX_CORES_AT_ONE_WORKER}). W15-2."
         );
@@ -871,7 +871,7 @@ fn threads_one_serializes_cpu_bound_callback_tasks() {
 /// synchronously on `main` while the outer scope's body is still open — `activate_eager_nursery`'s
 /// `self.mn.is_none() && an outer eager scope is open` branch (`src/vm/sched.rs:764`), which
 /// returned `EagerScope { drainer: None, .. }` and relied entirely on the OUTER scope's
-/// `chezzi-eager` drainer. (A `spawn: work()` did not reach this branch: the spawned fiber ran on a
+/// `chezzi-eager` drainer. (A `spawn { work() }` did not reach this branch: the spawned fiber ran on a
 /// worker shell whose `self.mn` was already `Some`, which took the private-sched general path —
 /// already correctly gated.) `join_eager_nursery`'s `drainer.is_none()` arm ran an unconditional
 /// `shell.mn_worker_loop(&sched, 0, sid)` alongside the outer drainer — a second CPU runner at a
@@ -1008,7 +1008,7 @@ fn threads_one_serializes_a_cpu_bound_nursery_inside_an_executor_job() {
 /// `trip()` the done-channel before setting the cancel bit, so a task woken by a cascaded
 /// descendant's `done()` could read `cancelled() == false`. Measured on the pre-fix release binary
 /// with `cascaded_done_implies_cancelled`'s 100 rounds (root->mid->leaf, one task parked in
-/// `wait: leaf.done().recv()`): FAILS 5/5 at `CHEZZI_THREADS=8`, 5/5 at `=4`, 5/5 at this host's
+/// `wait { _ := leaf.done().recv() { … } }`): FAILS 5/5 at `CHEZZI_THREADS=8`, 5/5 at `=4`, 5/5 at this host's
 /// 12-core default — but **0/5 at `CHEZZI_THREADS=2`**. `chz_suite_passes` runs the default and
 /// `chz_suite_passes_at_a_second_worker_count` runs `=2`, so on a 1-2 core CI box the default IS 2
 /// and the gate would silently vanish. Pinning `=8` here makes it host-independent (oversubscription
@@ -2175,7 +2175,7 @@ fn exec_join_owner_blocked_at_nested_join_is_fatal_at_thread_two() {
 }
 
 /// TICKET-125 step 16 — builds one edge-table cell: `depth` nested `parallel`/`spawn` levels ending
-/// in an innermost `spawn: never.recv()`. `channel_owner` additionally runs `never.recv()` in the
+/// in an innermost `spawn { never.recv() }`. `channel_owner` additionally runs `never.recv()` in the
 /// DEEPEST nursery's BODY (right after its own `spawn`, still inside that same `parallel` block) —
 /// `b2d.chz`'s shape; when `false` every body is empty (a pure join-blocked owner chain). `recovered`
 /// wraps the whole nested structure in `r := recover` and prints `err`/`ok` then `done`.

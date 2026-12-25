@@ -1942,7 +1942,7 @@ print("lost={lost}")
 }
 
 /// TICKET-195 C2, rewritten by plan 2026-11-17 (Decisions, from Task 2b): the owner's
-/// `defer: ch.recv()` can never complete after the child's panic, so every task is asleep and the
+/// `defer { ch.recv() }` can never complete after the child's panic, so every task is asleep and the
 /// run's one deadlock report stands; the fault text is not printed. Go twin: a panicking goroutine
 /// blocked in a deferred call → `all goroutines are asleep - deadlock!`.
 #[test]

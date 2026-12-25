@@ -431,15 +431,14 @@ fn if_expr_rejects_bare_else_if() {
     );
 }
 
-/// Guards the `expect_stmt_end` Dedent-acceptance: a sibling statement may follow a
-/// (Dedent-terminated) match-expression value — both statements must parse.
+/// A sibling statement may follow a match-expression value: both statements must parse.
 #[test]
 fn match_expr_followed_by_sibling_statement() {
     let m = parse_ok("x := match s {\n    A: 1\n    B: 2\n}\ny := x\n");
     assert_eq!(m.stmts.len(), 2);
 }
 
-/// match-expr as the last statement in a block: the arm Dedent and the block Dedent stack.
+/// match-expr as the last statement in a block: the `}` of each stands on its own.
 #[test]
 fn match_expr_last_in_fn_body() {
     let m = parse_ok(
@@ -908,8 +907,8 @@ fn max_depth_boundary_body() {
     }
 }
 
-/// A compound statement cannot be the inline body of a block — that would make a trailing
-/// `else` ambiguous. Force indentation instead.
+/// After a `:` an `if` is the if-expression, never a nested statement `if`: a trailing `else` would
+/// be ambiguous.
 #[test]
 fn rejects_inline_nested_block() {
     // an `if` after an inline `:` is the one-line if-expression, and its `else` is mandatory

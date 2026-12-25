@@ -73,7 +73,7 @@ Full sink list: `syntax.md` §3.
 ## Type rules
 
 - **Return inference.** Sibling `return` branches of an un-annotated fn merge with a join that does
-  **not** widen `int`→`float`: `if c: return 1 else: return 2.0` **conflicts** (write `2.0` in both), and
+  **not** widen `int`→`float`: `if c { return 1 } else { return 2.0 }` **conflicts** (write `2.0` in both), and
   so do `return ?1` / `return ?2.0`.
 - **Carrier joins.** An `if` / `match` / `??` join of two `T!E` values keeps `T!E`: with
   `a() -> int!str` and `b() -> int!str`, `x := if c: a() else: b()` is an `int!str`, so `x?` propagates

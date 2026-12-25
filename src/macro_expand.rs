@@ -1598,7 +1598,7 @@ fn reduce_non_entry(stmts: Vec<Stmt>, dotted: &str, keep: &[String]) -> Vec<Stmt
         .collect()
 }
 
-/// `while true: assert false, message`: the body of a fn the runner refuses to run. It never returns,
+/// `while true { assert false, message }`: the body of a fn the runner refuses to run. It never returns,
 /// so it fits every return type, and it spells keywords only: a user module may declare its own
 /// `panic`.
 fn refusing_body(message: &str, span: Span) -> Vec<Stmt> {

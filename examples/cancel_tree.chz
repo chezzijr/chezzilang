@@ -45,7 +45,7 @@ fn main() {
         None:    print("grandchild reason: none")
     }
     # done() cascades TRANSITIVELY: the root's cancel drains its kids, marks each, and recurses, so
-    # the grandchild's done() is tripped too and a task parked in `wait: leaf.done()` wakes.
+    # the grandchild's done() is tripped too and a task parked in `wait { _ := leaf.done().recv() { … } }` wakes.
     match leaf.done().try_recv() {
         ?v: print("grandchild done ready: {v}")
         None:    print("grandchild done not ready")

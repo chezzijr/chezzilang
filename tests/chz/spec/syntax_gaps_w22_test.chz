@@ -1,5 +1,5 @@
 # tests/chz/spec/syntax_gaps_w22_test.chz — TICKET-241: three parser gaps over the new syntax.
-# 1. An inline body is one simple statement: a closure literal and `spawn <call>` are legal there.
+# 1. A closure literal is legal as a `:` body, and `spawn <call>` in a one-line block.
 # 2. `T!= v` lexes `!=` as one token and means `T! = v`.
 # 3. The `else` guard on a destructuring binding takes the call's own error.
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).

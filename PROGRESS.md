@@ -347,7 +347,7 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
    F4 landed (2026-11-14): one method set per type, its declaration (`Checker::declares_member`)
    plus its intrinsic methods (`Checker::intrinsic_method`, the requirement of each type-parameterless
    std protocol it satisfies with no declaration). Owner decisions: `(5).str()` is `5`; `int` meets a
-   user `protocol Show: fn str(self) -> str`; no intrinsic struct `copy` (`P(1).copy()` is *no method
+   user `protocol Show { fn str(self) -> str }`; no intrinsic struct `copy` (`P(1).copy()` is *no method
    'copy'*, a native struct's too; `List.copy` stays); a fn value compares by identity everywhere and
    `Atomic.cas` follows `==`. The native handles `==` compares by core (`Executor`, `Socket`,
    `Listener`, `Writer`, `Reader`, `ptr`) are `Eq` and `Stringable` (`RecvKind::Handle`), so
@@ -378,8 +378,8 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
 6. **A cancelled task whose `defer` waits on a socket that never fires hangs**: a socket wait is
    awake in the deadlock count (Go never reports a netpoll waiter as deadlocked either).
 7. **Branch-join seed questions.** `infer_match` hides the `None` sibling slot under a seed:
-   `b: bool = (match ...: 5 / None) == o` rejects `branches have incompatible types: int and None`.
-   Reading the slot makes `fn f(o: int?) -> int?: return o ?? None` accept (cell `coalesce_none_arm`
+   `b: bool = (match … { … }) == o` (arms `5` and `None`) rejects `branches have incompatible types: int and None`.
+   Reading the slot makes `fn f(o: int?) -> int?: o ?? None` accept (cell `coalesce_none_arm`
    pins the reject). Owner question: accept it? Rust accepts `o.or(None)`. Also
    `a: Any = 5; o: int? = 5; print(a == o)` prints `false`.
 8. **`io.read_line` faults on invalid UTF-8 at EOF** (`std/io.chz`, `src/native/io.rs`); it should

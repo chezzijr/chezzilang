@@ -115,7 +115,7 @@ impl Checker {
         );
     }
 
-    /// Own methods OR anything an embed requires (M22) — so `protocol Ord2: Comparable` makes
+    /// Own methods OR anything an embed requires (M22) — so `protocol Ord2(Comparable)` makes
     /// `a < b` legal on an `Ord2`-bounded param, exactly as declaring `compare` directly does.
     pub(super) fn protocol_has_method(&self, protocol: &str, method: &str) -> bool {
         self.protocol_method_sig(protocol, method).is_some()

@@ -52,7 +52,7 @@ fn serve(tok: Token, io: Channel[str]) -> !RecvError {
   cascades **down**, draining each node's registry and marking every descendant it reaches (an
   explicit work-list, so tree depth is not call-stack depth).
 - **`done()` cascades transitively** through that same walk: a `cancel()` at *any* depth above trips a
-  grandchild's `done()`, so a task parked in `wait: leaf.done()` wakes on a grandparent cancel.
+  grandchild's `done()`, so a task parked in `wait { _ := leaf.done().recv() { … } }` wakes on a grandparent cancel.
 - **The link is live across tasks.** A parent flip is observed by an already-derived child, *including
   a child that a `spawn`/`parallel` task or a `Channel` receiver holds*, in **both** directions (a task on the
   far side of a `spawn` can `derive()` into a registry the canceller drains).

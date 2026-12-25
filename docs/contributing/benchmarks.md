@@ -389,7 +389,7 @@ reuse, 16.2 MB at both after it.
 Plan `2026-11-21-cancel-is-a-wake`: every cancel goes through one `cancel`, a fiber's `sleep_ms`
 parks with one timer, and no wait polls for a cancel except a demoted socket. Release, 28-core box,
 base `615881a3` built in its own target dir. Program: a `parallel` of 2000
-`spawn: time.sleep_ms(2000)`. n=5, median CPU (user + sys) and wall; `ticks` from
+`spawn { time.sleep_ms(2000) }`. n=5, median CPU (user + sys) and wall; `ticks` from
 `CHEZZI_SCHED_STATS=1`.
 
 | workers | base CPU, wall | now CPU, wall | now `ticks` |

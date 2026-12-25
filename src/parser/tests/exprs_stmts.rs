@@ -192,7 +192,7 @@ fn yield_inside_recover_block_marks_generator() {
     ) {
         StmtKind::Fn(d) => assert!(
             d.is_generator,
-            "yield in a recover: block must mark the fn a generator"
+            "yield in a recover block must mark the fn a generator"
         ),
         other => panic!("{other:?}"),
     }
@@ -860,7 +860,7 @@ fn break_and_continue_stmts() {
 
 #[test]
 fn break_continue_inline_in_loop() {
-    // `for i in 0..3: break` — inline block body is a single simple statement.
+    // `for i in 0..3 { break }`: a block of one statement on the line.
     let m = parse_ok("for i in 0..3 { break }\n");
     assert_eq!(m.stmts.len(), 1);
     match &m.stmts[0].kind {
@@ -1955,10 +1955,7 @@ fn a_binary_operand_does_not_continue_the_chain() {
 #[test]
 fn a_leading_dot_five_is_not_a_continuation() {
     let e = parse_err("xs := [1]\nys := xs\n    .5\n");
-    assert!(
-        e.message.contains("indented block") || e.message.contains("unexpected '.'"),
-        "got: {e}"
-    );
+    assert!(e.message.contains("unexpected '.'"), "got: {e}");
 }
 
 #[test]

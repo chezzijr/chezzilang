@@ -70,7 +70,7 @@ b := W.parse("ab")    # the str overload
   whose requirements of one receiver key one name differently (`parse(x: S)` and
   `parse(n: int, x: S)`) are *protocols Parse[S] and Pick[S] both declare 'parse' with different
   overload keys*.
-- The key may be a later parameter: `protocol Build[S]: fn build(n: int, x: S) -> Self` picks by
+- The key may be a later parameter: `protocol Build[S] { fn build(n: int, x: S) -> Self }` picks by
   the second argument (`M.build(1, "ab")`, `M.build(1, x="ab")`, `M.build[str](1, "ab")`).
 - The declaration rules (shape, overlap) and the picks are the conversions' rules:
   [`03-semantics-and-conversions.md`](../spec/03-semantics-and-conversions.md).
@@ -184,7 +184,7 @@ payload. It works as a bound (`fn show[T: Stringable](v: T)`).
 
 `int`/`float`/`bool`/`str` satisfy `Stringable`; `v.str()` renders as `"{v}"`, in an erased body and
 on a concrete value alike: `(5).str()` is `"5"` (wave 24 F4). An intrinsic method is an ordinary
-method of the type, so it also meets a same-shaped user protocol (`protocol Show: fn str(self) -> str`
+method of the type, so it also meets a same-shaped user protocol (`protocol Show { fn str(self) -> str }`
 accepts `int`).
 
 **Every intrinsic grant is callable and equals its operator form.** Inside an erased `[T: P]` body you
@@ -307,7 +307,7 @@ mutating your original after the insert cannot corrupt the stored key.
 - A cyclic key, or one nested deeper than `MAX_STRUCTURAL_DEPTH` (10000), is stored by reference, so
   mutating it after insert can corrupt the collection. Use shallow acyclic keys.
 - A key from `keys()` or from iterating a `map`/`set` is the stored key. Mutating it
-  (`for k in m.keys(): k.x = 9`) corrupts the collection. Do not mutate keys you get from iteration.
+  (`for k in m.keys() { k.x = 9 }`) corrupts the collection. Do not mutate keys you get from iteration.
 
 ```chezzi
 struct Point {

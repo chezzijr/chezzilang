@@ -252,7 +252,7 @@ impl Parser {
                 && self.peek_at(1) == &Token::Else)
     }
 
-    /// `<value> else e: <block>` -- the `else` guard, read only after a let's whole value (an if
+    /// `<value> else e { … }` -- the `else` guard, read only after a let's whole value (an if
     /// expression has already taken its own `else` inside `parse_expr`). Returns `value` unchanged
     /// when no `else` follows.
     pub(super) fn parse_else_guard(&mut self, value: Expr) -> PResult<Expr> {

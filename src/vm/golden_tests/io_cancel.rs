@@ -277,7 +277,7 @@ fn a_blocking_defer_body_completes_when_the_task_is_cancelled() {
 /// `defer` runs to completion. The `in_defer()` suppression that makes a defer uncancellable is
 /// per-task and does NOT cross a spawn — a worker fiber starts with no drain — while the cancel-flag
 /// chain DOES cross it (`Vm::scope_ancestors` → `JoinScope::ancestors` → `cancel_outer`). So
-/// `scope_ancestors` severs the chain inside a defer: else the child of a cleanup's nursery inherits
+/// `scope_ancestors` severs the chain inside a defer, else the child of a cleanup's nursery inherits
 /// the already-tripped flag and dies at its first checkpoint. Cleanup that DELEGATES is as
 /// uncancellable as cleanup that blocks inline.
 #[test]
@@ -661,7 +661,7 @@ fn reader_program_type_checks_clean() {
     );
 }
 
-/// B3 — a fn-LOCAL aggregate mutated inside a spawn: M3.4 (Go model) shares the captured list, so
+/// B3 — a fn-LOCAL aggregate mutated inside a spawn; M3.4 (Go model) shares the captured list, so
 /// the task's push lands and the parent reads `4` (Go, a goroutine appends through the captured
 /// slice: `4`). The module-global form is `module_global_method_call_mutation_lands`.
 #[test]

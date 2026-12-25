@@ -661,7 +661,7 @@ impl Checker {
     /// the call that actually needed the annotation.
     ///
     /// **Where this must stay silent, derived by running each context, not from its shape.** A
-    /// DECL-SITE default copy (`fn f(x: T = mkl())`, `struct S: f: T = mkl()`) is checked once at the
+    /// DECL-SITE default copy (`fn f(x: T = mkl())`, `struct S { f: T = mkl() }`) is checked once at the
     /// declaration purely to catch a wrong-typed default; the expression's real home is the
     /// synthesized provider or the splice at each call, where the enclosing generic IS bound. Firing
     /// there rejected `fn tot[U](self, xs: List[Self] = mkl())` — a declaration correct at every real

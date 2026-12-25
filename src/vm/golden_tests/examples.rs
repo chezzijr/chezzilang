@@ -117,7 +117,7 @@ fn cancel_derive_free_fn_form() {
 
 /// The registration channel is live across a spawn in BOTH directions: a worker task derives a
 /// GRANDCHILD on the FAR side of a `spawn` (a `send` into the crossed child's `kids`) and parks in
-/// `wait: gk.done().recv()`, while a sibling cancels the ROOT on the near side (a drain of that same
+/// `wait { _ := gk.done().recv() { … } }`, while a sibling cancels the ROOT on the near side (a drain of that same
 /// channel, two levels up). Every round must wake — the strongest liveness proof for the downward
 /// cascade, since neither half of the registry is owned by the task that reads it.
 #[test]

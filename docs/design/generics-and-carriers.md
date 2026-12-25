@@ -151,7 +151,7 @@ and `[?1, !"e"]` are both `int!str`. An optional or a result never meets a bound
 
 ### D4. `else` = handle and leave
 
-`v := f() else e: <block>` binds `v` on success. On failure the block runs and **must leave**:
+`v := f() else e { … }` binds `v` on success. On failure the block runs and **must leave**:
 `return x`, `return !e`, `break`, `continue`, `panic(...)`, `os.exit(n)`, or an `if`/`match` whose
 every branch leaves. Otherwise: `else block must leave (return, break, continue, panic)`. `else`
 never produces a value; values come only from `??` and `match`.

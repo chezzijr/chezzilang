@@ -11,5 +11,5 @@ test fn noop_closure_calls_without_effect() {
 
 test fn noop_closure_accepted_where_a_fn_param_is_expected() {
     run(fn() {})
-    assert true, "a `fn(): pass` value satisfies a `fn()` parameter and calls as a no-op"
+    assert true, "a `fn() {{}}` value satisfies a `fn()` parameter and calls as a no-op"
 }

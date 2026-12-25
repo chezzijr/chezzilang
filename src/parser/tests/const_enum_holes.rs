@@ -211,8 +211,8 @@ fn a_one_arg_call_bracket_keeps_its_expression_reading() {
     assert!(matches!(bracket("x := t.0[k](1)\n"), (_, None)));
 }
 
-/// TICKET-241 -- the inline body after `:` is exactly `<simpleStmt>`: every simple statement
-/// (a closure literal and `spawn <call>` included) is legal, every compound start is refused.
+/// TICKET-241 -- the body of a block takes every simple statement (a closure literal and `spawn <call>`
+/// included).
 #[test]
 fn inline_body_is_exactly_a_simple_stmt() {
     let mut bad = Vec::new();

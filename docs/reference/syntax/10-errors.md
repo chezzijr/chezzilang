@@ -71,7 +71,7 @@ rs: List[int!str] = [?1, !"disk", ?3]   # [1, !disk, 3]
     (`f(1, if c: ?5 else: None)`).
   - A value already at the slot's carrier is not re-wrapped (`x: int?? = ?5` is an error; write
     `??5`, `?None` or `None`).
-  - No int→float step (`fn f() -> float?: return 1` is an error).
+  - No int→float step (`fn f() -> float?: 1` is an error).
   - A slot that mentions an unpinned type parameter (`-> T?`) does not wrap.
   - An operator operand is not a slot (`x: int? = 1 + 2` is an error; write `?(1 + 2)`), nor is the
     return of a fn with no `->`.
@@ -380,7 +380,7 @@ for path in paths {
 
 **What `defer` (and `spawn`) can call.** The target is a call: `defer x`, `defer 1 + 2` and
 `defer xs.push` are parse errors,
-``defer requires a function or method call (`defer f(x)`) or a block (`defer`) `` (`spawn` says the
+``defer requires a function or method call (`defer f(x)`) or a block (`defer { … }`) `` (`spawn` says the
 same with its own name).
 
 - A method call, or a call to a first-class callable value (a function, a closure, or a name bound to one).
@@ -417,7 +417,7 @@ Top-level defers run LIFO when the program ends (or while unwinding an unhandled
 
 - The body runs top-to-bottom at scope exit and is LIFO as a unit relative to other `defer`s. It is
   ordinary statements, so builtins are fine.
-- It runs in the same task and captures free variables by reference: `x := 1; defer: print(x); x = 99`
+- It runs in the same task and captures free variables by reference: `x := 1; defer { print(x) }; x = 99`
   prints `99`, and reassigning an enclosing local mutates it. (The call form evaluates its arguments at
   the `defer` point.)
 - A `?` in the block (also `?.` on a `T!E`) is ``'?' is not allowed inside a defer block: a deferred block has no caller to propagate to; handle the error in the block with `match` or `??` ``, whatever the function returns. A `?` in a `recover`, a nested `fn` or a closure in the block targets that construct. Rust rejects `?` in `Drop::drop`, and a Go deferred func cannot return an error to its caller.
@@ -448,10 +448,10 @@ fn handle(conn: Conn) {
 | `x := f()?` | unwraps; on `None` / an error returns it from THIS fn | on failure |
 | `x := f() ?? d` | unwraps; on `None` / an error takes `d` (the error is discarded) | never |
 | `f()?.name` | applies `.name` to the value; `None` stays `None`, an error propagates | on an error |
-| `x := f() else e: <block>` | unwraps; on failure runs the block, which must leave | on failure |
-| `match f(): ?v: … !e: …` | handles every outcome by pattern, and may produce a value | no |
+| `x := f() else e { … }` | unwraps; on failure runs the block, which must leave | on failure |
+| `match f() { ?v: …; !e: … }` | handles every outcome by pattern, and may produce a value | no |
 
-**`else` = handle and leave.** `v := f() else e: <block>` binds `v` on success. On failure the block
+**`else` = handle and leave.** `v := f() else e { … }` binds `v` on success. On failure the block
 runs with the error bound to `e` (`else _` binds nothing, like `else`) and MUST leave: `return`
 (including `return !e`), `break`, `continue`, `panic(...)`, or an `if` / `match` whose every branch
 leaves. `os.exit(n)` is an ordinary call to the checker (Go's `os.Exit`): write `panic("unreachable")`

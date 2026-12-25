@@ -1,5 +1,5 @@
 # rule: spawnCallStmt, block
-# `spawn <call>` is a simple statement, so it is legal as an inline body.
+# `spawn <call>` is a simple statement, so it is legal in a one-line block.
 fn w() {}
 
 c := true

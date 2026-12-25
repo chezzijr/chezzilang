@@ -431,7 +431,7 @@ impl MnSched {
                     ready
                 };
                 // A tripped `done_latch` (a concurrent `trip()`) makes this arm ready, same as a queued
-                // value or a close — re-check it in the gap or a `wait: tok.done()` strands forever.
+                // value or a close — re-check it in the gap or a `wait { _ := tok.done().recv() { … } }` strands forever.
                 // (Timers/latches are recv-only channels, so this never applies to a send arm.)
                 if ready || core.done_latch.load(Ordering::Relaxed) {
                     ready_now = true;

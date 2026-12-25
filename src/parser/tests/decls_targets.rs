@@ -25,7 +25,7 @@ fn describe_unexpected_drops_only_the_leading_article() {
     assert_eq!(describe(&Token::Str("a".into())), "a string literal");
 }
 
-/// TICKET-249 -- indentation ends a block expression: the first token of the next line starts a
+/// TICKET-249 -- the `}` ends a block expression: the first token of the next line starts a
 /// NEW statement, it never continues the block's value. Each cell asserts the tree shape
 /// (statement count of the fn body), not accept/reject.
 #[test]

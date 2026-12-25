@@ -54,7 +54,7 @@ impl Checker {
     /// existential alike (TICKET-202): a type param equals only itself, `Unknown` is the only
     /// wildcard. This is what makes `a + b` legal inside a `[T: Arithmetic]` body and lets a
     /// `[T: Arithmetic]` value forward into a `[U: Div]` call. Each embed's args (resolved at the
-    /// declaration) are re-spelled through `p`'s own bindings, so `protocol P[T]: Container[T]` at
+    /// declaration) are re-spelled through `p`'s own bindings, so `protocol P[T](Container[T])` at
     /// `P[int]` provides `Container[int]` and not `Container[T]`.
     pub(super) fn protocol_provides(
         &self,
@@ -393,8 +393,8 @@ impl Checker {
             };
         }
         // A protocol existential value satisfies a protocol iff it IS that protocol, or EMBEDS it
-        // (M22, transitively). A same-shaped method does NOT witness it: `protocol A: fn area` is
-        // not `protocol Shape: fn area`. Arg matching stays strict (invariance when a Protocol
+        // (M22, transitively). A same-shaped method does NOT witness it: `protocol A { fn area }` is
+        // not `protocol Shape { fn area }`. Arg matching stays strict (invariance when a Protocol
         // VALUE is the subject). Anything else falls to the built-in hand rows (`Eq`/`Stringable`
         // on a protocol receiver) or the nominal rejection.
         if let Ty::Protocol(p, pargs) = ty

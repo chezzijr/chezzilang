@@ -146,7 +146,7 @@ impl RuntimeError {
 /// `tests/interactive.rs`.
 ///
 /// **What this costs, measured, so nobody re-adds the term to buy it back.** Under a GRACEFUL
-/// `shutdown()`, a job that never prints and never returns — `ex.submit(fn(_): while true: j = j + 1)`
+/// `shutdown()`, a job that never prints and never returns — `ex.submit(fn(_) { while true { j = j + 1 } })`
 /// — used to die with the queue and now runs forever, so `chezzi run x.chz | head -1` on that program
 /// hangs where it exited in 4 ms. That is run-all keeping its promise, NOT a new uncancellable job
 /// class: `cancel()` still kills the same job in 54 ms at `--threads=1` and at the default (a

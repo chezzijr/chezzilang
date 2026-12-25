@@ -21,7 +21,7 @@ print(p.dist())         # method call
 No inheritance (by design). Composition only.
 
 **A field may be typed `Self`**, naming the enclosing struct with its own type parameters:
-`struct Node[T]: v: T; next: Self?` is a `Node[T]?` field, the recursive shape. `Self` is legal only
+`struct Node[T] { v: T; next: Self? }` is a `Node[T]?` field, the recursive shape. `Self` is legal only
 inside the declaration; a free fn's parameter or a top-level annotation still reads `unknown type
 'Self'` (see §9, "`Self` in a struct/enum declaration").
 
@@ -268,7 +268,7 @@ print(reset(Counter(1)).n)        # 7
 **How it works.** Generics stay erased (one body per generic fn). A type parameter whose bound has a
 static requirement, in a body that needs it, gets a **hidden trailing parameter** that holds the
 concrete type's runtime key; `T.method(...)` dispatches on that key like `Type.method(...)`. A generic
-that only *has* such a bound (`fn tagged[T: Spawnable](x: T) -> str: return x.tag()`) is unchanged.
+that only *has* such a bound (`fn tagged[T: Spawnable](x: T) -> str: x.tag()`) is unchanged.
 
 **What works:**
 - a struct or an enum host
@@ -309,7 +309,7 @@ The turbofish call `reset[Counter](Counter(1))` works; only reading `reset[Count
 (`T.default()`) or forwards its abstract `T` to a witness-taking fn.
 
 - A call with all-concrete arguments forwards nothing
-  (`fn concrete[T: Default](x: T) -> int: return reset(Counter(1)).n`). Naming a module is not a call
+  (`fn concrete[T: Default](x: T) -> int: reset(Counter(1)).n`). Naming a module is not a call
   (`lib.plain(1)` costs nothing, `lib.reset(x)` charges).
 - Anything not provably concrete charges: a zero-argument call, a local, a turbofish naming `T`, a
   generic constructor head.
@@ -327,7 +327,7 @@ The turbofish call `reset[Counter](Counter(1))` works; only reading `reset[Count
 **A type parameter shadows a same-named declaration in its whole body**, in every position: the
 annotation `x: Item`, `Item.tag()`, `Item[int].tag()`, `Item(99)`, `Item.Red`, and a same-named
 function `foo()`. This is Go's rule (`func fv[foo any](x foo) int { return foo() }` → *missing argument
-in conversion to foo*). So `fn f[Item: Tagged](x: Item) -> int: return Item.tag()` beside a
+in conversion to foo*). So `fn f[Item: Tagged](x: Item) -> int: Item.tag()` beside a
 `struct Item` dispatches on the argument's type.
 
 - A type parameter has no constructor and takes no type arguments.

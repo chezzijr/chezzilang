@@ -696,7 +696,7 @@ impl Checker {
 
     /// M22 — resolve `method` on protocol `pname`: OWN methods first, then transitively through the
     /// embeds, substituting each embed's args into the pulled-in signature so it speaks the OUTER
-    /// protocol's type-param vocabulary (`protocol Bag[T]: Contains[T]` ⇒ `contains(self, T) -> bool`,
+    /// protocol's type-param vocabulary (`protocol Bag[T](Contains[T])` ⇒ `contains(self, T) -> bool`,
     /// so a `Bag[int]` receiver witnesses `int`). This is what makes an embedded method callable
     /// through an interface value and through a bound — `spec.md`'s "flattened at every use site".
     ///
@@ -803,7 +803,7 @@ impl Checker {
     /// M22 + object safety — the name of a method this protocol requires, own OR through any embed,
     /// whose signature takes `Self`. `Some(name)` ⇒ no existential can be a witness for it.
     ///
-    /// The flattened set is the point: `protocol Vecish: Add` has NO own method taking `Self` — the
+    /// The flattened set is the point: `protocol Vecish(Add)` has NO own method taking `Self` — the
     /// `add(self, o: Self) -> Self` arrives through the embed — so an own-methods-only check let the
     /// commonest spelling of the hazard straight through. Embed-arg substitution is irrelevant here
     /// (`Self` is not a protocol type param, so no substitution can introduce or remove it), which

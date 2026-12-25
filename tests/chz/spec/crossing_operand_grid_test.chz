@@ -3,7 +3,7 @@
 #
 # Axes: route x argument source (explicit, keyword, default fill, variadic) x operand shape (fresh
 # literal, .copy(), named, call result, fresh holding a named) x callee body (writes, conditional).
-# Routes: spawn f(), spawn obj.m(), spawn lib.f(), spawn lib.K.f(), spawn value(), spawn: block,
+# Routes: spawn f(), spawn obj.m(), spawn lib.f(), spawn lib.K.f(), spawn value(), a spawn block,
 # Executor submit (dropped or read), Channel receive, Shared/RwShared get, Atomic load, Shared store,
 # module global, closure capture. `Executor.map` does not exist (`std/concurrency.chz`). A hand-off
 # read (Channel/Shared/RwShared/Atomic) has no fresh-operand axis. Generator rows are in
@@ -496,7 +496,7 @@ test fn grid_policy_r42_value_keyword_named() {
     assert xs == [1, 3]
 }
 
-# ---- spawn: block (a capture is the parent's binding, M3.4) ----
+# ---- a spawn block (a capture is the parent's binding, M3.4) ----
 
 test fn grid_policy_r43_block_fresh_literal() {
     # The literal is built inside the task.

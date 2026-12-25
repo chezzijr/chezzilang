@@ -123,7 +123,7 @@ thread_local! {
 ///
 /// Before those, the same classifier had already been defeated by a `Ty` variant nobody remembered
 /// (`ty_contains_or_eq`'s `_ => false` arm treated `Ty::Func` as a childless leaf) and had already
-/// over-refused `struct Wrapper[T]: v: T; ints: Option[Wrapper[List[int]]]` asymmetrically in its root
+/// over-refused `struct Wrapper[T] { v: T; ints: Option[Wrapper[List[int]]] }` asymmetrically in its root
 /// (`Wrapper[int]` refused, `Wrapper[str]` accepted). Four failures, one root cause: predicting WHICH
 /// SHAPES blow up is an open-ended classification problem, and each fix only closed the shape it was
 /// shown.
@@ -141,7 +141,7 @@ thread_local! {
 ///
 /// **The hazard is MEMORY, and it is quadratic in DEPTH for a growing graph** — that is the finding
 /// that made "just raise the cap" the wrong fix and OOM-killed the machine on the first attempt at
-/// W7-55. For polymorphic recursion (`struct N[T]: v: T; next: Option[N[List[T]]]`, which never repeats
+/// W7-55. For polymorphic recursion (`struct N[T] { v: T; next: Option[N[List[T]]] }`, which never repeats
 /// an instantiation, so the exact-match cycle guard cannot close it) level *k*'s `Ty` has size O(k), and
 /// [`EQ_BOUNDS_IN_PROGRESS`] holds a CLONE of every in-progress `Ty` — so a DEPTH cap of *c* admits
 /// O(c²) nodes. Measured on the release binary under a depth cap: 160 → 14 ms / a few MB; 2 000 →
@@ -196,7 +196,7 @@ thread_local! {
 /// earlier version of this constant was defined as `crate::base::words::MAX_STRUCTURAL_DEPTH` and claimed the
 /// two "literally cannot drift apart again". That claim was false: this counts checker OBLIGATION
 /// NODES on a TYPE graph, the VM counts VALUE nesting depth, and tying the numerals does not tie the
-/// measures. Measured counter-example: `struct Node: v: int; next: Option[Node]` builds a 20 000-deep
+/// measures. Measured counter-example: `struct Node { v: int; next: Option[Node] }` builds a 20 000-deep
 /// value whose `chezzi check` is `ok: no type errors` (obligation depth 2 — the type graph is tiny)
 /// while `chezzi run` is `runtime error: maximum structural depth (10000) exceeded`. That runtime fault
 /// is clean and `recover`-able, so it is not a soundness hole — but the checker-VM window it leaves is
@@ -433,7 +433,7 @@ impl Checker {
     /// — both mean "cannot prove", not "unsound" — and at an erasure site refusing on those would
     /// reject programs that can never fault (a witness with no `eq` compares structurally, and
     /// structural equality is always defined). Measured before this gate existed:
-    /// `fn wrap[T](x: Box[T]) -> Tagged: return x` was `ok: no type errors` rc=0.
+    /// `fn wrap[T](x: Box[T]) -> Tagged: x` was `ok: no type errors` rc=0.
     ///
     /// Declines outright (`None`) while an outer query is already in progress, rather than sharing
     /// [`EQ_BOUNDS_IN_PROGRESS`]'s cycle guard with the strict walk: no user-visible erasure site is
@@ -639,7 +639,7 @@ impl Checker {
                 // erased `[T: Eq]` body's `a.eq(b)` dispatches BY NAME straight to it, and its
                 // `where` clause then runs unproven. Measured on the release binary before this
                 // guard was split: `struct Box[T]` with `fn eq[U](self, o: U) -> bool where T:
-                // Comparable` fed `Box[Tag]` through `fn eqm[T: Eq](a, b) -> bool: return a.eq(b)`
+                // Comparable` fed `Box[Tag]` through `fn eqm[T: Eq](a, b) -> bool: a.eq(b)`
                 // was `ok: no type errors` then `runtime error: struct 'Tag' has no method
                 // 'compare'` — verbatim the class W7-41/W7-45/W7-53 exist to close,
                 // re-opened in the mirror direction while closing the escape hatch's grant.
@@ -705,7 +705,7 @@ impl Checker {
             //
             // I2 — this arm is SITE-BLIND: it is reached both from a fn body (`==`/`in`/`contains`)
             // where `where T: Eq` is grammar, AND from a decl-site type annotation
-            // (`struct Reg[K: Hashable]: m: Map[K, int]`, via `key_ty_reject` → `resolve_type`'s
+            // (`struct Reg[K: Hashable] { m: Map[K, int] }`, via `key_ty_reject` → `resolve_type`'s
             // `Map`/`Set` arms) where `where` does not exist at all (`<whereClause>` is `fn`/`native
             // fn`-only, `docs/reference/grammar.bnf`) — `struct Reg[K: Hashable] where K: Eq` is a PARSE
             // error. So the message must name both spellings rather than assume a fn body.

@@ -62,7 +62,7 @@ fn struct_error_without_message_rejected_as_error() {
     );
 }
 
-// ===== recover: boundary (M11 Phase B) =====
+// ===== recover boundary (M11 Phase B) =====
 
 #[test]
 fn recover_yields_result_of_block_value() {

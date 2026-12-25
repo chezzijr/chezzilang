@@ -162,7 +162,7 @@ impl Checker {
 
     /// Does `n` name a protocol with ANY STATIC method requirement (first param NOT `self`), directly OR
     /// through a transitively-embedded protocol? Such a protocol (e.g. `From`'s static-ctor
-    /// `from(x: S) -> Self`, or a bundle `protocol MakeInt: From[int]` that EMBEDS it) is
+    /// `from(x: S) -> Self`, or a bundle `protocol MakeInt(From[int])` that EMBEDS it) is
     /// witnessable only by a STATIC method — a VALUE cannot invoke it — so it is usable ONLY as a generic
     /// bound `[T: P]`, never as a value-annotation type. Keys on the STRUCTURAL property (own + flattened
     /// embed requirements), so a future/user static-ctor protocol — and any bundle embedding one — is

@@ -1253,7 +1253,7 @@ fn deadlock_fault_is_not_recoverable_new_message() {
 }
 
 /// `std.cancel` wakeup regression — a sibling's `cancel()` (which `trip()`s the token's `done()`
-/// channel) must wake a fiber **parked** in `wait: tok.done().recv()` under the OS-thread engine.
+/// channel) must wake a fiber **parked** in `wait { _ := tok.done().recv() { … } }` under the OS-thread engine.
 /// The canceller sleeps first so the waiter reliably reaches `park_wait` and blocks; the `trip()`
 /// then routes through `close_wake`, which must reach the parked `WaitPark` token and re-poll it to
 /// observe the latch. (The *narrower* park-decision-vs-`trip` race is closed by adding `done_latch`

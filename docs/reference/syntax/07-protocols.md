@@ -111,8 +111,8 @@ struct Doc2(Rep) {
 **`Self` in a struct/enum declaration.** `Self` is a keyword (no binder, field, variant or type may
 be spelled `Self`). It names the enclosing type with the declaration's own type arguments, and is
 legal in the declaration's field types and enum payloads as well as in an inherent method's
-signature and body (param type, return type, local annotation): `struct Node[T]: next: Self?` is
-`Node[T]?`, `enum List[T]: Cons(T, Self)` is a `List[T]` payload, `Self(...)`, `Self.m()` and
+signature and body (param type, return type, local annotation): `struct Node[T] { next: Self? }` is
+`Node[T]?`, `enum List[T] { Cons(T, Self) }` is a `List[T]` payload, `Self(...)`, `Self.m()` and
 `Self.Variant` are values of it, and `fn dup(self) -> Self` in
 `struct P` returns a `P`; for `Box[T]` it carries the receiver's type args. A nested `fn` inside a
 method resolves `Self` in its own signature and body too. A `-> Self` method that returns another
@@ -344,10 +344,10 @@ print([x] == [y])      # true — the recursion reaches the element's `eq`
   matches by variant and binds fields.
 
 **A generic body that compares its own type parameter must bound it by `Eq`.**
-`fn f[T](a: T, b: T) -> bool: return a == b` is rejected at the declaration: `cannot compare T and T
+`fn f[T](a: T, b: T) -> bool: a == b` is rejected at the declaration: `cannot compare T and T
 for equality — T is not bounded by Eq (add an `Eq` bound to T: `[T: Eq]`, or `where T: Eq` on a fn)`
 (rustc: `error[E0369]`; Go: `incomparable types in type set`). The same check fires at a type
-annotation (`struct Reg[K: Hashable]: m: Map[K, int]`).
+annotation (`struct Reg[K: Hashable] { m: Map[K, int] }`).
 
 - It covers `in`/`contains`/`index_of`/`dedup`/`unique` over `List[T]` and a `T` used as a map key or
   set element. A type parameter that is never compared needs no bound.
@@ -374,7 +374,7 @@ different structs can only answer `false` (Python answers `False` at runtime; Ch
   `fn f[T: Eq](a: T, xs: List[T])`; `a == b` in `fn cmp[T](a: Channel[T], b: Channel[int])`; a free
   `T` in a protocol's arguments, `Container[T]` vs a conforming `Bag[int]`). A `where T: <scalar>`
   bound pins `T`, so `fn f[T](a: T, b: int) where T: str` rejects `a == b`. `T` still needs its `Eq`
-  bound: `fn f[T](a: T, xs: List[T]): return a == 1` is `T is not bounded by Eq`.
+  bound: `fn f[T](a: T, xs: List[T]): a == 1` is `T is not bounded by Eq`.
 - A handle (`Channel[T]` vs `Channel[int]`) compares by identity, never by element, so `cmp`'s `T`
   needs no `Eq` bound. The identity survives every crossing (spawn capture or argument, `Channel` send,
   `Shared`/`RwShared`/`Atomic` store).
@@ -479,7 +479,7 @@ fn show(p: Person) -> str {       # an INTERFACE VALUE, not a bound
 
 **A witness method may not be generic.** `fn show[U](self) -> str` cannot satisfy a requirement:
 *method '…' is generic and cannot witness a protocol requirement* (Rust: `E0049`). Put the parameter on
-the protocol (`protocol Show[U]: fn show(self) -> U`); it is inferred from the witness.
+the protocol (`protocol Show[U] { fn show(self) -> U }`); it is inferred from the witness.
 
 **Object safety: `Self` in a parameter.** A protocol value erases its witness, so two values of one
 protocol may hold different types. A method that takes `Self` is not usable where two witnesses could
@@ -491,7 +491,7 @@ meet:
   (`sum2[T: Vecish](a: T, b: T)`)
 
 Bind the operands with a generic parameter over a concrete type:
-`fn plus[T: Vecish](a: T, b: T) -> T: return a + b` called with two `V`s. The value still passes to a
+`fn plus[T: Vecish](a: T, b: T) -> T: a + b` called with two `V`s. The value still passes to a
 parameter of its protocol and satisfies its embeds, and `Self` in a **return** is fine, so
 `fn neg(self) -> Self` and unary `-` work. Rust has the same rule; Go bans `Self` from interfaces.
 

@@ -66,7 +66,7 @@ pub fn target_for(path: &Path) -> Target {
 ///   CLI vs buffered sink"), so an `output` finding here is that CONTRACT surfacing, not a new race
 ///   — W15-4.
 /// - a Chezzi test file gated on a wall-clock ratio (an `optimized_build()`-style
-///   `if not optimized_build(): return` guard before an `assert d < N`): under schedfuzz's own
+///   `if not optimized_build() { return }` guard before an `assert d < N`): under schedfuzz's own
 ///   concurrent job load the ratio flips and the assert genuinely fails UNSEEDED too (measured, not
 ///   assumed — `regex_test.chz` failed 1/10 unseeded under sustained sibling load on an otherwise
 ///   idle box) — W15-5.

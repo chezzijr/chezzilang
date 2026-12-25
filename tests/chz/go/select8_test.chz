@@ -35,7 +35,7 @@ test fn main_() {
     }
 
     while true {  # Go: select {
-        # Go: default:  (an else-only wait: is an error in Chezzi, so the default body stands alone)
+        # Go: default:  (an else-only wait is an error in Chezzi, so the default body stands alone)
         break
         assert false, "unreachable"
     }

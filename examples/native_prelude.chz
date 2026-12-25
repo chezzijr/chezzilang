@@ -24,7 +24,7 @@ fn main() {
     print(ord("a"))          # 97
     print(chr(66))           # B
 
-    # native fn panic — raised inside a recover: block, unwinds, is caught
+    # native fn panic — raised inside a recover block, unwinds, is caught
     r: None!Error = recover {
         panic("boom")
     }

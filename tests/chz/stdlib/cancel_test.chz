@@ -141,7 +141,7 @@ test fn double_cancel_is_idempotent_with_children() {
 # --- C5: done() never fires before cancelled() flips ------------------------------------------------
 # `_mark` sets the cancel bit BEFORE it trips done(); trip() is what wakes a parked waiter, so the
 # flag must already be true when the waiter runs. The reverse order is a live race — measured on the
-# shipped release binary, root->mid->leaf, one task parked in `wait: leaf.done().recv()` re-reading
+# shipped release binary, root->mid->leaf, one task parked in `wait { _ := leaf.done().recv() { … } }` re-reading
 # `leaf.cancelled()`: 141/400 rounds at CHEZZI_THREADS=8, 67/400 at =4, 0/400 at =2 and ~2/400 at the
 # 12-core default. The suite runs at the default and at =2, where this is near-invisible, so the
 # worker count that gives this test teeth is pinned separately by

@@ -747,7 +747,7 @@ impl Checker {
         // (under-charge), and a later-declared struct was not yet in `self.structs`, so
         // `Checker::concrete_ctor_head`'s shape lookup missed and a concrete-argument forward read as
         // a real one (over-charge). Pass 1 sees the complete tables and DROPS that over-charge —
-        // measured: `fn a[T: Default](x: T) -> int: return b(Later(1))` beside a witness-taking
+        // measured: `fn a[T: Default](x: T) -> int: b(Later(1))` beside a witness-taking
         // `fn b[T: Default]`, with `struct Later` declared LAST, is accepted as a function value,
         // which happens only because the charge `fn_sig` installed is removed here.
         //

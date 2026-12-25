@@ -583,7 +583,7 @@ const PROGRAMS: &[(&str, Result<&str, &str>)] = &[
         "fn d(b: int) -> int! {\n    if b == 0 {\n        return !\"zero\"\n    }\n    return ?(10 / b)\n}\nfn use() -> str {\n    r := recover {\n        x := d(0)?\n        x + 1\n    }\n    match r {\n        ?v { return \"ok\" }\n        !e { return \"caught {e.error()}\" }\n    }\n}\nfn main() {\n    print(use())\n}\nmain()",
         Ok("caught zero\n"),
     ),
-    // `?` Ok path inside recover: value unwrapped, trailing expression becomes the Ok result
+    // `?` Ok path inside recover, value unwrapped, trailing expression becomes the Ok result
     (
         "fn d(b: int) -> int! {\n    return ?(10 / b)\n}\nfn main() {\n    y := 0\n    r := recover {\n        x := d(2)?\n        y = x + 1\n    }\n    match r {\n        ?_: print(\"ok {y}\")\n        !e: print(e.error())\n    }\n}\nmain()",
         Ok("ok 6\n"),
@@ -593,7 +593,7 @@ const PROGRAMS: &[(&str, Result<&str, &str>)] = &[
         "fn main() {\n    x := 1\n    r := recover {\n        x = 99\n        [1][9]\n    }\n    match r {\n        ?v: print(\"ok\")\n        !e: print(\"recovered\")\n    }\n    print(\"x={x}\")\n}\nmain()",
         Ok("recovered\nx=99\n"),
     ),
-    // nested recover: the inner boundary catches, the outer sees a normal value
+    // nested recover, the inner boundary catches, the outer sees a normal value
     (
         "fn main() {\n    z := 0\n    r := recover {\n        inner := recover {\n            [1][9]\n        }\n        match inner {\n            ?v { z = v }\n            !e { z = 0 }\n        }\n    }\n    match r {\n        ?_: print(\"outer ok {z}\")\n        !e: print(\"outer err\")\n    }\n}\nmain()",
         Ok("outer ok 0\n"),

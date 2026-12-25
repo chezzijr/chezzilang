@@ -236,7 +236,7 @@ Rows (S1-1, S1-2, S2-8 and S2-1 went to TICKET-249, 250 and 252):
 | S3-1 ✔ | P1 | check and run are exponential in a `recv.name[X](args)` chain: `.map[int](inc)` repeated | 12 links 224 ms, 16 links 3.5 s, 18 links over 10 s; without `[int]` 30 links take 8 ms | rustc: 30 links in 81 ms | fixed by TICKET-269 (debug `chezzi check`, 16 links: 7243 ms -> 27 ms) |
 | S3-3 ✔ | P2 | `t.0[i](5)` on a tuple whose element 0 is a list of functions | `unknown type 'i'` (read as a type argument); `t.0[0](5)` works | Rust, CPython `4` | fixed (re-run 2026-11-08, release `5dc9f69c`: `t.0[i](5)` prints `4`) |
 | S3-4 ✔ | P2 | the generator ban on `spawn`/`defer`/`parallel`/`wait` is bypassed inside a `recover` block in an `assert`; same gap gives a false "`yield` can only appear inside a generator" | check OK; the task outlives the generator | the checker's own rule | latent: no program reaches it (a block-form `recover` sits only after `:=`, `=`, `return`); the copy is deleted, `ast::stmt_blocks` is the one walk (2026-11-08, `tests/stmt_blocks_grid.rs`) |
-| S3-6 | P3 | grammar and parser drift that the conformance test cannot see: `(x) := 5`, `enum E: A()`, `where T: None` | parser and `docs/reference/grammar.bnf` disagree on accept/reject | — | not filed; the negative literal in a sub-pattern (`(-1.5, -2):`) is in the grammar since 2026-11-03 |
+| S3-6 | P3 | grammar and parser drift that the conformance test cannot see: `(x) := 5`, `enum E { A() }`, `where T: None` | parser and `docs/reference/grammar.bnf` disagree on accept/reject | — | not filed; the negative literal in a sub-pattern (`(-1.5, -2):`) is in the grammar since 2026-11-03 |
 
 Facts with several deciders (from the grammar hunter's table):
 
@@ -256,7 +256,7 @@ line joining; every pattern form; numeric literal edges; all 143 code blocks of 
 
 | Finding | Detail |
 |---|---|
-| a user type named like a builtin function is accepted and its constructor is dead | `struct print: x: int` checks clean; `print(1)` still prints. `enum chr: A` then `chr(65)` prints `A`. But `print := 3` shadows, `fn print` is rejected, `struct range` is rejected. Order at audit time: variable > builtin > user type |
+| a user type named like a builtin function is accepted and its constructor is dead | `struct print { x: int }` checks clean; `print(1)` still prints. `enum chr { A }` then `chr(65)` prints `A`. But `print := 3` shadows, `fn print` is rejected, `struct range` is rejected. Order at audit time: variable > builtin > user type |
 | divergence is decided by name | only `panic` is bottom-typed; `os.exit` and a user `fn die(msg: str): panic(msg)` are ordinary calls (TICKET-263, Go `os.Exit`), so a caller "can fall off the end" and the error says to write `panic(...)` after a user or module call. No `never` type |
 | `Error.origin()` | an ordinary bodied default inherited by a type that LISTS `Error`; its body calls the private `_origin_of` seam, so the runtime still owns the stamp. A data field named `origin` is a field (`d.origin`) and does not take the default's slot (`d.origin()` still reaches it); a method of the name, any signature, is ordinary; a fn-typed field of the name shadows the default. The runtime's rule is the method table's `FieldOr` entry: a call of a field's name invokes the stored value when it is callable, else the entry the name had before the field (a method, a default, an intrinsic); `StructDef::fn_fields` marks a definitely-fn field, which needs no fallback |
 | `Sized.is_empty` / `Eq.ne` | std protocol defaults (`self.len() == 0` / `not self.eq(other)`): a listing type inherits one, a same-signature written method wins, and neither is a hook (`!=` negates `eq`). A default is declared in its protocol's module, so a direct call needs that module imported; `Heap`/`Deque` inherit `is_empty` from `Sized`. An unspelled std default is tree-shaken (`ModuleGraph::spelled_members`) |
@@ -328,7 +328,7 @@ Owner direction (2026-10-11): fixes are done outside the pipeline for now.
 - A present `T?` prints as its bare payload.
 - Types, `import`, `test fn`, `extern`, `native` are top-level only (owner decision).
 - Reversed 2026-11-14 (wave 24 F4): an intrinsic hook method is an ordinary method, `(5).str()` is
-  `5`, and a same-shaped user protocol (`protocol MyStr: fn str(self) -> str`) accepts `int`, a
+  `5`, and a same-shaped user protocol (`protocol MyStr { fn str(self) -> str }`) accepts `int`, a
   handle included, through its intrinsic method.
 - Protocol conformance includes parameter names (TICKET-187; Go accepts any names).
 - `defer` is block-scoped (Go: function-scoped).

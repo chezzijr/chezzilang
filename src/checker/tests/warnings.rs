@@ -849,7 +849,7 @@ fn a_granular_read_of_a_granular_task_write_declines() {
 
 /// Build the fn-body row shape shared by the TICKET-165 crossing table tests: `PRE` (the `T`/`S`
 /// structs the table's INIT strings construct against) + `fn main()` + `init` + a `parallel /
-/// spawn:` block holding `writes` (12-space indent) + `reads` after the join (4-space indent).
+/// spawn` block holding `writes` (12-space indent) + `reads` after the join (4-space indent).
 fn crossing_src(init: &str, writes: &[&str], reads: &[&str]) -> String {
     const PRE: &str = "struct T {\n    v: int\n}\nstruct S {\n    v: int\n    w: int\n    xs: List[int]\n    t: T\n}\n";
     let mut src = format!("{PRE}fn main() {{\n{init}    parallel {{\n        spawn {{\n");
@@ -969,13 +969,13 @@ fn a_projected_task_write_checks_clean_at_every_position() {
     ok(&format!(
         "{PRE}fn main() {{\n{MK}    parallel {{\n        spawn {{\n            parallel {{\n                spawn {{\n                    s.v = 2\n                }}\n            }}\n        }}\n    }}\n    print(s.v)\n}}\nmain()\n"
     ));
-    // P3 — spawn: inside a loop.
+    // P3 — spawn inside a loop.
     ok(&format!(
         "{PRE}fn main() {{\n{MK}    for _ in 0..2 {{\n        spawn {{\n            s.v = 2\n        }}\n    }}\n    print(s.v)\n}}\nmain()\n"
     ));
     // P4 — module top level, projected mutator on a list element of a module global.
     ok("xs := [[1]]\nparallel {\n    spawn {\n        xs[0].push(2)\n    }\n}\nprint(xs[0])\n");
-    // P5 — spawn: inside a loop, projected mutator.
+    // P5 — spawn inside a loop, projected mutator.
     ok(
         "fn main() {\n    xs := [[1]]\n    for _ in 0..2 {\n        spawn {\n            xs[0].push(2)\n        }\n    }\n    print(xs)\n}\nmain()\n",
     );
@@ -1116,8 +1116,8 @@ fn a_write_through_a_handle_type_checks_clean() {
 #[test]
 fn a_write_that_is_not_lost_checks_clean() {
     // A `defer` block in the PARENT runs in the parent frame and shares the enclosing cell, so its
-    // write is not a task write and taints nothing (measured: `defer: xs.push(1)` beside a later
-    // `defer: print(xs.len())` prints 1). Its task-side twin — a `defer` nested INSIDE the `spawn` —
+    // write is not a task write and taints nothing (measured: `defer { xs.push(1) }` beside a later
+    // `defer { print(xs.len()) }` prints 1). Its task-side twin — a `defer` nested INSIDE the `spawn` —
     // checks clean too; see `a_defer_inside_the_task_checks_clean`.
     no_warn(
         "fn f() {\n    xs: List[int] = []\n    parallel {\n        spawn {\n            print(1)\n        }\n    }\n    defer {\n        xs.push(1)\n    }\n    print(xs.len())\n}\nf()\n",
@@ -1274,7 +1274,7 @@ fn a_body_declared_inside_the_task_checks_clean() {
 
 /// A `defer` block nested INSIDE a `spawn` body runs in the task like any other task statement;
 /// M3.4: its write lands (`1`, `5`). Under the deleted copy step it was lost. Measured then:
-/// `spawn: defer: xs.push(1)` leaves `xs.len() == 0` after the join, and `spawn: defer: n = 5` leaves
+/// `spawn { defer { xs.push(1) } }` leaves `xs.len() == 0` after the join, and `spawn { defer { n = 5 } }` leaves
 /// `n == 0`. The code comment and `docs/reference/syntax/` both claimed the opposite (that a `defer` never
 /// reaches the write path as a task write) — a claim written without running the program.
 #[test]

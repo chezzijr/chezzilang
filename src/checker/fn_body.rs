@@ -41,7 +41,7 @@ impl Checker {
                 let ty = {
                     // Expected-type checking-mode: thread the declared return type as a hint so a
                     // returned generic ctor / generic fn-call pre-seeds its type params from it —
-                    // `fn mk() -> Heap[int]: return Heap([], fn(x, y): x < y)` pins `T=int`. `unify`
+                    // `fn mk() -> Heap[int]: Heap([], fn(x, y): x < y)` pins `T=int`. `unify`
                     // no-ops on a `Nil` (void) ret, so setting it unconditionally is safe; pair with
                     // an immediate clear so a non-call return value never leaks the hint.
                     // TICKET-227: a DECLARED return is a typed slot, so the value owns it and its

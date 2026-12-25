@@ -316,7 +316,7 @@ fn fn_declared_in_defer_block_gets_own_q_context() {
 fn spawn_block_in_defer_reports_the_spawn_q() {
     // `in_defer_block` must NOT leak across a spawn task boundary: a spawned task is its own closure,
     // so a `?` inside it targets the task (nil-returning → reject), exactly like a bare
-    // `spawn: v := g()?` — NOT the enclosing defer's message. (Regression for the leak the F1 flag
+    // `spawn { v := g()? }` — NOT the enclosing defer's message. (Regression for the leak the F1 flag
     // introduced.) Both the defer-wrapped and the bare spawn form must reject identically.
     let wrapped = check_entry(
         "import std.concurrency\nfn g() -> int! {\n    return !\"x\"\n}\nfn f() {\n    defer {\n        spawn {\n            v := g()?\n            print(v)\n        }\n    }\n    print(\"b\")\n}\nf()\n",
@@ -399,7 +399,7 @@ fn q_next_to_a_spawn_block_stays_legal() {
 }
 
 /// W7-48 — the reject must not cost a SECOND, false diagnostic. An earlier cut of this fix zeroed
-/// `current_ret` at the task boundary; `check_return` reads the same field, so `spawn: return 5`
+/// `current_ret` at the task boundary; `check_return` reads the same field, so `spawn { return 5 }`
 /// inside `fn main() -> int` also reported "function returns nothing, cannot return a value" — a
 /// claim about `main`, which returns `int`. `in_spawn_block` gates `infer_try` before it reads
 /// `current_ret`, so the reset buys nothing and the enclosing return type stays honest.
