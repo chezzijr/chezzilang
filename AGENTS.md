@@ -114,6 +114,6 @@ read that rule's entry there.
 
 ## Status and roadmap
 
-In **[`PROGRESS.md`](PROGRESS.md)**: what is implemented, the pre-JIT bug-hunt, the JIT entry rule,
-the open-row ledger and what is next. Read it before core work. It is the single source of truth
+In **[`PROGRESS.md`](PROGRESS.md)**: the current state, what is next, the known bugs, the flaky tests, the
+open questions for the owner and the open-row ledger. Read it before core work. It is the single source of truth
 for status. Dated entries go to `docs/history/progress/<YYYY-MM>.md`, newest first.
