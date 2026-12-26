@@ -767,10 +767,11 @@ impl Jit {
             bcx.ins().return_(&[unknown]);
 
             bcx.switch_to_block(prologue);
-            // The frame's arrival count must be one the proto takes (`Proto::accepts`); a short entry
-            // fills its defaults in `JumpIfProvided`.
-            let extra = bcx.ins().iadd_imm_s(argc, -(proto.min_arity as i64));
-            let defaults = (proto.arity - proto.min_arity) as i64;
+            // The frame's arrival count must be one the proto takes; a short entry fills its
+            // defaults in `JumpIfProvided`.
+            let takes = proto.arg_counts();
+            let extra = bcx.ins().iadd_imm_s(argc, -(*takes.start() as i64));
+            let defaults = (takes.end() - takes.start()) as i64;
             let arity_ok = bcx
                 .ins()
                 .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, extra, defaults);

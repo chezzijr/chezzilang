@@ -3284,6 +3284,74 @@ print(grow([], 18))
     assert!(vm.heap.live() < 100_000, "{} live objects", vm.heap.live());
 }
 
+/// At one runner `run_compiled` charges a list callback; `run_callback` must not charge it again. Each
+/// spent budget sends one element through an interpreter frame, so the count of those shows the charge.
+#[test]
+fn a_list_callback_costs_one_reduction() {
+    let src = "\
+fn main() {
+    xs := [i for i in 0..40000]
+    print(xs.count(fn(x: int) -> bool: x > 9))
+}
+
+main()
+";
+    let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
+    let mut vm = Vm::new(Arc::clone(&program));
+    vm.jit_shared = Some(Arc::new(SharedJit::new(program, 0)));
+    vm.run_one_worker().expect("runs");
+    assert_eq!(String::from_utf8(vm.out.clone()).unwrap(), "39990\n");
+    let shared = vm.jit_shared.as_ref().expect("the run's JIT table");
+    let framed = 40_000 - shared.heat.starts.load(Ordering::Relaxed);
+    let slices = 40_000 / CONTEXT_REDS as usize;
+    assert!(
+        framed <= slices + 3,
+        "{framed} elements ran in a frame; {slices} budgets cover the loop"
+    );
+}
+
+/// The frame of a stopped callback holds a closure object only for a closure, as a pushed one does.
+#[test]
+fn a_stopped_callback_frame_has_a_closure_only_for_a_closure() {
+    let mut vm = run_vm(
+        "\
+fn wide(x: int) -> int {
+    return x + 4611686018427387904
+}
+
+print(wide(1))
+",
+        true,
+    );
+    let pid = vm
+        .program
+        .protos
+        .iter()
+        .position(|p| p.name == "wide")
+        .expect("the proto");
+    let home = vm.module_obj(vm.program.proto_home[pid]);
+    // The run used a worker `Vm`; this one gets its own view of the run's compiled code.
+    let shared = Arc::clone(vm.jit_shared.as_ref().expect("the run's JIT table"));
+    vm.jit = Some(Jit::new(shared));
+    assert!(vm.jit.as_mut().is_some_and(|j| j.entry(pid).is_some()));
+    let func = vm.heap.alloc(Obj::Func { proto: pid, home });
+    let closure = vm.heap.alloc(Obj::Closure {
+        proto: pid,
+        home,
+        captured: Default::default(),
+    });
+    // Rooted as `list_hof` roots its callback: the call can collect.
+    vm.stack.extend([Value::obj(func), Value::obj(closure)]);
+    for (f, want) in [(func, None), (closure, Some(closure))] {
+        let target = vm.callback_target(Value::obj(f), 1).expect("compiled");
+        let ran = vm
+            .run_callback(&target, &[Value::int(1)], RetAction::Push, Span::RUNTIME)
+            .expect("no fault");
+        assert!(matches!(ran, super::super::jit_host::CallbackRun::Pushed));
+        assert_eq!(vm.frames.pop().expect("the callback's frame").closure, want);
+    }
+}
+
 /// A list callback enters compiled code with no `try_run_jit`. It must set the state that compiled code
 /// reads (`Vm::jit_run`): the last entry's can name the cancel flag of a scope that is gone.
 #[test]
