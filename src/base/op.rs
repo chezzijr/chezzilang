@@ -827,6 +827,14 @@ pub struct Proto {
     pub capture_names: Vec<String>,
 }
 
+impl Proto {
+    /// Whether a call with `argc` arguments may enter this proto: the callee fills the trailing
+    /// defaults it leaves out.
+    pub fn accepts(&self, argc: usize) -> bool {
+        (self.min_arity..=self.arity).contains(&argc)
+    }
+}
+
 /// A struct type's runtime shape (program-global). `module_idx` identifies the module that defined
 /// it, so a method resolves its top-level names against that module's globals (home-globals).
 #[derive(Debug, Clone)]

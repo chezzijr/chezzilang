@@ -1738,12 +1738,17 @@ impl Vm {
     /// M19 Phase 3 — the 1-char `str` value for `c`, in a single allocation. `c.to_string()` +
     /// `into_boxed_str` is two allocs (a `String`, then a shrink-to-fit realloc); encoding straight
     /// into a stack buffer and boxing the `&str` is one. Used by string indexing/iteration/`chr`.
+    /// An ASCII character is one object for the whole run (`vm/char_table.rs`).
+    #[inline]
     pub(super) fn alloc_char(&mut self, c: char) -> Value {
+        if let Some(h) = self.char_strs.get(c) {
+            return Value::obj(h);
+        }
         let mut buf = [0u8; 4];
-        Value::obj(
-            self.heap
-                .alloc(Obj::Str((&*c.encode_utf8(&mut buf)).into())),
-        )
+        let h = self
+            .heap
+            .alloc(Obj::Str((&*c.encode_utf8(&mut buf)).into()));
+        Value::obj(self.char_strs.fill(c, h))
     }
 }
 

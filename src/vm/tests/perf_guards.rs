@@ -1402,3 +1402,21 @@ fn vm_native_str_return_lowers_to_heap_with_no_children() {
     let result = vm.pop();
     assert_eq!(vm.display(result), "hi");
 }
+
+/// A one-character ASCII string is one object for the whole run, so a loop over text makes no new
+/// object per character. The list keeps every character alive: a collection cannot hide them.
+#[test]
+fn a_loop_over_ascii_text_allocates_no_character() {
+    let live = |text: &str| {
+        let src = format!(
+            "s := \"{text}\".repeat(1000)\nxs: List[str] = []\nfor c in s {{\n    xs.push(c)\n}}\nxs.push(s[0])\nprint(xs.len())\n"
+        );
+        let (out, live) = crate::vm::entry::run_with(&src, false);
+        assert_eq!(out.unwrap(), "10001\n");
+        live
+    };
+    let ascii = live("abcdefghij");
+    assert!(ascii < 1000, "{ascii} live objects for 10000 characters");
+    let accents = live("éèêëàâäùûü");
+    assert!(accents >= 10_000, "only ASCII is shared: {accents}");
+}

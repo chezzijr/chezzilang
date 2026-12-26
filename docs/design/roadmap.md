@@ -149,8 +149,7 @@ counts, a measurement on `benches/run.chz`, and the delta recorded in `benchmark
 | lever | state |
 |---|---|
 | **Shrink `Obj` below 64 B** | `Module` is boxed (88 → 64 B). Below 64 B needs `MapData`/`SetData` boxed too, but SSO sized strings to fill the inline `Obj`. A trade-off: measure first |
-| **HOF borrow-release clone** | `map`/`filter`/`fold` clone the list (`self.heap.get(h).clone()`) to release the heap borrow before `invoke_value`. A `Vm` split (`&mut ExecState` + `&Heap`) removes it. Structural refactor |
-| `for`-loop snapshot (`ListClone`) + per-char alloc | blocked by the for-loop's observable snapshot semantics |
+| `for`-loop snapshot (`ListClone`) of a string | `for c in s` copies the characters into a list first, 8 bytes each. An ASCII character is no longer an allocation (2026-12-25, `vm/char_table.rs`). To drop the list needs a new op, so an ABI revision |
 | value structs, packed storage | see [`value-structs.md`](value-structs.md) and [`value-structs.md`](value-structs.md) |
 
 ### Leads

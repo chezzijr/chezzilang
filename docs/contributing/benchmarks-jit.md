@@ -67,6 +67,22 @@ live bytes, without the text of strings (`HeapCore::record_live`, `src/vm/heap_c
 The other 28 benches run within 0.5% of the base's instructions. Most peak at the same RSS; `hof_nursery` takes 3 MB more
 (26.3 to 29.5 MB) and `hof` 2 MB.
 
+## Defaults, writes, characters and list callbacks (2026-12-25)
+
+Base `1e8d1e87`, median of 5 runs (3 for `hof`), same method as above, load average 5-10. The first two programs make 3M
+calls in a loop; without the default, or with a read in place of the write, they take 1855 and 2189 Minstr.
+
+| program | base ms | now ms | base Minstr | now Minstr |
+|---|---:|---:|---:|---:|
+| a function with a default parameter | 667 | 236 | 5446 | 1871 |
+| a function that writes a field | 683 | 362 | 5327 | 2927 |
+| `str_scan` | 583 | 346 | 4447 | 2801 |
+| `mixed_ops` | 516 | 424 | 3414 | 2902 |
+| `hof` | 975 | 418 | 5261 | 2679 |
+
+The other benches run at most 1.3% more instructions than on the base. The list copy in `map`, `filter` and
+`fold` stays: 3M elements copy in under 37 ms.
+
 ## When a proto is compiled (2026-12-25)
 
 A compile costs millions of instructions, so a proto is compiled after 1000 entries plus loop back-edges
