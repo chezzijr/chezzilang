@@ -237,7 +237,7 @@ impl Vm {
             let hv = self.scalar_hash(v);
             let mut dup = false;
             for p in seen.candidates(hv) {
-                if self.elem_equal(seen.entries.get(p).1, v, 0, span)? {
+                if self.elem_equal(seen.entry(p).1, v, 0, span)? {
                     dup = true;
                     break;
                 }
@@ -246,7 +246,7 @@ impl Vm {
                 seen.push(&self.heap, hv, v);
             }
         }
-        let out: Vec<Value> = seen.entries.iter().map(|(_, v)| v).collect();
+        let out: Vec<Value> = seen.iter().map(|(_, v)| v).collect();
         Ok(Some(Value::obj(self.heap.alloc(Obj::List(out.into())))))
     }
 
@@ -1194,7 +1194,7 @@ impl Vm {
                 match which {
                     MapMethod::Len => {
                         self.arity_err("len", args, 0, span)?;
-                        Ok(Value::int(m.entries.len() as i64))
+                        Ok(Value::int(m.len() as i64))
                     }
                     MapMethod::Contains => {
                         self.arity_err("contains", args, 1, span)?;
@@ -1214,16 +1214,16 @@ impl Vm {
                     }
                     MapMethod::Keys => {
                         self.arity_err("keys", args, 0, span)?;
-                        let keys: Vec<Value> = m.entries.iter().map(|(_, k, _)| k).collect();
+                        let keys: Vec<Value> = m.iter().map(|(_, k, _)| k).collect();
                         Ok(Value::obj(self.heap.alloc(Obj::List(keys.into()))))
                     }
                     MapMethod::Values => {
                         self.arity_err("values", args, 0, span)?;
-                        let vals: Vec<Value> = m.entries.iter().map(|(_, _, v)| v).collect();
+                        let vals: Vec<Value> = m.iter().map(|(_, _, v)| v).collect();
                         Ok(Value::obj(self.heap.alloc(Obj::List(vals.into()))))
                     }
                     MapMethod::Items => {
-                        // TICKET-160 — one (k, v) tuple per entry in m.entries order, the SAME order keys() reads,
+                        // TICKET-160 — one (k, v) tuple per entry in insertion order, the SAME order keys() reads,
                         // so Map(m.items()) == m. Heap::alloc never collects, so the tuples need no rooting
                         // before the list alloc.
                         self.arity_err("items", args, 0, span)?;
@@ -1235,7 +1235,7 @@ impl Vm {
                         // snapshotted exactly as merge() does (Go value-key model), so a key reached through the
                         // copy never aliases the original's. snapshot_key is pure alloc: no rooting.
                         self.arity_err("copy", args, 0, span)?;
-                        let mut out = m.entries.to_vec();
+                        let mut out = m.to_vec();
                         for e in &mut out {
                             e.1 = self.snapshot_key(e.1);
                         }
@@ -1278,7 +1278,7 @@ impl Vm {
                         // Snapshot the incoming entries (with their cached hashes — engine-wide
                         // consistent, so reuse is sound) first; handles `m.merge(m)`/`m.update(m)`.
                         let incoming = match args[0].as_obj().map(|oh| self.heap.get(oh)) {
-                            Some(Obj::Map(o)) => o.entries.to_vec(),
+                            Some(Obj::Map(o)) => o.to_vec(),
                             _ => {
                                 return Err(self.err(
                                     format!(
@@ -1297,7 +1297,7 @@ impl Vm {
                             // dedup; the argument's entries upsert (last-wins). `snapshot_key` is pure
                             // alloc (no GC), so the local `out`'s contents stay valid across it.
                             let mine = match self.heap.get(h).as_map() {
-                                Some(m) => m.entries.to_vec(),
+                                Some(m) => m.to_vec(),
                                 None => unreachable!(),
                             };
                             // Root BOTH source maps AND the entries of the two Rust-local snapshots:
@@ -1321,8 +1321,7 @@ impl Vm {
                                     out.push(&vm.heap, hk, key, val);
                                 }
                                 for (hk, key, val) in incoming {
-                                    let pos =
-                                        vm.map_slot(&out.entries, out.candidates(hk), key, span)?;
+                                    let pos = vm.map_slot(&out, hk, key, span)?;
                                     if pos.and_then(|i| out.set_value(i, val)).is_none() {
                                         let key = vm.snapshot_key(key);
                                         vm.push(key);
@@ -1358,7 +1357,7 @@ impl Vm {
                 match which {
                     SetMethod::Len => {
                         self.arity_err("len", args, 0, span)?;
-                        Ok(Value::int(s.entries.len() as i64))
+                        Ok(Value::int(s.len() as i64))
                     }
                     SetMethod::Contains => {
                         self.arity_err("contains", args, 1, span)?;
@@ -1410,7 +1409,7 @@ impl Vm {
                         // just the two source sets: an `eq` that empties a source orphans every element
                         // still to be compared (the `set_op` discipline, `arith.rs`).
                         let mine = match self.heap.get(h).as_set() {
-                            Some(s) => s.entries.to_vec(),
+                            Some(s) => s.to_vec(),
                             None => unreachable!(),
                         };
                         let other = self.set_arg(args[0], method, span)?;
@@ -1419,10 +1418,7 @@ impl Vm {
                                    he: u64,
                                    e: Value|
                          -> Result<(), RuntimeError> {
-                            if vm
-                                .set_slot(&set.entries, set.candidates(he), e, span)?
-                                .is_none()
-                            {
+                            if vm.set_slot(set, he, e, span)?.is_none() {
                                 set.push(&vm.heap, he, e);
                             }
                             Ok(())
@@ -1430,22 +1426,20 @@ impl Vm {
                         let mut roots: Vec<Value> = vec![Value::obj(h), args[0]];
                         if self.eq_may_reenter() {
                             roots.extend(mine.iter().map(|entry| entry.1));
-                            roots.extend(other.entries.iter().map(|entry| entry.1));
+                            roots.extend(other.iter().map(|entry| entry.1));
                         }
                         let out = self.with_roots(&roots, |vm| {
                             let out = SetData::default();
                             // This arm serves exactly Union, Intersection and Difference.
                             if which == SetMethod::Union {
-                                for (he, e) in mine.iter().copied().chain(other.entries.iter()) {
+                                for (he, e) in mine.iter().copied().chain(other.iter()) {
                                     add(vm, &out, he, e)?;
                                 }
                             } else {
                                 // intersection keeps mine's elements present in other; difference drops them.
                                 let keep_when_present = which == SetMethod::Intersection;
                                 for (he, e) in &mine {
-                                    let in_other = vm
-                                        .set_slot(&other.entries, other.candidates(*he), *e, span)?
-                                        .is_some();
+                                    let in_other = vm.set_slot(&other, *he, *e, span)?.is_some();
                                     if in_other == keep_when_present {
                                         add(vm, &out, *he, *e)?;
                                     }
@@ -1458,7 +1452,7 @@ impl Vm {
                     SetMethod::Copy => {
                         // TICKET-160 — insertion order kept; each struct/enum element snapshotted as Set.insert does.
                         self.arity_err("copy", args, 0, span)?;
-                        let mut out = s.entries.to_vec();
+                        let mut out = s.to_vec();
                         for e in &mut out {
                             e.1 = self.snapshot_key(e.1);
                         }

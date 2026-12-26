@@ -238,9 +238,9 @@ impl Vm {
             (Obj::Tuple(a), Obj::Tuple(b)) => nest(Shape::Seq, a.len(), b.len()),
             // Maps are unordered: equal iff same size and every (key, value) entry of `a` has a
             // structurally-equal match in `b` (the cached hash is unused).
-            (Obj::Map(a), Obj::Map(b)) => nest(Shape::Map, a.entries.len(), b.entries.len()),
+            (Obj::Map(a), Obj::Map(b)) => nest(Shape::Map, a.len(), b.len()),
             // Sets are unordered: equal iff same size and every element of `a` is in `b`.
-            (Obj::Set(a), Obj::Set(b)) => nest(Shape::Set, a.entries.len(), b.entries.len()),
+            (Obj::Set(a), Obj::Set(b)) => nest(Shape::Set, a.len(), b.len()),
             // Positional structural compare: the `ta != tb` guard preserves type distinction (same
             // tid ⇒ same StructDef ⇒ identical field order), so a by-position value compare
             // suffices. Equal tid ⟹ same struct type (tids are dense per-type ids).
@@ -559,8 +559,8 @@ impl Vm {
             Obj::Tuple(v) => v.clone(),
             Obj::Struct { fields, .. } => fields.to_vec(),
             Obj::Enum { payload, .. } => payload.to_vec(),
-            Obj::Map(m) => m.entries.iter().flat_map(|(_, k, v)| [k, v]).collect(),
-            Obj::Set(s) => s.entries.iter().map(|(_, e)| e).collect(),
+            Obj::Map(m) => m.iter().flat_map(|(_, k, v)| [k, v]).collect(),
+            Obj::Set(s) => s.iter().map(|(_, e)| e).collect(),
             Obj::Str(_)
             | Obj::Bytes(_)
             | Obj::ByteArray(_)

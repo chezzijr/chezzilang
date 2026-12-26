@@ -1121,7 +1121,7 @@ impl Vm {
     ///
     /// There is currently NO unpairable grant — `INTRINSIC_UNPAIRED` in `src/checker/proto.rs` is empty
     /// (W6-3b narrowed `Iterator` so a raw collection no longer claims `next`).
-    /// One `(key, value)` tuple per entry of the map `h`, in `entries` order. The one builder of a
+    /// One `(key, value)` tuple per entry of the map `h`, in insertion order. The one builder of a
     /// Map's iteration elements (owner U9): `items()`, the `for` snapshot (`Op::ListClone`) and
     /// `drain_iterable` (`List(m)`, `Set(m)`, `Map(m)`, `.iter()`) all call it. `Heap::alloc` never
     /// collects, so the tuples need no rooting.
@@ -1129,7 +1129,7 @@ impl Vm {
         let Obj::Map(m) = self.heap.get(h) else {
             unreachable!("map_pairs on a non-map")
         };
-        let pairs: Vec<(Value, Value)> = m.entries.iter().map(|(_, k, v)| (k, v)).collect();
+        let pairs: Vec<(Value, Value)> = m.iter().map(|(_, k, v)| (k, v)).collect();
         pairs
             .into_iter()
             .map(|(k, v)| Value::obj(self.heap.alloc(Obj::Tuple(vec![k, v]))))

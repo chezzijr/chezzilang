@@ -246,7 +246,7 @@ impl Vm {
     /// The child count of a parsed array (a list) or object (a map) payload, else `None`.
     fn json_len(&self, p0: Value) -> Option<usize> {
         let o = self.heap.get(p0.as_obj()?);
-        (o.as_list().map(|items| items.len())).or_else(|| o.as_map().map(|m| m.entries.len()))
+        (o.as_list().map(|items| items.len())).or_else(|| o.as_map().map(|m| m.len()))
     }
 
     /// Run thunk `t` on `args`, homed in its module, as a frame over the slot of the top level `top`
@@ -369,8 +369,10 @@ impl Vm {
                     Some(_) | None => None,
                 },
                 D::Map(_) => match self.heap.get(src).as_map() {
-                    Some(m) if i < m.entries.len() => Some(m.entries.get(i).2),
-                    Some(_) | None => None,
+                    // Only the parser wrote this map, so no entry of it is removed: child `i` is
+                    // entry `i`.
+                    Some(m) => m.next_from(i).map(|(_, (_, _, v))| v),
+                    None => None,
                 },
                 D::Struct { fields, .. } => match fields.get(i) {
                     None => None,
@@ -435,7 +437,7 @@ impl Vm {
                 // str keys unchanged → reuse the cached hash; the keys belong to the parsed
                 // tree, which `json_decode` keeps rooted.
                 let out: Vec<MapEntry> = match self.heap.get(src).as_map() {
-                    Some(m) => (m.entries.iter())
+                    Some(m) => (m.iter())
                         .zip(vals)
                         .map(|((hk, k, _), coerced)| (hk, k, coerced))
                         .collect(),
@@ -484,8 +486,7 @@ impl Vm {
     /// The value of the parsed object `src`'s key `name`, if it has one.
     fn json_field(&self, src: GcRef, name: &str) -> Option<Value> {
         let m = self.heap.get(src).as_map()?;
-        m.entries
-            .iter()
+        m.iter()
             .find(|(_, k, _)| self.val_str(*k).as_deref() == Some(name))
             .map(|(_, _, v)| v)
     }
@@ -500,7 +501,7 @@ impl Vm {
             match l.desc {
                 D::List(_) | D::Tuple(_) => Step::Index(i),
                 D::Map(_) => match self.heap.get(self.stack[l.at].as_gcref()).as_map() {
-                    Some(m) => Step::Key(m.entries.get(i).1),
+                    Some(m) => Step::Key(m.next_from(i).expect("a child has its entry").1.1),
                     None => unreachable!("a map level's source is an object"),
                 },
                 D::Struct { fields, .. } => Step::Field(&fields[i].name),

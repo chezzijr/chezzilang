@@ -270,10 +270,7 @@ impl Vm {
                 let set = SetData::default();
                 for (j, &he) in hashes.iter().enumerate() {
                     let e = self.stack[at + j];
-                    if self
-                        .set_slot(&set.entries, set.candidates(he), e, span)?
-                        .is_none()
-                    {
+                    if self.set_slot(&set, he, e, span)?.is_none() {
                         set.push(&self.heap, he, e);
                     }
                 }

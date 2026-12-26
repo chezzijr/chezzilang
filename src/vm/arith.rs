@@ -756,20 +756,17 @@ impl Vm {
         span: Span,
     ) -> Result<Value, RuntimeError> {
         let mine = match self.heap.get(ha).as_set() {
-            Some(s) => s.entries.to_vec(),
+            Some(s) => s.to_vec(),
             None => unreachable!(),
         };
         let other = match self.heap.get(hb).as_set() {
-            Some(s) => s.entries.to_vec(),
+            Some(s) => s.to_vec(),
             None => unreachable!(),
         };
         // Dedup-insert: propagate a cyclic-key depth fault (`?`) instead of swallowing it — the
         // membership `==` here is the same one `s.add`/`|` are DEFINED by, so it must fault alike.
         let add = |vm: &mut Vm, set: &SetData, he: u64, e: Value| -> Result<(), RuntimeError> {
-            if vm
-                .set_slot(&set.entries, set.candidates(he), e, span)?
-                .is_none()
-            {
+            if vm.set_slot(set, he, e, span)?.is_none() {
                 set.push(&vm.heap, he, e);
             }
             Ok(())

@@ -454,8 +454,8 @@ impl Vm {
                 let n = self.rwshared_read(&core, span, |vm, st| {
                     match st.as_obj().map(|h| vm.heap.get(h)) {
                         Some(Obj::List(items)) => Ok(items.len()),
-                        Some(Obj::Map(m)) => Ok(m.entries.len()),
-                        Some(Obj::Set(s)) => Ok(s.entries.len()),
+                        Some(Obj::Map(m)) => Ok(m.len()),
+                        Some(Obj::Set(s)) => Ok(s.len()),
                         _ => Err(vm.err("RwShared._len requires a container element".into(), span)),
                     }
                 })?;

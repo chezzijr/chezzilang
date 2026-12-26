@@ -105,7 +105,7 @@ impl Vm {
     /// last value.
     fn json_insert(&self, m: &MapData, hash: u64, key: Value, v: Value) {
         let name = self.json_str(key);
-        let old = (m.candidates(hash)).find(|&i| self.json_str(m.entries.get(i).1) == name);
+        let old = (m.candidates(hash)).find(|&i| self.json_str(m.entry(i).1) == name);
         if old.and_then(|i| m.set_value(i, v)).is_none() {
             m.push(&self.heap, hash, key, v);
         }
@@ -251,7 +251,7 @@ impl Vm {
                 let kids = self.heap.get(p0.as_gcref());
                 return Ok(Some(match (kids.as_list(), kids.as_map()) {
                     (Some(items), _) => Kids::List(items.iter()),
-                    (None, Some(m)) => Kids::Map(m.entries.iter()),
+                    (None, Some(m)) => Kids::Map(m.iter()),
                     (None, None) => unreachable!("an Arr holds a list, an Obj a map"),
                 }));
             }
@@ -303,7 +303,7 @@ impl Vm {
             }
             Obj::List(items) => Kids::List(items.iter()),
             Obj::Tuple(items) => Kids::Tuple(items.iter()),
-            Obj::Map(m) => Kids::Map(m.entries.iter()),
+            Obj::Map(m) => Kids::Map(m.iter()),
             Obj::Struct { tid, fields } => {
                 let key = self.struct_name_of_tid(*tid);
                 if self.program.schema_types.contains(key) {
@@ -388,7 +388,7 @@ struct Open<'a> {
 enum Kids<'a> {
     List(rvec::Iter<'a, Value>),
     Tuple(std::slice::Iter<'a, Value>),
-    Map(rvec::Iter<'a, MapEntry>),
+    Map(map_data::Iter<'a, MapEntry>),
     Struct(std::iter::Zip<std::slice::Iter<'a, String>, FieldsIter<'a>>),
 }
 

@@ -335,8 +335,7 @@ impl Vm {
                 Obj::Ptr(a) => ArgShape::Ptr(*a),
                 Obj::List(items) => ArgShape::List(items.iter().map(str_of).collect()),
                 Obj::Map(m) => ArgShape::Map(
-                    m.entries
-                        .iter()
+                    m.iter()
                         .map(|(_, k, mv)| Some((str_of(k)?, str_of(mv)?)))
                         .collect(),
                 ),
