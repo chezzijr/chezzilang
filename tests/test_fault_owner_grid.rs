@@ -1210,12 +1210,13 @@ test fn t() {
     );
 }
 
-// Cell 40: the body goes over `--max-heap` in a callee (so the abort drops the list), then its
-// daemon panics while the body's `defer` waits. The trip came first, so it is the verdict and the
-// daemon's later fault is an `also`: the abort takes its stamp at the trip, not when it is ranked.
-// Margins (debug binary): the trip lands by ~40 ms, the panic at 250 ms, the `defer` ends at 600 ms.
+// Cell 40: the body goes over `--max-heap` in a callee (so the abort drops the list) while its
+// daemon sleeps before a panic. The trip stops every task, so the daemon never panics, though the
+// body's `defer` waits past that time (plan 2026-12-26, owner decision).
+// Margins (debug binary): the trip lands by ~40 ms, the panic is due at 250 ms, the `defer` ends at
+// 600 ms.
 #[test]
-fn c40_over_memory_then_test_daemon_during_defer() {
+fn c40_over_memory_stops_a_sleeping_test_daemon() {
     cell(
         "c40_test.chz",
         MAX_HEAP,
@@ -1241,8 +1242,6 @@ test fn t() {
 }
 "#,
         r"OVER-MEMORY t (c40_test.chz) test exceeded --max-heap (8000000 bytes)
-  also ERROR (c40_test.chz:5:5) daemon boom
-  at boom (called at c40_test.chz:14:11)
     defer done
 
 1 test(s): 0 passed, 0 failed, 0 errored, 1 over-memory

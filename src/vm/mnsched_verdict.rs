@@ -80,18 +80,23 @@ impl MnSched {
             let first_over = over && !s.cancel.load(Ordering::Relaxed);
             if over {
                 // Under the core lock, exactly as [`cancel`]'s scope trip — the release
-                // publishes the flag to every worker that later takes the lock. Only THIS
-                // scope: an inner nursery's backlog must not cancel an outer sibling (structured
-                // concurrency); the fault propagates outward through the join instead.
+                // publishes the flag to every worker that later takes the lock. The first end over
+                // the cap halts every other scope too, below.
                 crate::vm::trip_cancel_flag(&s.cancel);
             }
             (outcome, first_over)
         } else {
             (outcome, false)
         };
+        // The backlog's trip, as the heap's own: it halts the run, not the scope alone.
         let job_fault = job_fault.or_else(|| {
             first_over
-                .then(|| self.publish_halt_fault(&c, scope_id, &outcome, verdict_end))
+                .then(|| {
+                    let daemon = self.daemon_core();
+                    self.quiesce
+                        .over_memory_trip(daemon.as_ref(), self.mem_cap, Span::default())
+                        .1
+                })
                 .flatten()
         });
         let aborts = outcome.aborts() && !cut_end;
@@ -147,7 +152,7 @@ impl MnSched {
     }
 
     /// The daemon group this sched serves. `None` on a nursery's sched.
-    fn daemon_core(&self) -> Option<Arc<DaemonCore>> {
+    pub(super) fn daemon_core(&self) -> Option<Arc<DaemonCore>> {
         self.detached.as_ref().and_then(std::sync::Weak::upgrade)
     }
 
@@ -158,12 +163,11 @@ impl MnSched {
         })
     }
 
-    /// TICKET-270 — THE publisher of the task ends that halt the run: a daemon's fault (Go: a
-    /// goroutine's panic ends the process) and the root task's `--max-heap` abort. The root's halts
-    /// the run so a task blocked in place on the driver thread stops waiting. Every other end stays
-    /// in its slot: a deadlock verdict (`verdict_end`) and a `--timeout` cut (each party reads the
-    /// deadline) publish nothing. Only the first publish of a run-halting fault reaches anything: a
-    /// later end carrying a copy of it is the same abort. An `os.exit` is not published here: the
+    /// TICKET-270 — THE publisher of the task end that halts the run: a daemon's fault (Go: a
+    /// goroutine's panic ends the process). Every other end stays in its slot: a deadlock verdict
+    /// (`verdict_end`) and a `--timeout` cut (each party reads the deadline) publish nothing, and a
+    /// `--max-heap` abort was published where it tripped
+    /// ([`quiesce::QuiesceState::over_memory_trip`]). An `os.exit` is not published here: the
     /// host `request_exit` stores its code at the call (W7-57, DEC-213). The caller runs
     /// [`Vm::halt_fault`] after `finish` returns: a halt takes other core locks. A daemon's fault
     /// reaches what [`quiesce::QuiesceState::publish_daemon_fault`] decides.
@@ -176,19 +180,10 @@ impl MnSched {
     ) -> Option<crate::vm::quiesce::FaultReach> {
         match outcome {
             TaskOutcome::Fault { err, trace, .. }
-                if c.is_daemon_slot(scope_id) || (c.root && scope_id == 0) =>
+                if c.is_daemon_slot(scope_id) && !verdict_end && !super::hard_halt(err) =>
             {
-                let daemon = self.daemon_core();
-                if !err.is_over_memory && (verdict_end || err.is_timed_out || daemon.is_none()) {
-                    return None;
-                }
-                match daemon {
-                    Some(core) => self.quiesce.publish_daemon_fault(&core, err, trace),
-                    None => self
-                        .quiesce
-                        .request_run_fault(err.clone(), trace.clone())
-                        .then_some(crate::vm::quiesce::FaultReach::Run),
-                }
+                let core = self.daemon_core()?;
+                self.quiesce.publish_daemon_fault(&core, err, trace)
             }
             TaskOutcome::Fault { .. }
             | TaskOutcome::Exit { .. }

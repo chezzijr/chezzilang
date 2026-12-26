@@ -715,21 +715,21 @@ impl Vm {
                 self.sched_seed_point();
                 match self.shared_method(recv.as_gcref(), m, &args, span)? {
                     Some(v) => v,
-                    None => return Ok(()),
+                    None => return self.abort_halts(span),
                 }
             }
             NativeArm::RwShared(m) => {
                 self.sched_seed_point();
                 match self.rwshared_method(recv.as_gcref(), RwCall::Method(m), &args, span)? {
                     Some(v) => v,
-                    None => return Ok(()),
+                    None => return self.abort_halts(span),
                 }
             }
             NativeArm::RwSharedPrim(p) => {
                 self.sched_seed_point();
                 match self.rwshared_method(recv.as_gcref(), RwCall::Prim(p), &args, span)? {
                     Some(v) => v,
-                    None => return Ok(()),
+                    None => return self.abort_halts(span),
                 }
             }
             NativeArm::Atomic(m) => {
@@ -802,7 +802,7 @@ impl Vm {
             }
         };
         self.push(result);
-        Ok(())
+        self.abort_halts(span)
     }
 
     /// Run the intrinsic method `which` on `recv`: a kind's own cursor and module entries here,

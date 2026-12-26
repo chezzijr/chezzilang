@@ -213,8 +213,18 @@ impl Vm {
         // An unwind's or a catch's continuation that fails has already run the fault arm
         // ([`Vm::on_step_fault`]) on its fault: the fault arm only hands it on.
         let unwound = d.then.unwinds();
-        let r = self.drain_done(d.then, d.err);
+        // A `--max-heap` abort waited for this `defer`: the code after it must not run. A return
+        // takes it as a fault of the `defer`, while its frame is still there.
+        let returns = matches!(d.then, DrainCont::Return { .. });
+        let err = match d.err {
+            None if returns => self.abort_halts(Span::RUNTIME).err(),
+            err => err,
+        };
+        let r = self.drain_done(d.then, err);
         self.unwound = unwound && r.is_err();
+        if r.is_ok() && !returns {
+            return self.abort_halts(Span::RUNTIME);
+        }
         r
     }
 

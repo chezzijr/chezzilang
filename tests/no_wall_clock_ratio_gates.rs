@@ -591,11 +591,11 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 110] = [
     // either order.
     "a_halted_defer_join_never_runs_children_on_a_handed_over_stack",
     // Plan 2026-11-27 Task 2, `tests/test_fault_owner_grid.rs` cell 40. Both `time.sleep_ms` calls
-    // are inside the fixture's SOURCE STRING and ARE the order under test: the body's `--max-heap`
-    // trip (by ~40 ms on the debug binary), then its daemon's panic (250 ms) while the body's
-    // `defer` waits (600 ms). No user-visible signal marks "the trip took its stamp", so no channel
-    // can replace them; margins are 210 ms and 350 ms. It orders nothing in the Rust test itself.
-    "c40_over_memory_then_test_daemon_during_defer",
+    // are inside the fixture's SOURCE STRING: the body's `--max-heap` trip (by ~40 ms on the debug
+    // binary) stops its daemon's sleep, so the panic due at 250 ms never comes while the body's
+    // `defer` waits (600 ms). The daemon must be asleep, not at a channel, and only time shows that
+    // the panic did not come. It orders nothing in the Rust test itself.
+    "c40_over_memory_stops_a_sleeping_test_daemon",
     // Plan P2 Unit 1, `src/vm/tests/sched_wake.rs`. Both 50 ms `time.sleep_ms` calls are inside the
     // fixture .chz programs' SOURCE STRINGS and ARE the order under test: the receiver must be
     // PARKED in `recv_from` before the sender's datagram (or before the sibling's fault) arrives.

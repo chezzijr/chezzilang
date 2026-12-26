@@ -215,6 +215,8 @@ pub(super) struct QuiesceState {
     /// ([`Self::over_memory_trip`]), shared by every party's copy ([`Self::seq_of`]). Cleared with
     /// the latch.
     over_memory_seq: AtomicU64,
+    /// The heap's sweep of that trip ([`Self::begin_trip`]). Read only after a trip.
+    trip_sweep: std::sync::atomic::AtomicU32,
     /// TICKET-211 — runner threads of this run inside `Vm::mn_worker_loop` right now, one per OS
     /// thread however deep its loops nest (`sched::RunnerCount`). Test-only.
     #[cfg(test)]
@@ -265,6 +267,17 @@ pub(super) struct OpenTest {
     /// the reap, and a fault from one is still this test's.
     pub(super) ended: Vec<super::DaemonGroup>,
     pub(super) ending: bool,
+}
+
+impl OpenTest {
+    /// Retire the group new daemons join, for a cleanup that starts after its cancel was or will be
+    /// tripped. Returns the fresh group the cleanup spawns into.
+    pub(super) fn fresh_group(&mut self) -> super::DaemonGroup {
+        let fresh = super::DaemonGroup::default();
+        self.ended
+            .push(std::mem::replace(&mut self.group, Arc::clone(&fresh)));
+        fresh
+    }
 }
 
 /// How far a published job fault halts ([`super::MnSched::publish_job_fault`]).
@@ -493,10 +506,13 @@ impl QuiesceState {
                 }
             }
             FaultReach::Test => {
-                self.test_fault
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get_or_insert_with(|| (err.clone(), trace.to_vec(), self.seq_of(err)));
+                let mut cell = self.test_fault.lock().unwrap_or_else(|e| e.into_inner());
+                // A cleanup daemon that trips the cap again halts nothing: the test is halted, and
+                // the halt would cut the other cleanups.
+                if err.is_over_memory && cell.is_some() {
+                    return None;
+                }
+                cell.get_or_insert_with(|| (err.clone(), trace.to_vec(), self.seq_of(err)));
             }
         }
         Some(reach)
@@ -677,15 +693,58 @@ impl QuiesceState {
         }
     }
 
-    /// THE `--max-heap` abort where the heap cap trips (a collection, a worker's sample). It takes
-    /// the trip's stamp now: a fault that lands later (a daemon's, while the abort's `defer`s run)
-    /// orders after it, however late the invoke's own copy is ranked.
-    pub(super) fn over_memory_trip(&self, cap: usize, span: super::Span) -> super::RuntimeError {
+    /// THE `--max-heap` abort where the cap trips: its stamp and its publication, before the
+    /// tripping task unwinds, so a task one of its `defer`s wakes reads the halt. A fault that lands
+    /// later (a daemon's, while the abort's `defer`s run) orders after it, however late the
+    /// invoke's own copy is ranked. `daemon` is the group the tripping task runs in, `None` for a
+    /// task of the run's root. Returns the abort and how far it halts (`None`: published already,
+    /// or its test is over); the caller runs [`super::Vm::halt_fault`] with no lock held.
+    pub(super) fn over_memory_trip(
+        &self,
+        daemon: Option<&Arc<super::DaemonCore>>,
+        cap: usize,
+        span: super::Span,
+    ) -> (super::RuntimeError, Option<FaultReach>) {
         self.trip_seq();
-        super::exec::over_memory_err(cap, span)
+        let err = super::exec::over_memory_err(cap, span);
+        let reach = match daemon {
+            Some(core) => self.publish_daemon_fault(core, &err, &[]),
+            None => self
+                .request_run_fault(err.clone(), Vec::new())
+                .then_some(FaultReach::Run),
+        };
+        (err, reach)
     }
 
-    /// Did the running invoke trip `--max-heap` already?
+    /// The first `--max-heap` trip, before it is published, at the heap's sweep `sweep`: the running
+    /// test gets a fresh daemon group, for the cleanups that run after the halt cancels its own.
+    pub(super) fn begin_trip(&self, sweep: u32) {
+        self.trip_sweep.store(sweep, Ordering::SeqCst);
+        let mut groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(test) = groups.as_mut().and_then(|g| g.test.as_mut()) {
+            test.fresh_group();
+        }
+    }
+
+    /// The heap's sweep the invoke tripped at.
+    pub(super) fn trip_sweep(&self) -> u32 {
+        self.trip_sweep.load(Ordering::SeqCst)
+    }
+
+    /// The daemon group a cleanup spawns into after a `--max-heap` trip, when its own is a group the
+    /// running test retired: a cleanup's daemons (an Executor's workers) must still start, as in an
+    /// `after_each`.
+    pub(super) fn cleanup_group(&self, own: &super::DaemonGroup) -> Option<super::DaemonGroup> {
+        let groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
+        let test = groups.as_ref()?.test.as_ref()?;
+        test.ended
+            .iter()
+            .any(|g| Arc::ptr_eq(g, own))
+            .then(|| Arc::clone(&test.group))
+    }
+
+    /// Did the running invoke trip `--max-heap` already? One load, so an op that takes something
+    /// from another task can ask it each time ([`super::Vm::abort_halts`]).
     pub(super) fn over_memory_tripped(&self) -> bool {
         self.over_memory_seq.load(Ordering::SeqCst) != 0
     }

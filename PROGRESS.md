@@ -191,8 +191,8 @@ an unwinding fault's `defer` no longer drops that fault's frames, under `chezzi 
 replaces the outer fault's trace, and a delivered child fault takes its order stamp at delivery.
 A row reports the `--max-heap` cap once, as its first over-memory fault (before, the reap re-reported
 the root's over-memory as `also OVER-MEMORY` in ~3-5% of scheduler seeds at T=2). The abort takes
-its order stamp at the trip (`QuiesceState::over_memory_trip`), so a daemon fault
-during the abort's `defer`s is an `also` under `OVER-MEMORY` (before, it took the verdict).
+its order stamp at the trip and stops every other task there (`QuiesceState::over_memory_trip`), so a
+later fault, from a `defer`, is an `also` under `OVER-MEMORY`.
 Grid: `tests/test_fault_owner_grid.rs`.
 
 A `--timeout` join waits for the test daemons it cancelled (a pool's workers among them), so their `defer`s run
@@ -408,10 +408,6 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
      feeds stdin 600 ms after it starts the program, so on a busy box the line can arrive before the child's
      fault. 182 of 600 runs of these cells failed at medium load, 0 of 200 on a quieter box (2026-12-26, debug
      build).
-   - `a_hard_abort_in_a_job_is_never_a_task_outcome` (`tests/executor_task_grid.rs`), the
-     `hard_max_heap-recover` cell: the program runs past `--max-heap` and reaches the code after `shutdown()`.
-     46 of 60 runs failed under heavy load at `80555c13`, and 1 of 3 full nextest runs (2026-12-26). Cause not
-     found: it can be a real hole in the cap, not only a slow test.
 9. **Native defaults, review lows.** The native fn-value cache key `FnKey::Native(name, ptr)`
     (`src/vm/exec.rs`) has no module; `native_decl_defaults` (`src/base/builtin_method.rs`) returns
     `DeclDefaults::NONE` when a defaulted decl finds no row, where it should fail;

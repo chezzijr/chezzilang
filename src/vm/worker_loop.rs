@@ -1372,10 +1372,43 @@ impl Vm {
         }
     }
 
-    /// A test daemon's fault: cut the test's running invoke. The faulting daemon's end already
-    /// cancelled its own group, and the file's group is not touched.
+    /// THE `--max-heap` abort of this party: published, and every task it reaches halted, before
+    /// this party unwinds ([`QuiesceState::over_memory_trip`]). The caller holds no lock.
+    pub(super) fn over_memory_halt(&self, span: Span) -> RuntimeError {
+        if !self.quiesce.over_memory_tripped() {
+            self.quiesce.begin_trip(self.heap.sweeps());
+        }
+        let daemon = self.mn.as_ref().and_then(|s| s.daemon_core());
+        let (err, reach) =
+            self.quiesce
+                .over_memory_trip(daemon.as_ref(), self.heap.mem_cap(), span);
+        if let Some(reach) = reach {
+            self.halt_fault(reach);
+        }
+        err
+    }
+
+    /// The `--max-heap` verdict of the last sweep, for this party: the abort that ends it, if the
+    /// heap is over the cap. Every caller publishes the trip. A party in a cleanup is cut only at a
+    /// sweep after the trip's, and only when its own code allocates: a `defer` that computes or waits
+    /// runs whole while another task still holds the memory, and one that allocates without end ends.
+    pub(super) fn over_cap_abort(&self, span: Span) -> Option<RuntimeError> {
+        if !self.heap.over_cap() {
+            return None;
+        }
+        let err = self.over_memory_halt(span);
+        let own = self.heap.sweeps() > self.quiesce.trip_sweep()
+            && (self.gc_stress || self.heap.charged());
+        (own || !self.in_cleanup()).then_some(err)
+    }
+
+    /// A test daemon's fault: cut its own group (a `--max-heap` abort lands before the daemon's
+    /// end cancels it) and the test's running invoke. The file's group is not touched.
     fn halt_test(&self) {
         use super::mnsched_verdict::{CancelTarget, cancel};
+        if let Some(group) = &self.mn {
+            cancel(&self.sched_registry, CancelTarget::Scope(group, 0));
+        }
         let Some(root) = self.quiesce.test_host() else {
             return;
         };
@@ -1439,10 +1472,7 @@ impl Vm {
         if self.heap.run_bytes_estimate() > self.heap.mem_cap() {
             self.gc_collect();
         }
-        if self.heap.over_cap() {
-            return Err(self.quiesce.over_memory_trip(self.heap.mem_cap(), span));
-        }
-        Ok(())
+        self.over_cap_abort(span).map_or(Ok(()), Err)
     }
 }
 
