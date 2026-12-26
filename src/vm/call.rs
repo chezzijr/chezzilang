@@ -480,6 +480,7 @@ impl Vm {
                     span,
                     &pins,
                     |door| {
+                        super::birth::wait_all();
                         cffi.call(&mut DoorHost {
                             door,
                             args: copies,

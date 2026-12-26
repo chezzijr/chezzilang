@@ -93,10 +93,10 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "the watcher thread of long C calls never attaches",
     ),
     (
-        "sysmon.rs",
-        "new_slot",
-        "",
-        "the first C call waits only for the watcher thread's start, a bounded wait",
+        "birth.rs",
+        "wait_all",
+        "birth::wait_all(",
+        "a C call waits for VM threads being born; the call is in a door",
     ),
     (
         "stream.rs",

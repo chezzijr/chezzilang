@@ -52,7 +52,9 @@ static OUT_ERR: OnceLock<String> = OnceLock::new();
 
 fn spawn_writer<W: Write + Send + 'static>(mut w: W, is_stdout: bool) -> Sender<Msg> {
     let (tx, rx) = mpsc::channel::<Msg>();
+    let birth = super::birth::Birth::begin();
     std::thread::spawn(move || {
+        drop(birth);
         let mut dead = false;
         for msg in rx {
             if dead {

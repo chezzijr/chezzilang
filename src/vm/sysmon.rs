@@ -14,7 +14,7 @@
 use super::width;
 use super::worker_loop::Spare;
 use std::cell::{Cell, OnceCell};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Once, Weak};
 use std::time::Duration;
 
@@ -133,27 +133,18 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A new slot, registered with the watcher, which starts with the first slot.
+/// A new slot, registered with the watcher, which starts with the first slot. A refused watcher leaves
+/// every C call its permit, as with no watcher.
 fn new_slot() -> Owned {
     START.call_once(|| {
-        // The first C call waits until the thread runs: its start allocates, and the call may be
-        // one that caps the process's memory (`setrlimit`). A refused thread leaves every C call
-        // its permit, as with no watcher.
-        static READY: AtomicBool = AtomicBool::new(false);
-        let parent = std::thread::current();
-        let started = std::thread::Builder::new()
+        let birth = super::birth::Birth::begin();
+        let _ = std::thread::Builder::new()
             .name("chezzi-sysmon".into())
             .stack_size(WATCHER_STACK)
             .spawn(move || {
-                READY.store(true, Ordering::Release);
-                parent.unpark();
+                drop(birth);
                 watch_loop();
             });
-        if started.is_ok() {
-            while !READY.load(Ordering::Acquire) {
-                std::thread::park();
-            }
-        }
     });
     let w = Arc::new(Watch {
         state: AtomicU64::new(RUNNING),
