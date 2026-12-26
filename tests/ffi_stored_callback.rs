@@ -277,7 +277,7 @@ print("NO ABORT")
 fn unarmed_callback_trampoline_is_freed_not_leaked() {
     // `puts` resolves, but the second arg has an interior NUL — `CString::new` rejects it, so the
     // extern call bails AFTER the callback trampoline for arg 0 was allocated and BEFORE `ffi_call`.
-    // Peak RSS is compared against the SAME program at zero iterations, so the check is a growth
+    // Peak RSS is compared against the SAME program at `WARM` iterations, so the check is a growth
     // measurement, not a hard-coded footprint.
     let src = |iters: usize| {
         format!(
@@ -305,6 +305,8 @@ print("errs={{errs}} hwm={{hw}}")
         )
     };
     const ITERS: usize = 50_000;
+    /// Enough attempts for the JIT to compile the loop: its memory is a fixed cost, not a leak.
+    const WARM: usize = 10_000;
     {
         let peak = |iters: usize| {
             let t = TmpDir::new();
@@ -338,11 +340,14 @@ print("errs={{errs}} hwm={{hw}}")
         };
         // Leaking all 50k unarmed trampolines cost ~21 MB of peak RSS (200k cost 72 MB); freeing
         // them keeps the peak flat, well inside 8 MB of run-to-run slack.
-        let (base, looped) = (assert_probed(peak(0), 0), assert_probed(peak(ITERS), ITERS));
+        let (base, looped) = (
+            assert_probed(peak(WARM), WARM),
+            assert_probed(peak(ITERS), ITERS),
+        );
         assert!(
             looped - base < 8_000,
             "an unarmed callback trampoline must be freed, not leaked: peak RSS grew \
-             {base} kB -> {looped} kB over {ITERS} never-armed attempts"
+             {base} kB -> {looped} kB from {WARM} to {ITERS} never-armed attempts"
         );
     }
 }
@@ -436,7 +441,7 @@ print("survived")
 /// thread) must reuse one cached trampoline instead of leaking a fresh libffi closure + CIF +
 /// userdata on every call. Before the cache, a 50,000-call `qsort` loop grew peak RSS by ~20 MB and
 /// added hundreds of `/proc/self/maps` VMAs (one W^X page pair per ~130 leaked closures). Measured
-/// across two processes (0 vs 50,000 iterations) after the runtime's warm-up print, so the growth
+/// across two processes (10,000 vs 50,000 iterations) after the runtime's warm-up print, so the growth
 /// check measures the callback path itself.
 #[test]
 fn repeated_callback_calls_reuse_one_trampoline() {
@@ -495,6 +500,8 @@ print("maps={{mc}}")
         )
     };
     const ITERS: usize = 50_000;
+    /// Enough calls for the JIT to compile the loop: its memory is a fixed cost, not a leak.
+    const WARM: usize = 10_000;
     let measure = |iters: usize| -> (i64, i64) {
         let t = TmpDir::new();
         let entry = t.write("main.chz", &src(iters));
@@ -516,7 +523,7 @@ print("maps={{mc}}")
         };
         (parse("hwm="), parse("maps="))
     };
-    let (base_hwm, base_maps) = measure(0);
+    let (base_hwm, base_maps) = measure(WARM);
     let (loop_hwm, loop_maps) = measure(ITERS);
     assert!(
         base_hwm > 0 && base_maps > 0,
@@ -525,12 +532,12 @@ print("maps={{mc}}")
     assert!(
         loop_hwm - base_hwm < 8_000,
         "repeated calls with the same callback must reuse one trampoline, not leak per call: \
-         peak RSS grew {base_hwm} kB -> {loop_hwm} kB over {ITERS} calls"
+         peak RSS grew {base_hwm} kB -> {loop_hwm} kB from {WARM} to {ITERS} calls"
     );
     assert!(
         loop_maps - base_maps < 50,
         "repeated calls with the same callback must reuse one trampoline, not leak per call: \
-         /proc/self/maps grew {base_maps} -> {loop_maps} lines over {ITERS} calls"
+         /proc/self/maps grew {base_maps} -> {loop_maps} lines from {WARM} to {ITERS} calls"
     );
 }
 

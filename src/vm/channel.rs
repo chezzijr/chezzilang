@@ -83,7 +83,7 @@ impl Vm {
                 };
                 let e = self.heap.alloc(Obj::Enum {
                     variant_id,
-                    payload: RVec::new(),
+                    payload: Fields::from_slice(&[]),
                 });
                 Ok(self.alloc_enum("Result", "Err", &[Value::obj(e)]))
             }

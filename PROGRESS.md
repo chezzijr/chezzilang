@@ -222,7 +222,7 @@ owner approved 2026-12-05) compiles mutable locals, int/float/`Nil`/bool constan
 `Div`/`Neg` on ints and on floats, `Mod`, `Not`, the bit ops but `Shl`, the ordered compares, `Eq`/`NotEq` without a hook,
 `AsBool`/`AsInt`, `Dup`/`Dup2`, forward/backward and `and`/`or` jumps (a back-edge runs
 the interpreter's checkpoint), global reads and writes, captured reads, `NewStruct`/`NewList`/`NewMap`/`GetField`/`SetField`/
-`SetIndex` (helper arms that call the interpreter's one implementation), any `CallMethod`/`CallHook`
+`SetIndex`/`NewEnum`/`match` (the helper arms call the interpreter's one implementation), any `CallMethod`/`CallHook`
 site (a user or protocol-dispatched method direct-called unless it needs its own frame, a narrow
 builtin seam, everything else deopts before it runs), `Call` to any eligible proto (through a
 per-site resolved-callee cache), `CallPrint`/`Pop`
@@ -230,6 +230,8 @@ and `Return`. The interpreter runs any other op and the frame then goes back int
 (2026-12-25); only a generator is refused. A **deopt** resumes at the failing op with its exact entry stack
 (no restart, no replayed side effect), and a compiled loop is re-entered at its header after a deopt or a reduction yield. A proto is compiled
 only when it is hot (entries plus loop back-edges, 2026-12-25).
+On x86-64 a struct field, a list item, a module global and an enum payload are plain loads and stores behind a tag
+test, `match` runs compiled, and a loop step makes no call (2026-12-26, ABI revision 3, `src/vm/jit_access.rs`).
 A **direct call** may leave out trailing default arguments, and carries the callee's home module. When the callee deopts, or the chain is 256 calls deep, every
 compiled caller becomes an interpreter frame and no call runs again (2026-12-25). It runs a callee that prints or changes data (2026-12-25), but never one that needs its own frame
 (`needs_frame`; the interpreter performs that call in its own frame); a nested loop back-edge whose reduction

@@ -1676,24 +1676,22 @@ main()";
     assert_eq!(run_capture_stress(src), "78 78 2\n");
 }
 
-/// M2.4 — an enum payload lives in an exact-length `RVec`, and an empty payload (`None`, every
-/// unit variant) allocates no block at all.
+/// An enum payload of up to 3 values lives inside the object and needs no second block. A longer one is
+/// in one exact-length block.
 #[test]
-fn enum_payload_is_a_fixed_rvec_and_empty_allocates_nothing() {
+fn a_small_enum_payload_needs_no_second_block() {
     use super::rvec::{test_counts, test_serial};
     let _g = test_serial();
     let mut vm = Vm::new(Arc::new(crate::vm::tests::empty_program()));
     let (a0, _) = test_counts();
-    let none = vm.alloc_enum("Option", "None", &[]);
-    assert_eq!(test_counts().0, a0, "an empty payload allocates no block");
-    let some = vm.alloc_enum("Option", "Some", &[Value::int(1)]);
-    assert_eq!(test_counts().0, a0 + 1, "a one-value payload is one block");
-    for (v, cap) in [(none, 0), (some, 1)] {
-        let Obj::Enum { payload, .. } = vm.heap.get(v.as_obj().expect("an object")) else {
-            unreachable!("an enum")
-        };
-        assert_eq!(rvec_cap(payload), cap);
-    }
+    vm.alloc_enum("Option", "None", &[]);
+    vm.alloc_enum("Option", "Some", &[Value::int(1)]);
+    Fields::from_slice(&[Value::int(1); 3]);
+    assert_eq!(test_counts().0, a0, "a small payload allocates no block");
+    let Fields::Spill(block) = Fields::from_slice(&[Value::int(1); 4]) else {
+        unreachable!("four values spill")
+    };
+    assert_eq!((test_counts().0, rvec_cap(&block)), (a0 + 1, 4));
     let src = "\
 enum Shape {
     Dot
@@ -1942,7 +1940,7 @@ main()"
                             variant_id,
                             payload,
                         } if *variant_id == crate::base::op::VID_SOME => {
-                            vals.push((tick(), payload.get(0).as_int()))
+                            vals.push((tick(), payload.get(0).expect("one value").as_int()))
                         }
                         _ => {
                             none = Some(tick());
@@ -2092,7 +2090,7 @@ main()"
                     variant_id,
                     payload,
                 } if *variant_id == crate::base::op::VID_SOME => {
-                    let good = is_str(w, payload.get(0));
+                    let good = is_str(w, payload.get(0).expect("one value"));
                     seen.1 += usize::from(good);
                     good
                 }

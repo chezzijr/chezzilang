@@ -101,7 +101,7 @@ impl Vm {
         };
         Value::obj(self.heap.alloc(Obj::Enum {
             variant_id,
-            payload: RVec::from_slice(payload),
+            payload: Fields::from_slice(payload),
         }))
     }
 
@@ -187,7 +187,7 @@ impl Vm {
         let (mut levels, wraps) = self.decode_levels(&program);
         let base = levels.first().map_or(self.stack.len(), |l| l.at);
         let v = match out.as_obj().and_then(|h| self.heap.get(h).as_enum()) {
-            Some((VID_OK, payload)) => payload.get(0),
+            Some((VID_OK, payload)) => payload.get(0).expect("an `Ok` holds one value"),
             Some((VID_ERR, _)) => {
                 self.stack.truncate(base - 1);
                 self.push(out);
@@ -239,10 +239,7 @@ impl Vm {
     fn json_parts(&self, jv: Value) -> Option<(J, Value)> {
         let (variant_id, payload) = self.heap.get(jv.as_obj()?).as_enum()?;
         let variant = J::from_name(self.enum_names(variant_id).1)?;
-        let p0 = match payload.len() {
-            0 => Value::nil(),
-            _ => payload.get(0),
-        };
+        let p0 = payload.get(0).unwrap_or(Value::nil());
         Some((variant, p0))
     }
 

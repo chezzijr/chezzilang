@@ -1,9 +1,10 @@
 //! VM: the optional Cranelift JIT (feature `jit`) — DEC-301 Task 4 spike, Task 6 coverage, and
 //! direct slot access (the second-gate plan's Task 1).
 //!
-//! `op_class` (`jit_ops.rs`) says which ops are lowered here. The struct, list and map ops are helper
-//! arms that take their operand words directly and call the interpreter's own field/constructor/list
-//! cores (see [`host_get_field`]); a failure deopts. A method call resolves the runtime receiver's
+//! `op_class` (`jit_ops.rs`) says which ops are lowered here. Field, list item, global
+//! and `match` ops read the object directly (`jit_access.rs`). Their slow cases, and the constructor and
+//! map ops, are helper arms that take their operand words and call the interpreter's own cores (see
+//! [`host_get_field`]); a failure deopts. A method call resolves the runtime receiver's
 //! method-table entry in the `jit_native_method` seam and runs the same core the interpreter runs, so
 //! any receiver outside that set deopts at the call. Arguments, locals and returns carry any `Value`
 //! word; the arithmetic lowering takes two inline ints or two inline floats (`jit_float.rs`) and deopts
@@ -45,10 +46,12 @@
 
 use super::jit_heat::{Heat, hot_from_env};
 use super::jit_host::*;
+use super::jit_layout::ObjLayout;
 use super::jit_ops::{
     OpClass, helper_method, inline_implementors, needs_frame, op_class, reachable_ips,
     resume_points, returns_interpreted,
 };
+use super::jit_poll::back_edge_poll;
 use super::*;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
@@ -62,6 +65,10 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::sync::{Arc, OnceLock};
 
+#[path = "jit_access.rs"]
+mod access;
+pub(super) use access::DIRECT;
+
 /// A compiled function closed successfully.
 pub(super) const OK: u64 = 0;
 /// A loop back-edge checkpoint captured a fault in `Vm::jit_halt`; the interpreter's fault funnel
@@ -69,7 +76,7 @@ pub(super) const OK: u64 = 0;
 pub(super) const HALT: u64 = 1;
 /// The reduction budget ran out at the outermost compiled back-edge; resume the interpreter at
 /// `Vm::jit_resume_ip` so the dispatcher can yield this fiber at its safepoint.
-const YIELD: u64 = 2;
+pub(super) const YIELD: u64 = 2;
 /// A nested compiled call stopped before its end: the reduction budget ran out (`run_compiled`'s
 /// charge), the chain reached [`JIT_MAX_NEST`], or a callee deopted. The nested compiled frames on the
 /// way out materialize themselves as interpreter frames parked at their pending calls
@@ -97,7 +104,7 @@ const PARAMS: usize = 5;
 
 /// A helper symbol the JIT imports. Its name is the JITBuilder key, so it is also what Cranelift
 /// prints in a disassembly.
-struct Helpers {
+pub(super) struct Helpers {
     slot_base: FuncId,
     push_bits: FuncId,
     pop_bits: FuncId,
@@ -111,6 +118,7 @@ struct Helpers {
     make_float: FuncId,
     eq: FuncId,
     new_struct: FuncId,
+    new_enum: FuncId,
     new_list: FuncId,
     new_map: FuncId,
     set_index: FuncId,
@@ -133,7 +141,7 @@ struct Helpers {
     call: FuncId,
     call_proto: FuncId,
     call_print: FuncId,
-    poll: FuncId,
+    pub(super) poll: FuncId,
     ret: FuncId,
 }
 
@@ -245,6 +253,12 @@ pub(super) struct SharedJit {
     /// scanned and compiled once even when several `Vm`s or threads ask for it.
     #[cfg(test)]
     scans: AtomicUsize,
+    /// Test-only: calls of the back-edge helper this run (`host_poll`), over every `Vm`.
+    #[cfg(test)]
+    pub(super) poll_calls: AtomicUsize,
+    /// Test-only: calls of a field, item, length or global helper this run (`count_access`).
+    #[cfg(test)]
+    pub(super) access_calls: AtomicUsize,
 }
 
 /// Everything the cold path mutates, behind [`SharedJit::state`]. The table is sized lazily to the
@@ -258,6 +272,7 @@ struct SharedState {
 struct Cranelift {
     module: JITModule,
     helpers: Helpers,
+    layout: ObjLayout,
     func_ctx: FunctionBuilderContext,
 }
 
@@ -301,6 +316,10 @@ impl SharedJit {
             }),
             #[cfg(test)]
             scans: AtomicUsize::new(0),
+            #[cfg(test)]
+            poll_calls: AtomicUsize::new(0),
+            #[cfg(test)]
+            access_calls: AtomicUsize::new(0),
         }
     }
 }
@@ -327,6 +346,7 @@ impl Cranelift {
         // through the module's symbol table instead of PIC stubs.
         flags.set("use_colocated_libcalls", "false").expect("flag");
         flags.set("is_pic", "false").expect("flag");
+        flags.set("opt_level", "speed").expect("flag");
         let isa = cranelift_native::builder()
             .unwrap_or_else(|msg| panic!("host machine is not supported by Cranelift: {msg}"))
             .finish(settings::Flags::new(flags))
@@ -374,6 +394,10 @@ impl Cranelift {
         builder.symbol(
             "chezzi_jit_new_struct",
             host_new_struct as *const () as *const u8,
+        );
+        builder.symbol(
+            "chezzi_jit_new_enum",
+            host_new_enum as *const () as *const u8,
         );
         builder.symbol(
             "chezzi_jit_new_list",
@@ -458,13 +482,14 @@ impl Cranelift {
             pop_any: declare_helper(&mut module, "chezzi_jit_pop_any", 2),
             as_bool: declare_helper(&mut module, "chezzi_jit_as_bool", 1),
             pop_bool: declare_helper(&mut module, "chezzi_jit_pop_bool", 1),
-            get_global: declare_helper(&mut module, "chezzi_jit_get_global", 3),
+            get_global: declare_helper(&mut module, "chezzi_jit_get_global", 4),
             set_global: declare_helper(&mut module, "chezzi_jit_set_global", 4),
             get_captured: declare_helper(&mut module, "chezzi_jit_get_captured", 3),
             const_float: declare_helper(&mut module, "chezzi_jit_const_float", 3),
             make_float: declare_helper(&mut module, "chezzi_jit_make_float", 2),
             eq: declare_helper(&mut module, "chezzi_jit_eq", 5),
             new_struct: declare_helper(&mut module, "chezzi_jit_new_struct", 4),
+            new_enum: declare_helper(&mut module, "chezzi_jit_new_enum", 11),
             new_list: declare_helper(&mut module, "chezzi_jit_new_list", 2),
             new_map: declare_helper(&mut module, "chezzi_jit_new_map", 5),
             set_index: declare_helper(&mut module, "chezzi_jit_set_index", 4),
@@ -493,6 +518,7 @@ impl Cranelift {
         Cranelift {
             module,
             helpers,
+            layout: ObjLayout::probe(),
             func_ctx: FunctionBuilderContext::new(),
         }
     }
@@ -608,6 +634,7 @@ impl Jit {
         let Cranelift {
             module,
             helpers,
+            layout,
             func_ctx,
         } = &mut **cranelift.get_or_insert_with(|| Box::new(Cranelift::build()));
         let effects = Effects {
@@ -676,7 +703,6 @@ impl Jit {
                         | Op::Call(_)
                         | Op::CallProto { .. }
                         | Op::CallPrint(_)
-                        | Op::GetGlobalSlot(_)
                 ) || matches!(op_class(&proto.code[ip]), OpClass::Interpreted);
                 if ends && reachable.contains(&(ip + 1)) {
                     starts.insert(ip + 1);
@@ -764,6 +790,7 @@ impl Jit {
             bcx.ins().jump(first, &[barg(entry_base)]);
 
             let mut lower = Lower {
+                layout,
                 module,
                 bcx: &mut bcx,
                 helpers,
@@ -833,7 +860,7 @@ fn barg(v: cranelift_codegen::ir::Value) -> cranelift_codegen::ir::BlockArg {
 }
 
 /// Declare a helper's `FuncRef` in the function currently being built.
-fn declare(
+pub(super) fn declare(
     module: &mut JITModule,
     bcx: &mut FunctionBuilder<'_>,
     id: FuncId,
@@ -909,6 +936,7 @@ struct InlineBail {
 /// pushed to `vm.stack` at a safepoint or before a deopt (ABI §8.3). `slot_base` is
 /// `&mut vm.stack[base]` and is reloaded whenever a push helper may have moved the buffer.
 struct Lower<'a, 'b> {
+    layout: &'a ObjLayout,
     module: &'a mut JITModule,
     bcx: &'a mut FunctionBuilder<'b>,
     helpers: &'a Helpers,
@@ -1146,6 +1174,14 @@ impl Lower<'_, '_> {
                 self.bcx.switch_to_block(cont);
                 self.slot_base = self.derive_slot_base();
             }
+            Op::NewEnum {
+                variant,
+                variant_id,
+                argc,
+                origin,
+            } => self.lower_new_enum((variant, *variant_id), *argc, *origin, ip, span),
+            Op::EnsureEnum(slot) => self.lower_ensure_enum(*slot, ip),
+            Op::MatchArm { .. } => self.lower_match_arm(op, ip)?,
             Op::NewList(n) => {
                 // The items are on `vm.stack`; the helper builds the list and pushes it back. On
                 // failure it leaves the entry stack, so `sync` has already rooted everything.
@@ -1195,9 +1231,7 @@ impl Lower<'_, '_> {
             Op::IsCursor => {
                 self.lower_word_helper(self.helpers.is_cursor, ip)?;
             }
-            Op::ArrLen => {
-                self.lower_word_helper(self.helpers.arr_len, ip)?;
-            }
+            Op::ArrLen => self.lower_arr_len(ip),
             Op::ListClone => {
                 // `ListClone` allocates, so its operand is materialised on `vm.stack` and stays
                 // rooted across the helper's poll; the helper replaces the top with the snapshot.
@@ -1220,39 +1254,9 @@ impl Lower<'_, '_> {
                 self.bcx.switch_to_block(cont);
                 self.slot_base = self.derive_slot_base();
             }
-            Op::GetIndex => {
-                // A list/str/bytes/bytearray read or a flat-key map read. Every operand is
-                // materialised first: a map read may poll and probe, and a struct receiver or key
-                // deopts before any user hook runs (`host_get_index`). The helper runs the one
-                // `Vm::get_index` core and restores the entry stack on a fault, so the deopt only
-                // resumes the interpreter at this op with its identical error.
-                self.sync();
-                let f = declare(self.module, self.bcx, self.helpers.get_index);
-                let line = self.bcx.ins().iconst(types::I64, span.line as i64);
-                let col = self.bcx.ins().iconst(types::I64, span.col as i64);
-                let file = self.bcx.ins().iconst(types::I64, span.file as i64);
-                let out = self.out_slot();
-                let call = self.bcx.ins().call(f, &[self.vm, line, col, file, out]);
-                let status = self.bcx.inst_results(call)[0];
-                self.finish_synced_status(status, ip);
-                let word = self
-                    .bcx
-                    .ins()
-                    .load(types::I64, MemFlagsData::trusted(), out, 0);
-                self.vst.push(word);
-            }
+            Op::GetIndex => self.lower_get_index(ip, span),
             Op::SetIndex => {
-                // Stack-neutral: the helper consumes the receiver/key/value with the one
-                // `Vm::set_index` core; on a fault it restores them and deopts so the interpreter
-                // re-runs the identical store and raises its own error.
-                self.sync();
-                let f = declare(self.module, self.bcx, self.helpers.set_index);
-                let line = self.bcx.ins().iconst(types::I64, span.line as i64);
-                let col = self.bcx.ins().iconst(types::I64, span.col as i64);
-                let file = self.bcx.ins().iconst(types::I64, span.file as i64);
-                let call = self.bcx.ins().call(f, &[self.vm, line, col, file]);
-                let status = self.bcx.inst_results(call)[0];
-                self.finish_synced_status(status, ip);
+                self.lower_set_index(ip, span);
             }
             Op::ConstStr(s) => {
                 // The literal's address keys the interpreter's interning table, so a compiled push
@@ -1288,43 +1292,9 @@ impl Lower<'_, '_> {
                 let status = self.bcx.inst_results(call)[0];
                 self.finish_synced_status(status, ip);
             }
-            Op::GetField { name, ic } => {
-                // The helper takes the object as a word and writes the value to a compiler stack
-                // slot, so neither operand touches `vm.stack`; a pending SSA value above it can
-                // never be jumped over. `guard` restores the entry stack if the read fails.
-                let obj = self.pop();
-                let f = declare(self.module, self.bcx, self.helpers.get_field);
-                let ic = self.bcx.ins().iconst(types::I64, *ic as i64);
-                let (ptr, len) = self.name_const(name);
-                let out = self.out_slot();
-                let call = self.bcx.ins().call(f, &[self.vm, obj, ic, ptr, len, out]);
-                let status = self.bcx.inst_results(call)[0];
-                let bad = self
-                    .bcx
-                    .ins()
-                    .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                self.guard(bad, ip);
-                let word = self
-                    .bcx
-                    .ins()
-                    .load(types::I64, MemFlagsData::trusted(), out, 0);
-                self.vst.push(word);
-            }
+            Op::GetField { name, ic } => self.lower_get_field(name, *ic, ip),
             Op::SetField { name, ic } => {
-                // Stack-neutral: the helper writes the field from the two words, so a deopt only
-                // has to put the popped words back (no round-trip through `vm.stack`).
-                let val = self.pop();
-                let obj = self.pop();
-                let f = declare(self.module, self.bcx, self.helpers.set_field);
-                let ic = self.bcx.ins().iconst(types::I64, *ic as i64);
-                let (ptr, len) = self.name_const(name);
-                let call = self.bcx.ins().call(f, &[self.vm, obj, val, ic, ptr, len]);
-                let status = self.bcx.inst_results(call)[0];
-                let bad = self
-                    .bcx
-                    .ins()
-                    .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                self.guard(bad, ip);
+                self.lower_set_field(name, *ic, ip);
             }
             Op::GetLocal(slot) => {
                 let word = self.load_slot(*slot);
@@ -1552,25 +1522,7 @@ impl Lower<'_, '_> {
                 let bits = self.bcx.ins().iconst(types::I64, x.to_bits() as i64);
                 self.lower_out_helper(self.helpers.const_float, &[bits], ip);
             }
-            Op::GetGlobalSlot(slot) => {
-                // Materialise the operands below the pushed global, then read it.
-                self.sync();
-                let f = declare(self.module, self.bcx, self.helpers.get_global);
-                let slot = self.bcx.ins().iconst(types::I64, *slot as i64);
-                let call = self.bcx.ins().call(f, &[self.vm, self.home, slot]);
-                let status = self.bcx.inst_results(call)[0];
-                let bad = self
-                    .bcx
-                    .ins()
-                    .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                let deopt = self.bcx.create_block();
-                let cont = self.bcx.create_block();
-                self.bcx.ins().brif(bad, deopt, &[], cont, &[]);
-                self.bcx.switch_to_block(deopt);
-                self.bail_now(ip);
-                self.bcx.switch_to_block(cont);
-                self.slot_base = self.derive_slot_base();
-            }
+            Op::GetGlobalSlot(slot) => self.lower_get_global(*slot as usize, ip),
             Op::Call(argc) => {
                 // The callee and its arguments must be on `vm.stack` for the helper to see. The
                 // site id keys the per-run resolved-callee cache; `ip` and the span name this
@@ -1738,7 +1690,6 @@ impl Lower<'_, '_> {
             | Op::NewCell
             | Op::CellLoad
             | Op::CellStore
-            | Op::NewEnum { .. }
             | Op::MakeFunc(_)
             | Op::MakeFuncIn(_)
             | Op::MakeMethodFunc { .. }
@@ -1747,8 +1698,6 @@ impl Lower<'_, '_> {
             | Op::SliceRange
             | Op::ToStrFmt(_)
             | Op::ChanRecvOrClosed
-            | Op::EnsureEnum(_)
-            | Op::MatchArm { .. }
             | Op::MatchNoArm(_)
             | Op::EnterNursery
             | Op::JoinNursery
@@ -2013,14 +1962,25 @@ impl Lower<'_, '_> {
         Ok(())
     }
 
-    /// Call `(vm, args…, out) -> status` and push the `Value` word it wrote; a non-`OK` status deopts
-    /// at `ip`. The helper never touches `vm.stack`.
+    /// [`Lower::call_out`], with the word pushed.
     fn lower_out_helper(
         &mut self,
         helper: FuncId,
         args: &[cranelift_codegen::ir::Value],
         ip: usize,
     ) {
+        let word = self.call_out(helper, args, ip);
+        self.vst.push(word);
+    }
+
+    /// Call `(vm, args…, out) -> status` for the `Value` word it writes. The helper never touches
+    /// `vm.stack`; a non-`OK` status deopts at `ip`.
+    fn call_out(
+        &mut self,
+        helper: FuncId,
+        args: &[cranelift_codegen::ir::Value],
+        ip: usize,
+    ) -> cranelift_codegen::ir::Value {
         let f = declare(self.module, self.bcx, helper);
         let out = self.out_slot();
         let mut all = vec![self.vm];
@@ -2033,11 +1993,9 @@ impl Lower<'_, '_> {
             .ins()
             .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
         self.guard(bad, ip);
-        let word = self
-            .bcx
+        self.bcx
             .ins()
-            .load(types::I64, MemFlagsData::trusted(), out, 0);
-        self.vst.push(word);
+            .load(types::I64, MemFlagsData::trusted(), out, 0)
     }
 
     /// `==` (`negate`: `!=`). Two inline ints or two inline floats compare natively; any other pair asks
@@ -2120,37 +2078,6 @@ impl Lower<'_, '_> {
     }
 }
 
-/// Emit the interpreter's loop back-edge checkpoint (`jump_checked`'s rungs plus the GC
-/// safepoint) and leave the builder in the block execution continues in. A non-`OK` status returns
-/// straight out of the compiled function: `HALT`/`YIELD` carry their meaning through `Vm::jit_halt`
-/// / `Vm::jit_resume_ip`, and a nested frame's exhausted budget returns `CALL_YIELD` (the chain
-/// materializes and resumes compiled; see `jit_back_edge`).
-fn back_edge_poll(
-    module: &mut JITModule,
-    bcx: &mut FunctionBuilder<'_>,
-    helpers: &Helpers,
-    vm: cranelift_codegen::ir::Value,
-    span: crate::lexer::Span,
-    target: usize,
-    ip: usize,
-) {
-    let poll = declare(module, bcx, helpers.poll);
-    let line = bcx.ins().iconst(types::I64, span.line as i64);
-    let col = bcx.ins().iconst(types::I64, span.col as i64);
-    let file = bcx.ins().iconst(types::I64, span.file as i64);
-    let target = bcx.ins().iconst(types::I64, target as i64);
-    let ip = bcx.ins().iconst(types::I64, ip as i64);
-    let call = bcx.ins().call(poll, &[vm, line, col, file, target, ip]);
-    let status = bcx.inst_results(call)[0];
-    let non_ok = bcx.ins().icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-    let out = bcx.create_block();
-    let cont = bcx.create_block();
-    bcx.ins().brif(non_ok, out, &[], cont, &[]);
-    bcx.switch_to_block(out);
-    bcx.ins().return_(&[status]);
-    bcx.switch_to_block(cont);
-}
-
 /// Decode an inline-int `Value` word to i64, plus a "not an inline int" flag.
 fn int_of(
     bcx: &mut FunctionBuilder<'_>,
@@ -2210,68 +2137,6 @@ impl Vm {
             .then(|| self.quiesce.over_memory_trip(self.heap.mem_cap(), span))
     }
 
-    /// The interpreter's loop back-edge checkpoint for compiled code. Mirrors
-    /// [`Vm::jump_checked`]'s backward-jump rungs (sampled deadline, cancel/owned-fault halt,
-    /// run-wide exit), then the per-op GC safepoint the dispatch loop runs, then the reduction
-    /// budget. A fault is returned via `Vm::jit_halt`; an exhausted budget at the outermost
-    /// compiled frame via `Vm::jit_resume_ip` (a nested frame yields its whole call chain there,
-    /// materializing at the loop header — see the budget rung below).
-    pub(super) fn jit_back_edge(&mut self, span: Span, target: usize, ip: usize) -> u64 {
-        self.back_edge_tick = self.back_edge_tick.wrapping_add(1);
-        let sampled = self.back_edge_tick.is_multiple_of(1024);
-        if sampled
-            && let Some(dl) = self.deadline
-            && std::time::Instant::now() >= dl
-        {
-            self.jit_halt = Some(exec::timed_out_err(self.timeout_ms, span));
-            return HALT;
-        }
-        if let Some(e) = self.take_halt_at(span, sampled) {
-            self.jit_halt = Some(e);
-            return HALT;
-        }
-        if sampled && let Some(e) = self.exit_halt(span) {
-            self.jit_halt = Some(e);
-            return HALT;
-        }
-        self.gc_poll();
-        self.jit_gc_check();
-        if let Some(e) = self.jit_over_cap(span) {
-            self.jit_halt = Some(e);
-            return HALT;
-        }
-        if self.mn.is_some() {
-            // The interpreter charges one reduction unit per dispatched op; a compiled loop body
-            // dispatches none, so charge its op count here (`target..=ip`, the header through the
-            // back-edge). The charge lands at the back-edge, so a body longer than one budget
-            // overruns it by at most its own length.
-            let cost = (ip - target + 1).clamp(1, u32::MAX as usize) as u32;
-            // The deterministic step budget (macro sandbox) charges the same op count, for the
-            // same reason: compiled ops never reach the interpreter's per-op charge.
-            if !self.charge_fuel(u64::from(cost)) {
-                self.jit_halt = Some(self.fuel_err(span));
-                return HALT;
-            }
-            if self.reds < cost {
-                // Saturate: the dispatcher's own `reds == 0` check is what yields the fiber.
-                self.reds = 0;
-                if self.jit_nest == 0 {
-                    self.jit_resume_ip = target;
-                    return YIELD;
-                }
-                // A nested frame has no interpreter frame to park, so yield the chain, exactly like a
-                // call-charge exhaustion: `run_compiled` materializes this frame parked at the
-                // loop header (`target`, where the `Jump` would have landed — operands are synced
-                // before the poll), the yield propagates to `try_run_jit`, and the deepest pending
-                // frame resumes compiled at its header on the next slice.
-                self.jit_resume_ip = target;
-                return CALL_YIELD;
-            }
-            self.reds -= cost;
-        }
-        OK
-    }
-
     /// Run `pid`'s compiled proto for the current frame, from `entry_ip` (`0`, or a loop header a
     /// `YIELD` resumed at). `Ok(true)` means the dispatcher should continue (a return, a handled
     /// fault, or a yield that needs the loop top); `Ok(false)` means the frame's `ip` now names an
@@ -2318,6 +2183,7 @@ impl Vm {
         // every call and loop back-edge (see the helpers above).
         let f: extern "C" fn(*mut Vm, u64, u64, u64, u64) -> u64 = unsafe { mem::transmute(ptr) };
         let home = self.frames[fi].home;
+        self.jit_run = self.jit_run_state();
         let status = f(
             self as *mut Vm,
             base as u64,
