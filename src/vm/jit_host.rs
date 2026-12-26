@@ -830,8 +830,7 @@ fn is_pure_index_read(vm: &Vm, obj: Value, key: Value) -> bool {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => false,
         },
@@ -871,8 +870,7 @@ fn is_pure_index_write(vm: &Vm, obj: Value, key: Value) -> bool {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => false,
         },
@@ -1315,8 +1313,7 @@ pub(super) extern "C" fn host_call(
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         },

@@ -1,5 +1,5 @@
 # tests/chz/stdlib/fs_system_test.chz — P1 fs system core (symlink, remove_dir_all, tempfile,
-# truncate, utime, Reader.seek/tell, the extended FileInfo).
+# truncate, utime, File.seek/tell, the extended FileInfo).
 #
 # Run: `cargo run -- test tests/chz/stdlib/fs_system_test.chz`.
 # Paths carry the pid so a concurrent suite run cannot collide.

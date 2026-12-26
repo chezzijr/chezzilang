@@ -1,0 +1,19 @@
+# Bench: 1000000 short writes through io.buffered to a file. Prints 12000000.
+
+import std.io
+import std.fs
+import std.os
+
+fn main() {
+    p := os.temp_dir().str() + "/chz_buffered_write_{os.getpid()}"
+    f := io.create(p).unwrap()
+    w := io.buffered(f)
+    n := 0
+    for _ in 0..1000000 { n += w.write("hello, line\n").unwrap() }
+    w.flush().unwrap()
+    f.close().unwrap()
+    fs.remove_file(p).unwrap()
+    print(n)
+}
+
+main()

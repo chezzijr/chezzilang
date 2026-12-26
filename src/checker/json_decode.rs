@@ -103,8 +103,7 @@ pub fn from_ty<F: Clone>(
         | other @ Ty::Socket
         | other @ Ty::Udp
         | other @ Ty::Listener
-        | other @ Ty::Writer
-        | other @ Ty::Reader
+        | other @ Ty::File
         | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)

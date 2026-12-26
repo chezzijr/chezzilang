@@ -31,7 +31,7 @@ fn raw(r: bytes!) -> str {
 fn spawned(r: process.Child!) -> str {
     match r {
         ?c {
-            got := raw(c.read_stdout(100))
+            got := raw(c.stdout().read_bytes(100))
             _ := c.wait_child()
             return got
         }

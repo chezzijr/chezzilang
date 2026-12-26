@@ -2,8 +2,8 @@
 //! come from the wait's kind and the block context. One cell is one wait kind in one context at one
 //! worker count. Each cell checks liveness: a sibling task makes progress while the wait is held.
 //!
-//! - `print`: task A writes 200000 bytes into a FIFO and blocks with the Writer's lock held; the
-//!   printer renders the same Writer after 50 ms; the reader drains the FIFO after 200 ms. Go (a
+//! - `print`: task A writes 200000 bytes into a FIFO and blocks with the File's lock held; the
+//!   printer renders the same File after 50 ms; the reader drains the FIFO after 200 ms. Go (a
 //!   `sync.Mutex` held across the write, `GOMAXPROCS=1`) prints both lines: a goroutine blocked
 //!   on a mutex holds no P.
 //!
@@ -35,7 +35,7 @@ fn must[T](r: T!) -> T {
     }
 }
 
-fn writer(path: str, share: Channel[io.Writer]) {
+fn writer(path: str, share: Channel[io.File]) {
     w := must(io.create(path))
     share.send(w)
     _ := must(w.write(\"x\".repeat(200000)))
@@ -45,18 +45,18 @@ fn writer(path: str, share: Channel[io.Writer]) {
     }
 }
 
-fn next_writer(share: Channel[io.Writer]) -> io.Writer {
+fn next_writer(share: Channel[io.File]) -> io.File {
     w := share.recv() else: panic(\"share closed\")
     return w
 }
 
-fn show(w: io.Writer) {
+fn show(w: io.File) {
     time.sleep_ms(50)
     s := \"{w}\"
     print(\"printer done\", s.len() > 0)
 }
 
-fn show_cb(w: io.Writer) -> int {
+fn show_cb(w: io.File) -> int {
     show(w)
     return 0
 }
@@ -75,7 +75,7 @@ fn reader(path: str, got: Channel[int]) {
     got.send(total)
 }
 
-share := Channel[io.Writer](1)
+share := Channel[io.File](1)
 got := Channel[int](1)
 ";
 

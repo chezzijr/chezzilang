@@ -179,8 +179,8 @@ Resource caps, measured:
   A `recv`, `send` or `wait` parked in a `parallel` task wakes at the deadline even when no other task wakes it.
   A parked timer is armed
   for the *sooner* of its own deadline and the run's. A netpoller op (`accept`/`read`/`write`/
-  `connect`) registers with the sooner of the op's own `timeout_ms` and the run deadline: the op's own
-  deadline stays a catchable `!"timeout"`, the run's is a hard abort. A socket op's `timeout_ms` is
+  `connect`) registers with the sooner of the op's own limit and the run deadline: the op's own
+  deadline stays a catchable `!"timeout"`, the run's is a hard abort. A socket op's limit is
   unaffected when the cap is off or unexpired.
 - **`--max-heap` caps the whole run.** Every task of a test allocates into one heap, and each
   collection, on any thread, measures that heap's live bytes. Three tasks that each hold 4.2 MB

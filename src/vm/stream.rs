@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 
 enum Msg {
-    /// Raw BYTES, never `String`: `Writer.write_bytes(b"\xff\xfe")` must reach the real handle
+    /// Raw BYTES, never `String`: `File.write_bytes(b"\xff\xfe")` must reach the real handle
     /// unchanged (W6-9 — a `String` hop round-tripped it through `from_utf8_lossy`).
     Write(Vec<u8>),
     /// Flush the real handle, then ack. Only [`flush_stream`] (i.e. `main`, after the VM has

@@ -1,7 +1,7 @@
-# tests/chz/stdlib/net_timeout_grid_test.chz — the optional `timeout_ms: int? = None` of the socket ops
-# and the `timeout_ms: int = 0` of `request.get`. A socket op: `None` (or the argument left out)
-# waits, `0` polls once, `n > 0` waits n ms; a negative value polls once (it saturates to 0, as
-# before). `request.get` has no `None` form: `0` and a negative value use the agent's default
+# tests/chz/stdlib/net_timeout_grid_test.chz — `Socket.set_timeout(ms: int?)`, the optional
+# `timeout_ms: int? = None` of `accept` and the `timeout_ms: int = 0` of `request.get`. A socket op:
+# `None` (or no limit set) waits, `0` polls once, `n > 0` waits n ms; a negative value polls once (it
+# saturates to 0). `request.get` has no `None` form: `0` and a negative value use the agent's default
 # limits; `n > 0` is the limit.
 #
 # Axes: op {read, read_bytes, write, write_bytes, accept, request.get} x form. A socket op takes
@@ -10,6 +10,7 @@
 # measured 2026-11-04). For a waiting form the other side acts after 200-300 ms, and the call
 # succeeds whatever the order; for a polling form the other side never acts, so the call times out
 # whatever the timing.
+import std.io
 import std.net
 import std.time
 import std.request
@@ -42,48 +43,23 @@ fn ntxt(r: int!) -> str {
     }
 }
 
-fn read_with(c: net.Socket, form: str) -> str {
-    if form == "omitted" {
-        return txt(c.read(2))
-    }
+# The `None` forms follow a `?0`, so they show that `None` takes a limit away.
+fn limit(c: net.Socket, form: str) {
     if form == "none" {
-        return txt(c.read(2, None))
+        c.set_timeout(?0)
+        c.set_timeout(None)
+    } elif form == "zero" {
+        c.set_timeout(?0)
+    } elif form == "fifty" {
+        c.set_timeout(?50)
+    } elif form == "neg" {
+        c.set_timeout(?-5)
+    } elif form == "name_zero" {
+        c.set_timeout(ms=?0)
+    } elif form == "name_none" {
+        c.set_timeout(?0)
+        c.set_timeout(ms=None)
     }
-    if form == "zero" {
-        return txt(c.read(2, ?0))
-    }
-    if form == "fifty" {
-        return txt(c.read(2, ?50))
-    }
-    if form == "neg" {
-        return txt(c.read(2, ?-5))
-    }
-    if form == "name_zero" {
-        return txt(c.read(n=2, timeout_ms=?0))
-    }
-    return txt(c.read(2, timeout_ms=None))
-}
-
-fn read_bytes_with(c: net.Socket, form: str) -> str {
-    if form == "omitted" {
-        return btxt(c.read_bytes(2))
-    }
-    if form == "none" {
-        return btxt(c.read_bytes(2, None))
-    }
-    if form == "zero" {
-        return btxt(c.read_bytes(2, ?0))
-    }
-    if form == "fifty" {
-        return btxt(c.read_bytes(2, ?50))
-    }
-    if form == "neg" {
-        return btxt(c.read_bytes(2, ?-5))
-    }
-    if form == "name_zero" {
-        return btxt(c.read_bytes(timeout_ms=?0, n=2))
-    }
-    return btxt(c.read_bytes(2, timeout_ms=None))
 }
 
 fn read_case(op: str, form: str) -> str! {
@@ -99,11 +75,8 @@ fn read_case(op: str, form: str) -> str! {
             }
         }
         spawn {
-            if op == "read" {
-                out.send(read_with(c, form))
-            } else {
-                out.send(read_bytes_with(c, form))
-            }
+            limit(c, form)
+            out.send(if op == "read": txt(c.read(2)) else: btxt(c.read_bytes(2)))
         }
     }
     c.close()
@@ -128,50 +101,6 @@ fn drain(peer: net.Socket) -> int {
     return total
 }
 
-fn write_with(c: net.Socket, form: str, big: str) -> str {
-    if form == "omitted" {
-        return ntxt(c.write(big))
-    }
-    if form == "none" {
-        return ntxt(c.write(big, None))
-    }
-    if form == "zero" {
-        return ntxt(c.write(big, ?0))
-    }
-    if form == "fifty" {
-        return ntxt(c.write(big, ?50))
-    }
-    if form == "neg" {
-        return ntxt(c.write(big, ?-5))
-    }
-    if form == "name_zero" {
-        return ntxt(c.write(data=big, timeout_ms=?0))
-    }
-    return ntxt(c.write(big, timeout_ms=None))
-}
-
-fn write_bytes_with(c: net.Socket, form: str, big: bytes) -> str {
-    if form == "omitted" {
-        return ntxt(c.write_bytes(big))
-    }
-    if form == "none" {
-        return ntxt(c.write_bytes(big, None))
-    }
-    if form == "zero" {
-        return ntxt(c.write_bytes(big, ?0))
-    }
-    if form == "fifty" {
-        return ntxt(c.write_bytes(big, ?50))
-    }
-    if form == "neg" {
-        return ntxt(c.write_bytes(big, ?-5))
-    }
-    if form == "name_zero" {
-        return ntxt(c.write_bytes(timeout_ms=?0, data=big))
-    }
-    return ntxt(c.write_bytes(big, timeout_ms=None))
-}
-
 # The payload is larger than the kernel buffers; for a waiting form the peer starts draining after
 # 200 ms, for a polling form it never drains.
 fn write_case(op: str, form: str) -> str! {
@@ -183,12 +112,8 @@ fn write_case(op: str, form: str) -> str! {
     got := Channel[int](1)
     parallel {
         spawn {
-            r := ""
-            if op == "write" {
-                r = write_with(c, form, big)
-            } else {
-                r = write_bytes_with(c, form, big.encode())
-            }
+            limit(c, form)
+            r := if op == "write": ntxt(c.write(big)) else: ntxt(c.write_bytes(big.encode()))
             c.close()
             out.send(r)
         }
@@ -334,4 +259,124 @@ test fn request_get_uses_its_default_limits_unless_given_a_positive_timeout() {
         want := if form == "fifty": "error" else: "ok 200"
         assert got == want, "get {form}: {got}"
     }
+}
+
+fn pair() -> (net.Socket, net.Socket)! {
+    ln := net.listen("127.0.0.1:0")?
+    c := net.connect(ln.addr()?)?
+    peer := ln.accept()?
+    ln.close()
+    return ?(c, peer)
+}
+
+# A call reads the limit once, when it starts. The half character makes the waiting read run again
+# after the change, which is where a limit read twice would show.
+test fn a_change_does_not_touch_a_call_that_waits() {
+    c, peer := pair().unwrap()
+    at_call := Channel[bool](1)
+    out := Channel[str](1)
+    parallel {
+        spawn {
+            at_call.send(true)
+            out.send(txt(c.read(2)))
+        }
+        spawn {
+            _ := at_call.recv()
+            time.sleep_ms(100)
+            c.set_timeout(?0)
+            _ := peer.write_bytes(b"\xc3")
+            time.sleep_ms(100)
+            _ := peer.write_bytes(b"\xa9")
+        }
+    }
+    assert out.recv().unwrap() == "ok \u{e9}"
+    assert txt(c.read(2)) == "timeout", "the next call has the new limit"
+    c.close()
+    peer.close()
+}
+
+test fn a_limit_taken_away_still_ends_the_call_that_waits() {
+    c, peer := pair().unwrap()
+    c.set_timeout(?150)
+    at_call := Channel[bool](1)
+    out := Channel[str](1)
+    parallel {
+        spawn {
+            at_call.send(true)
+            out.send(btxt(c.read_bytes(2)))
+        }
+        spawn {
+            _ := at_call.recv()
+            time.sleep_ms(100)
+            c.set_timeout(None)
+        }
+    }
+    assert out.recv().unwrap() == "timeout"
+    c.close()
+    peer.close()
+}
+
+# The limit belongs to the socket, not to the other end and not to a sibling socket.
+test fn a_limit_is_of_one_socket() {
+    c, peer := pair().unwrap()
+    c.set_timeout(?0)
+    out := Channel[str](1)
+    parallel {
+        spawn { out.send(btxt(peer.read_bytes(2))) }
+        spawn {
+            time.sleep_ms(100)
+            _ := c.write("hi")
+        }
+    }
+    assert out.recv().unwrap() == "ok 2"
+    c.close()
+    peer.close()
+}
+
+fn copy(src: io.Reader, dst: io.Writer) -> int! {
+    return src.copy_to(dst)
+}
+
+test fn a_socket_is_a_reader_and_a_writer() {
+    data := bytes.from_iter([i % 251 for i in 0..100000])
+    for direct in [true, false] {
+        c, peer := pair().unwrap()
+        src := io.Buffer()
+        _ := src.write_bytes(data)
+        dst := io.Buffer()
+        parallel {
+            spawn {
+                assert copy(src, c).unwrap() == data.len()
+                c.close()
+            }
+            spawn {
+                n := if direct: peer.copy_to(dst).unwrap() else: copy(peer, dst).unwrap()
+                assert n == data.len()
+            }
+        }
+        assert dst.bytes() == data
+        peer.close()
+    }
+}
+
+test fn lines_and_whole_reads_on_a_socket() {
+    c, peer := pair().unwrap()
+    _ := c.write_bytes(b"one\r\ntw\xc3\xb6\nlast")
+    assert peer.limit(5).read_all().unwrap() == b"one\r\n"
+    c.close()
+    assert [l for l in peer.lines()] == ["tw\u{f6}", "last"]
+    assert peer.read_text().unwrap() == ""
+    peer.close()
+}
+
+test fn a_timeout_ends_a_copy_with_its_error() {
+    c, peer := pair().unwrap()
+    _ := peer.write("abc")
+    c.set_timeout(?100)
+    dst := io.Buffer()
+    r := c.copy_to(dst)
+    assert "{r}" == "!timeout", "{r}"
+    assert dst.bytes() == b"abc"
+    c.close()
+    peer.close()
 }

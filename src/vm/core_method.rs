@@ -289,8 +289,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => return Ok(None),
         };
@@ -786,7 +785,7 @@ impl Vm {
                     StrMethod::SplitLines => {
                         self.arity_err("split_lines", args, 0, span)?;
                         // Splits on "\r\n", "\n" or a lone "\r" — the same three terminators
-                        // `io::Reader::read_line`/`.lines()` recognize (src/native/mod.rs). A
+                        // `io.File.read_line`/`.lines()` recognize (src/native/mod.rs). A
                         // trailing terminator yields no final empty piece (matches CPython's
                         // `str.splitlines()`), so a plain "\n"-only input drops the historical
                         // trailing `""` too.
@@ -1486,8 +1485,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => {
                 unreachable!("core_method dispatched a non-str/list/map/set receiver")

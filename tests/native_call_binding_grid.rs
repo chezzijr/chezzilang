@@ -8,7 +8,7 @@
 //! name, duplicate name, positional after named}. The expected result of each native cell is its
 //! twin: the same call on a user fn with the same parameter list (the user-fn row), checked by the
 //! same binary, with the twin's name replaced by the native's in the messages. The run cells read
-//! what the default did (`io.buffered`'s `size` decides when a write reaches the file), for a
+//! what the default did (`int.from_le_bytes`'s `signed` decides the sign), for a
 //! direct call and for a call through a fn value, which the callee fills from the decl.
 
 use std::path::PathBuf;
@@ -59,21 +59,21 @@ struct Kind {
 }
 
 const KINDS: &[Kind] = &[
-    // `io.buffered(w: Writer, size: int = 8192) -> Writer`.
+    // `net.listen(addr: str, reuseaddr: bool = false) -> Listener!`, checked only.
     Kind {
         tag: "free",
-        head: "import std.io\nfn twin(w: io.Writer, size: int = 8192) -> io.Writer {\n    return w\n}\nw := io.stdout()\n",
-        native: "io.buffered",
+        head: "import std.net\nfn twin(addr: str, reuseaddr: bool = false) -> net.Listener! {\n    return !\"\"\n}\n",
+        native: "net.listen",
         twin: "twin",
         tail: "",
-        params: ("w", "w", "size", "16"),
+        params: ("addr", "\"127.0.0.1:0\"", "reuseaddr", "true"),
     },
-    // `Socket.read(self, n: int, timeout_ms: int? = None) -> str!`, checked only.
+    // `UdpSocket.recv_from(self, n: int, timeout_ms: int? = None) -> (bytes, str)!`, checked only.
     Kind {
         tag: "method",
-        head: "import std.net\nstruct Twin {\n    k: int\n    fn read(self, n: int, timeout_ms: int? = None) -> str! {\n        return ?\"\"\n    }\n}\nfn go(s: net.Socket, t: Twin) {\n",
-        native: "    _ := s.read",
-        twin: "    _ := t.read",
+        head: "import std.net\nstruct Twin {\n    k: int\n    fn recv_from(self, n: int, timeout_ms: int? = None) -> (bytes, str)! {\n        return !\"\"\n    }\n}\nfn go(s: net.UdpSocket, t: Twin) {\n",
+        native: "    _ := s.recv_from",
+        twin: "    _ := t.recv_from",
         tail: "}\n",
         params: ("n", "2", "timeout_ms", "0"),
     },
@@ -153,24 +153,41 @@ fn a_native_static_binds_named_arguments() {
     );
 }
 
-/// `io.buffered(f, size)`: a write of 5 bytes reaches the file at once when `size` is below 5, and
-/// waits for `flush` under the default 8192. A direct call fills the default from the decl at the
-/// call site; a call through a fn value is filled by the callee from the same decl.
+/// `int.from_le_bytes(b, signed)` reads `b"\xff"` as 255 under the default `false`, and as -1 when it is
+/// `true`; `net.listen(addr, reuseaddr)` takes the default of a free native fn. A direct call fills
+/// the default from the decl at the call site; a call through a fn value is filled by the callee from
+/// the same decl.
 #[test]
 fn a_native_default_is_the_decl_default_direct_and_through_a_value() {
     let prog = |call: &str| {
         format!(
-            "import std.io\nf := io.create(\"out.txt\") ?? panic(\"create\")\ng := io.buffered\nw := {call}\n_ := w.write(\"hello\")\nprint(\"[{{io.read_file(\"out.txt\") ?? \"?\"}}]\")\n_ := w.close()\n"
+            "import std.net\nb := b\"\\xff\"\na := \"127.0.0.1:0\"\ng := int.from_le_bytes\nl := net.listen\nr := {call}\nprint(\"{{r}}\")\n"
         )
     };
     for (call, want) in [
-        ("io.buffered(f)", "[]\n"),
-        ("io.buffered(f, 4)", "[hello]\n"),
-        ("io.buffered(f, size=4)", "[hello]\n"),
-        ("io.buffered(size=4, w=f)", "[hello]\n"),
-        ("g(f)", "[]\n"),
-        ("g(f, 4)", "[hello]\n"),
-        ("g(size=4, w=f)", "[hello]\n"),
+        ("int.from_le_bytes(b)", "255\n"),
+        ("int.from_le_bytes(b, true)", "-1\n"),
+        ("int.from_le_bytes(b, signed=true)", "-1\n"),
+        ("int.from_le_bytes(signed=true, b=b)", "-1\n"),
+        ("g(b)", "255\n"),
+        ("g(b, true)", "-1\n"),
+        ("g(signed=true, b=b)", "-1\n"),
+        (
+            "(net.listen(a) ?? panic(\"listen\")).addr().unwrap().starts_with(\"127.\")",
+            "true\n",
+        ),
+        (
+            "(l(a) ?? panic(\"listen\")).addr().unwrap().starts_with(\"127.\")",
+            "true\n",
+        ),
+        (
+            "(l(a, true) ?? panic(\"listen\")).addr().unwrap().starts_with(\"127.\")",
+            "true\n",
+        ),
+        (
+            "(l(reuseaddr=true, addr=a) ?? panic(\"listen\")).addr().unwrap().starts_with(\"127.\")",
+            "true\n",
+        ),
     ] {
         let src = prog(call);
         let (ok, got) = chezzi("run", "run", &src);

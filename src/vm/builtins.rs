@@ -226,38 +226,19 @@ impl Vm {
         }
     }
 
-    /// D6c — the `timeout_ms: int? = None` argument (index `idx`) of a net socket op. The call site
-    /// fills an omitted `None` from the decl, so the argument is always there. `Ok(None)` for `None`
-    /// (park until done). `Ok(Some(Timeout))` for an int: `poll_once` is true iff `ms <= 0` (`0`
-    /// polls once and never parks; a negative saturates to it), and `deadline` is `now + ms`,
-    /// saturated to a far-future deadline for a pathological `ms` (centuries) rather than panicking
-    /// the worker on `Instant` overflow (mirrors `sleep_ms`). `Err` for a missing or non-`int?`
-    /// argument (the checker rejects both; this is the runtime backstop).
+    /// D6c — the `timeout_ms: int? = None` argument (index `idx`) of a net op, in ms. The call site
+    /// fills an omitted `None` from the decl, so the argument is always there. `Err` for a missing or
+    /// non-`int?` argument (the checker rejects both; this is the runtime backstop).
     pub(super) fn parse_timeout_ms(
         &self,
+        name: &str,
         args: &[Value],
         idx: usize,
         span: Span,
-    ) -> Result<Option<SockTimeout>, RuntimeError> {
-        let bad = || self.err("timeout_ms expects an int? (milliseconds)".into(), span);
-        let Some(&v) = args.get(idx) else {
-            return Err(bad());
-        };
-        let Some(ms) = self.copy_arg(v).opt_int(idx).map_err(|_| bad())? else {
-            return Ok(None);
-        };
-        let poll_once = ms <= 0;
-        let ms = ms.max(0) as u64;
-        let dur = std::time::Duration::from_millis(ms);
-        let deadline = std::time::Instant::now()
-            .checked_add(dur)
-            .unwrap_or_else(|| {
-                std::time::Instant::now() + std::time::Duration::from_secs(86_400 * 365)
-            });
-        Ok(Some(SockTimeout {
-            poll_once,
-            deadline,
-        }))
+    ) -> Result<Option<i64>, RuntimeError> {
+        args.get(idx)
+            .and_then(|&v| self.copy_arg(v).opt_int(idx).ok())
+            .ok_or_else(|| self.err(format!("{name} expects an int? (milliseconds)"), span))
     }
 
     /// `Op::IterableToCursor` (the `for` lowering), the one-time `Iterable` → cursor conversion: a
@@ -362,8 +343,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }

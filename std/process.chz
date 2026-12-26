@@ -45,6 +45,7 @@
 # `.decode()` (strict, `str!`) or `.decode_lossy()` (display only). `cmd` is the text convenience and
 # decodes strictly; `run_bytes`/`run_args_bytes` stay as the "succeed or fail" stdout-only twins.
 
+import std.io
 import std.path
 import Signal from std.signal._names
 
@@ -58,24 +59,61 @@ native struct ProcResult {
     code: int
 }
 
-# A running child with piped stdin/stdout/stderr, produced by `spawn_child`. Every stream is RAW
-# BYTES; `read_stdout`/`read_stderr` return `b""` at EOF (and at most `n`). The pipes can be read
-# while the child runs; a child that writes more than a pipe buffer holds is only safe when the
-# caller drains it. `wait_child` does NOT drain the streams, so a caller that never reads a chatty
-# child should use `run`/`run_args` instead.
+# A child's stdout or stderr, from `Child.stdout()` or `Child.stderr()`.
+struct ChildReader(io.Reader) {
+    _child: Child
+    _err: bool
+
+    # Up to `n` bytes: what is there, as soon as there is any (`b""` at the end; `!e` on an I/O error).
+    fn read_bytes(self, n: int) -> bytes! {
+        return if self._err: self._child._read_stderr(n) else: self._child._read_stdout(n)
+    }
+}
+
+# A child's stdin, from `Child.stdin()`.
+struct ChildWriter(io.Writer) {
+    _child: Child
+
+    # Write all of `data`, returning its length (`!e` on a closed or broken pipe).
+    fn write_bytes(self, data: bytes) -> int! {
+        return self._child._write_stdin(data)
+    }
+
+    # Close the pipe (idempotent); a child that reads to the end then sees it.
+    fn close(self) -> ! {
+        return self._child._close_stdin()
+    }
+}
+
+# A running child with piped stdin/stdout/stderr, produced by `spawn_child`. The pipes can be read
+# while the child runs: `for line in c.stdout().lines()`, or `c.stdout().copy_to(dst)`. A child that
+# writes more than a pipe buffer holds is only safe when the caller reads it. `wait_child` does NOT
+# read the streams, so a caller that never reads a chatty child should use `run`/`run_args` instead.
 native struct Child(Eq, Stringable) {
     # the OS process id
     native fn pid(self) -> int
-    # write `data` to the child's stdin, returning the byte count (`!e` on a closed/broken pipe)
-    native fn write_stdin(self, data: bytes) -> int!
-    # close the child's stdin (idempotent); a child reading to EOF then sees it
-    native fn close_stdin(self) -> !
-    # up to `n` bytes from stdout (`b""` at EOF; `!e` on an I/O error)
-    native fn read_stdout(self, n: int) -> bytes!
-    # up to `n` bytes from stderr (`b""` at EOF; `!e` on an I/O error)
-    native fn read_stderr(self, n: int) -> bytes!
+    # the child's stdin
+    fn stdin(self) -> ChildWriter {
+        return ChildWriter(self)
+    }
+    # the child's stdout
+    fn stdout(self) -> ChildReader {
+        return ChildReader(self, false)
+    }
+    # the child's stderr
+    fn stderr(self) -> ChildReader {
+        return ChildReader(self, true)
+    }
+    # the `write_bytes` of `stdin()`
+    native fn _write_stdin(self, data: bytes) -> int!
+    # the `close` of `stdin()`
+    native fn _close_stdin(self) -> !
+    # the `read_bytes` of `stdout()`
+    native fn _read_stdout(self, n: int) -> bytes!
+    # the `read_bytes` of `stderr()`
+    native fn _read_stderr(self, n: int) -> bytes!
     # reap the child; a positive `timeout_ms` kills it and returns `!e "timeout"`. Streams are not
-    # drained: use `read_stdout`/`read_stderr` (or the one-shot `run`) for the output. Named
+    # read: use `stdout()`/`stderr()` (or the one-shot `run`) for the output. Named
     # `wait_child` because `wait` is a language keyword.
     native fn wait_child(self, timeout_ms: int = 0) -> ProcResult!
     # send `SIGKILL` (unix) / terminate the child (other targets); `!e` if the signal fails

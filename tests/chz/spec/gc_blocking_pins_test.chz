@@ -300,5 +300,5 @@ test fn a_print_of_a_writer_in_use_reads_open() {
             out.set(["{w.get()}"])
         }
     }
-    assert out.get() == ["Writer(open)"]
+    assert out.get() == ["File(open)"]
 }

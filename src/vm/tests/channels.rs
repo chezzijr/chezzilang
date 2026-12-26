@@ -1088,8 +1088,8 @@ fn swap_ctx_leaves_side_state_on_the_shell_without_owns_side() {
         span: Span::RUNTIME,
     });
     vm.poll_timed_out = true;
-    let deadline = std::time::Instant::now();
-    vm.poll_deadline = Some(deadline);
+    let limit = Some(Some(SockTimeout::after(5)));
+    vm.poll_limit = limit;
     vm.poll_partial = Some(2);
     vm.poll_written = Some(3);
     let mut ctx = FiberCtx::default();
@@ -1099,13 +1099,13 @@ fn swap_ctx_leaves_side_state_on_the_shell_without_owns_side() {
         assert_eq!(vm.str_intern.get(&0x10), Some(&host_str));
         assert_eq!(vm.pending_connect.as_ref().map(|c| c.key), Some(7));
         assert!(vm.poll_timed_out);
-        assert_eq!(vm.poll_deadline, Some(deadline));
+        assert_eq!(vm.poll_limit, limit);
         assert_eq!(vm.poll_partial, Some(2));
         assert_eq!(vm.poll_written, Some(3));
         assert!(ctx.str_intern.is_empty());
         assert!(ctx.pending_connect.is_none());
         assert!(!ctx.poll_timed_out.load(Ordering::Relaxed));
-        assert!(ctx.poll_deadline.is_none() && ctx.poll_partial.is_none());
+        assert!(ctx.poll_limit.is_none() && ctx.poll_partial.is_none());
         assert!(ctx.poll_written.is_none());
     }
 }

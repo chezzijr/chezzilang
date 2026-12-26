@@ -40,8 +40,7 @@ impl Vm {
             | Obj::AtomicInt(_)
             | Obj::Listener(_)
             | Obj::Udp(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("socket_core on non-socket"),
         }
@@ -84,18 +83,36 @@ impl Vm {
         ))
     }
 
-    /// N2/N3(a) — drop the per-op fiber latches (`poll_deadline` timeout budget + `poll_partial`
+    /// N2/N3(a) — drop the per-op fiber latches (`poll_limit` timeout budget + `poll_partial`
     /// taken-partial flag) once a socket op is over, UNLESS it parked (`poll_park` set ⇒ the very same
     /// call resumes and still owns them). Called from every socket/listener op arm so the NEXT op on
     /// this fiber starts with a fresh budget and no stale partial flag. Symmetric-clear is load-bearing:
-    /// a leaked `poll_deadline` would corrupt the next read's timeout, a leaked `poll_partial` would
+    /// a leaked `poll_limit` would corrupt the next read's timeout, a leaked `poll_partial` would
     /// make it lie "incomplete" when nothing arrived.
     pub(super) fn drop_poll_latch(&mut self) {
         if self.poll_park.is_none() {
-            self.poll_deadline = None;
+            self.poll_limit = None;
             self.poll_partial = None;
             self.poll_written = None;
         }
+    }
+
+    /// The limit of the op in flight as `(polls once, deadline)`: `ms` counted from when the call
+    /// STARTED. A park's ip-rewind re-runs the op, and the re-run keeps the first answer, so a
+    /// re-park does not re-arm the budget and a `set_timeout` from another task does not touch a
+    /// call that already waits.
+    fn latch_timeout(&mut self, ms: Option<i64>) -> (bool, Option<std::time::Instant>) {
+        match self.poll_limit.get_or_insert(ms.map(SockTimeout::after)) {
+            None => (false, None),
+            Some(t) if t.poll_once => (true, None),
+            Some(t) => (false, Some(t.deadline)),
+        }
+    }
+
+    /// [`Vm::latch_timeout`] with what `set_timeout` set on the socket.
+    fn latch_socket_timeout(&mut self, core: &SocketCore) -> (bool, Option<std::time::Instant>) {
+        let ms = *core.timeout.lock().unwrap_or_else(|e| e.into_inner());
+        self.latch_timeout(ms)
     }
 
     /// B1 — decode ONE `read` chunk off a socket into the `Result[str]` the surface promises. The ONLY
@@ -451,6 +468,7 @@ impl Vm {
             in_flight,
             closed: core::new_closed(),
             carry: Mutex::new(Vec::new()),
+            timeout: Mutex::new(None),
         });
         let v = Value::obj(self.heap.alloc(Obj::Socket(core)));
         self.sock_ok(v)
@@ -497,7 +515,7 @@ impl Vm {
         });
     }
 
-    /// R1/B1 — `Socket.read_bytes(n) -> Result[bytes]` / `read_bytes(n, timeout_ms)`: the BINARY read.
+    /// R1/B1 — `Socket.read_bytes(n) -> Result[bytes]`: the BINARY read.
     /// No decode at all, so no carry/`NeedMore` loop — the contract is the natural byte one: it returns
     /// AT MOST `n` bytes (unlike the str `read`, whose `n` bounds only the NEW fd bytes and which may
     /// hand back up to `n + 3` when it prepends a carried codepoint tail).
@@ -509,7 +527,7 @@ impl Vm {
     /// `got == 0` on a `read_bytes(n>0)` is EOF → `Ok(b"")`. `read_bytes(0)` is a no-op `Ok(b"")` that
     /// still errs on a CLOSED socket (same shape as `read(0)`). Would-block: park on the netpoller /
     /// demote in-callback / fail loud off the M:N engine, exactly like `read`, with the same LATCHED
-    /// `poll_deadline` (a re-park must not re-arm the timeout budget).
+    /// `poll_limit` (a re-park must not re-arm the timeout budget).
     fn socket_read_bytes(
         &mut self,
         h: GcRef,
@@ -519,14 +537,16 @@ impl Vm {
         if self.poll_timeout_check(span)? {
             return Ok(self.sock_err("timeout"));
         }
-        let timeout = self.parse_timeout_ms(args, 1, span)?;
+        self.arity_err("read_bytes", args, 1, span)?;
+        let core = self.socket_core(h);
+        // Decided once per call: it survives a park's ip-rewind re-run.
+        let (poll_once, deadline) = self.latch_socket_timeout(&core);
         let n = match args.first() {
             Some(v) if self.is_integral(*v) => {
                 (self.int_of(*v).max(0) as usize).min(MAX_SOCKET_READ)
             }
             _ => return Err(self.err("read_bytes expects an int byte count".into(), span)),
         };
-        let core = self.socket_core(h);
         if n == 0 {
             if core
                 .stream
@@ -539,9 +559,6 @@ impl Vm {
             let bv = Value::obj(self.heap.alloc(Obj::Bytes(Box::default())));
             return Ok(self.sock_ok(bv));
         }
-        let deadline = timeout
-            .filter(|t| !t.poll_once)
-            .map(|t| *self.poll_deadline.get_or_insert(t.deadline));
         let mut buf = vec![0u8; n];
         let attempt = {
             // LOCK ORDER: `carry` OUTER, `stream` INNER (see `SocketCore::carry`).
@@ -567,7 +584,7 @@ impl Vm {
                 Ok(self.sock_ok(bv))
             }
             Err((e, fd)) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if timeout.is_some_and(|t| t.poll_once) {
+                if poll_once {
                     return Ok(self.sock_err("timeout"));
                 }
                 let target = PollPark {
@@ -627,7 +644,7 @@ impl Vm {
         }
     }
 
-    /// D6/B1 — `Socket.read(n) -> Result[str]` / `read(n, timeout_ms)`. On a would-block, on an M:N
+    /// D6/B1 — `Socket.read(n) -> Result[str]`. On a would-block, on an M:N
     /// worker shell the fiber PARKS on the netpoller (re-root the receiver, rewind `ip` so the op
     /// re-executes on resume, set the `poll_park` sentinel — mirrors the channel `recv` park, but
     /// routed to the poller). Off a worker shell (top level) there is no fiber to park, so the op
@@ -643,16 +660,16 @@ impl Vm {
     /// A `read` whose bytes end mid-codepoint may BLOCK past its first successful fd read: it needs the
     /// rest of that codepoint, because a str-only seam cannot hand back half a character. (This is the
     /// same contract as Go's `bufio.Reader.ReadRune` and Python's text-mode socket file: a text reader
-    /// blocks for a whole rune. The peer OWES those 1–3 bytes; the escapes are `timeout_ms` and the
-    /// peer's close, which errors rather than dropping the tail.) `timeout_ms` bounds the WHOLE call on
-    /// EVERY path — the netpoller park (the deadline is latched on the fiber, [`Vm::poll_deadline`], so
+    /// blocks for a whole rune. The peer OWES those 1–3 bytes; the escapes are `set_timeout` and the
+    /// peer's close, which errors rather than dropping the tail.) The limit bounds the WHOLE call on
+    /// EVERY path — the netpoller park (the deadline is latched on the fiber, [`Vm::poll_limit`], so
     /// re-parking to finish a codepoint does NOT restart the budget) and the in-callback demote loop
     /// ([`Vm::demote_block_socket`]) alike. The carry is RETAINED across a timeout `Err` (those bytes
-    /// are still owed to the next read), and a poll-once (`timeout_ms == 0`) read that took a partial
+    /// are still owed to the next read), and a poll-once (`set_timeout(?0)`) read that took a partial
     /// codepoint says so — `Err("incomplete utf-8: …")`, not the `Err("timeout")` that means "nothing
     /// arrived".
     fn socket_read(&mut self, h: GcRef, args: &[Value], span: Span) -> Result<Value, RuntimeError> {
-        // The optional trailing int bounds readiness (D6c). On a timeout the netpoller re-injects this
+        // The socket's limit bounds readiness (D6c). On a timeout the netpoller re-injects this
         // fiber with `poll_timed_out` set; the rewound op re-runs and lands HERE — so check it at entry
         // (after the `run_until` loop-top cancel check, which a sibling fault wins) and return Err.
         if self.poll_timeout_check(span)? {
@@ -665,7 +682,10 @@ impl Vm {
                 None => self.sock_err("timeout"),
             });
         }
-        let timeout = self.parse_timeout_ms(args, 1, span)?;
+        self.arity_err("read", args, 1, span)?;
+        let core = self.socket_core(h);
+        // Decided once per call: it survives a park's ip-rewind re-run.
+        let (poll_once, deadline) = self.latch_socket_timeout(&core);
         // Cap the per-call buffer: a huge `read(n)` (caller-controlled) must not eagerly allocate
         // gigabytes before a byte arrives (review). The caller already loops for large payloads —
         // `read` returns the actual count.
@@ -675,7 +695,6 @@ impl Vm {
             }
             _ => return Err(self.err("read expects an int byte count".into(), span)),
         };
-        let core = self.socket_core(h);
         // `read(0)` (or a negative / caller-computed-to-zero `n`): nothing to take off the fd. Return
         // the empty string WITHOUT reading — a zero-length `Read::read` returns `Ok(0)` unconditionally,
         // so feeding it to the decode/re-read loop below would spin forever whenever a carry is pending
@@ -694,10 +713,6 @@ impl Vm {
             let sv = self.alloc_str(String::new());
             return Ok(self.sock_ok(sv));
         }
-        // The per-call deadline, latched on the fiber so it survives a park's ip-rewind re-execution.
-        let deadline = timeout
-            .filter(|t| !t.poll_once)
-            .map(|t| *self.poll_deadline.get_or_insert(t.deadline));
         // B1 — the loop only re-reads when the fd's bytes ended mid-codepoint AND held no complete
         // codepoint at all (`Decoded::NeedMore`): take more bytes for the rest of it. It is bounded —
         // a NeedMore carry is a strict prefix of ONE codepoint (≤3 bytes), so at most 3 data-bearing
@@ -755,12 +770,12 @@ impl Vm {
                     }
                 },
                 Err((e, fd)) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    // `timeout_ms == 0` (poll-once): do NOT park — answer immediately. If this poll took
+                    // `set_timeout(?0)` (poll-once): do NOT park — answer immediately. If this poll took
                     // a partial codepoint, say THAT: `Err("timeout")` is documented as "no data within
-                    // timeout_ms", and reporting a deadline expiry for a read that removed 1-3 bytes from
+                    // the limit", and reporting a deadline expiry for a read that removed 1-3 bytes from
                     // the wire is the same lie-about-your-data class B1 exists to kill. The bytes are
                     // retained on the socket, so a retry finishes the codepoint byte-exactly.
-                    if timeout.is_some_and(|t| t.poll_once) {
+                    if poll_once {
                         if took_partial {
                             let owed = core.carry.lock().unwrap_or_else(|e| e.into_inner()).len();
                             return Ok(self.sock_incomplete_err(owed));
@@ -851,18 +866,18 @@ impl Vm {
         }
     }
 
-    /// D6/R1 — `Socket.write(s) -> Result[int]` / `write_bytes(b) -> Result[int]` (+ optional
-    /// `timeout_ms`). One write path — only the byte extraction differs. On a would-block the fiber
+    /// D6/R1 — `Socket.write(s) -> Result[int]` / `write_bytes(b) -> Result[int]`. One write
+    /// path — only the byte extraction differs. On a would-block the fiber
     /// PARKS on writability (M:N) or DEMOTE-polls it in-callback; off the M:N engine it fails loud.
     ///
-    /// N2 — `timeout_ms` is LATCHED on the fiber ([`Vm::poll_deadline`]) exactly like `read`: a park
+    /// N2 — the limit is LATCHED on the fiber ([`Vm::poll_limit`]) exactly like `read`: a park
     /// rewinds `ip` and re-executes the op, so an un-latched `now + timeout_ms` would re-arm on every
     /// re-park and never expire. Extracted from `socket_method` so the `drop_poll_latch` clear on
     /// completion has ONE seam catching every early return (closed socket, poll-once, would-block).
     ///
     /// W15-3 — WRITE-ALL, like Go's `Conn.Write`: `Ok(len)` only once every byte is sent. A full
     /// buffer parks (or demote-polls) and resumes at the offset latched in [`Vm::poll_written`];
-    /// any early stop — closed socket, deadline, poll-once `write(s, 0)`, OS error — is `Err`, and
+    /// any early stop — closed socket, deadline, poll-once, OS error — is `Err`, and
     /// the bytes already sent are not reported.
     fn socket_write(
         &mut self,
@@ -871,11 +886,14 @@ impl Vm {
         args: &[Value],
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        // The optional trailing int bounds writability.
+        // The socket's limit bounds writability.
         if self.poll_timeout_check(span)? {
             return Ok(self.sock_err("timeout"));
         }
-        let timeout = self.parse_timeout_ms(args, 1, span)?;
+        self.arity_err(which.name(), args, 1, span)?;
+        let core = self.socket_core(h);
+        // Decided once per call: it survives a park's ip-rewind re-run.
+        let (poll_once, deadline) = self.latch_socket_timeout(&core);
         let data = if which == SocketMethod::WriteBytes
             && let Some(v) = args.first()
         {
@@ -888,15 +906,9 @@ impl Vm {
         } else {
             return Err(self.err("write expects a str".into(), span));
         };
-        // N2 — the per-call deadline, latched on the fiber so it survives a park's ip-rewind re-run
-        // (identical discipline to `socket_read`).
-        let deadline = timeout
-            .filter(|t| !t.poll_once)
-            .map(|t| *self.poll_deadline.get_or_insert(t.deadline));
         // W15-3 — the bytes already sent, latched on the fiber so a park's ip-rewind re-run resumes
         // at that offset instead of resending from byte 0.
         let mut sent = self.poll_written.unwrap_or(0).min(data.len());
-        let core = self.socket_core(h);
         let attempt = {
             let mut guard = core.stream.lock().unwrap();
             let Some(stream) = guard.as_mut() else {
@@ -910,7 +922,7 @@ impl Vm {
         match attempt {
             Ok(()) => Ok(self.sock_ok(Value::int(data.len() as i64))),
             Err((e, fd)) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if timeout.is_some_and(|t| t.poll_once) {
+                if poll_once {
                     return Ok(self.sock_err("timeout"));
                 }
                 self.poll_written = Some(sent);
@@ -974,8 +986,8 @@ impl Vm {
         match which {
             SocketMethod::Read => {
                 let r = self.socket_read(h, args, span);
-                // B1 — the read's absolute deadline is LATCHED on the fiber (`poll_deadline`) so a park
-                // + ip-rewind re-execution keeps the ORIGINAL `timeout_ms` budget instead of restarting
+                // B1 — the read's absolute deadline is LATCHED on the fiber (`poll_limit`) so a park
+                // + ip-rewind re-execution keeps the ORIGINAL budget instead of restarting
                 // it. This logical `read` is over unless it parked (`poll_park` set ⇒ the very same call
                 // resumes) — so drop the latch here; the next `read` gets a fresh budget.
                 self.drop_poll_latch();
@@ -988,7 +1000,7 @@ impl Vm {
                 self.drop_poll_latch();
                 r
             }
-            // `write(s[, timeout_ms])` (str) and R1's `write_bytes(b[, timeout_ms])` (raw `bytes`)
+            // `write(s)` (str) and R1's `write_bytes(b)` (raw `bytes`)
             // are the SAME write path — only the byte-extraction differs.
             SocketMethod::Write | SocketMethod::WriteBytes => {
                 let r = self.socket_write(h, which, args, span);
@@ -996,6 +1008,13 @@ impl Vm {
                 // re-arm the budget), so it MUST drop the latch on completion too.
                 self.drop_poll_latch();
                 r
+            }
+            SocketMethod::SetTimeout => {
+                self.arity_err("set_timeout", args, 1, span)?;
+                let ms = self.parse_timeout_ms("set_timeout", args, 0, span)?;
+                let core = self.socket_core(h);
+                *core.timeout.lock().unwrap_or_else(|e| e.into_inner()) = ms;
+                Ok(Value::nil())
             }
             SocketMethod::Close => {
                 self.arity_err("close", args, 0, span)?;
@@ -1095,8 +1114,7 @@ impl Vm {
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("udp_core on non-udp"),
         }
@@ -1124,16 +1142,15 @@ impl Vm {
         if self.poll_timeout_check(span)? {
             return Ok(self.sock_err("timeout"));
         }
-        let timeout = self.parse_timeout_ms(args, 1, span)?;
+        let ms = self.parse_timeout_ms("timeout_ms", args, 1, span)?;
+        // Decided once per call: it survives a park's ip-rewind re-run.
+        let (poll_once, deadline) = self.latch_timeout(ms);
         let n = match args.first() {
             Some(v) if self.is_integral(*v) => {
                 (self.int_of(*v).max(0) as usize).min(MAX_SOCKET_READ)
             }
             _ => return Err(self.err("recv_from expects an int byte count".into(), span)),
         };
-        let deadline = timeout
-            .filter(|t| !t.poll_once)
-            .map(|t| *self.poll_deadline.get_or_insert(t.deadline));
         let core = self.udp_core(h);
         let mut buf = vec![0u8; n];
         let attempt = {
@@ -1149,7 +1166,7 @@ impl Vm {
         match attempt {
             Ok((got, peer, _)) => Ok(self.udp_pair_value(&buf[..got], peer)),
             Err((e, fd)) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if timeout.is_some_and(|t| t.poll_once) {
+                if poll_once {
                     return Ok(self.sock_err("timeout"));
                 }
                 let target = PollPark {
@@ -1303,7 +1320,7 @@ impl Vm {
     /// fd's readability (a pending connection) under the M:N engine, like `Socket::read`; demotes
     /// in-callback; fails loud off the M:N engine.
     ///
-    /// N2 — `timeout_ms` is LATCHED on the fiber ([`Vm::poll_deadline`]) like `read`/`write`: a park
+    /// N2 — the limit is LATCHED on the fiber ([`Vm::poll_limit`]) like `read`/`write`: a park
     /// re-executes the op, so an un-latched deadline would re-arm on every re-park. Extracted from
     /// `listener_method` so the `drop_poll_latch` clear has ONE seam over every early return.
     fn listener_accept(
@@ -1317,11 +1334,9 @@ impl Vm {
         if self.poll_timeout_check(span)? {
             return Ok(self.sock_err("timeout"));
         }
-        let timeout = self.parse_timeout_ms(args, 0, span)?;
-        // N2 — the per-call deadline, latched on the fiber so it survives a park's ip-rewind re-run.
-        let deadline = timeout
-            .filter(|t| !t.poll_once)
-            .map(|t| *self.poll_deadline.get_or_insert(t.deadline));
+        let ms = self.parse_timeout_ms("timeout_ms", args, 0, span)?;
+        // Decided once per call: it survives a park's ip-rewind re-run.
+        let (poll_once, deadline) = self.latch_timeout(ms);
         let core = self.listener_core(h);
         let attempt = {
             let guard = core.listener.lock().unwrap();
@@ -1336,7 +1351,7 @@ impl Vm {
         match attempt {
             Ok(stream) => Ok(self.accept_socket_value(stream)),
             Err((e, fd)) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if timeout.is_some_and(|t| t.poll_once) {
+                if poll_once {
                     return Ok(self.sock_err("timeout"));
                 }
                 let target = PollPark {
@@ -1455,6 +1470,7 @@ impl Vm {
             in_flight: core::new_in_flight(),
             closed: core::new_closed(),
             carry: Mutex::new(Vec::new()),
+            timeout: Mutex::new(None),
         });
         let v = Value::obj(self.heap.alloc(Obj::Socket(core)));
         self.sock_ok(v)
@@ -1522,7 +1538,7 @@ impl Vm {
     /// into [`Vm::demote_block_socket`], on the in-callback demote path too (`native_reentry > 0`, where
     /// this returns `Ok(false)` — the demote loop caps its kernel wait by the remaining budget and
     /// expires with the same timeout `Err`). Every socket op latches its deadline on the fiber the same
-    /// way (`Vm::poll_deadline`, N2), so a re-park does not re-arm the budget.
+    /// way (`Vm::poll_limit`, N2), so a re-park does not re-arm the budget.
     ///
     /// W7-18 — the park also observes the RUN's `--timeout` deadline, in two halves that are one fix:
     /// the halt below (a fiber must not park PAST a deadline that has already passed) and the clamp

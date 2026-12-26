@@ -444,8 +444,7 @@ impl TyVars {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -550,8 +549,7 @@ pub(super) fn map_ty(t: &Ty, f: &mut dyn FnMut(&Ty) -> Option<Ty>) -> Ty {
         | other @ Ty::Socket
         | other @ Ty::Udp
         | other @ Ty::Listener
-        | other @ Ty::Writer
-        | other @ Ty::Reader
+        | other @ Ty::File
         | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)
@@ -631,8 +629,7 @@ impl Checker {
                         | Ty::Socket
                         | Ty::Udp
                         | Ty::Listener
-                        | Ty::Writer
-                        | Ty::Reader
+                        | Ty::File
                         | Ty::Child
                         | Ty::Ptr
                         | Ty::Width(_)
@@ -1278,8 +1275,7 @@ impl Checker {
                 | z @ Ty::Socket
                 | z @ Ty::Udp
                 | z @ Ty::Listener
-                | z @ Ty::Writer
-                | z @ Ty::Reader
+                | z @ Ty::File
                 | z @ Ty::Child
                 | z @ Ty::Ptr
                 | z @ Ty::Width(_)
@@ -1316,8 +1312,7 @@ impl Checker {
                 | z @ Ty::Socket
                 | z @ Ty::Udp
                 | z @ Ty::Listener
-                | z @ Ty::Writer
-                | z @ Ty::Reader
+                | z @ Ty::File
                 | z @ Ty::Child
                 | z @ Ty::Ptr
                 | z @ Ty::Width(_)
@@ -1380,8 +1375,7 @@ impl Checker {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -1510,8 +1504,7 @@ fn freshen_ty(t: &Ty, fresh: &mut dyn FnMut() -> u32) -> Ty {
         | other @ Ty::Socket
         | other @ Ty::Udp
         | other @ Ty::Listener
-        | other @ Ty::Writer
-        | other @ Ty::Reader
+        | other @ Ty::File
         | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)

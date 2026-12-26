@@ -57,9 +57,13 @@ The core language is implemented through M24 and still evolves:
   `to_json` must have that signature. `json.decode[T]` and `json.encode` use a `Schema` type's own
   members at any depth, so `@rename` counts there too. `std.meta.Field.default` gives a macro the field's default;
 - the P1 system surface (2026-12-12, plan `2026-12-12-stdlib-p1`): `std.fs` mutations, symlinks,
-  temp files/dirs, `truncate`/`utime`, `Reader.seek`/`tell`, and the full `FileInfo`; `std.process`
+  temp files/dirs, `truncate`/`utime`, `File.seek`/`tell`, and the full `FileInfo`; `std.process`
   one-shot `stdin`/`env`/`cwd`/`timeout_ms` and a live `Child` handle with streaming pipes; `std.os`
   `cpu_count`/`which`/`getppid`/`uid`/`gid`/`username`/`unsetenv`;
+- byte streams (2026-12-26, breaking): `io.Reader` and `io.Writer` are protocols; `io.File` replaces the two
+  file types; sockets, child pipes, stdin and `io.Buffer` are streams too, so `src.copy_to(dst)` joins any two.
+  `Socket.set_timeout(ms)` replaces the `timeout_ms` argument, `Child.stdin()`/`stdout()`/`stderr()` replace
+  `write_stdin`/`read_stdout`/..., and `log.new` takes `out: io.Writer`;
 - `{ }` blocks (2026-12-24, breaking): `{ … }` holds statements, `:` takes one expression, `{}` is the empty body,
   indentation has no meaning, `pass` is an ordinary name;
 - files and processes for scripts (2026-12-24, breaking): `Path` methods, `**` in `fs.glob`, `fs.copy_dir`,
@@ -357,7 +361,7 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
    user `protocol Show { fn str(self) -> str }`; no intrinsic struct `copy` (`P(1).copy()` is *no method
    'copy'*, a native struct's too; `List.copy` stays); a fn value compares by identity everywhere and
    `Atomic.cas` follows `==`. The native handles `==` compares by core (`Executor`, `Socket`,
-   `Listener`, `Writer`, `Reader`, `ptr`) are `Eq` and `Stringable` (`RecvKind::Handle`), so
+   `Listener`, `File`, `ptr`) are `Eq` and `Stringable`, so
    `List.contains`/`index_of`/`dedup`/`unique` carry `where T: Eq` on their decls.
    Error origin landed (2026-11-15, owner decision): every error records where `!x` first made it
    (first stamp wins, none in a std file); `origin() -> Location?` is now an ordinary bodied default

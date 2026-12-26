@@ -10,8 +10,8 @@
 
 use super::chzstr::ChzStr;
 use super::core::{
-    AtomicCore, AtomicIntCore, ChannelCore, ListenerCore, ReaderCore, RwSharedCore, SharedCore,
-    SocketCore, UdpCore, WriterCore,
+    AtomicCore, AtomicIntCore, ChannelCore, FileCore, ListenerCore, RwSharedCore, SharedCore,
+    SocketCore, UdpCore,
 };
 use super::heap_core::{HeapCore, cap_step};
 pub use super::map_data::{MapData, MapEntry, SetData, SetEntry};
@@ -308,16 +308,12 @@ pub enum Obj {
     /// `UdpSocket` (P2) — a *handle* to a bound non-blocking datagram socket [`UdpCore`]. Same
     /// handle/core split as [`Socket`](Obj::Socket).
     Udp(Arc<UdpCore>),
-    /// `Writer` (R2) — a *handle* to a write-only file/stream [`WriterCore`]. Same handle/core split as
-    /// [`Socket`](Obj::Socket); the core holds an fd/buffer (no `GcRef`s), so it traces no GC
-    /// children.
-    Writer(Arc<WriterCore>),
-    /// `Reader` (R2b) — a *handle* to a read-only file [`ReaderCore`]. Same handle/core split as
-    /// [`Writer`](Obj::Writer)/[`Socket`](Obj::Socket); the core holds a `BufReader<File>` (no
-    /// `GcRef`s), so it traces no GC children.
-    Reader(Arc<ReaderCore>),
+    /// `File` (R2) — a *handle* to an open file or a console stream [`FileCore`]. Same handle/core
+    /// split as [`Socket`](Obj::Socket); the core holds an fd and buffers (no `GcRef`s), so it traces
+    /// no GC children.
+    File(Arc<FileCore>),
     /// `Child` (S2) — a *handle* to a live child process and its three pipes [`ChildCore`]. Same
-    /// handle/core split as [`Reader`](Obj::Reader); the core holds OS process/pipe state (no
+    /// handle/core split as [`File`](Obj::File); the core holds OS process/pipe state (no
     /// `GcRef`s), so it traces no GC children.
     Child(Arc<super::core::ChildCore>),
     /// Experimental generators (VM-only) — a suspendable coroutine produced by calling a `yield`-ing
@@ -360,8 +356,7 @@ pub enum HandleKind {
     Listener,
     /// `UdpSocket` (P2) — a bound non-blocking datagram socket handle.
     Udp,
-    Writer,
-    Reader,
+    File,
     Child,
 }
 
@@ -377,8 +372,7 @@ impl HandleKind {
             HandleKind::Socket => "Socket",
             HandleKind::Listener => "Listener",
             HandleKind::Udp => "UdpSocket",
-            HandleKind::Writer => "Writer",
-            HandleKind::Reader => "Reader",
+            HandleKind::File => "File",
             HandleKind::Child => "Child",
         }
     }
@@ -395,8 +389,7 @@ impl Obj {
             Obj::Socket(_) => HandleKind::Socket,
             Obj::Listener(_) => HandleKind::Listener,
             Obj::Udp(_) => HandleKind::Udp,
-            Obj::Writer(_) => HandleKind::Writer,
-            Obj::Reader(_) => HandleKind::Reader,
+            Obj::File(_) => HandleKind::File,
             Obj::Child(_) => HandleKind::Child,
             Obj::Str(_)
             | Obj::Bytes(_)
@@ -455,8 +448,7 @@ impl Obj {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -494,8 +486,7 @@ impl Obj {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -537,8 +528,7 @@ impl Obj {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -576,8 +566,7 @@ impl Obj {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -607,8 +596,7 @@ impl Obj {
             Obj::Socket(c) => core(Arc::as_ptr(c) as usize),
             Obj::Listener(c) => core(Arc::as_ptr(c) as usize),
             Obj::Udp(c) => core(Arc::as_ptr(c) as usize),
-            Obj::Writer(c) => core(Arc::as_ptr(c) as usize),
-            Obj::Reader(c) => core(Arc::as_ptr(c) as usize),
+            Obj::File(c) => core(Arc::as_ptr(c) as usize),
             Obj::Child(c) => core(Arc::as_ptr(c) as usize),
             // Two `ptr` handles are the same iff they hold the same address; `std.ffi.null()` twice
             // is two slots around one address.
@@ -669,8 +657,7 @@ fn obj_bytes_shallow(obj: &Obj) -> usize {
         | Obj::Socket(_)
         | Obj::Udp(_)
         | Obj::Listener(_)
-        | Obj::Writer(_)
-        | Obj::Reader(_)
+        | Obj::File(_)
         | Obj::Child(_)
         | Obj::Generator(_) => 0,
     }
@@ -1141,12 +1128,7 @@ impl Heap {
             Obj::AtomicInt(_) => {}
             // D6/R2/R2b/S2: a socket/listener/writer/reader/child core holds only an fd/buffer +
             // a key — no heap refs.
-            Obj::Socket(_)
-            | Obj::Listener(_)
-            | Obj::Udp(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
-            | Obj::Child(_) => {}
+            Obj::Socket(_) | Obj::Listener(_) | Obj::Udp(_) | Obj::File(_) | Obj::Child(_) => {}
             // Experimental generators — root the suspended frames/stack/args (see `gc_roots`).
             Obj::Generator(g) => out.extend(g.gc_roots()),
         }
@@ -1301,8 +1283,7 @@ impl Heap {
                 | other @ Obj::Socket(_)
                 | other @ Obj::Listener(_)
                 | other @ Obj::Udp(_)
-                | other @ Obj::Writer(_)
-                | other @ Obj::Reader(_)
+                | other @ Obj::File(_)
                 | other @ Obj::Child(_)
                 | other @ Obj::Generator(_) => obj_bytes_shallow(other),
             };

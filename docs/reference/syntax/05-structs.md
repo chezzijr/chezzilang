@@ -127,7 +127,7 @@ A method's first parameter decides its call shape:
 - named `self`: an **instance method**, called `value.method(args)`. It is also callable through its
   type, receiver first (`P.get(p)`, `Bx[int].put[str](b, "s")`, `E.tag(e)`), as Rust's
   `Type::method(&v)`; a call with no receiver is an arity error (`'get' expects …`). A native handle's
-  method is not (`io.Reader.close()` → *call it on a value*).
+  method is not (`io.File.close()` → *call it on a value*).
 - not `self`, or no parameters: a **static method**, called `Type.method(args)`. `value.method` on it
   is an error that points at the other form.
 

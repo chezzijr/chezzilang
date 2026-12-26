@@ -327,7 +327,7 @@ fn harvest_native_method_own_type_params() {
     let module = parser::parse(lexer::tokenize(src).unwrap()).unwrap();
     let mut c = Checker::new();
     let (_, info) = c
-        .harvest_native_struct_tables(&module)
+        .harvest_native_struct_tables(&module.stmts)
         .into_iter()
         .find(|(n, _)| n == "Foo")
         .expect("harvest Foo");
@@ -827,47 +827,49 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
     let write_bytes = io.certain_fn("write_bytes").expect("io.write_bytes");
     assert_eq!(write_bytes.params, vec![pathlike(), Ty::Bytes]);
     assert_eq!(write_bytes.ret, Ty::result(Ty::Nil));
-    // R2 — the Writer openers/handles. `create`/`append` -> Result[Writer]; `stdout`/`stderr` -> Writer;
-    // `buffered(w, size = 8192)` -> Writer (optional-tail size ⇒ min_params 1).
+    // R2 — the File openers/handles. `create`/`append` -> Result[File]; `stdout`/`stderr` -> File;
+    // `buffered(w: Writer, size = 8192)` -> BufWriter (optional-tail size ⇒ min_params 1).
     assert_eq!(io.certain_fn("create").unwrap().params, vec![pathlike()]);
-    assert_eq!(io.certain_fn("create").unwrap().ret, Ty::result(Ty::Writer));
-    assert_eq!(io.certain_fn("append").unwrap().ret, Ty::result(Ty::Writer));
-    assert_eq!(io.certain_fn("stdout").unwrap().ret, Ty::Writer);
+    assert_eq!(io.certain_fn("create").unwrap().ret, Ty::result(Ty::File));
+    assert_eq!(io.certain_fn("append").unwrap().ret, Ty::result(Ty::File));
+    assert_eq!(io.certain_fn("stdout").unwrap().ret, Ty::File);
     let buffered = io.certain_fn("buffered").expect("io.buffered");
-    assert_eq!(buffered.params, vec![Ty::Writer, Ty::Int]);
+    assert_eq!(
+        buffered.params,
+        vec![Ty::Protocol("Writer".to_string(), Vec::new()), Ty::Int]
+    );
     assert_eq!(buffered.min_params, 1);
-    assert_eq!(buffered.ret, Ty::Writer);
-    // The Writer method table (harvested from the `native struct Writer`).
-    let writer = io.struct_defs.get("Writer").expect("io Writer struct_def");
     assert_eq!(
-        writer.methods.get("write").unwrap().ret,
-        Ty::result(Ty::Int)
+        buffered.ret,
+        Ty::Struct("BufWriter".to_string(), Vec::new())
     );
-    assert_eq!(
-        writer.methods.get("close").unwrap().ret,
-        Ty::result(Ty::Nil)
-    );
-    // R2b — the Reader opener + method table. `open` -> Result[Reader]; `read_line` -> Option[str];
-    // `read_bytes(n)` -> Result[bytes]; `close` -> Result[nil].
+    // The File method table (harvested from the `native struct File`).
+    let file = io.struct_defs.get("File").expect("io File struct_def");
+    assert_eq!(file.methods.get("write").unwrap().ret, Ty::result(Ty::Int));
+    assert_eq!(file.methods.get("close").unwrap().ret, Ty::result(Ty::Nil));
+    // R2b — `open`/`open_rw` -> Result[File]; `read_line` -> Option[str]; `read_bytes(n)` ->
+    // Result[bytes].
     assert_eq!(io.certain_fn("open").unwrap().params, vec![pathlike()]);
-    assert_eq!(io.certain_fn("open").unwrap().ret, Ty::result(Ty::Reader));
-    let reader = io.struct_defs.get("Reader").expect("io Reader struct_def");
+    assert_eq!(io.certain_fn("open").unwrap().ret, Ty::result(Ty::File));
+    assert_eq!(io.certain_fn("open_rw").unwrap().ret, Ty::result(Ty::File));
     assert_eq!(
-        reader.methods.get("read_line").unwrap().ret,
+        file.methods.get("read_line").unwrap().ret,
         Ty::option(Ty::Str)
     );
     assert_eq!(
-        reader.methods.get("read_bytes").unwrap().ret,
+        file.methods.get("read_bytes").unwrap().ret,
         Ty::result(Ty::Bytes)
-    );
-    assert_eq!(
-        reader.methods.get("close").unwrap().ret,
-        Ty::result(Ty::Nil)
     );
     assert_eq!(io.certain_fn("isatty").unwrap().params, Vec::<Ty>::new());
     assert_eq!(io.certain_fn("isatty").unwrap().ret, Ty::Bool);
-    // 20 public fns; the 7 `_` byte-seam natives are internal to std and not exported (TICKET-243).
-    assert_eq!(io.fns().count(), 20);
+    // 22 public fns; the `_`-prefixed natives are internal to std and not exported (TICKET-243).
+    // A `$` name is a field default's function, which no source can spell.
+    let names: Vec<&String> = io
+        .fns()
+        .map(|(n, _)| n)
+        .filter(|n| !n.starts_with('$'))
+        .collect();
+    assert_eq!(names.len(), 22, "{names:?}");
 
     let os = native_module_sig_via_graph("os");
     // W7-8 — `getcwd` hands back a `path.Path` (raw OS bytes), NOT a lossily-decoded `str`.
@@ -983,9 +985,10 @@ fn std_fn_hover_doc_comes_from_its_decl() {
 #[test]
 fn math_io_os_rand_fs_runtime_tables_unchanged() {
     assert_eq!(crate::native::native_members("std.math").len(), 31);
-    // std.io: 9 original + R2's 5 Writer openers + R2b's `open` (all → intercepted) + read_all +
-    // read_char (R2 grab-bag stdin twins) + 3 isatty TTY-detection variants (gaps §6) = 20.
-    assert_eq!(crate::native::native_members("std.io").len(), 20);
+    // std.io: 9 original + R2's 4 File openers + `open` + `open_rw` (all → intercepted) + read_all +
+    // read_char (R2 grab-bag stdin twins) + 3 isatty TTY-detection variants (gaps §6) + the 3 stream
+    // seams (`_read_stdin`, `_buffered_line`, `_index_byte`) = 23.
+    assert_eq!(crate::native::native_members("std.io").len(), 23);
     // std.os: 4 original (args/env/getcwd/exit) + gaps §6's 8 system fns
     // (getpid/platform/hostname/home_dir/temp_dir/environ/setenv/chdir) + S3's 7
     // (cpu_count/which/getppid/unsetenv/uid/gid/username) = 19.
@@ -1039,26 +1042,28 @@ fn net_sig_from_file_not_native_module_sig() {
             "read_bytes",
             "set_keepalive",
             "set_nodelay",
+            "set_timeout",
             "write",
             "write_bytes",
         ]
     );
     // R1 — the binary twins: `read_bytes -> Result[bytes]`, `write_bytes(bytes) -> Result[int]`.
     let read_bytes = socket.methods.get("read_bytes").unwrap();
-    assert_eq!(read_bytes.params, vec![Ty::Int, Ty::option(Ty::Int)]);
+    assert_eq!(read_bytes.params, vec![Ty::Int]);
     assert_eq!(read_bytes.ret, Ty::result(Ty::Bytes));
     let write_bytes = socket.methods.get("write_bytes").unwrap();
-    assert_eq!(write_bytes.params, vec![Ty::Bytes, Ty::option(Ty::Int)]);
+    assert_eq!(write_bytes.params, vec![Ty::Bytes]);
     assert_eq!(write_bytes.ret, Ty::result(Ty::Int));
-    // read/write are optional-tail (the trailing `timeout_ms`); close is nil.
+    // The limit is the socket's, not an argument; close is nil.
+    let set_timeout = socket.methods.get("set_timeout").unwrap();
+    assert_eq!(set_timeout.params, vec![Ty::option(Ty::Int)]);
+    assert_eq!(set_timeout.ret, Ty::Nil);
     let read = socket.methods.get("read").unwrap();
-    assert_eq!(read.params, vec![Ty::Int, Ty::option(Ty::Int)]);
+    assert_eq!(read.params, vec![Ty::Int]);
     assert_eq!(read.ret, Ty::result(Ty::Str));
-    assert_eq!(read.min_params, 1);
     let write = socket.methods.get("write").unwrap();
-    assert_eq!(write.params, vec![Ty::Str, Ty::option(Ty::Int)]);
+    assert_eq!(write.params, vec![Ty::Str]);
     assert_eq!(write.ret, Ty::result(Ty::Int));
-    assert_eq!(write.min_params, 1);
     let close = socket.methods.get("close").unwrap();
     assert_eq!(close.params, Vec::<Ty>::new());
     assert_eq!(close.ret, Ty::Nil);
@@ -1445,15 +1450,15 @@ fn concurrency_harvested_method_sigs_shape() {
 /// `Ty::Unknown` receiver param.
 #[test]
 fn native_method_harvest_strips_self() {
-    // net.Socket.read(self, n: int, timeout_ms: int? = None) — self stripped ⇒ params == [int, int?].
+    // net.UdpSocket.recv_from(self, n: int, timeout_ms: int? = None) — self stripped ⇒ params == [int, int?].
     let net = native_module_sig_via_graph("net");
     let read = net
         .struct_defs
-        .get("Socket")
-        .expect("Socket")
+        .get("UdpSocket")
+        .expect("UdpSocket")
         .methods
-        .get("read")
-        .expect("Socket.read");
+        .get("recv_from")
+        .expect("UdpSocket.recv_from");
     assert_eq!(
         read.params,
         vec![Ty::Int, Ty::option(Ty::Int)],
@@ -2016,6 +2021,8 @@ fn builtin_iterable_rows() -> Vec<IterRow> {
             | RecvKind::Shared
             | RecvKind::RwShared
             | RecvKind::Atomic
+            | RecvKind::Socket
+            | RecvKind::File
             | RecvKind::Handle => panic!("an Iterable row names {kind:?}: give it a grid row"),
         };
         rows.push(r);

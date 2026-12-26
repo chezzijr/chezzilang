@@ -490,7 +490,7 @@ Rules:
   `missing required argument 'a'`, ...).
 - A native callee (a `native fn`, a native method, a native static method) binds like a user fn,
   by the parameter names of its decl in `std/*.chz`: `s.insert(v=3)`, `chr(n=65)`,
-  `Set.from_iter(xs=[1])`, `sock.read(10, timeout_ms=?5)`. An omitted default is filled from the decl,
+  `Set.from_iter(xs=[1])`, `listener.accept(timeout_ms=?5)`. An omitted default is filled from the decl,
   at the call site. `s.insert(x=3)` is `unknown named argument 'x' (its parameters are: v)`. A builtin
   with no decl (`Set[int](..)`, `Channel[T](..)`) and an `extern` take no named arguments:
   `'Set' takes no named arguments; pass its arguments positionally`. `print` takes `sep=` (default

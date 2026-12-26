@@ -382,8 +382,7 @@ impl Checker {
             | t @ Ty::Socket
             | t @ Ty::Udp
             | t @ Ty::Listener
-            | t @ Ty::Writer
-            | t @ Ty::Reader
+            | t @ Ty::File
             | t @ Ty::Child
             | t @ Ty::Ptr
             | t @ Ty::Protocol(..)
@@ -861,8 +860,7 @@ impl Checker {
             | other @ Ty::Socket
             | other @ Ty::Udp
             | other @ Ty::Listener
-            | other @ Ty::Writer
-            | other @ Ty::Reader
+            | other @ Ty::File
             | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
@@ -981,8 +979,7 @@ fn scalar_kind_of(ty: &Ty) -> Option<crate::fmtspec::ScalarKind> {
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
@@ -995,7 +992,7 @@ fn scalar_kind_of(ty: &Ty) -> Option<crate::fmtspec::ScalarKind> {
 
 /// TICKET-142 (W14-19): does a value of this CONCRETE type render through the runtime's text form
 /// (`render_str`) when a format spec is present? Measured for every native struct (`FileInfo`,
-/// `AtomicInt`, `Atomic`, `RwShared`, `Channel`, `Writer`, `ptr`): none renders as a
+/// `AtomicInt`, `Atomic`, `RwShared`, `Channel`, `File`, `ptr`): none renders as a
 /// scalar. An exhaustive `match` with no `_` arm, so a new `Ty` variant does not compile until it is
 /// classified — a type whose runtime value IS a scalar must return `false` here.
 fn renders_as_text(ty: &Ty) -> bool {
@@ -1019,8 +1016,7 @@ fn renders_as_text(ty: &Ty) -> bool {
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Ptr => true,
         Ty::Int

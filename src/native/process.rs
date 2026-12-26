@@ -48,7 +48,7 @@
 //! grandchild to close the drained pipes. `_spawn` is engine-intercepted: it allocates an
 //! `Obj::Child` handle over an `Arc`'d core and returns it from `Vm::process_spawn`.
 //! The `Child` methods are dispatched by `vm/child.rs`; pipe reads ride the `HostFd` wait (a pipe
-//! can wait without end), exactly like `Reader` on a FIFO.
+//! can wait without end), exactly like `File` on a FIFO.
 
 use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
 use std::io::{Read, Write};

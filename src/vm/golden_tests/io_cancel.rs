@@ -1,4 +1,4 @@
-//! Golden tests: cancellation points and defer, Writer/Reader, atomics, task-local module globals,
+//! Golden tests: cancellation points and defer, files, atomics, task-local module globals,
 //! module scope verdicts.
 //! Split out of `src/vm/golden_tests.rs`. `super::*` is the parent module.
 
@@ -317,7 +317,7 @@ fn a_cancel_wakeable_demoted_fiber_is_not_a_deadlock() {
     assert!(!out.contains("deadlock"), "no false deadlock: {out:?}");
 }
 
-// ===== R2 — std.io Writer / file-handle type (buffered + streaming file output) =====
+// ===== R2 — std.io File / file-handle type (buffered + streaming file output) =====
 
 /// R2 — `create(path)` opens a truncating write handle; `write` + `close` land the bytes; `read_file`
 /// reads them back.
@@ -417,19 +417,19 @@ fn buffered_file_dropped_without_close_loses_its_tail() {
     assert_eq!(got, "", "a dropped buffered writer's tail is lost");
 }
 
-/// R2 — `import Writer from std.io` (a pure TYPE with no runtime member value) and `import buffered
+/// R2 — `import File from std.io` (a pure TYPE with no runtime member value) and `import buffered
 /// from std.io` in a RUNNING program: no runtime fault (the `bind_import` skip).
 #[test]
 fn import_writer_type_and_buffered_runs() {
     let t = TmpDir::new();
-    let src = "import Writer, buffered, stdout from std.io\nfn tag(w: Writer) -> Writer {\n    return w\n}\nfn main() {\n    bw := tag(buffered(stdout()))\n    bw.write(\"ok\")?\n    bw.flush()?\n}\nmain()\n";
+    let src = "import File, buffered, stdout from std.io\nfn tag(w: File) -> File {\n    return w\n}\nfn main() {\n    bw := buffered(tag(stdout()))\n    bw.write(\"ok\")?\n    bw.flush()?\n}\nmain()\n";
     let entry = t.write("main.chz", src);
     let (out, _e, r, _c) = run_file(&entry);
     assert!(r.is_ok(), "run faulted (bind_import skip missing?): {r:?}");
     assert_eq!(out, "ok");
 }
 
-/// R2 — a shared `Writer` written by two spawned tasks: order is UNSPECIFIED (Fork A), so compare the
+/// R2 — a shared `File` written by two spawned tasks: order is UNSPECIFIED (Fork A), so compare the
 /// line MULTISET (`assert_same_lines`) against a literal, not exact-match.
 #[test]
 fn shared_writer_across_tasks_same_lines() {
@@ -460,26 +460,26 @@ fn create_into_missing_dir_clean_err() {
     assert_eq!(out, "ERR\n");
 }
 
-/// R2 — a full `Writer` program TYPE-CHECKS clean through `check_graph` (run_file skips the checker, so
-/// this is the guard that the `Ty::Writer` method arm + the harvested method-table seed actually
+/// R2 — a full `File` program TYPE-CHECKS clean through `check_graph` (run_file skips the checker, so
+/// this is the guard that the `Ty::File` method arm + the harvested method-table seed actually
 /// resolve `w.write(...)`/`w.close(...)` at check time — the CLI path).
 #[test]
 fn writer_program_type_checks_clean() {
     // `main` must return Result to use `?` (no `fn main` exception — see the try-in-nil-fn soundness fix).
-    let src = "import create, buffered, stdout, Writer from std.io\n\
-               fn tag(w: Writer) -> Writer {\n    return w\n}\n\
-               fn main() -> int! {\n    w := create(\"/tmp/x\")?\n    w.write(\"a\")?\n    w.write_bytes(bytes.from_iter([1]))?\n    w.flush()?\n    w.close()?\n    bw := tag(buffered(stdout(), 4096))\n    bw.write(\"b\")?\n    bw.flush()?\n    return ?0\n}\nmain()\n";
+    let src = "import create, buffered, stdout, File from std.io\n\
+               fn tag(w: File) -> File {\n    return w\n}\n\
+               fn main() -> int! {\n    w := create(\"/tmp/x\")?\n    w.write(\"a\")?\n    w.write_bytes(bytes.from_iter([1]))?\n    w.flush()?\n    w.close()?\n    bw := buffered(tag(stdout()), 4096)\n    bw.write(\"b\")?\n    bw.flush()?\n    return ?0\n}\nmain()\n";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
     let r = crate::checker::check_graph(&graph);
     assert!(
         r.is_ok(),
-        "a well-typed Writer program must check clean, got: {r:?}"
+        "a well-typed File program must check clean, got: {r:?}"
     );
 }
 
-// ===== R2b — std.io Reader / file-handle type (line/chunk streaming file INPUT) =====
+// ===== R2b — std.io File / file-handle type (line/chunk streaming file INPUT) =====
 
 /// R2b — `open(path)` opens a read-only handle; `read_line()` streams the file line-by-line
 /// (trailing newline stripped, `None` = EOF); `close()` releases the fd.
@@ -532,7 +532,7 @@ fn reader_read_line_strips_bare_cr() {
     assert_eq!(out, "[a]\n[b]\n");
 }
 
-/// R2b — `r.lines()` is a BODIED Chezzi method on the `native struct Reader` (mixing Rust-backed
+/// R2b — `r.lines()` is a BODIED Chezzi method on the `native struct File` (mixing Rust-backed
 /// `native fn` sigs with a pure-Chezzi generator method on one native handle). It streams the file
 /// line-by-line lazily (a generator over `read_line()`).
 #[test]
@@ -625,7 +625,7 @@ fn reader_open_missing_file_clean_err() {
     );
 }
 
-/// R2b — `import Reader from std.io` (a pure TYPE with no runtime member value) + send the handle
+/// R2b — `import File from std.io` (a pure TYPE with no runtime member value) + send the handle
 /// across a `spawn` boundary and read in the task: no runtime fault (the `bind_import` skip).
 #[test]
 fn import_reader_type_and_send_across_spawn() {
@@ -633,7 +633,7 @@ fn import_reader_type_and_send_across_spawn() {
     let f = t.0.join("in.txt");
     std::fs::write(&f, "hello\n").unwrap();
     let src = format!(
-        "import Reader, open from std.io\nfn first(r: Reader) -> str? {{\n    return r.read_line()\n}}\nfn main() {{\n    r := open(\"{f}\")?\n    parallel {{\n        spawn {{\n            match first(r) {{\n                ?ln: print(ln)\n                None: print(\"empty\")\n            }}\n        }}\n    }}\n}}\nmain()\n",
+        "import File, open from std.io\nfn first(r: File) -> str? {{\n    return r.read_line()\n}}\nfn main() {{\n    r := open(\"{f}\")?\n    parallel {{\n        spawn {{\n            match first(r) {{\n                ?ln: print(ln)\n                None: print(\"empty\")\n            }}\n        }}\n    }}\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -642,14 +642,14 @@ fn import_reader_type_and_send_across_spawn() {
     assert_eq!(out, "hello\n");
 }
 
-/// R2b — a full `Reader` program TYPE-CHECKS clean through `check_graph` (the CLI path; `run_file`
-/// skips the checker). Guards that `Ty::Reader`'s method arm + the harvested method-table seed resolve
+/// R2b — a full `File` program TYPE-CHECKS clean through `check_graph` (the CLI path; `run_file`
+/// skips the checker). Guards that `Ty::File`'s method arm + the harvested method-table seed resolve
 /// `r.read_line()`/`r.read_bytes(..)`/`r.close()` at check time.
 #[test]
 fn reader_program_type_checks_clean() {
     // `main` must return Result to use `?` (no `fn main` exception — see the try-in-nil-fn soundness fix).
-    let src = "import open, Reader from std.io\n\
-               fn tag(r: Reader) -> Reader {\n    return r\n}\n\
+    let src = "import open, File from std.io\n\
+               fn tag(r: File) -> File {\n    return r\n}\n\
                fn main() -> int! {\n    r := tag(open(\"/tmp/x\")?)\n    match r.read_line() {\n        ?ln: print(ln)\n        None: print(\"eof\")\n    }\n    b := r.read_bytes(8)?\n    print(\"{b.len()}\")\n    r.close()?\n    return ?0\n}\nmain()\n";
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);
@@ -657,7 +657,7 @@ fn reader_program_type_checks_clean() {
     let r = crate::checker::check_graph(&graph);
     assert!(
         r.is_ok(),
-        "a well-typed Reader program must check clean, got: {r:?}"
+        "a well-typed File program must check clean, got: {r:?}"
     );
 }
 

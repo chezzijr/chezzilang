@@ -1373,7 +1373,7 @@ fn user_struct_named_ref_is_legal() {
     );
 }
 
-// ----- D6c: optional `timeout_ms` on net socket read/accept/write -----
+// ----- D6c: `Socket.set_timeout`, and the optional `timeout_ms` of `accept` -----
 // NOTE: bare `Socket`/`Listener` now require `import std.net` (Hole B), so these moved off the
 // single-module `ok`/`rejects` helpers (which don't resolve native imports) onto the graph helpers
 // `entry_ok`/`check_entry` with an `import std.net` prefix + a trivial `main` tail (the `use_*` fn is
@@ -1381,16 +1381,16 @@ fn user_struct_named_ref_is_legal() {
 
 #[test]
 fn socket_read_with_timeout_type_checks() {
-    // `read(n)` and `read(n, timeout_ms)` both type-check (the trailing int is optional).
+    // `set_timeout` takes an `int?`: a limit or `None`.
     entry_ok(
-        "import Socket from std.net\nfn use_sock(s: Socket) -> str! {\n    a := s.read(64)?\n    b := s.read(64, ?100)?\n    return ?(a + b)\n}\nfn main() {\n    print(1)\n}\nmain()\n",
+        "import Socket from std.net\nfn use_sock(s: Socket) -> str! {\n    a := s.read(64)?\n    s.set_timeout(?100)\n    s.set_timeout(None)\n    b := s.read(64)?\n    return ?(a + b)\n}\nfn main() {\n    print(1)\n}\nmain()\n",
     );
 }
 
 #[test]
 fn socket_write_with_timeout_type_checks() {
     entry_ok(
-        "import Socket from std.net\nfn use_sock(s: Socket) -> int! {\n    a := s.write(\"x\")?\n    b := s.write(\"x\", ?100)?\n    return ?(a + b)\n}\nfn main() {\n    print(1)\n}\nmain()\n",
+        "import Socket from std.net\nfn use_sock(s: Socket) -> int! {\n    a := s.write(\"x\")?\n    s.set_timeout(?100)\n    b := s.write(\"x\")?\n    return ?(a + b)\n}\nfn main() {\n    print(1)\n}\nmain()\n",
     );
 }
 
@@ -1419,16 +1419,16 @@ fn check_entry_rejects_net(src: &str, needle: &str) {
 
 #[test]
 fn socket_read_with_non_int_timeout_rejected() {
-    // A non-int `timeout_ms` is a type error.
+    // A non-int limit is a type error.
     check_entry_rejects_net(
-        "import Socket from std.net\nfn use_sock(s: Socket) {\n    s.read(64, \"x\")\n}\nfn main() {\n    print(1)\n}\nmain()\n",
+        "import Socket from std.net\nfn use_sock(s: Socket) {\n    s.set_timeout(\"x\")\n}\nfn main() {\n    print(1)\n}\nmain()\n",
         "expected int",
     );
 }
 
 #[test]
 fn socket_read_with_too_few_args_rejected() {
-    // `read()` (zero args) is below the 1–2 arg range.
+    // `read()` (zero args) is below the 1 argument it takes.
     check_entry_rejects_net(
         "import Socket from std.net\nfn use_sock(s: Socket) {\n    s.read()\n}\nfn main() {\n    print(1)\n}\nmain()\n",
         "argument",
@@ -1437,9 +1437,9 @@ fn socket_read_with_too_few_args_rejected() {
 
 #[test]
 fn socket_read_with_too_many_args_rejected() {
-    // `read(n, t, extra)` exceeds the 1–2 arg range.
+    // `read(n, t)`: the limit is the socket's (`set_timeout`), not an argument.
     check_entry_rejects_net(
-        "import Socket from std.net\nfn use_sock(s: Socket) {\n    s.read(64, 100, 1)\n}\nfn main() {\n    print(1)\n}\nmain()\n",
+        "import Socket from std.net\nfn use_sock(s: Socket) {\n    s.read(64, ?100)\n}\nfn main() {\n    print(1)\n}\nmain()\n",
         "argument",
     );
 }

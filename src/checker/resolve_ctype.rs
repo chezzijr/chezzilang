@@ -29,8 +29,7 @@ fn builtin_ctype(b: BuiltinType) -> Option<CType> {
         | BuiltinType::Socket
         | BuiltinType::Udp
         | BuiltinType::Listener
-        | BuiltinType::Writer
-        | BuiltinType::Reader
+        | BuiltinType::File
         | BuiltinType::Child
         | BuiltinType::Never => None,
     }

@@ -161,8 +161,7 @@ impl Checker {
             | BuiltinType::Socket
             | BuiltinType::Udp
             | BuiltinType::Listener
-            | BuiltinType::Writer
-            | BuiltinType::Reader
+            | BuiltinType::File
             | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
@@ -225,8 +224,7 @@ impl Checker {
                     | Ty::Socket
                     | Ty::Udp
                     | Ty::Listener
-                    | Ty::Writer
-                    | Ty::Reader
+                    | Ty::File
                     | Ty::Child
                     | Ty::Ptr
                     | Ty::Width(_)
@@ -266,8 +264,7 @@ impl Checker {
                     | Ty::Socket
                     | Ty::Udp
                     | Ty::Listener
-                    | Ty::Writer
-                    | Ty::Reader
+                    | Ty::File
                     | Ty::Child
                     | Ty::Ptr
                     | Ty::Width(_)
@@ -321,8 +318,7 @@ impl Checker {
                 | Ty::Socket
                 | Ty::Udp
                 | Ty::Listener
-                | Ty::Writer
-                | Ty::Reader
+                | Ty::File
                 | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
@@ -529,8 +525,7 @@ impl Checker {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -648,6 +643,8 @@ impl Checker {
             Ty::RwShared(_) => Some("RwShared"),
             Ty::Atomic(_) => Some("Atomic"),
             Ty::AtomicInt => Some("AtomicInt"),
+            Ty::Socket => Some("Socket"),
+            Ty::File => Some("File"),
             Ty::Struct(k, _) => {
                 let info = self.struct_shape(k)?;
                 info.field_slots.is_none().then_some(k.as_str())
@@ -660,11 +657,8 @@ impl Checker {
             | Ty::Param(_)
             | Ty::Result(..)
             | Ty::Option(_)
-            | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -887,8 +881,7 @@ fn is_holey(t: &Ty) -> bool {
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
@@ -930,8 +923,7 @@ fn arg_matches(listed: &Ty, required: &Ty, join: impl Fn(&Ty, &Ty) -> bool) -> b
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
@@ -980,8 +972,7 @@ fn element_tys(ty: &Ty) -> Option<Vec<Ty>> {
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
@@ -1021,8 +1012,7 @@ fn own_type_args(ty: &Ty) -> Vec<Ty> {
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)

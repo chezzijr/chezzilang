@@ -46,22 +46,15 @@ fn socket_op_racing_close(op: str, timeout_ms: int) -> str! {
     parallel {
         spawn {
             ready.send(true)
-            if op == "read" and timeout_ms == 0 {
+            if timeout_ms != 0 { c.set_timeout(?timeout_ms) }
+            if op == "read" {
                 out.send(err_text(c.read(10)))
-            } elif op == "read" {
-                out.send(err_text(c.read(10, ?timeout_ms)))
-            } elif op == "read_bytes" and timeout_ms == 0 {
-                out.send(err_text(c.read_bytes(10)))
             } elif op == "read_bytes" {
-                out.send(err_text(c.read_bytes(10, ?timeout_ms)))
-            } elif op == "write" and timeout_ms == 0 {
-                out.send(err_text(c.write(big)))
+                out.send(err_text(c.read_bytes(10)))
             } elif op == "write" {
-                out.send(err_text(c.write(big, ?timeout_ms)))
-            } elif timeout_ms == 0 {
-                out.send(err_text(c.write_bytes(big.encode())))
+                out.send(err_text(c.write(big)))
             } else {
-                out.send(err_text(c.write_bytes(big.encode(), ?timeout_ms)))
+                out.send(err_text(c.write_bytes(big.encode())))
             }
         }
         spawn {

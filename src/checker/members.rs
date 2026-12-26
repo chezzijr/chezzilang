@@ -181,8 +181,7 @@ impl Checker {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_) => {

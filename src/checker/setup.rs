@@ -293,8 +293,7 @@ impl Checker {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -382,8 +381,7 @@ impl Checker {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -432,8 +430,7 @@ impl Checker {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -614,8 +611,7 @@ impl Checker {
                 | Ty::Socket
                 | Ty::Udp
                 | Ty::Listener
-                | Ty::Writer
-                | Ty::Reader
+                | Ty::File
                 | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
@@ -872,8 +868,7 @@ pub(super) fn c_vararg_ctype(ty: &Ty) -> Option<CType> {
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -939,8 +934,7 @@ fn builtin_ctor_head(ty: &Ty) -> Option<(Builtin, Vec<Ty>)> {
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
@@ -981,8 +975,7 @@ pub(super) fn alias_type_head(name: &str, spelled: String, body: Ty) -> Option<T
         | other @ Ty::Socket
         | other @ Ty::Udp
         | other @ Ty::Listener
-        | other @ Ty::Writer
-        | other @ Ty::Reader
+        | other @ Ty::File
         | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)
@@ -1058,8 +1051,7 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
             | other @ Ty::Socket
             | other @ Ty::Udp
             | other @ Ty::Listener
-            | other @ Ty::Writer
-            | other @ Ty::Reader
+            | other @ Ty::File
             | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
@@ -1095,8 +1087,7 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)

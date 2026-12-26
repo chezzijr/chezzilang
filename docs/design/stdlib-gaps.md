@@ -39,6 +39,15 @@ consistently at result boundaries.
    listed by `str`/`bytes`/`bytearray` at `std/prelude.chz:188,270,285`). `str` encodes UTF-8;
    `bytes`/`bytearray` pass or copy. This avoids per-type overloads and the "write a `str` only" shape.
 
+7. **A type that moves bytes lists `io.Reader`, `io.Writer` or both**, and gives each its one method:
+   `read_bytes(n) -> bytes!` (`b""` is the end) and `write_bytes(data) -> int!` (all of it, or an error).
+   It gets `copy_to`, `lines`, `read_all`, `read_text` and `limit` from `Reader`. A limit on the wait is
+   the type's own setting (`Socket.set_timeout`), never an extra argument of the two methods. A function
+   that takes or gives a stream takes or gives the protocol. The std types today: `io.File`, `io.Stdin`,
+   `io.BufReader`, `io.BufWriter`, `io.Buffer`, `net.Socket`, `process.ChildReader`,
+   `process.ChildWriter`; `std.log` writes to any `io.Writer`. Not on it yet: the bodies of
+   `std.request`, `std.compression`, `std.crypto` hashes, `std.csv`.
+
 ### 1.2 Ancestor evidence
 
 - Python `requests`: `Response.content` is `bytes` (raw) and `Response.text` is the decoded view.
@@ -54,8 +63,6 @@ The `str`-first result shape is the divergence, not the bytes shape.
 | seam | today | target | files | priority |
 |---|---|---|---|---|
 | HTTP request body | `post(url, body: str)`, `put`, `patch`, `request(..., body: str, ...)` | `body: BytesLike` (rule 6); a `content_type` default (`text/plain` for `str`, `application/octet-stream` for `bytes`) | `std/request.chz:29-34`, `src/native/request.rs` | P2 |
-| subprocess stdin | absent | `run(..., stdin: bytes?)` or a `Cmd` builder | `std/process.chz` | P2 |
-| `io.stdin` | `read_line`/`read_all`/`read_char` are text-only; no `read_bytes` | add `read_bytes(n) -> bytes!` (the socket/reader twin) | `std/io.chz`, `src/native/io.rs` | P2 |
 | encoding bytes twins | `base64_encode_bytes`/`base64_decode_bytes` are std-alphabet only | add URL-safe bytes twins; keep text twins | `std/encoding.chz` | P3 |
 | crypto bytes twins | `md5` has no `_bytes` twin; `sha*_bytes` exist and `hmac_sha256` already takes `bytes` | add `md5_bytes` | `std/crypto.chz` | P3 |
 
@@ -194,7 +201,7 @@ platform surface and the modules that wrap an external format or crate.
 Chezzi cannot be a server or a serious CLI tool without these. They are typed wrappers, not a raw
 `syscall(number, ...)` module: a syscall number is platform-specific and unsafe, and `std.ffi`
 already covers the exotic case. The P1 unit shipped on 2026-12-12 (§5): `std.fs` mutations and
-symlinks, `Reader.seek`/`tell`, the full `FileInfo`, `std.process` controls + the `Child` handle, and
+symlinks, `File.seek`/`tell`, the full `FileInfo`, `std.process` controls + the `Child` handle, and
 the `std.os` queries. The remaining rows are the next P1 work.
 
 | area | missing | ancestor | cost |
@@ -212,7 +219,6 @@ Correctness notes after S1-S3:
 - `os.setenv` writes the in-process map, never the real environment of the process. A child inherits
   the real environment with the program's changes on top; `env` replaces all of it, `extra_env` adds
   (2026-12-24).
-- `io.stdin` still has no `read_bytes`; a binary stdin consumer must go through a file. (P2.)
 - `FileInfo` now carries `atime`/`ctime`/`uid`/`gid`/`ino`/`dev`/`nlink` (S1).
 
 ### 4.2 P2 — next
@@ -247,14 +253,14 @@ on 2026-12-12 with the reference chapters and tests in the same commit.
 
 | workstream | contents | size | why first |
 |---|---|---|---|
-| S1 | `std.fs` system core: `remove_dir_all`, `symlink`/`readlink`/`link`, `tempfile`/`tempdir`, `Reader.seek`/`tell`, `truncate`, `utime`, and the missing `FileInfo` fields | medium | stateless natives, no new engine concept; unblocks file tools |
+| S1 | `std.fs` system core: `remove_dir_all`, `symlink`/`readlink`/`link`, `tempfile`/`tempdir`, `File.seek`/`tell`, `truncate`, `utime`, and the missing `FileInfo` fields | medium | stateless natives, no new engine concept; unblocks file tools |
 | S2 | `std.process` full control: `stdin`, `env`, `cwd`, `timeout_ms`, `kill`, and a `Child` handle with streaming pipes | large | the tool-runner case; one handle |
 | S3 | `std.os` queries: `cpu_count`, `which`, `getppid`, `uid`/`gid`, `setenv`/`unsetenv` (real or documented) | small | unblocks CLI tools; no VM change |
 
 **S1/S2/S3 shipped 2026-12-12.** Two surface renames the language forced: `spawn` and `wait` are
 keywords, so the handle constructor and reap are `spawn_child` / `wait_child`. The optional controls
 are sentinel defaults (`b""`/`{}`/`""`/`0` = unset), because a `T?` argument must be spelled `?x`.
-A `Child` pipe read rides the `HostFd` wait (demote), the `Reader`-on-a-FIFO path, not a new park
+A `Child` pipe read rides the `HostFd` wait (demote), the `File`-on-a-FIFO path, not a new park
 row.
 
 After S1-S3: `std.net` breadth (UDP, Unix sockets, DNS, socket options) shipped 2026-12-12 (P2

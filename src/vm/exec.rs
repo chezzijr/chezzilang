@@ -70,7 +70,7 @@ impl Vm {
     }
 
     /// The byte-level stdout sink [`Vm::emit_out`] delegates to — same contract, no UTF-8 hop.
-    /// `Writer.write_bytes` on an `io.stdout()` backing lands here so `b"\xff\xfe"` reaches the real
+    /// `File.write_bytes` on an `io.stdout()` backing lands here so `b"\xff\xfe"` reaches the real
     /// handle unchanged (W6-9: it used to be decoded with `from_utf8_lossy` and emit two U+FFFD).
     /// The buffered sink is a `Vec<u8>` for the same reason; it decodes ONCE, at the Rust capture
     /// boundary ([`Vm::take_out`] and the `run_*` helpers) — never where a comparison is made (a
@@ -300,7 +300,7 @@ impl Vm {
             guard_ticket: None,
             held_gens: Vec::new(),
             poll_timed_out: false,
-            poll_deadline: None,
+            poll_limit: None,
             poll_partial: None,
             poll_written: None,
             native_reentry: 0,
@@ -409,9 +409,9 @@ impl Vm {
             std::mem::swap(&mut self.poll_timed_out, ctx.poll_timed_out.get_mut());
             // B1 — the in-flight `read`'s latched deadline belongs to the parked fiber's op (which
             // re-executes on wake), so it swaps with the fiber exactly like `poll_timed_out`.
-            std::mem::swap(&mut self.poll_deadline, &mut ctx.poll_deadline);
+            std::mem::swap(&mut self.poll_limit, &mut ctx.poll_limit);
             // N3(a) — the taken-partial flag is set BEFORE the park and consulted at the re-entry, so
-            // it must travel with the fiber exactly like `poll_deadline`.
+            // it must travel with the fiber exactly like `poll_limit`.
             std::mem::swap(&mut self.poll_partial, &mut ctx.poll_partial);
             std::mem::swap(&mut self.poll_written, &mut ctx.poll_written);
         }
@@ -1198,8 +1198,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }

@@ -2625,7 +2625,7 @@ main()
 }
 
 /// P2 — a poll-once `recv_from(n, ?0)` on an empty datagram socket never parks and reports
-/// `!\"timeout\"` (the same contract as `Socket.read(n, 0)`).
+/// `!\"timeout\"` (the same contract as a `Socket` with `set_timeout(?0)`).
 #[test]
 fn p2_udp_recv_from_poll_once_times_out() {
     let src = "\

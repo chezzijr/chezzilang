@@ -357,16 +357,16 @@ main()
             "allocer done\nfirst done\nsecond done\n",
         ),
         // M1.8 — a fiber reads a line from a FIFO whose writer is silent for 2 s, so the read
-        // holds the Reader's lock while it waits detached. A sibling prints the Reader; another
+        // holds the File's lock while it waits detached. A sibling prints the File; another
         // allocates until the print lands. A print that waits for the lock attached holds each
         // stop for about 1.7 s. With 2 workers the allocer gets no runner while both others
         // wait, so only the default thread count measures the stall.
         "print_busy_reader" => (
             "import std.io as io\nimport std.time\n",
-            "fn reader(r: io.Reader, out: Channel[str]) {
+            "fn reader(r: io.File, out: Channel[str]) {
     out.send(\"{r.read_line()}\")
 }
-fn printer(r: io.Reader, out: Channel[str]) {
+fn printer(r: io.File, out: Channel[str]) {
     time.sleep_ms(300)
     out.send(\"{r}\")
 }
@@ -392,7 +392,7 @@ fn main() {
 }
 main()
 ",
-            "allocer done\nReader(open)\nhi\n",
+            "allocer done\nFile(open)\nhi\n",
         ),
         other => panic!("unknown mode {other}"),
     };

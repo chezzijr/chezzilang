@@ -5,7 +5,7 @@ use super::*;
 
 // ===== entry points =====
 
-/// W6-9 — the CAPTURE boundary. The buffered sink is BYTES (so `Writer.write_bytes` reaches an
+/// W6-9 — the CAPTURE boundary. The buffered sink is BYTES (so `File.write_bytes` reaches an
 /// `io.stdout()` backing unchanged), but every test helper and embedder API hands stdout back as a
 /// `String`. Decode lossily here — the ONLY place a `U+FFFD` can now appear. `chezzi run` STREAMS
 /// (the path a program's bytes actually reach an fd) and never passes through this.
@@ -344,7 +344,7 @@ pub type RunOutput = (String, String, Result<(), RunError>, Option<i32>);
 /// [`RunOutput`] with the sink's RAW BYTES — what the program actually emitted, before the lossy
 /// [`captured`] decode: `from_utf8_lossy` is not injective (`ff` and `fe` both become one U+FFFD), so
 /// diffing decoded captures would blind any byte-level comparator to a genuinely divergent run — and
-/// `Writer.write_bytes` (W6-9) is exactly what makes a non-UTF-8 capture reachable. Callers that need
+/// `File.write_bytes` (W6-9) is exactly what makes a non-UTF-8 capture reachable. Callers that need
 /// a byte-exact comparison (the CPython differential, `src/difftest/`) take this one; everything else
 /// keeps the `String` shape.
 pub type RunOutputRaw = (Vec<u8>, Vec<u8>, Result<(), RunError>, Option<i32>);

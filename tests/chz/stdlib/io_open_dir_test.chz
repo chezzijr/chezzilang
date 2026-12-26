@@ -1,6 +1,6 @@
 # tests/chz/stdlib/io_open_dir_test.chz — W6-18: `io.open(<dir>)` fails AT THE CALL.
 #
-# `File::open` succeeds on a directory, so `io.open` used to hand back an `?Reader` whose every
+# `File::open` succeeds on a directory, so `io.open` used to hand back an `?File` whose every
 # read failed — and `read_line`'s message advised `read_bytes`, which fails too. `io.read_file(dir)`
 # already an error'd at the call; `io.open` now matches it (and Python's `IsADirectoryError`).
 # Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).

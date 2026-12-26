@@ -566,7 +566,7 @@ fn native_cells() -> Vec<Cell> {
     let counter = "struct Counter {\n    n: int\n    fn insert(self, amount: int = 1) -> int {\n        return self.n + amount\n    }\n}\n";
     let sock = |call: &str| {
         format!(
-            "import std.net\nfn f(sk: net.Socket) -> str {{\n    r := {call}\n    return \"{{r}}\"\n}}\nprint(\"ok\")\n"
+            "import std.net\nfn f(sk: net.UdpSocket) -> str {{\n    r := {call}\n    return \"{{r}}\"\n}}\nprint(\"ok\")\n"
         )
     };
     let req = |call: &str| {
@@ -596,10 +596,14 @@ fn native_cells() -> Vec<Cell> {
             &format!("{counter}s := Set.from_iter([1, 2])\ns.insert(x=3)\nprint(s.len())\n"),
             Expect::Rejects("unknown named argument 'x' (its parameters are: v)"),
         ),
-        cell("native_method/pos", &sock("sk.read(10, ?5)"), prints("ok")),
+        cell(
+            "native_method/pos",
+            &sock("sk.recv_from(10, ?5)"),
+            prints("ok"),
+        ),
         cell(
             "native_method/kw",
-            &sock("sk.read(10, timeout_ms=?5)"),
+            &sock("sk.recv_from(10, timeout_ms=?5)"),
             prints("ok"),
         ),
         cell(

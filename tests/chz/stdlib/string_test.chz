@@ -62,7 +62,7 @@ test fn trim_strips_c0_information_separators() {
 }
 
 # `split_lines` on a CRLF string must not leave a trailing CR on each line, matching Python's
-# `str.splitlines()` and this stdlib's own `io.Reader.lines()`.
+# `str.splitlines()` and this stdlib's own `io.File.lines()`.
 test fn split_lines_strips_crlf() {
     xs := "a\r\nb\r\n".split_lines()
     assert xs.len() == 2, "len={xs.len()}"

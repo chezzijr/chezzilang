@@ -173,6 +173,12 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.net", "Listener", "_local_addr_bytes"),
         ("std.net", "UdpSocket", "_local_addr_bytes"),
         ("std.process", "Child", "_signal"),
+        ("std.process", "Child", "_write_stdin"),
+        ("std.process", "Child", "_close_stdin"),
+        ("std.process", "Child", "_read_stdout"),
+        ("std.process", "Child", "_read_stderr"),
+        ("std.io", "BufReader", "_take_line"),
+        ("std.io", "BufWriter", "_fail"),
     ]
     .iter()
     .map(|(m, o, n)| (m.to_string(), o.to_string(), n.to_string()))
@@ -211,6 +217,20 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.concurrency.sync", "Ticker", "_ticks"),
         ("std.concurrency.sync", "Ticker", "_stop"),
         ("std.codec", "Decoder", "_prefix"),
+        ("std.io", "BufReader", "_src"),
+        ("std.io", "BufReader", "_buf"),
+        ("std.io", "BufReader", "_pos"),
+        ("std.io", "BufReader", "_head"),
+        ("std.io", "BufWriter", "_dst"),
+        ("std.io", "BufWriter", "_size"),
+        ("std.io", "BufWriter", "_buf"),
+        ("std.io", "BufWriter", "_err"),
+        ("std.io", "Buffer", "_data"),
+        ("std.io", "Buffer", "_pos"),
+        ("std.log", "Logger", "_lock"),
+        ("std.process", "ChildReader", "_child"),
+        ("std.process", "ChildReader", "_err"),
+        ("std.process", "ChildWriter", "_child"),
     ]
     .iter()
     .map(|(m, o, n)| (m.to_string(), o.to_string(), n.to_string()))
@@ -223,7 +243,23 @@ fn std_internal_names_are_hidden_from_user_modules() {
     let bcast = "import Broadcast from std.concurrency.broadcast\nb := Broadcast[int].new(2)\nrx := b.subscribe()\n";
     let codec =
         "import json_decoder from std.codec\nimport std.json\nd := json_decoder(json.Json.Null)\n";
+    let io = "import std.io\nb := io.Buffer()\nr := io.BufReader(b)\nw := io.buffered(b)\n";
+    let child = "import std.process\nc := process.spawn_child(\"true\") ?? panic(\"spawn\")\n";
     for (setup, recv, _ty, name) in [
+        ("import std.log\nlg := log.new()\n", "lg", "Logger", "_lock"),
+        (child, "c.stdout()", "ChildReader", "_child"),
+        (child, "c.stdout()", "ChildReader", "_err"),
+        (child, "c.stdin()", "ChildWriter", "_child"),
+        (io, "r", "BufReader", "_src"),
+        (io, "r", "BufReader", "_buf"),
+        (io, "r", "BufReader", "_pos"),
+        (io, "r", "BufReader", "_head"),
+        (io, "w", "BufWriter", "_dst"),
+        (io, "w", "BufWriter", "_size"),
+        (io, "w", "BufWriter", "_buf"),
+        (io, "w", "BufWriter", "_err"),
+        (io, "b", "Buffer", "_data"),
+        (io, "b", "Buffer", "_pos"),
         (codec, "d", "Decoder", "_prefix"),
         (task, "t", "Task[int]", "_ch"),
         (task, "t", "Task[int]", "_out"),
@@ -293,10 +329,29 @@ fn std_internal_names_are_hidden_from_user_modules() {
         "'_rank' is private to module 'std.log'",
     );
     entry_ok("import std.log\nprint(log.Level.Info < log.Level.Warn)\n");
-    entry_rejects(
-        "import std.process\nmatch process.spawn_child(\"true\") {\n    ?c { _ := c._signal(\"INT\") }\n    !_ {}\n}\n",
-        "type Child has no method '_signal'",
-    );
+    for (call, name) in [
+        ("r._take_line(0)", "_take_line"),
+        ("w._fail(\"x\")", "_fail"),
+    ] {
+        entry_rejects(
+            &format!("{io}_ := {call}\n"),
+            &format!("'{name}' is private to module 'std.io'"),
+        );
+    }
+    for (call, name) in [
+        ("_signal(\"INT\")", "_signal"),
+        ("_write_stdin(b\"\")", "_write_stdin"),
+        ("_close_stdin()", "_close_stdin"),
+        ("_read_stdout(1)", "_read_stdout"),
+        ("_read_stderr(1)", "_read_stderr"),
+    ] {
+        entry_rejects(
+            &format!(
+                "import std.process\nmatch process.spawn_child(\"true\") {{\n    ?c {{ _ := c.{call} }}\n    !_ {{}}\n}}\n"
+            ),
+            &format!("type Child has no method '{name}'"),
+        );
+    }
     // TICKET-288: a `Receiver`'s `_` methods are hidden as `Token._mark` is; `recv` stays public.
     for (call, name) in [("rx._accept(1)", "_accept"), ("rx._step(true)", "_step")] {
         entry_rejects(

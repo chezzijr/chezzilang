@@ -1,11 +1,9 @@
 # examples/socket_timeout.chz — per-socket read/accept timeouts on the --parallel netpoller (D6c).
 #
 # std.net sockets are non-blocking and park a fiber on fd-readiness. By default a read/accept parks
-# FOREVER; passing an optional trailing `timeout_ms` bounds the wait — on expiry the op returns the
-# existing an error variant with message "timeout" (the return type is unchanged):
+# FOREVER; a limit bounds the wait — on expiry the op returns `!"timeout"`:
 #
-#   conn.read(n, timeout_ms)     -> str!     # !"timeout" if no data within timeout_ms
-#   sock.write(s, timeout_ms)    -> int!     # ?len once every byte is sent; !"timeout" if not done within timeout_ms
+#   sock.set_timeout(ms)         # each later read and write of `sock` waits at most ms (`None`: forever)
 #   server.accept(timeout_ms)    -> Socket!  # !"timeout" if no connection within timeout_ms
 #
 # The timeout bounds the wait whether the op parks a fiber (a `spawn`/`parallel` fiber) or blocks its
@@ -25,7 +23,7 @@ fn accept_demo(listener: net.Listener) {
     listener.close()
 }
 
-# Demo 2: the server accepts but never writes; the client's read(n, timeout_ms) times out.
+# Demo 2: the server accepts but never writes; the client's read, limited by set_timeout, times out.
 fn read_server(listener: net.Listener) -> int! {
     conn := listener.accept()?
     time.sleep_ms(400)   # outlast the client's read deadline, then hang up
@@ -36,7 +34,8 @@ fn read_server(listener: net.Listener) -> int! {
 
 fn read_client(addr: str) -> int! {
     sock := net.connect(addr)?
-    match sock.read(64, ?100) {
+    sock.set_timeout(?100)
+    match sock.read(64) {
         ?s: print("read: unexpectedly got " + s)
         !e: print("read: " + e.error())
     }

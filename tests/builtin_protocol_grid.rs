@@ -30,6 +30,7 @@ const PROTOCOLS: &[(&str, &str)] = &[
     ("Neg", "std.ops"),
     ("Num", "std.ops"),
     ("PathLike", "std.path"),
+    ("Reader", "std.io"),
     ("Shl", "std.ops"),
     ("Shr", "std.ops"),
     ("Sized", "std.collections"),
@@ -39,6 +40,7 @@ const PROTOCOLS: &[(&str, &str)] = &[
     ("Sub", "std.ops"),
     ("TryFrom", "std.convert"),
     ("TryInto", "std.convert"),
+    ("Writer", "std.io"),
 ];
 
 /// The accepted protocols of each `RecvKind::ALL` row, in `RecvKind` declaration order.
@@ -261,6 +263,28 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("shared", &["Any", "Eq", "Stringable", "StructuralEq"]),
     ("rwshared", &["Any", "Eq", "Stringable", "StructuralEq"]),
     ("atomic", &["Any", "Eq", "Stringable", "StructuralEq"]),
+    (
+        "socket",
+        &[
+            "Any",
+            "Eq",
+            "Reader",
+            "Stringable",
+            "StructuralEq",
+            "Writer",
+        ],
+    ),
+    (
+        "file",
+        &[
+            "Any",
+            "Eq",
+            "Reader",
+            "Stringable",
+            "StructuralEq",
+            "Writer",
+        ],
+    ),
     ("handle", &["Any", "Eq", "Stringable", "StructuralEq"]),
 ];
 
@@ -390,9 +414,19 @@ fn sample(kind: RecvKind) -> Sample {
             value: "Atomic(1)",
             ..plain
         },
-        RecvKind::Handle => Sample {
+        RecvKind::Socket => Sample {
+            prelude: "import std.net\nfn sock() -> net.Socket {\n    l := net.listen(\"127.0.0.1:0\").unwrap()\n    return net.connect(l.addr().unwrap()).unwrap()\n}\n",
+            value: "sock()",
+            ..plain
+        },
+        RecvKind::File => Sample {
             prelude: "import std.io\n",
             value: "io.stdout()",
+            ..plain
+        },
+        RecvKind::Handle => Sample {
+            prelude: "import std.ffi\n",
+            value: "ffi.null()",
             ..plain
         },
     }

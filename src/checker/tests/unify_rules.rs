@@ -287,8 +287,7 @@ fn builtin_type_of_round_trip_grid() {
             | BuiltinType::Socket
             | BuiltinType::Udp
             | BuiltinType::Listener
-            | BuiltinType::Writer
-            | BuiltinType::Reader
+            | BuiltinType::File
             | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::Shared
@@ -528,8 +527,7 @@ enum F {
             | BuiltinType::Socket
             | BuiltinType::Udp
             | BuiltinType::Listener
-            | BuiltinType::Writer
-            | BuiltinType::Reader
+            | BuiltinType::File
             | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::AtomicInt => format!("fn f(x: {n}) {{}}\n"),

@@ -3,15 +3,16 @@
 # Import-gated: `Socket`, `Listener`, `UdpSocket` and the functions below are in scope after
 # `import std.net` (or an `import … from std.net`).
 #
-# A `Socket` is a TCP or Unix-domain stream. `read(n, timeout_ms)` returns up to `n` bytes decoded
-# as UTF-8 and must produce whole characters: invalid UTF-8 returns an error and leaves the
+# A `Socket` is a TCP or Unix-domain stream. `read(n)` returns up to `n` bytes decoded as
+# UTF-8 and must produce whole characters: invalid UTF-8 returns an error and leaves the
 # undecodable bytes pending for `read_bytes`, which never decodes. `read_bytes(n)` returns at most
 # `n` raw bytes and `?b""` at EOF. `write(text)` encodes as UTF-8 and `write_bytes(data)` writes
 # bytes unchanged; both return the byte count.
 #
-# `read`/`write`/`read_bytes`/`write_bytes`/`accept`/`recv_from` take an optional `timeout_ms`
-# (default `None`): `None` waits, `0` (or a negative value) polls once, and `n > 0` waits at most
-# `n` milliseconds before returning a timeout error.
+# A `Socket` is an `io.Reader` and an `io.Writer`, so `sock.copy_to(dst)` and `sock.lines()` work.
+# `set_timeout(ms)` limits each later read and write of the socket; `accept` and `recv_from` take
+# `timeout_ms` (default `None`). `None` waits, `?0` (or a negative value) polls once, and `?n` waits
+# at most `n` milliseconds before returning a timeout error.
 #
 # `local_addr`/`peer_addr` return the raw address as a `path.Path` (`host:port` for TCP, the
 # socket path for Unix). `listen` takes `reuseaddr` because `SO_REUSEADDR` must be set before
@@ -42,8 +43,8 @@
 # `!"invalid utf-8 at eof: …"`. An invalid-utf-8 an error is NON-DESTRUCTIVE and STICKY: the valid text
 # before the bad byte is delivered first, the undecodable bytes stay carried, and every later read re-errs
 # the same way — so a caller cannot silently shred the stream; it must `close()`. A read blocks until it
-# has a whole character (Go `ReadRune` / Python text-mode); `timeout_ms` bounds the whole call, and a
-# poll-once `read(n, 0)` that took a partial codepoint says `!"incomplete utf-8: …"`, not
+# has a whole character (Go `ReadRune` / Python text-mode); the limit bounds the whole call, and a
+# poll-once read that took a partial codepoint says `!"incomplete utf-8: …"`, not
 # `!"timeout"` (= nothing arrived). `read(0)` is a no-op `?""` (it never touches the socket and
 # keeps any carried tail) but still errs on a CLOSED socket.
 #
@@ -55,9 +56,8 @@
 # switch to `read_bytes` and recover the exact bytes instead of having to `close()`. `write_bytes`
 # takes a `bytes`; convert a `bytearray` buffer with `bytes.from_iter(ba)`.
 #
-# `read`/`write`/`read_bytes`/`write_bytes`/`accept` take an optional `timeout_ms: int? = None`
-# (Python's `settimeout(None)`, Rust's `set_read_timeout(None)`): `None` waits, `0` polls once, `n > 0`
-# waits at most n ms and then gives `!"timeout"`; a negative value polls once, as `0`.
+# `set_timeout(ms: int?)` is Python's `settimeout`, Rust's `set_read_timeout`: a call reads the limit
+# once, when it starts, so a change does not touch a call that already waits.
 #
 # P2 (net breadth) — a `Socket` may be a TCP stream or a Unix-domain stream; the fd is an fd, so
 # `read`/`write`/`close` are the same. `local_addr`/`peer_addr` hand back the raw address as
@@ -65,18 +65,22 @@
 # fd (`!e` after `close`); `reuseaddr` is the one option that must be set BEFORE `bind`, hence the
 # `listen` parameter.
 
+import std.io
 import std.path
 
 # A TCP or Unix-domain stream socket.
-native struct Socket(Eq, Stringable) {
+native struct Socket(Eq, Stringable, io.Reader, io.Writer) {
     # up to `n` bytes decoded as UTF-8 (`!e` on binary data, EOF, or a timeout)
-    native fn read(self, n: int, timeout_ms: int? = None) -> str!
+    native fn read(self, n: int) -> str!
     # write `data` as UTF-8, returning the byte count (`!e` on a socket error or timeout)
-    native fn write(self, data: str, timeout_ms: int? = None) -> int!
+    native fn write(self, data: str) -> int!
     # up to `n` bytes, undecoded, draining any carried tail first (`!e` on a socket error or timeout)
-    native fn read_bytes(self, n: int, timeout_ms: int? = None) -> bytes!
+    native fn read_bytes(self, n: int) -> bytes!
     # write `data` byte-for-byte, returning the count (`!e` on a socket error or timeout)
-    native fn write_bytes(self, data: bytes, timeout_ms: int? = None) -> int!
+    native fn write_bytes(self, data: bytes) -> int!
+    # Limit each later read and write: `None` waits (the start value), `?0` polls once, `?n` waits at
+    # most n ms. A call that already waits keeps its own limit. A negative value polls once.
+    native fn set_timeout(self, ms: int?)
     # `()`, never `T!E` — a flush error on close is swallowed (matches CPython's `socket.close()`;
     # Go's `Close() error` reports it, a divergence).
     native fn close(self)

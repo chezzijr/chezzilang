@@ -572,6 +572,16 @@ fn grid_samples(k: super::proto::RecvKind) -> Vec<GridSample> {
             lit: "Atomic(1)",
             ..GRID_BARE
         }],
+        RecvKind::Socket => vec![GridSample {
+            prelude: "import std.net\nfn sock() -> net.Socket {\n    l := net.listen(\"127.0.0.1:0\").unwrap()\n    return net.connect(l.addr().unwrap()).unwrap()\n}\n",
+            lit: "sock()",
+            ..GRID_BARE
+        }],
+        RecvKind::File => vec![GridSample {
+            prelude: "import std.io\n",
+            lit: "io.stdout()",
+            ..GRID_BARE
+        }],
         RecvKind::Handle => vec![
             GridSample {
                 prelude: "import Executor from std.concurrency.executor\n",

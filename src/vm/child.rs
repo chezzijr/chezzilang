@@ -1,5 +1,5 @@
 // vm::child — S2 `std.process.Child`: the engine-intercepted `_spawn` and the handle dispatch.
-// `super::*` == the `vm` module. Mirrors vm::fileio's Reader: the handle is an `Arc`'d core outside
+// `super::*` == the `vm` module. Mirrors vm::fileio's File: the handle is an `Arc`'d core outside
 // the heap, and every pipe syscall waits through the `HostFd` row (a pipe can wait without end),
 // so a slow child never pins a core worker. `spawn` itself rides the `Offload` row (a fork/exec is
 // a blocking syscall), like `net.connect`'s name lookup.
@@ -11,21 +11,26 @@ use std::io::{Read, Write};
 use std::process::Stdio;
 use std::sync::Mutex;
 
-/// The most bytes one `read_stdout`/`read_stderr` call allocates and returns. `n` licenses "up to
+/// The most bytes one read of a child's stream, or of a file that can wait, allocates and returns. `n` licenses "up to
 /// n", so a bigger request is answered with this many rather than a hostile allocation.
-const MAX_CHILD_READ: usize = 64 * 1024 * 1024;
+pub(super) const MAX_ONE_READ: usize = 64 * 1024 * 1024;
 
 /// One read of up to `take` bytes from `pipe` under ITS OWN lock (empty at EOF). Generic over the two
 /// `ChildStd*` types so stdout and stderr share the loop; holding the pipe's lock, never a sibling
-/// pipe's, is what lets a blocked read coexist with a `write_stdin`/`kill` from another task.
+/// pipe's, is what lets a blocked read coexist with a stdin write or a `kill` from another task.
 fn read_once<T: Read>(pipe: &Mutex<Option<T>>, take: usize) -> std::io::Result<Vec<u8>> {
     let mut guard = pipe.lock().unwrap_or_else(|e| e.into_inner());
     let Some(p) = guard.as_mut() else {
         return Ok(Vec::new());
     };
+    read_some(p, take)
+}
+
+/// One `read` of up to `take` bytes from `r`: what is there, empty at the end.
+pub(super) fn read_some(r: &mut impl Read, take: usize) -> std::io::Result<Vec<u8>> {
     let mut buf = vec![0u8; take];
     loop {
-        match p.read(&mut buf) {
+        match r.read(&mut buf) {
             Ok(got) => {
                 buf.truncate(got);
                 return Ok(buf);
@@ -110,7 +115,7 @@ impl Vm {
     }
 
     /// Clone out the shared [`ChildCore`] behind a `Child` handle (refcount bump), mirroring
-    /// [`Vm::reader_core`]. Held only for the calling method, so locking the core does not borrow
+    /// [`Vm::file_core`]. Held only for the calling method, so locking the core does not borrow
     /// the heap.
     pub(super) fn child_core(&self, h: GcRef) -> Arc<ChildCore> {
         match self.heap.get(h) {
@@ -143,8 +148,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Generator(_) => unreachable!("child_core on non-child"),
         }
     }
@@ -165,9 +169,9 @@ impl Vm {
                 let core = self.child_core(h);
                 Ok(Value::int(core.pid))
             }
-            ChildMethod::WriteStdin => {
-                self.arity_err("write_stdin", args, 1, span)?;
-                let data = self.child_bytes_arg(args, 0, "write_stdin", span)?;
+            ChildMethod::StdWriteStdin => {
+                self.arity_err(which.name(), args, 1, span)?;
+                let data = self.child_bytes_arg(args, 0, which.name(), span)?;
                 let len = data.len() as i64;
                 let core = self.child_core(h);
                 let outcome = self.wait_once(
@@ -178,7 +182,7 @@ impl Vm {
                     move |_| {
                         let mut stdin = core.stdin.lock().unwrap_or_else(|e| e.into_inner());
                         let Some(pipe) = stdin.as_mut() else {
-                            return Err("write_stdin on a closed child stdin".to_string());
+                            return Err("write on a closed pipe".to_string());
                         };
                         pipe.write_all(&data)
                             .and_then(|_| pipe.flush())
@@ -187,11 +191,11 @@ impl Vm {
                 )?;
                 match outcome {
                     Ok(()) => Ok(self.sock_ok(Value::int(len))),
-                    Err(e) => Ok(self.sock_err(format!("write_stdin: {e}"))),
+                    Err(e) => Ok(self.sock_err(format!("stdin: {e}"))),
                 }
             }
-            ChildMethod::CloseStdin => {
-                self.arity_err("close_stdin", args, 0, span)?;
+            ChildMethod::StdCloseStdin => {
+                self.arity_err(which.name(), args, 0, span)?;
                 let core = self.child_core(h);
                 self.wait_once(
                     Some(WaitSpec::HostFd),
@@ -205,8 +209,8 @@ impl Vm {
                 )?;
                 Ok(self.sock_ok(Value::nil()))
             }
-            ChildMethod::ReadStdout => self.child_read(h, args, span, true),
-            ChildMethod::ReadStderr => self.child_read(h, args, span, false),
+            ChildMethod::StdReadStdout => self.child_read(h, args, span, true),
+            ChildMethod::StdReadStderr => self.child_read(h, args, span, false),
             ChildMethod::WaitChild => {
                 // `timeout_ms` is a decl default (`= 0`): the binder fills it, so the arm takes one.
                 self.arity_err("wait_child", args, 1, span)?;
@@ -284,7 +288,7 @@ impl Vm {
         }
     }
 
-    /// `Child.read_stdout(n)` / `read_stderr(n)`: up to `n` bytes (empty at EOF). One `read(2)`, not
+    /// The `read_bytes(n)` of `Child.stdout()` / `stderr()`: up to `n` bytes (empty at EOF). One `read(2)`, not
     /// a read-until-`n`: a live child that wrote less must return rather than block for more.
     fn child_read(
         &mut self,
@@ -293,13 +297,13 @@ impl Vm {
         span: Span,
         stdout: bool,
     ) -> Result<Value, RuntimeError> {
-        let name = if stdout { "read_stdout" } else { "read_stderr" };
+        let name = if stdout { "stdout" } else { "stderr" };
         self.arity_err(name, args, 1, span)?;
         let n = match args.first() {
             Some(v) if self.is_integral(*v) => self.int_of(*v).max(0) as u64,
             _ => return Err(self.err(format!("{name} expects an int byte count"), span)),
         };
-        let take = n.min(MAX_CHILD_READ as u64) as usize;
+        let take = n.min(MAX_ONE_READ as u64) as usize;
         if take == 0 {
             let empty = Value::obj(self.heap.alloc(Obj::Bytes(Vec::new().into_boxed_slice())));
             return Ok(self.sock_ok(empty));

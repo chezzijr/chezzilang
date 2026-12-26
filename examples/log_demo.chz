@@ -1,6 +1,7 @@
 # golden: stderr (log lines land on stderr; tests/examples_golden.rs compares that stream)
 # std.log demo — leveled logging, exercising gating, all 4 formats, set_level, an injectable
 # prefix, the pure format_line, and the stderr-default + stdout target in one program.
+import std.io
 import std.log
 
 # (1) Default logger: min level INFO, output to stderr. debug() is dropped; info/warn/error land.
@@ -23,6 +24,6 @@ lg.error("stamped")
 # stderr logger's lines do NOT reach stdout (and vice versa).
 print(log.format_line(log.Level.Warn, "pure"))
 
-# (5) A stdout-target logger (to_stderr=false) → STDOUT.
-so := log.new(log.Level.Debug, false)
+# (5) A stdout-target logger (out=io.stdout()) → STDOUT.
+so := log.new(log.Level.Debug, io.stdout())
 so.info("stdout-line")
