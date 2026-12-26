@@ -282,6 +282,10 @@ impl Vm {
                 let _ = write!(out, "{n}");
                 return Ok(None);
             }
+            ValueView::Float(f) => {
+                push_float(out, f)?;
+                return Ok(None);
+            }
             ValueView::Obj(h) => h,
         };
         let kids = match self.heap.get(h) {
@@ -742,7 +746,7 @@ impl Parser<'_, '_> {
         }
         match raw.parse::<f64>() {
             Ok(f) if f.is_finite() => {
-                let f = self.vm.box_float(f);
+                let f = self.vm.make_float(f);
                 Ok(self.json(J::Num, &[f]))
             }
             Ok(_) => Err(self.at_pos("invalid number: value out of range", start)),

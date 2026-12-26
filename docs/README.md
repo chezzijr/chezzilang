@@ -39,7 +39,7 @@ embedded declaration ASTs.
 |---|---|
 | [roadmap.md](design/roadmap.md) | Open ideas, not scheduled |
 | [stdlib-gaps.md](design/stdlib-gaps.md) | Stdlib gaps, the binary-carrier standard, and suggested batches (open) |
-| [jit-abi.md](design/jit-abi.md) | Frozen: the JIT ABI (DEC-301), revision 1 |
+| [jit-abi.md](design/jit-abi.md) | Frozen: the JIT ABI (DEC-301); its title carries the revision |
 | [jit-optimizations.md](design/jit-optimizations.md) | Survey and fit verdict for the next JIT/VM levers (2026-12-09) |
 | [concurrency-runtime.md](design/concurrency-runtime.md) | Scheduler and runtime internals; open concurrency items |
 | [killable-subprocess.md](design/killable-subprocess.md) | Proposal (M25), not implemented |

@@ -226,6 +226,7 @@ impl Vm {
             call_depth: 0,
             module_objs,
             str_intern: fxhash::FxHashMap::default(),
+            char_strs: Arc::default(),
             fn_values: Arc::default(),
             callback_roots: Arc::default(),
             callback_pins: Arc::default(),

@@ -327,7 +327,7 @@ impl Vm {
             }
             IntMethod::ToFloat => {
                 self.arity_err("to_float", args, 0, span)?;
-                return Ok(self.box_float(n as f64));
+                return Ok(self.make_float(n as f64));
             }
             // `to_be_bytes(len, signed = false)`: the checker admits one or two arguments.
             // `to_be_bytes(len, signed)`: the call site fills `signed = false` from the decl.
@@ -839,7 +839,7 @@ impl Vm {
                         self.arity_err("to_float", args, 0, span)?;
                         match strip_num_underscores(s.trim()).and_then(|t| t.parse::<f64>().ok()) {
                             Some(f) => {
-                                let fv = self.box_float(f);
+                                let fv = self.make_float(f);
                                 Ok(self.alloc_enum("Result", "Ok", &[fv]))
                             }
                             None => {
@@ -951,7 +951,7 @@ impl Vm {
                             self.arity_err("sum", args, 0, span)?;
                             false
                         };
-                        // Clone out so `make_int`/`box_float` (which mutate the heap) don't collide with
+                        // Clone out so `make_int`/`make_float` (which mutate the heap) don't collide with
                         // the `items` heap borrow.
                         let elems = items.to_vec();
                         let any_float = seed_is_float || elems.iter().any(|v| v.is_float());
@@ -980,7 +980,7 @@ impl Vm {
                             } else {
                                 hi
                             };
-                            Ok(self.box_float(r))
+                            Ok(self.make_float(r))
                         } else {
                             let mut acc = 0_i64;
                             for &v in &elems {
@@ -1738,12 +1738,17 @@ impl Vm {
     /// M19 Phase 3 — the 1-char `str` value for `c`, in a single allocation. `c.to_string()` +
     /// `into_boxed_str` is two allocs (a `String`, then a shrink-to-fit realloc); encoding straight
     /// into a stack buffer and boxing the `&str` is one. Used by string indexing/iteration/`chr`.
+    /// An ASCII character is one object for the whole run (`vm/char_table.rs`).
+    #[inline]
     pub(super) fn alloc_char(&mut self, c: char) -> Value {
+        if let Some(h) = self.char_strs.get(c) {
+            return Value::obj(h);
+        }
         let mut buf = [0u8; 4];
-        Value::obj(
-            self.heap
-                .alloc(Obj::Str((&*c.encode_utf8(&mut buf)).into())),
-        )
+        let h = self
+            .heap
+            .alloc(Obj::Str((&*c.encode_utf8(&mut buf)).into()));
+        Value::obj(self.char_strs.fill(c, h))
     }
 }
 

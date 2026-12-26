@@ -262,16 +262,7 @@ fn every_lowered_op_family_compiles_and_matches() {
         let (interpreted, _, _) = run(src, false);
         let (compiled, runs, bails) = run(src, true);
         assert!(runs > 0, "{family}: compiled code never ran");
-        // `op` prints or writes the heap in these: its caller deopts before the direct call by design.
-        let not_direct = [
-            "call_print/pop",
-            "dup2 (item +=)",
-            "dup (field +=)",
-            "global write",
-        ];
-        if !not_direct.contains(&family) {
-            assert_eq!(bails, 0, "{family}: a deopt; the compiled body must run");
-        }
+        assert_eq!(bails, 0, "{family}: a deopt; the compiled body must run");
         assert_eq!(compiled, interpreted, "{family}: output differs");
     }
 }
@@ -387,10 +378,10 @@ print(caller())
     );
 }
 
-/// C3 — a callee that prints before deopting is not direct-called: the interpreter performs the
-/// call in the callee's own frame, so the output appears once.
+/// C3 — a callee that prints and then deopts keeps its frame: the interpreter goes on at the op
+/// that deopted, so the output appears once.
 #[test]
-fn a_printing_callee_is_not_direct_called_after_it_deopts() {
+fn a_printing_callee_that_deopts_prints_once() {
     let src = "\
 fn g(a: int) -> int {
     print(1)
@@ -406,7 +397,7 @@ print(h())
     let (interpreted, _, _) = run(src, false);
     let (compiled, runs, bails) = run(src, true);
     assert!(runs > 0, "the call chain never entered compiled code");
-    assert!(bails > 0, "the printing callee must not be direct-called");
+    assert!(bails > 0, "the wide add must deopt");
     assert_eq!(compiled, interpreted);
     assert_eq!(
         String::from_utf8(compiled).unwrap(),
@@ -692,8 +683,7 @@ print(op())
     assert_eq!(compiled, interpreted);
 }
 
-/// A map literal allocates a fresh map and writes nothing reachable, so a pure map-building callee
-/// is direct-called: the caller's `Call` must not deopt on a `NewMap` effect.
+/// A callee that builds a map literal is direct-called: the caller's `Call` does not deopt.
 #[test]
 fn a_map_literal_callee_is_direct_called() {
     let src = "\
@@ -712,7 +702,7 @@ print(use())
     let (interpreted, _, _) = run(src, false);
     let (compiled, runs, bails) = run(src, true);
     assert!(runs > 0, "the call chain never entered compiled code");
-    assert_eq!(bails, 0, "a pure map-building callee must be direct-called");
+    assert_eq!(bails, 0, "a map-building callee must be direct-called");
     assert_eq!(compiled, interpreted);
     assert_eq!(String::from_utf8(compiled).unwrap(), "9\n");
 }
@@ -1145,9 +1135,8 @@ print(rec(9998))
     );
 }
 
-/// A printing method is never run inside a compiled virtual frame: the helper deopts before it
-/// runs, so the interpreter performs each call exactly once (no replayed output), and the output
-/// matches the interpreter byte for byte.
+/// A method that prints a string deopts at the print, before it writes. The interpreter goes on in
+/// the method's own frame, so each call prints once.
 #[test]
 fn a_printing_method_deopts_and_prints_once() {
     let src = "\
@@ -1174,13 +1163,13 @@ print(run(P(3), 2))
 ";
     let (interpreted, _, _) = run(src, false);
     let (compiled, _, bails) = run(src, true);
-    assert!(bails > 0, "the printing method must deopt");
+    assert!(bails > 0, "the print of a string must deopt");
     assert_eq!(compiled, interpreted);
     let out = String::from_utf8(compiled).unwrap();
     assert_eq!(out.matches("show 3").count(), 2, "output replayed: {out}");
 }
 
-/// A method that faults is direct-called while pure; its fault deopts at the method op, and the
+/// A method that faults is direct-called; its fault deopts at the method op, and the
 /// interpreter raises the identical `(message, span)` it raises with the JIT off.
 #[test]
 fn a_struct_method_fault_deopts_and_matches_the_interpreter() {
@@ -1361,7 +1350,7 @@ main()
     assert!(compiles(src, "outer"), "outer is not compiled");
     let (interpreted, _, _) = run(src, false);
     let (compiled, _, bails) = run(src, true);
-    assert!(bails > 0, "the mutating call must be refused");
+    assert!(bails > 0, "the wide add must deopt");
     assert_eq!(compiled, interpreted);
     assert_eq!(
         String::from_utf8(compiled).unwrap(),
@@ -2726,6 +2715,7 @@ print(down(600))
 fn a_deopt_deep_in_a_chain_does_not_restart_it() {
     for (ret, leaf, step, show, want) in [
         ("float", "0.5", "1.5", "f(200) > 300.0", "true\n"),
+        ("float", "1e300", "1.5", "f(200) == 1e300", "true\n"),
         (
             "int",
             "4611686018427387904",
@@ -2783,7 +2773,7 @@ print(f(3, 7))
 
 #[test]
 fn a_leaf_effect_runs_once_under_a_deep_chain() {
-    // The effect is in a function of its own: one that prints or pushes is never direct-called.
+    // The effect is in a function of its own, and the print of a string deopts there.
     let starts = body_starts(
         "\
 fn say() -> int {
@@ -2816,4 +2806,505 @@ print(add(xs, 300), xs.len())
         (500..=700).contains(&starts),
         "{starts} compiled body starts for 602 calls"
     );
+}
+
+/// Two inline floats run natively: a loop of `+`, `-`, `*`, `/`, unary `-` and compares has no deopt.
+#[test]
+fn a_float_loop_runs_with_zero_bails() {
+    let src = "\
+fn spring(n: int) -> float {
+    x := 0.0
+    v := 1.0
+    i := 0
+    while i < n {
+        a := 0.0 - x * 0.5
+        v = v + a * 0.001
+        x = x + v / 1000.0
+        if x > 0.5 and v != 2.0 {
+            v = -v
+        }
+        i += 1
+    }
+    return x
+}
+
+print(spring(10000))
+";
+    assert!(
+        compiles(src, "spring"),
+        "the float function is not compiled"
+    );
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "compiled code never ran");
+    assert_eq!(compiled, interpreted);
+    if super::worker_count() > 1 {
+        assert_eq!(bails, 0, "the float loop deopted");
+    }
+}
+
+/// Every pair of an edge-value grid through every float op, compiled and interpreted. The grid mixes the
+/// inline and the boxed form, and results leave and enter the inline range.
+#[test]
+fn float_ops_match_the_interpreter_on_a_grid() {
+    // `%` leaves compiled code, so it has a function of its own.
+    let fns = "\
+fn ops(a: float, b: float) -> str {
+    s := \"{a + b} {a - b} {a * b} {a / b} {-a}\"
+    t := \"{a < b} {a <= b} {a > b} {a >= b} {a == b} {a != b}\"
+    c := a + b
+    d := (c - b) * 2.0
+    return \"{s} {t} {c == b} {d}\"
+}
+
+fn rem(a: float, b: float) -> float {
+    return a % b
+}
+";
+    let (_, runs, bails) = run(&format!("{fns}\n_s := ops(1.5, 2.25)\n"), true);
+    assert!(runs > 0, "compiled code never ran");
+    assert_eq!(bails, 0, "an op of `ops` left compiled code");
+    let grid = "\
+fn main() {
+    big := 1e300
+    tiny := 1.7272337110188893e-77
+    zero := 0.0
+    xs := [
+        0.0, -0.0, 1.5, -1.5, 0.1, 3.0, tiny, -tiny, tiny * 1.0000000000000002, 1e-77, 1e-40, 1e40,
+        1.2e77, 2.315841784746323e77, 2.315841784746324e77, big, -big, big * big, -(big * big),
+        zero / zero,
+    ]
+    for a in xs {
+        for b in xs {
+            s := ops(a, b)
+            print(\"{s} {rem(a, b)}\")
+        }
+    }
+}
+
+main()
+";
+    let src = format!("{fns}\n{grid}");
+    let (interpreted, _, _) = run(&src, false);
+    let (compiled, _, _) = run(&src, true);
+    let text = String::from_utf8(compiled).unwrap();
+    assert_eq!(text, String::from_utf8(interpreted).unwrap());
+    // CPython: 1.5 and 0.0 (the interpreter writes inf and NaN for `/` and `%` by zero).
+    let row = "1.5 1.5 0.0 inf -1.5 false false true true false true false 3.0 NaN";
+    assert!(text.lines().any(|l| l == row), "no row {row}");
+}
+
+/// One site that sees two ints first and two floats later.
+#[test]
+fn a_site_takes_ints_then_floats() {
+    let src = "\
+fn add(a, b) {
+    return a + b
+}
+
+print(add(1, 2))
+print(add(1.5, 2.25))
+print(add(4611686018427387903, 1))
+print(add(1e300, 1.0))
+print(add(1, 2))
+";
+    let (interpreted, _, _) = run(src, false);
+    let (compiled, _, _) = run(src, true);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(
+        String::from_utf8(compiled).unwrap(),
+        "3\n3.75\n4611686018427387904\n1e+300\n3\n"
+    );
+}
+
+/// A default is filled by the callee's own prologue (`JumpIfProvided`), in compiled code too.
+#[test]
+fn a_default_parameter_runs_compiled() {
+    let src = "\
+fn add(a: int, b: int = 1) -> int {
+    return a + b
+}
+
+fn main() {
+    t := 0
+    for i in 0..5000 {
+        t = add(t)
+        t = add(t, 2)
+    }
+    print(t)
+}
+
+main()
+";
+    let (vm, out) = both(src);
+    assert_eq!(String::from_utf8(out).unwrap(), "15000\n");
+    let (_, _, bails, _) = counters(&vm);
+    assert_eq!(bails, 0);
+    let shared = vm.jit_shared.as_ref().expect("the run's JIT table");
+    let starts = shared.heat.starts.load(Ordering::Relaxed);
+    assert!(starts >= 9_999, "{starts} of 10000 calls ran compiled");
+}
+
+/// A default is evaluated once per call that leaves it out, in the callee's module, whatever its shape.
+#[test]
+fn a_default_fills_like_the_interpreter() {
+    let src = "\
+g := 7
+
+fn two(a: int, b: int = 10, c: int = 100) -> int {
+    return a + b + c
+}
+
+fn fresh(x: int, xs: List[int] = []) -> int {
+    xs.push(x)
+    return xs.len()
+}
+
+fn global(a: int, b: int = g) -> int {
+    return a * b
+}
+
+fn wide(a: int, b: float = 2) -> float {
+    return b
+}
+
+fn boxed(a: int, b: int = 3) -> int {
+    f := fn() -> int: b + a
+    b = b + 1
+    return f()
+}
+
+fn noisy() -> int {
+    print(\"default\")
+    return 5
+}
+
+fn loud(a: int, b: int = noisy()) -> int {
+    return a + b
+}
+
+fn big(a: int, b: int = 4611686018427387904) -> int {
+    return a + b
+}
+
+fn deep(n: int, step: int = 1) -> int {
+    if n == 0 { return 0 }
+    return deep(n - 1) + step
+}
+
+struct P {
+    n: int
+    fn plus(self, k: int = 4) -> int {
+        return self.n + k
+    }
+}
+
+p := P(1)
+for i in 0..3 {
+    print(two(i), two(i, 20), two(i, 20, 200))
+    print(fresh(i), fresh(i, [1, 2]))
+    print(global(i), global(i, 2), wide(i), wide(i, 1.5))
+    print(boxed(i), boxed(i, 9), loud(i), loud(i, 1), big(i))
+    print(p.plus(), p.plus(k=5), deep(300), deep(3, 5))
+    g += 1
+}
+h := two
+print(h(1), h(1, 2))
+";
+    for f in [
+        "two", "fresh", "global", "wide", "boxed", "loud", "big", "deep",
+    ] {
+        assert!(compiles(src, f), "{f} is not compiled");
+    }
+    both(src);
+}
+
+/// A callee that changes data runs compiled under its caller: a deopt keeps the callee's frame, so
+/// nothing it did runs again.
+#[test]
+fn a_callee_that_writes_a_field_is_direct_called() {
+    let starts = body_starts(
+        "\
+struct P {
+    n: int
+
+    fn add(self, k: int) -> int {
+        self.n += k
+        return self.n
+    }
+}
+
+fn bump(p: P) -> int {
+    p.n = p.n + 1
+    return p.n
+}
+
+fn main() {
+    p := P(0)
+    t := 0
+    i := 0
+    while i < 10000 {
+        t += bump(p)
+        t += p.add(1)
+        i += 1
+    }
+    print(p.n, t)
+}
+
+main()
+",
+        "20000 200010000\n",
+    );
+    assert!(starts >= 19_999, "{starts} of 20000 calls ran compiled");
+}
+
+/// Each effect runs in a callee that deopts right after it, at depth 1 and deep in a chain.
+#[test]
+fn an_effect_before_a_deopt_happens_once() {
+    for (effect, show, want) in [
+        ("print(7)", "0", "0"),
+        ("b.n += 1", "b.n", "2"),
+        ("b.xs.push(1)", "b.xs.len()", "3"),
+        ("b.xs[0] += 1", "b.xs[0]", "2"),
+        ("b.m[1] += 1", "b.m[1]", "2"),
+        ("g += 1", "g", "2"),
+    ] {
+        let src = format!(
+            "\
+struct B {{
+    n: int
+    xs: List[int]
+    m: Map[int, int]
+}}
+
+g := 0
+
+fn leaf(b: B, k: int) -> int {{
+    {effect}
+    return k + 4611686018427387904
+}}
+
+fn down(b: B, n: int) -> int {{
+    if n == 0 {{ return leaf(b, 1) }}
+    return down(b, n - 1) + 1
+}}
+
+fn main() {{
+    b := B(0, [0], {{1: 0}})
+    print(down(b, 1))
+    print(down(b, 300))
+    print({show})
+}}
+
+main()
+"
+        );
+        assert!(compiles(&src, "leaf"), "{effect}: leaf is not compiled");
+        let printed = if effect.starts_with("print") {
+            "7\n"
+        } else {
+            ""
+        };
+        let starts = body_starts(
+            &src,
+            &format!("{printed}4611686018427387906\n{printed}4611686018427388205\n{want}\n"),
+        );
+        assert!(
+            (300..=320).contains(&starts),
+            "{effect}: {starts} compiled body starts for 305 calls"
+        );
+    }
+}
+
+/// `map` and its siblings call a compiled callback without an interpreter frame. The first element
+/// of each loop goes through a frame, which compiles the callback.
+#[test]
+fn a_list_callback_is_direct_called() {
+    let starts = body_starts(
+        "\
+fn main() {
+    xs := [i for i in 0..1000]
+    print(xs.map(fn(x: int) -> int: x + 1).len())
+    print(xs.filter(fn(x: int) -> bool: x % 2 == 0).len())
+    print(xs.fold(0, fn(a: int, x: int) -> int: a + x))
+    print(xs.count(fn(x: int) -> bool: x > 9))
+    print(xs.position(fn(x: int) -> bool: x == 999))
+}
+
+main()
+",
+        "1000\n500\n499500\n990\n999\n",
+    );
+    assert!(starts >= 4_990, "{starts} of 5000 callbacks ran compiled");
+}
+
+/// A callback that leaves compiled code goes on in its own interpreter frame, and the loop after it.
+#[test]
+fn a_list_callback_that_leaves_compiled_code_matches_the_interpreter() {
+    for (name, body) in [
+        (
+            "deopts at one element",
+            "print(xs.map(pick).len())\n    print(xs.fold(4611686018427387000, fn(a: int, x: int) -> int: a + x))",
+        ),
+        (
+            "deopts below the callback",
+            "print(xs.map(fn(x: int) -> int: deep(x, 5)).fold(0, fn(a: int, x: int) -> int: a + x % 7))",
+        ),
+        (
+            "changes the list",
+            "ys := [1, 2, 3]\n    print(ys.map(fn(x: int) -> int: grow(ys, x)), ys)",
+        ),
+        (
+            "panics inside recover",
+            "r := recover: xs.map(fn(x: int) -> int: 10 / (x - 700))\n    print(\"{r}\")\n    print(xs.map(fn(x: int) -> int: x).len())",
+        ),
+        (
+            "waits on a channel",
+            "ch: Channel[int] = Channel(0)\n    parallel {\n        spawn feed(ch)\n        print(xs.map(fn(x: int) -> int: (ch.recv() ?? 0) + x).fold(0, fn(a: int, x: int) -> int: a + x))\n    }",
+        ),
+        (
+            "captures a variable",
+            "k := 3\n    f := fn(x: int) -> int: x * k\n    k = 4\n    print(xs.map(f).fold(0, fn(a: int, x: int) -> int: a + x))",
+        ),
+        (
+            "runs a loop",
+            "print(xs.map(fn(x: int) -> int: spin(x)).fold(0, fn(a: int, x: int) -> int: a + x))",
+        ),
+        (
+            "maps again",
+            "print(xs.map(fn(x: int) -> int: [x, x].map(fn(y: int) -> int: y + 1).len()).fold(0, fn(a: int, x: int) -> int: a + x))",
+        ),
+        ("prints", "xs[..40].map(fn(x: int) -> int: say(x))"),
+        (
+            "sorts by key",
+            "xs.sort_by_key(fn(x: int) -> int: 0 - x)\n    print(xs[0], xs.min_by(fn(x: int) -> int: x % 10), xs.take_while(fn(x: int) -> bool: x < 7).len(), xs.drop_while(fn(x: int) -> bool: x < 7).len())",
+        ),
+    ] {
+        let src = format!(
+            "\
+fn deep(x: int, n: int) -> int {{
+    if n == 0 {{ return x + 4611686018427387904 }}
+    return deep(x, n - 1) + 1
+}}
+
+fn grow(ys: List[int], x: int) -> int {{
+    ys.push(x)
+    return x + ys.len()
+}}
+
+fn feed(ch: Channel[int]) {{
+    for i in 0..1000 {{ ch.send(i) }}
+}}
+
+fn spin(x: int) -> int {{
+    t := 0
+    i := 0
+    while i < 300 {{
+        t += i
+        i += 1
+    }}
+    return t + x
+}}
+
+fn pick(x: int) -> float {{
+    if x == 500 {{ return x + 0.5 }}
+    return 1.0
+}}
+
+fn say(x: int) -> int {{
+    print(x)
+    return x + 4611686018427387904
+}}
+
+fn main() {{
+    xs := [i for i in 0..1000]
+    {body}
+}}
+
+main()
+"
+        );
+        println!("{name}");
+        both(&src);
+        let (interpreted, _, _) = run_one(&src, false);
+        let (compiled, _, _) = run_one(&src, true);
+        assert_eq!(compiled, interpreted, "{name}, one runner");
+    }
+}
+
+/// A long `map` with one runner gives the second task its turn.
+#[test]
+fn a_sibling_task_runs_while_a_map_goes_on() {
+    let src = "\
+import Atomic from std.concurrency
+
+fn main() {
+    done := Atomic(false)
+    xs := [i for i in 0..200000]
+    parallel {
+        spawn { done.store(true) }
+        r := xs.map(fn(x: int) -> bool: x > 0)
+        seen := done.load()
+        print(r.len(), seen)
+    }
+}
+
+main()
+";
+    let (interpreted, _, _) = run_one(src, false);
+    let (compiled, _, _) = run_one(src, true);
+    assert_eq!(String::from_utf8(interpreted).unwrap(), "200000 true\n");
+    assert_eq!(String::from_utf8(compiled).unwrap(), "200000 true\n");
+}
+
+/// A compiled call checks `--max-heap` after its collection: a recursion with no loop reaches no
+/// other check until it returns.
+#[test]
+fn a_compiled_recursion_stops_at_the_memory_cap() {
+    let src = "\
+struct P {
+    a: int
+    b: int
+}
+
+fn grow(xs: List[P], n: int) -> int {
+    xs.push(P(n, n))
+    if n == 0 { return 0 }
+    return grow(xs, n - 1) + grow(xs, n - 1)
+}
+
+print(grow([], 18))
+";
+    let program = crate::compiler::compile_source(src).expect("compiles");
+    let mut vm = Vm::new(Arc::new(program));
+    vm.set_max_heap(2_000_000);
+    let err = vm.run().expect_err("the cap stops the run");
+    assert!(err.message.contains("--max-heap"), "{}", err.message);
+    // The whole tree is 524287 structs.
+    assert!(vm.heap.live() < 100_000, "{} live objects", vm.heap.live());
+}
+
+/// A list callback enters compiled code with no `try_run_jit`. It must set the state that compiled code
+/// reads (`Vm::jit_run`): the last entry's can name the cancel flag of a scope that is gone.
+#[test]
+fn a_callback_does_not_use_the_state_of_the_last_entry() {
+    let src = "fn item_0(xs: List[int]) -> int { return xs[0] }\nprint(item_0([7]))\n";
+    let mut vm = run_vm(src, true);
+    let proto = vm.program.protos.iter().position(|p| p.name == "item_0");
+    let proto = proto.expect("the callback");
+    let home = GcRef(0);
+    let f = Value::obj(vm.heap.alloc(Obj::Func { proto, home }));
+    let xs = Obj::List(RVec::from_slice(&[Value::int(7)]));
+    let xs = Value::obj(vm.heap.alloc(xs));
+    let mut jit = Jit::new(Arc::clone(vm.jit_shared.as_ref().expect("a run")));
+    jit.entry(proto).expect("it compiles");
+    vm.jit = Some(jit);
+    let target = vm.callback_target(f, 1).expect("compiled");
+    // No flag and no heap: what compiled code must not meet.
+    vm.jit_run = Default::default();
+    let ret = RetAction::Hof(HofKind::Map);
+    match vm.run_callback(&target, &[xs], ret, Span::default()) {
+        Ok(CallbackRun::Done(v)) => assert!(v == Value::int(7)),
+        Ok(CallbackRun::Pushed | CallbackRun::NotRun) | Err(_) => panic!("it runs compiled"),
+    }
 }

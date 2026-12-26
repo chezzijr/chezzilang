@@ -180,24 +180,38 @@ pub(super) extern "C" fn host_get_captured(vm: *mut Vm, slot: u64, out: u64) -> 
     }
 }
 
-/// `ConstFloat`: a fresh box, as the interpreter makes. The lowering synced the operands below it, so
+/// The word of a float result (`f64` bits in, `Value` word out), boxed when it does not fit inline. It
+/// never collects: the lowering keeps other words in SSA here. The next safepoint counts the box.
+pub(super) extern "C" fn host_make_float(vm: *mut Vm, bits: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    vm.make_float(f64::from_bits(bits)).to_bits()
+}
+
+/// `ConstFloat` of a number that does not fit inline: a fresh box, as the interpreter makes. The lowering synced the operands below it, so
 /// they are rooted across the poll; the allocation itself never collects.
 pub(super) extern "C" fn host_const_float(vm: *mut Vm, bits: u64, out: u64) -> u64 {
     let vm = unsafe { &mut *vm };
     vm.gc_poll();
     vm.jit_gc_check();
-    let v = vm.box_float(f64::from_bits(bits));
+    let v = vm.make_float(f64::from_bits(bits));
     write_out(out, v);
     OK
 }
 
-/// `Eq` / `NotEq` on operands that are not two inline ints: the interpreter's own compare, when no
+/// `Eq` / `NotEq` on operands that are not two inline ints or two inline floats: the interpreter's own compare, when no
 /// `eq` hook can run. That needs a side with nothing inside to compare (a flat scalar, or an enum
 /// value with no payload, such as `None`) and no hook on the pair itself. Any other pair deopts
 /// before it starts.
 pub(super) extern "C" fn host_eq(vm: *mut Vm, l: u64, r: u64, negate: u64, out: u64) -> u64 {
     let vm = unsafe { &mut *vm };
     let (l, r) = (Value::from_bits(l), Value::from_bits(r));
+    // Two strings compare by their text and have no hook.
+    if let (Some(a), Some(b)) = (l.as_obj(), r.as_obj())
+        && let (Obj::Str(a), Obj::Str(b)) = (vm.heap.get(a), vm.heap.get(b))
+    {
+        write_out(out, Value::bool((a == b) ^ (negate != 0)));
+        return OK;
+    }
     let is_leaf = |v: Value| {
         vm.is_flat_hash_key(v)
             || v.as_obj()
@@ -317,11 +331,10 @@ pub(super) extern "C" fn host_new_list(vm: *mut Vm, n: u64) -> u64 {
 
 /// `CallMethod` / `CallHook`: the receiver and arguments are on `vm.stack`. A user method is
 /// resolved through the ONE method table (`Vm::method_entry`, the arm `do_method_call` falls back
-/// to) and run through [`resolve_compiled`] + [`run_compiled`], so only a print-free, heap-pure
-/// compiled body is entered;
-/// anything else deopts BEFORE it runs. A builtin keeps the narrow `jit_native_method` seam. A
-/// method fault therefore never follows a visible effect, and the interpreter re-runs the op to
-/// raise the identical error at the same span. `hook_bit` is `Op::CallHook`'s hook bit, or 0 for a
+/// to) and run through [`resolve_compiled`] + [`run_compiled`], so only a compiled
+/// body that needs no frame of its own is entered; anything else deopts BEFORE it runs. A builtin
+/// keeps the narrow `jit_native_method` seam. A body that deopts keeps its frame, and the interpreter
+/// raises its fault at the same span. `hook_bit` is `Op::CallHook`'s hook bit, or 0 for a
 /// plain `CallMethod`.
 #[allow(clippy::too_many_arguments)]
 pub(super) extern "C" fn host_method(
@@ -1071,11 +1084,10 @@ fn run_compiled(
     n_slots: usize,
     effects: Effects,
 ) -> u64 {
-    // A callee that prints or changes the heap is never run in this virtual frame: the interpreter
-    // makes the call, so the callee gets its own frame and its own compiled entry. A deopt no longer
-    // runs the callee again, so this refusal is not needed for correctness; lifting it is not measured.
-    // `needs_frame`: the callee reads its own `CallFrame`, and here it would read its caller's.
-    if effects.prints || effects.mutates_heap || effects.needs_frame {
+    // The callee reads its own `CallFrame`, and here it would read its caller's: the interpreter makes
+    // the call. A callee that prints or changes data runs here: a deopt keeps its frame (below), so
+    // nothing it did runs again.
+    if effects.needs_frame {
         return BAIL_BASE;
     }
     // A compiled direct call is a host Rust frame. Deep plain recursion relies on the interpreter's
@@ -1123,6 +1135,14 @@ fn run_compiled(
     }
     vm.gc_poll();
     vm.jit_gc_check();
+    // A call chain with no loop meets no other `--max-heap` check until it returns.
+    if vm.jit_collected
+        && let Some(e) = vm.jit_over_cap(call_span)
+    {
+        vm.call_depth -= 1;
+        vm.jit_halt = Some(e);
+        return HALT;
+    }
     // The callee's slots above the arguments start empty. One bulk fill (the loop it replaces
     // measured flat, Task 1); `fib` has no slots beyond its one argument.
     if vm.stack.len() < at + n_slots {
@@ -1198,7 +1218,7 @@ fn resolve_compiled(
     callee_pid: ProtoId,
     argc: usize,
 ) -> Option<(*const u8, usize, Effects)> {
-    if vm.program.protos[callee_pid].arity != argc {
+    if !vm.program.protos[callee_pid].accepts(argc) {
         return None;
     }
     // The callee may not have been compiled yet: `entry` compiles it lazily against this VM's
@@ -1212,7 +1232,7 @@ fn resolve_compiled(
     Some((ptr, vm.program.protos[callee_pid].n_slots, effects))
 }
 
-/// `Call` — run the callee directly when it is an eligible, print-free proto. The callee is the
+/// `Call` — run the callee directly when it is an eligible proto. The callee is the
 /// value under the arguments; `site` keys the per-run resolved-callee cache. A hit skips the heap
 /// walk, the arity check, the entry lookup and the effects scan; the guards in [`run_compiled`] and
 /// the depth/reduction/GC checks still run. A swept callee slot can be reused, so a word match is
@@ -1308,8 +1328,8 @@ pub(super) extern "C" fn host_call(
     let Some((ptr, n_slots, effects)) = resolve_compiled(vm, callee_pid, argc) else {
         return BAIL_BASE;
     };
-    // Publish the resolved callee for the next call at this site. Even a refused (printing or
-    // mutating) callee is cached: the hit path re-applies `run_compiled`'s effects gate.
+    // Publish the resolved callee for the next call at this site. Even a refused
+    // (`needs_frame`) callee is cached: the hit path runs the same guard in `run_compiled`.
     if let Some(jit) = vm.jit.as_mut()
         && let Some(cell) = jit.call_sites.get_mut(site)
     {
@@ -1333,7 +1353,7 @@ pub(super) extern "C" fn host_call(
 
 /// `CallProto` — a statically resolved callee. The op carries the proto id, so there is no callee
 /// value to validate and no per-site cache; the entry is compiled lazily on the first call
-/// (`Jit::entry`), and a refusal (an ineligible callee, a short call) bails to the interpreter,
+/// (`Jit::entry`), and a refusal (an ineligible callee, a count [`Proto::accepts`] rejects) bails to the interpreter,
 /// which enters the same proto. The stack is `[args…]` with no callee word, so `run_compiled`'s
 /// `operands_at` is the args' own base (`callee_below` is false).
 pub(super) extern "C" fn host_call_proto(
@@ -1351,9 +1371,7 @@ pub(super) extern "C" fn host_call_proto(
     if vm.stack.len() < floor + argc {
         return BAIL_BASE;
     }
-    // A short entry (a callee-side default fill) is the interpreter's: its prologue ops are not in
-    // the supported set. Same rule as `resolve_compiled`.
-    if vm.program.protos[proto].arity != argc {
+    if !vm.program.protos[proto].accepts(argc) {
         return BAIL_BASE;
     }
     let at = vm.stack.len() - argc;
@@ -1396,4 +1414,97 @@ pub(super) extern "C" fn host_return(vm: *mut Vm, floor: u64) -> u64 {
     }
     vm.jit_gc_check();
     OK
+}
+
+/// What [`Vm::run_callback`] did.
+pub(super) enum CallbackRun {
+    /// The callback returned this value.
+    Done(Value),
+    /// The callback stopped in compiled code and is on `Vm::frames` now; its return applies the
+    /// caller's `RetAction`.
+    Pushed,
+    /// Nothing ran: the caller uses `Vm::push_callback_frame`.
+    NotRun,
+}
+
+impl Vm {
+    /// The compiled body of the callback `f`, for a loop that calls it many times. `None` when it is
+    /// not compiled yet (its first frame does that), needs a frame of its own or does not take `argc`
+    /// arguments.
+    pub(super) fn callback_target(&self, f: Value, argc: usize) -> Option<CallCache> {
+        let jit = self.jit.as_ref()?;
+        let (pid, home) = match self.callable(f)? {
+            Callee::Func { proto, home } | Callee::Closure { proto, home } => (proto, home),
+            Callee::Native { .. } | Callee::Builtin(_) | Callee::Cffi(_) => return None,
+        };
+        let (ptr, effects) = jit.compiled(pid)?;
+        let proto = &self.program.protos[pid];
+        (!effects.needs_frame && proto.accepts(argc)).then_some(CallCache {
+            word: f.to_bits(),
+            pid,
+            home: home.0,
+            ptr: ptr as usize,
+            n_slots: proto.n_slots as u32,
+            effects,
+        })
+    }
+
+    /// Call the compiled callback `t` ([`Vm::callback_target`]) from an interpreted loop, without a
+    /// frame. The loop has no op per element, so each call charges the reduction budget; when it is
+    /// spent nothing runs, and the frame the caller then pushes brings the dispatcher to its own yield.
+    pub(super) fn run_callback(
+        &mut self,
+        t: &CallCache,
+        args: &[Value],
+        ret: RetAction,
+        span: Span,
+    ) -> Result<CallbackRun, RuntimeError> {
+        if self.mn.is_some() {
+            if self.reds == 0 {
+                return Ok(CallbackRun::NotRun);
+            }
+            self.reds -= 1;
+        }
+        let at = self.stack.len();
+        self.stack.extend_from_slice(args);
+        // An entry from the interpreter, like `try_run_jit`'s.
+        self.jit_run = self.jit_run_state();
+        let status = run_compiled(
+            self,
+            t.pid,
+            span,
+            GcRef(t.home),
+            at,
+            args.len(),
+            at,
+            t.ptr as *const u8,
+            t.n_slots as usize,
+            t.effects,
+        );
+        let run = if status == OK {
+            CallbackRun::Done(self.pop())
+        } else if status == HALT {
+            return Err(self
+                .jit_halt
+                .take()
+                .expect("HALT status carries a captured fault"));
+        } else if self.jit_yield_frames.is_empty() {
+            // Refused before the body ran: the depth cap, a halt or the one-runner budget.
+            self.stack.truncate(at);
+            return Ok(CallbackRun::NotRun);
+        } else {
+            let first = self.frames.len();
+            self.jit_push_yielded();
+            // The interpreter's loop called this frame, not a compiled caller.
+            let frame = &mut self.frames[first];
+            frame.closure = Value::from_bits(t.word).as_obj();
+            frame.yield_parked = false;
+            frame.ret = ret;
+            CallbackRun::Pushed
+        };
+        match self.jit_over_cap(span) {
+            None => Ok(run),
+            Some(e) => Err(e),
+        }
+    }
 }

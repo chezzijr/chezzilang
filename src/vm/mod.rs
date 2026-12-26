@@ -3,6 +3,7 @@
 
 mod alloc_budget;
 mod blocking_pool;
+mod char_table;
 pub mod chzstr;
 pub mod core;
 pub mod deadlock;
@@ -824,7 +825,7 @@ impl GeneratorCore {
         self.parked.with(|p| {
             if let Some(p) = p {
                 if let GenState::Pending(args) = &p.state {
-                    // `child_gcref` roots boxed floats (Float tag) too, not just true `Obj`s.
+                    // `child_gcref` roots boxed floats too, not just true `Obj`s.
                     out.extend(args.iter().filter_map(|v| v.child_gcref()));
                 }
                 p.ctx.root_view().walk(&mut out);
@@ -872,7 +873,7 @@ impl Deferred {
             Deferred::Call { callee, args, .. } => (callee, args),
             Deferred::Method { recv, args, .. } => (recv, args),
         };
-        // `child_gcref` roots BOTH true `Obj`s and boxed floats (Float tag) — a deferred/spawn arg may
+        // `child_gcref` roots BOTH true `Obj`s and boxed floats — a deferred/spawn arg may
         // be a boxed float and must stay alive until the call runs.
         std::iter::once(head)
             .chain(args.iter())
@@ -904,7 +905,7 @@ impl PendingCall {
         let PendingCall::Call {
             callee: head, args, ..
         } = self;
-        // `child_gcref` roots BOTH true `Obj`s and boxed floats (Float tag) — a deferred/spawn arg may
+        // `child_gcref` roots BOTH true `Obj`s and boxed floats — a deferred/spawn arg may
         // be a boxed float and must stay alive until the call runs.
         std::iter::once(head)
             .chain(args.iter())
@@ -1046,6 +1047,9 @@ pub struct Vm {
     /// table (`Vm::spawn_worker`), so a module that initializes after a task started is visible
     /// to that task.
     module_objs: Arc<module_table::ModuleTable>,
+    /// The run's shared one-character ASCII strings (`vm/char_table.rs`), one table for every `Vm` of
+    /// the run like `fn_values`. GC roots (`Vm::gc_roots`); never swapped.
+    char_strs: Arc<char_table::CharTable>,
     /// M19 Phase 3 — per-heap intern cache for `ConstStr` literals. Keyed by the literal's data
     /// pointer (`s.as_ptr()`), which is stable for the program's lifetime (the `String` lives in the
     /// immutable `Arc<Program>`). A `ConstStr` push reuses the cached `Obj::Str` instead of

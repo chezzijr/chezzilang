@@ -189,7 +189,7 @@ impl Vm {
             // A call on a builtin type's name makes the empty or zero value; the checker admits no
             // argument.
             Builtin::Int => Value::int(0),
-            Builtin::Float => self.box_float(0.0),
+            Builtin::Float => self.make_float(0.0),
             Builtin::Bool => Value::bool(false),
             Builtin::Str => self.alloc_str(String::new()),
             Builtin::Bytes => Value::obj(self.heap.alloc(Obj::Bytes(Box::default()))),

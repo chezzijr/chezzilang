@@ -213,7 +213,7 @@ impl Vm {
                 .get(h)
                 .as_enum()
                 .map(|(variant_id, payload)| (variant_id, payload.len(), payload.get(0))),
-            ValueView::Int(_) | ValueView::Bool(_) | ValueView::Nil => None,
+            ValueView::Int(_) | ValueView::Float(_) | ValueView::Bool(_) | ValueView::Nil => None,
         };
         // M19 lever #2 — gate on the fixed native variant ids (`VID_OK`/`VID_SOME` unwrap, `VID_ERR`/
         // `VID_NONE_VARIANT` propagate), NOT a name compare. A user enum shadowing `Ok`/`Err`/`Some`/

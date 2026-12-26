@@ -219,12 +219,11 @@ plain `cargo build`/`cargo build --release` of the `chezzi` crate enables its `j
 `--no-default-features` builds the interpreter alone. `CHEZZI_JIT=0` still runs the interpreter on a
 default build. The interpreter remains the engine of record. The Cranelift JIT (`chezzi-vm`'s optional `jit` feature,
 owner approved 2026-12-05) compiles mutable locals, int/float/`Nil`/bool constants, `Add`/`Sub`/`Mul`/
-`Div`/`Mod`, `Neg`/`Not`, the bit ops but `Shl`, the ordered compares, `Eq`/`NotEq` without a hook,
+`Div`/`Neg` on ints and on floats, `Mod`, `Not`, the bit ops but `Shl`, the ordered compares, `Eq`/`NotEq` without a hook,
 `AsBool`/`AsInt`, `Dup`/`Dup2`, forward/backward and `and`/`or` jumps (a back-edge runs
 the interpreter's checkpoint), global reads and writes, captured reads, `NewStruct`/`NewList`/`NewMap`/`GetField`/`SetField`/
-`SetIndex`/`NewEnum`/`match` (the helper arms call the interpreter's one implementation; a map literal sets no heap
-effect, so a pure map-building proto stays direct-callable), any `CallMethod`/`CallHook`
-site (a user or protocol-dispatched method direct-called when print-free and heap-pure, a narrow
+`SetIndex`/`NewEnum`/`match` (the helper arms call the interpreter's one implementation), any `CallMethod`/`CallHook`
+site (a user or protocol-dispatched method direct-called unless it needs its own frame, a narrow
 builtin seam, everything else deopts before it runs), `Call` to any eligible proto (through a
 per-site resolved-callee cache), `CallPrint`/`Pop`
 and `Return`. The interpreter runs any other op and the frame then goes back into compiled code
@@ -233,11 +232,11 @@ and `Return`. The interpreter runs any other op and the frame then goes back int
 only when it is hot (entries plus loop back-edges, 2026-12-25).
 On x86-64 a struct field, a list item, a module global and an enum payload are plain loads and stores behind a tag
 test, `match` runs compiled, and a loop step makes no call (2026-12-26, ABI revision 3, `src/vm/jit_access.rs`).
-A **direct call** carries the callee's home module. When the callee deopts, or the chain is 256 calls deep, every
-compiled caller becomes an interpreter frame and no call runs again (2026-12-25). It never runs a callee that prints or mutates reachable heap (a field or global write, a lowered method
-call) or needs its own frame (`needs_frame`; the interpreter performs that call in
-its own frame); a nested loop back-edge whose reduction
+A **direct call** may leave out trailing default arguments, and carries the callee's home module. When the callee deopts, or the chain is 256 calls deep, every
+compiled caller becomes an interpreter frame and no call runs again (2026-12-25). It runs a callee that prints or changes data (2026-12-25), but never one that needs its own frame
+(`needs_frame`; the interpreter performs that call in its own frame); a nested loop back-edge whose reduction
 budget is spent yields the chain in place (frame parked at the loop header), like a spent call charge.
+A list callback (`map`, `filter`, `fold`, ...) with a compiled body runs without a frame too (`Vm::run_callback`, 2026-12-25).
 The parity gate (`tests/jit_parity.rs`) runs both engines over `tests/chz` and the CPython corpus at
 the default worker count and `CHEZZI_THREADS=2`; `CHEZZI_JIT=0` runs the interpreter on a default
 build. The root `chezzi` crate defaults `jit` on (`default = ["jit"]`); the `chezzi-vm` library keeps

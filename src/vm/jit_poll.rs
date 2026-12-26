@@ -20,7 +20,8 @@ const SAMPLE: u16 = 1024;
 static NEVER: AtomicBool = AtomicBool::new(false);
 static ALWAYS: AtomicBool = AtomicBool::new(true);
 
-/// What compiled code reads about the run. [`Vm::try_run_jit`] sets it at each entry, but for the cancel
+/// What compiled code reads about the run. Each entry from the interpreter ([`Vm::try_run_jit`],
+/// [`Vm::run_callback`]) sets it, but for the cancel
 /// flag, which the entry's first back-edge finds: a function with no loop never needs it. The party's cancel
 /// scope and suppression cannot change before the entry leaves, because no helper runs the interpreter.
 pub(super) struct JitRun {

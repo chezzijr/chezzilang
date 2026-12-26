@@ -1,0 +1,132 @@
+# A float is stored in the value word when it fits (about 1.73e-77 to 2.31e77, and 0.0) and in a heap
+# box otherwise. A program must not see which: every pair of the grid below mixes the two forms. The
+# tables are CPython 3 output for the same values in the same order (Chezzi writes nan as `NaN`).
+
+import std.json
+
+fn make_nan() -> float {
+    z := 0.0
+    return z / z
+}
+
+fn values() -> List[float] {
+    big := 1e300
+    return [0.0, -0.0, 1.5, -1.5, 1e-77, 1e77, big, big * big, make_nan()]
+}
+
+fn grid(f: fn(float, float) -> bool) -> List[str] {
+    xs := values()
+    rows: List[str] = []
+    for a in xs {
+        row := ""
+        for b in xs {
+            row = row + (if f(a, b): "1" else: "0")
+        }
+        rows.push(row)
+    }
+    return rows
+}
+
+# `x is y or x == y`: the container rule, which finds one stored nan.
+ELEMENT := [
+    "110000000", "110000000", "001000000", "000100000", "000010000", "000001000", "000000100",
+    "000000010", "000000001",
+]
+
+test fn equality() {
+    want := [
+        "110000000", "110000000", "001000000", "000100000", "000010000", "000001000", "000000100",
+        "000000010", "000000000",
+    ]
+    assert grid(fn(a: float, b: float) -> bool { return a == b }) == want
+    assert grid(fn(a: float, b: float) -> bool { return not (a != b) }) == want
+}
+
+test fn order() {
+    assert grid(fn(a: float, b: float) -> bool { return a < b }) == [
+        "001011110", "001011110", "000001110", "111011110", "001001110", "000000110", "000000010",
+        "000000000", "000000000",
+    ]
+    assert grid(fn(a: float, b: float) -> bool { return b >= a }) == [
+        "111011110", "111011110", "001001110", "111111110", "001011110", "000001110", "000000110",
+        "000000010", "000000000",
+    ]
+}
+
+test fn containers_match_an_element_in_either_form() {
+    assert grid(fn(a: float, b: float) -> bool { return a in [b] }) == ELEMENT
+    # `unique` finds an element by its hash: a float is no map key, so this is where floats hash.
+    assert grid(fn(a: float, b: float) -> bool { return [a, b].unique().len() == 1 }) == ELEMENT
+    assert grid(fn(a: float, b: float) -> bool { return (a, 1) == (b, 1) }) == ELEMENT
+    assert grid(fn(a: float, b: float) -> bool { return [a] == [b] }) == ELEMENT
+}
+
+test fn both_zeros_are_one_element() {
+    assert "{[-0.0, 0.0].unique()}" == "[-0.0]"
+    assert "{[0.0, -0.0].unique()}" == "[0.0]"
+    assert values().unique().len() == 8
+}
+
+test fn text() {
+    xs := values()
+    assert ["{x}" for x in xs] == [
+        "0.0", "-0.0", "1.5", "-1.5", "1e-77", "1e+77", "1e+300", "inf", "NaN",
+    ]
+    assert ["{-x}" for x in xs] == [
+        "-0.0", "0.0", "-1.5", "1.5", "-1e-77", "-1e+77", "-1e+300", "-inf", "NaN",
+    ]
+    assert ["{x * 2.0}" for x in xs] == [
+        "0.0", "-0.0", "3.0", "-3.0", "2e-77", "2e+77", "2e+300", "inf", "NaN",
+    ]
+    assert ["{x / 3.0}" for x in xs] == [
+        "0.0", "-0.0", "0.5", "-0.5", "3.333333333333333e-78", "3.3333333333333335e+76",
+        "3.3333333333333335e+299", "inf", "NaN",
+    ]
+}
+
+test fn sort_order() {
+    xs := values()[0..8]
+    xs.sort()
+    assert "{xs}" == "[-1.5, 0.0, -0.0, 1e-77, 1.5, 1e+77, 1e+300, inf]"
+    ys := [1e300, -2.0, 1.5, 1e-300]
+    ys.sort()
+    assert "{ys}" == "[-2.0, 1e-300, 1.5, 1e+300]"
+}
+
+test fn json_text() {
+    assert json.encode(values()[0..7]) == "[0.0,-0.0,1.5,-1.5,1e-77,1e+77,1e+300]"
+}
+
+test fn a_channel_keeps_the_value() {
+    ch := Channel[float](16)
+    parallel {
+        spawn {
+            for x in values() {
+                ch.send(x)
+            }
+            ch.close()
+        }
+    }
+    got: List[str] = []
+    for x in ch {
+        got.push("{x}")
+    }
+    assert got == ["0.0", "-0.0", "1.5", "-1.5", "1e-77", "1e+77", "1e+300", "inf", "NaN"]
+}
+
+# A loop whose value leaves the inline range and comes back.
+test fn a_loop_across_the_range_edge() {
+    x := 1.0
+    for _ in 0..300 {
+        x = x * 2.0
+    }
+    assert x == 2.037035976334486e90
+    for _ in 0..600 {
+        x = x / 2.0
+    }
+    assert x == 4.909093465297727e-91
+    for _ in 0..300 {
+        x = x * 2.0
+    }
+    assert x == 1.0
+}

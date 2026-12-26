@@ -93,10 +93,10 @@ impl Vm {
     }
 
     pub(super) fn type_name(&self, v: Value) -> &'static str {
-        // A boxed float is Float-tagged → `view` yields `Obj(h)` → the `Obj::FloatBox => "float"` arm
-        // below names it (a boxed `BigInt` likewise → "int").
+        // A boxed float or `BigInt` surfaces as `Obj(h)` → its `Obj` arm below names it.
         match v.view() {
             ValueView::Int(_) => "int",
+            ValueView::Float(_) => "float",
             ValueView::Bool(_) => "bool",
             ValueView::Nil => crate::lexer::UNIT,
             ValueView::Obj(h) => match self.heap.get(h) {
@@ -166,6 +166,7 @@ impl Vm {
         }
         match v.view() {
             ValueView::Int(n) => Ok(n.to_string()),
+            ValueView::Float(f) => Ok(format_float(f)),
             ValueView::Bool(b) => Ok(b.to_string()),
             ValueView::Nil => Ok(crate::lexer::UNIT.to_string()),
             // A boxed float/big-int is heap-tagged → the `Obj::FloatBox`/`Obj::BigInt` arms below.

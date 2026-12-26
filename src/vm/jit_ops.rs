@@ -219,7 +219,8 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::Jump(_)
         | Op::JumpIfFalse(_)
         | Op::JumpIfFalseKeep(_)
-        | Op::JumpIfTrueKeep(_) => OpClass::Native,
+        | Op::JumpIfTrueKeep(_)
+        | Op::JumpIfProvided(..) => OpClass::Native,
         Op::ConstBytes(_)
         | Op::Assert { .. }
         | Op::LoadBuiltin(_)
@@ -267,7 +268,6 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::NewAtomic
         | Op::NewAtomicInt
         | Op::PushHandler(_)
-        | Op::JumpIfProvided(..)
         | Op::WaitPoll(_) => OpClass::Interpreted,
         // They read the object with no helper.
         Op::EnsureEnum(_) | Op::MatchArm { .. } => {

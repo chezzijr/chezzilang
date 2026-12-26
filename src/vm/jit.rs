@@ -7,7 +7,8 @@
 //! [`host_get_field`]); a failure deopts. A method call resolves the runtime receiver's
 //! method-table entry in the `jit_native_method` seam and runs the same core the interpreter runs, so
 //! any receiver outside that set deopts at the call. Arguments, locals and returns carry any `Value`
-//! word; the arithmetic lowering tests the inline-int tag and deopts on anything else. It is the smallest
+//! word; the arithmetic lowering takes two inline ints or two inline floats (`jit_float.rs`) and deopts
+//! on anything else. It is the smallest
 //! honest slice of the ABI in
 //! [`docs/design/jit-abi.md`](../../../docs/design/jit-abi.md):
 //!
@@ -29,7 +30,7 @@
 //! goes back into compiled code. Only a proto with an out-of-range jump target or a backward conditional
 //! jump, or a generator, is never compiled. A compiled function that meets a non-inline int, an
 //! arithmetic overflow, a non-int comparison, a zero divisor, a callee that is not compiled
-//! or that prints, writes a field or a global or needs its own frame, or an out-of-range result **deopts**: the operand stack is left
+//! or that needs its own frame, or an out-of-range result **deopts**: the operand stack is left
 //! at that op's entry and [`Vm::try_run_jit`] resumes the interpreter at that same instruction,
 //! with the locals the compiled code already wrote. A deopt never restarts the proto, so no side
 //! effect replays. In a nested call, every compiled caller becomes an interpreter frame at its pending
@@ -114,6 +115,7 @@ pub(super) struct Helpers {
     set_global: FuncId,
     get_captured: FuncId,
     const_float: FuncId,
+    make_float: FuncId,
     eq: FuncId,
     new_struct: FuncId,
     new_enum: FuncId,
@@ -155,13 +157,6 @@ enum FuncState {
 /// What a proto's compiled body can do that a caller must know before it invokes it directly.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Effects {
-    /// A reachable op prints. Such a proto is never direct-called: the interpreter makes the call.
-    pub(super) prints: bool,
-    /// A reachable op may write reachable heap state. A lowered `CallMethod` sets it only when the
-    /// site's method name is `push` (`len`/`join` allocate but write nothing reachable); a helper arm
-    /// that writes (`SetField`, `SetIndex`) sets it directly. Such a proto is never direct-called: the
-    /// interpreter makes the call.
-    pub(super) mutates_heap: bool,
     /// The body needs its own `CallFrame` ([`needs_frame`]). A direct-called body has none: the top
     /// frame is its caller's. Such a proto is never direct-called.
     pub(super) needs_frame: bool,
@@ -391,6 +386,10 @@ impl Cranelift {
             "chezzi_jit_const_float",
             host_const_float as *const () as *const u8,
         );
+        builder.symbol(
+            "chezzi_jit_make_float",
+            host_make_float as *const () as *const u8,
+        );
         builder.symbol("chezzi_jit_eq", host_eq as *const () as *const u8);
         builder.symbol(
             "chezzi_jit_new_struct",
@@ -487,6 +486,7 @@ impl Cranelift {
             set_global: declare_helper(&mut module, "chezzi_jit_set_global", 4),
             get_captured: declare_helper(&mut module, "chezzi_jit_get_captured", 3),
             const_float: declare_helper(&mut module, "chezzi_jit_const_float", 3),
+            make_float: declare_helper(&mut module, "chezzi_jit_make_float", 2),
             eq: declare_helper(&mut module, "chezzi_jit_eq", 5),
             new_struct: declare_helper(&mut module, "chezzi_jit_new_struct", 4),
             new_enum: declare_helper(&mut module, "chezzi_jit_new_enum", 11),
@@ -592,7 +592,16 @@ impl Jit {
         }
     }
 
-    /// The side effects of the compiled body `entry` returned for `pid`.
+    /// The entry point and [`Effects`] of `pid` when this `Vm` already knows its compiled body. It
+    /// neither heats nor compiles.
+    pub(super) fn compiled(&self, pid: ProtoId) -> Option<(*const u8, Effects)> {
+        match self.funcs[pid] {
+            FuncState::Compiled { ptr, effects } => Some((ptr, effects)),
+            FuncState::Unknown | FuncState::Ineligible => None,
+        }
+    }
+
+    /// The [`Effects`] of the compiled body `entry` returned for `pid`.
     pub(super) fn effects(&self, pid: ProtoId) -> Effects {
         match self.funcs[pid] {
             FuncState::Compiled { effects, .. } => effects,
@@ -628,10 +637,8 @@ impl Jit {
             layout,
             func_ctx,
         } = &mut **cranelift.get_or_insert_with(|| Box::new(Cranelift::build()));
-        // Filled in by the lowering arms that own each fact (see `Effects`).
-        let mut effects = Effects {
+        let effects = Effects {
             needs_frame: needs_frame(program, proto),
-            ..Effects::default()
         };
         let mut sig = module.make_signature();
         for _ in 0..PARAMS {
@@ -691,6 +698,7 @@ impl Jit {
                         | Op::JumpIfFalse(_)
                         | Op::JumpIfFalseKeep(_)
                         | Op::JumpIfTrueKeep(_)
+                        | Op::JumpIfProvided(..)
                         | Op::Return
                         | Op::Call(_)
                         | Op::CallProto { .. }
@@ -759,9 +767,13 @@ impl Jit {
             bcx.ins().return_(&[unknown]);
 
             bcx.switch_to_block(prologue);
-            // The frame's arrival count must be the proto's exact arity: a short entry has
-            // `JumpIfProvided` prologue ops, which are not in the supported set.
-            let arity_ok = bcx.ins().icmp_imm_s(IntCC::Equal, argc, proto.arity as i64);
+            // The frame's arrival count must be one the proto takes (`Proto::accepts`); a short entry
+            // fills its defaults in `JumpIfProvided`.
+            let extra = bcx.ins().iadd_imm_s(argc, -(proto.min_arity as i64));
+            let defaults = (proto.arity - proto.min_arity) as i64;
+            let arity_ok = bcx
+                .ins()
+                .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, extra, defaults);
             let check = bcx.create_block();
             let prologue_bail = bcx.ins().iconst(types::I64, BAIL_BASE as i64);
             bcx.ins()
@@ -784,6 +796,7 @@ impl Jit {
                 program,
                 vm,
                 base,
+                argc,
                 floor,
                 home,
                 returns_interpreted: returns_interpreted(proto),
@@ -793,7 +806,6 @@ impl Jit {
                 vst: Vec::new(),
                 entry_vst: Vec::new(),
                 stack_pops: Vec::new(),
-                effects: &mut effects,
                 terminated: false,
                 call_next: call_base,
                 inline_bail: None,
@@ -930,6 +942,8 @@ struct Lower<'a, 'b> {
     program: &'a Program,
     vm: cranelift_codegen::ir::Value,
     base: cranelift_codegen::ir::Value,
+    /// The arguments this entry arrived with; fewer than the arity when the callee fills defaults.
+    argc: cranelift_codegen::ir::Value,
     floor: cranelift_codegen::ir::Value,
     home: cranelift_codegen::ir::Value,
     returns_interpreted: bool,
@@ -939,7 +953,6 @@ struct Lower<'a, 'b> {
     vst: Vec<cranelift_codegen::ir::Value>,
     entry_vst: Vec<cranelift_codegen::ir::Value>,
     stack_pops: Vec<cranelift_codegen::ir::Value>,
-    effects: &'a mut Effects,
     terminated: bool,
     /// The next `Op::Call` site id this body embeds; starts at its proto's dense base.
     call_next: usize,
@@ -1192,8 +1205,6 @@ impl Lower<'_, '_> {
                 // The literal's operands are on `vm.stack`; the helper runs the interpreter's one
                 // `new_map` core and pushes the map. Only flat scalar keys are admitted (a
                 // struct/enum key's `hash`/`eq` is user code, so it deopts before any hook runs).
-                // No `mutates_heap`: a literal allocates a fresh map and writes nothing reachable,
-                // so a deopt never replays it and a pure map-building proto stays direct-callable.
                 self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.new_map);
                 let n = self.bcx.ins().iconst(types::I64, *n as i64);
@@ -1244,7 +1255,6 @@ impl Lower<'_, '_> {
             }
             Op::GetIndex => self.lower_get_index(ip, span),
             Op::SetIndex => {
-                self.effects.mutates_heap = true;
                 self.lower_set_index(ip, span);
             }
             Op::ConstStr(s) => {
@@ -1283,7 +1293,6 @@ impl Lower<'_, '_> {
             }
             Op::GetField { name, ic } => self.lower_get_field(name, *ic, ip),
             Op::SetField { name, ic } => {
-                self.effects.mutates_heap = true;
                 self.lower_set_field(name, *ic, ip);
             }
             Op::GetLocal(slot) => {
@@ -1308,15 +1317,12 @@ impl Lower<'_, '_> {
                 let cur = self.load_slot(*slot);
                 let (x, not_int) = int_of(self.bcx, cur);
                 let r = self.bcx.ins().iconst(types::I64, *val);
-                self.lower_bin(x, r, not_int, *kind, ip)?;
+                self.lower_bin(x, r, Some(not_int), *kind, ip)?;
             }
             Op::BinLocalLocal { a, b, kind } => {
                 let la = self.load_slot(*a);
                 let lb = self.load_slot(*b);
-                let (x, bx) = int_of(self.bcx, la);
-                let (y, by) = int_of(self.bcx, lb);
-                let bad = self.bcx.ins().bor(bx, by);
-                self.lower_bin(x, y, bad, *kind, ip)?;
+                self.lower_bin_words(la, lb, *kind, ip)?;
             }
             Op::Add
             | Op::Sub
@@ -1350,10 +1356,7 @@ impl Lower<'_, '_> {
                 };
                 let r = self.pop();
                 let l = self.pop();
-                let (rv, br) = int_of(self.bcx, r);
-                let (lv, bl) = int_of(self.bcx, l);
-                let bad = self.bcx.ins().bor(bl, br);
-                self.lower_bin(lv, rv, bad, kind, ip)?;
+                self.lower_bin_words(l, r, kind, ip)?;
             }
             Op::Eq => self.lower_eq(false, ip),
             Op::NotEq => self.lower_eq(true, ip),
@@ -1371,16 +1374,7 @@ impl Lower<'_, '_> {
                 let word = self.bool_word(is_false);
                 self.vst.push(word);
             }
-            Op::Neg => {
-                let word = self.pop();
-                let (x, not_int) = int_of(self.bcx, word);
-                let value = self.bcx.ins().ineg(x);
-                // `-(-2^62)` does not fit inline.
-                let (word, wide) = encode_int_checked(self.bcx, value);
-                let bad = self.bcx.ins().bor(not_int, wide);
-                self.guard(bad, ip);
-                self.vst.push(word);
-            }
+            Op::Neg => self.lower_neg(ip),
             Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shr => {
                 let r = self.pop();
                 let l = self.pop();
@@ -1491,8 +1485,22 @@ impl Lower<'_, '_> {
                 self.bcx.ins().brif(taken, target, &base, next, &base);
                 self.terminated = true;
             }
+            Op::JumpIfProvided(slot, t) => {
+                let (Some(&target), Some(&next)) = (self.blocks.get(t), self.blocks.get(&(ip + 1)))
+                else {
+                    return Err(());
+                };
+                self.sync();
+                let provided = self.bcx.ins().icmp_imm_s(
+                    IntCC::UnsignedGreaterThan,
+                    self.argc,
+                    i64::from(*slot),
+                );
+                let base = [barg(self.slot_base)];
+                self.bcx.ins().brif(provided, target, &base, next, &base);
+                self.terminated = true;
+            }
             Op::DefineGlobalSlot(slot) | Op::SetGlobalSlot(slot) => {
-                self.effects.mutates_heap = true;
                 let word = self.pop();
                 let f = declare(self.module, self.bcx, self.helpers.set_global);
                 let slot = self.bcx.ins().iconst(types::I64, *slot as i64);
@@ -1503,6 +1511,11 @@ impl Lower<'_, '_> {
                 self.lower_out_helper(self.helpers.get_captured, &[slot], ip);
             }
             Op::ConstFloat(x) => {
+                if let Some(v) = Value::float_inline(*x) {
+                    let word = self.bcx.ins().iconst(types::I64, v.to_bits() as i64);
+                    self.vst.push(word);
+                    return Ok(());
+                }
                 // Allocates, so the operands below it are rooted first.
                 self.sync();
                 let bits = self.bcx.ins().iconst(types::I64, x.to_bits() as i64);
@@ -1583,7 +1596,6 @@ impl Lower<'_, '_> {
                 self.terminated = true;
             }
             Op::CallPrint(argc) => {
-                self.effects.prints = true;
                 self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.call_print);
                 let argc = self.bcx.ins().iconst(types::I64, *argc as i64);
@@ -1680,7 +1692,6 @@ impl Lower<'_, '_> {
             | Op::MakeFunc(_)
             | Op::MakeFuncIn(_)
             | Op::MakeMethodFunc { .. }
-            | Op::JumpIfProvided(..)
             | Op::MakeCffi(_)
             | Op::MakeClosure(..)
             | Op::SliceRange
@@ -1708,7 +1719,7 @@ impl Lower<'_, '_> {
     /// Lower one `CallMethod` (`hook: None`) or `CallHook`. The receiver and arguments are
     /// materialised on `vm.stack`, so the helper both roots them across its GC poll and leaves a
     /// deopt this op's entry stack unchanged. A user method's compiled body is admitted by
-    /// `run_compiled`'s effects gate; a builtin only through the narrow `jit_native_method` seam.
+    /// `run_compiled`'s guards; a builtin only through the narrow `jit_native_method` seam.
     fn lower_method(
         &mut self,
         method: crate::base::method_table::MethodId,
@@ -1731,10 +1742,6 @@ impl Lower<'_, '_> {
         {
             return self.lower_method_inline(method, argc, ic, ip, span, implementors);
         }
-        // The one helper-admitted native that changes reachable heap is `push`. A proto whose body
-        // may run it is never direct-called. Every other
-        // admitted shape (a pure compiled body, `len`, `join`) leaves no reachable effect.
-        self.effects.mutates_heap |= self.program.methods.name(method) == "push";
         self.sync();
         let f = declare(self.module, self.bcx, self.helpers.method);
         let method = self.bcx.ins().iconst(types::I64, method.0 as i64);
@@ -1893,12 +1900,13 @@ impl Lower<'_, '_> {
 
     /// Lower one binary op over two decoded ints. Ordering pushes a bool; `Add`/`Sub`/`Mul`
     /// push the checked result; `Div`/`Mod` guard a zero divisor *before* the trapping machine
-    /// instruction. A failure deopts at this op with the entry stack restored.
+    /// instruction. A failure, or `bad0` ("an operand is not an inline int") when the caller has not
+    /// tested it, deopts at this op with the entry stack restored.
     fn lower_bin(
         &mut self,
         l: cranelift_codegen::ir::Value,
         r: cranelift_codegen::ir::Value,
-        bad0: cranelift_codegen::ir::Value,
+        bad0: Option<cranelift_codegen::ir::Value>,
         kind: crate::base::op::BinKind,
         ip: usize,
     ) -> Result<(), ()> {
@@ -1906,7 +1914,9 @@ impl Lower<'_, '_> {
         if let Some(cc) = ordered_cc(kind) {
             let cmp = self.bcx.ins().icmp(cc, l, r);
             let word = self.bool_word(cmp);
-            self.guard(bad0, ip);
+            if let Some(bad) = bad0 {
+                self.guard(bad, ip);
+            }
             self.vst.push(word);
             return Ok(());
         }
@@ -1917,7 +1927,7 @@ impl Lower<'_, '_> {
                 // guard must branch, not `select`: the latter still evaluates the `sdiv`. The
                 // quotient can still leave the inline range, so the result is re-tested.
                 let zero = self.bcx.ins().icmp_imm_s(IntCC::Equal, r, 0);
-                let bad = self.bcx.ins().bor(bad0, zero);
+                let bad = bad0.map_or(zero, |bad| self.bcx.ins().bor(bad, zero));
                 self.guard(bad, ip);
                 let value = if matches!(kind, BinKind::Div) {
                     self.bcx.ins().sdiv(l, r)
@@ -1930,7 +1940,7 @@ impl Lower<'_, '_> {
             }
             BinKind::Add | BinKind::Sub | BinKind::Mul => {
                 let (value, overflow) = int_bin(self.bcx, l, r, kind);
-                let bad = self.bcx.ins().bor(bad0, overflow);
+                let bad = bad0.map_or(overflow, |bad| self.bcx.ins().bor(bad, overflow));
                 self.guard(bad, ip);
                 let word = encode_int(self.bcx, value);
                 self.vst.push(word);
@@ -1987,8 +1997,8 @@ impl Lower<'_, '_> {
             .load(types::I64, MemFlagsData::trusted(), out, 0)
     }
 
-    /// `==` (`negate`: `!=`). Two inline ints compare natively; any other pair asks `host_eq`, which
-    /// answers when no `eq` hook can run and else deopts at `ip` before one does.
+    /// `==` (`negate`: `!=`). Two inline ints or two inline floats compare natively; any other pair asks
+    /// `host_eq`, which answers when no `eq` hook can run and else deopts at `ip` before one does.
     fn lower_eq(&mut self, negate: bool, ip: usize) {
         let r = self.pop();
         let l = self.pop();
@@ -2010,9 +2020,7 @@ impl Lower<'_, '_> {
         let word = self.bool_word(cmp);
         self.bcx.ins().jump(join, &[barg(word)]);
         self.bcx.switch_to_block(other);
-        let negate = self.bcx.ins().iconst(types::I64, negate as i64);
-        self.lower_out_helper(self.helpers.eq, &[l, r, negate], ip);
-        let word = self.vst.pop().expect("lower_out_helper pushed a word");
+        let word = self.eq_floats_or_helper(l, r, negate, ip);
         self.bcx.ins().jump(join, &[barg(word)]);
         self.bcx.switch_to_block(join);
         self.vst.push(self.bcx.block_params(join)[0]);
@@ -2227,17 +2235,7 @@ impl Vm {
             self.frames[fi].jit_resume = ip;
             Ok(true)
         } else if status == CALL_YIELD {
-            // Materialized frames land above this frame in call order (deepest last, on top).
-            // Every frame but the deepest completed its pending call into the chain below it, so it
-            // parks just past that `Call` (`ip + 1`). The deepest carries its own `ip` and resume
-            // point (`run_compiled`).
-            let mut pending = std::mem::take(&mut self.jit_yield_frames);
-            pending.reverse();
-            let n_inter = pending.len().saturating_sub(1);
-            for f in &mut pending[..n_inter] {
-                f.ip += 1;
-            }
-            self.frames.extend(pending);
+            self.jit_push_yielded();
             // `jit_resume_ip` is this frame's call ip (the last stash on the way out). With nothing
             // materialized the call is still pending: go back in at the call's block, which runs it
             // through `host_call` with the callee slot and args already on the operand stack.
@@ -2251,7 +2249,6 @@ impl Vm {
             } else {
                 (call_ip + 1, self.jit_resume_after(pid, call_ip))
             };
-            self.cur_base = self.frames[top].base;
             match self.jit_over_cap(Span::default()) {
                 None => Ok(true),
                 Some(e) => self.on_step_fault(base_level, e).map(|()| true),
@@ -2278,6 +2275,19 @@ impl Vm {
         }
     }
 
+    /// Push the frames of a stopped chain ([`CALL_YIELD`]) in call order, the deepest on top. Every
+    /// frame but the deepest completed its pending call into the chain below it, so it parks just past
+    /// that `Call` (`ip + 1`). The deepest carries its own `ip` and resume point (`run_compiled`).
+    pub(super) fn jit_push_yielded(&mut self) {
+        while let Some(mut f) = self.jit_yield_frames.pop() {
+            if !self.jit_yield_frames.is_empty() {
+                f.ip += 1;
+            }
+            self.cur_base = f.base;
+            self.frames.push(f);
+        }
+    }
+
     /// Count a deopt of `pid` at `ip`. A planned exit is not one.
     pub(super) fn jit_count_bail(&self, pid: ProtoId, ip: usize) {
         let op = &self.program.protos[pid].code[ip];
@@ -2299,6 +2309,9 @@ impl Vm {
             .map_or(NO_RESUME, |jit| jit.resume_at(pid, ip + 1))
     }
 }
+
+#[path = "jit_float.rs"]
+mod float;
 
 #[cfg(test)]
 #[path = "jit_tests.rs"]

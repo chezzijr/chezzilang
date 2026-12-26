@@ -76,6 +76,7 @@ impl Vm {
         // run's module globals, a module that initializes later included.
         worker.module_objs = Arc::clone(&self.module_objs);
         worker.fn_values = Arc::clone(&self.fn_values);
+        worker.char_strs = Arc::clone(&self.char_strs);
         worker.callback_roots = Arc::clone(&self.callback_roots);
         worker.callback_pins = Arc::clone(&self.callback_pins);
         // …and the blocked-party registry with it, for the same reason: the process-wide deadlock
