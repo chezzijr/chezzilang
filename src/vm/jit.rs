@@ -1212,7 +1212,7 @@ impl Lower<'_, '_> {
             }
             Op::NewMap(n) => {
                 // The literal's operands are on `vm.stack`; the helper runs the interpreter's one
-                // `new_map` core and pushes the map. Only flat scalar keys are admitted (a
+                // `new_map` core and pushes the map. Only plain keys are admitted (a
                 // struct/enum key's `hash`/`eq` is user code, so it deopts before any hook runs).
                 self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.new_map);
