@@ -51,11 +51,19 @@ const FIRST_BITS: u32 = 2;
 /// Segments: 0 for `[0, 4)`, then one per power of two up to `[1 << 31, 1 << 32)`.
 const SEGS: usize = 33 - FIRST_BITS as usize;
 
-/// `(segment, offset)` of dense slot `i`. `i | 3` is never 0, so `ilog2` needs no zero case:
-/// segment 0 is `ilog2` 1 (slots 0 to 3), and segment `k >= 1` is `ilog2` `k + 1`.
+/// Slot `i` is in segment `SEG_OF_CLZ - (i | SEG_MIN).leading_zeros()`, on 64 bits. `i | SEG_MIN` is
+/// never 0: segment 0 holds slots 0 to 3, and each later segment one power of two. Compiled code does
+/// the same math (`vm/jit_access.rs`).
+pub(super) const SEG_MIN: u64 = (1 << FIRST_BITS) - 1;
+pub(super) const SEG_OF_CLZ: u32 = u64::BITS - FIRST_BITS;
+
+/// An entry of the segment table.
+pub(super) type Segment = AtomicPtr<MaybeUninit<Slot>>;
+
+/// `(segment, offset)` of dense slot `i`.
 #[inline]
 fn locate(i: usize) -> (usize, usize) {
-    let k = (i | ((1 << FIRST_BITS) - 1)).ilog2() as usize + 1 - FIRST_BITS as usize;
+    let k = (SEG_OF_CLZ - (i as u64 | SEG_MIN).leading_zeros()) as usize;
     (k, i - seg_start(k))
 }
 
@@ -76,7 +84,7 @@ pub(super) struct Slab {
     /// Segment `k`'s storage (`seg_cap(k)` slots) moved back by `seg_start(k)` slots, so dense
     /// slot `i` of segment `k` is at `segs[k].wrapping_add(i)` (no offset to compute). Null
     /// before slot `seg_start(k)` exists. [`seg_base`](Slab::seg_base) gives the storage's address.
-    segs: [AtomicPtr<MaybeUninit<Slot>>; SEGS],
+    segs: [Segment; SEGS],
     /// Slots ever appended. Every slot below it is initialized (a swept slot holds `obj: None`).
     /// Written only by [`push`](Slab::push), under the [`SlabAppend`] token.
     len: AtomicUsize,
@@ -120,6 +128,12 @@ impl Slab {
             _owns: PhantomData,
         };
         (slab, SlabAppend { slab: id })
+    }
+
+    /// The segment table, for compiled code. It lives as long as the slab.
+    #[cfg(feature = "jit")]
+    pub(super) fn segs(&self) -> *const Segment {
+        self.segs.as_ptr()
     }
 
     /// Slots ever appended.

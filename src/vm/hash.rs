@@ -468,7 +468,7 @@ impl Vm {
                 let (variant_id, payload) = (*variant_id, payload.to_vec());
                 let nh = self.heap.alloc(Obj::Enum {
                     variant_id,
-                    payload: RVec::from_slice(&payload),
+                    payload: Fields::from_slice(&payload),
                 });
                 visited.insert(h, nh);
                 let copied: Vec<Value> = payload

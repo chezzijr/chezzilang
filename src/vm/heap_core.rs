@@ -185,6 +185,12 @@ impl Default for HeapCore {
 }
 
 impl HeapCore {
+    /// See `Slab::segs`.
+    #[cfg(feature = "jit")]
+    pub(super) fn segs(&self) -> *const super::heap_slab::Segment {
+        self.slots.segs()
+    }
+
     /// Slot `h` (see `Slab::get`).
     #[inline]
     pub(super) fn get(&self, h: GcRef) -> &Slot {

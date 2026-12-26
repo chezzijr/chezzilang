@@ -148,6 +148,13 @@ impl GcCoord {
         self.stw.load(Ordering::Relaxed)
     }
 
+    /// The flag [`stop_requested`](GcCoord::stop_requested) loads, for compiled code. It lives as long
+    /// as the coordinator.
+    #[cfg(feature = "jit")]
+    pub fn stop_flag(&self) -> *const AtomicBool {
+        &self.stw
+    }
+
     /// The stops so far and the longest stop (request to restart, the collection included).
     pub fn stop_stats(&self) -> (u64, Duration) {
         let st = self.lock();

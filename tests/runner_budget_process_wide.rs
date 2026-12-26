@@ -14,7 +14,7 @@ static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const BURN: &str = r#"import std.concurrency
 fn burn(n: int) -> int {
     s := 0
-    for i in 0..n {
+    for i in 0..n * 4 {
         s += i % 7
     }
     return s

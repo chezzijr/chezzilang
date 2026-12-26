@@ -1,7 +1,7 @@
 //! Which protos and ops the JIT takes: the control flow of a body, the class of each op, where an
 //! interpreted frame goes back into compiled code, and the small pure bodies it inlines (`feature = "jit"`). The lowering itself is in `jit.rs`.
 
-use super::jit::METHOD_WAYS;
+use super::jit::{DIRECT, METHOD_WAYS};
 use super::*;
 use crate::base::builtin::Builtin;
 use crate::base::hooks::Hook;
@@ -200,6 +200,7 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::NewList(_)
         | Op::NewMap(_)
         | Op::NewStruct(..)
+        | Op::NewEnum { .. }
         | Op::GetField { .. }
         | Op::GetIndex
         | Op::SetField { .. }
@@ -246,7 +247,6 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::NewCell
         | Op::CellLoad
         | Op::CellStore
-        | Op::NewEnum { .. }
         | Op::MakeFunc(_)
         | Op::MakeFuncIn(_)
         | Op::MakeMethodFunc { .. }
@@ -255,7 +255,6 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::SliceRange
         | Op::ToStrFmt(_)
         | Op::ChanRecvOrClosed
-        | Op::EnsureEnum(_)
         | Op::MatchNoArm(_)
         | Op::EnterNursery
         | Op::JoinNursery
@@ -269,8 +268,15 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::NewAtomic
         | Op::NewAtomicInt
         | Op::PushHandler(_)
-        | Op::MatchArm { .. }
         | Op::WaitPoll(_) => OpClass::Interpreted,
+        // They read the object with no helper.
+        Op::EnsureEnum(_) | Op::MatchArm { .. } => {
+            if DIRECT {
+                OpClass::Native
+            } else {
+                OpClass::Interpreted
+            }
+        }
         // A generator's frame leaves and comes back by value.
         Op::Yield => OpClass::Refused,
     }
@@ -315,7 +321,10 @@ pub(super) fn needs_frame(program: &Program, proto: &Proto) -> bool {
         }
         if matches!(
             op,
-            Op::ChanRecvOrClosed | Op::Assert { .. } | Op::CallBuiltin(Builtin::Panic, _)
+            Op::ChanRecvOrClosed
+                | Op::Assert { .. }
+                | Op::MatchNoArm(_)
+                | Op::CallBuiltin(Builtin::Panic, _)
         ) {
             continue;
         }
