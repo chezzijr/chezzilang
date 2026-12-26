@@ -190,6 +190,14 @@ Resource caps, measured:
   cell gives the wall time of the whole process. Every run ended OVER-MEMORY. A job whose output
   passes the cap ends the run the same way: every other job is cut at its wait, a sleeping one and
   one waiting under a host frame too.
+- **After the cap trips, every other task stops.** It stops at its next wait, loop step or function
+  call, and after each op that takes something from another task (a channel, a box, a socket). Plain data
+  shared without a lock is no such op: a `while flag.on == 0 {}` loop may still end and run the next line. The aborted task's `defer`s run whole, and
+  one of them may send on a channel, close it or set a `Shared`. The task it wakes does not run on: it
+  ends at that `recv`, `send`, `wait` or `get`, and no `recover` catches that. Its own `defer`s run, and a `defer`
+  it is inside finishes, but the code after that `defer` does not run. A `defer` that allocates enough to start a new
+  collection while the heap is still over the cap is cut, so one that allocates without end ends. The verdict is always OVER-MEMORY. A `defer` of the aborted task that waits for a
+  stopped task never ends; the report lists that deadlock as an `also` line.
 - **`--max-heap` counts a pool job's captured payload while the job is queued or runs.** The
   payload is objects of the run's one heap. A test whose unfinished jobs together exceed the cap
   trips, sleeping jobs included (`three_hundred_jobs_capture_a_megabyte_each`: peak RSS 20.6-21.0 MB

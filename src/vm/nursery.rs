@@ -125,6 +125,12 @@ impl Vm {
     /// The sched of this task's daemon group, built at the group's first `spawn`. A daemon inherits
     /// no cancel: a parent's fault or cancel does not reach it (Go).
     fn daemon_sched(&mut self, span: Span) -> Arc<MnSched> {
+        if self.quiesce.over_memory_tripped()
+            && self.in_cleanup()
+            && let Some(fresh) = self.quiesce.cleanup_group(&self.daemons)
+        {
+            self.daemons = fresh;
+        }
         let daemons = Arc::clone(&self.daemons);
         let core = daemons.get_or_init(|| {
             Arc::new(DaemonCore {

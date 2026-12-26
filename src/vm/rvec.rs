@@ -6,7 +6,8 @@
 //! reach it. Only the stop-the-world collector frees a retired buffer.
 //!
 //! - An `RVec<T>` is one `AtomicPtr` to a [`Header`] block: one allocation, the header and then
-//!   `cap` inline atomic slots, zeroed at allocation. A null pointer is the empty vec. The
+//!   `cap` inline atomic slots, zeroed at allocation. A table's block has a count word between them
+//!   ([`Elem::COUNTS_MARKED`]). A null pointer is the empty vec. The
 //!   header's `cap` and `len` are `u64`s, as a Go slice's length is an `int`: a vec holds as
 //!   many elements as a block of at most `isize::MAX` bytes has room for (`max_cap`).
 //! - Allocation failure: [`RVec::try_with_capacity`] and [`RVec::try_zeroed`] return
@@ -97,6 +98,14 @@ pub trait Elem: Copy + sealed::Sealed {
     fn store(slot: &Self::Slot, v: Self);
     /// A new slot that holds `v`.
     fn new_slot(v: Self) -> Self::Slot;
+    /// Whether a block of these elements has a count word after its [`Header`]: the number of its
+    /// elements that are [`marked`](Elem::marked). Only a table's block has one ([`Numbered`]).
+    const COUNTS_MARKED: bool = false;
+    /// Whether the count word counts this element.
+    #[inline(always)]
+    fn marked(&self) -> bool {
+        false
+    }
 }
 
 /// An 8-byte word in an `AtomicU64`, as its bits (`$to` and `$from` convert), with the
@@ -205,19 +214,12 @@ impl Elem for (u64, Value) {
 /// word alone (`vm/map_data.rs`).
 pub trait CachedHash: Elem {
     fn load_hash(slot: &Self::Slot) -> u64;
-    /// Store nil over every `Value` of the entry (a removed entry keeps nothing alive).
-    fn clear(slot: &Self::Slot);
 }
 
 impl CachedHash for (u64, Value, Value) {
     #[inline(always)]
     fn load_hash([h, _, _]: &[AtomicU64; 3]) -> u64 {
         u64::load(h)
-    }
-    #[inline(always)]
-    fn clear([_, k, v]: &[AtomicU64; 3]) {
-        Value::store(k, Value::nil());
-        Value::store(v, Value::nil());
     }
 }
 
@@ -226,14 +228,10 @@ impl CachedHash for (u64, Value) {
     fn load_hash([h, _]: &[AtomicU64; 2]) -> u64 {
         u64::load(h)
     }
-    #[inline(always)]
-    fn clear([_, e]: &[AtomicU64; 2]) {
-        Value::store(e, Value::nil());
-    }
 }
 
 /// An entry as a table's block holds it: the entry and its number word (the insertion number, and
-/// the removed mark in the top bit, `vm/map_data.rs`).
+/// the removed mark in the top bit).
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub struct Numbered<E> {
@@ -241,18 +239,41 @@ pub struct Numbered<E> {
     pub num: u64,
 }
 
+/// The bit of a number word that marks its entry removed.
+const REMOVED: u64 = 1 << 63;
+
+impl<E> Numbered<E> {
+    /// Whether the entry is removed.
+    #[inline(always)]
+    pub(super) fn is_removed(&self) -> bool {
+        self.num & REMOVED != 0
+    }
+}
+
 /// The slot of a [`Numbered`] entry: the entry's own words, then the number word.
 #[repr(C)]
 pub struct NumberedSlot<S> {
     pub(super) entry: S,
-    pub(super) num: AtomicU64,
+    num: AtomicU64,
+}
+
+impl<S> NumberedSlot<S> {
+    /// Whether the entry is removed.
+    #[inline(always)]
+    pub(super) fn is_removed(&self) -> bool {
+        self.num.load(Ordering::Relaxed) & REMOVED != 0
+    }
 }
 
 impl<E: CachedHash> sealed::Sealed for Numbered<E> {}
 impl<E: CachedHash> Elem for Numbered<E> {
     type Slot = NumberedSlot<E::Slot>;
-    /// The number word last: a remove marks it before it clears the entry (Release), so a load
-    /// that saw a cleared `Value` (Acquire) also sees the mark.
+    const COUNTS_MARKED: bool = true;
+    #[inline(always)]
+    fn marked(&self) -> bool {
+        self.is_removed()
+    }
+    /// The number word last, so an entry that was removed before the load is seen as removed.
     #[inline(always)]
     fn load(slot: &Self::Slot) -> Self {
         let entry = E::load(&slot.entry);
@@ -352,18 +373,27 @@ impl Header {
     }
 }
 
-/// The offset of slot 0 from the block's start (the same for every `cap`): the header, padded to
-/// the slot's alignment, as `Layout::extend` places it. A constant, so a slot access in a debug
+/// The offset of slot 0 from the block's start (the same for every `cap`): the header and the count
+/// word of a block that has one ([`Elem::COUNTS_MARKED`]), padded to the slot's alignment. A constant, so a slot access in a debug
 /// build does not run the layout math (it was most of a list op's time there).
 #[inline(always)]
 const fn data_offset<T: Elem>() -> usize {
-    const { size_of::<Header>().next_multiple_of(align_of::<T::Slot>()) }
+    const {
+        let count = if T::COUNTS_MARKED {
+            size_of::<AtomicU64>()
+        } else {
+            0
+        };
+        (size_of::<Header>() + count).next_multiple_of(align_of::<T::Slot>())
+    }
 }
 
 /// The layout of a block of `cap` slots, or `None` when its byte size passes `isize::MAX`.
 fn try_block_layout<T: Elem>(cap: usize) -> Option<Layout> {
-    let data = Layout::array::<T::Slot>(cap).ok()?;
-    Some(Layout::new::<Header>().extend(data).ok()?.0.pad_to_align())
+    let slots = Layout::array::<T::Slot>(cap).ok()?;
+    let size = data_offset::<T>().checked_add(slots.size())?;
+    let align = slots.align().max(align_of::<Header>());
+    Some(Layout::from_size_align(size, align).ok()?.pad_to_align())
 }
 
 /// The layout of a block that `alloc_block` allocated, so its size fits.
@@ -504,6 +534,19 @@ unsafe fn slot<'a, T: Elem>(h: *mut Header, i: usize) -> &'a T::Slot {
             .cast::<T::Slot>()
             .add(i)
     }
+}
+
+/// The count word of block `h`: how many of its elements are marked.
+///
+/// # Safety
+///
+/// `h` is a live block of `T`s; the returned reference does not outlive the block.
+#[inline(always)]
+unsafe fn marked_count<'a, T: Elem>(h: *mut Header) -> &'a AtomicU64 {
+    const { assert!(T::COUNTS_MARKED) };
+    // SAFETY: the caller's contract: `data_offset` keeps room for the word after the header, and
+    // `alloc_block` zeroed it.
+    unsafe { &*h.add(1).cast::<AtomicU64>() }
 }
 
 /// Read slot `i` of `h`.
@@ -676,10 +719,22 @@ impl<T: Elem> Default for RVec<T> {
 /// Where compiled code finds an element (`vm/jit_access.rs`): the vec's block pointer (null for an empty
 /// vec with no block), then the block's length and its first slot.
 #[cfg(feature = "jit")]
-impl RVec<Value> {
-    pub(super) const BLOCK: usize = std::mem::offset_of!(RVec<Value>, ptr);
+impl<T: Elem> RVec<T> {
+    pub(super) const BLOCK: usize = std::mem::offset_of!(RVec<T>, ptr);
     pub(super) const LEN: usize = std::mem::offset_of!(Header, len);
-    pub(super) const DATA: usize = data_offset::<Value>();
+    pub(super) const DATA: usize = data_offset::<T>();
+}
+
+/// Where compiled code finds the words of a table's entry, from the start of its slot
+/// (`vm/jit_map.rs`): the entry's words are `u64`s in the order hash, key, value.
+#[cfg(feature = "jit")]
+impl<S> NumberedSlot<S> {
+    pub(super) const HASH: usize = std::mem::offset_of!(NumberedSlot<S>, entry);
+    pub(super) const KEY: usize = Self::HASH + size_of::<AtomicU64>();
+    /// The last word of the entry: a map's value, a set's element.
+    pub(super) const LAST: usize = Self::HASH + size_of::<S>() - size_of::<AtomicU64>();
+    /// The number word; its sign bit is the mark.
+    pub(super) const NUM: usize = std::mem::offset_of!(NumberedSlot<S>, num);
 }
 
 impl<T: Elem> RVec<T> {
@@ -856,9 +911,19 @@ impl<T: Elem> RVec<T> {
         };
         let new_cap = grown_cap::<T>(cap, min_cap);
         let new = alloc_block::<T>(new_cap);
+        let mut marked = 0;
         for i in 0..len {
             // SAFETY: `i < len <= cap` of the live block `old`, and `len <= cap < new_cap`.
-            unsafe { store(new, i, load::<T>(old, i)) };
+            unsafe {
+                let v = load::<T>(old, i);
+                marked += u64::from(v.marked());
+                store(new, i, v);
+            }
+        }
+        if T::COUNTS_MARKED {
+            // The marks of the copy, not the count of `old`, which a racing remove can move.
+            // SAFETY: `new` is this thread's own block, and it has the word.
+            unsafe { new.add(1).cast::<u64>().write(marked) };
         }
         // SAFETY: `new` is this thread's own block; no other thread has seen it.
         unsafe { (*new).set_len(len) };
@@ -1002,6 +1067,63 @@ impl<T: Elem> RVec<T> {
             i: 0,
             _v: PhantomData,
         }
+    }
+}
+
+/// A table's block (`vm/map_data.rs`). A mark and its count are in one block, so a cleanup or a grow
+/// replaces both at once. Under racing removes and pushes the count stays the number of marks below
+/// `len`: every mark and unmark is one atomic read-and-write that pays for its own count, and `len` of
+/// one block only rises.
+impl<E: CachedHash> RVec<Numbered<E>> {
+    /// The elements that are not removed.
+    #[inline]
+    pub(super) fn live_len(&self) -> usize {
+        let (h, len, _) = self.snapshot();
+        if h.is_null() {
+            return 0;
+        }
+        // SAFETY: as in `snapshot`.
+        let removed = unsafe { marked_count::<Numbered<E>>(h) }.load(Ordering::Relaxed);
+        // A racing push can take its count off before the remove has added it, so the word can be below
+        // zero for a moment.
+        len.saturating_sub((removed as i64).max(0) as usize)
+    }
+
+    /// Append `v`, which is not removed, and return its position; a grow retires the old block on
+    /// `heap`. Two racing pushes can take one position: the later one stays.
+    #[inline]
+    pub(super) fn push_live(&self, heap: &Heap, v: Numbered<E>) -> usize {
+        let (h, len) = self.reserve(heap, 1);
+        // SAFETY: `len < cap` in the live block `h`.
+        unsafe {
+            let slot = slot::<Numbered<E>>(h, len);
+            E::store(&slot.entry, v.entry);
+            if slot.num.swap(v.num, Ordering::Relaxed) & REMOVED != 0 {
+                marked_count::<Numbered<E>>(h).fetch_sub(1, Ordering::Relaxed);
+            }
+            // It fails when a racing push raised `len` already.
+            let _ = (*h).len.compare_exchange(
+                len as u64,
+                len as u64 + 1,
+                Ordering::Release,
+                Ordering::Relaxed,
+            );
+        }
+        len
+    }
+}
+
+impl<E: CachedHash> View<'_, Numbered<E>> {
+    /// Mark element `i` of the snapshot removed and return the count of marked elements, or `None`
+    /// when `i` is past the snapshot or removed already.
+    #[inline]
+    pub(super) fn mark_removed(&self, i: usize) -> Option<usize> {
+        if self.slot(i)?.num.fetch_or(REMOVED, Ordering::Relaxed) & REMOVED != 0 {
+            return None;
+        }
+        // SAFETY: the snapshot block is live until the next safepoint, and it holds element `i`.
+        let count = unsafe { marked_count::<Numbered<E>>(self.h) };
+        Some(count.fetch_add(1, Ordering::Relaxed).wrapping_add(1) as usize)
     }
 }
 
@@ -1287,16 +1409,16 @@ mod tests {
         assert_eq!((h, k.to_bits(), x.to_bits()), (1, v.to_bits(), v.to_bits()));
     }
 
-    /// The constant slot offset is where `Layout::extend` puts the first slot, for every element
-    /// type (the block layout reads `Layout`, a slot access reads the constant).
+    /// The constant slot offset is where `Layout::extend` puts the first slot, for every element type; a
+    /// table's block has one more word before it, and no other block does.
     #[test]
     fn data_offset_matches_the_block_layout() {
         use super::{Elem, Header, Numbered, data_offset};
         use crate::vm::map_data::{IndexSlot, MapEntry, SetEntry};
         use std::alloc::Layout;
-        fn check<T: Elem>() {
-            let by_layout = Layout::new::<Header>()
-                .extend(Layout::new::<T::Slot>())
+        fn check<T: Elem>(words: usize) {
+            let by_layout = (Layout::new::<Header>().extend(Layout::array::<u64>(words).unwrap()))
+                .and_then(|(head, _)| head.extend(Layout::new::<T::Slot>()))
                 .unwrap()
                 .1;
             assert_eq!(
@@ -1306,13 +1428,13 @@ mod tests {
                 std::any::type_name::<T>()
             );
         }
-        check::<u8>();
-        check::<u64>();
-        check::<i64>();
-        check::<Value>();
-        check::<Numbered<MapEntry>>();
-        check::<Numbered<SetEntry>>();
-        check::<IndexSlot>();
+        check::<u8>(0);
+        check::<u64>(0);
+        check::<i64>(0);
+        check::<Value>(0);
+        check::<Numbered<MapEntry>>(1);
+        check::<Numbered<SetEntry>>(1);
+        check::<IndexSlot>(0);
     }
 
     /// An iterator whose size hint is exact is collected straight into one block of that size.

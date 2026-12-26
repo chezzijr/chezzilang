@@ -195,8 +195,8 @@ an unwinding fault's `defer` no longer drops that fault's frames, under `chezzi 
 replaces the outer fault's trace, and a delivered child fault takes its order stamp at delivery.
 A row reports the `--max-heap` cap once, as its first over-memory fault (before, the reap re-reported
 the root's over-memory as `also OVER-MEMORY` in ~3-5% of scheduler seeds at T=2). The abort takes
-its order stamp at the trip (`QuiesceState::over_memory_trip`), so a daemon fault
-during the abort's `defer`s is an `also` under `OVER-MEMORY` (before, it took the verdict).
+its order stamp at the trip and stops every other task there (`QuiesceState::over_memory_trip`), so a
+later fault, from a `defer`, is an `also` under `OVER-MEMORY`.
 Grid: `tests/test_fault_owner_grid.rs`.
 
 A `--timeout` join waits for the test daemons it cancelled (a pool's workers among them), so their `defer`s run
@@ -223,12 +223,12 @@ plain `cargo build`/`cargo build --release` of the `chezzi` crate enables its `j
 `--no-default-features` builds the interpreter alone. `CHEZZI_JIT=0` still runs the interpreter on a
 default build. The interpreter remains the engine of record. The Cranelift JIT (`chezzi-vm`'s optional `jit` feature,
 owner approved 2026-12-05) compiles mutable locals, int/float/`Nil`/bool constants, `Add`/`Sub`/`Mul`/
-`Div`/`Neg` on ints and on floats, `Mod`, `Not`, the bit ops but `Shl`, the ordered compares, `Eq`/`NotEq` without a hook,
+`Div`/`Neg` on ints and on floats, `Mod`, `Not`, the bit ops but `Shl`, the ordered compares, `Eq`/`NotEq` without a hook, `in` with a plain needle (a scalar, `str`, `bytes`, or a tuple of them),
 `AsBool`/`AsInt`, `Dup`/`Dup2`, forward/backward and `and`/`or` jumps (a back-edge runs
 the interpreter's checkpoint), global reads and writes, captured reads, `NewStruct`/`NewList`/`NewMap`/`GetField`/`SetField`/
 `SetIndex`/`NewEnum`/`match` (the helper arms call the interpreter's one implementation), any `CallMethod`/`CallHook`
 site (a user or protocol-dispatched method direct-called unless it needs its own frame, a narrow
-builtin seam, everything else deopts before it runs), `Call` to any eligible proto (through a
+builtin seam that includes the `Map` and `Set` methods with a plain key, everything else deopts before it runs), `Call` to any eligible proto (through a
 per-site resolved-callee cache), `CallPrint`/`Pop`
 and `Return`. The interpreter runs any other op and the frame then goes back into compiled code
 (2026-12-25); only a generator is refused. A **deopt** resumes at the failing op with its exact entry stack
@@ -236,6 +236,8 @@ and `Return`. The interpreter runs any other op and the frame then goes back int
 only when it is hot (entries plus loop back-edges, 2026-12-25).
 On x86-64 a struct field, a list item, a module global and an enum payload are plain loads and stores behind a tag
 test, `match` runs compiled, and a loop step makes no call (2026-12-26, ABI revision 3, `src/vm/jit_access.rs`).
+An `int` key of a map or a set is found the same way (`src/vm/jit_map.rs`, ABI revision 4); an insert, a remove and a
+missing key call the helper.
 A **direct call** may leave out trailing default arguments, and carries the callee's home module. When the callee deopts, or the chain is 256 calls deep, every
 compiled caller becomes an interpreter frame and no call runs again (2026-12-25). It runs a callee that prints or changes data (2026-12-25), but never one that needs its own frame
 (`needs_frame`; the interpreter performs that call in its own frame); a nested loop back-edge whose reduction
@@ -412,11 +414,10 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
      feeds stdin 600 ms after it starts the program, so on a busy box the line can arrive before the child's
      fault. 182 of 600 runs of these cells failed at medium load, 0 of 200 on a quieter box (2026-12-26, debug
      build).
-   - `a_hard_abort_in_a_job_is_never_a_task_outcome` (`tests/executor_task_grid.rs`), the
-     `hard_max_heap-recover` cell: `--max-heap` stops the job, but the test body that waits in
-     `recover: ex.shutdown()` sometimes runs on to the next line. The test still fails, at times as `FAIL` and
-     not `OVER-MEMORY`. 46 of 60 runs failed under heavy load at `80555c13`, and 1 of 3 full nextest runs
-     (2026-12-26). Cause not found; it is probably a real race, not only a slow test.
+   - `a_hard_halt_in_a_cancelled_task_leaves_its_levels_body_defers_first` (`tests/halt_ladder_deadline.rs`), the
+     `--timeout=300` cell. 168 of 300 runs failed with 48 programs at once, 149 of 300 on the code before
+     `7d335749`, 0 of 360 with 14 at once (2026-12-26). Probably the program passes the 300 ms deadline before
+     the state it tests is set up, or ends just after it.
 9. **Native defaults, review lows.** The native fn-value cache key `FnKey::Native(name, ptr)`
     (`src/vm/exec.rs`) has no module; `native_decl_defaults` (`src/base/builtin_method.rs`) returns
     `DeclDefaults::NONE` when a defaulted decl finds no row, where it should fail;
@@ -445,6 +446,11 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
     `is_empty` (their duplicate bodies are gone), and an unspelled std default is tree-shaken
     (`ModuleGraph::spelled_members`; a direct call needs the protocol's module imported). Next:
     Task 6, the full gate and the merge.
+14. **Two open `--max-heap` / `--timeout` bugs** (2026-12-26, both older than `7d335749`).
+    - A child task's prints are missing from an `OVER-MEMORY` or `TIMED-OUT` report when the task that owns the
+      `parallel` meets the halt. With `panic("boom")` in its place, the report shows them.
+    - The run hangs when `--max-heap` trips while a `parallel` inside a `hash` method waits. The ignored test
+      `a_halted_defer_join_never_runs_children_on_a_handed_over_stack` (`src/vm/tests/sched_wake.rs`) shows it.
 
 Standing owner decision (2026-11-02): `benches/sched/extern_abs` may run slower than base (5-14%
 measured, accepted for that cell only); every other bench cell keeps the 10% gate.

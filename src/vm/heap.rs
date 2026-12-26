@@ -689,6 +689,11 @@ pub struct Heap {
     /// collection another handle ran ([`observe_collection`](Heap::observe_collection)) and
     /// [`set_mem_cap`](Heap::set_mem_cap) set it to 0, since each can lower the answer.
     gc_check_at: usize,
+    /// Did this handle add anything at the read that last asked for a collection? With a cap on it
+    /// reads the counts at every boundary, so this says whether the code it runs allocates. A read
+    /// that asks for none keeps it: compiled code collects at a return and reads the cap at a later
+    /// loop step (`Vm::jit_over_cap`).
+    charged: bool,
     /// BYTES charged since the last collection — the `since_gc` sibling for growth that allocates
     /// (almost) no `Obj`s. A monotonic pacing **HINT**, never accounting: it only decides WHEN to
     /// sample, `live_bytes()` remains the sole measure of what is live (so a replacing store charges,
@@ -803,6 +808,7 @@ impl Heap {
             free: Vec::new(),
             since_gc: 0,
             gc_check_at: 0,
+            charged: false,
             since_gc_bytes: AtomicUsize::new(0),
             pending_mut: None,
             graveyard: Vec::new(),
@@ -1031,17 +1037,18 @@ impl Heap {
     #[cold]
     #[inline(never)]
     fn should_collect_slow(&mut self) -> bool {
-        let allocs = self.core.flush_allocs(std::mem::take(&mut self.since_gc));
-        let next_gc = self.core.next_gc();
         self.settle_pending_mut();
-        let bytes = self
-            .core
-            .flush_bytes(std::mem::take(self.since_gc_bytes.get_mut()));
+        let own_allocs = std::mem::take(&mut self.since_gc);
+        let own_bytes = std::mem::take(self.since_gc_bytes.get_mut());
+        let allocs = self.core.flush_allocs(own_allocs);
+        let next_gc = self.core.next_gc();
+        let bytes = self.core.flush_bytes(own_bytes);
         if allocs >= next_gc
             || bytes >= self.bytes_gc_threshold()
             || self.retired_bytes() >= self.retired_gc_threshold()
         {
             self.gc_check_at = 0;
+            self.charged = own_allocs + own_bytes > 0;
             return true;
         }
         if self.core.mem_cap() == 0 {
@@ -1317,6 +1324,15 @@ impl Heap {
     /// True once `sweep()` saw `live_bytes()` exceed a non-zero `mem_cap` — the VM's hard-abort signal.
     pub fn over_cap(&self) -> bool {
         self.core.over_cap()
+    }
+
+    /// See [`Heap::charged`](Heap#structfield.charged).
+    pub(super) fn charged(&self) -> bool {
+        self.charged
+    }
+
+    pub(super) fn sweeps(&self) -> u32 {
+        self.core.sweeps()
     }
 
     /// Reset the `over_cap` latch (per-test lifecycle), leaving `mem_cap` intact.

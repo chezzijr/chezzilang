@@ -88,7 +88,19 @@ impl Vm {
     /// `defer` to end: `RunHalt::due`, over `RunHalt::cuts_cleanup`. A latched verdict is due inside
     /// a `defer` even while a job fault waits.
     pub(super) fn run_halt_due(&self) -> bool {
-        self.quiesce.run_halt().due(self.in_defer())
+        self.quiesce.run_halt().due(self.in_cleanup())
+    }
+
+    /// Is this party's code a cleanup, which a job fault does not cut: inside a `defer`, or, after a
+    /// `--max-heap` abort, a task a `defer` started? The abort trips every scope that was open, and a
+    /// nursery opened later inherits the tripped flags, except in a `defer`
+    /// ([`Vm::scope_ancestors`]). So flags with none tripped mean the cleanup's own work.
+    pub(super) fn in_cleanup(&self) -> bool {
+        self.in_defer()
+            || (self.quiesce.over_memory_tripped() && {
+                let mut flags = self.cancel_flags().peekable();
+                flags.peek().is_some() && flags.all(|f| !f.load(Ordering::Relaxed))
+            })
     }
 
     /// The halts of a party that comes back from a wait it could not poll (a nursery join, an
@@ -96,6 +108,18 @@ impl Vm {
     /// `--timeout` rung: at a return that would turn a post-hoc timeout into an abort.
     pub(super) fn resume_halts(&mut self, span: Span) -> Result<(), RuntimeError> {
         self.halts_after(span, false)
+    }
+
+    /// The `--max-heap` abort of another task, read by an op that took something from another task
+    /// (a channel, a box, a socket): what it took can come from the aborted task's `defer`, and this
+    /// party must not run on with it. The abort outranks a settled op, unlike a cancel (DEC-185):
+    /// the run, or the test, is over. A party inside a `defer` runs on, and reads it at the `defer`'s
+    /// end ([`Vm::drain_end`]).
+    pub(super) fn abort_halts(&mut self, span: Span) -> Result<(), RuntimeError> {
+        if !self.quiesce.over_memory_tripped() || self.paused() {
+            return Ok(());
+        }
+        self.resume_halts(span)
     }
 
     /// [`Vm::resume_halts`] at the return of a call that held its thread (`Vm::wait_call`): the

@@ -1,0 +1,41 @@
+# Bench: a Set of 1000 ints: `insert`, `contains`, `in` and `remove`, one loop each, 1000 rounds.
+# Prints 3000000.
+
+fn main() {
+    s: Set[int] = Set()
+    total := 0
+    r := 0
+    while r < 1000 {
+        i := 0
+        while i < 1000 {
+            if s.insert(i) {
+                total += 1
+            }
+            i += 1
+        }
+        i = 0
+        while i < 1000 {
+            if s.contains(i) {
+                total += 1
+            }
+            i += 1
+        }
+        i = 0
+        while i < 1000 {
+            if i in s {
+                total += 1
+            }
+            i += 1
+        }
+        i = 0
+        while i < 1000 {
+            s.remove(i)
+            i += 1
+        }
+        total += s.len()
+        r += 1
+    }
+    print(total)
+}
+
+main()

@@ -332,6 +332,9 @@ fn faulty(go: Channel[int]) {
 }
 test fn a_halt_in_a_cancelled_task() {
     log := Shared("")
+    defer {
+        print("log {log.get()}")
+    }
     go := Channel[int](1)
     r := recover {
         parallel {
@@ -353,26 +356,29 @@ test fn b_after() {
 const TIMEOUT_HALT: &str = "                time.sleep_ms(60000)";
 const TIMEOUT_CHECK: &str =
     "    assert log.get().replace(\"C\", \"\").replace(\"c\", \"\") == \"B1B2b\", log.get()";
-/// `--max-heap`: only `victim` allocates, so the halt stays the running drain's fault and the
-/// level leave goes on: `B2`, the inner abort (`C`), `b`, the outer abort (`c`).
+/// `--max-heap`: the abort ends the test from a cancelled task too (plan 2026-12-26, owner
+/// decision), and the level leave goes on: `B2`, the inner abort (`C`), `b`, the outer abort (`c`).
+/// The cut test fn's own `defer` prints the log.
 const HEAP_HALT: &str = "                xs: List[str] = []\n                i := 0\n                while true {\n                    xs.push(\"{i} abcdefghijklmnopqrstuvwxyz0123456789abcd\")\n                    i += 1\n                }";
-const HEAP_CHECK: &str = "    assert log.get() == \"B1B2Cbc\", log.get()";
+const HEAP_CHECK: &str = "    assert false, \"ran past the abort\"";
 
 #[test]
 fn a_hard_halt_in_a_cancelled_task_leaves_its_levels_body_defers_first() {
     for t in ["1", "2"] {
-        for (name, flag, halt, check) in [
+        for (name, flag, halt, check, want) in [
             (
                 "t299_cancel_timeout",
                 "--timeout=300",
                 TIMEOUT_HALT,
                 TIMEOUT_CHECK,
+                ["PASS a_halt_in_a_cancelled_task", ""],
             ),
             (
                 "t299_cancel_heap",
                 "--max-heap=20000000",
                 HEAP_HALT,
                 HEAP_CHECK,
+                ["OVER-MEMORY a_halt_in_a_cancelled_task", "log B1B2Cbc\n"],
             ),
         ] {
             let src = J_CANCELLED
@@ -380,7 +386,7 @@ fn a_hard_halt_in_a_cancelled_task_leaves_its_levels_body_defers_first() {
                 .replace("@CHECK@", check);
             let out = run_test_file_at(name, &src, flag, Some(t));
             assert!(
-                out.contains("PASS a_halt_in_a_cancelled_task") && out.contains("PASS b_after"),
+                want.iter().all(|w| out.contains(w)) && out.contains("PASS b_after"),
                 "T={t} {flag}: {out}"
             );
         }

@@ -24,8 +24,8 @@ pub(super) fn timed_out_err(timeout_ms: u64, span: Span) -> RuntimeError {
 }
 
 /// `chezzi test --max-heap`: the abort's fault, the one copy of its message. A trip builds it
-/// through [`super::quiesce::QuiesceState::over_memory_trip`], which also takes its stamp; a join's
-/// backlog conversion builds it here, and its publish takes the stamp.
+/// through [`super::quiesce::QuiesceState::over_memory_trip`], which also publishes it; a join's
+/// backlog conversion builds its slot's copy here.
 pub(super) fn over_memory_err(cap: usize, span: Span) -> RuntimeError {
     plain_err(format!("test exceeded --max-heap ({cap} bytes)"), span).over_memory()
 }
@@ -141,7 +141,8 @@ impl Vm {
             return None;
         }
         g.tripped = true;
-        Some(self.quiesce.over_memory_trip(cap, span))
+        drop(g);
+        Some(self.over_memory_halt(span))
     }
 
     /// The stderr sink — same contract as [`Vm::emit_out`], on a SEPARATE writer + lock (so a task's
@@ -1388,10 +1389,7 @@ impl Vm {
             return;
         }
         test.ending = true;
-        let cleanup = DaemonGroup::default();
-        test.ended
-            .push(std::mem::replace(&mut test.group, Arc::clone(&cleanup)));
-        self.daemons = cleanup;
+        self.daemons = test.fresh_group();
     }
 
     /// Whether a file-level daemon's fault ended this test file: the runner starts no further test.

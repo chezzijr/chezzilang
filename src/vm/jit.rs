@@ -67,6 +67,8 @@ use std::sync::{Arc, OnceLock};
 
 #[path = "jit_access.rs"]
 mod access;
+#[path = "jit_map.rs"]
+mod map;
 pub(super) use access::DIRECT;
 
 /// A compiled function closed successfully.
@@ -133,6 +135,7 @@ pub(super) struct Helpers {
     list_clone: FuncId,
     arr_len: FuncId,
     get_index: FuncId,
+    contains: FuncId,
     const_str: FuncId,
     to_str: FuncId,
     build_str: FuncId,
@@ -447,6 +450,10 @@ impl Cranelift {
             host_get_index as *const () as *const u8,
         );
         builder.symbol(
+            "chezzi_jit_contains",
+            host_contains as *const () as *const u8,
+        );
+        builder.symbol(
             "chezzi_jit_const_str",
             host_const_str as *const () as *const u8,
         );
@@ -504,6 +511,7 @@ impl Cranelift {
             list_clone: declare_helper(&mut module, "chezzi_jit_list_clone", 4),
             arr_len: declare_helper(&mut module, "chezzi_jit_arr_len", 3),
             get_index: declare_helper(&mut module, "chezzi_jit_get_index", 5),
+            contains: declare_helper(&mut module, "chezzi_jit_contains", 5),
             const_str: declare_helper(&mut module, "chezzi_jit_const_str", 2),
             to_str: declare_helper(&mut module, "chezzi_jit_to_str", 4),
             build_str: declare_helper(&mut module, "chezzi_jit_build_str", 2),
@@ -1204,7 +1212,7 @@ impl Lower<'_, '_> {
             }
             Op::NewMap(n) => {
                 // The literal's operands are on `vm.stack`; the helper runs the interpreter's one
-                // `new_map` core and pushes the map. Only flat scalar keys are admitted (a
+                // `new_map` core and pushes the map. Only plain keys are admitted (a
                 // struct/enum key's `hash`/`eq` is user code, so it deopts before any hook runs).
                 self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.new_map);
@@ -1255,6 +1263,7 @@ impl Lower<'_, '_> {
                 self.slot_base = self.derive_slot_base();
             }
             Op::GetIndex => self.lower_get_index(ip, span),
+            Op::Contains => self.lower_contains(ip, span),
             Op::SetIndex => {
                 self.lower_set_index(ip, span);
             }
@@ -1666,7 +1675,6 @@ impl Lower<'_, '_> {
             | Op::Assert { .. }
             | Op::LoadBuiltin(_)
             | Op::Shl
-            | Op::Contains
             | Op::PushHandler(_)
             | Op::PopHandler
             | Op::CallStatic { .. }
@@ -1743,7 +1751,25 @@ impl Lower<'_, '_> {
         {
             return self.lower_method_inline(method, argc, ic, ip, span, implementors);
         }
+        if hook.is_none() && self.lower_lookup_method(method, argc, ic, ip, span) {
+            return Ok(());
+        }
         self.sync();
+        let word = self.call_method(method, argc, hook, ic, ip, span);
+        self.vst.push(word);
+        Ok(())
+    }
+
+    /// Call `host_method`, with the receiver and the arguments on `vm.stack`; gives the result.
+    fn call_method(
+        &mut self,
+        method: crate::base::method_table::MethodId,
+        argc: usize,
+        hook: Option<crate::base::hooks::Hook>,
+        ic: u32,
+        ip: usize,
+        span: crate::lexer::Span,
+    ) -> cranelift_codegen::ir::Value {
         let f = declare(self.module, self.bcx, self.helpers.method);
         let method = self.bcx.ins().iconst(types::I64, method.0 as i64);
         let argc = self.bcx.ins().iconst(types::I64, argc as i64);
@@ -1766,12 +1792,9 @@ impl Lower<'_, '_> {
         );
         let status = self.bcx.inst_results(call)[0];
         self.finish_synced_status(status, ip);
-        let word = self
-            .bcx
+        self.bcx
             .ins()
-            .load(types::I64, MemFlagsData::trusted(), out, 0);
-        self.vst.push(word);
-        Ok(())
+            .load(types::I64, MemFlagsData::trusted(), out, 0)
     }
 
     /// Inline each implementor's body into the caller behind a runtime pid compare. The dispatch
@@ -2133,8 +2156,9 @@ impl Vm {
     /// The `--max-heap` abort, when a collection in compiled code since the last check found the live
     /// heap over the cap. A helper cannot unwind, so the next back-edge or exit asks here.
     pub(super) fn jit_over_cap(&mut self, span: Span) -> Option<RuntimeError> {
-        (mem::take(&mut self.jit_collected) && self.heap.over_cap())
-            .then(|| self.quiesce.over_memory_trip(self.heap.mem_cap(), span))
+        mem::take(&mut self.jit_collected)
+            .then(|| self.over_cap_abort(span))
+            .flatten()
     }
 
     /// Run `pid`'s compiled proto for the current frame, from `entry_ip` (`0`, or a loop header a

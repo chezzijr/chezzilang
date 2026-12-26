@@ -1,0 +1,28 @@
+# `len()` of a Map and a Set is the number of entries, also after tasks added and removed keys with no lock.
+# Which keys are left is the user's race; the count of them is not, and each one is an int that a task stored.
+
+fn work(m: Map[int, int], s: Set[int], id: int) {
+    for r in 0..1000 {
+        k, gone := ((r * 7 + id) % 200, (r * 5 + id) % 200)
+        m[k] = r
+        _ := m.remove(gone)
+        s.insert(k)
+        s.remove(gone)
+    }
+}
+
+test fn len_counts_the_entries_after_racing_inserts_and_removes() {
+    for _ in 0..150 {
+        m: Map[int, int] = {}
+        s: Set[int] = Set()
+        parallel {
+            for id in 0..6 { spawn work(m, s, id) }
+        }
+        assert m.len() == m.keys().len()
+        assert s.len() == [x for x in s].len()
+        for k, v in m { assert 0 <= k and k < 200 and 0 <= v and v < 1000 }
+        for x in s { assert 0 <= x and x < 200 }
+        assert m == m.copy()
+        assert s == s.copy()
+    }
+}

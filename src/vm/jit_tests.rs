@@ -3376,3 +3376,6 @@ fn a_callback_does_not_use_the_state_of_the_last_entry() {
         Ok(CallbackRun::Pushed | CallbackRun::NotRun) | Err(_) => panic!("it runs compiled"),
     }
 }
+
+#[path = "jit_map_tests.rs"]
+mod map_tests;

@@ -565,10 +565,19 @@ impl MnSched {
     }
 
     /// TICKET-219 — start a detached daemon task. Under a run halt it is dropped, as Go runs no
-    /// goroutine after `os.Exit`; otherwise it joins the global queue.
+    /// goroutine after `os.Exit`; otherwise it joins the global queue. A `--max-heap` abort drops
+    /// only a daemon of a cancelled group: a cleanup it started has a group of its own
+    /// ([`super::quiesce::QuiesceState::cleanup_group`]).
     pub(super) fn submit_daemon(&self, fiber: Fiber) {
         let mut c = self.lock();
-        if self.quiesce.run_halt() != RunHalt::Running {
+        let dropped = match self.quiesce.run_halt() {
+            RunHalt::Running => false,
+            RunHalt::Fault => {
+                !self.quiesce.over_memory_tripped() || c.scope_cancel_tripped(fiber.scope_id)
+            }
+            RunHalt::Exit | RunHalt::Deadlock | RunHalt::MainEnded => true,
+        };
+        if dropped {
             c.slots[fiber.task_index] = Some(TaskOutcome::Cancelled {
                 out: Vec::new(),
                 stderr: Vec::new(),

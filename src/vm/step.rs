@@ -532,6 +532,7 @@ impl Vm {
                     // gate returns to the scheduler, and the op re-runs (rewound `ip`) on resume.
                     RecvStep::Parked => {}
                 }
+                self.abort_halts(span)?;
             }
             Op::EnsureEnum(slot) => {
                 let v = self.stack[self.base() + *slot];
@@ -602,7 +603,8 @@ impl Vm {
             }
             Op::WaitPoll(meta) => {
                 self.sched_seed_point();
-                self.op_wait_poll(meta, span)?
+                self.op_wait_poll(meta, span)?;
+                self.abort_halts(span)?
             }
             Op::NewChannel(has_cap) => {
                 let cap = if *has_cap {

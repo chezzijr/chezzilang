@@ -111,8 +111,8 @@ names; the other reads them; 10,000 rounds, also under `CHEZZI_GC_STRESS=1`).
 Known limits:
 
 - A racy map probe can give a wrong or a missing hit.
-- Racing removes and inserts on one map or set can leave its `len()` wrong until a later remove
-  cleans the table up, or lose a key.
+- Racing removes and inserts on one map or set can lose a key. Once they are done, `len()` is
+  the number of entries the map holds (2026-12-26); while they run it can be off by the ones in progress.
 - A racy map upsert (`m[k] = v`, `m.insert(k, v)`, `m.merge(o)`, `m.update(o)`) can write over
   another key's value or insert a duplicate key: two threads probe, then one moves the entries
   before the other writes. The map stays memory-safe and gives no panic. Go's runtime reports

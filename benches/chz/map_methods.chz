@@ -1,0 +1,44 @@
+# Bench: the Map methods with an int key, 1000 keys: `insert`, `contains`, `in`, `get` and `remove`, one
+# loop each, 1000 rounds. Prints 501500000.
+
+fn main() {
+    m: Map[int, int] = {}
+    total := 0
+    r := 0
+    while r < 1000 {
+        i := 0
+        while i < 1000 {
+            _ := m.insert(i, i)
+            i += 1
+        }
+        i = 0
+        while i < 1000 {
+            if m.contains(i) {
+                total += 1
+            }
+            i += 1
+        }
+        i = 0
+        while i < 1000 {
+            if i in m {
+                total += 1
+            }
+            i += 1
+        }
+        i = 0
+        while i < 1000 {
+            total += m.get(i) ?? 0
+            i += 1
+        }
+        i = 0
+        while i < 1000 {
+            _ := m.remove(i)
+            i += 1
+        }
+        total += m.len()
+        r += 1
+    }
+    print(total)
+}
+
+main()
