@@ -6,7 +6,8 @@ use super::*;
 use crate::base::builtin_method::DECLARED_METHODS;
 
 /// Does `method` mutate its receiver in place (as opposed to returning a new value)? Reads the one
-/// table, `crate::native::is_mutating_native_kind`, under the receiver's builtin type name.
+/// table, `crate::native::is_mutating_native_kind`, under the receiver's builtin type name; the
+/// method of `xs[i] = v` does on each built-in that has it.
 ///
 /// The handle types (`Channel`/`Shared`/`RwShared`/`Atomic`/`Socket`/`Listener`/`Writer`/
 /// `Reader`) have no row there and must not get one: a task holds them by handle, so a task-side
@@ -14,6 +15,8 @@ use crate::base::builtin_method::DECLARED_METHODS;
 /// read-temporary warning.
 pub(super) fn mutates_receiver(recv: &Ty, method: &str) -> bool {
     BuiltinType::of(recv).is_some_and(|b| crate::native::is_mutating_native_kind(b.name(), method))
+        || method == Hook::SetIndex.method()
+            && Checker::has_intrinsic_row(Hook::SetIndex.protocol(), recv)
 }
 
 // The bespoke `str_method_sig` / `bytes_method_sig` / `bytearray_method_sig` arms are RETIRED (phase

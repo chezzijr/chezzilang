@@ -52,6 +52,12 @@ impl Checker {
             return Ty::Unknown;
         };
         let recv_ty = self.infer(recv);
+        if self.hook_requirement(protocol, method) == Some(Hook::Contains)
+            && let [_, item] = args
+            && let Some(ret) = self.builtin_contains(&recv_ty, item, span)
+        {
+            return ret;
+        }
         let ptps = self
             .protocol_shape(protocol)
             .map(|p| p.type_params.clone())
@@ -80,6 +86,24 @@ impl Checker {
         };
         self.check_args_subst(method, &expected, expected.len(), &bound, span);
         subst(&sig.ret, &map)
+    }
+
+    /// `c.contains(item)` on a built-in container: the needle rule of `item in c` and of the
+    /// `Contains[X]` bound ([`Self::builtin_contains_verdict`]). `None` when `recv` is not one.
+    fn builtin_contains(&mut self, recv: &Ty, item: &Expr, span: Span) -> Option<Ty> {
+        let item = self.infer(item);
+        match self.builtin_contains_verdict(recv, &item)? {
+            Ok(()) => {}
+            Err(None) => {
+                let [i_s, r_s] = Ty::render_distinct([&item, recv]);
+                self.error(span, format!("cannot test membership of {i_s} in {r_s}"));
+            }
+            Err(Some(why)) => self.error(
+                span,
+                format!("contains() compares {recv} elements for equality — {why}"),
+            ),
+        }
+        Some(Ty::Bool)
     }
 
     /// Type-check an instance method call `obj.method(args)`. `type_args` are the explicit
@@ -144,27 +168,11 @@ impl Checker {
         {
             return Ty::Struct(BuiltinType::Iterator.name().to_string(), vec![elem]);
         }
-        // `c.contains(x)` on a builtin container asks the same needle rule as `x in c` and the
-        // `Contains[X]` bound (`builtin_contains_verdict`). bytes and bytearray have no such method.
         if self.hook_requirement("Contains", method).is_some()
-            && args.len() == 1
-            && !matches!(obj_ty, Ty::Bytes | Ty::ByteArray)
+            && let [item] = args
+            && let Some(ret) = self.builtin_contains(&obj_ty, item, span)
         {
-            let item = self.infer(&args[0]);
-            if let Some(verdict) = self.builtin_contains_verdict(&obj_ty, &item) {
-                match verdict {
-                    Ok(()) => {}
-                    Err(None) => {
-                        let [i_s, r_s] = Ty::render_distinct([&item, &obj_ty]);
-                        self.error(span, format!("cannot test membership of {i_s} in {r_s}"));
-                    }
-                    Err(Some(why)) => self.error(
-                        span,
-                        format!("contains() compares {obj_ty} elements for equality — {why}"),
-                    ),
-                }
-                return Ty::Bool;
-            }
+            return ret;
         }
         // A builtin type's static method (`List.from_iter`) is reached only through the type.
         if let Some(key) = super::fn_writes::native_receiver(&obj_ty)

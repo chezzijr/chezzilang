@@ -146,7 +146,7 @@ fn strip_loc(line: &str) -> String {
 }
 
 /// Run `programs` on four workers, `dir(i)` naming program `i`'s directory.
-fn run_all(
+pub fn run_all(
     programs: &[&[(String, String)]],
     dir: &(dyn Fn(usize) -> std::path::PathBuf + Sync),
 ) -> Vec<Out> {

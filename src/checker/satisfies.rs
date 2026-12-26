@@ -632,7 +632,7 @@ impl Checker {
 
     /// The native `struct` declaration name behind a decl-backed built-in (`List`, `str`, `Match`),
     /// or `None` for a decl-less kind (tuple, `T?`, `T!E`, fn, cursor, a handle).
-    fn builtin_decl_name<'a>(&self, ty: &'a Ty) -> Option<&'a str> {
+    pub(super) fn builtin_decl_name<'a>(&self, ty: &'a Ty) -> Option<&'a str> {
         match ty.scalar() {
             Ty::Int => Some("int"),
             Ty::Float => Some("float"),
@@ -994,7 +994,7 @@ fn element_tys(ty: &Ty) -> Option<Vec<Ty>> {
 
 /// A type's own type arguments as written: `List[int]` -> `[int]`, `Map[K, V]` -> `[K, V]`,
 /// `Box[int, str]` -> `[int, str]`. Empty for a kind with none.
-fn own_type_args(ty: &Ty) -> Vec<Ty> {
+pub(super) fn own_type_args(ty: &Ty) -> Vec<Ty> {
     match ty {
         Ty::List(e)
         | Ty::Set(e)

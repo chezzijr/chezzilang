@@ -176,11 +176,11 @@ impl Checker {
     }
 
     /// The method `method` that `ty` has with no declaration behind it (wave 24 F4): the
-    /// requirement of a std protocol with no type parameters (`Stringable.str`, `Eq.eq`,
-    /// `Hashable.hash`, `Comparable.compare`, `Add.add`, …) that `ty` satisfies with an
-    /// [`INTRINSIC_PROTO_METHODS`] row, `Self` read as `ty`. The row's promise is that the method
-    /// is callable on `ty` at run time, so a direct call `(5).str()`, a bound and a user protocol
-    /// of the same shape all read this one answer. A declared method of the name comes first at
+    /// requirement of a std protocol (`Stringable.str`, `Eq.eq`, `Add.add`, `Index.index`, …) that
+    /// `ty` satisfies with an [`INTRINSIC_PROTO_METHODS`] row, `Self` read as `ty` and the
+    /// protocol's type parameters as `ty` lists them (`List[int]` has `index(int) -> int`). The
+    /// row's promise is that the method is callable on `ty` at run time, so a direct call
+    /// `(5).str()` and a bound read this one answer. A declared method of the name comes first at
     /// every reader; a protocol value offers only its protocol's methods (object safety), so it
     /// has none here.
     ///
@@ -195,7 +195,8 @@ impl Checker {
             .find_map(|(protocol, _)| {
                 let pinfo = self.protocol_shape(protocol)?;
                 let (_, sig) = pinfo.methods.iter().find(|(n, _)| n == method)?;
-                self.protocol_sig_for(ty, protocol, pinfo, sig, &[])
+                let args = self.protocol_args_for(ty, protocol, pinfo)?;
+                self.protocol_sig_for(ty, protocol, pinfo, sig, &args)
             });
         // A default the type inherits is the type's method, so it wins over an intrinsic of the
         // same name — the method table's layering (intrinsic row, then the type's methods).
@@ -212,13 +213,18 @@ impl Checker {
             if !self.inherits_default(ty, protocol) {
                 return None;
             }
-            let args = if pinfo.type_params.is_empty() {
-                Vec::new()
-            } else {
-                self.listed_protocol_args(ty, protocol)?
-            };
+            let args = self.protocol_args_for(ty, protocol, pinfo)?;
             self.protocol_sig_for(ty, protocol, pinfo, &d.sig, &args)
         })
+    }
+
+    /// The type arguments a method of `protocol` is read with on `ty`: the listing's, and none for a
+    /// protocol with no type parameters, which `ty` can satisfy without listing it.
+    fn protocol_args_for(&self, ty: &Ty, protocol: &str, p: &ProtocolInfo) -> Option<Vec<Ty>> {
+        if p.type_params.is_empty() {
+            return Some(Vec::new());
+        }
+        self.listed_protocol_args(ty, protocol)
     }
 
     /// Does `ty` INHERIT `protocol`'s defaults: does it list the protocol (a user struct/enum by

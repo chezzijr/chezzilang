@@ -143,10 +143,13 @@ const T254_CALLS: &[(&str, &str, &str)] = &[
     ("bytearray", "extend", "extend(b\"c\")"),
     ("bytearray", "reverse", "reverse()"),
     ("bytearray", "set", "set(0, $)"),
+    ("List", "set_index", "set_index(0, $)"),
+    ("Map", "set_index", "set_index(\"z\", $)"),
+    ("bytearray", "set_index", "set_index(0, $)"),
 ];
 
-/// The call templates of every method of `kind` that `is_mutating_native_kind` flags, read from the
-/// prelude method table, so a new mutating method is a cell the day it lands.
+/// The call templates of every method of `kind` that `mutates_receiver` flags, read from the
+/// prelude method table and the protocol rows, so a new mutating method is a cell the day it lands.
 fn t254_native_calls(kind: &str) -> Vec<String> {
     if kind.is_empty() {
         return Vec::new();
@@ -160,11 +163,19 @@ fn t254_native_calls(kind: &str) -> Vec<String> {
         .keys()
         .cloned()
         .collect();
+    let recv = match kind {
+        "List" => Ty::List(Box::new(Ty::Int)),
+        "Map" => Ty::Map(Box::new(Ty::Str), Box::new(Ty::Int)),
+        "Set" => Ty::Set(Box::new(Ty::Int)),
+        "bytearray" => Ty::ByteArray,
+        other => panic!("no receiver type for {other}"),
+    };
+    methods.extend(c.intrinsic_method_names(&recv));
     methods.sort();
     methods.dedup();
     methods
         .iter()
-        .filter(|m| crate::native::is_mutating_native_kind(kind, m))
+        .filter(|m| mutates_receiver(&recv, m))
         .map(|m| {
             let (_, _, call) = T254_CALLS
                 .iter()
@@ -191,6 +202,30 @@ const T254_SHAPES: &[T254Shape] = &[
                 "g[0..2]",
                 "[9]",
                 T254_COPY_TEXT,
+                "List",
+                &["@[0] = $"],
+            ),
+            t254_row(
+                "slice_call",
+                "g.slice(r)",
+                "[9]",
+                T254_COPY_TEXT,
+                "List",
+                &["@[0] = $"],
+            ),
+            t254_row(
+                "add_call",
+                "g.add(g)",
+                "[9]",
+                T254_COPY_TEXT,
+                "List",
+                &["@[0] = $"],
+            ),
+            t254_row(
+                "index_call",
+                "g.index(0)",
+                "9",
+                T254Expect::Lands,
                 "List",
                 &["@[0] = $"],
             ),

@@ -274,8 +274,10 @@ impl Checker {
         }
         if self.intrinsic_method(recv, method).is_some() {
             return self.protocols.iter().any(|(protocol, p)| {
-                p.defaults.iter().any(|d| d.name == method && unit(&d.sig))
-                    && self.inherits_default(recv, protocol)
+                let default = p.defaults.iter().any(|d| d.name == method && unit(&d.sig));
+                let required = p.methods.iter().any(|(n, sig)| n == method && unit(sig));
+                default && self.inherits_default(recv, protocol)
+                    || required && Self::has_intrinsic_row(protocol, recv)
             });
         }
         // A field that holds a function: its declared type decides, so a `fn() -> T` field does not.

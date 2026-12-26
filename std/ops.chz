@@ -110,9 +110,9 @@ protocol Slice[R] {
     fn slice(self, r: Range) -> R
 }
 
-# Membership: `x in obj` lowers to `contains(self, item)`. Built-in `list`, `set`, `map` and `str`
-# list it, and a user type satisfies it by listing it and writing `contains`. `Item` is inferred at
-# the `in` site.
+# Membership: `x in obj` lowers to `contains(self, item)`. Built-in `List`, `Set`, `Map`, `str`,
+# `bytes` and `bytearray` list it, and a user type satisfies it by listing it and writing `contains`.
+# `Item` is inferred at the `in` site.
 protocol Contains[Item] {
     # Whether `item` is a member of `self`.
     fn contains(self, item: Item) -> bool

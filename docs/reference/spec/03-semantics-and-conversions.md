@@ -276,7 +276,7 @@ Full rules: [Numeric semantics](03-semantics-and-conversions.md#numeric-semantic
 `stringify` that `"{x}"` uses). Structs/enums opt in with their own `str(self) -> str`.
 
 **Intrinsic conformance implies a callable method.** Where a built-in satisfies a protocol
-*intrinsically* (no user method), the protocol's method is callable on it: directly (`(5).str()`, `(5).add(1)`), inside an
+*intrinsically* (no user method), the protocol's method is callable on it: directly (`(5).str()`, `(5).add(1)`, `xs.index(0)`), inside an
 erased generic body, or through a protocol-typed value (the method set is owned by
 [A type's method set](../syntax/05-structs.md)), and it is defined as **exactly** the operator/primitive form:
 - `a.add(b)` ≡ `a + b` (same overflow / divide-by-zero faults, same int↔float promotion), `a.neg()` ≡

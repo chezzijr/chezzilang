@@ -43,6 +43,9 @@ Live bug rows are in [`gaps.md`](gaps.md); the hunt strategy is in [`bug-discove
     flag in review.
   - Each family fix lands with **one test that enumerates the whole grid** (every operation × every
     context, every binder × every name kind). Precedent: `intrinsic_grants_all_have_vm_arms`.
+  - **An operator is its protocol's method, for a built-in type too.** `xs[0]`, `xs.index(0)` and `for x in xs`
+    against `xs.iter()` run one function per kind. The VM may pick the code by type only inside it. The
+    `for` that walked a copy while the callbacks and `.iter()` had copies of their own was seven opcodes (2026-12-26).
 - **How to find the root cause.** A bug report names a symptom in one cell. Before you design a fix:
   1. **Name the fact the bug is about**, not the program ("what does this name refer to", "may this
      operation block here", "is this call a write", "are these two handles the same object"). Group

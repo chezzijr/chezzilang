@@ -4,6 +4,7 @@
 
 use super::proto::HookMiss;
 use super::proto::ReqMiss;
+use super::satisfies::own_type_args;
 use super::*;
 use std::collections::{HashMap, HashSet};
 
@@ -166,8 +167,8 @@ impl Checker {
     }
 
     /// `protocol`'s type arguments EXACTLY as `ty`'s declaration lists them, re-spelled in `ty`'s
-    /// own instantiation: a struct/enum's bound args with the owner's parameters substituted, or a
-    /// bound type parameter's bound args. `None` when `ty` does not list `protocol`; `Some([])` for
+    /// own instantiation: a struct/enum's or a built-in's bound args with the owner's parameters
+    /// substituted, or a bound type parameter's bound args. `None` when `ty` does not list `protocol`; `Some([])` for
     /// a bare listing. [`Self::lists_protocol`] answers only the yes/no; this is the args half a
     /// default's signature (and an override's expected signature) is substituted with.
     pub(super) fn listed_protocol_args(&self, ty: &Ty, protocol: &str) -> Option<Vec<Ty>> {
@@ -181,7 +182,7 @@ impl Checker {
                 .collect();
             Some(b.args.iter().map(|a| subst(a, &map)).collect())
         };
-        match ty {
+        match ty.scalar() {
             Ty::Param(name) => {
                 let b = self
                     .type_params
@@ -199,8 +200,8 @@ impl Checker {
                 let tps = self.enum_type_params_of(k)?;
                 pick(listed, tps, targs)
             }
-            // A built-in satisfies through `satisfies`, not a user declaration. No std built-in
-            // lists a type-parameterized protocol with a default, so none needs args here.
+            // A built-in's list is its std `native struct` decl's. bytes and bytearray list `Contains`
+            // once per needle type; this gives the first, and [`Self::builtin_contains`] decides a call.
             Ty::Int
             | Ty::Float
             | Ty::Bool
@@ -232,7 +233,10 @@ impl Checker {
             | Ty::Protocol(..)
             | Ty::Module(_)
             | Ty::Unknown
-            | Ty::Var(_) => None,
+            | Ty::Var(_) => {
+                let info = self.struct_shape(self.builtin_decl_name(ty)?)?;
+                pick(&info.listed, &info.type_params, &own_type_args(ty))
+            }
         }
     }
 

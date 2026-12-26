@@ -35,6 +35,8 @@ The core language is implemented through M24 and still evolves:
   `std.string` holds only `Stringable`; `imap`/`ifilter`/`islice` are `map`/`filter`/`take`);
 - a form that does not fault for the core operations (`xs.get(i)`, `n.checked_add(x)`, `s.to_ord()`), and
   `ch.try_send(v)` that gives `Full` or `Closed` (2026-12-25, breaking);
+- `for`, comprehensions, `.iter()`, `from_iter` and the list callbacks read a collection live, with no copy, by
+  one rule per type, and a protocol a built-in lists is a method of it: `xs.index(0)` (2026-12-26, breaking);
 - `std.json`, `duration`, `datetime`, `flag` and `log` use methods, protocols and generics (2026-12-24,
   breaking): `j["a"].as_int()`, `dt.add(d)`, `a < b`, `count := fs.int(...)`, `log.Level.Warn`;
 - modules, including Python full paths (`a.b.X`), `_` names private to their module, and imported
@@ -270,10 +272,9 @@ fault stay one implementation. The CI `jit` job keeps the explicit feature check
 release) and a new `interpreter` job lints, tests and builds `--no-default-features`, so a red gate or
 a rotted interpreter build blocks a merge. Wave 1b started (2026-12-07): the
 builtin method seam admits `List.push`/`List.len` and `Str.len`/`Str.join` (one implementation with
-the interpreter's `core_method_as`) plus `NewList`, and the list `for` sequence
-(`IterableToCursor`, the kind tests, `ListClone`/`ArrLen`/`GetIndex`) lowers through the
-interpreter's cores, so `list.chz` compiles and runs 3.0× the interpreter. A non-list iterand deopts
-at `IterableToCursor`; the lazy protocol ops lower to a plain deopt. String interpolation
+the interpreter's `core_method_as`) plus `NewList`, and the `for` over a list
+lowers, so `list.chz` compiles and runs 3.0× the interpreter (since 2026-12-26 the ops are `IterInit` and
+`IterNext`: a list steps in compiled code, another built-in through a helper, and user code or a channel leaves it). String interpolation
 (`ConstStr` through the interpreter's intern table, `ToStr`/`BuildStr` for hook-free scalars) and
 `str.chz` landed too: 1.24× the interpreter, no bench regressed outside the spread. Wave 1b is
 complete. Wave 2 (2026-12-08): a one-word cached `str` hash (invisible to every hash value), map

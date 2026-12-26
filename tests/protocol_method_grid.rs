@@ -5,21 +5,28 @@
 //! grants and the decl's method must be one name for the cell to print its expected output. A
 //! method renamed in a std decl renames every cell; a second copy of the name anywhere in the
 //! checker or the VM then fails a cell.
+//!
+//! A second grid ([`every_listed_protocol_is_a_method`]) runs each protocol a built-in type lists through
+//! every form a program can write.
+
+#[path = "support/grid_cell.rs"]
+mod grid_cell;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 
-use chezzi::ast::StmtKind;
+use chezzi::ast::{StmtKind, Type};
 use chezzi::base::hooks::{HOOKS, Hook, HookRow, Unhooked};
 use chezzi::base::intrinsic::INTRINSIC_PROTO_METHODS;
 
-/// One std protocol decl: its module, its own method names in decl order, and whether every own
-/// method is static (no receiver).
+/// One std protocol decl: its module, its own method names in decl order, whether every own method is
+/// static (no receiver), and whether one takes a `Self` argument.
 struct Decl {
     module: String,
     methods: Vec<String>,
     is_static: bool,
+    takes_self: bool,
 }
 
 /// Every `protocol` decl of the embedded std, by protocol name, read with the real parser.
@@ -50,6 +57,9 @@ fn std_decls() -> HashMap<String, Decl> {
                                 .first()
                                 .is_some_and(|p| chezzi::ast::is_self_name(&p.name))
                         }),
+                        takes_self: methods.iter().flat_map(|m| &m.params).any(
+                            |p| matches!(&p.ty, Some(Type::Named { name, .. }) if name == "Self"),
+                        ),
                     },
                 );
             }
@@ -503,4 +513,375 @@ fn every_protocol_method_cell_calls_the_decls_name() {
         bad.join("\n")
     );
     eprintln!("protocol_method_grid: {} cells green", cells.len());
+}
+
+/// `t` in source form, each type parameter read as `int`.
+fn type_text(t: &Type, params: &[String]) -> String {
+    let all = |ts: &[Type]| {
+        ts.iter()
+            .map(|t| type_text(t, params))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match t {
+        Type::Named { name, .. } if params.contains(name) => "int".to_string(),
+        Type::Named { name, .. } => name.clone(),
+        Type::Generic(head, args, _) => format!("{head}[{}]", all(args)),
+        Type::Tuple(ts) => format!("({})", all(ts)),
+        Type::Qualified { .. } | Type::Func { .. } | Type::Nil(_) => {
+            panic!("a std type lists a protocol argument this grid cannot spell: {t:?}")
+        }
+    }
+}
+
+/// A value of a built-in type: its imports, the lines that make it, two expressions of the type.
+struct Receiver {
+    imports: &'static str,
+    setup: &'static str,
+    x: &'static str,
+    y: &'static str,
+}
+
+fn receiver(ty: &str) -> Option<Receiver> {
+    let plain = |x, y| (("", ""), x, y);
+    let handle = |imports, setup, x| ((imports, setup), x, "x");
+    const CONC: &str = "import AtomicInt, Atomic, RwShared, Shared from std.concurrency\n";
+    let ((imports, setup), x, y) = match ty {
+        "int" => plain("7", "2"),
+        "float" => plain("7.5", "2.0"),
+        "bool" => plain("true", "false"),
+        "str" => plain("\"abc\"", "\"b\""),
+        "bytes" => plain("b\"abc\"", "b\"b\""),
+        "bytearray" => plain(
+            "bytearray.from_iter(b\"abc\")",
+            "bytearray.from_iter(b\"b\")",
+        ),
+        "List" => plain("[5, 6, 7]", "[5, 7]"),
+        "Map" => plain("{1: 5, 2: 6}", "{1: 5}"),
+        "Set" => plain("{1, 2, 3}", "{2, 9}"),
+        "Channel" => handle(
+            "",
+            "    c := Channel[int](3)\n    c.send(4)\n    c.send(5)\n    c.close()\n",
+            "c",
+        ),
+        "Shared" => handle(CONC, "", "Shared(3)"),
+        "RwShared" => handle(CONC, "", "RwShared(3)"),
+        "Atomic" => handle(CONC, "", "Atomic(3)"),
+        "AtomicInt" => handle(CONC, "", "AtomicInt(3)"),
+        "Writer" => handle("import std.io\n", "", "io.stdout()"),
+        "Reader" => handle(
+            "import std.io\n",
+            "    rd := io.open(\"main.chz\") else: panic(\"open\")\n",
+            "rd",
+        ),
+        "Child" => handle(
+            "import std.process\n",
+            "    c := process.spawn_child(\"true\") else: panic(\"spawn\")\n",
+            "c",
+        ),
+        "Listener" => handle(
+            "import std.net\n",
+            "    l := net.listen(\"127.0.0.1:0\") else: panic(\"listen\")\n",
+            "l",
+        ),
+        "UdpSocket" => handle(
+            "import std.net\n",
+            "    u := net.udp_bind(\"127.0.0.1:0\") else: panic(\"bind\")\n",
+            "u",
+        ),
+        "Socket" => handle(
+            "import std.net\n",
+            "    l := net.listen(\"127.0.0.1:0\") else: panic(\"listen\")\n    addr := l.addr() else: panic(\"addr\")\n    s := net.connect(addr) else: panic(\"connect\")\n",
+            "s",
+        ),
+        _ => return None,
+    };
+    Some(Receiver {
+        imports,
+        setup,
+        x,
+        y,
+    })
+}
+
+/// One use of a protocol's method: the operator form, if the protocol has one, and the direct call,
+/// both statements over `x` and `y`. `faults` says that the use stops the program at run time. `y`
+/// replaces the receiver's second value.
+struct Use {
+    y: Option<&'static str>,
+    operator: Option<String>,
+    call: String,
+    faults: bool,
+}
+
+/// The uses of `protocol[args]` on the built-in `ty`; empty for a pair with no sample.
+fn uses(ty: &str, protocol: &str, args: &[String]) -> Vec<Use> {
+    let Some(owner) = Owner::of(protocol) else {
+        // No operator reads it: a direct call is the reference.
+        return match protocol {
+            "Sized" => vec![Use {
+                y: None,
+                operator: None,
+                call: "print(x.len())".into(),
+                faults: false,
+            }],
+            _ => Vec::new(),
+        };
+    };
+    let m = owner.method();
+    let pair = |operator: String, call: String, faults| Use {
+        y: None,
+        operator: Some(operator),
+        call,
+        faults,
+    };
+    let row = match owner {
+        Owner::Hook(row) => row,
+        Owner::Unhooked(Unhooked::Error | Unhooked::PathLike) => {
+            return vec![Use {
+                y: None,
+                operator: None,
+                call: format!("print(x.{m}())"),
+                faults: false,
+            }];
+        }
+    };
+    let binary = |y, faults| Use {
+        y,
+        ..pair(
+            format!("print(x {} y)", row.operator),
+            format!("print(x.{m}(y))"),
+            faults,
+        )
+    };
+    match row.hook {
+        Hook::Iter => vec![pair(
+            "print([e for e in x])".into(),
+            format!("print(List.from_iter(x.{m}()))"),
+            false,
+        )],
+        // Only a cursor has it, and no decl lists it.
+        Hook::Next => Vec::new(),
+        // It prints the pid, which each run changes.
+        Hook::Str if ty == "Child" => vec![pair(
+            "print(\"{x}\" == \"{x}\")".into(),
+            format!("print(x.{m}() == \"{{x}}\")"),
+            false,
+        )],
+        Hook::Str => vec![pair(
+            "print(\"{x}\")".into(),
+            format!("print(x.{m}())"),
+            false,
+        )],
+        Hook::Eq => vec![
+            pair("print(x == y)".into(), format!("print(x.{m}(y))"), false),
+            pair("print(x == x)".into(), format!("print(x.{m}(x))"), false),
+        ],
+        Hook::Hash => vec![Use {
+            y: None,
+            operator: None,
+            call: format!("print(x.{m}())"),
+            faults: false,
+        }],
+        Hook::Compare => vec![pair(
+            "print(x < y, x > y)".into(),
+            format!("print(x.{m}(y) < 0, x.{m}(y) > 0)"),
+            false,
+        )],
+        Hook::Neg => vec![pair("print(-x)".into(), format!("print(x.{m}())"), false)],
+        Hook::Index => {
+            let good: &[&str] = if ty == "Map" {
+                &["1", "2"]
+            } else {
+                &["0", "-1"]
+            };
+            let one = |k: &str, faults| {
+                pair(
+                    format!("print(x[{k}])"),
+                    format!("print(x.{m}({k}))"),
+                    faults,
+                )
+            };
+            let good = good.iter().map(|k| one(k, false));
+            good.chain([one("9", true)]).collect()
+        }
+        Hook::SetIndex => {
+            let one = |k: &str, v: &str, faults| {
+                pair(
+                    format!("x[{k}] = {v}\n    print(x)"),
+                    format!("x.{m}({k}, {v})\n    print(x)"),
+                    faults,
+                )
+            };
+            // A Map takes a new key; a sequence refuses a place it does not have.
+            vec![one("1", "9", false), one("9", "9", ty != "Map")]
+        }
+        Hook::Slice => ["0..2", "..", "-2..9", "(0..3).by(2)"]
+            .into_iter()
+            .map(|r| {
+                // `[..]` is the one bound-free spelling, and only inside `[]`.
+                let value = if r == ".." { "0..=-1" } else { r };
+                pair(
+                    format!("print(x[{r}])"),
+                    format!("print(x.{m}({value}))"),
+                    false,
+                )
+            })
+            .collect(),
+        Hook::Contains => {
+            let items: &[(&str, bool)] = match args[0].as_str() {
+                "int" if ty.starts_with("byte") => &[("98", false), ("0", false), ("300", true)],
+                "int" => &[("5", false), ("2", false), ("77", false)],
+                "str" => &[("\"bc\"", false), ("\"\"", false), ("\"x\"", false)],
+                "bytes" => &[("b\"bc\"", false), ("b\"\"", false), ("b\"x\"", false)],
+                "bytearray" => &[("bytearray.from_iter(b\"bc\")", false)],
+                _ => &[],
+            };
+            items
+                .iter()
+                .map(|(i, faults)| {
+                    pair(
+                        format!("print({i} in x)"),
+                        format!("print(x.{m}({i}))"),
+                        *faults,
+                    )
+                })
+                .collect()
+        }
+        Hook::Add => {
+            let mut out = vec![binary(None, false)];
+            if ty == "int" {
+                out.push(binary(Some("9223372036854775807"), true));
+            }
+            out
+        }
+        Hook::Div | Hook::Mod => {
+            let mut out = vec![binary(None, false)];
+            if ty == "int" {
+                out.push(binary(Some("0"), true));
+            }
+            out
+        }
+        Hook::Shl | Hook::Shr => vec![binary(None, false), binary(Some("-1"), true)],
+        Hook::Sub | Hook::Mul | Hook::BitAnd | Hook::BitOr | Hook::BitXor => {
+            vec![binary(None, false)]
+        }
+    }
+}
+
+/// The rule: a protocol a built-in type lists is a method of the type. Each protocol in the list of
+/// each `native struct` of `std/*.chz`, through the operator, the direct call, the call in a generic
+/// body and the call through a protocol value: one output, or one error. The pairs come from the std
+/// decls, so a listed protocol with no sample fails here.
+#[test]
+fn every_listed_protocol_is_a_method() {
+    let decls = std_decls();
+    let mut bad = Vec::new();
+    // Each program's name and text; the first of a group is what the others must do.
+    let mut programs = Vec::new();
+    let mut groups: Vec<(std::ops::Range<usize>, bool)> = Vec::new();
+    for (rel, src) in chezzi::native::std_embed::STD_FILES {
+        let module = chezzi::parser::parse(chezzi::lexer::tokenize(src).expect("it lexes"));
+        for stmt in &module.expect("a std file parses").stmts {
+            let StmtKind::NativeStruct {
+                name: ty,
+                type_params,
+                protocols,
+                ..
+            } = &stmt.kind
+            else {
+                continue;
+            };
+            let params: Vec<String> = type_params.iter().map(|p| p.name.clone()).collect();
+            for listed in protocols {
+                let protocol = &listed.bound.name;
+                let decl = &decls[protocol];
+                // An alias (`Collection`) has no method of its own; `T.from(x)` has no receiver.
+                if decl.methods.is_empty() || decl.is_static {
+                    continue;
+                }
+                let args: Vec<String> = listed
+                    .bound
+                    .args
+                    .iter()
+                    .map(|a| type_text(a, &params))
+                    .collect();
+                let bound = if args.is_empty() {
+                    protocol.clone()
+                } else {
+                    format!("{protocol}[{}]", args.join(", "))
+                };
+                let uses = uses(ty, protocol, &args);
+                let (Some(r), false) = (receiver(ty), uses.is_empty()) else {
+                    bad.push(format!("{rel}: {ty} lists {bound}: no sample"));
+                    continue;
+                };
+                let import = if decl.module == "std.prelude" {
+                    String::new()
+                } else {
+                    format!("import {protocol} from {}\n", decl.module)
+                };
+                let head = format!("{import}{}", r.imports);
+                let main = |bind: &str, body: &str| {
+                    format!("fn main() {{\n{bind}    {body}\n    _ := y\n}}\nmain()\n")
+                };
+                for u in uses {
+                    let y = u.y.unwrap_or(r.y);
+                    let bind = format!("{}    x := {}\n    y := {y}\n", r.setup, r.x);
+                    let direct = format!("{head}{}", main(&bind, &u.call));
+                    let generic = format!(
+                        "{head}fn via[C: {bound}](x: C, y: C) {{\n    {}\n    _ := y\n}}\n{}",
+                        u.call,
+                        main(&bind, "via(x, y)")
+                    );
+                    let mut columns = vec![("direct", direct), ("generic", generic)];
+                    // Object safety: a protocol value has no method that takes a `Self`.
+                    if !decl.takes_self {
+                        let bind = format!("{}    x: {bound} = {}\n    y := 0\n", r.setup, r.x);
+                        columns.push(("value", format!("{head}{}", main(&bind, &u.call))));
+                    }
+                    if let Some(op) = &u.operator {
+                        columns.insert(0, ("operator", format!("{head}{}", main(&bind, op))));
+                    }
+                    let start = programs.len();
+                    for (column, src) in columns {
+                        programs.push((
+                            format!("{ty}/{bound}/{column} `{}`", u.call),
+                            [("main.chz".to_string(), src)],
+                        ));
+                    }
+                    groups.push((start..programs.len(), u.faults));
+                }
+            }
+        }
+    }
+    let root = std::env::temp_dir().join(format!("chezzi-listed-method-{}", std::process::id()));
+    let files: Vec<&[(String, String)]> = programs.iter().map(|(_, f)| f.as_slice()).collect();
+    let outs = grid_cell::run_all(&files, &|i| root.join(i.to_string()));
+    let _ = std::fs::remove_dir_all(&root);
+    for (cells, faults) in groups {
+        let want = &outs[cells.start];
+        if want.ok == faults || !want.ok && !want.stderr.starts_with("runtime error") {
+            let (name, files) = &programs[cells.start];
+            bad.push(format!("{name}: {}{}", want.stderr, files[0].1));
+            continue;
+        }
+        for i in cells.skip(1) {
+            let got = &outs[i];
+            if (got.ok, &got.stdout, &got.first_err) != (want.ok, &want.stdout, &want.first_err) {
+                bad.push(format!(
+                    "{}: want {:?} {:?}, got {:?} {:?}",
+                    programs[i].0, want.stdout, want.first_err, got.stdout, got.first_err
+                ));
+            }
+        }
+    }
+    let cells = programs.len();
+    assert!(
+        bad.is_empty(),
+        "{} of {cells} cells wrong:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
+    assert!(cells > 300, "only {cells} cells ran");
 }

@@ -116,13 +116,19 @@ impl Checker {
     /// declared return type is a container of those four kinds: the result is a new object (no
     /// native method returns its receiver or a view of it;
     /// `native_container_results_are_new_objects` runs every one). Its elements are the receiver's,
-    /// so the shape is `Fresh::root()` (DEC-160).
+    /// so the shape is `Fresh::root()` (DEC-160). The method of an operator (`xs.slice(r)`,
+    /// `xs.add(ys)`) gives the operator's new object too, except `index`, which gives an element.
     fn native_method_returns_container(&mut self, obj: &Expr, name: &str) -> bool {
         let recv = self.probe_ty(obj);
         fn_writes::native_receiver(recv.scalar()).is_some_and(|key| {
             self.structs
                 .get(key)
                 .and_then(|info| info.methods.get(name))
+                .cloned()
+                .or_else(|| {
+                    Hook::of_method(name).filter(|h| *h != Hook::Index)?;
+                    self.intrinsic_method(&recv, name)
+                })
                 .is_some_and(|sig| fn_writes::native_container(&sig.ret))
         })
     }

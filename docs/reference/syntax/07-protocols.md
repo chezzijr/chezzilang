@@ -40,7 +40,7 @@ protocols its `native struct` declaration lists. A generic `struct Box[T](P)` sa
 element-derived protocols (`Comparable`, `Eq`, `Hashable`) for `Box[X]` only when `X` does.
 
 Every built-in also has its intrinsic std methods (the requirement of each std protocol its
-declaration lists, such as `str`, `eq`, `hash`, `compare`, `add`). Those are std protocols only: a
+declaration lists, such as `str`, `eq`, `hash`, `compare`, `add`, `index`). Those are std protocols only: a
 `fn str(self) -> str` on a user struct is the display hook only when the struct lists `Stringable`.
 
 A protocol line is never `native`: the old runtime-answered default form is retired. `Error`'s
@@ -539,10 +539,12 @@ fn first[C: Index[int, V], V](c: C) -> V {   # works over a list OR a Ring
 
 **Membership (`in`)** uses the prebuilt **`Contains[Item]`** (Python's `__contains__`): a type with
 `contains(self, item: Item) -> bool` makes `x in value` call it. Built-in `list`/`set`/`str` test
-element/substring membership and `map` tests key membership.
+element/substring membership, `map` tests key membership, and `bytes`/`bytearray` test a byte or a subsequence.
 
 ```chezzi
-struct Bag {
+import Contains from std.ops
+
+struct Bag(Contains[int]) {
     items: List[int]
     fn contains(self, item: int) -> bool {
         return item in self.items

@@ -176,8 +176,7 @@ impl Vm {
                 self.slice_range(false, span)?;
                 Ok(Some(self.pop()))
             }
-            // `Contains` for bytes / bytearray (the only containers with no `contains` method):
-            // the `in` operator's own worker.
+            // `Contains` for bytes / bytearray, whose decl has no `contains`: the `in` operator.
             (Hook::Contains, 1) => {
                 self.push(args[0]);
                 self.push(recv);
@@ -452,8 +451,7 @@ impl Vm {
                     }
                     StrMethod::Contains => {
                         self.arity_err(method, args, 1, span)?;
-                        let sub = str_arg(self, 0)?;
-                        return Ok(Value::bool(s.contains(sub.as_str())));
+                        return Ok(Value::bool(self.str_contains(s, args[0], span)?));
                     }
                     StrMethod::IndexOf => {
                         self.arity_err("index_of", args, 2, span)?;
@@ -1198,10 +1196,7 @@ impl Vm {
                     }
                     MapMethod::Contains => {
                         self.arity_err("contains", args, 1, span)?;
-                        let key = args[0];
-                        let hk = self.hash_key_rooted(key, &[Value::obj(h), key], span)?;
-                        let found = self.map_probe(h, hk, key, span)?.is_some();
-                        Ok(Value::bool(found))
+                        Ok(Value::bool(self.map_contains(h, args[0], span)?))
                     }
                     MapMethod::Get => {
                         self.arity_err("get", args, 1, span)?;
@@ -1361,9 +1356,7 @@ impl Vm {
                     }
                     SetMethod::Contains => {
                         self.arity_err("contains", args, 1, span)?;
-                        let x = args[0];
-                        let hx = self.hash_key_rooted(x, &[Value::obj(h), x], span)?;
-                        Ok(Value::bool(self.set_probe(h, hx, x, span)?.is_some()))
+                        Ok(Value::bool(self.set_contains(h, args[0], span)?))
                     }
                     SetMethod::Insert => {
                         self.arity_err("insert", args, 1, span)?;

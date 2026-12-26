@@ -30,8 +30,8 @@ use std::sync::LazyLock;
 /// `Checker::intrinsic_recv_kind`'s classification of the granted `Ty` (`"?"` for an unclassified
 /// one, which matches no row and therefore trips the assert).
 ///
-/// A row of a protocol with no type parameters is also a METHOD of the receiver kind, callable
-/// directly (`(5).str()`, wave 24 F4): `Checker::intrinsic_method` reads it.
+/// A row is also a METHOD of the receiver kind, callable directly (`(5).str()`, `xs.index(0)`):
+/// `Checker::intrinsic_method` reads it.
 ///
 /// The VM's method table reads these rows: each row puts the protocol's method in the row of
 /// each runtime kind `RecvKind::method_rows` names (`base::method_table::MethodTable::build`), and

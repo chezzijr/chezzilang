@@ -183,14 +183,21 @@ that lists `Stringable` and writes `str(self) -> str` replaces its default repr 
 payload. It works as a bound (`fn show[T: Stringable](v: T)`).
 
 `int`/`float`/`bool`/`str` satisfy `Stringable`; `v.str()` renders as `"{v}"`, in an erased body and
-on a concrete value alike: `(5).str()` is `"5"` (wave 24 F4). An intrinsic method is an ordinary
-method of the type, so it also meets a same-shaped user protocol (`protocol Show { fn str(self) -> str }`
-accepts `int`).
+on a concrete value alike: `(5).str()` is `"5"` (wave 24 F4). A built-in type never meets a user
+protocol, also not one of the same shape.
 
-**Every intrinsic grant is callable and equals its operator form.** Inside an erased `[T: P]` body you
-may call `a.add(b)`/`a.sub(b)`/`a.mul(b)`/`a.div(b)`/`a.mod(b)`/`a.neg()` on `int`/`float`,
-`a.compare(b)`, `x.hash()` on `int`/`str`/`bytes`/`bool`/a tuple, and
-`c.index(k)`/`c.set_index(k, v)`/`c.slice(r)` on `list`/`map`/`str`/`bytes`/`bytearray`.
+**A protocol a built-in type lists is a method of the type, and the operator gives the same result.** Call
+it on a value, in a `[T: P]` body, or through a protocol value:
+
+```chezzi
+xs := [1, 2, 3]
+print(xs.index(0), xs.slice(0..2))          # 1 [1, 2]     xs[0], xs[0..2]
+xs.set_index(0, 9)                          # xs[0] = 9
+print({"a": 5}.index("a"))                  # 5
+print(b"abc".contains(98), (7).add(2))      # true 9       98 in b"abc", 7 + 2
+```
+
+`chezzi docs std.prelude` shows what each type lists: `native struct List[T](…, Index[int, T], …)`.
 
 - `a.add(b)` ≡ `a + b` (same overflow / divide-by-zero fault); `c.index(k)` ≡ `c[k]` (negative
   indexing, same out-of-bounds message); `c.slice(0..2)` ≡ `c[0..2]`; `x.hash()` is the hash `x` gets
