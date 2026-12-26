@@ -1,0 +1,18 @@
+# Bench: one small struct per step beside a live list of 400k ints, so the garbage collector scans the
+# list at each collection. Prints 79999800000.
+
+struct P {
+    a: int
+}
+
+fn main() {
+    ys := [i for i in 0..400000]
+    n := 0
+    for y in ys {
+        p := P(y)
+        n += p.a
+    }
+    print(n)
+}
+
+main()

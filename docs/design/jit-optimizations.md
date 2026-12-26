@@ -42,7 +42,7 @@ stack, and a frozen ABI.
 | **Tiered recompilation** | HotSpot, V8 | **maybe** | a proto compiles once, when it is hot (entering a running loop is done: `jit_heat.rs`). No measurement yet. |
 | **Tracing JIT** | PyPy, LuaJIT | **no** | conflicts with the per-proto Cranelift module and the byte-identical-output gate; high cost and unpredictable deopt points. |
 | **Reference counting** | CPython | **no** | we use a tracing GC with safepoints. RC would add a write barrier to every slot write. |
-| **Generational GC** | HotSpot, V8 | **no (measured)** | full-heap STW already fits the benches; no bench moves on GC time (roadmap §4). |
+| **Generational GC** | HotSpot, V8 | **no (measured)** | full-heap STW fits the benches once the live bytes pace it (2026-12-26, `live_list`; roadmap §4). |
 
 ## 3. The fits, in order
 

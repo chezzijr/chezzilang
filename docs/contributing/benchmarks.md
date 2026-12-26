@@ -18,7 +18,7 @@ cargo run --release --bin chezzi -- run benches/run.chz --jit  # plus the JIT-on
 `benches/run.chz` needs `hyperfine` and `python3` on `PATH`. It runs `hyperfine --warmup 2 -N` per pair,
 writes `benches/last-<name>.md` (gitignored), and covers `fib`, `str`, `primes`, `loop`, `list`, `struct`,
 `poly_method`, `map`, `map_str`, `unique`, `for_range`, `float`, `str_scan`, `toplevel`, `mixed_ops`, `recurse`,
-`empty`. The default release binary includes the JIT (since 2026-12-08); `--jit` also times each bench
+`live_list`, `empty`. The default release binary includes the JIT (since 2026-12-08); `--jit` also times each bench
 against `CHEZZI_JIT=0`.
 
 The other files in `benches/chz/` have no CPython twin: `./target/release/chezzi run benches/chz/closure.chz`.
@@ -552,7 +552,7 @@ Release, median of 3, 2026-09-28 at `8b1d2331`.
 | `fib`, `loop`, `primes`, `list`, `struct`, `map`, `unique`, `empty` | 0.0% | 0 |
 
 The GC cost follows the garbage swept, not the pause count. A `MIN_GC_THRESHOLD` of 4 096 or 65 536
-(current: 256) cut collections by up to 250× and left GC time flat.
+(current: 256) cut collections by up to 250× and left GC time flat. Exception: a [big live list](benchmarks-jit.md#a-big-live-list-2026-12-26).
 
 ## Where the time goes
 

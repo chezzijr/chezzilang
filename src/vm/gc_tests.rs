@@ -1428,6 +1428,42 @@ main()";
     growth_retires_index_until_collect(src, "100 0 100 198\n", 3);
 }
 
+/// A loop that makes one object per step beside a big live list scans that list a few times, not once
+/// per 256 objects (about 780 times here).
+#[test]
+fn a_loop_beside_a_big_list_collects_a_few_times() {
+    let src = "\
+struct P { a: int }
+
+fn main() {
+    ys := [i for i in 0..200000]
+    n := 0
+    for y in ys {
+        p := P(y)
+        n += p.a
+    }
+    print(n)
+}
+main()";
+    let (out, stops) = std::thread::Builder::new()
+        .stack_size(VM_STACK_BYTES)
+        .spawn(move || {
+            let mut vm = Vm::new(Arc::new(test_program(src).expect("compiles")));
+            vm.gc_stress = false;
+            let result = vm.run_one_worker();
+            vm.finish_run(result).expect("runs");
+            (captured(vm.out), vm.gc_coord.stop_stats().0)
+        })
+        .expect("failed to spawn VM thread")
+        .join()
+        .expect("VM thread panicked");
+    assert_eq!(out, "19999900000\n");
+    assert!(
+        (1..=20).contains(&stops),
+        "{stops} collections for 200k small objects"
+    );
+}
+
 /// M2.9 — a grow loop on one map that allocates no other object retires about 5 MB of entry
 /// blocks and index tables and charges about 10 MB in all, under the 16 MiB byte goal of an
 /// empty heap. The retired bytes alone start collections (their goal is the live bytes of the

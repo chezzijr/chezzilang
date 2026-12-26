@@ -513,7 +513,9 @@ output, or that holds at one worker count only, is a bug.
   stays the engine of record. Wave 1b
   (`list`, string interpolation, method dispatch) landed 2026-12-07; next is `fib`'s call boundary.
   String concat and `split` builder remain. Register VM and
-  generational GC have low return: GC is at most about 11% of runtime.
+  generational GC have low return: GC is at most about 11% of runtime, and since 2026-12-26 a big live
+  list or map no longer makes the collector rescan it every 256 objects (`HeapCore::record_live`,
+  bench `live_list`).
 
 To do a perf task:
 

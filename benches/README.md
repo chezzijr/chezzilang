@@ -33,6 +33,7 @@ before its timing means anything.
 | `toplevel` | loop over globals at module top level, 5M steps | `14999995` |
 | `mixed_ops` | `and`, `not`, `&`, `-x`, item and field `+=`, tuple, closure, method | `375003999963` |
 | `recurse` | int recursion 900 deep, float recursion 100 deep, 1.8M calls | `900000`, `true` |
+| `live_list` | one struct per step beside a live 400k list: garbage collector pacing | `79999800000` |
 | `empty` | startup — empty program           | (no output) |
 
 > `primes` here is the **sequential** single-task variant. The spawned/parallel version

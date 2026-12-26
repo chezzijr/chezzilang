@@ -15,10 +15,11 @@
 //! Pacing is run-wide: `allocs` and `bytes` count what every handle allocated and charged since the
 //! last sweep. A handle adds its own count at most every `FLUSH_EVERY` allocations
 //! (`Heap::should_collect`) and when it drops, and asks for a collection when the run's count
-//! reaches `next_gc` (twice the objects the last sweep kept, at least 256), or when the run's
-//! charged bytes reach the byte goal: with the cap off the live bytes of the last sweep, at least
-//! 16 MiB (the shape of Go's GOGC=100), and under a `--max-heap` cap a quarter of the cap. A third
-//! trigger reads the retired `RVec` bytes that wait for a sweep (this handle's list and the run's):
+//! reaches `next_gc` (twice the objects the last sweep kept, or the live bytes without text payloads
+//! counted in objects, at least 256: `record_live`), or when the run's charged bytes reach the byte
+//! goal: with the cap off the live bytes of the last sweep, at least 16 MiB (the shape of Go's
+//! GOGC=100), and under a `--max-heap` cap a quarter of the cap. A third trigger reads the retired
+//! `RVec` bytes that wait for a sweep (this handle's list and the run's):
 //! it fires when they reach the live bytes of the last sweep, at least 1 MiB, so a grow loop that
 //! allocates no object frees its old blocks long before the byte goal.
 
@@ -76,6 +77,12 @@ fn is_arc_core(o: &Obj) -> bool {
 /// since the last collection (avoids thrashing on tiny programs).
 const MIN_GC_THRESHOLD: usize = 256;
 
+/// How many bytes may be allocated between two samples of a live `--max-heap` cap: a quarter of the
+/// cap bounds the overshoot, and the 64 KB floor stops a tiny cap from GC-ing per store.
+pub(super) fn cap_step(cap: usize) -> usize {
+    (cap / 4).max(64 * 1024)
+}
+
 /// How many free slots a handle takes from the core at once.
 const FREE_BATCH: usize = 64;
 
@@ -109,8 +116,8 @@ pub struct HeapCore {
     /// A per-core identity, assigned once at construction from a process-wide counter. Tests read
     /// it (`Heap::id`) to prove every handle of a run shares one core.
     id: u64,
-    /// A handle collects once its `since_gc` reaches this; grows with the live set after each
-    /// collection.
+    /// A handle collects once the run's `allocs` reach this; grows with the live set after each
+    /// collection (`record_live`).
     next_gc: AtomicUsize,
     /// Objects every handle allocated since the last sweep, as far as the handles added them
     /// (`flush_allocs`). The trigger compares it with `next_gc`.
@@ -316,8 +323,8 @@ impl HeapCore {
         lock(&self.err_spans).get(&r.0).copied()
     }
 
-    /// The slot half of a collection: free every unmarked object, clear the marks, set the next
-    /// threshold from the survivors (twice their count) and zero the run's counts. A freed slot's
+    /// The slot half of a collection: free every unmarked object, clear the marks and zero the run's
+    /// counts. Returns the number of survivors, for `record_live`. A freed slot's
     /// error span goes with it. The caller (`Heap::sweep`) gave its free
     /// cache back first and measures the live bytes after. The run's retired `RVec` blocks are
     /// freed too.
@@ -333,7 +340,7 @@ impl HeapCore {
     /// handle of the core is stopped at a safepoint or detached (`vm/gc_coord.rs`), or the caller's
     /// handle is the core's only one. A detached thread reads no slot: its door body gets a
     /// `Detached` handle, which reaches no heap object (`vm/gc_door.rs`, M3.0a).
-    pub(super) unsafe fn sweep_slots(&self, graveyard: &mut Vec<Obj>) {
+    pub(super) unsafe fn sweep_slots(&self, graveyard: &mut Vec<Obj>) -> usize {
         let mut live = 0usize;
         {
             let mut st = lock(&self.alloc_lock);
@@ -375,10 +382,9 @@ impl HeapCore {
         // zeroing `bytes` below uncharges them.
         // SAFETY: the caller's contract above: the world is stopped (`vm/gc_coord.rs`).
         unsafe { self.retired.free_all() };
-        self.next_gc
-            .store((live * 2).max(MIN_GC_THRESHOLD), Ordering::Relaxed);
         self.allocs.store(0, Ordering::Relaxed);
         self.bytes.store(0, Ordering::Relaxed);
+        live
     }
 
     /// Move a handle's retired `RVec` blocks to the run's list. Called when the handle's thread
@@ -406,13 +412,28 @@ impl HeapCore {
         self.retired.count_of::<T>()
     }
 
-    /// Record the `live_bytes()` a sweep measured: the last value, the peak and the cap verdict.
-    pub(super) fn record_live_bytes(&self, lb: usize) {
+    /// Record what a sweep kept (`live` objects) and measured (`lb`, its `live_bytes()`, and
+    /// `scanned`, that total without text and byte payloads): the next object goal, the last value,
+    /// the peak and the cap verdict.
+    ///
+    /// The object goal lets the garbage grow to twice the live count or to the scanned bytes,
+    /// whichever is more objects. The count alone made a big live list one object, so a loop beside a 200k list
+    /// scanned all of it once per 256 allocations. Under a cap the scanned bytes count for one
+    /// [`cap_step`] at most: an alloc does not charge its slot, so only this goal samples small objects.
+    pub(super) fn record_live(&self, live: usize, lb: usize, scanned: usize) {
+        let cap = self.mem_cap();
+        let scanned = match cap {
+            0 => scanned,
+            cap => scanned.min(cap_step(cap)),
+        };
+        let goal = (live * 2)
+            .max(scanned / size_of::<Obj>())
+            .max(MIN_GC_THRESHOLD);
+        self.next_gc.store(goal, Ordering::Relaxed);
         self.last_live_bytes.store(lb, Ordering::Relaxed);
         self.peak_live_bytes.fetch_max(lb, Ordering::Relaxed);
         // `--max-heap` runaway-alloc guard: off when `mem_cap == 0`, so `over_cap` stays false
         // forever on the common path.
-        let cap = self.mem_cap();
         self.over_cap.store(cap != 0 && lb > cap, Ordering::Relaxed);
     }
 
