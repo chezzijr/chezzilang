@@ -116,13 +116,8 @@ fn bin_kind(op: &Op) -> Option<BinKind> {
         | Op::ToStr
         | Op::ToStrFmt(_)
         | Op::BuildStr(_)
-        | Op::ListClone
-        | Op::ArrLen
-        | Op::HasNextHook
-        | Op::IsGenerator
-        | Op::IsCursor
-        | Op::IterableToCursor
-        | Op::IsChannel
+        | Op::IterInit
+        | Op::IterNext { .. }
         | Op::ChanRecvOrClosed
         | Op::EnsureEnum(_)
         | Op::MatchArm { .. }
@@ -150,6 +145,7 @@ fn jump_target_mut(op: &mut Op) -> Option<&mut usize> {
         | Op::JumpIfFalseKeep(t)
         | Op::JumpIfTrueKeep(t)
         | Op::PushHandler(t)
+        | Op::IterNext { exit: t, .. }
         | Op::MatchArm { next: t, .. } => Some(t),
         // The SECOND field is the target; the first is a SLOT index and must never be relocated.
         Op::JumpIfProvided(_, t) => Some(t),
@@ -240,13 +236,7 @@ fn jump_target_mut(op: &mut Op) -> Option<&mut usize> {
         | Op::ToStr
         | Op::ToStrFmt(_)
         | Op::BuildStr(_)
-        | Op::ListClone
-        | Op::ArrLen
-        | Op::HasNextHook
-        | Op::IsGenerator
-        | Op::IsCursor
-        | Op::IterableToCursor
-        | Op::IsChannel
+        | Op::IterInit
         | Op::ChanRecvOrClosed
         | Op::EnsureEnum(_)
         | Op::MatchNoArm(_)
@@ -373,13 +363,8 @@ fn try_fold_tail(out: &[Op]) -> Option<Fold> {
             | Op::ToStr
             | Op::ToStrFmt(_)
             | Op::BuildStr(_)
-            | Op::ListClone
-            | Op::ArrLen
-            | Op::HasNextHook
-            | Op::IsGenerator
-            | Op::IsCursor
-            | Op::IterableToCursor
-            | Op::IsChannel
+            | Op::IterInit
+            | Op::IterNext { .. }
             | Op::ChanRecvOrClosed
             | Op::EnsureEnum(_)
             | Op::MatchArm { .. }

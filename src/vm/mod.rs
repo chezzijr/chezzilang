@@ -1579,6 +1579,7 @@ mod call;
 mod defer_drain;
 use defer_drain::{DRAIN_PROTO, Drain, DrainCont};
 mod core_method;
+mod cursor;
 mod json_decode;
 mod json_text;
 mod list_hof;

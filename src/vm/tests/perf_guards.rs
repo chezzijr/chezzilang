@@ -72,47 +72,43 @@ fn list_chunk_windows_bad_n_faults() {
     assert_eq!(run_err(w), "window size must be positive, got -1");
 }
 
-/// The 4 predicate methods scan a SNAPSHOT: a predicate that SHRINKS the receiver mid-scan must not
-/// index past the live list's new length (no OOB panic), matching `map`/`filter`/`min`. The predicate
-/// sees the full original-length snapshot.
+/// The predicate methods read the live list: a predicate that SHRINKS the receiver mid-scan ends the
+/// scan early, with no read past the new length.
 #[test]
 fn list_predicate_shrinking_no_panic() {
-    // count: pred pops the receiver on the first element; snapshot still visits all 4 → all x>0 → 4.
+    // count: pred pops the receiver on the first element → 1, 2, 3 are left.
     let c = "xs := [1, 2, 3, 4]\nfn f(x: int) -> bool {\n    if x == 1 {\n        xs.pop()\n    }\n    return x > 0\n}\nprint(xs.count(f))\n";
-    assert_mc_parity(c, "4\n");
-    // position: pred shrinks the receiver; snapshot scan finds index 2 without OOB.
+    assert_mc_parity(c, "3\n");
+    // position: two pops leave [1, 2], so 3 is never seen.
     let p = "xs := [1, 2, 3, 4]\nfn f(x: int) -> bool {\n    xs.pop()\n    return x == 3\n}\nfn showpos(o: int?) -> int {\n    match o {\n        ?i { return i }\n        None { return -1 }\n    }\n}\nprint(showpos(xs.position(f)))\n";
-    assert_mc_parity(p, "2\n");
-    // take_while: pred shrinks the receiver; snapshot scan is unaffected.
+    assert_mc_parity(p, "-1\n");
+    // take_while: the scan ends after 1 and 2, by the shrink.
     let t = "xs := [1, 2, 3, 4]\nfn f(x: int) -> bool {\n    xs.pop()\n    return x < 3\n}\nprint(xs.take_while(f))\n";
     assert_mc_parity(t, "[1, 2]\n");
 }
 
-// ---- list HOF: callback that shrinks the receiver (snapshot semantics) ----
+// ---- list HOF: callback that shrinks the receiver ----
 
-/// `map` iterates a SNAPSHOT of the receiver's elements at call time: a callback that pops the
-/// receiver mid-iteration must not perturb the iteration sequence (no OOB panic), matching the
-/// interpreter, comprehensions, and Python `map`. Regression for the OOB at list_hof's index.
+/// `map` reads the live list: a callback that pops the receiver at each item ends the loop early, as a
+/// Python loop over a list does. Regression for the OOB at list_hof's index.
 #[test]
 fn map_shrinking_callback_no_panic() {
     let src = "xs := [1, 2, 3, 4, 5]\nfn f(x: int) -> int {\n    xs.pop()\n    return x * 2\n}\nys := xs.map(f)\nprint(ys)\n";
-    assert_eq!(run(src), "[2, 4, 6, 8, 10]\n");
+    assert_eq!(run(src), "[2, 4, 6]\n");
 }
 
-/// `filter` over a snapshot: a predicate that shrinks the receiver still tests every original
-/// element. Original 1..5 → evens kept → `[2, 4]`.
+/// `filter`: 1, 2 and 3 are tested before the shrink ends the loop → `[2]`.
 #[test]
 fn filter_shrinking_callback_no_panic() {
     let src = "xs := [1, 2, 3, 4, 5]\nfn p(x: int) -> bool {\n    xs.pop()\n    return x % 2 == 0\n}\nprint(xs.filter(p))\n";
-    assert_eq!(run(src), "[2, 4]\n");
+    assert_eq!(run(src), "[2]\n");
 }
 
-/// `fold` over a snapshot: a callback that shrinks the receiver still folds all original
-/// elements. Sum of 1..5 = 15.
+/// `fold`: 1, 2 and 3 are folded before the shrink ends the loop → 6.
 #[test]
 fn fold_shrinking_callback_no_panic() {
     let src = "xs := [1, 2, 3, 4, 5]\nfn g(acc: int, x: int) -> int {\n    xs.pop()\n    return acc + x\n}\nprint(xs.fold(0, g))\n";
-    assert_eq!(run(src), "15\n");
+    assert_eq!(run(src), "6\n");
 }
 
 // ---- assert (Phase A) ----

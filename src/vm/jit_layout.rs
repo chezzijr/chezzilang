@@ -6,8 +6,8 @@
 use super::heap::{Fields, Obj};
 use super::map_data::{MapData, SetData, Table};
 use super::module_data::ModuleData;
-use super::rvec::{CachedHash, Elem, Numbered, NumberedSlot, RVec};
-use super::value::Value;
+use super::rvec::{CachedHash, Elem, Numbered, NumberedSlot, RCell, RVec};
+use super::value::{GcRef, Value};
 
 /// Tags and byte offsets from the start of an [`Obj`].
 pub(super) struct ObjLayout {
@@ -29,6 +29,15 @@ pub(super) struct ObjLayout {
     pub(super) enum_spill: i32,
     pub(super) map: TableLayout,
     pub(super) set: TableLayout,
+    pub(super) iter: IterLayout,
+}
+
+/// Where a cursor (`Obj::Iter`) keeps its fields.
+pub(super) struct IterLayout {
+    pub(super) tag: u8,
+    pub(super) src: i32,
+    pub(super) pos: i32,
+    pub(super) limit: i32,
 }
 
 /// Where a map or a set keeps an entry. `entries` and `index` count from the start of the [`Obj`]; the
@@ -92,6 +101,12 @@ impl ObjLayout {
         let list = Obj::List(RVec::new());
         let map = Obj::Map(MapData::default());
         let set = Obj::Set(SetData::default());
+        let cursor = Obj::Iter {
+            src: GcRef(0),
+            pos: RCell::new(0),
+            last: RCell::new(0),
+            limit: 0,
+        };
         let module = Obj::Module(Box::new(ModuleData::new(
             "".into(),
             RVec::new(),
@@ -118,7 +133,12 @@ impl ObjLayout {
             },
             Obj::Map(map_table),
             Obj::Set(set_table),
-        ) = (&inline, &spill, &list, &module, &small, &big, &map, &set)
+            Obj::Iter {
+                src, pos, limit, ..
+            },
+        ) = (
+            &inline, &spill, &list, &module, &small, &big, &map, &set, &cursor,
+        )
         else {
             unreachable!("each value was built as its variant")
         };
@@ -136,6 +156,12 @@ impl ObjLayout {
             enum_spill: offset(&big, values_block),
             map: TableLayout::of(&map, map_table),
             set: TableLayout::of(&set, set_table),
+            iter: IterLayout {
+                tag: tag(&cursor),
+                src: offset(&cursor, src),
+                pos: offset(&cursor, pos),
+                limit: offset(&cursor, limit),
+            },
         }
     }
 }
@@ -248,6 +274,16 @@ mod tests {
                 }
             }
         }
+        let cursor = slot(Obj::Iter {
+            src: GcRef(11),
+            pos: RCell::new(12),
+            last: RCell::new(13),
+            limit: 14,
+        });
+        assert_eq!(read::<u8>(&cursor, 0), l.iter.tag);
+        assert_eq!(read::<u32>(&cursor, l.iter.src), 11);
+        assert_eq!(read::<u64>(&cursor, l.iter.pos), 12);
+        assert_eq!(read::<u64>(&cursor, l.iter.limit), 14);
         // The kinds differ, and a swept slot is none of them.
         let empty = read::<u8>(&Slot { obj: None }, 0);
         let tags = [
@@ -256,11 +292,12 @@ mod tests {
             l.enum_tag,
             l.map.tag,
             l.set.tag,
+            l.iter.tag,
             empty,
         ];
         assert_eq!(
             tags.iter().collect::<std::collections::HashSet<_>>().len(),
-            6
+            7
         );
     }
 }

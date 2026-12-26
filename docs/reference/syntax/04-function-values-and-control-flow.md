@@ -300,33 +300,45 @@ A range is a value of type `Range` (the struct of `std/prelude.chz`, in scope in
 - `for i in a..b` over a literal range is a counter loop (no allocation). Iterating a range value
   (`for i in r`) costs about 3.3x as much ([`benchmarks.md`](../../contributing/benchmarks.md)).
 
-### Iteration over a collection is a snapshot
+### Changing a collection while you iterate over it
 
-`for` over a List/Map/Set iterates a shallow snapshot of the spine, taken when the loop starts.
-Pushing, popping or inserting in the body does not change how many steps run, and new entries are
-not visited. Python raises instead:
+`for`, a comprehension, `.iter()`, `T.from_iter(xs)` and the list callbacks (`map`, `filter`, `fold`, …)
+read the collection as they go. None of them copies it.
+
+| collection | what the walk gives |
+|---|---|
+| `List`, `bytearray` | the items it holds now, up to the length it had at the start; it stops early when the list gets shorter |
+| `Map`, `Set` | each entry it had at the start, once, in insertion order; an entry removed before its step is skipped, a new entry is not visited, and a value is the one of the moment |
 
 ```chezzi
-m := {"a": 1}
-for k in m.keys() {         # runs ONCE. Chezzi: 1 visit, m.len() ends at 2, rc=0.
-    m["b"] = 2             # CPython: RuntimeError: dictionary changed size during iteration
+xs := [1, 2, 3]
+for x in xs {               # 1, 2, 30: a new item is not visited, a changed one is seen
+    xs.push(99)
+    xs[2] = 30
+}
+
+m := {1: "a", 2: "b", 3: "c"}
+for k, v in m {             # 1, 3
+    _ := m.remove(2)
+    m[9] = "z"
 }
 ```
 
-- The snapshot holds element values, not slots: overwriting a slot in the body (`xs[2] = 30`,
-  `m["b"] = 99`) is invisible to the loop (CPython and Go read `xs[i]` live). Mutating a struct element
-  in place (`ps[1].v = 20`) is visible.
-- Collect additions and apply them after the loop if you need them.
-- The same rule holds for a `.iter()` cursor and for the callback methods listed under
-  "snapshotting" in the `std.prelude` declarations (`chezzi docs std.prelude`).
+- Go's `for range` reads a slice by the same rule (length fixed, elements live). Python also visits the items a loop
+  appends, and raises `RuntimeError: dictionary changed size during iteration` for a `dict`.
+- To remove an entry in its own step is safe. A key that is removed and added again is a new entry.
+- `min`, `max`, `min_by` and `max_by` work on a copy.
+- A callback of `sort`, `sort_by` or `sort_by_key` must not change the list: `list modified during 'sort_by'` is the fault.
 
 ### Iterators, `Iterable[T]` and `Iterator[T]`
 
-A user struct with `next(self) -> T?` is iterable: `for` calls `next()` each step until it returns
-`None` (an infinite iterator plus `break` terminates).
+A user struct that lists `Iterator[T]` and has `next(self) -> T?` is iterable: `for` calls `next()` each
+step until it returns `None` (an infinite iterator plus `break` terminates).
 
 ```chezzi
-struct Counter {
+import Iterator from std.iter
+
+struct Counter(Iterator[int]) {
     n: int
     limit: int
     fn next(self) -> int? {
@@ -403,7 +415,10 @@ total([1, 2, 3])           # 6   (a list)  — also accepts a generator or a `ne
 List.from_iter([5, 6, 7].iter())     # [5, 6, 7]   (a cursor IS an Iterator[T], so List()/Set() drain it)
 ```
 
-- A cursor snapshots the collection at `.iter()`.
+- `.iter()` reads nothing: a cursor holds the collection and a place in it, and reads each item at its `next()`,
+  by the rule of [the section above](#changing-a-collection-while-you-iterate-over-it). `ch.iter()` receives one
+  value per `next()`.
+- A finished cursor stays finished, also when the collection grows after it.
 - Each `.iter()` is a fresh cursor, but an exhausted cursor yields nothing on a second pass (there is
   no compile-time multi-pass check).
 - `for`, `List.from_iter(it)` or `Set.from_iter(it)` on a named cursor consumes it in place, so a partial `for … break`

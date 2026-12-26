@@ -8,9 +8,10 @@
 use std::mem;
 use std::sync::Arc;
 
+use super::cursor::Step;
 use super::jit::{
-    BAIL_BASE, CALL_YIELD, CallCache, Effects, HALT, JIT_MAX_NEST, MethodTarget, MethodWay, OK,
-    POPPED_FALSE, POPPED_NOT_BOOL,
+    BAIL_BASE, CALL_YIELD, CallCache, Effects, HALT, ITER_END, JIT_MAX_NEST, MethodTarget,
+    MethodWay, OK, POPPED_FALSE, POPPED_NOT_BOOL,
 };
 use super::*;
 use crate::base::method_table::{MethodEntry, MethodId};
@@ -674,102 +675,43 @@ fn write_out(out: u64, v: Value) {
     unsafe { (out as *mut u64).write_unaligned(v.to_bits()) };
 }
 
-/// Whether `v` is a heap list. The `for`-sequence helpers admit only a list; every other iterand
-/// deopts to the interpreter (a str/set/map snapshot, a cursor, a user `iter`/`next` hook or a
-/// channel).
-fn is_list(vm: &Vm, v: Value) -> bool {
-    matches!(v.as_obj(), Some(h) if matches!(vm.heap.get(h), Obj::List(_)))
-}
-
-/// `IterableToCursor` on a list: a list has no `iter` hook, so the conversion is the identity.
-/// Any other value may run user code or produce a cursor, so it deopts at this op.
-pub(super) extern "C" fn host_iterable_to_cursor(vm: *mut Vm, word: u64, out: u64) -> u64 {
-    let vm = unsafe { &*vm };
-    if !is_list(vm, Value::from_bits(word)) {
-        return BAIL_BASE;
-    }
-    write_out(out, Value::from_bits(word));
-    OK
-}
-
-pub(super) extern "C" fn host_is_channel(vm: *mut Vm, word: u64, out: u64) -> u64 {
-    let vm = unsafe { &*vm };
-    let v = Value::from_bits(word);
-    if !is_list(vm, v) {
-        return BAIL_BASE;
-    }
-    write_out(out, Value::bool(vm.value_is_channel(v)));
-    OK
-}
-
-pub(super) extern "C" fn host_has_next_hook(vm: *mut Vm, word: u64, out: u64) -> u64 {
-    let vm = unsafe { &*vm };
-    let v = Value::from_bits(word);
-    if !is_list(vm, v) {
-        return BAIL_BASE;
-    }
-    write_out(
-        out,
-        Value::bool(vm.hook_of(v, crate::base::hooks::Hook::Next)),
-    );
-    OK
-}
-
-pub(super) extern "C" fn host_is_generator(vm: *mut Vm, word: u64, out: u64) -> u64 {
-    let vm = unsafe { &*vm };
-    let v = Value::from_bits(word);
-    if !is_list(vm, v) {
-        return BAIL_BASE;
-    }
-    write_out(out, Value::bool(vm.value_is_generator(v)));
-    OK
-}
-
-pub(super) extern "C" fn host_is_cursor(vm: *mut Vm, word: u64, out: u64) -> u64 {
-    let vm = unsafe { &*vm };
-    let v = Value::from_bits(word);
-    if !is_list(vm, v) {
-        return BAIL_BASE;
-    }
-    write_out(out, Value::bool(vm.value_is_cursor(v)));
-    OK
-}
-
-/// `ArrLen`: a list's length as an inline int. A non-list deopts (the interpreter's `ArrLen` treats
-/// one as a compiler-invariant break, so it must not be reached here).
-pub(super) extern "C" fn host_arr_len(vm: *mut Vm, word: u64, out: u64) -> u64 {
-    let vm = unsafe { &*vm };
-    count_access(vm);
-    match vm.list_len(Value::from_bits(word)) {
-        Some(n) => {
-            write_out(out, Value::int(n));
-            OK
-        }
-        None => BAIL_BASE,
-    }
-}
-
-/// `ListClone`: the operand is the top of `vm.stack` (the lowering synced it), so it stays rooted
-/// across the poll. The helper replaces that slot with the snapshot; any non-list deopts with the
-/// stack untouched.
-pub(super) extern "C" fn host_list_clone(vm: *mut Vm, line: u64, col: u64, file: u64) -> u64 {
+/// `IterInit`: the operand is the top of `vm.stack`, and its iterator replaces it. An `iter` hook is user
+/// code and a value that does not iterate faults: both deopt with the stack untouched.
+pub(super) extern "C" fn host_iter_init(vm: *mut Vm) -> u64 {
     let vm = unsafe { &mut *vm };
     let Some(&v) = vm.stack.last() else {
         return BAIL_BASE;
     };
-    if !is_list(vm, v) {
+    if vm.hook_of(v, crate::base::hooks::Hook::Iter) {
         return BAIL_BASE;
     }
     vm.gc_poll();
     vm.jit_gc_check();
-    match vm.list_clone(v, span_of(line, col, file)) {
-        Ok(clone) => {
-            if let Some(top) = vm.stack.last_mut() {
-                *top = clone;
-            }
+    let Some(it) = vm.iterator_of(v) else {
+        return BAIL_BASE;
+    };
+    *vm.stack.last_mut().expect("the operand") = it;
+    OK
+}
+
+/// `IterNext` on a cursor: [`OK`] with the item in `out`, or [`ITER_END`]. A step that needs a frame (a
+/// generator, a `next` hook, a channel) deopts.
+pub(super) extern "C" fn host_iter_next(vm: *mut Vm, word: u64, out: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    count_access(vm);
+    let Some(h) = Value::from_bits(word).as_obj() else {
+        return BAIL_BASE;
+    };
+    if !matches!(vm.heap.get(h), Obj::Iter { .. }) {
+        return BAIL_BASE;
+    }
+    match vm.cursor_step(h) {
+        Step::Item(v) => {
+            write_out(out, v);
             OK
         }
-        Err(_) => BAIL_BASE,
+        Step::End => ITER_END,
+        Step::Recv(_) => BAIL_BASE,
     }
 }
 

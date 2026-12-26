@@ -126,9 +126,9 @@ not satisfy `Iterator` (it still satisfies `Iterable`). A generic `Both[T]` gets
 instantiation.
 
 ```
-import Iterator from std.iter
+import Iterable, Iterator from std.iter
 
-struct Both {
+struct Both(Iterable[str]) {
     n: int
     fn next(self) -> int? { return None }
     fn iter(self) -> Iterator[str] { return ["a", "b"].iter() }

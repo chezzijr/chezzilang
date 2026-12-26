@@ -460,54 +460,16 @@ impl Vm {
             // depth-guard test overflows in debug if `step` grows — see commit 1450077).
             Op::ToStrFmt(spec) => self.op_to_str_fmt(spec, span)?,
             Op::BuildStr(n) => self.build_str(*n, 0, String::with_capacity(32), span)?,
-            Op::ListClone => {
-                // Snapshot a `for` iterand into an index-iterable list (a body that mutates the
-                // source does not disturb iteration). `builtin_items` holds the rows.
-                let v = self.pop();
-                let clone = self.list_clone(v, span)?;
-                self.push(clone);
-            }
-            Op::ArrLen => {
-                let v = self.pop();
-                let len = self
-                    .list_len(v)
-                    .unwrap_or_else(|| unreachable!("ArrLen on non-list"));
-                self.push(Value::int(len));
-            }
-            Op::HasNextHook => {
-                let v = self.pop();
-                let has = self.hook_of(v, crate::base::hooks::Hook::Next);
-                self.push(Value::bool(has));
-            }
-            Op::IsGenerator => {
-                let v = self.pop();
-                let is_gen = self.value_is_generator(v);
-                self.push(Value::bool(is_gen));
-            }
-            Op::IsCursor => {
-                let v = self.pop();
-                let is_cursor = self.value_is_cursor(v);
-                self.push(Value::bool(is_cursor));
-            }
-            Op::IterableToCursor => {
-                // One-time `for`-entry conversion: a PURE-`Iterable` struct (has `iter`, lacks `next`)
-                // becomes its cursor (so the seq path drains it); everything else passes through.
-                let v = self.pop();
-                self.iterable_to_cursor(v, span)?;
-            }
+            Op::IterInit => self.iter_init(span)?,
+            Op::IterNext { slot, exit, next } => self.iter_next(*slot, *exit, *next, span)?,
             Op::Yield => {
                 // Experimental generator suspend: the yielded value is on the stack top and the
                 // frame `ip` is past the `Yield`, so the resume continues after it.
                 self.gen_yield()?;
             }
-            Op::IsChannel => {
-                let v = self.pop();
-                let is_chan = self.value_is_channel(v);
-                self.push(Value::bool(is_chan));
-            }
             Op::ChanRecvOrClosed => {
                 self.sched_seed_point();
-                // `for v in ch` step: pop a value (parking on empty-open exactly like `recv`) and push
+                // Pop a channel's value (parking on empty-open exactly like `recv`) and push
                 // `Some(v)`, or push `None` once the channel is closed-and-drained (the loop's clean
                 // exit). It DOES run inside a native re-entry when the loop sits in a generator body,
                 // a callback or a `defer` (TICKET-136, W14-16), so it goes through

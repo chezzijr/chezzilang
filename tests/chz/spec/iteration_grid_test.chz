@@ -1,0 +1,720 @@
+# One rule for every way to walk a collection: `for`, a comprehension, `.iter()` + `next()`,
+# `from_iter` and the list callbacks. A list or a bytearray gives its items live, up to the length it
+# had at the start, and stops early when it is shorter. A Map or a Set gives each entry it had at the
+# start once, in insertion order, unless the entry is removed first; a removed and re-added key is new.
+#
+# Each table is reader x change. A change runs with the number of items given so far, 1 at the first.
+
+import Iterable, Iterator from std.iter
+
+# ---- readers ----
+
+fn list_next(xs: List[int], change: fn(int)) -> List[int] {
+    out: List[int] = []
+    it := xs.iter()
+    while true {
+        match it.next() {
+            ?x {
+                out.push(x)
+                change(out.len())
+            }
+            None { break }
+        }
+    }
+    assert it.next() == None, "a finished iterator stays finished"
+    xs.push(1000)
+    assert it.next() == None, "a finished iterator stays finished after a push"
+    return out
+}
+
+fn map_next(m: Map[int, int], change: fn(int)) -> List[(int, int)] {
+    out: List[(int, int)] = []
+    it := m.iter()
+    while true {
+        match it.next() {
+            ?e {
+                out.push(e)
+                change(out.len())
+            }
+            None { break }
+        }
+    }
+    m[1000] = 1000
+    assert it.next() == None, "a finished iterator stays finished"
+    return out
+}
+
+fn set_next(s: Set[int], change: fn(int)) -> List[int] {
+    out: List[int] = []
+    it := s.iter()
+    while true {
+        match it.next() {
+            ?e {
+                out.push(e)
+                change(out.len())
+            }
+            None { break }
+        }
+    }
+    s.insert(1000)
+    assert it.next() == None, "a finished iterator stays finished"
+    return out
+}
+
+fn bytearray_next(b: bytearray, change: fn(int)) -> List[int] {
+    out: List[int] = []
+    it := b.iter()
+    while true {
+        match it.next() {
+            ?e {
+                out.push(e)
+                change(out.len())
+            }
+            None { break }
+        }
+    }
+    b.push(100)
+    assert it.next() == None, "a finished iterator stays finished"
+    return out
+}
+
+# The same walks by a `for` and by a comprehension. A callback and a comprehension run the change on the
+# item they got, so `seen` counts the items.
+
+fn list_for(xs: List[int], change: fn(int)) -> List[int] {
+    out: List[int] = []
+    for x in xs {
+        out.push(x)
+        change(out.len())
+    }
+    return out
+}
+
+# Run `change` for the next item and give the item back.
+fn counted[T](change: fn(int)) -> fn(T) -> T {
+    seen := [0]
+    return fn(x: T) -> T {
+        seen[0] += 1
+        change(seen[0])
+        return x
+    }
+}
+
+fn list_comp(xs: List[int], change: fn(int)) -> List[int] {
+    note := counted[int](change)
+    return [note(x) for x in xs]
+}
+
+fn map_for(m: Map[int, int], change: fn(int)) -> List[(int, int)] {
+    out: List[(int, int)] = []
+    for k, v in m {
+        out.push((k, v))
+        change(out.len())
+    }
+    return out
+}
+
+fn map_comp(m: Map[int, int], change: fn(int)) -> List[(int, int)] {
+    note := counted[(int, int)](change)
+    return [note(e) for e in m]
+}
+
+fn set_for(s: Set[int], change: fn(int)) -> List[int] {
+    out: List[int] = []
+    for x in s {
+        out.push(x)
+        change(out.len())
+    }
+    return out
+}
+
+fn set_comp(s: Set[int], change: fn(int)) -> List[int] {
+    note := counted[int](change)
+    return [note(x) for x in s]
+}
+
+fn bytearray_for(b: bytearray, change: fn(int)) -> List[int] {
+    out: List[int] = []
+    for x in b {
+        out.push(x)
+        change(out.len())
+    }
+    return out
+}
+
+# The list callbacks. Each reader gives the items its callback got, and checks the method's own result
+# against them.
+
+# A callback that runs the change and keeps the item in `seen`.
+fn seeing(seen: List[int], change: fn(int)) -> fn(int) {
+    return fn(x: int) {
+        seen.push(x)
+        change(seen.len())
+    }
+}
+
+fn list_map(xs: List[int], change: fn(int)) -> List[int] {
+    seen: List[int] = []
+    see := seeing(seen, change)
+    got := xs.map(fn(x: int) -> int {
+        see(x)
+        return x * 10
+    })
+    assert got == [x * 10 for x in seen], "map: {got}"
+    return seen
+}
+
+fn list_fold(xs: List[int], change: fn(int)) -> List[int] {
+    seen: List[int] = []
+    see := seeing(seen, change)
+    got := xs.fold("", fn(acc: str, x: int) -> str {
+        see(x)
+        return "{acc}{x},"
+    })
+    assert got == "".join(["{x}," for x in seen]), "fold: {got}"
+    return seen
+}
+
+fn list_flat_map(xs: List[int], change: fn(int)) -> List[int] {
+    seen: List[int] = []
+    see := seeing(seen, change)
+    got := xs.flat_map(fn(x: int) -> List[int] {
+        see(x)
+        return [x, x]
+    })
+    assert got == [x for x in seen for _ in 0..2], "flat_map: {got}"
+    return seen
+}
+
+# A reader over a method that takes a predicate: the predicate gives `answer` for each item, and `check`
+# compares the method's result with the items.
+fn by_predicate(answer: bool, check: fn(List[int], fn(int) -> bool, List[int])) -> fn(List[int], fn(int)) -> List[int] {
+    return fn(xs: List[int], change: fn(int)) -> List[int] {
+        seen: List[int] = []
+        see := seeing(seen, change)
+        check(xs, fn(x: int) -> bool {
+            see(x)
+            return answer
+        }, seen)
+        return seen
+    }
+}
+
+CALLBACK_READERS := [
+    ("map", list_map),
+    ("fold", list_fold),
+    ("flat_map", list_flat_map),
+    ("filter", by_predicate(true, fn(xs: List[int], p: fn(int) -> bool, seen: List[int]) {
+        got := xs.filter(p)
+        assert got == seen, "filter: {got}"
+    })),
+    ("take_while", by_predicate(true, fn(xs: List[int], p: fn(int) -> bool, seen: List[int]) {
+        got := xs.take_while(p)
+        assert got == seen, "take_while: {got}"
+    })),
+    ("drop_while", by_predicate(true, fn(xs: List[int], p: fn(int) -> bool, seen: List[int]) {
+        assert xs.drop_while(p) == []
+    })),
+    ("count", by_predicate(true, fn(xs: List[int], p: fn(int) -> bool, seen: List[int]) {
+        got := xs.count(p)
+        assert got == seen.len(), "count: {got}"
+    })),
+    ("position", by_predicate(false, fn(xs: List[int], p: fn(int) -> bool, seen: List[int]) {
+        assert xs.position(p) == None
+    })),
+    ("any", by_predicate(false, fn(xs: List[int], p: fn(int) -> bool, seen: List[int]) {
+        assert not xs.any(p)
+    })),
+    ("all", by_predicate(true, fn(xs: List[int], p: fn(int) -> bool, seen: List[int]) {
+        assert xs.all(p)
+    })),
+    ("find", by_predicate(false, fn(xs: List[int], p: fn(int) -> bool, seen: List[int]) {
+        assert xs.find(p) == None
+    })),
+    ("partition", by_predicate(true, fn(xs: List[int], p: fn(int) -> bool, seen: List[int]) {
+        got := xs.partition(p)
+        assert got == (seen, []), "partition: {got}"
+    })),
+]
+
+LIST_READERS := [("next", list_next), ("for", list_for), ("comprehension", list_comp)] + CALLBACK_READERS
+MAP_READERS := [("next", map_next), ("for", map_for), ("comprehension", map_comp)]
+SET_READERS := [("next", set_next), ("for", set_for), ("comprehension", set_comp)]
+BYTEARRAY_READERS := [("next", bytearray_next), ("for", bytearray_for)]
+
+# ---- list ----
+
+struct ListCase {
+    name: str
+    change: fn(List[int], int)
+    want: List[int]
+}
+
+fn list_cases() -> List[ListCase] {
+    return [
+        ListCase("none", fn(xs: List[int], n: int) { return }, [1, 2, 3, 4]),
+        ListCase("add at each item", fn(xs: List[int], n: int) { xs.push(99) }, [1, 2, 3, 4]),
+        ListCase("overwrite unseen", fn(xs: List[int], n: int) { xs[2] = 30 }, [1, 2, 30, 4]),
+        ListCase("overwrite seen", fn(xs: List[int], n: int) { xs[0] = 10 }, [1, 2, 3, 4]),
+        ListCase("overwrite current", fn(xs: List[int], n: int) { xs[n - 1] = 77 }, [1, 2, 3, 4]),
+        ListCase("shrink by one", fn(xs: List[int], n: int) { if n == 1 { _ := xs.pop() } }, [1, 2, 3]),
+        ListCase("shrink at each item", fn(xs: List[int], n: int) { _ := xs.pop() }, [1, 2]),
+        ListCase("empty", fn(xs: List[int], n: int) { while xs.len() > 0 { _ := xs.pop() } }, [1]),
+        ListCase("remove seen", fn(xs: List[int], n: int) { if n == 1 { xs.remove(0) } }, [1, 3, 4]),
+        ListCase("shrink, then grow", fn(xs: List[int], n: int) {
+            if n == 1 {
+                _ := xs.pop()
+                _ := xs.pop()
+                xs.push(9)
+            }
+        }, [1, 2, 9]),
+    ]
+}
+
+test fn a_list_gives_its_items_live() {
+    for name, read in LIST_READERS {
+        for c in list_cases() {
+            xs := [1, 2, 3, 4]
+            got := read(xs, fn(n: int): c.change(xs, n))
+            assert got == c.want, "{name}, {c.name}: got {got}"
+        }
+    }
+}
+
+# `reduce` starts with the first item, so its callback runs once less.
+test fn reduce_reads_the_live_list() {
+    for name, change, want in [
+        ("none", fn(xs: List[int]) { return }, "1234"),
+        ("add", fn(xs: List[int]) { xs.push(9) }, "1234"),
+        ("overwrite", fn(xs: List[int]) { xs[3] = 8 }, "1238"),
+        ("shrink", fn(xs: List[int]) { _ := xs.pop() }, "123"),
+        ("empty", fn(xs: List[int]) { while xs.len() > 0 { _ := xs.pop() } }, "12"),
+    ] {
+        xs := [1, 2, 3, 4]
+        got := xs.reduce(fn(a: int, b: int) -> int {
+            change(xs)
+            return a * 10 + b
+        })
+        assert "{got}" == want, "{name}: got {got}"
+    }
+}
+
+test fn a_callback_that_stops_reads_the_live_list() {
+    xs := [1, 2, 3, 4]
+    assert xs.take_while(fn(x: int) -> bool {
+        xs[1] = 20
+        return x < 10
+    }) == [1]
+    # The rest comes from the list as it is when the callback says no; that item is the one it got.
+    xs = [1, 2, 3, 4]
+    assert xs.drop_while(fn(x: int) -> bool {
+        if x == 2 {
+            xs[1] = 20
+            xs[2] = 30
+            _ := xs.pop()
+            return false
+        }
+        return true
+    }) == [2, 30]
+    xs = [1, 2, 3, 4]
+    assert xs.drop_while(fn(x: int) -> bool {
+        for _ in 0..4 { xs.push(9) }
+        return x < 3
+    }) == [3, 4]
+    xs = [1, 2, 3, 4]
+    assert xs.drop_while(fn(x: int) -> bool {
+        while xs.len() > 0 { _ := xs.pop() }
+        return false
+    }) == [1]
+    xs = [1, 2, 3, 4]
+    assert xs.position(fn(x: int) -> bool {
+        xs[2] = 30
+        return x == 30
+    }) == ?2
+}
+
+# The list lets go of the item while the callback runs: only the callback holds it.
+test fn a_removed_item_lives_through_its_callback() {
+    fresh := fn() -> List[List[str]]: [["{i}a", "{i}b"] for i in 0..6]
+    use := fn(xs: List[List[str]], x: List[str]) -> str {
+        while xs.len() > 0 { _ := xs.pop() }
+        junk := ["{i}junk" for i in 0..20]
+        assert junk.len() == 20
+        return "-".join(x)
+    }
+    for _ in 0..30 {
+        xs := fresh()
+        assert xs.map(fn(x: List[str]) -> str: use(xs, x)) == ["0a-0b"]
+        xs = fresh()
+        assert xs.fold("", fn(acc: str, x: List[str]) -> str: acc + use(xs, x)) == "0a-0b"
+        xs = fresh()
+        assert xs.count(fn(x: List[str]) -> bool: use(xs, x) == "0a-0b") == 1
+        xs = fresh()
+        assert xs.position(fn(x: List[str]) -> bool: use(xs, x) == "0a-0b") == ?0
+        xs = fresh()
+        assert xs.filter(fn(x: List[str]) -> bool: use(xs, x) == "0a-0b") == [["0a", "0b"]]
+        xs = fresh()
+        assert xs.take_while(fn(x: List[str]) -> bool: use(xs, x) == "0a-0b") == [["0a", "0b"]]
+        xs = fresh()
+        assert xs.drop_while(fn(x: List[str]) -> bool: use(xs, x) == "") == [["0a", "0b"]]
+        xs = fresh()
+        assert xs.reduce(fn(a: List[str], b: List[str]) -> List[str]: [use(xs, b)]) == ["1a-1b"]
+        xs = fresh()
+        assert xs.min_by(fn(x: List[str]) -> str: use(xs, x)) == ?["0a", "0b"]
+    }
+}
+
+# These pick an element by its position after user code ran, so they work on a copy.
+test fn min_by_and_max_by_work_on_a_copy() {
+    xs := [3, 1, 2]
+    key := fn(x: int) -> int {
+        if xs.len() > 0 { _ := xs.pop() }
+        return x
+    }
+    assert xs.min_by(key) == ?1
+    xs = [3, 1, 5]
+    assert xs.max_by(key) == ?5
+}
+
+test fn a_bytearray_gives_its_items_live() {
+    for c in [
+        ("none", fn(b: bytearray, n: int) { return }, [1, 2, 3, 4]),
+        ("add", fn(b: bytearray, n: int) { b.push(99) }, [1, 2, 3, 4]),
+        ("overwrite unseen", fn(b: bytearray, n: int) { b[2] = 30 }, [1, 2, 30, 4]),
+        ("shrink", fn(b: bytearray, n: int) { _ := b.pop() }, [1, 2]),
+    ] {
+        for name, read in BYTEARRAY_READERS {
+            b := bytearray.from_iter([1, 2, 3, 4])
+            change := c.1
+            got := read(b, fn(n: int): change(b, n))
+            assert got == c.2, "{name}, {c.0}: got {got}"
+        }
+    }
+}
+
+# ---- Map and Set ----
+
+struct TableCase {
+    name: str
+    size: int
+    # Remove the key, or write it: a table that is a Map writes `key * 100`.
+    change: fn(fn(int), fn(int), int)
+    want: List[int]
+}
+
+fn table_cases() -> List[TableCase] {
+    return [
+        TableCase("none", 4, fn(rm: fn(int), put: fn(int), n: int) { return }, [1, 2, 3, 4]),
+        TableCase("add", 4, fn(rm: fn(int), put: fn(int), n: int) { put(50 + n) }, [1, 2, 3, 4]),
+        TableCase("remove unseen", 4, fn(rm: fn(int), put: fn(int), n: int) {
+            if n == 1 { rm(3) }
+        }, [1, 2, 4]),
+        TableCase("remove seen", 4, fn(rm: fn(int), put: fn(int), n: int) {
+            if n == 2 { rm(1) }
+        }, [1, 2, 3, 4]),
+        TableCase("remove current", 4, fn(rm: fn(int), put: fn(int), n: int) { rm(n) }, [1, 2, 3, 4]),
+        TableCase("remove one, add one", 3, fn(rm: fn(int), put: fn(int), n: int) {
+            if n == 1 {
+                rm(2)
+                put(9)
+            }
+        }, [1, 3]),
+        TableCase("remove and add again", 4, fn(rm: fn(int), put: fn(int), n: int) {
+            if n == 1 {
+                rm(3)
+                put(3)
+            }
+        }, [1, 2, 4]),
+        TableCase("empty", 4, fn(rm: fn(int), put: fn(int), n: int) {
+            for k in 1..=4 { rm(k) }
+        }, [1]),
+        TableCase("empty, then fill", 4, fn(rm: fn(int), put: fn(int), n: int) {
+            if n == 2 {
+                for k in 1..=4 { rm(k) }
+                for k in 1..=9 { put(k) }
+            }
+        }, [1, 2]),
+        # More removed entries than live ones (and more than 8): the table moves its entries down.
+        TableCase("cleanup around the current entry", 20, fn(rm: fn(int), put: fn(int), n: int) {
+            if n == 5 {
+                for k in 1..=4 { rm(k) }
+                for k in 7..=15 { rm(k) }
+            }
+        }, [1, 2, 3, 4, 5, 6, 16, 17, 18, 19, 20]),
+        TableCase("cleanup that takes the current entry", 20, fn(rm: fn(int), put: fn(int), n: int) {
+            if n == 5 {
+                for k in 3..=16 { rm(k) }
+                put(60)
+            }
+        }, [1, 2, 3, 4, 5, 17, 18, 19, 20]),
+        TableCase("cleanup that removes the rest", 20, fn(rm: fn(int), put: fn(int), n: int) {
+            if n == 5 {
+                for k in 6..=20 { rm(k) }
+            }
+        }, [1, 2, 3, 4, 5]),
+        TableCase("remove current, over cleanups", 30, fn(rm: fn(int), put: fn(int), n: int) {
+            rm(n)
+        }, [n for n in 1..=30]),
+    ]
+}
+
+fn a_map(size: int) -> Map[int, int] {
+    return {k: k * 10 for k in 1..=size}
+}
+
+test fn a_map_gives_each_entry_once() {
+    for name, read in MAP_READERS {
+        for c in table_cases() {
+            m := a_map(c.size)
+            rm := fn(k: int) { _ := m.remove(k) }
+            put := fn(k: int) { m[k] = k * 100 }
+            got := read(m, fn(n: int): c.change(rm, put, n))
+            assert got == [(k, k * 10) for k in c.want], "{name}, {c.name}: got {got}"
+        }
+    }
+}
+
+test fn a_map_gives_the_value_of_the_moment() {
+    for name, read in MAP_READERS {
+        m := a_map(4)
+        got := read(m, fn(n: int) { m[3] = 300 + n })
+        assert got == [(1, 10), (2, 20), (3, 302), (4, 40)], "{name}: got {got}"
+    }
+}
+
+test fn a_set_gives_each_element_once() {
+    for name, read in SET_READERS {
+        for c in table_cases() {
+            s := {k for k in 1..=c.size}
+            rm := fn(k: int) { _ := s.remove(k) }
+            put := fn(k: int) { _ := s.insert(k) }
+            got := read(s, fn(n: int): c.change(rm, put, n))
+            assert got == c.want, "{name}, {c.name}: got {got}"
+        }
+    }
+}
+
+# ---- sources that cannot change ----
+
+test fn a_str_gives_its_characters() {
+    it := "aé€😀e\u{301}".iter()
+    assert it.next() == ?"a"
+    assert it.next() == ?"é"
+    assert it.next() == ?"€"
+    assert it.next() == ?"😀"
+    assert it.next() == ?"e"
+    assert it.next() == ?"\u{301}"
+    assert it.next() == None
+    assert it.next() == None
+    assert "".iter().next() == None
+}
+
+test fn bytes_give_ints() {
+    it := b"ab\xff".iter()
+    assert it.next() == ?97
+    assert it.next() == ?98
+    assert it.next() == ?255
+    assert it.next() == None
+    assert it.next() == None
+}
+
+# ---- one iterator, many readers ----
+
+test fn an_iterator_is_used_once() {
+    xs := [1, 2, 3]
+    it := xs.iter()
+    assert it.next() == ?1
+    assert List.from_iter(it) == [2, 3]
+    assert List.from_iter(it) == []
+    assert it.next() == None
+    assert List.from_iter(xs) == [1, 2, 3]
+    assert List.from_iter(xs) == [1, 2, 3]
+    m := {1: 10, 2: 20}
+    mi := m.iter()
+    assert mi.next() == ?(1, 10)
+    _ := m.remove(2)
+    m[3] = 30
+    assert List.from_iter(mi) == [], "3 is new and 2 is gone"
+    si := "xyz".iter()
+    assert si.next() == ?"x"
+    assert Set.from_iter(si) == {"y", "z"}
+    assert List.from_iter(si) == []
+}
+
+test fn iter_of_an_iterator_is_itself() {
+    it := [1, 2, 3].iter()
+    assert it.next() == ?1
+    same := it.iter()
+    assert same.next() == ?2
+    assert it.next() == ?3
+}
+
+test fn a_for_on_a_named_iterator_moves_it() {
+    it := [1, 2, 3, 4].iter()
+    for x in it {
+        if x == 2 { break }
+    }
+    assert it.next() == ?3
+    assert [x for x in it] == [4]
+    assert [x for x in it] == []
+}
+
+# ---- every kind of source, each with its literal items ----
+
+struct Down(Iterator[int]) {
+    n: int
+
+    fn next(self) -> int? {
+        if self.n == 0 { return None }
+        self.n -= 1
+        return ?(self.n + 1)
+    }
+}
+
+struct Bag(Iterable[str]) {
+    items: List[str]
+
+    fn iter(self) -> Iterator[str] { return self.items.iter() }
+}
+
+struct Gen(Iterable[int]) {
+    fn iter(self) -> Iterator[int] { return two() }
+}
+
+fn two() -> Iterator[int] {
+    yield 1
+    yield 2
+}
+
+fn all_of[S: Iterable[T], T](xs: S) -> List[T] {
+    out: List[T] = []
+    for x in xs { out.push(x) }
+    return out
+}
+
+test fn every_source_gives_its_items() {
+    assert all_of([1, 2]) == [1, 2]
+    assert all_of(List[int]()) == []
+    assert all_of({1: "a", 2: "b"}) == [(1, "a"), (2, "b")]
+    assert all_of(Map[int, str]()) == []
+    assert all_of({3, 1}) == [3, 1]
+    assert all_of(Set[int]()) == []
+    assert all_of("aé😀") == ["a", "é", "😀"]
+    assert all_of("") == []
+    assert all_of(b"ab") == [97, 98]
+    assert all_of(b"") == []
+    assert all_of(bytearray.from_iter([5, 6])) == [5, 6]
+    assert all_of(two()) == [1, 2]
+    assert all_of(Down(3)) == [3, 2, 1]
+    assert all_of(Bag(["x", "y"])) == ["x", "y"]
+    assert all_of(Gen()) == [1, 2]
+    assert all_of(0..5) == [0, 1, 2, 3, 4]
+    assert all_of((0..10).by(3)) == [0, 3, 6, 9]
+    assert all_of([1, 2].iter()) == [1, 2]
+    ch := Channel[int](2)
+    ch.send(1)
+    ch.send(2)
+    ch.close()
+    assert all_of(ch) == [1, 2]
+    assert [i for i in 0..3] == [0, 1, 2]
+}
+
+test fn loops_nest() {
+    xs := [1, 2, 3]
+    out: List[int] = []
+    for a in xs {
+        for b in xs {
+            if b == 2 { continue }
+            if a == 2 { break }
+            out.push(a * 10 + b)
+        }
+    }
+    assert out == [11, 13, 31, 33]
+    assert [(k, c, i) for k in {1, 2} for c in "ab" for i in two() if i != 1] == [
+        (1, "a", 2), (1, "b", 2), (2, "a", 2), (2, "b", 2),
+    ]
+    # A loop inside an operand: the operands below stay in place.
+    assert 100 + [x for x in xs].len() * [y for y in "ab"].len() == 106
+}
+
+test fn a_loop_goes_on_after_its_steps_leave() {
+    total := 0
+    for i in 0..50 {
+        for x in Down(3) { total += x }
+        for x in two() { total += x }
+        for x in Bag(["ab", "c"]) { total += x.len() }
+        for k, (a, b) in {i: (1, 2)} { total += a + b + k - i }
+    }
+    assert total == 50 * (6 + 3 + 3 + 3)
+}
+
+test fn a_closure_keeps_the_variable_of_its_step() {
+    fs: List[fn() -> int] = []
+    for x in [1, 2, 3] {
+        fs.push(fn() -> int: x)
+    }
+    assert [f() for f in fs] == [1, 2, 3]
+}
+
+test fn a_fault_in_a_step_is_caught() {
+    seen := [0]
+    r := recover {
+        for x in faulty() { seen[0] = x }
+    }
+    assert seen == [1]
+    match r {
+        !e { assert e.error() == "stop" }
+        ?_ { assert false }
+    }
+}
+
+fn faulty() -> Iterator[int] {
+    yield 1
+    panic("stop")
+}
+
+# ---- a channel ----
+
+test fn the_iterator_of_an_open_channel_reads_nothing_yet() {
+    ch := Channel[int](5)
+    ch.send(1)
+    ch.send(2)
+    ch.send(3)
+    it := ch.iter()
+    assert ch.len() == 3
+    assert it.next() == ?1
+    assert ch.len() == 2
+    ch.close()
+    assert it.next() == ?2
+    assert List.from_iter(it) == [3]
+    assert it.next() == None
+}
+
+test fn a_channel_iterator_waits_for_a_value() {
+    ch := Channel[int](0)
+    out: List[int] = []
+    parallel {
+        spawn {
+            for i in 0..5 { ch.send(i) }
+            ch.close()
+        }
+        it := ch.iter()
+        assert it.next() == ?0
+        out.push(1)
+        assert List.from_iter(it) == [1, 2, 3, 4]
+    }
+    assert out == [1]
+}
+
+test fn a_for_over_a_channel_waits_and_ends() {
+    ch := Channel[int](0)
+    out: List[int] = []
+    parallel {
+        spawn {
+            for i in 0..100 { ch.send(i) }
+            ch.close()
+        }
+        for v in ch { out.push(v) }
+    }
+    assert out == [i for i in 0..100]
+}

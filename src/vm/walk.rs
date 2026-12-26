@@ -737,7 +737,7 @@ impl Vm {
             let out = self.heap.alloc(Obj::List(RVec::new()));
             self.stack[at + 1] = Value::obj(out);
         }
-        // A hook can mutate the list: scan a snapshot, as a `for` does.
+        // A hook can mutate the list: scan a copy.
         if self.eq_may_reenter() {
             let snap = match self.heap.get(h).as_list() {
                 Some(v) => v.clone(),

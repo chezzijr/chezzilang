@@ -510,6 +510,7 @@ impl Vm {
                 Op::Drain(step) => self.defer_drain_step(*step),
                 // M19 Tier-2 — inline the index ops (hot in the `map` bench) so they skip the `step`
                 // call + big-match jump; the helpers carry the Int-key fast path. One source of truth.
+                Op::IterNext { slot, exit, next } => self.iter_next(*slot, *exit, *next, span),
                 Op::GetIndex => self.get_index(true, span),
                 Op::SetIndex => self.set_index(true, span),
                 // M19 Tier-2 — adaptive opcode quickening (PEP 659). These are the UN-FUSED generic
@@ -634,13 +635,7 @@ impl Vm {
                 | other @ Op::ToStr
                 | other @ Op::ToStrFmt(_)
                 | other @ Op::BuildStr(_)
-                | other @ Op::ListClone
-                | other @ Op::ArrLen
-                | other @ Op::HasNextHook
-                | other @ Op::IsGenerator
-                | other @ Op::IsCursor
-                | other @ Op::IterableToCursor
-                | other @ Op::IsChannel
+                | other @ Op::IterInit
                 | other @ Op::ChanRecvOrClosed
                 | other @ Op::EnsureEnum(_)
                 | other @ Op::MatchArm { .. }

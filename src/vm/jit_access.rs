@@ -13,7 +13,7 @@
 use super::*;
 use crate::base::op::TID_NONE;
 use crate::vm::field_index::arm_matches;
-use crate::vm::heap::Fields;
+use crate::vm::heap::{Fields, ITER_DONE};
 use crate::vm::heap_slab::{SEG_MIN, SEG_OF_CLZ, Segment, Slot};
 use crate::vm::module_data::ModuleData;
 use crate::vm::rvec::RVec;
@@ -355,22 +355,66 @@ impl Lower<'_, '_> {
         self.vst = below;
     }
 
-    pub(super) fn lower_arr_len(&mut self, ip: usize) {
-        let list = self.pop();
+    /// `IterNext`: a cursor over a list steps by plain loads and stores, as `Vm::cursor_step` does. Any
+    /// other cursor calls the helper, and a step that needs a frame deopts.
+    pub(super) fn lower_iter_next(
+        &mut self,
+        slot: usize,
+        exit: usize,
+        ip: usize,
+    ) -> Result<(), ()> {
+        let Some(&exit) = self.blocks.get(&exit) else {
+            return Err(());
+        };
+        // One way out leaves this run, so the operands below go to `vm.stack`.
+        self.sync();
+        self.entry_vst.clear();
+        let it = self.load_slot(slot);
         let done = self.bcx.create_block();
         self.bcx.append_block_param(done, types::I64);
         if DIRECT {
             let slow = self.cold_block();
-            let addr = self.object(list, self.layout.list_tag, slow);
-            let (_, len) = self.block_and_len((addr, self.layout.list_items), slow);
-            let word = encode_int(self.bcx, len);
+            let l = self.layout;
+            let cursor = self.object(it, l.iter.tag, slow);
+            let src = self.load(types::I32, (cursor, l.iter.src));
+            let src = self.bcx.ins().uextend(types::I64, src);
+            let src = (self.bcx.ins()).ishl_imm_u(src, i64::from(Value::OBJ_SHIFT));
+            let list = self.object(src, l.list_tag, slow);
+            let (block, len) = self.block_and_len((list, l.list_items), slow);
+            let pos = self.load(types::I64, (cursor, l.iter.pos));
+            let limit = self.load(types::I64, (cursor, l.iter.limit));
+            let end = self.bcx.ins().umin(limit, len);
+            let (item, over) = (self.bcx.create_block(), self.bcx.create_block());
+            let live = (self.bcx.ins()).icmp(IntCC::UnsignedLessThan, pos, end);
+            self.bcx.ins().brif(live, item, &[], over, &[]);
+            self.bcx.switch_to_block(over);
+            let finished = self.bcx.ins().iconst(types::I64, ITER_DONE as i64);
+            self.store(finished, (cursor, l.iter.pos));
+            self.bcx.ins().jump(exit, &[barg(self.slot_base)]);
+            self.bcx.switch_to_block(item);
+            let next = self.bcx.ins().iadd_imm_s(pos, 1);
+            self.store(next, (cursor, l.iter.pos));
+            let at = self.bcx.ins().imul_imm_s(pos, i64::from(SLOT));
+            let at = self.bcx.ins().iadd(block, at);
+            let word = self.load(types::I64, (at, RVec::<Value>::DATA as i32));
             self.bcx.ins().jump(done, &[barg(word)]);
             self.bcx.switch_to_block(slow);
         }
-        let word = self.call_out(self.helpers.arr_len, &[list], ip);
+        let f = declare(self.module, self.bcx, self.helpers.iter_next);
+        let out = self.out_slot();
+        let call = self.bcx.ins().call(f, &[self.vm, it, out]);
+        let status = self.bcx.inst_results(call)[0];
+        let ended = (self.bcx.ins()).icmp_imm_s(IntCC::Equal, status, ITER_END as i64);
+        let step = self.bcx.create_block();
+        (self.bcx.ins()).brif(ended, exit, &[barg(self.slot_base)], step, &[]);
+        self.bcx.switch_to_block(step);
+        let bad = (self.bcx.ins()).icmp_imm_s(IntCC::NotEqual, status, OK as i64);
+        self.guard(bad, ip);
+        let word = self.load(types::I64, (out, 0));
         self.bcx.ins().jump(done, &[barg(word)]);
         self.bcx.switch_to_block(done);
         self.vst.push(self.bcx.block_params(done)[0]);
+        Ok(())
     }
 
     /// A read of global `slot`. The home is always a module, and `run_module` sizes its slots before any

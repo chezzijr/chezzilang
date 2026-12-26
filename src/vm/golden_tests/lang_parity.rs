@@ -449,20 +449,19 @@ fn for_over_map_key_value_parity() {
 
 #[test]
 fn for_over_map_kv_mutation_during_iteration_parity() {
-    // The body reassigns a not-yet-visited key (snapshot semantics:
-    // the value bound is the one captured at loop start, like list iteration).
+    // The body writes a key the loop has not reached: the loop gives the value of the moment.
     assert_golden_out(
         "m := {\"a\": 1, \"b\": 2, \"c\": 3}\nout := 0\nfor k, v in m {\n    m[\"c\"] = 99\n    out += v\n}\nprint(out)\n",
-        "6\n",
+        "102\n",
     );
 }
 
 #[test]
 fn for_over_map_kv_remove_during_iteration_parity() {
-    // Removing a future key mid-iteration must not crash one engine while the other succeeds.
+    // A key removed before its step is skipped.
     assert_golden_out(
         "m := {\"a\": 1, \"b\": 2}\nfirst := true\nsum := 0\nfor k, v in m {\n    if first {\n        m.remove(\"b\")\n        first = false\n    }\n    sum += v\n}\nprint(sum)\n",
-        "3\n",
+        "1\n",
     );
 }
 

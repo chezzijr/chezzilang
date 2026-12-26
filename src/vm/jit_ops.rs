@@ -4,7 +4,6 @@
 use super::jit::{DIRECT, METHOD_WAYS};
 use super::*;
 use crate::base::builtin::Builtin;
-use crate::base::hooks::Hook;
 use crate::base::method_table::MethodId;
 use crate::base::op::Proto;
 use std::collections::HashSet;
@@ -210,13 +209,8 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::Dup2
         | Op::ToStr
         | Op::BuildStr(_)
-        | Op::ListClone
-        | Op::ArrLen
-        | Op::HasNextHook
-        | Op::IsGenerator
-        | Op::IsCursor
-        | Op::IterableToCursor
-        | Op::IsChannel
+        | Op::IterInit
+        | Op::IterNext { .. }
         | Op::Jump(_)
         | Op::JumpIfFalse(_)
         | Op::JumpIfFalseKeep(_)
@@ -291,8 +285,9 @@ pub(super) fn resume_points(proto: &Proto, starts: &[usize]) -> Box<[usize]> {
     for (ip, op) in proto.code.iter().enumerate().rev() {
         table[ip] = match op_class(op) {
             OpClass::Native if starts.binary_search(&ip).is_ok() => ip,
-            // A `Pop` inside a block drops a method's result; the block after it is the point.
-            OpClass::Native if matches!(op, Op::Pop) => table[ip + 1],
+            // A `Pop` or a `SetLocal` inside a block takes a method's result or a `for` step's item; the
+            // block after it is the point.
+            OpClass::Native if matches!(op, Op::Pop | Op::SetLocal(_)) => table[ip + 1],
             OpClass::Interpreted => table[ip + 1],
             OpClass::Native | OpClass::Refused => NO_RESUME,
         };
@@ -301,9 +296,9 @@ pub(super) fn resume_points(proto: &Proto, starts: &[usize]) -> Box<[usize]> {
 }
 
 /// Whether a body needs a `CallFrame` of its own, so it is never direct-called: it reads the frame, or
-/// a direct call would reach an [`OpClass::Interpreted`] op and leave compiled code there each time. The lazy steps of a `for` do not count (a list never reaches them), nor does an
-/// op that only faults.
-pub(super) fn needs_frame(program: &Program, proto: &Proto) -> bool {
+/// a direct call would reach an [`OpClass::Interpreted`] op and leave compiled code there each time. An op
+/// that only faults does not count.
+pub(super) fn needs_frame(proto: &Proto) -> bool {
     let mut seen = HashSet::new();
     let mut work = vec![0usize];
     while let Some(ip) = work.pop() {
@@ -314,17 +309,9 @@ pub(super) fn needs_frame(program: &Program, proto: &Proto) -> bool {
         if matches!(op, Op::GetCaptured(_)) {
             return true;
         }
-        if let Op::CallMethod { method, .. } | Op::CallHook { method, .. } = op
-            && program.methods.name(*method) == Hook::Next.method()
-        {
-            continue;
-        }
         if matches!(
             op,
-            Op::ChanRecvOrClosed
-                | Op::Assert { .. }
-                | Op::MatchNoArm(_)
-                | Op::CallBuiltin(Builtin::Panic, _)
+            Op::Assert { .. } | Op::MatchNoArm(_) | Op::CallBuiltin(Builtin::Panic, _)
         ) {
             continue;
         }

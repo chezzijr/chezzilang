@@ -209,7 +209,7 @@ sequences.
 composable cursor); `Iterator[T]` also promises `.next()`, so every `Iterator` IS `Iterable` (its
 `iter()` returns self).
 - Every built-in collection (`list`/`set`/`map`→keys/`str`→char/`bytes`/`bytearray`→int) has
-  `.iter()`, which returns a cursor: a frozen snapshot of the collection plus a read position, typed as
+  `.iter()`, which returns a cursor: the collection plus a place in it, read one item per step and typed as
   `Iterator[T]`, with `.next() -> T?` (a present value, then `None` on every later call). A plain
   `list` can therefore feed the same adapter pipeline as a hand-written iterator
   (`examples/iterable.chz`).

@@ -154,6 +154,9 @@ impl Fields {
     }
 }
 
+/// The `pos` of a finished cursor.
+pub(super) const ITER_DONE: usize = usize::MAX;
+
 /// A heap object — the reference half of the value space. `repr(u8)` as [`Fields`] is.
 #[derive(Debug, Clone)]
 #[repr(u8)]
@@ -178,17 +181,19 @@ pub enum Obj {
     /// (`vm/value.rs`). A GC LEAF: one raw `f64`, no `GcRef`s. Immutable, so aliasing two `Value`s to
     /// one box is invisible. A `FloatBox(f)` behaves identically to the inline float.
     FloatBox(f64),
-    /// `Iter` — a composable cursor (the `Iterable[T]` `.iter()` result), the heap payload behind the
-    /// existential `Iterator[T]` type. A frozen SNAPSHOT (`items`) of a collection's contents at the
-    /// instant `.iter()` was called, plus a read `pos`. `.next()` returns `Some(items[pos])` and
-    /// advances; `None` (idempotent) past the end. NON-LEAF (unlike `Bytes`/`ByteArray`): `items` may
-    /// hold heap `GcRef`s (a list of structs, a set of strings, …), so `children()` MUST trace them
-    /// or the snapshot's elements get collected out from under a live cursor. `RVec<Value>`(8) +
-    /// `usize`(8) = 16B, within the 64B `Obj` cap (`MapData`/`SetData` set the cap).
+    /// A cursor: what `.iter()` gives, behind the type `Iterator[T]`. It holds the collection and a
+    /// place in it, and reads each item when it is asked for ([`Vm::cursor_step`]): no copy.
     Iter {
-        items: RVec<Value>,
-        /// The read position, advanced in place (`&self`), so two threads can step one cursor.
+        /// The list, map, set, `str`, `bytes`, `bytearray` or channel.
+        src: GcRef,
+        /// Where the next item is: an index, a byte offset of a `str`, a position in a table's
+        /// block. [`ITER_DONE`] once the cursor gave its last item. Advanced in place (`&self`), so
+        /// two threads can step one cursor.
         pos: RCell<usize>,
+        /// Map and set: the number of the entry given last ([`Table::resume`](super::map_data::Table::resume)).
+        last: RCell<u64>,
+        /// The end, fixed at the start: a list's or bytearray's length, a table's counter.
+        limit: u64,
     },
     /// `[a, b, …]` — a growable list on a retiring vector (`vm/rvec.rs`): a grow retires the old
     /// block, and only the stop-the-world sweep frees it. A write reads the list with
@@ -643,7 +648,6 @@ fn obj_bytes_shallow(obj: &Obj) -> usize {
         Obj::Str(s) => s.as_str().len(),
         Obj::Bytes(b) => b.len(),
         Obj::ByteArray(b) => b.capacity(),
-        Obj::Iter { items, .. } => items.capacity() * std::mem::size_of::<Value>(),
         Obj::List(v) => v.capacity() * std::mem::size_of::<Value>(),
         Obj::Tuple(v) => v.capacity() * std::mem::size_of::<Value>(),
         Obj::Struct { fields, .. } => fields.heap_bytes(),
@@ -655,6 +659,7 @@ fn obj_bytes_shallow(obj: &Obj) -> usize {
         Obj::Set(s) => s.heap_bytes(),
         Obj::BigInt(_)
         | Obj::FloatBox(_)
+        | Obj::Iter { .. }
         | Obj::Cell(_)
         | Obj::Func { .. }
         | Obj::Native { .. }
@@ -1098,9 +1103,7 @@ impl Heap {
             // GC leaves: a boxed scalar holds one raw `i64`/`f64`, no `GcRef`s (like `Bytes`).
             Obj::BigInt(_) => {}
             Obj::FloatBox(_) => {}
-            // NON-LEAF: the cursor's snapshot may hold heap `GcRef`s, which must stay alive while the
-            // cursor is reachable (a not-yet-consumed element is still owned by the cursor).
-            Obj::Iter { items, .. } => items.iter().for_each(|v| push(&v)),
+            Obj::Iter { src, .. } => out.push(*src),
             Obj::List(items) => items.iter().for_each(|v| push(&v)),
             Obj::Tuple(items) => items.iter().for_each(&mut push),
             Obj::Map(m) => m.iter().for_each(|(_, k, v)| {
@@ -1480,26 +1483,25 @@ mod iter_obj_tests {
         );
     }
 
-    /// A cursor is NON-LEAF: `children()` must yield its snapshot's heap refs so a not-yet-consumed
-    /// element survives a GC pass (contrast `Bytes`/`ByteArray`, which trace nothing).
+    /// A cursor keeps its collection alive, and through it the items not given yet.
     #[test]
-    fn obj_iter_traces_items_as_gc_children() {
+    fn a_cursor_traces_its_collection() {
         let mut heap = Heap::new();
-        // A heap element the cursor must keep alive.
         let elem = heap.alloc(Obj::Str("kept".into()));
+        let list = heap.alloc(Obj::List(vec![Value::obj(elem), Value::int(7)].into()));
         let cursor = heap.alloc(Obj::Iter {
-            items: vec![Value::obj(elem), Value::int(7)].into(),
+            src: list,
             pos: RCell::new(0),
+            last: RCell::new(0),
+            limit: 2,
         });
-        let kids = heap.children(cursor);
-        assert!(
-            kids.contains(&elem),
-            "cursor must trace its heap-ref items, got {kids:?}"
-        );
-        // Mark only the cursor as a root, trace, sweep — the element must survive.
-        heap.mark(cursor);
-        for c in heap.children(cursor) {
-            heap.mark(c);
+        assert_eq!(heap.children(cursor), [list]);
+        // Mark only the cursor as a root, trace, sweep: the list and its item survive.
+        let mut work = vec![cursor];
+        while let Some(h) = work.pop() {
+            if heap.mark(h) {
+                work.extend(heap.children(h));
+            }
         }
         heap.sweep();
         assert!(matches!(heap.get(elem), Obj::Str(s) if &**s == "kept"));

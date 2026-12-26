@@ -116,7 +116,7 @@ fibers exhaust a 32 768-task ceiling (TICKET-016).
 `x[k]`, `-x`, `in`, `==`, `<`), an f-string part, `print`'s `str`, a list HOF callback (`map`,
 `filter`, `fold`, `take_while`, `count`, `position`, `min_by`, the `sort_by_key` key pass), a sort
 comparator (`sort_by`, a struct key's `compare`, `sort()` and `min`/`max` over structs), a nested
-container walk, a `T.from_iter(it)` or `ch.iter()` drain, a `json.decode` `default` thunk or
+container walk, a `T.from_iter(it)` drain, a `next()` of `ch.iter()`, a step of a `for`, a `json.decode` `default` thunk or
 `Schema` type's `read`, a `Shared`/`RwShared` closure, a generator body or a `defer` drain parks the fiber (Park), as in Go.
 The handler on the dispatch loop pushes the callee's frame with a `RetAction` (`CallFrame.ret`,
 `src/vm/ret_action.rs`, `Copy`, 2 bytes) and returns; `do_return` runs the rest of the op through

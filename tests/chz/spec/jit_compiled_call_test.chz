@@ -97,8 +97,8 @@ test fn a_parameter_writing_callee_yields_without_replay() {
     assert bump(0, 100) == 5050
 }
 
-# An ineligible callee: a `for` over a `str` iterand is not a list, so `IterableToCursor` deopts
-# and the same op runs interpreted; the caller's compiled prefix must not replay.
+# A callee whose `for` walks a `str`: its steps call a helper; the caller's compiled prefix must not
+# replay.
 fn count_chars(s: str) -> int {
     acc := 0
     for _c in s {

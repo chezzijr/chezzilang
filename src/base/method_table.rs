@@ -97,7 +97,7 @@ pub enum MethodRow {
     /// A capture cell (never a receiver: a read loads its value first).
     Cell,
     Channel,
-    /// The `.iter()` cursor over a snapshot.
+    /// The `.iter()` cursor over a collection or a channel.
     Cursor,
     Generator,
     Module,

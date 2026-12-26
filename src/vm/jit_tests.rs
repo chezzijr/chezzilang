@@ -2496,6 +2496,55 @@ main()
     }
 }
 
+/// A `for` over a list stays in compiled code and steps by plain loads: no deopt, and no helper call per
+/// step. A `for` over another collection calls the helper and does not deopt either.
+#[test]
+fn a_list_loop_leaves_no_compiled_code() {
+    let src = |make: &str, n: usize| {
+        format!(
+            "\
+fn walk[S: Iterable[T], T](xs: S) -> int {{
+    n := 0
+    for x in xs {{
+        n += 1
+    }}
+    return n
+}}
+
+fn main() {{
+    print(walk({make}))
+}}
+
+main()
+"
+        )
+        .replace("SIZE", &n.to_string())
+    };
+    for (make, native) in [
+        ("[1].repeat(SIZE)", DIRECT),
+        ("\"é\".repeat(SIZE)", false),
+        ("{i for i in 0..SIZE}", false),
+        ("{i: i for i in 0..SIZE}", false),
+        ("bytes.zeroed(SIZE)", false),
+        ("bytearray.zeroed(SIZE)", false),
+    ] {
+        let src = |n| format!("import Iterable from std.iter\n{}", src(make, n));
+        let (big, small) = (src(10_000), src(100));
+        assert!(compiles(&big, "walk"), "{make}: walk is not compiled");
+        let (vm, out) = both(&big);
+        assert_eq!(String::from_utf8(out).unwrap(), "10000\n", "{make}");
+        // `walk` alone: `main` leaves for the method that makes the collection.
+        let walk = vm.program.protos.iter().position(|p| p.name == "walk");
+        let shared = vm.jit_shared.as_ref().expect("the run compiled");
+        let bails = shared.heat.bails[walk.expect("the fn walk")].load(Ordering::Relaxed);
+        assert_eq!(bails, 0, "{make} deopts");
+        drop(vm); // one VM per thread at a time
+        if native {
+            assert_eq!(access_calls(&big), access_calls(&small), "{make}");
+        }
+    }
+}
+
 /// A loop that builds an enum value and matches it stays in compiled code: no deopt, no interpreted op.
 #[test]
 #[cfg(target_arch = "x86_64")]

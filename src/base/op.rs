@@ -521,36 +521,22 @@ pub enum Op {
     BuildStr(usize),
 
     // ----- iteration helpers -----
-    /// Pop an iterable; push a *clone* of its list contents, erroring if not a list.
-    ListClone,
-    /// Pop a list; push its length as an int.
-    ArrLen,
-    /// Pop a value; push `true` if it is a struct or enum that has the `next` hook, else `false`.
-    /// Used by `for` to pick the iterator path (`next(self) -> T?`) vs the sequence path at
-    /// runtime, since the compiler is type-erased and can't decide statically.
-    HasNextHook,
-    /// Pop a value; push `true` if it is a generator (experimental), else `false`. Used by `for x in
-    /// g():` to route a generator result into the same lazy `next()` step as a struct iterator
-    /// (type-erased: the compiler can't tell a generator result from a struct statically).
-    IsGenerator,
-    /// Pop a value; push `true` if it is a builtin cursor (`Obj::Iter`, the `.iter()` result), else
-    /// `false`. Used by `for x in it` to route a NAMED/converted cursor into the same lazy `next()`
-    /// step as a struct iterator, so `for` DRIVES the shared cursor in place (advancing the original)
-    /// instead of snapshotting a private copy — keeping `for`/`List()`/`Set()` consistent with
-    /// `.next()`. Emitted right after `IsGenerator` (so it runs post-`IterableToCursor` conversion).
-    IsCursor,
-    /// `for`-loop one-time conversion of a value with the `iter` hook. Pop a value: if it has the
-    /// `iter` hook, call `iter()` once and push the resulting cursor (`iter` wins over `next`,
-    /// DEC-250); the cursor then takes the lazy `next()` step (`IsCursor`). Every other value is
-    /// pushed back UNCHANGED, so a generator and a collection stay on their existing fast paths
-    /// byte-for-byte (this op is a no-op for them).
-    IterableToCursor,
-    /// Pop a value; push `true` if it is a `Channel`, else `false`. Used by `for v in ch` to pick
-    /// the blocking channel-iteration path vs the struct/sequence paths at runtime (type-erased).
-    IsChannel,
+    /// Pop a value; push its iterator, for a `for`. A collection or a channel gets a new cursor, an
+    /// `iter` hook runs once as a frame (it wins over `next`), and a cursor, a generator or a value
+    /// with the `next` hook is its own. Any other value faults.
+    IterInit,
+    /// One step of the iterator in `slot`: push the next item, or jump to `exit` at its end. A cursor
+    /// steps in place, and over a channel it receives, which can park. A generator and a `next` hook
+    /// (the method id `next`) run as a frame.
+    IterNext {
+        slot: usize,
+        exit: usize,
+        next: crate::base::method_table::MethodId,
+    },
     /// Pop a `Channel` handle; push `Option[T]`: `Some(v)` once a value is available (parking the
     /// fiber on an empty-open channel exactly like `recv`), or `None` when the channel is
-    /// closed-and-drained. The lazy step driving `for v in ch` — `None` ends the loop cleanly.
+    /// closed-and-drained. Only the VM's step trampoline holds it: a drain and a channel cursor's
+    /// `next()` receive through it.
     ChanRecvOrClosed,
 
     // ----- match -----
@@ -656,7 +642,8 @@ impl Op {
             | Op::JumpIfFalseKeep(t)
             | Op::JumpIfTrueKeep(t)
             | Op::PushHandler(t)
-            // The other `usize`/`u32` fields of these two are SLOT indices.
+            // The other `usize`/`u32` fields of these three are SLOT indices.
+            | Op::IterNext { exit: t, .. }
             | Op::MatchArm { next: t, .. }
             | Op::JumpIfProvided(_, t) => visit(*t),
             Op::WaitPoll(meta) => {
@@ -751,13 +738,7 @@ impl Op {
             | Op::ToStr
             | Op::ToStrFmt(_)
             | Op::BuildStr(_)
-            | Op::ListClone
-            | Op::ArrLen
-            | Op::HasNextHook
-            | Op::IsGenerator
-            | Op::IsCursor
-            | Op::IterableToCursor
-            | Op::IsChannel
+            | Op::IterInit
             | Op::ChanRecvOrClosed
             | Op::EnsureEnum(_)
             | Op::MatchNoArm(_)

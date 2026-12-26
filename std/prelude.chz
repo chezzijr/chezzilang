@@ -208,14 +208,17 @@ native struct List[T](Comparable, Eq, Stringable, Contains[T], Iterable[T], Inde
     # Fold with no seed: the first element starts the accumulator and `f` combines the rest. An empty
     # list faults (`reduce: empty list with no initial value`); use `fold` when it can be empty.
     fn reduce(self, f: fn(T, T) -> T) -> T {
-        if self.len() == 0 {
-            panic("reduce: empty list with no initial value")
+        rest := self.iter()
+        match rest.next() {
+            ?first {
+                acc := first
+                for x in rest {
+                    acc = f(acc, x)
+                }
+                return acc
+            }
+            None { panic("reduce: empty list with no initial value") }
         }
-        acc := self[0]
-        for i in 1..self.len() {
-            acc = f(acc, self[i])
-        }
-        return acc
     }
     # a new list in ascending order (Python `sorted`); `sort` works in place. Stable.
     fn sorted(self) -> List[T] where T: Comparable {

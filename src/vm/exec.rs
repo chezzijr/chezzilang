@@ -829,6 +829,7 @@ impl Vm {
     fn gen_then(&mut self, then: GenThen, span: Span) -> Result<(), RuntimeError> {
         match then {
             GenThen::Push => Ok(()),
+            GenThen::ForStep => self.for_step(span),
             GenThen::Drain(which) => {
                 let out = self.pop();
                 self.drain_resume(which, Some(out), span)

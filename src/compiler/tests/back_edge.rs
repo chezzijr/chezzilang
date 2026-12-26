@@ -30,3 +30,54 @@ fn loop_back_edge_is_a_backward_jump() {
         "`for` must lower to a backward Op::Jump (the cancellation checkpoint)"
     );
 }
+
+/// The ops of `f` for a `for` over `decl`, by name.
+fn for_ops(decl: &str, iter: &str) -> Vec<String> {
+    let src =
+        format!("{decl}\nfn f() {{\n    for x in {iter} {{\n        print(x)\n    }}\n}}\nf()\n");
+    let tokens = crate::lexer::tokenize(&src).expect("lex");
+    let module = crate::parser::parse(tokens).expect("parse");
+    let prog = compile_module_standalone(&module).expect("compile");
+    let f = prog
+        .protos
+        .iter()
+        .find(|p| p.name == "f")
+        .expect("the fn f");
+    f.code
+        .iter()
+        .map(|op| {
+            let text = format!("{op:?}");
+            text.split([' ', '(']).next().expect("a name").to_string()
+        })
+        .collect()
+}
+
+/// A `for` has one path: the ops do not depend on what it walks.
+#[test]
+fn a_for_loop_has_one_path() {
+    let list = for_ops("xs := [1, 2]", "xs");
+    assert_eq!(list, for_ops("xs := Channel[int](2)", "xs"));
+    assert_eq!(
+        list,
+        for_ops(
+            "struct C {\n    n: int\n    fn next(self) -> int? {\n        return None\n    }\n}\nxs := C(1)",
+            "xs"
+        )
+    );
+    assert_eq!(
+        list,
+        [
+            "GetGlobalSlot",
+            "IterInit",
+            "SetLocal",
+            "IterNext",
+            "SetLocal",
+            "GetLocal",
+            "CallPrint",
+            "Pop",
+            "Jump",
+            "Nil",
+            "Return"
+        ]
+    );
+}

@@ -258,6 +258,12 @@ pub struct NumberedSlot<S> {
 }
 
 impl<S> NumberedSlot<S> {
+    /// The entry's number, removed or not.
+    #[inline(always)]
+    pub(super) fn number(&self) -> u64 {
+        self.num.load(Ordering::Relaxed) & !REMOVED
+    }
+
     /// Whether the entry is removed.
     #[inline(always)]
     pub(super) fn is_removed(&self) -> bool {

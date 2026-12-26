@@ -93,6 +93,8 @@ pub(super) const BAIL_BASE: u64 = 1 << 32;
 pub(super) const POPPED_FALSE: u64 = 1;
 /// `host_pop_bool`: the popped value is not a bool (0/1 are the values).
 pub(super) const POPPED_NOT_BOOL: u64 = 2;
+/// `host_iter_next`: the cursor is at its end.
+pub(super) const ITER_END: u64 = 1;
 /// Compiled calls that may nest on the host Rust stack. A compiled frame is a host frame; the
 /// interpreter's call flattening (its heap `frames` `Vec`) is what lets a deep plain recursion run on
 /// a 1 MiB stack, so past this depth the compiled chain moves to heap frames ([`CALL_YIELD`]) and goes
@@ -127,13 +129,8 @@ pub(super) struct Helpers {
     method: FuncId,
     method_dispatch: FuncId,
     truncate: FuncId,
-    iterable_to_cursor: FuncId,
-    is_channel: FuncId,
-    has_next_hook: FuncId,
-    is_generator: FuncId,
-    is_cursor: FuncId,
-    list_clone: FuncId,
-    arr_len: FuncId,
+    iter_init: FuncId,
+    iter_next: FuncId,
     get_index: FuncId,
     contains: FuncId,
     const_str: FuncId,
@@ -421,30 +418,13 @@ impl Cranelift {
             host_truncate as *const () as *const u8,
         );
         builder.symbol(
-            "chezzi_jit_iterable_to_cursor",
-            host_iterable_to_cursor as *const () as *const u8,
+            "chezzi_jit_iter_init",
+            host_iter_init as *const () as *const u8,
         );
         builder.symbol(
-            "chezzi_jit_is_channel",
-            host_is_channel as *const () as *const u8,
+            "chezzi_jit_iter_next",
+            host_iter_next as *const () as *const u8,
         );
-        builder.symbol(
-            "chezzi_jit_has_next_hook",
-            host_has_next_hook as *const () as *const u8,
-        );
-        builder.symbol(
-            "chezzi_jit_is_generator",
-            host_is_generator as *const () as *const u8,
-        );
-        builder.symbol(
-            "chezzi_jit_is_cursor",
-            host_is_cursor as *const () as *const u8,
-        );
-        builder.symbol(
-            "chezzi_jit_list_clone",
-            host_list_clone as *const () as *const u8,
-        );
-        builder.symbol("chezzi_jit_arr_len", host_arr_len as *const () as *const u8);
         builder.symbol(
             "chezzi_jit_get_index",
             host_get_index as *const () as *const u8,
@@ -503,13 +483,8 @@ impl Cranelift {
             method: declare_helper(&mut module, "chezzi_jit_method", 10),
             method_dispatch: declare_helper(&mut module, "chezzi_jit_method_dispatch", 10),
             truncate: declare_helper(&mut module, "chezzi_jit_truncate", 2),
-            iterable_to_cursor: declare_helper(&mut module, "chezzi_jit_iterable_to_cursor", 3),
-            is_channel: declare_helper(&mut module, "chezzi_jit_is_channel", 3),
-            has_next_hook: declare_helper(&mut module, "chezzi_jit_has_next_hook", 3),
-            is_generator: declare_helper(&mut module, "chezzi_jit_is_generator", 3),
-            is_cursor: declare_helper(&mut module, "chezzi_jit_is_cursor", 3),
-            list_clone: declare_helper(&mut module, "chezzi_jit_list_clone", 4),
-            arr_len: declare_helper(&mut module, "chezzi_jit_arr_len", 3),
+            iter_init: declare_helper(&mut module, "chezzi_jit_iter_init", 1),
+            iter_next: declare_helper(&mut module, "chezzi_jit_iter_next", 3),
             get_index: declare_helper(&mut module, "chezzi_jit_get_index", 5),
             contains: declare_helper(&mut module, "chezzi_jit_contains", 5),
             const_str: declare_helper(&mut module, "chezzi_jit_const_str", 2),
@@ -646,7 +621,7 @@ impl Jit {
             func_ctx,
         } = &mut **cranelift.get_or_insert_with(|| Box::new(Cranelift::build()));
         let effects = Effects {
-            needs_frame: needs_frame(program, proto),
+            needs_frame: needs_frame(proto),
         };
         let mut sig = module.make_signature();
         for _ in 0..PARAMS {
@@ -715,9 +690,12 @@ impl Jit {
                 if ends && reachable.contains(&(ip + 1)) {
                     starts.insert(ip + 1);
                 }
-                if helper_method(program, &proto.code[ip]) {
-                    // A result that is dropped at once stays out of `vm.stack`.
-                    let drop = matches!(proto.code.get(ip + 1), Some(Op::Pop));
+                // The interpreter makes some steps of a `for`, and the frame goes back in after them.
+                let steps = matches!(&proto.code[ip], Op::IterInit | Op::IterNext { .. });
+                if steps || helper_method(program, &proto.code[ip]) {
+                    // A result that is dropped or stored at once stays out of `vm.stack`.
+                    let drop = matches!(proto.code.get(ip + 1), Some(Op::Pop))
+                        || steps && matches!(proto.code.get(ip + 1), Some(Op::SetLocal(_)));
                     let next = ip + 1 + drop as usize;
                     if reachable.contains(&next) {
                         starts.insert(next);
@@ -1224,44 +1202,16 @@ impl Lower<'_, '_> {
                 let status = self.bcx.inst_results(call)[0];
                 self.finish_synced_status(status, ip);
             }
-            Op::IterableToCursor => {
-                self.lower_word_helper(self.helpers.iterable_to_cursor, ip)?;
-            }
-            Op::IsChannel => {
-                self.lower_word_helper(self.helpers.is_channel, ip)?;
-            }
-            Op::HasNextHook => {
-                self.lower_word_helper(self.helpers.has_next_hook, ip)?;
-            }
-            Op::IsGenerator => {
-                self.lower_word_helper(self.helpers.is_generator, ip)?;
-            }
-            Op::IsCursor => {
-                self.lower_word_helper(self.helpers.is_cursor, ip)?;
-            }
-            Op::ArrLen => self.lower_arr_len(ip),
-            Op::ListClone => {
-                // `ListClone` allocates, so its operand is materialised on `vm.stack` and stays
-                // rooted across the helper's poll; the helper replaces the top with the snapshot.
+            Op::IterInit => {
+                // The operand is on `vm.stack`, so it stays rooted across the helper's collection; the
+                // helper replaces it with the iterator.
                 self.sync();
-                let f = declare(self.module, self.bcx, self.helpers.list_clone);
-                let line = self.bcx.ins().iconst(types::I64, span.line as i64);
-                let col = self.bcx.ins().iconst(types::I64, span.col as i64);
-                let file = self.bcx.ins().iconst(types::I64, span.file as i64);
-                let call = self.bcx.ins().call(f, &[self.vm, line, col, file]);
+                let f = declare(self.module, self.bcx, self.helpers.iter_init);
+                let call = self.bcx.ins().call(f, &[self.vm]);
                 let status = self.bcx.inst_results(call)[0];
-                let bad = self
-                    .bcx
-                    .ins()
-                    .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
-                let deopt = self.bcx.create_block();
-                let cont = self.bcx.create_block();
-                self.bcx.ins().brif(bad, deopt, &[], cont, &[]);
-                self.bcx.switch_to_block(deopt);
-                self.bail_now(ip);
-                self.bcx.switch_to_block(cont);
-                self.slot_base = self.derive_slot_base();
+                self.finish_synced_status(status, ip);
             }
+            Op::IterNext { slot, exit, .. } => self.lower_iter_next(*slot, *exit, ip)?,
             Op::GetIndex => self.lower_get_index(ip, span),
             Op::Contains => self.lower_contains(ip, span),
             Op::SetIndex => {
@@ -1739,8 +1689,8 @@ impl Lower<'_, '_> {
         span: crate::lexer::Span,
     ) -> Result<(), ()> {
         if self.program.methods.name(method) == crate::base::hooks::Hook::Next.method() {
-            // The generic `for`'s lazy step. A struct iterator or a cursor needs a frame of its own for
-            // `next`, so the interpreter makes the call and the loop body goes on compiled.
+            // The interpreter makes the call: a generator or a channel cursor needs a frame of its own
+            // for `next`. A struct's `next` does not, and pays for the bail too.
             self.plain_bail(ip);
             return Ok(());
         }
@@ -1973,15 +1923,6 @@ impl Lower<'_, '_> {
                 unreachable!("ordered compares return above")
             }
         }
-        Ok(())
-    }
-
-    /// Lower a value-taking helper `(vm, word, out) -> status` that returns one `Value` word. A
-    /// non-`OK` status deopts at `ip` with the op's entry stack; the helper never touches
-    /// `vm.stack`, so `guard` can restore a popped word or a pending SSA value exactly.
-    fn lower_word_helper(&mut self, helper: FuncId, ip: usize) -> Result<(), ()> {
-        let word = self.pop();
-        self.lower_out_helper(helper, &[word], ip);
         Ok(())
     }
 

@@ -1,8 +1,8 @@
 //! VM: arity checks, native-bodied methods, operator hooks, `do_method_call`, static calls.
 //! Split out of `src/vm/call.rs`. `super::*` is the parent module.
 
-use super::builtins::DrainThen;
 use super::compare::CmpThen;
+use super::cursor::Step;
 use super::shared_methods::RwCall;
 use super::*;
 
@@ -230,6 +230,20 @@ impl Vm {
         let Some((proto, home)) = self.hook_proto(recv, hook) else {
             return Ok(false);
         };
+        self.push_proto_frame(proto, home, recv, args, ret, span)?;
+        Ok(true)
+    }
+
+    /// Push the frame of the method body `proto` on `recv`, whose return applies `ret`.
+    pub(super) fn push_proto_frame(
+        &mut self,
+        proto: ProtoId,
+        home: GcRef,
+        recv: Value,
+        args: &[Value],
+        ret: RetAction,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
         self.check_proto_arity(proto, args.len() + 1, span)?;
         if self.program.protos[proto].is_generator {
             let mut call_args = Vec::with_capacity(args.len() + 1);
@@ -237,15 +251,14 @@ impl Vm {
             call_args.extend_from_slice(args);
             let g = self.alloc_generator(proto, home, None, call_args);
             self.push(g);
-            self.apply_ret(ret, span)?;
-            return Ok(true);
+            return self.apply_ret(ret, span);
         }
         self.frame_depth_guard(true, span)?;
         let base = self.stack.len();
         self.stack.push(recv);
         self.stack.extend_from_slice(args);
         self.finish_frame(proto, home, None, base, true, false, span, ret);
-        Ok(true)
+        Ok(())
     }
 
     /// Push the intrinsic method `which`'s answer on `recv` ([`Vm::intrinsic_proto_method`]);
@@ -825,51 +838,32 @@ impl Vm {
         span: Span,
     ) -> Result<(), RuntimeError> {
         match which {
-            // `.iter()` on a built-in collection → a FRESH cursor over a snapshot of what
-            // `for x in X` yields: the [`builtin_items`](Self::builtin_items) row, or a channel's
-            // drained values (each receive a step frame, so a wait parks: [`Vm::drain_resume`]).
+            // `.iter()` on a built-in collection or a channel: a new cursor, which reads nothing yet.
             Intrinsic::CollectionIter if args.is_empty() => {
-                let h = recv.as_gcref();
-                if matches!(self.heap.get(h), Obj::Channel(_)) {
-                    let acc = self.heap.alloc(Obj::List(RVec::new()));
-                    self.push(recv);
-                    self.push(Value::obj(acc));
-                    return self.drain_resume(DrainThen::Cursor, None, span);
-                }
-                // The reader may alloc (str per-char); root the receiver across the call.
                 self.push(recv);
-                let items: Option<RVec<Value>> = self.builtin_items(h);
-                self.pop(); // unroot receiver
-                if let Some(items) = items {
-                    let cursor = self.heap.alloc(Obj::Iter {
-                        items,
-                        pos: RCell::new(0),
-                    });
-                    self.push(Value::obj(cursor));
-                    return Ok(());
-                }
+                let cursor = self.cursor_over(recv).expect("the row holds collections");
+                self.pop(); // unroot the receiver
+                self.push(cursor);
+                return Ok(());
             }
             // A cursor IS Iterable and a generator IS an Iterator: `iter()` is itself.
             Intrinsic::SelfIter if args.is_empty() => {
                 self.push(recv);
                 return Ok(());
             }
-            // A cursor's `next()` advances its snapshot (idempotent `None` past the end).
+            // A cursor's `next()`. Over a channel the receive is a step frame, so a wait parks.
             Intrinsic::CursorNext if args.is_empty() => {
-                let h = recv.as_gcref();
-                let Obj::Iter { items, pos } = self.heap.write(h).get(h) else {
-                    unreachable!("the cursor row holds cursors")
-                };
-                // M3.0a — one read answers the bound and the element: two threads can step
-                // one shared cursor (a racy step can repeat or skip an item, as in Go).
-                let at = pos.get();
-                let item = items.try_get(at);
-                if item.is_some() {
-                    pos.set(at + 1);
-                }
-                let result = match item {
-                    Some(v) => self.alloc_enum("Option", "Some", &[v]),
-                    None => self.alloc_enum("Option", "None", &[]),
+                self.push(recv);
+                let step = self.cursor_step(recv.as_gcref());
+                self.pop(); // unroot the cursor
+                let result = match step {
+                    Step::Item(v) => self.alloc_enum("Option", "Some", &[v]),
+                    Step::End => self.alloc_enum("Option", "None", &[]),
+                    Step::Recv(ch) => {
+                        self.push(ch);
+                        self.push_step_frame(1, call::RECV_STEP, RetAction::Push, span);
+                        return Ok(());
+                    }
                 };
                 self.push(result);
                 return Ok(());

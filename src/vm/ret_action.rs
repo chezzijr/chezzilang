@@ -2,9 +2,9 @@
 //! hook calls an operator handler makes through it.
 //! `super::*` is the parent module.
 
-use super::builtins::DrainThen;
 use super::compare::CmpThen;
 use super::*;
+use crate::base::builtin_method::NativeStatic;
 use crate::base::hooks::Hook;
 
 /// The work an operator handler did after its hook returned, now done by [`Vm::do_return`] when
@@ -33,7 +33,9 @@ pub(super) enum RetAction {
     Hof(HofKind),
     /// A step of a drain returned (an `iter` or `next` hook, a channel receive); the source and
     /// the drained list sit below the frame ([`Vm::drain_resume`]).
-    Drain(DrainThen),
+    Drain(NativeStatic),
+    /// A `next` hook returned to a `for`: its `Option` is the next item or the loop's end ([`Vm::for_step`]).
+    ForStep,
     /// A sort's comparator returned (a `sort_by` fn, or a struct / enum `compare`); its merge
     /// runs on from the slots below the frame ([`Vm::sort_resume`]).
     Sort(SortKind),
@@ -64,10 +66,12 @@ pub(super) enum RetAction {
 /// What a generator resume's `Option` result feeds.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum GenThen {
-    /// The caller's stack (`g.next()`, a `for` step).
+    /// The caller's stack (`g.next()`).
     Push,
+    /// A `for` step ([`Vm::for_step`]).
+    ForStep,
     /// A drain over the generator (`T.from_iter(g)`, [`Vm::drain_resume`]).
-    Drain(DrainThen),
+    Drain(NativeStatic),
 }
 
 /// An ordering operator.
@@ -147,6 +151,7 @@ impl Vm {
                 let out = self.pop();
                 self.drain_resume(which, Some(out), span)
             }
+            RetAction::ForStep => self.for_step(span),
             RetAction::Sort(kind) => {
                 let out = self.pop();
                 self.sort_resume(kind, Some(out), span)
@@ -184,6 +189,7 @@ impl Vm {
             | RetAction::CmpOp(_)
             | RetAction::Hof(_)
             | RetAction::Drain(_)
+            | RetAction::ForStep
             | RetAction::Sort(_)
             | RetAction::MinMax { .. }
             | RetAction::JsonDefault

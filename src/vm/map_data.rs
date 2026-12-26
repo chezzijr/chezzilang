@@ -212,6 +212,21 @@ fn hashes<'a, E: CachedHash>(
     })
 }
 
+/// The place of the first entry of `es` with a number above `last`.
+#[cold]
+fn after<E: CachedHash>(es: &View<'_, Numbered<E>>, last: u64) -> usize {
+    let (mut lo, mut hi) = (0, es.len());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if es.slot(mid).is_some_and(|s| s.number() <= last) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
 /// See [`SharedIndex::candidates`]. Do not hold it across a safepoint after the table could
 /// retire (a mutator of the same map or set).
 pub struct Candidates<'a, E: CachedHash> {
@@ -366,6 +381,21 @@ impl<E: CachedHash> Table<E> {
             .map(|p| (p, es.get(p)))
             .find(|(_, e)| !e.is_removed())
             .map(|(p, e)| (p, e.entry))
+    }
+    /// The next live entry for a cursor that gave the entry numbered `last` from the place before
+    /// `pos` (`pos` 0: it gave none), as `(place, number, entry)`. `limit` is the counter
+    /// ([`version`](Table::version)) when the cursor started, so an entry pushed later ends it. A
+    /// cleanup moves the entries down, but their numbers still rise along the block.
+    #[inline]
+    pub fn resume(&self, pos: usize, last: u64, limit: u64) -> Option<(usize, u64, E)> {
+        let es = self.entries.view();
+        let in_place = pos == 0 || es.slot(pos - 1).is_some_and(|s| s.number() == last);
+        let at = if in_place { pos } else { after(&es, last) };
+        (at..es.len())
+            .map(|p| (p, es.get(p)))
+            .find(|(_, e)| !e.is_removed())
+            .filter(|(_, e)| e.num < limit)
+            .map(|(p, e)| (p, e.num, e.entry))
     }
     /// Positions of the live entries whose key hashed to `h` (the probe candidates).
     #[inline]

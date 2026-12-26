@@ -1,6 +1,7 @@
 //! VM: print, builtin dispatch and arity errors, iterables, the conversion builtins.
 //! Split out of `src/vm/stmt.rs`. `super::*` is the parent module.
 
+use super::cursor::Step;
 use super::*;
 use crate::base::builtin::Builtin;
 use crate::base::builtin_method::NativeStatic;
@@ -13,15 +14,6 @@ enum DrainSource {
     Channel,
     Hooked,
     Items,
-}
-
-/// What a drain on the dispatch loop ([`Vm::drain_resume`]) feeds its drained list to.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum DrainThen {
-    /// `T.from_iter(it)`: the static runs on the list.
-    Static(NativeStatic),
-    /// A channel's `.iter()`: a cursor over the list.
-    Cursor,
 }
 
 impl Vm {
@@ -260,17 +252,6 @@ impl Vm {
         }))
     }
 
-    /// `Op::IterableToCursor` (the `for` lowering), the one-time `Iterable` → cursor conversion: a
-    /// struct or enum with the `iter` hook becomes its cursor by running `iter(self)` as a frame;
-    /// EVERYTHING else passes through unchanged (so it is safe to call on any value). `iter` wins
-    /// over `next`: a type with both hooks is iterated through `iter`. Pushes the cursor.
-    pub(super) fn iterable_to_cursor(&mut self, v: Value, span: Span) -> Result<(), RuntimeError> {
-        if !self.push_hook_frame(Hook::Iter, v, &[], RetAction::Push, span)? {
-            self.push(v);
-        }
-        Ok(())
-    }
-
     /// `Op::ConstStr`: the literal's interned heap value. One `Obj::Str` per site, reused on every
     /// later push (strings are immutable and have no identity operator); the cached handle is
     /// GC-rooted. The key is the literal's own `String` (one per op site, stable in the
@@ -289,89 +270,8 @@ impl Vm {
         Value::obj(h)
     }
 
-    /// `Op::ListClone`: snapshot an iterand into a fresh list. The `for` lowering's one snapshot
-    /// rule, shared by the interpreter arm and the JIT helper (which deopts for a non-list).
-    pub(super) fn list_clone(&mut self, v: Value, span: Span) -> Result<Value, RuntimeError> {
-        let Some(items) = v
-            .as_obj()
-            .and_then(|h| self.builtin_items::<RVec<Value>>(h))
-        else {
-            return Err(self.err(format!("cannot iterate over {}", self.type_name(v)), span));
-        };
-        let nh = self.heap.alloc(Obj::List(items));
-        Ok(Value::obj(nh))
-    }
-
-    /// A list's element count, or `None` for any other value. `Op::ArrLen` treats `None` as the
-    /// compiler-invariant break it always was; the JIT helper deopts instead.
-    pub(super) fn list_len(&self, v: Value) -> Option<i64> {
-        let h = v.as_obj()?;
-        self.heap.get(h).as_list().map(|items| items.len() as i64)
-    }
-
-    /// The three lazy-iterand kind tests the `for` prologue emits. Each is a pure heap-kind read,
-    /// shared by the interpreter arm and the JIT helper.
-    pub(super) fn value_is_channel(&self, v: Value) -> bool {
-        matches!(v.as_obj(), Some(h) if matches!(self.heap.get(h), Obj::Channel(_)))
-    }
-
-    pub(super) fn value_is_generator(&self, v: Value) -> bool {
-        matches!(v.as_obj(), Some(h) if matches!(self.heap.get(h), Obj::Generator(_)))
-    }
-
-    pub(super) fn value_is_cursor(&self, v: Value) -> bool {
-        matches!(v.as_obj(), Some(h) if matches!(self.heap.get(h), Obj::Iter { .. }))
-    }
-
-    /// What a builtin collection yields per step, as a snapshot: list and set elements, map
-    /// `(key, value)` pairs, a str's 1-char strs, a bytes' or bytearray's ints (0-255), and a
-    /// cursor's remaining items (not advanced). `None` for every other object. The one runtime row
-    /// table: the `for` lowering (`Op::ListClone`), [`drain_iterable`](Self::drain_iterable) and the
-    /// builtin `.iter()` all read it. Collected straight into the caller's container `C` (a
-    /// `Vec` or a heap object's `RVec`), so a big list is copied once, not through a temporary.
-    pub(super) fn builtin_items<C: FromIterator<Value>>(&mut self, h: GcRef) -> Option<C> {
-        match self.heap.get(h) {
-            Obj::List(items) => Some(items.iter().collect()),
-            Obj::Set(s) => Some(s.iter().map(|(_, e)| e).collect()),
-            Obj::Map(_) => Some(self.map_pairs(h).into_iter().collect()),
-            Obj::Bytes(b) => Some(b.iter().map(|&x| Value::int(x as i64)).collect()),
-            Obj::ByteArray(b) => Some(b.iter().map(|x| Value::int(x as i64)).collect()),
-            Obj::Str(s) => {
-                let chars: Vec<char> = s.chars().collect();
-                Some(chars.into_iter().map(|c| self.alloc_char(c)).collect())
-            }
-            Obj::Iter { items, pos } => Some(items.iter().skip(pos.get()).collect()),
-            Obj::BigInt(_)
-            | Obj::FloatBox(_)
-            | Obj::Tuple(_)
-            | Obj::Struct { .. }
-            | Obj::Enum { .. }
-            | Obj::Cell(_)
-            | Obj::Func { .. }
-            | Obj::Closure { .. }
-            | Obj::Module(_)
-            | Obj::Native { .. }
-            | Obj::Builtin(_)
-            | Obj::Cffi(_)
-            | Obj::Ptr(_)
-            | Obj::Channel(_)
-            | Obj::Shared(_)
-            | Obj::RwShared(_)
-            | Obj::Atomic(_)
-            | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Udp(_)
-            | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
-            | Obj::Child(_)
-            | Obj::Generator(_) => None,
-        }
-    }
-
-    /// Drain a for-iterable that does not step into a `Vec<Value>` of its elements — the runtime
-    /// peer of the checker's `iterable_elem` (the owner of "what `for x in X` yields"): a cursor's
-    /// remaining items, or a built-in collection's [`builtin_items`](Self::builtin_items) row. The
+    /// The items a cursor or a built-in collection gives, by stepping a cursor to its end: the
+    /// runtime peer of the checker's `iterable_elem` (the owner of "what `for x in X` yields"). The
     /// dispatch loop drains every source that runs user code or waits (a generator, a channel, an
     /// `iter` or `next` hook) on frames instead ([`Vm::drain_resume`]).
     pub(super) fn drain_iterable(
@@ -379,32 +279,22 @@ impl Vm {
         v: Value,
         span: Span,
     ) -> Result<Vec<Value>, RuntimeError> {
-        // A cursor (`Obj::Iter`) is CONSUMED in place: clone its REMAINING items (`items[pos..]`),
-        // then advance `pos` to the end so the same cursor yields nothing on a second drain — keeping
-        // `List(it)`/`Set(it)`/`for` consistent with `.next()` (which also advances the shared cursor)
-        // and with the docs ("reusing one exhausted cursor yields nothing on a second pass"). Lifted
-        // OUT of the `match self.heap.get(h)` below so the write door arms the `pos` store.
-        if let Some(h) = v.as_obj()
-            && matches!(self.heap.get(h), Obj::Iter { .. })
-        {
-            let Obj::Iter { items, pos } = self.heap.write(h).get(h) else {
-                unreachable!()
-            };
-            let drained = items.iter().skip(pos.get()).collect();
-            pos.set(items.len());
-            return Ok(drained);
+        let cursor = match v.as_obj().map(|h| self.heap.get(h)) {
+            Some(Obj::Iter { .. }) => Some(v),
+            _ => self.cursor_over(v),
+        };
+        let Some(cursor) = cursor else {
+            return Err(self.err(format!("cannot iterate over {}", self.type_name(v)), span));
+        };
+        let mut items = Vec::new();
+        while let Step::Item(v) = self.cursor_step(cursor.as_gcref()) {
+            items.push(v);
         }
-        // Built-in collections: copy directly, no re-entry.
-        if let Some(items) = v.as_obj().and_then(|h| self.builtin_items(h)) {
-            return Ok(items);
-        }
-        // Every source that steps (a generator, a channel, an `iter` or `next` hook) drains on frames
-        // instead ([`Vm::drain_resume`]); nothing else iterates.
-        Err(self.err(format!("cannot iterate over {}", self.type_name(v)), span))
+        Ok(items)
     }
 
     /// The item a `next()` result carries: `Some(v)` → `v`, `None` → none, anything else faults.
-    fn next_item(&self, res: Value, span: Span) -> Result<Option<Value>, RuntimeError> {
+    pub(super) fn next_item(&self, res: Value, span: Span) -> Result<Option<Value>, RuntimeError> {
         let Some(rh) = res.as_obj() else {
             return Err(self.bad_next_value(res, span));
         };
@@ -427,14 +317,14 @@ impl Vm {
         }
     }
 
-    /// A drain on the dispatch loop (`T.from_iter(it)`, a channel's `.iter()`) over a generator, a
+    /// A drain on the dispatch loop (`T.from_iter(it)`) over a generator, a
     /// channel, or a struct or enum `iter` or `next` hook: each step is a frame (a hook's, the
     /// generator body's, or a step frame's receive: [`RetAction::Drain`], [`GenThen::Drain`]), so a
     /// wait in it parks. `out` is the result of the step that just returned; the source and the
-    /// drained list sit on the stack top. At the source's end the list feeds `then`.
+    /// drained list sit on the stack top. At the source's end the static `then` runs on the list.
     pub(super) fn drain_resume(
         &mut self,
-        then: DrainThen,
+        then: NativeStatic,
         out: Option<Value>,
         span: Span,
     ) -> Result<(), RuntimeError> {
@@ -448,7 +338,7 @@ impl Vm {
 
     fn drain_step(
         &mut self,
-        then: DrainThen,
+        then: NativeStatic,
         base: usize,
         out: Option<Value>,
         span: Span,
@@ -488,6 +378,8 @@ impl Vm {
             DrainSource::Channel
         } else if matches!(obj, Some(Obj::Struct { .. } | Obj::Enum { .. })) {
             DrainSource::Hooked
+        } else if self.cursor_channel(v).is_some() {
+            DrainSource::Channel
         } else {
             DrainSource::Items
         }
@@ -500,7 +392,7 @@ impl Vm {
     #[inline(always)]
     fn drain_next(
         &mut self,
-        then: DrainThen,
+        then: NativeStatic,
         base: usize,
         kind: DrainSource,
         convert: bool,
@@ -521,7 +413,7 @@ impl Vm {
             }
             DrainSource::Channel => {
                 self.guarded_checkpoint()?;
-                self.push(src);
+                self.push(self.cursor_channel(src).unwrap_or(src));
                 self.push_step_frame(1, call::RECV_STEP, ret, span);
                 Ok(())
             }
@@ -547,34 +439,17 @@ impl Vm {
         }
     }
 
-    /// The drain's source is spent: replace its slots with the drained list fed to `then`.
+    /// The drain's source is spent: replace its slots with the drained list and run `then` on it.
     fn drain_finish(
         &mut self,
-        then: DrainThen,
+        then: NativeStatic,
         base: usize,
         span: Span,
     ) -> Result<(), RuntimeError> {
         let acc = self.stack[base + 1];
-        match then {
-            DrainThen::Static(which) => {
-                self.stack.truncate(base);
-                self.push(acc);
-                self.do_native_static(which, 1, span)
-            }
-            DrainThen::Cursor => {
-                let Obj::List(buf) = self.heap.get(acc.as_gcref()) else {
-                    unreachable!("the drained list")
-                };
-                let items = buf.clone();
-                let cursor = self.heap.alloc(Obj::Iter {
-                    items,
-                    pos: RCell::new(0),
-                });
-                self.stack.truncate(base);
-                self.push(Value::obj(cursor));
-                Ok(())
-            }
-        }
+        self.stack.truncate(base);
+        self.push(acc);
+        self.do_native_static(then, 1, span)
     }
 
     /// Run a builtin type's static method (`List.from_iter(xs)`) on the `argc` args on the stack
@@ -616,21 +491,26 @@ impl Vm {
             | NativeStatic::IntFromBeBytes
             | NativeStatic::IntFromLeBytes => false,
         };
-        let steps = matches!(
-            arg.as_obj().map(|h| self.heap.get(h)),
-            Some(Obj::Generator(_) | Obj::Channel(_))
-        ) || self.hook_of(arg, Hook::Iter)
-            || self.hook_of(arg, Hook::Next);
+        let steps = match self.drain_source(arg) {
+            DrainSource::Generator | DrainSource::Channel => true,
+            DrainSource::Hooked => self.hook_of(arg, Hook::Iter) || self.hook_of(arg, Hook::Next),
+            DrainSource::Items => false,
+        };
         if drains && steps {
             let acc = self.heap.alloc(Obj::List(RVec::new()));
             self.push(arg);
             self.push(Value::obj(acc));
-            return self.drain_resume(DrainThen::Static(which), None, span);
+            return self.drain_resume(which, None, span);
         }
         let result = match which {
             NativeStatic::ListFromIter => {
-                let items = self.drain_iterable(arg, span)?;
-                Value::obj(self.heap.alloc(Obj::List(items.into())))
+                // A list is copied whole, as `Map.from_iter(m)` copies a map: no user code runs between
+                // two items, so stepping a cursor would give the same.
+                let copy = match arg.as_obj().map(|h| self.heap.get(h)) {
+                    Some(Obj::List(items)) => items.clone(),
+                    _ => self.drain_iterable(arg, span)?.into(),
+                };
+                Value::obj(self.heap.alloc(Obj::List(copy)))
             }
             NativeStatic::SetFromIter => self.set_from_iter(arg, span)?,
             NativeStatic::MapFromIter => self.map_from_iter(arg, span)?,

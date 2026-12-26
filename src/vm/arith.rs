@@ -473,13 +473,8 @@ impl Vm {
             | Op::ToStr
             | Op::ToStrFmt(_)
             | Op::BuildStr(_)
-            | Op::ListClone
-            | Op::ArrLen
-            | Op::HasNextHook
-            | Op::IsGenerator
-            | Op::IsCursor
-            | Op::IterableToCursor
-            | Op::IsChannel
+            | Op::IterInit
+            | Op::IterNext { .. }
             | Op::ChanRecvOrClosed
             | Op::EnsureEnum(_)
             | Op::MatchArm { .. }
@@ -601,13 +596,8 @@ impl Vm {
                 | Op::ToStr
                 | Op::ToStrFmt(_)
                 | Op::BuildStr(_)
-                | Op::ListClone
-                | Op::ArrLen
-                | Op::HasNextHook
-                | Op::IsGenerator
-                | Op::IsCursor
-                | Op::IterableToCursor
-                | Op::IsChannel
+                | Op::IterInit
+                | Op::IterNext { .. }
                 | Op::ChanRecvOrClosed
                 | Op::EnsureEnum(_)
                 | Op::MatchArm { .. }
@@ -934,13 +924,8 @@ impl Vm {
             | Op::ToStr
             | Op::ToStrFmt(_)
             | Op::BuildStr(_)
-            | Op::ListClone
-            | Op::ArrLen
-            | Op::HasNextHook
-            | Op::IsGenerator
-            | Op::IsCursor
-            | Op::IterableToCursor
-            | Op::IsChannel
+            | Op::IterInit
+            | Op::IterNext { .. }
             | Op::ChanRecvOrClosed
             | Op::EnsureEnum(_)
             | Op::MatchArm { .. }
@@ -1065,13 +1050,8 @@ impl Vm {
             | Op::ToStr
             | Op::ToStrFmt(_)
             | Op::BuildStr(_)
-            | Op::ListClone
-            | Op::ArrLen
-            | Op::HasNextHook
-            | Op::IsGenerator
-            | Op::IsCursor
-            | Op::IterableToCursor
-            | Op::IsChannel
+            | Op::IterInit
+            | Op::IterNext { .. }
             | Op::ChanRecvOrClosed
             | Op::EnsureEnum(_)
             | Op::MatchArm { .. }
@@ -1208,13 +1188,8 @@ impl Vm {
                         | Op::ToStr
                         | Op::ToStrFmt(_)
                         | Op::BuildStr(_)
-                        | Op::ListClone
-                        | Op::ArrLen
-                        | Op::HasNextHook
-                        | Op::IsGenerator
-                        | Op::IsCursor
-                        | Op::IterableToCursor
-                        | Op::IsChannel
+                        | Op::IterInit
+                        | Op::IterNext { .. }
                         | Op::ChanRecvOrClosed
                         | Op::EnsureEnum(_)
                         | Op::MatchArm { .. }

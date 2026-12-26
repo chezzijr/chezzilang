@@ -105,7 +105,7 @@ struct Heap[T](Sized, Iterable[T]) {
     }
 
     # A cursor over the elements in NO particular order (Rust `BinaryHeap::iter`). Iterating does not
-    # pop. It reads a snapshot taken when it is made. O(n).
+    # pop. A push or a pop during the walk can repeat or skip an element. O(1).
     fn iter(self) -> Iterator[T] {
         return self.data.iter()
     }
@@ -296,8 +296,7 @@ struct Counter[T: Hashable](Iterable[(T, int)]) {
         return pairs[0..kk]
     }
 
-    # A cursor over the `(item, count)` pairs in insertion order, as a `Map[T, int]` iterates. It
-    # reads a snapshot taken when it is made. O(n).
+    # A cursor over the `(item, count)` pairs in insertion order, as a `Map[T, int]` iterates. O(1).
     fn iter(self) -> Iterator[(T, int)] {
         return self.data.iter()
     }

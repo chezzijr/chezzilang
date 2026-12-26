@@ -814,7 +814,7 @@ fn documented_iterable_bound_forms_unchanged() {
 /// - under an `[S: Iterable[T], T]` BOUND, `T` is recovered from the `iter` hook (TICKET-250, D6:
 ///   generic recovery reads `iterable_elem`, the reader `for` uses);
 /// - passed to a param ANNOTATED `Iterable[int]` it works, because the annotation is the source
-///   of truth for `T` and the runtime drives it through the same `IterableToCursor` conversion.
+///   of truth for `T` and the runtime drives it through its `iter` hook too (`Op::IterInit`).
 #[test]
 fn iter_only_struct_bound_recovers_its_element() {
     // BOUND position: `T` is recovered from the `iter` hook.

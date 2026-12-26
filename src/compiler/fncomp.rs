@@ -220,6 +220,7 @@ impl FnComp {
             | Op::JumpIfFalseKeep(t)
             | Op::JumpIfTrueKeep(t)
             | Op::PushHandler(t)
+            | Op::IterNext { exit: t, .. }
             | Op::MatchArm { next: t, .. } => *t = target,
             other @ Op::ConstInt(_)
             | other @ Op::ConstFloat(_)
@@ -309,13 +310,7 @@ impl FnComp {
             | other @ Op::ToStr
             | other @ Op::ToStrFmt(_)
             | other @ Op::BuildStr(_)
-            | other @ Op::ListClone
-            | other @ Op::ArrLen
-            | other @ Op::HasNextHook
-            | other @ Op::IsGenerator
-            | other @ Op::IsCursor
-            | other @ Op::IterableToCursor
-            | other @ Op::IsChannel
+            | other @ Op::IterInit
             | other @ Op::ChanRecvOrClosed
             | other @ Op::EnsureEnum(_)
             | other @ Op::MatchNoArm(_)
@@ -366,6 +361,7 @@ impl FnComp {
             | Op::JumpIfFalseKeep(t)
             | Op::JumpIfTrueKeep(t)
             | Op::PushHandler(t)
+            | Op::IterNext { exit: t, .. }
             | Op::MatchArm { next: t, .. } => *t = target,
             other @ Op::ConstInt(_)
             | other @ Op::ConstFloat(_)
@@ -455,13 +451,7 @@ impl FnComp {
             | other @ Op::ToStr
             | other @ Op::ToStrFmt(_)
             | other @ Op::BuildStr(_)
-            | other @ Op::ListClone
-            | other @ Op::ArrLen
-            | other @ Op::HasNextHook
-            | other @ Op::IsGenerator
-            | other @ Op::IsCursor
-            | other @ Op::IterableToCursor
-            | other @ Op::IsChannel
+            | other @ Op::IterInit
             | other @ Op::ChanRecvOrClosed
             | other @ Op::EnsureEnum(_)
             | other @ Op::MatchNoArm(_)

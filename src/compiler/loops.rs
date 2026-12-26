@@ -141,166 +141,35 @@ impl Compiler {
             }
             self.patch_loop(fc, inc_target);
         } else {
-            // The iterand may be a sequence (list/map-keys/set/str), a user struct implementing the
-            // iterator protocol (`next(self) -> Option[T]`), OR a `Channel[T]` (`for v in ch` — block
-            // per value, end on close). The compiler is type-erased, so we branch at RUNTIME on
-            // `IsChannel`/`HasNextHook`: the channel and struct paths are both driven LAZILY by an
-            // `Option`-producing step (so an infinite iterator with a `break` terminates, and a channel
-            // blocks then ends on close); anything else is indexed as a snapshotted list. The channel
-            // and struct steps converge on ONE shared `Option` (None ⇒ exit, Some ⇒ bind) decoder —
-            // they differ only in how they produce the `Option`.
-            //
-            // A tuple target (`for a, (b, c) in xs`) rides the SAME machinery: each path lands one
-            // element in the hidden `elem` slot, which `emit_pattern` unpacks into the loop's raw
-            // slots. A Map yields `(key, value)` tuples (owner U9), so `for k, v in m` is the same
-            // tuple unpack; the checker admits a tuple target only over an element that is
-            // statically a tuple of that shape.
-            let single = target.target_ident().is_some();
+            // One path for every iterable: the compiler is type-erased, so `IterInit` and `IterNext`
+            // pick the code by the value (`vm/cursor.rs`).
             self.compile_expr(fc, iter)?;
+            fc.emit(Op::IterInit, iter.span);
             let iter_slot = fc.add_hidden();
             fc.emit_hidden_set(iter_slot, span);
-            // ONE-TIME conversion: a value with the `iter` hook becomes its cursor here (`iter` wins
-            // over `next`, DEC-250), and the cursor then takes the lazy `next()` step (`IsCursor`);
-            // every other iterand passes through unchanged, so their fast paths are byte-identical.
-            fc.emit_hidden_get(iter_slot, span);
-            fc.emit(Op::IterableToCursor, iter.span);
-            fc.emit_hidden_set(iter_slot, span);
-            fc.emit_hidden_get(iter_slot, span);
-            fc.emit(Op::IsChannel, span);
-            let chan_mode_slot = fc.add_hidden(); // true ⇒ channel path (ChanRecvOrClosed)
-            fc.emit_hidden_set(chan_mode_slot, span);
-            fc.emit_hidden_get(iter_slot, span);
-            fc.emit(Op::HasNextHook, span);
-            let struct_mode_slot = fc.add_hidden(); // true ⇒ struct-iterator path (next())
-            fc.emit_hidden_set(struct_mode_slot, span);
-            // A generator result (experimental, VM-only) answers `next()` intrinsically, so it rides
-            // the exact same lazy step as a struct iterator: force `struct_mode` true when the iterand
-            // is a generator. (Kept off the seq path, which would wrongly snapshot it to a list.)
-            fc.emit_hidden_get(iter_slot, span);
-            fc.emit(Op::IsGenerator, span);
-            let not_gen = fc.emit_jump(Op::JumpIfFalse(0), span);
-            fc.emit(Op::True, span);
-            fc.emit_hidden_set(struct_mode_slot, span);
-            fc.patch_jump(not_gen);
-            // A builtin cursor (`Obj::Iter`, an `.iter()` result — possibly the one just produced by
-            // `IterableToCursor`) also answers `next()` intrinsically. Force `struct_mode` true so a
-            // NAMED cursor rides the lazy `next()` step and DRIVES the shared heap cursor in place
-            // (advancing the original), keeping `for` consistent with `.next()`/`List()`/`Set()` and
-            // with struct iterators — instead of the seq path, which would snapshot a private copy.
-            fc.emit_hidden_get(iter_slot, span);
-            fc.emit(Op::IsCursor, span);
-            let not_cursor = fc.emit_jump(Op::JumpIfFalse(0), span);
-            fc.emit(Op::True, span);
-            fc.emit_hidden_set(struct_mode_slot, span);
-            fc.patch_jump(not_cursor);
-            // Where each step's element lands: the one name's mechanism slot, or a hidden temp the
-            // N-name destructure reads.
             let var_slots: Vec<usize> = target
                 .binders()
                 .iter()
                 .map(|(v, _)| fc.add_local(v.to_string()))
                 .collect();
             let var_raws: Vec<usize> = var_slots.iter().map(|&s| fc.loopvar_raw_slot(s)).collect();
+            // Where each item lands: the one name's mechanism slot, or a hidden temp that the
+            // destructure reads. A Map gives `(key, value)` tuples (owner U9), so `for k, v in m` is a
+            // tuple target; the checker admits one only over an element of that shape.
+            let single = target.target_ident().is_some();
             let elem = if single { var_raws[0] } else { fc.add_hidden() };
-            let lst_slot = fc.add_hidden();
-            let len_slot = fc.add_hidden();
-            let idx_slot = fc.add_hidden();
-            let opt_slot = fc.add_hidden();
-
-            // Seq init (skipped on BOTH lazy paths): snapshot the iterand to a list, take its length,
-            // start the index at 0. Skip when channel OR struct.
-            fc.emit_hidden_get(chan_mode_slot, span);
-            let chan_to_check_struct = fc.emit_jump(Op::JumpIfFalse(0), span); // not chan ⇒ check struct
-            let chan_skip_init = fc.emit_jump(Op::Jump(0), span); // chan ⇒ skip seq init
-            fc.patch_jump(chan_to_check_struct);
-            fc.emit_hidden_get(struct_mode_slot, span);
-            let to_seq_init = fc.emit_jump(Op::JumpIfFalse(0), span); // not struct ⇒ run seq init
-            let struct_skip_init = fc.emit_jump(Op::Jump(0), span); // struct ⇒ skip seq init
-            fc.patch_jump(to_seq_init);
-            fc.emit_hidden_get(iter_slot, span);
-            fc.emit(Op::ListClone, iter.span);
-            fc.emit_hidden_set(lst_slot, span);
-            fc.emit_hidden_get(lst_slot, span);
-            fc.emit(Op::ArrLen, span);
-            fc.emit_hidden_set(len_slot, span);
-            fc.emit(Op::ConstInt(0), span);
-            fc.emit_hidden_set(idx_slot, span);
-            fc.patch_jump(chan_skip_init);
-            fc.patch_jump(struct_skip_init);
 
             let loop_head = fc.here();
-            // Channel step: `ChanRecvOrClosed` → opt_slot (blocks on empty-open, None on closed+drained).
-            fc.emit_hidden_get(chan_mode_slot, span);
-            let chan_to_struct = fc.emit_jump(Op::JumpIfFalse(0), span); // not chan ⇒ struct/seq
-            fc.emit_hidden_get(iter_slot, span);
-            fc.emit(Op::ChanRecvOrClosed, iter.span);
-            fc.emit_hidden_set(opt_slot, span);
-            let chan_to_opt = fc.emit_jump(Op::Jump(0), span); // ⇒ shared Option decoder
-            fc.patch_jump(chan_to_struct);
-            // Struct vs seq split.
-            fc.emit_hidden_get(struct_mode_slot, span);
-            let to_seq_step = fc.emit_jump(Op::JumpIfFalse(0), span); // false ⇒ seq step
-            // ----- struct step: call next() → opt_slot -----
-            fc.emit_hidden_get(iter_slot, span);
-            let ic = self.next_method_ic();
-            fc.emit(
-                Op::CallMethod {
-                    method: self.method_id(crate::base::hooks::Hook::Next.method()),
-                    argc: 0,
-                    ic,
-                },
-                span,
-            );
-            fc.emit_hidden_set(opt_slot, span);
-            // ----- shared Option decoder (channel + struct): None ⇒ exit, Some(v) ⇒ bind v -----
-            fc.patch_jump(chan_to_opt);
-            fc.emit(Op::EnsureEnum(opt_slot), iter.span);
-            // Test `None` first: a match falls through to the exit jump; a mismatch goes to `to_some`.
-            let none_arm = fc.emit_jump(
-                Op::MatchArm {
-                    scrut: opt_slot,
-                    variant: "None".to_string(),
-                    variant_id: crate::base::op::VID_NONE_VARIANT,
-                    enum_name: None,
-                    nbind: 0,
-                    bind_start: 0,
-                    next: 0,
+            let exit = fc.emit_jump(
+                Op::IterNext {
+                    slot: iter_slot,
+                    exit: 0,
+                    next: self.method_id(crate::base::hooks::Hook::Next.method()),
                 },
                 iter.span,
             );
-            let lazy_exit = fc.emit_jump(Op::Jump(0), span); // None matched ⇒ leave the loop
-            fc.patch_jump(none_arm); // not None ⇒ try Some here
-            // `Some(v)`: a match binds the payload into `elem` and falls through to the body jump; a
-            // non-Some jumps to the trap below.
-            let some_arm = fc.emit_jump(
-                Op::MatchArm {
-                    scrut: opt_slot,
-                    variant: "Some".to_string(),
-                    variant_id: crate::base::op::VID_SOME,
-                    enum_name: None,
-                    nbind: 1,
-                    bind_start: elem,
-                    next: 0,
-                },
-                iter.span,
-            );
-            let to_body = fc.emit_jump(Op::Jump(0), span); // Some matched ⇒ run the body
-            fc.patch_jump(some_arm); // neither None nor Some ⇒ the trap
-            fc.emit(Op::MatchNoArm(opt_slot), iter.span); // not Option ⇒ runtime trap
-            // ----- seq step: bounds-check the index, read the element -----
-            fc.patch_jump(to_seq_step);
-            fc.emit_hidden_get(idx_slot, span);
-            fc.emit_hidden_get(len_slot, span);
-            fc.emit(Op::Lt, span);
-            let seq_exit = fc.emit_jump(Op::JumpIfFalse(0), span);
-            fc.emit_hidden_get(lst_slot, span);
-            fc.emit_hidden_get(idx_slot, span);
-            fc.emit(Op::GetIndex, span);
             fc.emit_set_local_raw(elem, span);
-            fc.patch_jump(to_body);
             if !single {
-                // Unpack the element into the loop's raw slots. Reached from the lazy `Some(v)` bind
-                // and from the seq read.
                 let mut fails = Vec::new();
                 self.emit_pattern(
                     fc,
@@ -317,26 +186,9 @@ impl Compiler {
                 fc.emit_loopvar_refresh(vs, vr, span);
             }
             self.compile_defer_scoped_block(fc, body)?;
-            // `continue` lands HERE — the advance step. For a channel/struct, "advance" is just
-            // re-looping (the next lazy step); for a sequence, it's the index increment.
-            let inc_target = fc.here();
-            fc.emit_hidden_get(chan_mode_slot, span);
-            let inc_check_struct = fc.emit_jump(Op::JumpIfFalse(0), span);
-            fc.emit(Op::Jump(loop_head), span); // channel: re-loop, ChanRecvOrClosed advances
-            fc.patch_jump(inc_check_struct);
-            fc.emit_hidden_get(struct_mode_slot, span);
-            let to_seq_inc = fc.emit_jump(Op::JumpIfFalse(0), span);
-            fc.emit(Op::Jump(loop_head), span); // struct: re-loop, next() advances
-            fc.patch_jump(to_seq_inc);
-            fc.emit_hidden_get(idx_slot, span);
-            fc.emit(Op::ConstInt(1), span);
-            fc.emit(Op::Add, span);
-            fc.emit_hidden_set(idx_slot, span);
             fc.emit(Op::Jump(loop_head), span);
-            // All exit paths land here (past the back-edge).
-            fc.patch_jump(lazy_exit);
-            fc.patch_jump(seq_exit);
-            self.patch_loop(fc, inc_target);
+            fc.patch_jump(exit);
+            self.patch_loop(fc, loop_head);
         }
         fc.end_scope();
         Ok(())
@@ -448,8 +300,8 @@ impl Compiler {
         Ok(())
     }
 
-    /// Pop the innermost `LoopCtx` and patch its pending jumps: `continue` → `inc_target` (the
-    /// loop's increment), `break` → the current position (the loop exit, past the back-edge).
+    /// Pop the innermost `LoopCtx` and patch its pending jumps: `continue` → `inc_target` (a
+    /// counter's increment, else the loop head), `break` → the current position (the loop exit, past the back-edge).
     fn patch_loop(&self, fc: &mut FnComp, inc_target: usize) {
         let ctx = fc.loops.pop().expect("for-loop ctx pushed in compile_for");
         let exit_target = fc.here();

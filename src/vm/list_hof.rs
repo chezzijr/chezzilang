@@ -83,13 +83,43 @@ impl HofKind {
             HofKind::MaxBy => "max_by",
         }
     }
+
+    /// Does the result get the item itself after its callback ran? The loop keeps it for these.
+    fn appends_item(self) -> bool {
+        match self {
+            HofKind::Filter | HofKind::TakeWhile | HofKind::DropWhile => true,
+            HofKind::Map
+            | HofKind::Fold
+            | HofKind::Count
+            | HofKind::Position
+            | HofKind::SortByKey
+            | HofKind::MinBy
+            | HofKind::MaxBy => false,
+        }
+    }
+
+    /// Does the loop walk a copy of the list? These three pick items by position after user code ran.
+    fn copies(self) -> bool {
+        match self {
+            HofKind::SortByKey | HofKind::MinBy | HofKind::MaxBy => true,
+            HofKind::Map
+            | HofKind::Filter
+            | HofKind::Fold
+            | HofKind::TakeWhile
+            | HofKind::DropWhile
+            | HofKind::Count
+            | HofKind::Position => false,
+        }
+    }
 }
 
 /// The slots a HOF loop keeps on the caller's operand stack, below each callback frame:
-/// `[src, snap, acc, f, i]` — the receiver, its snapshot, the accumulator (the result list, the
-/// fold value, the count, the found index or the keys list), the callback and the current index.
+/// `[src, items, acc, f, i, n, elem]` — the receiver, the list the loop walks (the receiver, or its
+/// copy when [`HofKind::copies`]), the accumulator (the result list, the fold value, the count, the
+/// found index or the keys list), the callback, the current index, the length at the start and the
+/// current item (only for [`HofKind::appends_item`]).
 /// The stack roots them for the GC, and a `recover` catch truncates them with its saved length.
-const HOF_SLOTS: usize = 5;
+const HOF_SLOTS: usize = 7;
 
 /// A list method that orders by a comparator that may be user code (`sort_by`, `sort` over
 /// structs / enums / tuples / lists, `min`, `max`): the loop [`Vm::list_compare_method`] runs.
@@ -265,13 +295,8 @@ impl Vm {
     /// true from `do_method_call` (the dispatch loop); a synchronous caller (`core_method`) passes
     /// false and runs every callback nested.
     ///
-    /// SNAPSHOT semantics: iteration walks a copy of the receiver's elements taken at call time, so
-    /// a callback that MUTATES the receiver (e.g. `xs.pop()`/`xs.push(..)`) does NOT perturb the
-    /// iteration sequence — it always visits exactly the elements present when the HOF was invoked.
-    /// This (a) matches comprehensions/for-loops (`Op::ListClone`) and the sorts (which
-    /// snapshot), (b) matches Python `map`/`filter`, and (c) is OOB-safe: indexing the original
-    /// live list while a callback shrinks it would panic (regression:
-    /// `map_shrinking_callback_no_panic`).
+    /// The loop reads the list live, as a `for` does ([`Vm::cursor_step`]): up to its length at the
+    /// start, and it stops early when the list is shorter. [`HofKind::copies`] names the exceptions.
     pub(super) fn list_hof(
         &mut self,
         src_h: GcRef,
@@ -295,13 +320,15 @@ impl Vm {
         // ROOT the source list: a method receiver is popped before dispatch, so an inline
         // temporary (`make().map(..)`) is otherwise unrooted.
         self.push(Value::obj(src_h));
-        let snap = match self.heap.get(src_h).as_list() {
-            Some(v) => v.clone(),
-            None => unreachable!("list_hof on non-list"),
+        let list = self.heap.get(src_h).as_list().expect("list_hof on a list");
+        let n = list.len();
+        let items_h = if kind.copies() {
+            let copy = list.clone();
+            self.heap.alloc(Obj::List(copy))
+        } else {
+            src_h
         };
-        let n = snap.len();
-        let snap_h = self.heap.alloc(Obj::List(snap));
-        self.push(Value::obj(snap_h));
+        self.push(Value::obj(items_h));
         let acc = match kind {
             HofKind::Map | HofKind::Filter | HofKind::TakeWhile | HofKind::DropWhile => {
                 Value::obj(self.heap.alloc(Obj::List(RVec::new())))
@@ -316,6 +343,8 @@ impl Vm {
         self.push(acc);
         self.push(f);
         self.push(Value::int(0));
+        self.push(Value::int(n as i64));
+        self.push(Value::nil());
         self.hof_resume(kind, None, flat, span)
     }
 
@@ -344,12 +373,9 @@ impl Vm {
         flat: bool,
         span: Span,
     ) -> Result<(), RuntimeError> {
-        let snap_h = self.stack[base + 1].as_obj().expect("the snapshot");
+        let items_h = self.stack[base + 1].as_obj().expect("the list");
         let f = self.stack[base + 3];
-        let n = match self.heap.get(snap_h).as_list() {
-            Some(v) => v.len(),
-            None => unreachable!(),
-        };
+        let n = self.stack[base + 5].as_int() as usize;
         let mut i = self.stack[base + 4].as_int() as usize;
         if let Some(out) = out {
             if !self.hof_post(kind, base, i, out, span)? {
@@ -366,12 +392,14 @@ impl Vm {
         while i < n {
             // The per-element cancel point: this loop's back-edge.
             self.guarded_checkpoint()?;
-            self.stack[base + 4] = Value::int(i as i64);
-            // Read from the rooted SNAPSHOT, not the live receiver.
-            let elem = match self.heap.get(snap_h).as_list() {
-                Some(v) => v.get(i),
-                None => unreachable!(),
+            let items = self.heap.get(items_h).as_list().expect("the list");
+            let Some(elem) = items.try_get(i) else {
+                break;
             };
+            self.stack[base + 4] = Value::int(i as i64);
+            if kind.appends_item() {
+                self.stack[base + 6] = elem;
+            }
             let pair = [self.stack[base + 2], elem];
             let call_args = if matches!(kind, HofKind::Fold) {
                 &pair[..]
@@ -414,11 +442,7 @@ impl Vm {
         span: Span,
     ) -> Result<bool, RuntimeError> {
         let acc = self.stack[base + 2];
-        let snap_h = self.stack[base + 1].as_obj().expect("the snapshot");
-        let elem = |vm: &Vm, i: usize| match vm.heap.get(snap_h).as_list() {
-            Some(v) => v.get(i),
-            None => unreachable!(),
-        };
+        let elem = self.stack[base + 6];
         let append = |vm: &mut Vm, v: Value| {
             let h = acc.as_obj().expect("a list accumulator");
             let heap = vm.heap.write(h);
@@ -445,24 +469,24 @@ impl Vm {
             HofKind::Fold => self.stack[base + 2] = out,
             HofKind::Filter => {
                 if pred(self)? {
-                    append(self, elem(self, i));
+                    append(self, elem);
                 }
             }
             HofKind::TakeWhile => {
                 if !pred(self)? {
                     return Ok(false);
                 }
-                append(self, elem(self, i));
+                append(self, elem);
             }
             HofKind::DropWhile => {
                 if !pred(self)? {
-                    // Collect the snapshot suffix from the first non-matching index.
-                    let n = match self.heap.get(snap_h).as_list() {
-                        Some(v) => v.len(),
-                        None => unreachable!(),
-                    };
-                    for j in i..n {
-                        append(self, elem(self, j));
+                    append(self, elem);
+                    let items_h = self.stack[base + 1].as_obj().expect("the list");
+                    let n = self.stack[base + 5].as_int() as usize;
+                    for j in i + 1..n {
+                        let items = self.heap.get(items_h).as_list().expect("the list");
+                        let Some(v) = items.try_get(j) else { break };
+                        append(self, v);
                     }
                     return Ok(false);
                 }
@@ -817,7 +841,7 @@ impl Vm {
     }
 
     /// `xs.sort_by_key(f)` once its key pass ([`Vm::list_hof`]) is done: a stable in-place sort
-    /// by the keys, from the loop's slots `[src, snap, keys, f, i]` at `base`. Struct / enum /
+    /// by the keys, from the loop's slots `[src, copy, keys, f, ..]` at `base`. Struct / enum /
     /// tuple / list keys run the merge ([`Vm::sort_start`]), each struct key's `compare` a frame;
     /// scalar keys never re-enter, so Rust's stable sort orders them.
     fn sort_by_keys(&mut self, base: usize, span: Span) -> Result<(), RuntimeError> {
@@ -884,6 +908,7 @@ impl Vm {
         is_max: bool,
         span: Span,
     ) -> Result<(), RuntimeError> {
+        self.stack.truncate(base + EXTREME_SLOTS);
         self.stack[base + 3] = Value::int(0);
         self.stack[base + 4] = Value::int(1);
         self.extreme_resume(is_max, None, span)
@@ -1121,10 +1146,8 @@ impl Vm {
     ///
     /// There is currently NO unpairable grant — `INTRINSIC_UNPAIRED` in `src/checker/proto.rs` is empty
     /// (W6-3b narrowed `Iterator` so a raw collection no longer claims `next`).
-    /// One `(key, value)` tuple per entry of the map `h`, in insertion order. The one builder of a
-    /// Map's iteration elements (owner U9): `items()`, the `for` snapshot (`Op::ListClone`) and
-    /// `drain_iterable` (`List(m)`, `Set(m)`, `Map(m)`, `.iter()`) all call it. `Heap::alloc` never
-    /// collects, so the tuples need no rooting.
+    /// One `(key, value)` tuple per entry of the map `h`, in insertion order: the list that `items()`
+    /// gives. `Heap::alloc` never collects, so the tuples need no rooting.
     pub(super) fn map_pairs(&mut self, h: GcRef) -> Vec<Value> {
         let Obj::Map(m) = self.heap.get(h) else {
             unreachable!("map_pairs on a non-map")

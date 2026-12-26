@@ -1,5 +1,5 @@
-# JIT wave 1b — the generic list `for` sequence (`IterableToCursor`, the kind predicates,
-# `ListClone`, `ArrLen`, `GetIndex`) in a compiled proto must match the interpreter byte for byte.
+# JIT — a `for` over a list (`IterInit`, `IterNext`) in a compiled proto must match the interpreter byte
+# for byte.
 # The interpreter runs `assert`, so every `test fn` calls a plain helper whose whole body is the
 # compiled code under test.
 

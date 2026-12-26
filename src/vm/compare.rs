@@ -113,92 +113,11 @@ impl Vm {
                 // The `contains` scan: its slots root the list and the needle, and an element `eq`
                 // hook runs as a frame when `flat`.
                 Obj::List(_) => return self.scan_start(h, Scan::Has, needle, flat, span),
-                Obj::Set(_) => {
-                    let hx = self.hash_key_rooted(needle, &[Value::obj(h), needle], span)?;
-                    self.set_probe(h, hx, needle, span)?.is_some()
-                }
-                Obj::Map(_) => {
-                    let hk = self.hash_key_rooted(needle, &[Value::obj(h), needle], span)?;
-                    self.map_probe(h, hk, needle, span)?.is_some()
-                }
-                Obj::Str(_) => {
-                    let Some(nh) = needle.as_obj() else {
-                        return Err(self.err(
-                            format!(
-                                "substring `in` requires a str on the left, found {}",
-                                self.type_name(needle)
-                            ),
-                            span,
-                        ));
-                    };
-                    let sub = match self.heap.get(nh) {
-                        Obj::Str(sub) => sub.to_string(),
-                        Obj::Bytes(_)
-                        | Obj::ByteArray(_)
-                        | Obj::BigInt(_)
-                        | Obj::FloatBox(_)
-                        | Obj::Iter { .. }
-                        | Obj::List(_)
-                        | Obj::Tuple(_)
-                        | Obj::Map(_)
-                        | Obj::Set(_)
-                        | Obj::Struct { .. }
-                        | Obj::Enum { .. }
-                        | Obj::Cell(_)
-                        | Obj::Func { .. }
-                        | Obj::Closure { .. }
-                        | Obj::Module(_)
-                        | Obj::Native { .. }
-                        | Obj::Builtin(_)
-                        | Obj::Cffi(_)
-                        | Obj::Ptr(_)
-                        | Obj::Channel(_)
-                        | Obj::Shared(_)
-                        | Obj::RwShared(_)
-                        | Obj::Atomic(_)
-                        | Obj::AtomicInt(_)
-                        | Obj::Socket(_)
-                        | Obj::Udp(_)
-                        | Obj::Listener(_)
-                        | Obj::Writer(_)
-                        | Obj::Reader(_)
-                        | Obj::Child(_)
-                        | Obj::Generator(_) => {
-                            return Err(self.err(
-                                format!(
-                                    "substring `in` requires a str on the left, found {}",
-                                    self.type_name(needle)
-                                ),
-                                span,
-                            ));
-                        }
-                    };
-                    let Obj::Str(hay) = self.heap.get(h) else {
-                        unreachable!()
-                    };
-                    hay.contains(sub.as_str())
-                }
-                // bytes / bytearray: an int needle tests one byte, a bytes or bytearray needle tests
-                // a subsequence (str's substring rule). CPython: `98 in b"abc"`, `b"bc" in b"abc"`.
+                Obj::Set(_) => self.set_contains(h, needle, span)?,
+                Obj::Map(_) => self.map_contains(h, needle, span)?,
+                Obj::Str(hay) => self.str_contains(hay, needle, span)?,
                 Obj::Bytes(_) | Obj::ByteArray(_) => {
-                    let hay = self.byte_contents(container).unwrap_or_default();
-                    if needle.is_int() {
-                        let n = needle.as_int();
-                        if !(0..=255).contains(&n) {
-                            return Err(self.err("byte must be in range(0, 256)".to_string(), span));
-                        }
-                        hay.contains(&(n as u8))
-                    } else if let Some(sub) = self.byte_contents(needle) {
-                        sub.is_empty() || hay.windows(sub.len()).any(|w| w == sub.as_slice())
-                    } else {
-                        return Err(self.err(
-                            format!(
-                                "a bytes-like object is required, not {}",
-                                self.type_name(needle)
-                            ),
-                            span,
-                        ));
-                    }
+                    self.bytes_contains(container, needle, span)?
                 }
                 Obj::BigInt(_)
                 | Obj::FloatBox(_)
@@ -241,6 +160,70 @@ impl Vm {
         };
         self.push(Value::bool(found));
         Ok(())
+    }
+
+    /// Is `x` an element of the set `h`? `in` and `contains` both ask it, here and in the three below.
+    pub(super) fn set_contains(
+        &mut self,
+        h: GcRef,
+        x: Value,
+        span: Span,
+    ) -> Result<bool, RuntimeError> {
+        let hx = self.hash_key_rooted(x, &[Value::obj(h), x], span)?;
+        Ok(self.set_probe(h, hx, x, span)?.is_some())
+    }
+
+    /// Is `key` a key of the map `h`?
+    pub(super) fn map_contains(
+        &mut self,
+        h: GcRef,
+        key: Value,
+        span: Span,
+    ) -> Result<bool, RuntimeError> {
+        let hk = self.hash_key_rooted(key, &[Value::obj(h), key], span)?;
+        Ok(self.map_probe(h, hk, key, span)?.is_some())
+    }
+
+    /// Is `needle`, a str, a substring of `hay`?
+    pub(super) fn str_contains(
+        &self,
+        hay: &str,
+        needle: Value,
+        span: Span,
+    ) -> Result<bool, RuntimeError> {
+        if let Some(Obj::Str(sub)) = needle.as_obj().map(|h| self.heap.get(h)) {
+            return Ok(hay.contains(&**sub));
+        }
+        Err(self.err(
+            format!(
+                "contains() expects a str argument, got {}",
+                self.type_name(needle)
+            ),
+            span,
+        ))
+    }
+
+    /// Does the bytes or bytearray `hay` hold the byte `needle`, or the subsequence when it is a bytes
+    /// or a bytearray (str's substring rule)? CPython: `98 in b"abc"`, `b"bc" in b"abc"`.
+    fn bytes_contains(&self, hay: Value, needle: Value, span: Span) -> Result<bool, RuntimeError> {
+        let hay = self.byte_contents(hay).unwrap_or_default();
+        if needle.is_int() {
+            let n = needle.as_int();
+            if !(0..=255).contains(&n) {
+                return Err(self.err("byte must be in range(0, 256)".to_string(), span));
+            }
+            return Ok(hay.contains(&(n as u8)));
+        }
+        let Some(sub) = self.byte_contents(needle) else {
+            return Err(self.err(
+                format!(
+                    "a bytes-like object is required, not {}",
+                    self.type_name(needle)
+                ),
+                span,
+            ));
+        };
+        Ok(sub.is_empty() || hay.windows(sub.len()).any(|w| w == sub.as_slice()))
     }
 
     pub(super) fn compare_op(&mut self, op: &Op, span: Span) -> Result<(), RuntimeError> {
@@ -379,13 +362,8 @@ impl Vm {
                 | Op::ToStr
                 | Op::ToStrFmt(_)
                 | Op::BuildStr(_)
-                | Op::ListClone
-                | Op::ArrLen
-                | Op::HasNextHook
-                | Op::IsGenerator
-                | Op::IsCursor
-                | Op::IterableToCursor
-                | Op::IsChannel
+                | Op::IterInit
+                | Op::IterNext { .. }
                 | Op::ChanRecvOrClosed
                 | Op::EnsureEnum(_)
                 | Op::MatchArm { .. }
@@ -502,13 +480,8 @@ impl Vm {
                     | Op::ToStr
                     | Op::ToStrFmt(_)
                     | Op::BuildStr(_)
-                    | Op::ListClone
-                    | Op::ArrLen
-                    | Op::HasNextHook
-                    | Op::IsGenerator
-                    | Op::IsCursor
-                    | Op::IterableToCursor
-                    | Op::IsChannel
+                    | Op::IterInit
+                    | Op::IterNext { .. }
                     | Op::ChanRecvOrClosed
                     | Op::EnsureEnum(_)
                     | Op::MatchArm { .. }
@@ -996,13 +969,8 @@ fn cmp_of(op: &Op) -> Cmp {
         | Op::ToStr
         | Op::ToStrFmt(_)
         | Op::BuildStr(_)
-        | Op::ListClone
-        | Op::ArrLen
-        | Op::HasNextHook
-        | Op::IsGenerator
-        | Op::IsCursor
-        | Op::IterableToCursor
-        | Op::IsChannel
+        | Op::IterInit
+        | Op::IterNext { .. }
         | Op::ChanRecvOrClosed
         | Op::EnsureEnum(_)
         | Op::MatchArm { .. }

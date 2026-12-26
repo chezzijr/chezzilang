@@ -1049,6 +1049,7 @@ impl Vm {
             | RetAction::StringifyWalk(_)
             | RetAction::Hof(_)
             | RetAction::Drain(_)
+            | RetAction::ForStep
             | RetAction::Sort(_)
             | RetAction::MinMax { .. }
             | RetAction::Box(_)

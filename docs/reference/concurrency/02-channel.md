@@ -207,7 +207,8 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   ```
 - A `Channel[T]` is an `Iterable[T]`: `for v in ch`, a comprehension and `List.from_iter(ch)` / `Set.from_iter(ch)` drain
   it until it is closed and empty (Rust `rx.iter().collect()`, Go `for v := range ch`), so `List.from_iter(ch)`
-  blocks until a sender closes it.
+  blocks until a sender closes it. `ch.iter()` returns at once; each `next()` on it receives one value and
+  waits for it, and gives `None` when the channel is closed and empty.
 
 ### 5a. Scoped parallel map (`pmap`)
 
