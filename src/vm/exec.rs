@@ -247,6 +247,8 @@ impl Vm {
             #[cfg(feature = "jit")]
             jit_collected: false,
             #[cfg(feature = "jit")]
+            jit_run: jit_poll::JitRun::default(),
+            #[cfg(feature = "jit")]
             jit_resume_ip: 0,
             #[cfg(feature = "jit")]
             jit_yield_frames: Vec::new(),
@@ -853,7 +855,7 @@ impl Vm {
         if !unhandled {
             return None;
         }
-        let detail = match payload.try_get(0) {
+        let detail = match payload.get(0) {
             Some(p) => self.display(p),
             None => self.display(v),
         };

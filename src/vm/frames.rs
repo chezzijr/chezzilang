@@ -1623,7 +1623,7 @@ impl Vm {
     /// set. (A watch that misses a flag ⇒ a cancel-wakeable demoted fiber is called a deadlock and its
     /// cleanup is truncated; a watch that misses a suppression ⇒ the veto never lifts and a genuine
     /// deadlock hangs silently.)
-    fn cancel_flags(&self) -> impl Iterator<Item = &Arc<AtomicBool>> {
+    pub(super) fn cancel_flags(&self) -> impl Iterator<Item = &Arc<AtomicBool>> {
         self.cancel.iter().chain(self.cancel_outer.iter())
     }
 

@@ -129,15 +129,30 @@ pub(super) extern "C" fn host_poll(
         col: col as u32,
         file: file as u32,
     };
+    #[cfg(test)]
+    if let Some(shared) = &vm.jit_shared {
+        shared.poll_calls.fetch_add(1, Ordering::Relaxed);
+    }
     vm.jit_back_edge(span, target as usize, ip as usize)
 }
 
-pub(super) extern "C" fn host_get_global(vm: *mut Vm, home: u64, slot: u64) -> u64 {
+/// Count a call of an access helper, for the tests that prove an access is a plain load or store.
+fn count_access(vm: &Vm) {
+    #[cfg(test)]
+    if let Some(shared) = &vm.jit_shared {
+        shared.access_calls.fetch_add(1, Ordering::Relaxed);
+    }
+    #[cfg(not(test))]
+    let _ = vm;
+}
+
+pub(super) extern "C" fn host_get_global(vm: *mut Vm, home: u64, slot: u64, out: u64) -> u64 {
     let vm = unsafe { &mut *vm };
+    count_access(vm);
     let span = vm.frames.last().map_or(Span::RUNTIME, |f| f.call_span);
     match vm.read_slot(GcRef(home as u32), slot as u32, span) {
         Ok(v) => {
-            vm.stack.push(v);
+            write_out(out, v);
             OK
         }
         Err(_) => BAIL_BASE,
@@ -147,6 +162,7 @@ pub(super) extern "C" fn host_get_global(vm: *mut Vm, home: u64, slot: u64) -> u
 /// `SetGlobalSlot` / `DefineGlobalSlot`: cannot fail.
 pub(super) extern "C" fn host_set_global(vm: *mut Vm, home: u64, slot: u64, word: u64) -> u64 {
     let vm = unsafe { &mut *vm };
+    count_access(vm);
     vm.set_global_slot(GcRef(home as u32), slot as u32, Value::from_bits(word));
     OK
 }
@@ -255,6 +271,41 @@ pub(super) extern "C" fn host_new_struct(
         }
         vm.jit_saved_args.truncate(mark);
         BAIL_BASE
+    }
+}
+
+/// `NewEnum`: its `argc` payload words are at `args`, in the caller's frame, and the value goes to `out`, so
+/// `vm.stack` is untouched. An allocation never collects. A wrong arity deopts, and the interpreter raises
+/// the fault.
+#[allow(clippy::too_many_arguments)]
+pub(super) extern "C" fn host_new_enum(
+    vm: *mut Vm,
+    name_ptr: u64,
+    name_len: u64,
+    variant_id: u64,
+    args: u64,
+    argc: u64,
+    origin: u64,
+    line: u64,
+    col: u64,
+    file: u64,
+    out: u64,
+) -> u64 {
+    let vm = unsafe { &mut *vm };
+    // SAFETY: the lowering stored `argc` `Value` words there; a `Value` is one word.
+    let args = unsafe { std::slice::from_raw_parts(args as *const Value, argc as usize) };
+    match vm.build_enum(
+        embedded_str(name_ptr, name_len),
+        variant_id as u32,
+        Fields::from_slice(args),
+        origin != 0,
+        span_of(line, col, file),
+    ) {
+        Ok(v) => {
+            write_out(out, v);
+            OK
+        }
+        Err(_) => BAIL_BASE,
     }
 }
 
@@ -686,6 +737,7 @@ pub(super) extern "C" fn host_is_cursor(vm: *mut Vm, word: u64, out: u64) -> u64
 /// one as a compiler-invariant break, so it must not be reached here).
 pub(super) extern "C" fn host_arr_len(vm: *mut Vm, word: u64, out: u64) -> u64 {
     let vm = unsafe { &*vm };
+    count_access(vm);
     match vm.list_len(Value::from_bits(word)) {
         Some(n) => {
             write_out(out, Value::int(n));
@@ -841,6 +893,7 @@ pub(super) extern "C" fn host_get_index(
     out: u64,
 ) -> u64 {
     let vm = unsafe { &mut *vm };
+    count_access(vm);
     if vm.stack.len() < 2 {
         return BAIL_BASE;
     }
@@ -923,6 +976,7 @@ pub(super) extern "C" fn host_contains(
 /// shape is admitted (see [`is_pure_index_write`]).
 pub(super) extern "C" fn host_set_index(vm: *mut Vm, line: u64, col: u64, file: u64) -> u64 {
     let vm = unsafe { &mut *vm };
+    count_access(vm);
     if vm.stack.len() < 3 {
         return BAIL_BASE;
     }
@@ -1009,6 +1063,7 @@ pub(super) extern "C" fn host_get_field(
     out: u64,
 ) -> u64 {
     let vm = unsafe { &mut *vm };
+    count_access(vm);
     let name = embedded_str(name_ptr, name_len);
     match vm.get_field_value(Value::from_bits(obj), name, ic as u32, Span::RUNTIME) {
         Ok(v) => {
@@ -1030,6 +1085,7 @@ pub(super) extern "C" fn host_set_field(
     name_len: u64,
 ) -> u64 {
     let vm = unsafe { &mut *vm };
+    count_access(vm);
     let name = embedded_str(name_ptr, name_len);
     match vm.set_field_value(
         Value::from_bits(obj),
@@ -1442,6 +1498,8 @@ impl Vm {
         }
         let at = self.stack.len();
         self.stack.extend_from_slice(args);
+        // An entry from the interpreter, like `try_run_jit`'s.
+        self.jit_run = self.jit_run_state();
         let status = run_compiled(
             self,
             t.pid,

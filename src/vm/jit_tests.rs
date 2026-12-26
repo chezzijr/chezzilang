@@ -2326,6 +2326,301 @@ fn a_big_body_needs_more_heat() {
     );
 }
 
+/// A loop step checks for a stop, a cancel, a collection and its budget in the compiled code. It calls
+/// the helper only when one is due: each 1024th step, each spent budget (4000 ops), and the first step after
+/// each entry, which finds the cancel flag. A spent budget leaves and enters again, so it costs two calls.
+#[test]
+fn a_quiet_loop_calls_the_poll_helper_once_per_sample() {
+    let src = "\
+fn f(n: int) -> int {
+    i := 0
+    while i < n { i += 1 }
+    return i
+}
+
+print(f(100000))
+";
+    let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
+    let mut vm = Vm::new(Arc::clone(&program));
+    vm.jit_shared = Some(Arc::new(SharedJit::new(program, 0)));
+    // Under GC stress each step asks the helper, by design.
+    vm.gc_stress = false;
+    vm.run().expect("runs");
+    assert_eq!(String::from_utf8(vm.out.clone()).unwrap(), "100000\n");
+    let shared = vm.jit_shared.as_ref().expect("the run compiled");
+    let calls = shared.poll_calls.load(Ordering::Relaxed);
+    assert!((90..=400).contains(&calls), "{calls} helper calls");
+}
+
+/// A cancel stops a compiled loop at its next step, as in the interpreter. In step 3 the task
+/// lets a sibling fault, inside a `defer`, which no cancel cuts. It goes on when the cancelled watcher's own
+/// `defer` says that the flag is set.
+#[test]
+fn a_cancel_is_seen_on_the_next_back_edge() {
+    let src = "\
+fn let_it_fault(go: Channel[int], cut: Channel[int]) {
+    defer {
+        go.send(1)
+        _ := cut.recv()
+    }
+}
+
+fn watch(ready: Channel[int], cut: Channel[int]) {
+    defer { cut.send(1) }
+    ready.send(1)
+    _ := Channel[int]().recv()
+}
+
+fn work(seen: List[int], go: Channel[int], cut: Channel[int]) {
+    i := 0
+    while i < 100000000 {
+        seen[0] = i
+        if i == 3 { let_it_fault(go, cut) }
+        i += 1
+    }
+}
+
+fn main() {
+    seen := [0]
+    go := Channel[int]()
+    ready := Channel[int]()
+    cut := Channel[int](1)
+    r := recover {
+        parallel {
+            spawn work(seen, go, cut)
+            spawn watch(ready, cut)
+            spawn {
+                _ := ready.recv()
+                _ := go.recv()
+                panic(\"boom\")
+            }
+        }
+    }
+    print(\"{r} {seen[0]}\")
+}
+
+main()
+";
+    assert!(compiles(src, "work"), "work is not compiled");
+    let (_, out) = both(src);
+    assert_eq!(String::from_utf8(out).unwrap(), "!boom 3\n");
+}
+
+/// How often `src` called a field, item, length or global helper, with its output checked against the
+/// interpreter.
+fn access_calls(src: &str) -> usize {
+    let (vm, _) = both(src);
+    let shared = vm.jit_shared.as_ref().expect("the run compiled");
+    shared.access_calls.load(Ordering::Relaxed)
+}
+
+/// A struct field (inside the object and in its own block), a list item and a module global are read,
+/// and the first two written, with no call. Module code itself may use a helper, so two loop lengths
+/// must give the same count.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn field_list_and_global_reads_call_no_helper() {
+    for body in [
+        "t += p.x + p.z",
+        "t += q.a + q.d",
+        "t += xs[i % 3]",
+        "t += g",
+        "p.x = i",
+        "q.d = i",
+        "xs[i % 3] = i",
+        "for x in xs { t += x }",
+        "t += pick(p, i)",
+        "t += either(s, i)",
+    ] {
+        let src = |n: usize| {
+            format!(
+                "\
+struct P {{
+    x: int
+    y: int
+    z: int
+
+    fn get(self, k: int) -> int {{
+        return self.y + k
+    }}
+}}
+
+struct Q {{
+    a: int
+    b: int
+    c: int
+    d: int
+
+    fn get(self, k: int) -> int {{
+        return self.c + k
+    }}
+}}
+
+protocol Get {{
+    fn get(self, k: int) -> int
+}}
+
+g := 7
+
+fn pick(p: P, k: int) -> int {{
+    return p.z + k
+}}
+
+fn either(s: Get, k: int) -> int {{
+    return s.get(k)
+}}
+
+fn f(n: int, p: P, q: Q, xs: List[int], s: Get) -> int {{
+    t := 0
+    i := 0
+    while i < n {{
+        {body}
+        i += 1
+    }}
+    return t + p.x + q.d + xs[0]
+}}
+
+fn main() {{
+    print(f({n}, P(1, 2, 3), Q(1, 2, 3, 4), [1, 2, 3], Q(5, 6, 7, 8)))
+}}
+
+main()
+"
+            )
+        };
+        assert_eq!(
+            access_calls(&src(100)),
+            access_calls(&src(1100)),
+            "{body} calls a helper in the loop"
+        );
+    }
+}
+
+/// A loop that builds an enum value and matches it stays in compiled code: no deopt, no interpreted op.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn an_enum_match_loop_runs_compiled() {
+    let src = "\
+enum Shape {
+    Circle(int)
+    Rect(int, int)
+    Dot
+}
+
+fn area(s: Shape) -> int {
+    return match s {
+        Shape.Circle(r): r * r
+        Shape.Rect(w, h): w * h
+        Shape.Dot: 1
+    }
+}
+
+fn f(n: int) -> int {
+    t := 0
+    i := 0
+    while i < n {
+        t += area(Shape.Circle(i)) + area(Shape.Rect(i, 2)) + area(Shape.Dot)
+        i += 1
+    }
+    return t
+}
+
+print(f(10000))
+";
+    let (vm, out) = both(src);
+    assert_eq!(String::from_utf8(out).unwrap(), "333383335000\n");
+    let (_, runs, bails, back_edges) = counters(&vm);
+    assert_eq!((bails, back_edges), (0, 0));
+    // One entry of `f` per budget slice. An exit at an arm would add one per step.
+    assert!(runs < 1000, "{runs} compiled entries");
+}
+
+/// Every access that the direct load does not take goes to the helper, or on to the interpreter, and
+/// gives the interpreter's value or fault.
+#[test]
+fn the_slow_accesses_match_the_interpreter() {
+    let prelude = "\
+import std.ffi
+
+struct A {
+    x: int
+}
+struct B {
+    y: int
+    x: int
+}
+struct C {
+    x: int
+    y: int
+}
+struct D {
+    a: int
+    b: int
+    c: int
+    x: int
+}
+struct E {
+    a: int
+    x: int
+}
+struct F {
+    x: int
+}
+struct W {
+    n: ffi.int8
+    m: int
+}
+
+";
+    let programs = [
+        "fn f(xs: List[int], i: int) -> int { return xs[i] }\nfor i in 0..4 { print(f([1, 2, 3], i - 3)) }",
+        "fn f(xs: List[int], i: int) -> int { return xs[i] }\nprint(f([1, 2], 1))\nprint(f([1, 2], 2))",
+        "fn f(xs: List[int], i: int) -> int { return xs[i] }\nprint(f([1, 2], -3))",
+        "fn f(xs: List[int], i: int) -> int { return xs[i] }\nys: List[int] = []\nprint(f(ys, 0))",
+        "fn f(xs: List[int], i: int) -> int { return xs[i] }\nprint(f([1, 2], 9223372036854775807))",
+        "fn f(xs: List[int], i: int) { xs[i] = 9 }\nxs := [1, 2, 3]\nf(xs, -1)\nf(xs, 0)\nprint(xs)\nf(xs, 3)",
+        "fn f(xs: List[int], i: int) { xs[i] = 9 }\nxs: List[int] = []\nf(xs, 0)",
+        "fn f(m: Map[int, int], i: int) -> int { return m[i] }\nprint(f({1: 5}, 1))\nprint(f({1: 5}, 2))",
+        "fn f(m: Map[int, int], i: int) { m[i] = i }\nm := {1: 5}\nf(m, 1)\nf(m, 2)\nprint(m)",
+        "fn f(s: str, i: int) -> str { return s[i] }\nprint(f(\"abc\", 1), f(\"abc\", -1))\nprint(f(\"abc\", 3))",
+        "fn f(b: bytes, i: int) -> int { return b[i] }\nprint(f(b\"abc\", 1), f(b\"abc\", -1))",
+        "fn f(t: (int, str)) -> int { return t.0 }\nprint(f((4, \"a\")))",
+        "fn f(d: D) -> int { d.b = d.b + 1\n return d.b + d.a }\nd := D(1, 2, 3, 4)\nprint(f(d), d)",
+        "fn f(w: W, n: int) { w.n = n }\nw := W(1, 2)\nf(w, 100)\nprint(w)\nf(w, 300)",
+        "fn f(w: W, n: int) -> int { w.m = n\n return w.m }\nprint(f(W(1, 2), 300))",
+        "fn grow(xs: List[int]) -> int {\n t := 0\n i := 0\n while i < 200 { xs.push(i)\n t += xs[i] + xs[i + 1]\n i += 1 }\n return t }\nprint(grow([1, 2]))",
+        "enum V {\n A(int, int, int, int)\n B(int, int, int)\n C\n }\nfn f(v: V) -> int {\n return match v {\n V.A(a, b, c, d): a * b + c * d\n V.B(a, b, c): a + b * c\n V.C: 0\n } }\nprint(f(V.A(1, 2, 3, 4)), f(V.B(1, 2, 3)), f(V.C))",
+        "fn f(n: int) -> int! { if n > 2 { return !\"big\" }\n return ?n }\nfn g(n: int) -> int! { return ?(f(n)? + 1) }\nprint(g(1), g(5))\nprint(g(9), g(2))",
+        "fn f() -> int { return late }\nprint(f())\nlate := 5",
+        "fn f() -> int { return late }\nlate := 5\nprint(f())",
+    ];
+    for body in programs {
+        let src = format!("{prelude}{body}\n");
+        assert_eq!(outcome(&src, true), outcome(&src, false), "{body}");
+    }
+    let five = "\
+fn a(v: A) -> int { return v.x }
+fn b(v: B) -> int { return v.x }
+fn c(v: C) -> int { return v.x }
+fn d(v: D) -> int { return v.x }
+fn e(v: E) -> int { return v.x }
+fn f(v: F) -> int { return v.x }
+print(a(A(1)) + b(B(2, 3)) + c(C(4, 5)) + d(D(6, 7, 8, 9)) + e(E(1, 2)) + f(F(3)))
+";
+    let src = format!("{prelude}{five}");
+    assert_eq!(outcome(&src, true), ("22\n".to_string(), None));
+}
+
+/// The output of a run and its fault, if any.
+fn outcome(src: &str, jit: bool) -> (String, Option<(String, Span)>) {
+    let program = Arc::new(crate::compiler::compile_source(src).expect(src));
+    let mut vm = Vm::new(Arc::clone(&program));
+    vm.jit_shared = Some(Arc::new(SharedJit::new(program, 0)));
+    vm.jit_enabled = jit;
+    let fault = vm.run().err().map(|e| (e.message, e.span));
+    (String::from_utf8(vm.out.clone()).unwrap(), fault)
+}
+
 /// A cancel that reaches compiled code can park the owner until a cancelled child's `defer` ends.
 /// The dispatch loop must stop there: one more op would run on the unwound stack.
 #[test]
@@ -3165,4 +3460,29 @@ print(op(b\"abc\", 300))
     let (interpreted, _) = run_err(src, false);
     assert!(interpreted.is_some(), "a byte over 255 must fault");
     assert_eq!(run_err(src, true).0, interpreted);
+}
+
+/// A list callback enters compiled code with no `try_run_jit`. It must set the state that compiled code
+/// reads (`Vm::jit_run`): the last entry's can name the cancel flag of a scope that is gone.
+#[test]
+fn a_callback_does_not_use_the_state_of_the_last_entry() {
+    let src = "fn item_0(xs: List[int]) -> int { return xs[0] }\nprint(item_0([7]))\n";
+    let mut vm = run_vm(src, true);
+    let proto = vm.program.protos.iter().position(|p| p.name == "item_0");
+    let proto = proto.expect("the callback");
+    let home = GcRef(0);
+    let f = Value::obj(vm.heap.alloc(Obj::Func { proto, home }));
+    let xs = Obj::List(RVec::from_slice(&[Value::int(7)]));
+    let xs = Value::obj(vm.heap.alloc(xs));
+    let mut jit = Jit::new(Arc::clone(vm.jit_shared.as_ref().expect("a run")));
+    jit.entry(proto).expect("it compiles");
+    vm.jit = Some(jit);
+    let target = vm.callback_target(f, 1).expect("compiled");
+    // No flag and no heap: what compiled code must not meet.
+    vm.jit_run = Default::default();
+    let ret = RetAction::Hof(HofKind::Map);
+    match vm.run_callback(&target, &[xs], ret, Span::default()) {
+        Ok(CallbackRun::Done(v)) => assert!(v == Value::int(7)),
+        Ok(CallbackRun::Pushed | CallbackRun::NotRun) | Err(_) => panic!("it runs compiled"),
+    }
 }

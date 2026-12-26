@@ -1,0 +1,15 @@
+# A module of enum_payload_sizes_test.chz: `Color` here and in enum_payload_sizes_b_lib.chz.
+
+enum Color {
+    Red(int)
+    Mixed(int, int, int, int)
+    Plain
+}
+
+fn red(n: int) -> Color {
+    return Color.Red(n)
+}
+
+fn mixed(n: int) -> Color {
+    return Color.Mixed(n, n + 1, n + 2, n + 3)
+}

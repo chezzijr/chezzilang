@@ -1,6 +1,6 @@
 # The JIT ABI (revision 3)
 
-**Status: frozen 2026-12-05 (DEC-301); revision 2 adds the `CallProto` opcode (2026-12-09); revision 3 puts most floats in the value word (2026-12-25).**
+**Status: frozen 2026-12-05 (DEC-301); revision 2 adds the `CallProto` opcode (2026-12-09); revision 3 puts most floats in the value word (2026-12-25), fixes the layout of `Obj` and `Fields` and keeps a small enum payload in the object (2026-12-26).**
 This document is the contract between the bytecode compiler, the interpreter, and any JIT.
 Revision 1 froze four surfaces:
 
@@ -9,16 +9,16 @@ Revision 1 froze four surfaces:
 3. the calling convention (`Proto`, frames, slot allocation, witnesses, defaults, variadics);
 4. the GC safepoint and root contract.
 
-It is an **ABI** freeze, not a language freeze. Language surface may still grow while it compiles to
-the same opcode set. The one hard rule is: **a new opcode ships with its JIT arm and a parity cell in
-the same change** (§10). The JIT is the CLI's default engine since 2026-12-08: the parity gate is green
-(`tests/chz` and the CPython differential corpus, default worker count and `CHEZZI_THREADS=2`, DEC-301).
-`CHEZZI_JIT=0` runs the interpreter on the default build, `--no-default-features` builds it alone. The
-interpreter stays the reference; the CPython differential stays the semantic oracle.
+It is an **ABI** freeze, not a language freeze. Language surface may still grow while it compiles to the same opcode
+set. The one hard rule is: **a new opcode ships with its JIT arm and a parity cell in the same change** (§10). The JIT
+is the CLI's default engine since 2026-12-08: the parity gate is green (`tests/chz` and the CPython differential
+corpus, default worker count and `CHEZZI_THREADS=2`, DEC-301). `CHEZZI_JIT=0` runs the interpreter on the default
+build, `--no-default-features` builds it alone. The interpreter stays the reference; the CPython differential stays
+the semantic oracle.
 
-The ABI is **bytecode-level**. A JIT's machine calling convention, register allocation, stack maps
-and generated-code layout are its own. What it may not change is any fact here: a compiled function
-reads and writes the same operand stack, frames, `Value`, `Obj` and safepoints as `Vm::step`.
+The ABI is **bytecode-level**. A JIT's machine calling convention, register allocation, stack maps and generated-code
+layout are its own. What it may not change is any fact here: a compiled function reads and writes the same operand
+stack, frames, `Value`, `Obj` and safepoints as `Vm::step`.
 
 ## 1. The execution model
 
@@ -191,7 +191,7 @@ through Rust; a wait there parks the fiber. A compiled direct call is a host fra
 | `GetField{name,ic}` | `[obj] → [field]` | struct field, tuple `.N`, or a native-handle read |
 | `GetIndex` | `[obj, index] → [value]` | the index is a `Value`: a list/str arm requires an int, a map accepts str/bool keys |
 | `SliceRange` | `[obj, range] → [slice]` | a `Range` slice; may re-enter a `slice` hook |
-| `SetField{name,ic}` | `[obj, value] → []` | field write through `Heap::write` |
+| `SetField{name,ic}` | `[obj, value] → []` | field write through `Heap::write`, or a direct store (§10) |
 | `SetIndex` | `[obj, index, value] → []` | element write |
 | `Dup` / `Dup2` | `[a] → [a, a]` / `[a, b] → [a, b, a, b]` | compound assignment |
 
@@ -388,7 +388,7 @@ boxed (`Box<ModuleData>`, `Box<GeneratorCore>`).
 | `Map(MapData)` | insertion-ordered map | keys and values | content |
 | `Set(SetData)` | insertion-ordered set | elements | content |
 | `Struct { tid, fields }` | positional fields | field values | content |
-| `Enum { variant_id, payload }` | variant payload | payload values | content |
+| `Enum { variant_id, payload }` | variant payload, a `Fields` | payload values | content |
 | `Cell(RCell<Value>)` | a boxed local | inner value | slot |
 | `Func { proto, home }` | a named fn + home | `home` | slot |
 | `Closure { proto, captured, home }` | a closure | `captured` + `home` | slot |
@@ -405,18 +405,21 @@ boxed (`Box<ModuleData>`, `Box<GeneratorCore>`).
 | `Socket`, `Listener`, `Writer`, `Reader` | I/O handles | none (leaf) | core |
 | `Generator(Box<GeneratorCore>)` | a suspended body | `home`, `closure`, pending start args, parked frames/stack | slot |
 
-"Content" means structural equality (`Vm::values_equal_guarded`); "core" means two slots wrapping the
-same outside-heap core are the same value (`Identity::Core(CoreKey)`); "slot" means equal only to
-its own heap slot (`Identity::Slot`). The classification is exhaustive with no `_` arm: a new variant
-must choose one before the crate builds.
+"Content" means structural equality (`Vm::values_equal_guarded`); "core" means two slots wrapping the same
+outside-heap core are the same value (`Identity::Core(CoreKey)`); "slot" means equal only to its own heap slot
+(`Identity::Slot`). The classification is exhaustive with no `_` arm: a new variant must choose one before the crate
+builds.
 
-`Obj::Struct.fields` is a `Fields`: at most 3 fields inline (three `RCell<Value>`, 24 B, inside the
-`Obj` slot), more in a fixed-length `RVec<Value>` spill. Fields are fixed at construction and never
-grow; a write is one atomic slot store. `tid` is the dense struct type id (`TID_NONE` for an
-unregistered type). `Obj::Enum.variant_id` is the dense variant id (`VID_NONE` for an unregistered
-variant). Both are pure-int dispatch keys — the JIT's field and variant guards read them.
-`Obj::Closure.captured` is positional: `captured[slot]` is what `GetCaptured(slot)` reads;
-`capture_names` on the proto is cold-path metadata only.
+`Obj::Struct.fields` is a `Fields`: at most 3 fields inline (three `RCell<Value>`, 24 B, inside the `Obj` slot), more
+in a fixed-length `RVec<Value>` spill. Fields are fixed at construction and never grow; a write is one atomic slot
+store. An enum's `payload` is a `Fields` too. `tid` is the dense struct type id (`TID_NONE` for an unregistered type).
+`Obj::Enum.variant_id` is the dense variant id (`VID_NONE` for an unregistered variant). Both are pure-int dispatch
+keys — the JIT's field and variant guards read them. `Obj::Closure.captured` is positional: `captured[slot]` is what
+`GetCaptured(slot)` reads; `capture_names` on the proto is cold-path metadata only.
+
+**Fixed layout.** `Obj` and `Fields` are `#[repr(u8)]`: a tag byte first, then each variant's data at fixed offsets.
+`ObjLayout::probe` (`src/vm/jit_layout.rs`) measures the tags and offsets from real values, once per run. A swept slot
+has its own tag, so a tag test rejects it.
 
 ## 7. What crosses a task boundary
 
@@ -444,17 +447,18 @@ A Chezzi task shares the parent's values by handle, the Go rule. Nothing a task 
 
 The run has one heap, shared by every task. Collection is stop-the-world:
 
-1. A task calls `Vm::gc_collect` when `heap.should_collect()` is true (object count, allocated bytes,
-   or retired `RVec` bytes crossed the run-wide threshold).
-2. `GcCoord` requests a stop. Every **attached** thread parks at its next safepoint (`gc_poll` hands
-   in its roots); a **detached** thread is not waited for and must not touch the heap.
-3. The requester sweeps the union of every attached context's roots, the roots every detached
-   thread published when it detached (`gc_door.rs`), and the `RootRegistry`'s parked fibers.
+1. A task calls `Vm::gc_collect` when `heap.should_collect()` is true (object count, allocated bytes, or retired
+   `RVec` bytes crossed the run-wide threshold).
+2. `GcCoord` requests a stop. Every **attached** thread parks at its next safepoint (`gc_poll` hands in its roots); a
+   **detached** thread is not waited for and must not touch the heap.
+3. The requester sweeps the union of every attached context's roots, the roots every detached thread published when it
+   detached (`gc_door.rs`), and the `RootRegistry`'s parked fibers.
 4. The world restarts; a thread with a stale stop flag finds the stop ended.
 
-`Heap::alloc` **never collects**. It charges the allocation and returns a slot; the next safepoint
-decides whether a collection is due. `Heap::write` is the one write door for a reachable object and
-settles its byte charge at the next safepoint.
+`Heap::alloc` **never collects**. It charges the allocation and returns a slot; the next safepoint decides whether a
+collection is due. `Heap::write` is the one write door for a reachable object and settles its byte charge at the next
+safepoint. Only compiled code that replaces the word in an existing field or list slot skips it (§10): the object
+cannot grow, and there is no write barrier.
 
 ### 8.2 The roots
 
@@ -479,54 +483,48 @@ as the box.
 A compiled function **must** keep every live `Value` where the root walker can see it. A `Value` in a
 machine register, a vector outside the frame, or a Rust local is invisible to the collector.
 
-1. **Spill before a safepoint.** Before any poll, and before any call that can run user code or
-   collect, every live value must be in the operand stack or a frame slot (`stack[0..]`, `base+i`,
-   `frame.home`, `frame.closure`, a defer record). A compiled function's locals use the frame's
-   `base+i` slots, exactly as `GetLocal`/`SetLocal` define them.
-2. **Poll at bounded intervals.** The interpreter polls once per dispatched instruction. A compiled
-   function must poll at every loop back-edge and at every call and return; a straight-line basic
-   block may run to its end without one.
-3. **Check collection at the same safepoints.** At each poll, do the interpreter's
-   `gc_stress || should_collect()` check (or call the shared combined helper). Collection remains
-   invisible to a correct program; the poll interval only bounds stop latency and `--max-heap`
-   overshoot.
-4. **Allocate only through `Heap::alloc`**, which never collects. Any allocation site is safe; the
-   next safepoint collects if due.
-5. **Do not hold a heap borrow across a safepoint.** Never hold `&mut Obj` across a call, a poll, a
-   user callback or a GC door; mutate through `Heap::write`'s `&self` methods. A borrow of a
-   container's elements is valid only until the next safepoint.
+1. **Spill before a safepoint.** Before any poll, and before any call that can run user code or collect, every live
+   value must be in the operand stack or a frame slot (`stack[0..]`, `base+i`, `frame.home`, `frame.closure`, a defer
+   record). A compiled function's locals use the frame's `base+i` slots, exactly as `GetLocal`/`SetLocal` define them.
+2. **Poll at bounded intervals.** The interpreter polls once per dispatched instruction. A compiled function must poll
+   at every loop back-edge and at every call and return; a straight-line basic block may run to its end without one. A
+   back-edge tests the cancel and stop flags, the GC counter and the budget inline, and calls `Vm::jit_back_edge` for
+   the whole check when one is due, on every 1024th step and on an entry's first step (`src/vm/jit_poll.rs`).
+3. **Check collection at the same safepoints.** At each poll, do the interpreter's `gc_stress || should_collect()`
+   check (or call the shared combined helper). Collection remains invisible to a correct program; the poll interval
+   only bounds stop latency and `--max-heap` overshoot.
+4. **Allocate only through `Heap::alloc`**, which never collects. Any allocation site is safe; the next safepoint
+   collects if due.
+5. **Do not hold a heap borrow across a safepoint.** Never hold `&mut Obj` across a call, a poll, a user callback or a
+   GC door; mutate through `Heap::write`'s `&self` methods, or replace one existing slot with a direct store (§8.1). A
+   borrow of a container's elements is valid only until the next safepoint.
 6. **Go through the GC door for a wait.** A blocking native publishes its roots and pins, detaches
-   (`Vm::gc_blocking`), runs without the heap, and reattaches; it must not block while attached. A
-   re-entry from the door reattaches for that span.
-7. **Under `CHEZZI_GC_STRESS=1`, collect at every compiled safepoint** — the mode that exposes a missing root; a proto whose roots are wrong must fail it.
-8. **Under a live `--max-heap` cap, the over-cap check runs after a collection.** A back-edge poll is
-   what bounds the overshoot; a long compiled loop without one delays the abort.
+   (`Vm::gc_blocking`), runs without the heap, and reattaches; it must not block while attached. A re-entry from the
+   door reattaches for that span.
+7. **Under `CHEZZI_GC_STRESS=1`, collect at every compiled safepoint** — the mode that exposes a missing root; a proto
+   whose roots are wrong must fail it.
+8. **Under a live `--max-heap` cap, the over-cap check runs after a collection.** A back-edge poll is what bounds the
+   overshoot; a long compiled loop without one delays the abort.
 
-A runtime helper called from compiled code is an ordinary `Vm` entry: it polls as the interpreter
-does, and the compiled frame below it must already satisfy 1 and 5.
+A runtime helper called from compiled code is an ordinary `Vm` entry: it polls as the interpreter does, and the
+compiled frame below it must already satisfy 1 and 5.
 
 ## 9. Faults, parks and unwinding
 
-A fault is a `RuntimeError` (a message and a `Span`). The VM's fault funnel (1) runs the current
-frame's `defer`s LIFO (a defer fault replaces the original); (2) catches at the nearest `recover`
-handler whose `frame_len` is still live — truncate the operand stack to the handler's `stack_len`,
-push `Err(message)`, jump to the catch target; (3) otherwise pops frames (running their defers)
-until a frame with a handler, or the top level.
+A fault is a `RuntimeError` (a message and a `Span`). The VM's fault funnel (1) runs the current frame's `defer`s LIFO (a defer fault replaces the original); (2) catches at the nearest `recover` handler whose `frame_len` is still live — truncate the operand stack to the handler's `stack_len`, push `Err(message)`, jump to the catch target; (3) otherwise pops frames (running their defers) until a frame with a handler, or the top level.
 
-`?` (`Op::Try`) on `Err`/`None` pushes the carrier back and performs a return-like escape; a
-same-frame `recover` catches it as the recover's result.
+`?` (`Op::Try`) on `Err`/`None` pushes the carrier back and performs a return-like escape; a same-frame `recover` catches it as the recover's result.
 
-A **park** is not a fault. The op leaves the frame and stack intact, sets its park marker (the
-scheduler's suspend flag for that wait kind), rewinds `ip`, and returns; on resume the op re-runs, so
-every park site must be idempotent up to its commit point. Compiled code never parks holding state.
+A **park** is not a fault. The op leaves the frame and stack intact, sets its park marker (the scheduler's suspend flag for that wait kind), rewinds `ip`, and returns; on resume the op re-runs, so every park site must be idempotent up to its commit point. Compiled code never parks holding state.
 
-The call-depth guard (`MAX_CALL_DEPTH`) runs at every counted frame entry, and a JIT that inlines a
-call must still charge it at the same point, so the infinite-recursion fault is identical.
+The call-depth guard (`MAX_CALL_DEPTH`) runs at every counted frame entry, and a JIT that inlines a call must still charge it at the same point, so the infinite-recursion fault is identical.
 
 ## 10. The parity gate and growth
 
-**Implementation status (Tasks 4–6 2026-12-06; direct slot access, second-gate Tasks 1–3a; wave 1b list methods, list `for` and string interpolation 2026-12-07; CLI default 2026-12-08; wave 2 maps, method calls and the call cache 2026-12-08; `CALL_YIELD` call-chain resume and `CallProto` 2026-12-09; pure method-body inlining 2026-12-09).** The optional `jit` feature (off by default in the `chezzi-vm` library; the `chezzi` CLI's default feature turns it on) lowers: mutable locals, constants (`ConstInt` and, interned through the interpreter's own table, `ConstStr`), `ConstFloat`, `Add`/`Sub`/`Mul`/`Div` and `Neg` (two inline ints or two inline floats, `src/vm/jit_float.rs`; a float result that does not fit is boxed by `host_make_float`, which never collects), `Mod` (ints), `Not`, `BitAnd`/`BitOr`/`BitXor`/`Shr`, ordered compares, `Eq`/`NotEq` (two inline ints or two inline floats natively; any other pair through the interpreter's compare, unless an `eq` hook could run), `AsBool`/`AsInt`, `Dup`/`Dup2`, forward/backward jumps and the two keep jumps of `and`/`or`, `JumpIfProvided` (a direct call may leave out trailing defaults: `Proto::accepts`), `GetGlobalSlot` and the two global writes, `GetCaptured`, `NewStruct`/`NewList`/`NewMap`/`GetField`/`SetField`/`SetIndex`, the list `for` sequence (`IterableToCursor`, `IsChannel`/`HasNextHook`/`IsGenerator`/`IsCursor`, `ListClone`, `ArrLen`, `GetIndex`), string interpolation (`ToStr`, `BuildStr`), any `CallMethod`/`CallHook` site (user methods, protocol-dispatched methods and a narrow builtin seam), `Call`, `CallProto` (a bare module `fn` the checker resolved statically: the proto id rides in the op, so there is no callee value to load and no per-site cache to validate; the home module comes from a dense `pid → home` table, and an ineligible callee bails to the interpreter), `CallPrint`/`Pop`, `Return`; any other op is run by the interpreter and the frame goes back into compiled code (§4.6, 2026-12-25).
-A local read or write is a native load or store through `&mut stack[base]`, re-derived after any push that can grow the buffer; a straight-line span keeps its operands in SSA until its safepoint or deopt (still the one operand stack the GC walks, §8.3). Arguments, locals and returns carry any `Value` word (the prologue has no int gate; arithmetic deopts on a boxed number and on an int with a float). A struct op lowers as a helper that takes its operands as words (a field write never round-trips through `vm.stack`) and calls the interpreter's one implementation (`get_field_value`/`set_field_value`/`new_struct`); the struct inline cache is that implementation's, and a helper failure (a bad field write, a constructor fault) deopts so the interpreter raises the identical fault at its own span. A map lowers the same way: `NewMap`/`SetIndex`/map `GetIndex` are helper arms over `Vm::new_map`, `Vm::set_index` and `Vm::get_index`, with every operand synced to `vm.stack` first (a map write allocates and a read may probe, so the operands are GC roots; a deopted literal allocates a fresh map again, which is harmless); a struct/enum receiver or key — whose `hash`/`eq`/index hook is user code — deopts **before** the hook runs, and a fault restores the entry stack so the interpreter raises the identical error. `Contains` lowers like an index read: a flat needle in a list, str, map or set runs `Vm::op_contains`, and any other pair deopts before a hook runs. `CallMethod`/`CallHook` is general: the helper resolves the receiver through the one method table (`Vm::method_entry`, the arm `do_method_call` falls back to) and runs a user body through `run_compiled` unless it needs its own `CallFrame` (§4.6). A body that prints or changes data runs there too (2026-12-25): a deopt keeps its frame, so no output or write replays. Builtins keep the narrow `jit_native_method` seam (`List.push`/`List.len`, `Str.len`/`Str.join`, and `len`, `contains`, `insert`, `remove` of `Map` and `Set` and `Map.get` with a flat key, 2026-12-26; any other native deopts). A `next` call lowers to a plain deopt so a struct iterator or cursor keeps the interpreter's frame. A plain `CallMethod` (never a `CallHook`) whose method-table implementors are at most four distinct protos is inlined instead when every body is pure and straight-line: at most eight ops through its first `Return`, `n_slots == arity` (the receiver and arguments are the slot file), ops only inline-range `ConstInt`, `GetLocal(slot < arity)`, `GetField`, the stack binops and `Eq`/`NotEq`, depth-simulated to leave exactly one value. A site inlines only when every fixed, struct and enum row resolves the method to `Miss` or one of those protos: a native, intrinsic or field row (say `len` on `str` beside a user `Box.len`) keeps the whole site on the generic helper path rather than lowering a shape it cannot inline. The lowering calls `host_method_dispatch`, which resolves the receiver as `host_method` does (site cache, else `Vm::method_entry`), requires the exact arity and a non-generator, charges the one-runner budget (`CALL_YIELD` parked at the call ip) and polls the GC, then writes the matched pid and the receiver's stack index to a 16-byte out slot. Each implementor arm derives the body's slot base from that index, lowers the body ops with the caller's slot base swapped in, and feeds one result to a join block that truncates the consumed receiver and arguments. Any guard inside a body truncates the operand stack back to `[recv, args…]` (`host_truncate`) and deopts to the **call** op; a pid outside the static set, or a dispatch bail, deopts there too, so the interpreter re-runs the call with its entry stack unchanged. No `jit_nest` or `call_depth` bump: no callee frame exists, and an inlined body contains no call. The dispatch helper still runs the run-wide halt and call-depth guard, refusing (a deopt, so the interpreter raises the same fault at the same span) once `call_depth` reaches `MAX_CALL_DEPTH`; it restores the depth the probe bumped so an inlined call leaves the counter unchanged. Every other site keeps the `host_method` path. `heap.try_get` validates a cached callee handle without assuming it is reachable. The list `for` ops are helper arms over the interpreter's value-taking cores (`list_index`, `list_clone`, `list_len`, the kind tests); any iterand that is not a list deopts at `IterableToCursor`, and the lazy protocol that a non-list iterand would take (`CallMethod next`, `ChanRecvOrClosed`, `EnsureEnum`, `MatchArm`, `MatchNoArm`) is run by the interpreter, one op at a time — with a struct iterator, cursor or channel the frame goes back into compiled code at the next resume point (§4.6), so the loop body still runs compiled. The string helpers admit only a hook-free scalar render (`Vm::render_scalar`: int, float, bool, `None`, `str`, the same inline answer `str_walk` gives); `ToStr`/`BuildStr` deopt *before* rendering a value whose `str` hook would run user code, so a side-effecting hook never runs twice. `CHEZZI_JIT=0` runs the interpreter on the default build. `jit::tests` proves `fib`, every lowered op family (including a list push/len loop, a list `for`, interpolation, an int-key map loop, protocol-dispatched method calls and an alternating-callee call site), the mutable-local loop, `map`/`map_str`/`poly_method`/`loop`/`list`/`primes`/`str`/`struct` compiling, a struct loop with zero deopts, a map miss and a struct-method fault that deopt to the same fault, a printing method that prints once across a deopt, a rejected field write that deopts to the same fault, a mutated parameter and a print across a deopt, non-int (float/str/`None`/boxed-int) arguments, and the defer trampoline; `cargo test -p chezzi-vm` compiles the gate out, while the CLI's default `cargo test` runs it. **One module per run:** the Cranelift module and the authoritative eligibility/entry table live in a `SharedJit` that the root `Vm` makes and every worker clones (`Vm::spawn_worker`); compiled code takes `*mut Vm`, so one module serves every `Vm`, the table is written only under the shared mutex (the cold path), and each `Vm` caches entries in a plain `Vec`, so `entry` on the per-call path never locks. A spawn-heavy program therefore compiles and scans each proto once per run: 200k daemons at `CHEZZI_THREADS=1` (`chezzi test --max-heap=8000000`) run within ~1% of `CHEZZI_JIT=0` in release (old `ab02c8e7` JIT on 2.524±0.046 s, new JIT on 2.268±0.029 s, off 2.252±0.031 s; debug 5.71±0.22 s against 5.62±0.16 s), where the per-task module was 20% over in debug and 12% in release.
+**Implementation status (Tasks 4–6 2026-12-06; direct slot access, second-gate Tasks 1–3a; wave 1b list methods, list `for` and string interpolation 2026-12-07; CLI default 2026-12-08; wave 2 maps, method calls and the call cache 2026-12-08; `CALL_YIELD` call-chain resume and `CallProto` 2026-12-09; pure method-body inlining 2026-12-09).** The optional `jit` feature (off by default in the `chezzi-vm` library; the `chezzi` CLI's default feature turns it on) lowers: mutable locals, constants (`ConstInt` and, interned through the interpreter's own table, `ConstStr`), `ConstFloat`, `Add`/`Sub`/`Mul`/`Div` and `Neg` (two inline ints or two inline floats, `src/vm/jit_float.rs`; a float result that does not fit is boxed by `host_make_float`, which never collects), `Mod` (ints), `Not`, `BitAnd`/`BitOr`/`BitXor`/`Shr`, ordered compares, `Eq`/`NotEq` (two inline ints or two inline floats natively; any other pair through the interpreter's compare, unless an `eq` hook could run), `AsBool`/`AsInt`, `Dup`/`Dup2`, forward/backward jumps and the two keep jumps of `and`/`or`, `JumpIfProvided` (a direct call may leave out trailing defaults: `Proto::accepts`), `GetGlobalSlot` and the two global writes, `GetCaptured`, `NewStruct`/`NewEnum`/`NewList`/`NewMap`/`GetField`/`SetField`/`SetIndex`, `match` (`EnsureEnum`, `MatchArm`), the list `for` sequence (`IterableToCursor`, `IsChannel`/`HasNextHook`/`IsGenerator`/`IsCursor`, `ListClone`, `ArrLen`, `GetIndex`), string interpolation (`ToStr`, `BuildStr`), any `CallMethod`/`CallHook` site (user methods, protocol-dispatched methods and a narrow builtin seam), `Call`, `CallProto` (a bare module `fn` the checker resolved statically: the proto id rides in the op, so there is no callee value to load and no per-site cache to validate; the home module comes from a dense `pid → home` table, and an ineligible callee bails to the interpreter), `CallPrint`/`Pop`, `Return`; any other op is run by the interpreter and the frame goes back into compiled code (§4.6, 2026-12-25).
+A local read or write is a native load or store through `&mut stack[base]`, re-derived after any push that can grow the buffer; a straight-line span keeps its operands in SSA until its safepoint or deopt (still the one operand stack the GC walks, §8.3). Arguments, locals and returns carry any `Value` word (the prologue has no int gate; arithmetic deopts on a boxed number and on an int with a float). `NewStruct`, and a field access that the direct path below does not take, is a helper that takes its operands as words (a field write never round-trips through `vm.stack`) and calls the interpreter's one implementation (`get_field_value`/`set_field_value`/`new_struct`); the struct inline cache is that implementation's, and a helper failure (a bad field write, a constructor fault) deopts so the interpreter raises the identical fault at its own span. A map lowers the same way: `NewMap`/`SetIndex`/map `GetIndex` are helper arms over `Vm::new_map`, `Vm::set_index` and `Vm::get_index`, with every operand synced to `vm.stack` first (a map write allocates and a read may probe, so the operands are GC roots; a deopted literal allocates a fresh map again, which is harmless); a struct/enum receiver or key — whose `hash`/`eq`/index hook is user code — deopts **before** the hook runs, and a fault restores the entry stack so the interpreter raises the identical error. `Contains` lowers like an index read: a flat needle in a list, str, map or set runs `Vm::op_contains`, and any other pair deopts before a hook runs. `CallMethod`/`CallHook` is general: the helper resolves the receiver through the one method table (`Vm::method_entry`, the arm `do_method_call` falls back to) and runs a user body through `run_compiled` unless it needs its own `CallFrame` (§4.6). A body that prints or changes data runs there too (2026-12-25): a deopt keeps its frame, so no output or write replays. Builtins keep the narrow `jit_native_method` seam (`List.push`/`List.len`, `Str.len`/`Str.join`, and `len`, `contains`, `insert`, `remove` of `Map` and `Set` and `Map.get` with a flat key, 2026-12-26; any other native deopts). A `next` call lowers to a plain deopt so a struct iterator or cursor keeps the interpreter's frame. A plain `CallMethod` (never a `CallHook`) whose method-table implementors are at most four distinct protos is inlined instead when every body is pure and straight-line: at most eight ops through its first `Return`, `n_slots == arity` (the receiver and arguments are the slot file), ops only inline-range `ConstInt`, `GetLocal(slot < arity)`, `GetField`, the stack binops and `Eq`/`NotEq`, depth-simulated to leave exactly one value. A site inlines only when every fixed, struct and enum row resolves the method to `Miss` or one of those protos: a native, intrinsic or field row (say `len` on `str` beside a user `Box.len`) keeps the whole site on the generic helper path rather than lowering a shape it cannot inline. The lowering calls `host_method_dispatch`, which resolves the receiver as `host_method` does (site cache, else `Vm::method_entry`), requires the exact arity and a non-generator, charges the one-runner budget (`CALL_YIELD` parked at the call ip) and polls the GC, then writes the matched pid and the receiver's stack index to a 16-byte out slot. Each implementor arm derives the body's slot base from that index, lowers the body ops with the caller's slot base swapped in, and feeds one result to a join block that truncates the consumed receiver and arguments. Any guard inside a body truncates the operand stack back to `[recv, args…]` (`host_truncate`) and deopts to the **call** op; a pid outside the static set, or a dispatch bail, deopts there too, so the interpreter re-runs the call with its entry stack unchanged. No `jit_nest` or `call_depth` bump: no callee frame exists, and an inlined body contains no call. The dispatch helper still runs the run-wide halt and call-depth guard, refusing (a deopt, so the interpreter raises the same fault at the same span) once `call_depth` reaches `MAX_CALL_DEPTH`; it restores the depth the probe bumped so an inlined call leaves the counter unchanged. Every other site keeps the `host_method` path. `heap.try_get` validates a cached callee handle without assuming it is reachable. The list `for` ops are helper arms over the interpreter's value-taking cores (`list_index`, `list_clone`, `list_len`, the kind tests); any iterand that is not a list deopts at `IterableToCursor`, and the lazy protocol that a non-list iterand would take (`CallMethod next`, `ChanRecvOrClosed`, `MatchNoArm`) is run by the interpreter, one op at a time — with a struct iterator, cursor or channel the frame goes back into compiled code at the next resume point (§4.6), so the loop body still runs compiled. The string helpers admit only a hook-free scalar render (`Vm::render_scalar`: int, float, bool, `None`, `str`, the same inline answer `str_walk` gives); `ToStr`/`BuildStr` deopt *before* rendering a value whose `str` hook would run user code, so a side-effecting hook never runs twice. `CHEZZI_JIT=0` runs the interpreter on the default build. `jit::tests` proves `fib`, every lowered op family (including a list push/len loop, a list `for`, interpolation, an int-key map loop, protocol-dispatched method calls and an alternating-callee call site), the mutable-local loop, `map`/`map_str`/`poly_method`/`loop`/`list`/`primes`/`str`/`struct` compiling, a struct loop with zero deopts, a map miss and a struct-method fault that deopt to the same fault, a printing method that prints once across a deopt, a rejected field write that deopts to the same fault, a mutated parameter and a print across a deopt, non-int (float/str/`None`/boxed-int) arguments, and the defer trampoline; `cargo test -p chezzi-vm` compiles the gate out, while the CLI's default `cargo test` runs it. **One module per run:** the Cranelift module and the authoritative eligibility/entry table live in a `SharedJit` that the root `Vm` makes and every worker clones (`Vm::spawn_worker`); compiled code takes `*mut Vm`, so one module serves every `Vm`, the table is written only under the shared mutex (the cold path), and each `Vm` caches entries in a plain `Vec`, so `entry` on the per-call path never locks. A spawn-heavy program therefore compiles and scans each proto once per run: 200k daemons at `CHEZZI_THREADS=1` (`chezzi test --max-heap=8000000`) run within ~1% of `CHEZZI_JIT=0` in release (old `ab02c8e7` JIT on 2.524±0.046 s, new JIT on 2.268±0.029 s, off 2.252±0.031 s; debug 5.71±0.22 s against 5.62±0.16 s), where the per-task module was 20% over in debug and 12% in release.
+
+**Direct access (2026-12-26, x86-64 only; `src/vm/jit_access.rs`).** `GetField`/`SetField`, `GetIndex`/`SetIndex` on a list, `ArrLen` and `GetGlobalSlot` are plain loads and stores behind a test of the object's tag, then of the struct's type id (at most 4 types that declare the field name) or the list's bounds. A failed test calls the helper, the one implementation of every slow case and fault. A list's block pointer is loaded again at each access, so none is kept over a safepoint. `MatchArm` compares the variant id with each id that `arm_matches` accepts, the interpreter's own test, and copies the payload into the arm's slots; a wrong bind count and a value that is no enum deopt. On another target the helpers stay and the interpreter runs `match`: Cranelift has no Release store.
 
 A **deopt** is not a restart. A failing lowering leaves the operand stack at that op's entry and
 returns `BAIL_BASE | ip`; the interpreter runs that instruction with the slots the compiled code
@@ -539,10 +537,10 @@ the host Rust stack, so at `JIT_MAX_NEST` (256) the chain moves to
 interpreter frames (`CALL_YIELD`) and the pending call goes on compiled at nest 0; heap frames carry deep
 recursion. A **list callback** (`map`, `filter`, `fold` and the other loops of `hof_step`) that has a compiled body is called the same way, from the interpreter's loop at nest 0 (`Vm::run_callback`, 2026-12-25). When it stops, its outermost frame gets the loop's `RetAction::Hof`, so its return runs the loop on. Each element charges one reduction unit; at zero the loop pushes a plain frame and the dispatcher yields at its own check.
 
-A **parity cell** is a Chezzi program (a `tests/chz/**/*_test.chz` test or a golden) that reaches the
-opcode and whose output is deterministic under the suite's rule (order-dependent output is compared
-under a fixed scheduler seed, not a second engine). `tests/jit_parity.rs` (feature-gated) runs
-`tests/chz` and the CPython corpus on both engines and compares raw stdout, stderr and exit status at the default worker count and at `CHEZZI_THREADS=2`.
+A **parity cell** is a Chezzi program (a `tests/chz/**/*_test.chz` test or a golden) that reaches the opcode and whose
+output is deterministic under the suite's rule (order-dependent output is compared under a fixed scheduler seed, not a
+second engine). `tests/jit_parity.rs` (feature-gated) runs `tests/chz` and the CPython corpus on both engines and
+compares raw stdout, stderr and exit status at the default worker count and at `CHEZZI_THREADS=2`.
 
 - A new opcode ships with its interpreter arm, its JIT arm and a parity cell in the same change; the
   lowering and `op_class` are exhaustive `match`es with no `_` arm. An op without a lowering is
@@ -554,33 +552,32 @@ under a fixed scheduler seed, not a second engine). `tests/jit_parity.rs` (featu
 
 ## 11. Revising this ABI
 
-This document is **revision 3**: revision 1, plus the `CallProto` opcode (revision 2, 2026-12-09), plus inline floats (2026-12-25). A change to the opcode set, a `Value` tag, the inline int or float range, the
-`UNINIT` encoding, an `Obj` variant (payload, GC edges, `Identity`, or the 64-byte cap), a `Proto`
-field the calling convention reads, the frame layout, the witness/default/variadic rules, the root
-set, the safepoint semantics or the GC door is a revision. The revision number and this document
-change in the same commit.
+This document is **revision 3**: revision 1, plus the `CallProto` opcode (revision 2, 2026-12-09), plus inline
+floats (2026-12-25), the fixed layout of `Obj` and `Fields` and the enum payload as a `Fields` (2026-12-26). A change to the opcode set, a `Value`
+tag, the inline int or float range, the `UNINIT` encoding, an `Obj` variant (payload, GC edges, `Identity`, or the 64-byte
+cap), a `Proto` field the calling convention reads, the frame layout, the witness/default/variadic rules, the root
+set, the safepoint semantics or the GC door is a revision. The revision number and this document change in the same
+commit.
 
-**A new opcode.** Add the interpreter arm, the JIT arm and a parity cell in the same change (§10). The JIT
-arm is at least its class in `op_class` (§4.6); `Interpreted` needs no lowering.
+**A new opcode.** Add the interpreter arm, the JIT arm and a parity cell in the same change (§10). The JIT arm is at
+least its class in `op_class` (§4.6); `Interpreted` needs no lowering.
 
-**A new `Obj` variant.** Every exhaustive reader must answer: `identity`, `children`,
-`handle_kind`, `as_list` / `as_map` / `as_enum` / `as_set`, the write/display/hash/equality paths, and
-the size table. That is why the variant is a revision: a JIT that has already compiled a struct or
-list layout must be rebuilt against the new layout.
+**A new `Obj` variant.** Every exhaustive reader must answer: `identity`, `children`, `handle_kind`, `as_list` /
+`as_map` / `as_enum` / `as_set`, the write/display/hash/equality paths, and the size table. That is why the variant is
+a revision: a JIT that has already compiled a struct or list layout must be rebuilt against the new layout.
 
-**Userdata is not shipped.** Rust interop is parked (2026-12-05). There is no `Obj::Userdata` in
-this revision and no reserved variant slot: a Rust enum cannot reserve a hole without a dummy variant,
-and a dummy variant would force a no-op arm in every exhaustive reader (and a lie in `children`).
-Adding userdata later is therefore a later revision, with its own `Obj` variant, `Identity`, GC edges
-and JIT guard. Do not model userdata as a `Ptr`: a `Ptr` is a raw address with no GC edges and no
-type.
+**Userdata is not shipped.** Rust interop is parked (2026-12-05). There is no `Obj::Userdata` in this revision and no
+reserved variant slot: a Rust enum cannot reserve a hole without a dummy variant, and a dummy variant would force a
+no-op arm in every exhaustive reader (and a lie in `children`). Adding userdata later is therefore a **new revision**,
+with its own `Obj` variant, `Identity`, GC edges and JIT guard. Do not model userdata as a `Ptr`: a `Ptr` is a raw
+address with no GC edges and no type.
 
-**Language surface that adds no opcode is allowed** in the JIT window. A checker or compiler change
-that reuses the frozen set (a better diagnostic, a new type alias, a nominal conformance rule) is
-not an ABI change. A change that alters the meaning of an existing opcode, or adds one, is.
+**Language surface that adds no opcode is allowed** in the JIT window. A checker or compiler change that reuses the
+frozen set (a better diagnostic, a new type alias, a nominal conformance rule) is not an ABI change. A change that
+alters the meaning of an existing opcode, or adds one, is.
 
-The code is the implementation; this document is the contract. If they disagree, one of them is
-wrong: fix it in the same change, never let a second copy of the fact live here.
+The code is the implementation; this document is the contract. If they disagree, one of them is wrong: fix it in the
+same change, never let a second copy of the fact live here.
 
 ## 12. Where each fact lives
 
@@ -589,6 +586,7 @@ wrong: fix it in the same change, never let a second copy of the fact live here.
 | `Op`, `Proto`, `Program`, `BinKind`, `AssertCmp`, `SpawnWhere`, `DrainStep`, `WaitMeta`, `CapSrc`, `VID_*`, `TID_NONE`, `NO_IC` | `src/base/op.rs` |
 | `Value`, tags, `GcRef`, `ValueView` | `src/vm/value.rs` |
 | `Obj`, `Fields`, `Identity`, `children`, `alloc`, `write`, `should_collect` | `src/vm/heap.rs` |
+| the offsets and tags that compiled code reads | `src/vm/jit_layout.rs` |
 | `CallFrame`, frame entry/return, `gc_roots` | `src/vm/mod.rs`, `src/vm/frames.rs`, `src/vm/call.rs` |
 | the interpreter's opcode arms | `src/vm/step.rs` (hot arms are also inlined in `run_until`) |
 | arithmetic, comparison, equality | `src/vm/arith.rs`, `src/vm/compare.rs`, `src/vm/equality.rs` |

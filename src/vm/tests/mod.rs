@@ -30,7 +30,7 @@ fn recv_ok(vm: &Vm, got: Value) -> Value {
         crate::base::op::VID_OK,
         "recv answered `!e`, not `?v`"
     );
-    payload.get(0)
+    payload.get(0).expect("one value")
 }
 
 /// A rendezvous (cap-0) channel core (TICKET-028).

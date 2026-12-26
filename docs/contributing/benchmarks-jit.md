@@ -3,6 +3,37 @@
 Measurements of the JIT's coverage and of its compile rule. The rules to measure are in
 [`benchmarks.md`](benchmarks.md#measurement-rules).
 
+## Direct object access (2026-12-26)
+
+Base `1e8d1e87`, default release build (JIT on). User CPU ms, median of 5 [min-max], base and branch interleaved in
+both orders. The load average was 30-43, so read the instruction counts first: they repeat within 1%.
+
+| bench | base ms | now ms | base Minstr | now Minstr | instructions |
+|---|---:|---:|---:|---:|---:|
+| `enum` | 5136 [4691-5847] | 1750 [1438-2589] | 31676 | 10629 | -66% |
+| `struct` | 371 [333-408] | 151 [137-166] | 2561 | 790 | -69% |
+| `toplevel` | 719 [640-1184] | 332 [279-439] | 4897 | 2111 | -57% |
+| `for_range` | 796 [655-939] | 337 [295-415] | 4970 | 2255 | -55% |
+| `loop` | 364 [351-405] | 193 [187-204] | 3511 | 1842 | -48% |
+| `primes` | 341 [311-388] | 225 [223-239] | 2011 | 1110 | -45% |
+| `poly_method` | 1280 [902-1748] | 718 [641-908] | 6272 | 4147 | -34% |
+| `list` | 433 [403-449] | 252 [234-264] | 2697 | 1829 | -32% |
+| `str_scan` | 736 [710-818] | 606 [527-906] | 4444 | 3531 | -21% |
+| `mixed_ops` | 657 [544-975] | 557 [472-581] | 3414 | 2846 | -17% |
+| `map_str` | 342 [327-451] | 260 [250-341] | 2042 | 1710 | -16% |
+
+CPython 3.14.7 takes 5022 ms for `enum`. `closure` runs 1.4% more instructions, and no other bench runs more.
+With `CHEZZI_JIT=0` every count is at most 0.2% higher than on the base.
+
+Cycles per loop step, the best of 12 runs:
+
+| loop body | base | now |
+|---|---:|---:|
+| empty | 40 | 17 |
+| `t += p.x`, 4-field struct | 78 | 36 |
+| `t += s.a`, 2-field struct | 76 | 34 |
+| `t += xs[0]` | 153 | 36 |
+
 ## Everyday shapes (2026-12-25)
 
 Base `523c9293`, default release build (JIT on), CPython 3.14.7, user CPU ms from

@@ -1,0 +1,485 @@
+//! Struct fields, list items, lengths, module globals and enum payloads read and written by plain loads and
+//! stores
+//! (`feature = "jit"`). A child of `jit.rs`: it lowers ops on [`Lower`].
+//!
+//! Each access tests the object's kind, then the struct type or the list bounds. A failed test calls the
+//! helper, which runs the interpreter's one implementation, so each fault has one source. No address
+//! outlives its op: a list can grow, and the collector can run, at any later safepoint.
+//!
+//! A `Value` slot is loaded with Acquire and stored with Release (`vm/rvec.rs`). On x86-64 a plain move is
+//! both. Another target keeps the helpers, and the interpreter's `match` ([`DIRECT`]): Cranelift has no
+//! Release store.
+
+use super::*;
+use crate::base::op::TID_NONE;
+use crate::vm::field_index::arm_matches;
+use crate::vm::heap::Fields;
+use crate::vm::heap_slab::{SEG_MIN, SEG_OF_CLZ, Segment, Slot};
+use crate::vm::module_data::ModuleData;
+use crate::vm::rvec::RVec;
+use cranelift_codegen::ir::Value as Word;
+use std::mem::offset_of;
+
+pub(in crate::vm) const DIRECT: bool = cfg!(target_arch = "x86_64");
+
+/// The struct types one field access tests before it calls the helper.
+const FIELD_WAYS: usize = METHOD_WAYS;
+
+/// Bytes of a `Value` slot.
+const SLOT: i32 = size_of::<Value>() as i32;
+
+const _: () = assert!(size_of::<Slot>().is_multiple_of(1 << Value::OBJ_SHIFT));
+
+/// Field `idx` of struct type `tid`.
+struct FieldPlace {
+    tid: u32,
+    idx: usize,
+    /// The type keeps its fields inside the object.
+    inline: bool,
+}
+
+/// `base + at`.
+type Place = (Word, i32);
+
+impl Lower<'_, '_> {
+    fn load(&mut self, ty: cranelift_codegen::ir::Type, (base, at): Place) -> Word {
+        self.bcx.ins().load(ty, MemFlagsData::trusted(), base, at)
+    }
+
+    fn store(&mut self, word: Word, (base, at): Place) {
+        self.bcx
+            .ins()
+            .store(MemFlagsData::trusted(), word, base, at);
+    }
+
+    /// Go to `slow` when `test` holds.
+    fn slow_if(&mut self, test: Word, slow: Block) {
+        let next = self.bcx.create_block();
+        self.bcx.ins().brif(test, slow, &[], next, &[]);
+        self.bcx.switch_to_block(next);
+    }
+
+    fn cold_block(&mut self) -> Block {
+        let block = self.bcx.create_block();
+        self.bcx.set_cold_block(block);
+        block
+    }
+
+    /// The address of a live object, from its reference `slot << OBJ_SHIFT`: `heap_slab::locate`'s math.
+    /// The shift takes `OBJ_SHIFT` off the leading zeros, and the scale off the slot's size.
+    fn slot_addr(&mut self, word: Word) -> Word {
+        let segs = self.load(types::I64, (self.vm, offset_of!(Vm, jit_run.segs) as i32));
+        let min = (SEG_MIN << Value::OBJ_SHIFT) as i64;
+        let ins = self.bcx.ins();
+        let used = ins.bor_imm_s(word, min);
+        let zeros = self.bcx.ins().clz(used);
+        let entry = size_of::<Segment>();
+        let back = self.bcx.ins().imul_imm_s(zeros, entry as i64);
+        let table = self.bcx.ins().isub(segs, back);
+        let last = (SEG_OF_CLZ - Value::OBJ_SHIFT) as i32 * entry as i32;
+        let seg = self.load(types::I64, (table, last));
+        // `word * SCALE` as one shift and one add.
+        const SCALE: usize = size_of::<Slot>() >> Value::OBJ_SHIFT;
+        const { assert!((SCALE - 1).is_power_of_two()) };
+        let most = (self.bcx.ins()).ishl_imm_u(word, i64::from((SCALE - 1).ilog2()));
+        let at = self.bcx.ins().iadd(word, most);
+        self.bcx.ins().iadd(seg, at)
+    }
+
+    /// The address of the object of kind `tag` that `word` refers to, or `slow` for any other value.
+    fn object(&mut self, word: Word, tag: u8, slow: Block) -> Word {
+        let (mask, obj) = Value::OBJ;
+        let low = self.bcx.ins().band_imm_s(word, mask as i64);
+        let not_obj = self.bcx.ins().icmp_imm_s(IntCC::NotEqual, low, obj as i64);
+        self.slow_if(not_obj, slow);
+        let addr = self.slot_addr(word);
+        let got = self.load(types::I8, (addr, 0));
+        let other = self
+            .bcx
+            .ins()
+            .icmp_imm_u(IntCC::NotEqual, got, i64::from(tag));
+        self.slow_if(other, slow);
+        addr
+    }
+
+    /// The struct types that declare field `name`, or none when a site with them would test too many. A
+    /// write leaves out a field with a C width: its store checks the range (`Vm::field_fits`).
+    fn field_places(&self, name: &str, write: bool) -> Vec<FieldPlace> {
+        if !DIRECT {
+            return Vec::new();
+        }
+        let widths = &self.program.struct_widths;
+        let mut places: Vec<FieldPlace> = (self.program.structs.values())
+            .filter(|def| def.tid != TID_NONE)
+            .filter_map(|def| {
+                let idx = def.fields.iter().position(|f| f == name)?;
+                let width = widths.get(def.tid as usize).and_then(|w| w.get(idx));
+                (!write || width.is_none_or(Option::is_none)).then_some(FieldPlace {
+                    tid: def.tid,
+                    idx,
+                    inline: def.fields.len() <= Fields::INLINE_MAX,
+                })
+            })
+            .collect();
+        if places.len() > FIELD_WAYS {
+            return Vec::new();
+        }
+        places.sort_unstable_by_key(|p| p.tid);
+        places
+    }
+
+    /// Run `access` on the place of the field in the struct `obj`, one arm per type of `places`; each arm
+    /// goes to `done`. The builder is left in the block of every other value.
+    fn field_arms(
+        &mut self,
+        obj: Word,
+        places: &[FieldPlace],
+        done: Block,
+        access: impl Fn(&mut Self, Place) -> Option<Word>,
+    ) {
+        if places.is_empty() {
+            return;
+        }
+        let slow = self.cold_block();
+        let addr = self.object(obj, self.layout.struct_tag, slow);
+        let tid = self.load(types::I32, (addr, self.layout.struct_tid));
+        for p in places {
+            let hit = self.bcx.create_block();
+            let next = self.bcx.create_block();
+            let same = self
+                .bcx
+                .ins()
+                .icmp_imm_u(IntCC::Equal, tid, i64::from(p.tid));
+            self.bcx.ins().brif(same, hit, &[], next, &[]);
+            self.bcx.switch_to_block(hit);
+            let at = p.idx as i32 * SLOT;
+            let place = if p.inline {
+                (addr, self.layout.struct_inline + at)
+            } else {
+                let block = self.rvec_block((addr, self.layout.struct_spill));
+                (block, RVec::<Value>::DATA as i32 + at)
+            };
+            let args: Vec<_> = access(self, place).map(barg).into_iter().collect();
+            self.bcx.ins().jump(done, &args);
+            self.bcx.switch_to_block(next);
+        }
+        self.bcx.ins().jump(slow, &[]);
+        self.bcx.switch_to_block(slow);
+    }
+
+    pub(super) fn lower_get_field(&mut self, name: &str, ic: u32, ip: usize) {
+        let obj = self.pop();
+        let done = self.bcx.create_block();
+        self.bcx.append_block_param(done, types::I64);
+        let places = self.field_places(name, false);
+        self.field_arms(obj, &places, done, |l, place| {
+            Some(l.load(types::I64, place))
+        });
+        let ic = self.bcx.ins().iconst(types::I64, i64::from(ic));
+        let (ptr, len) = self.name_const(name);
+        let word = self.call_out(self.helpers.get_field, &[obj, ic, ptr, len], ip);
+        self.bcx.ins().jump(done, &[barg(word)]);
+        self.bcx.switch_to_block(done);
+        self.vst.push(self.bcx.block_params(done)[0]);
+    }
+
+    pub(super) fn lower_set_field(&mut self, name: &str, ic: u32, ip: usize) {
+        let val = self.pop();
+        let obj = self.pop();
+        let done = self.bcx.create_block();
+        let places = self.field_places(name, true);
+        self.field_arms(obj, &places, done, |l, place| {
+            l.store(val, place);
+            None
+        });
+        let f = declare(self.module, self.bcx, self.helpers.set_field);
+        let ic = self.bcx.ins().iconst(types::I64, i64::from(ic));
+        let (ptr, len) = self.name_const(name);
+        let call = self.bcx.ins().call(f, &[self.vm, obj, val, ic, ptr, len]);
+        let status = self.bcx.inst_results(call)[0];
+        let bad = self
+            .bcx
+            .ins()
+            .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
+        self.guard(bad, ip);
+        self.bcx.ins().jump(done, &[]);
+        self.bcx.switch_to_block(done);
+    }
+
+    /// The block of the `RVec` at `place`; null when the vec never held an element.
+    fn rvec_block(&mut self, (base, at): Place) -> Word {
+        self.load(types::I64, (base, at + RVec::<Value>::BLOCK as i32))
+    }
+
+    /// The block of the list `obj` and its length; `slow` for another value and a list with no block.
+    fn list_block(&mut self, obj: Word, slow: Block) -> (Word, Word) {
+        let addr = self.object(obj, self.layout.list_tag, slow);
+        let block = self.rvec_block((addr, self.layout.list_items));
+        let none = self.bcx.ins().icmp_imm_s(IntCC::Equal, block, 0);
+        self.slow_if(none, slow);
+        let len = self.load(types::I64, (block, RVec::<Value>::LEN as i32));
+        (block, len)
+    }
+
+    /// The slot of item `key` of the list `obj`; `slow` for anything but an inline int in `0..len`.
+    fn list_item(&mut self, obj: Word, key: Word, slow: Block) -> Place {
+        let (block, len) = self.list_block(obj, slow);
+        let (i, not_int) = int_of(self.bcx, key);
+        self.slow_if(not_int, slow);
+        // Unsigned: a negative index is past every length.
+        let out = IntCC::UnsignedGreaterThanOrEqual;
+        let out = self.bcx.ins().icmp(out, i, len);
+        self.slow_if(out, slow);
+        let at = self.bcx.ins().imul_imm_s(i, i64::from(SLOT));
+        (self.bcx.ins().iadd(block, at), RVec::<Value>::DATA as i32)
+    }
+
+    pub(super) fn lower_get_index(&mut self, ip: usize, span: crate::lexer::Span) {
+        let key = self.pop();
+        let obj = self.pop();
+        let done = self.bcx.create_block();
+        self.bcx.append_block_param(done, types::I64);
+        self.bcx.append_block_param(done, types::I64);
+        if DIRECT {
+            let slow = self.cold_block();
+            let item = self.list_item(obj, key, slow);
+            let word = self.load(types::I64, item);
+            let base = barg(self.slot_base);
+            self.bcx.ins().jump(done, &[barg(word), base]);
+            self.bcx.switch_to_block(slow);
+        }
+        let out = self.out_slot();
+        self.call_index(self.helpers.get_index, &[obj, key], Some(out), ip, span);
+        let word = self.load(types::I64, (out, 0));
+        let base = barg(self.slot_base);
+        self.bcx.ins().jump(done, &[barg(word), base]);
+        self.bcx.switch_to_block(done);
+        self.vst.push(self.bcx.block_params(done)[0]);
+        self.slot_base = self.bcx.block_params(done)[1];
+    }
+
+    pub(super) fn lower_set_index(&mut self, ip: usize, span: crate::lexer::Span) {
+        let val = self.pop();
+        let key = self.pop();
+        let obj = self.pop();
+        let done = self.bcx.create_block();
+        self.bcx.append_block_param(done, types::I64);
+        if DIRECT {
+            let slow = self.cold_block();
+            let item = self.list_item(obj, key, slow);
+            self.store(val, item);
+            self.bcx.ins().jump(done, &[barg(self.slot_base)]);
+            self.bcx.switch_to_block(slow);
+        }
+        self.call_index(self.helpers.set_index, &[obj, key, val], None, ip, span);
+        self.bcx.ins().jump(done, &[barg(self.slot_base)]);
+        self.bcx.switch_to_block(done);
+        self.slot_base = self.bcx.block_params(done)[0];
+    }
+
+    /// `Contains`: `host_contains` answers for a flat needle in a list, str, map or set.
+    pub(super) fn lower_contains(&mut self, ip: usize, span: crate::lexer::Span) {
+        let container = self.pop();
+        let needle = self.pop();
+        let out = self.out_slot();
+        self.call_index(
+            self.helpers.contains,
+            &[needle, container],
+            Some(out),
+            ip,
+            span,
+        );
+        let word = self.load(types::I64, (out, 0));
+        self.vst.push(word);
+    }
+
+    /// Call an index helper, or `host_contains`, which takes `operands` from `vm.stack`. It can collect, so every pending
+    /// operand is pushed below them for the call; a deopt then finds the op's entry stack.
+    fn call_index(
+        &mut self,
+        helper: FuncId,
+        operands: &[Word],
+        out: Option<Word>,
+        ip: usize,
+        span: crate::lexer::Span,
+    ) {
+        let below = mem::take(&mut self.vst);
+        for &word in below.iter().chain(operands) {
+            self.push_word(word);
+        }
+        let f = declare(self.module, self.bcx, helper);
+        let mut args = vec![self.vm];
+        for n in [span.line, span.col, span.file] {
+            args.push(self.bcx.ins().iconst(types::I64, i64::from(n)));
+        }
+        args.extend(out);
+        let call = self.bcx.ins().call(f, &args);
+        let status = self.bcx.inst_results(call)[0];
+        self.finish_synced_status(status, ip);
+        let pop = declare(self.module, self.bcx, self.helpers.pop_bits);
+        for _ in &below {
+            self.bcx.ins().call(pop, &[self.vm, self.floor]);
+        }
+        self.vst = below;
+    }
+
+    pub(super) fn lower_arr_len(&mut self, ip: usize) {
+        let list = self.pop();
+        let done = self.bcx.create_block();
+        self.bcx.append_block_param(done, types::I64);
+        if DIRECT {
+            let slow = self.cold_block();
+            let (_, len) = self.list_block(list, slow);
+            let word = encode_int(self.bcx, len);
+            self.bcx.ins().jump(done, &[barg(word)]);
+            self.bcx.switch_to_block(slow);
+        }
+        let word = self.call_out(self.helpers.arr_len, &[list], ip);
+        self.bcx.ins().jump(done, &[barg(word)]);
+        self.bcx.switch_to_block(done);
+        self.vst.push(self.bcx.block_params(done)[0]);
+    }
+
+    /// A read of global `slot`. The home is always a module, and `run_module` sizes its slots before any
+    /// of its code runs (`Vm::read_slot`), so only the mark of a `let` that has not run needs a test.
+    pub(super) fn lower_get_global(&mut self, slot: usize, ip: usize) {
+        let done = self.bcx.create_block();
+        self.bcx.append_block_param(done, types::I64);
+        if DIRECT {
+            let slow = self.cold_block();
+            let shift = i64::from(Value::OBJ_SHIFT);
+            let home = self.bcx.ins().ishl_imm_u(self.home, shift);
+            let addr = self.slot_addr(home);
+            let data = self.load(types::I64, (addr, self.layout.module_data));
+            let block = self.rvec_block((data, offset_of!(ModuleData, slots) as i32));
+            let at = RVec::<Value>::DATA as i32 + slot as i32 * SLOT;
+            let word = self.load(types::I64, (block, at));
+            let (mask, uninit) = Value::UNINIT;
+            let low = self.bcx.ins().band_imm_s(word, mask as i64);
+            let unset = self.bcx.ins().icmp_imm_s(IntCC::Equal, low, uninit as i64);
+            self.slow_if(unset, slow);
+            self.bcx.ins().jump(done, &[barg(word)]);
+            self.bcx.switch_to_block(slow);
+        }
+        let slot = self.bcx.ins().iconst(types::I64, slot as i64);
+        let word = self.call_out(self.helpers.get_global, &[self.home, slot], ip);
+        self.bcx.ins().jump(done, &[barg(word)]);
+        self.bcx.switch_to_block(done);
+        self.vst.push(self.bcx.block_params(done)[0]);
+    }
+
+    /// `EnsureEnum`: go on when the slot holds an enum, else deopt for the fault.
+    pub(super) fn lower_ensure_enum(&mut self, slot: usize, ip: usize) {
+        if !DIRECT {
+            return self.plain_bail(ip);
+        }
+        let word = self.load_slot(slot);
+        self.enum_object(word, ip);
+    }
+
+    /// The address of the enum `word` refers to; any other value deopts at `ip`.
+    fn enum_object(&mut self, word: Word, ip: usize) -> Word {
+        let (other, cont) = (self.cold_block(), self.bcx.create_block());
+        let addr = self.object(word, self.layout.enum_tag, other);
+        self.bcx.ins().jump(cont, &[]);
+        self.bcx.switch_to_block(other);
+        self.restore_entry();
+        self.bail_now(ip);
+        self.bcx.switch_to_block(cont);
+        addr
+    }
+
+    /// `MatchArm`: compare the value's variant with each variant the arm takes ([`arm_matches`]), copy the
+    /// payload into the arm's slots, or go to the next arm. A variant's payload count is its declared arity
+    /// (`Vm::build_enum`); an arm that binds another count deopts for the fault.
+    pub(super) fn lower_match_arm(&mut self, op: &Op, ip: usize) -> Result<(), ()> {
+        let Op::MatchArm {
+            scrut,
+            variant,
+            variant_id,
+            enum_name,
+            nbind,
+            bind_start,
+            next,
+        } = op
+        else {
+            unreachable!("the caller matched a `MatchArm`")
+        };
+        if !DIRECT {
+            self.plain_bail(ip);
+            return Ok(());
+        }
+        let Some(&next) = self.blocks.get(next) else {
+            return Err(());
+        };
+        // Both ways out leave this run, so the operands below go to `vm.stack`.
+        self.sync();
+        self.entry_vst.clear();
+        let word = self.load_slot(*scrut);
+        let addr = self.enum_object(word, ip);
+        let id = self.load(types::I32, (addr, self.layout.enum_id));
+        let cont = self.bcx.create_block();
+        let program = self.program;
+        for (vid, def) in program.variants_by_id.iter().enumerate() {
+            let vid = vid as u32;
+            if !arm_matches(program, vid, *variant_id, variant, enum_name.as_deref()) {
+                continue;
+            }
+            let (hit, miss) = (self.bcx.create_block(), self.bcx.create_block());
+            let same = self.bcx.ins().icmp_imm_u(IntCC::Equal, id, i64::from(vid));
+            self.bcx.ins().brif(same, hit, &[], miss, &[]);
+            self.bcx.switch_to_block(hit);
+            if def.arity == *nbind {
+                let (base, at) = if *nbind <= Fields::INLINE_MAX {
+                    (addr, self.layout.enum_inline)
+                } else {
+                    let block = self.rvec_block((addr, self.layout.enum_spill));
+                    (block, RVec::<Value>::DATA as i32)
+                };
+                for k in 0..*nbind {
+                    let v = self.load(types::I64, (base, at + k as i32 * SLOT));
+                    self.store_slot(bind_start + k, v);
+                }
+                self.bcx.ins().jump(cont, &[]);
+            } else {
+                self.bail_now(ip);
+            }
+            self.bcx.switch_to_block(miss);
+        }
+        self.bcx.ins().jump(next, &[barg(self.slot_base)]);
+        self.bcx.switch_to_block(cont);
+        Ok(())
+    }
+
+    pub(super) fn lower_new_enum(
+        &mut self,
+        (variant, variant_id): (&str, u32),
+        argc: usize,
+        origin: bool,
+        ip: usize,
+        span: crate::lexer::Span,
+    ) {
+        let mut payload: Vec<Word> = (0..argc).map(|_| self.pop()).collect();
+        payload.reverse();
+        let size = (argc * SLOT as usize) as u32;
+        let buf = StackSlotData::new(StackSlotKind::ExplicitSlot, size, 3);
+        let buf = self.bcx.create_sized_stack_slot(buf);
+        let buf = self.bcx.ins().stack_addr(types::I64, buf, 0);
+        for (k, &word) in payload.iter().enumerate() {
+            self.store(word, (buf, k as i32 * SLOT));
+        }
+        let (ptr, len) = self.name_const(variant);
+        let mut args = vec![ptr, len];
+        let mut constant = |n: i64| self.bcx.ins().iconst(types::I64, n);
+        args.extend([
+            constant(i64::from(variant_id)),
+            buf,
+            constant(argc as i64),
+            constant(i64::from(origin)),
+            constant(i64::from(span.line)),
+            constant(i64::from(span.col)),
+            constant(i64::from(span.file)),
+        ]);
+        self.lower_out_helper(self.helpers.new_enum, &args, ip);
+    }
+}

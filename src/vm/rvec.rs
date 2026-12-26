@@ -356,7 +356,7 @@ impl Header {
 /// the slot's alignment, as `Layout::extend` places it. A constant, so a slot access in a debug
 /// build does not run the layout math (it was most of a list op's time there).
 #[inline(always)]
-fn data_offset<T: Elem>() -> usize {
+const fn data_offset<T: Elem>() -> usize {
     const { size_of::<Header>().next_multiple_of(align_of::<T::Slot>()) }
 }
 
@@ -671,6 +671,15 @@ impl<T: Elem> Default for RVec<T> {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Where compiled code finds an element (`vm/jit_access.rs`): the vec's block pointer (null for an empty
+/// vec with no block), then the block's length and its first slot.
+#[cfg(feature = "jit")]
+impl RVec<Value> {
+    pub(super) const BLOCK: usize = std::mem::offset_of!(RVec<Value>, ptr);
+    pub(super) const LEN: usize = std::mem::offset_of!(Header, len);
+    pub(super) const DATA: usize = data_offset::<Value>();
 }
 
 impl<T: Elem> RVec<T> {
