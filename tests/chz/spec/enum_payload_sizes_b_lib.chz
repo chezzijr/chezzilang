@@ -1,0 +1,15 @@
+# A module of enum_payload_sizes_test.chz: the same enum name and variants, in another order.
+
+enum Color {
+    Plain
+    Mixed(int, int, int, int)
+    Red(int)
+}
+
+fn red(n: int) -> Color {
+    return Color.Red(n)
+}
+
+fn plain() -> Color {
+    return Color.Plain
+}

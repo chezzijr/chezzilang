@@ -358,7 +358,9 @@ impl Vm {
                     variant_id,
                     payload,
                 } if *variant_id == crate::base::op::VID_SOME && payload.len() == 1 => {
-                    ArgShape::Some(Box::new(self.copy_arg(payload.get(0)).shape))
+                    ArgShape::Some(Box::new(
+                        self.copy_arg(payload.get(0).expect("one value")).shape,
+                    ))
                 }
                 Obj::ByteArray(_)
                 | Obj::BigInt(_)

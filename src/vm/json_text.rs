@@ -213,7 +213,7 @@ impl Vm {
     /// `v` under every `Some`, which writes no JSON of its own.
     fn peel_some(&self, mut v: Value) -> Value {
         while let Some((VID_SOME, payload)) = v.as_obj().and_then(|h| self.heap.get(h).as_enum()) {
-            v = payload.get(0);
+            v = payload.get(0).expect("a `Some` holds one value");
         }
         v
     }
@@ -222,7 +222,7 @@ impl Vm {
     fn json_tree(&self, v: Value, ids: &JsonIds) -> Option<(J, Value)> {
         let (id, payload) = self.heap.get(v.as_obj()?).as_enum()?;
         let variant = J::ALL.iter().copied().find(|&j| ids[j as usize] == id)?;
-        Some((variant, payload.try_get(0).unwrap_or(Value::nil())))
+        Some((variant, payload.get(0).unwrap_or(Value::nil())))
     }
 
     /// Write a `Json` value under `depth` open containers. A container is returned for the caller
@@ -533,7 +533,7 @@ impl Parser<'_, '_> {
     fn json(&mut self, variant: J, payload: &[Value]) -> Value {
         Value::obj(self.vm.heap.alloc(Obj::Enum {
             variant_id: self.ids[variant as usize],
-            payload: RVec::from_slice(payload),
+            payload: Fields::from_slice(payload),
         }))
     }
 

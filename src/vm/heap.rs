@@ -23,17 +23,24 @@ use crate::lexer::Span;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Struct field storage: ≤3 fields inline (no second heap alloc), more spill to an `RVec`.
+/// Struct field and enum payload storage: ≤3 fields inline (no second heap alloc), more spill to an `RVec`.
 /// Fields are FIXED at construction (positional hidden-class layout; no `.push/insert/resize`
 /// growth sites), so a spill block never grows and never retires: a field write is one atomic slot
 /// store, inline in an [`RCell`] or in the spill block (`vm/rvec.rs`), and takes `&self`. A
 /// `Value` slot is 8B → `[RCell<Value>; 3]` is 24B, and the vast majority of structs
 /// (≤3 fields) fold their fields into the `Obj` slot itself — zero second malloc. Keeps `Obj` at
 /// the 64B cap (M19 lever #1).
+///
+/// `repr(u8)`: the tag is byte 0 and each variant lays its fields out as a C struct, so compiled code
+/// can read one (`vm/jit_layout.rs`).
 #[derive(Debug, Clone)]
+#[repr(u8)]
 pub enum Fields {
     /// ≤3 fields folded inline; `vals[len..]` are unused padding holding `Value::nil()`.
-    Inline { len: u8, vals: [RCell<Value>; 3] },
+    Inline {
+        len: u8,
+        vals: [RCell<Value>; Fields::INLINE_MAX],
+    },
     /// >3 fields in an exact-length `RVec` block (no spare capacity).
     Spill(RVec<Value>),
 }
@@ -57,16 +64,25 @@ impl Iterator for FieldsIter<'_> {
 }
 
 impl Fields {
-    /// Build from a positional field vec: ≤3 → `Inline`, else `Spill`.
+    /// The most fields that stay inside the object.
+    pub const INLINE_MAX: usize = 3;
+
+    /// [`from_slice`](Fields::from_slice) of a positional field vec.
     #[inline]
     pub fn from_vec(v: Vec<Value>) -> Self {
-        if v.len() <= 3 {
+        Self::from_slice(&v)
+    }
+
+    /// A copy of `v`: at most [`INLINE_MAX`](Fields::INLINE_MAX) → `Inline`, else `Spill`.
+    #[inline]
+    pub fn from_slice(v: &[Value]) -> Self {
+        if v.len() <= Self::INLINE_MAX {
             let len = v.len() as u8;
             let vals =
                 std::array::from_fn(|i| RCell::new(v.get(i).copied().unwrap_or(Value::nil())));
             Fields::Inline { len, vals }
         } else {
-            Fields::Spill(RVec::from_slice(&v))
+            Fields::Spill(RVec::from_slice(v))
         }
     }
 
@@ -138,8 +154,9 @@ impl Fields {
     }
 }
 
-/// A heap object — the reference half of the value space.
+/// A heap object — the reference half of the value space. `repr(u8)` as [`Fields`] is.
 #[derive(Debug, Clone)]
+#[repr(u8)]
 pub enum Obj {
     Str(ChzStr),
     /// `bytes` — an immutable heap byte sequence (Python `bytes` model). A GC LEAF: it holds only
@@ -209,7 +226,7 @@ pub enum Obj {
     /// not constructible from source). `payload` holds the variant's values (GC-traced as children).
     Enum {
         variant_id: u32,
-        payload: RVec<Value>,
+        payload: Fields,
     },
     /// A heap-allocated mutable CELL — a single boxed `Value` behind a `GcRef`, the runtime home of a
     /// by-reference-captured local (uniform-capture feature, Task A). Two bindings holding the same
@@ -245,9 +262,10 @@ pub enum Obj {
     /// native (inline / dirty-pool offload / timed wait / engine-intercepted) without comparing its
     /// name to a string — `docs/design/roadmap.md` §3c.
     Native {
+        /// First, so it sits beside the tag: a later place grows `Obj` to 48 bytes.
+        kind: crate::native::Kind,
         name: Box<str>,
         func: crate::native::NativeFn,
-        kind: crate::native::Kind,
         /// The defaults its decl declares (`DeclDefaults::NONE` for most): a call through the value
         /// may leave out the trailing defaulted arguments, and `Vm::fill_decl_defaults` fills them.
         defaults: &'static crate::base::builtin_method::DeclDefaults,
@@ -487,7 +505,7 @@ impl Obj {
     /// The variant id and payload when this object is an enum value. Every other kind answers
     /// `None`.
     #[inline]
-    pub fn as_enum(&self) -> Option<(u32, &RVec<Value>)> {
+    pub fn as_enum(&self) -> Option<(u32, &Fields)> {
         match self {
             Obj::Enum {
                 variant_id,
@@ -630,7 +648,7 @@ fn obj_bytes_shallow(obj: &Obj) -> usize {
         Obj::List(v) => v.capacity() * std::mem::size_of::<Value>(),
         Obj::Tuple(v) => v.capacity() * std::mem::size_of::<Value>(),
         Obj::Struct { fields, .. } => fields.heap_bytes(),
-        Obj::Enum { payload, .. } => payload.capacity() * std::mem::size_of::<Value>(),
+        Obj::Enum { payload, .. } => payload.heap_bytes(),
         Obj::Closure { captured, .. } => captured.capacity() * std::mem::size_of::<Value>(),
         Obj::Module(m) => m.slots.capacity() * std::mem::size_of::<Value>(),
         // Map/Set: the entry block and the index table.
@@ -1014,6 +1032,18 @@ impl Heap {
         self.should_collect_slow()
     }
 
+    /// The slot segments, for compiled code. They live as long as the core this handle holds.
+    #[cfg(feature = "jit")]
+    pub(super) fn segs(&self) -> *const super::heap_slab::Segment {
+        self.core.segs()
+    }
+
+    /// Where [`should_collect`](Heap::should_collect)'s fast test reads, for compiled code.
+    #[cfg(feature = "jit")]
+    pub(super) const SINCE_GC: usize = std::mem::offset_of!(Heap, since_gc);
+    #[cfg(feature = "jit")]
+    pub(super) const GC_CHECK_AT: usize = std::mem::offset_of!(Heap, gc_check_at);
+
     #[cold]
     #[inline(never)]
     fn should_collect_slow(&mut self) -> bool {
@@ -1317,7 +1347,7 @@ mod iter_obj_tests {
     fn as_enum_answers_only_enum_values() {
         let e = Obj::Enum {
             variant_id: 7,
-            payload: RVec::new(),
+            payload: Fields::from_slice(&[]),
         };
         assert_eq!(e.as_enum().map(|(id, p)| (id, p.len())), Some((7, 0)));
         assert!(Obj::List(RVec::new()).as_enum().is_none());
@@ -1339,6 +1369,7 @@ mod iter_obj_tests {
             std::mem::size_of::<crate::vm::heap_slab::Slot>(),
             std::mem::size_of::<Obj>()
         );
+        assert_eq!(std::mem::size_of::<Option<Obj>>(), 40);
     }
 
     /// M19 lever #1: inline struct fields. `Fields` must fit in ≤32B (`[Value;3]`=24B + len:u8 + the

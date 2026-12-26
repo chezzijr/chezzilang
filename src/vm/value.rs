@@ -104,13 +104,22 @@ impl Value {
     }
     #[inline]
     pub fn obj(r: GcRef) -> Value {
-        Value((r.0 as u64) << 3 | TAG_OBJ)
+        Value((r.0 as u64) << Self::OBJ_SHIFT | TAG_OBJ)
     }
     /// A Float-tagged `Value` pointing at an `Obj::FloatBox`. Its own tag makes `is_float` heap-free.
     #[inline]
     pub fn float_ref(r: GcRef) -> Value {
-        Value((r.0 as u64) << 3 | TAG_FLOAT)
+        Value((r.0 as u64) << Self::OBJ_SHIFT | TAG_FLOAT)
     }
+
+    /// `(mask, tag)` of an object reference, for compiled code: the word is `slot << OBJ_SHIFT`.
+    #[cfg(feature = "jit")]
+    pub(super) const OBJ: (u64, u64) = (TAG_MASK, TAG_OBJ);
+    /// Where the heap slot of an object or float reference starts in the word.
+    pub(super) const OBJ_SHIFT: u32 = 3;
+    /// `(mask, tag)` of an [`Value::uninit`] marker, for compiled code.
+    #[cfg(feature = "jit")]
+    pub(super) const UNINIT: (u64, u64) = (0b11_111, UNINIT);
 
     #[inline]
     pub fn is_int(self) -> bool {
@@ -146,7 +155,7 @@ impl Value {
     /// The heap slot for an `Obj` OR a `Float` value (both store a `GcRef` in the high bits).
     #[inline]
     pub fn as_gcref(self) -> GcRef {
-        GcRef((self.0 >> 3) as u32)
+        GcRef((self.0 >> Self::OBJ_SHIFT) as u32)
     }
     /// The heap slot iff this is a **true** `Obj` (tag 000: a heap object OR a boxed `BigInt`), else
     /// `None`. A boxed float (Float tag) yields `None` — use `is_float`/`Vm::float_of` for those.

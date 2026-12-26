@@ -416,7 +416,7 @@ impl Vm {
             return Err(self.bad_next_value(res, span));
         };
         match *variant_id {
-            crate::base::op::VID_SOME => payload.try_get(0).map(Some).ok_or_else(|| {
+            crate::base::op::VID_SOME => payload.get(0).map(Some).ok_or_else(|| {
                 self.err(
                     "iterator next() returned a present value with no payload".to_string(),
                     span,

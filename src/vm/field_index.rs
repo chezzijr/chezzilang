@@ -62,6 +62,31 @@ pub(super) fn char_at(s: &ChzStr, i: i64) -> Result<char, usize> {
     }
 }
 
+/// Whether a match arm (its variant's compile-time id and name, and the enum name as written) takes a value
+/// of variant `vid`. The interpreter asks per value, the JIT once per variant when it compiles the arm.
+///
+/// The ids decide, but for one case. The arm's id can be the WRONG module's when a bare enum qualifier
+/// (`Color.Red`) is reachable only through whole-module imports and TWO of those modules declare an enum of
+/// that name: the value carries its own module's id, and the pattern may have guessed the other. Then the
+/// value's own names decide. A built-in arm has no `enum_name` and never reads a name.
+pub(super) fn arm_matches(
+    program: &Program,
+    vid: u32,
+    variant_id: u32,
+    variant: &str,
+    enum_name: Option<&str>,
+) -> bool {
+    if vid == variant_id {
+        return true;
+    }
+    let (Some(written), Some(def)) = (enum_name, program.variants_by_id.get(vid as usize)) else {
+        return false;
+    };
+    // The bare display name, with no allocation: the key without its `<module-key>::` prefix.
+    let bare = def.enum_name.rsplit("::").next();
+    def.name == variant && bare == Some(written)
+}
+
 impl Vm {
     /// Stack `[obj]` → `[value]`.
     pub(super) fn get_field(
@@ -838,26 +863,10 @@ impl Vm {
             Some(h) => h,
             None => unreachable!("scrutinee ensured to be an enum"),
         };
-        // M19 lever #2 — dispatch is a pure-int compare of the instance's stamped `variant_id` against
-        // the arm's compile-time id (no variant-name string compare). `variant` is only the cold error.
-        let (mut matches, vid, payload) = match self.heap.get(h).as_enum() {
-            Some((vid, payload)) => (vid == variant_id, vid, payload.to_vec()),
-            None => unreachable!("scrutinee ensured to be an enum"),
+        let Some((vid, payload)) = self.heap.get(h).as_enum() else {
+            unreachable!("scrutinee ensured to be an enum")
         };
-        // SCRUTINEE-DRIVEN fallback on an id MISS. The compile-time `variant_id` can be the WRONG
-        // module's id when a bare match-pattern enum qualifier (`Color.Red`) is reachable only via a
-        // whole-module import and TWO whole-imported modules declare the same-named enum — the
-        // construction side baked the scrutinee's correct id, but the pattern side may have guessed
-        // the other module's id. Resolve from the SCRUTINEE's own `(enum_key, variant)` identity:
-        // it matches iff the arm names that variant in the same (bare) enum. Built-in arms carry
-        // `enum_name: None` and never enter this branch (pure-int dispatch — zero behavior change).
-        if !matches && let Some(en) = enum_name {
-            let (ekey, vname) = self.enum_names(vid);
-            // Compare the bare display name without allocating (hot match path): strip the
-            // `<module-key>::` prefix in place rather than via `bare_display`'s owned String.
-            matches = vname == variant && ekey.rsplit("::").next().unwrap_or(ekey) == en;
-        }
-        if !matches {
+        if !arm_matches(&self.program, vid, variant_id, variant, enum_name) {
             self.jump(next);
             return Ok(());
         }
@@ -871,7 +880,7 @@ impl Vm {
             ));
         }
         let base = self.base();
-        for (k, pv) in payload.into_iter().enumerate() {
+        for (k, pv) in payload.iter().enumerate() {
             self.stack[base + bind_start + k] = pv;
         }
         Ok(())

@@ -16,10 +16,12 @@ this page is the comparison and the fit verdict per lever. Live numbers are in
 | 4-way method IC (shape + method id) | `MethodWay`, `METHOD_WAYS` (`vm/jit.rs:200`) | skips `method_entry`, arity, entry, effects |
 | Resolved-callee cache per `Op::Call` site | `CallCache` (`vm/jit.rs:189`) | skips the heap walk and arity check |
 | Static-callee opcode (`CallProto`) | `Op::CallProto` (`base/op.rs`) | no callee value, no `GetGlobal` load |
-| Resumable call chains (spent budget, nested loop back-edge, nest cap, nested deopt) | `run_compiled` (`vm/jit_host.rs`), `jit_back_edge`, `try_run_jit` (`vm/jit.rs`) | no replay, no deopt storm |
+| Resumable call chains (spent budget, nested loop back-edge, nest cap, nested deopt) | `run_compiled` (`vm/jit_host.rs`), `jit_back_edge` (`vm/jit_poll.rs`), `try_run_jit` (`vm/jit.rs`) | no replay, no deopt storm |
 | Cached string hash, sized strings | `ChzStr` (`vm/rvec.rs`) | map and interpolation cost |
 | Run an op without a lowering in the interpreter, then go back into compiled code | `op_class`, `resume_points` (`vm/jit_ops.rs`) | one op no longer keeps a whole body interpreted |
 | Compile only a hot proto; enter compiled code from a running loop | `Heat`, `jit_heat_loop` (`vm/jit_heat.rs`) | a start pays no compile for code that runs once |
+| Loop check without a call | `back_edge_poll` (`vm/jit_poll.rs`) | an empty loop step: 40 to 17 cycles |
+| Struct fields, list items, module globals and enum payloads read with plain loads | `vm/jit_access.rs`, `vm/jit_layout.rs` | a field read adds 8 to 12 cycles (28 before), a list read 12 (95 before) |
 | One JIT module per run, shared by every `Vm` | `SharedJit` (`vm/jit.rs`) | no per-task compile |
 
 ## 2. What other engines do that Chezzi does not
@@ -31,8 +33,8 @@ stack, and a frozen ABI.
 | Technique | Who uses it | Fit here | Why |
 |---|---|---|---|
 | **Method inlining / devirtualization behind a shape guard** | HotSpot C2, V8, PyPy | **landed 2026-12-09** | receiver `tid` is stable, the method table is immutable per program, bodies are small and the effects gate already refuses printing or mutating callees. Spike first (pinned, 400k calls): guards 16 ns/call, dispatch work 7.5 ns, body entry/exit + result round-trip ≈35 ns removable (gate was 20 ns). Landed as true inline behind a pid compare: a lean dispatch helper keeps the arity, one-runner budget and GC guards; the body ops splice with a slot base derived from the receiver's stack index; any in-body guard truncates to the call's entry stack and deopts to the call op. `poly_method` 813 → 710 ms pinned (−13%). |
-| **Shape-specialized field loads inside compiled code** | V8 hidden classes, SpiderMonkey | **later (ABI rev 3)** | the interpreter's field IC already computes `(tid, index)`, and heap slots never move (`vm/heap_slab.rs:1`), so a cached field address is viable. But `Obj` is `repr(Rust)` and `Struct`'s `Fields` is an inline-or-spill enum (`vm/heap.rs:34`), so no offset is guaranteed and no compiled load reads heap bytes today. Needs pinned offsets in the ABI first. |
-| **Direct module-global load behind a generation guard** | CPython 3.11 `LOAD_GLOBAL` specialization | **later (ABI rev 3)** | `CallProto` removed 11.7% of `fib` by deleting a `GetGlobal` helper call, so the family pays. But `read_slot` walks `Obj::Module` into a boxed `ModuleData` (`vm/globals.rs:58`), the same repr problem as fields. |
+| **Shape-specialized field loads inside compiled code** | V8 hidden classes, SpiderMonkey | **landed 2026-12-26** | a load behind a compare with the struct type id. The candidate types come from the program, not from a profile (§3.2). |
+| **Direct module-global load behind a generation guard** | CPython 3.11 `LOAD_GLOBAL` specialization | **landed 2026-12-26** | the slot index is in the op, so it needs no generation guard, only a test for an uninitialised slot (§3.3). |
 | **Map probe / hash inlining** | PyPy | **now (listed)** | `map_str`/`map` still call a helper per get or set. Hash is already cached; the probe loop is the remaining cost. |
 | **Arena allocation for short-lived objects** | Go, V8 | **now (listed)** | `str` builds many short-lived strings. An arena per safepoint window removes per-object free. |
 | **Escape analysis + stack allocation** | HotSpot, V8, Go | **later** | every struct and list is heap-allocated. Real but needs dataflow plus GC-root awareness; a fresh, mutable, non-escaping struct is the only safe case. |
@@ -67,23 +69,21 @@ compiled there), and the GC poll. The guards in `run_compiled` that belong to a 
 regression was exactly a guard being skipped on a path that stays compiled; the budget test
 (`a_spent_budget_yields_at_an_inlined_call`) pins this one.
 
-### 3.2 Field loads in compiled code (needs an ABI revision)
+### 3.2 Field, list and enum loads (landed 2026-12-26)
 
-`Op::GetField`/`Op::SetField` call a helper that reaches the interpreter's `get_field_value`, which
-already caches `(tid, index)` per site (`vm/field_index.rs:37`). Heap slots never move once
-allocated (`vm/heap_slab.rs:1`), so the address of a field cell is stable while the object lives.
+The layout was the only thing in the way: `Obj` had no fixed offsets. `#[repr(u8)]` on `Obj` and `Fields`
+fixes them and keeps `Obj` at 40 bytes (`#[repr(C, u8)]` would make it 56). The offsets are measured
+from real values when the module is made, so no number is copied from the Rust types.
 
-What blocks a compiled direct load is layout, not stability: `Obj` is `repr(Rust)` and
-`Struct.fields` is an inline-or-spill enum (`vm/heap.rs:34`), so the `tid` word and the field cell
-have no machine-guaranteed offset. `Obj` (or at least the struct payload) must get a pinned layout
-in the ABI, with a static assert per variant, before compiled code may read it. That is a revision,
-not a micro-optimization.
+The guard is a compare with the struct type id. The compiler takes every struct type that declares the field
+name, as method inlining takes every implementor, so it needs no profile. More than 4 types keep the
+helper. An enum payload of up to 3 values now lives in the object, so `Some(x)` is one allocation, not two.
 
-### 3.3 Module global loads (same prerequisite)
+Contract: [`jit-abi.md`](jit-abi.md) §6 and §10.
 
-`Op::GetGlobalSlot` calls `host_get_global` → `read_slot` → `Obj::Module` → boxed `ModuleData`
-(`vm/globals.rs:58`). The slot index already rides in the op, so the missing piece is again a pinned
-`Obj::Module`/`ModuleData` layout and a guard that the namespace has not moved.
+### 3.3 Module global loads (landed 2026-12-26)
+
+The same loads through `Obj::Module` to the globals' block. An uninitialised global goes to the helper.
 
 ## 4. What not to copy, and why
 

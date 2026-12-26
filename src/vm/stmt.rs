@@ -212,7 +212,7 @@ impl Vm {
                 .heap
                 .get(h)
                 .as_enum()
-                .map(|(variant_id, payload)| (variant_id, payload.len(), payload.try_get(0))),
+                .map(|(variant_id, payload)| (variant_id, payload.len(), payload.get(0))),
             ValueView::Int(_) | ValueView::Bool(_) | ValueView::Nil => None,
         };
         // M19 lever #2 — gate on the fixed native variant ids (`VID_OK`/`VID_SOME` unwrap, `VID_ERR`/
@@ -484,23 +484,18 @@ impl Vm {
     /// distinct from `None`. Rust `None` for a non-carrier and for the absent value itself, which
     /// print by their variant name. `?` prints when the payload is absent or is itself a
     /// `?`-prefixed present value.
-    pub(super) fn carrier_prefix(
-        &self,
-        variant_id: u32,
-        payload: &RVec<Value>,
-    ) -> Option<&'static str> {
+    pub(super) fn carrier_prefix(&self, variant_id: u32, payload: &Fields) -> Option<&'static str> {
         let absent_payload = || {
-            payload
-                .try_get(0)
-                .and_then(|v| v.as_obj())
-                .is_some_and(|h| match self.heap.get(h).as_enum() {
+            payload.get(0).and_then(|v| v.as_obj()).is_some_and(|h| {
+                match self.heap.get(h).as_enum() {
                     Some((inner, inner_payload)) => {
                         inner == crate::base::op::VID_NONE_VARIANT
                             || (inner == crate::base::op::VID_SOME
                                 && self.carrier_prefix(inner, inner_payload) == Some("?"))
                     }
                     None => false,
-                })
+                }
+            })
         };
         match variant_id {
             crate::base::op::VID_ERR => Some("!"),
@@ -542,28 +537,41 @@ impl Vm {
         origin: bool,
         span: Span,
     ) -> Result<(), RuntimeError> {
+        let at = self.stack.len() - argc;
+        let payload = Fields::from_slice(&self.stack[at..]);
+        let v = self.build_enum(variant, variant_id, payload, origin, span)?;
+        self.stack.truncate(at);
+        self.push(v);
+        Ok(())
+    }
+
+    /// The value [`new_enum`](Vm::new_enum) pushes. It touches no operand, so compiled code calls it too.
+    pub(super) fn build_enum(
+        &mut self,
+        variant: &str,
+        variant_id: u32,
+        payload: Fields,
+        origin: bool,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
         if let Some(def) = self.program.variants_by_id.get(variant_id as usize)
-            && argc != def.arity
+            && payload.len() != def.arity
         {
             return Err(self.err(
                 format!(
-                    "variant '{variant}' expects {} value(s), got {argc}",
-                    def.arity
+                    "variant '{variant}' expects {} value(s), got {}",
+                    def.arity,
+                    payload.len()
                 ),
                 span,
             ));
         }
-        let at = self.stack.len() - argc;
-        if origin && let Some(&payload) = self.stack.get(at) {
-            self.stamp_err_span(payload, span);
+        if origin && let Some(first) = payload.get(0) {
+            self.stamp_err_span(first, span);
         }
-        let payload = RVec::from_slice(&self.stack[at..]);
-        self.stack.truncate(at);
-        let h = self.heap.alloc(Obj::Enum {
+        Ok(Value::obj(self.heap.alloc(Obj::Enum {
             variant_id,
             payload,
-        });
-        self.push(Value::obj(h));
-        Ok(())
+        })))
     }
 }

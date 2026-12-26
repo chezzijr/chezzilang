@@ -19,7 +19,11 @@ mod jit_heat;
 #[cfg(feature = "jit")]
 mod jit_host;
 #[cfg(feature = "jit")]
+mod jit_layout;
+#[cfg(feature = "jit")]
 mod jit_ops;
+#[cfg(feature = "jit")]
+mod jit_poll;
 mod map_data;
 mod module_data;
 mod module_table;
@@ -1103,6 +1107,9 @@ pub struct Vm {
     /// A compiled safepoint collected since the last `--max-heap` check ([`Vm::jit_over_cap`]).
     #[cfg(feature = "jit")]
     jit_collected: bool,
+    /// What compiled code reads about the run ([`jit_poll::JitRun`]).
+    #[cfg(feature = "jit")]
+    jit_run: jit_poll::JitRun,
     /// The interpreter `ip` a `YIELD` status resumes at (a loop header).
     #[cfg(feature = "jit")]
     jit_resume_ip: usize,

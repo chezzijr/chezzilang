@@ -264,7 +264,7 @@ impl Vm {
                     // A carrier prints its prefix, then its payload in the mode of the position
                     // the carrier itself occupies (top level: bare; nested: repr).
                     if let Some(prefix) = self.carrier_prefix(*variant_id, payload) {
-                        let inner = match payload.try_get(0) {
+                        let inner = match payload.get(0) {
                             Some(v) => {
                                 self.display_walk(v, if depth == 0 { 0 } else { depth + 1 }, open)?
                             }
@@ -1007,7 +1007,7 @@ impl Vm {
                 && let Some(prefix) = self.carrier_prefix(*variant_id, payload)
             {
                 out.push_str(prefix);
-                return Ok(match payload.try_get(0) {
+                return Ok(match payload.get(0) {
                     Some(p) => Got::Tail(p, d + 1, true),
                     None => {
                         out.push_str(Self::NONE_TEXT);
@@ -1096,7 +1096,7 @@ impl Vm {
                 // nested arm above.
                 if let Some(prefix) = self.carrier_prefix(*variant_id, payload) {
                     out.push_str(prefix);
-                    return Ok(match payload.try_get(0) {
+                    return Ok(match payload.get(0) {
                         Some(p) => Got::Tail(p, d, false),
                         None => {
                             out.push_str(Self::NONE_TEXT);
