@@ -410,6 +410,10 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
      feeds stdin 600 ms after it starts the program, so on a busy box the line can arrive before the child's
      fault. 182 of 600 runs of these cells failed at medium load, 0 of 200 on a quieter box (2026-12-26, debug
      build).
+   - `a_hard_halt_in_a_cancelled_task_leaves_its_levels_body_defers_first` (`tests/halt_ladder_deadline.rs`), the
+     `--timeout=300` cell. 168 of 300 runs failed with 48 programs at once, 149 of 300 on the code before
+     `7d335749`, 0 of 360 with 14 at once (2026-12-26). Probably the program passes the 300 ms deadline before
+     the state it tests is set up, or ends just after it.
 9. **Native defaults, review lows.** The native fn-value cache key `FnKey::Native(name, ptr)`
     (`src/vm/exec.rs`) has no module; `native_decl_defaults` (`src/base/builtin_method.rs`) returns
     `DeclDefaults::NONE` when a defaulted decl finds no row, where it should fail;
@@ -438,6 +442,11 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
     `is_empty` (their duplicate bodies are gone), and an unspelled std default is tree-shaken
     (`ModuleGraph::spelled_members`; a direct call needs the protocol's module imported). Next:
     Task 6, the full gate and the merge.
+14. **Two open `--max-heap` / `--timeout` bugs** (2026-12-26, both older than `7d335749`).
+    - A child task's prints are missing from an `OVER-MEMORY` or `TIMED-OUT` report when the task that owns the
+      `parallel` meets the halt. With `panic("boom")` in its place, the report shows them.
+    - The run hangs when `--max-heap` trips while a `parallel` inside a `hash` method waits. The ignored test
+      `a_halted_defer_join_never_runs_children_on_a_handed_over_stack` (`src/vm/tests/sched_wake.rs`) shows it.
 
 Standing owner decision (2026-11-02): `benches/sched/extern_abs` may run slower than base (5-14%
 measured, accepted for that cell only); every other bench cell keeps the 10% gate.
