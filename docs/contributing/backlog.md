@@ -55,10 +55,8 @@ The ranked list is in [`roadmap.md` §4](../design/roadmap.md); current numbers 
 
 - **GC contract before the JIT.** Generational or incremental GC needs write barriers and safepoint
   placement in codegen. Lock the GC contract before codegen.
-- **HOF borrow-release clone.** `map`/`filter`/`fold` clone the list to release the heap borrow before
-  `invoke_value`. Fix: split `Vm` into `&mut ExecState` + `&Heap`. Structural refactor.
-- **`for`-loop snapshot (`ListClone`) and per-char allocation.** Blocked by the observable snapshot
-  semantics of the `for` loop.
+- **`for c in s` builds a list of characters (`ListClone`).** ASCII characters are shared since 2026-12-25
+  (`vm/char_table.rs`); the list stays. To drop it needs a new op.
 - **String concat / `split` builder.** `join` already buffers; `+` and `split` are not benched.
 - **Cranelift method-JIT** (end game, roadmap §4 #6): the only path to match CPython on compute.
 

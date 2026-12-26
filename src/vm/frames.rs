@@ -1296,7 +1296,7 @@ impl Vm {
     }
 
     /// The GC roots: the live context's fields through the one walker ([`RootView`]) and the run's
-    /// fn values. A running generator's frame, slots and handle are on the live stacks.
+    /// fn values and shared characters. A running generator's frame, slots and handle are on the live stacks.
     pub(super) fn gc_roots(&self) -> Vec<GcRef> {
         let mut work: Vec<GcRef> = Vec::new();
         self.root_view().walk(&mut work);
@@ -1308,6 +1308,7 @@ impl Vm {
                 .values()
                 .copied(),
         );
+        work.extend(self.char_strs.iter());
         // The run's rooted FFI callback identities keep their closure values (and captures) alive
         // for the cache lifetime.
         work.extend(

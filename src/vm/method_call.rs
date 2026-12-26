@@ -41,7 +41,7 @@ impl Vm {
         span: Span,
     ) -> Result<(), RuntimeError> {
         let p = &self.program.protos[proto];
-        if (p.min_arity..=p.arity).contains(&got) {
+        if p.accepts(got) {
             return Ok(());
         }
         let want = if p.min_arity == p.arity {

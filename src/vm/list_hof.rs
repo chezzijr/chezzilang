@@ -2,6 +2,8 @@
 //! Split out of `src/vm/call.rs`. `super::*` is the parent module.
 
 use super::compare::CmpThen;
+#[cfg(feature = "jit")]
+use super::jit_host::CallbackRun;
 use super::rvec::View;
 use super::*;
 use crate::base::builtin_method::ListMethod;
@@ -355,6 +357,12 @@ impl Vm {
             }
             i += 1;
         }
+        #[cfg(feature = "jit")]
+        let compiled = if flat {
+            self.callback_target(f, if matches!(kind, HofKind::Fold) { 2 } else { 1 })
+        } else {
+            None
+        };
         while i < n {
             // The per-element cancel point: this loop's back-edge.
             self.guarded_checkpoint()?;
@@ -370,6 +378,20 @@ impl Vm {
             } else {
                 &pair[1..]
             };
+            #[cfg(feature = "jit")]
+            if let Some(t) = &compiled {
+                match self.run_callback(t, call_args, RetAction::Hof(kind), span)? {
+                    CallbackRun::Done(out) => {
+                        if !self.hof_post(kind, base, i, out, span)? {
+                            break;
+                        }
+                        i += 1;
+                        continue;
+                    }
+                    CallbackRun::Pushed => return Ok(()),
+                    CallbackRun::NotRun => {}
+                }
+            }
             if flat && self.push_callback_frame(f, call_args, RetAction::Hof(kind), span)? {
                 return Ok(());
             }

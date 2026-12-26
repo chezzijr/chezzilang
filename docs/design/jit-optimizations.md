@@ -18,6 +18,8 @@ this page is the comparison and the fit verdict per lever. Live numbers are in
 | Resolved-callee cache per `Op::Call` site | `CallCache` (`vm/jit.rs:189`) | skips the heap walk and arity check |
 | Static-callee opcode (`CallProto`) | `Op::CallProto` (`base/op.rs`) | no callee value, no `GetGlobal` load |
 | Resumable call chains (spent budget, nested loop back-edge, nest cap, nested deopt) | `run_compiled` (`vm/jit_host.rs`), `jit_back_edge`, `try_run_jit` (`vm/jit.rs`) | no replay, no deopt storm |
+| Compiled list callbacks without a frame (`map`, `filter`, `fold`, ...) | `Vm::run_callback` (`vm/jit_host.rs`), `hof_step` (`vm/list_hof.rs`) | `hof` 1.9x fewer instructions |
+| One shared object per ASCII character | `CharTable` (`vm/char_table.rs`) | `for c in s`, `s[i]` and `chr` allocate nothing for ASCII |
 | Cached string hash, sized strings | `ChzStr` (`vm/rvec.rs`) | map and interpolation cost |
 | Run an op without a lowering in the interpreter, then go back into compiled code | `op_class`, `resume_points` (`vm/jit_ops.rs`) | one op no longer keeps a whole body interpreted |
 | Compile only a hot proto; enter compiled code from a running loop | `Heat`, `jit_heat_loop` (`vm/jit_heat.rs`) | a start pays no compile for code that runs once |
@@ -31,7 +33,7 @@ stack, and a frozen ABI.
 
 | Technique | Who uses it | Fit here | Why |
 |---|---|---|---|
-| **Method inlining / devirtualization behind a shape guard** | HotSpot C2, V8, PyPy | **landed 2026-12-09** | receiver `tid` is stable, the method table is immutable per program, bodies are small and the effects gate already refuses printing or mutating callees. Spike first (pinned, 400k calls): guards 16 ns/call, dispatch work 7.5 ns, body entry/exit + result round-trip ≈35 ns removable (gate was 20 ns). Landed as true inline behind a pid compare: a lean dispatch helper keeps the arity, one-runner budget and GC guards; the body ops splice with a slot base derived from the receiver's stack index; any in-body guard truncates to the call's entry stack and deopts to the call op. `poly_method` 813 → 710 ms pinned (−13%). |
+| **Method inlining / devirtualization behind a shape guard** | HotSpot C2, V8, PyPy | **landed 2026-12-09** | receiver `tid` is stable, the method table is immutable per program, and an inlined body is small and pure. Spike first (pinned, 400k calls): guards 16 ns/call, dispatch work 7.5 ns, body entry/exit + result round-trip ≈35 ns removable (gate was 20 ns). Landed as true inline behind a pid compare: a lean dispatch helper keeps the arity, one-runner budget and GC guards; the body ops splice with a slot base derived from the receiver's stack index; any in-body guard truncates to the call's entry stack and deopts to the call op. `poly_method` 813 → 710 ms pinned (−13%). |
 | **Shape-specialized field loads inside compiled code** | V8 hidden classes, SpiderMonkey | **later (ABI revision)** | the interpreter's field IC already computes `(tid, index)`, and heap slots never move (`vm/heap_slab.rs:1`), so a cached field address is viable. But `Obj` is `repr(Rust)` and `Struct`'s `Fields` is an inline-or-spill enum (`vm/heap.rs:34`), so no offset is guaranteed and no compiled load reads heap bytes today. Needs pinned offsets in the ABI first. |
 | **Direct module-global load behind a generation guard** | CPython 3.11 `LOAD_GLOBAL` specialization | **later (ABI revision)** | `CallProto` removed 11.7% of `fib` by deleting a `GetGlobal` helper call, so the family pays. But `read_slot` walks `Obj::Module` into a boxed `ModuleData` (`vm/globals.rs:58`), the same repr problem as fields. |
 | **Map probe / hash inlining** | PyPy | **now (listed)** | `map_str`/`map` still call a helper per get or set. Hash is already cached; the probe loop is the remaining cost. |
@@ -93,9 +95,9 @@ not a micro-optimization.
   byte-identical-output gate makes an unpredictable deopt model expensive to test.
 - **Reference counting (CPython).** A write barrier on every slot write, against a tracing GC that
   already keeps pause off the benches.
-- **Speculative inlining that drops the effects gate.** A callee that prints or mutates reachable
-  heap does not run inside a virtual frame. A deopt no longer runs the callee again (2026-12-25), so
-  the gate can be lifted, but only as its own measured change.
+- **Inlining a body that prints or changes data.** An inlined body has no frame, so its deopt goes back
+  to the call op and runs the body again: only a pure body is inlined. A direct call has no such
+  limit (2026-12-25): its deopt keeps the callee's frame.
 
 ## 5. Rules for every new lever
 

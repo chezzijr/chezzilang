@@ -29,7 +29,7 @@
 //! goes back into compiled code. Only a proto with an out-of-range jump target or a backward conditional
 //! jump, or a generator, is never compiled. A compiled function that meets a non-inline int, an
 //! arithmetic overflow, a non-int comparison, a zero divisor, a callee that is not compiled
-//! or that prints, writes a field or a global or needs its own frame, or an out-of-range result **deopts**: the operand stack is left
+//! or that needs its own frame, or an out-of-range result **deopts**: the operand stack is left
 //! at that op's entry and [`Vm::try_run_jit`] resumes the interpreter at that same instruction,
 //! with the locals the compiled code already wrote. A deopt never restarts the proto, so no side
 //! effect replays. In a nested call, every compiled caller becomes an interpreter frame at its pending
@@ -149,13 +149,6 @@ enum FuncState {
 /// What a proto's compiled body can do that a caller must know before it invokes it directly.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Effects {
-    /// A reachable op prints. Such a proto is never direct-called: the interpreter makes the call.
-    pub(super) prints: bool,
-    /// A reachable op may write reachable heap state. A lowered `CallMethod` sets it only when the
-    /// site's method name is `push` (`len`/`join` allocate but write nothing reachable); a helper arm
-    /// that writes (`SetField`, `SetIndex`) sets it directly. Such a proto is never direct-called: the
-    /// interpreter makes the call.
-    pub(super) mutates_heap: bool,
     /// The body needs its own `CallFrame` ([`needs_frame`]). A direct-called body has none: the top
     /// frame is its caller's. Such a proto is never direct-called.
     pub(super) needs_frame: bool,
@@ -573,7 +566,16 @@ impl Jit {
         }
     }
 
-    /// The side effects of the compiled body `entry` returned for `pid`.
+    /// The entry point and [`Effects`] of `pid` when this `Vm` already knows its compiled body. It
+    /// neither heats nor compiles.
+    pub(super) fn compiled(&self, pid: ProtoId) -> Option<(*const u8, Effects)> {
+        match self.funcs[pid] {
+            FuncState::Compiled { ptr, effects } => Some((ptr, effects)),
+            FuncState::Unknown | FuncState::Ineligible => None,
+        }
+    }
+
+    /// The [`Effects`] of the compiled body `entry` returned for `pid`.
     pub(super) fn effects(&self, pid: ProtoId) -> Effects {
         match self.funcs[pid] {
             FuncState::Compiled { effects, .. } => effects,
@@ -608,10 +610,8 @@ impl Jit {
             helpers,
             func_ctx,
         } = &mut **cranelift.get_or_insert_with(|| Box::new(Cranelift::build()));
-        // Filled in by the lowering arms that own each fact (see `Effects`).
-        let mut effects = Effects {
+        let effects = Effects {
             needs_frame: needs_frame(program, proto),
-            ..Effects::default()
         };
         let mut sig = module.make_signature();
         for _ in 0..PARAMS {
@@ -671,6 +671,7 @@ impl Jit {
                         | Op::JumpIfFalse(_)
                         | Op::JumpIfFalseKeep(_)
                         | Op::JumpIfTrueKeep(_)
+                        | Op::JumpIfProvided(..)
                         | Op::Return
                         | Op::Call(_)
                         | Op::CallProto { .. }
@@ -740,9 +741,13 @@ impl Jit {
             bcx.ins().return_(&[unknown]);
 
             bcx.switch_to_block(prologue);
-            // The frame's arrival count must be the proto's exact arity: a short entry has
-            // `JumpIfProvided` prologue ops, which are not in the supported set.
-            let arity_ok = bcx.ins().icmp_imm_s(IntCC::Equal, argc, proto.arity as i64);
+            // The frame's arrival count must be one the proto takes (`Proto::accepts`); a short entry
+            // fills its defaults in `JumpIfProvided`.
+            let extra = bcx.ins().iadd_imm_s(argc, -(proto.min_arity as i64));
+            let defaults = (proto.arity - proto.min_arity) as i64;
+            let arity_ok = bcx
+                .ins()
+                .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, extra, defaults);
             let check = bcx.create_block();
             let prologue_bail = bcx.ins().iconst(types::I64, BAIL_BASE as i64);
             bcx.ins()
@@ -764,6 +769,7 @@ impl Jit {
                 program,
                 vm,
                 base,
+                argc,
                 floor,
                 home,
                 returns_interpreted: returns_interpreted(proto),
@@ -773,7 +779,6 @@ impl Jit {
                 vst: Vec::new(),
                 entry_vst: Vec::new(),
                 stack_pops: Vec::new(),
-                effects: &mut effects,
                 terminated: false,
                 call_next: call_base,
                 inline_bail: None,
@@ -909,6 +914,8 @@ struct Lower<'a, 'b> {
     program: &'a Program,
     vm: cranelift_codegen::ir::Value,
     base: cranelift_codegen::ir::Value,
+    /// The arguments this entry arrived with; fewer than the arity when the callee fills defaults.
+    argc: cranelift_codegen::ir::Value,
     floor: cranelift_codegen::ir::Value,
     home: cranelift_codegen::ir::Value,
     returns_interpreted: bool,
@@ -918,7 +925,6 @@ struct Lower<'a, 'b> {
     vst: Vec<cranelift_codegen::ir::Value>,
     entry_vst: Vec<cranelift_codegen::ir::Value>,
     stack_pops: Vec<cranelift_codegen::ir::Value>,
-    effects: &'a mut Effects,
     terminated: bool,
     /// The next `Op::Call` site id this body embeds; starts at its proto's dense base.
     call_next: usize,
@@ -1163,8 +1169,6 @@ impl Lower<'_, '_> {
                 // The literal's operands are on `vm.stack`; the helper runs the interpreter's one
                 // `new_map` core and pushes the map. Only flat scalar keys are admitted (a
                 // struct/enum key's `hash`/`eq` is user code, so it deopts before any hook runs).
-                // No `mutates_heap`: a literal allocates a fresh map and writes nothing reachable,
-                // so a deopt never replays it and a pure map-building proto stays direct-callable.
                 self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.new_map);
                 let n = self.bcx.ins().iconst(types::I64, *n as i64);
@@ -1240,7 +1244,6 @@ impl Lower<'_, '_> {
                 // Stack-neutral: the helper consumes the receiver/key/value with the one
                 // `Vm::set_index` core; on a fault it restores them and deopts so the interpreter
                 // re-runs the identical store and raises its own error.
-                self.effects.mutates_heap = true;
                 self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.set_index);
                 let line = self.bcx.ins().iconst(types::I64, span.line as i64);
@@ -1309,7 +1312,6 @@ impl Lower<'_, '_> {
             Op::SetField { name, ic } => {
                 // Stack-neutral: the helper writes the field from the two words, so a deopt only
                 // has to put the popped words back (no round-trip through `vm.stack`).
-                self.effects.mutates_heap = true;
                 let val = self.pop();
                 let obj = self.pop();
                 let f = declare(self.module, self.bcx, self.helpers.set_field);
@@ -1513,8 +1515,22 @@ impl Lower<'_, '_> {
                 self.bcx.ins().brif(taken, target, &base, next, &base);
                 self.terminated = true;
             }
+            Op::JumpIfProvided(slot, t) => {
+                let (Some(&target), Some(&next)) = (self.blocks.get(t), self.blocks.get(&(ip + 1)))
+                else {
+                    return Err(());
+                };
+                self.sync();
+                let provided = self.bcx.ins().icmp_imm_s(
+                    IntCC::UnsignedGreaterThan,
+                    self.argc,
+                    i64::from(*slot),
+                );
+                let base = [barg(self.slot_base)];
+                self.bcx.ins().brif(provided, target, &base, next, &base);
+                self.terminated = true;
+            }
             Op::DefineGlobalSlot(slot) | Op::SetGlobalSlot(slot) => {
-                self.effects.mutates_heap = true;
                 let word = self.pop();
                 let f = declare(self.module, self.bcx, self.helpers.set_global);
                 let slot = self.bcx.ins().iconst(types::I64, *slot as i64);
@@ -1628,7 +1644,6 @@ impl Lower<'_, '_> {
                 self.terminated = true;
             }
             Op::CallPrint(argc) => {
-                self.effects.prints = true;
                 self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.call_print);
                 let argc = self.bcx.ins().iconst(types::I64, *argc as i64);
@@ -1726,7 +1741,6 @@ impl Lower<'_, '_> {
             | Op::MakeFunc(_)
             | Op::MakeFuncIn(_)
             | Op::MakeMethodFunc { .. }
-            | Op::JumpIfProvided(..)
             | Op::MakeCffi(_)
             | Op::MakeClosure(..)
             | Op::SliceRange
@@ -1756,7 +1770,7 @@ impl Lower<'_, '_> {
     /// Lower one `CallMethod` (`hook: None`) or `CallHook`. The receiver and arguments are
     /// materialised on `vm.stack`, so the helper both roots them across its GC poll and leaves a
     /// deopt this op's entry stack unchanged. A user method's compiled body is admitted by
-    /// `run_compiled`'s effects gate; a builtin only through the narrow `jit_native_method` seam.
+    /// `run_compiled`'s guards; a builtin only through the narrow `jit_native_method` seam.
     fn lower_method(
         &mut self,
         method: crate::base::method_table::MethodId,
@@ -1779,10 +1793,6 @@ impl Lower<'_, '_> {
         {
             return self.lower_method_inline(method, argc, ic, ip, span, implementors);
         }
-        // The one helper-admitted native that changes reachable heap is `push`. A proto whose body
-        // may run it is never direct-called. Every other
-        // admitted shape (a pure compiled body, `len`, `join`) leaves no reachable effect.
-        self.effects.mutates_heap |= self.program.methods.name(method) == "push";
         self.sync();
         let f = declare(self.module, self.bcx, self.helpers.method);
         let method = self.bcx.ins().iconst(types::I64, method.0 as i64);
@@ -2194,7 +2204,7 @@ impl Vm {
 
     /// The `--max-heap` abort, when a collection in compiled code since the last check found the live
     /// heap over the cap. A helper cannot unwind, so the next back-edge or exit asks here.
-    fn jit_over_cap(&mut self, span: Span) -> Option<RuntimeError> {
+    pub(super) fn jit_over_cap(&mut self, span: Span) -> Option<RuntimeError> {
         (mem::take(&mut self.jit_collected) && self.heap.over_cap())
             .then(|| self.quiesce.over_memory_trip(self.heap.mem_cap(), span))
     }
@@ -2359,17 +2369,7 @@ impl Vm {
             self.frames[fi].jit_resume = ip;
             Ok(true)
         } else if status == CALL_YIELD {
-            // Materialized frames land above this frame in call order (deepest last, on top).
-            // Every frame but the deepest completed its pending call into the chain below it, so it
-            // parks just past that `Call` (`ip + 1`). The deepest carries its own `ip` and resume
-            // point (`run_compiled`).
-            let mut pending = std::mem::take(&mut self.jit_yield_frames);
-            pending.reverse();
-            let n_inter = pending.len().saturating_sub(1);
-            for f in &mut pending[..n_inter] {
-                f.ip += 1;
-            }
-            self.frames.extend(pending);
+            self.jit_push_yielded();
             // `jit_resume_ip` is this frame's call ip (the last stash on the way out). With nothing
             // materialized the call is still pending: go back in at the call's block, which runs it
             // through `host_call` with the callee slot and args already on the operand stack.
@@ -2383,7 +2383,6 @@ impl Vm {
             } else {
                 (call_ip + 1, self.jit_resume_after(pid, call_ip))
             };
-            self.cur_base = self.frames[top].base;
             match self.jit_over_cap(Span::default()) {
                 None => Ok(true),
                 Some(e) => self.on_step_fault(base_level, e).map(|()| true),
@@ -2407,6 +2406,19 @@ impl Vm {
                 None => Ok(false),
                 Some(e) => self.on_step_fault(base_level, e).map(|()| true),
             }
+        }
+    }
+
+    /// Push the frames of a stopped chain ([`CALL_YIELD`]) in call order, the deepest on top. Every
+    /// frame but the deepest completed its pending call into the chain below it, so it parks just past
+    /// that `Call` (`ip + 1`). The deepest carries its own `ip` and resume point (`run_compiled`).
+    pub(super) fn jit_push_yielded(&mut self) {
+        while let Some(mut f) = self.jit_yield_frames.pop() {
+            if !self.jit_yield_frames.is_empty() {
+                f.ip += 1;
+            }
+            self.cur_base = f.base;
+            self.frames.push(f);
         }
     }
 

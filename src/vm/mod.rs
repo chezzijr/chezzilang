@@ -3,6 +3,7 @@
 
 mod alloc_budget;
 mod blocking_pool;
+mod char_table;
 pub mod chzstr;
 pub mod core;
 pub mod deadlock;
@@ -1040,6 +1041,9 @@ pub struct Vm {
     /// table (`Vm::spawn_worker`), so a module that initializes after a task started is visible
     /// to that task.
     module_objs: Arc<module_table::ModuleTable>,
+    /// The run's shared one-character ASCII strings (`vm/char_table.rs`), one table for every `Vm` of
+    /// the run like `fn_values`. GC roots (`Vm::gc_roots`); never swapped.
+    char_strs: Arc<char_table::CharTable>,
     /// M19 Phase 3 — per-heap intern cache for `ConstStr` literals. Keyed by the literal's data
     /// pointer (`s.as_ptr()`), which is stable for the program's lifetime (the `String` lives in the
     /// immutable `Arc<Program>`). A `ConstStr` push reuses the cached `Obj::Str` instead of
