@@ -828,10 +828,15 @@ pub struct Proto {
 }
 
 impl Proto {
-    /// Whether a call with `argc` arguments may enter this proto: the callee fills the trailing
-    /// defaults it leaves out.
+    /// The argument counts a call may enter this proto with: the callee fills the trailing defaults
+    /// it leaves out.
+    pub fn arg_counts(&self) -> std::ops::RangeInclusive<usize> {
+        self.min_arity..=self.arity
+    }
+
+    /// Whether a call with `argc` arguments may enter this proto ([`Proto::arg_counts`]).
     pub fn accepts(&self, argc: usize) -> bool {
-        (self.min_arity..=self.arity).contains(&argc)
+        self.arg_counts().contains(&argc)
     }
 }
 
