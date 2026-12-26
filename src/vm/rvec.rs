@@ -18,7 +18,7 @@
 //!   allocation, as a `Vec` does.
 //! - `T` is an [`Elem`]: `Copy`, no padding, in an atomic slot of its own size (`u64`, `i64`
 //!   and `Value` in an `AtomicU64`, `u8` in an `AtomicU8`, so bytes pack one per byte; a map or
-//!   set entry in one `AtomicU64` per field, so a racy reader can see it torn; a map's index
+//!   set entry in one `AtomicU64` per word, so a racy reader can see it torn; a map's index
 //!   slot is one `u64` word, so it never tears, `vm/map_data.rs`). Every slot
 //!   access is an atomic of the element, so a racing read and write on one slot is no data race
 //!   and never tears. A `Value` slot stores with Release and loads with Acquire ([`VALUE_STORE`]):
@@ -202,9 +202,11 @@ impl Elem for (u64, Value) {
 }
 
 /// An entry that caches its key's hash in its first word (a map or set entry): a probe reads that
-/// word alone ([`View::hash`], `vm/map_data.rs`).
+/// word alone (`vm/map_data.rs`).
 pub trait CachedHash: Elem {
     fn load_hash(slot: &Self::Slot) -> u64;
+    /// Store nil over every `Value` of the entry (a removed entry keeps nothing alive).
+    fn clear(slot: &Self::Slot);
 }
 
 impl CachedHash for (u64, Value, Value) {
@@ -212,12 +214,62 @@ impl CachedHash for (u64, Value, Value) {
     fn load_hash([h, _, _]: &[AtomicU64; 3]) -> u64 {
         u64::load(h)
     }
+    #[inline(always)]
+    fn clear([_, k, v]: &[AtomicU64; 3]) {
+        Value::store(k, Value::nil());
+        Value::store(v, Value::nil());
+    }
 }
 
 impl CachedHash for (u64, Value) {
     #[inline(always)]
     fn load_hash([h, _]: &[AtomicU64; 2]) -> u64 {
         u64::load(h)
+    }
+    #[inline(always)]
+    fn clear([_, e]: &[AtomicU64; 2]) {
+        Value::store(e, Value::nil());
+    }
+}
+
+/// An entry as a table's block holds it: the entry and its number word (the insertion number, and
+/// the removed mark in the top bit, `vm/map_data.rs`).
+#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+pub struct Numbered<E> {
+    pub entry: E,
+    pub num: u64,
+}
+
+/// The slot of a [`Numbered`] entry: the entry's own words, then the number word.
+#[repr(C)]
+pub struct NumberedSlot<S> {
+    pub(super) entry: S,
+    pub(super) num: AtomicU64,
+}
+
+impl<E: CachedHash> sealed::Sealed for Numbered<E> {}
+impl<E: CachedHash> Elem for Numbered<E> {
+    type Slot = NumberedSlot<E::Slot>;
+    /// The number word last: a remove marks it before it clears the entry (Release), so a load
+    /// that saw a cleared `Value` (Acquire) also sees the mark.
+    #[inline(always)]
+    fn load(slot: &Self::Slot) -> Self {
+        let entry = E::load(&slot.entry);
+        let num = u64::load(&slot.num);
+        Numbered { entry, num }
+    }
+    #[inline(always)]
+    fn store(slot: &Self::Slot, v: Self) {
+        E::store(&slot.entry, v.entry);
+        u64::store(&slot.num, v.num);
+    }
+    #[inline(always)]
+    fn new_slot(v: Self) -> Self::Slot {
+        NumberedSlot {
+            entry: E::new_slot(v.entry),
+            num: u64::new_slot(v.num),
+        }
     }
 }
 
@@ -1041,17 +1093,14 @@ impl<T: Elem> View<'_, T> {
         // SAFETY: as for `get`.
         unsafe { store(self.h, i, v) };
     }
-}
 
-impl<T: CachedHash> View<'_, T> {
-    /// The cached hash of element `i` of the snapshot (its first word only). Panics when `i` is
-    /// at or past its `len`.
+    /// The atomic slot of element `i`, or `None` when `i` is at or past the snapshot's `len`: for
+    /// an op on one word of an entry. It lives as long as the view, so not past a safepoint.
     #[inline(always)]
-    pub fn hash(&self, i: usize) -> u64 {
-        assert!(i < self.len, "RVec index out of range: {i} >= {}", self.len);
+    pub(super) fn slot(&self, i: usize) -> Option<&T::Slot> {
         let () = T::FITS_SLOT;
         // SAFETY: `i < len <= cap` of the snapshot block, live until the next safepoint.
-        T::load_hash(unsafe { slot::<T>(self.h, i) })
+        (i < self.len).then(|| unsafe { slot::<T>(self.h, i) })
     }
 }
 
@@ -1233,7 +1282,7 @@ mod tests {
     /// type (the block layout reads `Layout`, a slot access reads the constant).
     #[test]
     fn data_offset_matches_the_block_layout() {
-        use super::{Elem, Header, data_offset};
+        use super::{Elem, Header, Numbered, data_offset};
         use crate::vm::map_data::{IndexSlot, MapEntry, SetEntry};
         use std::alloc::Layout;
         fn check<T: Elem>() {
@@ -1252,8 +1301,8 @@ mod tests {
         check::<u64>();
         check::<i64>();
         check::<Value>();
-        check::<MapEntry>();
-        check::<SetEntry>();
+        check::<Numbered<MapEntry>>();
+        check::<Numbered<SetEntry>>();
         check::<IndexSlot>();
     }
 

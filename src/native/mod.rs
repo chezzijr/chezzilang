@@ -367,7 +367,7 @@ pub enum NativeArg {
     /// (today only `std.request.request`'s custom headers) can still offload to the dirty pool: the
     /// off-heap host has no `Vm`/heap, so the map is snapshotted into owned `(String, String)` pairs
     /// before the handoff and served back via [`Host::arg_str_map`]. Order is preserved (the engine
-    /// reads `MapData.entries`), so header order is deterministic.
+    /// reads the map in insertion order), so header order is deterministic.
     Map(Vec<(String, String)>),
     /// An ordered `list[str]`, pre-extracted so a blocking native that reads a list-of-strings arg
     /// (today only `std.process.run_args`'s argv) can still offload to the dirty pool: the off-heap

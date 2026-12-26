@@ -42,9 +42,7 @@ use core::{
     GuardKey, GuardMode, ListenFd, ListenerCore, ReaderCore, RwSharedCore, SharedCore, SocketCore,
     StreamFd, UdpCore, WriterCore,
 };
-use heap::{
-    Fields, HandleKind, Heap, Identity, MapData, MapEntry, ModuleData, Obj, SetData, SetEntry,
-};
+use heap::{Fields, HandleKind, Heap, Identity, MapData, MapEntry, ModuleData, Obj, SetData};
 use op::{CapEntry, CapSrc, NO_IC, Op, Program, ProtoId, TID_NONE, WaitMeta};
 use quiesce::RunHalt;
 use std::os::fd::AsRawFd;

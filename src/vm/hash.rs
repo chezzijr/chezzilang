@@ -339,8 +339,8 @@ impl Vm {
             Obj::Enum { payload, .. } => payload.to_vec(),
             Obj::List(items) => items.to_vec(),
             Obj::Tuple(items) => items.to_vec(),
-            Obj::Map(m) => m.entries.iter().flat_map(|(_, k, val)| [k, val]).collect(),
-            Obj::Set(s) => s.entries.iter().map(|(_, e)| e).collect(),
+            Obj::Map(m) => m.iter().flat_map(|(_, k, val)| [k, val]).collect(),
+            Obj::Set(s) => s.iter().map(|(_, e)| e).collect(),
             Obj::Str(_)
             | Obj::Bytes(_)
             | Obj::ByteArray(_)
@@ -483,7 +483,7 @@ impl Vm {
                 Value::obj(nh)
             }
             Obj::Map(m) => {
-                let entries = m.entries.to_vec();
+                let entries = m.to_vec();
                 // An empty placeholder for a cycle back to `h`; the copy is built once below.
                 let nh = self.heap.alloc(Obj::Map(MapData::default()));
                 visited.insert(h, nh);
@@ -502,7 +502,7 @@ impl Vm {
                 Value::obj(nh)
             }
             Obj::Set(s) => {
-                let entries = s.entries.to_vec();
+                let entries = s.to_vec();
                 let nh = self.heap.alloc(Obj::Set(SetData::default()));
                 visited.insert(h, nh);
                 let copied: Vec<(u64, Value)> = entries

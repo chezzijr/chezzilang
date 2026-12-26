@@ -1075,11 +1075,11 @@ impl Heap {
             Obj::Iter { items, .. } => items.iter().for_each(|v| push(&v)),
             Obj::List(items) => items.iter().for_each(|v| push(&v)),
             Obj::Tuple(items) => items.iter().for_each(&mut push),
-            Obj::Map(m) => m.entries.iter().for_each(|(_, k, v)| {
+            Obj::Map(m) => m.iter().for_each(|(_, k, v)| {
                 push(&k);
                 push(&v);
             }),
-            Obj::Set(s) => s.entries.iter().for_each(|(_, e)| push(&e)),
+            Obj::Set(s) => s.iter().for_each(|(_, e)| push(&e)),
             Obj::Struct { fields, .. } => fields.iter().for_each(|v| push(&v)),
             Obj::Enum { payload, .. } => payload.iter().for_each(|v| push(&v)),
             // A boxed local's cell: the inner value may be a heap object — trace it.
@@ -1490,7 +1490,7 @@ mod iter_obj_tests {
                 .map(|k| (k, Value::int(k as i64), Value::nil()))
                 .collect(),
         );
-        let want = std::mem::size_of::<Obj>() + 100 * 24 + 256 * 8;
+        let want = std::mem::size_of::<Obj>() + 100 * 32 + 256 * 8;
         let _r = h.alloc(Obj::Map(m));
         assert_eq!(h.live_bytes() - empty, want);
     }

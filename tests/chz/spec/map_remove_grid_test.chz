@@ -1,0 +1,264 @@
+# tests/chz/spec/map_remove_grid_test.chz — a removed key shows up in no read of a Map or a Set.
+#
+# A remove marks the entry in the table's block, and a later remove drops the marked ones
+# (`src/vm/map_data.rs`). Each case removes keys from one shape and size, then compares every reader
+# with a plain list of the keys that must be left. The sizes sit on both sides of a cleanup.
+
+import std.json
+import Eq, Hashable from std.cmp
+import RwShared, Shared from std.concurrency
+import ConcurrentMap, ConcurrentSet from std.concurrency.collection
+
+# The plan of one case: the keys left, in order, after removing `gone(i, n)` of `n` keys.
+fn left(n: int, gone: fn(int, int) -> bool) -> List[int] {
+    return [i for i in 0..n if not gone(i, n)]
+}
+
+GONE: List[(str, fn(int, int) -> bool)] = [
+    ("none", fn(i: int, n: int) -> bool: false),
+    ("first", fn(i: int, n: int) -> bool: i == 0),
+    ("middle", fn(i: int, n: int) -> bool: i == n / 2),
+    ("last", fn(i: int, n: int) -> bool: i == n - 1),
+    ("even", fn(i: int, n: int) -> bool: i % 2 == 0),
+    ("most", fn(i: int, n: int) -> bool: i % 7 != 3),
+    ("all", fn(i: int, n: int) -> bool: true),
+]
+SIZES := [1, 3, 9, 17, 64, 200]
+
+fn text[T](x: T) -> str {
+    return "{x}"
+}
+
+fn check_map[K: Hashable](m: Map[K, int], keys: List[K], vals: List[int], absent: List[K], what: str) {
+    assert m.len() == keys.len(), "len: {what}"
+    assert m.keys() == keys, "keys: {what}"
+    assert m.values() == vals, "values: {what}"
+    assert m.items() == [(keys[i], vals[i]) for i in 0..keys.len()], "items: {what}"
+    i := 0
+    for k, v in m {
+        assert k == keys[i] and v == vals[i], "for: {what}"
+        i += 1
+    }
+    assert i == keys.len(), "for count: {what}"
+    for i in 0..keys.len() {
+        assert keys[i] in m, "in: {what}"
+        assert m.get(keys[i]) == ?vals[i], "get: {what}"
+        assert m[keys[i]] == vals[i], "index: {what}"
+    }
+    for k in absent {
+        assert not (k in m), "not in: {what}"
+        assert m.get(k) == None, "get of a removed key: {what}"
+        assert m.remove(k) == None, "second remove: {what}"
+    }
+    fresh: Map[K, int] = {}
+    for i in 0..keys.len() {
+        fresh[keys[i]] = vals[i]
+    }
+    assert m == fresh and fresh == m, "==: {what}"
+    assert text(m) == text(fresh), "text: {what}"
+    assert m.copy() == fresh and m.copy().keys() == keys, "copy: {what}"
+    assert Map.from_iter(m).keys() == keys and Map.from_iter(m).len() == keys.len(), "Map.from_iter(m): {what}"
+    assert Map.from_iter(m.items()) == fresh, "from_iter: {what}"
+    empty: Map[K, int] = {}
+    assert m.merge(empty).keys() == keys, "merge from: {what}"
+    assert empty.merge(m).values() == vals, "merge into: {what}"
+    empty.update(m)
+    assert empty.keys() == keys, "update: {what}"
+}
+
+fn check_set[K: Hashable](s: Set[K], keys: List[K], absent: List[K], what: str) {
+    assert s.len() == keys.len(), "len: {what}"
+    assert [k for k in s] == keys, "for: {what}"
+    assert List.from_iter(s) == keys, "List.from_iter(s): {what}"
+    fresh := Set.from_iter(keys)
+    assert s == fresh and fresh == s, "==: {what}"
+    assert text(s) == text(fresh), "str: {what}"
+    for k in keys {
+        assert k in s, "in: {what}"
+    }
+    for k in absent {
+        assert not (k in s), "not in: {what}"
+        assert not s.remove(k), "second remove: {what}"
+    }
+    empty: Set[K] = Set()
+    assert List.from_iter(s.copy()) == keys, "copy: {what}"
+    assert List.from_iter(s.union(empty)) == keys and List.from_iter(empty.union(s)) == keys, "union: {what}"
+    assert List.from_iter(s | empty) == keys and List.from_iter(s - empty) == keys, "| and -: {what}"
+    assert List.from_iter(s & fresh) == keys and List.from_iter(s.intersection(fresh)) == keys, "&: {what}"
+    assert (s ^ fresh).len() == 0 and s.difference(fresh).len() == 0, "^: {what}"
+    assert List.from_iter(empty | Set.from_iter(absent) - s) == absent, "a removed key is in no operand: {what}"
+}
+
+fn map_case[K: Hashable](key: fn(int) -> K, n: int, gone: fn(int, int) -> bool, backwards: bool, what: str) {
+    m: Map[K, int] = {}
+    for i in 0..n {
+        m[key(i)] = i * 10
+    }
+    order := [i for i in 0..n if gone(i, n)]
+    if backwards {
+        order = [order[order.len() - 1 - i] for i in 0..order.len()]
+    }
+    for i in order {
+        assert m.remove(key(i)) == ?(i * 10), "remove gives the value: {what}"
+    }
+    keep := left(n, gone)
+    keys := [key(i) for i in keep]
+    vals := [i * 10 for i in keep]
+    check_map(m, keys, vals, [key(i) for i in order], what)
+    # A write to a key that stayed keeps its place; a removed key comes back at the end.
+    if keys.len() > 0 {
+        m[keys[0]] = -1
+        vals[0] = -1
+    }
+    for i in order {
+        m[key(i)] = i
+        keys.push(key(i))
+        vals.push(i)
+    }
+    check_map(m, keys, vals, [], "{what}, added again")
+}
+
+fn set_case[K: Hashable](key: fn(int) -> K, n: int, gone: fn(int, int) -> bool, backwards: bool, what: str) {
+    s: Set[K] = Set()
+    for i in 0..n {
+        assert s.insert(key(i))
+    }
+    order := [i for i in 0..n if gone(i, n)]
+    if backwards {
+        order = [order[order.len() - 1 - i] for i in 0..order.len()]
+    }
+    for i in order {
+        assert s.remove(key(i)), "remove finds the element: {what}"
+    }
+    keys := [key(i) for i in left(n, gone)]
+    check_set(s, keys, [key(i) for i in order], what)
+    for i in order {
+        assert s.insert(key(i))
+        keys.push(key(i))
+    }
+    check_set(s, keys, [], "{what}, added again")
+}
+
+test fn every_reader_skips_a_removed_map_key() {
+    for name, gone in GONE {
+        for n in SIZES {
+            for back in [false, true] {
+                what := "{name} of {n}, backwards {back}"
+                map_case(fn(i: int) -> int: i, n, gone, back, "int, {what}")
+                map_case(fn(i: int) -> str: "k{i}", n, gone, back, "str, {what}")
+            }
+        }
+    }
+}
+
+test fn every_reader_skips_a_removed_set_element() {
+    for name, gone in GONE {
+        for n in SIZES {
+            for back in [false, true] {
+                what := "{name} of {n}, backwards {back}"
+                set_case(fn(i: int) -> int: i, n, gone, back, "int, {what}")
+                set_case(fn(i: int) -> str: "k{i}", n, gone, back, "str, {what}")
+            }
+        }
+    }
+}
+
+test fn json_text_skips_a_removed_key() {
+    for name, gone in GONE {
+        for n in SIZES {
+            m: Map[str, int] = {}
+            for i in 0..n {
+                m["k{i}"] = i
+            }
+            for i in 0..n {
+                if gone(i, n) {
+                    _ := m.remove("k{i}")
+                }
+            }
+            keep := left(n, gone)
+            q := "\""
+            want := "{{" + ",".join(["{q}k{i}{q}:{i}" for i in keep]) + "}}"
+            text := json.encode(m)
+            assert text == want, "encode: {name} of {n}"
+            match json.decode[Map[str, int]](text) {
+                ?back { assert back == m and back.keys() == m.keys(), "decode: {name} of {n}" }
+                !e { assert false, e.error() }
+            }
+        }
+    }
+}
+
+# A map is no key itself; a struct that holds one can be, with its own `hash` and `eq`.
+struct Held(Eq, Hashable) {
+    m: Map[int, int]
+    s: Set[int]
+    fn hash(self) -> int {
+        return self.m.len()
+    }
+    fn eq(self, other: Held) -> bool {
+        return self.m == other.m and self.s == other.s
+    }
+}
+
+test fn a_key_that_holds_a_map_matches_one_that_never_had_the_removed_entry() {
+    m := {1: 1, 2: 2, 3: 3}
+    s := {1, 2, 3}
+    _ := m.remove(2)
+    _ := s.remove(2)
+    seen := {Held(m, s): "yes"}
+    assert seen.get(Held({1: 1, 3: 3}, {1, 3})) == ?"yes"
+    assert seen.get(Held({1: 1, 2: 2, 3: 3}, {1, 3})) == None
+    assert seen.keys()[0].m.keys() == [1, 3]
+}
+
+test fn a_shared_box_skips_a_removed_key() {
+    a := Shared({"a": 1, "b": 2, "c": 3})
+    a.update(fn(m: Map[str, int]) -> Map[str, int] {
+        _ := m.remove("b")
+        return m
+    })
+    assert a.read(fn(m: Map[str, int]) -> str: text(m)) == text({"a": 1, "c": 3})
+    r := ConcurrentMap(RwShared({"a": 1, "b": 2, "c": 3}))
+    assert r.remove("b") == ?2
+    assert r.remove("b") == None
+    assert r.len() == 2
+    assert r.get("b") == None and r.get("c") == ?3
+    assert r.fold_entries("", fn(acc: str, k: str, v: int) -> str: "{acc}{k}{v}") == "a1c3"
+    assert r.snapshot().keys() == ["a", "c"]
+    e := ConcurrentSet(RwShared({1, 2, 3}))
+    assert e.remove(2) and not e.remove(2)
+    assert e.len() == 2
+    assert e.insert(2)
+    assert List.from_iter(e.snapshot()) == [1, 3, 2]
+}
+
+# One key in, the oldest out: the live entries keep moving along the block, across many cleanups.
+test fn a_map_as_a_queue_keeps_its_order() {
+    m: Map[int, int] = {}
+    s: Set[int] = Set()
+    for i in 0..5000 {
+        m[i] = i
+        assert s.insert(i)
+        if i >= 20 {
+            assert m.remove(i - 20) == ?(i - 20)
+            assert s.remove(i - 20)
+        }
+        if i % 97 == 0 {
+            want := [k for k in (if i >= 20: i - 19 else: 0)..(i + 1)]
+            assert m.keys() == want, "keys at {i}"
+            assert List.from_iter(s) == want, "set at {i}"
+        }
+    }
+}
+
+test fn printed_text_after_a_remove() {
+    m := {"a": 1, "b": 2, "c": 3}
+    _ := m.remove("b")
+    assert text(m) == "{{'a': 1, 'c': 3}}"
+    m["b"] = 2
+    assert text(m) == "{{'a': 1, 'c': 3, 'b': 2}}"
+    s := {1, 2}
+    _ := s.remove(1)
+    _ := s.remove(2)
+    assert text(s) == "Set()"
+}
