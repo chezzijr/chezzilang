@@ -388,10 +388,22 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
    `a: Any = 5; o: int? = 5; print(a == o)` prints `false`.
 7. **`io.read_line` faults on invalid UTF-8 at EOF** (`std/io.chz`, `src/native/io.rs`); it should
    give an error, as `b.decode()` does.
-8. **Flaky floor:** `threads_one_serializes_cpu_bound_{callback,parallel}_tasks`
-   (`tests/chezzi_threads_cli.rs`) trip their "finished too fast" floor at times. `burn(750000)` at
-   T=1 is bimodal across processes; with ASLR off (`setarch -R`) it is not. `child_rusage::burn_scale`
-   calibrates in one process and the test measures in another.
+8. **Flaky tests.** Each fails on a busy box with no change to the code it tests. Rerun one alone before
+   you blame a branch.
+   - `threads_one_serializes_cpu_bound_{callback,parallel}_tasks` (`tests/chezzi_threads_cli.rs`) trip their
+     "finished too fast" floor at times. `burn(750000)` at T=1 is bimodal across processes; with ASLR off
+     (`setarch -R`) it is not. `child_rusage::burn_scale` calibrates in one process and the test measures
+     in another.
+   - `exhausted_closure_pool_faults_cleanly_instead_of_crashing` (`tests/ffi_stored_callback.rs`): the process
+     aborts with `failed to allocate an alternative stack: Cannot allocate memory` in a `chezzi-mn` thread, or
+     `memory allocation of 41 bytes failed`. The program caps its own address space and fills it, and a worker
+     thread that starts after that finds no memory. 10 of 120 runs failed (2026-12-26, 8 copies of the test
+     file at once, load 25-67), 0 of 100 when only this test runs. The same abort from the C-call watcher
+     thread was fixed in November ([2026-11.md](docs/history/progress/2026-11.md)). Not fixed: start the
+     workers before the cap, or let a failed thread start be a fault.
+   - `long_text_is_not_quadratic` (`tests/chz/stdlib/string_helpers_test.chz`) has a 5 s wall-clock limit. It
+     took 6.2 s and 5.3 s in 2 of 3 full nextest runs beside other cargo builds (2026-12-26, debug build).
+     Alone the whole file takes 1.4 s.
 9. **Native defaults, review lows.** The native fn-value cache key `FnKey::Native(name, ptr)`
     (`src/vm/exec.rs`) has no module; `native_decl_defaults` (`src/base/builtin_method.rs`) returns
     `DeclDefaults::NONE` when a defaulted decl finds no row, where it should fail;
