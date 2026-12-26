@@ -67,6 +67,8 @@ use std::sync::{Arc, OnceLock};
 
 #[path = "jit_access.rs"]
 mod access;
+#[path = "jit_map.rs"]
+mod map;
 pub(super) use access::DIRECT;
 
 /// A compiled function closed successfully.
@@ -1748,7 +1750,25 @@ impl Lower<'_, '_> {
         {
             return self.lower_method_inline(method, argc, ic, ip, span, implementors);
         }
+        if hook.is_none() && self.lower_lookup_method(method, argc, ic, ip, span) {
+            return Ok(());
+        }
         self.sync();
+        let word = self.call_method(method, argc, hook, ic, ip, span);
+        self.vst.push(word);
+        Ok(())
+    }
+
+    /// Call `host_method`, with the receiver and the arguments on `vm.stack`; gives the result.
+    fn call_method(
+        &mut self,
+        method: crate::base::method_table::MethodId,
+        argc: usize,
+        hook: Option<crate::base::hooks::Hook>,
+        ic: u32,
+        ip: usize,
+        span: crate::lexer::Span,
+    ) -> cranelift_codegen::ir::Value {
         let f = declare(self.module, self.bcx, self.helpers.method);
         let method = self.bcx.ins().iconst(types::I64, method.0 as i64);
         let argc = self.bcx.ins().iconst(types::I64, argc as i64);
@@ -1771,12 +1791,9 @@ impl Lower<'_, '_> {
         );
         let status = self.bcx.inst_results(call)[0];
         self.finish_synced_status(status, ip);
-        let word = self
-            .bcx
+        self.bcx
             .ins()
-            .load(types::I64, MemFlagsData::trusted(), out, 0);
-        self.vst.push(word);
-        Ok(())
+            .load(types::I64, MemFlagsData::trusted(), out, 0)
     }
 
     /// Inline each implementor's body into the caller behind a runtime pid compare. The dispatch

@@ -1,6 +1,6 @@
-# The JIT ABI (revision 3)
+# The JIT ABI (revision 4)
 
-**Status: frozen 2026-12-05 (DEC-301); revision 2 adds the `CallProto` opcode (2026-12-09); revision 3 puts most floats in the value word (2026-12-25), fixes the layout of `Obj` and `Fields` and keeps a small enum payload in the object (2026-12-26).**
+**Status: frozen 2026-12-05 (DEC-301); revision 2 adds the `CallProto` opcode (2026-12-09); revision 3 puts most floats in the value word (2026-12-25), fixes the layout of `Obj` and `Fields` and keeps a small enum payload in the object (2026-12-26); revision 4 fixes the entry block and the index of a map or set (2026-12-26).**
 This document is the contract between the bytecode compiler, the interpreter, and any JIT.
 Revision 1 froze four surfaces:
 
@@ -421,6 +421,13 @@ keys — the JIT's field and variant guards read them. `Obj::Closure.captured` i
 `ObjLayout::probe` (`src/vm/jit_layout.rs`) measures the tags and offsets from real values, once per run. A swept slot
 has its own tag, so a tag test rejects it.
 
+**A map or a set** (`Table`, `src/vm/map_data.rs`) is two `RVec`s: the entries in insertion order, and the index. An entry
+is a run of words: the cached hash, the key, the value (a map only), and a number word whose top bit marks a removed
+entry. The entry block has one more word after its header, the count of marked entries; no other `RVec` block has it. An
+index slot is one word: a 24-bit hash tag, then the entry's position plus 1 in 40 bits; zero is empty. The index length is
+a power of two, the first slot is the top bits of `hash * SPREAD`, and a probe steps by one. The hash of an int is the
+bits of its `f64`. `TableLayout` (`src/vm/jit_layout.rs`) holds the offsets.
+
 ## 7. What crosses a task boundary
 
 A Chezzi task shares the parent's values by handle, the Go rule. Nothing a task gets is a copy.
@@ -457,7 +464,7 @@ The run has one heap, shared by every task. Collection is stop-the-world:
 
 `Heap::alloc` **never collects**. It charges the allocation and returns a slot; the next safepoint decides whether a
 collection is due. `Heap::write` is the one write door for a reachable object and settles its byte charge at the next
-safepoint. Only compiled code that replaces the word in an existing field or list slot skips it (§10): the object
+safepoint. Only compiled code that replaces the word in an existing field, list slot or map value skips it (§10): the object
 cannot grow, and there is no write barrier.
 
 ### 8.2 The roots
@@ -526,6 +533,8 @@ A local read or write is a native load or store through `&mut stack[base]`, re-d
 
 **Direct access (2026-12-26, x86-64 only; `src/vm/jit_access.rs`).** `GetField`/`SetField`, `GetIndex`/`SetIndex` on a list, `ArrLen` and `GetGlobalSlot` are plain loads and stores behind a test of the object's tag, then of the struct's type id (at most 4 types that declare the field name) or the list's bounds. A failed test calls the helper, the one implementation of every slow case and fault. A list's block pointer is loaded again at each access, so none is kept over a safepoint. `MatchArm` compares the variant id with each id that `arm_matches` accepts, the interpreter's own test, and copies the payload into the arm's slots; a wrong bind count and a value that is no enum deopt. On another target the helpers stay and the interpreter runs `match`: Cranelift has no Release store.
 
+**An `int` key (2026-12-26, x86-64 only; `src/vm/jit_map.rs`).** `m[k]`, `m[k] = v` on a key that is there, `x in c`, `contains` on a map or set, and `m.get` search the table inline (§6) when the key is an inline int. The helper answers for every other key, a key that is not there, and an entry with the same hash and another key word. So an insert, a growth, a fault and every `eq` keep one implementation. A probe takes at most one turn of the index, and a position is tested against the length of the entry block that was read first, so a race gives a wrong or a missed hit and no bad access. The value is read before the removed mark, so an entry removed before the read is a miss. A remove writes the mark and no other word. `m.get` then calls the helper that builds an enum value.
+
 A **deopt** is not a restart. A failing lowering leaves the operand stack at that op's entry and
 returns `BAIL_BASE | ip`; the interpreter runs that instruction with the slots the compiled code
 already wrote, so a compiled loop can re-enter at its header (§4.6) after a deopt or a reduction `YIELD`, and a later
@@ -552,8 +561,9 @@ compares raw stdout, stderr and exit status at the default worker count and at `
 
 ## 11. Revising this ABI
 
-This document is **revision 3**: revision 1, plus the `CallProto` opcode (revision 2, 2026-12-09), plus inline
-floats (2026-12-25), the fixed layout of `Obj` and `Fields` and the enum payload as a `Fields` (2026-12-26). A change to the opcode set, a `Value`
+This document is **revision 4**: revision 1, plus the `CallProto` opcode (revision 2, 2026-12-09), plus inline
+floats (2026-12-25), the fixed layout of `Obj` and `Fields` and the enum payload as a `Fields` (revision 3, 2026-12-26), plus the
+entry block and index of a map or set (§6, 2026-12-26). A change to the opcode set, a `Value`
 tag, the inline int or float range, the `UNINIT` encoding, an `Obj` variant (payload, GC edges, `Identity`, or the 64-byte
 cap), a `Proto` field the calling convention reads, the frame layout, the witness/default/variadic rules, the root
 set, the safepoint semantics or the GC door is a revision. The revision number and this document change in the same

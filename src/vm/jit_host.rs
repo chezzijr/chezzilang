@@ -420,6 +420,7 @@ pub(super) extern "C" fn host_method(
                 status
             }
             MethodTarget::Native(arm) => {
+                count_access(vm);
                 let args: Vec<Value> = vm.stack[at + 1..].to_vec();
                 // `push` grows a list and `join` allocates; poll with the operands rooted on `vm.stack`.
                 vm.gc_poll();
@@ -486,6 +487,7 @@ pub(super) extern "C" fn host_method(
             status
         }
         MethodEntry::Native(arm) => {
+            count_access(vm);
             fill_method_site(
                 vm,
                 site as usize,
@@ -954,6 +956,7 @@ pub(super) extern "C" fn host_contains(
     out: u64,
 ) -> u64 {
     let vm = unsafe { &mut *vm };
+    count_access(vm);
     if vm.stack.len() < 2 {
         return BAIL_BASE;
     }

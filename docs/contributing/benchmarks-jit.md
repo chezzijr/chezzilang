@@ -100,6 +100,29 @@ calls in a loop; without the default, or with a read in place of the write, they
 The other benches run at most 1.3% more instructions than on the base. The list copy in `map`, `filter` and
 `fold` stays: 3M elements copy in under 37 ms.
 
+## An `int` key found in compiled code (2026-12-26)
+
+Base: this branch before the change (`a14287d1`), user instructions, one run each. A row is a loop of 5M steps over 8 or 9
+`int` keys.
+
+| operation | base Minstr | now Minstr | change |
+|---|---:|---:|---:|
+| `m[k]` | 3378 | 1056 | -69% |
+| `m[k] = v` | 3939 | 923 | -77% |
+| `m[k] += 1` | 6931 | 1408 | -80% |
+| `k in m` | 3881 | 1379 | -64% |
+| `m.contains(k)` | 5531 | 2197 | -60% |
+| `m.get(k) ?? 0` | 7392 | 4323 | -42% |
+| `x in s` | 3724 | 1372 | -63% |
+| `s.contains(x)` | 5104 | 2150 | -58% |
+| bench `map` | 886 | 429 | -52% |
+| bench `map_methods` | 6688 | 4661 | -30% |
+| bench `set` | 4281 | 3077 | -28% |
+
+`insert` and `remove` are unchanged. A new key is searched twice, once inline and once by the helper: `many_map` (1M new
+keys) runs 2.6% more instructions and 5.7% more cycles (median of 9), `map_str` 1.6% and 2.8%. The other benches run at
+most 0.6% more instructions.
+
 ## Map and Set methods, and `in` (2026-12-26)
 
 Base `80555c13`, user instructions (`perf stat -e instructions:u`), one run each; the box was too loaded for times. A row

@@ -4,8 +4,9 @@
 //! `offset_of!` cannot name an enum variant, so [`ObjLayout::probe`] reads each offset from a built value.
 
 use super::heap::{Fields, Obj};
+use super::map_data::{MapData, SetData, Table};
 use super::module_data::ModuleData;
-use super::rvec::RVec;
+use super::rvec::{CachedHash, Elem, Numbered, NumberedSlot, RVec};
 use super::value::Value;
 
 /// Tags and byte offsets from the start of an [`Obj`].
@@ -26,6 +27,43 @@ pub(super) struct ObjLayout {
     /// The payload, stored as a struct's fields are.
     pub(super) enum_inline: i32,
     pub(super) enum_spill: i32,
+    pub(super) map: TableLayout,
+    pub(super) set: TableLayout,
+}
+
+/// Where a map or a set keeps an entry. `entries` and `index` count from the start of the [`Obj`]; the
+/// others from the start of the entry block, for entry 0.
+pub(super) struct TableLayout {
+    pub(super) tag: u8,
+    /// The `RVec` of the entries.
+    pub(super) entries: i32,
+    /// The `RVec` of the index slots.
+    pub(super) index: i32,
+    pub(super) stride: i32,
+    pub(super) hash: i32,
+    pub(super) key: i32,
+    /// The last word of the entry: a map's value.
+    pub(super) last: i32,
+    /// The number word: negative when the entry is removed.
+    pub(super) num: i32,
+}
+
+impl TableLayout {
+    fn of<E: CachedHash>(obj: &Obj, table: &Table<E>) -> TableLayout {
+        type Slot<E> = NumberedSlot<<E as Elem>::Slot>;
+        let table = offset(obj, table);
+        let entry = |word: usize| (RVec::<Numbered<E>>::DATA + word) as i32;
+        TableLayout {
+            tag: tag(obj),
+            entries: table + Table::<E>::ENTRIES as i32,
+            index: table + Table::<E>::INDEX as i32,
+            stride: size_of::<Slot<E>>() as i32,
+            hash: entry(Slot::<E>::HASH),
+            key: entry(Slot::<E>::KEY),
+            last: entry(Slot::<E>::LAST),
+            num: entry(Slot::<E>::NUM),
+        }
+    }
 }
 
 /// The tag of `obj`.
@@ -52,6 +90,8 @@ impl ObjLayout {
         let (inline, spill) = (structure(1), structure(Fields::INLINE_MAX + 1));
         let (small, big) = (variant(1), variant(Fields::INLINE_MAX + 1));
         let list = Obj::List(RVec::new());
+        let map = Obj::Map(MapData::default());
+        let set = Obj::Set(SetData::default());
         let module = Obj::Module(Box::new(ModuleData::new(
             "".into(),
             RVec::new(),
@@ -76,7 +116,9 @@ impl ObjLayout {
                 payload: Fields::Spill(values_block),
                 ..
             },
-        ) = (&inline, &spill, &list, &module, &small, &big)
+            Obj::Map(map_table),
+            Obj::Set(set_table),
+        ) = (&inline, &spill, &list, &module, &small, &big, &map, &set)
         else {
             unreachable!("each value was built as its variant")
         };
@@ -92,6 +134,8 @@ impl ObjLayout {
             enum_id: offset(&small, variant_id),
             enum_inline: offset(&small, &values[0]),
             enum_spill: offset(&big, values_block),
+            map: TableLayout::of(&map, map_table),
+            set: TableLayout::of(&set, set_table),
         }
     }
 }
@@ -99,6 +143,7 @@ impl ObjLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::heap::Heap;
     use crate::vm::heap_slab::Slot;
 
     /// The `T` at `at` bytes from the start of `slot`.
@@ -173,12 +218,49 @@ mod tests {
             assert!(item(&list, l.list_items, i) == v, "item {i}");
             assert!(globals.get(i) == v, "global {i}");
         }
+        let heap = Heap::new();
+        let (m, s) = (MapData::default(), SetData::default());
+        for i in 0..5i64 {
+            m.push(&heap, 40 + i as u64, Value::int(i), Value::int(-i));
+            s.push(&heap, 40 + i as u64, Value::int(i));
+        }
+        m.remove_at(&heap, 2);
+        s.remove_at(&heap, 2);
+        for (table, l) in [(slot(Obj::Map(m)), &l.map), (slot(Obj::Set(s)), &l.set)] {
+            assert_eq!(read::<u8>(&table, 0), l.tag);
+            let entries: *const u8 = read(&table, l.entries + RVec::<Value>::BLOCK as i32);
+            let index: *const u8 = read(&table, l.index + RVec::<Value>::BLOCK as i32);
+            // SAFETY: both blocks are live, and entry `i` is below the five the block holds.
+            let word =
+                |block: *const u8, at: i32| unsafe { block.add(at as usize).cast::<u64>().read() };
+            assert_eq!(word(entries, RVec::<Value>::LEN as i32), 5);
+            assert_eq!(word(index, RVec::<Value>::LEN as i32), 16);
+            for i in 0..5 {
+                let at = |field: i32| word(entries, field + i * l.stride);
+                assert_eq!(at(l.hash), 40 + i as u64);
+                let live = i != 2;
+                assert_eq!((at(l.num) as i64) >= 0, live, "the mark of entry {i}");
+                if live {
+                    let sign = if l.last == l.key { 1 } else { -1 };
+                    let i = i64::from(i);
+                    assert!(Value::from_bits(at(l.key)) == Value::int(i));
+                    assert!(Value::from_bits(at(l.last)) == Value::int(sign * i));
+                }
+            }
+        }
         // The kinds differ, and a swept slot is none of them.
         let empty = read::<u8>(&Slot { obj: None }, 0);
-        let tags = [l.struct_tag, l.list_tag, l.enum_tag, empty];
+        let tags = [
+            l.struct_tag,
+            l.list_tag,
+            l.enum_tag,
+            l.map.tag,
+            l.set.tag,
+            empty,
+        ];
         assert_eq!(
             tags.iter().collect::<std::collections::HashSet<_>>().len(),
-            4
+            6
         );
     }
 }
