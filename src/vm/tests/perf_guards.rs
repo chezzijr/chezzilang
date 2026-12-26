@@ -273,7 +273,7 @@ fn per_char_sites_render_unchanged() {
 #[test]
 fn fxhash_map_int_keys_insert_lookup_remove() {
     // Int keys hash straight to f64 bits, so this exercises only the index BuildHasher. Insert,
-    // read, remove (rebuilds the index), then re-insert — all must agree with the interpreter.
+    // read, remove, then re-insert — all must agree with the interpreter.
     let src = "m := {}\ni := 0\nwhile i < 50 {\n    m[i] = i * 2\n    i = i + 1\n}\n\
                    m.remove(10)\nm.remove(20)\nm[10] = 999\n\
                    acc := 0\nfor k in m.keys() {\n    acc = acc + m[k]\n}\nprint(acc)\nprint(m.len())\n";

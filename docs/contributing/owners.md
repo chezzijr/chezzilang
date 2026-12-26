@@ -265,7 +265,7 @@ file at 2,500 lines and a test file at 3,500.
 | VM: shared heap state | `vm/heap_core.rs` (`HeapCore`: the slab, the free list, the mark bits, the run-wide GC counters, shared by every `Heap` handle of one run) |
 | VM: retiring vector | `vm/rvec.rs` (`RVec`, the growable vector of `Elem`s whose grows retire the old block on the `Heap` handle's `RetireList`; the run's list, which the stop-the-world sweep frees) |
 | VM: allocation budget | `vm/alloc_budget.rs` (the one decider of "may this fill-sized block be attempted": host `MemAvailable` and the cgroup's remaining `memory.max`, whichever is smaller, read once; the list/string repeat and string pad consult it) |
-| VM: map and set payloads | `vm/map_data.rs` (`MapData`, `SetData`, and their index: an open-addressing table on atomic slots whose old tables retire) |
+| VM: map and set payloads | `vm/map_data.rs` (`Table`, whose `MapData` and `SetData` forms are the two payloads; their index: an open-addressing table on atomic slots whose old tables retire; and the removed mark: which entries of the block are removed, and when a cleanup drops them. The block is private, so every reader goes through `Table`'s accessors, which skip a marked entry) |
 | VM: module payload | `vm/module_data.rs` (`ModuleData`: a module's global slots, and its name and name-to-slot index behind one `RwLock`) |
 | VM: module table | `vm/module_table.rs` (`ModuleTable`: the run's one table of module objects by index, atomic slots) |
 | VM: GC roots | `vm/root_registry.rs` (`RootView`, the one root walk of an execution context that `Vm::gc_roots`, `GeneratorCore::gc_roots` and `FiberCtx::roots` call; `RootRegistry`, the run's list of boxed fiber contexts, each a `CtxBox`) |

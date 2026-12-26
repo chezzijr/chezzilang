@@ -206,8 +206,8 @@ impl Vm {
                 Obj::Map(_) if open.is_back_edge(h) => Ok("{...}".to_string()),
                 Obj::Map(m) => {
                     let opened = open.enter(h);
-                    let parts = (&m.entries)
-                        .into_iter()
+                    let parts = m
+                        .iter()
                         .map(|(_, k, v)| {
                             let k = self.display_walk(k, depth + 1, open)?;
                             Ok(format!("{k}: {}", self.display_walk(v, depth + 1, open)?))
@@ -217,14 +217,14 @@ impl Vm {
                     Ok(format!("{{{}}}", parts?.join(", ")))
                 }
                 Obj::Set(s) => {
-                    if s.entries.is_empty() {
+                    if s.is_empty() {
                         Ok("Set()".to_string())
                     } else if open.is_back_edge(h) {
                         Ok("Set(...)".to_string())
                     } else {
                         let opened = open.enter(h);
-                        let parts = (&s.entries)
-                            .into_iter()
+                        let parts = s
+                            .iter()
                             .map(|(_, v)| self.display_walk(v, depth + 1, open))
                             .collect::<Result<Vec<_>, _>>();
                         open.leave(opened);
@@ -908,14 +908,14 @@ impl Vm {
                 }
             }
             Obj::Map(m) => {
-                for (_, k, v) in m.entries.iter() {
+                for (_, k, v) in m.iter() {
                     if !f(k)? || !f(v)? {
                         return Ok(false);
                     }
                 }
             }
             Obj::Set(s) => {
-                for (_, e) in s.entries.iter() {
+                for (_, e) in s.iter() {
                     if !f(e)? {
                         return Ok(false);
                     }
@@ -1065,7 +1065,7 @@ impl Vm {
                 out.push('{');
                 return Ok(Got::Open(Open::Map, h, d + 1));
             }
-            Obj::Set(s) if s.entries.is_empty() => out.push_str("Set()"),
+            Obj::Set(s) if s.is_empty() => out.push_str("Set()"),
             Obj::Set(_) if open.contains(&h) => out.push_str("Set(...)"),
             Obj::Set(_) => {
                 out.push('{');

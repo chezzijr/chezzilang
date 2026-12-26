@@ -2016,8 +2016,9 @@ fn a_panic_inside_a_resume_leaves_the_generator_done() {
 
 /// M2.5 — two threads race on one list `L` and one map `M` through two `Vm` handles on one heap,
 /// by the paths a Chezzi program takes (`core_method`, `get_index`, `drain_iterable`). Thread A
-/// pushes, inserts, removes every 7th op (an index rebuild and an entry block retire) and sorts
-/// every 500th (`replace`); thread B reads `L[i]`, `L.len()`, probes `M` and iterates `M`. A racy
+/// pushes, inserts, removes every 7th op, sorts every 500th (`replace`) and keeps a map `Q` as a
+/// queue (one key in, the oldest out: a cleanup retires its entry block and index every few ops);
+/// thread B reads `L[i]`, `L.len()`, probes `M` and `Q` and iterates them. A racy
 /// wrong value or a fault is the user's bug (Go parity); a read of freed memory is not: every read
 /// gives a value of its element type, and after a collection `L` and `M` are sane. Run under
 /// `CHEZZI_GC_STRESS=1` too.
@@ -2025,21 +2026,28 @@ fn a_panic_inside_a_resume_leaves_the_generator_done() {
 fn two_vms_race_on_one_list_and_map_without_uaf() {
     const OPS: i64 = 10_000;
     const READS: u32 = 16;
+    const QUEUE: i64 = 20;
     let src = "\
 L: List[int] = []
 M: Map[int, str] = {}
+Q: Map[int, str] = {}
 
 fn main() {}
 main()"
         .to_string();
     // One op of one thread: `Ok(true)` when every value it read has its element type.
-    fn writer_op(w: &mut Vm, l: GcRef, m: GcRef, k: i64) -> Result<bool, RuntimeError> {
+    fn writer_op(w: &mut Vm, [l, m, q]: [GcRef; 3], k: i64) -> Result<bool, RuntimeError> {
         let sp = Span::RUNTIME;
         w.core_method(l, "push", &[Value::int(k)], sp)?;
         let s = w.alloc_str(k.to_string());
         w.core_method(m, "insert", &[Value::int(k), s], sp)?;
         if k > 0 && k % 7 == 0 {
             w.core_method(m, "remove", &[Value::int(k - 3)], sp)?;
+        }
+        let s = w.alloc_str(k.to_string());
+        w.core_method(q, "insert", &[Value::int(k), s], sp)?;
+        if k >= QUEUE {
+            w.core_method(q, "remove", &[Value::int(k - QUEUE)], sp)?;
         }
         if k > 0 && k % 500 == 0 {
             w.core_method(l, "sort", &[], sp)?;
@@ -2052,8 +2060,7 @@ main()"
     /// `seen` counts the reads that found data: an in-range `L[i]` and a `Some` probe hit.
     fn reader_op(
         w: &mut Vm,
-        l: GcRef,
-        m: GcRef,
+        [l, m, q]: [GcRef; 3],
         k: i64,
         r: u64,
         seen: &mut (usize, usize),
@@ -2074,7 +2081,12 @@ main()"
                 seen.0 += usize::from(good);
                 sane &= good;
             }
-            let got = w.core_method(m, "get", &[Value::int((x >> 20) as i64 % OPS)], sp)?;
+            // `Q` holds the last `QUEUE` keys the writer made: about this thread's `k`.
+            let (map, key) = match j % 2 {
+                0 => (m, (x >> 20) as i64 % OPS),
+                _ => (q, k - (x >> 20) as i64 % QUEUE),
+            };
+            let got = w.core_method(map, "get", &[Value::int(key)], sp)?;
             sane &= match w.heap.get(got.as_obj().expect("an Option")) {
                 Obj::Enum {
                     variant_id,
@@ -2088,8 +2100,9 @@ main()"
                 _ => false,
             };
         }
-        if k % 100 == 0 {
-            for pair in w.drain_iterable(Value::obj(m), sp)? {
+        let walked = if k % 100 == 0 { m } else { q };
+        if k % 100 == 0 || k % 10 == 1 {
+            for pair in w.drain_iterable(Value::obj(walked), sp)? {
                 sane &= match pair.as_obj().map(|h| w.heap.get(h)) {
                     Some(Obj::Tuple(kv)) => match kv[..] {
                         [k, v] => k.as_int_inline().is_some() && is_str(w, v),
@@ -2103,10 +2116,10 @@ main()"
     }
     let (faults, garbage, (reads, hits)) = share_handle(
         src,
-        &["L", "M"],
+        &["L", "M", "Q"],
         2,
         |i, w, g| {
-            let (l, m) = (g[0], g[1]);
+            let shared = [g[0], g[1], g[2]];
             let (mut faults, mut garbage, mut seen) = (0usize, 0usize, (0usize, 0usize));
             let mut r = 0x9E37_79B9_7F4A_7C15u64;
             for k in 0..OPS {
@@ -2123,9 +2136,9 @@ main()"
                 r ^= r << 17;
                 let op = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if i == 0 {
-                        writer_op(w, l, m, k)
+                        writer_op(w, shared, k)
                     } else {
-                        reader_op(w, l, m, k, r, &mut seen)
+                        reader_op(w, shared, k, r, &mut seen)
                     }
                 }));
                 match op {
@@ -2161,21 +2174,32 @@ main()"
             let removed = |k: i64| k >= 4 && k % 7 == 4 && k + 3 < OPS;
             let want: Vec<i64> = (0..OPS).filter(|&k| !removed(k)).collect();
             let entries = match root.heap.get(m) {
-                Obj::Map(md) => md.entries.to_vec(),
+                Obj::Map(md) => md.to_vec(),
                 _ => panic!("M is a map"),
             };
             let mut keys: Vec<i64> = entries.iter().map(|e| e.1.as_int()).collect();
             keys.sort();
             assert_eq!(keys, want, "M holds each live key once");
-            for (p, (_, k, v)) in entries.into_iter().enumerate() {
+            for (_, k, v) in entries {
                 let hk = root.scalar_hash(k);
                 let at = root.map_probe(m, hk, k, Span::RUNTIME).expect("a probe");
-                assert_eq!(at, Some(p), "key {} probes to its own entry", k.as_int());
+                // A position counts removed entries too, so read the entry it names.
+                let hit = root.heap.get(m).as_map().and_then(|md| md.entry_at(at?));
+                assert_eq!(hit, Some((hk, k, v)), "key {} probes to itself", k.as_int());
                 let Obj::Str(s) = root.heap.get(v.as_obj().expect("a str")) else {
                     panic!("a str value")
                 };
                 assert_eq!(s.to_string(), k.as_int().to_string());
             }
+            let queued: Vec<i64> = match root.heap.get(g[2]) {
+                Obj::Map(md) => md.iter().map(|e| e.1.as_int()).collect(),
+                _ => panic!("Q is a map"),
+            };
+            assert_eq!(
+                queued,
+                (OPS - QUEUE..OPS).collect::<Vec<_>>(),
+                "Q's last keys"
+            );
             let faults: usize = results.iter().map(|r| r.0).sum();
             let garbage: usize = results.iter().map(|r| r.1).sum();
             let seen = results

@@ -332,7 +332,7 @@ impl Vm {
     pub(super) fn builtin_items<C: FromIterator<Value>>(&mut self, h: GcRef) -> Option<C> {
         match self.heap.get(h) {
             Obj::List(items) => Some(items.iter().collect()),
-            Obj::Set(s) => Some(s.entries.iter().map(|(_, e)| e).collect()),
+            Obj::Set(s) => Some(s.iter().map(|(_, e)| e).collect()),
             Obj::Map(_) => Some(self.map_pairs(h).into_iter().collect()),
             Obj::Bytes(b) => Some(b.iter().map(|&x| Value::int(x as i64)).collect()),
             Obj::ByteArray(b) => Some(b.iter().map(|x| Value::int(x as i64)).collect()),
@@ -719,10 +719,7 @@ impl Vm {
                     };
                     b.get(i)
                 };
-                if self
-                    .set_slot(&set.entries, set.candidates(he), v, span)?
-                    .is_none()
-                {
+                if self.set_slot(&set, he, v, span)?.is_none() {
                     set.push(&self.heap, he, v);
                 }
             }
@@ -775,7 +772,7 @@ impl Vm {
                 self.push(k);
                 let hk = self.hash_key_rooted(k, &[v], span)?;
                 // last-wins upsert (mirrors the map literal).
-                let pos = self.map_slot(&map.entries, map.candidates(hk), k, span)?;
+                let pos = self.map_slot(&map, hk, k, span)?;
                 if pos.and_then(|p| map.set_value(p, v)).is_none() {
                     map.push(&self.heap, hk, k, v);
                 }
