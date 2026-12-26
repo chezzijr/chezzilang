@@ -1484,8 +1484,8 @@ impl Vm {
     }
 
     /// Call the compiled callback `t` ([`Vm::callback_target`]) from an interpreted loop, without a
-    /// frame. The loop has no op per element, so each call charges the reduction budget; when it is
-    /// spent nothing runs, and the frame the caller then pushes brings the dispatcher to its own yield.
+    /// frame. The loop has no op per element, so each call charges the reduction budget (at one runner
+    /// [`run_compiled`] does it); when it is spent nothing runs, and the frame the caller then pushes brings the dispatcher to its own yield.
     pub(super) fn run_callback(
         &mut self,
         t: &CallCache,
@@ -1493,7 +1493,7 @@ impl Vm {
         ret: RetAction,
         span: Span,
     ) -> Result<CallbackRun, RuntimeError> {
-        if self.mn.is_some() {
+        if self.mn.is_some() && !self.jit_one_runner {
             if self.reds == 0 {
                 return Ok(CallbackRun::NotRun);
             }
@@ -1529,9 +1529,12 @@ impl Vm {
         } else {
             let first = self.frames.len();
             self.jit_push_yielded();
+            let closure = Value::from_bits(t.word)
+                .as_obj()
+                .filter(|&h| matches!(self.heap.get(h), Obj::Closure { .. }));
             // The interpreter's loop called this frame, not a compiled caller.
             let frame = &mut self.frames[first];
-            frame.closure = Value::from_bits(t.word).as_obj();
+            frame.closure = closure;
             frame.yield_parked = false;
             frame.ret = ret;
             CallbackRun::Pushed
