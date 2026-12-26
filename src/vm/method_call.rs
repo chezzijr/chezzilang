@@ -394,8 +394,8 @@ impl Vm {
 
     /// The JIT's narrow method seam: run only the whitelisted core methods
     /// (`List.push`/`List.len`, `Str.len`/`Str.join`, and the key operations of `Map` and `Set`) on an
-    /// entry the caller already resolved. A map key or set element must be flat: the `hash` and `eq` of
-    /// any other one can be user code.
+    /// entry the caller already resolved. A map key or set element must be plain ([`Self::is_plain_key`]):
+    /// the `hash` and `eq` of any other one can be user code.
     /// `None` means the call is outside the seam, so compiled code deopts and the interpreter
     /// dispatches it. An `Err` is the method's own fault: every admitted method faults before it
     /// mutates, so the caller may deopt and let the interpreter raise the same fault at the same
@@ -414,10 +414,10 @@ impl Vm {
             NativeArm::Str(StrMethod::Len) => args.is_empty(),
             NativeArm::Str(StrMethod::Join) => args.len() == 1,
             NativeArm::Map(MapMethod::Len) | NativeArm::Set(SetMethod::Len) => args.is_empty(),
-            NativeArm::Map(MapMethod::Insert) => args.len() == 2 && self.is_flat_hash_key(args[0]),
+            NativeArm::Map(MapMethod::Insert) => args.len() == 2 && self.is_plain_key(args[0]),
             NativeArm::Map(MapMethod::Get | MapMethod::Contains | MapMethod::Remove)
             | NativeArm::Set(SetMethod::Contains | SetMethod::Insert | SetMethod::Remove) => {
-                args.len() == 1 && self.is_flat_hash_key(args[0])
+                args.len() == 1 && self.is_plain_key(args[0])
             }
             NativeArm::Int(_)
             | NativeArm::Float(_)
@@ -736,21 +736,21 @@ impl Vm {
                 self.sched_seed_point();
                 match self.shared_method(recv.as_gcref(), m, &args, span)? {
                     Some(v) => v,
-                    None => return Ok(()),
+                    None => return self.abort_halts(span),
                 }
             }
             NativeArm::RwShared(m) => {
                 self.sched_seed_point();
                 match self.rwshared_method(recv.as_gcref(), RwCall::Method(m), &args, span)? {
                     Some(v) => v,
-                    None => return Ok(()),
+                    None => return self.abort_halts(span),
                 }
             }
             NativeArm::RwSharedPrim(p) => {
                 self.sched_seed_point();
                 match self.rwshared_method(recv.as_gcref(), RwCall::Prim(p), &args, span)? {
                     Some(v) => v,
-                    None => return Ok(()),
+                    None => return self.abort_halts(span),
                 }
             }
             NativeArm::Atomic(m) => {
@@ -823,7 +823,7 @@ impl Vm {
             }
         };
         self.push(result);
-        Ok(())
+        self.abort_halts(span)
     }
 
     /// Run the intrinsic method `which` on `recv`: a kind's own cursor and module entries here,

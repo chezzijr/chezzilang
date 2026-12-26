@@ -383,3 +383,168 @@ print(f(m, 3000), m.len())
 ";
     both(src);
 }
+
+/// A tuple key of plain values, nested ones too, stays in compiled code: its hash and its compare run no
+/// user code.
+#[test]
+fn a_tuple_key_of_plain_values_stays_compiled() {
+    for (row, body, want) in [
+        ("k in m", "if k in m { t += 1 }", "750"),
+        ("m.contains", "if m.contains(k) { t += 1 }", "750"),
+        ("m.get", "if m.get(k) != no { t += 1 }", "750"),
+        ("m[k]", "if k in m { t += m[k] }", "1500"),
+        ("m[k] = v", "m[k] = i", "0"),
+        ("m.insert", "if m.insert(k, i) == no { t += 1 }", "1"),
+        ("m.remove", "if m.remove(k) != no { t += 1 }", "3"),
+        ("x in s", "if k in s { t += 1 }", "750"),
+        ("s.contains", "if s.contains(k) { t += 1 }", "750"),
+        ("s.insert", "if s.insert(k) { t += 1 }", "1"),
+        ("s.remove", "if s.remove(k) { t += 1 }", "3"),
+        ("x in xs", "if k in xs { t += 1 }", "750"),
+        (
+            "literal",
+            "t += {k: 1, (2, (\"z\", true)): 2}.len()",
+            "2000",
+        ),
+    ] {
+        let src = format!(
+            "\
+type Key = (int, (str, bool))
+
+fn op(m: Map[Key, int], s: Set[Key], xs: List[Key], ks: List[Key], n: int, no: int?) -> int {{
+    t := 0
+    i := 0
+    while i < n {{
+        k := ks[i % 4]
+        {body}
+        i += 1
+    }}
+    return t
+}}
+
+a: Key = (1, (\"x\", true))
+b: Key = (1, (\"y\", true))
+c: Key = (4611686018427387904, (\"\", false))
+d: Key = (1, (\"x\", false))
+print(op({{a: 1, b: 2, c: 3}}, {{a, b, c}}, [a, b, c], [a, b, c, d], 1000, None))
+"
+        );
+        let (vm, out) = both(&src);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("{want}\n"),
+            "{row}"
+        );
+        let (_, runs, bails, _) = counters(&vm);
+        assert!(runs > 0, "{row}: op did not run compiled");
+        assert_eq!(bails, 0, "{row}: deopts");
+    }
+}
+
+/// A tuple that holds a struct at any level runs the struct's own `hash` and `eq`, so it leaves compiled
+/// code first and each hook prints once. A very deep tuple answers as in the interpreter.
+#[test]
+fn a_tuple_key_with_a_hook_inside_runs_it_once() {
+    let src = "\
+import Eq, Hashable from std.cmp
+
+struct K(Eq, Hashable) {
+    n: int
+
+    fn hash(self) -> int {
+        print(\"hash {self.n}\")
+        return 7
+    }
+
+    fn eq(self, other: K) -> bool {
+        print(\"eq {self.n} {other.n}\")
+        return self.n == other.n
+    }
+}
+
+type Key = (int, (K, int))
+
+fn op(m: Map[Key, int], s: Set[Key], xs: List[Key], k: Key) -> int {
+    t := 0
+    if k in m { t += 1 }
+    if m.contains(k) { t += 10 }
+    if m.get(k) != None { t += 100 }
+    t += m[k] * 1000
+    m[k] = 5
+    if k in s { t += 10000 }
+    if s.insert(k) { t += 100000 }
+    if k in xs { t += 1000000 }
+    if m.remove(k) != None { t += 10000000 }
+    return t
+}
+
+type Deep = (((((((((((int, int), int), int), int), int), int), int), int), int), int), int)
+
+fn deep(m: Map[Deep, int], k: Deep, other: Deep) -> str {
+    return \"{k in m} {m[k]} {other in m} {m.get(other)}\"
+}
+
+fn nest(n: int) -> Deep {
+    return (((((((((((n, 1), 2), 3), 4), 5), 6), 7), 8), 9), 10), 11)
+}
+
+fn main() {
+    a: Key = (1, (K(1), 2))
+    b: Key = (1, (K(2), 2))
+    print(op({a: 1, b: 2}, {a}, [a, b], b))
+    print(deep({nest(1): 5}, nest(1), nest(2)))
+}
+
+main()
+";
+    assert!(compiles(src, "op"), "op is not compiled");
+    let (_, out) = both(src);
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.ends_with("\n11102111\ntrue 5 false None\n"),
+        "{}",
+        &out[out.len().saturating_sub(300)..]
+    );
+}
+
+/// The check of a tuple key looks at 16 values at most, those of inner tuples included, so a tuple that
+/// holds one inner tuple many times costs no more than any other.
+#[test]
+fn a_tuple_key_over_the_size_limit_leaves_compiled_code() {
+    let ints = |n: usize| vec!["7"; n].join(", ");
+    let shared = "a := (1, 2, 3, 4)\nb := (a, a, a, a)\nk := (b, b, b, b)";
+    let nested = (0..9).fold("1".to_string(), |t, n| format!("({t}, {n})"));
+    for (row, key, compiled) in [
+        ("16 values", format!("k := ({})", ints(16)), true),
+        ("17 values", format!("k := ({})", ints(17)), false),
+        (
+            "8 levels of pairs",
+            format!("k := {}", &nested[1..nested.len() - 4]),
+            true,
+        ),
+        ("9 levels of pairs", format!("k := {nested}"), false),
+        ("one inner tuple many times", shared.to_string(), false),
+    ] {
+        let src = format!(
+            "\
+fn op[K: Hashable](m: Map[K, int], k: K, n: int) -> int {{
+    t := 0
+    i := 0
+    while i < n {{
+        if k in m {{ t += 1 }}
+        i += 1
+    }}
+    return t
+}}
+
+{key}
+print(op({{k: 1}}, k, 1000))
+"
+        );
+        let (vm, out) = both(&src);
+        assert_eq!(String::from_utf8(out).unwrap(), "1000\n", "{row}");
+        let (_, runs, bails, _) = counters(&vm);
+        assert!(runs > 0, "{row}: op did not run compiled");
+        assert_eq!(bails == 0, compiled, "{row}: {bails} deopts");
+    }
+}

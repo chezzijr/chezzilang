@@ -361,10 +361,7 @@ impl Vm {
                 // a non-allocating defer never re-checks and runs to completion; only an allocating one
                 // re-trips. Zero cost when the cap is off (`over_cap()` is false forever when
                 // `mem_cap == 0`, and this only runs after an actual — infrequent — collect).
-                if self.heap.over_cap() {
-                    let over_rte = self
-                        .quiesce
-                        .over_memory_trip(self.heap.mem_cap(), Span::default());
+                if let Some(over_rte) = self.over_cap_abort(Span::default()) {
                     // FORCE the `is_over_memory` marker onto whatever error emerges (a `defer` may
                     // fault mid-unwind and replace it), so the marker travels WITH the error through
                     // every enclosing `run_until` (native re-entry) and the worker→parent fault

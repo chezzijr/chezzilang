@@ -716,7 +716,7 @@ pub(super) extern "C" fn host_iter_next(vm: *mut Vm, word: u64, out: u64) -> u64
 }
 
 /// `NewMap`: the literal's `2n` operands are on `vm.stack` (the lowering synced them) and stay
-/// rooted across every phase-1 hash. Only a literal whose keys are all FLAT scalar keys is
+/// rooted across every phase-1 hash. Only a literal whose keys are all plain ([`Vm::is_plain_key`]) is
 /// admitted here: a struct/enum key's `hash`/`eq` is user code that may print or mutate, so it
 /// deopts before any hook runs and the interpreter builds that literal once. The one
 /// [`Vm::new_map`] core consumes the operands and pushes the map; a fault leaves the stack as it
@@ -729,7 +729,7 @@ pub(super) extern "C" fn host_new_map(vm: *mut Vm, n: u64, line: u64, col: u64, 
     }
     let at = vm.stack.len() - 2 * n;
     for j in 0..n {
-        if !vm.is_flat_hash_key(vm.stack[at + 2 * j]) {
+        if !vm.is_plain_key(vm.stack[at + 2 * j]) {
             return BAIL_BASE;
         }
     }
@@ -742,7 +742,7 @@ pub(super) extern "C" fn host_new_map(vm: *mut Vm, n: u64, line: u64, col: u64, 
 }
 
 /// Whether `get_index` on this receiver and key stays free of user code. A list/str/bytes/
-/// bytearray read is pure; a map read is pure only for a flat scalar key. A struct/enum receiver
+/// bytearray read is pure; a map read is pure only for a plain key ([`Vm::is_plain_key`]). A struct/enum receiver
 /// (its `index` hook) or a struct/enum key (its `hash`/`eq` hook) may print or mutate, so the
 /// helper deopts BEFORE the hook runs — the interpreter then runs the op once, so no effect can
 /// replay.
@@ -750,7 +750,7 @@ fn is_pure_index_read(vm: &Vm, obj: Value, key: Value) -> bool {
     match obj.as_obj() {
         Some(h) => match vm.heap.get(h) {
             Obj::List(_) | Obj::Bytes(_) | Obj::ByteArray(_) | Obj::Str(_) => true,
-            Obj::Map(_) => vm.is_flat_hash_key(key),
+            Obj::Map(_) => vm.is_plain_key(key),
             Obj::BigInt(_)
             | Obj::FloatBox(_)
             | Obj::Iter { .. }
@@ -784,12 +784,12 @@ fn is_pure_index_read(vm: &Vm, obj: Value, key: Value) -> bool {
 }
 
 /// The write sibling of [`is_pure_index_read`]: a list or bytearray store is pure, and a map store
-/// is pure only for a flat scalar key (no user `hash`/`eq`).
+/// is pure only for a plain key (no user `hash`/`eq`).
 fn is_pure_index_write(vm: &Vm, obj: Value, key: Value) -> bool {
     match obj.as_obj() {
         Some(h) => match vm.heap.get(h) {
             Obj::List(_) | Obj::ByteArray(_) => true,
-            Obj::Map(_) => vm.is_flat_hash_key(key),
+            Obj::Map(_) => vm.is_plain_key(key),
             Obj::Str(_)
             | Obj::Bytes(_)
             | Obj::BigInt(_)
@@ -887,7 +887,7 @@ fn finish_pair(
     BAIL_BASE
 }
 
-/// `Contains`: the needle and the container are the top two `vm.stack` slots. A flat needle in a list,
+/// `Contains`: the needle and the container are the top two `vm.stack` slots. A plain needle ([`Vm::is_plain_key`]) in a list,
 /// str, map or set runs the interpreter's own [`Vm::op_contains`]: no `hash`, `eq` or `contains` hook can
 /// run, and nothing allocates. Any other pair deopts before it starts.
 pub(super) extern "C" fn host_contains(
@@ -908,7 +908,7 @@ pub(super) extern "C" fn host_contains(
         let obj = vm.heap.get(h);
         matches!(obj, Obj::List(_) | Obj::Str(_) | Obj::Map(_) | Obj::Set(_))
     });
-    if !builtin || !vm.is_flat_hash_key(needle) {
+    if !builtin || !vm.is_plain_key(needle) {
         return BAIL_BASE;
     }
     let run = vm.op_contains(false, span_of(line, col, file));

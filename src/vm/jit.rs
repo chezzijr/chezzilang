@@ -1190,7 +1190,7 @@ impl Lower<'_, '_> {
             }
             Op::NewMap(n) => {
                 // The literal's operands are on `vm.stack`; the helper runs the interpreter's one
-                // `new_map` core and pushes the map. Only flat scalar keys are admitted (a
+                // `new_map` core and pushes the map. Only plain keys are admitted (a
                 // struct/enum key's `hash`/`eq` is user code, so it deopts before any hook runs).
                 self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.new_map);
@@ -2097,8 +2097,9 @@ impl Vm {
     /// The `--max-heap` abort, when a collection in compiled code since the last check found the live
     /// heap over the cap. A helper cannot unwind, so the next back-edge or exit asks here.
     pub(super) fn jit_over_cap(&mut self, span: Span) -> Option<RuntimeError> {
-        (mem::take(&mut self.jit_collected) && self.heap.over_cap())
-            .then(|| self.quiesce.over_memory_trip(self.heap.mem_cap(), span))
+        mem::take(&mut self.jit_collected)
+            .then(|| self.over_cap_abort(span))
+            .flatten()
     }
 
     /// Run `pid`'s compiled proto for the current frame, from `entry_ip` (`0`, or a loop header a

@@ -88,7 +88,7 @@ impl Vm {
                 self.pop();
             }
         }
-        Ok(())
+        self.abort_halts(span)
     }
 
     /// The frame of a `for` step returned to the loop with the step's `Option` on the stack top.

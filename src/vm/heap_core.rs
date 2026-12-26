@@ -29,7 +29,7 @@ use super::heap_slab::{Slab, SlabAppend, Slot, SlotBits};
 use super::rvec::RetireList;
 use super::value::GcRef;
 use crate::lexer::Span;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 /// Whether `o` is a handle on an `Arc` core: its state lives outside every heap, so dropping the
@@ -125,6 +125,8 @@ pub struct HeapCore {
     /// Bytes every handle charged since the last sweep (`flush_bytes`): the `--max-heap` byte
     /// trigger's run-wide count.
     bytes: AtomicUsize,
+    /// Sweeps so far: tells two over-cap sweeps apart (`Vm::over_cap_abort`).
+    sweeps: AtomicU32,
     /// Peak of `live_bytes()` sampled at each `sweep()`: the memory probe's high-water mark
     /// (reported behind `CHEZZI_HEAP_STATS=1`). The Phase-1 8B-`Value` gate compares this.
     peak_live_bytes: AtomicUsize,
@@ -174,6 +176,7 @@ impl Default for HeapCore {
             next_gc: AtomicUsize::new(MIN_GC_THRESHOLD),
             allocs: AtomicUsize::new(0),
             bytes: AtomicUsize::new(0),
+            sweeps: AtomicU32::new(0),
             peak_live_bytes: AtomicUsize::new(0),
             mem_cap: AtomicUsize::new(0),
             over_cap: AtomicBool::new(false),
@@ -436,6 +439,7 @@ impl HeapCore {
             .max(scanned / size_of::<Obj>())
             .max(MIN_GC_THRESHOLD);
         self.next_gc.store(goal, Ordering::Relaxed);
+        self.sweeps.fetch_add(1, Ordering::Relaxed);
         self.last_live_bytes.store(lb, Ordering::Relaxed);
         self.peak_live_bytes.fetch_max(lb, Ordering::Relaxed);
         // `--max-heap` runaway-alloc guard: off when `mem_cap == 0`, so `over_cap` stays false
@@ -467,6 +471,10 @@ impl HeapCore {
     pub(super) fn set_mem_cap(&self, cap: usize) {
         self.mem_cap.store(cap, Ordering::Relaxed);
         self.over_cap.store(false, Ordering::Relaxed);
+    }
+
+    pub(super) fn sweeps(&self) -> u32 {
+        self.sweeps.load(Ordering::Relaxed)
     }
 
     pub(super) fn over_cap(&self) -> bool {
