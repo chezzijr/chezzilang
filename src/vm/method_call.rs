@@ -18,7 +18,7 @@ pub(super) enum ShapeKey {
     Enum(u32),
 }
 #[cfg(feature = "jit")]
-use crate::base::builtin_method::{ListMethod, StrMethod};
+use crate::base::builtin_method::{ListMethod, MapMethod, SetMethod, StrMethod};
 use crate::base::hooks::Hook;
 use crate::base::method_table::{
     FieldFallback, Intrinsic, MethodEntry, MethodId, MethodRow, NativeArm,
@@ -380,7 +380,9 @@ impl Vm {
     }
 
     /// The JIT's narrow method seam: run only the whitelisted core methods
-    /// (`List.push`/`List.len`, `Str.len`/`Str.join`) on an entry the caller already resolved.
+    /// (`List.push`/`List.len`, `Str.len`/`Str.join`, and the key operations of `Map` and `Set`) on an
+    /// entry the caller already resolved. A map key or set element must be plain ([`Self::is_plain_key`]):
+    /// the `hash` and `eq` of any other one can be user code.
     /// `None` means the call is outside the seam, so compiled code deopts and the interpreter
     /// dispatches it. An `Err` is the method's own fault: every admitted method faults before it
     /// mutates, so the caller may deopt and let the interpreter raise the same fault at the same
@@ -398,6 +400,12 @@ impl Vm {
             NativeArm::List(ListMethod::Len) => args.is_empty(),
             NativeArm::Str(StrMethod::Len) => args.is_empty(),
             NativeArm::Str(StrMethod::Join) => args.len() == 1,
+            NativeArm::Map(MapMethod::Len) | NativeArm::Set(SetMethod::Len) => args.is_empty(),
+            NativeArm::Map(MapMethod::Insert) => args.len() == 2 && self.is_plain_key(args[0]),
+            NativeArm::Map(MapMethod::Get | MapMethod::Contains | MapMethod::Remove)
+            | NativeArm::Set(SetMethod::Contains | SetMethod::Insert | SetMethod::Remove) => {
+                args.len() == 1 && self.is_plain_key(args[0])
+            }
             NativeArm::Int(_)
             | NativeArm::Float(_)
             | NativeArm::Str(_)

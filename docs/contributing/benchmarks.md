@@ -17,7 +17,7 @@ cargo run --release --bin chezzi -- run benches/run.chz --jit  # plus the JIT-on
 
 `benches/run.chz` needs `hyperfine` and `python3` on `PATH`. It runs `hyperfine --warmup 2 -N` per pair,
 writes `benches/last-<name>.md` (gitignored), and covers `fib`, `str`, `primes`, `loop`, `list`, `struct`,
-`poly_method`, `map`, `map_str`, `map_remove`, `unique`, `for_range`, `float`, `str_scan`, `toplevel`, `mixed_ops`, `recurse`,
+`poly_method`, `map`, `map_str`, `map_remove`, `map_methods`, `set`, `unique`, `for_range`, `float`, `str_scan`, `toplevel`, `mixed_ops`, `recurse`,
 `live_list`, `empty`. The default release binary includes the JIT (since 2026-12-08); `--jit` also times each bench
 against `CHEZZI_JIT=0`.
 
@@ -109,7 +109,7 @@ The last sweep with a CPython column ran on 2026-12-08 (default build, JIT on; C
 
 Compare ratios, not absolutes, across records (machine and load); the 2026-08-14 numbers are in git. **A remove marks its entry (2026-12-26, base `cb04effc`):** `map_remove` 1801 ± 119 ms, CPython 305 ± 12 ms (5.9×, `hyperfine -N -r 7`). Removing 40,000 keys one by one: 14.4 s to 0.060 s for a Map, 12.4 s to 0.053 s for a Set. Removing and adding back one key of 20,000, 19,000 times: 10.5 s to 0.04 s. Ten times the Set elements take 8.1× the instructions; ten times the Map keys take 33×, because each `remove` builds an `Option` and the collector walks the whole map every 256 objects (`m.get(k)` in the same loop had the same curve on the base). `map`, `map_str`, `many_map`, `unique`: +1.1%, +0.4%, +0.3%, +1.0% instructions.
 
-`for_range`, `float`, `str_scan`, `toplevel`, `mixed_ops` and the JIT's compile threshold: [`benchmarks-jit.md`](benchmarks-jit.md).
+`map_methods`, `set`, `for_range`, `float`, `str_scan`, `toplevel`, `mixed_ops` and the JIT's compile threshold: [`benchmarks-jit.md`](benchmarks-jit.md).
 
 ### Startup of `chezzi run`
 

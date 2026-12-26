@@ -42,24 +42,24 @@ struct FieldPlace {
 type Place = (Word, i32);
 
 impl Lower<'_, '_> {
-    fn load(&mut self, ty: cranelift_codegen::ir::Type, (base, at): Place) -> Word {
+    pub(super) fn load(&mut self, ty: cranelift_codegen::ir::Type, (base, at): Place) -> Word {
         self.bcx.ins().load(ty, MemFlagsData::trusted(), base, at)
     }
 
-    fn store(&mut self, word: Word, (base, at): Place) {
+    pub(super) fn store(&mut self, word: Word, (base, at): Place) {
         self.bcx
             .ins()
             .store(MemFlagsData::trusted(), word, base, at);
     }
 
     /// Go to `slow` when `test` holds.
-    fn slow_if(&mut self, test: Word, slow: Block) {
+    pub(super) fn slow_if(&mut self, test: Word, slow: Block) {
         let next = self.bcx.create_block();
         self.bcx.ins().brif(test, slow, &[], next, &[]);
         self.bcx.switch_to_block(next);
     }
 
-    fn cold_block(&mut self) -> Block {
+    pub(super) fn cold_block(&mut self) -> Block {
         let block = self.bcx.create_block();
         self.bcx.set_cold_block(block);
         block
@@ -86,14 +86,20 @@ impl Lower<'_, '_> {
         self.bcx.ins().iadd(seg, at)
     }
 
-    /// The address of the object of kind `tag` that `word` refers to, or `slow` for any other value.
-    fn object(&mut self, word: Word, tag: u8, slow: Block) -> Word {
+    /// The address and the tag of the object that `word` refers to, or `slow` for any other value.
+    pub(super) fn any_object(&mut self, word: Word, slow: Block) -> (Word, Word) {
         let (mask, obj) = Value::OBJ;
         let low = self.bcx.ins().band_imm_s(word, mask as i64);
         let not_obj = self.bcx.ins().icmp_imm_s(IntCC::NotEqual, low, obj as i64);
         self.slow_if(not_obj, slow);
         let addr = self.slot_addr(word);
-        let got = self.load(types::I8, (addr, 0));
+        let tag = self.load(types::I8, (addr, 0));
+        (addr, tag)
+    }
+
+    /// The address of the object of kind `tag` that `word` refers to, or `slow` for any other value.
+    pub(super) fn object(&mut self, word: Word, tag: u8, slow: Block) -> Word {
+        let (addr, got) = self.any_object(word, slow);
         let other = self
             .bcx
             .ins()
@@ -211,19 +217,18 @@ impl Lower<'_, '_> {
         self.load(types::I64, (base, at + RVec::<Value>::BLOCK as i32))
     }
 
-    /// The block of the list `obj` and its length; `slow` for another value and a list with no block.
-    fn list_block(&mut self, obj: Word, slow: Block) -> (Word, Word) {
-        let addr = self.object(obj, self.layout.list_tag, slow);
-        let block = self.rvec_block((addr, self.layout.list_items));
+    /// The block of the `RVec` at `place` and its length; `slow` for a vec with no block.
+    pub(super) fn block_and_len(&mut self, place: Place, slow: Block) -> (Word, Word) {
+        let block = self.rvec_block(place);
         let none = self.bcx.ins().icmp_imm_s(IntCC::Equal, block, 0);
         self.slow_if(none, slow);
         let len = self.load(types::I64, (block, RVec::<Value>::LEN as i32));
         (block, len)
     }
 
-    /// The slot of item `key` of the list `obj`; `slow` for anything but an inline int in `0..len`.
-    fn list_item(&mut self, obj: Word, key: Word, slow: Block) -> Place {
-        let (block, len) = self.list_block(obj, slow);
+    /// The slot of item `key` of the list at `addr`; `slow` for anything but an inline int in `0..len`.
+    fn list_item(&mut self, addr: Word, key: Word, slow: Block) -> Place {
+        let (block, len) = self.block_and_len((addr, self.layout.list_items), slow);
         let (i, not_int) = int_of(self.bcx, key);
         self.slow_if(not_int, slow);
         // Unsigned: a negative index is past every length.
@@ -234,28 +239,59 @@ impl Lower<'_, '_> {
         (self.bcx.ins().iadd(block, at), RVec::<Value>::DATA as i32)
     }
 
-    pub(super) fn lower_get_index(&mut self, ip: usize, span: crate::lexer::Span) {
-        let key = self.pop();
-        let obj = self.pop();
+    /// The block where the ways of an op meet: its value, and the slot base, which a helper can move.
+    pub(super) fn value_and_base_block(&mut self) -> Block {
         let done = self.bcx.create_block();
         self.bcx.append_block_param(done, types::I64);
         self.bcx.append_block_param(done, types::I64);
+        done
+    }
+
+    /// Go to `done` ([`Lower::value_and_base_block`]) with `word`, and push the value there.
+    pub(super) fn finish_value(&mut self, word: Word, done: Block) {
+        let base = barg(self.slot_base);
+        self.bcx.ins().jump(done, &[barg(word), base]);
+        self.bcx.switch_to_block(done);
+        self.vst.push(self.bcx.block_params(done)[0]);
+        self.slot_base = self.bcx.block_params(done)[1];
+    }
+
+    /// The object `obj` when it is a list or a map, one arm each: the builder is in the list's block, and
+    /// the map's block comes back with the address. `slow` for any other value.
+    fn list_or_map(&mut self, obj: Word, slow: Block) -> (Word, Block) {
+        let (addr, tag) = self.any_object(obj, slow);
+        let map = self.split_kind(tag, self.layout.list_tag);
+        let list = self.bcx.current_block().expect("a list's block");
+        self.bcx.switch_to_block(map);
+        let want = i64::from(self.layout.map.tag);
+        let other = self.bcx.ins().icmp_imm_u(IntCC::NotEqual, tag, want);
+        self.slow_if(other, slow);
+        let map = self.bcx.current_block().expect("a map's block");
+        self.bcx.switch_to_block(list);
+        (addr, map)
+    }
+
+    pub(super) fn lower_get_index(&mut self, ip: usize, span: crate::lexer::Span) {
+        let key = self.pop();
+        let obj = self.pop();
+        let done = self.value_and_base_block();
         if DIRECT {
             let slow = self.cold_block();
-            let item = self.list_item(obj, key, slow);
+            let (addr, map) = self.list_or_map(obj, slow);
+            let item = self.list_item(addr, key, slow);
             let word = self.load(types::I64, item);
             let base = barg(self.slot_base);
+            self.bcx.ins().jump(done, &[barg(word), base]);
+            self.bcx.switch_to_block(map);
+            let layout = self.layout;
+            let (_, word) = self.find_int(addr, &layout.map, key, slow);
             self.bcx.ins().jump(done, &[barg(word), base]);
             self.bcx.switch_to_block(slow);
         }
         let out = self.out_slot();
         self.call_index(self.helpers.get_index, &[obj, key], Some(out), ip, span);
         let word = self.load(types::I64, (out, 0));
-        let base = barg(self.slot_base);
-        self.bcx.ins().jump(done, &[barg(word), base]);
-        self.bcx.switch_to_block(done);
-        self.vst.push(self.bcx.block_params(done)[0]);
-        self.slot_base = self.bcx.block_params(done)[1];
+        self.finish_value(word, done);
     }
 
     pub(super) fn lower_set_index(&mut self, ip: usize, span: crate::lexer::Span) {
@@ -266,8 +302,15 @@ impl Lower<'_, '_> {
         self.bcx.append_block_param(done, types::I64);
         if DIRECT {
             let slow = self.cold_block();
-            let item = self.list_item(obj, key, slow);
+            let (addr, map) = self.list_or_map(obj, slow);
+            let item = self.list_item(addr, key, slow);
             self.store(val, item);
+            self.bcx.ins().jump(done, &[barg(self.slot_base)]);
+            self.bcx.switch_to_block(map);
+            // Only the value of an entry that is there: `Table::set_value`.
+            let layout = self.layout;
+            let (entry, _) = self.find_int(addr, &layout.map, key, slow);
+            self.store(val, (entry, layout.map.last));
             self.bcx.ins().jump(done, &[barg(self.slot_base)]);
             self.bcx.switch_to_block(slow);
         }
@@ -277,9 +320,9 @@ impl Lower<'_, '_> {
         self.slot_base = self.bcx.block_params(done)[0];
     }
 
-    /// Call an index helper, which takes `operands` from `vm.stack`. It can collect, so every pending
+    /// Call an index helper, or `host_contains`, which takes `operands` from `vm.stack`. It can collect, so every pending
     /// operand is pushed below them for the call; a deopt then finds the op's entry stack.
-    fn call_index(
+    pub(super) fn call_index(
         &mut self,
         helper: FuncId,
         operands: &[Word],
@@ -300,6 +343,11 @@ impl Lower<'_, '_> {
         let call = self.bcx.ins().call(f, &args);
         let status = self.bcx.inst_results(call)[0];
         self.finish_synced_status(status, ip);
+        self.take_back(below);
+    }
+
+    /// Take the pending operands `below`, which were pushed for a call, off `vm.stack` again.
+    pub(super) fn take_back(&mut self, below: Vec<Word>) {
         let pop = declare(self.module, self.bcx, self.helpers.pop_bits);
         for _ in &below {
             self.bcx.ins().call(pop, &[self.vm, self.floor]);
@@ -313,7 +361,8 @@ impl Lower<'_, '_> {
         self.bcx.append_block_param(done, types::I64);
         if DIRECT {
             let slow = self.cold_block();
-            let (_, len) = self.list_block(list, slow);
+            let addr = self.object(list, self.layout.list_tag, slow);
+            let (_, len) = self.block_and_len((addr, self.layout.list_items), slow);
             let word = encode_int(self.bcx, len);
             self.bcx.ins().jump(done, &[barg(word)]);
             self.bcx.switch_to_block(slow);

@@ -20,8 +20,9 @@
 //!   only positions below the entry count of the entry snapshot it read first.
 //! - Each stored entry has a number word ([`Numbered`]): the table's counter at its push. The
 //!   counter only grows, so numbers rise along the block, through a cleanup too.
-//! - A remove sets the top bit of that word ([`REMOVED`]) and clears the key and the value; no other
-//!   entry moves. Every accessor here skips a marked entry, and the block is private to this
+//! - A remove sets the top bit of that word (`Numbered`, `vm/rvec.rs`) and writes no other word of the
+//!   entry: a racing push can own the place already. No other entry moves, and the GC skips a marked
+//!   one. Every accessor here skips a marked entry, and the block is private to this
 //!   module, so no reader can show one.
 //! - A remove also takes the entry's slot out of the index and closes the gap
 //!   (`SharedIndex::unlink`), so adding a removed key again does not make its probe longer. A probe
@@ -30,17 +31,18 @@
 //!   swaps both in. A remove runs one when the marked entries outnumber the live ones and are more
 //!   than [`MIN_CLEANUP`], or when no live entry is left (it copies nothing then). So a remove is
 //!   O(1) on average, and a block holds at most about twice the live entries.
-//! - Racing removes and pushes can leave the removed count wrong (the user's race): `len` is then
-//!   wrong until the next cleanup. No memory access depends on it.
+//! - The removed count lives in the entry block it counts, so a cleanup or a grow replaces both at
+//!   once, and `len` is the number of live entries even after racing removes and pushes
+//!   (`RVec::push_live`, `View::mark_removed`).
 //!
 //! The borrow rule (as for a list, M2.2): a mutator takes `&self` plus the `&Heap` that
 //! `Heap::write(h)` hands back for a heap object, or the VM's `&self.heap` for a Rust-local
 //! payload.
 
 use super::heap::Heap;
-use super::rvec::{self, CachedHash, Elem, Numbered, NumberedSlot, RVec, View};
+use super::rvec::{self, CachedHash, Elem, Numbered, RVec, View};
 use super::value::Value;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A map entry: `(cached hash, key, value)`.
 pub type MapEntry = (u64, Value, Value);
@@ -50,19 +52,17 @@ pub type SetEntry = (u64, Value);
 pub(super) type IndexSlot = u64;
 
 /// The low bits of a slot that hold `position + 1`.
-const POS_BITS: u32 = 40;
+pub(super) const POS_BITS: u32 = 40;
 /// The high bits of a slot that hold the hash tag.
-const TAG_BITS: u32 = 64 - POS_BITS;
-const POS_MASK: u64 = (1 << POS_BITS) - 1;
+pub(super) const TAG_BITS: u32 = 64 - POS_BITS;
+pub(super) const POS_MASK: u64 = (1 << POS_BITS) - 1;
 
-/// The bit of an entry's number word that marks it removed.
-const REMOVED: u64 = 1 << 63;
 /// A table with this many marked entries or fewer runs no cleanup while it has a live one.
 const MIN_CLEANUP: usize = 8;
 
 /// The Fibonacci-hashing multiplier: it spreads the cached hash (an int key's hash is its `f64`
 /// bits, whose low bits are mostly zero) over the top bits that pick the first slot.
-const SPREAD: u64 = 0x9e37_79b9_7f4a_7c15;
+pub(super) const SPREAD: u64 = 0x9e37_79b9_7f4a_7c15;
 
 /// Where hash `h` goes in a table of `cap` slots (a power of two, at least 8): its first slot
 /// (the top `log2(cap)` bits of the spread hash) and its tag (the next [`TAG_BITS`] bits, so a
@@ -103,12 +103,6 @@ fn build(n: usize, keys: impl Iterator<Item = (u64, usize)>) -> RVec<IndexSlot> 
         v.set(i, slot_word(tag, pos));
     }
     t
-}
-
-/// Whether an entry's number word says it is removed.
-#[inline(always)]
-fn is_removed(num: u64) -> bool {
-    num & REMOVED != 0
 }
 
 /// A heap map's or set's hash index: the open-addressing table on an [`RVec`] (see the module
@@ -214,7 +208,7 @@ fn hashes<'a, E: CachedHash>(
 ) -> impl Iterator<Item = (u64, usize)> + 'a {
     (0..n.min(es.len())).filter_map(|p| {
         let s = es.slot(p)?;
-        (!is_removed(u64::load(&s.num))).then(|| (E::load_hash(&s.entry), p))
+        (!s.is_removed()).then(|| (E::load_hash(&s.entry), p))
     })
 }
 
@@ -260,7 +254,7 @@ impl<E: CachedHash> Iterator for Candidates<'_, E> {
             if s >> POS_BITS == self.tag
                 && let Some(e) = self.entries.slot(pos)
                 && E::load_hash(&e.entry) == self.h
-                && !is_removed(u64::load(&e.num))
+                && !e.is_removed()
             {
                 return Some(pos);
             }
@@ -291,8 +285,14 @@ pub struct Table<E: CachedHash> {
     index: SharedIndex,
     /// The number the next push takes. A push and a remove each add one; a value write adds none.
     counter: AtomicU64,
-    /// The marked entries in the block.
-    removed: AtomicUsize,
+}
+
+/// Where compiled code finds the block pointers of a table (`vm/jit_map.rs`).
+#[cfg(feature = "jit")]
+impl<E: CachedHash> Table<E> {
+    pub(super) const ENTRIES: usize = std::mem::offset_of!(Table<E>, entries);
+    pub(super) const INDEX: usize =
+        std::mem::offset_of!(Table<E>, index) + std::mem::offset_of!(SharedIndex, 0);
 }
 
 /// An insertion-ordered hash map.
@@ -324,14 +324,12 @@ impl<E: CachedHash> Table<E> {
             index: SharedIndex::of(&entries),
             entries,
             counter: AtomicU64::new(n as u64),
-            removed: AtomicUsize::new(0),
         }
     }
     /// The live entries.
     #[inline]
     pub fn len(&self) -> usize {
-        // A racy count can pass the block's length (see the module doc).
-        (self.entries.len()).saturating_sub(self.removed.load(Ordering::Relaxed))
+        self.entries.live_len()
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -354,7 +352,7 @@ impl<E: CachedHash> Table<E> {
     #[inline]
     pub fn entry_at(&self, pos: usize) -> Option<E> {
         let e = self.entries.try_get(pos)?;
-        (!is_removed(e.num)).then_some(e.entry)
+        (!e.is_removed()).then_some(e.entry)
     }
     /// The entry at `pos` in a table that no other thread sees, where `pos` came from its own probe.
     #[inline]
@@ -366,7 +364,7 @@ impl<E: CachedHash> Table<E> {
         let es = self.entries.view();
         (pos..es.len())
             .map(|p| (p, es.get(p)))
-            .find(|(_, e)| !is_removed(e.num))
+            .find(|(_, e)| !e.is_removed())
             .map(|(p, e)| (p, e.entry))
     }
     /// Positions of the live entries whose key hashed to `h` (the probe candidates).
@@ -389,26 +387,19 @@ impl<E: CachedHash> Table<E> {
     /// updating the index. A grow retires on `heap`.
     #[inline]
     fn push_entry(&self, heap: &Heap, h: u64, entry: E) {
-        let pos = self.entries.len();
         let num = self.counter.fetch_add(1, Ordering::Relaxed);
-        self.entries.push(heap, Numbered { entry, num });
+        let pos = self.entries.push_live(heap, Numbered { entry, num });
         self.index.insert(heap, &self.entries, h, pos);
     }
-    /// Remove the entry at `pos` and return it: mark it, clear it, and clean up when the marked
-    /// entries are too many (see the module doc); the old blocks retire on `heap`. `None` (and no
+    /// Remove the entry at `pos` and return it: mark it, and clean up when the marked entries are too many (see the module doc); the old blocks retire on `heap`. `None` (and no
     /// change) when it is removed already or past the block (see `entry_at`).
     pub fn remove_at(&self, heap: &Heap, pos: usize) -> Option<E> {
         let es = self.entries.view();
-        let slot: &NumberedSlot<E::Slot> = es.slot(pos)?;
+        let slot = es.slot(pos)?;
         let entry = E::load(&slot.entry);
-        // The mark first, then the clear (`Numbered`'s load reads the other way round), so a racy
-        // reader sees the old entry or a removed one. Of two racing removes one gets the entry.
-        if is_removed(slot.num.fetch_or(REMOVED, Ordering::Relaxed)) {
-            return None;
-        }
-        E::clear(&slot.entry);
+        // Of two racing removes one gets the entry.
+        let removed = es.mark_removed(pos)?;
         self.counter.fetch_add(1, Ordering::Relaxed);
-        let removed = self.removed.fetch_add(1, Ordering::Relaxed) + 1;
         let live = es.len().saturating_sub(removed);
         if live == 0 || removed > live.max(MIN_CLEANUP) {
             self.compact(heap);
@@ -422,14 +413,11 @@ impl<E: CachedHash> Table<E> {
     fn compact(&self, heap: &Heap) {
         #[cfg(test)]
         CLEANUPS.with(|c| c.set(c.get() + 1));
-        let live: Vec<_> = (self.entries.iter())
-            .filter(|e| !is_removed(e.num))
-            .collect();
+        let live: Vec<_> = (self.entries.iter()).filter(|e| !e.is_removed()).collect();
         let entries = RVec::from(live);
         let index = SharedIndex::of(&entries);
         self.entries.install(heap, entries);
         self.index.0.install(heap, index.0);
-        self.removed.store(0, Ordering::Relaxed);
     }
 }
 
@@ -454,7 +442,7 @@ impl MapData {
         let slot = es.slot(pos)?;
         let [_, _, value] = &slot.entry;
         let old = Value::load(value);
-        if is_removed(u64::load(&slot.num)) {
+        if slot.is_removed() {
             return None;
         }
         Value::store(value, v);
@@ -482,7 +470,7 @@ impl<E: CachedHash> Iterator for Iter<'_, E> {
 
     #[inline]
     fn next(&mut self) -> Option<E> {
-        let e = self.it.by_ref().find(|e| !is_removed(e.num))?;
+        let e = self.it.by_ref().find(|e| !e.is_removed())?;
         self.left = self.left.saturating_sub(1);
         Some(e.entry)
     }
@@ -496,13 +484,12 @@ impl<E: CachedHash> Iterator for Iter<'_, E> {
     /// Without the `left` count: the GC walks every entry of a live table with it (`Obj::children`).
     #[inline]
     fn fold<B, F: FnMut(B, E) -> B>(self, init: B, mut f: F) -> B {
-        self.it.fold(init, |acc, e| {
-            if is_removed(e.num) {
-                acc
-            } else {
-                f(acc, e.entry)
-            }
-        })
+        self.it.fold(
+            init,
+            |acc, e| {
+                if e.is_removed() { acc } else { f(acc, e.entry) }
+            },
+        )
     }
 }
 
@@ -636,8 +623,8 @@ mod tests {
         heap.sweep();
     }
 
-    /// A removed entry is gone from every accessor before any cleanup, holds no value (a GC root it
-    /// must not be), and a cleanup keeps the numbers in rising order.
+    /// A removed entry is gone from every accessor, the GC's walk included, before any cleanup; its other
+    /// words stay as they were, because a racing push can own them; and a cleanup keeps the numbers in rising order.
     #[test]
     fn a_marked_entry_shows_in_no_accessor() {
         let _g = crate::vm::rvec::test_serial();
@@ -650,7 +637,12 @@ mod tests {
         assert_eq!(m.remove_at(&heap, 3).map(|e| e.0), Some(3));
         assert!(m.version() > v, "a remove moves the version");
         assert_eq!((m.entries.len(), m.len()), (20, 19), "marked, not moved");
-        assert_eq!(m.entries.get(3).entry, (3, Value::nil(), Value::nil()));
+        let words = (3, Value::int(3), Value::int(103));
+        assert_eq!(
+            m.entries.get(3).entry,
+            words,
+            "a remove writes the mark only"
+        );
         assert_eq!(m.remove_at(&heap, 3), None, "a second remove");
         assert_eq!(m.len(), 19);
         assert_eq!((m.entry_at(3), m.value_at(3)), (None, None));
@@ -678,6 +670,22 @@ mod tests {
             Some(3),
             "added again, at the end"
         );
+        let gone = heap.alloc(Obj::Str("gone".into()));
+        let kept = heap.alloc(Obj::Str("kept".into()));
+        let (m, s) = (MapData::default(), super::SetData::default());
+        for (h, v) in [(1, gone), (2, kept)] {
+            m.push(&heap, h, Value::obj(v), Value::obj(v));
+            s.push(&heap, h, Value::obj(v));
+        }
+        m.remove_at(&heap, 0);
+        s.remove_at(&heap, 0);
+        let (m, s) = (heap.alloc(Obj::Map(m)), heap.alloc(Obj::Set(s)));
+        assert_eq!(
+            heap.children(m),
+            [kept, kept],
+            "the GC skips a removed entry"
+        );
+        assert_eq!(heap.children(s), [kept]);
         heap.sweep();
     }
 

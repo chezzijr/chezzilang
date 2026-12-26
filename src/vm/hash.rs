@@ -4,6 +4,10 @@
 use super::*;
 use crate::base::hooks::Hook;
 
+/// How many values, those of inner tuples included, [`Vm::is_plain_key`] looks at.
+#[cfg(feature = "jit")]
+const PLAIN_KEY_VALUES: usize = 16;
+
 impl Vm {
     /// A `u64` hash of `v` for map/set keys, upholding the invariant `values_equal(a,b) ⇒
     /// hash(a)==hash(b)`. Numeric keys hash by their canonical f64 bits (so `Int(3)` and `Float(3.0)`
@@ -200,6 +204,34 @@ impl Vm {
                 Obj::Str(_) | Obj::Bytes(_) | Obj::BigInt(_)
             ),
         }
+    }
+
+    /// Whether hashing `v` and comparing it with any key runs no user code: a flat key, or a tuple of
+    /// such values. An `eq` hook needs a struct or enum on both sides, and `v` holds none. A tuple of
+    /// more than [`PLAIN_KEY_VALUES`] says no: one that repeats an inner tuple has no other bound.
+    #[cfg(feature = "jit")]
+    #[inline]
+    pub(super) fn is_plain_key(&self, v: Value) -> bool {
+        self.is_plain_within(v, &mut { PLAIN_KEY_VALUES })
+    }
+
+    #[cfg(feature = "jit")]
+    #[inline]
+    fn is_plain_within(&self, v: Value, left: &mut usize) -> bool {
+        self.is_flat_hash_key(v) || self.is_plain_tuple(v, left)
+    }
+
+    /// `left`: how many more values the check may look at.
+    #[cfg(feature = "jit")]
+    fn is_plain_tuple(&self, v: Value, left: &mut usize) -> bool {
+        let Some(Obj::Tuple(items)) = v.as_obj().map(|h| self.heap.get(h)) else {
+            return false;
+        };
+        let Some(rest) = left.checked_sub(items.len()) else {
+            return false;
+        };
+        *left = rest;
+        items.iter().all(|&e| self.is_plain_within(e, left))
     }
 
     /// Hash a struct or enum key through its `hash` hook, returning the `i64` as a `u64`. The
