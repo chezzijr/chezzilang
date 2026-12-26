@@ -80,31 +80,30 @@ impl Vm {
         Ok(eq.expect("a walk with no continuation answers"))
     }
 
-    /// First candidate position in a LOCAL (not-yet-heap) Set's `entries` whose element structurally
-    /// equals `key`, or `None`. `cands` are `candidates(hash(key))` positions; `entries[p].1` is the
-    /// element. Depth-fault propagating (`?`): a cyclic operand raises the same recoverable
-    /// "maximum structural depth" fault as `==`.
+    /// First candidate position in a LOCAL (not-yet-heap) Set whose element structurally equals
+    /// `key` (pre-hashed to `h`), or `None`. Depth-fault propagating (`?`): a cyclic operand raises
+    /// the same recoverable "maximum structural depth" fault as `==`.
     ///
     /// Only for a `SetData` the caller owns (a half-built literal / set-algebra result). A Set that
     /// already lives on the heap must go through [`Self::set_probe`].
     #[inline]
     pub(super) fn set_slot(
         &mut self,
-        entries: &RVec<SetEntry>,
-        cands: impl Iterator<Item = usize>,
+        set: &SetData,
+        h: u64,
         key: Value,
         span: Span,
     ) -> Result<Option<usize>, RuntimeError> {
         // The local's elements live only in the caller's Rust-local `SetData` — root them across the
         // (re-entrant) compare.
         let elems: Vec<Value> = if self.eq_may_reenter() {
-            entries.iter().map(|(_, e)| e).collect()
+            set.iter().map(|(_, e)| e).collect()
         } else {
             Vec::new()
         };
         self.with_elem_roots(&elems, &[key], |vm| {
-            for p in cands {
-                if vm.elem_equal(entries.get(p).1, key, 0, span)? {
+            for p in set.candidates(h) {
+                if vm.elem_equal(set.entry(p).1, key, 0, span)? {
                     return Ok(Some(p));
                 }
             }
@@ -112,29 +111,28 @@ impl Vm {
         })
     }
 
-    /// First candidate position in a LOCAL (not-yet-heap) Map's `entries` whose key structurally
-    /// equals `key`, or `None`. `cands` are `candidates(hash(key))` positions; `entries[p].1` is the
-    /// stored key. Depth-fault propagating (see [`Self::set_slot`]).
+    /// First candidate position in a LOCAL (not-yet-heap) Map whose key structurally equals
+    /// `key` (pre-hashed to `h`), or `None`. Depth-fault propagating (see [`Self::set_slot`]).
     ///
     /// Only for a `MapData` the caller owns; a heap Map must go through [`Self::map_probe`].
     #[inline]
     pub(super) fn map_slot(
         &mut self,
-        entries: &RVec<MapEntry>,
-        cands: impl Iterator<Item = usize>,
+        map: &MapData,
+        h: u64,
         key: Value,
         span: Span,
     ) -> Result<Option<usize>, RuntimeError> {
         // Keys AND values of the caller's Rust-local `MapData` are in flight — root both (see
         // [`Self::set_slot`]).
         let elems: Vec<Value> = if self.eq_may_reenter() {
-            entries.iter().flat_map(|(_, k, v)| [k, v]).collect()
+            map.iter().flat_map(|(_, k, v)| [k, v]).collect()
         } else {
             Vec::new()
         };
         self.with_elem_roots(&elems, &[key], |vm| {
-            for p in cands {
-                if vm.elem_equal(entries.get(p).1, key, 0, span)? {
+            for p in map.candidates(h) {
+                if vm.elem_equal(map.entry(p).1, key, 0, span)? {
                     return Ok(Some(p));
                 }
             }
@@ -158,14 +156,14 @@ impl Vm {
     /// **The map's structural version is re-checked after EVERY compare** and the whole probe
     /// restarts with fresh candidates if it moved (CPython `lookdict`'s `DKIX_KEY_CHANGED` →
     /// restart). Checking only the compared position is NOT enough: an `eq` that removes ANOTHER
-    /// key shifts every later position, so the copied candidates go stale and the next step misses
-    /// a key that is still present; an `eq` that mutates on the compare that returns TRUE hands the
-    /// caller a shifted position, and `m.get(k)` answered a neighbour's value or panicked `index out
-    /// of bounds`. The check is one counter load per compare (`MapData::version`), gated to nothing
-    /// when no `eq` can re-enter. A restart re-runs the user `eq`, so an `eq` that mutates on EVERY call spins — the
-    /// same way an `eq` containing `while true` does, and interruptible for the same reason (it is
-    /// running bytecode); "mutate the map you are being probed against" stays a bad idea, it is just
-    /// no longer memory-unsafe.
+    /// key can run a cleanup that moves every position (`map_data.rs`), so the copied candidates go
+    /// stale and the next step misses a key that is still present; an `eq` that mutates on the
+    /// compare that returns TRUE hands the caller a stale position, and `m.get(k)` answered a
+    /// neighbour's value or panicked `index out of bounds`. The check is one counter load per compare (`MapData::version`), gated to nothing
+    /// when no `eq` can re-enter. A restart re-runs the user `eq`, so an `eq` that mutates on EVERY
+    /// call spins — the same way an `eq` containing `while true` does, and interruptible for the same
+    /// reason (it is running bytecode); "mutate the map you are being probed against" stays a bad
+    /// idea, it is just no longer memory-unsafe.
     #[inline]
     pub(super) fn map_probe(
         &mut self,
@@ -187,7 +185,7 @@ impl Vm {
                 loop {
                     let (p, ver, stored) = match vm.heap.get(mh).as_map() {
                         Some(m) => match next_candidate(i, &mut rest, || m.candidates(hk)) {
-                            Some(p) => match m.entries.try_get(p) {
+                            Some(p) => match m.entry_at(p) {
                                 Some((_, k, _)) => (p, m.version(), k),
                                 None => return Ok(None),
                             },
@@ -257,7 +255,7 @@ impl Vm {
                 loop {
                     let (p, ver, stored) = match vm.heap.get(sh).as_set() {
                         Some(s) => match next_candidate(i, &mut rest, || s.candidates(he)) {
-                            Some(p) => match s.entries.try_get(p) {
+                            Some(p) => match s.entry_at(p) {
                                 Some((_, e)) => (p, s.version(), e),
                                 None => return Ok(None),
                             },

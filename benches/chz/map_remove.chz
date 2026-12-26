@@ -1,0 +1,22 @@
+# Bench: fill a Map with 200000 ints, then remove them all, oldest first; 5 rounds. Prints 99999500000.
+
+fn main() {
+    total := 0
+    for _ in 0..5 {
+        m: Map[int, int] = {}
+        i := 0
+        while i < 200000 {
+            m[i] = i
+            i += 1
+        }
+        i = 0
+        while i < 200000 {
+            total += m.remove(i) ?? 0
+            i += 1
+        }
+        total += m.len()
+    }
+    print(total)
+}
+
+main()

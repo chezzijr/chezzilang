@@ -80,7 +80,7 @@ The shared heap takes Go's rule. A data race is the user's bug, and
 the heap stays memory-safe. Two threads that race on one list or one map can see:
 
 - a wrong value (an old one, or one from another entry),
-- a torn read of a multi-word entry (a map entry is three words; a `Value` and a map index slot
+- a torn read of a multi-word entry (a map entry is four words; a `Value` and a map index slot
   are one aligned word each, so they never tear),
 - a missed map hit,
 - a task fault: the op's own out-of-range error (`index 3 out of bounds (len 2)`), which
@@ -90,8 +90,8 @@ the heap stays memory-safe. Two threads that race on one list or one map can see
   `racy_container_ops_never_panic` (a grid of every container read and write op against a
   shrinking thread, 10,000 rounds, also under `CHEZZI_GC_STRESS=1`).
 
-A race never reads freed memory. A list, map or set buffer that grows, or that a sort or a remove
-replaces, retires; only the stop-the-world GC frees it, when no thread holds a pointer into it.
+A race never reads freed memory. A list, map or set buffer that grows, or that a sort or a cleanup
+after removes replaces, retires; only the stop-the-world GC frees it, when no thread holds a pointer into it.
 Gate: `two_vms_race_on_one_list_and_map_without_uaf` (two threads, 10,000 ops each, also under
 `CHEZZI_GC_STRESS=1`).
 
@@ -111,6 +111,8 @@ names; the other reads them; 10,000 rounds, also under `CHEZZI_GC_STRESS=1`).
 Known limits:
 
 - A racy map probe can give a wrong or a missing hit.
+- Racing removes and inserts on one map or set can leave its `len()` wrong until a later remove
+  cleans the table up, or lose a key.
 - A racy map upsert (`m[k] = v`, `m.insert(k, v)`, `m.merge(o)`, `m.update(o)`) can write over
   another key's value or insert a duplicate key: two threads probe, then one moves the entries
   before the other writes. The map stays memory-safe and gives no panic. Go's runtime reports
