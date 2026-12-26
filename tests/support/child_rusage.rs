@@ -126,78 +126,53 @@ fn run_rusage(
     )
 }
 
-/// The CPU cost the CPU-measuring tests' burn sizes and measured bands were taken at: one
-/// `burn(750000)` of [`CALIBRATION_BURN`] cost about 1 s on the debug binary while chezzi-vm built
-/// at opt-level 0 (`burn(1500000)`: 1975-1995 ms on main 772e0bb8). Since 36e54ff6 the debug VM is
-/// about 4x faster, so the same sizes finished under the tests' "finished too fast" floors.
-#[cfg(unix)]
-const REFERENCE_BURN_CPU: std::time::Duration = std::time::Duration::from_millis(1000);
-
-/// The `burn(n)` loop body most scaled fixtures share (the executor-job fixture keeps a cheaper body
-/// of its own, which `scale_burns` scales by the same factor). The modulo keeps the sum bounded:
-/// [`scale_burns`] multiplies a size by whatever makes one burn cost [`REFERENCE_BURN_CPU`] here, and
-/// on the JIT binary that factor is ~12, which took `x = x + i * i - i` past `i64::MAX` (a child that
-/// faulted `integer overflow in Add`). It keeps the multiply, so the calibration's shape is unchanged.
-#[cfg(unix)]
-const CALIBRATION_BURN: &str = "fn burn(n: int) -> int {\n    \
-                                x := 0\n    \
-                                i := 0\n    \
-                                while i < n {\n        \
-                                x = (x + i * i - i) % 1000003\n        \
-                                i += 1\n    }\n    \
-                                return x\n}\n\
-                                burn(750000)\n";
-
-/// The environment a scaled burn runs under, for the calibration ([`burn_scale`]) and the measured run
-/// ([`run_burns`]) alike: the interpreter. With the JIT on, a burn's cost is not linear in `n` (a long
-/// loop crosses the hot threshold, a short one may not), and startup is two thirds of the calibration's
-/// CPU time (100 of 150 ms), so the factor came out too small and the "finished too fast" floors missed
-/// (815-939 ms against 900 ms). These tests count runners; the engine only decides how long a burn takes.
+/// The environment of a [`run_burns`] child: the interpreter. These tests count runners; the engine
+/// only decides how long a burn takes, and with the JIT on a burn's cost is not linear in `n`.
 #[cfg(unix)]
 const NO_JIT: &[(&str, &str)] = &[("CHEZZI_JIT", "0")];
 
-/// The factor (at least 1) that makes a burn cost on this binary at least what it cost on the binary the
-/// tests were calibrated on ([`REFERENCE_BURN_CPU`]). One `burn(750000)` at `CHEZZI_THREADS=1`,
-/// measured in CPU time (rusage), which load on other cores does not inflate. Measured once per
-/// test process.
+/// The least CPU time a [`run_burns`] measurement may rest on: startup is a few percent of it, and the
+/// tests' core bounds were measured on runs of 1.3 s and more.
 #[cfg(unix)]
-fn burn_scale() -> u64 {
-    static SCALE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *SCALE.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("chz-burn-scale-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = dir.join("burn.chz");
-        std::fs::write(&path, CALIBRATION_BURN).expect("write calibration program");
-        let (_, user, sys, status, stdout) = run_burns(&path, "1");
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(status.success(), "the calibration burn failed: {stdout}");
-        let cpu = (user + sys).as_secs_f64();
-        ((REFERENCE_BURN_CPU.as_secs_f64() / cpu).ceil() as u64).max(1)
-    })
-}
+const MIN_BURN_CPU: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// [`run_timed`] of a program that [`scale_burns`] sized, on the engine it was sized for.
+/// Runs `program`, written to `path`, with the size of every `burn(<int literal>)` call multiplied by
+/// `*scale`, and returns the child's CPU time (user + sys) and wall time. A run that used
+/// [`MIN_BURN_CPU`] or less is too short to measure: `*scale` doubles and the program runs again, so the program
+/// measured is the program sized. A separate calibration process could not promise that: one
+/// `burn(750000)` costs 490-580 ms from process to process on the debug binary. Keep `scale` across
+/// the runs of one test, from 1.
 #[cfg(unix)]
 #[allow(dead_code)]
 pub fn run_burns(
+    program: &str,
     path: &std::path::Path,
     threads: &str,
-) -> (
-    std::time::Duration,
-    std::time::Duration,
-    std::time::Duration,
-    std::process::ExitStatus,
-    String,
-) {
-    run_timed_env(&["run", path.to_str().unwrap()], threads, NO_JIT)
+    scale: &mut u64,
+) -> (std::time::Duration, std::time::Duration) {
+    loop {
+        std::fs::write(path, scale_burns(program, *scale)).expect("write burn program");
+        let (wall, user, sys, status, stdout) =
+            run_timed_env(&["run", path.to_str().unwrap()], threads, NO_JIT);
+        assert!(
+            status.success(),
+            "chezzi run {path:?} failed at CHEZZI_THREADS={threads}: {stdout}"
+        );
+        let cpu = user + sys;
+        if cpu > MIN_BURN_CPU {
+            return (cpu, wall);
+        }
+        *scale *= 2;
+        assert!(
+            *scale <= 1024,
+            "{path:?} uses no CPU time (cpu={cpu:?}): its burns do not run"
+        );
+    }
 }
 
-/// `program` with the size of every `burn(<int literal>)` call multiplied by [`burn_scale`], so a
-/// program keeps the CPU cost its test's bands were measured at. Run it with [`run_burns`].
+/// `program` with the size of every `burn(<int literal>)` call multiplied by `scale`.
 #[cfg(unix)]
-#[allow(dead_code)]
-pub fn scale_burns(program: &str) -> String {
-    let scale = burn_scale();
+fn scale_burns(program: &str, scale: u64) -> String {
     let mut out = String::with_capacity(program.len());
     let mut rest = program;
     while let Some(at) = rest.find("burn(") {

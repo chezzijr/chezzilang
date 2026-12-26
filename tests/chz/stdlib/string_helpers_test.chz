@@ -4,7 +4,6 @@
 # expandtabs and lstrip/rstrip. Ancestor: CPython `str` (3.14); the documented divergences are the
 # ASCII-only `is_digit` and the casefold approximation in `std/prelude.chz`.
 
-import std.time
 
 test fn partition_splits_at_the_first_separator() {
     assert "a=b=c".partition("=") == ("a", "=", "b=c")
@@ -61,15 +60,14 @@ test fn case_helpers() {
     assert "a".is_cased() and not "1".is_cased()
 }
 
-test fn long_text_is_not_quadratic() {
+# The cost is counted in `str_helpers_on_a_long_text_do_not_copy_quadratically`
+# (tests/stw_handshake_grid.rs).
+test fn long_text_keeps_its_length() {
     s := "ab cd\t".repeat(20000)
-    t0 := time.monotonic()
     assert s.title().len() == s.len()
     assert s.swapcase().len() == s.len()
     assert s.split_whitespace().len() == 40000
     assert s.expandtabs().len() == 160000
-    d := time.monotonic() - t0
-    assert d < 5.0, "took {d}s"
 }
 
 test fn center_matches_cpython_padding_side() {
