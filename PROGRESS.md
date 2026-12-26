@@ -411,9 +411,10 @@ wakes one worker (2026-11-27), and phase 4 Part B, `Executor` in `std` (2026-12-
      fault. 182 of 600 runs of these cells failed at medium load, 0 of 200 on a quieter box (2026-12-26, debug
      build).
    - `a_hard_abort_in_a_job_is_never_a_task_outcome` (`tests/executor_task_grid.rs`), the
-     `hard_max_heap-recover` cell: the program runs past `--max-heap` and reaches the code after `shutdown()`.
-     46 of 60 runs failed under heavy load at `80555c13`, and 1 of 3 full nextest runs (2026-12-26). Cause not
-     found: it can be a real hole in the cap, not only a slow test.
+     `hard_max_heap-recover` cell: `--max-heap` stops the job, but the test body that waits in
+     `recover: ex.shutdown()` sometimes runs on to the next line. The test still fails, at times as `FAIL` and
+     not `OVER-MEMORY`. 46 of 60 runs failed under heavy load at `80555c13`, and 1 of 3 full nextest runs
+     (2026-12-26). Cause not found; it is probably a real race, not only a slow test.
 9. **Native defaults, review lows.** The native fn-value cache key `FnKey::Native(name, ptr)`
     (`src/vm/exec.rs`) has no module; `native_decl_defaults` (`src/base/builtin_method.rs`) returns
     `DeclDefaults::NONE` when a defaulted decl finds no row, where it should fail;
@@ -536,7 +537,9 @@ output, or that holds at one worker count only, is a bug.
   stays the engine of record. Wave 1b
   (`list`, string interpolation, method dispatch) landed 2026-12-07; next is `fib`'s call boundary.
   String concat and `split` builder remain. Register VM and
-  generational GC have low return: GC is at most about 11% of runtime.
+  generational GC have low return: GC is at most about 11% of runtime, and since 2026-12-26 a big live
+  list or map no longer makes the collector rescan it every 256 objects (`HeapCore::record_live`,
+  bench `live_list`).
 
 To do a perf task:
 

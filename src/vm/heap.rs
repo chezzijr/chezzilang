@@ -13,7 +13,7 @@ use super::core::{
     AtomicCore, AtomicIntCore, ChannelCore, ListenerCore, ReaderCore, RwSharedCore, SharedCore,
     SocketCore, UdpCore, WriterCore,
 };
-use super::heap_core::HeapCore;
+use super::heap_core::{HeapCore, cap_step};
 pub use super::map_data::{MapData, MapEntry, SetData, SetEntry};
 pub use super::module_data::{ModuleData, ModuleNames};
 use super::rvec::{RCell, RVec, RetireList};
@@ -980,16 +980,14 @@ impl Heap {
             .store(charged.saturating_add(n), Ordering::Relaxed);
     }
 
-    /// How many charged bytes force a sweep. Under a live cap: a quarter of the cap bounds the
-    /// overshoot between samples, and the 64 KB floor stops a tiny cap from GC-ing per store. With
-    /// the cap off (M1.7, the shape of Go's GOGC=100 goal): the live bytes of the last sweep, at
-    /// least 16 MiB. Measured on `benches/sched/storm.chz` (2000 tasks, each one 800 KB copy, four
-    /// threads): a 4 MiB floor took 230 stops and +4.5% wall time against base, 16 MiB 84 stops
-    /// and +1.5%.
+    /// How many charged bytes force a sweep. Under a live cap: [`cap_step`]. With the cap off (M1.7,
+    /// the shape of Go's GOGC=100 goal): the live bytes of the last sweep, at least 16 MiB. Measured
+    /// on `benches/sched/storm.chz` (2000 tasks, each one 800 KB copy, four threads): a 4 MiB floor
+    /// took 230 stops and +4.5% wall time against base, 16 MiB 84 stops and +1.5%.
     fn bytes_gc_threshold(&self) -> usize {
         match self.core.mem_cap() {
             0 => self.core.last_live_bytes().max(16 << 20),
-            cap => (cap / 4).max(64 * 1024),
+            cap => cap_step(cap),
         }
     }
 
@@ -1178,7 +1176,7 @@ impl Heap {
         // SAFETY: the collector protocol of `attach`: `Vm::gc_collect` sweeps with every other
         // handle stopped or detached, or with this handle the core's only one. A detached handle's
         // thread holds only a `Detached` handle, which reaches no heap object (`vm/gc_door.rs`).
-        unsafe { self.core.sweep_slots(&mut self.graveyard) };
+        let live = unsafe { self.core.sweep_slots(&mut self.graveyard) };
         self.since_gc = 0;
         self.gc_check_at = 0;
         *self.since_gc_bytes.get_mut() = 0;
@@ -1186,8 +1184,8 @@ impl Heap {
         // the only thing that could leave the record pointing at a slot `alloc` then re-hands to a
         // different object. Clearing it here is what makes the settle sound.
         self.pending_mut = None;
-        let lb = self.live_bytes();
-        self.core.record_live_bytes(lb);
+        let (lb, scanned) = self.live_sizes();
+        self.core.record_live(live, lb, scanned);
     }
 
     /// An upper estimate of the run's live bytes with no walk: the live bytes of the last sweep,
@@ -1241,6 +1239,13 @@ impl Heap {
     /// but stable enough to compare before/after on a fixed workload. M1.7: the walk covers the
     /// run's one heap, so this is the whole run's live footprint (`--max-heap` caps it).
     pub fn live_bytes(&self) -> usize {
+        self.live_sizes().0
+    }
+
+    /// The live bytes, and that total without the payload of each `str`, `bytes` and `bytearray`: a
+    /// mark never reads a payload, so it must not raise the object goal (`HeapCore::record_live`).
+    /// Spare capacity and a map's index table stay in the second number, although no mark reads them.
+    fn live_sizes(&self) -> (usize, usize) {
         // W6-10 — the heap can hold K handle slots for one core (two `Obj::Channel` over one
         // `Arc`, as the unit tests build). Charge each core ONCE (by `Arc` identity): K
         // handles to one core are K views of one allocation. A HASH set: `live_bytes` runs on every
@@ -1248,6 +1253,7 @@ impl Heap {
         // allocation-free until the first core slot (`HashSet::default` does not allocate).
         let mut cores: super::fxhash::FxHashSet<usize> = Default::default();
         let mut total = 0usize;
+        let mut unread = 0usize;
         for slot in self.core.iter() {
             let Some(obj) = &slot.obj else { continue };
             total += std::mem::size_of::<Obj>();
@@ -1259,16 +1265,18 @@ impl Heap {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .held_bytes(),
-                // Every non-core variant — the plain owned backing, sized in ONE place so a new
+                leaf @ Obj::Str(_) | leaf @ Obj::Bytes(_) | leaf @ Obj::ByteArray(_) => {
+                    let n = obj_bytes_shallow(leaf);
+                    unread += n;
+                    n
+                }
+                // Every other non-core variant — the plain owned backing, sized in ONE place so a new
                 // `Obj` variant cannot be counted here and forgotten at the `alloc`/`write`
                 // charges. A core arm whose guard above failed (already counted for this heap)
                 // lands here too and correctly scores 0. M1.7 / M3.2: a `Shared` / `RwShared` box
                 // and an `Atomic` score 0 here as well: what they hold is objects of this one heap,
                 // which this walk counts.
-                other @ Obj::Str(_)
-                | other @ Obj::Bytes(_)
-                | other @ Obj::ByteArray(_)
-                | other @ Obj::BigInt(_)
+                other @ Obj::BigInt(_)
                 | other @ Obj::FloatBox(_)
                 | other @ Obj::Iter { .. }
                 | other @ Obj::List(_)
@@ -1299,7 +1307,7 @@ impl Heap {
                 | other @ Obj::Generator(_) => obj_bytes_shallow(other),
             };
         }
-        total
+        (total, total - unread)
     }
 
     /// The high-water mark of [`live_bytes`](Heap::live_bytes) sampled at each `sweep()`.
@@ -1595,6 +1603,87 @@ mod iter_obj_tests {
             h.should_collect(),
             "a cap set after the cache was filled paces by bytes"
         );
+    }
+
+    /// One big live object is a big scan, so it raises the object goal: a 200k list (1.6 MB) allows as
+    /// much garbage as it holds, not the 256 objects that its own count of 1 allows.
+    #[test]
+    fn a_big_live_object_raises_the_object_goal() {
+        let mut h = Heap::new();
+        let xs: Vec<Value> = (0..200_000).map(Value::int).collect();
+        let r = h.alloc(Obj::List(RVec::from_slice(&xs)));
+        h.mark(r);
+        h.sweep();
+        for _ in 0..10_000 {
+            h.alloc(Obj::BigInt(1));
+        }
+        assert!(
+            !h.should_collect(),
+            "10k small objects beside 1.6 MB of live data must not collect"
+        );
+        for _ in 0..50_000 {
+            h.alloc(Obj::BigInt(1));
+        }
+        assert!(
+            h.should_collect(),
+            "60k small objects are more than the live data"
+        );
+    }
+
+    /// A mark does not read the payload of a string or a byte object, so a big one leaves the object
+    /// goal at its floor: raising it kept more dead strings alive and saved no scan.
+    #[test]
+    fn big_live_strings_and_bytes_do_not_raise_the_object_goal() {
+        for big in [
+            Obj::Str("y".repeat(2_000_000).into()),
+            Obj::Bytes(vec![0u8; 2_000_000].into()),
+            Obj::ByteArray(vec![0u8; 2_000_000].into()),
+        ] {
+            let mut h = Heap::new();
+            let r = h.alloc(big);
+            h.mark(r);
+            h.sweep();
+            assert!(h.live_bytes() > 2_000_000, "the payload is live memory");
+            for _ in 0..256 {
+                h.alloc(Obj::BigInt(1));
+            }
+            assert!(h.should_collect(), "256 allocations reach the floor");
+        }
+    }
+
+    /// Under a `--max-heap` cap the scanned bytes raise the object goal by a quarter of the cap at
+    /// most. An alloc does not charge its slot, so only the object goal samples small objects: a
+    /// higher goal let them grow past the cap unseen.
+    #[test]
+    fn a_cap_bounds_what_the_scanned_bytes_add_to_the_object_goal() {
+        let mut h = Heap::new();
+        h.set_mem_cap(8_000_000);
+        let xs: Vec<Value> = (0..900_000).map(Value::int).collect();
+        let r = h.alloc(Obj::List(RVec::from_slice(&xs)));
+        h.mark(r);
+        h.sweep();
+        let step = 2_000_000 / std::mem::size_of::<Obj>();
+        for _ in 0..step {
+            assert!(!h.should_collect(), "under a quarter of the cap");
+            h.alloc(Obj::BigInt(1));
+        }
+        assert!(h.should_collect(), "a quarter of the cap in new slots");
+    }
+
+    /// The floor of the object goal: beside a small live heap 256 allocations still collect.
+    #[test]
+    fn a_small_live_heap_keeps_the_256_floor() {
+        let mut h = Heap::new();
+        let xs: Vec<Value> = (0..10).map(Value::int).collect();
+        let r = h.alloc(Obj::List(RVec::from_slice(&xs)));
+        h.mark(r);
+        h.sweep();
+        for _ in 0..255 {
+            h.alloc(Obj::BigInt(1));
+        }
+        assert!(!h.should_collect(), "255 allocations are under the floor");
+        h.alloc(Obj::BigInt(1));
+        assert!(h.should_collect(), "256 allocations reach the floor");
     }
 
     /// W6-10 sampling half: off-heap charged bytes pace a sweep ONLY when a `--max-heap` cap is live.

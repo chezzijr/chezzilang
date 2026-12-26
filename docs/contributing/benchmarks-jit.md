@@ -84,6 +84,20 @@ interleaved in both orders, load average 6.
 The word alone, with each operation still a deopt, takes `float` to 1387 ms (best of 3). The other
 benches with a twin run at most 2% more instructions. Outside the range each operation still deopts.
 
+## A big live list (2026-12-26)
+
+Not a JIT measurement; it is here because `benchmarks.md` is full. The collector's object goal now also counts the
+live bytes, without the text of strings (`HeapCore::record_live`, `src/vm/heap_core.rs`). Base `cb04effc`, user CPU ms, median of 7, both orders.
+
+| program | base ms | now ms | base Minstr | now Minstr | peak RSS MB |
+|---|---:|---:|---:|---:|---:|
+| `live_list` (CPython 151 ms) | 1142 | 173 | 15053 | 1309 | 32 → 41 |
+| 200k steps beside a list of 200k NaN | 3753 | 141 | 27773 | 936 | 32 → 36 |
+| 200k steps beside a map of 200k ints | 478 | 158 | 3649 | 676 | 40 → 45 |
+
+The other 28 benches run within 0.5% of the base's instructions. Most peak at the same RSS; `hof_nursery` takes 3 MB more
+(26.3 to 29.5 MB) and `hof` 2 MB.
+
 ## Defaults, writes, characters and list callbacks (2026-12-25)
 
 Base `1e8d1e87`, median of 5 runs (3 for `hof`), same method as above, load average 5-10. The first two programs make 3M

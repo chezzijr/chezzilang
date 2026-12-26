@@ -76,6 +76,7 @@ fn the_everyday_shapes_have_a_python_paired_bench() {
         "toplevel",
         "mixed_ops",
         "recurse",
+        "live_list",
     ] {
         assert!(chz.contains(name), "benches/chz/{name}.chz is missing");
         assert!(py.contains(name), "benches/py/{name}.py is missing");
