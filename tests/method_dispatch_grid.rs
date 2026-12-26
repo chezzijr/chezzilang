@@ -48,8 +48,7 @@ fn kind_of(o: &Obj) -> &'static str {
         Obj::Socket(_) => "Socket",
         Obj::Udp(_) => "UdpSocket",
         Obj::Listener(_) => "Listener",
-        Obj::Writer(_) => "Writer",
-        Obj::Reader(_) => "Reader",
+        Obj::File(_) => "File",
         Obj::Child(_) => "Child",
         Obj::Generator(..) => "generator",
     }
@@ -86,8 +85,7 @@ const KINDS: &[&str] = &[
     "AtomicInt",
     "Socket",
     "Listener",
-    "Writer",
-    "Reader",
+    "File",
     "module",
 ];
 
@@ -128,9 +126,8 @@ fn receivers() -> Vec<(&'static str, &'static str, &'static str)> {
             "    l := net.listen(\"127.0.0.1:0\") else: panic(\"listen\")\n",
             "l",
         ),
-        ("Writer", "", "io.stdout()"),
         (
-            "Reader",
+            "File",
             "    w := io.create(\"f.txt\") else: panic(\"create\")\n    _ := w.write(\"line1\\n\")\n    _ := w.close()\n    rd := io.open(\"f.txt\") else: panic(\"open\")\n",
             "rd",
         ),
@@ -252,8 +249,7 @@ fn rows() -> Vec<Row> {
         ),
         ("Socket", Some(("{r}.write(\"x\")", "1")), None),
         ("Listener", Some(("{r}.accept(?0)", "!timeout")), None),
-        ("Writer", Some(("{r}.write(\"\")", "0")), None),
-        ("Reader", Some(("{r}.read_line()", "line1")), None),
+        ("File", Some(("{r}.read_line()", "line1")), None),
         ("module", Some(("{r}.sqrt(4.0)", "2.0")), None),
     ]
 }
@@ -292,8 +288,7 @@ fn every_kind_has_cells() {
         "AtomicInt",
         "Socket",
         "Listener",
-        "Writer",
-        "Reader",
+        "File",
         "generator",
     ];
     let _ = kind_of;
@@ -394,8 +389,7 @@ fn misses() -> Vec<(&'static str, &'static str)> {
         ("AtomicInt", "type AtomicInt has no method 'nope'"),
         ("Socket", "type Socket has no method 'nope'"),
         ("Listener", "type Listener has no method 'nope'"),
-        ("Writer", "type Writer has no method 'nope'"),
-        ("Reader", "type Reader has no method 'nope'"),
+        ("File", "type File has no method 'nope'"),
         ("module", "module 'std.math' has no member 'nope'"),
     ]
 }
@@ -429,7 +423,7 @@ fn a_miss_faults_with_its_kind_text() {
             .into_iter()
             .find(|(n, ..)| *n == kind)
             .expect("a receiver");
-        // The Reader's file lives in the cell's own directory.
+        // The file lives in the cell's own directory.
         let dir = root.join(kind);
         let setup = setup.replace("\"f.txt\"", &format!("{:?}", dir.join("f.txt")));
         let got = run_unchecked(&dir, &program(&setup, &format!("{recv}.nope()")));
@@ -485,7 +479,7 @@ fn every_granted_method_has_a_table_entry() {
         .position(|v| v.enum_name.ends_with('E') && v.name == "A")
         .expect("enum E") as u32;
     assert!(
-        program.native_methods["Reader"].contains_key("lines"),
+        program.native_methods["File"].contains_key("lines"),
         "the probe compiles a bodied std method"
     );
     let mut fails = Vec::new();

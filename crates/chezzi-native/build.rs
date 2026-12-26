@@ -49,6 +49,8 @@ fn native_recv_kind(name: &str) -> Option<&'static str> {
         "Shared" => "shared",
         "RwShared" => "rwshared",
         "Atomic" | "AtomicInt" => "atomic",
+        "Socket" => "socket",
+        "File" => "file",
         _ => return None,
     };
     Some(kind)
@@ -124,7 +126,11 @@ fn main() {
                             }
                             if let Some(kind) = native_recv_kind(name) {
                                 for entry in listed {
-                                    declared_protocols.insert((entry.bound.name.clone(), kind));
+                                    // `io.Reader` lists the protocol `Reader`; a name is
+                                    // declared in one std file only (asserted above).
+                                    let name = entry.bound.name.rsplit('.').next();
+                                    let name = name.unwrap_or_default().to_string();
+                                    declared_protocols.insert((name, kind));
                                 }
                             }
                         }

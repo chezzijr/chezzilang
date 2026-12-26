@@ -1,9 +1,7 @@
-# tests/chz/stdlib/io_writer_test.chz — std.io `Writer` durability (W6-1).
+# tests/chz/stdlib/io_writer_test.chz — std.io `File` durability (W6-1).
 #
-# `flush()`/`close()` on a `buffered(create(p))` writer must make the bytes readable FROM WITHIN THE
-# SAME PROGRAM (M5d: a dropped buffered writer loses its tail, as Go). W6-1: a mid-write drain (write > cap)
-# emptied the in-VM buffer and left the drained bytes sitting unflushed in the inner `BufWriter`, so a
-# later flush/close saw an empty buffer, returned early, and persisted NOTHING.
+# `flush()` on a `buffered(create(p))` writer must make the bytes readable FROM WITHIN THE SAME PROGRAM
+# (M5d: a dropped buffered writer loses its tail, as Go), also after a write larger than the buffer.
 # Temp paths carry the pid (the suite runs concurrently with other `cargo test` / `chezzi test` runs).
 # Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
@@ -11,17 +9,14 @@ import std.io
 import std.os
 import std.fs
 
-# Write `text` through `buffered(create(p), cap)`, then flush (or close), then read the file back
-# in-process. Returns the file's contents.
+# Write `text` through `buffered(create(p), cap)`, then flush (and close the file), then read it
+# back in-process. Returns the file's contents.
 fn write_then_read(p: str, cap: int, text: str, use_close: bool) -> str! {
     w0 := io.create(p)?
     w := io.buffered(w0, cap)
     w.write(text)?
-    if use_close {
-        w.close()?
-    } else {
-        w.flush()?
-    }
+    w.flush()?
+    if use_close { w0.close()? }
     return io.read_file(p)
 }
 
@@ -54,7 +49,7 @@ test fn buffered_never_filled_still_persists() {
 }
 
 test fn buffered_exactly_at_cap_persists() {
-    # The boundary: len == cap drains, so the tail is in the inner core, not the in-VM buffer.
+    # The boundary: len == cap passes the block on, so the flush has nothing left.
     check("at_cap", 4, "abcd", true)
 }
 
@@ -67,9 +62,9 @@ test fn buffered_cap1_two_writes_persist() {
     }
 }
 
-test fn nested_buffered_chain_flushes_every_level() {
-    # The recursion is the whole point: a `buffered(buffered(file))` chain must flush EVERY core
-    # beneath the receiver, both when the outer buffer holds the tail (3 < cap 4) and after a drain.
+test fn nested_buffered_chain_flushes_level_by_level() {
+    # A flush reaches the next writer only (Go `bufio.Writer.Flush`), so the program flushes each
+    # level: both when the outer buffer holds the tail (3 < cap 4) and after a block went through.
     p := scratch("nested")
     defer fs.remove_file(p)
     match write_then_read2(p, 8, 4, "abc") {
@@ -88,12 +83,12 @@ fn write_then_read2(p: str, inner_cap: int, outer_cap: int, text: str) -> str! {
     w2 := io.buffered(w1, outer_cap)
     w2.write(text)?
     w2.flush()?
+    w1.flush()?
     return io.read_file(p)
 }
 
-test fn flush_through_a_closed_inner_is_a_clean_err_naming_the_inner() {
-    # A flush that provably persisted nothing must NOT report success (that is the W6-1 shape), and the
-    # message must name the INNER handle — the receiver `w` is wide open, it is `w0` that is closed.
+test fn flush_into_a_closed_file_gives_the_error_of_the_file() {
+    # A flush that provably persisted nothing must NOT report success (that is the W6-1 shape).
     p := scratch("closed_inner")
     defer fs.remove_file(p)
     match io.create(p) {
@@ -103,12 +98,12 @@ test fn flush_through_a_closed_inner_is_a_clean_err_naming_the_inner() {
             _ := w0.close()
             match w.flush() {
                 ?_ { assert false, "flush into a closed inner must be Err" }
-                !e { assert e.error().contains("inner writer"), e.error() }
+                !e { assert e.error() == "write on a closed writer", e.error() }
             }
-            # `close()` must not mask it either.
-            match w.close() {
-                ?_ { assert false, "close over a closed inner must be Err" }
-                !e { assert e.error().contains("inner writer"), e.error() }
+            # A second flush must not mask it either.
+            match w.flush() {
+                ?_ { assert false, "a second flush must stay Err" }
+                !e { assert e.error() == "write on a closed writer", e.error() }
             }
         }
         !e { assert false, "create: " + e.error() }
@@ -159,7 +154,7 @@ test fn file_write_bytes_round_trips_non_utf8() {
 }
 
 test fn large_write_bytes_returns_the_full_count() {
-    # Nothing in `write_to_core` can short-write (write_all / in-memory / an unbounded queue), so the
+    # Nothing in `write_to_core` can short-write (write_all / an unbounded queue), so the
     # count is the input length at every size — this is the only "partial write" case expressible.
     p := scratch("large")
     defer fs.remove_file(p)
@@ -184,8 +179,7 @@ test fn large_write_bytes_returns_the_full_count() {
     }
 }
 
-test fn write_that_drains_into_a_closed_inner_names_the_inner_too() {
-    # Sibling arm: `write_to_core`'s drain recursion carries the same wrong-handle risk.
+test fn a_write_that_reaches_a_closed_file_gives_its_error_too() {
     p := scratch("closed_inner_w")
     defer fs.remove_file(p)
     match io.create(p) {
@@ -194,7 +188,7 @@ test fn write_that_drains_into_a_closed_inner_names_the_inner_too() {
             _ := w0.close()
             match w.write("abcd") {        # 4 > cap 2 ⇒ drains into the closed inner
                 ?_ { assert false, "a drain into a closed inner must be Err" }
-                !e { assert e.error().contains("inner writer"), e.error() }
+                !e { assert e.error() == "write on a closed writer", e.error() }
             }
         }
         !e { assert false, "create: " + e.error() }

@@ -208,8 +208,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => Err(self.err(
                 format!("cannot read field '{name}' of {}", self.type_name(obj)),
@@ -302,8 +301,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => {
                 return Err(self.err(format!("cannot slice {}", self.type_name(obj)), span));
@@ -408,8 +406,7 @@ impl Vm {
                 | Obj::Socket(_)
                 | Obj::Udp(_)
                 | Obj::Listener(_)
-                | Obj::Writer(_)
-                | Obj::Reader(_)
+                | Obj::File(_)
                 | Obj::Child(_)
                 | Obj::Generator(_) => {}
             }
@@ -484,8 +481,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => {
                 Err(self.err(format!("cannot index {}", self.type_name(obj)), span))
@@ -599,8 +595,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         };
@@ -652,8 +647,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => {
                 return Err(self.err(
@@ -837,8 +831,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => {
                 Err(self.err(format!("cannot index {}", self.type_name(obj)), span))

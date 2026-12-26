@@ -9,8 +9,8 @@ use crate::base::builtin_method::DECLARED_METHODS;
 /// table, `crate::native::is_mutating_native_kind`, under the receiver's builtin type name; the
 /// method of `xs[i] = v` does on each built-in that has it.
 ///
-/// The handle types (`Channel`/`Shared`/`RwShared`/`Atomic`/`Socket`/`Listener`/`Writer`/
-/// `Reader`) have no row there and must not get one: a task holds them by handle, so a task-side
+/// The handle types (`Channel`/`Shared`/`RwShared`/`Atomic`/`Socket`/`Listener`/
+/// `File`) have no row there and must not get one: a task holds them by handle, so a task-side
 /// `s.update(...)` / `ch.send(v)` IS visible to the parent. This predicate feeds the DEC-089
 /// read-temporary warning.
 pub(super) fn mutates_receiver(recv: &Ty, method: &str) -> bool {
@@ -135,11 +135,8 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
         "Socket" => "stream socket handle (TCP or Unix) from std.net connect()/accept()",
         "UdpSocket" => "UDP datagram socket handle from std.net udp_bind()",
         "Listener" => "listening socket (TCP or Unix) from std.net listen()/listen_unix()",
-        "Writer" => {
-            "write-only file/stream handle from std.io create()/append()/stdout()/stderr()/buffered()"
-        }
-        "Reader" => {
-            "read-only file handle from std.io open() — line/chunk streaming of a large file"
+        "File" => {
+            "open file or standard stream from std.io open()/create()/append()/open_rw()/stdout()/stderr()"
         }
         "Child" => {
             "live child process handle from std.process spawn_child() — drive/stream it, then wait_child()"

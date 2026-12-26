@@ -117,8 +117,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         };
@@ -179,8 +178,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -348,8 +346,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => self.type_name(recv).to_string(),
         };
@@ -436,8 +433,7 @@ impl Vm {
             | NativeArm::Socket(_)
             | NativeArm::Listener(_)
             | NativeArm::Udp(_)
-            | NativeArm::Writer(_)
-            | NativeArm::Reader(_)
+            | NativeArm::File(_)
             | NativeArm::Child(_) => false,
         };
         if !admitted {
@@ -624,8 +620,7 @@ impl Vm {
                 Obj::Socket(_) => ShapeKey::Row(MethodRow::Socket),
                 Obj::Listener(_) => ShapeKey::Row(MethodRow::Listener),
                 Obj::Udp(_) => ShapeKey::Row(MethodRow::Udp),
-                Obj::Writer(_) => ShapeKey::Row(MethodRow::Writer),
-                Obj::Reader(_) => ShapeKey::Row(MethodRow::Reader),
+                Obj::File(_) => ShapeKey::Row(MethodRow::File),
                 Obj::Child(_) => ShapeKey::Row(MethodRow::Child),
                 Obj::Generator(_) => ShapeKey::Row(MethodRow::Generator),
             },
@@ -686,7 +681,7 @@ impl Vm {
 
     /// Run the bodyless std method `arm` on `recv` and push its result, unless the method parked
     /// the fiber or ran a frame whose return pushes it. Each kind's tail is here: a channel's park,
-    /// a box closure's frame, an Executor's join, a socket's poller park, a Writer's broken pipe.
+    /// a box closure's frame, an Executor's join, a socket's poller park, a File's broken pipe.
     fn native_method(
         &mut self,
         arm: NativeArm,
@@ -790,7 +785,7 @@ impl Vm {
                 r
             }
             // R2 / N1: a `stdout()`-backed `write` routes through `emit_out`, a NO-OP once the
-            // streamed reader has died. `writer_method` then returns `Ok`, so — exactly like
+            // streamed reader has died. `file_method` then returns `Ok`, so — exactly like
             // `print` and `invoke_native` — the deterministic broken-pipe halt must be raised HERE
             // at the call site, or a `loop: w.write(...)` into a dead pipe spins forever, growing
             // the unbounded stream queue without bound (6f8bb5c). `print_halt` is inert off the
@@ -798,11 +793,11 @@ impl Vm {
             //
             // W7-5d — gated on THIS call having emitted to stdout, for the reason spelled out at
             // `invoke_native`: unguarded, a dead stdout also faulted a write to a FILE-backed or
-            // `stderr()`-backed `Writer`, which never touched the broken pipe.
-            NativeArm::Writer(m) => {
+            // `stderr()`-backed `File`, which never touched the broken pipe.
+            NativeArm::File(m) => {
                 self.sched_seed_point();
                 let writes_before = self.stdout_writes;
-                let r = self.writer_method(recv.as_gcref(), m, &args, span)?;
+                let r = self.file_method(recv.as_gcref(), m, &args, span)?;
                 if self.stdout_writes != writes_before
                     && let Some(halt) = self.print_halt(span)
                 {
@@ -810,13 +805,7 @@ impl Vm {
                 }
                 r
             }
-            // R2b: `Reader` ops are synchronous blocking file reads — no netpoller/`poll_park`, and
-            // NO `print_halt` check (a Reader never emits to stdout/stderr).
-            NativeArm::Reader(m) => {
-                self.sched_seed_point();
-                self.reader_method(recv.as_gcref(), m, &args, span)?
-            }
-            // S2: a Child pipe op waits in the `HostFd` row, exactly like a Reader on a FIFO.
+            // S2: a Child pipe op waits in the `HostFd` row, exactly like a File on a FIFO.
             NativeArm::Child(m) => {
                 self.sched_seed_point();
                 self.child_method(recv.as_gcref(), m, &args, span)?
@@ -964,8 +953,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_) => format!("type {} has no method '{m}'", self.type_name(recv)),
+            | Obj::File(_) => format!("type {} has no method '{m}'", self.type_name(recv)),
             Obj::Child(_) => format!("type Child has no method '{m}'"),
         };
         self.err(text, span)

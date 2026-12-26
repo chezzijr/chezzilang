@@ -170,8 +170,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -556,8 +555,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -665,7 +663,7 @@ impl Vm {
     ) -> Result<Value, RuntimeError> {
         use crate::native::Kind;
         // D6 / R2 — an INTERCEPTED native is run by the engine itself: `std.net.connect`/`listen` and
-        // `std.io`'s Writer/Reader openers all allocate a handle (a heap object over an `Arc`'d core),
+        // `std.io`'s File openers all allocate a handle (a heap object over an `Arc`'d core),
         // which a pure off-heap native cannot do, so their registered placeholder fns never execute.
         // Both arms must stay AHEAD of the offload gate below. The kind carries which op to run.
         //
@@ -816,7 +814,7 @@ impl Vm {
         // A streamed `io.print`/`io.flush` whose stdout died emitted into a dead sink
         // ([`Vm::emit_out`], a no-op there) and still returned `Ok` — so the deterministic
         // broken-pipe halt is raised HERE, at the call site, exactly as at `print` (line ~186) and
-        // the `Writer` arm (line ~1121).
+        // the `File` arm (line ~1121).
         //
         // W7-5d — the gate is "did THIS native emit to stdout", NOT the bare
         // `print_halt`. `print_halt` reads the process-GLOBAL `out_dead_reason()`, so unguarded it

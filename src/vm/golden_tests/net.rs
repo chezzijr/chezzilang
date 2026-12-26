@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// D6c — `conn.read(n, timeout_ms)` returns `Err("timeout")` when the peer accepts but never
+/// D6c — a `conn.read(n)` under `set_timeout` returns `Err("timeout")` when the peer accepts but never
 /// writes. The server accepts the connection and then sleeps past the client's read timeout; the
 /// client's `read(64, 100)` parks on the netpoller with a 100 ms deadline, the deadline fires
 /// before any data, and the rewound op returns `Err` with `e.error() == "timeout"`.
@@ -23,7 +23,8 @@ fn server(listener: net.Listener) -> int! {
 
 fn client(addr: str) {
     sock := net.connect(addr)?
-    match sock.read(64, ?100) {
+    sock.set_timeout(?100)
+    match sock.read(64) {
         ?s: print(\"GOT:\" + s)
         !e: print(\"ERR:\" + e.error())
     }
@@ -289,7 +290,8 @@ fn client() -> int! {{
     acc := \"\"
     seen := 0
     while true {{
-        match sock.read(8, ?0) {{
+        sock.set_timeout(?0)
+        match sock.read(8) {{
             ?s {{
                 if s == \"\" {{
                     break
@@ -340,7 +342,7 @@ main()
     assert!(!out.contains('\u{fffd}'), "no replacement chars: {out:?}");
 }
 
-/// B1 (review #7) — `timeout_ms` must bound the WHOLE `read` call on the DEMOTE path too. A `read`
+/// B1 (review #7) — the limit must bound the WHOLE `read` call on the DEMOTE path too. A `read`
 /// reached inside a native callback (`native_reentry > 0` — here a `list.map`) cannot snapshot-park
 /// onto the netpoller, so it demotes to [`Vm::demote_block_socket`] — which took no deadline and
 /// looped on `wait_fd_ready` until readiness/cancel/terminate. Once B1 routed a mid-codepoint read
@@ -367,7 +369,8 @@ fn net_read_timeout_bounds_the_in_callback_demote_path() {
 import std.net
 
 fn grab(s: net.Socket) -> str {{
-    match s.read(8, ?200) {{
+    s.set_timeout(?200)
+    match s.read(8) {{
         ?v {{ return \"GOT:\" + v }}
         !e {{ return \"ERR:\" + e.error() }}
     }}
@@ -405,7 +408,7 @@ main()
     // which is documented as "nothing arrived". The partial is retained on the socket for a retry.
     assert!(
         out.contains("ERR:incomplete utf-8"),
-        "the in-callback demote loop must honour timeout_ms AND classify a taken-partial timeout as \
+        "the in-callback demote loop must honour the limit AND classify a taken-partial timeout as \
          incomplete-utf-8, not 'timeout' (nothing arrived): {out:?}"
     );
 }
@@ -704,7 +707,8 @@ fn serve(server: net.Listener) -> int! {
 
 fn drain(sock: net.Socket, seen: Shared[int], bad: Shared[int]) -> int! {
     while seen.get() < 300 and bad.get() == 0 {
-        match sock.read(3, ?0) {
+        sock.set_timeout(?0)
+        match sock.read(3) {
             ?s {
                 got := s.chars().len()
                 if got > 0 {
@@ -769,10 +773,10 @@ main()
     assert!(!out.contains('\u{fffd}'), "no replacement chars: {out:?}");
 }
 
-/// B1 (review #3/#8) — `timeout_ms` bounds the WHOLE `read` call, not one park. A park rewinds `ip` and
+/// B1 (review #3/#8) — the limit bounds the WHOLE `read` call, not one park. A park rewinds `ip` and
 /// re-executes the op, so the deadline used to be recomputed (`now + timeout_ms`) on every wake: a peer
 /// that dribbles ONE byte of a multibyte codepoint per (timeout - ε) kept re-arming the budget and the
-/// `read` never timed out. The deadline is now latched on the fiber (`Vm::poll_deadline`), so it fires.
+/// `read` never timed out. The deadline is now latched on the fiber (`Vm::poll_limit`), so it fires.
 /// Peer: a raw `TcpListener` sending the 4 bytes of `😀` 300 ms apart; `read(64, 400)` must `Err`.
 #[test]
 fn net_read_timeout_bounds_whole_call_across_codepoint_parks() {
@@ -802,7 +806,8 @@ import std.net
 
 fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
-    match sock.read(64, ?400) {{
+    sock.set_timeout(?400)
+    match sock.read(64) {{
         ?s: print(\"GOT:\" + s)
         !e: print(\"ERR:\" + e.error())
     }}
@@ -840,10 +845,10 @@ main()
     );
 }
 
-/// N2 (B1 residual) — `write(s, timeout_ms)` honours the deadline when the send buffer is full. The
+/// N2 (B1 residual) — a `write(s)` under `set_timeout` honours the deadline when the send buffer is full. The
 /// server accepts then never reads, so the client's writes fill the kernel send buffer and the next
 /// `write` finds it full, parks on writability, and its deadline fires → `Err("timeout")`. This also
-/// exercises the new `poll_deadline` LATCH + `drop_poll_latch` clear on the write path (N2): the
+/// exercises the new `poll_limit` LATCH + `drop_poll_latch` clear on the write path (N2): the
 /// deadline is registered through the same fiber latch as `read`, and cleared on completion so the
 /// following op gets a fresh budget. (A `write` sends every byte before `Ok` (W15-3), so a buffer-full
 /// write parks and re-parks until its deadline; this test pins the ordinary timeout path.)
@@ -866,7 +871,8 @@ fn client(addr: str) {
     total := 0
     i := 0
     while i < 200 {
-        match sock.write(payload, ?300) {
+        sock.set_timeout(?300)
+        match sock.write(payload) {
             ?n { total = total + n }
             !e {
                 print(\"ERR:\" + e.error())
@@ -934,11 +940,13 @@ import std.net
 
 fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
-    match sock.read(8, ?200) {{
+    sock.set_timeout(?200)
+    match sock.read(8) {{
         ?s: print(\"A-OK:\" + s)
         !e: print(\"A:\" + e.error())
     }}
-    match sock.read(8, ?200) {{
+    sock.set_timeout(?200)
+    match sock.read(8) {{
         ?s: print(\"B-OK:\" + s)
         !e: print(\"B:\" + e.error())
     }}

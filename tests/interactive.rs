@@ -291,6 +291,89 @@ fn stdin_read_line_strips_one_cr_mn() {
     stdin_read_line_strips_one_cr();
 }
 
+/// `io.stdin()` over the real process stdin: every byte arrives, and it shares one buffer with
+/// `io.read_line()`, so a header line and a raw body can be read from one pipe.
+fn stdin_stream(prog: &str, input: &[u8]) -> Vec<u8> {
+    let t = TmpDir::new();
+    let entry = t.write("main.chz", prog);
+    let mut child = spawn(&entry);
+    let mut stdin = child.stdin.take().unwrap();
+    // On its own thread: an input larger than the pipe needs the child to read while we write.
+    let input = input.to_vec();
+    let feed = std::thread::spawn(move || stdin.write_all(&input));
+    let out = child.wait_with_output().expect("wait");
+    feed.join()
+        .unwrap()
+        .expect("the child reads all of its stdin");
+    assert!(
+        out.status.success(),
+        "exit: {:?}, stderr: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+}
+
+const STDIN_COPY: &str = "import std.io\nio.stdin().copy_to(io.stdout())?\n";
+
+#[test]
+fn stdin_copies_any_byte() {
+    assert_eq!(stdin_stream(STDIN_COPY, b"a\xffb"), b"a\xffb");
+    assert_eq!(stdin_stream(STDIN_COPY, b""), b"");
+}
+
+#[test]
+fn stdin_copies_more_than_one_read() {
+    let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    assert!(stdin_stream(STDIN_COPY, &data) == data);
+}
+
+#[test]
+fn stdin_bytes_after_read_line_lose_nothing() {
+    let prog = "\
+import std.io
+print(io.read_line())
+s := io.stdin()
+print(s.read_bytes(0)?, s.read_bytes(3)?)
+print(io.read_char(), io.read_line())
+print([l for l in s.lines()], s.read_bytes(1)?)
+";
+    assert_eq!(
+        String::from_utf8_lossy(&stdin_stream(prog, b"head\n\xff\x00\nxyz\r\none\ntwo")),
+        "head\nb'' b'\\xff\\x00\\n'\nx yz\n['one', 'two'] b''\n"
+    );
+}
+
+#[test]
+fn a_break_out_of_the_stdin_lines_loses_nothing() {
+    let prog = "\
+import std.io
+for l in io.stdin().lines() { if l == \"one\" { print(l) }
+  break }
+print(io.read_line())
+print(io.stdin().read_text()?)
+";
+    assert_eq!(
+        String::from_utf8_lossy(&stdin_stream(prog, b"one\ntwo\nthree\n")),
+        "one\ntwo\nthree\n\n"
+    );
+}
+
+#[test]
+fn stdin_through_a_reader_parameter() {
+    let prog = "\
+import std.io
+fn all(r: io.Reader) -> bytes! {
+    return r.limit(4).read_all()
+}
+print(all(io.stdin())?, io.stdin().read_text()?)
+";
+    assert_eq!(
+        String::from_utf8_lossy(&stdin_stream(prog, b"\xff\xfe12rest")),
+        "b'\\xff\\xfe12' rest\n"
+    );
+}
+
 const READ_ALL_PROG: &str = "\
 import std.io
 io.print(io.read_all())
@@ -461,11 +544,11 @@ fn broken_pipe_terminates_with_fault_mn() {
     broken_pipe_terminates_with_fault();
 }
 
-/// R2 (N1 for the `Writer` path): a `stdout()`-backed `Writer` routes `write()` through the same
+/// R2 (N1 for the `File` path): a `stdout()`-backed `File` routes `write()` through the same
 /// streaming sink `print` uses, so a write into a just-closed reader (`chezzi run x.chz | head -1`)
 /// must raise the SAME deterministic broken-pipe halt `print` does — spec claims `stdout().write(s)`
 /// is byte-identical to `io.print(s, end="")`. Without the `stream_halt` check at the `do_method_call`
-/// Writer arm, the writes silently no-op, the loop spins forever, and the unbounded stream queue grows
+/// File arm, the writes silently no-op, the loop spins forever, and the unbounded stream queue grows
 /// without bound. `write`'s `Result` is deliberately IGNORED here: the halt is a VM fault raised at the
 /// call site (like `print`, which returns `Nil`), independent of the `Result` value.
 fn writer_stdout_broken_pipe_terminates_with_fault() {
@@ -479,13 +562,13 @@ fn writer_stdout_broken_pipe_terminates_with_fault() {
     let mut err = String::new();
     let mut stderr = child.stderr.take().unwrap();
     let status = wait_timeout(&mut child, 20)
-        .expect("a stdout() Writer kept writing to a dead pipe (no stream_halt at the Writer arm)");
+        .expect("a stdout() File kept writing to a dead pipe (no stream_halt at the File arm)");
     use std::io::Read;
     let _ = stderr.read_to_string(&mut err);
     assert!(status.code().is_some(), "killed by a signal: {status:?}");
     assert!(
         !status.success(),
-        "a dead stdout truncated the Writer output — the run must not report success: {status:?}"
+        "a dead stdout truncated the File output — the run must not report success: {status:?}"
     );
     assert!(
         err.contains("stdout closed (broken pipe)"),
@@ -533,7 +616,7 @@ fn fault_under_broken_pipe_is_not_success_mn() {
 ///
 /// 1. `executor_hard_halt` folded in `stream::out_dead_reason()`, so once stdout died ANY fault
 ///    became a hard halt and tripped the executor's cancel flag, killing queued/eager siblings.
-/// 2. `invoke_native` (and the `Writer` arm) called `stream_halt` after EVERY native, which reads the
+/// 2. `invoke_native` (and the `File` arm) called `stream_halt` after EVERY native, which reads the
 ///    same global — so a sibling doing three `fs.atomic_write`s faulted after the FIRST one, having
 ///    never printed. Now gated on `Vm::stdout_writes` moving during that call.
 ///
@@ -983,7 +1066,7 @@ fn fully_drained_output_stays_success_mn() {
     fully_drained_output_stays_success();
 }
 
-// ===== W6-9 — `Writer.write_bytes` on `io.stdout()`/`io.stderr()` must be BYTE-EXACT =====
+// ===== W6-9 — `File.write_bytes` on `io.stdout()`/`io.stderr()` must be BYTE-EXACT =====
 //
 // `write_bytes(b"\xff\xfe")` on a FILE writer was already byte-exact; on the console backings it
 // round-tripped through `String::from_utf8_lossy` and emitted `ef bf bd ef bf bd` (two U+FFFD).
@@ -1046,9 +1129,9 @@ fn stderr_write_bytes_is_byte_exact_mn() {
     stderr_write_bytes_is_byte_exact();
 }
 
-/// `io.buffered(io.stdout(), n)` reaches the `Stdout` backing through `write_to_core`'s drain
-/// recursion (buffer-full) AND `flush_core`'s (explicit flush) — both must stay byte-exact. 6 bytes
-/// through a cap-4 buffer, then 2 more + `flush()`, exercises each path in order.
+/// `io.buffered(io.stdout(), n)` reaches stdout from a full buffer AND from an explicit flush — both
+/// must stay byte-exact. 6 bytes through a cap-4 buffer, then 2 more + `flush()`, exercises each path
+/// in order.
 fn buffered_stdout_write_bytes_is_byte_exact() {
     let t = TmpDir::new();
     let entry = t.write(

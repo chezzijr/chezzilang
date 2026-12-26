@@ -63,7 +63,7 @@ pub(super) enum WaitSpec {
     Sleep,
     /// an off-heap blocking native: `std.fs`, `std.request`, `std.process` (`Kind::Blocking`)
     Offload,
-    /// a host fd wait: a stdin read (`Kind::HostWait`), or a `Writer`/`Reader` syscall on a FIFO, a
+    /// a host fd wait: a stdin read (`Kind::HostWait`), or a `File` syscall on a FIFO, a
     /// pipe or a device (it waits without end for the party on the other end)
     HostFd,
     /// a would-block socket `accept`/`read`/`write`
@@ -119,7 +119,7 @@ impl WaitSpec {
         }
     }
 
-    /// The row of a syscall on a `Writer`/`Reader` fd: `HostFd` when the fd can wait without end (a
+    /// The row of a syscall on a `File`'s fd: `HostFd` when the fd can wait without end (a
     /// FIFO, a pipe or a device), `None` for a regular file, whose syscalls answer at once.
     pub(super) fn of_fd(waits: bool) -> Option<WaitSpec> {
         waits.then_some(WaitSpec::HostFd)

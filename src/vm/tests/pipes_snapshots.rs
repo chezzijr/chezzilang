@@ -333,6 +333,8 @@ fn intrinsic_grants_all_have_vm_arms() {
             | RecvKind::Shared
             | RecvKind::RwShared
             | RecvKind::Atomic
+            | RecvKind::Socket
+            | RecvKind::File
             | RecvKind::Handle => ("-", "int"),
         }
     };
@@ -537,7 +539,29 @@ fn intrinsic_grants_all_have_vm_arms() {
             "-",
             "-",
         ),
-        // Wave 24 F4 — a native handle compared by its core (`Executor`, `Socket`, …, `ptr`).
+        r(
+            RecvKind::Socket,
+            "import std.net\nfn sock() -> net.Socket {\n    l := net.listen(\"127.0.0.1:0\").unwrap()\n    return net.connect(l.addr().unwrap()).unwrap()\n}\n",
+            "sock()",
+            "-",
+            "-",
+            "-",
+            "-",
+            "-",
+            "-",
+        ),
+        r(
+            RecvKind::File,
+            "import std.io\n",
+            "io.stdout()",
+            "-",
+            "-",
+            "-",
+            "-",
+            "-",
+            "-",
+        ),
+        // Wave 24 F4 — a native handle compared by its core (`Executor`, `Listener`, …, `ptr`).
         r(
             RecvKind::Handle,
             "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\n",
@@ -584,6 +608,8 @@ fn intrinsic_grants_all_have_vm_arms() {
         ("Div", "(b)"),
         ("Mod", "(b)"),
         ("Neg", "()"),
+        ("Reader", "(0)"),
+        ("Writer", "(b\"\")"),
     ];
     // Build the probe for a row, or `None` if the tables can't express it (which the assertions
     // below turn into a failure — a row must never be silently skipped).

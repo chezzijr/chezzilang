@@ -42,9 +42,9 @@ mod width;
 
 use crate::base::op;
 use core::{
-    AtomicCore, AtomicIntCore, Backing, ChannelCore, DaemonCore, DaemonGroup, GUARD_DEMOTE_BUDGET,
-    GuardKey, GuardMode, ListenFd, ListenerCore, ReaderCore, RwSharedCore, SharedCore, SocketCore,
-    StreamFd, UdpCore, WriterCore,
+    AtomicCore, AtomicIntCore, Backing, ChannelCore, DaemonCore, DaemonGroup, FileCore,
+    GUARD_DEMOTE_BUDGET, GuardKey, GuardMode, ListenFd, ListenerCore, RwSharedCore, SharedCore,
+    SocketCore, StreamFd, UdpCore,
 };
 use heap::{Fields, HandleKind, Heap, Identity, MapData, MapEntry, ModuleData, Obj, SetData};
 use op::{CapEntry, CapSrc, NO_IC, Op, Program, ProtoId, TID_NONE, WaitMeta};
@@ -1024,7 +1024,7 @@ pub struct Vm {
     heap: Heap,
     stack: Vec<Value>,
     frames: Vec<CallFrame>,
-    /// Captured stdout. BYTES, not `String` (W6-9): `Writer.write_bytes` on an `io.stdout()` backing
+    /// Captured stdout. BYTES, not `String` (W6-9): `File.write_bytes` on an `io.stdout()` backing
     /// must be byte-exact like Python's `sys.stdout.buffer.write` / Go's `os.Stdout.Write`, and a
     /// `String` buffer forced a `from_utf8_lossy` hop. Decoded once, at the Rust capture boundary
     /// ([`Vm::take_out`] and the `run_*` helpers) — and NEVER where a comparison is made: a lossy
@@ -1319,19 +1319,19 @@ pub struct Vm {
     /// op ENTRY (after the `run_until` loop-top cancel check, so a sibling fault still wins): if set,
     /// clear it and return `Err("timeout")` instead of retrying the syscall. Snapshot-park path only.
     poll_timed_out: bool,
-    /// B1 — live mirror of [`FiberCtx::poll_deadline`]: the absolute deadline of the `Socket.read`
-    /// currently in flight on this fiber. A park REWINDS `ip` and re-executes the whole op, which would
-    /// recompute `now + timeout_ms` from scratch — so a read that parks more than once (the ordinary
-    /// outcome when a chunk ends mid-codepoint and the rest of it has not arrived) would restart its
-    /// timeout budget on every park and could block forever. Latched on the first park of a `read` and
-    /// cleared when that `read` finally returns a value. `None` = no read in flight.
-    poll_deadline: Option<std::time::Instant>,
+    /// B1 — live mirror of [`FiberCtx::poll_limit`]: the limit of the socket op currently in flight on
+    /// this fiber, decided when the call started ([`Vm::latch_timeout`]). A park REWINDS `ip` and
+    /// re-executes the whole op, which would recompute `now + ms` from scratch — so an op that parks
+    /// more than once (the ordinary outcome when a chunk ends mid-codepoint and the rest of it has not
+    /// arrived) would restart its budget on every park and could block forever. Cleared when the op
+    /// finally returns a value. `None` = no op in flight.
+    poll_limit: Option<Option<SockTimeout>>,
     /// N3(a) — live mirror of [`FiberCtx::poll_partial`]: `Some(owed)` iff the in-flight str `read`
     /// took 1-3 bytes off the fd that completed NO codepoint (they are carried, `owed` = carry len).
     /// A subsequent timeout on that read (netpoller-park re-entry or the demote loop) then reports the
     /// poll-once `Err("incomplete utf-8: …")` classification instead of `Err("timeout")` (which is
     /// documented as "nothing arrived"). Set at the same NeedMore points as the poll-once path, twinned
-    /// with [`Vm::poll_deadline`] across [`Vm::swap_ctx`] (a park re-executes the op, so the flag must
+    /// with [`Vm::poll_limit`] across [`Vm::swap_ctx`] (a park re-executes the op, so the flag must
     /// survive the ip-rewind), and cleared alongside it by [`Vm::drop_poll_latch`] on completion — a
     /// stale `Some` would make the NEXT read's timeout wrongly say "incomplete". Only str `read` sets
     /// it; `read_bytes`/`write`/`accept` never do. `None` = no partial taken.
@@ -1600,6 +1600,7 @@ mod demote;
 mod display;
 mod exec;
 mod field_index;
+mod file_fd;
 mod fileio;
 mod frames;
 mod globals;

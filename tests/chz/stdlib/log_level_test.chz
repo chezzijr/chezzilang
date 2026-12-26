@@ -1,5 +1,8 @@
-# tests/chz/stdlib/log_level_test.chz — `std.log` levels are an enum that compares and prints.
+# tests/chz/stdlib/log_level_test.chz — `std.log` levels are an enum that compares and prints,
+# and a logger writes to any `io.Writer`.
 
+import std.io
+import std.time
 import std.log
 
 test fn levels_sort_from_debug_to_error() {
@@ -20,4 +23,100 @@ test fn a_level_is_a_map_key() {
 
 test fn the_default_minimum_is_info() {
     assert log.new().min_level == log.Level.Info
+}
+
+test fn a_logger_writes_to_the_writer_it_gets() {
+    b := io.Buffer()
+    lg := log.new(log.Level.Warn, b)
+    lg.info("dropped")
+    lg.warn("disk \u{e9}")
+    lg.set_prefix("[t]")
+    lg.error("boom")
+    assert b.read_text().unwrap() == "WARN disk \u{e9}\n[t] ERROR boom\n"
+}
+
+# Each write is one whole line, so the lines of several tasks do not mix.
+struct Calls(io.Writer) {
+    ch: Channel[bytes]
+    fn write_bytes(self, data: bytes) -> int! {
+        self.ch.send(data)
+        return ?data.len()
+    }
+}
+
+test fn each_line_is_one_write_from_every_task() {
+    ch := Channel[bytes](400)
+    lg := log.new(out=Calls(ch))
+    lg.set_prefix("p")
+    parallel {
+        for t in 0..4 {
+            spawn { for i in 0..100 { lg.info("{t}-{i}") } }
+        }
+    }
+    ch.close()
+    got := [d.decode().unwrap() for d in ch].sorted()
+    assert got == ["p INFO {t}-{i}\n" for t in 0..4 for i in 0..100].sorted()
+}
+
+struct Full(io.Writer) {
+    n: int = 0
+    fn write_bytes(self, data: bytes) -> int! {
+        self.n += 1
+        return !"disk full"
+    }
+}
+
+test fn a_failed_write_is_ignored() {
+    w := Full()
+    lg := log.new(out=w)
+    lg.info("a")
+    lg.info("b")
+    assert w.n == 2
+}
+
+# Loses a write when two overlap, as an `io.Buffer` or a socket does.
+struct Alone(io.Writer) {
+    busy: bool = false
+    overlaps: int = 0
+    n: int = 0
+    fn write_bytes(self, data: bytes) -> int! {
+        if self.busy { self.overlaps += 1 }
+        self.busy = true
+        time.sleep_ms(1)
+        self.n += 1
+        self.busy = false
+        return ?data.len()
+    }
+}
+
+# Go `log.Logger`: it "guarantees to serialize access to the Writer".
+test fn tasks_that_share_a_logger_write_one_at_a_time() {
+    w := Alone()
+    lg := log.new(out=w)
+    parallel {
+        for _ in 0..8 { spawn { for i in 0..5 { lg.info("x{i}") } } }
+    }
+    assert w.overlaps == 0
+    assert w.n == 40
+}
+
+struct Panics(io.Writer) {
+    n: int = 0
+    fn write_bytes(self, data: bytes) -> int! {
+        self.n += 1
+        if self.n == 1 { panic("broken") }
+        return ?data.len()
+    }
+}
+
+test fn a_panic_of_the_writer_does_not_lock_the_logger() {
+    w := Panics()
+    lg := log.new(out=w)
+    r := recover { lg.info("a") }
+    match r {
+        ?_ { assert false, "the panic is lost" }
+        !_ {}
+    }
+    lg.info("b")
+    assert w.n == 2
 }

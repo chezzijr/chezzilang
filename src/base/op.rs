@@ -944,9 +944,9 @@ pub struct Program {
     /// `(the provider's proto, the index of the module that declares it)`. Built once every module is
     /// compiled — see `Compiler::build_provider_table`, which errors rather than shipping a hole.
     pub providers: Vec<(ProtoId, usize)>,
-    /// Native-struct BODIED methods, keyed by the reserved handle's bare name (`"Reader"`) → (method
+    /// Native-struct BODIED methods, keyed by the reserved handle's bare name (`"File"`) → (method
     /// name → its proto). The native-handle analogue of `enum_methods`: a `native struct` (a reserved
-    /// opaque VM handle — no `StructDef`/`tid`) may carry a pure-Chezzi `fn` (e.g. `Reader.lines`)
+    /// opaque VM handle — no `StructDef`/`tid`) may carry a pure-Chezzi `fn` (e.g. `File.lines`)
     /// alongside its Rust-backed `native fn` sigs. `MethodTable::build` puts each in its type's row
     /// (`base/method_table.rs`), over the bodyless native of the name. Reserved handle names are
     /// unique + import-gated → no user collision. Empty when no native struct carries a bodied method.

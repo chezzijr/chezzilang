@@ -47,8 +47,7 @@ fn is_arc_core(o: &Obj) -> bool {
         | Obj::Socket(_)
         | Obj::Udp(_)
         | Obj::Listener(_)
-        | Obj::Writer(_)
-        | Obj::Reader(_)
+        | Obj::File(_)
         | Obj::Child(_) => true,
         Obj::Str(_)
         | Obj::Bytes(_)

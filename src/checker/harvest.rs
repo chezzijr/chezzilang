@@ -249,7 +249,7 @@ impl Checker {
         // comes from RUNNING the native module's toplevel (see `run_module`); the BODY is type-checked
         // back in the graph loop (the native arm now runs `check_fn_body` — this harvest only supplies
         // the member sig). Runs while PASS 1's transient struct visibility is still installed, so a
-        // bodied fn may name a sibling native struct in its signature (`-> Reader`).
+        // bodied fn may name a sibling native struct in its signature (`-> File`).
         for s in &ast.stmts {
             if let StmtKind::Fn(decl) = &s.kind {
                 sig.insert_fn(decl.name.clone(), self.fn_sig(decl, decl.name_span, None));
@@ -427,21 +427,22 @@ impl Checker {
         fsig
     }
 
-    /// Harvest the METHOD table of every `native struct` of a parsed module AST, by bare name. The
-    /// always-linked `std/prelude.chz` declares the reserved universe types this way (`List`, `Map`,
-    /// `Set`, `Channel`, `str`, `bytes`, `bytearray`): their identity is the reserved `Ty` (not a
-    /// nominal struct), so `fields` are empty and only the method table is kept. Type params (incl.
+    /// Harvest the fields and the METHOD table of every `native struct` of a module checked as an AST
+    /// module, by bare name: a native std file that is the entry, and the always-linked
+    /// `std/prelude.chz`, which declares the reserved universe types this way (`List`, `Map`, `Set`,
+    /// `Channel`, `str`, `bytes`, `bytearray`; no fields). Type params (incl.
     /// `Map`/`Set`'s `Hashable`-bounded key/elem) are in scope while each method sig resolves.
     pub(super) fn harvest_native_struct_tables(
         &mut self,
-        ast: &crate::ast::Module,
+        stmts: &[crate::ast::Stmt],
     ) -> Vec<(String, StructInfo)> {
         let mut out = Vec::new();
-        for s in &ast.stmts {
+        for s in stmts {
             if let StmtKind::NativeStruct {
                 name,
                 type_params,
                 protocols,
+                fields,
                 methods,
                 bodied_methods,
                 ..
@@ -449,6 +450,13 @@ impl Checker {
             {
                 let saved = self.enter_type_params(type_params);
                 let listed = self.resolve_listed_silent(protocols);
+                let fields = fields
+                    .iter()
+                    .map(|f| {
+                        let ty = self.resolve_type_at(&f.ty, s.span, TypePos::Field);
+                        (f.name.clone(), ty)
+                    })
+                    .collect();
                 let mut table: HashMap<String, FnSig> = methods
                     .iter()
                     .map(|m| (m.name.clone(), self.harvest_native_method_sig(m)))
@@ -470,7 +478,7 @@ impl Checker {
                     name.clone(),
                     StructInfo {
                         type_params: self.resolve_bounds(type_params, s.span),
-                        fields: Vec::new(),
+                        fields,
                         methods: table,
                         overloads: super::from_overload::overload_sets(slots, &[]),
                         origin: StructOrigin::Builtin,

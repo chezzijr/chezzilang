@@ -388,12 +388,9 @@ pub enum Ty {
     /// or `std.net.listen_unix`. Non-generic,
     /// like `Socket`.
     Listener,
-    /// `Writer` — a write-only file/stream handle (R2), produced by `std.io.create`/`append`/`stdout`/
-    /// `stderr`/`buffered`. Non-generic; a `spawn`ed fiber can write to it.
-    Writer,
-    /// `Reader` — a read-only file handle (R2b), the input twin of `Writer`, produced by
-    /// `std.io.open`. Non-generic; a `spawn`ed fiber can read from it.
-    Reader,
+    /// `File` — an open file or a standard stream, produced by `std.io.open`/`create`/`append`/
+    /// `open_rw`/`stdout`/`stderr`. Non-generic; a `spawn`ed fiber can read and write it.
+    File,
     /// `Child` — a live child process handle (S2), produced by `std.process.spawn_child`. Its
     /// stdin/stdout/stderr are pipes. Non-generic; a `spawn`ed fiber can drive it.
     Child,
@@ -511,8 +508,7 @@ impl Ty {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -569,8 +565,7 @@ impl Ty {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -622,8 +617,7 @@ impl Ty {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Protocol(..)
@@ -667,8 +661,7 @@ impl Ty {
             | other @ Ty::Socket
             | other @ Ty::Udp
             | other @ Ty::Listener
-            | other @ Ty::Writer
-            | other @ Ty::Reader
+            | other @ Ty::File
             | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Protocol(..)
@@ -722,8 +715,7 @@ impl Ty {
                 | Ty::Socket
                 | Ty::Udp
                 | Ty::Listener
-                | Ty::Writer
-                | Ty::Reader
+                | Ty::File
                 | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
@@ -768,8 +760,7 @@ impl Ty {
                 | Ty::Socket
                 | Ty::Udp
                 | Ty::Listener
-                | Ty::Writer
-                | Ty::Reader
+                | Ty::File
                 | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
@@ -814,8 +805,7 @@ impl Ty {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -913,8 +903,7 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
         | (Socket, Socket)
         | (Udp, Udp)
         | (Listener, Listener)
-        | (Writer, Writer)
-        | (Reader, Reader)
+        | (File, File)
         | (Child, Child)
         | (Ptr, Ptr) => true,
         (Module(a), Module(b)) | (Param(a), Param(b)) => a == b,
@@ -1022,8 +1011,7 @@ impl fmt::Display for Operand<'_> {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -1170,8 +1158,7 @@ impl Ty {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_) => {
@@ -1255,8 +1242,7 @@ impl Ty {
             Ty::Socket => write!(f, "Socket"),
             Ty::Udp => write!(f, "UdpSocket"),
             Ty::Listener => write!(f, "Listener"),
-            Ty::Writer => write!(f, "Writer"),
-            Ty::Reader => write!(f, "Reader"),
+            Ty::File => write!(f, "File"),
             Ty::Child => write!(f, "Child"),
             Ty::Ptr => write!(f, "ptr"),
             Ty::Width(c) => write!(f, "{}", c.width_name().unwrap_or("?")),

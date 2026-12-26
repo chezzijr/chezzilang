@@ -1,6 +1,6 @@
 //! CLI-level tests for the HYBRID native+Chezzi std module: a single `std/*.chz` file mixing bodyless
 //! `native fn` decls with BODIED Chezzi `fn`s (module-level `math.divmod`) and native-struct bodied
-//! methods (`io.Reader.lines`). Driven through the real `env!("CARGO_BIN_EXE_chezzi")` binary because
+//! methods (`io.File.lines`). Driven through the real `env!("CARGO_BIN_EXE_chezzi")` binary because
 //! the soundness half — an ill-typed BODY in a native module must be REJECTED — is exercised by
 //! pointing `$CHEZZI_STD` at a deliberately-corrupted copy of the std tree, and `$CHEZZI_STD` is
 //! process-global: it MUST live in a child process (an in-library test would leak the override to every
@@ -189,11 +189,11 @@ fn ill_typed_module_level_bodied_fn_is_rejected() {
 #[test]
 fn ill_typed_bodied_native_struct_method_is_rejected() {
     let stddir = copied_std();
-    // Corrupt `Reader.lines`: yield an int under its `-> Iterator[str]` declaration.
+    // Corrupt `File.lines`: yield an int under its `-> Iterator[str]` declaration.
     let io = stddir.0.join("io.chz");
     let src = std::fs::read_to_string(&io).unwrap();
     let bad = src.replace("?l { yield l }", "?l { yield 42 }");
-    assert_ne!(bad, src, "test fixture did not patch Reader.lines");
+    assert_ne!(bad, src, "test fixture did not patch File.lines");
     std::fs::write(&io, bad).unwrap();
 
     let t = TmpDir::new();
@@ -234,15 +234,15 @@ const BOUND_ONCE: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "io.chz",
-        "\nimport std.string as Reader\n",
+        "\nimport std.string as File\n",
         "io",
-        "type 'Reader' is already defined",
+        "type 'File' is already defined",
     ),
     (
         "io.chz",
-        "\nfn Reader() -> int {\n    return 1\n}\n",
+        "\nfn File() -> int {\n    return 1\n}\n",
         "io",
-        "type 'Reader' is already defined",
+        "type 'File' is already defined",
     ),
     (
         "ffi.chz",

@@ -92,6 +92,9 @@ impl crate::native::Host for OffloadHost {
     fn read_char(&mut self) -> Result<Option<String>, crate::native::HostError> {
         unreachable!("offloaded blocking native must not read stdin (off-heap host)")
     }
+    fn read_bytes(&mut self, _n: usize) -> Result<Vec<u8>, crate::native::HostError> {
+        unreachable!("offloaded blocking native must not read stdin (off-heap host)")
+    }
     fn os_args(&self) -> Vec<String> {
         unreachable!("offloaded blocking native must not read os args (off-heap host)")
     }
@@ -383,8 +386,7 @@ impl Vm {
                 | Obj::Socket(_)
                 | Obj::Udp(_)
                 | Obj::Listener(_)
-                | Obj::Writer(_)
-                | Obj::Reader(_)
+                | Obj::File(_)
                 | Obj::Child(_)
                 | Obj::Generator(_) => ArgShape::Other,
             }
@@ -627,6 +629,9 @@ impl crate::native::Host for DoorHost<'_, '_> {
     fn read_char(&mut self) -> Result<Option<String>, crate::native::HostError> {
         self.door.host().stdin.read_char()
     }
+    fn read_bytes(&mut self, n: usize) -> Result<Vec<u8>, crate::native::HostError> {
+        self.door.host().stdin.read_bytes(n)
+    }
     fn os_args(&self) -> Vec<String> {
         self.door.host_ref().args.clone()
     }
@@ -742,6 +747,12 @@ impl crate::native::Host for VmHost<'_> {
     }
     fn read_char(&mut self) -> Result<Option<String>, crate::native::HostError> {
         self.vm.host.stdin.read_char()
+    }
+    fn read_bytes(&mut self, n: usize) -> Result<Vec<u8>, crate::native::HostError> {
+        self.vm.host.stdin.read_bytes(n)
+    }
+    fn buffered_line(&mut self) -> Option<String> {
+        self.vm.host.stdin.buffered_line()
     }
     fn os_args(&self) -> Vec<String> {
         self.vm.host.args.clone()

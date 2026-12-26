@@ -6,9 +6,9 @@ use super::stmt::BoxCore;
 use super::*;
 use crate::base::hooks::Hook;
 
-/// `Writer(open)` / `Reader(closed)`: an I/O handle's text, without its fd.
-fn io_handle_text(label: &str, open: bool) -> String {
-    format!("{label}({})", if open { "open" } else { "closed" })
+/// `File(open)` / `File(closed)`: a file handle's text, without its fd.
+fn io_handle_text(open: bool) -> String {
+    format!("File({})", if open { "open" } else { "closed" })
 }
 
 /// S2 — the opaque render of a `Child` handle: its pid, no pipe state (a lock-free read).
@@ -126,8 +126,7 @@ impl Vm {
                 | Obj::Socket(_)
                 | Obj::Udp(_)
                 | Obj::Listener(_)
-                | Obj::Writer(_)
-                | Obj::Reader(_)
+                | Obj::File(_)
                 | Obj::Child(_)) => o.handle_kind().map_or("handle", HandleKind::name),
                 Obj::Generator(_) => "generator",
                 // A cell is a transparent by-reference box (never a user-visible operand — reads
@@ -345,9 +344,7 @@ impl Vm {
                     }
                 )),
                 // R2: render open/closed without exposing the fd (mirrors the socket handles).
-                Obj::Writer(core) => Ok(io_handle_text("Writer", io_state_now(&core.inner))),
-                // R2b: render open/closed without exposing the fd (mirrors the Writer handle).
-                Obj::Reader(core) => Ok(io_handle_text("Reader", io_state_now(&core.inner))),
+                Obj::File(core) => Ok(io_handle_text(io_state_now(&core.inner))),
                 // S2: an opaque live child handle.
                 Obj::Child(core) => Ok(child_text(core.pid)),
                 Obj::Generator(_) => Ok("<generator>".to_string()),
@@ -957,8 +954,7 @@ impl Vm {
             | Obj::Socket(_)
             | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::Writer(_)
-            | Obj::Reader(_)
+            | Obj::File(_)
             | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("a render opens a container"),
         }
@@ -1141,12 +1137,8 @@ impl Vm {
             | Obj::Ptr(_) => out.push_str(&self.display_guarded(v, d)?),
             // A read or write can hold the handle's lock while it waits detached (a FIFO read):
             // the walk on levels waits for it through the wait door ([`Vm::io_state_door`]).
-            Obj::Writer(core) => match io_state(&core.inner) {
-                Some(o) => out.push_str(&io_handle_text("Writer", o)),
-                None => return Ok(Got::Busy),
-            },
-            Obj::Reader(core) => match io_state(&core.inner) {
-                Some(o) => out.push_str(&io_handle_text("Reader", o)),
+            Obj::File(core) => match io_state(&core.inner) {
+                Some(o) => out.push_str(&io_handle_text(o)),
                 None => return Ok(Got::Busy),
             },
             // S2: an opaque live child handle (no lock: the pid is immutable).
@@ -1285,19 +1277,14 @@ impl Vm {
         }
     }
 
-    /// A busy `Writer` / `Reader`'s text, once its lock is free: its fd's wait, so the holder's
+    /// A busy `File`'s text, once its lock is free: its fd's wait, so the holder's
     /// FIFO peer runs at one worker too.
     fn io_text_door(&mut self, v: Value, span: Span) -> Result<String, RuntimeError> {
         let h = v.as_gcref();
-        if let Obj::Writer(core) = self.heap.get(h) {
+        if let Obj::File(core) = self.heap.get(h) {
             let core = core.clone();
             let open = self.io_state_door(&core.inner, core.waits, span)?;
-            return Ok(io_handle_text("Writer", open));
-        }
-        if let Obj::Reader(core) = self.heap.get(h) {
-            let core = core.clone();
-            let open = self.io_state_door(&core.inner, core.waits, span)?;
-            return Ok(io_handle_text("Reader", open));
+            return Ok(io_handle_text(open));
         }
         unreachable!("only an I/O handle is busy")
     }
@@ -1546,7 +1533,7 @@ enum Got {
     Open(Open, GcRef, usize),
     /// a struct or enum with a `str` hook: the hook's result renders in its place
     Hook,
-    /// a `Writer` / `Reader` whose lock another task holds: wait for it
+    /// a `File` whose lock another task holds: wait for it
     Busy,
 }
 

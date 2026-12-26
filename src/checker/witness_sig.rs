@@ -129,8 +129,7 @@ impl Checker {
             | BuiltinType::Socket
             | BuiltinType::Udp
             | BuiltinType::Listener
-            | BuiltinType::Writer
-            | BuiltinType::Reader
+            | BuiltinType::File
             | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr => b.plain_ty(),
@@ -151,7 +150,7 @@ impl Checker {
     }
 
     /// The type of `self` in the bodied methods of the `native struct` `name`: the builtin type the
-    /// decl names (`List[T]`, `str`, `Reader`), applied to its own type parameters, or the nominal
+    /// decl names (`List[T]`, `str`, `File`), applied to its own type parameters, or the nominal
     /// struct type for a decl that names no builtin (`FileInfo`).
     pub(super) fn native_struct_self_ty(&self, name: &str, type_params: &[TypeParam]) -> Ty {
         let args: Vec<Ty> = type_params
@@ -576,8 +575,7 @@ impl Checker {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)

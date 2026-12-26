@@ -1,10 +1,8 @@
 //! `std.io` — native I/O (M6c): line output, stdin, whole-string file read/write.
 //!
 //! Whole-file I/O reads/writes files whole — as `str` (`read_file`/`write_file`, UTF-8) or raw `bytes`
-//! (`read_bytes`/`write_bytes`, R1). R2 adds a write-only `Writer` handle for buffered + streaming
-//! output: the openers `create`/`append`, the stream handles `stdout`/`stderr`, and the `buffered`
-//! wrapper. R2b adds the read twin — a read-only `Reader` handle (`open` opener; `read_line`/
-//! `read_bytes`/`close` methods) for line/chunk streaming of a large file. Those six openers allocate a
+//! (`read_bytes`/`write_bytes`, R1). R2 adds the `File` handle for line/chunk streaming:
+//! the openers `create`/`append`/`open`/`open_rw` and the console streams `stdout`/`stderr`. They allocate a
 //! heap handle over an `Arc`'d core, so they are ENGINE-INTERCEPTED in `Vm::invoke_native` (their
 //! registry entry carries [`super::Kind::InterceptIo`] — note the `_append` opener collides with
 //! `fs._append`'s bare NAME, which is exactly why the kind lives on the entry) and their
@@ -44,7 +42,7 @@ fn read_line(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 
 /// `read_all()` — drain ALL remaining stdin to EOF as one `str` (Python's `sys.stdin.read()`); `""`
 /// at a clean EOF. Shares the ONE stdin source with `read_line`, so it inherits shared-stdin task
-/// behavior. Non-UTF-8 real stdin is a fault (no stdin `read_bytes` hatch), not a `Result`.
+/// behavior. Non-UTF-8 stdin is a fault, not a `Result`; `io.stdin()` reads any byte.
 fn read_all(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "read_all", 0)?;
     Ok(NativeRet::Str(h.read_all()?))
@@ -58,6 +56,42 @@ fn read_char(h: &mut dyn Host) -> Result<NativeRet, HostError> {
         Some(c) => Ok(NativeRet::Some(Box::new(NativeRet::Str(c)))),
         None => Ok(NativeRet::None),
     }
+}
+
+/// `_read_stdin(n)` — the `read_bytes` of `io.stdin()`: up to `n` raw bytes of the source `read_line`
+/// reads, empty at EOF. A read error is an `Err`: the caller is a `Reader`.
+fn read_stdin(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "_read_stdin", 1)?;
+    let n = h.arg_int(0)?.max(0) as usize;
+    Ok(match h.read_bytes(n) {
+        Ok(b) => NativeRet::Ok(Box::new(NativeRet::Bytes(b))),
+        Err(e) => NativeRet::Err(e.message),
+    })
+}
+
+/// `_buffered_line()` — a line of stdin that is in the buffer already, or `None`: what lets
+/// `io.stdin().lines()` skip the wait of `read_line` (a hand-over of the worker) for most lines.
+fn buffered_line(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "_buffered_line", 0)?;
+    Ok(match h.buffered_line() {
+        Some(line) => NativeRet::Some(Box::new(NativeRet::Str(line))),
+        None => NativeRet::None,
+    })
+}
+
+/// `_index_byte(data, byte, start)` — the index of the first `byte` in `data` at or after `start`, or
+/// -1: the line search of `io.BufReader`.
+fn index_byte(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "_index_byte", 3)?;
+    let data = h.arg_bytes(0)?;
+    let byte = h.arg_int(1)?;
+    let start = h.arg_int(2)?.max(0) as usize;
+    let at = data
+        .iter()
+        .skip(start)
+        .position(|b| i64::from(*b) == byte)
+        .map_or(-1, |i| (start + i) as i64);
+    Ok(NativeRet::Int(at))
 }
 
 /// Flush this process's stdout. Effectively a no-op in both sinks — the captured sink has nothing to
@@ -172,22 +206,22 @@ fn write_file(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     }
 }
 
-/// R2/R2b — placeholder for an engine-intercepted Writer/Reader opener/handle (`create`/`append`/
-/// `stdout`/`stderr`/`buffered`/`open`): `Vm::invoke_native` handles these directly (they allocate a
-/// heap `Writer`/`Reader` handle over an `Arc`'d core), keying on their [`Kind::InterceptIo`] registry
+/// R2/R2b — placeholder for an engine-intercepted File opener/handle (`create`/`append`/
+/// `open`/`open_rw`/`stdout`/`stderr`): `Vm::invoke_native` handles these directly (they allocate a
+/// heap `File` handle over an `Arc`'d core), keying on their [`Kind::InterceptIo`] registry
 /// entry, so the body must never run.
 pub fn intercepted(_h: &mut dyn Host) -> Result<NativeRet, HostError> {
     Err(HostError {
         message:
-            "std.io Writer openers are handled by the engine and must not run as off-heap natives"
+            "std.io File openers are handled by the engine and must not run as off-heap natives"
                 .into(),
     })
 }
 
 /// Callable members. `(name, fn, kind)`. The four file seams are [`Kind::Blocking`] (dirty-pool
-/// offload); the six Writer/Reader openers/handles are [`Kind::InterceptIo`] — the engine runs them
-/// itself and their shared `intercepted` placeholder never executes; the four stdin readers
-/// (`read_line`/`read_all`/`read_char`/`input`) are [`Kind::HostWait`] (TICKET-151 — they touch host
+/// offload); the seven File openers/handles are [`Kind::InterceptIo`] — the engine runs them
+/// itself and their shared `intercepted` placeholder never executes; the five stdin readers
+/// (`read_line`/`read_all`/`read_char`/`_read_stdin`/`input`) are [`Kind::HostWait`] (TICKET-151 — they touch host
 /// stdio so they run inline, and the engine demotes the worker around the wait); the rest touch host
 /// stdio and run inline.
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
@@ -196,6 +230,9 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("read_line", read_line, Kind::HostWait),
     ("read_all", read_all, Kind::HostWait),
     ("read_char", read_char, Kind::HostWait),
+    ("_read_stdin", read_stdin, Kind::HostWait),
+    ("_buffered_line", buffered_line, Kind::Inline),
+    ("_index_byte", index_byte, Kind::Inline),
     ("flush", flush, Kind::Inline),
     ("isatty", isatty, Kind::Inline),
     ("isatty_stdin", isatty_stdin, Kind::Inline),
@@ -209,6 +246,6 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("_append", intercepted, Kind::InterceptIo(IoOp::Append)),
     ("stdout", intercepted, Kind::InterceptIo(IoOp::Stdout)),
     ("stderr", intercepted, Kind::InterceptIo(IoOp::Stderr)),
-    ("buffered", intercepted, Kind::InterceptIo(IoOp::Buffered)),
     ("_open", intercepted, Kind::InterceptIo(IoOp::Open)),
+    ("_open_rw", intercepted, Kind::InterceptIo(IoOp::OpenRw)),
 ];

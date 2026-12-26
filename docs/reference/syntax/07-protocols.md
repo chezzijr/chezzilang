@@ -188,7 +188,7 @@ type lists.
 structs `==`; Rust spells it `#[derive(PartialEq, Eq)]`). So `where T: Eq` accepts:
 `int`/`float`/`bool`/`str`, `bytes`, tuples, `List`/`Map`/`Set`, `T?`/`T!E`, any struct or enum, a
 function value, a protocol-typed (existential) value, and every handle (`Channel`, `Shared`,
-`RwShared`, `Atomic`, `Socket`, `Listener`, `Writer`, `Reader`, `ptr`), by identity.
+`RwShared`, `Atomic`, `Socket`, `Listener`, `File`, `Child`, `ptr`), by identity.
 `List.contains`/`index_of`/`dedup`/`unique` declare `where T: Eq`.
 
 - A function value compares by identity: two loads of one `fn` def (or builtin) are equal; two calls to

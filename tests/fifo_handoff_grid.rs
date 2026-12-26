@@ -1,4 +1,4 @@
-//! A `Writer`/`Reader` syscall on a FIFO hands its runner slot to a replacement while it blocks, as a
+//! A `File` syscall on a FIFO hands its runner slot to a replacement while it blocks, as a
 //! stdin read does (Go: a blocking syscall hands off its P). Before, the thread kept its run permit
 //! inside the syscall, so at one worker the task on the other end of the FIFO never ran: the run hung.
 //!
@@ -32,14 +32,14 @@ fn must[T](r: T!) -> T {
     }
 }
 
-fn close_it(w: io.Writer) {
+fn close_it(w: io.File) {
     match w.close() {
         ?_ {}
         !e: panic(e.error())
     }
 }
 
-fn drain(r: io.Reader) -> int {
+fn drain(r: io.File) -> int {
     total := 0
     while true {
         b := must(r.read_bytes(4096))

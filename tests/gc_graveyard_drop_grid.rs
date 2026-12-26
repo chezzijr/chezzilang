@@ -42,7 +42,7 @@ fn must[T](r: T!) -> T {
     }
 }
 
-fn close_it(w: io.Writer) {
+fn close_it(w: io.File) {
     match w.close() {
         ?_ {}
         !e: panic(e.error())
@@ -59,7 +59,7 @@ fn churn(n: int) -> int {
 }
 ";
 
-const REV: &str = "fn leave_tail(w: io.Writer) {
+const REV: &str = "fn leave_tail(w: io.File) {
     _ := must(w.write(\"x\".repeat(60000)))
     b := io.buffered(w, 100000)
     _ := must(b.write(\"y\".repeat(7000)))
@@ -75,7 +75,7 @@ fn writer(path: str, go: Channel[bool], ready: Channel[bool], done: Channel[str]
     done.send(\"writer done\")
 }
 
-fn drain(r: io.Reader) -> int {
+fn drain(r: io.File) -> int {
     total := 0
     while true {
         b := must(r.read_bytes(1000))
@@ -114,7 +114,7 @@ main()
 ";
 
 /// `@WRAP@` builds the buffered writer over `f`.
-const ORDER: &str = "fn leave(f: io.Writer) {
+const ORDER: &str = "fn leave(f: io.File) {
     b := @WRAP@
     _ := must(b.write(\"T\"))
 }

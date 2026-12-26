@@ -191,7 +191,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             spec: "Socket",
-            body: "    print(show(peer.read(10, ?DL)))",
+            body: "    peer.set_timeout(?DL)\n    print(show(peer.read(10)))",
             prelude: SOCK_PRELUDE,
             self_ends: true,
             ..R

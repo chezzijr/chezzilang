@@ -253,7 +253,7 @@ fn a_socket() -> net.Socket {
     }
 }
 
-fn a_reader(name: str) -> io.Reader {
+fn a_reader(name: str) -> io.File {
     p := os.temp_dir().str() + "/chz_t177_" + name + "_{os.getpid()}"
     match io.write_file(p, "x") {
         ?_ {}
@@ -655,7 +655,7 @@ fn ops_listener(a: net.Listener, b: net.Listener, c: net.Listener) -> List[str] 
     return bad
 }
 
-fn ops_writer(a: io.Writer, b: io.Writer, c: io.Writer) -> List[str] {
+fn ops_writer(a: io.File, b: io.File, c: io.File) -> List[str] {
     bad: List[str] = []
     if not (a == b) {
         bad.push("==")
@@ -702,7 +702,7 @@ fn ops_writer(a: io.Writer, b: io.Writer, c: io.Writer) -> List[str] {
     return bad
 }
 
-fn ops_reader(a: io.Reader, b: io.Reader, c: io.Reader) -> List[str] {
+fn ops_reader(a: io.File, b: io.File, c: io.File) -> List[str] {
     bad: List[str] = []
     if not (a == b) {
         bad.push("==")
@@ -829,12 +829,12 @@ test fn listener_identity_grid() {
 }
 
 test fn writer_identity_grid() {
-    bad := grid("Writer", io.stdout(), io.stdout(), ops_writer)
+    bad := grid("File", io.stdout(), io.stdout(), ops_writer)
     assert bad.len() == 0, " ".join(bad)
 }
 
 test fn reader_identity_grid() {
-    bad := grid("Reader", a_reader("a"), a_reader("c"), ops_reader)
+    bad := grid("File", a_reader("a"), a_reader("c"), ops_reader)
     assert bad.len() == 0, " ".join(bad)
 }
 

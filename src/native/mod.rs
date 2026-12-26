@@ -40,7 +40,6 @@ pub mod time;
 pub mod uuid;
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read as _;
 
 /// The source of lines for `std.io.read_line`. Tests inject a fixed buffer for determinism; the CLI
 /// uses the real process stdin (read lazily, one line at a time, so it never blocks until needed).
@@ -54,154 +53,157 @@ pub enum Stdin {
     /// stdin (and the deterministic default for tests / `run_file`).
     #[default]
     Empty,
-    /// A fixed list of lines (used by tests and embedders to inject stdin). Behind a shared
-    /// `Arc<Mutex<..>>`: a clone reads the SAME queue, so a line consumed by one task is gone for
-    /// all — cloning the `VecDeque` by value would hand every worker its own copy of every line.
-    Lines(std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>),
-    /// The real process stdin. A UNIT variant on purpose: `std::io::stdin()` is the process-global,
-    /// internally-locked handle, and one `read_line` call takes that lock for the whole call — so
-    /// concurrent readers get whole lines, never interleaved bytes. Never hold a `StdinLock` or wrap
-    /// it in a per-worker `BufReader`: the former deadlocks across tasks, the latter steals bytes
-    /// into a private buffer and drops lines.
+    /// Fixed bytes (used by tests and embedders to inject stdin). Behind a shared `Arc<Mutex<..>>`:
+    /// a clone reads the SAME queue, so a line consumed by one task is gone for all — cloning the
+    /// `VecDeque` by value would hand every worker its own copy of every line.
+    Injected(std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<u8>>>),
+    /// The real process stdin. A UNIT variant on purpose: [`REAL_STDIN`] is the process-global, locked
+    /// source, and one `read_line` call takes that lock for the whole call — so concurrent readers get
+    /// whole lines, never interleaved bytes. Never read `std::io::stdin()` elsewhere or wrap it in a
+    /// per-worker `BufReader`: that steals bytes into a private buffer and drops lines.
     Real,
 }
+
+/// The process stdin and its one buffer. The buffer is ours, not `std::io::Stdin`'s, because only
+/// ours can be asked what it holds without a read ([`Stdin::buffered_line`]). A read as large as
+/// std's own buffer goes past that one, so nothing stays in it.
+static REAL_STDIN: std::sync::LazyLock<std::sync::Mutex<std::io::BufReader<std::io::Stdin>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::io::BufReader::new(std::io::stdin())));
 
 impl Stdin {
     /// A shared injected-lines stdin (the test/embedder source).
     pub fn lines(lines: impl IntoIterator<Item = String>) -> Stdin {
-        Stdin::Lines(std::sync::Arc::new(std::sync::Mutex::new(
-            lines.into_iter().collect(),
+        Stdin::Injected(std::sync::Arc::new(std::sync::Mutex::new(
+            lines
+                .into_iter()
+                .flat_map(|l| format!("{l}\n").into_bytes())
+                .collect(),
         )))
+    }
+
+    /// Run one read on the source, under its lock for the WHOLE call: a line, or the bytes of one
+    /// UTF-8 scalar, go to one reader. What a read leaves in the source's buffer is the next read's.
+    fn read<T>(&self, op: impl FnOnce(&mut dyn std::io::BufRead) -> T) -> T {
+        match self {
+            Stdin::Empty => op(&mut std::io::empty()),
+            Stdin::Injected(q) => op(&mut *q.lock().unwrap()),
+            Stdin::Real => op(&mut *REAL_STDIN.lock().unwrap_or_else(|e| e.into_inner())),
+        }
     }
 
     /// Read the next line (trailing `\n`/`\r\n` stripped); `None` at EOF.
     pub fn read_line(&mut self) -> Result<Option<String>, HostError> {
+        let mut buf = String::new();
+        let n = self.read(|r| r.read_line(&mut buf)).map_err(io_err)?;
+        Ok((n > 0).then(|| strip_eol(&buf).to_string()))
+    }
+
+    /// The next line, when a whole one that is valid UTF-8 is in the buffer already and no other task
+    /// reads; else `None`, and the caller asks `read_line`. Never waits.
+    pub fn buffered_line(&mut self) -> Option<String> {
+        fn take(r: &mut dyn std::io::BufRead, held: usize) -> Option<String> {
+            // `held` > 0: the buffer answers with no read.
+            let buf = (held > 0).then(|| r.fill_buf().ok()).flatten()?;
+            let end = buf.iter().position(|b| *b == b'\n')? + 1;
+            let line = strip_eol(std::str::from_utf8(&buf[..end]).ok()?).to_string();
+            r.consume(end);
+            Some(line)
+        }
         match self {
-            Stdin::Empty => Ok(None),
-            Stdin::Lines(q) => Ok(q.lock().unwrap().pop_front()),
+            Stdin::Empty => None,
+            Stdin::Injected(q) => {
+                let mut q = q.try_lock().ok()?;
+                let held = q.len();
+                take(&mut *q, held)
+            }
             Stdin::Real => {
-                let mut buf = String::new();
-                let n = std::io::stdin()
-                    .read_line(&mut buf)
-                    .map_err(|e| HostError {
-                        message: e.to_string(),
-                    })?;
-                if n == 0 {
-                    return Ok(None);
-                }
-                Ok(Some(strip_eol(&buf).to_string()))
+                let mut r = REAL_STDIN.try_lock().ok()?;
+                let held = r.buffer().len();
+                take(&mut *r, held)
             }
         }
     }
 
     /// Read ALL remaining stdin to EOF as one `str` (Python's `sys.stdin.read()`); `""` at a clean
-    /// EOF. Drains the shared source, so a later read in ANY task then sees EOF. Non-UTF-8 real stdin
-    /// is a fault (there is no stdin `read_bytes` hatch). Over the injected `Lines` source it
-    /// reconstructs each line + `\n` (the queue is newline-stripped) — byte-exactness of the real
-    /// stream is only observable via `Stdin::Real` (see `tests/interactive.rs`).
+    /// EOF. Drains the shared source, so a later read in ANY task then sees EOF. Non-UTF-8 stdin is a
+    /// fault ([`Stdin::read_bytes`] reads any byte).
     pub fn read_all(&mut self) -> Result<String, HostError> {
-        match self {
-            Stdin::Empty => Ok(String::new()),
-            Stdin::Lines(q) => {
-                let mut q = q.lock().unwrap();
-                let mut out = String::new();
-                while let Some(line) = q.pop_front() {
-                    out.push_str(&line);
-                    out.push('\n');
-                }
-                Ok(out)
+        let mut buf = String::new();
+        self.read(|r| r.read_to_string(&mut buf)).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::InvalidData {
+                not_utf8()
+            } else {
+                io_err(e)
             }
-            Stdin::Real => {
-                let mut buf = String::new();
-                std::io::stdin().read_to_string(&mut buf).map_err(|e| {
-                    if e.kind() == std::io::ErrorKind::InvalidData {
-                        HostError {
-                            message: "stdin: stream is not valid UTF-8".into(),
-                        }
-                    } else {
-                        HostError {
-                            message: e.to_string(),
-                        }
-                    }
-                })?;
-                Ok(buf)
-            }
+        })?;
+        Ok(buf)
+    }
+
+    /// Read up to `n` bytes: what is there, as soon as there is any. Empty at EOF or for `n` = 0.
+    pub fn read_bytes(&mut self, n: usize) -> Result<Vec<u8>, HostError> {
+        if n == 0 {
+            return Ok(Vec::new());
         }
+        self.read(|r| {
+            loop {
+                match r.fill_buf() {
+                    Ok(b) => {
+                        let got = b[..n.min(b.len())].to_vec();
+                        r.consume(got.len());
+                        return Ok(got);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(io_err(e)),
+                }
+            }
+        })
     }
 
     /// Read ONE Unicode scalar (a 1-char `str` — Chezzi has no `char`/`rune` scalar); `None` at a
     /// clean EOF. Reads exactly the bytes of one UTF-8 scalar. A partial (truncated at EOF) or
-    /// invalid sequence is a fault, distinct from the clean `None`. Over the injected `Lines` source
-    /// the virtual stream is line0 chars + a reconstructed `\n` + line1 chars…, matching `read_all`.
+    /// invalid sequence is a fault, distinct from the clean `None`.
     pub fn read_char(&mut self) -> Result<Option<String>, HostError> {
-        match self {
-            Stdin::Empty => Ok(None),
-            Stdin::Lines(q) => {
-                let mut q = q.lock().unwrap();
-                match q.front_mut() {
-                    None => Ok(None),
-                    // A fully-drained front line stands for its terminating newline.
-                    Some(ln) if ln.is_empty() => {
-                        q.pop_front();
-                        Ok(Some("\n".to_string()))
-                    }
-                    Some(ln) => {
-                        let c = ln.chars().next().unwrap();
-                        ln.drain(..c.len_utf8());
-                        Ok(Some(c.to_string()))
+        self.read(|r| {
+            // Read exactly one byte, transparently retrying a signal-interrupted (EINTR) read the
+            // way std's buffered `read_line`/`read_to_string` do — `read_char` MUST NOT fault
+            // where its siblings silently retry (the anti-drift contract). `Ok(None)` = EOF.
+            fn read_one(r: &mut dyn std::io::BufRead) -> Result<Option<u8>, HostError> {
+                let mut b = [0u8; 1];
+                loop {
+                    match r.read(&mut b) {
+                        Ok(0) => return Ok(None),
+                        Ok(_) => return Ok(Some(b[0])),
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(e) => return Err(io_err(e)),
                     }
                 }
             }
-            Stdin::Real => {
-                // Take the process-stdin lock for the WHOLE scalar (as `read_line` does for a whole
-                // line): the lead byte and its continuation bytes MUST go to one reader atomically. A
-                // per-byte `std::io::stdin().read()` releases the lock between bytes, so a concurrent
-                // reader steals a continuation byte → a torn scalar / spurious not-UTF-8 fault under
-                // the M:N engine. The buffered bytes live on the global `Stdin`, shared with
-                // `read_line`, so unlocking at end of call loses nothing.
-                // Read exactly one byte, transparently retrying a signal-interrupted (EINTR) read the
-                // way std's buffered `read_line`/`read_to_string` do — `read_char` MUST NOT fault
-                // where its siblings silently retry (the anti-drift contract). `Ok(None)` = EOF.
-                fn read_one(r: &mut impl std::io::Read) -> std::io::Result<Option<u8>> {
-                    let mut b = [0u8; 1];
-                    loop {
-                        match r.read(&mut b) {
-                            Ok(0) => return Ok(None),
-                            Ok(_) => return Ok(Some(b[0])),
-                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                            Err(e) => return Err(e),
-                        }
-                    }
-                }
-                let stdin = std::io::stdin();
-                let mut lock = stdin.lock();
-                let first = match read_one(&mut lock).map_err(io_err)? {
-                    None => return Ok(None), // clean EOF
-                    Some(b) => b,
-                };
-                // Classify the leading byte → total scalar length (1..=4); a continuation/invalid
-                // byte at the START is undecodable.
-                let len = match first {
-                    0x00..=0x7F => 1,
-                    0xC0..=0xDF => 2,
-                    0xE0..=0xEF => 3,
-                    0xF0..=0xF7 => 4,
-                    _ => return Err(not_utf8()),
-                };
-                let mut bytes = Vec::with_capacity(len);
-                bytes.push(first);
-                for _ in 1..len {
-                    match read_one(&mut lock).map_err(io_err)? {
-                        None => return Err(not_utf8()), // truncated mid-scalar
-                        Some(b) => bytes.push(b),
-                    }
-                }
-                match std::str::from_utf8(&bytes) {
-                    Ok(s) => Ok(Some(s.to_string())),
-                    Err(_) => Err(not_utf8()),
+            let first = match read_one(r)? {
+                None => return Ok(None), // clean EOF
+                Some(b) => b,
+            };
+            // Classify the leading byte → total scalar length (1..=4); a continuation/invalid
+            // byte at the START is undecodable.
+            let len = match first {
+                0x00..=0x7F => 1,
+                0xC0..=0xDF => 2,
+                0xE0..=0xEF => 3,
+                0xF0..=0xF7 => 4,
+                _ => return Err(not_utf8()),
+            };
+            let mut bytes = Vec::with_capacity(len);
+            bytes.push(first);
+            for _ in 1..len {
+                match read_one(r)? {
+                    None => return Err(not_utf8()), // truncated mid-scalar
+                    Some(b) => bytes.push(b),
                 }
             }
-        }
+            match String::from_utf8(bytes) {
+                Ok(s) => Ok(Some(s)),
+                Err(_) => Err(not_utf8()),
+            }
+        })
     }
 }
 
@@ -525,6 +527,15 @@ pub trait Host {
     fn read_char(&mut self) -> Result<Option<String>, HostError> {
         Ok(None)
     }
+    /// Read up to `n` raw bytes; empty at EOF. DEFAULTED to EOF — same override story as `read_all`.
+    fn read_bytes(&mut self, n: usize) -> Result<Vec<u8>, HostError> {
+        let _ = n;
+        Ok(Vec::new())
+    }
+    /// The next stdin line if it can be had with no wait ([`Stdin::buffered_line`]).
+    fn buffered_line(&mut self) -> Option<String> {
+        None
+    }
     /// Flush this host's stdout. DEFAULTED to a no-op, and that default is what every host in-tree
     /// uses: the captured/buffered sink has nothing to flush, and the streaming CLI's stdout is
     /// UNBUFFERED (its writer thread `flush`es every message — see `vm::stream`), so there is nothing
@@ -609,8 +620,8 @@ pub enum Kind {
     /// kernel, which is not ours to cut short. Blocking in every other respect (offload gate, entry
     /// cancel checkpoint).
     TimedWait,
-    /// R2 — a `std.io` Writer/Reader opener or handle (`_create`/`_append`/`stdout`/`stderr`/
-    /// `buffered`/`_open`), named by its [`IoOp`]. It allocates a heap `Writer`/`Reader` over an
+    /// R2 — a `std.io` File opener or handle (`_create`/`_append`/`_open`/`_open_rw`/
+    /// `stdout`/`stderr`), named by its [`IoOp`]. It allocates a heap `File` over an
     /// `Arc`'d core, which a pure off-heap native cannot, so the engine runs it itself
     /// (`Vm::io_native`) and the registered fn (`io::intercepted`) never executes.
     InterceptIo(IoOp),
@@ -683,18 +694,18 @@ impl Kind {
 /// The `std.io` opener an [`Kind::InterceptIo`] member is: the engine's `Vm::io_native` matches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IoOp {
-    /// `_create(path)`: truncate + create a file `Writer`.
+    /// `_create(path)`: truncate + create a file, for writing.
     Create,
-    /// `_append(path)`: append to (create if absent) a file `Writer`.
+    /// `_append(path)`: append to (create if absent) a file.
     Append,
-    /// `stdout()`: the stdout `Writer`.
+    /// `stdout()`: the stdout `File`.
     Stdout,
-    /// `stderr()`: the stderr `Writer`.
+    /// `stderr()`: the stderr `File`.
     Stderr,
-    /// `buffered(w, size)`: a buffering `Writer` over `w`.
-    Buffered,
-    /// `_open(path)`: a file `Reader`.
+    /// `_open(path)`: open a file for reading.
     Open,
+    /// `_open_rw(path)`: open an existing file for reading and writing.
+    OpenRw,
 }
 
 /// The `std.net` or `std._signal` call a [`Kind::InterceptNet`] member is: the engine's `Vm::net_connect_or_listen`
@@ -750,7 +761,7 @@ impl HostError {
 
 /// Strip a line terminator the way Go `bufio.ScanLines` does: ONE trailing `\n`, then ONE `\r`
 /// (`dropCR`). `"a\r\r\r\n"` -> `"a\r\r"`, and a final unterminated `"b\r\r"` -> `"b\r"`. Shared by
-/// `io.read_line`/`io.input` (`Stdin::read_line`) and `Reader.read_line`/`Reader.lines()`
+/// `io.read_line`/`io.input` (`Stdin::read_line`) and `File.read_line`/`File.lines()`
 /// (`vm/fileio.rs`) so the two cannot drift; `trim_end_matches` ate EVERY `\r` (W14-7).
 pub fn strip_eol(line: &str) -> &str {
     let l = line.strip_suffix('\n').unwrap_or(line);
@@ -1352,8 +1363,8 @@ mod tests {
         }
     }
 
-    /// `std.io` splits three ways: the four file seams are dirty-pool [`Kind::Blocking`]; the six
-    /// Writer/Reader openers are [`Kind::InterceptIo`] (the engine runs them — they allocate a heap
+    /// `std.io` splits three ways: the four file seams are dirty-pool [`Kind::Blocking`]; the seven
+    /// File openers are [`Kind::InterceptIo`] (the engine runs them — they allocate a heap
     /// handle a pure off-heap native cannot); the rest touch host stdio and run inline. `std.net`'s two
     /// members are [`Kind::InterceptNet`] for the same handle-allocating reason.
     ///
@@ -1370,6 +1381,9 @@ mod tests {
                 ("read_line", Kind::HostWait),
                 ("read_all", Kind::HostWait),
                 ("read_char", Kind::HostWait),
+                ("_read_stdin", Kind::HostWait),
+                ("_buffered_line", Kind::Inline),
+                ("_index_byte", Kind::Inline),
                 ("flush", Kind::Inline),
                 ("isatty", Kind::Inline),
                 ("isatty_stdin", Kind::Inline),
@@ -1384,8 +1398,8 @@ mod tests {
                 ("_append", Kind::InterceptIo(IoOp::Append)),
                 ("stdout", Kind::InterceptIo(IoOp::Stdout)),
                 ("stderr", Kind::InterceptIo(IoOp::Stderr)),
-                ("buffered", Kind::InterceptIo(IoOp::Buffered)),
                 ("_open", Kind::InterceptIo(IoOp::Open)),
+                ("_open_rw", Kind::InterceptIo(IoOp::OpenRw)),
             ]
         );
         assert_eq!(

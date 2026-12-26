@@ -634,8 +634,7 @@ impl Checker {
             | Ty::Socket
             | Ty::Udp
             | Ty::Listener
-            | Ty::Writer
-            | Ty::Reader
+            | Ty::File
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(..)
@@ -803,8 +802,7 @@ impl Checker {
             | want @ Ty::Socket
             | want @ Ty::Udp
             | want @ Ty::Listener
-            | want @ Ty::Writer
-            | want @ Ty::Reader
+            | want @ Ty::File
             | want @ Ty::Child
             | want @ Ty::Ptr
             | want @ Ty::Width(_)

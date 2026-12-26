@@ -1,0 +1,313 @@
+# tests/chz/stdlib/io_file_test.chz — std.io `File`: one type for every open mode.
+#
+# A write lands where the program has READ UP TO, not where the fd is after a read-ahead. The
+# expected bytes are Go's (`os.File`, which reads nothing ahead): a 5 byte read of `hello world`,
+# then a write of `XX`, gives `helloXXorld`. An op the open mode does not allow is the OS's error,
+# never a crash.
+# Temp paths carry the pid AND the test name (the suite runs concurrently under M:N).
+
+import std.io
+import std.os
+import std.fs
+import std.process
+import std.time
+
+fn scratch(name: str) -> str {
+    return os.temp_dir().str() + "/chz_iofile_" + name + "_{os.getpid()}.dat"
+}
+
+fn make(name: str, data: bytes) -> str! {
+    p := scratch(name)
+    io.write_bytes(p, data)?
+    return ?p
+}
+
+fn text(r: bytes!) -> str {
+    match r {
+        ?b { return "{b}" }
+        !e { return "!" + e.error() }
+    }
+}
+
+fn num(r: int!) -> str {
+    match r {
+        ?n { return "{n}" }
+        !e { return "!" + e.error() }
+    }
+}
+
+test fn a_write_lands_after_the_bytes_the_program_read() {
+    p := make("bytes", b"hello world").unwrap()
+    defer fs.remove_file(p)
+    f := io.open_rw(p).unwrap()
+    assert f.read_bytes(5).unwrap() == b"hello"
+    assert f.write("XX").unwrap() == 2
+    assert f.tell().unwrap() == 7
+    assert f.read_bytes(100).unwrap() == b"orld", "a read goes on after the write"
+    f.close().unwrap()
+    assert io.read_bytes(p).unwrap() == b"helloXXorld"
+}
+
+test fn a_write_lands_after_the_line_the_program_read() {
+    p := make("line", b"one\ntwo\nthree\n").unwrap()
+    defer fs.remove_file(p)
+    f := io.open_rw(p).unwrap()
+    assert f.read_line() == ?"one"
+    assert f.write_bytes(b"TW").unwrap() == 2
+    assert f.read_line() == ?"o"
+    f.close().unwrap()
+    assert io.read_bytes(p).unwrap() == b"one\nTWo\nthree\n"
+}
+
+test fn a_write_after_a_refused_line_lands_at_its_start() {
+    p := make("refused", b"ok\nA\xffB\nend\n").unwrap()
+    defer fs.remove_file(p)
+    f := io.open_rw(p).unwrap()
+    assert f.read_line() == ?"ok"
+    r := recover: f.read_line()
+    assert "{r}".contains("UTF-8"), "{r}"
+    assert f.tell().unwrap() == 3
+    assert f.write("xyz").unwrap() == 3
+    assert f.read_line() == ?"", "the refused line is gone, not served again"
+    assert f.read_line() == ?"end"
+    f.close().unwrap()
+    assert io.read_bytes(p).unwrap() == b"ok\nxyz\nend\n"
+}
+
+test fn a_part_drained_refused_line_counts_from_the_drain() {
+    p := make("drained", b"A\xffB\nend\n").unwrap()
+    defer fs.remove_file(p)
+    f := io.open_rw(p).unwrap()
+    r := recover: f.read_line()
+    assert "{r}".contains("UTF-8"), "{r}"
+    assert f.read_bytes(2).unwrap() == b"A\xff"
+    assert f.write("C").unwrap() == 1
+    f.close().unwrap()
+    assert io.read_bytes(p).unwrap() == b"A\xffC\nend\n"
+}
+
+test fn seek_then_write() {
+    p := make("seek", b"0123456789").unwrap()
+    defer fs.remove_file(p)
+    f := io.open_rw(p).unwrap()
+    assert f.read_bytes(2).unwrap() == b"01"
+    assert f.seek(-2, 2).unwrap() == 8
+    assert f.write("ab").unwrap() == 2
+    assert f.seek(0).unwrap() == 0
+    assert f.write("X").unwrap() == 1
+    f.close().unwrap()
+    assert io.read_bytes(p).unwrap() == b"X1234567ab"
+}
+
+test fn an_empty_write_moves_nothing() {
+    p := make("empty", b"abc").unwrap()
+    defer fs.remove_file(p)
+    f := io.open_rw(p).unwrap()
+    assert f.read_bytes(1).unwrap() == b"a"
+    assert f.write("").unwrap() == 0
+    assert f.read_bytes(9).unwrap() == b"bc"
+    f.close().unwrap()
+    assert io.read_bytes(p).unwrap() == b"abc"
+}
+
+test fn open_rw_does_not_make_a_file() {
+    p := scratch("missing")
+    match io.open_rw(p) {
+        ?_ { assert false, "opened a file that does not exist" }
+        !e { assert e.error().contains("No such file"), e.error() }
+    }
+    assert not fs.exists(p)
+}
+
+test fn a_write_on_open_is_an_error_and_loses_no_bytes() {
+    p := make("ro", b"one\ntwo\n").unwrap()
+    defer fs.remove_file(p)
+    f := io.open(p).unwrap()
+    assert f.read_line() == ?"one"
+    assert num(f.write("x")).contains("Bad file descriptor")
+    assert num(f.write_bytes(b"x")).contains("Bad file descriptor")
+    assert f.read_line() == ?"two"
+    f.close().unwrap()
+    assert io.read_bytes(p).unwrap() == b"one\ntwo\n"
+}
+
+fn refuses_reads(f: io.File, what: str) {
+    assert text(f.read_bytes(1)).contains("Bad file descriptor"), what + ": read_bytes " + text(f.read_bytes(1))
+    r := recover: f.read_line()
+    assert "{r}".contains("Bad file descriptor"), what + ": read_line {r}"
+    l := recover: f.lines().next()
+    assert "{l}".contains("Bad file descriptor"), what + ": lines {l}"
+}
+
+test fn a_read_on_a_write_handle_is_an_error() {
+    p := scratch("wo")
+    defer fs.remove_file(p)
+    c := io.create(p).unwrap()
+    refuses_reads(c, "create")
+    assert c.write("ab").unwrap() == 2
+    c.close().unwrap()
+    a := io.append(p).unwrap()
+    refuses_reads(a, "append")
+    assert a.write("cd").unwrap() == 2
+    a.close().unwrap()
+    assert io.read_bytes(p).unwrap() == b"abcd"
+    refuses_reads(io.stdout(), "stdout")
+    refuses_reads(io.stderr(), "stderr")
+}
+
+test fn a_console_stream_has_no_position() {
+    assert num(io.stdout().seek(0)).contains("Illegal seek"), num(io.stdout().seek(0))
+    assert num(io.stderr().tell()).contains("Illegal seek"), num(io.stderr().tell())
+}
+
+test fn a_closed_file_refuses_both_directions() {
+    p := make("closed", b"abc").unwrap()
+    defer fs.remove_file(p)
+    f := io.open_rw(p).unwrap()
+    f.close().unwrap()
+    f.close().unwrap()
+    assert "{f}" == "File(closed)"
+    assert num(f.write("x")) == "!write on a closed writer"
+    assert text(f.read_bytes(1)) == "!read_bytes on a closed reader"
+}
+
+fn read_into(f: io.File, out: Channel[str]) {
+    out.send(f.read_line() ?? "none")
+}
+
+# A FIFO has two independent directions: a read that waits for data must not hold back the write
+# that sends it (Go `os.File` on an `O_RDWR` FIFO: the same).
+test fn a_write_passes_a_read_that_waits_on_the_same_fifo() {
+    p := scratch("fifo")
+    process.run("mkfifo " + p).unwrap()
+    defer fs.remove_file(p)
+    f := io.open_rw(p).unwrap()
+    out := Channel[str](1)
+    parallel {
+        spawn read_into(f, out)
+        spawn {
+            time.sleep_ms(30)
+            _ := f.write("ping\n")
+        }
+    }
+    assert out.recv() == ?"ping"
+    assert f.write("a\nb\n").unwrap() == 4
+    assert f.read_line() == ?"a"
+    assert f.write("c\n").unwrap() == 2
+    assert f.read_line() == ?"b", "a write keeps what the read took ahead"
+    assert f.read_line() == ?"c"
+    f.close().unwrap()
+    assert num(f.write("x")) == "!write on a closed writer"
+}
+
+fn read_two(f: io.File, out: Channel[bytes]) {
+    out.send(f.read_bytes(65536).unwrap())
+    out.send(f.read_bytes(2).unwrap())
+    out.send(f.read_bytes(65536).unwrap())
+}
+
+# A FIFO gives what is there, as every other stream (Go `os.File.Read`): a read that waited for all
+# of `n` would hold the bytes back until the writer closes, and here it never does.
+test fn read_bytes_on_a_fifo_gives_what_is_there() {
+    p := scratch("fifo_short")
+    process.run("mkfifo " + p).unwrap()
+    defer fs.remove_file(p)
+    f := io.open_rw(p).unwrap()
+    out := Channel[bytes](3)
+    parallel {
+        spawn read_two(f, out)
+        spawn {
+            _ := f.write("ping")
+            assert out.recv() == ?b"ping"
+            _ := f.write("abcde")
+            assert out.recv() == ?b"ab"
+            assert out.recv() == ?b"cde", "what the last read took ahead"
+        }
+    }
+    f.close().unwrap()
+}
+
+# A file on disk still gives `n` bytes, also past what a read_line took ahead.
+test fn read_bytes_on_a_disk_file_gives_n_bytes() {
+    p := make("full", b"line\n" + "x".repeat(200000).encode()).unwrap()
+    defer fs.remove_file(p)
+    f := io.open(p).unwrap()
+    assert f.read_line() == ?"line"
+    assert f.read_bytes(150000).unwrap().len() == 150000
+    assert f.read_bytes(150000).unwrap().len() == 50000
+    assert f.read_bytes(1).unwrap() == b""
+    f.close().unwrap()
+}
+
+fn wait_bytes(f: io.File, out: Channel[str]) {
+    out.send(text(f.read_bytes(4)))
+}
+
+fn wait_line(f: io.File, out: Channel[str]) {
+    r := recover { _ := f.read_line() }
+    match r {
+        ?_ { out.send("a line") }
+        !e { out.send("!" + e.error()) }
+    }
+}
+
+fn fill(f: io.File, out: Channel[str]) {
+    out.send(num(f.write_bytes("x".repeat(1000000).encode())))
+}
+
+# `op` waits on the file that `open` gives when the other task closes it: close returns, `op` ends.
+fn close_ends(name: str, open: fn(str) -> io.File, op: fn(io.File, Channel[str])) -> str {
+    p := scratch(name)
+    process.run("mkfifo " + p).unwrap()
+    defer fs.remove_file(p)
+    keep := io.open_rw(p).unwrap()
+    f := open(p)
+    out := Channel[str](1)
+    parallel {
+        spawn op(f, out)
+        spawn {
+            time.sleep_ms(50)
+            f.close().unwrap()
+        }
+    }
+    keep.close().unwrap()
+    return out.recv().unwrap()
+}
+
+# Go `os.File`: Close ends a Read or a Write of the same file that waits on a FIFO. Without it the
+# close waits for the read, and the read for a byte that nobody sends.
+test fn a_close_ends_a_call_that_waits_on_a_fifo() {
+    rw := fn(p: str) -> io.File: io.open_rw(p).unwrap()
+    r := fn(p: str) -> io.File: io.open(p).unwrap()
+    w := fn(p: str) -> io.File: io.create(p).unwrap()
+    assert close_ends("c_rw", rw, wait_bytes) == "!read_bytes on a closed reader"
+    assert close_ends("c_rwl", rw, wait_line) == "!read_line on a closed reader"
+    assert close_ends("c_rww", rw, fill) == "!write on a closed writer"
+    assert close_ends("c_r", r, wait_bytes) == "!read_bytes on a closed reader"
+    assert close_ends("c_rl", r, wait_line) == "!read_line on a closed reader"
+    assert close_ends("c_w", w, fill) == "!write on a closed writer"
+}
+
+# Both reads wait on one byte. The one that loses it must go on waiting for the close too.
+test fn a_close_ends_a_read_whose_byte_another_handle_took() {
+    p := scratch("two")
+    process.run("mkfifo " + p).unwrap()
+    defer fs.remove_file(p)
+    keep := io.open_rw(p).unwrap()
+    a := io.open(p).unwrap()
+    b := io.open(p).unwrap()
+    out := Channel[str](2)
+    parallel {
+        spawn wait_bytes(a, out)
+        spawn wait_bytes(b, out)
+        spawn {
+            time.sleep_ms(50)
+            keep.write("x").unwrap()
+            assert out.recv() == ?"b'x'"
+            a.close().unwrap()
+            b.close().unwrap()
+        }
+    }
+    keep.close().unwrap()
+    assert out.recv() == ?"!read_bytes on a closed reader"
+}

@@ -265,7 +265,8 @@ fn _read_head(sock: net.Socket, timeout_ms: int, deadline: int) -> (bytes, bytes
                     return !"request head too large"
                 }
                 budget := _receive_budget(deadline, timeout_ms)?
-                chunk := sock.read_bytes(4096, _opt_timeout(budget))?
+                sock.set_timeout(_opt_timeout(budget))
+                chunk := sock.read_bytes(4096)?
                 if chunk.len() == 0 {
                     return !"connection closed before the request head"
                 }
@@ -301,7 +302,8 @@ fn _read_request(sock: net.Socket, timeout_ms: int, deadline: int) -> Request! {
     }
     while body.len() < n {
         budget := _receive_budget(deadline, timeout_ms)?
-        chunk := sock.read_bytes(n - body.len(), _opt_timeout(budget))?
+        sock.set_timeout(_opt_timeout(budget))
+        chunk := sock.read_bytes(n - body.len())?
         if chunk.len() == 0 {
             return !"connection closed before the request body"
         }
@@ -333,7 +335,8 @@ fn _send(sock: net.Socket, resp: Response, head_only: bool, timeout_ms: int) {
     }
     # The client may be gone; a failed write ends this connection, not the serve loop.
     r := recover {
-        _ := sock.write_bytes(data, _opt_timeout(timeout_ms))
+        sock.set_timeout(_opt_timeout(timeout_ms))
+        _ := sock.write_bytes(data)
     }
     match r {
         ?_ {}

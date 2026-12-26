@@ -137,8 +137,7 @@ pub(super) fn ty_all_holes(ty: &Ty, ok: &dyn Fn(&Ty) -> bool) -> bool {
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
@@ -271,8 +270,7 @@ pub(super) fn pin_generic_fn_value(
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
@@ -465,8 +463,7 @@ pub(super) fn subst(ty: &Ty, map: &HashMap<String, Ty>) -> Ty {
         | other @ Ty::Socket
         | other @ Ty::Udp
         | other @ Ty::Listener
-        | other @ Ty::Writer
-        | other @ Ty::Reader
+        | other @ Ty::File
         | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)
@@ -833,8 +830,7 @@ pub(super) fn mask_closure_ret(actual: &Ty) -> Ty {
         | other @ Ty::Socket
         | other @ Ty::Udp
         | other @ Ty::Listener
-        | other @ Ty::Writer
-        | other @ Ty::Reader
+        | other @ Ty::File
         | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)
@@ -964,8 +960,7 @@ pub(super) fn ty_collect_params(
         | Ty::Socket
         | Ty::Udp
         | Ty::Listener
-        | Ty::Writer
-        | Ty::Reader
+        | Ty::File
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)

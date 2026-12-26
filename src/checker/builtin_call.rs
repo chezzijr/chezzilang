@@ -69,8 +69,7 @@ impl Checker {
                         | other @ Ty::Socket
                         | other @ Ty::Udp
                         | other @ Ty::Listener
-                        | other @ Ty::Writer
-                        | other @ Ty::Reader
+                        | other @ Ty::File
                         | other @ Ty::Child
                         | other @ Ty::Ptr
                         | other @ Ty::Width(_)
@@ -131,8 +130,7 @@ impl Checker {
                         | other @ Ty::Socket
                         | other @ Ty::Udp
                         | other @ Ty::Listener
-                        | other @ Ty::Writer
-                        | other @ Ty::Reader
+                        | other @ Ty::File
                         | other @ Ty::Child
                         | other @ Ty::Ptr
                         | other @ Ty::Width(_)
@@ -175,8 +173,7 @@ impl Checker {
                         | other @ Ty::Socket
                         | other @ Ty::Udp
                         | other @ Ty::Listener
-                        | other @ Ty::Writer
-                        | other @ Ty::Reader
+                        | other @ Ty::File
                         | other @ Ty::Child
                         | other @ Ty::Ptr
                         | other @ Ty::Width(_)

@@ -1333,6 +1333,9 @@ pub struct SocketCore {
     /// the fd and decode them BEFORE fiber A stores the lead byte it took — valid text then errors as
     /// "invalid utf-8" and A's carry poisons the next read. Nothing may take `stream` then `carry`.
     pub carry: Mutex<Vec<u8>>,
+    /// The limit `set_timeout(ms)` gave the reads and writes of this socket, in ms; `None` waits. A
+    /// call reads it once, when it starts ([`Vm::latch_timeout`]).
+    pub timeout: Mutex<Option<i64>>,
 }
 
 /// P2 — ONE stream abstraction behind a `Socket`: a TCP stream or a Unix-domain stream. An fd is an
@@ -1519,21 +1522,30 @@ pub fn new_closed() -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(false))
 }
 
-/// R2b — `Reader` core: a read-only file handle, the shared half of an `Obj::Reader` — the input twin
-/// of [`WriterCore`]. Same handle/core split as [`SocketCore`]: an `Arc`'d `BufReader<File>` outside
-/// every heap, so a `spawn`ed fiber can alias the handle (cross-task read ORDERING against one shared
-/// fd is unspecified — two tasks race the file offset, Go's `bufio`-not-goroutine-safe rule — but each
-/// read is one Mutex critical section). `Option` so `close()` can take + drop the reader (closing the
-/// fd) while aliasing handles observe `None` — a use-after-close is then a clean fault, never a panic.
-/// `key` is a stable identity (like `SocketCore.key`); NO netpoller registration + NO `Drop` (reads are
-/// flush-free — the fd closes on the `BufReader` drop). File-only (stdin is a separate shared source).
+/// R2 — `File` core: an open file or a console stream, the shared half of an `Obj::File`. Same
+/// handle/core split as [`SocketCore`]: an `Arc`'d core outside every heap, so a `spawn`ed fiber can
+/// alias the handle (cross-task read ORDERING against one shared fd is unspecified — two tasks race
+/// the file offset, Go's `bufio`-not-goroutine-safe rule — but each read or write is one critical
+/// section). `Option` so `close()` can take + drop the backing (closing the fd) while aliasing
+/// handles observe `None` — a use-after-close is then a clean fault, never a panic. `key` is a stable
+/// identity (like `SocketCore.key`); NO netpoller registration + NO `Drop` (the fd closes when the
+/// backing drops). What the fd allows (read, write, both) is the open mode's: the OS answers.
 #[derive(Debug)]
-pub struct ReaderCore {
-    pub inner: Mutex<Option<std::io::BufReader<std::fs::File>>>,
+pub struct FileCore {
+    pub inner: Mutex<Option<Backing>>,
     pub key: usize,
-    /// The fd is a FIFO, a pipe or a device: a read can wait without end for its writer, so it
-    /// runs as a `HostFd` wait (`WaitSpec::of_fd`). Fixed at the open.
+    /// The fd is a FIFO, a pipe or a device: a read or a write can wait without end for the other
+    /// side, so it runs as a `HostFd` wait (`WaitSpec::of_fd`). Fixed at the open; `false` for a
+    /// console, which reaches its fd through a sink.
     pub waits: bool,
+    /// The write end of an `io.open_rw` fd with no position (a FIFO, a terminal): its two directions
+    /// are independent, so a write takes this lock only and never queues behind a read that waits for
+    /// data. The outer `Option` is fixed at the open: every other file writes through `inner`, where a
+    /// write first gives back what a read took ahead.
+    pub stream: Option<Mutex<Option<super::file_fd::FileFd>>>,
+    /// What ends a read or a write that waits on the fd: `close` drops it BEFORE it takes the locks
+    /// that call holds. `None` when no syscall of the file can wait (`waits`), and once closed.
+    pub closing: Mutex<Option<std::io::PipeWriter>>,
     /// W7-9 — the RAW bytes of a line `read_line` pulled off the fd but could not decode as UTF-8
     /// (terminator INCLUDED). `read_line -> Option[str]` is a str-only seam, so an undecodable line
     /// is not returnable — but it was already taken off the `BufReader`, and dropping it is the
@@ -1545,7 +1557,7 @@ pub struct ReaderCore {
     ///   * SELF-HEALING — once a partial `read_bytes` drains the invalid prefix, the remaining carry
     ///     decodes and is returned as the line.
     ///
-    /// An IO error mid-line carries too ([`ReaderCarry::io_err`]) — `read_until` leaves everything it
+    /// An IO error mid-line carries too ([`FileCarry::io_err`]) — `read_until` leaves everything it
     /// read before the error in the buffer, and those bytes are already off the `BufReader`. That
     /// carry is NOT self-healing: an interrupted line is a TRUNCATED one, and handing it back as a
     /// whole line would trade the old silent loss for a silent lie. It re-faults until drained.
@@ -1555,7 +1567,7 @@ pub struct ReaderCore {
     ///
     /// LOCK ORDER — `carry` is the OUTER lock, same rule as [`SocketCore::carry`]: take `carry`,
     /// then `inner`, do the fd read AND the carry update in ONE critical section, drop both. Two
-    /// fibers may alias one `Reader`; splitting the two would let B take bytes off the fd before A
+    /// fibers may alias one `File`; splitting the two would let B take bytes off the fd before A
     /// stores the line it refused. Nothing may take `inner` then `carry`.
     ///
     /// A `VecDeque`, NOT a `Vec`, unlike [`SocketCore::carry`]: that one is bounded (<= 3 bytes off
@@ -1563,13 +1575,13 @@ pub struct ReaderCore {
     /// distance to the next `\n`, i.e. the whole file. A `Vec` front-drain memmoves the remainder on
     /// every call, so the chunked `read_bytes` recovery the fault message prescribes would be
     /// O(n^2) in the refused line (measured pre-fix: 64 MB -> 19.5s). Deque front-drain is O(taken).
-    pub carry: Mutex<ReaderCarry>,
+    pub carry: Mutex<FileCarry>,
 }
 
-/// The [`ReaderCore::carry`] payload: the retained bytes plus, when they came from a failed READ
+/// The [`FileCore::carry`] payload: the retained bytes plus, when they came from a failed READ
 /// rather than a failed DECODE, the IO error that produced them.
 #[derive(Debug, Default)]
-pub struct ReaderCarry {
+pub struct FileCarry {
     pub bytes: std::collections::VecDeque<u8>,
     /// `Some(msg)` = these bytes are the truncated head of a line the fd failed to finish. `read_line`
     /// re-raises `msg` while it is set instead of decoding the bytes into a line that was never whole;
@@ -1577,9 +1589,9 @@ pub struct ReaderCarry {
     pub io_err: Option<String>,
 }
 
-impl ReaderCarry {
+impl FileCarry {
     /// Drop the carry AND its capacity. A refused line is bounded only by the file, so leaving a
-    /// drained deque's buffer allocated pins that many bytes for the `Reader`'s whole lifetime —
+    /// drained deque's buffer allocated pins that many bytes for the `File`'s whole lifetime —
     /// invisible to `Heap::live_bytes` and to `--max-heap`, since these bytes are off-heap.
     pub fn reset(&mut self) {
         self.bytes = std::collections::VecDeque::new();
@@ -1588,18 +1600,18 @@ impl ReaderCarry {
 }
 
 /// S2 — `Child` core: a live child process and its three pipes, the shared half of an
-/// `Obj::Child`. Same handle/core split as [`ReaderCore`]: an `Arc`'d core outside every heap, so a
+/// `Obj::Child`. Same handle/core split as [`FileCore`]: an `Arc`'d core outside every heap, so a
 /// `spawn`ed fiber can alias the handle. **One `Mutex` per pipe, plus one for the process**: a pipe
 /// read/write holds its own lock across a syscall that can block without end, so a sibling's
-/// `write_stdin` on the other pipe (the `cat`/REPL pattern) or its `kill`/`close_stdin` never queues
+/// write on the other pipe (the `cat`/REPL pattern), its `kill` or its stdin close never queues
 /// behind it. `pid` is cached at the spawn (the OS may recycle it once the child is reaped); `key`
 /// is a stable identity like [`SocketCore::key`]. A child pipe can wait without end for the other
-/// end, so its methods ride the `HostFd` wait, exactly like a `Reader` on a FIFO.
+/// end, so its methods ride the `HostFd` wait, exactly like a `File` on a FIFO.
 #[derive(Debug)]
 pub struct ChildCore {
     /// The process itself: `wait_child`/`kill` only (neither touches a pipe).
     pub child: Mutex<std::process::Child>,
-    /// Each pipe is an `Option` so `close_stdin` can take + drop its end (the child then sees EOF);
+    /// Each pipe is an `Option` so `stdin().close()` can take + drop its end (the child then sees EOF);
     /// stdout/stderr stay open until the handle is dropped.
     pub stdin: Mutex<Option<std::process::ChildStdin>>,
     pub stdout: Mutex<Option<std::process::ChildStdout>>,
@@ -1608,40 +1620,17 @@ pub struct ChildCore {
     pub pid: i64,
 }
 
-/// R2 — `Writer` core: a write-only file/stream handle, the shared half of an `Obj::Writer`. Same
-/// handle/core split as [`SocketCore`] — an `Arc`'d core outside every heap, so a `spawn`ed fiber can
-/// alias one handle. `Option` so `close()` can take + drop the backing (flushing + closing an fd)
-/// while aliasing handles observe `None` — a use-after-close is then a clean fault, never a panic.
-/// `key` is a stable identity (like `SocketCore.key`); there is NO netpoller registration (file
-/// writes are synchronous blocking syscalls — no park).
-#[derive(Debug)]
-pub struct WriterCore {
-    pub inner: Mutex<Option<Backing>>,
-    pub key: usize,
-    /// The fd is a FIFO, a pipe or a device: a write can wait without end for its reader, so it
-    /// runs as a `HostFd` wait (`WaitSpec::of_fd`). Fixed at the open; `false` for a console or an
-    /// `io.buffered` core, which reach their fd through an inner core.
-    pub waits: bool,
-}
-
-/// R2 — where a [`WriterCore`] sends bytes.
-/// * `File` — a `create`/`append` file writer. M5c: unbuffered, as Go's `os.File`: each write is a
-///   `write(2)`, so an unclosed file writer holds no bytes to lose.
+/// R2 — what a [`FileCore`] reads and writes.
+/// * `File` — an opened file. Reads go through the `BufReader`; writes go straight to the fd (M5c:
+///   unbuffered, as Go's `os.File`: each write is a `write(2)`, so an unclosed file holds no bytes to
+///   lose), after the fd is moved back to the position the program has read up to.
 /// * `Stdout`/`Stderr` — markers: a write ROUTES through [`Vm::emit_out`]/[`Vm::emit_err`] (the
 ///   captured `Vm.out` buffer / the streaming-CLI sink), NEVER a raw fd — else capture/streaming break.
-/// * `Buffered` — the Go `bufio.NewWriter` escape hatch: accumulate in `buf`, drain to `inner` on
-///   flush / buffer-full / close. M5d: a dropped `Buffered` core discards its tail, as Go's
-///   `bufio.Writer` does (no finalizer flushes it), so no drop of a writer writes to an fd.
 #[derive(Debug)]
 pub enum Backing {
-    File(std::fs::File),
+    File(std::io::BufReader<super::file_fd::FileFd>),
     Stdout,
     Stderr,
-    Buffered {
-        inner: Arc<WriterCore>,
-        buf: Vec<u8>,
-        cap: usize,
-    },
 }
 
 /// The mutable inside of an [`DaemonCore`]: the shut flag. `submit` starts every job at once
@@ -1825,6 +1814,7 @@ mod tests {
             in_flight: new_in_flight(),
             closed: new_closed(),
             carry: Mutex::new(Vec::new()),
+            timeout: Mutex::new(None),
         };
         let s2 = ListenerCore {
             listener: Mutex::new(Some(ListenFd::Tcp(listener))),

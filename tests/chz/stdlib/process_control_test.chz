@@ -3,6 +3,7 @@
 # Run: `cargo run -- test tests/chz/stdlib/process_control_test.chz`.
 # Covers one-shot stdin/env/cwd/timeout and the `Child` handle (spawn/stream/wait/kill).
 
+import std.io
 import std.process
 import std.os
 import std.signal
@@ -55,14 +56,14 @@ test fn child_streams_write_read_wait() {
     match process.spawn_child("cat") {
         ?c {
             assert c.pid() > 0, "pid"
-            match c.write_stdin(b"x") {
+            match c.stdin().write_bytes(b"x") {
                 ?n { assert n == 1, "write count" }
-                !e { assert false, "write_stdin: " + e.error() }
+                !e { assert false, "stdin: " + e.error() }
             }
-            _ := c.close_stdin()
-            match c.read_stdout(1) {
-                ?b { assert b == b"x", "read_stdout" }
-                !e { assert false, "read_stdout: " + e.error() }
+            _ := c.stdin().close()
+            match c.stdout().read_bytes(1) {
+                ?b { assert b == b"x", "stdout" }
+                !e { assert false, "stdout: " + e.error() }
             }
             match c.wait_child() {
                 ?r { assert r.code == 0, "wait code" }
@@ -111,7 +112,7 @@ test fn child_signal_ends_a_child_and_is_fine_after_the_end() {
 test fn child_signal_is_the_signal_the_child_gets() {
     match process.spawn_child("sh", ["-c", "trap 'exit 9' USR1; echo ready; while :; do sleep 0.02; done"]) {
         ?c {
-            assert c.read_stdout(6) == ?b"ready\n"
+            assert c.stdout().read_bytes(6) == ?b"ready\n"
             must(c.signal(signal.USR1))
             match c.wait_child() {
                 ?r { assert r.code == 9, "code: {r.code}" }
@@ -174,17 +175,17 @@ test fn child_wait_timeout_kills() {
 # child (the interactive `cat`/REPL pattern), and the writer must not block the reader. One lock for
 # the whole handle deadlocked both ways: the reader held it across `read`, the writer waited for it.
 fn feed_stdin(c: process.Child, data: bytes, out: List[int]) {
-    match c.write_stdin(data) {
+    match c.stdin().write_bytes(data) {
         ?n: out.push(n)
         !e: out.push(-1)
     }
 }
 
-# Read until `want` bytes or EOF; `read_stdout` is one `read(2)`, so a loop is the caller's job.
+# Read until `want` bytes or EOF; `read_bytes` is one `read(2)`, so a loop is the caller's job.
 fn drain_stdout(c: process.Child, want: int, out: List[int]) {
     total := 0
     while total < want {
-        match c.read_stdout(65536) {
+        match c.stdout().read_bytes(65536) {
             ?b {
                 if b.len() == 0 {
                     break
@@ -207,7 +208,7 @@ test fn a_blocked_pipe_op_does_not_block_the_other_pipe() {
                 spawn: feed_stdin(c, data, wrote)
                 spawn: drain_stdout(c, data.len(), got)
             }
-            _ := c.close_stdin()
+            _ := c.stdin().close()
             match c.wait_child() {
                 ?r { assert r.code == 0, "wait: {r.code}" }
                 !e { assert false, "wait: " + e.error() }
@@ -217,4 +218,54 @@ test fn a_blocked_pipe_op_does_not_block_the_other_pipe() {
         }
         !e { assert false, "spawn_child: " + e.error() }
     }
+}
+
+# One task per direction: `cat` stops reading while nobody takes its output.
+test fn a_megabyte_goes_through_a_child_and_back() {
+    data := bytes.from_iter([i % 251 for i in 0..1000000])
+    src := io.Buffer()
+    _ := src.write_bytes(data)
+    dst := io.Buffer()
+    c := process.spawn_child("cat").unwrap()
+    parallel {
+        spawn {
+            assert src.copy_to(c.stdin()).unwrap() == data.len()
+            must(c.stdin().close())
+        }
+        spawn { assert c.stdout().copy_to(dst).unwrap() == data.len() }
+    }
+    assert dst.bytes() == data
+    assert c.wait_child().unwrap().code == 0
+}
+
+test fn the_lines_of_a_child_come_in_order_from_the_stream_that_has_them() {
+    c := process.spawn_child("sh", ["-c", "echo one; echo two; echo err >&2; printf three"]).unwrap()
+    out: List[str] = []
+    for l in c.stdout().lines() { out.push(l) }
+    assert out == ["one", "two", "three"]
+    r: io.Reader = c.stderr()
+    assert r.read_text().unwrap() == "err\n"
+    assert c.wait_child().unwrap().code == 0
+}
+
+# A line arrives while the child still runs: `lines()` does not wait for a full block.
+test fn a_line_arrives_before_the_child_ends() {
+    c := process.spawn_child("cat").unwrap()
+    _ := c.stdin().write_bytes(b"ping\n")
+    for l in c.stdout().lines() {
+        assert l == "ping"
+        break
+    }
+    must(c.stdin().close())
+    assert c.wait_child().unwrap().code == 0
+}
+
+test fn closing_stdin_ends_the_child_and_refuses_a_write() {
+    c := process.spawn_child("cat").unwrap()
+    must(c.stdin().close())
+    must(c.stdin().close())
+    r := c.stdin().write_bytes(b"x")
+    assert "{r}" == "!stdin: write on a closed pipe", "{r}"
+    assert c.stdout().read_all().unwrap() == b""
+    assert c.wait_child().unwrap().code == 0
 }

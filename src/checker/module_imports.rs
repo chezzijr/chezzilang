@@ -392,6 +392,14 @@ impl Checker {
         }
         self.collect_docs(stmts);
         self.hoist(stmts);
+        // A native std file checked as the entry: its plain code calls the methods of its own native
+        // structs (`ChildReader` in `std/process.chz`), and no import harvested them. The prelude's
+        // tables are harvested after this pass (`container_seeds`).
+        if self.current_module_is_stdlib && !self.container_seeds.is_empty() {
+            for (name, info) in self.harvest_native_struct_tables(stmts) {
+                self.structs.insert(name, info);
+            }
+        }
         self.bind_variant_imports(stmts);
         // SINGLE-RESOLVER FFI fix: cache every struct declared in THIS module under its identity key,
         // its by-value `CType::Struct` computed HERE — in this (the DEFINING) module's import/alias

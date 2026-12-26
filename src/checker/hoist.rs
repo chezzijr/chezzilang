@@ -22,11 +22,16 @@ impl Checker {
                 // (`chezzi check std/regex.chz` / editor/LSP) goes through this normal module path
                 // (native:None), unlike the import path (native:Some → `harvest_native_module`). Register
                 // the `native struct`'s bare name so a later same-file `native fn` return type that
-                // references it (e.g. `find -> Result[Option[Match]]`) resolves — its layout is already
-                // seeded in `self.structs` by `seed_stdlib_structs`. Stdlib-only (a user-file `native
+                // references it (e.g. `find -> Result[Option[Match]]`) resolves — `check_module`
+                // installs its fields and methods after the hoist. Stdlib-only (a user-file `native
                 // struct` is rejected downstream in the hoist pass); the import path never reaches here.
                 StmtKind::NativeStruct { name, .. } if self.current_module_is_stdlib => {
                     self.struct_names.insert(name.clone());
+                    // A handle type (`Child`) keeps its builtin identity, as `bind_own_builtins` gives it
+                    // on the import path.
+                    if BuiltinType::from_name(name).is_some_and(|b| b.owner().is_some()) {
+                        self.builtin_binds.insert(name.clone(), name.clone());
+                    }
                 }
                 StmtKind::TypeAlias { name, ty, .. } => {
                     // Only keywords are reserved: an alias named after a builtin type shadows it in

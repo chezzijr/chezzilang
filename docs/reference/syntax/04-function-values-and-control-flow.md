@@ -130,7 +130,7 @@ Refused paths, each with its own message:
 - a bound method `b.get`: `a bound method is not a value`
 - a type `Bx[int]`: `'Bx' is a type, not a value — constructors are not values`
 - a protocol method `Show.show`: `a protocol method is not a value`
-- a native handle's method (`io.Reader.close`): `a native method is not a value`
+- a native handle's method (`io.File.close`): `a native method is not a value`
 
 **A type name is never a value.** A struct, an enum, a protocol, an alias of any type, a payload
 variant and a builtin type name (`int`, `str`, `List`, `Shared`, `int32`, `Self`) are types. Rust and

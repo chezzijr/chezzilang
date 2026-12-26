@@ -1,0 +1,176 @@
+# tests/chz/stdlib/io_stream_test.chz — `io.Reader` / `io.Writer`: a type with only `read_bytes` (or
+# `write_bytes`) copies to and from every std stream, directly and through a parameter of the
+# protocol type. `tests/interactive.rs` has the cells over a real stdin.
+# Temp paths carry the pid AND the test name (the suite runs concurrently under M:N).
+
+import std.io
+import std.os
+import std.fs
+
+fn scratch(name: str) -> str {
+    return os.temp_dir().str() + "/chz_iostream_" + name + "_{os.getpid()}.dat"
+}
+
+# Gives at most `step` bytes a call, so every line and character is split somewhere.
+struct Drip(io.Reader) {
+    data: bytes
+    step: int
+    fn read_bytes(self, n: int) -> bytes! {
+        k := if n < self.step: n else: self.step
+        got := self.data[..k]
+        self.data = self.data[k..]
+        return ?got
+    }
+}
+
+# Fails after `good` calls.
+struct Broken(io.Reader) {
+    good: int
+    fn read_bytes(self, n: int) -> bytes! {
+        if self.good == 0 { return !"source broke" }
+        self.good -= 1
+        return ?(b"ab\n"[..n])
+    }
+}
+
+# Keeps the bytes; refuses more than `room`.
+struct Sink(io.Writer) {
+    got: bytes = b""
+    room: int = 1000000
+    fn write_bytes(self, data: bytes) -> int! {
+        if self.got.len() + data.len() > self.room { return !"sink full" }
+        self.got = self.got + data
+        return ?data.len()
+    }
+}
+
+# Breaks the contract: says it wrote less than it got.
+struct Short(io.Writer) {
+    n: int = 0
+    fn write_bytes(self, data: bytes) -> int! {
+        self.n += 1
+        return ?(data.len() - 1)
+    }
+}
+
+fn copy(src: io.Reader, dst: io.Writer) -> int! {
+    return src.copy_to(dst)
+}
+
+fn lines_of(src: io.Reader) -> List[str] {
+    return [l for l in src.lines()]
+}
+
+TEXT := b"one\r\ntw\xc3\xb6\n\nlast"
+LINES := ["one", "tw\u{f6}", "", "last"]
+
+fn file_of(name: str, data: bytes) -> io.File! {
+    p := scratch(name)
+    io.write_bytes(p, data)?
+    f := io.open(p)?
+    # The open handle keeps the bytes; the name can go.
+    fs.remove_file(p)?
+    return ?f
+}
+
+test fn a_file_copies_into_a_user_writer() {
+    s := Sink()
+    assert file_of("fu", b"a\xffb").unwrap().copy_to(s).unwrap() == 3
+    assert s.got == b"a\xffb"
+    t := Sink()
+    assert copy(file_of("fu2", b"a\xffb").unwrap(), t).unwrap() == 3
+    assert t.got == b"a\xffb"
+}
+
+test fn a_user_reader_copies_into_a_file() {
+    for direct in [true, false] {
+        p := scratch("uf{direct}")
+        defer fs.remove_file(p)
+        f := io.create(p).unwrap()
+        r := Drip(TEXT, 3)
+        n := if direct: r.copy_to(f).unwrap() else: copy(r, f).unwrap()
+        assert n == TEXT.len()
+        f.close().unwrap()
+        assert io.read_bytes(p).unwrap() == TEXT
+    }
+}
+
+test fn a_copy_larger_than_one_read() {
+    data := bytes.from_iter([i % 251 for i in 0..200000])
+    s := Sink()
+    assert file_of("big", data).unwrap().copy_to(s).unwrap() == 200000
+    assert s.got == data
+}
+
+test fn lines_and_whole_reads_on_a_file() {
+    assert [l for l in file_of("l1", TEXT).unwrap().lines()] == LINES
+    assert lines_of(file_of("l2", TEXT).unwrap()) == LINES
+    assert file_of("l3", TEXT).unwrap().read_all().unwrap() == TEXT
+    assert file_of("l4", TEXT).unwrap().read_text().unwrap() == TEXT.decode().unwrap()
+    r: io.Reader = file_of("l5", TEXT).unwrap()
+    assert r.read_all().unwrap() == TEXT
+}
+
+test fn lines_and_whole_reads_on_a_user_struct() {
+    for step in [1, 2, 3, 100] {
+        assert [l for l in Drip(TEXT, step).lines()] == LINES, "step {step}"
+        assert lines_of(Drip(TEXT, step)) == LINES, "step {step}"
+        assert Drip(TEXT, step).read_all().unwrap() == TEXT, "step {step}"
+        assert Drip(TEXT, step).read_text().unwrap() == TEXT.decode().unwrap(), "step {step}"
+    }
+}
+
+test fn read_text_refuses_bytes_that_are_no_text() {
+    r := Drip(b"a\xff", 1).read_text()
+    assert "{r}".contains("UTF-8"), "{r}"
+}
+
+test fn limit_stops_and_takes_no_byte_more() {
+    f := file_of("lim", b"0123456789").unwrap()
+    assert f.limit(4).read_all().unwrap() == b"0123"
+    assert f.limit(0).read_all().unwrap() == b""
+    assert f.limit(-1).read_all().unwrap() == b""
+    assert f.read_bytes(2).unwrap() == b"45", "the limit takes nothing after its bytes"
+    assert f.limit(100).read_all().unwrap() == b"6789"
+    d := Drip(TEXT, 2)
+    assert lines_of(d.limit(6)) == ["one", "t"]
+    assert d.limit(3).limit(100).read_all().unwrap() == b"w\xc3\xb6"
+    s := Sink()
+    assert Drip(b"abcdef", 4).limit(5).copy_to(s).unwrap() == 5
+    assert s.got == b"abcde"
+}
+
+test fn empty_input() {
+    s := Sink()
+    assert Drip(b"", 1).copy_to(s).unwrap() == 0
+    assert file_of("empty", b"").unwrap().copy_to(s).unwrap() == 0
+    assert s.got == b""
+    assert lines_of(Drip(b"", 1)) == []
+    assert Drip(b"", 1).read_text().unwrap() == ""
+    assert lines_of(file_of("empty2", b"").unwrap()) == []
+}
+
+test fn the_first_error_ends_a_copy() {
+    s := Sink(room=5)
+    r := Drip(b"abcdefgh", 2).copy_to(s)
+    assert "{r}" == "!sink full", "{r}"
+    assert s.got == b"abcd"
+    s2 := Sink()
+    r2 := Broken(2).copy_to(s2)
+    assert "{r2}" == "!source broke", "{r2}"
+    assert s2.got == b"ab\nab\n", "what arrived before the error is written"
+    r3 := file_of("ro", b"abc").unwrap().copy_to(file_of("ro2", b"").unwrap())
+    assert "{r3}".contains("Bad file descriptor"), "{r3}"
+    w := Short()
+    r4 := Drip(b"abcd", 2).copy_to(w)
+    assert "{r4}" == "!short write", "{r4}"
+    assert w.n == 1
+}
+
+test fn a_read_error_in_lines_is_a_recoverable_fault() {
+    r: List[str]! = recover: lines_of(Broken(1))
+    assert "{r}".contains("source broke"), "{r}"
+    r2: List[str]! = recover: lines_of(Drip(b"ok\n\xff\n", 2))
+    assert "{r2}".contains("UTF-8"), "{r2}"
+    assert "{Broken(0).read_all()}" == "!source broke"
+}

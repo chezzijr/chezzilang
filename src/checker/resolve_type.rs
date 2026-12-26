@@ -460,8 +460,7 @@ impl Checker {
                             | BuiltinType::Socket
                             | BuiltinType::Udp
                             | BuiltinType::Listener
-                            | BuiltinType::Writer
-                            | BuiltinType::Reader
+                            | BuiltinType::File
                             | BuiltinType::Child
                             | BuiltinType::Ptr
                             | BuiltinType::OwnedStr

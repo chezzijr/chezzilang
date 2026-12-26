@@ -2,8 +2,12 @@
 #
 # Import with `import std.io` (or qualify as `io.print`). Console helpers write to stdout/stderr
 # and read stdin. `read_file`, `write_file`, `read_bytes` and `write_bytes` handle a whole
-# `PathLike`; `open`, `create` and `append` return a streaming `Reader` or `Writer`. `Writer` is
-# write-only; `Reader` supports line and chunk reads plus `seek`/`tell`.
+# `PathLike`; `open` (read), `create` and `append` (write) and `open_rw` (both) return a streaming
+# `File`.
+#
+# Streams: every std type that moves bytes is a `Reader` (read_bytes), a `Writer` (write_bytes) or
+# both, so `src.copy_to(dst)` joins files, sockets, child pipes, stdin and memory. A struct of your
+# own joins them by listing the protocol and defining its one method.
 
 # FILE-BACKED, IMPORT-GATED native module (like std.regex). Functions are in scope ONLY after
 # `import std.io` (or an `import … from std.io`) or qualified as `io.print`. The resolver loads this
@@ -13,6 +17,8 @@
 # Every declaration is BODY-LESS: the implementations stay native (name-keyed in `src/native/io.rs`,
 # dispatched via `native_members("std.io")`). The backends compile NOTHING for a `native fn`.
 
+import std.cmp
+
 # write `s` and a newline to stdout
 native fn print(s: str)
 # write `s` and a newline to stderr
@@ -21,11 +27,15 @@ native fn eprint(s: str)
 native fn read_line() -> str?
 # Drain all remaining stdin to EOF as one str ("" at a clean EOF). Shares the one stdin
 # source with read_line, so a later read then sees EOF. Non-UTF-8 stdin and a mid-read I/O
-# error are recoverable faults; there is no stdin read_bytes helper.
+# error are recoverable faults; stdin() reads raw bytes.
 native fn read_all() -> str
 # Read one Unicode scalar as a 1-char str (Chezzi has no `char` scalar); None at a clean EOF, a
 # runtime FAULT on a partial/invalid UTF-8 sequence at EOF.
 native fn read_char() -> str?
+# up to `n` raw bytes from stdin (empty at EOF; `!e` on an I/O error)
+native fn _read_stdin(n: int) -> bytes!
+# the next line from stdin if a whole one is in the buffer already; `None` says to ask read_line
+native fn _buffered_line() -> str?
 # flush stdout (a no-op: output through this module is unbuffered)
 native fn flush()
 # True when stdout is a terminal, false when piped or redirected. Use it to enable
@@ -70,60 +80,308 @@ fn write_bytes(p: PathLike, data: bytes) -> ! {
     return _write_bytes(p.as_path(), data)
 }
 
-# A streaming, write-only output handle over a file or standard stream.
-# create() truncates and append() appends; write() encodes text as UTF-8 and
-# write_bytes() writes raw bytes. Wrap a writer with buffered() to batch writes;
-# call flush() or close() to send buffered bytes. Methods return !e on an I/O error.
-native struct Writer(Eq, Stringable) {
+# the index of the first `byte` in `data` at or after `start`, or -1
+native fn _index_byte(data: bytes, byte: int, start: int) -> int
+
+# A source of bytes. A type that lists `io.Reader` defines read_bytes(n) and gets the other
+# methods from it.
+protocol Reader {
+    # Up to `n` bytes, and `b""` only at the end of the stream (or for `n <= 0`).
+    fn read_bytes(self, n: int) -> bytes!
+
+    # Everything up to the end of the stream.
+    fn read_all(self) -> bytes! {
+        all := bytearray()
+        while true {
+            chunk := self.read_bytes(65536)?
+            if chunk.len() == 0 { return ?bytes.from_iter(all) }
+            all.extend(chunk)
+        }
+    }
+
+    # Everything up to the end of the stream as text (`!e` when it is not valid UTF-8).
+    fn read_text(self) -> str! {
+        return self.read_all()?.decode()
+    }
+
+    # Iterate over the lines, without their terminators. It reads ahead: after a `break`, the bytes
+    # it has read are gone, so use a `BufReader` to go on reading. A read error or a line that is
+    # not valid UTF-8 is a recoverable fault.
+    fn lines(self) -> Iterator[str] {
+        for l in BufReader(self).lines() { yield l }
+    }
+
+    # Write everything up to the end of the stream to `dst`, and return the number of bytes. The
+    # first error of either side ends the copy.
+    fn copy_to(self, dst: Writer) -> int! {
+        total := 0
+        while true {
+            chunk := self.read_bytes(65536)?
+            if chunk.len() == 0 { return ?total }
+            if dst.write_bytes(chunk)? != chunk.len() { return !"short write" }
+            total += chunk.len()
+        }
+    }
+
+    # A reader over the next `n` bytes of this one. It takes no byte after them.
+    fn limit(self, n: int) -> Reader {
+        return _Limited(self, n)
+    }
+}
+
+# A target for bytes. A type that lists `io.Writer` defines write_bytes(data), which writes all of
+# `data` and returns its length, or gives an error.
+protocol Writer {
+    # Write all of `data`, returning its length.
+    fn write_bytes(self, data: bytes) -> int!
+}
+
+# The reader that `limit` returns.
+struct _Limited(Reader) {
+    src: Reader
+    left: int
+
+    # Up to `n` bytes, and `b""` once the limit is used up.
+    fn read_bytes(self, n: int) -> bytes! {
+        want := n
+        if self.left < n { want = self.left }
+        if want <= 0 { return ?b"" }
+        chunk := self.src.read_bytes(want)?
+        self.left -= chunk.len()
+        return ?chunk
+    }
+}
+
+# This process's stdin as a stream of bytes, from `stdin()`. It shares its buffer with `read_line`,
+# `read_all` and `read_char`, so the two ways can be mixed.
+struct Stdin(Reader) {
+    # Up to `n` bytes: what is there, as soon as there is any (`b""` at the end).
+    fn read_bytes(self, n: int) -> bytes! {
+        return _read_stdin(n)
+    }
+
+    # Iterate over the lines, without their terminators. Nothing is read ahead, so a `break` loses
+    # nothing. A line that is not valid UTF-8 is a recoverable fault.
+    fn lines(self) -> Iterator[str] {
+        while true {
+            match _buffered_line() {
+                ?l { yield l }
+                None {
+                    match read_line() {
+                        ?l { yield l }
+                        None { break }
+                    }
+                }
+            }
+        }
+    }
+}
+
+# This process's stdin as a `Reader`.
+fn stdin() -> Stdin {
+    return Stdin()
+}
+
+# Reads lines and raw bytes from one stream: `io.BufReader(src)`. It keeps what it has read ahead,
+# so a `break` out of lines() or a read_bytes() after a read_line() loses nothing. One task at a
+# time may use it.
+struct BufReader(Reader) {
+    _src: Reader
+    # The last chunk of `_src`, given out up to `_pos`.
+    _buf: bytes = b""
+    _pos: int = 0
+    # The start of a line that began before `_buf`.
+    _head: bytearray = bytearray()
+
+    # The next line without its `\n` or `\r\n` (`None` at the end). `!e` on a read error, or on a
+    # line that is not valid UTF-8: that line is not lost, read_bytes() returns it.
+    fn read_line(self) -> str?! {
+        while true {
+            i := _index_byte(self._buf, 10, self._pos)
+            if i >= 0 { return ?(?self._take_line(i + 1)?) }
+            self._head.extend(self._buf[self._pos..])
+            self._buf = b""
+            self._pos = 0
+            chunk := self._src.read_bytes(8192)?
+            if chunk.len() == 0 {
+                if self._head.len() == 0 { return ?None }
+                return ?(?self._take_line(0)?)
+            }
+            self._buf = chunk
+        }
+    }
+
+    # `_head` and `_buf` up to `end` as one line.
+    fn _take_line(self, end: int) -> str! {
+        raw := self._buf[self._pos..end]
+        if self._head.len() > 0 {
+            self._head.extend(raw)
+            raw = bytes.from_iter(self._head)
+            self._head = bytearray()
+        }
+        self._pos = end
+        line := raw.decode() else e {
+            self._buf = raw + self._buf[end..]
+            self._pos = 0
+            return !e
+        }
+        return ?line.strip_suffix("\n").strip_suffix("\r")
+    }
+
+    # Up to `n` bytes, from where the last read stopped (`b""` at the end).
+    fn read_bytes(self, n: int) -> bytes! {
+        if n <= 0 { return ?b"" }
+        if self._head.len() > 0 {
+            self._buf = bytes.from_iter(self._head) + self._buf[self._pos..]
+            self._pos = 0
+            self._head = bytearray()
+        }
+        if self._pos == self._buf.len() {
+            if n >= 8192 { return self._src.read_bytes(n) }
+            self._buf = self._src.read_bytes(8192)?
+            self._pos = 0
+        }
+        start := self._pos
+        self._pos += cmp.min(n, self._buf.len() - start)
+        return ?self._buf[start..self._pos]
+    }
+
+    # Iterate over the lines, without their terminators. A read error or a line that is not valid
+    # UTF-8 is a recoverable fault.
+    fn lines(self) -> Iterator[str] {
+        while true {
+            line := self.read_line() else e { panic(e.error()) }
+            match line {
+                ?l { yield l }
+                None { break }
+            }
+        }
+    }
+}
+
+# Collects writes and passes them on in blocks, from `buffered(w)`. What it still holds at the end
+# reaches the target only through flush(), which does not flush or close the target. After the first
+# error every later call gives that error and writes nothing, as in Go. One task at a time may use it.
+struct BufWriter(Writer) {
+    _dst: Writer
+    # A write that fills `_buf` to this size passes it on; 0 after an error, so each write asks flush().
+    _size: int
+    _buf: bytearray = bytearray()
+    _err: Error? = None
+
+    # Write `data` as UTF-8, returning the byte count.
+    fn write(self, data: str) -> int! {
+        return self.write_bytes(data.encode())
+    }
+
+    # Write `data`, returning its length.
+    fn write_bytes(self, data: bytes) -> int! {
+        buf := self._buf
+        buf.extend(data)
+        if buf.len() >= self._size { self.flush()? }
+        return ?data.len()
+    }
+
+    # Write everything held so far to the target.
+    fn flush(self) -> ! {
+        match self._err {
+            ?e {
+                self._buf = bytearray()
+                return !e
+            }
+            None {}
+        }
+        if self._buf.len() == 0 { return ?() }
+        block := bytes.from_iter(self._buf)
+        n := self._dst.write_bytes(block) else e { return self._fail(e) }
+        if n != block.len() { return self._fail("short write") }
+        # Only now: a panic of the target leaves the block for the next flush, as in Go. What was
+        # written meanwhile stays.
+        self._buf = self._buf[n..]
+        return ?()
+    }
+
+    # Keep the first error for every later call.
+    fn _fail(self, e: Error) -> ! {
+        self._err = ?e
+        self._size = 0
+        self._buf = bytearray()
+        return !e
+    }
+}
+
+# Wrap `w` so that short writes reach it in blocks of at least `size` bytes. End with flush().
+fn buffered(w: Writer, size: int = 8192) -> BufWriter {
+    return BufWriter(w, size)
+}
+
+# Bytes in memory: a write adds to the end, a read takes from the front. One task at a time may
+# use it.
+struct Buffer(Reader, Writer) {
+    _data: bytearray = bytearray()
+    # The bytes of `_data` already read.
+    _pos: int = 0
+
+    # Add `data` as UTF-8, returning the byte count.
+    fn write(self, data: str) -> int! {
+        return self.write_bytes(data.encode())
+    }
+
+    # Add `data`, returning its length.
+    fn write_bytes(self, data: bytes) -> int! {
+        # Drop what was read once it is the larger part, so a buffer in long use does not grow.
+        if self._pos * 2 > self._data.len() {
+            self._data = self._data[self._pos..]
+            self._pos = 0
+        }
+        self._data.extend(data)
+        return ?data.len()
+    }
+
+    # Take up to `n` bytes from the front (`b""` when none are left).
+    fn read_bytes(self, n: int) -> bytes! {
+        start := self._pos
+        self._pos += cmp.min(cmp.max(n, 0), self.len())
+        return ?bytes.from_iter(self._data[start..self._pos])
+    }
+
+    # The number of bytes left to read.
+    fn len(self) -> int {
+        return self._data.len() - self._pos
+    }
+
+    # A copy of the bytes left to read.
+    fn bytes(self) -> bytes {
+        return bytes.from_iter(self._data[self._pos..])
+    }
+}
+
+# An open file or a standard stream. open() reads, create() and append() write, open_rw()
+# does both; an operation that the file was not opened for gives the OS's error.
+# read_line() returns a line with its terminator stripped, None at EOF, and faults
+# recoverably on a non-UTF-8 line or a read error. On a non-UTF-8 line, the raw bytes
+# are kept and returned by read_bytes(n), so no data is lost. A write goes to the file at
+# once and lands where the program has read up to; wrap a file with buffered() to batch
+# writes.
+native struct File(Eq, Stringable, Reader, Writer) {
+    # the next line with its terminator stripped (`None` at EOF; faults on non-UTF-8)
+    native fn read_line(self) -> str?
+    # up to `n` bytes (empty at EOF; `!e` on a closed file or an I/O error). A file on disk gives
+    # fewer only at its end; a FIFO, a terminal or a device gives what is there, as soon as there is any.
+    native fn read_bytes(self, n: int) -> bytes!
     # write `data` as UTF-8, returning the byte count (`!e` on an I/O error)
     native fn write(self, data: str) -> int!
     # write `data` byte-for-byte, returning the count (`!e` on an I/O error)
     native fn write_bytes(self, data: bytes) -> int!
-    # push any buffered bytes to the host (`!e` on an I/O error)
-    native fn flush(self) -> !
-    # flush and close the handle (idempotent; `!e` on an I/O error)
-    native fn close(self) -> !
-}
-
-# open the path bytes for writing, truncating (`!e` on a permissions/missing-dir error)
-native fn _create(path: bytes) -> Writer!
-# open the path bytes for appending, creating if absent (`!e` on an error)
-native fn _append(path: bytes) -> Writer!
-
-# Open a file for writing, truncating it (create or truncate).
-fn create(p: PathLike) -> Writer! {
-    return _create(p.as_path())
-}
-
-# Open a file for appending, creating it if absent.
-fn append(p: PathLike) -> Writer! {
-    return _append(p.as_path())
-}
-
-# a writer over this process's stdout
-native fn stdout() -> Writer
-# a writer over this process's stderr
-native fn stderr() -> Writer
-# wrap `w` so writes accumulate and reach the host once per flush, full buffer, or close
-native fn buffered(w: Writer, size: int = 8192) -> Writer
-
-# A streaming, read-only file handle opened by open().
-# read_line() returns a line with its terminator stripped, None at EOF, and faults
-# recoverably on a non-UTF-8 line or a read error. On a non-UTF-8 line, the raw bytes
-# are kept and returned by read_bytes(n), so no data is lost. read_bytes(n) returns up
-# to n bytes (empty at EOF; !e on a closed handle or I/O error); seek() and tell()
-# position the handle; close() releases it.
-native struct Reader(Eq, Stringable) {
-    # the next line with its terminator stripped (`None` at EOF; faults on non-UTF-8)
-    native fn read_line(self) -> str?
-    # up to `n` bytes (empty at EOF; `!e` on a closed reader or an I/O error)
-    native fn read_bytes(self, n: int) -> bytes!
     # seek to `offset` from `whence` (0 = start, 1 = current, 2 = end), returning the new absolute
     # position. Discards any undecoded carry, because the fd position changes.
     native fn seek(self, offset: int, whence: int = 0) -> int!
     # the current absolute position
     native fn tell(self) -> int!
-    # release the file descriptor (idempotent)
+    # nothing to do: a `File` holds no written bytes back (`!e` on a closed file)
+    native fn flush(self) -> !
+    # close the handle (idempotent). A read or a write of another task that waits on it (a FIFO, a
+    # terminal) ends with the error of a closed file.
     native fn close(self) -> !
     # Iterate over the handle's lines lazily; a non-UTF-8 fault ends the loop.
     fn lines(self) -> Iterator[str] {
@@ -136,10 +394,37 @@ native struct Reader(Eq, Stringable) {
     }
 }
 
+# open the path bytes for writing, truncating (`!e` on a permissions/missing-dir error)
+native fn _create(path: bytes) -> File!
+# open the path bytes for appending, creating if absent (`!e` on an error)
+native fn _append(path: bytes) -> File!
+
+# Open a file for writing, truncating it (create or truncate).
+fn create(p: PathLike) -> File! {
+    return _create(p.as_path())
+}
+
+# Open a file for appending, creating it if absent.
+fn append(p: PathLike) -> File! {
+    return _append(p.as_path())
+}
+
 # open the path bytes read-only (`!e` on a permissions/missing-file error)
-native fn _open(path: bytes) -> Reader!
+native fn _open(path: bytes) -> File!
+# open the path bytes for reading and writing (`!e` on a permissions/missing-file error)
+native fn _open_rw(path: bytes) -> File!
 
 # Open a file read-only for streaming reads.
-fn open(p: PathLike) -> Reader! {
+fn open(p: PathLike) -> File! {
     return _open(p.as_path())
 }
+
+# Open an existing file for reading and writing, at its start, without truncating it.
+fn open_rw(p: PathLike) -> File! {
+    return _open_rw(p.as_path())
+}
+
+# a file over this process's stdout
+native fn stdout() -> File
+# a file over this process's stderr
+native fn stderr() -> File

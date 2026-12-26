@@ -816,7 +816,7 @@ fn native_cells(out: &mut Vec<Cell>) {
     let not_value = || Expect::Rejects("a native method is not a value");
     out.push(main_only(
         "native_io",
-        "import std.io\ng := io.Reader.close\nprint(\"x\")",
+        "import std.io\ng := io.File.close\nprint(\"x\")",
         not_value(),
     ));
     out.push(main_only(
@@ -833,26 +833,26 @@ fn native_cells(out: &mut Vec<Cell>) {
     // method is no longer a subject here; `native_io`/`native_net` keep the native-method case.
     out.push(main_only(
         "native_hof",
-        "import std.io\nfn ap(f: fn(io.Reader) -> !) -> int {\n    return 0\n}\nprint(ap(io.Reader.close))",
+        "import std.io\nfn ap(f: fn(io.File) -> !) -> int {\n    return 0\n}\nprint(ap(io.File.close))",
         not_value(),
     ));
     out.push(main_only(
         "native_bare",
-        "import Reader from std.io\ng := Reader.close",
+        "import File from std.io\ng := File.close",
         Expect::Rejects(
-            "'close' is a method of the native type 'Reader' -- a native method is not a value",
+            "'close' is a method of the native type 'File' -- a native method is not a value",
         ),
     ));
     out.push(main_only(
         "native_alias",
-        "import std.io\ntype W = io.Writer\nf := W.close",
+        "import std.io\ntype W = io.File\nf := W.close",
         Expect::Rejects(
             "'close' is a method of the native type 'W' -- a native method is not a value",
         ),
     ));
     out.push(main_only(
         "native_call",
-        "import std.io\nprint(io.Reader.close())",
+        "import std.io\nprint(io.File.close())",
         Expect::Rejects("call it on a value"),
     ));
 }

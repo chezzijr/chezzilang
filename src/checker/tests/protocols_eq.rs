@@ -2924,6 +2924,8 @@ fn optional_never_orders_grid() {
             | RecvKind::Shared
             | RecvKind::RwShared
             | RecvKind::Atomic
+            | RecvKind::Socket
+            | RecvKind::File
             | RecvKind::Handle => None,
         };
         if let Some(s) = spelling {

@@ -185,7 +185,7 @@ fn completion_on_the_fresh_last_line_lists_bare_names() {
 fn completion_bare_names_skip_module_owned_builtin_types() {
     let items = comp_all("x := 1\n", 1, 0);
     let names = comp_labels(&items);
-    for gated in ["Socket", "Writer", "Shared", "ptr"] {
+    for gated in ["Socket", "File", "Shared", "ptr"] {
         assert!(
             !names.contains(&gated),
             "{gated} is import-gated: {names:?}"

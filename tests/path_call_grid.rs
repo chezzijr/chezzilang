@@ -338,7 +338,7 @@ fn extra_cells(out: &mut Vec<Cell>) {
     ));
     out.push(bare(
         "k3/native_method",
-        "import std.io\nprint(io.Reader.close())",
+        "import std.io\nprint(io.File.close())",
         Expect::Rejects("call it on a value"),
     ));
     out.push(cell(

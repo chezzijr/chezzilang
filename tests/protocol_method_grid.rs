@@ -568,11 +568,10 @@ fn receiver(ty: &str) -> Option<Receiver> {
         "RwShared" => handle(CONC, "", "RwShared(3)"),
         "Atomic" => handle(CONC, "", "Atomic(3)"),
         "AtomicInt" => handle(CONC, "", "AtomicInt(3)"),
-        "Writer" => handle("import std.io\n", "", "io.stdout()"),
-        "Reader" => handle(
+        "File" => handle(
             "import std.io\n",
-            "    rd := io.open(\"main.chz\") else: panic(\"open\")\n",
-            "rd",
+            "    f := io.open_rw(\"main.chz\") else: panic(\"open\")\n",
+            "f",
         ),
         "Child" => handle(
             "import std.process\n",
@@ -618,15 +617,19 @@ struct Use {
 fn uses(ty: &str, protocol: &str, args: &[String]) -> Vec<Use> {
     let Some(owner) = Owner::of(protocol) else {
         // No operator reads it: a direct call is the reference.
-        return match protocol {
-            "Sized" => vec![Use {
-                y: None,
-                operator: None,
-                call: "print(x.len())".into(),
-                faults: false,
-            }],
-            _ => Vec::new(),
+        let call = match protocol {
+            "Sized" => "print(x.len())",
+            "Reader" if ty == "Socket" => "print(x.read_bytes(0))",
+            "Reader" => "print(x.read_bytes(4))",
+            "Writer" => "print(x.write_bytes(b\"ab\"))",
+            _ => return Vec::new(),
         };
+        return vec![Use {
+            y: None,
+            operator: None,
+            call: call.into(),
+            faults: false,
+        }];
     };
     let m = owner.method();
     let pair = |operator: String, call: String, faults| Use {
@@ -794,7 +797,9 @@ fn every_listed_protocol_is_a_method() {
             };
             let params: Vec<String> = type_params.iter().map(|p| p.name.clone()).collect();
             for listed in protocols {
-                let protocol = &listed.bound.name;
+                // `io.Reader` is the protocol `Reader`: one std file declares each name.
+                let name = &listed.bound.name;
+                let protocol = &name.rsplit('.').next().unwrap_or(name).to_string();
                 let decl = &decls[protocol];
                 // An alias (`Collection`) has no method of its own; `T.from(x)` has no receiver.
                 if decl.methods.is_empty() || decl.is_static {

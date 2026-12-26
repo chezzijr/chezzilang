@@ -633,7 +633,20 @@ fn no_new_rust_test_sleeps_to_order_two_events() {
 /// nothing else can express the wait: a parked rendezvous sender or a job that must be INSIDE the
 /// sleep when cancelled has no Chezzi-visible predicate, and one entry asserts a window a value must
 /// NOT change across, which is a legitimate clock use, not a happens-before guess (TICKET-059/060).
-const CHZ_SLEEP_SITES: [(&str, &str); 25] = [
+const CHZ_SLEEP_SITES: [(&str, &str); 29] = [
+    // A FIFO read or write of one task is INSIDE its syscall when another writes to or closes the same
+    // file, and nothing says so from outside. The sleeps order no result: an act that lands first
+    // gives the same bytes or the same closed-file error.
+    ("tests/chz/stdlib/io_file_test.chz", "time.sleep_ms(30)"),
+    ("tests/chz/stdlib/io_file_test.chz", "time.sleep_ms(50)"),
+    // The writer's own work: it widens the window in which a second, unlocked write would overlap.
+    ("tests/chz/stdlib/log_level_test.chz", "time.sleep_ms(1)"),
+    // `set_timeout` during a call that waits: the reader signals just before the call, and the sleep
+    // is its time to get into the wait, which nothing can signal.
+    (
+        "tests/chz/stdlib/net_timeout_grid_test.chz",
+        "time.sleep_ms(100)",
+    ),
     // The sleep lets two tasks get into `wait_child` before a third ends the child, so the row covers
     // a kill during a wait. It orders no result: a kill that lands first gives the same codes. No
     // handshake can say "the other task is inside the wait".

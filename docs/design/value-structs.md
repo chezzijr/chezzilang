@@ -249,6 +249,18 @@ The compiler must carry the concrete `T` layout to construction; generic type ar
 
 This first experiment targets **memory and allocation count**. Its indexed reads allocate a detached struct, so a loop that reads every element may be slower. That outcome should be measured honestly rather than hidden by a custom benchmark that only appends and counts.
 
+## Idea: `List` and `Channel` storage by element type (not started)
+
+The checker knows the element type, but the VM stores each element as one 8-byte `Value` (`src/vm/value.rs`). The peak RSS of the whole process with a list of 10 million items (2026-12-26, release build):
+
+| list | peak RSS | bytes per item now | possible |
+| --- | ---: | ---: | ---: |
+| `List[()]` | 153 MB | 8 | 0 (a length only) |
+| `List[bool]` | 153 MB | 8 | 1 |
+| `List[int]` | 154 MB | 8 | 8 |
+
+Unlike `PackedList[T]`, this needs no new type and no copy semantics, because `()` and `bool` have no identity. `Channel[()]` could hold a count in place of a queue. Two things stand in the way: generic code is compiled once with the element type erased, so the list must carry its layout at run time, and the list code, the collector and the JIT read 8-byte slots. Measure the cost of the layout check on a `List[int]` loop first: it is the common case and gains nothing.
+
 ## Benchmarks and decision gate
 
 Compare `List[Point]`, `PackedList[Point]`, and Go's `[]Point` at the same element count. Measure peak RSS, build time, sequential field sum, indexed updates, and mixed reads and writes. Check identical outputs before timing. Include a small input and a two-million-element input; run repeated release builds on the same machine. Add correctness tests for copy behavior, list growth, replacement, bounds, iteration, task crossing, and GC pressure.

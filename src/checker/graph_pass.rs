@@ -34,7 +34,7 @@ impl Checker {
     }
 
     /// Check the bodies of the bodied methods of every `native struct` and `native enum` in `stmts`
-    /// (`Reader.lines`, `int.from`, `Option.unwrap`). Each uses a FRESH `fn_sig` (which keeps the leading `self`), NOT the
+    /// (`File.lines`, `int.from`, `Option.unwrap`). Each uses a FRESH `fn_sig` (which keeps the leading `self`), NOT the
     /// leading-`self`-STRIPPED method-table sig — else `check_fn_body`'s positional decl↔sig param
     /// map (self at decl index 0) shifts every real param to `Unknown`.
     fn check_native_type_bodies(&mut self, stmts: &[Stmt]) {
@@ -49,10 +49,10 @@ impl Checker {
             {
                 let saved = self.enter_type_params(type_params);
                 // A native struct's `self` is usually a RESERVED opaque handle
-                // (`Reader`→`Ty::Reader`, `Socket`→`Ty::Socket`, …) whose method dispatch goes
+                // (`File`→`Ty::File`, `Socket`→`Ty::Socket`, …) whose method dispatch goes
                 // through the reserved-`Ty` arm (which reads the leading-`self`-stripped method
                 // table correctly). Use that Ty for `self` so `self.read_line()` resolves —
-                // `Ty::Struct("Reader")` would route to the generic struct arm and wrongly demand a
+                // `Ty::Struct("File")` would route to the generic struct arm and wrongly demand a
                 // receiver slot. Fall back to the nominal struct type for a plain (non-reserved)
                 // native struct.
                 let self_ty = self.native_struct_self_ty(name, type_params);
@@ -333,7 +333,7 @@ impl Checker {
                 }
                 // A HYBRID native module carries BODIED Chezzi decls alongside its bodyless native
                 // ones: module-level `fn`s (PASS 2b harvested them into `sig.members`) and
-                // native-struct `bodied_methods` (`Reader.lines`, in the struct method table). The
+                // native-struct `bodied_methods` (`File.lines`, in the struct method table). The
                 // native arm skips `check_module`, so those bodies would go UNCHECKED — a `str`
                 // returned under an `int` sig would slip straight through. Type-check them here via the
                 // same `check_fn_body` a normal module uses, on a clean `begin_module` env. Gated on
@@ -342,7 +342,8 @@ impl Checker {
                 let has_bodied = lm.ast.stmts.iter().any(|s| {
                     matches!(&s.kind, StmtKind::Fn(_) | StmtKind::Let { .. })
                         || matches!(&s.kind, StmtKind::NativeStruct { bodied_methods, .. } if !bodied_methods.is_empty())
-                        || matches!(&s.kind, StmtKind::Struct { methods, .. } if !methods.is_empty())
+                        || matches!(&s.kind, StmtKind::Struct { .. })
+                        || matches!(&s.kind, StmtKind::Protocol { methods, .. } if methods.iter().any(|m| m.body.is_some()))
                 });
                 if has_bodied {
                     c.current_module_is_stdlib = true;
@@ -356,7 +357,7 @@ impl Checker {
                     }
                     // `begin_module` cleared the live tables; repopulate the callables/types the
                     // harvested `sig` holds so a bodied body can call a sibling fn or name a sibling
-                    // native struct (`-> Reader`).
+                    // native struct (`-> File`).
                     for (n, f) in sig.fns() {
                         c.functions.insert(n.clone(), f.clone());
                     }
@@ -382,24 +383,13 @@ impl Checker {
                         }
                     }
                     c.check_native_type_bodies(&lm.ast.stmts);
-                    // A plain `struct` of the module (TICKET-289: `Task[T]`) has Chezzi methods whose
-                    // bodies the harvest only hoisted. Without this check the compiler faults on every
-                    // program that imports the module (`no name resolution recorded`).
+                    c.check_protocol_default_bodies(&lm.ast.stmts);
+                    // A plain `struct` of the module (TICKET-289: `Task[T]`) is checked as in any module:
+                    // the harvest only hoisted it, and the compiler faults on an expression that no
+                    // check resolved (`no name resolution recorded`).
                     for s in &lm.ast.stmts {
-                        if let StmtKind::Struct {
-                            name,
-                            type_params,
-                            methods,
-                            ..
-                        } = &s.kind
-                        {
-                            let saved = c.enter_type_params(type_params);
-                            let self_ty = c.struct_self_ty(name);
-                            for m in methods {
-                                let msig = c.fn_sig(m, m.name_span, Some(&self_ty));
-                                c.check_fn_body(m, Some(self_ty.clone()), msig);
-                            }
-                            c.exit_type_params(saved);
+                        if matches!(&s.kind, StmtKind::Struct { .. }) {
+                            c.check_stmt(s);
                         }
                     }
                 }
@@ -452,7 +442,7 @@ impl Checker {
             // reserved `Ty::List`/`Ty::Map`/... in `resolve_type`.
             if c.container_seeds.is_empty() && lm.dotted == ["std", "prelude"] {
                 c.container_seeds = c
-                    .harvest_native_struct_tables(&lm.ast)
+                    .harvest_native_struct_tables(&lm.ast.stmts)
                     .into_iter()
                     .collect();
                 c.harvest_carrier_methods(&lm.ast);

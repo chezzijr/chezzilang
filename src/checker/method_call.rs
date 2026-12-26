@@ -781,7 +781,7 @@ impl Checker {
                         match self.infer_value(a) {
                             Ty::Bytes | Ty::ByteArray | Ty::Unknown => {}
                             Ty::List(elem) if matches!(elem.scalar(), Ty::Int | Ty::Unknown) => {}
-                            other @ Ty::Int | other @ Ty::Float | other @ Ty::Bool | other @ Ty::Str | other @ Ty::Nil | other @ Ty::Never | other @ Ty::List(_) | other @ Ty::Map(..) | other @ Ty::Set(_) | other @ Ty::Func { .. } | other @ Ty::Tuple(_) | other @ Ty::Struct(..) | other @ Ty::Enum(..) | other @ Ty::Param(_) | other @ Ty::Result(..) | other @ Ty::Option(_) | other @ Ty::Channel(_) | other @ Ty::Shared(_) | other @ Ty::Atomic(_) | other @ Ty::AtomicInt | other @ Ty::RwShared(_) | other @ Ty::Socket | other @ Ty::Udp | other @ Ty::Listener | other @ Ty::Writer | other @ Ty::Reader | other @ Ty::Child | other @ Ty::Ptr | other @ Ty::Width(_) | other @ Ty::Protocol(..) | other @ Ty::Module(_) | other @ Ty::Var(_) => self.error(
+                            other @ Ty::Int | other @ Ty::Float | other @ Ty::Bool | other @ Ty::Str | other @ Ty::Nil | other @ Ty::Never | other @ Ty::List(_) | other @ Ty::Map(..) | other @ Ty::Set(_) | other @ Ty::Func { .. } | other @ Ty::Tuple(_) | other @ Ty::Struct(..) | other @ Ty::Enum(..) | other @ Ty::Param(_) | other @ Ty::Result(..) | other @ Ty::Option(_) | other @ Ty::Channel(_) | other @ Ty::Shared(_) | other @ Ty::Atomic(_) | other @ Ty::AtomicInt | other @ Ty::RwShared(_) | other @ Ty::Socket | other @ Ty::Udp | other @ Ty::Listener | other @ Ty::File | other @ Ty::Child | other @ Ty::Ptr | other @ Ty::Width(_) | other @ Ty::Protocol(..) | other @ Ty::Module(_) | other @ Ty::Var(_) => self.error(
                                 a.span,
                                 format!("extend() expects a bytes, a bytearray, or a List[int], got {other}"),
                             ),
@@ -1108,8 +1108,7 @@ impl Checker {
                     | Ty::Socket
                     | Ty::Udp
                     | Ty::Listener
-                    | Ty::Writer
-                    | Ty::Reader
+                    | Ty::File
                     | Ty::Child
                     | Ty::Ptr
                     | Ty::Width(_)
@@ -1266,22 +1265,10 @@ impl Checker {
                 args,
                 span,
             ),
-            // R2 — `Writer` (std.io): a small fixed write-only method set (`write`/`write_bytes`/
-            // `flush`/`close`). Method table harvested from `std/io.chz`, looked up here like Socket.
-            Ty::Writer => self.infer_fixed_native_handle_method(
-                BuiltinType::Writer.name(),
-                method,
-                name_span,
-                &obj_ty,
-                type_args,
-                args,
-                span,
-            ),
-            // R2b — `Reader` (std.io): a small fixed read-only method set, enumerated by the bodyless
-            // decls in `std/io.chz` (`read_line`/`read_bytes`/`seek`/`tell`/`close`), plus the bodied
-            // `lines`. Method table harvested from that decl file.
-            Ty::Reader => self.infer_fixed_native_handle_method(
-                BuiltinType::Reader.name(),
+            // R2 — `File` (std.io): the bodyless decls in `std/io.chz` plus the bodied `lines`. Method
+            // table harvested from that decl file, looked up here like Socket.
+            Ty::File => self.infer_fixed_native_handle_method(
+                BuiltinType::File.name(),
                 method,
                 name_span,
                 &obj_ty,
@@ -1290,8 +1277,8 @@ impl Checker {
                 span,
             ),
             // S2 — `Child` (std.process): the live child's fixed method set, enumerated by the
-            // bodyless decls in `std/process.chz` (`pid`/`write_stdin`/`close_stdin`/`read_stdout`/
-            // `read_stderr`/`wait_child`/`kill`). Sigs harvested from that decl file.
+            // decls in `std/process.chz` (`pid`/`stdin`/`stdout`/`stderr`/`wait_child`/`kill`). Sigs
+            // harvested from that decl file.
             Ty::Child => self.infer_fixed_native_handle_method(
                 BuiltinType::Child.name(),
                 method,

@@ -125,14 +125,14 @@ pub(super) struct FiberCtx {
     /// M1.4 — atomic, so the poll thread (not attached to the GC) sets it through `&FiberCtx` and
     /// never holds a `&mut` to a registered context (see `RootRegistry::roots`).
     pub(super) poll_timed_out: AtomicBool,
-    /// B1 — the absolute deadline of the `Socket.read` in flight on this fiber (its `timeout_ms`,
-    /// latched at the first park). Travels WITH the fiber across [`Vm::swap_ctx`] like `poll_timed_out`,
-    /// because the whole read op re-executes on every wake: without the latch each park would recompute
-    /// `now + timeout_ms` and restart the budget. Cleared when the read returns. `None` = no read in
-    /// flight. M:N-only.
-    pub(super) poll_deadline: Option<std::time::Instant>,
+    /// B1 — the limit of the socket op in flight on this fiber, decided when the call started
+    /// (`Some(None)`: it waits). Travels WITH the fiber across [`Vm::swap_ctx`] like
+    /// `poll_timed_out`, because the whole op re-executes on every wake: without the latch each park
+    /// would restart the budget, or take over a limit another task set in the meantime. Cleared when
+    /// the op returns. `None` = no op in flight. M:N-only.
+    pub(super) poll_limit: Option<Option<SockTimeout>>,
     /// N3(a) — `Some(owed)` iff the in-flight str `read` took a partial codepoint off the fd (carried,
-    /// `owed` bytes). Travels WITH the fiber across [`Vm::swap_ctx`] like `poll_deadline`, so the
+    /// `owed` bytes). Travels WITH the fiber across [`Vm::swap_ctx`] like `poll_limit`, so the
     /// netpoller-park re-entry knows the taken-partial state after the op re-executes and reports
     /// `incomplete utf-8` rather than `timeout`. Cleared when the read returns. `None` = no partial.
     /// M:N-only.
@@ -1100,13 +1100,31 @@ pub(super) struct PollPark {
     pub(super) deadline: Option<std::time::Instant>,
 }
 
-/// D6c — a parsed `timeout_ms` argument to a net socket op. `poll_once` (true iff `ms <= 0`) means
+/// D6c — the limit of a net socket op: a parsed `timeout_ms` argument, or what `set_timeout` set.
+/// `poll_once` (true iff `ms <= 0`) means
 /// "do NOT park: if the syscall would block, return `Err("timeout")` at once"; otherwise the op parks
 /// with `deadline` and the netpoller wakes it on readiness OR at the deadline (whichever first).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SockTimeout {
     pub(super) poll_once: bool,
     pub(super) deadline: std::time::Instant,
+}
+
+impl SockTimeout {
+    /// The limit of `ms` from now: `poll_once` is true iff `ms <= 0` (`0` polls once and never parks;
+    /// a negative saturates to it), and `deadline` is `now + ms`, saturated to a far-future deadline
+    /// for a pathological `ms` (centuries) rather than panicking the worker on `Instant` overflow
+    /// (mirrors `sleep_ms`).
+    pub(super) fn after(ms: i64) -> SockTimeout {
+        let now = std::time::Instant::now();
+        let deadline = now
+            .checked_add(std::time::Duration::from_millis(ms.max(0) as u64))
+            .unwrap_or_else(|| now + std::time::Duration::from_secs(86_400 * 365));
+        SockTimeout {
+            poll_once: ms <= 0,
+            deadline,
+        }
+    }
 }
 
 /// D5 owe #3 Path C (#3 socket half) — the outcome of one non-blocking socket-op attempt under the

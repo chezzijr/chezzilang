@@ -76,7 +76,7 @@ Modes:
 | `wait` with timer + send arms | P | D | yes |
 | `sleep_ms` | P | D | yes |
 | blocking native (`fs`, `request`, `process`) | P | D | yes |
-| stdin (`io.input`, …), a `Writer`/`Reader` on a FIFO, pipe or device | D | D | yes |
+| stdin (`io.input`, …), a `File` on a FIFO, pipe or device | D | D | yes |
 | socket `accept`/`read`/`write`/`recv_from` | P | D | yes |
 | `net.connect` handshake | P | I | yes |
 | `Shared` update guard | P | D | no |
@@ -116,11 +116,11 @@ kernel completes it and it starves no Chezzi party. Use `spawn`/`parallel` for s
 
 - **On top-level `main`, an untimed op has NO escape but a signal.** SIGINT ends the program, or a task that waits
   on `signal.notify([signal.INT])` closes the socket. The other escapes are the op's own
-  `timeout_ms`, the run's `--timeout`, and cancellation. Under `chezzi run` two of those three do not
+  limit (`sock.set_timeout(?ms)`, `accept(?ms)`), the run's `--timeout`, and cancellation. Under `chezzi run` two of those three do not
   exist: `--timeout` is a **`chezzi test` flag only** (`chezzi run --timeout=500 f.chz` →
   `chezzi run: unknown flag '--timeout=500'`), and `main` has no scope, so there is no cancel flag to
-  trip. `accept()`/`read()`/`write()` on `main` with no `timeout_ms` therefore blocks forever on an fd
-  that never becomes ready — Go-identical. Pass a `timeout_ms` when you need a bound.
+  trip. `accept()`/`read()`/`write()` on `main` with no limit therefore blocks forever on an fd
+  that never becomes ready — Go-identical. Set a limit when you need a bound.
 - **A socket-blocked `main` is awake, so no deadlock is reported** while its op is
   outstanding — for a never-ready fd, permanently. `main` in `accept()` plus a pool job blocked
   on a `Channel` nothing can send: Chezzi prints `listening` and hangs (rc=124). Go hangs identically —
@@ -136,7 +136,8 @@ for each open, write, flush, read and close that reaches the fd, so the task on 
 also at `--threads=1` (Go: a blocking syscall hands off its P). A handle on a regular file keeps the
 fast path: its syscalls answer at once. A `print` or `str` of such a handle while another task holds
 it in a blocked syscall waits the same way, so the task on the far end of the FIFO still runs at
-`--threads=1`.
+`--threads=1`. A `close()` of the handle ends a read or a write of another task that waits on it, with the
+error of a closed file (Go `os.File.Close`).
 
 ---
 
@@ -203,7 +204,7 @@ main()
 Every value crosses a task boundary, by handle. A **module namespace** is not a value: `spawn take(math)` is the same
 compile error as `take(math)` (`module 'math' is not a value`), as Go rejects `go take(math)`
 (`use of package math not in selector`). The concurrency handles (`Channel`, `Atomic[T]`,
-`AtomicInt`, `Shared[T]`, `RwShared[T]`) and the I/O handles (`Writer`, `Reader`, `Socket`,
+`AtomicInt`, `Shared[T]`, `RwShared[T]`) and the I/O handles (`File`, `Socket`,
 `Listener`) carry one core that lives outside every heap; every other value is an object of the
 run's one heap. `Executor` and `Task` are plain std structs over those handles, so they cross the
 same way: the handle is copied, its channels and boxes stay shared (TICKET-289).
