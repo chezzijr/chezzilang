@@ -866,24 +866,55 @@ pub(super) extern "C" fn host_get_index(
     }
     vm.gc_poll();
     vm.jit_gc_check();
-    match vm.get_index(false, span_of(line, col, file)) {
-        Ok(()) => match vm.stack.pop() {
-            Some(v) => {
-                write_out(out, v);
-                OK
-            }
-            None => {
-                vm.stack.push(obj);
-                vm.stack.push(key);
-                BAIL_BASE
-            }
-        },
-        Err(_) => {
-            vm.stack.truncate(at);
-            vm.stack.extend_from_slice(&[obj, key]);
-            BAIL_BASE
-        }
+    let run = vm.get_index(false, span_of(line, col, file));
+    finish_pair(vm, at, [obj, key], run, out)
+}
+
+/// End an op that popped the `pair` at `at` and pushed one value: move the value to `out`. After a
+/// fault, put the pair back, so the interpreter runs the op again and raises the fault.
+fn finish_pair(
+    vm: &mut Vm,
+    at: usize,
+    pair: [Value; 2],
+    run: Result<(), RuntimeError>,
+    out: u64,
+) -> u64 {
+    if run.is_ok()
+        && let Some(v) = vm.stack.pop()
+    {
+        write_out(out, v);
+        return OK;
     }
+    vm.stack.truncate(at);
+    vm.stack.extend_from_slice(&pair);
+    BAIL_BASE
+}
+
+/// `Contains`: the needle and the container are the top two `vm.stack` slots. A flat needle in a list,
+/// str, map or set runs the interpreter's own [`Vm::op_contains`]: no `hash`, `eq` or `contains` hook can
+/// run, and nothing allocates. Any other pair deopts before it starts.
+pub(super) extern "C" fn host_contains(
+    vm: *mut Vm,
+    line: u64,
+    col: u64,
+    file: u64,
+    out: u64,
+) -> u64 {
+    let vm = unsafe { &mut *vm };
+    if vm.stack.len() < 2 {
+        return BAIL_BASE;
+    }
+    let at = vm.stack.len() - 2;
+    let (needle, container) = (vm.stack[at], vm.stack[at + 1]);
+    let builtin = container.as_obj().is_some_and(|h| {
+        let obj = vm.heap.get(h);
+        matches!(obj, Obj::List(_) | Obj::Str(_) | Obj::Map(_) | Obj::Set(_))
+    });
+    if !builtin || !vm.is_flat_hash_key(needle) {
+        return BAIL_BASE;
+    }
+    let run = vm.op_contains(false, span_of(line, col, file));
+    finish_pair(vm, at, [needle, container], run, out)
 }
 
 /// `SetIndex`: the receiver, key and value are the top three `vm.stack` slots. The one

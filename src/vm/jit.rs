@@ -125,6 +125,7 @@ struct Helpers {
     list_clone: FuncId,
     arr_len: FuncId,
     get_index: FuncId,
+    contains: FuncId,
     const_str: FuncId,
     to_str: FuncId,
     build_str: FuncId,
@@ -423,6 +424,10 @@ impl Cranelift {
             host_get_index as *const () as *const u8,
         );
         builder.symbol(
+            "chezzi_jit_contains",
+            host_contains as *const () as *const u8,
+        );
+        builder.symbol(
             "chezzi_jit_const_str",
             host_const_str as *const () as *const u8,
         );
@@ -479,6 +484,7 @@ impl Cranelift {
             list_clone: declare_helper(&mut module, "chezzi_jit_list_clone", 4),
             arr_len: declare_helper(&mut module, "chezzi_jit_arr_len", 3),
             get_index: declare_helper(&mut module, "chezzi_jit_get_index", 5),
+            contains: declare_helper(&mut module, "chezzi_jit_contains", 5),
             const_str: declare_helper(&mut module, "chezzi_jit_const_str", 2),
             to_str: declare_helper(&mut module, "chezzi_jit_to_str", 4),
             build_str: declare_helper(&mut module, "chezzi_jit_build_str", 2),
@@ -1219,14 +1225,20 @@ impl Lower<'_, '_> {
                 self.bcx.switch_to_block(cont);
                 self.slot_base = self.derive_slot_base();
             }
-            Op::GetIndex => {
-                // A list/str/bytes/bytearray read or a flat-key map read. Every operand is
-                // materialised first: a map read may poll and probe, and a struct receiver or key
-                // deopts before any user hook runs (`host_get_index`). The helper runs the one
-                // `Vm::get_index` core and restores the entry stack on a fault, so the deopt only
-                // resumes the interpreter at this op with its identical error.
+            Op::GetIndex | Op::Contains => {
+                // Two operands in, one value out. `GetIndex`: a list/str/bytes/bytearray read or a
+                // flat-key map read, through the one `Vm::get_index` core (`host_get_index`).
+                // `Contains`: a flat needle in a list, str, map or set, through `Vm::op_contains`
+                // (`host_contains`). Every operand is materialised first, because a probe or a poll needs
+                // it rooted. A struct receiver or key deopts before any user hook runs, and a fault
+                // restores the entry stack, so the deopt only resumes the interpreter at this op.
                 self.sync();
-                let f = declare(self.module, self.bcx, self.helpers.get_index);
+                let helper = if matches!(op, Op::Contains) {
+                    self.helpers.contains
+                } else {
+                    self.helpers.get_index
+                };
+                let f = declare(self.module, self.bcx, helper);
                 let line = self.bcx.ins().iconst(types::I64, span.line as i64);
                 let col = self.bcx.ins().iconst(types::I64, span.col as i64);
                 let file = self.bcx.ins().iconst(types::I64, span.file as i64);
@@ -1713,7 +1725,6 @@ impl Lower<'_, '_> {
             | Op::Assert { .. }
             | Op::LoadBuiltin(_)
             | Op::Shl
-            | Op::Contains
             | Op::PushHandler(_)
             | Op::PopHandler
             | Op::CallStatic { .. }

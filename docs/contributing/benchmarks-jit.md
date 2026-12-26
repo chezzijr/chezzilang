@@ -69,6 +69,28 @@ calls in a loop; without the default, or with a read in place of the write, they
 The other benches run at most 1.3% more instructions than on the base. The list copy in `map`, `filter` and
 `fold` stays: 3M elements copy in under 37 ms.
 
+## Map and Set methods, and `in` (2026-12-26)
+
+Base `80555c13`, user instructions (`perf stat -e instructions:u`), one run each; the box was too loaded for times. A row
+is a loop of 5M steps over 8 or 9 `int` keys.
+
+| operation | base Minstr | now Minstr | change |
+|---|---:|---:|---:|
+| `m.get(k) ?? 0` | 16829 | 13723 | -18% |
+| `m.contains(k)` | 9000 | 5929 | -34% |
+| `k in m` | 5819 | 4344 | -25% |
+| `m.insert(k, v)` | 13665 | 9816 | -28% |
+| `m.remove(k)`, key missing after the first pass | 10079 | 6204 | -38% |
+| `s.insert(x)` | 8515 | 5430 | -36% |
+| `s.contains(x)` | 8587 | 5502 | -36% |
+| `x in s` | 5661 | 4187 | -26% |
+| bench `map_methods` | 11880 | 8799 | -26% |
+| bench `set` | 6962 | 4637 | -33% |
+
+`m[k]`, `m[k] = v` and `m[k] += 1` did not leave compiled code before and are unchanged. The other benches run more
+instructions by a small, steady amount: `list` +3.0%, `poly_method` +1.6%, `unique` +1.5%, `map_str` +1.2%. The cause is not
+known; no single function stands out in the profile.
+
 ## When a proto is compiled (2026-12-25)
 
 A compile costs millions of instructions, so a proto is compiled after 1000 entries plus loop back-edges

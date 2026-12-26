@@ -28,6 +28,8 @@ before its timing means anything.
 | `map`   | int-keyed map, 200k insert + 1M lookup | `199999000000` |
 | `map_str` | string-keyed map, 1M get-then-increment | `1000000` |
 | `map_remove` | fill a map with 200k ints, remove them oldest first, 5 rounds | `99999500000` |
+| `map_methods` | `insert`, `contains`, `in`, `get`, `remove` on a map of 1000 ints, 1000 rounds | `501500000` |
+| `set` | `insert`, `contains`, `in`, `remove` on a set of 1000 ints, 1000 rounds | `3000000` |
 | `for_range` | sieve below 2M with `for i in a..b` | `148933` |
 | `float` | float add and multiply, 3M steps | `true` |
 | `str_scan` | `for c in s`, 2.6M characters   | `240000` |

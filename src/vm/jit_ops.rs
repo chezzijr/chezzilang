@@ -182,6 +182,7 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::GtEq
         | Op::Eq
         | Op::NotEq
+        | Op::Contains
         | Op::BitAnd
         | Op::BitOr
         | Op::BitXor
@@ -224,7 +225,6 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::Assert { .. }
         | Op::LoadBuiltin(_)
         | Op::Shl
-        | Op::Contains
         | Op::PopHandler
         | Op::CallStatic { .. }
         | Op::CallStaticDyn { .. }
