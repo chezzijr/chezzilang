@@ -1,4 +1,5 @@
-//! `std.process` — run a shell command and capture its output (M8), and a live `Child` handle (S2).
+//! `std.process` — run a shell command and capture its output (M8). The parts of a live `Child` (S2),
+//! which is Chezzi code over the `Fd`s of `std._fd`, are here too: the spawn and the wait.
 //!
 //! `cmd(line)` runs `line` through `sh -c`, so a full command line works (pipes, redirects,
 //! arguments). The result mirrors how you read a command at a terminal: exit status 0 yields
@@ -45,11 +46,9 @@
 //! behaviour (it never inherits the parent's terminal). `env` is the WHOLE child environment, not a
 //! patch; [`ChildOpts`] owns how it, `extra_env` and the `os.setenv` changes combine.
 //! `timeout_ms` kills the child and returns `Err("timeout")` without waiting for a surviving
-//! grandchild to close the drained pipes. `_spawn` is engine-intercepted: it allocates an
-//! `Obj::Child` handle over an `Arc`'d core and returns it from `Vm::process_spawn`.
-//! The `Child` methods are dispatched by `vm/child.rs`; pipe reads ride the `HostFd` wait (a pipe
-//! can wait without end), exactly like `File` on a FIFO.
+//! grandchild to close the drained pipes.
 
+use super::socket_fd::StreamFd;
 use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
 use std::io::{Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -65,7 +64,7 @@ fn shell_command(line: &str) -> Command {
 
 /// The settings a child process starts with: its environment and its working directory.
 #[derive(Default)]
-pub struct ChildOpts {
+pub(super) struct ChildOpts {
     /// What `std.os.setenv`/`unsetenv` changed ([`super::EnvChanges`]).
     pub changes: Vec<(String, Option<String>)>,
     /// The whole environment. Empty: the inherited one with `changes` on top.
@@ -87,7 +86,7 @@ impl ChildOpts {
 
     /// Put the settings on `cmd`. This is the one owner of a child's environment. The error names a
     /// variable that no environment can hold: the OS would read `A=B` with value `v` as `A`, `B=v`.
-    pub fn apply(&self, cmd: &mut Command) -> Result<(), String> {
+    fn apply(&self, cmd: &mut Command) -> Result<(), String> {
         let set = |cmd: &mut Command, k: &str, v: &str| {
             if k.is_empty() || k.contains(['=', '\0']) {
                 return Err(format!("invalid environment variable name {k:?}"));
@@ -209,12 +208,12 @@ pub(super) fn proc_result_ret(out: std::process::Output) -> NativeRet {
 }
 
 /// The exit code a program sees: -1 when a signal ended the child.
-fn exit_code(status: ExitStatus) -> i64 {
+pub(super) fn exit_code(status: ExitStatus) -> i64 {
     status.code().unwrap_or(-1) as i64
 }
 
 /// The one `ProcResult` builder from captured streams and an exit status.
-pub fn proc_result_parts(stdout: Vec<u8>, stderr: Vec<u8>, status: ExitStatus) -> NativeRet {
+fn proc_result_parts(stdout: Vec<u8>, stderr: Vec<u8>, status: ExitStatus) -> NativeRet {
     let code = exit_code(status);
     NativeRet::Ok(Box::new(NativeRet::Struct {
         name: "ProcResult".into(),
@@ -226,7 +225,7 @@ pub fn proc_result_parts(stdout: Vec<u8>, stderr: Vec<u8>, status: ExitStatus) -
     }))
 }
 
-/// The timeout on `run`/`Child.wait`: `None` waits forever; `Some(ms)` gives the child `ms`
+/// The timeout on `run`/`wait_child`: `None` waits forever; `Some(ms)` gives the child `ms`
 /// milliseconds and kills it at the deadline (a non-positive budget expires at once).
 fn timeout_deadline(timeout_ms: Option<i64>) -> Option<Instant> {
     timeout_ms.map(|ms| Instant::now() + Duration::from_millis(ms.max(0) as u64))
@@ -235,7 +234,7 @@ fn timeout_deadline(timeout_ms: Option<i64>) -> Option<Instant> {
 /// Wait for a spawned child, with an optional deadline. `Ok(None)` means the deadline expired and
 /// the child was killed + reaped. The caller owns the pipes, so a blocked writer cannot deadlock
 /// this wait. The lock is free while this waits, so another task can `kill` or `signal` the child.
-pub fn wait_child(
+pub(super) fn wait_child(
     child: &Mutex<Child>,
     timeout_ms: Option<i64>,
 ) -> std::io::Result<Option<ExitStatus>> {
@@ -425,6 +424,30 @@ fn call(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     })
 }
 
+/// `std._fd.process_spawn(command, args, env, extra_env, cwd)`: the child, and our ends of its stdin,
+/// stdout and stderr.
+pub(super) fn spawn_piped(
+    h: &mut dyn Host,
+) -> Result<Result<(Child, [StreamFd; 3]), NativeRet>, HostError> {
+    let mut cmd = Command::new(h.arg_str(0)?);
+    cmd.args(h.arg_str_list(1)?)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Err(e) = child_opts(h, 2)?.apply(&mut cmd) {
+        return Ok(Err(not_started(e)));
+    }
+    let started = cmd.spawn().and_then(|mut child| {
+        let pipes = [
+            StreamFd::pipe(child.stdin.take().expect("a piped stdin"))?,
+            StreamFd::pipe(child.stdout.take().expect("a piped stdout"))?,
+            StreamFd::pipe(child.stderr.take().expect("a piped stderr"))?,
+        ];
+        Ok((child, pipes))
+    });
+    Ok(started.map_err(not_started))
+}
+
 /// The arguments `env`, `extra_env`, `cwd` of a seam, from index `at`, with the program's changes.
 fn child_opts(h: &mut dyn Host, at: usize) -> Result<ChildOpts, HostError> {
     Ok(ChildOpts {
@@ -440,16 +463,6 @@ fn nonempty(b: Vec<u8>) -> Option<Vec<u8>> {
     (!b.is_empty()).then_some(b)
 }
 
-/// S2 — placeholder for the engine-intercepted `_spawn`: `Vm::process_spawn` allocates the `Child`
-/// handle, so this body must never run.
-fn intercepted(_h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    Err(HostError {
-        message:
-            "std.process._spawn is handled by the engine and must not run as an off-heap native"
-                .into(),
-    })
-}
-
 /// Callable members. `(name, fn, kind)`.
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("cmd", cmd, Kind::Blocking),
@@ -458,11 +471,6 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("_call", call, Kind::Blocking),
     ("run_bytes", run_bytes, Kind::Blocking),
     ("run_args_bytes", run_args_bytes, Kind::Blocking),
-    (
-        "_spawn",
-        intercepted,
-        Kind::InterceptProcess(crate::native::ProcessOp::Spawn),
-    ),
 ];
 
 #[cfg(test)]

@@ -11,11 +11,6 @@ fn io_handle_text(open: bool) -> String {
     format!("Fd({})", if open { "open" } else { "closed" })
 }
 
-/// S2 — the opaque render of a `Child` handle: its pid, no pipe state (a lock-free read).
-fn child_text(pid: i64) -> String {
-    format!("Child(pid={pid})")
-}
-
 /// M1.8 — whether an I/O handle's `inner` slot is open, with no wait: `None` while another thread
 /// holds the lock. A read or a write holds it while it waits in the GC door.
 fn io_state<T>(inner: &std::sync::Mutex<Option<T>>) -> Option<bool> {
@@ -123,10 +118,7 @@ impl Vm {
                 | Obj::RwShared(_)
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
-                | Obj::Socket(_)
-                | Obj::Listener(_)
-                | Obj::Fd(_)
-                | Obj::Child(_)) => o.handle_kind().map_or("handle", HandleKind::name),
+                | Obj::Fd(_)) => o.handle_kind().map_or("handle", HandleKind::name),
                 Obj::Generator(_) => "generator",
                 // A cell is a transparent by-reference box (never a user-visible operand — reads
                 // `CellLoad` first); defensively report its inner value's type.
@@ -315,29 +307,8 @@ impl Vm {
                     core.v.load(std::sync::atomic::Ordering::SeqCst)
                 )),
                 // Work not yet finished: the jobs submitted and not yet ended.
-                // D6: render open/closed without exposing the fd; mirrors the core handles'
-                // structural
-                // `Display`.
-                Obj::Socket(core) => Ok(format!(
-                    "Socket({})",
-                    if core.stream.lock().unwrap().is_some() {
-                        "open"
-                    } else {
-                        "closed"
-                    }
-                )),
-                Obj::Listener(core) => Ok(format!(
-                    "Listener({})",
-                    if core.listener.lock().unwrap().is_some() {
-                        "open"
-                    } else {
-                        "closed"
-                    }
-                )),
-                // R2: render open/closed without exposing the fd (mirrors the socket handles).
+                // R2: render open/closed without exposing the fd.
                 Obj::Fd(core) => Ok(io_handle_text(io_state_now(&core.inner))),
-                // S2: an opaque live child handle.
-                Obj::Child(core) => Ok(child_text(core.pid)),
                 Obj::Generator(_) => Ok("<generator>".to_string()),
                 // A cell is a transparent by-reference box (never a user-visible operand — reads
                 // `CellLoad` first); defensively display its inner value.
@@ -942,10 +913,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("a render opens a container"),
         }
         Ok(true)
@@ -1119,19 +1087,15 @@ impl Vm {
                 let _ = write!(out, "<extern fn {}>", c.name());
             }
             // Channel / Executor / sockets have no protocol hook: the structural `Display`.
-            Obj::Channel(_)
-            | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
-            | Obj::Ptr(_) => out.push_str(&self.display_guarded(v, d)?),
+            Obj::Channel(_) | Obj::AtomicInt(_) | Obj::Ptr(_) => {
+                out.push_str(&self.display_guarded(v, d)?)
+            }
             // A read or write can hold the handle's lock while it waits detached (a FIFO read):
             // the walk on levels waits for it through the wait door ([`Vm::io_state_door`]).
             Obj::Fd(core) => match io_state(&core.inner) {
                 Some(o) => out.push_str(&io_handle_text(o)),
                 None => return Ok(Got::Busy),
             },
-            // S2: an opaque live child handle (no lock: the pid is immutable).
-            Obj::Child(core) => out.push_str(&child_text(core.pid)),
             // TICKET-246 / M3.3 — a box renders through its one renderer, with no wait.
             Obj::Shared(c) => out.push_str(&self.display_box_alone(BoxCore::Shared(c), d)?),
             Obj::RwShared(c) => out.push_str(&self.display_box_alone(BoxCore::RwShared(c), d)?),

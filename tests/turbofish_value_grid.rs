@@ -542,8 +542,8 @@ fn neighbour_cells(out: &mut Vec<Cell>) {
     ));
     out.push(main_only(
         "native_qual",
-        "import std.net\nf := net.Socket",
-        Expect::Rejects("'net.Socket' is a type, not a value"),
+        "import std._fd\nf := _fd.Fd",
+        Expect::Rejects("'_fd.Fd' is a type, not a value"),
     ));
     out.push(main_only(
         "type_member_miss",
@@ -815,44 +815,44 @@ fn alias_cells(out: &mut Vec<Cell>) {
 fn native_cells(out: &mut Vec<Cell>) {
     let not_value = || Expect::Rejects("a native method is not a value");
     out.push(main_only(
-        "native_listener",
-        "import std.net\ng := net.Listener.close\nprint(\"x\")",
+        "native_qualified",
+        "import std.concurrency\ng := concurrency.AtomicInt.load\nprint(\"x\")",
         not_value(),
     ));
+    // `str.split` has a defaulted param.
     out.push(main_only(
-        "native_net",
-        "import std.net\ng := net.Socket.close\nprint(\"x\")",
+        "native_default",
+        "g := str.split\nprint(\"x\")",
         not_value(),
     ));
+    // `Listener` is a plain std struct, so its method is a value.
     out.push(main_only(
-        "native_accept",
-        "import std.net\ng := net.Listener.accept\nprint(\"x\")",
-        not_value(),
+        "std_struct",
+        "import std.net\nshut := net.Listener.close\nl := net.listen(\"127.0.0.1:0\").unwrap()\nshut(l)\nprint(l)",
+        prints("Listener(closed)"),
     ));
-    // `Executor` is a plain std struct now (phase 4 Part B), not a native type, so its native
-    // method is no longer a subject here; `native_listener`/`native_net` keep the native-method case.
     out.push(main_only(
         "native_hof",
-        "import std.net\nfn ap(f: fn(net.Socket) -> !) -> int {\n    return 0\n}\nprint(ap(net.Socket.close))",
+        "import std.concurrency\nfn ap(f: fn(concurrency.AtomicInt) -> int) -> int {\n    return 0\n}\nprint(ap(concurrency.AtomicInt.load))",
         not_value(),
     ));
     out.push(main_only(
         "native_bare",
-        "import Socket from std.net\ng := Socket.close",
+        "import AtomicInt from std.concurrency\ng := AtomicInt.load",
         Expect::Rejects(
-            "'close' is a method of the native type 'Socket' -- a native method is not a value",
+            "'load' is a method of the native type 'AtomicInt' -- a native method is not a value",
         ),
     ));
     out.push(main_only(
         "native_alias",
-        "import std.net\ntype W = net.Socket\nf := W.close",
+        "import std.concurrency\ntype W = concurrency.AtomicInt\nf := W.load",
         Expect::Rejects(
-            "'close' is a method of the native type 'W' -- a native method is not a value",
+            "'load' is a method of the native type 'W' -- a native method is not a value",
         ),
     ));
     out.push(main_only(
         "native_call",
-        "import std.net\nprint(net.Socket.close())",
+        "import std.concurrency\nprint(concurrency.AtomicInt.load())",
         Expect::Rejects("call it on a value"),
     ));
 }

@@ -12,6 +12,8 @@
 # Streams are raw `bytes`; decode text explicitly with `.decode()` (strict) or `.decode_lossy()`
 # (display only).
 #
+# One task at a time should write to a child's stdin, because the parts of two writes at once may mix.
+#
 # Optional controls on `run`, `run_args` and `spawn_child` use sentinel defaults:
 #   * `stdin = b""` — no input; the child's stdin is closed and reads EOF. A non-empty buffer is
 #     written, then the pipe is closed.
@@ -26,16 +28,16 @@
 
 # Implementation notes (internal):
 #
-# FILE-BACKED, IMPORT-GATED native module (like std/regex.chz). Its native TYPES (`ProcResult`,
-# `Child`) + functions are in scope ONLY after `import std.process` (bare `ProcResult`/`Child`) or an
+# FILE-BACKED, IMPORT-GATED native module (like std/regex.chz). Its types + functions are in scope ONLY after `import std.process` (bare `ProcResult`/`Child`) or an
 # `import … from std.process`.
 # The resolver loads this real file (keeping the `native` marker), and the checker harvests
 # the `native struct` + `native fn` declarations below as the module's SIGNATURE source — retiring both
 # the hand-built `native_module_sig` process arm AND its `export_struct` ProcResult arm.
 #
-# Every declaration is BODY-LESS: the runtime layout + implementations stay native (name-keyed in
-# `src/native/process.rs`, dispatched via `native_members("std.process")`). The backends compile
-# NOTHING for a `native fn`/`native struct` — the front-end reads ONLY the signature.
+# `Child` is a plain struct over the `Fd`s of `std._fd`: the process and our ends of its pipes, whose
+# reads and writes park the task. A `native` declaration is BODY-LESS: its layout + implementation stay
+# native (name-keyed in `src/native/process.rs`, dispatched via `native_members("std.process")`). The
+# backends compile NOTHING for it — the front-end reads ONLY the signature.
 #
 # This decl is `ProcResult`'s one layout: the build reads its field names in order
 # (`NATIVE_STRUCT_LAYOUTS`) for the runtime; `native/process.rs` proc_result_ret names each
@@ -45,6 +47,9 @@
 # `.decode()` (strict, `str!`) or `.decode_lossy()` (display only). `cmd` is the text convenience and
 # decodes strictly; `run_bytes`/`run_args_bytes` stay as the "succeed or fail" stdout-only twins.
 
+import Stringable from std.string
+import std._fd
+import Fd from std._fd
 import std.io
 import std.path
 import Signal from std.signal._names
@@ -61,12 +66,17 @@ native struct ProcResult {
 
 # A child's stdout or stderr, from `Child.stdout()` or `Child.stderr()`.
 struct ChildReader(io.Reader) {
+    # the whole child: its other pipes close when nobody holds it
     _child: Child
     _err: bool
 
     # Up to `n` bytes: what is there, as soon as there is any (`b""` at the end; `!e` on an I/O error).
     fn read_bytes(self, n: int) -> bytes! {
-        return if self._err: self._child._read_stderr(n) else: self._child._read_stdout(n)
+        name, fd := if self._err: ("stderr", self._child._err) else: ("stdout", self._child._out)
+        match _fd.recv(fd, n, -1) {
+            ?data { return ?data }
+            !e { return !"{name}: {e.error()}" }
+        }
     }
 }
 
@@ -76,12 +86,17 @@ struct ChildWriter(io.Writer) {
 
     # Write all of `data`, returning its length (`!e` on a closed or broken pipe).
     fn write_bytes(self, data: bytes) -> int! {
-        return self._child._write_stdin(data)
+        fd := self._child._in
+        match _fd.send_all(fd, data, -1) {
+            ?n { return ?n }
+            !e { return !(if _fd.is_open(fd): "stdin: {e.error()}" else: "stdin: write on a closed pipe") }
+        }
     }
 
     # Close the pipe (idempotent); a child that reads to the end then sees it.
     fn close(self) -> ! {
-        return self._child._close_stdin()
+        _fd.close(self._child._in)
+        return ?()
     }
 }
 
@@ -89,9 +104,16 @@ struct ChildWriter(io.Writer) {
 # while the child runs: `for line in c.stdout().lines()`, or `c.stdout().copy_to(dst)`. A child that
 # writes more than a pipe buffer holds is only safe when the caller reads it. `wait_child` does NOT
 # read the streams, so a caller that never reads a chatty child should use `run`/`run_args` instead.
-native struct Child(Eq, Stringable) {
+struct Child(Stringable) {
+    _process: Fd
+    _in: Fd
+    _out: Fd
+    _err: Fd
+
     # the OS process id
-    native fn pid(self) -> int
+    fn pid(self) -> int {
+        return _fd.process_id(self._process)
+    }
     # the child's stdin
     fn stdin(self) -> ChildWriter {
         return ChildWriter(self)
@@ -104,27 +126,37 @@ native struct Child(Eq, Stringable) {
     fn stderr(self) -> ChildReader {
         return ChildReader(self, true)
     }
-    # the `write_bytes` of `stdin()`
-    native fn _write_stdin(self, data: bytes) -> int!
-    # the `close` of `stdin()`
-    native fn _close_stdin(self) -> !
-    # the `read_bytes` of `stdout()`
-    native fn _read_stdout(self, n: int) -> bytes!
-    # the `read_bytes` of `stderr()`
-    native fn _read_stderr(self, n: int) -> bytes!
     # reap the child; a positive `timeout_ms` kills it and returns `!e "timeout"`. Streams are not
     # read: use `stdout()`/`stderr()` (or the one-shot `run`) for the output. Named
     # `wait_child` because `wait` is a language keyword.
-    native fn wait_child(self, timeout_ms: int = 0) -> ProcResult!
+    fn wait_child(self, timeout_ms: int = 0) -> ProcResult! {
+        match _fd.process_wait(self._process, timeout_ms) {
+            ?code { return ?ProcResult(b"", b"", code) }
+            !e {
+                why := e.error()
+                return !(if why == "timeout": why else: "wait_child: {why}")
+            }
+        }
+    }
     # send `SIGKILL` (unix) / terminate the child (other targets); `!e` if the signal fails
-    native fn kill(self) -> !
+    fn kill(self) -> ! {
+        match _fd.process_signal(self._process, "KILL") {
+            ?_ { return ?() }
+            !e { return !"kill: {e.error()}" }
+        }
+    }
     # send `s` of `std.signal` to the child, such as `signal.TERM` to ask it to end. A child that has ended is no
     # error, as for `kill`. `!e` if the signal fails.
     fn signal(self, s: Signal) -> ! {
-        return self._signal("{s}")
+        match _fd.process_signal(self._process, "{s}") {
+            ?_ { return ?() }
+            !e { return !"signal: {e.error()}" }
+        }
     }
-    # `signal` by the name of the signal
-    native fn _signal(self, name: str) -> !
+    # `Child(pid=N)`
+    fn str(self) -> str {
+        return "Child(pid={self.pid()})"
+    }
 }
 
 # run `command` through the shell and return its stdout, or `!e` on a non-zero exit
@@ -159,7 +191,8 @@ fn call(command: str, args: List[str] = [], env: Map[str, str] = {},
 # because `spawn` is a language keyword.
 fn spawn_child(command: str, args: List[str] = [], env: Map[str, str] = {},
                cwd: PathLike = "", extra_env: Map[str, str] = {}) -> Child! {
-    return _spawn(command, args, env, extra_env, cwd.as_path())
+    child, stdin, stdout, stderr := _fd.process_spawn(command, args, env, extra_env, cwd.as_path())?
+    return ?Child(child, stdin, stdout, stderr)
 }
 
 # Internal: W6-4 — stdout-only byte capture on success. `ProcResult` carries both streams
@@ -189,6 +222,3 @@ native fn _run_args(command: str, args: List[str], stdin: bytes, env: Map[str, s
 # `call` over the byte seam: argv vector, no shell, inherited streams
 native fn _call(command: str, args: List[str], env: Map[str, str], extra_env: Map[str, str],
                 cwd: bytes) -> int!
-# `spawn_child` over the byte seam: argv vector, no shell, piped streams
-native fn _spawn(command: str, args: List[str], env: Map[str, str], extra_env: Map[str, str],
-                 cwd: bytes) -> Child!

@@ -37,6 +37,7 @@ pub mod regex;
 pub mod request;
 mod request_head;
 pub mod signal;
+pub mod socket_fd;
 pub mod std_embed;
 pub mod time;
 pub mod uuid;
@@ -343,11 +344,12 @@ pub enum NativeRet {
     Fd(std::sync::Arc<fd::FdCore>),
     /// Lowers to a tuple.
     Tuple(Vec<NativeRet>),
-    /// Only from a [`Kind::Fd`] native, for its first argument ([`fd::FdCore::poll`]): the fd has
-    /// nothing to read. The engine waits until it has (at most `limit_ms`, counted from the first
+    /// Only from a [`Kind::Fd`] native, for its first argument ([`fd::FdCore::poll`]): the fd is not
+    /// ready for `interest`. The engine waits until it is (at most `limit_ms`, counted from the first
     /// wait of the call, then the call is `!"timeout"`; `<= 0` does not wait) and calls the native
     /// again with the same arguments.
     Park {
+        interest: fd::Interest,
         limit_ms: Option<i64>,
     },
 }
@@ -674,14 +676,6 @@ pub enum Kind {
     /// device it waits as [`Kind::HostWait`] does; on a file on disk it runs on the worker, detached
     /// from the GC.
     Fd,
-    /// D6 — `std.net.connect`/`listen`, named by its [`NetOp`]. It allocates a `Socket`/`Listener`
-    /// handle over an `Arc`'d core, which a pure off-heap native cannot, so the engine runs it itself
-    /// (`Vm::net_connect_or_listen`), and the registered `net::intercepted` placeholder never executes.
-    InterceptNet(NetOp),
-    /// S2 — `std.process._spawn`, named by its [`ProcessOp`]. Same reason as [`Kind::InterceptNet`]
-    /// (allocates a `Child` handle over an `Arc`'d core); run by `Vm::process_spawn`, and the
-    /// registered `process::intercepted` placeholder never executes.
-    InterceptProcess(ProcessOp),
     /// TICKET-151 (W14-40) — an inline native that WAITS ON THE HOST for an unbounded time (`std.io`'s
     /// stdin readers). It touches host stdio, so it cannot be offloaded (the off-heap host's
     /// `read_line` is `unreachable!`); instead the engine demotes the worker around the call and
@@ -705,12 +699,7 @@ impl Kind {
     pub fn blocks(self) -> bool {
         match self {
             Kind::Blocking | Kind::TimedWait => true,
-            Kind::Inline
-            | Kind::HostWait
-            | Kind::Fd
-            | Kind::InterceptNet(_)
-            | Kind::InterceptProcess(_)
-            | Kind::InterceptFfi(_) => false,
+            Kind::Inline | Kind::HostWait | Kind::Fd | Kind::InterceptFfi(_) => false,
         }
     }
 
@@ -725,37 +714,9 @@ impl Kind {
     pub fn holds_host_thread(self) -> bool {
         match self {
             Kind::Blocking | Kind::HostWait | Kind::Fd => true,
-            Kind::Inline
-            | Kind::TimedWait
-            | Kind::InterceptNet(_)
-            | Kind::InterceptProcess(_)
-            | Kind::InterceptFfi(_) => false,
+            Kind::Inline | Kind::TimedWait | Kind::InterceptFfi(_) => false,
         }
     }
-}
-
-/// The `std.net` or `std._signal` call a [`Kind::InterceptNet`] member is: the engine's `Vm::net_connect_or_listen`
-/// matches it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NetOp {
-    /// `connect(addr)`: a connected `Socket`.
-    Connect,
-    /// `listen(addr, reuseaddr)`: a bound `Listener`.
-    Listen,
-    /// `_connect_unix(path)`: a connected Unix-domain `Socket`.
-    ConnectUnix,
-    /// `_listen_unix(path)`: a bound Unix-domain `Listener`.
-    ListenUnix,
-    /// `std._signal.open(names)`: a `Socket` that gets one byte per signal.
-    Signals,
-}
-
-/// The `std.process` call a [`Kind::InterceptProcess`] member is: the engine's `Vm::process_spawn`
-/// matches it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProcessOp {
-    /// `_spawn(command, args, env, cwd)`: a running `Child` with piped stdin/stdout/stderr.
-    Spawn,
 }
 
 /// The `std.ffi` call a [`Kind::InterceptFfi`] member is: the engine's `Vm::ffi_pin_native` owns
@@ -1224,7 +1185,6 @@ mod tests {
         assert!(Kind::TimedWait.blocks());
         assert!(!Kind::Inline.blocks());
         assert!(!Kind::Fd.blocks());
-        assert!(!Kind::InterceptNet(NetOp::Connect).blocks());
         // TICKET-151: a stdin read waits on the host but must NOT reach the offload gate.
         assert!(!Kind::HostWait.blocks());
         assert!(!Kind::InterceptFfi(FfiOp::Pin).blocks());
@@ -1239,7 +1199,6 @@ mod tests {
         assert!(Kind::Fd.holds_host_thread());
         assert!(!Kind::Inline.holds_host_thread());
         assert!(!Kind::TimedWait.holds_host_thread());
-        assert!(!Kind::InterceptNet(NetOp::Connect).holds_host_thread());
         assert!(!Kind::InterceptFfi(FfiOp::Unpin).holds_host_thread());
     }
 
@@ -1254,21 +1213,13 @@ mod tests {
     fn every_syscall_module_member_is_blocking() {
         for module in ["std.fs", "std.request", "std.process"] {
             for (name, kind) in kinds(module) {
-                // S2 — `_spawn` allocates a handle, so the engine runs it (`InterceptProcess`).
-                if module == "std.process" && name == "_spawn" {
-                    assert!(
-                        matches!(kind, Kind::InterceptProcess(_)),
-                        "_spawn must be intercepted"
-                    );
-                    continue;
-                }
                 assert_eq!(kind, Kind::Blocking, "{module}.{name} must be blocking");
             }
         }
     }
 
     /// `std.process` exposes `cmd` + the `_` byte seams behind the public wrappers (`_run`,
-    /// `_run_args`, `_call`, `_spawn`) + the W6-4 bytes twins (`run_bytes`/`run_args_bytes`).
+    /// `_run_args`, `_call`) + the W6-4 bytes twins (`run_bytes`/`run_args_bytes`).
     #[test]
     fn native_process_members_and_blocking() {
         let names: Vec<&str> = native_members("std.process")
@@ -1283,8 +1234,7 @@ mod tests {
                 "_run_args",
                 "_call",
                 "run_bytes",
-                "run_args_bytes",
-                "_spawn"
+                "run_args_bytes"
             ]
         );
     }
@@ -1347,11 +1297,6 @@ mod tests {
                     );
                     continue;
                 }
-                // `open` allocates a `Socket`, so the engine runs it.
-                if module == "std._signal" && name == "open" {
-                    assert_eq!(kind, Kind::InterceptNet(NetOp::Signals));
-                    continue;
-                }
                 assert_eq!(kind, Kind::Inline, "{module}.{name} must run inline");
             }
         }
@@ -1387,7 +1332,7 @@ mod tests {
 
     /// `std.io` splits two ways: the four file seams are dirty-pool [`Kind::Blocking`]; the rest touch
     /// host stdio and run inline. The syscalls of `std._fd` are [`Kind::Fd`]; a question about an fd
-    /// makes none. `std.net`'s handle-allocating members are [`Kind::InterceptNet`].
+    /// makes none. `std.net` has one native, a name lookup.
     #[test]
     fn io_and_net_members_carry_their_intercept_and_blocking_kinds() {
         assert_eq!(
@@ -1429,30 +1374,33 @@ mod tests {
                 ("udp_bind", Kind::Blocking),
                 ("recv_from", Kind::Fd),
                 ("send_to", Kind::Fd),
+                ("recv", Kind::Fd),
+                ("send", Kind::Fd),
+                ("accept", Kind::Fd),
+                ("connect", Kind::Fd),
+                ("connect_done", Kind::Fd),
+                ("connect_unix", Kind::Blocking),
+                ("listen", Kind::Blocking),
+                ("listen_unix", Kind::Blocking),
+                ("set_nodelay", Kind::Inline),
+                ("set_keepalive", Kind::Inline),
                 ("local_addr", Kind::Inline),
+                ("peer_addr", Kind::Inline),
                 ("resolve", Kind::Blocking),
+                ("process_spawn", Kind::Blocking),
+                ("process_id", Kind::Inline),
+                ("process_wait", Kind::Fd),
+                ("process_signal", Kind::Fd),
+                ("utf8_prefix", Kind::Inline),
             ]
         );
-        assert_eq!(
-            kinds("std.net"),
-            vec![
-                ("connect", Kind::InterceptNet(NetOp::Connect)),
-                ("listen", Kind::InterceptNet(NetOp::Listen)),
-                ("_connect_unix", Kind::InterceptNet(NetOp::ConnectUnix)),
-                ("_listen_unix", Kind::InterceptNet(NetOp::ListenUnix)),
-                ("resolve", Kind::Blocking),
-            ]
-        );
-        // The intercept kinds are exclusive to their modules: `invoke_native` hands an InterceptNet
-        // to `net_connect_or_listen`, which runs its op. An fd is the first argument of a Kind::Fd.
+        assert_eq!(kinds("std.net"), vec![("resolve", Kind::Blocking)]);
+        // The kinds that the engine runs itself are exclusive to their modules. An fd is the first
+        // argument of a Kind::Fd.
         for (module, _) in MODULES {
             for (name, kind) in kinds(module) {
                 match kind {
                     Kind::Fd => assert_eq!(*module, "std._fd", "{module}.{name}"),
-                    Kind::InterceptNet(NetOp::Signals) => {
-                        assert_eq!(*module, "std._signal", "{module}.{name}")
-                    }
-                    Kind::InterceptNet(_) => assert_eq!(*module, "std.net", "{module}.{name}"),
                     Kind::InterceptFfi(_) => assert_eq!(*module, "std.ffi", "{module}.{name}"),
                     _ => {}
                 }

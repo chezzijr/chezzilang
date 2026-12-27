@@ -2524,28 +2524,24 @@ fn waiter() {
     assert!(red.is_empty(), "{}", red.join("\n"));
 }
 
-/// P2 (net breadth) — `std.net.resolve` is a plain off-heap [`Kind::Blocking`] member (getaddrinfo
-/// runs on the dirty pool), and the handle allocators are `InterceptNet` (the engine builds the
-/// handle). Pinned here beside the blocking-table tests because a mis-kinded blocking native silently
-/// pins an M:N worker for the syscall (the D5 starvation class).
+/// P2 (net breadth) — a call that looks a name up is a plain off-heap [`Kind::Blocking`] member
+/// (getaddrinfo runs on the dirty pool). Pinned here beside the blocking-table tests because a
+/// mis-kinded blocking native silently pins an M:N worker for the syscall (the D5 starvation class).
 #[test]
-fn p2_net_resolve_is_blocking_and_handles_are_intercepted() {
-    use crate::native::{Kind, NetOp, native_members};
-    let site = |name: &str| {
-        native_members("std.net")
+fn p2_net_name_lookups_are_blocking() {
+    use crate::native::{Kind, native_members};
+    for (module, name) in [
+        ("std.net", "resolve"),
+        ("std._fd", "resolve"),
+        ("std._fd", "listen"),
+        ("std._fd", "udp_bind"),
+    ] {
+        let kind = native_members(module)
             .iter()
             .find(|(n, _, _)| *n == name)
-            .map(|(_, _, k)| *k)
-            .unwrap_or_else(|| panic!("std.net has no member {name}"))
-    };
-    assert_eq!(site("resolve"), Kind::Blocking);
-    assert_eq!(site("connect"), Kind::InterceptNet(NetOp::Connect));
-    assert_eq!(site("listen"), Kind::InterceptNet(NetOp::Listen));
-    assert_eq!(
-        site("_connect_unix"),
-        Kind::InterceptNet(NetOp::ConnectUnix)
-    );
-    assert_eq!(site("_listen_unix"), Kind::InterceptNet(NetOp::ListenUnix));
+            .map(|(_, _, k)| *k);
+        assert_eq!(kind, Some(Kind::Blocking), "{module}.{name}");
+    }
 }
 
 /// P2 — a `UdpSocket.recv_from` on an empty datagram socket PARKS the fiber on the netpoller

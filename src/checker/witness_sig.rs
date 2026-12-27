@@ -109,7 +109,7 @@ impl Checker {
     /// Map an opaque/native builtin TYPE name (one that lives ONLY in its owning std module's
     /// `sig.types` — reserved, so no user module can export it) to its builtin `Ty`, given already-
     /// resolved type args. This is the additive "make a Rust type reachable by qualified path"
-    /// lever: `concurrency.Shared[int]` -> `Ty::shared(int)`, `net.Socket` -> `Ty::Socket`,
+    /// lever: `concurrency.Shared[int]` -> `Ty::shared(int)`, `ffi.ptr` -> `Ty::Ptr`,
     /// `ffi.int32` -> `Ty::Int`, etc. Returns `None` for a `sig.types` name that is NOT a builtin
     /// TYPE in type position (`timer`, a function — the caller emits the "function, not a type"
     /// error). Arity is NOT validated here — the mutable `resolve_type` caller emits arity
@@ -125,13 +125,9 @@ impl Checker {
             | BuiltinType::RwShared
             | BuiltinType::Atomic
             | BuiltinType::Iterator => b.applied_ty(vec![one()]),
-            BuiltinType::AtomicInt
-            | BuiltinType::Socket
-            | BuiltinType::Listener
-            | BuiltinType::Fd
-            | BuiltinType::Child
-            | BuiltinType::Ptr
-            | BuiltinType::OwnedStr => b.plain_ty(),
+            BuiltinType::AtomicInt | BuiltinType::Fd | BuiltinType::Ptr | BuiltinType::OwnedStr => {
+                b.plain_ty()
+            }
             // Global builtins: no std module exports them by qualified path.
             BuiltinType::Int
             | BuiltinType::Float
@@ -149,7 +145,7 @@ impl Checker {
     }
 
     /// The type of `self` in the bodied methods of the `native struct` `name`: the builtin type the
-    /// decl names (`List[T]`, `str`, `Socket`), applied to its own type parameters, or the nominal
+    /// decl names (`List[T]`, `str`, `Fd`), applied to its own type parameters, or the nominal
     /// struct type for a decl that names no builtin (`FileInfo`).
     pub(super) fn native_struct_self_ty(&self, name: &str, type_params: &[TypeParam]) -> Ty {
         let args: Vec<Ty> = type_params
@@ -571,10 +567,7 @@ impl Checker {
             | Ty::Never
             | Ty::Param(_)
             | Ty::AtomicInt
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Module(_)

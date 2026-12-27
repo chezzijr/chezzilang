@@ -100,10 +100,7 @@ pub fn from_ty<F: Clone>(
         | other @ Ty::Atomic(_)
         | other @ Ty::AtomicInt
         | other @ Ty::RwShared(_)
-        | other @ Ty::Socket
-        | other @ Ty::Listener
         | other @ Ty::Fd
-        | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)
         | other @ Ty::Protocol(..)

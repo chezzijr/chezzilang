@@ -16,10 +16,12 @@
 //! op vetoes a false deadlock; a lone `accept`-parked server with no client correctly never
 //! self-terminates, Go-identical).
 //!
-//! **fd lifecycle.** `polling::Poller::add` requires the fd be `delete`d before it is dropped. Every
-//! exit path here deletes first: the fire path deletes before injecting (the fd is still open — the
-//! fiber hasn't resumed to `close` it yet); [`deregister`] (called by a socket `close` that races a
-//! pending park) deletes then re-injects the stranded fiber so it resumes, finds the socket closed,
+//! **fd lifecycle.** Any number of fibers may wait on one fd, for reads and for writes, as in Go. The
+//! fd has one oneshot registration, armed for every direction that a waiter wants. Each exit path
+//! goes through [`take_waiters`], which arms the fd again for the waiters that stay, or `delete`s it
+//! when none does: `polling::Poller::add` requires the `delete` before the fd is dropped, and the fd
+//! is open until then (the fibers are not injected yet). [`deregister`] (called by a socket `close`
+//! that races a pending park) re-injects every stranded fiber so it resumes, finds the socket closed,
 //! and faults cleanly — never lost, never an `inflight` leak.
 //!
 //! **Cancel/fault draining (D6b).** A poller-parked fiber lives in this service's registry, *not* in
@@ -35,6 +37,7 @@
 //! strand them, and that is now drained.)
 
 use super::{Fiber, MnSched, ScopeCancel};
+use crate::native::fd::Interest;
 use polling::{Event, Events, Poller};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -43,29 +46,83 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The direction of readiness a socket op is waiting on.
-#[derive(Clone, Copy, Debug)]
-pub enum Interest {
-    Read,
-    Write,
-}
-
 /// One parked socket op: the fiber (moved in, injected back on readiness), which nursery scheduler to
-/// inject it into, and the raw fd (to `delete` it from the pollset before the fiber can close it).
+/// inject it into, and what it waits for.
 struct Parked {
     fiber: Fiber,
     sched: Arc<MnSched>,
-    fd: RawFd,
-    /// The owning socket's `in_flight` flag (see [`super::core::SocketCore::in_flight`]) — cleared
-    /// here when the fiber is injected back or de-registered, so the resumed op can re-park.
-    in_flight: Arc<AtomicBool>,
+    interest: Interest,
     /// D6c — the op's optional read/accept/write timeout deadline. `Some(d)` iff the socket op was
-    /// given a `timeout_ms`: if this fd has not fired by `d`, [`fire_due_socket_timeouts`] removes
-    /// the entry, disarms the fd, and re-injects the fiber with its `poll_timed_out` marker set so the
+    /// given a `timeout_ms`: if no event woke it by `d`, [`fire_due_socket_timeouts`] removes
+    /// it from its entry and re-injects the fiber with its `poll_timed_out` marker set so the
     /// rewound op returns `Err("timeout")`. `None` = park forever (the existing read/accept/connect
-    /// behavior). Readiness wins ties: a fired fd is removed by the events loop before the timeout
+    /// behavior). Readiness wins ties: the events loop removes the waiter it wakes before the timeout
     /// sweep, both under the same registry lock.
     deadline: Option<Instant>,
+}
+
+/// An fd with parked ops, and the ops in park order. Never empty in the registry.
+struct Entry {
+    fd: RawFd,
+    waiters: Vec<Parked>,
+}
+
+/// The parked ops by poll key.
+type Registry = HashMap<usize, Entry>;
+
+impl Entry {
+    /// The oneshot event that covers every waiter.
+    fn event(&self, key: usize) -> Event {
+        let wants = |interest| self.waiters.iter().any(|p| p.interest == interest);
+        Event::new(key, wants(Interest::Read), wants(Interest::Write))
+    }
+
+    /// The fd, which is open while the entry is in the registry: each waiter roots its owner, and a
+    /// `close` calls [`deregister`] before it drops the fd.
+    fn borrow_fd(&self) -> BorrowedFd<'_> {
+        // SAFETY: open, as above.
+        unsafe { BorrowedFd::borrow_raw(self.fd) }
+    }
+}
+
+/// Remove the waiters of `key` that `pick` selects, in park order, for the caller to inject with the
+/// registry lock released. The fd is armed for those that stay: an fd that is still ready fires at
+/// once, so a wake that a cancelled fiber did not use reaches the next one.
+fn take_waiters(
+    poller: &Poller,
+    reg: &mut Registry,
+    key: usize,
+    mut pick: impl FnMut(&Parked) -> bool,
+) -> Vec<Parked> {
+    let Some(entry) = reg.get_mut(&key) else {
+        return Vec::new();
+    };
+    let taken = entry.waiters.extract_if(.., |p| pick(p)).collect();
+    if entry.waiters.is_empty() {
+        let _ = poller.delete(entry.borrow_fd());
+        reg.remove(&key);
+    } else {
+        poller
+            .modify(entry.borrow_fd(), entry.event(key))
+            .expect("netpoller modify");
+    }
+    taken
+}
+
+/// [`take_waiters`] over the whole registry. An fd with no selected waiter stays as it is.
+fn sweep_waiters(
+    poller: &Poller,
+    reg: &mut Registry,
+    pick: impl Fn(&Parked) -> bool,
+) -> Vec<Parked> {
+    let keys: Vec<usize> = reg
+        .iter()
+        .filter(|(_, e)| e.waiters.iter().any(&pick))
+        .map(|(k, _)| *k)
+        .collect();
+    keys.into_iter()
+        .flat_map(|k| take_waiters(poller, reg, k, &pick))
+        .collect()
 }
 
 /// A scheduled timer job (D6b — folded in from the former dedicated timer thread). Owns the parked
@@ -188,7 +245,7 @@ impl Timers {
 /// and timer heap, not inside them.
 struct Inner {
     poller: Poller,
-    registry: Mutex<HashMap<usize, Parked>>,
+    registry: Mutex<Registry>,
     /// D6b — the `sleep_ms` deadlines, folded onto this one thread: the poll loop waits with a
     /// deadline-bounded timeout and fires due jobs on wake, so sleeps + socket readiness share a
     /// single OS thread (no separate timer thread). A `submit_timer` `notify()`s the poll thread to
@@ -210,7 +267,7 @@ static SERVICE: OnceLock<NetPoller> = OnceLock::new();
 /// in by `poll_park_offload` (NOT the sched's legacy global/outermost `MnSched::cancel`, which a
 /// cancelled INNER scope does not set) — is already tripped on the scope's own flag or any
 /// ancestor's (DEC-118, TICKET-200: a sibling faulted, or an `Executor`'s `cancel` fired, while
-/// this fiber was on its way to park), OR iff `closed` (W15-1: the owning `SocketCore`/`ListenerCore` was `close()`d while
+/// this fiber was on its way to park), OR iff `closed` (W15-1: the owning `FdCore` was `close()`d while
 /// this op was on its way to park) is already set. The caller must re-inject it so it resumes and
 /// unwinds or re-faults on the closed handle, rather than parking on a poller that [`drain_where`] may
 /// have already swept or arming an fd `close` is about to drop. `None` on a normal park. The cancel +
@@ -225,25 +282,24 @@ pub fn register(
     fiber: Fiber,
     sched: Arc<MnSched>,
     cancel: ScopeCancel,
-    in_flight: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
     deadline: Option<Instant>,
 ) -> Option<Fiber> {
-    SERVICE.get_or_init(NetPoller::new).register(
-        key, fd, interest, fiber, sched, cancel, in_flight, closed, deadline,
-    )
+    SERVICE
+        .get_or_init(NetPoller::new)
+        .register(key, fd, interest, fiber, sched, cancel, closed, deadline)
 }
 
-/// De-register a pending park on `key` (a socket `close` racing the park). If a fiber was still
-/// parked, delete its fd interest and re-inject it (the re-run hits the now-closed socket → clean
+/// De-register the pending parks on `key` (a socket `close` racing them). If fibers were still
+/// parked, delete the fd interest and re-inject them (the re-run hits the now-closed socket → clean
 /// fault) — returns `true`. `false` if nothing was registered (the common `close`-after-use case,
-/// where the owning fiber is running, not parked).
+/// where no fiber is parked).
 pub fn deregister(key: usize) -> bool {
     SERVICE.get_or_init(NetPoller::new).deregister(key)
 }
 
 /// D6b — the netpoller half of the cancel drain: re-inject every fiber of `sched` parked on a socket
-/// that `wakes` selects (for a scope family, [`Fiber::woken_by`]), disarming each fd. A
+/// that `wakes` selects (for a scope family, [`Fiber::woken_by`]). A
 /// re-injected fiber resumes, hits the cancel check at [`super::Vm::run_until`]'s loop-top (BEFORE
 /// its rewound socket op re-runs), and unwinds as `cancelled` — so the fault propagates and the
 /// nursery joins instead of hanging on a poller-parked peer. A no-op if the family has nothing
@@ -307,7 +363,7 @@ impl NetPoller {
         NetPoller { inner }
     }
 
-    #[allow(clippy::too_many_arguments)] // the park identity (key/fd/interest/fiber/sched/cancel/in_flight) + W15-1 closed + D6c deadline
+    #[allow(clippy::too_many_arguments)] // the park identity (key/fd/interest/fiber/sched/cancel) + W15-1 closed + D6c deadline
     fn register(
         &self,
         key: usize,
@@ -316,7 +372,6 @@ impl NetPoller {
         fiber: Fiber,
         sched: Arc<MnSched>,
         cancel: ScopeCancel,
-        in_flight: Arc<AtomicBool>,
         closed: Arc<AtomicBool>,
         deadline: Option<Instant>,
     ) -> Option<Fiber> {
@@ -338,34 +393,32 @@ impl NetPoller {
         if fiber.cancel_wakes(cancel.tripped()) || closed.load(Ordering::Acquire) {
             return Some(fiber);
         }
-        // The key is never a duplicate: a second op on the same socket is rejected by the `in_flight`
-        // guard in `park_on_fd` before it reaches here, so neither the `insert` nor the `add` collide.
-        let prev = reg.insert(
-            key,
-            Parked {
-                fiber,
-                sched,
-                fd,
-                in_flight,
-                deadline,
-            },
-        );
-        debug_assert!(
-            prev.is_none(),
-            "netpoller registry key reused — the in_flight guard was bypassed"
-        );
-        let ev = match interest {
-            Interest::Read => Event::readable(key),
-            Interest::Write => Event::writable(key),
-        };
-        // SAFETY: `fd` is owned by the live `SocketCore`/connecting stream rooted on the parked fiber
-        // (its operand stack, or `pending_connect`). `close()` (W15-1) stores `closed` and
-        // `deregister`s BEFORE it drops the stream, and the `closed` check above (under this same
-        // lock) refuses any park that arrives after `closed` is set — so a `close` racing this
-        // `register` either loses (this park runs, then `close`'s `deregister` deletes it before the
-        // drop) or wins (this park is refused before it ever arms the fd). Either way `add` never
-        // arms a closed or reused fd, satisfying `add`'s delete-before-drop contract.
-        unsafe { self.inner.poller.add(fd, ev) }.expect("netpoller add");
+        let entry = reg.entry(key).or_insert_with(|| Entry {
+            fd,
+            waiters: Vec::new(),
+        });
+        entry.waiters.push(Parked {
+            fiber,
+            sched,
+            interest,
+            deadline,
+        });
+        let ev = entry.event(key);
+        // SAFETY: `fd` is owned by the live `FdCore` rooted on the parked fiber's operand stack.
+        // `close()` (W15-1) stores `closed` and `deregister`s BEFORE it drops the stream, and the
+        // `closed` check above (under this same lock) refuses any park that arrives after `closed`
+        // is set — so a `close` racing this `register` either loses (this park runs, then `close`'s
+        // `deregister` deletes it before the drop) or wins (this park is refused before it ever
+        // arms the fd). Either way `add` never arms a closed or reused fd, satisfying `add`'s
+        // delete-before-drop contract.
+        if entry.waiters.len() == 1 {
+            unsafe { self.inner.poller.add(fd, ev) }.expect("netpoller add");
+        } else {
+            self.inner
+                .poller
+                .modify(entry.borrow_fd(), ev)
+                .expect("netpoller modify");
+        }
         // D6c — if this park carries a timeout deadline, wake the poll thread so its in-flight `wait()`
         // re-bounds its timeout (this deadline may be sooner than the one it is sleeping until), exactly
         // like `submit_timer`. `notify` reaches the current or following `wait`, so no lost-wakeup
@@ -381,29 +434,12 @@ impl NetPoller {
     fn deregister(&self, key: usize) -> bool {
         // Remove + disarm the fd UNDER the registry lock (serialized with `register`'s arm), then
         // re-inject with the lock released (`complete_offload` takes the sched lock).
-        let woken = {
-            let mut reg = self.lock_registry();
-            reg.remove(&key).inspect(|p| {
-                // SAFETY: still in the registry ⇒ never injected ⇒ fd still open (rooted on `fiber`).
-                let _ = self
-                    .inner
-                    .poller
-                    .delete(unsafe { BorrowedFd::borrow_raw(p.fd) });
-            })
-        };
-        if let Some(Parked {
-            fiber,
-            sched,
-            in_flight,
-            ..
-        }) = woken
-        {
-            in_flight.store(false, Ordering::Release); // the op is no longer parked
+        let woken = take_waiters(&self.inner.poller, &mut self.lock_registry(), key, |_| true);
+        let found = !woken.is_empty();
+        for Parked { fiber, sched, .. } in woken {
             sched.complete_offload(fiber); // inflight→runnable; the re-run faults on the closed socket
-            true
-        } else {
-            false
         }
+        found
     }
 
     /// TICKET-200 — the match of [`Self::drain_where`]: parked on `sched` (same scheduler instance)
@@ -413,40 +449,17 @@ impl NetPoller {
     }
 
     fn drain_where(&self, sched: &MnSched, wakes: &dyn Fn(&Fiber) -> bool) {
-        // Collect-and-remove the matching entries UNDER the registry lock, then release it before
+        // Collect-and-remove the matching waiters UNDER the registry lock, then release it before
         // touching the scheduler: `complete_offload` takes the sched lock, so doing it here (registry
         // lock held) would nest registry→sched, whereas the fire path nests sched alone — keep the
         // registry lock leaf-level to rule out any lock-order inversion. Selection is by pointer
         // identity (same scheduler instance), not the deadlock-error/cancel token — plus the fiber's
         // family, because §2c1 makes NESTED nurseries share one sched and sched-identity alone stopped
         // being scope-selective. Sibling nurseries are never disturbed.
-        let drained: Vec<Parked> = {
-            let mut reg = self.lock_registry();
-            let keys: Vec<usize> = reg
-                .iter()
-                .filter(|(_, p)| Self::wakes(p, sched, wakes))
-                .map(|(k, _)| *k)
-                .collect();
-            keys.into_iter()
-                .filter_map(|k| reg.remove(&k))
-                .inspect(|p| {
-                    // Disarm UNDER the lock (serialized with `register`'s arm). SAFETY: still in the
-                    // registry ⇒ never injected ⇒ fd still open (rooted on `fiber`).
-                    let _ = self
-                        .inner
-                        .poller
-                        .delete(unsafe { BorrowedFd::borrow_raw(p.fd) });
-                })
-                .collect()
-        };
-        for Parked {
-            fiber,
-            sched,
-            in_flight,
-            ..
-        } in drained
-        {
-            in_flight.store(false, Ordering::Release); // the op is no longer parked
+        let drained = sweep_waiters(&self.inner.poller, &mut self.lock_registry(), |p| {
+            Self::wakes(p, sched, wakes)
+        });
+        for Parked { fiber, sched, .. } in drained {
             sched.complete_offload(fiber); // inflight→runnable; the re-run unwinds on the cancel flag
         }
     }
@@ -459,7 +472,7 @@ impl NetPoller {
         let _ = self.inner.poller.notify();
     }
 
-    fn lock_registry(&self) -> std::sync::MutexGuard<'_, HashMap<usize, Parked>> {
+    fn lock_registry(&self) -> std::sync::MutexGuard<'_, Registry> {
         self.inner
             .registry
             .lock()
@@ -490,75 +503,60 @@ fn poll_loop(inner: &Inner) {
         // Fire due timers first (a timeout-only wake has empty `events`); each re-enqueues its fiber
         // via `complete_offload`, exactly like a fd inject below.
         fire_due_timers(inner);
-        for ev in events.iter() {
-            // Remove + disarm the fd UNDER the registry lock (serialized with `register`'s arm), then
-            // inject with the lock released. Oneshot fired: delete before injecting (delete-before-drop;
-            // the fd is still open — the fiber resumes only after this, and only it can close it).
-            let woken = {
-                let mut reg = inner.registry.lock().unwrap_or_else(|e| e.into_inner());
-                reg.remove(&ev.key).inspect(|p| {
-                    // SAFETY: fd open until the injected fiber resumes (see `register`).
-                    let _ = inner.poller.delete(unsafe { BorrowedFd::borrow_raw(p.fd) });
-                })
-            };
-            if let Some(Parked {
-                fiber,
-                sched,
-                in_flight,
-                ..
-            }) = woken
-            {
-                in_flight.store(false, Ordering::Release); // op no longer parked → the resumed op may re-park
-                // Inject EXACTLY like a blocking-pool / timer completion: inflight→runnable + wakep.
-                // No `resume_native` stash — the socket op re-runs (its `ip` was rewound on park).
-                sched.complete_offload(fiber);
-            }
-        }
-        // D6c — AFTER the ready-fd injects: any socket whose `timeout_ms` deadline elapsed without its
-        // fd firing. Readiness wins ties — a fired fd was already removed above (same registry lock), so
-        // a fiber injected on data is never double-injected here.
+        wake_ready(inner, &events);
+        // D6c — AFTER the ready-fd injects: any socket whose `timeout_ms` deadline elapsed without an
+        // event for it. Readiness wins ties — a woken waiter was already removed above (same registry
+        // lock), so a fiber injected on data is never double-injected here.
         fire_due_socket_timeouts(inner);
     }
 }
 
-/// D6c — re-inject every socket-parked fiber whose `timeout_ms` deadline has passed AND whose fd has
-/// NOT fired (still in the registry), with its `poll_timed_out` marker set so the rewound op returns
+/// D6c — re-inject every socket-parked fiber whose `timeout_ms` deadline has passed AND which no
+/// event woke (still in the registry), with its `poll_timed_out` marker set so the rewound op returns
 /// `Err("timeout")` instead of retrying the syscall. Collect-and-remove UNDER the registry lock (the
-/// same lock the events loop removes a fired fd under, so readiness/timeout races resolve to whichever
-/// removed the entry first — readiness wins because the events loop runs before this), disarm each fd
-/// (delete-before-drop; the fd is still open — its fiber hasn't resumed to close it), THEN re-inject
+/// same lock the events loop removes a woken waiter under, so readiness/timeout races resolve to
+/// whichever removed it first — readiness wins because the events loop runs before this), THEN re-inject
 /// with the lock released (`complete_offload` takes the sched lock — keep the registry lock leaf-level,
 /// matching `drain_where`). The marker is set on the detached fiber's `ctx` (swapped into the live `Vm`
 /// on its next schedule-in) — the poll thread never runs VM bytecode, only mutates this flag.
 fn fire_due_socket_timeouts(inner: &Inner) {
     let now = Instant::now();
-    let timed_out: Vec<Parked> = {
+    let timed_out = {
         let mut reg = inner.registry.lock().unwrap_or_else(|e| e.into_inner());
-        let keys: Vec<usize> = reg
-            .iter()
-            .filter(|(_, p)| p.deadline.is_some_and(|d| d <= now))
-            .map(|(k, _)| *k)
-            .collect();
-        keys.into_iter()
-            .filter_map(|k| reg.remove(&k))
-            .inspect(|p| {
-                // SAFETY: still in the registry ⇒ never injected ⇒ fd still open (rooted on `fiber`).
-                let _ = inner.poller.delete(unsafe { BorrowedFd::borrow_raw(p.fd) });
-            })
-            .collect()
+        sweep_waiters(&inner.poller, &mut reg, |p| {
+            p.deadline.is_some_and(|d| d <= now)
+        })
     };
-    for Parked {
-        fiber,
-        sched,
-        in_flight,
-        ..
-    } in timed_out
-    {
-        in_flight.store(false, Ordering::Release); // the op is no longer parked
+    for Parked { fiber, sched, .. } in timed_out {
         // The rewound op resumes, sees this, returns Err("timeout"). A store through `&`: this
         // thread is not attached to the GC, so it never takes `&mut` of a registered context.
         fiber.ctx.poll_timed_out.store(true, Ordering::Relaxed);
         sched.complete_offload(fiber); // inflight→runnable
+    }
+}
+
+/// Inject the fibers that `events` wakes back onto their schedulers.
+fn wake_ready(inner: &Inner, events: &Events) {
+    for ev in events.iter() {
+        // One waiter per ready direction, as one datagram or connection serves one op. A hang-up
+        // or an error has no direction and every op sees it, so it wakes all.
+        let all = ev.is_interrupt() || ev.is_err() == Some(true);
+        let (mut read, mut write) = (ev.readable, ev.writable);
+        let woken = {
+            let mut reg = inner.registry.lock().unwrap_or_else(|e| e.into_inner());
+            take_waiters(&inner.poller, &mut reg, ev.key, |p| {
+                let ready = match p.interest {
+                    Interest::Read => &mut read,
+                    Interest::Write => &mut write,
+                };
+                all || std::mem::take(ready)
+            })
+        };
+        for Parked { fiber, sched, .. } in woken {
+            // Inject EXACTLY like a blocking-pool / timer completion: inflight→runnable + wakep.
+            // No `resume_native` stash — the socket op re-runs (its `ip` was rewound on park).
+            sched.complete_offload(fiber);
+        }
     }
 }
 
@@ -576,7 +574,10 @@ fn next_timeout(inner: &Inner) -> Option<Duration> {
     };
     let sock_dl = {
         let reg = inner.registry.lock().unwrap_or_else(|e| e.into_inner());
-        reg.values().filter_map(|p| p.deadline).min()
+        reg.values()
+            .flat_map(|e| &e.waiters)
+            .filter_map(|p| p.deadline)
+            .min()
     };
     // Earliest of the two pending deadlines (either may be `None`).
     let nearest = match (timer_dl, sock_dl) {
@@ -612,7 +613,6 @@ fn fire_due_timers(inner: &Inner) {
 mod tests {
     use super::*;
     use crate::ast::Span;
-    use crate::vm::core::{new_closed, new_in_flight};
     use std::io::Write;
     use std::net::{TcpListener, TcpStream};
     use std::os::fd::AsRawFd;
@@ -699,8 +699,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched),
                 no_cancel(),
-                new_in_flight(),
-                new_closed(),
+                Arc::default(),
                 None
             )
             .is_none(),
@@ -755,8 +754,7 @@ mod tests {
                 key: usize::MAX - 7,
                 fd: server.as_raw_fd(),
                 interest: Interest::Read,
-                in_flight: new_in_flight(),
-                closed: new_closed(),
+                closed: Arc::default(),
                 deadline: None,
             },
         );
@@ -790,8 +788,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched),
                 no_cancel(),
-                new_in_flight(),
-                new_closed(),
+                Arc::default(),
                 Some(deadline)
             )
             .is_none(),
@@ -844,8 +841,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched),
                 no_cancel(),
-                new_in_flight(),
-                new_closed(),
+                Arc::default(),
                 Some(deadline)
             )
             .is_none(),
@@ -884,8 +880,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched),
                 no_cancel(),
-                new_in_flight(),
-                new_closed(),
+                Arc::default(),
                 Some(deadline)
             )
             .is_none(),
@@ -928,8 +923,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched),
                 no_cancel(),
-                new_in_flight(),
-                new_closed(),
+                Arc::default(),
                 Some(deadline)
             )
             .is_none(),
@@ -964,43 +958,181 @@ mod tests {
         drop(server);
     }
 
-    /// The `in_flight` guard's correctness hinges on the poller CLEARING it on inject: only then can
-    /// the resumed op re-park (a still-set flag would make the owner fault itself), while a *concurrent*
-    /// fiber sharing the socket sees it set and faults. Set the flag (as `park_on_fd` would), park,
-    /// fire, and assert the flag is cleared exactly when the fiber is injected.
-    #[test]
-    fn inject_clears_in_flight() {
-        let (mut client, server) = loopback_pair();
-        let sched = mk_sched();
-        let in_flight = new_in_flight();
-        in_flight.store(true, Ordering::Release); // simulate park_on_fd's swap(true)
+    /// Park a fiber of `sched` on `fd`, with `task_index` to tell the waiters apart.
+    fn park(
+        net: &NetPoller,
+        sched: &Arc<MnSched>,
+        (key, fd): (usize, RawFd),
+        interest: Interest,
+        task_index: usize,
+        deadline: Option<Instant>,
+    ) {
         sched.inflight.fetch_add(1, Ordering::Relaxed);
-        assert!(
-            register(
-                usize::MAX - 4,
-                server.as_raw_fd(),
-                Interest::Read,
-                mk_fiber(),
-                Arc::clone(&sched),
-                no_cancel(),
-                Arc::clone(&in_flight),
-                new_closed(),
-                None
-            )
-            .is_none(),
-            "a non-cancel park registers (returns None)"
+        let mut fiber = mk_fiber();
+        fiber.task_index = task_index;
+        let refused = net.register(
+            key,
+            fd,
+            interest,
+            fiber,
+            Arc::clone(sched),
+            no_cancel(),
+            Arc::default(),
+            deadline,
         );
-        assert!(
-            in_flight.load(Ordering::Acquire),
-            "flag stays set while the op is parked"
-        );
+        assert!(refused.is_none(), "a non-cancel park registers");
+    }
 
+    fn service() -> &'static NetPoller {
+        SERVICE.get_or_init(NetPoller::new)
+    }
+
+    /// A poller with no poll thread: [`step`] gives it one event batch at a time.
+    fn by_hand() -> NetPoller {
+        NetPoller {
+            inner: Arc::new(Inner {
+                poller: Poller::new().unwrap(),
+                registry: Mutex::default(),
+                timers: Mutex::default(),
+            }),
+        }
+    }
+
+    fn step(net: &NetPoller) {
+        let mut events = Events::new();
+        net.inner
+            .poller
+            .wait(&mut events, Some(Duration::from_secs(5)))
+            .unwrap();
+        wake_ready(&net.inner, &events);
+    }
+
+    /// The `task_index` of each injected fiber, in order.
+    fn injected(sched: &MnSched) -> Vec<usize> {
+        sched.lock().global.iter().map(|f| f.task_index).collect()
+    }
+
+    /// Two reads on one fd: one event wakes the first only, and the re-arm fires for the second.
+    #[test]
+    fn an_event_wakes_one_reader_and_the_rearm_the_next() {
+        let (mut client, server) = loopback_pair();
+        let (net, sched) = (by_hand(), mk_sched());
+        for i in [1, 2] {
+            park(
+                &net,
+                &sched,
+                (7, server.as_raw_fd()),
+                Interest::Read,
+                i,
+                None,
+            );
+        }
         client.write_all(b"x").unwrap();
-        wait_until(|| sched.lock().global.len() == 1, "inject");
-        assert!(
-            !in_flight.load(Ordering::Acquire),
-            "inject clears in_flight so the resumed op may re-park"
+        step(&net);
+        assert_eq!(injected(&sched), [1]);
+        step(&net);
+        assert_eq!(injected(&sched), [1, 2]);
+        assert!(net.lock_registry().is_empty(), "the last wake disarms");
+        drop(server);
+    }
+
+    /// One event of a peer's reset wakes every waiter: no op can be served after it. Linux only, as
+    /// kqueue reports the end of a stream per direction.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_hang_up_wakes_every_waiter() {
+        let (client, mut server) = loopback_pair();
+        let (net, sched) = (by_hand(), mk_sched());
+        for i in 1..=3 {
+            park(
+                &net,
+                &sched,
+                (7, server.as_raw_fd()),
+                Interest::Read,
+                i,
+                None,
+            );
+        }
+        // A close with unread data resets the connection.
+        server.write_all(b"x").unwrap();
+        client.peek(&mut [0]).unwrap();
+        drop(client);
+        step(&net);
+        assert_eq!(injected(&sched), [1, 2, 3]);
+        drop(server);
+    }
+
+    /// A read and a write wait on one fd: writability wakes the write, and the read stays armed.
+    #[test]
+    fn a_read_and_a_write_wait_on_one_fd() {
+        let (mut client, server) = loopback_pair();
+        let (sched, key, fd) = (mk_sched(), usize::MAX - 50, server.as_raw_fd());
+        park(service(), &sched, (key, fd), Interest::Read, 1, None);
+        park(service(), &sched, (key, fd), Interest::Write, 2, None);
+        wait_until(|| !injected(&sched).is_empty(), "write inject");
+        assert_eq!(injected(&sched), [2], "nothing to read yet");
+        client.write_all(b"x").unwrap();
+        wait_until(|| injected(&sched).len() == 2, "read inject");
+        assert_eq!(injected(&sched), [2, 1]);
+        assert!(!deregister(key), "no waiter is left");
+        drop(server);
+    }
+
+    /// A waiter that ends by its limit leaves the other one armed.
+    #[test]
+    fn a_timeout_of_one_waiter_leaves_the_other_armed() {
+        let (mut client, server) = loopback_pair();
+        let (sched, key, fd) = (mk_sched(), usize::MAX - 51, server.as_raw_fd());
+        park(service(), &sched, (key, fd), Interest::Read, 1, None);
+        park(
+            service(),
+            &sched,
+            (key, fd),
+            Interest::Read,
+            2,
+            Some(Instant::now()),
         );
+        wait_until(|| !injected(&sched).is_empty(), "timeout inject");
+        assert_eq!(injected(&sched), [2]);
+        client.write_all(b"x").unwrap();
+        wait_until(|| injected(&sched).len() == 2, "read inject");
+        let timed_out: Vec<bool> = (sched.lock().global.iter())
+            .map(|f| f.ctx.poll_timed_out.load(Ordering::Relaxed))
+            .collect();
+        assert_eq!(
+            (injected(&sched), timed_out),
+            (vec![2, 1], vec![true, false])
+        );
+        drop(server);
+    }
+
+    /// A drain takes the waiters of its own sched only, and the other one stays armed.
+    #[test]
+    fn a_drain_of_one_waiter_leaves_the_other_armed() {
+        let (mut client, server) = loopback_pair();
+        let (a, b, key, fd) = (mk_sched(), mk_sched(), usize::MAX - 52, server.as_raw_fd());
+        park(service(), &a, (key, fd), Interest::Read, 1, None);
+        park(service(), &b, (key, fd), Interest::Read, 2, None);
+        drain_where(&a, &|_: &Fiber| true);
+        assert_eq!((injected(&a), injected(&b)), (vec![1], vec![]));
+        client.write_all(b"x").unwrap();
+        wait_until(|| !injected(&b).is_empty(), "read inject");
+        assert_eq!((injected(&a), injected(&b)), (vec![1], vec![2]));
+        drop(server);
+    }
+
+    /// `deregister` (a `close`) wakes every waiter, each once.
+    #[test]
+    fn deregister_wakes_every_waiter() {
+        let (_client, server) = loopback_pair();
+        let (sched, key, fd) = (mk_sched(), usize::MAX - 53, server.as_raw_fd());
+        for i in 1..=3 {
+            park(service(), &sched, (key, fd), Interest::Read, i, None);
+        }
+        assert!(deregister(key));
+        assert_eq!(injected(&sched), [1, 2, 3]);
+        assert_eq!(sched.inflight.load(Ordering::Relaxed), 0);
+        assert!(!deregister(key), "second deregister finds nothing");
         drop(server);
     }
 
@@ -1019,8 +1151,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched),
                 no_cancel(),
-                new_in_flight(),
-                new_closed(),
+                Arc::default(),
                 None
             )
             .is_none(),
@@ -1059,6 +1190,7 @@ mod tests {
                 .get_or_init(NetPoller::new)
                 .lock_registry()
                 .values()
+                .flat_map(|e| &e.waiters)
                 .any(|p| NetPoller::wakes(p, sched, &|f: &Fiber| f.woken_by(family)))
         }
         let (mut client_a1, server_a1) = loopback_pair();
@@ -1067,10 +1199,6 @@ mod tests {
         let sched_a = mk_sched();
         let sched_b = mk_sched();
         let (k_a1, k_a2, k_b) = (usize::MAX - 10, usize::MAX - 11, usize::MAX - 12);
-        let (if_a1, if_a2, if_b) = (new_in_flight(), new_in_flight(), new_in_flight());
-        for f in [&if_a1, &if_a2, &if_b] {
-            f.store(true, Ordering::Release);
-        }
         sched_a.inflight.fetch_add(2, Ordering::Relaxed);
         sched_b.inflight.fetch_add(1, Ordering::Relaxed);
         assert!(
@@ -1081,8 +1209,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched_a),
                 no_cancel(),
-                Arc::clone(&if_a1),
-                new_closed(),
+                Arc::default(),
                 None
             )
             .is_none(),
@@ -1096,8 +1223,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched_a),
                 no_cancel(),
-                Arc::clone(&if_a2),
-                new_closed(),
+                Arc::default(),
                 None
             )
             .is_none(),
@@ -1111,8 +1237,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched_b),
                 no_cancel(),
-                Arc::clone(&if_b),
-                new_closed(),
+                Arc::default(),
                 None
             )
             .is_none(),
@@ -1132,7 +1257,7 @@ mod tests {
             "another sched's park is not drained"
         );
 
-        // sched_a's two parked fibers were re-injected (inflight→runnable) and their guards cleared.
+        // sched_a's two parked fibers were re-injected (inflight→runnable).
         assert_eq!(
             sched_a.lock().global.len(),
             2,
@@ -1142,10 +1267,6 @@ mod tests {
             sched_a.inflight.load(Ordering::Relaxed),
             0,
             "sched_a inflight drained"
-        );
-        assert!(
-            !if_a1.load(Ordering::Acquire) && !if_a2.load(Ordering::Acquire),
-            "drain clears in_flight"
         );
         // sched_b's fiber is a different nursery — left parked.
         assert_eq!(sched_b.lock().global.len(), 0, "sched_b fiber untouched");
@@ -1176,8 +1297,6 @@ mod tests {
         let (mut client, server) = loopback_pair();
         let key = usize::MAX - 3;
         let sched = mk_sched();
-        let in_flight = new_in_flight();
-        in_flight.store(true, Ordering::Release);
         sched.inflight.fetch_add(1, Ordering::Relaxed);
         assert!(
             register(
@@ -1187,8 +1306,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched),
                 no_cancel(),
-                Arc::clone(&in_flight),
-                new_closed(),
+                Arc::default(),
                 None
             )
             .is_none(),
@@ -1196,10 +1314,6 @@ mod tests {
         );
 
         assert!(deregister(key), "deregister found the pending park");
-        assert!(
-            !in_flight.load(Ordering::Acquire),
-            "deregister also clears in_flight"
-        );
         assert_eq!(
             sched.inflight.load(Ordering::Relaxed),
             0,
@@ -1232,7 +1346,7 @@ mod tests {
         let (_client, server) = loopback_pair();
         let sched = mk_sched();
         sched.inflight.fetch_add(1, Ordering::Relaxed);
-        let closed = new_closed();
+        let closed = Arc::new(AtomicBool::new(false));
         closed.store(true, Ordering::Release);
         let key = usize::MAX - 9;
         assert!(
@@ -1243,7 +1357,6 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched),
                 no_cancel(),
-                new_in_flight(),
                 closed,
                 None
             )
@@ -1276,8 +1389,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched),
                 cancel,
-                new_in_flight(),
-                new_closed(),
+                Arc::default(),
                 None,
             )
         };
@@ -1429,8 +1541,7 @@ mod tests {
                 mk_fiber(),
                 Arc::clone(&sched),
                 no_cancel(),
-                new_in_flight(),
-                new_closed(),
+                Arc::default(),
                 None
             )
             .is_none(),

@@ -114,8 +114,7 @@ impl Checker {
             Ty::Shared(_) => Some(RecvKind::Shared),
             Ty::RwShared(_) => Some(RecvKind::RwShared),
             Ty::Atomic(_) | Ty::AtomicInt => Some(RecvKind::Atomic),
-            Ty::Socket => Some(RecvKind::Socket),
-            Ty::Listener | Ty::Fd | Ty::Child | Ty::Ptr => Some(RecvKind::Handle),
+            Ty::Fd | Ty::Ptr => Some(RecvKind::Handle),
             Ty::Never | Ty::Param(_) | Ty::Width(_) | Ty::Module(_) | Ty::Unknown | Ty::Var(_) => {
                 None
             }
@@ -144,10 +143,7 @@ impl Checker {
             BuiltinType::Iterator
             | BuiltinType::Channel
             | BuiltinType::Range
-            | BuiltinType::Socket
-            | BuiltinType::Listener
             | BuiltinType::Fd
-            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
             | BuiltinType::Shared
@@ -276,10 +272,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)

@@ -204,7 +204,7 @@ platform surface and the modules that wrap an external format or crate.
 Chezzi cannot be a server or a serious CLI tool without these. They are typed wrappers, not a raw
 `syscall(number, ...)` module: a syscall number is platform-specific and unsafe, and `std.ffi`
 already covers the exotic case. The P1 unit shipped on 2026-12-12 (§5): `std.fs` mutations and
-symlinks, `File.seek`/`tell`, the full `FileInfo`, `std.process` controls + the `Child` handle, and
+symlinks, `File.seek`/`tell`, the full `FileInfo`, `std.process` controls + the `Child` type, and
 the `std.os` queries. The remaining rows are the next P1 work.
 
 | area | missing | ancestor | cost |
@@ -257,14 +257,14 @@ on 2026-12-12 with the reference chapters and tests in the same commit.
 | workstream | contents | size | why first |
 |---|---|---|---|
 | S1 | `std.fs` system core: `remove_dir_all`, `symlink`/`readlink`/`link`, `tempfile`/`tempdir`, `File.seek`/`tell`, `truncate`, `utime`, and the missing `FileInfo` fields | medium | stateless natives, no new engine concept; unblocks file tools |
-| S2 | `std.process` full control: `stdin`, `env`, `cwd`, `timeout_ms`, `kill`, and a `Child` handle with streaming pipes | large | the tool-runner case; one handle |
+| S2 | `std.process` full control: `stdin`, `env`, `cwd`, `timeout_ms`, `kill`, and a `Child` with streaming pipes | large | the tool-runner case |
 | S3 | `std.os` queries: `cpu_count`, `which`, `getppid`, `uid`/`gid`, `setenv`/`unsetenv` (real or documented) | small | unblocks CLI tools; no VM change |
 
 **S1/S2/S3 shipped 2026-12-12.** Two surface renames the language forced: `spawn` and `wait` are
-keywords, so the handle constructor and reap are `spawn_child` / `wait_child`. The optional controls
+keywords, so the constructor and the reap are `spawn_child` / `wait_child`. The optional controls
 are sentinel defaults (`b""`/`{}`/`""`/`0` = unset), because a `T?` argument must be spelled `?x`.
-A `Child` pipe read rides the `HostFd` wait (demote), the `File`-on-a-FIFO path, not a new park
-row.
+`Child` is a struct over `std._fd`, and a read of its pipe parks as a socket read does
+([`runtime-interface.md`](runtime-interface.md)); `wait_child` rides the `HostFd` wait (demote).
 
 After S1-S3: `std.net` breadth (UDP, Unix sockets, DNS, socket options) shipped 2026-12-12 (P2
 Unit 1), then the `std.http` server (Unit 2), the `std.crypto` password/KDF/AEAD surface (Unit 3,

@@ -213,18 +213,6 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "a test-only 300 ms hold of a fault window: it ends on its own, so a stop waits at most that",
     ),
     (
-        "socket.rs",
-        "socket_read_bytes",
-        "",
-        "a non-blocking socket fd: a read that would block returns WouldBlock and parks",
-    ),
-    (
-        "socket.rs",
-        "socket_read",
-        "",
-        "a non-blocking socket fd: a read that would block returns WouldBlock and parks",
-    ),
-    (
         "stream.rs",
         "spawn_writer",
         "",

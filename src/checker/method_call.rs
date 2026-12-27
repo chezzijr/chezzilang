@@ -846,7 +846,7 @@ impl Checker {
                         match self.infer_value(a) {
                             Ty::Bytes | Ty::ByteArray | Ty::Unknown => {}
                             Ty::List(elem) if matches!(elem.scalar(), Ty::Int | Ty::Unknown) => {}
-                            other @ Ty::Int | other @ Ty::Float | other @ Ty::Bool | other @ Ty::Str | other @ Ty::Nil | other @ Ty::Never | other @ Ty::List(_) | other @ Ty::Map(..) | other @ Ty::Set(_) | other @ Ty::Func { .. } | other @ Ty::Tuple(_) | other @ Ty::Struct(..) | other @ Ty::Enum(..) | other @ Ty::Param(_) | other @ Ty::Result(..) | other @ Ty::Option(_) | other @ Ty::Channel(_) | other @ Ty::Shared(_) | other @ Ty::Atomic(_) | other @ Ty::AtomicInt | other @ Ty::RwShared(_) | other @ Ty::Socket | other @ Ty::Listener | other @ Ty::Fd | other @ Ty::Child | other @ Ty::Ptr | other @ Ty::Width(_) | other @ Ty::Protocol(..) | other @ Ty::Module(_) | other @ Ty::Var(_) => self.error(
+                            other @ Ty::Int | other @ Ty::Float | other @ Ty::Bool | other @ Ty::Str | other @ Ty::Nil | other @ Ty::Never | other @ Ty::List(_) | other @ Ty::Map(..) | other @ Ty::Set(_) | other @ Ty::Func { .. } | other @ Ty::Tuple(_) | other @ Ty::Struct(..) | other @ Ty::Enum(..) | other @ Ty::Param(_) | other @ Ty::Result(..) | other @ Ty::Option(_) | other @ Ty::Channel(_) | other @ Ty::Shared(_) | other @ Ty::Atomic(_) | other @ Ty::AtomicInt | other @ Ty::RwShared(_) | other @ Ty::Fd | other @ Ty::Ptr | other @ Ty::Width(_) | other @ Ty::Protocol(..) | other @ Ty::Module(_) | other @ Ty::Var(_) => self.error(
                                 a.span,
                                 format!("extend() expects a bytes, a bytearray, or a List[int], got {other}"),
                             ),
@@ -1170,10 +1170,7 @@ impl Checker {
                     | Ty::Atomic(_)
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
-                    | Ty::Socket
-                    | Ty::Listener
                     | Ty::Fd
-                    | Ty::Child
                     | Ty::Ptr
                     | Ty::Width(_)
                     | Ty::Protocol(..)
@@ -1299,42 +1296,9 @@ impl Checker {
                     }
                 }
             }
-            // D6 — `Socket` / `Listener` (std.net): a small fixed method set. The runtime parks the
-            // fiber on a would-block `read`/`write`/`accept`; from the type system they just return
-            // their `Result`.
-            Ty::Socket => self.infer_fixed_native_handle_method(
-                BuiltinType::Socket.name(),
-                method,
-                name_span,
-                &obj_ty,
-                type_args,
-                args,
-                span,
-            ),
-            Ty::Listener => self.infer_fixed_native_handle_method(
-                BuiltinType::Listener.name(),
-                method,
-                name_span,
-                &obj_ty,
-                type_args,
-                args,
-                span,
-            ),
             // `Fd` (std._fd) has no methods of its own: only the defaults of the protocols it lists.
             Ty::Fd => self.infer_fixed_native_handle_method(
                 BuiltinType::Fd.name(),
-                method,
-                name_span,
-                &obj_ty,
-                type_args,
-                args,
-                span,
-            ),
-            // S2 — `Child` (std.process): the live child's fixed method set, enumerated by the
-            // decls in `std/process.chz` (`pid`/`stdin`/`stdout`/`stderr`/`wait_child`/`kill`). Sigs
-            // harvested from that decl file.
-            Ty::Child => self.infer_fixed_native_handle_method(
-                BuiltinType::Child.name(),
                 method,
                 name_span,
                 &obj_ty,

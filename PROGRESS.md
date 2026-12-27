@@ -54,8 +54,8 @@ a default build, and `--no-default-features` builds without the JIT.
 
 Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 
-1. **The next native types on `std._fd`** (no plan yet). `Socket`, `Listener`, the pipes of `Child`, `connect` and
-   `spawn` become Chezzi code over `Fd`, as `File` and `UdpSocket` are since 2026-12-27. The order of all moves:
+1. **A public module for `Fd`** (no plan yet), with fds that a program brings from a C library; after it, stdin as an
+   `Fd`. `File`, the sockets and `Child` are Chezzi code over `Fd` since 2026-12-27. The order of all moves:
    [`runtime-interface.md`](docs/design/runtime-interface.md) §5.
 2. **`2026-12-26-loop-registers`** (approved, not started). Locals of a hot loop in CPU registers.
 3. **Startup cost of std imports** (no plan yet). Every struct and protocol default of an imported native std module
@@ -99,8 +99,6 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 - `io.read_line` faults on invalid UTF-8 at EOF; it should give an error, as `b.decode()` does.
 - `io.read_line` and `io.stdin().lines()` lose a stdin line that is not UTF-8: after the fault, `io.stdin().read_bytes(n)`
   gives the bytes after that line. `io.File` and `io.BufReader` keep it (2026-12-27).
-- Two tasks in `recv_from` on one `UdpSocket` end the run with `concurrent operation on a shared socket is not supported`,
-  and `chezzi docs std.net` does not name the limit. In Go both calls wait (2026-12-27).
 - The native fn-value cache key `FnKey::Native(name, ptr)` (`src/vm/exec.rs`) has no module; `native_decl_defaults`
   (`src/base/builtin_method.rs`) returns `DeclDefaults::NONE` when a defaulted decl finds no row, where it should
   fail; `print(1, sep=1)` names "argument 2", not `sep`.
@@ -122,6 +120,9 @@ Rerun a test that fails on a busy box alone before you blame a branch, then add 
   peer" in 1 `jit_parity` run (2026-12-27, two workers), 0 of 190 runs alone. The client's bytes arrive after the 50 ms
   budget ends and before the server closes, so the close resets the connection and the 408 is lost. A client that writes at
   50 ms gets the reset in about 93% of 600 requests, also on `cca0c2bb`.
+- `listen_tries_every_resolved_address` (`tests/chz/stdlib/net_extended_test.chz`): "Address already in use" in 2 of 35
+  rounds under load (2026-12-27), the same on `6173dbd6`. It frees a port and binds it again, and another process may
+  take the port in between.
 
 ### Open questions for the owner
 

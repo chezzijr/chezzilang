@@ -227,10 +227,7 @@ impl Checker {
             | Ty::RwShared(_)
             | Ty::Atomic(_)
             | Ty::AtomicInt
-            | Ty::Socket
-            | Ty::Listener
-            | Ty::Fd
-            | Ty::Child => {
+            | Ty::Fd => {
                 let bare = BuiltinType::of(recv_ty).map_or("", BuiltinType::name);
                 // A reserved receiver has methods the arm dispatchers provide without a table
                 // row (`RwShared.len`, `List.iter`, `contains`), so a table miss cannot mean
@@ -372,10 +369,10 @@ impl Checker {
         NativeHandleMethod::Concrete(Box::new(sig), args.to_vec())
     }
 
-    /// The plain reserved-handle arm shared by `Socket`/`Listener`/`Fd`: no element type
+    /// The plain reserved-handle arm (`Fd`): no element type
     /// to substitute (`&[]`) and no per-arm residual — a Concrete sig (bound and checked) is just
     /// `sig.ret`. Routed through `resolve_native_handle_method` so a future bodied/generic method on
-    /// any of these handles auto-infers instead of silently missing dispatch.
+    /// the handle auto-infers instead of silently missing dispatch.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn infer_fixed_native_handle_method(
         &mut self,

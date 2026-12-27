@@ -1086,9 +1086,8 @@ fn poll_park_offload_moves_running_to_inflight() {
         PollPark {
             key,
             fd: server.as_raw_fd(),
-            interest: poller::Interest::Read,
-            in_flight: core::new_in_flight(),
-            closed: core::new_closed(),
+            interest: Interest::Read,
+            closed: Arc::default(),
             deadline: None,
         },
     );

@@ -14,12 +14,12 @@ use super::*;
 #[cfg(unix)]
 pub(super) fn wait_fd_ready(
     fd: std::os::fd::RawFd,
-    interest: poller::Interest,
+    interest: Interest,
     timeout: std::time::Duration,
 ) {
     let events = match interest {
-        poller::Interest::Read => libc::POLLIN,
-        poller::Interest::Write => libc::POLLOUT,
+        Interest::Read => libc::POLLIN,
+        Interest::Write => libc::POLLOUT,
     };
     let mut pfd = libc::pollfd {
         fd,
@@ -37,7 +37,7 @@ pub(super) fn wait_fd_ready(
 #[cfg(not(unix))]
 pub(super) fn wait_fd_ready(
     _fd: std::os::fd::RawFd,
-    _interest: poller::Interest,
+    _interest: Interest,
     timeout: std::time::Duration,
 ) {
     std::thread::sleep(timeout);
@@ -110,15 +110,10 @@ pub(super) struct FiberCtx {
     /// swapped by [`Vm::swap_ctx`] when `owns_side`. Empty for a context that does not own side
     /// state (it aliases the shell's cache).
     pub(super) str_intern: fxhash::FxHashMap<usize, GcRef>,
-    /// D6b — a non-blocking `connect` parked on writability (see [`ConnectInProgress`]). Non-heap, so
-    /// it carries no `GcRef` and needs no GC rooting; but it MUST travel with the fiber across the
-    /// park, so it swaps in [`Vm::swap_ctx`] like the other per-fiber state. `None` unless this fiber
-    /// is mid-connect (only ever set on the M:N engine).
-    pub(super) pending_connect: Option<ConnectInProgress>,
     /// D6c — per-socket read/accept/write timeout marker. A socket op given a `timeout_ms` parks on
     /// the netpoller with a deadline; if that deadline elapses before the fd fires, the poll thread
-    /// (which owns the detached [`Fiber`]) sets this `true` and re-injects the fiber — exactly like
-    /// `pending_connect`, this travels WITH the fiber across [`Vm::swap_ctx`] so the resumed op knows
+    /// (which owns the detached [`Fiber`]) sets this `true` and re-injects the fiber. It
+    /// travels WITH the fiber across [`Vm::swap_ctx`] so the resumed op knows
     /// the wake came from a timeout, not readiness. On schedule-in it swaps into [`Vm::poll_timed_out`];
     /// the rewound socket op checks it at ENTRY (before re-running the syscall) and returns
     /// `Err("timeout")` instead of retrying. `false` whenever no timeout wake is pending. M:N-only.
@@ -131,15 +126,6 @@ pub(super) struct FiberCtx {
     /// would restart the budget, or take over a limit another task set in the meantime. Cleared when
     /// the op returns. `None` = no op in flight. M:N-only.
     pub(super) poll_limit: Option<Option<SockTimeout>>,
-    /// N3(a) — `Some(owed)` iff the in-flight str `read` took a partial codepoint off the fd (carried,
-    /// `owed` bytes). Travels WITH the fiber across [`Vm::swap_ctx`] like `poll_limit`, so the
-    /// netpoller-park re-entry knows the taken-partial state after the op re-executes and reports
-    /// `incomplete utf-8` rather than `timeout`. Cleared when the read returns. `None` = no partial.
-    /// M:N-only.
-    pub(super) poll_partial: Option<usize>,
-    /// W15-3 — bytes of the in-flight `write` already sent; survives a park's ip-rewind re-run,
-    /// cleared by `drop_poll_latch`.
-    pub(super) poll_written: Option<usize>,
     /// M1.4 — a spawned, not-yet-started fiber's task (callee + args), launched by `start_task` on
     /// its first schedule. It lives in the context, not in [`FiberState`], so the context alone
     /// roots it. `None` once started, and for every non-fiber context. NOT moved by `swap_ctx`.
@@ -1073,17 +1059,14 @@ pub(super) enum Disp {
     Finish(TaskOutcome),
 }
 
-/// D6 — a socket op parked on fd readiness: the `key` (the `SocketCore`/`ListenerCore` poll key, also
-/// the netpoller registry key + the `close`-side `deregister` handle), the raw `fd`, and the
+/// D6 — a socket op parked on fd readiness: the `key` ([`crate::native::fd::Pollable::key`], the netpoller
+/// registry key + the `close`-side `deregister` handle), the raw `fd`, and the
 /// direction of interest. Carried from the op's `WouldBlock` site up to the worker loop, which hands
 /// it to [`MnSched::poll_park_offload`].
 pub(super) struct PollPark {
     pub(super) key: usize,
     pub(super) fd: std::os::fd::RawFd,
-    pub(super) interest: poller::Interest,
-    /// D6 — the owning socket's `in_flight` flag, handed to the poller so it can clear it on inject
-    /// (see [`core::SocketCore::in_flight`]).
-    pub(super) in_flight: Arc<AtomicBool>,
+    pub(super) interest: Interest,
     /// W15-1 — the owning core's `closed` flag; `register` refuses the park when set.
     pub(super) closed: Arc<AtomicBool>,
     /// D6c — when the poll thread gives up waiting for the fd: it re-injects the fiber with its
@@ -1091,16 +1074,13 @@ pub(super) struct PollPark {
     /// forever (nothing here bounds the poll thread's own wait either — see `next_timeout`).
     ///
     /// W7-18 — this is the SOONER of TWO deadlines, not just the op's `timeout_ms`: `park_on_fd`
-    /// clamps it by the run's `--timeout` deadline, and `park_on_connect` sets it from that deadline
-    /// ALONE (a `connect` takes no `timeout_ms` of its own). So `Some` no longer implies the op was
-    /// given a timeout, and the marker no longer implies a catchable `Err`: the consumer decides which
-    /// deadline expired by re-reading the clock — [`Vm::poll_timeout_check`] for the four rewound ops,
-    /// and the `pending_connect` arm of [`Vm::run_one_fiber`] for a connect, which is not a rewound op
-    /// at all and raises the hard halt directly.
+    /// clamps it by the run's `--timeout` deadline. So `Some` does not imply the op was
+    /// given a timeout, and the marker does not imply a catchable `Err`: [`Vm::poll_timeout_check`]
+    /// decides which deadline expired by re-reading the clock.
     pub(super) deadline: Option<std::time::Instant>,
 }
 
-/// D6c — the limit of a net socket op: a parsed `timeout_ms` argument, or what `set_timeout` set.
+/// D6c — the limit of a socket op: the `wait_ms` of `std._fd`.
 /// `poll_once` (true iff `ms <= 0`) means
 /// "do NOT park: if the syscall would block, return `Err("timeout")` at once"; otherwise the op parks
 /// with `deadline` and the netpoller wakes it on readiness OR at the deadline (whichever first).
@@ -1152,22 +1132,6 @@ pub(super) enum RecvStep {
 pub(super) enum SendStep {
     Sent,
     Parked,
-}
-
-/// D6b — a non-blocking `connect` whose TCP handshake is still in flight (`EINPROGRESS`): the
-/// connecting (non-blocking) `TcpStream` (it owns the fd being polled, so it must outlive the park),
-/// its stable poll `key`, and a fresh `in_flight` guard. Lives in [`FiberCtx`] (per-fiber, non-heap)
-/// so it survives the writability park and travels with the fiber via [`Vm::swap_ctx`]; the resumed
-/// `net.connect` takes it back and calls [`crate::native::net::finish_connect`] to read `SO_ERROR`.
-pub(super) struct ConnectInProgress {
-    pub(super) stream: std::net::TcpStream,
-    pub(super) key: usize,
-    pub(super) in_flight: Arc<AtomicBool>,
-    /// W7-18 — the `net.connect` call's span, carried so the resume can RAISE a `--timeout` hard halt
-    /// attributed to the connect (see the `pending_connect` arm in `run_one_fiber`). A connect park
-    /// has no other checkpoint to fall through to: the call is followed by a straight-line `match`
-    /// with no back-edge and no blocking op.
-    pub(super) span: Span,
 }
 
 /// D5 — a blocking native call extracted at its dispatch site, ready to run off the core worker on

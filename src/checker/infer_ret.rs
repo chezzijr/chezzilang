@@ -902,10 +902,7 @@ impl Checker {
             | Ty::Never
             | Ty::Param(_)
             | Ty::AtomicInt
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Module(_) => t.clone(),
         }

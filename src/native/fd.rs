@@ -1,14 +1,18 @@
-//! `std._fd` — an open file, a FIFO, a device, a console stream or a UDP socket, as an opaque handle
-//! with free functions. This module makes the syscalls and nothing else: lines, buffers and texts are Chezzi
-//! code (`std/io.chz`, `std/net.chz`). A new primitive is a declaration in `std/_fd.chz`, a function here and a
+//! `std._fd` — an open file, a FIFO, a device, a console stream, a socket, an end of a pipe or a
+//! child process, as an opaque handle with free functions. This module makes the syscalls and nothing else: lines, buffers and texts are Chezzi
+//! code (`std/io.chz`, `std/net.chz`, `std/process.chz`). A new primitive is a declaration in `std/_fd.chz`, a function here and a
 //! [`MEMBERS`] row.
 
 use super::file_fd::{FileFd, closed};
-use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args, fs, result_of};
+use super::socket_fd::{ListenFd, StreamFd};
+use super::{
+    Host, HostError, Kind, NativeFn, NativeRet, expect_args, fs, net, process, result_of, signal,
+};
 use std::io::{self, Error, ErrorKind, PipeWriter, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, UdpSocket};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::Path;
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -27,14 +31,19 @@ pub fn next_poll_key() -> usize {
     NEXT_POLL_KEY.fetch_add(1, Ordering::Relaxed)
 }
 
+/// The direction of readiness that a call waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interest {
+    Read,
+    Write,
+}
+
 /// What the netpoller needs to park a task on an fd that does not block, fixed at the open.
 #[derive(Debug)]
 pub struct Pollable {
     pub key: usize,
     /// Read only while the fd is open: a park on a closed fd is refused by [`FdCore::closed`].
     pub fd: RawFd,
-    /// A task is parked on the fd. The fd takes one registration, so it takes one parked task.
-    pub in_flight: Arc<AtomicBool>,
 }
 
 /// What an [`FdCore`] reads and writes.
@@ -47,6 +56,12 @@ pub enum Backing {
     Stderr,
     /// A bound UDP socket that does not block.
     Datagram(UdpSocket),
+    /// A stream that does not block: a socket, connected or still connecting, or an end of a pipe.
+    Stream(StreamFd),
+    /// A listening socket that does not block.
+    Listener(ListenFd),
+    /// A child process. Its lock is its own, so a call takes it out of [`FdCore::inner`] first.
+    Process(Arc<Mutex<Child>>),
 }
 
 /// The shared half of an `Fd` value: an `Arc`'d core outside every heap, so every task that holds the
@@ -57,6 +72,7 @@ pub struct FdCore {
     pub inner: Mutex<Option<Backing>>,
     /// The fd is a FIFO, a pipe or a device: a read or a write can wait without end for the other
     /// side, and a read gives what is there. `false` for a console, which this module never reads.
+    /// Also a child process, whose end a call can wait for.
     pub waits: bool,
     /// Can `seek` move the fd (a disk file, `/dev/zero`; not a FIFO, a terminal, a console)?
     has_position: bool,
@@ -84,19 +100,28 @@ impl FdCore {
     fn new(backing: Backing, has_position: bool, closing: Option<PipeWriter>) -> FdCore {
         let writer = match &backing {
             Backing::File(fd) if !has_position => Some(Mutex::new(Some(fd.clone()))),
-            Backing::File(_) | Backing::Stdout | Backing::Stderr | Backing::Datagram(_) => None,
+            Backing::File(_)
+            | Backing::Stdout
+            | Backing::Stderr
+            | Backing::Datagram(_)
+            | Backing::Stream(_)
+            | Backing::Listener(_)
+            | Backing::Process(_) => None,
         };
-        let poll = match &backing {
-            Backing::Datagram(socket) => Some(Pollable {
-                key: next_poll_key(),
-                fd: socket.as_raw_fd(),
-                in_flight: Arc::default(),
-            }),
-            Backing::File(_) | Backing::Stdout | Backing::Stderr => None,
+        let raw = match &backing {
+            Backing::Datagram(s) => Some(s.as_raw_fd()),
+            Backing::Stream(s) => Some(s.as_raw_fd()),
+            Backing::Listener(l) => Some(l.as_raw_fd()),
+            Backing::File(_) | Backing::Stdout | Backing::Stderr | Backing::Process(_) => None,
         };
+        let waits = closing.is_some() || matches!(backing, Backing::Process(_));
+        let poll = raw.map(|fd| Pollable {
+            key: next_poll_key(),
+            fd,
+        });
         FdCore {
             inner: Mutex::new(Some(backing)),
-            waits: closing.is_some(),
+            waits,
             has_position,
             writer,
             closing: Mutex::new(closing),
@@ -223,7 +248,9 @@ fn read(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     let bytes = match locked(&core.inner).as_mut() {
         None => closed(),
         Some(Backing::Stdout | Backing::Stderr) => os_error(libc::EBADF),
-        Some(Backing::Datagram(_)) => os_error(libc::EOPNOTSUPP),
+        Some(
+            Backing::Datagram(_) | Backing::Stream(_) | Backing::Listener(_) | Backing::Process(_),
+        ) => os_error(libc::EOPNOTSUPP),
         Some(Backing::File(_)) if n == 0 => Ok(Vec::new()),
         Some(Backing::File(fd)) if core.waits => read_some(fd, n.min(MAX_ONE_READ as u64) as usize),
         Some(Backing::File(fd)) => {
@@ -252,7 +279,12 @@ fn write(h: &mut dyn Host) -> Result<NativeRet, HostError> {
             Some(Backing::File(fd)) => fd.write_all(&data).map(|()| None),
             Some(Backing::Stdout) => Ok(Some(true)),
             Some(Backing::Stderr) => Ok(Some(false)),
-            Some(Backing::Datagram(_)) => os_error(libc::EOPNOTSUPP),
+            Some(
+                Backing::Datagram(_)
+                | Backing::Stream(_)
+                | Backing::Listener(_)
+                | Backing::Process(_),
+            ) => os_error(libc::EOPNOTSUPP),
         }
     };
     if let Ok(Some(stdout)) = done {
@@ -272,7 +304,14 @@ fn seek(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     let (offset, whence) = (h.arg_int(1)?, h.arg_int(2)?);
     let pos = match locked(&core.inner).as_mut() {
         None => closed(),
-        Some(Backing::Stdout | Backing::Stderr | Backing::Datagram(_)) => os_error(libc::ESPIPE),
+        Some(
+            Backing::Stdout
+            | Backing::Stderr
+            | Backing::Datagram(_)
+            | Backing::Stream(_)
+            | Backing::Listener(_)
+            | Backing::Process(_),
+        ) => os_error(libc::ESPIPE),
         Some(Backing::File(fd)) => match whence {
             0 if offset < 0 => Err(Error::other("offset from the start must be >= 0")),
             0 => fd.seek(SeekFrom::Start(offset as u64)),
@@ -324,18 +363,81 @@ fn has_position(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     Ok(NativeRet::Bool(h.arg_fd(0)?.has_position))
 }
 
-/// Run `f` on the UDP socket of `args[0]`; `op` names the call in the error of a closed one.
-fn with_datagram<T>(
+impl Backing {
+    fn datagram(&mut self) -> Option<&mut UdpSocket> {
+        match self {
+            Backing::Datagram(s) => Some(s),
+            Backing::File(_)
+            | Backing::Stdout
+            | Backing::Stderr
+            | Backing::Stream(_)
+            | Backing::Listener(_)
+            | Backing::Process(_) => None,
+        }
+    }
+
+    fn stream(&mut self) -> Option<&mut StreamFd> {
+        match self {
+            Backing::Stream(s) => Some(s),
+            Backing::File(_)
+            | Backing::Stdout
+            | Backing::Stderr
+            | Backing::Datagram(_)
+            | Backing::Listener(_)
+            | Backing::Process(_) => None,
+        }
+    }
+
+    fn listener(&mut self) -> Option<&mut ListenFd> {
+        match self {
+            Backing::Listener(l) => Some(l),
+            Backing::File(_)
+            | Backing::Stdout
+            | Backing::Stderr
+            | Backing::Datagram(_)
+            | Backing::Stream(_)
+            | Backing::Process(_) => None,
+        }
+    }
+}
+
+/// Run `f` on the socket of `args[0]`, which `kind` picks: an fd of another kind is no such socket.
+/// `op` names the call in the error of a closed one.
+fn with_socket<S, T>(
     h: &mut dyn Host,
     op: &str,
-    f: impl FnOnce(&UdpSocket) -> io::Result<T>,
+    kind: fn(&mut Backing) -> Option<&mut S>,
+    f: impl FnOnce(&mut S) -> io::Result<T>,
 ) -> Result<io::Result<T>, HostError> {
     let core = h.arg_fd(0)?;
-    Ok(match locked(&core.inner).as_ref() {
+    Ok(match locked(&core.inner).as_mut() {
         None => Err(Error::other(format!("{op} on a closed socket"))),
-        Some(Backing::Datagram(socket)) => f(socket),
-        Some(Backing::File(_) | Backing::Stdout | Backing::Stderr) => os_error(libc::ENOTSOCK),
+        Some(backing) => match kind(backing) {
+            Some(socket) => f(socket),
+            None => os_error(libc::ENOTSOCK),
+        },
     })
+}
+
+/// [`io_ret`], or a park when the fd was not ready. `wait_ms < 0` waits without end.
+fn ready_ret<T>(
+    r: io::Result<T>,
+    interest: Interest,
+    wait_ms: i64,
+    ok: impl FnOnce(T) -> NativeRet,
+) -> NativeRet {
+    if r.as_ref().is_err_and(|e| e.kind() == ErrorKind::WouldBlock) {
+        return NativeRet::Park {
+            interest,
+            limit_ms: (wait_ms >= 0).then_some(wait_ms),
+        };
+    }
+    io_ret(r, ok)
+}
+
+/// A new fd over `backing`, which has no position.
+pub(super) fn socket_ret(backing: Backing) -> NativeRet {
+    NativeRet::Fd(Arc::new(FdCore::new(backing, false, None)))
 }
 
 /// `udp_bind(addr)`: a name in `addr` is looked up, so it can wait.
@@ -351,15 +453,8 @@ fn recv_from(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "recv_from", 3)?;
     let (n, wait_ms) = (h.arg_int(1)?, h.arg_int(2)?);
     let mut buf = vec![0u8; n.clamp(0, MAX_DATAGRAM) as usize];
-    let got = with_datagram(h, "recv_from", |s| s.recv_from(&mut buf))?;
-    if got
-        .as_ref()
-        .is_err_and(|e| e.kind() == ErrorKind::WouldBlock)
-    {
-        let limit_ms = (wait_ms >= 0).then_some(wait_ms);
-        return Ok(NativeRet::Park { limit_ms });
-    }
-    Ok(io_ret(got, |(len, peer)| {
+    let got = with_socket(h, "recv_from", Backing::datagram, |s| s.recv_from(&mut buf))?;
+    Ok(ready_ret(got, Interest::Read, wait_ms, |(len, peer)| {
         buf.truncate(len);
         NativeRet::Tuple(vec![
             NativeRet::Bytes(buf),
@@ -373,28 +468,255 @@ fn recv_from(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 fn send_to(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "send_to", 3)?;
     let (data, addr) = (h.arg_bytes(1)?, h.arg_str(2)?);
-    let sent = with_datagram(h, "send_to", |s| match addr.parse::<SocketAddr>() {
-        Ok(to) => s.send_to(&data, to).map(|n| n as i64),
-        Err(_) => Ok(-1),
+    let sent = with_socket(h, "send_to", Backing::datagram, |s| {
+        match addr.parse::<SocketAddr>() {
+            Ok(to) => s.send_to(&data, to).map(|n| n as i64),
+            Err(_) => Ok(-1),
+        }
     })?;
     Ok(io_ret(sent, NativeRet::Int))
 }
 
-/// `local_addr(fd)`: `host:port`.
+/// `recv(fd, n, wait_ms)`: what one read gives, or a park until there is something.
+fn recv(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "recv", 3)?;
+    let (n, wait_ms) = (h.arg_int(1)?, h.arg_int(2)?);
+    let take = n.clamp(0, MAX_ONE_READ as i64) as usize;
+    let got = with_socket(h, "recv", Backing::stream, |s| match take {
+        0 => Ok(Vec::new()),
+        _ => read_some(s, take),
+    })?;
+    Ok(ready_ret(got, Interest::Read, wait_ms, NativeRet::Bytes))
+}
+
+/// `send(fd, data, wait_ms)`: what one write took, or a park until there is room.
+fn send(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "send", 3)?;
+    let (data, wait_ms) = (h.arg_bytes(1)?, h.arg_int(2)?);
+    let sent = with_socket(h, "send", Backing::stream, |s| {
+        if data.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            match s.write(&data) {
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                sent => return sent,
+            }
+        }
+    })?;
+    Ok(ready_ret(sent, Interest::Write, wait_ms, |n| {
+        NativeRet::Int(n as i64)
+    }))
+}
+
+/// `accept(fd, wait_ms)`: the next connection, or a park until there is one.
+fn accept(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "accept", 2)?;
+    let wait_ms = h.arg_int(1)?;
+    let got = with_socket(h, "accept", Backing::listener, |l| {
+        let stream = l.accept()?;
+        stream.set_nonblocking(true)?;
+        Ok(stream)
+    })?;
+    Ok(ready_ret(got, Interest::Read, wait_ms, |s| {
+        socket_ret(Backing::Stream(s))
+    }))
+}
+
+/// `connect(addr)`: starts the handshake; [`connect_done`] waits for its end.
+fn connect(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "connect", 1)?;
+    let addr = h.arg_str(0)?.parse::<SocketAddr>();
+    let started = addr
+        .map_err(|e| e.to_string())
+        .and_then(|to| net::connect_nonblocking(to).map_err(|e| e.to_string()));
+    Ok(result_of(started, |s| {
+        socket_ret(Backing::Stream(StreamFd::Tcp(s)))
+    }))
+}
+
+/// `connect_done(fd)`: how the handshake ended, or a park until it has. No error and no peer yet: it
+/// goes on.
+fn connect_done(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "connect_done", 1)?;
+    let done = with_socket(h, "connect_done", Backing::stream, |s| match s {
+        StreamFd::Tcp(s) => {
+            net::finish_connect(s)?;
+            match s.peer_addr() {
+                Ok(_) => Ok(()),
+                Err(_) => Err(ErrorKind::WouldBlock.into()),
+            }
+        }
+        StreamFd::Unix(_) => Ok(()),
+        StreamFd::Pipe(_) => os_error(libc::ENOTSOCK),
+    })?;
+    Ok(ready_ret(done, Interest::Write, -1, |()| NativeRet::Nil))
+}
+
+/// `connect_unix(path)`: connected when it returns.
+fn connect_unix(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "connect_unix", 1)?;
+    let path = h.arg_bytes(0)?;
+    let made = net::connect_unix_nonblocking(&path)
+        .map_err(|e| format!("{}: {e}", String::from_utf8_lossy(&path)));
+    Ok(result_of(made, |s| {
+        socket_ret(Backing::Stream(StreamFd::Unix(s)))
+    }))
+}
+
+/// `listen(addr, reuseaddr)`: a name in `addr` is looked up, so it can wait.
+fn listen(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "listen", 2)?;
+    let (addr, reuseaddr) = (h.arg_str(0)?, h.arg_bool(1)?);
+    let made = net::listen_nonblocking(&addr, reuseaddr).map_err(|e| format!("{addr}: {e}"));
+    Ok(result_of(made, |l| {
+        socket_ret(Backing::Listener(ListenFd::Tcp(l)))
+    }))
+}
+
+/// `listen_unix(path)`: the file at `path` is the caller's.
+fn listen_unix(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "listen_unix", 1)?;
+    let path = h.arg_bytes(0)?;
+    let made = net::listen_unix_nonblocking(&path)
+        .map_err(|e| format!("{}: {e}", String::from_utf8_lossy(&path)));
+    Ok(result_of(made, |l| {
+        socket_ret(Backing::Listener(ListenFd::Unix(l)))
+    }))
+}
+
+/// `set_nodelay(fd, on)`.
+fn set_nodelay(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "set_nodelay", 2)?;
+    let on = h.arg_bool(1)?;
+    let done = with_socket(h, "set_nodelay", Backing::stream, |s| s.set_nodelay(on))?;
+    Ok(io_ret(done, |()| NativeRet::Nil))
+}
+
+/// `set_keepalive(fd, on)`.
+fn set_keepalive(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "set_keepalive", 2)?;
+    let on = h.arg_bool(1)?;
+    let done = with_socket(h, "set_keepalive", Backing::stream, |s| s.set_keepalive(on))?;
+    Ok(io_ret(done, |()| NativeRet::Nil))
+}
+
+/// `local_addr(fd)`: `host:port`, or the path of a unix socket.
 fn local_addr(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "local_addr", 1)?;
-    let addr = with_datagram(h, "local_addr", UdpSocket::local_addr)?;
-    Ok(io_ret(addr, |a| NativeRet::Str(a.to_string())))
+    let addr = with_socket(
+        h,
+        "local_addr",
+        |b| Some(b),
+        |b| match b {
+            Backing::Datagram(s) => s.local_addr().map(|a| a.to_string().into_bytes()),
+            Backing::Stream(s) => s.local_addr_bytes(),
+            Backing::Listener(l) => l.local_addr_bytes(),
+            Backing::File(_) | Backing::Stdout | Backing::Stderr | Backing::Process(_) => {
+                os_error(libc::ENOTSOCK)
+            }
+        },
+    )?;
+    Ok(io_ret(addr, NativeRet::Bytes))
+}
+
+/// `peer_addr(fd)`: as [`local_addr`], of the other end.
+fn peer_addr(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "peer_addr", 1)?;
+    let addr = with_socket(h, "peer_addr", Backing::stream, |s| s.peer_addr_bytes())?;
+    Ok(io_ret(addr, NativeRet::Bytes))
 }
 
 /// `resolve(addr)`: every numeric `host:port` of `addr`, in resolution order.
 fn resolve(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "resolve", 1)?;
     let addr = h.arg_str(0)?;
-    let found = super::net::resolve_addrs(&addr).map_err(|e| format!("{addr}: {e}"));
+    let found = net::resolve_addrs(&addr).map_err(|e| format!("{addr}: {e}"));
     Ok(result_of(found, |xs| {
         NativeRet::List(xs.iter().map(|a| NativeRet::Str(a.to_string())).collect())
     }))
+}
+
+/// `process_spawn(command, args, env, extra_env, cwd)`: a running child, and our ends of its pipes.
+fn process_spawn(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "process_spawn", 5)?;
+    Ok(match process::spawn_piped(h)? {
+        Ok((child, pipes)) => {
+            let backings = std::iter::once(Backing::Process(Arc::new(Mutex::new(child))))
+                .chain(pipes.into_iter().map(Backing::Stream));
+            NativeRet::Ok(Box::new(NativeRet::Tuple(
+                backings.map(socket_ret).collect(),
+            )))
+        }
+        Err(e) => e,
+    })
+}
+
+/// The child of `args[0]`.
+fn arg_process(h: &mut dyn Host) -> Result<io::Result<Arc<Mutex<Child>>>, HostError> {
+    let core = h.arg_fd(0)?;
+    Ok(match locked(&core.inner).as_ref() {
+        None => closed(),
+        Some(Backing::Process(child)) => Ok(Arc::clone(child)),
+        Some(
+            Backing::File(_)
+            | Backing::Stdout
+            | Backing::Stderr
+            | Backing::Datagram(_)
+            | Backing::Stream(_)
+            | Backing::Listener(_),
+        ) => os_error(libc::EBADF),
+    })
+}
+
+/// `process_id(fd)`: it has no error value, so an fd of another kind is a fault.
+fn process_id(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "process_id", 1)?;
+    let child = arg_process(h)?.map_err(|e| HostError {
+        message: format!("process_id: {e}"),
+    })?;
+    Ok(NativeRet::Int(locked(&child).id() as i64))
+}
+
+/// `process_wait(fd, timeout_ms)`: [`process::wait_child`].
+fn process_wait(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "process_wait", 2)?;
+    let ms = h.arg_int(1)?;
+    let ended = arg_process(h)?.and_then(|c| process::wait_child(&c, (ms > 0).then_some(ms)));
+    Ok(match ended {
+        Ok(None) => NativeRet::Err("timeout".into()),
+        Ok(Some(status)) => NativeRet::Ok(Box::new(NativeRet::Int(process::exit_code(status)))),
+        Err(e) => NativeRet::Err(e.to_string()),
+    })
+}
+
+/// `process_signal(fd, name)`: a child that has ended gets nothing, as its pid may be another
+/// process's by now.
+fn process_signal(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "process_signal", 2)?;
+    let sig = signal::number(&h.arg_str(1)?).map_err(|message| HostError { message })?;
+    let sent = arg_process(h)?.and_then(|c| {
+        let mut child = locked(&c);
+        match child.try_wait()? {
+            Some(_) => Ok(()),
+            None => signal::kill(child.id() as i32, sig),
+        }
+    });
+    Ok(io_ret(sent, |()| NativeRet::Nil))
+}
+
+/// `utf8_prefix(data)`: the length of the longest valid prefix, and is the rest one cut character?
+fn utf8_prefix(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "utf8_prefix", 1)?;
+    let data = h.arg_bytes(0)?;
+    let (len, cut) = match std::str::from_utf8(&data) {
+        Ok(_) => (data.len(), false),
+        Err(e) => (e.valid_up_to(), e.error_len().is_none()),
+    };
+    Ok(NativeRet::Tuple(vec![
+        NativeRet::Int(len as i64),
+        NativeRet::Bool(cut),
+    ]))
 }
 
 /// Callable members. `(name, fn, kind)`.
@@ -411,8 +733,24 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("udp_bind", udp_bind, Kind::Blocking),
     ("recv_from", recv_from, Kind::Fd),
     ("send_to", send_to, Kind::Fd),
+    ("recv", recv, Kind::Fd),
+    ("send", send, Kind::Fd),
+    ("accept", accept, Kind::Fd),
+    ("connect", connect, Kind::Fd),
+    ("connect_done", connect_done, Kind::Fd),
+    ("connect_unix", connect_unix, Kind::Blocking),
+    ("listen", listen, Kind::Blocking),
+    ("listen_unix", listen_unix, Kind::Blocking),
+    ("set_nodelay", set_nodelay, Kind::Inline),
+    ("set_keepalive", set_keepalive, Kind::Inline),
     ("local_addr", local_addr, Kind::Inline),
+    ("peer_addr", peer_addr, Kind::Inline),
     ("resolve", resolve, Kind::Blocking),
+    ("process_spawn", process_spawn, Kind::Blocking),
+    ("process_id", process_id, Kind::Inline),
+    ("process_wait", process_wait, Kind::Fd),
+    ("process_signal", process_signal, Kind::Fd),
+    ("utf8_prefix", utf8_prefix, Kind::Inline),
 ];
 
 #[cfg(test)]

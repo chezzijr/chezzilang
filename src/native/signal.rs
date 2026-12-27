@@ -14,7 +14,9 @@
 //!
 //! A child gets no handler (`exec` drops it) but keeps an ignored signal, as in Go.
 
-use super::{Host, HostError, Kind, NativeFn, NativeRet, NetOp, expect_args, result_of};
+use super::fd::{Backing, socket_ret};
+use super::socket_fd::StreamFd;
+use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args, result_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_int;
 use std::io::{Error, ErrorKind, Read, Result, Write};
@@ -344,7 +346,7 @@ fn parse(names: &[String]) -> std::result::Result<Vec<c_int>, String> {
 }
 
 /// The number of the `Signal` variant `name`.
-pub fn number(name: &str) -> std::result::Result<c_int, String> {
+pub(super) fn number(name: &str) -> std::result::Result<c_int, String> {
     SIGNALS
         .iter()
         .find(|(n, _)| *n == name)
@@ -352,9 +354,8 @@ pub fn number(name: &str) -> std::result::Result<c_int, String> {
         .ok_or_else(|| format!("unknown signal {name}"))
 }
 
-/// `open(names)`: a socket that gets one byte per signal, the signal's place in `names`. The other
-/// end closes when the last of them is taken away.
-pub fn open(names: &[String]) -> std::result::Result<UnixStream, String> {
+/// [`open`] of the signals `names`.
+fn subscribe(names: &[String]) -> std::result::Result<UnixStream, String> {
     let numbers = parse(names)?;
     let io = |e: Error| e.to_string();
     let (rx, tx) = UnixStream::pair().map_err(io)?;
@@ -379,6 +380,16 @@ pub fn open(names: &[String]) -> std::result::Result<UnixStream, String> {
         st.apply(sig);
     }
     Ok(rx)
+}
+
+/// `open(names)`: a stream that gets one byte per signal, the signal's place in `names`. The other
+/// end closes when the last of them is taken away.
+fn open(h: &mut dyn Host) -> std::result::Result<NativeRet, HostError> {
+    expect_args(h, "open", 1)?;
+    let r = subscribe(&h.arg_str_list(0)?);
+    Ok(result_of(r, |rx| {
+        socket_ret(Backing::Stream(StreamFd::Unix(rx)))
+    }))
 }
 
 /// `ignore(names)`: ignore the signals, and take them from the channels.
@@ -481,7 +492,7 @@ fn end_by(sig: c_int) -> ! {
 /// Send `sig` to the process `pid`. To this process it goes through this thread, so its handler has
 /// run when this returns. A `kill` may go to another thread, and between taking the signal and
 /// running the handler that thread is where [`take_pending`] cannot see the signal.
-pub fn kill(pid: i32, sig: c_int) -> Result<()> {
+pub(super) fn kill(pid: i32, sig: c_int) -> Result<()> {
     // SAFETY: `kill` and `raise` touch no memory of ours.
     let rc = unsafe {
         if pid == libc::getpid() {
@@ -496,17 +507,9 @@ pub fn kill(pid: i32, sig: c_int) -> Result<()> {
     }
 }
 
-/// The registered fn of `open`, which the engine runs because it allocates a `Socket`.
-fn intercepted(_h: &mut dyn Host) -> std::result::Result<NativeRet, HostError> {
-    Err(HostError {
-        message: "std._signal.open is handled by the engine and must not run as an off-heap native"
-            .into(),
-    })
-}
-
 /// Callable members of `std._signal`. `(name, fn, kind)`.
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
-    ("open", intercepted, Kind::InterceptNet(NetOp::Signals)),
+    ("open", open, Kind::Inline),
     ("ignore", ignore, Kind::Inline),
     ("reset", reset, Kind::Inline),
     ("send", send, Kind::Inline),

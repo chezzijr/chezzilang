@@ -296,14 +296,11 @@ impl Vm {
             fault_park: None,
             offload: None,
             poll_park: None,
-            pending_connect: None,
             held_guards: Vec::new(),
             guard_ticket: None,
             held_gens: Vec::new(),
             poll_timed_out: false,
             poll_limit: None,
-            poll_partial: None,
-            poll_written: None,
             native_reentry: 0,
             guard_token: fresh_guard_token(),
             walk_base: 0,
@@ -401,20 +398,12 @@ impl Vm {
             std::mem::swap(&mut self.daemons, &mut ctx.daemons);
             // M19 Phase 3 — the fiber's intern cache travels with its fiber.
             std::mem::swap(&mut self.str_intern, &mut ctx.str_intern);
-            // D6b — a mid-flight `connect` parked on writability swaps WITH its fiber (it owns the
-            // connecting fd that the netpoller is watching; it must not be left on the shell where the
-            // next fiber would inherit or drop it).
-            std::mem::swap(&mut self.pending_connect, &mut ctx.pending_connect);
             // D6c — a socket timeout marker set by the poll thread (on the detached fiber's ctx) swaps
-            // in here so the resumed socket op sees it at entry. M:N-only, like `pending_connect`.
+            // in here so the resumed socket op sees it at entry. M:N-only.
             std::mem::swap(&mut self.poll_timed_out, ctx.poll_timed_out.get_mut());
             // B1 — the in-flight `read`'s latched deadline belongs to the parked fiber's op (which
             // re-executes on wake), so it swaps with the fiber exactly like `poll_timed_out`.
             std::mem::swap(&mut self.poll_limit, &mut ctx.poll_limit);
-            // N3(a) — the taken-partial flag is set BEFORE the park and consulted at the re-entry, so
-            // it must travel with the fiber exactly like `poll_limit`.
-            std::mem::swap(&mut self.poll_partial, &mut ctx.poll_partial);
-            std::mem::swap(&mut self.poll_written, &mut ctx.poll_written);
         }
     }
 
@@ -1197,10 +1186,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }

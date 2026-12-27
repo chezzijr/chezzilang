@@ -198,7 +198,7 @@ match p {
   (`None`, an unqualified user variant) is never a binding.
 - Write the constructor bare (`Point(x, y)`, for a local or `from`-imported struct) or qualified
   (`geo.Point(x, y)`, needed after a whole-module `import geo`).
-- Only user structs destructure, not a native handle (`Socket`, a `regex.Match`).
+- Only user structs destructure, not a std struct (a `net.Socket`, a `regex.Match`).
 - A wrong constructor name, a field-count mismatch (`Point(x)` on a two-field struct), a qualifier that
   is not a module (`E.Point`) and a duplicate constructor arm are checker errors.
 - A struct unpacks in `match` only: `Point(x, y) := p` and a struct pattern as a fn param do not exist.

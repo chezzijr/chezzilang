@@ -425,7 +425,9 @@ fn run(name: &str, src: &str) -> (bool, String, String) {
 
 /// The std protocols that only a declared type satisfies: no operator calls their methods and no
 /// builtin answers them, so they have no `HOOKS` or `Unhooked` row.
-const DECLARED_ONLY: [(&str, &str); 3] = [
+const DECLARED_ONLY: [(&str, &str); 5] = [
+    ("Reader", "a byte source: files, sockets, buffers"),
+    ("Writer", "a byte sink: files, sockets, buffers"),
     ("Sink", "what a `std.codec` format writes to"),
     ("Source", "what a `std.codec` format reads from"),
     ("_ToJson", "`std.json`'s private view of a `Schema` value"),
@@ -569,21 +571,6 @@ fn receiver(ty: &str) -> Option<Receiver> {
         "Atomic" => handle(CONC, "", "Atomic(3)"),
         "AtomicInt" => handle(CONC, "", "AtomicInt(3)"),
         "Fd" => handle("import std._fd\n", "", "_fd.console(1)"),
-        "Child" => handle(
-            "import std.process\n",
-            "    c := process.spawn_child(\"true\") else: panic(\"spawn\")\n",
-            "c",
-        ),
-        "Listener" => handle(
-            "import std.net\n",
-            "    l := net.listen(\"127.0.0.1:0\") else: panic(\"listen\")\n",
-            "l",
-        ),
-        "Socket" => handle(
-            "import std.net\n",
-            "    l := net.listen(\"127.0.0.1:0\") else: panic(\"listen\")\n    addr := l.addr() else: panic(\"addr\")\n    s := net.connect(addr) else: panic(\"connect\")\n",
-            "s",
-        ),
         _ => return None,
     };
     Some(Receiver {
@@ -610,9 +597,6 @@ fn uses(ty: &str, protocol: &str, args: &[String]) -> Vec<Use> {
         // No operator reads it: a direct call is the reference.
         let call = match protocol {
             "Sized" => "print(x.len())",
-            "Reader" if ty == "Socket" => "print(x.read_bytes(0))",
-            "Reader" => "print(x.read_bytes(4))",
-            "Writer" => "print(x.write_bytes(b\"ab\"))",
             _ => return Vec::new(),
         };
         return vec![Use {
@@ -656,12 +640,6 @@ fn uses(ty: &str, protocol: &str, args: &[String]) -> Vec<Use> {
         )],
         // Only a cursor has it, and no decl lists it.
         Hook::Next => Vec::new(),
-        // It prints the pid, which each run changes.
-        Hook::Str if ty == "Child" => vec![pair(
-            "print(\"{x}\" == \"{x}\")".into(),
-            format!("print(x.{m}() == \"{{x}}\")"),
-            false,
-        )],
         Hook::Str => vec![pair(
             "print(\"{x}\")".into(),
             format!("print(x.{m}())"),

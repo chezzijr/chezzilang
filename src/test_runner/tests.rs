@@ -1694,9 +1694,7 @@ fn run_tests_timed_watchdog(tag: &str, path: &std::path::Path, timeout_ms: u64) 
 /// ancestor and aborts — `go test -timeout 300ms` against a goroutine on `net.Listener.Accept()`
 /// panics `test timed out after 300ms` and never runs the following `t.Fatal`.
 ///
-/// Two fixtures, two park CONSTRUCTION paths: `accept` goes through `park_on_fd` (shared with
-/// `read`/`read_bytes`/`write`), while `connect` has its own `park_on_connect` and its own resume
-/// (`pending_connect`, which never consulted `poll_timed_out`). The connect fixture is
+/// Two fixtures: a wait to read (`accept`) and a wait to write (`connect`). The connect fixture is
 /// deliberately straight-line — no back-edge, no later blocking op — because that is what makes
 /// merely CLEARING the flag at the resume insufficient: the fiber would finish normally, the
 /// nursery would join, and `assert false` would report `FAIL … SWALLOWED`, W7-17's original

@@ -379,10 +379,7 @@ impl Checker {
             | t @ Ty::Atomic(_)
             | t @ Ty::AtomicInt
             | t @ Ty::RwShared(_)
-            | t @ Ty::Socket
-            | t @ Ty::Listener
             | t @ Ty::Fd
-            | t @ Ty::Child
             | t @ Ty::Ptr
             | t @ Ty::Protocol(..)
             | t @ Ty::Module(_)
@@ -706,7 +703,7 @@ impl Checker {
     }
 
     /// Editor hover for a per-name import of a native/reserved TYPE (`import Shared from
-    /// std.concurrency`, `import Socket from std.net`, `import ptr from std.ffi`, …). These branches
+    /// std.concurrency`, `import ptr from std.ffi`, …). These branches
     /// license the name via the per-module sets and short-circuit BEFORE the user-struct import arm
     /// that records a hover, so the import-line token would otherwise show nothing. Records that
     /// token hover with the type's `builtin_type_doc` blurb (else a `(from <module>)` fallback) and
@@ -859,10 +856,7 @@ impl Checker {
             | other @ Ty::Atomic(_)
             | other @ Ty::AtomicInt
             | other @ Ty::RwShared(_)
-            | other @ Ty::Socket
-            | other @ Ty::Listener
             | other @ Ty::Fd
-            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Protocol(..)
@@ -977,10 +971,7 @@ fn scalar_kind_of(ty: &Ty) -> Option<crate::fmtspec::ScalarKind> {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -1013,10 +1004,7 @@ fn renders_as_text(ty: &Ty) -> bool {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Ptr => true,
         Ty::Int
         | Ty::Width(_)

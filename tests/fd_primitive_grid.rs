@@ -2,7 +2,9 @@
 //! program at one worker count. The behaviour is Go's `os.File` over the same syscalls: a disk file
 //! gives all of `n`, a FIFO gives what is there, a `Close` ends a `Read` that waits, and an fd that
 //! nobody holds is closed by a collection. A UDP `recv_from` with no datagram parks its task on the
-//! netpoller from every kind of call site, and waits in place under a host frame.
+//! netpoller from every kind of call site, and waits in place under a host frame. So do the `recv`,
+//! `send`, `accept` and `connect_done` of a stream socket, and the `recv` and `send` of a child's pipe.
+//! Any number of tasks may wait on one fd, as in Go.
 //!
 //! Each run is its own process and must exit 0 with its golden stdout within [`LIMIT`]. A run that
 //! outlives the bound is killed and FAILS. It is never retried.
@@ -48,15 +50,79 @@ fn msg(r: (bytes, str)!) -> str {
     }
 }
 
-fn port(fd: _fd.Fd) -> str { return _fd.local_addr(fd).unwrap() }
+fn port(fd: _fd.Fd) -> str { return _fd.local_addr(fd).unwrap().decode().unwrap() }
 
 fn send_after(ms: int, fd: _fd.Fd, text: str) {
     time.sleep_ms(ms)
     _fd.send_to(fd, text.encode(), port(fd)).unwrap()
 }
 
+fn wait_msg(fd: _fd.Fd, ms: int, ready: Channel[int], out: Channel[str]) {
+    ready.send(1)
+    out.send(msg(_fd.recv_from(fd, 10, ms)))
+}
+
 fn write_into(fd: _fd.Fd, out: Channel[str]) {
     out.send(num(_fd.write(fd, \"x\".repeat(1000000).encode())))
+}
+
+fn done(r: !) -> str {
+    match r {
+        ?_ { return \"ok\" }
+        !e { return \"!\" + e.error() }
+    }
+}
+
+fn opened(r: _fd.Fd!) -> str {
+    match r {
+        ?fd { return \"{fd}\" }
+        !e { return \"!\" + e.error() }
+    }
+}
+
+fn listener() -> _fd.Fd { return _fd.listen(\"127.0.0.1:0\", false).unwrap() }
+
+fn dial(l: _fd.Fd) -> _fd.Fd {
+    c := _fd.connect(port(l)).unwrap()
+    _fd.connect_done(c).unwrap()
+    return c
+}
+
+# the two ends of one TCP connection
+fn pair() -> (_fd.Fd, _fd.Fd) {
+    l := listener()
+    c := dial(l)
+    return (c, _fd.accept(l, -1).unwrap())
+}
+
+fn recv(fd: _fd.Fd, ms: int) -> str { return text(_fd.recv(fd, 10, ms)) }
+
+fn accept(fd: _fd.Fd, ms: int) -> str { return opened(_fd.accept(fd, ms)) }
+
+# Send 20 MB, or until an error. The buffers of the two ends hold less, so it waits for the reader.
+fn send(fd: _fd.Fd, ms: int) -> str {
+    block := \"x\".repeat(1000000).encode()
+    sent := 0
+    while sent < 20000000 {
+        match _fd.send(fd, block, ms) {
+            ?n {
+                if n < 1 { return \"sent {n}\" }
+                sent += n
+            }
+            !e { return \"!\" + e.error() }
+        }
+    }
+    return \"sent\"
+}
+
+# What ends the wait of `recv`, `accept` and `send`.
+fn feed(p: _fd.Fd) { _fd.send(p, b\"a\", -1).unwrap() }
+
+fn call(l: _fd.Fd) { _ := dial(l) }
+
+fn drain(p: _fd.Fd) {
+    got := 0
+    while got < 20000000 { got += _fd.recv(p, 1000000, -1).unwrap().len() }
 }
 ";
 
@@ -365,6 +431,679 @@ parallel {
 ",
             "9995000\n",
         ),
+        "tcp" => (
+            "l := listener()
+c := dial(l)
+p := _fd.accept(l, -1).unwrap()
+print(l, c, p, c == c, c == p, _fd.waits(c), _fd.has_position(c), _fd.has_position(l))
+print(num(_fd.send(c, b\"hello\", -1)), text(_fd.recv(p, 3, -1)), text(_fd.recv(p, 9, -1)))
+print(text(_fd.recv(p, 9, 0)), text(_fd.recv(p, 0, -1)), text(_fd.recv(p, -1, -1)), num(_fd.send(c, b\"\", -1)))
+print(_fd.local_addr(c).unwrap() == _fd.peer_addr(p).unwrap(), _fd.peer_addr(c).unwrap() == _fd.local_addr(l).unwrap())
+print(done(_fd.set_nodelay(c, true)), done(_fd.set_nodelay(c, false)), done(_fd.set_keepalive(c, true)))
+for fd in [c, l] { print(text(_fd.read(fd, 1)), num(_fd.write(fd, b\"x\")), num(_fd.seek(fd, 0, 0))) }
+_fd.send(c, b\"end\", -1).unwrap()
+_fd.close(c)
+print(text(_fd.recv(p, 9, -1)), text(_fd.recv(p, 9, -1)), text(_fd.recv(p, 9, 0)))
+_fd.close(l)
+print(c, text(_fd.recv(c, 1, -1)), text(_fd.recv(c, 0, -1)), num(_fd.send(c, b\"\", -1)), opened(_fd.accept(l, -1)))
+print(done(_fd.connect_done(c)), done(_fd.set_nodelay(c, true)), done(_fd.set_keepalive(c, true)))
+print(text(_fd.local_addr(l)), text(_fd.peer_addr(c)))
+",
+            "Fd(open) Fd(open) Fd(open) true false false false false\n\
+             5 b'hel' b'lo'\n\
+             !timeout b'' b'' 0\n\
+             true true\n\
+             ok ok ok\n\
+             !Operation not supported (os error 95) !Operation not supported (os error 95) \
+             !Illegal seek (os error 29)\n\
+             !Operation not supported (os error 95) !Operation not supported (os error 95) \
+             !Illegal seek (os error 29)\n\
+             b'end' b'' b''\n\
+             Fd(closed) !recv on a closed socket !recv on a closed socket \
+             !send on a closed socket !accept on a closed socket\n\
+             !connect_done on a closed socket !set_nodelay on a closed socket \
+             !set_keepalive on a closed socket\n\
+             !local_addr on a closed socket !peer_addr on a closed socket\n",
+        ),
+        "unix" => (
+            "path := b\"@DIR@/s\"
+l := _fd.listen_unix(path).unwrap()
+c := _fd.connect_unix(path).unwrap()
+p := _fd.accept(l, -1).unwrap()
+print(l, c, p, done(_fd.connect_done(c)), done(_fd.set_keepalive(c, true)))
+print(num(_fd.send(c, b\"hello\", -1)), text(_fd.recv(p, 9, -1)), text(_fd.recv(p, 9, 0)))
+for a in [_fd.local_addr(l), _fd.peer_addr(c), _fd.peer_addr(p)] { print(text(a)) }
+_fd.close(c)
+print(text(_fd.recv(p, 9, -1)))
+print(opened(_fd.listen_unix(path)))
+print(opened(_fd.connect_unix(b\"@DIR@/none\")))
+",
+            "Fd(open) Fd(open) Fd(open) ok ok\n\
+             5 b'hello' !timeout\n\
+             b'@DIR@/s'\n\
+             b'@DIR@/s'\n\
+             !unnamed unix socket\n\
+             b''\n\
+             !@DIR@/s: Address already in use (os error 98)\n\
+             !@DIR@/none: No such file or directory (os error 2)\n",
+        ),
+        "wrong_kind" => (
+            "file := _fd.open(b\"@FILE@\", _fd.CREATE).unwrap()
+udp := _fd.udp_bind(\"127.0.0.1:0\").unwrap()
+c, _ := pair()
+l := listener()
+errors := [
+    text(_fd.recv(l, 1, -1)),
+    num(_fd.send(udp, b\"x\", -1)),
+    opened(_fd.accept(c, -1)),
+    done(_fd.connect_done(l)),
+    done(_fd.set_nodelay(udp, true)),
+    done(_fd.set_keepalive(l, true)),
+    text(_fd.peer_addr(l)),
+    msg(_fd.recv_from(c, 1, -1)),
+    text(_fd.local_addr(file)),
+    text(_fd.local_addr(_fd.console(1))),
+]
+for e in errors { print(e) }
+",
+            "!Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n",
+        ),
+        // At one worker the sibling reads only when the full send parks.
+        "full_send" => (
+            "c, p := pair()
+sent := Channel[int](1)
+got := Channel[int](1)
+parallel {
+    spawn {
+        block := \"x\".repeat(1000000).encode()
+        total := 0
+        while total < 20000000 { total += _fd.send(c, block, -1).unwrap() }
+        _fd.close(c)
+        sent.send(total)
+    }
+    spawn {
+        total := 0
+        block := _fd.recv(p, 1000000, -1).unwrap()
+        while block.len() > 0 {
+            total += block.len()
+            block = _fd.recv(p, 1000000, -1).unwrap()
+        }
+        got.send(total)
+    }
+}
+a := sent.recv().unwrap()
+print(a >= 20000000, a == got.recv().unwrap())
+",
+            "true true\n",
+        ),
+        "connect" => (
+            "for addr in [\"127.0.0.1:1\", \"localhost:1\"] {
+    match _fd.connect(addr) {
+        ?fd { print(done(_fd.connect_done(fd))) }
+        !e { print(\"!\" + e.error()) }
+    }
+}
+l := listener()
+c := _fd.connect(port(l)).unwrap()
+print(done(_fd.connect_done(c)), opened(_fd.accept(l, -1)), done(_fd.connect_done(c)))
+print(opened(_fd.listen(\"nope\", false)), opened(_fd.listen(port(l), false)) == \"!{port(l)}: Address already in use (os error 98)\")
+print(opened(_fd.listen(\"127.0.0.1:0\", true)))
+",
+            "!Connection refused (os error 111)\n\
+             !invalid socket address syntax\n\
+             ok Fd(open) ok\n\
+             !nope: invalid socket address true\n\
+             Fd(open)\n",
+        ),
+        // The listener queues 129 connections. The handshake of the last one goes on only after an
+        // `accept`, and at one worker the sibling accepts only when `connect_done` parks.
+        "connect_waits" => (
+            "l := listener()
+fds := [_fd.connect(port(l)).unwrap() for _ in 0..130]
+parallel {
+    spawn { print(done(_fd.connect_done(fds[129]))) }
+    spawn { for _ in 0..130 { _ := _fd.accept(l, -1).unwrap() } }
+}
+",
+            "ok\n",
+        ),
+        "stream_limits" => (
+            "c, p := pair()
+for op, fd in [(recv, c), (accept, listener()), (send, p)] {
+    now := op(fd, 0)
+    start := time.monotonic()
+    print(now, op(fd, 60), time.monotonic() - start >= 0.055)
+}
+",
+            "!timeout !timeout true\n!timeout !timeout true\n!timeout !timeout true\n",
+        ),
+        "stream_ends" => (
+            "c, _c_peer := pair()
+s, _s_peer := pair()
+for op, fd in [(recv, c), (accept, listener()), (send, s)] {
+    ready := Channel[int](1)
+    r := recover {
+        parallel {
+            spawn {
+                ready.send(1)
+                print(\"got\", op(fd, -1))
+            }
+            spawn {
+                _ := ready.recv()
+                panic(\"boom\")
+            }
+        }
+    }
+    match r {
+        ?_ { print(\"no fault\") }
+        !e { print(e.error()) }
+    }
+    parallel {
+        spawn {
+            ready.send(1)
+            print(op(fd, -1))
+        }
+        spawn {
+            _ := ready.recv()
+            _fd.close(fd)
+        }
+    }
+}
+",
+            "boom\n!recv on a closed socket\nboom\n!accept on a closed socket\n\
+             boom\n!send on a closed socket\n",
+        ),
+        "stream_defer" => (
+            "c, p := pair()
+l := listener()
+for op, fd, other, sibling in [(recv, c, p, feed), (accept, l, l, call), (send, c, p, drain)] {
+    out := Channel[str](1)
+    fn body() {
+        defer { out.send(op(fd, -1)) }
+    }
+    parallel {
+        spawn body()
+        spawn sibling(other)
+    }
+    print(out.recv())
+}
+",
+            "b'a'\nFd(open)\nsent\n",
+        ),
+        // As `udp_callback`: each call waits in place, and the sibling still runs.
+        "stream_callback" => (
+            "import std.ffi
+extern \"libc.so.6\" {
+    fn qsort(base: ffi.ptr, n: int, size: int, cmp: fn(ffi.ptr, ffi.ptr) -> int)
+}
+c, p := pair()
+l := listener()
+idle, _keep := pair()
+quiet := listener()
+fn cmp(_a: ffi.ptr, _b: ffi.ptr) -> int {
+    print(recv(idle, 30), recv(c, -1), accept(quiet, 30), accept(l, -1), send(c, -1), send(c, 30))
+    return 0
+}
+parallel {
+    spawn {
+        buf := ffi.alloc(16)
+        ffi.store_int64_at(buf, 0, 9)
+        ffi.store_int64_at(buf, 8, 4)
+        qsort(buf, 2, 8, cmp)
+        ffi.free(buf)
+    }
+    spawn {
+        feed(p)
+        call(l)
+        drain(p)
+    }
+}
+",
+            "!timeout b'a' !timeout Fd(open) sent !timeout\n",
+        ),
+        "stream_hot" | "stream_cold" => (
+            "fn sum(s: _fd.Fd, n: int) -> int {
+    total := 0
+    for i in 0..n {
+        _fd.send(s, b\"12345\", -1).unwrap()
+        total += i * _fd.recv(s, 5, -1).unwrap().len()
+    }
+    return total
+}
+c, p := pair()
+parallel {
+    spawn { print(sum(c, 2000)) }
+    spawn { _ := sum(p, 2000) }
+}
+",
+            "9995000\n",
+        ),
+        "utf8_prefix" => (
+            "for data in [b\"\", b\"ok\", \"é€😀\".encode()] { print(_fd.utf8_prefix(data)) }
+for whole in [\"é\", \"€\", \"😀\"] {
+    data := (\"a\" + whole).encode()
+    print([_fd.utf8_prefix(data[..n]) for n in 1..data.len() + 1])
+}
+print([_fd.utf8_prefix(data) for data in [b\"ab\\xffcd\", b\"a\\xc3(\", b\"\\x80\"]])
+",
+            "(0, false)\n(2, false)\n(9, false)\n\
+             [(1, false), (1, true), (3, false)]\n\
+             [(1, false), (1, true), (1, true), (4, false)]\n\
+             [(1, false), (1, true), (1, true), (1, true), (5, false)]\n\
+             [(2, false), (1, false), (0, false)]\n",
+        ),
+        // Several tasks on one fd. No cell depends on which task parks first.
+        "two_ways" => (
+            "import std.net
+l := net.listen(\"127.0.0.1:0\").unwrap()
+c := net.connect(l.addr().unwrap()).unwrap()
+p := l.accept().unwrap()
+read := Channel[str](1)
+wrote := Channel[int](1)
+parallel {
+    spawn { read.send(c.read(10).unwrap()) }
+    spawn { wrote.send(c.write(\"x\".repeat(20000000)).unwrap()) }
+    spawn {
+        n := 0
+        while n < 20000000 { n += p.read_bytes(1000000).unwrap().len() }
+        p.write(\"done\").unwrap()
+    }
+}
+print(read.recv(), wrote.recv())
+",
+            "done 20000000\n",
+        ),
+        "two_accepts" => (
+            "import std.net
+l := net.listen(\"127.0.0.1:0\").unwrap()
+ready := Channel[int](2)
+out := Channel[str](2)
+fn take(l: net.Listener, ready: Channel[int], out: Channel[str]) {
+    ready.send(1)
+    out.send(l.accept().unwrap().read(1).unwrap())
+}
+parallel {
+    spawn take(l, ready, out)
+    spawn take(l, ready, out)
+    spawn {
+        for _ in 0..2 { _ := ready.recv() }
+        for name in [\"a\", \"b\"] { net.connect(l.addr().unwrap()).unwrap().write(name).unwrap() }
+    }
+}
+got := [out.recv().unwrap(), out.recv().unwrap()]
+got.sort()
+print(got)
+",
+            "['a', 'b']\n",
+        ),
+        "two_receivers" => (
+            "s := _fd.udp_bind(\"127.0.0.1:0\").unwrap()
+ready := Channel[int](2)
+out := Channel[str](2)
+parallel {
+    spawn wait_msg(s, -1, ready, out)
+    spawn wait_msg(s, -1, ready, out)
+    spawn {
+        for _ in 0..2 { _ := ready.recv() }
+        for text in [b\"a\", b\"b\"] { _fd.send_to(s, text, port(s)).unwrap() }
+    }
+}
+got := [out.recv().unwrap(), out.recv().unwrap()]
+got.sort()
+print(got)
+",
+            "[\"b'a'\", \"b'b'\"]\n",
+        ),
+        // The datagram is sent after the first waiter ended, so only the second can get it.
+        "one_limit" => (
+            "s := _fd.udp_bind(\"127.0.0.1:0\").unwrap()
+ready := Channel[int](2)
+short := Channel[str](1)
+long := Channel[str](1)
+parallel {
+    spawn wait_msg(s, -1, ready, long)
+    spawn {
+        _ := ready.recv()
+        wait_msg(s, 30, ready, short)
+        print(short.recv())
+        _fd.send_to(s, b\"late\", port(s)).unwrap()
+    }
+}
+print(long.recv())
+",
+            "!timeout\nb'late'\n",
+        ),
+        "one_cancel" => (
+            "s := _fd.udp_bind(\"127.0.0.1:0\").unwrap()
+ready := Channel[int](2)
+out := Channel[str](2)
+parallel {
+    spawn wait_msg(s, -1, ready, out)
+    spawn {
+        _ := ready.recv()
+        r := recover {
+            parallel {
+                spawn wait_msg(s, -1, ready, out)
+                spawn {
+                    _ := ready.recv()
+                    panic(\"boom\")
+                }
+            }
+        }
+        match r {
+            ?_ { print(\"no fault\") }
+            !e { print(e.error()) }
+        }
+        _fd.send_to(s, b\"late\", port(s)).unwrap()
+    }
+}
+print(out.recv(), out.try_recv())
+",
+            "boom\nb'late' None\n",
+        ),
+        "close_three" => (
+            "s := _fd.udp_bind(\"127.0.0.1:0\").unwrap()
+ready := Channel[int](3)
+out := Channel[str](3)
+parallel {
+    for _ in 0..3 { spawn wait_msg(s, -1, ready, out) }
+    spawn {
+        for _ in 0..3 { _ := ready.recv() }
+        _fd.close(s)
+    }
+}
+for _ in 0..3 { print(out.recv()) }
+",
+            "!recv_from on a closed socket\n\
+             !recv_from on a closed socket\n\
+             !recv_from on a closed socket\n",
+        ),
+        // A child that is silent is `cat`: when the harness ends chezzi, its stdin ends, and so does it.
+        "child_cancel" => (
+            "import std.process
+c := process.spawn_child(\"cat\").unwrap()
+ready := Channel[int](1)
+r := recover {
+    parallel {
+        spawn {
+            ready.send(1)
+            print(\"got\", text(c.stdout().read_bytes(1)))
+        }
+        spawn {
+            _ := ready.recv()
+            panic(\"boom\")
+        }
+    }
+}
+match r {
+    ?_ { print(\"no fault\") }
+    !e { print(e.error()) }
+}
+c.kill().unwrap()
+print(c.wait_child().unwrap().code)
+",
+            "boom\n-1\n",
+        ),
+        // At one worker the sibling writes only when the read lets it run.
+        "child_sibling" => (
+            "import std.process
+c := process.spawn_child(\"cat\").unwrap()
+parallel {
+    spawn { print(text(c.stdout().read_bytes(10))) }
+    spawn { c.stdin().write_bytes(b\"hi\").unwrap() }
+}
+c.stdin().close().unwrap()
+print(text(c.stdout().read_bytes(10)), text(c.stderr().read_bytes(0)), c.wait_child().unwrap().code)
+",
+            "b'hi'\nb'' b'' 0\n",
+        ),
+        "child_ends" => (
+            "p, _in, out, err := _fd.process_spawn(\"cat\", [], {}, {}, b\"\").unwrap()
+start := time.monotonic()
+print(recv(out, 0), recv(out, 60), time.monotonic() - start >= 0.055)
+ready := Channel[int](1)
+parallel {
+    spawn {
+        ready.send(1)
+        print(recv(err, -1))
+    }
+    spawn {
+        _ := ready.recv()
+        _fd.close(err)
+    }
+}
+parallel {
+    spawn {
+        ready.send(1)
+        print(recv(out, -1))
+    }
+    spawn {
+        _ := ready.recv()
+        _fd.process_signal(p, \"KILL\").unwrap()
+    }
+}
+print(num(_fd.process_wait(p, 0)))
+",
+            "!timeout !timeout true\n!recv on a closed socket\nb''\n-1\n",
+        ),
+        // The first child ends before the write, and the second one while the write waits.
+        "child_broken_pipe" => (
+            "import std.process
+c := process.spawn_child(\"true\").unwrap()
+_ := c.wait_child().unwrap()
+print(num(c.stdin().write_bytes(b\"x\")))
+c = process.spawn_child(\"sleep\", [\"100\"]).unwrap()
+ready := Channel[int](1)
+parallel {
+    spawn {
+        ready.send(1)
+        print(num(c.stdin().write_bytes(\"x\".repeat(1000000).encode())))
+    }
+    spawn {
+        _ := ready.recv()
+        c.kill().unwrap()
+    }
+}
+print(c.wait_child().unwrap().code)
+",
+            "!stdin: Broken pipe (os error 32)\n!stdin: Broken pipe (os error 32)\n-1\n",
+        ),
+        "child_big" => (
+            "import std.process
+fn size(r: process.ChildReader) -> int { return r.read_all().unwrap().len() }
+both := \"head -c 1000000 /dev/zero & head -c 1000000 /dev/zero >&2; wait\"
+c := process.spawn_child(\"sh\", [\"-c\", both]).unwrap()
+out := Channel[int](2)
+parallel {
+    spawn { out.send(size(c.stdout())) }
+    spawn { out.send(size(c.stderr())) }
+}
+print(out.recv(), out.recv(), c.wait_child().unwrap().code)
+c = process.spawn_child(\"cat\").unwrap()
+parallel {
+    spawn {
+        print(num(c.stdin().write_bytes(\"x\".repeat(1000000).encode())))
+        c.stdin().close().unwrap()
+    }
+    spawn { out.send(size(c.stdout())) }
+}
+print(out.recv(), c.wait_child().unwrap().code)
+",
+            "1000000 1000000 0\n1000000\n1000000 0\n",
+        ),
+        "child_wait" => (
+            "fn start(cmd: str, args: List[str]) -> (_fd.Fd, _fd.Fd, _fd.Fd, _fd.Fd) {
+    return _fd.process_spawn(cmd, args, {}, {}, b\"\").unwrap()
+}
+p, _in, _out, _err := start(\"cat\", [])
+print(p, num(_fd.process_wait(p, 30)), num(_fd.process_wait(p, 0)))
+p, _in, _out, _err = start(\"sh\", [\"-c\", \"exit 7\"])
+print(num(_fd.process_wait(p, 60000)), num(_fd.process_wait(p, 0)), done(_fd.process_signal(p, \"TERM\")))
+for ms in [0, 60000] {
+    p, _in, _out, _err = start(\"cat\", [])
+    ready := Channel[int](1)
+    parallel {
+        spawn {
+            ready.send(1)
+            print(num(_fd.process_wait(p, ms)))
+        }
+        spawn {
+            _ := ready.recv()
+            print(_fd.process_id(p) > 0, done(_fd.process_signal(p, \"TERM\")))
+        }
+    }
+}
+match _fd.process_spawn(\"@DIR@/none\", [], {}, {}, b\"\") {
+    ?_ { print(\"started\") }
+    !e { print(\"!\" + e.error()) }
+}
+",
+            "Fd(open) !timeout -1\n7 7 ok\ntrue ok\n-1\ntrue ok\n-1\n\
+             !failed to run command: No such file or directory (os error 2)\n",
+        ),
+        "child_wrong_kind" => (
+            "file := _fd.open(b\"@FILE@\", _fd.CREATE).unwrap()
+p, sin, out, _err := _fd.process_spawn(\"cat\", [], {}, {}, b\"\").unwrap()
+no_id := recover { print(_fd.process_id(file)) }
+errors := [
+    num(_fd.process_wait(file, 0)),
+    done(_fd.process_signal(out, \"TERM\")),
+    done(no_id),
+    text(_fd.recv(p, 1, -1)),
+    num(_fd.send(p, b\"x\", -1)),
+    text(_fd.read(p, 1)),
+    num(_fd.write(p, b\"x\")),
+    text(_fd.recv(sin, 1, -1)),
+    num(_fd.send(out, b\"x\", -1)),
+    text(_fd.local_addr(out)),
+    text(_fd.peer_addr(out)),
+    done(_fd.set_nodelay(out, true)),
+    done(_fd.connect_done(out)),
+]
+for e in errors { print(e) }
+_fd.close(sin)
+print(num(_fd.process_wait(p, 0)))
+",
+            "!Bad file descriptor (os error 9)\n\
+             !Bad file descriptor (os error 9)\n\
+             !process_id: Bad file descriptor (os error 9)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Operation not supported (os error 95)\n\
+             !Operation not supported (os error 95)\n\
+             !Bad file descriptor (os error 9)\n\
+             !Bad file descriptor (os error 9)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             !Socket operation on non-socket (os error 88)\n\
+             0\n",
+        ),
+        // `timeout` says 124 when its `cat` still had an open stdin, and 0 when a collection closed it.
+        "child_kept" => (
+            "import std.process
+fn ends() -> (process.ChildWriter, process.ChildReader) {
+    c := process.spawn_child(\"cat\").unwrap()
+    return (c.stdin(), c.stdout())
+}
+fn reader() -> process.ChildReader {
+    return process.spawn_child(\"sh\", [\"-c\", \"timeout 0.3 cat; echo $?\"]).unwrap().stdout()
+}
+w, r := ends()
+print([\"{i}\" for i in 0..3])
+print(num(w.write_bytes(b\"hi\")), text(r.read_bytes(9)))
+w.close().unwrap()
+print(text(r.read_bytes(9)))
+r = reader()
+print([\"{i}\" for i in 0..3])
+print(text(r.read_bytes(9)))
+",
+            "['0', '1', '2']\n2 b'hi'\nb''\n['0', '1', '2']\nb'124\\n'\n",
+        ),
+        // Other tasks collect all the time, and a write that parks still has its own bytes.
+        "parked_args" => (
+            "import std.net
+import Shared from std.concurrency
+l := net.listen(\"127.0.0.1:0\").unwrap()
+c := net.connect(l.addr().unwrap()).unwrap()
+p := l.accept().unwrap()
+over := Shared(false)
+parallel {
+    spawn {
+        got := 0
+        while got < 40000000 { got += p.read_bytes(1000000).unwrap().len() }
+    }
+    spawn {
+        for _ in 0..5 { _ := c.write_bytes(\"x\".repeat(8000000).encode()).unwrap() }
+        over.set(true)
+    }
+    for _ in 0..4 {
+        spawn { while not over.get() { _ := \"{over.get()}a\" } }
+    }
+}
+print(\"all\")
+",
+            "all\n",
+        ),
+        // The queue of the listener is full, so each dial waits until its sibling fails.
+        "dial_cancel" => (
+            "import std.net
+fn open_fds() -> int { return fs.list_dir(\"/proc/self/fd\").unwrap().len() }
+l := listener()
+addr := port(l)
+fds := [_fd.connect(addr).unwrap() for _ in 0..130]
+start := open_fds()
+r := recover {
+    parallel {
+        for _ in 0..50 { spawn { print(\"got\", net.connect(addr)) } }
+        spawn {
+            while open_fds() - start < 50 { time.sleep_ms(1) }
+            panic(\"boom\")
+        }
+    }
+}
+match r {
+    ?_ { print(\"no fault\") }
+    !e { print(e.error()) }
+}
+print(fds.len(), open_fds() - start < 10)
+",
+            "boom\n130 true\n",
+        ),
+        "carry_once" => (
+            "import std.net
+import Shared from std.concurrency
+l := net.listen(\"127.0.0.1:0\").unwrap()
+s := net.connect(l.addr().unwrap()).unwrap()
+p := l.accept().unwrap()
+_ := p.write_bytes(b\"a\\xff\" + \"x\".repeat(5000).encode()).unwrap()
+p.close()
+print(s.read(100000))
+seen := Shared(0)
+parallel {
+    for _ in 0..4 {
+        spawn {
+            while true {
+                n := s.read_bytes(1).unwrap().len()
+                if n == 0 { break }
+                seen.update(fn(v: int) -> int: v + n)
+            }
+        }
+    }
+}
+print(seen.get())
+",
+            "a\n5001\n",
+        ),
         other => panic!("unknown kind {other}"),
     }
 }
@@ -396,12 +1135,12 @@ fn assert_cell(kind: &str, threads: &str) {
         .stderr(Stdio::piped())
         .env("CHEZZI_THREADS", threads.trim_start_matches('t'))
         .env_remove("CHEZZI_GC_STRESS");
-    if kind == "dropped" {
+    if matches!(kind, "dropped" | "child_kept" | "parked_args") {
         cmd.env("CHEZZI_GC_STRESS", "1");
     }
     match kind {
-        "udp_hot" => cmd.env("CHEZZI_JIT_HOT", "0"),
-        "udp_cold" => cmd.env("CHEZZI_JIT", "0"),
+        "udp_hot" | "stream_hot" => cmd.env("CHEZZI_JIT_HOT", "0"),
+        "udp_cold" | "stream_cold" => cmd.env("CHEZZI_JIT", "0"),
         _ => &mut cmd,
     };
     let mut child = cmd.spawn().expect("spawn chezzi");
@@ -437,26 +1176,57 @@ fn assert_cell(kind: &str, threads: &str) {
     assert_eq!(out, want, "{name}: stdout\nstderr:\n{err}");
 }
 
-grid_tests!(KINDS x THREADS: [disk, closed, no_open, facts, console, sibling, close_ends, dropped, file_protocols, udp, udp_sites, udp_timeout, udp_ends, udp_callback, udp_hot, udp_cold] x [t1, t4] => crate::assert_cell);
+grid_tests!(KINDS x THREADS: [disk, closed, no_open, facts, console, sibling, close_ends, dropped, file_protocols, udp, udp_sites, udp_timeout, udp_ends, udp_callback, udp_hot, udp_cold, tcp, unix, wrong_kind, full_send, connect, connect_waits, stream_limits, stream_ends, stream_defer, stream_callback, stream_hot, stream_cold, utf8_prefix, two_ways, two_accepts, two_receivers, one_limit, one_cancel, close_three, child_cancel, child_sibling, child_ends, child_broken_pipe, child_big, child_wait, child_wrong_kind, child_kept, parked_args, dial_cancel, carry_once] x [t1, t4] => crate::assert_cell);
 
-/// `chezzi test --timeout` ends a `recv_from` that waits without end, parked or in place.
+/// `chezzi test --timeout` ends a call that waits without end, parked or in place.
 #[test]
 fn a_test_timeout_ends_a_parked_recv() {
+    let stream = "l := _fd.listen(\"127.0.0.1:0\", false).unwrap()
+    c := _fd.connect(_fd.local_addr(l).unwrap().decode().unwrap()).unwrap()
+    _fd.connect_done(c).unwrap()";
+    let calls = [
+        (
+            "recv_from",
+            "s := _fd.udp_bind(\"127.0.0.1:0\").unwrap()",
+            "_ := _fd.recv_from(s, 1, -1)",
+        ),
+        ("recv", stream, "_ := _fd.recv(c, 1, -1)"),
+        (
+            "accept",
+            "l := _fd.listen(\"127.0.0.1:0\", false).unwrap()",
+            "_ := _fd.accept(l, -1)",
+        ),
+        (
+            "recv of a child",
+            "_p, _in, out, _err := _fd.process_spawn(\"cat\", [], {}, {}, b\"\").unwrap()",
+            "_ := _fd.recv(out, 1, -1)",
+        ),
+        (
+            "send",
+            stream,
+            "for _ in 0..20 { _ := _fd.send(c, \"x\".repeat(1000000).encode(), -1) }",
+        ),
+    ];
     let dir = std::env::temp_dir().join(format!("chz-fd-timeout-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let path = dir.join("main_test.chz");
-    std::fs::write(
-        &path,
-        "import std._fd\ntest fn waits() {\n    s := _fd.udp_bind(\"127.0.0.1:0\").unwrap()\n    _ := _fd.recv_from(s, 1, -1)\n    print(\"on\")\n}\n",
-    )
-    .expect("write program");
-    let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
-        .args(["test", "--timeout=200"])
-        .arg(&path)
-        .output()
-        .expect("run chezzi");
+    for (name, setup, call) in calls {
+        let path = dir.join("main_test.chz");
+        std::fs::write(
+            &path,
+            format!("import std._fd\ntest fn waits() {{\n    {setup}\n    {call}\n    print(\"on\")\n}}\n"),
+        )
+        .expect("write program");
+        let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+            .args(["test", "--timeout=200"])
+            .arg(&path)
+            .output()
+            .expect("run chezzi");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{name}: {text}");
+        assert!(
+            text.contains("test exceeded --timeout (200ms)"),
+            "{name}: {text}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(out.status.code(), Some(1), "{text}");
-    assert!(text.contains("test exceeded --timeout (200ms)"), "{text}");
 }

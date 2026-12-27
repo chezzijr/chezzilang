@@ -33,7 +33,7 @@ somebody asks why the milestone stops at one module.
 ### Three implementation traps, all measured in this tree
 
 **1. Kill the process GROUP, never the PID.** `cmd`/`run`/`run_bytes` shell out through `sh -c`
-(`src/native/process.rs:51`), so the real workload is frequently a *grandchild*. Measured:
+(`shell_command` in `src/native/process.rs`), so the real workload is frequently a *grandchild*. Measured:
 
 ```
 sh -c '<victim> | cat'        sh=1959641   victim=1959643
@@ -47,7 +47,7 @@ is `std::os::unix::process::CommandExt::process_group(0)` at spawn plus `kill(-p
 correct whether or not the shell `exec`-optimizes into a single process.
 
 **2. `.output()` has to go.** It consumes the child and only returns on exit, so there is no handle to
-kill. `spawn_shell` (`src/native/process.rs:49`) must become `.spawn()` + a retained `Child`, with the
+kill. `output` (`src/native/process.rs`) must become `.spawn()` + a retained Rust `Child`, with the
 pipe draining moved onto that handle. This is a refactor of the module's core, not a new parameter —
 budget it as such.
 
@@ -88,7 +88,7 @@ case — the one that motivated this milestone — still broken.
 
 | phase | deliverable | runnable proof |
 |---|---|---|
-| **M25a** | `spawn_shell` → `spawn()` + retained `Child` + `process_group(0)`; pipe draining on the handle | every existing `std.process` test unchanged, no behaviour change yet |
+| **M25a** | `output` → `spawn()` + retained Rust `Child` + `process_group(0)`; pipe draining on the handle | every existing `std.process` test unchanged, no behaviour change yet |
 | **M25b** | group kill on the **ambient** scope cancel, TERM→grace→KILL | the three rows in the table above abort in ~ms instead of running to completion; `chezzi test --timeout` reports a real abort, not the `W7-57` post-hoc `TIMED-OUT` |
 | **M25c** | explicit `Token` parameter, precedence over ambient | a `cancel.timeout(200)` threaded into a `cmd` kills it; a derived child token cascades (§6e) |
 | **M25d** | docs + the `std.request` follow-on decision | the generated stdlib docs' blocking-call note narrows to `fs`/`io`/`request`; `std.cancel` §6e gains the effective-cancellation case |
