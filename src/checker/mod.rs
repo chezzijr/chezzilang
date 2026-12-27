@@ -759,6 +759,14 @@ struct ProtocolInfo {
     is_std: bool,
 }
 
+impl ProtocolInfo {
+    /// A bundle (`Arithmetic`, `Num`) has parents and no method of its own, required or default: a
+    /// type meets it by its parts and never lists it (Rust: a trait alias cannot be implemented).
+    fn is_bundle(&self) -> bool {
+        self.methods.is_empty() && self.defaults.is_empty() && !self.embeds.is_empty()
+    }
+}
+
 /// One protocol DEFAULT: its resolved signature. The BODY lives in the declaration's AST (the one
 /// source the compiler reads and the checker's body pass walks), so a default has no second copy.
 #[derive(Clone)]

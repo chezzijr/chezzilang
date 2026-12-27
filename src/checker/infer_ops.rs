@@ -252,6 +252,13 @@ impl Checker {
                 None => self.infer_value(it),
             })
             .collect();
+        let filled = self.closed_slot(elem_expected, &tys);
+        let expected = match (&filled, expected) {
+            (None, Some(Ty::List(e))) if !e.is_unknown() => None,
+            (Some(_) | None, _) => expected,
+        };
+        let filled = filled.map(Ty::list);
+        let expected = filled.as_ref().or(expected);
 
         // TICKET-032 A2 — CLOSED. This gate used to be all-or-nothing: one element not assignable to
         // `e` abandoned the expected path entirely and fell through to the bottom-up homogeneity
@@ -306,6 +313,18 @@ impl Checker {
         Ty::list(elem)
     }
 
+    /// The declared element type of a literal, a hole in one of its protocols (`P[?]`, a call's
+    /// unsolved `P[T]`) filled from the elements' types. `None` when they leave it open: the literal
+    /// then reads its type from its elements alone.
+    fn closed_slot(&self, slot: Option<Ty>, elems: &[Ty]) -> Option<Ty> {
+        let slot = slot?;
+        let solved = |t: &Ty| !t.is_unknown() && !t.has_hole();
+        if !Self::has_open_protocol(&slot, &solved) {
+            return Some(slot);
+        }
+        self.fill_slot(&slot, elems)
+    }
+
     /// Infer the type of a map literal `{k: v, …}`. Keys must share one (hashable) type, values
     /// another; heterogeneity and non-hashable keys are errors. Empty `{}` → `map[?, ?]`.
     pub(super) fn infer_set(&mut self, elems: &[Expr], expected: Option<&Ty>) -> Ty {
@@ -322,11 +341,15 @@ impl Checker {
             _ => None,
         };
         let mut elem = Ty::Unknown;
+        let mut tys = Vec::with_capacity(elems.len());
         for e in elems {
-            let et = match &elem_expected {
+            tys.push(match &elem_expected {
                 Some(x) => self.infer_value_in(e, x),
                 None => self.infer_value(e),
-            };
+            });
+        }
+        let elem_expected = self.closed_slot(elem_expected, &tys);
+        for (e, et) in elems.iter().zip(tys) {
             if !et.is_unknown()
                 && let Some(why) = self.key_ty_reject(&et)
                 && self.pending_key_reject.as_deref() != Some(why.as_str())
@@ -409,6 +432,8 @@ impl Checker {
             };
             val_tys.push(vt);
         }
+        let key_expected = self.closed_slot(key_expected, &key_tys);
+        let val_expected = self.closed_slot(val_expected, &val_tys);
 
         // TICKET-032 A2 — CLOSED, the `infer_list` twin: an expected key/value type is reported per
         // ENTRY instead of falling through to bottom-up homogeneity, closing the same

@@ -11,7 +11,8 @@ signature is the conforming type. Another module uses a protocol after
 A method with a body is a default, as Rust's `trait` provided method. Only a type that **lists** the
 protocol inherits it, and only for a name the type does not itself declare as a method. A method of
 the same signature overrides the default, also through a protocol value and a bound (Rust, Python). The
-signature is the parameter types and the return type, not the parameter names. A type that lists the
+signature is the parameter types and the return type; a method with that signature and other parameter
+names is an error, as for a required method (the names of an `eq`, `ne` or `str` are free). A type that lists the
 protocol twice (`P[int], P[str]`) overrides only with a signature that fits both, and a method with a
 `where` that some instantiation fails is no override (Rust E0276). Any other method of the name is
 ordinary: `d.m()` calls it, and a protocol value, a bound and UFCS (`Protocol.m(d)`) still run the
@@ -29,6 +30,18 @@ bodied default runs the protocol's own body — the same body a listing type inh
 same-named method on the receiver cannot stand in for it. A requirement dispatches on the receiver
 (its own method, or the built-in row for `int`/`str`/…). A STATIC requirement has no receiver and is
 rejected here: call it on a concrete type or through a bound.
+
+The receiver must satisfy the protocol, also when it has a method of the name (Rust E0277), and its
+listing types the call: with `struct S(P[int])`, `P.get(S(1))` is an `int`.
+
+| program | error |
+|---|---|
+| `Sized.len(5)` | `type int does not satisfy Sized` |
+| `Sh.show(Two(), 1)` with `struct Two(Sh[int], Sh[str])` and `fn show(self, x: T)` | `type Two does not satisfy Sh in one way (Two lists Sh[int], Sh[str])` |
+| `Add.add(a, b)` and `a.add(b)` with `a: V`, `b: V` for a `protocol V(Add)` | `method 'add' is not callable through the protocol value V` (see *object safety* below); `Eq.eq(a, b)` is free and runs |
+| `x: P[int] = Two()` with `struct Two(P[int], P[str])` that has a `get` for each | `type Two does not satisfy P (its get is picked by the target type…)`: a call through `P` names `get` alone. Call `Two().get[int]()` |
+
+`Two().show(1)` on the type itself reads the listing by the same rule as `Sh.show(Two(), 1)`.
 
 ```chezzi
 protocol B {
@@ -434,7 +447,7 @@ print((-Vec2(1, 2)).x)               # -1   — unary `-` calls Vec2.neg
 
 A protocol names the protocols it builds on (its **parents**, Rust's supertraits `trait Ord: Eq`) in
 its header, in the list a struct uses: `protocol Ord2(Comparable)`. A protocol with parents and no
-body is a **bundle**, written with no `:`: `protocol Arithmetic(Add, Sub, Mul, Div)`. A body holds
+method of its own, required or default, is a **bundle**, written with no `:`: `protocol Arithmetic(Add, Sub, Mul, Div)`. A body holds
 only `fn` signatures; a protocol name on a body line is a parse error (*a protocol body holds only
 `fn` signatures; name the protocols it builds on in its header*). A type satisfies the protocol if it
 satisfies every parent (transitively) and has every own method. A type that fails a parent is

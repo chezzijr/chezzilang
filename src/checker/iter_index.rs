@@ -98,8 +98,8 @@ impl Checker {
     }
 
     /// What `for x in v` yields per step when `v` has type `ty` -- the one owner of the fact.
-    /// `for`, a comprehension, `List()`/`Set()`/`Map()`, the `Iterable` and `Iterator` bounds and
-    /// the recovery of an `Iterable[T]` bound's `T` all read it. In order:
+    /// `for`, a comprehension, `List()`/`Set()`/`Map()` and the `Iterable` and `Iterator` bounds all
+    /// read it. In order:
     /// 1. a type parameter yields its `Iterator[T]`/`Iterable[T]` bound's `T`;
     /// 2. a declared type with the `iter` hook yields that hook's `Iterator[E]` element (the run
     ///    time calls `iter` wherever the declaration has it, CPython's `__iter__`);
@@ -223,8 +223,7 @@ impl Checker {
 
     /// The `(key, value)` types of `obj[k]` — the `Index` protocol's args. Built-in collections
     /// intrinsically (list/str index by int, map by its key); a user struct via its structural
-    /// `index(self, K) -> V`. Single source of truth for `Index` conformance, `infer_index`, and the
-    /// `Index[K,V]` arg-recovery in generic calls. `None` ⇒ not indexable.
+    /// `index(self, K) -> V`. Single source of truth for `Index` conformance and `infer_index`. `None` ⇒ not indexable.
     pub(super) fn index_kv(&self, ty: &Ty) -> Option<(Ty, Ty)> {
         match ty {
             Ty::List(e) => Some((Ty::Int, (**e).clone())),

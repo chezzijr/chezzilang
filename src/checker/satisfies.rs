@@ -93,8 +93,7 @@ impl Checker {
         if self.protocol_key(p) == self.protocol_key(protocol) && args_match {
             return true;
         }
-        // Subsumption: every `Iterator[T]` IS `Iterable[T]` (its `iter()` returns self).
-        if protocol == "Iterable" && self.protocol_key(p) == "Iterator" && args_match {
+        if is_subsumed(&self.protocol_key(p), protocol) && args_match {
             return true;
         }
         let Some(pinfo) = self.protocol_shape(p) else {
@@ -336,14 +335,9 @@ impl Checker {
         if want_key == "Any" {
             return Ok(Grant::no_intrinsic_method());
         }
-        // A PURE BUNDLE alias (`Arithmetic`, `Collection`: parents, no own methods) is satisfied
-        // exactly when every part is, and is never listed (Rust: a trait alias cannot be
-        // implemented). A `Ty::Param` / `Ty::Protocol` forwards through its own declared
-        // bounds / protocol below.
-        if pinfo.methods.is_empty()
-            && !pinfo.embeds.is_empty()
-            && !matches!(ty, Ty::Param(_) | Ty::Protocol(..))
-        {
+        // A bundle is satisfied exactly when every part is. A `Ty::Param` / `Ty::Protocol` forwards
+        // through its own declared bounds / protocol below.
+        if pinfo.is_bundle() && !matches!(ty, Ty::Param(_) | Ty::Protocol(..)) {
             self.satisfies_parents(ty, protocol, args, pinfo, seen)?;
             return Ok(Grant::no_intrinsic_method());
         }
@@ -358,13 +352,10 @@ impl Checker {
             });
             return if matched {
                 Ok(Grant::no_intrinsic_method())
-            } else if args.is_empty() {
-                Err(format!("type {ty} does not satisfy {protocol_display}"))
             } else {
-                let shown: Vec<String> = args.iter().map(|a| a.to_string()).collect();
                 Err(format!(
-                    "type {ty} does not satisfy {protocol_display}[{}]",
-                    shown.join(", ")
+                    "type {ty} does not satisfy {}",
+                    applied_text(protocol, args)
                 ))
             };
         }
@@ -557,6 +548,22 @@ impl Checker {
             | Ty::Var(_) => return None,
         };
         if self.lists_bound(listed, tps, targs, want, args) {
+            // A call through the protocol names the method alone, so it cannot run one of several
+            // that differ in their result (`fn get(self) -> int` beside `-> str`).
+            for (mname, _) in pinfo.methods.iter() {
+                let overloads = self.nominal_overloads(ty).filter(|o| o.contains_key(mname));
+                if overloads.is_some_and(|o| {
+                    o.slots
+                        .get(mname)
+                        .is_some_and(|r| r.slot == super::from_overload::OverloadSlot::Ret)
+                }) && let Some(Err(why)) = self.witness_overload(ty, mname, &[])
+                {
+                    return Some(Err(format!(
+                        "type {ty} does not satisfy {} ({why} on the {ty} itself)",
+                        crate::base::words::bare_display(want)
+                    )));
+                }
+            }
             // A listed conditional `eq` whose `where` bound fails this instantiation revokes the
             // grant (the runtime `==` walk would fault), and its reason is the eq-bound one.
             if matches!(want, "Eq" | "Comparable" | "Hashable")
@@ -636,10 +643,7 @@ impl Checker {
             }
             return Some(Ok(Grant::no_intrinsic_method()));
         }
-        // Subsumption: every `Iterator[T]` IS `Iterable[T]` (its `iter()` returns self). Listing
-        // `Iterator` therefore grants `Iterable`, as `protocol_provides` already answers for a
-        // bound or existential.
-        if want == "Iterable" && self.lists_protocol(ty, "Iterator") {
+        if is_subsumed("Iterator", want) && self.lists_protocol(ty, "Iterator") {
             // An `Iterator` is `Iterable`, but a conditional `next` still decides the instantiation.
             return Some(match self.satisfies_args(ty, "Iterator", args) {
                 Ok(_) => Ok(Grant::no_intrinsic_method()),
@@ -653,6 +657,21 @@ impl Checker {
                  position. Iterate it with `for`, take a cursor with `.iter()`, or bound the \
                  parameter `[S: Iterable[T], T]`"
             )));
+        }
+        // Listed, with other arguments; a hole asks which of two listings is meant.
+        let listings = self.protocol_args(ty, want);
+        let direct = listed.iter().any(|b| self.protocol_key(&b.name) == *want);
+        if direct && !listings.is_empty() {
+            let holey = args.iter().any(|a| super::tyvar::has_var(a) || is_holey(a));
+            return Some(Err(match self.listing_choice_text(ty, want) {
+                Some(why) if holey => why,
+                Some(_) | None => format!(
+                    "type {ty} does not satisfy {} ({} lists {})",
+                    applied_text(want, args),
+                    crate::base::words::bare_display(key),
+                    listings_text(want, &listings)
+                ),
+            }));
         }
         Some(Err(missing_list_text(ty, key, want, is_enum)))
     }
@@ -739,17 +758,7 @@ impl Checker {
             // A protocol-typed (existential) value conforms only to its own protocol and the
             // parents that protocol lists; say that, not the built-in rule.
             if let Ty::Protocol(p, _) = ty {
-                let wanted = if args.is_empty() {
-                    protocol_display.to_string()
-                } else {
-                    format!(
-                        "{protocol_display}[{}]",
-                        args.iter()
-                            .map(|a| a.to_string())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                };
+                let wanted = applied_text(want, args);
                 return Err(if p == want {
                     // Same protocol, different type arguments.
                     format!("type {ty} does not satisfy {wanted}")
@@ -846,21 +855,6 @@ impl Checker {
             return self.grant_intrinsic(want, ty);
         }
         Err(format!("type {ty} does not satisfy {protocol_display}"))
-    }
-
-    /// A native method's DISPATCH-TIME residual that a `FnSig` alone can't express (TICKET-024,
-    /// W8-32): `List.sum`'s numeric element (a monoid; no `Zero` protocol exists to bound it with,
-    /// so the decl's `where T: Add` is necessary but not sufficient). The direct-call arm's
-    /// `sum_seed` gate asks the same question. The `Eq` that `contains`/`index_of`/`dedup`/`unique`
-    /// need is their decl's `where T: Eq` bound, which the signature match enforces (wave 24 F4).
-    /// `Some(reason)` refuses; `None` defers to the ordinary signature match.
-    pub(super) fn native_dispatch_residual(&self, ty: &Ty, method: &str) -> Option<String> {
-        let Ty::List(elem) = ty else { return None };
-        if method == "sum" {
-            return (!elem.is_numeric() && !elem.is_unknown())
-                .then(|| "native method 'sum' needs a numeric element type".to_string());
-        }
-        None
     }
 }
 
@@ -1047,6 +1041,29 @@ pub(super) fn own_type_args(ty: &Ty) -> Vec<Ty> {
         | Ty::Unknown
         | Ty::Var(_) => Vec::new(),
     }
+}
+
+/// Is every `protocol` value a `want` with no parent in its declaration? Every `Iterator[T]` is an
+/// `Iterable[T]`: its `iter()` returns itself.
+pub(super) fn is_subsumed(protocol: &str, want: &str) -> bool {
+    want == "Iterable" && protocol == "Iterator"
+}
+
+/// A protocol with its arguments as a program spells it: `P[int]`, or `P` when it has none or one is
+/// not known.
+pub(super) fn applied_text(protocol: &str, args: &[Ty]) -> String {
+    let name = crate::base::words::bare_display(protocol);
+    if args.is_empty() || args.iter().any(is_holey) {
+        return name.to_string();
+    }
+    let shown: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    format!("{name}[{}]", shown.join(", "))
+}
+
+/// The listings of one protocol, `P[int], P[str]`.
+pub(super) fn listings_text(protocol: &str, all: &[Vec<Ty>]) -> String {
+    let shown: Vec<String> = all.iter().map(|a| applied_text(protocol, a)).collect();
+    shown.join(", ")
 }
 
 /// The nominal rejection of a user type that does not list `want`: the reason and the fix (as Rust

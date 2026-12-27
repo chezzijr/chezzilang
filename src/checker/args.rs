@@ -292,6 +292,19 @@ impl Checker {
                 if let Some(s) = seeded {
                     return (self.infer_arg_seeded(a, s), ArgPass::Checked);
                 }
+                // A literal's elements (`[A(), B()]`, a pack) may be different types that are one
+                // protocol, so it is read as the owner of `List[P[?]]` and fills the hole from them.
+                let solved = |t: &Ty| ty_concrete_but(t, &|n| self.rigid_param(n, &free));
+                if let Some(s) = &slot
+                    && !matches!(s, Ty::Protocol(..))
+                    && Self::has_open_protocol(s, &solved)
+                {
+                    let open = free.iter().map(|n| (n.clone(), Ty::Unknown)).collect();
+                    return (
+                        self.infer_arg_at(a, Some(&subst(s, &open))),
+                        ArgPass::Checked,
+                    );
+                }
                 (self.infer_value(a), ArgPass::Checked)
             })
             .unzip()
@@ -362,6 +375,11 @@ impl Checker {
             let note = match float_fix_note_join(own, expected) {
                 "" => self.slot_note(expected, own),
                 float => float,
+            };
+            let note = match self.slot_choice_text(expected, own) {
+                Some(why) => format!(" \u{2014} {why}"),
+                None if note.is_empty() => self.protocol_note(expected, own),
+                None => note.to_string(),
             };
             let [own_s, expected_s] = Ty::render_distinct([own, expected]);
             self.error(

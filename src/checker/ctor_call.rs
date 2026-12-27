@@ -147,9 +147,7 @@ impl Checker {
         for (decl, actual) in sig.params.iter().zip(&arg_tys) {
             self.unify_arg(decl, actual, &mut sub);
         }
-        self.recover_iter_elems(&tps, &mut sub, span);
-        self.recover_iter_elems(&sig.type_params, &mut sub, span);
-        self.recover_index_args(&sig.type_params, &mut sub, span);
+        self.recover_protocol_args(&all_tps, &mut sub, span);
         // Expected-type checking-mode: a `let`/return annotation seeds any ENCLOSING type param the
         // arguments left FREE by unifying the declared RETURN type (already `Ty::Param`-bearing)
         // against the hint — so `b: Box[int] = Box.empty()` pins the return-only `T`. Runs AFTER
@@ -268,7 +266,7 @@ impl Checker {
         for (decl, actual) in v.payload.iter().zip(&arg_tys) {
             self.unify_arg(decl, actual, &mut sub);
         }
-        self.recover_iter_elems(&tps, &mut sub, span);
+        self.recover_protocol_args(&tps, &mut sub, span);
         // Expected-type checking-mode: an annotation (`let`/return/param `Enum[int]`) seeds any type
         // param the args left FREE — unify the declared enum SHAPE (Param-bearing) against the hint
         // AFTER arg-unification, so turbofish/args win and the seed only breaks a genuine deadlock.
@@ -385,7 +383,7 @@ impl Checker {
         for (decl, actual) in field_tys.iter().zip(&arg_tys) {
             self.unify_arg(decl, actual, &mut sub);
         }
-        self.recover_iter_elems(&tps, &mut sub, span);
+        self.recover_protocol_args(&tps, &mut sub, span);
         // Expected-type checking-mode: a `let`/return/param annotation (`Heap[int]`) seeds any type
         // param the args left FREE, BEFORE the deadlock probe — so the annotation breaks the
         // `Heap([], fn(a, b): a < b)` deadlock (it pins `T`, which then pins the closure params).

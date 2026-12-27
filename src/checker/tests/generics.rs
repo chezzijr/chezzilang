@@ -230,25 +230,32 @@ fn the_method_path_matches_the_free_fn_path_on_every_shape() {
         );
     }
 
-    // (b) nothing can reach `R` -> NAME it, rather than reporting `ok: no type errors` with `R` free.
-    rejects(
-        "\
-protocol Tagged[R] {
+    // (b) `R`, which no method mentions, comes from the listing; two listings give none.
+    let tagged = |listed: &str| {
+        format!(
+            "\
+protocol Tagged[R] {{
     fn tag(self) -> str
-}
-struct S(Tagged[int]) {
-    fn tag(self) -> str {
+}}
+struct S({listed}) {{
+    fn tag(self) -> str {{
         return \"s\"
-    }
-}
-struct W {
-    fn go[R, T: Tagged[R]](self, x: T) -> R {
+    }}
+}}
+struct W {{
+    fn go[R, T: Tagged[R]](self, x: T) -> R {{
         return self.go(x)
-    }
-}
-y := W().go(S())
-",
-        "cannot infer type parameter R for 'go'; add a result annotation or explicit type arguments",
+    }}
+}}
+y: int = W().go(S())
+"
+        )
+    };
+    ok(&tagged("Tagged[int]"));
+    rejects(&tagged("Tagged[str]"), "cannot assign str");
+    rejects(
+        &tagged("Tagged[int], Tagged[str]").replace("y: int =", "y :="),
+        "type S does not satisfy Tagged in one way (S lists Tagged[int], Tagged[str])",
     );
 
     // (c) the too-wide-gate neighbours, on this path too: `R` is un-inferred in each, but the method
@@ -1254,26 +1261,68 @@ fn a_decl_site_default_is_still_type_checked() {
     );
 }
 
-/// The residual the diagnostic still owns: a protocol param named by NO requirement method, so
-/// there is nothing to recover it from and the bound conforms with a hole in it.
+/// The listing gives a protocol's parameter that no method mentions: `R` is `int` for a
+/// `struct S(Tagged[int])` (Rust: `impl Tagged<i32> for S` gives `i32`), so the wrong body is the one
+/// error. A type with two listings gives none (Rust E0283), in a bound and in a slot, and the
+/// error names both.
 #[test]
-fn protocol_param_no_method_mentions_reports_the_inference_failure() {
-    rejects(
-        "\
-protocol Tagged[R] {
-    fn tag(self) -> str
-}
-struct S(Tagged[int]) {
-    fn tag(self) -> str {
-        return \"s\"
+fn a_listing_gives_the_protocol_param_that_no_method_mentions() {
+    let src = |listed: &str, rest: &str| {
+        format!(
+            "protocol Tagged[R] {{\n    fn tag(self) -> str\n}}\nstruct S({listed}) {{\n    fn tag(self) -> str {{\n        return \"s\"\n    }}\n}}\n{rest}\n"
+        )
+    };
+    let only = |src: &str, needle: &str| {
+        let errs = check_src(src);
+        assert_eq!(errs.len(), 1, "expected exactly one error, got: {errs:?}");
+        assert!(
+            errs[0].message.contains(needle),
+            "expected {needle:?}: {errs:?}"
+        );
+    };
+    only(
+        &src(
+            "Tagged[int]",
+            "fn go[R, T: Tagged[R]](x: T) -> R {\n    return x.tag()\n}\ny := go(S())",
+        ),
+        "expected return type R, found str",
+    );
+    let twice = "type S does not satisfy Tagged in one way (S lists Tagged[int], Tagged[str]): annotate the value or write the type arguments";
+    let both = "Tagged[int], Tagged[str]";
+    let bound = "fn go[R, T: Tagged[R]](x: T) -> R? {\n    return None\n}\n";
+    let slot = "fn go[R](x: Tagged[R]) -> str {\n    return x.tag()\n}\n";
+    let list = "fn go[R](x: List[Tagged[R]]) -> str {\n    return x[0].tag()\n}\n";
+    only(&src(both, &format!("{bound}y := go(S())")), twice);
+    only(&src(both, &format!("{slot}y := go(S())")), twice);
+    only(&src(both, &format!("{list}y := go([S()])")), twice);
+    only(
+        &src(both, "struct Box[T] {\n    p: Tagged[T]\n}\ny := Box(S())"),
+        twice,
+    );
+    for body in [bound, slot] {
+        ok(&src(
+            both,
+            &format!("{body}x: Tagged[int] = S()\ny := go(x)"),
+        ));
     }
-}
-fn go[R, T: Tagged[R]](x: T) -> R {
-    return x.tag()
-}
-y := go(S())
-",
-        "cannot infer type parameter R for 'go'; add a result annotation or explicit type arguments",
+    ok(&src(both, &format!("{slot}y := go[str](S())")));
+    // The arguments of a pack and the elements of a literal may be different types, as two
+    // parameters may (Go infers `T` the same way); one that is no `Tagged[int]` is refused.
+    let mixed = "struct Q(Tagged[int]) {\n    fn tag(self) -> str {\n        return \"q\"\n    }\n}\nfn pack[R](...x: Tagged[R]) -> int {\n    return x.len()\n}\nfn list[R](x: List[Tagged[R]]) -> int {\n    return x.len()\n}\nfn map[R](x: Map[str, Tagged[R]]) -> int {\n    return x.len()\n}\n";
+    for call in [
+        "pack(S(), Q())",
+        "list([S(), Q()])",
+        "map({\"a\": S(), \"b\": Q()})",
+    ] {
+        ok(&src("Tagged[int]", &format!("{mixed}y := {call}")));
+        only(
+            &src("Tagged[str]", &format!("{mixed}y := {call}")),
+            "expected Tagged[str], found Q",
+        );
+    }
+    only(
+        &src(both, "x: Tagged[float] = S()"),
+        "type S does not satisfy Tagged[float] (S lists Tagged[int], Tagged[str])",
     );
 }
 

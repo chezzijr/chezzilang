@@ -530,7 +530,9 @@ impl Checker {
                         .iter()
                         .zip(&hs)
                         .map(|(e, h)| {
-                            if ty_concrete_but(h, &|n| self.rigid_param(n, &[])) {
+                            if ty_concrete_but(h, &|n| self.rigid_param(n, &[]))
+                                || Self::has_open_protocol(h, &|t| !t.is_unknown() && !t.has_hole())
+                            {
                                 self.infer_arg(e, Some(h))
                             } else {
                                 self.infer_value(e)

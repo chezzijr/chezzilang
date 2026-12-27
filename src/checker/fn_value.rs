@@ -829,6 +829,12 @@ impl Checker {
             .then(|| self.type_head_ty(&th))
             .flatten()
             .filter(|ty| !self.declares_member(ty, name));
+        // A default of a protocol that the type lists more than once (`Two.first`).
+        let choice = (res.is_none() && !th.native_handle)
+            .then(|| self.type_head_ty(&th))
+            .flatten()
+            .filter(|ty| !self.declares_member(ty, name))
+            .and_then(|ty| self.default_choice_text(&ty, name));
         match res {
             Some(Resolution::Variant { .. }) => {
                 // A nullary variant is a value of the enum: explicit head args resolve and
@@ -881,6 +887,10 @@ impl Checker {
             // U10: a payload variant is a constructor, never a value.
             Some(Resolution::VariantFn { .. }) => {
                 self.type_not_value(&TypeRead::Variant(format!("{spelled}.{name}")), name_span);
+                Some(Ty::Unknown)
+            }
+            None if choice.is_some() => {
+                self.error(name_span, choice.unwrap_or_default());
                 Some(Ty::Unknown)
             }
             // A miss on a declared struct: no such method (its fields are no member of the type
