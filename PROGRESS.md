@@ -104,6 +104,13 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 - The native fn-value cache key `FnKey::Native(name, ptr)` (`src/vm/exec.rs`) has no module; `native_decl_defaults`
   (`src/base/builtin_method.rs`) returns `DeclDefaults::NONE` when a defaulted decl finds no row, where it should
   fail; `print(1, sep=1)` names "argument 2", not `sep`.
+- `std.http`: a client that is slower than the read timeout can get "Connection reset by peer" and not the 408
+  (2026-12-27). `_handle` (`std/http.chz`) closes the socket while client bytes are unread. The flaky test
+  `a_silent_connection_times_out_and_the_loop_survives` below shows it.
+- Nested closures in a generic constructor take 2^depth check time (2026-12-27, no protocol needed). With
+  `struct D[T] { v: T }` and `fn f[T](p: D[fn(int) -> T]) -> int`, a nest of `f(D(fn(x: int): ...))` checks in 0.9 s at
+  depth 12 and 3.3 s at depth 14 (debug build). A closure argument is read twice: a prepass, then at its slot
+  (`infer_generic_arg_tys` and `check_generic_arg`, `src/checker/args.rs`). A `fn(int) -> P[T]` slot does not have it.
 
 ### Flaky tests
 
