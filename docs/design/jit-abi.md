@@ -400,7 +400,7 @@ boxed (`Box<ModuleData>`, `Box<GeneratorCore>`).
 | `RwShared(Arc<RwSharedCore>)` | a read/write box | boxed value | core |
 | `Atomic(Arc<AtomicCore>)` | an atomic box | boxed value | core |
 | `AtomicInt(Arc<AtomicIntCore>)` | a lock-free int | none | core |
-| `Socket`, `Listener`, `Fd`, `Child` | I/O handles | none (leaf) | core |
+| `Fd` | an open file, a socket, a pipe or a child process | none (leaf) | core |
 | `Generator(Box<GeneratorCore>)` | a suspended body | `home`, `closure`, pending start args, parked frames/stack | slot |
 
 "Content" means structural equality (`Vm::values_equal_guarded`); "core" means two slots wrapping the same
@@ -429,8 +429,8 @@ A Chezzi task shares the parent's values by handle, the Go rule. Nothing a task 
   `spawn obj.m()` receiver and a job's captures are the parent's objects.
 - A module global is the run's one copy. A module namespace is **not** a value:
   `spawn take(math)` is `module 'math' is not a value`, as Go rejects `go take(math)`.
-- The concurrency handles (`Channel`, `Shared`, `RwShared`, `Atomic`, `AtomicInt`) and the I/O handles
-  (`Socket`, `Listener`, `File`) carry one core in an `Arc` outside every heap. The heap
+- The concurrency handles (`Channel`, `Shared`, `RwShared`, `Atomic`, `AtomicInt`) and the I/O handle
+  (`Fd`, under `File`, `Socket`, `Listener`, `UdpSocket` and `Child`) carry one core in an `Arc` outside every heap. The heap
   slot is the handle; copying the slot copies the handle, not the core.
 - Every other value is an object of the run's **one** heap. A `GcRef` is a slot of that heap, valid
   in every task of the run and invalid across runs. Two `Value`s with the same `GcRef` are the same

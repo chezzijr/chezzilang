@@ -13,11 +13,12 @@
 # Implementation notes (internal):
 #
 # The process's signal state is in `src/native/signal.rs`, behind `std/_signal.chz`. `_signal.open`
-# gives a socket that gets one byte per signal, the signal's place in the list. `_pump` is a daemon
+# gives a stream that gets one byte per signal, the signal's place in the list. `_pump` is a daemon
 # task that moves them to the channel; it ends when the native side closes the socket.
 
+import std._fd
+import Fd from std._fd
 import std._signal
-import std.net
 import Signal, HUP, INT, QUIT, TERM, KILL, USR1, USR2, WINCH, STOP, CONT, TSTP from std.signal._names
 
 # A channel that gets each of `signals` when it arrives, in place of the signal's own action. Every
@@ -30,9 +31,9 @@ import Signal, HUP, INT, QUIT, TERM, KILL, USR1, USR2, WINCH, STOP, CONT, TSTP f
 fn notify(signals: List[Signal]) -> Channel[Signal] {
     asked := [s for s in signals]
     match _signal.open(_names(asked)) {
-        ?sock {
+        ?source {
             ch := Channel[Signal](16)
-            spawn _pump(sock, asked, ch)
+            spawn _pump(source, asked, ch)
             return ch
         }
         !e: panic("signal.notify: {e.error()}")
@@ -65,18 +66,16 @@ fn _names(signals: List[Signal]) -> List[str] {
     return ["{s}" for s in signals]
 }
 
-fn _pump(sock: net.Socket, asked: List[Signal], ch: Channel[Signal]) {
+fn _pump(source: Fd, asked: List[Signal], ch: Channel[Signal]) {
     while true {
-        match sock.read_bytes(1) {
-            ?b {
-                if b.len() == 0 {
-                    break
-                }
-                _ := ch.try_send(asked[b[0]])
+        match _fd.recv(source, 64, -1) {
+            ?places {
+                if places.len() == 0 { break }
+                for i in places { _ := ch.try_send(asked[i]) }
             }
             !_ { break }
         }
     }
-    sock.close()
+    _fd.close(source)
     ch.close()
 }

@@ -8,7 +8,7 @@ use super::*;
 
 impl Checker {
     /// Re-seed every harvested native struct ([`Checker::native_struct_seeds`]: `Match`'s layout,
-    /// `Socket`'s method table, …) and the prelude containers' method tables into `self.structs`,
+    /// `Shared`'s method table, …) and the prelude containers' method tables into `self.structs`,
     /// then the carrier enums. Only the LAYOUT/METHOD table is seeded (so `regex.find(...).text`
     /// resolves with no import, keyed by the name the native return's `Ty::Struct("Match", ...)`
     /// carries); the BARE TYPE NAME (`m: Match` / `Match(...)`) is licensed ONLY by importing the
@@ -23,7 +23,7 @@ impl Checker {
         // (harvested from `std/prelude.chz`) under their bare names so `xs.push(...)`/`m.get(...)`/
         // `s.insert(...)` resolve via the normal method path (the `Ty::List`/`Ty::Map`/`Ty::Set` method arms
         // look the table up here, substituting the value's element/key/value type for the sig's
-        // `Ty::Param`). Like `Socket`/`Shared` above — and UNLIKE `Ref` — NO `struct_names`/`bare_types`
+        // `Ty::Param`). Like `Shared` above — and UNLIKE `Ref` — NO `struct_names`/`bare_types`
         // licensing is added: the three resolve to the RESERVED `Ty::List`/`Ty::Map`/`Ty::Set` via
         // `resolve_type`'s reserved arms (universe types — always in scope). The `Builtin` origin means
         // `unique_member_owner`'s owner scan skips them (no mis-pin). The method table is reached only
@@ -102,7 +102,7 @@ impl Checker {
                     fields: harvested_fields,
                     // Methods are harvested in PASS 1b below (after every native struct name is
                     // transiently visible so a method return type can reference a sibling native
-                    // struct, e.g. `Listener.accept -> Result[Socket]`).
+                    // struct, e.g. `str.encode -> bytes`).
                     methods: HashMap::new(),
                     overloads: Default::default(),
                     origin: StructOrigin::Builtin,
@@ -198,10 +198,9 @@ impl Checker {
         // PASS 1b — native METHODS (phase 4c; self added 4c-followup). A `native fn` inside a `native
         // struct` body is an INSTANCE method when it declares a leading bare `self`, else a static one;
         // `harvest_native_method_sig` STRIPS that `self` so the harvested method-table sig is
-        // byte-identical to the pre-`self` spelling, checked via the NORMAL method-resolution path
-        // (retiring the bespoke `socket_method_sig`/`listener_method_sig` arms). Runs
+        // byte-identical to the pre-`self` spelling, checked via the NORMAL method-resolution path. Runs
         // after PASS 1 so every native struct name is transiently visible (a method return type can
-        // reference a sibling native struct — `Listener.accept -> Result[Socket]`). For a generic native
+        // reference a sibling native struct — `str.encode -> bytes`). For a generic native
         // struct the type params are in scope while resolving its method sigs.
         for s in &ast.stmts {
             if let StmtKind::NativeStruct {
@@ -831,12 +830,10 @@ impl Checker {
     }
 
     /// Phase 4c — look up a method sig on a reserved native handle type in the harvested method table
-    /// `seed_stdlib_structs` re-seeded into `self.structs[type]`. Replaces the retired bespoke
-    /// `socket_method_sig`/`listener_method_sig` (net, non-generic) AND `shared_method_sig`/
-    /// `rwshared_method_sig`/`atomic_method_sig`/`executor_method_sig` (concurrency); the sigs
+    /// `seed_stdlib_structs` re-seeded into `self.structs[type]`. The sigs
     /// (params/min_params/ret) come verbatim from the `.chz` `native fn` decls. `targs` are the reserved
     /// GENERIC handle's element types (`&[elem]` for `Shared[T]`/`RwShared[T]`/`Atomic[T]`; `&[]` for the
-    /// non-generic `Socket`/`Listener`), substituted into the sig's `Ty::Param`s — the same
+    /// non-generic `Fd`), substituted into the sig's `Ty::Param`s — the same
     /// per-type param subst the generic-struct machinery uses, so `Shared[int].set` expects `int`. The
     /// harvested method sigs carry NO `self` receiver (the `.chz` decls declare a leading bare `self`
     /// that PASS 1b's `harvest_native_fn_sig(_, true)` STRIPS), so `params` are the call args directly —
@@ -853,8 +850,8 @@ impl Checker {
         let info = self.structs.get(ty_name)?;
         let sig = info.methods.get(method)?;
         if targs.is_empty() || info.type_params.is_empty() {
-            // Non-generic handle (Socket/Listener), or no element type to substitute — the
-            // stored sig is already concrete (identity subst; behavior-preserving for net).
+            // Non-generic handle (Fd), or no element type to substitute — the
+            // stored sig is already concrete (identity subst; behavior-preserving).
             return Some(sig.clone());
         }
         let map = struct_param_map(info, targs);

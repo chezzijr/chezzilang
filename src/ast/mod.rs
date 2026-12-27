@@ -281,7 +281,7 @@ pub enum StmtKind {
     /// type's checker SIGNATURE (its field layout + type params) in Chezzi; the runtime layout + method
     /// dispatch stay native (name-keyed). The backends compile NOTHING for it (never a user struct).
     /// Fields are body-less; `methods` (phase 4c) are body-less `native fn` sigs harvested into the
-    /// native type's method table (Socket/Listener's read/write/accept/close), checked via the normal
+    /// native type's method table (Shared's get/set/with), checked via the normal
     /// method-resolution path — never compiled.
     NativeStruct {
         name: String,

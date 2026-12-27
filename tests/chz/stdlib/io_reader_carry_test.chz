@@ -3,7 +3,7 @@
 # `read_line()`'s non-UTF-8 fault used to be DESTRUCTIVE: the undecodable line was consumed off the
 # `BufReader` and dropped, so the very `read_bytes` the fault message recommends returned the NEXT
 # line. `File` now carries the failed line's RAW bytes (terminator included) exactly like
-# `SocketCore::carry`, so `read_bytes` hands them back byte-exactly.
+# `Socket._carry`, so `read_bytes` hands them back byte-exactly.
 # Every File read path shares the carry: `read_line` (sticky — it re-decodes and re-faults rather
 # than skipping), `read_bytes` (drains it, a carry-only short read), `lines()` (a pure-Chezzi
 # generator over `read_line`, so it inherits both), `close()` (discards it).

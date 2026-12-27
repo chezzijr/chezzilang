@@ -178,10 +178,7 @@ impl Checker {
             | Ty::RwShared(_)
             | Ty::Atomic(_)
             | Ty::AtomicInt
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_) => {
                 if let Some(info) = BuiltinType::of(ty).and_then(|b| self.struct_shape(b.name())) {

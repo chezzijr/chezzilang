@@ -213,7 +213,7 @@ fn rows() -> Vec<Row> {
             ..R
         },
         Row {
-            spec: "Connect",
+            spec: "Socket",
             body: "    print(show(net.connect(\"10.255.255.1:9\")))",
             ..R
         },

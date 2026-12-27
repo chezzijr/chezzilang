@@ -42,14 +42,14 @@ pub mod value;
 mod width;
 
 use crate::base::op;
+use crate::native::fd::Interest;
 use core::{
     AtomicCore, AtomicIntCore, ChannelCore, DaemonCore, DaemonGroup, GUARD_DEMOTE_BUDGET, GuardKey,
-    GuardMode, ListenFd, ListenerCore, RwSharedCore, SharedCore, SocketCore, StreamFd,
+    GuardMode, RwSharedCore, SharedCore,
 };
 use heap::{Fields, HandleKind, Heap, Identity, MapData, MapEntry, ModuleData, Obj, SetData};
 use op::{CapEntry, CapSrc, NO_IC, Op, Program, ProtoId, TID_NONE, WaitMeta};
 use quiesce::RunHalt;
-use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use value::{GcRef, Value, ValueView};
@@ -1288,19 +1288,13 @@ pub struct Vm {
     /// Like `suspend` it is a VM-global (one fiber runs at a time) and gates the result-push at the
     /// call site (via [`Vm::paused`]). Reset per schedule-in; never preserved across a park/offload.
     offload: Option<OffloadReq>,
-    /// D6 — set when a non-blocking socket op (`read`/`write`/`accept`) returns `WouldBlock` under the
-    /// M:N engine: instead of busy-retrying, `socket_method`/`listener_method` rewinds `ip` (the op
-    /// re-executes on resume), records the fd + interest here, and returns a sentinel; the worker loop
-    /// hands it to the netpoller ([`Disp::PollPark`]) and is freed. Sibling of `offload`/`suspend` (one
-    /// fiber runs at a time) — gates the result-push at the call site via [`Vm::paused`]. Reset per
+    /// D6 — set when a call on an `Fd` answers [`crate::native::NativeRet::Park`] under the
+    /// M:N engine: instead of busy-retrying, [`Vm::park_on_fd`] makes the call run again on resume,
+    /// records the fd + interest here, and returns a sentinel; the worker loop hands it to the
+    /// netpoller ([`Disp::PollPark`]) and is freed. Sibling of `offload`/`suspend` (one fiber runs
+    /// at a time) — gates the result-push at the call site via [`Vm::paused`]. Reset per
     /// schedule-in; never preserved across a park.
     poll_park: Option<PollPark>,
-    /// D6b — a non-blocking `connect` whose handshake is in flight: the connecting stream + its poll
-    /// key + guard (see [`ConnectInProgress`]). Unlike `poll_park` (reset per schedule-in), this must
-    /// SURVIVE the writability park, so it lives in [`FiberCtx`] and swaps with the fiber; this `Vm`
-    /// field just holds it while the fiber is swapped in. The resumed `net.connect` re-run takes it to
-    /// finish the connect. `None` whenever no connect is mid-flight.
-    pending_connect: Option<ConnectInProgress>,
     /// The guards this task's box-closure frames hold (`RetAction::Box`), innermost last. Live
     /// mirror of [`FiberCtx::held_guards`]: a parked holder keeps them, and a dropped task releases
     /// them. The frame's exit releases its guard ([`Vm::drop_ret`]).
@@ -1315,7 +1309,7 @@ pub struct Vm {
     held_gens: Vec<core::GenHold>,
     /// D6c — live mirror of [`FiberCtx::poll_timed_out`] while the fiber is swapped in: set by the poll
     /// thread on the detached fiber's ctx when a socket op's `timeout_ms` deadline elapsed before the
-    /// fd became ready, swapped in here on schedule-in. `socket_method`/`listener_method` consume it at
+    /// fd became ready, swapped in here on schedule-in. [`Vm::poll_timeout_check`] consumes it at
     /// op ENTRY (after the `run_until` loop-top cancel check, so a sibling fault still wins): if set,
     /// clear it and return `Err("timeout")` instead of retrying the syscall. Snapshot-park path only.
     poll_timed_out: bool,
@@ -1326,19 +1320,6 @@ pub struct Vm {
     /// arrived) would restart its budget on every park and could block forever. Cleared when the op
     /// finally returns a value. `None` = no op in flight.
     poll_limit: Option<Option<SockTimeout>>,
-    /// N3(a) — live mirror of [`FiberCtx::poll_partial`]: `Some(owed)` iff the in-flight str `read`
-    /// took 1-3 bytes off the fd that completed NO codepoint (they are carried, `owed` = carry len).
-    /// A subsequent timeout on that read (netpoller-park re-entry or the demote loop) then reports the
-    /// poll-once `Err("incomplete utf-8: …")` classification instead of `Err("timeout")` (which is
-    /// documented as "nothing arrived"). Set at the same NeedMore points as the poll-once path, twinned
-    /// with [`Vm::poll_limit`] across [`Vm::swap_ctx`] (a park re-executes the op, so the flag must
-    /// survive the ip-rewind), and cleared alongside it by [`Vm::drop_poll_latch`] on completion — a
-    /// stale `Some` would make the NEXT read's timeout wrongly say "incomplete". Only str `read` sets
-    /// it; `read_bytes`/`write`/`accept` never do. `None` = no partial taken.
-    poll_partial: Option<usize>,
-    /// W15-3 — bytes of the in-flight `write` already sent; survives a park's ip-rewind re-run,
-    /// cleared by `drop_poll_latch`.
-    poll_written: Option<usize>,
     /// Depth of native (Rust) callbacks currently on the host stack that re-enter Chezzi (operator
     /// overloads, `compare`/`hash`/`str` hooks, list HOFs, sorts, `Shared.update`, the executor
     /// drain, deferred calls). Their loop / recursion state lives on the Rust stack and cannot be
@@ -1542,23 +1523,6 @@ pub struct Vm {
 /// CPU-bound fiber relinquishes its worker promptly.
 const CONTEXT_REDS: u32 = 4000;
 
-/// D6 — per-call `Socket::read(n)` buffer cap (16 MiB). A huge caller-supplied `n` is clamped to this
-/// so it can't eagerly allocate gigabytes before any data arrives; the caller loops for larger
-/// payloads (`read` returns the actual byte count). Mirrors `io::read_file`'s read limit.
-const MAX_SOCKET_READ: usize = 16 * 1024 * 1024;
-
-/// D6b — wall-clock cap on the blocking (no-fiber-to-park) `connect` wait, so a black-hole address
-/// returns a clean timeout instead of waiting out the kernel's ~2-minute connect timeout. Generous
-/// (the M:N engine, which parks instead of blocking, is the real target).
-///
-/// W7-59 — this is the op's OWN deadline, handed to [`Vm::demote_block_socket`], and it is
-/// deliberately **not** clamped by the run's `--timeout`. That loop re-reads the run deadline at the
-/// top of every iteration and raises it as a HARD `Err`, while its own deadline expiring yields the
-/// CATCHABLE `Err("timeout")` — so clamping the two to the same instant would not shorten anything,
-/// it would only make which of the two fires a race, and half of that race is a `--timeout` a
-/// `recover` can swallow.
-const CONNECT_BLOCK_TIMEOUT_SECS: u64 = 10;
-
 /// The 5 ms cap of two timed sleeps: a demoted socket wait's `poll(2)` (`Vm::demote_block_socket`),
 /// which no condvar can wake, and a listed idle worker's `idle_cv` wait (TICKET-205: it waits for a
 /// permit ticket, not a cancel). Every other demoted wait sleeps until a wake (`block::Wake`).
@@ -1595,7 +1559,6 @@ use walk::{EqThen, Scan};
 mod blocking;
 mod builtins;
 mod channel;
-mod child;
 mod demote;
 mod display;
 mod exec;
@@ -1609,7 +1572,6 @@ use nursery::{LevelFloor, LevelThen};
 mod range;
 mod sched;
 mod shared_methods;
-mod socket;
 mod step;
 mod stmt;
 mod worker_loop;

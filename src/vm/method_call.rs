@@ -114,10 +114,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         };
         set.is_some_and(|bits| bits & bit != 0)
@@ -174,10 +171,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -341,10 +335,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => self.type_name(recv).to_string(),
         };
         self.err(format!("{who} has no '{method}' method"), span)
@@ -426,10 +417,7 @@ impl Vm {
             | NativeArm::RwShared(_)
             | NativeArm::RwSharedPrim(_)
             | NativeArm::Atomic(_)
-            | NativeArm::AtomicInt(_)
-            | NativeArm::Socket(_)
-            | NativeArm::Listener(_)
-            | NativeArm::Child(_) => false,
+            | NativeArm::AtomicInt(_) => false,
         };
         if !admitted {
             return None;
@@ -612,10 +600,7 @@ impl Vm {
                 Obj::RwShared(_) => ShapeKey::Row(MethodRow::RwShared),
                 Obj::Atomic(_) => ShapeKey::Row(MethodRow::Atomic),
                 Obj::AtomicInt(_) => ShapeKey::Row(MethodRow::AtomicInt),
-                Obj::Socket(_) => ShapeKey::Row(MethodRow::Socket),
-                Obj::Listener(_) => ShapeKey::Row(MethodRow::Listener),
                 Obj::Fd(_) => ShapeKey::Row(MethodRow::Fd),
-                Obj::Child(_) => ShapeKey::Row(MethodRow::Child),
                 Obj::Generator(_) => ShapeKey::Row(MethodRow::Generator),
             },
         }
@@ -749,30 +734,6 @@ impl Vm {
             NativeArm::AtomicInt(m) => {
                 self.sched_seed_point();
                 self.atomic_int_method(recv.as_gcref(), m, &args, span)?
-            }
-            // D6: `Socket` / `Listener` ops operate on the fd in the `Arc`'d core and may park the
-            // fiber on the netpoller (a would-block `read`/`write`/`accept`); gate the result-push
-            // on `poll_park` (as the channel `recv` park gate, but routed to the poller).
-            NativeArm::Socket(m) => {
-                self.sched_seed_point();
-                let r = self.socket_method(recv.as_gcref(), m, &args, span)?;
-                if self.poll_park.is_some() {
-                    return Ok(()); // D6: the op `WouldBlock`ed and re-rooted the receiver itself.
-                }
-                r
-            }
-            NativeArm::Listener(m) => {
-                self.sched_seed_point();
-                let r = self.listener_method(recv.as_gcref(), m, &args, span)?;
-                if self.poll_park.is_some() {
-                    return Ok(());
-                }
-                r
-            }
-            // S2: a Child pipe op waits in the `HostFd` row, exactly like an `Fd` on a FIFO.
-            NativeArm::Child(m) => {
-                self.sched_seed_point();
-                self.child_method(recv.as_gcref(), m, &args, span)?
             }
         };
         self.push(result);
@@ -914,10 +875,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_) => format!("type {} has no method '{m}'", self.type_name(recv)),
-            Obj::Child(_) => format!("type Child has no method '{m}'"),
         };
         self.err(text, span)
     }

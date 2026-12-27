@@ -1065,11 +1065,8 @@ fn net_type_with_import_ok() {
 
 #[test]
 fn net_handle_bare_construction_rejected_after_import() {
-    // Phase 4c-net regression — `Socket`/`Listener` now carry a `sig.struct_defs` entry (for their
-    // harvested METHOD tables), but they are NOT constructible nominal structs. A whole-module
-    // `import std.net` must NOT make bare `Socket(...)`/`Listener(...)` a from-nothing constructor
-    // (a value comes only from `connect`/`listen`/`accept`). Guarded because the import struct-defs
-    // loop otherwise seeds them into `struct_names`.
+    // A whole-module `import std.net` binds no bare `Socket`: the import struct-defs loop must not seed
+    // it into `struct_names`.
     for name in ["Socket", "Listener", "UdpSocket"] {
         let errs = check_entry(&format!(
             "import std.net\nfn main() {{\n    x := {name}()\n    print(1)\n}}\nmain()\n"

@@ -257,12 +257,12 @@ passed. A `defer` is never cut by a cancel (`Fiber::honours_cancel`); `os.exit`,
 | wait | what a cancel does |
 |---|---|
 | a parked `recv`, `send`, `wait`, guard or join | the drain requeues the fiber; it re-runs its op and reads the halt |
-| a socket on the netpoller | the drain re-injects the fiber |
+| a socket or a child's pipe on the netpoller | the drain re-injects the fiber |
 | `time.sleep_ms` in a fiber | parked as `ParkedEntry::Sleep(Arc<SleepPark>)` with one timer at the sooner of its deadline and the run's; the timer and the drain race on a claim-once flag; the halt order is `sleep_halt`. A sleeping fiber counts awake |
 | a demoted `recv`, `send`, `wait`, sleep, guard or `Executor` join | its `Waiter` holds a wake handle (`block::Wake`), and `wake_demoted` kicks it |
 | a nursery join under a host frame | runs the worker loop in place; the poke wakes it |
-| a demoted socket | seen within 5 ms: no condvar can wake a `poll(2)` |
-| a C call, a `stdin` read | read after the call returns |
+| a demoted socket or pipe | seen within 5 ms: no condvar can wake a `poll(2)` |
+| a C call, a `stdin` read, `Child.wait_child()` | read after the call returns |
 
 No wait polls for a cancel, except that demoted socket. Three timed waits are left, and `ticks=<n>`
 in `CHEZZI_SCHED_STATS=1` counts only the first:

@@ -161,10 +161,7 @@ impl Checker {
             | BuiltinType::Iterator
             | BuiltinType::Channel
             | BuiltinType::Range
-            | BuiltinType::Socket
-            | BuiltinType::Listener
             | BuiltinType::Fd
-            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
             | BuiltinType::Shared
@@ -223,10 +220,7 @@ impl Checker {
                     | Ty::Atomic(_)
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
-                    | Ty::Socket
-                    | Ty::Listener
                     | Ty::Fd
-                    | Ty::Child
                     | Ty::Ptr
                     | Ty::Width(_)
                     | Ty::Protocol(..)
@@ -262,10 +256,7 @@ impl Checker {
                     | Ty::Atomic(_)
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
-                    | Ty::Socket
-                    | Ty::Listener
                     | Ty::Fd
-                    | Ty::Child
                     | Ty::Ptr
                     | Ty::Width(_)
                     | Ty::Protocol(..)
@@ -315,10 +306,7 @@ impl Checker {
                 | Ty::Atomic(_)
                 | Ty::AtomicInt
                 | Ty::RwShared(_)
-                | Ty::Socket
-                | Ty::Listener
                 | Ty::Fd
-                | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
                 | Ty::Module(_)
@@ -545,10 +533,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -675,7 +660,6 @@ impl Checker {
             Ty::RwShared(_) => Some("RwShared"),
             Ty::Atomic(_) => Some("Atomic"),
             Ty::AtomicInt => Some("AtomicInt"),
-            Ty::Socket => Some("Socket"),
             Ty::Struct(k, _) => {
                 let info = self.struct_shape(k)?;
                 info.field_slots.is_none().then_some(k.as_str())
@@ -689,8 +673,6 @@ impl Checker {
             | Ty::Result(..)
             | Ty::Option(_)
             | Ty::Fd
-            | Ty::Listener
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -909,10 +891,7 @@ fn is_holey(t: &Ty) -> bool {
         | Ty::Never
         | Ty::Param(_)
         | Ty::AtomicInt
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Module(_)
@@ -950,10 +929,7 @@ fn arg_matches(listed: &Ty, required: &Ty, join: impl Fn(&Ty, &Ty) -> bool) -> b
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -998,10 +974,7 @@ fn element_tys(ty: &Ty) -> Option<Vec<Ty>> {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -1037,10 +1010,7 @@ pub(super) fn own_type_args(ty: &Ty) -> Vec<Ty> {
         | Ty::Tuple(_)
         | Ty::Param(_)
         | Ty::AtomicInt
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Module(_)

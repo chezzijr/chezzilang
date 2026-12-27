@@ -205,10 +205,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => Err(self.err(
                 format!("cannot read field '{name}' of {}", self.type_name(obj)),
                 span,
@@ -297,10 +294,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => {
                 return Err(self.err(format!("cannot slice {}", self.type_name(obj)), span));
             }
@@ -401,10 +395,7 @@ impl Vm {
                 | Obj::RwShared(_)
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
-                | Obj::Socket(_)
-                | Obj::Listener(_)
                 | Obj::Fd(_)
-                | Obj::Child(_)
                 | Obj::Generator(_) => {}
             }
         }
@@ -475,10 +466,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => {
                 Err(self.err(format!("cannot index {}", self.type_name(obj)), span))
             }
@@ -588,10 +576,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         };
         let idx = stid
@@ -639,10 +624,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => {
                 return Err(self.err(
                     format!("cannot assign field '{name}' of {}", self.type_name(obj)),
@@ -822,10 +804,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => {
                 Err(self.err(format!("cannot index {}", self.type_name(obj)), span))
             }

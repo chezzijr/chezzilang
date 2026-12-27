@@ -218,21 +218,6 @@ impl Vm {
         }
     }
 
-    /// D6c — the `timeout_ms: int? = None` argument (index `idx`) of a net op, in ms. The call site
-    /// fills an omitted `None` from the decl, so the argument is always there. `Err` for a missing or
-    /// non-`int?` argument (the checker rejects both; this is the runtime backstop).
-    pub(super) fn parse_timeout_ms(
-        &self,
-        name: &str,
-        args: &[Value],
-        idx: usize,
-        span: Span,
-    ) -> Result<Option<i64>, RuntimeError> {
-        args.get(idx)
-            .and_then(|&v| self.copy_arg(v).opt_int(idx).ok())
-            .ok_or_else(|| self.err(format!("{name} expects an int? (milliseconds)"), span))
-    }
-
     /// `Op::ConstStr`: the literal's interned heap value. One `Obj::Str` per site, reused on every
     /// later push (strings are immutable and have no identity operator); the cached handle is
     /// GC-rooted. The key is the literal's own `String` (one per op site, stable in the

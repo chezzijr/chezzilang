@@ -44,10 +44,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -84,10 +81,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -163,10 +157,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -208,10 +199,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -260,10 +248,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Module(_)
@@ -461,10 +446,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Module(_)
@@ -582,7 +564,7 @@ impl Checker {
             Ty::Nil => MatchKind::Tuple(Vec::new()),
             // A USER struct scrutinee (L2) matches positional field patterns (`Point(x, y)`). Gated
             // to user-declared structs via `struct_fields_of`: a native/reserved handle
-            // (Socket/Iterator — a `Ty::Struct` with a `struct_shape` but `StructOrigin::Builtin`)
+            // (Match/Iterator — a `Ty::Struct` with a `struct_shape` but `StructOrigin::Builtin`)
             // is NOT bare-destructurable by the compiler, so it stays on the `other =>` reject below —
             // never a pattern the checker accepts but the compiler can't lower (the checker-superset
             // trap). Fields are already instantiated (generic `Box[int]` → field `int`, not `T`).
@@ -613,10 +595,7 @@ impl Checker {
             | other @ Ty::Atomic(_)
             | other @ Ty::AtomicInt
             | other @ Ty::RwShared(_)
-            | other @ Ty::Socket
-            | other @ Ty::Listener
             | other @ Ty::Fd
-            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Protocol(..)
@@ -771,7 +750,7 @@ impl Checker {
     /// The INSTANTIATED positional field types of a USER struct (`Ty::Struct`) — the shape a struct
     /// pattern `Point(x, y)` binds against (L2). Returns `None` for anything that is not a
     /// user-declared struct: non-struct types, and — crucially — native/reserved struct handles
-    /// (`StructOrigin::Builtin`: Socket/Iterator/Match/…), whose fields the compiler cannot bare-
+    /// (`StructOrigin::Builtin`: Iterator/Match/…), whose fields the compiler cannot bare-
     /// destructure. Gating here (not just in the compiler) keeps the checker from accepting a struct
     /// pattern the compiler can't lower. Generic params are substituted (`Box[int]` → field `int`).
     pub(super) fn struct_fields_of(&self, ty: &Ty) -> Option<Vec<Ty>> {

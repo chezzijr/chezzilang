@@ -44,18 +44,7 @@ impl FileFd {
     /// by path, so no other process shares its flags.
     pub(super) fn waiting(file: File) -> Result<(FileFd, PipeWriter)> {
         #[cfg(unix)]
-        {
-            use std::os::fd::AsRawFd;
-            let fd = file.as_raw_fd();
-            // SAFETY: `file` owns the open `fd`; both calls only read and set its status flags.
-            let set = unsafe {
-                let flags = libc::fcntl(fd, libc::F_GETFL);
-                flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) >= 0
-            };
-            if !set {
-                return Err(Error::last_os_error());
-            }
-        }
+        set_nonblocking(&file, true)?;
         let (closing, close) = std::io::pipe()?;
         let fd = FileFd {
             file: Arc::new(file),
@@ -97,6 +86,25 @@ impl FileFd {
     #[cfg(not(unix))]
     fn run<T>(&self, _events: i16, mut op: impl FnMut(&File) -> Result<T>) -> Result<T> {
         op(&self.file)
+    }
+}
+
+/// Do the syscalls on `file` answer at once (`on`), or do they wait?
+#[cfg(unix)]
+pub(super) fn set_nonblocking(file: &File, on: bool) -> Result<()> {
+    use std::os::fd::AsRawFd;
+    let fd = file.as_raw_fd();
+    // SAFETY: `file` owns the open `fd`; both calls only read and set its status flags.
+    let set = unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        let other = flags & !libc::O_NONBLOCK;
+        let new = if on { other | libc::O_NONBLOCK } else { other };
+        flags >= 0 && libc::fcntl(fd, libc::F_SETFL, new) >= 0
+    };
+    if set {
+        Ok(())
+    } else {
+        Err(Error::last_os_error())
     }
 }
 

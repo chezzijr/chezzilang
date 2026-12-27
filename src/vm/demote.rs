@@ -425,17 +425,11 @@ impl Vm {
 
     /// **Block a would-block socket op IN PLACE when the fiber cannot park.** [`Vm::park_on_fd`] parks on
     /// the netpoller only with no host frame under the fiber. Callers route here exactly the
-    /// `Reentered` cells of the `Socket` (`Demote`) and `Connect` (`InPlace`) rows of `block::mode`:
+    /// `Reentered` cell of the `Socket` row of `block::mode`:
     /// a fiber under a host frame (`native_reentry > 0` — e.g. a probe hook's Rust-stack loop, which
-    /// cannot be snapshot), the original D5 owe #3 Path C case. A `Socket` wait DEMOTES like
-    /// [`Vm::demote_block_until`] — spins a replacement worker once so the pool keeps its width — and
-    /// a `Connect` wait keeps its slot (its steps, `block::wait_steps`); both then backoff-poll in
-    /// place.
-    ///
-    /// **`connect` is deliberately admitted** (`W7-59`): a `connect` handshake is completed by the
-    /// KERNEL, so no chezzi party is starved by waiting for it — and both ancestors block (measured:
-    /// CPython `socket.connect` 0.1 ms, Go `net.Dial` 314 µs, each from the sole/main thread).
-    /// `connect` therefore has its own `WaitSpec::Connect` row in `block::mode`, not the `Socket` row.
+    /// cannot be snapshot), the original D5 owe #3 Path C case. It DEMOTES like
+    /// [`Vm::demote_block_until`] — spins a replacement worker once so the pool keeps its width — then
+    /// backoff-polls in place.
     ///
     /// **An fd that never becomes ready is a HANG, not an immediate `Err`.** That is Go-identical
     /// (`ln.Accept()` with nobody dialing blocks forever). Three escapes are checked at the top of
@@ -460,19 +454,13 @@ impl Vm {
     /// returns `SockPoll::Ready` with the op's `Result`-shaped `Value`, or `SockPoll::WouldBlock`.
     ///
     /// `deadline` is the caller's `timeout_ms` (`None` = untimed): it bounds the WHOLE op here exactly
-    /// as it does on the netpoller-park path, and expiring yields `Err("timeout")` — or, for a str `read`
-    /// whose demote closure took a partial codepoint off the wire (`poll_partial` latched, N3a), the
-    /// `Err("incomplete utf-8: …")` classification instead. It is the ONLY escape from the "never-ready
-    /// fd" case above — an in-callback socket op is `inflight`, so it can never self-fire the deadlock
-    /// predicate.
-    ///
-    /// `spec` is `Socket`, or `Connect` for a `net.connect` handshake: its steps come from its own
-    /// row of `block::mode`.
+    /// as it does on the netpoller-park path, and expiring yields `Err("timeout")`. It is
+    /// the ONLY escape from the "never-ready fd" case above — an in-callback socket op is
+    /// `inflight`, so it can never self-fire the deadlock predicate.
     pub(super) fn demote_block_socket(
         &mut self,
-        spec: WaitSpec,
         fd: std::os::fd::RawFd,
-        interest: poller::Interest,
+        interest: Interest,
         deadline: Option<std::time::Instant>,
         span: Span,
         mut attempt: impl FnMut(&mut Vm) -> SockPoll,
@@ -480,7 +468,7 @@ impl Vm {
         // `None` on a bare `Vm` with no scheduler: the scheduler bookkeeping below is skipped. The
         // wait loop itself does not care either way.
         let sched = self.mn.as_ref().map(Arc::clone);
-        let reg = self.wait_begin(spec, None, "a socket op", span)?;
+        let reg = self.wait_begin(WaitSpec::Socket, None, "a socket op", span)?;
         let out = loop {
             // The halts a blocked party observes ([`Vm::block_halts`]: `--timeout`, cancel, child
             // fault, `os.exit`), BEFORE doing more work each iteration. W7-18 — an in-callback socket
@@ -515,14 +503,7 @@ impl Vm {
                         Some(dl) => {
                             let left = dl.saturating_duration_since(std::time::Instant::now());
                             if left.is_zero() {
-                                // N3(a) — a str `read` that took a partial codepoint off the wire (its
-                                // demote closure latched `poll_partial`) reports the incomplete-utf-8
-                                // classification, not `timeout` (nothing arrived). `read_bytes`/`write`/
-                                // `accept` never latch it, so their demote timeout stays `timeout`.
-                                break Ok(match self.poll_partial {
-                                    Some(owed) => self.sock_incomplete_err(owed),
-                                    None => self.sock_err("timeout"),
-                                });
+                                break Ok(self.sock_err("timeout"));
                             }
                             capped = left > DEMOTE_POLL_BACKOFF;
                             left.min(DEMOTE_POLL_BACKOFF)

@@ -138,10 +138,7 @@ impl Vm {
                 | Obj::RwShared(_)
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
-                | Obj::Socket(_)
-                | Obj::Listener(_)
                 | Obj::Fd(_)
-                | Obj::Child(_)
                 | Obj::Generator(_) => {
                     return Err(self.err(
                         format!("cannot use `in` on {}", self.type_name(container)),
@@ -556,10 +553,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }

@@ -786,42 +786,6 @@ impl Vm {
                     }
                 }
             }
-            // D6b — a fiber resumed from a non-blocking `connect` park carries the connecting socket in
-            // `pending_connect` (swapped in with its ctx). Complete the handshake (read `SO_ERROR`) and
-            // push the `Result[Socket]` the `net.connect` call site is waiting for, then continue past
-            // it. `finish_pending_connect` never faults (it yields a `Result` *value*). Mutually
-            // exclusive with `resume_native` (a fiber is offload-parked OR connect-parked, never both).
-            if let Some(cip) = self.pending_connect.take() {
-                // W7-18 — a connect park carries no `timeout_ms` of its own, so only the run's
-                // `--timeout` clamp can have set this: RAISE the hard halt here rather than clearing
-                // the flag and trusting a later checkpoint. There is no later checkpoint on this path
-                // — `net.connect` is followed by a straight-line `match` with no back-edge and no
-                // blocking op, so the fiber would finish NORMALLY, the nursery would join, and the
-                // test body's `assert` would run: W7-17's original SWALLOWED symptom, re-created on
-                // the connect path by the fix meant to close it. Raising also avoids handing back the
-                // `Ok(Socket)` `finish_pending_connect` would produce for a handshake still in flight
-                // (it reports on `SO_ERROR` alone; the blocking arm's `attempt` closure additionally
-                // checks `peer_addr`). The unwind + re-stamp is the `resume_native` arm's, verbatim: without
-                // it the aborted task skips every `defer` (W7-16's bug, W7-17 lesson 2).
-                // TICKET-188 — a halt that woke the connect park (a cancel, or a child fault of a
-                // nursery this fiber owns) is delivered like the offload resume's, before
-                // `finish_pending_connect` could report `Ok` for a handshake still in flight.
-                if std::mem::take(&mut self.poll_timed_out) {
-                    let rte = super::exec::timed_out_err(self.timeout_ms, cip.span);
-                    drop(cip);
-                    if let Err(e) = self.unwind_halt(0, false, rte) {
-                        return Disp::Finish(self.classify_mn_outcome(Err(e)));
-                    }
-                } else if let Err(e) = self.resume_halts(cip.span) {
-                    drop(cip);
-                    if let Err(e) = self.on_step_fault(0, e) {
-                        return Disp::Finish(self.classify_mn_outcome(Err(e)));
-                    }
-                } else {
-                    let v = self.finish_pending_connect(cip);
-                    self.push(v);
-                }
-            }
             // TICKET-287 — a fiber that parked mid fault-unwind ([`FaultPark`](super::frames::FaultPark))
             // resumes that unwind here, not at its `ip`. It may park again at a lower level. A park
             // raised by this resume's own halt arms above (`join_suspend` already set) has not
@@ -1279,10 +1243,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("channel_core_ptr on a non-channel park handle"),
         }
     }

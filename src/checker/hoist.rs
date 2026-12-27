@@ -28,7 +28,7 @@ impl Checker {
                 // struct` is rejected downstream in the hoist pass); the import path never reaches here.
                 StmtKind::NativeStruct { name, .. } if self.current_module_is_stdlib => {
                     self.struct_names.insert(name.clone());
-                    // A handle type (`Child`) keeps its builtin identity, as `bind_own_builtins` gives it
+                    // A handle type (`Shared`) keeps its builtin identity, as `bind_own_builtins` gives it
                     // on the import path.
                     if BuiltinType::from_name(name).is_some_and(|b| b.owner().is_some()) {
                         self.builtin_binds.insert(name.clone(), name.clone());

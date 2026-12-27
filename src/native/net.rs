@@ -1,41 +1,19 @@
-//! `std.net` — non-blocking stream/datagram surface: TCP and Unix sockets, UDP, DNS (D6/P2).
-//!
-//! Unlike the other native modules, `std.net`'s members are **not** plain off-heap natives: a
-//! `connect`/`listen` allocates a `Socket`/`Listener` *handle* (a heap object over an `Arc`'d core)
-//! and the socket methods (`read`/`write`/`accept`) register interest with the netpoller and park the
-//! fiber on a would-block — all of which need the VM (`&mut Vm` + the scheduler). So the engine
-//! **intercepts** them: `connect`/`listen` carry [`Kind::InterceptNet`] on their `MEMBERS` entry and
-//! `Vm::invoke_native` runs them itself, and the socket METHODS are intercepted by name in
-//! `Vm::do_method_call` (a method is not a module member, so it has no registry entry). The `MEMBERS`
-//! entries below exist only so the module member *resolves* (the placeholder fns never run). This
-//! module holds just the pure, `Vm`-free socket helpers the VM calls.
-//!
-//! **Timeouts (D6c).** `Socket.set_timeout(ms)` limits each later read and write of the socket;
-//! `accept` and `recv_from` take an OPTIONAL trailing `timeout_ms`. If no data / writability /
-//! connection arrives within the limit, the op returns the existing `Result::Err` variant with
-//! message `"timeout"` (the return type is unchanged). `0` polls once
-//! (never parks); a negative saturates to `0`. This is a worker-shell-fiber feature (the fiber parks
-//! on the netpoller with a deadline); off a worker shell — top-level `main`, which has no fiber to
-//! park and already fails loud on would-block — a non-zero limit is moot (the op never parks
-//! there, so it can't time out), though a limit of 0 on a would-block still surfaces `Err("timeout")`
-//! since the poll-once check precedes the engine gate. Either way the top-level result is an `Err`.
+//! The socket calls below `std._fd` (`fd.rs`), and `resolve`, the one native of `std.net`: TCP and
+//! Unix sockets that do not block, and name lookups. None needs the VM.
 
-use super::{Host, HostError, Kind, NativeFn, NativeRet, NetOp, expect_args};
+use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 
-/// Start a **non-blocking** TCP connect to `addr` (a `"host:port"` string). Returns the connecting
-/// stream plus whether the handshake is still in flight: `(_, false)` ⇒ connected synchronously (the
-/// common loopback case — ready to use); `(_, true)` ⇒ in progress (`EINPROGRESS`), the caller must
-/// park the fiber on **writability** and then call [`finish_connect`] to read the result. The returned
+/// Start a **non-blocking** TCP connect to `target`. The handshake is mostly still in flight
+/// (`EINPROGRESS`), even on loopback: the caller parks the fiber on **writability** and then calls
+/// [`finish_connect`] to read the result. The returned
 /// stream is non-blocking, so a later `read`/`write` that would block also parks on the netpoller
-/// rather than pinning a worker. (Address resolution itself is a brief blocking step — instant for the
-/// literal IPs `std.net` is used with; a true async resolver is out of scope for D6b.)
-pub fn connect_nonblocking(addr: &str) -> std::io::Result<(TcpStream, bool)> {
-    let target = resolve(addr)?;
+/// rather than pinning a worker.
+pub fn connect_nonblocking(target: std::net::SocketAddr) -> std::io::Result<TcpStream> {
     let domain = if target.is_ipv4() {
         Domain::IPV4
     } else {
@@ -43,15 +21,10 @@ pub fn connect_nonblocking(addr: &str) -> std::io::Result<(TcpStream, bool)> {
     };
     let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
     socket.set_nonblocking(true)?;
-    let in_progress = match socket.connect(&SockAddr::from(target)) {
-        Ok(()) => false,
-        // Non-blocking connect that hasn't finished: `WouldBlock` (Windows) or `EINPROGRESS` (unix).
-        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => true,
-        #[cfg(unix)]
-        Err(ref e) if e.raw_os_error() == Some(libc::EINPROGRESS) => true,
-        Err(e) => return Err(e),
-    };
-    Ok((socket.into(), in_progress))
+    match socket.connect(&SockAddr::from(target)) {
+        Err(e) if e.raw_os_error() != Some(libc::EINPROGRESS) => Err(e),
+        Ok(()) | Err(_) => Ok(socket.into()),
+    }
 }
 
 /// Complete an in-progress non-blocking connect after the socket reported **writable**: `SO_ERROR` is
@@ -65,8 +38,8 @@ pub fn finish_connect(stream: &TcpStream) -> std::io::Result<()> {
 }
 
 /// Resolve a `"host:port"` string to every socket address, in resolution order. The ONE resolver:
-/// `resolve` (first entry), `listen` (tries each until one binds) and `std._fd.resolve` (a UDP
-/// send picks the family the socket already is) all read it.
+/// `listen` (tries each until one binds) and `std._fd.resolve` (`connect` tries each, a UDP
+/// send picks the family the socket already is) read it.
 pub fn resolve_addrs(addr: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
     let addrs: Vec<std::net::SocketAddr> = addr.to_socket_addrs()?.collect();
     if addrs.is_empty() {
@@ -78,23 +51,10 @@ pub fn resolve_addrs(addr: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
     Ok(addrs)
 }
 
-/// Resolve a `"host:port"` string to a single socket address (first resolved entry).
-fn resolve(addr: &str) -> std::io::Result<std::net::SocketAddr> {
-    resolve_addrs(addr)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no address resolved"))
-}
-
-/// Bind a non-blocking accepting socket to `addr` (a `"host:port"` string). Non-blocking, so an
-/// `accept` with no pending connection parks the fiber rather than blocking the worker.
-pub fn listen_nonblocking(addr: &str) -> std::io::Result<TcpListener> {
-    listen_nonblocking_opts(addr, false)
-}
-
-/// P2 — `listen(addr, reuseaddr)`: with `reuseaddr`, SO_REUSEADDR is set **before** bind (the only
-/// place it can be), so a rebind over a TIME_WAIT port succeeds.
-pub fn listen_nonblocking_opts(addr: &str, reuseaddr: bool) -> std::io::Result<TcpListener> {
+/// P2 — `listen(addr, reuseaddr)`: an accepting socket that does not block. With
+/// `reuseaddr`, SO_REUSEADDR is set **before** bind (the only place it can be), so a rebind over a
+/// TIME_WAIT port succeeds.
+pub fn listen_nonblocking(addr: &str, reuseaddr: bool) -> std::io::Result<TcpListener> {
     // Bind through `socket2` for BOTH settings: `std::net::TcpListener::bind` sets SO_REUSEADDR on
     // Unix by default, which would make `reuseaddr: false` indistinguishable from `true`. Setting
     // it EXPLICITLY (including clearing it) is what makes the flag mean what it says.
@@ -114,7 +74,7 @@ pub fn listen_nonblocking_opts(addr: &str, reuseaddr: bool) -> std::io::Result<T
     }))
 }
 
-/// One `bind(2)` for [`listen_nonblocking_opts`]: the `socket2` socket, the option, the bind + listen.
+/// One `bind(2)` for [`listen_nonblocking`]: the `socket2` socket, the option, the bind + listen.
 fn bind_listener(target: std::net::SocketAddr, reuseaddr: bool) -> std::io::Result<TcpListener> {
     let domain = if target.is_ipv4() {
         Domain::IPV4
@@ -173,33 +133,8 @@ fn resolve_member(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     }
 }
 
-/// Placeholder for an engine-intercepted member: `Vm::invoke_native` handles `std.net.connect` /
-/// `listen` directly (they allocate a handle + touch the scheduler), so this body must never run.
-fn intercepted(_h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    Err(HostError {
-        message: "std.net members are handled by the engine and must not run as off-heap natives"
-            .into(),
-    })
-}
-
-/// Callable members. `(name, fn, kind)`. The handle allocators are intercepted in the VM (see module
-/// docs); the entries exist so the member resolves to an `Obj::Native` carrying the
-/// [`Kind::InterceptNet`] the interception keys on. `resolve` is a plain off-heap blocking native.
-pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
-    ("connect", intercepted, Kind::InterceptNet(NetOp::Connect)),
-    ("listen", intercepted, Kind::InterceptNet(NetOp::Listen)),
-    (
-        "_connect_unix",
-        intercepted,
-        Kind::InterceptNet(NetOp::ConnectUnix),
-    ),
-    (
-        "_listen_unix",
-        intercepted,
-        Kind::InterceptNet(NetOp::ListenUnix),
-    ),
-    ("resolve", resolve_member, Kind::Blocking),
-];
+/// Callable members. `(name, fn, kind)`.
+pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[("resolve", resolve_member, Kind::Blocking)];
 
 #[cfg(test)]
 mod tests {
@@ -210,7 +145,7 @@ mod tests {
     /// `WouldBlock` rather than blocking — the property the netpoller relies on).
     #[test]
     fn listen_binds_non_blocking() {
-        let listener = listen_nonblocking("127.0.0.1:0").unwrap();
+        let listener = listen_nonblocking("127.0.0.1:0", false).unwrap();
         // No pending connection ⇒ a non-blocking accept must return WouldBlock immediately.
         match listener.accept() {
             Err(e) if e.kind() == ErrorKind::WouldBlock => {}
@@ -223,13 +158,11 @@ mod tests {
     /// would-block rather than blocking.
     #[test]
     fn connect_reaches_a_live_listener() {
-        let listener = listen_nonblocking("127.0.0.1:0").unwrap();
+        let listener = listen_nonblocking("127.0.0.1:0", false).unwrap();
         let addr = listener.local_addr().unwrap();
-        let (stream, in_progress) = connect_nonblocking(&addr.to_string()).unwrap();
-        if in_progress {
-            wait_connected(&stream);
-            finish_connect(&stream).expect("loopback handshake succeeds");
-        }
+        let stream = connect_nonblocking(addr).unwrap();
+        wait_connected(&stream);
+        finish_connect(&stream).expect("loopback handshake succeeds");
         assert!(
             stream.peer_addr().is_ok(),
             "stream is connected after the handshake settles"
@@ -251,7 +184,7 @@ mod tests {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             l.local_addr().unwrap()
         };
-        let (stream, _in_progress) = connect_nonblocking(&dead.to_string()).unwrap();
+        let stream = connect_nonblocking(dead).unwrap();
         // Poll the SO_ERROR until the handshake settles; loopback refusal settles within the budget.
         let mut settled: Option<std::io::Result<()>> = None;
         for _ in 0..500 {
@@ -277,8 +210,8 @@ mod tests {
     /// A bad address is a clean error, not a panic.
     #[test]
     fn bad_address_errors() {
-        assert!(listen_nonblocking("not-an-address").is_err());
-        assert!(connect_nonblocking("not-an-address").is_err());
+        assert!(listen_nonblocking("not-an-address", false).is_err());
+        assert!(resolve_addrs("not-an-address").is_err());
     }
 
     /// P2 — `resolve_host("localhost")` yields numeric loopback addresses, deduped.
@@ -295,20 +228,18 @@ mod tests {
         assert_eq!(deduped, xs, "resolve_host returned a duplicate address");
     }
 
-    /// P2 review R1 — the ONE resolver: `resolve_addrs` yields every address in order, and the
-    /// single-address `resolve` is its first entry. With the v6 twin of a port held, the multi-entry
-    /// list is what lets `listen` fall back to the free family.
+    /// P2 review R1 — the ONE resolver: `resolve_addrs` yields every address in order. With
+    /// the v6 twin of a port held, the multi-entry list is what lets `listen` fall back to the free family.
     #[test]
-    fn resolve_addrs_is_the_list_resolve_takes_its_first_entry_from() {
+    fn listen_falls_back_to_a_free_address_of_the_name() {
         let xs = resolve_addrs("localhost:0").expect("resolve localhost");
         assert!(!xs.is_empty());
-        assert_eq!(resolve("localhost:0").unwrap(), xs[0]);
         // Hold the v6 twin of an ephemeral port, leaving its v4 twin free.
-        let Ok(v6) = listen_nonblocking_opts("[::1]:0", false) else {
+        let Ok(v6) = listen_nonblocking("[::1]:0", false) else {
             return; // no IPv6 loopback on this host
         };
         let port = v6.local_addr().unwrap().port();
-        let l = listen_nonblocking_opts(&format!("localhost:{port}"), false)
+        let l = listen_nonblocking(&format!("localhost:{port}"), false)
             .expect("a free family address must bind");
         assert_eq!(l.local_addr().unwrap().port(), port);
     }

@@ -96,8 +96,8 @@ impl Checker {
 
     /// D6c — `check_args` generalized to an optional trailing tail: the arg count must fall in
     /// `min_params..=params.len()`, and each supplied arg must match its positional param. Used for the
-    /// natives with a defaulted parameter (`Listener.accept`'s `timeout_ms`). `min_params == params.len()` reproduces the
-    /// exact-arity behavior of [`Checker::check_args`].
+    /// natives with a defaulted parameter (`str.split`'s `maxsplit`). `min_params ==
+    /// params.len()` reproduces the exact-arity behavior of [`Checker::check_args`].
     pub(super) fn check_args_range(
         &mut self,
         name: &str,

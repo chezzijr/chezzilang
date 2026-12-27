@@ -103,10 +103,9 @@ b := Box(5)
 print(b.top())                       # 5   — int is Comparable
 print(b.max2(9))                     # 9
 
-import std.net
-fn f(s: net.Socket) {
-    bad := Box(s)
-    bad.top()                        # ERROR at check time: type Socket does not satisfy Comparable
+fn f(c: Channel[int]) {
+    bad := Box(c)
+    bad.top()                        # ERROR at check time: type Channel[int] does not satisfy Comparable
                                      # (Comparable embeds Eq; a failed embed names the bound asked for)
 }
 ```

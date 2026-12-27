@@ -705,11 +705,9 @@ impl MnSched {
             fiber,
             Arc::clone(self),
             cancel,
-            Arc::clone(&pp.in_flight),
             Arc::clone(&pp.closed),
             pp.deadline,
         ) {
-            pp.in_flight.store(false, Ordering::Release);
             self.complete_offload(fiber);
         }
     }

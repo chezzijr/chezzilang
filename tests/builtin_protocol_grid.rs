@@ -263,17 +263,6 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("shared", &["Any", "Eq", "Stringable", "StructuralEq"]),
     ("rwshared", &["Any", "Eq", "Stringable", "StructuralEq"]),
     ("atomic", &["Any", "Eq", "Stringable", "StructuralEq"]),
-    (
-        "socket",
-        &[
-            "Any",
-            "Eq",
-            "Reader",
-            "Stringable",
-            "StructuralEq",
-            "Writer",
-        ],
-    ),
     ("handle", &["Any", "Eq", "Stringable", "StructuralEq"]),
 ];
 
@@ -401,11 +390,6 @@ fn sample(kind: RecvKind) -> Sample {
         RecvKind::Atomic => Sample {
             prelude: "import Atomic from std.concurrency\n",
             value: "Atomic(1)",
-            ..plain
-        },
-        RecvKind::Socket => Sample {
-            prelude: "import std.net\nfn sock() -> net.Socket {\n    l := net.listen(\"127.0.0.1:0\").unwrap()\n    return net.connect(l.addr().unwrap()).unwrap()\n}\n",
-            value: "sock()",
             ..plain
         },
         RecvKind::Handle => Sample {

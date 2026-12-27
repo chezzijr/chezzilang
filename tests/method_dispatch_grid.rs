@@ -45,18 +45,13 @@ fn kind_of(o: &Obj) -> &'static str {
         Obj::RwShared(_) => "RwShared",
         Obj::Atomic(_) => "Atomic",
         Obj::AtomicInt(_) => "AtomicInt",
-        Obj::Socket(_) => "Socket",
-        Obj::Listener(_) => "Listener",
         Obj::Fd(_) => "Fd",
-        Obj::Child(_) => "Child",
         Obj::Generator(..) => "generator",
     }
 }
 
-/// Every kind with cells. `cell`, `ptr` and `Child` have none: a cell is never a receiver, a `ptr`
-/// is made only by an `extern` call (its methods are its `Eq`/`Stringable` rows, which the table
-/// test reads), and a `Child` comes from a live subprocess (`tests/chz/stdlib/process_control_test.chz`
-/// drives its fixed method row).
+/// Every kind with cells. `cell` and `ptr` have none: a cell is never a receiver, and a `ptr` is made
+/// only by an `extern` call (its methods are its `Eq`/`Stringable` rows, which the table test reads).
 const KINDS: &[&str] = &[
     "int",
     "float",
@@ -82,8 +77,6 @@ const KINDS: &[&str] = &[
     "RwShared",
     "Atomic",
     "AtomicInt",
-    "Socket",
-    "Listener",
     "Fd",
     "module",
 ];
@@ -116,16 +109,6 @@ fn receivers() -> Vec<(&'static str, &'static str, &'static str)> {
         ("Atomic", "", "Atomic(2)"),
         ("AtomicInt", "", "AtomicInt(9)"),
         (
-            "Socket",
-            "    l := net.listen(\"127.0.0.1:0\") else: panic(\"listen\")\n    addr := l.addr() else: panic(\"addr\")\n    so := net.connect(addr) else: panic(\"connect\")\n",
-            "so",
-        ),
-        (
-            "Listener",
-            "    l := net.listen(\"127.0.0.1:0\") else: panic(\"listen\")\n",
-            "l",
-        ),
-        (
             "Fd",
             "    w := io.create(\"f.txt\") else: panic(\"create\")\n    _ := w.write(\"line1\\n\")\n    _ := w.close()\n    rd := _fd.open(\"f.txt\".encode(), _fd.READ) else: panic(\"open\")\n",
             "rd",
@@ -136,7 +119,7 @@ fn receivers() -> Vec<(&'static str, &'static str, &'static str)> {
 
 fn program(setup: &str, body: &str) -> String {
     format!(
-        "{CONC}import std.io\nimport std._fd\nimport std.net\nimport std.math\n{DECLS}fn main() {{\n{setup}    r := {body}\n    print(r)\n}}\nmain()\n"
+        "{CONC}import std.io\nimport std._fd\nimport std.math\n{DECLS}fn main() {{\n{setup}    r := {body}\n    print(r)\n}}\nmain()\n"
     )
 }
 
@@ -246,8 +229,6 @@ fn rows() -> Vec<Row> {
             Some(("{r}.load()", "9")),
             Some(("{r}.str()", "AtomicInt(9)")),
         ),
-        ("Socket", Some(("{r}.write(\"x\")", "1")), None),
-        ("Listener", Some(("{r}.accept(?0)", "!timeout")), None),
         ("Fd", None, Some(("{r}.eq({r})", "true"))),
         ("module", Some(("{r}.sqrt(4.0)", "2.0")), None),
     ]
@@ -285,8 +266,6 @@ fn every_kind_has_cells() {
         "RwShared",
         "Atomic",
         "AtomicInt",
-        "Socket",
-        "Listener",
         "Fd",
         "generator",
     ];
@@ -386,8 +365,6 @@ fn misses() -> Vec<(&'static str, &'static str)> {
         ("RwShared", "type RwShared has no method 'nope'"),
         ("Atomic", "type Atomic has no method 'nope'"),
         ("AtomicInt", "type AtomicInt has no method 'nope'"),
-        ("Socket", "type Socket has no method 'nope'"),
-        ("Listener", "type Listener has no method 'nope'"),
         ("Fd", "type Fd has no method 'nope'"),
         ("module", "module 'std.math' has no member 'nope'"),
     ]
@@ -457,9 +434,7 @@ fn every_granted_method_has_a_table_entry() {
         .collect();
     std::fs::write(
         &entry,
-        format!(
-            "{CONC}import std.process\n{DECLS}fn names(x: P) {{\n{named}}}\nw: int? = ?1\nprint(w.unwrap())\n"
-        ),
+        format!("{CONC}{DECLS}fn names(x: P) {{\n{named}}}\nw: int? = ?1\nprint(w.unwrap())\n"),
     )
     .unwrap();
     let program = chezzi::compiler::compile_entry_file(&entry, None).expect("the probe compiles");
@@ -478,7 +453,7 @@ fn every_granted_method_has_a_table_entry() {
         .position(|v| v.enum_name.ends_with('E') && v.name == "A")
         .expect("enum E") as u32;
     assert!(
-        program.native_methods["Child"].contains_key("stdout"),
+        program.native_methods["str"].contains_key("capitalize"),
         "the probe compiles a bodied std method"
     );
     let mut fails = Vec::new();

@@ -5,9 +5,9 @@
 //! one dense entry per call; it decides nothing by name.
 
 use crate::base::builtin_method::{
-    AtomicIntMethod, AtomicMethod, BytearrayMethod, BytesMethod, ChannelMethod, ChildMethod,
-    DECLARED_METHODS, FloatMethod, IntMethod, ListMethod, ListenerMethod, MapMethod,
-    RwSharedMethod, RwSharedPrim, SetMethod, SharedMethod, SocketMethod, StrMethod,
+    AtomicIntMethod, AtomicMethod, BytearrayMethod, BytesMethod, ChannelMethod, DECLARED_METHODS,
+    FloatMethod, IntMethod, ListMethod, MapMethod, RwSharedMethod, RwSharedPrim, SetMethod,
+    SharedMethod, StrMethod,
 };
 use crate::base::hooks::{HOOKS, Hook, Unhooked, protocol_method};
 use crate::base::intrinsic::{INTRINSIC_PROTO_METHODS, RecvKind};
@@ -104,14 +104,11 @@ pub enum MethodRow {
     RwShared,
     Atomic,
     AtomicInt,
-    Socket,
-    Listener,
     Fd,
-    Child,
 }
 
 impl MethodRow {
-    pub const ALL: [MethodRow; 25] = [
+    pub const ALL: [MethodRow; 22] = [
         MethodRow::Int,
         MethodRow::Float,
         MethodRow::Bool,
@@ -133,10 +130,7 @@ impl MethodRow {
         MethodRow::RwShared,
         MethodRow::Atomic,
         MethodRow::AtomicInt,
-        MethodRow::Socket,
-        MethodRow::Listener,
         MethodRow::Fd,
-        MethodRow::Child,
     ];
 
     /// The builtin type this row is, as its std decl spells it (the `DECLARED_METHODS` and
@@ -157,10 +151,7 @@ impl MethodRow {
             MethodRow::RwShared => Some("RwShared"),
             MethodRow::Atomic => Some("Atomic"),
             MethodRow::AtomicInt => Some("AtomicInt"),
-            MethodRow::Socket => Some("Socket"),
-            MethodRow::Listener => Some("Listener"),
             MethodRow::Fd => Some("Fd"),
-            MethodRow::Child => Some("Child"),
             MethodRow::Ptr => Some("ptr"),
             MethodRow::Tuple
             | MethodRow::Func
@@ -199,9 +190,6 @@ impl MethodRow {
             }
             MethodRow::Atomic => all(AtomicMethod::ALL, NativeArm::Atomic),
             MethodRow::AtomicInt => all(AtomicIntMethod::ALL, NativeArm::AtomicInt),
-            MethodRow::Socket => all(SocketMethod::ALL, NativeArm::Socket),
-            MethodRow::Listener => all(ListenerMethod::ALL, NativeArm::Listener),
-            MethodRow::Child => all(ChildMethod::ALL, NativeArm::Child),
             MethodRow::Bool
             | MethodRow::Tuple
             | MethodRow::Func
@@ -246,10 +234,7 @@ impl MethodRow {
             | MethodRow::RwShared
             | MethodRow::Atomic
             | MethodRow::AtomicInt
-            | MethodRow::Socket
-            | MethodRow::Listener
-            | MethodRow::Fd
-            | MethodRow::Child => &[],
+            | MethodRow::Fd => &[],
         }
     }
 }
@@ -284,13 +269,7 @@ impl RecvKind {
             RecvKind::Shared => KindRows::Fixed(&[MethodRow::Shared]),
             RecvKind::RwShared => KindRows::Fixed(&[MethodRow::RwShared]),
             RecvKind::Atomic => KindRows::Fixed(&[MethodRow::Atomic, MethodRow::AtomicInt]),
-            RecvKind::Socket => KindRows::Fixed(&[MethodRow::Socket]),
-            RecvKind::Handle => KindRows::Fixed(&[
-                MethodRow::Listener,
-                MethodRow::Fd,
-                MethodRow::Child,
-                MethodRow::Ptr,
-            ]),
+            RecvKind::Handle => KindRows::Fixed(&[MethodRow::Fd, MethodRow::Ptr]),
             RecvKind::Struct => KindRows::Structs,
             RecvKind::Enum | RecvKind::Option | RecvKind::Result => KindRows::Enums,
             RecvKind::Protocol => KindRows::Witness,
@@ -315,9 +294,6 @@ pub enum NativeArm {
     RwSharedPrim(RwSharedPrim),
     Atomic(AtomicMethod),
     AtomicInt(AtomicIntMethod),
-    Socket(SocketMethod),
-    Listener(ListenerMethod),
-    Child(ChildMethod),
 }
 
 impl NativeArm {
@@ -337,9 +313,6 @@ impl NativeArm {
             NativeArm::RwSharedPrim(m) => m.name(),
             NativeArm::Atomic(m) => m.name(),
             NativeArm::AtomicInt(m) => m.name(),
-            NativeArm::Socket(m) => m.name(),
-            NativeArm::Listener(m) => m.name(),
-            NativeArm::Child(m) => m.name(),
         }
     }
 }

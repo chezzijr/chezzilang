@@ -109,7 +109,8 @@ A cancel (a sibling's fault, an `os.exit`, a scope teardown) is observed only at
 points**, never at every instruction:
 
 - **loop back-edges**;
-- **blocking / park ops** (`recv`, `wait`, a socket op, a blocking native like `sleep_ms`);
+- **blocking / park ops** (`recv`, `wait`, a socket op, a read or a write on a child's pipe, a blocking
+  native like `sleep_ms`);
 - **a nursery join** (the `}` of a `parallel`, a `chezzi test` daemon reap). A cancelled owner never runs the code after its join —
   the join itself raises the cancel (asyncio never runs code after a cancelled `async with`). The
   join checks the cancel the owner holds from an ENCLOSING scope, never its own nursery's fault, and
@@ -160,8 +161,8 @@ native is ENTRY-only:
 | wait | checkpoint | a cancel arriving *during* it |
 |---|---|---|
 | `time.sleep_ms(ms)`, `time.timer(ms).recv()`, a `wait` timer arm | **continuous** | ends the wait at once |
-| `ch.recv()`, `ch.send()` on a full channel, `wait`, a socket op | continuous | ends the wait at once (a socket op under a host frame: within 5 ms) |
-| `fs.*`, `request*`, `process*`, `io.*` file I/O | **entry only** | observed after the syscall returns |
+| `ch.recv()`, `ch.send()` on a full channel, `wait`, a socket op, a read or a write on a child's pipe | continuous | ends the wait at once (a socket or pipe op under a host frame: within 5 ms) |
+| `fs.*`, `request*`, the functions of `std.process`, `Child.wait_child()`, `io.*` file I/O | **entry only** | observed after the syscall returns |
 | a `stdin` read, a C call | none while it runs | observed after it returns |
 
 A timer deadline is ours to cut short; a `read(2)` already in the kernel is not. The split holds in a
@@ -179,7 +180,8 @@ Resource caps, measured:
   A `recv`, `send` or `wait` parked in a `parallel` task wakes at the deadline even when no other task wakes it.
   A parked timer is armed
   for the *sooner* of its own deadline and the run's. A netpoller op (`accept`/`read`/`write`/
-  `connect`) registers with the sooner of the op's own limit and the run deadline: the op's own
+  `connect`, and a read or a write on a child's pipe) registers with the sooner of the op's
+  own limit and the run deadline: the op's own
   deadline stays a catchable `!"timeout"`, the run's is a hard abort. A socket op's limit is
   unaffected when the cap is off or unexpired.
 - **`--max-heap` caps the whole run.** Every task of a test allocates into one heap, and each

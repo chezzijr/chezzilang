@@ -169,10 +169,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -554,10 +551,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -664,22 +658,13 @@ impl Vm {
         span: Span,
     ) -> Result<Value, RuntimeError> {
         use crate::native::Kind;
-        // D6 — an INTERCEPTED native is run by the engine itself: `std.net.connect` and `listen`
-        // allocate a handle (a heap object over an `Arc`'d core),
-        // which a pure off-heap native cannot do, so their registered placeholder fns never execute.
+        // D6 — an INTERCEPTED native is run by the engine itself: `std.ffi.pin` changes the run-shared
+        // pin table, which a pure off-heap native cannot do, so its registered placeholder never executes.
         // Both arms must stay AHEAD of the offload gate below. The kind carries which op to run.
         //
         // EXHAUSTIVE on purpose (no `_` arm): a future `Kind` must be routed here deliberately, or it
         // does not compile — a catch-all would silently run a new variant inline.
         match kind {
-            Kind::InterceptNet(op) => {
-                self.sched_seed_point();
-                return self.net_connect_or_listen(op, args, span);
-            }
-            Kind::InterceptProcess(op) => {
-                self.sched_seed_point();
-                return self.process_spawn(op, args, span);
-            }
             Kind::InterceptFfi(op) => return self.ffi_pin_native(op, args, span),
             Kind::Fd => return self.call_fd_native(callee, func, args, span),
             Kind::Inline | Kind::Blocking | Kind::TimedWait | Kind::HostWait => {}
@@ -741,8 +726,6 @@ impl Vm {
                 Kind::Inline
                 | Kind::Blocking
                 | Kind::Fd
-                | Kind::InterceptNet(_)
-                | Kind::InterceptProcess(_)
                 | Kind::HostWait
                 | Kind::InterceptFfi(_) => Some(OffloadReq {
                     func,
@@ -782,8 +765,6 @@ impl Vm {
                 | Kind::Blocking
                 | Kind::Fd
                 | Kind::TimedWait
-                | Kind::InterceptNet(_)
-                | Kind::InterceptProcess(_)
                 | Kind::InterceptFfi(_) => "a blocking call",
             };
             // It waits detached and returns an off-heap `NativeRet`: it allocates nothing on the

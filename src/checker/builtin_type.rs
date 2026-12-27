@@ -17,10 +17,7 @@ pub(crate) enum BuiltinType {
     Map,
     Channel,
     Range,
-    Socket,
-    Listener,
     Fd,
-    Child,
     Ptr,
     OwnedStr,
     Shared,
@@ -31,7 +28,7 @@ pub(crate) enum BuiltinType {
 }
 
 impl BuiltinType {
-    pub(crate) const ALL: [BuiltinType; 23] = [
+    pub(crate) const ALL: [BuiltinType; 20] = [
         BuiltinType::Int,
         BuiltinType::Float,
         BuiltinType::Bool,
@@ -44,10 +41,7 @@ impl BuiltinType {
         BuiltinType::Map,
         BuiltinType::Channel,
         BuiltinType::Range,
-        BuiltinType::Socket,
-        BuiltinType::Listener,
         BuiltinType::Fd,
-        BuiltinType::Child,
         BuiltinType::Ptr,
         BuiltinType::OwnedStr,
         BuiltinType::Shared,
@@ -71,10 +65,7 @@ impl BuiltinType {
             BuiltinType::Map => "Map",
             BuiltinType::Channel => "Channel",
             BuiltinType::Range => "Range",
-            BuiltinType::Socket => "Socket",
-            BuiltinType::Listener => "Listener",
             BuiltinType::Fd => "Fd",
-            BuiltinType::Child => "Child",
             BuiltinType::Ptr => "ptr",
             BuiltinType::OwnedStr => "owned_str",
             BuiltinType::Shared => "Shared",
@@ -108,10 +99,7 @@ impl BuiltinType {
             Ty::RwShared(_) => BuiltinType::RwShared,
             Ty::Atomic(_) => BuiltinType::Atomic,
             Ty::AtomicInt => BuiltinType::AtomicInt,
-            Ty::Socket => BuiltinType::Socket,
-            Ty::Listener => BuiltinType::Listener,
             Ty::Fd => BuiltinType::Fd,
-            Ty::Child => BuiltinType::Child,
             Ty::Ptr => BuiltinType::Ptr,
             Ty::Never => BuiltinType::Never,
             Ty::Nil
@@ -152,10 +140,7 @@ impl BuiltinType {
             | BuiltinType::Map
             | BuiltinType::Channel
             | BuiltinType::Range
-            | BuiltinType::Socket
-            | BuiltinType::Listener
             | BuiltinType::Fd
-            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
             | BuiltinType::Shared
@@ -169,10 +154,7 @@ impl BuiltinType {
     /// The type a bare (no type argument) name spells, before any import gate.
     pub(crate) fn plain_ty(self) -> Option<Ty> {
         match self {
-            BuiltinType::Socket => Some(Ty::Socket),
-            BuiltinType::Listener => Some(Ty::Listener),
             BuiltinType::Fd => Some(Ty::Fd),
-            BuiltinType::Child => Some(Ty::Child),
             BuiltinType::Ptr => Some(Ty::Ptr),
             BuiltinType::AtomicInt => Some(Ty::AtomicInt),
             BuiltinType::Never => Some(Ty::Never),
@@ -218,10 +200,7 @@ impl BuiltinType {
             | BuiltinType::Bytes
             | BuiltinType::ByteArray
             | BuiltinType::Range
-            | BuiltinType::Socket
-            | BuiltinType::Listener
             | BuiltinType::Fd
-            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
             | BuiltinType::AtomicInt
@@ -257,9 +236,7 @@ impl BuiltinType {
             | BuiltinType::Range
             | BuiltinType::Never => None,
             BuiltinType::Iterator => super::graph_pass::std_protocol_owner(self.name()),
-            BuiltinType::Socket | BuiltinType::Listener => Some("std.net"),
             BuiltinType::Fd => Some("std._fd"),
-            BuiltinType::Child => Some("std.process"),
             BuiltinType::Ptr | BuiltinType::OwnedStr => Some("std.ffi"),
             BuiltinType::Shared
             | BuiltinType::RwShared

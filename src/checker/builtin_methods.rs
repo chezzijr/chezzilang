@@ -9,7 +9,7 @@ use crate::base::builtin_method::DECLARED_METHODS;
 /// table, `crate::native::is_mutating_native_kind`, under the receiver's builtin type name; the
 /// method of `xs[i] = v` does on each built-in that has it.
 ///
-/// The handle types (`Channel`/`Shared`/`RwShared`/`Atomic`/`Socket`/`Listener`/
+/// The handle types (`Channel`/`Shared`/`RwShared`/`Atomic`/
 /// `File`) have no row there and must not get one: a task holds them by handle, so a task-side
 /// `s.update(...)` / `ch.send(v)` IS visible to the parent. This predicate feeds the DEC-089
 /// read-temporary warning.
@@ -132,11 +132,6 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
             "cross-task atomic cell — Atomic(v) (import std.concurrency; add/sub need numeric T)"
         }
         "AtomicInt" => "monomorphic lock-free int atomic — AtomicInt(v) (import std.concurrency)",
-        "Socket" => "stream socket handle (TCP or Unix) from std.net connect()/accept()",
-        "Listener" => "listening socket (TCP or Unix) from std.net listen()/listen_unix()",
-        "Child" => {
-            "live child process handle from std.process spawn_child() — drive/stream it, then wait_child()"
-        }
         // The carriers: their methods are the bodied ones of the prelude's `native enum`s --------
         "Result" => {
             "success-or-error — T!E / T!; build with a plain value or !e, handle with ?, ??, else or match"

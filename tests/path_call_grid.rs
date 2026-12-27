@@ -338,7 +338,7 @@ fn extra_cells(out: &mut Vec<Cell>) {
     ));
     out.push(bare(
         "k3/native_method",
-        "import std.net\nprint(net.Socket.close())",
+        "import std.concurrency\nprint(concurrency.AtomicInt.load())",
         Expect::Rejects("call it on a value"),
     ));
     out.push(cell(

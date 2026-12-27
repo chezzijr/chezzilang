@@ -1,12 +1,12 @@
 // vm::netio — split out of vm/mod.rs. `super::*` == the `vm` module.
-// Channels, Shared/RwShared/Atomic, sockets/listeners, netpoller parks.
+// Channels, Shared/RwShared/Atomic, netpoller parks.
 
 use super::*;
 
 /// Generate a `pub(super) fn <name>(&self, GcRef) -> Arc<CoreType>` that clones out the shared
 /// `Arc` behind a handle of the given `Obj` variant (refcount bump). See [`Vm::channel_core`] for
 /// the rationale (the `Arc` is held only for the calling method, so it does not borrow the heap);
-/// `channel_core`/`socket_core` stay hand-written to carry that doc.
+/// `channel_core` stays hand-written to carry that doc.
 macro_rules! core_accessor {
     ($name:ident, $variant:ident, $core:ty) => {
         pub(super) fn $name(&self, h: GcRef) -> Arc<$core> {
@@ -63,36 +63,6 @@ pub(super) fn deadline_gap_wake(
     sched.close_wake(key, core);
 }
 
-/// W15-3 — non-blocking write-all: push `data[*sent..]` until every byte is accepted, advancing
-/// `*sent` per `write(2)`. `Ok(())` once `*sent == data.len()`; a `WouldBlock` (or any other error)
-/// returns with `*sent` holding the bytes already sent, so the caller can park and resume there.
-pub(super) fn write_from(
-    stream: &mut impl std::io::Write,
-    data: &[u8],
-    sent: &mut usize,
-) -> std::io::Result<()> {
-    while *sent < data.len() {
-        match std::io::Write::write(stream, &data[*sent..]) {
-            Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
-            Ok(n) => *sent += n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
-}
-
-/// B1 — the outcome of decoding one socket chunk (+ the socket's carried tail) as UTF-8.
-pub(super) enum Decoded {
-    /// A complete, valid `str` (possibly empty — the EOF sentinel).
-    Text(String),
-    /// A recoverable `Err` message (genuinely-invalid bytes, or a partial codepoint left at EOF).
-    Fail(String),
-    /// The bytes so far are a strict prefix of ONE codepoint (≤3 bytes, now carried): no complete
-    /// codepoint to hand back yet — take more bytes off the fd.
-    NeedMore,
-}
-
 impl Vm {
     /// B3.1 — clone out the shared `Arc<ChannelCore>` behind a `Channel` handle (refcount bump). The
     /// `Arc` is held only for the duration of the calling method, so locking it does not borrow the
@@ -124,10 +94,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("channel_core on non-channel"),
         }
     }
@@ -374,6 +341,4 @@ impl Vm {
                 .alloc(Obj::Atomic(Arc::new(AtomicCore::new(init)))),
         )
     }
-
-    core_accessor!(listener_core, Listener, ListenerCore);
 }
