@@ -45,6 +45,7 @@ a default build, and `--no-default-features` builds without the JIT.
   interpreter, then the frame goes back to compiled code. Only a generator is never compiled.
 - On x86-64 a struct field, a list item, a module global, an enum payload and an `int` key of a map or a set are
   found with plain loads.
+- A call of a small function or method runs as its body, with no frame (at most 24 ops, no call, no loop).
 - A new opcode ships with its JIT arm and a parity cell (`jit-abi.md` §10 and §11).
 - Levers, landed and open: [`jit-optimizations.md`](docs/design/jit-optimizations.md). Numbers:
   [`benchmarks-jit.md`](docs/contributing/benchmarks-jit.md).
@@ -56,8 +57,7 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 1. **The next native types on `std._fd`** (no plan yet). `Socket`, `Listener`, the pipes of `Child`, `connect` and
    `spawn` become Chezzi code over `Fd`, as `File` and `UdpSocket` are since 2026-12-27. The order of all moves:
    [`runtime-interface.md`](docs/design/runtime-interface.md) §5.
-2. **`2026-12-26-loop-registers`** and **`2026-12-26-inline-functions`** (approved, not started). Locals of a hot loop
-   in CPU registers; a hot call of a small function compiled as its body.
+2. **`2026-12-26-loop-registers`** (approved, not started). Locals of a hot loop in CPU registers.
 3. **Startup cost of std imports** (no plan yet). Every struct and protocol default of an imported native std module
    is checked and compiled, used or not: the skip rule (`resolver::unreached_std_fns`) covers functions of plain
    std modules only. The stream types made it worse. Instructions of a small program, 2026-12-26:

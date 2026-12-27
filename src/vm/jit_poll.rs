@@ -1,4 +1,5 @@
-//! The loop back-edge check of compiled code: the inline test and its slow path (`feature = "jit"`).
+//! The checks of compiled code at a loop back-edge and at a call with no frame: the inline tests, and the
+//! slow path of the first (`feature = "jit"`).
 //!
 //! A quiet step costs a few loads and no call. It calls the helper when any rung of
 //! [`Vm::jit_back_edge`] may be due, and the helper then does the whole check. The inline code writes
@@ -9,7 +10,7 @@ use super::jit::{CALL_YIELD, HALT, Helpers, OK, YIELD, declare};
 use super::*;
 use crate::lexer::Span;
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{InstBuilder, MemFlagsData, types};
+use cranelift_codegen::ir::{Block, InstBuilder, MemFlagsData, Value as Word, types};
 use cranelift_frontend::FunctionBuilder;
 use cranelift_jit::JITModule;
 use std::mem::offset_of;
@@ -29,6 +30,11 @@ pub(super) struct JitRun {
     cancel: *const AtomicBool,
     /// The run's stop-the-world flag.
     stop: *const AtomicBool,
+    /// Whether a run-wide halt may wait ([`quiesce::QuiesceState::run_halt_hint`]), or a constant `true`
+    /// under GC stress, which collects at every call.
+    halt: *const AtomicBool,
+    /// What a call takes off the reduction budget ([`Vm::jit_call_cost`]).
+    call_cost: u32,
     /// The heap's segment table (`vm/jit_access.rs`).
     pub(super) segs: *const Segment,
 }
@@ -42,6 +48,8 @@ impl Default for JitRun {
         JitRun {
             cancel: &ALWAYS,
             stop: &ALWAYS,
+            halt: &ALWAYS,
+            call_cost: 0,
             segs: std::ptr::null(),
         }
     }
@@ -50,6 +58,59 @@ impl Default for JitRun {
 /// The ops of one loop step, `target..=ip`: what a back-edge charges to the reduction budget.
 fn step_cost(target: usize, ip: usize) -> u32 {
     (ip - target + 1).clamp(1, u32::MAX as usize) as u32
+}
+
+/// Go to `slow` when `test` holds. One branch per test: each is never taken on a quiet step, so it costs
+/// less than joining them.
+fn slow_if(bcx: &mut FunctionBuilder<'_>, test: Word, slow: Block) {
+    let next = bcx.create_block();
+    bcx.ins().brif(test, slow, &[], next, &[]);
+    bcx.switch_to_block(next);
+}
+
+/// Go to `slow` when the flag that the `Vm` points to at `flag_at` is set, or a collection is due.
+fn flags_or_gc_due(bcx: &mut FunctionBuilder<'_>, vm: Word, flag_at: usize, slow: Block) {
+    let plain = MemFlagsData::trusted();
+    // Atomic loads: another thread sets both flags.
+    let flag = bcx.ins().load(types::I64, plain, vm, flag_at as i32);
+    let flag = bcx.ins().atomic_load(types::I8, plain, flag);
+    let stop_at = offset_of!(Vm, jit_run.stop) as i32;
+    let stop = bcx.ins().load(types::I64, plain, vm, stop_at);
+    let stop = bcx.ins().atomic_load(types::I8, plain, stop);
+    let flags = bcx.ins().bor(flag, stop);
+    slow_if(bcx, flags, slow);
+
+    // `Heap::should_collect`'s fast test. A `--max-heap` run keeps `gc_check_at` at 0: always due.
+    let heap = offset_of!(Vm, heap);
+    let since_at = (heap + Heap::SINCE_GC) as i32;
+    let since = bcx.ins().load(types::I64, plain, vm, since_at);
+    let limit_at = (heap + Heap::GC_CHECK_AT) as i32;
+    let limit = bcx.ins().load(types::I64, plain, vm, limit_at);
+    let over = IntCC::UnsignedGreaterThanOrEqual;
+    let collect = bcx.ins().icmp(over, since, limit);
+    slow_if(bcx, collect, slow);
+}
+
+/// The checks of a call whose body is lowered in its caller: go to `slow` when one may be due, and else
+/// charge the call. The slow path then does them all (`host_inline_call`).
+pub(super) fn call_poll(bcx: &mut FunctionBuilder<'_>, vm: Word, slow: Block) {
+    let plain = MemFlagsData::trusted();
+    flags_or_gc_due(bcx, vm, offset_of!(Vm, jit_run.halt), slow);
+
+    let depth_at = offset_of!(Vm, call_depth) as i32;
+    let depth = bcx.ins().load(types::I64, plain, vm, depth_at);
+    let full = IntCC::UnsignedGreaterThanOrEqual;
+    let full = bcx.ins().icmp_imm_u(full, depth, MAX_CALL_DEPTH as i64);
+    slow_if(bcx, full, slow);
+
+    let reds_at = offset_of!(Vm, reds) as i32;
+    let reds = bcx.ins().load(types::I32, plain, vm, reds_at);
+    let cost_at = offset_of!(Vm, jit_run.call_cost) as i32;
+    let cost = bcx.ins().load(types::I32, plain, vm, cost_at);
+    let spent = bcx.ins().icmp(IntCC::UnsignedLessThan, reds, cost);
+    slow_if(bcx, spent, slow);
+    let left = bcx.ins().isub(reds, cost);
+    bcx.ins().store(plain, left, vm, reds_at);
 }
 
 /// Emit the interpreter's loop back-edge checkpoint (`jump_checked`'s rungs plus the GC
@@ -70,45 +131,20 @@ pub(super) fn back_edge_poll(
     let slow = bcx.create_block();
     let cont = bcx.create_block();
     bcx.set_cold_block(slow);
-    // One branch per test: each is never taken on a quiet step, so it costs less than joining them.
-    let due = |bcx: &mut FunctionBuilder<'_>, test| {
-        let next = bcx.create_block();
-        bcx.ins().brif(test, slow, &[], next, &[]);
-        bcx.switch_to_block(next);
-    };
-
-    // Atomic loads: another thread sets both flags.
-    let cancel_at = offset_of!(Vm, jit_run.cancel) as i32;
-    let cancel = bcx.ins().load(types::I64, plain, vm, cancel_at);
-    let cancel = bcx.ins().atomic_load(types::I8, plain, cancel);
-    let stop_at = offset_of!(Vm, jit_run.stop) as i32;
-    let stop = bcx.ins().load(types::I64, plain, vm, stop_at);
-    let stop = bcx.ins().atomic_load(types::I8, plain, stop);
-    let flags = bcx.ins().bor(cancel, stop);
-    due(bcx, flags);
-
-    // `Heap::should_collect`'s fast test. A `--max-heap` run keeps `gc_check_at` at 0: always due.
-    let heap = offset_of!(Vm, heap);
-    let since_at = (heap + Heap::SINCE_GC) as i32;
-    let since = bcx.ins().load(types::I64, plain, vm, since_at);
-    let limit_at = (heap + Heap::GC_CHECK_AT) as i32;
-    let limit = bcx.ins().load(types::I64, plain, vm, limit_at);
-    let over = IntCC::UnsignedGreaterThanOrEqual;
-    let collect = bcx.ins().icmp(over, since, limit);
-    due(bcx, collect);
+    flags_or_gc_due(bcx, vm, offset_of!(Vm, jit_run.cancel), slow);
 
     let reds_at = offset_of!(Vm, reds) as i32;
     let reds = bcx.ins().load(types::I32, plain, vm, reds_at);
     let cost = i64::from(step_cost(target, ip));
     let spent = bcx.ins().icmp_imm_u(IntCC::UnsignedLessThan, reds, cost);
-    due(bcx, spent);
+    slow_if(bcx, spent, slow);
 
     let tick_at = offset_of!(Vm, back_edge_tick) as i32;
     let tick = bcx.ins().load(types::I16, plain, vm, tick_at);
     let tick = bcx.ins().iadd_imm_s(tick, 1);
     let low = bcx.ins().band_imm_s(tick, i64::from(SAMPLE - 1));
     let sampled = bcx.ins().icmp_imm_s(IntCC::Equal, low, 0);
-    due(bcx, sampled);
+    slow_if(bcx, sampled, slow);
 
     bcx.ins().store(plain, tick, vm, tick_at);
     let left = bcx.ins().iadd_imm_s(reds, -cost);
@@ -139,8 +175,21 @@ impl Vm {
         JitRun {
             cancel: &ALWAYS,
             stop: self.gc_coord.stop_flag(),
+            halt: if self.gc_stress {
+                &ALWAYS
+            } else {
+                self.quiesce.run_halt_flag()
+            },
+            call_cost: self.jit_call_cost(),
             segs: self.heap.segs(),
         }
+    }
+
+    /// What a call takes off the reduction budget: 1 at one runner, where only the budget lets a sibling
+    /// run (`run_compiled`), else 0. A `Vm` with no scheduler never refills the budget.
+    #[inline]
+    pub(super) fn jit_call_cost(&self) -> u32 {
+        u32::from(self.jit_one_runner && self.mn.is_some())
     }
 
     /// The flag each back-edge tests: the party's one live flag, a constant `false` when nothing can

@@ -518,19 +518,18 @@ pub(super) extern "C" fn host_method(
     }
 }
 
-/// The lean half of a `CallMethod`/`CallHook` whose body the caller lowers inline. It resolves the
+/// The lean half of a `CallMethod` whose body the caller lowers inline. It resolves the
 /// runtime receiver's method entry exactly as [`host_method`] does (site cache, else the method
 /// table; a compiled, non-generator proto with the exact arity), applies the same one-runner budget
-/// charge (`CALL_YIELD` parks at the call) and the GC poll, then writes the matched proto id and the
-/// receiver's stack index (`at`) to the 16-byte out slot. It does not run a body, bump `jit_nest` or
-/// `call_depth`; the caller's inlined ops produce the result.
+/// charge (`CALL_YIELD` parks at the call) and the GC poll ([`inlined_call_checks`]), then writes the
+/// matched proto id and the receiver's stack index (`at`) to the 16-byte out slot. It does not run a
+/// body, bump `jit_nest` or `call_depth`; the caller's inlined ops produce the result.
 #[allow(clippy::too_many_arguments)]
 pub(super) extern "C" fn host_method_dispatch(
     vm: *mut Vm,
     method: u64,
     argc: u64,
     site: u64,
-    _hook_bit: u64,
     line: u64,
     col: u64,
     file: u64,
@@ -608,29 +607,10 @@ pub(super) extern "C" fn host_method_dispatch(
     if proto.arity != argc + 1 || proto.is_generator {
         return BAIL_BASE;
     }
-    // The one-runner budget: a spent budget parks this frame at the call op so the dispatcher
-    // yields the fiber; the next slice re-enters compiled code at the same call.
-    if vm.jit_one_runner && vm.mn.is_some() {
-        if vm.reds == 0 {
-            vm.jit_resume_ip = ip as usize;
-            return CALL_YIELD;
-        }
-        vm.reds -= 1;
+    let status = inlined_call_checks(vm, span_of(line, col, file), ip);
+    if status != OK {
+        return status;
     }
-    // The depth and run-wide halt guards `run_compiled` charges at a counted callee entry. No
-    // callee frame exists here (an inlined body contains no call), so the probe must leave
-    // `call_depth` unchanged: a refusal bails and the interpreter re-runs the call and raises the
-    // identical fault at the same span. Run only when the cheap predicate says it may refuse.
-    if vm.quiesce.run_halt_hint() || vm.call_depth >= MAX_CALL_DEPTH {
-        let span = span_of(line, col, file);
-        if vm.frame_depth_guard(true, span).is_err() {
-            return BAIL_BASE;
-        }
-        // `frame_depth_guard(true, _)` bumped a callee frame's depth that does not exist.
-        vm.call_depth -= 1;
-    }
-    vm.gc_poll();
-    vm.jit_gc_check();
     #[cfg(test)]
     vm.inline_method_calls
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -639,9 +619,52 @@ pub(super) extern "C" fn host_method_dispatch(
     OK
 }
 
-/// Truncate the operand stack to `len` (one past the receiver and arguments) on an inlined body's
-/// deopt. The compiled caller then resumes the interpreter at the call op, whose entry stack this
-/// exactly restores.
+/// What [`run_compiled`] checks before a callee's body, for a body that is lowered at the call at `ip`.
+/// The call's operands are on `vm.stack`, so a collection finds them.
+fn inlined_call_checks(vm: &mut Vm, span: Span, ip: u64) -> u64 {
+    // The one-runner budget: a spent budget parks this frame at the call op so the dispatcher
+    // yields the fiber; the next slice goes on at the same call.
+    let cost = vm.jit_call_cost();
+    if vm.reds < cost {
+        vm.jit_resume_ip = ip as usize;
+        return CALL_YIELD;
+    }
+    vm.reds -= cost;
+    // No callee frame exists (an inlined body contains no call), so the probe must leave `call_depth`
+    // unchanged: a refusal bails and the interpreter re-runs the call and raises the identical fault at
+    // the same span. Run only when the cheap predicate says it may refuse.
+    if vm.quiesce.run_halt_hint() || vm.call_depth >= MAX_CALL_DEPTH {
+        if vm.frame_depth_guard(true, span).is_err() {
+            return BAIL_BASE;
+        }
+        vm.call_depth -= 1;
+    }
+    vm.gc_poll();
+    vm.jit_gc_check();
+    if let Some(e) = vm.jit_over_cap(span) {
+        vm.jit_halt = Some(e);
+        return HALT;
+    }
+    OK
+}
+
+/// The slow path of `call_poll` (`jit_poll.rs`): a check of an inlined call may be due.
+pub(super) extern "C" fn host_inline_call(
+    vm: *mut Vm,
+    line: u64,
+    col: u64,
+    file: u64,
+    ip: u64,
+) -> u64 {
+    let vm = unsafe { &mut *vm };
+    #[cfg(test)]
+    if let Some(shared) = &vm.jit_shared {
+        shared.poll_calls.fetch_add(1, Ordering::Relaxed);
+    }
+    inlined_call_checks(vm, span_of(line, col, file), ip)
+}
+
+/// Drop the receiver and the arguments of an inlined method call: `vm.stack` ends at `len` again.
 pub(super) extern "C" fn host_truncate(vm: *mut Vm, len: u64) -> u64 {
     let vm = unsafe { &mut *vm };
     vm.stack.truncate(len as usize);
@@ -1086,12 +1109,11 @@ fn run_compiled(
     // Only where the dispatcher maintains a budget at all: a `Vm` with no M:N sched (`mn` is `None`)
     // never charges `reds` and never refills it, so treating its permanent 0 as an exhausted budget
     // would disable every compiled direct call there forever.
-    if vm.jit_one_runner && vm.mn.is_some() {
-        if vm.reds == 0 {
-            return CALL_YIELD;
-        }
-        vm.reds -= 1;
+    let cost = vm.jit_call_cost();
+    if vm.reds < cost {
+        return CALL_YIELD;
     }
+    vm.reds -= cost;
     // Charge and bound the call through the interpreter's own entry guard: it bumps
     // `call_depth`, reads the run-wide halt (`os.exit`, `--max-heap`, a deadlock verdict) and
     // raises the one depth error. A refused entry bails to the interpreter, which re-runs the
