@@ -188,12 +188,7 @@ pub fn check_graph_diags(
 /// the type string is the load-bearing payload. `Param` is PRODUCED at param-DECL hover sites (fn /
 /// method / closure signature); a param's body-USE still reports `Local` (different span). `Other`
 /// covers a leaf the classifier can't bucket.
-// `Struct` is part of the public hover-kind contract but not yet produced (a struct-name hover
-// currently resolves through other paths) — these variants are also constructed by editor consumers,
-// not this crate's default `chezzi` bin (which compiles `checker` privately and reaches hover only
-// via the lib's `editor`), so allow the bin-only dead-code lint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum HoverKind {
     Local,
     Param,
@@ -217,15 +212,13 @@ pub enum HoverKind {
 /// Behavior-preserving: the probe only records a type already computed by the normal pass; it
 /// changes no checker decision.
 ///
-/// Consumed by the lib's `editor::hover` (and through it the `chezzi-lsp` server); the default `chezzi` bin compiles `checker` privately without reaching it, so allow that
-/// target's dead-code lint.
+/// Consumed by `editor::hover` (and through it the `chezzi-lsp` server).
 ///
 /// Runs on [`crate::on_frontend_stack_scoped`]'s dedicated stack, like every other fn here that drives
 /// `run_graph_pass`. This one was left unwrapped and relied on `editor::hover` wrapping its caller
 /// instead — a convention, not a guarantee, and the exact hole that already bit this repo once when
 /// hover ran the whole checker on a ~2 MiB LSP tokio worker. Wrapping HERE is what makes the doc block
 /// on `EQ_BOUNDS_MAX_NODES` ("every caller is on 1 GiB by construction") true rather than aspirational.
-#[allow(dead_code)]
 pub fn hover_type(graph: &ModuleGraph, line: u32, col: u32) -> Option<HoverHit> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
@@ -260,7 +253,6 @@ pub enum DefinitionHit {
 ///
 /// Runs the SAME deps-first pass as [`hover_type`] with the definition probe armed on the entry
 /// module, on the dedicated front-end stack for the same reason.
-#[allow(dead_code)]
 pub fn definition(graph: &ModuleGraph, line: u32, col: u32) -> Option<Span> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
@@ -532,7 +524,6 @@ fn module_file_span(graph: &ModuleGraph, idx: usize) -> Option<Span> {
 /// Editor-tooling introspection (LSP member completion): what may follow the dot before the
 /// placeholder member name [`PROBE_BINDER`] in the entry buffer (`xs.<placeholder>`), sorted. `None`
 /// when the checker never reaches the placeholder (it sits in a comment or a string). Runs the same deps-first pass as [`hover_type`], on the front-end stack.
-#[allow(dead_code)]
 pub fn members_at(graph: &ModuleGraph) -> Option<Vec<Member>> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
@@ -569,7 +560,6 @@ pub enum NameKind {
 /// parameter names in an argument. Sorted and deduped. `None` when the checker never reaches the
 /// placeholder (a comment, a string, or a name being declared). Runs the same deps-first pass as
 /// [`hover_type`], on the dedicated front-end stack.
-#[allow(dead_code)]
 pub fn names_at(graph: &ModuleGraph) -> Option<NameList> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
@@ -607,7 +597,6 @@ pub struct Export {
 }
 
 /// Editor-tooling introspection (LSP auto-import): what every module that the entry imports exports.
-#[allow(dead_code)]
 pub fn exports_at(graph: &ModuleGraph) -> Vec<Export> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
@@ -651,7 +640,6 @@ pub fn exports_at(graph: &ModuleGraph) -> Vec<Export> {
 /// declaration carries a parameter name, at the argument's 1-based source position. Runs the same
 /// deps-first pass as [`hover_type`], on the dedicated front-end stack; the hints are deduped because
 /// an unannotated body can be inferred more than once. Empty for a buffer that does not resolve.
-#[allow(dead_code)]
 pub fn inlay_hints(graph: &ModuleGraph) -> Vec<ParamHint> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
@@ -681,7 +669,6 @@ pub struct References {
 /// same-named symbol is excluded. Runs ONE deps-first pass with the definition probe armed at the
 /// cursor and the references probe collecting every path/type occurrence; `None` when the cursor is
 /// off a symbol or the symbol has no source declaration (a builtin).
-#[allow(dead_code)]
 pub fn references(graph: &ModuleGraph, line: u32, col: u32) -> Option<References> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();

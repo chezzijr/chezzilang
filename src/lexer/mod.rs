@@ -554,10 +554,6 @@ pub const KEYWORDS: &[(&str, Token)] = &[
 /// one fixed spelling. Single-sources the operator set for the TextMate generator and the
 /// semantic-token operator class. Ordering is longest-first within each char family is NOT required
 /// here (callers that build regex alternations sort by length); this list only needs to be complete.
-///
-/// Consumed only by the editor-tooling layer (`src/editor`, reachable via `src/lib.rs`), so the
-/// `chezzi` binary's copy of the lexer never reads it — `allow(dead_code)` for that build.
-#[allow(dead_code)]
 pub const PUNCTUATION: &[Token] = &[
     // operators
     Token::Plus,
@@ -618,10 +614,6 @@ impl Token {
     ///
     /// This is the single source for both the TextMate operator alternation and the fixed-token
     /// length used by the LSP semantic-token encoder.
-    ///
-    /// Used only by the editor-tooling layer (via `src/lib.rs`); the `chezzi` binary's lexer copy
-    /// never calls it, hence `allow(dead_code)` for that build.
-    #[allow(dead_code)]
     pub fn lexeme(&self) -> Option<&'static str> {
         if let Some((w, _)) = KEYWORDS.iter().find(|(_, t)| t == self) {
             return Some(w);

@@ -699,7 +699,6 @@ impl Checker {
 
     /// An enum's variant names, in declaration order. `self.enums` values are already a `Vec`, so no
     /// sort — declaration order is what the enum's own docs show.
-    #[allow(dead_code)]
     pub(super) fn variant_names(&self, ekey: &str) -> Vec<String> {
         self.enums.get(ekey).cloned().unwrap_or_default()
     }

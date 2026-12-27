@@ -6,9 +6,9 @@
 
 use super::*;
 
-/// Like [`build_graph_with_entry_source_and_root_and_packages`], but runs `expand` on the resolved
-/// graph BEFORE desugaring. `expand` errors are attributed to the module that holds the failing
-/// span, exactly as desugar's failures are.
+/// Like [`build_graph`], with every input of the graph given and `expand` run on the resolved graph
+/// BEFORE desugaring. The CLI, the test runner and the LSP call it through `macro_expand`. `expand`
+/// errors are attributed to the module that holds the failing span, exactly as desugar's failures are.
 pub fn build_graph_with_expander(
     entry: &Path,
     entry_source: Option<String>,

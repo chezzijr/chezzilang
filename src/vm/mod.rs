@@ -1027,7 +1027,7 @@ pub struct Vm {
     /// Captured stdout. BYTES, not `String` (W6-9): `File.write_bytes` on an `io.stdout()` backing
     /// must be byte-exact like Python's `sys.stdout.buffer.write` / Go's `os.Stdout.Write`, and a
     /// `String` buffer forced a `from_utf8_lossy` hop. Decoded once, at the Rust capture boundary
-    /// ([`Vm::take_out`] and the `run_*` helpers) — and NEVER where a comparison is made: a lossy
+    /// (the `run_*` helpers) — and NEVER where a comparison is made: a lossy
     /// decode maps `ff` and `fe` alike and would blind any byte-level comparator, so callers that need
     /// one (the CPython differential, `src/difftest/`) diff these raw bytes via `crate::run::run_file_bytes`
     /// ([`RunOutputRaw`]) instead.

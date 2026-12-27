@@ -74,7 +74,6 @@ impl Emitter {
                     AssignOp::Set => " = ",
                     AssignOp::Add => " += ",
                     AssignOp::Sub => " -= ",
-                    AssignOp::Mul => " *= ",
                 });
                 self.expr(value);
                 self.out.push('\n');

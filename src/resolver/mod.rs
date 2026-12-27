@@ -1033,18 +1033,6 @@ pub fn build_graph(entry: &Path) -> Result<ModuleGraph, ResolveError> {
     build_graph_impl(entry, None, None, None)
 }
 
-/// Like [`build_graph`], but the module-graph **root** is supplied explicitly instead of being
-/// derived by walking up from the entry file. This enforces the "one root per run" invariant for the
-/// bare-`chezzi run` manifest-entrypoint path: the CLI computes the root ONCE (the manifest that
-/// declared the entrypoint, found by walking up from the cwd) and reuses it here so every `import`
-/// resolves against the SAME root that located the entry file — never a nested `chezzi.toml` the
-/// entry file happens to sit under. The explicit `chezzi run FILE` path passes `None` (unchanged:
-/// root = nearest marker walking up from the file). `std.*` still resolves under [`std_root`]
-/// regardless of the project root.
-pub fn build_graph_with_root(entry: &Path, root: PathBuf) -> Result<ModuleGraph, ResolveError> {
-    build_graph_impl(entry, None, Some(root), None)
-}
-
 /// Like [`build_graph`], but the **entry** module's source may be supplied directly (`Some`) instead
 /// of being read from disk — every *imported* module still resolves from disk as usual. This lets the
 /// LSP type-check the live, possibly-unsaved editor buffer while cross-module imports resolve against
@@ -1058,10 +1046,8 @@ pub fn build_graph_with_entry_source(
     build_graph_impl(entry, entry_source, None, None)
 }
 
-/// Like [`build_graph_with_entry_source`], but also pins the module-graph root like
-/// [`build_graph_with_root`]. The CLI needs both at once: the entry is read ONCE by
-/// `main.rs::read_source` (a one-shot fd — a pipe, `/dev/stdin` — can only be read once), and bare
-/// `chezzi run` also pins the root that located it.
+/// Like [`build_graph_with_entry_source`], but also pins the module-graph root. The CLI does not
+/// call it: it goes through [`build_graph_with_expander`].
 pub fn build_graph_with_entry_source_and_root(
     entry: &Path,
     entry_source: Option<String>,
@@ -1070,9 +1056,8 @@ pub fn build_graph_with_entry_source_and_root(
     build_graph_impl(entry, entry_source, root, None)
 }
 
-/// [`build_graph_with_root`] plus the package roots a dependency-aware caller resolved. `root` must
-/// be the entry package's root; `packages` must contain it (the CLI builds the set from the root
-/// manifest). A caller with no dependencies keeps using the old functions.
+/// Like [`build_graph`], with a pinned root and the package roots a dependency-aware caller resolved.
+/// `root` must be the entry package's root; `packages` must contain it. Only tests call it.
 pub fn build_graph_with_root_and_packages(
     entry: &Path,
     root: PathBuf,
@@ -1081,18 +1066,7 @@ pub fn build_graph_with_root_and_packages(
     build_graph_impl(entry, None, Some(root), Some(packages))
 }
 
-/// [`build_graph_with_entry_source_and_root`] plus the resolved package set. This is what the CLI,
-/// the test runner and the LSP call once they know the project's dependencies.
-pub fn build_graph_with_entry_source_and_root_and_packages(
-    entry: &Path,
-    entry_source: Option<String>,
-    root: Option<PathBuf>,
-    packages: PackageSet,
-) -> Result<ModuleGraph, ResolveError> {
-    build_graph_impl(entry, entry_source, root, Some(packages))
-}
-
-/// Shared body of [`build_graph`], [`build_graph_with_entry_source`], and [`build_graph_with_root`].
+/// Shared body of [`build_graph`] and its variants.
 /// `root_override` pins the project root (the "one root per run" invariant); `None` derives it by
 /// walking up from the entry file ([`find_root`], nearest-marker — the correct/conventional file-run
 /// behavior). Every caller routes through the SAME [`Builder`], so cycle detection and

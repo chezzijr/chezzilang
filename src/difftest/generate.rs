@@ -427,7 +427,6 @@ impl Gen {
                 }
                 self.scope[idx].bound = new;
             }
-            AssignOp::Mul => unreachable!(),
         }
         Some(Stmt::Assign {
             name: self.scope[idx].name.clone(),

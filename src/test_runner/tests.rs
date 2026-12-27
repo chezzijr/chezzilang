@@ -2519,8 +2519,8 @@ fn fail_fast_stops_at_first_failure() {
 }
 
 /// W6-9r item 4 — `--show-output` must render a failing test's captured stdout byte-exactly,
-/// like `chezzi run` (W6-9) and `go test`. The pre-fix path decoded through
-/// `Vm::take_out` (`String::from_utf8_lossy`), turning `\xff\xfe` into two U+FFFD.
+/// like `chezzi run` (W6-9) and `go test`. A `String::from_utf8_lossy`
+/// decode on that path turns `\xff\xfe` into two U+FFFD.
 #[test]
 fn show_output_is_byte_exact_for_non_utf8_stdout() {
     let d = TmpDir::new();
