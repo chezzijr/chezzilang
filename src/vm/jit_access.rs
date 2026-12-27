@@ -229,8 +229,10 @@ impl Lower<'_, '_> {
     /// The slot of item `key` of the list at `addr`; `slow` for anything but an inline int in `0..len`.
     fn list_item(&mut self, addr: Word, key: Word, slow: Block) -> Place {
         let (block, len) = self.block_and_len((addr, self.layout.list_items), slow);
-        let (i, not_int) = int_of(self.bcx, key);
-        self.slow_if(not_int, slow);
+        let (i, not_int) = self.int_operand(key);
+        if let Some(not_int) = not_int {
+            self.slow_if(not_int, slow);
+        }
         // Unsigned: a negative index is past every length.
         let out = IntCC::UnsignedGreaterThanOrEqual;
         let out = self.bcx.ins().icmp(out, i, len);
@@ -513,7 +515,7 @@ impl Lower<'_, '_> {
                 };
                 for k in 0..*nbind {
                     let v = self.load(types::I64, (base, at + k as i32 * SLOT));
-                    self.store_slot(bind_start + k, v);
+                    self.store_slot(bind_start + k, v, None)?;
                 }
                 self.bcx.ins().jump(cont, &[]);
             } else {

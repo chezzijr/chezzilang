@@ -33,8 +33,10 @@ impl Lower<'_, '_> {
         key: Word,
         slow: Block,
     ) -> (Word, Word) {
-        let (n, not_int) = int_of(self.bcx, key);
-        self.slow_if(not_int, slow);
+        let (n, not_int) = self.int_operand(key);
+        if let Some(not_int) = not_int {
+            self.slow_if(not_int, slow);
+        }
         let float = self.bcx.ins().fcvt_from_sint(types::F64, n);
         let hash = (self.bcx.ins()).bitcast(types::I64, MemFlagsData::new(), float);
         // The entries first, as `Table::candidates` reads them.

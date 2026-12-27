@@ -188,15 +188,16 @@ pub(super) extern "C" fn host_make_float(vm: *mut Vm, bits: u64) -> u64 {
     vm.make_float(f64::from_bits(bits)).to_bits()
 }
 
-/// `ConstFloat` of a number that does not fit inline: a fresh box, as the interpreter makes. The lowering synced the operands below it, so
-/// they are rooted across the poll; the allocation itself never collects.
-pub(super) extern "C" fn host_const_float(vm: *mut Vm, bits: u64, out: u64) -> u64 {
-    let vm = unsafe { &mut *vm };
-    vm.gc_poll();
-    vm.jit_gc_check();
-    let v = vm.make_float(f64::from_bits(bits));
-    write_out(out, v);
-    OK
+/// The int of a boxed int word. Any other word gives 0, which no box holds.
+pub(super) extern "C" fn host_unbox_int(vm: *mut Vm, word: u64) -> u64 {
+    let vm = unsafe { &*vm };
+    vm.int_val(Value::from_bits(word)).unwrap_or(0) as u64
+}
+
+/// The `f64` bits of a boxed float word.
+pub(super) extern "C" fn host_unbox_float(vm: *mut Vm, word: u64) -> u64 {
+    let vm = unsafe { &*vm };
+    vm.float_of(Value::from_bits(word)).to_bits()
 }
 
 /// `Eq` / `NotEq` on operands that are not two inline ints or two inline floats: the interpreter's own compare, when no

@@ -11,6 +11,7 @@ this page is the comparison and the fit verdict per lever. Live numbers are in
 |---|---|---|
 | 8-byte tagged `Value`, inline ints (63-bit) and most floats | [jit-abi.md](jit-abi.md) §5 | no heap object and no pointer chase for arithmetic |
 | Native float `+ - * /`, unary `-` and compares | `lower_bin_words` (`vm/jit_float.rs`) | `float` 2095 to 231 ms (2026-12-25) |
+| A local of a known type in a loop: no tag test, its plain number in a register | `facts` (`vm/jit_facts.rs`), `vm/jit_plain.rs` | cycles: `float` -55%, `loop` -26%, `primes` -18% (2026-12-27) |
 | Superinstructions (`GetLocal+GetLocal+binop`, `local⊕const`, `IncLocal`) | `peephole::try_fuse_tail` (`compiler/peephole.rs`) | fewer dispatches per source op |
 | Adaptive specialization (per-site quicksand cell) | `q_arith`/`q_eq` (`vm/arith.rs`) | int fast path after the first run |
 | Struct field inline cache (`tid` + index) | `get_field_value` (`vm/field_index.rs:37`) | one int compare replaces the name probe |
@@ -42,8 +43,8 @@ stack, and a frozen ABI.
 | **Map probe / hash inlining** | PyPy | **landed 2026-12-26 for `int` keys** | `vm/jit_map.rs`: a read, an overwrite and a membership test search the table inline. A `str` key still calls the helper: the string object has no fixed layout, and its hash is cached. |
 | **Arena allocation for short-lived objects** | Go, V8 | **now (listed)** | `str` builds many short-lived strings. An arena per safepoint window removes per-object free. |
 | **Escape analysis + stack allocation** | HotSpot, V8, Go | **later** | every struct and list is heap-allocated. Real but needs dataflow plus GC-root awareness; a fresh, mutable, non-escaping struct is the only safe case. |
-| **Unboxed float arithmetic** | V8 unboxed doubles, HotSpot | **later** | each op decodes and encodes the value word (`vm/jit_float.rs`, 2026-12-25). Keeping a double in SSA across ops would remove that. Measure first. |
-| **Loop optimizations (LICM, unrolling, strength reduction)** | HotSpot, V8 | **later** | our lowering is one block per straight-line run. Cranelift does local ones; cross-block needs loop IR we do not build. |
+| **Unboxed float arithmetic** | V8 unboxed doubles, HotSpot | **landed 2026-12-27** | a float result has no word until something stores it, and a local that is always a float keeps its double in a register across a loop (`vm/jit_plain.rs`). Each write still encodes the word for the slot. |
+| **Loop optimizations (LICM, unrolling, strength reduction)** | HotSpot, V8 | **later** | known number types cross blocks since 2026-12-27 (`vm/jit_facts.rs`); loads, checks and unrolling do not. Writing a slot only on the way out of a loop would save about 8 points more on `loop` and 11 on `float` (hand-made twins), for the risk of a stale slot. |
 | **Tiered recompilation** | HotSpot, V8 | **maybe** | a proto compiles once, when it is hot (entering a running loop is done: `jit_heat.rs`). No measurement yet. |
 | **Tracing JIT** | PyPy, LuaJIT | **no** | conflicts with the per-proto Cranelift module and the byte-identical-output gate; high cost and unpredictable deopt points. |
 | **Reference counting** | CPython | **no** | we use a tracing GC with safepoints. RC would add a write barrier to every slot write. |

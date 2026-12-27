@@ -1262,10 +1262,10 @@ test fn a_leaks_a_job() {
 
 test fn b_loops() {
     i := 0
-    while i < 60000000 {
+    while i < 6000000000 {
         i = i + 1
     }
-    assert i == 60000000
+    assert i == 6000000000
 }
 
 test fn c_after() {

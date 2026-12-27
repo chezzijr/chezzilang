@@ -164,6 +164,9 @@ impl Value {
     /// `(mask, tag)` of an object reference, for compiled code: the word is `slot << OBJ_SHIFT`.
     #[cfg(feature = "jit")]
     pub(super) const OBJ: (u64, u64) = (TAG_MASK, TAG_OBJ);
+    /// `(mask, tag)` of a boxed float, for compiled code.
+    #[cfg(feature = "jit")]
+    pub(super) const BOX_OF_FLOAT: (u64, u64) = (IMM_MASK, BOXED_FLOAT);
     /// Where the heap slot of an object reference starts in the word.
     pub(super) const OBJ_SHIFT: u32 = 3;
     /// `(mask, tag)` of an [`Value::uninit`] marker, for compiled code.

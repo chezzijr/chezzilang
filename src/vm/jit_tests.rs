@@ -412,7 +412,7 @@ fn add_one(x) -> int {
     return x + 1
 }
 
-print(add_one(1.5))
+print(add_one([1.5][0]))
 ";
     let (interpreted, _, _) = run(src, false);
     let (compiled, _, bails) = run(src, true);
@@ -3436,3 +3436,6 @@ mod map_tests;
 
 #[path = "jit_inline_tests.rs"]
 mod inline_tests;
+
+#[path = "jit_facts_tests.rs"]
+mod facts_tests;

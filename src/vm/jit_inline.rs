@@ -298,6 +298,9 @@ impl Lower<'_, '_> {
         let Some(&back) = self.rejoins.get(&(ip + 1)) else {
             return;
         };
+        for depth in 0..self.vst.len() {
+            self.vst[depth] = self.word(self.vst[depth]);
+        }
         let next = self.bcx.create_block();
         self.bcx.append_block_param(next, types::I64);
         for _ in &self.vst {
@@ -324,6 +327,7 @@ impl Lower<'_, '_> {
         self.bcx.switch_to_block(next);
         self.slot_base = self.bcx.block_params(next)[0];
         self.vst = self.bcx.block_params(next)[1..].to_vec();
+        self.start_run(ip + 1);
     }
 
     /// Where an inlined body goes with its result, and where it goes when a check fails.

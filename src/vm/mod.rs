@@ -16,6 +16,8 @@ mod heap_slab;
 #[cfg(feature = "jit")]
 mod jit;
 #[cfg(feature = "jit")]
+mod jit_facts;
+#[cfg(feature = "jit")]
 mod jit_heat;
 #[cfg(feature = "jit")]
 mod jit_host;

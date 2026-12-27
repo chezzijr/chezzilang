@@ -3,6 +3,43 @@
 Measurements of the JIT's coverage and of its compile rule. The rules to measure are in
 [`benchmarks.md`](benchmarks.md#measurement-rules).
 
+## Known number types in loops (2026-12-27)
+
+Base `7a991177`, default release build (JIT on), base and branch interleaved, median of 5, user Mcycles,
+load average 4-19.
+
+| bench | base | now | cycles | instructions |
+|---|---:|---:|---:|---:|
+| `float` | 381 | 173 | -55% | -58% |
+| `loop` | 481 | 358 | -26% | -27% |
+| `primes` | 619 | 507 | -18% | -28% |
+| `struct` | 335 | 282 | -16% | -6% |
+| `small_fn` | 1018 | 884 | -13% | -15% |
+| `for_range` (3 runs) | 785 | 734 | -7% | -15% |
+
+No other bench is more than 2.5% slower, and no instruction count grows by more than 0.4%. A loop with a `recover` in
+its body takes 4% more cycles (10% in one run): it goes back into compiled code at each step, and each time tests its locals.
+
+Compile time, total cycles of the program with `CHEZZI_JIT_HOT=0`:
+
+| functions | cycles |
+|---|---:|
+| 200 with 1 loop, 3 locals | -25% |
+| 30 with 8 loops, 4 locals each | +10% |
+| 20 with 1 loop, 18 locals, 22 `if`s | 0% |
+| 1 with 1 loop, 50 locals, 500 `if`s | -38% |
+
+Two rules keep it there: block starts with the same facts share one entry test (without it the third row is +420%),
+and a function has at most 1000 facts (`MAX_FACTS`; without it the last row is 20 times slower).
+
+Cycles per step of hand-made Cranelift twins of three loops, which say where the time goes:
+
+| loop | as before | no slot traffic | also no tag tests | same, but each write stores the slot (built) | also no overflow test | also no loop check |
+|---|---:|---:|---:|---:|---:|---:|
+| `loop` | 17.2 | 18.3 | 11.2 | 13.2 | 6.2 | 2.0 |
+| `primes` | 60.7 | 59.6 | 50.2 | 50.7 | 43.6 | 29.5 |
+| `float` | 101.2 | 115.3 | 24.1 | 37.3 | 24.1 | 18.0 |
+
 ## Inlined calls (2026-12-27)
 
 Base `6173dbd6`, default release build (JIT on), pinned to one CPU, base and branch interleaved, median of 5, load

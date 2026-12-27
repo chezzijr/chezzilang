@@ -7,14 +7,15 @@
 //! [`host_get_field`]); a failure deopts. A method call resolves the runtime receiver's
 //! method-table entry in the `jit_native_method` seam and runs the same core the interpreter runs, so
 //! any receiver outside that set deopts at the call. Arguments, locals and returns carry any `Value`
-//! word; the arithmetic lowering takes two inline ints or two inline floats (`jit_float.rs`) and deopts
+//! word; the arithmetic lowering takes two inline ints or two inline floats (`jit_float.rs`), with no test
+//! for one of a known kind (`jit_facts.rs`, `jit_plain.rs`), and deopts
 //! on anything else. It is the smallest
 //! honest slice of the ABI in
 //! [`docs/design/jit-abi.md`](../../../docs/design/jit-abi.md):
 //!
 //! - the frame's locals are the interpreter's `stack[base+i]` slots — compiled code loads and
 //!   stores them directly through a `&mut stack[base]` it re-derives after any push that can grow
-//!   the buffer, and never invents a private local file;
+//!   the buffer; a register copy of a local's number is never the only one (`jit_plain.rs`);
 //! - every operand crossing an op boundary is on the same operand stack the GC walks: a
 //!   straight-line run keeps operands in Cranelift SSA and spills them in order at its safepoint
 //!   or before a deopt (ABI §8.3);
@@ -44,6 +45,7 @@
 //! each `Vm` keeps a lock-free local copy of the entry table for its per-call lookup. Why each
 //! helper exists and what it owns is in [`docs/design/jit-abi.md`] §10.
 
+use super::jit_facts::{Facts, Num, State, facts, step};
 use super::jit_heat::{Heat, hot_from_env};
 use super::jit_host::*;
 use super::jit_layout::ObjLayout;
@@ -58,7 +60,7 @@ use cranelift_codegen::ir::{
     AbiParam, Block, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, UserFuncName, types,
 };
 use cranelift_codegen::settings::{self, Configurable};
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use std::collections::{HashMap, HashSet};
@@ -122,8 +124,9 @@ pub(super) struct Helpers {
     get_global: FuncId,
     set_global: FuncId,
     get_captured: FuncId,
-    const_float: FuncId,
     make_float: FuncId,
+    unbox_float: FuncId,
+    unbox_int: FuncId,
     eq: FuncId,
     new_struct: FuncId,
     new_enum: FuncId,
@@ -388,12 +391,16 @@ impl Cranelift {
             host_get_captured as *const () as *const u8,
         );
         builder.symbol(
-            "chezzi_jit_const_float",
-            host_const_float as *const () as *const u8,
-        );
-        builder.symbol(
             "chezzi_jit_make_float",
             host_make_float as *const () as *const u8,
+        );
+        builder.symbol(
+            "chezzi_jit_unbox_float",
+            host_unbox_float as *const () as *const u8,
+        );
+        builder.symbol(
+            "chezzi_jit_unbox_int",
+            host_unbox_int as *const () as *const u8,
         );
         builder.symbol("chezzi_jit_eq", host_eq as *const () as *const u8);
         builder.symbol(
@@ -481,8 +488,9 @@ impl Cranelift {
             get_global: declare_helper(&mut module, "chezzi_jit_get_global", 4),
             set_global: declare_helper(&mut module, "chezzi_jit_set_global", 4),
             get_captured: declare_helper(&mut module, "chezzi_jit_get_captured", 3),
-            const_float: declare_helper(&mut module, "chezzi_jit_const_float", 3),
             make_float: declare_helper(&mut module, "chezzi_jit_make_float", 2),
+            unbox_float: declare_helper(&mut module, "chezzi_jit_unbox_float", 2),
+            unbox_int: declare_helper(&mut module, "chezzi_jit_unbox_int", 2),
             eq: declare_helper(&mut module, "chezzi_jit_eq", 5),
             new_struct: declare_helper(&mut module, "chezzi_jit_new_struct", 4),
             new_enum: declare_helper(&mut module, "chezzi_jit_new_enum", 11),
@@ -551,7 +559,14 @@ impl Jit {
                                     let _ = self.shared.resume[pid].set(resume);
                                     FuncState::Compiled { ptr, effects }
                                 }
-                                Err(_) => FuncState::Ineligible,
+                                Err(_) => {
+                                    // It can stop in the middle of a body, and the next compile needs a
+                                    // clean builder.
+                                    if let Some(cranelift) = &mut shared.cranelift {
+                                        cranelift.func_ctx = FunctionBuilderContext::new();
+                                    }
+                                    FuncState::Ineligible
+                                }
                             };
                         shared.funcs[pid] = state;
                         state
@@ -728,6 +743,7 @@ impl Jit {
             let mut entries = [&starts[..], &after_inlined[..]].concat();
             entries.sort_unstable();
             resume = resume_points(proto, &entries);
+            let facts = facts(proto, &reachable, &entries);
 
             // Every block carries the frame's slot base (`&mut stack[base]`) as a parameter, so a
             // run reloads it once per incoming edge instead of once per local access. A push helper
@@ -765,17 +781,56 @@ impl Jit {
             let dispatch_end = bcx.create_block();
             bcx.ins().jump(dispatch_end, &[]);
             let mut select = Switch::new();
-            for (&ip, &block) in blocks.iter().chain(&rejoins) {
-                let enter = bcx.create_block();
-                select.set_entry((ip + 1) as u128, enter);
-                bcx.switch_to_block(enter);
-                bcx.ins().jump(block, &[barg(dispatch_base)]);
-            }
             let unknown_start = bcx.create_block();
+            let mut vars = HashMap::new();
+            let unbox_float = declare(module, &mut bcx, helpers.unbox_float);
+            let unbox_int = declare(module, &mut bcx, helpers.unbox_int);
+            // The starts with the same facts share one test of them, or the tests are most of the code.
+            let mut entered: Vec<(usize, Block)> = (blocks.iter().chain(&rejoins))
+                .map(|(&ip, &b)| (ip, b))
+                .collect();
+            entered.sort_unstable_by_key(|&(ip, _)| (facts.get(&ip), ip));
+            for same in entered.chunk_by(|a, b| facts.get(&a.0) == facts.get(&b.0)) {
+                let enter = bcx.create_block();
+                for &(ip, _) in same {
+                    select.set_entry((ip + 1) as u128, enter);
+                }
+                bcx.switch_to_block(enter);
+                for &(slot, num) in facts.get(&same[0].0).into_iter().flatten() {
+                    let unbox = match num {
+                        Num::Int => unbox_int,
+                        Num::Float => unbox_float,
+                    };
+                    test_entry_slot(
+                        &mut bcx,
+                        &mut vars,
+                        (dispatch_base, slot),
+                        num,
+                        (vm, unbox),
+                        unknown_start,
+                    );
+                }
+                if let [(_, block)] = same {
+                    bcx.ins().jump(*block, &[barg(dispatch_base)]);
+                    continue;
+                }
+                let tested = bcx.create_block();
+                bcx.ins().jump(tested, &[]);
+                let mut select = Switch::new();
+                for &(ip, block) in same {
+                    let to = bcx.create_block();
+                    select.set_entry((ip + 1) as u128, to);
+                    bcx.switch_to_block(to);
+                    bcx.ins().jump(block, &[barg(dispatch_base)]);
+                }
+                bcx.switch_to_block(tested);
+                select.emit(&mut bcx, start, unknown_start);
+            }
             bcx.switch_to_block(dispatch_end);
             select.emit(&mut bcx, start, unknown_start);
             bcx.switch_to_block(unknown_start);
-            // Not a block start: hand the encoded ip back and let the interpreter run it.
+            // Not a block start, or a local is not the number its fact says: hand the encoded ip back and
+            // let the interpreter run it.
             let unknown = bcx.ins().iadd_imm_s(start, (BAIL_BASE - 1) as i64);
             bcx.ins().return_(&[unknown]);
 
@@ -824,6 +879,10 @@ impl Jit {
                 terminated: false,
                 call_next: call_base,
                 inline: None,
+                facts: &facts,
+                vars,
+                state: State::at(&facts, 0, proto.n_slots),
+                plain: HashMap::new(),
             };
             for &start_ip in &starts {
                 let block = lower.blocks[&start_ip];
@@ -831,10 +890,13 @@ impl Jit {
                 lower.slot_base = lower.bcx.block_params(block)[0];
                 lower.vst.clear();
                 lower.terminated = false;
+                lower.start_run(start_ip);
                 let mut ip = start_ip;
                 loop {
                     lower.begin_op();
+                    step(&proto.code[ip], &mut lower.state);
                     lower.lower_op(&proto.code[ip], ip, proto.lines[ip])?;
+                    lower.check_facts_after(&proto.code[ip], ip)?;
                     if lower.terminated {
                         break;
                     }
@@ -941,7 +1003,9 @@ fn encode_int_checked(
     (encode_int(bcx, n), bad)
 }
 
-/// Codegen state for one straight-line run. `vst` holds operands that live only in SSA; they are
+/// Codegen state for one straight-line run. `vst` holds operands that live only in SSA: a `Value` word
+/// (`I64`), or a number that has no word yet, a float (`F64`) or a bool (`I8`), which [`Lower::word`] encodes
+/// when something needs the word. They are
 /// pushed to `vm.stack` at a safepoint or before a deopt (ABI §8.3). `slot_base` is
 /// `&mut vm.stack[base]` and is reloaded whenever a push helper may have moved the buffer.
 struct Lower<'a, 'b> {
@@ -971,6 +1035,13 @@ struct Lower<'a, 'b> {
     call_next: usize,
     /// Set while an inlined body is lowered: its slots are SSA, and a failed check leaves at the call.
     inline: Option<Inlined>,
+    facts: &'a Facts,
+    /// The plain number of a slot, beside the word in `vm.stack`, which every write still stores.
+    vars: HashMap<(usize, Num), Variable>,
+    /// The slots whose variable is set. While an op is lowered, what is known after it.
+    state: State,
+    /// The plain number of an operand word, for a word that needs no tag test.
+    plain: HashMap<cranelift_codegen::ir::Value, Plain>,
 }
 
 impl Lower<'_, '_> {
@@ -982,7 +1053,8 @@ impl Lower<'_, '_> {
     }
 
     /// Push one raw value word onto the operand stack.
-    fn push_word(&mut self, word: cranelift_codegen::ir::Value) {
+    fn push_word(&mut self, operand: cranelift_codegen::ir::Value) {
+        let word = self.word(operand);
         let f = declare(self.module, self.bcx, self.helpers.push_bits);
         self.bcx.ins().call(f, &[self.vm, word]);
     }
@@ -995,8 +1067,11 @@ impl Lower<'_, '_> {
             return;
         }
         if let Some(inline) = &self.inline {
-            for (depth, &word) in self.vst.iter().enumerate() {
-                self.bcx.def_var(inline.operand(depth), word);
+            let vars: Vec<Variable> = (0..self.vst.len()).map(|d| inline.operand(d)).collect();
+            for (depth, var) in vars.into_iter().enumerate() {
+                let word = self.word(self.vst[depth]);
+                self.vst[depth] = word;
+                self.bcx.def_var(var, word);
             }
             return;
         }
@@ -1020,8 +1095,14 @@ impl Lower<'_, '_> {
         self.stack_pops.clear();
     }
 
-    /// The top operand, popped from SSA or (cold) from `vm.stack`.
+    /// The word of the top operand.
     fn pop(&mut self) -> cranelift_codegen::ir::Value {
+        let operand = self.pop_operand();
+        self.word(operand)
+    }
+
+    /// The top operand, popped from SSA or (cold) from `vm.stack`.
+    fn pop_operand(&mut self) -> cranelift_codegen::ir::Value {
         if let Some(word) = self.vst.pop() {
             return word;
         }
@@ -1087,9 +1168,16 @@ impl Lower<'_, '_> {
         )
     }
 
-    fn store_slot(&mut self, slot: usize, word: cranelift_codegen::ir::Value) {
+    /// Store `word` in a slot. `plain` is its number, when that is known.
+    fn store_slot(
+        &mut self,
+        slot: usize,
+        word: cranelift_codegen::ir::Value,
+        plain: Option<Plain>,
+    ) -> Result<(), ()> {
         if let Some(inline) = &self.inline {
-            return self.bcx.def_var(inline.slot(slot), word);
+            self.bcx.def_var(inline.slot(slot), word);
+            return Ok(());
         }
         self.bcx.ins().store(
             MemFlagsData::trusted(),
@@ -1097,6 +1185,7 @@ impl Lower<'_, '_> {
             self.slot_base,
             (slot as i32) * 8,
         );
+        self.learn(slot, plain)
     }
 
     fn bool_word(&mut self, b: cranelift_codegen::ir::Value) -> cranelift_codegen::ir::Value {
@@ -1156,10 +1245,12 @@ impl Lower<'_, '_> {
         match op {
             Op::ConstInt(n) => {
                 if fits_inline(*n) {
+                    let plain = self.bcx.ins().iconst(types::I64, *n);
                     let word = self
                         .bcx
                         .ins()
                         .iconst(types::I64, Value::int(*n).to_bits() as i64);
+                    self.plain.insert(word, Plain::Int(plain));
                     self.vst.push(word);
                 } else {
                     // The interpreter boxes a wide literal; resume there before the push.
@@ -1298,32 +1389,47 @@ impl Lower<'_, '_> {
                 self.lower_set_field(name, *ic, ip);
             }
             Op::GetLocal(slot) => {
-                let word = self.load_slot(*slot);
+                let word = self.get_local(*slot);
                 self.vst.push(word);
             }
             Op::SetLocal(slot) => {
-                let word = self.pop();
-                self.store_slot(*slot, word);
+                let operand = self.pop_operand();
+                let plain = self.plain_of(operand);
+                let word = self.word(operand);
+                self.store_slot(*slot, word, plain)?;
             }
             Op::IncLocal { slot, delta } => {
-                let cur = self.load_slot(*slot);
-                let (x, not_int) = int_of(self.bcx, cur);
+                let cur = self.get_local(*slot);
+                if let Some(Plain::Float(x)) = self.plain_of(cur) {
+                    let d = self.bcx.ins().f64const(*delta as f64);
+                    let value = self.bcx.ins().fadd(x, d);
+                    let word = self.word(value);
+                    self.store_slot(*slot, word, Some(Plain::Float(value)))?;
+                    return Ok(());
+                }
+                let (x, not_int) = self.int_operand(cur);
                 let d = self.bcx.ins().iconst(types::I64, *delta);
                 let (value, overflow) = int_bin(self.bcx, x, d, BinKind::Add);
-                let bad = self.bcx.ins().bor(not_int, overflow);
+                let bad = self.either(not_int, overflow);
                 self.guard(bad, ip);
                 let word = encode_int(self.bcx, value);
-                self.store_slot(*slot, word);
+                self.store_slot(*slot, word, Some(Plain::Int(value)))?;
             }
             Op::BinLocalConst { slot, val, kind } => {
-                let cur = self.load_slot(*slot);
-                let (x, not_int) = int_of(self.bcx, cur);
+                let cur = self.get_local(*slot);
+                if let Some(Plain::Float(_)) = self.plain_of(cur) {
+                    let r = self.bcx.ins().iconst(types::I64, *val);
+                    self.push_int(r);
+                    let r = self.pop_operand();
+                    return self.lower_bin_words(cur, r, *kind, ip);
+                }
+                let (x, not_int) = self.int_operand(cur);
                 let r = self.bcx.ins().iconst(types::I64, *val);
-                self.lower_bin(x, r, Some(not_int), *kind, ip)?;
+                self.lower_bin(x, r, not_int, *kind, ip)?;
             }
             Op::BinLocalLocal { a, b, kind } => {
-                let la = self.load_slot(*a);
-                let lb = self.load_slot(*b);
+                let la = self.get_local(*a);
+                let lb = self.get_local(*b);
                 self.lower_bin_words(la, lb, *kind, ip)?;
             }
             Op::Add
@@ -1356,8 +1462,8 @@ impl Lower<'_, '_> {
                 } else {
                     unreachable!("the arm's pattern admits only the stack binops")
                 };
-                let r = self.pop();
-                let l = self.pop();
+                let r = self.pop_operand();
+                let l = self.pop_operand();
                 self.lower_bin_words(l, r, kind, ip)?;
             }
             Op::Eq => self.lower_eq(false, ip),
@@ -1365,25 +1471,30 @@ impl Lower<'_, '_> {
             Op::AsInt => {
                 // Keeps its operand. A boxed int is an int too; the interpreter answers for it.
                 let word = self.pop();
-                let (_, not_int) = int_of(self.bcx, word);
-                self.guard(not_int, ip);
+                let (n, not_int) = self.int_operand(word);
+                if let Some(not_int) = not_int {
+                    self.guard(not_int, ip);
+                    // The word of an inlined body's local can be used on a path with no such test.
+                    if self.inline.is_none() {
+                        self.plain.insert(word, Plain::Int(n));
+                    }
+                }
                 self.vst.push(word);
             }
             Op::Not => {
-                let word = self.pop();
-                let (is_false, not_bool) = self.bool_tests(word);
-                self.guard(not_bool, ip);
-                let word = self.bool_word(is_false);
-                self.vst.push(word);
+                let operand = self.pop_operand();
+                let is_false = self.is_false(operand, ip);
+                self.vst.push(is_false);
             }
             Op::Neg => self.lower_neg(ip),
             Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shr => {
                 let r = self.pop();
                 let l = self.pop();
-                let (rv, br) = int_of(self.bcx, r);
-                let (lv, bl) = int_of(self.bcx, l);
-                let mut bad = self.bcx.ins().bor(bl, br);
-                // Each result of two inline ints is inline, so it needs no range test.
+                let (rv, br) = self.int_operand(r);
+                let (lv, bl) = self.int_operand(l);
+                // Two inline ints give an inline int, but a known int can be wider.
+                let can_be_wide = bl.is_none() || br.is_none();
+                let mut bad = self.any(bl, br);
                 let value = if matches!(op, Op::BitAnd) {
                     self.bcx.ins().band(lv, rv)
                 } else if matches!(op, Op::BitOr) {
@@ -1396,20 +1507,25 @@ impl Lower<'_, '_> {
                         .bcx
                         .ins()
                         .icmp_imm_s(IntCC::UnsignedGreaterThan, rv, 63);
-                    bad = self.bcx.ins().bor(bad, range);
+                    bad = Some(self.either(bad, range));
                     self.bcx.ins().sshr(lv, rv)
                 };
-                self.guard(bad, ip);
-                let word = encode_int(self.bcx, value);
-                self.vst.push(word);
+                if can_be_wide {
+                    let (_, wide) = encode_int_checked(self.bcx, value);
+                    bad = Some(self.either(bad, wide));
+                }
+                if let Some(bad) = bad {
+                    self.guard(bad, ip);
+                }
+                self.push_int(value);
             }
             Op::Dup => {
-                let word = self.pop();
-                self.vst.extend([word, word]);
+                let operand = self.pop_operand();
+                self.vst.extend([operand, operand]);
             }
             Op::Dup2 => {
-                let b = self.pop();
-                let a = self.pop();
+                let b = self.pop_operand();
+                let a = self.pop_operand();
                 self.vst.extend([a, b, a, b]);
             }
             Op::AsBool => self.lower_as_bool(ip)?,
@@ -1458,9 +1574,8 @@ impl Lower<'_, '_> {
                         &[barg(self.slot_base)],
                     );
                 } else {
-                    let word = self.pop();
-                    let (is_false, not_bool) = self.bool_tests(word);
-                    self.guard(not_bool, ip);
+                    let operand = self.pop_operand();
+                    let is_false = self.is_false(operand, ip);
                     self.sync();
                     self.bcx.ins().brif(
                         is_false,
@@ -1513,15 +1628,14 @@ impl Lower<'_, '_> {
                 self.lower_out_helper(self.helpers.get_captured, &[slot], ip);
             }
             Op::ConstFloat(x) => {
-                if let Some(v) = Value::float_inline(*x) {
+                let plain = self.bcx.ins().f64const(*x);
+                // One that needs a box has no word until something stores it.
+                let operand = Value::float_inline(*x).map_or(plain, |v| {
                     let word = self.bcx.ins().iconst(types::I64, v.to_bits() as i64);
-                    self.vst.push(word);
-                    return Ok(());
-                }
-                // Allocates, so the operands below it are rooted first.
-                self.sync();
-                let bits = self.bcx.ins().iconst(types::I64, x.to_bits() as i64);
-                self.lower_out_helper(self.helpers.const_float, &[bits], ip);
+                    self.plain.insert(word, Plain::Float(plain));
+                    word
+                });
+                self.vst.push(operand);
             }
             Op::GetGlobalSlot(slot) => self.lower_get_global(*slot as usize, ip),
             Op::Call(argc) => {
@@ -1792,7 +1906,7 @@ impl Lower<'_, '_> {
             .load(types::I64, MemFlagsData::trusted(), out, 0)
     }
 
-    /// Lower one binary op over two decoded ints. Ordering pushes a bool; `Add`/`Sub`/`Mul`
+    /// Lower one binary op over two decoded ints. Ordering pushes a plain bool; `Add`/`Sub`/`Mul`
     /// push the checked result; `Div`/`Mod` guard a zero divisor *before* the trapping machine
     /// instruction. A failure, or `bad0` ("an operand is not an inline int") when the caller has not
     /// tested it, deopts at this op with the entry stack restored.
@@ -1807,37 +1921,39 @@ impl Lower<'_, '_> {
         use crate::base::op::BinKind;
         if let Some(cc) = ordered_cc(kind) {
             let cmp = self.bcx.ins().icmp(cc, l, r);
-            let word = self.bool_word(cmp);
             if let Some(bad) = bad0 {
                 self.guard(bad, ip);
             }
-            self.vst.push(word);
+            self.vst.push(cmp);
             return Ok(());
         }
         match kind {
             BinKind::Div | BinKind::Mod => {
-                // `int_of` admits only inline ints (|v| ≤ 2^62), so `i64::MIN / -1` cannot occur
-                // and a zero divisor is the only input that traps the machine instruction. The
-                // guard must branch, not `select`: the latter still evaluates the `sdiv`. The
-                // quotient can still leave the inline range, so the result is re-tested.
+                // A zero divisor and `i64::MIN / -1` trap the machine instruction (`srem` gives 0 for
+                // `i64::MIN % -1`). The guard must branch, not `select`: the latter still evaluates the
+                // `sdiv`. The quotient can still leave the inline range, so the result is re-tested.
                 let zero = self.bcx.ins().icmp_imm_s(IntCC::Equal, r, 0);
-                let bad = bad0.map_or(zero, |bad| self.bcx.ins().bor(bad, zero));
+                let mut bad = self.either(bad0, zero);
+                if matches!(kind, BinKind::Div) {
+                    let least = self.bcx.ins().iconst(types::I64, i64::MIN);
+                    let least = self.bcx.ins().icmp(IntCC::Equal, l, least);
+                    bad = self.bcx.ins().bor(bad, least);
+                }
                 self.guard(bad, ip);
                 let value = if matches!(kind, BinKind::Div) {
                     self.bcx.ins().sdiv(l, r)
                 } else {
                     self.bcx.ins().srem(l, r)
                 };
-                let (word, range_bad) = encode_int_checked(self.bcx, value);
+                let (_, range_bad) = encode_int_checked(self.bcx, value);
                 self.guard(range_bad, ip);
-                self.vst.push(word);
+                self.push_int(value);
             }
             BinKind::Add | BinKind::Sub | BinKind::Mul => {
                 let (value, overflow) = int_bin(self.bcx, l, r, kind);
                 let bad = bad0.map_or(overflow, |bad| self.bcx.ins().bor(bad, overflow));
                 self.guard(bad, ip);
-                let word = encode_int(self.bcx, value);
-                self.vst.push(word);
+                self.push_int(value);
             }
             BinKind::Lt | BinKind::LtEq | BinKind::Gt | BinKind::GtEq => {
                 unreachable!("ordered compares return above")
@@ -1885,28 +2001,42 @@ impl Lower<'_, '_> {
     /// `==` (`negate`: `!=`). Two inline ints or two inline floats compare natively; any other pair asks
     /// `host_eq`, which answers when no `eq` hook can run and else deopts at `ip` before one does.
     fn lower_eq(&mut self, negate: bool, ip: usize) {
-        let r = self.pop();
-        let l = self.pop();
-        let (rv, br) = int_of(self.bcx, r);
-        let (lv, bl) = int_of(self.bcx, l);
-        let not_ints = self.bcx.ins().bor(bl, br);
-        let ints = self.bcx.create_block();
-        let other = self.bcx.create_block();
-        let join = self.bcx.create_block();
-        self.bcx.append_block_param(join, types::I64);
-        self.bcx.ins().brif(not_ints, other, &[], ints, &[]);
-        self.bcx.switch_to_block(ints);
+        let r = self.pop_operand();
+        let l = self.pop_operand();
         let cc = if negate {
             IntCC::NotEqual
         } else {
             IntCC::Equal
         };
+        if let (Some(l), Some(r)) = (self.plain_of(l), self.plain_of(r)) {
+            if let (Plain::Int(l), Plain::Int(r)) = (l, r) {
+                let cmp = self.bcx.ins().icmp(cc, l, r);
+                self.vst.push(cmp);
+                return;
+            }
+            if let (Plain::Float(l), Plain::Float(r)) = (l, r) {
+                let cmp = self.eq_floats(l, r, negate);
+                self.vst.push(cmp);
+                return;
+            }
+        }
+        let (r, l) = (self.word(r), self.word(l));
+        let (rv, br) = self.int_operand(r);
+        let (lv, bl) = self.int_operand(l);
+        let ints = self.bcx.create_block();
+        let other = self.bcx.create_block();
+        let join = self.bcx.create_block();
+        self.bcx.append_block_param(join, types::I8);
+        match self.any(bl, br) {
+            Some(not_ints) => self.bcx.ins().brif(not_ints, other, &[], ints, &[]),
+            None => self.bcx.ins().jump(ints, &[]),
+        };
+        self.bcx.switch_to_block(ints);
         let cmp = self.bcx.ins().icmp(cc, lv, rv);
-        let word = self.bool_word(cmp);
-        self.bcx.ins().jump(join, &[barg(word)]);
+        self.bcx.ins().jump(join, &[barg(cmp)]);
         self.bcx.switch_to_block(other);
-        let word = self.eq_floats_or_helper(l, r, negate, ip);
-        self.bcx.ins().jump(join, &[barg(word)]);
+        let cmp = self.eq_floats_or_helper(l, r, negate, ip);
+        self.bcx.ins().jump(join, &[barg(cmp)]);
         self.bcx.switch_to_block(join);
         self.vst.push(self.bcx.block_params(join)[0]);
     }
@@ -1954,9 +2084,8 @@ impl Lower<'_, '_> {
                 .icmp_imm_s(IntCC::NotEqual, status, OK as i64);
             self.guard(bad, ip);
         } else {
-            let word = *self.vst.last().expect("the stack is not empty");
-            let (_, bad) = self.bool_tests(word);
-            self.guard(bad, ip);
+            let operand = *self.vst.last().expect("the stack is not empty");
+            self.is_false(operand, ip);
         }
         Ok(())
     }
@@ -1967,6 +2096,8 @@ fn int_of(
     bcx: &mut FunctionBuilder<'_>,
     bits: cranelift_codegen::ir::Value,
 ) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {
+    #[cfg(test)]
+    TAG_TESTS.with(|n| n.set(n.get() + 1));
     let tag = bcx.ins().band_imm_s(bits, 1);
     let not_int = bcx.ins().icmp_imm_s(IntCC::NotEqual, tag, 1);
     let n = bcx.ins().sshr_imm_s(bits, 1);
@@ -2198,6 +2329,13 @@ impl Vm {
 
 #[path = "jit_float.rs"]
 mod float;
+#[path = "jit_plain.rs"]
+mod plain;
+use plain::{Plain, test_entry_slot};
+
+// How many tag tests the lowering emitted on this thread, without those of the entry stubs.
+#[cfg(test)]
+thread_local!(static TAG_TESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
 #[cfg(test)]
 #[path = "jit_tests.rs"]

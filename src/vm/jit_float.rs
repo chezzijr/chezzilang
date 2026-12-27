@@ -7,11 +7,9 @@ use crate::vm::value::{FLOAT_MASK, FLOAT_ZERO, FLOAT_ZERO_CLASH, TAG_FLOAT};
 use cranelift_codegen::ir::Value as Ir;
 use cranelift_codegen::ir::condcodes::FloatCC;
 
-/// Decode an inline float word to an `f64`, plus an "is an inline float" flag. For any other word the
-/// number means nothing. The inverse of [`Lower::float_word`]; both follow `Value::float_inline`.
-fn float_of(bcx: &mut FunctionBuilder<'_>, word: Ir) -> (Ir, Ir) {
-    let tag = bcx.ins().band_imm_s(word, FLOAT_MASK as i64);
-    let is_float = bcx.ins().icmp_imm_s(IntCC::Equal, tag, TAG_FLOAT as i64);
+/// Decode an inline float word to an `f64`. For any other word the number means nothing. The inverse of
+/// [`Lower::float_word`]; both follow `Value::float_inline`.
+pub(super) fn decode_float(bcx: &mut FunctionBuilder<'_>, word: Ir) -> Ir {
     let high = bcx.ins().ushr_imm_s(word, 63);
     let two = bcx.ins().iconst(types::I64, 2);
     let top = bcx.ins().isub(two, high);
@@ -22,8 +20,16 @@ fn float_of(bcx: &mut FunctionBuilder<'_>, word: Ir) -> (Ir, Ir) {
     let is_zero = bcx.ins().icmp(IntCC::Equal, word, zero_word);
     let zero = bcx.ins().iconst(types::I64, 0);
     let bits = bcx.ins().select(is_zero, zero, bits);
-    let f = bcx.ins().bitcast(types::F64, MemFlagsData::new(), bits);
-    (f, is_float)
+    bcx.ins().bitcast(types::F64, MemFlagsData::new(), bits)
+}
+
+/// The float of `word`, plus a "not an inline float" flag.
+pub(super) fn float_of(bcx: &mut FunctionBuilder<'_>, word: Ir) -> (Ir, Ir) {
+    #[cfg(test)]
+    TAG_TESTS.with(|n| n.set(n.get() + 1));
+    let tag = bcx.ins().band_imm_s(word, FLOAT_MASK as i64);
+    let not_float = bcx.ins().icmp_imm_s(IntCC::NotEqual, tag, TAG_FLOAT as i64);
+    (decode_float(bcx, word), not_float)
 }
 
 /// The float compare of an ordered kind, or `None` for arithmetic. Each is false on a NaN.
@@ -40,7 +46,7 @@ fn float_cc(kind: BinKind) -> Option<FloatCC> {
 impl Lower<'_, '_> {
     /// The `Value` word of the number `f`. `0.0` and one that does not fit inline take `host_make_float`,
     /// which never collects, so the words still in SSA need no root.
-    fn float_word(&mut self, f: Ir) -> Ir {
+    pub(super) fn float_word(&mut self, f: Ir) -> Ir {
         let bits = self.bcx.ins().bitcast(types::I64, MemFlagsData::new(), f);
         let high = self.bcx.ins().ushr_imm_s(bits, 60);
         let next = self.bcx.ins().iadd_imm_s(high, 1);
@@ -65,8 +71,8 @@ impl Lower<'_, '_> {
         self.bcx.block_params(join)[0]
     }
 
-    /// Lower a binary op over two `Value` words: two inline ints as [`Lower::lower_bin`], else two
-    /// inline floats, else a deopt.
+    /// Lower a binary op over two operands: two inline ints as [`Lower::lower_bin`], else two inline
+    /// floats, else a deopt. An operand of a known kind needs no test, and settles the kind of the other.
     pub(super) fn lower_bin_words(
         &mut self,
         l: Ir,
@@ -74,102 +80,159 @@ impl Lower<'_, '_> {
         kind: BinKind,
         ip: usize,
     ) -> Result<(), ()> {
+        let (lp, rp) = (self.plain_of(l), self.plain_of(r));
+        let has_int = matches!(lp, Some(Plain::Int(_))) || matches!(rp, Some(Plain::Int(_)));
+        let has_float = matches!(lp, Some(Plain::Float(_))) || matches!(rp, Some(Plain::Float(_)));
+        if has_int && has_float && float_cc(kind).is_none() && !matches!(kind, BinKind::Mod) {
+            // The int becomes a float, as in `Vm::arith`.
+            let (x, y) = (self.as_float(l), self.as_float(r));
+            let result = self.float_bin(x, y, kind);
+            self.vst.push(result);
+            return Ok(());
+        }
+        // `%` on floats stays in the interpreter, which owns its sign rule.
+        if matches!(kind, BinKind::Mod) || has_int {
+            let (r, l) = (self.word(r), self.word(l));
+            let (lv, bl) = self.int_operand(l);
+            let (rv, br) = self.int_operand(r);
+            let bad = self.any(bl, br);
+            return self.lower_bin(lv, rv, bad, kind, ip);
+        }
+        if has_float {
+            let (x, bl) = self.float_operand(l);
+            let (y, br) = self.float_operand(r);
+            if let Some(bad) = self.any(bl, br) {
+                self.guard(bad, ip);
+            }
+            let result = self.float_bin(x, y, kind);
+            self.vst.push(result);
+            return Ok(());
+        }
         // The int tag is one bit, so one test covers both words.
         let tags = self.bcx.ins().band(l, r);
         let (_, not_ints) = int_of(self.bcx, tags);
         let (lv, _) = int_of(self.bcx, l);
         let (rv, _) = int_of(self.bcx, r);
-        // `%` on floats stays in the interpreter, which owns its sign rule.
-        if matches!(kind, BinKind::Mod) {
-            return self.lower_bin(lv, rv, Some(not_ints), kind, ip);
-        }
         let ints = self.bcx.create_block();
         let floats = self.bcx.create_block();
         let join = self.bcx.create_block();
-        self.bcx.append_block_param(join, types::I64);
+        let compare = float_cc(kind).is_some();
+        let ty = if compare { types::I8 } else { types::I64 };
+        self.bcx.append_block_param(join, ty);
         self.bcx.ins().brif(not_ints, floats, &[], ints, &[]);
         self.bcx.switch_to_block(ints);
         self.lower_bin(lv, rv, None, kind, ip)?;
-        let word = self.vst.pop().expect("lower_bin pushed a word");
-        self.bcx.ins().jump(join, &[barg(word)]);
+        let result = self.vst.pop().expect("lower_bin pushed its result");
+        self.bcx.ins().jump(join, &[barg(result)]);
         self.bcx.switch_to_block(floats);
-        let (x, lf) = float_of(self.bcx, l);
-        let (y, rf) = float_of(self.bcx, r);
-        let both = self.bcx.ins().band(lf, rf);
-        let bad = self.bcx.ins().icmp_imm_s(IntCC::Equal, both, 0);
-        self.guard(bad, ip);
-        let word = if let Some(cc) = float_cc(kind) {
-            let cmp = self.bcx.ins().fcmp(cc, x, y);
-            self.bool_word(cmp)
-        } else {
-            let f = if matches!(kind, BinKind::Add) {
-                self.bcx.ins().fadd(x, y)
-            } else if matches!(kind, BinKind::Sub) {
-                self.bcx.ins().fsub(x, y)
-            } else if matches!(kind, BinKind::Mul) {
-                self.bcx.ins().fmul(x, y)
-            } else {
-                self.bcx.ins().fdiv(x, y)
-            };
-            self.float_word(f)
-        };
-        self.bcx.ins().jump(join, &[barg(word)]);
+        let (x, bl) = self.float_operand(l);
+        let (y, br) = self.float_operand(r);
+        if let Some(bad) = self.any(bl, br) {
+            self.guard(bad, ip);
+        }
+        let mut result = self.float_bin(x, y, kind);
+        if !compare {
+            result = self.word(result);
+        }
+        self.bcx.ins().jump(join, &[barg(result)]);
         self.bcx.switch_to_block(join);
         self.vst.push(self.bcx.block_params(join)[0]);
         Ok(())
     }
 
-    /// `==` (`negate`: `!=`) of two words that are not both inline ints: two inline floats natively, any
-    /// other pair through `host_eq`.
-    pub(super) fn eq_floats_or_helper(&mut self, l: Ir, r: Ir, negate: bool, ip: usize) -> Ir {
-        let (x, lf) = float_of(self.bcx, l);
-        let (y, rf) = float_of(self.bcx, r);
-        let both = self.bcx.ins().band(lf, rf);
-        let floats = self.bcx.create_block();
-        let other = self.bcx.create_block();
-        let join = self.bcx.create_block();
-        self.bcx.append_block_param(join, types::I64);
-        self.bcx.ins().brif(both, floats, &[], other, &[]);
-        self.bcx.switch_to_block(floats);
+    /// `x kind y`: a plain bool for a compare, else a plain float.
+    fn float_bin(&mut self, x: Ir, y: Ir, kind: BinKind) -> Ir {
+        if let Some(cc) = float_cc(kind) {
+            return self.bcx.ins().fcmp(cc, x, y);
+        }
+        if matches!(kind, BinKind::Add) {
+            self.bcx.ins().fadd(x, y)
+        } else if matches!(kind, BinKind::Sub) {
+            self.bcx.ins().fsub(x, y)
+        } else if matches!(kind, BinKind::Mul) {
+            self.bcx.ins().fmul(x, y)
+        } else {
+            self.bcx.ins().fdiv(x, y)
+        }
+    }
+
+    /// `==` (`negate`: `!=`) of two floats, as a plain bool.
+    pub(super) fn eq_floats(&mut self, x: Ir, y: Ir, negate: bool) -> Ir {
         let cc = if negate {
             FloatCC::NotEqual
         } else {
             FloatCC::Equal
         };
-        let cmp = self.bcx.ins().fcmp(cc, x, y);
-        let word = self.bool_word(cmp);
-        self.bcx.ins().jump(join, &[barg(word)]);
+        self.bcx.ins().fcmp(cc, x, y)
+    }
+
+    /// `==` (`negate`: `!=`) of two words that are not both inline ints, as a plain bool: two inline floats
+    /// natively, any other pair through `host_eq`.
+    pub(super) fn eq_floats_or_helper(&mut self, l: Ir, r: Ir, negate: bool, ip: usize) -> Ir {
+        let (x, bl) = self.float_operand(l);
+        let (y, br) = self.float_operand(r);
+        let Some(bad) = self.any(bl, br) else {
+            return self.eq_floats(x, y, negate);
+        };
+        let floats = self.bcx.create_block();
+        let other = self.bcx.create_block();
+        let join = self.bcx.create_block();
+        self.bcx.append_block_param(join, types::I8);
+        self.bcx.ins().brif(bad, other, &[], floats, &[]);
+        self.bcx.switch_to_block(floats);
+        let cmp = self.eq_floats(x, y, negate);
+        self.bcx.ins().jump(join, &[barg(cmp)]);
         self.bcx.switch_to_block(other);
         let negate = self.bcx.ins().iconst(types::I64, negate as i64);
-        self.lower_out_helper(self.helpers.eq, &[l, r, negate], ip);
-        let word = self.vst.pop().expect("lower_out_helper pushed a word");
-        self.bcx.ins().jump(join, &[barg(word)]);
+        let word = self.call_out(self.helpers.eq, &[l, r, negate], ip);
+        let yes = Value::bool(true).to_bits() as i64;
+        let cmp = self.bcx.ins().icmp_imm_s(IntCC::Equal, word, yes);
+        self.bcx.ins().jump(join, &[barg(cmp)]);
         self.bcx.switch_to_block(join);
         self.bcx.block_params(join)[0]
     }
 
     /// Unary `-` of an inline int or an inline float; a deopt for any other operand and for `-(-2^62)`.
     pub(super) fn lower_neg(&mut self, ip: usize) {
-        let word = self.pop();
-        let (n, not_int) = int_of(self.bcx, word);
-        let int = self.bcx.create_block();
-        let float = self.bcx.create_block();
-        let join = self.bcx.create_block();
-        self.bcx.append_block_param(join, types::I64);
-        self.bcx.ins().brif(not_int, float, &[], int, &[]);
-        self.bcx.switch_to_block(int);
+        let operand = self.pop_operand();
+        match self.plain_of(operand) {
+            Some(Plain::Int(n)) => {
+                let value = self.neg_int(n, ip);
+                self.push_int(value);
+            }
+            Some(Plain::Float(x)) => {
+                let value = self.bcx.ins().fneg(x);
+                self.vst.push(value);
+            }
+            None => {
+                let word = self.word(operand);
+                let (n, not_int) = int_of(self.bcx, word);
+                let int = self.bcx.create_block();
+                let float = self.bcx.create_block();
+                let join = self.bcx.create_block();
+                self.bcx.append_block_param(join, types::I64);
+                self.bcx.ins().brif(not_int, float, &[], int, &[]);
+                self.bcx.switch_to_block(int);
+                let value = self.neg_int(n, ip);
+                let out = encode_int(self.bcx, value);
+                self.bcx.ins().jump(join, &[barg(out)]);
+                self.bcx.switch_to_block(float);
+                let (x, not_float) = float_of(self.bcx, word);
+                self.guard(not_float, ip);
+                let value = self.bcx.ins().fneg(x);
+                let out = self.float_word(value);
+                self.bcx.ins().jump(join, &[barg(out)]);
+                self.bcx.switch_to_block(join);
+                self.vst.push(self.bcx.block_params(join)[0]);
+            }
+        }
+    }
+
+    /// `-n`, with a deopt for a result that needs a box.
+    fn neg_int(&mut self, n: Ir, ip: usize) -> Ir {
         let value = self.bcx.ins().ineg(n);
-        let (out, wide) = encode_int_checked(self.bcx, value);
+        let (_, wide) = encode_int_checked(self.bcx, value);
         self.guard(wide, ip);
-        self.bcx.ins().jump(join, &[barg(out)]);
-        self.bcx.switch_to_block(float);
-        let (x, is_float) = float_of(self.bcx, word);
-        let bad = self.bcx.ins().icmp_imm_s(IntCC::Equal, is_float, 0);
-        self.guard(bad, ip);
-        let value = self.bcx.ins().fneg(x);
-        let out = self.float_word(value);
-        self.bcx.ins().jump(join, &[barg(out)]);
-        self.bcx.switch_to_block(join);
-        self.vst.push(self.bcx.block_params(join)[0]);
+        value
     }
 }
