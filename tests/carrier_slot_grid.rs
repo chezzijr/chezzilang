@@ -246,14 +246,14 @@ const SLOTS: &[Slot] = &[
         name: "list_comprehension",
         decls: "",
         body: "xs: List[{C}] = [{v} for i in [0]]\nshow(xs[0])",
-        reject: "cannot assign",
+        reject: "list element",
         tail: false,
     },
     Slot {
         name: "map_comprehension_value",
         decls: "",
         body: "m: Map[str, {C}] = {\"k\": {v} for i in [0]}\nshow(m[\"k\"])",
-        reject: "cannot assign",
+        reject: "map value",
         tail: false,
     },
     Slot {

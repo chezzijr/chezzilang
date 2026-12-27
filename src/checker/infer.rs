@@ -530,7 +530,9 @@ impl Checker {
                         .iter()
                         .zip(&hs)
                         .map(|(e, h)| {
-                            if ty_concrete_but(h, &|n| self.rigid_param(n, &[])) {
+                            if ty_concrete_but(h, &|n| self.rigid_param(n, &[]))
+                                || Self::has_open_protocol(h, &|t| !t.is_unknown() && !t.has_hole())
+                            {
                                 self.infer_arg(e, Some(h))
                             } else {
                                 self.infer_value(e)
@@ -549,7 +551,8 @@ impl Checker {
                     .expected_hint
                     .take()
                     .map(|h| h.ty.slot_payload().clone());
-                self.infer_map(entries, hint.as_ref())
+                let entries: Vec<(&Expr, &Expr)> = entries.iter().map(|(k, v)| (k, v)).collect();
+                self.infer_map(&entries, hint.as_ref())
             }
             ExprKind::Set(elems) => {
                 let hint = self

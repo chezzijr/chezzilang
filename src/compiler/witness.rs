@@ -280,6 +280,7 @@ impl Compiler {
                 | Resolution::Decode(_)
                 | Resolution::StructCtor(_)
                 | Resolution::WitnessStatic(_)
+                | Resolution::ProtocolMember { .. }
                 | Resolution::ParamMethodFn { .. }
                 | Resolution::Builtin(_)
                 | Resolution::ModuleMember { .. }
@@ -306,10 +307,16 @@ impl Compiler {
         let (call_id, callee, args, named) = call;
         // The arguments -- default fills included -- are evaluated here, at the statement; the
         // replay is a positional call of that many values with no plan (SYNTH id).
-        let argc = self
-            .call_plans
-            .get(&(self.current_module_idx, call_id.0))
-            .map_or(args.len(), Vec::len);
+        // The plan of `P.m(x, …)` covers the arguments after its receiver, the first one written.
+        let (recv, rest) = match (self.resolution(callee)?, args.split_first()) {
+            (Resolution::ProtocolMember { .. }, Some((recv, rest))) => (Some(recv), rest),
+            _ => (None, args),
+        };
+        let argc = usize::from(recv.is_some())
+            + self
+                .call_plans
+                .get(&(self.current_module_idx, call_id.0))
+                .map_or(rest.len(), Vec::len);
         let snap = fc.snapshot_entries();
         // No free-name walk exists for a SYNTHESIZED body: the wrapper replays `callee(args)`, which
         // is a call site of the ENCLOSING body — so every witness rides (`None`), and the replay's
@@ -342,7 +349,10 @@ impl Compiler {
         child.emit(Op::Return, span);
         let pid = self.finish(child);
         fc.emit(Op::MakeClosure(pid, entries), span);
-        self.compile_call_args(fc, call_id, callee, args, named, span)?;
+        if let Some(recv) = recv {
+            self.compile_expr(fc, recv)?;
+        }
+        self.compile_call_args(fc, call_id, callee, rest, named, span)?;
         Ok(argc)
     }
 

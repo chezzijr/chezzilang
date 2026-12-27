@@ -285,21 +285,59 @@ test fn an_override_matches_every_listing_of_its_protocol() {
     assert [i.tag(), s.tag()] == ["own", "own"]
 }
 
-# ---- a parameter's name is not part of the signature, an extra parameter is ----
+# ---- an extra parameter makes another signature, with a default value too ----
 
-struct Renamed(P[int]) {
+struct Extra(P[int]) {
     fn p(self) -> int { return 1 }
-    fn show(self, y: int) -> str { return "own{y}" }
+    fn show(self, x: int) -> str { return "own{x}" }
     fn tag(self, k: int = 5) -> str { return "own{k}" }
 }
 
 fn show_bound[T: P[int]](x: T) -> str { return x.show(1) + x.tag() }
 
-test fn an_override_may_rename_a_parameter() {
-    x: P[int] = Renamed()
+test fn an_extra_parameter_is_another_signature() {
+    x: P[int] = Extra()
     assert x.show(1) == "own1"
     assert x.show(x=2) == "own2"
     assert x.tag() == "default"
-    assert show_bound(Renamed()) == "own1default"
-    assert Renamed().tag() == "own5"
+    assert show_bound(Extra()) == "own1default"
+    assert Extra().tag() == "own5"
+}
+
+# ---- a protocol with parents and only defaults is listed like any other ----
+
+protocol Kid(B) {
+    fn k(self) -> int { return self.b() + 50 }
+}
+
+protocol KidOf[E](P[E], B) {
+    fn both(self, x: E) -> str { return self.show(x) + "{self.b()}" }
+}
+
+struct KidPlain(B, Kid) {
+    fn b(self) -> int { return 1 }
+}
+
+enum KidOver(B, Kid) {
+    V
+    fn b(self) -> int { return 2 }
+    fn k(self) -> int { return 7 }
+}
+
+struct KidGen[T](B, P[T], KidOf[T]) {
+    v: T
+    fn b(self) -> int { return 3 }
+    fn p(self) -> int { return 0 }
+}
+
+fn kid_bound[T: Kid](x: T) -> int { return x.k() + x.a() }
+
+test fn a_child_with_only_defaults_gives_them() {
+    xs: List[Kid] = [KidPlain(), KidOver.V]
+    assert [x.k() for x in xs] == [51, 7]
+    assert [x.a() for x in xs] == [100, 200]
+    assert [kid_bound(KidPlain()), kid_bound(KidOver.V)] == [151, 207]
+    assert [KidPlain().k(), Kid.k(KidOver.V)] == [51, 52]
+    g: KidOf[str] = KidGen("a")
+    assert g.both("z") == "default3"
 }

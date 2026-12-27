@@ -630,7 +630,12 @@ impl Checker {
             Some(self.current_ret.clone())
         } else {
             match expected {
-                Some(Ty::Func { ret: er, .. }) if ty_fully_concrete(er) => Some((**er).clone()),
+                Some(Ty::Func { ret: er, .. })
+                    if ty_fully_concrete(er)
+                        || (holds_protocol(er) && self.known_but_protocol_args(er)) =>
+                {
+                    Some((**er).clone())
+                }
                 _ => None,
             }
         };

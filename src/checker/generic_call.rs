@@ -495,7 +495,11 @@ impl Checker {
             // `recover_return_only_params` (which only fills params still FREE) could not correct it.
             // Non-closure args unify unchanged. Mirrors `infer_generic_method`.
             if passes[i].masks_ret() {
-                unify(decl, &mask_closure_ret(actual), &mut subst_map);
+                unify(
+                    decl,
+                    &self.slot_view(decl, &mask_closure_ret(actual)),
+                    &mut subst_map,
+                );
             } else {
                 self.unify_arg(decl, &actual.clone(), &mut subst_map);
             }
@@ -522,17 +526,10 @@ impl Checker {
             if passes.get(i).is_some_and(|p| p.masks_ret())
                 && matches!(actual, Ty::Func { ret, .. } if ty_fully_concrete(ret))
             {
-                unify(decl, actual, &mut subst_map);
+                unify(decl, &self.slot_view(decl, actual), &mut subst_map);
             }
         }
-        // Recover element types from parameterized `Iterator[T]` bounds (bind `T` to the iterand's
-        // element), then enforce every declared bound against its inferred binding.
-        self.recover_iter_elems(&sig.type_params, &mut subst_map, span);
-        self.recover_index_args(&sig.type_params, &mut subst_map, span);
-        // …and the same recovery for a USER parameterized bound (`T: Produces[R]` pins `R` from the
-        // bound type's own `produce`), so it no longer needs an annotation the way `Iterator[T]`
-        // never did.
-        self.recover_protocol_args(&sig.type_params, &mut subst_map);
+        self.recover_protocol_args(&sig.type_params, &mut subst_map, span);
         // Expected-type checking-mode: a `let`/return/param annotation seeds any type param the args
         // left FREE by unifying the declared RETURN type (already `Ty::Param`-bearing) against the
         // hint — so `xs: List[int] = empty()` pins a return-only `T`, and the deadlock probe below
@@ -566,7 +563,11 @@ impl Checker {
             } else {
                 self.sentinel_slot_arg(&sig.params[i], &arg_tys[i]);
             }
-            unify(&sig.params[i], &arg_tys[i].clone(), &mut subst_map);
+            unify(
+                &sig.params[i],
+                &self.slot_view(&sig.params[i], &arg_tys[i]),
+                &mut subst_map,
+            );
         }
         // Same un-inferable closure-param deadlock guard as the struct-ctor path: report the cause
         // (and bind the params to Unknown) before the per-arg closure body is checked.
@@ -846,7 +847,11 @@ impl Checker {
             // correct it. Masking defers `U` to the loop-back's checking-mode re-inference, which
             // recovers it as the CONCRETE return type. Non-closure args unify unchanged.
             if passes.get(i).is_some_and(|p| p.masks_ret()) {
-                unify(decl, &mask_closure_ret(actual), &mut mmap);
+                unify(
+                    decl,
+                    &self.slot_view(decl, &mask_closure_ret(actual)),
+                    &mut mmap,
+                );
             } else {
                 self.unify_arg(decl, &actual.clone(), &mut mmap);
             }
@@ -865,15 +870,14 @@ impl Checker {
             } else {
                 self.sentinel_slot_arg(&expected[i], &arg_tys[i]);
             }
-            unify(&expected[i], &arg_tys[i].clone(), &mut mmap);
+            unify(
+                &expected[i],
+                &self.slot_view(&expected[i], &arg_tys[i]),
+                &mut mmap,
+            );
         }
         // Recover element types from `Iterator[T]` bounds, then enforce every declared bound.
-        self.recover_iter_elems(mtps, &mut mmap, span);
-        self.recover_index_args(mtps, &mut mmap, span);
-        // Same user-parameterized-bound recovery as the free-fn path. It matters MORE here: this
-        // path has no `seed_from_hint`, so before the recovery a `[R, T: Produces[R]]` METHOD could
-        // not be pinned by a result annotation either — only turbofish worked.
-        self.recover_protocol_args(mtps, &mut mmap);
+        self.recover_protocol_args(mtps, &mut mmap, span);
         // Expected-type checking-mode, after the recoveries so precedence stays
         // turbofish > arguments > recovery > annotation (`seed_from_hint` only fills a param still
         // FREE). The free-fn path has done this all along; the method path had no hint plumbed to
@@ -1067,26 +1071,6 @@ impl Checker {
                 actual.clone()
             };
             let refined = self.check_generic_arg(name, &want, &fallback, arg, *pass, i);
-            // SOUNDNESS: when the closure's expected return is ALREADY concrete (a return-only `[U]`
-            // pinned by a sibling value arg or an explicit slot), enforce it explicitly here against the
-            // REFINED return — rejecting a genuinely wrong body while ACCEPTING a nested-generic-call
-            // body that merely leaked a rigid `Ty::Param` in the prepass. When the expected return is a
-            // still-free `[U]` it is non-concrete here and deferred to the loop-back (no contract yet).
-            if is_bare_closure
-                && let (Ty::Func { ret: want_ret, .. }, Ty::Func { ret: got_ret, .. }) =
-                    (&want, &refined)
-                && ty_fully_concrete(want_ret)
-                && !self.assignable(want_ret, got_ret)
-            {
-                let [got_s, want_s] = Ty::render_distinct([got_ret, want_ret]);
-                self.error(
-                    arg.span,
-                    format!(
-                        "closure argument to '{name}' returns {got_s}, expected {want_s}{}",
-                        self.slot_note(want_ret, got_ret)
-                    ),
-                );
-            }
             // LOOP-BACK (INTERLEAVED per-arg): a closure re-inferred WITH its expected param types has a
             // concrete return (`fn(int) -> int`); feed it straight back into a SECOND `unify` NOW, before
             // the NEXT arg's `want` is substituted. `unify` only binds a param NOT already in the map and
@@ -1094,9 +1078,45 @@ impl Checker {
             // return-position param still free after pass 1 (recovered from the closure body). Interleaving
             // (vs a separate post-loop pass) is load-bearing for SOUNDNESS: once one closure binds a
             // return-only `[U]`, a SIBLING closure binding the SAME `[U]` to a CONFLICTING type sees `want`
-            // now CONCRETE and is REJECTED by the soundness check above, instead of being silently dropped
+            // now CONCRETE and is REJECTED by the soundness check below, instead of being silently dropped
             // by only-bind-unbound `unify` (adversarial-review bug 2: `two(fn(x): x*2, fn(x): str(x))`).
             self.unify_arg(decl, &refined, map);
+            // SOUNDNESS: the closure's REFINED result meets the slot's, read with every parameter
+            // solved so far (`fn() -> P[T]` with a body `5` solves nothing and is still no `P`). One
+            // that no argument solves yet fits anything; one solved to a type that is still open
+            // (`T = List[?]` from `[]`) is judged where that type closes.
+            let mut solved = map.clone();
+            for tp in tps {
+                solved.entry(tp.name.clone()).or_insert(Ty::Unknown);
+            }
+            let is_open = |ret: &Ty| {
+                let mut named = Vec::new();
+                ty_collect_params(ret, None, &mut named);
+                named
+                    .iter()
+                    .filter_map(|n| map.get(n))
+                    .any(|t| t.is_unknown() || t.has_hole() || super::tyvar::has_var(&self.zonk(t)))
+            };
+            if is_bare_closure
+                && let (Ty::Func { ret: decl_ret, .. }, Ty::Func { ret: got_ret, .. }) =
+                    (decl, &refined)
+                && !is_open(decl_ret)
+                && let want_ret = subst(decl_ret, &solved)
+                && !self.assignable(&want_ret, got_ret)
+            {
+                let open_ret = subst(decl_ret, map);
+                let [got_s, want_s] = Ty::render_distinct([got_ret, &open_ret]);
+                let note = match self.slot_choice_text(&open_ret, got_ret) {
+                    Some(why) => format!(" \u{2014} {why}"),
+                    None => self.slot_note(&want_ret, got_ret).to_string(),
+                };
+                self.error(
+                    arg.span,
+                    format!(
+                        "closure argument to '{name}' returns {got_s}, expected {want_s}{note}"
+                    ),
+                );
+            }
         }
         // Enforce bounds for params NEWLY bound by the loop-back only (pass-1-bound params were already
         // enforced by the caller — each enforced exactly once avoids a double-report). So a

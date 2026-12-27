@@ -252,6 +252,13 @@ impl Checker {
                 None => self.infer_value(it),
             })
             .collect();
+        let filled = self.closed_slot(elem_expected, &tys);
+        let expected = match (&filled, expected) {
+            (None, Some(Ty::List(e))) if !e.is_unknown() => None,
+            (Some(_) | None, _) => expected,
+        };
+        let filled = filled.map(Ty::list);
+        let expected = filled.as_ref().or(expected);
 
         // TICKET-032 A2 — CLOSED. This gate used to be all-or-nothing: one element not assignable to
         // `e` abandoned the expected path entirely and fell through to the bottom-up homogeneity
@@ -306,6 +313,19 @@ impl Checker {
         Ty::list(elem)
     }
 
+    /// The declared element type of a literal, a hole in one of its protocols (`P[?]`, a call's
+    /// unsolved `P[T]`) filled from the elements' types. `None` when they leave it open: the literal
+    /// then reads its type from its elements alone.
+    fn closed_slot(&self, slot: Option<Ty>, elems: &[Ty]) -> Option<Ty> {
+        let slot = slot?;
+        let solved = |t: &Ty| !t.is_unknown() && !t.has_hole();
+        if !Self::has_open_protocol(&slot, &solved) {
+            // The result of a fn slot (`fn(int) -> P[?]`) is read from the elements too.
+            return Some(self.fill_slot(&slot, elems).unwrap_or(slot));
+        }
+        self.fill_slot(&slot, elems)
+    }
+
     /// Infer the type of a map literal `{k: v, …}`. Keys must share one (hashable) type, values
     /// another; heterogeneity and non-hashable keys are errors. Empty `{}` → `map[?, ?]`.
     pub(super) fn infer_set(&mut self, elems: &[Expr], expected: Option<&Ty>) -> Ty {
@@ -322,11 +342,15 @@ impl Checker {
             _ => None,
         };
         let mut elem = Ty::Unknown;
+        let mut tys = Vec::with_capacity(elems.len());
         for e in elems {
-            let et = match &elem_expected {
+            tys.push(match &elem_expected {
                 Some(x) => self.infer_value_in(e, x),
                 None => self.infer_value(e),
-            };
+            });
+        }
+        let elem_expected = self.closed_slot(elem_expected, &tys);
+        for (e, et) in elems.iter().zip(tys) {
             if !et.is_unknown()
                 && let Some(why) = self.key_ty_reject(&et)
                 && self.pending_key_reject.as_deref() != Some(why.as_str())
@@ -369,11 +393,11 @@ impl Checker {
         Ty::set(elem_expected.unwrap_or(elem))
     }
 
-    pub(super) fn infer_map(&mut self, entries: &[(Expr, Expr)], expected: Option<&Ty>) -> Ty {
+    pub(super) fn infer_map(&mut self, entries: &[(&Expr, &Expr)], expected: Option<&Ty>) -> Ty {
         let sib = match expected {
             Some(Ty::Map(_, v)) if !v.is_unknown() => None,
             _ => self
-                .none_sibling_slot(&entries.iter().map(|(_, v)| v).collect::<Vec<_>>())
+                .none_sibling_slot(&entries.iter().map(|(_, v)| *v).collect::<Vec<_>>())
                 .map(|s| {
                     let k = match expected {
                         Some(Ty::Map(k, _)) => (**k).clone(),
@@ -409,6 +433,8 @@ impl Checker {
             };
             val_tys.push(vt);
         }
+        let key_expected = self.closed_slot(key_expected, &key_tys);
+        let val_expected = self.closed_slot(val_expected, &val_tys);
 
         // TICKET-032 A2 — CLOSED, the `infer_list` twin: an expected key/value type is reported per
         // ENTRY instead of falling through to bottom-up homogeneity, closing the same
@@ -493,8 +519,8 @@ impl Checker {
     /// clause's loop variable(s) to the iterand's element type(s) via `for_bindings` (the exact path
     /// a `for` loop uses, so every iterable behaves the same) — inferred in the scope of the earlier
     /// clauses so a later clause can reference an earlier binding — and checks each guard is `Bool`.
-    /// Then it infers the element (and key) in the cumulative scope. The result mirrors
-    /// `infer_list`/`infer_set`/`infer_map`, including the Hashable check on set elements and map keys.
+    /// Then the element (and key) is a literal of one element in the cumulative scope: the literal's
+    /// own rule reads the declared element type and checks a hashable key.
     pub(super) fn infer_comprehension(
         &mut self,
         kind: CompKind,
@@ -507,13 +533,11 @@ impl Checker {
         // [3]] for y in xs]` false-rejects (the iterand then types as `List[int]` against a
         // `List[List[int]]` value). Measured on a scratch implementation of this fix: with the take,
         // that program is `ok: no type errors`.
-        // TICKET-227: after every clause, the hint's ELEMENT payload (never the whole
-        // type) is the element expression's slot, so a plain element is rejected with `?x`.
-        let outer_hint = self
+        let hint = self
             .expected_hint
             .take()
-            .map(|h| h.ty)
-            .filter(ty_fully_concrete);
+            .map(|h| h.ty.slot_payload().clone());
+        let hint = hint.as_ref();
         self.push_scope();
         for clause in clauses {
             // `for_bindings` infers the iter IN the current scope, so later clauses see earlier
@@ -527,40 +551,12 @@ impl Checker {
                 self.expect_bool(g, "comprehension guard");
             }
         }
-        let elem_in = |s: &mut Self, e: &Expr, slot: Option<&Ty>| match slot {
-            Some(t) => s.infer_value_in(e, t),
-            None => s.infer_value(e),
-        };
-        let (key_slot, elem_slot) = match (&kind, &outer_hint) {
-            (CompKind::List, Some(Ty::List(e))) | (CompKind::Set, Some(Ty::Set(e))) => {
-                (None, Some((**e).clone()))
-            }
-            (CompKind::Map, Some(Ty::Map(k, v))) => (Some((**k).clone()), Some((**v).clone())),
-            _ => (None, None),
-        };
         let result = match kind {
-            CompKind::List => Ty::list(elem_in(self, elem, elem_slot.as_ref())),
-            CompKind::Set => {
-                let et = elem_in(self, elem, elem_slot.as_ref());
-                if !et.is_unknown()
-                    && let Some(why) = self.key_ty_reject(&et)
-                    && self.pending_key_reject.as_deref() != Some(why.as_str())
-                {
-                    self.error(elem.span, format!("set element type {why}"));
-                }
-                Ty::set(et)
-            }
+            CompKind::List => self.infer_list(std::slice::from_ref(elem), hint),
+            CompKind::Set => self.infer_set(std::slice::from_ref(elem), hint),
             CompKind::Map => {
                 let key = key.expect("a map comprehension always carries a key expression");
-                let kt = elem_in(self, key, key_slot.as_ref());
-                let vt = elem_in(self, elem, elem_slot.as_ref());
-                if !kt.is_unknown()
-                    && let Some(why) = self.key_ty_reject(&kt)
-                    && self.pending_key_reject.as_deref() != Some(why.as_str())
-                {
-                    self.error(key.span, format!("map key type {why}"));
-                }
-                Ty::map(kt, vt)
+                self.infer_map(&[(key, elem)], hint)
             }
         };
         self.pop_scope();

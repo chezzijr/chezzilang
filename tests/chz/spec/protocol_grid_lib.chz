@@ -1,0 +1,16 @@
+# The protocols and the imported type of `protocol_grid_test.chz`: a type lists them across a
+# module boundary there.
+
+protocol P[T] {
+    fn get(self) -> T
+    fn first(self) -> T { return self.get() }
+}
+
+protocol Kid[T](P[T]) {
+    fn kid(self) -> T { return self.get() }
+}
+
+struct Far(P[int], Kid[int]) {
+    n: int
+    fn get(self) -> int { return self.n }
+}
