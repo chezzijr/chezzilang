@@ -127,13 +127,14 @@ impl Parser {
                 let name = self.expect_ident()?;
                 let mut bounds = Vec::new();
                 if !self.eat(&Token::Colon)
-                    || !matches!(self.peek(), Token::Ident(_) | Token::NoneKw)
+                    || !(matches!(self.peek(), Token::Ident(_) | Token::NoneKw)
+                        || self.at_unit_bound())
                 {
                     return Err(self.err(WHERE_BOUND.to_string()));
                 }
-                bounds.push(self.parse_bound()?);
+                bounds.push(self.parse_where_bound()?);
                 while self.eat(&Token::Plus) {
-                    bounds.push(self.parse_bound()?);
+                    bounds.push(self.parse_where_bound()?);
                 }
                 params.push(TypeParam {
                     name,
@@ -146,6 +147,24 @@ impl Parser {
             }
         }
         Ok(params)
+    }
+
+    fn at_unit_bound(&self) -> bool {
+        self.check(&Token::LParen) && self.peek_at(1) == &Token::RParen
+    }
+
+    /// One bound of a `where` entry: a [`parse_bound`], or `()`, which pins the parameter to the unit
+    /// type as `where T: int` pins it to `int`.
+    fn parse_where_bound(&mut self) -> PResult<Bound> {
+        if !self.at_unit_bound() {
+            return self.parse_bound();
+        }
+        self.advance();
+        self.advance();
+        Ok(Bound {
+            name: crate::lexer::UNIT.to_string(),
+            args: Vec::new(),
+        })
     }
 
     /// A single protocol bound on a type parameter: a name, optionally with `[T, …]` type arguments

@@ -1,7 +1,7 @@
 //! TICKET-253 — reading a `Range` value at run time. `Range` is the struct of `std/prelude.chz`
 //! (`start: int?`, `end: int?`, `step: int`, `inclusive: bool`); a slice site hands the value to
 //! [`Vm::as_range`] and resolves it against the receiver's length with the one function
-//! `crate::slice::range_indices`.
+//! `crate::slice::resolve_range`.
 
 use super::*;
 use crate::slice::RangeParts;

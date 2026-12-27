@@ -427,11 +427,11 @@ fn atomic_cas_on_list_runs() {
     assert_eq!(run_capture(src).expect("vm"), "true\n[9]\nfalse\n[9]\n");
 }
 
-/// `timer(0)` (and any already-elapsed deadline) delivers `true` immediately.
+/// `timer(0)` (and any already-elapsed deadline) delivers `()` immediately.
 #[test]
 fn timer_zero_delivers_immediately() {
     let src = "import timer from std.time\nfn main() {\n    print(timer(0).recv())\n}\nmain()\n";
-    assert_eq!(run_capture(src).expect("vm"), "true\n");
+    assert_eq!(run_capture(src).expect("vm"), "()\n");
 }
 
 /// A1 golden: `Channel[T].try_recv()` — a non-blocking poll returning `T?`. Workers `send` at the

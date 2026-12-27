@@ -179,9 +179,8 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_) => {

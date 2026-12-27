@@ -132,6 +132,8 @@ enum ArgShape {
     Str(String),
     Bytes(Vec<u8>),
     Ptr(usize),
+    /// An open fd (`std._fd`).
+    Fd(std::sync::Arc<crate::native::fd::FdCore>),
     /// A list: its strs in order, or `None` when an element is not a str.
     List(Option<Vec<String>>),
     /// A map: its `(key, value)` strs in insertion order, or `None` when one is not a str.
@@ -168,6 +170,7 @@ impl ArgCopy {
             | ArgShape::Str(_)
             | ArgShape::Bytes(_)
             | ArgShape::Ptr(_)
+            | ArgShape::Fd(_)
             | ArgShape::List(_)
             | ArgShape::Map(_)
             | ArgShape::Struct(_)
@@ -187,6 +190,15 @@ impl ArgCopy {
             return Ok(a);
         }
         Err(crate::native::HostError::arg_type(i, "ptr", self.ty))
+    }
+    pub(super) fn fd(
+        self,
+        i: usize,
+    ) -> Result<std::sync::Arc<crate::native::fd::FdCore>, crate::native::HostError> {
+        if let ArgShape::Fd(c) = self.shape {
+            return Ok(c);
+        }
+        Err(crate::native::HostError::arg_type(i, "Fd", self.ty))
     }
     pub(super) fn str(self, i: usize) -> Result<String, crate::native::HostError> {
         if let ArgShape::Str(s) = self.shape {
@@ -221,6 +233,7 @@ impl ArgCopy {
             ArgShape::Str(s) => Some(N::Str(s)),
             ArgShape::Struct(c) => c,
             ArgShape::Bytes(_)
+            | ArgShape::Fd(_)
             | ArgShape::List(_)
             | ArgShape::Map(_)
             | ArgShape::NoneValue
@@ -241,6 +254,7 @@ impl ArgCopy {
             | ArgShape::Str(_)
             | ArgShape::Bytes(_)
             | ArgShape::Ptr(_)
+            | ArgShape::Fd(_)
             | ArgShape::Map(_)
             | ArgShape::Struct(_)
             | ArgShape::NoneValue
@@ -267,6 +281,7 @@ impl ArgCopy {
             | ArgShape::Str(_)
             | ArgShape::Bytes(_)
             | ArgShape::Ptr(_)
+            | ArgShape::Fd(_)
             | ArgShape::List(_)
             | ArgShape::Struct(_)
             | ArgShape::NoneValue
@@ -290,6 +305,7 @@ impl ArgCopy {
             | ArgShape::Str(_)
             | ArgShape::Bytes(_)
             | ArgShape::Ptr(_)
+            | ArgShape::Fd(_)
             | ArgShape::List(_)
             | ArgShape::Map(_)
             | ArgShape::Struct(_)
@@ -313,7 +329,7 @@ impl ArgCopy {
             ArgShape::Bytes(b) => Some(A::Bytes(b)),
             ArgShape::List(xs) => xs.map(A::List),
             ArgShape::Map(pairs) => pairs.map(A::Map),
-            ArgShape::Ptr(_) | ArgShape::Struct(_) | ArgShape::Other => None,
+            ArgShape::Ptr(_) | ArgShape::Fd(_) | ArgShape::Struct(_) | ArgShape::Other => None,
         }
     }
 }
@@ -336,6 +352,7 @@ impl Vm {
                 Obj::Str(s) => ArgShape::Str(s.to_string()),
                 Obj::Bytes(b) => ArgShape::Bytes(b.to_vec()),
                 Obj::Ptr(a) => ArgShape::Ptr(*a),
+                Obj::Fd(c) => ArgShape::Fd(std::sync::Arc::clone(c)),
                 Obj::List(items) => ArgShape::List(items.iter().map(str_of).collect()),
                 Obj::Map(m) => ArgShape::Map(
                     m.iter()
@@ -384,9 +401,7 @@ impl Vm {
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
                 | Obj::Socket(_)
-                | Obj::Udp(_)
                 | Obj::Listener(_)
-                | Obj::File(_)
                 | Obj::Child(_)
                 | Obj::Generator(_) => ArgShape::Other,
             }
@@ -534,7 +549,20 @@ pub(super) struct DoorHost<'d, 'v> {
     pub(super) pinned_ids: Vec<Option<u64>>,
 }
 
-impl DoorHost<'_, '_> {
+impl<'d, 'v> DoorHost<'d, 'v> {
+    /// The host of a native: it takes no callback.
+    pub(super) fn of_native(
+        door: &'d mut super::gc_door::Detached<'v>,
+        args: Vec<ArgCopy>,
+    ) -> Self {
+        DoorHost {
+            door,
+            args,
+            vals: Vec::new(),
+            callback_ids: Vec::new(),
+            pinned_ids: Vec::new(),
+        }
+    }
     fn arg(&self, i: usize) -> Result<ArgCopy, crate::native::HostError> {
         self.args
             .get(i)
@@ -567,6 +595,15 @@ impl crate::native::Host for DoorHost<'_, '_> {
     }
     fn arg_bytes(&mut self, i: usize) -> Result<Vec<u8>, crate::native::HostError> {
         self.arg(i)?.bytes(i)
+    }
+    fn arg_fd(
+        &mut self,
+        i: usize,
+    ) -> Result<std::sync::Arc<crate::native::fd::FdCore>, crate::native::HostError> {
+        self.arg(i)?.fd(i)
+    }
+    fn end_parks(&mut self, key: usize) {
+        super::poller::deregister(key);
     }
     fn arg_c_value(
         &mut self,
@@ -619,6 +656,12 @@ impl crate::native::Host for DoorHost<'_, '_> {
     }
     fn write_stderr(&mut self, s: &str) {
         self.door.emit_err(s);
+    }
+    fn write_stdout_bytes(&mut self, b: &[u8]) {
+        self.door.emit_out_bytes(b);
+    }
+    fn write_stderr_bytes(&mut self, b: &[u8]) {
+        self.door.emit_err_bytes(b);
     }
     fn read_line(&mut self) -> Result<Option<String>, crate::native::HostError> {
         self.door.host().stdin.read_line()
@@ -716,6 +759,46 @@ impl crate::native::Host for VmHost<'_> {
     fn arg_bytes(&mut self, i: usize) -> Result<Vec<u8>, crate::native::HostError> {
         self.arg(i)?.bytes(i)
     }
+    fn with_bytes(
+        &mut self,
+        i: usize,
+        f: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), crate::native::HostError> {
+        if let Some(h) = self.args.get(i).and_then(|v| v.as_obj())
+            && let Obj::Bytes(b) = self.vm.heap.get(h)
+        {
+            f(b);
+            return Ok(());
+        }
+        f(&self.arg_bytes(i)?);
+        Ok(())
+    }
+    fn fire_channel_at(
+        &mut self,
+        i: usize,
+        deadline: std::time::Instant,
+    ) -> Result<(), crate::native::HostError> {
+        let arg = self.args.get(i).copied();
+        let Some(Obj::Channel(core)) = arg.and_then(Value::as_obj).map(|h| self.vm.heap.get(h))
+        else {
+            let got = arg.map_or("nothing", |v| self.vm.type_name(v));
+            return Err(crate::native::HostError::arg_type(i, "Channel", got));
+        };
+        core.timer
+            .set(deadline)
+            .map_err(|_| crate::native::HostError {
+                message: "this channel is a timer already".into(),
+            })
+    }
+    fn arg_fd(
+        &mut self,
+        i: usize,
+    ) -> Result<std::sync::Arc<crate::native::fd::FdCore>, crate::native::HostError> {
+        self.arg(i)?.fd(i)
+    }
+    fn end_parks(&mut self, key: usize) {
+        super::poller::deregister(key);
+    }
     fn arg_c_value(
         &mut self,
         i: usize,
@@ -733,6 +816,12 @@ impl crate::native::Host for VmHost<'_> {
     }
     fn write_stderr(&mut self, s: &str) {
         self.vm.emit_err(s);
+    }
+    fn write_stdout_bytes(&mut self, b: &[u8]) {
+        self.vm.emit_out_bytes(b);
+    }
+    fn write_stderr_bytes(&mut self, b: &[u8]) {
+        self.vm.emit_err_bytes(b);
     }
     fn read_line(&mut self) -> Result<Option<String>, crate::native::HostError> {
         // No flush seam here BY DESIGN: the streamed handles are unbuffered (one `write_all` + `flush`

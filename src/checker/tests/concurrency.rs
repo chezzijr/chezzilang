@@ -862,11 +862,11 @@ fn atomic_is_sendable() {
 
 #[test]
 fn timer_returns_channel_bool() {
-    // `timer(ms)` yields a `Channel[bool]`; `recv()` on it is a `bool!RecvError`, which compares
-    // against `?true` in a condition.
+    // `timer(ms)` yields a `Channel[()]`; `recv()` on it is a `()!RecvError`, which compares
+    // against `?()` in a condition.
     // `timer` now requires `import std.time` (gated builtin) — see `timer_requires_import`.
     entry_ok(
-        "import timer from std.time\nfn main() {\n    t := timer(50)\n    if t.recv() == ?true {\n        print(\"fired\")\n    }\n}\nmain()\n",
+        "import timer from std.time\nfn main() {\n    t := timer(50)\n    if t.recv() == ?() {\n        print(\"fired\")\n    }\n}\nmain()\n",
     );
 }
 

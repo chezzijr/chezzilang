@@ -272,8 +272,12 @@ check-OK-then-broken program, and a JIT would trust the static type.
   actual got-vs-want `Ty` before you claim a wall.
 - **The native seam is scalar/str/map-shaped.** Generic `list[T]` cannot cross; generic helpers are
   pure Chezzi in `std/*.chz`. Concrete `list[str]` crosses through the `map[str,str]` triad in both
-  hosts (`VmHost`, `OffloadHost`). Every native module is one row of `native::MODULES` and loads
+  hosts (`VmHost`, `OffloadHost`). An open fd crosses as `NativeRet::Fd` and `Host::arg_fd`. Every native module is one row of `native::MODULES` and loads
   its `std/<M>.chz`; a native struct value takes its field names from its `native struct` decl.
+- **Only the smallest part of a std type is native** (OS, scheduler, GC, raw memory, or measured over 2x
+  slower in Chezzi), and work crosses per block, never per line or byte: a `read_line` of several native
+  calls cost 8x, one block of 64 KB decoded and split at once 1.0x. The rule, the steps and the list:
+  `docs/design/runtime-interface.md`.
 - **Type args go where the generic is declared** (`Box[int].Has(5)`, `obj.m[U](x)`). The parser cannot
   tell `Box[int].make[U](x)` from `value[i].field[k](x)`; only the checker can, by reinterpretation.
 - **Static protocol requirements** (`T.default()` through `[T: Default]`) use witness passing (M24).

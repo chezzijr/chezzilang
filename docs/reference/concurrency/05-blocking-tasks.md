@@ -204,9 +204,9 @@ main()
 Every value crosses a task boundary, by handle. A **module namespace** is not a value: `spawn take(math)` is the same
 compile error as `take(math)` (`module 'math' is not a value`), as Go rejects `go take(math)`
 (`use of package math not in selector`). The concurrency handles (`Channel`, `Atomic[T]`,
-`AtomicInt`, `Shared[T]`, `RwShared[T]`) and the I/O handles (`File`, `Socket`,
+`AtomicInt`, `Shared[T]`, `RwShared[T]`) and the I/O handles (`Socket`,
 `Listener`) carry one core that lives outside every heap; every other value is an object of the
-run's one heap. `Executor` and `Task` are plain std structs over those handles, so they cross the
+run's one heap. `File`, `UdpSocket`, `Executor` and `Task` are plain std structs over such handles, so they cross the
 same way: the handle is copied, its channels and boxes stay shared (TICKET-289).
 
 ### Writes from a task

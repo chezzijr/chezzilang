@@ -65,8 +65,8 @@ pub fn finish_connect(stream: &TcpStream) -> std::io::Result<()> {
 }
 
 /// Resolve a `"host:port"` string to every socket address, in resolution order. The ONE resolver:
-/// `resolve` (first entry), `listen` (tries each until one binds) and `send_to` (picks the family
-/// the socket already is) all read it.
+/// `resolve` (first entry), `listen` (tries each until one binds) and `std._fd.resolve` (a UDP
+/// send picks the family the socket already is) all read it.
 pub fn resolve_addrs(addr: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
     let addrs: Vec<std::net::SocketAddr> = addr.to_socket_addrs()?.collect();
     if addrs.is_empty() {
@@ -148,13 +148,6 @@ pub fn listen_unix_nonblocking(path: &[u8]) -> std::io::Result<UnixListener> {
     Ok(listener)
 }
 
-/// P2 — bind a non-blocking UDP socket to `addr` (a `"host:port"` string).
-pub fn udp_bind_nonblocking(addr: &str) -> std::io::Result<std::net::UdpSocket> {
-    let socket = std::net::UdpSocket::bind(addr)?;
-    socket.set_nonblocking(true)?;
-    Ok(socket)
-}
-
 /// P2 — `resolve(host)`: getaddrinfo, deduped numeric addresses in resolution order.
 pub fn resolve_host(host: &str) -> std::io::Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
@@ -195,7 +188,6 @@ fn intercepted(_h: &mut dyn Host) -> Result<NativeRet, HostError> {
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("connect", intercepted, Kind::InterceptNet(NetOp::Connect)),
     ("listen", intercepted, Kind::InterceptNet(NetOp::Listen)),
-    ("udp_bind", intercepted, Kind::InterceptNet(NetOp::UdpBind)),
     (
         "_connect_unix",
         intercepted,
@@ -287,19 +279,6 @@ mod tests {
     fn bad_address_errors() {
         assert!(listen_nonblocking("not-an-address").is_err());
         assert!(connect_nonblocking("not-an-address").is_err());
-    }
-
-    /// P2 — `udp_bind_nonblocking("127.0.0.1:0")` picks a real ephemeral port and leaves the socket
-    /// non-blocking (an empty `recv_from` would-block).
-    #[test]
-    fn udp_bind_picks_an_ephemeral_port() {
-        let socket = udp_bind_nonblocking("127.0.0.1:0").unwrap();
-        assert_ne!(socket.local_addr().unwrap().port(), 0);
-        let mut buf = [0u8; 8];
-        match socket.recv_from(&mut buf) {
-            Err(e) if e.kind() == ErrorKind::WouldBlock => {}
-            other => panic!("expected WouldBlock reading an empty udp socket, got {other:?}"),
-        }
     }
 
     /// P2 — `resolve_host("localhost")` yields numeric loopback addresses, deduped.

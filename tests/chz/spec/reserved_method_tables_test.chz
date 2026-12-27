@@ -51,10 +51,10 @@ test fn channel_close_drain() {
 # ---- Channel: trip (permanent ready latch) ----
 
 test fn channel_trip() {
-    ch := Channel[bool]()   # trip() is `where T: bool` — the level-trigger latch only delivers `true`
+    ch := Channel[()]()   # trip() is `where T: ()` — the level-trigger latch only delivers `()`
     ch.trip()
     match ch.try_recv() {
-        ?v { assert v, "a tripped channel delivers true" }
+        ?v { assert v == (), "a tripped channel delivers ()" }
         None { assert false, "a tripped channel reports ready forever" }
     }
 }

@@ -6,9 +6,8 @@
 
 use crate::base::builtin_method::{
     AtomicIntMethod, AtomicMethod, BytearrayMethod, BytesMethod, ChannelMethod, ChildMethod,
-    DECLARED_METHODS, FileMethod, FloatMethod, IntMethod, ListMethod, ListenerMethod, MapMethod,
+    DECLARED_METHODS, FloatMethod, IntMethod, ListMethod, ListenerMethod, MapMethod,
     RwSharedMethod, RwSharedPrim, SetMethod, SharedMethod, SocketMethod, StrMethod,
-    UdpSocketMethod,
 };
 use crate::base::hooks::{HOOKS, Hook, Unhooked, protocol_method};
 use crate::base::intrinsic::{INTRINSIC_PROTO_METHODS, RecvKind};
@@ -107,13 +106,12 @@ pub enum MethodRow {
     AtomicInt,
     Socket,
     Listener,
-    Udp,
-    File,
+    Fd,
     Child,
 }
 
 impl MethodRow {
-    pub const ALL: [MethodRow; 26] = [
+    pub const ALL: [MethodRow; 25] = [
         MethodRow::Int,
         MethodRow::Float,
         MethodRow::Bool,
@@ -137,8 +135,7 @@ impl MethodRow {
         MethodRow::AtomicInt,
         MethodRow::Socket,
         MethodRow::Listener,
-        MethodRow::Udp,
-        MethodRow::File,
+        MethodRow::Fd,
         MethodRow::Child,
     ];
 
@@ -162,8 +159,7 @@ impl MethodRow {
             MethodRow::AtomicInt => Some("AtomicInt"),
             MethodRow::Socket => Some("Socket"),
             MethodRow::Listener => Some("Listener"),
-            MethodRow::Udp => Some("UdpSocket"),
-            MethodRow::File => Some("File"),
+            MethodRow::Fd => Some("Fd"),
             MethodRow::Child => Some("Child"),
             MethodRow::Ptr => Some("ptr"),
             MethodRow::Tuple
@@ -205,8 +201,6 @@ impl MethodRow {
             MethodRow::AtomicInt => all(AtomicIntMethod::ALL, NativeArm::AtomicInt),
             MethodRow::Socket => all(SocketMethod::ALL, NativeArm::Socket),
             MethodRow::Listener => all(ListenerMethod::ALL, NativeArm::Listener),
-            MethodRow::Udp => all(UdpSocketMethod::ALL, NativeArm::Udp),
-            MethodRow::File => all(FileMethod::ALL, NativeArm::File),
             MethodRow::Child => all(ChildMethod::ALL, NativeArm::Child),
             MethodRow::Bool
             | MethodRow::Tuple
@@ -215,7 +209,8 @@ impl MethodRow {
             | MethodRow::Cell
             | MethodRow::Cursor
             | MethodRow::Generator
-            | MethodRow::Module => Vec::new(),
+            | MethodRow::Module
+            | MethodRow::Fd => Vec::new(),
         }
     }
 
@@ -253,8 +248,7 @@ impl MethodRow {
             | MethodRow::AtomicInt
             | MethodRow::Socket
             | MethodRow::Listener
-            | MethodRow::Udp
-            | MethodRow::File
+            | MethodRow::Fd
             | MethodRow::Child => &[],
         }
     }
@@ -291,10 +285,9 @@ impl RecvKind {
             RecvKind::RwShared => KindRows::Fixed(&[MethodRow::RwShared]),
             RecvKind::Atomic => KindRows::Fixed(&[MethodRow::Atomic, MethodRow::AtomicInt]),
             RecvKind::Socket => KindRows::Fixed(&[MethodRow::Socket]),
-            RecvKind::File => KindRows::Fixed(&[MethodRow::File]),
             RecvKind::Handle => KindRows::Fixed(&[
                 MethodRow::Listener,
-                MethodRow::Udp,
+                MethodRow::Fd,
                 MethodRow::Child,
                 MethodRow::Ptr,
             ]),
@@ -324,8 +317,6 @@ pub enum NativeArm {
     AtomicInt(AtomicIntMethod),
     Socket(SocketMethod),
     Listener(ListenerMethod),
-    Udp(UdpSocketMethod),
-    File(FileMethod),
     Child(ChildMethod),
 }
 
@@ -348,8 +339,6 @@ impl NativeArm {
             NativeArm::AtomicInt(m) => m.name(),
             NativeArm::Socket(m) => m.name(),
             NativeArm::Listener(m) => m.name(),
-            NativeArm::Udp(m) => m.name(),
-            NativeArm::File(m) => m.name(),
             NativeArm::Child(m) => m.name(),
         }
     }

@@ -49,10 +49,10 @@ impl Checker {
             {
                 let saved = self.enter_type_params(type_params);
                 // A native struct's `self` is usually a RESERVED opaque handle
-                // (`File`→`Ty::File`, `Socket`→`Ty::Socket`, …) whose method dispatch goes
+                // (`Child`→`Ty::Child`, `Socket`→`Ty::Socket`, …) whose method dispatch goes
                 // through the reserved-`Ty` arm (which reads the leading-`self`-stripped method
-                // table correctly). Use that Ty for `self` so `self.read_line()` resolves —
-                // `Ty::Struct("File")` would route to the generic struct arm and wrongly demand a
+                // table correctly). Use that Ty for `self` so `self._read_stdout(n)` resolves —
+                // `Ty::Struct("Child")` would route to the generic struct arm and wrongly demand a
                 // receiver slot. Fall back to the nominal struct type for a plain (non-reserved)
                 // native struct.
                 let self_ty = self.native_struct_self_ty(name, type_params);
@@ -384,6 +384,8 @@ impl Checker {
                     }
                     c.check_native_type_bodies(&lm.ast.stmts);
                     c.check_protocol_default_bodies(&lm.ast.stmts);
+                    // The operators a plain `struct` of the module defines (`str` of `io.File`).
+                    c.record_hook_table(&lm.ast.stmts);
                     // A plain `struct` of the module (TICKET-289: `Task[T]`) is checked as in any module:
                     // the harvest only hoisted it, and the compiler faults on an expression that no
                     // check resolved (`no name resolution recorded`).
@@ -644,13 +646,14 @@ fn std_module_of(rel: &str) -> String {
 /// Every public type name a std module declares → its modules (`std.regex` for `Match`), read once
 /// from the shared std parse (`resolver::std_module_ast`) on the first diagnostic that needs an import hint, never at
 /// startup. The prelude is left out: its types are in scope everywhere. A protocol is left out
-/// too: `std_protocol_owner` answers for it.
+/// too: `std_protocol_owner` answers for it. So is a module internal to std: no program imports it.
 pub(super) fn std_type_owners() -> &'static HashMap<String, Vec<String>> {
     static OWNERS: std::sync::OnceLock<HashMap<String, Vec<String>>> = std::sync::OnceLock::new();
     OWNERS.get_or_init(|| {
         let mut type_owners: HashMap<String, Vec<String>> = HashMap::new();
         for (rel, _) in crate::native::std_embed::STD_FILES {
-            if *rel == "prelude.chz" {
+            let module = std_module_of(rel);
+            if *rel == "prelude.chz" || crate::native::std_embed::is_internal(&module) {
                 continue;
             }
             let Some(ast) = crate::resolver::std_module_ast(rel) else {
@@ -666,7 +669,7 @@ pub(super) fn std_type_owners() -> &'static HashMap<String, Vec<String>> {
                     type_owners
                         .entry(name.to_string())
                         .or_default()
-                        .push(std_module_of(rel));
+                        .push(module.clone());
                 }
             }
         }

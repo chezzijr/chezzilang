@@ -46,9 +46,8 @@ fn kind_of(o: &Obj) -> &'static str {
         Obj::Atomic(_) => "Atomic",
         Obj::AtomicInt(_) => "AtomicInt",
         Obj::Socket(_) => "Socket",
-        Obj::Udp(_) => "UdpSocket",
         Obj::Listener(_) => "Listener",
-        Obj::File(_) => "File",
+        Obj::Fd(_) => "Fd",
         Obj::Child(_) => "Child",
         Obj::Generator(..) => "generator",
     }
@@ -85,7 +84,7 @@ const KINDS: &[&str] = &[
     "AtomicInt",
     "Socket",
     "Listener",
-    "File",
+    "Fd",
     "module",
 ];
 
@@ -127,8 +126,8 @@ fn receivers() -> Vec<(&'static str, &'static str, &'static str)> {
             "l",
         ),
         (
-            "File",
-            "    w := io.create(\"f.txt\") else: panic(\"create\")\n    _ := w.write(\"line1\\n\")\n    _ := w.close()\n    rd := io.open(\"f.txt\") else: panic(\"open\")\n",
+            "Fd",
+            "    w := io.create(\"f.txt\") else: panic(\"create\")\n    _ := w.write(\"line1\\n\")\n    _ := w.close()\n    rd := _fd.open(\"f.txt\".encode(), _fd.READ) else: panic(\"open\")\n",
             "rd",
         ),
         ("module", "", "math"),
@@ -137,7 +136,7 @@ fn receivers() -> Vec<(&'static str, &'static str, &'static str)> {
 
 fn program(setup: &str, body: &str) -> String {
     format!(
-        "{CONC}import std.io\nimport std.net\nimport std.math\n{DECLS}fn main() {{\n{setup}    r := {body}\n    print(r)\n}}\nmain()\n"
+        "{CONC}import std.io\nimport std._fd\nimport std.net\nimport std.math\n{DECLS}fn main() {{\n{setup}    r := {body}\n    print(r)\n}}\nmain()\n"
     )
 }
 
@@ -249,7 +248,7 @@ fn rows() -> Vec<Row> {
         ),
         ("Socket", Some(("{r}.write(\"x\")", "1")), None),
         ("Listener", Some(("{r}.accept(?0)", "!timeout")), None),
-        ("File", Some(("{r}.read_line()", "line1")), None),
+        ("Fd", None, Some(("{r}.eq({r})", "true"))),
         ("module", Some(("{r}.sqrt(4.0)", "2.0")), None),
     ]
 }
@@ -288,7 +287,7 @@ fn every_kind_has_cells() {
         "AtomicInt",
         "Socket",
         "Listener",
-        "File",
+        "Fd",
         "generator",
     ];
     let _ = kind_of;
@@ -389,7 +388,7 @@ fn misses() -> Vec<(&'static str, &'static str)> {
         ("AtomicInt", "type AtomicInt has no method 'nope'"),
         ("Socket", "type Socket has no method 'nope'"),
         ("Listener", "type Listener has no method 'nope'"),
-        ("File", "type File has no method 'nope'"),
+        ("Fd", "type Fd has no method 'nope'"),
         ("module", "module 'std.math' has no member 'nope'"),
     ]
 }
@@ -459,7 +458,7 @@ fn every_granted_method_has_a_table_entry() {
     std::fs::write(
         &entry,
         format!(
-            "{CONC}import std.io\n{DECLS}fn names(x: P) {{\n{named}}}\nw: int? = ?1\nprint(w.unwrap())\n"
+            "{CONC}import std.process\n{DECLS}fn names(x: P) {{\n{named}}}\nw: int? = ?1\nprint(w.unwrap())\n"
         ),
     )
     .unwrap();
@@ -479,7 +478,7 @@ fn every_granted_method_has_a_table_entry() {
         .position(|v| v.enum_name.ends_with('E') && v.name == "A")
         .expect("enum E") as u32;
     assert!(
-        program.native_methods["File"].contains_key("lines"),
+        program.native_methods["Child"].contains_key("stdout"),
         "the probe compiles a bodied std method"
     );
     let mut fails = Vec::new();

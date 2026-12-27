@@ -400,7 +400,7 @@ boxed (`Box<ModuleData>`, `Box<GeneratorCore>`).
 | `RwShared(Arc<RwSharedCore>)` | a read/write box | boxed value | core |
 | `Atomic(Arc<AtomicCore>)` | an atomic box | boxed value | core |
 | `AtomicInt(Arc<AtomicIntCore>)` | a lock-free int | none | core |
-| `Socket`, `Udp`, `Listener`, `File`, `Child` | I/O handles | none (leaf) | core |
+| `Socket`, `Listener`, `Fd`, `Child` | I/O handles | none (leaf) | core |
 | `Generator(Box<GeneratorCore>)` | a suspended body | `home`, `closure`, pending start args, parked frames/stack | slot |
 
 "Content" means structural equality (`Vm::values_equal_guarded`); "core" means two slots wrapping the same

@@ -1116,7 +1116,7 @@ fn type_param_from_text(text: &str, span: Span, own: &[String]) -> Result<TypePa
 }
 
 /// Read a parsed bound type as a [`Bound`]: a bare name (`Schema`), a parameterized one
-/// (`Iterator[T]`), or a module-qualified one (`m.Factory`).
+/// (`Iterator[T]`), a module-qualified one (`m.Factory`), or `()`.
 fn bound_from_type(ty: &Type) -> Option<Bound> {
     match ty {
         Type::Named { name, .. } => Some(Bound {
@@ -1131,6 +1131,10 @@ fn bound_from_type(ty: &Type) -> Option<Bound> {
             name: format!("{module}.{name}"),
             args: args.clone(),
         }),
-        Type::Func { .. } | Type::Tuple(_) | Type::Nil(_) => None,
+        Type::Nil(_) => Some(Bound {
+            name: crate::lexer::UNIT.to_string(),
+            args: Vec::new(),
+        }),
+        Type::Func { .. } | Type::Tuple(_) => None,
     }
 }

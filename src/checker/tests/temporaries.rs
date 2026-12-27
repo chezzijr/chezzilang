@@ -1156,8 +1156,7 @@ fn recv_kind_all_lists_every_variant() {
         RecvKind::RwShared => 19,
         RecvKind::Atomic => 20,
         RecvKind::Socket => 21,
-        RecvKind::File => 22,
-        RecvKind::Handle => 23,
+        RecvKind::Handle => 22,
     };
     let max = RecvKind::ALL.iter().map(|k| index(*k)).max().unwrap();
     assert_eq!(RecvKind::ALL.len(), max + 1, "ALL misses a variant");

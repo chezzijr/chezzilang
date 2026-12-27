@@ -160,16 +160,15 @@ pub enum RecvKind {
     Shared,
     RwShared,
     Atomic,
-    /// A `Socket` and a `File`: handles whose std list names more than `Eq` and `Stringable`.
+    /// A `Socket`: the handle whose std list names more than `Eq` and `Stringable`.
     Socket,
-    File,
     /// Every other native handle, which `==` compares by its core (`Identity::Core` in
-    /// `vm/heap.rs`): a `Listener`, `UdpSocket`, `Child` and `ptr`.
+    /// `vm/heap.rs`): a `Listener`, `Fd`, `Child` and `ptr`.
     Handle,
 }
 
 impl RecvKind {
-    pub const ALL: [RecvKind; 24] = [
+    pub const ALL: [RecvKind; 23] = [
         RecvKind::Int,
         RecvKind::Float,
         RecvKind::Bool,
@@ -192,7 +191,6 @@ impl RecvKind {
         RecvKind::RwShared,
         RecvKind::Atomic,
         RecvKind::Socket,
-        RecvKind::File,
         RecvKind::Handle,
     ];
 
@@ -222,7 +220,6 @@ impl RecvKind {
             | RecvKind::RwShared
             | RecvKind::Atomic
             | RecvKind::Socket
-            | RecvKind::File
             | RecvKind::Handle => false,
         }
     }
@@ -252,7 +249,6 @@ impl RecvKind {
             RecvKind::RwShared => "rwshared",
             RecvKind::Atomic => "atomic",
             RecvKind::Socket => "socket",
-            RecvKind::File => "file",
             RecvKind::Handle => "handle",
         }
     }

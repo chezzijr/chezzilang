@@ -7,7 +7,7 @@ use super::*;
 use crate::base::builtin_method::RwSharedPrim;
 
 /// Result of resolving a bodied/native method on one of the reserved native handles
-/// (`Shared`/`RwShared`/`Atomic`/`Socket`/`Listener`/`File`). The shared
+/// (`Shared`/`RwShared`/`Atomic`/`Socket`/`Listener`/`Fd`). The shared
 /// `resolve_native_handle_method` helper folds the byte-identical lookup + hover + generic branch;
 /// each arm keeps ITS residual (numeric gate, submit capture-floor, `read` R-recovery) inline.
 pub(super) enum NativeHandleMethod {
@@ -1057,9 +1057,8 @@ impl Checker {
             | other @ Ty::AtomicInt
             | other @ Ty::RwShared(_)
             | other @ Ty::Socket
-            | other @ Ty::Udp
             | other @ Ty::Listener
-            | other @ Ty::File
+            | other @ Ty::Fd
             | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
@@ -1287,9 +1286,8 @@ impl Checker {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -1473,9 +1471,8 @@ impl Checker {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)

@@ -2,5 +2,5 @@ before: cancelled=false
 before reason: none
 after: cancelled=true
 after reason: cancelled
-done recv: true
+done recv: ()
 after second cancel: cancelled=true

@@ -461,7 +461,7 @@ fn create_into_missing_dir_clean_err() {
 }
 
 /// R2 — a full `File` program TYPE-CHECKS clean through `check_graph` (run_file skips the checker, so
-/// this is the guard that the `Ty::File` method arm + the harvested method-table seed actually
+/// this is the guard that the `Ty::Fd` method arm + the harvested method-table seed actually
 /// resolve `w.write(...)`/`w.close(...)` at check time — the CLI path).
 #[test]
 fn writer_program_type_checks_clean() {
@@ -643,7 +643,7 @@ fn import_reader_type_and_send_across_spawn() {
 }
 
 /// R2b — a full `File` program TYPE-CHECKS clean through `check_graph` (the CLI path; `run_file`
-/// skips the checker). Guards that `Ty::File`'s method arm + the harvested method-table seed resolve
+/// skips the checker). Guards that `Ty::Fd`'s method arm + the harvested method-table seed resolve
 /// `r.read_line()`/`r.read_bytes(..)`/`r.close()` at check time.
 #[test]
 fn reader_program_type_checks_clean() {

@@ -298,7 +298,7 @@ fn qualified_variant_not_shadowed_by_function_parity() {
 fn golden_timer_selective_import() {
     let src = "import timer from std.time\nfn main() {\n    print(timer(20).recv())\n}\nmain()\n";
     let vm_out = run_capture(src).expect("vm run");
-    assert_eq!(vm_out, "true\n");
+    assert_eq!(vm_out, "()\n");
 }
 
 /// `timer(ms)` in a `parallel` nursery: a spawned fiber recv-blocks on the timeout channel, PARKS,
@@ -308,9 +308,9 @@ fn golden_timer_selective_import() {
 /// async-delivery path + the deadlock veto + the park/wake on the timer channel's key.
 #[test]
 fn parallel_timer_wakes_blocked_recv() {
-    let src = "import timer from std.time\nfn waiter(t: Channel[bool]) {\n    print(t.recv())\n}\n\
+    let src = "import timer from std.time\nfn waiter(t: Channel[()]) {\n    print(t.recv())\n}\n\
                    fn main() {\n    parallel {\n        spawn waiter(timer(20))\n    }\n}\nmain()\n";
-    assert_eq!(run_capture(src).expect("parallel"), "true\n");
+    assert_eq!(run_capture(src).expect("parallel"), "()\n");
 }
 
 /// Format spec: every supported `{expr:spec}` case (align/fill/width/zero-pad/precision/

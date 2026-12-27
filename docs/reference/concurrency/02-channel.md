@@ -25,7 +25,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
 | `len`  | `len(self) -> int` | queued count — use to guard a `recv` |
 | `cap`  | `cap(self) -> int` | capacity: `-1` for an unbounded `Channel[T]()`, `0` for a rendezvous `Channel[T](0)`, or the bound passed to `Channel[T](cap)` |
 | `close` | `close(self)` | idempotent; wakes every parked/demoted receiver (see "Closing a channel") |
-| `trip` | `trip(self) where T: bool` | permanent level-trigger latch ([§6c'](#6c-channeltrip--the-manual-level-trigger-latch)) |
+| `trip` | `trip(self) where T: ()` | permanent level-trigger latch ([§6c'](#6c-channeltrip--the-manual-level-trigger-latch)) |
 
 - **Three shapes: unbounded, rendezvous, bounded.** `Channel[T]()` is an **unbounded FIFO** — `send`
   never blocks. `Channel[T](0)` is a **rendezvous** channel — `send` blocks until a receiver is
@@ -291,9 +291,9 @@ receiver's oldest value instead.
 
 ### 6c'. `Channel.trip()` — the manual level-trigger latch
 
-`trip()` is the one native primitive `std.cancel` needs. It flips a permanent latch on a channel: the
-channel then reports ready (`recv`/`try_recv`/`wait` → `true`) on **every** call thereafter, fanning
+`trip()` is the one native primitive `std.cancel` needs. It flips a permanent latch on a `Channel[()]`: the
+channel then gives `()` (`recv`/`try_recv`/`wait`) on **every** call thereafter, fanning
 out to any number of receivers — like a passed `timer` deadline, but flipped on demand. (An ordinary
-`Channel[bool]` can't be a fan-out `done()`: one `recv` takes each value, so a value reaches one
+channel can't be a fan-out `done()`: one `recv` takes each value, so a value reaches one
 receiver once.) `trip()` is idempotent and reuses `close()`'s wake fan-out (minus the `closed` flag, so a
-`wait` arm binds `?true` rather than the `!RecvError` of a closed channel). See `examples/channel_trip.chz`.
+`wait` arm binds `?()` rather than the `!RecvError` of a closed channel). See `examples/channel_trip.chz`.

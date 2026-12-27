@@ -1,0 +1,52 @@
+# std._fd — the native side of an open file and of a UDP socket, internal to std: use `std.io` and
+# `std.net`.
+#
+# An `Fd` is a file, a FIFO, a device, a console stream or a UDP socket. It is no number: it closes when nobody
+# holds it, and a closed one can never name another file. Every function here is one OS operation
+# (`src/native/fd.rs`); buffers, lines and texts belong to the std types on top of it.
+
+# `open` mode: read an existing file
+READ: const int = 0
+# `open` mode: write a file, created if absent and else emptied
+CREATE: const int = 1
+# `open` mode: write at the end of a file, created if absent
+APPEND: const int = 2
+# `open` mode: read and write an existing file
+READ_WRITE: const int = 3
+
+# An open fd. Two are equal when they are the same one.
+native struct Fd(Eq, Stringable) {}
+
+# Open the path bytes: `READ`, `CREATE` (write, truncating), `APPEND` (creating if absent) or
+# `READ_WRITE` (an existing file).
+native fn open(path: bytes, mode: int) -> Fd!
+# this process's stdout (1) or stderr (2)
+native fn console(which: int) -> Fd
+# Up to `n` bytes (empty at the end). A file on disk gives fewer only at its end; an fd that waits
+# gives what is there, as soon as there is any.
+native fn read(fd: Fd, n: int) -> bytes!
+# write all of `data`, returning its length
+native fn write(fd: Fd, data: bytes) -> int!
+# move to `offset` from `whence` (0 = start, 1 = current, 2 = end), returning the absolute position
+native fn seek(fd: Fd, offset: int, whence: int) -> int!
+# Close it (idempotent). A read or a write of another task that waits on it ends with an error.
+native fn close(fd: Fd)
+# Was it not closed? After a call that a close ended, this is false.
+native fn is_open(fd: Fd) -> bool
+# Can a read or a write wait without end: is it a FIFO or a device? Fixed at the open.
+native fn waits(fd: Fd) -> bool
+# Can `seek` move it? Fixed at the open.
+native fn has_position(fd: Fd) -> bool
+
+# A UDP socket bound to `addr` (`host:port`; port 0 takes a free one).
+native fn udp_bind(addr: str) -> Fd!
+# One datagram, cut to `n` bytes, and its sender. Waits at most `wait_ms` for it, then `!"timeout"`;
+# -1 waits without end, 0 does not wait. A wait parks the task.
+native fn recv_from(fd: Fd, n: int, wait_ms: int) -> (bytes, str)!
+# Send one datagram to the numeric `addr`, returning its length. -1, with nothing sent, when `addr`
+# holds a name: `resolve` it first.
+native fn send_to(fd: Fd, data: bytes, addr: str) -> int!
+# the `host:port` that a UDP socket is bound to
+native fn local_addr(fd: Fd) -> str!
+# every numeric `host:port` of `addr`, in the resolver's order
+native fn resolve(addr: str) -> List[str]!

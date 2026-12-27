@@ -4,7 +4,8 @@
 use super::netio::Decoded;
 use super::netio::write_from;
 use super::*;
-use crate::base::builtin_method::{ListenerMethod, SocketMethod, UdpSocketMethod};
+use crate::base::builtin_method::{ListenerMethod, SocketMethod};
+use crate::native::fd::next_poll_key;
 
 impl Vm {
     /// D6 — clone out the shared `Arc<SocketCore>`/`Arc<ListenerCore>` behind a handle (refcount bump),
@@ -39,8 +40,7 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Listener(_)
-            | Obj::Udp(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("socket_core on non-socket"),
         }
@@ -101,7 +101,7 @@ impl Vm {
     /// STARTED. A park's ip-rewind re-runs the op, and the re-run keeps the first answer, so a
     /// re-park does not re-arm the budget and a `set_timeout` from another task does not touch a
     /// call that already waits.
-    fn latch_timeout(&mut self, ms: Option<i64>) -> (bool, Option<std::time::Instant>) {
+    pub(super) fn latch_timeout(&mut self, ms: Option<i64>) -> (bool, Option<std::time::Instant>) {
         match self.poll_limit.get_or_insert(ms.map(SockTimeout::after)) {
             None => (false, None),
             Some(t) if t.poll_once => (true, None),
@@ -231,7 +231,6 @@ impl Vm {
         let name = match op {
             NetOp::Connect => "connect",
             NetOp::Listen => "listen",
-            NetOp::UdpBind => "udp_bind",
             NetOp::ConnectUnix => "connect_unix",
             NetOp::ListenUnix => "listen_unix",
             NetOp::Signals => "open",
@@ -273,7 +272,7 @@ impl Vm {
                     // choice there decides `net.connect`'s whole behaviour rather than a corner of it.
                     Ok((stream, false)) => Ok(self.alloc_socket_ok(
                         StreamFd::Tcp(stream),
-                        core::next_poll_key(),
+                        next_poll_key(),
                         core::new_in_flight(),
                     )),
                     // Handshake in flight: park the fiber on writability; under a host frame, block
@@ -323,7 +322,7 @@ impl Vm {
                                             let s = pending.take().expect("checked above");
                                             SockPoll::Ready(Ok(vm.alloc_socket_ok(
                                                 StreamFd::Tcp(s),
-                                                core::next_poll_key(),
+                                                next_poll_key(),
                                                 core::new_in_flight(),
                                             )))
                                         }
@@ -382,7 +381,7 @@ impl Vm {
                 )? {
                     Ok(stream) => Ok(self.alloc_socket_ok(
                         StreamFd::Unix(stream),
-                        core::next_poll_key(),
+                        next_poll_key(),
                         core::new_in_flight(),
                     )),
                     Err(e) => Ok(self.sock_err(format!("{shown}: {e}"))),
@@ -410,30 +409,10 @@ impl Vm {
                 match crate::native::signal::open(&names) {
                     Ok(stream) => Ok(self.alloc_socket_ok(
                         StreamFd::Unix(stream),
-                        core::next_poll_key(),
+                        next_poll_key(),
                         core::new_in_flight(),
                     )),
                     Err(e) => Ok(self.sock_err(e)),
-                }
-            }
-            NetOp::UdpBind => {
-                let Some(addr) = str_arg(self) else {
-                    return Err(self.err(format!("std.net.{name} expects an address string"), span));
-                };
-                match self.wait_once(Some(WaitSpec::Offload), "a udp bind", span, &[], |_| {
-                    crate::native::net::udp_bind_nonblocking(&addr)
-                })? {
-                    Ok(socket) => {
-                        let core = Arc::new(UdpCore {
-                            socket: Mutex::new(Some(socket)),
-                            key: core::next_poll_key(),
-                            in_flight: core::new_in_flight(),
-                            closed: core::new_closed(),
-                        });
-                        let v = Value::obj(self.heap.alloc(Obj::Udp(core)));
-                        Ok(self.sock_ok(v))
-                    }
-                    Err(e) => Ok(self.sock_err(format!("{addr}: {e}"))),
                 }
             }
         }
@@ -444,7 +423,7 @@ impl Vm {
     pub(super) fn alloc_listener_ok(&mut self, listener: ListenFd) -> Value {
         let core = Arc::new(ListenerCore {
             listener: Mutex::new(Some(listener)),
-            key: core::next_poll_key(),
+            key: next_poll_key(),
             in_flight: core::new_in_flight(),
             closed: core::new_closed(),
         });
@@ -490,7 +469,7 @@ impl Vm {
     /// nothing (`do_call` saw `paused()`), so on resume [`Vm::run_one_fiber`] finishes the connect and
     /// pushes the `Socket` exactly where the call would have, and execution continues past the call.
     pub(super) fn park_on_connect(&mut self, stream: std::net::TcpStream, span: Span) {
-        let key = core::next_poll_key();
+        let key = next_poll_key();
         let in_flight = core::new_in_flight();
         in_flight.store(true, Ordering::Release); // mark parked (matches `park_on_fd`'s swap(true))
         let fd = stream.as_raw_fd();
@@ -595,7 +574,7 @@ impl Vm {
                     closed: Arc::clone(&core.closed),
                     deadline,
                 };
-                if let Some(v) = self.park_on_fd(h, args, target, span)? {
+                if let Some(v) = self.park_on_fd(target, span, |vm| vm.rerun_method(h, args))? {
                     return Ok(v); // parked (sentinel)
                 }
                 // No fiber to park: block the thread in place, where that starves nobody
@@ -790,7 +769,7 @@ impl Vm {
                         closed: Arc::clone(&core.closed),
                         deadline,
                     };
-                    if let Some(v) = self.park_on_fd(h, args, target, span)? {
+                    if let Some(v) = self.park_on_fd(target, span, |vm| vm.rerun_method(h, args))? {
                         return Ok(v); // parked (sentinel; `poll_park` gates the push)
                     }
                     // No netpoller-park: under a host frame (`native_reentry > 0`, e.g. a probe
@@ -934,7 +913,7 @@ impl Vm {
                     closed: Arc::clone(&core.closed),
                     deadline,
                 };
-                if let Some(v) = self.park_on_fd(h, args, target, span)? {
+                if let Some(v) = self.park_on_fd(target, span, |vm| vm.rerun_method(h, args))? {
                     return Ok(v);
                 }
                 // Under a host frame (an FFI callback, a map/set probe hook) → demote +
@@ -1083,239 +1062,6 @@ impl Vm {
         }
     }
 
-    /// P2 — clone out the shared `Arc<UdpCore>` behind a `UdpSocket` handle.
-    pub(super) fn udp_core(&self, h: GcRef) -> Arc<UdpCore> {
-        match self.heap.get(h) {
-            Obj::Udp(core) => Arc::clone(core),
-            Obj::Str(_)
-            | Obj::Bytes(_)
-            | Obj::ByteArray(_)
-            | Obj::BigInt(_)
-            | Obj::FloatBox(_)
-            | Obj::Iter { .. }
-            | Obj::List(_)
-            | Obj::Tuple(_)
-            | Obj::Map(_)
-            | Obj::Set(_)
-            | Obj::Struct { .. }
-            | Obj::Enum { .. }
-            | Obj::Cell(_)
-            | Obj::Func { .. }
-            | Obj::Closure { .. }
-            | Obj::Module(_)
-            | Obj::Native { .. }
-            | Obj::Builtin(_)
-            | Obj::Cffi(_)
-            | Obj::Ptr(_)
-            | Obj::Channel(_)
-            | Obj::Shared(_)
-            | Obj::RwShared(_)
-            | Obj::Atomic(_)
-            | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
-            | Obj::File(_)
-            | Obj::Child(_)
-            | Obj::Generator(_) => unreachable!("udp_core on non-udp"),
-        }
-    }
-
-    /// P2 — the `(data, peer)` tuple a `recv_from` hands back, as `Result[(bytes, str)]`.
-    fn udp_pair_value(&mut self, data: &[u8], peer: String) -> Value {
-        let bv = Value::obj(
-            self.heap
-                .alloc(Obj::Bytes(data.to_vec().into_boxed_slice())),
-        );
-        let sv = self.alloc_str(peer);
-        let t = Value::obj(self.heap.alloc(Obj::Tuple(vec![bv, sv])));
-        self.sock_ok(t)
-    }
-
-    /// P2 — `UdpSocket.recv_from(n, timeout_ms)`. Parks on the netpoller exactly like `Socket.read`
-    /// (one datagram, `n` bytes max, the peer's `host:port`); a poll-once `timeout_ms` never parks.
-    fn udp_recv_from(
-        &mut self,
-        h: GcRef,
-        args: &[Value],
-        span: Span,
-    ) -> Result<Value, RuntimeError> {
-        if self.poll_timeout_check(span)? {
-            return Ok(self.sock_err("timeout"));
-        }
-        let ms = self.parse_timeout_ms("timeout_ms", args, 1, span)?;
-        // Decided once per call: it survives a park's ip-rewind re-run.
-        let (poll_once, deadline) = self.latch_timeout(ms);
-        let n = match args.first() {
-            Some(v) if self.is_integral(*v) => {
-                (self.int_of(*v).max(0) as usize).min(MAX_SOCKET_READ)
-            }
-            _ => return Err(self.err("recv_from expects an int byte count".into(), span)),
-        };
-        let core = self.udp_core(h);
-        let mut buf = vec![0u8; n];
-        let attempt = {
-            let guard = core.socket.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(socket) = guard.as_ref() else {
-                return Ok(self.sock_err("recv_from on a closed socket"));
-            };
-            match socket.recv_from(&mut buf) {
-                Ok((got, peer)) => Ok((got, peer.to_string(), socket.as_raw_fd())),
-                Err(e) => Err((e, socket.as_raw_fd())),
-            }
-        };
-        match attempt {
-            Ok((got, peer, _)) => Ok(self.udp_pair_value(&buf[..got], peer)),
-            Err((e, fd)) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if poll_once {
-                    return Ok(self.sock_err("timeout"));
-                }
-                let target = PollPark {
-                    key: core.key,
-                    fd,
-                    interest: poller::Interest::Read,
-                    in_flight: Arc::clone(&core.in_flight),
-                    closed: Arc::clone(&core.closed),
-                    deadline,
-                };
-                if let Some(v) = self.park_on_fd(h, args, target, span)? {
-                    return Ok(v); // parked (sentinel; `poll_park` gates the result-push)
-                }
-                // No fiber to park (a host frame): demote + backoff-poll in place, like `Socket.read`.
-                self.demote_block_socket(
-                    WaitSpec::Socket,
-                    fd,
-                    poller::Interest::Read,
-                    deadline,
-                    span,
-                    move |vm| {
-                        let mut b = vec![0u8; n];
-                        let r = {
-                            let guard = core.socket.lock().unwrap_or_else(|e| e.into_inner());
-                            let Some(socket) = guard.as_ref() else {
-                                return SockPoll::Ready(Ok(
-                                    vm.sock_err("recv_from on a closed socket")
-                                ));
-                            };
-                            socket.recv_from(&mut b)
-                        };
-                        match r {
-                            Ok((got, peer)) => {
-                                SockPoll::Ready(Ok(vm.udp_pair_value(&b[..got], peer.to_string())))
-                            }
-                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                                SockPoll::WouldBlock
-                            }
-                            Err(e) => SockPoll::Ready(Ok(vm.sock_err(format!("{e}")))),
-                        }
-                    },
-                )
-            }
-            Err((e, _)) => Ok(self.sock_err(format!("{e}"))),
-        }
-    }
-
-    /// P2 — `UdpSocket` methods: `send_to`, `recv_from`, the raw address seam and `close`.
-    pub(super) fn udp_method(
-        &mut self,
-        h: GcRef,
-        which: UdpSocketMethod,
-        args: &[Value],
-        span: Span,
-    ) -> Result<Value, RuntimeError> {
-        match which {
-            UdpSocketMethod::RecvFrom => {
-                let r = self.udp_recv_from(h, args, span);
-                // Same latch discipline as `Socket.read`: a parked op resumes itself, so only a
-                // completed call drops the per-op timeout budget.
-                self.drop_poll_latch();
-                r
-            }
-            UdpSocketMethod::SendTo => {
-                self.arity_err("send_to", args, 2, span)?;
-                let data = match args.first() {
-                    Some(v) => self.collect_bytes_arg("send_to", *v, span)?,
-                    None => return Err(self.err("send_to expects bytes".into(), span)),
-                };
-                let target = match args.get(1).map(|v| v.as_obj().map(|sh| self.heap.get(sh))) {
-                    Some(Some(Obj::Str(s))) => s.to_string(),
-                    _ => return Err(self.err("send_to expects a str address".into(), span)),
-                };
-                // A numeric target needs no lookup. A NAME resolves on the offload door, BEFORE the
-                // fd lock is taken: `getaddrinfo` must not run on an M:N worker holding the socket
-                // (the `connect`/`listen` rule), and `send_to` must not resolve under it a second
-                // time inside `UdpSocket::send_to`.
-                let addrs: Vec<std::net::SocketAddr> = match target.parse() {
-                    Ok(a) => vec![a],
-                    Err(_) => {
-                        match self.wait_once(
-                            Some(WaitSpec::Offload),
-                            "a name lookup",
-                            span,
-                            &[],
-                            |_| crate::native::net::resolve_addrs(&target),
-                        )? {
-                            Ok(xs) => xs,
-                            Err(e) => return Ok(self.sock_err(format!("{target}: {e}"))),
-                        }
-                    }
-                };
-                let core = self.udp_core(h);
-                let r = {
-                    let guard = core.socket.lock().unwrap_or_else(|e| e.into_inner());
-                    match guard.as_ref() {
-                        Some(socket) => {
-                            // Pick the family the socket already is: "localhost" lists `::1`
-                            // before `127.0.0.1`, and sending a v4 socket to `::1` is EAFNOSUPPORT.
-                            let pick = match socket.local_addr() {
-                                Ok(local) => addrs
-                                    .iter()
-                                    .find(|a| a.is_ipv4() == local.is_ipv4())
-                                    .copied(),
-                                Err(_) => addrs.first().copied(),
-                            };
-                            match pick {
-                                Some(addr) => socket.send_to(&data, addr),
-                                None => Err(std::io::Error::new(
-                                    std::io::ErrorKind::InvalidInput,
-                                    format!("no address of the socket's family for '{target}'"),
-                                )),
-                            }
-                        }
-                        None => return Ok(self.sock_err("send_to on a closed socket")),
-                    }
-                };
-                match r {
-                    Ok(n) => Ok(self.sock_ok(Value::int(n as i64))),
-                    Err(e) => Ok(self.sock_err(format!("{e}"))),
-                }
-            }
-            UdpSocketMethod::StdLocalAddrBytes => {
-                self.arity_err("local_addr", args, 0, span)?;
-                let core = self.udp_core(h);
-                let addr = {
-                    let guard = core.socket.lock().unwrap_or_else(|e| e.into_inner());
-                    match guard.as_ref() {
-                        Some(socket) => socket
-                            .local_addr()
-                            .map(|a| a.to_string().into_bytes())
-                            .map_err(|e| e.to_string()),
-                        None => Err("local_addr on a closed socket".to_string()),
-                    }
-                };
-                self.bytes_result(addr)
-            }
-            UdpSocketMethod::Close => {
-                self.arity_err("close", args, 0, span)?;
-                let core = self.udp_core(h);
-                let socket = core.socket.lock().unwrap().take();
-                core.closed.store(true, Ordering::Release);
-                poller::deregister(core.key);
-                drop(socket);
-                Ok(Value::nil())
-            }
-        }
-    }
-
     /// D6/D6c — `Listener.accept() -> Result[Socket]` (+ optional `timeout_ms`). Parks on the listen
     /// fd's readability (a pending connection) under the M:N engine, like `Socket::read`; demotes
     /// in-callback; fails loud off the M:N engine.
@@ -1362,7 +1108,7 @@ impl Vm {
                     closed: Arc::clone(&core.closed),
                     deadline,
                 };
-                if let Some(v) = self.park_on_fd(h, args, target, span)? {
+                if let Some(v) = self.park_on_fd(target, span, |vm| vm.rerun_method(h, args))? {
                     return Ok(v);
                 }
                 // Under a host frame (an FFI callback, a map/set probe hook) → demote +
@@ -1466,7 +1212,7 @@ impl Vm {
         stream.set_nonblocking(true).ok();
         let core = Arc::new(SocketCore {
             stream: Mutex::new(Some(stream)),
-            key: core::next_poll_key(),
+            key: next_poll_key(),
             in_flight: core::new_in_flight(),
             closed: core::new_closed(),
             carry: Mutex::new(Vec::new()),
@@ -1508,13 +1254,21 @@ impl Vm {
     /// fiber that resumes past the run deadline hard-halts at its very next checkpoint regardless, so
     /// the only thing lost is which of two aborts is reported, and a test that pinned it would pass
     /// either way.
-    fn poll_timeout_check(&mut self, span: Span) -> Result<bool, RuntimeError> {
+    pub(super) fn poll_timeout_check(&mut self, span: Span) -> Result<bool, RuntimeError> {
         let fired = std::mem::take(&mut self.poll_timed_out);
         match self.deadline_halt(span) {
             Ok(()) => Ok(fired),
             Err(e) if !self.in_defer() => Err(e),
             Err(_) => Ok(false),
         }
+    }
+
+    /// Run the current `CallMethod` again on resume: its operand stack back as it was (the receiver,
+    /// then the args) and `ip` rewound.
+    fn rerun_method(&mut self, recv: GcRef, args: &[Value]) {
+        self.push(Value::obj(recv));
+        self.stack.extend_from_slice(args);
+        self.rewind_op();
     }
 
     /// D6 — the would-wait decision shared by every would-block socket op. Returns `Ok(Some(v))`
@@ -1529,9 +1283,8 @@ impl Vm {
     /// `Err` only for a **concurrent op on a shared socket**: oneshot epoll allows ONE registration per
     /// fd, so a second fiber reaching a would-block op while the first is parked (`in_flight` already
     /// set) faults cleanly rather than corrupting the poller registry (review: Critical). On the park
-    /// path it restores the pre-call operand stack (receiver THEN args — the exact layout `CallMethod`
-    /// re-pops; unlike a 0-arg `recv` park, `read(n)`/`write(s)` must re-push their args), rewinds `ip`
-    /// so the op re-executes on resume, and sets the `poll_park` sentinel for the worker loop.
+    /// path `put_back` makes the call run again on resume (a method: [`Vm::rerun_method`]; a native fn:
+    /// [`Vm::rerun_call`]), and the `poll_park` sentinel is set for the worker loop.
     ///
     /// D6c — `target.deadline` (the optional `timeout_ms`) is honored on this snapshot-park path (the
     /// netpoller wakes the fiber on readiness OR at the deadline) AND, since the deadline was threaded
@@ -1553,10 +1306,9 @@ impl Vm {
     /// the insert-after-`next_timeout`-was-read window.
     pub(super) fn park_on_fd(
         &mut self,
-        h: GcRef,
-        args: &[Value],
         target: PollPark,
         span: Span,
+        put_back: impl FnOnce(&mut Vm),
     ) -> Result<Option<Value>, RuntimeError> {
         // W7-18 — `--timeout` ABOVE the cancellation checkpoint, mirroring W7-17's ordering in
         // `chan_recv_step`: the deadline outranks a cancel, so a fiber reaching here after the run
@@ -1584,11 +1336,7 @@ impl Vm {
                     span,
                 ));
             }
-            self.push(Value::obj(h)); // receiver (deeper on the stack)
-            for &a in args {
-                self.push(a); // its args, in order, back on top
-            }
-            self.rewind_op();
+            put_back(self);
             // W7-18 — wake at the SOONER of the op's own D6c budget and the run's `--timeout`
             // deadline, so a park with no `timeout_ms` at all (`deadline: None` — the shape that
             // HUNG: a nursery `l.accept()` nobody connects to) is still reached by the wall clock.

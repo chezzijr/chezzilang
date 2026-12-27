@@ -492,7 +492,7 @@ pub enum Op {
     /// str/bool keys.
     GetIndex,
     /// Stack `[obj, range]` → `[slice]` — the slice of a list/str/bytes/bytearray the `Range` value
-    /// selects (`crate::slice::range_indices`), or a struct's `slice` hook. The compiler emits it
+    /// selects (`crate::slice::resolve_range`), or a struct's `slice` hook. The compiler emits it
     /// where the checker chose the `Slice` reading of `obj[range]` (TICKET-253); every other
     /// subscript is `GetIndex`.
     SliceRange,
@@ -944,7 +944,7 @@ pub struct Program {
     /// `(the provider's proto, the index of the module that declares it)`. Built once every module is
     /// compiled — see `Compiler::build_provider_table`, which errors rather than shipping a hole.
     pub providers: Vec<(ProtoId, usize)>,
-    /// Native-struct BODIED methods, keyed by the reserved handle's bare name (`"File"`) → (method
+    /// Native-struct BODIED methods, keyed by the reserved handle's bare name (`"Child"`) → (method
     /// name → its proto). The native-handle analogue of `enum_methods`: a `native struct` (a reserved
     /// opaque VM handle — no `StructDef`/`tid`) may carry a pure-Chezzi `fn` (e.g. `File.lines`)
     /// alongside its Rust-backed `native fn` sigs. `MethodTable::build` puts each in its type's row

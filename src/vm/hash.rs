@@ -73,9 +73,8 @@ impl Vm {
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
                 | Obj::Socket(_)
-                | Obj::Udp(_)
                 | Obj::Listener(_)
-                | Obj::File(_)
+                | Obj::Fd(_)
                 | Obj::Child(_)
                 | Obj::Generator(_) => Err(self.err(
                     format!(
@@ -120,9 +119,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("hash_user receiver is a struct or enum"),
         }
@@ -178,9 +176,8 @@ impl Vm {
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
                 | Obj::Socket(_)
-                | Obj::Udp(_)
                 | Obj::Listener(_)
-                | Obj::File(_)
+                | Obj::Fd(_)
                 | Obj::Child(_)
                 | Obj::Generator(_) => 0,
             },
@@ -390,9 +387,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => {
                 done.insert(h, ()); // leaf / by-reference object: never descended when copying
@@ -565,9 +561,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => v,
         }

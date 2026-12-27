@@ -68,14 +68,14 @@ const KINDS: &[Kind] = &[
         tail: "",
         params: ("addr", "\"127.0.0.1:0\"", "reuseaddr", "true"),
     },
-    // `UdpSocket.recv_from(self, n: int, timeout_ms: int? = None) -> (bytes, str)!`, checked only.
+    // `str.split(self, sep: str, maxsplit: int = -1) -> List[str]`.
     Kind {
         tag: "method",
-        head: "import std.net\nstruct Twin {\n    k: int\n    fn recv_from(self, n: int, timeout_ms: int? = None) -> (bytes, str)! {\n        return !\"\"\n    }\n}\nfn go(s: net.UdpSocket, t: Twin) {\n",
-        native: "    _ := s.recv_from",
-        twin: "    _ := t.recv_from",
+        head: "struct Twin {\n    k: int\n    fn split(self, sep: str, maxsplit: int = -1) -> List[str] {\n        return [sep]\n    }\n}\nfn go(s: str, t: Twin) {\n",
+        native: "    _ := s.split",
+        twin: "    _ := t.split",
         tail: "}\n",
-        params: ("n", "2", "timeout_ms", "0"),
+        params: ("sep", "\",\"", "maxsplit", "2"),
     },
     // `int.from_le_bytes(b: bytes, signed: bool = false) -> int!`, a native static.
     Kind {

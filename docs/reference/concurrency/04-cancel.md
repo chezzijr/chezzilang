@@ -18,7 +18,7 @@ child := c.derive()              # a CHILD token — cancelled when c (or any an
 |--------|---------|-------|
 | `cancelled()` | `bool` | own `flag` (an ancestor cancel is *pushed* into it) OR own deadline passed OR the `parent` chain says so. Polls, never blocks. Cost grows faster than linear in depth (see below). |
 | `reason()` | `str?` | `"cancelled"` (manual or cascaded) \| `"timeout"` (own/inherited deadline) \| `None` (live). NEAREST cause wins (own first, else the ancestor's), and the FIRST cause **latches**: a cascaded cancel beats a later own deadline, while an already-elapsed own deadline stays `"timeout"` even under an explicit `cancel()`. |
-| `done()` | `Channel[bool]` | ready (recv → `true`) when done — for a `wait` arm. Same handle every call. |
+| `done()` | `Channel[()]` | ready (recv → `()`) when done — for a `wait` arm. Same handle every call. |
 | `cancel()` | `None` | manual cancel, anytime, any task; idempotent; sets the cancel bit, then wakes `done()` waiters and **cascades down** to every transitive descendant (work-list, not recursion). |
 | `derive()` | `Token` | a child token: cancelled when self (or an ancestor) is; tightest deadline; one-directional. **O(1)** — one send into self's registry. Also `cancel.derive(parent)`. |
 | `deadline_at()` | `float` | absolute monotonic secs, or `0.0` if none. |

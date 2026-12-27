@@ -605,9 +605,11 @@ fn one_line_if_statement_is_the_if_expression() {
         "fn f[T]() where T {\n    return\n}\n",
         "fn f[T]() where T {}\n",
         "fn f[T, U]() where T, U: Eq {}\n",
+        "fn f[T](x: T) where T: (int) {}\n",
     ] {
         expect(src, WHERE_BOUND, true);
     }
+    parse_ok("fn f[T, U](x: T, y: U) where T: (), U: Eq {}\n");
     expect(
         "fn f[T](x: T) where T: None {}\n",
         "reserved keyword 'None'",

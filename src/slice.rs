@@ -28,8 +28,34 @@ pub struct RangeParts {
     pub inclusive: bool,
 }
 
-/// Resolve a `Range` against a length-`len` sequence into the concrete list of indices to select, in
-/// order (TICKET-253). The ONE function every slice site calls: `List`, `str`, `bytes`, `bytearray`,
+/// The positions a `Range` selects, all below the length: a run of neighbours, which a slice copies as
+/// one block, or each position of another step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Picked {
+    Run(std::ops::Range<usize>),
+    Each(Vec<usize>),
+}
+
+impl Picked {
+    /// The selected elements, read one at a time.
+    pub fn collect<T>(self, get: impl Fn(usize) -> T) -> Vec<T> {
+        match self {
+            Picked::Run(r) => r.map(get).collect(),
+            Picked::Each(at) => at.into_iter().map(get).collect(),
+        }
+    }
+
+    /// The selected bytes of `b`.
+    pub fn bytes(self, b: &[u8]) -> Vec<u8> {
+        match self {
+            Picked::Run(r) => b[r].to_vec(),
+            Picked::Each(at) => at.into_iter().map(|i| b[i]).collect(),
+        }
+    }
+}
+
+/// Resolve a `Range` against a length-`len` sequence into the positions to select, in order
+/// (TICKET-253). The ONE function every slice site calls: `List`, `str`, `bytes`, `bytearray`,
 /// the native `ConcurrentList` read and a user type that wants the standard result.
 ///
 /// The rules, in order: (1) a missing start is 0 and a missing end is `len` (for a negative step:
@@ -38,7 +64,7 @@ pub struct RangeParts {
 /// clamp to the valid positions; (5) a start at or past the end gives an empty result. A zero step is
 /// the one error. For an exclusive range the result equals CPython's `slice.indices` + stepping loop.
 #[inline]
-pub fn range_indices(r: &RangeParts, len: usize) -> Result<Vec<usize>, &'static str> {
+pub fn resolve_range(r: &RangeParts, len: usize) -> Result<Picked, &'static str> {
     if r.step == 0 {
         return Err("slice step cannot be zero");
     }
@@ -66,6 +92,10 @@ pub fn range_indices(r: &RangeParts, len: usize) -> Result<Vec<usize>, &'static 
         })
         .unwrap_or(if up { n } else { -1 })
         .clamp(lo_c, hi_c);
+    if r.step == 1 {
+        let lo = lo as usize;
+        return Ok(Picked::Run(lo..(hi as usize).max(lo)));
+    }
     let mut out = Vec::new();
     let mut i = lo;
     while (up && i < hi) || (!up && i > hi) {
@@ -76,7 +106,7 @@ pub fn range_indices(r: &RangeParts, len: usize) -> Result<Vec<usize>, &'static 
             None => break,
         }
     }
-    Ok(out)
+    Ok(Picked::Each(out))
 }
 
 /// CPython's repr quote choice, shared by `str`, `bytes` and `bytearray`: `'` normally, `"` only
@@ -238,6 +268,10 @@ mod tests {
             step,
             inclusive,
         }
+    }
+
+    fn range_indices(r: &RangeParts, len: usize) -> Result<Vec<usize>, &'static str> {
+        resolve_range(r, len).map(|p| p.collect(|i| i))
     }
 
     fn idx(start: Option<i64>, end: Option<i64>, step: Option<i64>, len: usize) -> Vec<usize> {

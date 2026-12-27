@@ -1464,14 +1464,14 @@ fn container_where_bound_is_head_constructor_constraint() {
 }
 
 #[test]
-fn channel_trip_gated_to_bool() {
-    // `trip()` is `where T: bool` (its level-trigger latch only ever delivers `bool true`), so it is
-    // sound only on `Channel[bool]` — the hole where `Channel[int].trip(); .recv()` leaked a `bool`
+fn channel_trip_gated_to_unit() {
+    // `trip()` is `where T: ()` (its level-trigger latch only ever delivers `()`), so it is
+    // sound only on `Channel[()]` — the hole where `Channel[int].trip(); .recv()` leaked a `()`
     // through an `int`-typed value is now a compile error.
-    ok("fn main() {\n    c := Channel[bool]()\n    c.trip()\n    print(c.recv())\n}\n");
+    ok("fn main() {\n    c := Channel[()]()\n    c.trip()\n    print(c.recv())\n}\n");
     rejects(
         "fn main() {\n    c := Channel[int]()\n    c.trip()\n    print(c.recv())\n}\n",
-        "expected bool, found int",
+        "expected (), found int",
     );
 }
 

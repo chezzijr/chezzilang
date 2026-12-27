@@ -6,9 +6,9 @@ use super::stmt::BoxCore;
 use super::*;
 use crate::base::hooks::Hook;
 
-/// `File(open)` / `File(closed)`: a file handle's text, without its fd.
+/// `Fd(open)` / `Fd(closed)`: a file handle's text, without its number.
 fn io_handle_text(open: bool) -> String {
-    format!("File({})", if open { "open" } else { "closed" })
+    format!("Fd({})", if open { "open" } else { "closed" })
 }
 
 /// S2 — the opaque render of a `Child` handle: its pid, no pipe state (a lock-free read).
@@ -30,7 +30,7 @@ fn io_state<T>(inner: &std::sync::Mutex<Option<T>>) -> Option<bool> {
 /// door: a short spin, then `open`. That is the true state: a holder that stays longer waits on a
 /// syscall, and only an op on an open slot makes one. An op on a closed slot returns at once, and
 /// a close drops the backing (a flush that can block) after it released the lock
-/// (`fileio::close_slot`, M3.0a C7).
+/// (`native::fd::close_slot`, M3.0a C7).
 fn io_state_now<T>(inner: &std::sync::Mutex<Option<T>>) -> bool {
     for _ in 0..64 {
         if let Some(open) = io_state(inner) {
@@ -124,9 +124,8 @@ impl Vm {
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
                 | Obj::Socket(_)
-                | Obj::Udp(_)
                 | Obj::Listener(_)
-                | Obj::File(_)
+                | Obj::Fd(_)
                 | Obj::Child(_)) => o.handle_kind().map_or("handle", HandleKind::name),
                 Obj::Generator(_) => "generator",
                 // A cell is a transparent by-reference box (never a user-visible operand — reads
@@ -335,16 +334,8 @@ impl Vm {
                         "closed"
                     }
                 )),
-                Obj::Udp(core) => Ok(format!(
-                    "UdpSocket({})",
-                    if core.socket.lock().unwrap().is_some() {
-                        "open"
-                    } else {
-                        "closed"
-                    }
-                )),
                 // R2: render open/closed without exposing the fd (mirrors the socket handles).
-                Obj::File(core) => Ok(io_handle_text(io_state_now(&core.inner))),
+                Obj::Fd(core) => Ok(io_handle_text(io_state_now(&core.inner))),
                 // S2: an opaque live child handle.
                 Obj::Child(core) => Ok(child_text(core.pid)),
                 Obj::Generator(_) => Ok("<generator>".to_string()),
@@ -952,9 +943,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("a render opens a container"),
         }
@@ -1132,12 +1122,11 @@ impl Vm {
             Obj::Channel(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
             | Obj::Ptr(_) => out.push_str(&self.display_guarded(v, d)?),
             // A read or write can hold the handle's lock while it waits detached (a FIFO read):
             // the walk on levels waits for it through the wait door ([`Vm::io_state_door`]).
-            Obj::File(core) => match io_state(&core.inner) {
+            Obj::Fd(core) => match io_state(&core.inner) {
                 Some(o) => out.push_str(&io_handle_text(o)),
                 None => return Ok(Got::Busy),
             },
@@ -1277,11 +1266,11 @@ impl Vm {
         }
     }
 
-    /// A busy `File`'s text, once its lock is free: its fd's wait, so the holder's
+    /// A busy `Fd`'s text, once its lock is free: its fd's wait, so the holder's
     /// FIFO peer runs at one worker too.
     fn io_text_door(&mut self, v: Value, span: Span) -> Result<String, RuntimeError> {
         let h = v.as_gcref();
-        if let Obj::File(core) = self.heap.get(h) {
+        if let Obj::Fd(core) = self.heap.get(h) {
             let core = core.clone();
             let open = self.io_state_door(&core.inner, core.waits, span)?;
             return Ok(io_handle_text(open));
@@ -1533,7 +1522,7 @@ enum Got {
     Open(Open, GcRef, usize),
     /// a struct or enum with a `str` hook: the hook's result renders in its place
     Hook,
-    /// a `File` whose lock another task holds: wait for it
+    /// an `Fd` whose lock another task holds: wait for it
     Busy,
 }
 
@@ -1604,7 +1593,7 @@ mod io_state_tests {
             release: release_rx,
         }));
         std::thread::scope(|s| {
-            s.spawn(|| super::super::fileio::close_slot(&inner));
+            s.spawn(|| crate::native::fd::close_slot(&inner));
             entered_rx.recv().expect("the close drops the backing");
             let open = super::io_state_now(&inner);
             release_tx.send(()).expect("release the drop");

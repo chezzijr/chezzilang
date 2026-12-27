@@ -276,7 +276,7 @@ test fn a_parked_bounded_sender_completes_when_the_receiver_takes_then_closes() 
     assert out.try_recv() == None
 }
 
-fn pool_worker(done: Channel[bool], work: Channel[int], n: AtomicInt) {
+fn pool_worker(done: Channel[()], work: Channel[int], n: AtomicInt) {
     while true {
         wait {
             _ := done.recv() {
@@ -294,7 +294,7 @@ fn pool_worker(done: Channel[bool], work: Channel[int], n: AtomicInt) {
 # is left in the channel (Go: 0 of 200 runs bad). It used to strand values: a `send` returned while
 # its value still sat in the channel.
 test fn a_wait_receiver_never_strands_a_rendezvous_value() {
-    done := Channel[bool]()
+    done := Channel[()]()
     work := Channel[int](0)
     n := AtomicInt(0)
     parallel {

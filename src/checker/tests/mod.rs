@@ -577,12 +577,12 @@ fn grid_samples(k: super::proto::RecvKind) -> Vec<GridSample> {
             lit: "sock()",
             ..GRID_BARE
         }],
-        RecvKind::File => vec![GridSample {
-            prelude: "import std.io\n",
-            lit: "io.stdout()",
-            ..GRID_BARE
-        }],
         RecvKind::Handle => vec![
+            GridSample {
+                prelude: "import std._fd\n",
+                lit: "_fd.console(1)",
+                ..GRID_BARE
+            },
             GridSample {
                 prelude: "import Executor from std.concurrency.executor\n",
                 lit: "Executor.new(1)",

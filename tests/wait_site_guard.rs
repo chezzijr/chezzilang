@@ -213,43 +213,6 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "a test-only 300 ms hold of a fault window: it ends on its own, so a stop waits at most that",
     ),
     (
-        "fileio.rs",
-        "write_locked",
-        "",
-        "runs only in `with_file_locks`: in the door, or attached when `writes_are_buffered` says it makes no syscall",
-    ),
-    (
-        "fileio.rs",
-        "read_line_locked",
-        "",
-        "runs only in `with_file_locks`: in the door, or attached when `line_is_buffered` says it makes no syscall",
-    ),
-    (
-        "fileio.rs",
-        "read_bytes_locked",
-        "",
-        "runs only in `with_file_locks`: in the door, or attached when `bytes_are_buffered` says it makes no syscall",
-    ),
-    (
-        "file_fd.rs",
-        "poll",
-        "",
-        "a read or a write of a `FileFd`, which `fileio.rs` makes in the door: its `*_locked` rows and \
-         `write_to_core`",
-    ),
-    (
-        "file_fd.rs",
-        "flush",
-        "",
-        "`std::fs::File::flush` makes no syscall",
-    ),
-    (
-        "file_fd.rs",
-        "a_close_ends_a_write_that_waits_on_a_terminal",
-        "",
-        "a test with no Vm",
-    ),
-    (
         "socket.rs",
         "socket_read_bytes",
         "",

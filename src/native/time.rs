@@ -75,12 +75,19 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// The registered placeholder for `timer`, a [`Kind::InterceptTimer`] member the engine runs itself
-/// (`Vm::new_timer`); it never executes.
-fn intercepted(_h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    Err(HostError {
-        message: "std.time.timer is run by the engine and must not run as a native".into(),
-    })
+/// `_fire_at(ch, ms)`: `ch` is ready from now + `ms` on.
+fn fire_at(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    let ms = h.arg_int(1)?.max(0) as u64;
+    h.fire_channel_at(0, deadline_in(ms))?;
+    Ok(NativeRet::Nil)
+}
+
+/// The instant `ms` milliseconds from now. One that `Instant` cannot hold (centuries away) is a year
+/// away: no program can see the difference.
+pub fn deadline_in(ms: u64) -> std::time::Instant {
+    let now = std::time::Instant::now();
+    now.checked_add(std::time::Duration::from_millis(ms))
+        .unwrap_or_else(|| now + std::time::Duration::from_secs(86_400 * 365))
 }
 
 /// Callable members. `(name, fn, kind)`.
@@ -90,7 +97,7 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("monotonic", monotonic, Kind::Inline),
     ("sleep_ms", sleep_ms, Kind::TimedWait),
     ("format", format, Kind::Inline),
-    ("timer", intercepted, Kind::InterceptTimer),
+    ("_fire_at", fire_at, Kind::Inline),
 ];
 
 #[cfg(test)]

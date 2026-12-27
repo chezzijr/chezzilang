@@ -32,8 +32,9 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   nominal protocols (a type lists what it conforms to). Declare the member in the module's `.chz` (`native fn` / `native type` /
   `native struct`; no Rust-side module sig exists). A program then reaches it like any module member
   (`import X from M`, an alias, `M.X`); no name-keyed rule is needed. A runtime-backed type that is a
-  `BuiltinType` row names its module in `BuiltinType::owner`; a function that builds a heap value the
-  host seam cannot carry uses an intercepted `Kind` (`InterceptTimer`). Cover the
+  `BuiltinType` row names its module in `BuiltinType::owner`; a function that needs a heap value the
+  host seam cannot carry is a plain `fn` that builds it and hands it to a private `native fn`
+  (`time.timer` and `_fire_at`). Cover the
   member with a row in `tests/module_member_grid.rs`.
   A global builtin name is a one-way ratchet: moving it out later breaks every example + grammar.bnf.
 - **A new native fn's `MEMBERS` entry is `(name, fn, Kind)` — the third element is not paperwork.**
@@ -42,7 +43,8 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   touch during the call — so the M:N engine offloads it to the dirty pool instead of pinning a core
   worker), `TimedWait` (a deadline WE own — `std.time.sleep_ms` only), `HostWait` (a host wait we do
   not own — the `std.io` stdin readers run inline, and the engine demotes the worker for the call),
-  or `InterceptIo(IoOp)`/`InterceptNet(NetOp)` (the engine runs the op; the registered fn never executes). Getting it wrong is a live starvation bug, not
+  `Fd` (a syscall on the `Fd` it takes: a FIFO or a device waits as `HostWait`, a disk file does not),
+  or `InterceptNet(NetOp)` (the engine runs the op; the registered fn never executes). Getting it wrong is a live starvation bug, not
   a style nit; omitting it is a compile error, which is the point (`docs/design/roadmap.md` §3c).
 - After merging a worktree branch (a pipeline ticket or a `kit` worktree): delete the branch + prune its worktree
   (`git worktree remove --force <wt>; git worktree prune; git branch -D <branch>`). Stale worktree

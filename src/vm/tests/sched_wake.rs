@@ -1872,7 +1872,7 @@ fn vm_wait_timer_loses_to_send_in_native_callback_parallel() {
     let src = "import Shared from std.concurrency\n\
 import std.time
 
-fn pick(a: Channel[int], t: Channel[bool], x: int) -> int {
+fn pick(a: Channel[int], t: Channel[()], x: int) -> int {
     wait {
         v := a.recv() {
             n := v else: panic(\"a closed\")
@@ -1882,7 +1882,7 @@ fn pick(a: Channel[int], t: Channel[bool], x: int) -> int {
     }
 }
 
-fn use_map(a: Channel[int], t: Channel[bool], out: Shared[int]) {
+fn use_map(a: Channel[int], t: Channel[()], out: Shared[int]) {
     xs := [0]
     ys := xs.map(fn(x): pick(a, t, x))
     out.set(ys[0])
@@ -2525,7 +2525,7 @@ fn waiter() {
 }
 
 /// P2 (net breadth) — `std.net.resolve` is a plain off-heap [`Kind::Blocking`] member (getaddrinfo
-/// runs on the dirty pool), and the four handle allocators are `InterceptNet` (the engine builds the
+/// runs on the dirty pool), and the handle allocators are `InterceptNet` (the engine builds the
 /// handle). Pinned here beside the blocking-table tests because a mis-kinded blocking native silently
 /// pins an M:N worker for the syscall (the D5 starvation class).
 #[test]
@@ -2541,7 +2541,6 @@ fn p2_net_resolve_is_blocking_and_handles_are_intercepted() {
     assert_eq!(site("resolve"), Kind::Blocking);
     assert_eq!(site("connect"), Kind::InterceptNet(NetOp::Connect));
     assert_eq!(site("listen"), Kind::InterceptNet(NetOp::Listen));
-    assert_eq!(site("udp_bind"), Kind::InterceptNet(NetOp::UdpBind));
     assert_eq!(
         site("_connect_unix"),
         Kind::InterceptNet(NetOp::ConnectUnix)

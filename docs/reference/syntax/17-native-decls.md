@@ -59,7 +59,7 @@ native fn find(pat: str, s: str) -> Match?!   # a native MODULE MEMBER
   each variant (`Op::CallNativeStatic`), and the static read as a value (`f: fn(List[int]) ->
   List[int] = List.from_iter`) is a synthesized fn that makes the same call.
 - A plain `fn` method with a body is allowed and type-checked, so a native struct can mix native
-  methods with Chezzi methods (`std.io`'s `File.lines()`, a generator over `read_line()`). A std
+  methods with Chezzi methods (`std.net`'s `Socket.local_addr()`, which wraps `_local_addr_bytes()`). A std
   module's top level may mix bodyless `native fn`s and bodied `fn`s too (`std.math`'s `divmod` beside
   native `gcd`/`lcm`), and may `import` other modules.
 - A `test` method or a field `= default` in the body is a parse error. A `native enum` takes a bodied
