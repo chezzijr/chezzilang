@@ -103,30 +103,10 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 
 ### Flaky tests
 
-Each fails on a busy box with no change to the code it tests. Rerun one alone before
-you blame a branch.
-- `threads_one_serializes_cpu_bound_{callback,parallel}_tasks` (`tests/chezzi_threads_cli.rs`) trip their
-  "finished too fast" floor at times. `burn(750000)` at T=1 is bimodal across processes; with ASLR off
-  (`setarch -R`) it is not. `child_rusage::burn_scale` calibrates in one process and the test measures
-  in another.
-- `exhausted_closure_pool_faults_cleanly_instead_of_crashing` (`tests/ffi_stored_callback.rs`): the process
-  aborts with `failed to allocate an alternative stack: Cannot allocate memory` in a `chezzi-mn` thread, or
-  `memory allocation of 41 bytes failed`. The program caps its own address space and fills it, and a worker
-  thread that starts after that finds no memory. 10 of 120 runs failed (2026-12-26, 8 copies of the test
-  file at once, load 25-67), 0 of 100 when only this test runs. The same abort from the C-call watcher
-  thread was fixed in November ([2026-11.md](docs/history/progress/2026-11.md)). Not fixed: start the
-  workers before the cap, or let a failed thread start be a fault.
-- `long_text_is_not_quadratic` (`tests/chz/stdlib/string_helpers_test.chz`) has a 5 s wall-clock limit. It
-  took 6.2 s and 5.3 s in 2 of 3 full nextest runs beside other cargo builds (2026-12-26, debug build).
-  Alone the whole file takes 1.4 s.
-- `owner_fault_grid_every_op_owner_and_context` (`tests/owner_fault_grid.rs`), the `HostFd#9` cells: the test
-  feeds stdin 600 ms after it starts the program, so on a busy box the line can arrive before the child's
-  fault. 182 of 600 runs of these cells failed at medium load, 0 of 200 on a quieter box (2026-12-26, debug
-  build).
-- `a_hard_halt_in_a_cancelled_task_leaves_its_levels_body_defers_first` (`tests/halt_ladder_deadline.rs`), the
-  `--timeout=300` cell. 168 of 300 runs failed with 48 programs at once, 149 of 300 on the code before
-  `7d335749`, 0 of 360 with 14 at once (2026-12-26). Probably the program passes the 300 ms deadline before
-  the state it tests is set up, or ends just after it.
+Rerun a test that fails on a busy box alone before you blame a branch, then add it here with its rate.
+- `the_chz_suite_matches_at_the_default_worker_count` (`tests/jit_parity.rs`): one Chezzi test failed on the JIT side in
+  1 of 15 runs (2026-12-27, debug build, load 15-25), on the branch that added `vm/birth.rs`. The gate did not print
+  which one; it does now. Not known if the branch caused it: `main` was not sampled.
 
 ### Open questions for the owner
 

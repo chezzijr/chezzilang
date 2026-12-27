@@ -67,9 +67,19 @@ fn tail(out: &Output) -> String {
     let stderr = String::from_utf8_lossy(&out.stderr);
     let mut lines: Vec<&str> = stdout.lines().rev().take(30).collect();
     lines.reverse();
+    // A `chezzi test` report names a failed test anywhere in it, not only in its tail.
+    let failed: Vec<&str> = stdout
+        .lines()
+        .filter(|l| {
+            ["FAIL ", "ERROR ", "TIMED-OUT ", "OVER-MEMORY "]
+                .iter()
+                .any(|p| l.starts_with(p))
+        })
+        .collect();
     format!(
-        "exit: {:?}\n--- stdout (tail) ---\n{}\n--- stderr ---\n{}",
+        "exit: {:?}\n--- failed ---\n{}\n--- stdout (tail) ---\n{}\n--- stderr ---\n{}",
         out.status.code(),
+        failed.join("\n"),
         lines.join("\n"),
         stderr
     )

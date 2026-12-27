@@ -591,3 +591,39 @@ fn heap_stats_report_stw_pause() {
         );
     }
 }
+
+/// The `str` helpers that build a long text piece by piece copy each piece once. The GC stops count
+/// the bytes they allocate, and a busy box does not change that count: 19 stops here, 554-937 when any
+/// one helper builds its result with `out = out + piece` (measured 2026-12-26, JIT on and off).
+#[test]
+fn str_helpers_on_a_long_text_do_not_copy_quadratically() {
+    let dir = std::env::temp_dir().join(format!("chz-str-helpers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("main.chz");
+    std::fs::write(
+        &path,
+        "s := \"ab cd\\t\".repeat(20000)\n\
+         print(s.title().len(), s.swapcase().len(), s.split_whitespace().len(), s.expandtabs().len())\n",
+    )
+    .expect("write program");
+    let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+        .arg("run")
+        .arg(&path)
+        .env("CHEZZI_HEAP_STATS", "1")
+        .env_remove("CHEZZI_GC_STRESS")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run the str helpers");
+    let _ = std::fs::remove_dir_all(&dir);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "120000 120000 40000 160000\n",
+        "stderr:\n{err}"
+    );
+    let stw = stw_count(&err);
+    assert!(
+        stw.is_some_and(|n| n < 100),
+        "{stw:?} GC stops, expected under 100: a helper copies its result per piece\nstderr:\n{err}"
+    );
+}

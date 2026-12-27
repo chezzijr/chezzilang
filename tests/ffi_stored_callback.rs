@@ -352,6 +352,42 @@ print("errs={{errs}} hwm={{hw}}")
     }
 }
 
+/// A C call that caps the address space waits for a VM thread still being born, here the stdout writer
+/// that `print` starts. Without the wait the thread finds no memory for its signal stack and aborts
+/// the process (3 of 3 runs). `getpid` comes first: the wait is not only for a thread's first call.
+#[test]
+fn a_c_call_that_caps_memory_waits_for_a_thread_being_born() {
+    let t = TmpDir::new();
+    let entry = t.write(
+        "main.chz",
+        &format!(
+            r#"import std.ffi
+
+extern "libc.so.6" {{
+    fn getpid() -> int
+    fn setrlimit(res: int, lim: ffi.ptr) -> int
+}}
+
+rl := ffi.alloc(16)
+ffi.store_int64_at(rl, 0, 1048576)
+ffi.store_int64_at(rl, 8, 1048576)
+_ := getpid()
+print("warm")
+rc := setrlimit({rlimit_as}, rl)
+"#,
+            rlimit_as = libc::RLIMIT_AS,
+        ),
+    );
+    let out = chezzi(&entry);
+    assert!(
+        out.status.success(),
+        "{:?}; stderr: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "warm\n");
+}
+
 /// A program that creates many DISTINCT callback closures (each with its own identity, so each
 /// caches a trampoline) makes libffi's exec-closure pool exhaustible. That must surface as a clean,
 /// recoverable Chezzi error — `libffi::low::closure_alloc()` would instead `assume_init()` an
@@ -362,10 +398,11 @@ print("errs={{errs}} hwm={{hw}}")
 fn exhausted_closure_pool_faults_cleanly_instead_of_crashing() {
     // The program caps its OWN address space (via libc `setrlimit`) once the interpreter is up —
     // `ulimit -v` from outside can't, because startup transiently reserves ~1.2 GB for the front-end
-    // stack thread. 8 MB of headroom is ~20k leaked trampolines, i.e. under a second.
+    // stack thread. The cap is below what the process already uses, so every later mapping fails and
+    // the pool ends at the page the first `qsort` mapped (28 closures). A cap of `VmSize` plus some
+    // headroom was not stable: a new thread's malloc arena moves `VmSize` by 64 MB.
     let src = format!(
-        r#"{PROC_FIELD}
-import std.ffi
+        r#"import std.ffi
 
 extern "libc.so.6" {{
     fn qsort(base: ffi.ptr, n: int, size: int, cmp: fn(ffi.ptr, ffi.ptr) -> int)
@@ -384,22 +421,21 @@ fn cmp(a: ffi.ptr, b: ffi.ptr) -> int {{
     return 0
 }}
 
-# Warm up every lazily-spawned runtime thread (the M:N output pump starts on the first `print`)
-# BEFORE capping: a thread stack is an 8 MB reservation, which the cap must not have to cover.
+buf := ffi.alloc(16)
+ffi.store_int64_at(buf, 0, 9)
+ffi.store_int64_at(buf, 8, 4)
+# Map the pool's first page, and start the output thread, BEFORE capping.
+qsort(buf, 2, 8, cmp)
 print("warm")
-lim := (field("VmSize:") + 8192) * 1024
 rl := ffi.alloc(16)
-ffi.store_int64_at(rl, 0, lim)
-ffi.store_int64_at(rl, 8, lim)
+ffi.store_int64_at(rl, 0, 1048576)
+ffi.store_int64_at(rl, 8, 1048576)
 rc := setrlimit({rlimit_as}, rl)
 ffi.free(rl)
 if rc != 0 {{
     print("setrlimit failed")
 }}
 
-buf := ffi.alloc(16)
-ffi.store_int64_at(buf, 0, 9)
-ffi.store_int64_at(buf, 8, 4)
 for i in 0..2000000 {{
     c := fn(a: ffi.ptr, b: ffi.ptr) -> int {{
         return cmp(a, b) + (i - i)

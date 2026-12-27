@@ -953,9 +953,9 @@ impl Vm {
         };
         let ctx = self.root_registry.register(ctx);
         // One runner thread per other worker (Go: one M per P). Every thread is born before the
-        // seed: no fiber runs while this thread still spawns (main's code could cap the address
-        // space under a thread not yet born). A thread the OS refuses gives its wid back and is
-        // not retried: the run goes on with one worker fewer.
+        // seed: no fiber runs while this thread still spawns. A C call that caps the address space
+        // waits until each of them is up (`birth::wait_all`). A thread the OS refuses gives its
+        // wid back and is not retried: the run goes on with one worker fewer.
         for wid in 1..nworkers {
             let shell = self.spawn_shell(&sched, &cancel);
             if super::sched::spawn_worker_thread(shell, &sched, "chezzi-mn", wid, SENTINEL_SCOPE)

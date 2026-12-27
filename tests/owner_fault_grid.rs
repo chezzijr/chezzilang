@@ -7,7 +7,7 @@
 //! `DEADLINE_MS`, well past the child's 50 ms fault. CPython `asyncio.TaskGroup` cancels the body at
 //! once; Go's `panic` ends the process at 50 ms. A `defer` body is never cut (it is uncancellable).
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -18,7 +18,8 @@ mod spread;
 use spread::spread_cells;
 
 /// Runs `src` at `threads` workers; `None` = still running after `limit` (killed). With `stdin`,
-/// stdin is a pipe that receives one line, [`FED_LINE`], at `DEADLINE_MS` and is then held open.
+/// stdin is a pipe that receives one line, [`FED_LINE`], when the program prints [`FAULT_SEEN`] and is
+/// then held open until the program ends.
 fn run_with(
     name: &str,
     src: &str,
@@ -51,23 +52,29 @@ fn run_with(
     let mut child = cmd.spawn().expect("spawn chezzi");
     // A blocking stdin read has no checkpoint until it returns (generated `std.io` docs; Go's
     // `os.Stdin.Read` and CPython's `input()` are not cancelled either),
-    // so the Stdin row is satisfied at `DEADLINE_MS` and the cut is judged AT the return.
+    // so the Stdin row is satisfied after the child's fault and the cut is judged AT the return.
     let mut held_stdin = child.stdin.take();
-    let mut fed = false;
-    let feed_at = Duration::from_millis(DEADLINE_MS.parse().expect("DEADLINE_MS is an integer"));
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout piped"));
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        loop {
+            let line = out.len();
+            if stdout.read_line(&mut out).expect("read stdout") == 0 {
+                return out;
+            }
+            if out[line..].trim_end() == FAULT_SEEN
+                && let Some(w) = held_stdin.as_mut()
+            {
+                // The program may already be gone (a cut), so a broken pipe is not a failure.
+                let _ = w.write_all(format!("{FED_LINE}\n").as_bytes());
+                let _ = w.flush();
+            }
+        }
+    });
     let start = Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait().expect("wait") {
             break Some(s);
-        }
-        if !fed
-            && start.elapsed() >= feed_at
-            && let Some(w) = held_stdin.as_mut()
-        {
-            // The child may already be gone (a cut), so a broken pipe is not a failure.
-            let _ = w.write_all(format!("{FED_LINE}\n").as_bytes());
-            let _ = w.flush();
-            fed = true;
         }
         if start.elapsed() > limit {
             let _ = child.kill();
@@ -76,15 +83,8 @@ fn run_with(
         }
         std::thread::sleep(Duration::from_millis(10));
     };
-    drop(held_stdin);
-    let mut out = String::new();
+    let out = reader.join().expect("stdout reader thread");
     let mut err = String::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut out)
-        .unwrap();
     child
         .stderr
         .take()
@@ -98,8 +98,11 @@ fn run_with(
 /// The deadline of every self-ending op, in ms: it only has to outlast the child's 50 ms fault.
 const DEADLINE_MS: &str = "600";
 
-/// The one line the Stdin row's pipe receives at `DEADLINE_MS`. A cut owner never prints it.
+/// The one line the Stdin row's pipe receives after [`FAULT_SEEN`]. A cut owner never prints it.
 const FED_LINE: &str = "fedline";
+
+/// What a Stdin row's program prints when its child's fault has landed (see [`owner_text`]).
+const FAULT_SEEN: &str = "fault seen";
 
 /// One blocking op: `spec` is its `TABLE` name in `src/vm/block.rs` (or `"Cpu"`), `body` the text
 /// of `fn op`, `prelude` top-level setup, `self_ends` = the op returns on its own deadline.
@@ -312,14 +315,23 @@ fn indent(text: &str, n: usize) -> String {
     text.lines().map(|l| format!("{pad}{l}\n")).collect()
 }
 
-/// The owner text: spawn the faulting child, run the op in its context, then print `after`.
-fn owner_text(ctx: &str) -> String {
-    format!("{CHILD}\n{ctx}\nprint(\"after\")")
+/// The owner text: spawn the faulting child (and, for a Stdin row, a witness first), run the
+/// op in its context, then print `after`.
+fn owner_text(ctx: &str, stdin: bool) -> String {
+    // A sibling the fault cancels: its line shows that the fault has landed.
+    let witness = if stdin {
+        format!(
+            "spawn {{\n    defer {{\n        print(\"{FAULT_SEEN}\")\n    }}\n    time.sleep_ms(5000)\n}}\n"
+        )
+    } else {
+        String::new()
+    };
+    format!("{witness}{CHILD}\n{ctx}\nprint(\"after\")")
 }
 
 /// The top-level program text for an owner kind.
-fn owner_src(kind: &str, ctx: &str) -> String {
-    let body = owner_text(ctx);
+fn owner_src(kind: &str, ctx: &str, stdin: bool) -> String {
+    let body = owner_text(ctx, stdin);
     match kind {
         "main_body" => format!("parallel {{\n{}\n}}", indent(&body, 4)),
         "fn_in_main" => format!(
@@ -379,7 +391,7 @@ fn cells() -> Vec<Cell> {
                 let src = PROGRAM
                     .replace("{PRELUDE}", row.prelude)
                     .replace("{OP}", &row.body.replace("DL", DEADLINE_MS))
-                    .replace("{OWNER}", &owner_src(kind, ctx));
+                    .replace("{OWNER}", &owner_src(kind, ctx, row.stdin));
                 v.push(Cell {
                     name: format!("{}#{i}/{kind}/{cname}", row.spec),
                     src,

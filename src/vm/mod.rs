@@ -34,6 +34,7 @@ mod root_registry;
 mod rvec;
 use root_registry::{CallbackRoots, CtxBox, PinnedCallbacks, RootRegistry};
 use rvec::{AllocFailed, RCell, RVec};
+mod birth;
 pub mod sched_seed;
 mod sysmon;
 mod timer;

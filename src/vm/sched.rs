@@ -61,10 +61,12 @@ pub(super) fn spawn_runner_thread(
     let child_slot = width::new_slot();
     sched.idle_register_child(&child_slot);
     let adopted = Arc::clone(&child_slot);
+    let birth = super::birth::Birth::begin();
     let r = std::thread::Builder::new()
         .stack_size(VM_STACK_BYTES)
         .name(name.into())
         .spawn(move || {
+            drop(birth);
             width::adopt(adopted);
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
         });

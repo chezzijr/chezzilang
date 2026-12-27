@@ -104,10 +104,14 @@ impl BlockingPool {
     fn spawn_thread(&self) {
         let shared = Arc::clone(&self.shared);
         let reap_after = self.reap_after;
+        let birth = super::birth::Birth::begin();
         std::thread::Builder::new()
             .stack_size(super::VM_STACK_BYTES)
             .name("chezzi-blocking".into())
-            .spawn(move || worker_loop(&shared, reap_after))
+            .spawn(move || {
+                drop(birth);
+                worker_loop(&shared, reap_after)
+            })
             .expect("failed to spawn chezzi blocking-pool thread");
     }
 

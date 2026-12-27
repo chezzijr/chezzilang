@@ -209,10 +209,8 @@ fn chezzi_test_cli_honors_chezzi_threads_via_the_worker_count() {
 /// `--threads=1` runner cannot exceed 1.00 cores, so a healthy binary can never trip this, while a
 /// second CPU runner (the pre-fix defect) pushes `cpu` well past `wall`. Measured under load average
 /// 28.9 on a 12-core box, four runs each: fixed 0.776-0.946 cores, pre-fix-reverted 1.267-1.771 cores.
-/// The burn size (75k iterations) is what every measured band and the negative control below were
-/// taken at, on the debug binary with chezzi-vm at opt-level 0. [`child_rusage::scale_burns`] scales
-/// the burns of each test here with a "finished too fast" floor to that cost on the binary under test,
-/// and [`child_rusage::run_burns`] runs them.
+/// The bands were measured at 1.34-1.48 s of CPU time; [`child_rusage::run_burns`] grows the burns of
+/// each test here until a run uses more than 1 s.
 #[cfg(unix)]
 #[test]
 fn threads_one_serializes_cpu_bound_parallel_tasks() {
@@ -229,28 +227,11 @@ fn threads_one_serializes_cpu_bound_parallel_tasks() {
 
     let path_b = dir.join("burn_eight.chz");
     let spawns = "        spawn: burn(75000)\n".repeat(8);
-    std::fs::write(
-        &path_b,
-        child_rusage::scale_burns(&format!(
-            "{burn}fn main() {{\n    parallel {{\n{spawns}    }}\n}}\nmain()\n"
-        )),
-    )
-    .expect("write program B");
+    let program = format!("{burn}fn main() {{\n    parallel {{\n{spawns}    }}\n}}\nmain()\n");
+    let mut scale = 1;
 
     for run in 0..SERIALIZATION_RUNS {
-        let (wall, user, sys, status, stdout) = child_rusage::run_burns(&path_b, "1");
-        assert!(
-            status.success(),
-            "chezzi run {path_b:?} failed (run {run}): {stdout}"
-        );
-        let cpu = user + sys;
-        // Negative control: cpu must be non-trivial, or a near-zero/near-zero ratio could pass by
-        // accident. Measured 1.34-1.48 s.
-        assert!(
-            cpu > std::time::Duration::from_millis(500),
-            "program B finished too fast (cpu={cpu:?}, run {run}) to be a meaningful measurement — \
-             recalibrate the burn size"
-        );
+        let (cpu, wall) = child_rusage::run_burns(&program, &path_b, "1", &mut scale);
         assert!(
             cpu <= wall.mul_f64(MAX_CORES_AT_ONE_WORKER),
             "--threads=1 must run at most one CPU runner (run {run}): cpu={cpu:?} wall={wall:?} \
@@ -285,33 +266,18 @@ fn threads_one_serializes_a_cpu_bound_top_level_body_alongside_a_spawn() {
                  return x\n}\n\n";
 
     let path_b = dir.join("body_and_spawn.chz");
-    std::fs::write(
-        &path_b,
-        child_rusage::scale_burns(&format!(
-            "{burn}fn main() {{\n    \
+    let program = format!(
+        "{burn}fn main() {{\n    \
              parallel {{\n        \
              spawn: burn(750000)\n        \
              y := burn(750000)\n        \
              print(y)\n    }}\n}}\n\
              main()\n"
-        )),
-    )
-    .expect("write program");
+    );
+    let mut scale = 1;
 
     for run in 0..SERIALIZATION_RUNS {
-        let (wall, user, sys, status, stdout) = child_rusage::run_burns(&path_b, "1");
-        assert!(
-            status.success(),
-            "chezzi run {path_b:?} failed (run {run}): {stdout}"
-        );
-        let cpu = user + sys;
-        // Negative control: cpu must be non-trivial, or a near-zero/near-zero ratio could pass by
-        // accident. Measured 2.09-2.16 s.
-        assert!(
-            cpu > std::time::Duration::from_millis(500),
-            "program finished too fast (cpu={cpu:?}, run {run}) to be a meaningful measurement — \
-             recalibrate the burn size"
-        );
+        let (cpu, wall) = child_rusage::run_burns(&program, &path_b, "1", &mut scale);
         assert!(
             cpu <= wall.mul_f64(MAX_CORES_AT_ONE_WORKER),
             "--threads=1 must run at most one CPU runner when a top-level parallel BODY burns CPU \
@@ -334,10 +300,7 @@ fn threads_one_serializes_a_top_level_body_that_burns_after_a_blocking_recv() {
     std::fs::create_dir_all(&dir).expect("temp dir");
 
     let path_b = dir.join("blocked_then_burn.chz");
-    std::fs::write(
-        &path_b,
-        child_rusage::scale_burns(
-            "fn burn(n: int) -> int {\n    \
+    let program = "fn burn(n: int) -> int {\n    \
          x := 0\n    \
          i := 0\n    \
          while i < n {\n        \
@@ -354,23 +317,11 @@ fn threads_one_serializes_a_top_level_body_that_burns_after_a_blocking_recv() {
          spawn: burn(750000)\n        \
          v := go.recv() else: panic(\"go closed\")\n        \
          print(burn(750000) + v)\n    }\n}\n\
-         main()\n",
-        ),
-    )
-    .expect("write program");
+         main()\n";
+    let mut scale = 1;
 
     for run in 0..SERIALIZATION_RUNS {
-        let (wall, user, sys, status, stdout) = child_rusage::run_burns(&path_b, "1");
-        assert!(
-            status.success(),
-            "chezzi run {path_b:?} failed (run {run}): {stdout}"
-        );
-        let cpu = user + sys;
-        assert!(
-            cpu > std::time::Duration::from_millis(500),
-            "program finished too fast (cpu={cpu:?}, run {run}) to be a meaningful measurement — \
-             recalibrate the burn size"
-        );
+        let (cpu, wall) = child_rusage::run_burns(program, &path_b, "1", &mut scale);
         assert!(
             cpu <= wall.mul_f64(MAX_CORES_AT_ONE_WORKER),
             "--threads=1 must run at most one CPU runner when a top-level parallel BODY blocks on \
@@ -401,32 +352,19 @@ fn a_cpu_bound_top_level_body_alongside_a_spawn_stays_two_wide_at_two_workers_an
                  return x\n}\n\n";
 
     let path_b = dir.join("body_and_spawn.chz");
-    std::fs::write(
-        &path_b,
-        child_rusage::scale_burns(&format!(
-            "{burn}fn main() {{\n    \
+    let program = format!(
+        "{burn}fn main() {{\n    \
              parallel {{\n        \
              spawn: burn(750000)\n        \
              y := burn(750000)\n        \
              print(y)\n    }}\n}}\n\
              main()\n"
-        )),
-    )
-    .expect("write program");
+    );
+    let mut scale = 1;
 
     for threads in ["2", "0"] {
         for run in 0..SERIALIZATION_RUNS {
-            let (wall, user, sys, status, stdout) = child_rusage::run_burns(&path_b, threads);
-            assert!(
-                status.success(),
-                "chezzi run {path_b:?} failed at CHEZZI_THREADS={threads} (run {run}): {stdout}"
-            );
-            let cpu = user + sys;
-            assert!(
-                cpu > std::time::Duration::from_millis(500),
-                "program finished too fast (cpu={cpu:?}, threads={threads}, run {run}) to be a \
-                 meaningful measurement — recalibrate the burn size"
-            );
+            let (cpu, wall) = child_rusage::run_burns(&program, &path_b, threads, &mut scale);
             assert!(
                 cpu <= wall.mul_f64(MAX_CORES_FOR_TWO_RUNNERS),
                 "at CHEZZI_THREADS={threads} the top-level body and its spawned sibling must stay \
@@ -833,28 +771,11 @@ fn threads_one_serializes_cpu_bound_callback_tasks() {
         "        spawn {\n            ys := [0].map(fn(k): burn(75000) + k)\n        }\n".repeat(2),
         "        spawn: burn(75000)\n".repeat(4)
     );
-    std::fs::write(
-        &path_b,
-        child_rusage::scale_burns(&format!(
-            "{burn}fn main() {{\n    parallel {{\n{spawns}    }}\n}}\nmain()\n"
-        )),
-    )
-    .expect("write callback program");
+    let program = format!("{burn}fn main() {{\n    parallel {{\n{spawns}    }}\n}}\nmain()\n");
+    let mut scale = 1;
 
     for run in 0..SERIALIZATION_RUNS {
-        let (wall, user, sys, status, stdout) = child_rusage::run_burns(&path_b, "1");
-        assert!(
-            status.success(),
-            "chezzi run {path_b:?} failed (run {run}): {stdout}"
-        );
-        let cpu = user + sys;
-        // Negative control: cpu must be non-trivial, or a near-zero/near-zero ratio could pass by
-        // accident.
-        assert!(
-            cpu > std::time::Duration::from_millis(500),
-            "callback program finished too fast (cpu={cpu:?}, run {run}) to be a meaningful \
-             measurement — recalibrate the burn size"
-        );
+        let (cpu, wall) = child_rusage::run_burns(&program, &path_b, "1", &mut scale);
         assert!(
             cpu <= wall.mul_f64(MAX_CORES_AT_ONE_WORKER),
             "--threads=1 must run at most one CPU runner (run {run}): cpu={cpu:?} wall={wall:?} \
@@ -902,32 +823,17 @@ fn threads_one_serializes_nested_eager_parallel_tasks() {
     // overlap.
     let path_b = dir.join("nested_burn_eight.chz");
     let spawns = "        spawn: burn(75000)\n".repeat(16);
-    std::fs::write(
-        &path_b,
-        child_rusage::scale_burns(&format!(
-            "{burn}fn work() {{\n    parallel {{\n{spawns}\n    }}\n}}\n\
+    let program = format!(
+        "{burn}fn work() {{\n    parallel {{\n{spawns}\n    }}\n}}\n\
              fn main() {{\n    \
              parallel {{\n        \
              work()\n    }}\n}}\n\
              main()\n"
-        )),
-    )
-    .expect("write program B");
+    );
+    let mut scale = 1;
 
     for run in 0..SERIALIZATION_RUNS {
-        let (wall, user, sys, status, stdout) = child_rusage::run_burns(&path_b, "1");
-        assert!(
-            status.success(),
-            "chezzi run {path_b:?} failed (run {run}): {stdout}"
-        );
-        let cpu = user + sys;
-        // Negative control. Measured 1.30-1.44 s at burn(75000)x16 on this box (re-measured
-        // 2026-09-05; the plan's "2.81-2.94 s" figure was taken at the pre-review burn(150000)).
-        assert!(
-            cpu > std::time::Duration::from_millis(900),
-            "program B finished too fast (cpu={cpu:?}, run {run}) to be a meaningful measurement — \
-             recalibrate the burn size"
-        );
+        let (cpu, wall) = child_rusage::run_burns(&program, &path_b, "1", &mut scale);
         assert!(
             cpu <= wall.mul_f64(MAX_CORES_AT_ONE_WORKER),
             "--threads=1 must serialize a NESTED eager parallel: too (run {run}): cpu={cpu:?} \
@@ -977,20 +883,10 @@ fn threads_one_serializes_a_cpu_bound_nursery_inside_an_executor_job() {
             print(\"done\")\n}\n\
         main()\n";
     let path = dir.join("burn.chz");
-    std::fs::write(&path, child_rusage::scale_burns(program)).expect("write program");
+    let mut scale = 1;
 
     for run in 0..SERIALIZATION_RUNS {
-        let (wall, user, sys, status, stdout) = child_rusage::run_burns(&path, "1");
-        assert!(
-            status.success(),
-            "chezzi run {path:?} failed (run {run}): {stdout}"
-        );
-        let cpu = user + sys;
-        assert!(
-            cpu > std::time::Duration::from_millis(900),
-            "program finished too fast (cpu={cpu:?}, run {run}) to be a meaningful measurement — \
-             recalibrate the burn size"
-        );
+        let (cpu, wall) = child_rusage::run_burns(program, &path, "1", &mut scale);
         assert!(
             cpu <= wall.mul_f64(MAX_CORES_AT_ONE_WORKER),
             "--threads=1 must serialize a CPU-bound nursery inside an ex.submit job too (run {run}): \
@@ -1068,30 +964,17 @@ fn threads_eight_scales_nested_eager_parallel_tasks_in_body() {
 
     let path = dir.join("nested_burn_scale.chz");
     let spawns = "        spawn: burn(75000)\n".repeat(16);
-    std::fs::write(
-        &path,
-        child_rusage::scale_burns(&format!(
-            "{burn}fn work() {{\n    parallel {{\n{spawns}\n    }}\n}}\n\
+    let program = format!(
+        "{burn}fn work() {{\n    parallel {{\n{spawns}\n    }}\n}}\n\
              fn main() {{\n    \
              parallel {{\n        \
              work()\n    }}\n}}\n\
              main()\n"
-        )),
-    )
-    .expect("write program");
+    );
+    let mut scale = 1;
 
     for run in 0..SERIALIZATION_RUNS {
-        let (wall, user, sys, status, stdout) = child_rusage::run_burns(&path, "8");
-        assert!(
-            status.success(),
-            "chezzi run {path:?} failed (run {run}): {stdout}"
-        );
-        let cpu = user + sys;
-        assert!(
-            cpu > std::time::Duration::from_millis(900),
-            "program finished too fast (cpu={cpu:?}, run {run}) to be a meaningful measurement — \
-             recalibrate the burn size"
-        );
+        let (cpu, wall) = child_rusage::run_burns(&program, &path, "8", &mut scale);
         // A multiplication, never a quotient of the CPU sample and the wall sample: dividing two
         // differently-sourced duration samples amplifies scheduler noise without bound, which
         // `no_rust_test_divides_two_wall_clock_samples` bans repo-wide (TICKET-049). This is the

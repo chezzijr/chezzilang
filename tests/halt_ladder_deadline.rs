@@ -352,10 +352,11 @@ test fn b_after() {
 /// `--timeout`: the offloaded sleep ends with the halt while `victim` is cancelled, so the
 /// worker loop's hard-halt arm unwinds through `Vm::unwind_halt` (`UnwindThen::Bypass { report:
 /// true }`, its `defer`s drained on frames) and leaves both levels there. The run-wide halt also ends the
-/// kids, so their letters are stripped (measured: `C` in 1 of 7 T=2 runs).
+/// kids, so their letters are stripped (measured: `C` in 1 of 7 T=2 runs). The test fn then sleeps
+/// in a loop, so the deadline, already past, ends it: a test that returned here took 300 or 301 ms,
+/// which the runner reports as `PASS` or `TIMED-OUT` by the millisecond.
 const TIMEOUT_HALT: &str = "                time.sleep_ms(60000)";
-const TIMEOUT_CHECK: &str =
-    "    assert log.get().replace(\"C\", \"\").replace(\"c\", \"\") == \"B1B2b\", log.get()";
+const TIMEOUT_CHECK: &str = "    assert log.get().replace(\"C\", \"\").replace(\"c\", \"\") == \"B1B2b\", log.get()\n    print(\"checked\")\n    while true {\n        time.sleep_ms(1)\n    }";
 /// `--max-heap`: the abort ends the test from a cancelled task too (plan 2026-12-26, owner
 /// decision), and the level leave goes on: `B2`, the inner abort (`C`), `b`, the outer abort (`c`).
 /// The cut test fn's own `defer` prints the log.
@@ -368,10 +369,10 @@ fn a_hard_halt_in_a_cancelled_task_leaves_its_levels_body_defers_first() {
         for (name, flag, halt, check, want) in [
             (
                 "t299_cancel_timeout",
-                "--timeout=300",
+                "--timeout=1000",
                 TIMEOUT_HALT,
                 TIMEOUT_CHECK,
-                ["PASS a_halt_in_a_cancelled_task", ""],
+                ["TIMED-OUT a_halt_in_a_cancelled_task", "checked\n"],
             ),
             (
                 "t299_cancel_heap",

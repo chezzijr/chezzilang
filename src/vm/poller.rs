@@ -296,9 +296,13 @@ impl NetPoller {
         let t = Arc::clone(&inner);
         // The poll thread only locks the registry + calls `complete_offload` (which re-enqueues a
         // fiber on its scheduler); it never runs VM bytecode, so the default stack is ample.
+        let birth = super::birth::Birth::begin();
         std::thread::Builder::new()
             .name("chezzi-netpoller".into())
-            .spawn(move || poll_loop(&t))
+            .spawn(move || {
+                drop(birth);
+                poll_loop(&t)
+            })
             .expect("failed to spawn the chezzi netpoller thread");
         NetPoller { inner }
     }
