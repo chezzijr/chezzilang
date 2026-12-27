@@ -20,7 +20,7 @@ change. What each part does is in its own document:
 
 | part | state | read |
 |---|---|---|
-| language | complete through M24: `{ }` blocks, `T?` / `T!E`, nominal protocols with default methods, a protocol that a built-in lists is a method of it (`xs.index(0)`), loops and list callbacks that read a collection live (2026-12-26), generics with local inference, `match`, closures, generators, macros and derives, packages | [`docs/reference/`](docs/reference/) |
+| language | complete through M24: `{ }` blocks, `T?` / `T!E`, nominal protocols with default methods, a protocol that a built-in lists is a method of it (`xs.index(0)`), an override of a default runs through the protocol too, loops and list callbacks that read a collection live (2026-12-26), generics with local inference, `match`, closures, generators, macros and derives, packages | [`docs/reference/`](docs/reference/) |
 | std | files, processes, signals, TCP/UDP/Unix sockets, HTTP client and server, JSON and `Schema`, crypto, compression, time zones, logging; every byte stream is an `io.Reader` or an `io.Writer` (2026-12-26) | `chezzi docs std`, `chezzi docs std.<module>` |
 | concurrency | Go's model: one shared heap, an M:N scheduler, every wait parks its task, a deadlock ends the run, a cancel is a wake; `spawn` outside `parallel` is a daemon; `Executor` is plain Chezzi | [`docs/reference/concurrency/`](docs/reference/concurrency/) |
 | engine | one bytecode VM, the engine of record. The JIT (Cranelift) is on by default since 2026-12-08; ABI revision 5 | [`docs/design/jit-abi.md`](docs/design/jit-abi.md) |

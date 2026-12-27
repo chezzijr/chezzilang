@@ -207,7 +207,7 @@ sequences.
 
 **`Iterable[T]` protocol + `.iter()`.** `Iterable[T]` promises `.iter() -> Iterator[T]` (a fresh
 composable cursor); `Iterator[T]` also promises `.next()`, so every `Iterator` IS `Iterable` (its
-`iter()` returns self).
+default `iter()` returns self).
 - Every built-in collection (`list`/`set`/`map`→keys/`str`→char/`bytes`/`bytearray`→int) has
   `.iter()`, which returns a cursor: the collection plus a place in it, read one item per step and typed as
   `Iterator[T]`, with `.next() -> T?` (a present value, then `None` on every later call). A plain

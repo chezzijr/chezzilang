@@ -396,10 +396,10 @@ it := {1: "a", 2: "b"}.iter()   # map iterates (key, value) pairs; str → 1-cha
 print(it.next())           # 1
 ```
 
-`Iterable` only promises `iter()`; `Iterator` also has `next`. Every `Iterator` is `Iterable`:
-`iter()` on a cursor or generator returns itself, and `s.iter()` in an `[S: Iterable[T]]` body returns
-the value itself when its type has `next` and no `iter`. A user struct with only
-`iter(self) -> Iterator[E]` is for-iterable too (one `.iter()` call drives it).
+`Iterable` only promises `iter()`; `Iterator` also has `next`. Every `Iterator` is `Iterable`: its
+`iter()` returns the value itself (Python's `__iter__`), for a cursor, a generator and a type that lists
+`Iterator[T]`. Such a type fits an `Iterator[T]` slot: `src: Iterator[int] = Counter(0, 5)`. A user
+struct with only `iter(self) -> Iterator[E]` is for-iterable too (one `.iter()` call drives it).
 
 ```chezzi
 import Iterable from std.iter

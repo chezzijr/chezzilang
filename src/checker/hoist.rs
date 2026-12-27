@@ -4,6 +4,7 @@
 
 use super::sig::TypePos;
 use super::*;
+use std::collections::BTreeMap;
 
 impl Checker {
     /// First sub-pass: learn every struct/enum *name* so `resolve_type` can recognize them even
@@ -1047,6 +1048,9 @@ impl Checker {
             | StmtKind::Assert { .. }
             | StmtKind::Expr(_) => return,
         };
+        let saved = self.enter_type_params(type_params);
+        self.record_default_overrides(&self.bare_key(name), &ty);
+        self.exit_type_params(saved);
         if protocols.is_empty() {
             return;
         }
@@ -1272,6 +1276,55 @@ impl Checker {
         self.exit_type_params(saved);
     }
 
+    /// Which own methods of the declared type `ty` override a default of a protocol it lists, or of
+    /// the free `Eq`: the one owner of what a default call through the protocol runs. A type has one
+    /// answer per default, so an override has the default's signature for EVERY listing of the
+    /// protocol (`P[int], P[str]`) and for every instantiation: a `where` bound that the type's own
+    /// parameters do not already meet makes it an ordinary method (Rust E0276).
+    fn record_default_overrides(&mut self, key: &str, ty: &Ty) {
+        let (listed, methods) = if matches!(ty, Ty::Enum(..)) {
+            (self.enum_listed.get(key), self.enum_methods.get(key))
+        } else {
+            let info = self.structs.get(key);
+            (info.map(|i| &i.listed), info.map(|i| &i.methods))
+        };
+        let Some(methods) = methods else {
+            return;
+        };
+        let free = TyBound {
+            name: "Eq".to_string(),
+            args: Vec::new(),
+        };
+        let mut found: BTreeMap<(String, String), bool> = BTreeMap::new();
+        for b in listed.into_iter().flatten().chain([&free]) {
+            let Some(pinfo) = self.protocol_shape(&b.name) else {
+                continue;
+            };
+            for d in pinfo.defaults.iter() {
+                if methods.contains_key(&d.name) {
+                    let hit = (self.protocol_key(&b.name), d.name.clone());
+                    // A value whose `iter` hook fails its `where` is no `Iterator` at all
+                    // ([`Self::user_nominal_satisfies`]), so for every `Iterator` the bound holds.
+                    let bound_holds = pinfo.is_std && b.name == "Iterator";
+                    *found.entry(hit).or_insert(true) &= match self
+                        .requirement_matches(ty, &b.name, &b.args, pinfo, &d.name, methods)
+                    {
+                        Ok(()) => true,
+                        Err(super::proto::ReqMiss::Bound { .. }) => bound_holds,
+                        Err(super::proto::ReqMiss::Shape(_)) => false,
+                    };
+                }
+            }
+        }
+        let found: Vec<(String, String)> = found
+            .into_iter()
+            .filter_map(|(hit, overrides)| overrides.then_some(hit))
+            .collect();
+        if !found.is_empty() {
+            self.default_overrides.insert(key.to_string(), found);
+        }
+    }
+
     /// Every member a field-wise derive must check: each struct field, or each enum payload
     /// element, as (`label`, resolved type, source span). A bad member errors at its own line.
     fn derive_members(&self, s: &Stmt) -> Vec<(String, Ty, Span)> {
@@ -1335,8 +1388,8 @@ impl Checker {
     /// The member rule (Rust: a trait's provided method): a struct or enum that LISTS a protocol
     /// may declare a method named after one of that protocol's defaults. An own method of ANY
     /// signature — even one that differs from the default — is the type's method for the `d.m()`
-    /// spelling; the default stays reachable through UFCS (`Protocol.m(d)`) or a protocol-typed
-    /// value. A FIELD of the name is not a method at all: a data field does not occupy the
+    /// spelling; [`Self::record_default_overrides`] decides whether it also answers a call through
+    /// the protocol. A FIELD of the name is not a method at all: a data field does not occupy the
     /// method-table slot, so `d.m` is the field and `d.m()` still reaches the default. Two listed
     /// protocols that default one name, with the type writing no method of it, is an ambiguity
     /// error here: there is no declaration to pick one.

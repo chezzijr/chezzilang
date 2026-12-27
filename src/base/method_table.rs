@@ -511,8 +511,10 @@ impl MethodTable {
                     proto: *proto as u32,
                     home: home as u32,
                 };
+                let own_name = super::provider_name::protocol_default_provider(p, m);
                 for &r in &rows {
                     set(r, m, e);
+                    set(r, &own_name, e);
                 }
             }
         }
@@ -548,6 +550,19 @@ impl MethodTable {
         let module = row_of(MethodRow::Module);
         for id in 0..width {
             entries[module * width + id] = MethodEntry::Intrinsic(Intrinsic::ModuleMember);
+        }
+        // A builtin's own method of a default's name overrides it: std writes both.
+        for (p, m, _) in &program.protocol_defaults {
+            let own_name = super::provider_name::protocol_default_provider(p, m);
+            let (Some(default), Some(own)) = (names.get(&own_name), names.get(m)) else {
+                continue;
+            };
+            for row in 0..fixed {
+                let at = row * width;
+                if !matches!(entries[at + default.0 as usize], MethodEntry::Miss) {
+                    entries[at + default.0 as usize] = entries[at + own.0 as usize];
+                }
+            }
         }
         // Each struct: its methods (own or inherited) first, then its fields. A field read as a
         // value is not in this table; a CALL of its name reads the field and invokes it when it

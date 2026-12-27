@@ -18,16 +18,19 @@ import std.cmp
 import std.rand
 
 # `Iterator[Elem]` -- `next` yields the element, or `None` when the cursor is spent. The value type
-# `Iterator[T]` (a generator's type) and a bound `[T: Iterator[int]]` both need
+# `Iterator[T]` (a generator's type; it also takes any type that lists `Iterator[T]`) and a bound `[T: Iterator[int]]` both need
 # `import Iterator from std.iter`; a `for` loop over a generator needs no import.
 protocol Iterator[Elem] {
     # Yield the next element, or None when exhausted.
     fn next(self) -> Option[Elem]
+
+    # Return the iterator itself, so an iterator works wherever an iterable does.
+    fn iter(self) -> Iterator[Elem] { return self }
 }
 
 # `Iterable[Elem]` — a value that can produce a fresh cursor via `iter()`.
-# Built-in collections satisfy it, and `Iterator[T]` is itself iterable. A user
-# struct satisfies it by listing `Iterable[Elem]` and implementing `iter`.
+# Built-in collections satisfy it, and every `Iterator[T]` is itself iterable. A user
+# struct satisfies it by listing `Iterable[Elem]` and implementing `iter`, or by listing `Iterator[Elem]`.
 # Import `Iterable` from `std.iter` to use it as a bound.
 protocol Iterable[Elem] {
     # Return a fresh iterator over the elements.

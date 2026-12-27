@@ -329,10 +329,10 @@ impl Vm {
         let Some(res) = out else {
             return self.drain_next(then, base, kind, true, span);
         };
-        // An `iter` hook's result is the cursor the drain reads from here (`iter` wins over
-        // `next`, as in `drain_iterable`); the checker makes it an `Iterator[T]`, which has no
-        // `iter` hook. Every other step's result is a `next()` result.
-        if kind == DrainSource::Hooked && self.hook_of(src, Hook::Iter) {
+        // An `iter` hook's result is the iterator the drain steps from here (`iter` wins over
+        // `next`, as in `drain_iterable`). It can be the source itself, so the empty source slot
+        // tells that result from a `next()` result, never the value's hooks.
+        if src.is_nil() {
             self.stack[base] = res;
             let kind = self.drain_source(res);
             return self.drain_next(then, base, kind, false, span);
@@ -382,6 +382,8 @@ impl Vm {
         let src = self.stack[base];
         let ret = RetAction::Drain(then);
         if convert && kind == DrainSource::Hooked && self.hook_of(src, Hook::Iter) {
+            // Before the push: a generator `iter` applies `ret` at once.
+            self.stack[base] = Value::nil();
             let pushed = self.push_hook_frame(Hook::Iter, src, &[], ret, span)?;
             debug_assert!(pushed, "hook_of found the iter hook");
             return Ok(());

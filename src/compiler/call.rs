@@ -272,8 +272,8 @@ impl Compiler {
         } = &callee.kind
             && !crate::ast::is_tuple_index(name)
         {
-            // A protocol-typed receiver's DEFAULT was recorded on the CALL node (the callee itself
-            // is an ordinary `Member`): it lowers to the shared default proto, not the witness.
+            // A DEFAULT called through a protocol value or a bound was recorded on the CALL node (the
+            // callee itself is an ordinary `Member`).
             if let Some(Resolution::ProtocolMember {
                 protocol,
                 method,
@@ -1001,10 +1001,10 @@ impl Compiler {
         Ok(pid)
     }
 
-    /// Lower `Protocol.m(receiver, …)`: a DEFAULT is the shared proto (`MakeFuncIn` + receiver +
-    /// args + `Call`); a requirement dispatches on the receiver (`CallMethod`). That is the whole
-    /// difference, and it is why a type's same-named member of another signature cannot intercept a
-    /// protocol-typed value's default call.
+    /// Lower a call of a protocol member. `Protocol.m(receiver, …)` (UFCS) of a DEFAULT is the shared
+    /// proto (`MakeFuncIn` + receiver + args + `Call`). Every other call dispatches on the receiver
+    /// (`CallMethod`): a requirement by its name, a default by [`Self::sent_method`]'s, so a type's
+    /// same-named member of another signature cannot intercept it.
     #[allow(clippy::too_many_arguments)]
     fn compile_protocol_member_call(
         &mut self,
@@ -1036,7 +1036,7 @@ impl Compiler {
                 }
             },
         };
-        if is_default {
+        if is_default && explicit_recv.is_none() {
             // The shared default proto is compiled in Pass 2.5, after this module, so reach it
             // through the provider table (an indirection, exactly like a default-argument provider).
             // `register_protocol_default_providers` fills the def once the defaults exist.
@@ -1052,15 +1052,29 @@ impl Compiler {
         self.compile_expr(fc, recv)?;
         let argc = self.compile_call_args(fc, call_id, callee, rest, named, span)?;
         let ic = self.next_method_ic();
+        let sent = self.sent_method(call_id, method);
         fc.emit(
             Op::CallMethod {
-                method: self.method_id(method),
+                method: self.method_id(&sent),
                 argc,
                 ic,
             },
             span,
         );
         Ok(())
+    }
+
+    /// The method name the call `call_id` of `name` on a receiver sends: a protocol default called
+    /// through a protocol value or a bound has a row of its own on each type.
+    pub(super) fn sent_method(&self, call_id: crate::ast::NodeId, name: &str) -> String {
+        match self.resolutions.get(&(self.current_module_idx, call_id.0)) {
+            Some(Resolution::ProtocolMember {
+                protocol,
+                method,
+                is_default: true,
+            }) => crate::base::provider_name::protocol_default_provider(protocol, method),
+            Some(_) | None => name.to_string(),
+        }
     }
 
     /// Push a call's arguments -- by its plan when the checker bound it, else as written -- and

@@ -337,9 +337,28 @@ impl Checker {
         None
     }
 
-    /// Record that a CALL of a protocol DEFAULT lowers to the shared default proto
-    /// (`MakeFuncIn` + `Call`), not the witness's same-named member.
-    pub(super) fn record_protocol_default_call(
+    /// Record how a call of `method` typed through `protocol` (a protocol value or a bound) is sent:
+    /// a hook through the hook table, a DEFAULT as that protocol's default. A type that wrote
+    /// `fn origin(self) -> str` beside `Error.origin` still answers the default through `e: Error`.
+    pub(super) fn record_protocol_call(
+        &mut self,
+        protocol: &str,
+        method: &str,
+        name_span: Span,
+        span: Span,
+    ) {
+        if self.hook_requirement(protocol, method).is_some() {
+            self.record_hook_call(name_span, protocol, method, span);
+        } else if let Some(owner) = self.protocol_default_owner(protocol, method)
+            && let Some(id) = self.call_ctx.as_ref().map(|c| c.id)
+        {
+            self.record_protocol_default_call(id, &owner, method, name_span);
+        }
+    }
+
+    /// Record that a CALL of a protocol DEFAULT is sent to the receiver's row for that default (its
+    /// override, else the shared default proto), not to the receiver's same-named member.
+    fn record_protocol_default_call(
         &mut self,
         call_id: crate::ast::NodeId,
         protocol: &str,

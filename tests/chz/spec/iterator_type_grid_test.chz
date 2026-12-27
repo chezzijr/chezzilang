@@ -1,0 +1,218 @@
+# A type that lists `Iterator[T]` is an iterator like any other: `iter()` gives the value itself
+# (Python's `Iterator.__iter__`), and the value fits an `Iterator[T]` slot.
+#
+# The grid: a type x the way it is read. Each reader gives the items, and says whether the value it was
+# given moved with it (one position, not a copy).
+
+import Iterable, Iterator from std.iter
+import std.iter
+import Comparable from std.cmp
+
+struct Up(Iterator[int]) {
+    n: int
+    fn next(self) -> int? {
+        if self.n >= 3 { return None }
+        self.n += 1
+        return ?self.n
+    }
+}
+
+struct Take[T](Iterator[T]) {
+    src: Iterator[T]
+    left: int
+    fn next(self) -> T? {
+        if self.left <= 0 { return None }
+        self.left -= 1
+        return self.src.next()
+    }
+}
+
+struct OwnIter(Iterator[int]) {
+    n: int
+    fn next(self) -> int? {
+        if self.n >= 3 { return None }
+        self.n += 1
+        return ?self.n
+    }
+    fn iter(self) -> Iterator[int] { return self }
+}
+
+# `iter` with another signature is an ordinary method.
+struct OtherIter(Iterator[int]) {
+    n: int
+    fn next(self) -> int? {
+        if self.n >= 3 { return None }
+        self.n += 1
+        return ?self.n
+    }
+    fn iter(self, k: int) -> str { return "own{k}" }
+}
+
+struct FieldIter(Iterator[int]) {
+    iter: str
+    n: int
+    fn next(self) -> int? {
+        if self.n >= 3 { return None }
+        self.n += 1
+        return ?self.n
+    }
+}
+
+left := 0
+
+enum Count(Iterator[int]) {
+    Down
+    fn next(self) -> int? {
+        if left <= 0 { return None }
+        left -= 1
+        return ?left
+    }
+}
+
+fn gen() -> Iterator[int] {
+    yield 1
+    yield 2
+    yield 3
+}
+
+fn all() -> List[Iterator[int]] {
+    left = 3
+    return [Up(0), Take([1, 2, 3, 4].iter(), 3), OwnIter(0), OtherIter(0), FieldIter("f", 0),
+        Take[int](Take[int](Up(0), 5), 3), Count.Down, gen(), [1, 2, 3].iter()]
+}
+
+NAMES := ["Up", "Take", "OwnIter", "OtherIter", "FieldIter", "Take of Take", "enum", "generator", "cursor"]
+
+fn want(i: int) -> List[int] {
+    if i == 6 { return [2, 1, 0] }
+    return [1, 2, 3]
+}
+
+# ---- readers ----
+
+fn by_next(x: Iterator[int]) -> List[int] {
+    out: List[int] = []
+    while true {
+        match x.next() {
+            ?v { out.push(v) }
+            None { break }
+        }
+    }
+    return out
+}
+
+fn by_for(x: Iterator[int]) -> List[int] {
+    out: List[int] = []
+    for v in x { out.push(v) }
+    return out
+}
+
+fn by_iter(x: Iterator[int]) -> List[int] {
+    first := x.iter().next() else { return [] }
+    out := [first]
+    for v in x.iter().iter() { out.push(v) }
+    return out
+}
+
+fn cursor_of(x: Iterable[int]) -> Iterator[int] { return x.iter() }
+
+fn by_iterable(x: Iterator[int]) -> List[int] {
+    i := cursor_of(x)
+    first := i.iter().next() else { return [] }
+    out := [first]
+    for v in cursor_of(x) { out.push(v) }
+    return out
+}
+
+fn bound_iterator[S: Iterator[int]](x: S) -> List[int] {
+    first := x.iter().next() else { return [] }
+    return [first] + List.from_iter(x)
+}
+
+fn bound_iterable[S: Iterable[T], T](x: S) -> List[T] {
+    first := x.iter().next() else { return [] }
+    return [first] + [v for v in x.iter()]
+}
+
+fn by_channel(x: Iterator[int]) -> List[int] {
+    ch := Channel[Iterator[int]](1)
+    ch.send(x)
+    ch.close()
+    out: List[int] = []
+    for it in ch { out.extend(List.from_iter(it.iter())) }
+    return out
+}
+
+fn by_adapter(x: Iterator[int]) -> List[int] {
+    return List.from_iter(iter.map(x, fn(v: int) -> int { return v }))
+}
+
+READERS: List[(str, fn(Iterator[int]) -> List[int])] = [
+    ("next", by_next), ("for", by_for), ("iter", by_iter), ("Iterable slot", by_iterable),
+    ("Iterator bound", bound_iterator), ("Iterable bound", bound_iterable), ("channel", by_channel),
+    ("adapter", by_adapter), ("from_iter", fn(x: Iterator[int]) -> List[int] { return List.from_iter(x) }),
+    ("comprehension", fn(x: Iterator[int]) -> List[int] { return [v for v in x] }),
+]
+
+test fn every_reader_gives_the_items_once() {
+    for name, read in READERS {
+        for i, x in iter.enumerate(all()) {
+            got := read(x)
+            assert got == want(i), "{NAMES[i]} by {name}: {got}"
+            assert x.next() == None, "{NAMES[i]} by {name}: the value did not move with its reader"
+        }
+    }
+}
+
+test fn iter_on_the_type_itself_gives_the_same_object() {
+    u := Up(0)
+    i := u.iter()
+    assert i.next() == ?1
+    assert u.n == 1
+    assert u.next() == ?2
+    assert i.next() == ?3
+    t := Take([7, 8, 9].iter(), 2)
+    assert t.iter().next() == ?7
+    assert List.from_iter(t.iter()) == [8]
+    left = 2
+    assert List.from_iter(Count.Down.iter()) == [1, 0]
+    o := OwnIter(1)
+    assert o.iter().next() == ?2
+}
+
+test fn an_iter_of_another_signature_is_an_ordinary_method() {
+    o := OtherIter(0)
+    assert o.iter(4) == "own4"
+    x: Iterator[int] = o
+    assert x.iter().next() == ?1
+    assert bound_iterator(OtherIter(0)) == [1, 2, 3]
+    assert List.from_iter(o) == [2, 3]
+    assert FieldIter("f", 0).iter == "f"
+}
+
+test fn an_iterator_value_equals_the_value_it_holds() {
+    u := Up(0)
+    x: Iterator[int] = u
+    assert x == u
+    assert u == x
+    assert x.iter() == u
+    assert [1].iter() != u
+}
+
+# An own `iter` with a `where` is still what `for` runs, and a value that fails the `where` fits no
+# `Iterator` slot or bound. So every reader of the others runs it.
+struct CondIter[T](Iterator[T]) {
+    v: T
+    fn next(self) -> T? { return None }
+    fn iter(self) -> Iterator[T] where T: Comparable { return [self.v].iter() }
+}
+
+test fn an_iter_under_a_condition_answers_every_reader() {
+    x: Iterator[int] = CondIter(5)
+    assert x.iter().next() == ?5
+    assert [v for v in x] == [5]
+    assert cursor_of(CondIter(5)).next() == ?5
+    assert bound_iterator(CondIter(5)) == [5, 5]
+    assert bound_iterator(x) == [5, 5]
+    assert bound_iterable(CondIter(5)) == [5, 5]
+}

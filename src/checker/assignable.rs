@@ -159,6 +159,10 @@ impl Checker {
                 self.satisfies_args(a, p, pargs).is_ok()
                     && self.eq_where_bounds_unsatisfied(a).is_none()
             }
+            // `Iterator[T]` is a protocol slot too, spelled as the type of its built-in values.
+            (Struct(n, elem), a) if BuiltinType::is_cursor(n, elem) && !Self::is_cursor_ty(a) => {
+                self.satisfies_args(a, "Iterator", elem).is_ok()
+            }
             // `Option`/`Result` are IMMUTABLE carriers — covariant element assignment stays sound
             // (no write-through alias), so they keep recursing via `assignable`. `List`/`Set`/`Map`
             // and user generic `Struct`/`Enum` are MUTABLE, by-reference containers: covariant type
@@ -283,6 +287,14 @@ impl Checker {
             // so `Channel[T] == Channel[int]` is a live, true-capable comparison. `compatible` is
             // neither `Param`-tolerant nor conformance-aware, so leaving them there wrong-rejected
             // working code (`fn cmp[T](a: Channel[T], b: Channel[int])`).
+            // An `Iterator[T]` slot holds any type that lists it (the arm of `assignable`).
+            (Struct(n, elem), other) | (other, Struct(n, elem))
+                if BuiltinType::is_cursor(n, elem)
+                    && !Self::is_cursor_ty(other)
+                    && !matches!(other, Protocol(..)) =>
+            {
+                self.satisfies_args(other, "Iterator", elem).is_ok()
+            }
             (List(a), List(b))
             | (Set(a), Set(b))
             | (Option(a), Option(b))

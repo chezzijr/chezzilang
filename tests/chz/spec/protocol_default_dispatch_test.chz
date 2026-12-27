@@ -1,0 +1,305 @@
+# A call of a protocol's default method through a protocol value (`x: B`) or a bound (`[T: B]`) runs
+# the type's own method when it has the default's signature, else the default (Rust's trait rule,
+# Python's method override). An own method with another signature, or a field with the name, answers
+# only a direct call. `B.a(x)` always runs the protocol's body.
+#
+# The grid: how the type spells `a` x how the call reaches it.
+
+import Eq from std.cmp
+import Sized from std.collections
+
+protocol B {
+    fn b(self) -> int
+    fn a(self) -> int { return self.b() * 100 }
+}
+
+protocol Wide(B) {
+    fn w(self) -> int
+}
+
+# ---- the types: b() is 1..9, the default a() is b() * 100, an override adds 1000 ----
+
+struct Plain(B, Wide) {
+    fn b(self) -> int { return 1 }
+    fn w(self) -> int { return 0 }
+}
+
+struct Over(B, Wide) {
+    fn b(self) -> int { return 2 }
+    fn w(self) -> int { return 0 }
+    fn a(self) -> int { return 1002 }
+}
+
+struct Other(B, Wide) {
+    fn b(self) -> int { return 3 }
+    fn w(self) -> int { return 0 }
+    fn a(self, k: int) -> str { return "own{k}" }
+}
+
+struct FnField(B, Wide) {
+    a: fn() -> str
+    fn b(self) -> int { return 4 }
+    fn w(self) -> int { return 0 }
+}
+
+struct DataField(B, Wide) {
+    a: str
+    fn b(self) -> int { return 5 }
+    fn w(self) -> int { return 0 }
+}
+
+enum EPlain(B, Wide) {
+    X
+    fn b(self) -> int { return 6 }
+    fn w(self) -> int { return 0 }
+}
+
+enum EOver(B, Wide) {
+    Y
+    fn b(self) -> int { return 7 }
+    fn w(self) -> int { return 0 }
+    fn a(self) -> int { return 1007 }
+}
+
+struct GOver[T](B, Wide) {
+    v: T
+    fn b(self) -> int { return 8 }
+    fn w(self) -> int { return 0 }
+    fn a(self) -> int { return 1008 }
+}
+
+enum EOther(B, Wide) {
+    Z
+    fn b(self) -> int { return 9 }
+    fn w(self) -> int { return 0 }
+    fn a(self) -> str { return "own" }
+}
+
+fn types() -> List[B] {
+    return [Plain(), Over(), Other(), FnField(fn(): "field"), DataField("data"), EPlain.X, EOver.Y,
+        GOver("g"), EOther.Z]
+}
+
+WANT := [100, 1002, 300, 400, 500, 600, 1007, 1008, 900]
+
+# ---- the ways to call ----
+
+fn by_bound[T: B](x: T) -> int { return x.a() }
+fn by_wide_bound[T: Wide](x: T) -> int { return x.a() }
+fn by_wide(x: Wide) -> int { return x.a() }
+
+fn by_bound_closure[T: B](x: T) -> int {
+    f := fn() -> int: x.a()
+    return f()
+}
+
+fn as_value[T: B](x: T) -> int {
+    f := T.a
+    return f(x)
+}
+
+test fn a_method_of_the_bound_as_a_value_gives_the_same_answer() {
+    assert [as_value(Plain()), as_value(Over()), as_value(Other()), as_value(EOther.Z)] == [100, 1002, 300, 900]
+}
+
+test fn a_protocol_value_runs_the_override_or_the_default() {
+    assert [x.a() for x in types()] == WANT
+}
+
+test fn a_bound_runs_the_override_or_the_default() {
+    got := [by_bound(Plain()), by_bound(Over()), by_bound(Other()), by_bound(FnField(fn(): "field")),
+        by_bound(DataField("data")), by_bound(EPlain.X), by_bound(EOver.Y), by_bound(GOver("g")),
+        by_bound(EOther.Z)]
+    assert got == WANT
+    assert [by_bound(x) for x in types()] == WANT, "a protocol value passed to a bound"
+    assert by_bound_closure(Over()) == 1002
+    assert by_bound_closure(Other()) == 300
+}
+
+test fn a_protocol_that_builds_on_it_gives_the_same_answer() {
+    got := [by_wide(Plain()), by_wide(Over()), by_wide(Other()), by_wide(FnField(fn(): "field")),
+        by_wide(DataField("data")), by_wide(EPlain.X), by_wide(EOver.Y), by_wide(GOver("g")),
+        by_wide(EOther.Z)]
+    assert got == WANT
+    bound := [by_wide_bound(Plain()), by_wide_bound(Over()), by_wide_bound(Other()),
+        by_wide_bound(EOver.Y), by_wide_bound(EOther.Z)]
+    assert bound == [100, 1002, 300, 1007, 900]
+}
+
+test fn the_protocol_name_always_runs_its_own_body() {
+    assert [B.a(x) for x in types()] == [b * 100 for b in 1..=9]
+}
+
+test fn a_direct_call_runs_the_types_own_member() {
+    assert Plain().a() == 100
+    assert Over().a() == 1002
+    assert Other().a(2) == "own2"
+    assert FnField(fn(): "field").a() == "field"
+    assert DataField("data").a() == 500
+    assert EOther.Z.a() == "own"
+}
+
+# ---- defer and spawn send the same call ----
+
+protocol Log {
+    fn out(self) -> List[int]
+    fn note(self) { self.out().push(1) }
+}
+
+struct LogPlain(Log) {
+    xs: List[int]
+    fn out(self) -> List[int] { return self.xs }
+}
+
+struct LogOver(Log) {
+    xs: List[int]
+    fn out(self) -> List[int] { return self.xs }
+    fn note(self) { self.xs.push(2) }
+}
+
+struct LogOther(Log) {
+    xs: List[int]
+    fn out(self) -> List[int] { return self.xs }
+    fn note(self, k: int) { self.xs.push(k) }
+}
+
+fn defer_value(l: Log) { defer l.note() }
+fn defer_bound[T: Log](l: T) { defer l.note() }
+fn spawn_value(l: Log) { parallel { spawn l.note() } }
+fn spawn_bound[T: Log](l: T) { parallel { spawn l.note() } }
+
+test fn defer_and_spawn_run_the_override_or_the_default() {
+    a := LogPlain([])
+    b := LogOver([])
+    c := LogOther([])
+    defer_value(a)
+    defer_value(b)
+    defer_value(c)
+    defer_bound(a)
+    defer_bound(b)
+    defer_bound(c)
+    spawn_value(a)
+    spawn_value(b)
+    spawn_value(c)
+    spawn_bound(a)
+    spawn_bound(b)
+    spawn_bound(c)
+    assert a.xs == [1, 1, 1, 1]
+    assert b.xs == [2, 2, 2, 2]
+    assert c.xs == [1, 1, 1, 1]
+}
+
+# ---- std defaults, on built-ins and on types that list nothing ----
+
+struct Free {
+    n: int
+}
+
+struct FreeNe {
+    n: int
+    fn ne(self, other: FreeNe) -> bool { return true }
+}
+
+struct FreeOther {
+    n: int
+    fn ne(self) -> str { return "own" }
+}
+
+struct Full(Sized) {
+    fn len(self) -> int { return 0 }
+    fn is_empty(self) -> bool { return false }
+}
+
+fn differ[T: Eq](x: T, y: T) -> bool { return x.ne(y) }
+fn empty[T: Sized](x: T) -> bool { return x.is_empty() }
+fn empty_value(x: Sized) -> bool { return x.is_empty() }
+
+test fn the_std_defaults_follow_the_same_rule() {
+    assert [differ(1, 1), differ(1, 2), differ("a", "b"), differ([1], [1])] == [false, true, true, false]
+    assert [differ(Free(1), Free(1)), differ(Free(1), Free(2))] == [false, true]
+    assert differ(FreeNe(1), FreeNe(1)), "`Eq` is free, so an own `ne` overrides with nothing listed"
+    assert [differ(FreeOther(1), FreeOther(1)), differ(FreeOther(1), FreeOther(2))] == [false, true]
+    assert [empty(""), empty([1]), empty({"a": 1}), empty(Full())] == [true, false, false, false]
+    assert [empty_value(""), empty_value([1]), empty_value(Full())] == [true, false, false]
+}
+
+# ---- an own method that is an override for some instantiations or listings only is no override ----
+
+struct Cond[T](B) {
+    v: T
+    fn b(self) -> int { return 1 }
+    fn a(self) -> int where T: Sized { return self.v.len() }
+}
+
+# The type's own bound makes the condition hold for every instantiation.
+struct Always[T: Sized](B) {
+    v: T
+    fn b(self) -> int { return 1 }
+    fn a(self) -> int where T: Sized { return self.v.len() }
+}
+
+struct CondNe[T] {
+    v: T
+    fn ne(self, other: CondNe[T]) -> bool where T: Sized { return self.v.len() != other.v.len() }
+}
+
+struct CondErr[T](Error) {
+    v: T
+    fn error(self) -> str { return "boom" }
+    fn origin(self) -> Location? where T: Sized { return None }
+}
+
+fn raise_cond() -> int! { return !CondErr(1) }
+
+test fn a_conditional_method_is_no_override() {
+    xs: List[B] = [Cond("abc"), Cond(5), Always("abc")]
+    assert [x.a() for x in xs] == [100, 100, 3]
+    assert [by_bound(Cond("ab")), by_bound(Cond(5)), by_bound(Always("ab"))] == [100, 100, 2]
+    assert Cond("abc").a() == 3
+    assert [differ(CondNe("a"), CondNe("b")), differ(CondNe(5), CondNe(5))] == [true, false]
+    match raise_cond() {
+        ?v { assert false }
+        !e {
+            assert e.error() == "boom"
+            assert e.origin() != None
+        }
+    }
+}
+
+protocol P[E] {
+    fn p(self) -> int
+    fn show(self, x: E) -> str { return "default" }
+    fn tag(self) -> str { return "default" }
+}
+
+struct TwoListings(P[int], P[str]) {
+    fn p(self) -> int { return 1 }
+    fn show(self, x: int) -> str { return "own{x + 1}" }
+    fn tag(self) -> str { return "own" }
+}
+
+test fn an_override_matches_every_listing_of_its_protocol() {
+    i: P[int] = TwoListings()
+    s: P[str] = TwoListings()
+    assert [i.show(1), s.show("a"), TwoListings().show(1)] == ["default", "default", "own2"]
+    assert [i.tag(), s.tag()] == ["own", "own"]
+}
+
+# ---- a parameter's name is not part of the signature, an extra parameter is ----
+
+struct Renamed(P[int]) {
+    fn p(self) -> int { return 1 }
+    fn show(self, y: int) -> str { return "own{y}" }
+    fn tag(self, k: int = 5) -> str { return "own{k}" }
+}
+
+fn show_bound[T: P[int]](x: T) -> str { return x.show(1) + x.tag() }
+
+test fn an_override_may_rename_a_parameter() {
+    x: P[int] = Renamed()
+    assert x.show(1) == "own1"
+    assert x.show(x=2) == "own2"
+    assert x.tag() == "default"
+    assert show_bound(Renamed()) == "own1default"
+    assert Renamed().tag() == "own5"
+}

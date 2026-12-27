@@ -345,30 +345,7 @@ impl Checker {
             && !pinfo.embeds.is_empty()
             && !matches!(ty, Ty::Param(_) | Ty::Protocol(..))
         {
-            let omap: HashMap<String, Ty> = pinfo
-                .type_params
-                .iter()
-                .cloned()
-                .zip(args.iter().cloned())
-                .collect();
-            for emb in &pinfo.embeds {
-                let eargs: Vec<Ty> = emb.args.iter().map(|t| subst(t, &omap)).collect();
-                let key = format!(
-                    "{}[{}]",
-                    emb.name,
-                    eargs
-                        .iter()
-                        .map(|a| a.to_string())
-                        .collect::<Vec<_>>()
-                        .join(",")
-                );
-                if !seen.insert(key) {
-                    continue;
-                }
-                let _: Grant = self
-                    .satisfies_args_d(ty, &emb.name, &eargs, seen)
-                    .map_err(|why| embed_miss_text(why, ty, &emb.name, &protocol_display))?;
-            }
+            self.satisfies_parents(ty, protocol, args, pinfo, seen)?;
             return Ok(Grant::no_intrinsic_method());
         }
         // A bound type parameter satisfies a protocol if that protocol is among its declared
@@ -405,11 +382,58 @@ impl Checker {
         // A USER struct/enum satisfies P only when its declaration lists P (exact name + args),
         // or it is free `Eq`/`Stringable`, or P is a pure bundle its parts satisfy (above).
         if let Some(verdict) = self.user_nominal_satisfies(ty, &want_key, args, pinfo) {
-            return verdict;
+            // A value of a protocol is a value of each parent (a call of the parent's method, an
+            // `Iterator[T]` slot), so this instantiation meets the parents too.
+            let grant = verdict?;
+            self.satisfies_parents(ty, protocol, args, pinfo, seen)?;
+            return Ok(grant);
         }
         // A BUILT-IN satisfies only the std protocols its declaration lists (generated rows), or
         // the hand rows for a decl-less kind. A USER protocol never matches a built-in.
         self.builtin_satisfies(&protocol_display, ty, &want_key, args, pinfo)
+    }
+
+    /// Does `ty` satisfy every parent of `protocol[args]`? A miss is reported under `protocol`.
+    fn satisfies_parents(
+        &self,
+        ty: &Ty,
+        protocol: &str,
+        args: &[Ty],
+        pinfo: &ProtocolInfo,
+        seen: &mut HashSet<String>,
+    ) -> Result<(), String> {
+        let omap: HashMap<String, Ty> = pinfo
+            .type_params
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        for emb in &pinfo.embeds {
+            let eargs: Vec<Ty> = emb.args.iter().map(|t| subst(t, &omap)).collect();
+            let key = format!(
+                "{}[{}]",
+                emb.name,
+                eargs
+                    .iter()
+                    .map(|a| a.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            if !seen.insert(key) {
+                continue;
+            }
+            let _: Grant = self
+                .satisfies_args_d(ty, &emb.name, &eargs, seen)
+                .map_err(|why| {
+                    embed_miss_text(
+                        why,
+                        ty,
+                        &emb.name,
+                        &crate::base::words::bare_display(protocol),
+                    )
+                })?;
+        }
+        Ok(())
     }
 
     /// Does `listed`, the owner's resolved protocol list, contain `want` (a protocol key) with
@@ -544,6 +568,16 @@ impl Checker {
                     "type {ty} does not satisfy {} ({why})",
                     crate::base::words::bare_display(want)
                 )));
+            }
+            // `for`, `s.iter()` and `s.next()` give one element type through the bound or the slot,
+            // and `for` runs an own `iter` hook, so this instantiation must meet its `where` too.
+            if want == "Iterator" {
+                if let Err(why) = self.iterator_bound_elem(ty) {
+                    return Some(Err(format!("type {ty} does not satisfy Iterator {why}")));
+                }
+                if let Err(HookMiss::Bound(why)) = self.hook_verdict(ty, Hook::Iter) {
+                    return Some(Err(format!("type {ty} does not satisfy Iterator ({why})")));
+                }
             }
             // Conditional conformance: a method whose `where` bound names the owner's type
             // parameter is the hook only for the instantiations that meet it. The declaration

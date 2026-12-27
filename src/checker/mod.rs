@@ -1326,6 +1326,8 @@ struct Checker {
     field_widths: FieldWidthTable,
     /// The protocol keys each declared type lists. See [`ListedProtocolTable`].
     listed_protocols: ListedProtocolTable,
+    /// The own methods that override a protocol default. See [`DefaultOverrideTable`].
+    default_overrides: DefaultOverrideTable,
     /// The methods a listed protocol derives from the type's fields. See [`DerivedTable`].
     derived: DerivedTable,
     fresh_subscripts: HashSet<CarrierKey>,
