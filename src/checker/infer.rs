@@ -551,7 +551,8 @@ impl Checker {
                     .expected_hint
                     .take()
                     .map(|h| h.ty.slot_payload().clone());
-                self.infer_map(entries, hint.as_ref())
+                let entries: Vec<(&Expr, &Expr)> = entries.iter().map(|(k, v)| (k, v)).collect();
+                self.infer_map(&entries, hint.as_ref())
             }
             ExprKind::Set(elems) => {
                 let hint = self

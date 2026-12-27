@@ -202,7 +202,8 @@ impl Checker {
     /// bare-parameter result under a carrier annotation (`r: int? = g(?5)`), where the binding still
     /// rejects a plain result. Declines unless the hint is concrete up to in-scope type
     /// params (`ty_concrete_but` + `rigid_param`), so it never reads a partially-known annotation
-    /// (DEC-054). It changes argument SLOTS only: the caller still solves its substitution from
+    /// (DEC-054). The one open part it takes is a protocol's argument (`Bx[P[?]]`, a call's unsolved
+    /// `P[T]`): the value in that slot fills it ([`Self::fill_slot`]). It changes argument SLOTS only: the caller still solves its substitution from
     /// the arguments first.
     pub(super) fn slot_seed(
         &mut self,
@@ -213,7 +214,7 @@ impl Checker {
         let mut owned = targs.clone();
         let mut seed = HashMap::new();
         if let Some(h) = hint
-            && ty_concrete_but(h, &|n| self.rigid_param(n, &[]))
+            && self.known_but_protocol_args(h)
         {
             if let Ty::Param(n) = ret
                 && h.carrier_parts().is_some()

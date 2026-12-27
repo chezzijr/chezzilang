@@ -298,9 +298,19 @@ impl Checker {
     /// open.
     pub(super) fn fill_slot(&self, slot: &Ty, actuals: &[Ty]) -> Option<Ty> {
         let filled = actuals.iter().fold(slot.clone(), |s, t| {
-            merge_unknown(&s, &self.slot_view(&s, t))
+            merge_unknown(&s, &self.slot_view(&s, &self.present_view(t)))
         });
         (!Self::has_open_protocol(&filled, &|t| !t.is_unknown() && !t.has_hole())).then_some(filled)
+    }
+
+    /// Is every part of `t` known, but for the type arguments of its protocols (`Bx[P[?]]`)?
+    pub(super) fn known_but_protocol_args(&self, t: &Ty) -> bool {
+        let closed = map_ty(t, &mut |x| {
+            let open = matches!(x, Ty::Protocol(..))
+                || matches!(x, Ty::Struct(n, args) if BuiltinType::is_cursor(n, args));
+            open.then_some(Ty::Int)
+        });
+        ty_concrete_but(&closed, &|n| self.rigid_param(n, &[]))
     }
 
     /// Does `t` hold a protocol, outside a fn type, with a type argument that is not `solved`?

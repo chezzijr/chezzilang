@@ -51,7 +51,10 @@ fn list_comprehension_infers_element_type() {
 
 #[test]
 fn list_comprehension_wrong_element_type_rejected() {
-    rejects("xs: List[str] = [x * 2 for x in [1, 2, 3]]\n", "List[int]");
+    rejects(
+        "xs: List[str] = [x * 2 for x in [1, 2, 3]]\n",
+        "list element: expected str, found int",
+    );
 }
 
 #[test]

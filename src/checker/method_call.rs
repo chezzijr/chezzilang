@@ -13,15 +13,45 @@ impl Checker {
     /// UFCS `P.m(receiver, …)`: the first argument is the receiver. The protocol's own signature is
     /// checked with `Self` read as the receiver's type (`Eq.eq(1, 2)`, `Error.origin(e)`). A STATIC
     /// requirement has no receiver and is rejected: it needs a concrete type or a generic bound.
+    ///
+    /// `head` is the protocol as written: the receiver must be THAT protocol (`Kid.first(x)` asks for
+    /// a `Kid`, also when `first` is its parent's default), with the arguments written on it
+    /// (`P[str].get(x)`).
     pub(super) fn infer_protocol_member_ufcs(
         &mut self,
-        protocol: &str,
+        head: &Expr,
         method: &str,
         name_span: Span,
         args: &[Expr],
         targs: &[Ty],
         span: Span,
     ) -> Ty {
+        let Some((th, head_args)) = self.peel_type_path(head) else {
+            unreachable!("a protocol member is read through its type path")
+        };
+        let (protocol, shown) = (th.key.as_str(), th.spelled.as_str());
+        let ptps = self
+            .protocol_shape(protocol)
+            .map(|p| p.type_params.clone())
+            .unwrap_or_default();
+        let mut written: Option<Vec<Ty>> = None;
+        if let Some((types, at)) = head_args {
+            let resolved: Vec<Ty> = types.iter().map(|t| self.resolve_type(t, at)).collect();
+            if resolved.len() != ptps.len() {
+                self.infer_all(args);
+                self.error(
+                    at,
+                    format!(
+                        "type '{}' expects {} type argument(s), got {}",
+                        shown,
+                        ptps.len(),
+                        resolved.len()
+                    ),
+                );
+                return Ty::Unknown;
+            }
+            written = Some(resolved);
+        }
         if !targs.is_empty() {
             self.error(
                 span,
@@ -30,7 +60,7 @@ impl Checker {
         }
         let Some(sig) = self.protocol_method_sig(protocol, method) else {
             self.infer_all(args);
-            self.error(name_span, format!("'{protocol}' has no method '{method}'"));
+            self.error(name_span, format!("'{shown}' has no method '{method}'"));
             return Ty::Unknown;
         };
         if sig.is_static {
@@ -38,7 +68,7 @@ impl Checker {
             self.error(
                 span,
                 format!(
-                    "'{protocol}.{method}' is a STATIC requirement: a bare protocol name has no \
+                    "'{shown}.{method}' is a STATIC requirement: a bare protocol name has no \
                      type to run it on — call it on a concrete type or through a generic bound"
                 ),
             );
@@ -47,23 +77,26 @@ impl Checker {
         let Some(recv) = args.first() else {
             self.error(
                 span,
-                format!("'{protocol}.{method}' needs a receiver as its first argument"),
+                format!("'{shown}.{method}' needs a receiver as its first argument"),
             );
             return Ty::Unknown;
         };
         let recv_ty = self.infer(recv);
         let recv_ty = self.default_present_var(recv_ty);
+        if let Some(w) = &written
+            && let Err(why) = self.satisfies_args(&recv_ty, protocol, w)
+        {
+            self.infer_all(&args[1..]);
+            self.error(recv.span, why);
+            return Ty::Unknown;
+        }
         if self.hook_requirement(protocol, method) == Some(Hook::Contains)
             && let [_, item] = args
             && let Some(ret) = self.builtin_contains(&recv_ty, item, span)
         {
             return ret;
         }
-        let ptps = self
-            .protocol_shape(protocol)
-            .map(|p| p.type_params.clone())
-            .unwrap_or_default();
-        let pargs = match self.call_args(&recv_ty, protocol, &sig) {
+        let pargs = match written.map_or_else(|| self.call_args(&recv_ty, protocol, &sig), Ok) {
             Ok(pargs) => pargs,
             Err(why) => {
                 self.infer_all(&args[1..]);

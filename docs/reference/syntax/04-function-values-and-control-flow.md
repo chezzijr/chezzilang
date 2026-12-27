@@ -586,3 +586,5 @@ With `xs = [10, 20, 30]`: `xs[-2..]` is `[20, 30]`, `xs[0..=-1]` is `[10, 20, 30
   guard after a clause filters at that level (Python semantics).
 - Loop variables are scoped to the comprehension. The iterable is anything `for` accepts. Set elements
   and map keys must be `Hashable`.
+- The element takes the declared element type, as in a literal: `xs: List[P[int]] = [S(i) for i in 0..3]`.
+  A plain value is never wrapped: write `[?i for i in 0..3]` for a `List[int?]`.

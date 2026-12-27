@@ -699,3 +699,97 @@ test fn self_and_a_where_bound_through_the_protocol_name() {
     assert (Dot.dot(V1(2), V1(3)), Dot.dot(V1(2), o=V1(4))) == (6, 8)
     assert (P.get(Cond(1)), any_of(Cond(1))) == (1, 1)
 }
+
+# ---- Written arguments, `defer` and `spawn`, comprehensions, nested literals ----
+
+test fn a_written_argument_on_the_protocol_name() {
+    assert (P[int].get(Str(1)), P[int].first(En.V), Kid[int].first(Gn(1)), P[str].get(Gn("a"))) == (1, 1, 1, "a")
+    # The written argument picks one of two listings.
+    assert (Sh[str].show(Two(), "x"), Sh[int].show(Two(), 1)) == ("dx", "d1")
+}
+
+protocol Log[T] {
+    fn put(self, x: T)
+    fn twice(self, x: T, n: int) {
+        for i in 0..n { self.put(x) }
+    }
+}
+
+struct Sink(Log[int], Sized) {
+    out: List[int]
+    fn put(self, x: int) { self.out.push(x) }
+    fn len(self) -> int {
+        self.out.push(-1)
+        return 0
+    }
+}
+
+test fn a_protocol_member_is_deferred_and_spawned() {
+    s := Sink([])
+    fn f(x: int) {
+        n := x
+        defer Log.put(s, n)
+        defer Log[int].twice(s, 7, 2)
+        defer Log.twice(s, n=1, x=8)
+        defer Sized.len(s)
+        n = 99
+        s.put(0)
+    }
+    f(5)
+    # Last first; the argument is read at the statement.
+    assert s.out == [0, -1, 8, 7, 7, 5]
+    t := Sink([])
+    parallel { spawn Log.put(t, 1) }
+    parallel { spawn Log.twice(t, 2, 2) }
+    parallel { spawn Sized.len(t) }
+    assert t.out == [1, 2, 2, -1]
+}
+
+struct Deep[T] { v: T }
+
+fn two_deep[T](p: List[Deep[Deep[P[T]]]]) -> T { return p[1].v.v.get() }
+
+fn list_deep[T](p: Deep[List[P[T]]]) -> T { return p.v[1].get() }
+
+fn wrapped[T](xs: List[T]) -> List[P[T]] { return [Gn(x) for x in xs] }
+
+test fn a_comprehension_takes_the_declared_element() {
+    xs: List[P[int]] = [Str(i) for i in 0..3]
+    ys: List[P[int]] = [if i == 0: Str(5) else: En.V for i in 0..2]
+    m: Map[str, P[int]] = {k: Str(4) for k in ["a"]}
+    zs: List[Any] = [i for i in 0..2]
+    assert ([x.get() for x in xs], [y.get() for y in ys], m["a"].get(), zs.len()) == ([0, 1, 2], [5, 1], 4, 2)
+    assert (in_list([Gn("a") for i in 0..1]), wrapped([1, 2])[1].get()) == ("a", 2)
+}
+
+test fn a_nested_literal_gives_the_argument() {
+    assert two_deep([Deep(Deep(Str(1))), Deep(Deep(Gn(2)))]) == 2
+    assert list_deep(Deep([Str(1), En.V])) == 1
+}
+
+struct Duo[A, B] {
+    a: A
+    b: B
+}
+
+fn shown[T](a: Deep[Sh[T]], x: T) -> str { return a.v.show(x) }
+
+fn shown_in[T](x: T, a: List[Sh[T]]) -> str { return a[1].show(x) }
+
+test fn another_argument_picks_one_of_two_listings() {
+    assert (shown(Deep(Two()), 1), shown(Deep(Two()), "x"), shown_in(1, [Two(), Two()])) == ("d1", "dx", "d1")
+    assert shown_in("x", [Two() for i in 0..2]) == "dx"
+}
+
+fn beside_optional[T](p: Duo[P[T], T?]) -> Str { return Str(1) }
+
+fn made_by[T](p: Deep[fn(int) -> P[T]]) -> T { return p.v(7).get() }
+
+test fn an_argument_is_read_at_the_slot_that_the_call_solves() {
+    assert made_by(Deep(fn(x): Str(x))) == 7
+    assert made_by(Deep(fn(x): if x == 7: Str(5) else: Gn(x))) == 5
+}
+
+test fn a_deep_nest_at_a_solved_slot_checks_fast() {
+    assert beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(Str(1), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)).get() == 1
+}

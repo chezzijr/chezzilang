@@ -107,6 +107,18 @@ pub(super) fn ty_fully_concrete(ty: &Ty) -> bool {
     ty_all_holes(ty, &|_| false)
 }
 
+/// Does `ty` hold a protocol at any depth, a fn type included? Such a type has more than one type
+/// for the same value (`S` and `P[int]`).
+pub(super) fn holds_protocol(ty: &Ty) -> bool {
+    let mut found = false;
+    let _ = super::tyvar::map_ty(ty, &mut |t| {
+        found |= matches!(t, Ty::Protocol(..))
+            || matches!(t, Ty::Struct(n, args) if BuiltinType::is_cursor(n, args));
+        None
+    });
+    found
+}
+
 /// True iff every `Ty::Param` and `Ty::Unknown` leaf of `ty` satisfies `ok`. The one structural
 /// walk under [`ty_fully_concrete`], [`ty_concrete_but`] and [`pin_generic_fn_value`]; they differ only at
 /// the leaves. A type with no such leaf (a scalar, a module) answers `true`.

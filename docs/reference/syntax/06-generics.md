@@ -50,9 +50,11 @@ generic fn value: an argument, `print`'s pack, an annotated binding and a `retur
 4. A slot that is a protocol takes `T` from the argument's own list, as a bound does. With
    `struct S(P[int])`, both `fn f[T](p: P[T]) -> T` and `fn g[X: P[T], T](p: X) -> T` give an `int` for
    `S(1)`. So do a field `p: P[T]`, an enum payload, a `List[P[T]]`, a pack `...p: P[T]` and the
-   result of a closure `fn() -> P[T]`; two arguments (or two elements) may be different types that list
-   `P[int]`. A type that lists `P[int]` and `P[str]` gives no `T` (Rust E0283): annotate the value
-   (`p: P[int] = S(1)`) or write the type arguments (`f[int](S(1))`).
+   result of a closure `fn() -> P[T]`, and a literal at any depth (`Bx(Bx(S(1)))` for
+   `Bx[Bx[P[T]]]`). Two arguments (or two elements) may be different types that list `P[int]`. A type
+   that lists `P[int]` and `P[str]` gives no `T` (Rust E0283): another argument may fix it
+   (`f(Two(), 1)` for `f[T](p: P[T], x: T)`), else annotate the value (`p: P[int] = Two()`) or write the
+   type arguments (`f[int](Two())`).
 
 `tests/chz/spec/protocol_grid_test.chz` and `tests/protocol_args_grid.rs` run rule 4 for every kind of
 type in every position; the owner is `protocol_args` (`checker/hooks.rs`).

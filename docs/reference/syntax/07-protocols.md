@@ -32,11 +32,15 @@ same-named method on the receiver cannot stand in for it. A requirement dispatch
 rejected here: call it on a concrete type or through a bound.
 
 The receiver must satisfy the protocol, also when it has a method of the name (Rust E0277), and its
-listing types the call: with `struct S(P[int])`, `P.get(S(1))` is an `int`.
+listing types the call: with `struct S(P[int])`, `P.get(S(1))` is an `int`. Written type arguments must
+be the ones it lists, and they pick one of two listings: `Sh[str].show(Two(), "x")`. The receiver is a
+value of the protocol you name, also for a method of its parent: `Kid.first(x)` needs an `x` that lists
+`Kid`. `defer P.m(x)` and `spawn P.m(x)` read `x` at the statement, as every deferred call does.
 
 | program | error |
 |---|---|
 | `Sized.len(5)` | `type int does not satisfy Sized` |
+| `P[str].get(S(1))` with `struct S(P[int])` | `type S does not satisfy P[str] (S lists P[int])` |
 | `Sh.show(Two(), 1)` with `struct Two(Sh[int], Sh[str])` and `fn show(self, x: T)` | `type Two does not satisfy Sh in one way (Two lists Sh[int], Sh[str])` |
 | `Add.add(a, b)` and `a.add(b)` with `a: V`, `b: V` for a `protocol V(Add)` | `method 'add' is not callable through the protocol value V` (see *object safety* below); `Eq.eq(a, b)` is free and runs |
 | `x: P[int] = Two()` with `struct Two(P[int], P[str])` that has a `get` for each | `type Two does not satisfy P (its get is picked by the target type…)`: a call through `P` names `get` alone. Call `Two().get[int]()` |

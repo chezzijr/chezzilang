@@ -1465,6 +1465,12 @@ struct Checker {
     /// (sources #2/#3) must NOT pin it here, or a body use like `x.upper()` would force `x: str` and
     /// corrupt unification (e.g. `Mapped(int_iter, fn(x): x.upper())`).
     generic_arg_prepass: bool,
+    /// The slot at which an argument of the current outermost generic call was read again
+    /// (`read_at_solved_slot`), by node: a later visit of the node starts there. Without it a nest
+    /// of such calls takes 2^depth reads.
+    solved_slots: HashMap<u32, Ty>,
+    /// How many generic calls are reading an argument now; `solved_slots` is empty at 0.
+    generic_args_open: usize,
     /// TICKET-225 (R5) — the type-variable store (`tyvar::TyVars`). A `RefCell` because `assignable`
     /// and `join_ty` bind vars and are `&self`. Speculative state: `DiagMark` carries its mark.
     pub(super) tyvars: std::cell::RefCell<tyvar::TyVars>,

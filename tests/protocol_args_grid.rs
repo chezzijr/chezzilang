@@ -73,6 +73,25 @@ struct Hold[T] {
     fn own[U](self, p: P[U]) -> U { return p.get() }
     fn call[U](self, f: fn() -> P[U]) -> U { return f().get() }
 }
+struct Deep[T] { v: T }
+fn two_deep[T](p: Deep[Deep[P[T]]]) -> T { return p.v.v.get() }
+fn three_deep[T](p: List[Deep[Deep[P[T]]]]) -> T { return p[1].v.v.get() }
+fn list_deep[T](p: Deep[List[P[T]]]) -> T { return p.v[0].get() }
+fn one_deep[T](p: Deep[P[T]]) -> T { return p.v.get() }
+struct Duo[A, B] {
+    a: A
+    b: B
+}
+fn beside_optional[T](p: Duo[P[T], T?]) -> T { return p.a.get() }
+fn beside_open[U](p: Duo[U, P[int]]) -> int { return p.b.get() }
+fn tuple_list[T](p: List[(T, P[int])]) -> int {
+    a, b := p[0]
+    return b.get()
+}
+fn closure_deep[T](p: Deep[fn(int) -> P[T]]) -> T { return p.v(1).get() }
+fn closure_list[T](p: List[fn(int) -> P[T]]) -> T { return p[0](1).get() }
+fn run[T](f: fn() -> T) -> T { return f() }
+fn option_deep[T](p: Deep[Deep[P[T]]]?) -> T { return (p ?? panic(\"none\")).v.v.get() }
 struct FnBox[T] { f: fn() -> P[T] }
 enum FnPay[T] { G(fn() -> P[T]) }
 fn fixed(p: P[int]) -> int { return p.get() }
@@ -132,6 +151,53 @@ const POSITIONS: &[(&str, &str)] = &[
     ("protocol name, default", "pr(P.first($))"),
     ("protocol name, no hint", "x := P.first($)\npr(x)"),
     ("under a bound", "pr(inside($))"),
+    ("protocol name, written", "pr(P[int].get($))"),
+    ("protocol name, written, default", "pr(P[int].first($))"),
+    ("protocol name, deferred", "defer P[int].get($)\npr(1)"),
+    (
+        "protocol name, spawned",
+        "parallel { spawn P[int].first($) }\npr(1)",
+    ),
+    (
+        "comprehension",
+        "xs: List[P[int]] = [$ for i in 0..2]\npr(xs[1].get())",
+    ),
+    ("comprehension, inferred", "pr(in_list([$ for i in 0..2]))"),
+    ("comprehension, map", "pr(in_map({k: $ for k in [\"a\"]}))"),
+    (
+        "comprehension, return",
+        "fn f() -> List[P[int]] { return [$ for i in 0..2] }\npr(f()[0].get())",
+    ),
+    ("two levels", "pr(two_deep(Deep(Deep($))))"),
+    (
+        "three levels",
+        "pr(three_deep([Deep(Deep(Str(1))), Deep(Deep($))]))",
+    ),
+    ("list in a struct", "pr(list_deep(Deep([$])))"),
+    ("option of a struct", "pr(option_deep(?Deep(Deep($))))"),
+    ("beside an open optional", "pr(beside_optional(Duo($, ?3)))"),
+    ("beside an open type", "pr(beside_open(Duo(\"a\", $)))"),
+    ("tuple in a list", "pr(tuple_list([(\"a\", $)]))"),
+    ("closure in a struct", "pr(closure_deep(Deep(fn(x): $)))"),
+    (
+        "closure with an if",
+        "pr(called(fn(): if false: Str(2) else: $))",
+    ),
+    (
+        "closure with an if, in a struct",
+        "pr(closure_deep(Deep(fn(x): if x == 2: Str(2) else: $)))",
+    ),
+    ("closure in a list", "pr(closure_list([fn(x): $]))"),
+    (
+        "closure in a comprehension",
+        "pr(closure_list([fn(x): $ for i in 0..2]))",
+    ),
+    ("if, inferred", "pr(any_of(if false: Str(2) else: $))"),
+    (
+        "if in a comprehension",
+        "pr(in_list([if i == 1: Str(2) else: $ for i in 0..2]))",
+    ),
+    ("through a generic call", "pr(one_deep(run(fn(): Deep($))))"),
 ];
 
 /// The positions that take a `Kid`, where a plain `P` is wrong too.
@@ -142,6 +208,9 @@ const KID_POSITIONS: &[(&str, &str)] = &[
     ("kid field", "b := KidBox($)\npr(b.p.kid())"),
     ("kid name, default", "pr(Kid.kid($))"),
     ("kid name, inherited", "pr(Kid.get($))"),
+    ("kid name, inherited default", "pr(Kid.first($))"),
+    ("kid name, written", "pr(Kid[int].first($))"),
+    ("kid name, deferred", "defer Kid[int].first($)\npr(1)"),
 ];
 
 /// Uses that read the `int` of a right value as a `str`.
@@ -152,6 +221,18 @@ const WRONG_USES: &[(&str, &str)] = &[
         "fn w() -> str { return P.get($) }\nprint(w().upper())",
     ),
     ("inferred", "x: str = any_of($)\nprint(x.upper())"),
+    ("protocol name, written", "print(P[str].get($).upper())"),
+    ("protocol name, unknown type", "pr(P[Nope].get($))"),
+    ("protocol name, two arguments", "pr(P[int, str].get($))"),
+    ("protocol name, deferred", "defer P[str].get($)"),
+    (
+        "comprehension",
+        "xs: List[P[str]] = [$ for i in 0..2]\nprint(xs[0].get().upper())",
+    ),
+    (
+        "two levels",
+        "x: str = two_deep(Deep(Deep($)))\nprint(x.upper())",
+    ),
     ("bound", "x: str = bound($)\nprint(x.upper())"),
     ("written", "print(any_of[str]($).upper())"),
     ("slot", "x: P[str] = $\nprint(x.get().upper())"),
