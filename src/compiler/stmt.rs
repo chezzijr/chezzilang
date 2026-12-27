@@ -702,8 +702,9 @@ impl Compiler {
                     // `Op::CallMethod`, so the widened `argc` reaches the same proto.
                     let w =
                         self.emit_member_witness_args(fc, callee, name, *name_span, call.span)?;
+                    let sent = self.sent_method(call.id, name);
                     let entry =
-                        self.spawn_entry_proto("<spawned task>", Some(name), n + w, call.span);
+                        self.spawn_entry_proto("<spawned task>", Some(&sent), n + w, call.span);
                     fc.emit(Op::SpawnRecv(n + w, entry, place), call.span);
                 } else {
                     // A spawned value call: its arguments -- default fills included -- are

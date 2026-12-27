@@ -760,7 +760,8 @@ impl Compiler {
             // M24-5: the hidden witness arguments ride LAST, exactly as on the eager `Op::CallMethod`.
             let w = self.emit_member_witness_args(fc, callee, name, *name_span, call.span)?;
             let ic = self.next_method_ic();
-            let method = self.method_id(name);
+            let sent = self.sent_method(call.id, name);
+            let method = self.method_id(&sent);
             fc.emit(Op::DeferMethod(method, argc + w, ic), call.span);
             return Ok(());
         }

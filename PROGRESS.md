@@ -20,7 +20,7 @@ change. What each part does is in its own document:
 
 | part | state | read |
 |---|---|---|
-| language | complete through M24: `{ }` blocks, `T?` / `T!E`, nominal protocols with default methods, a protocol that a built-in lists is a method of it (`xs.index(0)`), loops and list callbacks that read a collection live (2026-12-26), generics with local inference, `match`, closures, generators, macros and derives, packages | [`docs/reference/`](docs/reference/) |
+| language | complete through M24: `{ }` blocks, `T?` / `T!E`, nominal protocols with default methods, a protocol that a built-in lists is a method of it (`xs.index(0)`), an override of a default runs through the protocol too, loops and list callbacks that read a collection live (2026-12-26), generics with local inference, `match`, closures, generators, macros and derives, packages | [`docs/reference/`](docs/reference/) |
 | std | files, processes, signals, TCP/UDP/Unix sockets, HTTP client and server, JSON and `Schema`, crypto, compression, time zones, logging; every byte stream is an `io.Reader` or an `io.Writer` (2026-12-26) | `chezzi docs std`, `chezzi docs std.<module>` |
 | concurrency | Go's model: one shared heap, an M:N scheduler, every wait parks its task, a deadlock ends the run, a cancel is a wake; `spawn` outside `parallel` is a daemon; `Executor` is plain Chezzi | [`docs/reference/concurrency/`](docs/reference/concurrency/) |
 | engine | one bytecode VM, the engine of record. The JIT (Cranelift) is on by default since 2026-12-08; ABI revision 5 | [`docs/design/jit-abi.md`](docs/design/jit-abi.md) |
@@ -111,6 +111,10 @@ Rerun a test that fails on a busy box alone before you blame a branch, then add 
 - `the_chz_suite_matches_at_the_default_worker_count` (`tests/jit_parity.rs`): one Chezzi test failed on the JIT side in
   1 of 15 runs (2026-12-27, debug build, load 15-25), on the branch that added `vm/birth.rs`. The gate did not print
   which one; it does now. Not known if the branch caused it: `main` was not sampled.
+- `a_silent_connection_times_out_and_the_loop_survives` (`tests/chz/stdlib/http_server_test.chz`): "Connection reset by
+  peer" in 1 `jit_parity` run (2026-12-27, two workers), 0 of 190 runs alone. The client's bytes arrive after the 50 ms
+  budget ends and before the server closes, so the close resets the connection and the 408 is lost. A client that writes at
+  50 ms gets the reset in about 93% of 600 requests, also on `cca0c2bb`.
 
 ### Open questions for the owner
 

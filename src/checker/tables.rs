@@ -60,6 +60,11 @@ pub type FieldWidthTable = HashMap<String, Vec<Option<CType>>>;
 /// source (a from-imported or qualified protocol resolves here, never by re-reading the AST).
 pub type ListedProtocolTable = HashMap<String, Vec<String>>;
 
+/// The own methods of each type that override a protocol's default, as `(protocol key, method)`:
+/// the method has the default's signature. Keyed like [`ListedProtocolTable`]. The checker decides;
+/// the compiler points the type's row for that default at the override.
+pub type DefaultOverrideTable = HashMap<String, Vec<(String, String)>>;
+
 /// A method a protocol listing derives from the fields: `Hashable.hash` or `Comparable.compare`.
 /// The checker validates the derive (every field satisfies the protocol, no custom `eq` without it)
 /// and records it here; the compiler synthesizes the body. One owner: the checker decides, the
@@ -97,6 +102,7 @@ pub type CallTables = (
     HookCallTable,
     FieldWidthTable,
     ListedProtocolTable,
+    DefaultOverrideTable,
     DerivedTable,
 );
 

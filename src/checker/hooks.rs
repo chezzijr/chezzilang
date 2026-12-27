@@ -492,9 +492,10 @@ impl Checker {
     }
 
     /// One requirement of [`Self::requirement_matches`]: does `methods` carry `mname` with the
-    /// signature `protocol` declares for it? A requirement that is a `HOOKS` row is the hook of
-    /// the declaration or of no instantiation ([`Self::hook_verdict`]), so an instantiation of a
-    /// declared type takes the declaration's shape verdict before its own arguments are compared.
+    /// signature `protocol` declares for it? A default's name asks the same: is it overridden? A
+    /// requirement that is a `HOOKS` row is the hook of the declaration or of no instantiation
+    /// ([`Self::hook_verdict`]), so an instantiation of a declared type takes the declaration's shape
+    /// verdict before its own arguments are compared.
     pub(super) fn requirement_matches(
         &self,
         ty: &Ty,
@@ -530,9 +531,11 @@ impl Checker {
         // A free Eq/Stringable hook matches the requirement's TYPES; a parameter name is
         // surface-only (labels). The rule belongs to the protocol, so EVERY reader — the free hook,
         // a listing (`struct P(Eq)`) and a bound — agrees; a user protocol of the same name keeps
-        // the exact-name rule.
-        let names_ignored =
-            pinfo.is_std && matches!(protocol_display.as_str(), "Eq" | "Stringable");
+        // the exact-name rule. For a DEFAULT a miss is no error but another method, so a name alone
+        // never decides it (Rust, Python).
+        let required = pinfo.methods.iter().find(|(n, _)| n == mname);
+        let names_ignored = required.is_none()
+            || pinfo.is_std && matches!(protocol_display.as_str(), "Eq" | "Stringable");
         let pmap: HashMap<String, Ty> = pinfo
             .type_params
             .iter()
@@ -601,7 +604,11 @@ impl Checker {
             | Ty::Unknown
             | Ty::Var(_) => self.nominal_param_map(ty),
         };
-        let Some((_, msig)) = pinfo.methods.iter().find(|(n, _)| n == mname) else {
+        let default = || pinfo.defaults.iter().find(|d| d.name == mname);
+        let Some(msig) = required
+            .map(|(_, sig)| sig)
+            .or_else(|| default().map(|d| &d.sig))
+        else {
             return Ok(());
         };
         {

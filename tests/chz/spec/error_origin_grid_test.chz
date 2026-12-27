@@ -2,8 +2,8 @@
 #
 # `origin()` is `protocol Error`'s bodied default: a type that declares only `error()` and lists
 # `Error` still gets `origin()`, a `Location?` (Python `__traceback__`, Rust `panic::Location`). A
-# CONCRETE value declaring `fn origin(self) -> Location?` answers with it; through an `Error`
-# receiver the default answers (the raise stamp), and the type's own `line`/`col` stay its own.
+# type declaring `fn origin(self) -> Location?` answers with it, also through an `Error` value;
+# `Error.origin(e)` still gives the raise stamp. A type's own `line`/`col` stay its own.
 # The first `!x` of a value stamps it (Python: the traceback starts at the `raise`); a later `!e`,
 # a `?` and a `recover` boundary keep that stamp. A std `!x` or `panic` names none.
 
@@ -137,7 +137,7 @@ test fn a_std_panic_names_no_origin() {
     }
 }
 
-test fn a_declared_origin_wins_on_a_concrete_value() {
+test fn a_declared_origin_wins() {
     l := Located()
     match l.origin() {
         None { assert false, "expected the declared origin" }
@@ -148,7 +148,7 @@ test fn a_declared_origin_wins_on_a_concrete_value() {
     }
     match f() {
         ?_ { assert false, "expected Err" }
-        !e { assert line_of(e) == ?147, "line: {line_of(e)}" }
+        !e { assert [line_of(e), Error.origin(e)?.line] == [?42, ?147], "line: {line_of(e)}" }
     }
 }
 

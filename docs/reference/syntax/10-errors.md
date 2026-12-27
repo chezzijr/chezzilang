@@ -332,9 +332,10 @@ match e.origin() {
 ```
 
 - **A field does not take the default's slot.** A data field named `origin` is still a field:
-  `d.origin` reads it, and `d.origin()` reaches the `Error.origin` default. A method named `origin`
-  — with any signature — is the type's `d.origin()` answer, and the default stays reachable through
-  UFCS (`Error.origin(d)`) or a protocol-typed value (`e: Error = d; e.origin()`). A CALLABLE field
+  `d.origin` reads it, and `d.origin()` reaches the `Error.origin` default. A method
+  `fn origin(self) -> Location?` replaces the default, also through a protocol value
+  (`e: Error = d; e.origin()`); `Error.origin(d)` still gives the stamp. A method of another signature
+  answers `d.origin()` only. A CALLABLE field
   (`origin: fn() -> str`) shadows the default: `d.origin()` calls the field. A type that does not
   list `Error` has no rule. Fields named `line`, `col` or `file` are the type's own.
 

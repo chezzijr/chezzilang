@@ -327,7 +327,8 @@ fn a_user_protocol_named_like_a_std_one_keeps_its_embed_rules() {
 }
 
 /// Every method of every std protocol: it is a hook exactly when the protocol is the one `HOOKS`
-/// names for it. `std.codec`'s `Source.str` has a hook's name and is an ordinary method.
+/// names for it. `std.codec`'s `Source.str` has a hook's name and is an ordinary method;
+/// `Iterator.iter` is a default.
 #[test]
 fn a_std_requirement_is_a_hook_only_in_the_hooks_own_protocol() {
     use crate::base::hooks::{HOOKS, Hook};
@@ -362,5 +363,5 @@ fn a_std_requirement_is_a_hook_only_in_the_hooks_own_protocol() {
         HOOKS.len(),
         "each hook's protocol declares its method"
     );
-    assert_eq!(namesakes, ["Source.str", "Sink.str"]);
+    assert_eq!(namesakes, ["Source.str", "Sink.str", "Iterator.iter"]);
 }

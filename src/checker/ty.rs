@@ -1506,6 +1506,8 @@ pub enum Resolution {
     Provider,
     /// A bound's instance method read through a type parameter (`T.get`): a synthesized fn of
     /// `arity` params that calls `method` on its first argument, dispatched on its runtime type.
+    /// `method` is the name the receiver's row is read by: a default's is its
+    /// `protocol_default_provider` name.
     ParamMethodFn { method: String, arity: usize },
     /// Recorded on a CALL node: this call indexes its callee with the call's `bracket`, then calls
     /// the element (`fs[k](10)`, `Op::GetIndex` + `Op::Call`).

@@ -6,8 +6,9 @@
 pub const PROVIDER_PREFIX: &str = "$def$";
 
 /// Name prefix of the provider-table entry for a shared **protocol default** (`$proto$Shape.describe`):
-/// UFCS `Shape.describe(sq)` and a protocol-typed receiver's default call reach the one proto the
-/// compiler compiled in Pass 2.5, after the calling module. Also unspellable in source.
+/// UFCS `Shape.describe(sq)` reaches the one proto the compiler compiled in Pass 2.5, after the
+/// calling module. Also the method name a type's row holds what a default call through a protocol
+/// value or a bound runs: its override, else that proto. Unspellable in source.
 pub const PROTOCOL_DEFAULT_PREFIX: &str = "$proto$";
 
 /// The provider-table name of protocol `protocol`'s bodied default `method`.

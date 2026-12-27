@@ -166,6 +166,10 @@ impl Checker {
             && args.is_empty()
             && let Some(elem) = self.builtin_iter_elem(&obj_ty)
         {
+            // An `Iterator[T]` slot may hold a user type, whose `iter` is not always the hook.
+            if Self::is_cursor_ty(&obj_ty) {
+                self.record_hook_call(name_span, Hook::Iter.protocol(), method, span);
+            }
             return Ty::Struct(BuiltinType::Iterator.name().to_string(), vec![elem]);
         }
         if self.hook_requirement("Contains", method).is_some()
@@ -320,15 +324,7 @@ impl Checker {
                     (msig, ptps)
                 });
                 if let Some((msig, ptps)) = found {
-                    self.record_hook_call(name_span, pname, method, span);
-                    // A DEFAULT of the protocol is called directly (its shared proto), not through
-                    // the witness's same-named member: a type that wrote `fn origin(self) -> str`
-                    // beside `Error.origin` must still answer the default through `e: Error`.
-                    if let Some(owner) = self.protocol_default_owner(pname, method)
-                        && let Some(id) = self.call_ctx.as_ref().map(|c| c.id)
-                    {
-                        self.record_protocol_default_call(id, &owner, method, name_span);
-                    }
+                    self.record_protocol_call(pname, method, name_span, span);
                     // OBJECT SAFETY — `Self` in a parameter slot is un-dispatchable through a
                     // protocol value: it erases which witness it holds, so `a.add(b)` over two
                     // `Vecish` values could hand a `W` to `V::add`. Rejected with the remedy, not
@@ -400,9 +396,12 @@ impl Checker {
                 self.error_help(
                     name_span,
                     format!(
-                        "type {obj_ty} has no method '{method}' (an iterator only has `next()`)"
+                        "type {obj_ty} has no method '{method}' (an iterator only has `next()` and `iter()`)"
                     ),
-                    suggest::did_you_mean(method, &[Hook::Next.method().to_string()]),
+                    suggest::did_you_mean(
+                        method,
+                        &[Hook::Next, Hook::Iter].map(|h| h.method().to_string()),
+                    ),
                 );
                 Ty::Unknown
             }
@@ -1285,7 +1284,7 @@ impl Checker {
                 // `Self` maps to the receiver `Ty::Param(pname)`, and the parameterized protocol's
                 // own params to the bound's args (`Container[int]` ⇒ `T ↦ int`).
                 if let Some((proto, msig, map)) = self.bound_method(pname, method, &|_| true) {
-                    self.record_hook_call(name_span, &proto.name, method, span);
+                    self.record_protocol_call(&proto.name, method, name_span, span);
                     let expected: Vec<Ty> = match msig.params.split_first() {
                         Some((_recv, rest)) => rest.iter().map(|t| subst(t, &map)).collect(),
                         None => Vec::new(),

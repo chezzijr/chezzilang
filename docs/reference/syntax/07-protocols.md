@@ -10,8 +10,12 @@ signature is the conforming type. Another module uses a protocol after
 
 A method with a body is a default, as Rust's `trait` provided method. Only a type that **lists** the
 protocol inherits it, and only for a name the type does not itself declare as a method. A method of
-another signature is ordinary: `d.m()` calls it, while the default stays reachable through UFCS
-(`Protocol.m(d)`) or a protocol-typed value (`e: Error = d; e.origin()`). A DATA field named after a
+the same signature overrides the default, also through a protocol value and a bound (Rust, Python). The
+signature is the parameter types and the return type, not the parameter names. A type that lists the
+protocol twice (`P[int], P[str]`) overrides only with a signature that fits both, and a method with a
+`where` that some instantiation fails is no override (Rust E0276). Any other method of the name is
+ordinary: `d.m()` calls it, and a protocol value, a bound and UFCS (`Protocol.m(d)`) still run the
+default. A DATA field named after a
 default is not a method: `d.m` reads the field and `d.m()` still reaches the default. A callable
 (fn-typed) field of the name shadows the default: `d.m()` calls the field. A default is checked
 once as a method of the protocol, with `Self` bound to the protocol and no fields, so it may call the
@@ -24,9 +28,26 @@ with the receiver as the first argument: `Shape.area(sq)`, `Error.origin(e)`, `E
 bodied default runs the protocol's own body — the same body a listing type inherits — so a
 same-named method on the receiver cannot stand in for it. A requirement dispatches on the receiver
 (its own method, or the built-in row for `int`/`str`/…). A STATIC requirement has no receiver and is
-rejected here: call it on a concrete type or through a bound. A protocol-typed receiver's DEFAULT
-call (`e: Error = d; e.origin()`) takes the same route and reaches the default, not the witness's
-same-named member; its requirement calls keep dispatching through the witness.
+rejected here: call it on a concrete type or through a bound.
+
+```chezzi
+protocol B {
+    fn b(self) -> int
+    fn a(self) -> int { return 1 }
+}
+struct Over(B) {
+    fn b(self) -> int { return 5 }
+    fn a(self) -> int { return 7 }            # overrides
+}
+struct Other(B) {
+    fn b(self) -> int { return 5 }
+    fn a(self, k: int) -> str { return "own" } # another signature: an ordinary method
+}
+fn call[T: B](x: T) -> int { return x.a() }
+x: B = Over()
+print(x.a(), call(Over()), B.a(Over()))       # 7 7 1
+print(call(Other()), Other().a(2))            # 1 own
+```
 
 A struct or enum is free `Eq` and `Stringable` with nothing listed (its `==` is structural and its
 display is the default). An `eq(self, other: Self) -> bool` or `str(self) -> str` with those exact
@@ -423,6 +444,8 @@ reported under the protocol you asked for, with the parent's reason: `type N doe
 A struct that **lists** a protocol (`struct G(Greeter)`, §7) writes that protocol's own methods and
 must satisfy each of its parents: `struct G(Greeter)` where `protocol Greeter(Named)` is an error
 at `Greeter` (*'G' lists Greeter, which needs Named: list (Named)*) until `G` satisfies `Named`.
+The parents are asked again for each instantiation: a `S[Tag]` whose `next` needs `T: Comparable` does not
+fit a slot of `protocol Named(Iterator[int])`.
 Listing a protocol does not list its parents for CONFORMANCE: `G` must still satisfy `Named` on its
 own. The operator HOOKS are the exception: a listed protocol's parent chain counts, so a type that
 lists `Hashable` (or `Comparable`) and writes `eq` has that `eq` drive `==` and be the equality a

@@ -110,12 +110,13 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
     // witness params and what fills each witness at each call site. The compiler CONSUMES it — it
     // never re-derives which protocols carry a static requirement (that resolves through
     // imports/aliases/embeds, which is checker work).
-    let (kw, wt, ct, ns, rc, conflicts, rs, nf, wr, ht, hc, fw, lp, dv) = tables;
+    let (kw, wt, ct, ns, rc, conflicts, rs, nf, wr, ht, hc, fw, lp, ov, dv) = tables;
     reject_table_conflicts(conflicts)?;
     c.hook_table = ht;
     c.hook_calls = hc;
     c.field_widths = fw;
     c.listed_protocols = lp;
+    c.default_overrides = ov;
     c.derived = dv;
     c.fall_off = nf;
     c.call_plans = kw;
@@ -188,6 +189,23 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
     for (name, pid) in default_providers {
         let home = c.program.proto_home.get(pid).copied().unwrap_or_default();
         c.provider_defs.insert(name, (pid, home));
+    }
+    // Each override joins the type's method map a second time, under the default's own name: that is
+    // the name a call through the protocol sends.
+    for (key, overrides) in std::mem::take(&mut c.default_overrides) {
+        let methods = match c.program.structs.get_mut(&key) {
+            Some(def) => Some(&mut def.methods),
+            None => c.program.enum_methods.get_mut(&key),
+        };
+        let Some(methods) = methods else {
+            continue;
+        };
+        for (protocol, m) in overrides {
+            if let Some(&pid) = methods.get(&m) {
+                let name = crate::base::provider_name::protocol_default_provider(&protocol, &m);
+                methods.insert(name, pid);
+            }
+        }
     }
     // A default the type did not write joins its method map, pointing at the shared proto. Own
     // methods were inserted in Pass 2, so `entry` keeps an override.
@@ -342,6 +360,8 @@ struct Compiler {
     field_widths: crate::checker::FieldWidthTable,
     /// The protocol keys each declared type lists. See [`ListedProtocolTable`].
     listed_protocols: crate::checker::ListedProtocolTable,
+    /// The own methods that override a protocol default, from the checker's decision.
+    default_overrides: crate::checker::DefaultOverrideTable,
     /// The derived `hash`/`compare` bodies to synthesize, from the checker's decision.
     derived: crate::checker::DerivedTable,
     /// A bodied protocol default, compiled ONCE, keyed `(protocol runtime key, method name)`. Each
@@ -473,7 +493,8 @@ impl Compiler {
     }
 
     /// The defaults a type inherits from the protocols its declaration lists, sorted by protocol
-    /// then method, as `(method, shared proto)`. A type's own method is inserted FIRST and wins.
+    /// then method, as `(method, shared proto)`: once under its name and once under the default's own
+    /// name. A type's own method is inserted FIRST and wins.
     fn inherited_defaults_of(&self, listed: &[String]) -> Vec<(String, ProtoId)> {
         let mut out = Vec::new();
         for protocol in listed {
@@ -484,7 +505,13 @@ impl Compiler {
                 .map(|((_, m), pid)| (m, *pid))
                 .collect();
             hits.sort_by(|a, b| a.0.cmp(b.0));
-            out.extend(hits.into_iter().map(|(m, pid)| (m.clone(), pid)));
+            for (m, pid) in hits {
+                out.push((m.clone(), pid));
+                out.push((
+                    crate::base::provider_name::protocol_default_provider(protocol, m),
+                    pid,
+                ));
+            }
         }
         out
     }
@@ -659,6 +686,7 @@ impl Compiler {
             hook_calls: crate::checker::HookCallTable::new(),
             field_widths: crate::checker::FieldWidthTable::new(),
             listed_protocols: crate::checker::ListedProtocolTable::new(),
+            default_overrides: crate::checker::DefaultOverrideTable::new(),
             derived: crate::checker::DerivedTable::new(),
             protocol_defaults: HashMap::new(),
             pending_inheritance: Vec::new(),

@@ -642,6 +642,92 @@ fn iter_idempotent_on_generator_and_cursor() {
     ok("fn main() {\n    it := [1, 2, 3].iter().iter()\n    print(it.next())\n}\nmain()\n");
 }
 
+/// An `Iterator[T]` slot takes a type that lists `Iterator[T]`, and nothing else.
+#[test]
+fn an_iterator_slot_takes_only_a_type_that_lists_it() {
+    let up = "import Iterable, Iterator from std.iter\nstruct Up(Iterator[int]) {\n    n: int\n    fn next(self) -> int? {\n        return None\n    }\n}\nstruct Bare {\n    n: int\n    fn next(self) -> int? {\n        return None\n    }\n}\nstruct Two(Iterable[str], Iterator[int]) {\n    n: int\n    fn next(self) -> int? {\n        return None\n    }\n    fn iter(self) -> Iterator[str] {\n        return [\"a\"].iter()\n    }\n}\nfn g[S: Iterator[int]](s: S) {}\n";
+    ok(&format!(
+        "{up}x: Iterator[int] = Up(0)\nprint(x == Up(0))\ng(Up(0))\n"
+    ));
+    for (value, slot) in [
+        ("Up(0)", "Iterator[str]"),
+        ("[1]", "Iterator[int]"),
+        ("5", "Iterator[int]"),
+        ("Bare(0)", "Iterator[int]"),
+        ("Two(0)", "Iterator[int]"),
+        ("Two(0)", "Iterator[str]"),
+    ] {
+        rejects(
+            &format!("{up}x: {slot} = {value}\n"),
+            &format!("to variable of type {slot}"),
+        );
+    }
+    rejects(
+        &format!("{up}g(Two(0))\n"),
+        "'next' yields int, 'iter' yields str",
+    );
+    rejects(
+        &format!("{up}x: Iterator[int] = Up(0)\nprint(x == Bare(0))\n"),
+        "cannot compare",
+    );
+}
+
+/// A slot of a child protocol asks the parents of the same instantiation: what fits `Named` fits
+/// `Iterator[int]`, for the type's `next` and for the `iter` that `for` runs.
+#[test]
+fn a_child_protocol_slot_asks_the_parent_of_the_instantiation() {
+    let program = |list: &str, hooks: &str, tail: &str| {
+        format!(
+            "import Iterable, Iterator from std.iter\nimport Comparable from std.cmp\nprotocol Named(Iterator[int]) {{\n    fn name(self) -> str\n}}\nstruct Tag {{}}\nstruct S[T]({list}) {{\n    v: T\n    fn name(self) -> str {{ return \"s\" }}\n    {hooks}\n}}\nfn g[N: Named](n: N) {{}}\n{tail}\n"
+        )
+    };
+    let next = "fn next(self) -> int? { return None }";
+    let text = format!("{next}\n    fn iter(self) -> Iterator[str] {{ return [\"a\"].iter() }}");
+    let cond_iter = format!(
+        "{next}\n    fn iter(self) -> Iterator[int] where T: Comparable {{ return [1].iter() }}"
+    );
+    let cond_next = "fn next(self) -> int? where T: Comparable { return None }";
+    let list = "Named, Iterator[int]";
+    for slot in ["x: Named = ", "x: Iterator[int] = ", "g"] {
+        let use_of = |arg: &str| match slot {
+            "g" => format!("g(S({arg}))"),
+            _ => format!("{slot}S({arg})"),
+        };
+        // An `Iterator[T]` slot names the two types, with no reason.
+        let miss = |why: &'static str| match slot {
+            "x: Iterator[int] = " => "to variable of type Iterator[int]",
+            _ => why,
+        };
+        rejects(
+            &program(list, &text, &use_of("1")),
+            miss("'next' yields int, 'iter' yields str"),
+        );
+        for hooks in [cond_iter.as_str(), cond_next] {
+            rejects(
+                &program(list, hooks, &use_of("Tag()")),
+                miss("requires Tag: Comparable"),
+            );
+            ok(&program(list, hooks, &use_of("1")));
+        }
+        for iter in [
+            "",
+            "fn iter(self) -> Iterator[int] { return [1].iter() }",
+            "fn iter(self, k: int) -> Iterator[str] { return [\"a\"].iter() }",
+        ] {
+            ok(&program(
+                list,
+                &format!("{next}\n    {iter}"),
+                &use_of("Tag()"),
+            ));
+        }
+    }
+    ok(&program(
+        "Named, Iterator[int], Iterable[str]",
+        &text,
+        "x: Iterable[str] = S(1)",
+    ));
+}
+
 #[test]
 fn iterable_struct_with_only_iter() {
     // A user struct with iter(self) -> Iterator[E] (but no next) satisfies Iterable and is for-iterable.

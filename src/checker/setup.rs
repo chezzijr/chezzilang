@@ -144,6 +144,7 @@ impl Checker {
             hook_calls: crate::checker::HookCallTable::new(),
             field_widths: crate::checker::FieldWidthTable::new(),
             listed_protocols: crate::checker::ListedProtocolTable::new(),
+            default_overrides: crate::checker::DefaultOverrideTable::new(),
             derived: crate::checker::DerivedTable::new(),
             fresh_subscripts: Default::default(),
             sum_seeds: crate::checker::SumSeedTable::new(),

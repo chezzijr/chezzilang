@@ -806,9 +806,9 @@ protocol Any {}
 
 # `Error` — what the error side of `T!E` carries. One requirement: `error(self) -> str`. The
 # `origin()` default reports where the value first became an error, or `None` when it never was or
-# was made inside the standard library. Every type that lists `Error` inherits both; a type that
-# declares `fn origin(self) -> Location?` with the same signature replaces the default, and no other
-# member may be named `origin`.
+# was made inside the standard library. Every type that lists `Error` inherits it; a type that
+# declares `fn origin(self) -> Location?` replaces it. An `origin` of another signature is an ordinary
+# method: a call through `Error` still runs the default.
 protocol Error {
     # the message for this error
     fn error(self) -> str

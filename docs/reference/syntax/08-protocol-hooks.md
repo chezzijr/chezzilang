@@ -109,7 +109,9 @@ to_list("ab")              # ["a", "b"]   (T = str)
 ```
 
 `Iterable[T]` promises only `.iter() -> Iterator[T]`; `Iterator[T]` also promises `.next()`. Every
-`Iterator` is `Iterable` (its `iter()` returns itself). A struct with only
+`Iterator` is `Iterable`: `iter` is a default of `Iterator` that returns the value itself. A type that
+lists `Iterator[T]` fits an `Iterator[T]` slot, bound or not, unless its own `iter` yields another
+element type (below) or has a `where` that the value fails. A struct with only
 `iter(self) -> Iterator[E]` satisfies `Iterable` and is for-iterable, but its element is not recovered
 in bound position: bound it with a concrete arg (`[S: Iterable[int]]`) or annotate the parameter
 `Iterable[int]`.
@@ -128,7 +130,7 @@ instantiation.
 ```
 import Iterable, Iterator from std.iter
 
-struct Both(Iterable[str]) {
+struct Both(Iterable[str], Iterator[int]) {
     n: int
     fn next(self) -> int? { return None }
     fn iter(self) -> Iterator[str] { return ["a", "b"].iter() }
