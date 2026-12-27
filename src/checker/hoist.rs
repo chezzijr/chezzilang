@@ -1049,7 +1049,7 @@ impl Checker {
             | StmtKind::Expr(_) => return,
         };
         let saved = self.enter_type_params(type_params);
-        self.record_default_overrides(&self.bare_key(name), &ty);
+        self.record_default_overrides(s, &self.bare_key(name), &ty);
         self.exit_type_params(saved);
         if protocols.is_empty() {
             return;
@@ -1106,9 +1106,7 @@ impl Checker {
             let Some(pinfo) = self.protocol_shape(&top.name).cloned() else {
                 continue;
             };
-            // A bundle (parents, no own method: `Arithmetic`, `Num`) is an alias of its parts,
-            // never listed (Rust: a trait alias cannot be implemented).
-            if pinfo.methods.is_empty() && !pinfo.embeds.is_empty() {
+            if pinfo.is_bundle() {
                 let parts: Vec<String> = pinfo.embeds.iter().map(bound_text).collect();
                 self.error(
                     entry.span,
@@ -1227,7 +1225,9 @@ impl Checker {
                     .requirement_matches(&ty, &top.name, &top.args, &pinfo, mname, &methods)
                 {
                     Ok(()) | Err(super::proto::ReqMiss::Bound { .. }) => continue,
-                    Err(miss @ super::proto::ReqMiss::Shape(_)) => miss.text(),
+                    Err(
+                        miss @ (super::proto::ReqMiss::Shape(_) | super::proto::ReqMiss::Names(_)),
+                    ) => miss.text(),
                 };
                 let prefix = format!("type {ty} does not satisfy {shown} ");
                 let why = miss.strip_prefix(&prefix).unwrap_or(&miss).to_string();
@@ -1280,8 +1280,10 @@ impl Checker {
     /// the free `Eq`: the one owner of what a default call through the protocol runs. A type has one
     /// answer per default, so an override has the default's signature for EVERY listing of the
     /// protocol (`P[int], P[str]`) and for every instantiation: a `where` bound that the type's own
-    /// parameters do not already meet makes it an ordinary method (Rust E0276).
-    fn record_default_overrides(&mut self, key: &str, ty: &Ty) {
+    /// parameters do not already meet makes it an ordinary method (Rust E0276). One that differs in a
+    /// parameter's name alone is an error, as for a requirement: a labelled call would bind by the
+    /// protocol's names on one path and by the type's on the other.
+    fn record_default_overrides(&mut self, s: &Stmt, key: &str, ty: &Ty) {
         let (listed, methods) = if matches!(ty, Ty::Enum(..)) {
             (self.enum_listed.get(key), self.enum_methods.get(key))
         } else {
@@ -1295,7 +1297,7 @@ impl Checker {
             name: "Eq".to_string(),
             args: Vec::new(),
         };
-        let mut found: BTreeMap<(String, String), bool> = BTreeMap::new();
+        let mut found: BTreeMap<(String, String), Result<bool, String>> = BTreeMap::new();
         for b in listed.into_iter().flatten().chain([&free]) {
             let Some(pinfo) = self.protocol_shape(&b.name) else {
                 continue;
@@ -1306,22 +1308,35 @@ impl Checker {
                     // A value whose `iter` hook fails its `where` is no `Iterator` at all
                     // ([`Self::user_nominal_satisfies`]), so for every `Iterator` the bound holds.
                     let bound_holds = pinfo.is_std && b.name == "Iterator";
-                    *found.entry(hit).or_insert(true) &= match self
-                        .requirement_matches(ty, &b.name, &b.args, pinfo, &d.name, methods)
-                    {
-                        Ok(()) => true,
-                        Err(super::proto::ReqMiss::Bound { .. }) => bound_holds,
-                        Err(super::proto::ReqMiss::Shape(_)) => false,
-                    };
+                    let verdict = found.entry(hit).or_insert(Ok(true));
+                    match self.requirement_matches(ty, &b.name, &b.args, pinfo, &d.name, methods) {
+                        Ok(()) => {}
+                        Err(super::proto::ReqMiss::Bound { .. }) if bound_holds => {}
+                        Err(
+                            super::proto::ReqMiss::Bound { .. } | super::proto::ReqMiss::Shape(_),
+                        ) => *verdict = Ok(false),
+                        Err(miss @ super::proto::ReqMiss::Names(_)) if *verdict != Ok(false) => {
+                            *verdict = Err(miss.text());
+                        }
+                        Err(super::proto::ReqMiss::Names(_)) => {}
+                    }
                 }
             }
         }
-        let found: Vec<(String, String)> = found
-            .into_iter()
-            .filter_map(|(hit, overrides)| overrides.then_some(hit))
-            .collect();
-        if !found.is_empty() {
-            self.default_overrides.insert(key.to_string(), found);
+        let mut overrides: Vec<(String, String)> = Vec::new();
+        for (hit, verdict) in found {
+            match verdict {
+                Ok(true) => overrides.push(hit),
+                Ok(false) => {}
+                Err(why) => {
+                    if let Some(span) = method_name_span(s, &hit.1) {
+                        self.error(span, why);
+                    }
+                }
+            }
+        }
+        if !overrides.is_empty() {
+            self.default_overrides.insert(key.to_string(), overrides);
         }
     }
 
@@ -1454,7 +1469,9 @@ impl Checker {
             let pinfo = &self.protocols[&protocol];
             let defaults = pinfo.defaults.clone();
             let listed_args = self
-                .listed_protocol_args(&ty, &protocol)
+                .protocol_args(&ty, &protocol)
+                .into_iter()
+                .next()
                 .unwrap_or_default();
             let mut map: HashMap<String, Ty> =
                 pinfo.type_params.iter().cloned().zip(listed_args).collect();
@@ -1736,13 +1753,8 @@ fn requirement_text(mname: &str, req: &FnSig, pmap: &HashMap<String, Ty>) -> Str
 }
 
 /// A protocol reference as written: `Index[K, V]`, `Add`.
-fn bound_text(b: &TyBound) -> String {
-    let name = crate::base::words::bare_display(&b.name);
-    if b.args.is_empty() {
-        return name.to_string();
-    }
-    let args: Vec<String> = b.args.iter().map(|a| a.to_string()).collect();
-    format!("{name}[{}]", args.join(", "))
+pub(super) fn bound_text(b: &TyBound) -> String {
+    super::satisfies::applied_text(&b.name, &b.args)
 }
 
 /// The source span of a struct/enum method's NAME token, for a diagnostic about that method.

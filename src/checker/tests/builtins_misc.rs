@@ -728,6 +728,40 @@ fn a_child_protocol_slot_asks_the_parent_of_the_instantiation() {
     ));
 }
 
+/// A bundle has no method of its own. A child protocol with only defaults has one, so a type lists
+/// it, and a type that lists only the parent is not one (Rust E0277).
+#[test]
+fn a_child_protocol_with_only_defaults_is_no_bundle() {
+    let decls = "protocol B {\n    fn b(self) -> int\n}\nprotocol C(B) {\n    fn c(self) -> int { return 100 }\n}\nprotocol Both(B)\nstruct S(B, C) {\n    fn b(self) -> int { return 1 }\n}\nstruct OnlyB(B) {\n    fn b(self) -> int { return 1 }\n}\nfn g[T: C](t: T) {}\n";
+    ok(&format!("{decls}x: C = S()\ng(S())\ny: Both = OnlyB()\n"));
+    for call in ["x: C = OnlyB()", "g(OnlyB())"] {
+        rejects(&format!("{decls}{call}\n"), "OnlyB does not list C");
+    }
+    rejects(
+        &format!("{decls}struct Z(B, Both) {{\n    fn b(self) -> int {{ return 1 }}\n}}\n"),
+        "Both is a bundle; list its parts: (B)",
+    );
+}
+
+/// An override names its parameters as the default does, as a requirement's method must. A method
+/// that is no override for another reason keeps any names.
+#[test]
+fn an_override_with_other_parameter_names_is_rejected() {
+    let program = |list: &str, sig: &str| {
+        format!(
+            "protocol P[E] {{\n    fn f(self, a: E, b: E) -> int {{ return 1 }}\n}}\nstruct S({list}) {{\n    fn f({sig}) -> int {{ return 2 }}\n}}\n"
+        )
+    };
+    ok(&program("P[int]", "self, a: int, b: int"));
+    rejects(
+        &program("P[int]", "self, b: int, a: int"),
+        "method 'f' parameter 1 is named 'b', but P declares 'a'",
+    );
+    ok(&program("P[int]", "self, x: str, y: str"));
+    ok(&program("P[int], P[str]", "self, b: int, a: int"));
+    ok(&program("P[str], P[int]", "self, b: int, a: int"));
+}
+
 #[test]
 fn iterable_struct_with_only_iter() {
     // A user struct with iter(self) -> Iterator[E] (but no next) satisfies Iterable and is for-iterable.
@@ -868,7 +902,7 @@ fn value_level_widening_still_ok() {
 }
 
 /// An `Iterable[T]`-ANNOTATED param forwards into an `[S: Iterable[T], T]` bound, and the bound
-/// recovers `T` from it (`satisfies_args`/`recover_iter_elems` both route through `iterable_elem`).
+/// recovers `T` from it (`protocol_args` reads it from the value's own arguments).
 #[test]
 fn iterable_annotated_param_forwards_into_iterable_bound() {
     ok(

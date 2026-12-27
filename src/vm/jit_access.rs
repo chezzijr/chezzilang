@@ -367,8 +367,7 @@ impl Lower<'_, '_> {
             return Err(());
         };
         // One way out leaves this run, so the operands below go to `vm.stack`.
-        self.sync();
-        self.entry_vst.clear();
+        self.sync_run();
         let it = self.load_slot(slot);
         let done = self.bcx.create_block();
         self.bcx.append_block_param(done, types::I64);
@@ -490,8 +489,7 @@ impl Lower<'_, '_> {
             return Err(());
         };
         // Both ways out leave this run, so the operands below go to `vm.stack`.
-        self.sync();
-        self.entry_vst.clear();
+        self.sync_run();
         let word = self.load_slot(*scrut);
         let addr = self.enum_object(word, ip);
         let id = self.load(types::I32, (addr, self.layout.enum_id));

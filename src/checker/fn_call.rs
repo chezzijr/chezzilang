@@ -63,7 +63,7 @@ impl Checker {
         for (decl, actual) in field_tys.iter().zip(&arg_tys) {
             self.unify_arg(decl, actual, &mut sub);
         }
-        self.recover_iter_elems(&tps, &mut sub, span);
+        self.recover_protocol_args(&tps, &mut sub, span);
         // Expected-type checking-mode: a `let`/return/param annotation (`Heap[int]`) seeds
         // any type param the args left FREE, BEFORE the deadlock probe — so the annotation
         // breaks the `Heap([], fn(a, b): a < b)` deadlock (it pins `T`, which in turn pins

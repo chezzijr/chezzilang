@@ -240,13 +240,18 @@ impl Checker {
         seed: &HashMap<String, Ty>,
         tps: &[TyParam],
     ) -> (Vec<Ty>, Vec<ArgPass>) {
+        if self.generic_args_open == 0 {
+            self.solved_slots.clear();
+        }
+        self.generic_args_open += 1;
         // A callee's own still-unbound param never passes as a caller's same-named param.
         let free: Vec<String> = tps
             .iter()
             .filter(|tp| !owned.contains_key(&tp.name))
             .map(|tp| tp.name.clone())
             .collect();
-        args.iter()
+        let out = args
+            .iter()
             .enumerate()
             .map(|(i, a)| {
                 let slot = declared.get(i).map(|d| subst(d, owned));
@@ -254,6 +259,9 @@ impl Checker {
                     && ty_concrete_but(s, &|n| self.rigid_param(n, &free))
                 {
                     return (self.infer_arg_at(a, Some(s)), ArgPass::Checked);
+                }
+                if let Some(s) = self.solved_slots.get(&a.id.0).cloned() {
+                    return (self.infer_arg_at(a, Some(&s)), ArgPass::Checked);
                 }
                 // An overloaded method value picks by its fn slot's param types alone: a slot
                 // whose return is still free (`fn(int) -> T`) seeds it now; one whose params are
@@ -267,6 +275,15 @@ impl Checker {
                     }
                     return (Ty::Unknown, ArgPass::Deferred);
                 }
+                // Known but for the arguments of its protocols (`Bx[P[T]]`, `fn(int) -> P[T]`): the
+                // argument is read there, with a hole for each, a closure's body too.
+                let open_slot = slot.as_ref().filter(|s| holds_protocol(s)).map(|s| {
+                    let open = free.iter().map(|n| (n.clone(), Ty::Unknown)).collect();
+                    subst(s, &open)
+                });
+                let at_open_protocol = open_slot
+                    .as_ref()
+                    .is_some_and(|s| self.known_but_protocol_args(s));
                 // A seed is a guess at `T`, so it reaches an argument only where the slot IS that
                 // `T`, and as a seed: `5` stays `int`, `?5` and `None` read their carrier from it.
                 // Substituted into a compound slot (`List[T]`, `fn(T) -> T`) it would be an owned
@@ -277,6 +294,7 @@ impl Checker {
                 };
                 if let ExprKind::Closure { ret, .. } = &a.kind
                     && seeded.is_none()
+                    && !at_open_protocol
                 {
                     let mark = self.diag_mark();
                     // Keep the closure's unannotated params `Unknown` in the unification prepass —
@@ -292,9 +310,61 @@ impl Checker {
                 if let Some(s) = seeded {
                     return (self.infer_arg_seeded(a, s), ArgPass::Checked);
                 }
+                // A literal's elements (`[A(), B()]`, a pack) may be different types that are one
+                // protocol, so it is read as the owner of `List[P[?]]` and fills the hole from them.
+                // An error there may only say that `T` is not solved yet: the solved slot decides.
+                let solved = |t: &Ty| ty_concrete_but(t, &|n| self.rigid_param(n, &free));
+                if let (Some(s), Some(open)) = (&slot, open_slot) {
+                    let hint =
+                        (at_open_protocol || Self::has_open_protocol(s, &solved)).then_some(open);
+                    let mark = self.diag_mark();
+                    let t = match &hint {
+                        Some(h) => self.infer_arg_at(a, Some(h)),
+                        None => self.infer_value(a),
+                    };
+                    if self.errors.len() == mark.errors || self.generic_arg_prepass {
+                        return (t, ArgPass::Checked);
+                    }
+                    self.diag_rollback(mark);
+                    return (t, ArgPass::Deferred);
+                }
                 (self.infer_value(a), ArgPass::Checked)
             })
-            .unzip()
+            .unzip();
+        self.generic_args_open -= 1;
+        out
+    }
+
+    /// An argument whose first type does not fit its slot, read once more at the slot that the whole
+    /// call has solved: `D(S(1))` is a `D[S]` alone and a `D[P[int]]` at that slot (a type argument is
+    /// invariant, so the finished `D[S]` does not fit). Only a protocol gives one value two types.
+    /// `None` when it does not fit there either. The slot is kept for the rest of the outermost call,
+    /// so a nest of such arguments reads each one a bounded number of times.
+    fn read_at_solved_slot(&mut self, slot: &Ty, arg: &Expr) -> Option<Ty> {
+        if self.generic_arg_prepass
+            || !holds_protocol(slot)
+            || !ty_concrete_but(slot, &|n| self.rigid_param(n, &[]))
+            || self.solved_slots.get(&arg.id.0) == Some(slot)
+        {
+            return None;
+        }
+        let mark = self.diag_mark();
+        let t = self.infer_at_solved_slot(slot, arg);
+        if self.errors.len() == mark.errors && self.assignable(slot, &t) {
+            return Some(t);
+        }
+        self.diag_rollback(mark);
+        None
+    }
+
+    fn infer_at_solved_slot(&mut self, slot: &Ty, arg: &Expr) -> Ty {
+        if arg.id.0 != crate::ast::NodeId::SYNTH.0 && !self.generic_arg_prepass {
+            self.solved_slots.insert(arg.id.0, slot.clone());
+        }
+        self.generic_args_open += 1;
+        let t = self.infer_arg_at(arg, Some(slot));
+        self.generic_args_open -= 1;
+        t
     }
 
     /// Per-argument check for a generic ctor/call/method. `expected` is the arg's SUBSTITUTED declared
@@ -329,7 +399,7 @@ impl Checker {
             // re-check is the real enforcement; the `fallback` check still catches an arity or
             // annotated-return mismatch. The re-inferred type (`fn(int) -> int`) is RETURNED for
             // the caller's loop-back unify.
-            self.infer_arg_at(arg, Some(expected))
+            self.infer_at_solved_slot(expected, arg)
         } else {
             fallback.clone()
         };
@@ -342,6 +412,11 @@ impl Checker {
             ArgPass::Checked | ArgPass::Prepass { .. } | ArgPass::Deferred => fallback,
         };
         if !self.assignable(expected, fallback) {
+            if pass == ArgPass::Checked
+                && let Some(t) = self.read_at_solved_slot(expected, arg)
+            {
+                return t;
+            }
             let own = fallback;
             // A hole in a PLAIN value's type at a bare type-parameter slot is a cannot-infer, not
             // a wrong type: `?x` cannot supply an element type, and no message may print an open
@@ -362,6 +437,11 @@ impl Checker {
             let note = match float_fix_note_join(own, expected) {
                 "" => self.slot_note(expected, own),
                 float => float,
+            };
+            let note = match self.slot_choice_text(expected, own) {
+                Some(why) => format!(" \u{2014} {why}"),
+                None if note.is_empty() => self.protocol_note(expected, own),
+                None => note.to_string(),
             };
             let [own_s, expected_s] = Ty::render_distinct([own, expected]);
             self.error(

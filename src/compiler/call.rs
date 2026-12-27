@@ -435,15 +435,7 @@ impl Compiler {
             // user `eq` HOOK and falls back to structural equality otherwise. Rust resolves the same
             // call to `<T as PartialEq>::eq`; a CONCRETE receiver keeps the inherent-wins rule and
             // is recorded `false` by the checker, so it never lands here.
-            let eq_key = crate::checker::carrier_key(
-                self.current_module_idx,
-                self.kw_frag_ctx,
-                self.kw_frag_ord,
-                *name_span,
-            );
-            if self.hook_calls.get(&eq_key) == Some(&crate::base::hooks::Hook::Eq)
-                && args.len() == 1
-            {
+            if self.hook_call(*name_span) == Some(crate::base::hooks::Hook::Eq) && args.len() == 1 {
                 self.compile_expr(fc, obj)?;
                 self.compile_expr(fc, &args[0])?;
                 fc.emit(Op::Eq, span);
@@ -460,35 +452,11 @@ impl Compiler {
                 Some(srcs) => self.emit_witness_args(fc, &srcs, name, span)?,
                 None => 0,
             };
-            let ic = self.next_method_ic();
-            // TICKET-250 — a call the checker typed through a reserved protocol's requirement
-            // reads the hook table at run time; it never finds a method by name alone.
-            let hook_key = crate::checker::carrier_key(
-                self.current_module_idx,
-                self.kw_frag_ctx,
-                self.kw_frag_ord,
-                *name_span,
-            );
-            let op = match self.hook_calls.get(&hook_key) {
-                Some(&hook) => Op::CallHook {
-                    hook,
-                    method: self.method_id(name),
-                    argc: argc + w,
-                    ic,
-                },
-                // An `into` overload: the checker's pick for this call, by the witness key.
-                None => {
-                    let picked = self
-                        .overload_pick(*name_span)
-                        .unwrap_or_else(|| name.clone());
-                    Op::CallMethod {
-                        method: self.method_id(&picked),
-                        argc: argc + w,
-                        ic,
-                    }
-                }
-            };
-            fc.emit(op, span);
+            // An `into` overload: the checker's pick for this call, by the witness key.
+            let picked = self
+                .overload_pick(*name_span)
+                .unwrap_or_else(|| name.clone());
+            self.emit_requirement_call(fc, *name_span, &picked, argc + w, span);
             return Ok(());
         }
         if let ExprKind::Ident(_) = &callee.kind {
@@ -1051,17 +1019,54 @@ impl Compiler {
         }
         self.compile_expr(fc, recv)?;
         let argc = self.compile_call_args(fc, call_id, callee, rest, named, span)?;
-        let ic = self.next_method_ic();
         let sent = self.sent_method(call_id, method);
-        fc.emit(
-            Op::CallMethod {
-                method: self.method_id(&sent),
-                argc,
-                ic,
-            },
-            span,
-        );
+        let name_span = if let ExprKind::Field { name_span, .. } = &callee.kind {
+            *name_span
+        } else {
+            span
+        };
+        self.emit_requirement_call(fc, name_span, &sent, argc, span);
         Ok(())
+    }
+
+    /// The hook that the checker recorded for the call whose method name stands at `name_span`: the
+    /// call is typed through a reserved protocol's requirement.
+    fn hook_call(&self, name_span: Span) -> Option<crate::base::hooks::Hook> {
+        let key = crate::checker::carrier_key(
+            self.current_module_idx,
+            self.kw_frag_ctx,
+            self.kw_frag_ord,
+            name_span,
+        );
+        self.hook_calls.get(&key).copied()
+    }
+
+    /// Send `method` to a receiver under its `argc` arguments. A hook call ([`Self::hook_call`])
+    /// reads the hook table at run time and never finds a method by name alone (TICKET-250); `Eq`'s
+    /// is the opcode of `==`, so `Eq.eq(a, b)` and `a == b` are one dispatch.
+    fn emit_requirement_call(
+        &mut self,
+        fc: &mut FnComp,
+        name_span: Span,
+        method: &str,
+        argc: usize,
+        span: Span,
+    ) {
+        let op = match self.hook_call(name_span) {
+            Some(crate::base::hooks::Hook::Eq) if argc == 1 => Op::Eq,
+            Some(hook) => Op::CallHook {
+                hook,
+                method: self.method_id(method),
+                argc,
+                ic: self.next_method_ic(),
+            },
+            None => Op::CallMethod {
+                method: self.method_id(method),
+                argc,
+                ic: self.next_method_ic(),
+            },
+        };
+        fc.emit(op, span);
     }
 
     /// The method name the call `call_id` of `name` on a receiver sends: a protocol default called

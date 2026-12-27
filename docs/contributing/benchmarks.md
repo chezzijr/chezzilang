@@ -17,7 +17,7 @@ cargo run --release --bin chezzi -- run benches/run.chz --jit  # plus the JIT-on
 
 `benches/run.chz` needs `hyperfine` and `python3` on `PATH`. It runs `hyperfine --warmup 2 -N` per pair,
 writes `benches/last-<name>.md` (gitignored), and covers `fib`, `str`, `primes`, `loop`, `list`, `struct`,
-`poly_method`, `map`, `map_str`, `map_remove`, `map_methods`, `set`, `unique`, `for_range`, `float`, `str_scan`, `toplevel`, `mixed_ops`, `recurse`,
+`poly_method`, `map`, `map_str`, `map_remove`, `map_methods`, `set`, `unique`, `for_range`, `float`, `str_scan`, `toplevel`, `mixed_ops`, `small_fn`, `recurse`,
 `live_list`, `empty`. The default release binary includes the JIT (since 2026-12-08); `--jit` also times each bench
 against `CHEZZI_JIT=0`.
 

@@ -23,6 +23,7 @@ this page is the comparison and the fit verdict per lever. Live numbers are in
 | Cached string hash, sized strings | `ChzStr` (`vm/rvec.rs`) | map and interpolation cost |
 | Run an op without a lowering in the interpreter, then go back into compiled code | `op_class`, `resume_points` (`vm/jit_ops.rs`) | one op no longer keeps a whole body interpreted |
 | Compile only a hot proto; enter compiled code from a running loop | `Heat`, `jit_heat_loop` (`vm/jit_heat.rs`) | a start pays no compile for code that runs once |
+| A call of a small function or method runs as its body | `inline_body` (`vm/jit_inline.rs`) | a call of `a + b`: 185 to 39 cycles per loop step, 29 written by hand (2026-12-27) |
 | Loop check without a call | `back_edge_poll` (`vm/jit_poll.rs`) | an empty loop step: 40 to 17 cycles |
 | Struct fields, list items, module globals and enum payloads read with plain loads | `vm/jit_access.rs`, `vm/jit_layout.rs` | a field read adds 8 to 12 cycles (28 before), a list read 12 (95 before) |
 | One JIT module per run, shared by every `Vm` | `SharedJit` (`vm/jit.rs`) | no per-task compile |
@@ -35,7 +36,7 @@ stack, and a frozen ABI.
 
 | Technique | Who uses it | Fit here | Why |
 |---|---|---|---|
-| **Method inlining / devirtualization behind a shape guard** | HotSpot C2, V8, PyPy | **landed 2026-12-09** | receiver `tid` is stable, the method table is immutable per program, and an inlined body is small and pure. Spike first (pinned, 400k calls): guards 16 ns/call, dispatch work 7.5 ns, body entry/exit + result round-trip ≈35 ns removable (gate was 20 ns). Landed as true inline behind a pid compare: a lean dispatch helper keeps the arity, one-runner budget and GC guards; the body ops splice with a slot base derived from the receiver's stack index; any in-body guard truncates to the call's entry stack and deopts to the call op. `poly_method` 813 → 710 ms pinned (−13%). |
+| **Inlining of small functions and methods** | HotSpot C2, V8, PyPy | **landed 2026-12-09 (methods), 2026-12-27 (functions, branches, one write)** | a function's callee is known at compile time, and a method's implementors are fixed per program (§3.1). |
 | **Shape-specialized field loads inside compiled code** | V8 hidden classes, SpiderMonkey | **landed 2026-12-26** | a load behind a compare with the struct type id. The candidate types come from the program, not from a profile (§3.2). |
 | **Direct module-global load behind a generation guard** | CPython 3.11 `LOAD_GLOBAL` specialization | **landed 2026-12-26** | the slot index is in the op, so it needs no generation guard, only a test for an uninitialised slot (§3.3). |
 | **Map probe / hash inlining** | PyPy | **landed 2026-12-26 for `int` keys** | `vm/jit_map.rs`: a read, an overwrite and a membership test search the table inline. A `str` key still calls the helper: the string object has no fixed layout, and its hash is cached. |
@@ -50,27 +51,27 @@ stack, and a frozen ABI.
 
 ## 3. The fits, in order
 
-### 3.1 Method inlining (first, landed 2026-12-09)
+### 3.1 Inlining small functions and methods (landed 2026-12-09 and 2026-12-27)
 
-A `CallMethod` site used to compile to a call to `host_method`, which resolves the shape, looks up
-the 4-way cache and enters `run_compiled` (Rust frame, budget charge, depth guard, GC poll, slot
-fill) before the compiled body runs. For a two-op body (`self.s * self.s`) that boundary is most
-of the cost.
+A call to compiled code enters `run_compiled`: a Rust frame, the budget charge, the depth guard, the GC poll and the
+slot fill. For a body of a few ops that is most of the cost. So a small body is lowered at the call, with no frame.
+Which bodies qualify and what stays checked is in [jit-abi.md](jit-abi.md) §10 (`vm/jit_inline.rs`).
 
-Landed as **true inline (splice)**, skipping the guarded-direct-call level: the measurement said
-a direct call keeps a second finish-the-result helper, while splicing needs no frame at all —
-any failure deopts to the `CallMethod` op, which the interpreter re-runs. The implementor set is
-static (the method table is immutable per program): every distinct proto behind the method id
-over the struct/enum rows, capped at four, behind a runtime pid compare. Eligibility is strict
-(no larger than eight ops through the first `Return`, `n_slots == arity`, no call, jump, store or
-print), so recursion cannot bypass the depth guard and no callee frame is charged.
+A failed check in the body runs the whole call again in the interpreter. That keeps every fault and stack trace
+right with no frame to build, and it is why no op that can fail may follow a write.
 
-The observable guards still run once per call, in a lean dispatch helper: exact arity, the
-one-runner budget charge (a spent budget yields parked at the call ip, and the caller re-enters
-compiled there), and the GC poll. The guards in `run_compiled` that belong to a callee frame
-(`jit_nest`, `call_depth`) do not run, because no frame exists. The 2026-12-09 `poly_method`
-regression was exactly a guard being skipped on a path that stays compiled; the budget test
-(`a_spent_budget_yields_at_an_inlined_call`) pins this one.
+Static call sites that qualify, over `std`, `examples`, `tests/chz` and `benches/chz` (each once; 4,546 calls of a
+function, 13,428 of a method, most of them on built-in types; 33 files
+of `tests/chz` that do not check as a program of their own are left out):
+
+| the body has | function | method |
+|---|---:|---:|
+| a straight line | 226 | 95 |
+| a branch, a `match` or a local | 130 | 60 |
+| a last field write | 6 | 20 |
+
+76% of the function calls that do not qualify have a call in their body. `the_inline_table`
+(`vm/jit_inline_report.rs`) prints the count and the reasons.
 
 ### 3.2 Field, list and enum loads (landed 2026-12-26)
 
@@ -96,7 +97,7 @@ The same loads through `Obj::Module` to the globals' block. An uninitialised glo
 - **Reference counting (CPython).** A write barrier on every slot write, against a tracing GC that
   already keeps pause off the benches.
 - **Inlining a body that prints or changes data.** An inlined body has no frame, so its deopt goes back
-  to the call op and runs the body again: only a pure body is inlined. A direct call has no such
+  to the call op and runs the body again: only one field write, as the last op that can fail, is inlined. A direct call has no such
   limit (2026-12-25): its deopt keeps the callee's frame.
 
 ## 5. Rules for every new lever

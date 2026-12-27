@@ -53,6 +53,8 @@ pub(super) enum HookMiss {
 pub(super) enum ReqMiss {
     /// The method is missing or its signature does not match; the full message.
     Shape(String),
+    /// The types match and a parameter has another name; the full message.
+    Names(String),
     /// The signature matches and the receiver's type argument fails the method's `where` bound.
     Bound {
         ty: String,
@@ -64,7 +66,7 @@ pub(super) enum ReqMiss {
 impl ReqMiss {
     pub(super) fn text(self) -> String {
         match self {
-            ReqMiss::Shape(text) => text,
+            ReqMiss::Shape(text) | ReqMiss::Names(text) => text,
             ReqMiss::Bound { ty, protocol, why } => {
                 format!("type {ty} does not satisfy {protocol} ({why})")
             }
@@ -201,13 +203,32 @@ impl Checker {
     /// a free `Eq`/`Stringable` grant. A parameterized protocol's default is spelled in the
     /// listing's arguments (`struct IB(Box[int])` ⇒ `describe` returns `int`).
     pub(super) fn default_method(&self, ty: &Ty, method: &str) -> Option<FnSig> {
-        self.protocols.iter().find_map(|(protocol, pinfo)| {
+        self.inherited_default(ty, method)
+            .find_map(|(protocol, pinfo, sig)| {
+                let args = self.call_args(ty, protocol, sig).ok()?;
+                self.protocol_sig_for(ty, protocol, pinfo, sig, &args)
+            })
+    }
+
+    /// Why a direct call of the default `method` has no answer on a `ty` that lists its protocol
+    /// more than once ([`Self::call_args`]).
+    pub(super) fn default_choice_text(&self, ty: &Ty, method: &str) -> Option<String> {
+        self.inherited_default(ty, method)
+            .find(|(protocol, ..)| self.protocol_args(ty, protocol).len() > 1)
+            .and_then(|(protocol, _, sig)| self.call_args(ty, protocol, sig).err())
+    }
+
+    /// The protocols whose default named `method` the type `ty` inherits, each with the default's
+    /// signature.
+    fn inherited_default<'a>(
+        &'a self,
+        ty: &'a Ty,
+        method: &'a str,
+    ) -> impl Iterator<Item = (&'a String, &'a ProtocolInfo, &'a FnSig)> {
+        self.protocols.iter().filter_map(move |(protocol, pinfo)| {
             let d = pinfo.defaults.iter().find(|d| d.name == method)?;
-            if !self.inherits_default(ty, protocol) {
-                return None;
-            }
-            let args = self.protocol_args_for(ty, protocol, pinfo)?;
-            self.protocol_sig_for(ty, protocol, pinfo, &d.sig, &args)
+            self.inherits_default(ty, protocol)
+                .then_some((protocol, pinfo, &d.sig))
         })
     }
 
@@ -217,7 +238,7 @@ impl Checker {
         if p.type_params.is_empty() {
             return Some(Vec::new());
         }
-        self.listed_protocol_args(ty, protocol)
+        self.protocol_args(ty, protocol).into_iter().next()
     }
 
     /// Does `ty` INHERIT `protocol`'s defaults: does it list the protocol (a user struct/enum by

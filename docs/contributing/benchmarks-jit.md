@@ -3,6 +3,28 @@
 Measurements of the JIT's coverage and of its compile rule. The rules to measure are in
 [`benchmarks.md`](benchmarks.md#measurement-rules).
 
+## Inlined calls (2026-12-27)
+
+Base `6173dbd6`, default release build (JIT on), pinned to one CPU, base and branch interleaved, median of 5, load
+average about 12. Cycles per loop step, one call of a small function against the same work written in the loop:
+
+| the function has | base | now | by hand |
+|---|---:|---:|---:|
+| a straight line (`a + b`) | 185 | 40 | 29 |
+| an `if` | 172 | 45 | 34 |
+| a `match` (two calls per step) | 364 | 72 | 91 |
+| a field write | 177 | 49 | 42 |
+
+| bench | base Mcycles | now | base Minstr | now | cycles |
+|---|---:|---:|---:|---:|---:|
+| `small_fn` | 4309 | 1012 | 14320 | 3839 | -77% |
+| `enum` | 3793 | 2572 | 10770 | 7343 | -32% |
+| `mixed_ops` | 949 | 913 | 2363 | 2311 | -4% |
+| `poly_method` | 1050 | 1082 | 3062 | 3163 | +3% |
+
+`poly_method` runs 25 more instructions per inlined method call; the cause is not isolated. In the other
+23 benches the instruction count grows by at most 1.8% and the cycles by at most 2.4% (`closure`).
+
 ## Direct object access (2026-12-26)
 
 Base `1e8d1e87`, default release build (JIT on). User CPU ms, median of 5 [min-max], base and branch interleaved in

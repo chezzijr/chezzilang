@@ -1,0 +1,795 @@
+# Every kind of type that is a protocol, in every position that asks "is this a `P`, and with which
+# argument": the accepted half of the grid, which runs. `tests/protocol_args_grid.rs` has the
+# rejected half. One test per position; each has the seven kinds of type in the order of `ONES`.
+# Every cell gives the int 1 with no written type argument, so an argument that is not inferred, or
+# that is inferred as anything but `int`, does not check.
+#
+# The owner is `protocol_args` (`src/checker/hooks.rs`). A new kind of type or position goes here and
+# into the Rust grid.
+
+import P, Kid, Far from protocol_grid_lib
+import std.meta
+import Item, Member from std.meta
+import Iterator, Iterable from std.iter
+import Sized, Collection from std.collections
+import Add, Arithmetic, Index, Contains from std.ops
+import Eq, Comparable, Hashable from std.cmp
+
+# ---- the kinds of type ----
+
+protocol Gen {
+    @generated_by(one)
+    fn made(self) -> int
+}
+
+@macro
+fn one(sig: std.meta.Member, item: Item) -> std.meta.Expr { return @quote: 1 }
+
+struct Str(P[int], Kid[int]) {
+    n: int
+    fn get(self) -> int { return self.n }
+}
+
+enum En(P[int], Kid[int]) {
+    V
+    fn get(self) -> int { return 1 }
+}
+
+struct Gn[T](P[T], Kid[T]) {
+    v: T
+    fn get(self) -> T { return self.v }
+}
+
+struct Der(Gen, P[int], Kid[int]) {
+    n: int
+    fn get(self) -> int { return self.made() }
+}
+
+fn p_value() -> P[int] { return Str(1) }
+
+fn kid_value() -> Kid[int] { return Str(1) }
+
+# struct, enum, generic struct, with a derived method, imported, protocol value, child's value
+ONES := [1, 1, 1, 1, 1, 1, 1]
+KIDS := [1, 1, 1, 1, 1, 1]      # the ones that are a `Kid` too: no plain `P` value
+
+# ---- the positions ----
+
+struct Box[T] { p: P[T] }
+
+struct KidBox[T] { p: Kid[T] }
+
+enum Pay[T] { W(P[T]) }
+
+struct Hold[T] {
+    t: T
+    fn meth(self, p: P[T]) -> T { return p.get() }
+    fn own[U](self, p: P[U]) -> U { return p.get() }
+    fn bound[S: P[U], U](self, p: S) -> U { return p.get() }
+    fn make(p: P[T]) -> Box[T] { return Box(p) }
+}
+
+fn fixed(p: P[int]) -> int { return p.get() }
+
+fn fixed_kid(p: Kid[int]) -> int { return p.kid() }
+
+fn any_of[T](p: P[T]) -> T { return p.get() }
+
+fn any_kid[T](p: Kid[T]) -> T { return p.kid() }
+
+fn bound[S: P[T], T](p: S) -> T { return p.get() }
+
+fn bound_kid[S: Kid[T], T](p: S) -> T { return p.kid() }
+
+fn passed_on[S: P[T], T](p: S) -> T { return any_of(p) }
+
+fn in_option[T](p: P[T]?) -> T { return (p ?? panic("none")).get() }
+
+fn in_list[T](p: List[P[T]]) -> T { return p[0].get() }
+
+fn in_map[T](p: Map[str, P[T]]) -> T { return p["a"].get() }
+
+fn in_tuple[T](p: (int, P[T])) -> T {
+    _, x := p
+    return x.get()
+}
+
+fn in_result[T](p: P[T]!str) -> T {
+    match p {
+        ?v { return v.get() }
+        !e { panic(e) }
+    }
+}
+
+fn twice[T](a: P[T], b: P[T]) -> T { return b.get() }
+
+fn pack[T](...a: P[T]) -> T { return a[0].get() }
+
+fn called[T](f: fn() -> P[T]) -> T { return f().get() }
+
+fn payload(p: Pay[int]) -> int {
+    match p {
+        Pay.W(x) { return x.get() }
+    }
+}
+
+fn get_inside[S: P[int]](s: S) -> int { return P.get(s) }
+
+fn first_inside[S: P[int]](s: S) -> int { return P.first(s) }
+
+fn as_int(x: int) -> int { return x }
+
+test fn an_annotated_slot() {
+    x0: P[int] = Str(1)
+    assert x0.get() + 0 == 1
+    x1: P[int] = En.V
+    assert x1.get() + 0 == 1
+    x2: P[int] = Gn(1)
+    assert x2.get() + 0 == 1
+    x3: P[int] = Der(1)
+    assert x3.get() + 0 == 1
+    x4: P[int] = Far(1)
+    assert x4.get() + 0 == 1
+    x5: P[int] = p_value()
+    assert x5.get() + 0 == 1
+    x6: P[int] = kid_value()
+    assert x6.get() + 0 == 1
+}
+
+test fn an_annotated_slot_of_the_child() {
+    x0: Kid[int] = Str(1)
+    assert x0.kid() + 0 == 1
+    x1: Kid[int] = En.V
+    assert x1.kid() + 0 == 1
+    x2: Kid[int] = Gn(1)
+    assert x2.kid() + 0 == 1
+    x3: Kid[int] = Der(1)
+    assert x3.kid() + 0 == 1
+    x4: Kid[int] = Far(1)
+    assert x4.kid() + 0 == 1
+    x5: Kid[int] = kid_value()
+    assert x5.kid() + 0 == 1
+}
+
+test fn a_parameter_with_a_written_argument() {
+    assert [
+        fixed(Str(1)), fixed(En.V), fixed(Gn(1)), fixed(Der(1)), fixed(Far(1)), fixed(p_value()),
+        fixed(kid_value())
+    ] == ONES
+}
+
+test fn a_parameter_of_the_child() {
+    assert [
+        fixed_kid(Str(1)), fixed_kid(En.V), fixed_kid(Gn(1)), fixed_kid(Der(1)),
+        fixed_kid(Far(1)), fixed_kid(kid_value())
+    ] == KIDS
+}
+
+test fn a_parameter_whose_argument_is_inferred() {
+    assert [
+        any_of(Str(1)), any_of(En.V), any_of(Gn(1)), any_of(Der(1)), any_of(Far(1)),
+        any_of(p_value()), any_of(kid_value())
+    ] == ONES
+    assert [
+        as_int(any_of(Str(1))), as_int(any_of(En.V)), as_int(any_of(Gn(1))),
+        as_int(any_of(Der(1))), as_int(any_of(Far(1))), as_int(any_of(p_value())),
+        as_int(any_of(kid_value()))
+    ] == ONES
+}
+
+test fn a_parameter_of_the_child_whose_argument_is_inferred() {
+    assert [
+        any_kid(Str(1)), any_kid(En.V), any_kid(Gn(1)), any_kid(Der(1)), any_kid(Far(1)),
+        any_kid(kid_value())
+    ] == KIDS
+    assert [
+        as_int(any_kid(Str(1))), as_int(any_kid(En.V)), as_int(any_kid(Gn(1))),
+        as_int(any_kid(Der(1))), as_int(any_kid(Far(1))), as_int(any_kid(kid_value()))
+    ] == KIDS
+}
+
+test fn a_bound() {
+    assert [
+        bound(Str(1)), bound(En.V), bound(Gn(1)), bound(Der(1)), bound(Far(1)), bound(p_value()),
+        bound(kid_value())
+    ] == ONES
+    assert [
+        as_int(bound(Str(1))), as_int(bound(En.V)), as_int(bound(Gn(1))), as_int(bound(Der(1))),
+        as_int(bound(Far(1))), as_int(bound(p_value())), as_int(bound(kid_value()))
+    ] == ONES
+    assert [
+        passed_on(Str(1)), passed_on(En.V), passed_on(Gn(1)), passed_on(Der(1)),
+        passed_on(Far(1)), passed_on(p_value()), passed_on(kid_value())
+    ] == ONES
+}
+
+test fn a_bound_of_the_child() {
+    assert [
+        bound_kid(Str(1)), bound_kid(En.V), bound_kid(Gn(1)), bound_kid(Der(1)),
+        bound_kid(Far(1)), bound_kid(kid_value())
+    ] == KIDS
+    assert [
+        as_int(bound_kid(Str(1))), as_int(bound_kid(En.V)), as_int(bound_kid(Gn(1))),
+        as_int(bound_kid(Der(1))), as_int(bound_kid(Far(1))), as_int(bound_kid(kid_value()))
+    ] == KIDS
+}
+
+test fn inside_a_container_slot() {
+    assert [
+        in_option(?Str(1)), in_option(?En.V), in_option(?Gn(1)), in_option(?Der(1)),
+        in_option(?Far(1)), in_option(?p_value()), in_option(?kid_value())
+    ] == ONES
+    assert [
+        in_list([Str(1)]), in_list([En.V]), in_list([Gn(1)]), in_list([Der(1)]),
+        in_list([Far(1)]), in_list([p_value()]), in_list([kid_value()])
+    ] == ONES
+    assert [
+        in_map({"a": Str(1)}), in_map({"a": En.V}), in_map({"a": Gn(1)}), in_map({"a": Der(1)}),
+        in_map({"a": Far(1)}), in_map({"a": p_value()}), in_map({"a": kid_value()})
+    ] == ONES
+    assert [
+        in_tuple((0, Str(1))), in_tuple((0, En.V)), in_tuple((0, Gn(1))), in_tuple((0, Der(1))),
+        in_tuple((0, Far(1))), in_tuple((0, p_value())), in_tuple((0, kid_value()))
+    ] == ONES
+    assert [
+        in_result(?Str(1)), in_result(?En.V), in_result(?Gn(1)), in_result(?Der(1)),
+        in_result(?Far(1)), in_result(?p_value()), in_result(?kid_value())
+    ] == ONES
+}
+
+test fn two_arguments_and_a_pack() {
+    assert [
+        twice(Str(1), Str(1)), twice(En.V, Str(1)), twice(Gn(1), Str(1)), twice(Der(1), Str(1)),
+        twice(Far(1), Str(1)), twice(p_value(), Str(1)), twice(kid_value(), Str(1))
+    ] == ONES
+    assert [
+        pack(Str(1)), pack(En.V), pack(Gn(1)), pack(Der(1)), pack(Far(1)), pack(p_value()),
+        pack(kid_value())
+    ] == ONES
+    assert [
+        pack(Str(1), Str(1)), pack(Str(1), En.V), pack(Str(1), Gn(1)), pack(Str(1), Der(1)),
+        pack(Str(1), Far(1)), pack(Str(1), p_value()), pack(Str(1), kid_value())
+    ] == ONES
+}
+
+test fn the_result_of_a_closure() {
+    assert [
+        called(fn(): Str(1)), called(fn(): En.V), called(fn(): Gn(1)), called(fn(): Der(1)),
+        called(fn(): Far(1)), called(fn(): p_value()), called(fn(): kid_value())
+    ] == ONES
+    assert [
+        as_int(called(fn(): Str(1))), as_int(called(fn(): En.V)), as_int(called(fn(): Gn(1))),
+        as_int(called(fn(): Der(1))), as_int(called(fn(): Far(1))),
+        as_int(called(fn(): p_value())), as_int(called(fn(): kid_value()))
+    ] == ONES
+}
+
+test fn a_field() {
+    assert [
+        Box(Str(1)).p.get(), Box(En.V).p.get(), Box(Gn(1)).p.get(), Box(Der(1)).p.get(),
+        Box(Far(1)).p.get(), Box(p_value()).p.get(), Box(kid_value()).p.get()
+    ] == ONES
+    assert [
+        Box[int](Str(1)).p.get(), Box[int](En.V).p.get(), Box[int](Gn(1)).p.get(),
+        Box[int](Der(1)).p.get(), Box[int](Far(1)).p.get(), Box[int](p_value()).p.get(),
+        Box[int](kid_value()).p.get()
+    ] == ONES
+    assert [
+        Box(Gn(Box(Str(1)).p.get())).p.get(), Box(Gn(Box(En.V).p.get())).p.get(),
+        Box(Gn(Box(Gn(1)).p.get())).p.get(), Box(Gn(Box(Der(1)).p.get())).p.get(),
+        Box(Gn(Box(Far(1)).p.get())).p.get(), Box(Gn(Box(p_value()).p.get())).p.get(),
+        Box(Gn(Box(kid_value()).p.get())).p.get()
+    ] == ONES
+}
+
+test fn a_field_of_the_child() {
+    assert [
+        KidBox(Str(1)).p.kid(), KidBox(En.V).p.kid(), KidBox(Gn(1)).p.kid(),
+        KidBox(Der(1)).p.kid(), KidBox(Far(1)).p.kid(), KidBox(kid_value()).p.kid()
+    ] == KIDS
+}
+
+test fn an_enum_payload() {
+    assert [
+        payload(Pay.W(Str(1))), payload(Pay.W(En.V)), payload(Pay.W(Gn(1))),
+        payload(Pay.W(Der(1))), payload(Pay.W(Far(1))), payload(Pay.W(p_value())),
+        payload(Pay.W(kid_value()))
+    ] == ONES
+    assert [
+        payload(Pay[int].W(Str(1))), payload(Pay[int].W(En.V)), payload(Pay[int].W(Gn(1))),
+        payload(Pay[int].W(Der(1))), payload(Pay[int].W(Far(1))), payload(Pay[int].W(p_value())),
+        payload(Pay[int].W(kid_value()))
+    ] == ONES
+}
+
+test fn a_method() {
+    assert [
+        Hold(1).meth(Str(1)), Hold(1).meth(En.V), Hold(1).meth(Gn(1)), Hold(1).meth(Der(1)),
+        Hold(1).meth(Far(1)), Hold(1).meth(p_value()), Hold(1).meth(kid_value())
+    ] == ONES
+    assert [
+        Hold("a").own(Str(1)), Hold("a").own(En.V), Hold("a").own(Gn(1)), Hold("a").own(Der(1)),
+        Hold("a").own(Far(1)), Hold("a").own(p_value()), Hold("a").own(kid_value())
+    ] == ONES
+    assert [
+        Hold("a").bound(Str(1)), Hold("a").bound(En.V), Hold("a").bound(Gn(1)),
+        Hold("a").bound(Der(1)), Hold("a").bound(Far(1)), Hold("a").bound(p_value()),
+        Hold("a").bound(kid_value())
+    ] == ONES
+    assert [
+        Hold.make(Str(1)).p.get(), Hold.make(En.V).p.get(), Hold.make(Gn(1)).p.get(),
+        Hold.make(Der(1)).p.get(), Hold.make(Far(1)).p.get(), Hold.make(p_value()).p.get(),
+        Hold.make(kid_value()).p.get()
+    ] == ONES
+}
+
+test fn a_call_through_the_protocol_name() {
+    assert [
+        P.get(Str(1)), P.get(En.V), P.get(Gn(1)), P.get(Der(1)), P.get(Far(1)), P.get(p_value()),
+        P.get(kid_value())
+    ] == ONES
+    assert [
+        P.first(Str(1)), P.first(En.V), P.first(Gn(1)), P.first(Der(1)), P.first(Far(1)),
+        P.first(p_value()), P.first(kid_value())
+    ] == ONES
+    assert [
+        as_int(P.first(Str(1))), as_int(P.first(En.V)), as_int(P.first(Gn(1))),
+        as_int(P.first(Der(1))), as_int(P.first(Far(1))), as_int(P.first(p_value())),
+        as_int(P.first(kid_value()))
+    ] == ONES
+}
+
+test fn a_call_through_the_child_name() {
+    assert [
+        Kid.kid(Str(1)), Kid.kid(En.V), Kid.kid(Gn(1)), Kid.kid(Der(1)), Kid.kid(Far(1)),
+        Kid.kid(kid_value())
+    ] == KIDS
+    assert [
+        Kid.get(Str(1)), Kid.get(En.V), Kid.get(Gn(1)), Kid.get(Der(1)), Kid.get(Far(1)),
+        Kid.get(kid_value())
+    ] == KIDS
+}
+
+test fn a_call_through_the_protocol_name_under_a_bound() {
+    assert [
+        get_inside(Str(1)), get_inside(En.V), get_inside(Gn(1)), get_inside(Der(1)),
+        get_inside(Far(1)), get_inside(p_value()), get_inside(kid_value())
+    ] == ONES
+    assert [
+        first_inside(Str(1)), first_inside(En.V), first_inside(Gn(1)), first_inside(Der(1)),
+        first_inside(Far(1)), first_inside(p_value()), first_inside(kid_value())
+    ] == ONES
+}
+
+test fn a_direct_call() {
+    assert [
+        Str(1).get(), En.V.get(), Gn(1).get(), Der(1).get(), Far(1).get(), p_value().get(),
+        kid_value().get()
+    ] == ONES
+    assert [
+        Str(1).first(), En.V.first(), Gn(1).first(), Der(1).first(), Far(1).first(),
+        p_value().first(), kid_value().first()
+    ] == ONES
+}
+
+# ---- a derived member: the protocol that marks it is generic, has a child and a default ----
+
+protocol Made[T] {
+    @generated_by(made_member)
+    fn mark(self) -> int
+    fn twice(self) -> int { return self.mark() * 2 }
+}
+
+protocol MadeKid[T](Made[T]) {
+    fn thrice(self) -> int { return self.mark() * 3 }
+}
+
+@macro
+fn made_member(sig: std.meta.Member, item: Item) -> std.meta.Expr { return @quote: 5 }
+
+struct MadeGn[T](Made[T], MadeKid[T]) { v: T }
+
+enum MadeEn(Made[str], MadeKid[str]) { V }
+
+struct MadeOver(Made[int], MadeKid[int]) {
+    n: int
+    fn twice(self) -> int { return self.mark() * 200 }
+}
+
+fn made[T](p: Made[T], x: T) -> (int, T) { return (p.twice(), x) }
+
+fn made_bound[S: MadeKid[T], T](p: S, x: T) -> (int, int, T) { return (p.twice(), p.thrice(), x) }
+
+test fn a_derived_member_answers_a_child_a_generic_type_and_an_override() {
+    assert made(MadeGn(1), 1) == (10, 1)
+    assert made(MadeEn.V, "a") == (10, "a")
+    assert made(MadeOver(1), 1) == (1000, 1)
+    assert made_bound(MadeGn("k"), "b") == (10, 15, "b")
+    assert made_bound(MadeEn.V, "b") == (10, 15, "b")
+    assert made_bound(MadeOver(1), 1) == (1000, 15, 1)
+    assert [Made.mark(MadeGn(1)), Made.twice(MadeOver(1)), MadeKid.thrice(MadeEn.V)] == [5, 10, 15]
+}
+
+# A derive may also write the method that overrides a default.
+protocol Helped[T] {
+    @generated_by(with_helper)
+    fn base(self) -> int
+    fn extra(self) -> int { return 0 }
+}
+
+@macro
+fn with_helper(sig: std.meta.Member, item: Item) -> List[Member] {
+    return @quote {
+        fn base(self) -> int { return 1 }
+        fn extra(self) -> int { return 9 }
+    }
+}
+
+struct HelpedGn[T](Helped[T]) { v: T }
+
+fn extra_of[T](p: Helped[T]) -> int { return p.extra() }
+
+test fn a_derived_override_runs_through_the_protocol() {
+    h := HelpedGn(1)
+    assert [h.extra(), extra_of(h), Helped.extra(h)] == [9, 9, 0]
+}
+
+# ---- built-ins and the std protocols ----
+
+struct Up(Iterator[int]) {
+    n: int
+    fn next(self) -> int? {
+        if self.n > 0 { return None }
+        self.n += 1
+        return ?1
+    }
+}
+
+struct Bag(Iterable[int]) {
+    n: int
+    fn iter(self) -> Iterator[int] { return [1].iter() }
+}
+
+struct Ix(Index[int, int]) {
+    n: int
+    fn index(self, k: int) -> int { return 1 }
+}
+
+struct Src[T] { p: Iterable[T] }
+
+struct Cur[T] { p: Iterator[T] }
+
+struct Take[T](Iterator[T]) {
+    src: Iterator[T]
+    fn next(self) -> T? { return self.src.next() }
+}
+
+fn ones() -> Iterator[int] { yield 1 }
+
+fn words() -> Iterator[str] { yield "a" }
+
+fn head[T](p: Iterable[T]) -> T? { return p.iter().next() }
+
+fn head_bound[S: Iterable[T], T](p: S) -> T? { return p.iter().next() }
+
+fn head_bundle[T](p: Collection[T]) -> T? { return p.iter().next() }
+
+fn head_bundle_bound[S: Collection[T], T](p: S) -> T? { return p.iter().next() }
+
+fn step[T](p: Iterator[T]) -> T? { return p.next() }
+
+fn at[K, V](p: Index[K, V], k: K) -> V { return p[k] }
+
+fn num(x: int?) -> int { return (x ?? 0) + 0 }
+
+test fn an_iterable_gives_its_element() {
+    assert [num(head([1])), num(head({1})), num(head(b"\x01")), num(head(1..2))] == [1, 1, 1, 1]
+    assert [num(head(Up(0))), num(head(Bag(0))), num(head([1].iter())), num(head(ones()))] == [1, 1, 1, 1]
+    assert [num(head_bound([1])), num(head_bound({1})), num(head_bound(b"\x01")), num(head_bound(1..2))] == [1, 1, 1, 1]
+    assert [num(head_bound(Up(0))), num(head_bound(Bag(0))), num(head_bound([1].iter())), num(head_bound(ones()))] == [1, 1, 1, 1]
+    assert [num(Src([1]).p.iter().next()), num(Src({1}).p.iter().next()), num(Src(1..2).p.iter().next())] == [1, 1, 1]
+    assert [num(Src(Up(0)).p.iter().next()), num(Src(Bag(0)).p.iter().next()), num(Src(ones()).p.iter().next())] == [1, 1, 1]
+    assert [num(Iterable.iter([1]).next()), num(Iterable.iter({1}).next()), num(Iterable.iter(1..2).next())] == [1, 1, 1]
+    assert [num(Iterable.iter(Up(0)).next()), num(Iterable.iter(Bag(0)).next()), num(Iterable.iter(ones()).next())] == [1, 1, 1]
+    r := head("ab")
+    assert (r ?? "").upper() == "A"
+    match head({"a": 1}) {
+        ?kv {
+            k, v := kv
+            assert (k.upper(), v + 1) == ("A", 2)
+        }
+        None { assert false }
+    }
+}
+
+test fn an_iterator_gives_its_element() {
+    assert [num(step(Up(0))), num(step([1].iter())), num(step(ones()))] == [1, 1, 1]
+    assert [num(Cur(Up(0)).p.next()), num(Cur([1].iter()).p.next()), num(Cur(ones()).p.next())] == [1, 1, 1]
+    assert [num(Iterator.next(Up(0))), num(Iterator.next([1].iter())), num(Iterator.next(ones()))] == [1, 1, 1]
+    assert num(Iterator.iter(Up(0)).next()) == 1
+    assert num(Take(Take(Up(0))).next()) == 1
+    assert (Take(words()).next() ?? "").upper() == "A"
+}
+
+test fn a_bundle_and_an_index_give_their_arguments() {
+    assert [num(head_bundle([1])), num(head_bundle_bound([1]))] == [1, 1]
+    assert [at([1], 0) + 0, at({0: 1}, 0) + 0, at(Ix(0), 0) + 0] == [1, 1, 1]
+    assert [Index.index([1], 0) + 0, Index.index({0: 1}, 0) + 0, Index.index(Ix(0), 0) + 0] == [1, 1, 1]
+    assert at("ab", 0).upper() == "A"
+}
+
+struct Err1(Error) {
+    m: str
+    fn error(self) -> str { return self.m }
+}
+
+fn same[T: Comparable](a: T, b: T) -> bool { return Eq.eq(a, b) }
+
+test fn a_built_in_through_a_std_protocol_name() {
+    assert [Sized.len([1]), Comparable.compare(2, 1), Add.add(0, 1), Arithmetic.add(0, 1)] == [1, 1, 1, 1]
+    assert [Eq.eq(1, 1), Contains.contains([1], 1), Contains.contains("a", "a"), Sized.is_empty(""), same(1, 1)] == [true, true, true, true, true]
+    assert Hashable.hash(1) == Hashable.hash(1)
+    assert Error.error(Err1("m")) == "m"
+}
+
+# ---- one type, two protocols or two listings ----
+
+struct Other(P[int]) {
+    n: int
+    fn get(self) -> int { return self.n }
+}
+
+protocol Pair[A, B](P[A]) {
+    fn oth(self) -> B
+}
+
+struct Both(P[int], Pair[int, str]) {
+    n: int
+    fn get(self) -> int { return self.n }
+    fn oth(self) -> str { return "o" }
+}
+
+protocol Sh[T] {
+    fn z(self) -> int
+    fn show(self, x: T) -> str { return "d{x}" }
+    fn tag(self) -> str { return "t" }
+}
+
+struct Two(Sh[int], Sh[str]) {
+    fn z(self) -> int { return 1 }
+}
+
+struct OneSh(Sh[int]) {
+    fn z(self) -> int { return 1 }
+}
+
+protocol ShB[T](Sh[T])
+
+fn count_sh[T](a: List[Sh[T]]) -> int { return a.len() }
+
+fn both_of[A, B](q: Pair[A, B]) -> (A, B) { return (q.get(), q.oth()) }
+
+fn count[T](a: List[P[T]]) -> int { return a.len() }
+
+fn apply[T](p: P[T], g: fn(P[T]) -> T) -> T { return g(p) }
+
+fn first_of[X: Iterable[Y], Y: P[T], T](a: X) -> T {
+    for y in a { return y.get() }
+    panic("none")
+}
+
+fn tag_of[T](a: Sh[T]) -> str { return a.tag() }
+
+test fn types_that_differ_share_one_argument() {
+    assert twice(Str(1), Other(2)) + 0 == 2
+    xs: List[P[int]] = [Str(1), Other(1)]
+    assert (count(xs), count([Str(1), Other(1)])) == (2, 2)
+    assert in_map({"b": Other(2), "a": Str(1)}) + 0 == 1
+    assert in_list([Other(2), Str(1), En.V]) + 0 == 2
+    a, b := both_of(Both(1))
+    assert (a + 0, b.upper()) == (1, "O")
+    assert any_of(Both(1)) + 0 == 1
+    assert first_of([Str(1)]) + 0 == 1
+    assert apply(Str(1), fn(q): q.get() + 1) + 0 == 2
+    b1: Box[int] = Box(Str(1))
+    assert b1.p.get() + 0 == 1
+}
+
+fn count_if[T](a: List[P[T]]?) -> int { return (a ?? []).len() }
+
+fn count_all[T](a: List[List[P[T]]]) -> int { return a[0].len() }
+
+fn beside[T](a: (int, List[P[T]])) -> int {
+    n, xs := a
+    return n + xs.len()
+}
+
+test fn the_elements_of_a_nested_literal_may_differ() {
+    assert count_if(?[Str(1), Other(1)]) == 2
+    assert count_all([[Str(1), Other(1)], [Other(1)]]) == 2
+    assert beside((1, [Str(1), Other(1)])) == 3
+    assert (count_sh([Two(), OneSh()]), count_sh([OneSh(), Two()])) == (2, 2)
+}
+
+struct Wrap[T](P[T]) {
+    v: T
+    fn get(self) -> T { return self.v }
+}
+
+fn wrap[T](xs: List[P[T]]) -> Wrap[T] { return Wrap(xs[0].get()) }
+
+test fn a_deep_nest_of_calls_checks_in_one_pass() {
+    # Each level read twice is 2^24 readings.
+    w := wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([wrap([Str(1)])])])])])])])])])])])])])])])])])])])])])])])])
+    assert w.v + 0 == 1
+}
+
+# The order in which the type parameters are declared does not matter.
+fn far[R, T: P[R], S: Iterable[T]](s: S) -> R {
+    for x in s { return x.get() }
+    panic("none")
+}
+
+fn far_index[V, C: Index[int, V], S: Iterable[C]](s: S) -> V {
+    for x in s { return x[0] }
+    panic("none")
+}
+
+test fn a_bound_may_come_before_the_one_that_solves_it() {
+    assert far([Str(1)]) + 0 == 1
+    assert far_index([[1], [2]]) + 0 == 1
+}
+
+test fn a_type_with_two_listings_takes_the_one_that_is_named() {
+    s: Sh[str] = Two()
+    i: Sh[int] = Two()
+    assert (Sh.show(s, "x"), Sh.show(i, 1)) == ("dx", "d1")
+    assert (tag_of(s), tag_of[int](Two())) == ("t", "t")
+    # No argument in the signature: nothing to pick, also through a bundle.
+    assert (Sh.tag(Two()), Two().tag(), ShB.z(Two())) == ("t", "t", 1)
+}
+
+# ---- `Self` in a parameter, and a method with a `where` ----
+
+protocol Dot(Add) {
+    fn dot(self, o: Self) -> int
+}
+
+struct V1(Add, Dot) {
+    n: int
+    fn add(self, other: V1) -> V1 { return V1(self.n + other.n) }
+    fn dot(self, o: V1) -> int { return self.n * o.n }
+}
+
+struct Cond[T](P[int]) {
+    t: T
+    fn get(self) -> int where T: Comparable { return 1 }
+}
+
+test fn eq_is_free_on_a_protocol_value() {
+    a: P[int] = Str(1)
+    b: P[int] = Str(1)
+    c: P[int] = Other(1)
+    assert [Eq.eq(a, b), Eq.eq(a, c), Eq.ne(a, c)] == [a == b, a == c, a != c]
+    # The receiver's own `eq` never runs on a value of another type.
+    h: P[int] = OwnEq(1)
+    x: Any = OwnEq(1)
+    y: Any = 5
+    assert [Eq.eq(h, a), Eq.eq(a, h), Eq.eq(x, y), eq_inside(h, a)] == [false, false, false, false]
+    assert [Eq.eq(OwnEq(1), OwnEq(1)), Eq.eq(OwnEq(1), other=OwnEq(2)), eq_inside(h, h)] == [true, false, true]
+}
+
+struct OwnEq(P[int]) {
+    m: int
+    fn get(self) -> int { return self.m }
+    fn eq(self, other: OwnEq) -> bool { return self.m == other.m }
+}
+
+fn eq_inside[T: Eq](a: T, b: T) -> bool { return Eq.eq(a, b) }
+
+fn all_of[T](x: T, ...fs: fn(T) -> Iterator[T]) -> List[T] { return [y for f in fs for y in f(x)] }
+
+fn one_of[T](x: T) -> Iterator[T] { yield x }
+
+test fn a_generic_fn_name_in_a_pack_is_instantiated() {
+    assert all_of(1, one_of, one_of) == [1, 1]
+}
+
+test fn self_and_a_where_bound_through_the_protocol_name() {
+    assert (Dot.dot(V1(2), V1(3)), Dot.dot(V1(2), o=V1(4))) == (6, 8)
+    assert (P.get(Cond(1)), any_of(Cond(1))) == (1, 1)
+}
+
+# ---- Written arguments, `defer` and `spawn`, comprehensions, nested literals ----
+
+test fn a_written_argument_on_the_protocol_name() {
+    assert (P[int].get(Str(1)), P[int].first(En.V), Kid[int].first(Gn(1)), P[str].get(Gn("a"))) == (1, 1, 1, "a")
+    # The written argument picks one of two listings.
+    assert (Sh[str].show(Two(), "x"), Sh[int].show(Two(), 1)) == ("dx", "d1")
+}
+
+protocol Log[T] {
+    fn put(self, x: T)
+    fn twice(self, x: T, n: int) {
+        for i in 0..n { self.put(x) }
+    }
+}
+
+struct Sink(Log[int], Sized) {
+    out: List[int]
+    fn put(self, x: int) { self.out.push(x) }
+    fn len(self) -> int {
+        self.out.push(-1)
+        return 0
+    }
+}
+
+test fn a_protocol_member_is_deferred_and_spawned() {
+    s := Sink([])
+    fn f(x: int) {
+        n := x
+        defer Log.put(s, n)
+        defer Log[int].twice(s, 7, 2)
+        defer Log.twice(s, n=1, x=8)
+        defer Sized.len(s)
+        n = 99
+        s.put(0)
+    }
+    f(5)
+    # Last first; the argument is read at the statement.
+    assert s.out == [0, -1, 8, 7, 7, 5]
+    t := Sink([])
+    parallel { spawn Log.put(t, 1) }
+    parallel { spawn Log.twice(t, 2, 2) }
+    parallel { spawn Sized.len(t) }
+    assert t.out == [1, 2, 2, -1]
+}
+
+struct Deep[T] { v: T }
+
+fn two_deep[T](p: List[Deep[Deep[P[T]]]]) -> T { return p[1].v.v.get() }
+
+fn list_deep[T](p: Deep[List[P[T]]]) -> T { return p.v[1].get() }
+
+fn wrapped[T](xs: List[T]) -> List[P[T]] { return [Gn(x) for x in xs] }
+
+test fn a_comprehension_takes_the_declared_element() {
+    xs: List[P[int]] = [Str(i) for i in 0..3]
+    ys: List[P[int]] = [if i == 0: Str(5) else: En.V for i in 0..2]
+    m: Map[str, P[int]] = {k: Str(4) for k in ["a"]}
+    zs: List[Any] = [i for i in 0..2]
+    assert ([x.get() for x in xs], [y.get() for y in ys], m["a"].get(), zs.len()) == ([0, 1, 2], [5, 1], 4, 2)
+    assert (in_list([Gn("a") for i in 0..1]), wrapped([1, 2])[1].get()) == ("a", 2)
+}
+
+test fn a_nested_literal_gives_the_argument() {
+    assert two_deep([Deep(Deep(Str(1))), Deep(Deep(Gn(2)))]) == 2
+    assert list_deep(Deep([Str(1), En.V])) == 1
+}
+
+struct Duo[A, B] {
+    a: A
+    b: B
+}
+
+fn shown[T](a: Deep[Sh[T]], x: T) -> str { return a.v.show(x) }
+
+fn shown_in[T](x: T, a: List[Sh[T]]) -> str { return a[1].show(x) }
+
+test fn another_argument_picks_one_of_two_listings() {
+    assert (shown(Deep(Two()), 1), shown(Deep(Two()), "x"), shown_in(1, [Two(), Two()])) == ("d1", "dx", "d1")
+    assert shown_in("x", [Two() for i in 0..2]) == "dx"
+}
+
+fn beside_optional[T](p: Duo[P[T], T?]) -> Str { return Str(1) }
+
+fn made_by[T](p: Deep[fn(int) -> P[T]]) -> T { return p.v(7).get() }
+
+test fn an_argument_is_read_at_the_slot_that_the_call_solves() {
+    assert made_by(Deep(fn(x): Str(x))) == 7
+    assert made_by(Deep(fn(x): if x == 7: Str(5) else: Gn(x))) == 5
+}
+
+test fn a_deep_nest_at_a_solved_slot_checks_fast() {
+    assert beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(beside_optional(Duo(Str(1), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)), ?3)).get() == 1
+}

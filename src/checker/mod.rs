@@ -759,6 +759,14 @@ struct ProtocolInfo {
     is_std: bool,
 }
 
+impl ProtocolInfo {
+    /// A bundle (`Arithmetic`, `Num`) has parents and no method of its own, required or default: a
+    /// type meets it by its parts and never lists it (Rust: a trait alias cannot be implemented).
+    fn is_bundle(&self) -> bool {
+        self.methods.is_empty() && self.defaults.is_empty() && !self.embeds.is_empty()
+    }
+}
+
 /// One protocol DEFAULT: its resolved signature. The BODY lives in the declaration's AST (the one
 /// source the compiler reads and the checker's body pass walks), so a default has no second copy.
 #[derive(Clone)]
@@ -1457,6 +1465,12 @@ struct Checker {
     /// (sources #2/#3) must NOT pin it here, or a body use like `x.upper()` would force `x: str` and
     /// corrupt unification (e.g. `Mapped(int_iter, fn(x): x.upper())`).
     generic_arg_prepass: bool,
+    /// The slot at which an argument of the current outermost generic call was read again
+    /// (`read_at_solved_slot`), by node: a later visit of the node starts there. Without it a nest
+    /// of such calls takes 2^depth reads.
+    solved_slots: HashMap<u32, Ty>,
+    /// How many generic calls are reading an argument now; `solved_slots` is empty at 0.
+    generic_args_open: usize,
     /// TICKET-225 (R5) — the type-variable store (`tyvar::TyVars`). A `RefCell` because `assignable`
     /// and `join_ty` bind vars and are `&self`. Speculative state: `DiagMark` carries its mark.
     pub(super) tyvars: std::cell::RefCell<tyvar::TyVars>,

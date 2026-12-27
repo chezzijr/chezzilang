@@ -412,6 +412,12 @@ impl QuiesceState {
         self.run_halt_hint.load(Ordering::Acquire)
     }
 
+    /// The flag [`Self::run_halt_hint`] reads, for compiled code.
+    #[cfg(feature = "jit")]
+    pub(super) fn run_halt_flag(&self) -> *const AtomicBool {
+        &self.run_halt_hint
+    }
+
     /// Drop a latched exit — the per-invocation reset (`Vm::reset_for_invoke`, shared by every
     /// `chezzi test` entry point); see the field's doc. The `exit` cell is the load-bearing half; the
     /// atomic is cleared with it to keep the mirror honest and to save the confirming lock.

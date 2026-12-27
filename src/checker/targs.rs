@@ -199,7 +199,8 @@ impl Checker {
     /// bare-parameter result under a carrier annotation (`r: int? = g(?5)`), where the binding still
     /// rejects a plain result. Declines unless the hint is concrete up to in-scope type
     /// params (`ty_concrete_but` + `rigid_param`), so it never reads a partially-known annotation
-    /// (DEC-054). It changes argument SLOTS only: the caller still solves its substitution from
+    /// (DEC-054). The one open part it takes is a protocol's argument (`Bx[P[?]]`, a call's unsolved
+    /// `P[T]`): the value in that slot fills it ([`Self::fill_slot`]). It changes argument SLOTS only: the caller still solves its substitution from
     /// the arguments first.
     pub(super) fn slot_seed(
         &mut self,
@@ -210,7 +211,7 @@ impl Checker {
         let mut owned = targs.clone();
         let mut seed = HashMap::new();
         if let Some(h) = hint
-            && ty_concrete_but(h, &|n| self.rigid_param(n, &[]))
+            && self.known_but_protocol_args(h)
         {
             if let Ty::Param(n) = ret
                 && h.carrier_parts().is_some()
@@ -230,15 +231,6 @@ impl Checker {
         (owned, seed)
     }
 
-    /// Recover element types from parameterized `Iterator[T]` / `Iterable[T]` bounds: for each type
-    /// param already bound to a concrete iterand in `sub`, bind the bound's element arg `T` to the
-    /// iterand's element type. Mutates `sub` (collects first to avoid borrowing it while iterating).
-    /// Shared by every generic-call site (free fn, struct constructor, enum variant).
-    ///
-    /// `Iterable` is in scope since W6-3b: `[S: Iterable[T], T]` is what a raw-collection caller
-    /// migrates to, and without recovery `T` would stay free and the bound check would then reject the
-    /// very iterand it was given. The element comes from [`iterable_elem`](Self::iterable_elem), the
-    /// reader `for` uses, so a struct with only `iter(self) -> Iterator[E]` recovers its `E` too.
     /// W12-8 (TICKET-106) — bind every still-FREE type param a recovered bound arg mentions, at any
     /// depth (`(A, B)`, `Option[A]`, `List[A]`), then check the SUBSTITUTED arg agrees with what was
     /// recovered. `Some(pinned)` = disagreement, for the caller to word. A bare free param reproduces
@@ -258,98 +250,65 @@ impl Checker {
         }
     }
 
-    pub(super) fn recover_iter_elems(
+    /// Solve the type arguments of each declared bound from the type its parameter is bound to:
+    /// `fn f[S: P[T], T](s: S)` called with a `struct A(P[int])` binds `T = int`
+    /// ([`Self::protocol_args`]). A turbofish and the arguments bind first; one that disagrees is
+    /// reported here for the iteration and index protocols, and by [`Self::enforce_bounds`] for the
+    /// others. Shared by every generic call (free fn, method, struct constructor, enum variant).
+    pub(super) fn recover_protocol_args(
         &mut self,
         tps: &[TyParam],
         sub: &mut HashMap<String, Ty>,
         span: Span,
     ) {
-        let mut binds: Vec<(&str, Ty, Ty)> = Vec::new();
-        for tp in tps {
-            if let Some(concrete) = sub.get(&tp.name).cloned() {
-                for b in &tp.bounds {
-                    // A type whose two hooks disagree gives `Iterator` no element type; the
-                    // bound check reports it.
-                    let elem = match b.name.as_str() {
-                        "Iterator" => self.iterator_bound_elem(&concrete).ok().flatten(),
-                        "Iterable" => self.iterable_elem(&concrete),
-                        _ => None,
-                    };
-                    if let Some(arg) = b.args.first()
-                        && let Some(elem) = elem
-                    {
-                        binds.push((&tp.name, arg.clone(), elem));
-                    }
-                }
-            }
-        }
-        for (tp, arg_ty, elem) in &binds {
-            if let Some(pinned) = self.bind_recovered(arg_ty, elem, sub) {
-                // This message is the bound's failure: the parameter's binding becomes a hole, so
-                // the bound check that follows does not report the same fault a second time.
-                sub.insert(tp.to_string(), Ty::Unknown);
-                // A plain element never wraps into a declared carrier element: `?x` builds one.
-                let help = pinned
-                    .carrier_parts()
-                    .is_some_and(|c| c.1 == elem)
-                    .then(|| {
-                        format!("write each element as `?x`: the declared element type is {pinned}")
-                    });
-                let note = self.protocol_note(&pinned, elem);
-                self.error_help(
-                    span,
-                    format!(
-                        "iterator element type {elem} does not match the declared element type {pinned}{note}"
-                    ),
-                    help,
-                );
-            }
-        }
-    }
-
-    /// Recover the `K`/`V` (`Index`/`IndexSet`) and `R` (`Slice`) type args of parameterized bounds
-    /// from each type parameter's inferred binding — the indexing analogue of `recover_iter_elems`,
-    /// so `fn first[C: Index[int, V], V](c: C) -> V` recovers `V` from the argument.
-    pub(super) fn recover_index_args(
-        &mut self,
-        tps: &[TyParam],
-        sub: &mut HashMap<String, Ty>,
-        span: Span,
-    ) {
-        let mut binds: Vec<(Ty, Ty)> = Vec::new();
-        for tp in tps {
-            let Some(concrete) = sub.get(&tp.name).cloned() else {
+        // `[R, T: P[R], S: Iterable[T]]`: `S` gives `T`, then `T` gives `R`, in any order.
+        let mut todo: Vec<(&TyParam, &TyBound)> = tps
+            .iter()
+            .flat_map(|tp| tp.bounds.iter().map(move |b| (tp, b)))
+            .filter(|(_, b)| !b.args.is_empty())
+            .collect();
+        while let Some(i) = todo.iter().position(|(tp, _)| sub.contains_key(&tp.name)) {
+            let (tp, b) = todo.remove(i);
+            let concrete = sub[&tp.name].clone();
+            let Some(found) = self.sole_protocol_args(&concrete, &b.name) else {
                 continue;
             };
-            for b in &tp.bounds {
+            // A type whose two hooks disagree gives `Iterator` no element type; the bound check
+            // reports it.
+            if b.name == "Iterator" && self.iterator_bound_elem(&concrete).is_err() {
+                continue;
+            }
+            for (arg, elem) in b.args.iter().zip(&found) {
+                let Some(pinned) = self.bind_recovered(arg, elem, sub) else {
+                    continue;
+                };
                 match b.name.as_str() {
-                    "Index" | "IndexSet" => {
-                        if let Some((k, v)) = self.index_kv(&concrete) {
-                            if let Some(a) = b.args.first() {
-                                binds.push((a.clone(), k));
-                            }
-                            if let Some(a) = b.args.get(1) {
-                                binds.push((a.clone(), v));
-                            }
-                        }
+                    "Iterator" | "Iterable" => {
+                        // This message is the bound's failure: the parameter's binding becomes a
+                        // hole, so the bound check that follows does not report it again.
+                        sub.insert(tp.name.clone(), Ty::Unknown);
+                        // A plain element never wraps into a declared carrier element: `?x`
+                        // builds one.
+                        let help = pinned.carrier_parts().is_some_and(|c| c.1 == elem).then(|| {
+                                format!(
+                                    "write each element as `?x`: the declared element type is {pinned}"
+                                )
+                            });
+                        let note = self.protocol_note(&pinned, elem);
+                        self.error_help(
+                                span,
+                                format!(
+                                    "iterator element type {elem} does not match the declared element type {pinned}{note}"
+                                ),
+                                help,
+                            );
                     }
-                    "Slice" => {
-                        if let Some(r) = self.slice_result(&concrete)
-                            && let Some(a) = b.args.first()
-                        {
-                            binds.push((a.clone(), r));
-                        }
-                    }
+                    "Index" | "IndexSet" | "Slice" => self.error(
+                        span,
+                        format!("index type {elem} does not match the declared type {pinned}"),
+                    ),
                     _ => {}
                 }
-            }
-        }
-        for (arg_ty, recovered) in &binds {
-            if let Some(pinned) = self.bind_recovered(arg_ty, recovered, sub) {
-                self.error(
-                    span,
-                    format!("index type {recovered} does not match the declared type {pinned}"),
-                );
             }
         }
     }
@@ -379,6 +338,9 @@ impl Checker {
         span: Span,
     ) {
         let Some(h) = hint else { return };
+        let Some(h) = &self.fill_slot(h, &[subst(shape, sub)]) else {
+            return;
+        };
         if explicit || !ty_fully_concrete(h) || self.assignable(h, &subst(shape, sub)) {
             return;
         }
@@ -412,22 +374,11 @@ impl Checker {
         }
     }
 
-    /// The parameterized bounds whose type args are recovered by a dedicated extractor above
-    /// (`recover_iter_elems` / `recover_index_args`). They read the arg straight off the concrete
-    /// type (`iterable_elem`, `index_kv`, `slice_result`) instead of unifying method signatures, so the
-    /// general recovery below must not re-derive them.
-    fn has_direct_arg_recovery(name: &str) -> bool {
-        matches!(
-            name,
-            "Iterator" | "Iterable" | "Index" | "IndexSet" | "Slice"
-        )
-    }
-
     /// The structural method table a NOMINAL user type witnesses a protocol with — the same three
     /// tables `satisfies_args_d`'s struct/enum arms feed to the requirement match, including
     /// their miss-only identity-key fallbacks (gap #4). A builtin/native or existential witness
     /// returns `None`: a built-in satisfies through its std declared list and an existential through
-    /// `protocol_method_sig`, neither being the user method table this recovery unifies against. It is also the
+    /// `protocol_method_sig`, neither being a user method table. It is also the
     /// methods a struct/enum DECLARES (`None` for anything else), for diagnostics that ask "did the
     /// user write this method at all?", which conformance alone can't answer.
     pub(super) fn nominal_method_table(&self, ty: &Ty) -> Option<&HashMap<String, FnSig>> {
@@ -460,200 +411,6 @@ impl Checker {
             | Ty::Module(_)
             | Ty::Unknown
             | Ty::Var(_) => None,
-        }
-    }
-
-    /// Recover a user protocol's OWN type args from a concrete witnessing type, by unifying each
-    /// requirement signature against the actual method that witnesses it. Returns one slot per
-    /// protocol type param, in declaration order; `None` where nothing pinned it.
-    ///
-    /// Unification is one-directional — only the REQUIREMENT side carries `Ty::Param`, so nothing
-    /// the user wrote can be rewritten, and a genuinely non-conforming method recovers nothing (an
-    /// arity or static-ness mismatch skips the method entirely, exactly as `method_matches` would
-    /// reject it). `Self` is bound to the candidate and the receiving type's own params are
-    /// substituted into the actual, mirroring the requirement match so the two agree on what "matches".
-    fn recover_bound_args_from(&self, ty: &Ty, protocol: &str) -> Option<Vec<Option<Ty>>> {
-        let pinfo = self.protocol_shape(protocol)?;
-        if pinfo.type_params.is_empty() {
-            return None;
-        }
-        // A BUILTIN witness (`List`/`Map`/`Set`/`str`/…) has no nominal method table — it conforms
-        // through the built-in path, whose table is built inline from `self.structs` with the
-        // RECEIVER PREPENDED (`harvest_native_fn_sig` strips the leading bare `self`, while a
-        // protocol requirement keeps it as `params[0]`). Rebuild exactly that table here, or the
-        // arity test below rejects every native method by one and the recovery silently returns
-        // nothing: measured, `take([1, 2, 3])` against `protocol Popper[R]: fn pop(self) -> R` gave
-        // *cannot infer type parameter R for 'take'* where the struct-witness twin infers it.
-        let native_table;
-        let proto_table;
-        let methods = match self.nominal_method_table(ty) {
-            Some(m) => m,
-            // A protocol EXISTENTIAL witnesses out of the protocol's own requirement signatures —
-            // the recipe the requirement match's `Ty::Protocol` arm already uses. Without this a value
-            // annotated with the bound's own protocol recovered nothing: measured,
-            // `p: Produces[int] = IntProducer()` then `produce_as(p)` gave *cannot infer type
-            // parameter R for 'produce_as'* while the annotated `v: int = produce_as(p)` ran.
-            // `protocol_method_sig` walks embeds and re-spells them, so an existential of an
-            // EMBEDDING protocol witnesses here too.
-            None if matches!(ty, Ty::Protocol(..)) => {
-                let Ty::Protocol(pname, _) = ty else {
-                    return None;
-                };
-                proto_table = self
-                    .protocol_method_names(pname)
-                    .into_iter()
-                    .filter_map(|m| Some((m.clone(), self.protocol_method_sig(pname, &m)?)))
-                    .collect::<HashMap<String, FnSig>>();
-                &proto_table
-            }
-            None => {
-                let key = Self::native_witness_key(ty)?;
-                let native = self.structs.get(key).map(|i| &i.methods)?;
-                native_table = native
-                    .iter()
-                    .filter(|(mname, sig)| {
-                        // Same two refusals the built-in path makes: a generic native method cannot
-                        // witness at all, and one whose dispatch cannot reach this receiver is not a
-                        // witness either. Both SKIP here rather than erroring — this is a recovery,
-                        // and the conformance check reports for real a few lines later.
-                        sig.type_params.is_empty()
-                            && self.native_dispatch_residual(ty, mname).is_none()
-                    })
-                    .map(|(mname, sig)| {
-                        let mut params = Vec::with_capacity(sig.params.len() + 1);
-                        params.push(ty.clone());
-                        params.extend(sig.params.iter().cloned());
-                        (
-                            mname.clone(),
-                            FnSig {
-                                params,
-                                min_params: sig.min_params + 1,
-                                ..sig.clone()
-                            },
-                        )
-                    })
-                    .collect::<HashMap<String, FnSig>>();
-                &native_table
-            }
-        };
-        // An existential's own params bind to its carried args, and its sigs spell `Self` exactly as
-        // the requirement's do — so `Self` goes in the ACTUAL side's map too, mirroring
-        // the requirement match. `nominal_param_map` returns an empty map for `Ty::Protocol`.
-        let mut tymap = self.nominal_param_map(ty);
-        if let Ty::Protocol(pname, targs) = ty {
-            if let Some(pi) = self.protocol_shape(pname) {
-                for (n, a) in pi.type_params.iter().zip(targs) {
-                    tymap.insert(n.clone(), a.clone());
-                }
-            }
-            tymap.insert("Self".to_string(), ty.clone());
-        }
-        let selfmap = HashMap::from([("Self".to_string(), ty.clone())]);
-        let mut pmap: HashMap<String, Ty> = HashMap::new();
-        // Own methods AND those pulled in through an EMBED, transitively. `pinfo.methods` alone
-        // never walked `pinfo.embeds`, so a param supplied by an embedded protocol recovered
-        // nothing: measured, `protocol Q[R]` + an embed line `Produces[R]`, used as `[T: Q[R]]`,
-        // gave *cannot infer type parameter R for 'use_q'*. `protocol_method_names` /
-        // `protocol_method_sig` are the existing pair for this — cycle-guarded, and the sig comes
-        // back RE-SPELLED in this protocol's own type-param vocabulary (the embed args resolved at the declaration), so
-        // `Q[S]: Produces[S]` binds `S`, not the embedded protocol's `R`.
-        for mname in self.protocol_method_names(protocol) {
-            let Some(msig) = self.protocol_method_sig(protocol, &mname) else {
-                continue;
-            };
-            let Some(actual) = methods.get(&mname) else {
-                continue;
-            };
-            // An overloaded name (2+ `from`s) has no one witnessing sig, so it recovers nothing
-            // and a free `S` stays "cannot infer" (Rust `E0283`); the caller pins it.
-            if self
-                .nominal_overloads(ty)
-                .is_some_and(|o| o.contains_key(&mname))
-            {
-                continue;
-            }
-            if msig.params.len() != actual.params.len() || msig.is_static != actual.is_static {
-                continue;
-            }
-            // A GENERIC witness method must recover nothing: its signature is spelled in terms of
-            // its OWN type params, which exist in no scope the caller can see, so binding one into
-            // the call's substitution is name capture — `fn produce[U](self) -> List[U]` witnessing
-            // `Produces[R]` would pin `R = List[U]`, and that `U` then accidentally matches (or
-            // fails to match) whatever the CALLER happens to have named `U`. Measured pre-fix:
-            // renaming the struct's own `U` to `W` flipped the program from compiling to
-            // `expected List[U], found List[W]` — alpha-renaming must never change meaning.
-            // the built-in path already refuses a generic method as a witness outright
-            // (proto.rs, "native method '…' is generic and cannot witness a protocol requirement");
-            // this is the same policy on the recovery side.
-            if !actual.type_params.is_empty() {
-                continue;
-            }
-            for (p, a) in msig.params.iter().zip(&actual.params) {
-                unify(&subst(p, &selfmap), &subst(a, &tymap), &mut pmap);
-            }
-            unify(
-                &subst(&msig.ret, &selfmap),
-                &subst(&actual.ret, &tymap),
-                &mut pmap,
-            );
-        }
-        Some(
-            pinfo
-                .type_params
-                .iter()
-                .map(|n| pmap.get(n).cloned())
-                .collect(),
-        )
-    }
-
-    /// Recover a USER protocol bound's type args from the type parameter's inferred binding — the
-    /// general case of `recover_iter_elems`/`recover_index_args`, which hardcode `Iterator`/`Index`
-    /// and read their arg off the concrete type directly.
-    ///
-    /// `fn produce_as[R, T: Produces[R]](x: T) -> R` binds `T = IntProducer` from the argument, and
-    /// `R` then falls out of `IntProducer.produce`'s own return type. Rust infers the identical
-    /// program (`impl Produces<i32> for IntProducer`), and gives up only on a genuine multi-impl
-    /// ambiguity (`E0283`) that Chezzi cannot have: conformance here is STRUCTURAL, so a type has
-    /// exactly one method of a given name and therefore exactly one witnessing signature. Without
-    /// this, `enforce_bounds` compared against `Produces[R]` with `R` still free and blamed the
-    /// perfectly valid `produce` for having "the wrong signature".
-    ///
-    /// Only a param still FREE is bound, so turbofish and argument unification keep precedence. A
-    /// recovered type that DISAGREES with an existing binding is deliberately dropped rather than
-    /// reported: the existing binding is the one the user wrote, and `enforce_bounds` below still
-    /// rejects it with its own message.
-    pub(super) fn recover_protocol_args(&mut self, tps: &[TyParam], sub: &mut HashMap<String, Ty>) {
-        // Speculative: it only decides what to bind. The bound args were resolved silently at the
-        // declaration (TICKET-202), so nothing here reports.
-        let mut binds: Vec<(Ty, Ty)> = Vec::new();
-        for tp in tps {
-            let Some(concrete) = sub.get(&tp.name).cloned() else {
-                continue;
-            };
-            for b in &tp.bounds {
-                if b.args.is_empty() || Self::has_direct_arg_recovery(&b.name) {
-                    continue;
-                }
-                let Some(recovered) = self.recover_bound_args_from(&concrete, &b.name) else {
-                    continue;
-                };
-                for (arg, rec) in b.args.iter().zip(recovered) {
-                    let Some(rec) = rec else {
-                        continue;
-                    };
-                    binds.push((arg.clone(), rec));
-                }
-            }
-        }
-        for (arg_ty, recovered) in binds {
-            // Bind only a still-free param, and never launder `Unknown` into one (a residual Unknown
-            // in a type param is a type-check bypass). A pinned param keeps what pinned it.
-            if let Ty::Param(n) = arg_ty
-                && !recovered.is_unknown()
-                && !sub.contains_key(&n)
-            {
-                sub.insert(n, recovered);
-            }
         }
     }
 

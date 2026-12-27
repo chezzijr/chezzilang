@@ -13,15 +13,45 @@ impl Checker {
     /// UFCS `P.m(receiver, …)`: the first argument is the receiver. The protocol's own signature is
     /// checked with `Self` read as the receiver's type (`Eq.eq(1, 2)`, `Error.origin(e)`). A STATIC
     /// requirement has no receiver and is rejected: it needs a concrete type or a generic bound.
+    ///
+    /// `head` is the protocol as written: the receiver must be THAT protocol (`Kid.first(x)` asks for
+    /// a `Kid`, also when `first` is its parent's default), with the arguments written on it
+    /// (`P[str].get(x)`).
     pub(super) fn infer_protocol_member_ufcs(
         &mut self,
-        protocol: &str,
+        head: &Expr,
         method: &str,
         name_span: Span,
         args: &[Expr],
         targs: &[Ty],
         span: Span,
     ) -> Ty {
+        let Some((th, head_args)) = self.peel_type_path(head) else {
+            unreachable!("a protocol member is read through its type path")
+        };
+        let (protocol, shown) = (th.key.as_str(), th.spelled.as_str());
+        let ptps = self
+            .protocol_shape(protocol)
+            .map(|p| p.type_params.clone())
+            .unwrap_or_default();
+        let mut written: Option<Vec<Ty>> = None;
+        if let Some((types, at)) = head_args {
+            let resolved: Vec<Ty> = types.iter().map(|t| self.resolve_type(t, at)).collect();
+            if resolved.len() != ptps.len() {
+                self.infer_all(args);
+                self.error(
+                    at,
+                    format!(
+                        "type '{}' expects {} type argument(s), got {}",
+                        shown,
+                        ptps.len(),
+                        resolved.len()
+                    ),
+                );
+                return Ty::Unknown;
+            }
+            written = Some(resolved);
+        }
         if !targs.is_empty() {
             self.error(
                 span,
@@ -30,7 +60,7 @@ impl Checker {
         }
         let Some(sig) = self.protocol_method_sig(protocol, method) else {
             self.infer_all(args);
-            self.error(name_span, format!("'{protocol}' has no method '{method}'"));
+            self.error(name_span, format!("'{shown}' has no method '{method}'"));
             return Ty::Unknown;
         };
         if sig.is_static {
@@ -38,7 +68,7 @@ impl Checker {
             self.error(
                 span,
                 format!(
-                    "'{protocol}.{method}' is a STATIC requirement: a bare protocol name has no \
+                    "'{shown}.{method}' is a STATIC requirement: a bare protocol name has no \
                      type to run it on — call it on a concrete type or through a generic bound"
                 ),
             );
@@ -47,24 +77,40 @@ impl Checker {
         let Some(recv) = args.first() else {
             self.error(
                 span,
-                format!("'{protocol}.{method}' needs a receiver as its first argument"),
+                format!("'{shown}.{method}' needs a receiver as its first argument"),
             );
             return Ty::Unknown;
         };
         let recv_ty = self.infer(recv);
+        let recv_ty = self.default_present_var(recv_ty);
+        if let Some(w) = &written
+            && let Err(why) = self.satisfies_args(&recv_ty, protocol, w)
+        {
+            self.infer_all(&args[1..]);
+            self.error(recv.span, why);
+            return Ty::Unknown;
+        }
         if self.hook_requirement(protocol, method) == Some(Hook::Contains)
             && let [_, item] = args
             && let Some(ret) = self.builtin_contains(&recv_ty, item, span)
         {
             return ret;
         }
-        let ptps = self
-            .protocol_shape(protocol)
-            .map(|p| p.type_params.clone())
-            .unwrap_or_default();
-        let pargs = self
-            .listed_protocol_args(&recv_ty, protocol)
-            .unwrap_or_else(|| vec![Ty::Unknown; ptps.len()]);
+        let pargs = match written.map_or_else(|| self.call_args(&recv_ty, protocol, &sig), Ok) {
+            Ok(pargs) => pargs,
+            Err(why) => {
+                self.infer_all(&args[1..]);
+                self.error(recv.span, why);
+                return Ty::Unknown;
+            }
+        };
+        // Every protocol value is free `Eq`: its `eq` compares any two values, as `a == b` does.
+        let free = matches!(&recv_ty, Ty::Protocol(p, a)
+            if !self.protocol_provides(p, a, protocol, &pargs));
+        if !free && self.refuse_self_params(&sig, &recv_ty, method, &args[1..], span) {
+            return Ty::Unknown;
+        }
+        self.record_hook_call(name_span, protocol, method, span);
         let mut map: HashMap<String, Ty> = ptps.into_iter().zip(pargs).collect();
         map.insert("Self".to_string(), recv_ty);
         let expected: Vec<Ty> = sig
@@ -86,6 +132,33 @@ impl Checker {
         };
         self.check_args_subst(method, &expected, expected.len(), &bound, span);
         subst(&sig.ret, &map)
+    }
+
+    /// OBJECT SAFETY — `Self` in a parameter slot is un-dispatchable through a protocol value: it
+    /// erases which witness it holds, so `a.add(b)` or `Add.add(a, b)` over two `Vecish` values could
+    /// hand a `W` to `V::add`. Reports it, with the remedy, and says so. `Self` in the RETURN stays
+    /// fine (it widens to the receiver's type).
+    fn refuse_self_params(
+        &mut self,
+        sig: &FnSig,
+        recv: &Ty,
+        method: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> bool {
+        if !matches!(recv, Ty::Protocol(..)) || !self_in_param_position(sig) {
+            return false;
+        }
+        self.infer_all(args);
+        self.error(
+            span,
+            format!(
+                "method '{method}' is not callable through the protocol value {recv} — its \
+                 signature takes `Self`, and a protocol value erases which type it holds. Bind the \
+                 receiver with a generic parameter instead: `[T: {recv}]`"
+            ),
+        );
+        true
     }
 
     /// `c.contains(item)` on a built-in container: the needle rule of `item in c` and of the
@@ -187,6 +260,13 @@ impl Checker {
                 .is_some_and(|sig| sig.is_static)
         {
             self.static_on_value(key, method, args, span);
+            return Ty::Unknown;
+        }
+        if !self.declares_member(&obj_ty, method)
+            && let Some(why) = self.default_choice_text(&obj_ty, method)
+        {
+            self.infer_all(args);
+            self.error(name_span, why);
             return Ty::Unknown;
         }
         // A method the receiver's type has with no declaration behind it (`(5).str()`,
@@ -325,21 +405,7 @@ impl Checker {
                 });
                 if let Some((msig, ptps)) = found {
                     self.record_protocol_call(pname, method, name_span, span);
-                    // OBJECT SAFETY — `Self` in a parameter slot is un-dispatchable through a
-                    // protocol value: it erases which witness it holds, so `a.add(b)` over two
-                    // `Vecish` values could hand a `W` to `V::add`. Rejected with the remedy, not
-                    // silently mis-typed. `Self` in the RETURN stays fine (it widens to `obj_ty`).
-                    if self_in_param_position(&msig) {
-                        self.infer_all(args);
-                        self.error(
-                            span,
-                            format!(
-                                "method '{method}' is not callable through the protocol value \
-                                 {obj_ty} — its signature takes `Self`, and a protocol value erases \
-                                 which type it holds. Bind the receiver with a generic parameter \
-                                 instead: `[T: {obj_ty}]`"
-                            ),
-                        );
+                    if self.refuse_self_params(&msig, &obj_ty, method, args, span) {
                         return Ty::Unknown;
                     }
                     // DECISION-2 element RECOVERY: substitute the protocol's own type params → the

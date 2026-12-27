@@ -327,6 +327,7 @@ impl Checker {
                 {
                     s
                 } else if let Some(h) = hint
+                    && let Some(h) = &self.fill_slot(h, &[prev.clone(), t.clone()])
                     && ty_fully_concrete(h)
                     && (owned || !self.differ_by_carrier(&prev, &t))
                     && self.assignable(h, &prev)
@@ -349,20 +350,20 @@ impl Checker {
         }
     }
 
+    /// `t` with each unpinned `?x` read as its default, `T?`.
+    pub(super) fn present_view(&self, t: &Ty) -> Ty {
+        super::tyvar::map_ty(t, &mut |x| {
+            let Ty::Var(v) = x else { return None };
+            let payload = self.tyvars.borrow().present_payload(*v)?;
+            Some(Ty::Option(Box::new(payload)))
+        })
+    }
+
     /// Whether one arm would fit the other only through a wrap (`int` beside `int?` or `int!str`):
     /// the one test of "needs a wrap", [`Self::wrap_mode`], asked both ways, so the join can name
     /// the `?x` fix. An unpinned `?x` arm is read as its default, `T?`.
     fn differ_by_carrier(&self, a: &Ty, b: &Ty) -> bool {
-        let view = |t: &Ty| {
-            if let Ty::Var(v) = t
-                && let Some(p) = self.tyvars.borrow().present_payload(*v)
-            {
-                Ty::Option(Box::new(p))
-            } else {
-                t.clone()
-            }
-        };
-        let (a, b) = (view(a), view(b));
+        let (a, b) = (self.present_view(a), self.present_view(b));
         self.wrap_mode(&a, &b).is_some() || self.wrap_mode(&b, &a).is_some()
     }
 

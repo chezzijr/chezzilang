@@ -1115,7 +1115,7 @@ fn sibling_form_grid() {
                 "closure" => &row.closure,
                 "none" => &row.none,
                 "some" => &row.some,
-                "list_literal" | "map_literal" if row.seeded => &NO_WRAP,
+                "list_literal" | "map_literal" | "comprehension" if row.seeded => &NO_WRAP,
                 _ => &row.plain,
             };
             let v = if form.name == "empty_list" { "9" } else { "7" };

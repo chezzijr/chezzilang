@@ -48,10 +48,10 @@ use super::jit_heat::{Heat, hot_from_env};
 use super::jit_host::*;
 use super::jit_layout::ObjLayout;
 use super::jit_ops::{
-    OpClass, helper_method, inline_implementors, needs_frame, op_class, reachable_ips,
-    resume_points, returns_interpreted,
+    OpClass, helper_method, needs_frame, op_class, reachable_ips, resume_points,
+    returns_interpreted,
 };
-use super::jit_poll::back_edge_poll;
+use super::jit_poll::{back_edge_poll, call_poll};
 use super::*;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
@@ -67,9 +67,13 @@ use std::sync::{Arc, OnceLock};
 
 #[path = "jit_access.rs"]
 mod access;
+#[path = "jit_inline.rs"]
+mod inline;
 #[path = "jit_map.rs"]
 mod map;
 pub(super) use access::DIRECT;
+pub(super) use inline::inline_implementors;
+use inline::{Inlined, inline_callee, is_inlined};
 
 /// A compiled function closed successfully.
 pub(super) const OK: u64 = 0;
@@ -129,6 +133,7 @@ pub(super) struct Helpers {
     method: FuncId,
     method_dispatch: FuncId,
     truncate: FuncId,
+    inline_call: FuncId,
     iter_init: FuncId,
     iter_next: FuncId,
     get_index: FuncId,
@@ -418,6 +423,10 @@ impl Cranelift {
             host_truncate as *const () as *const u8,
         );
         builder.symbol(
+            "chezzi_jit_inline_call",
+            host_inline_call as *const () as *const u8,
+        );
+        builder.symbol(
             "chezzi_jit_iter_init",
             host_iter_init as *const () as *const u8,
         );
@@ -481,8 +490,9 @@ impl Cranelift {
             new_map: declare_helper(&mut module, "chezzi_jit_new_map", 5),
             set_index: declare_helper(&mut module, "chezzi_jit_set_index", 4),
             method: declare_helper(&mut module, "chezzi_jit_method", 10),
-            method_dispatch: declare_helper(&mut module, "chezzi_jit_method_dispatch", 10),
+            method_dispatch: declare_helper(&mut module, "chezzi_jit_method_dispatch", 9),
             truncate: declare_helper(&mut module, "chezzi_jit_truncate", 2),
+            inline_call: declare_helper(&mut module, "chezzi_jit_inline_call", 5),
             iter_init: declare_helper(&mut module, "chezzi_jit_iter_init", 1),
             iter_next: declare_helper(&mut module, "chezzi_jit_iter_next", 3),
             get_index: declare_helper(&mut module, "chezzi_jit_get_index", 5),
@@ -658,7 +668,16 @@ impl Jit {
             // returns; the ops between two starts never branch.
             let mut starts: HashSet<usize> = HashSet::new();
             starts.insert(0);
+            // The op after an inlined call is in the middle of a run, but the frame can go back in there
+            // when the interpreter made the call.
+            let mut after_inlined = Vec::new();
             for &ip in &reachable {
+                if is_inlined(program, &proto.code[ip]) {
+                    after_inlined.push(ip + 1);
+                }
+                if inline_callee(program, &proto.code[ip]).is_some() {
+                    continue;
+                }
                 proto.code[ip].jump_targets(|t| {
                     starts.insert(t);
                 });
@@ -686,7 +705,8 @@ impl Jit {
                         | Op::Call(_)
                         | Op::CallProto { .. }
                         | Op::CallPrint(_)
-                ) || matches!(op_class(&proto.code[ip]), OpClass::Interpreted);
+                ) || matches!(&proto.code[ip], Op::ConstInt(n) if !fits_inline(*n))
+                    || matches!(op_class(&proto.code[ip]), OpClass::Interpreted);
                 if ends && reachable.contains(&(ip + 1)) {
                     starts.insert(ip + 1);
                 }
@@ -704,17 +724,24 @@ impl Jit {
             }
             let mut starts: Vec<usize> = starts.into_iter().collect();
             starts.sort_unstable();
-            resume = resume_points(proto, &starts);
+            after_inlined.retain(|ip| starts.binary_search(ip).is_err());
+            let mut entries = [&starts[..], &after_inlined[..]].concat();
+            entries.sort_unstable();
+            resume = resume_points(proto, &entries);
 
             // Every block carries the frame's slot base (`&mut stack[base]`) as a parameter, so a
             // run reloads it once per incoming edge instead of once per local access. A push helper
             // can reallocate `vm.stack`; the successor receives the re-derived pointer.
-            let mut blocks: HashMap<usize, Block> = HashMap::new();
-            for &ip in &starts {
-                let block = bcx.create_block();
-                bcx.append_block_param(block, types::I64);
-                blocks.insert(ip, block);
-            }
+            let mut blocks_at = |ips: &[usize]| -> HashMap<usize, Block> {
+                let block = |&ip: &usize| {
+                    let block = bcx.create_block();
+                    bcx.append_block_param(block, types::I64);
+                    (ip, block)
+                };
+                ips.iter().map(block).collect()
+            };
+            let blocks = blocks_at(&starts);
+            let rejoins = blocks_at(&after_inlined);
 
             // Task 6 — a reduction `YIELD` resumes a compiled loop at its header, so the
             // function takes a start selector: `0` is the normal prologue, `ip + 1` a backward-jump
@@ -738,11 +765,11 @@ impl Jit {
             let dispatch_end = bcx.create_block();
             bcx.ins().jump(dispatch_end, &[]);
             let mut select = Switch::new();
-            for &ip in &starts {
+            for (&ip, &block) in blocks.iter().chain(&rejoins) {
                 let enter = bcx.create_block();
                 select.set_entry((ip + 1) as u128, enter);
                 bcx.switch_to_block(enter);
-                bcx.ins().jump(blocks[&ip], &[barg(dispatch_base)]);
+                bcx.ins().jump(block, &[barg(dispatch_base)]);
             }
             let unknown_start = bcx.create_block();
             bcx.switch_to_block(dispatch_end);
@@ -788,17 +815,18 @@ impl Jit {
                 home,
                 returns_interpreted: returns_interpreted(proto),
                 bail,
-                blocks: &blocks,
+                blocks,
+                rejoins,
                 slot_base: entry_base,
                 vst: Vec::new(),
                 entry_vst: Vec::new(),
                 stack_pops: Vec::new(),
                 terminated: false,
                 call_next: call_base,
-                inline_bail: None,
+                inline: None,
             };
             for &start_ip in &starts {
-                let block = blocks[&start_ip];
+                let block = lower.blocks[&start_ip];
                 lower.bcx.switch_to_block(block);
                 lower.slot_base = lower.bcx.block_params(block)[0];
                 lower.vst.clear();
@@ -818,7 +846,7 @@ impl Jit {
                 }
                 if !lower.terminated {
                     lower.sync();
-                    let Some(&next_block) = blocks.get(&(ip + 1)) else {
+                    let Some(&next_block) = lower.blocks.get(&(ip + 1)) else {
                         return Err(());
                     };
                     lower.bcx.ins().jump(next_block, &[barg(lower.slot_base)]);
@@ -838,6 +866,11 @@ impl Jit {
         module.finalize_definitions().map_err(|_| ())?;
         Ok((module.get_finalized_function(id), effects, resume))
     }
+}
+
+/// Whether the int literal `n` needs no box. The interpreter pushes one that does.
+fn fits_inline(n: i64) -> bool {
+    (Value::INT_MIN_INLINE..=Value::INT_MAX_INLINE).contains(&n)
 }
 
 /// A block argument from a plain value (a bail code or a run's slot base).
@@ -908,16 +941,6 @@ fn encode_int_checked(
     (encode_int(bcx, n), bad)
 }
 
-/// While lowering an inlined method body: the `CallMethod`/`CallHook` ip to resume the interpreter
-/// at, and the operand-stack length (the receiver and its arguments) a deopt must truncate back to.
-/// The inline body's operands do not sit below a fresh frame, so `restore_entry` cannot reconstruct
-/// the call's entry stack; `host_truncate` trims every body operand in one step instead.
-#[derive(Clone, Copy)]
-struct InlineBail {
-    ip: usize,
-    len: cranelift_codegen::ir::Value,
-}
-
 /// Codegen state for one straight-line run. `vst` holds operands that live only in SSA; they are
 /// pushed to `vm.stack` at a safepoint or before a deopt (ABI §8.3). `slot_base` is
 /// `&mut vm.stack[base]` and is reloaded whenever a push helper may have moved the buffer.
@@ -935,7 +958,10 @@ struct Lower<'a, 'b> {
     home: cranelift_codegen::ir::Value,
     returns_interpreted: bool,
     bail: Block,
-    blocks: &'a HashMap<usize, Block>,
+    /// Each run's block, by its first op; an inlined body has its own.
+    blocks: HashMap<usize, Block>,
+    /// Where the frame goes back in after an inlined call that the interpreter made, by the op after it.
+    rejoins: HashMap<usize, Block>,
     slot_base: cranelift_codegen::ir::Value,
     vst: Vec<cranelift_codegen::ir::Value>,
     entry_vst: Vec<cranelift_codegen::ir::Value>,
@@ -943,9 +969,8 @@ struct Lower<'a, 'b> {
     terminated: bool,
     /// The next `Op::Call` site id this body embeds; starts at its proto's dense base.
     call_next: usize,
-    /// Set while lowering an inlined method body: every guard bails to the call ip after trimming
-    /// the operand stack back to the receiver and arguments.
-    inline_bail: Option<InlineBail>,
+    /// Set while an inlined body is lowered: its slots are SSA, and a failed check leaves at the call.
+    inline: Option<Inlined>,
 }
 
 impl Lower<'_, '_> {
@@ -963,15 +988,31 @@ impl Lower<'_, '_> {
     }
 
     /// Materialise every pending SSA operand into `vm.stack`, then reload the slot base (a push may
-    /// reallocate the buffer).
+    /// reallocate the buffer). An inlined body copies its operands
+    /// to its variables, for the runs a jump goes to; this run keeps them.
     fn sync(&mut self) {
         if self.vst.is_empty() {
+            return;
+        }
+        if let Some(inline) = &self.inline {
+            for (depth, &word) in self.vst.iter().enumerate() {
+                self.bcx.def_var(inline.operand(depth), word);
+            }
             return;
         }
         for word in std::mem::take(&mut self.vst) {
             self.push_word(word);
         }
         self.slot_base = self.derive_slot_base();
+    }
+
+    /// [`Lower::sync`] for an op with a way out of this run in its middle: a deopt after it has no operand
+    /// left to restore. An inlined body restores its call's.
+    fn sync_run(&mut self) {
+        self.sync();
+        if self.inline.is_none() {
+            self.entry_vst.clear();
+        }
     }
 
     fn begin_op(&mut self) {
@@ -992,10 +1033,10 @@ impl Lower<'_, '_> {
     }
 
     /// Put the op's entry operand stack back before a deopt: the values popped from `vm.stack`
-    /// (bottom to top), then the values that were still in SSA. An inlined method body has no
-    /// per-op entry stack to rebuild: `bail_now` trims the whole body away instead.
+    /// (bottom to top), then the values that were still in SSA. An inlined body does it once, for its
+    /// call ([`Lower::leave_at_call`]).
     fn restore_entry(&mut self) {
-        if self.inline_bail.is_some() {
+        if self.inline.is_some() {
             return;
         }
         for word in self.stack_pops.clone().iter().rev() {
@@ -1007,16 +1048,11 @@ impl Lower<'_, '_> {
     }
 
     fn bail_now(&mut self, ip: usize) {
-        let code = match self.inline_bail {
-            // An inlined body deopts to its call op: drop the body's operands (the trimmed length
-            // leaves the receiver and arguments) and resume the interpreter at the call.
-            Some(bail) => {
-                let f = declare(self.module, self.bcx, self.helpers.truncate);
-                self.bcx.ins().call(f, &[self.vm, bail.len]);
-                (BAIL_BASE | bail.ip as u64) as i64
-            }
-            None => (BAIL_BASE | ip as u64) as i64,
-        };
+        if let Some(inline) = &self.inline {
+            self.bcx.ins().jump(inline.fail(), &[]);
+            return;
+        }
+        let code = (BAIL_BASE | ip as u64) as i64;
         let code = self.bcx.ins().iconst(types::I64, code);
         self.bcx.ins().jump(self.bail, &[barg(code)]);
     }
@@ -1040,6 +1076,9 @@ impl Lower<'_, '_> {
     }
 
     fn load_slot(&mut self, slot: usize) -> cranelift_codegen::ir::Value {
+        if let Some(inline) = &self.inline {
+            return self.bcx.use_var(inline.slot(slot));
+        }
         self.bcx.ins().load(
             types::I64,
             MemFlagsData::trusted(),
@@ -1049,6 +1088,9 @@ impl Lower<'_, '_> {
     }
 
     fn store_slot(&mut self, slot: usize, word: cranelift_codegen::ir::Value) {
+        if let Some(inline) = &self.inline {
+            return self.bcx.def_var(inline.slot(slot), word);
+        }
         self.bcx.ins().store(
             MemFlagsData::trusted(),
             word,
@@ -1113,7 +1155,7 @@ impl Lower<'_, '_> {
 
         match op {
             Op::ConstInt(n) => {
-                if (Value::INT_MIN_INLINE..=Value::INT_MAX_INLINE).contains(n) {
+                if fits_inline(*n) {
                     let word = self
                         .bcx
                         .ins()
@@ -1531,6 +1573,9 @@ impl Lower<'_, '_> {
                 self.terminated = true;
             }
             Op::CallProto { proto, argc } => {
+                if let Some(body) = inline_callee(self.program, op) {
+                    return self.lower_call_inline(&body, *argc, ip, span);
+                }
                 // A statically resolved callee: the proto id rides in the op, so there is no
                 // callee word to resolve and no per-site cache (a function name is immutable).
                 // `[args…]` is materialised on `vm.stack`; `ip` names this site for a budget
@@ -1697,9 +1742,9 @@ impl Lower<'_, '_> {
         // Inline a small pure body behind the site's per-implementor pid compare when the method
         // has at most four distinct eligible bodies and this is a plain `CallMethod`.
         if hook.is_none()
-            && let Some(implementors) = inline_implementors(self.program, method, argc)
+            && let Some(bodies) = inline_implementors(self.program, method, argc)
         {
-            return self.lower_method_inline(method, argc, ic, ip, span, implementors);
+            return self.lower_method_inline(method, argc, ic, ip, span, &bodies);
         }
         if hook.is_none() && self.lower_lookup_method(method, argc, ic, ip, span) {
             return Ok(());
@@ -1745,131 +1790,6 @@ impl Lower<'_, '_> {
         self.bcx
             .ins()
             .load(types::I64, MemFlagsData::trusted(), out, 0)
-    }
-
-    /// Inline each implementor's body into the caller behind a runtime pid compare. The dispatch
-    /// helper resolves the receiver's body (site cache, arity, budget, GC poll) and writes `pid` and
-    /// the receiver's stack index `at`; each arm derives the body's slot base from `at`, lowers the
-    /// body's ops, and feeds the result to one join block. Any guard inside the body (or a pid
-    /// outside the set) truncates the operand stack back to `[recv, args…]` and deopts to the call
-    /// op, where the interpreter re-runs it.
-    fn lower_method_inline(
-        &mut self,
-        method: crate::base::method_table::MethodId,
-        argc: usize,
-        ic: u32,
-        ip: usize,
-        span: crate::lexer::Span,
-        implementors: Vec<(ProtoId, usize)>,
-    ) -> Result<(), ()> {
-        self.sync();
-        let f = declare(self.module, self.bcx, self.helpers.method_dispatch);
-        let method_w = self.bcx.ins().iconst(types::I64, method.0 as i64);
-        let argc_w = self.bcx.ins().iconst(types::I64, argc as i64);
-        let site = self.bcx.ins().iconst(types::I64, ic as i64);
-        let hook = self.bcx.ins().iconst(types::I64, 0);
-        let line = self.bcx.ins().iconst(types::I64, span.line as i64);
-        let col = self.bcx.ins().iconst(types::I64, span.col as i64);
-        let file = self.bcx.ins().iconst(types::I64, span.file as i64);
-        let ip_w = self.bcx.ins().iconst(types::I64, ip as i64);
-        let slot = self.bcx.create_sized_stack_slot(StackSlotData::new(
-            StackSlotKind::ExplicitSlot,
-            16,
-            3,
-        ));
-        let out = self.bcx.ins().stack_addr(types::I64, slot, 0);
-        let call = self.bcx.ins().call(
-            f,
-            &[
-                self.vm, method_w, argc_w, site, hook, line, col, file, ip_w, out,
-            ],
-        );
-        let status = self.bcx.inst_results(call)[0];
-        self.finish_synced_status(status, ip);
-
-        let pid_w = self
-            .bcx
-            .ins()
-            .load(types::I64, MemFlagsData::trusted(), out, 0);
-        let at = self
-            .bcx
-            .ins()
-            .load(types::I64, MemFlagsData::trusted(), out, 8);
-        let saved = self.slot_base;
-        let truncate_len = self.bcx.ins().iadd_imm_s(at, (argc + 1) as i64);
-        let join = self.bcx.create_block();
-        self.bcx.append_block_param(join, types::I64);
-
-        let program = self.program;
-        let n = implementors.len();
-        for (i, &(pid, end)) in implementors.iter().enumerate() {
-            let arm = self.bcx.create_block();
-            let eq = self.bcx.ins().icmp_imm_s(IntCC::Equal, pid_w, pid as i64);
-            let next = if i + 1 < n {
-                let next = self.bcx.create_block();
-                self.bcx.ins().brif(eq, arm, &[], next, &[]);
-                Some(next)
-            } else {
-                // No arm matched: the receiver is a shape outside this site's static set. The
-                // operand stack is still the call's entry (receiver + arguments), so the
-                // interpreter re-runs the call unchanged.
-                let miss = self.bcx.create_block();
-                self.bcx.ins().brif(eq, arm, &[], miss, &[]);
-                self.bcx.switch_to_block(miss);
-                self.vst.clear();
-                self.bail_now(ip);
-                None
-            };
-            self.bcx.switch_to_block(arm);
-            self.vst.clear();
-            // The body's slot file is the receiver and arguments at `stack[at..]`: slot 0 = recv.
-            let off = self.bcx.ins().isub(at, self.base);
-            let off = self.bcx.ins().ishl_imm_s(off, 3);
-            self.slot_base = self.bcx.ins().iadd(saved, off);
-            self.inline_bail = Some(InlineBail {
-                ip,
-                len: truncate_len,
-            });
-            let body = &program.protos[pid];
-            let mut completed = true;
-            // The terminal `Return` is not lowered: the result is the value left in `vst`.
-            for (j, op) in body.code[..end].iter().enumerate() {
-                self.begin_op();
-                self.lower_op(op, j, body.lines[j])?;
-                if self.terminated {
-                    completed = false;
-                    break;
-                }
-            }
-            self.inline_bail = None;
-            self.terminated = false;
-            self.slot_base = saved;
-            if completed {
-                let Some(result) = self.vst.pop() else {
-                    return Err(());
-                };
-                self.vst.clear();
-                self.vst.push(result);
-                self.bcx.ins().jump(join, &[barg(result)]);
-            } else {
-                self.vst.clear();
-            }
-            if let Some(next) = next {
-                self.bcx.switch_to_block(next);
-            }
-        }
-
-        self.bcx.switch_to_block(join);
-        // The body's result is the join value; drop the receiver and arguments the call consumed
-        // (the interpreter's `run_compiled` does the same before it pushes the result).
-        let f = declare(self.module, self.bcx, self.helpers.truncate);
-        self.bcx.ins().call(f, &[self.vm, at]);
-        self.slot_base = saved;
-        self.vst.clear();
-        self.vst.push(self.bcx.block_params(join)[0]);
-        self.terminated = false;
-        self.inline_bail = None;
-        Ok(())
     }
 
     /// Lower one binary op over two decoded ints. Ordering pushes a bool; `Add`/`Sub`/`Mul`

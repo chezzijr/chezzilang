@@ -771,6 +771,7 @@ impl Checker {
     /// is read as the pinning use it is, so `unify`'s fill arm never lifts an unpinned `?x` by a
     /// second layer. A bare `Unknown` parameter of a `fn` type is not open here.
     pub(super) fn unify_arg(&mut self, decl: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
+        let actual = &self.slot_view(decl, actual);
         let open = match super::subst(decl, map) {
             Ty::Func { params, ret, .. } => ret.has_hole() || params.iter().any(Ty::has_hole),
             want @ Ty::Int
@@ -818,7 +819,7 @@ impl Checker {
         } else {
             // A `?x` under a declared carrier (`o: T?`) takes that carrier, so `T` is its payload.
             self.solve(&super::subst(decl, map), actual);
-            super::unify(decl, &self.zonk(actual), map);
+            super::unify(decl, &self.slot_view(decl, &self.zonk(actual)), map);
         }
     }
 }

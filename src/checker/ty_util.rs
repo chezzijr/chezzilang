@@ -107,6 +107,18 @@ pub(super) fn ty_fully_concrete(ty: &Ty) -> bool {
     ty_all_holes(ty, &|_| false)
 }
 
+/// Does `ty` hold a protocol at any depth, a fn type included? Such a type has more than one type
+/// for the same value (`S` and `P[int]`).
+pub(super) fn holds_protocol(ty: &Ty) -> bool {
+    let mut found = false;
+    let _ = super::tyvar::map_ty(ty, &mut |t| {
+        found |= matches!(t, Ty::Protocol(..))
+            || matches!(t, Ty::Struct(n, args) if BuiltinType::is_cursor(n, args));
+        None
+    });
+    found
+}
+
 /// True iff every `Ty::Param` and `Ty::Unknown` leaf of `ty` satisfies `ok`. The one structural
 /// walk under [`ty_fully_concrete`], [`ty_concrete_but`] and [`pin_generic_fn_value`]; they differ only at
 /// the leaves. A type with no such leaf (a scalar, a module) answers `true`.
@@ -320,8 +332,8 @@ pub(super) fn widen_never(expected: &Ty, actual: &Ty) -> Ty {
 /// Structural merge for same-statement solving: fill `Ty::Unknown` slots in `a` with the corresponding
 /// concrete slot from `shape`, recursing to arbitrary depth (so `list[Option[Box[int]]]` fills in a
 /// single merge). A bare `Unknown` in `a` becomes `shape` (when `shape` is concrete). For matching
-/// compounds (List/Set/Option/Channel/Shared/Atomic ×1, Map/Result ×2, Tuple ×n, Struct/Enum by
-/// NAME + arity) it recurses pairwise. On a shape-NAME or arity mismatch (e.g. pushing a different
+/// compounds (List/Set/Option/Channel/Shared/Atomic ×1, Map/Result ×2, Tuple ×n, Struct/Enum/Protocol
+/// by NAME + arity) it recurses pairwise. On a shape-NAME or arity mismatch (e.g. pushing a different
 /// generic enum) it leaves `a` unchanged — no fill — so the normal `check_args` mismatch fires.
 /// One lift (TICKET-234): an open optional beside a present value is that value's optional, so
 /// `Option(Unknown)` beside `int` is `int?`. This is the rule every sibling join shares.
@@ -363,6 +375,13 @@ pub(crate) fn merge_unknown(a: &Ty, shape: &Ty) -> Ty {
                 .collect(),
         ),
         (Enum(an, aa), Enum(sn, sa)) if an == sn && aa.len() == sa.len() => Enum(
+            an.clone(),
+            aa.iter()
+                .zip(sa)
+                .map(|(x, y)| merge_unknown(x, y))
+                .collect(),
+        ),
+        (Protocol(an, aa), Protocol(sn, sa)) if an == sn && aa.len() == sa.len() => Protocol(
             an.clone(),
             aa.iter()
                 .zip(sa)
@@ -661,10 +680,16 @@ impl Checker {
                 "'?' value: expected {payload}, found {t}: a !E function succeeds with a bare `return`"
             );
         }
-        format!(
-            "'?' value: expected {payload}, found {t}{}",
-            self.slot_note(payload, t)
-        )
+        let expected = if let Ty::Protocol(p, args) = payload {
+            super::satisfies::applied_text(p, args)
+        } else {
+            payload.to_string()
+        };
+        let note = match self.slot_choice_text(payload, t) {
+            Some(why) => format!(" \u{2014} {why}"),
+            None => self.slot_note(payload, t).to_string(),
+        };
+        format!("'?' value: expected {expected}, found {t}{note}")
     }
 
     /// Does a struct method `actual` match a protocol method `proto` (with `Self` bound to `self_ty`)?
@@ -709,8 +734,7 @@ impl Checker {
         // -> String; }` with `impl Show for G { fn show<U>(&self) -> String }` is `E0049: method 'show'
         // has 1 type parameter but its trait declaration has 0`. the built-in path has always applied
         // this to builtins ("native method '…' is generic and cannot witness a protocol requirement");
-        // this is the same policy for user types, and `recover_bound_args_from` already skips such a
-        // method on the recovery side for the same reason.
+        // this is the same policy for user types.
         if !actual.type_params.is_empty() {
             return false;
         }

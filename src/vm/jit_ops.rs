@@ -1,10 +1,9 @@
 //! Which protos and ops the JIT takes: the control flow of a body, the class of each op, where an
-//! interpreted frame goes back into compiled code, and the small pure bodies it inlines (`feature = "jit"`). The lowering itself is in `jit.rs`.
+//! interpreted frame goes back into compiled code (`feature = "jit"`). The lowering itself is in `jit.rs`.
 
-use super::jit::{DIRECT, METHOD_WAYS};
+use super::jit::{DIRECT, inline_implementors};
 use super::*;
 use crate::base::builtin::Builtin;
-use crate::base::method_table::MethodId;
 use crate::base::op::Proto;
 use std::collections::HashSet;
 
@@ -43,94 +42,6 @@ pub(super) fn reachable_ips(proto: &Proto) -> Option<HashSet<usize>> {
         }
     }
     Some(seen)
-}
-
-/// The index of `proto`'s terminal `Return` when `proto` is a small pure straight-line body this
-/// JIT can inline into a caller, else `None`. The body's slots are exactly the receiver and
-/// arguments (`n_slots == arity == argc_total`), its reachable body is at most eight ops through
-/// the first `Return` (a method proto may carry unreachable panic ops after it), and every op is a
-/// literal, a parameter read, a field read or an int stack binop/compare. A depth simulation from 0
-/// proves every op has its operands and the terminal `Return` leaves exactly one value.
-fn inline_body_end(proto: &Proto, argc_total: usize) -> Option<usize> {
-    if proto.is_generator || proto.n_slots != proto.arity || proto.arity != argc_total {
-        return None;
-    }
-    let end = proto.code.iter().position(|op| matches!(op, Op::Return))?;
-    // The cap counts the body through its `Return`; dead ops after it are not part of the body.
-    if end + 1 > 8 {
-        return None;
-    }
-    let mut depth: i64 = 0;
-    for op in &proto.code[..=end] {
-        if let Op::ConstInt(n) = op {
-            if !(Value::INT_MIN_INLINE..=Value::INT_MAX_INLINE).contains(n) {
-                return None;
-            }
-            depth += 1;
-            continue;
-        }
-        if let Op::GetLocal(slot) = op {
-            if *slot >= proto.arity {
-                return None;
-            }
-            depth += 1;
-            continue;
-        }
-        if matches!(op, Op::GetField { .. }) {
-            if depth < 1 {
-                return None;
-            }
-            continue;
-        }
-        if matches!(
-            op,
-            Op::Add
-                | Op::Sub
-                | Op::Mul
-                | Op::Div
-                | Op::Mod
-                | Op::Lt
-                | Op::LtEq
-                | Op::Gt
-                | Op::GtEq
-                | Op::Eq
-                | Op::NotEq
-        ) {
-            if depth < 2 {
-                return None;
-            }
-            depth -= 1;
-            continue;
-        }
-        if matches!(op, Op::Return) {
-            if depth != 1 {
-                return None;
-            }
-            continue;
-        }
-        // Any op outside the set (a call, a jump, a store, a print, a heap write, …) refuses.
-        return None;
-    }
-    Some(end)
-}
-
-/// The static implementor set of `method` when every body is a small pure straight-line function of
-/// the call's arguments: at most [`METHOD_WAYS`] distinct protos, each with `n_slots == arity` (so the
-/// receiver and arguments are the whole slot file) and an eligible op set. Each pid is paired with its
-/// terminal `Return` index ([`inline_body_end`]), so the arm loop never re-checks eligibility. `None`
-/// means the site keeps the generic helper path.
-pub(super) fn inline_implementors(
-    program: &Program,
-    method: MethodId,
-    argc: usize,
-) -> Option<Vec<(ProtoId, usize)>> {
-    let pids = program.methods.implementors(method)?;
-    if pids.len() > METHOD_WAYS {
-        return None;
-    }
-    pids.iter()
-        .map(|&pid| inline_body_end(&program.protos[pid], argc + 1).map(|end| (pid, end)))
-        .collect()
 }
 
 /// A method call that is not inlined. Its helper exits for many receivers (a mutating method, a

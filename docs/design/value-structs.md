@@ -94,7 +94,12 @@ Each stage lands with failing-then-green tests and gc-stress, and is measured ag
 `many_struct`/`many_map` baseline. Each stage can ship alone.
 
 - **Stage 0: analysis only.** Emit the classification as metadata; change nothing. Count how many
-  corpus struct sites are non-escaping. If few qualify, stop.
+  corpus struct sites are non-escaping. If few qualify, stop. **Counted, and few qualify (2026-12-27):** a text
+  scan of `std`, `examples`, `tests/chz` and `benches/chz` finds 29 of 2,652 constructor calls (1.1%; 26 of 2,291 on
+  2026-12-25) whose struct is bound to a local with only its fields read and written. Passing the struct to a function
+  or method that the JIT inlines ([`jit-optimizations.md`](jit-optimizations.md) §3.1) brings 15 more: 44 (1.7%). That is
+  an upper bound, since such a function can still return the struct. **Decision: stages 1-3 stay unbuilt.** What
+  would reopen them: a real program with struct allocation high in its profile.
 - **Stage 1: frame arena (3b-i).** Smallest blast radius; perf plus some memory.
 - **Stage 2: inline `List[P]`, read-mostly (3b-ii).** Lists whose elements are never aliased out and
   mutated; copy-on-read where safe, boxed `List` otherwise.

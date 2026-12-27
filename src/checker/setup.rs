@@ -93,6 +93,8 @@ impl Checker {
             yield_ty: None,
             blocks: Vec::new(),
             generic_arg_prepass: false,
+            solved_slots: HashMap::new(),
+            generic_args_open: 0,
             tyvars: std::cell::RefCell::new(tyvar::TyVars::default()),
             expected_hint: None,
             hint_owner: None,

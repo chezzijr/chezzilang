@@ -4,7 +4,8 @@
 
 use super::proto::HookMiss;
 use super::proto::ReqMiss;
-use super::satisfies::own_type_args;
+use super::satisfies::{is_subsumed, listings_text, own_type_args};
+use super::tyvar::map_ty;
 use super::*;
 use std::collections::{HashMap, HashSet};
 
@@ -156,42 +157,242 @@ impl Checker {
         }
     }
 
-    /// `protocol`'s type arguments EXACTLY as `ty`'s declaration lists them, re-spelled in `ty`'s
-    /// own instantiation: a struct/enum's or a built-in's bound args with the owner's parameters
-    /// substituted, or a bound type parameter's bound args. `None` when `ty` does not list `protocol`; `Some([])` for
-    /// a bare listing. [`Self::lists_protocol`] answers only the yes/no; this is the args half a
-    /// default's signature (and an override's expected signature) is substituted with.
-    pub(super) fn listed_protocol_args(&self, ty: &Ty, protocol: &str) -> Option<Vec<Ty>> {
+    /// The type arguments with which `ty` is a `protocol`: the ONE owner that inference, bounds,
+    /// `P.m(x)` and an inherited default read. The declaration's list says it (conformance is
+    /// nominal), in `ty`'s own instantiation; a type parameter's bounds and a protocol value's own
+    /// arguments are its list. One entry per distinct answer: empty when `ty` lists no such
+    /// protocol, two for `struct S(P[int], P[str])`. It does not ask whether this instantiation
+    /// conforms ([`Self::satisfies_args`] does).
+    pub(super) fn protocol_args(&self, ty: &Ty, protocol: &str) -> Vec<Vec<Ty>> {
+        let Some(pinfo) = self.protocol_shape(protocol) else {
+            return Vec::new();
+        };
+        let ty = ty.scalar();
+        // A type meets a bundle by its parts, so its parts give the bundle's arguments.
+        if pinfo.is_bundle() && !matches!(ty, Ty::Param(_) | Ty::Protocol(..)) {
+            // Each part may give several answers; the bundle's are the ones on which all parts agree.
+            let mut maps: Vec<HashMap<String, Ty>> = vec![HashMap::new()];
+            for e in &pinfo.embeds {
+                let mut agreed = Vec::new();
+                for map in &maps {
+                    for args in self.protocol_args(ty, &e.name) {
+                        let mut m = map.clone();
+                        for (d, a) in e.args.iter().zip(&args) {
+                            unify(d, a, &mut m);
+                        }
+                        if e.args.iter().zip(&args).all(|(d, a)| subst(d, &m) == *a) {
+                            agreed.push(m);
+                        }
+                    }
+                }
+                if !agreed.is_empty() {
+                    // Parts that share no argument multiply. A use needs one answer, or two to name.
+                    agreed.truncate(64);
+                    maps = agreed;
+                }
+            }
+            let mut out: Vec<Vec<Ty>> = Vec::new();
+            for map in &maps {
+                let args: Option<Vec<Ty>> = pinfo
+                    .type_params
+                    .iter()
+                    .map(|n| map.get(n).cloned())
+                    .collect();
+                if let Some(args) = args.filter(|a| !out.contains(a)) {
+                    out.push(args);
+                }
+            }
+            return out;
+        }
         let want = self.protocol_key(protocol);
-        let pick = |listed: &[TyBound], tps: &[TyParam], targs: &[Ty]| {
-            let b = listed.iter().find(|b| self.protocol_key(&b.name) == want)?;
+        let listed = self.listed_of(ty);
+        let mut out: Vec<Vec<Ty>> = Vec::new();
+        // A direct listing wins over one that a listed child brings: a type that lists
+        // `Iterable[str], Iterator[int]` is iterated through its `iter`.
+        for b in listed.iter().filter(|b| self.protocol_key(&b.name) == want) {
+            if !out.contains(&b.args) {
+                out.push(b.args.clone());
+            }
+        }
+        if out.is_empty() {
+            for b in &listed {
+                self.parent_args(b, &want, &mut HashSet::new(), &mut out);
+            }
+        }
+        out
+    }
+
+    /// [`Self::protocol_args`] when there is exactly one answer.
+    pub(super) fn sole_protocol_args(&self, ty: &Ty, protocol: &str) -> Option<Vec<Ty>> {
+        let mut all = self.protocol_args(ty, protocol);
+        (all.len() == 1).then(|| all.remove(0))
+    }
+
+    /// The error of a use that needs `protocol`'s arguments from a `ty` that lists it more than once
+    /// (Rust E0283). `None` when `ty` lists it once or not at all.
+    pub(super) fn listing_choice_text(&self, ty: &Ty, protocol: &str) -> Option<String> {
+        let all = self.protocol_args(ty, protocol);
+        (all.len() > 1).then(|| {
+            format!(
+                "type {ty} does not satisfy {} in one way ({ty} lists {}): annotate the value or \
+                 write the type arguments",
+                crate::base::words::bare_display(protocol),
+                listings_text(protocol, &all)
+            )
+        })
+    }
+
+    /// The type arguments with which `ty` answers a call of `sig`, a method of `protocol`, or why it
+    /// answers none: `ty` is no such protocol (Rust E0277), or two listings type the call
+    /// differently (E0283). `P.m(x)` and a direct call of a default read it.
+    pub(super) fn call_args(
+        &self,
+        ty: &Ty,
+        protocol: &str,
+        sig: &FnSig,
+    ) -> Result<Vec<Ty>, String> {
+        let ptps = self
+            .protocol_shape(protocol)
+            .map(|p| p.type_params.clone())
+            .unwrap_or_default();
+        let found = if ptps.is_empty() {
+            Vec::new()
+        } else {
+            self.protocol_args(ty, protocol)
+        };
+        let read = |args: &[Ty]| {
+            let map = ptps.iter().cloned().zip(args.iter().cloned()).collect();
+            let sig = subst_sig(sig, &map);
+            (sig.params, sig.ret)
+        };
+        if let Some((first, rest)) = found.split_first()
+            && rest.iter().any(|other| read(other) != read(first))
+            && let Some(why) = self.listing_choice_text(ty, protocol)
+        {
+            return Err(why);
+        }
+        let args = found
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| vec![Ty::Unknown; ptps.len()]);
+        self.satisfies_args(ty, protocol, &args)?;
+        Ok(args)
+    }
+
+    /// [`Self::listing_choice_text`] for a value at a slot whose arguments the call has not solved
+    /// (`x: P[T]`, `xs: List[P[T]]`).
+    pub(super) fn slot_choice_text(&self, slot: &Ty, actual: &Ty) -> Option<String> {
+        let mut choice = None;
+        self.slot_view_noting(slot, actual, &mut choice);
+        choice
+    }
+
+    /// `slot` with the open arguments of its protocols (`List[P[?]]`) read from the types of the
+    /// values it takes: `List[P[int]]` for a `List[A]` with `struct A(P[int])`. `None` when one stays
+    /// open.
+    pub(super) fn fill_slot(&self, slot: &Ty, actuals: &[Ty]) -> Option<Ty> {
+        let filled = actuals.iter().fold(slot.clone(), |s, t| {
+            merge_unknown(&s, &self.slot_view(&s, &self.present_view(t)))
+        });
+        (!Self::has_open_protocol(&filled, &|t| !t.is_unknown() && !t.has_hole())).then_some(filled)
+    }
+
+    /// Is every part of `t` known, but for the type arguments of its protocols (`Bx[P[?]]`)?
+    pub(super) fn known_but_protocol_args(&self, t: &Ty) -> bool {
+        let closed = map_ty(t, &mut |x| {
+            let open = matches!(x, Ty::Protocol(..))
+                || matches!(x, Ty::Struct(n, args) if BuiltinType::is_cursor(n, args));
+            open.then_some(Ty::Int)
+        });
+        ty_concrete_but(&closed, &|n| self.rigid_param(n, &[]))
+    }
+
+    /// Does `t` hold a protocol, outside a fn type, with a type argument that is not `solved`?
+    pub(super) fn has_open_protocol(t: &Ty, solved: &dyn Fn(&Ty) -> bool) -> bool {
+        let mut open = false;
+        let _ = map_ty(t, &mut |x| {
+            if let Ty::Protocol(_, args) = x {
+                open |= !args.iter().all(solved);
+            } else if let Ty::Struct(n, args) = x
+                && BuiltinType::is_cursor(n, args)
+            {
+                open |= !args.iter().all(solved);
+            }
+            // A fn's own type is no value to read `T` from.
+            matches!(x, Ty::Func { .. }).then(|| x.clone())
+        });
+        open
+    }
+
+    /// The arguments that `b` gives the protocol `want` through its parents, transitively
+    /// ([`is_subsumed`] included).
+    fn parent_args(
+        &self,
+        b: &TyBound,
+        want: &str,
+        seen: &mut HashSet<String>,
+        out: &mut Vec<Vec<Ty>>,
+    ) {
+        let key = self.protocol_key(&b.name);
+        if (key == want || is_subsumed(&key, want)) && !out.contains(&b.args) {
+            out.push(b.args.clone());
+        }
+        let Some(pinfo) = self.protocol_shape(&b.name) else {
+            return;
+        };
+        if !seen.insert(super::hoist::bound_text(b)) {
+            return;
+        }
+        let map: HashMap<String, Ty> = pinfo
+            .type_params
+            .iter()
+            .cloned()
+            .zip(b.args.iter().cloned())
+            .collect();
+        for e in &pinfo.embeds {
+            let e = TyBound {
+                name: e.name.clone(),
+                args: e.args.iter().map(|t| subst(t, &map)).collect(),
+            };
+            self.parent_args(&e, want, seen, out);
+        }
+    }
+
+    /// The protocols `ty` lists, in its own instantiation.
+    fn listed_of(&self, ty: &Ty) -> Vec<TyBound> {
+        let inst = |listed: &[TyBound], tps: &[TyParam], targs: &[Ty]| -> Vec<TyBound> {
             let map: HashMap<String, Ty> = tps
                 .iter()
                 .map(|tp| tp.name.clone())
                 .zip(targs.iter().cloned())
                 .collect();
-            Some(b.args.iter().map(|a| subst(a, &map)).collect())
+            listed
+                .iter()
+                .map(|b| TyBound {
+                    name: b.name.clone(),
+                    args: b.args.iter().map(|a| subst(a, &map)).collect(),
+                })
+                .collect()
         };
-        match ty.scalar() {
-            Ty::Param(name) => {
-                let b = self
-                    .type_params
-                    .get(name)?
-                    .iter()
-                    .find(|b| self.protocol_key(&b.name) == want)?;
-                Some(b.args.clone())
-            }
-            Ty::Struct(k, targs) => {
-                let info = self.struct_shape(k)?;
-                pick(&info.listed, &info.type_params, targs)
-            }
-            Ty::Enum(k, targs) => {
-                let listed = self.enum_listed_of(k)?;
-                let tps = self.enum_type_params_of(k)?;
-                pick(listed, tps, targs)
-            }
-            // A built-in's list is its std `native struct` decl's. bytes and bytearray list `Contains`
-            // once per needle type; this gives the first, and [`Self::builtin_contains`] decides a call.
+        match ty {
+            Ty::Param(name) => self.type_params.get(name).cloned().unwrap_or_default(),
+            Ty::Protocol(name, args) => vec![TyBound {
+                name: name.clone(),
+                args: args.clone(),
+            }],
+            Ty::Struct(k, targs) if BuiltinType::is_cursor(k, targs) => vec![TyBound {
+                name: k.clone(),
+                args: targs.clone(),
+            }],
+            Ty::Struct(k, targs) => self
+                .struct_shape(k)
+                .map(|i| inst(&i.listed, &i.type_params, targs))
+                .unwrap_or_default(),
+            Ty::Enum(k, targs) => match (self.enum_listed_of(k), self.enum_type_params_of(k)) {
+                (Some(listed), Some(tps)) => inst(listed, tps, targs),
+                (Some(_) | None, Some(_) | None) => Vec::new(),
+            },
+            // A built-in's list is its std `native struct` decl's.
             Ty::Int
             | Ty::Float
             | Ty::Bool
@@ -215,13 +416,80 @@ impl Checker {
             | Ty::Fd
             | Ty::Ptr
             | Ty::Width(_)
-            | Ty::Protocol(..)
             | Ty::Module(_)
             | Ty::Unknown
-            | Ty::Var(_) => {
-                let info = self.struct_shape(self.builtin_decl_name(ty)?)?;
-                pick(&info.listed, &info.type_params, &own_type_args(ty))
+            | Ty::Var(_) => self
+                .builtin_decl_name(ty)
+                .and_then(|n| self.struct_shape(n))
+                .map(|i| inst(&i.listed, &i.type_params, &own_type_args(ty)))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// `actual` as the argument inference of the slot `decl` reads it: where the slot is a protocol
+    /// (`P[T]`, `Iterator[T]`) and the value another type that is one, the value's view as that
+    /// protocol, so `unify` solves `T` from the value's listing.
+    pub(super) fn slot_view(&self, decl: &Ty, actual: &Ty) -> Ty {
+        self.slot_view_noting(decl, actual, &mut None)
+    }
+
+    /// [`Self::slot_view`], which also notes in `choice` a value that two listings leave with no
+    /// view ([`Self::listing_choice_text`]).
+    fn slot_view_noting(&self, decl: &Ty, actual: &Ty, choice: &mut Option<String>) -> Ty {
+        let mut one = |d: &Ty, a: &Ty| Box::new(self.slot_view_noting(d, a, choice));
+        match (decl, actual) {
+            (Ty::Protocol(p, dargs), Ty::Protocol(a, _)) if p == a || dargs.is_empty() => {
+                actual.clone()
             }
+            (Ty::Protocol(p, dargs), a) if !dargs.is_empty() => {
+                if let Some(args) = self.sole_protocol_args(a, p) {
+                    return Ty::Protocol(p.clone(), args);
+                }
+                if !dargs
+                    .iter()
+                    .all(|t| ty_concrete_but(t, &|n| self.rigid_param(n, &[])))
+                {
+                    *choice = self.listing_choice_text(a, p).or(choice.take());
+                }
+                a.clone()
+            }
+            (Ty::Struct(n, dargs), a)
+                if BuiltinType::is_cursor(n, dargs) && !Self::is_cursor_ty(a) =>
+            {
+                self.sole_protocol_args(a, n)
+                    .map_or_else(|| a.clone(), |args| Ty::Struct(n.clone(), args))
+            }
+            (Ty::List(d), Ty::List(a)) => Ty::List(one(d, a)),
+            (Ty::Set(d), Ty::Set(a)) => Ty::Set(one(d, a)),
+            (Ty::Option(d), Ty::Option(a)) => Ty::Option(one(d, a)),
+            (Ty::Map(dk, dv), Ty::Map(ak, av)) => Ty::Map(one(dk, ak), one(dv, av)),
+            (Ty::Result(dt, de), Ty::Result(at, ae)) => Ty::Result(one(dt, at), one(de, ae)),
+            (Ty::Tuple(ds), Ty::Tuple(xs)) if ds.len() == xs.len() => {
+                Ty::Tuple(ds.iter().zip(xs).map(|(d, a)| *one(d, a)).collect())
+            }
+            (
+                Ty::Func { ret: dr, .. },
+                Ty::Func {
+                    params,
+                    ret,
+                    labels,
+                    variadic,
+                },
+            ) => Ty::Func {
+                params: params.clone(),
+                ret: one(dr, ret),
+                labels: labels.clone(),
+                variadic: *variadic,
+            },
+            (Ty::Struct(d, ds), Ty::Struct(a, xs)) if d == a && ds.len() == xs.len() => Ty::Struct(
+                a.clone(),
+                ds.iter().zip(xs).map(|(d, a)| *one(d, a)).collect(),
+            ),
+            (Ty::Enum(d, ds), Ty::Enum(a, xs)) if d == a && ds.len() == xs.len() => Ty::Enum(
+                a.clone(),
+                ds.iter().zip(xs).map(|(d, a)| *one(d, a)).collect(),
+            ),
+            _ => actual.clone(),
         }
     }
 
@@ -286,7 +554,9 @@ impl Checker {
             Ok(()) => Ok((sig, bound)),
             Err(_) if actual.is_static => Err(HookMiss::Static),
             Err(ReqMiss::Bound { why, .. }) => Err(HookMiss::Bound(why)),
-            Err(miss @ ReqMiss::Shape(_)) => Err(HookMiss::Shape(miss.text())),
+            Err(miss @ (ReqMiss::Shape(_) | ReqMiss::Names(_))) => {
+                Err(HookMiss::Shape(miss.text()))
+            }
         }
     }
 
@@ -522,11 +792,10 @@ impl Checker {
         // A free Eq/Stringable hook matches the requirement's TYPES; a parameter name is
         // surface-only (labels). The rule belongs to the protocol, so EVERY reader — the free hook,
         // a listing (`struct P(Eq)`) and a bound — agrees; a user protocol of the same name keeps
-        // the exact-name rule. For a DEFAULT a miss is no error but another method, so a name alone
-        // never decides it (Rust, Python).
+        // the exact-name rule.
         let required = pinfo.methods.iter().find(|(n, _)| n == mname);
-        let names_ignored = required.is_none()
-            || pinfo.is_std && matches!(protocol_display.as_str(), "Eq" | "Stringable");
+        let names_ignored =
+            pinfo.is_std && matches!(protocol_display.as_str(), "Eq" | "Stringable");
         let pmap: HashMap<String, Ty> = pinfo
             .type_params
             .iter()
@@ -652,7 +921,7 @@ impl Checker {
                     // A free Eq/Stringable hook matches the requirement's TYPES; a parameter name
                     // is surface-only (labels), so `fn eq(self, o: P)` is the hook of `Eq.eq`.
                     if !names_ignored && let Some(mm) = param_name_mismatch(msig, actual) {
-                        return Err(ReqMiss::Shape(format!(
+                        return Err(ReqMiss::Names(format!(
                             "type {ty} does not satisfy {protocol_display} ({})",
                             name_mismatch_text(&protocol_display, mname, mm)
                         )));

@@ -34,7 +34,9 @@ pub(super) enum ArgPass {
     Prepass { ret_inferred: bool },
     /// An overloaded method value (`Rat.from`) whose fn slot's param types depend on another
     /// argument or the receiver (`.map`'s `fn(T) -> U`): not inferred in the first pass, its slot
-    /// picks the overload at the re-inference, and that type is the one checked.
+    /// picks the overload at the re-inference, and that type is the one checked. Also an argument at
+    /// a protocol slot whose first pass has errors: its solved slot decides (`[fn(x): S(x)]` at
+    /// `List[fn(int) -> P[T]]`).
     Deferred,
 }
 
@@ -574,9 +576,9 @@ impl Checker {
                 self.apply_value_call(None, Some(name), callee_ty, args, named, span)
             }
             // UFCS: `P.m(receiver, …)` names a protocol member; the first argument is the receiver.
-            Some(Resolution::ProtocolMember {
-                protocol, method, ..
-            }) => self.infer_protocol_member_ufcs(&protocol, &method, name_span, args, targs, span),
+            Some(Resolution::ProtocolMember { .. }) => {
+                self.infer_protocol_member_ufcs(obj, name, name_span, args, targs, span)
+            }
             // A call through a type path: a variant constructor or a method of the type.
             Some(
                 r @ (Resolution::Variant { .. }

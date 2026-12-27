@@ -1,0 +1,87 @@
+# Bench: calls to small functions, 5M steps of each kind: a straight line, an `if`, a `match` and a
+# field write. No body calls another function. Prints 12499997500000, 12499997500028, 15000000
+# and 5000000.
+
+enum Step {
+    By(int)
+    Stay
+}
+
+struct Counter {
+    n: int
+}
+
+fn add(a: int, b: int) -> int {
+    return a + b
+}
+
+fn larger(a: int, b: int) -> int {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+fn size(s: Step) -> int {
+    return match s {
+        Step.By(n): n
+        Step.Stay: 0
+    }
+}
+
+fn bump(c: Counter, k: int) {
+    c.n = c.n + k
+}
+
+fn straight(steps: int) -> int {
+    total := 0
+    i := 0
+    while i < steps {
+        total = add(total, i)
+        i += 1
+    }
+    return total
+}
+
+fn branch(steps: int) -> int {
+    total := 0
+    i := 0
+    while i < steps {
+        total += larger(i, 7)
+        i += 1
+    }
+    return total
+}
+
+fn on_enum(steps: int) -> int {
+    by := Step.By(3)
+    stay := Step.Stay
+    total := 0
+    i := 0
+    while i < steps {
+        total += size(by)
+        total += size(stay)
+        i += 1
+    }
+    return total
+}
+
+fn write(steps: int) -> int {
+    c := Counter(0)
+    i := 0
+    while i < steps {
+        bump(c, 1)
+        i += 1
+    }
+    return c.n
+}
+
+fn main() {
+    steps := 5000000
+    print(straight(steps))
+    print(branch(steps))
+    print(on_enum(steps))
+    print(write(steps))
+}
+
+main()

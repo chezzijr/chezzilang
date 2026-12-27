@@ -126,15 +126,15 @@ User and system CPU against `main` before the change (`cca0c2bb`), median of 3 o
 | UDP round trip with a park | 1.1x |
 | 200,000 `time.timer` | 1.2x, the same 26 MB |
 
-The same against `6173dbd6`, for the move of the sockets and of `Child` (2026-12-27). The rows for 200 MB and for the child are
-the median of 5 runs; the round trips and HTTP are one run on a busy box.
+The same against `6173dbd6`, for the move of the sockets and of `Child` (2026-12-27). Each row is the
+median of 5 runs, both binaries in turn.
 
 | case | cost |
 |---|---|
-| 20,000 round trips of 1, 100 and 4,096 bytes, `read_bytes` | 1.20x, 1.14x, 1.13x |
-| the same with `read` (text) | 1.19x, 1.19x, 1.30x |
-| 200 MB over a socket in blocks of 64 KB | 1.15x |
-| 20,000 connects and accepts | 1.00x |
-| 5,000 HTTP requests | 1.08x |
+| 20,000 round trips of 1, 100 and 4,096 bytes, `read_bytes` | 1.15x, 1.12x, 1.10x |
+| the same with `read` (text) | 1.14x, 1.23x, 1.17x |
+| 200 MB over a socket in blocks of 64 KB | 1.08x |
+| 20,000 connects and accepts | 1.22x |
+| 5,000 HTTP requests | 1.17x |
 | 200 MB from a child | 0.15x (2.52 s before, 0.37 s after) |
 | 1,000,000 lines from a child | 0.52x (2.49 s before, 1.30 s after) |

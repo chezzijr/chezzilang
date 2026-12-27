@@ -70,6 +70,10 @@ b := W.parse("ab")    # the str overload
   whose requirements of one receiver key one name differently (`parse(x: S)` and
   `parse(n: int, x: S)`) are *protocols Parse[S] and Pick[S] both declare 'parse' with different
   overload keys*.
+- Several declarations keyed by the RETURN make the type no value of the protocol: a call through a
+  protocol value, a bound or `P.m(x)` names the method alone, and generics are erased, so it cannot
+  pick one. `x: Into[int] = r` is *type R does not satisfy Into (its into is picked by the target
+  type…)*. Call `r.into[int]()`, or declare one `into`.
 - The key may be a later parameter: `protocol Build[S] { fn build(n: int, x: S) -> Self }` picks by
   the second argument (`M.build(1, "ab")`, `M.build(1, x="ab")`, `M.build[str](1, "ab")`).
 - The declaration rules (shape, overlap) and the picks are the conversions' rules:

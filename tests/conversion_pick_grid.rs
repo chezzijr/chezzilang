@@ -377,17 +377,17 @@ const REJECT: &[(&str, &str, &str)] = &[
     (
         "b_wrap1",
         "c: O1 = mk(3)",
-        "type O1 does not satisfy From (O1 does not list From",
+        "type O1 does not satisfy From[int] (O1 lists From[int?])",
     ),
     (
         "b_wrap2",
         "d: O2 = mk(4)",
-        "type O2 does not satisfy From (O2 does not list From",
+        "type O2 does not satisfy From[int] (O2 lists From[int?], From[str])",
     ),
     (
         "b_wrap_make",
         "a: O2 = make(3)",
-        "type O2 does not satisfy From (O2 does not list From",
+        "type O2 does not satisfy From[int] (O2 lists From[int?], From[str])",
     ),
     // Every builtin type name is a static head.
     (

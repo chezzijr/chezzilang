@@ -47,7 +47,18 @@ generic fn value: an argument, `print`'s pack, an annotated binding and a `retur
 3. Inside an open `T`, a closure param takes `T` from the arguments: `print(apply(1, fn(a): a + 1))`
    and `oa(apply(1, fn(a): a + 1))` print `2` and `a:2`.
 
-`tests/generic_hint_grid.rs` runs each case in each position. The owner is `hint_bindings`
+4. A slot that is a protocol takes `T` from the argument's own list, as a bound does. With
+   `struct S(P[int])`, both `fn f[T](p: P[T]) -> T` and `fn g[X: P[T], T](p: X) -> T` give an `int` for
+   `S(1)`. So do a field `p: P[T]`, an enum payload, a `List[P[T]]`, a pack `...p: P[T]` and the
+   result of a closure `fn() -> P[T]`, and a literal at any depth (`Bx(Bx(S(1)))` for
+   `Bx[Bx[P[T]]]`). Two arguments (or two elements) may be different types that list `P[int]`. A type
+   that lists `P[int]` and `P[str]` gives no `T` (Rust E0283): another argument may fix it
+   (`f(Two(), 1)` for `f[T](p: P[T], x: T)`), else annotate the value (`p: P[int] = Two()`) or write the
+   type arguments (`f[int](Two())`).
+
+`tests/chz/spec/protocol_grid_test.chz` and `tests/protocol_args_grid.rs` run rule 4 for every kind of
+type in every position; the owner is `protocol_args` (`checker/hooks.rs`).
+`tests/generic_hint_grid.rs` runs each other case in each position. The owner is `hint_bindings`
 (`checker/ty_util.rs`).
 
 A type parameter may carry several bounds with `+`: `fn fma[T: Add + Mul](a: T, b: T, c: T)`.

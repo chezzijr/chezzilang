@@ -422,8 +422,7 @@ print(add_one(1.5))
 }
 
 /// Task 2 — a float, a string, `None` and a boxed int all cross a compiled call. Each `id*`
-/// proto only reads a slot and returns it, so every entry returns through compiled code; the
-/// caller's print deopts for a non-int render and the interpreter prints it identically.
+/// proto only reads a slot and returns it, so no call leaves compiled code.
 #[test]
 fn non_int_arguments_flow_through_compiled_code() {
     let src = "\
@@ -441,16 +440,22 @@ fn idi(x: int) -> int {
     return x
 }
 
-print(idf(1.5))
-print(ids(\"hi\"))
-print(idn(None))
-print(idi(big))
+fn calls() -> (float, str, int?, int) {
+    return (idf(1.5), ids(\"hi\"), idn(None), idi(big))
+}
+
+f, s, n, i := calls()
+print(f)
+print(s)
+print(n)
+print(i)
 ";
     let (interpreted, _, _) = run(src, false);
-    let (compiled, runs, _) = run(src, true);
-    assert!(
-        runs >= 4,
-        "each non-int call must return through compiled code (runs={runs})"
+    let (compiled, runs, bails) = run(src, true);
+    assert!(runs > 0, "compiled code never ran");
+    assert_eq!(
+        bails, 0,
+        "a call with a non-int argument left compiled code"
     );
     assert_eq!(compiled, interpreted);
     assert_eq!(
@@ -861,7 +866,7 @@ main()
     assert_eq!(String::from_utf8(compiled).unwrap(), "68000\n");
 }
 
-/// Task 4 — a `!=` body inlines: `NotEq` is admitted by `inline_body_end` and, since Task 4, by
+/// Task 4 — a `!=` body inlines: `NotEq` is admitted by `inline_body` and, since Task 4, by
 /// `op_class` too, so the standalone compile the dispatch cache needs succeeds. Before that
 /// every call deopted at dispatch (counter 0). Now the loop never deopts and matches the
 /// interpreter.
@@ -3428,3 +3433,6 @@ fn a_callback_does_not_use_the_state_of_the_last_entry() {
 
 #[path = "jit_map_tests.rs"]
 mod map_tests;
+
+#[path = "jit_inline_tests.rs"]
+mod inline_tests;
