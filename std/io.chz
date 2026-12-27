@@ -572,7 +572,8 @@ struct File(Stringable, Reader, Writer) {
         r := self._in
         to := offset
         if whence == 1 {
-            to -= r._held()
+            # The limit keeps the subtraction in range. The OS refuses either number.
+            to = cmp.max(offset, -(1 << 62)) - r._held()
             # A refused line counts as read.
             if r._bad > 0 { to += r._bad - r._pos }
         }

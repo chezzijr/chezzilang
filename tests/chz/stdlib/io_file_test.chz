@@ -311,3 +311,19 @@ test fn a_close_ends_a_read_whose_byte_another_handle_took() {
     keep.close().unwrap()
     assert out.recv() == ?"!read_bytes on a closed reader"
 }
+
+# The lines read ahead shift a relative seek, and the shift must not overflow.
+test fn a_relative_seek_far_before_the_start_is_an_error() {
+    p := fs.tempfile("seek", ".txt").unwrap()
+    defer fs.remove_file(p)
+    io.write_file(p, "a\nb\nc\n").unwrap()
+    f := io.open(p).unwrap()
+    assert f.read_line() == ?"a"
+    for offset in [-9223372036854775807 - 1, -9223372036854775807, -3] {
+        match f.seek(offset, 1) {
+            ?_ { assert false }
+            !e { assert e.error() == "seek: Invalid argument (os error 22)" }
+        }
+    }
+    assert f.read_line() == ?"b"
+}

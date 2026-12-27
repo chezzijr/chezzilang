@@ -97,6 +97,10 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 - A cancelled task whose `defer` waits on a socket that never fires hangs: a socket wait counts as awake (Go never
   reports a netpoll waiter as deadlocked either).
 - `io.read_line` faults on invalid UTF-8 at EOF; it should give an error, as `b.decode()` does.
+- `io.read_line` and `io.stdin().lines()` lose a stdin line that is not UTF-8: after the fault, `io.stdin().read_bytes(n)`
+  gives the bytes after that line. `io.File` and `io.BufReader` keep it (2026-12-27).
+- Two tasks in `recv_from` on one `UdpSocket` end the run with `concurrent operation on a shared socket is not supported`,
+  and `chezzi docs std.net` does not name the limit. In Go both calls wait (2026-12-27).
 - The native fn-value cache key `FnKey::Native(name, ptr)` (`src/vm/exec.rs`) has no module; `native_decl_defaults`
   (`src/base/builtin_method.rs`) returns `DeclDefaults::NONE` when a defaulted decl finds no row, where it should
   fail; `print(1, sep=1)` names "argument 2", not `sep`.
