@@ -1497,7 +1497,7 @@ struct Checker {
         std::collections::HashMap<Span, (BinaryOp, crate::ast::consteval::IntFault)>,
     /// True while checking a `std.*` module — structs hoisted now are tagged `StructOrigin::Builtin`.
     current_module_is_stdlib: bool,
-    /// Every `native struct` a native std module declares (`Match`, `Socket`, `File`, `Shared`, …),
+    /// Every `native struct` a native std module declares (`Match`, `Socket`, `Fd`, `Shared`, …),
     /// keyed by bare name: the module's harvested `StructInfo` (field layout and method table), after
     /// `attach_native_module_metadata`. Filled when each native module is checked in the graph (a
     /// module that can hold such a value is checked after it); [`seed_stdlib_structs`] re-seeds it

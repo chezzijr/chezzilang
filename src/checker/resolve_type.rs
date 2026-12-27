@@ -458,9 +458,8 @@ impl Checker {
                             | BuiltinType::ByteArray
                             | BuiltinType::Range
                             | BuiltinType::Socket
-                            | BuiltinType::Udp
                             | BuiltinType::Listener
-                            | BuiltinType::File
+                            | BuiltinType::Fd
                             | BuiltinType::Child
                             | BuiltinType::Ptr
                             | BuiltinType::OwnedStr

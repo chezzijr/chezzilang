@@ -1,15 +1,11 @@
 //! `std.io` — native I/O (M6c): line output, stdin, whole-string file read/write.
 //!
 //! Whole-file I/O reads/writes files whole — as `str` (`read_file`/`write_file`, UTF-8) or raw `bytes`
-//! (`read_bytes`/`write_bytes`, R1). R2 adds the `File` handle for line/chunk streaming:
-//! the openers `create`/`append`/`open`/`open_rw` and the console streams `stdout`/`stderr`. They allocate a
-//! heap handle over an `Arc`'d core, so they are ENGINE-INTERCEPTED in `Vm::invoke_native` (their
-//! registry entry carries [`super::Kind::InterceptIo`] — note the `_append` opener collides with
-//! `fs._append`'s bare NAME, which is exactly why the kind lives on the entry) and their
-//! `intercepted` placeholder below never runs. Errors come back as `Result` values (the engine lowers
+//! (`read_bytes`/`write_bytes`, R1). A `File` is Chezzi code (`std/io.chz`) over an fd ([`super::fd`]).
+//! Errors come back as `Result` values (the engine lowers
 //! `NativeRet::Err` to `Err(msg)`), never panics.
 
-use super::{Host, HostError, IoOp, Kind, NativeFn, NativeRet, expect_args};
+use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
 use std::io::Read;
 
 /// Upper bound on `read_file` input, so a huge or unbounded file (`/dev/zero`, a multi-GB log)
@@ -83,14 +79,29 @@ fn buffered_line(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 /// -1: the line search of `io.BufReader`.
 fn index_byte(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "_index_byte", 3)?;
-    let data = h.arg_bytes(0)?;
     let byte = h.arg_int(1)?;
     let start = h.arg_int(2)?.max(0) as usize;
-    let at = data
-        .iter()
-        .skip(start)
-        .position(|b| i64::from(*b) == byte)
-        .map_or(-1, |i| (start + i) as i64);
+    let mut at = -1;
+    h.with_bytes(0, &mut |data| {
+        let found = data.iter().skip(start).position(|b| i64::from(*b) == byte);
+        at = found.map_or(-1, |i| (start + i) as i64);
+    })?;
+    Ok(NativeRet::Int(at))
+}
+
+/// `_last_index_byte(data, byte, start, end)` — the index of the last `byte` in `data[start..end]`, or
+/// -1: the end of the block of whole lines that `io.BufReader` decodes at once.
+fn last_index_byte(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "_last_index_byte", 4)?;
+    let byte = h.arg_int(1)?;
+    let start = h.arg_int(2)?.max(0) as usize;
+    let end = h.arg_int(3)?.max(0) as usize;
+    let mut at = -1;
+    h.with_bytes(0, &mut |data| {
+        let block = data.get(start..end.min(data.len())).unwrap_or(&[]);
+        let found = block.iter().rposition(|b| i64::from(*b) == byte);
+        at = found.map_or(-1, |i| (start + i) as i64);
+    })?;
     Ok(NativeRet::Int(at))
 }
 
@@ -206,21 +217,8 @@ fn write_file(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     }
 }
 
-/// R2/R2b — placeholder for an engine-intercepted File opener/handle (`create`/`append`/
-/// `open`/`open_rw`/`stdout`/`stderr`): `Vm::invoke_native` handles these directly (they allocate a
-/// heap `File` handle over an `Arc`'d core), keying on their [`Kind::InterceptIo`] registry
-/// entry, so the body must never run.
-pub fn intercepted(_h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    Err(HostError {
-        message:
-            "std.io File openers are handled by the engine and must not run as off-heap natives"
-                .into(),
-    })
-}
-
 /// Callable members. `(name, fn, kind)`. The four file seams are [`Kind::Blocking`] (dirty-pool
-/// offload); the seven File openers/handles are [`Kind::InterceptIo`] — the engine runs them
-/// itself and their shared `intercepted` placeholder never executes; the five stdin readers
+/// offload); the five stdin readers
 /// (`read_line`/`read_all`/`read_char`/`_read_stdin`/`input`) are [`Kind::HostWait`] (TICKET-151 — they touch host
 /// stdio so they run inline, and the engine demotes the worker around the wait); the rest touch host
 /// stdio and run inline.
@@ -233,6 +231,7 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("_read_stdin", read_stdin, Kind::HostWait),
     ("_buffered_line", buffered_line, Kind::Inline),
     ("_index_byte", index_byte, Kind::Inline),
+    ("_last_index_byte", last_index_byte, Kind::Inline),
     ("flush", flush, Kind::Inline),
     ("isatty", isatty, Kind::Inline),
     ("isatty_stdin", isatty_stdin, Kind::Inline),
@@ -242,10 +241,4 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("_write_file", write_file, Kind::Blocking),
     ("_read_bytes", read_bytes, Kind::Blocking),
     ("_write_bytes", write_bytes, Kind::Blocking),
-    ("_create", intercepted, Kind::InterceptIo(IoOp::Create)),
-    ("_append", intercepted, Kind::InterceptIo(IoOp::Append)),
-    ("stdout", intercepted, Kind::InterceptIo(IoOp::Stdout)),
-    ("stderr", intercepted, Kind::InterceptIo(IoOp::Stderr)),
-    ("_open", intercepted, Kind::InterceptIo(IoOp::Open)),
-    ("_open_rw", intercepted, Kind::InterceptIo(IoOp::OpenRw)),
 ];

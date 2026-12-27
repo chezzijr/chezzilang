@@ -193,7 +193,7 @@ frame (the Reentered context: an FFI callback, a map/set probe hook) DEMOTES and
 offer, as Go blocks — like a plain full `send` there.
 
 **Timer arm — timed-park.** A fiber's live `timer(ms)` arm arms **one** background
-`timer::submit_at(deadline, send_wake(true))` on the soonest timer arm's own channel (guarded by an
+`timer::submit_at(deadline, send_wake(()))` on the soonest timer arm's own channel (guarded by an
 arm-once `ChannelCore.timer_armed` CAS so a re-park can't re-arm) and falls through to the normal
 snapshot-park, so the timer is just another bucket. It must not sleep inline: that would pin the
 OS worker and strand a sibling `send` that lands mid-window (`docs/contributing/gaps.md` **W7-14**:

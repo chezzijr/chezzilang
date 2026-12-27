@@ -396,8 +396,8 @@ impl Vm {
             .program
             .structs
             .get(name)
-            .cloned()
             .ok_or_else(|| self.err(format!("unknown struct type '{name}'"), span))?;
+        let tid = def.tid;
         if argc != def.fields.len() {
             return Err(self.err(
                 format!(
@@ -419,11 +419,10 @@ impl Vm {
             return Err(self.err("Range() step cannot be zero".to_string(), span));
         }
         for (i, v) in fields.iter().enumerate() {
-            self.field_fits(def.tid, i, *v)
-                .map_err(|m| self.err(m, span))?;
+            self.field_fits(tid, i, *v).map_err(|m| self.err(m, span))?;
         }
         let h = self.heap.alloc(Obj::Struct {
-            tid: def.tid,
+            tid,
             fields: Fields::from_vec(fields),
         });
         self.push(Value::obj(h));

@@ -53,8 +53,9 @@ a default build, and `--no-default-features` builds without the JIT.
 
 Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 
-1. **`2026-12-26-runtime-interface`** (planned, waits for the owner's go). Only the smallest part of a std type stays
-   native: `File`, `UdpSocket` and `time.timer` first. It waited for the byte streams, which are on `main`.
+1. **The next native types on `std._fd`** (no plan yet). `Socket`, `Listener`, the pipes of `Child`, `connect` and
+   `spawn` become Chezzi code over `Fd`, as `File` and `UdpSocket` are since 2026-12-27. The order of all moves:
+   [`runtime-interface.md`](docs/design/runtime-interface.md) §5.
 2. **`2026-12-26-loop-registers`** and **`2026-12-26-inline-functions`** (approved, not started). Locals of a hot loop
    in CPU registers; a hot call of a small function compiled as its body.
 3. **Startup cost of std imports** (no plan yet). Every struct and protocol default of an imported native std module

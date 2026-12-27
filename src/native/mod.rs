@@ -23,7 +23,9 @@ pub mod compression;
 pub mod concurrency;
 pub mod crypto;
 pub mod encoding;
+pub mod fd;
 pub mod ffi;
+mod file_fd;
 pub mod fs;
 pub mod io;
 pub mod math;
@@ -337,6 +339,17 @@ pub enum NativeRet {
     /// Untyped (no `FILE*` vs `sqlite3*` distinction) and never auto-freed — the author calls the
     /// library's own destroy (e.g. `fclose`); see `docs/reference/spec/` §Level-3 FFI limits.
     Ptr(usize),
+    /// An open fd ([`fd::FdCore`]). Each lowering allocates one handle over the core.
+    Fd(std::sync::Arc<fd::FdCore>),
+    /// Lowers to a tuple.
+    Tuple(Vec<NativeRet>),
+    /// Only from a [`Kind::Fd`] native, for its first argument ([`fd::FdCore::poll`]): the fd has
+    /// nothing to read. The engine waits until it has (at most `limit_ms`, counted from the first
+    /// wait of the call, then the call is `!"timeout"`; `<= 0` does not wait) and calls the native
+    /// again with the same arguments.
+    Park {
+        limit_ms: Option<i64>,
+    },
 }
 
 /// The field names of native struct `name`, in decl order, as its `native struct` in `std/*.chz`
@@ -509,10 +522,46 @@ pub trait Host {
             message: "this host does not support bytes arguments".into(),
         })
     }
+    /// Let `f` read the `bytes` of `args[i]`. The default reads a copy; a host that can reach the heap
+    /// lends the bytes themselves, so a search in a large block costs no copy per call.
+    fn with_bytes(&mut self, i: usize, f: &mut dyn FnMut(&[u8])) -> Result<(), HostError> {
+        f(&self.arg_bytes(i)?);
+        Ok(())
+    }
+    /// `args[i]` as an open fd (`std._fd`). DEFAULTED to an error: only a native that runs on the
+    /// worker takes one.
+    fn arg_fd(&mut self, i: usize) -> Result<std::sync::Arc<fd::FdCore>, HostError> {
+        let _ = i;
+        Err(HostError {
+            message: "this host does not support fd arguments".into(),
+        })
+    }
+    /// Wake what is parked on the netpoller under `key`, whose fd closes: its call runs again and
+    /// finds the fd closed. Only a native that takes an fd calls it.
+    fn end_parks(&mut self, _key: usize) {
+        unreachable!("this host runs no fd native")
+    }
+    /// Make the fresh channel `args[i]` a timer that is ready from `deadline` on. DEFAULTED to an
+    /// error, as [`Host::arg_fd`].
+    fn fire_channel_at(&mut self, i: usize, deadline: std::time::Instant) -> Result<(), HostError> {
+        let _ = (i, deadline);
+        Err(HostError {
+            message: "this host does not support channel arguments".into(),
+        })
+    }
     /// Append to the program's captured stdout buffer.
     fn write_stdout(&mut self, s: &str);
     /// Append to the program's captured stderr buffer.
     fn write_stderr(&mut self, s: &str);
+    /// [`Host::write_stdout`] of raw bytes. Only a native that takes an fd calls it, so a host that
+    /// runs none has no body for it: a silent default would lose the program's output.
+    fn write_stdout_bytes(&mut self, _b: &[u8]) {
+        unreachable!("this host runs no fd native")
+    }
+    /// [`Host::write_stderr`] of raw bytes, with the same default.
+    fn write_stderr_bytes(&mut self, _b: &[u8]) {
+        unreachable!("this host runs no fd native")
+    }
     /// Read one line from the injected stdin source; `None` at EOF. The trailing newline is
     /// stripped.
     fn read_line(&mut self) -> Result<Option<String>, HostError>;
@@ -620,16 +669,16 @@ pub enum Kind {
     /// kernel, which is not ours to cut short. Blocking in every other respect (offload gate, entry
     /// cancel checkpoint).
     TimedWait,
-    /// R2 — a `std.io` File opener or handle (`_create`/`_append`/`_open`/`_open_rw`/
-    /// `stdout`/`stderr`), named by its [`IoOp`]. It allocates a heap `File` over an
-    /// `Arc`'d core, which a pure off-heap native cannot, so the engine runs it itself
-    /// (`Vm::io_native`) and the registered fn (`io::intercepted`) never executes.
-    InterceptIo(IoOp),
-    /// D6 — `std.net.connect`/`listen`, named by its [`NetOp`]. Same reason as [`Kind::InterceptIo`]
-    /// (allocates a `Socket`/`Listener` handle over an `Arc`'d core); run by
-    /// `Vm::net_connect_or_listen`, and the registered `net::intercepted` placeholder never executes.
+    /// A syscall on an open file (`std._fd`). Its first argument says whether it can wait without end:
+    /// the `Fd` ([`fd::FdCore::waits`]) or, for `open`, the path ([`fd::path_waits`]). On a FIFO or a
+    /// device it waits as [`Kind::HostWait`] does; on a file on disk it runs on the worker, detached
+    /// from the GC.
+    Fd,
+    /// D6 — `std.net.connect`/`listen`, named by its [`NetOp`]. It allocates a `Socket`/`Listener`
+    /// handle over an `Arc`'d core, which a pure off-heap native cannot, so the engine runs it itself
+    /// (`Vm::net_connect_or_listen`), and the registered `net::intercepted` placeholder never executes.
     InterceptNet(NetOp),
-    /// S2 — `std.process._spawn`, named by its [`ProcessOp`]. Same reason as [`Kind::InterceptIo`]
+    /// S2 — `std.process._spawn`, named by its [`ProcessOp`]. Same reason as [`Kind::InterceptNet`]
     /// (allocates a `Child` handle over an `Arc`'d core); run by `Vm::process_spawn`, and the
     /// registered `process::intercepted` placeholder never executes.
     InterceptProcess(ProcessOp),
@@ -638,10 +687,6 @@ pub enum Kind {
     /// `read_line` is `unreachable!`); instead the engine demotes the worker around the call and
     /// gives its width slot back, so a runnable sibling is not starved (`Vm::invoke_native`).
     HostWait,
-    /// `std.time.timer`. It returns a heap `Channel[bool]` whose delivery the scheduler owns, which a
-    /// `NativeRet` cannot carry, so the engine runs it (`Vm::new_timer`) and the registered
-    /// `time::intercepted` placeholder never executes.
-    InterceptTimer,
     /// `std.ffi.pin`/`unpin`, named by its [`FfiOp`]. The engine runs them (`Vm::ffi_pin_native`)
     /// because they add/remove a rooted closure in the run-shared pin table; the registered
     /// `ffi::intercepted` placeholder never executes.
@@ -662,50 +707,31 @@ impl Kind {
             Kind::Blocking | Kind::TimedWait => true,
             Kind::Inline
             | Kind::HostWait
-            | Kind::InterceptIo(_)
+            | Kind::Fd
             | Kind::InterceptNet(_)
             | Kind::InterceptProcess(_)
-            | Kind::InterceptTimer
             | Kind::InterceptFfi(_) => false,
         }
     }
 
     /// Does the engine run this native ON the worker thread while it waits on the host, so the
     /// worker's runner slot (and width permit) must be given back for the call? True for
-    /// [`Kind::Blocking`] (run in place inside a callback, where the offload is unavailable) and
-    /// [`Kind::HostWait`]; false for the rest. Not [`Kind::blocks`]: that drives the offload gate,
+    /// [`Kind::Blocking`] (run in place inside a callback, where the offload is unavailable),
+    /// [`Kind::HostWait`] and [`Kind::Fd`] (when its fd can wait); false for the rest. Not
+    /// [`Kind::blocks`]: that drives the offload gate,
     /// which a `HostWait` native must never reach.
     ///
     /// EXHAUSTIVE on purpose (no `_` arm), for the same reason as [`Kind::blocks`].
     pub fn holds_host_thread(self) -> bool {
         match self {
-            Kind::Blocking | Kind::HostWait => true,
+            Kind::Blocking | Kind::HostWait | Kind::Fd => true,
             Kind::Inline
             | Kind::TimedWait
-            | Kind::InterceptIo(_)
             | Kind::InterceptNet(_)
             | Kind::InterceptProcess(_)
-            | Kind::InterceptTimer
             | Kind::InterceptFfi(_) => false,
         }
     }
-}
-
-/// The `std.io` opener an [`Kind::InterceptIo`] member is: the engine's `Vm::io_native` matches it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IoOp {
-    /// `_create(path)`: truncate + create a file, for writing.
-    Create,
-    /// `_append(path)`: append to (create if absent) a file.
-    Append,
-    /// `stdout()`: the stdout `File`.
-    Stdout,
-    /// `stderr()`: the stderr `File`.
-    Stderr,
-    /// `_open(path)`: open a file for reading.
-    Open,
-    /// `_open_rw(path)`: open an existing file for reading and writing.
-    OpenRw,
 }
 
 /// The `std.net` or `std._signal` call a [`Kind::InterceptNet`] member is: the engine's `Vm::net_connect_or_listen`
@@ -716,8 +742,6 @@ pub enum NetOp {
     Connect,
     /// `listen(addr, reuseaddr)`: a bound `Listener`.
     Listen,
-    /// `udp_bind(addr)`: a bound `UdpSocket`.
-    UdpBind,
     /// `_connect_unix(path)`: a connected Unix-domain `Socket`.
     ConnectUnix,
     /// `_listen_unix(path)`: a bound Unix-domain `Listener`.
@@ -761,8 +785,7 @@ impl HostError {
 
 /// Strip a line terminator the way Go `bufio.ScanLines` does: ONE trailing `\n`, then ONE `\r`
 /// (`dropCR`). `"a\r\r\r\n"` -> `"a\r\r"`, and a final unterminated `"b\r\r"` -> `"b\r"`. Shared by
-/// `io.read_line`/`io.input` (`Stdin::read_line`) and `File.read_line`/`File.lines()`
-/// (`vm/fileio.rs`) so the two cannot drift; `trim_end_matches` ate EVERY `\r` (W14-7).
+/// `io.read_line` and `io.input` (`Stdin::read_line`, `Stdin::buffered_line`); `trim_end_matches` ate EVERY `\r` (W14-7).
 pub fn strip_eol(line: &str) -> &str {
     let l = line.strip_suffix('\n').unwrap_or(line);
     l.strip_suffix('\r').unwrap_or(l)
@@ -807,6 +830,7 @@ pub const MODULES: &[(&str, &[Member])] = &[
     ("std.compression", compression::MEMBERS),
     ("std.uuid", uuid::MEMBERS),
     ("std._signal", signal::MEMBERS),
+    ("std._fd", fd::MEMBERS),
     ("std.concurrency", concurrency::MEMBERS),
 ];
 
@@ -1199,25 +1223,23 @@ mod tests {
         assert!(Kind::Blocking.blocks());
         assert!(Kind::TimedWait.blocks());
         assert!(!Kind::Inline.blocks());
-        assert!(!Kind::InterceptIo(IoOp::Create).blocks());
+        assert!(!Kind::Fd.blocks());
         assert!(!Kind::InterceptNet(NetOp::Connect).blocks());
         // TICKET-151: a stdin read waits on the host but must NOT reach the offload gate.
         assert!(!Kind::HostWait.blocks());
-        assert!(!Kind::InterceptTimer.blocks());
         assert!(!Kind::InterceptFfi(FfiOp::Pin).blocks());
     }
 
-    /// TICKET-151: the two kinds the engine runs on the worker thread while they wait on the host
+    /// TICKET-151: the kinds the engine runs on the worker thread while they wait on the host
     /// are the ones that give the worker's slot back around the call.
     #[test]
-    fn holds_host_thread_is_true_for_the_two_kinds_run_in_place() {
+    fn holds_host_thread_is_true_for_the_kinds_run_in_place() {
         assert!(Kind::Blocking.holds_host_thread());
         assert!(Kind::HostWait.holds_host_thread());
+        assert!(Kind::Fd.holds_host_thread());
         assert!(!Kind::Inline.holds_host_thread());
         assert!(!Kind::TimedWait.holds_host_thread());
-        assert!(!Kind::InterceptIo(IoOp::Create).holds_host_thread());
         assert!(!Kind::InterceptNet(NetOp::Connect).holds_host_thread());
-        assert!(!Kind::InterceptTimer.holds_host_thread());
         assert!(!Kind::InterceptFfi(FfiOp::Unpin).holds_host_thread());
     }
 
@@ -1348,7 +1370,7 @@ mod tests {
                 ("monotonic", Kind::Inline),
                 ("sleep_ms", Kind::TimedWait),
                 ("format", Kind::Inline),
-                ("timer", Kind::InterceptTimer),
+                ("_fire_at", Kind::Inline),
             ]
         );
         // …and no OTHER module smuggles one in: the engine's timed-wait paths (offload timer, callback
@@ -1363,14 +1385,9 @@ mod tests {
         }
     }
 
-    /// `std.io` splits three ways: the four file seams are dirty-pool [`Kind::Blocking`]; the seven
-    /// File openers are [`Kind::InterceptIo`] (the engine runs them — they allocate a heap
-    /// handle a pure off-heap native cannot); the rest touch host stdio and run inline. `std.net`'s two
-    /// members are [`Kind::InterceptNet`] for the same handle-allocating reason.
-    ///
-    /// This is also where the OLD name-keyed scheme was unsound: `std.io::_append` (an opener) and
-    /// `std.fs::_append` (a syscall) share a bare name, and were told apart only by the ORDER of the
-    /// checks in `invoke_native` plus a func-pointer identity test.
+    /// `std.io` splits two ways: the four file seams are dirty-pool [`Kind::Blocking`]; the rest touch
+    /// host stdio and run inline. The syscalls of `std._fd` are [`Kind::Fd`]; a question about an fd
+    /// makes none. `std.net`'s handle-allocating members are [`Kind::InterceptNet`].
     #[test]
     fn io_and_net_members_carry_their_intercept_and_blocking_kinds() {
         assert_eq!(
@@ -1384,6 +1401,7 @@ mod tests {
                 ("_read_stdin", Kind::HostWait),
                 ("_buffered_line", Kind::Inline),
                 ("_index_byte", Kind::Inline),
+                ("_last_index_byte", Kind::Inline),
                 ("flush", Kind::Inline),
                 ("isatty", Kind::Inline),
                 ("isatty_stdin", Kind::Inline),
@@ -1394,12 +1412,25 @@ mod tests {
                 // R1 — the binary whole-file twins (`write_bytes` offloads via `NativeArg::Bytes`).
                 ("_read_bytes", Kind::Blocking),
                 ("_write_bytes", Kind::Blocking),
-                ("_create", Kind::InterceptIo(IoOp::Create)),
-                ("_append", Kind::InterceptIo(IoOp::Append)),
-                ("stdout", Kind::InterceptIo(IoOp::Stdout)),
-                ("stderr", Kind::InterceptIo(IoOp::Stderr)),
-                ("_open", Kind::InterceptIo(IoOp::Open)),
-                ("_open_rw", Kind::InterceptIo(IoOp::OpenRw)),
+            ]
+        );
+        assert_eq!(
+            kinds("std._fd"),
+            vec![
+                ("open", Kind::Fd),
+                ("console", Kind::Inline),
+                ("read", Kind::Fd),
+                ("write", Kind::Fd),
+                ("seek", Kind::Fd),
+                ("close", Kind::Fd),
+                ("is_open", Kind::Inline),
+                ("waits", Kind::Inline),
+                ("has_position", Kind::Inline),
+                ("udp_bind", Kind::Blocking),
+                ("recv_from", Kind::Fd),
+                ("send_to", Kind::Fd),
+                ("local_addr", Kind::Inline),
+                ("resolve", Kind::Blocking),
             ]
         );
         assert_eq!(
@@ -1407,23 +1438,21 @@ mod tests {
             vec![
                 ("connect", Kind::InterceptNet(NetOp::Connect)),
                 ("listen", Kind::InterceptNet(NetOp::Listen)),
-                ("udp_bind", Kind::InterceptNet(NetOp::UdpBind)),
                 ("_connect_unix", Kind::InterceptNet(NetOp::ConnectUnix)),
                 ("_listen_unix", Kind::InterceptNet(NetOp::ListenUnix)),
                 ("resolve", Kind::Blocking),
             ]
         );
-        // The intercept kinds are exclusive to their modules: `invoke_native` hands an InterceptIo
-        // to `io_native` and an InterceptNet to `net_connect_or_listen`, which run its op.
+        // The intercept kinds are exclusive to their modules: `invoke_native` hands an InterceptNet
+        // to `net_connect_or_listen`, which runs its op. An fd is the first argument of a Kind::Fd.
         for (module, _) in MODULES {
             for (name, kind) in kinds(module) {
                 match kind {
-                    Kind::InterceptIo(_) => assert_eq!(*module, "std.io", "{module}.{name}"),
+                    Kind::Fd => assert_eq!(*module, "std._fd", "{module}.{name}"),
                     Kind::InterceptNet(NetOp::Signals) => {
                         assert_eq!(*module, "std._signal", "{module}.{name}")
                     }
                     Kind::InterceptNet(_) => assert_eq!(*module, "std.net", "{module}.{name}"),
-                    Kind::InterceptTimer => assert_eq!(*module, "std.time", "{module}.{name}"),
                     Kind::InterceptFfi(_) => assert_eq!(*module, "std.ffi", "{module}.{name}"),
                     _ => {}
                 }

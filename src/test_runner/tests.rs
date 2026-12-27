@@ -1632,7 +1632,7 @@ fn a_live_timer_still_delivers_under_a_generous_timeout() {
         // The single-`recv` park: the timer's own deadline is what wakes it.
         (
             "livetimer_test.chz",
-            "import std.time\nfn nap() {\n    tm := time.timer(120)\n    assert tm.recv() == ?true\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n    }\n}\n",
+            "import std.time\nfn nap() {\n    tm := time.timer(120)\n    assert tm.recv() == ?()\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n    }\n}\n",
         ),
         // The `wait` timer-arm park with NO competing value: the timer arm is taken.
         (

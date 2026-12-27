@@ -115,9 +115,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         };
@@ -176,9 +175,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -344,9 +342,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => self.type_name(recv).to_string(),
         };
@@ -432,8 +429,6 @@ impl Vm {
             | NativeArm::AtomicInt(_)
             | NativeArm::Socket(_)
             | NativeArm::Listener(_)
-            | NativeArm::Udp(_)
-            | NativeArm::File(_)
             | NativeArm::Child(_) => false,
         };
         if !admitted {
@@ -619,8 +614,7 @@ impl Vm {
                 Obj::AtomicInt(_) => ShapeKey::Row(MethodRow::AtomicInt),
                 Obj::Socket(_) => ShapeKey::Row(MethodRow::Socket),
                 Obj::Listener(_) => ShapeKey::Row(MethodRow::Listener),
-                Obj::Udp(_) => ShapeKey::Row(MethodRow::Udp),
-                Obj::File(_) => ShapeKey::Row(MethodRow::File),
+                Obj::Fd(_) => ShapeKey::Row(MethodRow::Fd),
                 Obj::Child(_) => ShapeKey::Row(MethodRow::Child),
                 Obj::Generator(_) => ShapeKey::Row(MethodRow::Generator),
             },
@@ -775,37 +769,7 @@ impl Vm {
                 }
                 r
             }
-            // P2: a `UdpSocket.recv_from` may park the fiber on the netpoller, like `Socket.read`.
-            NativeArm::Udp(m) => {
-                self.sched_seed_point();
-                let r = self.udp_method(recv.as_gcref(), m, &args, span)?;
-                if self.poll_park.is_some() {
-                    return Ok(());
-                }
-                r
-            }
-            // R2 / N1: a `stdout()`-backed `write` routes through `emit_out`, a NO-OP once the
-            // streamed reader has died. `file_method` then returns `Ok`, so — exactly like
-            // `print` and `invoke_native` — the deterministic broken-pipe halt must be raised HERE
-            // at the call site, or a `loop: w.write(...)` into a dead pipe spins forever, growing
-            // the unbounded stream queue without bound (6f8bb5c). `print_halt` is inert off the
-            // streaming CLI path.
-            //
-            // W7-5d — gated on THIS call having emitted to stdout, for the reason spelled out at
-            // `invoke_native`: unguarded, a dead stdout also faulted a write to a FILE-backed or
-            // `stderr()`-backed `File`, which never touched the broken pipe.
-            NativeArm::File(m) => {
-                self.sched_seed_point();
-                let writes_before = self.stdout_writes;
-                let r = self.file_method(recv.as_gcref(), m, &args, span)?;
-                if self.stdout_writes != writes_before
-                    && let Some(halt) = self.print_halt(span)
-                {
-                    return Err(halt);
-                }
-                r
-            }
-            // S2: a Child pipe op waits in the `HostFd` row, exactly like a File on a FIFO.
+            // S2: a Child pipe op waits in the `HostFd` row, exactly like an `Fd` on a FIFO.
             NativeArm::Child(m) => {
                 self.sched_seed_point();
                 self.child_method(recv.as_gcref(), m, &args, span)?
@@ -951,9 +915,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_) => format!("type {} has no method '{m}'", self.type_name(recv)),
+            | Obj::Fd(_) => format!("type {} has no method '{m}'", self.type_name(recv)),
             Obj::Child(_) => format!("type Child has no method '{m}'"),
         };
         self.err(text, span)

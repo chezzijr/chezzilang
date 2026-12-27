@@ -274,17 +274,6 @@ const EXPECTED: &[(&str, &[&str])] = &[
             "Writer",
         ],
     ),
-    (
-        "file",
-        &[
-            "Any",
-            "Eq",
-            "Reader",
-            "Stringable",
-            "StructuralEq",
-            "Writer",
-        ],
-    ),
     ("handle", &["Any", "Eq", "Stringable", "StructuralEq"]),
 ];
 
@@ -417,11 +406,6 @@ fn sample(kind: RecvKind) -> Sample {
         RecvKind::Socket => Sample {
             prelude: "import std.net\nfn sock() -> net.Socket {\n    l := net.listen(\"127.0.0.1:0\").unwrap()\n    return net.connect(l.addr().unwrap()).unwrap()\n}\n",
             value: "sock()",
-            ..plain
-        },
-        RecvKind::File => Sample {
-            prelude: "import std.io\n",
-            value: "io.stdout()",
             ..plain
         },
         RecvKind::Handle => Sample {

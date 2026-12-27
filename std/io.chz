@@ -17,6 +17,8 @@
 # Every declaration is BODY-LESS: the implementations stay native (name-keyed in `src/native/io.rs`,
 # dispatched via `native_members("std.io")`). The backends compile NOTHING for a `native fn`.
 
+import std._fd
+import Fd from std._fd
 import std.cmp
 
 # write `s` and a newline to stdout
@@ -80,8 +82,13 @@ fn write_bytes(p: PathLike, data: bytes) -> ! {
     return _write_bytes(p.as_path(), data)
 }
 
+_NL: const int = 10
+_CR: const int = 13
+
 # the index of the first `byte` in `data` at or after `start`, or -1
 native fn _index_byte(data: bytes, byte: int, start: int) -> int
+# the index of the last `byte` in `data[start..end]`, or -1
+native fn _last_index_byte(data: bytes, byte: int, start: int, end: int) -> int
 
 # A source of bytes. A type that lists `io.Reader` defines read_bytes(n) and gets the other
 # methods from it.
@@ -190,60 +197,169 @@ struct BufReader(Reader) {
     # The last chunk of `_src`, given out up to `_pos`.
     _buf: bytes = b""
     _pos: int = 0
-    # The start of a line that began before `_buf`.
-    _head: bytearray = bytearray()
+    # The decoded lines of `_buf` up to `_end`, given out up to `_at`. `_pos` is where the line
+    # `_done` starts: it moves over the lines given out only when somebody asks (_held).
+    _lines: List[str] = []
+    _at: int = 0
+    _done: int = 0
+    _end: int = 0
+    # How many bytes the next block of lines may take. It doubles, so one line costs little and many
+    # lines go through one decode and one split.
+    _step: int = 256
+    # The end in `_buf` of the line that the last read_line() refused (0: none).
+    _bad: int = 0
+    # A line longer than `_buf`, while _line_end() collects it: it stands for `_buf[_pos..]`.
+    _long: bytearray = bytearray()
 
     # The next line without its `\n` or `\r\n` (`None` at the end). `!e` on a read error, or on a
     # line that is not valid UTF-8: that line is not lost, read_bytes() returns it.
     fn read_line(self) -> str?! {
-        while true {
-            i := _index_byte(self._buf, 10, self._pos)
-            if i >= 0 { return ?(?self._take_line(i + 1)?) }
-            self._head.extend(self._buf[self._pos..])
-            self._buf = b""
-            self._pos = 0
-            chunk := self._src.read_bytes(8192)?
-            if chunk.len() == 0 {
-                if self._head.len() == 0 { return ?None }
-                return ?(?self._take_line(0)?)
+        at := self._at
+        if at < self._lines.len() {
+            self._at = at + 1
+            return ?(?self._lines[at])
+        }
+        if not self._fill()? { return ?None }
+        self._at = 1
+        return ?(?self._lines[0])
+    }
+
+    # Decode the next block of lines. False at the end of the stream.
+    fn _fill(self) -> bool! {
+        self._bad = 0
+        if self._free() == 0 {
+            self._load(cmp.max(self._step, 8192))?
+            if self._buf.len() == 0 { return ?false }
+        }
+        buf := self._buf
+        start := self._pos
+        limit := cmp.min(start + self._step, buf.len())
+        if self._step < 65536 { self._step *= 2 }
+        last := _last_index_byte(buf, _NL, start, limit)
+        if last >= 0 {
+            match buf[start..last + 1].decode() {
+                ?t {
+                    text := if t.contains("\r"): t.replace("\r\n", "\n") else: t
+                    self._lines = text.split("\n")
+                    _ := self._lines.pop()
+                    self._end = last + 1
+                    return ?true
+                }
+                # One of the lines is refused: go line by line up to it.
+                !_ { self._step = 256 }
             }
-            self._buf = chunk
+        }
+        nl := _index_byte(buf, _NL, if last >= 0: start else: limit)
+        return self._take_line(if nl < 0: self._line_end()? else: nl + 1)
+    }
+
+    # Read on until the line at `_pos`, which goes on after `_buf`, is all there: its end in `_buf`.
+    fn _line_end(self) -> int! {
+        size := cmp.max(self._step, 8192)
+        head := self._buf[self._pos..]
+        chunk := self._src.read_bytes(size)?
+        i := _index_byte(chunk, _NL, 0)
+        if i >= 0 or chunk.len() == 0 {
+            self._put(head + chunk)
+            return ?(head.len() + i + 1)
+        }
+        all := bytearray()
+        all.extend(head)
+        all.extend(chunk)
+        # An error, a fault of `_src` or a cancel can end this loop.
+        self._long = all
+        while true {
+            chunk = self._src.read_bytes(size)?
+            at := all.len()
+            all.extend(chunk)
+            i = _index_byte(chunk, _NL, 0)
+            if i >= 0 or chunk.len() == 0 {
+                self._put(bytes.from_iter(all))
+                return ?(at + i + 1)
+            }
         }
     }
 
-    # `_head` and `_buf` up to `end` as one line.
-    fn _take_line(self, end: int) -> str! {
-        raw := self._buf[self._pos..end]
-        if self._head.len() > 0 {
-            self._head.extend(raw)
-            raw = bytes.from_iter(self._head)
-            self._head = bytearray()
-        }
-        self._pos = end
-        line := raw.decode() else e {
-            self._buf = raw + self._buf[end..]
-            self._pos = 0
+    # `_buf[_pos..end]` as one line.
+    fn _take_line(self, end: int) -> bool! {
+        buf := self._buf
+        to := end
+        if buf[to - 1] == _NL { to -= 1 }
+        if to > self._pos and buf[to - 1] == _CR { to -= 1 }
+        line := buf[self._pos..to].decode() else e {
+            self._bad = end
             return !e
         }
-        return ?line.strip_suffix("\n").strip_suffix("\r")
+        self._lines = [line]
+        self._end = end
+        return ?true
+    }
+
+    # The number of bytes that were read and not given out: `_buf[_pos..]`.
+    fn _held(self) -> int {
+        if self._long.len() > 0 { self._put(bytes.from_iter(self._long)) }
+        if self._at == self._lines.len() {
+            self._pos = self._end
+        } else {
+            while self._done < self._at {
+                self._pos = _index_byte(self._buf, _NL, self._pos) + 1
+                self._done += 1
+            }
+        }
+        return self._buf.len() - self._pos
+    }
+
+    # _held(), with the decoded lines forgotten, so that `_buf[_pos..]` can be given out as bytes.
+    fn _free(self) -> int {
+        held := self._held()
+        if self._lines.len() > 0 {
+            if self._at < self._lines.len() { self._step = 256 }
+            self._lines = []
+            self._at = 0
+            self._done = 0
+            self._end = self._pos
+        }
+        return held
+    }
+
+    # Hold `data`, and nothing else.
+    fn _put(self, data: bytes) {
+        self._buf = data
+        self._pos = 0
+        self._end = 0
+        self._bad = 0
+        if self._long.len() > 0 { self._long = bytearray() }
+        if self._lines.len() > 0 {
+            self._lines = []
+            self._at = 0
+            self._done = 0
+        }
+    }
+
+    # Read the next chunk of `_src`, once `_buf` is given out.
+    fn _load(self, n: int) -> ! {
+        self._put(self._src.read_bytes(n)?)
+        return ?()
+    }
+
+    # Give out the next `n` bytes of `_buf`.
+    fn _take(self, n: int) -> bytes {
+        start := self._pos
+        self._pos += n
+        self._end = self._pos
+        return self._buf[start..self._pos]
     }
 
     # Up to `n` bytes, from where the last read stopped (`b""` at the end).
     fn read_bytes(self, n: int) -> bytes! {
         if n <= 0 { return ?b"" }
-        if self._head.len() > 0 {
-            self._buf = bytes.from_iter(self._head) + self._buf[self._pos..]
-            self._pos = 0
-            self._head = bytearray()
-        }
-        if self._pos == self._buf.len() {
+        held := self._free()
+        if held == 0 {
             if n >= 8192 { return self._src.read_bytes(n) }
-            self._buf = self._src.read_bytes(8192)?
-            self._pos = 0
+            self._load(8192)?
+            held = self._buf.len()
         }
-        start := self._pos
-        self._pos += cmp.min(n, self._buf.len() - start)
-        return ?self._buf[start..self._pos]
+        return ?self._take(cmp.min(n, held))
     }
 
     # Iterate over the lines, without their terminators. A read error or a line that is not valid
@@ -356,33 +472,158 @@ struct Buffer(Reader, Writer) {
     }
 }
 
+# The bytes of an fd, for the `BufReader` of a `File`.
+struct _FdReader(Reader) {
+    fd: Fd
+
+    fn read_bytes(self, n: int) -> bytes! {
+        return _fd.read(self.fd, n)
+    }
+}
+
 # An open file or a standard stream. open() reads, create() and append() write, open_rw()
 # does both; an operation that the file was not opened for gives the OS's error.
 # read_line() returns a line with its terminator stripped, None at EOF, and faults
 # recoverably on a non-UTF-8 line or a read error. On a non-UTF-8 line, the raw bytes
 # are kept and returned by read_bytes(n), so no data is lost. A write goes to the file at
 # once and lands where the program has read up to; wrap a file with buffered() to batch
-# writes.
-native struct File(Eq, Stringable, Reader, Writer) {
+# writes. Two are equal when they are the same open file. One task at a time may read lines;
+# without them, any number of tasks may use read_bytes() and write_bytes().
+struct File(Stringable, Reader, Writer) {
+    _fd: Fd
+    # The text reads, with what they took ahead.
+    _in: BufReader
+    # The fault of a read that ended inside a line, until read_bytes() gave out the part of the line
+    # that came (`_in._bad`). It is not a whole line, so read_line() repeats the fault.
+    _cut: str = ""
+
     # the next line with its terminator stripped (`None` at EOF; faults on non-UTF-8)
-    native fn read_line(self) -> str?
+    fn read_line(self) -> str? {
+        r := self._in
+        at := r._at
+        # The first step of BufReader.read_line, here because a call per line costs too much.
+        if at < r._lines.len() {
+            r._at = at + 1
+            return ?r._lines[at]
+        }
+        if self._cut != "" { panic(self._cut) }
+        line := r.read_line() else e { panic(self._refused(e)) }
+        return line
+    }
+
+    # The text of the fault of a read_line() that got `e`.
+    fn _refused(self, e: Error) -> str {
+        r := self._in
+        hint := " — read binary files with File.read_bytes"
+        if r._bad > 0 { return "stream did not contain valid UTF-8" + hint }
+        text := self._error("read_line on a closed reader", "", e)
+        if r._held() == 0 { return text }
+        r._bad = r._buf.len()
+        self._cut = text + hint
+        return self._cut
+    }
+
     # up to `n` bytes (empty at EOF; `!e` on a closed file or an I/O error). A file on disk gives
     # fewer only at its end; a FIFO, a terminal or a device gives what is there, as soon as there is any.
-    native fn read_bytes(self, n: int) -> bytes!
+    fn read_bytes(self, n: int) -> bytes! {
+        r := self._in
+        want := cmp.max(n, 0)
+        held := if r._buf.len() > 0: r._free() else: 0
+        if r._bad > 0 { held = r._bad - r._pos }
+        if held > 0 and (want <= held or r._bad > 0 or _fd.waits(self._fd)) {
+            out := r._take(cmp.min(want, held))
+            if r._pos == r._bad {
+                r._bad = 0
+                self._cut = ""
+            }
+            return ?out
+        }
+        rest := _fd.read(self._fd, want - held) else e {
+            return !self._error("read_bytes on a closed reader", "", e)
+        }
+        if held == 0 { return ?rest }
+        return ?(r._take(held) + rest)
+    }
+
     # write `data` as UTF-8, returning the byte count (`!e` on an I/O error)
-    native fn write(self, data: str) -> int!
+    fn write(self, data: str) -> int! {
+        return self.write_bytes(data.encode())
+    }
+
     # write `data` byte-for-byte, returning the count (`!e` on an I/O error)
-    native fn write_bytes(self, data: bytes) -> int!
+    fn write_bytes(self, data: bytes) -> int! {
+        closed := "write on a closed writer"
+        # What a read took ahead goes back to the file. A FIFO or a terminal has no position and two
+        # independent directions: there it stays.
+        if self._in._buf.len() > 0 and _fd.has_position(self._fd) {
+            ahead := self._in._held()
+            if ahead > 0 {
+                _ := _fd.seek(self._fd, -ahead, 1) else e { return !self._error(closed, "", e) }
+            }
+            self._drop()
+        }
+        n := _fd.write(self._fd, data) else e { return !self._error(closed, "", e) }
+        return ?n
+    }
+
     # seek to `offset` from `whence` (0 = start, 1 = current, 2 = end), returning the new absolute
     # position. Discards any undecoded carry, because the fd position changes.
-    native fn seek(self, offset: int, whence: int = 0) -> int!
+    fn seek(self, offset: int, whence: int = 0) -> int! {
+        r := self._in
+        to := offset
+        if whence == 1 {
+            to -= r._held()
+            # A refused line counts as read.
+            if r._bad > 0 { to += r._bad - r._pos }
+        }
+        at := _fd.seek(self._fd, to, whence) else e {
+            return !self._error("seek on a closed reader", "seek: ", e)
+        }
+        self._drop()
+        return ?at
+    }
+
     # the current absolute position
-    native fn tell(self) -> int!
+    fn tell(self) -> int! {
+        at := _fd.seek(self._fd, 0, 1) else e {
+            return !self._error("tell on a closed reader", "tell: ", e)
+        }
+        return ?(at - self._in._held())
+    }
+
     # nothing to do: a `File` holds no written bytes back (`!e` on a closed file)
-    native fn flush(self) -> !
+    fn flush(self) -> ! {
+        if _fd.is_open(self._fd) { return ?() }
+        return !"flush on a closed writer"
+    }
+
     # close the handle (idempotent). A read or a write of another task that waits on it (a FIFO, a
     # terminal) ends with the error of a closed file.
-    native fn close(self) -> !
+    fn close(self) -> ! {
+        _fd.close(self._fd)
+        # A new reader: a read_line() of another task may be at work in the old one.
+        self._in = _reader(self._fd)
+        self._cut = ""
+        return ?()
+    }
+
+    # Forget what the text reads took ahead.
+    fn _drop(self) {
+        self._in._put(b"")
+        self._in._step = 256
+        self._cut = ""
+    }
+
+    # The text of an operation that gave `e`: `closed` on a closed file, else `e` after `op`.
+    fn _error(self, closed: str, op: str, e: Error) -> str {
+        return if _fd.is_open(self._fd): op + e.error() else: closed
+    }
+
+    # `File(open)` or `File(closed)`
+    fn str(self) -> str {
+        return if _fd.is_open(self._fd): "File(open)" else: "File(closed)"
+    }
+
     # Iterate over the handle's lines lazily; a non-UTF-8 fault ends the loop.
     fn lines(self) -> Iterator[str] {
         while true {
@@ -394,37 +635,39 @@ native struct File(Eq, Stringable, Reader, Writer) {
     }
 }
 
-# open the path bytes for writing, truncating (`!e` on a permissions/missing-dir error)
-native fn _create(path: bytes) -> File!
-# open the path bytes for appending, creating if absent (`!e` on an error)
-native fn _append(path: bytes) -> File!
+fn _reader(fd: Fd) -> BufReader {
+    return BufReader(_FdReader(fd))
+}
+
+fn _file(fd: Fd) -> File {
+    return File(fd, _reader(fd))
+}
 
 # Open a file for writing, truncating it (create or truncate).
 fn create(p: PathLike) -> File! {
-    return _create(p.as_path())
+    return ?_file(_fd.open(p.as_path(), _fd.CREATE)?)
 }
 
 # Open a file for appending, creating it if absent.
 fn append(p: PathLike) -> File! {
-    return _append(p.as_path())
+    return ?_file(_fd.open(p.as_path(), _fd.APPEND)?)
 }
-
-# open the path bytes read-only (`!e` on a permissions/missing-file error)
-native fn _open(path: bytes) -> File!
-# open the path bytes for reading and writing (`!e` on a permissions/missing-file error)
-native fn _open_rw(path: bytes) -> File!
 
 # Open a file read-only for streaming reads.
 fn open(p: PathLike) -> File! {
-    return _open(p.as_path())
+    return ?_file(_fd.open(p.as_path(), _fd.READ)?)
 }
 
 # Open an existing file for reading and writing, at its start, without truncating it.
 fn open_rw(p: PathLike) -> File! {
-    return _open_rw(p.as_path())
+    return ?_file(_fd.open(p.as_path(), _fd.READ_WRITE)?)
 }
 
 # a file over this process's stdout
-native fn stdout() -> File
+fn stdout() -> File {
+    return _file(_fd.console(1))
+}
 # a file over this process's stderr
-native fn stderr() -> File
+fn stderr() -> File {
+    return _file(_fd.console(2))
+}

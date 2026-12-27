@@ -11,7 +11,7 @@
 # Written entirely in Chezzi over existing primitives: `Shared[bool]` (the manual-cancel bit),
 # `monotonic()` (the deadline, checked AT POLL TIME so it is deterministic on every run — no
 # background canceller task), and a level-triggered channel for `done()` (`timer(ms)` for a timeout,
-# a `trip()`-able `Channel[bool]` for manual cancel). See docs/reference/concurrency/ §6e.
+# a `trip()`-able `Channel[()]` for manual cancel). See docs/reference/concurrency/ §6e.
 #
 # Cooperative contract: a token SIGNALS cancellation; it cannot forcibly interrupt. A CPU loop must
 # poll `cancelled()`; an IO loop must `wait` on `done()`. A self-polling timeout loop stops on time;
@@ -62,14 +62,14 @@ struct Token {
     # Absolute monotonic deadline in seconds, or 0.0 for none.
     deadline: float        # absolute monotonic() secs; 0.0 == no deadline; checked at POLL TIME
     # Channel returned by done().
-    dl: Channel[bool]      # done(): a timer channel (timeout) or a trip()-able latch channel (manual)
+    dl: Channel[()]      # done(): a timer channel (timeout) or a trip()-able latch channel (manual)
     # Parent token, when derived from another token.
     parent: Token?         # the live derivation link (None for a root); cancelled()/reason() fall back to it
     # Channel of immediate child tokens registered by derive().
     kids: Channel[Token]   # IMMEDIATE children only (Go context.WithCancel) — cancel() drains + recurses
     # ponytail: an uncancelled long-lived parent still retains its children's handles (the registry only
     # grows until cancel drains it) — same SHAPE as v1 but HEAVIER entries: v1 retained one
-    # Channel[bool] per descendant, this retains whole Tokens (flag + dl + kids cores). Same
+    # Channel[()] per descendant, this retains whole Tokens (flag + dl + kids cores). Same
     # reachability count, more bytes each; tokens are request-scoped.
 
     # True once this token is cancelled (manually or by an ancestor's cascade) or its deadline has
@@ -155,9 +155,9 @@ struct Token {
         }
     }
 
-    # A channel that becomes ready (recv -> true) when this token is done. Use in a `wait` arm.
+    # A channel that becomes ready (recv -> ()) when this token is done. Use in a `wait` arm.
     # Same handle every call, so re-polling in a loop is stable and a later cancel() reaches a waiter.
-    fn done(self) -> Channel[bool] {
+    fn done(self) -> Channel[()] {
         return self.dl
     }
 
@@ -176,7 +176,7 @@ struct Token {
         d := self.deadline
         # Arm the child's done() channel: a timer to the remaining deadline (timeout inheritance), or
         # a trip()-able latch (manual). A non-positive remaining ms means "already expired" (timer(0)).
-        cdl := Channel[bool]()
+        cdl := Channel[()]()
         if d > 0.0 {
             # Round the remaining ms UP (the `+ 1` margin): `to_int` truncates toward zero, which would
             # arm done() up to ~1ms BEFORE the absolute deadline `d`, while cancelled()/reason() poll
@@ -227,7 +227,7 @@ struct Token {
 
 # A manually-cancellable token with no deadline. `cancel()` is the only thing that trips it.
 fn manual() -> Token {
-    return Token(flag=concurrency.Shared(false), deadline=0.0, dl=Channel[bool](), parent=None,
+    return Token(flag=concurrency.Shared(false), deadline=0.0, dl=Channel[()](), parent=None,
                  kids=Channel[Token]())
 }
 

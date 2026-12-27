@@ -875,7 +875,7 @@ fn qualified_native_ctor_call_infers() {
     entry_ok(
         "import Executor from std.concurrency.executor\nfn main() {\n    ex := Executor.new(1)\n    ex.shutdown()\n}\nmain()\n",
     );
-    // time.timer(ms) -> Channel[bool].
+    // time.timer(ms) -> Channel[()].
     entry_ok(
         "import std.time\nfn main() {\n    t := time.timer(0)\n    print(t.recv())\n}\nmain()\n",
     );

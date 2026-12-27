@@ -125,9 +125,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => unreachable!("channel_core on non-channel"),
         }
@@ -374,33 +373,6 @@ impl Vm {
             self.heap
                 .alloc(Obj::Atomic(Arc::new(AtomicCore::new(init)))),
         )
-    }
-
-    /// `std.time.timer(ms)` (`Kind::InterceptTimer`): a fresh `Channel[bool]` stamped with `now + ms`.
-    /// Delivery is handled at `recv` time (in the receiver's scheduler), NOT here, so a timer made at
-    /// the top level can be `recv`'d inside a `--parallel` child. `#[inline(never)]` so the
-    /// `Instant`/`Duration` math stays out of `step`'s (recursion-path) stack frame.
-    #[inline(never)]
-    pub(super) fn new_timer(&mut self, args: &[Value], span: Span) -> Result<Value, RuntimeError> {
-        let ms = match args {
-            [v] if let Some(ms) = self.int_val(*v) => ms.max(0) as u64,
-            _ => {
-                let got = args.first().map_or("nothing", |v| self.type_name(*v));
-                return Err(self.err(format!("timer(ms) expects int, got {got}"), span));
-            }
-        };
-        // Saturate a pathological `ms` to a far-future deadline rather than panic on `Instant` overflow
-        // (mirrors the `sleep_ms` offload path).
-        let deadline = std::time::Instant::now()
-            .checked_add(std::time::Duration::from_millis(ms))
-            .unwrap_or_else(|| {
-                std::time::Instant::now() + std::time::Duration::from_secs(86_400 * 365)
-            });
-        let core = Arc::new(ChannelCore {
-            timer: Some(deadline),
-            ..Default::default()
-        });
-        Ok(Value::obj(self.heap.alloc(Obj::Channel(core))))
     }
 
     core_accessor!(listener_core, Listener, ListenerCore);

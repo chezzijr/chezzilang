@@ -663,7 +663,7 @@ fn a_zero_step_faults_at_construction() {
 }
 
 /// (range source, model) rows of the slice table: the eight cells of owner answer B and the eleven
-/// rows measured on `range_indices`.
+/// rows measured on `resolve_range`.
 fn slice_rows() -> Vec<(&'static str, Model)> {
     vec![
         ("-2..", m(Some(-2), None, 1, false)),

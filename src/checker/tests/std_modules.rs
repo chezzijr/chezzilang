@@ -827,12 +827,19 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
     let write_bytes = io.certain_fn("write_bytes").expect("io.write_bytes");
     assert_eq!(write_bytes.params, vec![pathlike(), Ty::Bytes]);
     assert_eq!(write_bytes.ret, Ty::result(Ty::Nil));
-    // R2 — the File openers/handles. `create`/`append` -> Result[File]; `stdout`/`stderr` -> File;
+    // R2 — the File openers. `create`/`append` -> Result[File]; `stdout`/`stderr` -> File;
     // `buffered(w: Writer, size = 8192)` -> BufWriter (optional-tail size ⇒ min_params 1).
+    let file = Ty::Struct("File".to_string(), Vec::new());
     assert_eq!(io.certain_fn("create").unwrap().params, vec![pathlike()]);
-    assert_eq!(io.certain_fn("create").unwrap().ret, Ty::result(Ty::File));
-    assert_eq!(io.certain_fn("append").unwrap().ret, Ty::result(Ty::File));
-    assert_eq!(io.certain_fn("stdout").unwrap().ret, Ty::File);
+    assert_eq!(
+        io.certain_fn("create").unwrap().ret,
+        Ty::result(file.clone())
+    );
+    assert_eq!(
+        io.certain_fn("append").unwrap().ret,
+        Ty::result(file.clone())
+    );
+    assert_eq!(io.certain_fn("stdout").unwrap().ret, file);
     let buffered = io.certain_fn("buffered").expect("io.buffered");
     assert_eq!(
         buffered.params,
@@ -843,21 +850,30 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
         buffered.ret,
         Ty::Struct("BufWriter".to_string(), Vec::new())
     );
-    // The File method table (harvested from the `native struct File`).
-    let file = io.struct_defs.get("File").expect("io File struct_def");
-    assert_eq!(file.methods.get("write").unwrap().ret, Ty::result(Ty::Int));
-    assert_eq!(file.methods.get("close").unwrap().ret, Ty::result(Ty::Nil));
+    // The File method table (`struct File` in std/io.chz).
+    let file_def = io.struct_defs.get("File").expect("io File struct_def");
+    assert_eq!(
+        file_def.methods.get("write").unwrap().ret,
+        Ty::result(Ty::Int)
+    );
+    assert_eq!(
+        file_def.methods.get("close").unwrap().ret,
+        Ty::result(Ty::Nil)
+    );
     // R2b — `open`/`open_rw` -> Result[File]; `read_line` -> Option[str]; `read_bytes(n)` ->
     // Result[bytes].
     assert_eq!(io.certain_fn("open").unwrap().params, vec![pathlike()]);
-    assert_eq!(io.certain_fn("open").unwrap().ret, Ty::result(Ty::File));
-    assert_eq!(io.certain_fn("open_rw").unwrap().ret, Ty::result(Ty::File));
+    assert_eq!(io.certain_fn("open").unwrap().ret, Ty::result(file.clone()));
     assert_eq!(
-        file.methods.get("read_line").unwrap().ret,
+        io.certain_fn("open_rw").unwrap().ret,
+        Ty::result(file.clone())
+    );
+    assert_eq!(
+        file_def.methods.get("read_line").unwrap().ret,
         Ty::option(Ty::Str)
     );
     assert_eq!(
-        file.methods.get("read_bytes").unwrap().ret,
+        file_def.methods.get("read_bytes").unwrap().ret,
         Ty::result(Ty::Bytes)
     );
     assert_eq!(io.certain_fn("isatty").unwrap().params, Vec::<Ty>::new());
@@ -985,10 +1001,11 @@ fn std_fn_hover_doc_comes_from_its_decl() {
 #[test]
 fn math_io_os_rand_fs_runtime_tables_unchanged() {
     assert_eq!(crate::native::native_members("std.math").len(), 31);
-    // std.io: 9 original + R2's 4 File openers + `open` + `open_rw` (all → intercepted) + read_all +
-    // read_char (R2 grab-bag stdin twins) + 3 isatty TTY-detection variants (gaps §6) + the 3 stream
-    // seams (`_read_stdin`, `_buffered_line`, `_index_byte`) = 23.
-    assert_eq!(crate::native::native_members("std.io").len(), 23);
+    // std.io: 9 original + read_all + read_char (R2 grab-bag stdin twins) + 3 isatty TTY-detection
+    // variants (gaps §6) + the 3 stream seams (`_read_stdin`, `_buffered_line`, `_index_byte`) = 17.
+    // The File openers are Chezzi code over the functions of std._fd (9 for files, 5 for UDP).
+    assert_eq!(crate::native::native_members("std.io").len(), 18);
+    assert_eq!(crate::native::native_members("std._fd").len(), 14);
     // std.os: 4 original (args/env/getcwd/exit) + gaps §6's 8 system fns
     // (getpid/platform/hostname/home_dir/temp_dir/environ/setenv/chdir) + S3's 7
     // (cpu_count/which/getppid/unsetenv/uid/gid/username) = 19.
@@ -1450,22 +1467,22 @@ fn concurrency_harvested_method_sigs_shape() {
 /// `Ty::Unknown` receiver param.
 #[test]
 fn native_method_harvest_strips_self() {
-    // net.UdpSocket.recv_from(self, n: int, timeout_ms: int? = None) — self stripped ⇒ params == [int, int?].
+    // net.Listener.accept(self, timeout_ms: int? = None) — self stripped ⇒ params == [int?].
     let net = native_module_sig_via_graph("net");
     let read = net
         .struct_defs
-        .get("UdpSocket")
-        .expect("UdpSocket")
+        .get("Listener")
+        .expect("Listener")
         .methods
-        .get("recv_from")
-        .expect("UdpSocket.recv_from");
+        .get("accept")
+        .expect("Listener.accept");
     assert_eq!(
         read.params,
-        vec![Ty::Int, Ty::option(Ty::Int)],
+        vec![Ty::option(Ty::Int)],
         "self must be stripped"
     );
     assert_eq!(
-        read.min_params, 1,
+        read.min_params, 0,
         "optional-tail count unaffected by strip"
     );
     assert!(
@@ -1769,12 +1786,12 @@ fn time_fn_sigs_exact() {
         ("monotonic", vec![], Ty::Float),
         ("sleep_ms", vec![Ty::Int], Ty::Nil),
         ("format", vec![Ty::Int], Ty::Str),
-        ("timer", vec![Ty::Int], Ty::channel(Ty::Bool)),
+        ("timer", vec![Ty::Int], Ty::channel(Ty::Nil)),
     ];
     assert_eq!(
         sig.fns().count(),
         expected.len(),
-        "std.time must export exactly its 6 native fns"
+        "std.time must export exactly its 6 fns"
     );
     for (name, params, ret) in &expected {
         let fs = sig
@@ -1941,6 +1958,17 @@ fn a_global_protocol_gets_no_import_hint() {
     );
 }
 
+/// A type of an internal std module (`std._fd`) is no name a program may import, so no hint offers it.
+#[test]
+fn the_import_hint_offers_no_internal_std_module() {
+    let c = Checker::new();
+    assert_eq!(c.import_hint("Fd"), "");
+    assert_eq!(
+        c.import_hint("Signal"),
+        "; import it from std.signal (`import Signal from std.signal`)"
+    );
+}
+
 // ===== TICKET-279: Deque, Heap and Counter are Iterable =====
 
 #[test]
@@ -2022,7 +2050,6 @@ fn builtin_iterable_rows() -> Vec<IterRow> {
             | RecvKind::RwShared
             | RecvKind::Atomic
             | RecvKind::Socket
-            | RecvKind::File
             | RecvKind::Handle => panic!("an Iterable row names {kind:?}: give it a grid row"),
         };
         rows.push(r);

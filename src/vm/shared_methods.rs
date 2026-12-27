@@ -477,7 +477,7 @@ impl Vm {
                 Ok(self.option_of(got))
             }
             // `slice(r)` returns a new list of the selected elements, by handle. The `Range` is
-            // resolved against the length under the guard, with the same `range_indices` every
+            // resolved against the length under the guard, with the same `resolve_range` every
             // other slice site calls.
             RwSharedPrim::Slice => {
                 self.arity_err(method, args, 1, span)?;
@@ -487,9 +487,9 @@ impl Vm {
                 self.rwshared_read(&core, span, |vm, st| {
                     let picked: Vec<Value> = match st.as_obj().map(|h| vm.heap.get(h)) {
                         Some(Obj::List(items)) => {
-                            let idxs = crate::slice::range_indices(&parts, items.len())
+                            let picked = crate::slice::resolve_range(&parts, items.len())
                                 .map_err(|e| vm.err(e.to_string(), span))?;
-                            idxs.into_iter().map(|i| items.get(i)).collect()
+                            picked.collect(|i| items.get(i))
                         }
                         _ => {
                             return Err(

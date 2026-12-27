@@ -259,6 +259,9 @@ impl CType {
             | NativeRet::Bool(_)
             | NativeRet::Str(_)
             | NativeRet::Bytes(_)
+            | NativeRet::Fd(_)
+            | NativeRet::Tuple(_)
+            | NativeRet::Park { .. }
             | NativeRet::List(_)
             | NativeRet::Struct { .. }
             | NativeRet::Map(_)
@@ -437,6 +440,9 @@ pub(crate) fn write_field(
         | other @ NativeRet::Bool(_)
         | other @ NativeRet::Str(_)
         | other @ NativeRet::Bytes(_)
+        | other @ NativeRet::Fd(_)
+        | other @ NativeRet::Tuple(_)
+        | other @ NativeRet::Park { .. }
         | other @ NativeRet::List(_)
         | other @ NativeRet::Struct { .. }
         | other @ NativeRet::Map(_)
@@ -472,6 +478,9 @@ pub(crate) fn write_field(
                 other @ NativeRet::Bool(_)
                 | other @ NativeRet::Str(_)
                 | other @ NativeRet::Bytes(_)
+                | other @ NativeRet::Fd(_)
+                | other @ NativeRet::Tuple(_)
+                | other @ NativeRet::Park { .. }
                 | other @ NativeRet::List(_)
                 | other @ NativeRet::Struct { .. }
                 | other @ NativeRet::Map(_)
@@ -494,6 +503,9 @@ pub(crate) fn write_field(
             | other @ NativeRet::Bool(_)
             | other @ NativeRet::Str(_)
             | other @ NativeRet::Bytes(_)
+            | other @ NativeRet::Fd(_)
+            | other @ NativeRet::Tuple(_)
+            | other @ NativeRet::Park { .. }
             | other @ NativeRet::List(_)
             | other @ NativeRet::Struct { .. }
             | other @ NativeRet::Map(_)
@@ -515,6 +527,9 @@ pub(crate) fn write_field(
                 | other @ NativeRet::Float(_)
                 | other @ NativeRet::Str(_)
                 | other @ NativeRet::Bytes(_)
+                | other @ NativeRet::Fd(_)
+                | other @ NativeRet::Tuple(_)
+                | other @ NativeRet::Park { .. }
                 | other @ NativeRet::List(_)
                 | other @ NativeRet::Struct { .. }
                 | other @ NativeRet::Map(_)
@@ -540,6 +555,9 @@ pub(crate) fn write_field(
                 | other @ NativeRet::Bool(_)
                 | other @ NativeRet::Str(_)
                 | other @ NativeRet::Bytes(_)
+                | other @ NativeRet::Fd(_)
+                | other @ NativeRet::Tuple(_)
+                | other @ NativeRet::Park { .. }
                 | other @ NativeRet::List(_)
                 | other @ NativeRet::Struct { .. }
                 | other @ NativeRet::Map(_)
@@ -735,6 +753,9 @@ unsafe fn write_c_result(slot: *mut c_void, ct: &CType, v: &NativeRet) {
         NativeRet::Float(_)
         | NativeRet::Str(_)
         | NativeRet::Bytes(_)
+        | NativeRet::Fd(_)
+        | NativeRet::Tuple(_)
+        | NativeRet::Park { .. }
         | NativeRet::List(_)
         | NativeRet::Struct { .. }
         | NativeRet::Map(_)
@@ -766,6 +787,9 @@ unsafe fn write_c_result(slot: *mut c_void, ct: &CType, v: &NativeRet) {
                     NativeRet::Bool(_)
                     | NativeRet::Str(_)
                     | NativeRet::Bytes(_)
+                    | NativeRet::Fd(_)
+                    | NativeRet::Tuple(_)
+                    | NativeRet::Park { .. }
                     | NativeRet::List(_)
                     | NativeRet::Struct { .. }
                     | NativeRet::Map(_)
@@ -785,6 +809,9 @@ unsafe fn write_c_result(slot: *mut c_void, ct: &CType, v: &NativeRet) {
                     NativeRet::Bool(_)
                     | NativeRet::Str(_)
                     | NativeRet::Bytes(_)
+                    | NativeRet::Fd(_)
+                    | NativeRet::Tuple(_)
+                    | NativeRet::Park { .. }
                     | NativeRet::List(_)
                     | NativeRet::Struct { .. }
                     | NativeRet::Map(_)
@@ -805,6 +832,9 @@ unsafe fn write_c_result(slot: *mut c_void, ct: &CType, v: &NativeRet) {
                     | NativeRet::Bool(_)
                     | NativeRet::Str(_)
                     | NativeRet::Bytes(_)
+                    | NativeRet::Fd(_)
+                    | NativeRet::Tuple(_)
+                    | NativeRet::Park { .. }
                     | NativeRet::List(_)
                     | NativeRet::Struct { .. }
                     | NativeRet::Map(_)
@@ -890,6 +920,9 @@ fn collect_ptr_addrs(r: &NativeRet, out: &mut Vec<usize>) {
         | NativeRet::Bool(_)
         | NativeRet::Str(_)
         | NativeRet::Bytes(_)
+        | NativeRet::Fd(_)
+        | NativeRet::Tuple(_)
+        | NativeRet::Park { .. }
         | NativeRet::List(_)
         | NativeRet::Map(_)
         | NativeRet::Err(_)
@@ -954,6 +987,9 @@ pub fn vararg_ctype_of(v: &NativeRet) -> Option<CType> {
         NativeRet::Str(_) => CType::Str,
         NativeRet::Ptr(_) => CType::Ptr,
         NativeRet::Bytes(_)
+        | NativeRet::Fd(_)
+        | NativeRet::Tuple(_)
+        | NativeRet::Park { .. }
         | NativeRet::List(_)
         | NativeRet::Struct { .. }
         | NativeRet::Map(_)

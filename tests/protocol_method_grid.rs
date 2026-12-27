@@ -568,11 +568,7 @@ fn receiver(ty: &str) -> Option<Receiver> {
         "RwShared" => handle(CONC, "", "RwShared(3)"),
         "Atomic" => handle(CONC, "", "Atomic(3)"),
         "AtomicInt" => handle(CONC, "", "AtomicInt(3)"),
-        "File" => handle(
-            "import std.io\n",
-            "    f := io.open_rw(\"main.chz\") else: panic(\"open\")\n",
-            "f",
-        ),
+        "Fd" => handle("import std._fd\n", "", "_fd.console(1)"),
         "Child" => handle(
             "import std.process\n",
             "    c := process.spawn_child(\"true\") else: panic(\"spawn\")\n",
@@ -582,11 +578,6 @@ fn receiver(ty: &str) -> Option<Receiver> {
             "import std.net\n",
             "    l := net.listen(\"127.0.0.1:0\") else: panic(\"listen\")\n",
             "l",
-        ),
-        "UdpSocket" => handle(
-            "import std.net\n",
-            "    u := net.udp_bind(\"127.0.0.1:0\") else: panic(\"bind\")\n",
-            "u",
         ),
         "Socket" => handle(
             "import std.net\n",

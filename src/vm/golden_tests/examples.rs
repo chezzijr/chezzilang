@@ -52,7 +52,7 @@ fn cancel_child_done_ready_after_parent_cancel() {
         "cancel_child_done_fanout",
         "    p := cancel.manual()\n    c := p.derive()\n    p.cancel()\n    match c.done().try_recv() {\n        ?v: print(\"done: {v}\")\n        None:    print(\"not done\")\n    }\n",
     );
-    assert_eq!(out, "done: true\n");
+    assert_eq!(out, "done: ()\n");
 }
 
 /// `done()` cascades TRANSITIVELY: a manual GRANDPARENT cancel makes a grandchild's `done()`
@@ -64,7 +64,7 @@ fn cancel_grandchild_done_ready_after_grandparent_cancel() {
         "cancel_grandchild_done_fanout",
         "    gp := cancel.manual()\n    mid := gp.derive()\n    leaf := mid.derive()\n    gp.cancel()\n    match leaf.done().try_recv() {\n        ?v: print(\"done: {v}\")\n        None:    print(\"not done\")\n    }\n",
     );
-    assert_eq!(out, "done: true\n");
+    assert_eq!(out, "done: ()\n");
 }
 
 /// `done()` cascade reaches any depth: a manual ROOT cancel makes a great-grandchild's (depth 3)
@@ -75,7 +75,7 @@ fn cancel_great_grandchild_done_ready_after_root_cancel() {
         "cancel_ggchild_done_fanout",
         "    root := cancel.manual()\n    a := root.derive()\n    b := a.derive()\n    leaf := b.derive()\n    root.cancel()\n    match leaf.done().try_recv() {\n        ?v: print(\"done: {v}\")\n        None:    print(\"not done\")\n    }\n",
     );
-    assert_eq!(out, "done: true\n");
+    assert_eq!(out, "done: ()\n");
 }
 
 /// A child of an already-elapsed timeout parent inherits the tightest deadline: it is cancelled
@@ -88,7 +88,7 @@ fn cancel_child_inherits_tightest_deadline() {
     );
     assert_eq!(
         out,
-        "c cancelled: true\nc reason: timeout\nc done: true\ndeadline match: true\n"
+        "c cancelled: true\nc reason: timeout\nc done: ()\ndeadline match: true\n"
     );
 }
 

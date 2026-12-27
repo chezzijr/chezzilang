@@ -1,0 +1,106 @@
+# tests/chz/stdlib/io_file_cut_test.chz — a `read_line` that something ends from outside: a cancel, a
+# fault of the source, a `close()` of another task. No byte that was read may get lost, and the
+# fault is the one of a closed file.
+
+import Reader from std.io
+import std.fs
+import std.io
+import std.path
+
+# Gives `data` in chunks of 8192 bytes. The first read at offset `boom` faults.
+struct Faulty(Reader) {
+    data: bytes
+    boom: int
+    at: int = 0
+
+    fn read_bytes(self, n: int) -> bytes! {
+        if self.at == self.boom {
+            self.boom = -1
+            panic("the source faults")
+        }
+        end := self.at + 8192
+        chunk := self.data[self.at..(if end < self.data.len(): end else: self.data.len())]
+        self.at += chunk.len()
+        return ?chunk
+    }
+}
+
+test fn a_fault_of_the_source_inside_a_line_loses_nothing() {
+    data := ("a\n" + "b".repeat(50000) + "\nc").encode()
+    for boom in [8192, 16384, 40960] {
+        # The next call is a line read, or a byte read.
+        r := io.BufReader(Faulty(data, boom))
+        assert r.read_line() == ?(?"a")
+        cut := recover { _ := r.read_line() }
+        match cut {
+            ?_ { assert false }
+            !e { assert e.error() == "the source faults" }
+        }
+        assert r.read_line() == ?(?"b".repeat(50000))
+        assert r.read_line() == ?(?"c")
+
+        r = io.BufReader(Faulty(data, boom))
+        assert r.read_line() == ?(?"a")
+        _ := recover { _ := r.read_line() }
+        assert r.read_all() == ?data[2..]
+    }
+}
+
+# Reads every line, and says so on `at` before the read of line `n`.
+fn read_to_end(f: io.File, n: int, at: Channel[()]) {
+    i := 0
+    while true {
+        if i == n { at.send(()) }
+        if f.read_line() == None { break }
+        i += 1
+    }
+}
+
+fn fault_at(at: Channel[()]) {
+    _ := at.recv()
+    panic("stop")
+}
+
+test fn a_cancel_inside_a_line_loses_nothing() {
+    p := fs.tempfile("cut", ".txt").unwrap()
+    defer fs.remove_file(p)
+    a := "a".repeat(8000000)
+    io.write_file(p, a + "\n" + a + "\n" + a + "\nend\n").unwrap()
+    for n in [0, 1, 2, 0, 1, 2] {
+        f := io.open(p).unwrap()
+        at := Channel[()](1)
+        _ := recover {
+            parallel {
+                spawn read_to_end(f, n, at)
+                spawn fault_at(at)
+            }
+        }
+        for line in f.lines() { assert line == "end" or line == a }
+        _ := f.close()
+    }
+}
+
+fn close_at(f: io.File, at: Channel[()]) {
+    _ := at.recv()
+    _ := f.close()
+}
+
+test fn a_close_during_read_line_is_the_error_of_a_closed_file() {
+    p := fs.tempfile("cut", ".txt").unwrap()
+    defer fs.remove_file(p)
+    io.write_file(p, "some words\n".repeat(400000)).unwrap()
+    for i in 0..60 {
+        f := io.open(p).unwrap()
+        at := Channel[()](1)
+        parallel {
+            spawn close_at(f, at)
+            spawn {
+                r := recover { read_to_end(f, i * 1000, at) }
+                match r {
+                    ?_ {}
+                    !e { assert e.error() == "read_line on a closed reader" }
+                }
+            }
+        }
+    }
+}

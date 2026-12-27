@@ -644,18 +644,18 @@ pub struct ChannelCore {
     /// the fiber once `n` messages are queued and whose `try_send` gives `!Full` when full.
     /// Immutable after construction (set once by `Op::NewChannel`).
     pub cap: Option<usize>,
-    /// `timer(ms)` timeout channel: `Some(deadline)` iff this channel was built by `timer`. It is
-    /// **level-triggered** — `recv` yields `true` on any call at/after the deadline (the typical use
+    /// `timer(ms)` timeout channel: the deadline, set once by `std.time._fire_at` before anyone else
+    /// holds the channel. It is **level-triggered** — `recv` yields `()` on any call at/after the deadline (the typical use
     /// recvs it once, in a `wait` arm). Delivery is handled at `recv` time in the receiver's own
     /// scheduler ([`Vm::chan_recv_step`]): an M:N worker outside a native callback
-    /// (`mn.is_some() && native_reentry == 0`) schedules a background `send(true)` + parks; otherwise
+    /// (`mn.is_some() && native_reentry == 0`) schedules a background `send(())` + parks; otherwise
     /// (`mn.is_none()` — the top-level VM, the inline outermost-`parallel` builder VM, or an eager
     /// `Executor` job's `Vm` — or inside a native callback, `native_reentry > 0`) it inline-sleeps to
-    /// the deadline and synthesises `true`.
-    /// `None` for an ordinary `Channel[T]`.
-    pub timer: Option<std::time::Instant>,
+    /// the deadline and synthesises `()`.
+    /// Unset for an ordinary `Channel[T]`.
+    pub timer: std::sync::OnceLock<std::time::Instant>,
     /// `wait`-arm timed-park latch: set once (CAS false→true) when a `--parallel` `wait` arms the
-    /// background `send_wake(true)` for this timer channel, so a re-park of the SAME wait (woken with
+    /// background `send_wake(())` for this timer channel, so a re-park of the SAME wait (woken with
     /// no consumable value, e.g. a sibling `close` on another arm) does NOT arm a redundant second
     /// job. A fresh `timer(ms)` builds a fresh core (`armed=false`), so no reset is needed; a reused
     /// timer handle is still served by its single job (it wakes whatever token sits in this bucket at
@@ -666,7 +666,7 @@ pub struct ChannelCore {
     /// 1.23's rule: a timer nobody waits on keeps nothing awake ([`ChannelCore::timer_wait`]).
     pub(super) timer_waits: Mutex<(u32, bool)>,
     /// `trip()` manual level-trigger latch (the primitive behind `std.cancel`'s `done()`). Once set
-    /// true it is permanent: `recv`/`try_recv`/`wait` report ready (`true`) on every call thereafter,
+    /// true it is permanent: `recv`/`try_recv`/`wait` report ready (`()`) on every call thereafter,
     /// for any number of receivers — exactly like a passed `timer` deadline, but flipped on demand
     /// instead of by the clock. `false` for an ordinary `Channel[T]`. A `trip()` reuses `close()`'s
     /// wake fan-out (minus the `closed` flag) so a parked `recv`/`wait` re-runs and observes it.
@@ -778,7 +778,7 @@ struct Slot {
 pub enum RecvReady {
     /// A buffered value or a live sender's offer, taken.
     Value(Value),
-    /// A tripped `done()` latch or a fired `timer(ms)`: the receive yields `true`.
+    /// A tripped `done()` latch or a fired `timer(ms)`: the receive yields `()`.
     Fired,
     /// Closed and drained.
     Closed,
@@ -1288,17 +1288,6 @@ pub struct AtomicIntCore {
     pub v: std::sync::atomic::AtomicI64,
 }
 
-/// D6 — a monotonic, process-wide poll key. The netpoller (`super::poller`) keys an fd registration
-/// by an arbitrary `usize` we choose, NOT the raw fd: a closed-then-reopened fd reuses its integer,
-/// which would alias a stale registration (an ABA hazard); a fresh key per socket avoids that. It is
-/// also the registry key the poller files a parked fiber under. `0` is reserved (never a real key).
-static NEXT_POLL_KEY: AtomicUsize = AtomicUsize::new(1);
-
-/// Allocate the next unique poll key (see [`NEXT_POLL_KEY`]).
-pub fn next_poll_key() -> usize {
-    NEXT_POLL_KEY.fetch_add(1, Ordering::Relaxed)
-}
-
 /// D6 — `Socket` core: a non-blocking connected stream, the shared half of an `Obj::Socket` handle
 /// (structurally like [`ChannelCore`] — an `Arc`'d core outside every heap, so two fibers can alias
 /// one fd). `Option` so `close()` can take + drop the stream (closing the fd) while aliasing handles
@@ -1488,18 +1477,6 @@ impl ListenFd {
     }
 }
 
-/// P2 — `UdpSocket` core: a bound, non-blocking datagram socket. Same handle/core split + fd
-/// lifecycle as [`SocketCore`]; `recv_from` parks on the netpoller exactly like `Socket.read`.
-#[derive(Debug)]
-pub struct UdpCore {
-    pub socket: Mutex<Option<std::net::UdpSocket>>,
-    pub key: usize,
-    /// D6 — see [`SocketCore::in_flight`].
-    pub in_flight: Arc<AtomicBool>,
-    /// W15-1 — see [`SocketCore::closed`].
-    pub closed: Arc<AtomicBool>,
-}
-
 /// D6 — `Listener` core: a non-blocking accepting socket. Same handle/core split + fd-lifecycle as
 /// [`SocketCore`]; `accept` on it (when ready) yields a fresh `SocketCore`.
 #[derive(Debug)]
@@ -1522,85 +1499,8 @@ pub fn new_closed() -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(false))
 }
 
-/// R2 — `File` core: an open file or a console stream, the shared half of an `Obj::File`. Same
-/// handle/core split as [`SocketCore`]: an `Arc`'d core outside every heap, so a `spawn`ed fiber can
-/// alias the handle (cross-task read ORDERING against one shared fd is unspecified — two tasks race
-/// the file offset, Go's `bufio`-not-goroutine-safe rule — but each read or write is one critical
-/// section). `Option` so `close()` can take + drop the backing (closing the fd) while aliasing
-/// handles observe `None` — a use-after-close is then a clean fault, never a panic. `key` is a stable
-/// identity (like `SocketCore.key`); NO netpoller registration + NO `Drop` (the fd closes when the
-/// backing drops). What the fd allows (read, write, both) is the open mode's: the OS answers.
-#[derive(Debug)]
-pub struct FileCore {
-    pub inner: Mutex<Option<Backing>>,
-    pub key: usize,
-    /// The fd is a FIFO, a pipe or a device: a read or a write can wait without end for the other
-    /// side, so it runs as a `HostFd` wait (`WaitSpec::of_fd`). Fixed at the open; `false` for a
-    /// console, which reaches its fd through a sink.
-    pub waits: bool,
-    /// The write end of an `io.open_rw` fd with no position (a FIFO, a terminal): its two directions
-    /// are independent, so a write takes this lock only and never queues behind a read that waits for
-    /// data. The outer `Option` is fixed at the open: every other file writes through `inner`, where a
-    /// write first gives back what a read took ahead.
-    pub stream: Option<Mutex<Option<super::file_fd::FileFd>>>,
-    /// What ends a read or a write that waits on the fd: `close` drops it BEFORE it takes the locks
-    /// that call holds. `None` when no syscall of the file can wait (`waits`), and once closed.
-    pub closing: Mutex<Option<std::io::PipeWriter>>,
-    /// W7-9 — the RAW bytes of a line `read_line` pulled off the fd but could not decode as UTF-8
-    /// (terminator INCLUDED). `read_line -> Option[str]` is a str-only seam, so an undecodable line
-    /// is not returnable — but it was already taken off the `BufReader`, and dropping it is the
-    /// silent data loss B1/R1 exist to kill (the fault's own message recommends `read_bytes`, which
-    /// used to hand back the NEXT line). Retained HERE so `read_bytes` gives them back byte-exactly,
-    /// exactly like [`SocketCore::carry`]. Consequences, both deliberate:
-    ///   * STICKY — while the carry is non-empty `read_line` re-decodes it and re-faults instead of
-    ///     advancing; skipping would be the same loss one call later.
-    ///   * SELF-HEALING — once a partial `read_bytes` drains the invalid prefix, the remaining carry
-    ///     decodes and is returned as the line.
-    ///
-    /// An IO error mid-line carries too ([`FileCarry::io_err`]) — `read_until` leaves everything it
-    /// read before the error in the buffer, and those bytes are already off the `BufReader`. That
-    /// carry is NOT self-healing: an interrupted line is a TRUNCATED one, and handing it back as a
-    /// whole line would trade the old silent loss for a silent lie. It re-faults until drained.
-    ///
-    /// `close()` discards it (closed is closed), and every read arm checks `inner.is_none()` BEFORE
-    /// serving the carry, so it can neither leak past close nor resurrect after EOF.
-    ///
-    /// LOCK ORDER — `carry` is the OUTER lock, same rule as [`SocketCore::carry`]: take `carry`,
-    /// then `inner`, do the fd read AND the carry update in ONE critical section, drop both. Two
-    /// fibers may alias one `File`; splitting the two would let B take bytes off the fd before A
-    /// stores the line it refused. Nothing may take `inner` then `carry`.
-    ///
-    /// A `VecDeque`, NOT a `Vec`, unlike [`SocketCore::carry`]: that one is bounded (<= 3 bytes off
-    /// the happy path, one `MAX_SOCKET_READ` chunk at worst), this one is bounded only by the
-    /// distance to the next `\n`, i.e. the whole file. A `Vec` front-drain memmoves the remainder on
-    /// every call, so the chunked `read_bytes` recovery the fault message prescribes would be
-    /// O(n^2) in the refused line (measured pre-fix: 64 MB -> 19.5s). Deque front-drain is O(taken).
-    pub carry: Mutex<FileCarry>,
-}
-
-/// The [`FileCore::carry`] payload: the retained bytes plus, when they came from a failed READ
-/// rather than a failed DECODE, the IO error that produced them.
-#[derive(Debug, Default)]
-pub struct FileCarry {
-    pub bytes: std::collections::VecDeque<u8>,
-    /// `Some(msg)` = these bytes are the truncated head of a line the fd failed to finish. `read_line`
-    /// re-raises `msg` while it is set instead of decoding the bytes into a line that was never whole;
-    /// `read_bytes` still hands them back, and clears this once the carry is empty.
-    pub io_err: Option<String>,
-}
-
-impl FileCarry {
-    /// Drop the carry AND its capacity. A refused line is bounded only by the file, so leaving a
-    /// drained deque's buffer allocated pins that many bytes for the `File`'s whole lifetime —
-    /// invisible to `Heap::live_bytes` and to `--max-heap`, since these bytes are off-heap.
-    pub fn reset(&mut self) {
-        self.bytes = std::collections::VecDeque::new();
-        self.io_err = None;
-    }
-}
-
 /// S2 — `Child` core: a live child process and its three pipes, the shared half of an
-/// `Obj::Child`. Same handle/core split as [`FileCore`]: an `Arc`'d core outside every heap, so a
+/// `Obj::Child`. Same handle/core split as [`SocketCore`]: an `Arc`'d core outside every heap, so a
 /// `spawn`ed fiber can alias the handle. **One `Mutex` per pipe, plus one for the process**: a pipe
 /// read/write holds its own lock across a syscall that can block without end, so a sibling's
 /// write on the other pipe (the `cat`/REPL pattern), its `kill` or its stdin close never queues
@@ -1618,19 +1518,6 @@ pub struct ChildCore {
     pub stderr: Mutex<Option<std::process::ChildStderr>>,
     pub key: usize,
     pub pid: i64,
-}
-
-/// R2 — what a [`FileCore`] reads and writes.
-/// * `File` — an opened file. Reads go through the `BufReader`; writes go straight to the fd (M5c:
-///   unbuffered, as Go's `os.File`: each write is a `write(2)`, so an unclosed file holds no bytes to
-///   lose), after the fd is moved back to the position the program has read up to.
-/// * `Stdout`/`Stderr` — markers: a write ROUTES through [`Vm::emit_out`]/[`Vm::emit_err`] (the
-///   captured `Vm.out` buffer / the streaming-CLI sink), NEVER a raw fd — else capture/streaming break.
-#[derive(Debug)]
-pub enum Backing {
-    File(std::io::BufReader<super::file_fd::FileFd>),
-    Stdout,
-    Stderr,
 }
 
 /// The mutable inside of an [`DaemonCore`]: the shut flag. `submit` starts every job at once
@@ -1766,6 +1653,7 @@ pub type DaemonGroup = Arc<std::sync::OnceLock<Arc<DaemonCore>>>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::fd::next_poll_key;
     use std::net::{TcpListener, TcpStream};
 
     /// TICKET-219 / M3.2 — a sealed channel is a handle's one outcome record: every receive reads

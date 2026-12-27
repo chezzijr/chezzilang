@@ -2307,6 +2307,7 @@ main()"
                 for _ in 0..OPS {
                     w.gc_poll();
                     let r = w.invoke_native(
+                        Value::nil(),
                         probe,
                         crate::native::Kind::HostWait,
                         vec![Value::obj(l)],
@@ -2350,7 +2351,7 @@ main()"
     );
 }
 
-/// M3.0a C6 — the print walk waits for a busy `File` through the GC door while it holds the
+/// M3.0a C6 — the print walk waits for a busy `Fd` through the GC door while it holds the
 /// elements of the list it renders in a heap snapshot on its level (`display.rs`). Thread A sets
 /// `outer[1]` to a new list `xs` and prints `outer = [W, xs]` while a plain thread holds `W`'s
 /// lock in bursts (a write in progress), so the walk opens the door before it reaches `xs`; thread
@@ -2360,8 +2361,8 @@ main()"
 fn the_print_walk_roots_what_it_holds_across_a_door() {
     const PRINTS: usize = 100;
     let src = "\
-import std.io
-W := io.stdout()
+import std._fd
+W := _fd.console(1)
 
 fn main() {}
 main()"
@@ -2380,8 +2381,8 @@ main()"
             let ordering = std::sync::atomic::Ordering::SeqCst;
             let (mut bad, mut doors) = (Vec::new(), 0usize);
             if i == 0 {
-                let Obj::File(core) = w.heap.get(g[0]) else {
-                    panic!("W is a File")
+                let Obj::Fd(core) = w.heap.get(g[0]) else {
+                    panic!("W is an Fd")
                 };
                 let core = Arc::clone(core);
                 let outer = w.heap.alloc(Obj::List(RVec::from_slice(&[
@@ -2434,8 +2435,7 @@ main()"
                         printed.fetch_add(1, ordering);
                         doors += usize::from(w.gc_coord.epoch() != before);
                         let n = p + 1;
-                        if text != format!("[File(open), [{n}, {n}, {n}]]")
-                            && text != "[File(open), 0]"
+                        if text != format!("[Fd(open), [{n}, {n}, {n}]]") && text != "[Fd(open), 0]"
                         {
                             bad.push(text);
                         }

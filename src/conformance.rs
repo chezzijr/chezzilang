@@ -357,6 +357,7 @@ fn parser_rules_match_fns() {
         ("typeAliasDecl", "parse_type_alias"),
         ("typeParams", "parse_type_params"),
         ("whereClause", "parse_where_bounds"),
+        ("whereBound", "parse_where_bound"),
         ("bound", "parse_bound"),
         ("protocolList", "parse_protocol_list"),
         ("fnSig", "parse_fn_sig"),

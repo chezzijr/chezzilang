@@ -43,9 +43,8 @@ mod width;
 
 use crate::base::op;
 use core::{
-    AtomicCore, AtomicIntCore, Backing, ChannelCore, DaemonCore, DaemonGroup, FileCore,
-    GUARD_DEMOTE_BUDGET, GuardKey, GuardMode, ListenFd, ListenerCore, RwSharedCore, SharedCore,
-    SocketCore, StreamFd, UdpCore,
+    AtomicCore, AtomicIntCore, ChannelCore, DaemonCore, DaemonGroup, GUARD_DEMOTE_BUDGET, GuardKey,
+    GuardMode, ListenFd, ListenerCore, RwSharedCore, SharedCore, SocketCore, StreamFd,
 };
 use heap::{Fields, HandleKind, Heap, Identity, MapData, MapEntry, ModuleData, Obj, SetData};
 use op::{CapEntry, CapSrc, NO_IC, Op, Program, ProtoId, TID_NONE, WaitMeta};
@@ -1600,9 +1599,8 @@ mod child;
 mod demote;
 mod display;
 mod exec;
+mod fd_call;
 mod field_index;
-mod file_fd;
-mod fileio;
 mod frames;
 mod globals;
 mod netio;

@@ -100,7 +100,7 @@ impl Vm {
         //    wins over a spuriously-set `terminate`. Each exit path un-accounts under A. The wait
         //    sleeps until a value, a close, a kick (`Wake`: a cancel or the verdict cut) or the
         //    run's deadline (or a timer channel's own); never a poll.
-        let until = block::sooner(self.deadline, core.timer);
+        let until = block::sooner(self.deadline, core.timer.get().copied());
         let exit = loop {
             // Read before the halts, so a kick after it ends the sleep below (`Wake`).
             let seen = wake.seen();
@@ -127,11 +127,11 @@ impl Vm {
                     reg.release(&sched, &mut c);
                     Ok(RecvStep::Got(v))
                 } else if let crate::vm::core::RecvReady::Fired = ready {
-                    // A tripped latch (`trip()`) delivers `true` like a passed timer — ranks below a
+                    // A tripped latch (`trip()`) delivers `()` like a passed timer — ranks below a
                     // real value, above closed/terminate/deadlock (a `done().recv()` on a cancelled
                     // token reached inside a native callback must not false-deadlock).
                     reg.release(&sched, &mut c);
-                    Ok(RecvStep::Got(Value::bool(true)))
+                    Ok(RecvStep::Got(Value::nil()))
                 } else {
                     // Closed-and-drained: nothing is waiting here and the channel is closed, so no value
                     // will ever arrive — signal `ClosedEmpty` (the caller gives

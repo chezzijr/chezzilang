@@ -121,7 +121,7 @@ test fn late_derive_from_a_cancelled_parent() {
     assert why == "cancelled", "reason must be the nearest cause: {why}"
     ready := false
     match c.done().try_recv() {
-        ?v { ready = v }
+        ?_ { ready = true }
         None { ready = false }
     }
     assert ready, "a late-derived child's done() must already be ready"

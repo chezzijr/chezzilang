@@ -133,11 +133,7 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
         }
         "AtomicInt" => "monomorphic lock-free int atomic — AtomicInt(v) (import std.concurrency)",
         "Socket" => "stream socket handle (TCP or Unix) from std.net connect()/accept()",
-        "UdpSocket" => "UDP datagram socket handle from std.net udp_bind()",
         "Listener" => "listening socket (TCP or Unix) from std.net listen()/listen_unix()",
-        "File" => {
-            "open file or standard stream from std.io open()/create()/append()/open_rw()/stdout()/stderr()"
-        }
         "Child" => {
             "live child process handle from std.process spawn_child() — drive/stream it, then wait_child()"
         }

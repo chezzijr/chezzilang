@@ -469,7 +469,7 @@ fn check_named(name: &str, src: &str, want: &str) -> Vec<String> {
 /// H1 — the ticket's worker-pool idiom. Go (0/200 bad) prints
 /// `received by workers: 100 left in channel: 0 None`-shaped output (Go spells the last `<nil>`).
 const H1: &str = r#"import AtomicInt from std.concurrency
-fn worker(done: Channel[bool], work: Channel[int], n: AtomicInt) {
+fn worker(done: Channel[()], work: Channel[int], n: AtomicInt) {
     while true {
         wait {
             _ := done.recv() {
@@ -483,7 +483,7 @@ fn worker(done: Channel[bool], work: Channel[int], n: AtomicInt) {
     }
 }
 fn main() {
-    done := Channel[bool]()
+    done := Channel[()]()
     work := Channel[int](0)
     n := AtomicInt(0)
     parallel {

@@ -36,7 +36,7 @@ fn main() {
     a.store(a.load() + 5)
     print(a.load())                    # 8
 
-    t := time.timer(0)                 # qualified timer -> Channel[bool]
+    t := time.timer(0)                 # qualified timer -> Channel[()]
     print(t.recv())                    # true
 
     ex := Executor.new(1)              # imported pool (a std struct, not a native ctor)

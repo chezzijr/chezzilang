@@ -111,10 +111,10 @@ impl Vm {
                 // `Option`: `Some(v)` if queued, `None` if empty.
                 self.arity_err("try_recv", args, 0, span)?;
                 let core = self.channel_core(h);
-                // A `timer(ms)` channel reports ready (`Some(true)`) once its deadline has passed, even
+                // A `timer(ms)` channel reports ready (`Some(())`) once its deadline has passed, even
                 // with nothing queued — the level-triggered, non-blocking poll (used by `wait`'s
-                // source-order scan and the `else` arm). `--parallel` may also have a real `true`
-                // queued by the background send; either way `Some(true)`.
+                // source-order scan and the `else` arm). `--parallel` may also have a real `()`
+                // queued by the background send; either way `Some(())`.
                 // A tripped latch (`trip()`) reports ready forever, like a passed timer deadline.
                 let ready = self.recv_ready(&core, &mut core.q.lock().unwrap());
                 let got = match ready {
@@ -122,7 +122,7 @@ impl Vm {
                         self.wake_senders(h); // a real pop freed a slot — wake a parked bounded sender
                         Some(v)
                     }
-                    RecvReady::Fired => Some(Value::bool(true)),
+                    RecvReady::Fired => Some(Value::nil()),
                     RecvReady::Closed | RecvReady::Wait => None,
                 };
                 Ok(match got {
@@ -145,10 +145,10 @@ impl Vm {
                 Ok(Value::nil())
             }
             // `trip()` flips the manual level-trigger latch (the primitive behind `std.cancel`'s
-            // `done()`): the channel is then permanently ready (`recv`/`try_recv`/`wait` yield `true`).
+            // `done()`): the channel is then permanently ready (`recv`/`try_recv`/`wait` yield `()`).
             // Idempotent. Reuses `close()`'s exact wake fan-out so a parked `recv`/`wait` re-runs and
             // observes the latch — but does NOT set `closed` (a closed+empty arm binds `!RecvError`;
-            // a tripped one must bind `?true`).
+            // a tripped one must bind `?()`).
             ChannelMethod::Trip => {
                 self.arity_err("trip", args, 0, span)?;
                 let core = self.channel_core(h);
@@ -364,7 +364,7 @@ impl Vm {
         span: Span,
     ) -> Result<RecvStep, RuntimeError> {
         let core = self.channel_core(h);
-        let spec = if core.timer.is_some() {
+        let spec = if core.timer.get().is_some() {
             WaitSpec::Timer
         } else {
             WaitSpec::Recv
@@ -418,17 +418,17 @@ impl Vm {
         let ready = self.recv_ready(&core, &mut core.q.lock().unwrap());
         match ready {
             RecvReady::Value(v) => return Ok(RecvStep::Got(v)),
-            RecvReady::Fired => return Ok(RecvStep::Got(Value::bool(true))),
+            RecvReady::Fired => return Ok(RecvStep::Got(Value::nil())),
             RecvReady::Closed => return Ok(RecvStep::ClosedEmpty),
             RecvReady::Wait => {}
         }
         self.wait_halt(span)?;
-        // A `timer(ms)` channel delivers `true` once its deadline passes. Handled here (uniformly,
+        // A `timer(ms)` channel delivers `()` once its deadline passes. Handled here (uniformly,
         // before the ordinary park logic) so it works regardless of the engine the receiver runs in
         // and where the timer was created. Delivery is scheduled at RECV time, in the recv's own
         // scheduler — not at construction (a timer made at the top level can be recv'd in a child).
         {
-            if let Some(deadline) = core.timer {
+            if let Some(&deadline) = core.timer.get() {
                 if self.block_mode(WaitSpec::Timer) == BlockMode::Park {
                     // W7-17 — the `--timeout` checkpoint sits HERE, at the park, not at the top of this
                     // fn: everything above settles without blocking (a queued value, a tripped latch, an
@@ -438,7 +438,7 @@ impl Vm {
                     // failure W7-16 was caught on. What must not happen post-deadline is a PARK, which
                     // reaches no loop back-edge and no `block_halts` at all.
                     self.deadline_halt(span)?;
-                    // --parallel, top level: schedule a one-shot background `send(true)` at the deadline
+                    // --parallel, top level: schedule a one-shot background `send(())` at the deadline
                     // (in THIS scheduler) and park. The pending timer is accounted `inflight` so it
                     // vetoes the deadlock predicate while the lone fiber waits; the job un-accounts it.
                     // (Cancel was checked by `wait_halt` above — the engine-agnostic checkpoint.)
@@ -464,7 +464,7 @@ impl Vm {
                             // ends its wait, and a later wait on this timer counts it again.
                             let fired = std::time::Instant::now() >= deadline;
                             if fired {
-                                sched_job.send_wake(key, &core_job, Value::bool(true));
+                                sched_job.send_wake(key, &core_job, Value::nil());
                             } else {
                                 deadline_gap_wake(&sched_job, key, &core_job, &gap_cancel);
                             }
@@ -485,7 +485,7 @@ impl Vm {
                 // takes the sleep bracket, accounted `inflight`.
                 // `BlockMode::Demote` is the only other `Timer` cell.
                 self.demote_block_until(deadline, WaitSpec::Timer, "timer.recv()", span)?;
-                return Ok(RecvStep::Got(Value::bool(true)));
+                return Ok(RecvStep::Got(Value::nil()));
             }
         }
         // M:N snapshot-park path (empty-open parks the fiber; the worker loop files it into the wait
@@ -519,7 +519,10 @@ impl Vm {
             return RecvReady::Value(v);
         }
         if core.done_latch.load(Ordering::Relaxed)
-            || core.timer.is_some_and(|d| std::time::Instant::now() >= d)
+            || core
+                .timer
+                .get()
+                .is_some_and(|d| std::time::Instant::now() >= *d)
         {
             return RecvReady::Fired;
         }

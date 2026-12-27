@@ -2,17 +2,16 @@
 #
 # Import with `import std.time`. `now()` and `now_ms()` read wall-clock Unix-epoch time; use
 # `monotonic()` for elapsed-time measurement. `sleep_ms(ms)` suspends the current task, and
-# `timer(ms)` returns a channel that delivers `true` once after the delay.
+# `timer(ms)` returns a channel that gives `()` once the delay has passed.
 
 # FILE-BACKED, IMPORT-GATED native module (same pattern as std/regex.chz). Its functions are in scope
 # ONLY after `import std.time` (or an `import … from std.time`). The resolver loads this real file
 # (keeping the `native` marker), and the checker harvests the `native fn` declarations below as the
 # module's SIGNATURE source — retiring the callable half of the hand-built `native_module_sig` time arm.
 #
-# Every declaration is BODY-LESS: the implementations stay native (name-keyed in `src/native/time.rs`,
-# dispatched via `native_members("std.time")`). The backends compile NOTHING for a `native fn` — the
-# front-end reads ONLY the signature. `timer` is an ordinary member too: the engine builds its
-# channel (`Kind::InterceptTimer`).
+# A `native fn` is BODY-LESS: its implementation is name-keyed in `src/native/time.rs`, dispatched via
+# `native_members("std.time")`. The backends compile NOTHING for it — the front-end reads ONLY the
+# signature.
 
 # wall-clock time in Unix-epoch seconds
 native fn now() -> int
@@ -24,5 +23,12 @@ native fn monotonic() -> float
 native fn sleep_ms(ms: int)
 # epoch seconds `ts` as `YYYY-MM-DD HH:MM:SS` in UTC
 native fn format(ts: int) -> str
-# a channel that delivers `true` once after `ms` milliseconds
-native fn timer(ms: int) -> Channel[bool]
+# make the fresh `ch` ready from now + `ms` milliseconds on; the scheduler delivers it
+native fn _fire_at(ch: Channel[()], ms: int)
+
+# a channel that gives `()` to every `recv` from `ms` milliseconds on
+fn timer(ms: int) -> Channel[()] {
+    ch := Channel[()]()
+    _fire_at(ch, ms)
+    return ch
+}
