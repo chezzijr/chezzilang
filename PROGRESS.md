@@ -102,7 +102,10 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 
 ### Flaky tests
 
-None known. Rerun a test that fails on a busy box alone before you blame a branch, then add it here with its rate.
+Rerun a test that fails on a busy box alone before you blame a branch, then add it here with its rate.
+- `the_chz_suite_matches_at_the_default_worker_count` (`tests/jit_parity.rs`): one Chezzi test failed on the JIT side in
+  1 of 15 runs (2026-12-27, debug build, load 15-25), on the branch that added `vm/birth.rs`. The gate did not print
+  which one; it does now. Not known if the branch caused it: `main` was not sampled.
 
 ### Open questions for the owner
 
