@@ -50,7 +50,6 @@ fn native_recv_kind(name: &str) -> Option<&'static str> {
         "RwShared" => "rwshared",
         "Atomic" | "AtomicInt" => "atomic",
         "Socket" => "socket",
-        "File" => "file",
         _ => return None,
     };
     Some(kind)

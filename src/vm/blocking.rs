@@ -238,7 +238,7 @@ impl Vm {
                     return Ok(());
                 }
                 core::RecvReady::Fired => {
-                    self.take_wait_arm(base, Some(Value::bool(true)), meta.arm_targets[i]);
+                    self.take_wait_arm(base, Some(Value::nil()), meta.arm_targets[i]);
                     return Ok(());
                 }
                 // D2 — closed and drained: the arm is ready and binds `!RecvError`, as a bare `recv`
@@ -248,7 +248,7 @@ impl Vm {
                     return Ok(());
                 }
                 core::RecvReady::Wait => {
-                    if let Some(deadline) = core.timer
+                    if let Some(&deadline) = core.timer.get()
                         && soonest.is_none_or(|(_, d)| deadline < d)
                     {
                         soonest = Some((i, deadline));
@@ -392,7 +392,7 @@ impl Vm {
                     // vetoes the deadlock predicate while a lone fiber waits; the job un-accounts it.
                     sched.inflight.fetch_add(1, Ordering::Relaxed);
                     // W7-17 — same clamp as `chan_recv_step`'s timer park: fire at the SOONER of this
-                    // arm's deadline and the run's `--timeout`, and deliver `true` ONLY if the arm's own
+                    // arm's deadline and the run's `--timeout`, and deliver `()` ONLY if the arm's own
                     // deadline really passed. An early fire requeues the `WaitPark` token with nothing
                     // consumable — exactly the "woken with no consumable value" case the arm-once CAS
                     // above already tolerates — and the re-poll faults at the top-of-fn checkpoint. It
@@ -409,7 +409,7 @@ impl Vm {
                             // ends its wait, and a later wait on this timer counts it again.
                             let fired = std::time::Instant::now() >= deadline;
                             if fired {
-                                sched_job.send_wake(key, &core_job, Value::bool(true));
+                                sched_job.send_wake(key, &core_job, Value::nil());
                             } else {
                                 deadline_gap_wake(&sched_job, key, &core_job, &gap_cancel);
                             }

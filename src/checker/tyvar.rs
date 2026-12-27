@@ -442,9 +442,8 @@ impl TyVars {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -547,9 +546,8 @@ pub(super) fn map_ty(t: &Ty, f: &mut dyn FnMut(&Ty) -> Option<Ty>) -> Ty {
         | other @ Ty::Param(_)
         | other @ Ty::AtomicInt
         | other @ Ty::Socket
-        | other @ Ty::Udp
         | other @ Ty::Listener
-        | other @ Ty::File
+        | other @ Ty::Fd
         | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)
@@ -627,9 +625,8 @@ impl Checker {
                         | Ty::AtomicInt
                         | Ty::RwShared(_)
                         | Ty::Socket
-                        | Ty::Udp
                         | Ty::Listener
-                        | Ty::File
+                        | Ty::Fd
                         | Ty::Child
                         | Ty::Ptr
                         | Ty::Width(_)
@@ -1273,9 +1270,8 @@ impl Checker {
                 | z @ Ty::AtomicInt
                 | z @ Ty::RwShared(_)
                 | z @ Ty::Socket
-                | z @ Ty::Udp
                 | z @ Ty::Listener
-                | z @ Ty::File
+                | z @ Ty::Fd
                 | z @ Ty::Child
                 | z @ Ty::Ptr
                 | z @ Ty::Width(_)
@@ -1310,9 +1306,8 @@ impl Checker {
                 | z @ Ty::AtomicInt
                 | z @ Ty::RwShared(_)
                 | z @ Ty::Socket
-                | z @ Ty::Udp
                 | z @ Ty::Listener
-                | z @ Ty::File
+                | z @ Ty::Fd
                 | z @ Ty::Child
                 | z @ Ty::Ptr
                 | z @ Ty::Width(_)
@@ -1373,9 +1368,8 @@ impl Checker {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -1502,9 +1496,8 @@ fn freshen_ty(t: &Ty, fresh: &mut dyn FnMut() -> u32) -> Ty {
         | other @ Ty::Param(_)
         | other @ Ty::AtomicInt
         | other @ Ty::Socket
-        | other @ Ty::Udp
         | other @ Ty::Listener
-        | other @ Ty::File
+        | other @ Ty::Fd
         | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)

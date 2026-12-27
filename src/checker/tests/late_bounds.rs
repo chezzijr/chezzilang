@@ -171,13 +171,22 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.net", "Socket", "_local_addr_bytes"),
         ("std.net", "Socket", "_peer_addr_bytes"),
         ("std.net", "Listener", "_local_addr_bytes"),
-        ("std.net", "UdpSocket", "_local_addr_bytes"),
         ("std.process", "Child", "_signal"),
         ("std.process", "Child", "_write_stdin"),
         ("std.process", "Child", "_close_stdin"),
         ("std.process", "Child", "_read_stdout"),
         ("std.process", "Child", "_read_stderr"),
+        ("std.io", "BufReader", "_fill"),
+        ("std.io", "BufReader", "_line_end"),
         ("std.io", "BufReader", "_take_line"),
+        ("std.io", "BufReader", "_held"),
+        ("std.io", "BufReader", "_free"),
+        ("std.io", "BufReader", "_put"),
+        ("std.io", "BufReader", "_load"),
+        ("std.io", "BufReader", "_take"),
+        ("std.io", "File", "_refused"),
+        ("std.io", "File", "_drop"),
+        ("std.io", "File", "_error"),
         ("std.io", "BufWriter", "_fail"),
     ]
     .iter()
@@ -220,7 +229,16 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.io", "BufReader", "_src"),
         ("std.io", "BufReader", "_buf"),
         ("std.io", "BufReader", "_pos"),
-        ("std.io", "BufReader", "_head"),
+        ("std.io", "BufReader", "_done"),
+        ("std.io", "BufReader", "_lines"),
+        ("std.io", "BufReader", "_at"),
+        ("std.io", "BufReader", "_end"),
+        ("std.io", "BufReader", "_step"),
+        ("std.io", "BufReader", "_bad"),
+        ("std.io", "BufReader", "_long"),
+        ("std.io", "File", "_fd"),
+        ("std.io", "File", "_in"),
+        ("std.io", "File", "_cut"),
         ("std.io", "BufWriter", "_dst"),
         ("std.io", "BufWriter", "_size"),
         ("std.io", "BufWriter", "_buf"),
@@ -228,6 +246,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.io", "Buffer", "_data"),
         ("std.io", "Buffer", "_pos"),
         ("std.log", "Logger", "_lock"),
+        ("std.net", "UdpSocket", "_fd"),
         ("std.process", "ChildReader", "_child"),
         ("std.process", "ChildReader", "_err"),
         ("std.process", "ChildWriter", "_child"),
@@ -243,7 +262,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
     let bcast = "import Broadcast from std.concurrency.broadcast\nb := Broadcast[int].new(2)\nrx := b.subscribe()\n";
     let codec =
         "import json_decoder from std.codec\nimport std.json\nd := json_decoder(json.Json.Null)\n";
-    let io = "import std.io\nb := io.Buffer()\nr := io.BufReader(b)\nw := io.buffered(b)\n";
+    let io = "import std.io\nb := io.Buffer()\nr := io.BufReader(b)\nw := io.buffered(b)\nf := io.stdout()\n";
     let child = "import std.process\nc := process.spawn_child(\"true\") ?? panic(\"spawn\")\n";
     for (setup, recv, _ty, name) in [
         ("import std.log\nlg := log.new()\n", "lg", "Logger", "_lock"),
@@ -253,7 +272,22 @@ fn std_internal_names_are_hidden_from_user_modules() {
         (io, "r", "BufReader", "_src"),
         (io, "r", "BufReader", "_buf"),
         (io, "r", "BufReader", "_pos"),
-        (io, "r", "BufReader", "_head"),
+        (io, "r", "BufReader", "_done"),
+        (io, "r", "BufReader", "_lines"),
+        (io, "r", "BufReader", "_at"),
+        (io, "r", "BufReader", "_end"),
+        (io, "r", "BufReader", "_step"),
+        (io, "r", "BufReader", "_bad"),
+        (io, "r", "BufReader", "_long"),
+        (io, "f", "File", "_fd"),
+        (
+            "import std.net\nu := net.udp_bind(\"127.0.0.1:0\").unwrap()\n",
+            "u",
+            "UdpSocket",
+            "_fd",
+        ),
+        (io, "f", "File", "_in"),
+        (io, "f", "File", "_cut"),
         (io, "w", "BufWriter", "_dst"),
         (io, "w", "BufWriter", "_size"),
         (io, "w", "BufWriter", "_buf"),
@@ -330,7 +364,17 @@ fn std_internal_names_are_hidden_from_user_modules() {
     );
     entry_ok("import std.log\nprint(log.Level.Info < log.Level.Warn)\n");
     for (call, name) in [
+        ("r._fill()", "_fill"),
+        ("r._line_end()", "_line_end"),
         ("r._take_line(0)", "_take_line"),
+        ("r._held()", "_held"),
+        ("r._free()", "_free"),
+        ("r._put(b\"x\")", "_put"),
+        ("r._load(1)", "_load"),
+        ("r._take(1)", "_take"),
+        ("f._refused(\"x\")", "_refused"),
+        ("f._drop()", "_drop"),
+        ("f._error(\"x\", \"y\", \"z\")", "_error"),
         ("w._fail(\"x\")", "_fail"),
     ] {
         entry_rejects(

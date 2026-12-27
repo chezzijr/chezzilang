@@ -11,12 +11,12 @@ use std::sync::LazyLock;
 pub(super) const STEP_PROTO: ProtoId = DRAIN_PROTO - 1;
 
 /// The step at which a step frame receives from the channel it holds (`Op::ChanRecvOrClosed`).
-pub(super) const RECV_STEP: usize = 6;
+pub(super) const RECV_STEP: usize = 8;
 
 /// The step trampoline, built once per process: each step is the one op a native loop (a list HOF,
 /// a sort, a box method, a `from_iter` drain) hands the dispatch loop, then `Return`, whose
 /// `RetAction` runs the loop on. Step `2 * argc` calls the callee below `argc` args (a native that
-/// can wait, which has no frame of its own: [`Vm::push_callback_frame`]); [`RECV_STEP`] receives one
+/// can wait, which has no frame of its own: [`Vm::push_callback_frame`], [`Vm::rerun_call`]); [`RECV_STEP`] receives one
 /// value. So a wait in the op parks the task, as at any call. Its ops run at the frame's
 /// `call_span`, the loop's own span ([`Vm::step_span`]).
 pub(super) fn step_proto() -> &'static Proto {
@@ -27,6 +27,8 @@ pub(super) fn step_proto() -> &'static Proto {
             Op::Call(1),
             Op::Return,
             Op::Call(2),
+            Op::Return,
+            Op::Call(3),
             Op::Return,
             Op::ChanRecvOrClosed,
             Op::Return,
@@ -168,9 +170,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -310,7 +311,7 @@ impl Vm {
     /// Push the step frame whose op calls `f` on `args` ([`Vm::push_callback_frame`]). Out of
     /// line: an inline native's callback loop does not pay for it.
     #[inline(never)]
-    fn push_call_step(&mut self, f: Value, args: &[Value], ret: RetAction, span: Span) {
+    pub(super) fn push_call_step(&mut self, f: Value, args: &[Value], ret: RetAction, span: Span) {
         self.push(f);
         self.stack.extend_from_slice(args);
         self.push_step_frame(args.len() + 1, 2 * args.len(), ret, span);
@@ -385,7 +386,7 @@ impl Vm {
                 defaults,
             } => {
                 let args = self.fill_decl_defaults(args, defaults);
-                self.invoke_native(func, kind, args, span)
+                self.invoke_native(callee, func, kind, args, span)
             }
             // A first-class universe builtin fn value (`print`/`ord`/`chr`/`panic`) — route
             // back into the SAME logic direct calls use. `panic` returns `Err` (mirrors
@@ -553,9 +554,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -656,14 +656,15 @@ impl Vm {
     /// `is_blocking` list failed silently.
     pub(super) fn invoke_native(
         &mut self,
+        callee: Value,
         func: crate::native::NativeFn,
         kind: crate::native::Kind,
         args: Vec<Value>,
         span: Span,
     ) -> Result<Value, RuntimeError> {
         use crate::native::Kind;
-        // D6 / R2 — an INTERCEPTED native is run by the engine itself: `std.net.connect`/`listen` and
-        // `std.io`'s File openers all allocate a handle (a heap object over an `Arc`'d core),
+        // D6 — an INTERCEPTED native is run by the engine itself: `std.net.connect` and `listen`
+        // allocate a handle (a heap object over an `Arc`'d core),
         // which a pure off-heap native cannot do, so their registered placeholder fns never execute.
         // Both arms must stay AHEAD of the offload gate below. The kind carries which op to run.
         //
@@ -674,13 +675,12 @@ impl Vm {
                 self.sched_seed_point();
                 return self.net_connect_or_listen(op, args, span);
             }
-            Kind::InterceptIo(op) => return self.io_native(op, args, span),
             Kind::InterceptProcess(op) => {
                 self.sched_seed_point();
                 return self.process_spawn(op, args, span);
             }
-            Kind::InterceptTimer => return self.new_timer(&args, span),
             Kind::InterceptFfi(op) => return self.ffi_pin_native(op, args, span),
+            Kind::Fd => return self.call_fd_native(callee, func, args, span),
             Kind::Inline | Kind::Blocking | Kind::TimedWait | Kind::HostWait => {}
         }
         // D5 — under the M:N engine, a blocking native call (`read_file` / `sleep_ms` / `fs.*`) is
@@ -722,10 +722,7 @@ impl Vm {
                     // would pin `inflight` forever (hang). Matches the old inline-sleep path's
                     // "effectively infinite sleep" rather than a crash.
                     ms.map(|ms| {
-                        let now = std::time::Instant::now();
-                        let deadline = now
-                            .checked_add(std::time::Duration::from_millis(ms))
-                            .unwrap_or_else(|| now + std::time::Duration::from_secs(86_400 * 365));
+                        let deadline = crate::native::time::deadline_in(ms);
                         OffloadReq {
                             func,
                             args: nargs,
@@ -742,11 +739,10 @@ impl Vm {
                 }
                 Kind::Inline
                 | Kind::Blocking
-                | Kind::InterceptIo(_)
+                | Kind::Fd
                 | Kind::InterceptNet(_)
                 | Kind::InterceptProcess(_)
                 | Kind::HostWait
-                | Kind::InterceptTimer
                 | Kind::InterceptFfi(_) => Some(OffloadReq {
                     func,
                     args: nargs,
@@ -770,10 +766,7 @@ impl Vm {
             && let Some(ms) = args.first().and_then(|v| self.int_val(*v))
             && ms > 0
         {
-            let now = std::time::Instant::now();
-            let deadline = now
-                .checked_add(std::time::Duration::from_millis(ms as u64))
-                .unwrap_or_else(|| now + std::time::Duration::from_secs(86_400 * 365));
+            let deadline = crate::native::time::deadline_in(ms as u64);
             return self.demote_block_until(deadline, WaitSpec::Sleep, "sleep_ms", span);
         }
         let writes_before = self.stdout_writes;
@@ -781,28 +774,36 @@ impl Vm {
         // one bracket whose steps come from its `WaitSpec` row (`block::wait_steps`): stdin demotes
         // in every context, so a sibling runs at one worker too, and its wait vetoes the deadlock
         // verdict. Gated on `holds_host_thread`, so `sleep_ms(<=0)` never demotes for a no-op.
-        let in_place = kind.holds_host_thread();
-        let raw = if in_place {
-            let what = if kind == Kind::HostWait {
-                "a stdin read"
-            } else {
-                "a blocking call"
+        let raw = if kind.holds_host_thread() {
+            let what = match kind {
+                Kind::HostWait => "a stdin read",
+                Kind::Inline
+                | Kind::Blocking
+                | Kind::Fd
+                | Kind::TimedWait
+                | Kind::InterceptNet(_)
+                | Kind::InterceptProcess(_)
+                | Kind::InterceptFfi(_) => "a blocking call",
             };
             // It waits detached and returns an off-heap `NativeRet`: it allocates nothing on the
             // heap. It reads the args copied out before the door opens, so the door pins nothing.
             let copies = self.copy_args(&args);
             self.wait_call(WaitSpec::of_native(kind), what, span, &[], |door| {
-                func(&mut DoorHost {
-                    door,
-                    args: copies,
-                    vals: Vec::new(),
-                    callback_ids: Vec::new(),
-                    pinned_ids: Vec::new(),
-                })
+                func(&mut DoorHost::of_native(door, copies))
             })?
         } else {
             func(&mut VmHost { vm: self, args })
         };
+        self.native_result(raw, writes_before, span)
+    }
+
+    /// The value of a native call that returned `raw`; `writes_before` is `stdout_writes` at its start.
+    pub(super) fn native_result(
+        &mut self,
+        raw: Result<crate::native::NativeRet, crate::native::HostError>,
+        writes_before: u64,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
         let ret = raw.map_err(|e| RuntimeError {
             message: e.message,
             span,
@@ -814,7 +815,7 @@ impl Vm {
         // A streamed `io.print`/`io.flush` whose stdout died emitted into a dead sink
         // ([`Vm::emit_out`], a no-op there) and still returned `Ok` — so the deterministic
         // broken-pipe halt is raised HERE, at the call site, exactly as at `print` (line ~186) and
-        // the `File` arm (line ~1121).
+        // a console `Fd` (`std._fd.write`).
         //
         // W7-5d — the gate is "did THIS native emit to stdout", NOT the bare
         // `print_halt`. `print_halt` reads the process-GLOBAL `out_dead_reason()`, so unguarded it
@@ -889,6 +890,8 @@ impl Vm {
             N::Bool(b) => Value::bool(b),
             N::Nil => Value::nil(),
             N::Ptr(a) => Value::obj(self.heap.alloc(Obj::Ptr(a))),
+            N::Fd(core) => Value::obj(self.heap.alloc(Obj::Fd(core))),
+            N::Park { .. } => return Err("only a native on an fd can park".into()),
             N::Str(s) => self.alloc_str(s),
             N::Bytes(b) => Value::obj(self.heap.alloc(Obj::Bytes(b.into_boxed_slice()))),
             N::List(items) => {
@@ -897,6 +900,11 @@ impl Vm {
                     vs.push(self.lower_native(x)?);
                 }
                 Value::obj(self.heap.alloc(Obj::List(vs.into())))
+            }
+            N::Tuple(items) => {
+                let vs: Result<Vec<Value>, String> =
+                    items.into_iter().map(|x| self.lower_native(x)).collect();
+                Value::obj(self.heap.alloc(Obj::Tuple(vs?)))
             }
             N::Struct { name, fields } => {
                 // Positional layout: lower the named native fields, then place each at its

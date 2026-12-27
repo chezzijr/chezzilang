@@ -1,4 +1,4 @@
-//! VM: the fd of an open `std.io` `File`, whose waiting reads and writes end when the file is closed.
+//! The fd of an open file (`std._fd`), whose waiting reads and writes end when the file is closed.
 
 use std::fs::File;
 use std::io::{Error, PipeReader, PipeWriter, Read, Result, Seek, SeekFrom, Write};
@@ -16,9 +16,9 @@ impl std::fmt::Display for Closed {
 
 impl std::error::Error for Closed {}
 
-/// Did a `close` end the call that gave `e`?
-pub(super) fn is_closed(e: &Error) -> bool {
-    e.get_ref().is_some_and(|x| x.is::<Closed>())
+/// The answer of a call on a closed file, or of one that a `close` ended.
+pub(super) fn closed<T>() -> Result<T> {
+    Err(Error::other(Closed))
 }
 
 /// An open file. On a FIFO, a pipe or a device a syscall can wait without end while it holds the
@@ -112,7 +112,7 @@ fn poll(fds: &mut [libc::pollfd], ms: libc::c_int) -> Result<()> {
         }
     }
     if fds[0].revents != 0 {
-        return Err(Error::other(Closed));
+        return closed();
     }
     Ok(())
 }
@@ -179,6 +179,6 @@ mod tests {
         let r = wait
             .recv_timeout(std::time::Duration::from_secs(20))
             .expect("the close did not end the write");
-        assert!(is_closed(&r.unwrap_err()));
+        assert!(r.unwrap_err().get_ref().is_some_and(|x| x.is::<Closed>()));
     }
 }

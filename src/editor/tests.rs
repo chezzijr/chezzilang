@@ -317,14 +317,14 @@ fn hover_native_type_import_shows_doc() {
 
 #[test]
 fn hover_timer_import_shows_func_doc() {
-    // `timer` is an ordinary std.time FUNCTION (`timer(ms) -> Channel[bool]`); its import-line token
+    // `timer` is an ordinary std.time FUNCTION (`timer(ms) -> Channel[()]`); its import-line token
     // (`import timer from std.time`, `timer` at line0 col7) shows the `#` comment above its decl in
     // `std/time.chz` — the one owner of the text.
     let src = "import timer from std.time\nfn main() {\n    t := timer(10)\n    print(1)\n}\n";
     let h = hov(src, 0, 7).expect("hover on timer import token");
     assert_eq!(
         h.doc.as_deref(),
-        Some("a channel that delivers `true` once after `ms` milliseconds"),
+        Some("a channel that gives `()` to every `recv` from `ms` milliseconds on"),
         "timer import should carry its std decl comment"
     );
 }

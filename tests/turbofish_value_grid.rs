@@ -815,8 +815,8 @@ fn alias_cells(out: &mut Vec<Cell>) {
 fn native_cells(out: &mut Vec<Cell>) {
     let not_value = || Expect::Rejects("a native method is not a value");
     out.push(main_only(
-        "native_io",
-        "import std.io\ng := io.File.close\nprint(\"x\")",
+        "native_listener",
+        "import std.net\ng := net.Listener.close\nprint(\"x\")",
         not_value(),
     ));
     out.push(main_only(
@@ -830,29 +830,29 @@ fn native_cells(out: &mut Vec<Cell>) {
         not_value(),
     ));
     // `Executor` is a plain std struct now (phase 4 Part B), not a native type, so its native
-    // method is no longer a subject here; `native_io`/`native_net` keep the native-method case.
+    // method is no longer a subject here; `native_listener`/`native_net` keep the native-method case.
     out.push(main_only(
         "native_hof",
-        "import std.io\nfn ap(f: fn(io.File) -> !) -> int {\n    return 0\n}\nprint(ap(io.File.close))",
+        "import std.net\nfn ap(f: fn(net.Socket) -> !) -> int {\n    return 0\n}\nprint(ap(net.Socket.close))",
         not_value(),
     ));
     out.push(main_only(
         "native_bare",
-        "import File from std.io\ng := File.close",
+        "import Socket from std.net\ng := Socket.close",
         Expect::Rejects(
-            "'close' is a method of the native type 'File' -- a native method is not a value",
+            "'close' is a method of the native type 'Socket' -- a native method is not a value",
         ),
     ));
     out.push(main_only(
         "native_alias",
-        "import std.io\ntype W = io.File\nf := W.close",
+        "import std.net\ntype W = net.Socket\nf := W.close",
         Expect::Rejects(
             "'close' is a method of the native type 'W' -- a native method is not a value",
         ),
     ));
     out.push(main_only(
         "native_call",
-        "import std.io\nprint(io.File.close())",
+        "import std.net\nprint(net.Socket.close())",
         Expect::Rejects("call it on a value"),
     ));
 }

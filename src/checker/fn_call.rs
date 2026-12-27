@@ -228,9 +228,8 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child => {
                 let bare = BuiltinType::of(recv_ty).map_or("", BuiltinType::name);
                 // A reserved receiver has methods the arm dispatchers provide without a table
@@ -373,7 +372,7 @@ impl Checker {
         NativeHandleMethod::Concrete(Box::new(sig), args.to_vec())
     }
 
-    /// The plain reserved-handle arm shared by `Socket`/`Listener`/`File`: no element type
+    /// The plain reserved-handle arm shared by `Socket`/`Listener`/`Fd`: no element type
     /// to substitute (`&[]`) and no per-arm residual — a Concrete sig (bound and checked) is just
     /// `sig.ret`. Routed through `resolve_native_handle_method` so a future bodied/generic method on
     /// any of these handles auto-infers instead of silently missing dispatch.

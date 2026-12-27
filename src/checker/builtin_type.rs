@@ -18,9 +18,8 @@ pub(crate) enum BuiltinType {
     Channel,
     Range,
     Socket,
-    Udp,
     Listener,
-    File,
+    Fd,
     Child,
     Ptr,
     OwnedStr,
@@ -32,7 +31,7 @@ pub(crate) enum BuiltinType {
 }
 
 impl BuiltinType {
-    pub(crate) const ALL: [BuiltinType; 24] = [
+    pub(crate) const ALL: [BuiltinType; 23] = [
         BuiltinType::Int,
         BuiltinType::Float,
         BuiltinType::Bool,
@@ -46,9 +45,8 @@ impl BuiltinType {
         BuiltinType::Channel,
         BuiltinType::Range,
         BuiltinType::Socket,
-        BuiltinType::Udp,
         BuiltinType::Listener,
-        BuiltinType::File,
+        BuiltinType::Fd,
         BuiltinType::Child,
         BuiltinType::Ptr,
         BuiltinType::OwnedStr,
@@ -74,9 +72,8 @@ impl BuiltinType {
             BuiltinType::Channel => "Channel",
             BuiltinType::Range => "Range",
             BuiltinType::Socket => "Socket",
-            BuiltinType::Udp => "UdpSocket",
             BuiltinType::Listener => "Listener",
-            BuiltinType::File => "File",
+            BuiltinType::Fd => "Fd",
             BuiltinType::Child => "Child",
             BuiltinType::Ptr => "ptr",
             BuiltinType::OwnedStr => "owned_str",
@@ -112,9 +109,8 @@ impl BuiltinType {
             Ty::Atomic(_) => BuiltinType::Atomic,
             Ty::AtomicInt => BuiltinType::AtomicInt,
             Ty::Socket => BuiltinType::Socket,
-            Ty::Udp => BuiltinType::Udp,
             Ty::Listener => BuiltinType::Listener,
-            Ty::File => BuiltinType::File,
+            Ty::Fd => BuiltinType::Fd,
             Ty::Child => BuiltinType::Child,
             Ty::Ptr => BuiltinType::Ptr,
             Ty::Never => BuiltinType::Never,
@@ -157,9 +153,8 @@ impl BuiltinType {
             | BuiltinType::Channel
             | BuiltinType::Range
             | BuiltinType::Socket
-            | BuiltinType::Udp
             | BuiltinType::Listener
-            | BuiltinType::File
+            | BuiltinType::Fd
             | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
@@ -175,9 +170,8 @@ impl BuiltinType {
     pub(crate) fn plain_ty(self) -> Option<Ty> {
         match self {
             BuiltinType::Socket => Some(Ty::Socket),
-            BuiltinType::Udp => Some(Ty::Udp),
             BuiltinType::Listener => Some(Ty::Listener),
-            BuiltinType::File => Some(Ty::File),
+            BuiltinType::Fd => Some(Ty::Fd),
             BuiltinType::Child => Some(Ty::Child),
             BuiltinType::Ptr => Some(Ty::Ptr),
             BuiltinType::AtomicInt => Some(Ty::AtomicInt),
@@ -225,9 +219,8 @@ impl BuiltinType {
             | BuiltinType::ByteArray
             | BuiltinType::Range
             | BuiltinType::Socket
-            | BuiltinType::Udp
             | BuiltinType::Listener
-            | BuiltinType::File
+            | BuiltinType::Fd
             | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
@@ -264,8 +257,8 @@ impl BuiltinType {
             | BuiltinType::Range
             | BuiltinType::Never => None,
             BuiltinType::Iterator => super::graph_pass::std_protocol_owner(self.name()),
-            BuiltinType::Socket | BuiltinType::Udp | BuiltinType::Listener => Some("std.net"),
-            BuiltinType::File => Some("std.io"),
+            BuiltinType::Socket | BuiltinType::Listener => Some("std.net"),
+            BuiltinType::Fd => Some("std._fd"),
             BuiltinType::Child => Some("std.process"),
             BuiltinType::Ptr | BuiltinType::OwnedStr => Some("std.ffi"),
             BuiltinType::Shared

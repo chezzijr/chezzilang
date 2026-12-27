@@ -10,8 +10,7 @@
 
 use super::chzstr::ChzStr;
 use super::core::{
-    AtomicCore, AtomicIntCore, ChannelCore, FileCore, ListenerCore, RwSharedCore, SharedCore,
-    SocketCore, UdpCore,
+    AtomicCore, AtomicIntCore, ChannelCore, ListenerCore, RwSharedCore, SharedCore, SocketCore,
 };
 use super::heap_core::{HeapCore, cap_step};
 pub use super::map_data::{MapData, MapEntry, SetData, SetEntry};
@@ -20,6 +19,7 @@ use super::rvec::{RCell, RVec, RetireList};
 use super::value::{GcRef, Value};
 use crate::base::op::ProtoId;
 use crate::lexer::Span;
+use crate::native::fd::FdCore;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -310,15 +310,12 @@ pub enum Obj {
     /// `Listener` (D6) — a *handle* to a non-blocking accepting socket [`ListenerCore`]. See
     /// [`Socket`](Obj::Socket).
     Listener(Arc<ListenerCore>),
-    /// `UdpSocket` (P2) — a *handle* to a bound non-blocking datagram socket [`UdpCore`]. Same
-    /// handle/core split as [`Socket`](Obj::Socket).
-    Udp(Arc<UdpCore>),
-    /// `File` (R2) — a *handle* to an open file or a console stream [`FileCore`]. Same handle/core
-    /// split as [`Socket`](Obj::Socket); the core holds an fd and buffers (no `GcRef`s), so it traces
-    /// no GC children.
-    File(Arc<FileCore>),
+    /// `std._fd.Fd` — a *handle* to an open file, a FIFO, a device or a console stream [`FdCore`]. Same
+    /// handle/core split as [`Socket`](Obj::Socket); the core holds an fd (no `GcRef`s), so it traces no
+    /// GC children.
+    Fd(Arc<FdCore>),
     /// `Child` (S2) — a *handle* to a live child process and its three pipes [`ChildCore`]. Same
-    /// handle/core split as [`File`](Obj::File); the core holds OS process/pipe state (no
+    /// handle/core split as [`Fd`](Obj::Fd); the core holds OS process/pipe state (no
     /// `GcRef`s), so it traces no GC children.
     Child(Arc<super::core::ChildCore>),
     /// Experimental generators (VM-only) — a suspendable coroutine produced by calling a `yield`-ing
@@ -359,9 +356,8 @@ pub enum HandleKind {
     AtomicInt,
     Socket,
     Listener,
-    /// `UdpSocket` (P2) — a bound non-blocking datagram socket handle.
-    Udp,
-    File,
+    /// An open fd of `std._fd`: a file, a FIFO, a device, a console stream or a UDP socket.
+    Fd,
     Child,
 }
 
@@ -376,8 +372,7 @@ impl HandleKind {
             HandleKind::AtomicInt => "AtomicInt",
             HandleKind::Socket => "Socket",
             HandleKind::Listener => "Listener",
-            HandleKind::Udp => "UdpSocket",
-            HandleKind::File => "File",
+            HandleKind::Fd => "Fd",
             HandleKind::Child => "Child",
         }
     }
@@ -393,8 +388,7 @@ impl Obj {
             Obj::AtomicInt(_) => HandleKind::AtomicInt,
             Obj::Socket(_) => HandleKind::Socket,
             Obj::Listener(_) => HandleKind::Listener,
-            Obj::Udp(_) => HandleKind::Udp,
-            Obj::File(_) => HandleKind::File,
+            Obj::Fd(_) => HandleKind::Fd,
             Obj::Child(_) => HandleKind::Child,
             Obj::Str(_)
             | Obj::Bytes(_)
@@ -451,9 +445,8 @@ impl Obj {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -489,9 +482,8 @@ impl Obj {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -531,9 +523,8 @@ impl Obj {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -569,9 +560,8 @@ impl Obj {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
@@ -600,8 +590,7 @@ impl Obj {
             Obj::AtomicInt(c) => core(Arc::as_ptr(c) as usize),
             Obj::Socket(c) => core(Arc::as_ptr(c) as usize),
             Obj::Listener(c) => core(Arc::as_ptr(c) as usize),
-            Obj::Udp(c) => core(Arc::as_ptr(c) as usize),
-            Obj::File(c) => core(Arc::as_ptr(c) as usize),
+            Obj::Fd(c) => core(Arc::as_ptr(c) as usize),
             Obj::Child(c) => core(Arc::as_ptr(c) as usize),
             // Two `ptr` handles are the same iff they hold the same address; `std.ffi.null()` twice
             // is two slots around one address.
@@ -660,9 +649,8 @@ fn obj_bytes_shallow(obj: &Obj) -> usize {
         | Obj::Atomic(_)
         | Obj::AtomicInt(_)
         | Obj::Socket(_)
-        | Obj::Udp(_)
         | Obj::Listener(_)
-        | Obj::File(_)
+        | Obj::Fd(_)
         | Obj::Child(_)
         | Obj::Generator(_) => 0,
     }
@@ -1138,7 +1126,7 @@ impl Heap {
             Obj::AtomicInt(_) => {}
             // D6/R2/R2b/S2: a socket/listener/writer/reader/child core holds only an fd/buffer +
             // a key — no heap refs.
-            Obj::Socket(_) | Obj::Listener(_) | Obj::Udp(_) | Obj::File(_) | Obj::Child(_) => {}
+            Obj::Socket(_) | Obj::Listener(_) | Obj::Fd(_) | Obj::Child(_) => {}
             // Experimental generators — root the suspended frames/stack/args (see `gc_roots`).
             Obj::Generator(g) => out.extend(g.gc_roots()),
         }
@@ -1292,8 +1280,7 @@ impl Heap {
                 | other @ Obj::AtomicInt(_)
                 | other @ Obj::Socket(_)
                 | other @ Obj::Listener(_)
-                | other @ Obj::Udp(_)
-                | other @ Obj::File(_)
+                | other @ Obj::Fd(_)
                 | other @ Obj::Child(_)
                 | other @ Obj::Generator(_) => obj_bytes_shallow(other),
             };

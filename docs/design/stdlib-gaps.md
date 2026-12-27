@@ -48,6 +48,9 @@ consistently at result boundaries.
    `process.ChildWriter`; `std.log` writes to any `io.Writer`. Not on it yet: the bodies of
    `std.request`, `std.compression`, `std.crypto` hashes, `std.csv`.
 
+8. **Only the smallest part of a new std type is native**, and a type over an fd is a plain struct over
+   `std._fd`'s `Fd`: [`runtime-interface.md`](runtime-interface.md).
+
 ### 1.2 Ancestor evidence
 
 - Python `requests`: `Response.content` is `bytes` (raw) and `Response.text` is the decoded view.

@@ -392,9 +392,11 @@ impl Vm {
         argc: usize,
         span: Span,
     ) -> Result<(), RuntimeError> {
-        let Some(def) = self.program.structs.get(name) else {
-            return Err(self.err(format!("unknown struct type '{name}'"), span));
-        };
+        let def = self
+            .program
+            .structs
+            .get(name)
+            .ok_or_else(|| self.err(format!("unknown struct type '{name}'"), span))?;
         let tid = def.tid;
         if argc != def.fields.len() {
             return Err(self.err(

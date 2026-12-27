@@ -77,8 +77,8 @@ fn start_logger(log: Channel[str]) {
 | `RwShared[T]` | `std.concurrency` | reader-writer sibling of `Shared` |
 | `Atomic[T]` | `std.concurrency` | atomic box: `load`, `store`, `exchange`, `cas`, numeric `add`/`sub` |
 | `AtomicInt` | `std.concurrency` | lock-free int atomic, same methods, about 2.7× faster than `Atomic` on a contended counter |
-| `timer(ms) -> Channel[bool]` | `std.time` | one-shot timeout channel: `time.timer(500).recv()` yields `?true` after about 500 ms; use it in a `wait` arm |
-| `Token` | `std.cancel` | cancellation token from `cancel.manual()` / `cancel.timeout(ms)`: `cancelled()`, `done() -> Channel[bool]`, `cancel()`, `reason()`, `deadline_at()`, `derive()` (a child; cancelling a parent cancels its children, never the reverse). Cooperative: poll it |
+| `timer(ms) -> Channel[()]` | `std.time` | one-shot timeout channel: `time.timer(500).recv()` yields `?()` after about 500 ms; use it in a `wait` arm |
+| `Token` | `std.cancel` | cancellation token from `cancel.manual()` / `cancel.timeout(ms)`: `cancelled()`, `done() -> Channel[()]`, `cancel()`, `reason()`, `deadline_at()`, `derive()` (a child; cancelling a parent cancels its children, never the reverse). Cooperative: poll it |
 
 - After `close()`: `send` faults, `recv` drains then returns `!RecvError` on every call (no fault),
   `try_send` gives `!TrySendError.Closed`.

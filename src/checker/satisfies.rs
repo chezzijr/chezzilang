@@ -128,11 +128,14 @@ impl Checker {
 
     /// A `where T: <scalar>` bound names a concrete scalar type rather than a protocol, making it an
     /// EQUALITY constraint (`T` must be exactly this type) instead of structural satisfaction. Scoped
-    /// to scalars — the concrete-equality case the surface needs (`Channel[T].trip()`'s `where T: bool`)
-    /// without opening generic-struct equality. Returns the scalar `Ty`, or `None` if `name` is not a
+    /// to scalars and `()` — the concrete-equality case the surface needs (`Channel[T].trip()`'s
+    /// `where T: ()`) without opening generic-struct equality. Returns the scalar `Ty`, or `None` if `name` is not a
     /// scalar type (so the caller falls back to the protocol path / an `unknown protocol` error).
     /// This is the one scalar type-name table: `resolve_type` and `resolve_ty_ro_d` read it.
     pub(super) fn scalar_bound_ty(name: &str) -> Option<Ty> {
+        if name == crate::lexer::UNIT {
+            return Some(Ty::Nil);
+        }
         BuiltinType::from_name(name)?.scalar_ty()
     }
 
@@ -159,9 +162,8 @@ impl Checker {
             | BuiltinType::Channel
             | BuiltinType::Range
             | BuiltinType::Socket
-            | BuiltinType::Udp
             | BuiltinType::Listener
-            | BuiltinType::File
+            | BuiltinType::Fd
             | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::OwnedStr
@@ -192,7 +194,7 @@ impl Checker {
         let protocol_display = crate::base::words::bare_display(protocol);
         let Some(pinfo) = self.protocol_shape(protocol) else {
             // A `where T: <scalar>` EQUALITY bound: the name is a concrete scalar type, not a
-            // protocol, so it constrains `ty` to be EXACTLY that type (e.g. `trip()`'s `where T: bool`).
+            // protocol, so it constrains `ty` to be EXACTLY that type (e.g. `trip()`'s `where T: ()`).
             if let Some(expected) = Self::scalar_bound_ty(protocol) {
                 return match ty {
                     // Don't cascade off an unresolved operand (mirrors the `Ty::Unknown` arm below).
@@ -222,9 +224,8 @@ impl Checker {
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
                     | Ty::Socket
-                    | Ty::Udp
                     | Ty::Listener
-                    | Ty::File
+                    | Ty::Fd
                     | Ty::Child
                     | Ty::Ptr
                     | Ty::Width(_)
@@ -262,9 +263,8 @@ impl Checker {
                     | Ty::AtomicInt
                     | Ty::RwShared(_)
                     | Ty::Socket
-                    | Ty::Udp
                     | Ty::Listener
-                    | Ty::File
+                    | Ty::Fd
                     | Ty::Child
                     | Ty::Ptr
                     | Ty::Width(_)
@@ -316,9 +316,8 @@ impl Checker {
                 | Ty::AtomicInt
                 | Ty::RwShared(_)
                 | Ty::Socket
-                | Ty::Udp
                 | Ty::Listener
-                | Ty::File
+                | Ty::Fd
                 | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
@@ -547,9 +546,8 @@ impl Checker {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -678,7 +676,6 @@ impl Checker {
             Ty::Atomic(_) => Some("Atomic"),
             Ty::AtomicInt => Some("AtomicInt"),
             Ty::Socket => Some("Socket"),
-            Ty::File => Some("File"),
             Ty::Struct(k, _) => {
                 let info = self.struct_shape(k)?;
                 info.field_slots.is_none().then_some(k.as_str())
@@ -691,7 +688,7 @@ impl Checker {
             | Ty::Param(_)
             | Ty::Result(..)
             | Ty::Option(_)
-            | Ty::Udp
+            | Ty::Fd
             | Ty::Listener
             | Ty::Child
             | Ty::Ptr
@@ -913,9 +910,8 @@ fn is_holey(t: &Ty) -> bool {
         | Ty::Param(_)
         | Ty::AtomicInt
         | Ty::Socket
-        | Ty::Udp
         | Ty::Listener
-        | Ty::File
+        | Ty::Fd
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
@@ -955,9 +951,8 @@ fn arg_matches(listed: &Ty, required: &Ty, join: impl Fn(&Ty, &Ty) -> bool) -> b
         | Ty::AtomicInt
         | Ty::RwShared(_)
         | Ty::Socket
-        | Ty::Udp
         | Ty::Listener
-        | Ty::File
+        | Ty::Fd
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
@@ -1004,9 +999,8 @@ fn element_tys(ty: &Ty) -> Option<Vec<Ty>> {
         | Ty::AtomicInt
         | Ty::RwShared(_)
         | Ty::Socket
-        | Ty::Udp
         | Ty::Listener
-        | Ty::File
+        | Ty::Fd
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
@@ -1044,9 +1038,8 @@ pub(super) fn own_type_args(ty: &Ty) -> Vec<Ty> {
         | Ty::Param(_)
         | Ty::AtomicInt
         | Ty::Socket
-        | Ty::Udp
         | Ty::Listener
-        | Ty::File
+        | Ty::Fd
         | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)

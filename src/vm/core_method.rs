@@ -286,9 +286,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => return Ok(None),
         };
@@ -1476,9 +1475,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => {
                 unreachable!("core_method dispatched a non-str/list/map/set receiver")

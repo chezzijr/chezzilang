@@ -381,16 +381,13 @@ pub enum Ty {
     /// `Socket` — a connected non-blocking stream (TCP or Unix, D6/P2), produced by `std.net.connect` /
     /// `Listener.accept`. Non-generic; a `spawn`ed fiber can service it.
     Socket,
-    /// `UdpSocket` — a bound non-blocking datagram socket (P2), produced by `std.net.udp_bind`.
-    /// Non-generic; a `spawn`ed fiber can service it.
-    Udp,
     /// `Listener` — a non-blocking accepting socket (TCP or Unix, D6/P2), produced by `std.net.listen`
     /// or `std.net.listen_unix`. Non-generic,
     /// like `Socket`.
     Listener,
-    /// `File` — an open file or a standard stream, produced by `std.io.open`/`create`/`append`/
-    /// `open_rw`/`stdout`/`stderr`. Non-generic; a `spawn`ed fiber can read and write it.
-    File,
+    /// `Fd` — an open file, a FIFO, a device or a console stream, produced by `std._fd.open` and
+    /// `console`. Non-generic; a `spawn`ed fiber can use it.
+    Fd,
     /// `Child` — a live child process handle (S2), produced by `std.process.spawn_child`. Its
     /// stdin/stdout/stderr are pipes. Non-generic; a `spawn`ed fiber can drive it.
     Child,
@@ -506,9 +503,8 @@ impl Ty {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -563,9 +559,8 @@ impl Ty {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -615,9 +610,8 @@ impl Ty {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Protocol(..)
@@ -659,9 +653,8 @@ impl Ty {
             | other @ Ty::AtomicInt
             | other @ Ty::RwShared(_)
             | other @ Ty::Socket
-            | other @ Ty::Udp
             | other @ Ty::Listener
-            | other @ Ty::File
+            | other @ Ty::Fd
             | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Protocol(..)
@@ -713,9 +706,8 @@ impl Ty {
                 | Ty::Param(_)
                 | Ty::AtomicInt
                 | Ty::Socket
-                | Ty::Udp
                 | Ty::Listener
-                | Ty::File
+                | Ty::Fd
                 | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
@@ -758,9 +750,8 @@ impl Ty {
                 | Ty::Param(_)
                 | Ty::AtomicInt
                 | Ty::Socket
-                | Ty::Udp
                 | Ty::Listener
-                | Ty::File
+                | Ty::Fd
                 | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
@@ -803,9 +794,8 @@ impl Ty {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -901,9 +891,8 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
         }
         (AtomicInt, AtomicInt)
         | (Socket, Socket)
-        | (Udp, Udp)
         | (Listener, Listener)
-        | (File, File)
+        | (Fd, Fd)
         | (Child, Child)
         | (Ptr, Ptr) => true,
         (Module(a), Module(b)) | (Param(a), Param(b)) => a == b,
@@ -1009,9 +998,8 @@ impl fmt::Display for Operand<'_> {
             | Ty::AtomicInt
             | Ty::RwShared(_)
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
@@ -1156,9 +1144,8 @@ impl Ty {
             | Ty::Param(_)
             | Ty::AtomicInt
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Width(_) => {
@@ -1240,9 +1227,8 @@ impl Ty {
             Ty::Atomic(t) => write!(f, "Atomic[{}]", Named(t, names, show_labels)),
             Ty::AtomicInt => write!(f, "AtomicInt"),
             Ty::Socket => write!(f, "Socket"),
-            Ty::Udp => write!(f, "UdpSocket"),
             Ty::Listener => write!(f, "Listener"),
-            Ty::File => write!(f, "File"),
+            Ty::Fd => write!(f, "Fd"),
             Ty::Child => write!(f, "Child"),
             Ty::Ptr => write!(f, "ptr"),
             Ty::Width(c) => write!(f, "{}", c.width_name().unwrap_or("?")),

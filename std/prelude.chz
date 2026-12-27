@@ -333,10 +333,10 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized) {
     # `close()` marks the channel closed (idempotent); a later `send` faults, `recv` drains then gives
     # `!RecvError`, and `for v in ch` ends cleanly once drained.
     native fn close(self)
-    # `trip()` flips a permanent level-trigger latch: the channel then reports ready (`true`) on every
+    # `trip()` flips a permanent level-trigger latch: the channel then gives `()` to every
     # `recv`/`try_recv`/`wait`, fanning out to any number of receivers (the primitive behind
     # `std.cancel`'s `done()`). Idempotent; takes no args.
-    native fn trip(self) where T: bool
+    native fn trip(self) where T: ()
     # how many values are queued right now
     native fn len(self) -> int
     # `cap()` reports the channel's capacity: `-1` for an unbounded `Channel[T]()`, `0` for a

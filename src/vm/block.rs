@@ -63,7 +63,7 @@ pub(super) enum WaitSpec {
     Sleep,
     /// an off-heap blocking native: `std.fs`, `std.request`, `std.process` (`Kind::Blocking`)
     Offload,
-    /// a host fd wait: a stdin read (`Kind::HostWait`), or a `File` syscall on a FIFO, a
+    /// a host fd wait: a stdin read (`Kind::HostWait`), or an `Fd` syscall on a FIFO, a
     /// pipe or a device (it waits without end for the party on the other end)
     HostFd,
     /// a would-block socket `accept`/`read`/`write`
@@ -104,22 +104,22 @@ impl WaitSpec {
         }
     }
 
-    /// The row of a blocking native, by its `Kind`; `None` for a native that does not block.
+    /// The row of a blocking native, by its `Kind`; `None` for a native that does not block. A
+    /// [`Kind::Fd`] native has the row of its fd ([`WaitSpec::of_fd`], asked by `Vm::run_fd_native`).
     pub(super) fn of_native(kind: Kind) -> Option<WaitSpec> {
         match kind {
             Kind::TimedWait => Some(WaitSpec::Sleep),
             Kind::Blocking => Some(WaitSpec::Offload),
             Kind::HostWait => Some(WaitSpec::HostFd),
             Kind::Inline
-            | Kind::InterceptIo(_)
+            | Kind::Fd
             | Kind::InterceptNet(_)
             | Kind::InterceptProcess(_)
-            | Kind::InterceptTimer
             | Kind::InterceptFfi(_) => None,
         }
     }
 
-    /// The row of a syscall on a `File`'s fd: `HostFd` when the fd can wait without end (a
+    /// The row of a syscall on an open file (`std._fd`): `HostFd` when the fd can wait without end (a
     /// FIFO, a pipe or a device), `None` for a regular file, whose syscalls answer at once.
     pub(super) fn of_fd(waits: bool) -> Option<WaitSpec> {
         waits.then_some(WaitSpec::HostFd)
@@ -1264,10 +1264,7 @@ mod tests {
         assert_eq!(WaitSpec::of_native(Kind::Blocking), Some(WaitSpec::Offload));
         assert_eq!(WaitSpec::of_native(Kind::HostWait), Some(WaitSpec::HostFd));
         assert_eq!(WaitSpec::of_native(Kind::Inline), None);
-        assert_eq!(
-            WaitSpec::of_native(Kind::InterceptIo(crate::native::IoOp::Create)),
-            None
-        );
+        assert_eq!(WaitSpec::of_native(Kind::Fd), None);
         assert_eq!(
             WaitSpec::of_native(Kind::InterceptNet(crate::native::NetOp::Connect)),
             None

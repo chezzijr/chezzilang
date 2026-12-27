@@ -272,7 +272,7 @@ fn vm_wait_sibling_send_vetoes_deadlock_parallel() {
 /// no golden).
 #[test]
 fn vm_wait_timer_loses_to_midwindow_send_parallel() {
-    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[bool]) {\n    wait {\n        v := ch.recv(): print(\"got {v}\")\n        _ := t.recv(): print(\"timeout\")\n    }\n}\nfn producer(ch: Channel[int]) {\n    d := timer(5)\n    _ := d.recv()\n    ch.send(7)\n}\nfn main() {\n    ch := Channel[int]()\n    t := timer(2000)\n    parallel {\n        spawn consumer(ch, t)\n        spawn producer(ch)\n    }\n}\nmain()\n";
+    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[()]) {\n    wait {\n        v := ch.recv(): print(\"got {v}\")\n        _ := t.recv(): print(\"timeout\")\n    }\n}\nfn producer(ch: Channel[int]) {\n    d := timer(5)\n    _ := d.recv()\n    ch.send(7)\n}\nfn main() {\n    ch := Channel[int]()\n    t := timer(2000)\n    parallel {\n        spawn consumer(ch, t)\n        spawn producer(ch)\n    }\n}\nmain()\n";
     for _ in 0..20 {
         assert_eq!(
             run_capture(src).expect("mid-window send must win the channel arm"),
@@ -288,7 +288,7 @@ fn vm_wait_timer_loses_to_midwindow_send_parallel() {
 /// hang; the `inflight` veto keeps the deadlock predicate quiet while the lone fiber waits.
 #[test]
 fn vm_wait_short_timer_fires_when_no_send_parallel() {
-    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[bool]) {\n    wait {\n        v := ch.recv(): print(\"got {v}\")\n        _ := t.recv(): print(\"timeout\")\n    }\n}\nfn main() {\n    ch := Channel[int]()\n    t := timer(5)\n    parallel {\n        spawn consumer(ch, t)\n    }\n}\nmain()\n";
+    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[()]) {\n    wait {\n        v := ch.recv(): print(\"got {v}\")\n        _ := t.recv(): print(\"timeout\")\n    }\n}\nfn main() {\n    ch := Channel[int]()\n    t := timer(5)\n    parallel {\n        spawn consumer(ch, t)\n    }\n}\nmain()\n";
     assert_eq!(
         run_capture(src).expect("short timer must fire its arm, not hang"),
         "timeout\n"
@@ -301,7 +301,7 @@ fn vm_wait_short_timer_fires_when_no_send_parallel() {
 /// would hang. Looped to catch any straggler ordering.
 #[test]
 fn vm_wait_mid_window_close_takes_the_closed_arm_over_the_timer_parallel() {
-    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[bool]) {\n    wait {\n        v := ch.recv() {\n            match v {\n                ?x: print(\"got {x}\")\n                !e: print(\"closed\")\n            }\n        }\n        _ := t.recv(): print(\"timeout\")\n    }\n}\nfn closer(ch: Channel[int]) {\n    d := timer(5)\n    _ := d.recv()\n    ch.close()\n}\nfn main() {\n    ch := Channel[int]()\n    t := timer(2000)\n    parallel {\n        spawn consumer(ch, t)\n        spawn closer(ch)\n    }\n}\nmain()\n";
+    let src = "import timer from std.time\nfn consumer(ch: Channel[int], t: Channel[()]) {\n    wait {\n        v := ch.recv() {\n            match v {\n                ?x: print(\"got {x}\")\n                !e: print(\"closed\")\n            }\n        }\n        _ := t.recv(): print(\"timeout\")\n    }\n}\nfn closer(ch: Channel[int]) {\n    d := timer(5)\n    _ := d.recv()\n    ch.close()\n}\nfn main() {\n    ch := Channel[int]()\n    t := timer(2000)\n    parallel {\n        spawn consumer(ch, t)\n        spawn closer(ch)\n    }\n}\nmain()\n";
     for _ in 0..20 {
         assert_eq!(
             run_capture(src).expect("a mid-window close must wake the wait; no hang"),

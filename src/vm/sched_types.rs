@@ -1112,17 +1112,11 @@ pub(super) struct SockTimeout {
 
 impl SockTimeout {
     /// The limit of `ms` from now: `poll_once` is true iff `ms <= 0` (`0` polls once and never parks;
-    /// a negative saturates to it), and `deadline` is `now + ms`, saturated to a far-future deadline
-    /// for a pathological `ms` (centuries) rather than panicking the worker on `Instant` overflow
-    /// (mirrors `sleep_ms`).
+    /// a negative saturates to it), and `deadline` is `now + ms`.
     pub(super) fn after(ms: i64) -> SockTimeout {
-        let now = std::time::Instant::now();
-        let deadline = now
-            .checked_add(std::time::Duration::from_millis(ms.max(0) as u64))
-            .unwrap_or_else(|| now + std::time::Duration::from_secs(86_400 * 365));
         SockTimeout {
             poll_once: ms <= 0,
-            deadline,
+            deadline: crate::native::time::deadline_in(ms.max(0) as u64),
         }
     }
 }

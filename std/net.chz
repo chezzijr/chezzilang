@@ -21,19 +21,9 @@
 
 # Implementation notes (internal):
 #
-# FILE-BACKED, IMPORT-GATED native module (like std/regex.chz). Its native TYPES (`Socket`/`Listener`)
-# + functions are in scope ONLY after `import std.net` (bare `Socket`/`Listener`) or an `import … from std.net`.
-# The resolver loads this real file (keeping the `native` marker), and the checker harvests
-# the `native struct` + `native fn` declarations below as the module's SIGNATURE source — retiring the
-# hand-built `native_module_sig` net arm AND the bespoke `socket_method_sig`/`listener_method_sig`
-# method arms (their sigs now come from the `native fn` methods below, harvested into each type's method
-# table — the phase-4c native-method-binding capability).
-#
-# Every declaration is BODY-LESS: `Socket`/`Listener` stay the RESERVED opaque VM handles `Ty::Socket`/
-# `Ty::Listener` (NOT nominal structs — no field layout), and the `connect`/`listen`/`read`/`write`/
-# `accept`/`close` calls stay VM-intercepted at runtime by name (they allocate a handle + register
-# netpoller interest, parking the fiber on a would-block op). The backends compile NOTHING for a
-# `native fn`/`native struct` — the front-end reads ONLY the signature.
+# `Socket` and `Listener` are native handles: the bodyless `native` decls below are their signatures,
+# and the engine runs the calls (`src/vm/socket.rs`), which park the task on the netpoller. `UdpSocket` is a plain
+# struct over an `Fd` of `std._fd`; `docs/design/runtime-interface.md` says which part of std is native.
 #
 # The socket seam is **`str`-only** (B1/R1): `read` returns `str!`, so it DECODES. It never
 # lossily decodes: a chunk that ends mid-codepoint retains its ≤3-byte tail on the socket and prepends
@@ -65,6 +55,9 @@
 # fd (`!e` after `close`); `reuseaddr` is the one option that must be set BEFORE `bind`, hence the
 # `listen` parameter.
 
+import std._fd
+import Fd from std._fd
+import std.cmp
 import std.io
 import std.path
 
@@ -122,20 +115,46 @@ native struct Listener(Eq, Stringable) {
 # `recv_from` truncates the payload to `n` and reports the peer as `host:port`. `timeout_ms`
 # follows the stream ops (`0` polls once, `n > 0` waits, `None` waits). `close` swallows any
 # error, like `Socket.close`.
-native struct UdpSocket(Eq, Stringable) {
+struct UdpSocket(Stringable) {
+    _fd: Fd
+
     # send one datagram to `addr`, returning the byte count (`!e` on a socket error). A hostname is
     # resolved before sending; the address is picked from the socket's own family.
-    native fn send_to(self, data: bytes, addr: str) -> int!
+    fn send_to(self, data: bytes, addr: str) -> int! {
+        sent := _fd.send_to(self._fd, data, addr)?
+        if sent >= 0 { return ?sent }
+        # "localhost" lists `::1` before `127.0.0.1`, and an IPv4 socket cannot send to `::1`.
+        v6 := _fd.local_addr(self._fd)?.starts_with("[")
+        for to in _fd.resolve(addr)? {
+            if to.starts_with("[") == v6 { return _fd.send_to(self._fd, data, to) }
+        }
+        return !"no address of the socket's family for '{addr}'"
+    }
+
     # receive one datagram (up to `n` bytes) as `(data, peer)` (`!e` on a socket error or timeout)
-    native fn recv_from(self, n: int, timeout_ms: int? = None) -> (bytes, str)!
-    # the raw local address bytes (`host:port`)
-    native fn _local_addr_bytes(self) -> bytes!
+    fn recv_from(self, n: int, timeout_ms: int? = None) -> (bytes, str)! {
+        wait_ms := -1
+        match timeout_ms {
+            ?ms { wait_ms = cmp.max(ms, 0) }
+            None {}
+        }
+        return _fd.recv_from(self._fd, n, wait_ms)
+    }
+
     # the local address as a `path.Path`
     fn local_addr(self) -> path.Path! {
-        return ?path.Path(self._local_addr_bytes()?)
+        return ?path.Path(_fd.local_addr(self._fd)?.encode())
     }
+
     # close the socket, swallowing any flush error (like `Socket.close`)
-    native fn close(self)
+    fn close(self) {
+        _fd.close(self._fd)
+    }
+
+    # `UdpSocket(open)` or `UdpSocket(closed)`
+    fn str(self) -> str {
+        return if _fd.is_open(self._fd): "UdpSocket(open)" else: "UdpSocket(closed)"
+    }
 }
 
 # open a TCP connection to `addr` (`!e` when the dial fails)
@@ -145,7 +164,9 @@ native fn connect(addr: str) -> Socket!
 # tried until one binds, as `TcpListener::bind` does.
 native fn listen(addr: str, reuseaddr: bool = false) -> Listener!
 # bind a UDP socket on `addr`, e.g. `"127.0.0.1:0"` (`!e` when the bind fails)
-native fn udp_bind(addr: str) -> UdpSocket!
+fn udp_bind(addr: str) -> UdpSocket! {
+    return ?UdpSocket(_fd.udp_bind(addr)?)
+}
 # connect a Unix-domain stream socket to `path` (the caller owns the path; close removes nothing)
 fn connect_unix(path: PathLike) -> Socket! {
     return _connect_unix(path.as_path())

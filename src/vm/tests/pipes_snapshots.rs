@@ -334,7 +334,6 @@ fn intrinsic_grants_all_have_vm_arms() {
             | RecvKind::RwShared
             | RecvKind::Atomic
             | RecvKind::Socket
-            | RecvKind::File
             | RecvKind::Handle => ("-", "int"),
         }
     };
@@ -551,9 +550,9 @@ fn intrinsic_grants_all_have_vm_arms() {
             "-",
         ),
         r(
-            RecvKind::File,
-            "import std.io\n",
-            "io.stdout()",
+            RecvKind::Handle,
+            "import std._fd\n",
+            "_fd.console(1)",
             "-",
             "-",
             "-",

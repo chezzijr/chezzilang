@@ -297,12 +297,22 @@ pub(super) struct Detached<'a> {
 impl Detached<'_> {
     /// Write to this `Vm`'s stdout sink ([`Vm::emit_out`]: a buffer or the stream writer).
     pub(super) fn emit_out(&mut self, s: &str) {
-        self.vm.emit_out(s);
+        self.emit_out_bytes(s.as_bytes());
+    }
+
+    /// [`Detached::emit_out`] of raw bytes.
+    pub(super) fn emit_out_bytes(&mut self, b: &[u8]) {
+        self.vm.emit_out_bytes(b);
     }
 
     /// Write to this `Vm`'s stderr sink ([`Vm::emit_err`]).
     pub(super) fn emit_err(&mut self, s: &str) {
-        self.vm.emit_err(s);
+        self.emit_err_bytes(s.as_bytes());
+    }
+
+    /// [`Detached::emit_err`] of raw bytes.
+    pub(super) fn emit_err_bytes(&mut self, b: &[u8]) {
+        self.vm.emit_err_bytes(b);
     }
 
     /// The run's host config: program args, env, stdin. Rust-owned, no heap object.

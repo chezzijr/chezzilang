@@ -1,9 +1,9 @@
 # `Channel.trip()` — the manual level-trigger latch behind `std.cancel`'s `done()`.
-# Once tripped, a channel is permanently ready (recv yields `true`, try_recv yields ?true),
+# Once tripped, a channel is permanently ready (recv and try_recv yield `()`),
 # fanning out to any number of receivers — unlike a normal move-on-send value. Deterministic on
 # every engine (no timing), so this is a golden example.
 fn main() {
-    c := Channel[bool]()
+    c := Channel[()]()
     match c.try_recv() {
         ?v: print("before: ready {v}")
         None:    print("before: not ready")

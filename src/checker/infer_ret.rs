@@ -903,9 +903,8 @@ impl Checker {
             | Ty::Param(_)
             | Ty::AtomicInt
             | Ty::Socket
-            | Ty::Udp
             | Ty::Listener
-            | Ty::File
+            | Ty::Fd
             | Ty::Child
             | Ty::Ptr
             | Ty::Module(_) => t.clone(),

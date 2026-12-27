@@ -364,7 +364,7 @@ ones atomic in one lock). See
 
 ## 6c. `timer(ms)` — the one-shot timeout channel
 
-`timer(ms)` returns a `Channel[bool]` that becomes ready (`recv()` → `?true`) once `ms` milliseconds have
+`timer(ms)` returns a `Channel[()]` that becomes ready (`recv()` → `?()`) once `ms` milliseconds have
 elapsed. It is the **composable timeout primitive**: instead of a bespoke timeout argument on `recv`, a
 timeout is another channel you can receive from — and race against real channels in a `wait`
 ([§6d](#6d-wait--racing-multiple-channel-receives)).
@@ -375,13 +375,13 @@ timeout is another channel you can receive from — and race against real channe
 ```chezzi
 import timer from std.time
 t := timer(500)
-print(t.recv())            # true — blocks ~500ms; recv gives `?true`, which prints as `true`
+print(t.recv())            # () — blocks ~500ms; recv gives `?()`, which prints as `()`
 ```
 
-It is **level-triggered**: any `recv` at or after the deadline yields `?true` (the typical use recvs it
+It is **level-triggered**: any `recv` at or after the deadline yields `?()` (the typical use recvs it
 once). Delivery is handled at `recv` time, in the receiver's own engine, so a `timer` created at the top
 level can be `recv`'d inside a spawned task. A fiber receiver parks and a background job (on the
-netpoller timer thread) `send`s `true` at the deadline, accounted so it can't trip a false deadlock. A timer keeps the run
+netpoller timer thread) `send`s `()` at the deadline, accounted so it can't trip a false deadlock. A timer keeps the run
 awake only while a task waits on it, as in Go 1.23: after a `wait` whose other arm won, the pending
 timer does not hide a later deadlock (`deadlock: every task is blocked` at once). Every waiter is a
 fiber (`main`, a task, a pool job), so a live timer arm is one more bucket of its park, and a

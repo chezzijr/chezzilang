@@ -206,9 +206,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => Err(self.err(
                 format!("cannot read field '{name}' of {}", self.type_name(obj)),
@@ -219,7 +218,7 @@ impl Vm {
 
     /// `obj[range]` read as a SLICE (TICKET-253): a copy of the elements of a list, `str`, `bytes` or
     /// `bytearray` that the `Range` value selects, or the result of a struct's `slice` hook. The
-    /// shared `slice::range_indices` resolver owns all the clamp/step/reverse math. The checker chose
+    /// shared `slice::resolve_range` resolver owns all the clamp/step/reverse math. The checker chose
     /// this reading for the subscript; the VM does not choose again. `flat` as for [`Vm::arith`].
     pub(super) fn slice_range(&mut self, flat: bool, span: Span) -> Result<(), RuntimeError> {
         let key = self.pop();
@@ -246,37 +245,37 @@ impl Vm {
             // thread can shrink a shared list between two.
             Obj::List(items) => {
                 let v = items.view();
-                let idxs = crate::slice::range_indices(&parts, v.len())
+                let picked = crate::slice::resolve_range(&parts, v.len())
                     .map_err(|m| self.err(m.to_string(), span))?;
-                Sliced::List(idxs.iter().map(|&i| v.get(i)).collect())
+                Sliced::List(picked.collect(|i| v.get(i)))
             }
             // ASCII arm: a byte index IS a codepoint index. The `None` arm stays O(n) per slice for
             // non-ASCII text (DEC-072).
             Obj::Str(string) => match string.ascii_bytes() {
                 Some(b) => {
-                    let idxs = crate::slice::range_indices(&parts, b.len())
+                    let picked = crate::slice::resolve_range(&parts, b.len())
                         .map_err(|m| self.err(m.to_string(), span))?;
-                    Sliced::Str(idxs.iter().map(|&i| b[i] as char).collect())
+                    Sliced::Str(String::from_utf8(picked.bytes(b)).expect("ASCII bytes"))
                 }
                 None => {
                     let chars: Vec<char> = string.chars().collect();
-                    let idxs = crate::slice::range_indices(&parts, chars.len())
+                    let picked = crate::slice::resolve_range(&parts, chars.len())
                         .map_err(|m| self.err(m.to_string(), span))?;
-                    Sliced::Str(idxs.iter().map(|&i| chars[i]).collect())
+                    Sliced::Str(picked.collect(|i| chars[i]).into_iter().collect())
                 }
             },
             // `bytes[r]` slices over BYTE offsets and yields a new `bytes`.
             Obj::Bytes(b) => {
-                let idxs = crate::slice::range_indices(&parts, b.len())
+                let picked = crate::slice::resolve_range(&parts, b.len())
                     .map_err(|m| self.err(m.to_string(), span))?;
-                Sliced::Bytes(idxs.iter().map(|&i| b[i]).collect())
+                Sliced::Bytes(picked.bytes(b))
             }
             // `bytearray[r]` slices over BYTE offsets and yields a NEW `bytearray` (mutable copy).
             Obj::ByteArray(b) => {
                 let v = b.view();
-                let idxs = crate::slice::range_indices(&parts, v.len())
+                let picked = crate::slice::resolve_range(&parts, v.len())
                     .map_err(|m| self.err(m.to_string(), span))?;
-                Sliced::ByteArray(idxs.iter().map(|&i| v.get(i)).collect())
+                Sliced::ByteArray(picked.collect(|i| v.get(i)))
             }
             Obj::Struct { .. } | Obj::Enum { .. } => Sliced::Struct,
             Obj::BigInt(_)
@@ -299,9 +298,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => {
                 return Err(self.err(format!("cannot slice {}", self.type_name(obj)), span));
@@ -404,9 +402,8 @@ impl Vm {
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
                 | Obj::Socket(_)
-                | Obj::Udp(_)
                 | Obj::Listener(_)
-                | Obj::File(_)
+                | Obj::Fd(_)
                 | Obj::Child(_)
                 | Obj::Generator(_) => {}
             }
@@ -479,9 +476,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => {
                 Err(self.err(format!("cannot index {}", self.type_name(obj)), span))
@@ -593,9 +589,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => None,
         };
@@ -645,9 +640,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => {
                 return Err(self.err(
@@ -829,9 +823,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Child(_)
             | Obj::Generator(_) => {
                 Err(self.err(format!("cannot index {}", self.type_name(obj)), span))

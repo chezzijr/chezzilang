@@ -1109,8 +1109,8 @@ impl Compiler {
                 self.program.enum_home.insert(key, module_idx);
             }
         }
-        // Compile native-struct BODIED methods (`fn lines(self) -> …: <body>` on a `native struct`),
-        // keyed by the reserved handle's BARE name (`"File"`) — reserved handle names are unique and
+        // Compile native-struct BODIED methods (`fn stdout(self) -> …: <body>` on a `native struct`),
+        // keyed by the reserved handle's BARE name (`"Child"`) — reserved handle names are unique and
         // import-gated, so there is no user-type collision, and it matches the checker's bare re-seed of
         // the method table. Like the enum-method pass: type-erased (no `StructDef`/`tid`), routed via
         // `Program::native_methods` at the handle's `do_method_call` arm. The bodyless `native fn` sigs

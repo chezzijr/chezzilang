@@ -1,5 +1,5 @@
 // vm::child — S2 `std.process.Child`: the engine-intercepted `_spawn` and the handle dispatch.
-// `super::*` == the `vm` module. Mirrors vm::fileio's File: the handle is an `Arc`'d core outside
+// `super::*` == the `vm` module. Like an `Fd` (`native/fd.rs`), the handle is an `Arc`'d core outside
 // the heap, and every pipe syscall waits through the `HostFd` row (a pipe can wait without end),
 // so a slow child never pins a core worker. `spawn` itself rides the `Offload` row (a fork/exec is
 // a blocking syscall), like `net.connect`'s name lookup.
@@ -7,13 +7,10 @@
 use super::core::ChildCore;
 use super::*;
 use crate::base::builtin_method::ChildMethod;
+use crate::native::fd::{MAX_ONE_READ, next_poll_key, read_some};
 use std::io::{Read, Write};
 use std::process::Stdio;
 use std::sync::Mutex;
-
-/// The most bytes one read of a child's stream, or of a file that can wait, allocates and returns. `n` licenses "up to
-/// n", so a bigger request is answered with this many rather than a hostile allocation.
-pub(super) const MAX_ONE_READ: usize = 64 * 1024 * 1024;
 
 /// One read of up to `take` bytes from `pipe` under ITS OWN lock (empty at EOF). Generic over the two
 /// `ChildStd*` types so stdout and stderr share the loop; holding the pipe's lock, never a sibling
@@ -24,21 +21,6 @@ fn read_once<T: Read>(pipe: &Mutex<Option<T>>, take: usize) -> std::io::Result<V
         return Ok(Vec::new());
     };
     read_some(p, take)
-}
-
-/// One `read` of up to `take` bytes from `r`: what is there, empty at the end.
-pub(super) fn read_some(r: &mut impl Read, take: usize) -> std::io::Result<Vec<u8>> {
-    let mut buf = vec![0u8; take];
-    loop {
-        match r.read(&mut buf) {
-            Ok(got) => {
-                buf.truncate(got);
-                return Ok(buf);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
 }
 
 impl Vm {
@@ -107,7 +89,7 @@ impl Vm {
             stdout: Mutex::new(child.stdout.take()),
             stderr: Mutex::new(child.stderr.take()),
             child: Mutex::new(child),
-            key: core::next_poll_key(),
+            key: next_poll_key(),
             pid,
         });
         let handle = Value::obj(self.heap.alloc(Obj::Child(core)));
@@ -115,7 +97,7 @@ impl Vm {
     }
 
     /// Clone out the shared [`ChildCore`] behind a `Child` handle (refcount bump), mirroring
-    /// [`Vm::file_core`]. Held only for the calling method, so locking the core does not borrow
+    /// [`Vm::socket_core`]. Held only for the calling method, so locking the core does not borrow
     /// the heap.
     pub(super) fn child_core(&self, h: GcRef) -> Arc<ChildCore> {
         match self.heap.get(h) {
@@ -146,9 +128,8 @@ impl Vm {
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
             | Obj::Socket(_)
-            | Obj::Udp(_)
             | Obj::Listener(_)
-            | Obj::File(_)
+            | Obj::Fd(_)
             | Obj::Generator(_) => unreachable!("child_core on non-child"),
         }
     }

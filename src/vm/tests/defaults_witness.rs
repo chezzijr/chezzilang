@@ -1404,8 +1404,8 @@ fn net_from_import_runs() {
 }
 
 /// Gate `timer` behind `import std.time` — a whole-module `import std.time` then `timer(50).recv()`
-/// must RUN end-to-end byte-identically. The import gate is checker-only, so the opcode-dispatched `timer` runtime is unchanged;
-/// the timer fires after 50ms and `recv()` yields `true`.
+/// must RUN end-to-end byte-identically. The import gate is checker-only, so the `timer` runtime is unchanged;
+/// the timer fires after 50ms and `recv()` yields `()`.
 #[test]
 fn timer_whole_module_runs() {
     let dir = std::env::temp_dir().join(format!("chezzi_vm_timer_whole_{}", std::process::id()));
@@ -1419,12 +1419,11 @@ fn timer_whole_module_runs() {
     let (vo, _ve, vr, _vc) = run_file(&entry);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(vr.is_ok(), "VM faulted: {vr:?}");
-    assert_eq!(vo, "true\n", "VM output");
+    assert_eq!(vo, "()\n", "VM output");
 }
 
-/// CRITICAL — a SELECTIVE `import timer from std.time` must RUN. `timer` is opcode-
-/// backed with NO runtime module-member value, so the from-import type-checks green but would fault `module 'std.time' has no member 'timer'` WITHOUT the timer-specific `bind_import`
-/// skip. The call resolves via the compiler name→opcode dispatch, not a bound member.
+/// CRITICAL — a SELECTIVE `import timer from std.time` must RUN: `timer` is a member of
+/// the module's own object, a Chezzi fn beside the natives.
 #[test]
 fn timer_from_import_runs() {
     let dir = std::env::temp_dir().join(format!("chezzi_vm_timer_from_{}", std::process::id()));
@@ -1438,7 +1437,7 @@ fn timer_from_import_runs() {
     let (vo, _ve, vr, _vc) = run_file(&entry);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(vr.is_ok(), "VM faulted (bind_import skip missing?): {vr:?}");
-    assert_eq!(vo, "true\n", "VM output");
+    assert_eq!(vo, "()\n", "VM output");
 }
 
 /// Regression (blocker): a module-QUALIFIED struct type (`cdefs.DivT`) written at the extern
