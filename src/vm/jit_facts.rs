@@ -40,6 +40,9 @@ pub(super) struct State {
     slots: Vec<Option<Num>>,
     /// The operands of this run, `None` for an unknown one. Below them everything is unknown.
     stack: Vec<Option<Operand>>,
+    /// The locals that the last op used the kind of, and those that it wrote.
+    used: Vec<usize>,
+    written: Vec<usize>,
 }
 
 impl State {
@@ -49,9 +52,15 @@ impl State {
         for &(slot, num) in facts.get(&ip).into_iter().flatten() {
             slots[slot] = Some(num);
         }
+        State::new(slots)
+    }
+
+    fn new(slots: Vec<Option<Num>>) -> State {
         State {
             slots,
             stack: Vec::new(),
+            used: Vec::new(),
+            written: Vec::new(),
         }
     }
 
@@ -89,7 +98,13 @@ impl State {
         }));
     }
 
-    fn local(&self, slot: usize) -> Option<Operand> {
+    fn write(&mut self, slot: usize, num: Option<Num>) {
+        self.slots[slot] = num;
+        self.written.push(slot);
+    }
+
+    fn local(&mut self, slot: usize) -> Option<Operand> {
+        self.used.push(slot);
         self.slots[slot].map(|num| Operand {
             num,
             sure: true,
@@ -123,29 +138,43 @@ impl State {
     }
 }
 
-/// The effect of `op` on `state`. The one place that says which op writes a slot and what it leaves there.
+/// The effect of `op` on `state`. The one place that says which op uses the kind of a slot, which one writes
+/// a slot and what it leaves there.
 pub(super) fn step(op: &Op, state: &mut State) {
+    state.used.clear();
+    state.written.clear();
     match op {
         Op::ConstInt(_) => state.constant(Num::Int),
         Op::ConstFloat(_) => state.constant(Num::Float),
-        Op::GetLocal(slot) => state.stack.push(state.local(*slot)),
+        Op::GetLocal(slot) => {
+            let value = state.local(*slot);
+            state.stack.push(value);
+        }
         Op::SetLocal(slot) => {
             let value = state.pop();
             // An assignment keeps the type of its local, so `t += x` is sure when `t` was known.
             let kept = |v: &Operand| v.of == Some(*slot) && state.slots[*slot] == Some(v.num);
-            state.slots[*slot] = value.filter(|v| v.sure || kept(v)).map(|v| v.num);
+            let num = value.filter(|v| v.sure || kept(v)).map(|v| v.num);
+            state.write(*slot, num);
         }
         // The sum has the type of the local.
-        Op::IncLocal { .. } => {}
+        Op::IncLocal { slot, .. } => {
+            state.local(*slot);
+            state.write(*slot, state.slots[*slot]);
+        }
         Op::BinLocalConst { slot, kind, .. } => {
             let r = Operand {
                 num: Num::Int,
                 sure: true,
                 of: None,
             };
-            state.binary(state.local(*slot), Some(r), *kind);
+            let l = state.local(*slot);
+            state.binary(l, Some(r), *kind);
         }
-        Op::BinLocalLocal { a, b, kind } => state.binary(state.local(*a), state.local(*b), *kind),
+        Op::BinLocalLocal { a, b, kind } => {
+            let (l, r) = (state.local(*a), state.local(*b));
+            state.binary(l, r, *kind);
+        }
         Op::Add => two(state, BinKind::Add),
         Op::Sub => two(state, BinKind::Sub),
         Op::Mul => two(state, BinKind::Mul),
@@ -205,7 +234,9 @@ pub(super) fn step(op: &Op, state: &mut State) {
             nbind, bind_start, ..
         } => {
             state.stack.clear();
-            state.slots[*bind_start..bind_start + nbind].fill(None);
+            for slot in *bind_start..bind_start + nbind {
+                state.write(slot, None);
+            }
         }
         Op::EnsureEnum(_) => {}
         // They put their operands on `vm.stack`, or the interpreter runs them.
@@ -294,7 +325,7 @@ fn successors(op: &Op, ip: usize, mut visit: impl FnMut(usize)) {
 }
 
 /// The facts at each of `starts`, or none for a proto with no loop. `reachable` holds every op that `starts`
-/// leads to. Over [`MAX_FACTS`], only the locals that loops read most keep theirs.
+/// leads to. Over [`MAX_FACTS`], the locals keep theirs in the order of their reads in loops, while they fit.
 pub(super) fn facts(proto: &Proto, reachable: &HashSet<usize>, starts: &[usize]) -> Facts {
     let mut ips: Vec<usize> = reachable.iter().copied().collect();
     ips.sort_unstable();
@@ -318,7 +349,7 @@ pub(super) fn facts(proto: &Proto, reachable: &HashSet<usize>, starts: &[usize])
     let mut left = MAX_FACTS;
     for slot in slots {
         if counts[slot] > left {
-            break;
+            continue;
         }
         left -= counts[slot];
         tracked[slot] = true;
@@ -341,10 +372,7 @@ fn facts_of(
     at.insert(0, vec![None; proto.n_slots]);
     let mut work = vec![0];
     while let Some(start) = work.pop() {
-        let mut state = State {
-            slots: at[&start].clone(),
-            stack: Vec::new(),
-        };
+        let mut state = State::new(at[&start].clone());
         let mut ip = start;
         loop {
             let op = &proto.code[ip];
@@ -388,25 +416,13 @@ fn facts_of(
     }
     at.into_iter()
         .map(|(start, slots)| {
-            let stack = Vec::new();
-            let state = State { slots, stack };
+            let state = State::new(slots);
             let read = state
                 .known()
                 .filter(|(slot, _)| live[&start].contains(slot));
             (start, read.collect())
         })
         .collect()
-}
-
-/// The slots that `op` reads.
-fn reads(op: &Op, mut visit: impl FnMut(usize)) {
-    if let Op::GetLocal(slot) | Op::IncLocal { slot, .. } | Op::BinLocalConst { slot, .. } = op {
-        visit(*slot);
-    }
-    if let Op::BinLocalLocal { a, b, .. } = op {
-        visit(*a);
-        visit(*b);
-    }
 }
 
 /// How often loops read each slot: an op counts 8 times more for each loop around it.
@@ -420,17 +436,21 @@ fn loop_reads(proto: &Proto, ips: &[usize]) -> Vec<u64> {
         }
     }
     let mut count = vec![0u64; proto.n_slots];
+    let mut state = State::new(vec![None; proto.n_slots]);
     for &ip in ips {
-        let weight = 1 << (3 * depth[ip].min(10));
-        reads(&proto.code[ip], |slot| count[slot] += weight);
+        step(&proto.code[ip], &mut state);
+        for &slot in &state.used {
+            count[slot] += 1 << (3 * depth[ip].min(10));
+        }
     }
     count
 }
 
-/// The slots that each op, or one after it, reads before a write.
+/// The slots whose kind each op, or one after it, uses before a write.
 fn live(proto: &Proto, ips: &[usize]) -> HashMap<usize, HashSet<usize>> {
     let mut live: HashMap<usize, HashSet<usize>> =
         ips.iter().map(|&ip| (ip, HashSet::new())).collect();
+    let mut state = State::new(vec![None; proto.n_slots]);
     let mut changed = true;
     while changed {
         changed = false;
@@ -442,12 +462,11 @@ fn live(proto: &Proto, ips: &[usize]) -> HashMap<usize, HashSet<usize>> {
                     slots.extend(after);
                 }
             });
-            if let Op::SetLocal(slot) = op {
+            step(op, &mut state);
+            for slot in &state.written {
                 slots.remove(slot);
             }
-            reads(op, |slot| {
-                slots.insert(slot);
-            });
+            slots.extend(&state.used);
             if slots.len() != live[&ip].len() {
                 live.insert(ip, slots);
                 changed = true;

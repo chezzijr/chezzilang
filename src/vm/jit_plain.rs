@@ -34,7 +34,9 @@ fn var_of(
 }
 
 /// Load the slot `(slot_base, slot)` on the way in from the interpreter and set its variable; `unbox` gives
-/// the number of a boxed `num`. Go to `other` when the slot holds no such number.
+/// the number of a boxed `num`. Go to `other` when the slot holds no such number. The tag tests are written out
+/// here: with `int_of` and `float_of`, `struct` got other registers and took 30% more cycles (`lzcnt` in
+/// `docs/design/jit-optimizations.md`).
 pub(super) fn test_entry_slot(
     bcx: &mut FunctionBuilder<'_>,
     vars: &mut HashMap<(usize, Num), Variable>,
@@ -99,34 +101,29 @@ impl Lower<'_, '_> {
         self.trap_on_stale_slot();
     }
 
-    /// Refuse a proto whose facts say more than what is known where `op` at `ip` goes: a use of the
-    /// variable there would read nothing.
-    pub(super) fn check_facts_after(&self, op: &Op, ip: usize) -> Result<(), ()> {
+    /// The facts where `op` at `ip` goes must be known here: a use of a variable there would else read
+    /// nothing.
+    pub(super) fn check_facts_after(&self, op: &Op, ip: usize) {
         let holds = |t: usize| {
             let mut facts = self.facts.get(&t).into_iter().flatten();
             facts.all(|&(slot, num)| self.state.slot(slot) == Some(num))
         };
         let mut ok = matches!(op, Op::Jump(_) | Op::Return) || holds(ip + 1);
         op.jump_targets(|t| ok &= holds(t));
-        debug_assert!(ok, "the facts after {op:?} at {ip} are not known");
-        ok.then_some(()).ok_or(())
+        assert!(ok, "the facts after {op:?} at {ip} are not known");
     }
 
     /// The op being lowered writes `slot`: set its variable when the slot has a known number after the op.
-    pub(super) fn learn(&mut self, slot: usize, plain: Option<Plain>) -> Result<(), ()> {
+    pub(super) fn learn(&mut self, slot: usize, plain: Option<Plain>) {
         let Some(num) = self.state.slot(slot) else {
-            return Ok(());
+            return;
         };
         let value = match (num, plain) {
             (Num::Int, Some(Plain::Int(value))) | (Num::Float, Some(Plain::Float(value))) => value,
-            (Num::Int | Num::Float, _) => {
-                debug_assert!(false, "slot {slot} is no {num:?}");
-                return Err(());
-            }
+            (Num::Int | Num::Float, _) => panic!("slot {slot} is no {num:?}"),
         };
         let var = var_of(self.bcx, &mut self.vars, slot, num);
         self.bcx.def_var(var, value);
-        Ok(())
     }
 
     /// The word of a slot, with its number when that is known. An op reads its slots before it writes one, and
