@@ -16,8 +16,8 @@ use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Monotonic sequence for `atomic_write`'s per-write temp filename (with the pid) — keeps concurrent
-/// atomic writes to the same directory from colliding on the temp name.
+/// Monotonic sequence for the names of [`create_unique`] (with the pid) — keeps concurrent calls on the
+/// same directory from colliding.
 static ATOMIC_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Serializes the golden tests that drive `examples/fs_mutations.chz`, which all write the single
@@ -279,9 +279,11 @@ fn chmod(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 /// returned; a concurrent reader sees either the old contents or the new — never a half-written file.
 /// (This is concurrent-observer atomicity via `rename`, NOT crash/power-loss durability: there is no
 /// `fsync`, so an OS crash mid-op can still lose the write. Matching `write_file`, that is out of scope.)
-/// When the target already exists its permission bits are carried onto the temp before the rename —
-/// otherwise the fresh umask-default temp inode would silently widen a restrictive (e.g. `0o600`) file.
+/// When the target already exists the temp is private while it is written, then takes the target's
+/// permission bits before the rename — a umask-default temp would show a restrictive (e.g. `0o600`)
+/// file's new text to others. With no target the temp keeps the umask default (a genuinely new file).
 fn atomic_write(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    use std::io::Write;
     expect_args(h, "atomic_write", 2)?;
     let path = arg_path(h, 0)?;
     let contents = h.arg_str(1)?;
@@ -290,16 +292,22 @@ fn atomic_write(h: &mut dyn Host) -> Result<NativeRet, HostError> {
         .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf)
         .unwrap_or_else(|| std::path::PathBuf::from("."));
-    let seq = ATOMIC_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".chezzi_tmp{}_{seq}", std::process::id()));
-    match std::fs::write(&tmp, contents.as_bytes()).and_then(|()| {
-        // Preserve the target's mode across the inode swap. If the target does not exist yet, the
-        // temp keeps the umask default (a genuinely new file).
+    // Only a target known to be absent is a new file: an unreadable mode stays private.
+    let is_new = std::fs::metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let made = create_unique(&parent, ".chezzi_tmp", "", |p| create_new_file(p, !is_new));
+    let (tmp, mut file) = match made {
+        Ok(made) => made,
+        Err((_, e)) => return Ok(NativeRet::Err(format!("{}: {e}", shown(&path)))),
+    };
+    let written = file.write_all(contents.as_bytes()).and_then(|()| {
+        // Read here, not before the write: a `chmod` made during a long write must not be undone.
         if let Ok(meta) = std::fs::metadata(&path) {
-            std::fs::set_permissions(&tmp, meta.permissions())?;
+            file.set_permissions(meta.permissions())?;
         }
+        drop(file);
         std::fs::rename(&tmp, &path)
-    }) {
+    });
+    match written {
         Ok(()) => Ok(NativeRet::Ok(Box::new(NativeRet::Nil))),
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
@@ -781,9 +789,51 @@ fn bare_name_piece(s: &str) -> bool {
     !s.chars().any(|c| c == '/' || c == '\\' || c == '\0') && s != "." && s != ".."
 }
 
-/// A unique path in the system temp dir. `create_new`/`create_dir` makes the reservation atomic, so
-/// two tasks racing the same counter still get different names; a collision retries with the next
-/// sequence number instead of failing. On unix the entry is created `0600`/`0700` (what every
+/// Run `make` on fresh names in `dir` until one does not exist yet. `make` must fail with
+/// `AlreadyExists` on a taken name (`create_new`/`create_dir`), so the reservation is atomic: two
+/// tasks racing the same counter still get different names, and a planted or stale entry is never
+/// reused. The error carries the path it is about.
+fn create_unique<T>(
+    dir: &Path,
+    prefix: &str,
+    suffix: &str,
+    make: impl Fn(&Path) -> std::io::Result<T>,
+) -> Result<(std::path::PathBuf, T), (std::path::PathBuf, std::io::Error)> {
+    for _ in 0..128 {
+        let seq = ATOMIC_SEQ.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let name = format!("{prefix}{}_{seq}_{nanos}{suffix}", std::process::id());
+        let path = dir.join(name);
+        match make(&path) {
+            Ok(made) => return Ok((path, made)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err((path, e)),
+        }
+    }
+    Err((
+        dir.to_path_buf(),
+        std::io::Error::other("could not create a unique name"),
+    ))
+}
+
+/// Create a file that must not exist yet. `private` makes it `0600` on unix from the start.
+fn create_new_file(path: &Path, private: bool) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    options.open(path)
+}
+
+/// A unique path in the system temp dir. On unix the entry is created `0600`/`0700` (what every
 /// `mkstemp`/`CreateTemp`/`MkdirTemp` does): the returned path is for the caller's private data.
 fn unique_temp(prefix: &str, suffix: &str, is_dir: bool) -> Result<std::path::PathBuf, String> {
     if !bare_name_piece(prefix) || !bare_name_piece(suffix) {
@@ -793,45 +843,22 @@ fn unique_temp(prefix: &str, suffix: &str, is_dir: bool) -> Result<std::path::Pa
                 .into(),
         );
     }
-    let root = std::env::temp_dir();
-    for _ in 0..128 {
-        let seq = ATOMIC_SEQ.fetch_add(1, Ordering::Relaxed);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.subsec_nanos())
-            .unwrap_or(0);
-        let name = format!("{prefix}{}_{seq}_{nanos}{suffix}", std::process::id());
-        let path = root.join(name);
-        #[cfg(unix)]
-        let made = if is_dir {
-            use std::os::unix::fs::DirBuilderExt as _;
-            std::fs::DirBuilder::new().mode(0o700).create(&path)
-        } else {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)
-                .map(|_| ())
-        };
-        #[cfg(not(unix))]
-        let made = if is_dir {
-            std::fs::create_dir(&path)
-        } else {
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .map(|_| ())
-        };
-        match made {
-            Ok(()) => return Ok(path),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{}: {e}", shown(&path))),
+    let made = create_unique(&std::env::temp_dir(), prefix, suffix, |path| {
+        if !is_dir {
+            return create_new_file(path, true).map(drop);
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            std::fs::DirBuilder::new().mode(0o700).create(path)
+        }
+        #[cfg(not(unix))]
+        std::fs::create_dir(path)
+    });
+    match made {
+        Ok((path, ())) => Ok(path),
+        Err((path, e)) => Err(format!("{}: {e}", shown(&path))),
     }
-    Err(format!("{}: could not create a unique name", shown(&root)))
 }
 
 /// Create a uniquely named empty file in the system temp dir and return its raw path bytes.
@@ -1586,6 +1613,108 @@ mod tests {
             std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
             0o600,
             "atomic_write widened a 0o600 target"
+        );
+    }
+
+    /// The temp file next to a private target is private while it is being written, not only after:
+    /// it already holds the new text. A watcher reads its mode during large writes.
+    #[cfg(unix)]
+    #[test]
+    fn fs_atomic_write_temp_is_private_while_written() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::AtomicBool;
+        let tmp = TmpDir::new();
+        let f = at(&tmp, "secret");
+        std::fs::write(&f, "old").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let text = "x".repeat(32 << 20);
+        let done = AtomicBool::new(false);
+        let modes = std::thread::scope(|s| {
+            let watcher = s.spawn(|| {
+                let mut modes = std::collections::BTreeSet::new();
+                while !done.load(Ordering::Relaxed) {
+                    for e in std::fs::read_dir(&tmp.0).unwrap().flatten() {
+                        if e.file_name() != "secret"
+                            && let Ok(m) = std::fs::symlink_metadata(e.path())
+                        {
+                            modes.insert(m.permissions().mode() & 0o777);
+                        }
+                    }
+                }
+                modes
+            });
+            for _ in 0..5 {
+                assert!(is_ok(atomic_write(&mut host(&[&f, &text])).unwrap()));
+            }
+            done.store(true, Ordering::Relaxed);
+            watcher.join().unwrap()
+        });
+        assert_eq!(
+            modes.into_iter().collect::<Vec<_>>(),
+            vec![0o600],
+            "modes seen on the temp file"
+        );
+    }
+
+    /// A new file still gets the default mode, the same as `write_file` gives.
+    #[cfg(unix)]
+    #[test]
+    fn fs_atomic_write_new_file_has_the_default_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TmpDir::new();
+        let (plain, atomic) = (at(&tmp, "plain"), at(&tmp, "atomic"));
+        std::fs::write(&plain, "x").unwrap();
+        assert!(is_ok(atomic_write(&mut host(&[&atomic, "x"])).unwrap()));
+        let mode = |p: &str| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&atomic), mode(&plain));
+    }
+
+    /// A `chmod` of the target during a long write is kept: the mode is read at the rename.
+    #[cfg(unix)]
+    #[test]
+    fn fs_atomic_write_keeps_a_chmod_made_during_the_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TmpDir::new();
+        let f = at(&tmp, "out");
+        std::fs::write(&f, "old").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let text = "x".repeat(32 << 20);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while std::fs::read_dir(&tmp.0).unwrap().count() < 2 {}
+                std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+            });
+            assert!(is_ok(atomic_write(&mut host(&[&f, &text])).unwrap()));
+            // Ends the watcher's loop if it never saw the temp file.
+            std::fs::write(at(&tmp, "end"), "").unwrap();
+        });
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    /// A target whose mode cannot be read is not "a new file": the text stays private.
+    #[cfg(unix)]
+    #[test]
+    fn fs_atomic_write_stays_private_when_the_mode_is_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TmpDir::new();
+        let (dir, f) = (at(&tmp, "locked"), at(&tmp, "link"));
+        std::fs::create_dir(&dir).unwrap();
+        let target = at(&tmp, "locked/t");
+        std::fs::write(&target, "old").unwrap();
+        let set =
+            |p: &str, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        set(&target, 0o600);
+        std::os::unix::fs::symlink(&target, &f).unwrap();
+        set(&dir, 0o000);
+        let wrote = atomic_write(&mut host(&[&f, "new"])).unwrap();
+        set(&dir, 0o700);
+        assert!(is_ok(wrote));
+        assert_eq!(
+            std::fs::symlink_metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600
         );
     }
 }
