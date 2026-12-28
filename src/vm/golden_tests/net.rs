@@ -768,15 +768,19 @@ main()
 /// that dribbles ONE byte of a multibyte codepoint per (timeout - ε) kept re-arming the budget and the
 /// `read` never timed out. The deadline is now latched on the fiber (`Vm::poll_limit`), so it fires.
 /// Peer: a raw `TcpListener` sending the 4 bytes of `😀` 300 ms apart; `read(64, 400)` must `Err`.
+/// A first read and a `go` byte come before them: a debug build compiles `Socket.read` at its first
+/// call, which can take longer than the 4 bytes.
 #[test]
 fn net_read_timeout_bounds_whole_call_across_codepoint_parks() {
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::net::TcpListener;
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
+        stream.write_all(b"x").unwrap();
+        stream.read_exact(&mut [0]).unwrap();
         for b in "😀".as_bytes() {
             // The client hangs up on the timeout (that IS the fix), so a later byte can hit EPIPE.
             if stream
@@ -796,7 +800,9 @@ import std.net
 
 fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
+    _ := sock.read(64)?
     sock.set_timeout(?400)
+    sock.write(\"g\")?
     match sock.read(64) {{
         ?s: print(\"GOT:\" + s)
         !e: print(\"ERR:\" + e.error())
