@@ -37,6 +37,15 @@ impl CarrierTemp {
         format!("{}{}", self.prefix(), id.0)
     }
 
+    /// The operand binder of the carrier whose payload binder is `name`; `None` for any other name.
+    pub fn operand_of(name: &str) -> Option<String> {
+        if Self::of(name) != Some(CarrierTemp::Payload) {
+            return None;
+        }
+        let id = name.strip_prefix(CarrierTemp::Payload.prefix().as_str())?;
+        Some(format!("{}{id}", CarrierTemp::Operand.prefix()))
+    }
+
     /// The kind of carrier binder `name` is, or `None` for any other name. Only the exact shape
     /// [`CarrierTemp::name`] builds (prefix + digits) is one: a user's `$options` is not.
     pub fn of(name: &str) -> Option<CarrierTemp> {

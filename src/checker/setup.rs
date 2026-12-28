@@ -983,54 +983,56 @@ pub(super) enum BindSite {
     Other,
 }
 
+/// `t` with every hole shown as `int`, for the type an error spells out as an example.
+fn filled(t: &Ty) -> Ty {
+    let v = |ts: &[Ty]| ts.iter().map(filled).collect::<Vec<_>>();
+    let b = |x: &Ty| Box::new(filled(x));
+    match t {
+        Ty::Unknown | Ty::Var(_) => Ty::Int,
+        Ty::List(x) => Ty::List(b(x)),
+        Ty::Option(x) => Ty::Option(b(x)),
+        Ty::Set(x) => Ty::Set(b(x)),
+        Ty::Channel(x) => Ty::Channel(b(x)),
+        Ty::Shared(x) => Ty::Shared(b(x)),
+        Ty::RwShared(x) => Ty::RwShared(b(x)),
+        Ty::Atomic(x) => Ty::Atomic(b(x)),
+        Ty::Map(k, x) => Ty::Map(b(k), b(x)),
+        Ty::Result(k, x) => Ty::Result(b(k), b(x)),
+        Ty::Struct(n, a) => Ty::Struct(n.clone(), v(a)),
+        Ty::Enum(n, a) => Ty::Enum(n.clone(), v(a)),
+        Ty::Protocol(n, a) => Ty::Protocol(n.clone(), v(a)),
+        Ty::Tuple(ts) => Ty::Tuple(v(ts)),
+        Ty::Func {
+            params,
+            ret,
+            labels,
+            variadic,
+        } => Ty::Func {
+            params: v(params),
+            ret: b(ret),
+            labels: labels.clone(),
+            variadic: *variadic,
+        },
+        other @ Ty::Int
+        | other @ Ty::Float
+        | other @ Ty::Bool
+        | other @ Ty::Str
+        | other @ Ty::Bytes
+        | other @ Ty::ByteArray
+        | other @ Ty::Nil
+        | other @ Ty::Never
+        | other @ Ty::Param(_)
+        | other @ Ty::AtomicInt
+        | other @ Ty::Fd
+        | other @ Ty::Ptr
+        | other @ Ty::Width(_)
+        | other @ Ty::Module(_) => other.clone(),
+    }
+}
+
 /// The one text for a binding whose type still has a hole when its statement ends. `F` is the
 /// type with every hole shown as `int`, so both fixes are spelled out.
 pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String {
-    fn filled(t: &Ty) -> Ty {
-        let v = |ts: &[Ty]| ts.iter().map(filled).collect::<Vec<_>>();
-        let b = |x: &Ty| Box::new(filled(x));
-        match t {
-            Ty::Unknown | Ty::Var(_) => Ty::Int,
-            Ty::List(x) => Ty::List(b(x)),
-            Ty::Option(x) => Ty::Option(b(x)),
-            Ty::Set(x) => Ty::Set(b(x)),
-            Ty::Channel(x) => Ty::Channel(b(x)),
-            Ty::Shared(x) => Ty::Shared(b(x)),
-            Ty::RwShared(x) => Ty::RwShared(b(x)),
-            Ty::Atomic(x) => Ty::Atomic(b(x)),
-            Ty::Map(k, x) => Ty::Map(b(k), b(x)),
-            Ty::Result(k, x) => Ty::Result(b(k), b(x)),
-            Ty::Struct(n, a) => Ty::Struct(n.clone(), v(a)),
-            Ty::Enum(n, a) => Ty::Enum(n.clone(), v(a)),
-            Ty::Protocol(n, a) => Ty::Protocol(n.clone(), v(a)),
-            Ty::Tuple(ts) => Ty::Tuple(v(ts)),
-            Ty::Func {
-                params,
-                ret,
-                labels,
-                variadic,
-            } => Ty::Func {
-                params: v(params),
-                ret: b(ret),
-                labels: labels.clone(),
-                variadic: *variadic,
-            },
-            other @ Ty::Int
-            | other @ Ty::Float
-            | other @ Ty::Bool
-            | other @ Ty::Str
-            | other @ Ty::Bytes
-            | other @ Ty::ByteArray
-            | other @ Ty::Nil
-            | other @ Ty::Never
-            | other @ Ty::Param(_)
-            | other @ Ty::AtomicInt
-            | other @ Ty::Fd
-            | other @ Ty::Ptr
-            | other @ Ty::Width(_)
-            | other @ Ty::Module(_) => other.clone(),
-        }
-    }
     let f = filled(t);
     let head = match t {
         Ty::List(_)
@@ -1078,4 +1080,13 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
         (BindSite::Let, _) => format!("write `{name}: {f} = ...`"),
     };
     format!("{head}: {tail}")
+}
+
+/// The text for `a ?? b` or `a?.m()` where the type of `a`, `operand`, has a hole. The payload that has
+/// no type has no name in the program, so the fix is written for the whole `a`.
+pub(super) fn open_operand_message(operand: &Ty) -> String {
+    format!(
+        "cannot infer the type of the value before `??` or `?.`: bind it to a name with its type first, e.g. `x: {} = ...`",
+        filled(operand)
+    )
 }
