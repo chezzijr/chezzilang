@@ -284,7 +284,9 @@ fn chmod(p: PathLike, mode: int) -> ! {
 }
 
 # atomic_write = write a same-dir temp then rename over `path` (a concurrent reader sees old-or-new,
-# never a half-written file; preserves the target's mode). Not fsync'd — no crash-durability guarantee.
+# never a half-written file; preserves the target's mode, and the temp is private until then). A
+# symlink at `path` is itself replaced; the file it points to is unchanged. Not fsync'd — no
+# crash-durability guarantee.
 fn atomic_write(p: PathLike, contents: str) -> ! {
     return _atomic_write(p.as_path(), contents)
 }
