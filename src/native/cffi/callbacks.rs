@@ -263,6 +263,8 @@ unsafe extern "C" fn callback_trampoline(
     args: *mut *mut c_void,
     userdata: *mut c_void,
 ) {
+    // The C code that calls back finds its `errno` as it was, whatever the callback did.
+    let _errno = super::super::errno::Keep::new();
     // SAFETY: `userdata` is the `TrampolineCtx*` we passed to `ffi_prep_closure_loc`; the cache owns
     // that box for the process/cache lifetime (the signature half) and the activation guard keeps it
     // armed for the duration of the current `ffi_call` (the activation half). `ctx.host` is
@@ -415,6 +417,8 @@ unsafe extern "C" fn pinned_callback_trampoline(
     args: *mut *mut c_void,
     userdata: *mut c_void,
 ) {
+    // The C code that calls back finds its `errno` as it was, whatever the callback did.
+    let _errno = super::super::errno::Keep::new();
     // SAFETY: `userdata` is the boxed PinnedTrampolineCtx kept alive for the process lifetime by
     // the pinned trampoline registry (never freed, even on unpin).
     let ctx = unsafe { &*(userdata as *const PinnedTrampolineCtx) };

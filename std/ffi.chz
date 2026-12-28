@@ -8,6 +8,8 @@
 # `extern "libc"` and `extern "libm"` are portable logical library aliases; every
 # other extern library name is passed to dlopen as written.
 
+import std._fd
+
 # --- the exported types ---
 
 # Opaque C pointer handle.
@@ -104,10 +106,15 @@ native fn load_ptr_at(p: ptr, off: int) -> ptr
 native fn load_str(p: ptr) -> str
 # read a C string at byte offset `off` from `p` (a NULL `p` is an error)
 native fn load_str_at(p: ptr, off: int) -> str
+# copy the `n` bytes at `p`, whatever their values (a NULL `p` or a negative `n` is an error)
+native fn load_bytes(p: ptr, n: int) -> bytes
+# copy the `n` bytes at byte offset `off` from `p` (a NULL `p` or a negative `n` is an error)
+native fn load_bytes_at(p: ptr, off: int, n: int) -> bytes
 
 # --- stores: write C-owned memory behind a `ptr`. Each has a base form `(ptr, v)` and an
 #     `_at(ptr, off: int, v)` byte-offset form (the offset comes BEFORE the value). The value
-#     is of the matching kind; there is NO `str` store. `str` has no store counterpart.
+#     is of the matching kind; there is NO `str` store. `str` has no store counterpart: store
+#     `s.encode()` and a NUL byte.
 
 # write the C int `v` at `p` (a NULL `p` is an error)
 native fn store_int(p: ptr, v: int)
@@ -161,6 +168,10 @@ native fn store_bool_at(p: ptr, off: int, v: bool)
 native fn store_ptr(p: ptr, v: ptr)
 # write the C pointer `v` at byte offset `off` from `p` (a NULL `p` is an error)
 native fn store_ptr_at(p: ptr, off: int, v: ptr)
+# write all of `data` at `p`, with no NUL after it (a NULL `p` is an error)
+native fn store_bytes(p: ptr, data: bytes)
+# write all of `data` at byte offset `off` from `p`, with no NUL after it (a NULL `p` is an error)
+native fn store_bytes_at(p: ptr, off: int, data: bytes)
 
 # --- C-buffer alloc layer — libc malloc/calloc/free-backed raw buffers for C array/buffer APIs
 #     (qsort/bsearch/fread-into-buffer). `alloc`/`alloc_zeroed` take a byte count and return a raw
@@ -211,6 +222,30 @@ native fn cast_float32(v: float) -> float
 native fn pin[F](cb: F) -> F
 # release the pin from `ffi.pin` on `cb` (poisons its stored trampolines; a later C call aborts)
 native fn unpin[F](cb: F)
+
+# --- the error of a C call ---
+
+# The C `errno` that the last extern call of this task left: 0 when it set none, as `errno` is set to
+# 0 before each call. Many C functions set it only when they fail, so read their result first.
+native fn errno() -> int
+
+# --- wait for the fd of a C library, such as `PQsocket` of libpq. The library owns the fd: a wait
+#     never reads, closes or changes it. End every wait on an fd before the library closes it, as a
+#     wait does not see that close.
+
+# Wait until a read of the open C fd `fd` would not wait: it has data, is at its end or has an error,
+# which the C call then reports. The task is parked, so no thread is held, and a cancel ends the wait.
+# `timeout_ms` limits it (`None` waits without end, `?0` only looks): then the error is `timeout`.
+fn wait_readable(fd: int, timeout_ms: int? = None) -> ! { return _wait(fd, false, timeout_ms) }
+
+# `wait_readable` for a write: wait until the fd has room, or has an error.
+fn wait_writable(fd: int, timeout_ms: int? = None) -> ! { return _wait(fd, true, timeout_ms) }
+
+fn _wait(number: int, write: bool, timeout_ms: int?) -> ! {
+    fd := _fd.borrow(number)?
+    defer _fd.close(fd)
+    return _fd.ready(fd, write, _fd.wait_ms(timeout_ms))
+}
 
 # --- range constants, like C's <stdint.h>/<float.h>. The C-boundary check reads each width's range
 #     from Rust's primitive bounds (`cffi::CType::int_range`); these literals are the user-facing copy

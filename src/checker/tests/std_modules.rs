@@ -1007,9 +1007,9 @@ fn math_io_os_rand_fs_runtime_tables_unchanged() {
     // std.io: 9 original + read_all + read_char (R2 grab-bag stdin twins) + 3 isatty TTY-detection
     // variants (gaps §6) + the 3 stream seams (`_read_stdin`, `_buffered_line`, `_index_byte`) = 17.
     // The File openers are Chezzi code over the functions of std._fd (9 for files, 16 for
-    // sockets, 4 for a child process, `utf8_prefix`).
+    // sockets, 4 for a child process, 2 for an fd that C owns, `utf8_prefix`).
     assert_eq!(crate::native::native_members("std.io").len(), 18);
-    assert_eq!(crate::native::native_members("std._fd").len(), 30);
+    assert_eq!(crate::native::native_members("std._fd").len(), 32);
     // std.os: 4 original (args/env/getcwd/exit) + gaps §6's 8 system fns
     // (getpid/platform/hostname/home_dir/temp_dir/environ/setenv/chdir) + S3's 7
     // (cpu_count/which/getppid/unsetenv/uid/gid/username) = 19.
@@ -1543,7 +1543,7 @@ fn executor_submit_accepts_any_return_rejects_arity() {
     );
 }
 
-/// EXACT SIGS (phase 4c) — the 70 harvested std.ffi fn sigs must byte-match what the deleted
+/// EXACT SIGS (phase 4c) — the 75 harvested std.ffi fn sigs must byte-match what the deleted
 /// `native_module_sig("std.ffi")` arm used to hand-build (the load_*/store_* for-loops, expanded here).
 /// Also asserts the type-license tail (`ptr` + the 8 fixed-width names) survives in `sig.types`.
 #[test]
@@ -1591,6 +1591,14 @@ fn ffi_fn_sigs_exact() {
         expected.push((n.to_string(), vec![Ty::Ptr, v.clone()], Ty::Nil));
         expected.push((format!("{n}_at"), vec![Ty::Ptr, Ty::Int, v], Ty::Nil));
     }
+    for (name, params, ret) in [
+        ("load_bytes", vec![Ty::Ptr, Ty::Int], Ty::Bytes),
+        ("load_bytes_at", vec![Ty::Ptr, Ty::Int, Ty::Int], Ty::Bytes),
+        ("store_bytes", vec![Ty::Ptr, Ty::Bytes], Ty::Nil),
+        ("store_bytes_at", vec![Ty::Ptr, Ty::Int, Ty::Bytes], Ty::Nil),
+    ] {
+        expected.push((name.to_string(), params, ret));
+    }
     expected.push(("alloc".to_string(), vec![Ty::Int], Ty::Ptr));
     expected.push(("alloc_zeroed".to_string(), vec![Ty::Int], Ty::Ptr));
     expected.push(("free".to_string(), vec![Ty::Ptr], Ty::Nil));
@@ -1605,11 +1613,21 @@ fn ffi_fn_sigs_exact() {
     expected.push(("pin".to_string(), vec![fparam.clone()], fparam.clone()));
     expected.push(("unpin".to_string(), vec![fparam], Ty::Nil));
 
-    assert_eq!(expected.len(), 70, "expected exactly 70 std.ffi fns");
+    expected.push(("errno".to_string(), vec![], Ty::Int));
+
+    assert_eq!(expected.len(), 75, "expected exactly 75 std.ffi fns");
+    // The two that wait for an fd are Chezzi code over `std._fd`.
+    for name in ["wait_readable", "wait_writable"] {
+        assert_eq!(
+            sig.certain_fn(name).map(|f| f.min_params),
+            Some(1),
+            "{name}"
+        );
+    }
     assert_eq!(
         sig.fns().count(),
-        70,
-        "std.ffi must harvest exactly 70 native fns from std/ffi.chz"
+        75 + 2,
+        "std.ffi must harvest exactly 75 native fns from std/ffi.chz"
     );
     for name in ["pin", "unpin"] {
         let fs = sig
@@ -1649,8 +1667,8 @@ fn ffi_fn_sigs_exact() {
     // The runtime member table cross-checks the harvested surface 1:1.
     assert_eq!(
         crate::native::native_members("std.ffi").len(),
-        70,
-        "std.ffi runtime MEMBERS must match the 70 harvested fns"
+        75,
+        "std.ffi runtime MEMBERS must match the 75 harvested fns"
     );
 }
 

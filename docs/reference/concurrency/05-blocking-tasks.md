@@ -77,7 +77,7 @@ Modes:
 | `sleep_ms` | P | D | yes |
 | blocking native (`fs`, `request`, `process`) | P | D | yes |
 | stdin (`io.input`, …), a `File` on a FIFO, pipe or device | D | D | yes |
-| socket `accept`/`read`/`write`/`recv_from`, the handshake of `net.connect`, a read or a write on a child's pipe, `Child.wait_child()` | P | D | yes |
+| socket `accept`/`read`/`write`/`recv_from`, the handshake of `net.connect`, a read or a write on a child's pipe, `Child.wait_child()`, `ffi.wait_readable`, `ffi.wait_writable` | P | D | yes |
 | `Shared` update guard | P | D | no |
 | a pool's `shutdown()` (a channel wait) | P | D | no |
 | `parallel` nursery join | P | D | no |

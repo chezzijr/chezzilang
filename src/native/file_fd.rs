@@ -73,11 +73,13 @@ impl FileFd {
         let closing = row(closing.as_raw_fd(), libc::POLLIN);
         let file = row(self.file.as_raw_fd(), events);
         loop {
-            poll(&mut [closing, file], -1)?;
+            poll_open(&mut [closing, file], -1)?;
             match op(&self.file) {
                 // Another reader took the bytes, or a terminal has room but not enough. The second
                 // stays "ready", so pause: a wait on the fd alone would spin.
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => poll(&mut [closing], 1)?,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    poll_open(&mut [closing], 1)?
+                }
                 r => return r,
             }
         }
@@ -108,17 +110,24 @@ pub(super) fn set_nonblocking(file: &File, on: bool) -> Result<()> {
     }
 }
 
-/// `poll(2)` for at most `ms` (-1: no limit). `fds[0]` is the `closing` pipe: any answer on it is
-/// [`Closed`]. An answer on the file (an error, a hang-up too) is for the syscall to report.
+/// `poll(2)` for at most `ms` (-1: no limit). The answers are in the rows of `fds`.
 #[cfg(unix)]
-fn poll(fds: &mut [libc::pollfd], ms: libc::c_int) -> Result<()> {
-    // SAFETY: `fds` is a live array of `fds.len()` rows, whose fds the caller's `FileFd` keeps open.
+pub(super) fn poll(fds: &mut [libc::pollfd], ms: libc::c_int) -> Result<()> {
+    // SAFETY: `fds` is a live array of `fds.len()` rows, whose fds the caller keeps open.
     while unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) } < 0 {
         let e = Error::last_os_error();
         if e.kind() != std::io::ErrorKind::Interrupted {
             return Err(e);
         }
     }
+    Ok(())
+}
+
+/// [`poll`], where `fds[0]` is the `closing` pipe: any answer on it is [`Closed`]. An answer on the
+/// file (an error, a hang-up too) is for the syscall to report.
+#[cfg(unix)]
+fn poll_open(fds: &mut [libc::pollfd], ms: libc::c_int) -> Result<()> {
+    poll(fds, ms)?;
     if fds[0].revents != 0 {
         return closed();
     }

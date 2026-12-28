@@ -16,7 +16,7 @@
 
 use super::fd::{Backing, socket_ret};
 use super::socket_fd::StreamFd;
-use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args, result_of};
+use super::{Host, HostError, Kind, NativeFn, NativeRet, errno, expect_args, result_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_int;
 use std::io::{Error, ErrorKind, Read, Result, Write};
@@ -117,9 +117,7 @@ fn state() -> MutexGuard<'static, State> {
 /// The signal handler. It may run at any point of any thread, so it takes no lock, allocates nothing
 /// and keeps `errno`. A full socket drops the signal: the write end is non-blocking.
 extern "C" fn on_signal(sig: c_int) {
-    // SAFETY: `errno` is this thread's own.
-    let errno = unsafe { errno_location() };
-    let saved = unsafe { *errno };
+    let _errno = errno::Keep::new();
     // SAFETY: `getpid`, `sigaction` and `kill` are async-signal-safe.
     let pid = unsafe { libc::getpid() };
     if pid != PID.load(Ordering::SeqCst) {
@@ -128,7 +126,6 @@ extern "C" fn on_signal(sig: c_int) {
         unsafe {
             libc::sigaction(sig, &action(libc::SIG_DFL), std::ptr::null_mut());
             libc::kill(pid, sig);
-            *errno = saved;
         }
         return;
     }
@@ -145,18 +142,6 @@ extern "C" fn on_signal(sig: c_int) {
         }
     }
     HANDLING.fetch_sub(1, Ordering::SeqCst);
-    // SAFETY: as above.
-    unsafe { *errno = saved };
-}
-
-#[cfg(target_os = "linux")]
-unsafe fn errno_location() -> *mut c_int {
-    unsafe { libc::__errno_location() }
-}
-
-#[cfg(not(target_os = "linux"))]
-unsafe fn errno_location() -> *mut c_int {
-    unsafe { libc::__error() }
 }
 
 /// Set `sig`'s action (or only read it, with `None`) and return the one before.

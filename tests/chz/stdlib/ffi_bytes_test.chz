@@ -1,0 +1,63 @@
+# tests/chz/stdlib/ffi_bytes_test.chz — std.ffi's block copy between C memory and `bytes`.
+#
+# `ffi.load_bytes` is cgo's `C.GoBytes` and ctypes' `string_at(p, n)`: any byte value, no NUL rule.
+import std.ffi
+
+fn fault(f: fn() -> Any) -> str {
+    r := recover { f() }
+    match r {
+        ?_ { return "no fault" }
+        !e { return e.error() }
+    }
+}
+
+test fn every_byte_value_goes_round() {
+    all := bytes.from_iter([i for i in 0..256])
+    p := ffi.alloc(256)
+    defer ffi.free(p)
+    ffi.store_bytes(p, all)
+    assert ffi.load_bytes(p, 256) == all
+    assert ffi.load_uint8_at(p, 200) == 200
+}
+
+test fn a_megabyte_goes_round() {
+    data := bytes.from_iter([i % 251 for i in 0..1000000])
+    p := ffi.alloc(data.len())
+    defer ffi.free(p)
+    ffi.store_bytes(p, data)
+    assert ffi.load_bytes(p, data.len()) == data
+}
+
+test fn an_offset_moves_the_copy() {
+    p := ffi.alloc_zeroed(8)
+    defer ffi.free(p)
+    ffi.store_bytes_at(p, 3, b"abc")
+    assert ffi.load_bytes(p, 8) == b"\x00\x00\x00abc\x00\x00"
+    assert ffi.load_bytes_at(p, 4, 2) == b"bc"
+}
+
+test fn nothing_to_copy() {
+    p := ffi.alloc_zeroed(2)
+    defer ffi.free(p)
+    ffi.store_bytes(p, b"")
+    ffi.store_bytes_at(p, 2, b"")
+    assert ffi.load_bytes(p, 0) == b""
+    assert ffi.load_bytes_at(p, 2, 0) == b""
+    assert ffi.load_bytes(p, 2) == b"\x00\x00"
+}
+
+test fn a_bad_argument_is_a_recoverable_error() {
+    p := ffi.alloc(4)
+    defer ffi.free(p)
+    n := ffi.null()
+    assert fault(fn(): ffi.load_bytes(n, 1)) == "ffi.load_bytes: null pointer"
+    assert fault(fn(): ffi.load_bytes_at(n, 0, 1)) == "ffi.load_bytes_at: null pointer"
+    assert fault(fn(): ffi.store_bytes(n, b"a")) == "ffi.store_bytes: null pointer"
+    assert fault(fn(): ffi.store_bytes_at(n, 0, b"a")) == "ffi.store_bytes_at: null pointer"
+    assert fault(fn(): ffi.load_bytes(p, -1)) == "ffi.load_bytes: negative size"
+    assert fault(fn(): ffi.load_bytes_at(p, 0, -1)) == "ffi.load_bytes_at: negative size"
+    assert fault(fn(): ffi.load_bytes_at(p, -1, 1)) == "ffi.load_bytes_at: negative offset"
+    assert fault(fn(): ffi.store_bytes_at(p, -1, b"a")) == "ffi.store_bytes_at: negative offset"
+    huge := 9223372036854775807
+    assert fault(fn(): ffi.load_bytes(p, huge)) == "ffi.load_bytes: size {huge} is too large to allocate"
+}

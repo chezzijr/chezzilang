@@ -412,7 +412,15 @@ impl NetPoller {
         // arms the fd). Either way `add` never arms a closed or reused fd, satisfying `add`'s
         // delete-before-drop contract.
         if entry.waiters.len() == 1 {
-            unsafe { self.inner.poller.add(fd, ev) }.expect("netpoller add");
+            if let Err(e) = unsafe { self.inner.poller.add(fd, ev) } {
+                // An fd that C gave can be one that `epoll` refuses: the netpoller's own, say. The
+                // call runs again and gives the error.
+                let entry = reg.remove(&key).expect("filed above");
+                let Parked { fiber, .. } = entry.waiters.into_iter().next().expect("one waiter");
+                let errno = e.raw_os_error().unwrap_or(libc::EINVAL);
+                fiber.ctx.poll_refused.store(errno, Ordering::Relaxed);
+                return Some(fiber);
+            }
         } else {
             self.inner
                 .poller

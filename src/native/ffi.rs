@@ -433,13 +433,13 @@ fn load_str_at(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 
 /// The one wording for "a C string crossing into Chezzi is not UTF-8". A Chezzi `str` IS UTF-8, so a
 /// non-UTF-8 C buffer is a clean fault, never a silently-mangled string — the same contract
-/// `Socket.read` already holds (a binary payload is an `Err`, never silent U+FFFD). `load_uint8_at`
+/// `Socket.read` already holds (a binary payload is an `Err`, never silent U+FFFD). `load_bytes`
 /// is the raw-byte escape hatch.
 pub(crate) fn non_utf8_err(what: &str, e: std::str::Utf8Error) -> HostError {
     HostError {
         message: format!(
             "{what}: C string is not valid UTF-8 (first bad byte at offset {}); read the raw bytes \
-             with ffi.load_uint8_at",
+             with ffi.load_bytes",
             e.valid_up_to()
         ),
     }
@@ -690,6 +690,121 @@ fn store_float_at(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     }
 }
 
+// --- BYTES: one block copy between C-owned memory and a Chezzi `bytes`. ---
+
+/// The byte offset of an `_at` form, `args[1]`.
+#[cfg(unix)]
+fn arg_offset(h: &mut dyn Host, name: &str) -> Result<usize, HostError> {
+    let off = h.arg_int(1)?;
+    usize::try_from(off).map_err(|_| HostError {
+        message: format!("ffi.{name}: negative offset"),
+    })
+}
+
+/// Copy the `n` bytes at `addr + off`. `n` has no cap, so the buffer is reserved with a fallible
+/// call: a size that no allocation can hold is an error, not an abort.
+#[cfg(unix)]
+fn load_bytes_impl(addr: usize, off: usize, n: i64, name: &str) -> Result<NativeRet, HostError> {
+    let len = usize::try_from(n).map_err(|_| HostError {
+        message: format!("ffi.{name}: negative size"),
+    })?;
+    let mut out: Vec<u8> = Vec::new();
+    out.try_reserve_exact(len).map_err(|_| HostError {
+        message: format!("ffi.{name}: size {n} is too large to allocate"),
+    })?;
+    // SAFETY: `addr` is non-null (base_addr) and C-sourced; the caller guarantees `len` readable bytes
+    // at `addr + off` (out-of-bounds is documented UB). `out` has room for them and is fresh, so the
+    // two blocks do not overlap. The copy makes no reference to the C memory.
+    unsafe {
+        std::ptr::copy_nonoverlapping((addr + off) as *const u8, out.as_mut_ptr(), len);
+        out.set_len(len);
+    }
+    Ok(NativeRet::Bytes(out))
+}
+
+/// `load_bytes(p, n) -> bytes` — copy the `n` bytes at `p`.
+fn load_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "load_bytes", 2)?;
+    #[cfg(unix)]
+    {
+        let addr = base_addr(h, "load_bytes")?;
+        let n = h.arg_int(1)?;
+        load_bytes_impl(addr, 0, n, "load_bytes")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = h;
+        deref_unsupported("load_bytes")
+    }
+}
+
+/// `load_bytes_at(p, off, n) -> bytes` — copy the `n` bytes at byte offset `off`.
+fn load_bytes_at(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "load_bytes_at", 3)?;
+    #[cfg(unix)]
+    {
+        let addr = base_addr(h, "load_bytes_at")?;
+        let off = arg_offset(h, "load_bytes_at")?;
+        let n = h.arg_int(2)?;
+        load_bytes_impl(addr, off, n, "load_bytes_at")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = h;
+        deref_unsupported("load_bytes_at")
+    }
+}
+
+/// Copy the `bytes` of `args[i]` to `addr + off`, with no copy in between.
+#[cfg(unix)]
+fn store_bytes_impl(
+    h: &mut dyn Host,
+    i: usize,
+    addr: usize,
+    off: usize,
+) -> Result<NativeRet, HostError> {
+    h.with_bytes(i, &mut |data| {
+        // SAFETY: `addr` is non-null (base_addr) and C-sourced; the caller guarantees `data.len()`
+        // writable bytes at `addr + off` (out-of-bounds is documented UB). C memory never overlaps
+        // the engine's own block `data`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(data.as_ptr(), (addr + off) as *mut u8, data.len());
+        }
+    })?;
+    Ok(NativeRet::Nil)
+}
+
+/// `store_bytes(p, data)` — write all of `data` at `p`; returns nil.
+fn store_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "store_bytes", 2)?;
+    #[cfg(unix)]
+    {
+        let addr = base_addr(h, "store_bytes")?;
+        store_bytes_impl(h, 1, addr, 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = h;
+        deref_unsupported("store_bytes")
+    }
+}
+
+/// `store_bytes_at(p, off, data)` — write all of `data` at byte offset `off`; returns nil.
+fn store_bytes_at(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "store_bytes_at", 3)?;
+    #[cfg(unix)]
+    {
+        let addr = base_addr(h, "store_bytes_at")?;
+        let off = arg_offset(h, "store_bytes_at")?;
+        store_bytes_impl(h, 2, addr, off)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = h;
+        deref_unsupported("store_bytes_at")
+    }
+}
+
 /// The callable members of `std.ffi`.
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("null", null, Kind::Inline),
@@ -723,6 +838,8 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("load_ptr_at", load_ptr_at, Kind::Inline),
     ("load_str", load_str, Kind::Inline),
     ("load_str_at", load_str_at, Kind::Inline),
+    ("load_bytes", load_bytes, Kind::Inline),
+    ("load_bytes_at", load_bytes_at, Kind::Inline),
     // --- stores (base form = offset 0; `_at` form takes the byte offset BEFORE the value) ---
     ("store_int", store_int, Kind::Inline),
     ("store_int_at", store_int_at, Kind::Inline),
@@ -750,6 +867,8 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("store_bool_at", store_bool_at, Kind::Inline),
     ("store_ptr", store_ptr, Kind::Inline),
     ("store_ptr_at", store_ptr_at, Kind::Inline),
+    ("store_bytes", store_bytes, Kind::Inline),
+    ("store_bytes_at", store_bytes_at, Kind::Inline),
     // --- C-buffer alloc layer (libc malloc/calloc/free; MANUAL free — `defer ffi.free(p)`) ---
     ("alloc", alloc, Kind::Inline),
     ("alloc_zeroed", alloc_zeroed, Kind::Inline),
@@ -767,13 +886,16 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     // --- stored callback pinning: the VM owns the run-shared pin table and roots (Kind::InterceptFfi) ---
     ("pin", intercepted, Kind::InterceptFfi(FfiOp::Pin)),
     ("unpin", intercepted, Kind::InterceptFfi(FfiOp::Unpin)),
+    // --- the `errno` of the task's last C call, which the VM keeps ---
+    ("errno", intercepted, Kind::InterceptFfi(FfiOp::Errno)),
 ];
 
-/// Placeholder for the engine-intercepted `pin`/`unpin`: `Vm::invoke_native` runs them itself
-/// (they mutate the run-shared pin table and root a closure), so this body must never run.
+/// Placeholder for the engine-intercepted `pin`/`unpin`/`errno`: `Vm::invoke_native` runs them itself
+/// (they mutate the run-shared pin table and root a closure, or read the task), so this body must never run.
 fn intercepted(_h: &mut dyn Host) -> Result<NativeRet, HostError> {
     Err(HostError {
-        message: "std.ffi.pin/unpin are handled by the engine and must not run as natives".into(),
+        message: "std.ffi.pin/unpin/errno are handled by the engine and must not run as natives"
+            .into(),
     })
 }
 
@@ -1199,14 +1321,14 @@ mod tests {
 
     /// W6-14 — a non-UTF-8 C buffer FAULTS instead of silently mapping the bad byte to U+FFFD (which
     /// handed back a mangled `str` with no error). A Chezzi `str` is UTF-8; the raw-byte hatch is
-    /// `load_uint8_at`, which the message names.
+    /// `load_bytes`, which the message names.
     #[test]
     fn load_str_rejects_invalid_utf8() {
         let cs = std::ffi::CString::new([0x41u8, 0xFF, 0x42]).unwrap();
         let base = cs.as_ptr() as usize;
         let err = load_str(&mut ArgHost::default().ptr(base)).unwrap_err();
         assert!(
-            err.message.contains("not valid UTF-8") && err.message.contains("load_uint8_at"),
+            err.message.contains("not valid UTF-8") && err.message.contains("ffi.load_bytes"),
             "unexpected message: {}",
             err.message
         );
@@ -1347,18 +1469,21 @@ mod tests {
     #[test]
     fn members_registers_every_builtin() {
         let names: std::collections::HashSet<&str> = MEMBERS.iter().map(|(n, _, _)| *n).collect();
-        // null/is_null + 14 loads × 2 forms + 13 stores × 2 forms + alloc/alloc_zeroed/free + 9 casts
-        // + pin/unpin = 2 + 28 + 26 + 3 + 9 + 2 = 70.
-        assert_eq!(MEMBERS.len(), 70, "expected exactly 70 std.ffi members");
+        // null/is_null + 15 loads × 2 forms + 14 stores × 2 forms + alloc/alloc_zeroed/free + 9 casts
+        // + pin/unpin/errno = 2 + 30 + 28 + 3 + 9 + 3 = 75.
+        assert_eq!(MEMBERS.len(), 75, "expected exactly 75 std.ffi members");
         for n in [
             "pin",
             "unpin",
+            "errno",
             "load_int",
             "load_int_at",
             "load_uint64_at",
             "load_float32",
             "load_str_at",
             "load_ptr",
+            "load_bytes",
+            "store_bytes_at",
             "store_int",
             "store_int_at",
             "store_float32_at",
@@ -1448,7 +1573,7 @@ mod tests {
     #[test]
     fn members_registers_alloc_layer() {
         let names: std::collections::HashSet<&str> = MEMBERS.iter().map(|(n, _, _)| *n).collect();
-        assert_eq!(MEMBERS.len(), 70, "expected exactly 70 std.ffi members");
+        assert_eq!(MEMBERS.len(), 75, "expected exactly 75 std.ffi members");
         for n in ["alloc", "alloc_zeroed", "free"] {
             assert!(names.contains(n), "MEMBERS missing {n}");
         }

@@ -1617,7 +1617,7 @@ impl Cffi {
         // A by-value struct RETURN cannot use `middle::Cif::call::<R>` (it allocates a `MaybeUninit<R>`
         // for a statically-sized `R`); drop to the raw `ffi_call` with an own sized rvalue buffer.
         if let Some(ret @ CType::Struct { .. }) = &self.ret {
-            let r = self.call_struct_return(&cif, code, &ffi_args, ret);
+            let r = self.call_struct_return(host_ptr, &cif, code, &ffi_args, ret);
             if let Ok(v) = &r {
                 retain_aliasing_str_args(v, &mut cstrings);
             }
@@ -1638,15 +1638,15 @@ impl Cffi {
         let ret = unsafe {
             match &self.ret {
                 Some(CType::Int) => {
-                    let r: std::os::raw::c_long = cif.call(code, &ffi_args);
+                    let r: std::os::raw::c_long = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Int(r as i64)
                 }
                 Some(CType::Float) => {
-                    let r: f64 = cif.call(code, &ffi_args);
+                    let r: f64 = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Float(r)
                 }
                 Some(CType::Float32) => {
-                    let r: f32 = cif.call(code, &ffi_args);
+                    let r: f32 = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Float(r as f64)
                 }
                 Some(CType::Bool) => {
@@ -1655,11 +1655,12 @@ impl Cffi {
                     // narrow-int arms below follow. Read the register width, then narrow to a byte
                     // and test `!= 0`. Reading through a 1-byte buffer would let `ffi_call` stomp
                     // 7 bytes past it (the stack OOB the narrow-int-return fix documents).
-                    let r: std::os::raw::c_ulong = cif.call(code, &ffi_args);
+                    let r: std::os::raw::c_ulong = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Bool((r as u8) != 0)
                 }
                 Some(CType::Str) => {
-                    let p: *const std::os::raw::c_char = cif.call(code, &ffi_args);
+                    let p: *const std::os::raw::c_char =
+                        c_call(host_ptr, || cif.call(code, &ffi_args));
                     if p.is_null() {
                         // The extern is statically typed to return `str`, a non-null type. Yielding
                         // `nil` here would silently break that guarantee (a later `len(v)` would fault
@@ -1688,7 +1689,8 @@ impl Cffi {
                 Some(CType::OwnedStr) => {
                     // RETURN-ONLY owned `char*`: same non-null rule as `str` (NULL faults — use
                     // `owned_str?` for nullable), but the malloc'd buffer is freed after the copy.
-                    let p: *const std::os::raw::c_char = cif.call(code, &ffi_args);
+                    let p: *const std::os::raw::c_char =
+                        c_call(host_ptr, || cif.call(code, &ffi_args));
                     if p.is_null() {
                         return Err(HostError {
                             message: format!(
@@ -1702,7 +1704,8 @@ impl Cffi {
                 Some(CType::OptStr) => {
                     // RETURN-ONLY nullable `char*`: NULL → None, non-null → Some(copied str). The
                     // borrowed (not freed) nullable opt-in (e.g. `getenv`).
-                    let p: *const std::os::raw::c_char = cif.call(code, &ffi_args);
+                    let p: *const std::os::raw::c_char =
+                        c_call(host_ptr, || cif.call(code, &ffi_args));
                     if p.is_null() {
                         NativeRet::None
                     } else {
@@ -1722,7 +1725,8 @@ impl Cffi {
                 Some(CType::OptOwnedStr) => {
                     // RETURN-ONLY nullable + owned `char*`: NULL → None (frees nothing), non-null →
                     // Some(copied str) and the buffer is freed after the copy.
-                    let p: *const std::os::raw::c_char = cif.call(code, &ffi_args);
+                    let p: *const std::os::raw::c_char =
+                        c_call(host_ptr, || cif.call(code, &ffi_args));
                     if p.is_null() {
                         NativeRet::None
                     } else {
@@ -1733,7 +1737,7 @@ impl Cffi {
                     // An opaque handle. Unlike `str`, a NULL return is NOT a fault — it is a
                     // legitimate "creation failed" signal; it lowers to `Ptr(0)` (== `std.ffi.null()`)
                     // for the program to test. The address is never deref'd or freed here.
-                    let p: *mut c_void = cif.call(code, &ffi_args);
+                    let p: *mut c_void = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Ptr(p as usize)
                 }
                 // Fixed-width integer returns. CRITICAL: any integral return narrower than the
@@ -1748,44 +1752,44 @@ impl Cffi {
                 // already register-width, so they read their exact type directly. Mirrors the read
                 // path in libffi-rs's own high-level wrapper.
                 Some(CType::Int8) => {
-                    let r: std::os::raw::c_long = cif.call(code, &ffi_args);
+                    let r: std::os::raw::c_long = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Int(r as i8 as i64)
                 }
                 Some(CType::Int16) => {
-                    let r: std::os::raw::c_long = cif.call(code, &ffi_args);
+                    let r: std::os::raw::c_long = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Int(r as i16 as i64)
                 }
                 Some(CType::Int32) => {
-                    let r: std::os::raw::c_long = cif.call(code, &ffi_args);
+                    let r: std::os::raw::c_long = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Int(r as i32 as i64)
                 }
                 Some(CType::Int64) => {
-                    let r: i64 = cif.call(code, &ffi_args);
+                    let r: i64 = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Int(r)
                 }
                 Some(CType::UInt8) => {
-                    let r: std::os::raw::c_ulong = cif.call(code, &ffi_args);
+                    let r: std::os::raw::c_ulong = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Int(r as u8 as i64)
                 }
                 Some(CType::UInt16) => {
-                    let r: std::os::raw::c_ulong = cif.call(code, &ffi_args);
+                    let r: std::os::raw::c_ulong = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Int(r as u16 as i64)
                 }
                 Some(CType::UInt32) => {
-                    let r: std::os::raw::c_ulong = cif.call(code, &ffi_args);
+                    let r: std::os::raw::c_ulong = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Int(r as u32 as i64)
                 }
                 Some(CType::UInt64) => {
                     // u64 -> i64 reinterprets the top bit (a value > i64::MAX wraps negative). This is
                     // the documented v1 limit: Chezzi `int` is i64, so a C uint64 above i64::MAX is not
                     // representable and wraps (C-cast). The other 7 widths fit i64 losslessly.
-                    let r: u64 = cif.call(code, &ffi_args);
+                    let r: u64 = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Int(r as i64)
                 }
                 // A struct return was handled above (early return); a callback return is checker-
                 // rejected (param-only); a `None`/void return falls here.
                 Some(CType::Struct { .. }) | Some(CType::Callback { .. }) | None => {
-                    let _: () = cif.call(code, &ffi_args);
+                    let _: () = c_call(host_ptr, || cif.call(code, &ffi_args));
                     NativeRet::Nil
                 }
             }
@@ -1818,6 +1822,7 @@ impl Cffi {
     /// strictly at its libffi offset.
     fn call_struct_return(
         &self,
+        host: *mut (dyn Host + 'static),
         cif: &Cif,
         code: CodePtr,
         ffi_args: &[libffi::middle::Arg],
@@ -1853,12 +1858,14 @@ impl Cffi {
         // backing storage is still alive in the caller; `rvalue` is `words*8 >= max(struct_size, reg)`
         // bytes and 8-aligned.
         unsafe {
-            libffi::raw::ffi_call(
-                cif.as_raw_ptr(),
-                Some(*code.as_safe_fun()),
-                rvalue.as_mut_ptr() as *mut c_void,
-                ffi_args.as_ptr() as *mut *mut c_void,
-            );
+            c_call(host, || {
+                libffi::raw::ffi_call(
+                    cif.as_raw_ptr(),
+                    Some(*code.as_safe_fun()),
+                    rvalue.as_mut_ptr() as *mut c_void,
+                    ffi_args.as_ptr() as *mut *mut c_void,
+                )
+            });
         }
 
         // Read the struct back at offset 0 (`read_field` recurses into nested fields at their libffi
@@ -1868,6 +1875,18 @@ impl Cffi {
         let rbytes = unsafe { std::slice::from_raw_parts(rvalue.as_ptr() as *const u8, words * 8) };
         Ok(read_field(rbytes, 0, ret))
     }
+}
+
+/// THE way to run the C function of an extern call: `host` gets its `errno` before any other code,
+/// such as the `free` of an `owned_str`, can change it.
+///
+/// # Safety
+/// `host` is the live host of this call, and no other reference to it is in use.
+unsafe fn c_call<T>(host: *mut (dyn Host + 'static), call: impl FnOnce() -> T) -> T {
+    let (r, errno) = super::errno::of_call(call);
+    // SAFETY: the caller's contract.
+    unsafe { (*host).set_errno(errno) };
+    r
 }
 
 impl PartialEq for Cffi {

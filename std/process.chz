@@ -50,6 +50,7 @@
 import Stringable from std.string
 import std._fd
 import Fd from std._fd
+import std._fdio
 import std.io
 import std.path
 import Signal from std.signal._names
@@ -87,7 +88,7 @@ struct ChildWriter(io.Writer) {
     # Write all of `data`, returning its length (`!e` on a closed or broken pipe).
     fn write_bytes(self, data: bytes) -> int! {
         fd := self._child._in
-        match _fd.send_all(fd, data, -1) {
+        match _fdio.send_all(fd, data, -1) {
             ?n { return ?n }
             !e { return !(if _fd.is_open(fd): "stdin: {e.error()}" else: "stdin: write on a closed pipe") }
         }
@@ -130,7 +131,7 @@ struct Child(Stringable) {
     # read: use `stdout()`/`stderr()` (or the one-shot `run`) for the output. Named
     # `wait_child` because `wait` is a language keyword.
     fn wait_child(self, timeout_ms: int = 0) -> ProcResult! {
-        match _fd.process_wait(self._process, timeout_ms) {
+        match _fdio.process_wait(self._process, timeout_ms) {
             ?code { return ?ProcResult(b"", b"", code) }
             !e {
                 why := e.error()

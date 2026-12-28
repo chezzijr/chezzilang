@@ -521,6 +521,8 @@ pub(super) struct DoorHost<'d, 'v> {
     /// Per-arg `ffi.pin` ids precomputed before the door opened (`None` for unpinned/non-callback
     /// args). A pinned callback argument gets a process-lifetime trampoline resolved via these.
     pub(super) pinned_ids: Vec<Option<u64>>,
+    /// What the C call left in `errno`; `None` before it ran.
+    pub(super) errno: Option<std::ffi::c_int>,
 }
 
 impl<'d, 'v> DoorHost<'d, 'v> {
@@ -535,6 +537,7 @@ impl<'d, 'v> DoorHost<'d, 'v> {
             vals: Vec::new(),
             callback_ids: Vec::new(),
             pinned_ids: Vec::new(),
+            errno: None,
         }
     }
     fn arg(&self, i: usize) -> Result<ArgCopy, crate::native::HostError> {
@@ -596,6 +599,9 @@ impl crate::native::Host for DoorHost<'_, '_> {
     }
     fn pinned_callback_id(&self, i: usize) -> Option<u64> {
         self.pinned_ids.get(i).copied().flatten()
+    }
+    fn set_errno(&mut self, errno: std::ffi::c_int) {
+        self.errno = Some(errno);
     }
     fn invoke_pinned_callback(
         &mut self,

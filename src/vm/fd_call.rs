@@ -18,7 +18,12 @@ impl Vm {
     ) -> Result<Value, RuntimeError> {
         self.sched_seed_point();
         // The latch says that this call parked and runs again; then its own limit is judged first.
+        let refused = std::mem::take(&mut self.poll_refused);
         let r = match self.poll_limit.is_some() {
+            true if refused != 0 => {
+                let e = std::io::Error::from_raw_os_error(refused);
+                Ok(self.sock_err(e.to_string()))
+            }
             true => match self.poll_timeout_check(span) {
                 Ok(true) => Ok(self.sock_err("timeout")),
                 Ok(false) => self.run_fd_native(callee, func, args, span),

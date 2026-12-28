@@ -42,6 +42,7 @@ import Stringable from std.string
 import Atomic from std.concurrency
 import std._fd
 import Fd from std._fd
+import std._fdio
 import std.cmp
 import std.io
 import std.path
@@ -102,7 +103,7 @@ struct Socket(Stringable, io.Reader, io.Writer) {
                 }
             }
             taken = true
-            wait_ms = _fd.left(limit, start)
+            wait_ms = _fdio.left(limit, start)
         }
     }
 
@@ -134,7 +135,7 @@ struct Socket(Stringable, io.Reader, io.Writer) {
 
     # write `data` byte-for-byte, returning the count (`!e` on a socket error or timeout)
     fn write_bytes(self, data: bytes) -> int! {
-        match _fd.send_all(self._fd, data, self._limit) {
+        match _fdio.send_all(self._fd, data, self._limit) {
             ?n { return ?n }
             !e { return !_why(self._fd, "write on a closed socket", e) }
         }
@@ -143,7 +144,7 @@ struct Socket(Stringable, io.Reader, io.Writer) {
     # Limit each later read and write: `None` waits (the start value), `?0` polls once, `?n` waits at
     # most n ms. A call that already waits keeps its own limit. A negative value polls once.
     fn set_timeout(self, ms: int?) {
-        self._limit = _wait_ms(ms)
+        self._limit = _fd.wait_ms(ms)
     }
 
     # `()`, never `T!E` — a flush error on close is swallowed (matches CPython's `socket.close()`;
@@ -188,21 +189,13 @@ fn _why(fd: Fd, closed: str, e: Error) -> str {
     return if _fd.is_open(fd): e.error() else: closed
 }
 
-# The `wait_ms` of `std._fd` for an optional timeout.
-fn _wait_ms(ms: int?) -> int {
-    match ms {
-        ?n { return cmp.max(n, 0) }
-        None { return -1 }
-    }
-}
-
 # A bound listening socket.
 struct Listener(Stringable) {
     _fd: Fd
 
     # the next connection (`!e` on a socket error or timeout)
     fn accept(self, timeout_ms: int? = None) -> Socket! {
-        match _fd.accept(self._fd, _wait_ms(timeout_ms)) {
+        match _fd.accept(self._fd, _fd.wait_ms(timeout_ms)) {
             ?fd { return ?Socket(fd) }
             !e { return !_why(self._fd, "accept on a closed listener", e) }
         }
@@ -258,7 +251,7 @@ struct UdpSocket(Stringable) {
 
     # receive one datagram (up to `n` bytes) as `(data, peer)` (`!e` on a socket error or timeout)
     fn recv_from(self, n: int, timeout_ms: int? = None) -> (bytes, str)! {
-        return _fd.recv_from(self._fd, n, _wait_ms(timeout_ms))
+        return _fd.recv_from(self._fd, n, _fd.wait_ms(timeout_ms))
     }
 
     # the local address as a `path.Path`

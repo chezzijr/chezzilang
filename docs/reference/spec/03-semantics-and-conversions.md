@@ -218,8 +218,8 @@ uses a buffer of `max(struct_size, sizeof(ffi_arg))`. See `src/native/cffi.rs` a
 `examples/ffi*.chz`.
 
 **Still deferred:** `str` struct fields, cross-thread callbacks / VM re-entry (same-thread stored
-callbacks ship via `ffi.pin`/`ffi.unpin`), a GC-tracked auto-freed owned-buffer type + bulk-copy
-helpers + `realloc`, a custom user-named deallocator, and a Rust `Box<dyn Any>` "userdata" handle
+callbacks ship via `ffi.pin`/`ffi.unpin`), a GC-tracked auto-freed owned-buffer type +
+`realloc`, a custom user-named deallocator, and a Rust `Box<dyn Any>` "userdata" handle
 for compiled-in Rust libraries. Design notes and the callback feasibility ladder:
 [`ffi-and-packaging.md`](../../design/ffi-and-packaging.md).
 

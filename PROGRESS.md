@@ -55,9 +55,9 @@ a default build, and `--no-default-features` builds without the JIT.
 
 Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 
-1. **A public module for `Fd`** (no plan yet), with fds that a program brings from a C library; after it, stdin as an
-   `Fd`. `File`, the sockets and `Child` are Chezzi code over `Fd` since 2026-12-27. The order of all moves:
-   [`runtime-interface.md`](docs/design/runtime-interface.md) §5.
+1. **Stdin as an `Fd`** (no plan yet), then `std.io`'s own functions. `File`, the sockets and `Child` are Chezzi code
+   over `Fd` since 2026-12-27, and `std.ffi` waits for the fd of a C library since 2026-12-28. The rest of `std._fd`
+   stays internal (owner, 2026-12-28). The order of all moves: [`runtime-interface.md`](docs/design/runtime-interface.md) §5.
 2. **Startup cost of std imports** (no plan yet). Every struct and protocol default of an imported native std module
    is checked and compiled, used or not: the skip rule (`resolver::unreached_std_fns`) covers functions of plain
    std modules only. The stream types made it worse. Instructions of a small program, 2026-12-26:

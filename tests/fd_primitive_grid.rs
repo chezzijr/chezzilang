@@ -4,7 +4,7 @@
 //! nobody holds is closed by a collection. A UDP `recv_from` with no datagram parks its task on the
 //! netpoller from every kind of call site, and waits in place under a host frame. So do the `recv`,
 //! `send`, `accept` and `connect_done` of a stream socket, and the `recv` and `send` of a child's pipe.
-//! Any number of tasks may wait on one fd, as in Go.
+//! Any number of tasks may wait on one fd, as in Go. `std.ffi` waits so for the fd of a C library.
 //!
 //! Each run is its own process and must exit 0 with its golden stdout within [`LIMIT`]. A run that
 //! outlives the bound is killed and FAILS. It is never retried.
@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 const LIMIT: Duration = Duration::from_secs(60);
 
 const PRELUDE: &str = "import std._fd
+import std._fdio
 import std.fs
 import std.io
 import std.time
@@ -125,6 +126,41 @@ fn drain(p: _fd.Fd) {
     while got < 20000000 { got += _fd.recv(p, 1000000, -1).unwrap().len() }
 }
 ";
+
+/// The start of a program whose fds C makes.
+macro_rules! ffi_fds {
+    () => {
+        "import std.ffi
+import ptr, int32 from std.ffi
+extern \"libc\" {
+    fn pipe(fds: ptr) -> int32
+    fn socketpair(domain: int32, kind: int32, proto: int32, fds: ptr) -> int32
+    fn read(fd: int32, buf: ptr, n: int) -> int
+    fn write(fd: int32, buf: ptr, n: int) -> int
+    fn fcntl(fd: int32, cmd: int32, ...) -> int32
+    fn qsort(base: ptr, n: int, size: int, cmp: fn(ptr, ptr) -> int32)
+    fn epoll_create1(flags: int32) -> int32
+    fn epoll_ctl(ep: int32, op: int32, fd: int32, ev: ptr) -> int32
+}
+fds := ffi.alloc(8)
+fn ends() -> (int, int) {
+    _ := pipe(fds)
+    return (ffi.load_int32(fds), ffi.load_int32_at(fds, 4))
+}
+fn put(fd: int, n: int) {
+    p := ffi.alloc(n)
+    if write(fd, p, n) != n { print(\"short\") }
+    ffi.free(p)
+}
+fn take(fd: int, n: int) -> int {
+    p := ffi.alloc(n)
+    defer ffi.free(p)
+    return read(fd, p, n)
+}
+fn open_fds() -> int { return fs.list_dir(\"/proc/self/fd\").unwrap().len() }
+"
+    };
+}
 
 /// The program of `kind` and its golden stdout.
 fn source(kind: &str) -> (&'static str, &'static str) {
@@ -891,7 +927,7 @@ parallel {
         _fd.process_signal(p, \"KILL\").unwrap()
     }
 }
-print(num(_fd.process_wait(p, 0)))
+print(num(_fdio.process_wait(p, 0)))
 ",
             "!timeout !timeout true\n!recv on a closed socket\nb''\n-1\n",
         ),
@@ -945,16 +981,16 @@ print(out.recv(), c.wait_child().unwrap().code)
     return _fd.process_spawn(cmd, args, {}, {}, b\"\").unwrap()
 }
 p, _in, _out, _err := start(\"cat\", [])
-print(p, num(_fd.process_wait(p, 30)), num(_fd.process_wait(p, 0)))
+print(p, num(_fdio.process_wait(p, 30)), num(_fdio.process_wait(p, 0)))
 p, _in, _out, _err = start(\"sh\", [\"-c\", \"exit 7\"])
-print(num(_fd.process_wait(p, 60000)), num(_fd.process_wait(p, 0)), done(_fd.process_signal(p, \"TERM\")))
+print(num(_fdio.process_wait(p, 60000)), num(_fdio.process_wait(p, 0)), done(_fd.process_signal(p, \"TERM\")))
 for ms in [0, 60000] {
     p, _in, _out, _err = start(\"cat\", [])
     ready := Channel[int](1)
     parallel {
         spawn {
             ready.send(1)
-            print(num(_fd.process_wait(p, ms)))
+            print(num(_fdio.process_wait(p, ms)))
         }
         spawn {
             _ := ready.recv()
@@ -1032,7 +1068,7 @@ match c.wait_child() {
 p, sin, out, _err := _fd.process_spawn(\"cat\", [], {}, {}, b\"\").unwrap()
 no_id := recover { print(_fd.process_id(file)) }
 errors := [
-    num(_fd.process_wait(file, 0)),
+    num(_fdio.process_wait(file, 0)),
     done(_fd.process_signal(out, \"TERM\")),
     done(no_id),
     text(_fd.recv(p, 1, -1)),
@@ -1048,7 +1084,7 @@ errors := [
 ]
 for e in errors { print(e) }
 _fd.close(sin)
-print(num(_fd.process_wait(p, 0)))
+print(num(_fdio.process_wait(p, 0)))
 ",
             "!Bad file descriptor (os error 9)\n\
              !Bad file descriptor (os error 9)\n\
@@ -1135,6 +1171,196 @@ match r {
 print(fds.len(), open_fds() - start < 10)
 ",
             "boom\n130 true\n",
+        ),
+        // cgo: `r, err := C.f()` gives the errno of that call, which starts at 0.
+        "errno" => (
+            "import std.ffi
+import ptr, int32, owned_str from std.ffi
+extern \"libc\" {
+    fn read(fd: int32, buf: ptr, n: int) -> int
+    fn getpid() -> int32
+    fn open(path: str, flags: int32, ...) -> int32
+    fn realpath(path: str, out: ptr) -> owned_str?
+    fn strdup(s: str) -> owned_str
+    fn getenv(s: str) -> str
+    fn div(a: int32, b: int32) -> Div
+    fn qsort(base: ptr, n: int, size: int, cmp: fn(ptr, ptr) -> int32)
+}
+struct Div {
+    q: int32
+    r: int32
+}
+print(ffi.errno())
+fn bad_fd() -> int {
+    _ := read(999, ffi.null(), 1)
+    return ffi.errno()
+}
+print(bad_fd(), ffi.errno())
+_ := getpid()
+print(ffi.errno())
+# a variadic call
+print(open(\"/nope\", 0), ffi.errno())
+_ := strdup(\"a\")
+print(ffi.errno())
+print(realpath(\"/nope\", ffi.null()), ffi.errno())
+# a struct by value
+print(div(7, 2).r, ffi.errno())
+# a call that ends in a fault keeps its value, and one that C never saw changes nothing
+_ := bad_fd()
+r := recover { getenv(\"NO_SUCH_NAME\") }
+match r {
+    ?_ { print(\"no fault\") }
+    !_ { print(\"fault\", ffi.errno()) }
+}
+_ := bad_fd()
+big := bad_fd() * 1099511627776
+r2 := recover { read(big, ffi.null(), 1) }
+match r2 {
+    ?_ { print(\"no fault\") }
+    !_ { print(\"fault\", ffi.errno()) }
+}
+# what a callback does is not seen by the C code around it
+fn cmp(_a: ptr, _b: ptr) -> int {
+    print(\"in\", bad_fd())
+    time.sleep_ms(1)
+    return 0
+}
+buf := ffi.alloc_zeroed(8)
+qsort(buf, 2, 4, cmp)
+print(\"out\", ffi.errno())
+ffi.free(buf)
+",
+            "0\n9 9\n0\n-1 2\n0\nNone 2\n1 0\nfault 0\nfault 9\nin 9\nout 0\n",
+        ),
+        // The value stays with its task, on whatever thread that runs.
+        "errno_tasks" => (
+            "import std.ffi
+import ptr, int32 from std.ffi
+extern \"libc\" {
+    fn read(fd: int32, buf: ptr, n: int) -> int
+    fn open(path: str, flags: int32, ...) -> int32
+}
+fn many(nr: int, call: fn() -> int) -> int {
+    right := 0
+    for _ in 0..50 {
+        _ := call()
+        time.sleep_ms(1)
+        if ffi.errno() == nr { right += 1 }
+    }
+    return right
+}
+out := Channel[int](8)
+parallel {
+    for _ in 0..4 {
+        spawn { out.send(many(9, fn(): read(999, ffi.null(), 1))) }
+        spawn { out.send(many(2, fn(): open(\"/nope\", 0))) }
+    }
+}
+print([out.recv() for _ in 0..8])
+parallel { spawn { print(ffi.errno()) } }
+",
+            "[50, 50, 50, 50, 50, 50, 50, 50]\n0\n",
+        ),
+        // `std.ffi`'s wait for an fd that C owns: it parks, as `recv` does, and leaves nothing behind.
+        "ffi_wait" => (
+            concat!(ffi_fds!(), "r, w := ends()
+flags := fcntl(r, 3)
+_ := ffi.wait_readable(r, ?1) # the first park opens the fds of the netpoller
+start := open_fds()
+late := Channel[int](4)
+parallel {
+    # two tasks on one number, and both see the one write
+    for _ in 0..2 {
+        spawn {
+            ffi.wait_readable(r).unwrap()
+            late.send(1)
+        }
+    }
+    spawn {
+        time.sleep_ms(20)
+        print(late.len())
+        put(w, 3)
+    }
+}
+print(late.len(), take(r, 9), fcntl(r, 3) == flags, open_fds() - start)
+# both directions of one socket at once: there is room at once, and data later
+_ := socketpair(1, 1, 0, fds)
+a, b := (ffi.load_int32(fds), ffi.load_int32_at(fds, 4))
+parallel {
+    spawn {
+        ffi.wait_readable(a).unwrap()
+        print(\"data\")
+    }
+    spawn {
+        ffi.wait_writable(a).unwrap()
+        print(\"room\")
+        put(b, 1)
+    }
+}
+"),
+            "0\n2 3 true 0\nroom\ndata\n",
+        ),
+        // More waits than workers, on a silent pipe, and the sibling that ends them still runs.
+        "ffi_wait_cancel" => (
+            concat!(ffi_fds!(), "r, w := ends()
+_ := ffi.wait_readable(r, ?1)
+start := open_fds()
+v := recover {
+    parallel {
+        for _ in 0..50 { spawn { print(\"got\", ffi.wait_readable(r)) } }
+        spawn {
+            while open_fds() - start < 50 { time.sleep_ms(1) }
+            panic(\"boom\")
+        }
+    }
+}
+match v {
+    ?_ { print(\"no fault\") }
+    !e { print(e.error()) }
+}
+print(open_fds() - start)
+put(w, 1)
+print(done(ffi.wait_readable(r)), take(r, 5))
+"),
+            "boom\n0\nok 1\n",
+        ),
+        "ffi_wait_callback" => (
+            concat!(ffi_fds!(), "r, w := ends()
+idle, _keep := ends()
+fn cmp(_a: ptr, _b: ptr) -> int {
+    print(done(ffi.wait_readable(idle, ?30)), done(ffi.wait_readable(r)), done(ffi.wait_writable(w)))
+    return 0
+}
+parallel {
+    spawn {
+        buf := ffi.alloc_zeroed(8)
+        qsort(buf, 2, 4, cmp)
+        ffi.free(buf)
+    }
+    spawn {
+        time.sleep_ms(60)
+        put(w, 1)
+    }
+}
+"),
+            "!timeout ok ok\n",
+        ),
+        // `epoll` refuses a chain of `epoll` fds that is too deep. The program gets the error.
+        "ffi_wait_refused" => (
+            concat!(ffi_fds!(), "last, _w := ends()
+ev := ffi.alloc_zeroed(12)
+ffi.store_uint32(ev, 1)
+out: List[str] = []
+for _ in 0..5 {
+    ep := epoll_create1(0)
+    _ := epoll_ctl(ep, 1, last, ev)
+    out.push(done(ffi.wait_readable(ep, ?20)))
+    last = ep
+}
+print(out[0], out[4])
+print(done(ffi.wait_readable(last)))
+"),
+            "!timeout !Too many levels of symbolic links (os error 40)\n!Too many levels of symbolic links (os error 40)\n",
         ),
         "carry_once" => (
             "import std.net
@@ -1233,7 +1459,7 @@ fn assert_cell(kind: &str, threads: &str) {
     assert_eq!(out, want, "{name}: stdout\nstderr:\n{err}");
 }
 
-grid_tests!(KINDS x THREADS: [disk, closed, no_open, facts, console, sibling, close_ends, dropped, file_protocols, udp, udp_sites, udp_timeout, udp_ends, udp_callback, udp_hot, udp_cold, tcp, unix, wrong_kind, full_send, connect, connect_waits, stream_limits, stream_ends, stream_defer, stream_callback, stream_hot, stream_cold, utf8_prefix, two_ways, two_accepts, two_receivers, one_limit, one_cancel, close_three, child_cancel, child_sibling, child_ends, child_broken_pipe, child_big, child_wait, child_wait_ends, child_wait_no_thread, child_wrong_kind, child_kept, parked_args, dial_cancel, carry_once] x [t1, t4] => crate::assert_cell);
+grid_tests!(KINDS x THREADS: [disk, closed, no_open, facts, console, sibling, close_ends, dropped, file_protocols, udp, udp_sites, udp_timeout, udp_ends, udp_callback, udp_hot, udp_cold, tcp, unix, wrong_kind, full_send, connect, connect_waits, stream_limits, stream_ends, stream_defer, stream_callback, stream_hot, stream_cold, utf8_prefix, two_ways, two_accepts, two_receivers, one_limit, one_cancel, close_three, child_cancel, child_sibling, child_ends, child_broken_pipe, child_big, child_wait, child_wait_ends, child_wait_no_thread, child_wrong_kind, child_kept, parked_args, dial_cancel, carry_once, errno, errno_tasks, ffi_wait, ffi_wait_cancel, ffi_wait_callback, ffi_wait_refused] x [t1, t4] => crate::assert_cell);
 
 /// `chezzi test --timeout` ends a call that waits without end, parked or in place.
 #[test]
@@ -1261,12 +1487,17 @@ fn a_test_timeout_ends_a_parked_recv() {
         (
             "wait of a child",
             "p, _in, _out, _err := _fd.process_spawn(\"sleep\", [\"30\"], {}, {}, b\"\").unwrap()",
-            "_ := _fd.process_wait(p, 0)",
+            "_ := _fdio.process_wait(p, 0)",
         ),
         (
             "send",
             stream,
             "for _ in 0..20 { _ := _fd.send(c, \"x\".repeat(1000000).encode(), -1) }",
+        ),
+        (
+            "wait for the fd of a C library",
+            "fd := eventfd(0, 0)",
+            "_ := ffi.wait_readable(fd)",
         ),
     ];
     let dir = std::env::temp_dir().join(format!("chz-fd-timeout-{}", std::process::id()));
@@ -1275,7 +1506,7 @@ fn a_test_timeout_ends_a_parked_recv() {
         let path = dir.join("main_test.chz");
         std::fs::write(
             &path,
-            format!("import std._fd\ntest fn waits() {{\n    {setup}\n    {call}\n    print(\"on\")\n}}\n"),
+            format!("import std._fd\nimport std._fdio\nimport std.ffi\nextern \"libc\" {{ fn eventfd(v: ffi.int32, flags: ffi.int32) -> ffi.int32 }}\ntest fn waits() {{\n    {setup}\n    {call}\n    print(\"on\")\n}}\n"),
         )
         .expect("write program");
         let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))

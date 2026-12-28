@@ -1,0 +1,109 @@
+# tests/chz/stdlib/ffi_fd_test.chz — std.ffi's wait for an fd that a C library owns. The fd of a pipe
+# made by C `pipe()` stands for the library's. The scheduling cells are in `tests/fd_primitive_grid.rs`.
+import std.ffi
+import ptr, int32 from std.ffi
+import std.time
+
+extern "libc" {
+    fn pipe(fds: ptr) -> int32
+    fn read(fd: int32, buf: ptr, n: int) -> int
+    fn write(fd: int32, buf: ptr, n: int) -> int
+    fn close(fd: int32) -> int32
+    fn open(path: str, flags: int32, ...) -> int32
+}
+
+# the two ends of a pipe: (read, write)
+fn ends() -> (int, int) {
+    p := ffi.alloc(8)
+    defer ffi.free(p)
+    assert pipe(p) == 0
+    return (ffi.load_int32(p), ffi.load_int32_at(p, 4))
+}
+
+fn put(fd: int, data: bytes) -> int {
+    p := ffi.alloc(data.len() + 1)
+    defer ffi.free(p)
+    ffi.store_bytes(p, data)
+    return write(fd, p, data.len())
+}
+
+fn take(fd: int, n: int) -> bytes {
+    p := ffi.alloc(n)
+    defer ffi.free(p)
+    return ffi.load_bytes(p, read(fd, p, n))
+}
+
+fn why(r: !) -> str {
+    match r {
+        ?_ { return "ready" }
+        !e { return e.error() }
+    }
+}
+
+test fn a_wait_ends_when_a_task_writes() {
+    r, w := ends()
+    got := bytearray()
+    waits := Channel[()](1)
+    parallel {
+        spawn {
+            waits.send(())
+            ffi.wait_readable(r).unwrap()
+            got.extend(take(r, 10))
+        }
+        spawn {
+            waits.recv().unwrap()
+            assert put(w, b"hello") == 5
+        }
+    }
+    assert got == bytearray.from_iter(b"hello")
+    _ := close(r)
+    _ := close(w)
+}
+
+test fn a_limit_ends_a_wait_and_the_fd_still_works() {
+    r, w := ends()
+    start := time.monotonic()
+    assert why(ffi.wait_readable(r, ?60)) == "timeout"
+    spent := time.monotonic() - start
+    assert spent > 0.05 and spent < 5.0, "{spent}"
+    assert why(ffi.wait_readable(r, ?0)) == "timeout"
+    assert why(ffi.wait_readable(r, ?-5)) == "timeout"
+    _ := put(w, b"a")
+    assert why(ffi.wait_readable(r, ?0)) == "ready"
+    assert why(ffi.wait_readable(r)) == "ready"
+    assert take(r, 5) == b"a"
+    _ := close(r)
+    _ := close(w)
+}
+
+test fn a_full_pipe_is_not_writable() {
+    r, w := ends()
+    assert why(ffi.wait_writable(w, ?0)) == "ready"
+    _ := put(w, "x".repeat(65536).encode())
+    assert why(ffi.wait_writable(w, ?20)) == "timeout"
+    _ := take(r, 65536)
+    assert why(ffi.wait_writable(w)) == "ready"
+    _ := close(r)
+    assert why(ffi.wait_writable(w)) == "ready", "the write reports the closed reader"
+    _ := close(w)
+}
+
+test fn a_closed_other_end_and_a_disk_file_are_ready() {
+    r, w := ends()
+    _ := close(w)
+    assert why(ffi.wait_readable(r)) == "ready"
+    assert take(r, 5) == b""
+    _ := close(r)
+    for path in ["/etc/passwd", "/dev/null", "/tmp"] {
+        fd := open(path, 0)
+        assert why(ffi.wait_readable(fd)) == "ready", path
+        _ := close(fd)
+    }
+}
+
+test fn a_number_that_is_not_open_is_an_error() {
+    for n in [999, -1, 1099511627776] {
+        assert why(ffi.wait_readable(n)) == "Bad file descriptor (os error 9)", "{n}"
+        assert why(ffi.wait_writable(n, ?0)) == "Bad file descriptor (os error 9)", "{n}"
+    }
+}

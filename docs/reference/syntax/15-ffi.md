@@ -351,11 +351,77 @@ if is_null(f) {              # or: f == null()
 cannot use it, in an annotation or an `extern` signature.
 
 The memory behind a `ptr` is readable and writable with `std.ffi` `load_*`/`store_*` (every C scalar
-width plus `load_str`, each with an `_at(p, off)` byte-offset form). `alloc(nbytes)`/`alloc_zeroed(nbytes)`
+width plus `load_str`, each with an `_at(p, off)` byte-offset form). `load_bytes(p, n)` copies `n` bytes
+out in one block and `store_bytes(p, data)` copies a `bytes` in; both have an `_at` form. `alloc(nbytes)`/`alloc_zeroed(nbytes)`
 (libc `malloc`/`calloc`) make a buffer you release with `free(p)` (`defer ffi.free(p)`). This is unsafe
 like `ctypes`: a bad pointer segfaults; double-free, use-after-free and out-of-bounds are undefined;
 only a NULL base pointer is guarded (recoverable error). A `ptr` cannot be made from an int. See
 `chezzi docs std.ffi`.
+
+### The error of a C call: `ffi.errno()`
+
+`ffi.errno()` is the C `errno` after the last extern call of the same task. `errno` is 0 before each call
+(cgo does the same for `r, err := C.f()`), so it is 0 when the call set none. Another task's calls never
+change it.
+
+```chezzi
+import std.ffi
+import ptr, int32 from std.ffi
+
+extern "libc" { fn read(fd: int32, buf: ptr, n: int) -> int }
+
+if read(999, ffi.null(), 1) < 0 {
+    print("errno {ffi.errno()}")    # errno 9   (EBADF)
+}
+```
+
+Read the result of the call first. A C function may leave a value in `errno` when it works, too.
+
+### Wait for a library's fd
+
+Many C libraries give you the number of their socket or pipe (`PQsocket` of libpq, `inotify_init`).
+`ffi.wait_readable(fd)` and `ffi.wait_writable(fd)` wait until a C call on that fd would not wait. The task
+parks, as it does in `std.net`: no thread is held, and a cancel, a sibling's fault or `--timeout` ends it.
+
+```chezzi
+import std.ffi
+import ptr, int32 from std.ffi
+
+extern "libc" {
+    fn pipe(fds: ptr) -> int32
+    fn read(fd: int32, buf: ptr, n: int) -> int
+    fn write(fd: int32, buf: ptr, n: int) -> int
+}
+
+p := ffi.alloc_zeroed(16)
+_ := pipe(p)
+r, w := (ffi.load_int32(p), ffi.load_int32_at(p, 4))
+print(ffi.wait_readable(r, ?100))     # !timeout   (nothing came within 100 ms)
+parallel {
+    spawn {
+        ffi.wait_readable(r).unwrap()     # returns when the other task writes
+        print(ffi.load_bytes(p, read(r, p, 16)))    # b'hi'
+    }
+    spawn {
+        data := ffi.alloc(2)
+        defer ffi.free(data)
+        ffi.store_bytes(data, b"hi")
+        _ := write(w, data, 2)
+    }
+}
+```
+
+- `timeout_ms`: `None` (the default) waits without end, `?n` waits at most n ms and gives the error
+  `timeout`, `?0` only looks.
+- "Ready" includes the end of the data and an error: the C call that follows reports it.
+- The library owns the fd. A wait never reads, closes or changes it. A number that is not open is an error.
+- **End every wait before the library closes the fd.** A wait holds a duplicate, so it does not see that
+  close, and the other side does not see it until the wait ends.
+- Any number of tasks may wait on one fd. Each of them wakes, so the C call that follows may still find
+  nothing: use the library's non-blocking mode.
+- Do not wait on a disk file that has `fcntl` locks: closing the duplicate releases them (POSIX).
+
+A driver in one page: [`examples/ffi_fd.chz`](../../../examples/ffi_fd.chz).
 
 ### `str` returns: borrowed, owned, nullable
 
@@ -388,7 +454,7 @@ match getenv("HOME") {
 
 - **Every `char*` return is UTF-8-validated.** A non-UTF-8 buffer (latin-1, or a pointer into the middle
   of a codepoint) faults with the byte offset, for `str`, `owned_str`, `str?` and `owned_str?` (an
-  `owned_str` buffer is freed first). Read binary bytes with `std.ffi`'s `load_uint8_at`.
+  `owned_str` buffer is freed first). Read binary bytes with `std.ffi`'s `load_bytes`.
 - `free` is found once with `dlsym("free")`. A custom deallocator is not supported.
 - `owned_str` asserts the buffer is `malloc`'d: declaring a static or literal return `owned_str` frees
   memory you do not own and corrupts the heap.
@@ -491,6 +557,6 @@ See [`examples/ffi_int.chz`](../../../examples/ffi_int.chz).
 - **Extern calls are not serialized** across workers. A non-reentrant C function (`strtok`,
   `gmtime`/`localtime`, `setlocale`, static-buffer APIs) races when several tasks call it.
 - **Not supported:** cross-thread callbacks / VM re-entry (they abort, above; same-thread stored
-  callbacks work via `ffi.pin`/`ffi.unpin`), a GC-tracked auto-freed buffer type, bulk-copy helpers,
+  callbacks work via `ffi.pin`/`ffi.unpin`), a GC-tracked auto-freed buffer type,
   `realloc`, a custom deallocator, `str`/`owned_str` struct fields, and Rust `Box<dyn Any>` userdata.
   Design notes: [`ffi-and-packaging.md`](../../design/ffi-and-packaging.md) §1b.

@@ -472,6 +472,7 @@ impl Vm {
                 }
                 let pins: Vec<GcRef> = args.iter().filter_map(|v| v.child_gcref()).collect();
                 let copies = self.copy_args(&args);
+                let mut errno = None;
                 let ret = self.wait_call(
                     Some(WaitSpec::Extern),
                     "an extern call",
@@ -479,16 +480,23 @@ impl Vm {
                     &pins,
                     |door| {
                         super::birth::wait_all();
-                        cffi.call(&mut DoorHost {
+                        let mut host = DoorHost {
                             door,
                             args: copies,
                             vals: args,
                             callback_ids,
                             pinned_ids,
-                        })
+                            errno: None,
+                        };
+                        let ret = cffi.call(&mut host);
+                        errno = host.errno;
+                        ret
                     },
-                )?;
-                let ret = ret.map_err(|e| RuntimeError {
+                );
+                // Before a fault or a halt leaves: a `defer` may read it. A call that C never saw
+                // (an argument that does not fit) keeps the value.
+                self.errno = errno.unwrap_or(self.errno);
+                let ret = ret?.map_err(|e| RuntimeError {
                     message: e.message,
                     span,
                     is_assert: false,
@@ -583,46 +591,45 @@ impl Vm {
         args
     }
 
-    /// `std.ffi.pin` / `std.ffi.unpin` (`Kind::InterceptFfi`): the engine owns the run-shared pin
-    /// table, so it runs these itself. `pin(cb)` roots the callback closure (rejecting a double pin)
+    /// `std.ffi.pin` / `std.ffi.unpin` / `std.ffi.errno` (`Kind::InterceptFfi`): the engine owns the
+    /// run-shared pin table and the task's `errno`, so it runs these itself. `pin(cb)` roots the callback closure (rejecting a double pin)
     /// and returns the SAME value so its function type is unchanged; `unpin(cb)` unroots it and
     /// poisons the pin's stored trampolines (rejecting an unpinned callback).
-    fn ffi_pin_native(
+    fn ffi_native(
         &mut self,
         op: crate::native::FfiOp,
         args: Vec<Value>,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        let label = match op {
-            crate::native::FfiOp::Pin => "ffi.pin",
-            crate::native::FfiOp::Unpin => "ffi.unpin",
-        };
-        if args.len() != 1 {
-            return Err(self.err(
-                format!("{label}() expects 1 argument(s), got {}", args.len()),
+        let takes = |vm: &Vm, label: &str, n: usize| match args.len() == n {
+            true => Ok(()),
+            false => Err(vm.err(
+                format!("{label}() expects {n} argument(s), got {}", args.len()),
                 span,
-            ));
-        }
-        let cb = args[0];
-        let Some(h) = cb.as_obj() else {
-            return Err(self.err(format!("{label}: expected a function value"), span));
+            )),
         };
-        if !matches!(self.heap.get(h), Obj::Func { .. } | Obj::Closure { .. }) {
-            return Err(self.err(format!("{label}: expected a function value"), span));
-        }
+        let callback = |vm: &Vm, label: &str| {
+            takes(vm, label, 1)?;
+            args[0]
+                .as_obj()
+                .filter(|&h| matches!(vm.heap.get(h), Obj::Func { .. } | Obj::Closure { .. }))
+                .ok_or_else(|| vm.err(format!("{label}: expected a function value"), span))
+        };
         match op {
             crate::native::FfiOp::Pin => {
+                let h = callback(self, "ffi.pin")?;
                 let r = self
                     .callback_pins
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .pin(h);
                 match r {
-                    Ok(_) => Ok(cb),
+                    Ok(_) => Ok(args[0]),
                     Err(msg) => Err(self.err(msg, span)),
                 }
             }
             crate::native::FfiOp::Unpin => {
+                let h = callback(self, "ffi.unpin")?;
                 let r = self
                     .callback_pins
                     .lock()
@@ -635,6 +642,10 @@ impl Vm {
                     }
                     Err(msg) => Err(self.err(msg, span)),
                 }
+            }
+            crate::native::FfiOp::Errno => {
+                takes(self, "ffi.errno", 0)?;
+                Ok(Value::int(self.errno.into()))
             }
         }
     }
@@ -665,7 +676,7 @@ impl Vm {
         // EXHAUSTIVE on purpose (no `_` arm): a future `Kind` must be routed here deliberately, or it
         // does not compile — a catch-all would silently run a new variant inline.
         match kind {
-            Kind::InterceptFfi(op) => return self.ffi_pin_native(op, args, span),
+            Kind::InterceptFfi(op) => return self.ffi_native(op, args, span),
             Kind::Fd => return self.call_fd_native(callee, func, args, span),
             Kind::Inline | Kind::Blocking | Kind::TimedWait | Kind::HostWait => {}
         }

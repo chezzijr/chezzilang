@@ -103,8 +103,8 @@ returns stay scalar/`ptr`/void, so `str`/`owned_str` returns are rejected.
 
 ### C buffers
 
-Open: a GC-tracked, auto-freed owned-buffer type (bounds and lifetime tracking), bulk list ↔ buffer
-copy helpers (`write_ints`/`read_ints`), and `ffi.realloc`. Today double free, use after free and
+Open: a GC-tracked, auto-freed owned-buffer type (bounds and lifetime tracking), list ↔ buffer
+copy helpers (`write_ints`/`read_ints`), and `ffi.realloc`. `bytes` ↔ buffer is `load_bytes`/`store_bytes`. Today double free, use after free and
 out-of-bounds `load_*`/`store_*` are documented UB.
 
 ## 2. Why strong libraries are blocked
