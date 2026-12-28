@@ -37,6 +37,7 @@ before its timing means anything.
 | `mixed_ops` | `and`, `not`, `&`, `-x`, item and field `+=`, tuple, closure, method | `375003999963` |
 | `recurse` | int recursion 900 deep, float recursion 100 deep, 1.8M calls | `900000`, `true` |
 | `live_list` | one struct per step beside a live 400k list: garbage collector pacing | `79999800000` |
+| `virtual_obj` | an option, struct or tuple that is only read where it was made, 8 loops of 1M steps | `1500040500000` |
 | `empty` | startup — empty program           | (no output) |
 
 > `primes` here is the **sequential** single-task variant. The spawned/parallel version

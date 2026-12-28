@@ -153,6 +153,12 @@ struct Socket(Stringable, io.Reader, io.Writer) {
         _fd.close(self._fd)
     }
 
+    # End our direction only: the peer reads the end after our last byte, and what it sends still
+    # arrives here (Go `CloseWrite`, Python `shutdown(SHUT_WR)`). `close` is still needed.
+    fn close_write(self) -> ! {
+        return _fd.close_write(self._fd)
+    }
+
     # TCP_NODELAY on the live fd (`!e` after `close`, or on a socket that cannot set it)
     fn set_nodelay(self, on: bool) -> ! {
         return _fd.set_nodelay(self._fd, on)

@@ -102,14 +102,41 @@ fn udp_send_to_hostname() -> ! {
 }
 
 # P2 review R1 — `listen` tries every resolved address, like `TcpListener::bind`: with the v6 twin
-# of the port held, "localhost:<port>" still binds its free v4 address.
+# of the port held, "localhost:<port>" still binds its free v4 address. Another process can hold that
+# v4 port, so one that is taken is no failure; a `listen` without the fallback fails on every port.
 fn listen_hostname_falls_back() -> ! {
-    v6 := net.listen("[::1]:0")?
-    port := port_of(v6.addr()?)
-    ln := net.listen("localhost:" + port)?
-    assert port_of(ln.addr()?) == port, ln.addr()?
+    last := ""
+    for _ in 0..50 {
+        v6 := net.listen("[::1]:0")?
+        defer v6.close()
+        port := port_of(v6.addr()?)
+        match net.listen("localhost:" + port) {
+            ?ln {
+                defer ln.close()
+                assert port_of(ln.addr()?) == port, ln.addr()?
+                return
+            }
+            !e { last = e.error() }
+        }
+    }
+    return !"no port of 50: {last}"
+}
+
+# After `close_write` the peer reads the end, and its answer still arrives.
+fn half_close() -> ! {
+    ln := net.listen("127.0.0.1:0")?
+    c := net.connect(ln.addr()?)?
+    s := ln.accept()?
+    _ := c.write("ask")?
+    c.close_write()?
+    assert s.read(9)? + s.read(9)? == "ask", "the peer reads all, then the end"
+    assert err_text(c.write("more")) != "returned Ok", "a write after close_write"
+    _ := s.write("answer")?
+    s.close()
+    assert c.read(9)? == "answer", "the answer comes after close_write"
+    c.close()
+    assert err_text(c.close_write()) != "returned Ok", "close_write on a closed socket"
     ln.close()
-    v6.close()
 }
 
 # The live-fd options succeed on a connected socket and are `!e` after `close`.
@@ -167,6 +194,10 @@ test fn udp_send_to_a_hostname_uses_the_socket_family() {
 
 test fn listen_tries_every_resolved_address() {
     expect_ok(listen_hostname_falls_back())
+}
+
+test fn close_write_ends_one_direction() {
+    expect_ok(half_close())
 }
 
 test fn socket_options_apply_live_and_err_after_close() {

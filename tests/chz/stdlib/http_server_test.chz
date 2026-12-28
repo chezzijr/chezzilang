@@ -337,6 +337,26 @@ test fn a_silent_connection_times_out_and_the_loop_survives() {
     _ := done.recv()
 }
 
+# A server that refuses a request with bytes of the client unread ends the connection cleanly: the
+# client reads the whole answer and the end, not a reset. One write sends all, so no timing is in it.
+test fn a_refused_client_with_unread_bytes_reads_a_clean_end() {
+    l := _listen()
+    addr := _addr(l)
+    done := Channel[bool](1)
+    parallel {
+        spawn {
+            _serve_checked(l, _ok)
+            done.send(true)
+        }
+        spawn {
+            resp := _roundtrip(addr, [b"BAD\r\n\r\n" + "x".repeat(20000).encode()])
+            assert bin.starts_with(resp, b"HTTP/1.1 400 "), resp.decode_lossy()
+            l.close()
+        }
+    }
+    _ := done.recv()
+}
+
 # `read_timeout_ms` is a budget for receiving the WHOLE request: a peer that sends a byte just under
 # the budget each time is cut when the budget expires, not extended by every byte.
 test fn a_dribbling_client_is_cut_by_the_connection_budget() {

@@ -980,10 +980,10 @@ fn math_io_os_rand_fs_runtime_tables_unchanged() {
     assert_eq!(crate::native::native_members("std.math").len(), 31);
     // std.io: 9 original + read_all + read_char (R2 grab-bag stdin twins) + 3 isatty TTY-detection
     // variants (gaps §6) + the 3 stream seams (`_read_stdin`, `_buffered_line`, `_index_byte`) = 17.
-    // The File openers are Chezzi code over the functions of std._fd (9 for files, 16 for
+    // The File openers are Chezzi code over the functions of std._fd (9 for files, 17 for
     // sockets, 4 for a child process, 2 for an fd that C owns, `utf8_prefix`).
     assert_eq!(crate::native::native_members("std.io").len(), 18);
-    assert_eq!(crate::native::native_members("std._fd").len(), 32);
+    assert_eq!(crate::native::native_members("std._fd").len(), 33);
     // std.os: 4 original (args/env/getcwd/exit) + gaps §6's 8 system fns
     // (getpid/platform/hostname/home_dir/temp_dir/environ/setenv/chdir) + S3's 7
     // (cpu_count/which/getppid/unsetenv/uid/gid/username) = 19.
@@ -1031,6 +1031,7 @@ fn net_sig_is_that_of_the_std_file() {
         smeths,
         [
             "close",
+            "close_write",
             "local_addr",
             "peer_addr",
             "read",

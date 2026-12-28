@@ -73,9 +73,12 @@ mod access;
 mod inline;
 #[path = "jit_map.rs"]
 mod map;
+#[path = "jit_virtual.rs"]
+mod virtuals;
 pub(super) use access::DIRECT;
 pub(super) use inline::inline_implementors;
 use inline::{Inlined, inline_callee, is_inlined};
+use virtuals::{Objects, is_get_read_at_once, virtual_objects};
 
 /// A compiled function closed successfully.
 pub(super) const OK: u64 = 0;
@@ -131,6 +134,7 @@ pub(super) struct Helpers {
     new_struct: FuncId,
     new_enum: FuncId,
     new_list: FuncId,
+    new_tuple: FuncId,
     new_map: FuncId,
     set_index: FuncId,
     method: FuncId,
@@ -414,6 +418,10 @@ impl Cranelift {
             "chezzi_jit_new_list",
             host_new_list as *const () as *const u8,
         );
+        builder.symbol(
+            "chezzi_jit_new_tuple",
+            host_new_tuple as *const () as *const u8,
+        );
         builder.symbol("chezzi_jit_new_map", host_new_map as *const () as *const u8);
         builder.symbol(
             "chezzi_jit_set_index",
@@ -494,6 +502,7 @@ impl Cranelift {
             new_struct: declare_helper(&mut module, "chezzi_jit_new_struct", 4),
             new_enum: declare_helper(&mut module, "chezzi_jit_new_enum", 11),
             new_list: declare_helper(&mut module, "chezzi_jit_new_list", 2),
+            new_tuple: declare_helper(&mut module, "chezzi_jit_new_tuple", 3),
             new_map: declare_helper(&mut module, "chezzi_jit_new_map", 5),
             set_index: declare_helper(&mut module, "chezzi_jit_set_index", 4),
             method: declare_helper(&mut module, "chezzi_jit_method", 10),
@@ -672,8 +681,11 @@ impl Jit {
             let (starts, after_inlined) = block_starts(program, proto, &reachable);
             let mut entries = [&starts[..], &after_inlined[..]].concat();
             entries.sort_unstable();
-            resume = resume_points(proto, &entries);
             let facts = facts(proto, &reachable, &entries);
+            let virtuals = virtual_objects(program, proto, &reachable, &starts);
+            let mut open = entries.clone();
+            open.retain(|&ip| virtuals.is_open(ip));
+            resume = resume_points(proto, &open);
 
             // Every block carries the frame's slot base (`&mut stack[base]`) as a parameter, so a
             // run reloads it once per incoming edge instead of once per local access. A push helper
@@ -718,6 +730,7 @@ impl Jit {
             // The starts with the same facts share one test of them, or the tests are most of the code.
             let mut entered: Vec<(usize, Block)> = (blocks.iter().chain(&rejoins))
                 .map(|(&ip, &b)| (ip, b))
+                .filter(|&(ip, _)| virtuals.is_open(ip))
                 .collect();
             entered.sort_unstable_by_key(|&(ip, _)| (facts.get(&ip), ip));
             for same in entered.chunk_by(|a, b| facts.get(&a.0) == facts.get(&b.0)) {
@@ -813,6 +826,7 @@ impl Jit {
                 vars,
                 state: State::at(&facts, 0, proto.n_slots),
                 plain: HashMap::new(),
+                objects: Objects::new(&virtuals),
             };
             for &start_ip in &starts {
                 let block = lower.blocks[&start_ip];
@@ -824,6 +838,7 @@ impl Jit {
                 let mut ip = start_ip;
                 loop {
                     lower.begin_op();
+                    lower.objects.ip = ip;
                     step(&proto.code[ip], &mut lower.state);
                     lower.lower_op(&proto.code[ip], ip, proto.lines[ip]);
                     lower.check_facts_after(&proto.code[ip], ip);
@@ -863,7 +878,8 @@ impl Jit {
 /// starts at entry, at every jump target, and after any op that calls a helper or
 /// returns; the ops between two starts never branch.
 ///
-/// The second list holds the other ips where the frame can go back in: after an inlined call.
+/// The second list holds the other ips where the frame can go back in: after an inlined call, and after an
+/// `m.get(k)` that is read at once.
 fn block_starts(
     program: &Program,
     proto: &crate::base::op::Proto,
@@ -875,7 +891,8 @@ fn block_starts(
     // when the interpreter made the call.
     let mut after_inlined = Vec::new();
     for &ip in reachable {
-        if is_inlined(program, &proto.code[ip]) {
+        let read_at_once = is_get_read_at_once(program, &proto.code[ip], proto.code.get(ip + 1));
+        if read_at_once || is_inlined(program, &proto.code[ip]) {
             after_inlined.push(ip + 1);
         }
         if inline_callee(program, &proto.code[ip]).is_some() {
@@ -912,7 +929,7 @@ fn block_starts(
         }
         // The interpreter makes some steps of a `for`, and the frame goes back in after them.
         let steps = matches!(&proto.code[ip], Op::IterInit | Op::IterNext { .. });
-        if steps || helper_method(program, &proto.code[ip]) {
+        if steps || !read_at_once && helper_method(program, &proto.code[ip]) {
             // A result that is dropped or stored at once stays out of `vm.stack`.
             let drop = matches!(proto.code.get(ip + 1), Some(Op::Pop))
                 || steps && matches!(proto.code.get(ip + 1), Some(Op::SetLocal(_)));
@@ -1040,6 +1057,8 @@ struct Lower<'a, 'b> {
     state: State,
     /// The plain number of an operand word, for a word that needs no tag test.
     plain: HashMap<cranelift_codegen::ir::Value, Plain>,
+    /// The objects that this function makes without the heap.
+    objects: Objects<'a>,
 }
 
 impl Lower<'_, '_> {
@@ -1126,7 +1145,9 @@ impl Lower<'_, '_> {
         for word in self.stack_pops.clone().iter().rev() {
             self.push_word(*word);
         }
-        for word in self.entry_vst.clone() {
+        for operand in self.entry_vst.clone() {
+            let object = self.objects.of(operand);
+            let word = object.map_or(operand, |site| self.build(site));
             self.push_word(word);
         }
     }
@@ -1136,6 +1157,7 @@ impl Lower<'_, '_> {
             self.bcx.ins().jump(inline.fail(), &[]);
             return;
         }
+        self.build_slots();
         let code = (BAIL_BASE | ip as u64) as i64;
         let code = self.bcx.ins().iconst(types::I64, code);
         self.bcx.ins().jump(self.bail, &[barg(code)]);
@@ -1275,6 +1297,9 @@ impl Lower<'_, '_> {
                 self.vst.push(word);
             }
             Op::NewStruct(name, argc) => {
+                if self.lower_virtual_struct(*argc) {
+                    return;
+                }
                 // The constructor takes its arguments from `vm.stack`; materialise them first.
                 self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.new_struct);
@@ -1302,6 +1327,8 @@ impl Lower<'_, '_> {
                 argc,
                 origin,
             } => self.lower_new_enum((variant, *variant_id), *argc, *origin, ip, span),
+            Op::NewTuple(n) => self.lower_new_tuple(*n),
+            Op::Try => self.lower_try(ip),
             Op::EnsureEnum(slot) => self.lower_ensure_enum(*slot, ip),
             Op::MatchArm { .. } => self.lower_match_arm(op, ip),
             Op::NewList(n) => {
@@ -1392,11 +1419,27 @@ impl Lower<'_, '_> {
                 self.lower_set_field(name, *ic, ip);
             }
             Op::GetLocal(slot) => {
+                if let Some(site) = self.object_in(*slot) {
+                    return self.push_object(site);
+                }
                 let word = self.get_local(*slot);
                 self.vst.push(word);
             }
             Op::SetLocal(slot) => {
                 let operand = self.pop_operand();
+                if self.objects.of(operand).is_some() {
+                    // `virtual_objects` knows which slots hold it. In a test, a read of the old word shows.
+                    #[cfg(test)]
+                    {
+                        let poison = Value::uninit(0).to_bits() as i64;
+                        let poison = self.bcx.ins().iconst(types::I64, poison);
+                        self.store(
+                            poison,
+                            (self.slot_base, (*slot * size_of::<Value>()) as i32),
+                        );
+                    }
+                    return;
+                }
                 let plain = self.plain_of(operand);
                 let word = self.word(operand);
                 self.store_slot(*slot, word, plain);
@@ -1783,11 +1826,9 @@ impl Lower<'_, '_> {
             | Op::LeaveDeferScope
             | Op::DrainHandlerDefers
             | Op::Drain(_)
-            | Op::Try
             | Op::JsonDecode(_)
             | Op::Json(_)
             | Op::ErrorOrigin
-            | Op::NewTuple(_)
             | Op::NewSet(_)
             | Op::NewCell
             | Op::CellLoad
@@ -2260,6 +2301,10 @@ impl Vm {
                 entry_ip
             };
             self.frames[fi].ip = ip;
+            #[cfg(test)]
+            if let Some(shared) = &self.jit_shared {
+                shared.heat.exits.fetch_add(1, Ordering::Relaxed);
+            }
             // The module body is not counted: it runs once, and its call of a printing function exits
             // by design.
             if !self.frames[fi].is_toplevel {

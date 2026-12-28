@@ -165,6 +165,11 @@ impl Lower<'_, '_> {
 
     /// The `Value` word of an operand.
     pub(super) fn word(&mut self, operand: Ir) -> Ir {
+        let object = self.objects.of(operand);
+        assert!(
+            object.is_none(),
+            "the virtual object of {object:?} is no word"
+        );
         let ty = self.bcx.func.dfg.value_type(operand);
         if ty == types::F64 {
             self.float_word(operand)

@@ -174,6 +174,9 @@ impl Lower<'_, '_> {
     }
 
     pub(super) fn lower_get_field(&mut self, name: &str, ic: u32, ip: usize) {
+        if self.get_virtual_field(name) {
+            return;
+        }
         let obj = self.pop();
         let done = self.bcx.create_block();
         self.bcx.append_block_param(done, types::I64);
@@ -190,6 +193,9 @@ impl Lower<'_, '_> {
     }
 
     pub(super) fn lower_set_field(&mut self, name: &str, ic: u32, ip: usize) {
+        if self.set_virtual_field(name) {
+            return;
+        }
         let val = self.pop();
         let obj = self.pop();
         let done = self.bcx.create_block();
@@ -286,7 +292,7 @@ impl Lower<'_, '_> {
             self.bcx.ins().jump(done, &[barg(word), base]);
             self.bcx.switch_to_block(map);
             let layout = self.layout;
-            let (_, word) = self.find_int(addr, &layout.map, key, slow);
+            let (_, word) = self.find_int(addr, &layout.map, key, slow, slow);
             self.bcx.ins().jump(done, &[barg(word), base]);
             self.bcx.switch_to_block(slow);
         }
@@ -311,7 +317,7 @@ impl Lower<'_, '_> {
             self.bcx.switch_to_block(map);
             // Only the value of an entry that is there: `Table::set_value`.
             let layout = self.layout;
-            let (entry, _) = self.find_int(addr, &layout.map, key, slow);
+            let (entry, _) = self.find_int(addr, &layout.map, key, slow, slow);
             self.store(val, (entry, layout.map.last));
             self.bcx.ins().jump(done, &[barg(self.slot_base)]);
             self.bcx.switch_to_block(slow);
@@ -443,12 +449,15 @@ impl Lower<'_, '_> {
         if !DIRECT {
             return self.plain_bail(ip);
         }
+        if self.object_in(slot).is_some() {
+            return;
+        }
         let word = self.load_slot(slot);
         self.enum_object(word, ip);
     }
 
     /// The address of the enum `word` refers to; any other value deopts at `ip`.
-    fn enum_object(&mut self, word: Word, ip: usize) -> Word {
+    pub(super) fn enum_object(&mut self, word: Word, ip: usize) -> Word {
         let (other, cont) = (self.cold_block(), self.bcx.create_block());
         let addr = self.object(word, self.layout.enum_tag, other);
         self.bcx.ins().jump(cont, &[]);
@@ -478,6 +487,9 @@ impl Lower<'_, '_> {
         if !DIRECT {
             self.plain_bail(ip);
             return;
+        }
+        if let Some(site) = self.object_in(*scrut) {
+            return self.match_virtual(site, op, ip);
         }
         let next = self.block(*next);
         // Both ways out leave this run, so the operands below go to `vm.stack`.
@@ -515,37 +527,5 @@ impl Lower<'_, '_> {
         }
         self.bcx.ins().jump(next, &[barg(self.slot_base)]);
         self.bcx.switch_to_block(cont);
-    }
-
-    pub(super) fn lower_new_enum(
-        &mut self,
-        (variant, variant_id): (&str, u32),
-        argc: usize,
-        origin: bool,
-        ip: usize,
-        span: crate::lexer::Span,
-    ) {
-        let mut payload: Vec<Word> = (0..argc).map(|_| self.pop()).collect();
-        payload.reverse();
-        let size = (argc * SLOT as usize) as u32;
-        let buf = StackSlotData::new(StackSlotKind::ExplicitSlot, size, 3);
-        let buf = self.bcx.create_sized_stack_slot(buf);
-        let buf = self.bcx.ins().stack_addr(types::I64, buf, 0);
-        for (k, &word) in payload.iter().enumerate() {
-            self.store(word, (buf, k as i32 * SLOT));
-        }
-        let (ptr, len) = self.name_const(variant);
-        let mut args = vec![ptr, len];
-        let mut constant = |n: i64| self.bcx.ins().iconst(types::I64, n);
-        args.extend([
-            constant(i64::from(variant_id)),
-            buf,
-            constant(argc as i64),
-            constant(i64::from(origin)),
-            constant(i64::from(span.line)),
-            constant(i64::from(span.col)),
-            constant(i64::from(span.file)),
-        ]);
-        self.lower_out_helper(self.helpers.new_enum, &args, ip);
     }
 }

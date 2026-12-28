@@ -112,6 +112,7 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::NewMap(_)
         | Op::NewStruct(..)
         | Op::NewEnum { .. }
+        | Op::NewTuple(_)
         | Op::GetField { .. }
         | Op::GetIndex
         | Op::SetField { .. }
@@ -143,11 +144,9 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::LeaveDeferScope
         | Op::DrainHandlerDefers
         | Op::Drain(_)
-        | Op::Try
         | Op::JsonDecode(_)
         | Op::Json(_)
         | Op::ErrorOrigin
-        | Op::NewTuple(_)
         | Op::NewSet(_)
         | Op::NewCell
         | Op::CellLoad
@@ -175,7 +174,7 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::PushHandler(_)
         | Op::WaitPoll(_) => OpClass::Interpreted,
         // They read the object with no helper.
-        Op::EnsureEnum(_) | Op::MatchArm { .. } => {
+        Op::EnsureEnum(_) | Op::MatchArm { .. } | Op::Try => {
             if DIRECT {
                 OpClass::Native
             } else {

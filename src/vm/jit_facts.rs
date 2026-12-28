@@ -204,11 +204,11 @@ pub(super) fn step(op: &Op, state: &mut State) {
         | Op::NotEq
         | Op::Contains
         | Op::GetIndex => state.unknown(2),
-        Op::Not | Op::AsBool | Op::GetField { .. } => state.unknown(1),
+        Op::Not | Op::AsBool | Op::GetField { .. } | Op::Try => state.unknown(1),
         Op::True | Op::False | Op::Nil | Op::GetGlobalSlot(_) | Op::GetCaptured(_) => {
             state.unknown(0);
         }
-        Op::NewEnum { argc, .. } => state.unknown(*argc),
+        Op::NewEnum { argc, .. } | Op::NewTuple(argc) => state.unknown(*argc),
         Op::Pop | Op::DefineGlobalSlot(_) | Op::SetGlobalSlot(_) => {
             state.pop();
         }
@@ -270,12 +270,10 @@ pub(super) fn step(op: &Op, state: &mut State) {
         | Op::LeaveDeferScope
         | Op::DrainHandlerDefers
         | Op::Drain(_)
-        | Op::Try
         | Op::JsonDecode(_)
         | Op::Json(_)
         | Op::ErrorOrigin
         | Op::NewList(_)
-        | Op::NewTuple(_)
         | Op::NewMap(_)
         | Op::NewSet(_)
         | Op::NewStruct(..)
@@ -317,7 +315,7 @@ fn two(state: &mut State, kind: BinKind) {
 }
 
 /// Each op after `ip` in the control flow.
-fn successors(op: &Op, ip: usize, mut visit: impl FnMut(usize)) {
+pub(super) fn successors(op: &Op, ip: usize, mut visit: impl FnMut(usize)) {
     op.jump_targets(&mut visit);
     if !matches!(op, Op::Jump(_) | Op::Return) {
         visit(ip + 1);
