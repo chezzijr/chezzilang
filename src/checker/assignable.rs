@@ -438,7 +438,7 @@ impl Checker {
     ///
     /// Order matters: `assignable` first (rule a — an already-legal value is never wrapped), then
     /// "already a carrier" (never re-wrap `Option[Option[T]]`/`Result[Option[T],E]`), then
-    /// `ty_fully_concrete(ret)` (rule c — a generic slot `T?` declines). The wrap arms use plain
+    /// `known_here(ret)` (rule c — a generic slot `T?` declines). The wrap arms use plain
     /// `assignable` (rule b — no chaining onto int→float: `float?: return 1` must keep erroring).
     pub(super) fn wrap_mode(&self, ret: &Ty, ty: &Ty) -> Option<crate::checker::Wrap> {
         if self.assignable(ret, ty) {
@@ -447,7 +447,7 @@ impl Checker {
         if matches!(ty, Ty::Option(_) | Ty::Result(..)) {
             return None;
         }
-        if !crate::checker::ty_fully_concrete(ret) {
+        if !self.known_here(ret) {
             return None;
         }
         match ret.carrier_parts() {
@@ -484,7 +484,7 @@ impl Checker {
     pub(super) fn ret_coerce_bare(&self, ret: &Ty) -> Option<crate::checker::RetCoerce> {
         if let Ty::Result(t, _) = ret
             && **t == Ty::Nil
-            && crate::checker::ty_fully_concrete(ret)
+            && self.known_here(ret)
         {
             return Some(crate::checker::RetCoerce::WrapOkNil);
         }

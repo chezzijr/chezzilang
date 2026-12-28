@@ -328,7 +328,7 @@ impl Checker {
                     s
                 } else if let Some(h) = hint
                     && let Some(h) = &self.fill_slot(h, &[prev.clone(), t.clone()])
-                    && ty_fully_concrete(h)
+                    && self.known_here(h)
                     && (owned || !self.differ_by_carrier(&prev, &t))
                     && self.assignable(h, &prev)
                     && self.assignable(h, &t)

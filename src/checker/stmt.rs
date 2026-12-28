@@ -134,7 +134,7 @@ impl Checker {
                     let mark = self.diag_mark();
                     let target_ty = self.assign_slot_ty(target);
                     self.diag_rollback(mark);
-                    if ty_concrete_but(&target_ty, &|n| self.rigid_param(n, &[])) {
+                    if self.known_here(&target_ty) {
                         if *op == AssignOp::Eq {
                             self.infer_arg(value, Some(&target_ty))
                         } else {
@@ -299,8 +299,8 @@ impl Checker {
                         let expected = self.resolve_type_at(&field.ty, def.span, TypePos::Field);
                         self.current_self_ty = saved_field_self;
                         // Same seeding, same gate, same reasons as the parameter default above.
-                        let fseed = ty_concrete_but(&expected, &|n| self.rigid_param(n, &[]))
-                            || self.generic_fn_value_sig(def).is_none();
+                        let fseed =
+                            self.known_here(&expected) || self.generic_fn_value_sig(def).is_none();
                         let fhint = fseed.then(|| expected.clone());
                         let saved_dsd = std::mem::replace(&mut self.decl_site_default, true);
                         let actual = self.infer_arg(def, fhint.as_ref());

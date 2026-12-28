@@ -734,9 +734,9 @@ impl Ty {
     }
 
     /// The types `self` is built from, in order: a slice and, for a two-part type, the last one (a
-    /// map's value, a result's error, a fn's return). THE owner of "what is inside a type":
-    /// [`Self::child_pairs`], [`Self::map_children`] and [`Self::zip_children`] read it, so a new
-    /// variant is placed here and nowhere else.
+    /// map's value, a result's error, a fn's return). The owner of "what is inside a type":
+    /// [`Self::child_pairs`], [`Self::map_children`] and [`Self::zip_children`] read it. A walk that
+    /// answers per variant (`has_hole`, `subst`) lists the variants itself, with no `_`.
     pub(crate) fn children(&self) -> (&[Ty], Option<&Ty>) {
         match self {
             Ty::List(x)

@@ -196,7 +196,10 @@ impl Checker {
             let want: Vec<Ty> = wp.params.iter().map(|t| subst(t, sub)).collect();
             // Presence in `sub` is NOT enough: `enforce_bounds` silently SKIPS a param missing from
             // the map, and a param bound to a partly-`Unknown` type has no runtime identity either.
-            let concrete = sub.get(w).filter(|t| ty_fully_concrete(t));
+            // A bare `T` of the caller is forwarded below.
+            let concrete = sub
+                .get(w)
+                .filter(|t| !matches!(t, Ty::Param(_)) && self.known_here(t));
             // The `Ty::Struct`/`Ty::Enum` name IS the runtime identity key (`<module-key>::Name`,
             // bare for a std/native type) — the checker and the compiler derive it from the same
             // `resolver::module_keys`, so this is exactly what `do_static_call` resolves. A builtin
@@ -517,7 +520,7 @@ impl Checker {
             // ordering resolves); an Unknown/param-cored one defers to the loop-back's refined
             // checking-mode re-inference, which recovers the concrete type.
             if passes.get(i).is_some_and(|p| p.masks_ret())
-                && matches!(actual, Ty::Func { ret, .. } if ty_fully_concrete(ret))
+                && matches!(actual, Ty::Func { ret, .. } if self.known_here(ret))
             {
                 unify(decl, &self.slot_view(decl, actual), &mut sub);
             }
@@ -1055,6 +1058,26 @@ impl Checker {
         Some(refined)
     }
 
+    /// `refined`, the type of the closure `arg` read at its slot, with a hole for each of the call's
+    /// type parameters `tps` that it only repeats from the slot. Any other argument is unchanged.
+    fn without_own_params(
+        &self,
+        refined: &Ty,
+        arg: &Expr,
+        tps: &[TyParam],
+        map: &HashMap<String, Ty>,
+    ) -> Ty {
+        if !matches!(arg.kind, ExprKind::Closure { .. }) {
+            return refined.clone();
+        }
+        let free = |n: &String| tps.iter().any(|tp| tp.name == *n) && !map.contains_key(n);
+        // A caller's `T` in scope under the same name is a type of its own.
+        let mut hole = |t: &Ty| {
+            matches!(t, Ty::Param(n) if free(n) && !self.rigid_param(n, &[])).then_some(Ty::Unknown)
+        };
+        super::tyvar::map_ty(refined, &mut hole)
+    }
+
     /// Bug D's closure-return recovery, shared by the generic-METHOD (`infer_generic_method`) and
     /// generic FREE-FN/module-qualified-fn (`infer_generic_call`) HOF paths. After pass-1 unification
     /// has seeded `map` with everything the argument SHAPES pin, this:
@@ -1121,7 +1144,10 @@ impl Checker {
             // return-only `[U]`, a SIBLING closure binding the SAME `[U]` to a CONFLICTING type sees `want`
             // now CONCRETE and is REJECTED by the soundness check below, instead of being silently dropped
             // by only-bind-unbound `unify` (adversarial-review bug 2: `two(fn(x): x*2, fn(x): str(x))`).
-            self.unify_arg(decl, &refined, map);
+            // The body decides the result only. An unannotated parameter took its type from the slot,
+            // so one the call has not solved is there under its own name (`T`) and solves nothing.
+            let solves = self.without_own_params(&refined, arg, tps, map);
+            self.unify_arg(decl, &solves, map);
             // SOUNDNESS: the closure's REFINED result meets the slot's, read with every parameter
             // solved so far (`fn() -> P[T]` with a body `5` solves nothing and is still no `P`). One
             // that no argument solves yet fits anything; one solved to a type that is still open

@@ -304,7 +304,7 @@ impl Checker {
                 || matches!(x, Ty::Struct(n, args) if BuiltinType::is_cursor(n, args));
             open.then_some(Ty::Int)
         });
-        ty_concrete_but(&closed, &|n| self.rigid_param(n, &[]))
+        self.known_here(&closed)
     }
 
     /// Does `t` hold a protocol, outside a fn type, with a type argument that is not `solved`?
@@ -444,10 +444,7 @@ impl Checker {
                 if let Some(args) = self.sole_protocol_args(a, p) {
                     return Ty::Protocol(p.clone(), args);
                 }
-                if !dargs
-                    .iter()
-                    .all(|t| ty_concrete_but(t, &|n| self.rigid_param(n, &[])))
-                {
+                if !dargs.iter().all(|t| self.known_here(t)) {
                     *choice = self.listing_choice_text(a, p).or(choice.take());
                 }
                 a.clone()

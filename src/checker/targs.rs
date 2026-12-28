@@ -283,7 +283,7 @@ impl Checker {
     /// types move and no aliased mutable value is re-typed:
     ///
     /// 1. no turbofish
-    /// 2. the hint is `ty_fully_concrete` (DEC-054)
+    /// 2. the hint is `known_here` (DEC-054): a hole or a callee's open `T` declines
     /// 3. the result as inferred is NOT already assignable to the hint
     /// 4. every re-bound param's new type accepts its old one
     /// 5. every argument is still assignable to its declared slot under the new binding (this is
@@ -305,7 +305,7 @@ impl Checker {
         let Some(h) = &self.fill_slot(h, &[subst(shape, sub)]) else {
             return;
         };
-        if explicit || !ty_fully_concrete(h) || self.assignable(h, &subst(shape, sub)) {
+        if explicit || !self.known_here(h) || self.assignable(h, &subst(shape, sub)) {
             return;
         }
         let want = hint_bindings(shape, h);
@@ -314,7 +314,7 @@ impl Checker {
         for tp in tps {
             if let (Some(have), Some(w)) = (sub.get(&tp.name), want.get(&tp.name))
                 && have != w
-                && ty_fully_concrete(w)
+                && self.known_here(w)
                 && self.assignable(w, have)
             {
                 cand.insert(tp.name.clone(), w.clone());
@@ -526,6 +526,13 @@ impl Checker {
     /// params of the call being inferred (a HOF callee's free `U` spelled like the caller's `U`).
     pub(super) fn rigid_param(&self, n: &str, call_free: &[String]) -> bool {
         self.shadowing_type_param(n) && !call_free.iter().any(|f| f == n)
+    }
+
+    /// Is every part of `ty` known here? The enclosing item's own `T` is a type in its body; a callee's
+    /// open one and a hole are not. The gate of a type read in this scope: [`ty_fully_concrete`]
+    /// refuses the enclosing `T` too, and is for a reader with no scope.
+    pub(super) fn known_here(&self, ty: &Ty) -> bool {
+        ty_concrete_but(ty, &|n| self.rigid_param(n, &[]))
     }
 
     /// The dead end that [`Self::shadowing_type_param`] leads to in every position except the

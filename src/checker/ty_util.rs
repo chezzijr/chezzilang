@@ -131,9 +131,8 @@ pub(super) fn ty_all_holes(ty: &Ty, ok: &dyn Fn(&Ty) -> bool) -> bool {
 }
 
 /// Is `ty` concrete up to the type params `rigid` accepts — an in-scope param standing as a type
-/// here ([`Checker::rigid_param`])? An `Unknown` leaf, or any other param, answers `false`. The gate
-/// of every hint that only SEEDS `expected_hint`; a gate that feeds `assignable` keeps
-/// [`ty_fully_concrete`] (DEC-054, DEC-025).
+/// here ([`Checker::rigid_param`])? An `Unknown` leaf, or any other param, answers `false`.
+/// [`Checker::known_here`] is the one for the enclosing item's own params.
 pub(super) fn ty_concrete_but(ty: &Ty, rigid: &dyn Fn(&str) -> bool) -> bool {
     ty_all_holes(ty, &|h| matches!(h, Ty::Param(n) if rigid(n)))
 }

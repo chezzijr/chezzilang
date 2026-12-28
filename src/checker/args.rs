@@ -318,7 +318,7 @@ impl Checker {
     fn read_at_solved_slot(&mut self, slot: &Ty, arg: &Expr) -> Option<Ty> {
         if self.generic_arg_prepass
             || !holds_protocol(slot)
-            || !ty_concrete_but(slot, &|n| self.rigid_param(n, &[]))
+            || !self.known_here(slot)
             || self.solved_slots.get(&arg.id.0) == Some(slot)
         {
             return None;
@@ -381,9 +381,7 @@ impl Checker {
         // A deferred overloaded value has no first-pass type: its re-inferred one is checked,
         // once its slot is known (a still-free return is the loop-back's to bind).
         let fallback = match pass {
-            ArgPass::Deferred if ty_concrete_but(expected, &|n| self.rigid_param(n, &[])) => {
-                &refined
-            }
+            ArgPass::Deferred if self.known_here(expected) => &refined,
             ArgPass::Checked | ArgPass::Prepass { .. } | ArgPass::Deferred => fallback,
         };
         if !self.assignable(expected, fallback) {
@@ -570,7 +568,6 @@ impl Checker {
             .map(|n| format!("`{n}`"))
             .collect::<Vec<_>>()
             .join(", ");
-        let turbo = names.join(", ");
         let word = if names.len() == 1 {
             "type parameter"
         } else {
@@ -579,7 +576,7 @@ impl Checker {
         self.error(
             span,
             format!(
-                "cannot infer {word} {list} of `{name}`; annotate `{name}[{turbo}](…)` or the closure parameters"
+                "cannot infer {word} {list} of `{name}`; write the type arguments or annotate the closure parameters"
             ),
         );
         for n in names {

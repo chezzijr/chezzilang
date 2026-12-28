@@ -18,6 +18,8 @@
 //! 6. `call_form_grid` — argument shapes x the 5 spellings of a generic call (fn, constructor,
 //!    `m.` constructor, enum variant, static method). One verdict per argument shape.
 //! 7. `type_children_grid` — a slot that holds `P[T]` x the type constructor around it.
+//! 8. `enclosing_param_grid` — a declared type that holds the enclosing fn's own `T` x the place
+//!    that reads it.
 
 #[path = "support/grid_cell.rs"]
 mod grid_cell;
@@ -1344,6 +1346,8 @@ const SHAPES: &[(&str, &[&str])] = &[
     ("U, T", &["fn(T) -> U", "T"]),
     ("U", &["U", "fn(int) -> U"]),
     ("T", &["T", "T"]),
+    ("T", &["List[T]", "fn(T) -> bool"]),
+    ("T", &["List[T]", "fn(T, T) -> bool"]),
 ];
 
 /// (shape, arguments, verdict): `Ok(targs)` is the solved `R[targs]`, `Err` a rejection.
@@ -1376,6 +1380,17 @@ const FORM_ROWS: &[FormRow] = &[
     (5, "1, \"a\"", Err("has type str, expected int")),
     (5, "[], [1]", Ok("List[int]")),
     (5, "None, ?1", Ok("int?")),
+    (6, "[1], fn(a): true", Ok("int")),
+    (
+        6,
+        "[], fn(a): true",
+        Err("cannot infer the type arguments of `a`"),
+    ),
+    (
+        7,
+        "[], fn(a, b): a < b",
+        Err("write the type arguments or annotate the closure parameters"),
+    ),
 ];
 
 fn shape_decls() -> String {
@@ -1399,7 +1414,8 @@ fn shape_decls() -> String {
 /// Red before the five spellings shared one solver: `m.` constructor, enum variant and static
 /// method in the 6 rows whose `U` only a closure body gives, and in the 5 rows where a closure
 /// returns another type than the solved one. Two such closures were accepted (`N1.V(fn(x): x * 2,
-/// fn(x): "{x}")` was an `N1[str]`).
+/// fn(x): "{x}")` was an `N1[str]`). The unsolved row was an `S6[T]`, the callee's own `T`, in all
+/// five.
 #[test]
 fn call_form_grid() {
     let mut cells = Vec::new();
@@ -1435,7 +1451,7 @@ fn call_form_grid() {
             });
         }
     }
-    assert_eq!(cells.len(), 19 * 5);
+    assert_eq!(cells.len(), 22 * 5);
     run_grid("call-form", &cells, &[]);
 }
 
@@ -1518,4 +1534,144 @@ fn type_children_grid() {
     ));
     assert_eq!(cells.len(), 8 * 3 + 1);
     run_grid("type-children", &cells, &[]);
+}
+
+// ===== grid VIII: a type that holds the enclosing item's own type parameter =====
+
+const OWN_PRE: &str = r#"import Shared from std.concurrency
+struct E1(Error) {
+    m: str
+    fn error(self) -> str {
+        return self.m
+    }
+}
+struct Er[T](Error) {
+    h: T
+    fn error(self) -> str {
+        return "e"
+    }
+}
+struct Pair[A, B] {
+    a: A
+    b: B
+}
+enum Ei[A, B] {
+    L(A)
+    R(B)
+}
+protocol Z {
+    fn z() -> Self
+}
+struct Bx[T](Z) {
+    v: List[T]
+    fn z() -> Bx[T] {
+        return Bx([])
+    }
+}
+fn mkp[A, B](a: A, b: B) -> Pair[A, B] {
+    return Pair(a, b)
+}
+fn made[S: Z](a: S) -> S {
+    return S.z()
+}
+fn call[T](f: fn() -> T) -> T {
+    return f()
+}
+"#;
+
+/// (place, what `f[T](c: H)` returns, its body, what `f(..)` prints).
+const OWN_ROWS: &[(&str, &str, &str, &str)] = &[
+    (
+        "widen_ctor",
+        "str",
+        "p: Pair[Error, {H}] = Pair(E1(\"a\"), c)\n    return p.a.error()",
+        "a",
+    ),
+    (
+        "widen_fn",
+        "str",
+        "p: Pair[Error, {H}] = mkp(E1(\"a\"), c)\n    return p.a.error()",
+        "a",
+    ),
+    (
+        "widen_variant",
+        "bool",
+        "p: Ei[Error, {H}] = Ei.L(E1(\"a\"))\n    return match p {\n        Ei.L(e): e.error() == \"a\"\n        Ei.R(_): false\n    }",
+        "true",
+    ),
+    (
+        "closure_result",
+        "str",
+        "g: fn() -> Pair[Error, {H}] = fn(): Pair(E1(\"a\"), c)\n    return g().a.error()",
+        "a",
+    ),
+    (
+        "if_branches",
+        "str",
+        "x: Pair[Error, {H}] = if true: Pair(E1(\"a\"), c) else: Pair(E1(\"b\"), c)\n    return x.a.error()",
+        "a",
+    ),
+    (
+        "present_payload",
+        "str",
+        "x: Pair[Error, {H}]? = ?Pair(E1(\"a\"), c)\n    return match x {\n        ?p: p.a.error()\n        None: \"none\"\n    }",
+        "a",
+    ),
+    (
+        "list_element",
+        "str",
+        "x: List[Pair[Error, {H}]] = [Pair(E1(\"a\"), c)]\n    return x[0].a.error()",
+        "a",
+    ),
+    (
+        "none_sibling",
+        "int",
+        "x := [None, ?c]\n    return x.len()",
+        "2",
+    ),
+    (
+        "static_witness",
+        "int",
+        "x := made(Bx([c]))\n    return x.v.len()",
+        "0",
+    ),
+    (
+        "bare_return",
+        "!Er[{H}]",
+        "if true {\n        return\n    }\n    return !Er(c)",
+        "()",
+    ),
+    (
+        "end_of_fn",
+        "!Er[{H}]",
+        "if false {\n        return !Er(c)\n    }",
+        "()",
+    ),
+    (
+        "callee_with_the_same_name",
+        "int",
+        "return call(fn(): 5)",
+        "5",
+    ),
+];
+
+/// The enclosing fn's own `T` is a type in its body, so `Pair[Error, T]` is as known there as
+/// `Pair[Error, int]`: every place that reads a declared type accepts it, bare or inside a handle.
+/// Red before `known_here`: every row but the last.
+#[test]
+fn enclosing_param_grid() {
+    let mut cells = Vec::new();
+    for (hold, value) in [("T", "1"), ("List[T]", "[1]"), ("Shared[T]", "Shared(1)")] {
+        for (name, ret, body, out) in OWN_ROWS {
+            let def =
+                format!("fn f[T](c: {{H}}) -> {ret} {{\n    {body}\n}}\n").replace("{H}", hold);
+            cells.push(main_only(
+                format!("{hold}/{name}"),
+                format!("{OWN_PRE}{def}print(f({value}))\n"),
+                Expect::Prints(out.to_string()),
+            ));
+        }
+    }
+    assert_eq!(cells.len(), 3 * 12);
+    run_grid("enclosing-param", &cells, &[]);
 }
