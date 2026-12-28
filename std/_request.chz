@@ -1,0 +1,18 @@
+# std._request — the native side of std.request, internal to std: use `std.request`.
+#
+# The HTTP and TLS crate, the redirects, the retry and the proxy are in `src/native/request.rs`.
+# A module apart, because a native module cannot hold the `ClientResponse` and `Client` of Chezzi code.
+
+import Fd from std._fd
+
+# Send one request and read the whole response: its status, its headers in the order they came, with
+# the names in lower case, and its body. `timeout_ms` limits all of it; 0 or less keeps the default
+# limits. With `follow` a redirect is followed; else it is the response.
+native fn send(method: str, url: str, body: bytes, headers: Map[str, str], timeout_ms: int,
+               follow: bool) -> (int, List[(str, str)], bytes)!
+# Start one request whose bodies are streams: the write end of the pipe that takes its body, and the
+# read end of the one that gives its response. `src/native/exchange.rs` describes the bytes in both.
+# `body` says if there is one; `length` is its length, or -1. A close of the second end stops the
+# request.
+native fn start(method: str, url: str, headers: Map[str, str], body: bool, length: int,
+                timeout_ms: int, follow: bool) -> (Fd, Fd)!

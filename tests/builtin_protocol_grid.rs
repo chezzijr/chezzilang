@@ -12,6 +12,7 @@ const PROTOCOLS: &[(&str, &str)] = &[
     ("BitAnd", "std.ops"),
     ("BitOr", "std.ops"),
     ("BitXor", "std.ops"),
+    ("BytesLike", "std.binary"),
     ("Collection", "std.collections"),
     ("Comparable", "std.cmp"),
     ("Contains", "std.ops"),
@@ -109,6 +110,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
         &[
             "Add",
             "Any",
+            "BytesLike",
             "Collection",
             "Comparable",
             "Contains",
@@ -129,6 +131,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
         &[
             "Add",
             "Any",
+            "BytesLike",
             "Collection",
             "Comparable",
             "Contains",
@@ -148,6 +151,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
         &[
             "Add",
             "Any",
+            "BytesLike",
             "Collection",
             "Comparable",
             "Contains",

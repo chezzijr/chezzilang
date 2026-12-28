@@ -101,8 +101,8 @@ print(p.x)                # 1  -- independent instances
 **A type's method set is one table** (wave 24 F4): its declared methods, then the method of each std
 protocol that it satisfies with no declaration behind it — `str`
 (`Stringable`), `eq` (`Eq`), `hash` (`Hashable`), `compare` (`Comparable`), the operator methods
-(`add`, `neg`, `index`, `set_index`, `slice`, `contains`, …), `iter` (`Iterable`) and `as_path`
-(`PathLike`). An intrinsic method is an ordinary method: `(5).str()`
+(`add`, `neg`, `index`, `set_index`, `slice`, `contains`, …), `iter` (`Iterable`), `as_path`
+(`PathLike`) and `as_bytes` (`BytesLike`). An intrinsic method is an ordinary method: `(5).str()`
 is `"5"`, `P(1).eq(P(1))` is `true`. A built-in satisfies only the std protocols its `native struct`
 declaration lists; it never meets a user protocol. Each intrinsic method is only as wide as its
 protocol's grant: `hash()` and `compare()` exist only on a type that lists `Hashable`/`Comparable`

@@ -325,7 +325,7 @@ impl Checker {
                         );
                     }
                     // Float params are coerced at the callee's prologue. Honor an optional trailing
-                    // tail (`min_params < params.len()`, e.g. `request.get(url, timeout_ms?)`); for
+                    // tail (`min_params < params.len()`); for
                     // plain sigs `min_params == params.len()`, identical to the old exact check.
                     if fsig.c_variadic {
                         self.check_c_variadic_args(method, &fsig.params, args, span);

@@ -26,6 +26,13 @@ _HEX: const str = "0123456789abcdef"
 # The ASCII blank class `strip` uses by default (Python `bytes.strip()`).
 _BLANK: const bytes = b" \t\n\r\x0b\x0c"
 
+# A value that gives its bytes: a `str` (as UTF-8), `bytes`, a `bytearray` (a copy), or a type of
+# your own that lists it. A function that takes any data has a `BytesLike` parameter.
+protocol BytesLike {
+    # The value as bytes.
+    fn as_bytes(self) -> bytes
+}
+
 # --- search -------------------------------------------------------------------------------------
 
 # The first index at which `needle` occurs in `b`, or `None`. The empty needle is at 0.

@@ -17,14 +17,44 @@ use std::path::Path;
 pub enum StreamFd {
     Tcp(TcpStream),
     Unix(UnixStream),
-    /// Our end of a pipe to a child. The child's end is another open file, so it still blocks.
-    Pipe(File),
+    /// Our end of a pipe to a child, or to the thread of a request. The other end is another open
+    /// file, so it still blocks.
+    Pipe(File, OnClose),
+}
+
+/// What runs when a pipe end closes, by `close` or by the garbage collector.
+pub struct OnClose(Option<Box<dyn FnOnce() + Send>>);
+
+impl std::fmt::Debug for OnClose {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "OnClose({})", self.0.is_some())
+    }
+}
+
+impl Drop for OnClose {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f();
+        }
+    }
 }
 
 impl StreamFd {
     /// A pipe end that does not block.
     pub fn pipe(end: impl Into<OwnedFd>) -> std::io::Result<StreamFd> {
-        let end = StreamFd::Pipe(File::from(end.into()));
+        StreamFd::pipe_with(end, OnClose(None))
+    }
+
+    /// [`StreamFd::pipe`], which runs `f` when it closes.
+    pub fn pipe_then(
+        end: impl Into<OwnedFd>,
+        f: impl FnOnce() + Send + 'static,
+    ) -> std::io::Result<StreamFd> {
+        StreamFd::pipe_with(end, OnClose(Some(Box::new(f))))
+    }
+
+    fn pipe_with(end: impl Into<OwnedFd>, on_close: OnClose) -> std::io::Result<StreamFd> {
+        let end = StreamFd::Pipe(File::from(end.into()), on_close);
         end.set_nonblocking(true)?;
         Ok(end)
     }
@@ -33,7 +63,7 @@ impl StreamFd {
         match self {
             StreamFd::Tcp(s) => s.as_raw_fd(),
             StreamFd::Unix(s) => s.as_raw_fd(),
-            StreamFd::Pipe(f) => f.as_raw_fd(),
+            StreamFd::Pipe(f, _) => f.as_raw_fd(),
         }
     }
 
@@ -41,7 +71,7 @@ impl StreamFd {
         match self {
             StreamFd::Tcp(s) => s.set_nonblocking(on),
             StreamFd::Unix(s) => s.set_nonblocking(on),
-            StreamFd::Pipe(f) => file_fd::set_nonblocking(f, on),
+            StreamFd::Pipe(f, _) => file_fd::set_nonblocking(f, on),
         }
     }
 
@@ -49,7 +79,7 @@ impl StreamFd {
         match self {
             StreamFd::Tcp(s) => s.local_addr().map(|a| a.to_string().into_bytes()),
             StreamFd::Unix(s) => unix_path_bytes(s.local_addr()?.as_pathname()),
-            StreamFd::Pipe(_) => Err(std::io::Error::from_raw_os_error(libc::ENOTSOCK)),
+            StreamFd::Pipe(..) => Err(std::io::Error::from_raw_os_error(libc::ENOTSOCK)),
         }
     }
 
@@ -57,7 +87,7 @@ impl StreamFd {
         match self {
             StreamFd::Tcp(s) => s.peer_addr().map(|a| a.to_string().into_bytes()),
             StreamFd::Unix(s) => unix_path_bytes(s.peer_addr()?.as_pathname()),
-            StreamFd::Pipe(_) => Err(std::io::Error::from_raw_os_error(libc::ENOTSOCK)),
+            StreamFd::Pipe(..) => Err(std::io::Error::from_raw_os_error(libc::ENOTSOCK)),
         }
     }
 
@@ -101,7 +131,7 @@ impl AsFd for StreamFd {
         match self {
             StreamFd::Tcp(s) => s.as_fd(),
             StreamFd::Unix(s) => s.as_fd(),
-            StreamFd::Pipe(f) => f.as_fd(),
+            StreamFd::Pipe(f, _) => f.as_fd(),
         }
     }
 }
@@ -111,7 +141,7 @@ impl std::io::Read for StreamFd {
         match self {
             StreamFd::Tcp(s) => s.read(buf),
             StreamFd::Unix(s) => s.read(buf),
-            StreamFd::Pipe(f) => f.read(buf),
+            StreamFd::Pipe(f, _) => f.read(buf),
         }
     }
 }
@@ -121,7 +151,7 @@ impl std::io::Write for StreamFd {
         match self {
             StreamFd::Tcp(s) => s.write(buf),
             StreamFd::Unix(s) => s.write(buf),
-            StreamFd::Pipe(f) => f.write(buf),
+            StreamFd::Pipe(f, _) => f.write(buf),
         }
     }
     fn flush(&mut self) -> std::io::Result<()> {

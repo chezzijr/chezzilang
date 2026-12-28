@@ -1,32 +1,22 @@
-//! `std.request` — a blocking HTTP/HTTPS client (M9), backed by `ureq` 3 (rustls TLS, no async
-//! runtime — fits the single-threaded engine). `get`/`post` return a `Result[ClientResponse]`; a non-2xx
-//! status is **not** an error (it comes back as a normal `ClientResponse` carrying the status), only
-//! transport/DNS/TLS failures lower to `Err`. `ClientResponse` is the synthetic struct
-//! `{ status: int, body: bytes, headers: map[str, str] }` (header names are lowercased by the `http`
-//! crate; each value is read as raw bytes and decoded latin-1, byte -> code point, which never
-//! fails — a UTF-8 `café` reads back `cafÃ©`, as CPython's `urllib` does, W14-30b). `body` is RAW
-//! BYTES: the binary-carrier standard (`docs/design/stdlib-gaps.md` §1) makes `bytes` the carrier and
-//! text an explicit `body.decode()` / `body.decode_lossy()`.
+//! `std._request` — the native half of `std.request`: a blocking HTTP/HTTPS client backed by `ureq` 3
+//! (rustls TLS, no async runtime). [`MEMBERS`] has two functions: `send` holds both bodies in memory
+//! and `start` ([`super::exchange`]) streams them. The verbs, the shared settings and the response type
+//! are Chezzi code (`std/request.chz`).
 //!
-//! `get_bytes(url, timeout_ms?)` is the "download or fail on non-2xx" convenience: it returns
-//! `Result[bytes]` (the body read byte-exact), GET-only + body-only. Since it has no status channel,
-//! a non-2xx status becomes `Err` (a 404 error page can't pose as a successful download). It is not a
-//! second body carrier; `get(...).body` is the same bytes with status and headers.
+//! A status is never an error here; only transport/DNS/TLS failures are. Header names are lowercased by
+//! the `http` crate; each value is read as raw bytes and decoded latin-1, byte -> code point, which
+//! never fails (a UTF-8 `café` reads back `cafÃ©`, as CPython's `urllib` does, W14-30b). A header sent
+//! more than once keeps all its values.
 //!
-//! Surface: `get(url, timeout_ms?)` / `post(url, body, timeout_ms?)`, the verb wrappers
-//! `put(url, body)` / `patch(url, body)` / `delete(url)` / `head(url)`, and the general
-//! `request(method, url, body, headers, timeout_ms?)` carrying a `map[str, str]` of custom request
-//! headers (read in insertion order). The optional trailing `timeout_ms: int` sets a per-request
-//! total deadline overriding the agent's default caps for that call (`<= 0`/omitted = defaults; a
-//! timeout lowers to `Err` like any transport failure). Streaming bodies are still deferred.
+//! `timeout_ms > 0` is one deadline over the whole call, the read of the body included; else the
+//! agent's default caps hold.
 //!
 //! Redirects are followed by `send`, one hop at a time, with Go's rules (see `send`): up to ten,
 //! and the eleventh redirect response is `Err("... too many redirects")`. Measured wire/message changes the ureq 2 -> 3 move
 //! brought: custom REQUEST header names go out lowercased (the `http` crate normalizes every
 //! `HeaderName`; RFC 9110 field names are case-insensitive); the `HTTP_PROXY`/`HTTPS_PROXY`/
 //! `ALL_PROXY` family and the lowercase twins are HONOURED, with Go's loopback exemption (`127.0.0.0/8`,
-//! `::1`, `localhost` go direct; W14-30d); `get_bytes`' non-2xx `Err` names the canonical reason,
-//! not the server's wire phrase (`http::StatusCode` drops it); and the parser REJECTS a control
+//! `::1`, `localhost` go direct; W14-30d); and the parser REJECTS a control
 //! byte or NUL in a header value, with a message naming the line as Go does (ureq 2 accepted it
 //! with the header dropped). An `HTTP/1.2` status line and an obs-fold continuation are accepted,
 //! the folded value joined with one space, as Go does (W14-30c; see `request_head`).
@@ -36,15 +26,15 @@
 //! and headers; see `send_hop`). Only the failed hop is re-sent (TICKET-212, TICKET-221).
 
 use super::request_head::{LenientHeadConnector, is_closed_idle};
-use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
+use super::{Host, HostError, Kind, NativeFn, NativeRet, exchange, expect_args};
 use std::io::Read;
 use std::time::{Duration, Instant};
 use ureq::http::{Request, Response};
 use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{Connector, DefaultConnector};
-use ureq::{Agent, AsSendBody, Body};
+use ureq::{Agent, AsSendBody, Body, SendBody};
 
-/// Cap on one response body (`get`'s `ClientResponse.body` and `get_bytes`). Mirrors
+/// Cap on one response body that is held in memory. Mirrors
 /// `io::read_bytes`' `MAX_READ_FILE_BYTES`; a hostile/huge download must not OOM the engine.
 // ponytail: 64MB cap mirrors io.read_bytes; make configurable only if a real download needs more.
 const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
@@ -68,19 +58,22 @@ thread_local! {
     ///
     /// The body-phase timeouts stay UNSET: ureq 2's read/write timeouts reset on every socket op, but
     /// ureq 3's are whole-phase deadlines that would kill a slow 64MB download.
-    static AGENT: Agent = {
-        let config = Agent::config_builder()
-            .http_status_as_error(false)
-            .allow_non_standard_methods(true)
-            .proxy(None)
-            .max_redirects(0)
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_send_request(Some(Duration::from_secs(30)))
-            .timeout_recv_response(Some(Duration::from_secs(30)))
-            .build();
-        let connector = DefaultConnector::new().chain(LenientHeadConnector);
-        Agent::with_parts(config, connector, DefaultResolver::default())
-    };
+    static AGENT: Agent = new_agent();
+}
+
+/// An agent with the settings that [`AGENT`] documents, and its own connections.
+pub(super) fn new_agent() -> Agent {
+    let config = Agent::config_builder()
+        .http_status_as_error(false)
+        .allow_non_standard_methods(true)
+        .proxy(None)
+        .max_redirects(0)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_send_request(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .build();
+    let connector = DefaultConnector::new().chain(LenientHeadConnector);
+    Agent::with_parts(config, connector, DefaultResolver::default())
 }
 
 /// Whether `url`'s host is loopback, which Go's `useProxy` exempts from the proxy env.
@@ -117,8 +110,8 @@ fn latin1(bytes: &[u8]) -> String {
 }
 
 /// Whether Go's `Request.isReplayable` holds: the method is GET/HEAD/OPTIONS/TRACE, or the request
-/// carries an `Idempotency-Key` or `X-Idempotency-Key` header. Every body here is a held `&str`, so
-/// it always rewinds, which is Go's other condition.
+/// carries an `Idempotency-Key` or `X-Idempotency-Key` header. A held body always rewinds, which is
+/// Go's other condition; a streamed one never comes here.
 fn is_replayable(method: &str, headers: &[(String, String)]) -> bool {
     matches!(method, "GET" | "HEAD" | "OPTIONS" | "TRACE")
         || headers.iter().any(|(k, _)| {
@@ -217,7 +210,7 @@ fn send_hop(
     url: &str,
     headers: &[(String, String)],
     deadline: Option<Instant>,
-    body: Option<&str>,
+    body: Option<&[u8]>,
 ) -> Result<Response<Body>, ureq::Error> {
     let attempt = |fresh: bool| {
         let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
@@ -232,6 +225,60 @@ fn send_hop(
     }
 }
 
+/// One request, but for its body.
+pub(super) struct Req {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub timeout: Option<Duration>,
+    /// Follow a redirect, or give it as the response?
+    pub follow: bool,
+}
+
+impl Req {
+    /// The request of a call whose arguments start `method, url`, with the headers, `timeout_ms` and
+    /// `follow` at the given indexes.
+    pub(super) fn from_args(
+        h: &mut dyn Host,
+        [headers, timeout_ms, follow]: [usize; 3],
+    ) -> Result<Req, HostError> {
+        let ms = h.arg_int(timeout_ms)?;
+        let mut headers = h.arg_str_map(headers)?;
+        // The framing follows the body that is sent, as in Go. A length that is not the body's would
+        // make ureq wait for the rest without end.
+        headers.retain(|(k, _)| {
+            !k.eq_ignore_ascii_case("content-length")
+                && !k.eq_ignore_ascii_case("transfer-encoding")
+        });
+        Ok(Req {
+            method: h.arg_str(0)?,
+            url: h.arg_str(1)?,
+            headers,
+            timeout: (ms > 0).then(|| Duration::from_millis(ms as u64)),
+            follow: h.arg_bool(follow)?,
+        })
+    }
+
+    /// The held `body`, or none at all when it is empty and the verb takes none.
+    pub(super) fn held<'a>(&self, body: &'a [u8]) -> ReqBody<'a> {
+        if !body.is_empty() || takes_body(&self.method) {
+            ReqBody::Held(body)
+        } else {
+            ReqBody::None
+        }
+    }
+}
+
+/// The body of a request.
+pub(super) enum ReqBody<'a> {
+    /// No body and no framing.
+    None,
+    Held(&'a [u8]),
+    /// Read once, while it is sent. With a length it has a `content-length`, without one it goes
+    /// `chunked`.
+    Stream(Box<dyn Read>, Option<u64>),
+}
+
 /// Run one request and follow its redirects one hop at a time, by Go's `Client.do`:
 /// 1. A 301/302/303 makes the next hop a bodiless GET (a HEAD stays HEAD); a 307/308 keeps the
 ///    method and the body ([`redirect_behavior`]). Once a hop drops the body, no later hop has it.
@@ -241,57 +288,73 @@ fn send_hop(
 ///    next redirect response is `Err(TooManyRedirects)`.
 ///
 /// Each hop decides its own retry with its own method and headers ([`send_hop`]), so only the
-/// failed hop is re-sent. `timeout` is one deadline over every hop and every retry.
-fn send(
-    method: &str,
-    url: &str,
-    headers: &[(String, String)],
-    timeout: Option<Duration>,
-    body: Option<&str>,
-) -> Result<Response<Body>, ureq::Error> {
-    AGENT.with(|agent| {
-        let deadline = timeout.map(|t| Instant::now() + t);
-        let (mut hop_method, mut hop_url, mut hop_hdrs, mut hop_body) =
-            (method.to_string(), url.to_string(), headers.to_vec(), body);
-        let (mut keep_sensitive, mut keep_body) = (true, true);
-        let mut redirects = 0;
-        loop {
-            let resp = send_hop(agent, &hop_method, &hop_url, &hop_hdrs, deadline, hop_body)?;
-            let Some((next_method, with_body)) =
-                redirect_behavior(resp.status().as_u16(), &hop_method)
-            else {
-                return Ok(resp);
-            };
-            let Some(location) = resp.headers().get(ureq::http::header::LOCATION) else {
-                return Ok(resp);
-            };
-            let bad = |e: &dyn std::fmt::Display| {
-                ureq::Error::BadUri(format!("failed to parse Location header {location:?}: {e}"))
-            };
-            let prev = url::Url::parse(&hop_url).map_err(|e| bad(&e))?;
-            let loc = location.to_str().map_err(|e| bad(&e))?;
-            let next = prev.join(loc).map_err(|e| bad(&e))?;
-            if redirects == MAX_REDIRECTS {
-                return Err(ureq::Error::TooManyRedirects);
+/// failed hop is re-sent. The timeout is one deadline over every hop and every retry.
+///
+/// A [`ReqBody::Stream`] is read once, so by Go's rules (a request without `GetBody`) it is never
+/// sent again: no retry, and a 307 or 308 is the response. So `agent` must hold no pooled connection,
+/// which the server may have closed.
+pub(super) fn send(agent: &Agent, req: &Req, body: ReqBody) -> Result<Response<Body>, ureq::Error> {
+    let (method, url, headers) = (req.method.as_str(), req.url.as_str(), &req.headers[..]);
+    let deadline = req.timeout.map(|t| Instant::now() + t);
+    let (body, mut stream) = match body {
+        ReqBody::None => (None, None),
+        ReqBody::Held(b) => (Some(b), None),
+        ReqBody::Stream(r, length) => (None, Some((r, length))),
+    };
+    let (mut hop_method, mut hop_url, mut hop_hdrs, mut hop_body) =
+        (method.to_string(), url.to_string(), headers.to_vec(), body);
+    let (mut keep_sensitive, mut keep_body) = (true, true);
+    let mut redirects = 0;
+    loop {
+        let streamed = stream.is_some();
+        let resp = match stream.take() {
+            Some((r, length)) => {
+                let mut headers = headers.to_vec();
+                headers.extend(length.map(|n| ("content-length".to_string(), n.to_string())));
+                let body = SendBody::from_owned_reader(r);
+                send_on(agent, method, url, &headers, req.timeout, false, body)?
             }
-            discard_redirect_body(resp);
-            let first = url::Url::parse(url).ok();
-            keep_sensitive &= match (next.host_str(), first.as_ref().and_then(|f| f.host_str())) {
-                (Some(n), Some(f)) => is_domain_or_subdomain(n, f),
-                _ => false,
-            };
-            keep_body &= with_body;
-            hop_hdrs = hop_headers(headers, &prev, &next, keep_sensitive, keep_body);
-            hop_method = next_method.to_string();
-            hop_body = if keep_body { body } else { None };
-            hop_url = next.to_string();
-            redirects += 1;
+            None => send_hop(agent, &hop_method, &hop_url, &hop_hdrs, deadline, hop_body)?,
+        };
+        if !req.follow {
+            return Ok(resp);
         }
-    })
+        let Some((next_method, with_body)) = redirect_behavior(resp.status().as_u16(), &hop_method)
+        else {
+            return Ok(resp);
+        };
+        if streamed && with_body {
+            return Ok(resp);
+        }
+        let Some(location) = resp.headers().get(ureq::http::header::LOCATION) else {
+            return Ok(resp);
+        };
+        let bad = |e: &dyn std::fmt::Display| {
+            ureq::Error::BadUri(format!("failed to parse Location header {location:?}: {e}"))
+        };
+        let prev = url::Url::parse(&hop_url).map_err(|e| bad(&e))?;
+        let loc = location.to_str().map_err(|e| bad(&e))?;
+        let next = prev.join(loc).map_err(|e| bad(&e))?;
+        if redirects == MAX_REDIRECTS {
+            return Err(ureq::Error::TooManyRedirects);
+        }
+        discard_redirect_body(resp);
+        let first = url::Url::parse(url).ok();
+        keep_sensitive &= match (next.host_str(), first.as_ref().and_then(|f| f.host_str())) {
+            (Some(n), Some(f)) => is_domain_or_subdomain(n, f),
+            _ => false,
+        };
+        keep_body &= with_body;
+        hop_hdrs = hop_headers(headers, &prev, &next, keep_sensitive, keep_body);
+        hop_method = next_method.to_string();
+        hop_body = if keep_body { body } else { None };
+        hop_url = next.to_string();
+        redirects += 1;
+    }
 }
 
 /// Build and run one request on `agent`. `fresh` makes every hop skip the pool: a request-level
-/// `max_idle_age` of zero refuses every pooled connection (ureq 3.4.2 `pool.rs` `get`).
+/// `max_idle_age` of zero refuses every pooled connection (ureq `pool.rs` `get`).
 fn send_on<T: AsSendBody>(
     agent: &Agent,
     method: &str,
@@ -324,62 +387,24 @@ fn send_on<T: AsSendBody>(
 }
 
 /// ureq 3's `Display` drops the URL that ureq 2 printed, so put the `"<url>: "` prefix back.
-fn transport_msg(url: &str, e: &ureq::Error) -> String {
+pub(super) fn transport_msg(url: &str, e: &ureq::Error) -> String {
     format!("{url}: {e}")
 }
 
-/// Build the `ClientResponse` struct value from its parts, its fields named as `std/request.chz` declares.
-pub(super) fn response_ret(
-    status: i64,
-    body: Vec<u8>,
-    headers: Vec<(String, String)>,
-) -> NativeRet {
-    NativeRet::Struct {
-        name: "ClientResponse".into(),
-        fields: vec![
-            ("status".into(), NativeRet::Int(status)),
-            ("body".into(), NativeRet::Bytes(body)),
-            (
-                "headers".into(),
-                NativeRet::Map(
-                    headers
-                        .into_iter()
-                        .map(|(k, v)| (NativeRet::Str(k), NativeRet::Str(v)))
-                        .collect(),
-                ),
-            ),
-        ],
-    }
+/// The headers of `resp`: each value on its own, those of one name in the order they came.
+pub(super) fn header_pairs(resp: &Response<Body>) -> Vec<(String, String)> {
+    resp.headers()
+        .iter()
+        .map(|(k, v)| (k.as_str().to_string(), latin1(v.as_bytes())))
+        .collect()
 }
 
-/// Read status, headers (sorted + deduped for determinism and to honor the map unique-key
-/// invariant; a header sent more than once is joined with `, `, as Python `requests` does, W14-30;
-/// each value is decoded latin-1, W14-30b), and the body as RAW BYTES out of a `Response<Body>`, then
-/// build a `Result[ClientResponse]`. Headers must be read before `into_body` consumes the response. A
-/// body-read failure (truncated/aborted stream) becomes `Err` rather than a misleading empty-body
-/// success.
+/// Read the whole response: `(status, headers, body)`. A body that ends short of its framing is an
+/// `Err`, never a short body that looks whole. Ceiling: a `Connection: close`-delimited body has no
+/// promised length, so there a premature close looks like the end (no HTTP client can tell).
 fn lower_response(resp: Response<Body>) -> NativeRet {
     let status = resp.status().as_u16() as i64;
-    let mut names: Vec<String> = resp
-        .headers()
-        .keys()
-        .map(|k| k.as_str().to_string())
-        .collect();
-    names.sort();
-    names.dedup(); // `keys()` is already unique; kept so the map invariant does not rest on it.
-    let headers: Vec<(String, String)> = names
-        .into_iter()
-        .map(|n| {
-            let joined = resp
-                .headers()
-                .get_all(n.as_str())
-                .iter()
-                .map(|v| latin1(v.as_bytes()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            (n, joined)
-        })
-        .collect();
+    let headers = header_pairs(&resp);
     let mut buf = Vec::new();
     match resp
         .into_body()
@@ -390,73 +415,18 @@ fn lower_response(resp: Response<Body>) -> NativeRet {
         Ok(_) if buf.len() as u64 > MAX_DOWNLOAD_BYTES => NativeRet::Err(format!(
             "failed to read response body: response exceeds the {MAX_DOWNLOAD_BYTES}-byte limit"
         )),
-        Ok(_) => NativeRet::Ok(Box::new(response_ret(status, buf, headers))),
+        Ok(_) => NativeRet::Ok(Box::new(NativeRet::Tuple(vec![
+            NativeRet::Int(status),
+            NativeRet::List(
+                headers
+                    .into_iter()
+                    .map(|(k, v)| NativeRet::Tuple(vec![NativeRet::Str(k), NativeRet::Str(v)]))
+                    .collect(),
+            ),
+            NativeRet::Bytes(buf),
+        ]))),
         Err(e) => NativeRet::Err(format!("failed to read response body: {e}")),
     }
-}
-
-/// Map a ureq call result to a chezzi `Result[ClientResponse]`. A `>= 400` status is a normal `Response`
-/// (the agent sets `http_status_as_error(false)`); only transport-level failures
-/// (DNS/TLS/timeout/connection/parse) become `Err`.
-fn lower_result(url: &str, r: Result<Response<Body>, ureq::Error>) -> NativeRet {
-    match r {
-        Ok(resp) => lower_response(resp),
-        Err(e) => NativeRet::Err(transport_msg(url, &e)),
-    }
-}
-
-/// Read a `Response<Body>`'s body as raw bytes (byte-exact, no UTF-8 decode) into a `Result[bytes]`.
-/// A download exceeding `MAX_DOWNLOAD_BYTES` lowers to `Err`; a read that errors mid-stream (e.g. a
-/// `Content-Length`/chunked body that ends short) also lowers to `Err` rather than a lying empty-body
-/// success. Ceiling: a `Connection: close`-delimited body has no promised length, so a premature peer
-/// close is indistinguishable from a clean end — that returns `Ok(partial)` (no HTTP client can detect
-/// it). Called only for a non-`>= 400` response — that status is turned into `Err`
-/// by [`lower_result_bytes`] before we get here, so the caller never mistakes a 404/500 error page for
-/// a successful download. Headers are dropped — a binary download is GET-only and body-only.
-fn lower_response_bytes(resp: Response<Body>) -> NativeRet {
-    let mut buf = Vec::new();
-    match resp
-        .into_body()
-        .into_reader()
-        .take(MAX_DOWNLOAD_BYTES + 1)
-        .read_to_end(&mut buf)
-    {
-        Ok(_) if buf.len() as u64 > MAX_DOWNLOAD_BYTES => NativeRet::Err(format!(
-            "download exceeds the {MAX_DOWNLOAD_BYTES}-byte limit"
-        )),
-        Ok(_) => NativeRet::Ok(Box::new(NativeRet::Bytes(buf))),
-        Err(e) => NativeRet::Err(format!("failed to read response body: {e}")),
-    }
-}
-
-/// Byte twin of [`lower_result`], but NOT status-transparent: `get_bytes` returns a bare
-/// `Result[bytes]` with no status channel, so unlike the text `get` (which surfaces a `>= 400` as a
-/// normal `ClientResponse` for the caller to inspect), a `>= 400` status here MUST become `Err` — otherwise a
-/// 404/500 HTML error page comes back as `Ok(bytes)` and a caller writes it to disk as if the download
-/// succeeded. This matches `io.read_bytes` semantics (a failed read is `Err`, not empty `Ok`). The
-/// threshold is `>= 400`, not `!is_success()`, so a body-less 304 still answers `Ok`.
-fn lower_result_bytes(url: &str, r: Result<Response<Body>, ureq::Error>) -> NativeRet {
-    match r {
-        Ok(resp) if resp.status().as_u16() >= 400 => NativeRet::Err(format!(
-            "HTTP {} {}",
-            resp.status().as_u16(),
-            resp.status().canonical_reason().unwrap_or("")
-        )),
-        Ok(resp) => lower_response_bytes(resp),
-        Err(e) => NativeRet::Err(transport_msg(url, &e)),
-    }
-}
-
-fn do_get(url: &str, timeout: Option<Duration>) -> NativeRet {
-    lower_result(url, send("GET", url, &[], timeout, None))
-}
-
-fn do_get_bytes(url: &str, timeout: Option<Duration>) -> NativeRet {
-    lower_result_bytes(url, send("GET", url, &[], timeout, None))
-}
-
-fn do_post(url: &str, body: &str, timeout: Option<Duration>) -> NativeRet {
-    lower_result(url, send("POST", url, &[], timeout, Some(body)))
 }
 
 /// Whether ureq 3 frames an empty body on this verb. A `()` body on these puts
@@ -467,101 +437,26 @@ fn takes_body(method: &str) -> bool {
         .any(|m| method.eq_ignore_ascii_case(m))
 }
 
-/// The general request path shared by `request`/`put`/`patch`/`delete`/`head`: build a request for
-/// `method` (UPPERCASE verb), apply each custom header, then send. A non-empty `body` is sent as is;
-/// an empty `body` on POST/PUT/PATCH sends `""` (framed `content-length: 0`, never chunked) and on any
-/// other verb sends no body at all (no framing — correct for `DELETE`/`HEAD`/header-only calls). A
-/// `Some(timeout)` applies a per-request total deadline overriding the agent's default caps for this
-/// one call (a hit lowers to `Err` like any transport failure). Lowers to `Result[ClientResponse]` exactly
-/// like `get`/`post`.
-fn do_request(
-    method: &str,
-    url: &str,
-    body: &str,
-    headers: &[(String, String)],
-    timeout: Option<Duration>,
-) -> NativeRet {
-    let body = if !body.is_empty() || takes_body(method) {
-        Some(body)
-    } else {
-        None
-    };
-    lower_result(url, send(method, url, headers, timeout, body))
+/// Run `req` with a held `body` and read the whole response.
+fn run(req: &Req, body: &[u8]) -> NativeRet {
+    match AGENT.with(|agent| send(agent, req, req.held(body))) {
+        Ok(resp) => lower_response(resp),
+        Err(e) => NativeRet::Err(transport_msg(&req.url, &e)),
+    }
 }
 
-/// The `timeout_ms: int = 0` argument at index `idx` (the call site or, through a fn value, the
-/// callee fills `0` from the decl): `0` or a negative value -> `None` (the agent's default
-/// limits); a positive value -> `Some(Duration)`.
-fn read_timeout(h: &mut dyn Host, idx: usize) -> Result<Option<Duration>, HostError> {
-    let ms = h.arg_int(idx)?;
-    Ok((ms > 0).then(|| Duration::from_millis(ms as u64)))
-}
-
-fn get(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    let url = h.arg_str(0)?;
-    let timeout = read_timeout(h, 1)?;
-    Ok(do_get(&url, timeout))
-}
-
-/// `get_bytes(url, timeout_ms?)` — download a body as raw `bytes` (byte-exact, no UTF-8 decode), the
-/// HTTP sibling of `io.read_bytes` / `Socket.read_bytes`. Body-only: a non-2xx status is an `Err` (so
-/// a 404/500 error page can't masquerade as a successful download), headers are dropped.
-fn get_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    let url = h.arg_str(0)?;
-    let timeout = read_timeout(h, 1)?;
-    Ok(do_get_bytes(&url, timeout))
-}
-
-fn post(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    let (url, body) = (h.arg_str(0)?, h.arg_str(1)?);
-    let timeout = read_timeout(h, 2)?;
-    Ok(do_post(&url, &body, timeout))
-}
-
-/// `request(method, url, body, headers, timeout_ms?)` — the general verb + custom-header entry
-/// point. `headers` is a `map[str, str]` read in insertion order (deterministic);
-/// the optional trailing `timeout_ms: int` overrides the agent default caps for this call.
-fn request(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    let (method, url, body) = (h.arg_str(0)?, h.arg_str(1)?, h.arg_str(2)?);
-    let headers = h.arg_str_map(3)?;
-    let timeout = read_timeout(h, 4)?;
-    Ok(do_request(&method, &url, &body, &headers, timeout))
-}
-
-fn put(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "put", 2)?;
-    let (url, body) = (h.arg_str(0)?, h.arg_str(1)?);
-    Ok(do_request("PUT", &url, &body, &[], None))
-}
-
-fn patch(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "patch", 2)?;
-    let (url, body) = (h.arg_str(0)?, h.arg_str(1)?);
-    Ok(do_request("PATCH", &url, &body, &[], None))
-}
-
-fn delete(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "delete", 1)?;
-    let url = h.arg_str(0)?;
-    Ok(do_request("DELETE", &url, "", &[], None))
-}
-
-fn head(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "head", 1)?;
-    let url = h.arg_str(0)?;
-    Ok(do_request("HEAD", &url, "", &[], None))
+/// `send(method, url, body, headers, timeout_ms, follow)`.
+fn send_held(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "send", 6)?;
+    let req = Req::from_args(h, [3, 4, 5])?;
+    let body = h.arg_bytes(2)?;
+    Ok(run(&req, &body))
 }
 
 /// Callable members. `(name, fn, kind)`.
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
-    ("get", get, Kind::Blocking),
-    ("get_bytes", get_bytes, Kind::Blocking),
-    ("post", post, Kind::Blocking),
-    ("request", request, Kind::Blocking),
-    ("put", put, Kind::Blocking),
-    ("patch", patch, Kind::Blocking),
-    ("delete", delete, Kind::Blocking),
-    ("head", head, Kind::Blocking),
+    ("send", send_held, Kind::Blocking),
+    ("start", exchange::start, Kind::Blocking),
 ];
 
 #[cfg(test)]
@@ -571,43 +466,37 @@ mod tests {
     use std::net::TcpListener;
     use std::thread;
 
-    /// Pull a named field out of a lowered `ClientResponse` struct `NativeRet` (test helper).
+    /// `status`, `headers` or `body` of a lowered response.
     fn field<'a>(ret: &'a NativeRet, key: &str) -> &'a NativeRet {
         let NativeRet::Ok(inner) = ret else {
-            panic!("expected ?ClientResponse, got {ret:?}");
+            panic!("expected a response, got {ret:?}");
         };
-        let NativeRet::Struct { name, fields } = inner.as_ref() else {
-            panic!("expected Struct, got {inner:?}");
+        let NativeRet::Tuple(parts) = inner.as_ref() else {
+            panic!("expected Tuple, got {inner:?}");
         };
-        assert_eq!(name, "ClientResponse");
-        &fields
-            .iter()
-            .find(|(k, _)| k == key)
-            .expect("field present")
-            .1
+        let at = ["status", "headers", "body"].iter().position(|k| *k == key);
+        &parts[at.expect("a part of the response")]
     }
 
-    #[test]
-    fn response_ret_builds_struct_with_header_map() {
-        let ret = NativeRet::Ok(Box::new(response_ret(
-            201,
-            b"hi".to_vec(),
-            vec![("x-test".into(), "yes".into())],
-        )));
-        assert_eq!(field(&ret, "status"), &NativeRet::Int(201));
-        assert_eq!(field(&ret, "body"), &NativeRet::Bytes(b"hi".to_vec()));
-        match field(&ret, "headers") {
-            NativeRet::Map(entries) => {
-                assert_eq!(
-                    entries[0],
-                    (
-                        NativeRet::Str("x-test".into()),
-                        NativeRet::Str("yes".into())
-                    )
-                );
-            }
-            other => panic!("expected Map, got {other:?}"),
-        }
+    fn do_request(
+        method: &str,
+        url: &str,
+        body: &str,
+        headers: &[(String, String)],
+        timeout: Option<Duration>,
+    ) -> NativeRet {
+        let req = Req {
+            method: method.into(),
+            url: url.into(),
+            headers: headers.to_vec(),
+            timeout,
+            follow: true,
+        };
+        run(&req, body.as_bytes())
+    }
+
+    fn do_get(url: &str, timeout: Option<Duration>) -> NativeRet {
+        do_request("GET", url, "", &[], timeout)
     }
 
     /// Serve one canned HTTP/1.1 response on a fresh loopback port; returns the bound URL and the
@@ -648,19 +537,11 @@ mod tests {
 
         assert_eq!(field(&ret, "status"), &NativeRet::Int(200));
         assert_eq!(field(&ret, "body"), &NativeRet::Bytes(b"hello".to_vec()));
-        match field(&ret, "headers") {
-            NativeRet::Map(entries) => {
-                // ureq lowercases header names.
-                assert!(
-                    entries
-                        .iter()
-                        .any(|(k, v)| *k == NativeRet::Str("x-test".into())
-                            && *v == NativeRet::Str("hi".into())),
-                    "x-test header missing: {entries:?}"
-                );
-            }
-            other => panic!("expected Map, got {other:?}"),
-        }
+        // ureq lowercases header names.
+        assert!(
+            header_pairs(&ret).contains(&("x-test".into(), "hi".into())),
+            "x-test header missing: {ret:?}"
+        );
     }
 
     #[test]
@@ -777,80 +658,13 @@ mod tests {
     const BINARY_PAYLOAD: &[u8] = b"\xff\xfe\x00PNG\x89";
 
     #[test]
-    fn get_bytes_returns_body_byte_exact() {
-        let (url, handle) = serve_once_bytes(BINARY_PAYLOAD);
-        let ret = do_get_bytes(&url, None);
-        handle.join().unwrap();
-        assert_eq!(
-            ret,
-            NativeRet::Ok(Box::new(NativeRet::Bytes(BINARY_PAYLOAD.to_vec())))
-        );
-    }
-
-    #[test]
-    fn get_response_body_is_the_same_exact_bytes_as_get_bytes() {
-        // Both paths hand back the raw bytes; `get` additionally keeps status and headers.
+    fn a_binary_response_body_is_byte_exact() {
         let (url, handle) = serve_once_bytes(BINARY_PAYLOAD);
         let resp = do_get(&url, None);
         handle.join().unwrap();
         assert_eq!(
             field(&resp, "body"),
             &NativeRet::Bytes(BINARY_PAYLOAD.to_vec())
-        );
-
-        let (url2, handle2) = serve_once_bytes(BINARY_PAYLOAD);
-        let bytes = do_get_bytes(&url2, None);
-        handle2.join().unwrap();
-        assert_eq!(
-            bytes,
-            NativeRet::Ok(Box::new(NativeRet::Bytes(BINARY_PAYLOAD.to_vec())))
-        );
-    }
-
-    #[test]
-    fn get_bytes_truncated_body_is_err() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let handle = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 1024];
-            let _ = stream.read(&mut buf);
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort")
-                .unwrap();
-        });
-        let ret = do_get_bytes(&format!("http://{addr}/"), None);
-        handle.join().unwrap();
-        assert!(
-            matches!(ret, NativeRet::Err(_)),
-            "expected Err for truncated body, got {ret:?}"
-        );
-    }
-
-    #[test]
-    fn get_bytes_non_2xx_status_is_err() {
-        // A 404 with an HTML error-page body must NOT come back as Ok(bytes) — get_bytes has no
-        // status channel, so the failure has to surface as Err or a caller writes the error page to
-        // disk thinking the download succeeded.
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let handle = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 1024];
-            let _ = stream.read(&mut buf);
-            let body = b"<html>not found</html>";
-            let head = format!(
-                "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\n\r\n",
-                body.len()
-            );
-            stream.write_all(head.as_bytes()).unwrap();
-            stream.write_all(body).unwrap();
-        });
-        let ret = do_get_bytes(&format!("http://{addr}/"), None);
-        handle.join().unwrap();
-        assert!(
-            matches!(ret, NativeRet::Err(_)),
-            "expected Err for a 404, got {ret:?}"
         );
     }
 
@@ -884,16 +698,19 @@ mod tests {
         (format!("http://{addr}/"), handle)
     }
 
-    /// The `(name, value)` pairs of a lowered `ClientResponse`'s `headers` map, in map order.
+    /// The `(name, value)` pairs of a lowered response, in order.
     fn header_pairs(ret: &NativeRet) -> Vec<(String, String)> {
-        let NativeRet::Map(entries) = field(ret, "headers") else {
-            panic!("expected Map headers");
+        let NativeRet::List(entries) = field(ret, "headers") else {
+            panic!("expected a List of headers");
         };
         entries
             .iter()
-            .map(|(k, v)| match (k, v) {
-                (NativeRet::Str(k), NativeRet::Str(v)) => (k.clone(), v.clone()),
-                other => panic!("expected Str pair, got {other:?}"),
+            .map(|pair| match pair {
+                NativeRet::Tuple(kv) => match &kv[..] {
+                    [NativeRet::Str(k), NativeRet::Str(v)] => (k.clone(), v.clone()),
+                    other => panic!("expected a Str pair, got {other:?}"),
+                },
+                other => panic!("expected a pair, got {other:?}"),
             })
             .collect()
     }
@@ -1064,16 +881,6 @@ mod tests {
         handle.join().unwrap();
         assert_eq!(field(&ret, "status"), &NativeRet::Int(404));
         assert_eq!(field(&ret, "body"), &NativeRet::Bytes(b"no".to_vec()));
-    }
-
-    #[test]
-    fn a_non_2xx_get_bytes_error_names_the_canonical_reason() {
-        // `http::StatusCode` drops the wire phrase (`Nope`), so the message carries the canonical one.
-        let (url, handle) =
-            serve_raw(b"HTTP/1.1 404 Nope\r\nConnection: close\r\nContent-Length: 2\r\n\r\nno");
-        let ret = do_get_bytes(&url, None);
-        handle.join().unwrap();
-        assert_eq!(ret, NativeRet::Err("HTTP 404 Not Found".into()));
     }
 
     /// Serve a redirect chain: the first `hops` accepted sockets get a `302` to `/hop<i>`, the next

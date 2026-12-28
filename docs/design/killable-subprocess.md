@@ -24,7 +24,7 @@ signal and a grace period.
 | module | killable? | decision |
 |---|---|---|
 | **`std.process`** | ✅ we own the child PID | **in scope — this milestone** |
-| `std.request` | ❌ a signal is the wrong tool | out of scope; wants a client-side request timeout, same `Token`, separate work |
+| `std.request` | ❌ a signal is the wrong tool | out of scope. `request.stream` waits on an `Fd`, so a cancel or a `close` ends it (2026-12-28); the other calls have `timeout_ms` |
 | `std.fs`, `std.io` file seams | ❌ not signal-interruptible | **out of scope permanently — Go does not cancel these either** (`os.ReadFile` ignores `context`), so today's behaviour already matches the ancestor |
 
 Extending this to `fs`/`io` would be drift *away* from Go, not toward it. Say so at review time when
@@ -110,6 +110,7 @@ Same bar the `W7-47`→`W7-57` chain was held to, because this is the same subsy
 
 ### What this does NOT close
 
-`std.fs` / `std.io` file seams stay uninterruptible, by the ancestor argument above. `std.request`
-stays uninterruptible until its own follow-on. Both remain documented in the generated stdlib docs; neither is
+`std.fs` / `std.io` file seams stay uninterruptible, by the ancestor argument above. A call of
+`std.request` that holds its bodies in memory stays uninterruptible but for its `timeout_ms`; a wait of
+`request.stream` ends with a cancel (2026-12-28). Both remain documented in the generated stdlib docs; neither is
 a residual of this milestone.

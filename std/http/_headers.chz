@@ -1,0 +1,69 @@
+# std.http._headers — the headers of a request or a response, a part of `std.http`: import `Headers`
+# from there or from `std.request`.
+#
+# A file apart, so that `std.request` does not load the server.
+
+import Contains from std.ops
+import Iterable, Iterator from std.iter
+import Stringable from std.string
+
+# HTTP headers. A name is found in any spelling (`"Set-Cookie"`, `"set-cookie"`) and is kept in lower
+# case. A name can have more than one value; the order is kept. `for name, value in headers` gives each
+# value, and `"x-id" in headers` looks for a name.
+struct Headers(Stringable, Contains[str], Iterable[(str, str)]) {
+    _pairs: List[(str, str)] = []
+
+    # The headers of a map: `Headers.of({"content-type": "text/css"})`.
+    fn of(m: Map[str, str]) -> Headers {
+        h := Headers()
+        for name, value in m { h.set(name, value) }
+        return h
+    }
+
+    # the first value of `name` (`None` when it has none)
+    fn get(self, name: str) -> str? {
+        key := name.lower()
+        for k, v in self._pairs {
+            if k == key { return ?v }
+        }
+        return None
+    }
+
+    # every value of `name`, in order (`[]` when it has none)
+    fn all(self, name: str) -> List[str] {
+        key := name.lower()
+        return [v for k, v in self._pairs if k == key]
+    }
+
+    # does the name `item` have a value?
+    fn contains(self, item: str) -> bool {
+        return self.get(item) != None
+    }
+
+    # give `name` this one value, in place of all it has
+    fn set(self, name: str, value: str) {
+        self.remove(name)
+        self.add(name, value)
+    }
+
+    # give `name` one more value
+    fn add(self, name: str, value: str) {
+        self._pairs.push((name.lower(), value))
+    }
+
+    # take away every value of `name`
+    fn remove(self, name: str) {
+        key := name.lower()
+        self._pairs = [(k, v) for k, v in self._pairs if k != key]
+    }
+
+    # each `(name, value)`, in order
+    fn iter(self) -> Iterator[(str, str)] {
+        for p in self._pairs { yield p }
+    }
+
+    # `Headers([('content-type', 'text/css')])`
+    fn str(self) -> str {
+        return "Headers({self._pairs})"
+    }
+}

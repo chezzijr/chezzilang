@@ -943,9 +943,7 @@ fn native_struct_mixes_bodyless_and_bodied_methods() {
 fn native_fn_allows_optional_trailing_default() {
     // Phase 4f — a `native fn` may carry a DEFAULTED trailing param (`timeout_ms: int = 0`). The
     // parser accepts a default in a native decl; a call fills it from the decl.
-    let StmtKind::Native(d) =
-        only("native fn get(url: str, timeout_ms: int = 0) -> ClientResponse!\n")
-    else {
+    let StmtKind::Native(d) = only("native fn get(url: str, timeout_ms: int = 0) -> str!\n") else {
         panic!("expected StmtKind::Native");
     };
     assert_eq!(d.name, "get");

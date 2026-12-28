@@ -718,7 +718,7 @@ fn return_void_call_is_legal_and_silent() {
 }
 
 // BUG 5 — source #3 must scan only USER structs; the always-seeded `Builtin`-origin native structs
-// (Match/ClientResponse/ProcResult) must never pin a param. `end` is a field of Match (Builtin) and of no
+// (Match/ProcResult) must never pin a param. `end` is a field of Match (Builtin) and of no
 // user struct, so the param is un-inferable → annotate, NOT pinned to the unimported `Match`.
 #[test]
 fn free_closure_member_does_not_pin_builtin_struct() {
@@ -2538,6 +2538,27 @@ fn pathlike_is_satisfied_by_the_three_byte_spellings() {
     rejects(
         "import PathLike from std.path\nstruct Q {\n    n: int\n}\nfn f(p: PathLike) -> bytes {\n    return p.as_path()\n}\nprint(f(Q(1)).len())\n",
         "PathLike",
+    );
+}
+
+/// The three byte spellings satisfy `BytesLike`, as do a struct that lists it and a bound; an `int`
+/// does not, and the grant does not reach a container element.
+#[test]
+fn byteslike_is_satisfied_by_the_three_byte_spellings() {
+    let f = "import BytesLike from std.binary\nfn f(b: BytesLike) -> bytes {\n    return b.as_bytes()\n}\n";
+    for lit in ["\"é\"", "b\"a\"", "bytearray.from_iter(b\"a\")"] {
+        ok(&format!("{f}print(f({lit}).len())\n"));
+        ok(&format!(
+            "import BytesLike from std.binary\nfn f[T: BytesLike](b: T) -> bytes {{\n    return b.as_bytes()\n}}\nprint(f({lit}).len())\n"
+        ));
+    }
+    ok(&format!(
+        "{f}struct P(BytesLike) {{\n    raw: bytes\n    fn as_bytes(self) -> bytes {{\n        return self.raw\n    }}\n}}\nprint(f(P(b\"a\")).len())\n"
+    ));
+    rejects(&format!("{f}print(f(1).len())\n"), "expected BytesLike");
+    entry_rejects(
+        "import BytesLike from std.binary\nfn f(xs: List[BytesLike]) {\n    print(xs.len())\n}\nss: List[str] = [\"a\"]\nf(ss)\n",
+        "expected List[BytesLike], found List[str]",
     );
 }
 

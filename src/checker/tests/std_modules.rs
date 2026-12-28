@@ -456,11 +456,8 @@ fn regex_chz_match_harvests_its_layout() {
     );
 }
 
-// ===== Phase 4f: std.process / std.request are FILE-BACKED (`std/process.chz`, `std/request.chz`)
-// whose fields-only `native struct` (ProcResult / ClientResponse) + `native fn`s are declared in-module and
-// harvested via `harvest_native_module`, retiring BOTH their `native_module_sig` fn arms AND their
-// `export_struct` type arms. The one subtlety over regex: get/post/request carry an OPTIONAL trailing
-// `timeout_ms: int = 0`, which harvest lowers to `min_params` from the trailing default. =====
+// ===== Phase 4f: std.process is FILE-BACKED (`std/process.chz`): its fields-only `native struct`
+// (ProcResult) + `native fn`s are declared in-module and harvested via `harvest_native_module`. =====
 
 /// Parse a native-module source string into an AST (the SIGNATURE source for a file-backed module).
 #[cfg(test)]
@@ -477,17 +474,8 @@ fn parse_process_chz() -> crate::ast::Module {
     parse_native_src(&src)
 }
 
-/// Parse the real `std/request.chz` (the phase-4f SIGNATURE source).
-#[cfg(test)]
-fn parse_request_chz() -> crate::ast::Module {
-    let path = crate::resolver::std_root().join("request.chz");
-    let src = std::fs::read_to_string(&path).expect("std/request.chz must exist");
-    parse_native_src(&src)
-}
-
 /// HARVEST — a `native fn` whose trailing param carries a `= default` marker lowers to an
-/// optional-tail FnSig (min_params = len - trailing-defaults). Byte-identical to the deleted
-/// hand-built install for std.request's get/post/request.
+/// optional-tail FnSig (min_params = len - trailing-defaults).
 #[test]
 fn harvest_optional_tail_from_trailing_default() {
     let ast = parse_native_src("native fn f(a: str, b: int = 0) -> bool!\n");
@@ -601,46 +589,63 @@ fn process_fn_sigs_exact() {
     assert!(sig.types.contains("ProcResult"));
 }
 
-/// PROVENANCE + exact sigs — std.request's 7 fns (incl. get/post/request's OPTIONAL trailing
-/// `timeout_ms`) + the `ClientResponse` StructInfo come from the file-backed `std/request.chz`.
+/// The exact signatures of the functions of std.request: `(url, [body,] headers, timeout_ms)`, with
+/// the headers and the timeout optional.
 #[test]
 fn request_fn_sigs_exact() {
     let sig = native_module_sig_via_graph("request");
-    let resp = || Ty::Struct("ClientResponse".to_string(), vec![]);
-    // (name, params, ret, min_params). get/post/request have a defaulted `timeout_ms: int = 0`
-    // (min = len-1).
+    let resp = || Ty::result(Ty::Struct("ClientResponse".to_string(), vec![]));
+    let map = || Ty::map(Ty::Str, Ty::Str);
+    let body = || Ty::Protocol("BytesLike".into(), vec![]);
+    let no_body = || vec![Ty::Str, map(), Ty::Int];
+    let with_body = || vec![Ty::Str, body(), map(), Ty::Int];
+    // (name, params, ret, min_params)
     let expected: Vec<(&str, Vec<Ty>, Ty, usize)> = vec![
-        ("get", vec![Ty::Str, Ty::Int], Ty::result(resp()), 1),
+        ("get", no_body(), resp(), 1),
+        ("head", no_body(), resp(), 1),
+        ("delete", no_body(), resp(), 1),
+        ("get_bytes", no_body(), Ty::result(Ty::Bytes), 1),
+        ("post", with_body(), resp(), 2),
+        ("put", with_body(), resp(), 2),
+        ("patch", with_body(), resp(), 2),
         (
-            "get_bytes",
-            vec![Ty::Str, Ty::Int],
-            Ty::result(Ty::Bytes),
-            1,
+            "request",
+            vec![Ty::Str, Ty::Str, body(), map(), Ty::Int],
+            resp(),
+            2,
         ),
+        ("post_form", vec![Ty::Str, map(), map(), Ty::Int], resp(), 2),
         (
-            "post",
-            vec![Ty::Str, Ty::Str, Ty::Int],
-            Ty::result(resp()),
+            "post_multipart",
+            vec![
+                Ty::Str,
+                Ty::Struct("Multipart".to_string(), vec![]),
+                map(),
+                Ty::Int,
+            ],
+            resp(),
             2,
         ),
         (
-            "request",
+            "stream",
             vec![
                 Ty::Str,
                 Ty::Str,
-                Ty::Str,
-                Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str)),
+                Ty::option(Ty::Protocol("Reader".into(), vec![])),
+                Ty::option(Ty::Int),
+                map(),
                 Ty::Int,
             ],
-            Ty::result(resp()),
-            4,
+            Ty::result(Ty::Struct("StreamResponse".to_string(), vec![])),
+            2,
         ),
-        ("put", vec![Ty::Str, Ty::Str], Ty::result(resp()), 2),
-        ("patch", vec![Ty::Str, Ty::Str], Ty::result(resp()), 2),
-        ("delete", vec![Ty::Str], Ty::result(resp()), 1),
-        ("head", vec![Ty::Str], Ty::result(resp()), 1),
     ];
-    assert_eq!(sig.fns().count(), expected.len(), "std.request fn count");
+    let mut public: Vec<&str> = sig.fns().map(|(n, _)| n.as_str()).collect();
+    public.retain(|n| !n.starts_with(['_', '$'])); // `$`: the helper of a field default
+    public.sort();
+    let mut names: Vec<&str> = expected.iter().map(|e| e.0).collect();
+    names.sort();
+    assert_eq!(public, names, "the functions of std.request");
     for (name, params, ret, minp) in &expected {
         let fs = sig
             .certain_fn(name)
@@ -660,26 +665,28 @@ fn request_fn_sigs_exact() {
             ("body".to_string(), Ty::Bytes),
             (
                 "headers".to_string(),
-                Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str))
+                Ty::Struct("Headers".to_string(), vec![])
             ),
         ]
     );
-    assert!(matches!(ri.origin, StructOrigin::Builtin));
-    assert!(sig.types.contains("ClientResponse"));
+    for name in ["ClientResponse", "StreamResponse", "Client", "Headers"] {
+        assert!(sig.types.contains(name), "std.request must export {name}");
+    }
 }
 
-/// Phase 4f — request.get/post/request accept the OPTIONAL trailing `timeout_ms` BOTH ways (the
-/// harvested optional-tail sig, min_params = len-1). Byte-identical to the deleted
-/// hand-built install.
+/// The headers and the timeout are optional, by position and by name. A timeout in the place of the
+/// headers is a type error.
 #[test]
-fn request_optional_timeout_arg_typechecks() {
-    // With and without the trailing timeout_ms — both must check.
+fn request_optional_args_typecheck() {
     entry_ok(
-        "import std.request\nfn main() {\n    a := request.get(\"http://x\")\n    b := request.get(\"http://x\", 500)\n    c := request.post(\"http://x\", \"b\")\n    d := request.post(\"http://x\", \"b\", 500)\n    e := request.request(\"GET\", \"http://x\", \"\", {\"h\": \"v\"})\n    f := request.request(\"GET\", \"http://x\", \"\", {\"h\": \"v\"}, 500)\n    print(\"ok\")\n}\n",
+        "import std.request\nfn main() {\n    a := request.get(\"http://x\")\n    b := request.get(\"http://x\", {\"h\": \"v\"}, 500)\n    c := request.post(\"http://x\", \"b\")\n    d := request.post(\"http://x\", b\"b\", timeout_ms=500)\n    e := request.request(\"GET\", \"http://x\", headers={\"h\": \"v\"})\n    print(a, b, c, d, e)\n}\n",
     );
-    // Too many args is still rejected (arity ceiling = params.len()).
     entry_rejects(
-        "import std.request\nfn main() {\n    x := request.get(\"http://x\", 1, 2)\n    print(\"x\")\n}\n",
+        "import std.request\nfn main() {\n    x := request.get(\"http://x\", 5000)\n    print(x)\n}\n",
+        "argument 2 of 'get': expected Map[str, str], found int",
+    );
+    entry_rejects(
+        "import std.request\nfn main() {\n    x := request.get(\"http://x\", {}, 1, 2)\n    print(x)\n}\n",
         "get",
     );
 }
@@ -735,39 +742,6 @@ fn a_harvested_native_struct_reads_without_its_import() {
             ),
         ],
         "int",
-    );
-}
-
-/// The file-harvested `ClientResponse` StructInfo is the one checker layout.
-#[test]
-fn response_chz_harvests_its_layout() {
-    let expected: Vec<(String, Ty)> = vec![
-        ("status".into(), Ty::Int),
-        ("body".into(), Ty::Bytes),
-        (
-            "headers".into(),
-            Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str)),
-        ),
-    ];
-    let mut c = Checker::new();
-    let mut sig = ModuleSig::default();
-    let ast = parse_request_chz();
-    c.harvest_native_module(&ast, &mut sig);
-    let harvested = sig
-        .struct_defs
-        .get("ClientResponse")
-        .expect("std/request.chz must harvest a `ClientResponse` struct");
-    assert_eq!(
-        harvested.fields, expected,
-        "harvested ClientResponse drifted"
-    );
-    assert!(harvested.type_params.is_empty());
-    assert!(harvested.methods.is_empty());
-    assert!(matches!(harvested.origin, StructOrigin::Builtin));
-    assert_eq!(sig.fns().count(), 8, "std/request.chz must harvest 8 fns");
-    assert!(
-        !c.struct_names.contains("ClientResponse"),
-        "harvest must not leave ClientResponse bare-visible"
     );
 }
 
@@ -1110,7 +1084,7 @@ fn net_sig_is_that_of_the_std_file() {
 #[test]
 fn native_request_get_returns_response_with_typed_fields() {
     entry_ok(
-        "import std.request\nfn main() {\n    match request.get(\"http://x\") {\n        ?resp {\n            st: int = resp.status\n            body: bytes = resp.body\n            h: Map[str, str] = resp.headers\n            print(body.decode_lossy() + \"{st}\" + h[\"k\"])\n        }\n        !e: print(e)\n    }\n}\n",
+        "import std.request\nfn main() {\n    match request.get(\"http://x\") {\n        ?resp {\n            st: int = resp.status\n            body: bytes = resp.body\n            h: request.Headers = resp.headers\n            print(body.decode_lossy(), st, h.get(\"k\"))\n        }\n        !e: print(e)\n    }\n}\n",
     );
 }
 
@@ -1194,7 +1168,7 @@ fn import_licenses_bare_match() {
 #[test]
 fn import_licenses_bare_client_response() {
     entry_ok(
-        "import std.request\nfn main() {\n    r: request.ClientResponse = request.ClientResponse(200, b\"ok\", {})\n    print(r.body)\n}\n",
+        "import std.request\nfn main() {\n    r: request.ClientResponse = request.ClientResponse(200, b\"ok\", request.Headers())\n    print(r.body)\n}\n",
     );
 }
 
@@ -1216,7 +1190,7 @@ fn from_import_licenses_bare_match() {
 #[test]
 fn from_import_licenses_bare_client_response() {
     entry_ok(
-        "import ClientResponse from std.request\nfn main() {\n    r: ClientResponse = ClientResponse(200, b\"ok\", {})\n    print(r.body)\n}\n",
+        "import ClientResponse, Headers from std.request\nfn main() {\n    r: ClientResponse = ClientResponse(200, b\"ok\", Headers())\n    print(r.body)\n}\n",
     );
 }
 
@@ -2111,6 +2085,15 @@ const STD_ROWS: &[IterRow] = &[
         make: "v := Deque[int]([], [])\n    v.push_back(2)\n    v.push_back(3)\n    v.push_front(1)\n    v.push_front(0)",
         elem: "int",
         want: "[0, 1, 2, 3]",
+        unordered: false,
+    },
+    // Go's `http.Header` map has no order; this one keeps the order of the wire, a value at a time.
+    IterRow {
+        name: "Headers",
+        head: "import Headers from std.http\n",
+        make: "v := Headers()\n    v.add('B', '1')\n    v.add('a', '2')\n    v.add('b', '3')",
+        elem: "(str, str)",
+        want: "[('b', '1'), ('a', '2'), ('b', '3')]",
         unordered: false,
     },
     IterRow {

@@ -803,7 +803,7 @@ impl Vm {
                 self.stack.extend(args);
                 return self.do_call(argc, span);
             }
-            Intrinsic::Hook(_) | Intrinsic::AsPath => {
+            Intrinsic::Hook(_) | Intrinsic::AsBytes => {
                 if self.push_intrinsic(recv, which, &args, span)? {
                     return Ok(());
                 }

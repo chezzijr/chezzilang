@@ -215,6 +215,7 @@ pub fn protocol_method(protocol: &str) -> Option<&'static str> {
 pub enum Unhooked {
     Error,
     PathLike,
+    BytesLike,
 }
 
 /// The method of each `Unhooked` protocol, in `Unhooked::ALL` order, from its std decl.
@@ -233,12 +234,13 @@ const UNHOOKED_METHODS: [&str; Unhooked::ALL.len()] = {
 };
 
 impl Unhooked {
-    pub const ALL: [Unhooked; 2] = [Unhooked::Error, Unhooked::PathLike];
+    pub const ALL: [Unhooked; 3] = [Unhooked::Error, Unhooked::PathLike, Unhooked::BytesLike];
 
     pub const fn protocol(self) -> &'static str {
         match self {
             Unhooked::Error => "Error",
             Unhooked::PathLike => "PathLike",
+            Unhooked::BytesLike => "BytesLike",
         }
     }
 

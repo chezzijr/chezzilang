@@ -130,7 +130,7 @@ declares `struct int`, `int` in a type position is that struct.
 its std module: `Add`, `Sub`, `Mul`, `Div`, `Mod`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`,
 `Arithmetic`, `Num`, `Index`, `IndexSet`, `Slice` and `Contains` (`std.ops`); `Eq`, `Comparable` and
 `Hashable` (`std.cmp`); `Iterator` and `Iterable` (`std.iter`); `Stringable` (`std.string`);
-`PathLike` (`std.path`); `From` (`std.convert`).
+`PathLike` (`std.path`); `BytesLike` (`std.binary`); `From` (`std.convert`).
 
 - Their shapes are plain `protocol` decls in those `std/*.chz` files, the only source. Intrinsic
   conformance (for example `int` satisfies `Add` with no method) and operator binding (`+`→`add`,
@@ -145,6 +145,8 @@ its std module: `Add`, `Sub`, `Mul`, `Div`, `Mod`, `Neg`, `BitAnd`, `BitOr`, `Bi
 - `PathLike` (`fn as_path(self) -> bytes`) is the path input of the std filesystem surface:
   `str`/`bytes`/`bytearray` list it and `path.Path` lists it, so `fs.exists("x")`,
   `fs.exists(b"x")` and `fs.exists(p)` all work. See `chezzi docs std.path`.
+- `BytesLike` (`fn as_bytes(self) -> bytes`) is the input of a function that takes any data, such as
+  the body of `request.post`: `str`/`bytes`/`bytearray` list it.
 - A new protocol that does not back syntax belongs in its owning module, imported by its consumers.
 
 **A keyword cannot be bound, by any form.** `None`, `Self`, `true`, `false` and the other keywords are rejected

@@ -202,13 +202,14 @@ fn builtin_operator_and_bound_agree_grid() {
 #[test]
 fn builtin_scalar_bound_grid() {
     use super::proto::RecvKind;
-    const PROTOCOLS: [&str; 6] = [
+    const PROTOCOLS: [&str; 7] = [
         "Comparable",
         "Hashable",
         "Eq",
         "Stringable",
         "Error",
         "PathLike",
+        "BytesLike",
     ];
     let grid: [(RecvKind, &[&str]); 6] = [
         (
@@ -223,11 +224,18 @@ fn builtin_scalar_bound_grid() {
         (RecvKind::Str, &PROTOCOLS),
         (
             RecvKind::Bytes,
-            &["Comparable", "Hashable", "Eq", "Stringable", "PathLike"],
+            &[
+                "Comparable",
+                "Hashable",
+                "Eq",
+                "Stringable",
+                "PathLike",
+                "BytesLike",
+            ],
         ),
         (
             RecvKind::ByteArray,
-            &["Comparable", "Eq", "Stringable", "PathLike"],
+            &["Comparable", "Eq", "Stringable", "PathLike", "BytesLike"],
         ),
     ];
     let bound = |p: &str, args: &str, lit: &str| {

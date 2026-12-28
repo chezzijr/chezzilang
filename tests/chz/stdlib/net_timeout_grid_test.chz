@@ -184,13 +184,13 @@ fn get_with(url: str, form: str) -> request.ClientResponse! {
         return request.get(url)
     }
     if form == "zero" {
-        return request.get(url, 0)
+        return request.get(url, {}, 0)
     }
     if form == "fifty" {
-        return request.get(url, 50)
+        return request.get(url, {}, 50)
     }
     if form == "neg" {
-        return request.get(url, -5)
+        return request.get(url, {}, -5)
     }
     return request.get(url=url, timeout_ms=0)
 }

@@ -180,7 +180,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             spec: "Offload",
-            body: "    print(show(request.get(url, DL)))",
+            body: "    print(show(request.get(url, timeout_ms=DL)))",
             prelude: HTTP_PRELUDE,
             self_ends: true,
             ..R

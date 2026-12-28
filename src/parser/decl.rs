@@ -406,7 +406,7 @@ impl Parser {
         let type_params = self.parse_type_params()?;
         self.expect(&Token::LParen)?;
         // Phase 4f — accept a DEFAULTED trailing param (`timeout_ms: int = 0`), the file-backed
-        // spelling of std.request's optional-tail sig. The grammar already permits it (`<params>`
+        // spelling of an optional tail. The grammar already permits it (`<params>`
         // in `<nativeDecl>` admits `IDENT COLON <type> ASSIGN <expr>`); the default is a marker
         // only (desugar's `collect_module_reg` ignores `StmtKind::Native`, so it is never injected
         // at a call site). The checker still rejects a `native` decl in a USER module outright.

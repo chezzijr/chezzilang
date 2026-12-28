@@ -569,9 +569,9 @@ fn native_cells() -> Vec<Cell> {
             "fn f(s: str) -> str {{\n    r := {call}\n    return \"{{r}}\"\n}}\nprint(\"ok\")\n"
         )
     };
-    let req = |call: &str| {
+    let enc = |call: &str| {
         format!(
-            "import std.request\nfn f() -> str {{\n    r := {call}\n    return \"{{r}}\"\n}}\nprint(\"ok\")\n"
+            "import std.encoding\nfn f(s: str) -> str {{\n    r := {call}\n    return \"{{r}}\"\n}}\nprint(\"ok\")\n"
         )
     };
     let fn_field = "struct H {\n    map: fn(int) -> int\n}\nh := H(fn(x: int) -> int: x)\n";
@@ -608,12 +608,12 @@ fn native_cells() -> Vec<Cell> {
         ),
         cell(
             "native_module_fn/pos",
-            &req("request.get(\"http://x\", 5)"),
+            &enc("encoding.url_encode(s)"),
             prints("ok"),
         ),
         cell(
             "native_module_fn/kw",
-            &req("request.get(\"http://x\", timeout_ms=5)"),
+            &enc("encoding.url_encode(s=s)"),
             prints("ok"),
         ),
         cell("native_free_fn/pos", "print(chr(65))\n", prints("A")),

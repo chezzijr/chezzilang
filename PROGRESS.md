@@ -71,10 +71,13 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
    | `std.process` | 89 M | 126 M |
    | `std.http` | 110 M | 146 M |
 
+   Again on 2026-12-28: none 45 M, `std.io` 118 M, `std.http` 266 M, and `std.request` 233 M (49 M before it had
+   streams; 26 ms became 93 ms on a busy box).
+
    First step: let the rule cover structs, protocol defaults and native std modules. After that: cache the
    check and the compile of std (parsing is already done at build time, `crates/chezzi-native/build.rs`).
-3. **Byte streams, the next parts** ([`stdlib-gaps.md`](docs/design/stdlib-gaps.md) §1.1): HTTP client upload and
-   download bodies, gzip and hash streams, CSV rows, tar. Known limits of part 1:
+3. **Byte streams, the next parts** ([`stdlib-gaps.md`](docs/design/stdlib-gaps.md) §1.1): gzip and hash streams, CSV
+   rows, tar. HTTP bodies are streams since 2026-12-28 (`request.stream`). Known limits of part 1:
    - `io.read_line()` hands its worker over on each call, 70 us at 28 workers. `io.stdin().lines()` takes a line that is
      in the buffer without that (`_buffered_line`); `read_line` can do the same.
    - `b.copy_to(b)` on one `Buffer`, and a file appended to itself, never end.
