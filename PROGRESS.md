@@ -102,8 +102,9 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 - The native fn-value cache key `FnKey::Native(name, ptr)` (`src/vm/exec.rs`) has no module; `native_decl_defaults`
   (`src/base/builtin_method.rs`) returns `DeclDefaults::NONE` when a defaulted decl finds no row, where it should
   fail; `print(1, sep=1)` names "argument 2", not `sep`.
-- `std.http`: a client that is slower than the read timeout can get "Connection reset by peer" and not the 408
-  (2026-12-27). `_handle` (`std/http.chz`) closes the socket while client bytes are unread. The flaky test
+- `std.http`: a client that is slower than the read timeout can get "Connection reset by peer" after the 408
+  (2026-12-27). `_handle` (`std/http.chz`) closes the socket while client bytes are unread. A client that writes at 50 ms,
+  the read limit, got it in 46 of 200 requests, each time after the whole 408 (2026-12-28). The flaky test
   `a_silent_connection_times_out_and_the_loop_survives` below shows it.
 - Nested closures in a generic constructor take 2^depth check time (2026-12-27, no protocol needed). With
   `struct D[T] { v: T }` and `fn f[T](p: D[fn(int) -> T]) -> int`, a nest of `f(D(fn(x: int): ...))` checks in 0.9 s at
@@ -112,29 +113,23 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 
 ### Flaky tests
 
-Rerun a test that fails on a busy box alone before you blame a branch, then add it here with its rate.
-- `the_chz_suite_matches_at_the_default_worker_count` (`tests/jit_parity.rs`): one Chezzi test failed on the JIT side in
-  1 of 15 runs (2026-12-27, debug build, load 15-25), on the branch that added `vm/birth.rs`. The gate did not print
-  which one; it does now. Not known if the branch caused it: `main` was not sampled.
+Rerun a test that fails on a busy box alone before you blame a branch, then add it here with its rate. Delete an entry
+when its test is fixed. Checked on 2026-12-28: none of these five is fixed on `main` (`ebec375d`).
+- `read_timeout_returns_err` (`src/vm/golden_tests/net.rs`): prints `GOT:`, not `ERR:timeout`, in 117 of 140 runs. A unit
+  test compiles each function at its first call, in a debug build, and `Socket.read` is Chezzi code now. So the 100 ms
+  timer fires after the server's close at 400 ms. 0 of 40 with `CHEZZI_JIT_HOT=1000`.
+- `listen_tries_every_resolved_address` (`tests/chz/stdlib/net_extended_test.chz`): "Address already in use" in 543 of
+  4,087 runs, 30 at a time. It takes a free port on `[::1]` and then wants the same number on `127.0.0.1`, where another
+  process can have it.
 - `a_silent_connection_times_out_and_the_loop_survives` (`tests/chz/stdlib/http_server_test.chz`): "Connection reset by
-  peer" in 1 `jit_parity` run (2026-12-27, two workers), 0 of 190 runs alone. The client's bytes arrive after the 50 ms
-  budget ends and before the server closes, so the close resets the connection and the 408 is lost. A client that writes at
-  50 ms gets the reset in about 93% of 600 requests, also on `cca0c2bb`.
-- `listen_tries_every_resolved_address` (`tests/chz/stdlib/net_extended_test.chz`): "Address already in use" in 2 of 35
-  rounds under load (2026-12-27), the same on `6173dbd6`. It frees a port and binds it again, and another process may
-  take the port in between.
-
+  peer" in 2 `jit_parity` runs, 0 of 262 alone. The `std.http` bug in Known bugs: the client's bytes arrive while the server
+  sends the 408 and closes. The test reads to the end, so it gets the reset after the 408.
 - `owner_fault_grid_every_op_owner_and_context` (`tests/owner_fault_grid.rs`): the cell `Wait+deadline/executor_job/plain`
-  printed `after` in 1 gate run (2026-12-28, two more suites on the box). The fault comes at 50 ms and the timer at
-  600 ms, so a stall of the process past both gives this: a `SIGSTOP` of 1 s does it in 25 of 25 runs, on `30323660`
-  too. 0 of 900 runs without one.
-- `read_timeout_returns_err` (`src/vm/golden_tests/net.rs`): `GOT:` where it wants `ERR:timeout`, in 117 of 140 runs, 2 or
-  20 at a time (2026-12-28, `bb6a6b35`). `Socket.read` is Chezzi code now, and a unit test compiles each function at its
-  first call, in a debug build. The 100 ms timer then comes after the server's close at 400 ms. 0 of 40 with
-  `CHEZZI_JIT_HOT=1000`.
+  printed `after` in 1 gate run, 0 of 900 without a stall. The fault comes at 50 ms and the timer at 600 ms, so a stall
+  of the process past both gives this: a `SIGSTOP` of 1 s does it in 25 of 25 runs.
 - `fresh_graph_cells_run` (`tests/crossing_fresh_graph_grid.rs`): the `GenFrame` program at one worker still ran after 60 s
-  in 1 gate run (2026-12-28, load about 20). It takes 0.2 s, so this looks like a hang; the cause is not known. 0 of about
-  7,000 runs of the program and 0 of 25 of the test since. It compiles nothing, so the JIT is not in it.
+  in 1 gate run; it takes 0.2 s. The cause is not known, and it can be a real hang. 0 of about 7,000 runs of the program
+  since. The program compiles nothing, so it is not the JIT.
 
 ### Open questions for the owner
 
