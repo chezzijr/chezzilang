@@ -159,7 +159,18 @@ fn take(fd: int, n: int) -> int {
     defer ffi.free(p)
     return read(fd, p, n)
 }
-fn open_fds() -> int { return fs.list_dir(\"/proc/self/fd\").unwrap().len() }
+# the fds of the pipe of `fd`: the C library opens files of its own at any moment
+fn open_fds(fd: int) -> int {
+    pipe_of := fs.readlink(\"/proc/self/fd/{fd}\").unwrap()
+    n := 0
+    for e in fs.list_dir(\"/proc/self/fd\").unwrap() {
+        match fs.readlink(\"/proc/self/fd/{e}\") {
+            ?f { if f == pipe_of { n += 1 } }
+            !_ {}
+        }
+    }
+    return n
+}
 "
     };
 }
@@ -1268,7 +1279,7 @@ parallel { spawn { print(ffi.errno()) } }
             concat!(ffi_fds!(), "r, w := ends()
 flags := fcntl(r, 3)
 _ := ffi.wait_readable(r, ?1) # the first park opens the fds of the netpoller
-start := open_fds()
+start := open_fds(r)
 late := Channel[int](4)
 parallel {
     # two tasks on one number, and both see the one write
@@ -1284,7 +1295,7 @@ parallel {
         put(w, 3)
     }
 }
-print(late.len(), take(r, 9), fcntl(r, 3) == flags, open_fds() - start)
+print(late.len(), take(r, 9), fcntl(r, 3) == flags, open_fds(r) - start)
 # both directions of one socket at once: there is room at once, and data later
 _ := socketpair(1, 1, 0, fds)
 a, b := (ffi.load_int32(fds), ffi.load_int32_at(fds, 4))
@@ -1306,12 +1317,12 @@ parallel {
         "ffi_wait_cancel" => (
             concat!(ffi_fds!(), "r, w := ends()
 _ := ffi.wait_readable(r, ?1)
-start := open_fds()
+start := open_fds(r)
 v := recover {
     parallel {
         for _ in 0..50 { spawn { print(\"got\", ffi.wait_readable(r)) } }
         spawn {
-            while open_fds() - start < 50 { time.sleep_ms(1) }
+            while open_fds(r) - start < 50 { time.sleep_ms(1) }
             panic(\"boom\")
         }
     }
@@ -1320,7 +1331,7 @@ match v {
     ?_ { print(\"no fault\") }
     !e { print(e.error()) }
 }
-print(open_fds() - start)
+print(open_fds(r) - start)
 put(w, 1)
 print(done(ffi.wait_readable(r)), take(r, 5))
 "),
