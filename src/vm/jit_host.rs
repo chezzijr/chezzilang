@@ -311,6 +311,14 @@ pub(super) extern "C" fn host_new_enum(
     }
 }
 
+/// `NewTuple`: its `n` items are at `args`, in the caller's frame. Gives the tuple; it cannot fail.
+pub(super) extern "C" fn host_new_tuple(vm: *mut Vm, args: u64, n: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    // SAFETY: the lowering stored `n` `Value` words there; a `Value` is one word.
+    let items = unsafe { std::slice::from_raw_parts(args as *const Value, n as usize) };
+    Value::obj(vm.heap.alloc(Obj::Tuple(items.to_vec()))).to_bits()
+}
+
 /// `NewList`: its items are on `vm.stack`. The helper copies them into a list, truncates the
 /// operands and pushes the list, exactly as the interpreter's `Op::NewList` arm does. A push that
 /// cannot happen (too few operands) deopts before any effect.

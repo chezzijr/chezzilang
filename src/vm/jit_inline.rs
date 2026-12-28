@@ -37,7 +37,7 @@ enum Refusal {
 
 /// What an op does in an inlined body, besides its operands.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     /// It cannot fail.
     Safe,
     /// It can fail, and then the interpreter runs the whole call again.
@@ -50,7 +50,7 @@ enum Kind {
 
 /// The operands `op` pops and pushes and its [`Kind`], or `None` for an op that an inlined body cannot
 /// have: a call, an op that can collect (the body's words are no GC roots) or one that reads its frame.
-fn effect(op: &Op) -> Option<(usize, usize, Kind)> {
+pub(super) fn effect(op: &Op) -> Option<(usize, usize, Kind)> {
     let effect = match op {
         // A wide literal is boxed.
         Op::ConstInt(n) if !fits_inline(*n) => return None,
@@ -293,7 +293,7 @@ impl Lower<'_, '_> {
 
     /// The call at `ip` gave its result, the last operand. The interpreter comes back here too after it made
     /// the call, with every operand on `vm.stack`: take off the ones this run keeps in SSA.
-    fn rejoin(&mut self, ip: usize) {
+    pub(super) fn rejoin(&mut self, ip: usize) {
         let Some(&back) = self.rejoins.get(&(ip + 1)) else {
             return;
         };
@@ -510,4 +510,4 @@ impl Lower<'_, '_> {
 
 #[cfg(test)]
 #[path = "jit_inline_report.rs"]
-mod report;
+pub(super) mod report;

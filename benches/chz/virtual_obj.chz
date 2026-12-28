@@ -1,0 +1,97 @@
+# Bench: an enum, a struct or a tuple that is only read where it was made, one loop per shape, 1M steps each:
+# `m.get(k) ?? d` with a key that is there and one that is not, `match`, `else`, `?`, an enum literal, a local
+# struct and a tuple that is taken apart. Prints 1500040500000.
+
+struct P {
+    x: int
+    y: int
+}
+
+fn coalesce(m: Map[int, int], k: int) -> int {
+    t := 0
+    i := 0
+    while i < 1000000 {
+        t += m.get(k) ?? 1
+        i += 1
+    }
+    return t
+}
+
+fn arms(m: Map[int, int]) -> int {
+    t := 0
+    i := 0
+    while i < 1000000 {
+        match m.get(1) {
+            ?v { t += v }
+            None { t += 1 }
+        }
+        i += 1
+    }
+    return t
+}
+
+fn guard(m: Map[int, int]) -> int {
+    t := 0
+    i := 0
+    while i < 1000000 {
+        v := m.get(1) else { return 0 }
+        t += v
+        i += 1
+    }
+    return t
+}
+
+fn tried(m: Map[int, int]) -> int? {
+    t := 0
+    i := 0
+    while i < 1000000 {
+        t += m.get(1)?
+        i += 1
+    }
+    return ?t
+}
+
+fn literal() -> int {
+    t := 0
+    i := 0
+    while i < 1000000 {
+        match ?i {
+            ?v { t += v }
+            None { t += 1 }
+        }
+        i += 1
+    }
+    return t
+}
+
+fn local() -> int {
+    t := 0
+    i := 0
+    while i < 1000000 {
+        p := P(i, 1)
+        t += p.x
+        i += 1
+    }
+    return t
+}
+
+fn pair() -> int {
+    t := 0
+    i := 0
+    while i < 1000000 {
+        a, b := (i, 1)
+        t += a + b
+        i += 1
+    }
+    return t
+}
+
+fn main() {
+    m := {1: 10}
+    total := coalesce(m, 1) + coalesce(m, 2) + arms(m) + guard(m)
+    total += tried(m) ?? 0
+    total += literal() + local() + pair()
+    print(total)
+}
+
+main()

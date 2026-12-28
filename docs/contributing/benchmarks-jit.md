@@ -3,6 +3,50 @@
 Measurements of the JIT's coverage and of its compile rule. The rules to measure are in
 [`benchmarks.md`](benchmarks.md#measurement-rules).
 
+## Enums, structs and tuples without an object (2026-12-28)
+
+Base `05c755ba`, default release build (JIT on), pinned to one CPU, base and branch interleaved, median of 5, load
+average 7-13. User cycles per loop step, 5M steps; an empty step with `t += i` takes 23.
+
+| loop step | base | now |
+|---|---:|---:|
+| `t += m.get(1) ?? 0`, an `int` key that is there | 258 | 116 |
+| `t += m.get(2) ?? 1`, no such key | 573 | 108 |
+| `match m.get(1)` | 234 | 95 |
+| `v := m.get(1) else { return None }` | 241 | 97 |
+| `t += m.get(1)?` | 449 | 103 |
+| `match ?i` | 158 | 30 |
+| `p := P(i, 1)`, `t += p.x` | 350 | 28 |
+| `a, b := (i, 1)`, `t += a + b` | 636 | 41 |
+
+`??` costs more than `match`: the `t` of `t +=` is an operand below it, and operands go to `vm.stack` where a block ends.
+
+| bench | base (Mcycles) | now | cycles | instructions |
+|---|---:|---:|---:|---:|
+| `virtual_obj` (new) | 3078 | 654 | -79% | -77% |
+| `live_list` | 262 | 145 | -45% | -46% |
+| `mixed_ops` | 946 | 649 | -31% | -28% |
+| `map_methods` | 1835 | 1630 | -11% | -8% |
+| `buffered_write` | 4001 | 3787 | -5% | -5% |
+
+No other bench runs over 1.6% more instructions, and none but `defer` is over 5% slower. `defer` takes 7.7% more cycles
+(median of 15) for the same instructions, and 1.5% more with `CHEZZI_JIT=0`: its time is in the interpreter, and more
+of its code is decoded again instead of read from the CPU's micro-op cache, so the likely cause is where the new
+binary puts that code. The gain is small in real programs, because few sites qualify:
+[`value-structs.md`](../design/value-structs.md) §5.
+
+Compile time, total cycles of the program with `CHEZZI_JIT_HOT=0`:
+
+| functions | cycles |
+|---|---:|
+| 200 that need a real struct and list | +1% |
+| 200 with one struct, tuple, `m.get` and `match` | -20% |
+| 4 with 50 loops of these each | -31% |
+| 10 with 60 local structs and 60 `if`s | -47% |
+| 1 with 40 tuples of 8, alive over 400 additions | -14% |
+
+Without `MAX_BUILT` (`src/vm/jit_virtual.rs`) the last program took about 10 times as long as on the base.
+
 ## Known number types in loops (2026-12-27)
 
 Base `7a991177`, default release build (JIT on), base and branch interleaved, median of 5, user Mcycles,

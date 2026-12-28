@@ -4,7 +4,7 @@
 use super::*;
 
 /// The error, its line and the stack trace of a program that faults, on each engine.
-fn fault(src: &str, jit: bool) -> (String, Vec<u8>, usize) {
+pub(super) fn fault(src: &str, jit: bool) -> (String, Vec<u8>, usize) {
     let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
     let mut vm = Vm::new(Arc::clone(&program));
     vm.jit_shared = Some(Arc::new(SharedJit::new(program, 0)));

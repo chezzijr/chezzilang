@@ -2083,10 +2083,10 @@ fn main() {
     t := 0
     i := 0
     while i < 100000 {
-        _, step := (i, 1)
+        ones := {1, 1}
         t += i
         t += 1
-        i += step
+        i += ones.len()
     }
     print(t)
 }
@@ -3439,3 +3439,6 @@ mod inline_tests;
 
 #[path = "jit_facts_tests.rs"]
 mod facts_tests;
+
+#[path = "jit_virtual_tests.rs"]
+mod virtual_tests;
