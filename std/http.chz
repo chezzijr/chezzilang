@@ -26,6 +26,7 @@
 
 import std.net
 import std.binary as bin
+import std.cmp
 import std.time as time
 import std.json as std_json
 
@@ -257,9 +258,14 @@ fn _receive_budget(deadline: int, timeout_ms: int) -> int! {
 
 fn _read_head(sock: net.Socket, timeout_ms: int, deadline: int) -> (bytes, bytes)! {
     buf := b""
+    # Where the search goes on: the old bytes hold no blank line, but may end in a part of one.
+    seen := 0
     while true {
-        match bin.find(buf, b"\r\n\r\n") {
-            ?at { return ?(buf[0..at], buf[at + 4..buf.len()]) }
+        match bin.find(buf[seen..], b"\r\n\r\n") {
+            ?i {
+                at := seen + i
+                return ?(buf[0..at], buf[at + 4..buf.len()])
+            }
             None {
                 if buf.len() > HARD_HEAD {
                     return !"request head too large"
@@ -270,6 +276,7 @@ fn _read_head(sock: net.Socket, timeout_ms: int, deadline: int) -> (bytes, bytes
                 if chunk.len() == 0 {
                     return !"connection closed before the request head"
                 }
+                seen = cmp.max(buf.len() - 3, 0)
                 buf = buf + chunk
             }
         }

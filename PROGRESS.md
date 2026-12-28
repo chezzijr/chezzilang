@@ -124,6 +124,11 @@ Rerun a test that fails on a busy box alone before you blame a branch, then add 
   rounds under load (2026-12-27), the same on `6173dbd6`. It frees a port and binds it again, and another process may
   take the port in between.
 
+- `owner_fault_grid_every_op_owner_and_context` (`tests/owner_fault_grid.rs`): the cell `Wait+deadline/executor_job/plain`
+  printed `after` in 1 gate run (2026-12-28, two more suites on the box). The fault comes at 50 ms and the timer at
+  600 ms, so a stall of the process past both gives this: a `SIGSTOP` of 1 s does it in 25 of 25 runs, on `30323660`
+  too. 0 of 900 runs without one.
+
 ### Open questions for the owner
 
 - `fn f(o: int?) -> int? { return o ?? None }` is a type error. Rust accepts `o.or(None)`. Accept it?

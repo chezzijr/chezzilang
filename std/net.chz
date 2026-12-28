@@ -3,8 +3,8 @@
 # Import-gated: `Socket`, `Listener`, `UdpSocket` and the functions below are in scope after
 # `import std.net` (or an `import … from std.net`).
 #
-# A `Socket` is a TCP or Unix-domain stream. `read(n)` returns up to `n` bytes decoded as
-# UTF-8 and must produce whole characters: invalid UTF-8 returns an error and leaves the
+# A `Socket` is a TCP or Unix-domain stream. `read(n)` returns text: up to `n` characters of UTF-8,
+# never a part of one. Invalid UTF-8 returns an error and leaves the
 # undecodable bytes pending for `read_bytes`, which never decodes. `read_bytes(n)` returns at most
 # `n` raw bytes and `?b""` at EOF. `write(text)` encodes as UTF-8 and `write_bytes(data)` writes
 # bytes unchanged; both return the byte count.
@@ -30,9 +30,9 @@
 # Every type here is a plain struct over an `Fd` of `std._fd`, whose calls park the task until the fd
 # is ready; `docs/design/runtime-interface.md` says which part of std is native.
 #
-# A text `read` never decodes lossily. It keeps the bytes of a cut character in `_carry` for the next
-# read, so it may return up to `n + 3` bytes, and it waits until it has a whole character (Go
-# `ReadRune`, Python's text mode). Bytes that are not UTF-8 stay there too: every later `read` gives
+# A text `read` never decodes lossily. `n` characters are at most `4 * n` bytes, so it takes that many
+# and keeps in `_carry` what it does not give: more characters, or the start of one. It waits until it
+# has a whole character (Go `ReadRune`, Python's text mode). Bytes that are not UTF-8 stay there too: every later `read` gives
 # the same error, and `read_bytes` hands them out.
 #
 # The limit is Python's `settimeout`, Rust's `set_read_timeout`: a call reads it once, when it starts,
@@ -50,15 +50,17 @@ import std.time
 # A TCP or Unix-domain stream socket.
 struct Socket(Stringable, io.Reader, io.Writer) {
     _fd: Fd
-    # what a text read took and could not give out: a cut character, or bytes that are not UTF-8
+    # what a text read took and did not give out
     _carry: Atomic[bytes] = Atomic(b"")
     # the `wait_ms` of `std._fd`
     _limit: int = -1
 
-    # up to `n` bytes decoded as UTF-8 (`!e` on binary data, EOF inside a character, or a timeout)
+    # Up to `n` characters: what is there, as soon as there is one; `""` at the end. (`!e` on binary
+    # data, EOF inside a character, or a timeout.)
     fn read(self, n: int) -> str! {
         if not _fd.is_open(self._fd) { return !"read on a closed socket" }
         if n <= 0 { return ?"" }
+        take := cmp.min(n, _MOST_CHARS) * 4
         limit := self._limit
         start := time.monotonic()
         wait_ms := limit
@@ -66,20 +68,24 @@ struct Socket(Stringable, io.Reader, io.Writer) {
         while true {
             kept := self._carry.load()
             if kept.len() > 0 {
-                whole, cut := _fd.utf8_prefix(kept)
+                whole, cut := _fd.utf8_prefix(kept[..take])
                 if whole > 0 {
                     text := kept[..whole].decode()?
+                    if text.len() > n {
+                        text = text[..n]
+                        whole = text.encode().len()
+                    }
                     if not self._carry.cas(kept, kept[whole..]) { continue }
                     return ?text
                 }
                 if not cut { return !_INVALID }
             }
-            match _fd.recv(self._fd, n, wait_ms) {
+            match _fd.recv(self._fd, take, wait_ms) {
                 ?data {
                     owed := self._carry.load().len()
                     if owed == 0 {
                         match data.decode() {
-                            ?text { return ?text }
+                            ?text { if text.len() <= n { return ?text } }
                             !_ {}
                         }
                     } elif data.len() == 0 {
@@ -171,6 +177,9 @@ struct Socket(Stringable, io.Reader, io.Writer) {
         return if _fd.is_open(self._fd): "Socket(open)" else: "Socket(closed)"
     }
 }
+
+# The most characters of one text `read`: a bigger `n` asks for no more.
+_MOST_CHARS: const int = 16777216
 
 _INVALID: const str = "invalid utf-8 on the socket: std.net read is str-only — read binary payloads with Socket.read_bytes. The bytes stay carried (read_bytes hands them back byte-exactly), so every str read on this socket now returns this error"
 

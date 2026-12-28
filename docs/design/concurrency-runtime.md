@@ -257,14 +257,14 @@ passed. A `defer` is never cut by a cancel (`Fiber::honours_cancel`); `os.exit`,
 | wait | what a cancel does |
 |---|---|
 | a parked `recv`, `send`, `wait`, guard or join | the drain requeues the fiber; it re-runs its op and reads the halt |
-| a socket or a child's pipe on the netpoller | the drain re-injects the fiber |
+| a socket, a child's pipe or a child's end on the netpoller | the drain re-injects the fiber |
 | `time.sleep_ms` in a fiber | parked as `ParkedEntry::Sleep(Arc<SleepPark>)` with one timer at the sooner of its deadline and the run's; the timer and the drain race on a claim-once flag; the halt order is `sleep_halt`. A sleeping fiber counts awake |
 | a demoted `recv`, `send`, `wait`, sleep, guard or `Executor` join | its `Waiter` holds a wake handle (`block::Wake`), and `wake_demoted` kicks it |
 | a nursery join under a host frame | runs the worker loop in place; the poke wakes it |
-| a demoted socket or pipe | seen within 5 ms: no condvar can wake a `poll(2)` |
-| a C call, a `stdin` read, `Child.wait_child()` | read after the call returns |
+| a demoted socket, pipe or child | seen within 5 ms: no condvar can wake a `poll(2)` |
+| a C call, a `stdin` read | read after the call returns |
 
-No wait polls for a cancel, except that demoted socket. Three timed waits are left, and `ticks=<n>`
+No wait polls for a cancel, except that demoted one. Three timed waits are left, and `ticks=<n>`
 in `CHEZZI_SCHED_STATS=1` counts only the first:
 
 - a demoted socket's 5 ms `poll(2)` cap;
@@ -507,7 +507,7 @@ open-row ledger is [`gaps.md`](../contributing/gaps.md). User-facing rules:
 - **`std.cancel` depth cost.** `cancelled()` is quadratic in token depth (2360 µs at depth 400, where
   Go's `ctx.Err()` is O(1)), and an uncancelled long-lived parent retains every derived child until it
   is cancelled (no token-drop hook).
-- **Killable subprocesses (M25).** A `std.process` call ignores a sibling fault, `os.exit` and
+- **Killable subprocesses (M25).** A `run`, `cmd` or `call` of `std.process` ignores a sibling fault, `os.exit` and
   `chezzi test --timeout` until the child exits. Proposal:
   [`killable-subprocess.md`](killable-subprocess.md).
 - **Priority classes** (a BEAM scheduler feature) are deferred.
