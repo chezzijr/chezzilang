@@ -560,7 +560,7 @@ fn connect_done(h: &mut dyn Host) -> Result<NativeRet, HostError> {
             }
         }
         StreamFd::Unix(_) => Ok(()),
-        StreamFd::Pipe(_) => os_error(libc::ENOTSOCK),
+        StreamFd::Pipe(..) => os_error(libc::ENOTSOCK),
     })?;
     Ok(ready_ret(done, Interest::Write, -1, |()| NativeRet::Nil))
 }

@@ -577,6 +577,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ("Hashable", "()"),
         ("Error", "()"),
         ("PathLike", "()"),
+        ("BytesLike", "()"),
         ("Sized", "()"),
         ("Iterable", "()"),
         ("Iterator", "()"),

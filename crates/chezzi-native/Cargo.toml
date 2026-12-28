@@ -22,7 +22,7 @@ libffi = "3"
 libloading = "0.8"
 regex = "1"
 socket2 = "0.5"
-ureq = "3"
+ureq = "~3.5" # 3.6 moves TLS from ring to aws-lc, a CMake build
 url = "2"
 
 [features]

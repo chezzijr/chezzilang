@@ -1,0 +1,190 @@
+# tests/chz/stdlib/request_test.chz — the calls of std.request that hold their bodies in memory, against
+# a `std.http` server in the same program, or a raw one on `std.net` where the wire matters.
+
+import std.http
+import std.json
+import std.net
+import std.request
+import std.time
+import BytesLike from std.binary
+
+fn _serving(h: fn(http.Request) -> http.Response, f: fn(str)) {
+    l := net.listen("127.0.0.1:0").unwrap()
+    url := "http://{l.addr().unwrap()}"
+    parallel {
+        spawn { http.serve(l, h).unwrap() }
+        spawn {
+            defer l.close()
+            f(url)
+        }
+    }
+}
+
+# Serve one connection with exactly `answer`, then close it.
+fn _raw(answer: bytes, f: fn(str)) {
+    l := net.listen("127.0.0.1:0").unwrap()
+    defer l.close()
+    parallel {
+        spawn {
+            s := l.accept().unwrap()
+            defer s.close()
+            s.read_bytes(65536).unwrap()
+            s.write_bytes(answer).unwrap()
+        }
+        spawn f("http://{l.addr().unwrap()}/")
+    }
+}
+
+# Method, the `X-*` headers and the body, as the answer.
+fn _echo(q: http.Request) -> http.Response {
+    seen := ["{k}={v}" for k, v in q.headers if k.starts_with("x-")]
+    r := http.bytes(200, q.body)
+    r.headers.set("seen", "{q.method} {q.path} " + ",".join(seen))
+    return r
+}
+
+test fn every_verb_takes_headers_and_a_timeout() {
+    _serving(_echo, fn(url: str) {
+        h := {"X-A": "1"}
+        t := 5000
+        for method, r in [
+            ("GET", request.get(url + "/p", h, t).unwrap()),
+            ("DELETE", request.delete(url + "/p", h, t).unwrap()),
+            ("HEAD", request.head(url + "/p", h, t).unwrap()),
+            ("POST", request.post(url + "/p", "hé", h, t).unwrap()),
+            ("PUT", request.put(url + "/p", b"\xff\x00", h, t).unwrap()),
+            ("PATCH", request.patch(url + "/p", bytearray.from_iter(b"ab"), h, t).unwrap()),
+            ("OPTIONS", request.request("OPTIONS", url + "/p", headers=h, timeout_ms=t).unwrap()),
+        ] {
+            assert r.status == 200
+            assert r.headers.get("seen") == ?"{method} /p x-a=1", "{r.headers}"
+            want := match method {
+                "POST": b"h\xc3\xa9"
+                "PUT": b"\xff\x00"
+                "PATCH": b"ab"
+                _: b""
+            }
+            assert r.body == want, "{method}: {r.body}"
+        }
+        assert request.post(url + "/p", "hé").unwrap().text().unwrap() == "hé"
+    })
+}
+
+test fn a_timeout_ends_each_call() {
+    l := net.listen("127.0.0.1:0").unwrap()
+    defer l.close()
+    url := "http://{l.addr().unwrap()}/"
+    c := request.Client(timeout_ms=50)
+    start := time.monotonic()
+    for r in [request.get(url, timeout_ms=50), request.post(url, "x", timeout_ms=50), c.get(url)] {
+        match r {
+            ?_: panic("an answer from nobody")
+            !e { assert e.error().contains("timeout"), e.error() }
+        }
+    }
+    assert time.monotonic() - start < 10.0
+}
+
+test fn a_client_sends_its_headers_and_a_call_replaces_them() {
+    _serving(_echo, fn(url: str) {
+        c := request.Client(headers={"X-Key": "old", "X-B": "b"})
+        assert c.get(url).unwrap().headers.get("seen") == ?"GET / x-key=old,x-b=b"
+        assert c.post(url, "", {"x-KEY": "new"}).unwrap().headers.get("seen") == ?"POST / x-key=new,x-b=b"
+        assert c.headers == {"X-Key": "old", "X-B": "b"}, "a call does not change the client"
+        assert request.get(url).unwrap().headers.get("seen") == ?"GET /"
+    })
+}
+
+fn _redirects(q: http.Request) -> http.Response {
+    if q.path == "/to" { return http.text(200, "{q.method} " + (q.headers.get("x-a") ?? "none")) }
+    r := http.text(302, "moved")
+    r.headers.set("location", "/to")
+    return r
+}
+
+test fn follow_redirects_false_gives_the_redirect() {
+    _serving(_redirects, fn(url: str) {
+        c := request.Client(headers={"X-A": "1"}, follow_redirects=false)
+        r := c.get(url).unwrap()
+        assert r.status == 302 and r.text().unwrap() == "moved" and r.headers.get("Location") == ?"/to"
+        assert request.Client(headers={"X-A": "1"}).post(url, "body").unwrap().text().unwrap() == "GET 1"
+    })
+}
+
+# The rule for a header of a call is the rule for one of the client: `localhost` is another domain.
+test fn a_credential_of_a_client_does_not_go_to_another_domain() {
+    _serving(fn(q: http.Request) -> http.Response {
+        return http.text(200, (q.headers.get("authorization") ?? "none") + (q.headers.get("x-a") ?? ""))
+    }, fn(target: str) {
+        _serving(fn(q: http.Request) -> http.Response {
+            r := http.text(302, "")
+            r.headers.set("location", target.replace("127.0.0.1", "localhost"))
+            return r
+        }, fn(url: str) {
+            c := request.Client(headers={"Authorization": "secret", "X-A": "1"})
+            assert c.get(url).unwrap().text().unwrap() == "none1"
+            assert c.get(target).unwrap().text().unwrap() == "secret1"
+        })
+    })
+}
+
+test fn text_and_json_read_the_body_or_give_an_error() {
+    _serving(_echo, fn(url: str) {
+        assert request.post(url, "{{\"a\": [1]}}").unwrap().json().unwrap() == json.parse("{{\"a\":[1]}}").unwrap()
+        assert _why(request.post(url, "{{bad").unwrap().json()) != "no error"
+        assert _why(request.post(url, b"\xff").unwrap().text()) != "no error"
+        assert _why(request.post(url, b"\xff").unwrap().json()) != "no error"
+    })
+}
+
+# A line break in a name or a value gives an error, and nothing reaches the server.
+test fn a_header_with_a_line_break_is_an_error_before_anything_is_sent() {
+    seen := Channel[str](16)
+    _serving(fn(q: http.Request) -> http.Response {
+        seen.send(q.path)
+        return http.text(200, "")
+    }, fn(url: str) {
+        for bad in ["v\r\nx-evil: 1", "v\nx", "v\rx", "v" + chr(0)] {
+            assert _why(request.get(url, {"x-a": bad})) != "no error"
+            assert _why(request.get(url, {"x" + bad: "v"})) != "no error"
+            assert _why(request.Client(headers={"x-a": bad}).post(url, "b")) != "no error"
+            assert _why(request.stream("GET", url, headers={"x-a": bad})) != "no error"
+        }
+        request.get(url + "/last").unwrap()
+        assert seen.recv() == ?"/last"
+    })
+}
+
+# The framing is the body's own: a wrong length made the client wait without end.
+test fn a_framing_header_of_the_caller_is_left_out() {
+    _serving(_echo, fn(url: str) {
+        for h in [{"Content-Length": "10"}, {"content-length": "1"}, {"Transfer-Encoding": "chunked"}] {
+            assert request.post(url, "abc", h, 5000).unwrap().text().unwrap() == "abc"
+        }
+    })
+}
+
+test fn get_bytes_gives_the_exact_body() {
+    _raw(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n\xff\xfe\x00PNG\x89", fn(url: str) {
+        assert request.get_bytes(url).unwrap() == b"\xff\xfe\x00PNG\x89"
+    })
+}
+
+fn _why[T](r: T!) -> str {
+    match r {
+        ?_ { return "no error" }
+        !e { return e.error() }
+    }
+}
+
+test fn get_bytes_of_an_error_status_names_the_standard_reason() {
+    _raw(b"HTTP/1.1 404 Nope\r\nContent-Length: 22\r\n\r\n<html>not found</html>", fn(url: str) {
+        assert _why(request.get_bytes(url)) == "HTTP 404 Not Found"
+    })
+}
+
+test fn a_body_that_stops_early_is_an_error() {
+    answer := b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort"
+    _raw(answer, fn(url: str) { assert _why(request.get(url)).starts_with("failed to read response body") })
+    _raw(answer, fn(url: str) { assert _why(request.get_bytes(url)) != "no error" })
+}

@@ -4,6 +4,7 @@
 # Python's `bytes` rules, and `hex`/`from_hex` round-trip a non-UTF-8 payload.
 
 import std.binary as bin
+import BytesLike from std.binary
 
 test fn find_and_rfind_carry_or_none() {
     match bin.find(b"abcabd", b"abd") {
@@ -123,4 +124,17 @@ test fn from_hex_rejects_bad_input() {
         ?_ { assert false, "a non-hex digit must error" }
         !e { assert e.error().contains("invalid hex digit"), e.error() }
     }
+}
+
+fn _raw(b: BytesLike) -> bytes {
+    return b.as_bytes()
+}
+
+test fn bytes_like_gives_the_raw_bytes() {
+    assert _raw("é") == b"\xc3\xa9"
+    assert _raw(b"\xff\x00") == b"\xff\x00"
+    buf := bytearray.from_iter(b"ab")
+    taken := _raw(buf)
+    buf.push(99)
+    assert taken == b"ab", "a bytearray is copied"
 }

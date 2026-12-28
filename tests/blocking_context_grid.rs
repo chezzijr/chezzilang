@@ -421,7 +421,7 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "http",
-            "    match request.get(url, 3000) {\n        ?r: print(r.status)\n        !e: print(\"err \" + e.error())\n    }",
+            "    match request.get(url, timeout_ms=3000) {\n        ?r: print(r.status)\n        !e: print(\"err \" + e.error())\n    }",
             HTTP_SIB,
             HTTP_PRELUDE,
             false,

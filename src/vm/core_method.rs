@@ -29,8 +29,8 @@ impl Vm {
     ) -> Result<Option<Value>, RuntimeError> {
         let hook = match which {
             Intrinsic::Hook(hook) => hook,
-            Intrinsic::AsPath if args.is_empty() => return self.intrinsic_as_path(recv),
-            Intrinsic::AsPath
+            Intrinsic::AsBytes if args.is_empty() => return self.intrinsic_as_bytes(recv),
+            Intrinsic::AsBytes
             | Intrinsic::CollectionIter
             | Intrinsic::SelfIter
             | Intrinsic::CursorNext
@@ -249,13 +249,13 @@ impl Vm {
         Ok(Some(Value::obj(self.heap.alloc(Obj::List(out.into())))))
     }
 
-    /// W7-8 `PathLike` → the RAW OS bytes of a path spelled as a `str`/`bytes`/`bytearray`.
+    /// `PathLike.as_path` and `BytesLike.as_bytes` → the raw bytes of a `str`/`bytes`/`bytearray`.
     /// `str` hands back its UTF-8 encoding (exactly what `str.encode()` yields), `bytes` IS the
     /// answer (returned unchanged — no copy), and a `bytearray` is COPIED into a fresh immutable
     /// `bytes` (the explicit `bytes(ba)` semantics: a later mutation of the buffer must not
-    /// change a path already handed over). Miss-only dispatch, so a user type with its own
-    /// `as_path` — including `path.Path` — never reaches here.
-    fn intrinsic_as_path(&mut self, recv: Value) -> Result<Option<Value>, RuntimeError> {
+    /// change a value already handed over). Miss-only dispatch, so a user type with its own
+    /// method — including `path.Path` — never reaches here.
+    fn intrinsic_as_bytes(&mut self, recv: Value) -> Result<Option<Value>, RuntimeError> {
         let Some(h) = recv.as_obj() else {
             return Ok(None);
         };

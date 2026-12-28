@@ -358,6 +358,7 @@ mod tests {
         let timeout = NextTimeout {
             after: Duration::from_secs(1),
             reason: Timeout::SendRequest,
+            ..NextTimeout::default()
         };
         let err = t
             .transmit_output(64, timeout)

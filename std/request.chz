@@ -1,61 +1,471 @@
-# std.request — a minimal HTTP client.
+# std.request — an HTTP client.
 #
-# Import-gated: `ClientResponse` and the request functions are in scope after
-# `import std.request` (or an `import … from std.request`).
+# Import-gated: `Client`, `ClientResponse`, `StreamResponse`, `Multipart`, `Headers` and the request
+# functions are in scope after `import std.request` (or an `import … from std.request`).
 #
-# `get`, `post`, `request`, `put`, `patch`, `delete` and `head` return a `ClientResponse` with the
-# status, raw body bytes and response headers; a non-2xx status is a normal response, not an
-# error. `get_bytes` returns only the raw body bytes and fails on a non-2xx status. Transport
-# failures return an error.
+#   r := request.post("https://example.com/items", "{{}}", headers={"content-type": "application/json"})?
+#   print(r.status, r.headers.get("location"), r.text()?)
 #
-# `get`, `get_bytes`, `post` and `request` accept `timeout_ms`: a positive value is the limit in
-# milliseconds for that call; `0` or a negative value keeps the client's default timeout.
+# Every function takes `(url, [body,] headers, timeout_ms)`. A body is any `BytesLike`: a `str` (sent
+# as UTF-8), `bytes` or a `bytearray`. A status that is not 2xx is a normal response, not an error;
+# only `get_bytes`, which returns the body alone, fails on 400 and above. A failure to reach the
+# server or to read its answer is an error, and so is a header that holds a line break. The length of
+# the body is always the real one: a `content-length` or `transfer-encoding` header is left out.
+#
+# `timeout_ms` limits the whole call, in milliseconds. `0` or a negative value keeps the default
+# limits: 10 s to connect, 30 s to send the request, 30 s for the head of the response.
+#
+# Up to ten redirects are followed, by the rules of Go: a 301, 302 or 303 goes on as a `GET` without
+# the body, a 307 or 308 sends the same request again, and a header such as `Authorization` does not
+# go to another domain. The proxy comes from `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`.
+#
+# These functions hold a whole body in memory, and a response body has at most 64 MiB. `stream` has no
+# such limit: the request body comes from an `io.Reader`, and the response body is one.
+#
+#   r := request.stream("GET", "https://example.com/big.iso")?
+#   r.body.copy_to(io.create("big.iso")?)?
+#
+# `post_form` sends the fields of a web form, and `post_multipart` a form with files.
 
 # Implementation notes (internal):
 #
-# FILE-BACKED, IMPORT-GATED native module (like std/regex.chz). Its native TYPE (`ClientResponse`) +
-# functions are in scope ONLY after `import std.request` (bare `ClientResponse`) or an `import … from std.request`.
-# The resolver loads this real file (keeping the `native` marker), and the checker harvests
-# the `native struct` + `native fn` declarations below as the module's SIGNATURE source — retiring both
-# the hand-built `native_module_sig` request arm AND its `export_struct` ClientResponse arm.
+# Plain Chezzi over `std._request`. Each verb is written once, in `Client`; the functions of the module
+# call a `Client` with nothing set. A header value of the response is read as latin-1, byte for byte,
+# so none is lost.
 #
-# Every declaration is BODY-LESS: the runtime layout + implementations stay native (name-keyed in
-# `src/native/request.rs`, dispatched via `native_members("std.request")`). The backends compile
-# NOTHING for a `native fn`/`native struct` — the front-end reads ONLY the signature.
-#
-# `get`/`get_bytes`/`post`/`request` take `timeout_ms: int = 0`: a positive value is the limit for
-# that call; `0` and a negative value keep the agent's default limits (so the default is plain, with
-# no `?` at the call site). Like every native default, the call site (or, through a fn value, the
-# callee) fills `0` from this decl. The verb wrappers (put/patch/delete/head) are plain.
-#
-# This decl is `ClientResponse`'s one layout: the build reads its field names in order
-# (`NATIVE_STRUCT_LAYOUTS`) for the runtime; `native/request.rs` response_ret names each field
-# (`native_layout_is_the_std_decl` checks the set), and the checker harvests their types.
+# `stream` talks to the thread of its request through two pipes, whose bytes `src/native/exchange.rs`
+# describes. A form with files is a reader over its parts, so it goes through `stream` too.
 
-# The response to an HTTP request: `status`, raw `body` bytes and `headers`.
-# A text body is `body.decode()` (strict) or `body.decode_lossy()` (display only).
-native struct ClientResponse {
+import BytesLike from std.binary
+import Headers from std.http._headers
+import std.http._status
+import std._fd
+import Fd from std._fd
+import std._fdio
+import std._request
+import std.cmp
+import std.crypto
+import std.encoding
+import std.io
+import std.json as std_json
+import std.time
+
+# The most bytes of a response body that is held in memory.
+_MAX_BODY: const int = 67108864
+
+# The response to an HTTP request.
+struct ClientResponse {
     # HTTP status code
     status: int
     # raw response body bytes
     body: bytes
-    # response headers, names lowercased
-    headers: Map[str, str]
+    # response headers
+    headers: Headers
+
+    # the body as text (`!e` when it is not UTF-8)
+    fn text(self) -> str! {
+        return self.body.decode()
+    }
+
+    # the body as JSON (`!e` when it is not UTF-8 or not JSON)
+    fn json(self) -> std_json.Json! {
+        return std_json.parse(self.text()?)
+    }
 }
 
-# a GET of `url` (`!e` on a transport error; a non-2xx status is a normal `ClientResponse`)
-native fn get(url: str, timeout_ms: int = 0) -> ClientResponse!
-# a GET of `url` returning the raw body bytes (`!e` on a transport error or non-2xx status)
-native fn get_bytes(url: str, timeout_ms: int = 0) -> bytes!
-# a POST of `body` to `url` (`!e` on a transport error)
-native fn post(url: str, body: str, timeout_ms: int = 0) -> ClientResponse!
-# an arbitrary `method` request with `body` and extra `headers` (`!e` on a transport error)
-native fn request(method: str, url: str, body: str, headers: Map[str, str], timeout_ms: int = 0) -> ClientResponse!
-# a PUT of `body` to `url` (`!e` on a transport error)
-native fn put(url: str, body: str) -> ClientResponse!
-# a PATCH of `body` to `url` (`!e` on a transport error)
-native fn patch(url: str, body: str) -> ClientResponse!
-# a DELETE of `url` (`!e` on a transport error)
-native fn delete(url: str) -> ClientResponse!
-# a HEAD of `url` (`!e` on a transport error)
-native fn head(url: str) -> ClientResponse!
+# The response of `stream`: its body is still on the way.
+struct StreamResponse {
+    # HTTP status code
+    status: int
+    # response headers
+    headers: Headers
+    # The body. A read gives what has come, and `b""` at the end; a body that stops too early is an
+    # error. One task at a time may read it.
+    body: io.Reader
+    _from: _Body
+
+    # Stop the request (idempotent), also when the body is not read to its end. Without it that happens
+    # when nobody holds the response any more.
+    fn close(self) {
+        self._from.close()
+    }
+}
+
+# The down pipe of a request: its head, then its body.
+struct _Body(io.Reader) {
+    pipe: Fd
+    # the `wait_ms` of `std._fd` for the whole call, which began at `start`
+    budget: int
+    start: float
+    # what is left of the body frame at hand
+    left: int = 0
+    # Why no more comes: `""` at the end of the body.
+    end: str? = None
+
+    fn read_bytes(self, n: int) -> bytes! {
+        if n <= 0 { return ?b"" }
+        while self.left == 0 {
+            match self.end {
+                ?why { return if why == "": ?b"" else: !why }
+                None {}
+            }
+            kind, size := self.next()?
+            if kind == _ERROR { return !self.fail(self.take(size)?.decode_lossy()) }
+            if kind == _END { self.stop("") } else { self.left = size }
+        }
+        chunk := self.some(cmp.min(n, self.left))?
+        self.left -= chunk.len()
+        return ?chunk
+    }
+
+    fn close(self) {
+        self.stop("read on a closed response")
+    }
+
+    # The status and the headers.
+    fn head(self) -> (int, Headers)! {
+        kind, size := self.next()?
+        text := self.take(size)?.decode()?
+        if kind == _ERROR { return !self.fail(text) }
+        lines := text.split("\n")
+        headers := Headers()
+        for line in lines[1..lines.len() - 1] {
+            at := line.index_of(": ")
+            headers.add(line[..at], line[at + 2..])
+        }
+        return ?(lines[0].to_int()?, headers)
+    }
+
+    # The kind and the length of the next frame.
+    fn next(self) -> (int, int)! {
+        b := self.take(5)?
+        return ?(b[0], b[1] << 24 | b[2] << 16 | b[3] << 8 | b[4])
+    }
+
+    # The next `n` bytes.
+    fn take(self, n: int) -> bytes! {
+        out := b""
+        while out.len() < n { out += self.some(n - out.len())? }
+        return ?out
+    }
+
+    # Up to `n` of the next bytes.
+    fn some(self, n: int) -> bytes! {
+        match _fd.recv(self.pipe, n, _fdio.left(self.budget, self.start)) {
+            ?data {
+                if data.len() == 0 { return !self.fail("the request ended without a response") }
+                return ?data
+            }
+            !e { return !self.fail(e.error()) }
+        }
+    }
+
+    # End with an error, and give its text. A `close` of another task came first when there is an end already.
+    fn fail(self, why: str) -> str {
+        self.stop(why)
+        return self.end ?? why
+    }
+
+    fn stop(self, why: str) {
+        if self.end == None { self.end = ?why }
+        self.left = 0
+        _fd.close(self.pipe)
+    }
+}
+
+# The kinds of a frame of `src/native/exchange.rs`.
+_END: const int = 69
+_ERROR: const int = 88
+
+# A form with files, for `post_multipart`. It can be sent once, because a file is read while it is sent.
+#
+#   form := request.Multipart()
+#   form.field("title", "Cat")
+#   form.file("photo", "cat.png", io.open("cat.png")?, content_type="image/png")
+#   r := request.post_multipart("https://example.com/upload", form)?
+struct Multipart(io.Reader) {
+    _boundary: str = crypto.token_hex(16)
+    _parts: List[io.Reader] = []
+    # the part at hand
+    _at: int = 0
+    _ended: bool = false
+
+    # add a field
+    fn field(self, name: str, value: BytesLike) {
+        self._add("name=\"{_quoted(name)}\"\r\n\r\n")
+        self._text(value)
+        self._text("\r\n")
+    }
+
+    # Add a file: `filename` is the name that the server gets, and `data` gives the bytes.
+    fn file(self, name: str, filename: str, data: io.Reader,
+            content_type: str = "application/octet-stream") {
+        kind := content_type.replace("\r", " ").replace("\n", " ")
+        self._add("name=\"{_quoted(name)}\"; filename=\"{_quoted(filename)}\"\r\nContent-Type: {kind}\r\n\r\n")
+        self._parts.push(data)
+        self._text("\r\n")
+    }
+
+    # the `content-type` of the form
+    fn content_type(self) -> str {
+        return "multipart/form-data; boundary={self._boundary}"
+    }
+
+    # The next bytes of the form as it is sent.
+    fn read_bytes(self, n: int) -> bytes! {
+        if n <= 0 { return ?b"" }
+        if not self._ended {
+            self._ended = true
+            self._text("--{self._boundary}--\r\n")
+        }
+        while self._at < self._parts.len() {
+            chunk := self._parts[self._at].read_bytes(n)?
+            if chunk.len() > 0 { return ?chunk }
+            self._at += 1
+        }
+        return ?b""
+    }
+
+    # Begin a part, whose head goes on with `rest`.
+    fn _add(self, rest: str) {
+        self._text("--{self._boundary}\r\nContent-Disposition: form-data; {rest}")
+    }
+
+    fn _text(self, data: BytesLike) {
+        part := io.Buffer()
+        _ := part.write_bytes(data.as_bytes())
+        self._parts.push(part)
+    }
+}
+
+# A name inside the quotes of a part's head, as Go's `mime/multipart` and the browsers write it.
+fn _quoted(s: str) -> str {
+    return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "%0D").replace("\n", "%0A")
+}
+
+# What several requests have in common: `Client(headers={"authorization": token}, timeout_ms=5000)`.
+# Its methods are the functions of the module.
+struct Client {
+    # sent with every request; a header of the call replaces the one of the same name
+    headers: Map[str, str] = {}
+    # the limit of a call that gives none
+    timeout_ms: int = 0
+    # `false`: a redirect is the response
+    follow_redirects: bool = true
+
+    # a `GET` of `url`
+    fn get(self, url: str, headers: Map[str, str] = {}, timeout_ms: int = 0) -> ClientResponse! {
+        return self.request("GET", url, "", headers, timeout_ms)
+    }
+
+    # a `HEAD` of `url`: the status and the headers alone
+    fn head(self, url: str, headers: Map[str, str] = {}, timeout_ms: int = 0) -> ClientResponse! {
+        return self.request("HEAD", url, "", headers, timeout_ms)
+    }
+
+    # a `DELETE` of `url`
+    fn delete(self, url: str, headers: Map[str, str] = {}, timeout_ms: int = 0) -> ClientResponse! {
+        return self.request("DELETE", url, "", headers, timeout_ms)
+    }
+
+    # a `POST` of `body` to `url`
+    fn post(self, url: str, body: BytesLike, headers: Map[str, str] = {},
+            timeout_ms: int = 0) -> ClientResponse! {
+        return self.request("POST", url, body, headers, timeout_ms)
+    }
+
+    # a `PUT` of `body` to `url`
+    fn put(self, url: str, body: BytesLike, headers: Map[str, str] = {},
+           timeout_ms: int = 0) -> ClientResponse! {
+        return self.request("PUT", url, body, headers, timeout_ms)
+    }
+
+    # a `PATCH` of `body` to `url`
+    fn patch(self, url: str, body: BytesLike, headers: Map[str, str] = {},
+             timeout_ms: int = 0) -> ClientResponse! {
+        return self.request("PATCH", url, body, headers, timeout_ms)
+    }
+
+    # a request with any `method`
+    fn request(self, method: str, url: str, body: BytesLike = "", headers: Map[str, str] = {},
+               timeout_ms: int = 0) -> ClientResponse! {
+        status, pairs, data := _request.send(method, url, body.as_bytes(), self._headers(headers),
+                                             self._limit(timeout_ms), self.follow_redirects)?
+        return ?ClientResponse(status, data, Headers(pairs))
+    }
+
+    # the body of a `GET` of `url` (`!e` also on a status of 400 and above)
+    fn get_bytes(self, url: str, headers: Map[str, str] = {}, timeout_ms: int = 0) -> bytes! {
+        r := self.get(url, headers, timeout_ms)?
+        if r.status >= 400 { return !"HTTP {r.status} {_status.reason(r.status)}" }
+        return ?r.body
+    }
+
+    # A `POST` of a web form: `application/x-www-form-urlencoded`.
+    fn post_form(self, url: str, fields: Map[str, str], headers: Map[str, str] = {},
+                 timeout_ms: int = 0) -> ClientResponse! {
+        typed := _typed(headers, "application/x-www-form-urlencoded")
+        return self.post(url, encoding.query_encode(fields), typed, timeout_ms)
+    }
+
+    # A `POST` of a form with files: `multipart/form-data`. It is streamed, so a 307 or 308 is the
+    # response, as for `stream`.
+    fn post_multipart(self, url: str, form: Multipart, headers: Map[str, str] = {},
+                      timeout_ms: int = 0) -> ClientResponse! {
+        if form._ended { return !"the form was sent already" }
+        r := self.stream("POST", url, ?form, None, _typed(headers, form.content_type()), timeout_ms)?
+        defer r.close()
+        data := r.body.limit(_MAX_BODY + 1).read_all()?
+        if data.len() > _MAX_BODY {
+            return !"failed to read response body: response exceeds the {_MAX_BODY}-byte limit"
+        }
+        return ?ClientResponse(r.status, data, r.headers)
+    }
+
+    # A request whose bodies are streams, of any size: `body` is read while it is sent, and the body of
+    # the response is an `io.Reader`. End with `close()`, or read the body to its end.
+    #
+    # With `length`, the exact number of bytes of `body`, the request has a `content-length`; without it
+    # the body goes `chunked`. The body can be sent only once, so a 307 or 308 after it is the response.
+    # `timeout_ms` covers the read of the response body too, but not a wait inside `body.read_bytes`;
+    # `0` or a negative value sets no limit on the bodies. The answer is read after the whole body is
+    # sent.
+    fn stream(self, method: str, url: str, body: io.Reader? = None, length: int? = None,
+              headers: Map[str, str] = {}, timeout_ms: int = 0) -> StreamResponse! {
+        size := length ?? 0
+        if size < 0 { return !"length must be >= 0, got {size}" }
+        if size > 0 and body == None { return !"a length without a body" }
+        asked := self._limit(timeout_ms)
+        limit := if asked > 0: asked else: -1
+        start := time.monotonic()
+        sends := match body {
+            ?_: true
+            None: false
+        }
+        up, down := _request.start(method, url, self._headers(headers), sends, length ?? -1,
+                                   limit, self.follow_redirects)?
+        down_body := _Body(down, limit, start)
+        done := false
+        defer {
+            # A body that was not ended is an error for the thread, so nothing half goes out as whole.
+            _fd.close(up)
+            if not done { down_body.close() }
+        }
+        match body {
+            ?src { _upload(src, length, up, limit, start)? }
+            None {}
+        }
+        status, got := down_body.head() else e {
+            return !(if e.error() == "timeout": "{url}: timeout" else: e.error())
+        }
+        done = true
+        return ?StreamResponse(status, got, down_body, down_body)
+    }
+
+    # The headers of one call: a name is the same in any spelling, and the call's value wins.
+    fn _headers(self, call: Map[str, str]) -> Map[str, str] {
+        out: Map[str, str] = {}
+        for k, v in self.headers { out[k.lower()] = v }
+        for k, v in call { out[k.lower()] = v }
+        return out
+    }
+
+    fn _limit(self, call: int) -> int {
+        return if call > 0: call else: self.timeout_ms
+    }
+}
+
+# `headers` with this `content-type`.
+fn _typed(headers: Map[str, str], kind: str) -> Map[str, str] {
+    out := {k: v for k, v in headers if k.lower() != "content-type"}
+    out["content-type"] = kind
+    return out
+}
+
+# Send all of `src` up the pipe. The request thread closes its end when the request has ended early, and
+# the head tells why.
+#
+# A body that is not as long as `length` is an error, also when the request thread has taken all it needs.
+fn _upload(src: io.Reader, length: int?, up: Fd, limit: int, start: float) -> ! {
+    sent := 0
+    while true {
+        # With its 8-byte length, a chunk fills the pipe in one write.
+        chunk := src.read_bytes(65528)?
+        n := chunk.len()
+        sent += n
+        want := length ?? sent
+        if sent > want or (n == 0 and sent < want) {
+            than := if sent > want: "more" else: "fewer"
+            return !"the request body has {than} bytes than its length of {want}"
+        }
+        size := bytes.from_iter([(n >> shift) & 255 for shift in [56, 48, 40, 32, 24, 16, 8, 0]])
+        match _fdio.send_all(up, size + chunk, _fdio.left(limit, start)) {
+            ?_ {}
+            !e {
+                if e.error() == "timeout" { return !e }
+                return
+            }
+        }
+        if n == 0 { return }
+    }
+}
+
+# a `GET` of `url`
+fn get(url: str, headers: Map[str, str] = {}, timeout_ms: int = 0) -> ClientResponse! {
+    return Client().get(url, headers, timeout_ms)
+}
+
+# a `HEAD` of `url`: the status and the headers alone
+fn head(url: str, headers: Map[str, str] = {}, timeout_ms: int = 0) -> ClientResponse! {
+    return Client().head(url, headers, timeout_ms)
+}
+
+# a `DELETE` of `url`
+fn delete(url: str, headers: Map[str, str] = {}, timeout_ms: int = 0) -> ClientResponse! {
+    return Client().delete(url, headers, timeout_ms)
+}
+
+# a `POST` of `body` to `url`
+fn post(url: str, body: BytesLike, headers: Map[str, str] = {}, timeout_ms: int = 0) -> ClientResponse! {
+    return Client().post(url, body, headers, timeout_ms)
+}
+
+# a `PUT` of `body` to `url`
+fn put(url: str, body: BytesLike, headers: Map[str, str] = {}, timeout_ms: int = 0) -> ClientResponse! {
+    return Client().put(url, body, headers, timeout_ms)
+}
+
+# a `PATCH` of `body` to `url`
+fn patch(url: str, body: BytesLike, headers: Map[str, str] = {}, timeout_ms: int = 0) -> ClientResponse! {
+    return Client().patch(url, body, headers, timeout_ms)
+}
+
+# a request with any `method`
+fn request(method: str, url: str, body: BytesLike = "", headers: Map[str, str] = {},
+           timeout_ms: int = 0) -> ClientResponse! {
+    return Client().request(method, url, body, headers, timeout_ms)
+}
+
+# the body of a `GET` of `url` (`!e` also on a status of 400 and above)
+fn get_bytes(url: str, headers: Map[str, str] = {}, timeout_ms: int = 0) -> bytes! {
+    return Client().get_bytes(url, headers, timeout_ms)
+}
+
+# A `POST` of a web form: `application/x-www-form-urlencoded`.
+fn post_form(url: str, fields: Map[str, str], headers: Map[str, str] = {}, timeout_ms: int = 0) -> ClientResponse! {
+    return Client().post_form(url, fields, headers, timeout_ms)
+}
+
+# A `POST` of a form with files: `multipart/form-data`. It is streamed, so a 307 or 308 is the
+# response, as for `stream`.
+fn post_multipart(url: str, form: Multipart, headers: Map[str, str] = {}, timeout_ms: int = 0) -> ClientResponse! {
+    return Client().post_multipart(url, form, headers, timeout_ms)
+}
+
+# A request whose bodies are streams, of any size; `Client.stream` tells the rules.
+#
+#   request.stream("PUT", url, body=?io.open("big.iso")?, length=?fs.stat("big.iso")?.size)?
+fn stream(method: str, url: str, body: io.Reader? = None, length: int? = None,
+          headers: Map[str, str] = {}, timeout_ms: int = 0) -> StreamResponse! {
+    return Client().stream(method, url, body, length, headers, timeout_ms)
+}

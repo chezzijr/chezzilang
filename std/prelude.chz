@@ -355,7 +355,7 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized) {
 # `str` — an immutable UTF-8 string. `len()` counts codepoints, `s[i]` is a one-character string, a
 # slice `s[a..b]` makes a new string, and `+` concatenates. `encode()` gives `bytes` and `decode()`
 # turns bytes back; `to_int()` and `to_float()` parse, returning an error instead of faulting.
-native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, Contains[str], Iterable[str], Index[int, str], Slice[str], Add, Sized, Collection[str]) {
+native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, BytesLike, Contains[str], Iterable[str], Index[int, str], Slice[str], Add, Sized, Collection[str]) {
     # the number of Unicode codepoints
     native fn len(self) -> int
     # a new string with every letter uppercased
@@ -681,7 +681,7 @@ native struct float(Comparable, Eq, Stringable, Add, Sub, Mul, Div, Mod, Neg, Fr
 # `b[i]` is one byte, and `+` concatenates. `decode()` turns UTF-8 bytes into a `str` and returns an
 # error naming the first bad byte on invalid UTF-8; `decode_lossy()` never fails. There is no
 # `extend`: `bytes` is immutable.
-native struct bytes(Comparable, Eq, Stringable, Hashable, PathLike, Contains[int], Contains[bytes], Contains[bytearray], Iterable[int], Index[int, int], Slice[bytes], Add, Sized, Collection[int]) {
+native struct bytes(Comparable, Eq, Stringable, Hashable, PathLike, BytesLike, Contains[int], Contains[bytes], Contains[bytearray], Iterable[int], Index[int, int], Slice[bytes], Add, Sized, Collection[int]) {
     # Each element is one byte, an int in 0..=255 (a fault names any other).
     native fn from_iter[S: Iterable[int]](xs: S) -> bytes
     # `n` zero bytes (Python `bytes(n)`); a negative `n` faults.
@@ -702,7 +702,7 @@ native struct bytes(Comparable, Eq, Stringable, Hashable, PathLike, Contains[int
 # time), `pop()` removes and returns the last, `extend(other)` appends the bytes of a `bytes`,
 # `bytearray` or `List[int]`, and `decode()` gives a `str` (an error on invalid UTF-8). `copy()` makes
 # a new buffer; `reverse()` changes this one in place.
-native struct bytearray(Comparable, Eq, Stringable, PathLike, Contains[int], Contains[bytes], Contains[bytearray], Iterable[int], Index[int, int], IndexSet[int, int], Slice[bytearray], Add, Sized, Collection[int]) {
+native struct bytearray(Comparable, Eq, Stringable, PathLike, BytesLike, Contains[int], Contains[bytes], Contains[bytearray], Iterable[int], Index[int, int], IndexSet[int, int], Slice[bytearray], Add, Sized, Collection[int]) {
     # a new buffer of the byte values of any iterable of ints
     native fn from_iter[S: Iterable[int]](xs: S) -> bytearray
     # a new buffer of `n` zero bytes

@@ -70,8 +70,7 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 | `std.os` | `args` `env` `environ` `setenv` `unsetenv` `_getcwd` `_chdir` `exit` `getpid` `getppid` `uid` `gid` `username` `platform` `hostname` `cpu_count` | stays | OS, or the run's own arguments and environment |
 | `std.os` | `home_dir` `_temp_dir` | moves | `env("HOME")`, `env("TMPDIR")`. The second reads bytes, `env` gives text |
 | `std.os` | `_which` | moves | a split and a loop; needs one new part, `access(2)` |
-| `std.request` | `request` | stays | the HTTP and TLS crate |
-| `std.request` | `get` `get_bytes` `post` `put` `patch` `delete` `head` | moves | each is one `request` call |
+| `std._request` | `send` `start` | stays | the HTTP and TLS crate: one call that holds both bodies, one that streams them over two pipes |
 | `std.crypto` | `secure_bytes` | stays | OS random source |
 | `std.crypto` | `ct_eq` `pbkdf2_sha256` `argon2id` `argon2id_verify` `aead_seal` `aead_open` | stays | constant time, checked crates |
 | `std.crypto` | `sha256` `sha256_bytes` `sha1` `sha1_bytes` `sha512` `sha512_bytes` `md5` `hmac_sha256` | measure | a loop over bytes; expected to stay |
@@ -99,7 +98,7 @@ compiles to its own op: **stays**, it builds and walks heap values, one call per
 | type | answer | why |
 |---|---|---|
 | `Fd` (`std._fd`) | stays | the one OS handle: a file, a socket, a pipe, a child process or a duplicate of a C library's fd; it has no methods. `File`, `Socket`, `Listener`, `UdpSocket` and `Child` are plain structs over it |
-| `ProcResult`, `ClientResponse`, `Match`, `FileInfo` | moves | they hold fields only. A plain struct is enough once a native can fill one |
+| `ProcResult`, `Match`, `FileInfo` | moves | they hold fields only. A plain struct is enough once a native can fill one |
 | `Shared`, `RwShared`, `Atomic`, `AtomicInt` (`std.concurrency`), `Channel` | stays | scheduler and memory order. A `Shared` made of a spin lock in Chezzi cost 2.8x |
 | `ptr` (`std.ffi`) | stays | raw memory |
 | `List`, `Map`, `Set`, `str`, `bytes`, `bytearray`, `int`, `float`, `bool` | stays | data in the GC heap |
@@ -108,7 +107,7 @@ compiles to its own op: **stays**, it builds and walks heap values, one call per
 ## 5. Order of the next moves
 
 1. Stdin as an `Fd`, then `std.io`'s own functions.
-2. The rows of `std.process`, `std.fs`, `std.os`, `std.request`, `std.time`, `std.uuid` and `std.encoding` that say "moves".
+2. The rows of `std.process`, `std.fs`, `std.os`, `std.time`, `std.uuid` and `std.encoding` that say "moves".
    Each is small and needs no other.
 
 ## 6. Speed of the parts that moved

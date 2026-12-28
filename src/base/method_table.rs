@@ -322,8 +322,8 @@ impl NativeArm {
 pub enum Intrinsic {
     /// A hook protocol's method answered by its operator's own worker (`x.add(y)` is `x + y`).
     Hook(Hook),
-    /// `PathLike.as_path` on a `str` / `bytes` / `bytearray`.
-    AsPath,
+    /// `PathLike.as_path` and `BytesLike.as_bytes` on a `str` / `bytes` / `bytearray`: its bytes.
+    AsBytes,
     /// A collection's or a channel's `iter`: a fresh cursor.
     CollectionIter,
     /// A cursor's or a generator's `iter`: itself.
@@ -348,7 +348,7 @@ impl Intrinsic {
             .find(|u| u.protocol() == protocol)?;
         match u {
             Unhooked::Error => None,
-            Unhooked::PathLike => Some(Intrinsic::AsPath),
+            Unhooked::PathLike | Unhooked::BytesLike => Some(Intrinsic::AsBytes),
         }
     }
 }

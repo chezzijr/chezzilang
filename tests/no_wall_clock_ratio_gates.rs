@@ -600,7 +600,7 @@ fn no_new_rust_test_sleeps_to_order_two_events() {
 /// nothing else can express the wait: a parked rendezvous sender or a job that must be INSIDE the
 /// sleep when cancelled has no Chezzi-visible predicate, and one entry asserts a window a value must
 /// NOT change across, which is a legitimate clock use, not a happens-before guess (TICKET-059/060).
-const CHZ_SLEEP_SITES: [(&str, &str); 30] = [
+const CHZ_SLEEP_SITES: [(&str, &str); 31] = [
     // The pace of a slow reader: a write of 20 MB must reach its 300 ms limit while each wait for room
     // stays short. It orders no result: the write ends of its limit at any slower pace too.
     ("tests/chz/stdlib/net_connect_test.chz", "time.sleep_ms(20)"),
@@ -623,6 +623,12 @@ const CHZ_SLEEP_SITES: [(&str, &str); 30] = [
     (
         "tests/chz/stdlib/process_control_test.chz",
         "time.sleep_ms(100)",
+    ),
+    // The sleep lets a read get into its wait before another task closes the response. It orders no
+    // result: a close that lands first gives the same error.
+    (
+        "tests/chz/stdlib/request_stream_test.chz",
+        "time.sleep_ms(50)",
     ),
     // The socket and `request.get` timeout grid: for a waiting form (`None` or no argument) the
     // peer acts after the sleep, so the call is seen to wait. It orders no result: a waiting call

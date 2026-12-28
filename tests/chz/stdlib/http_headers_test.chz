@@ -1,0 +1,72 @@
+# tests/chz/stdlib/http_headers_test.chz — `Headers` of std.http and std.request: names in any
+# spelling, more than one value per name, and both ways over the wire.
+
+import std.http
+import std.net
+import std.request
+import Headers from std.request
+
+test fn a_name_is_found_in_any_spelling_and_holds_many_values() {
+    h := Headers()
+    h.add("Set-Cookie", "a=1")
+    h.add("X-One", "solo")
+    h.add("set-cookie", "b=2")
+    for name in ["Set-Cookie", "set-cookie", "SET-COOKIE"] {
+        assert h.all(name) == ["a=1", "b=2"]
+        assert h.get(name) == ?"a=1"
+        assert name in h
+    }
+    assert h.get("none") == None and h.all("none") == [] and not ("none" in h)
+    assert [p for p in h] == [("set-cookie", "a=1"), ("x-one", "solo"), ("set-cookie", "b=2")]
+    h.set("SET-cookie", "c=3")
+    assert h.all("set-cookie") == ["c=3"]
+    h.remove("X-ONE")
+    assert h == Headers.of({"Set-Cookie": "c=3"})
+    assert "{h}" == "Headers([('set-cookie', 'c=3')])"
+}
+
+test fn two_empty_headers_share_nothing() {
+    a := Headers()
+    a.add("x", "1")
+    assert Headers().all("x") == []
+}
+
+# Serve `h` while `f` runs with the address of the server.
+fn _serving(h: fn(http.Request) -> http.Response, f: fn(str)) {
+    l := net.listen("127.0.0.1:0").unwrap()
+    addr := l.addr().unwrap()
+    parallel {
+        spawn { http.serve(l, h).unwrap() }
+        spawn {
+            defer l.close()
+            f(addr)
+        }
+    }
+}
+
+fn _cookies(q: http.Request) -> http.Response {
+    r := http.text(200, "|".join(q.headers.all("X-Many")) + ";" + (q.headers.get("x-many") ?? "none"))
+    r.headers.add("Set-Cookie", "a=1")
+    r.headers.add("Set-Cookie", "b=2")
+    r.headers.set("X-Bad", "v\r\nset-cookie: pwn=1")
+    return r
+}
+
+test fn two_set_cookie_headers_arrive_as_two_values() {
+    _serving(_cookies, fn(addr: str) {
+        r := request.get("http://{addr}/").unwrap()
+        assert r.headers.all("SET-COOKIE") == ["a=1", "b=2"], "{r.headers}"
+        assert r.headers.get("Set-Cookie") == ?"a=1"
+        assert r.headers.get("x-bad") == ?"v  set-cookie: pwn=1"
+    })
+}
+
+test fn a_repeated_request_header_reaches_the_handler_as_two_values() {
+    _serving(_cookies, fn(addr: str) {
+        s := net.connect(addr).unwrap()
+        defer s.close()
+        s.write("GET / HTTP/1.1\r\nX-Many: 1\r\nx-many: 2\r\n\r\n").unwrap()
+        text := s.read_text().unwrap()
+        assert text.ends_with("\r\n\r\n1|2;1"), text
+    })
+}

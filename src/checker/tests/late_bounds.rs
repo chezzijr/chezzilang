@@ -182,6 +182,10 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.io", "File", "_drop"),
         ("std.io", "File", "_error"),
         ("std.io", "BufWriter", "_fail"),
+        ("std.request", "Client", "_headers"),
+        ("std.request", "Client", "_limit"),
+        ("std.request", "Multipart", "_add"),
+        ("std.request", "Multipart", "_text"),
     ]
     .iter()
     .map(|(m, o, n)| (m.to_string(), o.to_string(), n.to_string()))
@@ -252,6 +256,12 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.process", "ChildReader", "_child"),
         ("std.process", "ChildReader", "_err"),
         ("std.process", "ChildWriter", "_child"),
+        ("std.request", "StreamResponse", "_from"),
+        ("std.request", "Multipart", "_boundary"),
+        ("std.request", "Multipart", "_parts"),
+        ("std.request", "Multipart", "_at"),
+        ("std.request", "Multipart", "_ended"),
+        ("std.http._headers", "Headers", "_pairs"),
     ]
     .iter()
     .map(|(m, o, n)| (m.to_string(), o.to_string(), n.to_string()))
@@ -267,7 +277,14 @@ fn std_internal_names_are_hidden_from_user_modules() {
     let io = "import std.io\nb := io.Buffer()\nr := io.BufReader(b)\nw := io.buffered(b)\nf := io.stdout()\n";
     let child = "import std.process\nc := process.spawn_child(\"true\") ?? panic(\"spawn\")\n";
     let net = "import std.net\nl := net.listen(\"127.0.0.1:0\").unwrap()\ns := net.connect(l.addr().unwrap()).unwrap()\nu := net.udp_bind(\"127.0.0.1:0\").unwrap()\n";
+    let request = "import std.request\nm := request.Multipart()\nh := request.Headers()\nc := request.Client()\nr := request.stream(\"GET\", \"\").unwrap()\n";
     for (setup, recv, _ty, name) in [
+        (request, "r", "StreamResponse", "_from"),
+        (request, "m", "Multipart", "_boundary"),
+        (request, "m", "Multipart", "_parts"),
+        (request, "m", "Multipart", "_at"),
+        (request, "m", "Multipart", "_ended"),
+        (request, "h", "Headers", "_pairs"),
         ("import std.log\nlg := log.new()\n", "lg", "Logger", "_lock"),
         (child, "c", "Child", "_process"),
         (child, "c", "Child", "_in"),
@@ -386,6 +403,17 @@ fn std_internal_names_are_hidden_from_user_modules() {
         entry_rejects(
             &format!("{io}_ := {call}\n"),
             &format!("'{name}' is private to module 'std.io'"),
+        );
+    }
+    for (call, name) in [
+        ("c._headers({})", "_headers"),
+        ("c._limit(1)", "_limit"),
+        ("m._add(\"x\")", "_add"),
+        ("m._text(\"x\")", "_text"),
+    ] {
+        entry_rejects(
+            &format!("{request}{call}\n"),
+            &format!("'{name}' is private to module 'std.request'"),
         );
     }
     entry_rejects(

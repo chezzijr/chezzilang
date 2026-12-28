@@ -158,7 +158,7 @@ fn spec(protocol: &str, owner: Owner) -> Spec {
                     "boom".into(),
                 ),
             },
-            Unhooked::PathLike => Spec {
+            Unhooked::PathLike | Unhooked::BytesLike => Spec {
                 bound: u.protocol().into(),
                 methods: method(&format!("{m}(self) -> bytes"), "return b\"q\""),
                 op: None,
@@ -615,7 +615,7 @@ fn uses(ty: &str, protocol: &str, args: &[String]) -> Vec<Use> {
     };
     let row = match owner {
         Owner::Hook(row) => row,
-        Owner::Unhooked(Unhooked::Error | Unhooked::PathLike) => {
+        Owner::Unhooked(Unhooked::Error | Unhooked::PathLike | Unhooked::BytesLike) => {
             return vec![Use {
                 y: None,
                 operator: None,

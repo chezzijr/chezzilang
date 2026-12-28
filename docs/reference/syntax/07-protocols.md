@@ -103,6 +103,7 @@ type names it after an import (`import Add from std.ops`). Without the import th
 | `std.iter` | `Iterator`, `Iterable` |
 | `std.string` | `Stringable` |
 | `std.path` | `PathLike` |
+| `std.binary` | `BytesLike` |
 | `std.convert` | `From`, `TryFrom`, `Into`, `TryInto` |
 
 `Iterator[T]` as a value type (a generator's return type) needs `import Iterator from std.iter`, or

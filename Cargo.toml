@@ -38,7 +38,7 @@ libloading = "0.8"
 polling = "3"
 regex = "1"
 socket2 = "0.5"
-ureq = "3"
+ureq = "~3.5" # 3.6 moves TLS from ring to aws-lc, a CMake build
 url = "2"
 # Editor LSP server deps — OPTIONAL, gated behind the `lsp` feature so neither the dependency tree nor
 # the `chezzi-lsp` bin is part of the default `cargo build`/`cargo test`. tower-lsp pulls in tokio (an

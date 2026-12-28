@@ -128,7 +128,7 @@ one module page.
 - Modules: `import std.X`, then `X.func(...)`.
 - `Match` (`std.regex`), `ClientResponse` (`std.request`), `Response` (`std.http`) and `ProcResult`
   (`std.process`) belong to their modules. Reading fields of a returned value needs no import; naming
-  or constructing the type does. A user `struct Response` is fine without `import std.request` or
+  or constructing the type does. A user `struct Response` is fine without importing it from
   `std.http`; importing the type and declaring a same-named struct is `type 'Response' is already
   defined` (for every import-gated std struct).
 

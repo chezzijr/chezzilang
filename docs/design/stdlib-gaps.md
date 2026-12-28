@@ -65,7 +65,6 @@ The `str`-first result shape is the divergence, not the bytes shape.
 
 | seam | today | target | files | priority |
 |---|---|---|---|---|
-| HTTP request body | `post(url, body: str)`, `put`, `patch`, `request(..., body: str, ...)` | `body: BytesLike` (rule 6); a `content_type` default (`text/plain` for `str`, `application/octet-stream` for `bytes`) | `std/request.chz:29-34`, `src/native/request.rs` | P2 |
 | encoding bytes twins | `base64_encode_bytes`/`base64_decode_bytes` are std-alphabet only | add URL-safe bytes twins; keep text twins | `std/encoding.chz` | P3 |
 | crypto bytes twins | `md5` has no `_bytes` twin; `sha*_bytes` exist and `hmac_sha256` already takes `bytes` | add `md5_bytes` | `std/crypto.chz` | P3 |
 
@@ -212,7 +211,7 @@ the `std.os` queries. The remaining rows are the next P1 work.
 | `std.fs` | `lock`/`try_lock`, `mmap` | Python `os`/`shutil`, Go `os` | medium: both need handles |
 | `std.os` | `users`/`groups`, `umask`, `getrlimit` | Python `os`, Go `os` | small/medium |
 | `std.net` | **shipped 2026-12-12 (P2 Unit 1):** UDP, Unix-domain sockets, `resolve`, `nodelay`/`keepalive`/`reuseaddr`/`local_addr`/`peer_addr`. Remaining: reverse DNS, `shutdown` | Go `net`, Python `socket` | medium: new handles |
-| `std.http` | **shipped 2026-12-12 (P2 Unit 2):** `serve(listener, handler)`, `Request`/`Response`, `text`/`bytes`/`json` — pure Chezzi over `std.net`. Remaining: TLS, keep-alive, chunked bodies, an HTTP client (that is `std.request`) | Go `net/http`, Python `http.server` | large: no new handles (it rides `Listener`/`Socket`) |
+| `std.http` | **shipped 2026-12-12 (P2 Unit 2):** `serve(listener, handler)`, `Request`/`Response`, `text`/`bytes`/`json` — pure Chezzi over `std.net`. Remaining: TLS, keep-alive, chunked bodies | Go `net/http`, Python `http.server` | large: no new handles (it rides `Listener`/`Socket`) |
 | compression | **shipped 2026-12-13 (P2 Unit 4):** one-shot gzip, zlib and raw DEFLATE with a 256 MiB output cap. Remaining: zip, tar, streaming handles | Python `gzip`/`zipfile`/`tarfile`, Go `compress/*` | medium; one-shot is cheap, streaming needs handles |
 | `std.crypto` | **shipped 2026-12-13 (P2 Unit 3):** Argon2id (`argon2id`/`argon2id_verify`), PBKDF2-HMAC-SHA-256, ChaCha20-Poly1305 AEAD, constant-time `ct_eq`. Remaining: bcrypt, scrypt, HKDF, AES-GCM | Python `hashlib`/`ssl`, Go `crypto/*` | medium; the one-shot surface needs no handle |
 | `std.datetime` | **shipped 2026-12-13 (P2 Unit 5):** a pure-Chezzi TZif reader over `/usr/share/zoneinfo` — `zone(name)`, `Zone.offset_at`, `DateTime.in_zone` → `Zoned` (fields + offset + abbr), `strftime`/`strptime`; date math with `std.duration` (`dt.add(d)`, `a.since(b)`, `<`) since 2026-12-24. Remaining: local wall clock → zone conversion, embedded tzdata (non-Linux) | Python `datetime`/`zoneinfo`, Go `time` | medium; data-heavy, no VM change |
@@ -271,7 +270,7 @@ Unit 1), then the `std.http` server (Unit 2), the `std.crypto` password/KDF/AEAD
 2026-12-13), the `std.compression` one-shot codecs (Unit 4, 2026-12-13) and the `std.datetime`
 timezones (Unit 5, 2026-12-13); the §4.2 tail is next. Batches A-C landed on 2026-12-05; the old
 D/E/F batches are replaced by the S-slices above. OS signals shipped 2026-12-24
-(§2.5). TOML and HTTP headers are next.
+(§2.5). `Headers`, shared by the HTTP client and server, shipped 2026-12-28. TOML is next.
 
 ## 6. Adding an item (process)
 
@@ -290,7 +289,8 @@ D/E/F batches are replaced by the S-slices above. OS signals shipped 2026-12-24
 - **Answered 2026-12-12:** no OS signals for now (shipped 2026-12-24, §2.5). P1 ships as
   one unit with workstreams S1 fs, S2 process, S3 os queries (§5). `which` returns `path.Path?`;
   `setenv` stays virtual with per-child `env` (reversed 2026-12-24: children see the changes).
-- `BytesLike`: a protocol (recommended, mirrors `PathLike`) or per-function overloads?
+- **Answered 2026-12-25:** `BytesLike` is a protocol, in `std.binary` (shipped 2026-12-28; `std.request`
+  takes it). `std.crypto`, `std.compression` and `std.encoding` still have a function per type.
 - Is a bare `Lock`/`RwLock` wanted even though `Shared`/`RwShared` cover the value case? Recommendation:
   document `Shared` as the mutex and add `Lock` only when a program needs a multi-value guard.
 - **Answered 2026-12-12:** network breadth first (shipped as P2 Unit 1), because a server unblocks

@@ -24,6 +24,7 @@ pub mod concurrency;
 pub mod crypto;
 pub mod encoding;
 mod errno;
+mod exchange;
 pub mod fd;
 pub mod ffi;
 mod file_fd;
@@ -319,12 +320,12 @@ pub enum NativeRet {
     List(Vec<NativeRet>),
     /// A struct instance: type name + named fields in declaration order. The checker must know a
     /// struct of this `name` with matching field types (seeded for stdlib structs like
-    /// `ClientResponse`/`Match`). Each engine lowers this to its own struct value.
+    /// `Match`). Each engine lowers this to its own struct value.
     Struct {
         name: String,
         fields: Vec<(String, NativeRet)>,
     },
-    /// A `{k: v, …}` map, insertion-ordered. Used by e.g. `std.request` response headers
+    /// A `{k: v, …}` map, insertion-ordered. Used by e.g. `std.encoding.query_decode`
     /// (`map[str, str]`). Keys MUST be unique: lowering pushes entries verbatim (it does not dedup),
     /// so the caller is responsible for upholding the language's map unique-key invariant.
     Map(Vec<(NativeRet, NativeRet)>),
@@ -382,7 +383,7 @@ pub enum NativeArg {
     /// `OffloadHost::arg_bytes`.
     Bytes(Vec<u8>),
     /// An insertion-ordered `map[str, str]`, pre-extracted so a blocking native that reads a map arg
-    /// (today only `std.request.request`'s custom headers) can still offload to the dirty pool: the
+    /// (today only the headers of `std._request`) can still offload to the dirty pool: the
     /// off-heap host has no `Vm`/heap, so the map is snapshotted into owned `(String, String)` pairs
     /// before the handoff and served back via [`Host::arg_str_map`]. Order is preserved (the engine
     /// reads the map in insertion order), so header order is deterministic.
@@ -393,7 +394,7 @@ pub enum NativeArg {
     /// served back via [`Host::arg_str_list`]. Order is preserved (it IS the argv), so the spawned
     /// process sees the same argument vector.
     List(Vec<String>),
-    /// The absent value of a `T?` argument (`request.get`'s `timeout_ms = None`).
+    /// The absent value of a `T?` argument (a `timeout_ms: int? = None`).
     None,
     /// A present `T?` argument: its payload.
     Some(Box<NativeArg>),
@@ -504,7 +505,7 @@ pub trait Host {
     fn arg_str(&mut self, i: usize) -> Result<String, HostError>;
     /// `args[i]` as an insertion-ordered `map[str, str]`, returned as owned `(key, value)` pairs in
     /// map insertion order. Errors if the arg is not a map or any key/value is not a str. Used by
-    /// `std.request.request` to read custom request headers.
+    /// `std._request` to read the request headers.
     fn arg_str_map(&mut self, i: usize) -> Result<Vec<(String, String)>, HostError>;
     /// `args[i]` as an ordered `list[str]`, returned as owned `String`s in list order. Errors if the
     /// arg is not a list or any element is not a str. Used by `std.process.run_args` to read the argv
@@ -789,7 +790,7 @@ pub const MODULES: &[(&str, &[Member])] = &[
     ("std.fs", fs::MEMBERS),
     ("std.time", time::MEMBERS),
     ("std.regex", regex::MEMBERS),
-    ("std.request", request::MEMBERS),
+    ("std._request", request::MEMBERS),
     ("std.net", net::MEMBERS),
     ("std.ffi", ffi::MEMBERS),
     ("std.encoding", encoding::MEMBERS),
@@ -927,7 +928,6 @@ mod tests {
                 end: 1,
                 groups: vec![],
             }),
-            request::response_ret(200, Vec::new(), vec![]),
             process::proc_result_ret(status),
         ];
         let mut covered = vec!["FileInfo".to_string()];
@@ -1208,7 +1208,7 @@ mod tests {
         assert!(!Kind::InterceptFfi(FfiOp::Unpin).holds_host_thread());
     }
 
-    /// D5 — every member of `std.fs` (filesystem syscalls), `std.request` (HTTP via `ureq`) and
+    /// D5 — every member of `std.fs` (filesystem syscalls), `std._request` (HTTP via `ureq`) and
     /// `std.process` (subprocess) is off-heap-safe blocking work: primitive args, primitive returns
     /// (`Struct`/`Ok(Str)`/`Err`), no heap/stdio touch during the blocking call. All must carry
     /// [`Kind::Blocking`] so the M:N engine routes them through the dirty pool instead of pinning a core
@@ -1217,7 +1217,7 @@ mod tests {
     /// since 2026-08-05: `fs._stat`/`fs._walk` were carved out here while they still ran inline.
     #[test]
     fn every_syscall_module_member_is_blocking() {
-        for module in ["std.fs", "std.request", "std.process"] {
+        for module in ["std.fs", "std._request", "std.process"] {
             for (name, kind) in kinds(module) {
                 assert_eq!(kind, Kind::Blocking, "{module}.{name} must be blocking");
             }

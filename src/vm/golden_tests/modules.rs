@@ -332,7 +332,7 @@ fn from_import_struct_ctor_parity() {
     assert_eq!(out, "S(n=7)\n");
 }
 
-/// Task 3/5: the module-owned synthetic structs (`Match`/`ClientResponse`/`ProcResult`) are now
+/// Task 3/5: the module-owned synthetic structs (`Match`/`ProcResult`) are now
 /// USER-CONSTRUCTIBLE once their module is imported — the VM must build + field-read them
 /// correctly (the layout seeded in `Compiler::new`). Qualified ctor + bare ctor on whole-module
 /// import.
@@ -417,7 +417,7 @@ fn regex_match_file_backed_runs() {
 #[test]
 fn synthetic_struct_from_import_ctor_parity() {
     let out = golden_entry(
-        "import ClientResponse from std.request\nr := ClientResponse(200, b\"ok\", {\"k\": \"v\"})\nprint(\"{r.status}\" + r.body.decode_lossy() + r.headers[\"k\"])\n",
+        "import ClientResponse, Headers from std.request\nr := ClientResponse(200, b\"ok\", Headers.of({\"k\": \"v\"}))\nprint(\"{r.status}\" + r.body.decode_lossy() + (r.headers.get(\"k\") ?? \"\"))\n",
     );
     assert_eq!(out, "200okv\n");
 }
@@ -430,15 +430,9 @@ fn synthetic_procresult_qualified_ctor_parity() {
     assert_eq!(out, "outerr7\n");
 }
 
-/// Phase 4f — std.process + std.request are now FILE-BACKED (`std/process.chz`, `std/request.chz`),
-/// their whole signature (fields-only `native struct` ProcResult/ClientResponse + the `native fn`s, incl.
-/// request's OPTIONAL trailing `timeout_ms`) harvested via `harvest_native_module`, retiring both the
-/// `native_module_sig` fn arms AND the `export_struct` arms. This must be a ZERO observable behavior
-/// change: constructing ProcResult/ClientResponse, reading every field, `from std.X import Type`,
-/// qualified `X.Type(...)`, and request.get with AND without the optional `timeout_ms` stay
-/// byte-identical. (Only ctors +
-/// field reads are exercised at runtime — request.get would need a live server — but the optional
-/// `timeout_ms` arg still TYPECHECKS both ways here, proving the harvested optional-tail sig.)
+/// The result struct of `std.process` (a `native struct`) and of `std.request` (plain Chezzi): build
+/// `ProcResult` and `ClientResponse`, name each through its module and through `import Type from std.X`,
+/// and read every field.
 #[test]
 fn process_request_file_backed_runs() {
     let src = "import std.process\n\
@@ -449,10 +443,10 @@ fn process_request_file_backed_runs() {
                    \x20   return p.stdout.decode_lossy() + \"|\" + p.stderr.decode_lossy() + \"|\" + \"{p.code}\"\n\
                    }\n\
                    fn describe_resp(r: ClientResponse) -> str {\n\
-                   \x20   return \"{r.status}\" + \"|\" + r.body.decode_lossy() + \"|\" + r.headers[\"k\"]\n\
+                   \x20   return \"{r.status}\" + \"|\" + r.body.decode_lossy() + \"|\" + (r.headers.get(\"k\") ?? \"\")\n\
                    }\n\
                    pr: ProcResult = process.ProcResult(b\"out\", b\"err\", 7)\n\
-                   rp: ClientResponse = request.ClientResponse(200, b\"body\", {\"k\": \"v\"})\n\
+                   rp: ClientResponse = request.ClientResponse(200, b\"body\", request.Headers.of({\"k\": \"v\"}))\n\
                    print(describe_proc(pr))\n\
                    print(describe_resp(rp))\n";
     let t = TmpDir::new();
@@ -988,7 +982,7 @@ match regex.split(",", "a,b,c") {
     assert_eq!(out, "1\n22\n333\na#b#c\na|b|c\n");
 }
 
-/// `std.request` against a loopback server (exercises `NativeRet::Map` lowering). The server serves
+/// `std.request` against a loopback server (exercises the lowering of a nested `NativeRet::Tuple`). The server serves
 /// one canned response for the run's one connection.
 #[test]
 fn request_get_parity_against_local_server() {
@@ -1011,18 +1005,17 @@ fn request_get_parity_against_local_server() {
     });
 
     let src = format!(
-        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp {{\n        print(\"{{resp.status}}\")\n        print(resp.body.decode_lossy())\n        print(resp.headers[\"x-test\"])\n    }}\n    !e: print(e)\n}}\n"
+        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp {{\n        print(\"{{resp.status}}\")\n        print(resp.body.decode_lossy())\n        print(resp.headers.get(\"x-test\") ?? \"\")\n    }}\n    !e: print(e)\n}}\n"
     );
     let out = golden_entry(&src);
     server.join().unwrap();
     assert_eq!(out, "200\npong\nhi\n");
 }
 
-/// W14-30 — a response header sent more than once is JOINED with `, ` (Python `requests`, RFC 9110
-/// list form), not reduced to its first value. `Set-Cookie: a=1` + `Set-Cookie: b=2` → `a=1, b=2`;
-/// a single-valued header is untouched.
+/// W14-30 — a response header sent more than once keeps each value (Go `Header.Values`): a joined
+/// `a=1, b=2` could not be split again, as a cookie's date holds a comma.
 #[test]
-fn request_joins_duplicate_headers_against_local_server() {
+fn request_keeps_each_value_of_a_repeated_header_against_local_server() {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
@@ -1037,11 +1030,11 @@ fn request_joins_duplicate_headers_against_local_server() {
     });
 
     let src = format!(
-        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp {{\n        print(resp.headers[\"set-cookie\"])\n        print(resp.headers[\"x-one\"])\n    }}\n    !e: print(e)\n}}\n"
+        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp {{\n        print(resp.headers.all(\"set-cookie\"))\n        print(resp.headers.get(\"x-one\") ?? \"\")\n    }}\n    !e: print(e)\n}}\n"
     );
     let out = golden_entry(&src);
     server.join().unwrap();
-    assert_eq!(out, "a=1, b=2\nsolo\n");
+    assert_eq!(out, "['a=1', 'b=2']\nsolo\n");
 }
 
 /// W14-30b — a response header whose value holds a non-ASCII byte must still appear in
@@ -1063,7 +1056,7 @@ fn request_keeps_non_ascii_header_against_local_server() {
     });
 
     let src = format!(
-        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp {{\n        print(resp.headers[\"x-ascii\"])\n        print(\"x-cafe\" in resp.headers)\n    }}\n    !e: print(e)\n}}\n"
+        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp {{\n        print(resp.headers.get(\"x-ascii\") ?? \"\")\n        print(\"x-cafe\" in resp.headers)\n    }}\n    !e: print(e)\n}}\n"
     );
     let out = golden_entry(&src);
     server.join().unwrap();
@@ -1089,7 +1082,7 @@ fn request_decodes_a_non_ascii_header_value_latin1() {
     });
 
     let src = format!(
-        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp: print(resp.headers[\"x-cafe\"])\n    !e: print(e)\n}}\n"
+        "import std.request\nmatch request.get(\"http://{addr}/\") {{\n    ?resp: print(resp.headers.get(\"x-cafe\") ?? \"\")\n    !e: print(e)\n}}\n"
     );
     let out = golden_entry(&src);
     server.join().unwrap();

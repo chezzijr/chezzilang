@@ -13,7 +13,7 @@ impl Checker {
     /// resolves with no import, keyed by the name the native return's `Ty::Struct("Match", ...)`
     /// carries); the BARE TYPE NAME (`m: Match` / `Match(...)`) is licensed ONLY by importing the
     /// owning module, whose `struct_defs` flow into `struct_names`/`bare_types` on import. So a user
-    /// `struct Response` (with no `import std.request`) is their OWN type: the `Builtin`-origin seed
+    /// `struct Match` (with no `import std.regex`) is their OWN type: the `Builtin`-origin seed
     /// is overwritten (see the already-defined gate in the hoist pass).
     pub(super) fn seed_stdlib_structs(&mut self) {
         for (name, info) in &self.native_struct_seeds {
@@ -321,7 +321,7 @@ impl Checker {
     /// its [`FnSig`], per the native-decl dynamic convention: an unannotated param → `Ty::Unknown`; no
     /// `-> ret` → `Ty::Unknown` (a native-controlled return). A trailing `= default` marker lowers to an
     /// OPTIONAL tail (`min_params = len - trailing-defaults`) — the file-backed spelling of the net
-    /// socket ops' optional `timeout_ms` (and std.request's `get`/`post`). `parse_params` guarantees any
+    /// socket ops' optional `timeout_ms`. `parse_params` guarantees any
     /// default is trailing, so a plain count is correct; the default EXPR is inert (desugar ignores
     /// `StmtKind::Native`, so it is never injected at a call site). Callers set any needed type-param
     /// scope (native-struct methods enter the struct's `type_params`).

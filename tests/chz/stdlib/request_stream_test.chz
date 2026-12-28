@@ -1,0 +1,216 @@
+# tests/chz/stdlib/request_stream_test.chz — `request.stream`: both bodies as streams. The wire of an
+# upload and the threads are in `tests/request_stream.rs`.
+
+import std.cmp
+import std.io
+import std.net
+import std.request
+import std.time
+
+fn _why[T](r: T!) -> str {
+    match r {
+        ?_ { return "no error" }
+        !e { return e.error() }
+    }
+}
+
+# Serve one connection with `f`, while `g` runs with its URL.
+fn _serving(f: fn(net.Socket), g: fn(str)) {
+    l := net.listen("127.0.0.1:0").unwrap()
+    defer l.close()
+    parallel {
+        spawn {
+            s := l.accept().unwrap()
+            defer s.close()
+            f(s)
+        }
+        spawn g("http://{l.addr().unwrap()}/")
+    }
+}
+
+# Read the head of a request, and give it.
+fn _head(s: net.Socket) -> str {
+    got := b""
+    while not (b"\r\n\r\n" in got) { got += s.read_bytes(1).unwrap() }
+    return got.decode().unwrap()
+}
+
+# Bytes that differ from place to place, `total` of them, in chunks of an odd size.
+struct Pattern(io.Reader) {
+    total: int
+    at: int = 0
+
+    fn read_bytes(self, n: int) -> bytes! {
+        size := cmp.min(cmp.min(n, 7001), self.total - self.at)
+        out := bytes.from_iter([(self.at + i) % 251 for i in 0..size])
+        self.at += size
+        return ?out
+    }
+}
+
+test fn a_big_body_goes_up_and_comes_down_unchanged() {
+    size := 300000
+    _serving(fn(s: net.Socket) {
+        head := _head(s)
+        assert head.contains("content-length: {size}\r\n"), head
+        got := b""
+        while got.len() < size { got += s.read_bytes(65536).unwrap() }
+        s.write("HTTP/1.1 200 OK\r\nX-A: 1\r\nx-a: 2\r\nContent-Length: {size}\r\n\r\n").unwrap()
+        s.write_bytes(got).unwrap()
+    }, fn(url: str) {
+        r := request.stream("PUT", url, body=?Pattern(size), length=?size).unwrap()
+        assert r.status == 200 and r.headers.all("X-A") == ["1", "2"]
+        out := io.Buffer()
+        assert r.body.copy_to(out).unwrap() == size
+        assert out.bytes() == Pattern(size).read_all().unwrap()
+        assert r.body.read_bytes(10).unwrap() == b"", "the end stays the end"
+    })
+}
+
+# The first line is there before the server has written the second.
+test fn a_body_is_read_while_it_comes() {
+    go := Channel[bool](1)
+    _serving(fn(s: net.Socket) {
+        _head(s)
+        s.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\none\n\r\n").unwrap()
+        _ := go.recv()
+        s.write("4\r\ntwo\n\r\n0\r\n\r\n").unwrap()
+    }, fn(url: str) {
+        r := request.stream("GET", url).unwrap()
+        lines: List[str] = []
+        for line in r.body.lines() {
+            lines.push(line)
+            if line == "one" { go.send(true) }
+        }
+        assert lines == ["one", "two"]
+    })
+}
+
+test fn a_body_that_stops_early_is_an_error_each_time() {
+    _serving(fn(s: net.Socket) {
+        _head(s)
+        s.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort").unwrap()
+    }, fn(url: str) {
+        r := request.stream("GET", url).unwrap()
+        why := _why(r.body.read_all())
+        assert why.starts_with("failed to read response body"), why
+        assert _why(r.body.read_bytes(1)) == why
+    })
+}
+
+# A server that says nothing more until the client is gone.
+fn _stuck(s: net.Socket) {
+    _head(s)
+    s.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc").unwrap()
+    match s.read_bytes(1) { _ {} }
+}
+
+test fn a_timeout_ends_the_read_of_the_body() {
+    _serving(_stuck, fn(url: str) {
+        r := request.stream("GET", url, timeout_ms=300).unwrap()
+        start := time.monotonic()
+        assert _why(r.body.read_all()).contains("timeout")
+        assert time.monotonic() - start < 10.0
+    })
+}
+
+test fn a_timeout_ends_the_wait_for_the_head() {
+    _serving(fn(s: net.Socket) {
+        _head(s)
+        match s.read_bytes(1) { _ {} }
+    }, fn(url: str) {
+        why := _why(request.stream("GET", url, timeout_ms=200))
+        assert why.starts_with(url) and why.contains("timeout"), why
+    })
+}
+
+# `close` ends the wait of another task, and the server sees the connection go.
+test fn close_ends_a_read_that_waits() {
+    _serving(_stuck, fn(url: str) {
+        r := request.stream("GET", url).unwrap()
+        assert r.body.read_bytes(100).unwrap() == b"abc"
+        parallel {
+            spawn { assert _why(r.body.read_bytes(1)) == "read on a closed response" }
+            spawn {
+                time.sleep_ms(50)
+                r.close()
+                r.close()
+            }
+        }
+    })
+}
+
+# Gives 4 bytes, and fails once the server has them.
+struct Broken(io.Reader) {
+    arrived: Channel[bool]
+    n: int = 0
+
+    fn read_bytes(self, n: int) -> bytes! {
+        self.n += 1
+        if self.n > 1 {
+            _ := self.arrived.recv()
+            return !"disk gone"
+        }
+        return ?b"part"
+    }
+}
+
+# The server must not take what came for the whole body.
+test fn a_reader_that_fails_ends_the_request_and_not_the_body() {
+    rest := Channel[bytes](1)
+    arrived := Channel[bool](1)
+    _serving(fn(s: net.Socket) {
+        _head(s)
+        got := b""
+        while not (b"part" in got) { got += s.read_bytes(100).unwrap() }
+        arrived.send(true)
+        while true {
+            match s.read_bytes(100) {
+                ?b {
+                    if b.len() == 0 { break }
+                    got += b
+                }
+                !_ { break }
+            }
+        }
+        rest.send(got)
+    }, fn(url: str) {
+        assert _why(request.stream("POST", url, body=?Broken(arrived))) == "disk gone"
+        got := rest.recv().unwrap()
+        assert got == b"4\r\npart\r\n", "{got}"
+    })
+}
+
+# A body that gives these parts, one per read.
+struct Parts(io.Reader) {
+    parts: List[bytes]
+    _at: int = 0
+
+    fn read_bytes(self, n: int) -> bytes! {
+        if self._at == self.parts.len() { return ?b"" }
+        self._at += 1
+        return ?self.parts[self._at - 1]
+    }
+}
+
+# Also when a read ends where the length does, and with no byte at all. The server never answers.
+test fn a_length_that_is_not_the_body_s_is_an_error() {
+    l := net.listen("127.0.0.1:0").unwrap()
+    defer l.close()
+    url := "http://{l.addr().unwrap()}/"
+    for parts, length, than in [([b"abc"], 5, "fewer"), ([b"abc"], 2, "more"), ([b"ab", b"cdef"], 2, "more"),
+                                ([b"ab"], 0, "more"), ([b"ab", b"c"], 5, "fewer"), ([], 1, "fewer")] {
+        why := _why(request.stream("POST", url, body=?Parts(parts), length=?length, timeout_ms=2000))
+        assert why == "the request body has {than} bytes than its length of {length}", "{parts} {length}: {why}"
+    }
+    assert _why(request.stream("POST", url, length=?-1)).contains("length must be >= 0")
+    assert _why(request.stream("POST", url, length=?5)) == "a length without a body"
+}
+
+test fn no_server_is_an_error_also_with_a_big_upload() {
+    l := net.listen("127.0.0.1:0").unwrap()
+    url := "http://{l.addr().unwrap()}/"
+    l.close()
+    assert _why(request.stream("GET", url)).contains(url)
+    assert _why(request.stream("PUT", url, body=?Pattern(1000000))).contains(url)
+}

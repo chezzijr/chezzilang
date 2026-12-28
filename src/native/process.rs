@@ -22,9 +22,8 @@
 //! rather than corrupt. The byte-exact stdout-only twins `run_bytes`/`run_args_bytes` stay as the
 //! no-status-channel convenience: any failed child is `Err` (stderr as the message, a status line if
 //! it wrote none) — `Ok(bytes)` means "the command succeeded and these are its bytes". That is the
-//! ratified R1 bytes-twin rule, stated verbatim by `request.rs`'s `lower_result_bytes` ("a non-2xx
-//! status here MUST become `Err` — otherwise a 404/500 HTML error page comes back as `Ok(bytes)` and
-//! a caller writes it to disk as if the download succeeded"). Returning `Ok` for a failed child would
+//! ratified R1 bytes-twin rule, which `request.get_bytes` keeps too (a 404/500 HTML error
+//! page must not come back as `Ok(bytes)`, for a caller to write to disk as if the download succeeded). Returning `Ok` for a failed child would
 //! make `run_bytes("gzip -dc missing.gz")` indistinguishable from a command that legitimately printed
 //! nothing. A command that exits non-zero *and* has meaningful stdout (`grep`, `diff`) belongs on
 //! `run`/`run_args`, which carry `code` + both byte streams.
@@ -174,7 +173,7 @@ fn failure_msg(out: &std::process::Output) -> String {
 
 /// W6-4 — the bytes twin's result: the child's stdout, byte-exact, on SUCCESS only. `Result[bytes]` has
 /// no status channel, so a failed child MUST be `Err` (`cmd`'s partition, and the ratified R1 rule
-/// `request.rs::lower_result_bytes` states verbatim) — otherwise `Ok(b"")` for a failed command is
+/// `request.get_bytes` keeps too) — otherwise `Ok(b"")` for a failed command is
 /// byte-identical to a successful one that printed nothing and the caller writes a 0-byte file believing
 /// it succeeded. Use `run`/`run_args` when a non-zero exit still has meaningful stdout (`grep`, `diff`).
 /// stdout ONLY (see the module doc's residual).

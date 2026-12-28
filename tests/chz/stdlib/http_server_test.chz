@@ -95,7 +95,7 @@ fn _content_length(head: bytes) -> int {
 fn _hello(q: http.Request) -> http.Response {
     custom := q.headers.get("x-custom") ?? ""
     r := http.text(200, q.method + " " + q.path + "|" + q.query + "|" + q.version + "|" + custom)
-    r.headers["x-test"] = "yes"
+    r.headers.set("x-test", "yes")
     return r
 }
 
@@ -364,7 +364,7 @@ test fn a_dribbling_client_is_cut_by_the_connection_budget() {
 
 fn _inject(q: http.Request) -> http.Response {
     r := http.text(200, "ok")
-    r.headers["x-test"] = "v\r\nset-cookie: pwn=1"
+    r.headers.set("x-test", "v\r\nset-cookie: pwn=1")
     return r
 }
 
