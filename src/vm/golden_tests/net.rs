@@ -4,39 +4,41 @@
 use super::*;
 
 /// D6c — a `conn.read(n)` under `set_timeout` returns `Err("timeout")` when the peer accepts but never
-/// writes. The server accepts the connection and then sleeps past the client's read timeout; the
-/// client's `read(64, 100)` parks on the netpoller with a 100 ms deadline, the deadline fires
-/// before any data, and the rewound op returns `Err` with `e.error() == "timeout"`.
+/// writes. The server accepts the connection and keeps it open until the client's read has returned (no
+/// sleep: a slow debug build starts the client's timer late); the client's `read(64)` parks on the
+/// netpoller with a 100 ms deadline, the deadline fires before any data, and the rewound op returns
+/// `Err` with `e.error() == "timeout"`.
 #[test]
 fn read_timeout_returns_err() {
     let src = "\
 import std.net
-import std.time
 
-fn server(listener: net.Listener) -> int! {
+fn server(listener: net.Listener, read_done: Channel[bool]) -> int! {
     conn := listener.accept()?
-    time.sleep_ms(400)
+    _ := read_done.recv()
     conn.close()
     listener.close()
     return ?0
 }
 
-fn client(addr: str) {
+fn client(addr: str, read_done: Channel[bool]) {
     sock := net.connect(addr)?
     sock.set_timeout(?100)
     match sock.read(64) {
         ?s: print(\"GOT:\" + s)
         !e: print(\"ERR:\" + e.error())
     }
+    read_done.send(true)
     sock.close()
 }
 
 fn run() -> int! {
     listener := net.listen(\"127.0.0.1:0\")?
     addr := listener.addr()?
+    read_done := Channel[bool](1)
     parallel {
-        spawn server(listener)
-        spawn client(addr)
+        spawn server(listener, read_done)
+        spawn client(addr, read_done)
     }
     return ?0
 }
@@ -766,15 +768,19 @@ main()
 /// that dribbles ONE byte of a multibyte codepoint per (timeout - ε) kept re-arming the budget and the
 /// `read` never timed out. The deadline is now latched on the fiber (`Vm::poll_limit`), so it fires.
 /// Peer: a raw `TcpListener` sending the 4 bytes of `😀` 300 ms apart; `read(64, 400)` must `Err`.
+/// A first read and a `go` byte come before them: a debug build compiles `Socket.read` at its first
+/// call, which can take longer than the 4 bytes.
 #[test]
 fn net_read_timeout_bounds_whole_call_across_codepoint_parks() {
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::net::TcpListener;
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
+        stream.write_all(b"x").unwrap();
+        stream.read_exact(&mut [0]).unwrap();
         for b in "😀".as_bytes() {
             // The client hangs up on the timeout (that IS the fix), so a later byte can hit EPIPE.
             if stream
@@ -794,7 +800,9 @@ import std.net
 
 fn client() -> int! {{
     sock := net.connect(\"{addr}\")?
+    _ := sock.read(64)?
     sock.set_timeout(?400)
+    sock.write(\"g\")?
     match sock.read(64) {{
         ?s: print(\"GOT:\" + s)
         !e: print(\"ERR:\" + e.error())

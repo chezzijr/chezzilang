@@ -368,7 +368,7 @@ fn sleep_synchronised_tests() -> BTreeSet<String> {
 /// rejected it (the walk returns 68). Obtain it by compiling once with an empty array and copying
 /// the "sleeps but is not listed" list `no_new_rust_test_sleeps_to_order_two_events` reports,
 /// verbatim, the same way `stack_trace_reports_call_chain`'s golden was obtained.
-const SLEEP_SYNCHRONISED_TESTS: [&str; 110] = [
+const SLEEP_SYNCHRONISED_TESTS: [&str; 109] = [
     // `tests/signal_cli.rs`. The sleep is the input under test: each round sends the Ctrl-C a few
     // microseconds later, to hit every moment of a child's start (`fork`, `exec`). Nothing can signal
     // from there. The assertions hold for every moment.
@@ -498,7 +498,6 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 110] = [
     // worker busy so every queued job is still queued when `main` ends. The Rust test asserts the
     // captured output is only `main done`, not an ordering it enforces.
     "queued_jobs_do_not_run_when_main_ends",
-    "read_timeout_returns_err",
     "read_without_timeout_still_parks_forever",
     "reaps_idle_thread",
     "register_with_deadline_times_out_when_fd_never_ready",

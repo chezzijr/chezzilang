@@ -12,6 +12,7 @@
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const LIMIT: Duration = Duration::from_secs(60);
@@ -37,6 +38,10 @@ fn run(name: &str, src: &str, threads: Option<&str>) -> (i32, String, String) {
         None => cmd.env_remove("CHEZZI_THREADS"),
     };
     let mut child = cmd.spawn().expect("spawn chezzi");
+    // Read both pipes while the child runs: Linux gives a user with many open pipes 8 KB ones, and a
+    // child whose warnings fill one blocks on its write and looks like a hang.
+    let out = drain(child.stdout.take().unwrap());
+    let err = drain(child.stderr.take().unwrap());
     let start = Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait().expect("wait") {
@@ -49,12 +54,17 @@ fn run(name: &str, src: &str, threads: Option<&str>) -> (i32, String, String) {
         }
         std::thread::sleep(Duration::from_millis(10));
     };
-    let mut out = String::new();
-    let mut err = String::new();
-    child.stdout.take().unwrap().read_to_string(&mut out).ok();
-    child.stderr.take().unwrap().read_to_string(&mut err).ok();
     let _ = std::fs::remove_dir_all(&dir);
+    let (out, err) = (out.join().unwrap(), err.join().unwrap());
     (status.code().unwrap_or(-1), out, err)
+}
+
+fn drain(mut pipe: impl Read + Send + 'static) -> JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut s = String::new();
+        pipe.read_to_string(&mut s).ok();
+        s
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
