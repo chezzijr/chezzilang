@@ -29,14 +29,10 @@ fn blocks_of(src: &str) -> (crate::base::op::Program, usize, Vec<usize>) {
         .expect("a proto named f");
     let proto = &program.protos[pid];
     let reachable = reachable_ips(proto).expect("f is eligible");
-    let mut starts = vec![0];
-    for &ip in &reachable {
-        proto.code[ip].jump_targets(|t| starts.extend([t, ip + 1]));
-    }
-    starts.retain(|ip| reachable.contains(ip));
-    starts.sort_unstable();
-    starts.dedup();
-    (program, pid, starts)
+    let (starts, after_inlined) = block_starts(&program, proto, &reachable);
+    let mut entries = [starts, after_inlined].concat();
+    entries.sort_unstable();
+    (program, pid, entries)
 }
 
 /// The fact at the loop of `f` for its first local `x`, which starts as `init` and is changed by `step`.
@@ -431,6 +427,17 @@ fn f(start: int, by: int) {{
     }
 }
 
+/// `f` of `src` has some facts, not more than the limit, and the interpreter's output.
+fn assert_limited(src: &str) {
+    let (program, pid, starts) = blocks_of(src);
+    let proto = &program.protos[pid];
+    let reachable = reachable_ips(proto).expect("f is eligible");
+    let known = facts(proto, &reachable, &starts);
+    let count: usize = known.values().map(Vec::len).sum();
+    assert!(count > 0 && count <= MAX_FACTS, "{count} facts");
+    both(src);
+}
+
 /// Compile time grows with the number of facts, so a function with many locals and many blocks keeps only
 /// the ones that its loops read most.
 #[test]
@@ -452,14 +459,64 @@ fn the_facts_of_a_big_function_are_limited() {
         src.push_str(&format!(", v{v}"));
     }
     src.push_str(")\n}\n\nf(50)\n");
-    let (program, pid, starts) = blocks_of(&src);
-    let proto = &program.protos[pid];
-    let known = facts(
-        proto,
-        &reachable_ips(proto).expect("f is eligible"),
-        &starts,
+    assert_limited(&src);
+}
+
+/// A local that is over the limit alone does not take the facts of the others.
+#[test]
+fn a_local_over_the_limit_leaves_the_others_their_facts() {
+    let mut src = String::from(
+        "\
+fn f(n: int) {
+    s := 0
+    i := 0
+    while i < n {
+        x := 0.0
+        j := 0
+        while j < 10 {
+            x += 0.5
+            j += 1
+        }
+        s += j
+",
     );
-    let count: usize = known.values().map(Vec::len).sum();
-    assert!(count > 0 && count <= MAX_FACTS, "{count} facts");
-    both(&src);
+    for k in 0..MAX_FACTS {
+        src.push_str(&format!("        if i == {k} {{ print(x) }}\n"));
+    }
+    src.push_str("        i += 1\n    }\n    print(s)\n}\n\nf(5)\n");
+    assert_limited(&src);
+}
+
+/// A worker catches a panic and goes on, so a compile that panics in the middle of a body must leave nothing
+/// behind for the next one.
+#[test]
+fn a_compile_that_panics_does_not_break_the_next_one() {
+    let src = "\
+fn bad(n: int) -> int {
+    i := 0
+    while i < n { i += 1 }
+    return i
+}
+
+fn good(n: int) -> int {
+    i := 0
+    while i < n { i += 1 }
+    return i
+}
+
+print(bad(3), good(3))
+";
+    let mut program = crate::compiler::compile_source(src).expect("compiles");
+    let pid = |name: &str| (program.protos.iter().position(|p| p.name == name)).expect("a proto");
+    let (bad, good) = (pid("bad"), pid("good"));
+    // A bug of the compiler: an op that names a local the frame does not have.
+    for op in &mut program.protos[bad].code {
+        if let Op::GetLocal(slot) = op {
+            *slot = 1000;
+        }
+    }
+    let mut jit = standalone(&Arc::new(program));
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| jit.entry(bad)));
+    assert!(panicked.is_err(), "the broken body compiled");
+    assert!(jit.entry(good).is_some(), "good is not compiled");
 }

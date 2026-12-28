@@ -276,12 +276,11 @@ struct SharedState {
     funcs: Vec<FuncState>,
 }
 
-/// The expensive half: the Cranelift module, its declared helpers and the builder scratch buffer.
+/// The expensive half: the Cranelift module and its declared helpers.
 struct Cranelift {
     module: JITModule,
     helpers: Helpers,
     layout: ObjLayout,
-    func_ctx: FunctionBuilderContext,
 }
 
 /// SAFETY: the only non-`Send` field is a `*const u8` in `FuncState` to executable memory owned by
@@ -520,7 +519,6 @@ impl Cranelift {
             module,
             helpers,
             layout: ObjLayout::probe(),
-            func_ctx: FunctionBuilderContext::new(),
         }
     }
 }
@@ -559,14 +557,7 @@ impl Jit {
                                     let _ = self.shared.resume[pid].set(resume);
                                     FuncState::Compiled { ptr, effects }
                                 }
-                                Err(_) => {
-                                    // It can stop in the middle of a body, and the next compile needs a
-                                    // clean builder.
-                                    if let Some(cranelift) = &mut shared.cranelift {
-                                        cranelift.func_ctx = FunctionBuilderContext::new();
-                                    }
-                                    FuncState::Ineligible
-                                }
+                                Err(_) => FuncState::Ineligible,
                             };
                         shared.funcs[pid] = state;
                         state
@@ -643,7 +634,6 @@ impl Jit {
             module,
             helpers,
             layout,
-            func_ctx,
         } = &mut **cranelift.get_or_insert_with(|| Box::new(Cranelift::build()));
         let effects = Effects {
             needs_frame: needs_frame(proto),
@@ -664,7 +654,9 @@ impl Jit {
 
         let resume;
         {
-            let mut bcx = FunctionBuilder::new(&mut ctx.func, func_ctx);
+            // Its own, not one of the run: a compile that panics leaves it half filled, and the run goes on.
+            let mut func_ctx = FunctionBuilderContext::new();
+            let mut bcx = FunctionBuilder::new(&mut ctx.func, &mut func_ctx);
             let entry = bcx.create_block();
             let bail = bcx.create_block();
             // Every bail names the instruction the interpreter resumes at.
@@ -677,69 +669,7 @@ impl Jit {
             let n_slots = proto.n_slots as i64;
             let floor = bcx.ins().iadd_imm_s(base, n_slots);
 
-            // A *run* is a straight-line span lowered into one Cranelift block: operand values stay
-            // in SSA between ops and touch `vm.stack` only at a safepoint or before a deopt. A run
-            // starts at entry, at every jump target, and after any op that calls a helper or
-            // returns; the ops between two starts never branch.
-            let mut starts: HashSet<usize> = HashSet::new();
-            starts.insert(0);
-            // The op after an inlined call is in the middle of a run, but the frame can go back in there
-            // when the interpreter made the call.
-            let mut after_inlined = Vec::new();
-            for &ip in &reachable {
-                if is_inlined(program, &proto.code[ip]) {
-                    after_inlined.push(ip + 1);
-                }
-                if inline_callee(program, &proto.code[ip]).is_some() {
-                    continue;
-                }
-                proto.code[ip].jump_targets(|t| {
-                    starts.insert(t);
-                });
-                // Task 3 — a `CALL_YIELD` parks the deepest materialized frame AT its pending
-                // call, and it resumes compiled there; the call must start a block so the start
-                // selector can dispatch to it. The call's operands are synced on the stack by
-                // then (the lowering syncs before every call), so block entry is valid.
-                if matches!(
-                    &proto.code[ip],
-                    Op::Call(_)
-                        | Op::CallProto { .. }
-                        | Op::CallMethod { .. }
-                        | Op::CallHook { .. }
-                ) {
-                    starts.insert(ip);
-                }
-                let ends = matches!(
-                    &proto.code[ip],
-                    Op::Jump(_)
-                        | Op::JumpIfFalse(_)
-                        | Op::JumpIfFalseKeep(_)
-                        | Op::JumpIfTrueKeep(_)
-                        | Op::JumpIfProvided(..)
-                        | Op::Return
-                        | Op::Call(_)
-                        | Op::CallProto { .. }
-                        | Op::CallPrint(_)
-                ) || matches!(&proto.code[ip], Op::ConstInt(n) if !fits_inline(*n))
-                    || matches!(op_class(&proto.code[ip]), OpClass::Interpreted);
-                if ends && reachable.contains(&(ip + 1)) {
-                    starts.insert(ip + 1);
-                }
-                // The interpreter makes some steps of a `for`, and the frame goes back in after them.
-                let steps = matches!(&proto.code[ip], Op::IterInit | Op::IterNext { .. });
-                if steps || helper_method(program, &proto.code[ip]) {
-                    // A result that is dropped or stored at once stays out of `vm.stack`.
-                    let drop = matches!(proto.code.get(ip + 1), Some(Op::Pop))
-                        || steps && matches!(proto.code.get(ip + 1), Some(Op::SetLocal(_)));
-                    let next = ip + 1 + drop as usize;
-                    if reachable.contains(&next) {
-                        starts.insert(next);
-                    }
-                }
-            }
-            let mut starts: Vec<usize> = starts.into_iter().collect();
-            starts.sort_unstable();
-            after_inlined.retain(|ip| starts.binary_search(ip).is_err());
+            let (starts, after_inlined) = block_starts(program, proto, &reachable);
             let mut entries = [&starts[..], &after_inlined[..]].concat();
             entries.sort_unstable();
             resume = resume_points(proto, &entries);
@@ -895,8 +825,8 @@ impl Jit {
                 loop {
                     lower.begin_op();
                     step(&proto.code[ip], &mut lower.state);
-                    lower.lower_op(&proto.code[ip], ip, proto.lines[ip])?;
-                    lower.check_facts_after(&proto.code[ip], ip)?;
+                    lower.lower_op(&proto.code[ip], ip, proto.lines[ip]);
+                    lower.check_facts_after(&proto.code[ip], ip);
                     if lower.terminated {
                         break;
                     }
@@ -908,9 +838,7 @@ impl Jit {
                 }
                 if !lower.terminated {
                     lower.sync();
-                    let Some(&next_block) = lower.blocks.get(&(ip + 1)) else {
-                        return Err(());
-                    };
+                    let next_block = lower.block(ip + 1);
                     lower.bcx.ins().jump(next_block, &[barg(lower.slot_base)]);
                 }
             }
@@ -928,6 +856,76 @@ impl Jit {
         module.finalize_definitions().map_err(|_| ())?;
         Ok((module.get_finalized_function(id), effects, resume))
     }
+}
+
+/// A *run* is a straight-line span lowered into one Cranelift block: operand values stay
+/// in SSA between ops and touch `vm.stack` only at a safepoint or before a deopt. A run
+/// starts at entry, at every jump target, and after any op that calls a helper or
+/// returns; the ops between two starts never branch.
+///
+/// The second list holds the other ips where the frame can go back in: after an inlined call.
+fn block_starts(
+    program: &Program,
+    proto: &crate::base::op::Proto,
+    reachable: &HashSet<usize>,
+) -> (Vec<usize>, Vec<usize>) {
+    let mut starts: HashSet<usize> = HashSet::new();
+    starts.insert(0);
+    // The op after an inlined call is in the middle of a run, but the frame can go back in there
+    // when the interpreter made the call.
+    let mut after_inlined = Vec::new();
+    for &ip in reachable {
+        if is_inlined(program, &proto.code[ip]) {
+            after_inlined.push(ip + 1);
+        }
+        if inline_callee(program, &proto.code[ip]).is_some() {
+            continue;
+        }
+        proto.code[ip].jump_targets(|t| {
+            starts.insert(t);
+        });
+        // Task 3 — a `CALL_YIELD` parks the deepest materialized frame AT its pending
+        // call, and it resumes compiled there; the call must start a block so the start
+        // selector can dispatch to it. The call's operands are synced on the stack by
+        // then (the lowering syncs before every call), so block entry is valid.
+        if matches!(
+            &proto.code[ip],
+            Op::Call(_) | Op::CallProto { .. } | Op::CallMethod { .. } | Op::CallHook { .. }
+        ) {
+            starts.insert(ip);
+        }
+        let ends = matches!(
+            &proto.code[ip],
+            Op::Jump(_)
+                | Op::JumpIfFalse(_)
+                | Op::JumpIfFalseKeep(_)
+                | Op::JumpIfTrueKeep(_)
+                | Op::JumpIfProvided(..)
+                | Op::Return
+                | Op::Call(_)
+                | Op::CallProto { .. }
+                | Op::CallPrint(_)
+        ) || matches!(&proto.code[ip], Op::ConstInt(n) if !fits_inline(*n))
+            || matches!(op_class(&proto.code[ip]), OpClass::Interpreted);
+        if ends && reachable.contains(&(ip + 1)) {
+            starts.insert(ip + 1);
+        }
+        // The interpreter makes some steps of a `for`, and the frame goes back in after them.
+        let steps = matches!(&proto.code[ip], Op::IterInit | Op::IterNext { .. });
+        if steps || helper_method(program, &proto.code[ip]) {
+            // A result that is dropped or stored at once stays out of `vm.stack`.
+            let drop = matches!(proto.code.get(ip + 1), Some(Op::Pop))
+                || steps && matches!(proto.code.get(ip + 1), Some(Op::SetLocal(_)));
+            let next = ip + 1 + drop as usize;
+            if reachable.contains(&next) {
+                starts.insert(next);
+            }
+        }
+    }
+    let mut starts: Vec<usize> = starts.into_iter().collect();
+    starts.sort_unstable();
+    after_inlined.retain(|ip| starts.binary_search(ip).is_err());
+    (starts, after_inlined)
 }
 
 /// Whether the int literal `n` needs no box. The interpreter pushes one that does.
@@ -1045,6 +1043,11 @@ struct Lower<'a, 'b> {
 }
 
 impl Lower<'_, '_> {
+    /// The block of the run at `ip`. Every place where the lowering leaves a run has one ([`block_starts`]).
+    fn block(&self, ip: usize) -> Block {
+        *(self.blocks.get(&ip)).unwrap_or_else(|| panic!("no compiled block starts at {ip}"))
+    }
+
     /// Re-derive `&mut vm.stack[base]`. Valid only until the next push that can grow the buffer.
     fn derive_slot_base(&mut self) -> cranelift_codegen::ir::Value {
         let f = declare(self.module, self.bcx, self.helpers.slot_base);
@@ -1174,10 +1177,10 @@ impl Lower<'_, '_> {
         slot: usize,
         word: cranelift_codegen::ir::Value,
         plain: Option<Plain>,
-    ) -> Result<(), ()> {
+    ) {
         if let Some(inline) = &self.inline {
             self.bcx.def_var(inline.slot(slot), word);
-            return Ok(());
+            return;
         }
         self.bcx.ins().store(
             MemFlagsData::trusted(),
@@ -1239,7 +1242,7 @@ impl Lower<'_, '_> {
     }
 
     /// Lower one op inside a run. Sets `terminated` when the block is finished.
-    fn lower_op(&mut self, op: &Op, ip: usize, span: crate::lexer::Span) -> Result<(), ()> {
+    fn lower_op(&mut self, op: &Op, ip: usize, span: crate::lexer::Span) {
         use crate::base::op::BinKind;
 
         match op {
@@ -1300,7 +1303,7 @@ impl Lower<'_, '_> {
                 origin,
             } => self.lower_new_enum((variant, *variant_id), *argc, *origin, ip, span),
             Op::EnsureEnum(slot) => self.lower_ensure_enum(*slot, ip),
-            Op::MatchArm { .. } => self.lower_match_arm(op, ip)?,
+            Op::MatchArm { .. } => self.lower_match_arm(op, ip),
             Op::NewList(n) => {
                 // The items are on `vm.stack`; the helper builds the list and pushes it back. On
                 // failure it leaves the entry stack, so `sync` has already rooted everything.
@@ -1344,7 +1347,7 @@ impl Lower<'_, '_> {
                 let status = self.bcx.inst_results(call)[0];
                 self.finish_synced_status(status, ip);
             }
-            Op::IterNext { slot, exit, .. } => self.lower_iter_next(*slot, *exit, ip)?,
+            Op::IterNext { slot, exit, .. } => self.lower_iter_next(*slot, *exit, ip),
             Op::GetIndex => self.lower_get_index(ip, span),
             Op::Contains => self.lower_contains(ip, span),
             Op::SetIndex => {
@@ -1396,7 +1399,7 @@ impl Lower<'_, '_> {
                 let operand = self.pop_operand();
                 let plain = self.plain_of(operand);
                 let word = self.word(operand);
-                self.store_slot(*slot, word, plain)?;
+                self.store_slot(*slot, word, plain);
             }
             Op::IncLocal { slot, delta } => {
                 let cur = self.get_local(*slot);
@@ -1404,8 +1407,8 @@ impl Lower<'_, '_> {
                     let d = self.bcx.ins().f64const(*delta as f64);
                     let value = self.bcx.ins().fadd(x, d);
                     let word = self.word(value);
-                    self.store_slot(*slot, word, Some(Plain::Float(value)))?;
-                    return Ok(());
+                    self.store_slot(*slot, word, Some(Plain::Float(value)));
+                    return;
                 }
                 let (x, not_int) = self.int_operand(cur);
                 let d = self.bcx.ins().iconst(types::I64, *delta);
@@ -1413,7 +1416,7 @@ impl Lower<'_, '_> {
                 let bad = self.either(not_int, overflow);
                 self.guard(bad, ip);
                 let word = encode_int(self.bcx, value);
-                self.store_slot(*slot, word, Some(Plain::Int(value)))?;
+                self.store_slot(*slot, word, Some(Plain::Int(value)));
             }
             Op::BinLocalConst { slot, val, kind } => {
                 let cur = self.get_local(*slot);
@@ -1425,12 +1428,12 @@ impl Lower<'_, '_> {
                 }
                 let (x, not_int) = self.int_operand(cur);
                 let r = self.bcx.ins().iconst(types::I64, *val);
-                self.lower_bin(x, r, not_int, *kind, ip)?;
+                self.lower_bin(x, r, not_int, *kind, ip);
             }
             Op::BinLocalLocal { a, b, kind } => {
                 let la = self.get_local(*a);
                 let lb = self.get_local(*b);
-                self.lower_bin_words(la, lb, *kind, ip)?;
+                self.lower_bin_words(la, lb, *kind, ip);
             }
             Op::Add
             | Op::Sub
@@ -1464,7 +1467,7 @@ impl Lower<'_, '_> {
                 };
                 let r = self.pop_operand();
                 let l = self.pop_operand();
-                self.lower_bin_words(l, r, kind, ip)?;
+                self.lower_bin_words(l, r, kind, ip);
             }
             Op::Eq => self.lower_eq(false, ip),
             Op::NotEq => self.lower_eq(true, ip),
@@ -1528,11 +1531,9 @@ impl Lower<'_, '_> {
                 let a = self.pop_operand();
                 self.vst.extend([a, b, a, b]);
             }
-            Op::AsBool => self.lower_as_bool(ip)?,
+            Op::AsBool => self.lower_as_bool(ip),
             Op::Jump(t) => {
-                let Some(&target) = self.blocks.get(t) else {
-                    return Err(());
-                };
+                let target = self.block(*t);
                 self.sync();
                 if *t <= ip {
                     back_edge_poll(self.module, self.bcx, self.helpers, self.vm, span, *t, ip);
@@ -1541,12 +1542,8 @@ impl Lower<'_, '_> {
                 self.terminated = true;
             }
             Op::JumpIfFalse(t) => {
-                let Some(&target) = self.blocks.get(t) else {
-                    return Err(());
-                };
-                let Some(&fallthrough) = self.blocks.get(&(ip + 1)) else {
-                    return Err(());
-                };
+                let target = self.block(*t);
+                let fallthrough = self.block(ip + 1);
                 if self.vst.is_empty() {
                     // The helper pops, and puts a non-bool back before a deopt.
                     let f = declare(self.module, self.bcx, self.helpers.pop_bool);
@@ -1588,10 +1585,7 @@ impl Lower<'_, '_> {
                 self.terminated = true;
             }
             Op::JumpIfFalseKeep(t) | Op::JumpIfTrueKeep(t) => {
-                let (Some(&target), Some(&next)) = (self.blocks.get(t), self.blocks.get(&(ip + 1)))
-                else {
-                    return Err(());
-                };
+                let (target, next) = (self.block(*t), self.block(ip + 1));
                 let word = self.pop();
                 self.vst.push(word);
                 self.sync();
@@ -1603,10 +1597,7 @@ impl Lower<'_, '_> {
                 self.terminated = true;
             }
             Op::JumpIfProvided(slot, t) => {
-                let (Some(&target), Some(&next)) = (self.blocks.get(t), self.blocks.get(&(ip + 1)))
-                else {
-                    return Err(());
-                };
+                let (target, next) = (self.block(*t), self.block(ip + 1));
                 self.sync();
                 let provided = self.bcx.ins().icmp_imm_s(
                     IntCC::UnsignedGreaterThan,
@@ -1663,9 +1654,7 @@ impl Lower<'_, '_> {
                     .ins()
                     .icmp_imm_s(IntCC::Equal, status, CALL_YIELD as i64);
                 let out_if = self.bcx.ins().bor(halt, cyield);
-                let Some(&next) = self.blocks.get(&(ip + 1)) else {
-                    return Err(());
-                };
+                let next = self.block(ip + 1);
                 let cont = self.bcx.create_block();
                 let defer = self.bcx.create_block();
                 self.bcx.ins().brif(ok, cont, &[], defer, &[]);
@@ -1708,9 +1697,7 @@ impl Lower<'_, '_> {
                 );
                 let status = self.bcx.inst_results(call)[0];
                 self.finish_synced_status(status, ip);
-                let Some(&next) = self.blocks.get(&(ip + 1)) else {
-                    return Err(());
-                };
+                let next = self.block(ip + 1);
                 self.bcx.ins().jump(next, &[barg(self.slot_base)]);
                 self.terminated = true;
             }
@@ -1725,9 +1712,7 @@ impl Lower<'_, '_> {
                 let status = self.bcx.inst_results(call)[0];
                 let ok = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, OK as i64);
                 let halt = self.bcx.ins().icmp_imm_s(IntCC::Equal, status, HALT as i64);
-                let Some(&next) = self.blocks.get(&(ip + 1)) else {
-                    return Err(());
-                };
+                let next = self.block(ip + 1);
                 let cont = self.bcx.create_block();
                 let defer = self.bcx.create_block();
                 self.bcx.ins().brif(ok, cont, &[], defer, &[]);
@@ -1748,7 +1733,7 @@ impl Lower<'_, '_> {
                 self.terminated = true;
             }
             Op::CallMethod { method, argc, ic } => {
-                self.lower_method(*method, *argc, None, *ic, ip, span)?;
+                self.lower_method(*method, *argc, None, *ic, ip, span);
             }
             Op::CallHook {
                 hook,
@@ -1756,7 +1741,7 @@ impl Lower<'_, '_> {
                 argc,
                 ic,
             } => {
-                self.lower_method(*method, *argc, Some(*hook), *ic, ip, span)?;
+                self.lower_method(*method, *argc, Some(*hook), *ic, ip, span);
             }
             Op::Return if self.returns_interpreted => self.plain_bail(ip),
             Op::Return => {
@@ -1831,7 +1816,6 @@ impl Lower<'_, '_> {
                 self.plain_bail(ip);
             }
         }
-        Ok(())
     }
 
     /// Lower one `CallMethod` (`hook: None`) or `CallHook`. The receiver and arguments are
@@ -1846,12 +1830,12 @@ impl Lower<'_, '_> {
         ic: u32,
         ip: usize,
         span: crate::lexer::Span,
-    ) -> Result<(), ()> {
+    ) {
         if self.program.methods.name(method) == crate::base::hooks::Hook::Next.method() {
             // The interpreter makes the call: a generator or a channel cursor needs a frame of its own
             // for `next`. A struct's `next` does not, and pays for the bail too.
             self.plain_bail(ip);
-            return Ok(());
+            return;
         }
         // Inline a small pure body behind the site's per-implementor pid compare when the method
         // has at most four distinct eligible bodies and this is a plain `CallMethod`.
@@ -1861,12 +1845,11 @@ impl Lower<'_, '_> {
             return self.lower_method_inline(method, argc, ic, ip, span, &bodies);
         }
         if hook.is_none() && self.lower_lookup_method(method, argc, ic, ip, span) {
-            return Ok(());
+            return;
         }
         self.sync();
         let word = self.call_method(method, argc, hook, ic, ip, span);
         self.vst.push(word);
-        Ok(())
     }
 
     /// Call `host_method`, with the receiver and the arguments on `vm.stack`; gives the result.
@@ -1917,7 +1900,7 @@ impl Lower<'_, '_> {
         bad0: Option<cranelift_codegen::ir::Value>,
         kind: crate::base::op::BinKind,
         ip: usize,
-    ) -> Result<(), ()> {
+    ) {
         use crate::base::op::BinKind;
         if let Some(cc) = ordered_cc(kind) {
             let cmp = self.bcx.ins().icmp(cc, l, r);
@@ -1925,7 +1908,7 @@ impl Lower<'_, '_> {
                 self.guard(bad, ip);
             }
             self.vst.push(cmp);
-            return Ok(());
+            return;
         }
         match kind {
             BinKind::Div | BinKind::Mod => {
@@ -1959,7 +1942,6 @@ impl Lower<'_, '_> {
                 unreachable!("ordered compares return above")
             }
         }
-        Ok(())
     }
 
     /// [`Lower::call_out`], with the word pushed.
@@ -2073,7 +2055,7 @@ impl Lower<'_, '_> {
 
     /// `AsBool` keeps its operand: test it in place, or ask the helper when it is already on the
     /// operand stack.
-    fn lower_as_bool(&mut self, ip: usize) -> Result<(), ()> {
+    fn lower_as_bool(&mut self, ip: usize) {
         if self.vst.is_empty() {
             let f = declare(self.module, self.bcx, self.helpers.as_bool);
             let call = self.bcx.ins().call(f, &[self.vm]);
@@ -2087,7 +2069,6 @@ impl Lower<'_, '_> {
             let operand = *self.vst.last().expect("the stack is not empty");
             self.is_false(operand, ip);
         }
-        Ok(())
     }
 }
 

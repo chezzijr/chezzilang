@@ -359,15 +359,8 @@ impl Lower<'_, '_> {
 
     /// `IterNext`: a cursor over a list steps by plain loads and stores, as `Vm::cursor_step` does. Any
     /// other cursor calls the helper, and a step that needs a frame deopts.
-    pub(super) fn lower_iter_next(
-        &mut self,
-        slot: usize,
-        exit: usize,
-        ip: usize,
-    ) -> Result<(), ()> {
-        let Some(&exit) = self.blocks.get(&exit) else {
-            return Err(());
-        };
+    pub(super) fn lower_iter_next(&mut self, slot: usize, exit: usize, ip: usize) {
+        let exit = self.block(exit);
         // One way out leaves this run, so the operands below go to `vm.stack`.
         self.sync_run();
         let it = self.load_slot(slot);
@@ -415,7 +408,6 @@ impl Lower<'_, '_> {
         self.bcx.ins().jump(done, &[barg(word)]);
         self.bcx.switch_to_block(done);
         self.vst.push(self.bcx.block_params(done)[0]);
-        Ok(())
     }
 
     /// A read of global `slot`. The home is always a module, and `run_module` sizes its slots before any
@@ -470,7 +462,7 @@ impl Lower<'_, '_> {
     /// `MatchArm`: compare the value's variant with each variant the arm takes ([`arm_matches`]), copy the
     /// payload into the arm's slots, or go to the next arm. A variant's payload count is its declared arity
     /// (`Vm::build_enum`); an arm that binds another count deopts for the fault.
-    pub(super) fn lower_match_arm(&mut self, op: &Op, ip: usize) -> Result<(), ()> {
+    pub(super) fn lower_match_arm(&mut self, op: &Op, ip: usize) {
         let Op::MatchArm {
             scrut,
             variant,
@@ -485,11 +477,9 @@ impl Lower<'_, '_> {
         };
         if !DIRECT {
             self.plain_bail(ip);
-            return Ok(());
+            return;
         }
-        let Some(&next) = self.blocks.get(next) else {
-            return Err(());
-        };
+        let next = self.block(*next);
         // Both ways out leave this run, so the operands below go to `vm.stack`.
         self.sync_run();
         let word = self.load_slot(*scrut);
@@ -515,7 +505,7 @@ impl Lower<'_, '_> {
                 };
                 for k in 0..*nbind {
                     let v = self.load(types::I64, (base, at + k as i32 * SLOT));
-                    self.store_slot(bind_start + k, v, None)?;
+                    self.store_slot(bind_start + k, v, None);
                 }
                 self.bcx.ins().jump(cont, &[]);
             } else {
@@ -525,7 +515,6 @@ impl Lower<'_, '_> {
         }
         self.bcx.ins().jump(next, &[barg(self.slot_base)]);
         self.bcx.switch_to_block(cont);
-        Ok(())
     }
 
     pub(super) fn lower_new_enum(

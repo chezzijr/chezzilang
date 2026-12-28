@@ -277,19 +277,18 @@ impl Lower<'_, '_> {
         argc: usize,
         ip: usize,
         span: Span,
-    ) -> Result<(), ()> {
+    ) {
         self.lower_call_checks(ip, span);
         let mut args: Vec<Word> = (0..argc).map(|_| self.pop()).collect();
         args.reverse();
         let below = mem::take(&mut self.vst);
         let (join, fail) = self.inline_blocks();
-        self.lower_inline_body(body, &args, join, fail)?;
+        self.lower_inline_body(body, &args, join, fail);
         self.leave_at_call(fail, ip);
         self.bcx.switch_to_block(join);
         self.vst = below;
         self.vst.push(self.bcx.block_params(join)[0]);
         self.rejoin(ip);
-        Ok(())
     }
 
     /// The call at `ip` gave its result, the last operand. The interpreter comes back here too after it made
@@ -375,13 +374,7 @@ impl Lower<'_, '_> {
 
     /// Lower `body` with `args` in its first slots. Each `Return` goes to `join` with the result, and
     /// each check that fails goes to `fail`. The builder is left with no open block.
-    fn lower_inline_body(
-        &mut self,
-        body: &InlineBody,
-        args: &[Word],
-        join: Block,
-        fail: Block,
-    ) -> Result<(), ()> {
+    fn lower_inline_body(&mut self, body: &InlineBody, args: &[Word], join: Block, fail: Block) {
         let proto = &self.program.protos[body.pid];
         let deepest = body.ops.values().max().copied().unwrap_or(0);
         let slots: Vec<Variable> = (0..proto.n_slots)
@@ -441,13 +434,12 @@ impl Lower<'_, '_> {
                 self.bcx.ins().jump(join, &[barg(word)]);
                 self.terminated = true;
             } else {
-                self.lower_op(&proto.code[ip], ip, proto.lines[ip])?;
+                self.lower_op(&proto.code[ip], ip, proto.lines[ip]);
             }
             open = !mem::take(&mut self.terminated);
         }
         self.inline = None;
         (self.blocks, self.slot_base) = caller;
-        Ok(())
     }
 
     /// Inline each implementor's body behind a compare of the receiver's method with it. The dispatch
@@ -461,7 +453,7 @@ impl Lower<'_, '_> {
         ip: usize,
         span: Span,
         bodies: &[InlineBody],
-    ) -> Result<(), ()> {
+    ) {
         self.sync();
         // The operands stay on `vm.stack` until the body ends, so a check that fails has none to restore.
         self.entry_vst.clear();
@@ -503,7 +495,7 @@ impl Lower<'_, '_> {
                 .icmp_imm_s(IntCC::Equal, pid, body.pid as i64);
             self.bcx.ins().brif(hit, arm, &[], next, &[]);
             self.bcx.switch_to_block(arm);
-            self.lower_inline_body(body, &args, join, fail)?;
+            self.lower_inline_body(body, &args, join, fail);
             self.bcx.switch_to_block(next);
         }
         self.bcx.ins().jump(fail, &[]);
@@ -513,7 +505,6 @@ impl Lower<'_, '_> {
         self.bcx.ins().call(f, &[self.vm, at]);
         self.vst = vec![self.bcx.block_params(join)[0]];
         self.rejoin(ip);
-        Ok(())
     }
 }
 
