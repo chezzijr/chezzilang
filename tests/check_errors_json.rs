@@ -650,6 +650,26 @@ fn near_miss_help_is_emitted() {
     );
 }
 
+/// An `else` block that gives a value points at `??`. A `!E` call has no value, so it gets no hint.
+#[test]
+fn else_block_that_falls_through_points_at_the_default_operator() {
+    let t = TmpDir::new();
+    let check = |src: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+            .args(["check", t.write("bad.chz", src).to_str().unwrap()])
+            .output()
+            .expect("run chezzi check");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(stderr.contains("else block must leave"), "got: {stderr}");
+        stderr
+    };
+    let help = "help: for a default value, write `value ?? default`";
+    let value = check("fn g() -> int? {\n    return None\n}\nx := g() else { 0 }\nprint(x)\n");
+    assert!(value.contains(help), "got: {value}");
+    let unit = check("fn g() -> ! {\n    return !\"bad\"\n}\ng() else e {\n    print(e)\n}\n");
+    assert!(!unit.contains("help:"), "got: {unit}");
+}
+
 /// ONE diagnostic, ONE stream. Under `--errors=json` a checker diagnostic must be rendered exactly
 /// once, and the JSON document must appear on exactly one stream — `check` puts its single array on
 /// stdout, `run` likewise, folding its warnings into that SAME stdout array rather than rendering

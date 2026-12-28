@@ -46,7 +46,7 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 
 | module | entries | answer | why |
 |---|---|---|---|
-| `std._fd` | `open` `console` `read` `write` `seek` `close` `is_open` `waits` `has_position` `udp_bind` `recv_from` `send_to` `recv` `send` `accept` `connect` `connect_done` `connect_unix` `listen` `listen_unix` `set_nodelay` `set_keepalive` `local_addr` `peer_addr` `resolve` | stays | OS; the parts the other types stand on |
+| `std._fd` | `open` `console` `read` `write` `seek` `close` `is_open` `waits` `has_position` `udp_bind` `recv_from` `send_to` `recv` `send` `accept` `connect` `connect_done` `connect_unix` `listen` `listen_unix` `set_nodelay` `set_keepalive` `close_write` `local_addr` `peer_addr` `resolve` | stays | OS; the parts the other types stand on |
 | `std._fd` | `process_spawn` `process_id` `process_ended` `process_signal` | stays | OS. A process is an `Fd` too, and `process_spawn` gives four: the process and our ends of its pipes |
 | `std._fd` | `borrow` `ready` | stays | OS: a duplicate of an fd that a C library owns, and a wait on it (`ffi.wait_readable`) |
 | `std._fd` | `utf8_prefix` | stays | a loop over the bytes of each text read that ends inside a character |

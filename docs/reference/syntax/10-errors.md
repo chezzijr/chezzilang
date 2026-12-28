@@ -492,7 +492,8 @@ fn span(path: str) -> int!str {
 }
 ```
 
-- A block that can fall through is `else block must leave (return, break, continue, panic)`.
+- A block that can fall through is `else block must leave (return, break, continue, panic)`. For a
+  default value write `f() ?? 0`; the error's `help:` line says so.
 - A guard may stand in any block, a `spawn`, `defer` or `recover` block too. The statement that
   leaves the guard's block is judged as it would be outside a guard: in a `spawn` block a
   `continue` to a loop inside the task and a `panic` are fine, and a `return` is `'return' is not

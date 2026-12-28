@@ -83,6 +83,8 @@ native fn listen_unix(path: bytes) -> Fd!
 native fn set_nodelay(fd: Fd, on: bool) -> !
 # probe a silent peer (SO_KEEPALIVE)
 native fn set_keepalive(fd: Fd, on: bool) -> !
+# end our direction of a stream: the peer reads the end, and `recv` still gives what it sends
+native fn close_write(fd: Fd) -> !
 # the address that a socket is bound to: `host:port`, or the path of a unix socket
 native fn local_addr(fd: Fd) -> bytes!
 # the address of the other end of a stream, as `local_addr` gives it

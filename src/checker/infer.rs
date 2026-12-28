@@ -896,9 +896,13 @@ impl Checker {
         // Read after the body is checked: `call_diverges` knows a `panic` call only
         // once that call has been inferred.
         if self.block_flow(body).falls_through {
-            self.error(
+            // `??` needs a value to replace; a `!E` call has none.
+            let help = (!matches!(payload, Ty::Nil | Ty::Unknown))
+                .then(|| "for a default value, write `value ?? default`".to_string());
+            self.error_help(
                 e.span,
-                "else block must leave (return, break, continue, panic)".to_string(),
+                "else block must leave (return, break, continue, panic)",
+                help,
             );
         }
         payload
