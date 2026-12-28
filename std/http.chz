@@ -18,12 +18,16 @@
 # peer that goes silent or dribbles a byte under the budget is cut with a 408, not extended per
 # byte. Each response write gets the same bound. `0` (or a negative value) disables it.
 #
+# After a 408 or a 400 the server ends its side, and drops what the client sends for up to 500 ms
+# more. So a client that ends in that time gets the answer and no reset.
+#
 # Limits: a head over 64 KiB or a body over 64 MiB is a 400 (the head is still drained to its
 # terminator, up to 1 MiB, so the reply is not lost to a reset); `Content-Length` must be `1*DIGIT`
 # and may not appear with two different values; a header name is an RFC 9110 token with no
 # whitespace before its `:`; any `Transfer-Encoding` but `identity` is a 400; a CR or LF in a
 # handler header value becomes a space (no response splitting).
 
+import std._fdio
 import std.net
 import std.binary as bin
 import std.cmp
@@ -34,7 +38,7 @@ import std.http._status
 
 # The largest request head (request line + headers) this server ACCEPTS; past it the answer is 400.
 # A head is still DRAINED to its `\r\n\r\n` up to HARD_HEAD so the 400 reaches a client that is
-# still writing (closing mid-write resets the connection and the reply is lost).
+# still writing for longer than `_LINGER_MS` (closing mid-write resets the connection and the reply is lost).
 MAX_HEAD: const int = 65536
 # The largest head still drained so an oversized request receives its 400, bytes.
 HARD_HEAD: const int = 1048576
@@ -341,6 +345,25 @@ fn _serve_connection(
     return
 }
 
+# How long a refused client may still send before its connection is closed, ms (Go `rstAvoidanceDelay`).
+_LINGER_MS: const int = 500
+
+# End our side after an error answer, and drop what the client still sends until it ends too. A close
+# with its bytes unread, or before they come, resets the connection, and the client can lose the
+# answer (Go `closeWriteAndWait`).
+fn _linger(sock: net.Socket) {
+    start := time.monotonic()
+    _ := recover {
+        sock.close_write()?
+        left := _LINGER_MS
+        while left > 0 {
+            sock.set_timeout(?left)
+            if sock.read_bytes(65536)?.len() == 0 { break }
+            left = _fdio.left(_LINGER_MS, start)
+        }
+    }
+}
+
 fn _handle(sock: net.Socket, handler: fn(Request) -> Response, timeout_ms: int) {
     defer sock.close()
     deadline := _deadline(timeout_ms)
@@ -355,6 +378,7 @@ fn _handle(sock: net.Socket, handler: fn(Request) -> Response, timeout_ms: int) 
             } else {
                 _send(sock, text(400, e.error()), false, timeout_ms)
             }
+            _linger(sock)
         }
     }
 }

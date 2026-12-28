@@ -210,7 +210,7 @@ the `std.os` queries. The remaining rows are the next P1 work.
 |---|---|---|---|
 | `std.fs` | `lock`/`try_lock`, `mmap` | Python `os`/`shutil`, Go `os` | medium: both need handles |
 | `std.os` | `users`/`groups`, `umask`, `getrlimit` | Python `os`, Go `os` | small/medium |
-| `std.net` | **shipped 2026-12-12 (P2 Unit 1):** UDP, Unix-domain sockets, `resolve`, `nodelay`/`keepalive`/`reuseaddr`/`local_addr`/`peer_addr`. Remaining: reverse DNS, `shutdown` | Go `net`, Python `socket` | medium: new handles |
+| `std.net` | **shipped 2026-12-12 (P2 Unit 1):** UDP, Unix-domain sockets, `resolve`, `nodelay`/`keepalive`/`reuseaddr`/`local_addr`/`peer_addr`; `Socket.close_write` (2026-12-28). Remaining: reverse DNS | Go `net`, Python `socket` | medium: new handles |
 | `std.http` | **shipped 2026-12-12 (P2 Unit 2):** `serve(listener, handler)`, `Request`/`Response`, `text`/`bytes`/`json` — pure Chezzi over `std.net`. Remaining: TLS, keep-alive, chunked bodies | Go `net/http`, Python `http.server` | large: no new handles (it rides `Listener`/`Socket`) |
 | compression | **shipped 2026-12-13 (P2 Unit 4):** one-shot gzip, zlib and raw DEFLATE with a 256 MiB output cap. Remaining: zip, tar, streaming handles | Python `gzip`/`zipfile`/`tarfile`, Go `compress/*` | medium; one-shot is cheap, streaming needs handles |
 | `std.crypto` | **shipped 2026-12-13 (P2 Unit 3):** Argon2id (`argon2id`/`argon2id_verify`), PBKDF2-HMAC-SHA-256, ChaCha20-Poly1305 AEAD, constant-time `ct_eq`. Remaining: bcrypt, scrypt, HKDF, AES-GCM | Python `hashlib`/`ssl`, Go `crypto/*` | medium; the one-shot surface needs no handle |

@@ -98,6 +98,15 @@ impl StreamFd {
     pub fn set_keepalive(&self, on: bool) -> std::io::Result<()> {
         setsockopt_bool(self.as_raw_fd(), libc::SOL_SOCKET, libc::SO_KEEPALIVE, on)
     }
+
+    /// End our direction only: the peer reads the end, and its bytes still arrive.
+    pub fn close_write(&self) -> std::io::Result<()> {
+        // SAFETY: `shutdown` takes an fd and a constant, and `self` keeps the fd open.
+        match unsafe { libc::shutdown(self.as_raw_fd(), libc::SHUT_WR) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    }
 }
 
 /// P2 — set a boolean socket option on `fd` (SO_REUSEADDR-style). One helper so `set_nodelay` and

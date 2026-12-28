@@ -4,8 +4,8 @@
 //! every_wait_spec_has_an_owner_fault_grid_row` fails when a spec has no row here.
 //!
 //! "Cut" means no line after the op prints; a self-ending op's own satisfier fires at
-//! `DEADLINE_MS`, well past the child's 50 ms fault. CPython `asyncio.TaskGroup` cancels the body at
-//! once; Go's `panic` ends the process at 50 ms. A `defer` body is never cut (it is uncancellable).
+//! one of the `*DEADLINE_MS` constants, well past the child's 50 ms fault. CPython
+//! `asyncio.TaskGroup` cancels the body at once; Go's `panic` ends the process at 50 ms. A `defer` body is never cut (it is uncancellable).
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -80,8 +80,17 @@ fn run_with(
     status.map(|s| (s.code().unwrap_or(-1), out, err))
 }
 
-/// The deadline of every self-ending op, in ms: it only has to outlast the child's 50 ms fault.
+/// The deadline of a self-ending op in a `defer`, in ms: that body is never cut and runs to its end,
+/// so the deadline only has to outlast the child's 50 ms fault.
 const DEADLINE_MS: &str = "600";
+
+/// The same for a C call that the fault cuts. It is judged at its return, so each run waits for it:
+/// long enough for most stalls (see [`CUT_DEADLINE_MS`]).
+const EXTERN_DEADLINE_MS: &str = "2000";
+
+/// The deadline of a self-ending op that the fault cuts, in ms. A stall of the whole process that
+/// passes both times lets the op end first, so it is longer than any stall. No run waits for it.
+const CUT_DEADLINE_MS: &str = "9000";
 
 /// The one line the Stdin row's pipe receives after [`FAULT_SEEN`]. A cut owner never prints it.
 const FED_LINE: &str = "fedline";
@@ -373,9 +382,16 @@ fn cells() -> Vec<Cell> {
                 } else {
                     Expect::Cut
                 };
+                let deadline = if expect == Expect::NotCut {
+                    DEADLINE_MS
+                } else if row.spec == "Extern" {
+                    EXTERN_DEADLINE_MS
+                } else {
+                    CUT_DEADLINE_MS
+                };
                 let src = PROGRAM
                     .replace("{PRELUDE}", row.prelude)
-                    .replace("{OP}", &row.body.replace("DL", DEADLINE_MS))
+                    .replace("{OP}", &row.body.replace("DL", deadline))
                     .replace("{OWNER}", &owner_src(kind, ctx, row.stdin));
                 v.push(Cell {
                     name: format!("{}#{i}/{kind}/{cname}", row.spec),

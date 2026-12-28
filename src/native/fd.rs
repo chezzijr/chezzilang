@@ -613,6 +613,13 @@ fn set_keepalive(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     Ok(io_ret(done, |()| NativeRet::Nil))
 }
 
+/// `close_write(fd)`.
+fn close_write(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "close_write", 1)?;
+    let done = with_socket(h, "close_write", Backing::stream, |s| s.close_write())?;
+    Ok(io_ret(done, |()| NativeRet::Nil))
+}
+
 /// `local_addr(fd)`: `host:port`, or the path of a unix socket.
 fn local_addr(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "local_addr", 1)?;
@@ -800,6 +807,7 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("listen_unix", listen_unix, Kind::Blocking),
     ("set_nodelay", set_nodelay, Kind::Inline),
     ("set_keepalive", set_keepalive, Kind::Inline),
+    ("close_write", close_write, Kind::Inline),
     ("local_addr", local_addr, Kind::Inline),
     ("peer_addr", peer_addr, Kind::Inline),
     ("resolve", resolve, Kind::Blocking),
