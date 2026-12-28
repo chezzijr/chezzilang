@@ -42,6 +42,7 @@ fn run_with(
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
     cmd.arg("run")
         .arg(&path)
+        .current_dir(&dir)
         .env("CHEZZI_THREADS", threads)
         .env("CHEZZI_SCHED_STATS", "1")
         .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
@@ -183,6 +184,7 @@ const PROGRAM: &str = "import std.concurrency\nimport Iterator from std.iter\nim
 import std.time
 import std.io
 import std.net
+import std.process
 import std.request
 
 ch := Channel[int](0)
@@ -280,6 +282,7 @@ fn contexts() -> Vec<Ctx> {
 const SOCK_PRELUDE: &str = "ln := must(net.listen(\"127.0.0.1:0\"))
 c := must(net.connect(must(ln.addr())))
 peer := must(ln.accept())";
+const FIFO_PRELUDE: &str = "_ := must(process.run_args(\"mkfifo\", [\"fifo\"]))";
 const HTTP_PRELUDE: &str = "hl := must(net.listen(\"127.0.0.1:0\"))
 url := \"http://\" + must(hl.addr()) + \"/\"";
 const HTTP_SIB: &str = "            conn := must(hl.accept())
@@ -448,6 +451,14 @@ fn ops() -> Vec<Op> {
             HTTP_PRELUDE,
             false,
             &[(Sibling, "200\n")],
+        ),
+        op(
+            "file",
+            "    print(must(io.read_file(\"fifo\")))",
+            "            time.sleep_ms(50)\n            _ := io.write_file(\"fifo\", \"hi\")\n",
+            FIFO_PRELUDE,
+            false,
+            &[(Sibling, "hi\n")],
         ),
     ]
 }

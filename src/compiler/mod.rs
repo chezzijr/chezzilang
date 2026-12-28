@@ -659,7 +659,7 @@ impl Compiler {
             crate::base::op::VID_NONE_VARIANT
         );
         // M19 memory-layout lever #1 — register the native std structs a native fn builds (`Match`,
-        // `ProcResult`, `FileInfo`): their decl-order field names, from their `native
+        // `FileInfo`): their decl-order field names, from their `native
         // struct` decls, resolve field reads + Display.
         for (name, fields) in crate::native::std_embed::NATIVE_STRUCT_LAYOUTS {
             let tid = program.structs.len() as u32;

@@ -703,7 +703,7 @@ impl Checker {
 
     /// True when the built-in's conformance is owned by its std `native struct` list (the generated
     /// rows); false for a decl-less kind that keeps the hand rows (tuple, `T?`, `T!E`, fn, cursor).
-    /// A field-backed native struct (`Match`, `FileInfo`, `ProcResult`) has a decl even
+    /// A field-backed native struct (`Match`, `FileInfo`) has a decl even
     /// though it has no generated receiver row, so `builtin_decl_name` names it: its own empty list
     /// decides, and the coarse `RecvKind::Struct` hand rows must not grant it `Iterable`/`Iterator`.
     fn builtin_has_decl_list(&self, ty: &Ty) -> bool {
@@ -800,7 +800,7 @@ impl Checker {
             }
         };
         // Free conformance for every struct, native or user: `Eq`/`Stringable` with nothing
-        // listed. A field-backed native struct (`Match`, `ProcResult`) is compared by
+        // listed. A field-backed native struct (`Match`, `FileInfo`) is compared by
         // the runtime's structural `==` and displayed like any struct, so its empty list must not
         // revoke the hand row; a USER struct reached this far was refused above.
         if matches!(want, "Eq" | "Stringable")

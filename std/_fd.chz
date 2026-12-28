@@ -2,7 +2,7 @@
 # `std.io`, `std.net`, `std.process` and `std.ffi`.
 #
 # An `Fd` is a file, a FIFO, a device, a console stream, a socket, our end of a child's pipe, a child
-# process or a duplicate of an fd that a C library owns. It is no number: it closes when nobody
+# process, the answer to a request (`std._request`) or a duplicate of an fd that a C library owns. It is no number: it closes when nobody
 # holds it, and a closed one can never name another file. Every native function here is one OS operation
 # (`src/native/fd.rs`); buffers, lines and texts belong to the std types on top of it. It imports nothing,
 # so `std.ffi`, which needs only the wait, starts fast: Chezzi code over an `Fd` goes in `std._fdio`.
@@ -91,9 +91,14 @@ native fn peer_addr(fd: Fd) -> bytes!
 native fn resolve(addr: str) -> List[str]!
 
 # Start `command` with `args`, giving the process and our ends of its stdin, stdout and stderr. The
-# controls are those of `std.process`, with their sentinels.
+# controls are those of `std.process`, with their sentinels. Without `stdin` the process reads `/dev/null`,
+# not an empty pipe (`rg` and `grep -r` read a pipe in place of the directory), and our end is a closed `Fd`.
 native fn process_spawn(command: str, args: List[str], env: Map[str, str],
-                        extra_env: Map[str, str], cwd: bytes) -> (Fd, Fd, Fd, Fd)!
+                        extra_env: Map[str, str], cwd: bytes, stdin: bool = true) -> (Fd, Fd, Fd, Fd)!
+# `process_spawn` of a process on the program's own stdin, stdout and stderr, giving the process alone.
+# Ctrl-C goes to it until `process_ended` has given its end, or its `Fd` is closed.
+native fn process_spawn_shared(command: str, args: List[str], env: Map[str, str],
+                               extra_env: Map[str, str], cwd: bytes) -> Fd!
 # the OS id of a process
 native fn process_id(fd: Fd) -> int
 # Wait until the process has ended, giving its exit code: -1 when a signal ended it. `wait_ms` is that

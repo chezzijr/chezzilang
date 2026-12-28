@@ -42,7 +42,6 @@ embedded declaration ASTs.
 | [jit-abi.md](design/jit-abi.md) | Frozen: the JIT ABI (DEC-301); its title carries the revision |
 | [jit-optimizations.md](design/jit-optimizations.md) | Survey and fit verdict for the next JIT/VM levers (2026-12-09) |
 | [concurrency-runtime.md](design/concurrency-runtime.md) | Scheduler and runtime internals; open concurrency items |
-| [killable-subprocess.md](design/killable-subprocess.md) | Proposal (M25), not implemented |
 | [runtime-interface.md](design/runtime-interface.md) | What of std is native and why, how to add a primitive, and the next moves (path built 2026-12-27; the moves are a proposal) |
 | [value-structs.md](design/value-structs.md) | Proposal, not started; §9 explicit value/ref structs is the owner-preferred route; packed storage experiment |
 | [ffi-and-packaging.md](design/ffi-and-packaging.md) | Proposal, not started |

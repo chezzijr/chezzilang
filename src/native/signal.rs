@@ -23,7 +23,7 @@ use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::os::fd::IntoRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
-use std::process::{Child, ExitStatus};
+use std::process::ExitStatus;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -416,26 +416,42 @@ fn send(h: &mut dyn Host) -> std::result::Result<NativeRet, HostError> {
     }))
 }
 
-/// Wait for a child on the program's terminal, as bash waits for a foreground command. Ctrl-C and
-/// Ctrl-\ reach the program and the child: the program waits, and ends of the signal only when the
-/// child did. A signal that the program asked for or ignores changes nothing here. `drain` writes
-/// out what the program printed.
-///
-/// The child runs already, so a Ctrl-C before this call ends the program: a handler that was there
-/// first would take a signal that no child ever gets.
-pub(super) fn follow_child(child: &mut Child, drain: impl FnOnce()) -> Result<ExitStatus> {
-    let before = CALL_SIGNALS.map(seen);
-    count_call(|n| n + 1);
-    let status = child.wait();
-    let ended_by = status.as_ref().ok().and_then(ExitStatus::signal);
-    for (sig, before) in CALL_SIGNALS.into_iter().zip(before) {
-        if ended_by == Some(sig) && state().left_to_the_child(sig) && saw(sig, before) {
-            drain();
-            end_by(sig);
+/// The rule for a child on the program's terminal, as bash has it for a foreground command, from its
+/// start to its end. Ctrl-C and Ctrl-\ reach the program and the child: the program goes on, and ends
+/// of the signal only when the child did. A signal that the program asked for or ignores changes
+/// nothing here. A child that is dropped before its end was seen ends the rule too.
+#[derive(Debug)]
+pub(super) struct Followed {
+    /// [`seen`] of each of [`CALL_SIGNALS`] at the start.
+    before: [u32; 2],
+}
+
+impl Followed {
+    /// The child runs already, so a Ctrl-C before this call ends the program: a handler that was there
+    /// first would take a signal that no child ever gets.
+    pub(super) fn begin() -> Followed {
+        let before = CALL_SIGNALS.map(seen);
+        count_call(|n| n + 1);
+        Followed { before }
+    }
+
+    /// The child ended with `status`. `drain` writes out what the program printed.
+    pub(super) fn end(self, status: ExitStatus, drain: impl FnOnce()) {
+        for (sig, before) in CALL_SIGNALS.into_iter().zip(self.before) {
+            if status.signal() == Some(sig) && state().left_to_the_child(sig) && saw(sig, before) {
+                drain();
+                end_by(sig);
+            }
         }
     }
-    count_call(|n| n - 1);
-    status
+}
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        // A Ctrl-C that the child took may still wait for a CPU here.
+        take_pending(&CALL_SIGNALS);
+        count_call(|n| n - 1);
+    }
 }
 
 /// Set the number of running `process.call`s, and the two actions that depend on it.

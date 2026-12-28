@@ -430,7 +430,7 @@ fn synthetic_procresult_qualified_ctor_parity() {
     assert_eq!(out, "outerr7\n");
 }
 
-/// The result struct of `std.process` (a `native struct`) and of `std.request` (plain Chezzi): build
+/// The result structs of `std.process` and of `std.request`, plain Chezzi: build
 /// `ProcResult` and `ClientResponse`, name each through its module and through `import Type from std.X`,
 /// and read every field.
 #[test]

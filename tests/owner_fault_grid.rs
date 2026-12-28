@@ -40,6 +40,7 @@ fn run_with(
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
     cmd.arg("run")
         .arg(&path)
+        .current_dir(&dir)
         .env("CHEZZI_THREADS", threads)
         .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
@@ -117,6 +118,7 @@ struct Row {
 const SOCK_PRELUDE: &str = "ln := must(net.listen(\"127.0.0.1:0\"))
 c := must(net.connect(must(ln.addr())))
 peer := must(ln.accept())";
+const FIFO_PRELUDE: &str = "_ := must(process.run_args(\"mkfifo\", [\"fifo\"]))";
 const HTTP_PRELUDE: &str = "hl := must(net.listen(\"127.0.0.1:0\"))
 url := \"http://\" + must(hl.addr()) + \"/\"";
 const GUARD_PRELUDE: &str = "hx := Executor.new(1)
@@ -180,6 +182,14 @@ fn rows() -> Vec<Row> {
         },
         Row {
             spec: "Offload",
+            body: "    _ := must(process.spawn_child(\"sh\", [\"-c\", \"sleep 0.DL; echo x > fifo\"]))\n    print(show(io.read_file(\"fifo\")))",
+            prelude: FIFO_PRELUDE,
+            self_ends: true,
+            ..R
+        },
+        // A held request parks as a socket does.
+        Row {
+            spec: "Socket",
             body: "    print(show(request.get(url, timeout_ms=DL)))",
             prelude: HTTP_PRELUDE,
             self_ends: true,
@@ -252,6 +262,7 @@ const PROGRAM: &str = "import Iterator from std.iter\nimport std.concurrency\nim
 import std.time
 import std.io
 import std.net\nimport Socket from std.net
+import std.process
 import std.request
 ch := Channel[int](0)
 fc := Channel[int](1)

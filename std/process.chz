@@ -25,27 +25,27 @@
 #     error.
 #
 # A variable name that is empty, or that contains `=` or a NUL character, is an error at the call.
+#
+# A cancel (the fault of a sibling task, `Token.run`, the time limit of a test) ends each function at
+# once, as `timeout_ms` does: the child gets `KILL`, and the function's end waits for the child's. What
+# the child itself started lives on. For a softer end, use `spawn_child` and `c.signal(signal.TERM)`.
+# A child of `spawn_child` is the program's own: a cancel ends a wait for it, not the child.
 
 # Implementation notes (internal):
 #
-# FILE-BACKED, IMPORT-GATED native module (like std/regex.chz). Its types + functions are in scope ONLY after `import std.process` (bare `ProcResult`/`Child`) or an
-# `import … from std.process`.
-# The resolver loads this real file (keeping the `native` marker), and the checker harvests
-# the `native struct` + `native fn` declarations below as the module's SIGNATURE source — retiring both
-# the hand-built `native_module_sig` process arm AND its `export_struct` ProcResult arm.
+# Plain Chezzi over the `Fd`s of `std._fd`: the process and our ends of its pipes, whose waits park the
+# task.
 #
-# `Child` is a plain struct over the `Fd`s of `std._fd`: the process and our ends of its pipes, whose
-# reads and writes park the task. A `native` declaration is BODY-LESS: its layout + implementation stay
-# native (name-keyed in `src/native/process.rs`, dispatched via `native_members("std.process")`). The
-# backends compile NOTHING for it — the front-end reads ONLY the signature.
-#
-# This decl is `ProcResult`'s one layout: the build reads its field names in order
-# (`NATIVE_STRUCT_LAYOUTS`) for the runtime; `native/process.rs` proc_result_ret names each
-# field (`native_layout_is_the_std_decl` checks the set), and the checker harvests their types.
+# The child stays in the program's process group. In a group of its own it could not read from the
+# terminal (it stops on SIGTTIN), and Ctrl-C would not reach it. So a cancel cannot kill the processes that
+# the child started, as in Go and Python.
 #
 # The two streams are RAW BYTES (the binary-carrier standard, docs/design/stdlib-gaps.md §1). Text is
 # `.decode()` (strict, `str!`) or `.decode_lossy()` (display only). `cmd` is the text convenience and
 # decodes strictly; `run_bytes`/`run_args_bytes` stay as the "succeed or fail" stdout-only twins.
+#
+# SECURITY: the shell forms hand the line to `sh -c`, so untrusted text in it is a shell injection.
+# `run_args`, `call` and `spawn_child` use no shell.
 
 import Stringable from std.string
 import std._fd
@@ -53,10 +53,11 @@ import Fd from std._fd
 import std._fdio
 import std.io
 import std.path
+import std.time
 import Signal from std.signal._names
 
 # The captured outcome of a finished child: raw `stdout` and `stderr` bytes and the exit `code`.
-native struct ProcResult {
+struct ProcResult {
     # raw bytes written to stdout
     stdout: bytes
     # raw bytes written to stderr
@@ -161,19 +162,62 @@ struct Child(Stringable) {
 }
 
 # run `command` through the shell and return its stdout, or `!e` on a non-zero exit
-native fn cmd(command: str) -> str!
+fn cmd(command: str) -> str! {
+    text := run_bytes(command)?.decode() else {
+        return !"cmd: stdout is not valid UTF-8; use run(...).stdout for the exact bytes"
+    }
+    return ?text
+}
 
 # run `command` through the shell, capturing both streams and the exit code
 fn run(command: str, stdin: bytes = b"", env: Map[str, str] = {}, cwd: PathLike = "",
        timeout_ms: int = 0, extra_env: Map[str, str] = {}) -> ProcResult! {
-    return _run(command, stdin, env, extra_env, cwd.as_path(), timeout_ms)
+    return run_args("sh", ["-c", command], stdin, env, cwd, timeout_ms, extra_env)
 }
 
 # run `command` with `args` (no shell), capturing both streams and the exit code
 fn run_args(command: str, args: List[str], stdin: bytes = b"", env: Map[str, str] = {},
             cwd: PathLike = "", timeout_ms: int = 0,
             extra_env: Map[str, str] = {}) -> ProcResult! {
-    return _run_args(command, args, stdin, env, extra_env, cwd.as_path(), timeout_ms)
+    child := _start(command, args, env, cwd, extra_env, stdin.len() > 0)?
+    defer _end(child)
+    out: bytes! = ?b""
+    err: bytes! = ?b""
+    code := 0
+    parallel {
+        if stdin.len() > 0 {
+            spawn {
+                # A child that does not read its input is no error.
+                _ := child.stdin().write_bytes(stdin)
+                _fd.close(child._in)
+            }
+        }
+        # Both pipes are read while the child runs, so it never waits for room in one.
+        spawn { out = child.stdout().read_all() }
+        spawn { err = child.stderr().read_all() }
+        # The return ends the reads: a process that the child started may hold the pipes for longer.
+        code = child.wait_child(timeout_ms)?.code
+    }
+    return ?ProcResult(out?, err?, code)
+}
+
+# A cancelled task ends here and starts no child. The start itself is no cancellation point: its answer
+# would be lost, and nobody could end the child.
+fn _stop_if_cancelled() {
+    time.sleep_ms(0)
+}
+
+# Kill and reap a child that still runs, and close its pipes.
+fn _end(child: Child) {
+    for fd in [child._in, child._out, child._err] { _fd.close(fd) }
+    _end_process(child._process)
+}
+
+fn _end_process(process: Fd) {
+    # The time limit of a test ends the wait below too.
+    defer _fd.close(process)
+    _ := _fd.process_signal(process, "KILL")
+    _ := _fd.process_ended(process, -1)
 }
 
 # run `command` with `args` (no shell) on the program's own stdin, stdout and stderr, wait for it,
@@ -185,15 +229,24 @@ fn run_args(command: str, args: List[str], stdin: bytes = b"", env: Map[str, str
 # `signal.ignore` for `INT` always goes on.
 fn call(command: str, args: List[str] = [], env: Map[str, str] = {},
         extra_env: Map[str, str] = {}, cwd: PathLike = "") -> int! {
-    return _call(command, args, env, extra_env, cwd.as_path())
+    _stop_if_cancelled()
+    child := _fd.process_spawn_shared(command, args, env, extra_env, cwd.as_path())?
+    defer _end_process(child)
+    return _fd.process_ended(child, -1)
 }
 
 # spawn `command` with `args` (no shell) and piped stdin/stdout/stderr. Named `spawn_child`
 # because `spawn` is a language keyword.
 fn spawn_child(command: str, args: List[str] = [], env: Map[str, str] = {},
                cwd: PathLike = "", extra_env: Map[str, str] = {}) -> Child! {
-    child, stdin, stdout, stderr := _fd.process_spawn(command, args, env, extra_env, cwd.as_path())?
-    return ?Child(child, stdin, stdout, stderr)
+    return _start(command, args, env, cwd, extra_env, true)
+}
+
+fn _start(command: str, args: List[str], env: Map[str, str], cwd: PathLike,
+          extra_env: Map[str, str], stdin: bool) -> Child! {
+    _stop_if_cancelled()
+    child, inp, out, err := _fd.process_spawn(command, args, env, extra_env, cwd.as_path(), stdin)?
+    return ?Child(child, inp, out, err)
 }
 
 # Internal: W6-4 — stdout-only byte capture on success. `ProcResult` carries both streams
@@ -205,21 +258,16 @@ fn spawn_child(command: str, args: List[str] = [], env: Map[str, str] = {},
 # run `command` through the shell, returning stdout bytes on success (`!e` on a non-zero exit,
 # with stderr as the error message when present). A command whose non-zero exit still has
 # meaningful stdout should use `run`, which carries the exit code and both streams.
-native fn run_bytes(command: str) -> bytes!
+fn run_bytes(command: str) -> bytes! {
+    return run_args_bytes("sh", ["-c", command])
+}
+
 # run `command` with `args` (no shell), returning stdout bytes or `!e` on a non-zero exit
-native fn run_args_bytes(command: str, args: List[str]) -> bytes!
-
-# --- the internal byte seam ---
-#
-# These take every control already normalized: raw OS path bytes and the sentinel defaults above.
-# A `_` name is internal to std: the checker hides it from user modules (TICKET-243).
-
-# `run` over the byte seam: shell command
-native fn _run(command: str, stdin: bytes, env: Map[str, str], extra_env: Map[str, str],
-               cwd: bytes, timeout_ms: int) -> ProcResult!
-# `run_args` over the byte seam: argv vector, no shell
-native fn _run_args(command: str, args: List[str], stdin: bytes, env: Map[str, str],
-                    extra_env: Map[str, str], cwd: bytes, timeout_ms: int) -> ProcResult!
-# `call` over the byte seam: argv vector, no shell, inherited streams
-native fn _call(command: str, args: List[str], env: Map[str, str], extra_env: Map[str, str],
-                cwd: bytes) -> int!
+fn run_args_bytes(command: str, args: List[str]) -> bytes! {
+    r := run_args(command, args)?
+    if r.code == 0 { return ?r.stdout }
+    why := r.stderr.decode_lossy()
+    if why != "" { return !why }
+    # Only a signal gives -1.
+    return !(if r.code == -1: "command terminated by signal" else: "command exited with status {r.code}")
+}

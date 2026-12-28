@@ -2061,12 +2061,9 @@ main()
     }
 }
 
-/// D5 owe #1 — a blocking *subprocess* native (`process.cmd`, returns `Result[str]`) is offloaded,
-/// runs off the core worker, and its `Ok`/`Err` result is lowered + pushed on resume so the `match`
-/// continues correctly past the call. `N` fibers (≫ the core pool) each run a trivial command and
-/// bump a `Shared` on `Ok` — the join sum must be exactly `N` (every offloaded `cmd` returned `Ok`
-/// and resumed into the arm). Guards the request/process classification + the Result-lowering
-/// resume path for a non-`io`/`fs` blocking native. Watchdog 30 s.
+/// D5 owe #1 — a wait for a *subprocess* (`process.cmd`, returns `Result[str]`) parks its fiber, and
+/// the `match` continues correctly past the call. `N` fibers (≫ the core pool) each run a trivial
+/// command and bump a `Shared` on `Ok` — the join sum must be exactly `N`. Watchdog 30 s.
 #[test]
 fn d5_owe1_blocking_process_cmd_offloads_and_resumes_correctly() {
     let n = 64usize;

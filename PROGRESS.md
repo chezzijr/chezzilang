@@ -72,7 +72,7 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
    | `std.http` | 110 M | 146 M |
 
    Again on 2026-12-28: none 45 M, `std.io` 118 M, `std.http` 266 M, and `std.request` 233 M (49 M before it had
-   streams; 26 ms became 93 ms on a busy box).
+   streams; 26 ms became 93 ms on a busy box). `std.process` 176 M (187 M before it moved to Chezzi).
 
    First step: let the rule cover structs, protocol defaults and native std modules. After that: cache the
    check and the compile of std (parsing is already done at build time, `crates/chezzi-native/build.rs`).
@@ -193,10 +193,6 @@ bench than predicted.
 
 ## Later
 
-- **M25, killable subprocesses** (design written 2026-08-12, not implemented). Cancellation is
-  cooperative, so a task inside `process.cmd("sleep 5")` ignores a sibling fault, `os.exit` and
-  `chezzi test --timeout=500` for about 5 s. The change applies to `std.process` only. Design:
-  [`docs/design/killable-subprocess.md`](docs/design/killable-subprocess.md).
 - **Bug discovery:** a cargo-fuzz parser target, Miri and sanitizers, proptest, metamorphic tests.
   Plan: [`docs/contributing/bug-discovery.md`](docs/contributing/bug-discovery.md).
 - **Stdlib gaps:** the binary-carrier standard and the open surface list (sync primitives, data

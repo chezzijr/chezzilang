@@ -423,9 +423,9 @@ impl Checker {
         let mut owners: Vec<Ty> = Vec::new();
         for (key, info) in &self.structs {
             // Source #3 pins only from a USER type. The `Builtin`-origin native structs
-            // (Match/ProcResult/…) are seeded into `self.structs` unconditionally at init
+            // (Match/FileInfo) are seeded into `self.structs` unconditionally at init
             // regardless of imports, so scanning them would mis-pin a param to an unimported,
-            // unreferenced builtin (their fields like `end`/`code`/`status`). Skip them.
+            // unreferenced builtin (their fields like `end`/`size`). Skip them.
             if info.origin == StructOrigin::Builtin {
                 continue;
             }

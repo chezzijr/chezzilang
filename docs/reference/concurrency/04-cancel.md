@@ -1,8 +1,8 @@
 ## 6e. `std.cancel` — cooperative cancellation & timeouts
 
 `std.cancel` is a Go-`context`-inspired **cancellation token**, adapted to Chezzi. A `Token` is an
-explicit handle you thread down a call tree (like `Channel`/`Shared`): poll `cancelled()` in
-CPU loops, race `done()` in a `wait` for IO loops, and `cancel()` it from anywhere. It is written
+explicit handle you thread down a call tree (like `Channel`/`Shared`): `run(f)` ends any function when
+the token is done, `cancelled()` and `done()` let a task ask, and `cancel()` works from anywhere. It is written
 entirely in Chezzi (`std/cancel.chz`) over existing primitives, plus the one native `Channel.trip()`
 latch ([§6c'](02-channel.md#6c-channeltrip--the-manual-level-trigger-latch)).
 
@@ -16,12 +16,41 @@ child := c.derive()              # a CHILD token — cancelled when c (or any an
 
 | Method | Returns | Notes |
 |--------|---------|-------|
+| `run(f)` | `T!` | the result of `f: fn() -> T!`, or `!"timeout"` or `!"cancelled"` once the token is done. See below. |
 | `cancelled()` | `bool` | own `flag` (an ancestor cancel is *pushed* into it) OR own deadline passed OR the `parent` chain says so. Polls, never blocks. Cost grows faster than linear in depth (see below). |
 | `reason()` | `str?` | `"cancelled"` (manual or cascaded) \| `"timeout"` (own/inherited deadline) \| `None` (live). NEAREST cause wins (own first, else the ancestor's), and the FIRST cause **latches**: a cascaded cancel beats a later own deadline, while an already-elapsed own deadline stays `"timeout"` even under an explicit `cancel()`. |
 | `done()` | `Channel[()]` | ready (recv → `()`) when done — for a `wait` arm. Same handle every call. |
 | `cancel()` | `None` | manual cancel, anytime, any task; idempotent; sets the cancel bit, then wakes `done()` waiters and **cascades down** to every transitive descendant (work-list, not recursion). |
 | `derive()` | `Token` | a child token: cancelled when self (or an ancestor) is; tightest deadline; one-directional. **O(1)** — one send into self's registry. Also `cancel.derive(parent)`. |
 | `deadline_at()` | `float` | absolute monotonic secs, or `0.0` if none. |
+
+**`run` puts a limit on any wait.** No I/O function takes a token; write the call in `run`:
+
+```chezzi
+import std.cancel
+import std.process
+import std.request
+
+page := cancel.timeout(300).run(fn(): request.get("http://127.0.0.1:8080/"))
+match page {
+    ?r: print(r.status)
+    !e: print(e.error())        # "timeout" after 300 ms, or the error of the call itself
+}
+
+tok := cancel.manual()
+parallel {
+    spawn { tok.cancel() }                                   # from any task
+    print(tok.run(fn(): process.run_args("sleep", ["60"])))   # !cancelled, and the sleep is killed
+}
+```
+
+- `f` runs in a task of its own and ends at its next [cancellation point](#cancellation-points): a wait
+  for a socket, a request, a child or a channel ends at once. Its `defer`s have run when `run` returns.
+- A token that is done already does not start `f`. A function that cannot fail returns `?x`.
+- A fault in `f` is a fault of `run`, so a `recover` around it sees it.
+- One `run` costs about 0.2 ms, so put it around a call or a whole job, not inside a hot loop.
+
+A task that must decide itself where it stops asks the token:
 
 ```chezzi
 # CPU-bound: poll cancelled() at the loop back-edge.
@@ -92,12 +121,12 @@ At larger depth `cancelled()` is quadratic: 0.53 µs at depth 0, 178 µs at 100,
 background canceller task — so a self-polling timeout loop stops on time identically across runs.
 (`done()`'s deadline delivery rides the `timer(ms)` path, [§6c](03-shared-and-timers.md).)
 
-**Cooperative contract.** A token *signals* cancellation; it cannot forcibly interrupt. The kernel
+**Cooperative contract.** Outside of `run`, a token only *signals* cancellation. The kernel
 preempts a pure-CPU sibling on its OS thread and the cancel lands, but WHERE it lands is a scheduling
 fact, so a *manual* cancel of a non-polling CPU sibling is **timing-dependent** (this is why
 `examples/cancel_cpu.chz` and `examples/parallel_cancel.chz` carry no golden `.expected`); a
-self-polling *timeout* does not. Guidance: **poll `cancelled()` in CPU loops; `wait` on `done()` in
-IO loops** — Go's `ctx.Done()` contract. The automatic cancel that structured concurrency issues when
+self-polling *timeout* does not. Guidance: **`run` around a wait; poll `cancelled()` in CPU loops;
+`wait` on `done()` in loops over a channel** (Go's `ctx.Done()` contract). The automatic cancel that structured concurrency issues when
 a sibling faults has the same root: a task cancelled mid-loop emits a different **line set** from run
 to run, because how far it got is a scheduling fact. This is not a bug.
 
@@ -109,8 +138,8 @@ A cancel (a sibling's fault, an `os.exit`, a scope teardown) is observed only at
 points**, never at every instruction:
 
 - **loop back-edges**;
-- **blocking / park ops** (`recv`, `wait`, a socket op, `ffi.wait_readable`, a read or a write on a child's pipe, a blocking
-  native like `sleep_ms`);
+- **blocking / park ops** (`recv`, `wait`, a socket op, a call of `std.request` or `std.process`,
+  `ffi.wait_readable`, a read or a write on a child's pipe, a blocking native like `sleep_ms`);
 - **a nursery join** (the `}` of a `parallel`, a `chezzi test` daemon reap). A cancelled owner never runs the code after its join —
   the join itself raises the cancel (asyncio never runs code after a cancelled `async with`). The
   join checks the cancel the owner holds from an ENCLOSING scope, never its own nursery's fault, and
@@ -161,15 +190,16 @@ native is ENTRY-only:
 | wait | checkpoint | a cancel arriving *during* it |
 |---|---|---|
 | `time.sleep_ms(ms)`, `time.timer(ms).recv()`, a `wait` timer arm | **continuous** | ends the wait at once |
-| `ch.recv()`, `ch.send()` on a full channel, `wait`, a socket op, a read or a write on a child's pipe, `Child.wait_child()`, `ffi.wait_readable`, `ffi.wait_writable` | continuous | ends the wait at once (a socket, a pipe or a child under a host frame: within 5 ms); the child lives on |
-| `fs.*`, `request*`, the functions of `std.process`, `io.*` file I/O | **entry only** | observed after the syscall returns |
+| `ch.recv()`, `ch.send()` on a full channel, `wait`, a socket op, a read or a write on a child's pipe, `Child.wait_child()`, `ffi.wait_readable`, `ffi.wait_writable` | continuous | ends the wait at once (a socket, a pipe or a child under a host frame: within 5 ms); a child of `spawn_child` lives on |
+| the functions of `std.request` | continuous | ends the call at once and closes its connection; a name lookup or a connect goes on in the background until its own limit |
+| `process.run`, `run_args`, `cmd`, `run_bytes`, `run_args_bytes`, `call` | continuous | kills the child (`KILL`) and ends the call; a process that the child started lives on |
+| `fs.*`, `io.*` on a whole file | **entry only** | observed after the syscall returns, as in Go |
 | a `stdin` read, a C call | none while it runs | observed after it returns |
 
 A timer deadline is ours to cut short; a `read(2)` already in the kernel is not. The split holds in a
 `parallel` nursery, in a pool job and on the top-level `main` thread, so `cancel()` and
 a sibling's fault reach a sleeping task the same way, and the task still unwinds through its
-`defer`s. Killing a subprocess on cancel is an open proposal:
-[`killable-subprocess.md`](../../design/killable-subprocess.md).
+`defer`s. `os.exit` ends the program at once: a child that still runs goes on, as in Go.
 
 Resource caps, measured:
 

@@ -467,7 +467,7 @@ shape adds a table row, never a new list.
    faulted `send on a full channel: deadlock`; Go blocks until a receiver frees the slot.
 5. A `timer(ms).recv()` in a Demote context demotes. It pinned its worker, so at T=1 a sibling it
    then sent to never ran (`send on a rendezvous channel: deadlock`); Go prints the value.
-6. A blocking native (`request.get`, `fs`, `process`) in a Demote context demotes (F1). It held the
+6. A blocking native (`fs`; then also `request.get` and `process`) in a Demote context demotes (F1). It held the
    runner, so `request.get` to a sibling-served socket timed out at T=1; Go prints `[200]`.
 
 The table had six contexts then. Since plan `2026-11-18-every-wait-parks` (2026-11-20) it has two,
@@ -507,7 +507,4 @@ open-row ledger is [`gaps.md`](../contributing/gaps.md). User-facing rules:
 - **`std.cancel` depth cost.** `cancelled()` is quadratic in token depth (2360 µs at depth 400, where
   Go's `ctx.Err()` is O(1)), and an uncancelled long-lived parent retains every derived child until it
   is cancelled (no token-drop hook).
-- **Killable subprocesses (M25).** A `run`, `cmd` or `call` of `std.process` ignores a sibling fault, `os.exit` and
-  `chezzi test --timeout` until the child exits. Proposal:
-  [`killable-subprocess.md`](killable-subprocess.md).
 - **Priority classes** (a BEAM scheduler feature) are deferred.
