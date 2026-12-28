@@ -123,34 +123,11 @@ pub(super) fn holds_protocol(ty: &Ty) -> bool {
 /// walk under [`ty_fully_concrete`], [`ty_concrete_but`] and [`pin_generic_fn_value`]; they differ only at
 /// the leaves. A type with no such leaf (a scalar, a module) answers `true`.
 pub(super) fn ty_all_holes(ty: &Ty, ok: &dyn Fn(&Ty) -> bool) -> bool {
-    let all = |ts: &[Ty]| ts.iter().all(|t| ty_all_holes(t, ok));
-    match ty {
-        Ty::Unknown | Ty::Param(_) | Ty::Var(_) => ok(ty),
-        Ty::List(x) | Ty::Option(x) | Ty::Set(x) => ty_all_holes(x, ok),
-        Ty::Map(k, v) | Ty::Result(k, v) => ty_all_holes(k, ok) && ty_all_holes(v, ok),
-        // A parameterized protocol existential carrying a free type-param (`Container[T]`) is NOT
-        // concrete — recurse into the carried args (no catch-all Protocol laundering).
-        Ty::Struct(_, a) | Ty::Enum(_, a) | Ty::Protocol(_, a) => all(a),
-        Ty::Tuple(ts) => all(ts),
-        Ty::Func { params, ret, .. } => all(params) && ty_all_holes(ret, ok),
-        Ty::Int
-        | Ty::Float
-        | Ty::Bool
-        | Ty::Str
-        | Ty::Bytes
-        | Ty::ByteArray
-        | Ty::Nil
-        | Ty::Never
-        | Ty::Channel(_)
-        | Ty::Shared(_)
-        | Ty::Atomic(_)
-        | Ty::AtomicInt
-        | Ty::RwShared(_)
-        | Ty::Fd
-        | Ty::Ptr
-        | Ty::Width(_)
-        | Ty::Module(_) => true,
+    if matches!(ty, Ty::Unknown | Ty::Param(_) | Ty::Var(_)) {
+        return ok(ty);
     }
+    let (xs, last) = ty.children();
+    xs.iter().chain(last).all(|t| ty_all_holes(t, ok))
 }
 
 /// Is `ty` concrete up to the type params `rigid` accepts — an in-scope param standing as a type
@@ -346,48 +323,6 @@ pub(crate) fn merge_unknown(a: &Ty, shape: &Ty) -> Ty {
         return shape.clone();
     }
     match (a, shape) {
-        (List(ae), List(se)) => List(Box::new(merge_unknown(ae, se))),
-        (Set(ae), Set(se)) => Set(Box::new(merge_unknown(ae, se))),
-        (Option(ae), Option(se)) => Option(Box::new(merge_unknown(ae, se))),
-        (Channel(ae), Channel(se)) => Channel(Box::new(merge_unknown(ae, se))),
-        (Shared(ae), Shared(se)) => Shared(Box::new(merge_unknown(ae, se))),
-        (RwShared(ae), RwShared(se)) => RwShared(Box::new(merge_unknown(ae, se))),
-        (Atomic(ae), Atomic(se)) => Atomic(Box::new(merge_unknown(ae, se))),
-        (Map(ak, av), Map(sk, sv)) => Map(
-            Box::new(merge_unknown(ak, sk)),
-            Box::new(merge_unknown(av, sv)),
-        ),
-        (Result(at, ae), Result(st, se)) => Result(
-            Box::new(merge_unknown(at, st)),
-            Box::new(merge_unknown(ae, se)),
-        ),
-        (Tuple(ats), Tuple(sts)) if ats.len() == sts.len() => Tuple(
-            ats.iter()
-                .zip(sts)
-                .map(|(x, y)| merge_unknown(x, y))
-                .collect(),
-        ),
-        (Struct(an, aa), Struct(sn, sa)) if an == sn && aa.len() == sa.len() => Struct(
-            an.clone(),
-            aa.iter()
-                .zip(sa)
-                .map(|(x, y)| merge_unknown(x, y))
-                .collect(),
-        ),
-        (Enum(an, aa), Enum(sn, sa)) if an == sn && aa.len() == sa.len() => Enum(
-            an.clone(),
-            aa.iter()
-                .zip(sa)
-                .map(|(x, y)| merge_unknown(x, y))
-                .collect(),
-        ),
-        (Protocol(an, aa), Protocol(sn, sa)) if an == sn && aa.len() == sa.len() => Protocol(
-            an.clone(),
-            aa.iter()
-                .zip(sa)
-                .map(|(x, y)| merge_unknown(x, y))
-                .collect(),
-        ),
         // TICKET-234 -- an open optional beside a present value is that value's optional. A
         // carrier value takes the arm above and is never re-wrapped; `Option`-only, because only a
         // `T?` has a wrap that needs no second type.
@@ -396,31 +331,11 @@ pub(crate) fn merge_unknown(a: &Ty, shape: &Ty) -> Ty {
         {
             Option(Box::new(s.clone()))
         }
-        (
-            Func {
-                params: ap,
-                ret: ar,
-                labels,
-                variadic: av,
-            },
-            Func {
-                params: sp,
-                ret: sr,
-                variadic: sv,
-                ..
-            },
-        ) if ap.len() == sp.len() && av == sv => Func {
-            params: ap
-                .iter()
-                .zip(sp)
-                .map(|(x, y)| merge_unknown(x, y))
-                .collect(),
-            ret: Box::new(merge_unknown(ar, sr)),
-            labels: labels.clone(),
-            variadic: *av,
-        },
         // Shape/name/arity mismatch: leave `a` unchanged (no fill — the caller's mismatch fires).
-        _ => a.clone(),
+        _ if !a.same_variadic(shape) => a.clone(),
+        _ => a
+            .zip_children(shape, &mut merge_unknown)
+            .unwrap_or_else(|| a.clone()),
     }
 }
 
@@ -866,55 +781,14 @@ pub(super) fn unify(decl: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
                 map.insert(n.clone(), merged);
             }
         }
-        (Ty::List(d), Ty::List(a)) | (Ty::Set(d), Ty::Set(a)) | (Ty::Option(d), Ty::Option(a)) => {
-            unify(d, a, map)
-        }
-        // Native reserved generic handles bind their element param exactly like `List[T]` above —
-        // without these arms `unify(Shared[T], Shared[int])` fell to the `_` no-op and bound nothing,
-        // so a generic fn over `Shared`/`Channel`/`Atomic`/`RwShared` (or a wrapper struct holding
-        // one) rejected the call. (Sibling `ty_collect_params` already lists all four.)
-        (Ty::Channel(d), Ty::Channel(a))
-        | (Ty::Shared(d), Ty::Shared(a))
-        | (Ty::Atomic(d), Ty::Atomic(a))
-        | (Ty::RwShared(d), Ty::RwShared(a)) => unify(d, a, map),
-        (Ty::Result(dt, de), Ty::Result(at, ae)) => {
-            unify(dt, at, map);
-            unify(de, ae, map);
-        }
-        (Ty::Map(dk, dv), Ty::Map(ak, av)) => {
-            unify(dk, ak, map);
-            unify(dv, av, map);
-        }
-        (Ty::Struct(dn, da), Ty::Struct(an, aa))
-        | (Ty::Enum(dn, da), Ty::Enum(an, aa))
-        | (Ty::Protocol(dn, da), Ty::Protocol(an, aa))
-            if dn == an && da.len() == aa.len() =>
-        {
-            da.iter().zip(aa).for_each(|(d, a)| unify(d, a, map));
-        }
-        (Ty::Tuple(ds), Ty::Tuple(as_)) if ds.len() == as_.len() => {
-            ds.iter().zip(as_).for_each(|(d, a)| unify(d, a, map));
-        }
-        // Labels are surface-only: unify on params + ret only, ignoring labels (`..`). The actual
-        // side may be any fn value (`xs.map(ord)`); `fn_parts` reads its params, ret and variadic.
-        (
-            Ty::Func {
-                params: dp,
-                ret: dr,
-                variadic: dv,
-                ..
-            },
-            a,
-        ) => {
-            if let Some((ap, ar, av)) = a.fn_parts()
-                && dp.len() == ap.len()
-                && *dv == av
+        _ => {
+            // Labels are surface-only; a variadic fn is another shape.
+            if decl.same_variadic(actual)
+                && let Some(pairs) = decl.child_pairs(actual)
             {
-                dp.iter().zip(ap).for_each(|(d, a)| unify(d, a, map));
-                unify(dr, ar, map);
+                pairs.for_each(|(d, a)| unify(d, a, map));
             }
         }
-        _ => {}
     }
 }
 

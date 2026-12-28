@@ -291,45 +291,13 @@ impl Checker {
             {
                 self.satisfies_args(other, "Iterator", elem).is_ok()
             }
-            (List(a), List(b))
-            | (Set(a), Set(b))
-            | (Option(a), Option(b))
-            | (Channel(a), Channel(b))
-            | (Shared(a), Shared(b))
-            | (RwShared(a), RwShared(b))
-            | (Atomic(a), Atomic(b)) => self.may_be_equal(a, b),
-            (Map(ak, av), Map(bk, bv)) => self.may_be_equal(ak, bk) && self.may_be_equal(av, bv),
-            (Result(at, ae), Result(bt, be)) => {
-                self.may_be_equal(at, bt) && self.may_be_equal(ae, be)
-            }
-            (Tuple(a), Tuple(b)) => {
-                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.may_be_equal(x, y))
-            }
-            (Struct(n, a), Struct(m, b)) | (Enum(n, a), Enum(m, b)) => {
-                n == m
-                    && a.len() == b.len()
-                    && a.iter().zip(b).all(|(x, y)| self.may_be_equal(x, y))
-            }
-            (
-                Func {
-                    params: p1,
-                    ret: r1,
-                    ..
-                },
-                Func {
-                    params: p2,
-                    ret: r2,
-                    ..
-                },
-            ) => {
-                p1.len() == p2.len()
-                    && p1.iter().zip(p2).all(|(a, b)| self.may_be_equal(a, b))
-                    && self.may_be_equal(r1, r2)
-            }
-            // Everything else (scalars, the concurrency/IO handles, `Module`) is nominal: two values
-            // co-inhabit iff the types are structurally the same, which is exactly the runtime's own
-            // type-tag guard ("distinct types are never equal"). Unchanged from `assignable`'s `_`.
-            _ => self.join_ty(l, r),
+            // Two types with one head are inhabited together when their children are. Any other pair
+            // is nominal: two values co-inhabit iff the types are structurally the same, which is the
+            // runtime's own type-tag guard ("distinct types are never equal").
+            _ => match l.child_pairs(r) {
+                Some(mut pairs) => pairs.all(|(x, y)| self.may_be_equal(x, y)),
+                None => self.join_ty(l, r),
+            },
         }
     }
 

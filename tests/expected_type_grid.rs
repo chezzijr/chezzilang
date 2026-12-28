@@ -17,6 +17,7 @@
 //!    sits. One verdict per position: a box takes its element type from the slot as the struct does.
 //! 6. `call_form_grid` — argument shapes x the 5 spellings of a generic call (fn, constructor,
 //!    `m.` constructor, enum variant, static method). One verdict per argument shape.
+//! 7. `type_children_grid` — a slot that holds `P[T]` x the type constructor around it.
 
 #[path = "support/grid_cell.rs"]
 mod grid_cell;
@@ -1436,4 +1437,85 @@ fn call_form_grid() {
     }
     assert_eq!(cells.len(), 19 * 5);
     run_grid("call-form", &cells, &[]);
+}
+
+// ===== grid VII: what is inside a type, per type constructor =====
+
+const PROTO: &str = "protocol P[T] {\n    fn get(self) -> T\n}\nstruct S(P[int]) {\n    v: int\n    fn get(self) -> int {\n        return self.v\n    }\n}\n";
+
+/// (constructor, its spelling over `%`, a value that holds an `S`, does a value fit another slot
+/// without a copy). `Channel()` has no value to read, so its literal is typed.
+const HEADS: &[(&str, &str, &str, bool)] = &[
+    ("List", "List[%]", "[S(1)]", false),
+    ("Map", "Map[str, %]", "{\"k\": S(1)}", false),
+    ("Option", "%?", "?S(1)", true),
+    ("Tuple", "(%, int)", "(S(1), 1)", true),
+    ("Channel", "Channel[%]", "Channel[S](1)", false),
+    ("Shared", "Shared[%]", "Shared(S(1))", false),
+    ("RwShared", "RwShared[%]", "RwShared(S(1))", false),
+    ("Atomic", "Atomic[%]", "Atomic(S(1))", false),
+];
+
+/// A generic call reads `T` of a slot that holds `P[T]` from what the argument holds, whatever type
+/// constructor is around it. Red before `Ty::children`: the 4 handle types, whose rejection showed
+/// the callee's own `T`, and whose constructor at the slot was refused.
+#[test]
+fn type_children_grid() {
+    let mut cells = Vec::new();
+    for (head, ty, val, copies) in HEADS {
+        let of = |t: &str| ty.replace('%', t);
+        let import = if ["Shared", "RwShared", "Atomic"].contains(head) {
+            format!("import {head} from std.concurrency\n")
+        } else {
+            String::new()
+        };
+        let callee = format!("fn f[T](p: {}) {{\n    print(\"ok\")\n}}\n", of("P[T]"));
+        let ok = || Expect::Prints("ok".to_string());
+        let refused = |pre: &str| {
+            Expect::Rejects(leak(format!(
+                "has type {pre}{}, expected {pre}{}",
+                of("S"),
+                of("P[int]")
+            )))
+        };
+        // A typed `Channel[S](1)` is no literal of another element type.
+        let literal = if *head == "Channel" {
+            refused("")
+        } else {
+            ok()
+        };
+        let rows = [
+            ("literal", format!("f({val})\n"), literal),
+            (
+                "variable",
+                format!("x := {val}\nf(x)\n"),
+                if *copies { ok() } else { refused("") },
+            ),
+            (
+                "fn_result",
+                format!(
+                    "fn g[T](p: fn() -> {}) {{\n    print(\"ok\")\n}}\nfn mk() -> {} {{\n    return {val}\n}}\ng(mk)\n",
+                    of("P[T]"),
+                    of("S")
+                ),
+                if *copies { ok() } else { refused("fn() -> ") },
+            ),
+        ];
+        for (name, body, expect) in rows {
+            cells.push(main_only(
+                format!("{head}/{name}"),
+                format!("{import}{PROTO}{callee}{body}"),
+                expect,
+            ));
+        }
+    }
+    // A slot that still holds the callee's `T` is no expected type, inside a handle too.
+    cells.push(main_only(
+        "Channel/open_slot".to_string(),
+        "fn h[T](c: Channel[T], v: T) -> T {\n    return v\n}\nprint(h(Channel(), 3))\n"
+            .to_string(),
+        Expect::Rejects("Channel() needs an element type"),
+    ));
+    assert_eq!(cells.len(), 8 * 3 + 1);
+    run_grid("type-children", &cells, &[]);
 }

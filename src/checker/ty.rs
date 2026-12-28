@@ -733,6 +733,158 @@ impl Ty {
         !self.is_unknown() && open(self)
     }
 
+    /// The types `self` is built from, in order: a slice and, for a two-part type, the last one (a
+    /// map's value, a result's error, a fn's return). THE owner of "what is inside a type":
+    /// [`Self::child_pairs`], [`Self::map_children`] and [`Self::zip_children`] read it, so a new
+    /// variant is placed here and nowhere else.
+    pub(crate) fn children(&self) -> (&[Ty], Option<&Ty>) {
+        match self {
+            Ty::List(x)
+            | Ty::Set(x)
+            | Ty::Option(x)
+            | Ty::Channel(x)
+            | Ty::Shared(x)
+            | Ty::RwShared(x)
+            | Ty::Atomic(x) => (std::slice::from_ref(&**x), None),
+            Ty::Map(a, b) | Ty::Result(a, b) => (std::slice::from_ref(&**a), Some(&**b)),
+            Ty::Struct(_, xs) | Ty::Enum(_, xs) | Ty::Protocol(_, xs) | Ty::Tuple(xs) => (xs, None),
+            Ty::Func { params, ret, .. } => (params, Some(&**ret)),
+            Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::ByteArray
+            | Ty::Nil
+            | Ty::Never
+            | Ty::Param(_)
+            | Ty::AtomicInt
+            | Ty::Fd
+            | Ty::Ptr
+            | Ty::Width(_)
+            | Ty::Module(_)
+            | Ty::Unknown
+            | Ty::Var(_) => (&[], None),
+        }
+    }
+
+    /// Is `other` the same type but for its children: the same constructor and the same name? A fn
+    /// type's labels and variadic marker are no part of it; a caller they matter to compares them.
+    fn same_head(&self, other: &Ty) -> bool {
+        let same_kind = std::mem::discriminant(self) == std::mem::discriminant(other);
+        same_kind
+            && match self {
+                Ty::Struct(n, _) => matches!(other, Ty::Struct(m, _) if n == m),
+                Ty::Enum(n, _) => matches!(other, Ty::Enum(m, _) if n == m),
+                Ty::Protocol(n, _) => matches!(other, Ty::Protocol(m, _) if n == m),
+                Ty::Param(_) | Ty::Module(_) | Ty::Width(_) | Ty::Var(_) => self == other,
+                Ty::List(_)
+                | Ty::Set(_)
+                | Ty::Option(_)
+                | Ty::Channel(_)
+                | Ty::Shared(_)
+                | Ty::RwShared(_)
+                | Ty::Atomic(_)
+                | Ty::Map(..)
+                | Ty::Result(..)
+                | Ty::Tuple(_)
+                | Ty::Func { .. }
+                | Ty::Int
+                | Ty::Float
+                | Ty::Bool
+                | Ty::Str
+                | Ty::Bytes
+                | Ty::ByteArray
+                | Ty::Nil
+                | Ty::Never
+                | Ty::AtomicInt
+                | Ty::Fd
+                | Ty::Ptr
+                | Ty::Unknown => true,
+            }
+    }
+
+    /// The children of `self` and `other` in pairs, or `None` when the two have another head or
+    /// another number of children. Every parallel walk of two types recurses through it. The walk
+    /// decides its own leaves (`Unknown`, `Param`, `Var`, a width) before it asks.
+    pub(crate) fn child_pairs<'a>(
+        &'a self,
+        other: &'a Ty,
+    ) -> Option<impl Iterator<Item = (&'a Ty, &'a Ty)>> {
+        let ((xs, x), (ys, y)) = (self.children(), other.children());
+        (self.same_head(other) && xs.len() == ys.len()).then(|| xs.iter().zip(ys).chain(x.zip(y)))
+    }
+
+    /// Are both variadic at the same place, or neither? A variadic fn type is another shape than the
+    /// `List` its last slot collapses to, and [`Self::child_pairs`] does not compare it.
+    pub(crate) fn same_variadic(&self, other: &Ty) -> bool {
+        self.fn_parts().map(|f| f.2) == other.fn_parts().map(|f| f.2)
+    }
+
+    /// `self` with each child replaced by `f`'s answer, in the order of [`Self::children`].
+    pub(crate) fn map_children(&self, f: &mut dyn FnMut(&Ty) -> Ty) -> Ty {
+        match self {
+            Ty::List(x) => Ty::list(f(x)),
+            Ty::Set(x) => Ty::set(f(x)),
+            Ty::Option(x) => Ty::option(f(x)),
+            Ty::Channel(x) => Ty::channel(f(x)),
+            Ty::Shared(x) => Ty::shared(f(x)),
+            Ty::Atomic(x) => Ty::atomic(f(x)),
+            Ty::RwShared(x) => Ty::rwshared(f(x)),
+            Ty::Map(k, v) => {
+                let k = f(k);
+                Ty::map(k, f(v))
+            }
+            Ty::Result(t, e) => {
+                let t = f(t);
+                Ty::result_e(t, f(e))
+            }
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(f).collect()),
+            Ty::Struct(n, a) => Ty::Struct(n.clone(), a.iter().map(f).collect()),
+            Ty::Enum(n, a) => Ty::Enum(n.clone(), a.iter().map(f).collect()),
+            Ty::Protocol(n, a) => Ty::Protocol(n.clone(), a.iter().map(f).collect()),
+            Ty::Func {
+                params,
+                ret,
+                labels,
+                variadic,
+            } => Ty::Func {
+                params: params.iter().map(&mut *f).collect(),
+                ret: Box::new(f(ret)),
+                labels: labels.clone(),
+                variadic: *variadic,
+            },
+            Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::ByteArray
+            | Ty::Nil
+            | Ty::Never
+            | Ty::Param(_)
+            | Ty::AtomicInt
+            | Ty::Fd
+            | Ty::Ptr
+            | Ty::Width(_)
+            | Ty::Module(_)
+            | Ty::Unknown
+            | Ty::Var(_) => self.clone(),
+        }
+    }
+
+    /// `self` with each child replaced by `f(child, other's child)`, or `None` as
+    /// [`Self::child_pairs`].
+    pub(crate) fn zip_children(&self, other: &Ty, f: &mut dyn FnMut(&Ty, &Ty) -> Ty) -> Option<Ty> {
+        let mut pairs = self.child_pairs(other)?;
+        Some(self.map_children(&mut |_| {
+            let (x, y) = pairs
+                .next()
+                .expect("map_children visits what children lists");
+            f(x, y)
+        }))
+    }
+
     /// The parameter and return types of a function value, and whether it is variadic. A structural
     /// question (generic inference, arity) asks this instead of matching the variant.
     pub fn fn_parts(&self) -> Option<(&[Ty], &Ty, crate::ast::Variadic)> {
@@ -825,43 +977,9 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
     match (expected, actual) {
         (Unknown, _) | (_, Unknown) => true,
         // A pure caller has no var store, so it declines on a var other than the same one.
-        (Var(a), Var(b)) => a == b,
         // A C width is a tag on its scalar (TICKET-218): compatibility ignores it, nested too.
         (Width(_), _) => compatible(expected.scalar(), actual),
         (_, Width(_)) => compatible(expected, actual.scalar()),
-        (Int, Int)
-        | (Float, Float)
-        | (Bool, Bool)
-        | (Str, Str)
-        | (Bytes, Bytes)
-        | (ByteArray, ByteArray)
-        | (Nil, Nil)
-        // `never` fits any return only one way, so that rule is `Checker::assignable`'s.
-        | (Never, Never) => true,
-        (List(a), List(b))
-        | (Option(a), Option(b))
-        | (Channel(a), Channel(b))
-        | (Shared(a), Shared(b))
-        | (RwShared(a), RwShared(b))
-        | (Atomic(a), Atomic(b)) => compatible(a, b),
-        (Result(at, ae), Result(bt, be)) => compatible(at, bt) && compatible(ae, be),
-        // A protocol existential: identity matches; `str` conforms to `Error` intrinsically.
-        // Struct conformance needs the registry — handled by `Checker::assignable`, not here.
-        // STRICT INVARIANCE: same protocol name AND same arg arity AND arg-wise compatible (mirrors
-        // the `Struct`/`Enum` arms), so bare `Container` (0 args) and `Container[int]`
-        // (1 arg) are distinct, and `Container[str]` ≠ `Container[int]`.
-        (Protocol(a, aa), Protocol(b, ba)) => {
-            a == b && aa.len() == ba.len() && aa.iter().zip(ba).all(|(x, y)| compatible(x, y))
-        }
-        (Map(ka, va), Map(kb, vb)) => compatible(ka, kb) && compatible(va, vb),
-        (Set(a), Set(b)) => compatible(a, b),
-        (Struct(a, aa), Struct(b, ba)) | (Enum(a, aa), Enum(b, ba)) => {
-            a == b && aa.len() == ba.len() && aa.iter().zip(ba).all(|(x, y)| compatible(x, y))
-        }
-        (AtomicInt, AtomicInt)
-        | (Fd, Fd)
-        | (Ptr, Ptr) => true,
-        (Module(a), Module(b)) | (Param(a), Param(b)) => a == b,
         // Labels are surface-only: two function types differing only in parameter labels are the SAME
         // type — `compatible` matches on arity + param/ret compatibility and IGNORES the names.
         //
@@ -894,10 +1012,11 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
                 && p1.iter().zip(p2).all(|(a, b)| param_invariant(a, b))
                 && compatible(r1, r2)
         }
-        (Tuple(a), Tuple(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| compatible(x, y))
-        }
-        _ => false,
+        // The rest is invariant in its children. `never` fits any return only one way, so that rule is
+        // `Checker::assignable`'s, and so is a struct that lists the protocol of a slot.
+        _ => expected
+            .child_pairs(actual)
+            .is_some_and(|mut p| p.all(|(x, y)| compatible(x, y))),
     }
 }
 
