@@ -329,7 +329,8 @@ impl Checker {
         }
         let mut new_tys = arg_tys.to_vec();
         let mark = self.diag_mark();
-        let reshaped = self.reshape_literals(tps, decls, args, &mut new_tys, &mut cand);
+        let slots = self.solved_slots.clone();
+        let reshaped = self.reshape_literals(tps, decls, args, &mut new_tys, &[], &mut cand);
         if !(accepts || reshaped)
             || decls
                 .iter()
@@ -337,6 +338,7 @@ impl Checker {
                 .any(|(d, a)| !self.assignable(&subst(d, &cand), a))
         {
             self.diag_rollback(mark);
+            self.solved_slots = slots;
             return;
         }
         self.enforce_bounds(tps, tps, &cand, span);
@@ -345,6 +347,8 @@ impl Checker {
         if !bounds_fail {
             *sub = cand;
             arg_tys.clone_from_slice(&new_tys);
+        } else {
+            self.solved_slots = slots;
         }
     }
 

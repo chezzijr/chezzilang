@@ -450,6 +450,7 @@ impl Checker {
         // `unify` only binds a parameter that isn't already in the map, so explicit args take
         // precedence and a conflicting argument is caught by the per-argument check below.
         let explicit = !sub.is_empty();
+        let written: Vec<String> = sub.keys().cloned().collect();
         let (hint, hint_ret) = self.hint_shape(hint, ret);
         let (owned, seed) = self.slot_seed(&sub, hint, hint_ret);
         let (mut arg_tys, passes) = self.infer_generic_arg_tys(args, params, &owned, &seed, tps);
@@ -525,7 +526,7 @@ impl Checker {
                 unify(decl, &self.slot_view(decl, actual), &mut sub);
             }
         }
-        self.reshape_literals(tps, params, args, &mut arg_tys, &mut sub);
+        self.reshape_literals(tps, params, args, &mut arg_tys, &written, &mut sub);
         self.recover_protocol_args(tps, &mut sub, span);
         // Expected-type checking-mode: a `let`/return/param annotation seeds any type param the args
         // left FREE by unifying the declared RETURN type (already `Ty::Param`-bearing) against the
@@ -833,6 +834,7 @@ impl Checker {
         // a param not already in the map, so an explicit targ wins and a conflicting arg is caught by
         // the per-argument check below.
         let mut mmap: HashMap<String, Ty> = self.seed_targs(method, mtps, targs, span);
+        let written: Vec<String> = mmap.keys().cloned().collect();
         // This path has no return hint to pre-seed from: the slots come from the type args only.
         let (owned, seed) = self.slot_seed(&mmap, None, &Ty::Nil);
         let (mut arg_tys, passes) = self.infer_generic_arg_tys(args, dec_args, &owned, &seed, mtps);
@@ -925,7 +927,7 @@ impl Checker {
             );
         }
         // Recover element types from `Iterator[T]` bounds, then enforce every declared bound.
-        self.reshape_literals(mtps, expected, args, &mut arg_tys, &mut mmap);
+        self.reshape_literals(mtps, expected, args, &mut arg_tys, &written, &mut mmap);
         self.recover_protocol_args(mtps, &mut mmap, span);
         // Expected-type checking-mode, after the recoveries so precedence stays
         // turbofish > arguments > recovery > annotation (`seed_from_hint` only fills a param still

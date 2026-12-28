@@ -1439,6 +1439,8 @@ struct Checker {
     /// (`read_at_solved_slot`), by node: a later visit of the node starts there. Without it a nest
     /// of such calls takes 2^depth reads.
     solved_slots: HashMap<u32, Ty>,
+    /// The bounds at which a literal of that call was read and did not fit (`shape_literal`), by node.
+    refused_slots: HashMap<u32, Vec<Ty>>,
     /// How many generic calls are reading an argument now; `solved_slots` is empty at 0.
     generic_args_open: usize,
     /// TICKET-225 (R5) — the type-variable store (`tyvar::TyVars`). A `RefCell` because `assignable`

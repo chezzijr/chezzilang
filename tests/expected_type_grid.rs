@@ -1680,7 +1680,7 @@ fn enclosing_param_grid() {
 
 // ===== grid IX: a literal at a protocol that its type lists =====
 
-const LIT_PRE: &str = "import Iterable, Iterator from std.iter\nimport Contains, Index, IndexSet, Slice from std.ops\nimport Collection from std.collections\nimport Comparable, Hashable from std.cmp\nstruct E1(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\nstruct E2(Error) {\n    n: int\n    fn error(self) -> str {\n        return \"two\"\n    }\n}\nprotocol Tag(Hashable) {\n    fn tag(self) -> str\n}\nstruct K1(Tag, Hashable) {\n    n: int\n    fn tag(self) -> str {\n        return \"k\"\n    }\n    fn hash(self) -> int {\n        return self.n\n    }\n    fn eq(self, o: K1) -> bool {\n        return self.n == o.n\n    }\n}\nfn gi[T](xs: Iterable[T]) -> List[T] {\n    return [x for x in xs]\n}\nstruct Bx[T] {\n    v: List[T]\n    fn from(xs: Iterable[T]) -> Bx[T] {\n        return Bx([x for x in xs])\n    }\n}\nstruct Bag[T](Iterable[T]) {\n    v: List[T]\n    fn iter(self) -> Iterator[T] {\n        return self.v.iter()\n    }\n}\nfn first_or[T, S: Iterable[T]](xs: S, d: T) -> (T, int) {\n    for x in xs {\n        return (x, 1)\n    }\n    return (d, 0)\n}\nfn thunk[T, S: Iterable[T]](xs: S, d: T) -> fn() -> T {\n    return fn(): d\n}\nfn ends[T: Comparable, S: Iterable[T]](xs: S) -> (T, T) {\n    ys := [x for x in xs]\n    return (ys[0], ys[-1])\n}\nfn own[T, S: Iterable[T]](xs: S, d: T) -> List[T] {\n    return List.from_iter(xs) + [d]\n}\nfn cnt[S: Iterable[Error]](xs: S) -> int {\n    return [e.error() for e in xs].len()\n}\nfn gen() -> Iterator[E1] {\n    yield E1(\"a\")\n}\n";
+const LIT_PRE: &str = "import Iterable, Iterator from std.iter\nimport Contains, Index, IndexSet, Slice from std.ops\nimport Collection from std.collections\nimport Comparable, Hashable from std.cmp\nstruct E1(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\nstruct E2(Error) {\n    n: int\n    fn error(self) -> str {\n        return \"two\"\n    }\n}\nprotocol Tag(Hashable) {\n    fn tag(self) -> str\n}\nstruct K1(Tag, Hashable) {\n    n: int\n    fn tag(self) -> str {\n        return \"k\"\n    }\n    fn hash(self) -> int {\n        return self.n\n    }\n    fn eq(self, o: K1) -> bool {\n        return self.n == o.n\n    }\n}\nfn gi[T](xs: Iterable[T]) -> List[T] {\n    return [x for x in xs]\n}\nstruct Bx[T] {\n    v: List[T]\n    fn from(xs: Iterable[T]) -> Bx[T] {\n        return Bx([x for x in xs])\n    }\n}\nstruct Bag[T](Iterable[T]) {\n    v: List[T]\n    fn iter(self) -> Iterator[T] {\n        return self.v.iter()\n    }\n}\nfn first_or[T, S: Iterable[T]](xs: S, d: T) -> (T, int) {\n    for x in xs {\n        return (x, 1)\n    }\n    return (d, 0)\n}\nfn thunk[T, S: Iterable[T]](xs: S, d: T) -> fn() -> T {\n    return fn(): d\n}\nfn ends[T: Comparable, S: Iterable[T]](xs: S) -> (T, T) {\n    ys := [x for x in xs]\n    return (ys[0], ys[-1])\n}\nfn own[T, S: Iterable[T]](xs: S, d: T) -> List[T] {\n    return List.from_iter(xs) + [d]\n}\nfn two[S: Iterable[Error]](a: S, b: S) -> int {\n    return cnt(a) + cnt(b)\n}\nfn pair[T, S: Iterable[T]](a: S, b: S) -> List[T] {\n    return List.from_iter(a) + List.from_iter(b)\n}\nfn has[S: Contains[str] + IndexSet[str, Error]](m: S) -> bool {\n    return \"k\" in m\n}\nfn one[S: Iterable[Error]](xs: S) -> E1 {\n    return E1(\"r\")\n}\nfn cnt[S: Iterable[Error]](xs: S) -> int {\n    return [e.error() for e in xs].len()\n}\nfn gen() -> Iterator[E1] {\n    yield E1(\"a\")\n}\n";
 
 const LIT_ROWS: &[(&str, &str, Out)] = &[
     (
@@ -1884,6 +1884,26 @@ const LIT_ROWS: &[(&str, &str, Out)] = &[
         Out::Prints("(1, 2)"),
     ),
     (
+        "bound/two_literals",
+        "print(two([E1(\"a\")], [E2(1)]))",
+        Out::Prints("2"),
+    ),
+    (
+        "bound/two_literals_annotated",
+        "x: List[Error] = pair([E1(\"a\")], [E1(\"b\")])\nprint(x.len())",
+        Out::Prints("2"),
+    ),
+    (
+        "bound/second_bound_decides",
+        "print(has({\"k\": E1(\"a\")}))",
+        Out::Prints("true"),
+    ),
+    (
+        "bound/written_S_stays",
+        "print(cnt[List[E1]]([E1(\"a\")]))",
+        Out::Rejects("type List[E1] does not satisfy Iterable"),
+    ),
+    (
         "map/key_not_hashable",
         "x: IndexSet[Any, int] = {1: 2}",
         Out::Rejects("cannot assign Map[int, int] to variable of type IndexSet[Any, int]"),
@@ -1940,7 +1960,9 @@ const LIT_ROWS: &[(&str, &str, Out)] = &[
 /// `[]E1` at `[]error` and Rust a `Vec<Box<E1>>` at `Item = Box<dyn Error>`.
 #[test]
 fn literal_at_protocol_grid() {
-    let cells: Vec<Cell> = LIT_ROWS
+    // One read per level: two would make 2^40 of them, and the cell would not end.
+    let nest = |leaf: &str| format!("print({}{leaf}{}.m)\n", "one([".repeat(40), "])".repeat(40));
+    let mut cells: Vec<Cell> = LIT_ROWS
         .iter()
         .map(|(name, stmt, out)| {
             let expect = match out {
@@ -1950,6 +1972,16 @@ fn literal_at_protocol_grid() {
             main_only(name.to_string(), format!("{LIT_PRE}{stmt}\n"), expect)
         })
         .collect();
-    assert_eq!(cells.len(), 50);
+    cells.push(main_only(
+        "bound/deep_nest".to_string(),
+        format!("{LIT_PRE}{}", nest("E1(\"a\")")),
+        Expect::Prints("r".to_string()),
+    ));
+    cells.push(main_only(
+        "bound/deep_nest_wrong_leaf".to_string(),
+        format!("{LIT_PRE}{}", nest("1")),
+        Expect::Rejects("iterator element type int does not match"),
+    ));
+    assert_eq!(cells.len(), 56);
     run_grid("literal-at-protocol", &cells, &[]);
 }
