@@ -34,31 +34,6 @@ fn cannot_infer_arg_text(name: &str, index: usize, param: &str, own: &Ty) -> Str
 }
 
 impl Checker {
-    /// TICKET-124 (W13-13): infer the single argument, reaching an expected type that is
-    /// concrete up to in-scope type params (`ty_concrete_but` + `rigid_param`) into it, so `Some([A()])` under an
-    /// `Option[List[Named]]` hint infers the list literal's elements as `Named`, not `A`.
-    /// TICKET-227: here `h` is the argument's slot type (a `Shared[T]`/`RwShared[T]`/`Atomic[T]`
-    /// turbofish), so a plain value is rejected with the `?x` fix (no wrap). See
-    /// [`Self::one_arg_seeded`].
-    pub(super) fn one_arg_hinted(
-        &mut self,
-        name: &str,
-        args: &[Expr],
-        span: Span,
-        h: Option<&Ty>,
-    ) -> Ty {
-        self.check_arity(name, 1, args, span);
-        let Some(a) = args.first() else {
-            return Ty::Unknown;
-        };
-        match h {
-            Some(t) if ty_concrete_but(t, &|n| self.rigid_param(n, &[])) => {
-                self.infer_arg(a, Some(t))
-            }
-            _ => self.infer_value(a),
-        }
-    }
-
     pub(super) fn infer_all(&mut self, args: &[Expr]) {
         for a in args {
             self.infer_value(a);

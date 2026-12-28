@@ -63,42 +63,6 @@ impl Checker {
             .unwrap_or_default()
     }
 
-    /// Resolve the element type of a value-first concurrency box (`Shared`/`RwShared`/`Atomic`) from
-    /// an OPTIONAL turbofish, mirroring the container-ctor turbofish pattern (the `List` arm above).
-    /// With no turbofish the value's `inferred` type wins; with one type arg that arg pins the element
-    /// type and is checked against `inferred` (a mismatch like `Shared[str](0)` errors); arity > 1 is
-    /// rejected and falls back to `inferred`.
-    pub(super) fn concurrency_turbofish_elem(
-        &mut self,
-        name: &str,
-        targs: &[Ty],
-        inferred: Ty,
-        span: Span,
-    ) -> Ty {
-        match targs {
-            [] => inferred,
-            [t] => {
-                let t = t.clone();
-                if !t.is_unknown() && !inferred.is_unknown() && !self.assignable(&t, &inferred) {
-                    let note = self.protocol_note(&t, &inferred);
-                    let [t_s, inferred_s] = Ty::render_distinct([&t, &inferred]);
-                    self.error(
-                        span,
-                        format!(
-                            "{name}[{t_s}]() expected element type {t_s}, found {inferred_s}{note}{}",
-                            self.slot_note(&t, &inferred)
-                        ),
-                    );
-                }
-                t
-            }
-            _ => {
-                self.error(span, format!("{name}[T]() takes exactly one type argument"));
-                inferred
-            }
-        }
-    }
-
     pub(super) fn name_is_generic(&self, name: &str) -> bool {
         // The built-in `Channel[T]()` constructor takes its element type as an explicit type arg.
         // The container constructors `List[T]()` / `Set[T]()` / `Map[K, V]()` likewise accept a
@@ -189,7 +153,7 @@ impl Checker {
         }
     }
 
-    /// TICKET-239 — the one pre-argument substitution of a generic call, read by all six generic
+    /// TICKET-239 — the one pre-argument substitution of a generic call, read by every generic
     /// paths through [`Checker::infer_generic_arg_tys`]. Returns `(owned, seed)`. `owned` binds
     /// what is written before any argument is read: the explicit type arguments (`targs`, from
     /// [`Self::seed_targs`]) and what the expected type `hint` fixes in the declared result `ret`

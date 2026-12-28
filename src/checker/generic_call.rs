@@ -378,15 +378,17 @@ impl Checker {
     /// into exactly the question "would this conform if the param were inferable?".
     fn probe_uninferable_dependent_result_params(
         &mut self,
-        sig: &FnSig,
+        tps: &[TyParam],
+        params: &[Ty],
+        ret: &Ty,
         sub: &mut HashMap<String, Ty>,
     ) -> Vec<String> {
         let wanted: std::collections::HashSet<String> =
-            sig.type_params.iter().map(|tp| tp.name.clone()).collect();
+            tps.iter().map(|tp| tp.name.clone()).collect();
         let mut in_result = Vec::new();
-        ty_collect_params(&sig.ret, Some(&wanted), &mut in_result);
+        ty_collect_params(ret, Some(&wanted), &mut in_result);
         let mut in_params = Vec::new();
-        for param in &sig.params {
+        for param in params {
             ty_collect_params(param, Some(&wanted), &mut in_params);
         }
 
@@ -399,7 +401,7 @@ impl Checker {
         }
 
         let mut needed_by_bound = Vec::new();
-        for tp in &sig.type_params {
+        for tp in tps {
             if !sub.get(&tp.name).is_some_and(|ty| !ty.is_unknown()) {
                 continue;
             }
@@ -413,13 +415,197 @@ impl Checker {
         // Preserve declaration order and probe each independently if multiple result params feed
         // parameterized bounds.
         let mut probed = Vec::new();
-        for tp in &sig.type_params {
+        for tp in tps {
             if needed_by_bound.contains(&tp.name) {
                 sub.insert(tp.name.clone(), Ty::Unknown);
                 probed.push(tp.name.clone());
             }
         }
         probed
+    }
+
+    /// Solve the type parameters `tps` of one generic call from what is written (`sub`, the explicit
+    /// type arguments), then the arguments, then the expected type `hint` of the result `ret`, and
+    /// check each argument and bound against the solution. The one solver of every call form but the
+    /// instance method: a generic fn, a struct constructor, an enum variant, a static method and a
+    /// task box (`Shared(v)`). The caller checks the arity. A parameter that nothing solves and no
+    /// argument slot mentions stays out of the answer. The second answer names the parameters that a
+    /// bound needs and nothing solves (`T` of `from_iter[S: Iterable[T]]([])`): a generic fn reports
+    /// them, any other form leaves a hole that the statement judges.
+    #[allow(clippy::too_many_arguments)] // the callee's params + call args + written types + hint
+    pub(super) fn solve_generic_args(
+        &mut self,
+        name: &str,
+        tps: &[TyParam],
+        params: &[Ty],
+        ret: &Ty,
+        args: &[Expr],
+        mut sub: HashMap<String, Ty>,
+        hint: Option<&Ty>,
+        span: Span,
+    ) -> (HashMap<String, Ty>, Vec<String>) {
+        // `unify` only binds a parameter that isn't already in the map, so explicit args take
+        // precedence and a conflicting argument is caught by the per-argument check below.
+        let explicit = !sub.is_empty();
+        let (hint, hint_ret) = self.hint_shape(hint, ret);
+        let (owned, seed) = self.slot_seed(&sub, hint, hint_ret);
+        let (mut arg_tys, passes) = self.infer_generic_arg_tys(args, params, &owned, &seed, tps);
+        // Bare generic-fn args this pass could not pin YET — re-pinned once everything else has had
+        // its turn (see the second pass below).
+        let mut deferred_fn_args: Vec<usize> = Vec::new();
+        // Clamp to the shorter of the two, exactly as the `zip` this loop replaced did: `arg_tys.len()
+        // == args.len()` can be < `params.len()` when the call is short an argument (the arity
+        // error is already reported above and does not early-return), so nothing may index past it.
+        for i in 0..params.len().min(arg_tys.len()) {
+            let decl = &params[i];
+            // The GENERIC-callee ordering: a bare same-module generic fn is prepass-typed rigid
+            // (`fn(T) -> T`, its OWN free params) because the prepass has no expected hint. Re-pin its
+            // `[T]` from the slot with everything bound SO FAR; when that is not enough yet, the rigid
+            // type must NOT unify either — it carries no information about this call, and `unify` is
+            // first-binding-wins, so binding the callee's `[U]` to that leaked `T` is permanent and a
+            // LATER argument that really determines `U` could never correct it (`applyg(ident, 5)`).
+            // Same shape as `infer_generic_method`'s deferral, one level up. `try_pin_…` only fires on
+            // a bare-ident generic fn that pins FULLY concrete; otherwise nothing changes here.
+            if self.generic_fn_value_sig(&args[i]).is_some() {
+                let want = subst(decl, &sub);
+                let free = unbound_params(tps, &sub);
+                if let Some(refined) =
+                    self.try_pin_generic_fn_value_arg(&args[i], &want, &free, span)
+                {
+                    self.solve(&refined, &arg_tys[i]);
+                    arg_tys[i] = refined;
+                } else {
+                    deferred_fn_args.push(i);
+                    continue;
+                }
+            }
+            let actual = &arg_tys[i];
+            // Bug D (free-fn analog): for an unannotated CLOSURE arg, unify against a RETURN-MASKED
+            // copy so only its PARAMETER positions can bind a function type param in pass 1. Its
+            // prepass return may be a leaked `Ty::Param` (an unannotated body that is a nested free
+            // generic call, `fn(x): ident(x)`); letting it bind here would prematurely pin the fn's
+            // return-position `[U]` to that leaked param, and the loop-back in
+            // `recover_return_only_params` (which only fills params still FREE) could not correct it.
+            // Non-closure args unify unchanged. Mirrors `infer_generic_method`.
+            if passes[i].masks_ret() {
+                unify(
+                    decl,
+                    &self.slot_view(decl, &mask_closure_ret(actual)),
+                    &mut sub,
+                );
+            } else {
+                self.unify_arg(decl, &actual.clone(), &mut sub);
+            }
+        }
+        // Bug 1 recovery (free-fn path only): after the masked pass-1 above has let every VALUE and
+        // closure-PARAMETER arg pin its params, bind the HOF's return-only `[U]` from a bare closure
+        // whose prepass return is ALREADY CONCRETE (`fn(): 5` → `int`, no leaked `Ty::Param`). This runs
+        // BEFORE `report_uninferable_closure_params` so a `[U]` recoverable from such a closure RETURN is
+        // not mis-reported as an un-inferable deadlock when a SIBLING closure uses the same `[U]` in
+        // PARAMETER position (`pair(fn(): 5, fn(x): x + 1)` — adversarial-review bug 1). `unify` only
+        // binds a param still FREE, so a sibling VALUE arg that already pinned `[U]` STILL WINS (no
+        // closure-vs-value binding race, e.g. `apply(fn(x): str(x), 5, 99)` keeps `B` pinned to the
+        // `sink: B` = 99 → `int` and the mismatching closure is rejected). A LEAKED-param prepass return
+        // (`fn(x): ident(x)`) stays masked, deferred to the loop-back in `recover_return_only_params`.
+        for (i, (decl, actual)) in params.iter().zip(&arg_tys).enumerate() {
+            // Gate on FULLY CONCRETE (no `Ty::Param` AND no `Ty::Unknown`, nested too), not merely
+            // "contains no param": a param-dependent body prepass-types to an Unknown-CORED container
+            // (`fn(x): [x]` → `List[Unknown]`), which has no `Ty::Param` — so a bare no-param gate would
+            // `unify(U, List[Unknown])`, binding `U = List[Unknown]` (unify only skips a TOP-LEVEL
+            // Unknown, not a nested one) and laundering `List[str]` onto it. A fully-concrete prepass
+            // return (`fn(): 5` → `int`) still pre-binds here (needed so the `pair(fn(): 5, fn(x): x+1)`
+            // ordering resolves); an Unknown/param-cored one defers to the loop-back's refined
+            // checking-mode re-inference, which recovers the concrete type.
+            if passes.get(i).is_some_and(|p| p.masks_ret())
+                && matches!(actual, Ty::Func { ret, .. } if ty_fully_concrete(ret))
+            {
+                unify(decl, &self.slot_view(decl, actual), &mut sub);
+            }
+        }
+        self.recover_protocol_args(tps, &mut sub, span);
+        // Expected-type checking-mode: a `let`/return/param annotation seeds any type param the args
+        // left FREE by unifying the declared RETURN type (already `Ty::Param`-bearing) against the
+        // hint — so `xs: List[int] = empty()` pins a return-only `T`, and the deadlock probe below
+        // sees it bound. After arg-unification ⇒ turbofish/args win.
+        seed_from_hint(hint, hint_ret, &mut sub);
+        // W12-9 (TICKET-106): let the expected type widen a type arg the ARGUMENTS already bound.
+        self.widen_targs_from_hint(
+            hint, hint_ret, tps, params, &arg_tys, explicit, &mut sub, span,
+        );
+        // Second pass for the deferred bare generic-fn args, placed HERE — after every sibling value
+        // argument, the closure-return recovery, the `Iterator`/index recovery AND the annotation
+        // hint have bound what they bind, and before `enforce_bounds` so a bound on a param this pass
+        // fills is still checked. That is the same "last moment that can still pin" the method path
+        // uses; it just has more sources to wait for (the method path has no hint to seed). A pin
+        // replaces the rigid prepass type and unifies the CONCRETE result; one that still cannot pin
+        // unifies its rigid type after all, so the existing assignability diagnostic still fires — by
+        // now every real binding has already won, so the leak can no longer displace one.
+        for i in std::mem::take(&mut deferred_fn_args) {
+            let want = subst(&params[i], &sub);
+            let free = unbound_params(tps, &sub);
+            if let Some(refined) = self.try_pin_generic_fn_value_arg(&args[i], &want, &free, span) {
+                self.solve(&refined, &arg_tys[i]);
+                arg_tys[i] = refined;
+            } else {
+                self.sentinel_slot_arg(&params[i], &arg_tys[i]);
+            }
+            unify(
+                &params[i],
+                &self.slot_view(&params[i], &arg_tys[i]),
+                &mut sub,
+            );
+        }
+        // Same un-inferable closure-param deadlock guard as the struct-ctor path: report the cause
+        // (and bind the params to Unknown) before the per-arg closure body is checked.
+        self.report_uninferable_closure_params(name, tps, params, args, &mut sub, span);
+        // An un-inferred type param and a genuinely non-conforming method BOTH surface as a bound
+        // failure, and only one of them is the user's problem — so decide which by measurement, not
+        // by the shape of the signature. Bind the candidates to a hole, then ask `enforce_bounds`:
+        // if the bound conforms with the hole, the missing inference IS the cause; if it still
+        // fails, the method could not conform for ANY instantiation and its own message is the true
+        // one. Measured, the structural test alone is too wide — a wrong ARITY or a wrong PARAM
+        // type leaves the param un-inferred too, and there "add a result annotation" is advice that
+        // does not work (`docs/contributing/gaps.md` W8-43's neighbour table).
+        let probed = self.probe_uninferable_dependent_result_params(tps, params, ret, &mut sub);
+        let before = self.errors.len();
+        self.enforce_bounds(tps, tps, &sub, span);
+        let unsolved = if self.errors.len() == before {
+            probed
+        } else {
+            Vec::new()
+        };
+        // Each argument must match its parameter's substituted type (catches a type param used in
+        // two positions with conflicting types, e.g. `max(1, "x")`), AND recover a return-only type
+        // param from an inferable closure/fn body (Bug D's loop-back, now shared with the method
+        // path): the free-fn path formerly discarded the refined closure type, leaking `Ty::Param`
+        // into the return so a downstream `+1`/`.upper()` was spuriously rejected.
+        self.recover_return_only_params(
+            name, params, &arg_tys, &passes, args, params, tps, &mut sub, span,
+        );
+        (sub, unsolved)
+    }
+
+    /// The type a constructor call makes: `made` over the type parameters `tps` of its nominal or
+    /// box type, solved by [`Self::solve_generic_args`]. One that nothing solves is a hole
+    /// (`P[?]`), which the statement that stores it reports.
+    #[allow(clippy::too_many_arguments)] // the ctor's params + call args + written types + hint
+    pub(super) fn infer_generic_ctor(
+        &mut self,
+        name: &str,
+        tps: &[TyParam],
+        params: &[Ty],
+        made: &Ty,
+        args: &[Expr],
+        targs: &[Ty],
+        hint: Option<&Ty>,
+        span: Span,
+    ) -> Ty {
+        let sub = self.seed_targs(name, tps, targs, span);
+        let (mut sub, _) = self.solve_generic_args(name, tps, params, made, args, sub, hint, span);
+        for tp in tps {
+            sub.entry(tp.name.clone()).or_insert(Ty::Unknown);
+        }
+        subst(made, &sub)
     }
 
     /// Type-check a call to a generic function: infer each type parameter from the arguments,
@@ -447,175 +633,25 @@ impl Checker {
         if !(sig.min_params..=sig.params.len()).contains(&args.len()) {
             self.check_arity(name, sig.params.len(), args, span);
         }
-        // Explicit call-site type arguments (`max[int](…)`) seed the substitution; remaining (or
-        // all, when none given) parameters are inferred from positional arguments. `unify` only
-        // binds a parameter that isn't already in the map, so explicit args take precedence and a
-        // conflicting argument is caught by the per-argument check below.
-        let mut subst_map: HashMap<String, Ty> =
-            self.seed_targs(name, &sig.type_params, targs, span);
-        let (hint, hint_ret) = self.hint_shape(hint, &sig.ret);
-        let (owned, seed) = self.slot_seed(&subst_map, hint, hint_ret);
-        let (mut arg_tys, passes) =
-            self.infer_generic_arg_tys(args, &sig.params, &owned, &seed, &sig.type_params);
-        // Bare generic-fn args this pass could not pin YET — re-pinned once everything else has had
-        // its turn (see the second pass below).
-        let mut deferred_fn_args: Vec<usize> = Vec::new();
-        // Clamp to the shorter of the two, exactly as the `zip` this loop replaced did: `arg_tys.len()
-        // == args.len()` can be < `sig.params.len()` when the call is short an argument (the arity
-        // error is already reported above and does not early-return), so nothing may index past it.
-        for i in 0..sig.params.len().min(arg_tys.len()) {
-            let decl = &sig.params[i];
-            // The GENERIC-callee ordering: a bare same-module generic fn is prepass-typed rigid
-            // (`fn(T) -> T`, its OWN free params) because the prepass has no expected hint. Re-pin its
-            // `[T]` from the slot with everything bound SO FAR; when that is not enough yet, the rigid
-            // type must NOT unify either — it carries no information about this call, and `unify` is
-            // first-binding-wins, so binding the callee's `[U]` to that leaked `T` is permanent and a
-            // LATER argument that really determines `U` could never correct it (`applyg(ident, 5)`).
-            // Same shape as `infer_generic_method`'s deferral, one level up. `try_pin_…` only fires on
-            // a bare-ident generic fn that pins FULLY concrete; otherwise nothing changes here.
-            if self.generic_fn_value_sig(&args[i]).is_some() {
-                let want = subst(decl, &subst_map);
-                let free = unbound_params(&sig.type_params, &subst_map);
-                if let Some(refined) =
-                    self.try_pin_generic_fn_value_arg(&args[i], &want, &free, span)
-                {
-                    self.solve(&refined, &arg_tys[i]);
-                    arg_tys[i] = refined;
-                } else {
-                    deferred_fn_args.push(i);
-                    continue;
-                }
-            }
-            let actual = &arg_tys[i];
-            // Bug D (free-fn analog): for an unannotated CLOSURE arg, unify against a RETURN-MASKED
-            // copy so only its PARAMETER positions can bind a function type param in pass 1. Its
-            // prepass return may be a leaked `Ty::Param` (an unannotated body that is a nested free
-            // generic call, `fn(x): ident(x)`); letting it bind here would prematurely pin the fn's
-            // return-position `[U]` to that leaked param, and the loop-back in
-            // `recover_return_only_params` (which only fills params still FREE) could not correct it.
-            // Non-closure args unify unchanged. Mirrors `infer_generic_method`.
-            if passes[i].masks_ret() {
-                unify(
-                    decl,
-                    &self.slot_view(decl, &mask_closure_ret(actual)),
-                    &mut subst_map,
-                );
-            } else {
-                self.unify_arg(decl, &actual.clone(), &mut subst_map);
-            }
-        }
-        // Bug 1 recovery (free-fn path only): after the masked pass-1 above has let every VALUE and
-        // closure-PARAMETER arg pin its params, bind the HOF's return-only `[U]` from a bare closure
-        // whose prepass return is ALREADY CONCRETE (`fn(): 5` → `int`, no leaked `Ty::Param`). This runs
-        // BEFORE `report_uninferable_closure_params` so a `[U]` recoverable from such a closure RETURN is
-        // not mis-reported as an un-inferable deadlock when a SIBLING closure uses the same `[U]` in
-        // PARAMETER position (`pair(fn(): 5, fn(x): x + 1)` — adversarial-review bug 1). `unify` only
-        // binds a param still FREE, so a sibling VALUE arg that already pinned `[U]` STILL WINS (no
-        // closure-vs-value binding race, e.g. `apply(fn(x): str(x), 5, 99)` keeps `B` pinned to the
-        // `sink: B` = 99 → `int` and the mismatching closure is rejected). A LEAKED-param prepass return
-        // (`fn(x): ident(x)`) stays masked, deferred to the loop-back in `recover_return_only_params`.
-        for (i, (decl, actual)) in sig.params.iter().zip(&arg_tys).enumerate() {
-            // Gate on FULLY CONCRETE (no `Ty::Param` AND no `Ty::Unknown`, nested too), not merely
-            // "contains no param": a param-dependent body prepass-types to an Unknown-CORED container
-            // (`fn(x): [x]` → `List[Unknown]`), which has no `Ty::Param` — so a bare no-param gate would
-            // `unify(U, List[Unknown])`, binding `U = List[Unknown]` (unify only skips a TOP-LEVEL
-            // Unknown, not a nested one) and laundering `List[str]` onto it. A fully-concrete prepass
-            // return (`fn(): 5` → `int`) still pre-binds here (needed so the `pair(fn(): 5, fn(x): x+1)`
-            // ordering resolves); an Unknown/param-cored one defers to the loop-back's refined
-            // checking-mode re-inference, which recovers the concrete type.
-            if passes.get(i).is_some_and(|p| p.masks_ret())
-                && matches!(actual, Ty::Func { ret, .. } if ty_fully_concrete(ret))
-            {
-                unify(decl, &self.slot_view(decl, actual), &mut subst_map);
-            }
-        }
-        self.recover_protocol_args(&sig.type_params, &mut subst_map, span);
-        // Expected-type checking-mode: a `let`/return/param annotation seeds any type param the args
-        // left FREE by unifying the declared RETURN type (already `Ty::Param`-bearing) against the
-        // hint — so `xs: List[int] = empty()` pins a return-only `T`, and the deadlock probe below
-        // sees it bound. After arg-unification ⇒ turbofish/args win.
-        seed_from_hint(hint, hint_ret, &mut subst_map);
-        // W12-9 (TICKET-106): let the expected type widen a type arg the ARGUMENTS already bound.
-        self.widen_targs_from_hint(
-            hint,
-            hint_ret,
+        let sub = self.seed_targs(name, &sig.type_params, targs, span);
+        let (mut subst_map, unsolved) = self.solve_generic_args(
+            name,
             &sig.type_params,
             &sig.params,
-            &arg_tys,
-            !targs.is_empty(),
-            &mut subst_map,
+            &sig.ret,
+            args,
+            sub,
+            hint,
             span,
         );
-        // Second pass for the deferred bare generic-fn args, placed HERE — after every sibling value
-        // argument, the closure-return recovery, the `Iterator`/index recovery AND the annotation
-        // hint have bound what they bind, and before `enforce_bounds` so a bound on a param this pass
-        // fills is still checked. That is the same "last moment that can still pin" the method path
-        // uses; it just has more sources to wait for (the method path has no hint to seed). A pin
-        // replaces the rigid prepass type and unifies the CONCRETE result; one that still cannot pin
-        // unifies its rigid type after all, so the existing assignability diagnostic still fires — by
-        // now every real binding has already won, so the leak can no longer displace one.
-        for i in std::mem::take(&mut deferred_fn_args) {
-            let want = subst(&sig.params[i], &subst_map);
-            let free = unbound_params(&sig.type_params, &subst_map);
-            if let Some(refined) = self.try_pin_generic_fn_value_arg(&args[i], &want, &free, span) {
-                self.solve(&refined, &arg_tys[i]);
-                arg_tys[i] = refined;
-            } else {
-                self.sentinel_slot_arg(&sig.params[i], &arg_tys[i]);
-            }
-            unify(
-                &sig.params[i],
-                &self.slot_view(&sig.params[i], &arg_tys[i]),
-                &mut subst_map,
+        for pname in unsolved {
+            self.error(
+                span,
+                format!(
+                    "cannot infer type parameter {pname} for '{name}'; add a result annotation or explicit type arguments"
+                ),
             );
         }
-        // Same un-inferable closure-param deadlock guard as the struct-ctor path: report the cause
-        // (and bind the params to Unknown) before the per-arg closure body is checked.
-        self.report_uninferable_closure_params(
-            name,
-            &sig.type_params,
-            &sig.params,
-            args,
-            &mut subst_map,
-            span,
-        );
-        // An un-inferred type param and a genuinely non-conforming method BOTH surface as a bound
-        // failure, and only one of them is the user's problem — so decide which by measurement, not
-        // by the shape of the signature. Bind the candidates to a hole, then ask `enforce_bounds`:
-        // if the bound conforms with the hole, the missing inference IS the cause; if it still
-        // fails, the method could not conform for ANY instantiation and its own message is the true
-        // one. Measured, the structural test alone is too wide — a wrong ARITY or a wrong PARAM
-        // type leaves the param un-inferred too, and there "add a result annotation" is advice that
-        // does not work (`docs/contributing/gaps.md` W8-43's neighbour table).
-        let probed = self.probe_uninferable_dependent_result_params(sig, &mut subst_map);
-        let before = self.errors.len();
-        self.enforce_bounds(&sig.type_params, &sig.type_params, &subst_map, span);
-        if self.errors.len() == before {
-            for pname in probed {
-                self.error(
-                    span,
-                    format!(
-                        "cannot infer type parameter {pname} for '{name}'; add a result annotation or explicit type arguments"
-                    ),
-                );
-            }
-        }
-        // Each argument must match its parameter's substituted type (catches a type param used in
-        // two positions with conflicting types, e.g. `max(1, "x")`), AND recover a return-only type
-        // param from an inferable closure/fn body (Bug D's loop-back, now shared with the method
-        // path): the free-fn path formerly discarded the refined closure type, leaking `Ty::Param`
-        // into the return so a downstream `+1`/`.upper()` was spuriously rejected.
-        self.recover_return_only_params(
-            name,
-            &sig.params,
-            &arg_tys,
-            &passes,
-            args,
-            &sig.params,
-            &sig.type_params,
-            &mut subst_map,
-            span,
-        );
         // `std.ffi.pin` / `unpin` are typed `native fn pin[F](cb: F) -> F` / `unpin[F](cb: F)`.
         // The generic pass would happily instantiate `F` to any value type; a pin only makes sense for
         // a callable (and the checker preserves that same fn type for the pin), so reject a non-fn F
@@ -918,7 +954,12 @@ impl Checker {
             native: None,
             c_variadic: false,
         };
-        let probed = self.probe_uninferable_dependent_result_params(&msig, &mut mmap);
+        let probed = self.probe_uninferable_dependent_result_params(
+            &msig.type_params,
+            &msig.params,
+            &msig.ret,
+            &mut mmap,
+        );
         let before = self.errors.len();
         self.enforce_bounds(mtps, mtps, &mmap, span);
         if self.errors.len() == before {

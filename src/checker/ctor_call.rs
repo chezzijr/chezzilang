@@ -138,42 +138,19 @@ impl Checker {
             sub.entry(name).or_insert(ty);
         }
         let all_tps: Vec<TyParam> = tps.iter().chain(sig.type_params.iter()).cloned().collect();
-        let (owned, seed) = self.slot_seed(&sub, hint, &sig.ret);
-        let (arg_tys, passes) =
-            self.infer_generic_arg_tys(args, &sig.params, &owned, &seed, &all_tps);
-        if arg_tys.len() != sig.params.len() {
+        if args.len() != sig.params.len() {
             self.check_arity(method, sig.params.len(), args, span);
         }
-        for (decl, actual) in sig.params.iter().zip(&arg_tys) {
-            self.unify_arg(decl, actual, &mut sub);
-        }
-        self.recover_protocol_args(&all_tps, &mut sub, span);
-        // Expected-type checking-mode: a `let`/return annotation seeds any ENCLOSING type param the
-        // arguments left FREE by unifying the declared RETURN type (already `Ty::Param`-bearing)
-        // against the hint — so `b: Box[int] = Box.empty()` pins the return-only `T`. Runs AFTER
-        // arg-unification + iter/index recovery and BEFORE the per-arg check + bounds enforcement, so
-        // precedence stays turbofish > args > annotation (`seed_from_hint`'s `unify` binds only a param
-        // still FREE) and bounds enforce against the hint-pinned concrete type (mirrors the free-fn
-        // path, `infer_generic_call`).
-        seed_from_hint(hint, &sig.ret, &mut sub);
-        self.widen_targs_from_hint(
-            hint,
-            &sig.ret,
+        let (mut sub, _) = self.solve_generic_args(
+            method,
             &all_tps,
             &sig.params,
-            &arg_tys,
-            !targs.is_empty() || !mtargs.is_empty(),
-            &mut sub,
+            &sig.ret,
+            args,
+            sub,
+            hint,
             span,
         );
-        for (i, (decl, (actual, arg))) in
-            sig.params.iter().zip(arg_tys.iter().zip(args)).enumerate()
-        {
-            let expected = subst(decl, &sub);
-            self.check_generic_arg(method, &expected, actual, arg, passes[i], i);
-        }
-        self.enforce_bounds(&tps, &all_tps, &sub, span);
-        self.enforce_bounds(&sig.type_params, &all_tps, &sub, span);
         // Conditional method: a STATIC method may carry a receiver-param `where` bound (naming the
         // enclosing type's own param) too — `fn_sig` is shared and records it regardless of `self`.
         // Enforce it against the enclosing param's inferred concrete type here (the sub map already
@@ -248,55 +225,11 @@ impl Checker {
             self.check_args(name, &v.payload, args, span);
             return Ty::enum_ty(v.enum_name.clone(), Vec::new());
         }
-        // Generic enum: type arguments come from explicit call-site args (`Tree.Node[int](…)`) when
-        // given, else are inferred by unifying the variant's declared payload types (which contain
-        // the enum's `Ty::Param`s) against the argument types, then check each argument against the
-        // substituted payload.
-        let mut sub = self.seed_targs(name, &tps, targs, span);
-        let (owned, seed) = self.slot_seed(
-            &sub,
-            hint,
-            &Ty::enum_ty(v.enum_name.clone(), param_shape(&tps)),
-        );
-        // A variant payload has no default: no argument is an optional parameter's.
-        let (arg_tys, passes) = self.infer_generic_arg_tys(args, &v.payload, &owned, &seed, &tps);
-        if arg_tys.len() != v.payload.len() {
+        if args.len() != v.payload.len() {
             self.check_arity(name, v.payload.len(), args, span);
         }
-        for (decl, actual) in v.payload.iter().zip(&arg_tys) {
-            self.unify_arg(decl, actual, &mut sub);
-        }
-        self.recover_protocol_args(&tps, &mut sub, span);
-        // Expected-type checking-mode: an annotation (`let`/return/param `Enum[int]`) seeds any type
-        // param the args left FREE — unify the declared enum SHAPE (Param-bearing) against the hint
-        // AFTER arg-unification, so turbofish/args win and the seed only breaks a genuine deadlock.
-        seed_from_hint(
-            hint,
-            &Ty::enum_ty(v.enum_name.clone(), param_shape(&tps)),
-            &mut sub,
-        );
-        self.widen_targs_from_hint(
-            hint,
-            &Ty::enum_ty(v.enum_name.clone(), param_shape(&tps)),
-            &tps,
-            &v.payload,
-            &arg_tys,
-            !targs.is_empty(),
-            &mut sub,
-            span,
-        );
-        for (i, (decl, (actual, arg))) in v.payload.iter().zip(arg_tys.iter().zip(args)).enumerate()
-        {
-            let expected = subst(decl, &sub);
-            // A variant payload has no default: no argument is an optional parameter's.
-            self.check_generic_arg(name, &expected, actual, arg, passes[i], i);
-        }
-        self.enforce_bounds(&tps, &tps, &sub, span);
-        let targs_out = tps
-            .iter()
-            .map(|tp| sub.get(&tp.name).cloned().unwrap_or(Ty::Unknown))
-            .collect();
-        Ty::enum_ty(v.enum_name.clone(), targs_out)
+        let made = Ty::enum_ty(v.enum_name.clone(), param_shape(&tps));
+        self.infer_generic_ctor(name, &tps, &v.payload, &made, args, targs, hint, span)
     }
 
     /// `module.Alias(args)` through an exported alias whose `target` is a struct
@@ -325,24 +258,13 @@ impl Checker {
             self.infer_all(args);
             return Ty::Unknown;
         };
-        let targs = targs.as_slice();
-        let Some(info) = self.struct_shape(key).cloned() else {
-            self.infer_all(args);
-            return Ty::Unknown;
-        };
-        self.infer_qualified_struct_call(&info, spelled, key, args, targs, span, expected)
+        self.infer_struct_call(spelled, key, args, &targs, span, expected)
     }
 
-    /// Type-check a module-qualified struct constructor `module.Struct(args)` from the struct's
-    /// resolved `StructInfo` (held in the defining module's `ModuleSig`), mirroring the bare struct
-    /// path in `infer_named_call`. Returns a `Ty::Struct` keyed by the DECLARING module's runtime key
-    /// (`key`, bare in the common case, `<dotted>::Name` on a genuine cross-module clash) so the value
-    /// resolves its fields/methods against the right module's layout — and so it unifies with the
-    /// declaring module's own signatures (which carry the same key).
-    #[allow(clippy::too_many_arguments)] // struct shape + call args + span + expected-type hint
-    pub(super) fn infer_qualified_struct_call(
+    /// The constructor call of the struct keyed `key`, spelled `name` (bare, `module.Struct` or an
+    /// alias): `targs` are the type arguments its head fixes.
+    pub(super) fn infer_struct_call(
         &mut self,
-        info: &StructInfo,
         name: &str,
         key: &str,
         args: &[Expr],
@@ -350,74 +272,34 @@ impl Checker {
         span: Span,
         hint: Option<&Ty>,
     ) -> Ty {
-        let tps = info.type_params.clone();
-        let field_tys: Vec<Ty> = info.fields.iter().map(|(_, t)| t.clone()).collect();
+        let Some((tps, fields, defaulted, slots)) = self.struct_shape(key).map(|i| {
+            (
+                i.type_params.clone(),
+                i.fields.clone(),
+                i.defaulted_fields.clone(),
+                i.field_slots.clone(),
+            )
+        }) else {
+            self.infer_all(args);
+            return Ty::Unknown;
+        };
         let _ = self.refuse_private_named_fields(key);
-        let Some(bound) =
-            self.bind_call(info.field_slots.as_deref(), name, args, targs.len(), span)
-        else {
+        let Some(bound) = self.bind_call(slots.as_deref(), name, args, targs.len(), span) else {
             return Ty::Unknown;
         };
         let args: &[Expr] = &bound;
+        let field_tys: Vec<Ty> = fields.iter().map(|(_, t)| t.clone()).collect();
         if tps.is_empty() {
             if !targs.is_empty() {
                 self.error(span, format!("'{name}' takes no type arguments"));
             }
             // Struct ctor float fields are coerced per-field by the backend's `NewStruct` site.
             self.check_args_opt(name, &field_tys, args, span);
-            return Ty::strukt(key.to_string());
+            return Ty::strukt(key);
         }
-        let mut sub = self.seed_targs(name, &tps, targs, span);
-        let (owned, seed) =
-            self.slot_seed(&sub, hint, &Ty::Struct(key.to_string(), param_shape(&tps)));
-        let (arg_tys, passes) = self.infer_generic_arg_tys(args, &field_tys, &owned, &seed, &tps);
-        self.check_ctor_arity(
-            name,
-            &tps,
-            &info.fields,
-            &info.defaulted_fields,
-            targs,
-            args,
-            span,
-        );
-        for (decl, actual) in field_tys.iter().zip(&arg_tys) {
-            self.unify_arg(decl, actual, &mut sub);
-        }
-        self.recover_protocol_args(&tps, &mut sub, span);
-        // Expected-type checking-mode: a `let`/return/param annotation (`Heap[int]`) seeds any type
-        // param the args left FREE, BEFORE the deadlock probe — so the annotation breaks the
-        // `Heap([], fn(a, b): a < b)` deadlock (it pins `T`, which then pins the closure params).
-        seed_from_hint(
-            hint,
-            &Ty::Struct(key.to_string(), param_shape(&tps)),
-            &mut sub,
-        );
-        self.widen_targs_from_hint(
-            hint,
-            &Ty::Struct(key.to_string(), param_shape(&tps)),
-            &tps,
-            &field_tys,
-            &arg_tys,
-            !targs.is_empty(),
-            &mut sub,
-            span,
-        );
-        // Same un-inferable closure-param deadlock guard as the bare struct-ctor / free-fn paths
-        // (`Heap([], fn(a, b): a < b)` via a module-qualified ctor): report the cause and bind the
-        // params to Unknown BEFORE the per-arg closure body is checked, so it doesn't leak a
-        // misleading "cannot compare T and T" from inside the lambda.
-        self.report_uninferable_closure_params(name, &tps, &field_tys, args, &mut sub, span);
-        for (i, (decl, (actual, arg))) in field_tys.iter().zip(arg_tys.iter().zip(args)).enumerate()
-        {
-            let expected = subst(decl, &sub);
-            self.check_generic_arg(name, &expected, actual, arg, passes[i], i);
-        }
-        self.enforce_bounds(&tps, &tps, &sub, span);
-        let targs_out = tps
-            .iter()
-            .map(|tp| sub.get(&tp.name).cloned().unwrap_or(Ty::Unknown))
-            .collect();
-        Ty::Struct(key.to_string(), targs_out)
+        self.check_ctor_arity(name, &tps, &fields, &defaulted, targs, args, span);
+        let made = Ty::Struct(key.to_string(), param_shape(&tps));
+        self.infer_generic_ctor(name, &tps, &field_tys, &made, args, targs, hint, span)
     }
 
     #[allow(clippy::too_many_arguments)] // call name/args/targs/spans + enum-qual + expected-type hint

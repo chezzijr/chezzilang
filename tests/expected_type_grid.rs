@@ -13,6 +13,10 @@
 //! 3. `void_chain_grid` — `x?.m()` where `m` returns nothing, receiver x position.
 //! 4. `sibling_form_grid` — a generic call under an annotation: return shape x annotation x the
 //!    form of the argument that solves `T`. Every accepted cell RUNS and is read by pattern.
+//! 5. `box_ctor_grid` — a one-field generic struct and the 3 task boxes x where the constructor
+//!    sits. One verdict per position: a box takes its element type from the slot as the struct does.
+//! 6. `call_form_grid` — argument shapes x the 5 spellings of a generic call (fn, constructor,
+//!    `m.` constructor, enum variant, static method). One verdict per argument shape.
 
 #[path = "support/grid_cell.rs"]
 mod grid_cell;
@@ -1132,4 +1136,304 @@ fn sibling_form_grid() {
     }
     assert_eq!(cells.len(), 17 * 11);
     run_grid("expected-type-sibling", &cells, &[]);
+}
+
+// ===== grid V: one-field generic struct and the task boxes x constructor position =====
+
+/// The user struct is the twin: a box must give each row the verdict the struct gives.
+const BOXES: &[(&str, &str)] = &[
+    (
+        "struct",
+        "struct H[T] {\n    v: T\n    fn get(self) -> T {\n        return self.v\n    }\n}\n",
+    ),
+    ("Shared", ""),
+    ("RwShared", ""),
+    ("Atomic", ""),
+];
+
+/// The declarations a row may use, each added only to the rows that name it.
+const BOX_DECLS: &[(&str, &str)] = &[
+    (
+        "E1(",
+        "struct E1(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\n",
+    ),
+    ("W(", "struct W {\n    h: H[Error]\n}\n"),
+    ("D(", "struct D {\n    h: H[Error] = H(E1(\"a\"))\n}\n"),
+    (
+        "take(",
+        "fn take(h: H[Error]) -> str {\n    return h.get().error()\n}\n",
+    ),
+    ("mk(", "fn mk() -> H[Error] {\n    return H(E1(\"a\"))\n}\n"),
+    ("wrap(", "fn wrap[T](v: T) -> H[T] {\n    return H(v)\n}\n"),
+];
+
+/// (position, statements, verdict). `H` is the constructor's name, in the message too.
+const BOX_ROWS: &[(&str, &str, Out)] = &[
+    (
+        "let",
+        "x: H[Error] = H(E1(\"a\"))\nprint(take(x))",
+        Out::Prints("a"),
+    ),
+    (
+        "let_list",
+        "x: H[List[Error]] = H([E1(\"a\")])\nprint(x.get()[0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "let_optional_element",
+        "x: H[Error?] = H(?E1(\"a\"))\ne := x.get()\nmatch e {\n    ?v {\n        print(v.error())\n    }\n    None {\n        print(\"none\")\n    }\n}",
+        Out::Prints("a"),
+    ),
+    (
+        "optional_box",
+        "x: H[Error]? = ?H(E1(\"a\"))\nmatch x {\n    ?h {\n        print(take(h))\n    }\n    None {\n        print(\"none\")\n    }\n}",
+        Out::Prints("a"),
+    ),
+    (
+        "list_literal",
+        "xs: List[H[Error]] = [H(E1(\"a\"))]\nprint(take(xs[0]))",
+        Out::Prints("a"),
+    ),
+    ("fn_arg", "print(take(H(E1(\"a\"))))", Out::Prints("a")),
+    ("return", "print(take(mk()))", Out::Prints("a")),
+    (
+        "struct_field",
+        "w := W(H(E1(\"a\")))\nprint(take(w.h))",
+        Out::Prints("a"),
+    ),
+    ("field_default", "print(take(D().h))", Out::Prints("a")),
+    (
+        "reassign",
+        "x := H[Error](E1(\"b\"))\nx = H(E1(\"a\"))\nprint(take(x))",
+        Out::Prints("a"),
+    ),
+    (
+        "closure",
+        "x: H[fn(int) -> int] = H(fn(a): a + 1)\nf := x.get()\nprint(f(4))",
+        Out::Prints("5"),
+    ),
+    (
+        "nested_box",
+        "x: H[H[Error]] = H(H(E1(\"a\")))\nprint(take(x.get()))",
+        Out::Prints("a"),
+    ),
+    (
+        "empty_list",
+        "x: H[List[int]] = H([])\nprint(x.get().len())",
+        Out::Prints("0"),
+    ),
+    (
+        "none",
+        "x: H[int?] = H(None)\nprint(x.get() ?? 3)",
+        Out::Prints("3"),
+    ),
+    (
+        "type_args",
+        "x := H[Error](E1(\"a\"))\nprint(take(x))",
+        Out::Prints("a"),
+    ),
+    ("in_generic_fn", "print(wrap(7).get())", Out::Prints("7")),
+    ("no_slot", "x := H(5)\nprint(x.get() + 1)", Out::Prints("6")),
+    (
+        "protocol_slot",
+        "x: Any = H(5)\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "wrong_type",
+        "x: H[str] = H(5)",
+        Out::Rejects("cannot assign H[int] to variable of type H[str]"),
+    ),
+    (
+        "int_into_float",
+        "x: H[float] = H(5)",
+        Out::Rejects("write 1.0 (or x.to_float())"),
+    ),
+    (
+        "plain_into_optional",
+        "x: H[int?] = H(5)",
+        Out::Rejects("cannot assign H[int] to variable of type H[int?]"),
+    ),
+    (
+        "written_args_are_invariant",
+        "x: H[Error] = H[E1](E1(\"a\"))",
+        Out::Rejects("cannot assign H[E1] to variable of type H[Error]"),
+    ),
+    (
+        "value_is_no_retype",
+        "zs := [E1(\"a\")]\nx: H[List[Error]] = H(zs)",
+        Out::Rejects("cannot assign H[List[E1]] to variable of type H[List[Error]]"),
+    ),
+    (
+        "type_args_wrong_value",
+        "x := H[str](0)",
+        Out::Rejects("argument to 'H' has type int, expected str"),
+    ),
+    (
+        "type_args_count",
+        "x := H[int, str](0)",
+        Out::Rejects("'H' expects 1 type argument(s), found 2"),
+    ),
+    ("no_argument", "x := H[int]()", Out::Rejects("argument")),
+    (
+        "two_arguments",
+        "x := H(1, 2)",
+        Out::Rejects("'H' expects 1 argument(s), got 2"),
+    ),
+    (
+        "unknown_name",
+        "x: H[Error] = H(nope)",
+        Out::Rejects("unknown name 'nope'"),
+    ),
+];
+
+/// Red before the boxes were solved as a generic call: the 12 rows from `let` to `nested_box` and
+/// the 2 `type_args_*` rejections, for each of the 3 boxes.
+#[test]
+fn box_ctor_grid() {
+    let mut cells = Vec::new();
+    for (kind, decl) in BOXES {
+        for (name, stmt, out) in BOX_ROWS {
+            let spell = |s: &str| {
+                if decl.is_empty() {
+                    let s = s.replace("H[", &format!("{kind}["));
+                    let s = s.replace("H(", &format!("{kind}("));
+                    s.replace("'H'", &format!("'{kind}'"))
+                } else {
+                    s.to_string()
+                }
+            };
+            let mut src = String::new();
+            if decl.is_empty() {
+                src.push_str(&format!("import {kind} from std.concurrency\n"));
+            }
+            let mut body = format!("{stmt}\n");
+            // Last first: a declaration may use an earlier one.
+            for (key, text) in BOX_DECLS.iter().rev() {
+                if body.contains(key) {
+                    body.insert_str(0, text);
+                }
+            }
+            if *kind == "Atomic" {
+                src.push_str("import StructuralEq from std.concurrency\n");
+                body = body.replace("[T](", "[T: StructuralEq](");
+                body = body.replace(".get()", ".load()");
+            }
+            src.push_str(decl);
+            src.push_str(&spell(&body));
+            let expect = match out {
+                Out::Prints(p) => Expect::Prints(p.to_string()),
+                Out::Rejects(f) => Expect::Rejects(leak(spell(f))),
+            };
+            cells.push(main_only(format!("{kind}/{name}"), src, expect));
+        }
+    }
+    assert_eq!(cells.len(), 4 * 28);
+    run_grid("box-ctor", &cells, &[]);
+}
+
+// ===== grid VI: argument shape x spelling of a generic call =====
+
+/// (type params, parameter types) of the callee shapes. Shape `i` is `struct S{i}`, `fn g{i}`,
+/// `enum N{i}` and the static `Z{i}.mk`, each over the same parameters.
+const SHAPES: &[(&str, &[&str])] = &[
+    ("T, U", &["T", "fn(T) -> U"]),
+    ("U", &["fn(int) -> U", "fn(int) -> U"]),
+    ("U", &["fn() -> U", "fn(U) -> U"]),
+    ("U, T", &["fn(T) -> U", "T"]),
+    ("U", &["U", "fn(int) -> U"]),
+    ("T", &["T", "T"]),
+];
+
+/// (shape, arguments, verdict): `Ok(targs)` is the solved `R[targs]`, `Err` a rejection.
+type FormRow = (usize, &'static str, Result<&'static str, &'static str>);
+const FORM_ROWS: &[FormRow] = &[
+    (0, "1, fn(x): x * 2", Ok("int, int")),
+    (0, "1, fn(x): [x]", Ok("int, List[int]")),
+    (0, "1, ident", Ok("int, int")),
+    (0, "1, fn(x): ident(x)", Ok("int, int")),
+    (0, "1, fn(x): nope", Err("unknown name 'nope'")),
+    (0, "1", Err("expects 2 argument(s), got 1")),
+    (
+        1,
+        "fn(x): x * 2, fn(x): \"{x}\"",
+        Err("returns int, expected str"),
+    ),
+    (1, "fn(x): x, ident", Ok("int")),
+    (1, "fn(x): [], fn(x): [x]", Ok("List[int]")),
+    (2, "fn(): 5, fn(x): x + 1", Ok("int")),
+    (2, "fn(): 5, fn(x): \"a\"", Err("returns str, expected int")),
+    (3, "fn(x): x + 1, 1", Ok("int, int")),
+    (3, "ident, 1", Ok("int, int")),
+    (4, "\"a\", fn(x): x", Err("returns int, expected str")),
+    (
+        4,
+        "2.5, fn(x): x",
+        Err("returns int, expected float \u{2014} write 1.0 (or x.to_float())"),
+    ),
+    (4, "5, ident", Ok("int")),
+    (5, "1, \"a\"", Err("has type str, expected int")),
+    (5, "[], [1]", Ok("List[int]")),
+    (5, "None, ?1", Ok("int?")),
+];
+
+fn shape_decls() -> String {
+    let mut src = "fn ident[A](a: A) -> A {\n    return a\n}\n".to_string();
+    for (i, (tps, params)) in SHAPES.iter().enumerate() {
+        let list = |f: &dyn Fn(usize, &str) -> String, sep: &str| {
+            let v: Vec<String> = params.iter().enumerate().map(|(j, p)| f(j, p)).collect();
+            v.join(sep)
+        };
+        let fields = list(&|j, p| format!("    a{j}: {p}\n"), "");
+        let decl = list(&|j, p| format!("a{j}: {p}"), ", ");
+        let pass = list(&|j, _| format!("a{j}"), ", ");
+        let payload = list(&|_, p| p.to_string(), ", ");
+        src.push_str(&format!(
+            "struct S{i}[{tps}] {{\n{fields}}}\nfn g{i}[{tps}]({decl}) -> S{i}[{tps}] {{\n    return S{i}[{tps}]({pass})\n}}\nenum N{i}[{tps}] {{\n    V({payload})\n}}\nstruct Z{i}[{tps}] {{\n    z: int\n    fn mk({decl}) -> S{i}[{tps}] {{\n        return S{i}[{tps}]({pass})\n    }}\n}}\n"
+        ));
+    }
+    src
+}
+
+/// Red before the five spellings shared one solver: `m.` constructor, enum variant and static
+/// method in the 6 rows whose `U` only a closure body gives, and in the 5 rows where a closure
+/// returns another type than the solved one. Two such closures were accepted (`N1.V(fn(x): x * 2,
+/// fn(x): "{x}")` was an `N1[str]`).
+#[test]
+fn call_form_grid() {
+    let mut cells = Vec::new();
+    for (shape, args, want) in FORM_ROWS {
+        let i = shape;
+        for (form, head, made) in [
+            ("fn", format!("g{i}"), "S"),
+            ("ctor", format!("S{i}"), "S"),
+            ("module_ctor", format!("m.S{i}"), "S"),
+            ("variant", format!("N{i}.V"), "N"),
+            ("static", format!("Z{i}.mk"), "S"),
+        ] {
+            let use_it = format!("a := {head}({args})\nzz: bool = a\n");
+            let files = if form == "module_ctor" {
+                vec![
+                    ("m.chz".to_string(), shape_decls()),
+                    (
+                        "main.chz".to_string(),
+                        format!("import m\nimport ident from m\n{use_it}"),
+                    ),
+                ]
+            } else {
+                vec![("main.chz".to_string(), format!("{}{use_it}", shape_decls()))]
+            };
+            let frag = match want {
+                Ok(t) => format!("cannot assign {made}{i}[{t}] to variable of type bool"),
+                Err(e) => e.to_string(),
+            };
+            cells.push(Cell {
+                name: format!("{form}/{shape}/{args}"),
+                files,
+                expect: Expect::Rejects(leak(frag)),
+            });
+        }
+    }
+    assert_eq!(cells.len(), 19 * 5);
+    run_grid("call-form", &cells, &[]);
 }
