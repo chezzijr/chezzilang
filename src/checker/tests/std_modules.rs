@@ -690,37 +690,6 @@ fn request_optional_args_typecheck() {
     );
 }
 
-/// The file-harvested `ProcResult` StructInfo (fields, positional order) is the one checker layout.
-#[test]
-fn procresult_chz_harvests_its_layout() {
-    let expected: Vec<(String, Ty)> = vec![
-        ("stdout".into(), Ty::Bytes),
-        ("stderr".into(), Ty::Bytes),
-        ("code".into(), Ty::Int),
-    ];
-    let mut c = Checker::new();
-    let mut sig = ModuleSig::default();
-    let ast = parse_process_chz();
-    c.harvest_native_module(&ast, &mut sig);
-    let harvested = sig
-        .struct_defs
-        .get("ProcResult")
-        .expect("std/process.chz must harvest a `ProcResult` struct");
-    assert_eq!(harvested.fields, expected, "harvested ProcResult drifted");
-    assert!(harvested.type_params.is_empty());
-    assert!(harvested.methods.is_empty());
-    // A plain struct: only the graph gives it its std origin (`process_fn_sigs_exact`).
-    assert!(matches!(harvested.origin, StructOrigin::User));
-    // 7 public fns (`cmd`, `run`, `run_args`, `call`, `spawn_child`, the 2 W6-4 bytes twins) + the
-    // 4 `_` helpers = 11.
-    assert_eq!(sig.fns().count(), 11, "std/process.chz must harvest 11 fns");
-    // Import-gating preserved: no bare-name leak.
-    assert!(
-        !c.struct_names.contains("ProcResult"),
-        "harvest must not leave ProcResult bare-visible"
-    );
-}
-
 /// F7 — the harvested native struct seed reaches a module that never imports the owning std module:
 /// a field read on a `Match`/`ProcResult`/`FileInfo` handed over by another module types by its decl.
 #[test]

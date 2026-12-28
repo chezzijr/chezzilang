@@ -10,6 +10,8 @@ use super::{Host, HostError, NativeRet};
 use std::io::{PipeReader, PipeWriter};
 use std::os::fd::{AsRawFd, RawFd};
 use std::process::{Child, Command, ExitStatus, Stdio};
+#[cfg(target_os = "linux")]
+use std::sync::OnceLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The settings a child process starts with: its environment and its working directory.
@@ -186,6 +188,64 @@ fn wait_ended(pid: u32) -> std::io::Result<()> {
     }
 }
 
+/// The limits on open files that the program was started with, and those that [`raise_open_files`] set.
+#[cfg(target_os = "linux")]
+static OPEN_FILES: OnceLock<(libc::rlimit, libc::rlimit)> = OnceLock::new();
+
+#[cfg(target_os = "linux")]
+fn open_files() -> Option<libc::rlimit> {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `lim` is a valid `rlimit`.
+    (unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } == 0).then_some(lim)
+}
+
+/// Raise the soft limit on open files to the hard one, at the start of a program as Go does
+/// (`os/rlimit.go`). The usual 1024 is there for programs that use `select`, and a few hundred requests
+/// or children at once reach it. A later raise would miss calls that wait in the kernel while the fd
+/// table grows: they keep the limit they began with. A limit that cannot be raised stays. Only where
+/// [`start`] can give a child the old limit back (`prlimit`).
+pub fn raise_open_files() {
+    #[cfg(target_os = "linux")]
+    if let Some(old) = open_files().filter(|l| l.rlim_cur < l.rlim_max) {
+        let new = libc::rlimit {
+            rlim_cur: old.rlim_max,
+            ..old
+        };
+        // SAFETY: `new` is a valid `rlimit`.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &new) } == 0 {
+            let _ = OPEN_FILES.set((old, new));
+        }
+    }
+}
+
+/// Start `cmd`, and give the child the limit on open files that the program was started with. A limit
+/// that the program changed since (through C) goes to the child as it is.
+///
+/// The child has the raised limit for the moment until `prlimit`. `Command::pre_exec` has no such moment, but
+/// it makes `Command` use a plain `fork`: 1 ms more for a small program and 10 ms with 600 MB of memory.
+fn start(cmd: &mut Command) -> std::io::Result<Child> {
+    let child = cmd.spawn()?;
+    #[cfg(target_os = "linux")]
+    if let Some((old, new)) = OPEN_FILES.get()
+        && open_files().is_some_and(|l| l.rlim_cur == new.rlim_cur && l.rlim_max == new.rlim_max)
+    {
+        // A setuid child refuses it and keeps the raised limit. It runs already, so that is no error.
+        // SAFETY: `old` is a valid `rlimit`, and the child is not reaped, so the pid is its own.
+        unsafe {
+            libc::prlimit(
+                child.id() as i32,
+                libc::RLIMIT_NOFILE,
+                old,
+                std::ptr::null_mut(),
+            )
+        };
+    }
+    Ok(child)
+}
+
 /// The command of a spawn whose arguments start `command, args, env, extra_env, cwd`.
 fn command(h: &mut dyn Host) -> Result<Result<Command, NativeRet>, HostError> {
     let mut cmd = Command::new(h.arg_str(0)?);
@@ -215,7 +275,7 @@ pub(super) fn spawn_piped(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let started = std::io::pipe().and_then(|end| {
-        let mut child = cmd.spawn()?;
+        let mut child = start(&mut cmd)?;
         let pipes = [
             child.stdin.take().map(StreamFd::pipe).transpose()?,
             child.stdout.take().map(StreamFd::pipe).transpose()?,
@@ -236,7 +296,7 @@ pub(super) fn spawn_shared(h: &mut dyn Host) -> Result<Result<LiveChild, NativeR
     };
     h.drain_output();
     let started = std::io::pipe().and_then(|end| {
-        let child = cmd.spawn()?;
+        let child = start(&mut cmd)?;
         Ok(LiveChild::new(child, end, Some(Followed::begin())))
     });
     Ok(started.map_err(not_started))

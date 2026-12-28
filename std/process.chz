@@ -15,7 +15,7 @@
 # One task at a time should write to a child's stdin, because the parts of two writes at once may mix.
 #
 # Optional controls on `run`, `run_args` and `spawn_child` use sentinel defaults:
-#   * `stdin = b""` — no input; the child's stdin is closed and reads EOF. A non-empty buffer is
+#   * `stdin = b""` — no input; `run` and `run_args` give the child `/dev/null`. A non-empty buffer is
 #     written, then the pipe is closed.
 #   * `env = {}` — keep the inherited environment, with the changes made by `os.setenv` and
 #     `os.unsetenv`. A non-empty map replaces the whole child environment, those changes too.
