@@ -10,6 +10,11 @@
 
 use std::process::Command;
 
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
+
 /// The GC's mark walk must never hold two core locks at once.
 ///
 /// The mark walk (`core::collect_core_gcrefs`, deleted in M3.2) used to lock a core's payload and
@@ -86,7 +91,7 @@ fn gc_mark_walk_does_not_deadlock_on_a_cyclic_core_graph() {
     // `output()` blocks forever and the RED case wedges the whole test binary instead of failing.
     // (Measured: it did exactly that on the first draft of this test.)
     for round in 0..40 {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+        let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
             .arg("run")
             .arg(&path)
             .env("CHEZZI_THREADS", "4")
@@ -94,27 +99,13 @@ fn gc_mark_walk_does_not_deadlock_on_a_cyclic_core_graph() {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("spawn chezzi");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        let status = loop {
-            match child.try_wait().expect("try_wait") {
-                Some(st) => break Some(st),
-                None if std::time::Instant::now() >= deadline => break None,
-                None => std::thread::sleep(std::time::Duration::from_millis(20)),
-            }
-        };
+        let (status, stdout, _) = end_within(child, std::time::Duration::from_secs(20));
         let Some(status) = status else {
-            let _ = child.kill();
-            let _ = child.wait();
             panic!(
                 "round {round}: the cyclic-core program DEADLOCKED (no exit within 20s) - the GC \
                  mark walk is holding two core locks at once again"
             );
         };
-        let mut stdout = String::new();
-        if let Some(mut o) = child.stdout.take() {
-            use std::io::Read as _;
-            let _ = o.read_to_string(&mut stdout);
-        }
         assert!(status.success(), "round {round}: program exited {status}");
         assert!(
             stdout.contains("alive"),
@@ -200,7 +191,7 @@ fn max_heap_byte_walk_does_not_deadlock_on_a_cyclic_core_graph() {
     .expect("write cyclic-core test fixture");
 
     for round in 0..40 {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+        let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
             .arg("test")
             .arg("--max-heap=100000000")
             .arg(&path)
@@ -209,17 +200,8 @@ fn max_heap_byte_walk_does_not_deadlock_on_a_cyclic_core_graph() {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("spawn chezzi");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        let status = loop {
-            match child.try_wait().expect("try_wait") {
-                Some(st) => break Some(st),
-                None if std::time::Instant::now() >= deadline => break None,
-                None => std::thread::sleep(std::time::Duration::from_millis(20)),
-            }
-        };
+        let (status, _, _) = end_within(child, std::time::Duration::from_secs(20));
         let Some(status) = status else {
-            let _ = child.kill();
-            let _ = child.wait();
             panic!(
                 "round {round}: --max-heap on a cyclic core graph DEADLOCKED (no exit within 20s) - \
                  the byte walk is holding two core locks at once again"

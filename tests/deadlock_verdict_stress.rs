@@ -9,10 +9,15 @@
 //! The test makes its own load: 64 children at once.
 
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 const PROG: &str = r#"import Shared from std.concurrency
 fn hold(x: int, ready: Channel[int], c: Channel[int]) -> int {
@@ -36,10 +41,10 @@ main()
 
 const RUNS: usize = 600;
 
-/// Runs the program at `threads` workers. The flag is true when the harness killed the child at
+/// Runs the program at `threads` workers. The status is `None` when the harness killed the child at
 /// ten seconds: a hang bound, not a measure.
-fn run(path: &Path, threads: &str) -> (bool, Output) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+fn run(path: &Path, threads: &str) -> (Option<ExitStatus>, String, String) {
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
         .arg(path)
         .env("CHEZZI_THREADS", threads)
@@ -49,20 +54,7 @@ fn run(path: &Path, threads: &str) -> (bool, Output) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    // The program prints at most one short line per stream, so the pipes cannot fill before
-    // the exit.
-    let start = Instant::now();
-    let killed = loop {
-        if child.try_wait().expect("wait").is_some() {
-            break false;
-        }
-        if start.elapsed() > Duration::from_secs(10) {
-            let _ = child.kill();
-            break true;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    };
-    (killed, child.wait_with_output().expect("output"))
+    end_within(child, Duration::from_secs(10))
 }
 
 #[test]
@@ -79,17 +71,15 @@ fn a_guard_freed_by_the_sched_verdict_never_lets_main_run_on() {
             for _ in 0..64 {
                 sc.spawn(|| {
                     while next.fetch_add(1, Ordering::Relaxed) < RUNS {
-                        let (killed, out) = run(&path, t);
-                        let stdout = String::from_utf8_lossy(&out.stdout);
-                        let stderr = String::from_utf8_lossy(&out.stderr);
-                        if killed
-                            || stdout.contains("AFTER")
-                            || out.status.code() != Some(1)
+                        let (status, stdout, stderr) = run(&path, t);
+                        let code = status.and_then(|s| s.code());
+                        if stdout.contains("AFTER")
+                            || code != Some(1)
                             || !stderr.contains("deadlock")
                         {
                             misses.lock().unwrap().push(format!(
-                                "killed={killed} code={:?} stdout={stdout:?} stderr={stderr:?}",
-                                out.status.code()
+                                "killed={} code={code:?} stdout={stdout:?} stderr={stderr:?}",
+                                status.is_none()
                             ));
                         }
                     }

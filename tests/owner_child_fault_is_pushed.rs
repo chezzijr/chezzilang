@@ -2,9 +2,13 @@
 //! the way cancellation does. Go: `panic: boom` at ~50 ms. Before the fix a socket read hangs
 //! forever (F2) and a spawned-task owner sleeps through its child's fault and keeps running (F3).
 
-use std::io::Read;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 /// Run `src` under `chezzi run`, killing it after `limit`. Returns (stdout, stderr, timed_out).
 fn run_bounded(name: &str, src: &[&str], limit: Duration) -> (String, String, bool) {
@@ -12,7 +16,7 @@ fn run_bounded(name: &str, src: &[&str], limit: Duration) -> (String, String, bo
     std::fs::create_dir_all(&dir).expect("create fixture dir");
     let path = dir.join(name);
     std::fs::write(&path, src.join("\n")).expect("write fixture");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
         .arg(&path)
         .env_remove("CHEZZI_THREADS")
@@ -20,31 +24,8 @@ fn run_bounded(name: &str, src: &[&str], limit: Duration) -> (String, String, bo
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    let start = Instant::now();
-    let mut timed_out = false;
-    while child.try_wait().expect("try_wait").is_none() {
-        if start.elapsed() > limit {
-            timed_out = true;
-            let _ = child.kill();
-            let _ = child.wait();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let (mut out, mut err) = (String::new(), String::new());
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut out)
-        .unwrap();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut err)
-        .unwrap();
-    (out, err, timed_out)
+    let (status, out, err) = end_within(child, limit);
+    (out, err, status.is_none())
 }
 
 #[test]

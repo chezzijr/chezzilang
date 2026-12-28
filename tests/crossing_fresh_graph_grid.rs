@@ -9,11 +9,14 @@
 //! a fresh process at `CHEZZI_THREADS` 1, 2 and default. A `.chz` test cannot run one program at
 //! three worker counts or read a compile error, so this runs the built binary.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 const LIMIT: Duration = Duration::from_secs(60);
 const THREADS: [Option<&str>; 3] = [Some("1"), Some("2"), None];
@@ -37,34 +40,13 @@ fn run(name: &str, src: &str, threads: Option<&str>) -> (i32, String, String) {
         Some(t) => cmd.env("CHEZZI_THREADS", t),
         None => cmd.env_remove("CHEZZI_THREADS"),
     };
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    // Read both pipes while the child runs: Linux gives a user with many open pipes 8 KB ones, and a
-    // child whose warnings fill one blocks on its write and looks like a hang.
-    let out = drain(child.stdout.take().unwrap());
-    let err = drain(child.stderr.take().unwrap());
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break s;
-        }
-        if start.elapsed() > LIMIT {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("{name} at {threads:?}: still running after {LIMIT:?}\n{src}");
-        }
-        std::thread::sleep(Duration::from_millis(10));
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, out, err) = end_within(child, LIMIT);
+    let Some(status) = status else {
+        panic!("{name} at {threads:?}: still running after {LIMIT:?}\n{src}");
     };
     let _ = std::fs::remove_dir_all(&dir);
-    let (out, err) = (out.join().unwrap(), err.join().unwrap());
     (status.code().unwrap_or(-1), out, err)
-}
-
-fn drain(mut pipe: impl Read + Send + 'static) -> JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut s = String::new();
-        pipe.read_to_string(&mut s).ok();
-        s
-    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

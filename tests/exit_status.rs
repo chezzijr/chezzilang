@@ -108,8 +108,7 @@ fn os_exit_in_a_match_arm_exits_with_that_status() {
 
 /// Run `chezzi <sub> <file>` under a watchdog: `(status, stdout)`, or a PANIC if it outlives `secs`.
 /// A hang must FAIL the test, never mask as a pass — which is exactly what W7-47 was before the fix.
-/// std only (no `timeout(1)` dependency). Output is tiny, so reading the pipe after the wait cannot
-/// deadlock on a full buffer.
+/// std only (no `timeout(1)` dependency).
 fn run_capped_sub(sub: &str, entry: &std::path::Path, secs: u64) -> (i32, String) {
     let (status, out, _) = run_capped_timed(&[sub], entry, secs);
     (status, out)
@@ -123,38 +122,23 @@ fn run_capped_timed(
     entry: &std::path::Path,
     secs: u64,
 ) -> (i32, String, std::time::Duration) {
-    use std::io::Read;
     let started = std::time::Instant::now();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(args)
         .arg(entry)
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
-    let status = loop {
-        match child.try_wait().expect("try_wait") {
-            Some(s) => break s,
-            None if std::time::Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!(
-                    "chezzi {} {} hung for >{secs}s",
-                    args.join(" "),
-                    entry.display()
-                );
-            }
-            None => std::thread::sleep(std::time::Duration::from_millis(50)),
-        }
+    let (status, out, _) =
+        hang_deadline::child_end::end_within(child, std::time::Duration::from_secs(secs));
+    let Some(status) = status else {
+        panic!(
+            "chezzi {} {} hung for >{secs}s",
+            args.join(" "),
+            entry.display()
+        );
     };
     let elapsed = started.elapsed();
-    let mut out = String::new();
-    child
-        .stdout
-        .take()
-        .expect("piped stdout")
-        .read_to_string(&mut out)
-        .expect("read stdout");
     (status.code().expect("exited with a status"), out, elapsed)
 }
 

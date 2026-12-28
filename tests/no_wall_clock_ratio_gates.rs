@@ -368,7 +368,7 @@ fn sleep_synchronised_tests() -> BTreeSet<String> {
 /// rejected it (the walk returns 68). Obtain it by compiling once with an empty array and copying
 /// the "sleeps but is not listed" list `no_new_rust_test_sleeps_to_order_two_events` reports,
 /// verbatim, the same way `stack_trace_reports_call_chain`'s golden was obtained.
-const SLEEP_SYNCHRONISED_TESTS: [&str; 109] = [
+const SLEEP_SYNCHRONISED_TESTS: [&str; 97] = [
     // `tests/signal_cli.rs`. The sleep is the input under test: each round sends the Ctrl-C a few
     // microseconds later, to hit every moment of a child's start (`fork`, `exec`). Nothing can signal
     // from there. The assertions hold for every moment.
@@ -379,7 +379,6 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 109] = [
     // arm wins (the shape under test is a timer left armed with no waiter). The Rust test orders
     // nothing with it; the deadlock assertion holds for either order.
     "a_timer_left_by_one_test_does_not_hide_the_next_tests_deadlock",
-    "cousin_fed_recovered_deadlock_is_fatal_not_a_hang_at_two_and_four_workers",
     // TICKET-208, `tests/executor_task_grid.rs`. Every `time.sleep_ms` of these five is inside a
     // fixture .chz program's SOURCE STRING: a job's long work (3 s, 6 s) that a cut must end, or a
     // delay before a fault whose assertion holds for either arrival order. None is a
@@ -430,9 +429,6 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 109] = [
     "cancel_cascade_crosses_tasks",
     "cancel_trip_wakes_parked_wait_under_parallel",
     "connect_to_dead_port_reports_refused",
-    // TICKET-114: the sleep is a POLL INTERVAL on `try_wait` against the 60 s hang bound (DEC-095's
-    // exemption) -- a hung child never closes its pipes, so `output()` would wedge the test binary.
-    "d3_thousands_of_cpu_fibers_all_complete",
     // TICKET-114's repro: the sleep is a POLL INTERVAL on `try_wait` against a hang bound (DEC-095's
     // exemption) -- a hung child never closes its pipes, so `output()` would wedge the test binary.
     "d3_thousands_of_fibers_does_not_hang_under_a_narrow_cpu_quota",
@@ -456,36 +452,11 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 109] = [
     "eager_job_os_exit_terminates_a_recv_blocked_main",
     "eager_job_os_exit_terminates_a_socket_blocked_main",
     // TICKET-205. A poll interval against a deadline while a child process runs, not an ordering.
-    "every_victim_acts_while_the_spinner_runs",
-    // TICKET-205. A poll interval against a deadline while a child process runs, not an ordering.
     "executor_job_spin_does_not_starve_second_executor_job_at_t1",
-    // TICKET-103. Same reason as the TICKET-095 entries below — a poll interval against a deadline,
-    // over a child that may hang and never close its pipes, not a happens-before edge.
-    "fixed_nested_nursery_shapes_complete_at_every_worker_count",
-    "gc_mark_walk_does_not_deadlock_on_a_cyclic_core_graph",
-    // TICKET-101. Same reason as `nested_nursery_deadlock_faults_at_one_worker_like_every_other_count`
-    // below -- a poll interval against a deadline, over a child that hangs before the fix and never
-    // closes its pipes, not a happens-before edge.
-    "genuine_deadlock_two_nurseries_deep_faults_instead_of_hanging",
-    "max_heap_byte_walk_does_not_deadlock_on_a_cyclic_core_graph",
     "module_top_level_fault_is_delivered_twice_and_truncates_after_recover",
     "module_top_level_loop_back_edge_is_not_a_cancel_checkpoint",
     "native_time_now_is_int_monotonic_is_float",
-    // TICKET-095. Its sleep is a POLL INTERVAL, not a happens-before edge: the test spawns
-    // `chezzi run` on a program that hangs before the fix and polls `try_wait` against a
-    // deadline. A hung child never closes its pipes, so `output()` would wedge this test
-    // binary instead of failing it, and a child process exposes no channel, latch or counted
-    // probe to wait on.
-    "nested_nursery_deadlock_faults_at_one_worker_like_every_other_count",
-    // TICKET-103. Same reason as the entry above — a poll interval against a deadline, over a
-    // genuine-deadlock child that would hang if the fix broke its verdict.
-    "nested_nursery_genuine_deadlocks_still_fault_at_every_worker_count",
     "net_read_partial_timeout_then_clean_timeout_is_not_incomplete",
-    // TICKET-095. Same reason as the entry above — a poll interval against a deadline, not a
-    // happens-before edge — over the `recover` variant of the same repro.
-    "recovered_nested_nursery_deadlock_is_fatal_at_one_worker",
-    // TICKET-135 (W14-39): a deadline poll, not a happens-before edge.
-    "a_sibling_fault_cancels_a_task_parked_in_its_nested_nursery_body_at_every_worker_count",
     "net_read_poll_once_mid_codepoint_errs_incomplete_not_timeout",
     "net_read_timeout_bounds_the_in_callback_demote_path",
     "net_read_timeout_bounds_whole_call_across_codepoint_parks",
@@ -513,9 +484,6 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 109] = [
     // final rc and stdout, not an ordering the sleep enforces here.
     "cancel_cancels_a_depth_two_nursery_child",
     "cancel_cancels_a_jobs_nursery_child_blocked_on_recv",
-    // TICKET-101. The sleep is a deadline poll (20ms) over a child process that hangs before the
-    // fix and never closes its pipes, not a happens-before edge between two events in this test.
-    "sibling_send_wakes_receiver_in_a_deeper_nursery_at_eight_workers",
     "socket_read_bytes_recovers_the_sticky_invalid_utf8_carry",
     "the_deadline_does_not_truncate_a_defer_whose_recv_can_complete",
     // phase 4 Part B, `tests/exit_status.rs`. The 500 ms `time.sleep_ms` is inside the fixture .chz

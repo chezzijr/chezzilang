@@ -5,9 +5,12 @@
 
 use std::process::Command;
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/spread.rs"]
 mod spread;
 
+use child_end::end_within;
 use spread::spread_cells;
 
 const PROG: &str = r#"import std.os
@@ -53,10 +56,9 @@ fn held_job_never_starts_after_exit() {
 // The job owner grid (TICKET-219 step 1). Harness copied from `tests/executor_task_grid.rs`
 // (`run`, `Got`, `judge`): each integration test is its own crate.
 
-use std::io::{BufRead, BufReader, Read};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const CANCELLED: &str = "!task cancelled";
 
@@ -110,41 +112,12 @@ fn run(src: &str, threads: &str, seed: Option<&str>, budget: Duration) -> Got {
         Some(s) => cmd.env("CHEZZI_SCHED_SEED", s),
         None => cmd.env_remove("CHEZZI_SCHED_SEED"),
     };
-    let start = Instant::now();
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    let stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let out_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
-            s.push_str(&line);
-            s.push('\n');
-        }
-        s
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s);
-        s
-    });
-    let code = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s.code().unwrap_or(-1));
-        }
-        if start.elapsed() > budget {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    let out = out_reader.join().expect("stdout reader");
-    let err = err_reader.join().expect("stderr reader");
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, out, err) = end_within(child, budget);
     let started = err.lines().any(|l| l == "T start");
     let _ = std::fs::remove_dir_all(&dir);
     Got {
-        code,
+        code: status.map(|s| s.code().unwrap_or(-1)),
         out,
         err,
         started,

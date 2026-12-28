@@ -23,14 +23,17 @@
 //!
 //! Each variant runs at `CHEZZI_THREADS` 1, 2 and 4, unseeded and at `CHEZZI_SCHED_SEED` 1..3.
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/grid_tests.rs"]
 #[macro_use]
 mod grid_tests;
 
-use std::io::{Read, Write};
+use child_end::end_within;
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const PRELUDE: &str = "import std.time
 import std.io
@@ -273,23 +276,8 @@ fn run(
         }
         drop(w);
     });
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s);
-        }
-        if start.elapsed() > Duration::from_secs(20) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
+    let (status, out, err) = end_within(child, Duration::from_secs(20));
     let _ = feeder.join();
-    let mut out = String::new();
-    let mut err = String::new();
-    let _ = child.stdout.take().unwrap().read_to_string(&mut out);
-    let _ = child.stderr.take().unwrap().read_to_string(&mut err);
     let _ = std::fs::remove_dir_all(&dir);
     status.map(|s| Ran {
         code: s.code().unwrap_or(-1),

@@ -2,9 +2,13 @@
 //! deadlocked while `cancel()` cuts that job. The handle settles every round, so the
 //! verdict is false. Ancestor: CPython `ThreadPoolExecutor` completes all 300 rounds.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 /// One run of the fixture at `threads` workers; `Err` carries the run's stderr.
 fn run_fixture(threads: &str) -> Result<(), String> {
@@ -12,7 +16,7 @@ fn run_fixture(threads: &str) -> Result<(), String> {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/executor_false_deadlock.chz"
     );
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
         .arg(path)
         .env("CHEZZI_THREADS", threads)
@@ -22,25 +26,7 @@ fn run_fixture(threads: &str) -> Result<(), String> {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    let mut stderr = child.stderr.take().unwrap();
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s);
-        s
-    });
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s);
-        }
-        if start.elapsed() > Duration::from_secs(60) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    let err = reader.join().expect("stderr reader");
+    let (status, _, err) = end_within(child, Duration::from_secs(60));
     if status.is_some_and(|s| s.success()) {
         Ok(())
     } else {

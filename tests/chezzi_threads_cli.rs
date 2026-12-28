@@ -32,11 +32,15 @@
 use std::path::Path;
 use std::process::Command;
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/chz_dirs.rs"]
 mod chz_dirs;
 #[path = "support/grid_tests.rs"]
 #[macro_use]
 mod grid_tests;
+
+use child_end::{drain, output_within};
 
 #[cfg(unix)]
 #[path = "support/child_rusage.rs"]
@@ -1206,8 +1210,7 @@ const NESTED_DEADLOCK_RUNS: usize = 5;
 const NESTED_DEADLOCK_THREADS: [&str; 4] = ["1", "2", "4", ""];
 
 /// Runs `chezzi run <path>` at `CHEZZI_THREADS=<threads>`; `None` when it outlives a 20 s hang
-/// deadline (the child is killed). The poll loop lives in this plain fn, not in a `#[test]` body, so
-/// `tests/no_wall_clock_ratio_gates.rs`'s body scans list no new name (the `child_rusage` precedent).
+/// deadline (the child is killed).
 /// TICKET-125 — an empty `threads` removes `CHEZZI_THREADS` instead of setting it, so the child runs
 /// at the default worker count.
 fn run_with_hang_deadline(path: &Path, threads: &str) -> Option<std::process::Output> {
@@ -1218,23 +1221,12 @@ fn run_with_hang_deadline(path: &Path, threads: &str) -> Option<std::process::Ou
     } else {
         cmd.env("CHEZZI_THREADS", threads);
     }
-    let mut child = cmd
+    let child = cmd
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
-        if child.try_wait().expect("try_wait chezzi").is_some() {
-            return Some(child.wait_with_output().expect("collect chezzi output"));
-        }
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    output_within(child, std::time::Duration::from_secs(20))
 }
 
 /// The one global verdict (plan 2026-11-17): exit 1 with `deadlock: every task is blocked`. Every
@@ -1696,6 +1688,7 @@ fn a_rendezvous_wake_does_not_wait_for_the_receivers_blocking_native() {
 
         let mut stdin = child.stdin.take().expect("child stdin");
         let stdout = child.stdout.take().expect("child stdout");
+        let _err = drain(child.stderr.take().expect("child stderr"));
         let (tx, rx) = std::sync::mpsc::channel();
         let reader = std::thread::spawn(move || {
             use std::io::BufRead;

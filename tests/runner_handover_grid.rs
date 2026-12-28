@@ -9,13 +9,15 @@
 //!
 //! Spawns and polls: a starved child still runs, so the test kills it at the deadline.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/spread.rs"]
 mod spread;
 
+use child_end::end_within;
 use spread::spread_cells;
 
 const SPINNERS: [&str; 7] = ["spawn", "par", "job", "job2", "jobnursery", "map", "update"];
@@ -210,7 +212,7 @@ fn every_victim_acts_while_the_spinner_runs() {
     }
 
     // Runs one cell; `true` when the victim acted inside `PASS_BOUND`. A closure, not a helper fn:
-    // `tests/no_wall_clock_ratio_gates.rs` reads the clock and the sleep off this test body.
+    // `tests/no_wall_clock_ratio_gates.rs` reads the clock off this test body.
     let victim_acts = |path: &std::path::Path, action: &str, want: i32, threads: Option<&str>| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
         cmd.arg("run")
@@ -222,25 +224,9 @@ fn every_victim_acts_while_the_spinner_runs() {
             None => cmd.env_remove("CHEZZI_THREADS"),
         };
         let start = Instant::now();
-        let mut child = cmd.spawn().expect("spawn chezzi");
-        let status = loop {
-            match child.try_wait().expect("try_wait") {
-                Some(st) => break Some(st),
-                None if start.elapsed() >= KILL_AT => break None,
-                None => std::thread::sleep(Duration::from_millis(20)),
-            }
-        };
+        let child = cmd.spawn().expect("spawn chezzi");
+        let (status, out, _) = end_within(child, KILL_AT);
         let elapsed = start.elapsed();
-        if status.is_none() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        let mut out = String::new();
-        let _ = child
-            .stdout
-            .take()
-            .expect("stdout piped")
-            .read_to_string(&mut out);
         status.and_then(|st| st.code()) == Some(want)
             && elapsed < PASS_BOUND
             && (action != "print" || out.contains('V'))

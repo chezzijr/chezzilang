@@ -4,10 +4,14 @@
 //! (default), unseeded and under two scheduler seeds. A `.chz` test cannot assert that a Rust
 //! panic is absent, so this runs the built binary and reads its stderr.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -39,33 +43,8 @@ fn run_with(
     if let Some(s) = seed {
         cmd.env("CHEZZI_SCHED_SEED", s.to_string());
     }
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s);
-        }
-        if start.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let mut out = String::new();
-    let mut err = String::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut out)
-        .unwrap();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut err)
-        .unwrap();
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, out, err) = end_within(child, limit);
     let _ = std::fs::remove_dir_all(&dir);
     status.map(|s| (s.code().unwrap_or(-1), out, err))
 }

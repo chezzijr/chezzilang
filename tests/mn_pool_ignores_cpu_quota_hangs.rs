@@ -19,6 +19,11 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::drain;
+
 #[test]
 fn d3_thousands_of_fibers_does_not_hang_under_a_narrow_cpu_quota() {
     // Build the lib test target HERE, outside the quota scope and before any hog starts, in this
@@ -77,19 +82,22 @@ fn d3_thousands_of_fibers_does_not_hang_under_a_narrow_cpu_quota() {
              (is systemd-run on PATH and is a user session available?)",
         );
 
+    // Not `end_within`: killing `systemd-run` leaves the busy loops, which keep the pipes open, so
+    // nothing may wait for the readers after a kill.
+    let out = drain(child.stdout.take().unwrap());
+    let err = drain(child.stderr.take().unwrap());
     let start = Instant::now();
     // 75s outer bound: 65s inner `timeout` + headroom for `systemd-run`/`cargo` startup.
     let bound = Duration::from_secs(75);
     loop {
         if let Some(status) = child.try_wait().expect("poll child") {
-            let out = child.wait_with_output().expect("collect output");
             assert!(
                 status.success(),
                 "cargo test --lib vm::tests::d3_thousands_of_cpu_fibers_all_complete exited {:?} \
                  under a 4-core CPUQuota\nstdout: {}\nstderr: {}",
                 status.code(),
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
+                String::from_utf8_lossy(&out.join().unwrap()),
+                String::from_utf8_lossy(&err.join().unwrap())
             );
             return;
         }

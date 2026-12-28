@@ -4,9 +4,13 @@
 //! killed and FAILS. It is never retried. Include it with
 //! `#[path = "support/stressed_chz.rs"] mod stressed_chz;`.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 /// The bound on one run. A stressed run of a spec file takes seconds in a debug build.
 const LIMIT: Duration = Duration::from_secs(120);
@@ -31,44 +35,11 @@ pub fn assert_stressed_pass(file: &str, threads: &str, seed: Option<&str>) {
             cmd.env_remove("CHEZZI_SCHED_SEED");
         }
     }
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    // Drain both pipes while the child runs: a child that fills a pipe buffer blocks on its write
-    // and would look like a hang.
-    let drain = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut s = String::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_string(&mut s);
-            }
-            s
-        })
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, out, err) = end_within(child, LIMIT);
+    let Some(status) = status else {
+        panic!("{label}: no exit within {LIMIT:?} under CHEZZI_GC_STRESS=1");
     };
-    let out_reader = drain(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let err_reader = drain(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let deadline = Instant::now() + LIMIT;
-    let status = loop {
-        if let Some(st) = child.try_wait().expect("try_wait") {
-            break st;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("{label}: no exit within {LIMIT:?} under CHEZZI_GC_STRESS=1");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let out = out_reader.join().expect("stdout reader");
-    let err = err_reader.join().expect("stderr reader");
     assert!(
         status.success() && out.contains(" 0 failed, 0 errored") && !out.contains("file error"),
         "{label}: exit {status}\nstdout:\n{out}\nstderr:\n{err}"

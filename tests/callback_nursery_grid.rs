@@ -6,14 +6,16 @@
 //! process under a timeout and its printed value is checked. Go (`sync.Mutex` held across 4
 //! goroutines joined by a `sync.WaitGroup`, 3 callers x 20 rounds, `GOMAXPROCS(1)`) prints `240`.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/spread.rs"]
 mod spread;
 
+use child_end::end_within;
 use spread::spread_cells;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -28,7 +30,7 @@ fn run(src: &str, threads: &str) -> Option<(i32, String, String)> {
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join("main.chz");
     std::fs::write(&path, src).expect("write program");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
         .arg(&path)
         .env("CHEZZI_THREADS", threads)
@@ -37,22 +39,7 @@ fn run(src: &str, threads: &str) -> Option<(i32, String, String)> {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s);
-        }
-        if start.elapsed() > LIMIT {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let mut out = String::new();
-    let mut err = String::new();
-    let _ = child.stdout.take().unwrap().read_to_string(&mut out);
-    let _ = child.stderr.take().unwrap().read_to_string(&mut err);
+    let (status, out, err) = end_within(child, LIMIT);
     let _ = std::fs::remove_dir_all(&dir);
     status.map(|s| (s.code().unwrap_or(-1), out, err))
 }

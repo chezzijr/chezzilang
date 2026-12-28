@@ -11,13 +11,15 @@
 //! Each run is its own process and must exit 0 with its golden stdout within [`LIMIT`]. A run that
 //! outlives the bound is killed and FAILS. It is never retried.
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/grid_tests.rs"]
 #[macro_use]
 mod grid_tests;
 
-use std::io::Read as _;
+use child_end::end_within;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The bound on one run. A fixed run ends in well under 1 s in a debug build.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -169,30 +171,12 @@ fn assert_cell(kind: &str, threads: &str) {
         }
         other => panic!("unknown thread count {other}"),
     }
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    let deadline = Instant::now() + LIMIT;
-    let status = loop {
-        if let Some(st) = child.try_wait().expect("try_wait") {
-            break Some(st);
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, out, err) = end_within(child, LIMIT);
     let Some(status) = status else {
         let _ = std::fs::remove_dir_all(&dir);
         panic!("{name}: no exit within {LIMIT:?} (a FIFO syscall kept its runner slot)");
     };
-    let (mut out, mut err) = (String::new(), String::new());
-    if let Some(mut o) = child.stdout.take() {
-        let _ = o.read_to_string(&mut out);
-    }
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut err);
-    }
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
         status.code(),

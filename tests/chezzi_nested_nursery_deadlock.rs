@@ -8,6 +8,11 @@
 
 use std::process::Command;
 
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
+
 /// The one deadlock header (plan 2026-11-17): every task of the run is blocked. A stuck inner
 /// nursery is reported only when every task of the run is asleep; each fatal shape below is one
 /// (Go twin: fatal, all goroutines asleep).
@@ -570,19 +575,6 @@ fn spawn_fixture(
     (dir, cmd.spawn().expect("spawn chezzi"))
 }
 
-/// Read a finished child's stdout and stderr.
-fn read_pipes(child: &mut std::process::Child) -> (String, String) {
-    use std::io::Read as _;
-    let (mut out, mut err) = (String::new(), String::new());
-    if let Some(mut o) = child.stdout.take() {
-        let _ = o.read_to_string(&mut out);
-    }
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut err);
-    }
-    (out, err)
-}
-
 /// The depth `recursive` runs at, per worker count.
 ///
 /// TICKET-112 lifted the T>=2 clamp: a nested eager body is an awake task of the run's awake
@@ -629,21 +621,12 @@ fn fixed_nested_nursery_shapes_complete_at_every_worker_count() {
         ];
         for (name, src, expect) in &fixtures {
             for round in 0..10 {
-                let (dir, mut child) = spawn_fixture(name, src, threads, round);
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-                let status = loop {
-                    match child.try_wait().expect("try_wait") {
-                        Some(st) => break Some(st),
-                        None if std::time::Instant::now() >= deadline => break None,
-                        None => std::thread::sleep(std::time::Duration::from_millis(20)),
-                    }
-                };
+                let (dir, child) = spawn_fixture(name, src, threads, round);
+                let (status, stdout, stderr) =
+                    end_within(child, std::time::Duration::from_secs(20));
                 let Some(status) = status else {
-                    let _ = child.kill();
-                    let _ = child.wait();
                     panic!("{name}, CHEZZI_THREADS={threads:?}, round {round}: no exit within 20s");
                 };
-                let (stdout, stderr) = read_pipes(&mut child);
                 let at = format!(
                     "{name}, CHEZZI_THREADS={threads:?}, round {round}: status {status}, \
                      stdout {stdout:?}, stderr {stderr:?}"
@@ -687,24 +670,15 @@ fn nested_nursery_genuine_deadlocks_still_fault_at_every_worker_count() {
     ] {
         for threads in WORKER_COUNTS {
             for round in 0..5 {
-                let (dir, mut child) = spawn_fixture(name, src, threads, round);
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-                let status = loop {
-                    match child.try_wait().expect("try_wait") {
-                        Some(st) => break Some(st),
-                        None if std::time::Instant::now() >= deadline => break None,
-                        None => std::thread::sleep(std::time::Duration::from_millis(20)),
-                    }
-                };
+                let (dir, child) = spawn_fixture(name, src, threads, round);
+                let (status, stdout, stderr) =
+                    end_within(child, std::time::Duration::from_secs(10));
                 let Some(status) = status else {
-                    let _ = child.kill();
-                    let _ = child.wait();
                     panic!(
                         "{name}, CHEZZI_THREADS={threads:?}, round {round}: a genuine deadlock must \
                          fault, not hang (no exit within 10s)"
                     );
                 };
-                let (stdout, stderr) = read_pipes(&mut child);
                 assert!(
                     status.code() == Some(1)
                         && stderr.contains(HEADER)
@@ -732,24 +706,15 @@ fn a_sibling_fault_cancels_a_task_parked_in_its_nested_nursery_body_at_every_wor
     ] {
         for threads in WORKER_COUNTS {
             for round in 0..8 {
-                let (dir, mut child) = spawn_fixture(name, src, threads, round);
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-                let status = loop {
-                    match child.try_wait().expect("try_wait") {
-                        Some(st) => break Some(st),
-                        None if std::time::Instant::now() >= deadline => break None,
-                        None => std::thread::sleep(std::time::Duration::from_millis(20)),
-                    }
-                };
+                let (dir, child) = spawn_fixture(name, src, threads, round);
+                let (status, stdout, stderr) =
+                    end_within(child, std::time::Duration::from_secs(10));
                 let Some(status) = status else {
-                    let _ = child.kill();
-                    let _ = child.wait();
                     panic!(
                         "{name}, CHEZZI_THREADS={threads:?}, round {round}: must fault `boom`, \
                          not hang (no exit within 10s)"
                     );
                 };
-                let (stdout, stderr) = read_pipes(&mut child);
                 assert!(
                     !status.success()
                         && stderr.contains("boom")

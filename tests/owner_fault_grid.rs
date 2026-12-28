@@ -7,14 +7,17 @@
 //! `DEADLINE_MS`, well past the child's 50 ms fault. CPython `asyncio.TaskGroup` cancels the body at
 //! once; Go's `panic` ends the process at 50 ms. A `defer` body is never cut (it is uncancellable).
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/spread.rs"]
 mod spread;
 
+use child_end::end_within;
 use spread::spread_cells;
 
 /// Runs `src` at `threads` workers; `None` = still running after `limit` (killed). With `stdin`,
@@ -71,26 +74,8 @@ fn run_with(
             }
         }
     });
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s);
-        }
-        if start.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
+    let (status, _, err) = end_within(child, limit);
     let out = reader.join().expect("stdout reader thread");
-    let mut err = String::new();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut err)
-        .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     status.map(|s| (s.code().unwrap_or(-1), out, err))
 }

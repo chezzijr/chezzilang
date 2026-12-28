@@ -8,9 +8,14 @@
 //! The twin (plan 2026-11-18-every-wait-parks Task 6): the same 2000 tasks each wait inside a
 //! nested `==` hook (`[E(1)] == [E(1)]`), whose hook runs as a frame and parks.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::drain;
 
 /// Spawned tasks, and values the sender sends.
 const TASKS: usize = 2000;
@@ -132,19 +137,8 @@ fn probe(name: &str, src: &str) -> Probe {
         .spawn()
         .expect("spawn chezzi");
     let pid = child.id();
-    // Drain the pipes on their own threads: 2000 lines can fill a pipe before the child exits.
-    let mut out_pipe = child.stdout.take().unwrap();
-    let mut err_pipe = child.stderr.take().unwrap();
-    let out_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        out_pipe.read_to_string(&mut s).unwrap();
-        s
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        err_pipe.read_to_string(&mut s).unwrap();
-        s
-    });
+    let out_reader = drain(child.stdout.take().unwrap());
+    let err_reader = drain(child.stderr.take().unwrap());
     let mut peak_threads = 0;
     let code = loop {
         if let Some(s) = child.try_wait().expect("wait") {
@@ -161,8 +155,8 @@ fn probe(name: &str, src: &str) -> Probe {
         std::thread::sleep(Duration::from_millis(5));
     };
     let wall = start.elapsed();
-    let stdout = out_reader.join().unwrap();
-    let stderr = err_reader.join().unwrap();
+    let text = |r: JoinHandle<Vec<u8>>| String::from_utf8(r.join().unwrap()).unwrap();
+    let (stdout, stderr) = (text(out_reader), text(err_reader));
     let _ = std::fs::remove_dir_all(&dir);
     Probe {
         code,

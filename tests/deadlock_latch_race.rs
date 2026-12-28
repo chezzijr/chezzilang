@@ -9,7 +9,12 @@
 //! `fatal error: all goroutines are asleep - deadlock!` as soon as the last goroutine blocks).
 
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 const HEADER: &str = "deadlock: every task is blocked";
 
@@ -44,7 +49,7 @@ fn run(name: &str, src: &str, threads: &str) -> (Option<i32>, String) {
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join("cell_test.chz");
     std::fs::write(&path, src).expect("write program");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("test")
         .arg("--timeout=300")
         .arg(&path)
@@ -56,27 +61,9 @@ fn run(name: &str, src: &str, threads: &str) -> (Option<i32>, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    let start = Instant::now();
-    let code = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s.code().unwrap_or(-1));
-        }
-        if start.elapsed() > Duration::from_secs(9) {
-            let _ = child.kill();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let out = child.wait_with_output().expect("output");
+    let (status, out, err) = end_within(child, Duration::from_secs(9));
     let _ = std::fs::remove_dir_all(&dir);
-    (
-        code,
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        ),
-    )
+    (status.map(|s| s.code().unwrap_or(-1)), out + &err)
 }
 
 #[test]

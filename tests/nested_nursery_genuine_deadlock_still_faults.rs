@@ -11,6 +11,11 @@
 
 use std::process::Command;
 
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
+
 #[test]
 fn genuine_deadlock_two_nurseries_deep_faults_instead_of_hanging() {
     for threads in ["1", "2", "4", "8"] {
@@ -29,7 +34,7 @@ fn genuine_deadlock_two_nurseries_deep_faults_instead_of_hanging() {
         )
         .expect("write genuine two-deep-nursery deadlock fixture");
 
-        let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+        let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
             .arg("run")
             .arg(&path)
             .env("CHEZZI_THREADS", threads)
@@ -38,17 +43,8 @@ fn genuine_deadlock_two_nurseries_deep_faults_instead_of_hanging() {
             .spawn()
             .expect("spawn chezzi");
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let status = loop {
-            match child.try_wait().expect("try_wait") {
-                Some(st) => break Some(st),
-                None if std::time::Instant::now() >= deadline => break None,
-                None => std::thread::sleep(std::time::Duration::from_millis(20)),
-            }
-        };
+        let (status, _, stderr) = end_within(child, std::time::Duration::from_secs(10));
         let Some(status) = status else {
-            let _ = child.kill();
-            let _ = child.wait();
             panic!(
                 "CHEZZI_THREADS={threads}: a receiver parked two nurseries deep on a channel with no \
                  possible sender must fault `deadlock: …` at rc=1, not hang forever with no output \
@@ -56,11 +52,6 @@ fn genuine_deadlock_two_nurseries_deep_faults_instead_of_hanging() {
             );
         };
 
-        let mut stderr = String::new();
-        if let Some(mut e) = child.stderr.take() {
-            use std::io::Read as _;
-            let _ = e.read_to_string(&mut stderr);
-        }
         assert!(
             !status.success(),
             "CHEZZI_THREADS={threads}: expected a nonzero exit for an undetected deadlock, got \

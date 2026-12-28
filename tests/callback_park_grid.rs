@@ -15,14 +15,16 @@
 //! parks its task and never hands the worker's slot to a replacement thread (plan
 //! 2026-11-07-defer-drain-frames; Go parks a goroutine that waits in a deferred func).
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/grid_tests.rs"]
 #[macro_use]
 mod grid_tests;
 
-use std::io::Read;
+use child_end::end_within;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The one deadlock header (plan 2026-11-17): every task of the run is blocked.
 const HEADER: &str = "deadlock: every task is blocked";
@@ -797,7 +799,7 @@ fn run_counted(
     std::fs::create_dir_all(&dir).expect("temp dir");
     let file = if test_fn { "main_test.chz" } else { "main.chz" };
     std::fs::write(dir.join(file), src).expect("write program");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg(if test_fn { "test" } else { "run" })
         .arg(file)
         .current_dir(&dir)
@@ -808,32 +810,7 @@ fn run_counted(
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s);
-        }
-        if start.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let mut out = String::new();
-    let mut err = String::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut out)
-        .unwrap();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut err)
-        .unwrap();
+    let (status, out, err) = end_within(child, limit);
     let _ = std::fs::remove_dir_all(&dir);
     let mut demotes = None;
     let err: String = err

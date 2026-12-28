@@ -17,11 +17,14 @@
 //! must fail here, as it did in the per-example tests this aggregate replaced.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/spread.rs"]
 mod spread;
 
+use child_end::end_within;
 use spread::spread_cells;
 
 const LIMIT: Duration = Duration::from_secs(30);
@@ -80,7 +83,7 @@ fn golden(src: &str) -> Golden {
 }
 
 fn run(root: &Path, src: &Path) -> Result<(Option<i32>, String, String), String> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
         .arg(src)
         .current_dir(root)
@@ -89,23 +92,11 @@ fn run(root: &Path, src: &Path) -> Result<(Option<i32>, String, String), String>
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("spawn: {e}"))?;
-    let start = Instant::now();
-    loop {
-        if child.try_wait().map_err(|e| e.to_string())?.is_some() {
-            break;
-        }
-        if start.elapsed() > LIMIT {
-            let _ = child.kill();
-            return Err(format!("no exit within {LIMIT:?}"));
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    let (status, out, err) = end_within(child, LIMIT);
+    match status {
+        Some(s) => Ok((s.code(), out, err)),
+        None => Err(format!("no exit within {LIMIT:?}")),
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    Ok((
-        out.status.code(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
 }
 
 fn sorted(s: &str) -> Vec<&str> {
