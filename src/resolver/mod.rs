@@ -861,17 +861,26 @@ pub fn module_keys(graph: &ModuleGraph) -> Vec<String> {
 }
 
 /// Walk up from `entry`'s directory looking for `chezzi.toml`; that dir is the project root. None
-/// found → the entry's own directory.
+/// found → the entry's own directory. The walk needs the full path: a relative one has no parents
+/// above the current directory.
 pub fn find_root(entry: &Path) -> PathBuf {
-    let start = entry.parent().unwrap_or_else(|| Path::new("."));
-    let mut dir = Some(start);
+    let entry = abs(entry);
+    let mut start = entry.parent().unwrap_or(&entry).to_path_buf();
+    // `parent()` of `a/..` is `a`, a child. Only the OS knows what `..` after a symlink is.
+    if start
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        start = canonical_or_abs(&start);
+    }
+    let mut dir = Some(start.as_path());
     while let Some(d) = dir {
         if d.join("chezzi.toml").is_file() {
             return d.to_path_buf();
         }
         dir = d.parent();
     }
-    start.to_path_buf()
+    start
 }
 
 /// Walk up from `start` itself (typically the current working directory) looking for `chezzi.toml`;

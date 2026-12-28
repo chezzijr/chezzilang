@@ -522,3 +522,63 @@ fn a_manifest_entrypoint_bound_by_a_let_or_an_import_still_runs() {
     assert!(ok, "an import-bound entrypoint must run; stderr:\n{stderr}");
     assert!(stdout.contains("lib main"), "stdout:\n{stdout}");
 }
+
+// The marker is found from every spelling of the file. A relative path has no parents above the
+// current directory, so walking the path as typed stopped too early: at `""` (`cannot resolve :`) or
+// inside `src/` (the wrong root).
+#[test]
+fn test_command_finds_the_root_from_every_path_spelling() {
+    let t = TmpDir::new();
+    t.write("chezzi.toml", "[project]\n");
+    t.write(
+        "src/x.chz",
+        "fn add(a: int, b: int) -> int {\n    return a + b\n}\n",
+    );
+    t.write(
+        "src/x_test.chz",
+        "import add from src.x\n\ntest fn adds() {\n    assert add(1, 2) == 3\n}\n",
+    );
+    std::fs::create_dir(t.join("src/sub")).unwrap();
+    let absolute = t.join("src/x_test.chz").to_string_lossy().into_owned();
+    for (dir, arg) in [
+        ("", "src/x_test.chz"),
+        ("", "./src/x_test.chz"),
+        ("", "src"),
+        ("", "."),
+        ("", absolute.as_str()),
+        ("src", "x_test.chz"),
+        ("src", "."),
+        ("src/sub", "../x_test.chz"),
+        ("src/sub", ".."),
+    ] {
+        let (stdout, stderr, ok) = run(&t.join(dir), &["test", arg]);
+        assert!(
+            ok && stdout.contains("1 passed"),
+            "`chezzi test {arg}` in {dir:?}:\n{stdout}{stderr}"
+        );
+    }
+    let (stdout, stderr, ok) = run(&t.join("src"), &["check", "x_test.chz"]);
+    assert!(ok, "`chezzi check x_test.chz` in src:\n{stdout}{stderr}");
+}
+
+// `..` after a symlinked directory goes to the parent of the link's TARGET, as the OS opens it. The
+// root comes from there too, not from the directory that holds the link.
+#[cfg(unix)]
+#[test]
+fn the_root_follows_a_symlink_before_a_dotdot() {
+    let t = TmpDir::new();
+    t.write("other/chezzi.toml", "[project]\n");
+    t.write("other/dep.chz", "fn f() -> int {\n    return 1\n}\n");
+    t.write("other/main.chz", "import f from dep\nprint(f())\n");
+    t.write("other/b/chezzi.toml", "[project]\n");
+    t.write("proj/chezzi.toml", "[project]\n");
+    std::os::unix::fs::symlink("../other/b", t.join("proj/link")).unwrap();
+    let absolute = t.join("proj/link/../main.chz");
+    for arg in ["link/../main.chz", absolute.to_str().unwrap()] {
+        let (stdout, stderr, ok) = run(&t.join("proj"), &["run", arg]);
+        assert!(
+            ok && stdout == "1\n",
+            "`chezzi run {arg}`:\n{stdout}{stderr}"
+        );
+    }
+}
