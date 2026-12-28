@@ -1,16 +1,16 @@
-//! `std._fd` — an open file, a FIFO, a device, a console stream, a socket, an end of a pipe or a
-//! child process, as an opaque handle with free functions. This module makes the syscalls and nothing else: lines, buffers and texts are Chezzi
+//! `std._fd` — an open file, a FIFO, a device, a console stream, a socket, an end of a pipe, a
+//! child process or an fd that C owns, as an opaque handle with free functions. This module makes the syscalls and nothing else: lines, buffers and texts are Chezzi
 //! code (`std/io.chz`, `std/net.chz`, `std/process.chz`). A new primitive is a declaration in `std/_fd.chz`, a function here and a
 //! [`MEMBERS`] row.
 
-use super::file_fd::{FileFd, closed};
+use super::file_fd::{self, FileFd, closed};
 use super::socket_fd::{ListenFd, StreamFd};
 use super::{
     Host, HostError, Kind, NativeFn, NativeRet, expect_args, fs, net, process, result_of, signal,
 };
 use std::io::{self, Error, ErrorKind, PipeWriter, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, UdpSocket};
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -59,6 +59,8 @@ pub enum Backing {
     Stream(StreamFd),
     /// A listening socket that does not block.
     Listener(ListenFd),
+    /// Our own duplicate of an fd that C owns: it is only waited on.
+    Borrowed(OwnedFd),
     /// A child process. Its lock is its own, so a call takes it out of [`FdCore::inner`] first.
     Process(Arc<process::LiveChild>),
 }
@@ -104,12 +106,14 @@ impl FdCore {
             | Backing::Datagram(_)
             | Backing::Stream(_)
             | Backing::Listener(_)
+            | Backing::Borrowed(_)
             | Backing::Process(_) => None,
         };
         let raw = match &backing {
             Backing::Datagram(s) => Some(s.as_raw_fd()),
             Backing::Stream(s) => Some(s.as_raw_fd()),
             Backing::Listener(l) => Some(l.as_raw_fd()),
+            Backing::Borrowed(fd) => Some(fd.as_raw_fd()),
             Backing::Process(child) => Some(child.end_fd()),
             Backing::File(_) | Backing::Stdout | Backing::Stderr => None,
         };
@@ -248,7 +252,11 @@ fn read(h: &mut dyn Host) -> Result<NativeRet, HostError> {
         None => closed(),
         Some(Backing::Stdout | Backing::Stderr) => os_error(libc::EBADF),
         Some(
-            Backing::Datagram(_) | Backing::Stream(_) | Backing::Listener(_) | Backing::Process(_),
+            Backing::Datagram(_)
+            | Backing::Stream(_)
+            | Backing::Listener(_)
+            | Backing::Borrowed(_)
+            | Backing::Process(_),
         ) => os_error(libc::EOPNOTSUPP),
         Some(Backing::File(_)) if n == 0 => Ok(Vec::new()),
         Some(Backing::File(fd)) if core.waits => read_some(fd, n.min(MAX_ONE_READ as u64) as usize),
@@ -282,6 +290,7 @@ fn write(h: &mut dyn Host) -> Result<NativeRet, HostError> {
                 Backing::Datagram(_)
                 | Backing::Stream(_)
                 | Backing::Listener(_)
+                | Backing::Borrowed(_)
                 | Backing::Process(_),
             ) => os_error(libc::EOPNOTSUPP),
         }
@@ -309,6 +318,7 @@ fn seek(h: &mut dyn Host) -> Result<NativeRet, HostError> {
             | Backing::Datagram(_)
             | Backing::Stream(_)
             | Backing::Listener(_)
+            | Backing::Borrowed(_)
             | Backing::Process(_),
         ) => os_error(libc::ESPIPE),
         Some(Backing::File(fd)) => match whence {
@@ -371,6 +381,7 @@ impl Backing {
             | Backing::Stderr
             | Backing::Stream(_)
             | Backing::Listener(_)
+            | Backing::Borrowed(_)
             | Backing::Process(_) => None,
         }
     }
@@ -383,6 +394,7 @@ impl Backing {
             | Backing::Stderr
             | Backing::Datagram(_)
             | Backing::Listener(_)
+            | Backing::Borrowed(_)
             | Backing::Process(_) => None,
         }
     }
@@ -395,6 +407,7 @@ impl Backing {
             | Backing::Stderr
             | Backing::Datagram(_)
             | Backing::Stream(_)
+            | Backing::Borrowed(_)
             | Backing::Process(_) => None,
         }
     }
@@ -611,9 +624,11 @@ fn local_addr(h: &mut dyn Host) -> Result<NativeRet, HostError> {
             Backing::Datagram(s) => s.local_addr().map(|a| a.to_string().into_bytes()),
             Backing::Stream(s) => s.local_addr_bytes(),
             Backing::Listener(l) => l.local_addr_bytes(),
-            Backing::File(_) | Backing::Stdout | Backing::Stderr | Backing::Process(_) => {
-                os_error(libc::ENOTSOCK)
-            }
+            Backing::File(_)
+            | Backing::Stdout
+            | Backing::Stderr
+            | Backing::Borrowed(_)
+            | Backing::Process(_) => os_error(libc::ENOTSOCK),
         },
     )?;
     Ok(io_ret(addr, NativeRet::Bytes))
@@ -663,7 +678,8 @@ fn arg_process(h: &mut dyn Host) -> Result<io::Result<Arc<process::LiveChild>>, 
             | Backing::Stderr
             | Backing::Datagram(_)
             | Backing::Stream(_)
-            | Backing::Listener(_),
+            | Backing::Listener(_)
+            | Backing::Borrowed(_),
         ) => os_error(libc::EBADF),
     })
 }
@@ -700,6 +716,50 @@ fn process_signal(h: &mut dyn Host) -> Result<NativeRet, HostError> {
         }
     });
     Ok(io_ret(sent, |()| NativeRet::Nil))
+}
+
+/// `borrow(number)`: a duplicate, so any number of tasks may wait on one number, and the netpoller
+/// never holds an fd that C closes and the OS gives out again.
+fn borrow(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "borrow", 1)?;
+    let number = libc::c_int::try_from(h.arg_int(0)?).unwrap_or(-1);
+    // SAFETY: `fcntl` takes any number; one that is not open is `EBADF`.
+    let made = match unsafe { libc::fcntl(number, libc::F_DUPFD_CLOEXEC, 0) } {
+        -1 => Err(Error::last_os_error()),
+        // SAFETY: the new fd is ours alone.
+        fd => Ok(unsafe { OwnedFd::from_raw_fd(fd) }),
+    };
+    Ok(io_ret(made, |fd| socket_ret(Backing::Borrowed(fd))))
+}
+
+/// `ready(fd, write, wait_ms)`: nothing, once a read (or a write) would not wait, or a park until
+/// then. An error and a hang-up count, as the syscall reports them at once.
+fn ready(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "ready", 3)?;
+    let core = h.arg_fd(0)?;
+    // `POLLPRI`, as the netpoller wakes on it too: else the call would park again at once.
+    let (interest, events) = match h.arg_bool(1)? {
+        false => (Interest::Read, libc::POLLIN | libc::POLLPRI),
+        true => (Interest::Write, libc::POLLOUT),
+    };
+    let wait_ms = h.arg_int(2)?;
+    // The lock keeps the fd open for the syscall.
+    let now = match (locked(&core.inner).as_ref(), &core.poll) {
+        (None, _) => closed(),
+        (Some(_), None) => os_error(libc::EOPNOTSUPP),
+        (Some(_), Some(poll)) => {
+            let mut row = [libc::pollfd {
+                fd: poll.fd,
+                events,
+                revents: 0,
+            }];
+            file_fd::poll(&mut row, 0).and_then(|()| match row[0].revents {
+                0 => Err(ErrorKind::WouldBlock.into()),
+                _ => Ok(()),
+            })
+        }
+    };
+    Ok(ready_ret(now, interest, wait_ms, |()| NativeRet::Nil))
 }
 
 /// `utf8_prefix(data)`: the length of the longest valid prefix, and is the rest one cut character?
@@ -747,6 +807,8 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("process_id", process_id, Kind::Inline),
     ("process_ended", process_ended, Kind::Fd),
     ("process_signal", process_signal, Kind::Fd),
+    ("borrow", borrow, Kind::Inline),
+    ("ready", ready, Kind::Fd),
     ("utf8_prefix", utf8_prefix, Kind::Inline),
 ];
 

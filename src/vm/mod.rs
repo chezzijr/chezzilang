@@ -52,7 +52,7 @@ use core::{
 use heap::{Fields, HandleKind, Heap, Identity, MapData, MapEntry, ModuleData, Obj, SetData};
 use op::{CapEntry, CapSrc, NO_IC, Op, Program, ProtoId, TID_NONE, WaitMeta};
 use quiesce::RunHalt;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use value::{GcRef, Value, ValueView};
 
@@ -1315,6 +1315,8 @@ pub struct Vm {
     /// op ENTRY (after the `run_until` loop-top cancel check, so a sibling fault still wins): if set,
     /// clear it and return `Err("timeout")` instead of retrying the syscall. Snapshot-park path only.
     poll_timed_out: bool,
+    /// Live mirror of [`FiberCtx::poll_refused`].
+    poll_refused: i32,
     /// B1 — live mirror of [`FiberCtx::poll_limit`]: the limit of the socket op currently in flight on
     /// this fiber, decided when the call started ([`Vm::latch_timeout`]). A park REWINDS `ip` and
     /// re-executes the whole op, which would recompute `now + ms` from scratch — so an op that parks
@@ -1322,6 +1324,8 @@ pub struct Vm {
     /// arrived) would restart its budget on every park and could block forever. Cleared when the op
     /// finally returns a value. `None` = no op in flight.
     poll_limit: Option<Option<SockTimeout>>,
+    /// Live mirror of [`FiberCtx::errno`]: what the last C call of this fiber left in `errno`.
+    errno: std::ffi::c_int,
     /// Depth of native (Rust) callbacks currently on the host stack that re-enter Chezzi (operator
     /// overloads, `compare`/`hash`/`str` hooks, list HOFs, sorts, `Shared.update`, the executor
     /// drain, deferred calls). Their loop / recursion state lives on the Rust stack and cannot be

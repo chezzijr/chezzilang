@@ -23,6 +23,7 @@ pub mod compression;
 pub mod concurrency;
 pub mod crypto;
 pub mod encoding;
+mod errno;
 pub mod fd;
 pub mod ffi;
 mod file_fd;
@@ -496,6 +497,9 @@ pub trait Host {
             message: "this host does not support pinned callbacks".into(),
         })
     }
+    /// The C call of an extern fn has returned and left `errno` so ([`FfiOp::Errno`] reads it).
+    /// Default: no-op (a host with no `ffi.errno`).
+    fn set_errno(&mut self, _errno: std::ffi::c_int) {}
     /// `args[i]` as an owned string; errors if it is not a str.
     fn arg_str(&mut self, i: usize) -> Result<String, HostError>;
     /// `args[i]` as an insertion-ordered `map[str, str]`, returned as owned `(key, value)` pairs in
@@ -681,8 +685,8 @@ pub enum Kind {
     /// `read_line` is `unreachable!`); instead the engine demotes the worker around the call and
     /// gives its width slot back, so a runnable sibling is not starved (`Vm::invoke_native`).
     HostWait,
-    /// `std.ffi.pin`/`unpin`, named by its [`FfiOp`]. The engine runs them (`Vm::ffi_pin_native`)
-    /// because they add/remove a rooted closure in the run-shared pin table; the registered
+    /// `std.ffi.pin`/`unpin`/`errno`, named by its [`FfiOp`]. The engine runs them (`Vm::ffi_native`)
+    /// because they add/remove a rooted closure in the run-shared pin table, or read the task; the registered
     /// `ffi::intercepted` placeholder never executes.
     InterceptFfi(FfiOp),
 }
@@ -719,14 +723,16 @@ impl Kind {
     }
 }
 
-/// The `std.ffi` call a [`Kind::InterceptFfi`] member is: the engine's `Vm::ffi_pin_native` owns
-/// the run-shared pin table and roots.
+/// The `std.ffi` call a [`Kind::InterceptFfi`] member is: the engine's `Vm::ffi_native` owns
+/// the run-shared pin table and roots, and the `errno` of each task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FfiOp {
     /// `pin(cb)`: root the callback closure and return it unchanged.
     Pin,
     /// `unpin(cb)`: unroot the callback and poison its pinned trampolines.
     Unpin,
+    /// `errno()`: what the last C call of this task left in `errno`.
+    Errno,
 }
 
 impl HostError {
@@ -1288,12 +1294,13 @@ mod tests {
                     assert_eq!(kind, Kind::Blocking, "std.os.{name} must be blocking");
                     continue;
                 }
-                // `ffi.pin`/`unpin` mutate the run-shared pin table and root a closure, so the VM
+                // `ffi.pin`/`unpin` mutate the run-shared pin table and root a closure, and
+                // `errno` belongs to the task, so the VM
                 // runs them itself (`Kind::InterceptFfi`) instead of a plain inline native.
                 if module == "std.ffi" && matches!(kind, Kind::InterceptFfi(_)) {
                     assert!(
-                        matches!(name, "pin" | "unpin"),
-                        "std.ffi.{name} is the only InterceptFfi member"
+                        matches!(name, "pin" | "unpin" | "errno"),
+                        "std.ffi.{name} is no InterceptFfi member"
                     );
                     continue;
                 }
@@ -1391,6 +1398,8 @@ mod tests {
                 ("process_id", Kind::Inline),
                 ("process_ended", Kind::Fd),
                 ("process_signal", Kind::Fd),
+                ("borrow", Kind::Inline),
+                ("ready", Kind::Fd),
                 ("utf8_prefix", Kind::Inline),
             ]
         );

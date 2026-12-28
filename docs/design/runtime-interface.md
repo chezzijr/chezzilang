@@ -48,6 +48,7 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 |---|---|---|---|
 | `std._fd` | `open` `console` `read` `write` `seek` `close` `is_open` `waits` `has_position` `udp_bind` `recv_from` `send_to` `recv` `send` `accept` `connect` `connect_done` `connect_unix` `listen` `listen_unix` `set_nodelay` `set_keepalive` `local_addr` `peer_addr` `resolve` | stays | OS; the parts the other types stand on |
 | `std._fd` | `process_spawn` `process_id` `process_ended` `process_signal` | stays | OS. A process is an `Fd` too, and `process_spawn` gives four: the process and our ends of its pipes |
+| `std._fd` | `borrow` `ready` | stays | OS: a duplicate of an fd that a C library owns, and a wait on it (`ffi.wait_readable`) |
 | `std._fd` | `utf8_prefix` | stays | a loop over the bytes of each text read that ends inside a character |
 | `std._signal` | `open` `ignore` `reset` `send` | stays | OS; `open` gives an `Fd` |
 | `std.net` | `resolve` | stays | OS (`getaddrinfo` of a host with no port) |
@@ -84,8 +85,9 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 | `std.rand` | `seed` `float` `int` `bool` | measure | one shared state under a lock; the generator needs multiplication that wraps, and an `int` faults |
 | `std.uuid` | `v4` `uuid_seed` | moves | `secure_bytes` and a format; the seeded stream needs its own generator |
 | `std.ffi` | `null` `is_null` `alloc` `alloc_zeroed` `free` | stays | raw memory |
-| `std.ffi` | `load_X` `load_X_at` `store_X` `store_X_at`, X one of `int` `int8` `int16` `int32` `int64` `uint8` `uint16` `uint32` `uint64` `float` `float32` `bool` `ptr`; `load_str` `load_str_at` | stays | raw memory |
+| `std.ffi` | `load_X` `load_X_at` `store_X` `store_X_at`, X one of `int` `int8` `int16` `int32` `int64` `uint8` `uint16` `uint32` `uint64` `float` `float32` `bool` `ptr`; `load_str` `load_str_at` `load_bytes` `load_bytes_at` `store_bytes` `store_bytes_at` | stays | raw memory |
 | `std.ffi` | `pin` `unpin` | stays | the GC's root table; the engine runs them |
+| `std.ffi` | `errno` | stays | a value of the task, taken right after its C call |
 | `std.ffi` | `cast_int8` `cast_int16` `cast_int32` `cast_int64` `cast_uint8` `cast_uint16` `cast_uint32` `cast_uint64` `cast_float32` | measure | a mask and a sign; `cast_float32` stays, it rounds to a 32-bit float |
 
 Two std modules have native functions with no `MEMBERS` row. `std.json` (`_parse`, `_stringify`, `_escape`, `_encode`, `_nested`)
@@ -96,7 +98,7 @@ compiles to its own op: **stays**, it builds and walks heap values, one call per
 
 | type | answer | why |
 |---|---|---|
-| `Fd` (`std._fd`) | stays | the one OS handle: a file, a socket, a pipe or a child process; it has no methods. `File`, `Socket`, `Listener`, `UdpSocket` and `Child` are plain structs over it |
+| `Fd` (`std._fd`) | stays | the one OS handle: a file, a socket, a pipe, a child process or a duplicate of a C library's fd; it has no methods. `File`, `Socket`, `Listener`, `UdpSocket` and `Child` are plain structs over it |
 | `ProcResult`, `ClientResponse`, `Match`, `FileInfo` | moves | they hold fields only. A plain struct is enough once a native can fill one |
 | `Shared`, `RwShared`, `Atomic`, `AtomicInt` (`std.concurrency`), `Channel` | stays | scheduler and memory order. A `Shared` made of a spin lock in Chezzi cost 2.8x |
 | `ptr` (`std.ffi`) | stays | raw memory |
@@ -105,9 +107,8 @@ compiles to its own op: **stays**, it builds and walks heap values, one call per
 
 ## 5. Order of the next moves
 
-1. A public module for the parts, with fds a program brings from a C library.
-2. Stdin as an `Fd`, then `std.io`'s own functions.
-3. The rows of `std.process`, `std.fs`, `std.os`, `std.request`, `std.time`, `std.uuid` and `std.encoding` that say "moves".
+1. Stdin as an `Fd`, then `std.io`'s own functions.
+2. The rows of `std.process`, `std.fs`, `std.os`, `std.request`, `std.time`, `std.uuid` and `std.encoding` that say "moves".
    Each is small and needs no other.
 
 ## 6. Speed of the parts that moved

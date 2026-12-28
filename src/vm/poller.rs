@@ -40,7 +40,7 @@ use super::{Fiber, MnSched, ScopeCancel};
 use crate::native::fd::Interest;
 use polling::{Event, Events, Poller};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeSet, BinaryHeap, HashMap};
 use std::os::fd::{BorrowedFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -59,22 +59,62 @@ struct Parked {
     /// behavior). Readiness wins ties: the events loop removes the waiter it wakes before the timeout
     /// sweep, both under the same registry lock.
     deadline: Option<Instant>,
+    /// Tells apart the rows of [`Registry::deadlines`] that end at one instant.
+    seq: u64,
 }
 
-/// An fd with parked ops, and the ops in park order. Never empty in the registry.
+/// An fd with parked ops, and the ops of each direction in park order. Never empty in the registry.
 struct Entry {
     fd: RawFd,
-    waiters: Vec<Parked>,
+    /// Apart from the writers, so [`Entry::event`] needs no scan: each park asks for it.
+    readers: Vec<Parked>,
+    writers: Vec<Parked>,
 }
 
 /// The parked ops by poll key.
-type Registry = HashMap<usize, Entry>;
+#[derive(Default)]
+struct Registry {
+    fds: HashMap<usize, Entry>,
+    /// `(deadline, seq, poll key)` of each parked op with a deadline, and of no other, so the poll
+    /// thread finds the next one and the due ones without a scan. [`Registry::file_deadline`] adds a
+    /// row, [`take_waiters`] removes it.
+    deadlines: BTreeSet<(Instant, u64, usize)>,
+    next_seq: u64,
+}
+
+impl Registry {
+    /// File the deadline of a waiter of `key`. Is it the earliest one now?
+    fn file_deadline(&mut self, deadline: Instant, seq: u64, key: usize) -> bool {
+        let row = (deadline, seq, key);
+        self.deadlines.insert(row);
+        self.deadlines.first() == Some(&row)
+    }
+
+    /// The poll keys with a waiter whose deadline is `now` or earlier.
+    fn due(&self, now: Instant) -> Vec<usize> {
+        let due = self.deadlines.iter().take_while(|(d, ..)| *d <= now);
+        let mut keys: Vec<usize> = due.map(|&(.., key)| key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+}
 
 impl Entry {
     /// The oneshot event that covers every waiter.
     fn event(&self, key: usize) -> Event {
-        let wants = |interest| self.waiters.iter().any(|p| p.interest == interest);
-        Event::new(key, wants(Interest::Read), wants(Interest::Write))
+        Event::new(key, !self.readers.is_empty(), !self.writers.is_empty())
+    }
+
+    fn waiters(&self) -> impl Iterator<Item = &Parked> {
+        self.readers.iter().chain(&self.writers)
+    }
+
+    fn push(&mut self, p: Parked) {
+        match p.interest {
+            Interest::Read => self.readers.push(p),
+            Interest::Write => self.writers.push(p),
+        }
     }
 
     /// The fd, which is open while the entry is in the registry: each waiter roots its owner, and a
@@ -85,7 +125,7 @@ impl Entry {
     }
 }
 
-/// Remove the waiters of `key` that `pick` selects, in park order, for the caller to inject with the
+/// Remove the waiters of `key` that `pick` selects, in park order per direction, for the caller to inject with the
 /// registry lock released. The fd is armed for those that stay: an fd that is still ready fires at
 /// once, so a wake that a cancelled fiber did not use reaches the next one.
 fn take_waiters(
@@ -94,13 +134,19 @@ fn take_waiters(
     key: usize,
     mut pick: impl FnMut(&Parked) -> bool,
 ) -> Vec<Parked> {
-    let Some(entry) = reg.get_mut(&key) else {
+    let Some(entry) = reg.fds.get_mut(&key) else {
         return Vec::new();
     };
-    let taken = entry.waiters.extract_if(.., |p| pick(p)).collect();
-    if entry.waiters.is_empty() {
+    let mut taken: Vec<Parked> = entry.readers.extract_if(.., |p| pick(p)).collect();
+    taken.extend(entry.writers.extract_if(.., |p| pick(p)));
+    for p in &taken {
+        if let Some(d) = p.deadline {
+            reg.deadlines.remove(&(d, p.seq, key));
+        }
+    }
+    if entry.waiters().next().is_none() {
         let _ = poller.delete(entry.borrow_fd());
-        reg.remove(&key);
+        reg.fds.remove(&key);
     } else {
         poller
             .modify(entry.borrow_fd(), entry.event(key))
@@ -116,8 +162,9 @@ fn sweep_waiters(
     pick: impl Fn(&Parked) -> bool,
 ) -> Vec<Parked> {
     let keys: Vec<usize> = reg
+        .fds
         .iter()
-        .filter(|(_, e)| e.waiters.iter().any(&pick))
+        .filter(|(_, e)| e.waiters().any(&pick))
         .map(|(k, _)| *k)
         .collect();
     keys.into_iter()
@@ -346,7 +393,7 @@ impl NetPoller {
     fn new() -> Self {
         let inner = Arc::new(Inner {
             poller: Poller::new().expect("failed to create the netpoller"),
-            registry: Mutex::new(HashMap::new()),
+            registry: Mutex::default(),
             timers: Mutex::new(Timers::default()),
         });
         let t = Arc::clone(&inner);
@@ -393,15 +440,20 @@ impl NetPoller {
         if fiber.cancel_wakes(cancel.tripped()) || closed.load(Ordering::Acquire) {
             return Some(fiber);
         }
-        let entry = reg.entry(key).or_insert_with(|| Entry {
+        let seq = reg.next_seq;
+        reg.next_seq += 1;
+        let first = !reg.fds.contains_key(&key);
+        let entry = reg.fds.entry(key).or_insert_with(|| Entry {
             fd,
-            waiters: Vec::new(),
+            readers: Vec::new(),
+            writers: Vec::new(),
         });
-        entry.waiters.push(Parked {
+        entry.push(Parked {
             fiber,
             sched,
             interest,
             deadline,
+            seq,
         });
         let ev = entry.event(key);
         // SAFETY: `fd` is owned by the live `FdCore` rooted on the parked fiber's operand stack.
@@ -411,21 +463,32 @@ impl NetPoller {
         // `deregister` deletes it before the drop) or wins (this park is refused before it ever
         // arms the fd). Either way `add` never arms a closed or reused fd, satisfying `add`'s
         // delete-before-drop contract.
-        if entry.waiters.len() == 1 {
-            unsafe { self.inner.poller.add(fd, ev) }.expect("netpoller add");
+        if first {
+            if let Err(e) = unsafe { self.inner.poller.add(fd, ev) } {
+                // An fd that C gave can be one that `epoll` refuses: the netpoller's own, say. The
+                // call runs again and gives the error.
+                let Entry {
+                    mut readers,
+                    mut writers,
+                    ..
+                } = reg.fds.remove(&key).expect("filed above");
+                let Parked { fiber, .. } = readers.pop().or(writers.pop()).expect("one waiter");
+                let errno = e.raw_os_error().unwrap_or(libc::EINVAL);
+                fiber.ctx.poll_refused.store(errno, Ordering::Relaxed);
+                return Some(fiber);
+            }
         } else {
             self.inner
                 .poller
                 .modify(entry.borrow_fd(), ev)
                 .expect("netpoller modify");
         }
-        // D6c — if this park carries a timeout deadline, wake the poll thread so its in-flight `wait()`
-        // re-bounds its timeout (this deadline may be sooner than the one it is sleeping until), exactly
-        // like `submit_timer`. `notify` reaches the current or following `wait`, so no lost-wakeup
-        // window between `next_timeout`'s read and the `wait`. No-op cost for a `None` (park-forever) op
-        // is avoided by gating the notify on `deadline.is_some()`.
+        // D6c — the poll thread sleeps until the earliest deadline, so wake it only for an earlier
+        // one: a wake per park makes N parks cost N wakes. `notify` reaches the current or following
+        // `wait`, so there is no lost-wakeup window between `next_timeout`'s read and the `wait`.
+        let earliest = deadline.is_some_and(|d| reg.file_deadline(d, seq, key));
         drop(reg);
-        if deadline.is_some() {
+        if earliest {
             let _ = self.inner.poller.notify();
         }
         None
@@ -523,9 +586,11 @@ fn fire_due_socket_timeouts(inner: &Inner) {
     let now = Instant::now();
     let timed_out = {
         let mut reg = inner.registry.lock().unwrap_or_else(|e| e.into_inner());
-        sweep_waiters(&inner.poller, &mut reg, |p| {
-            p.deadline.is_some_and(|d| d <= now)
-        })
+        let due = |p: &Parked| p.deadline.is_some_and(|d| d <= now);
+        reg.due(now)
+            .into_iter()
+            .flat_map(|key| take_waiters(&inner.poller, &mut reg, key, due))
+            .collect::<Vec<_>>()
     };
     for Parked { fiber, sched, .. } in timed_out {
         // The rewound op resumes, sees this, returns Err("timeout"). A store through `&`: this
@@ -563,8 +628,7 @@ fn wake_ready(inner: &Inner, events: &Events) {
 /// The `wait` timeout: how long until the nearest deadline across BOTH the timer heap (`sleep_ms`,
 /// D6b) AND the socket-timeout registry (D6c), `None` if neither has a pending deadline.
 /// `saturating_duration_since` yields `Duration::ZERO` for an already-past deadline, so `wait` returns
-/// immediately and `fire_due_timers` / `fire_due_socket_timeouts` run it. The socket fold is a small
-/// linear scan of the registry's `deadline`s (most are `None`); a parked fd with no timeout never
+/// immediately and `fire_due_timers` / `fire_due_socket_timeouts` run it. A parked fd with no timeout never
 /// bounds the wait, so a timeout-free server still blocks until readiness.
 fn next_timeout(inner: &Inner) -> Option<Duration> {
     let now = Instant::now();
@@ -574,10 +638,7 @@ fn next_timeout(inner: &Inner) -> Option<Duration> {
     };
     let sock_dl = {
         let reg = inner.registry.lock().unwrap_or_else(|e| e.into_inner());
-        reg.values()
-            .flat_map(|e| &e.waiters)
-            .filter_map(|p| p.deadline)
-            .min()
+        reg.deadlines.first().map(|&(d, ..)| d)
     };
     // Earliest of the two pending deadlines (either may be `None`).
     let nearest = match (timer_dl, sock_dl) {
@@ -681,6 +742,78 @@ mod tests {
         while !f() {
             assert!(Instant::now() < deadline, "{what} did not happen within 5s");
             std::thread::yield_now();
+        }
+    }
+
+    /// Only an earlier deadline than every other says "wake the poll thread": a wake per park makes N
+    /// parks cost N wakes.
+    #[test]
+    fn only_the_earliest_deadline_asks_for_a_wake() {
+        let mut reg = Registry::default();
+        let now = Instant::now();
+        let at = |s| now + Duration::from_secs(s);
+        assert!(reg.file_deadline(at(5), 0, 1), "the first one");
+        assert!(!reg.file_deadline(at(5), 1, 2), "the same instant");
+        assert!(!reg.file_deadline(at(9), 2, 3), "a later one");
+        assert!(reg.file_deadline(at(1), 3, 2), "an earlier one");
+        assert_eq!(reg.due(now), Vec::<usize>::new());
+        assert_eq!(reg.due(at(5)), [1, 2], "each key once");
+    }
+
+    /// Each way out of the registry takes the waiter's deadline along: a row that stays would be due
+    /// for ever, and the poll thread would spin on it. Two waiters per fd: a timeout takes the row of
+    /// the earlier one, every other way takes both.
+    #[test]
+    fn every_way_out_of_the_registry_takes_the_deadline() {
+        let rows = |key: usize| {
+            let service = SERVICE.get().expect("a park started it");
+            let reg = service.lock_registry();
+            reg.deadlines.iter().filter(|(.., k)| *k == key).count()
+        };
+        let far = Instant::now() + Duration::from_secs(3600);
+        for (i, way) in ["event", "close", "drain", "timeout"]
+            .into_iter()
+            .enumerate()
+        {
+            let key = usize::MAX - 100 - i;
+            let (mut client, server) = loopback_pair();
+            let sched = mk_sched();
+            let first = match way {
+                "timeout" => Instant::now() + Duration::from_millis(20),
+                _ => far,
+            };
+            for deadline in [first, far] {
+                sched.inflight.fetch_add(1, Ordering::Relaxed);
+                let back = register(
+                    key,
+                    server.as_raw_fd(),
+                    Interest::Read,
+                    mk_fiber(),
+                    Arc::clone(&sched),
+                    no_cancel(),
+                    Arc::default(),
+                    Some(deadline),
+                );
+                assert!(back.is_none(), "{way}: parked");
+            }
+            let left = match way {
+                "event" => {
+                    client.write_all(b"x").unwrap();
+                    0 // nobody reads it, so the second waiter wakes too
+                }
+                "close" => {
+                    deregister(key);
+                    0
+                }
+                "drain" => {
+                    drain_where(&sched, &|_| true);
+                    0
+                }
+                _ => 1,
+            };
+            wait_until(|| rows(key) == left, way);
+            deregister(key);
+            assert_eq!(rows(key), 0, "{way}");
         }
     }
 
@@ -1032,7 +1165,7 @@ mod tests {
         assert_eq!(injected(&sched), [1]);
         step(&net);
         assert_eq!(injected(&sched), [1, 2]);
-        assert!(net.lock_registry().is_empty(), "the last wake disarms");
+        assert!(net.lock_registry().fds.is_empty(), "the last wake disarms");
         drop(server);
     }
 
@@ -1189,8 +1322,9 @@ mod tests {
             SERVICE
                 .get_or_init(NetPoller::new)
                 .lock_registry()
+                .fds
                 .values()
-                .flat_map(|e| &e.waiters)
+                .flat_map(|e| e.waiters())
                 .any(|p| NetPoller::wakes(p, sched, &|f: &Fiber| f.woken_by(family)))
         }
         let (mut client_a1, server_a1) = loopback_pair();

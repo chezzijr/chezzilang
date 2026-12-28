@@ -226,7 +226,7 @@ fn callback_str_param_receives_copied_text() {
     let out = crate::vm::run_capture(&src).expect("run");
     assert_eq!(
         out,
-        "hello\n6\n!callback argument 0 is NULL for a declared `str` parameter\n0\n!callback argument 0: C string is not valid UTF-8 (first bad byte at offset 0); read the raw bytes with ffi.load_uint8_at\n0\n"
+        "hello\n6\n!callback argument 0 is NULL for a declared `str` parameter\n0\n!callback argument 0: C string is not valid UTF-8 (first bad byte at offset 0); read the raw bytes with ffi.load_bytes\n0\n"
     );
 }
 

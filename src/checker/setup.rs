@@ -111,6 +111,8 @@ impl Checker {
             in_fn_body: false,
             let_binders: Vec::new(),
             coalesce_join: false,
+            coalesce_open: 0,
+            coalesce_failed: HashMap::new(),
             in_default_provider: false,
             decl_site_default: false,
             default_binders: Vec::new(),

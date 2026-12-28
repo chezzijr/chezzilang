@@ -1158,6 +1158,11 @@ struct Checker {
     /// TICKET-239 — set by `infer_null_coalesce` just before it infers the `match` a `??` lowers
     /// to, and taken at the entry of `infer_match`, so a side mismatch names `??`, not "branches".
     coalesce_join: bool,
+    /// How many right sides of `??` are being read now.
+    coalesce_open: usize,
+    /// The right sides, by node, that had an error at the left payload type (and in which prepass
+    /// state), for the outermost open `??` (`infer_coalesce_right`).
+    coalesce_failed: HashMap<u32, Vec<(Ty, bool)>>,
     /// True while checking the body of a **default-argument provider** — the hidden zero-arg fn
     /// `desugar` synthesizes for a non-inline parameter/field default (`desugar::PROVIDER_PREFIX`).
     /// Its only reader is [`Checker::infer_try`]: a `?` there has no caller to propagate to, and the

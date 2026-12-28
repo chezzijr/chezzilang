@@ -120,12 +120,18 @@ pub(super) struct FiberCtx {
     /// M1.4 — atomic, so the poll thread (not attached to the GC) sets it through `&FiberCtx` and
     /// never holds a `&mut` to a registered context (see `RootRegistry::roots`).
     pub(super) poll_timed_out: AtomicBool,
+    /// The OS error of a park that the netpoller could not make, as `epoll` refuses the fd; 0 for
+    /// none. It travels as `poll_timed_out` does, and the call that runs again gives it.
+    pub(super) poll_refused: AtomicI32,
     /// B1 — the limit of the socket op in flight on this fiber, decided when the call started
     /// (`Some(None)`: it waits). Travels WITH the fiber across [`Vm::swap_ctx`] like
     /// `poll_timed_out`, because the whole op re-executes on every wake: without the latch each park
     /// would restart the budget, or take over a limit another task set in the meantime. Cleared when
     /// the op returns. `None` = no op in flight. M:N-only.
     pub(super) poll_limit: Option<Option<SockTimeout>>,
+    /// What the last C call of this fiber left in `errno` (`std.ffi.errno`). It travels with the
+    /// fiber, as another worker thread may run it after the call.
+    pub(super) errno: std::ffi::c_int,
     /// M1.4 — a spawned, not-yet-started fiber's task (callee + args), launched by `start_task` on
     /// its first schedule. It lives in the context, not in [`FiberState`], so the context alone
     /// roots it. `None` once started, and for every non-fiber context. NOT moved by `swap_ctx`.

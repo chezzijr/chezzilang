@@ -1,13 +1,11 @@
 # std._fd — the native side of an open file, of a socket and of a child process, internal to std: use
-# `std.io`, `std.net` and `std.process`.
+# `std.io`, `std.net`, `std.process` and `std.ffi`.
 #
-# An `Fd` is a file, a FIFO, a device, a console stream, a socket, our end of a child's pipe or a child
-# process. It is no number: it closes when nobody
+# An `Fd` is a file, a FIFO, a device, a console stream, a socket, our end of a child's pipe, a child
+# process or a duplicate of an fd that a C library owns. It is no number: it closes when nobody
 # holds it, and a closed one can never name another file. Every native function here is one OS operation
-# (`src/native/fd.rs`); buffers, lines and texts belong to the std types on top of it.
-
-import std.cmp
-import std.time
+# (`src/native/fd.rs`); buffers, lines and texts belong to the std types on top of it. It imports nothing,
+# so `std.ffi`, which needs only the wait, starts fast: Chezzi code over an `Fd` goes in `std._fdio`.
 
 # `open` mode: read an existing file
 READ: const int = 0
@@ -59,25 +57,13 @@ native fn recv(fd: Fd, n: int, wait_ms: int) -> bytes!
 # Send the first bytes of `data`, returning how many: at least 1, and 0 only when `data` is empty.
 # Waits while there is no room.
 native fn send(fd: Fd, data: bytes, wait_ms: int) -> int!
-# Send all of `data`, returning its length. `limit` is the `wait_ms` of the whole call.
-fn send_all(fd: Fd, data: bytes, limit: int) -> int! {
-    size := data.len()
-    start := time.monotonic()
-    sent := send(fd, if size <= _BLOCK: data else: data[.._BLOCK], limit)?
-    while sent < size {
-        sent += send(fd, data[sent..sent + _BLOCK], left(limit, start))?
+
+# The `wait_ms` for an optional timeout.
+fn wait_ms(ms: int?) -> int {
+    match ms {
+        ?n { return if n > 0: n else: 0 }
+        None { return -1 }
     }
-    return ?size
-}
-
-# The most bytes of one `send`: a native call copies its bytes, so a big write goes in parts.
-_BLOCK: const int = 262144
-
-# What is left of the `wait_ms` `limit` of a call that began at `start`.
-fn left(limit: int, start: float) -> int {
-    if limit <= 0 { return limit }
-    spent := ((time.monotonic() - start) * 1000.0).to_int() ?? 0
-    return cmp.max(limit - spent, 0)
 }
 
 # the next connection of a listener
@@ -113,22 +99,15 @@ native fn process_id(fd: Fd) -> int
 # Wait until the process has ended, giving its exit code: -1 when a signal ended it. `wait_ms` is that
 # of `recv_from`.
 native fn process_ended(fd: Fd, wait_ms: int) -> int!
-# `process_ended` without a limit. When `timeout_ms > 0`, the process is killed after that time, and
-# the error is "timeout".
-fn process_wait(fd: Fd, timeout_ms: int) -> int! {
-    match process_ended(fd, if timeout_ms > 0: timeout_ms else: -1) {
-        ?code { return ?code }
-        !e {
-            if e.error() == "timeout" {
-                process_signal(fd, "KILL")?
-                process_ended(fd, -1)?
-            }
-            return !e.error()
-        }
-    }
-}
 # Send the signal `name` of `std.signal`. A process that has ended gets nothing, and that is no error.
 native fn process_signal(fd: Fd, name: str) -> !
+
+# A duplicate of the open fd `number` of a C library, only for `ready` and `close`. The library's own fd
+# is not changed.
+native fn borrow(number: int) -> Fd!
+# Wait until a read of `fd`, or a write with `write`, would not wait. An error or a closed other end
+# counts as ready. `wait_ms` is that of `recv_from`.
+native fn ready(fd: Fd, write: bool, wait_ms: int) -> !
 
 # How many bytes at the start of `data` are whole UTF-8 characters, and is the rest a character that
 # was cut? `false` with bytes left over: they are not UTF-8.

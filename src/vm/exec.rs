@@ -300,7 +300,9 @@ impl Vm {
             guard_ticket: None,
             held_gens: Vec::new(),
             poll_timed_out: false,
+            poll_refused: 0,
             poll_limit: None,
+            errno: 0,
             native_reentry: 0,
             guard_token: fresh_guard_token(),
             walk_base: 0,
@@ -401,9 +403,11 @@ impl Vm {
             // D6c — a socket timeout marker set by the poll thread (on the detached fiber's ctx) swaps
             // in here so the resumed socket op sees it at entry. M:N-only.
             std::mem::swap(&mut self.poll_timed_out, ctx.poll_timed_out.get_mut());
+            std::mem::swap(&mut self.poll_refused, ctx.poll_refused.get_mut());
             // B1 — the in-flight `read`'s latched deadline belongs to the parked fiber's op (which
             // re-executes on wake), so it swaps with the fiber exactly like `poll_timed_out`.
             std::mem::swap(&mut self.poll_limit, &mut ctx.poll_limit);
+            std::mem::swap(&mut self.errno, &mut ctx.errno);
         }
     }
 

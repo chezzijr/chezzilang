@@ -109,7 +109,7 @@ A cancel (a sibling's fault, an `os.exit`, a scope teardown) is observed only at
 points**, never at every instruction:
 
 - **loop back-edges**;
-- **blocking / park ops** (`recv`, `wait`, a socket op, a read or a write on a child's pipe, a blocking
+- **blocking / park ops** (`recv`, `wait`, a socket op, `ffi.wait_readable`, a read or a write on a child's pipe, a blocking
   native like `sleep_ms`);
 - **a nursery join** (the `}` of a `parallel`, a `chezzi test` daemon reap). A cancelled owner never runs the code after its join —
   the join itself raises the cancel (asyncio never runs code after a cancelled `async with`). The
@@ -161,7 +161,7 @@ native is ENTRY-only:
 | wait | checkpoint | a cancel arriving *during* it |
 |---|---|---|
 | `time.sleep_ms(ms)`, `time.timer(ms).recv()`, a `wait` timer arm | **continuous** | ends the wait at once |
-| `ch.recv()`, `ch.send()` on a full channel, `wait`, a socket op, a read or a write on a child's pipe, `Child.wait_child()` | continuous | ends the wait at once (a socket, a pipe or a child under a host frame: within 5 ms); the child lives on |
+| `ch.recv()`, `ch.send()` on a full channel, `wait`, a socket op, a read or a write on a child's pipe, `Child.wait_child()`, `ffi.wait_readable`, `ffi.wait_writable` | continuous | ends the wait at once (a socket, a pipe or a child under a host frame: within 5 ms); the child lives on |
 | `fs.*`, `request*`, the functions of `std.process`, `io.*` file I/O | **entry only** | observed after the syscall returns |
 | a `stdin` read, a C call | none while it runs | observed after it returns |
 

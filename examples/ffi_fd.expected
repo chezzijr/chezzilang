@@ -1,0 +1,5 @@
+write
+read b'\x00\x01 any bytes \xff'
+!timeout
+!Bad file descriptor (os error 9)
+!read failed: errno 9

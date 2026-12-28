@@ -1,0 +1,42 @@
+# std._fdio — what `std.net` and `std.process` share on top of `std._fd`, internal to std.
+
+import std._fd
+import Fd from std._fd
+import std.cmp
+import std.time
+
+# The most bytes of one `send`: a native call copies its bytes, so a big write goes in parts.
+_BLOCK: const int = 262144
+
+# Send all of `data`, returning its length. `limit` is the `wait_ms` of the whole call.
+fn send_all(fd: Fd, data: bytes, limit: int) -> int! {
+    size := data.len()
+    start := time.monotonic()
+    sent := _fd.send(fd, if size <= _BLOCK: data else: data[.._BLOCK], limit)?
+    while sent < size {
+        sent += _fd.send(fd, data[sent..sent + _BLOCK], left(limit, start))?
+    }
+    return ?size
+}
+
+# What is left of the `wait_ms` `limit` of a call that began at `start`.
+fn left(limit: int, start: float) -> int {
+    if limit <= 0 { return limit }
+    spent := ((time.monotonic() - start) * 1000.0).to_int() ?? 0
+    return cmp.max(limit - spent, 0)
+}
+
+# `_fd.process_ended` without a limit. When `timeout_ms > 0`, the process is killed after that time, and
+# the error is "timeout".
+fn process_wait(fd: Fd, timeout_ms: int) -> int! {
+    match _fd.process_ended(fd, if timeout_ms > 0: timeout_ms else: -1) {
+        ?code { return ?code }
+        !e {
+            if e.error() == "timeout" {
+                _fd.process_signal(fd, "KILL")?
+                _fd.process_ended(fd, -1)?
+            }
+            return !e.error()
+        }
+    }
+}

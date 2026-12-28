@@ -1,0 +1,48 @@
+# Drive a C library through its fd: wait with no thread held, call it, read `errno` when it fails.
+# A pipe made by C stands for the socket of a real library (`PQsocket` of libpq, say).
+import std.ffi
+import ptr, int32 from std.ffi
+import std.time
+
+extern "libc" {
+    fn pipe(fds: ptr) -> int32
+    fn read(fd: int32, buf: ptr, n: int) -> int
+    fn write(fd: int32, buf: ptr, n: int) -> int
+    fn close(fd: int32) -> int32
+}
+
+# C's `read`, as an error value when it fails
+fn c_read(fd: int, n: int) -> bytes! {
+    buf := ffi.alloc(n)
+    defer ffi.free(buf)
+    got := read(fd, buf, n)
+    if got < 0 { return !"read failed: errno {ffi.errno()}" }
+    return ?ffi.load_bytes(buf, got)
+}
+
+fds := ffi.alloc(8)
+_ := pipe(fds)
+r, w := (ffi.load_int32(fds), ffi.load_int32_at(fds, 4))
+ffi.free(fds)
+
+parallel {
+    spawn {
+        ffi.wait_readable(r).unwrap()
+        print("read", c_read(r, 100))
+    }
+    spawn {
+        time.sleep_ms(20)
+        print("write")
+        msg := b"\x00\x01 any bytes \xff"
+        buf := ffi.alloc(msg.len())
+        ffi.store_bytes(buf, msg)
+        _ := write(w, buf, msg.len())
+        ffi.free(buf)
+    }
+}
+
+print(ffi.wait_readable(r, ?20))
+_ := close(r)
+_ := close(w)
+print(ffi.wait_readable(r))
+print(c_read(r, 100))
