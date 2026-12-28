@@ -1,9 +1,14 @@
 //! TICKET-245 — a `parallel` nursery inside a `RwShared.write` closure, called from 3 tasks,
 //! hangs silently at `CHEZZI_THREADS=1` and `2` (expected `240`, as at the default worker count).
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 const SRC: &str = "import AtomicInt, RwShared from std.concurrency
 fn one(c: AtomicInt) {
@@ -49,20 +54,10 @@ fn run(threads: &str) -> String {
         .unwrap()
         .write_all(SRC.as_bytes())
         .unwrap();
-    let mut stdout = child.stdout.take().unwrap();
-    let start = Instant::now();
-    loop {
-        if child.try_wait().expect("try_wait").is_some() {
-            let mut s = String::new();
-            stdout.read_to_string(&mut s).unwrap();
-            return s.trim().to_string();
-        }
-        if start.elapsed() > Duration::from_secs(10) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return "TIMEOUT".to_string();
-        }
-        std::thread::sleep(Duration::from_millis(50));
+    let (status, out, _) = end_within(child, Duration::from_secs(10));
+    match status {
+        Some(_) => out.trim().to_string(),
+        None => "TIMEOUT".to_string(),
     }
 }
 

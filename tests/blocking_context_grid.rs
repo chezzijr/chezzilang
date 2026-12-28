@@ -5,14 +5,17 @@
 //! under a hard timeout at T=1, T=2 and T=0 (default), and compares against the RUN Go/CPython
 //! result recorded per cell.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/spread.rs"]
 mod spread;
 
+use child_end::end_within;
 use spread::spread_cells;
 
 /// Runs `src` at `threads` workers; `None` = still running after `limit` (killed).
@@ -58,32 +61,7 @@ fn run_with(
             let _ = w.write_all(b"x\n");
         })
     });
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s);
-        }
-        if start.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let mut out = String::new();
-    let mut err = String::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut out)
-        .unwrap();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut err)
-        .unwrap();
+    let (status, out, err) = end_within(child, limit);
     if let Some(f) = feeder {
         let _ = f.join();
     }

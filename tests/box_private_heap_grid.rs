@@ -10,7 +10,12 @@
 
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 /// The one deadlock header (plan 2026-11-17): every task of the run is blocked.
 const HEADER: &str = "deadlock: every task is blocked";
@@ -46,36 +51,12 @@ fn chezzi_env(args: &[&str], threads: Option<&str>, envs: &[(&str, &str)], secs:
     if let Some(t) = threads {
         cmd.env("CHEZZI_THREADS", t);
     }
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    // Drain both pipes on their own threads so a chatty child cannot block on a full pipe.
-    let mut out = child.stdout.take().unwrap();
-    let mut err = child.stderr.take().unwrap();
-    let out_t = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out.read_to_string(&mut s);
-        s
-    });
-    let err_t = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = err.read_to_string(&mut s);
-        s
-    });
-    let start = Instant::now();
-    let code = loop {
-        if let Some(st) = child.try_wait().expect("try_wait") {
-            break st.code();
-        }
-        if start.elapsed() > Duration::from_secs(secs) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, stdout, stderr) = end_within(child, Duration::from_secs(secs));
     Run {
-        stdout: out_t.join().unwrap(),
-        stderr: err_t.join().unwrap(),
-        code,
+        stdout,
+        stderr,
+        code: status.and_then(|s| s.code()),
     }
 }
 

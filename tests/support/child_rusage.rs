@@ -6,6 +6,9 @@
 #[cfg(unix)]
 use std::process::Command;
 
+#[path = "child_end.rs"]
+mod child_end;
+
 /// Per-child wall/user/sys via `libc::wait4` on the spawned pid, rather than `Child::wait()` (which
 /// surfaces no rusage) or `getrusage(RUSAGE_CHILDREN)` (which would aggregate every child this test
 /// binary has ever reaped — contaminated by any other subprocess-spawning test sharing the process).
@@ -78,7 +81,6 @@ fn run_rusage(
     std::process::ExitStatus,
     String,
 ) {
-    use std::io::Read;
     use std::os::unix::process::ExitStatusExt;
     use std::process::Stdio;
 
@@ -95,18 +97,8 @@ fn run_rusage(
     let mut child = cmd.spawn().expect("spawn chezzi");
     let pid = child.id() as libc::pid_t;
 
-    let mut stdout_pipe = child.stdout.take().expect("stdout piped");
-    let mut stderr_pipe = child.stderr.take().expect("stderr piped");
-    let stdout_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout_pipe.read_to_string(&mut s);
-        s
-    });
-    let stderr_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stderr_pipe.read_to_string(&mut s);
-        s
-    });
+    let stdout_reader = child_end::drain(child.stdout.take().expect("stdout piped"));
+    let _stderr_reader = child_end::drain(child.stderr.take().expect("stderr piped"));
 
     let mut status: libc::c_int = 0;
     let mut rusage: libc::rusage = unsafe { std::mem::zeroed() };
@@ -117,7 +109,7 @@ fn run_rusage(
     let wall = wall_start.elapsed();
 
     let stdout = stdout_reader.join().expect("stdout reader thread");
-    let _stderr = stderr_reader.join().expect("stderr reader thread");
+    let stdout = String::from_utf8(stdout).expect("the child wrote UTF-8");
     (
         wall,
         rusage,

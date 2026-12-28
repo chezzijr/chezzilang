@@ -5,6 +5,11 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
+
 const SRC: &str =
     "import std.concurrency\nimport Atomic, AtomicInt, RwShared, Shared from std.concurrency
 fn inc(n: int) -> int {
@@ -45,20 +50,13 @@ fn run_src(src: &str, tag: &str, threads: &str, seed: Option<u32>) -> (String, D
         Some(n) => cmd.env("CHEZZI_SCHED_SEED", n.to_string()),
         None => cmd.env_remove("CHEZZI_SCHED_SEED"),
     };
-    let mut child = cmd
+    let child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .expect("spawn chezzi");
-    while child.try_wait().expect("wait").is_none() && start.elapsed() < Duration::from_secs(40) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let _ = child.kill();
-    let out = child.wait_with_output().expect("output");
-    (
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        start.elapsed(),
-    )
+    let (_, out, _) = end_within(child, Duration::from_secs(40));
+    (out, start.elapsed())
 }
 
 #[test]

@@ -4,11 +4,15 @@
 //! H2: at `CHEZZI_THREADS=1` a cap-0 ping-pong keeps refilling `runnext`, so the ring never runs.
 
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/grid_tests.rs"]
 #[macro_use]
 mod grid_tests;
+
+use child_end::end_within;
 
 fn run(src: &str, threads: &str, tag: &str) -> Option<(String, String, Option<i32>)> {
     run_env(src, threads, None, tag)
@@ -31,30 +35,14 @@ fn run_env(
         Some(s) => cmd.env("CHEZZI_SCHED_SEED", s),
         None => cmd.env_remove("CHEZZI_SCHED_SEED"),
     };
-    let mut child = cmd
+    let child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    let start = Instant::now();
-    loop {
-        if child.try_wait().unwrap().is_some() {
-            let out = child.wait_with_output().unwrap();
-            let _ = std::fs::remove_dir_all(&dir);
-            return Some((
-                String::from_utf8_lossy(&out.stdout).into_owned(),
-                String::from_utf8_lossy(&out.stderr).into_owned(),
-                out.status.code(),
-            ));
-        }
-        if start.elapsed() > Duration::from_secs(20) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = std::fs::remove_dir_all(&dir);
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let (status, out, err) = end_within(child, Duration::from_secs(20));
+    let _ = std::fs::remove_dir_all(&dir);
+    status.map(|s| (out, err, s.code()))
 }
 
 const PINGPONG_STARVES_INNER_SIBLING: &str = r#"import AtomicInt from std.concurrency

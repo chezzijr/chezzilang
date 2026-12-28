@@ -7,13 +7,17 @@
 //! `recover` in `main` catches it; `os.Exit` runs no deferred call), CPython for the `Executor`
 //! API (`Future.result()` carries the job's exception; `ThreadPoolExecutor(max_workers=n)`).
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/child_rusage.rs"]
 mod child_rusage;
+
+use child_end::end_within;
 
 const THREADS: [&str; 3] = ["1", "2", "0"];
 const BOUND: Duration = Duration::from_secs(2);
@@ -90,7 +94,6 @@ fn run(name: &str, src: &str, mode: Mode, threads: &str, stdin_after: Option<Dur
     let start = Instant::now();
     let mut child = cmd.spawn().expect("spawn chezzi");
     let stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
     let out_reader = std::thread::spawn(move || {
         let mut stamps = Vec::new();
         for line in BufReader::new(stdout).lines() {
@@ -99,11 +102,6 @@ fn run(name: &str, src: &str, mode: Mode, threads: &str, stdin_after: Option<Dur
         }
         stamps
     });
-    let err_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s);
-        s
-    });
     let feeder = stdin_after.map(|d| {
         let mut stdin = child.stdin.take().unwrap();
         std::thread::spawn(move || {
@@ -111,27 +109,16 @@ fn run(name: &str, src: &str, mode: Mode, threads: &str, stdin_after: Option<Dur
             let _ = stdin.write_all(b"line\n");
         })
     });
-    let code = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s.code().unwrap_or(-1));
-        }
-        if start.elapsed() > Duration::from_secs(9) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    let (status, _, err) = end_within(child, Duration::from_secs(9));
     let wall = start.elapsed();
     if let Some(f) = feeder {
         let _ = f.join();
     }
     let stamps = out_reader.join().expect("stdout reader");
-    let err = err_reader.join().expect("stderr reader");
     let _ = std::fs::remove_dir_all(&dir);
     let out = stamps.iter().map(|(_, l)| format!("{l}\n")).collect();
     Got {
-        code,
+        code: status.map(|s| s.code().unwrap_or(-1)),
         out,
         err,
         wall,

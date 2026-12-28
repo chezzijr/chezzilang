@@ -4,11 +4,15 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/tmp_dir.rs"]
 mod tmp_dir;
 
+use child_end::drain;
 use tmp_dir::TmpDir;
 
 /// A program that must end on its own by then. Only a hang reaches it.
@@ -18,6 +22,7 @@ const HANG: Duration = Duration::from_secs(60);
 struct Prog {
     child: Child,
     out: BufReader<ChildStdout>,
+    err: JoinHandle<Vec<u8>>,
     _dir: TmpDir,
 }
 
@@ -56,9 +61,11 @@ fn start_with(src: &str, threads: &str, int_ignored: bool) -> Prog {
     };
     let mut child = cmd.spawn().unwrap();
     let out = BufReader::new(child.stdout.take().unwrap());
+    let err = drain(child.stderr.take().unwrap());
     Prog {
         child,
         out,
+        err,
         _dir: dir,
     }
 }
@@ -95,27 +102,29 @@ impl Prog {
     }
 
     /// Wait for the end: the rest of stdout, stderr, the status.
-    fn end(mut self) -> (String, String, ExitStatus) {
+    fn end(self) -> (String, String, ExitStatus) {
+        let group = -self.pid();
+        let Prog {
+            mut child,
+            out,
+            err,
+            _dir,
+        } = self;
+        // Not `end_within`: a hang must end the whole group.
+        let out = drain(out);
         let t = Instant::now();
         let status = loop {
-            if let Some(s) = self.child.try_wait().unwrap() {
+            if let Some(s) = child.try_wait().unwrap() {
                 break s;
             }
             if t.elapsed() > HANG {
-                self.signal_group(libc::SIGKILL);
+                send(group, libc::SIGKILL);
                 panic!("the program did not end");
             }
             std::thread::sleep(Duration::from_millis(5));
         };
-        let (mut out, mut err) = (String::new(), String::new());
-        self.out.read_to_string(&mut out).unwrap();
-        self.child
-            .stderr
-            .take()
-            .unwrap()
-            .read_to_string(&mut err)
-            .unwrap();
-        (out, err, status)
+        let text = |r: JoinHandle<Vec<u8>>| String::from_utf8(r.join().unwrap()).unwrap();
+        (text(out), text(err), status)
     }
 }
 

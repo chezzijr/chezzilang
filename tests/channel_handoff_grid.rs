@@ -36,10 +36,14 @@
 //! closed channel`, and the harness raises the same fault on `TrySendError.Closed`. So its close cells
 //! are the `send` ones.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 /// Runs `src` at `threads` workers with an optional `CHEZZI_SCHED_SEED`; `None` = still running
 /// after `limit` (killed), with whatever stdout it printed.
@@ -69,35 +73,10 @@ fn run_with(
     if let Some(s) = seed {
         cmd.env("CHEZZI_SCHED_SEED", s.to_string());
     }
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    let mut stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let out_t = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
-    });
-    let err_t = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s);
-        s
-    });
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s.code().unwrap_or(-1));
-        }
-        if start.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let out = out_t.join().unwrap();
-    let err = err_t.join().unwrap();
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, out, err) = end_within(child, limit);
     let _ = std::fs::remove_dir_all(&dir);
-    (status, out, err)
+    (status.map(|s| s.code().unwrap_or(-1)), out, err)
 }
 
 const HARNESS: &str = r#"import std.time

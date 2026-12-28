@@ -6,7 +6,12 @@
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 const THREADS: [&str; 3] = ["1", "2", "8"];
 
@@ -32,7 +37,7 @@ fn chezzi_test(name: &str, src: &str, threads: &str) -> (Option<i32>, String) {
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join(format!("{name}_test.chz"));
     std::fs::write(&path, src).expect("write program");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["test", "--max-heap=6000000"])
         .arg(&path)
         .env("CHEZZI_THREADS", threads)
@@ -43,17 +48,9 @@ fn chezzi_test(name: &str, src: &str, threads: &str) -> (Option<i32>, String) {
         .spawn()
         .expect("spawn chezzi");
     // A task that escapes the cap allocates for ever: kill it before it fills the machine.
-    let end = Instant::now() + Duration::from_secs(30);
-    while child.try_wait().expect("wait").is_none() {
-        if Instant::now() > end {
-            let _ = child.kill();
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let got = child.wait_with_output().expect("read the output");
+    let (status, out, err) = end_within(child, Duration::from_secs(30));
     let _ = std::fs::remove_dir_all(&dir);
-    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-    (got.status.code(), text(&got.stdout) + &text(&got.stderr))
+    (status.and_then(|s| s.code()), out + &err)
 }
 
 /// Run `check` over `cells`, four at a time, and fail with every miss.

@@ -6,6 +6,11 @@
 
 use std::process::Command;
 
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
+
 #[test]
 fn sibling_send_wakes_receiver_in_a_deeper_nursery_at_eight_workers() {
     for threads in ["1", "2", "4", "8"] {
@@ -37,7 +42,7 @@ fn sibling_send_wakes_receiver_in_a_deeper_nursery_at_eight_workers() {
             // Spawn-and-poll under a wall-clock deadline rather than `.output()`: a hung child (the
             // pre-fix peer-veto direction) never closes its pipes, so `.output()` would wedge this
             // test binary instead of failing it.
-            let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+            let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
                 .arg("run")
                 .arg(&path)
                 .env("CHEZZI_THREADS", threads)
@@ -45,32 +50,14 @@ fn sibling_send_wakes_receiver_in_a_deeper_nursery_at_eight_workers() {
                 .stderr(std::process::Stdio::piped())
                 .spawn()
                 .expect("spawn chezzi");
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let status = loop {
-                match child.try_wait().expect("try_wait") {
-                    Some(st) => break Some(st),
-                    None if std::time::Instant::now() >= deadline => break None,
-                    None => std::thread::sleep(std::time::Duration::from_millis(20)),
-                }
-            };
+            let (status, stdout, stderr) = end_within(child, std::time::Duration::from_secs(10));
             let Some(status) = status else {
-                let _ = child.kill();
-                let _ = child.wait();
                 panic!(
                     "CHEZZI_THREADS={threads} iteration {}/{ITERATIONS}: chezzi hung for 10s \
                      instead of returning",
                     i + 1
                 );
             };
-            let mut stdout = String::new();
-            let mut stderr = String::new();
-            use std::io::Read as _;
-            if let Some(mut o) = child.stdout.take() {
-                let _ = o.read_to_string(&mut stdout);
-            }
-            if let Some(mut e) = child.stderr.take() {
-                let _ = e.read_to_string(&mut stderr);
-            }
             assert!(
                 status.success(),
                 "CHEZZI_THREADS={threads} iteration {}/{ITERATIONS}: expected rc=0 and `got 42` (a \
@@ -125,7 +112,7 @@ fn an_ancestor_send_wakes_a_receiver_parked_in_a_deeper_nursery() {
         )
         .expect("write ancestor-send repro fixture");
 
-        let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+        let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
             .arg("run")
             .arg(&path)
             .env("CHEZZI_THREADS", threads)
@@ -133,28 +120,10 @@ fn an_ancestor_send_wakes_a_receiver_parked_in_a_deeper_nursery() {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("spawn chezzi");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let status = loop {
-            match child.try_wait().expect("try_wait") {
-                Some(st) => break Some(st),
-                None if std::time::Instant::now() >= deadline => break None,
-                None => std::thread::sleep(std::time::Duration::from_millis(20)),
-            }
-        };
+        let (status, stdout, stderr) = end_within(child, std::time::Duration::from_secs(10));
         let Some(status) = status else {
-            let _ = child.kill();
-            let _ = child.wait();
             panic!("CHEZZI_THREADS={threads}: chezzi hung for 10s instead of returning");
         };
-        let mut stdout = String::new();
-        let mut stderr = String::new();
-        use std::io::Read as _;
-        if let Some(mut o) = child.stdout.take() {
-            let _ = o.read_to_string(&mut stdout);
-        }
-        if let Some(mut e) = child.stderr.take() {
-            let _ = e.read_to_string(&mut stderr);
-        }
         assert!(
             status.success(),
             "CHEZZI_THREADS={threads}: expected rc=0 and `inner got 1` (an ancestor sender can \

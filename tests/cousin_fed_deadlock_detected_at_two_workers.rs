@@ -12,6 +12,11 @@
 
 use std::process::Command;
 
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
+
 #[test]
 fn cousin_fed_recovered_deadlock_is_fatal_not_a_hang_at_two_and_four_workers() {
     let program = "fn main() {\n    \
@@ -48,7 +53,7 @@ fn cousin_fed_recovered_deadlock_is_fatal_not_a_hang_at_two_and_four_workers() {
         let path = dir.join("cousin_fed.chz");
         std::fs::write(&path, program).expect("write cousin_fed fixture");
 
-        let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+        let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
             .arg("run")
             .arg(&path)
             .env("CHEZZI_THREADS", threads)
@@ -57,34 +62,14 @@ fn cousin_fed_recovered_deadlock_is_fatal_not_a_hang_at_two_and_four_workers() {
             .spawn()
             .expect("spawn chezzi");
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let status = loop {
-            match child.try_wait().expect("try_wait") {
-                Some(st) => break Some(st),
-                None if std::time::Instant::now() >= deadline => break None,
-                None => std::thread::sleep(std::time::Duration::from_millis(20)),
-            }
-        };
+        let (status, stdout, stderr) = end_within(child, std::time::Duration::from_secs(10));
         let Some(status) = status else {
-            let _ = child.kill();
-            let _ = child.wait();
             panic!(
                 "CHEZZI_THREADS={threads}: a task joining a nested nursery whose only child is \
                  genuinely deadlocked must abort with `deadlock`, not hang forever with no \
                  output (no exit within 10s)"
             );
         };
-
-        let mut stdout = String::new();
-        if let Some(mut o) = child.stdout.take() {
-            use std::io::Read as _;
-            let _ = o.read_to_string(&mut stdout);
-        }
-        let mut stderr = String::new();
-        if let Some(mut e) = child.stderr.take() {
-            use std::io::Read as _;
-            let _ = e.read_to_string(&mut stderr);
-        }
         // One global check (plan 2026-11-17): every task waits, so the one header lists every task
         // in pre-order, a task before its children (Go twin: fatal, all goroutines asleep).
         let listing = [

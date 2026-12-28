@@ -9,6 +9,11 @@
 
 use std::process::{Command, ExitStatus};
 
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
+
 /// `sh7.chz`: a `List.map` callback spins on a flag that a sleeping sibling sets.
 const SH7: &str = r#"import AtomicInt from std.concurrency
 import std.time
@@ -145,7 +150,7 @@ fn run_at_one_worker(tag: &str, src: &str, secs: u64) -> Option<(ExitStatus, Str
     let path = dir.join(format!("{tag}.chz"));
     std::fs::write(&path, src).expect("write fixture");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
         .arg(&path)
         .env("CHEZZI_THREADS", "1")
@@ -154,27 +159,11 @@ fn run_at_one_worker(tag: &str, src: &str, secs: u64) -> Option<(ExitStatus, Str
         .spawn()
         .expect("spawn chezzi");
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
-    let status = loop {
-        match child.try_wait().expect("try_wait") {
-            Some(st) => break Some(st),
-            None if std::time::Instant::now() >= deadline => break None,
-            // Poll against a deadline: a hung child never closes its pipes.
-            None => std::thread::sleep(std::time::Duration::from_millis(20)),
-        }
-    };
+    let (status, stdout, _) = end_within(child, std::time::Duration::from_secs(secs));
     let Some(status) = status else {
-        let _ = child.kill();
-        let _ = child.wait();
         let _ = std::fs::remove_dir_all(&dir);
         return None;
     };
-
-    let mut stdout = String::new();
-    if let Some(mut o) = child.stdout.take() {
-        use std::io::Read as _;
-        let _ = o.read_to_string(&mut stdout);
-    }
     let _ = std::fs::remove_dir_all(&dir);
     Some((status, stdout))
 }

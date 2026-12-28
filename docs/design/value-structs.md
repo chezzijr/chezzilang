@@ -1,7 +1,7 @@
 # Design: Value structs + escape analysis (memory/perf milestone)
 
-**Status: proposal, not started.** Decision support: read it to decide whether this is worth a
-milestone. Related: the memory levers in [`roadmap.md` §4](roadmap.md#4-optimizations-open-levers),
+**Status: stage 0 is counted and its decision is built (§5, 2026-12-28); the rest is a proposal, not started.** Decision support: read it to
+decide whether this is worth a milestone. Related: the memory levers in [`roadmap.md` §4](roadmap.md#4-optimizations-open-levers),
 the memory campaign in [`benchmarks.md`](../contributing/benchmarks.md), and the explicit-type
 alternative [the packed-storage proposal below](#proposal-packed-data-and-numeric-kernels).
 
@@ -94,12 +94,31 @@ Each stage lands with failing-then-green tests and gc-stress, and is measured ag
 `many_struct`/`many_map` baseline. Each stage can ship alone.
 
 - **Stage 0: analysis only.** Emit the classification as metadata; change nothing. Count how many
-  corpus struct sites are non-escaping. If few qualify, stop. **Counted, and few qualify (2026-12-27):** a text
-  scan of `std`, `examples`, `tests/chz` and `benches/chz` finds 29 of 2,652 constructor calls (1.1%; 26 of 2,291 on
-  2026-12-25) whose struct is bound to a local with only its fields read and written. Passing the struct to a function
-  or method that the JIT inlines ([`jit-optimizations.md`](jit-optimizations.md) §3.1) brings 15 more: 44 (1.7%). That is
-  an upper bound, since such a function can still return the struct. **Decision: stages 1-3 stay unbuilt.** What
-  would reopen them: a real program with struct allocation high in its profile.
+  corpus struct sites are non-escaping. If few qualify, stop.
+  **Counted at run time (2026-12-28): many enums qualify, fewer structs do.** A counter in the interpreter followed
+  every object of 33 benches and 224 examples (`main` a2a38236, `CHEZZI_JIT=0`, one worker):
+
+  | what happens to the object | enum, benches | enum, examples | struct, benches | struct, examples |
+  |---|---:|---:|---:|---:|
+  | only read where it was made | 31% | 38% | 11% | 18% |
+  | passed to a function, never stored | 62% | 4% | 0% | 9% |
+  | returned, then only read | 7% | 38% | 0% | 12% |
+  | objects | 14.5 M | 4,496 | 3.6 M | 1,018 |
+
+  The rest is stored, compared, printed or given to a native function. These are upper bounds: a compiler must prove
+  each case. The examples are small, and two echo servers make about half of their enums; with each program counted
+  equally, 63% of the enums and 38% of the structs of the examples fall in the three rows. `examples/primes_parallel.chz`
+  ran out of time and is not in the table. In compiled code a loop step with one such object took 160-350 cycles
+  (620 for `m.get(k)` with a missing key), and 52 or less without it. A `?` or a tuple took 580-760: it also left
+  compiled code. The older count (2026-12-27: 29 of 2,652 constructor calls, 1.1%) was a text scan: it left out
+  enums, and a call site in a hot loop counted once.
+  **Decision (2026-12-28), built the same day:** the JIT makes no object for an enum, struct or tuple that is only
+  read near where it was made ([`jit-abi.md`](jit-abi.md) §10). It is fast where it applies, and it applies at few
+  places. Sites that need no object now, of all such sites in `std`, `examples` and `benches/chz` (without
+  `virtual_obj`, the bench written for this): `m.get(k)` read at once 23 of 23, enum 3 of 1,137, struct 3 of 662,
+  tuple 5 of 76. The JIT refuses an object that is stored, passed, returned, or alive across a call or a loop step,
+  and most sites do one of these. The next step is to inline small functions that return `T?` or `T!`, with no object
+  for the result. Stages 1-3 below stay unbuilt: they are about structs that live longer or sit in a container.
 - **Stage 1: frame arena (3b-i).** Smallest blast radius; perf plus some memory.
 - **Stage 2: inline `List[P]`, read-mostly (3b-ii).** Lists whose elements are never aliased out and
   mutated; copy-on-read where safe, boxed `List` otherwise.
@@ -131,11 +150,10 @@ Each stage lands with failing-then-green tests and gc-stress, and is measured ag
 
 ## 8. Recommendation
 
-Do **Stage 0 first** as its own effort. It measures how much real code would benefit, at a fraction of
-the cost, and every later stage needs it. If a healthy fraction of sites are non-escaping, do Stage 1
-and reassess before stages 2-3. If not, keep the 55% already won, land the OS-return lever, and close
-the memory track: 2.2× Go on an all-structs benchmark is acceptable, and the single-object benches in
-`benchmarks.md` sit near 1.0× Go.
+Stage 0 is done, and the JIT makes no object for a value that is only read near where it was made (§5). Reassess
+stages 1-3 after small functions that return `T?` or `T!` are inlined. Until then keep the 55% already won, land the
+OS-return lever, and close the memory track: 2.2× Go on an all-structs benchmark is acceptable, and the single-object
+benches in `benchmarks.md` sit near 1.0× Go.
 
 ## 9. Explicit value and reference structs (owner preference, 2026-10-22)
 

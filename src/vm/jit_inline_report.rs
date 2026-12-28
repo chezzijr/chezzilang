@@ -167,15 +167,13 @@ fn chz_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `cargo test -p chezzi-vm --features jit the_inline_table -- --ignored --nocapture`. A call in a
-/// module that many programs import counts once.
-#[test]
-#[ignore = "prints a table"]
-fn the_inline_table() {
+/// Compile the repo's own programs, and give `visit` each with the directory it lies in. Returns how many
+/// files are no program of their own.
+pub(in crate::vm::jit) fn each_repo_program(
+    mut visit: impl FnMut(&Program, &dyn Fn(ProtoId) -> (&'static str, String)),
+) -> usize {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let root = root.canonicalize().expect("the repo");
-    let mut seen = HashSet::new();
-    let mut table: BTreeMap<(&str, &str, String), usize> = BTreeMap::new();
     let mut skipped = 0;
     let dirs = ["std", "examples", "tests/chz", "benches/chz"];
     for dir in dirs {
@@ -198,34 +196,48 @@ fn the_inline_table() {
                 skipped += 1;
                 continue;
             };
-            for (pid, proto) in program.protos.iter().enumerate() {
-                let module = program.modules[program.proto_home[pid]].id.0.clone();
+            visit(&program, &|pid| {
+                let module = &program.modules[program.proto_home[pid]].id.0;
                 let owner = dirs.into_iter().find(|d| module.starts_with(root.join(d)));
-                for (ip, op) in proto.code.iter().enumerate() {
-                    let Some(verdict) = site(&program, op) else {
-                        continue;
-                    };
-                    let line = proto.lines[ip];
-                    if !seen.insert((module.clone(), proto.name.clone(), line.line, line.col, ip)) {
-                        continue;
-                    }
-                    let kind = if matches!(op, Op::CallProto { .. }) {
-                        "fn"
-                    } else {
-                        "method"
-                    };
-                    if verdict.is_ok() {
-                        let path = module.strip_prefix(&root).unwrap_or(&module);
-                        println!("inlined\t{}:{}", path.display(), line.line);
-                    }
-                    let verdict = format!("{verdict:?}");
-                    *table
-                        .entry((owner.unwrap_or("other"), kind, verdict))
-                        .or_default() += 1;
-                }
-            }
+                let path = module.strip_prefix(&root).unwrap_or(module);
+                (owner.unwrap_or("other"), path.display().to_string())
+            });
         }
     }
+    skipped
+}
+
+/// `cargo test -p chezzi-vm --features jit the_inline_table -- --ignored --nocapture`. A call in a
+/// module that many programs import counts once.
+#[test]
+#[ignore = "prints a table"]
+fn the_inline_table() {
+    let mut seen = HashSet::new();
+    let mut table: BTreeMap<(&str, &str, String), usize> = BTreeMap::new();
+    let skipped = each_repo_program(|program, place| {
+        for (pid, proto) in program.protos.iter().enumerate() {
+            let (owner, path) = place(pid);
+            for (ip, op) in proto.code.iter().enumerate() {
+                let Some(verdict) = site(program, op) else {
+                    continue;
+                };
+                let line = proto.lines[ip];
+                if !seen.insert((path.clone(), proto.name.clone(), line.line, line.col, ip)) {
+                    continue;
+                }
+                let kind = if matches!(op, Op::CallProto { .. }) {
+                    "fn"
+                } else {
+                    "method"
+                };
+                if verdict.is_ok() {
+                    println!("inlined\t{path}:{}", line.line);
+                }
+                let verdict = format!("{verdict:?}");
+                *table.entry((owner, kind, verdict)).or_default() += 1;
+            }
+        }
+    });
     println!("skipped files: {skipped}");
     for ((dir, kind, verdict), n) in table {
         println!("{dir}\t{kind}\t{verdict}\t{n}");

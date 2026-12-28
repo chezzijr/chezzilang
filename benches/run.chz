@@ -52,7 +52,7 @@ fn main() {
         }
     }
 
-    benches := ["fib", "str", "primes", "loop", "list", "struct", "enum", "poly_method", "map", "map_str", "map_remove", "map_methods", "set", "unique", "for_range", "float", "str_scan", "toplevel", "mixed_ops", "small_fn", "recurse", "live_list", "empty"]
+    benches := ["fib", "str", "primes", "loop", "list", "struct", "enum", "poly_method", "map", "map_str", "map_remove", "map_methods", "set", "unique", "for_range", "float", "str_scan", "toplevel", "mixed_ops", "small_fn", "recurse", "live_list", "virtual_obj", "empty"]
     for name in benches {
         print("=== {name} ===")
         bench(name)

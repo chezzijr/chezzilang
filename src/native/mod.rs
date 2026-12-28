@@ -1367,6 +1367,7 @@ mod tests {
                 ("listen_unix", Kind::Blocking),
                 ("set_nodelay", Kind::Inline),
                 ("set_keepalive", Kind::Inline),
+                ("close_write", Kind::Inline),
                 ("local_addr", Kind::Inline),
                 ("peer_addr", Kind::Inline),
                 ("resolve", Kind::Blocking),

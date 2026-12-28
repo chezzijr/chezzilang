@@ -27,6 +27,7 @@ this page is the comparison and the fit verdict per lever. Live numbers are in
 | A call of a small function or method runs as its body | `inline_body` (`vm/jit_inline.rs`) | a call of `a + b`: 185 to 39 cycles per loop step, 29 written by hand (2026-12-27) |
 | Loop check without a call | `back_edge_poll` (`vm/jit_poll.rs`) | an empty loop step: 40 to 17 cycles |
 | Struct fields, list items, module globals and enum payloads read with plain loads | `vm/jit_access.rs`, `vm/jit_layout.rs` | a field read adds 8 to 12 cycles (28 before), a list read 12 (95 before) |
+| No heap object for an enum, struct or tuple that is only read near where it is made; `?` in compiled code | `virtual_objects` (`vm/jit_virtual.rs`) | cycles per loop step: `m.get(k) ?? 0` 258 to 116, a local struct 350 to 28, a tuple taken apart 636 to 41 (2026-12-28) |
 | One JIT module per run, shared by every `Vm` | `SharedJit` (`vm/jit.rs`) | no per-task compile |
 
 ## 2. What other engines do that Chezzi does not
@@ -42,7 +43,7 @@ stack, and a frozen ABI.
 | **Direct module-global load behind a generation guard** | CPython 3.11 `LOAD_GLOBAL` specialization | **landed 2026-12-26** | the slot index is in the op, so it needs no generation guard, only a test for an uninitialised slot (§3.3). |
 | **Map probe / hash inlining** | PyPy | **landed 2026-12-26 for `int` keys** | `vm/jit_map.rs`: a read, an overwrite and a membership test search the table inline. A `str` key still calls the helper: the string object has no fixed layout, and its hash is cached. |
 | **Arena allocation for short-lived objects** | Go, V8 | **now (listed)** | `str` builds many short-lived strings. An arena per safepoint window removes per-object free. |
-| **Escape analysis + stack allocation** | HotSpot, V8, Go | **later** | every struct and list is heap-allocated. Real but needs dataflow plus GC-root awareness; a fresh, mutable, non-escaping struct is the only safe case. |
+| **Escape analysis: no object for a value that never leaves** | PyPy, HotSpot, V8, Go | **landed 2026-12-28 for a value read near where it is made** | only while no safepoint can run, because the GC does not see a register; a deopt builds the object (`vm/jit_virtual.rs`). It takes each `m.get(k)` read at once, but few other sites ([`value-structs.md`](value-structs.md) §5). Next: a small function that returns `T?` or `T!`, inlined with no object for its result. |
 | **Unboxed float arithmetic** | V8 unboxed doubles, HotSpot | **landed 2026-12-27** | a float result has no word until something stores it, and a local that is always a float keeps its double in a register across a loop (`vm/jit_plain.rs`). Each write still encodes the word for the slot. |
 | **Loop optimizations (LICM, unrolling, strength reduction)** | HotSpot, V8 | **later** | known number types cross blocks since 2026-12-27 (`vm/jit_facts.rs`); loads, checks and unrolling do not. Writing a slot only on the way out of a loop would save about 8 points more on `loop` and 11 on `float` (hand-made twins), for the risk of a stale slot. |
 | **Tiered recompilation** | HotSpot, V8 | **maybe** | a proto compiles once, when it is hot (entering a running loop is done: `jit_heat.rs`). No measurement yet. |

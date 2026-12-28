@@ -11,10 +11,16 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/tmp_dir.rs"]
 mod tmp_dir;
 
+use child_end::{drain, end_within};
 use tmp_dir::TmpDir;
+
+/// A run that must end on its own by then. Only a hang reaches it.
+const LIMIT: Duration = Duration::from_secs(20);
 
 /// Spawn `chezzi run <file>` with piped stdin/stdout/stderr. Flags go BEFORE the file.
 fn spawn(entry: &PathBuf) -> Child {
@@ -86,6 +92,7 @@ fn prompt_before_stdin_answer() {
     let entry = t.write("main.chz", PROMPT_PROG);
     let mut child = spawn(&entry);
     let out = child.stdout.take().unwrap();
+    let _err = drain(child.stderr.take().unwrap());
     // The child has NOT been given any stdin yet — it is blocked in read_line. The prompt must
     // already be readable. (Today: nothing is written until the VM returns → times out.)
     let got = read_bytes_timeout(out, 6).expect("prompt did not arrive before stdin was answered");
@@ -200,6 +207,7 @@ fn input_prompt_roundtrip() {
     let entry = t.write("main.chz", INPUT_PROG);
     let mut child = spawn(&entry);
     let out = child.stdout.take().unwrap();
+    let _err = drain(child.stderr.take().unwrap());
     let got = read_bytes_timeout(out, 6).expect("input()'s prompt did not arrive before the read");
     assert_eq!(got, "name? ");
     let mut stdin = child.stdin.take().unwrap();
@@ -493,22 +501,6 @@ fn read_char_concurrent_atomic_mn() {
     read_char_concurrent_atomic();
 }
 
-/// `child.wait()` with a deadline: `None` if the child is still running after `secs` (it is killed).
-fn wait_timeout(child: &mut Child, secs: u64) -> Option<std::process::ExitStatus> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(secs);
-    loop {
-        match child.try_wait().unwrap() {
-            Some(st) => return Some(st),
-            None if std::time::Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            None => std::thread::sleep(Duration::from_millis(20)),
-        }
-    }
-}
-
 /// A closed read end (`chezzi run x.chz | head -1`) must TERMINATE promptly, and report the run as
 /// FAILED: the writer thread marks stdout dead and the VM raises an ordinary runtime fault at its
 /// next `print` (Python raises `BrokenPipeError` here for the same reason). Rust installs `SIG_IGN`
@@ -522,12 +514,8 @@ fn broken_pipe_terminates_with_fault() {
     let entry = t.write("main.chz", "while true {\n    print(\"x\")\n}\n");
     let mut child = spawn(&entry);
     drop(child.stdout.take()); // close the read end immediately
-    let mut err = String::new();
-    let mut stderr = child.stderr.take().unwrap();
-    let status =
-        wait_timeout(&mut child, 20).expect("kept printing to a dead pipe (EPIPE ignored)");
-    use std::io::Read;
-    let _ = stderr.read_to_string(&mut err);
+    let (status, _, err) = end_within(child, LIMIT);
+    let status = status.expect("kept printing to a dead pipe (EPIPE ignored)");
     assert!(status.code().is_some(), "killed by a signal: {status:?}");
     assert!(
         !status.success(),
@@ -559,12 +547,9 @@ fn writer_stdout_broken_pipe_terminates_with_fault() {
     );
     let mut child = spawn(&entry);
     drop(child.stdout.take()); // close the read end immediately
-    let mut err = String::new();
-    let mut stderr = child.stderr.take().unwrap();
-    let status = wait_timeout(&mut child, 20)
+    let (status, _, err) = end_within(child, LIMIT);
+    let status = status
         .expect("a stdout() File kept writing to a dead pipe (no stream_halt at the File arm)");
-    use std::io::Read;
-    let _ = stderr.read_to_string(&mut err);
     assert!(status.code().is_some(), "killed by a signal: {status:?}");
     assert!(
         !status.success(),
@@ -598,7 +583,8 @@ fn fault_under_broken_pipe_is_not_success() {
     );
     let mut child = spawn(&entry);
     drop(child.stdout.take()); // the reader is gone, as under `| head -1`
-    let status = wait_timeout(&mut child, 20).expect("hung on a dead pipe");
+    let (status, _, _) = end_within(child, LIMIT);
+    let status = status.expect("hung on a dead pipe");
     assert!(
         !status.success(),
         "a FAULTING run reported success because the dead pipe hijacked the exit channel: {status:?}"
@@ -686,12 +672,8 @@ fn dead_stdout_under_an_executor(threads: Option<usize>, writes: usize, handle: 
         .spawn()
         .expect("spawn chezzi");
     drop(child.stdout.take()); // the reader is gone, as under `| head -1`
-    let mut stderr = child.stderr.take().unwrap();
-    let status =
-        wait_timeout(&mut child, 20).expect("kept printing to a dead pipe (EPIPE ignored)");
-    let mut err = String::new();
-    use std::io::Read;
-    let _ = stderr.read_to_string(&mut err);
+    let (status, _, err) = end_within(child, LIMIT);
+    let status = status.expect("kept printing to a dead pipe (EPIPE ignored)");
     let cfg = format!("threads={threads:?}, writes={writes}, handle={handle}");
     for m in markers.iter().filter(|_| handle) {
         assert!(
@@ -883,9 +865,9 @@ fn fault_after_broken_pipe_still_reports_the_fault() {
     );
     let mut child = spawn(&entry);
     drop(child.stdout.take()); // close the read end immediately
-    let err = child.stderr.take().unwrap();
-    let status = wait_timeout(&mut child, 20).expect("never exited");
-    let err = read_line_timeout(err).unwrap_or_default();
+    let (status, _, err) = end_within(child, LIMIT);
+    let status = status.expect("never exited");
+    let err = err.lines().next().unwrap_or_default();
     assert!(
         !status.success(),
         "a faulting program reported SUCCESS after a broken pipe: {status:?}"
@@ -913,7 +895,8 @@ fn both_streams_broken_terminates() {
     let mut child = spawn(&entry);
     drop(child.stdout.take());
     drop(child.stderr.take());
-    let status = wait_timeout(&mut child, 20).expect("did not terminate with both pipes closed");
+    let (status, _, _) = end_within(child, LIMIT);
+    let status = status.expect("did not terminate with both pipes closed");
     assert!(status.code().is_some(), "killed by a signal: {status:?}");
 }
 
@@ -1011,11 +994,8 @@ fn last_print_into_closed_pipe_is_deterministically_nonzero() {
     for _ in 0..30 {
         let mut child = spawn(&entry);
         drop(child.stdout.take()); // reader gone before any byte is written → the write must EPIPE
-        let mut err = String::new();
-        let mut stderr = child.stderr.take().unwrap();
-        let status =
-            wait_timeout(&mut child, 20).expect("hung after a last print into a dead pipe");
-        let _ = stderr.read_to_string(&mut err);
+        let (status, _, err) = end_within(child, LIMIT);
+        let status = status.expect("hung after a last print into a dead pipe");
         assert!(status.code().is_some(), "killed by a signal: {status:?}");
         assert!(
             !status.success(),
@@ -1040,19 +1020,10 @@ fn fully_drained_output_stays_success() {
     let t = TmpDir::new();
     let entry = t.write("main.chz", "for i in 0..5 {\n    print(i)\n}\n");
     for _ in 0..30 {
-        let mut child = spawn(&entry);
-        // Drain stdout fully to EOF on a helper thread — the reader reads EVERYTHING, so no write
-        // ever fails. (Not via read_line-then-drop: that would manufacture a broken pipe.)
-        let out = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut s = String::new();
-            let mut rd = out;
-            let _ = rd.read_to_string(&mut s);
-            let _ = tx.send(s);
-        });
-        let status = wait_timeout(&mut child, 20).expect("clean finite run hung");
-        let got = rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default();
+        // `end_within` reads stdout to its end, so no write ever fails. (Not via read_line-then-drop:
+        // that would manufacture a broken pipe.)
+        let (status, got, _) = end_within(spawn(&entry), LIMIT);
+        let status = status.expect("clean finite run hung");
         assert!(
             status.success(),
             "a fully-drained clean run reported failure: {status:?} (stdout: {got:?})"

@@ -18,19 +18,36 @@ use cranelift_codegen::ir::Value as Word;
 
 /// What a call of a builtin method on a map or a set asks of the search.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Lookup {
+pub(super) enum Lookup {
     Contains,
     Get,
 }
 
+/// The search that `method` with `argc` arguments is, when the receiver is a map or a set.
+pub(super) fn lookup_of(program: &Program, method: MethodId, argc: usize) -> Option<Lookup> {
+    if !DIRECT || argc != 1 {
+        return None;
+    }
+    let on = |row| program.methods.fixed(row, method);
+    if on(MethodRow::Map) == MethodEntry::Native(NativeArm::Map(MapMethod::Get)) {
+        return Some(Lookup::Get);
+    }
+    let map = NativeArm::Map(MapMethod::Contains);
+    let set = NativeArm::Set(SetMethod::Contains);
+    (on(MethodRow::Map) == MethodEntry::Native(map)
+        && on(MethodRow::Set) == MethodEntry::Native(set))
+    .then_some(Lookup::Contains)
+}
+
 impl Lower<'_, '_> {
     /// The entry of the inline int `key` in the table at `addr`: its address and its last word (a map's
-    /// value). `slow` when the search gives up.
+    /// value). `absent` when no entry has the key, `slow` when the search gives up.
     pub(super) fn find_int(
         &mut self,
         addr: Word,
         t: &TableLayout,
         key: Word,
+        absent: Block,
         slow: Block,
     ) -> (Word, Word) {
         let (n, not_int) = self.int_operand(key);
@@ -72,7 +89,7 @@ impl Lower<'_, '_> {
         let at = self.bcx.ins().iadd(index, at);
         let slot = self.load(types::I64, (at, RVec::<IndexSlot>::DATA as i32));
         let empty = self.bcx.ins().icmp_imm_s(IntCC::Equal, slot, 0);
-        self.slow_if(empty, slow);
+        self.slow_if(empty, absent);
         let got = self.bcx.ins().ushr_imm_u(slot, i64::from(POS_BITS));
         let other = self.bcx.ins().icmp(IntCC::NotEqual, got, tag);
         self.slow_if(other, next);
@@ -116,7 +133,7 @@ impl Lower<'_, '_> {
         let layout = self.layout;
         for t in [&layout.map, &layout.set] {
             let other = self.split_kind(tag, t.tag);
-            self.find_int(addr, t, key, slow);
+            self.find_int(addr, t, key, slow, slow);
             let yes = self
                 .bcx
                 .ins()
@@ -145,22 +162,6 @@ impl Lower<'_, '_> {
         self.finish_value(word, done);
     }
 
-    /// The search that `method` with `argc` arguments is, when the receiver is a map or a set.
-    fn lookup_of(&self, method: MethodId, argc: usize) -> Option<Lookup> {
-        if !DIRECT || argc != 1 {
-            return None;
-        }
-        let on = |row| self.program.methods.fixed(row, method);
-        if on(MethodRow::Map) == MethodEntry::Native(NativeArm::Map(MapMethod::Get)) {
-            return Some(Lookup::Get);
-        }
-        let map = NativeArm::Map(MapMethod::Contains);
-        let set = NativeArm::Set(SetMethod::Contains);
-        (on(MethodRow::Map) == MethodEntry::Native(map)
-            && on(MethodRow::Set) == MethodEntry::Native(set))
-        .then_some(Lookup::Contains)
-    }
-
     /// `m.get(k)`, `m.contains(k)`, `s.contains(x)`: search the table, and call the method's helper for any
     /// other receiver or key. `false`, with nothing done, for every other method.
     pub(super) fn lower_lookup_method(
@@ -171,11 +172,15 @@ impl Lower<'_, '_> {
         ip: usize,
         span: crate::lexer::Span,
     ) -> bool {
-        let Some(lookup) = self.lookup_of(method, argc) else {
+        let Some(lookup) = lookup_of(self.program, method, argc) else {
             return false;
         };
         let key = self.pop();
         let recv = self.pop();
+        if self.makes_virtual() {
+            self.lower_virtual_get((recv, key), (method, ic), ip, span);
+            return true;
+        }
         let done = self.value_and_base_block();
         let slow = self.cold_block();
         match lookup {
@@ -183,7 +188,7 @@ impl Lower<'_, '_> {
             Lookup::Get => {
                 let layout = self.layout;
                 let addr = self.object(recv, layout.map.tag, slow);
-                let (_, value) = self.find_int(addr, &layout.map, key, slow);
+                let (_, value) = self.find_int(addr, &layout.map, key, slow, slow);
                 self.vst.push(value);
                 self.lower_new_enum(("Some", VID_SOME), 1, false, ip, span);
                 let some = self.pop();
@@ -199,6 +204,8 @@ impl Lower<'_, '_> {
         let word = self.call_method(method, argc, None, ic, ip, span);
         self.take_back(below);
         self.finish_value(word, done);
+        // After a `get` that is read at once ([`is_get_read_at_once`]) the block goes on.
+        self.rejoin(ip);
         true
     }
 }

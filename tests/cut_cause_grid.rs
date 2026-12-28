@@ -16,15 +16,17 @@
 //! waits until that task ends or blocks (the `Nested` party's 2 s sleeper). The fault stays the
 //! report when no cleanup gets stuck.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/spread.rs"]
 mod spread;
 
+use child_end::end_within;
 use spread::spread_cells;
 
 #[path = "support/host_call.rs"]
@@ -85,33 +87,8 @@ fn run_with(
     } else {
         cmd.env_remove("CHEZZI_SCHED_SEED");
     }
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s);
-        }
-        if start.elapsed() > Duration::from_secs(10) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let mut out = String::new();
-    let mut err = String::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut out)
-        .unwrap();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut err)
-        .unwrap();
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, out, err) = end_within(child, Duration::from_secs(10));
     let uses_marker = text.contains(marker.to_str().unwrap());
     if uses_marker {
         // A job the bail failed to stop would create it after the process exited, too.

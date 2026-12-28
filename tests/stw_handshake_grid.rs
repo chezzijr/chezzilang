@@ -8,13 +8,15 @@
 //! A run that outlives the bound is killed and FAILS. It is never retried: a retry would hide a
 //! missed detach that hangs one run in N.
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/grid_tests.rs"]
 #[macro_use]
 mod grid_tests;
 
-use std::io::Read as _;
+use child_end::end_within;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The bound on one run. The slowest cell takes a few seconds in a debug build.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -460,19 +462,8 @@ fn run_stressed(name: &str, src: &str, threads: Option<&str>) -> Option<(i32, St
             cmd.env_remove("CHEZZI_THREADS");
         }
     }
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    let deadline = Instant::now() + LIMIT;
-    let status = loop {
-        if let Some(st) = child.try_wait().expect("try_wait") {
-            break Some(st);
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, out, err) = end_within(child, LIMIT);
     let Some(status) = status else {
         if let Some(mut far) = far_end {
             let _ = far.kill();
@@ -480,13 +471,6 @@ fn run_stressed(name: &str, src: &str, threads: Option<&str>) -> Option<(i32, St
         }
         return None;
     };
-    let (mut out, mut err) = (String::new(), String::new());
-    if let Some(mut o) = child.stdout.take() {
-        let _ = o.read_to_string(&mut out);
-    }
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut err);
-    }
     if let Some(mut far) = far_end {
         let _ = far.kill();
         let _ = far.wait();

@@ -13,6 +13,11 @@
 
 use std::process::Command;
 
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
+
 #[test]
 fn nested_nursery_deadlock_faults_at_one_worker_like_every_other_count() {
     let dir = std::env::temp_dir().join(format!("chz-ticket095-{}", std::process::id()));
@@ -30,7 +35,7 @@ fn nested_nursery_deadlock_faults_at_one_worker_like_every_other_count() {
     )
     .expect("write nested-nursery deadlock fixture");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
         .arg(&path)
         .env("CHEZZI_THREADS", "1")
@@ -39,28 +44,14 @@ fn nested_nursery_deadlock_faults_at_one_worker_like_every_other_count() {
         .spawn()
         .expect("spawn chezzi");
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let status = loop {
-        match child.try_wait().expect("try_wait") {
-            Some(st) => break Some(st),
-            None if std::time::Instant::now() >= deadline => break None,
-            None => std::thread::sleep(std::time::Duration::from_millis(20)),
-        }
-    };
+    let (status, _, stderr) = end_within(child, std::time::Duration::from_secs(10));
     let Some(status) = status else {
-        let _ = child.kill();
-        let _ = child.wait();
         panic!(
             "CHEZZI_THREADS=1 must fault `deadlock: …` at rc=1 like every other worker count, not \
              hang forever with no output (no exit within 10s)"
         );
     };
 
-    let mut stderr = String::new();
-    if let Some(mut e) = child.stderr.take() {
-        use std::io::Read as _;
-        let _ = e.read_to_string(&mut stderr);
-    }
     assert!(
         !status.success(),
         "expected a nonzero exit for an undetected deadlock, got {status} (stderr: {stderr})"
@@ -102,7 +93,7 @@ fn recovered_nested_nursery_deadlock_is_fatal_at_one_worker() {
     )
     .expect("write recovered nested-nursery deadlock fixture");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
         .arg(&path)
         .env("CHEZZI_THREADS", "1")
@@ -111,36 +102,14 @@ fn recovered_nested_nursery_deadlock_is_fatal_at_one_worker() {
         .spawn()
         .expect("spawn chezzi");
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let status = loop {
-        match child.try_wait().expect("try_wait") {
-            Some(st) => break Some(st),
-            None if std::time::Instant::now() >= deadline => break None,
-            // Poll interval against a deadline, not a happens-before edge: a hung child never closes
-            // its pipes, so `output()` would wedge this test binary instead of failing it, and a
-            // subprocess offers no channel/latch/counter to wait on instead.
-            None => std::thread::sleep(std::time::Duration::from_millis(20)),
-        }
-    };
+    let (status, stdout, stderr) = end_within(child, std::time::Duration::from_secs(10));
     let Some(status) = status else {
-        let _ = child.kill();
-        let _ = child.wait();
         panic!(
             "CHEZZI_THREADS=1 must abort on the recovered nested-nursery deadlock (TICKET-135, D1), \
              like every other worker count, not hang forever (no exit within 10s)"
         );
     };
 
-    let mut stdout = String::new();
-    if let Some(mut o) = child.stdout.take() {
-        use std::io::Read as _;
-        let _ = o.read_to_string(&mut stdout);
-    }
-    let mut stderr = String::new();
-    if let Some(mut e) = child.stderr.take() {
-        use std::io::Read as _;
-        let _ = e.read_to_string(&mut stderr);
-    }
     assert!(
         status.code() == Some(1) && stderr.contains("deadlock: every task is blocked\n"),
         "expected a fatal `deadlock` (`recover` is transparent to it), got {status} (stdout: {stdout}, stderr: {stderr})"

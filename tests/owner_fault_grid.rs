@@ -4,17 +4,24 @@
 //! every_wait_spec_has_an_owner_fault_grid_row` fails when a spec has no row here.
 //!
 //! "Cut" means no line after the op prints; a self-ending op's own satisfier fires at
-//! `DEADLINE_MS`, well past the child's 50 ms fault. CPython `asyncio.TaskGroup` cancels the body at
-//! once; Go's `panic` ends the process at 50 ms. A `defer` body is never cut (it is uncancellable).
+//! one of the `*DEADLINE_MS` constants, well past the child's 50 ms fault. CPython
+//! `asyncio.TaskGroup` cancels the body at once; Go's `panic` ends the process at 50 ms. A `defer`
+//! body is never cut (it is uncancellable).
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "support/child_end.rs"]
+mod child_end;
+#[path = "support/grid_tests.rs"]
+#[macro_use]
+mod grid_tests;
 #[path = "support/spread.rs"]
 mod spread;
 
+use child_end::end_within;
 use spread::spread_cells;
 
 /// Runs `src` at `threads` workers; `None` = still running after `limit` (killed). With `stdin`,
@@ -72,32 +79,24 @@ fn run_with(
             }
         }
     });
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s);
-        }
-        if start.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
+    let (status, _, err) = end_within(child, limit);
     let out = reader.join().expect("stdout reader thread");
-    let mut err = String::new();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut err)
-        .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     status.map(|s| (s.code().unwrap_or(-1), out, err))
 }
 
-/// The deadline of every self-ending op, in ms: it only has to outlast the child's 50 ms fault.
+/// The deadline of a self-ending op in a `defer`, in ms: that body is never cut and runs to its end,
+/// so the deadline only has to outlast the child's 50 ms fault.
 const DEADLINE_MS: &str = "600";
+
+/// The same for an op that the fault cuts but that still holds the process until it ends: a C call,
+/// and a job on the blocking pool. Each run waits for it, so it only outlasts most stalls (see
+/// [`CUT_DEADLINE_MS`]).
+const HELD_DEADLINE_MS: &str = "2000";
+
+/// The deadline of a self-ending op that the fault cuts, in ms. A stall of the whole process that
+/// passes both times lets the op end first, so it is longer than any stall. No run waits for it.
+const CUT_DEADLINE_MS: &str = "9000";
 
 /// The one line the Stdin row's pipe receives after [`FAULT_SEEN`]. A cut owner never prints it.
 const FED_LINE: &str = "fedline";
@@ -312,14 +311,6 @@ const CONTEXTS: [(&str, &str); 5] = [
     ("defer", "viadefer()"),
 ];
 
-const OWNERS: [&str; 5] = [
-    "main_body",
-    "fn_in_main",
-    "spawned_owner",
-    "fiber_nested",
-    "executor_job",
-];
-
 /// `text` with every line indented by `n` spaces.
 fn indent(text: &str, n: usize) -> String {
     let pad = " ".repeat(n);
@@ -385,7 +376,7 @@ struct Cell {
     expect: Expect,
 }
 
-fn cells() -> Vec<Cell> {
+fn cells(kind: &str) -> Vec<Cell> {
     let mut v = Vec::new();
     for (i, row) in rows().into_iter().enumerate() {
         for (cname, ctx) in CONTEXTS {
@@ -393,24 +384,29 @@ fn cells() -> Vec<Cell> {
             if cname == "defer" && !row.self_ends {
                 continue;
             }
-            for kind in OWNERS {
-                let expect = if cname == "defer" {
-                    Expect::NotCut
-                } else {
-                    Expect::Cut
-                };
-                let src = PROGRAM
-                    .replace("{PRELUDE}", row.prelude)
-                    .replace("{OP}", &row.body.replace("DL", DEADLINE_MS))
-                    .replace("{OWNER}", &owner_src(kind, ctx, row.stdin));
-                v.push(Cell {
-                    name: format!("{}#{i}/{kind}/{cname}", row.spec),
-                    src,
-                    stdin: row.stdin,
-                    plain: cname == "plain",
-                    expect,
-                });
-            }
+            let expect = if cname == "defer" {
+                Expect::NotCut
+            } else {
+                Expect::Cut
+            };
+            let deadline = if expect == Expect::NotCut {
+                DEADLINE_MS
+            } else if matches!(row.spec, "Extern" | "Offload") {
+                HELD_DEADLINE_MS
+            } else {
+                CUT_DEADLINE_MS
+            };
+            let src = PROGRAM
+                .replace("{PRELUDE}", row.prelude)
+                .replace("{OP}", &row.body.replace("DL", deadline))
+                .replace("{OWNER}", &owner_src(kind, ctx, row.stdin));
+            v.push(Cell {
+                name: format!("{}#{i}/{kind}/{cname}", row.spec),
+                src,
+                stdin: row.stdin,
+                plain: cname == "plain",
+                expect,
+            });
         }
     }
     v
@@ -468,11 +464,12 @@ fn check_cell(c: &Cell) -> Vec<String> {
     misses
 }
 
-/// Every blocking op × every owner kind × every context, at T=0; the `plain` context also at T=1,
-/// T=2 and seeds. A child's fault must cut its owner wherever it waits.
-#[test]
-fn owner_fault_grid_every_op_owner_and_context() {
-    let cells = cells();
+// Every blocking op × every owner kind × every context, at T=0; the `plain` context also at T=1,
+// T=2 and seeds. A child's fault must cut its owner wherever it waits.
+grid_tests!(OWNERS in every_op_and_context: [main_body, fn_in_main, spawned_owner, fiber_nested, executor_job] => crate::assert_owner);
+
+fn assert_owner(kind: &str) {
+    let cells = cells(kind);
     let misses = spread_cells(4, cells.len(), |i| check_cell(&cells[i]));
     assert!(
         misses.is_empty(),

@@ -50,15 +50,17 @@
 //! Goldens: `CANCEL_WAKE_GRID_BASE=<base chezzi> cargo test --test cancel_wake_grid` runs that
 //! binary instead and prints the table [`GOLDEN`] is pasted from.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/spread.rs"]
 mod spread;
 
+use child_end::end_within;
 use spread::spread_cells;
 
 /// One wait kind.
@@ -294,33 +296,8 @@ fn run(bin: &str, src: &str, file: &str, threads: Option<&str>) -> Option<Ran> {
         Some(t) => cmd.env("CHEZZI_THREADS", t),
         None => cmd.env_remove("CHEZZI_THREADS"),
     };
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    let mut stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let out = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
-    });
-    let err = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s);
-        s
-    });
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s);
-        }
-        if start.elapsed() > Duration::from_secs(20) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let out = out.join().expect("stdout reader");
-    let err = err.join().expect("stderr reader");
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, out, err) = end_within(child, Duration::from_secs(20));
     let _ = std::fs::remove_dir_all(&dir);
     let status = status?;
     let mut stats = None;

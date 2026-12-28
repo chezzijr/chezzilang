@@ -295,6 +295,10 @@ check-OK-then-broken program, and a JIT would trust the static type.
   assertion until the flake stops.
 - **A test that needs ≥2 free workers or a wall-clock assertion is its own binary in `tests/`.**
   The lib suite shares one process-wide worker count and runner budget (`width::RUNNERS`).
+- **A test reads a child's pipes while the child runs**, through `end_within`
+  (`tests/support/child_end.rs`). Linux gives a user with many open pipes 8 KB ones, and a child that
+  fills its pipe blocks on the write and looks like a hang. Exception: a test of what a program does when its
+  reader stops (`tests/ffi_stored_callback.rs`, the stalled-reader tests of `tests/interactive.rs`).
 - **Each test that touches process-global native state takes the module's `#[cfg(test)]` mutex.** One
   unlocked participant defeats the lock for all.
 - **A wall-clock perf repro must be red on the release binary the gate builds.** Size inputs at 100k+,

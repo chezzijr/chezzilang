@@ -20,14 +20,16 @@
 //! - guard freed by the halt itself: a holder inside the halt's scope may be cut first, and the act
 //!   may then legally find the guard free and complete. Holders here run in their own `hx`.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/spread.rs"]
 mod spread;
 
+use child_end::end_within;
 use spread::spread_cells;
 
 /// Runs `chezzi <sub> <file>` at `threads` workers with `CHEZZI_SCHED_SEED` removed; `None` = still
@@ -49,7 +51,7 @@ fn run_with(
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join(file);
     std::fs::write(&path, src).expect("write program");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(sub)
         .arg(&path)
         .env("CHEZZI_THREADS", threads)
@@ -59,32 +61,7 @@ fn run_with(
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    let start = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().expect("wait") {
-            break Some(s);
-        }
-        if start.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let mut out = String::new();
-    let mut err = String::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut out)
-        .unwrap();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut err)
-        .unwrap();
+    let (status, out, err) = end_within(child, limit);
     let _ = std::fs::remove_dir_all(&dir);
     status.map(|s| (s.code().unwrap_or(-1), out, err))
 }

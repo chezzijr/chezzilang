@@ -14,9 +14,13 @@
 //! Spawns and polls rather than calling `output()`: a hung child never closes its pipes, so
 //! `output()` would wedge this test binary instead of failing it.
 
-use std::io::Read as _;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 #[test]
 fn d3_thousands_of_cpu_fibers_all_complete() {
@@ -48,7 +52,7 @@ main()
     let path = dir.join("d3_cpu_fibers.chz");
     std::fs::write(&path, program).expect("write d3 fixture");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")
         .arg(&path)
         .env("CHEZZI_THREADS", "8")
@@ -57,32 +61,14 @@ main()
         .spawn()
         .expect("spawn chezzi");
 
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let status = loop {
-        match child.try_wait().expect("try_wait") {
-            Some(st) => break Some(st),
-            None if Instant::now() >= deadline => break None,
-            None => std::thread::sleep(Duration::from_millis(20)),
-        }
-    };
+    let (status, stdout, stderr) = end_within(child, Duration::from_secs(60));
     let Some(status) = status else {
-        let _ = child.kill();
-        let _ = child.wait();
         let _ = std::fs::remove_dir_all(&dir);
         panic!(
             "10k CPU-bound fibers did not all complete in time at CHEZZI_THREADS=8 \
              (yield machinery hang?)"
         );
     };
-
-    let mut stdout = String::new();
-    if let Some(mut o) = child.stdout.take() {
-        let _ = o.read_to_string(&mut stdout);
-    }
-    let mut stderr = String::new();
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut stderr);
-    }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         status.success(),

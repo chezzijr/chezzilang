@@ -5,9 +5,12 @@
 
 use std::process::Command;
 
+#[path = "support/child_end.rs"]
+mod child_end;
 #[path = "support/spread.rs"]
 mod spread;
 
+use child_end::end_within;
 use spread::spread_cells;
 
 /// The one deadlock header (plan 2026-11-17): every task of the run is blocked. Every row of this
@@ -577,7 +580,7 @@ main()
 
 /// Run one cell; `None` when it is good, else a description of what went wrong.
 fn run_cell(path: &std::path::Path, row: &Row, t: &str, seed: u32) -> Option<String> {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     let cell = format!("{} T={t} seed={seed}", row.name);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
     cmd.arg(if row.test_mode { "test" } else { "run" })
@@ -586,34 +589,8 @@ fn run_cell(path: &std::path::Path, row: &Row, t: &str, seed: u32) -> Option<Str
         .env("CHEZZI_SCHED_SEED", seed.to_string())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    // The pipes are drained on their own threads so a chatty child never blocks on a full pipe.
-    let mut so = child.stdout.take().expect("stdout pipe");
-    let mut se = child.stderr.take().expect("stderr pipe");
-    let ho = std::thread::spawn(move || {
-        let mut s = String::new();
-        std::io::Read::read_to_string(&mut so, &mut s).ok();
-        s
-    });
-    let he = std::thread::spawn(move || {
-        let mut s = String::new();
-        std::io::Read::read_to_string(&mut se, &mut s).ok();
-        s
-    });
-    let start = Instant::now();
-    let status = loop {
-        if let Some(st) = child.try_wait().expect("poll chezzi") {
-            break Some(st);
-        }
-        if start.elapsed() > Duration::from_secs(20) {
-            child.kill().ok();
-            child.wait().ok();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let stdout = ho.join().unwrap_or_default();
-    let stderr = he.join().unwrap_or_default();
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, stdout, stderr) = end_within(child, Duration::from_secs(20));
     let Some(status) = status else {
         return Some(format!("{cell}: hung past 20 s; stdout {stdout:?}"));
     };

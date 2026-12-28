@@ -1,9 +1,13 @@
 //! TICKET-136 (W14-11, W14-16, W14-35) — deadlock-verdict misses after TICKET-135's D1.
 //! Real-PROCESS tests: the hang case needs a wall-clock bound and the deadlock verdict is fatal.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 /// The one deadlock header (plan 2026-11-17): every task of the run is blocked.
 const HEADER: &str = "deadlock: every task is blocked";
@@ -32,26 +36,12 @@ fn run_with_threads(
         Some(n) => cmd.env("CHEZZI_THREADS", n),
         None => cmd.env_remove("CHEZZI_THREADS"),
     };
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    let start = Instant::now();
-    let code = loop {
-        if let Some(st) = child.try_wait().expect("try_wait") {
-            break st.code();
-        }
-        // A hang never exits; 60 s only bounds it. `q3`'s `burn(3000000)` alone takes ~6 s of CPU on a
-        // debug binary (measured 2026-10-02, before and after TICKET-199), so 10 s read as a hang under
-        // nextest load.
-        if start.elapsed() > Duration::from_secs(60) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let (mut o, mut e) = (String::new(), String::new());
-    child.stdout.take().unwrap().read_to_string(&mut o).unwrap();
-    child.stderr.take().unwrap().read_to_string(&mut e).unwrap();
-    (o, e, code)
+    let child = cmd.spawn().expect("spawn chezzi");
+    // A hang never exits; 60 s only bounds it. `q3`'s `burn(3000000)` alone takes ~6 s of CPU on a
+    // debug binary (measured 2026-10-02, before and after TICKET-199), so 10 s read as a hang under
+    // nextest load.
+    let (status, out, err) = end_within(child, Duration::from_secs(60));
+    (out, err, status.and_then(|s| s.code()))
 }
 
 #[test]

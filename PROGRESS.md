@@ -55,10 +55,13 @@ a default build, and `--no-default-features` builds without the JIT.
 
 Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 
-1. **Stdin as an `Fd`** (no plan yet), then `std.io`'s own functions. `File`, the sockets and `Child` are Chezzi code
+1. **JIT: inline small functions that return `T?` or `T!`, with no object for the result** (no plan yet; owner,
+   2026-12-28). In the examples 38% of the enum objects are returned and then only
+   read: [`value-structs.md`](docs/design/value-structs.md) §5.
+2. **Stdin as an `Fd`** (no plan yet), then `std.io`'s own functions. `File`, the sockets and `Child` are Chezzi code
    over `Fd` since 2026-12-27, and `std.ffi` waits for the fd of a C library since 2026-12-28. The rest of `std._fd`
    stays internal (owner, 2026-12-28). The order of all moves: [`runtime-interface.md`](docs/design/runtime-interface.md) §5.
-2. **Startup cost of std imports** (no plan yet). Every struct and protocol default of an imported native std module
+3. **Startup cost of std imports** (no plan yet). Every struct and protocol default of an imported native std module
    is checked and compiled, used or not: the skip rule (`resolver::unreached_std_fns`) covers functions of plain
    std modules only. The stream types made it worse. Instructions of a small program, 2026-12-26:
 
@@ -76,7 +79,7 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 
    First step: let the rule cover structs, protocol defaults and native std modules. After that: cache the
    check and the compile of std (parsing is already done at build time, `crates/chezzi-native/build.rs`).
-3. **Byte streams, the next parts** ([`stdlib-gaps.md`](docs/design/stdlib-gaps.md) §1.1): gzip and hash streams, CSV
+4. **Byte streams, the next parts** ([`stdlib-gaps.md`](docs/design/stdlib-gaps.md) §1.1): gzip and hash streams, CSV
    rows, tar. HTTP bodies are streams since 2026-12-28 (`request.stream`). Known limits of part 1:
    - `io.read_line()` hands its worker over on each call, 70 us at 28 workers. `io.stdin().lines()` takes a line that is
      in the buffer without that (`_buffered_line`); `read_line` can do the same.
@@ -84,10 +87,10 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
    - `limit(n)` trusts a user `Reader` that gives more than `n` bytes.
    - A broken stdout ends the program; `copy_to(io.stdout())` cannot give it as an error.
    - A line that is not UTF-8 in `BufReader.lines()` gives an error position inside `std.io` first.
-4. **Grammar vs parser** (`owners.md` DUPLICATE): `cargo test conformance` compares accept and reject only.
-5. **Wave 24 leftovers.** F3 Q4: a full module path hidden by a binder is judged in the checker alone. F8, the numeral
+5. **Grammar vs parser** (`owners.md` DUPLICATE): `cargo test conformance` compares accept and reject only.
+6. **Wave 24 leftovers.** F3 Q4: a full module path hidden by a binder is judged in the checker alone. F8, the numeral
    grammar, waits for the owner's answers below. Report: `~/.claude/plans/2026-11-09-bug-hunt-w24/report.md`.
-6. **U5 sibling gaps** (the rest of TICKET-265, builtin types and protocols).
+7. **U5 sibling gaps** (the rest of TICKET-265, builtin types and protocols).
 
 ### Known bugs
 
@@ -105,10 +108,6 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 - The native fn-value cache key `FnKey::Native(name, ptr)` (`src/vm/exec.rs`) has no module; `native_decl_defaults`
   (`src/base/builtin_method.rs`) returns `DeclDefaults::NONE` when a defaulted decl finds no row, where it should
   fail; `print(1, sep=1)` names "argument 2", not `sep`.
-- `std.http`: a client that is slower than the read timeout can get "Connection reset by peer" after the 408
-  (2026-12-27). `_handle` (`std/http.chz`) closes the socket while client bytes are unread. A client that writes at 50 ms,
-  the read limit, got it in 46 of 200 requests, each time after the whole 408 (2026-12-28). The flaky test
-  `a_silent_connection_times_out_and_the_loop_survives` below shows it.
 - Nested closures in a generic constructor take 2^depth check time (2026-12-27, no protocol needed). With
   `struct D[T] { v: T }` and `fn f[T](p: D[fn(int) -> T]) -> int`, a nest of `f(D(fn(x: int): ...))` checks in 0.9 s at
   depth 12 and 3.3 s at depth 14 (debug build). A closure argument is read twice: a prepass, then at its slot
@@ -117,16 +116,9 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 ### Flaky tests
 
 Rerun a test that fails on a busy box alone before you blame a branch, then add it here with its rate. Delete an entry
-when its test is fixed. Checked on 2026-12-28: none of these three is fixed on `main` (`ebec375d`).
-- `listen_tries_every_resolved_address` (`tests/chz/stdlib/net_extended_test.chz`): "Address already in use" in 543 of
-  4,087 runs, 30 at a time. It takes a free port on `[::1]` and then wants the same number on `127.0.0.1`, where another
-  process can have it.
-- `a_silent_connection_times_out_and_the_loop_survives` (`tests/chz/stdlib/http_server_test.chz`): "Connection reset by
-  peer" in 2 `jit_parity` runs, 0 of 262 alone. The `std.http` bug in Known bugs: the client's bytes arrive while the server
-  sends the 408 and closes. The test reads to the end, so it gets the reset after the 408.
-- `owner_fault_grid_every_op_owner_and_context` (`tests/owner_fault_grid.rs`): the cell `Wait+deadline/executor_job/plain`
-  printed `after` in 1 gate run, 0 of 900 without a stall. The fault comes at 50 ms and the timer at 600 ms, so a stall
-  of the process past both gives this: a `SIGSTOP` of 1 s does it in 25 of 25 runs.
+when its test is fixed.
+
+None is known (2026-12-28).
 
 ### Open questions for the owner
 

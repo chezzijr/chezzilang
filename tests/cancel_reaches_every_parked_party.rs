@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[path = "support/hang_deadline.rs"]
 mod hang_deadline;
@@ -177,7 +177,7 @@ fn grid_program(src: Source, owner: Owner, op: &str, guard: bool) -> String {
 
 /// Runs `chezzi <args> <program>` at `CHEZZI_THREADS=<threads>` (env removed when `None`); `None`
 /// means it was still running after 10 s and was killed. `chezzi run` goes through
-/// `support/hang_deadline.rs`; `chezzi test` uses the same poll here, because that helper runs only
+/// `support/hang_deadline.rs`; `chezzi test` uses the same wait here, because that helper runs only
 /// `chezzi run`.
 fn run_bounded(args: &[&str], program: &Path, threads: Option<&str>) -> Option<Output> {
     if args == ["run"] {
@@ -189,23 +189,12 @@ fn run_bounded(args: &[&str], program: &Path, threads: Option<&str>) -> Option<O
         Some(t) => cmd.env("CHEZZI_THREADS", t),
         None => cmd.env_remove("CHEZZI_THREADS"),
     };
-    let mut child = cmd
+    let child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if child.try_wait().expect("try_wait chezzi").is_some() {
-            return Some(child.wait_with_output().expect("collect chezzi output"));
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    hang_deadline::child_end::output_within(child, Duration::from_secs(10))
 }
 
 /// Writes `src` to a fresh temp file named `file`, runs it bounded, and returns `(rc, stdout +

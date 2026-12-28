@@ -10,9 +10,13 @@
 //! Each worker count runs in its own child process (DEC-230: the pool is one process-wide
 //! `OnceLock`), under a timeout.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[path = "support/child_end.rs"]
+mod child_end;
+
+use child_end::end_within;
 
 const SRC: &str = r#"import std.concurrency
 import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collection
@@ -163,32 +167,12 @@ fn run(threads: Option<&str>) -> Result<(String, String, Option<i32>), String> {
     if let Some(t) = threads {
         cmd.env("CHEZZI_THREADS", t);
     }
-    let mut child = cmd.spawn().expect("spawn chezzi");
-    let mut out = child.stdout.take().unwrap();
-    let mut err = child.stderr.take().unwrap();
-    let out_t = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out.read_to_string(&mut s);
-        s
-    });
-    let err_t = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = err.read_to_string(&mut s);
-        s
-    });
-    let start = Instant::now();
-    let code = loop {
-        if let Some(st) = child.try_wait().expect("try_wait") {
-            break st.code();
-        }
-        if start.elapsed() > Duration::from_secs(120) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("timeout at CHEZZI_THREADS={threads:?}"));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    Ok((out_t.join().unwrap(), err_t.join().unwrap(), code))
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, out, err) = end_within(child, Duration::from_secs(120));
+    match status {
+        Some(s) => Ok((out, err, s.code())),
+        None => Err(format!("timeout at CHEZZI_THREADS={threads:?}")),
+    }
 }
 
 fn check(threads: Option<&str>) {
