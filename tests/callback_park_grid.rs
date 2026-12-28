@@ -17,6 +17,8 @@
 
 #[path = "support/child_end.rs"]
 mod child_end;
+#[path = "support/needed_imports.rs"]
+mod needed_imports;
 #[path = "support/grid_tests.rs"]
 #[macro_use]
 mod grid_tests;
@@ -727,7 +729,7 @@ fn program(kind: &Kind, caller: Caller, live: bool) -> String {
             indent(kind.act, 8)
         ),
     };
-    format!("{HEAD}{}\n{body}", kind.prelude)
+    needed_imports::needed_imports(&format!("{HEAD}{}\n{body}", kind.prelude))
 }
 
 /// What one cell must do.

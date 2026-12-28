@@ -238,11 +238,12 @@ Everything else stays exported by default; there is no `pub`.
 
 **An imported name is a member too** (as in Python), so a module can pass on what it imports. It is
 the same declaration: its type, defaults, keyword names and type parameters are those of a direct
-import. Rename it to a `_` name to keep it private:
+import. Write `area as area` when the file itself does not use the name, or it is an
+[unused import](#unused-imports-warn). Rename it to a `_` name to keep it private:
 
 ```chezzi
 # shapes.chz, the front file of the directory shapes/
-import area, Circle from shapes.circle
+import area as area, Circle as Circle from shapes.circle
 import helper as _helper from util
 
 # main.chz
@@ -256,6 +257,29 @@ shapes._helper()                     # error: '_helper' is private to module 'sh
 - A whole-module import is not a member. After `import util` in `shapes.chz`, `shapes.util` is an
   error that says to write `import util`.
 - Neither is a variant import: `import Red from Color` stays in its file.
+
+#### Unused imports warn
+
+An import whose name stands nowhere else in its file emits a **warning** (never an error):
+
+```chezzi
+import std.json        # unused import 'json': remove it, or write 'import std.json as _' …
+import f, g from lib   # unused import 'g': remove it, or write 'g as g' to pass it on …
+print(f())
+```
+
+| to keep the import | write |
+|---|---|
+| pass a name on to importers | `import g as g from lib`, or a new name: `import g as h from lib` |
+| run the module's top level only | `import lib as _` |
+
+These never warn:
+- a name used only in a type, a pattern, a string hole, a macro call, a quote or the output of a macro
+- an import that brings in a std default method the program calls: `(3).ne(2)` needs `std.cmp`, and
+  `xs.is_empty()` needs `std.collections`. `std.cmp` counts when another import brings it in
+- a name that also stands in the file with another meaning (a local or a field called `g`): the rule
+  reads names, not scopes, so it can miss an unused import
+- anything inside a `std.*` module
 
 A module-qualified generic fn takes the member turbofish and the expected-type hint, so a return-only
 type param is reachable through `M.f`:

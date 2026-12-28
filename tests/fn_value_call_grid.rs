@@ -11,6 +11,8 @@
 
 #[path = "support/grid_cell.rs"]
 mod grid_cell;
+#[path = "support/needed_imports.rs"]
+mod needed_imports;
 
 use chezzi::base::builtin::Builtin;
 use grid_cell::{Cell, Expect, Twin, run_grid};
@@ -427,6 +429,7 @@ fn program(c: &Callee, lib: Option<&str>, module_extra: &str, body: &str) -> Vec
         main.push('\n');
     }
     main.push_str("}\nmain()\n");
+    let main = needed_imports::needed_imports(&main);
     let mut files = vec![("main.chz".to_string(), main)];
     if let Some(lib) = lib {
         files.push(("lib.chz".to_string(), lib.to_string()));

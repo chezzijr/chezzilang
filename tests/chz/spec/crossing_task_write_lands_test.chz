@@ -6,7 +6,6 @@
 # `every_mutating_native [9 2 3 4] map[c:3] [2 3] [1 2 1] 2`, `spawn_arg_written [1 9]`,
 # `nested_struct_method 2`, `executor_job_capture [1 2]`, `nested_nursery_inner_write [1 2]`).
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
-import std.concurrency
 import Executor from std.concurrency.executor
 
 fn d4_push2(xs: List[int]) {

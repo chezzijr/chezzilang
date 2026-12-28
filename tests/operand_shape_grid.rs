@@ -13,6 +13,8 @@
 //! × {spawn, defer}; range (`..5`, `Range(None, ?5)`, a var holding `..5`) × (`for`, comprehension,
 //! `.len()`, `.iter()`).
 
+#[path = "support/needed_imports.rs"]
+mod needed_imports;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -154,9 +156,9 @@ fn task_src(kw: &str, target: &str) -> String {
         "    defer"
     };
     let close = if kw == "spawn" { "    }\n" } else { "" };
-    format!(
+    needed_imports::needed_imports(&format!(
         "import std.concurrency as c\nstruct P {{\n    x: int\n}}\nstruct H {{\n    fn build(n: int) {{\n        print(n)\n    }}\n}}\nenum C {{\n    V(int)\n}}\nenum G[T] {{\n    W(T)\n}}\nfn f() {{\n    print(\"f\")\n}}\nxs := [1]\nfn main() {{\n    g := f\n    if false {{\n        g()\n    }}\n{site} {target}\n{close}}}\nmain()\n"
-    )
+    ))
 }
 
 /// The one text for a `spawn`/`defer` target that is not a call.

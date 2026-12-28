@@ -356,26 +356,24 @@ impl ModuleGraph {
             ..Words::default()
         };
         self.prelude_used.add(PreludeUse::named_in(text, &noted));
-        // Only a word that names a skipped fn can change the reach set.
         let words = self.words.entry(self.modules[module].file).or_default();
         words.members.extend(noted.members.iter().cloned());
         words.members.sort();
         words.members.dedup();
-        let known = words.at.len();
+        // Only a word that names a skipped fn can change the reach set.
+        let mut reaches = false;
         for name in &noted.members {
-            if self.skipped_fns.values().any(|s| s.skips(name))
+            reaches |= self.skipped_fns.values().any(|s| s.skips(name))
                 && !words
                     .at
                     .iter()
-                    .any(|(_, r)| words.text[r.clone()] == **name)
-            {
-                let start = words.text.len();
-                words.text.push_str(name);
-                // Line 0 is before every statement, so the word is a root of its module.
-                words.at.push((0, start..words.text.len()));
-            }
+                    .any(|(_, r)| words.text[r.clone()] == **name);
+            let start = words.text.len();
+            words.text.push_str(name);
+            // Line 0 is before every statement, so the word is a root of its module.
+            words.at.push((0, start..words.text.len()));
         }
-        if words.at.len() > known {
+        if reaches {
             self.skipped_fns = unreached_std_fns(&self.modules, &self.entry, &self.words);
         }
         if let Some(spelled) = &mut self.spelled_members {
@@ -407,6 +405,71 @@ impl ModuleGraph {
     /// set does not gate.
     pub fn fn_skips(&self, lm: &LoadedModule) -> SkippedFns {
         self.skipped_fns.get(&lm.file).cloned().unwrap_or_default()
+    }
+
+    /// The modules whose import gives a type a method that the program's own code names after a `.`:
+    /// `int` lists `Eq`, and only a loaded `std.cmp` gives it the default `ne`
+    /// (`Checker::keep_loaded_defaults`). An import of `std.cmp`, or of a module that imports it, is
+    /// then used although nothing names it. A type whose own module imports the protocol's home has
+    /// the default anyway, so such a protocol (`Error`, `io.Reader`) brings nothing.
+    pub fn default_bringers(&self) -> HashSet<&ModuleId> {
+        let at: HashMap<&ModuleId, usize> = self
+            .modules
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (&m.id, i))
+            .collect();
+        // Per module, itself and all it imports. Dependencies stand before their importers.
+        let mut loads: Vec<HashSet<usize>> = Vec::with_capacity(self.modules.len());
+        for (i, lm) in self.modules.iter().enumerate() {
+            let mut all = HashSet::from([i]);
+            for target in lm.imports.iter().filter_map(|r| at.get(&r.target)) {
+                all.extend(loads.get(*target).into_iter().flatten());
+            }
+            loads.push(all);
+        }
+        let named = |name: &String| {
+            self.modules.iter().filter(|m| !m.is_std()).any(|m| {
+                self.words
+                    .get(&m.file)
+                    .is_some_and(|w| w.members.binary_search(name).is_ok())
+            })
+        };
+        let listed_without = |protocol: &str, home: usize| {
+            self.modules
+                .iter()
+                .zip(&loads)
+                .filter(|(m, all)| m.is_std() && !all.contains(&home))
+                .flat_map(|(m, _)| &m.ast.stmts)
+                .any(|s| {
+                    if let StmtKind::NativeStruct { protocols, .. }
+                    | StmtKind::NativeEnum { protocols, .. }
+                    | StmtKind::Struct { protocols, .. }
+                    | StmtKind::Enum { protocols, .. } = &s.kind
+                    {
+                        return protocols.iter().any(|p| p.bound.name == protocol);
+                    }
+                    false
+                })
+        };
+        let homes: Vec<usize> = (0..self.modules.len())
+            .filter(|&i| {
+                self.modules[i].is_std()
+                    && self.modules[i].ast.stmts.iter().any(|s| {
+                        if let StmtKind::Protocol { name, methods, .. } = &s.kind {
+                            return methods.iter().any(|m| m.body.is_some() && named(&m.name))
+                                && listed_without(name, i);
+                        }
+                        false
+                    })
+            })
+            .collect();
+        self.modules
+            .iter()
+            .zip(&loads)
+            .filter(|(_, all)| homes.iter().any(|h| all.contains(h)))
+            .map(|(m, _)| &m.id)
+            .collect()
     }
 
     /// TICKET-265 — true when desugar, the checker and the compiler skip the body of top-level fn

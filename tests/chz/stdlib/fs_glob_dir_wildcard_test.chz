@@ -7,7 +7,6 @@
 
 import std.fs
 import std.os
-import std.path
 import std.time
 
 fn ok_nil(r: !, what: str) {

@@ -695,7 +695,7 @@ fn slice_rows() -> Vec<(&'static str, Model)> {
 
 #[test]
 fn every_slice_row_selects_the_same_elements_in_all_six_sliceable_types() {
-    let src_head = "import std.concurrency\nimport ConcurrentList from std.concurrency.collection\nimport Slice from std.ops\n\n\
+    let src_head = "import ConcurrentList from std.concurrency.collection\nimport Slice from std.ops\n\n\
         struct Box(Slice[List[int]]) {\n    items: List[int]\n\n    fn slice(self, r: Range) -> List[int] {\n        return self.items[r]\n    }\n}\n\n";
     let mut body = String::from(
         "import RwShared from std.concurrency\nfn main() {\n    xs := [10, 20, 30]\n    cl := ConcurrentList(RwShared([10, 20, 30]))\n    bx := Box([10, 20, 30])\n",

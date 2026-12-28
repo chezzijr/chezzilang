@@ -3,7 +3,6 @@
 # and at every worker count.
 
 import std.encoding as enc
-import std.io
 
 # --- base64 (RFC 4648 std alphabet) ---
 print("b64 Man     = " + enc.base64_encode("Man"))

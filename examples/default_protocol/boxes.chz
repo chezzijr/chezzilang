@@ -3,7 +3,7 @@
 # therefore reached from a module that cannot name anything this file can see — and it still means
 # what this file wrote.
 
-import shapes
+import shapes as _
 import units
 
 fn unit() -> int {

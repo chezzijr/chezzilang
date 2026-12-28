@@ -7,7 +7,6 @@
 # the refusal carries the message only.
 
 import std.cmp
-import std.concurrency
 import std.iter
 import Executor from std.concurrency.executor
 
