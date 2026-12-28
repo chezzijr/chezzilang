@@ -271,12 +271,19 @@ impl Checker {
         if t.has_hole() {
             if self.errors.len() <= self.stmt_mark.errors {
                 let span = self.stmt_mark.span;
-                self.error(span, open_binding_message(name, &t, site));
+                self.error(span, self.open_type_message(name, &t, site));
             }
             return (Ty::Unknown, true);
         }
         let poisoned = t.is_unknown() && self.poison_reads != self.stmt_mark.poison;
         (t, poisoned)
+    }
+    /// The error of the binder `name` whose type `t` has a hole.
+    pub(super) fn open_type_message(&self, name: &str, t: &Ty, site: BindSite) -> String {
+        match crate::ast::CarrierTemp::operand_of(name).and_then(|n| self.lookup(&n)) {
+            Some(operand) => super::setup::open_operand_message(&self.zonk(&operand)),
+            None => open_binding_message(name, t, site),
+        }
     }
     pub(super) fn declare(&mut self, name: &str, ty: Ty) {
         let span = self.stmt_mark.span;

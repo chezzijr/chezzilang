@@ -1092,7 +1092,7 @@ impl Checker {
                 let z = self.zonk(&ty);
                 let owned_here = self.tyvars.borrow().ty_in_owned(&ty, &owned);
                 if !failed && owned_here && (z.has_hole() || has_var(&z)) {
-                    self.error(span, super::setup::open_binding_message(&name, &z, site));
+                    self.error(span, self.open_type_message(&name, &z, site));
                     // Retire the unresolved variables so nothing outer compares against a dangling var.
                     let mut ids = Vec::new();
                     collect_ids(&z, &mut ids);

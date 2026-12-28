@@ -1725,3 +1725,34 @@ fn non_fn_field_call_still_rejected() {
         "has no method 'n'",
     );
 }
+
+/// The payload of `??` and `?.` is a binder the compiler writes (`$opt{id}`): the error of its open type
+/// never prints that name, and the type it advises for the left side is accepted there.
+#[test]
+fn an_open_carrier_payload_is_not_named_by_its_temp() {
+    let pre = "fn opt[T](x: T) -> T? {\n    return ?x\n}\nfn res[T](x: T) -> T!str {\n    return ?x\n}\nstruct Bx[T] {\n    v: List[T]\n}\n";
+    for (left, rest, ty) in [
+        ("opt([])", "?? [1]", "List[int]?"),
+        ("res([])", "?? [1]", "List[int]!str"),
+        ("opt(Set())", "?? {1}", "Set[int]?"),
+        ("opt({})", "?? {1: 1}", "Map[int, int]?"),
+        ("opt(Bx([]))", "?? Bx([1])", "Bx[int]?"),
+        ("opt(opt([]))", "?? opt([1])", "List[int]??"),
+        ("opt([])", "?.len()", "List[int]?"),
+        ("opt(Bx([]))", "?.v", "Bx[int]?"),
+    ] {
+        let op = if rest.starts_with("??") { " " } else { "" };
+        for (open, close) in [("", ""), ("fn f() {\n", "}\nf()\n")] {
+            let src = format!("{pre}{open}print({left}{op}{rest})\n{close}");
+            let want = format!(
+                "cannot infer the type of the value before `??` or `?.`: bind it to a name with its type first, e.g. `x: {ty} = ...`"
+            );
+            let errs = check_desugared(&src);
+            let got: Vec<&str> = errs.iter().map(|e| e.message.as_str()).collect();
+            assert_eq!(got, [want.as_str()], "{src}");
+            ok_desugared(&format!(
+                "{pre}{open}x: {ty} = {left}\nprint(x{op}{rest})\n{close}"
+            ));
+        }
+    }
+}
