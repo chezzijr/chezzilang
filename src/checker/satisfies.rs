@@ -860,38 +860,7 @@ fn embed_miss_text(why: String, ty: &Ty, embed: &str, protocol: &str) -> String 
 /// Does `t` contain an unconstrained `Unknown` anywhere? A holey arg cannot choose between two
 /// listed instantiations (`From[List[?]]` against `From[List[int]]` and `From[List[str]]`).
 fn is_holey(t: &Ty) -> bool {
-    if t.is_unknown() {
-        return true;
-    }
-    match t {
-        Ty::List(e)
-        | Ty::Set(e)
-        | Ty::Channel(e)
-        | Ty::Shared(e)
-        | Ty::RwShared(e)
-        | Ty::Atomic(e)
-        | Ty::Option(e) => is_holey(e),
-        Ty::Map(a, b) | Ty::Result(a, b) => is_holey(a) || is_holey(b),
-        Ty::Tuple(es) => es.iter().any(is_holey),
-        Ty::Func { params, ret, .. } => params.iter().any(is_holey) || is_holey(ret),
-        Ty::Struct(_, a) | Ty::Enum(_, a) | Ty::Protocol(_, a) => a.iter().any(is_holey),
-        Ty::Int
-        | Ty::Float
-        | Ty::Bool
-        | Ty::Str
-        | Ty::Bytes
-        | Ty::ByteArray
-        | Ty::Nil
-        | Ty::Never
-        | Ty::Param(_)
-        | Ty::AtomicInt
-        | Ty::Fd
-        | Ty::Ptr
-        | Ty::Width(_)
-        | Ty::Module(_)
-        | Ty::Unknown
-        | Ty::Var(_) => false,
-    }
+    !ty_all_holes(t, &|leaf| !leaf.is_unknown())
 }
 
 /// Does a listed type argument meet a required one? `Unknown`/an inference var match anything; a

@@ -304,7 +304,7 @@ impl Checker {
                 || matches!(x, Ty::Struct(n, args) if BuiltinType::is_cursor(n, args));
             open.then_some(Ty::Int)
         });
-        ty_concrete_but(&closed, &|n| self.rigid_param(n, &[]))
+        self.known_here(&closed)
     }
 
     /// Does `t` hold a protocol, outside a fn type, with a type argument that is not `solved`?
@@ -436,7 +436,6 @@ impl Checker {
     /// [`Self::slot_view`], which also notes in `choice` a value that two listings leave with no
     /// view ([`Self::listing_choice_text`]).
     fn slot_view_noting(&self, decl: &Ty, actual: &Ty, choice: &mut Option<String>) -> Ty {
-        let mut one = |d: &Ty, a: &Ty| Box::new(self.slot_view_noting(d, a, choice));
         match (decl, actual) {
             (Ty::Protocol(p, dargs), Ty::Protocol(a, _)) if p == a || dargs.is_empty() => {
                 actual.clone()
@@ -445,10 +444,7 @@ impl Checker {
                 if let Some(args) = self.sole_protocol_args(a, p) {
                     return Ty::Protocol(p.clone(), args);
                 }
-                if !dargs
-                    .iter()
-                    .all(|t| ty_concrete_but(t, &|n| self.rigid_param(n, &[])))
-                {
+                if !dargs.iter().all(|t| self.known_here(t)) {
                     *choice = self.listing_choice_text(a, p).or(choice.take());
                 }
                 a.clone()
@@ -459,14 +455,7 @@ impl Checker {
                 self.sole_protocol_args(a, n)
                     .map_or_else(|| a.clone(), |args| Ty::Struct(n.clone(), args))
             }
-            (Ty::List(d), Ty::List(a)) => Ty::List(one(d, a)),
-            (Ty::Set(d), Ty::Set(a)) => Ty::Set(one(d, a)),
-            (Ty::Option(d), Ty::Option(a)) => Ty::Option(one(d, a)),
-            (Ty::Map(dk, dv), Ty::Map(ak, av)) => Ty::Map(one(dk, ak), one(dv, av)),
-            (Ty::Result(dt, de), Ty::Result(at, ae)) => Ty::Result(one(dt, at), one(de, ae)),
-            (Ty::Tuple(ds), Ty::Tuple(xs)) if ds.len() == xs.len() => {
-                Ty::Tuple(ds.iter().zip(xs).map(|(d, a)| *one(d, a)).collect())
-            }
+            // A closure's own parameters are kept: only its result is a value the slot reads.
             (
                 Ty::Func { ret: dr, .. },
                 Ty::Func {
@@ -477,19 +466,13 @@ impl Checker {
                 },
             ) => Ty::Func {
                 params: params.clone(),
-                ret: one(dr, ret),
+                ret: Box::new(self.slot_view_noting(dr, ret, choice)),
                 labels: labels.clone(),
                 variadic: *variadic,
             },
-            (Ty::Struct(d, ds), Ty::Struct(a, xs)) if d == a && ds.len() == xs.len() => Ty::Struct(
-                a.clone(),
-                ds.iter().zip(xs).map(|(d, a)| *one(d, a)).collect(),
-            ),
-            (Ty::Enum(d, ds), Ty::Enum(a, xs)) if d == a && ds.len() == xs.len() => Ty::Enum(
-                a.clone(),
-                ds.iter().zip(xs).map(|(d, a)| *one(d, a)).collect(),
-            ),
-            _ => actual.clone(),
+            _ => actual
+                .zip_children(decl, &mut |a, d| self.slot_view_noting(d, a, choice))
+                .unwrap_or_else(|| actual.clone()),
         }
     }
 

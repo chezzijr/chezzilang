@@ -124,6 +124,18 @@ Rerun a test that fails on a busy box alone before you blame a branch, then add 
   rounds under load (2026-12-27), the same on `6173dbd6`. It frees a port and binds it again, and another process may
   take the port in between.
 
+- `owner_fault_grid_every_op_owner_and_context` (`tests/owner_fault_grid.rs`): the cell `Wait+deadline/executor_job/plain`
+  printed `after` in 1 gate run (2026-12-28, two more suites on the box). The fault comes at 50 ms and the timer at
+  600 ms, so a stall of the process past both gives this: a `SIGSTOP` of 1 s does it in 25 of 25 runs, on `30323660`
+  too. 0 of 900 runs without one.
+- `read_timeout_returns_err` (`src/vm/golden_tests/net.rs`): `GOT:` where it wants `ERR:timeout`, in 117 of 140 runs, 2 or
+  20 at a time (2026-12-28, `bb6a6b35`). `Socket.read` is Chezzi code now, and a unit test compiles each function at its
+  first call, in a debug build. The 100 ms timer then comes after the server's close at 400 ms. 0 of 40 with
+  `CHEZZI_JIT_HOT=1000`.
+- `fresh_graph_cells_run` (`tests/crossing_fresh_graph_grid.rs`): the `GenFrame` program at one worker still ran after 60 s
+  in 1 gate run (2026-12-28, load about 20). It takes 0.2 s, so this looks like a hang; the cause is not known. 0 of about
+  7,000 runs of the program and 0 of 25 of the test since. It compiles nothing, so the JIT is not in it.
+
 ### Open questions for the owner
 
 - `fn f(o: int?) -> int? { return o ?? None }` is a type error. Rust accepts `o.or(None)`. Accept it?

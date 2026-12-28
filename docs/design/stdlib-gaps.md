@@ -264,7 +264,7 @@ on 2026-12-12 with the reference chapters and tests in the same commit.
 keywords, so the constructor and the reap are `spawn_child` / `wait_child`. The optional controls
 are sentinel defaults (`b""`/`{}`/`""`/`0` = unset), because a `T?` argument must be spelled `?x`.
 `Child` is a struct over `std._fd`, and a read of its pipe parks as a socket read does
-([`runtime-interface.md`](runtime-interface.md)); `wait_child` rides the `HostFd` wait (demote).
+([`runtime-interface.md`](runtime-interface.md)), and so does `wait_child`.
 
 After S1-S3: `std.net` breadth (UDP, Unix sockets, DNS, socket options) shipped 2026-12-12 (P2
 Unit 1), then the `std.http` server (Unit 2), the `std.crypto` password/KDF/AEAD surface (Unit 3,

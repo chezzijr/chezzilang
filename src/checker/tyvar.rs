@@ -501,54 +501,7 @@ pub(super) fn misplaces_never(t: &Ty) -> bool {
 
 /// Rebuild `t`, replacing each node `f` answers `Some` for (its children are not visited).
 pub(super) fn map_ty(t: &Ty, f: &mut dyn FnMut(&Ty) -> Option<Ty>) -> Ty {
-    if let Some(r) = f(t) {
-        return r;
-    }
-    let all = |ts: &[Ty], f: &mut dyn FnMut(&Ty) -> Option<Ty>| -> Vec<Ty> {
-        ts.iter().map(|x| map_ty(x, f)).collect()
-    };
-    match t {
-        Ty::List(x) => Ty::List(Box::new(map_ty(x, f))),
-        Ty::Set(x) => Ty::Set(Box::new(map_ty(x, f))),
-        Ty::Option(x) => Ty::Option(Box::new(map_ty(x, f))),
-        Ty::Channel(x) => Ty::Channel(Box::new(map_ty(x, f))),
-        Ty::Shared(x) => Ty::Shared(Box::new(map_ty(x, f))),
-        Ty::Atomic(x) => Ty::Atomic(Box::new(map_ty(x, f))),
-        Ty::RwShared(x) => Ty::RwShared(Box::new(map_ty(x, f))),
-        Ty::Map(k, v) => Ty::Map(Box::new(map_ty(k, f)), Box::new(map_ty(v, f))),
-        Ty::Result(k, v) => Ty::Result(Box::new(map_ty(k, f)), Box::new(map_ty(v, f))),
-        Ty::Tuple(ts) => Ty::Tuple(all(ts, f)),
-        Ty::Struct(n, a) => Ty::Struct(n.clone(), all(a, f)),
-        Ty::Enum(n, a) => Ty::Enum(n.clone(), all(a, f)),
-        Ty::Protocol(n, a) => Ty::Protocol(n.clone(), all(a, f)),
-        Ty::Func {
-            params,
-            ret,
-            labels,
-            variadic,
-        } => Ty::Func {
-            params: all(params, f),
-            ret: Box::new(map_ty(ret, f)),
-            labels: labels.clone(),
-            variadic: *variadic,
-        },
-        other @ Ty::Int
-        | other @ Ty::Float
-        | other @ Ty::Bool
-        | other @ Ty::Str
-        | other @ Ty::Bytes
-        | other @ Ty::ByteArray
-        | other @ Ty::Nil
-        | other @ Ty::Never
-        | other @ Ty::Param(_)
-        | other @ Ty::AtomicInt
-        | other @ Ty::Fd
-        | other @ Ty::Ptr
-        | other @ Ty::Width(_)
-        | other @ Ty::Module(_)
-        | other @ Ty::Unknown
-        | other @ Ty::Var(_) => other.clone(),
-    }
+    f(t).unwrap_or_else(|| t.map_children(&mut |x| map_ty(x, f)))
 }
 
 impl Checker {
@@ -656,40 +609,11 @@ impl Checker {
             }
             (Ty::Width(_), _) => self.solve_at(a.scalar(), &b, top),
             (_, Ty::Width(_)) => self.solve_at(&a, b.scalar(), top),
-            (Ty::List(x), Ty::List(y))
-            | (Ty::Set(x), Ty::Set(y))
-            | (Ty::Option(x), Ty::Option(y))
-            | (Ty::Channel(x), Ty::Channel(y))
-            | (Ty::Shared(x), Ty::Shared(y))
-            | (Ty::Atomic(x), Ty::Atomic(y))
-            | (Ty::RwShared(x), Ty::RwShared(y)) => self.solve_at(x, y, false),
-            (Ty::Map(k1, v1), Ty::Map(k2, v2)) | (Ty::Result(k1, v1), Ty::Result(k2, v2)) => {
-                self.solve_at(k1, k2, false);
-                self.solve_at(v1, v2, false);
-            }
-            (Ty::Struct(n1, a1), Ty::Struct(n2, a2))
-            | (Ty::Enum(n1, a1), Ty::Enum(n2, a2))
-            | (Ty::Protocol(n1, a1), Ty::Protocol(n2, a2))
-                if n1 == n2 && a1.len() == a2.len() =>
-            {
-                a1.iter()
-                    .zip(a2)
-                    .for_each(|(x, y)| self.solve_at(x, y, false));
-            }
-            (Ty::Tuple(t1), Ty::Tuple(t2)) if t1.len() == t2.len() => {
-                t1.iter()
-                    .zip(t2)
-                    .for_each(|(x, y)| self.solve_at(x, y, false));
-            }
             _ => {
-                if let (Some((p1, r1, v1)), Some((p2, r2, v2))) = (a.fn_parts(), b.fn_parts())
-                    && p1.len() == p2.len()
-                    && v1 == v2
+                if a.same_variadic(&b)
+                    && let Some(pairs) = a.child_pairs(&b)
                 {
-                    p1.iter()
-                        .zip(p2)
-                        .for_each(|(x, y)| self.solve_at(x, y, false));
-                    self.solve_at(r1, r2, false);
+                    pairs.for_each(|(x, y)| self.solve_at(x, y, false));
                 }
             }
         }
@@ -1049,39 +973,9 @@ impl Checker {
                 (Var(x), Var(y)) => x != y && (mentions_var(b, *x) || mentions_var(a, *y)),
                 (Var(x), t) => mentions_var(t, *x),
                 (t, Var(x)) => mentions_var(t, *x),
-                (List(x), List(y))
-                | (Set(x), Set(y))
-                | (Option(x), Option(y))
-                | (Channel(x), Channel(y))
-                | (Shared(x), Shared(y))
-                | (Atomic(x), Atomic(y))
-                | (RwShared(x), RwShared(y)) => go(x, y),
-                (Map(k1, v1), Map(k2, v2)) | (Result(k1, v1), Result(k2, v2)) => {
-                    go(k1, k2) || go(v1, v2)
-                }
-                (Struct(n1, a1), Struct(n2, a2))
-                | (Enum(n1, a1), Enum(n2, a2))
-                | (Protocol(n1, a1), Protocol(n2, a2))
-                    if n1 == n2 && a1.len() == a2.len() =>
-                {
-                    a1.iter().zip(a2).any(|(x, y)| go(x, y))
-                }
-                (Tuple(t1), Tuple(t2)) if t1.len() == t2.len() => {
-                    t1.iter().zip(t2).any(|(x, y)| go(x, y))
-                }
-                (
-                    Func {
-                        params: p1,
-                        ret: r1,
-                        ..
-                    },
-                    Func {
-                        params: p2,
-                        ret: r2,
-                        ..
-                    },
-                ) if p1.len() == p2.len() => p1.iter().zip(p2).any(|(x, y)| go(x, y)) || go(r1, r2),
-                _ => false,
+                _ => a
+                    .child_pairs(b)
+                    .is_some_and(|mut p| p.any(|(x, y)| go(x, y))),
             }
         }
         go(&a, &b)

@@ -56,7 +56,7 @@ impl Vm {
         };
         let row = WaitSpec::of_fd(self.fd_waits(&copies));
         // What an fd op did is never dropped for a halt: the next checkpoint delivers it.
-        let raw = self.wait_once(row, "a FIFO, pipe or child syscall", span, &pins, |door| {
+        let raw = self.wait_once(row, "a FIFO or pipe syscall", span, &pins, |door| {
             func(&mut DoorHost::of_native(door, copies))
         })?;
         match (raw, again) {

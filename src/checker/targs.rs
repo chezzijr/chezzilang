@@ -63,42 +63,6 @@ impl Checker {
             .unwrap_or_default()
     }
 
-    /// Resolve the element type of a value-first concurrency box (`Shared`/`RwShared`/`Atomic`) from
-    /// an OPTIONAL turbofish, mirroring the container-ctor turbofish pattern (the `List` arm above).
-    /// With no turbofish the value's `inferred` type wins; with one type arg that arg pins the element
-    /// type and is checked against `inferred` (a mismatch like `Shared[str](0)` errors); arity > 1 is
-    /// rejected and falls back to `inferred`.
-    pub(super) fn concurrency_turbofish_elem(
-        &mut self,
-        name: &str,
-        targs: &[Ty],
-        inferred: Ty,
-        span: Span,
-    ) -> Ty {
-        match targs {
-            [] => inferred,
-            [t] => {
-                let t = t.clone();
-                if !t.is_unknown() && !inferred.is_unknown() && !self.assignable(&t, &inferred) {
-                    let note = self.protocol_note(&t, &inferred);
-                    let [t_s, inferred_s] = Ty::render_distinct([&t, &inferred]);
-                    self.error(
-                        span,
-                        format!(
-                            "{name}[{t_s}]() expected element type {t_s}, found {inferred_s}{note}{}",
-                            self.slot_note(&t, &inferred)
-                        ),
-                    );
-                }
-                t
-            }
-            _ => {
-                self.error(span, format!("{name}[T]() takes exactly one type argument"));
-                inferred
-            }
-        }
-    }
-
     pub(super) fn name_is_generic(&self, name: &str) -> bool {
         // The built-in `Channel[T]()` constructor takes its element type as an explicit type arg.
         // The container constructors `List[T]()` / `Set[T]()` / `Map[K, V]()` likewise accept a
@@ -189,7 +153,7 @@ impl Checker {
         }
     }
 
-    /// TICKET-239 — the one pre-argument substitution of a generic call, read by all six generic
+    /// TICKET-239 — the one pre-argument substitution of a generic call, read by every generic
     /// paths through [`Checker::infer_generic_arg_tys`]. Returns `(owned, seed)`. `owned` binds
     /// what is written before any argument is read: the explicit type arguments (`targs`, from
     /// [`Self::seed_targs`]) and what the expected type `hint` fixes in the declared result `ret`
@@ -319,9 +283,10 @@ impl Checker {
     /// types move and no aliased mutable value is re-typed:
     ///
     /// 1. no turbofish
-    /// 2. the hint is `ty_fully_concrete` (DEC-054)
+    /// 2. the hint is `known_here` (DEC-054): a hole or a callee's open `T` declines
     /// 3. the result as inferred is NOT already assignable to the hint
-    /// 4. every re-bound param's new type accepts its old one
+    /// 4. every re-bound param's new type accepts its old one, or a literal takes its new type from
+    ///    a bound that names the param ([`Self::reshape_literals`])
     /// 5. every argument is still assignable to its declared slot under the new binding (this is
     ///    the invariance guard: `Bag(zs)` with `zs: List[A]` fails it)
     /// 6. the declared bounds still hold
@@ -332,7 +297,8 @@ impl Checker {
         shape: &Ty,
         tps: &[TyParam],
         decls: &[Ty],
-        arg_tys: &[Ty],
+        args: &[Expr],
+        arg_tys: &mut [Ty],
         explicit: bool,
         sub: &mut HashMap<String, Ty>,
         span: Span,
@@ -341,36 +307,48 @@ impl Checker {
         let Some(h) = &self.fill_slot(h, &[subst(shape, sub)]) else {
             return;
         };
-        if explicit || !ty_fully_concrete(h) || self.assignable(h, &subst(shape, sub)) {
+        if explicit || !self.known_here(h) || self.assignable(h, &subst(shape, sub)) {
             return;
         }
         let want = hint_bindings(shape, h);
         let mut cand = sub.clone();
         let mut changed = false;
+        let mut accepts = true;
         for tp in tps {
             if let (Some(have), Some(w)) = (sub.get(&tp.name), want.get(&tp.name))
                 && have != w
-                && ty_fully_concrete(w)
-                && self.assignable(w, have)
+                && self.known_here(w)
             {
+                accepts &= self.assignable(w, have);
                 cand.insert(tp.name.clone(), w.clone());
                 changed = true;
             }
         }
-        if !changed
-            || decls
-                .iter()
-                .zip(arg_tys)
-                .any(|(d, a)| !self.assignable(&subst(d, &cand), a))
-        {
+        if !changed {
             return;
         }
+        let mut new_tys = arg_tys.to_vec();
         let mark = self.diag_mark();
+        let slots = self.solved_slots.clone();
+        let reshaped = self.reshape_literals(tps, decls, args, &mut new_tys, &[], &mut cand);
+        if !(accepts || reshaped)
+            || decls
+                .iter()
+                .zip(&new_tys)
+                .any(|(d, a)| !self.assignable(&subst(d, &cand), a))
+        {
+            self.diag_rollback(mark);
+            self.solved_slots = slots;
+            return;
+        }
         self.enforce_bounds(tps, tps, &cand, span);
         let bounds_fail = self.errors.len() > mark.errors;
         self.diag_rollback(mark);
         if !bounds_fail {
             *sub = cand;
+            arg_tys.clone_from_slice(&new_tys);
+        } else {
+            self.solved_slots = slots;
         }
     }
 
@@ -562,6 +540,13 @@ impl Checker {
     /// params of the call being inferred (a HOF callee's free `U` spelled like the caller's `U`).
     pub(super) fn rigid_param(&self, n: &str, call_free: &[String]) -> bool {
         self.shadowing_type_param(n) && !call_free.iter().any(|f| f == n)
+    }
+
+    /// Is every part of `ty` known here? The enclosing item's own `T` is a type in its body; a callee's
+    /// open one and a hole are not. The gate of a type read in this scope: [`ty_fully_concrete`]
+    /// refuses the enclosing `T` too, and is for a reader with no scope.
+    pub(super) fn known_here(&self, ty: &Ty) -> bool {
+        ty_concrete_but(ty, &|n| self.rigid_param(n, &[]))
     }
 
     /// The dead end that [`Self::shadowing_type_param`] leads to in every position except the

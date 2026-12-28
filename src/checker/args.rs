@@ -34,31 +34,6 @@ fn cannot_infer_arg_text(name: &str, index: usize, param: &str, own: &Ty) -> Str
 }
 
 impl Checker {
-    /// TICKET-124 (W13-13): infer the single argument, reaching an expected type that is
-    /// concrete up to in-scope type params (`ty_concrete_but` + `rigid_param`) into it, so `Some([A()])` under an
-    /// `Option[List[Named]]` hint infers the list literal's elements as `Named`, not `A`.
-    /// TICKET-227: here `h` is the argument's slot type (a `Shared[T]`/`RwShared[T]`/`Atomic[T]`
-    /// turbofish), so a plain value is rejected with the `?x` fix (no wrap). See
-    /// [`Self::one_arg_seeded`].
-    pub(super) fn one_arg_hinted(
-        &mut self,
-        name: &str,
-        args: &[Expr],
-        span: Span,
-        h: Option<&Ty>,
-    ) -> Ty {
-        self.check_arity(name, 1, args, span);
-        let Some(a) = args.first() else {
-            return Ty::Unknown;
-        };
-        match h {
-            Some(t) if ty_concrete_but(t, &|n| self.rigid_param(n, &[])) => {
-                self.infer_arg(a, Some(t))
-            }
-            _ => self.infer_value(a),
-        }
-    }
-
     pub(super) fn infer_all(&mut self, args: &[Expr]) {
         for a in args {
             self.infer_value(a);
@@ -242,6 +217,7 @@ impl Checker {
     ) -> (Vec<Ty>, Vec<ArgPass>) {
         if self.generic_args_open == 0 {
             self.solved_slots.clear();
+            self.refused_slots.clear();
         }
         self.generic_args_open += 1;
         // A callee's own still-unbound param never passes as a caller's same-named param.
@@ -328,11 +304,134 @@ impl Checker {
                     self.diag_rollback(mark);
                     return (t, ArgPass::Deferred);
                 }
-                (self.infer_value(a), ArgPass::Checked)
+                // `[E1(..), E2(1)]` has no type of its own; a bound of its `S` may give it one.
+                let bounds = match &slot {
+                    Some(Ty::Param(n)) => self.literal_bounds(a, n, tps, owned, &free),
+                    _ => Vec::new(),
+                };
+                if bounds.is_empty() {
+                    return (self.infer_value(a), ArgPass::Checked);
+                }
+                let mark = self.diag_mark();
+                let t = self.infer_value(a);
+                if self.errors.len() > mark.errors {
+                    let alone = self.errors.split_off(mark.errors);
+                    self.diag_rollback(mark);
+                    if let Some(shaped) = self.shape_literal(a, &bounds) {
+                        return (shaped, ArgPass::Checked);
+                    }
+                    self.errors.extend(alone);
+                }
+                (t, ArgPass::Checked)
             })
             .unzip();
         self.generic_args_open -= 1;
         out
+    }
+
+    /// Give each new literal at a bare `S: Iterable[T]` the type that the bounds ask for, where the
+    /// type it has alone does not fit and the call knows `T`: `[E1(..)]` is a `List[Error]` in
+    /// `List[Error].from_iter([E1(..)])`. A literal that fits, or fits neither way, is unchanged, so
+    /// the arguments keep their say over `T`; so is one whose `S` is `written` at the call. Answers
+    /// whether a literal changed.
+    #[allow(clippy::too_many_arguments)] // the callee's params + call args + their types + solution
+    pub(super) fn reshape_literals(
+        &mut self,
+        tps: &[TyParam],
+        decls: &[Ty],
+        args: &[Expr],
+        arg_tys: &mut [Ty],
+        written: &[String],
+        sub: &mut HashMap<String, Ty>,
+    ) -> bool {
+        let free = super::proto::unbound_params(tps, sub);
+        // Two literals may share one `S`, so each is compared with what the arguments gave it.
+        let solved = sub.clone();
+        let mut changed = false;
+        for ((decl, arg), ty) in decls.iter().zip(args).zip(arg_tys) {
+            let Ty::Param(n) = decl else { continue };
+            if written.contains(n) || solved.get(n) != Some(&*ty) {
+                continue;
+            }
+            let bounds = self.literal_bounds(arg, n, tps, &solved, &free);
+            if bounds.iter().all(|b| self.assignable(b, ty)) {
+                continue;
+            }
+            if let Some(shaped) = self.shape_literal(arg, &bounds) {
+                sub.insert(n.clone(), shaped.clone());
+                *ty = shaped;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The type of the literal `arg` read at the one of `bounds` that makes it fit them all. `None`
+    /// leaves no trace. A slot that worked is kept for the rest of the outermost call, and so is one
+    /// that did not, so a nest of such literals reads each one a bounded number of times.
+    fn shape_literal(&mut self, arg: &Expr, bounds: &[Ty]) -> Option<Ty> {
+        if self.generic_arg_prepass {
+            return None;
+        }
+        let known = arg.id.0 != crate::ast::NodeId::SYNTH.0;
+        for bound in bounds {
+            if known
+                && self
+                    .refused_slots
+                    .get(&arg.id.0)
+                    .is_some_and(|r| r.contains(bound))
+            {
+                continue;
+            }
+            let slots = self.solved_slots.clone();
+            let mark = self.diag_mark();
+            let shaped = self.infer_at_solved_slot(bound, arg);
+            if self.errors.len() == mark.errors
+                && bounds.iter().all(|b| self.assignable(b, &shaped))
+            {
+                return Some(shaped);
+            }
+            self.diag_rollback(mark);
+            self.solved_slots = slots;
+            if known {
+                self.refused_slots
+                    .entry(arg.id.0)
+                    .or_default()
+                    .push(bound.clone());
+            }
+        }
+        None
+    }
+
+    /// The protocols that a new literal at a bare `S` must be: the bounds of `S: Iterable[T]` whose
+    /// type arguments `owned` knows. None for any other argument: a value keeps its type.
+    fn literal_bounds(
+        &self,
+        arg: &Expr,
+        param: &str,
+        tps: &[TyParam],
+        owned: &HashMap<String, Ty>,
+        free: &[String],
+    ) -> Vec<Ty> {
+        if !matches!(
+            arg.kind,
+            ExprKind::List(..)
+                | ExprKind::Set(_)
+                | ExprKind::Map(_)
+                | ExprKind::Comprehension { .. }
+        ) {
+            return Vec::new();
+        }
+        tps.iter()
+            .filter(|tp| tp.name == param)
+            .flat_map(|tp| &tp.bounds)
+            .filter(|b| !b.args.is_empty())
+            .map(|b| {
+                let args = b.args.iter().map(|t| subst(t, owned)).collect();
+                Ty::Protocol(self.protocol_key(&b.name), args)
+            })
+            .filter(|p| ty_concrete_but(p, &|n| self.rigid_param(n, free)))
+            .collect()
     }
 
     /// An argument whose first type does not fit its slot, read once more at the slot that the whole
@@ -343,7 +442,7 @@ impl Checker {
     fn read_at_solved_slot(&mut self, slot: &Ty, arg: &Expr) -> Option<Ty> {
         if self.generic_arg_prepass
             || !holds_protocol(slot)
-            || !ty_concrete_but(slot, &|n| self.rigid_param(n, &[]))
+            || !self.known_here(slot)
             || self.solved_slots.get(&arg.id.0) == Some(slot)
         {
             return None;
@@ -406,9 +505,7 @@ impl Checker {
         // A deferred overloaded value has no first-pass type: its re-inferred one is checked,
         // once its slot is known (a still-free return is the loop-back's to bind).
         let fallback = match pass {
-            ArgPass::Deferred if ty_concrete_but(expected, &|n| self.rigid_param(n, &[])) => {
-                &refined
-            }
+            ArgPass::Deferred if self.known_here(expected) => &refined,
             ArgPass::Checked | ArgPass::Prepass { .. } | ArgPass::Deferred => fallback,
         };
         if !self.assignable(expected, fallback) {
@@ -595,7 +692,6 @@ impl Checker {
             .map(|n| format!("`{n}`"))
             .collect::<Vec<_>>()
             .join(", ");
-        let turbo = names.join(", ");
         let word = if names.len() == 1 {
             "type parameter"
         } else {
@@ -604,7 +700,7 @@ impl Checker {
         self.error(
             span,
             format!(
-                "cannot infer {word} {list} of `{name}`; annotate `{name}[{turbo}](…)` or the closure parameters"
+                "cannot infer {word} {list} of `{name}`; write the type arguments or annotate the closure parameters"
             ),
         );
         for n in names {

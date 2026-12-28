@@ -72,6 +72,39 @@ test fn a_character_cut_by_n_comes_whole() {
     expect_ok(cut_by_n())
 }
 
+fn counts_characters() -> ! {
+    c, peer := pair()?
+    _ := peer.write("héllo€😀!")?
+    peer.close()
+    assert c.read(2)? == "hé"
+    # `read_bytes` counts bytes, and gets what the last `read` took too much
+    assert c.read_bytes(3)? == b"llo"
+    assert c.read(1)? == "€"
+    assert c.read_bytes(1)? == b"\xf0"
+    assert c.read_bytes(2)? == b"\x9f\x98"
+    assert c.read_bytes(1)? == b"\x80"
+    assert c.read(9223372036854775807)? == "!"
+    assert c.read(1)? == ""
+}
+
+test fn read_counts_characters_and_read_bytes_counts_bytes() {
+    expect_ok(counts_characters())
+}
+
+fn few_after_an_error() -> ! {
+    c, peer := pair()?
+    _ := peer.write_bytes(b"\xffabcdef")?
+    peer.close()
+    assert txt(c.read(10)).starts_with("invalid utf-8 on the socket: ")
+    assert c.read_bytes(1)? == b"\xff"
+    assert c.read(2)? == "ab"
+    assert c.read(9)? == "cdef"
+}
+
+test fn read_gives_no_more_than_n_of_the_kept_bytes() {
+    expect_ok(few_after_an_error())
+}
+
 fn cut_by_a_limit() -> ! {
     c, peer := pair()?
     _ := peer.write_bytes(b"\xe2\x82")?

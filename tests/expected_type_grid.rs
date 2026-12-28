@@ -13,6 +13,15 @@
 //! 3. `void_chain_grid` — `x?.m()` where `m` returns nothing, receiver x position.
 //! 4. `sibling_form_grid` — a generic call under an annotation: return shape x annotation x the
 //!    form of the argument that solves `T`. Every accepted cell RUNS and is read by pattern.
+//! 5. `box_ctor_grid` — a one-field generic struct and the 3 task boxes x where the constructor
+//!    sits. One verdict per position: a box takes its element type from the slot as the struct does.
+//! 6. `call_form_grid` — argument shapes x the 5 spellings of a generic call (fn, constructor,
+//!    `m.` constructor, enum variant, static method). One verdict per argument shape.
+//! 7. `type_children_grid` — a slot that holds `P[T]` x the type constructor around it.
+//! 8. `enclosing_param_grid` — a declared type that holds the enclosing fn's own `T` x the place
+//!    that reads it.
+//! 9. `literal_at_protocol_grid` — a list, map or set literal at a protocol its type lists, and the
+//!    values that keep their own type there.
 
 #[path = "support/grid_cell.rs"]
 mod grid_cell;
@@ -1132,4 +1141,847 @@ fn sibling_form_grid() {
     }
     assert_eq!(cells.len(), 17 * 11);
     run_grid("expected-type-sibling", &cells, &[]);
+}
+
+// ===== grid V: one-field generic struct and the task boxes x constructor position =====
+
+/// The user struct is the twin: a box must give each row the verdict the struct gives.
+const BOXES: &[(&str, &str)] = &[
+    (
+        "struct",
+        "struct H[T] {\n    v: T\n    fn get(self) -> T {\n        return self.v\n    }\n}\n",
+    ),
+    ("Shared", ""),
+    ("RwShared", ""),
+    ("Atomic", ""),
+];
+
+/// The declarations a row may use, each added only to the rows that name it.
+const BOX_DECLS: &[(&str, &str)] = &[
+    (
+        "E1(",
+        "struct E1(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\n",
+    ),
+    ("W(", "struct W {\n    h: H[Error]\n}\n"),
+    ("D(", "struct D {\n    h: H[Error] = H(E1(\"a\"))\n}\n"),
+    (
+        "take(",
+        "fn take(h: H[Error]) -> str {\n    return h.get().error()\n}\n",
+    ),
+    ("mk(", "fn mk() -> H[Error] {\n    return H(E1(\"a\"))\n}\n"),
+    ("wrap(", "fn wrap[T](v: T) -> H[T] {\n    return H(v)\n}\n"),
+];
+
+/// (position, statements, verdict). `H` is the constructor's name, in the message too.
+const BOX_ROWS: &[(&str, &str, Out)] = &[
+    (
+        "let",
+        "x: H[Error] = H(E1(\"a\"))\nprint(take(x))",
+        Out::Prints("a"),
+    ),
+    (
+        "let_list",
+        "x: H[List[Error]] = H([E1(\"a\")])\nprint(x.get()[0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "let_optional_element",
+        "x: H[Error?] = H(?E1(\"a\"))\ne := x.get()\nmatch e {\n    ?v {\n        print(v.error())\n    }\n    None {\n        print(\"none\")\n    }\n}",
+        Out::Prints("a"),
+    ),
+    (
+        "optional_box",
+        "x: H[Error]? = ?H(E1(\"a\"))\nmatch x {\n    ?h {\n        print(take(h))\n    }\n    None {\n        print(\"none\")\n    }\n}",
+        Out::Prints("a"),
+    ),
+    (
+        "list_literal",
+        "xs: List[H[Error]] = [H(E1(\"a\"))]\nprint(take(xs[0]))",
+        Out::Prints("a"),
+    ),
+    ("fn_arg", "print(take(H(E1(\"a\"))))", Out::Prints("a")),
+    ("return", "print(take(mk()))", Out::Prints("a")),
+    (
+        "struct_field",
+        "w := W(H(E1(\"a\")))\nprint(take(w.h))",
+        Out::Prints("a"),
+    ),
+    ("field_default", "print(take(D().h))", Out::Prints("a")),
+    (
+        "reassign",
+        "x := H[Error](E1(\"b\"))\nx = H(E1(\"a\"))\nprint(take(x))",
+        Out::Prints("a"),
+    ),
+    (
+        "closure",
+        "x: H[fn(int) -> int] = H(fn(a): a + 1)\nf := x.get()\nprint(f(4))",
+        Out::Prints("5"),
+    ),
+    (
+        "nested_box",
+        "x: H[H[Error]] = H(H(E1(\"a\")))\nprint(take(x.get()))",
+        Out::Prints("a"),
+    ),
+    (
+        "empty_list",
+        "x: H[List[int]] = H([])\nprint(x.get().len())",
+        Out::Prints("0"),
+    ),
+    (
+        "none",
+        "x: H[int?] = H(None)\nprint(x.get() ?? 3)",
+        Out::Prints("3"),
+    ),
+    (
+        "type_args",
+        "x := H[Error](E1(\"a\"))\nprint(take(x))",
+        Out::Prints("a"),
+    ),
+    ("in_generic_fn", "print(wrap(7).get())", Out::Prints("7")),
+    ("no_slot", "x := H(5)\nprint(x.get() + 1)", Out::Prints("6")),
+    (
+        "protocol_slot",
+        "x: Any = H(5)\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "wrong_type",
+        "x: H[str] = H(5)",
+        Out::Rejects("cannot assign H[int] to variable of type H[str]"),
+    ),
+    (
+        "int_into_float",
+        "x: H[float] = H(5)",
+        Out::Rejects("write 1.0 (or x.to_float())"),
+    ),
+    (
+        "plain_into_optional",
+        "x: H[int?] = H(5)",
+        Out::Rejects("cannot assign H[int] to variable of type H[int?]"),
+    ),
+    (
+        "written_args_are_invariant",
+        "x: H[Error] = H[E1](E1(\"a\"))",
+        Out::Rejects("cannot assign H[E1] to variable of type H[Error]"),
+    ),
+    (
+        "value_is_no_retype",
+        "zs := [E1(\"a\")]\nx: H[List[Error]] = H(zs)",
+        Out::Rejects("cannot assign H[List[E1]] to variable of type H[List[Error]]"),
+    ),
+    (
+        "type_args_wrong_value",
+        "x := H[str](0)",
+        Out::Rejects("argument to 'H' has type int, expected str"),
+    ),
+    (
+        "type_args_count",
+        "x := H[int, str](0)",
+        Out::Rejects("'H' expects 1 type argument(s), found 2"),
+    ),
+    ("no_argument", "x := H[int]()", Out::Rejects("argument")),
+    (
+        "two_arguments",
+        "x := H(1, 2)",
+        Out::Rejects("'H' expects 1 argument(s), got 2"),
+    ),
+    (
+        "unknown_name",
+        "x: H[Error] = H(nope)",
+        Out::Rejects("unknown name 'nope'"),
+    ),
+];
+
+/// Red before the boxes were solved as a generic call: the 12 rows from `let` to `nested_box` and
+/// the 2 `type_args_*` rejections, for each of the 3 boxes.
+#[test]
+fn box_ctor_grid() {
+    let mut cells = Vec::new();
+    for (kind, decl) in BOXES {
+        for (name, stmt, out) in BOX_ROWS {
+            let spell = |s: &str| {
+                if decl.is_empty() {
+                    let s = s.replace("H[", &format!("{kind}["));
+                    let s = s.replace("H(", &format!("{kind}("));
+                    s.replace("'H'", &format!("'{kind}'"))
+                } else {
+                    s.to_string()
+                }
+            };
+            let mut src = String::new();
+            if decl.is_empty() {
+                src.push_str(&format!("import {kind} from std.concurrency\n"));
+            }
+            let mut body = format!("{stmt}\n");
+            // Last first: a declaration may use an earlier one.
+            for (key, text) in BOX_DECLS.iter().rev() {
+                if body.contains(key) {
+                    body.insert_str(0, text);
+                }
+            }
+            if *kind == "Atomic" {
+                src.push_str("import StructuralEq from std.concurrency\n");
+                body = body.replace("[T](", "[T: StructuralEq](");
+                body = body.replace(".get()", ".load()");
+            }
+            src.push_str(decl);
+            src.push_str(&spell(&body));
+            let expect = match out {
+                Out::Prints(p) => Expect::Prints(p.to_string()),
+                Out::Rejects(f) => Expect::Rejects(leak(spell(f))),
+            };
+            cells.push(main_only(format!("{kind}/{name}"), src, expect));
+        }
+    }
+    assert_eq!(cells.len(), 4 * 28);
+    run_grid("box-ctor", &cells, &[]);
+}
+
+// ===== grid VI: argument shape x spelling of a generic call =====
+
+/// (type params, parameter types) of the callee shapes. Shape `i` is `struct S{i}`, `fn g{i}`,
+/// `enum N{i}` and the static `Z{i}.mk`, each over the same parameters.
+const SHAPES: &[(&str, &[&str])] = &[
+    ("T, U", &["T", "fn(T) -> U"]),
+    ("U", &["fn(int) -> U", "fn(int) -> U"]),
+    ("U", &["fn() -> U", "fn(U) -> U"]),
+    ("U, T", &["fn(T) -> U", "T"]),
+    ("U", &["U", "fn(int) -> U"]),
+    ("T", &["T", "T"]),
+    ("T", &["List[T]", "fn(T) -> bool"]),
+    ("T", &["List[T]", "fn(T, T) -> bool"]),
+];
+
+/// (shape, arguments, verdict): `Ok(targs)` is the solved `R[targs]`, `Err` a rejection.
+type FormRow = (usize, &'static str, Result<&'static str, &'static str>);
+const FORM_ROWS: &[FormRow] = &[
+    (0, "1, fn(x): x * 2", Ok("int, int")),
+    (0, "1, fn(x): [x]", Ok("int, List[int]")),
+    (0, "1, ident", Ok("int, int")),
+    (0, "1, fn(x): ident(x)", Ok("int, int")),
+    (0, "1, fn(x): nope", Err("unknown name 'nope'")),
+    (0, "1", Err("expects 2 argument(s), got 1")),
+    (
+        1,
+        "fn(x): x * 2, fn(x): \"{x}\"",
+        Err("returns int, expected str"),
+    ),
+    (1, "fn(x): x, ident", Ok("int")),
+    (1, "fn(x): [], fn(x): [x]", Ok("List[int]")),
+    (2, "fn(): 5, fn(x): x + 1", Ok("int")),
+    (2, "fn(): 5, fn(x): \"a\"", Err("returns str, expected int")),
+    (3, "fn(x): x + 1, 1", Ok("int, int")),
+    (3, "ident, 1", Ok("int, int")),
+    (4, "\"a\", fn(x): x", Err("returns int, expected str")),
+    (
+        4,
+        "2.5, fn(x): x",
+        Err("returns int, expected float \u{2014} write 1.0 (or x.to_float())"),
+    ),
+    (4, "5, ident", Ok("int")),
+    (5, "1, \"a\"", Err("has type str, expected int")),
+    (5, "[], [1]", Ok("List[int]")),
+    (5, "None, ?1", Ok("int?")),
+    (6, "[1], fn(a): true", Ok("int")),
+    (
+        6,
+        "[], fn(a): true",
+        Err("cannot infer the type arguments of `a`"),
+    ),
+    (
+        7,
+        "[], fn(a, b): a < b",
+        Err("write the type arguments or annotate the closure parameters"),
+    ),
+];
+
+fn shape_decls() -> String {
+    let mut src = "fn ident[A](a: A) -> A {\n    return a\n}\n".to_string();
+    for (i, (tps, params)) in SHAPES.iter().enumerate() {
+        let list = |f: &dyn Fn(usize, &str) -> String, sep: &str| {
+            let v: Vec<String> = params.iter().enumerate().map(|(j, p)| f(j, p)).collect();
+            v.join(sep)
+        };
+        let fields = list(&|j, p| format!("    a{j}: {p}\n"), "");
+        let decl = list(&|j, p| format!("a{j}: {p}"), ", ");
+        let pass = list(&|j, _| format!("a{j}"), ", ");
+        let payload = list(&|_, p| p.to_string(), ", ");
+        src.push_str(&format!(
+            "struct S{i}[{tps}] {{\n{fields}}}\nfn g{i}[{tps}]({decl}) -> S{i}[{tps}] {{\n    return S{i}[{tps}]({pass})\n}}\nenum N{i}[{tps}] {{\n    V({payload})\n}}\nstruct Z{i}[{tps}] {{\n    z: int\n    fn mk({decl}) -> S{i}[{tps}] {{\n        return S{i}[{tps}]({pass})\n    }}\n}}\n"
+        ));
+    }
+    src
+}
+
+/// Red before the five spellings shared one solver: `m.` constructor, enum variant and static
+/// method in the 6 rows whose `U` only a closure body gives, and in the 5 rows where a closure
+/// returns another type than the solved one. Two such closures were accepted (`N1.V(fn(x): x * 2,
+/// fn(x): "{x}")` was an `N1[str]`). The unsolved row was an `S6[T]`, the callee's own `T`, in all
+/// five.
+#[test]
+fn call_form_grid() {
+    let mut cells = Vec::new();
+    for (shape, args, want) in FORM_ROWS {
+        let i = shape;
+        for (form, head, made) in [
+            ("fn", format!("g{i}"), "S"),
+            ("ctor", format!("S{i}"), "S"),
+            ("module_ctor", format!("m.S{i}"), "S"),
+            ("variant", format!("N{i}.V"), "N"),
+            ("static", format!("Z{i}.mk"), "S"),
+        ] {
+            let use_it = format!("a := {head}({args})\nzz: bool = a\n");
+            let files = if form == "module_ctor" {
+                vec![
+                    ("m.chz".to_string(), shape_decls()),
+                    (
+                        "main.chz".to_string(),
+                        format!("import m\nimport ident from m\n{use_it}"),
+                    ),
+                ]
+            } else {
+                vec![("main.chz".to_string(), format!("{}{use_it}", shape_decls()))]
+            };
+            let frag = match want {
+                Ok(t) => format!("cannot assign {made}{i}[{t}] to variable of type bool"),
+                Err(e) => e.to_string(),
+            };
+            cells.push(Cell {
+                name: format!("{form}/{shape}/{args}"),
+                files,
+                expect: Expect::Rejects(leak(frag)),
+            });
+        }
+    }
+    assert_eq!(cells.len(), 22 * 5);
+    run_grid("call-form", &cells, &[]);
+}
+
+// ===== grid VII: what is inside a type, per type constructor =====
+
+const PROTO: &str = "protocol P[T] {\n    fn get(self) -> T\n}\nstruct S(P[int]) {\n    v: int\n    fn get(self) -> int {\n        return self.v\n    }\n}\n";
+
+/// (constructor, its spelling over `%`, a value that holds an `S`, does a value fit another slot
+/// without a copy). `Channel()` has no value to read, so its literal is typed.
+const HEADS: &[(&str, &str, &str, bool)] = &[
+    ("List", "List[%]", "[S(1)]", false),
+    ("Map", "Map[str, %]", "{\"k\": S(1)}", false),
+    ("Option", "%?", "?S(1)", true),
+    ("Tuple", "(%, int)", "(S(1), 1)", true),
+    ("Channel", "Channel[%]", "Channel[S](1)", false),
+    ("Shared", "Shared[%]", "Shared(S(1))", false),
+    ("RwShared", "RwShared[%]", "RwShared(S(1))", false),
+    ("Atomic", "Atomic[%]", "Atomic(S(1))", false),
+];
+
+/// A generic call reads `T` of a slot that holds `P[T]` from what the argument holds, whatever type
+/// constructor is around it. Red before `Ty::children`: the 4 handle types, whose rejection showed
+/// the callee's own `T`, and whose constructor at the slot was refused.
+#[test]
+fn type_children_grid() {
+    let mut cells = Vec::new();
+    for (head, ty, val, copies) in HEADS {
+        let of = |t: &str| ty.replace('%', t);
+        let import = if ["Shared", "RwShared", "Atomic"].contains(head) {
+            format!("import {head} from std.concurrency\n")
+        } else {
+            String::new()
+        };
+        let callee = format!("fn f[T](p: {}) {{\n    print(\"ok\")\n}}\n", of("P[T]"));
+        let ok = || Expect::Prints("ok".to_string());
+        let refused = |pre: &str| {
+            Expect::Rejects(leak(format!(
+                "has type {pre}{}, expected {pre}{}",
+                of("S"),
+                of("P[int]")
+            )))
+        };
+        // A typed `Channel[S](1)` is no literal of another element type.
+        let literal = if *head == "Channel" {
+            refused("")
+        } else {
+            ok()
+        };
+        let rows = [
+            ("literal", format!("f({val})\n"), literal),
+            (
+                "variable",
+                format!("x := {val}\nf(x)\n"),
+                if *copies { ok() } else { refused("") },
+            ),
+            (
+                "fn_result",
+                format!(
+                    "fn g[T](p: fn() -> {}) {{\n    print(\"ok\")\n}}\nfn mk() -> {} {{\n    return {val}\n}}\ng(mk)\n",
+                    of("P[T]"),
+                    of("S")
+                ),
+                if *copies { ok() } else { refused("fn() -> ") },
+            ),
+        ];
+        for (name, body, expect) in rows {
+            cells.push(main_only(
+                format!("{head}/{name}"),
+                format!("{import}{PROTO}{callee}{body}"),
+                expect,
+            ));
+        }
+    }
+    // A slot that still holds the callee's `T` is no expected type, inside a handle too.
+    cells.push(main_only(
+        "Channel/open_slot".to_string(),
+        "fn h[T](c: Channel[T], v: T) -> T {\n    return v\n}\nprint(h(Channel(), 3))\n"
+            .to_string(),
+        Expect::Rejects("Channel() needs an element type"),
+    ));
+    assert_eq!(cells.len(), 8 * 3 + 1);
+    run_grid("type-children", &cells, &[]);
+}
+
+// ===== grid VIII: a type that holds the enclosing item's own type parameter =====
+
+const OWN_PRE: &str = r#"import Shared from std.concurrency
+struct E1(Error) {
+    m: str
+    fn error(self) -> str {
+        return self.m
+    }
+}
+struct Er[T](Error) {
+    h: T
+    fn error(self) -> str {
+        return "e"
+    }
+}
+struct Pair[A, B] {
+    a: A
+    b: B
+}
+enum Ei[A, B] {
+    L(A)
+    R(B)
+}
+protocol Z {
+    fn z() -> Self
+}
+struct Bx[T](Z) {
+    v: List[T]
+    fn z() -> Bx[T] {
+        return Bx([])
+    }
+}
+fn mkp[A, B](a: A, b: B) -> Pair[A, B] {
+    return Pair(a, b)
+}
+fn made[S: Z](a: S) -> S {
+    return S.z()
+}
+fn call[T](f: fn() -> T) -> T {
+    return f()
+}
+"#;
+
+/// (place, what `f[T](c: H)` returns, its body, what `f(..)` prints).
+const OWN_ROWS: &[(&str, &str, &str, &str)] = &[
+    (
+        "widen_ctor",
+        "str",
+        "p: Pair[Error, {H}] = Pair(E1(\"a\"), c)\n    return p.a.error()",
+        "a",
+    ),
+    (
+        "widen_fn",
+        "str",
+        "p: Pair[Error, {H}] = mkp(E1(\"a\"), c)\n    return p.a.error()",
+        "a",
+    ),
+    (
+        "widen_variant",
+        "bool",
+        "p: Ei[Error, {H}] = Ei.L(E1(\"a\"))\n    return match p {\n        Ei.L(e): e.error() == \"a\"\n        Ei.R(_): false\n    }",
+        "true",
+    ),
+    (
+        "closure_result",
+        "str",
+        "g: fn() -> Pair[Error, {H}] = fn(): Pair(E1(\"a\"), c)\n    return g().a.error()",
+        "a",
+    ),
+    (
+        "if_branches",
+        "str",
+        "x: Pair[Error, {H}] = if true: Pair(E1(\"a\"), c) else: Pair(E1(\"b\"), c)\n    return x.a.error()",
+        "a",
+    ),
+    (
+        "present_payload",
+        "str",
+        "x: Pair[Error, {H}]? = ?Pair(E1(\"a\"), c)\n    return match x {\n        ?p: p.a.error()\n        None: \"none\"\n    }",
+        "a",
+    ),
+    (
+        "list_element",
+        "str",
+        "x: List[Pair[Error, {H}]] = [Pair(E1(\"a\"), c)]\n    return x[0].a.error()",
+        "a",
+    ),
+    (
+        "none_sibling",
+        "int",
+        "x := [None, ?c]\n    return x.len()",
+        "2",
+    ),
+    (
+        "static_witness",
+        "int",
+        "x := made(Bx([c]))\n    return x.v.len()",
+        "0",
+    ),
+    (
+        "bare_return",
+        "!Er[{H}]",
+        "if true {\n        return\n    }\n    return !Er(c)",
+        "()",
+    ),
+    (
+        "end_of_fn",
+        "!Er[{H}]",
+        "if false {\n        return !Er(c)\n    }",
+        "()",
+    ),
+    (
+        "callee_with_the_same_name",
+        "int",
+        "return call(fn(): 5)",
+        "5",
+    ),
+];
+
+/// The enclosing fn's own `T` is a type in its body, so `Pair[Error, T]` is as known there as
+/// `Pair[Error, int]`: every place that reads a declared type accepts it, bare or inside a handle.
+/// Red before `known_here`: every row but the last.
+#[test]
+fn enclosing_param_grid() {
+    let mut cells = Vec::new();
+    for (hold, value) in [("T", "1"), ("List[T]", "[1]"), ("Shared[T]", "Shared(1)")] {
+        for (name, ret, body, out) in OWN_ROWS {
+            let def =
+                format!("fn f[T](c: {{H}}) -> {ret} {{\n    {body}\n}}\n").replace("{H}", hold);
+            cells.push(main_only(
+                format!("{hold}/{name}"),
+                format!("{OWN_PRE}{def}print(f({value}))\n"),
+                Expect::Prints(out.to_string()),
+            ));
+        }
+    }
+    assert_eq!(cells.len(), 3 * 12);
+    run_grid("enclosing-param", &cells, &[]);
+}
+
+// ===== grid IX: a literal at a protocol that its type lists =====
+
+const LIT_PRE: &str = "import Iterable, Iterator from std.iter\nimport Contains, Index, IndexSet, Slice from std.ops\nimport Collection from std.collections\nimport Comparable, Hashable from std.cmp\nstruct E1(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\nstruct E2(Error) {\n    n: int\n    fn error(self) -> str {\n        return \"two\"\n    }\n}\nprotocol Tag(Hashable) {\n    fn tag(self) -> str\n}\nstruct K1(Tag, Hashable) {\n    n: int\n    fn tag(self) -> str {\n        return \"k\"\n    }\n    fn hash(self) -> int {\n        return self.n\n    }\n    fn eq(self, o: K1) -> bool {\n        return self.n == o.n\n    }\n}\nfn gi[T](xs: Iterable[T]) -> List[T] {\n    return [x for x in xs]\n}\nstruct Bx[T] {\n    v: List[T]\n    fn from(xs: Iterable[T]) -> Bx[T] {\n        return Bx([x for x in xs])\n    }\n}\nstruct Bag[T](Iterable[T]) {\n    v: List[T]\n    fn iter(self) -> Iterator[T] {\n        return self.v.iter()\n    }\n}\nfn first_or[T, S: Iterable[T]](xs: S, d: T) -> (T, int) {\n    for x in xs {\n        return (x, 1)\n    }\n    return (d, 0)\n}\nfn thunk[T, S: Iterable[T]](xs: S, d: T) -> fn() -> T {\n    return fn(): d\n}\nfn ends[T: Comparable, S: Iterable[T]](xs: S) -> (T, T) {\n    ys := [x for x in xs]\n    return (ys[0], ys[-1])\n}\nfn own[T, S: Iterable[T]](xs: S, d: T) -> List[T] {\n    return List.from_iter(xs) + [d]\n}\nfn two[S: Iterable[Error]](a: S, b: S) -> int {\n    return cnt(a) + cnt(b)\n}\nfn pair[T, S: Iterable[T]](a: S, b: S) -> List[T] {\n    return List.from_iter(a) + List.from_iter(b)\n}\nfn has[S: Contains[str] + IndexSet[str, Error]](m: S) -> bool {\n    return \"k\" in m\n}\nfn one[S: Iterable[Error]](xs: S) -> E1 {\n    return E1(\"r\")\n}\nfn cnt[S: Iterable[Error]](xs: S) -> int {\n    return [e.error() for e in xs].len()\n}\nfn gen() -> Iterator[E1] {\n    yield E1(\"a\")\n}\n";
+
+const LIT_ROWS: &[(&str, &str, Out)] = &[
+    (
+        "list/Iterable",
+        "x: Iterable[Error] = [E1(\"a\")]\nfor e in x {\n    print(e.error())\n}",
+        Out::Prints("a"),
+    ),
+    (
+        "list/Iterable_mixed",
+        "x: Iterable[Error] = [E1(\"a\"), E2(1)]\nprint([e.error() for e in x])",
+        Out::Prints("['a', 'two']"),
+    ),
+    (
+        "list/Contains",
+        "x: Contains[Error] = [E1(\"a\")]\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/Collection",
+        "x: Collection[Error] = [E1(\"a\")]\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/Index",
+        "x: Index[int, Error] = [E1(\"a\")]\nprint(x[0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "list/IndexSet",
+        "x: IndexSet[int, Error] = [E1(\"a\")]\nx[0] = E2(1)\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/Slice",
+        "x: Slice[List[Error]] = [E1(\"a\")]\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/Iterable_optional",
+        "x: Iterable[Error]? = ?[E1(\"a\")]\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/nested",
+        "x: Iterable[List[Error]] = [[E1(\"a\")]]\nfor e in x {\n    print(e[0].error())\n}",
+        Out::Prints("a"),
+    ),
+    (
+        "list/same_element",
+        "x: Iterable[E1] = [E1(\"a\")]\nfor e in x {\n    print(e.m)\n}",
+        Out::Prints("a"),
+    ),
+    (
+        "list/empty",
+        "x: Iterable[Error] = []\nprint([e.error() for e in x].len())",
+        Out::Prints("0"),
+    ),
+    (
+        "list/comprehension",
+        "x: Iterable[Error] = [E1(\"{i}\") for i in 0..2]\nprint([e.error() for e in x])",
+        Out::Prints("['0', '1']"),
+    ),
+    (
+        "list/closure_element",
+        "x: Iterable[fn(int) -> int] = [fn(a): a + 1]\nfor f in x {\n    print(f(1))\n}",
+        Out::Prints("2"),
+    ),
+    (
+        "list/no_argument_protocol",
+        "x: Any = [1]\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/other_key",
+        "x: Index[str, Error] = [E1(\"a\")]",
+        Out::Rejects("cannot assign List[E1] to variable of type Index[str, Error]"),
+    ),
+    (
+        "list/wrong_element",
+        "x: Iterable[str] = [1]",
+        Out::Rejects("list element: expected str, found int"),
+    ),
+    (
+        "list/int_into_float",
+        "x: Iterable[float] = [1]",
+        Out::Rejects("write 1.0 (or x.to_float())"),
+    ),
+    (
+        "list/variable",
+        "ys := [E1(\"a\")]\nx: Iterable[Error] = ys",
+        Out::Rejects("cannot assign List[E1] to variable of type Iterable[Error]"),
+    ),
+    (
+        "set/Iterable",
+        "x: Iterable[Tag] = {K1(1)}\nfor e in x {\n    print(e.tag())\n}",
+        Out::Prints("k"),
+    ),
+    (
+        "set/Contains",
+        "x: Contains[Tag] = {K1(1)}\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "set/twin",
+        "x: Set[Tag] = {K1(1)}\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "map/Index",
+        "x: Index[str, Error] = {\"k\": E1(\"a\")}\nprint(x[\"k\"].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "map/IndexSet",
+        "x: IndexSet[str, Error] = {\"k\": E1(\"a\")}\nx[\"j\"] = E2(1)\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "map/Iterable",
+        "x: Iterable[(str, Error)] = {\"k\": E1(\"a\")}\nfor k, v in x {\n    print(k, v.error())\n}",
+        Out::Prints("k a"),
+    ),
+    (
+        "map/Contains_key_only",
+        "x: Contains[str] = {\"k\": 1}\nprint(\"k\" in x)",
+        Out::Prints("true"),
+    ),
+    (
+        "call/from_iter",
+        "x: List[Error] = List.from_iter([E1(\"a\")])\nprint(x[0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "call/map_from_iter",
+        "x: Map[str, Error] = Map.from_iter([(\"k\", E1(\"a\"))])\nprint(x[\"k\"].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "call/type_args",
+        "x := List[Error].from_iter([E1(\"a\"), E2(1)])\nprint(x[1].error())",
+        Out::Prints("two"),
+    ),
+    (
+        "call/user_fn",
+        "x: List[Error] = gi([E1(\"a\")])\nprint(x[0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "call/user_static",
+        "x: Bx[Error] = Bx.from([E1(\"a\")])\nprint(x.v[0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "call/no_annotation",
+        "x := gi([1, 2])\nprint(x[0] + 1)",
+        Out::Prints("2"),
+    ),
+    (
+        "call/variable",
+        "ys := [E1(\"a\")]\nx: List[Error] = gi(ys)",
+        Out::Rejects("cannot assign List[E1] to variable of type List[Error]"),
+    ),
+    (
+        "bound/literal",
+        "print(cnt([E1(\"a\"), E2(1)]))",
+        Out::Prints("2"),
+    ),
+    (
+        "bound/comprehension",
+        "print(cnt([E1(\"{i}\") for i in 0..3]))",
+        Out::Prints("3"),
+    ),
+    (
+        "bound/set_wrong_element",
+        "x: List[str] = List.from_iter({1})",
+        Out::Rejects("cannot assign List[int] to variable of type List[str]"),
+    ),
+    (
+        "bound/sibling_gives_T",
+        "x: List[Error] = own([E1(\"a\")], E1(\"b\"))\nprint(x.len())",
+        Out::Prints("2"),
+    ),
+    (
+        "bound/nested_list",
+        "x: List[List[Error]] = List.from_iter([[E1(\"a\")]])\nprint(x[0][0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "bound/tuple_result",
+        "x: (Error, int) = first_or([E1(\"a\")], E1(\"b\"))\nprint(x.0.error(), x.1)",
+        Out::Prints("a 1"),
+    ),
+    (
+        "bound/fn_result",
+        "x: fn() -> Any = thunk([1, 2], 3)\nprint(x())",
+        Out::Prints("3"),
+    ),
+    (
+        "bound/T_keeps_its_own_bound",
+        "x: (Any, Any) = ends([1, 2])\nprint(x)",
+        Out::Prints("(1, 2)"),
+    ),
+    (
+        "bound/two_literals",
+        "print(two([E1(\"a\")], [E2(1)]))",
+        Out::Prints("2"),
+    ),
+    (
+        "bound/two_literals_annotated",
+        "x: List[Error] = pair([E1(\"a\")], [E1(\"b\")])\nprint(x.len())",
+        Out::Prints("2"),
+    ),
+    (
+        "bound/second_bound_decides",
+        "print(has({\"k\": E1(\"a\")}))",
+        Out::Prints("true"),
+    ),
+    (
+        "bound/written_S_stays",
+        "print(cnt[List[E1]]([E1(\"a\")]))",
+        Out::Rejects("type List[E1] does not satisfy Iterable"),
+    ),
+    (
+        "map/key_not_hashable",
+        "x: IndexSet[Any, int] = {1: 2}",
+        Out::Rejects("cannot assign Map[int, int] to variable of type IndexSet[Any, int]"),
+    ),
+    (
+        "set/element_not_hashable",
+        "x: Iterable[Any] = {1, 2}",
+        Out::Rejects("cannot assign Set[int] to variable of type Iterable[Any]"),
+    ),
+    (
+        "bound/variable",
+        "ys := [E1(\"a\")]\nprint(cnt(ys))",
+        Out::Rejects("type List[E1] does not satisfy Iterable"),
+    ),
+    (
+        "list/Iterable_Any",
+        "x: Iterable[Any] = [1, \"a\"]\nfor e in x {\n    print(e)\n}",
+        Out::Prints("1\na"),
+    ),
+    (
+        "list/Any_keeps_its_type",
+        "x: Any = [1, \"a\"]",
+        Out::Rejects("list elements differ: int vs str"),
+    ),
+    (
+        "list/Iterator",
+        "x: Iterator[Error] = [E1(\"a\")]",
+        Out::Rejects("cannot assign List[E1] to variable of type Iterator[Error]"),
+    ),
+    (
+        "list/iter_call",
+        "x: Iterator[Error] = [E1(\"a\")].iter()",
+        Out::Rejects("cannot assign Iterator[E1] to variable of type Iterator[Error]"),
+    ),
+    (
+        "generator",
+        "x: Iterator[Error] = gen()",
+        Out::Rejects("cannot assign Iterator[E1] to variable of type Iterator[Error]"),
+    ),
+    (
+        "user_struct",
+        "x: Iterable[Error] = Bag([E1(\"a\")])",
+        Out::Rejects("cannot assign Bag[E1] to variable of type Iterable[Error]"),
+    ),
+    (
+        "call/fn_type_args",
+        "x := gi[Error]([E1(\"a\"), E2(1)])\nprint(x[1].error())",
+        Out::Prints("two"),
+    ),
+];
+
+/// A literal takes its element type from the protocol of its slot, read through the listing of the
+/// literal's own type (`List[T]` lists `Iterable[T]`). A variable has its type already: Go refuses a
+/// `[]E1` at `[]error` and Rust a `Vec<Box<E1>>` at `Item = Box<dyn Error>`.
+#[test]
+fn literal_at_protocol_grid() {
+    // One read per level: two would make 2^40 of them, and the cell would not end.
+    let nest = |leaf: &str| format!("print({}{leaf}{}.m)\n", "one([".repeat(40), "])".repeat(40));
+    let mut cells: Vec<Cell> = LIT_ROWS
+        .iter()
+        .map(|(name, stmt, out)| {
+            let expect = match out {
+                Out::Prints(p) => Expect::Prints(p.to_string()),
+                Out::Rejects(f) => Expect::Rejects(f),
+            };
+            main_only(name.to_string(), format!("{LIT_PRE}{stmt}\n"), expect)
+        })
+        .collect();
+    cells.push(main_only(
+        "bound/deep_nest".to_string(),
+        format!("{LIT_PRE}{}", nest("E1(\"a\")")),
+        Expect::Prints("r".to_string()),
+    ));
+    cells.push(main_only(
+        "bound/deep_nest_wrong_leaf".to_string(),
+        format!("{LIT_PRE}{}", nest("1")),
+        Expect::Rejects("iterator element type int does not match"),
+    ));
+    assert_eq!(cells.len(), 56);
+    run_grid("literal-at-protocol", &cells, &[]);
 }

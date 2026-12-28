@@ -18,21 +18,10 @@ impl Checker {
         span: Span,
         hint: Option<&Ty>,
     ) -> Ty {
-        let key = key.to_string();
         let pinned = self.alias_struct_head(name).map(|(_, p)| p);
-        let Some((tps, fields, defaulted)) = self.structs.get(&key).map(|i| {
-            (
-                i.type_params.clone(),
-                i.fields.clone(),
-                i.defaulted_fields.clone(),
-            )
-        }) else {
-            self.infer_all(args);
-            return Ty::Unknown;
-        };
         let Some(targs) = self.written_head_args(
             name,
-            self.type_param_count(&key),
+            self.type_param_count(key),
             pinned,
             targs.to_vec(),
             span,
@@ -40,60 +29,7 @@ impl Checker {
             self.infer_all(args);
             return Ty::Unknown;
         };
-        let targs = targs.as_slice();
-        let slots = self.structs.get(&key).and_then(|i| i.field_slots.clone());
-        let _ = self.refuse_private_named_fields(&key);
-        let Some(bound) = self.bind_call(slots.as_deref(), name, args, targs.len(), span) else {
-            return Ty::Unknown;
-        };
-        let args: &[Expr] = &bound;
-        let field_tys: Vec<Ty> = fields.iter().map(|(_, t)| t.clone()).collect();
-        if tps.is_empty() {
-            // Struct ctor float fields are coerced per-field by the `NewStruct` site.
-            self.check_args_opt(name, &field_tys, args, span);
-            return Ty::strukt(key);
-        }
-        // Generic struct: type arguments come from explicit call-site args (`S[int](…)`)
-        // when given, else are inferred by unifying the declared field types (which
-        // contain the struct's `Ty::Param`s) against the argument types.
-        let mut sub = self.seed_targs(name, &tps, targs, span);
-        let (owned, seed) = self.slot_seed(&sub, hint, &Ty::Struct(key.clone(), param_shape(&tps)));
-        let (arg_tys, passes) = self.infer_generic_arg_tys(args, &field_tys, &owned, &seed, &tps);
-        self.check_ctor_arity(name, &tps, &fields, &defaulted, targs, args, span);
-        for (decl, actual) in field_tys.iter().zip(&arg_tys) {
-            self.unify_arg(decl, actual, &mut sub);
-        }
-        self.recover_protocol_args(&tps, &mut sub, span);
-        // Expected-type checking-mode: a `let`/return/param annotation (`Heap[int]`) seeds
-        // any type param the args left FREE, BEFORE the deadlock probe — so the annotation
-        // breaks the `Heap([], fn(a, b): a < b)` deadlock (it pins `T`, which in turn pins
-        // the comparator's closure params via the per-arg checking-mode re-infer below).
-        seed_from_hint(hint, &Ty::Struct(key.clone(), param_shape(&tps)), &mut sub);
-        self.widen_targs_from_hint(
-            hint,
-            &Ty::Struct(key.clone(), param_shape(&tps)),
-            &tps,
-            &field_tys,
-            &arg_tys,
-            !targs.is_empty(),
-            &mut sub,
-            span,
-        );
-        // Detect the un-inferable closure-param deadlock (e.g. `Heap([], fn(a,b): a<b)`)
-        // BEFORE the per-arg check, so it reports the cause instead of leaking a
-        // "cannot compare T and T" from inside the lambda. Binds the params to Unknown.
-        self.report_uninferable_closure_params(name, &tps, &field_tys, args, &mut sub, span);
-        self.enforce_bounds(&tps, &tps, &sub, span);
-        // TICKET-238 -- the same loop-back a generic call runs: a closure argument's body solves a
-        // type param on this statement (`M(1, fn(x): x * 2)` is `M[int, int]`).
-        self.recover_return_only_params(
-            name, &field_tys, &arg_tys, &passes, args, &field_tys, &tps, &mut sub, span,
-        );
-        let targs = tps
-            .iter()
-            .map(|tp| sub.get(&tp.name).cloned().unwrap_or(Ty::Unknown))
-            .collect();
-        Ty::Struct(key, targs)
+        self.infer_struct_call(name, key, args, &targs, span, hint)
     }
 
     /// A call of the module-level fn `name` the rule table answered `Fn` for, through its slot.

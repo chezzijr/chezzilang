@@ -822,15 +822,15 @@ fn concurrency_ctor_turbofish_checks_value() {
     // A turbofish element type that disagrees with the value's inferred type is rejected.
     entry_rejects(
         "import Shared from std.concurrency\nfn main() {\n    s := Shared[str](0)\n}\nmain()\n",
-        "expected element type str, found int",
+        "argument to 'Shared' has type int, expected str",
     );
     entry_rejects(
         "import RwShared from std.concurrency\nfn main() {\n    r := RwShared[str](0)\n}\nmain()\n",
-        "expected element type str, found int",
+        "argument to 'RwShared' has type int, expected str",
     );
     entry_rejects(
         "import Atomic from std.concurrency\nfn main() {\n    a := Atomic[str](0)\n}\nmain()\n",
-        "expected element type str, found int",
+        "argument to 'Atomic' has type int, expected str",
     );
 }
 
@@ -838,15 +838,15 @@ fn concurrency_ctor_turbofish_checks_value() {
 fn concurrency_ctor_turbofish_arity() {
     entry_rejects(
         "import Shared from std.concurrency\nfn main() {\n    s := Shared[int, str](0)\n}\nmain()\n",
-        "Shared[T]() takes exactly one type argument",
+        "'Shared' expects 1 type argument(s), found 2",
     );
     entry_rejects(
         "import RwShared from std.concurrency\nfn main() {\n    r := RwShared[int, str](0)\n}\nmain()\n",
-        "RwShared[T]() takes exactly one type argument",
+        "'RwShared' expects 1 type argument(s), found 2",
     );
     entry_rejects(
         "import Atomic from std.concurrency\nfn main() {\n    a := Atomic[int, str](0)\n}\nmain()\n",
-        "Atomic[T]() takes exactly one type argument",
+        "'Atomic' expects 1 type argument(s), found 2",
     );
 }
 

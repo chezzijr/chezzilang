@@ -210,6 +210,8 @@ impl Checker {
     }
 
     pub(super) fn infer_list(&mut self, items: &[Expr], expected: Option<&Ty>) -> Ty {
+        let listed = self.literal_slot(&Ty::list(Ty::Param("#T".to_string())), expected);
+        let expected = listed.as_ref().or(expected);
         let sib = match expected {
             Some(Ty::List(e)) if !e.is_unknown() => None,
             _ => self
@@ -313,6 +315,37 @@ impl Checker {
         Ty::list(elem)
     }
 
+    /// The type a literal takes from a protocol slot: `[..]` at `Iterable[Error]` is a `List[Error]`,
+    /// read through the literal's own listing (`List[T]` lists `Iterable[T]`). `own` is the literal's
+    /// type over free parameters; one that the protocol does not fix is `Unknown`. `None` when the
+    /// slot is no such protocol. Only a literal asks: a value that exists keeps its type.
+    fn literal_slot(&self, own: &Ty, expected: Option<&Ty>) -> Option<Ty> {
+        let Some(Ty::Protocol(p, want)) = expected else {
+            return None;
+        };
+        let listed = self.sole_protocol_args(own, p)?;
+        let mut map = std::collections::HashMap::new();
+        for (l, w) in listed.iter().zip(want) {
+            unify(l, w, &mut map);
+        }
+        let read = |t: &Ty| {
+            super::tyvar::map_ty(&subst(t, &map), &mut |x| {
+                matches!(x, Ty::Param(n) if n.starts_with('#')).then_some(Ty::Unknown)
+            })
+        };
+        let shaped = read(own);
+        // A `Set[Any]` is no type (`Any` is not `Hashable`), so no slot makes a literal one.
+        let bad_key = matches!(&shaped, Ty::Map(k, _) | Ty::Set(k)
+            if !k.is_unknown() && self.key_ty_reject(k).is_some());
+        (!map.is_empty()
+            && !bad_key
+            && listed
+                .iter()
+                .zip(want)
+                .all(|(l, w)| compatible(w, &read(l))))
+        .then_some(shaped)
+    }
+
     /// The declared element type of a literal, a hole in one of its protocols (`P[?]`, a call's
     /// unsolved `P[T]`) filled from the elements' types. `None` when they leave it open: the literal
     /// then reads its type from its elements alone.
@@ -329,6 +362,8 @@ impl Checker {
     /// Infer the type of a map literal `{k: v, …}`. Keys must share one (hashable) type, values
     /// another; heterogeneity and non-hashable keys are errors. Empty `{}` → `map[?, ?]`.
     pub(super) fn infer_set(&mut self, elems: &[Expr], expected: Option<&Ty>) -> Ty {
+        let listed = self.literal_slot(&Ty::set(Ty::Param("#T".to_string())), expected);
+        let expected = listed.as_ref().or(expected);
         let sib = match expected {
             Some(Ty::Set(e)) if !e.is_unknown() => None,
             _ => self
@@ -394,6 +429,11 @@ impl Checker {
     }
 
     pub(super) fn infer_map(&mut self, entries: &[(&Expr, &Expr)], expected: Option<&Ty>) -> Ty {
+        let listed = self.literal_slot(
+            &Ty::map(Ty::Param("#K".to_string()), Ty::Param("#V".to_string())),
+            expected,
+        );
+        let expected = listed.as_ref().or(expected);
         let sib = match expected {
             Some(Ty::Map(_, v)) if !v.is_unknown() => None,
             _ => self

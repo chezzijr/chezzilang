@@ -619,7 +619,7 @@ main()
 }
 
 /// B1 (review #1/#4/#6) — a `read(0)` while a partial codepoint is CARRIED must return `Ok("")` at
-/// once, never spin. `read(2)` over `"héllo"` hands back `"h"` and carries the `0xC3` lead byte; a
+/// once, never spin. `read(2)` over `"h\xC3"` hands back `"h"` and carries the `0xC3` lead byte; a
 /// following `read(0)` (the caller-computed `read(want - have)` that lands on 0 is the real-world
 /// shape) reads a ZERO-length buffer — which `Read::read` answers `Ok(0)` for unconditionally, so the
 /// decode-retry loop could neither progress nor would-block: it spun at 100% CPU forever, un-cancelable
@@ -629,20 +629,23 @@ fn net_read_zero_with_pending_carry_returns_empty_not_spin() {
     let src = "\
 import std.net
 
-fn serve(server: net.Listener) -> int! {
+fn serve(server: net.Listener, go: Channel[int]) -> int! {
     conn := server.accept()?
-    conn.write(\"héllo\")?
+    conn.write_bytes(b\"h\\xc3\")?
+    _ := go.recv()
+    conn.write_bytes(b\"\\xa9llo\")?
     conn.close()
     server.close()
     return ?0
 }
 
-fn client(addr: str) -> int! {
+fn client(addr: str, go: Channel[int]) -> int! {
     sock := net.connect(addr)?
     first := sock.read(2)?          # \"h\" — the 0xC3 lead byte of \"é\" is carried
     print(\"FIRST:\" + first)
     zero := sock.read(0)?           # must NOT spin: no bytes wanted, carry untouched
     print(\"ZERO:[\" + zero + \"]\")
+    go.send(1)
     rest := sock.read(64)?          # the carry is still owed — \"éllo\"
     print(\"REST:\" + rest)
     sock.close()
@@ -652,9 +655,10 @@ fn client(addr: str) -> int! {
 fn run() -> int! {
     server := net.listen(\"127.0.0.1:0\")?
     addr := server.addr()?
+    go := Channel[int](1)
     parallel {
-        spawn serve(server)
-        spawn client(addr)
+        spawn serve(server, go)
+        spawn client(addr, go)
     }
     return ?0
 }

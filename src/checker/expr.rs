@@ -533,24 +533,17 @@ impl Checker {
                     return self
                         .infer_alias_ctor_call(&target, &spelled, args, targs, span, expected);
                 }
-                let Some(info) = self
-                    .imported_modules
-                    .get(&*mname)
-                    .and_then(|mid| self.module_sigs.get(mid))
-                    .and_then(|sig| sig.struct_defs.get(name))
-                    .cloned()
-                else {
-                    self.infer_all(args);
-                    return Ty::Unknown;
-                };
                 // Editor hover (probe-gated no-op): the ctor signature the bare `Point(...)` path
                 // records, at the module-qualified name token (`lib.Point(1, 2)`). One builder
                 // (`struct_ctor_display_ty`), so both spellings cannot disagree.
-                if self.hover_probe.is_some() {
-                    let fty = Self::struct_ctor_display_ty(&info, &key);
-                    self.hover_record_at(name_span, &fty, HoverKind::Func, info.doc.clone());
+                if self.hover_probe.is_some()
+                    && let Some(info) = self.struct_shape(&key)
+                {
+                    let fty = Self::struct_ctor_display_ty(info, &key);
+                    let doc = info.doc.clone();
+                    self.hover_record_at(name_span, &fty, HoverKind::Func, doc);
                 }
-                self.infer_qualified_struct_call(&info, name, &key, args, targs, span, expected)
+                self.infer_struct_call(name, &key, args, targs, span, expected)
             }
             // `module.Ctor(args)` — a qualified native builtin CONSTRUCTOR (`concurrency.Shared(0)`,
             // aliased `c.Shared(0)`, `time.timer(100)`): the same inference and license check the
@@ -1621,14 +1614,6 @@ fn type_apply_param_head(obj: &Expr) -> Option<String> {
         | ExprKind::Hole { .. }
         | ExprKind::MacroCall { .. }
         | ExprKind::ElseGuard { .. } => None,
-    }
-}
-
-/// The one type argument of a `Shared[T](..)`-style turbofish, if exactly one was written.
-pub(super) fn single_targ(targs: &[Ty]) -> Option<&Ty> {
-    match targs {
-        [t] => Some(t),
-        _ => None,
     }
 }
 

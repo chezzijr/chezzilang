@@ -1389,7 +1389,7 @@ mod tests {
                 ("resolve", Kind::Blocking),
                 ("process_spawn", Kind::Blocking),
                 ("process_id", Kind::Inline),
-                ("process_wait", Kind::Fd),
+                ("process_ended", Kind::Fd),
                 ("process_signal", Kind::Fd),
                 ("utf8_prefix", Kind::Inline),
             ]
