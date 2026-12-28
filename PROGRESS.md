@@ -114,10 +114,7 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 ### Flaky tests
 
 Rerun a test that fails on a busy box alone before you blame a branch, then add it here with its rate. Delete an entry
-when its test is fixed. Checked on 2026-12-28: none of these five is fixed on `main` (`ebec375d`).
-- `read_timeout_returns_err` (`src/vm/golden_tests/net.rs`): prints `GOT:`, not `ERR:timeout`, in 117 of 140 runs. A unit
-  test compiles each function at its first call, in a debug build, and `Socket.read` is Chezzi code now. So the 100 ms
-  timer fires after the server's close at 400 ms. 0 of 40 with `CHEZZI_JIT_HOT=1000`.
+when its test is fixed. Checked on 2026-12-28: none of these three is fixed on `main` (`ebec375d`).
 - `listen_tries_every_resolved_address` (`tests/chz/stdlib/net_extended_test.chz`): "Address already in use" in 543 of
   4,087 runs, 30 at a time. It takes a free port on `[::1]` and then wants the same number on `127.0.0.1`, where another
   process can have it.
@@ -127,9 +124,6 @@ when its test is fixed. Checked on 2026-12-28: none of these five is fixed on `m
 - `owner_fault_grid_every_op_owner_and_context` (`tests/owner_fault_grid.rs`): the cell `Wait+deadline/executor_job/plain`
   printed `after` in 1 gate run, 0 of 900 without a stall. The fault comes at 50 ms and the timer at 600 ms, so a stall
   of the process past both gives this: a `SIGSTOP` of 1 s does it in 25 of 25 runs.
-- `fresh_graph_cells_run` (`tests/crossing_fresh_graph_grid.rs`): the `GenFrame` program at one worker still ran after 60 s
-  in 1 gate run; it takes 0.2 s. The cause is not known, and it can be a real hang. 0 of about 7,000 runs of the program
-  since. The program compiles nothing, so it is not the JIT.
 
 ### Open questions for the owner
 

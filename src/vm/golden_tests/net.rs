@@ -4,39 +4,41 @@
 use super::*;
 
 /// D6c — a `conn.read(n)` under `set_timeout` returns `Err("timeout")` when the peer accepts but never
-/// writes. The server accepts the connection and then sleeps past the client's read timeout; the
-/// client's `read(64, 100)` parks on the netpoller with a 100 ms deadline, the deadline fires
-/// before any data, and the rewound op returns `Err` with `e.error() == "timeout"`.
+/// writes. The server accepts the connection and keeps it open until the client's read has returned (no
+/// sleep: a slow debug build starts the client's timer late); the client's `read(64)` parks on the
+/// netpoller with a 100 ms deadline, the deadline fires before any data, and the rewound op returns
+/// `Err` with `e.error() == "timeout"`.
 #[test]
 fn read_timeout_returns_err() {
     let src = "\
 import std.net
-import std.time
 
-fn server(listener: net.Listener) -> int! {
+fn server(listener: net.Listener, read_done: Channel[bool]) -> int! {
     conn := listener.accept()?
-    time.sleep_ms(400)
+    _ := read_done.recv()
     conn.close()
     listener.close()
     return ?0
 }
 
-fn client(addr: str) {
+fn client(addr: str, read_done: Channel[bool]) {
     sock := net.connect(addr)?
     sock.set_timeout(?100)
     match sock.read(64) {
         ?s: print(\"GOT:\" + s)
         !e: print(\"ERR:\" + e.error())
     }
+    read_done.send(true)
     sock.close()
 }
 
 fn run() -> int! {
     listener := net.listen(\"127.0.0.1:0\")?
     addr := listener.addr()?
+    read_done := Channel[bool](1)
     parallel {
-        spawn server(listener)
-        spawn client(addr)
+        spawn server(listener, read_done)
+        spawn client(addr, read_done)
     }
     return ?0
 }
