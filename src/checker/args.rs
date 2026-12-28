@@ -264,10 +264,7 @@ impl Checker {
                 // Substituted into a compound slot (`List[T]`, `fn(T) -> T`) it would be an owned
                 // slot for the elements, and `r: int? = find([1, 2], 2)` would solve `T = int?`.
                 let seeded = match &slot {
-                    Some(Ty::Param(n)) => seed
-                        .get(n)
-                        .cloned()
-                        .or_else(|| self.literal_bound(a, n, tps, owned, &free)),
+                    Some(Ty::Param(n)) => seed.get(n),
                     _ => None,
                 };
                 if let ExprKind::Closure { ret, .. } = &a.kind
@@ -285,7 +282,7 @@ impl Checker {
                     let ret_inferred = ret.is_none();
                     return (t, ArgPass::Prepass { ret_inferred });
                 }
-                if let Some(s) = &seeded {
+                if let Some(s) = seeded {
                     return (self.infer_arg_seeded(a, s), ArgPass::Checked);
                 }
                 // A literal's elements (`[A(), B()]`, a pack) may be different types that are one
@@ -306,15 +303,63 @@ impl Checker {
                     self.diag_rollback(mark);
                     return (t, ArgPass::Deferred);
                 }
-                (self.infer_value(a), ArgPass::Checked)
+                let mark = self.diag_mark();
+                let t = self.infer_value(a);
+                // `[E1(..), E2(1)]` has no type of its own; the bound of its `S` may give it one.
+                if self.errors.len() > mark.errors
+                    && let Some(Ty::Param(n)) = &slot
+                    && let Some(bound) = self.literal_bound(a, n, tps, owned, &free)
+                {
+                    self.diag_rollback(mark);
+                    return (self.infer_arg_seeded(a, &bound), ArgPass::Checked);
+                }
+                (t, ArgPass::Checked)
             })
             .unzip();
         self.generic_args_open -= 1;
         out
     }
 
-    /// The protocol that shapes a new literal at a bare `S`: the bound of `S: Iterable[T]`, once the
-    /// call knows `T`. The literal reads it as it reads a slot of that type; a value keeps its type.
+    /// Give each new literal at a bare `S: Iterable[T]` the type that the bound asks for, where the
+    /// type it has alone does not fit and the call knows `T`: `[E1(..)]` is a `List[Error]` in
+    /// `List[Error].from_iter([E1(..)])`. A literal that fits, or fits neither way, is unchanged, so
+    /// the arguments keep their say over `T`. Answers whether a literal changed.
+    pub(super) fn reshape_literals(
+        &mut self,
+        tps: &[TyParam],
+        decls: &[Ty],
+        args: &[Expr],
+        arg_tys: &mut [Ty],
+        sub: &mut HashMap<String, Ty>,
+    ) -> bool {
+        let free = super::proto::unbound_params(tps, sub);
+        let mut changed = false;
+        for ((decl, arg), ty) in decls.iter().zip(args).zip(arg_tys) {
+            let Ty::Param(n) = decl else { continue };
+            if sub.get(n) != Some(&*ty) {
+                continue;
+            }
+            let Some(bound) = self.literal_bound(arg, n, tps, sub, &free) else {
+                continue;
+            };
+            if self.assignable(&bound, ty) {
+                continue;
+            }
+            let mark = self.diag_mark();
+            let shaped = self.infer_arg_seeded(arg, &bound);
+            if self.errors.len() > mark.errors || !self.assignable(&bound, &shaped) {
+                self.diag_rollback(mark);
+                continue;
+            }
+            sub.insert(n.clone(), shaped.clone());
+            *ty = shaped;
+            changed = true;
+        }
+        changed
+    }
+
+    /// The protocol that a new literal at a bare `S` must be: the bound of `S: Iterable[T]`, once
+    /// `owned` knows `T`. `None` for any other argument: a value keeps its type.
     fn literal_bound(
         &self,
         arg: &Expr,

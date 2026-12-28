@@ -1680,7 +1680,7 @@ fn enclosing_param_grid() {
 
 // ===== grid IX: a literal at a protocol that its type lists =====
 
-const LIT_PRE: &str = "import Iterable, Iterator from std.iter\nimport Contains, Index, IndexSet, Slice from std.ops\nimport Collection from std.collections\nimport Hashable from std.cmp\nstruct E1(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\nstruct E2(Error) {\n    n: int\n    fn error(self) -> str {\n        return \"two\"\n    }\n}\nprotocol Tag(Hashable) {\n    fn tag(self) -> str\n}\nstruct K1(Tag, Hashable) {\n    n: int\n    fn tag(self) -> str {\n        return \"k\"\n    }\n    fn hash(self) -> int {\n        return self.n\n    }\n    fn eq(self, o: K1) -> bool {\n        return self.n == o.n\n    }\n}\nfn gi[T](xs: Iterable[T]) -> List[T] {\n    return [x for x in xs]\n}\nstruct Bx[T] {\n    v: List[T]\n    fn from(xs: Iterable[T]) -> Bx[T] {\n        return Bx([x for x in xs])\n    }\n}\nstruct Bag[T](Iterable[T]) {\n    v: List[T]\n    fn iter(self) -> Iterator[T] {\n        return self.v.iter()\n    }\n}\nfn cnt[S: Iterable[Error]](xs: S) -> int {\n    return [e.error() for e in xs].len()\n}\nfn gen() -> Iterator[E1] {\n    yield E1(\"a\")\n}\n";
+const LIT_PRE: &str = "import Iterable, Iterator from std.iter\nimport Contains, Index, IndexSet, Slice from std.ops\nimport Collection from std.collections\nimport Comparable, Hashable from std.cmp\nstruct E1(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\nstruct E2(Error) {\n    n: int\n    fn error(self) -> str {\n        return \"two\"\n    }\n}\nprotocol Tag(Hashable) {\n    fn tag(self) -> str\n}\nstruct K1(Tag, Hashable) {\n    n: int\n    fn tag(self) -> str {\n        return \"k\"\n    }\n    fn hash(self) -> int {\n        return self.n\n    }\n    fn eq(self, o: K1) -> bool {\n        return self.n == o.n\n    }\n}\nfn gi[T](xs: Iterable[T]) -> List[T] {\n    return [x for x in xs]\n}\nstruct Bx[T] {\n    v: List[T]\n    fn from(xs: Iterable[T]) -> Bx[T] {\n        return Bx([x for x in xs])\n    }\n}\nstruct Bag[T](Iterable[T]) {\n    v: List[T]\n    fn iter(self) -> Iterator[T] {\n        return self.v.iter()\n    }\n}\nfn first_or[T, S: Iterable[T]](xs: S, d: T) -> (T, int) {\n    for x in xs {\n        return (x, 1)\n    }\n    return (d, 0)\n}\nfn thunk[T, S: Iterable[T]](xs: S, d: T) -> fn() -> T {\n    return fn(): d\n}\nfn ends[T: Comparable, S: Iterable[T]](xs: S) -> (T, T) {\n    ys := [x for x in xs]\n    return (ys[0], ys[-1])\n}\nfn own[T, S: Iterable[T]](xs: S, d: T) -> List[T] {\n    return List.from_iter(xs) + [d]\n}\nfn cnt[S: Iterable[Error]](xs: S) -> int {\n    return [e.error() for e in xs].len()\n}\nfn gen() -> Iterator[E1] {\n    yield E1(\"a\")\n}\n";
 
 const LIT_ROWS: &[(&str, &str, Out)] = &[
     (
@@ -1856,7 +1856,42 @@ const LIT_ROWS: &[(&str, &str, Out)] = &[
     (
         "bound/set_wrong_element",
         "x: List[str] = List.from_iter({1})",
-        Out::Rejects("set element: expected str, found int"),
+        Out::Rejects("cannot assign List[int] to variable of type List[str]"),
+    ),
+    (
+        "bound/sibling_gives_T",
+        "x: List[Error] = own([E1(\"a\")], E1(\"b\"))\nprint(x.len())",
+        Out::Prints("2"),
+    ),
+    (
+        "bound/nested_list",
+        "x: List[List[Error]] = List.from_iter([[E1(\"a\")]])\nprint(x[0][0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "bound/tuple_result",
+        "x: (Error, int) = first_or([E1(\"a\")], E1(\"b\"))\nprint(x.0.error(), x.1)",
+        Out::Prints("a 1"),
+    ),
+    (
+        "bound/fn_result",
+        "x: fn() -> Any = thunk([1, 2], 3)\nprint(x())",
+        Out::Prints("3"),
+    ),
+    (
+        "bound/T_keeps_its_own_bound",
+        "x: (Any, Any) = ends([1, 2])\nprint(x)",
+        Out::Prints("(1, 2)"),
+    ),
+    (
+        "map/key_not_hashable",
+        "x: IndexSet[Any, int] = {1: 2}",
+        Out::Rejects("cannot assign Map[int, int] to variable of type IndexSet[Any, int]"),
+    ),
+    (
+        "set/element_not_hashable",
+        "x: Iterable[Any] = {1, 2}",
+        Out::Rejects("cannot assign Set[int] to variable of type Iterable[Any]"),
     ),
     (
         "bound/variable",
@@ -1915,6 +1950,6 @@ fn literal_at_protocol_grid() {
             main_only(name.to_string(), format!("{LIT_PRE}{stmt}\n"), expect)
         })
         .collect();
-    assert_eq!(cells.len(), 43);
+    assert_eq!(cells.len(), 50);
     run_grid("literal-at-protocol", &cells, &[]);
 }

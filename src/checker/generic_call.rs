@@ -525,6 +525,7 @@ impl Checker {
                 unify(decl, &self.slot_view(decl, actual), &mut sub);
             }
         }
+        self.reshape_literals(tps, params, args, &mut arg_tys, &mut sub);
         self.recover_protocol_args(tps, &mut sub, span);
         // Expected-type checking-mode: a `let`/return/param annotation seeds any type param the args
         // left FREE by unifying the declared RETURN type (already `Ty::Param`-bearing) against the
@@ -533,7 +534,15 @@ impl Checker {
         seed_from_hint(hint, hint_ret, &mut sub);
         // W12-9 (TICKET-106): let the expected type widen a type arg the ARGUMENTS already bound.
         self.widen_targs_from_hint(
-            hint, hint_ret, tps, params, &arg_tys, explicit, &mut sub, span,
+            hint,
+            hint_ret,
+            tps,
+            params,
+            args,
+            &mut arg_tys,
+            explicit,
+            &mut sub,
+            span,
         );
         // Second pass for the deferred bare generic-fn args, placed HERE — after every sibling value
         // argument, the closure-return recovery, the `Iterator`/index recovery AND the annotation
@@ -916,6 +925,7 @@ impl Checker {
             );
         }
         // Recover element types from `Iterator[T]` bounds, then enforce every declared bound.
+        self.reshape_literals(mtps, expected, args, &mut arg_tys, &mut mmap);
         self.recover_protocol_args(mtps, &mut mmap, span);
         // Expected-type checking-mode, after the recoveries so precedence stays
         // turbofish > arguments > recovery > annotation (`seed_from_hint` only fills a param still
@@ -930,7 +940,8 @@ impl Checker {
             hint_ret,
             mtps,
             expected,
-            &arg_tys,
+            args,
+            &mut arg_tys,
             !targs.is_empty(),
             &mut mmap,
             span,

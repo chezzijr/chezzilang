@@ -333,12 +333,17 @@ impl Checker {
                 matches!(x, Ty::Param(n) if n.starts_with('#')).then_some(Ty::Unknown)
             })
         };
+        let shaped = read(own);
+        // A `Set[Any]` is no type (`Any` is not `Hashable`), so no slot makes a literal one.
+        let bad_key = matches!(&shaped, Ty::Map(k, _) | Ty::Set(k)
+            if !k.is_unknown() && self.key_ty_reject(k).is_some());
         (!map.is_empty()
+            && !bad_key
             && listed
                 .iter()
                 .zip(want)
                 .all(|(l, w)| compatible(w, &read(l))))
-        .then(|| read(own))
+        .then_some(shaped)
     }
 
     /// The declared element type of a literal, a hole in one of its protocols (`P[?]`, a call's

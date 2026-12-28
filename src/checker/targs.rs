@@ -285,7 +285,8 @@ impl Checker {
     /// 1. no turbofish
     /// 2. the hint is `known_here` (DEC-054): a hole or a callee's open `T` declines
     /// 3. the result as inferred is NOT already assignable to the hint
-    /// 4. every re-bound param's new type accepts its old one
+    /// 4. every re-bound param's new type accepts its old one, or a literal takes its new type from
+    ///    a bound that names the param ([`Self::reshape_literals`])
     /// 5. every argument is still assignable to its declared slot under the new binding (this is
     ///    the invariance guard: `Bag(zs)` with `zs: List[A]` fails it)
     /// 6. the declared bounds still hold
@@ -296,7 +297,8 @@ impl Checker {
         shape: &Ty,
         tps: &[TyParam],
         decls: &[Ty],
-        arg_tys: &[Ty],
+        args: &[Expr],
+        arg_tys: &mut [Ty],
         explicit: bool,
         sub: &mut HashMap<String, Ty>,
         span: Span,
@@ -311,30 +313,38 @@ impl Checker {
         let want = hint_bindings(shape, h);
         let mut cand = sub.clone();
         let mut changed = false;
+        let mut accepts = true;
         for tp in tps {
             if let (Some(have), Some(w)) = (sub.get(&tp.name), want.get(&tp.name))
                 && have != w
                 && self.known_here(w)
-                && self.assignable(w, have)
             {
+                accepts &= self.assignable(w, have);
                 cand.insert(tp.name.clone(), w.clone());
                 changed = true;
             }
         }
-        if !changed
-            || decls
-                .iter()
-                .zip(arg_tys)
-                .any(|(d, a)| !self.assignable(&subst(d, &cand), a))
-        {
+        if !changed {
             return;
         }
+        let mut new_tys = arg_tys.to_vec();
         let mark = self.diag_mark();
+        let reshaped = self.reshape_literals(tps, decls, args, &mut new_tys, &mut cand);
+        if !(accepts || reshaped)
+            || decls
+                .iter()
+                .zip(&new_tys)
+                .any(|(d, a)| !self.assignable(&subst(d, &cand), a))
+        {
+            self.diag_rollback(mark);
+            return;
+        }
         self.enforce_bounds(tps, tps, &cand, span);
         let bounds_fail = self.errors.len() > mark.errors;
         self.diag_rollback(mark);
         if !bounds_fail {
             *sub = cand;
+            arg_tys.clone_from_slice(&new_tys);
         }
     }
 
