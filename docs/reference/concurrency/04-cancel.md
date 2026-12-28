@@ -161,8 +161,8 @@ native is ENTRY-only:
 | wait | checkpoint | a cancel arriving *during* it |
 |---|---|---|
 | `time.sleep_ms(ms)`, `time.timer(ms).recv()`, a `wait` timer arm | **continuous** | ends the wait at once |
-| `ch.recv()`, `ch.send()` on a full channel, `wait`, a socket op, a read or a write on a child's pipe | continuous | ends the wait at once (a socket or pipe op under a host frame: within 5 ms) |
-| `fs.*`, `request*`, the functions of `std.process`, `Child.wait_child()`, `io.*` file I/O | **entry only** | observed after the syscall returns |
+| `ch.recv()`, `ch.send()` on a full channel, `wait`, a socket op, a read or a write on a child's pipe, `Child.wait_child()` | continuous | ends the wait at once (a socket, a pipe or a child under a host frame: within 5 ms); the child lives on |
+| `fs.*`, `request*`, the functions of `std.process`, `io.*` file I/O | **entry only** | observed after the syscall returns |
 | a `stdin` read, a C call | none while it runs | observed after it returns |
 
 A timer deadline is ours to cut short; a `read(2)` already in the kernel is not. The split holds in a
@@ -180,7 +180,7 @@ Resource caps, measured:
   A `recv`, `send` or `wait` parked in a `parallel` task wakes at the deadline even when no other task wakes it.
   A parked timer is armed
   for the *sooner* of its own deadline and the run's. A netpoller op (`accept`/`read`/`write`/
-  `connect`, and a read or a write on a child's pipe) registers with the sooner of the op's
+  `connect`, a read or a write on a child's pipe, and `wait_child`) registers with the sooner of the op's
   own limit and the run deadline: the op's own
   deadline stays a catchable `!"timeout"`, the run's is a hard abort. A socket op's limit is
   unaffected when the cap is off or unexpired.

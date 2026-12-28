@@ -76,8 +76,8 @@ Modes:
 | `wait` with timer + send arms | P | D | yes |
 | `sleep_ms` | P | D | yes |
 | blocking native (`fs`, `request`, `process`) | P | D | yes |
-| stdin (`io.input`, …), a `File` on a FIFO, pipe or device, `Child.wait_child()` | D | D | yes |
-| socket `accept`/`read`/`write`/`recv_from`, the handshake of `net.connect`, a read or a write on a child's pipe | P | D | yes |
+| stdin (`io.input`, …), a `File` on a FIFO, pipe or device | D | D | yes |
+| socket `accept`/`read`/`write`/`recv_from`, the handshake of `net.connect`, a read or a write on a child's pipe, `Child.wait_child()` | P | D | yes |
 | `Shared` update guard | P | D | no |
 | a pool's `shutdown()` (a channel wait) | P | D | no |
 | `parallel` nursery join | P | D | no |
@@ -116,8 +116,9 @@ replacement worker runs the other fibers. Use `spawn`/`parallel` for socket work
   on one listener get one connection each, and one task may read a socket while another writes to it.
 - **One task at a time should write to a socket or a pipe.** A big write goes in blocks, and the blocks of
   two writes at once may mix (Go holds a lock for the whole write).
-- **One task at a time should read text from a socket** (`read`): a character cut at the end of one read waits
-  in the socket for the next, so two readers may split it. `read_bytes` is safe. The same holds for
+- **One task at a time should read text from a socket** (`read`): what one read took and did not give waits
+  in the socket for the next, so of two readers one may get a part of a character, or wait although
+  there is text. `read_bytes` is safe. The same holds for
   the lines of any stream.
 - **A cancel or a sibling's fault ends each such wait**, `chezzi test --timeout` too. A `close()` of the
   handle ends it with an `!e` (below); of a child's pipes only `stdin()` has a `close()`.

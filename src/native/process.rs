@@ -50,9 +50,10 @@
 
 use super::socket_fd::StreamFd;
 use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
-use std::io::{Read, Write};
+use std::io::{PipeReader, PipeWriter, Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// A `sh -c` command (the shell form: `cmd`/`run`/`run_bytes`).
@@ -233,25 +234,12 @@ fn timeout_deadline(timeout_ms: Option<i64>) -> Option<Instant> {
 
 /// Wait for a spawned child, with an optional deadline. `Ok(None)` means the deadline expired and
 /// the child was killed + reaped. The caller owns the pipes, so a blocked writer cannot deadlock
-/// this wait. The lock is free while this waits, so another task can `kill` or `signal` the child.
-pub(super) fn wait_child(
-    child: &Mutex<Child>,
-    timeout_ms: Option<i64>,
-) -> std::io::Result<Option<ExitStatus>> {
-    let lock = || child.lock().unwrap_or_else(|e| e.into_inner());
+/// this wait.
+fn wait_child(mut child: Child, timeout_ms: Option<i64>) -> std::io::Result<Option<ExitStatus>> {
     let Some(deadline) = timeout_deadline(timeout_ms) else {
-        let pid = {
-            let mut child = lock();
-            if let Some(status) = child.try_wait()? {
-                return Ok(Some(status));
-            }
-            child.id()
-        };
-        wait_ended(pid)?;
-        return lock().wait().map(Some);
+        return child.wait().map(Some);
     };
     loop {
-        let mut child = lock();
         if let Some(status) = child.try_wait()? {
             return Ok(Some(status));
         }
@@ -261,8 +249,63 @@ pub(super) fn wait_child(
             let _ = child.wait();
             return Ok(None);
         }
-        drop(child);
         std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A live `Child` of `std._fd`. Its end is no fd that a task could park on (`pidfd_open` is Linux
+/// only), so a thread waits for it and then closes a pipe: `ended` hangs up.
+#[derive(Debug)]
+pub struct LiveChild {
+    child: Mutex<Child>,
+    ended: PipeReader,
+    /// The other end of `ended`, until the child has ended, and is the thread started?
+    notice: Mutex<(Option<PipeWriter>, bool)>,
+}
+
+impl LiveChild {
+    /// `end`: a new pipe. The caller makes it before the child, so a full fd table starts none.
+    fn new(child: Child, end: (PipeReader, PipeWriter)) -> LiveChild {
+        LiveChild {
+            child: Mutex::new(child),
+            ended: end.0,
+            notice: Mutex::new((Some(end.1), false)),
+        }
+    }
+
+    pub(super) fn lock(&self) -> MutexGuard<'_, Child> {
+        self.child.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The fd that is ready to read once the child has ended, when [`Self::poll_end`] said `WouldBlock`.
+    pub(super) fn end_fd(&self) -> RawFd {
+        self.ended.as_raw_fd()
+    }
+
+    /// The status of an ended child, which this reaps, or a `WouldBlock` error. The first such answer
+    /// starts the thread.
+    pub(super) fn poll_end(self: &Arc<Self>) -> std::io::Result<ExitStatus> {
+        let mut child = self.lock();
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        let pid = child.id();
+        let mut notice = self.notice.lock().unwrap_or_else(|e| e.into_inner());
+        if !notice.1 {
+            let me = Arc::clone(self);
+            std::thread::Builder::new()
+                .name("chezzi-child".into())
+                .stack_size(64 * 1024)
+                .spawn(move || {
+                    // An error too ends the wait: the next `try_wait` of a task gives it.
+                    let _ = wait_ended(pid);
+                    me.notice.lock().unwrap_or_else(|e| e.into_inner()).0 = None;
+                })
+                // The OS error is `EAGAIN`, which must not read as "not ready".
+                .map_err(|e| std::io::Error::other(format!("cannot start a thread: {e}")))?;
+            notice.1 = true;
+        }
+        Err(std::io::ErrorKind::WouldBlock.into())
     }
 }
 
@@ -335,7 +378,7 @@ pub(super) fn run_controlled(
     // Drain both output pipes while the child runs, so a chatty child never blocks on a full pipe.
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
-    let status = wait_child(&Mutex::new(child), timeout_ms);
+    let status = wait_child(child, timeout_ms);
     // A timed-out call returns now, without joining the drain threads: a surviving GRANDCHILD can
     // hold the inherited pipes open for minutes (`sh -c 'sleep 3; true'` is killed at the deadline,
     // but its `sleep` child is not), and a bounded call must not wait for that. The threads end at
@@ -428,7 +471,7 @@ fn call(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 /// stdout and stderr.
 pub(super) fn spawn_piped(
     h: &mut dyn Host,
-) -> Result<Result<(Child, [StreamFd; 3]), NativeRet>, HostError> {
+) -> Result<Result<(LiveChild, [StreamFd; 3]), NativeRet>, HostError> {
     let mut cmd = Command::new(h.arg_str(0)?);
     cmd.args(h.arg_str_list(1)?)
         .stdin(Stdio::piped())
@@ -437,13 +480,14 @@ pub(super) fn spawn_piped(
     if let Err(e) = child_opts(h, 2)?.apply(&mut cmd) {
         return Ok(Err(not_started(e)));
     }
-    let started = cmd.spawn().and_then(|mut child| {
+    let started = std::io::pipe().and_then(|end| {
+        let mut child = cmd.spawn()?;
         let pipes = [
             StreamFd::pipe(child.stdin.take().expect("a piped stdin"))?,
             StreamFd::pipe(child.stdout.take().expect("a piped stdout"))?,
             StreamFd::pipe(child.stderr.take().expect("a piped stderr"))?,
         ];
-        Ok((child, pipes))
+        Ok((LiveChild::new(child, end), pipes))
     });
     Ok(started.map_err(not_started))
 }

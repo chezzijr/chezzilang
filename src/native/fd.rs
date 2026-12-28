@@ -12,7 +12,6 @@ use std::io::{self, Error, ErrorKind, PipeWriter, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, UdpSocket};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::Path;
-use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -61,7 +60,7 @@ pub enum Backing {
     /// A listening socket that does not block.
     Listener(ListenFd),
     /// A child process. Its lock is its own, so a call takes it out of [`FdCore::inner`] first.
-    Process(Arc<Mutex<Child>>),
+    Process(Arc<process::LiveChild>),
 }
 
 /// The shared half of an `Fd` value: an `Arc`'d core outside every heap, so every task that holds the
@@ -72,7 +71,6 @@ pub struct FdCore {
     pub inner: Mutex<Option<Backing>>,
     /// The fd is a FIFO, a pipe or a device: a read or a write can wait without end for the other
     /// side, and a read gives what is there. `false` for a console, which this module never reads.
-    /// Also a child process, whose end a call can wait for.
     pub waits: bool,
     /// Can `seek` move the fd (a disk file, `/dev/zero`; not a FIFO, a terminal, a console)?
     has_position: bool,
@@ -112,9 +110,10 @@ impl FdCore {
             Backing::Datagram(s) => Some(s.as_raw_fd()),
             Backing::Stream(s) => Some(s.as_raw_fd()),
             Backing::Listener(l) => Some(l.as_raw_fd()),
-            Backing::File(_) | Backing::Stdout | Backing::Stderr | Backing::Process(_) => None,
+            Backing::Process(child) => Some(child.end_fd()),
+            Backing::File(_) | Backing::Stdout | Backing::Stderr => None,
         };
-        let waits = closing.is_some() || matches!(backing, Backing::Process(_));
+        let waits = closing.is_some();
         let poll = raw.map(|fd| Pollable {
             key: next_poll_key(),
             fd,
@@ -642,7 +641,7 @@ fn process_spawn(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "process_spawn", 5)?;
     Ok(match process::spawn_piped(h)? {
         Ok((child, pipes)) => {
-            let backings = std::iter::once(Backing::Process(Arc::new(Mutex::new(child))))
+            let backings = std::iter::once(Backing::Process(Arc::new(child)))
                 .chain(pipes.into_iter().map(Backing::Stream));
             NativeRet::Ok(Box::new(NativeRet::Tuple(
                 backings.map(socket_ret).collect(),
@@ -653,7 +652,7 @@ fn process_spawn(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 }
 
 /// The child of `args[0]`.
-fn arg_process(h: &mut dyn Host) -> Result<io::Result<Arc<Mutex<Child>>>, HostError> {
+fn arg_process(h: &mut dyn Host) -> Result<io::Result<Arc<process::LiveChild>>, HostError> {
     let core = h.arg_fd(0)?;
     Ok(match locked(&core.inner).as_ref() {
         None => closed(),
@@ -675,19 +674,17 @@ fn process_id(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     let child = arg_process(h)?.map_err(|e| HostError {
         message: format!("process_id: {e}"),
     })?;
-    Ok(NativeRet::Int(locked(&child).id() as i64))
+    Ok(NativeRet::Int(child.lock().id() as i64))
 }
 
-/// `process_wait(fd, timeout_ms)`: [`process::wait_child`].
-fn process_wait(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "process_wait", 2)?;
-    let ms = h.arg_int(1)?;
-    let ended = arg_process(h)?.and_then(|c| process::wait_child(&c, (ms > 0).then_some(ms)));
-    Ok(match ended {
-        Ok(None) => NativeRet::Err("timeout".into()),
-        Ok(Some(status)) => NativeRet::Ok(Box::new(NativeRet::Int(process::exit_code(status)))),
-        Err(e) => NativeRet::Err(e.to_string()),
-    })
+/// `process_ended(fd, wait_ms)`: the exit code, or a park until the child has ended.
+fn process_ended(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "process_ended", 2)?;
+    let wait_ms = h.arg_int(1)?;
+    let ended = arg_process(h)?.and_then(|c| c.poll_end());
+    Ok(ready_ret(ended, Interest::Read, wait_ms, |status| {
+        NativeRet::Int(process::exit_code(status))
+    }))
 }
 
 /// `process_signal(fd, name)`: a child that has ended gets nothing, as its pid may be another
@@ -696,7 +693,7 @@ fn process_signal(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "process_signal", 2)?;
     let sig = signal::number(&h.arg_str(1)?).map_err(|message| HostError { message })?;
     let sent = arg_process(h)?.and_then(|c| {
-        let mut child = locked(&c);
+        let mut child = c.lock();
         match child.try_wait()? {
             Some(_) => Ok(()),
             None => signal::kill(child.id() as i32, sig),
@@ -748,7 +745,7 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("resolve", resolve, Kind::Blocking),
     ("process_spawn", process_spawn, Kind::Blocking),
     ("process_id", process_id, Kind::Inline),
-    ("process_wait", process_wait, Kind::Fd),
+    ("process_ended", process_ended, Kind::Fd),
     ("process_signal", process_signal, Kind::Fd),
     ("utf8_prefix", utf8_prefix, Kind::Inline),
 ];

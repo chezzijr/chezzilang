@@ -970,6 +970,63 @@ match _fd.process_spawn(\"@DIR@/none\", [], {}, {}, b\"\") {
             "Fd(open) !timeout -1\n7 7 ok\ntrue ok\n-1\ntrue ok\n-1\n\
              !failed to run command: No such file or directory (os error 2)\n",
         ),
+        // The waits of two tasks park (a sibling runs at one worker), and a fault ends them: the child
+        // lives on.
+        "child_wait_ends" => (
+            "import std.process
+c := process.spawn_child(\"sleep\", [\"30\"]).unwrap()
+start := time.monotonic()
+ready := Channel[int](2)
+r := recover {
+    parallel {
+        for _ in 0..2 {
+            spawn {
+                ready.send(1)
+                print(\"got\", c.wait_child())
+            }
+        }
+        spawn {
+            for _ in 0..2 { _ := ready.recv() }
+            time.sleep_ms(20)
+            panic(\"boom\")
+        }
+    }
+}
+match r {
+    ?_ { print(\"no fault\") }
+    !e { print(e.error(), time.monotonic() - start < 20.0) }
+}
+codes := Channel[int](2)
+parallel {
+    for _ in 0..2 { spawn { codes.send(c.wait_child().unwrap().code) } }
+    spawn {
+        print(c.wait_child().unwrap().code)
+    }
+    c.kill().unwrap()
+}
+print(codes.recv(), codes.recv(), c.wait_child().unwrap().code)
+slow := process.spawn_child(\"sleep\", [\"30\"]).unwrap()
+match slow.wait_child(30) {
+    ?_ { print(\"no limit\") }
+    !e { print(e.error(), slow.wait_child().unwrap().code) }
+}
+",
+            "boom true\n-1\n-1 -1 -1\ntimeout -1\n",
+        ),
+        // No thread may start, so the wait gives an error or the code (root has no such limit). `$PPID`
+        // is this program. The first wait and the first print start threads of their own.
+        "child_wait_no_thread" => (
+            "import std.process
+print(process.spawn_child(\"sleep\", [\"0.1\"]).unwrap().wait_child().unwrap().code)
+c := process.spawn_child(\"sleep\", [\"1\"]).unwrap()
+_ := process.call(\"sh\", [\"-c\", \"prlimit --pid $PPID --nproc=1:\"]).unwrap()
+match c.wait_child() {
+    ?r { print(\"ended\", r.code == 0) }
+    !e { print(\"ended\", e.error().starts_with(\"wait_child: cannot start a thread: \")) }
+}
+",
+            "0\nended true\n",
+        ),
         "child_wrong_kind" => (
             "file := _fd.open(b\"@FILE@\", _fd.CREATE).unwrap()
 p, sin, out, _err := _fd.process_spawn(\"cat\", [], {}, {}, b\"\").unwrap()
@@ -1176,7 +1233,7 @@ fn assert_cell(kind: &str, threads: &str) {
     assert_eq!(out, want, "{name}: stdout\nstderr:\n{err}");
 }
 
-grid_tests!(KINDS x THREADS: [disk, closed, no_open, facts, console, sibling, close_ends, dropped, file_protocols, udp, udp_sites, udp_timeout, udp_ends, udp_callback, udp_hot, udp_cold, tcp, unix, wrong_kind, full_send, connect, connect_waits, stream_limits, stream_ends, stream_defer, stream_callback, stream_hot, stream_cold, utf8_prefix, two_ways, two_accepts, two_receivers, one_limit, one_cancel, close_three, child_cancel, child_sibling, child_ends, child_broken_pipe, child_big, child_wait, child_wrong_kind, child_kept, parked_args, dial_cancel, carry_once] x [t1, t4] => crate::assert_cell);
+grid_tests!(KINDS x THREADS: [disk, closed, no_open, facts, console, sibling, close_ends, dropped, file_protocols, udp, udp_sites, udp_timeout, udp_ends, udp_callback, udp_hot, udp_cold, tcp, unix, wrong_kind, full_send, connect, connect_waits, stream_limits, stream_ends, stream_defer, stream_callback, stream_hot, stream_cold, utf8_prefix, two_ways, two_accepts, two_receivers, one_limit, one_cancel, close_three, child_cancel, child_sibling, child_ends, child_broken_pipe, child_big, child_wait, child_wait_ends, child_wait_no_thread, child_wrong_kind, child_kept, parked_args, dial_cancel, carry_once] x [t1, t4] => crate::assert_cell);
 
 /// `chezzi test --timeout` ends a call that waits without end, parked or in place.
 #[test]
@@ -1200,6 +1257,11 @@ fn a_test_timeout_ends_a_parked_recv() {
             "recv of a child",
             "_p, _in, out, _err := _fd.process_spawn(\"cat\", [], {}, {}, b\"\").unwrap()",
             "_ := _fd.recv(out, 1, -1)",
+        ),
+        (
+            "wait of a child",
+            "p, _in, _out, _err := _fd.process_spawn(\"sleep\", [\"30\"], {}, {}, b\"\").unwrap()",
+            "_ := _fd.process_wait(p, 0)",
         ),
         (
             "send",

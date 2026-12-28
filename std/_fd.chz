@@ -3,8 +3,8 @@
 #
 # An `Fd` is a file, a FIFO, a device, a console stream, a socket, our end of a child's pipe or a child
 # process. It is no number: it closes when nobody
-# holds it, and a closed one can never name another file. Every function here is one OS operation
-# (`src/native/fd.rs`), and `send_all` is a loop over one; buffers, lines and texts belong to the std types on top of it.
+# holds it, and a closed one can never name another file. Every native function here is one OS operation
+# (`src/native/fd.rs`); buffers, lines and texts belong to the std types on top of it.
 
 import std.cmp
 import std.time
@@ -110,9 +110,23 @@ native fn process_spawn(command: str, args: List[str], env: Map[str, str],
                         extra_env: Map[str, str], cwd: bytes) -> (Fd, Fd, Fd, Fd)!
 # the OS id of a process
 native fn process_id(fd: Fd) -> int
-# Wait until the process has ended, giving its exit code: -1 when a signal ended it. When
-# `timeout_ms > 0`, the process is killed after that time, and the error is "timeout".
-native fn process_wait(fd: Fd, timeout_ms: int) -> int!
+# Wait until the process has ended, giving its exit code: -1 when a signal ended it. `wait_ms` is that
+# of `recv_from`.
+native fn process_ended(fd: Fd, wait_ms: int) -> int!
+# `process_ended` without a limit. When `timeout_ms > 0`, the process is killed after that time, and
+# the error is "timeout".
+fn process_wait(fd: Fd, timeout_ms: int) -> int! {
+    match process_ended(fd, if timeout_ms > 0: timeout_ms else: -1) {
+        ?code { return ?code }
+        !e {
+            if e.error() == "timeout" {
+                process_signal(fd, "KILL")?
+                process_ended(fd, -1)?
+            }
+            return !e.error()
+        }
+    }
+}
 # Send the signal `name` of `std.signal`. A process that has ended gets nothing, and that is no error.
 native fn process_signal(fd: Fd, name: str) -> !
 
