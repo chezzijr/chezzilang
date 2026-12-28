@@ -879,9 +879,9 @@ fn qualified_native_ctor_call_infers() {
     entry_ok(
         "import std.time\nfn main() {\n    t := time.timer(0)\n    print(t.recv())\n}\nmain()\n",
     );
-    // NEGATIVE: net.Socket(...) has no from-nothing constructor.
+    // NEGATIVE: a native handle has no from-nothing constructor.
     entry_rejects(
-        "import std.net\nfn main() {\n    s := net.Socket()\n    print(\"x\")\n}\nmain()\n",
+        "import std._fd\nfn main() {\n    s := _fd.Fd()\n    print(\"x\")\n}\nmain()\n",
         "has no constructor",
     );
 }

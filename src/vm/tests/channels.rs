@@ -1072,41 +1072,26 @@ fn swap_ctx_moves_neither_the_module_table_nor_out_without_owns_side() {
 }
 
 /// M1.6 — a context with `owns_side: false` owns no side state, so `swap_ctx`
-/// leaves the shell's `str_intern`, `pending_connect` and `poll_*`
+/// leaves the shell's `str_intern` and `poll_*`
 /// fields on the shell, and the context's own fields stay empty.
 #[test]
 fn swap_ctx_leaves_side_state_on_the_shell_without_owns_side() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-    let stream = std::net::TcpStream::connect(listener.local_addr().unwrap()).expect("connect");
     let mut vm = Vm::new(Arc::new(empty_program()));
     let host_str = vm.heap.alloc(Obj::Str("host-str".into()));
     vm.str_intern.insert(0x10, host_str);
-    vm.pending_connect = Some(ConnectInProgress {
-        stream,
-        key: 7,
-        in_flight: Arc::new(AtomicBool::new(false)),
-        span: Span::RUNTIME,
-    });
     vm.poll_timed_out = true;
     let limit = Some(Some(SockTimeout::after(5)));
     vm.poll_limit = limit;
-    vm.poll_partial = Some(2);
-    vm.poll_written = Some(3);
     let mut ctx = FiberCtx::default();
     assert!(!ctx.owns_side);
     for _ in 0..2 {
         vm.swap_ctx(&mut ctx);
         assert_eq!(vm.str_intern.get(&0x10), Some(&host_str));
-        assert_eq!(vm.pending_connect.as_ref().map(|c| c.key), Some(7));
         assert!(vm.poll_timed_out);
         assert_eq!(vm.poll_limit, limit);
-        assert_eq!(vm.poll_partial, Some(2));
-        assert_eq!(vm.poll_written, Some(3));
         assert!(ctx.str_intern.is_empty());
-        assert!(ctx.pending_connect.is_none());
         assert!(!ctx.poll_timed_out.load(Ordering::Relaxed));
-        assert!(ctx.poll_limit.is_none() && ctx.poll_partial.is_none());
-        assert!(ctx.poll_written.is_none());
+        assert!(ctx.poll_limit.is_none());
     }
 }
 

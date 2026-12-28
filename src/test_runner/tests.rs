@@ -1694,9 +1694,7 @@ fn run_tests_timed_watchdog(tag: &str, path: &std::path::Path, timeout_ms: u64) 
 /// ancestor and aborts — `go test -timeout 300ms` against a goroutine on `net.Listener.Accept()`
 /// panics `test timed out after 300ms` and never runs the following `t.Fatal`.
 ///
-/// Two fixtures, two park CONSTRUCTION paths: `accept` goes through `park_on_fd` (shared with
-/// `read`/`read_bytes`/`write`), while `connect` has its own `park_on_connect` and its own resume
-/// (`pending_connect`, which never consulted `poll_timed_out`). The connect fixture is
+/// Two fixtures: a wait to read (`accept`) and a wait to write (`connect`). The connect fixture is
 /// deliberately straight-line — no back-edge, no later blocking op — because that is what makes
 /// merely CLEARING the flag at the resume insufficient: the fiber would finish normally, the
 /// nursery would join, and `assert false` would report `FAIL … SWALLOWED`, W7-17's original
@@ -2519,8 +2517,8 @@ fn fail_fast_stops_at_first_failure() {
 }
 
 /// W6-9r item 4 — `--show-output` must render a failing test's captured stdout byte-exactly,
-/// like `chezzi run` (W6-9) and `go test`. The pre-fix path decoded through
-/// `Vm::take_out` (`String::from_utf8_lossy`), turning `\xff\xfe` into two U+FFFD.
+/// like `chezzi run` (W6-9) and `go test`. A `String::from_utf8_lossy`
+/// decode on that path turns `\xff\xfe` into two U+FFFD.
 #[test]
 fn show_output_is_byte_exact_for_non_utf8_stdout() {
     let d = TmpDir::new();

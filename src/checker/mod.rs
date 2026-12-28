@@ -572,7 +572,7 @@ struct FnSig {
     where_bounds: Vec<TyParam>,
     /// D6c — the minimum number of arguments this signature accepts; `params.len()` for an ordinary
     /// fixed-arity signature (set by [`FnSig::plain`]), but smaller when trailing params are optional
-    /// (`Listener.accept`'s optional `timeout_ms`). [`Checker::check_args`] accepts any arg count in
+    /// (`str.split`'s optional `maxsplit`). [`Checker::check_args`] accepts any arg count in
     /// `min_params..=params.len()`.
     min_params: usize,
     /// A struct/enum method whose first parameter is NOT `self` (or which has no params) is a STATIC
@@ -1446,7 +1446,7 @@ struct Checker {
     /// the qualified form (`st.COUNT = 5`). Mutating THROUGH the binding (`LST.push(7)`) is untouched:
     /// a container is the same heap object. Per-module: cleared in `begin_module`.
     imported_values: HashMap<String, String>,
-    /// The module-owned builtin types (`builtin_type::module_builtins`: `Shared`, `Socket`, `ptr`,
+    /// The module-owned builtin types (`builtin_type::module_builtins`: `Shared`, `Fd`, `ptr`,
     /// `int32`, …) a bare name denotes in the *current* module: bind name → the member's own name.
     /// An import fills it like any other import (`import Shared as S from std.concurrency` binds
     /// `S`), and a std module binds the builtins it owns. A name outside it is not a builtin here.
@@ -1513,14 +1513,14 @@ struct Checker {
         std::collections::HashMap<Span, (BinaryOp, crate::ast::consteval::IntFault)>,
     /// True while checking a `std.*` module — structs hoisted now are tagged `StructOrigin::Builtin`.
     current_module_is_stdlib: bool,
-    /// Every `native struct` a native std module declares (`Match`, `Socket`, `Fd`, `Shared`, …),
+    /// Every `native struct` a native std module declares (`Match`, `Fd`, `Shared`, …),
     /// keyed by bare name: the module's harvested `StructInfo` (field layout and method table), after
     /// `attach_native_module_metadata`. Filled when each native module is checked in the graph (a
     /// module that can hold such a value is checked after it); [`seed_stdlib_structs`] re-seeds it
     /// into `self.structs` for every later module, so field access (`m.text`) and methods
-    /// (`socket.read(...)`) resolve with no import. Bare-name annotation stays import-gated: no
+    /// (`child.kill()`) resolve with no import. Bare-name annotation stays import-gated: no
     /// `struct_names`/`bare_types` entry is added, and a handle name resolves to its RESERVED `Ty`
-    /// (`Ty::Socket`) through `resolve_type`'s builtin arm.
+    /// (`Ty::Fd`) through `resolve_type`'s builtin arm.
     native_struct_seeds: HashMap<String, StructInfo>,
     /// Phase 5a-containers — the harvested `StructInfo` (method table) for each of the three RESERVED
     /// UNIVERSE container types (`List`/`Map`/`Set`), keyed by bare name, captured from the always-linked

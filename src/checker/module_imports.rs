@@ -523,7 +523,7 @@ impl Checker {
         path: &[String],
         name_span: &Span,
     ) {
-        // A module-owned builtin type (`Shared`, `Socket`, `ptr`, `int32`, …) imported from its
+        // A module-owned builtin type (`Shared`, `Fd`, `ptr`, `int32`, …) imported from its
         // owning module, or through a module that imports it: bind it under the bind name.
         if let Some(builtin) = sig.builtins.get(member) {
             self.builtin_binds.insert(bind.clone(), builtin.clone());
@@ -736,12 +736,12 @@ impl Checker {
                 // different: `import std.regex` gives `regex.Match`, never a bare `Match`.
                 if let Some(sig) = self.module_sigs.get(&imp.target).cloned() {
                     for (sname, info) in &sig.struct_defs {
-                        // A RESERVED native handle (std.net's `Socket`/`Listener`) has a `sig.struct_defs`
+                        // A RESERVED native handle (std.concurrency's `Shared`) has a `sig.struct_defs`
                         // entry only for its harvested METHOD table — it is NOT a constructible/nominal
-                        // struct (it resolves to the opaque `Ty::Socket`/`Ty::Listener` via
+                        // struct (it resolves to the opaque `Ty::Shared` via
                         // `resolve_type`'s reserved arm, and its method table is seeded independently by
-                        // `seed_stdlib_structs`). Skip it entirely here so a whole-module `import std.net`
-                        // does NOT make bare `Socket(...)` a constructor or `Socket` a nominal-struct
+                        // `seed_stdlib_structs`). Skip it entirely here so a whole-module `import std.concurrency`
+                        // does NOT make bare `Shared(...)` a constructor or `Shared` a nominal-struct
                         // annotation (both must stay gated by the reserved arm / rejected as a ctor).
                         if sig.builtins.contains_key(sname) {
                             continue;

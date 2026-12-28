@@ -9,9 +9,7 @@
 //! call built and has not published yet.
 
 use super::chzstr::ChzStr;
-use super::core::{
-    AtomicCore, AtomicIntCore, ChannelCore, ListenerCore, RwSharedCore, SharedCore, SocketCore,
-};
+use super::core::{AtomicCore, AtomicIntCore, ChannelCore, RwSharedCore, SharedCore};
 use super::heap_core::{HeapCore, cap_step};
 pub use super::map_data::{MapData, MapEntry, SetData, SetEntry};
 pub use super::module_data::{ModuleData, ModuleNames};
@@ -303,21 +301,10 @@ pub enum Obj {
     /// `AtomicInt` — a *handle* to the monomorphic LOCK-FREE int atomic [`AtomicIntCore`]. Same
     /// handle/core split as [`Atomic`](Obj::Atomic), but the core is a raw `AtomicI64` (no lock).
     AtomicInt(Arc<AtomicIntCore>),
-    /// `Socket` (D6) — a *handle* to a non-blocking connected TCP stream [`SocketCore`]. Same
-    /// handle/core split as [`Channel`](Obj::Channel); the core holds an OS fd (no `GcRef`s), so it
-    /// traces no GC children.
-    Socket(Arc<SocketCore>),
-    /// `Listener` (D6) — a *handle* to a non-blocking accepting socket [`ListenerCore`]. See
-    /// [`Socket`](Obj::Socket).
-    Listener(Arc<ListenerCore>),
-    /// `std._fd.Fd` — a *handle* to an open file, a FIFO, a device or a console stream [`FdCore`]. Same
-    /// handle/core split as [`Socket`](Obj::Socket); the core holds an fd (no `GcRef`s), so it traces no
-    /// GC children.
+    /// `std._fd.Fd` — a *handle* to an open file, a FIFO, a device, a console stream or a socket
+    /// [`FdCore`]. Same handle/core split as [`Channel`](Obj::Channel); the core holds an fd
+    /// (no `GcRef`s), so it traces no GC children.
     Fd(Arc<FdCore>),
-    /// `Child` (S2) — a *handle* to a live child process and its three pipes [`ChildCore`]. Same
-    /// handle/core split as [`Fd`](Obj::Fd); the core holds OS process/pipe state (no
-    /// `GcRef`s), so it traces no GC children.
-    Child(Arc<super::core::ChildCore>),
     /// Experimental generators (VM-only) — a suspendable coroutine produced by calling a `yield`-ing
     /// function. Holds its bytecode + home/closure + lifecycle state + parked execution context; its
     /// `.next()` is intrinsic (see `Vm::gen_resume`). Boxed to keep `Obj` small (the core carries
@@ -354,11 +341,8 @@ pub enum HandleKind {
     RwShared,
     Atomic,
     AtomicInt,
-    Socket,
-    Listener,
-    /// An open fd of `std._fd`: a file, a FIFO, a device, a console stream or a UDP socket.
+    /// An open fd of `std._fd`: a file, a FIFO, a device, a console stream or a socket.
     Fd,
-    Child,
 }
 
 impl HandleKind {
@@ -370,10 +354,7 @@ impl HandleKind {
             HandleKind::RwShared => "RwShared",
             HandleKind::Atomic => "Atomic",
             HandleKind::AtomicInt => "AtomicInt",
-            HandleKind::Socket => "Socket",
-            HandleKind::Listener => "Listener",
             HandleKind::Fd => "Fd",
-            HandleKind::Child => "Child",
         }
     }
 }
@@ -386,10 +367,7 @@ impl Obj {
             Obj::RwShared(_) => HandleKind::RwShared,
             Obj::Atomic(_) => HandleKind::Atomic,
             Obj::AtomicInt(_) => HandleKind::AtomicInt,
-            Obj::Socket(_) => HandleKind::Socket,
-            Obj::Listener(_) => HandleKind::Listener,
             Obj::Fd(_) => HandleKind::Fd,
-            Obj::Child(_) => HandleKind::Child,
             Obj::Str(_)
             | Obj::Bytes(_)
             | Obj::ByteArray(_)
@@ -444,10 +422,7 @@ impl Obj {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -481,10 +456,7 @@ impl Obj {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -522,10 +494,7 @@ impl Obj {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -559,10 +528,7 @@ impl Obj {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -588,10 +554,7 @@ impl Obj {
             Obj::RwShared(c) => core(Arc::as_ptr(c) as usize),
             Obj::Atomic(c) => core(Arc::as_ptr(c) as usize),
             Obj::AtomicInt(c) => core(Arc::as_ptr(c) as usize),
-            Obj::Socket(c) => core(Arc::as_ptr(c) as usize),
-            Obj::Listener(c) => core(Arc::as_ptr(c) as usize),
             Obj::Fd(c) => core(Arc::as_ptr(c) as usize),
-            Obj::Child(c) => core(Arc::as_ptr(c) as usize),
             // Two `ptr` handles are the same iff they hold the same address; `std.ffi.null()` twice
             // is two slots around one address.
             Obj::Ptr(addr) => core(*addr),
@@ -648,10 +611,7 @@ fn obj_bytes_shallow(obj: &Obj) -> usize {
         | Obj::RwShared(_)
         | Obj::Atomic(_)
         | Obj::AtomicInt(_)
-        | Obj::Socket(_)
-        | Obj::Listener(_)
         | Obj::Fd(_)
-        | Obj::Child(_)
         | Obj::Generator(_) => 0,
     }
 }
@@ -1124,9 +1084,8 @@ impl Heap {
             Obj::Atomic(core) => push(&core.load()),
             // `AtomicInt` holds a plain i64 — no heap refs to trace.
             Obj::AtomicInt(_) => {}
-            // D6/R2/R2b/S2: a socket/listener/writer/reader/child core holds only an fd/buffer +
-            // a key — no heap refs.
-            Obj::Socket(_) | Obj::Listener(_) | Obj::Fd(_) | Obj::Child(_) => {}
+            // R2: an fd core holds only an fd + a key — no heap refs.
+            Obj::Fd(_) => {}
             // Experimental generators — root the suspended frames/stack/args (see `gc_roots`).
             Obj::Generator(g) => out.extend(g.gc_roots()),
         }
@@ -1278,10 +1237,7 @@ impl Heap {
                 | other @ Obj::RwShared(_)
                 | other @ Obj::Atomic(_)
                 | other @ Obj::AtomicInt(_)
-                | other @ Obj::Socket(_)
-                | other @ Obj::Listener(_)
                 | other @ Obj::Fd(_)
-                | other @ Obj::Child(_)
                 | other @ Obj::Generator(_) => obj_bytes_shallow(other),
             };
         }

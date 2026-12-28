@@ -301,34 +301,6 @@ impl Hook {
             B::And | B::Or => None,
         }
     }
-
-    /// The arithmetic and bitwise operator hooks: the binary `+ - * / % & | ^ << >>` and unary
-    /// `-`. Their protocols take `(self, other: Self) -> Self` (`neg` takes `self` only).
-    pub fn is_arithmetic(self) -> bool {
-        match self {
-            Hook::Add
-            | Hook::Sub
-            | Hook::Mul
-            | Hook::Div
-            | Hook::Mod
-            | Hook::Neg
-            | Hook::BitAnd
-            | Hook::BitOr
-            | Hook::BitXor
-            | Hook::Shl
-            | Hook::Shr => true,
-            Hook::Iter
-            | Hook::Next
-            | Hook::Index
-            | Hook::SetIndex
-            | Hook::Slice
-            | Hook::Str
-            | Hook::Eq
-            | Hook::Hash
-            | Hook::Compare
-            | Hook::Contains => false,
-        }
-    }
 }
 
 /// The run-time text of an int fault: `IntFault::message`, with a binary op named by its hook's

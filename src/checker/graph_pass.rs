@@ -49,10 +49,10 @@ impl Checker {
             {
                 let saved = self.enter_type_params(type_params);
                 // A native struct's `self` is usually a RESERVED opaque handle
-                // (`Child`→`Ty::Child`, `Socket`→`Ty::Socket`, …) whose method dispatch goes
+                // (`str`→`Ty::Str`, …) whose method dispatch goes
                 // through the reserved-`Ty` arm (which reads the leading-`self`-stripped method
-                // table correctly). Use that Ty for `self` so `self._read_stdout(n)` resolves —
-                // `Ty::Struct("Child")` would route to the generic struct arm and wrongly demand a
+                // table correctly). Use that Ty for `self` so `self.len()` resolves —
+                // `Ty::Struct("str")` would route to the generic struct arm and wrongly demand a
                 // receiver slot. Fall back to the nominal struct type for a plain (non-reserved)
                 // native struct.
                 let self_ty = self.native_struct_self_ty(name, type_params);
@@ -284,7 +284,7 @@ impl Checker {
             if let Some(name) = lm.native {
                 // A native std module is always stdlib. The native branch runs `begin_module` once at
                 // its entry, for the clash pass; set stdlib here too. Its own builtin types
-                // (std.net's `Socket` in `connect -> Socket!`) resolve through `bind_own_builtins`
+                // (std._fd's `Fd` in `open -> Fd!`) resolve through `bind_own_builtins`
                 // below.
                 c.current_module_is_stdlib = true;
                 // The one clash pass and the one bare-import decision, as `check_module` runs them: a

@@ -378,19 +378,9 @@ pub enum Ty {
     /// `set` acquire the EXCLUSIVE write guard. Reach for it over `Shared` when reads dominate.
     /// Constructed value-first as `RwShared(v)` (`T` = `typeof v`).
     RwShared(Box<Ty>),
-    /// `Socket` — a connected non-blocking stream (TCP or Unix, D6/P2), produced by `std.net.connect` /
-    /// `Listener.accept`. Non-generic; a `spawn`ed fiber can service it.
-    Socket,
-    /// `Listener` — a non-blocking accepting socket (TCP or Unix, D6/P2), produced by `std.net.listen`
-    /// or `std.net.listen_unix`. Non-generic,
-    /// like `Socket`.
-    Listener,
     /// `Fd` — an open file, a FIFO, a device or a console stream, produced by `std._fd.open` and
     /// `console`. Non-generic; a `spawn`ed fiber can use it.
     Fd,
-    /// `Child` — a live child process handle (S2), produced by `std.process.spawn_child`. Its
-    /// stdin/stdout/stderr are pipes. Non-generic; a `spawn`ed fiber can drive it.
-    Child,
     /// `ptr` — an opaque C-ABI pointer handle (a raw `void*`). A builtin marshalling primitive (peer
     /// of `int`/`float`/`bool`/`str`) usable in `extern "lib"` signatures. Fully opaque: no methods,
     /// no fields; only `==`/`!=` against another `ptr` (incl. `std.ffi.null()`) and pass/return.
@@ -502,10 +492,7 @@ impl Ty {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -558,10 +545,7 @@ impl Ty {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -609,10 +593,7 @@ impl Ty {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Protocol(..)
             | Ty::Module(_)
@@ -652,10 +633,7 @@ impl Ty {
             | other @ Ty::Atomic(_)
             | other @ Ty::AtomicInt
             | other @ Ty::RwShared(_)
-            | other @ Ty::Socket
-            | other @ Ty::Listener
             | other @ Ty::Fd
-            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Protocol(..)
             | other @ Ty::Module(_)
@@ -705,10 +683,7 @@ impl Ty {
                 | Ty::Never
                 | Ty::Param(_)
                 | Ty::AtomicInt
-                | Ty::Socket
-                | Ty::Listener
                 | Ty::Fd
-                | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
                 | Ty::Module(_)
@@ -749,10 +724,7 @@ impl Ty {
                 | Ty::Never
                 | Ty::Param(_)
                 | Ty::AtomicInt
-                | Ty::Socket
-                | Ty::Listener
                 | Ty::Fd
-                | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
                 | Ty::Module(_) => false,
@@ -793,10 +765,7 @@ impl Ty {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -890,10 +859,7 @@ pub fn compatible(expected: &Ty, actual: &Ty) -> bool {
             a == b && aa.len() == ba.len() && aa.iter().zip(ba).all(|(x, y)| compatible(x, y))
         }
         (AtomicInt, AtomicInt)
-        | (Socket, Socket)
-        | (Listener, Listener)
         | (Fd, Fd)
-        | (Child, Child)
         | (Ptr, Ptr) => true,
         (Module(a), Module(b)) | (Param(a), Param(b)) => a == b,
         // Labels are surface-only: two function types differing only in parameter labels are the SAME
@@ -997,10 +963,7 @@ impl fmt::Display for Operand<'_> {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -1143,10 +1106,7 @@ impl Ty {
             | Ty::Never
             | Ty::Param(_)
             | Ty::AtomicInt
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_) => {
                 out.insert(self.to_string());
@@ -1226,10 +1186,7 @@ impl Ty {
             Ty::RwShared(t) => write!(f, "RwShared[{}]", Named(t, names, show_labels)),
             Ty::Atomic(t) => write!(f, "Atomic[{}]", Named(t, names, show_labels)),
             Ty::AtomicInt => write!(f, "AtomicInt"),
-            Ty::Socket => write!(f, "Socket"),
-            Ty::Listener => write!(f, "Listener"),
             Ty::Fd => write!(f, "Fd"),
-            Ty::Child => write!(f, "Child"),
             Ty::Ptr => write!(f, "ptr"),
             Ty::Width(c) => write!(f, "{}", c.width_name().unwrap_or("?")),
             // `n` is the qualified IDENTITY key (`<module-key>::Name`, TICKET-027); user-facing

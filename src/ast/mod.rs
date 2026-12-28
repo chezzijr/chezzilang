@@ -281,7 +281,7 @@ pub enum StmtKind {
     /// type's checker SIGNATURE (its field layout + type params) in Chezzi; the runtime layout + method
     /// dispatch stay native (name-keyed). The backends compile NOTHING for it (never a user struct).
     /// Fields are body-less; `methods` (phase 4c) are body-less `native fn` sigs harvested into the
-    /// native type's method table (Socket/Listener's read/write/accept/close), checked via the normal
+    /// native type's method table (Shared's get/set/with), checked via the normal
     /// method-resolution path — never compiled.
     NativeStruct {
         name: String,
@@ -1123,14 +1123,8 @@ pub enum Variadic {
 pub enum Type {
     /// A bare type name (`int`, `Point`, `T`). `span` points at the name token (diagnostic-only,
     /// equality-neutral — see the type-level doc; `Span::default()` for a synthesized annotation).
-    /// The span's ONLY reader is the lib-only `editor` semantic-token overlay; the default `chezzi`
-    /// bin doesn't compile `editor`, so allow the bin's dead-code lint (same reason `HoverKind`'s
-    /// editor-only variants do).
-    Named {
-        name: String,
-        #[allow(dead_code)]
-        span: Span,
-    },
+    /// Its only reader is the `editor` semantic-token overlay.
+    Named { name: String, span: Span },
     /// A module-qualified user type: `geo.Point` / `geo.Box[int]`. `module` is the bound
     /// last-segment/alias name (the SAME name a function call `geo.ping()` uses); `name` is the type
     /// in that module; `args` carries any generic type arguments (`geo.Box[int]` ⇒ args `[int]`,
@@ -1144,9 +1138,8 @@ pub enum Type {
     /// A generic instantiation `Head[args]` (`List[int]`, `Map[K, V]`, `Heap[int]`). The trailing
     /// `Span` points at the HEAD-name token (`List`/`Heap`) — diagnostic-only, equality-neutral (see
     /// the type-level doc; `Span::default()` for a synthesized annotation). Its only reader is the
-    /// lib-only `editor` hover/semantic-token overlay (the default `chezzi` bin doesn't compile
-    /// `editor`), so allow the bin's dead-code lint, exactly like `Named`'s span.
-    Generic(String, Vec<Type>, #[allow(dead_code)] Span),
+    /// `editor` hover/semantic-token overlay.
+    Generic(String, Vec<Type>, Span),
     Func {
         params: Vec<Type>,
         ret: Box<Type>,
@@ -1217,15 +1210,6 @@ impl PartialEq for Type {
             _ => false,
         }
     }
-}
-
-/// True iff `ty` is the primitive `float` (bare `Type::Named("float")`). Used by the compiler and the
-/// checker to drive one-way int→float coercion at value-definition boundaries (`let x: float = 3`,
-/// float params, float returns, float struct fields). A generic param typed `T`, a `Qualified`/`Generic`
-/// type, or any non-`float` `Named` is NOT float — so no coercion fires there (matching the
-/// no-generic-widening carve-out). Shared so checker and compiler coerce from the IDENTICAL annotation.
-pub fn is_float_ty(ty: &Type) -> bool {
-    matches!(ty, Type::Named { name, .. } if name == "float")
 }
 
 /// The one definition of "this `for` is a counting loop": a single loop variable (or `_`) over a literal range

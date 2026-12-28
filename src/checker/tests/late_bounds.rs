@@ -168,14 +168,8 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.concurrency.executor", "Executor", "_worker"),
         ("std.concurrency.broadcast", "Receiver", "_accept"),
         ("std.concurrency.broadcast", "Receiver", "_step"),
-        ("std.net", "Socket", "_local_addr_bytes"),
-        ("std.net", "Socket", "_peer_addr_bytes"),
-        ("std.net", "Listener", "_local_addr_bytes"),
-        ("std.process", "Child", "_signal"),
-        ("std.process", "Child", "_write_stdin"),
-        ("std.process", "Child", "_close_stdin"),
-        ("std.process", "Child", "_read_stdout"),
-        ("std.process", "Child", "_read_stderr"),
+        ("std.net", "Listener", "_addr"),
+        ("std.net", "Socket", "_keep"),
         ("std.io", "BufReader", "_fill"),
         ("std.io", "BufReader", "_line_end"),
         ("std.io", "BufReader", "_take_line"),
@@ -246,7 +240,15 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.io", "Buffer", "_data"),
         ("std.io", "Buffer", "_pos"),
         ("std.log", "Logger", "_lock"),
+        ("std.net", "Socket", "_fd"),
+        ("std.net", "Socket", "_carry"),
+        ("std.net", "Socket", "_limit"),
+        ("std.net", "Listener", "_fd"),
         ("std.net", "UdpSocket", "_fd"),
+        ("std.process", "Child", "_process"),
+        ("std.process", "Child", "_in"),
+        ("std.process", "Child", "_out"),
+        ("std.process", "Child", "_err"),
         ("std.process", "ChildReader", "_child"),
         ("std.process", "ChildReader", "_err"),
         ("std.process", "ChildWriter", "_child"),
@@ -264,8 +266,13 @@ fn std_internal_names_are_hidden_from_user_modules() {
         "import json_decoder from std.codec\nimport std.json\nd := json_decoder(json.Json.Null)\n";
     let io = "import std.io\nb := io.Buffer()\nr := io.BufReader(b)\nw := io.buffered(b)\nf := io.stdout()\n";
     let child = "import std.process\nc := process.spawn_child(\"true\") ?? panic(\"spawn\")\n";
+    let net = "import std.net\nl := net.listen(\"127.0.0.1:0\").unwrap()\ns := net.connect(l.addr().unwrap()).unwrap()\nu := net.udp_bind(\"127.0.0.1:0\").unwrap()\n";
     for (setup, recv, _ty, name) in [
         ("import std.log\nlg := log.new()\n", "lg", "Logger", "_lock"),
+        (child, "c", "Child", "_process"),
+        (child, "c", "Child", "_in"),
+        (child, "c", "Child", "_out"),
+        (child, "c", "Child", "_err"),
         (child, "c.stdout()", "ChildReader", "_child"),
         (child, "c.stdout()", "ChildReader", "_err"),
         (child, "c.stdin()", "ChildWriter", "_child"),
@@ -280,12 +287,11 @@ fn std_internal_names_are_hidden_from_user_modules() {
         (io, "r", "BufReader", "_bad"),
         (io, "r", "BufReader", "_long"),
         (io, "f", "File", "_fd"),
-        (
-            "import std.net\nu := net.udp_bind(\"127.0.0.1:0\").unwrap()\n",
-            "u",
-            "UdpSocket",
-            "_fd",
-        ),
+        (net, "s", "Socket", "_fd"),
+        (net, "s", "Socket", "_carry"),
+        (net, "s", "Socket", "_limit"),
+        (net, "l", "Listener", "_fd"),
+        (net, "u", "UdpSocket", "_fd"),
         (io, "f", "File", "_in"),
         (io, "f", "File", "_cut"),
         (io, "w", "BufWriter", "_dst"),
@@ -382,20 +388,14 @@ fn std_internal_names_are_hidden_from_user_modules() {
             &format!("'{name}' is private to module 'std.io'"),
         );
     }
-    for (call, name) in [
-        ("_signal(\"INT\")", "_signal"),
-        ("_write_stdin(b\"\")", "_write_stdin"),
-        ("_close_stdin()", "_close_stdin"),
-        ("_read_stdout(1)", "_read_stdout"),
-        ("_read_stderr(1)", "_read_stderr"),
-    ] {
-        entry_rejects(
-            &format!(
-                "import std.process\nmatch process.spawn_child(\"true\") {{\n    ?c {{ _ := c.{call} }}\n    !_ {{}}\n}}\n"
-            ),
-            &format!("type Child has no method '{name}'"),
-        );
-    }
+    entry_rejects(
+        &format!("{net}_ := l._addr(\"addr\")\n"),
+        "'_addr' is private to module 'std.net'",
+    );
+    entry_rejects(
+        &format!("{net}s._keep(b\"x\")\n"),
+        "'_keep' is private to module 'std.net'",
+    );
     // TICKET-288: a `Receiver`'s `_` methods are hidden as `Token._mark` is; `recv` stays public.
     for (call, name) in [("rx._accept(1)", "_accept"), ("rx._step(true)", "_step")] {
         entry_rejects(

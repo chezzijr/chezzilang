@@ -441,10 +441,7 @@ impl TyVars {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -545,10 +542,7 @@ pub(super) fn map_ty(t: &Ty, f: &mut dyn FnMut(&Ty) -> Option<Ty>) -> Ty {
         | other @ Ty::Never
         | other @ Ty::Param(_)
         | other @ Ty::AtomicInt
-        | other @ Ty::Socket
-        | other @ Ty::Listener
         | other @ Ty::Fd
-        | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)
         | other @ Ty::Module(_)
@@ -624,10 +618,7 @@ impl Checker {
                         | Ty::Atomic(_)
                         | Ty::AtomicInt
                         | Ty::RwShared(_)
-                        | Ty::Socket
-                        | Ty::Listener
                         | Ty::Fd
-                        | Ty::Child
                         | Ty::Ptr
                         | Ty::Width(_)
                         | Ty::Protocol(..)
@@ -1269,10 +1260,7 @@ impl Checker {
                 | z @ Ty::Atomic(_)
                 | z @ Ty::AtomicInt
                 | z @ Ty::RwShared(_)
-                | z @ Ty::Socket
-                | z @ Ty::Listener
                 | z @ Ty::Fd
-                | z @ Ty::Child
                 | z @ Ty::Ptr
                 | z @ Ty::Width(_)
                 | z @ Ty::Protocol(..)
@@ -1305,10 +1293,7 @@ impl Checker {
                 | z @ Ty::Atomic(_)
                 | z @ Ty::AtomicInt
                 | z @ Ty::RwShared(_)
-                | z @ Ty::Socket
-                | z @ Ty::Listener
                 | z @ Ty::Fd
-                | z @ Ty::Child
                 | z @ Ty::Ptr
                 | z @ Ty::Width(_)
                 | z @ Ty::Protocol(..)
@@ -1367,10 +1352,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -1495,10 +1477,7 @@ fn freshen_ty(t: &Ty, fresh: &mut dyn FnMut() -> u32) -> Ty {
         | other @ Ty::Never
         | other @ Ty::Param(_)
         | other @ Ty::AtomicInt
-        | other @ Ty::Socket
-        | other @ Ty::Listener
         | other @ Ty::Fd
-        | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)
         | other @ Ty::Module(_)

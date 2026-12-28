@@ -289,29 +289,6 @@ impl ArgCopy {
             | ArgShape::Other => Err(self.wrong(i, "Map[str, str]")),
         }
     }
-    /// An `int?`: `None` for the absent value, else the int of `?n`.
-    pub(super) fn opt_int(self, i: usize) -> Result<Option<i64>, crate::native::HostError> {
-        match self.shape {
-            ArgShape::NoneValue => Ok(None),
-            ArgShape::Some(inner) => ArgCopy {
-                shape: *inner,
-                ty: self.ty,
-            }
-            .int(i)
-            .map(Some),
-            ArgShape::Int(_)
-            | ArgShape::Float(_)
-            | ArgShape::Bool(_)
-            | ArgShape::Str(_)
-            | ArgShape::Bytes(_)
-            | ArgShape::Ptr(_)
-            | ArgShape::Fd(_)
-            | ArgShape::List(_)
-            | ArgShape::Map(_)
-            | ArgShape::Struct(_)
-            | ArgShape::Other => Err(self.wrong(i, "int?")),
-        }
-    }
     /// D5 — the `Send` primitive form a dirty-pool thread serves ([`OffloadHost`]), or `None`
     /// when the arg has none (the call then runs inline: a safe fallback, never a fault).
     pub(super) fn offload_form(self) -> Option<crate::native::NativeArg> {
@@ -400,9 +377,6 @@ impl Vm {
                 | Obj::RwShared(_)
                 | Obj::Atomic(_)
                 | Obj::AtomicInt(_)
-                | Obj::Socket(_)
-                | Obj::Listener(_)
-                | Obj::Child(_)
                 | Obj::Generator(_) => ArgShape::Other,
             }
         } else {
@@ -506,7 +480,7 @@ fn env_change(host: &crate::native::HostConfig, key: String, value: Option<Strin
 }
 
 /// A copy of the recorded changes, for a child process.
-pub(super) fn env_changes(changes: &crate::native::EnvChanges) -> Vec<(String, Option<String>)> {
+fn env_changes(changes: &crate::native::EnvChanges) -> Vec<(String, Option<String>)> {
     changes
         .lock()
         .unwrap_or_else(|e| e.into_inner())

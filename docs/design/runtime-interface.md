@@ -1,7 +1,7 @@
 # The runtime interface: what of std is native
 
-**Status:** the path is built. `io.File`, `net.UdpSocket` and `time.timer` use it since 2026-12-27. Every other move
-in the tables is a proposal, nothing is scheduled.
+**Status:** the path is built. `io.File`, the types of `std.net`, `process.Child`, `std.signal` and `time.timer` use it since
+2026-12-27. Every other move in the tables is a proposal, nothing is scheduled.
 
 ## 1. The rule
 
@@ -31,9 +31,10 @@ No op, no method enum and no checker code is needed. Three shapes of result cove
 |---|---|---|
 | a value | `_fd.write` gives an `int` | lowers it |
 | a handle | `NativeRet::Fd` from `_fd.open` | makes the one heap object for it |
-| "nothing there yet" | `NativeRet::Park` from `_fd.recv_from` | parks the task on the fd, then calls the function again |
+| "not ready yet" | `NativeRet::Park` from `_fd.recv` | parks the task until the fd is ready to read or to write, as the answer says, then calls the function again |
 
-`Fd` is a handle, never a number. It closes when nobody holds it, and a copy of a closed one cannot name another file. A
+`Fd` is a handle, never a number. It closes when nobody holds it, and a copy of a closed one cannot name another file.
+Any number of tasks may wait on one. A
 function that needs a heap value the seam cannot make is a plain `fn` that makes it and hands it over: `time.timer`
 makes a `Channel[()]` and calls `_fire_at`.
 
@@ -45,13 +46,12 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 
 | module | entries | answer | why |
 |---|---|---|---|
-| `std._fd` | `open` `console` `read` `write` `seek` `close` `is_open` `waits` `has_position` `udp_bind` `recv_from` `send_to` `local_addr` `resolve` | stays | OS; the parts the other types stand on |
-| `std._signal` | `ignore` `reset` `send` | stays | OS |
-| `std._signal` | `open` | moves | gives a `Socket` now; an `Fd` that parks on read is enough |
-| `std.net` | `connect` `listen` `_connect_unix` `_listen_unix` | moves | onto `_fd`; `connect` needs a park until the fd is writable |
+| `std._fd` | `open` `console` `read` `write` `seek` `close` `is_open` `waits` `has_position` `udp_bind` `recv_from` `send_to` `recv` `send` `accept` `connect` `connect_done` `connect_unix` `listen` `listen_unix` `set_nodelay` `set_keepalive` `local_addr` `peer_addr` `resolve` | stays | OS; the parts the other types stand on |
+| `std._fd` | `process_spawn` `process_id` `process_wait` `process_signal` | stays | OS. A process is an `Fd` too, and `process_spawn` gives four: the process and our ends of its pipes |
+| `std._fd` | `utf8_prefix` | stays | a loop over the bytes of each text read that ends inside a character |
+| `std._signal` | `open` `ignore` `reset` `send` | stays | OS; `open` gives an `Fd` |
 | `std.net` | `resolve` | stays | OS (`getaddrinfo` of a host with no port) |
-| `std.process` | `_spawn` | stays | OS; it gives a process handle and, after the move, three `Fd`s |
-| `std.process` | `cmd` `_run` `_run_args` `_call` `run_bytes` `run_args_bytes` | moves | `_spawn`, read both pipes, wait. `_call` shares the terminal, so `_spawn` needs a mode for it |
+| `std.process` | `cmd` `_run` `_run_args` `_call` `run_bytes` `run_args_bytes` | moves | `_fd.process_spawn`, read both pipes, wait. `_call` shares the terminal, so `process_spawn` needs a mode for it |
 | `std.time` | `now_ms` `monotonic` | stays | OS clock |
 | `std.time` | `sleep_ms` `_fire_at` | stays | scheduler. A timer made of a task and a sleep cost at least 65x the CPU and 39x the memory |
 | `std.time` | `now` `format` | moves | arithmetic on `now_ms` and on a date |
@@ -96,9 +96,7 @@ compiles to its own op: **stays**, it builds and walks heap values, one call per
 
 | type | answer | why |
 |---|---|---|
-| `Fd` (`std._fd`) | stays | the OS handle; it has no methods |
-| `Socket`, `Listener` (`std.net`) | moves | a plain struct over `Fd`, as `UdpSocket` |
-| `Child` (`std.process`) | moves in part | its pipes become `Fd`s; the pid, `wait`, `kill` and `signal` keep a process handle |
+| `Fd` (`std._fd`) | stays | the one OS handle: a file, a socket, a pipe or a child process; it has no methods. `File`, `Socket`, `Listener`, `UdpSocket` and `Child` are plain structs over it |
 | `ProcResult`, `ClientResponse`, `Match`, `FileInfo` | moves | they hold fields only. A plain struct is enough once a native can fill one |
 | `Shared`, `RwShared`, `Atomic`, `AtomicInt` (`std.concurrency`), `Channel` | stays | scheduler and memory order. A `Shared` made of a spin lock in Chezzi cost 2.8x |
 | `ptr` (`std.ffi`) | stays | raw memory |
@@ -107,11 +105,9 @@ compiles to its own op: **stays**, it builds and walks heap values, one call per
 
 ## 5. Order of the next moves
 
-1. `Socket`, `Listener`, the pipes of `Child`, `connect`, `_spawn` and `_signal.open`. They reuse the parks of
-   `UdpSocket`; the new parts are a park until writable and a process handle. `InterceptNet` and `InterceptProcess` go.
-2. A public module for the parts, with fds a program brings from a C library. It waits until step 1 has used them.
-3. Stdin as an `Fd`, then `std.io`'s own functions.
-4. The rows of `std.process`, `std.fs`, `std.os`, `std.request`, `std.time`, `std.uuid` and `std.encoding` that say "moves".
+1. A public module for the parts, with fds a program brings from a C library.
+2. Stdin as an `Fd`, then `std.io`'s own functions.
+3. The rows of `std.process`, `std.fs`, `std.os`, `std.request`, `std.time`, `std.uuid` and `std.encoding` that say "moves".
    Each is small and needs no other.
 
 ## 6. Speed of the parts that moved
@@ -129,3 +125,16 @@ User and system CPU against `main` before the change (`cca0c2bb`), median of 3 o
 | UDP message that is there | 1.6x |
 | UDP round trip with a park | 1.1x |
 | 200,000 `time.timer` | 1.2x, the same 26 MB |
+
+The same against `6173dbd6`, for the move of the sockets and of `Child` (2026-12-27). Each row is the
+median of 5 runs, both binaries in turn.
+
+| case | cost |
+|---|---|
+| 20,000 round trips of 1, 100 and 4,096 bytes, `read_bytes` | 1.15x, 1.12x, 1.10x |
+| the same with `read` (text) | 1.14x, 1.23x, 1.17x |
+| 200 MB over a socket in blocks of 64 KB | 1.08x |
+| 20,000 connects and accepts | 1.22x |
+| 5,000 HTTP requests | 1.17x |
+| 200 MB from a child | 0.15x (2.52 s before, 0.37 s after) |
+| 1,000,000 lines from a child | 0.52x (2.49 s before, 1.30 s after) |

@@ -66,10 +66,8 @@ pub(super) enum WaitSpec {
     /// a host fd wait: a stdin read (`Kind::HostWait`), or an `Fd` syscall on a FIFO, a
     /// pipe or a device (it waits without end for the party on the other end)
     HostFd,
-    /// a would-block socket `accept`/`read`/`write`
+    /// an `Fd` that is not ready: a socket's `accept`/`recv`/`send`/`connect_done`
     Socket,
-    /// a `net.connect` handshake in flight
-    Connect,
     /// a `Shared`/`RwShared` update-guard acquire
     Guard,
     /// `Executor.shutdown()` / an Executor join
@@ -93,7 +91,6 @@ impl WaitSpec {
             | WaitSpec::Offload
             | WaitSpec::HostFd
             | WaitSpec::Socket
-            | WaitSpec::Connect
             | WaitSpec::Extern => true,
             WaitSpec::Wait { deadline, .. } => deadline,
             WaitSpec::Recv
@@ -111,11 +108,7 @@ impl WaitSpec {
             Kind::TimedWait => Some(WaitSpec::Sleep),
             Kind::Blocking => Some(WaitSpec::Offload),
             Kind::HostWait => Some(WaitSpec::HostFd),
-            Kind::Inline
-            | Kind::Fd
-            | Kind::InterceptNet(_)
-            | Kind::InterceptProcess(_)
-            | Kind::InterceptFfi(_) => None,
+            Kind::Inline | Kind::Fd | Kind::InterceptFfi(_) => None,
         }
     }
 
@@ -214,7 +207,6 @@ pub(super) fn wait_steps(spec: Option<WaitSpec>, ctx: BlockCtx) -> WaitSteps {
         | WaitSpec::Offload
         | WaitSpec::HostFd
         | WaitSpec::Socket
-        | WaitSpec::Connect
         | WaitSpec::Guard
         | WaitSpec::Join => {
             let ends = spec.will_return();
@@ -261,8 +253,7 @@ pub(super) enum BlockMode {
     Park,
     /// block this worker in place and hand its runner slot to a replacement
     Demote,
-    /// block this thread in place, keeping its runner slot: a C call, or a `connect` handshake
-    /// under a host frame
+    /// block this thread in place, keeping its runner slot: a C call
     InPlace,
 }
 
@@ -286,12 +277,11 @@ pub(super) fn mode(ctx: BlockCtx, spec: WaitSpec) -> BlockMode {
             | W::Sleep
             | W::Offload
             | W::Socket
-            | W::Connect
             | W::Nursery => Park,
             W::Extern => InPlace,
         },
         BlockCtx::Reentered => match spec {
-            W::Connect | W::Extern => InPlace,
+            W::Extern => InPlace,
             // TICKET-185: a demoted sender blocks on its published offer, as Go blocks.
             // TICKET-245: a nursery joiner hands its runner slot over and only waits.
             W::Send
@@ -987,7 +977,6 @@ mod tests {
             WaitSpec::Offload,
             WaitSpec::HostFd,
             WaitSpec::Socket,
-            WaitSpec::Connect,
             WaitSpec::Guard,
             WaitSpec::Join,
             WaitSpec::Nursery,
@@ -998,7 +987,7 @@ mod tests {
 
     /// One row per spec, one letter per context: P Park, D Demote, I InPlace. Columns: Park,
     /// Reentered. The last column is `will_return`.
-    const TABLE: [(&str, &str, bool); 16] = [
+    const TABLE: [(&str, &str, bool); 15] = [
         ("Recv", "PD", false),
         ("Timer", "PD", true),
         ("Send", "PD", false),
@@ -1010,7 +999,6 @@ mod tests {
         ("Offload", "PD", true),
         ("HostFd", "DD", true),
         ("Socket", "PD", true),
-        ("Connect", "PI", true),
         ("Guard", "PD", false),
         ("Join", "PD", false),
         ("Nursery", "PD", false),
@@ -1054,7 +1042,7 @@ mod tests {
     /// column order. A cell is the hand-over: K keep, W demote as a waiter, F demote as `inflight`,
     /// J the nursery joiner's hand-over. Every listed spec but `Extern` gives its permit back
     /// ([`Permit::Release`]); `Extern` is [`Permit::Watched`].
-    const STEPS: [(&str, &str); 16] = [
+    const STEPS: [(&str, &str); 15] = [
         ("Recv", "K W"),
         ("Timer", "K F"),
         ("Send", "K W"),
@@ -1066,7 +1054,6 @@ mod tests {
         ("Offload", "K F"),
         ("HostFd", "F F"),
         ("Socket", "K F"),
-        ("Connect", "K K"),
         ("Guard", "K W"),
         ("Join", "K W"),
         ("Nursery", "K J"),
@@ -1265,9 +1252,5 @@ mod tests {
         assert_eq!(WaitSpec::of_native(Kind::HostWait), Some(WaitSpec::HostFd));
         assert_eq!(WaitSpec::of_native(Kind::Inline), None);
         assert_eq!(WaitSpec::of_native(Kind::Fd), None);
-        assert_eq!(
-            WaitSpec::of_native(Kind::InterceptNet(crate::native::NetOp::Connect)),
-            None
-        );
     }
 }

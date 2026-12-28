@@ -1379,13 +1379,8 @@ fn concurrency_from_import_runs() {
     assert_eq!(vo, "0\n", "VM output");
 }
 
-/// Gate `Socket`/`Listener` behind `import std.net` — a `Socket` carries no runtime module-member
-/// value (the runtime resolves `Ty::Socket` directly; the ctor is `connect`/`listen`), so a
-/// from-import (`import Socket from std.net`) would fault `module 'std.net' has no member 'Socket'`
-/// WITHOUT the `bind_import` skip. This pins the skip plus a whole-module twin. Phase 4c-net: the bodies now also call `Socket`/`Listener` METHODS
-/// (`read`/`write`/`accept`/`close`) so the harvested method table (the retired bespoke arm's
-/// replacement) is exercised at check time; the `use_*` fns are checked though never
-/// called (no live I/O — the method resolution is a front-end concern).
+/// A from-import of the types of `std.net` binds at run time. The bodies call `Socket`/`Listener`
+/// methods; the `use_*` fns are checked though never called (no live I/O).
 #[test]
 fn net_from_import_runs() {
     for src in [

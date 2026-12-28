@@ -284,10 +284,7 @@ fn builtin_type_of_round_trip_grid() {
             | BuiltinType::Set
             | BuiltinType::Map
             | BuiltinType::Channel
-            | BuiltinType::Socket
-            | BuiltinType::Listener
             | BuiltinType::Fd
-            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::Shared
             | BuiltinType::RwShared
@@ -378,20 +375,13 @@ fn bytes_order_and_handles_compare_through_protocols() {
 #[test]
 fn type_name_is_never_a_value_grid() {
     // Each module-owned builtin type is in scope through an import of its owner.
-    let owned: String = [
-        "std._fd",
-        "std.concurrency",
-        "std.ffi",
-        "std.iter",
-        "std.net",
-        "std.process",
-    ]
-    .iter()
-    .map(|m| {
-        let names = crate::checker::builtin_type::module_builtins(m).join(", ");
-        format!("import {names} from {m}\n")
-    })
-    .collect();
+    let owned: String = ["std._fd", "std.concurrency", "std.ffi", "std.iter"]
+        .iter()
+        .map(|m| {
+            let names = crate::checker::builtin_type::module_builtins(m).join(", ");
+            format!("import {names} from {m}\n")
+        })
+        .collect();
     const PRELUDE: &str = "import am
 import std.ffi
 struct P {
@@ -523,10 +513,7 @@ enum F {
             | BuiltinType::Bytes
             | BuiltinType::ByteArray
             | BuiltinType::Range
-            | BuiltinType::Socket
-            | BuiltinType::Listener
             | BuiltinType::Fd
-            | BuiltinType::Child
             | BuiltinType::Ptr
             | BuiltinType::AtomicInt => format!("fn f(x: {n}) {{}}\n"),
             BuiltinType::Iterator

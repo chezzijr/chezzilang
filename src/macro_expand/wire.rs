@@ -69,9 +69,7 @@ pub(crate) struct QuotedMember {
     pub(crate) params: Vec<Param>,
     pub(crate) ret: Option<Type>,
     pub(crate) type_params: Vec<String>,
-    /// Rendered `where` entries, carried faithfully for T34 to turn into real bounds. The splice
-    /// leaves them out on purpose until that milestone (a textual bound is not a `TypeParam` yet).
-    #[allow(dead_code)]
+    /// Rendered `where` entries (`"T: Schema"`). `merge_member_type_params` turns them into bounds.
     pub(crate) where_bounds: Vec<String>,
     pub(crate) body: Option<Vec<Stmt>>,
     pub(crate) span: Span,

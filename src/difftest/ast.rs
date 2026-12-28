@@ -60,7 +60,6 @@ pub enum AssignOp {
     Set, // =
     Add, // +=
     Sub, // -=
-    Mul, // *=
 }
 
 #[derive(Clone, Debug)]

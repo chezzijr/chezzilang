@@ -333,7 +333,6 @@ fn intrinsic_grants_all_have_vm_arms() {
             | RecvKind::Shared
             | RecvKind::RwShared
             | RecvKind::Atomic
-            | RecvKind::Socket
             | RecvKind::Handle => ("-", "int"),
         }
     };
@@ -539,17 +538,6 @@ fn intrinsic_grants_all_have_vm_arms() {
             "-",
         ),
         r(
-            RecvKind::Socket,
-            "import std.net\nfn sock() -> net.Socket {\n    l := net.listen(\"127.0.0.1:0\").unwrap()\n    return net.connect(l.addr().unwrap()).unwrap()\n}\n",
-            "sock()",
-            "-",
-            "-",
-            "-",
-            "-",
-            "-",
-            "-",
-        ),
-        r(
             RecvKind::Handle,
             "import std._fd\n",
             "_fd.console(1)",
@@ -560,7 +548,7 @@ fn intrinsic_grants_all_have_vm_arms() {
             "-",
             "-",
         ),
-        // Wave 24 F4 — a native handle compared by its core (`Executor`, `Listener`, …, `ptr`).
+        // Wave 24 F4 — a native handle compared by its core (`Fd`, `ptr`).
         r(
             RecvKind::Handle,
             "import std.concurrency\nimport Atomic, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\n",

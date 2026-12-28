@@ -1,0 +1,206 @@
+# `net.connect` tries every address of a name, as Go's `Dial` does, and a `net.Socket` keeps one state
+# (the cut character, the limit) for the whole of a call and for every task that holds it.
+import std.net
+import std.time
+import Stringable from std.string
+
+fn pair() -> (net.Socket, net.Socket)! {
+    ln := net.listen("127.0.0.1:0")?
+    c := net.connect(ln.addr()?)?
+    peer := ln.accept()?
+    ln.close()
+    return ?(c, peer)
+}
+
+fn port_of(ln: net.Listener) -> str! {
+    return ?ln.addr()?.split(":")[-1]
+}
+
+fn txt[T: Stringable](r: T!) -> str {
+    match r {
+        ?v { return "ok {v}" }
+        !e { return e.error() }
+    }
+}
+
+fn expect_ok(r: !) {
+    match r {
+        ?_ {}
+        !e { assert false, e.error() }
+    }
+}
+
+# "localhost" may list `::1` first, and only 127.0.0.1 listens.
+fn dial_a_name() -> ! {
+    ln := net.listen("127.0.0.1:0")?
+    c := net.connect("localhost:{port_of(ln)?}")?
+    peer := ln.accept()?
+    _ := c.write("hi")?
+    assert peer.read(2)? == "hi"
+}
+
+test fn connect_tries_every_address_of_a_name() {
+    expect_ok(dial_a_name())
+}
+
+fn dial_a_refusing_name() -> ! {
+    ln := net.listen("127.0.0.1:0")?
+    port := port_of(ln)?
+    ln.close()
+    ip := net.resolve("localhost")?[0]
+    first := if ip.contains(":"): "[{ip}]:{port}" else: "{ip}:{port}"
+    want := txt(net.connect(first)).replace(first, "ADDR")
+    got := txt(net.connect("localhost:{port}")).replace("localhost:{port}", "ADDR")
+    assert got == want, "{got}, want {want}"
+    assert got.starts_with("connect failed: ") or got.starts_with("ADDR: "), got
+}
+
+test fn a_name_whose_addresses_all_refuse_gives_the_first_error() {
+    expect_ok(dial_a_refusing_name())
+}
+
+fn cut_by_n() -> ! {
+    c, peer := pair()?
+    _ := peer.write("é€")?
+    assert c.read(1)? == "é"
+    assert c.read(2)? == "€"
+    peer.close()
+    assert c.read(1)? == ""
+}
+
+test fn a_character_cut_by_n_comes_whole() {
+    expect_ok(cut_by_n())
+}
+
+fn cut_by_a_limit() -> ! {
+    c, peer := pair()?
+    _ := peer.write_bytes(b"\xe2\x82")?
+    c.set_timeout(?50)
+    msg := txt(c.read(8))
+    assert msg.starts_with("incomplete utf-8: the read landed mid-codepoint (2 byte(s) carried"), msg
+    # these bytes are not new to the next read, so it saw nothing arrive
+    msg = txt(c.read(8))
+    assert msg == "timeout", msg
+    assert c.read(0)? == ""
+    _ := peer.write_bytes(b"\xac!")?
+    assert c.read(8)? == "€!"
+}
+
+test fn a_character_cut_by_a_limit_is_kept() {
+    expect_ok(cut_by_a_limit())
+}
+
+fn cut_by_the_end() -> ! {
+    c, peer := pair()?
+    _ := peer.write_bytes(b"ok\xe2\x82")?
+    peer.close()
+    assert c.read(8)? == "ok"
+    msg := txt(c.read(8))
+    assert msg == "invalid utf-8 at eof: the peer closed mid-codepoint (2 trailing byte(s))", msg
+    assert c.read(8)? == ""
+}
+
+test fn a_character_cut_by_the_end_is_an_error() {
+    expect_ok(cut_by_the_end())
+}
+
+fn invalid_bytes() -> ! {
+    c, peer := pair()?
+    _ := peer.write_bytes(b"a\xff\xfeb")?
+    assert c.read(8)? == "a"
+    # the bytes decide, so no read waits for more
+    for _ in 0..2 {
+        msg := txt(c.read(8))
+        assert msg.starts_with("invalid utf-8 on the socket: "), msg
+    }
+    assert c.read_bytes(0)? == b""
+    assert c.read_bytes(2)? == b"\xff\xfe"
+    assert c.read(8)? == "b"
+}
+
+test fn read_bytes_gives_the_invalid_bytes_out() {
+    expect_ok(invalid_bytes())
+}
+
+# Each wait for room is short, so only a limit on the whole call ends this write.
+fn slow_drain() -> str! {
+    c, peer := pair()?
+    big := "x".repeat(20000000).encode()
+    done := Channel[str](1)
+    out := ""
+    parallel {
+        spawn {
+            c.set_timeout(?300)
+            done.send(txt(c.write_bytes(big)))
+        }
+        spawn {
+            while true {
+                match done.try_recv() {
+                    ?msg {
+                        out = msg
+                        break
+                    }
+                    None {}
+                }
+                _ := peer.read_bytes(65536)
+                time.sleep_ms(20)
+            }
+        }
+    }
+    return ?out
+}
+
+test fn the_limit_of_a_write_covers_the_whole_call() {
+    msg := txt(slow_drain())
+    assert msg == "ok timeout", msg
+}
+
+fn close_ends_a_read(op: str) -> str! {
+    c, _peer := pair()?
+    out := Channel[str](1)
+    ready := Channel[bool](0)
+    parallel {
+        spawn {
+            ready.send(true)
+            out.send(if op == "read": txt(c.read(8)) else: txt(c.read_bytes(8)))
+        }
+        spawn {
+            _ := ready.recv()
+            c.close()
+        }
+    }
+    return ?out.recv()?
+}
+
+test fn close_ends_a_read_that_waits() {
+    for op in ["read", "read_bytes"] {
+        msg := txt(close_ends_a_read(op))
+        assert msg == "ok {op} on a closed socket", msg
+    }
+}
+
+fn drain_then_answer(peer: net.Socket, size: int) -> int! {
+    left := size
+    while left > 0 {
+        left -= peer.read_bytes(65536)?.len()
+    }
+    return peer.write("answer")
+}
+
+fn read_and_write_at_once() -> ! {
+    c, peer := pair()?
+    size := 20000000
+    got := ""
+    sent := ""
+    parallel {
+        spawn { got = txt(c.read(10)) }
+        spawn { sent = txt(c.write_bytes("x".repeat(size).encode())) }
+        spawn { _ := drain_then_answer(peer, size) }
+    }
+    assert got == "ok answer", got
+    assert sent == "ok {size}", sent
+}
+
+test fn one_task_reads_while_another_writes() {
+    expect_ok(read_and_write_at_once())
+}

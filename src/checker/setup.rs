@@ -39,7 +39,7 @@ pub(super) struct TypeHead {
     pub spelled: String,
     /// `None` for a declared type; `Some(<body type args>)` for a type alias head (DEC-172).
     pub pinned: Option<Vec<Ty>>,
-    /// A reserved native handle (`net.Socket`): its methods dispatch natively and have no proto.
+    /// A reserved native handle (`concurrency.Shared`): its methods dispatch natively and have no proto.
     pub native_handle: bool,
 }
 
@@ -293,10 +293,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -380,10 +377,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -428,10 +422,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -608,10 +599,7 @@ impl Checker {
                 | Ty::Atomic(_)
                 | Ty::AtomicInt
                 | Ty::RwShared(_)
-                | Ty::Socket
-                | Ty::Listener
                 | Ty::Fd
-                | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
                 | Ty::Protocol(..)
@@ -699,7 +687,6 @@ impl Checker {
 
     /// An enum's variant names, in declaration order. `self.enums` values are already a `Vec`, so no
     /// sort — declaration order is what the enum's own docs show.
-    #[allow(dead_code)]
     pub(super) fn variant_names(&self, ekey: &str) -> Vec<String> {
         self.enums.get(ekey).cloned().unwrap_or_default()
     }
@@ -864,10 +851,7 @@ pub(super) fn c_vararg_ctype(ty: &Ty) -> Option<CType> {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Width(_)
         | Ty::Protocol(..)
         | Ty::Module(_)
@@ -929,10 +913,7 @@ fn builtin_ctor_head(ty: &Ty) -> Option<(Builtin, Vec<Ty>)> {
         | Ty::Param(_)
         | Ty::Result(..)
         | Ty::Option(_)
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -969,10 +950,7 @@ pub(super) fn alias_type_head(name: &str, spelled: String, body: Ty) -> Option<T
         | other @ Ty::Atomic(_)
         | other @ Ty::AtomicInt
         | other @ Ty::RwShared(_)
-        | other @ Ty::Socket
-        | other @ Ty::Listener
         | other @ Ty::Fd
-        | other @ Ty::Child
         | other @ Ty::Ptr
         | other @ Ty::Width(_)
         | other @ Ty::Protocol(..)
@@ -1044,10 +1022,7 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
             | other @ Ty::Never
             | other @ Ty::Param(_)
             | other @ Ty::AtomicInt
-            | other @ Ty::Socket
-            | other @ Ty::Listener
             | other @ Ty::Fd
-            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Module(_) => other.clone(),
@@ -1079,10 +1054,7 @@ pub(super) fn open_binding_message(name: &str, t: &Ty, site: BindSite) -> String
         | Ty::Tuple(_)
         | Ty::Param(_)
         | Ty::AtomicInt
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)

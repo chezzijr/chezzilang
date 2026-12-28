@@ -87,8 +87,8 @@ fn start_logger(log: Channel[str]) {
   `as`), or `import std.concurrency` then `concurrency.Shared(0)` / `std.concurrency.Shared(0)`. A
   whole-module import binds no bare name. A generic over an `Atomic` payload needs the sealed bound
   `StructuralEq`: `fn mk[T: StructuralEq](v: T) -> Atomic[T]`.
-- `net.Socket` / `net.Listener` and `std.ffi`'s `ptr` / `owned_str` / widths are type-only:
-  `net.Socket(...)` is rejected. `time.timer` in type position is `module 'time' has no type 'timer'`.
+- `std.ffi`'s `ptr` / `owned_str` / widths are type-only: `ffi.ptr(...)` is rejected.
+  `time.timer` in type position is `module 'time' has no type 'timer'`.
 - The ladder: a value one task writes → a value tasks share and order by a join or a `Channel` →
   `Shared[T]` (writes under a guard). See [`03-shared-and-timers.md`](../concurrency/03-shared-and-timers.md).
 

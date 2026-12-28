@@ -119,10 +119,7 @@ pub(super) fn native_receiver(t: &Ty) -> Option<&'static str> {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -157,10 +154,7 @@ pub(super) fn builtin_slice(t: &Ty) -> bool {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)
@@ -194,10 +188,7 @@ pub(super) fn native_container(t: &Ty) -> bool {
         | Ty::Atomic(_)
         | Ty::AtomicInt
         | Ty::RwShared(_)
-        | Ty::Socket
-        | Ty::Listener
         | Ty::Fd
-        | Ty::Child
         | Ty::Ptr
         | Ty::Width(_)
         | Ty::Protocol(..)

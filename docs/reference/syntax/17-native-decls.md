@@ -48,18 +48,18 @@ native fn find(pat: str, s: str) -> Match?!   # a native MODULE MEMBER
 ```
 
 - **Methods.** A bodyless `native fn` in the body that takes `self` first is an instance method
-  (`native fn read(self, n: int) -> str!`). One with no `self` is a static method, called through the
+  (`native fn close(self)`). One with no `self` is a static method, called through the
   type as a user struct's static is (`native fn from_iter[S: Iterable[T]](xs: S) -> List[T]` gives
   `List.from_iter(xs)`); called on a value it is `'from_iter' is a static method of 'List'; call it
   as \`List.from_iter(...)\``. A module-level `native fn` may not take `self`. A `native enum` method
-  must take `self` (a native enum has no static methods). This is how `std.net`'s
-  `Socket`/`Listener` declare `read`/`write`/`accept`/`close`, and the prelude declares
+  must take `self` (a native enum has no static methods). This is how the prelude declares
+  `Channel`'s `send`/`recv`/`close`, and
   `List`/`Set`/`Map.from_iter` and `bytes`/`bytearray.from_iter` / `.zeroed`. The build script
   `src/base/build_methods.rs` generates the `NativeStatic` enum from the static decls; the VM runs
   each variant (`Op::CallNativeStatic`), and the static read as a value (`f: fn(List[int]) ->
   List[int] = List.from_iter`) is a synthesized fn that makes the same call.
 - A plain `fn` method with a body is allowed and type-checked, so a native struct can mix native
-  methods with Chezzi methods (`std.net`'s `Socket.local_addr()`, which wraps `_local_addr_bytes()`). A std
+  methods with Chezzi methods (the prelude's `List.any` beside the native `List.push`). A std
   module's top level may mix bodyless `native fn`s and bodied `fn`s too (`std.math`'s `divmod` beside
   native `gcd`/`lcm`), and may `import` other modules.
 - A `test` method or a field `= default` in the body is a parse error. A `native enum` takes a bodied

@@ -99,10 +99,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -403,10 +400,7 @@ impl Checker {
                 | Ty::Atomic(_)
                 | Ty::AtomicInt
                 | Ty::RwShared(_)
-                | Ty::Socket
-                | Ty::Listener
                 | Ty::Fd
-                | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
                 | Ty::Protocol(..)
@@ -435,10 +429,7 @@ impl Checker {
                 | Ty::Atomic(_)
                 | Ty::AtomicInt
                 | Ty::RwShared(_)
-                | Ty::Socket
-                | Ty::Listener
                 | Ty::Fd
-                | Ty::Child
                 | Ty::Ptr
                 | Ty::Width(_)
                 | Ty::Protocol(..)
@@ -463,10 +454,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Module(_)

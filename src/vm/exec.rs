@@ -73,7 +73,7 @@ impl Vm {
     /// `File.write_bytes` on an `io.stdout()` backing lands here so `b"\xff\xfe"` reaches the real
     /// handle unchanged (W6-9: it used to be decoded with `from_utf8_lossy` and emit two U+FFFD).
     /// The buffered sink is a `Vec<u8>` for the same reason; it decodes ONCE, at the Rust capture
-    /// boundary ([`Vm::take_out`] and the `run_*` helpers) — never where a comparison is made (a
+    /// boundary (the `run_*` helpers) — never where a comparison is made (a
     /// lossy decode is not injective, so it would blind the CPython differential and the
     /// two-worker-count `tests/chz` gate, the surviving accidental-divergence detectors).
     pub(super) fn emit_out_bytes(&mut self, b: &[u8]) {
@@ -296,14 +296,11 @@ impl Vm {
             fault_park: None,
             offload: None,
             poll_park: None,
-            pending_connect: None,
             held_guards: Vec::new(),
             guard_ticket: None,
             held_gens: Vec::new(),
             poll_timed_out: false,
             poll_limit: None,
-            poll_partial: None,
-            poll_written: None,
             native_reentry: 0,
             guard_token: fresh_guard_token(),
             walk_base: 0,
@@ -401,20 +398,12 @@ impl Vm {
             std::mem::swap(&mut self.daemons, &mut ctx.daemons);
             // M19 Phase 3 — the fiber's intern cache travels with its fiber.
             std::mem::swap(&mut self.str_intern, &mut ctx.str_intern);
-            // D6b — a mid-flight `connect` parked on writability swaps WITH its fiber (it owns the
-            // connecting fd that the netpoller is watching; it must not be left on the shell where the
-            // next fiber would inherit or drop it).
-            std::mem::swap(&mut self.pending_connect, &mut ctx.pending_connect);
             // D6c — a socket timeout marker set by the poll thread (on the detached fiber's ctx) swaps
-            // in here so the resumed socket op sees it at entry. M:N-only, like `pending_connect`.
+            // in here so the resumed socket op sees it at entry. M:N-only.
             std::mem::swap(&mut self.poll_timed_out, ctx.poll_timed_out.get_mut());
             // B1 — the in-flight `read`'s latched deadline belongs to the parked fiber's op (which
             // re-executes on wake), so it swaps with the fiber exactly like `poll_timed_out`.
             std::mem::swap(&mut self.poll_limit, &mut ctx.poll_limit);
-            // N3(a) — the taken-partial flag is set BEFORE the park and consulted at the re-entry, so
-            // it must travel with the fiber exactly like `poll_limit`.
-            std::mem::swap(&mut self.poll_partial, &mut ctx.poll_partial);
-            std::mem::swap(&mut self.poll_written, &mut ctx.poll_written);
         }
     }
 
@@ -1197,10 +1186,7 @@ impl Vm {
             | Obj::RwShared(_)
             | Obj::Atomic(_)
             | Obj::AtomicInt(_)
-            | Obj::Socket(_)
-            | Obj::Listener(_)
             | Obj::Fd(_)
-            | Obj::Child(_)
             | Obj::Generator(_) => None,
         }
     }
@@ -1505,24 +1491,10 @@ impl Vm {
         self.heap.clear_over_cap();
     }
 
-    /// `chezzi test` — take + clear whatever a test printed to stdout, resetting the buffer so the
-    /// next test starts clean. The documented LOSSY embedder accessor: kept for any consumer that
-    /// wants a `String` and accepts the `from_utf8_lossy` round-trip (e.g. a substring match against
-    /// captured output). The byte-exact sibling is [`Vm::take_out_bytes`] — `chezzi test
-    /// --show-output` uses that one so a test's raw stdout reaches fd 1 unchanged (W6-9r item 4).
-    ///
-    /// The buffered sink is bytes (W6-9); this is one of the CAPTURE boundaries where Rust needs a
-    /// `String`, so it decodes lossily here. `chezzi run` (the path a program's stdout actually
-    /// reaches an fd) never passes through it and stays byte-exact. Not for a byte-level comparison —
-    /// that takes `run::run_file_bytes` (see `vm::RunOutputRaw`).
-    pub fn take_out(&mut self) -> String {
-        String::from_utf8_lossy(&self.take_out_bytes()).into_owned()
-    }
-
-    /// The byte-exact sibling of [`Vm::take_out`] — take + clear whatever a test printed to stdout,
-    /// with no UTF-8 hop. `chezzi test --show-output` uses this so non-UTF-8 captured stdout
-    /// (`b"\xff\xfe"`) reaches fd 1 unchanged, matching `chezzi run` (W6-9) and `go test`.
-    /// The file's daemons live on between tests, so what they printed so far is part of it.
+    /// Take + clear whatever a test printed to stdout, with no UTF-8 hop. `chezzi test --show-output`
+    /// uses this so non-UTF-8 captured stdout (`b"\xff\xfe"`) reaches fd 1 unchanged, matching `chezzi
+    /// run` (W6-9) and `go test`. The file's daemons live on between tests, so what they printed so far
+    /// is part of it.
     pub fn take_out_bytes(&mut self) -> Vec<u8> {
         self.flush_daemon_output();
         std::mem::take(&mut self.out)

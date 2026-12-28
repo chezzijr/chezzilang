@@ -129,7 +129,7 @@ main()
 ///
 /// Review #2/#5 — and the `Err` must NOT SHRED the stream. The first cut dropped the WHOLE chunk it
 /// had already taken off the fd (`carry.clear()`), so the valid text before the bad byte (`"hi"`) and
-/// everything after it vanished — a recoverable `Err` that silently eats up to `MAX_SOCKET_READ` of
+/// everything after it vanished — a recoverable `Err` that silently eats up to `n` bytes of
 /// payload is the same data-loss family B1 exists to kill. Now: the valid prefix is DELIVERED, the
 /// undecodable remainder STAYS carried, and the `Err` is STICKY (a str-only seam can never hand those
 /// bytes back, so every later read re-decodes them and re-errs identically — no byte is ever silently
@@ -276,7 +276,7 @@ fn net_read_poll_once_mid_codepoint_errs_incomplete_not_timeout() {
         // nothing.
         stream.write_all(b"\xC3").unwrap();
         stream.flush().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(std::time::Duration::from_secs(3));
         stream.write_all(b"\xA9llo").unwrap();
         stream.flush().unwrap();
     });
@@ -680,15 +680,11 @@ main()
     );
 }
 
-/// B1 (review #2/#5/#7) — TWO fibers reading ONE shared `Socket` (an `Arc`'d core — the `spawn
-/// handle(conn)` idiom) must decode in WIRE order. The fd read and the carry update are one critical
-/// section (carry lock OUTER); when they were split, fiber B could take the continuation bytes off the
-/// fd and decode them BEFORE fiber A stored the lead byte it had taken — a leading continuation byte is
-/// `error_len() == Some(1)`, so a perfectly valid UTF-8 text stream errored as `"invalid utf-8 on the
-/// socket"` (and A's stale carry then poisoned the next read). Both readers poll-once (`read(n, 0)`) so
-/// neither ever parks (a second PARKED op on a shared socket is a separate, deliberate fault).
+/// TWO fibers in `read_bytes` on ONE shared `Socket` lose no byte and get none twice. (A text `read` is
+/// for one task at a time: two would split a character between them.) Both poll once, so they race
+/// for the bytes instead of taking turns in the poller.
 #[test]
-fn net_read_shared_socket_two_fibers_decode_in_wire_order() {
+fn net_read_bytes_shared_socket_two_fibers_get_every_byte() {
     let src = "\
 import std.net
 import Shared from std.concurrency
@@ -706,21 +702,14 @@ fn serve(server: net.Listener) -> int! {
 }
 
 fn drain(sock: net.Socket, seen: Shared[int], bad: Shared[int]) -> int! {
-    while seen.get() < 300 and bad.get() == 0 {
+    while seen.get() < 600 and bad.get() == 0 {
         sock.set_timeout(?0)
-        match sock.read(3) {
-            ?s {
-                got := s.chars().len()
-                if got > 0 {
-                    seen.update(fn(v: int) -> int: v + got)
-                }
+        match sock.read_bytes(3) {
+            ?b {
+                seen.update(fn(v: int) -> int: v + b.len())
             }
             !e {
-                # \"timeout\" (nothing ready) and \"incomplete utf-8\" (this poll took a partial
-                # codepoint — retained, the next read finishes it) are both benign poll-once retry
-                # signals. \"invalid utf-8\" is THE bug this test guards: valid text mis-decoded
-                # because two fibers took bytes out of wire order.
-                if e.error().starts_with(\"invalid utf-8\") {
+                if e.error() != \"timeout\" {
                     print(\"ERR:\" + e.error())
                     bad.update(fn(v: int) -> int: v + 1)
                 }
@@ -761,16 +750,11 @@ fn main() {
 
 main()
 ";
-    let out = run_net_timeout_watchdog("shared_socket_carry", src);
+    let out = run_net_timeout_watchdog("shared_socket_bytes", src);
     assert!(
-        !out.contains("invalid utf-8"),
-        "valid multibyte text must never error, whichever fiber takes which bytes: {out:?}"
+        out.contains("SEEN:600") && out.contains("BAD:0"),
+        "every byte is delivered exactly once across the two readers: {out:?}"
     );
-    assert!(
-        out.contains("SEEN:300") && out.contains("BAD:0"),
-        "every codepoint is delivered exactly once across the two readers: {out:?}"
-    );
-    assert!(!out.contains('\u{fffd}'), "no replacement chars: {out:?}");
 }
 
 /// B1 (review #3/#8) — the limit bounds the WHOLE `read` call, not one park. A park rewinds `ip` and
@@ -914,11 +898,11 @@ main()
     );
 }
 
-/// N3(a) stale-latch guard — the taken-partial flag (`Vm::poll_partial`) that makes a mid-codepoint
+/// N3(a) stale-latch guard — the taken-partial flag (`taken` in `Socket.read`) that makes a mid-codepoint
 /// timeout report `incomplete utf-8` MUST be cleared on op completion, or it corrupts the NEXT read.
 /// First `read(8, 200)` takes the lone lead byte `\xC3` and times out → `Err("incomplete utf-8")`.
 /// The lead byte stays carried; a SECOND `read(8, 200)` takes NOTHING new off the wire (the peer is
-/// still stalled) and must report a plain `Err("timeout")` — proving `poll_partial` was cleared, not
+/// still stalled) and must report a plain `Err("timeout")` — proving the flag is of one call, not
 /// left `Some` from the first read (which would wrongly say "incomplete" again).
 #[test]
 fn net_read_partial_timeout_then_clean_timeout_is_not_incomplete() {
@@ -979,11 +963,11 @@ main()
     );
     assert!(
         out.contains("B:timeout"),
-        "the second read took nothing new → plain timeout (poll_partial was cleared): {out:?}"
+        "the second read took nothing new → plain timeout (the flag is of one call): {out:?}"
     );
     assert!(
         !out.contains("B:incomplete"),
-        "a stale poll_partial must not make the second read lie about a partial: {out:?}"
+        "a stale flag must not make the second read lie about a partial: {out:?}"
     );
 }
 

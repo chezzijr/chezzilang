@@ -76,9 +76,8 @@ Modes:
 | `wait` with timer + send arms | P | D | yes |
 | `sleep_ms` | P | D | yes |
 | blocking native (`fs`, `request`, `process`) | P | D | yes |
-| stdin (`io.input`, …), a `File` on a FIFO, pipe or device | D | D | yes |
-| socket `accept`/`read`/`write`/`recv_from` | P | D | yes |
-| `net.connect` handshake | P | I | yes |
+| stdin (`io.input`, …), a `File` on a FIFO, pipe or device, `Child.wait_child()` | D | D | yes |
+| socket `accept`/`read`/`write`/`recv_from`, the handshake of `net.connect`, a read or a write on a child's pipe | P | D | yes |
 | `Shared` update guard | P | D | no |
 | a pool's `shutdown()` (a channel wait) | P | D | no |
 | `parallel` nursery join | P | D | no |
@@ -106,13 +105,22 @@ How `will_return` drives the deadlock accounting, and the cells judged against G
 
 ---
 
-### `std.net` — where a would-block socket op blocks
+### Sockets and the pipes of a child — where a would-block op blocks
 
-A fiber parks on the netpoller: `main`, a `spawn`/`parallel` task and a pool job alike. A
-socket op **blocks its thread in place** only in the Reentered context (an FFI callback or a map/set
-probe hook): `accept`/`read`/`read_bytes`/`write`/`recv_from` demote the worker first (a replacement
-worker runs the other fibers), and a `connect` handshake blocks in place and keeps its slot, since the
-kernel completes it and it starves no Chezzi party. Use `spawn`/`parallel` for socket work.
+A fiber parks on the netpoller: `main`, a `spawn`/`parallel` task and a pool job alike. An op on a
+socket, or on the `stdin()`, `stdout()` or `stderr()` of a `process.Child`, **blocks its thread in place** only
+in the Reentered context (an FFI callback or a map/set probe hook), and demotes the worker first: a
+replacement worker runs the other fibers. Use `spawn`/`parallel` for socket work.
+
+- **Any number of tasks may wait on one handle**, for reads and for writes, as in Go: two tasks in `accept()`
+  on one listener get one connection each, and one task may read a socket while another writes to it.
+- **One task at a time should write to a socket or a pipe.** A big write goes in blocks, and the blocks of
+  two writes at once may mix (Go holds a lock for the whole write).
+- **One task at a time should read text from a socket** (`read`): a character cut at the end of one read waits
+  in the socket for the next, so two readers may split it. `read_bytes` is safe. The same holds for
+  the lines of any stream.
+- **A cancel or a sibling's fault ends each such wait**, `chezzi test --timeout` too. A `close()` of the
+  handle ends it with an `!e` (below); of a child's pipes only `stdin()` has a `close()`.
 
 - **On top-level `main`, an untimed op has NO escape but a signal.** SIGINT ends the program, or a task that waits
   on `signal.notify([signal.INT])` closes the socket. The other escapes are the op's own
@@ -125,8 +133,8 @@ kernel completes it and it starves no Chezzi party. Use `spawn`/`parallel` for s
   outstanding — for a never-ready fd, permanently. `main` in `accept()` plus a pool job blocked
   on a `Channel` nothing can send: Chezzi prints `listening` and hangs (rc=124). Go hangs identically —
   an open socket is a runnable party, so `all goroutines are asleep` never fires (measured, rc=124).
-- **Closing a `Socket`/`Listener` from another task while a sibling is parked on it wakes the parked
-  op with an `!e`** naming the closed resource (`"<op> on a closed listener|socket"`), Go's `Close`
+- **Closing a `Socket`/`Listener` from another task wakes every op that is parked on it with an `!e`**
+  naming the closed resource (`"<op> on a closed listener|socket"`), Go's `Close`
   cancelling a blocked `Accept`/`Read` — it never hangs or crashes the netpoller.
 
 A `Kind::HostWait` native (the `std.io` stdin readers) demotes the worker and gives its slot back for
@@ -204,10 +212,10 @@ main()
 Every value crosses a task boundary, by handle. A **module namespace** is not a value: `spawn take(math)` is the same
 compile error as `take(math)` (`module 'math' is not a value`), as Go rejects `go take(math)`
 (`use of package math not in selector`). The concurrency handles (`Channel`, `Atomic[T]`,
-`AtomicInt`, `Shared[T]`, `RwShared[T]`) and the I/O handles (`Socket`,
-`Listener`) carry one core that lives outside every heap; every other value is an object of the
-run's one heap. `File`, `UdpSocket`, `Executor` and `Task` are plain std structs over such handles, so they cross the
-same way: the handle is copied, its channels and boxes stay shared (TICKET-289).
+`AtomicInt`, `Shared[T]`, `RwShared[T]`) and the fd under a file, a socket or a child process carry
+one core that lives outside every heap; every other value is an object of the
+run's one heap. `File`, `Socket`, `Listener`, `UdpSocket`, `Child`, `Executor` and `Task` are plain std structs
+over such handles, so they cross the same way: the handle is copied, its channels and boxes stay shared (TICKET-289).
 
 ### Writes from a task
 

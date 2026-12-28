@@ -552,7 +552,7 @@ fn process_fn_sigs_exact() {
                 Ty::Protocol("PathLike".into(), vec![]),
                 Ty::map(Ty::Str, Ty::Str),
             ],
-            Ty::result(Ty::Child),
+            Ty::result(Ty::Struct("Child".to_string(), vec![])),
             1,
         ),
         (
@@ -705,8 +705,8 @@ fn procresult_chz_harvests_its_layout() {
     assert!(harvested.methods.is_empty());
     assert!(matches!(harvested.origin, StructOrigin::Builtin));
     // 7 public fns (`cmd`, `run`, `run_args`, `call`, `spawn_child`, the 2 W6-4 bytes twins) + the
-    // 4 `_` byte seams behind the wrappers = 11.
-    assert_eq!(sig.fns().count(), 11, "std/process.chz must harvest 11 fns");
+    // 3 `_` byte seams behind the wrappers = 10.
+    assert_eq!(sig.fns().count(), 10, "std/process.chz must harvest 10 fns");
     // Import-gating preserved: no bare-name leak.
     assert!(
         !c.struct_names.contains("ProcResult"),
@@ -1006,9 +1006,10 @@ fn math_io_os_rand_fs_runtime_tables_unchanged() {
     assert_eq!(crate::native::native_members("std.math").len(), 31);
     // std.io: 9 original + read_all + read_char (R2 grab-bag stdin twins) + 3 isatty TTY-detection
     // variants (gaps §6) + the 3 stream seams (`_read_stdin`, `_buffered_line`, `_index_byte`) = 17.
-    // The File openers are Chezzi code over the functions of std._fd (9 for files, 5 for UDP).
+    // The File openers are Chezzi code over the functions of std._fd (9 for files, 16 for
+    // sockets, 4 for a child process, `utf8_prefix`).
     assert_eq!(crate::native::native_members("std.io").len(), 18);
-    assert_eq!(crate::native::native_members("std._fd").len(), 14);
+    assert_eq!(crate::native::native_members("std._fd").len(), 30);
     // std.os: 4 original (args/env/getcwd/exit) + gaps §6's 8 system fns
     // (getpid/platform/hostname/home_dir/temp_dir/environ/setenv/chdir) + S3's 7
     // (cpu_count/which/getppid/unsetenv/uid/gid/username) = 19.
@@ -1029,19 +1030,19 @@ fn math_io_os_rand_fs_runtime_tables_unchanged() {
     assert_eq!(consts, vec!["E", "INF", "MAX_INT", "MIN_INT", "NAN", "PI"]);
 }
 
-/// Phase 4c-net — std.net is FILE-BACKED: its `Socket`/`Listener` native structs carry a harvested
-/// METHOD table (the new native-method-binding capability) and its `connect`/`listen` free fns come
-/// from `std/net.chz` (no Rust-side sig).
+/// The surface of `std/net.chz`: the types of its functions and of the public methods of its `Socket`
+/// and `Listener` structs. (A struct's method keeps its `self`, as the first param.)
 #[test]
-fn net_sig_from_file_not_native_module_sig() {
-    // The graph-built sig carries the free fns + both native types WITH their method tables.
+fn net_sig_is_that_of_the_std_file() {
     let sig = native_module_sig_via_graph("net");
+    let handle = |name: &str| Ty::Struct(name.to_string(), Vec::new());
+    let socket_ty = handle("Socket");
     let connect = sig.certain_fn("connect").expect("net.connect");
     assert_eq!(connect.params, vec![Ty::Str]);
-    assert_eq!(connect.ret, Ty::result(Ty::Socket));
+    assert_eq!(connect.ret, Ty::result(socket_ty.clone()));
     let listen = sig.certain_fn("listen").expect("net.listen");
     assert_eq!(listen.params, vec![Ty::Str, Ty::Bool]);
-    assert_eq!(listen.ret, Ty::result(Ty::Listener));
+    assert_eq!(listen.ret, Ty::result(handle("Listener")));
     assert_eq!(listen.min_params, 1);
     let resolve = sig.certain_fn("resolve").expect("net.resolve");
     assert_eq!(resolve.params, vec![Ty::Str]);
@@ -1063,29 +1064,30 @@ fn net_sig_from_file_not_native_module_sig() {
             "set_keepalive",
             "set_nodelay",
             "set_timeout",
+            "str",
             "write",
             "write_bytes",
         ]
     );
     // R1 — the binary twins: `read_bytes -> Result[bytes]`, `write_bytes(bytes) -> Result[int]`.
     let read_bytes = socket.methods.get("read_bytes").unwrap();
-    assert_eq!(read_bytes.params, vec![Ty::Int]);
+    assert_eq!(read_bytes.params[1..], [Ty::Int]);
     assert_eq!(read_bytes.ret, Ty::result(Ty::Bytes));
     let write_bytes = socket.methods.get("write_bytes").unwrap();
-    assert_eq!(write_bytes.params, vec![Ty::Bytes]);
+    assert_eq!(write_bytes.params[1..], [Ty::Bytes]);
     assert_eq!(write_bytes.ret, Ty::result(Ty::Int));
     // The limit is the socket's, not an argument; close is nil.
     let set_timeout = socket.methods.get("set_timeout").unwrap();
-    assert_eq!(set_timeout.params, vec![Ty::option(Ty::Int)]);
+    assert_eq!(set_timeout.params[1..], [Ty::option(Ty::Int)]);
     assert_eq!(set_timeout.ret, Ty::Nil);
     let read = socket.methods.get("read").unwrap();
-    assert_eq!(read.params, vec![Ty::Int]);
+    assert_eq!(read.params[1..], [Ty::Int]);
     assert_eq!(read.ret, Ty::result(Ty::Str));
     let write = socket.methods.get("write").unwrap();
-    assert_eq!(write.params, vec![Ty::Str]);
+    assert_eq!(write.params[1..], [Ty::Str]);
     assert_eq!(write.ret, Ty::result(Ty::Int));
     let close = socket.methods.get("close").unwrap();
-    assert_eq!(close.params, Vec::<Ty>::new());
+    assert_eq!(close.params[1..], [] as [Ty; 0]);
     assert_eq!(close.ret, Ty::Nil);
     let listener = sig
         .struct_defs
@@ -1093,13 +1095,13 @@ fn net_sig_from_file_not_native_module_sig() {
         .expect("net.Listener struct_def");
     let mut lmeths: Vec<&str> = listener.methods.keys().map(String::as_str).collect();
     lmeths.sort();
-    assert_eq!(lmeths, ["accept", "addr", "close", "local_addr"]);
+    assert_eq!(lmeths, ["accept", "addr", "close", "local_addr", "str"]);
     let accept = listener.methods.get("accept").unwrap();
-    assert_eq!(accept.params, vec![Ty::option(Ty::Int)]);
-    assert_eq!(accept.ret, Ty::result(Ty::Socket));
-    assert_eq!(accept.min_params, 0);
+    assert_eq!(accept.params[1..], [Ty::option(Ty::Int)]);
+    assert_eq!(accept.ret, Ty::result(socket_ty));
+    assert_eq!(accept.min_params, 1);
     let addr = listener.methods.get("addr").unwrap();
-    assert_eq!(addr.params, Vec::<Ty>::new());
+    assert_eq!(addr.params[1..], [] as [Ty; 0]);
     assert_eq!(addr.ret, Ty::result(Ty::Str));
 }
 
@@ -1470,26 +1472,21 @@ fn concurrency_harvested_method_sigs_shape() {
 /// `Ty::Unknown` receiver param.
 #[test]
 fn native_method_harvest_strips_self() {
-    // net.Listener.accept(self, timeout_ms: int? = None) — self stripped ⇒ params == [int?].
-    let net = native_module_sig_via_graph("net");
-    let read = net
-        .struct_defs
-        .get("Listener")
-        .expect("Listener")
-        .methods
-        .get("accept")
-        .expect("Listener.accept");
-    assert_eq!(
-        read.params,
-        vec![Ty::option(Ty::Int)],
-        "self must be stripped"
+    // H.poll(self, timeout_ms: int = 0) — self stripped ⇒ params == [int].
+    let ast = parse_native_src(
+        "native struct H {\n    native fn poll(self, timeout_ms: int = 0) -> int!\n}\n",
     );
+    let mut c = Checker::new();
+    let mut sig = ModuleSig::default();
+    c.harvest_native_module(&ast, &mut sig);
+    let poll = &sig.struct_defs["H"].methods["poll"];
+    assert_eq!(poll.params, vec![Ty::Int], "self must be stripped");
     assert_eq!(
-        read.min_params, 0,
+        poll.min_params, 0,
         "optional-tail count unaffected by strip"
     );
     assert!(
-        !read.params.contains(&Ty::Unknown),
+        !poll.params.contains(&Ty::Unknown),
         "stripped self must not surface as a Ty::Unknown receiver"
     );
     // concurrency.Shared.get(self) -> T — self stripped ⇒ zero params, ret is the box's Ty::Param.
@@ -1755,7 +1752,7 @@ fn uuid_fn_sigs_exact() {
 fn signal_fn_sigs_exact() {
     let names = || Ty::list(Ty::Str);
     let expected: Vec<(&str, Vec<Ty>, Ty)> = vec![
-        ("open", vec![names()], Ty::result(Ty::Socket)),
+        ("open", vec![names()], Ty::result(Ty::Fd)),
         ("ignore", vec![names()], Ty::result(Ty::Nil)),
         ("reset", vec![names()], Ty::Nil),
         ("send", vec![Ty::Int, Ty::Str], Ty::result(Ty::Nil)),
@@ -2052,7 +2049,6 @@ fn builtin_iterable_rows() -> Vec<IterRow> {
             | RecvKind::Shared
             | RecvKind::RwShared
             | RecvKind::Atomic
-            | RecvKind::Socket
             | RecvKind::Handle => panic!("an Iterable row names {kind:?}: give it a grid row"),
         };
         rows.push(r);

@@ -193,7 +193,7 @@ impl Checker {
 
     /// TICKET-281 — the one answer to "what does `name` in module `mid` name as a type", read by
     /// `resolve_type_at`, `resolve_qualified_ro` and `resolve_ctype_d`. A RESERVED native type
-    /// (`Shared`, `Socket`, ...) has a harvested METHOD-table entry but is not nominal: `Builtin`.
+    /// (`Shared`, `Fd`, ...) has a harvested METHOD-table entry but is not nominal: `Builtin`.
     pub(super) fn qualified_arm(&self, mid: &ModuleId, name: &str) -> QualifiedArm {
         if self.is_placeholder(name) {
             self.record_module_types(mid, false);
@@ -457,10 +457,7 @@ impl Checker {
                             | BuiltinType::Bytes
                             | BuiltinType::ByteArray
                             | BuiltinType::Range
-                            | BuiltinType::Socket
-                            | BuiltinType::Listener
                             | BuiltinType::Fd
-                            | BuiltinType::Child
                             | BuiltinType::Ptr
                             | BuiltinType::OwnedStr
                             | BuiltinType::AtomicInt
@@ -620,7 +617,7 @@ impl Checker {
                     QualifiedArm::Builtin(builtin) => {
                         let builtin = builtin.as_str();
                         // A module-owned builtin type reached by qualified path (`concurrency.Shared[int]`,
-                        // `net.Socket`, `ffi.int32`, `ffi.ptr`): the same type the bare name bound by an
+                        // `ffi.int32`, `ffi.ptr`): the same type the bare name bound by an
                         // import denotes.
                         if let Some(ty) = self.qualified_builtin_ty(builtin, &resolved) {
                             let expected =

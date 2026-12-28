@@ -7,7 +7,7 @@ use super::*;
 use crate::base::builtin_method::RwSharedPrim;
 
 /// Result of resolving a bodied/native method on one of the reserved native handles
-/// (`Shared`/`RwShared`/`Atomic`/`Socket`/`Listener`/`Fd`). The shared
+/// (`Shared`/`RwShared`/`Atomic`/`Fd`). The shared
 /// `resolve_native_handle_method` helper folds the byte-identical lookup + hover + generic branch;
 /// each arm keeps ITS residual (numeric gate, submit capture-floor, `read` R-recovery) inline.
 pub(super) enum NativeHandleMethod {
@@ -632,7 +632,7 @@ impl Checker {
                 self.infer_method_call(obj, name, name_span, args, targs, span, expected)
             }
             Some(_) => {
-                // A type-only native name (Socket/Listener/FFI width/ptr) — no from-nothing ctor.
+                // A type-only native name (FFI width/ptr) — no from-nothing ctor.
                 // Gated on the module's own `builtins` so this fires ONLY for genuine native types; a
                 // (non-builtin) user `sig.types` name — e.g. an exported type alias used as a bogus
                 // `mod.Alias(x)` ctor — falls through to `infer_method_call` (its original error),
@@ -649,7 +649,7 @@ impl Checker {
                     self.error(
                         span,
                         format!(
-                            "'{mname}.{name}' has no constructor — it is a type-only native type (a value is obtained from the module's functions, e.g. net.connect/net.listen for a Socket)"
+                            "'{mname}.{name}' has no constructor — it is a type-only native type (a value is obtained from the module's functions, e.g. ffi.alloc for a ptr)"
                         ),
                     );
                     return Ty::Unknown;
@@ -1058,10 +1058,7 @@ impl Checker {
             | other @ Ty::Atomic(_)
             | other @ Ty::AtomicInt
             | other @ Ty::RwShared(_)
-            | other @ Ty::Socket
-            | other @ Ty::Listener
             | other @ Ty::Fd
-            | other @ Ty::Child
             | other @ Ty::Ptr
             | other @ Ty::Width(_)
             | other @ Ty::Protocol(..)
@@ -1287,10 +1284,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)
@@ -1472,10 +1466,7 @@ impl Checker {
             | Ty::Atomic(_)
             | Ty::AtomicInt
             | Ty::RwShared(_)
-            | Ty::Socket
-            | Ty::Listener
             | Ty::Fd
-            | Ty::Child
             | Ty::Ptr
             | Ty::Width(_)
             | Ty::Protocol(..)

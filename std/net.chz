@@ -18,96 +18,212 @@
 # socket path for Unix). `listen` takes `reuseaddr` because `SO_REUSEADDR` must be set before
 # binding. `UdpSocket` transfers one datagram per call: `send_to` sends bytes and `recv_from`
 # returns `(data, peer)`, truncated to the requested size.
+#
+# Any number of tasks may wait on one socket, for reads and for writes. One task at a time should write
+# to it, because the parts of two writes at once may mix, and one task at a time should read text from
+# it. `close` from another task ends a wait with an error.
+#
+# `connect` and `listen` try each address of a name. `connect` gives the first error when all fail.
 
 # Implementation notes (internal):
 #
-# `Socket` and `Listener` are native handles: the bodyless `native` decls below are their signatures,
-# and the engine runs the calls (`src/vm/socket.rs`), which park the task on the netpoller. `UdpSocket` is a plain
-# struct over an `Fd` of `std._fd`; `docs/design/runtime-interface.md` says which part of std is native.
+# Every type here is a plain struct over an `Fd` of `std._fd`, whose calls park the task until the fd
+# is ready; `docs/design/runtime-interface.md` says which part of std is native.
 #
-# The socket seam is **`str`-only** (B1/R1): `read` returns `str!`, so it DECODES. It never
-# lossily decodes: a chunk that ends mid-codepoint retains its ≤3-byte tail on the socket and prepends
-# it to the next read (so `read(n)` may return up to `n + 3` bytes, and a byte-at-a-time read of valid
-# text reassembles exactly); genuinely-invalid bytes — i.e. a BINARY payload — return
-# `!"invalid utf-8 on the socket: …"`, and an incomplete codepoint left when the peer closes returns
-# `!"invalid utf-8 at eof: …"`. An invalid-utf-8 an error is NON-DESTRUCTIVE and STICKY: the valid text
-# before the bad byte is delivered first, the undecodable bytes stay carried, and every later read re-errs
-# the same way — so a caller cannot silently shred the stream; it must `close()`. A read blocks until it
-# has a whole character (Go `ReadRune` / Python text-mode); the limit bounds the whole call, and a
-# poll-once read that took a partial codepoint says `!"incomplete utf-8: …"`, not
-# `!"timeout"` (= nothing arrived). `read(0)` is a no-op `?""` (it never touches the socket and
-# keeps any carried tail) but still errs on a CLOSED socket.
+# A text `read` never decodes lossily. It keeps the bytes of a cut character in `_carry` for the next
+# read, so it may return up to `n + 3` bytes, and it waits until it has a whole character (Go
+# `ReadRune`, Python's text mode). Bytes that are not UTF-8 stay there too: every later `read` gives
+# the same error, and `read_bytes` hands them out.
 #
-# BINARY sockets: `read_bytes(n) -> bytes!` / `write_bytes(b) -> int!` (R1). They never
-# decode, so any payload survives byte-exactly. `read_bytes(n)` returns AT MOST `n` bytes (the natural
-# byte contract — unlike `read(n)`, whose `n` bounds only the NEW fd bytes and which may return up to
-# `n + 3`), `?b""` at EOF, and it DRAINS any carried tail FIRST — including the undecodable bytes a
-# str `read`'s sticky `!"invalid utf-8 …"` refused to deliver. So a caller that hits that an error can
-# switch to `read_bytes` and recover the exact bytes instead of having to `close()`. `write_bytes`
-# takes a `bytes`; convert a `bytearray` buffer with `bytes.from_iter(ba)`.
-#
-# `set_timeout(ms: int?)` is Python's `settimeout`, Rust's `set_read_timeout`: a call reads the limit
-# once, when it starts, so a change does not touch a call that already waits.
-#
-# P2 (net breadth) — a `Socket` may be a TCP stream or a Unix-domain stream; the fd is an fd, so
-# `read`/`write`/`close` are the same. `local_addr`/`peer_addr` hand back the raw address as
-# `path.Path` (`host:port` for TCP, the socket path for Unix). The socket OPTIONS apply to the live
-# fd (`!e` after `close`); `reuseaddr` is the one option that must be set BEFORE `bind`, hence the
-# `listen` parameter.
+# The limit is Python's `settimeout`, Rust's `set_read_timeout`: a call reads it once, when it starts,
+# and it covers the whole call.
 
+import Stringable from std.string
+import Atomic from std.concurrency
 import std._fd
 import Fd from std._fd
 import std.cmp
 import std.io
 import std.path
+import std.time
 
 # A TCP or Unix-domain stream socket.
-native struct Socket(Eq, Stringable, io.Reader, io.Writer) {
-    # up to `n` bytes decoded as UTF-8 (`!e` on binary data, EOF, or a timeout)
-    native fn read(self, n: int) -> str!
+struct Socket(Stringable, io.Reader, io.Writer) {
+    _fd: Fd
+    # what a text read took and could not give out: a cut character, or bytes that are not UTF-8
+    _carry: Atomic[bytes] = Atomic(b"")
+    # the `wait_ms` of `std._fd`
+    _limit: int = -1
+
+    # up to `n` bytes decoded as UTF-8 (`!e` on binary data, EOF inside a character, or a timeout)
+    fn read(self, n: int) -> str! {
+        if not _fd.is_open(self._fd) { return !"read on a closed socket" }
+        if n <= 0 { return ?"" }
+        limit := self._limit
+        start := time.monotonic()
+        wait_ms := limit
+        taken := false
+        while true {
+            kept := self._carry.load()
+            if kept.len() > 0 {
+                whole, cut := _fd.utf8_prefix(kept)
+                if whole > 0 {
+                    text := kept[..whole].decode()?
+                    if not self._carry.cas(kept, kept[whole..]) { continue }
+                    return ?text
+                }
+                if not cut { return !_INVALID }
+            }
+            match _fd.recv(self._fd, n, wait_ms) {
+                ?data {
+                    owed := self._carry.load().len()
+                    if owed == 0 {
+                        match data.decode() {
+                            ?text { return ?text }
+                            !_ {}
+                        }
+                    } elif data.len() == 0 {
+                        self._carry.store(b"")
+                        return !"invalid utf-8 at eof: the peer closed mid-codepoint ({owed} trailing byte(s))"
+                    }
+                    self._keep(data)
+                }
+                !e {
+                    if taken and e.error() == "timeout" {
+                        return !"incomplete utf-8: the read landed mid-codepoint ({self._carry.load().len()} byte(s) carried and retained) — read this socket again to finish it"
+                    }
+                    return !_why(self._fd, "read on a closed socket", e)
+                }
+            }
+            taken = true
+            wait_ms = _fd.left(limit, start)
+        }
+    }
+
     # write `data` as UTF-8, returning the byte count (`!e` on a socket error or timeout)
-    native fn write(self, data: str) -> int!
+    fn write(self, data: str) -> int! {
+        return self.write_bytes(data.encode())
+    }
+
     # up to `n` bytes, undecoded, draining any carried tail first (`!e` on a socket error or timeout)
-    native fn read_bytes(self, n: int) -> bytes!
+    fn read_bytes(self, n: int) -> bytes! {
+        while n > 0 and _fd.is_open(self._fd) {
+            kept := self._carry.load()
+            if kept.len() == 0 { break }
+            if self._carry.cas(kept, kept[n..]) { return ?kept[..n] }
+        }
+        match _fd.recv(self._fd, n, self._limit) {
+            ?data { return ?data }
+            !e { return !_why(self._fd, "read_bytes on a closed socket", e) }
+        }
+    }
+
+    # Put `data` at the end of the carry, which another task may take from at the same time.
+    fn _keep(self, data: bytes) {
+        while true {
+            kept := self._carry.load()
+            if self._carry.cas(kept, kept + data) { return }
+        }
+    }
+
     # write `data` byte-for-byte, returning the count (`!e` on a socket error or timeout)
-    native fn write_bytes(self, data: bytes) -> int!
+    fn write_bytes(self, data: bytes) -> int! {
+        match _fd.send_all(self._fd, data, self._limit) {
+            ?n { return ?n }
+            !e { return !_why(self._fd, "write on a closed socket", e) }
+        }
+    }
+
     # Limit each later read and write: `None` waits (the start value), `?0` polls once, `?n` waits at
     # most n ms. A call that already waits keeps its own limit. A negative value polls once.
-    native fn set_timeout(self, ms: int?)
+    fn set_timeout(self, ms: int?) {
+        self._limit = _wait_ms(ms)
+    }
+
     # `()`, never `T!E` — a flush error on close is swallowed (matches CPython's `socket.close()`;
     # Go's `Close() error` reports it, a divergence).
-    native fn close(self)
+    fn close(self) {
+        _fd.close(self._fd)
+    }
+
     # TCP_NODELAY on the live fd (`!e` after `close`, or on a socket that cannot set it)
-    native fn set_nodelay(self, on: bool) -> !
+    fn set_nodelay(self, on: bool) -> ! {
+        return _fd.set_nodelay(self._fd, on)
+    }
+
     # SO_KEEPALIVE on the live fd (`!e` after `close`, or on a socket that cannot set it)
-    native fn set_keepalive(self, on: bool) -> !
-    # the raw local address bytes (`host:port` for TCP, the path for Unix)
-    native fn _local_addr_bytes(self) -> bytes!
-    # the raw peer address bytes (`host:port` for TCP, the path for Unix)
-    native fn _peer_addr_bytes(self) -> bytes!
+    fn set_keepalive(self, on: bool) -> ! {
+        return _fd.set_keepalive(self._fd, on)
+    }
+
     # the local address as a `path.Path` (raw bytes: non-UTF-8 safe)
     fn local_addr(self) -> path.Path! {
-        return ?path.Path(self._local_addr_bytes()?)
+        return ?path.Path(_fd.local_addr(self._fd)?)
     }
+
     # the peer address as a `path.Path` (raw bytes: non-UTF-8 safe)
     fn peer_addr(self) -> path.Path! {
-        return ?path.Path(self._peer_addr_bytes()?)
+        return ?path.Path(_fd.peer_addr(self._fd)?)
+    }
+
+    # `Socket(open)` or `Socket(closed)`
+    fn str(self) -> str {
+        return if _fd.is_open(self._fd): "Socket(open)" else: "Socket(closed)"
+    }
+}
+
+_INVALID: const str = "invalid utf-8 on the socket: std.net read is str-only — read binary payloads with Socket.read_bytes. The bytes stay carried (read_bytes hands them back byte-exactly), so every str read on this socket now returns this error"
+
+# The text of `e`, or `closed` when a close of the fd is what ended the call.
+fn _why(fd: Fd, closed: str, e: Error) -> str {
+    return if _fd.is_open(fd): e.error() else: closed
+}
+
+# The `wait_ms` of `std._fd` for an optional timeout.
+fn _wait_ms(ms: int?) -> int {
+    match ms {
+        ?n { return cmp.max(n, 0) }
+        None { return -1 }
     }
 }
 
 # A bound listening socket.
-native struct Listener(Eq, Stringable) {
+struct Listener(Stringable) {
+    _fd: Fd
+
     # the next connection (`!e` on a socket error or timeout)
-    native fn accept(self, timeout_ms: int? = None) -> Socket!
+    fn accept(self, timeout_ms: int? = None) -> Socket! {
+        match _fd.accept(self._fd, _wait_ms(timeout_ms)) {
+            ?fd { return ?Socket(fd) }
+            !e { return !_why(self._fd, "accept on a closed listener", e) }
+        }
+    }
+
     # the local address as `host:port` (the TCP-friendly form; returns `str!`)
-    native fn addr(self) -> str!
+    fn addr(self) -> str! {
+        return ?self._addr("addr")?.decode_lossy()
+    }
+
     # close the listener, swallowing any flush error (like `Socket.close`)
-    native fn close(self)
-    # the raw local address bytes (`host:port` for TCP, the path for Unix)
-    native fn _local_addr_bytes(self) -> bytes!
+    fn close(self) {
+        _fd.close(self._fd)
+    }
+
     # the local address as a `path.Path`
     fn local_addr(self) -> path.Path! {
-        return ?path.Path(self._local_addr_bytes()?)
+        return ?path.Path(self._addr("local_addr")?)
+    }
+
+    fn _addr(self, op: str) -> bytes! {
+        match _fd.local_addr(self._fd) {
+            ?raw { return ?raw }
+            !e { return !_why(self._fd, "{op} on a closed listener", e) }
+        }
+    }
+
+    # `Listener(open)` or `Listener(closed)`
+    fn str(self) -> str {
+        return if _fd.is_open(self._fd): "Listener(open)" else: "Listener(closed)"
     }
 }
 
@@ -124,7 +240,7 @@ struct UdpSocket(Stringable) {
         sent := _fd.send_to(self._fd, data, addr)?
         if sent >= 0 { return ?sent }
         # "localhost" lists `::1` before `127.0.0.1`, and an IPv4 socket cannot send to `::1`.
-        v6 := _fd.local_addr(self._fd)?.starts_with("[")
+        v6 := _fd.local_addr(self._fd)?[..1] == b"["
         for to in _fd.resolve(addr)? {
             if to.starts_with("[") == v6 { return _fd.send_to(self._fd, data, to) }
         }
@@ -133,17 +249,12 @@ struct UdpSocket(Stringable) {
 
     # receive one datagram (up to `n` bytes) as `(data, peer)` (`!e` on a socket error or timeout)
     fn recv_from(self, n: int, timeout_ms: int? = None) -> (bytes, str)! {
-        wait_ms := -1
-        match timeout_ms {
-            ?ms { wait_ms = cmp.max(ms, 0) }
-            None {}
-        }
-        return _fd.recv_from(self._fd, n, wait_ms)
+        return _fd.recv_from(self._fd, n, _wait_ms(timeout_ms))
     }
 
     # the local address as a `path.Path`
     fn local_addr(self) -> path.Path! {
-        return ?path.Path(_fd.local_addr(self._fd)?.encode())
+        return ?path.Path(_fd.local_addr(self._fd)?)
     }
 
     # close the socket, swallowing any flush error (like `Socket.close`)
@@ -157,27 +268,50 @@ struct UdpSocket(Stringable) {
     }
 }
 
-# open a TCP connection to `addr` (`!e` when the dial fails)
-native fn connect(addr: str) -> Socket!
+# Open a TCP connection to `addr`. Every resolved address is tried in order; when all fail, the first
+# error is given.
+fn connect(addr: str) -> Socket! {
+    errors: List[str] = []
+    for to in _fd.resolve(addr)? {
+        match _fd.connect(to) {
+            ?fd {
+                match _finish(fd) {
+                    ?_ { return ?Socket(fd) }
+                    !e { errors.push("connect failed: {e.error()}") }
+                }
+            }
+            !e { errors.push("{addr}: {e.error()}") }
+        }
+    }
+    return !errors[0]
+}
+
+# Wait until the connection of `fd` is up. An error closes it, and a cancel does too.
+fn _finish(fd: Fd) -> ! {
+    up := false
+    defer { if not up { _fd.close(fd) } }
+    _fd.connect_done(fd)?
+    up = true
+    return ?()
+}
+
 # bind and listen on `addr`, e.g. `"127.0.0.1:8080"` (`!e` when the bind fails). `reuseaddr` sets
 # SO_REUSEADDR BEFORE bind, so a rebind over a TIME_WAIT port succeeds. Every resolved address is
 # tried until one binds, as `TcpListener::bind` does.
-native fn listen(addr: str, reuseaddr: bool = false) -> Listener!
+fn listen(addr: str, reuseaddr: bool = false) -> Listener! {
+    return ?Listener(_fd.listen(addr, reuseaddr)?)
+}
 # bind a UDP socket on `addr`, e.g. `"127.0.0.1:0"` (`!e` when the bind fails)
 fn udp_bind(addr: str) -> UdpSocket! {
     return ?UdpSocket(_fd.udp_bind(addr)?)
 }
 # connect a Unix-domain stream socket to `path` (the caller owns the path; close removes nothing)
 fn connect_unix(path: PathLike) -> Socket! {
-    return _connect_unix(path.as_path())
+    return ?Socket(_fd.connect_unix(path.as_path())?)
 }
 # bind + listen on a Unix-domain `path` (the caller owns the path; close removes nothing)
 fn listen_unix(path: PathLike) -> Listener! {
-    return _listen_unix(path.as_path())
+    return ?Listener(_fd.listen_unix(path.as_path())?)
 }
 # resolve `host` to its numeric addresses (getaddrinfo, deduped; `!e` when nothing resolves)
 native fn resolve(host: str) -> List[str]!
-# the byte-level Unix-connect seam (`connect_unix` wraps it with `PathLike`)
-native fn _connect_unix(path: bytes) -> Socket!
-# the byte-level Unix-listen seam (`listen_unix` wraps it with `PathLike`)
-native fn _listen_unix(path: bytes) -> Listener!

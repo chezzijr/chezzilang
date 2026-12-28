@@ -1161,7 +1161,7 @@ fn buffered_stdout_write_bytes_is_byte_exact_mn() {
 // ===== W6-9r item 4 — `chezzi test --show-output` must be byte-exact too =====
 //
 // `chezzi run` is byte-exact since W6-9; `chezzi test --show-output` still decoded a test's captured
-// stdout through `Vm::take_out` (`String::from_utf8_lossy`), so `\xff\xfe` rendered as two U+FFFD.
+// stdout with `String::from_utf8_lossy`, so `\xff\xfe` rendered as two U+FFFD.
 // Only a real child process (this file's rationale, above) can witness the bytes on fd 1, and this
 // is the ONLY test that covers the CLI write site (`src/main.rs`) — the in-process `test_runner`
 // tests can pass even if that site still does `print!("{}", report.text)`.
