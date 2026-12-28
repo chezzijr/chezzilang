@@ -2,7 +2,7 @@
 # two `from std.meta` statements.
 
 import Expr from std.meta
-import Span, ExprKind from std.meta
+import Span as Span, ExprKind as ExprKind from std.meta
 
 fn quoted() -> Expr {
     return @quote: 1 + 2

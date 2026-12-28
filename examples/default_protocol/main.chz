@@ -10,7 +10,6 @@
 # Before this was fixed, the default expression was COPIED into the caller and resolved there. The
 # equivalent CPython program prints what this one prints.
 
-import shapes
 import boxes
 
 # boxes: units.factor() * unit() == 5 * 2 == 10; 3 * 4 * 10

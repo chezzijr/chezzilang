@@ -13,7 +13,6 @@
 # (`chezzi test` on the release binary, the ticket's declared command, var unset) asserts.
 # The fan-out also needs two workers: at `CHEZZI_THREADS=1` the 8 children run one after another
 # (~1.7 s on release), so `can_fan_out()` returns early there too.
-import std.concurrency
 import std.os
 import std.time
 

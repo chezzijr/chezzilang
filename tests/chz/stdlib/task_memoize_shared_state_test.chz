@@ -9,7 +9,6 @@
 # `done()` runs from a spawned task and an Executor job in every state.
 # The `memoize` half (A3) moved to TICKET-192, which owns an O(1) shared cache.
 
-import std.concurrency
 import Task from std.concurrency.executor
 import Executor from std.concurrency.executor
 

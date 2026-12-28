@@ -5,7 +5,6 @@
 import Reader from std.io
 import std.fs
 import std.io
-import std.path
 
 # Gives `data` in chunks of 8192 bytes. The first read at offset `boom` faults.
 struct Faulty(Reader) {

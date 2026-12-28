@@ -57,6 +57,8 @@ use std::time::Duration;
 
 #[path = "support/child_end.rs"]
 mod child_end;
+#[path = "support/needed_imports.rs"]
+mod needed_imports;
 #[path = "support/spread.rs"]
 mod spread;
 
@@ -192,6 +194,12 @@ fn indent(text: &str, by: usize) -> String {
 
 /// The program of one cell, and its file name (`timeout` runs a test file).
 fn program(k: &Kind, source: &str) -> (String, &'static str) {
+    let (src, file) = full_program(k, source);
+    (needed_imports::needed_imports(&src), file)
+}
+
+/// [`program`] with every import of [`HEAD`].
+fn full_program(k: &Kind, source: &str) -> (String, &'static str) {
     let mut s = String::from(HEAD);
     if k.holder {
         s.push_str(HOLDER);

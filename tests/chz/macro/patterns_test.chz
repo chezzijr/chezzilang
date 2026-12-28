@@ -2,7 +2,6 @@
 # Zig/Nim-style compile-time evaluation. All of it is the supported expression-macro subset.
 
 import std.meta
-import Item from std.meta
 import Eq from std.cmp
 
 # ----- helpers the macros call ---------------------------------------------------------------

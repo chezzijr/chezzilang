@@ -53,8 +53,8 @@ const LIB: &[(&str, &str)] = &[
     ("lib/he.chz", "enum abs {\n    Z\n}\n"),
     ("lib/ha.chz", "type abs = int\n"),
     ("lib/hp.chz", "protocol abs {\n    fn z(self) -> int\n}\n"),
-    ("lib/hrs.chz", "import abs from lib.t\n"),
-    ("lib/hrf.chz", "import abs from lib.f\n"),
+    ("lib/hrs.chz", "import abs as abs from lib.t\n"),
+    ("lib/hrf.chz", "import abs as abs from lib.f\n"),
 ];
 
 const PRIORS: &[Prior] = &[

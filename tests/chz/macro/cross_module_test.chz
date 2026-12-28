@@ -5,8 +5,6 @@
 # library. A marking may also live in the library itself — see `xmod_codec_test.chz` (imported
 # marking) and `std_codec_test.chz` (the std-owned one).
 
-import std.meta
-import Item from std.meta
 import Eq from std.cmp
 import double, check, repeat, describe from xmod_lib
 
