@@ -184,7 +184,8 @@ n    := fetch()?.len()                  # T!E: propagate the error (`?`), then `
   and names no receiver.
 
 **Null-coalescing `??` takes a `T?` or a `T!E`.** `a ?? b` yields `a`'s inner value if present, else
-`b`. It is right-associative (`a ?? b ?? c` = `a ?? (b ?? c)`). On a `T!E` the error is discarded
+`b`. `b` is read at the type of that inner value, as the argument of Rust's `unwrap_or` is: with
+`x: Pair[Error, int]?`, `x ?? Pair(E1("b"), 3)` is a `Pair[Error, int]`. It is right-associative (`a ?? b ?? c` = `a ?? (b ?? c)`). On a `T!E` the error is discarded
 (Rust's `unwrap_or`), without a warning. On a non-carrier operand:
 
 ```

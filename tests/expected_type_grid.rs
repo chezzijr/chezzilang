@@ -22,6 +22,8 @@
 //!    that reads it.
 //! 9. `literal_at_protocol_grid` — a list, map or set literal at a protocol its type lists, and the
 //!    values that keep their own type there.
+//! 10. `coalesce_right_grid` — the right side of `??` takes the type of the left side's payload, for
+//!     a `T?` and a `T!E` left side.
 
 #[path = "support/grid_cell.rs"]
 mod grid_cell;
@@ -1984,4 +1986,217 @@ fn literal_at_protocol_grid() {
     ));
     assert_eq!(cells.len(), 56);
     run_grid("literal-at-protocol", &cells, &[]);
+}
+
+// ===== grid X: the right side of `??` =====
+
+const COALESCE_PRE: &str = r#"import Iterable from std.iter
+struct E1(Error) {
+    m: str
+    fn error(self) -> str {
+        return self.m
+    }
+}
+struct E2(Error) {
+    n: int
+    fn error(self) -> str {
+        return "two"
+    }
+}
+struct Pair[A, B] {
+    a: A
+    b: B
+}
+enum Ei[A, B] {
+    L(A)
+    R(B)
+}
+fn mkp[A, B](a: A, b: B) -> Pair[A, B] {
+    return Pair(a, b)
+}
+"#;
+
+/// (row, the left side's `T`, the statements over `o`, a `T?` or a `T!str` with no value, verdict).
+const COALESCE_ROWS: &[(&str, &str, &str, Out)] = &[
+    (
+        "ctor",
+        "Pair[Error, int]",
+        r#"print((o ?? Pair(E1("b"), 3)).a.error())"#,
+        Out::Prints("b"),
+    ),
+    (
+        "call",
+        "Pair[Error, int]",
+        r#"print((o ?? mkp(E1("b"), 3)).a.error())"#,
+        Out::Prints("b"),
+    ),
+    (
+        "variant",
+        "Ei[Error, int]",
+        "s := match o ?? Ei.L(E1(\"b\")) {\n    Ei.L(e): e.error()\n    Ei.R(_): \"r\"\n}\nprint(s)",
+        Out::Prints("b"),
+    ),
+    (
+        "list",
+        "List[Error]",
+        r#"print([e.error() for e in o ?? [E1("b"), E2(1)]])"#,
+        Out::Prints("['b', 'two']"),
+    ),
+    (
+        "map",
+        "Map[str, Error]",
+        r#"print((o ?? {"k": E1("b")})["k"].error())"#,
+        Out::Prints("b"),
+    ),
+    (
+        "tuple",
+        "(Error, int)",
+        r#"print((o ?? (E1("b"), 3)).0.error())"#,
+        Out::Prints("b"),
+    ),
+    (
+        "closure",
+        "fn(int) -> int",
+        "print((o ?? fn(a): a + 1)(1))",
+        Out::Prints("2"),
+    ),
+    (
+        "literal_at_protocol",
+        "Iterable[Error]",
+        r#"print([e.error() for e in o ?? [E1("b")]])"#,
+        Out::Prints("['b']"),
+    ),
+    (
+        "value",
+        "Error",
+        "e := E1(\"b\")\nprint((o ?? e).error())",
+        Out::Prints("b"),
+    ),
+    (
+        "chain",
+        "Pair[Error, int]",
+        r#"print((o ?? o ?? Pair(E1("b"), 3)).a.error())"#,
+        Out::Prints("b"),
+    ),
+    (
+        "if_value",
+        "Pair[Error, int]",
+        r#"print((o ?? (if true: Pair(E1("b"), 3) else: Pair(E1("c"), 3))).a.error())"#,
+        Out::Prints("b"),
+    ),
+    (
+        "annotated",
+        "Pair[Error, int]",
+        "r: Pair[Error, int] = o ?? Pair(E1(\"b\"), 3)\nprint(r.a.error())",
+        Out::Prints("b"),
+    ),
+    (
+        "if_under_wider_annotation",
+        "List[Error]",
+        "r: Any = o ?? (if true: [E1(\"b\"), E2(1)] else: [])\nprint(r)",
+        Out::Prints("[E1(m='b'), E2(n=1)]"),
+    ),
+    (
+        "if_values_differ_under_wider_annotation",
+        "List[Error]",
+        "r: Any = o ?? (if false: [E1(\"b\")] else: 7)\nprint(r)",
+        Out::Prints("7"),
+    ),
+    (
+        "wider_annotation",
+        "E1",
+        "r: Error = o ?? E2(1)\nprint(r.error())",
+        Out::Prints("two"),
+    ),
+    (
+        "wider_annotation_chain",
+        "E1",
+        "r: Error = o ?? o ?? E2(1)\nprint(r.error())",
+        Out::Prints("two"),
+    ),
+    (
+        "wider_annotation_list",
+        "List[int]",
+        "r: Any = o ?? [\"a\"]\nprint(r)",
+        Out::Prints("['a']"),
+    ),
+    (
+        "variable_is_no_retype",
+        "List[Error]",
+        "ys := [E1(\"b\")]\nx := o ?? ys\nprint(x)",
+        Out::Rejects("'??' sides have incompatible types: List[Error] and List[E1]"),
+    ),
+    (
+        "left_is_narrower",
+        "E1",
+        "e: Error = E2(1)\nx := o ?? e\nprint(x)",
+        Out::Rejects("'??' sides have incompatible types: E1 and Error"),
+    ),
+    (
+        "int_into_float",
+        "float",
+        "x := o ?? 1\nprint(x)",
+        Out::Rejects("'??' sides have incompatible types: float and int"),
+    ),
+    (
+        "plain_into_optional",
+        "int?",
+        "x := o ?? 5\nprint(x)",
+        Out::Rejects("'??' sides have incompatible types: int? and int"),
+    ),
+    (
+        "wrong_element",
+        "List[int]",
+        "x := o ?? [\"a\"]\nprint(x)",
+        Out::Rejects("list element: expected int, found str"),
+    ),
+];
+
+/// Rust's `x.unwrap_or(v)` reads `v` at the option's `T`: `Pair { a: Box::new(E1), .. }` and a
+/// `Box<E1>` fit a `Box<dyn Error>`, a `Vec<Box<E1>>` does not fit a `Vec<Box<dyn Error>>`. Red before
+/// the right side had that slot: the rows from `ctor` to `annotated`, and the chain with a wider
+/// annotation.
+#[test]
+fn coalesce_right_grid() {
+    let mut cells = Vec::new();
+    for (carrier, none) in [("?", "None"), ("!str", "!\"no\"")] {
+        for (name, ty, body, out) in COALESCE_ROWS {
+            let expect = match out {
+                Out::Prints(p) => Expect::Prints(p.to_string()),
+                Out::Rejects(f) => Expect::Rejects(f),
+            };
+            let src = format!("{COALESCE_PRE}o: ({ty}){carrier} = {none}\n{body}\n");
+            cells.push(main_only(format!("{carrier}/{name}"), src, expect));
+        }
+    }
+    // One failed read per right side: one per read of the `??` around it would make 2^40 of them, and
+    // the cell would not end.
+    let chain = "i ?? s ?? ".repeat(20);
+    let nest = |open: &str, close: &str| {
+        let (open, close) = (open.repeat(40), close.repeat(40));
+        format!(
+            "fn h(a: Any) -> str {{\n    return \"s\"\n}}\nx: List[int]? = None\nprint({open}\"z\"{close})\n"
+        )
+    };
+    for (name, src, out) in [
+        (
+            "long_chain_of_two_types",
+            format!("i: int? = None\ns: str? = None\nprint({chain}\"end\")\n"),
+            "end",
+        ),
+        ("deep_calls", nest("h(x ?? [", "])"), "s"),
+        (
+            "deep_calls_in_if",
+            nest("h(x ?? (if true: [", "] else: []))"),
+            "s",
+        ),
+    ] {
+        cells.push(main_only(
+            name.to_string(),
+            src,
+            Expect::Prints(out.to_string()),
+        ));
+    }
+    assert_eq!(cells.len(), 2 * 22 + 3);
+    run_grid("coalesce-right", &cells, &[]);
 }

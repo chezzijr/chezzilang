@@ -477,7 +477,8 @@ carrier beside a plain `T` is an error that names the fix:
   `[None, ?7]` is `List[int?]`.
 - A `T!E` sibling types a bare `!e`: `if c: a() else: !"e"` is `a()`'s `int!str`.
 - Two `T!E` values join to `T!E`; no join rewrites the error type.
-- A `??` mismatch names the operator: `'??' sides have incompatible types: int and str`.
+- The right side of `??` takes the type of the left side's inner value (`x ?? E1("a")` with `x: Error?` is an
+  `Error`). A mismatch names the operator: `'??' sides have incompatible types: int and str`.
 
 **A literal `None` needs its type from an annotation, a same-scope use, or (at module level) its own
 statement.** A top-level `z := None` is an error; write `z: int? = None`. A local `z := None` keeps
