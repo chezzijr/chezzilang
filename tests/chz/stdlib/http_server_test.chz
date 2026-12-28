@@ -210,6 +210,39 @@ test fn a_malformed_request_is_400_before_the_handler() {
     _ := done.recv()
 }
 
+test fn a_big_head_gets_its_400_before_the_budget_ends() {
+    l := _listen()
+    addr := _addr(l)
+    parallel {
+        spawn _serve_checked(l, _never, 5000)
+        spawn {
+            head := b"GET / HTTP/1.1\r\nX-Big: " + "a".repeat(600000).encode() + b"\r\n\r\n"
+            big := _roundtrip(addr, [head])
+            assert bin.starts_with(big, b"HTTP/1.1 400 "), big.decode_lossy()
+            assert _has(big, b"head too large"), big.decode_lossy()
+            l.close()
+        }
+    }
+}
+
+# The server reads 4096 bytes at a time, so the blank line lies across two reads.
+test fn the_end_of_a_head_is_found_across_two_reads() {
+    l := _listen()
+    addr := _addr(l)
+    parallel {
+        spawn _serve_checked(l, _hello)
+        spawn {
+            start := b"GET /x HTTP/1.1\r\nX-Pad: "
+            for size in 4094..4103 {
+                pad := "a".repeat(size - start.len() - 4).encode()
+                resp := _roundtrip(addr, [start + pad + b"\r\n\r\n"])
+                assert bin.starts_with(resp, b"HTTP/1.1 200 "), "{size}: {resp.decode_lossy()}"
+            }
+            l.close()
+        }
+    }
+}
+
 fn _explode(q: http.Request) -> http.Response {
     xs: List[int] = []
     return http.text(200, "unreachable {xs[3]}")
