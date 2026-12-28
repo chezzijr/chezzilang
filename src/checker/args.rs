@@ -264,7 +264,10 @@ impl Checker {
                 // Substituted into a compound slot (`List[T]`, `fn(T) -> T`) it would be an owned
                 // slot for the elements, and `r: int? = find([1, 2], 2)` would solve `T = int?`.
                 let seeded = match &slot {
-                    Some(Ty::Param(n)) => seed.get(n),
+                    Some(Ty::Param(n)) => seed
+                        .get(n)
+                        .cloned()
+                        .or_else(|| self.literal_bound(a, n, tps, owned, &free)),
                     _ => None,
                 };
                 if let ExprKind::Closure { ret, .. } = &a.kind
@@ -282,7 +285,7 @@ impl Checker {
                     let ret_inferred = ret.is_none();
                     return (t, ArgPass::Prepass { ret_inferred });
                 }
-                if let Some(s) = seeded {
+                if let Some(s) = &seeded {
                     return (self.infer_arg_seeded(a, s), ArgPass::Checked);
                 }
                 // A literal's elements (`[A(), B()]`, a pack) may be different types that are one
@@ -308,6 +311,36 @@ impl Checker {
             .unzip();
         self.generic_args_open -= 1;
         out
+    }
+
+    /// The protocol that shapes a new literal at a bare `S`: the bound of `S: Iterable[T]`, once the
+    /// call knows `T`. The literal reads it as it reads a slot of that type; a value keeps its type.
+    fn literal_bound(
+        &self,
+        arg: &Expr,
+        param: &str,
+        tps: &[TyParam],
+        owned: &HashMap<String, Ty>,
+        free: &[String],
+    ) -> Option<Ty> {
+        if !matches!(
+            arg.kind,
+            ExprKind::List(..)
+                | ExprKind::Set(_)
+                | ExprKind::Map(_)
+                | ExprKind::Comprehension { .. }
+        ) {
+            return None;
+        }
+        let tp = tps.iter().find(|tp| tp.name == param)?;
+        tp.bounds
+            .iter()
+            .filter(|b| !b.args.is_empty())
+            .map(|b| {
+                let args = b.args.iter().map(|t| subst(t, owned)).collect();
+                Ty::Protocol(self.protocol_key(&b.name), args)
+            })
+            .find(|p| ty_concrete_but(p, &|n| self.rigid_param(n, free)))
     }
 
     /// An argument whose first type does not fit its slot, read once more at the slot that the whole

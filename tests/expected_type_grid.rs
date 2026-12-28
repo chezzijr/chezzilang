@@ -20,6 +20,8 @@
 //! 7. `type_children_grid` — a slot that holds `P[T]` x the type constructor around it.
 //! 8. `enclosing_param_grid` — a declared type that holds the enclosing fn's own `T` x the place
 //!    that reads it.
+//! 9. `literal_at_protocol_grid` — a list, map or set literal at a protocol its type lists, and the
+//!    values that keep their own type there.
 
 #[path = "support/grid_cell.rs"]
 mod grid_cell;
@@ -1674,4 +1676,245 @@ fn enclosing_param_grid() {
     }
     assert_eq!(cells.len(), 3 * 12);
     run_grid("enclosing-param", &cells, &[]);
+}
+
+// ===== grid IX: a literal at a protocol that its type lists =====
+
+const LIT_PRE: &str = "import Iterable, Iterator from std.iter\nimport Contains, Index, IndexSet, Slice from std.ops\nimport Collection from std.collections\nimport Hashable from std.cmp\nstruct E1(Error) {\n    m: str\n    fn error(self) -> str {\n        return self.m\n    }\n}\nstruct E2(Error) {\n    n: int\n    fn error(self) -> str {\n        return \"two\"\n    }\n}\nprotocol Tag(Hashable) {\n    fn tag(self) -> str\n}\nstruct K1(Tag, Hashable) {\n    n: int\n    fn tag(self) -> str {\n        return \"k\"\n    }\n    fn hash(self) -> int {\n        return self.n\n    }\n    fn eq(self, o: K1) -> bool {\n        return self.n == o.n\n    }\n}\nfn gi[T](xs: Iterable[T]) -> List[T] {\n    return [x for x in xs]\n}\nstruct Bx[T] {\n    v: List[T]\n    fn from(xs: Iterable[T]) -> Bx[T] {\n        return Bx([x for x in xs])\n    }\n}\nstruct Bag[T](Iterable[T]) {\n    v: List[T]\n    fn iter(self) -> Iterator[T] {\n        return self.v.iter()\n    }\n}\nfn cnt[S: Iterable[Error]](xs: S) -> int {\n    return [e.error() for e in xs].len()\n}\nfn gen() -> Iterator[E1] {\n    yield E1(\"a\")\n}\n";
+
+const LIT_ROWS: &[(&str, &str, Out)] = &[
+    (
+        "list/Iterable",
+        "x: Iterable[Error] = [E1(\"a\")]\nfor e in x {\n    print(e.error())\n}",
+        Out::Prints("a"),
+    ),
+    (
+        "list/Iterable_mixed",
+        "x: Iterable[Error] = [E1(\"a\"), E2(1)]\nprint([e.error() for e in x])",
+        Out::Prints("['a', 'two']"),
+    ),
+    (
+        "list/Contains",
+        "x: Contains[Error] = [E1(\"a\")]\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/Collection",
+        "x: Collection[Error] = [E1(\"a\")]\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/Index",
+        "x: Index[int, Error] = [E1(\"a\")]\nprint(x[0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "list/IndexSet",
+        "x: IndexSet[int, Error] = [E1(\"a\")]\nx[0] = E2(1)\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/Slice",
+        "x: Slice[List[Error]] = [E1(\"a\")]\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/Iterable_optional",
+        "x: Iterable[Error]? = ?[E1(\"a\")]\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/nested",
+        "x: Iterable[List[Error]] = [[E1(\"a\")]]\nfor e in x {\n    print(e[0].error())\n}",
+        Out::Prints("a"),
+    ),
+    (
+        "list/same_element",
+        "x: Iterable[E1] = [E1(\"a\")]\nfor e in x {\n    print(e.m)\n}",
+        Out::Prints("a"),
+    ),
+    (
+        "list/empty",
+        "x: Iterable[Error] = []\nprint([e.error() for e in x].len())",
+        Out::Prints("0"),
+    ),
+    (
+        "list/comprehension",
+        "x: Iterable[Error] = [E1(\"{i}\") for i in 0..2]\nprint([e.error() for e in x])",
+        Out::Prints("['0', '1']"),
+    ),
+    (
+        "list/closure_element",
+        "x: Iterable[fn(int) -> int] = [fn(a): a + 1]\nfor f in x {\n    print(f(1))\n}",
+        Out::Prints("2"),
+    ),
+    (
+        "list/no_argument_protocol",
+        "x: Any = [1]\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "list/other_key",
+        "x: Index[str, Error] = [E1(\"a\")]",
+        Out::Rejects("cannot assign List[E1] to variable of type Index[str, Error]"),
+    ),
+    (
+        "list/wrong_element",
+        "x: Iterable[str] = [1]",
+        Out::Rejects("list element: expected str, found int"),
+    ),
+    (
+        "list/int_into_float",
+        "x: Iterable[float] = [1]",
+        Out::Rejects("write 1.0 (or x.to_float())"),
+    ),
+    (
+        "list/variable",
+        "ys := [E1(\"a\")]\nx: Iterable[Error] = ys",
+        Out::Rejects("cannot assign List[E1] to variable of type Iterable[Error]"),
+    ),
+    (
+        "set/Iterable",
+        "x: Iterable[Tag] = {K1(1)}\nfor e in x {\n    print(e.tag())\n}",
+        Out::Prints("k"),
+    ),
+    (
+        "set/Contains",
+        "x: Contains[Tag] = {K1(1)}\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "set/twin",
+        "x: Set[Tag] = {K1(1)}\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "map/Index",
+        "x: Index[str, Error] = {\"k\": E1(\"a\")}\nprint(x[\"k\"].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "map/IndexSet",
+        "x: IndexSet[str, Error] = {\"k\": E1(\"a\")}\nx[\"j\"] = E2(1)\nprint(\"ok\")",
+        Out::Prints("ok"),
+    ),
+    (
+        "map/Iterable",
+        "x: Iterable[(str, Error)] = {\"k\": E1(\"a\")}\nfor k, v in x {\n    print(k, v.error())\n}",
+        Out::Prints("k a"),
+    ),
+    (
+        "map/Contains_key_only",
+        "x: Contains[str] = {\"k\": 1}\nprint(\"k\" in x)",
+        Out::Prints("true"),
+    ),
+    (
+        "call/from_iter",
+        "x: List[Error] = List.from_iter([E1(\"a\")])\nprint(x[0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "call/map_from_iter",
+        "x: Map[str, Error] = Map.from_iter([(\"k\", E1(\"a\"))])\nprint(x[\"k\"].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "call/type_args",
+        "x := List[Error].from_iter([E1(\"a\"), E2(1)])\nprint(x[1].error())",
+        Out::Prints("two"),
+    ),
+    (
+        "call/user_fn",
+        "x: List[Error] = gi([E1(\"a\")])\nprint(x[0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "call/user_static",
+        "x: Bx[Error] = Bx.from([E1(\"a\")])\nprint(x.v[0].error())",
+        Out::Prints("a"),
+    ),
+    (
+        "call/no_annotation",
+        "x := gi([1, 2])\nprint(x[0] + 1)",
+        Out::Prints("2"),
+    ),
+    (
+        "call/variable",
+        "ys := [E1(\"a\")]\nx: List[Error] = gi(ys)",
+        Out::Rejects("cannot assign List[E1] to variable of type List[Error]"),
+    ),
+    (
+        "bound/literal",
+        "print(cnt([E1(\"a\"), E2(1)]))",
+        Out::Prints("2"),
+    ),
+    (
+        "bound/comprehension",
+        "print(cnt([E1(\"{i}\") for i in 0..3]))",
+        Out::Prints("3"),
+    ),
+    (
+        "bound/set_wrong_element",
+        "x: List[str] = List.from_iter({1})",
+        Out::Rejects("set element: expected str, found int"),
+    ),
+    (
+        "bound/variable",
+        "ys := [E1(\"a\")]\nprint(cnt(ys))",
+        Out::Rejects("type List[E1] does not satisfy Iterable"),
+    ),
+    (
+        "list/Iterable_Any",
+        "x: Iterable[Any] = [1, \"a\"]\nfor e in x {\n    print(e)\n}",
+        Out::Prints("1\na"),
+    ),
+    (
+        "list/Any_keeps_its_type",
+        "x: Any = [1, \"a\"]",
+        Out::Rejects("list elements differ: int vs str"),
+    ),
+    (
+        "list/Iterator",
+        "x: Iterator[Error] = [E1(\"a\")]",
+        Out::Rejects("cannot assign List[E1] to variable of type Iterator[Error]"),
+    ),
+    (
+        "list/iter_call",
+        "x: Iterator[Error] = [E1(\"a\")].iter()",
+        Out::Rejects("cannot assign Iterator[E1] to variable of type Iterator[Error]"),
+    ),
+    (
+        "generator",
+        "x: Iterator[Error] = gen()",
+        Out::Rejects("cannot assign Iterator[E1] to variable of type Iterator[Error]"),
+    ),
+    (
+        "user_struct",
+        "x: Iterable[Error] = Bag([E1(\"a\")])",
+        Out::Rejects("cannot assign Bag[E1] to variable of type Iterable[Error]"),
+    ),
+    (
+        "call/fn_type_args",
+        "x := gi[Error]([E1(\"a\"), E2(1)])\nprint(x[1].error())",
+        Out::Prints("two"),
+    ),
+];
+
+/// A literal takes its element type from the protocol of its slot, read through the listing of the
+/// literal's own type (`List[T]` lists `Iterable[T]`). A variable has its type already: Go refuses a
+/// `[]E1` at `[]error` and Rust a `Vec<Box<E1>>` at `Item = Box<dyn Error>`.
+#[test]
+fn literal_at_protocol_grid() {
+    let cells: Vec<Cell> = LIT_ROWS
+        .iter()
+        .map(|(name, stmt, out)| {
+            let expect = match out {
+                Out::Prints(p) => Expect::Prints(p.to_string()),
+                Out::Rejects(f) => Expect::Rejects(f),
+            };
+            main_only(name.to_string(), format!("{LIT_PRE}{stmt}\n"), expect)
+        })
+        .collect();
+    assert_eq!(cells.len(), 43);
+    run_grid("literal-at-protocol", &cells, &[]);
 }

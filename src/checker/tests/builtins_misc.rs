@@ -424,15 +424,15 @@ fn container_ctor_turbofish_checks_elements() {
     ok("x := Map[str, int].from_iter([(\"a\", 1)])\n");
     rejects(
         "x := List[int].from_iter([\"a\"])\n",
-        "does not match the declared element type",
+        "list element: expected int, found str",
     );
     rejects(
         "x := Set[int].from_iter([\"a\"])\n",
-        "does not match the declared element type",
+        "list element: expected int, found str",
     );
     rejects(
         "x := Map[str, int].from_iter([(\"a\", \"b\")])\n",
-        "does not match the declared element type",
+        "list element: expected (str, int), found (str, str)",
     );
 }
 
