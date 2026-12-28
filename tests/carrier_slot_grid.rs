@@ -211,14 +211,14 @@ const SLOTS: &[Slot] = &[
         name: "shared_ctor",
         decls: "import Shared from std.concurrency\n",
         body: "s := Shared[{C}]({v})\nshow(s.get())",
-        reject: "expected element type",
+        reject: "argument to 'Shared' has type",
         tail: false,
     },
     Slot {
         name: "rwshared_ctor",
         decls: "import RwShared from std.concurrency\n",
         body: "s := RwShared[{C}]({v})\nshow(s.get())",
-        reject: "expected element type",
+        reject: "argument to 'RwShared' has type",
         tail: false,
     },
     Slot {

@@ -246,7 +246,8 @@ under contention — it measured **~2.7× faster** than the Mutex-backed `Atomic
 
 `RwShared[T]` is `Shared[T]`'s read-write counterpart: **MANY concurrent readers OR one exclusive
 writer**. Same shape as `Shared` — one box, many tasks, each with the box by handle; constructed
-value-first (`RwShared(v)`, `T` inferred — an optional `RwShared[T](v)` turbofish pins it and is
+value-first (`RwShared(v)`: `T` comes from the value, or from the declared type as in
+`x: RwShared[Error] = RwShared(E1("a"))`; `Shared` and `Atomic` are the same — an optional `RwShared[T](v)` turbofish pins it and is
 checked against the value) — but the lock is a `RwLock` instead of a `Mutex`. **Reach for `RwShared`
 over `Shared` when reads dominate** (a shared config/registry/map read on every request): read guards
 don't exclude each other. Reach for `Shared` when access is write-heavy (one lock is simpler).

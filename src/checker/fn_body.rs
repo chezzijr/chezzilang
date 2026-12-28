@@ -72,7 +72,7 @@ impl Checker {
                         self.error(e.span, super::tyvar::ERR_VALUE_NEEDS_TYPE.to_string());
                     } else {
                         let owner = self.ret_owner.clone().unwrap_or_default();
-                        let fix = if ty_fully_concrete(&ty) {
+                        let fix = if self.known_here(&ty) {
                             format!("add '-> {ty}' to {owner}")
                         } else {
                             format!("add a '->' return type to {owner}")
@@ -739,8 +739,7 @@ impl Checker {
                 // concrete type (`rigid_param`), whatever the callee's own param is spelled. Only a
                 // slot with an `Unknown` leaf stays unseeded; there the read reports *'ident' is
                 // generic and … is not determined here* in every spelling.
-                let seed = ty_concrete_but(&ty, &|n| self.rigid_param(n, &[]))
-                    || self.generic_fn_value_sig(def).is_none();
+                let seed = self.known_here(&ty) || self.generic_fn_value_sig(def).is_none();
                 let hint = seed.then(|| ty.clone());
                 let saved_dsd = std::mem::replace(&mut self.decl_site_default, true);
                 let actual = self.infer_arg(def, hint.as_ref());
@@ -824,7 +823,7 @@ impl Checker {
         let falls_through = self.block_flow(&decl.body).falls_through;
         // TICKET-227: a `!E` fn's end is a success, `Ok(nil)`, like a bare `return`.
         let ok_nil =
-            matches!(&sig.ret, Ty::Result(t, _) if **t == Ty::Nil) && ty_fully_concrete(&sig.ret);
+            matches!(&sig.ret, Ty::Result(t, _) if **t == Ty::Nil) && self.known_here(&sig.ret);
         // TICKET-184: a proved-unreachable end is recorded, so the compiler traps there instead of
         // returning a silent `nil`. Main pass only; a decl with a default span has no key.
         let fall_off = if !falls_through {

@@ -147,8 +147,18 @@ first(Both(2))
 ```
 
 `Iterable[T]` also works as a plain parameter type (`fn f(xs: Iterable[int])`): the body may
-`for v in xs`, `[v for v in xs]` or `List.from_iter(xs)`. It is invariant: a `List[int]` is an `Iterable[int]`,
-not an `Iterable[Any]`. A bare `Iterable` with no arg is not iterable. An `Iterable[T]` value has no
+`for v in xs`, `[v for v in xs]` or `List.from_iter(xs)`. It is invariant: a `List[int]` value is an
+`Iterable[int]`, not an `Iterable[Any]`. A new literal takes its element type from the protocol, for every
+protocol that its type lists (`Iterable`, `Contains`, `Index`, `IndexSet`, `Slice`, `Collection`):
+
+```chezzi
+x: Iterable[Any] = [1, "a"]                 # ok: the literal is a List[Any]
+m: Index[str, Any] = {"k": 1}               # ok: a Map[str, Any]
+ys := [1, 2]
+z: Iterable[Any] = ys                       # error: ys is a List[int] already
+```
+
+A bare `Iterable` with no arg is not iterable. An `Iterable[T]` value has no
 `.next()`; take a cursor with `xs.iter()`.
 
 ### One rule for every hook

@@ -73,13 +73,7 @@ impl Lower<'_, '_> {
 
     /// Lower a binary op over two operands: two inline ints as [`Lower::lower_bin`], else two inline
     /// floats, else a deopt. An operand of a known kind needs no test, and settles the kind of the other.
-    pub(super) fn lower_bin_words(
-        &mut self,
-        l: Ir,
-        r: Ir,
-        kind: BinKind,
-        ip: usize,
-    ) -> Result<(), ()> {
+    pub(super) fn lower_bin_words(&mut self, l: Ir, r: Ir, kind: BinKind, ip: usize) {
         let (lp, rp) = (self.plain_of(l), self.plain_of(r));
         let has_int = matches!(lp, Some(Plain::Int(_))) || matches!(rp, Some(Plain::Int(_)));
         let has_float = matches!(lp, Some(Plain::Float(_))) || matches!(rp, Some(Plain::Float(_)));
@@ -88,7 +82,7 @@ impl Lower<'_, '_> {
             let (x, y) = (self.as_float(l), self.as_float(r));
             let result = self.float_bin(x, y, kind);
             self.vst.push(result);
-            return Ok(());
+            return;
         }
         // `%` on floats stays in the interpreter, which owns its sign rule.
         if matches!(kind, BinKind::Mod) || has_int {
@@ -106,7 +100,7 @@ impl Lower<'_, '_> {
             }
             let result = self.float_bin(x, y, kind);
             self.vst.push(result);
-            return Ok(());
+            return;
         }
         // The int tag is one bit, so one test covers both words.
         let tags = self.bcx.ins().band(l, r);
@@ -121,7 +115,7 @@ impl Lower<'_, '_> {
         self.bcx.append_block_param(join, ty);
         self.bcx.ins().brif(not_ints, floats, &[], ints, &[]);
         self.bcx.switch_to_block(ints);
-        self.lower_bin(lv, rv, None, kind, ip)?;
+        self.lower_bin(lv, rv, None, kind, ip);
         let result = self.vst.pop().expect("lower_bin pushed its result");
         self.bcx.ins().jump(join, &[barg(result)]);
         self.bcx.switch_to_block(floats);
@@ -137,7 +131,6 @@ impl Lower<'_, '_> {
         self.bcx.ins().jump(join, &[barg(result)]);
         self.bcx.switch_to_block(join);
         self.vst.push(self.bcx.block_params(join)[0]);
-        Ok(())
     }
 
     /// `x kind y`: a plain bool for a compare, else a plain float.

@@ -186,17 +186,20 @@ impl Checker {
             has_wildcard |= irref && arm.guard.is_none();
             has_wildcard |= Self::bool_domain_closed(&kind, &covered);
             has_wildcard |= self.exh_add(&mut exh, &arm.pattern, arm.guard.is_some());
-            match &whole {
-                Some(h) if owned || h.payload || h.ty.carrier_parts().is_some() => {
-                    self.install_whole_hint(&arm.body, h.clone(), owned)
+            let left = arm_tys.first().filter(|_| coalesce).map(|(_, p)| p.clone());
+            let t = match left.filter(|p| self.known_here(p)) {
+                Some(p) => self.infer_coalesce_right(&arm.body, &p, whole.as_ref(), owned),
+                None => {
+                    match &whole {
+                        Some(h) => self.install_arm_hint(&arm.body, h, owned),
+                        None => match self.branch_slot(beside, &mut sib, &arm.body) {
+                            Some(s) => self.install_hint(&arm.body, s, true),
+                            None => self.expected_hint = None,
+                        },
+                    }
+                    self.infer(&arm.body)
                 }
-                Some(_) => self.expected_hint = None,
-                None => match self.branch_slot(beside, &mut sib, &arm.body) {
-                    Some(s) => self.install_hint(&arm.body, s, true),
-                    None => self.expected_hint = None,
-                },
-            }
-            let t = self.infer(&arm.body);
+            };
             self.pop_scope();
             arm_tys.push((arm.body.span, t));
         }
@@ -213,6 +216,79 @@ impl Checker {
             self.check_exhaustive(&kind, &covered, has_wildcard, help, scrutinee.span);
         }
         result.unwrap_or(Ty::Unknown)
+    }
+
+    /// Hand the hint `h` of a `match` to its arm value `body`. A seed (not `owned`) that is no
+    /// carrier tells an arm nothing.
+    fn install_arm_hint(&mut self, body: &Expr, h: &Hint, owned: bool) {
+        if owned || h.payload || h.ty.carrier_parts().is_some() {
+            self.install_whole_hint(body, h.clone(), owned);
+        } else {
+            self.expected_hint = None;
+        }
+    }
+
+    /// The type of the right side of `a ?? b`. Its slot is `left`, the payload of `a`, as the argument
+    /// of Rust's `unwrap_or` has the option's `T`: `b` is a `left` when it fits. An expected type
+    /// `whole` that is wider than `left` may still join the two (`r: Error = e1 ?? E2(1)`), so a `b`
+    /// that does not read at `left` is read as any `match` arm is. A nest of such reads would take
+    /// 2^depth, so a `b` that failed is not tried at `left` again before the outermost `??` ends.
+    fn infer_coalesce_right(
+        &mut self,
+        b: &Expr,
+        left: &Ty,
+        whole: Option<&Hint>,
+        owned: bool,
+    ) -> Ty {
+        if self.coalesce_open == 0 {
+            self.coalesce_failed.clear();
+        }
+        self.coalesce_open += 1;
+        let t = self.coalesce_right_reads(b, left, whole, owned);
+        self.coalesce_open -= 1;
+        t
+    }
+
+    fn coalesce_right_reads(
+        &mut self,
+        b: &Expr,
+        left: &Ty,
+        whole: Option<&Hint>,
+        owned: bool,
+    ) -> Ty {
+        let wider = whole
+            .filter(|h| h.ty != *left && self.known_here(&h.ty) && self.assignable(&h.ty, left));
+        // The prepass of a closure reads its body with open parameters: another question.
+        let read = (left.clone(), self.generic_arg_prepass);
+        let failed = self.coalesce_failed.get(&b.id.0);
+        if wider.is_none() || !failed.is_some_and(|f| f.contains(&read)) {
+            let mark = self.diag_mark();
+            self.install_hint(b, left.clone(), true);
+            let t = self.infer(b);
+            if self.errors.len() == mark.errors {
+                let fits = self.assignable(left, &t);
+                return if fits { left.clone() } else { t };
+            }
+            if wider.is_none() {
+                return t;
+            }
+            self.diag_rollback(mark);
+            if b.id.0 != crate::ast::NodeId::SYNTH.0 {
+                self.coalesce_failed.entry(b.id.0).or_default().push(read);
+            }
+        }
+        if let Some(h) = wider {
+            // These hand the slot on to values that may each be of another type.
+            if matches!(
+                b.kind,
+                ExprKind::NullCoalesce { .. } | ExprKind::IfElse { .. } | ExprKind::Match { .. }
+            ) {
+                self.install_whole_hint(b, h.clone(), true);
+            } else {
+                self.install_arm_hint(b, h, owned);
+            }
+        }
+        self.infer(b)
     }
 
     /// Infer an expression-position `if c: a else: b`: condition is bool, the two branches unify.
@@ -328,7 +404,7 @@ impl Checker {
                     s
                 } else if let Some(h) = hint
                     && let Some(h) = &self.fill_slot(h, &[prev.clone(), t.clone()])
-                    && ty_fully_concrete(h)
+                    && self.known_here(h)
                     && (owned || !self.differ_by_carrier(&prev, &t))
                     && self.assignable(h, &prev)
                     && self.assignable(h, &t)

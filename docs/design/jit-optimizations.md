@@ -50,6 +50,13 @@ stack, and a frozen ABI.
 | **Reference counting** | CPython | **no** | we use a tracing GC with safepoints. RC would add a write barrier to every slot write. |
 | **Generational GC** | HotSpot, V8 | **no (measured)** | full-heap STW fits the benches once the live bytes pace it (2026-12-26, `live_list`; roadmap §4). |
 
+**A trap: `lzcnt` on Haswell and Broadwell.** The address of an object needs the top bit of its slot number
+(`Lower::slot_addr`, `vm/jit_access.rs`). On these CPUs `lzcnt a, b` also waits for the old value of `b`, so the speed
+depends on whether the register allocator gives it one register or two. Measured 2026-12-28 on `struct`, with the same
+number of instructions: 15 of 16 with one register, 277M cycles; 2 of 16, 362M. So a JIT change that adds no instruction
+can still cost 30%: compare cycles too. The top bit from a float exponent has no such wait, but costs `enum` 5.6% and
+`small_fn` 3.8%. Not tried: compute the address once for reads of one local, which leaves fewer `lzcnt`.
+
 ## 3. The fits, in order
 
 ### 3.1 Inlining small functions and methods (landed 2026-12-09 and 2026-12-27)

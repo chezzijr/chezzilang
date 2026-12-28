@@ -219,49 +219,19 @@ pub(crate) const FLOAT_FIX_NOTE: &str = " — write 1.0 (or x.to_float())";
 /// nested under the same type constructor? It only picks whether a failed slot check carries
 /// [`FLOAT_FIX_NOTE`]; it never decides what is accepted.
 fn int_where_float(expected: &Ty, actual: &Ty) -> bool {
-    fn any_pair(e: &[Ty], a: &[Ty]) -> bool {
-        e.len() == a.len() && e.iter().zip(a).any(|(e, a)| int_where_float(e, a))
-    }
     match (expected, actual) {
         (Ty::Float, Ty::Int) => true,
-        (Ty::List(e), Ty::List(a))
-        | (Ty::Set(e), Ty::Set(a))
-        | (Ty::Option(e), Ty::Option(a))
-        | (Ty::Channel(e), Ty::Channel(a))
-        | (Ty::Shared(e), Ty::Shared(a))
-        | (Ty::Atomic(e), Ty::Atomic(a))
-        | (Ty::RwShared(e), Ty::RwShared(a)) => int_where_float(e, a),
+        // A map key is never a float.
         (Ty::Map(_, e), Ty::Map(_, a)) => int_where_float(e, a),
-        (Ty::Result(e1, e2), Ty::Result(a1, a2)) => {
-            int_where_float(e1, a1) || int_where_float(e2, a2)
-        }
-        (Ty::Tuple(e), Ty::Tuple(a)) => any_pair(e, a),
-        (Ty::Struct(n, e), Ty::Struct(m, a))
-        | (Ty::Enum(n, e), Ty::Enum(m, a))
-        | (Ty::Protocol(n, e), Ty::Protocol(m, a))
-            if n == m =>
-        {
-            any_pair(e, a)
-        }
-        (
-            Ty::Func {
-                params: p1,
-                ret: r1,
-                ..
-            },
-            Ty::Func {
-                params: p2,
-                ret: r2,
-                ..
-            },
-        ) => any_pair(p1, p2) || int_where_float(r1, r2),
         // The success-coercion sink (W8-21): a bare `1` at `float?` / `float!`.
         (Ty::Option(e), a) | (Ty::Result(e, _), a)
             if !matches!(a, Ty::Option(_) | Ty::Result(..)) =>
         {
             int_where_float(e, a)
         }
-        _ => false,
+        _ => expected
+            .child_pairs(actual)
+            .is_some_and(|mut p| p.any(|(e, a)| int_where_float(e, a))),
     }
 }
 
@@ -1188,6 +1158,11 @@ struct Checker {
     /// TICKET-239 — set by `infer_null_coalesce` just before it infers the `match` a `??` lowers
     /// to, and taken at the entry of `infer_match`, so a side mismatch names `??`, not "branches".
     coalesce_join: bool,
+    /// How many right sides of `??` are being read now.
+    coalesce_open: usize,
+    /// The right sides, by node, that had an error at the left payload type (and in which prepass
+    /// state), for the outermost open `??` (`infer_coalesce_right`).
+    coalesce_failed: HashMap<u32, Vec<(Ty, bool)>>,
     /// True while checking the body of a **default-argument provider** — the hidden zero-arg fn
     /// `desugar` synthesizes for a non-inline parameter/field default (`desugar::PROVIDER_PREFIX`).
     /// Its only reader is [`Checker::infer_try`]: a `?` there has no caller to propagate to, and the
@@ -1469,6 +1444,8 @@ struct Checker {
     /// (`read_at_solved_slot`), by node: a later visit of the node starts there. Without it a nest
     /// of such calls takes 2^depth reads.
     solved_slots: HashMap<u32, Ty>,
+    /// The bounds at which a literal of that call was read and did not fit (`shape_literal`), by node.
+    refused_slots: HashMap<u32, Vec<Ty>>,
     /// How many generic calls are reading an argument now; `solved_slots` is empty at 0.
     generic_args_open: usize,
     /// TICKET-225 (R5) — the type-variable store (`tyvar::TyVars`). A `RefCell` because `assignable`

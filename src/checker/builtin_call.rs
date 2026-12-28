@@ -1,7 +1,6 @@
 //! Checker: builtin (prelude) calls.
 //! Split out of `src/checker/expr.rs`. `super::*` is the parent module.
 
-use super::expr::single_targ;
 use super::*;
 use crate::base::builtin_method::NativeStatic;
 
@@ -261,35 +260,20 @@ impl Checker {
                 };
                 Some(Ty::channel(elem))
             }
-            Builtin::Shared => {
-                // `Shared(v)` — a fresh cross-task box initialised with `v`. The element type is
-                // inferred from the value (value-first, unlike `Channel[T]()`); an OPTIONAL `[T]`
-                // turbofish pins it and is checked against the value's type (`Shared[str](0)` rejects).
-                // A program reaches it through an import of std.concurrency, like every ctor here
-                // but `Channel`.
-                let inferred = self.one_arg_hinted("Shared", args, span, single_targ(targs));
-                let elem = self.concurrency_turbofish_elem("Shared", targs, inferred, span);
-                Some(Ty::shared(elem))
-            }
+            // A task box: `Shared(v)` solves `T` as the constructor of `struct Shared[T] { v: T }` does.
+            Builtin::Shared => Some(self.infer_box_ctor(b, Ty::shared, args, targs, hint, span)),
             Builtin::RwShared => {
-                // `RwShared(v)` — a fresh cross-task read-write box initialised with `v`. The element
-                // type is inferred from the value (value-first, like `Shared`); an OPTIONAL `[T]`
-                // turbofish pins it and is checked against the value's type.
-                let inferred = self.one_arg_hinted("RwShared", args, span, single_targ(targs));
-                let elem = self.concurrency_turbofish_elem("RwShared", targs, inferred, span);
-                Some(Ty::rwshared(elem))
+                Some(self.infer_box_ctor(b, Ty::rwshared, args, targs, hint, span))
             }
             Builtin::Atomic => {
-                // `Atomic(v)` — a fresh cross-task atomic box initialised with `v`. Value-first like
-                // `Shared`; an OPTIONAL `[T]` turbofish pins the element type and is checked against
-                // the value's type.
-                let inferred = self.one_arg_hinted("Atomic", args, span, single_targ(targs));
-                let elem = self.concurrency_turbofish_elem("Atomic", targs, inferred, span);
-                self.conformance_obligation(Obligation::AtomicPayload {
-                    elem: elem.clone(),
-                    span,
-                });
-                Some(Ty::atomic(elem))
+                let made = self.infer_box_ctor(b, Ty::atomic, args, targs, hint, span);
+                if let Ty::Atomic(elem) = &made {
+                    self.conformance_obligation(Obligation::AtomicPayload {
+                        elem: (**elem).clone(),
+                        span,
+                    });
+                }
+                Some(made)
             }
             Builtin::AtomicInt => {
                 // `AtomicInt(v)` — a fresh lock-free int atomic. Monomorphic (no `[T]`); the single arg
@@ -298,6 +282,26 @@ impl Checker {
                 Some(Ty::AtomicInt)
             }
         }
+    }
+
+    fn infer_box_ctor(
+        &mut self,
+        b: Builtin,
+        make: fn(Ty) -> Ty,
+        args: &[Expr],
+        targs: &[Ty],
+        hint: Option<&Ty>,
+        span: Span,
+    ) -> Ty {
+        self.check_arity(b.name(), 1, args, span);
+        let tps = [TyParam {
+            name: "T".to_string(),
+            name_span: span,
+            bounds: Vec::new(),
+        }];
+        let elem = Ty::Param("T".to_string());
+        let made = make(elem.clone());
+        self.infer_generic_ctor(b.name(), &tps, &[elem], &made, args, targs, hint, span)
     }
 
     /// `T(x)`, a call on a builtin type's name with an argument: the call sets no field, so it makes

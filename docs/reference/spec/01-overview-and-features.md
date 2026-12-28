@@ -217,7 +217,9 @@ default `iter()` returns self).
   `[S: Iterable[T]]`.
 - `Iterable[T]` is usable in **type position** as well as a bound: `fn f(xs: Iterable[int])` accepts
   any of those, and its body may `for`/comprehend/`List()` it. Like every protocol existential it is
-  strictly invariant in its args (`List[int]` → `Iterable[Any]` is rejected).
+  strictly invariant in its args: a `List[int]` value → `Iterable[Any]` is rejected. A list, map or set
+  LITERAL has no type yet, so it takes its element type from the slot: `x: Iterable[Any] = [1, "a"]` is ok.
+  A declared type shapes a new literal; it never changes a value that already exists.
 - The cursor is one object in every task that holds it (M3.4), like a `list`.
 - There is **no** compile-time multi-pass safety (it needs move/ownership): each `.iter()` is a fresh
   cursor, but an exhausted one yields nothing.

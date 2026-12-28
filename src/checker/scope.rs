@@ -741,7 +741,7 @@ impl Checker {
     pub(super) fn none_slot_from(&mut self, value: &Expr) -> Option<Ty> {
         let t = self.unhinted_value_ty(value)?;
         let slot = merge_unknown(&Ty::Option(Box::new(Ty::Unknown)), &t);
-        ty_fully_concrete(&slot).then_some(slot)
+        self.known_here(&slot).then_some(slot)
     }
     /// The slot of a literal or an `if` chain that holds a literal `None` beside other values, read
     /// from the first sibling that is not `None`. The syntax test runs first because the read costs
