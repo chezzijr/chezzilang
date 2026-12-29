@@ -1,0 +1,109 @@
+# A binary search tree: a struct whose two children are `Node?`, built and walked with recursion.
+#
+#   chezzi run examples/programs/bst.chz
+
+struct Node {
+    val: int
+    left: Node?
+    right: Node?
+}
+
+# Insert v into the subtree rooted at `root`, returning the (possibly new) subtree root.
+fn insert(root: Node?, v: int) -> Node? {
+    match root {
+        None {
+            return ?Node(v, None, None)
+        }
+        ?n {
+            if v < n.val {
+                n.left = insert(n.left, v)
+            } elif v > n.val {
+                n.right = insert(n.right, v)
+            }
+            return ?n
+        }
+    }
+}
+
+# In-order walk, appending values into `out` (shared by reference).
+fn inorder(root: Node?, out: List[int]) {
+    match root {
+        None {
+            return
+        }
+        ?n {
+            inorder(n.left, out)
+            out.push(n.val)
+            inorder(n.right, out)
+        }
+    }
+}
+
+# Height of the tree (deepest path), to show recursion returning a value.
+fn height(root: Node?) -> int {
+    match root {
+        None {
+            return 0
+        }
+        ?n {
+            lh := height(n.left)
+            rh := height(n.right)
+            if lh > rh {
+                return lh + 1
+            }
+            return rh + 1
+        }
+    }
+}
+
+fn contains(root: Node?, v: int) -> bool {
+    match root {
+        None {
+            return false
+        }
+        ?n {
+            if v == n.val {
+                return true
+            }
+            if v < n.val {
+                return contains(n.left, v)
+            }
+            return contains(n.right, v)
+        }
+    }
+}
+
+fn join_ints(xs: List[int]) -> str {
+    out := ""
+    i := 0
+    for x in xs {
+        if i > 0 {
+            out = out + " "
+        }
+        out = out + "{x}"
+        i += 1
+    }
+    return out
+}
+
+fn main() {
+    root: Node? = None
+    for v in [5, 3, 8, 1, 4, 7, 9, 2, 6] {
+        root = insert(root, v)
+    }
+
+    walk: List[int] = []
+    inorder(root, walk)
+    print("inorder: " + join_ints(walk))
+    print("height: {height(root)}")
+
+    for q in [6, 10] {
+        if contains(root, q) {
+            print("contains {q}: yes")
+        } else {
+            print("contains {q}: no")
+        }
+    }
+}
+
+main()

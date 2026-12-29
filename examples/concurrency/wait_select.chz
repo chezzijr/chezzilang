@@ -1,0 +1,86 @@
+# `wait` is Go's `select`: it blocks until one of several channels is ready, binds the result and runs
+# that arm. When several are ready, the first arm in the source wins. An arm binds what `ch.recv()`
+# returns: the value, or `!RecvError` once the channel is closed and empty.
+#
+# Each `wait` here has a queued value, a timer or an `else`, so the output is always the same.
+#
+#   chezzi run examples/concurrency/wait_select.chz
+
+import timer from std.time
+
+fn main() {
+    orders := Channel[str]()
+    cancels := Channel[str]()
+
+    # 1. Both arms ready → the FIRST arm (source order) wins.
+    orders.send("a1")
+    cancels.send("c1")
+    wait {
+        v := orders.recv() {
+            o := v else: panic("orders closed")
+            print("order {o}")
+        }
+        w := cancels.recv() {
+            c := w else: panic("cancels closed")
+            print("cancel {c}")
+        }
+    }
+
+    # 2. `orders` is drained now; the buffered `cancels` value is taken.
+    wait {
+        v := orders.recv() {
+            o := v else: panic("orders closed")
+            print("order {o}")
+        }
+        w := cancels.recv() {
+            c := w else: panic("cancels closed")
+            print("cancel {c}")
+        }
+    }
+
+    # 3. Nothing ready → the non-blocking `else` fallback runs.
+    wait {
+        v := orders.recv() {
+            o := v else: panic("orders closed")
+            print("order {o}")
+        }
+        else: print("idle")
+    }
+
+    # 4. A `timer` arm fires once its deadline passes. A value that arrives first on another arm wins.
+    wait {
+        _ := timer(1).recv(): print("timeout")
+    }
+
+    # 5. `=` assigns an existing outer lvalue (of the recv result type) instead of binding a fresh name.
+    nums := Channel[int]()
+    nums.send(7)
+    last: int!RecvError = ?0
+    wait {
+        last = nums.recv() {
+            n := last else: panic("nums closed")
+            print("sum {n}")
+        }
+    }
+
+    # 6. A closed, drained channel is ready: its arm binds `!RecvError`, and the first ready arm in
+    #    source order wins, so `close(done)` works as a stop signal. (A guard, `if open`, switches
+    #    an arm off.)
+    done := Channel[int]()
+    done.close()
+    nums.send(9)
+    wait {
+        d := done.recv() {
+            match d {
+                ?x: print("done {x}")
+                !e: print("done: {e.error()}")
+            }
+        }
+        n := nums.recv() {
+            x := n else: panic("nums closed")
+            print("num {x}")
+        }
+    }
+}
+
+main()

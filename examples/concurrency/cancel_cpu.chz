@@ -1,0 +1,41 @@
+# One task stops another with a cancel token. The worker checks the token on each loop step, and the
+# other task cancels it after 10 ms. How far the worker gets depends on the machine.
+#
+#   chezzi run examples/concurrency/cancel_cpu.chz
+
+import std.cancel
+import Shared from std.concurrency
+import std.time
+
+fn worker(tok: cancel.Token, out: Shared[int]) {
+    i := 0
+    while i < 50000000 {
+        if tok.cancelled() {
+            out.set(i)
+            return
+        }
+        i = i + 1
+    }
+    out.set(i)
+}
+
+fn canceller(tok: cancel.Token) {
+    time.sleep_ms(10)
+    tok.cancel()
+}
+
+fn main() {
+    tok := cancel.manual()
+    out := Shared(0)
+    parallel {
+        spawn worker(tok, out)
+        spawn canceller(tok)
+    }
+    if out.get() < 50000000 {
+        print("worker aborted early")
+    } else {
+        print("worker ran to completion")
+    }
+}
+
+main()

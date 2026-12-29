@@ -17,7 +17,7 @@
 //!   (the extern call bailed during arg marshalling, so C never saw the code pointer) is still freed;
 //! - exhausting libffi's exec-closure pool is a clean, recoverable Chezzi error, never a crash.
 //!
-//! Must be subprocess tests: the first program dies on SIGABRT, so it can never be an `examples/*.chz`
+//! Must be subprocess tests: the first program dies on SIGABRT, so it can never be a `tests/golden/`
 //! stdout golden, and FFI UB is memory-layout dependent (that is exactly how the `Box<Cif>` bug
 //! slipped past the goldens — see `boxed_callback_cif_address_is_stable_across_moves`).
 #![cfg(target_os = "linux")]

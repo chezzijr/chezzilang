@@ -1,0 +1,36 @@
+# std.request: an HTTP client. This program uses the network.
+#
+# A status such as 404 is a normal response; only a DNS, connection or TLS failure is an error. `body`
+# holds the raw bytes, and `text()` and `json()` read it. `headers` finds a name in any letter case.
+#
+#   chezzi run examples/stdlib/request_demo.chz
+
+import std.request
+
+match request.get("https://example.com", headers={"accept": "text/html"}, timeout_ms=10000) {
+    ?resp {
+        print("status: {resp.status}")
+        match resp.headers.get("Content-Type") {
+            ?ct: print("content-type: " + ct)
+            None: print("content-type: (none)")
+        }
+        print("body bytes: {resp.body.len()}")
+    }
+    !e {
+        print("request failed: " + e.error())
+    }
+}
+
+# A body of any size, read while it comes.
+match request.stream("GET", "https://example.com") {
+    ?resp {
+        for line in resp.body.lines() {
+            print("first line: " + line)
+            break
+        }
+        resp.close()
+    }
+    !e {
+        print("request failed: " + e.error())
+    }
+}

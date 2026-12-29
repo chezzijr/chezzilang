@@ -340,7 +340,7 @@ in conversion to foo*). So `fn f[Item: Tagged](x: Item) -> int: Item.tag()` besi
 - A real local binding wins over the parameter. Rename the type parameter to reach the outer declaration.
 
 Protocol requirements match static-to-static and instance-to-instance, never across. Demo:
-[`examples/static_witness.chz`](../../../examples/static_witness.chz).
+[`tests/golden/types/static_witness.chz`](../../../tests/golden/types/static_witness.chz).
 
 **Uniform parse rule (any receiver).** `recv.name[X](args)` is a method turbofish on any receiver:
 

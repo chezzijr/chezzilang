@@ -56,16 +56,16 @@ cargo run -- run    examples/hello.chz   # type-check + run on the VM, OS-thread
 # ^ --errors=json puts warnings AND errors in the one check-shaped array, as stdout's FIRST line,
 #   ahead of the program's own output; plain-text `run` keeps warnings on stderr, unchanged
 cargo run -- run                         # no file → run the manifest [project] entrypoint (walks up for chezzi.toml)
-cargo run -- run --parallel examples/primes_parallel.chz   # accepted no-op alias (the M:N engine is the only engine)
-cargo run -- run --threads=4 examples/primes_parallel.chz  # size the OS-thread pool (0/omitted = all cores; env CHEZZI_THREADS)
-cargo run -- test examples/              # run every test in *_test.chz (M20); file or dir, default cwd
+cargo run -- run --parallel examples/concurrency/primes_parallel.chz   # accepted no-op alias (the M:N engine is the only engine)
+cargo run -- run --threads=4 examples/concurrency/primes_parallel.chz  # size the OS-thread pool (0/omitted = all cores; env CHEZZI_THREADS)
+cargo run -- test tests/chz/             # run every test in *_test.chz (M20); file or dir, default cwd
 cargo run -- test --jobs=1 tests/chz     # one file after the other in one process; the default is min(cores / 2, 16) files at once, each in a process of its own. A Rust test that runs a whole directory passes a fixed `--jobs`
 CHEZZI_THREADS=4 cargo run -- test tests/chz   # `test` sizes the same pool as `run`, env-only (no `--threads` flag on `test`)
 CHEZZI_SCHED_SEED=<u64> cargo run -- run <file>   # seeded scheduler mode (TICKET-167): replay at T=1 (byte-for-byte for body channel waits and a callback `send`; W15-10 lists the rest), perturbation at T>=2; a failing run reports its seed on stderr
 CHEZZI_GC_STRESS=1 cargo run -- run <file>   # request a collection at every instruction boundary (`run` and `test`); each one stops every thread of the run, so a wait that keeps its GC token hangs and a missing GC root faults
 CHEZZI_HEAP_STATS=1 cargo run -- run <file>  # after the run, on stderr: `[heap-stats] peak_live_bytes=<n> size_of_value=<n> stw=<stops of the world> stw_max_us=<longest stop, from the request until the world restarts, the collection included>`
 CHEZZI_SCHED_STATS=1 cargo run -- test <file|dir>  # after `run` or `test`, on stderr: `[sched-stats] workers=<n> demotes=<m> deadlocks=<d> wakes=<w> ticks=<t>`: the worker count that sizes the run's scheduler and the runner budget (CHEZZI_THREADS, or all cores), how many workers demoted (a wait that could not park: stdin, an FFI callback, a map/set probe hook), how many times every task of a run was asleep, how many times an idle or spinning worker was woken (a worker wait that returned without timing out), and every 5 ms re-arm or poll wakeup a wait took to notice a halt (a demoted socket wait; a listed idle worker's 5 ms permit wait is not counted). `test` prints one line for all its files, whatever `--jobs` is; a file whose process died is not in it
-cargo build --release --bin schedfuzz --bin chezzi && target/release/schedfuzz --seeds 1..33 --threads 1,2,0   # long-running seeded-scheduler sweep over tests/chz + concurrency examples/*.chz (0 = default worker count too — W15-1 only reproduces there); see docs/contributing/bug-discovery.md "Seeded scheduler oracle"
+cargo build --release --bin schedfuzz --bin chezzi && target/release/schedfuzz --seeds 1..33 --threads 1,2,0   # long-running seeded-scheduler sweep over tests/chz + concurrency programs of examples/ and tests/golden/ (0 = default worker count too — W15-1 only reproduces there); see docs/contributing/bug-discovery.md "Seeded scheduler oracle"
 cargo run -- docs                        # print docs: no topic = full LLM reference bundle; `docs <topic>` = one (spec/syntax/concurrency); `docs std` / `docs std.<module>` = generated stdlib index/page; `docs topics` lists them
 
 cargo run -- run benches/run.chz         # Chezzi-vs-CPython bench harness (see docs/contributing/benchmarks.md)

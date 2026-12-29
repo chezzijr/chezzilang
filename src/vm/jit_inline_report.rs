@@ -208,7 +208,13 @@ pub(in crate::vm::jit) fn each_repo_program(
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let root = root.canonicalize().expect("the repo");
     let mut skipped = 0;
-    let dirs = ["std", "examples", "tests/chz", "benches/chz"];
+    let dirs = [
+        "std",
+        "examples",
+        "tests/golden",
+        "tests/chz",
+        "benches/chz",
+    ];
     for dir in dirs {
         let mut files = Vec::new();
         chz_files(&root.join(dir), &mut files);

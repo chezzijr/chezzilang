@@ -41,7 +41,7 @@ before its timing means anything.
 | `empty` | startup — empty program           | (no output) |
 
 > `primes` here is the **sequential** single-task variant. The spawned/parallel version
-> lives at `examples/primes_parallel.chz` (it's a golden test) — don't conflate them.
+> lives at `examples/concurrency/primes_parallel.chz` (it's a demo) — don't conflate them.
 
 ## Running
 
@@ -78,7 +78,7 @@ under-measures (ignores off-heap `Vec`/`HashMap` capacity). Baseline table + rea
 ## Scheduler ancestor references (Go / Rust / Python vs `--threads`)
 
 `go/nursery_fanout.go`, `rust/nursery_fanout.rs`, `py/nursery_fanout.py` are twins of
-`examples/primes_parallel.chz` (4-task CPU fan-out), each taking a worker-count argument
+`examples/concurrency/primes_parallel.chz` (4-task CPU fan-out), each taking a worker-count argument
 (`GOMAXPROCS` env for Go, argv N for Rust, `max_workers` argv for Python) so a sweep lines up
 against `chezzi run --threads=N`. Used to check the M:N scheduler's idle-worker policy
 (W8-7/W8-8) against the owning ancestors instead of reasoning about it.

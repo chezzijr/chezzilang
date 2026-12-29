@@ -107,7 +107,7 @@ Each stage lands with failing-then-green tests and gc-stress, and is measured ag
 
   The rest is stored, compared, printed or given to a native function. These are upper bounds: a compiler must prove
   each case. The examples are small, and two echo servers make about half of their enums; with each program counted
-  equally, 63% of the enums and 38% of the structs of the examples fall in the three rows. `examples/primes_parallel.chz`
+  equally, 63% of the enums and 38% of the structs of the examples fall in the three rows. `examples/concurrency/primes_parallel.chz`
   ran out of time and is not in the table. In compiled code a loop step with one such object took 160-350 cycles
   (620 for `m.get(k)` with a missing key), and 52 or less without it. A `?` or a tuple took 580-760: it also left
   compiled code. The older count (2026-12-27: 29 of 2,652 constructor calls, 1.1%) was a text scan: it left out

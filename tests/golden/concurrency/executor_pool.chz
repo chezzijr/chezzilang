@@ -1,0 +1,27 @@
+# B3.6 `--parallel` golden: Executor tasks run on the bounded pool. Each submitted closure captures
+# the result Channel by handle (Go: a goroutine's closure shares its captures) and sends its value;
+# `shutdown` drains the three tasks onto the pool and joins them, then main collects and SORTS what
+# it gathered, so the printed order is fixed however the pool threads interleave (decision A/F,
+# deterministic-by-construction). Run with: chezzi run --parallel tests/golden/concurrency/executor_pool.chz
+
+import Executor from std.concurrency.executor
+
+fn main() {
+    out := Channel[int]()
+    ex := Executor.new(3)
+    _ := ex.submit(fn(_): out.send(30))     # captures `out` by handle; runs on a pool thread
+    _ := ex.submit(fn(_): out.send(10))
+    _ := ex.submit(fn(_): out.send(20))
+    ex.shutdown()                     # drains the three tasks onto the pool and joins them
+    nums: List[int] = []
+    for _ in 0..3 {
+        v := out.recv() else: panic("out closed")
+        nums.push(v)
+    }
+    nums.sort_by(fn(a: int, b: int) -> int: a - b)
+    for x in nums {
+        print(x)
+    }
+}
+
+main()

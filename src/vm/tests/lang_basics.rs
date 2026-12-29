@@ -1107,11 +1107,11 @@ fn vm_generator_basic_for_loop() {
     assert_eq!(run(src), "1\n2\n3\n");
 }
 
-/// Golden: the `examples/generators.chz` showcase (free-fn + struct-method generators, `for`,
+/// Golden: the `examples/basics/generators.chz` showcase (free-fn + struct-method generators, `for`,
 /// explicit `.next()`, and an `Iterator[T]`-bounded generic) produces exactly this output.
 #[test]
 fn golden_generators_chz() {
-    let out = run(include_str!("../../../examples/generators.chz"));
+    let out = run(include_str!("../../../examples/basics/generators.chz"));
     assert_eq!(out, "0\n1\n2\n10\n11\n12\n0\n1\nNone\n5\n");
 }
 
@@ -1145,16 +1145,6 @@ fn vm_generator_inferred_struct_method() {
     let src = "struct Box {\n    n: int\n    fn each(self) -> Iterator[int] {\n        i := 0\n        while i < self.n {\n            yield i\n            i = i + 1\n        }\n    }\n}\nfn main() {\n    b := Box(3)\n    for x in b.each() {\n        print(x)\n    }\n}\nmain()\n";
     assert_eq!(run(src), "0\n1\n2\n");
     assert_eq!(run_capture(src).unwrap(), "0\n1\n2\n");
-}
-
-/// Q1 golden: the inference-only `examples/generators_inferred.chz` showcase (free-fn + struct-method
-/// generators, no `-> Iterator[T]` anywhere) produces exactly this output.
-#[test]
-fn golden_generators_inferred_chz() {
-    let src = include_str!("../../../examples/generators_inferred.chz");
-    let expect = "0\n1\n2\n3\n4\n2\n4\n6\n";
-    assert_eq!(run(src), expect);
-    assert_eq!(run_capture(src).unwrap(), expect);
 }
 
 /// F3 path C: a PENDING generator passed DIRECTLY as a spawn arg now CROSSES by handle (M3.4)

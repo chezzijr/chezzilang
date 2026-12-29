@@ -1,0 +1,56 @@
+# std.json: `json.decode[T](s)` reads JSON text straight into a struct, map, list or scalar. Bad JSON or
+# a wrong type comes back as an error. A brace inside a string is written twice, `{{`, because a single
+# one starts an interpolation.
+#
+#   chezzi run examples/stdlib/json_decode.chz
+
+import std.json
+
+struct Address {
+    city: str
+    zip: str
+}
+
+struct User {
+    name: str
+    age: int
+    active: bool
+    score: float
+    nick: str?              # optional: absent or null → None
+    tags: List[str]
+    address: Address        # nested struct
+}
+
+src := "{{\"name\":\"Ada\",\"age\":36,\"active\":true,\"score\":9.5,\"tags\":[\"math\",\"cs\"],\"address\":{{\"city\":\"London\",\"zip\":\"NW1\"}},\"extra\":\"ignored\"}}"
+
+match json.decode[User](src) {
+    ?u {
+        print(u.name + ", age {u.age}, active={u.active}")
+        print("score={u.score}, tags=" + ",".join(u.tags))
+        print("city=" + u.address.city + " zip=" + u.address.zip)
+        match u.nick {
+            ?n: print("nick=" + n)
+            None: print("no nick")
+        }
+    }
+    !e {
+        print("decode failed: " + e.error())
+    }
+}
+
+# Decode straight into a typed map and a list.
+match json.decode[Map[str, int]]("{{\"a\":1,\"b\":2,\"c\":3}}") {
+    ?m: print("map total={m["a"] + m["b"] + m["c"]}")
+    !e: print("err: " + e.error())
+}
+
+match json.decode[List[float]]("[1.5, 2.5, 3.0]") {
+    ?xs: print("list len={xs.len()}")
+    !e: print("err: " + e.error())
+}
+
+# Type mismatches and missing keys come back as an error with a path.
+match json.decode[User]("{{\"name\":\"x\",\"age\":\"oops\"}}") {
+    ?u: print(u.name)
+    !e: print("rejected: " + e.error())
+}

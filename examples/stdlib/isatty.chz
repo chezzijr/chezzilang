@@ -1,0 +1,10 @@
+# Asks if stdin, stdout and stderr are a terminal. In a terminal all three are true; with `| cat` stdout
+# is false.
+#
+#   chezzi run examples/stdlib/isatty.chz
+
+import std.io
+
+io.print("stdout isatty: {io.isatty()}")
+io.print("stdin  isatty: {io.isatty_stdin()}")
+io.print("stderr isatty: {io.isatty_stderr()}")

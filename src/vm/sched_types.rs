@@ -580,7 +580,7 @@ pub(super) struct EagerScope {
     /// private sched too, so wake is no longer the reason two nested eager nurseries on the same
     /// thread's chain must share one sched — the reason is the FAULT predicate. Giving each nursery
     /// its own sched reintroduced exactly the cross-nursery deadlock the flat scheduler was built to
-    /// kill — measured, `examples/parallel_cross_nursery_{circular,fanout}.chz` both faulted
+    /// kill — measured, `tests/golden/concurrency/parallel_cross_nursery_{circular,fanout}.chz` both faulted
     /// `deadlock: every task in this parallel block is blocked…`. One sched with one scope per
     /// nursery restores it: the inline owner drains the GLOBAL queue, so it runs a sibling scope's
     /// fiber, and the body stays counted awake until it parks.

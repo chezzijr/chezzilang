@@ -173,8 +173,8 @@ fn golden_ffi_chz_via_run_file() {
         eprintln!("SKIP golden_ffi_chz_via_run_file: {why}");
         return;
     }
-    let path = fixture("examples/ffi.chz");
-    let expected = std::fs::read_to_string(fixture("examples/ffi.expected")).unwrap();
+    let path = fixture("examples/ffi/ffi.chz");
+    let expected = std::fs::read_to_string(fixture("examples/ffi/ffi.expected")).unwrap();
     let (out, _err, res, _) = run_file(&path);
     assert!(res.is_ok(), "{res:?}");
     assert_eq!(out, expected);
@@ -190,8 +190,8 @@ fn golden_ffi_ptr_chz_via_run_file() {
         eprintln!("SKIP golden_ffi_ptr_chz_via_run_file: {why}");
         return;
     }
-    let path = fixture("examples/ffi_ptr.chz");
-    let expected = std::fs::read_to_string(fixture("examples/ffi_ptr.expected")).unwrap();
+    let path = fixture("tests/golden/ffi/ffi_ptr.chz");
+    let expected = std::fs::read_to_string(fixture("tests/golden/ffi/ffi_ptr.expected")).unwrap();
     let (out, _err, res, _) = run_file(&path);
     assert!(res.is_ok(), "{res:?}");
     assert_eq!(out, expected);
@@ -210,8 +210,8 @@ fn golden_ffi_struct_chz_via_run_file() {
         eprintln!("SKIP golden_ffi_struct_chz_via_run_file: {why}");
         return;
     }
-    let path = fixture("examples/ffi_struct.chz");
-    let expected = std::fs::read_to_string(fixture("examples/ffi_struct.expected")).unwrap();
+    let path = fixture("examples/ffi/ffi_struct.chz");
+    let expected = std::fs::read_to_string(fixture("examples/ffi/ffi_struct.expected")).unwrap();
     let (out, _err, res, _) = run_file(&path);
     assert!(res.is_ok(), "{res:?}");
     assert_eq!(out, expected);
@@ -229,8 +229,8 @@ fn golden_ffi_qsort_chz_via_run_file() {
         eprintln!("SKIP golden_ffi_qsort_chz_via_run_file: {why}");
         return;
     }
-    let path = fixture("examples/ffi_qsort.chz");
-    let expected = std::fs::read_to_string(fixture("examples/ffi_qsort.expected")).unwrap();
+    let path = fixture("examples/ffi/ffi_qsort.chz");
+    let expected = std::fs::read_to_string(fixture("examples/ffi/ffi_qsort.expected")).unwrap();
     let (out, _err, res, _) = run_file(&path);
     assert!(res.is_ok(), "{res:?}");
     assert_eq!(out, expected);
@@ -246,8 +246,8 @@ fn golden_ffi_str_chz_via_run_file() {
         eprintln!("SKIP golden_ffi_str_chz_via_run_file: {why}");
         return;
     }
-    let path = fixture("examples/ffi_str.chz");
-    let expected = std::fs::read_to_string(fixture("examples/ffi_str.expected")).unwrap();
+    let path = fixture("tests/golden/ffi/ffi_str.chz");
+    let expected = std::fs::read_to_string(fixture("tests/golden/ffi/ffi_str.expected")).unwrap();
     let (out, _err, res, _) = run_file(&path);
     assert!(res.is_ok(), "{res:?}");
     assert_eq!(out, expected);
@@ -271,8 +271,8 @@ fn golden_ffi_int_chz_via_run_file() {
         );
         return;
     }
-    let path = fixture("examples/ffi_int.chz");
-    let expected = std::fs::read_to_string(fixture("examples/ffi_int.expected")).unwrap();
+    let path = fixture("tests/golden/ffi/ffi_int.chz");
+    let expected = std::fs::read_to_string(fixture("tests/golden/ffi/ffi_int.expected")).unwrap();
     let (out, _err, res, _) = run_file(&path);
     assert!(res.is_ok(), "{res:?}");
     assert_eq!(out, expected);
@@ -375,14 +375,14 @@ fn flag_usage_deterministic_parity() {
     );
 }
 
-/// std.log golden: `examples/log_demo.chz` exercises gating, all 4 level formats, set_level, an
+/// std.log golden: `examples/stdlib/log_demo.chz` exercises gating, all 4 level formats, set_level, an
 /// injectable prefix, the pure `format_line`, and stderr-default + stdout target in one program.
 /// Log lines land on STDERR, so `.expected` pins the STDERR stream; discrimination asserts prove the
 /// stream routing against both streams.
 #[test]
 fn golden_log_demo_via_run_file() {
-    let path = fixture("examples/log_demo.chz");
-    let expected = std::fs::read_to_string(fixture("examples/log_demo.expected")).unwrap();
+    let path = fixture("examples/stdlib/log_demo.chz");
+    let expected = std::fs::read_to_string(fixture("examples/stdlib/log_demo.expected")).unwrap();
     let (out, err, res, _) = run_file(&path);
     assert!(res.is_ok(), "{res:?}");
     assert_eq!(err, expected); // the pinned STDERR stream
@@ -519,27 +519,28 @@ fn test_lazy_map_filter_compose() {
     assert_eq!(out, "[2, 4, 6, 8]\n[0, 2, 4]\n");
 }
 
-/// M8+ golden: `examples/fs_mutations.chz` — the std.fs mutation surface (mkdir/append/rename/
+/// M8+ golden: `tests/golden/stdlib/fs_mutations.chz` — the std.fs mutation surface (mkdir/append/rename/
 /// copy/remove_file/remove_dir) as a self-cleaning round-trip. The script writes into the
-/// gitignored `examples/.fs_scratch` and tears it down; the test pre/post-removes the scratch so a
+/// gitignored `tests/.fs_scratch` and tears it down; the test pre/post-removes the scratch so a
 /// prior crash cannot poison the run, and asserts byte-identical stdout against a literal golden.
 #[test]
 fn golden_fs_mutations_via_run_file() {
-    // Serialize against the other fs golden: both write the single fixed examples/.fs_scratch.
+    // Serialize against the other fs golden: both write the single fixed tests/.fs_scratch.
     let _g = crate::native::fs::FS_SCRATCH_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let scratch = fixture("examples/.fs_scratch");
+    let scratch = fixture("tests/.fs_scratch");
     let _ = std::fs::remove_dir_all(&scratch); // guard against a stale dir from a crashed run
-    let path = fixture("examples/fs_mutations.chz");
-    let expected = std::fs::read_to_string(fixture("examples/fs_mutations.expected")).unwrap();
+    let path = fixture("tests/golden/stdlib/fs_mutations.chz");
+    let expected =
+        std::fs::read_to_string(fixture("tests/golden/stdlib/fs_mutations.expected")).unwrap();
     let (out, _err, res, _) = run_file(&path);
     assert!(res.is_ok(), "{res:?}");
     assert_eq!(out, expected);
     // The round-trip removes its own scratch; assert nothing leaked into the working tree.
     assert!(
         !scratch.exists(),
-        "fs_mutations.chz left examples/.fs_scratch behind"
+        "fs_mutations.chz left tests/.fs_scratch behind"
     );
     let _ = std::fs::remove_dir_all(&scratch);
 }
@@ -549,7 +550,7 @@ fn golden_fs_mutations_via_run_file() {
 /// SECOND run of the same file: there is one engine, so diffing two traces proves nothing.
 #[test]
 fn stack_trace_reports_call_chain() {
-    let path = fixture("examples/stack_trace.chz");
+    let path = fixture("tests/golden/syntax/stack_trace.chz");
     let (_out, _err, res, _) = run_file(&path);
     let e = res.expect_err("program should fault");
     assert_eq!(e.message, "division by zero");
@@ -559,7 +560,7 @@ fn stack_trace_reports_call_chain() {
     let lines: Vec<u32> = e.trace.iter().map(|f| f.span.line).collect();
     assert_eq!(lines, vec![16, 20, 23]);
     // The rendered trace names each file relative to the working directory, so its literal golden
-    // is `examples/stack_trace.expected`, which `tests/examples_golden.rs` runs from the repo root.
+    // is `tests/golden/syntax/stack_trace.expected`, which `tests/examples_golden.rs` runs from the repo root.
 }
 
 /// W13-20: a fault raised inside a generator's body, driven by a `for` loop in an OUTER function,

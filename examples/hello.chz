@@ -1,5 +1,7 @@
-# examples/hello.chz — touchstone program for the lexer/parser/interp milestones.
-# Doubles as golden-test + LLM-eval material.
+# A first tour: a function, a struct with a method, an enum with `match`, a loop, and an error
+# passed up with `?`.
+#
+#   chezzi run examples/hello.chz
 
 fn greet(name: str) -> str {
     return "hi {name}"

@@ -299,4 +299,4 @@ channel then gives `()` (`recv`/`try_recv`/`wait`) on **every** call thereafter,
 out to any number of receivers — like a passed `timer` deadline, but flipped on demand. (An ordinary
 channel can't be a fan-out `done()`: one `recv` takes each value, so a value reaches one
 receiver once.) `trip()` is idempotent and reuses `close()`'s wake fan-out (minus the `closed` flag, so a
-`wait` arm binds `?()` rather than the `!RecvError` of a closed channel). See `examples/channel_trip.chz`.
+`wait` arm binds `?()` rather than the `!RecvError` of a closed channel). See `tests/golden/concurrency/channel_trip.chz`.

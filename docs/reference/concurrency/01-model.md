@@ -300,7 +300,7 @@ parallel {
 print(served.load())                   # the nursery has joined — the count is final and real
 ```
 
-`examples/echo_server.chz` is the worked version. A `T!E` returned by a spawned callee and never
+`examples/concurrency/echo_server.chz` is the worked version. A `T!E` returned by a spawned callee and never
 collected is silently gone, so **never conclude "it worked" from a nursery that merely finished** —
 count what happened.
 
@@ -421,7 +421,7 @@ a task's output interleaves with the parent's and with its siblings' in **comple
 A daemon has no join, so its group shares one buffer: what a daemon prints is kept at the print, also
 when `main` ends while the daemon still runs.
 Cross-task print order is nondeterministic by contract; do not build a program (or a golden) on it.
-`examples/implicit_nursery.chz` shows a daemon and a `parallel` join, and orders its output with a
+`tests/golden/concurrency/implicit_nursery.chz` shows a daemon and a `parallel` join, and orders its output with a
 channel and the join, so it prints the same under every sink. A cancelled task's
 already-printed lines are kept, not retracted.
 

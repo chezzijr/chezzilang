@@ -137,7 +137,7 @@ FAIL users (users_test.chz) 1 nested test did not pass
   empty and stdin is at EOF, so a test never waits on the terminal.
 
 The repo's own Chezzi test suite is in `tests/chz/` (`spec/` for language behaviour, `stdlib/` for
-modules, `suites/` for nested tests and test grids), separate from `examples/` (golden-output demos). `cargo test`
+modules, `suites/` for nested tests and test grids), separate from `examples/` (demos) and `tests/golden/` (programs with a golden output). `cargo test`
 runs it through `tests/chz_suite.rs`, and `tests/chezzi_threads_cli.rs` runs it again at
 `CHEZZI_THREADS=2`. You can test a fault's message in Chezzi: `r := recover: <expr>` then
 `match r { !e { assert e.error().contains(...) } … }`. Only checker diagnostics and engine internals stay in Rust.

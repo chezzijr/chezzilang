@@ -1,4 +1,0 @@
-runtime error (examples/stack_trace.chz:12:12): division by zero
-  at divide (called at examples/stack_trace.chz:16:12)
-  at compute (called at examples/stack_trace.chz:20:11)
-  at main (called at examples/stack_trace.chz:23:1)

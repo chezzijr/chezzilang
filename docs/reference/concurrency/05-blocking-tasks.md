@@ -155,8 +155,8 @@ error of a closed file (Go `os.File.Close`).
 Run the program at more than one worker count and diff:
 
 ```sh
-chezzi run examples/concurrent_jobs.chz > a.txt
-CHEZZI_THREADS=2 chezzi run examples/concurrent_jobs.chz > b.txt
+chezzi run tests/golden/concurrency/concurrent_jobs.chz > a.txt
+CHEZZI_THREADS=2 chezzi run tests/golden/concurrency/concurrent_jobs.chz > b.txt
 diff a.txt b.txt
 ```
 

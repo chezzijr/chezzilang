@@ -1,5 +1,5 @@
 # Ancestor reference for W8-7 / W8-8 — the CPython equivalent of
-# examples/primes_parallel.chz: 4 CPU-bound tasks on a ThreadPoolExecutor, identical
+# examples/concurrency/primes_parallel.chz: 4 CPU-bound tasks on a ThreadPoolExecutor, identical
 # trial-division workload, identical ranges. N (max_workers) comes from argv.
 #
 # WEAK ORACLE for CPU work: CPython 3.14 still has a GIL by default, so wall time does not scale

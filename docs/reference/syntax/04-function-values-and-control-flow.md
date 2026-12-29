@@ -382,7 +382,7 @@ total([1, 2, 3])           # 6   (a set, a map's keys, a cursor or a generator w
 ```
 
 Lazy sequences are adapter structs over this protocol (Rust-style; see
-[`examples/iter_adapters.chz`](../../../examples/iter_adapters.chz) for `Take`/`Mapped`).
+[`examples/basics/iter_adapters.chz`](../../../examples/basics/iter_adapters.chz) for `Take`/`Mapped`).
 
 Every collection has `.iter()`, which returns a cursor of type `Iterator[T]` with `.next() -> T?` (a
 value per step, then `None` on every later call). It lets a plain collection enter an adapter pipeline:
@@ -465,9 +465,9 @@ match g.next() {            # 0
 - A task gets a generator by handle (M3.4), a module-global one too (M3.1): every task drives the
   one generator. A `next()` while another task runs it faults `generator already running` (CPython
   raises `ValueError: generator already executing`).
-- Examples: [`examples/generators.chz`](../../../examples/generators.chz),
-  [`examples/generators_inferred.chz`](../../../examples/generators_inferred.chz),
-  [`examples/generators_basic.chz`](../../../examples/generators_basic.chz).
+- Examples: [`examples/basics/generators.chz`](../../../examples/basics/generators.chz),
+  [`tests/golden/syntax/generators_inferred.chz`](../../../tests/golden/syntax/generators_inferred.chz),
+  [`tests/golden/syntax/generators_basic.chz`](../../../tests/golden/syntax/generators_basic.chz).
 
 ### The empty body: `{}`
 

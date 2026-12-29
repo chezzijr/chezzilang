@@ -1828,8 +1828,8 @@ fn disjoint_types_equality_rejected() {
         "fn main() {\n    o: int? = 1\n    print(o == 1)\n}\nmain()\n",
         "cannot compare",
     );
-    // The two shapes the shipped examples used to spell directly (`examples/empty_struct.chz`,
-    // `examples/enum_layout.chz`) — both now route through `Any`, and BOTH must stay errors when
+    // The two shapes the shipped examples used to spell directly (`tests/golden/types/empty_struct.chz`,
+    // `tests/golden/types/enum_layout.chz`) — both now route through `Any`, and BOTH must stay errors when
     // spelled disjointly, or B2 has stopped rejecting what it exists to reject.
     entry_rejects(
         "struct S {}\nstruct T {}\nfn main() {\n    print(S() == T())\n}\nmain()\n",

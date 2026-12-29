@@ -1,0 +1,4 @@
+# tests/golden/types/default_protocol/units.chz — imported only by `boxes`.
+fn factor() -> int {
+    return 5
+}

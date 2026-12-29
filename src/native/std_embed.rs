@@ -23,6 +23,27 @@ pub fn checkout_root() -> std::path::PathBuf {
     root
 }
 
+/// Every runnable print program under `root`, sorted by path: the demos in `examples/` and the print
+/// regressions in `tests/golden/`. The golden runner, the type-check gate and both fuzz corpora read it.
+pub fn example_programs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut dirs = vec![root.join("examples"), root.join("tests/golden")];
+    while let Some(dir) = dirs.pop() {
+        let entries =
+            std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+        for entry in entries {
+            let path = entry.expect("read a directory entry").path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == "chz") {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 // `STD_FILES`, `STD_ASTS`, `STD_PROTOCOLS` and the decl-backed intrinsic rows, written by
 // `crates/chezzi-native/build.rs` from `std/`.
 include!(concat!(env!("OUT_DIR"), "/std_files.rs"));

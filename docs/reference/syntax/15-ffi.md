@@ -423,7 +423,7 @@ parallel {
   nothing: use the library's non-blocking mode.
 - Do not wait on a disk file that has `fcntl` locks: closing the duplicate releases them (POSIX).
 
-A driver in one page: [`examples/ffi_fd.chz`](../../../examples/ffi_fd.chz).
+A driver in one page: [`tests/golden/ffi/ffi_fd.chz`](../../../tests/golden/ffi/ffi_fd.chz).
 
 ### `str` returns: borrowed, owned, nullable
 
@@ -547,7 +547,7 @@ print(abs(cast_int8(255)))    # 1            (255 wraps to -1, then abs); `abs(2
 The `std.ffi` type names are `native type` decls in `std/ffi.chz` (`native type ptr`,
 `native type int8 = int` … `native type float32 = float`); `native type` is std-only. A std file's
 constants are ordinary `NAME: const T = value` lets (`std/math.chz`'s `pi`, `std/ffi.chz`'s `INT8_MAX`).
-See [`examples/ffi_int.chz`](../../../examples/ffi_int.chz).
+See [`tests/golden/ffi/ffi_int.chz`](../../../tests/golden/ffi/ffi_int.chz).
 
 ### Limits
 
