@@ -39,8 +39,9 @@ comment on generics or carriers are the rules of a finished design: `git log -- 
 - **W8-19 (P2, std):** no `path.abs` and no `path.rel`. Helpers for `T?` are declined.
 - **`std.http` (P2):** `serve` has no limit on open connections.
 - **`CHEZZI_GC_STRESS=1` (tests):** some files of `tests/chz` ran into the time limit in 2026-10. Not re-measured.
-- **Raw key in an error (latent, no program reaches it):** a few defensive errors print `mod::Point` instead of `Point`. Fix: wrap
-  each in `bare_display(...)` (`crate::base::words`).
+- **Raw key in an error (P3, checker):** a struct in an `extern` signature that is not C-marshallable is printed as
+  `struct 'main::RR' is recursively defined`, not `struct 'RR'` (`src/checker/hoist.rs`); a few other defensive errors print the
+  key too. Fix: wrap each in `bare_display(...)` (`crate::base::words`).
 
 From the special-case audit, run again on 2026-12-29 ([rules](special-cases.md)):
 
