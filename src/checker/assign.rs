@@ -3,7 +3,6 @@
 
 use super::pattern::BindMode;
 use super::setup::BindSite;
-use super::tyvar::has_var;
 use super::*;
 
 impl Checker {
@@ -192,14 +191,7 @@ impl Checker {
                         // expr even when the map's key type is still `Unknown` (an empty `{}`), so
                         // `m:={}; m[1.5]=..` faults here (mirrors the literal `{1.5:..}` ban) rather
                         // than slipping past check.
-                        let idx_z = self.zonk(&idx_ty);
-                        if has_var(&idx_z) {
-                            self.defer_hashable(idx_z, index.span, "map key type");
-                        } else if !idx_z.is_unknown()
-                            && let Some(why) = self.key_ty_reject(&idx_ty)
-                        {
-                            self.error(index.span, format!("map key type {why}"));
-                        }
+                        self.check_hashable(&idx_ty, index.span, "map key type");
                         self.check_assign_value(&v, op, &val_ty, value, target.span);
                     }
                     Ty::List(elem) => {
@@ -221,6 +213,10 @@ impl Checker {
                     }
                     Ty::Unknown => {
                         self.expect_int(index, "index");
+                    }
+                    open @ Ty::Var(_) => {
+                        self.infer(index);
+                        self.unbound_use_error(obj.span, &open);
                     }
                     // A bounded `[C: IndexSet[K, V]]` type parameter is index-assignable in the body.
                     Ty::Param(name) => {
@@ -259,8 +255,7 @@ impl Checker {
                     | other @ Ty::Ptr
                     | other @ Ty::Width(_)
                     | other @ Ty::Protocol(..)
-                    | other @ Ty::Module(_)
-                    | other @ Ty::Var(_) => {
+                    | other @ Ty::Module(_) => {
                         // A struct satisfying `IndexSet` (has `index` + `set_index`) is mutable by index.
                         if let Some((set_k, set_v)) = self.index_set_kv(&other) {
                             // `x OP= v` is `x = x OP v` (owner rule U15), and the compiler lowers it

@@ -294,8 +294,14 @@ function bodies are typed before top-level statements.
 | `print(None)`, `print([])`, `[] == []`, `for x in []`, `[].len()` | accepted: the open value is consumed, never stored |
 
 Known heads work with open parts: `List[T].push`, `Map[K, V]` index/assignment, `Set[T].insert`
-and structs. A concrete expected slot (an `int` index, an argument's parameter type, a
-return or field annotation) binds an open variable through the same `assignable` relation.
+and structs. A slot that takes one type binds an open variable: an argument's parameter type, a
+return or field annotation, an index or range bound (`int`), a condition or an operand of
+`and`/`or`/`not` (`bool`), a literal or tuple pattern, the item of `x in c`, and the other operand
+of a comparison, of a bitwise operator, or of `+` beside a `str` or a list. So a loop above the
+`push` may use its variable: `for r, c in buckets[i] { print(grid[r][c]) }`. A slot that takes
+several types binds none: `x + 1` (an `int` or a `float`), `-x`, `x in b"ab"`. An `Any` slot
+takes every value, so it binds none: `print(x)` leaves the type of `x` open, and a list whose items
+are only printed is still an unresolved binding, as after `print(xs)`.
 
 A use that needs a concrete type on a completely unbound variable (a method, field, index, operator
 or call receiver) reports one error at that use and records no compiler decision:

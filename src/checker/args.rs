@@ -886,7 +886,7 @@ impl Checker {
 
     pub(super) fn expect_bool(&mut self, e: &Expr, ctx: &str) {
         let t = self.infer_value(e);
-        if t != Ty::Bool && !t.is_unknown() {
+        if !self.fits_slot(&Ty::Bool, &t) {
             self.error(e.span, format!("{ctx} must be bool, found {t}"));
         }
     }
@@ -898,7 +898,7 @@ impl Checker {
 
     /// `expect_int` for an expression the caller already inferred to `t`.
     pub(super) fn expect_int_ty(&mut self, e: &Expr, t: &Ty, ctx: &str) {
-        if *t != Ty::Int && !t.is_unknown() {
+        if !self.fits_slot(&Ty::Int, t) {
             self.error(e.span, format!("{ctx} must be int, found {t}"));
         }
     }
@@ -909,8 +909,8 @@ impl Checker {
         let t = self.infer_value(e);
         if t == self.range_ty() {
             self.error(e.span, "cannot assign to a slice");
-        } else if t != Ty::Int && !t.is_unknown() {
-            self.error(e.span, format!("index must be int, found {t}"));
+        } else {
+            self.expect_int_ty(e, &t, "index");
         }
     }
 

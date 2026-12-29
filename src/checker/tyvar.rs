@@ -77,11 +77,20 @@ pub(super) struct DeferredBound {
     pub(super) span: Span,
 }
 
-/// A map-key or set-element `Hashable` check skipped while its type held an open binding var.
+/// A map-key, set-element or searched-list-element check skipped while its type held an open binding var.
 pub(super) struct PendingHash {
     pub(super) ty: Ty,
     pub(super) span: Span,
     pub(super) what: &'static str,
+    need: Need,
+}
+
+/// What a deferred check asks of the type once it is known.
+#[derive(Clone, Copy)]
+enum Need {
+    Hashable,
+    /// The type's conditional `eq` holds: a list compares its elements in `x in xs`.
+    Eq,
 }
 
 /// A point in the store a speculative walk can roll back to.
@@ -758,12 +767,47 @@ impl Checker {
         self.judge_hashes_list(hashes);
     }
 
-    /// Defer a Hashable rejection for a map key / set element whose type still holds an open var.
-    pub(super) fn defer_hashable(&mut self, ty: Ty, span: Span, what: &'static str) {
-        self.tyvars
-            .borrow_mut()
-            .hashes
-            .push(PendingHash { ty, span, what });
+    /// Does a value of type `t` fit a slot that takes exactly `want` (an index, a condition, a
+    /// literal pattern)? An open `t` is bound to `want`: the slot names its one possible type.
+    pub(super) fn fits_slot(&self, want: &Ty, t: &Ty) -> bool {
+        let z = self.zonk(t);
+        z.is_unknown() || z == *want || (matches!(z, Ty::Var(_)) && self.join_ty(want, &z))
+    }
+
+    /// The one `Hashable` check of a map key or set element expression. A type that still holds an
+    /// open var is judged when that var's binding closes.
+    pub(super) fn check_hashable(&mut self, t: &Ty, span: Span, what: &'static str) {
+        let z = self.zonk(t);
+        // A type that no later binding can make hashable (a fn, a list) is reported now.
+        let holes = map_ty(&z, &mut |x| matches!(x, Ty::Var(_)).then_some(Ty::Unknown));
+        if has_var(&z) && (holes.is_unknown() || self.key_ty_reject(&holes).is_none()) {
+            self.defer_type_check(z, span, what, Need::Hashable);
+        } else if !z.is_unknown()
+            && let Some(why) = self.key_ty_reject(&z)
+            && self.pending_key_reject.as_deref() != Some(why.as_str())
+        {
+            self.error(span, format!("{what} {why}"));
+        }
+    }
+
+    /// `x in xs` / `xs.contains(x)` was accepted while the element type of the list `xs` is open: its
+    /// `eq` bound is asked once the type is known, as `builtin_contains_verdict` asks a known one.
+    pub(super) fn defer_list_eq(&mut self, container: &Ty, span: Span) {
+        if let Ty::List(e) = self.zonk(container)
+            && has_var(&e)
+        {
+            self.defer_type_check(*e, span, "cannot search this list:", Need::Eq);
+        }
+    }
+
+    /// Ask `need` of a type that still holds an open var when that var's binding closes.
+    fn defer_type_check(&mut self, ty: Ty, span: Span, what: &'static str, need: Need) {
+        self.tyvars.borrow_mut().hashes.push(PendingHash {
+            ty,
+            span,
+            what,
+            need,
+        });
     }
 
     fn judge_hashes_list(&mut self, hashes: Vec<PendingHash>) {
@@ -772,7 +816,11 @@ impl Checker {
             if z.is_unknown() || has_var(&z) || z.has_hole() {
                 continue;
             }
-            if let Some(why) = self.key_ty_reject(&z) {
+            let why = match h.need {
+                Need::Hashable => self.key_ty_reject(&z),
+                Need::Eq => self.eq_bounds_unsatisfied(&z),
+            };
+            if let Some(why) = why {
                 self.error(h.span, format!("{} {why}", h.what));
             }
         }

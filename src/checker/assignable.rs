@@ -2,6 +2,7 @@
 //! coerce records.
 //! Split out of `src/checker/proto.rs`. `super::*` is the parent module.
 
+use super::tyvar::has_var;
 use super::*;
 use std::collections::HashMap;
 
@@ -118,10 +119,13 @@ impl Checker {
     /// TICKET-225: a type variable on either side is bound by `solve` first, and the body below
     /// compares the zonked pair; a `false` answer rolls this call's bindings back.
     pub(super) fn assignable(&self, expected: &Ty, actual: &Ty) -> bool {
-        if !self.tyvars.borrow().any()
-            || !(super::tyvar::has_var(expected) || super::tyvar::has_var(actual))
-        {
+        if !self.tyvars.borrow().any() || !(has_var(expected) || has_var(actual)) {
             return self.assignable_zonked(expected, actual);
+        }
+        // Every value fits an `Any` slot, so the slot says nothing about an open type: `print(x)`
+        // leaves the element type of `x`'s list open.
+        if self.is_any(&self.zonk(expected)) && matches!(self.zonk(actual), Ty::Var(_)) {
+            return true;
         }
         let m = self.tyvars.borrow().mark();
         self.solve(expected, actual);
@@ -130,6 +134,11 @@ impl Checker {
             self.tyvars.borrow_mut().rollback(m);
         }
         ok
+    }
+
+    /// The accept-all protocol `Any`.
+    pub(super) fn is_any(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Protocol(p, _) if self.protocol_key(p) == "Any")
     }
 
     fn assignable_zonked(&self, expected: &Ty, actual: &Ty) -> bool {
@@ -320,7 +329,11 @@ impl Checker {
         ty: &Ty,
         item: &Ty,
     ) -> Option<Result<(), Option<String>>> {
+        // An open needle takes the item type; an `Any` item fixes none.
         let fits = |elem: &Ty| {
+            if self.is_any(elem) && matches!(self.zonk(item), Ty::Var(_)) {
+                return true;
+            }
             self.join_ty(elem, item) || self.may_be_equal(item, elem) || self.assignable(elem, item)
         };
         match ty {
@@ -333,16 +346,15 @@ impl Checker {
             }),
             // A Set or Map probe hashes the needle at run time, so the needle must be `Hashable`
             // (CPython: `[1] in {1}` raises `TypeError: unhashable`). One check, `satisfies`.
-            Ty::Set(e) => Some(if fits(e) && self.satisfies(item, "Hashable").is_ok() {
-                Ok(())
-            } else {
-                Err(None)
-            }),
-            Ty::Map(k, _) => Some(if fits(k) && self.satisfies(item, "Hashable").is_ok() {
-                Ok(())
-            } else {
-                Err(None)
-            }),
+            // A needle still open has the key type by now, and an insert checks that one.
+            Ty::Set(e) | Ty::Map(e, _) => {
+                let hashable = |t: &Ty| has_var(t) || self.satisfies(t, "Hashable").is_ok();
+                Some(if fits(e) && hashable(&self.zonk(item)) {
+                    Ok(())
+                } else {
+                    Err(None)
+                })
+            }
             // str `in` is a substring test, not `==`: the needle is a str exactly.
             Ty::Str => Some(match item {
                 Ty::Str | Ty::Unknown => Ok(()),
@@ -372,8 +384,9 @@ impl Checker {
                 | Ty::Ptr
                 | Ty::Width(_)
                 | Ty::Protocol(..)
-                | Ty::Module(_)
-                | Ty::Var(_) => Err(None),
+                | Ty::Module(_) => Err(None),
+                Ty::Var(_) if self.fits_slot(&Ty::Str, item) => Ok(()),
+                Ty::Var(_) => Err(None),
             }),
             Ty::Bytes | Ty::ByteArray => Some(match item {
                 Ty::Int | Ty::Bytes | Ty::ByteArray | Ty::Unknown => Ok(()),

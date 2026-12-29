@@ -50,7 +50,9 @@ variable. A local binding keeps its open variables (a generic value's or an empt
 `Ty::Var` across statements until its scope ends; joins (`if`/`match`/`??`/list/map/set/`==`), call
 arguments, assignments and concrete expected slots unify them through the one solver. If still
 unresolved at scope end, the binding reports once at its binding line; a conflict reports at the
-conflicting use. A completely unbound receiver or operand reports at that use and records no
+conflicting use. A slot that takes one type (an index, a condition, a literal pattern, an `in`
+item) binds the variable (`Checker::fits_slot`, `builtin_contains_verdict`, `operands_share_type`); a completely
+unbound receiver, or an operand that could have several types, reports at that use and records no
 compiler decision. A module global keeps the statement rule (its type is fixed on its own line),
 and a return-only type parameter is judged at its call. An integer or float literal is an **untyped
 constant** (Go's model) until it meets a slot; a width slot (`int8`, ...) checks representability

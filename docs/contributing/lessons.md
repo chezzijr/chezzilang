@@ -172,7 +172,9 @@ check-OK-then-broken program, and a JIT would trust the static type.
   by that binding; later uses in its scope unify them through the solver until the scope ends. Judge
   the owner record (`OpenBinding`) at scope end: an unresolved binding reports once at its binding
   line, a conflicting use reports at the use, and a completely unbound receiver/operand reports at
-  that use and records no lowering decision. Do not add a name-keyed "pin", "refine" or side table;
+  that use and records no lowering decision. Never compare an inferred type with `t != Ty::Int`: an
+  open type is not a wrong one. Ask `fits_slot` (one possible type) or `assignable`; test a new use
+  with the `push` below it, not above. Do not add a name-keyed "pin", "refine" or side table;
   the owner is the binding record, the slots are `Ty::Var`, and `solve` is the one binder. Module
   globals and untyped closure parameters keep the closed-binding rule (`Checker::closed_binding_ty`,
   `xs: List[int] = []`).
