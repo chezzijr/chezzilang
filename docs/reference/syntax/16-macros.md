@@ -1,9 +1,7 @@
 ## 19. Macros — `@macro`, `@generated_by`, `@quote`
 
-Compile-time code generation: a function marked `@macro` runs **while the program is being
-compiled**, receives syntax as data, and returns syntax that is spliced into the program. Two
-surface tokens are new: `@` starts an attribute, a macro call or a quotation; `$` marks a splice
-hole inside a quotation.
+A function marked `@macro` runs while the program compiles. It gets code as data and returns code, which takes the
+place of the call. `@` starts an attribute, a macro call or a quotation. `$` marks a hole in a quotation.
 
 ```chezzi
 import std.meta
@@ -16,41 +14,36 @@ fn twice(e: std.meta.Expr) -> std.meta.Expr {
 print(@twice(21))          # the program contains `21 + 21`; prints 42
 ```
 
-A macro's body is an ordinary Chezzi function; only the `@macro` line and the `@quote` body are
-special. `@macro` also makes the fn compile-time only: runtime code cannot call it or hold it as a
-value (the expander runs it before checking), and hover on its declaration says so. It runs on the
-VM at compile time in a sandbox, with a 10M-step budget per call site. Every call site of one macro,
-and every member it derives, shares one compiled runner; each still runs in its own VM, so state and
-fuel are per call. A macro call may stand in an argument and in a quotation ([Macro calls
-nest](#macro-calls-nest)), but not in code that a macro runs.
+- An argument is captured, not evaluated: the macro gets a `std.meta.Expr` for the code the user wrote.
+  `e.to_source()` is its text, so a macro like Rust's `assert_eq!` can report it.
+- The body of a macro is an ordinary Chezzi function. Runtime code cannot call it or hold it as a value: `` `twice` is a
+  compile-time macro; call it with `@twice(...)` ``. Hover on its declaration says so too.
+- Each call has a budget of 10 million VM steps and fresh state: a module binding that one call changes is not changed
+  for the next.
 
 ### What the sandbox is
 
-The sandbox is a **purity guard**, not a security boundary: a macro's result must be a function of
-its input, so the compile step cannot depend on the host. A macro therefore may not use a module
-whose work reaches outside the program — `std.io`, `std.fs`, `std.net`, `std.request`,
-`std.process`, `std.os`, `std.time`, `std.datetime`, `std.rand`, `std.uuid`, `std.crypto`,
-`std.ffi`, `std.log`, `std.signal` — nor `print`. Every refusal names the module and its reason; the same table
-drives the check, the message and the tests. A deterministic in-memory module (`std.json`,
-`std.string`, `std.math`, `std.encoding`, …) is usable.
+The result of a macro must depend only on its input. So a macro may not `print`, and may not use a module that reaches
+outside the program: `std.io`, `std.fs`, `std.net`, `std.request`, `std.process`, `std.os`, `std.time`, `std.datetime`,
+`std.rand`, `std.uuid`, `std.crypto`, `std.ffi`, `std.log`, `std.signal`. The error names the module and the reason. The
+rule is per module: `crypto.sha256` is refused too. Other modules (`std.json`, `std.string`, `std.math`,
+`std.encoding`, …) are fine.
 
-A macro the sandbox admits runs **with the compiler's own privileges**, as build-time code. That
-matters when a macro comes from a dependency: review a vendored macro the way you review vendored
-code, because the compiler does not isolate it from the build machine. Per-member capabilities
-(admitting `crypto.sha256` while refusing `crypto.random_bytes`) are a future refinement; nothing
-in the build classifies members by purity today.
+This is not a security boundary. A macro runs with the privileges of the compiler, so review a macro from a dependency
+as you review its code.
 
 ### Attributes
 
-An attribute is a line `@name` or `@name(args)` that decorates the declaration below it. It is
-recognised by its own line end — `@twice(1 + 2)` on one line is a macro **call**, not an attribute.
+An attribute is `@name` or `@name(args)` on a line of its own above a declaration. (`@twice(1 + 2)` inside a line is a
+macro call.) Each attribute runs the macro `name`:
 
-Every attribute is a macro call: `@name(args)` runs macro `name`. A macro whose first parameter is a
-`std.meta.Member` gets the `fn` below it and gives it a new body ([Macros that rewrite a
-function](18-function-macros.md)). Any other macro is a label: it must return
-`std.meta.Attr` or `List[std.meta.Attr]`, and the expander replaces the written attribute with the
-returned list. A derive reads the result through `Struct.attrs`, `Field.attrs` or `Variant.attrs`. The
-name resolves in the module that writes it, so a module imports the macro it uses:
+| The macro | Effect |
+|---|---|
+| its first parameter is a `std.meta.Member` | gets the `fn` below it and gives it a new body ([Macros that rewrite a function](18-function-macros.md)) |
+| any other | a label: returns `std.meta.Attr` or `List[std.meta.Attr]`, which replaces the written attribute |
+
+A derive reads the labels in `Struct.attrs`, `Enum.attrs`, `Field.attrs` or `Variant.attrs`. A module imports the
+macros it uses:
 
 ```chezzi
 import Schema, Decoder, Encoder, rename, rename_all from std.codec
@@ -62,42 +55,30 @@ struct Profile(Schema) {
 }
 ```
 
-Without the import, `@rename` is `unknown macro '@rename'`: a user cannot invent an attribute, and a
-misspelled one is reported instead of ignored. The macro validates its own arguments, so `@rename(42)`
-is refused by `rename`, at the annotation.
-
-Three spellings stay compiler forms, because they configure expansion before any macro can run:
-`@macro` (the fn is compile-time), `@generated_by(m)` (the protocol member is generated by `m`) and
-`@quote` (a quotation). They are the bootstrap carve-out and are never resolved as macros. For the
-same reason a macro may not return an `Attr` named `macro` or `generated_by`: only source writes a
-compiler form, so a returned one is a compile error at the annotation.
-
-Where attributes are accepted: a module-level `fn` (including a `@macro` function), a `struct` or
-`enum` declaration (a type-wide attribute), struct fields, struct methods and test methods, enum
-variants and methods, and protocol members. A module-level attribute on anything else (`import`,
-`type`, `protocol`) is a parse error. An attribute name is one identifier: it carries no namespace.
-
-One `@generated_by` per protocol member: writing two is a compile error. (Two different protocols
-may each mark a member; the first listed protocol to provide a body wins, and a user-written method
-always wins.)
+- Without the import, or with a misspelled name, it is ``unknown macro `@rename` ``.
+- The macro checks its own arguments: `@rename(42)` is an error at the annotation.
+- The name is one identifier, with no module prefix.
+- Legal places: a `struct`, an `enum`, a module-level `fn` (a macro too), a field, a method, a variant, a protocol member.
+  Above an `import`, a `type`, a `protocol` or a `test` it is an error.
+- `@macro`, `@generated_by(m)` and `@quote` belong to the compiler and are not macros. A macro may not return an `Attr`
+  named `macro` or `generated_by`.
+- One protocol member has at most one `@generated_by`.
 
 ### Quoting and splicing
 
-`@quote` captures the expression below it as a `std.meta.Expr` value instead of evaluating it:
+`@quote` gives the code below it as a value instead of running it:
 
 | Syntax | Meaning |
 |---|---|
-| `@quote: expr` | one quoted expression (or a block holding one expression statement) |
+| `@quote: expr` | one expression (or a block with one expression statement) |
 | `@quote { … }` of statements | a `std.meta.ExprKind.Block` of `std.meta.Stmt` values |
-| `@quote { … }` of `fn` declarations | one `std.meta.Member` (one `fn`) or a `List[Member]` (several) |
-| `$(e)` | splice the syntax value `e` here |
-| `$(xs...)` | splice every element of a list |
-| `$name` | sugar for `$(name)` |
-| `$` outside a quotation | parse error (`a `$` hole is only allowed inside an `@quote` body`) |
+| `@quote { … }` of `fn` declarations | a `std.meta.Member` for one `fn`, a `List[Member]` for more |
+| `$(e)` | put the syntax value `e` here |
+| `$(xs...)` | put every element of a list here: in a list, tuple, set, map or the arguments of a call |
+| `$name` | short for `$(name)` |
 
-A quotation holds every expression and every statement that a function body can hold: a loop, an
-assignment, a closure, a comprehension, a string with `{…}`. So does a macro argument. A hole fits
-wherever an expression fits, also inside a string's `{…}`: `@quote: "v={$(e)}"`.
+A quotation and a macro argument hold every expression and statement that a function body can hold. An import or a type
+declaration is not one of them. A hole fits wherever an expression fits, also in a string:
 
 ```chezzi fragment
 @quote: [x * 2 for x in $(e)]
@@ -113,17 +94,11 @@ wherever an expression fits, also inside a string's `{…}`: `@quote: "v={$(e)}"
 }
 ```
 
-`$(xs...)` works in a list, tuple, set, map or call argument list. A hole that is a whole statement
-may hold a `Block`: its statements take the hole's place. An import and a type declaration are legal
-only at the top level of a module, so a quotation has none.
+- Outside a quotation: ``a `$` hole is only allowed inside an `@quote` body``.
+- A hole that is a whole statement may hold a `Block`: its statements take the place of the hole.
+- An error in quoted code points at the call. An error in the code of a hole points at that code.
 
-Literal parts of a quotation carry the call site's span; spliced (hole) parts keep their own, so a
-diagnostic can point at the user's field. Quotation-introduced constructors resolve through an
-internal `$meta` alias that no user binding can shadow. Nested quotations are not supported.
-
-**A local of a quotation belongs to that quotation.** Each name it binds (a `let`, a `for`, a
-comprehension, a `match` arm, a `wait` arm, a parameter of a closure, a nested `fn` and its
-parameters, the error of an `else` guard) is hidden from all other code. A hole never sees it:
+**A local of a quotation belongs to that quotation.** All other code, the holes too, cannot see it:
 
 ```chezzi
 import std.meta
@@ -137,19 +112,17 @@ t := 7
 print(@scaled(t))   # 207: the caller's `t`, not the parameter
 ```
 
-- A name used before the quotation binds it, or that it never binds, is not a local.
-- The name, the parameters and the type parameters of a quoted member `fn` are its signature and
-  stay as written.
-- Another quotation does not see the local. To share one between two quotations, name it with
-  `gensym("tmp")` and splice the identifier. `ident("t")` is the caller's `t`.
-- `to_source()` and error messages show the name as written. The payload of `ExprKind.Ident` and
-  `Stmt.Let` for such a name has a hidden suffix.
-- A bare name in a `match` arm (`Red:`) is a variant when the macro's module or the caller imports
-  that variant (`import Red from Color`), and a binder otherwise. The name of a constant of the
-  macro's module is an error there, as in plain code.
+- The locals are the names that it binds: a `let`, a `for`, a comprehension, a `match` or `wait` arm, a closure
+  parameter, a nested `fn` and its parameters, the error of an `else` guard. A name used before the quotation binds it is
+  not a local.
+- The name, the parameters and the type parameters of a quoted member `fn` stay as written.
+- To share a local between two quotations, name it with `gensym("tmp")` and splice that.
+- `to_source()` and error messages show the name as written. The payload of `ExprKind.Ident` and `Stmt.Let` has a hidden
+  suffix.
+- A bare name in a `match` arm (`Red:`) is a variant when the macro's module or the caller imports that variant
+  (`import Red from Color`), and a binder otherwise. A constant of the macro's module is an error there, as in plain code.
 
-**A name in a quotation means the macro module's own name.** When the module that holds the `@quote`
-declares or imports the name at its top level, the spliced code uses that one, wherever the call stands:
+**Any other name means what it means in the macro's module**, when that module declares or imports it at its top level:
 
 ```chezzi fragment
 # lib.chz
@@ -172,23 +145,15 @@ fn show(_twice: int) -> int {
 }
 ```
 
-- The caller imports only the macro. This holds for functions, bindings, types, variants, modules and
-  the types in the signature of a quoted member. The name may start with `_`; a `_` field or method
-  of a struct stays private to its module.
-- A binding is read when the code runs, so a value that the macro's module assigned later is seen. As with
-  `lib.x = 1`, code in another module cannot assign it.
-- A name that the macro's module does not bind is the caller's (`K` in `@quote: K + 1`, or `print`).
-- `std.meta.ident("x")`, a macro argument and a field's default always mean the caller's names.
-
-A binder that a macro builds from strings (`std.meta.Pat`, `Stmt.Let`) keeps its spelling: with a
-plain name it shadows the caller's name in the holes in its scope. `gensym` gives a `$` name, which
-no source can spell; the expander gives each splice its own copy. `gensym` is task-safe within a run.
-
-### Macro arguments are syntax
-
-Each argument of `@name(...)` is captured, not evaluated — the macro receives a `std.meta.Expr`
-for the source the user wrote. A macro decides what to do with it, which is how a Rust-style
-`assert_eq!` can report the argument's own text (`expr.to_source()`).
+- So the caller imports only the macro. This holds for functions, bindings, types, variants, modules and the types in
+  the signature of a quoted member, `_` names included. A `_` field or method of a struct stays private to its module.
+- A binding is read when the code runs, so a later assignment in the macro's module is seen. Code in another module
+  cannot assign it.
+- A name that the macro's module does not have is the caller's (`K` in `@quote: K + 1`, or `print`).
+- `std.meta.ident("x")`, a macro argument and the default of a field always mean the caller's names.
+- A binder that a macro builds from a string (`std.meta.Pat`, `Stmt.Let`) keeps that name, and shadows the caller's name in
+  the holes in its scope. `gensym` gives a name with a `$` that no source can write, and that is different in each
+  expansion. Several tasks of one macro may call it.
 
 ### Macro calls nest
 
@@ -211,34 +176,31 @@ print(@next(@next(4)))      # 6
 print(@next_two(4))         # 6
 ```
 
-- The outer call runs first. It gets the inner call as syntax (`e.to_source()` is `"@next(4)"`), and the
-  calls in its result run after it.
-- The name of a call in a quotation follows the rule for names: it is the macro that the quotation's
-  module declares or imports, `_` ones included, and the caller's when that module has none. The caller
-  imports only the macro it writes.
-- Calls in a generated member and in the arguments of a returned `Attr` run too. A derive sees the
-  attribute's argument after that.
-- A macro may return a call of itself, on a smaller argument for example. More than 128 levels, or more
-  than 10,000 calls from one written call, is a compile error at the written call.
-- Code that a macro runs (its body, its defaults, a helper) may not call a macro: put the call in the
-  quotation that the macro returns.
+- The outer call runs first and gets the inner call as syntax (`e.to_source()` is `"@next(4)"`). The calls in its result
+  run after it.
+- A macro name in a quotation follows the rule for names above.
+- Calls in a generated member and in the arguments of a returned `Attr` run too, before a derive sees the attribute.
+- A macro may return a call of itself. More than 128 levels, or more than 10,000 calls from one written call, is a compile
+  error at the written call.
+- Code that a macro runs (its body, its defaults, a helper) may not call a macro. Put the call in the quotation that it
+  returns.
 
 ### Generating protocol members: `@generated_by(m)`
 
-A protocol marks a member as generated, and each type that lists the protocol gets the member from
-the macro `m`. The macro is called with the member's signature (`std.meta.Member`) and the type's
-declaration (`std.meta.Item`: `Struct(s)` or `Enum(e)`). It returns one of three shapes, selected
-by the result's wire tag: an `Expr` body (an `ExprKind.Block` is a statement-list body), one
-`Member`, or a `List[Member]`. A returned member carries its own signature — parameters, return
-type, type parameters and where-bounds — so a derive can also add helper methods beside the
-required one. A member whose name matches the marked member supplies it with that signature; the
-checker still owns conformance, so a wrong signature is an ordinary conformance error, never an
-expander refusal. Two returned members with one name are a compile error at the marked member.
+A protocol can mark a member as generated. Each type that lists the protocol then gets that member from the macro `m`:
 
-```chezzi fragment
+```chezzi
 import std.meta
 import Item from std.meta
-import describe from vendor.derive
+
+@macro
+fn describe(sig: std.meta.Member, item: Item) -> std.meta.Expr {
+    text := match item {
+        Item.Struct(s): s.to_source()      # "struct Point"
+        Item.Enum(e): e.to_source()
+    }
+    return std.meta.Expr(sig.span, std.meta.ExprKind.Str(text))
+}
 
 protocol Described {
     @generated_by(describe)
@@ -250,36 +212,41 @@ struct Point(Described) {
     y: int
 }
 
-print(Point(1, 2).describe())    # "struct Point"
+print(Point(1, 2).describe())    # struct Point
 ```
 
-The generated member is spliced as an ordinary method, so the checker and compiler need to know
-nothing about macros. A `@generated_by` marking may live in the type's own module or in any
-imported module, `std` included; the macro name in a marking resolves in the **marking's module**
-(a sibling function, or that module's own `from`-import), not in the entry. That macro must be
-public: a `_` name is module-private and cannot be bound in the listing module, so a marking in
-another module may not name one. A marking that no type of the program lists generates nothing and is not
-reported as unused; its own attribute is still validated, so a malformed marking (no macro name,
-two names) is a compile error wherever it is written. A type triggers the protocols it
-lists — and the checker requires listing a
-protocol's parents too, so a generated parent member triggers from that listing. When two listed
-protocols mark the same member name, the first listed **on the type** provides the body, and a
-user-written method always wins. A generic protocol binds by substitution: `struct S(P[int])`
-generates `P`'s member with `T := int`, and `struct B[T: Schema](P[T])` carries the bound as a
-receiver bound.
+The macro gets the signature of the member and the declaration of the type, `Item.Struct(s)` or `Item.Enum(e)`. It
+returns one of:
 
-A listing is matched to a marking by identity — the protocol's declaring module plus its declared
-name, resolved through the listing module's imports — never by spelling alone. All three listing
-spellings trigger an imported marking: a bare from-import name (`import Schema from codec`, then
-`struct U(Schema)`), an alias (`import Schema as S from codec`, then `struct U(S)`), and a dotted
-prefix (`import codec`, then `struct U(codec.Schema)`). A same-named protocol declared locally
-does not steal the trigger: each listing gets its own protocol's marking. A listing spelled through
-a local `type` alias (`type S = Schema`, then `struct U(S)`) is not matched: the checker accepts it
-as the protocol, but the expander resolves declarations and imports only, so no member is generated
-and the checker then reports the missing member.
+| Result | Meaning |
+|---|---|
+| `Expr` | the body of the member; an `ExprKind.Block` is a body of statements |
+| `Member` | the member with its own signature (parameters, return type, type parameters, bounds) |
+| `List[Member]` | the member and helper methods; two with one name are a compile error |
 
-`std.codec` owns such markings for its `Schema` and `Shaped` protocols, so a type needs no local
-derive copy:
+The checker sees the result as a written method, so a wrong signature is the usual error, `'S' lists P but does not
+satisfy it (method 'f' has the wrong signature)`.
+
+**Which body a type gets**
+
+- A method that the user wrote always wins.
+- When two listed protocols mark the same member name, the first one in the type's list gives the body.
+- A type lists the parents of a protocol too, so a generated member of a parent comes from that listing.
+- `struct S(P[int])` gets the member of `P[T]` with `T` as `int`. `struct B[T: Schema](P[T])` keeps the bound.
+- The marking may be in any module, `std` too. A type can list its protocol as `Schema`, as `S` after `import Schema as S
+  from codec`, or as `codec.Schema`. A local protocol of the same name is a different one.
+- A local `type` alias of a protocol (`type S = Schema`, `struct U(S)`) generates nothing, so the checker reports the
+  missing member.
+
+**The macro in a marking**
+
+- Its name means what it means in the module of the marking.
+- For a type in another module it must be public: a name with `_` is an error.
+- A marking that no type lists does nothing, but its form is still checked: `@generated_by` with no name is a compile error.
+
+### `std.codec`
+
+`Schema` in `std.codec` generates `read` and `write`, so a type goes to and from any document format:
 
 ```chezzi
 import std.json
@@ -304,32 +271,48 @@ json.encode(Team([User(1, "ann")], None))
 # {"users":[{"id":1,"name":"ann"}],"lead":null,"title":"untitled"}
 ```
 
-`Decoder`/`Encoder` are imported in the listing module because the protocol's signatures spell those
-names there. `to_json` is an ordinary default method
-of `Schema`: the text that `json.encode` writes for the value.
+- Import `Decoder` and `Encoder` too: the signatures of the members name them.
+- `value.to_json()` is the text that `json.encode(value)` gives. `Team.read(json_decoder(tree))` reads a tree from
+  `json.parse`.
+- `json.decode[T]` and `json.encode` use these members wherever the type stands: `T` itself, a field of a plain struct, an
+  element of a list or tuple, a map value, a `T?`. A protocol of your own named `Schema` has no such effect.
 
-`json.decode[T]` and `json.encode` use a type's own members wherever the type stands: `T` itself, a
-field of a plain struct, an element of a list or tuple, a map value, a `T?`. This is decided by the
-protocol listed, so a protocol of your own named `Schema` changes nothing. `Team.read` on a
-`json_decoder(tree)` does the same for a tree that `json.parse` gave.
+**Types of a field or payload:** `int`, `float`, `str`, `bool`, `List[T]`, `Map[str, T]`, `T?`, or a struct or enum with its
+own `read` and `write`, nested to any depth. Any other type is a compile error at the field, unless you write `read` and `write`
+by hand: a tuple, a `Set`, a generic type, a map with another key, a `type` alias, a type parameter.
 
-A field or payload type may be `int`, `float`, `str`, `bool`, `List[T]`, `Map[str, T]`, `T?` or the
-name of a type with its own `read` and `write`, nested to any depth. A name that starts with a
-capital letter is taken as such a type (`User.read`), so it must be a struct or enum name, not a
-`type` alias. Any other type (a tuple, a `Set`, a generic type, a map whose key is not `str`, a type
-parameter) is a compile error at the field; write `read` and `write` by hand for it.
+**Documents**
 
-Reading a struct ignores an unknown key. A missing key takes the field's default, evaluated only
-then; without a default a `T?` field is `None`, and any other field is an error. An error names the
-place: `expected int, found string at $.users[1].id`, `missing key 'name' at $`. A default runs as it
-does in `Team()`: its names are the module's, and a fault in it points at the field's line. The
-derive keeps each default in a hidden static method, which `chezzi expand` prints as
-`_default$title`.
+| Type | Document |
+|---|---|
+| struct | an object of its fields |
+| enum, unit variant | `"V"` |
+| enum, one payload | `{"V": p}` |
+| enum, more payloads | `{"V": [p0, p1, …]}` |
 
-The two members work with any format. A format is a `Source` (one value of a parsed document: `kind`,
-`int`, `float`, `str`, `bool`, `get`, `items`, `entries`) and a `Sink` (one call per written
-token): `Team.read(Decoder(MySource(doc)))` and `team.write(Encoder(MySink()))` need no change to
-`Team`. A hand-written member works on the same `Decoder` and `Encoder`:
+- An unknown key is ignored. An unknown variant is an error.
+- A missing key takes the default of the field, which is evaluated only then. Without a default a `T?` field is `None`,
+  and any other field is an error.
+- An error names the place: `expected int, found string at $.users[1].id`, `missing key 'name' at $`.
+- A default runs as in `Team()`: its names are those of the module, and a fault in it points at the line of the field.
+
+**Names in the document**
+
+| Attribute | Above | Effect |
+|---|---|---|
+| `@rename("wire")` | a field or variant | its name in the document; wins over `@rename_all` |
+| `@rename_all("style")` | the type | the names of all fields or variants |
+
+- `style` is `snake_case`, `camelCase`, `PascalCase` or `kebab-case`. Words split at `_`, at a lower→upper boundary, and
+  before the last capital of an acronym: `HTTPCode` → `http_code`.
+- An unknown style, two equal attributes at one place, two fields or variants with one document name, `@rename` above
+  the type and `@rename_all` above a field are compile errors.
+- The names in the code do not change. Above a method, or on a type without a derive, both do nothing.
+
+**Another format** needs a `Source` (one value of a parsed document: `kind`, `int`, `float`, `str`, `bool`, `get`, `items`,
+`entries`) and a `Sink` (one call per written token). `Team.read(Decoder(MySource(doc)))` and
+`team.write(Encoder(MySink()))` then work with no change to `Team`. A member written by hand uses the same `Decoder` and
+`Encoder`:
 
 ```chezzi
 import Decoder, Encoder, Schema from std.codec
@@ -350,7 +333,8 @@ struct Pair(Schema) {
 }
 ```
 
-`Shaped` generates `shape()`, a description of the declaration as data:
+**`Shaped`** generates `shape()`, which describes the declaration as data. Import `Shape` with it; `ShapeField` and
+`ShapeVariant` need no import:
 
 ```chezzi
 import Shaped, Shape from std.codec
@@ -362,60 +346,22 @@ struct Point(Shaped) {
 Point.shape().to_source()      # "Point(x: int)"
 ```
 
-`std.codec`'s derive handles a struct or an enum. In a struct, the document is an object of its
-fields. In an enum, a variant travels as its bare wire name (a unit variant), `{"V": p}` (one
-payload) or `{"V": [p0, p1, …]}` (two or more); an unknown tag is a decode error, and a
-`@rename("tag")` on a variant changes only the wire tag. The derive reads two attribute macros:
-
-| Attribute macro | Written on | Effect |
-|---|---|---|
-| `@rename("wire")` | a field or variant | its document key, overriding the policy |
-| `@rename_all("style")` | the type header | the default key for every field (struct) or variant (enum), derived from its Chezzi name |
-
-`style` is one of `snake_case`, `camelCase`, `PascalCase`, `kebab-case`; words split on `_` and on a
-lower→upper boundary, with an acronym run split before its last capital (`HTTPCode` → `http_code`).
-The rename ladder is: the declared name by default; `@rename_all` for a whole type; `@rename` for
-one exception; a hand-written member for full control. One policy per type and one rename per field
-or variant: a second is an error, and a duplicate wire name errors at the second one. An unknown
-style, or either attribute in a position its derive never reads, is an error naming the legal
-position. The document key changes while code keeps the source name — presentation only, decided by
-the macro reading `Struct.attrs` / `Enum.attrs` / `Field.attrs` / `Variant.attrs`.
-
-A type that lists `Shaped` imports `Shape`, which the signature of `shape` names. The names that only
-its body holds (`ShapeField`, `ShapeVariant`) need no import.
-
 ### Macros from other modules
 
-A macro is reached by name through an ordinary import, as in Rust's `use` or Elixir's `import`:
+Import a macro by its name: `import twice from helpers`, or `import twice as double from helpers` for `@double(1)`.
 
-```chezzi fragment
-import derive_shape from std.codec    # a dependency (here, std) module
-import twice as double from helpers        # alias: @double(1)
-
-protocol Shaped {
-    @generated_by(derive_shape)
-    fn shape() -> Shape
-}
-```
-
-Resolution: the macro's **definition** may live anywhere in the module graph (a sibling file, a
-nested dependency path such as `vendor.derive`, or a `std` module such as `std.codec`). A call, an
-attribute, a type that lists a marked protocol and a `@generated_by` marking work in every module of
-the program, not only in the file it starts from: a `struct User(Schema)` in `models.chz` decodes
-wherever it is imported. A macro, an attribute and a marked protocol also work through a module that
-only imports them (`import Schema from models`). A name resolves in the module that writes it. A macro reaches the
-helper functions (with their parameter defaults) and the top-level bindings of its own module,
-transitively. It may not call a function, or read a binding or an `extern` fn, of another user
-module, and it may not use a user method or a field default (the sandbox refuses user code): move a
-constant the macro needs into the macro's module. These limits are for code that the
-macro runs. Code that it only quotes runs in the program, and may use all of these.
+- A macro may come from any module of the program, a dependency (`vendor.derive`) or `std`. It works in every module, not
+  only in the main file. A macro, an attribute and a marked protocol also work through a module that only passes them on
+  (`import twice as twice from helpers`).
+- While it runs, a macro may use the functions (with their defaults) and top-level bindings of its own module, and `std`.
+- It may not call a function, or read a binding or an `extern` fn, of another user module, nor use a method or a field
+  default of a user type. Move a constant that it needs into its module.
+- Code that it only quotes runs in the program, so these limits do not hold for it.
 
 ### Seeing an expansion
 
-`chezzi expand <file>` runs the macros and prints one line per expansion in `<file>` — one per spliced
-member, for a member-list result, and one per declaration that a macro above a `fn` returned
-(`12:1 @timed load -> fn load(…) …`) — in source order. An imported module's expansions are not printed:
-run `chezzi expand` on that module.
+`chezzi expand <file>` runs the macros and prints the expansions of `<file>` in source order: a line for each generated
+member, and for each declaration that a macro above a `fn` returned (`12:1 @timed load -> fn load(…) …`). For this file
 
 ```chezzi
 import Schema, Decoder, Encoder from std.codec
@@ -425,112 +371,84 @@ struct User(Schema) {
 }
 ```
 
+it prints
+
 ```text
-3:8 @generated_by(derive_schema) read -> {d.expect("object")?; return ?User(Decoder.int(d.field("id")?)?)}
-3:8 @generated_by(derive_schema) write -> {e.out.begin_object(); e.out.key("id"); Encoder.int(self.id, e); e.out.end_object()}
+3:8 @generated_by(derive_schema) read -> fn read(decoder: Decoder) -> Self! {decoder.expect("object")?; return ?User(Decoder.int(decoder.field("id")?)?)}
+3:8 @generated_by(derive_schema) write -> fn write(self, encoder: Encoder) -> () {encoder.out.begin_object(); encoder.out.key("id"); Encoder.int(self.id, encoder); encoder.out.end_object()}
 ```
 
-That is the body the macro returned, rendered by `to_source()`, so it reads like the code that will
-be spliced in. A quoted statement or closure of several lines keeps its lines. Two things it does not show: the post-expansion type check (`chezzi check` owns
-that), and splice hygiene — a binder a macro named with `gensym` reads `v$1` here and is spliced as
-`v$1$0`. Running `chezzi expand` twice on one file prints the same bytes, which is the determinism
-the compile step relies on. A marking in another module reports at the **type's** line — the
-report is about this file — never at a span in the dependency file; a same-module marking reports
-at its signature, as above.
+- For the expansions of an imported module, run it on that module.
+- The position is that of the type when the marking is in another module, and that of the signature otherwise.
+- A quoted statement or closure of several lines keeps its lines. The `Schema` default of a field `title` shows as a
+  static method `_default$title`.
+- It does not check the types of the result (`chezzi check` does), and a `gensym` name shows as `v$1`, without the
+  part that each expansion adds.
+- Two runs on one file print the same text.
 
 ### `std.meta`
 
-The syntax types and helpers a macro uses, imported from `std.meta`:
+The types and helpers for a macro. `chezzi docs std.meta` lists their fields.
 
-- Views: `Expr`, `ExprKind`, `Span`, `Stmt`, `Pat`, `Arm`, `TypeExpr`, `Field`, `Param`, `Member`,
-  `Struct`, `Variant`, `Enum`, `Item`, `Attr`; and `Decl`, which a macro above a `fn` returns.
-- Helpers: `ident(name)`, `gensym(prefix)`, `with_span(e, span)`, `compile_error(msg, span)`.
+- Views: `Expr`, `ExprKind`, `Span`, `Stmt`, `Pat`, `Arm`, `TypeExpr`, `Field`, `Param`, `Member`, `Struct`, `Variant`, `Enum`,
+  `Item`, `Attr`, and `Decl`, which a macro above a `fn` returns.
+- `to_source()` gives the source text. `ExprKind`, `Stmt`, `Pat`, `Arm` and `Item` do not have it.
 
-`compile_error(msg, span)` aborts compilation with `msg` at `span`; a `Span(0, 0)` falls back to
-the invocation site. A span carries the file it came from, so a derive that refuses a listing
-field points at that field in the listing's file, while a refusal of its own protocol's signature
-points at the marking. Every view also has `to_source()`; `Expr` has the `kind` field.
-`Field.attrs`, `Variant.attrs`, `Struct.attrs` and `Enum.attrs` carry attributes as
-`Attr(name, args)` data (a type's own `attrs` are the ones written above its declaration), with each
-argument as its rendered source text; whether an attribute means anything is the macro's decision.
-`Struct.type_params` and `Enum.type_params` list the declaration's type-parameter names.
-`Field.default` is the field's default as an `Expr`, or `None` for a field without one. A macro can
-splice it into the code it returns. `Param.default` and `Param.variadic` are the default and the
-`...` of a parameter; those of a protocol member's are `None` and `false`. `Member.attrs`, `Member.run`,
-`Member.code` and `Member.with_body` serve [macros that rewrite a function](18-function-macros.md).
+| Helper | Result |
+|---|---|
+| `ident(name)` | the identifier `name` of the caller |
+| `gensym(prefix)` | an identifier that no other code has |
+| `with_span(e, span)` | `e` with another position for errors |
+| `return compile_error(msg, span)` | stops the compilation with `msg` at `span` |
 
-`ExprKind` has a variant for each kind of code that a macro can take apart: literals, names, lists,
-tuples, maps, calls with positional arguments, fields, `xs[0]`, operators, `e?`, `match` with
-`std.meta.Pat` arms, and a `Block` whose `Stmt`s are `Let` (a plain `name := e`), `Ret` and `Plain`.
-All other code is `ExprKind.Other(text)`, and any other statement is a `Plain` of one. `text` is the
-code as written, with the text of what the holes hold. `xs[i]` is an `Other` too, because `xs[T]` can
-also be a type application. A macro can return, move and print an `Other` that came from source;
-`Expr.code` names the code it stands for. An `Other` that a macro builds from a string has no `code`,
-and splicing it is a compile error.
+A span knows its file, so an error for a field points at the file of that field. `Span(0, 0)` points at the call.
 
-**Doc comments are data too.** The contiguous `#` lines immediately above a declaration are
-available to macros: `Struct.doc`, `Enum.doc`, `Field.doc`, `Variant.doc` and `Member.doc` hold
-the doc text as a `str` (empty when there is none), and `Item.doc()` returns the type declaration's
-doc. A returned member's `doc` travels back into the generated method, so a derive can preserve or
-add documentation. Expressions, parameters and attributes have no doc slot: comments attach to
-declarations, fields, variants and protocol members only.
+| Field | Holds |
+|---|---|
+| `Expr.kind` | the `ExprKind` |
+| `attrs` of `Struct`, `Enum`, `Field`, `Variant` | the attributes as `Attr(name, args)`, each argument as its source text |
+| `Struct.type_params`, `Enum.type_params` | the names of the type parameters |
+| `Field.default` | the default as an `Expr?`, which a macro can splice |
+| `Param.default`, `Param.variadic` | the default and the `...` of a parameter; `None` and `false` for a protocol member |
+| `Member.attrs`, `run`, `code`, `with_body` | for [macros that rewrite a function](18-function-macros.md) |
+| `doc` of `Struct`, `Enum`, `Field`, `Variant`, `Member`; `Item.doc()` | the doc comment as a `str`, `""` without one |
+
+**Doc comments.** A doc is the `#` lines directly above the declaration, field, variant or protocol member; the exact
+rule is in [doc comments](01-lexical-and-literals.md). Below an attribute, write it between the attribute and the
+declaration: a comment above the attribute is not the doc. The `doc` of a returned member becomes the doc of the generated
+method. An expression, a parameter and an attribute have no doc.
+
+**Kinds of code.** `ExprKind` has a variant for code that a macro can take apart: literals, names, lists, tuples, maps, calls
+with positional arguments, fields, `xs[0]`, operators, `e?`, `match` with `std.meta.Pat` arms, and a `Block` whose `Stmt`s
+are `Let` (a plain `name := e`), `Ret` and `Plain`. All other code is `ExprKind.Other(text)`, with its source text. Any
+other statement is a `Plain` of one.
+
+- `xs[i]` is an `Other` too, because `xs[T]` can also apply a type.
+- A macro can return, move and print an `Other` that came from source. `Expr.code` names its code.
+- An `Other` that a macro builds from a string has no `code`, and splicing it is a compile error.
 
 ### `std.doc`
 
-`std.doc` renders the `std.meta` views as Markdown, for a derive that generates documentation from
-the declarations:
+Turns the views of `std.meta` into Markdown, for a derive that writes documentation:
 
-- `std.doc.field(f: std.meta.Field) -> str` — one list item ``- `name: type` — doc``.
-- `std.doc.variant(v: std.meta.Variant) -> str` — one list item ``- `Name(T)` — doc``.
-- `std.doc.member(m: std.meta.Member) -> str` — a ``### `fn ...` `` heading and its doc paragraph.
-- `std.doc.item(it: std.meta.Item) -> str` — a type heading (`# \`struct Name\`` or
-  `# \`enum Name\``), its doc paragraph, and a `## Fields` or `## Variants` bullet list.
+| Function | Result |
+|---|---|
+| `std.doc.field(f: std.meta.Field) -> str` | a list item ``- `name: type` — doc`` |
+| `std.doc.variant(v: std.meta.Variant) -> str` | a list item ``- `Name(T)` — doc`` |
+| `std.doc.member(m: std.meta.Member) -> str` | a heading ``### `fn ...` `` and the doc |
+| `std.doc.item(it: std.meta.Item) -> str` | a heading ``# `struct Name` `` or ``# `enum Name` ``, the doc, and a list `## Fields` or `## Variants` |
 
-A `@generated_by` derive can return the rendered text as a generated method's body:
+A derive returns the text as the body of a generated method, for example
+`std.meta.ExprKind.Str(std.doc.item(item) + "\n\n" + std.doc.member(sig))`.
 
-```chezzi
-import std.meta
-import std.doc
-import Item from std.meta
+### Limits
 
-protocol Documented {
-    @generated_by(derive_markdown)
-    # Render this declaration as Markdown.
-    fn markdown() -> str
-}
-
-# A documented user record.
-struct Profile(Documented) {
-    # The profile id.
-    id: int
-}
-
-@macro
-fn derive_markdown(sig: std.meta.Member, item: Item) -> std.meta.Expr {
-    text := std.doc.item(item) + "\n\n" + std.doc.member(sig)
-    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(text))
-}
-```
-
-`Profile.markdown()` then returns the declaration's doc, a ``- `id: int` — The profile id.`` bullet,
-and the generated member's heading and doc. The declaration stays the one source for both the
-generated method and its Markdown.
-
-### Limits in this build
-
-- A `$` hole is an expression: not a type, a parameter name, a field name, a pattern or the target
-  of an assignment.
-- `$(xs...)` does not spread into the arguments of a macro call.
-- A quotation cannot declare a macro. No nested quotations, and no statement macros: an expression call
-  site takes one expression (a `Block` or `Member` result is refused there), and a `@generated_by`
-  result is a body, one member, or a list of members — never a whole new item.
-- A macro above a declaration rewrites the body of a `fn` or a method, and can add functions and
-  bindings next to it. It cannot add a type or an import, and a type is no target.
-- A generated `read` cannot construct a value of a type-parameter type: generics are erased, so a
-  `Holder[T]` value carries no witness for `T` whatever the bound. Write such a member yourself —
-  a user-written member overrides derivation for that member only.
-- A `@macro` fn is compile-time only: calling it as a normal fn, or reading it as a value, is a
-  compile error that points at the call and names the `@name(...)` form. The compiler runs the macro
-  before checking, and LSP hover on its declaration says so.
-- `@quote` is accepted in any function (a limit, not a rule): only a `@macro` body needs it in
-  practice, and a quotation outside one still lowers to `std.meta` values.
+- A `$` hole is an expression: not a type, a parameter name, a field name, a pattern or the target of an assignment.
+- `$(xs...)` does not work in the arguments of a macro call.
+- A quotation cannot hold a macro declaration or another quotation.
+- A call `@name(...)` gives one expression. It cannot give a `Block`, a `Member` or statements, also when it stands as a
+  statement.
+- A macro cannot add a type or an import. A macro above a `fn` can add functions and bindings next to it.
+- A generated `read` cannot make a value of a type parameter, whatever its bound, because generics are erased. Write that
+  member by hand.
+- `@quote` works in any function and gives a `std.meta` value there too.

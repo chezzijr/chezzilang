@@ -80,7 +80,8 @@ So `spawn` and `defer` on a map literal need parentheses: `defer ({"a": 1}).keys
 
 - The `#` lines directly above a `fn`, method, `struct`, `enum`, `protocol`, `type` alias, top-level binding, struct field,
   enum variant or protocol member are its doc. One leading `# ` is removed from each line. A comment at the end of the
-  declaration's own line is not a doc.
+  declaration's own line is not a doc, and neither is a comment above an [attribute](16-macros.md#attributes): write the doc
+  below the attribute.
 - A doc never changes how a program checks or runs. Macros read docs through [`std.meta`](16-macros.md#stdmeta).
 
 **In the editor (LSP)**
