@@ -263,9 +263,12 @@ pub(super) struct OpenTest {
     /// daemon's fault trips ITS group's cancel, so a cleanup that spawns new daemons needs one
     /// whose scope is not already cancelled (owner, 2026-12-02).
     pub(super) group: super::DaemonGroup,
-    /// Groups this test no longer spawns into, and its nested tests' groups, still its own: cancelled and joined with `group` at
+    /// Groups this test no longer spawns into, still its own: cancelled and joined with `group` at
     /// the reap, and a fault from one is still this test's.
     pub(super) ended: Vec<super::DaemonGroup>,
+    /// Its nested tests that started and whose daemons did not end with them yet: the reap ends
+    /// those of a cancelled one. A fault from one is that nested test's.
+    pub(super) nested: Vec<Arc<super::test_run::TestRec>>,
     pub(super) ending: bool,
 }
 
@@ -277,6 +280,16 @@ impl OpenTest {
         self.ended
             .push(std::mem::replace(&mut self.group, Arc::clone(&fresh)));
         fresh
+    }
+
+    /// The nested test whose daemons run in the group `is` names.
+    fn nested_owner(
+        &self,
+        is: impl Fn(&super::DaemonGroup) -> bool,
+    ) -> Option<&Arc<super::test_run::TestRec>> {
+        self.nested
+            .iter()
+            .find(|t| t.daemon_groups().into_iter().any(&is))
     }
 }
 
@@ -479,9 +492,11 @@ impl QuiesceState {
 
     /// THE decision of which group a daemon's fault belongs to, and its publication, in one hold
     /// of the groups' lock, so a test's reap either takes the fault or retires the group first.
-    /// The running test's daemon: that test alone. A file daemon, or any daemon of a `chezzi run`:
-    /// the run, and no further test starts. A daemon of a test already reaped (an `os.exit` joins
-    /// nothing) reports to nobody: `None`.
+    /// The running test's daemon: that test alone. A nested test's daemon: the nested test alone, and
+    /// `None`: the daemon's end trips its group's flag, which cuts that test's body
+    /// ([`super::test_run`]); its `--max-heap` abort still ends the top-level test. A file
+    /// daemon, or any daemon of a `chezzi run`: the run, and no further test starts. A daemon of a
+    /// test already reaped (an `os.exit` joins nothing) reports to nobody: `None`.
     pub(super) fn publish_daemon_fault(
         &self,
         core: &Arc<super::DaemonCore>,
@@ -490,17 +505,27 @@ impl QuiesceState {
     ) -> Option<FaultReach> {
         let groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
         let is = |g: &super::DaemonGroup| g.get().is_some_and(|c| Arc::ptr_eq(c, core));
+        let test = groups.as_ref().and_then(|g| g.test.as_ref());
+        let nested = test.and_then(|t| t.nested_owner(is));
         let reach = match groups.as_ref() {
             None => FaultReach::Run,
             Some(g) if is(&g.file) => FaultReach::Run,
-            Some(g)
-                if g.test
-                    .as_ref()
-                    .is_some_and(|t| is(&t.group) || t.ended.iter().any(is)) =>
-            {
+            Some(_) if test.is_some_and(|t| is(&t.group) || t.ended.iter().any(is)) => {
                 FaultReach::Test
             }
-            Some(_) => return None,
+            Some(_) => match nested {
+                Some(_) if err.is_over_memory => FaultReach::Test,
+                Some(owner) => {
+                    owner.daemon_fault(super::Sourced {
+                        err: err.clone(),
+                        trace: trace.to_vec(),
+                        source: super::FaultSource::TestDaemon,
+                        seq: self.seq_of(err),
+                    });
+                    return None;
+                }
+                None => return None,
+            },
         };
         match reach {
             // Before the cell: a test that reads the fault also reads that the file ended. Only the
@@ -737,32 +762,31 @@ impl QuiesceState {
         self.trip_sweep.load(Ordering::SeqCst)
     }
 
-    /// `group` belongs to a nested test of the running top-level one: a fault from it is that test's,
-    /// and the reap ends what [`Self::drop_test_daemons`] did not take back.
-    pub(super) fn own_test_daemons(&self, group: &super::DaemonGroup) {
+    /// `nested` starts inside the running top-level test: the daemons it starts are its own, and
+    /// the reap ends what [`Self::drop_test_daemons`] did not take back.
+    pub(super) fn own_test_daemons(&self, nested: &Arc<super::test_run::TestRec>) {
         let mut groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(test) = groups.as_mut().and_then(|g| g.test.as_mut()) {
-            test.ended.push(Arc::clone(group));
+            test.nested.push(Arc::clone(nested));
         }
     }
 
-    /// The daemons of `group` ended with their nested test.
-    pub(super) fn drop_test_daemons(&self, group: &super::DaemonGroup) {
+    /// The daemons of `nested` ended with it.
+    pub(super) fn drop_test_daemons(&self, nested: &Arc<super::test_run::TestRec>) {
         let mut groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(test) = groups.as_mut().and_then(|g| g.test.as_mut()) {
-            test.ended.retain(|g| !Arc::ptr_eq(g, group));
+            test.nested.retain(|t| !Arc::ptr_eq(t, nested));
         }
     }
 
     /// The daemon group a cleanup spawns into after a `--max-heap` trip, when its own is a group the
-    /// running test retired: a cleanup's daemons (an Executor's workers) must still start, as in an
-    /// `after_each`.
+    /// running test retired or a nested test's: a cleanup's daemons (an Executor's
+    /// workers) must still start, as in an `after_each`.
     pub(super) fn cleanup_group(&self, own: &super::DaemonGroup) -> Option<super::DaemonGroup> {
         let groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
         let test = groups.as_ref()?.test.as_ref()?;
-        test.ended
-            .iter()
-            .any(|g| Arc::ptr_eq(g, own))
+        let is = |g: &super::DaemonGroup| Arc::ptr_eq(g, own);
+        (test.ended.iter().any(is) || test.nested_owner(is).is_some())
             .then(|| Arc::clone(&test.group))
     }
 

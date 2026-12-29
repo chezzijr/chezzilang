@@ -1315,6 +1315,7 @@ impl Vm {
             g.test = Some(super::quiesce::OpenTest {
                 group: Arc::clone(&self.daemons),
                 ended: Vec::new(),
+                nested: Vec::new(),
                 ending: false,
             });
         }
@@ -1334,6 +1335,7 @@ impl Vm {
                 return Ok(());
             };
             let mut all = test.ended.clone();
+            all.extend(test.nested.iter().flat_map(|t| t.daemon_groups()).cloned());
             all.push(Arc::clone(&test.group));
             (Arc::clone(&groups.as_ref().unwrap().file), all)
         };

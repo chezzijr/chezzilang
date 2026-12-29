@@ -12,11 +12,17 @@
 //! so all of the above holds, and it ends without a fault whatever its body did. Its scope has a
 //! cancel flag of its own ([`TestRec::cancel`]), for `--fail-fast`.
 //!
+//! A daemon belongs to the innermost test that started it. Its fault is a row's fault of a nested
+//! test ([`TestRec::daemon_fault`]) and trips the group's cancel flag, which the test's task holds as
+//! one more enclosing flag while the body runs ([`Vm::enter_test`], [`Vm::leave_body`]): the body and
+//! its children end as on any cancel, down to the step frame ([`Vm::cut_test`]).
+//!
 //! The clock of a test stands still while a nested one runs ([`TestState::paused`]).
 
 use super::block::Cut;
 use super::exec::RootStep;
 use super::mnsched_verdict::{CancelTarget, cancel};
+use super::quiesce::RunHalt;
 use super::*;
 use crate::base::op::join_test_names;
 use std::collections::HashSet;
@@ -48,9 +54,12 @@ pub(super) struct TestRec {
     /// The daemons its body starts: they end with it. Unused in a top-level test, whose groups are
     /// in [`super::quiesce::OpenTest`].
     daemons: DaemonGroup,
+    /// The daemons its cleanups start: a fault of a body's daemon cancels `daemons`, and a cleanup's
+    /// must still start.
+    cleanup_daemons: DaemonGroup,
     /// Its body started.
     begun: AtomicBool,
-    /// Its cleanups run: `skip` is over.
+    /// Its body ended ([`Vm::leave_body`]): `skip` is over.
     cleaning: AtomicBool,
     /// Its last cleanup ran: it takes no other one ([`RootRegistry::pop_cleanup`]).
     pub(super) closed: AtomicBool,
@@ -73,6 +82,8 @@ struct TestState {
     out: Vec<u8>,
     stderr: Vec<u8>,
     faults: Vec<TestFault>,
+    /// Its end cancelled its daemons and waits for them ([`Vm::end_nested_daemons`]).
+    joining: bool,
     /// The daemon group of the test around it, which the task goes back to.
     around: DaemonGroup,
     ended: bool,
@@ -111,6 +122,12 @@ impl TestState {
             self.nested += took;
             self.deadline = self.deadline.map(|d| d + took);
         }
+    }
+
+    fn has_daemon_fault(&self) -> bool {
+        self.faults
+            .iter()
+            .any(|f| f.fault.source == FaultSource::TestDaemon)
     }
 
     /// Take what the test printed, from its mark on.
@@ -154,7 +171,7 @@ pub struct NestedRow {
     pub path: String,
     /// The index of the row it is nested in; `None` when that is the top-level test.
     pub outer: Option<usize>,
-    /// `false`: the test around it ended first.
+    /// `false`: it was cancelled before it ended.
     pub ended: bool,
     /// `--fail-fast` cancelled it: another test failed.
     pub fail_fast: bool,
@@ -190,6 +207,7 @@ impl TestRec {
             outer,
             cancel,
             daemons: DaemonGroup::default(),
+            cleanup_daemons: DaemonGroup::default(),
             begun: AtomicBool::new(false),
             cleaning: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -203,6 +221,7 @@ impl TestRec {
                 out: Vec::new(),
                 stderr: Vec::new(),
                 faults: Vec::new(),
+                joining: false,
                 around: DaemonGroup::default(),
                 ended: false,
                 left: false,
@@ -218,6 +237,23 @@ impl TestRec {
 
     pub(super) fn deadline(&self) -> Option<Instant> {
         self.state().deadline()
+    }
+
+    /// The groups of its daemons.
+    pub(super) fn daemon_groups(&self) -> [&DaemonGroup; 2] {
+        [&self.daemons, &self.cleanup_daemons]
+    }
+
+    /// A daemon of this nested test faulted. The first one is the report, as in Go. The caller may
+    /// hold a sched's lock.
+    pub(super) fn daemon_fault(&self, fault: Sourced) {
+        let mut s = self.state();
+        if !s.has_daemon_fault() {
+            s.faults.push(TestFault {
+                fault,
+                cleanup: false,
+            });
+        }
     }
 
     /// Is this the test whose own task starts now? Once: a task its body spawns belongs to it too.
@@ -381,18 +417,47 @@ impl Vm {
     }
 
     /// The current nested test starts in this task: its clock, its output, its daemons and its step
-    /// frame.
+    /// frame. The task's scope holds this task alone (the root's, or a parallel test's), so the
+    /// daemons' cancel flag reaches no other one.
     fn enter_test(&mut self, span: Span) {
         let test = Arc::clone(self.test.as_ref().expect("a nested test starts"));
+        let core = test.daemons.get_or_init(|| {
+            Arc::new(DaemonCore {
+                created_at: span,
+                ..Default::default()
+            })
+        });
+        self.cancel_outer.push(Arc::clone(&core.cancel));
+        if let (Some(sched), Some(scope)) = (&self.mn, self.fiber_scope) {
+            let ancestors = &mut sched.lock().scopes[scope].ancestors;
+            ancestors.push(Arc::clone(&core.cancel));
+        }
         {
             let mut s = test.state();
             s.started = Instant::now();
             s.out_mark = (self.out.len(), self.stderr.len());
             s.around = std::mem::replace(&mut self.daemons, Arc::clone(&test.daemons));
         }
-        self.quiesce.own_test_daemons(&test.daemons);
+        self.quiesce.own_test_daemons(&test);
         self.arm_test_deadline();
         self.push_step_frame(0, call::TEST_STEP, RetAction::Test, span);
+    }
+
+    /// The body of `test` ended, however it did: a fault of its daemons cuts nothing from here on,
+    /// and what its cleanups start is a group of its own. Once per test.
+    fn leave_body(&mut self, test: &Arc<TestRec>) {
+        if test.cleaning.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        if let Some(core) = test.daemons.get() {
+            let other = |f: &Arc<AtomicBool>| !Arc::ptr_eq(f, &core.cancel);
+            self.cancel_outer.retain(other);
+            if let (Some(sched), Some(scope)) = (&self.mn, self.fiber_scope) {
+                sched.lock().scopes[scope].ancestors.retain(other);
+            }
+        }
+        self.daemons = Arc::clone(&test.cleanup_daemons);
+        self.note_failure(test);
     }
 
     fn push_test_body(&mut self, body: Value) -> Result<(), RuntimeError> {
@@ -404,9 +469,10 @@ impl Vm {
     }
 
     /// The step frame of the innermost nested test whose body `rte` ends with no effect on the test
-    /// around it, when the dispatch loop entered at `base_level` owns it. An exit, a cancel, a
-    /// deadlock, a job's abort and `--max-heap` (it counts for the whole file) end every test, and
-    /// a fault of a child of a `parallel` ends each test inside that `parallel`.
+    /// around it, when the dispatch loop entered at `base_level` owns it. An exit, a cancel that is
+    /// not its own daemons' ([`Vm::cut_test`]), a deadlock, a job's abort and `--max-heap` (it counts for
+    /// the whole file) end every test, and a fault of a child of a `parallel` ends each test inside
+    /// that `parallel`.
     pub(super) fn owned_test(&self, base_level: usize, rte: &RuntimeError) -> Option<usize> {
         if self.test.is_none()
             || self.pending_exit.is_some()
@@ -416,7 +482,8 @@ impl Vm {
             return None;
         }
         let nursery = match self.cut {
-            Some(Cut::Cancelled | Cut::RunFault) => return None,
+            Some(Cut::Cancelled) => return self.cut_test().filter(|&t| t >= base_level),
+            Some(Cut::RunFault) => return None,
             Some(Cut::Delivered { floor }) => floor.unwrap_or(usize::MAX),
             None => usize::MAX,
         };
@@ -426,6 +493,27 @@ impl Vm {
             .map(|i| base_level + i)
     }
 
+    /// The step frame of the nested test whose daemon cancelled this task: the outermost flag that
+    /// tripped is its group's. A run halt and a `--max-heap` trip cancel the daemon groups too, and end
+    /// every test.
+    fn cut_test(&self) -> Option<usize> {
+        if self.quiesce.run_halt() != RunHalt::Running || self.quiesce.over_memory_tripped() {
+            return None;
+        }
+        let flag = self.cancel_flags().find(|f| f.load(Ordering::Relaxed))?;
+        let steps = (0..self.frames.len())
+            .rev()
+            .filter(|&i| matches!(self.frames[i].ret, RetAction::Test));
+        std::iter::successors(self.test.as_ref(), |t| t.outer.as_ref())
+            .zip(steps)
+            .find(|(t, _)| {
+                t.daemons
+                    .get()
+                    .is_some_and(|c| Arc::ptr_eq(&c.cancel, flag))
+            })
+            .map(|(_, step)| step)
+    }
+
     /// Is the frame below `base_level` a nested test's step frame, so that an unwind down to it
     /// ends in [`Vm::test_fault`]?
     pub(super) fn below_is_test(&self, base_level: usize) -> bool {
@@ -433,8 +521,23 @@ impl Vm {
     }
 
     /// `e` ended the body of the nested test whose step frame is on top: it is the test's fault,
-    /// and the cleanups run next.
+    /// and the cleanups run next. When a daemon cut the body, `e` is only the cancel, or what a
+    /// `defer` raised on the way, and the fault is the daemon's; one that noted none ended at the
+    /// test's `--timeout`.
     pub(super) fn test_fault(&mut self, e: RuntimeError) {
+        let test = Arc::clone(self.test.as_ref().expect("a nested test runs"));
+        let by_daemon = self.is_cancelled();
+        let own = !by_daemon || self.cancel_unwind_faulted;
+        if by_daemon && !test.state().has_daemon_fault() {
+            let err = super::exec::timed_out_err(self.timeout_ms, e.span);
+            let fault = Sourced {
+                seq: self.quiesce.seq_of(&err),
+                err,
+                trace: Vec::new(),
+                source: FaultSource::Own,
+            };
+            self.note_test_fault(fault, false);
+        }
         // A child task's trace has no frame of this task.
         let foreign = self.fault_trace_mark.depth == usize::MAX;
         let around = self.raw_frames().len();
@@ -445,22 +548,30 @@ impl Vm {
                 .truncate(fault.trace.len().saturating_sub(around));
         }
         self.clear_root_stamp();
-        if matches!(self.cut, Some(Cut::Delivered { .. })) {
+        if by_daemon || matches!(self.cut, Some(Cut::Delivered { .. })) {
             self.cut = None;
         }
         self.cancel_unwind_faulted = false;
-        self.note_test_fault(fault, false);
+        if own {
+            self.note_test_fault(fault, false);
+        }
+        self.leave_body(&test);
         self.jump(call::TEST_STEP);
     }
 
     fn note_test_fault(&mut self, fault: Sourced, cleanup: bool) {
         let test = Arc::clone(self.test.as_ref().expect("a nested test runs"));
-        let failed = !fault.err.is_skip;
         test.state().faults.push(TestFault { fault, cleanup });
+        self.note_failure(&test);
+    }
+
+    /// The run knows that `test` failed, once a fault of it is noted.
+    fn note_failure(&self, test: &Arc<TestRec>) {
+        let failed = test.state().faults.iter().any(|f| !f.fault.err.is_skip);
         if failed {
             test.run.failed.store(true, Ordering::SeqCst);
             if test.run.fail_fast {
-                self.cancel_tests_beside(&test);
+                self.cancel_tests_beside(test);
             }
         }
     }
@@ -480,6 +591,7 @@ impl Vm {
     /// The step of a nested test's step frame: run its next cleanup, or end its daemons and the test.
     pub(super) fn test_step(&mut self) -> Result<(), RuntimeError> {
         let test = self.test.clone().expect("a nested test runs");
+        self.leave_body(&test);
         let Some(f) = self.root_registry.pop_cleanup(&test) else {
             if !self.end_nested_daemons(&test)? {
                 return Ok(());
@@ -491,7 +603,6 @@ impl Vm {
             self.push(Value::nil());
             return Ok(());
         };
-        test.cleaning.store(true, Ordering::Relaxed);
         self.arm_test_deadline();
         // A cleanup is a `defer` of the step frame: no cancel is delivered in it, and its fault
         // ends only it.
@@ -517,28 +628,33 @@ impl Vm {
     /// [`Vm::end_test_daemons`] does for a top-level one. `false`: the task parked, and the step
     /// runs again.
     fn end_nested_daemons(&mut self, test: &Arc<TestRec>) -> Result<bool, RuntimeError> {
-        let core = test.daemons.get().map(Arc::clone);
-        let Some((core, sched)) = core.and_then(|c| c.sched().map(|s| (c, s))) else {
-            return Ok(true);
-        };
+        let groups = test.daemon_groups().into_iter().filter_map(|g| g.get());
+        let live: Vec<_> = groups
+            .filter_map(|core| core.sched().map(|sched| (core, sched)))
+            .collect();
         // The wait re-runs after a park: one cancel and one `--timeout` for all of it.
-        if !core.cancel.load(Ordering::Relaxed) {
+        if !live.is_empty() && !std::mem::replace(&mut test.state().joining, true) {
             self.arm_test_deadline();
-            cancel(&self.sched_registry, CancelTarget::Scope(&sched, 0));
-        }
-        match self.join_daemons(&core, core.created_at) {
-            Ok(()) => Ok(true),
-            Err(_) if self.daemon_join_suspend.is_some() => {
-                self.jump(call::TEST_STEP);
-                Ok(false)
+            for (_, sched) in &live {
+                cancel(&self.sched_registry, CancelTarget::Scope(sched, 0));
             }
-            Err(e) if self.owned_test(0, &e).is_some() => {
-                let fault = self.sourced_now(e, FaultSource::Own);
-                self.note_test_fault(fault, false);
-                Ok(true)
-            }
-            Err(e) => Err(e),
         }
+        for (core, _) in live {
+            match self.join_daemons(core, core.created_at) {
+                Ok(()) => {}
+                Err(_) if self.daemon_join_suspend.is_some() => {
+                    self.jump(call::TEST_STEP);
+                    return Ok(false);
+                }
+                Err(e) if self.owned_test(0, &e).is_some() => {
+                    let fault = self.sourced_now(e, FaultSource::Own);
+                    self.note_test_fault(fault, false);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        self.note_failure(test);
+        Ok(true)
     }
 
     /// The task leaves the current nested test, for the one around it or, in the test's own task,
@@ -546,6 +662,7 @@ impl Vm {
     /// ([`Vm::drop_ret`]) or it never started.
     pub(super) fn leave_test(&mut self, ended: bool) {
         let test = self.test.take().expect("a nested test runs");
+        self.leave_body(&test);
         {
             let mut s = test.state();
             s.ended = ended;
@@ -555,10 +672,13 @@ impl Vm {
             self.daemons = std::mem::take(&mut s.around);
         }
         if ended {
-            self.quiesce.drop_test_daemons(&test.daemons);
-        } else if let Some(sched) = test.daemons.get().and_then(|c| c.sched()) {
+            self.quiesce.drop_test_daemons(&test);
+        } else {
             // The reap of the top-level test waits for them.
-            cancel(&self.sched_registry, CancelTarget::Scope(&sched, 0));
+            let cores = test.daemon_groups().into_iter().filter_map(|g| g.get());
+            for sched in cores.filter_map(|c| c.sched()) {
+                cancel(&self.sched_registry, CancelTarget::Scope(&sched, 0));
+            }
         }
         let outer = test
             .outer
@@ -576,7 +696,10 @@ impl Vm {
     pub(super) fn keep_nested_output(&mut self, group: &DaemonGroup, mark: (usize, usize)) {
         let Some(top) = &self.test else { return };
         let rows = super::heap_core::lock(&top.run.rows);
-        if let Some(test) = rows.iter().find(|r| Arc::ptr_eq(&r.daemons, group)) {
+        if let Some(test) = rows
+            .iter()
+            .find(|r| r.daemon_groups().into_iter().any(|g| Arc::ptr_eq(g, group)))
+        {
             let mut s = test.state();
             s.out_mark = mark;
             s.take_output(&mut self.out, &mut self.stderr);

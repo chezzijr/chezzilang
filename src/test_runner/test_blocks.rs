@@ -363,7 +363,7 @@ fn a_nested_test_cut_by_the_end_of_its_outer_one_is_cancelled() {
         },
     );
     let rows = lines(&report);
-    let cut = "  CANCELLED cut (blocks_test.chz) the test around it ended first";
+    let cut = "  CANCELLED cut (blocks_test.chz) cancelled before it ended";
     let heads = [
         "ERROR exit ",
         "ERROR deadlock ",
@@ -617,12 +617,12 @@ fn a_fault_beside_parallel_tests_cancels_them() {
             "FAIL spawn (blocks_test.chz) 2 nested tests did not pass",
             "    caught !kid",
             "    cleanup",
-            "  CANCELLED cut (blocks_test.chz) the test around it ended first",
+            "  CANCELLED cut (blocks_test.chz) cancelled before it ended",
             "      text",
             "      defer",
             "  FAIL bad (blocks_test.chz:13:26) assertion failed",
             "FAIL own (blocks_test.chz:29:9) assertion failed",
-            "  CANCELLED cut (blocks_test.chz) the test around it ended first",
+            "  CANCELLED cut (blocks_test.chz) cancelled before it ended",
             "      defer",
             "5 test(s): 0 passed, 3 failed, 0 errored, 2 cancelled",
         ],
@@ -673,9 +673,9 @@ fn an_exit_in_a_parallel_test_ends_all() {
             "ERROR a (blocks_test.chz:1:1) exit",
             "    cleanup of exits",
             "    cleanup of sleeps",
-            "  CANCELLED sleeps (blocks_test.chz) the test around it ended first",
+            "  CANCELLED sleeps (blocks_test.chz) cancelled before it ended",
             "      sleeps",
-            "  CANCELLED exits (blocks_test.chz) the test around it ended first",
+            "  CANCELLED exits (blocks_test.chz) cancelled before it ended",
             "      exits",
             "PASS b (blocks_test.chz)",
             "4 test(s): 1 passed, 0 failed, 1 errored, 2 cancelled",
@@ -700,9 +700,9 @@ fn parallel_tests_can_deadlock() {
             "  task 2: recv() on an empty channel at blocks_test.chz:10:18",
             "  task 3: recv() on an empty channel at blocks_test.chz:14:18",
             "    cleanup",
-            "  CANCELLED one (blocks_test.chz) the test around it ended first",
+            "  CANCELLED one (blocks_test.chz) cancelled before it ended",
             "      one",
-            "  CANCELLED two (blocks_test.chz) the test around it ended first",
+            "  CANCELLED two (blocks_test.chz) cancelled before it ended",
             "  PASS ends (blocks_test.chz)",
             "PASS b (blocks_test.chz)",
             "5 test(s): 2 passed, 0 failed, 1 errored, 2 cancelled",
@@ -734,7 +734,7 @@ fn a_daemon_of_a_nested_test_ends_with_it() {
             "  FAIL p 2 (blocks_test.chz:27:17) assertion failed",
             "      p 2 starts",
             "      p 2 stops",
-            "  CANCELLED cut (blocks_test.chz) the test around it ended first",
+            "  CANCELLED cut (blocks_test.chz) cancelled before it ended",
             "      c starts",
             "      c stops",
             "5 test(s): 0 passed, 3 failed, 1 errored, 1 cancelled",
@@ -804,4 +804,252 @@ fn a_hundred_parallel_tests() {
     }
     want.push("101 test(s): 0 passed, 101 failed, 0 errored".to_string());
     assert_eq!(lines(&report), want, "{}", report.text);
+}
+
+/// A daemon's fault ends the body of the nested test that started it, past its `recover`s, and no
+/// other: its row is that test's. The innermost test owns it, and one that is the task's own is no
+/// different.
+#[test]
+fn a_daemon_fault_stays_in_the_nested_test() {
+    let report = report_of(
+        r#"import std.time
+import cleanup from std.testing
+
+test "starts" {
+    test "starts it" {
+        spawn { panic("daemon boom") }
+        time.sleep_ms(50)
+    }
+    test "innocent" { assert true }
+}
+test "waits" {
+    test "recovers" {
+        cleanup(fn(): print("cleanup"))
+        defer print("defer")
+        spawn {
+            time.sleep_ms(20)
+            panic("daemon boom")
+        }
+        r := recover {
+            parallel {
+                spawn time.sleep_ms(60_000)
+                test "beside" { time.sleep_ms(60_000) }
+            }
+        }
+        print("not here {r}")
+    }
+    test "innocent" { }
+}
+test "around" {
+    test "middle" {
+        test "spins" {
+            spawn {
+                time.sleep_ms(20)
+                panic("inner boom")
+            }
+            while true { }
+        }
+        test "innocent" { }
+    }
+    test "ended with it" {
+        spawn {
+            time.sleep_ms(20)
+            panic("middle boom")
+        }
+        test "cut" { time.sleep_ms(60_000) }
+        print("not here")
+    }
+    print("goes on")
+}
+test "parallel" {
+    done := false
+    parallel {
+        test "faults" {
+            spawn {
+                time.sleep_ms(20)
+                panic("daemon boom")
+            }
+            time.sleep_ms(60_000)
+        }
+        test "ends" {
+            time.sleep_ms(100)
+            done = true
+        }
+    }
+    print("done {done}")
+}
+"#,
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL starts (blocks_test.chz) 1 nested test did not pass",
+            "  ERROR starts it (blocks_test.chz:6:17) daemon boom",
+            "    at <spawned task> (called at blocks_test.chz:6:9)",
+            "  PASS innocent (blocks_test.chz)",
+            "FAIL waits (blocks_test.chz) 1 nested test did not pass",
+            "  ERROR recovers (blocks_test.chz:17:13) daemon boom",
+            "    at <spawned task> (called at blocks_test.chz:15:9)",
+            "      defer",
+            "      cleanup",
+            "    CANCELLED beside (blocks_test.chz) cancelled before it ended",
+            "  PASS innocent (blocks_test.chz)",
+            "FAIL around (blocks_test.chz) 2 nested tests did not pass",
+            "    goes on",
+            "  FAIL middle (blocks_test.chz) 1 nested test did not pass",
+            "    ERROR spins (blocks_test.chz:34:17) inner boom",
+            "      at <spawned task> (called at blocks_test.chz:32:13)",
+            "    PASS innocent (blocks_test.chz)",
+            "  ERROR ended with it (blocks_test.chz:43:13) middle boom",
+            "    at <spawned task> (called at blocks_test.chz:41:9)",
+            "    CANCELLED cut (blocks_test.chz) cancelled before it ended",
+            "FAIL parallel (blocks_test.chz) 1 nested test did not pass",
+            "    done true",
+            "  ERROR faults (blocks_test.chz:56:17) daemon boom",
+            "    at <spawned task> (called at blocks_test.chz:54:13)",
+            "  PASS ends (blocks_test.chz)",
+            "16 test(s): 4 passed, 5 failed, 5 errored, 2 cancelled",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// A daemon that faults while the cleanups run cuts none of them, and a cleanup can start tasks of
+/// its own after such a fault. A fault of the body's `defer` stands beside the daemon's.
+#[test]
+fn a_daemon_fault_does_not_cut_the_cleanups() {
+    let report = report_of(
+        r#"import std.time
+import cleanup from std.testing
+import Executor from std.concurrency.executor
+
+fn pool() {
+    ex := Executor.new(2)
+    _ := ex.submit(fn(_) { print("job") })
+    ex.shutdown()
+}
+
+test "a" {
+    test "late" {
+        cleanup(pool)
+        cleanup(fn() {
+            time.sleep_ms(100)
+            print("whole")
+        })
+        spawn {
+            time.sleep_ms(30)
+            panic("late boom")
+        }
+        time.sleep_ms(1)
+    }
+    test "in cleanup" {
+        cleanup(fn() {
+            spawn { panic("cleanup boom") }
+            time.sleep_ms(30)
+            print("whole")
+        })
+    }
+    test "early" {
+        cleanup(pool)
+        defer { panic("defer boom") }
+        spawn { panic("early boom") }
+        time.sleep_ms(60_000)
+    }
+    test "innocent" { }
+}
+"#,
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL a (blocks_test.chz) 3 nested tests did not pass",
+            "  ERROR late (blocks_test.chz:20:13) late boom",
+            "    at <spawned task> (called at blocks_test.chz:18:9)",
+            "      whole",
+            "      job",
+            "  ERROR in cleanup (blocks_test.chz:26:21) cleanup boom",
+            "    at <spawned task> (called at blocks_test.chz:26:13)",
+            "      whole",
+            "  ERROR early (blocks_test.chz:34:17) early boom",
+            "    at <spawned task> (called at blocks_test.chz:34:9)",
+            "    also ERROR (blocks_test.chz:33:17) defer boom",
+            "      job",
+            "  PASS innocent (blocks_test.chz)",
+            "5 test(s): 1 passed, 1 failed, 3 errored",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// What ends more than the nested test still does, from its daemon too: an exit, `--max-heap` and a
+/// daemon of the top-level test's own body. A daemon past `--timeout` ends only its nested test.
+#[test]
+fn a_daemon_halt_keeps_its_reach() {
+    let report = report_with(
+        r#"import std.os
+import std.time
+
+test "own" {
+    spawn {
+        time.sleep_ms(20)
+        panic("own boom")
+    }
+    test "cut" { time.sleep_ms(60_000) }
+    test "never" { }
+}
+test "exit" {
+    test "cut" {
+        spawn { os.exit(3) }
+        time.sleep_ms(60_000)
+    }
+    test "never" { }
+}
+test "heap" {
+    test "cut" {
+        spawn {
+            xs: List[str] = []
+            while true { xs.push("x".repeat(100_000)) }
+        }
+        time.sleep_ms(60_000)
+    }
+    test "never" { }
+}
+test "time" {
+    test "spins" {
+        spawn { while true { } }
+        while true { }
+    }
+    test "innocent" { }
+}
+"#,
+        RunOpts {
+            max_heap: 8_000_000,
+            timeout_ms: 2000,
+            ..RunOpts::default()
+        },
+    );
+    let cut = "  CANCELLED cut (blocks_test.chz) cancelled before it ended";
+    // The daemon that spins meets the deadline too, or the cancel of its test's end first.
+    let rows = lines(&report).into_iter();
+    let rows: Vec<_> = rows.filter(|l| !l.contains("also TIMED-OUT")).collect();
+    assert_eq!(
+        rows,
+        [
+            "ERROR own (blocks_test.chz:7:9) own boom",
+            "  at <spawned task> (called at blocks_test.chz:5:5)",
+            cut,
+            "ERROR exit (blocks_test.chz:1:1) exit",
+            cut,
+            "OVER-MEMORY heap (blocks_test.chz) test exceeded --max-heap (8000000 bytes)",
+            cut,
+            "FAIL time (blocks_test.chz) 1 nested test did not pass",
+            "  TIMED-OUT spins (blocks_test.chz) test exceeded --timeout (2000ms)",
+            "  PASS innocent (blocks_test.chz)",
+            "9 test(s): 1 passed, 1 failed, 2 errored, 1 over-memory, 1 timed out, 3 cancelled",
+        ],
+        "{}",
+        report.text
+    );
 }

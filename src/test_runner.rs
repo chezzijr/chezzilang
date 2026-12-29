@@ -1402,7 +1402,7 @@ fn push_test_rows(
             let why = if test.fail_fast {
                 "another test failed, and --fail-fast is on"
             } else {
-                "the test around it ended first"
+                "cancelled before it ended"
             };
             row.verdict = Verdict::Cancelled { why };
         }
