@@ -76,6 +76,8 @@ pub(super) enum DrainCont {
     /// A `recover` that caught a fault ran its recover block's `defer`s ([`Vm::catch_drained`]).
     /// Boxed like [`DrainCont::Unwind`].
     Catch(Box<Caught>),
+    /// A cleanup of a nested test ran ([`Vm::test_cleanup_done`]).
+    Test,
 }
 
 impl Drain {
@@ -92,7 +94,10 @@ impl DrainCont {
         match self {
             DrainCont::Unwind(_) | DrainCont::Catch(_) => true,
             DrainCont::Level { then, .. } => then.unwinds(),
-            DrainCont::Return { .. } | DrainCont::Op | DrainCont::TryRecover { .. } => false,
+            DrainCont::Return { .. }
+            | DrainCont::Op
+            | DrainCont::TryRecover { .. }
+            | DrainCont::Test => false,
         }
     }
 }
@@ -167,11 +172,18 @@ impl Vm {
             DrainCont::TryRecover { ip, body, outer } => self.try_recover(ip, body, outer, err),
             DrainCont::Unwind(u) => self.unwind_drained(*u, err),
             DrainCont::Catch(c) => self.catch_drained(*c, err),
+            DrainCont::Test => {
+                self.test_cleanup_done(err);
+                Ok(())
+            }
         }
     }
 
     /// One trampoline op.
     pub(super) fn defer_drain_step(&mut self, step: DrainStep) -> Result<(), RuntimeError> {
+        if step == DrainStep::Test {
+            return self.test_step();
+        }
         let d = self
             .drains
             .last()
@@ -184,6 +196,7 @@ impl Vm {
                 }
                 Ok(())
             }
+            DrainStep::Test => unreachable!("handled above"),
             DrainStep::Next => {
                 let base = self.frames[fi + 1].base;
                 self.stack.truncate(base);

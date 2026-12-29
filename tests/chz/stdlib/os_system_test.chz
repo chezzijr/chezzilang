@@ -36,7 +36,7 @@ test fn username_is_an_option() {
 }
 
 test fn which_requires_a_real_execute_permission() {
-    match fs.tempdir("chz-which-") {
+    match fs.make_temp_dir("chz-which-") {
         ?d {
             defer fs.remove_dir_all(d)
             p := d.str() + "/tool"
@@ -61,7 +61,7 @@ test fn which_requires_a_real_execute_permission() {
                 None { assert false, "an executable file must be found" }
             }
         }
-        !e { assert false, "tempdir: " + e.error() }
+        !e { assert false, "make_temp_dir: " + e.error() }
     }
 }
 

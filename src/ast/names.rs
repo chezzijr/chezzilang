@@ -216,3 +216,38 @@ pub fn is_carrier_enum(name: &str) -> bool {
 pub fn is_private_name(name: &str) -> bool {
     name.starts_with(PRIVATE_SIGIL)
 }
+
+/// The `fn` name of the top-level `test "add" { }`: the words that declare it. No identifier is
+/// equal to it, so an `fn add` may stand in the same module.
+pub fn test_fn_name(test: &str) -> String {
+    format!("{TEST_FN_OPEN}{test}\"")
+}
+
+const TEST_FN_OPEN: &str = "test \"";
+
+/// The plain name of a test whose `fn` is called `fn_name`: `add` for [`test_fn_name`]'s
+/// `test "add"`. `None` for any other `fn`.
+pub fn test_block_name(fn_name: &str) -> Option<&str> {
+    fn_name.strip_prefix(TEST_FN_OPEN)?.strip_suffix('"')
+}
+
+/// The callee of the call that a nested `test "name" { }` parses to: `$test(name, fn() { … })`.
+/// No source can spell it.
+pub const NESTED_TEST: &str = "$test";
+
+/// Why no test can have the name `name`. The parser asks for a name written in the source, the VM
+/// for one built at run time.
+pub fn test_name_error(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        Some("a test name must not be empty")
+    } else if name.contains(['\n', '\r']) {
+        Some("a test name must be one line")
+    } else {
+        None
+    }
+}
+
+/// The error of a second test called `name` at one level, from the checker or at run time.
+pub fn repeated_test_name(name: &str) -> String {
+    format!("two tests at one level are named \"{name}\": give each test its own name")
+}

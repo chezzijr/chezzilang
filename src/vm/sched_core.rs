@@ -133,6 +133,12 @@ impl SchedCore {
         } else {
             scope_err
         };
+        super::test_run::leave_open_tests(
+            &ctx.frames,
+            &mut ctx.test,
+            &mut ctx.out,
+            &mut ctx.stderr,
+        );
         self.slots[ti] = Some(TaskOutcome::Deadlocked {
             err: scope_err,
             out: ctx.out,
@@ -210,6 +216,7 @@ pub(super) fn panic_to_fault(payload: Box<dyn std::any::Any + Send>, span: Span)
         is_over_memory: false,
         is_timed_out: false,
         is_panic: false,
+        is_skip: false,
     }
 }
 
@@ -294,6 +301,7 @@ impl ReadyWorker {
             module_objs: worker.module_objs,
             daemons: worker.daemons,
             daemon_streams: worker.daemon_streams,
+            test: worker.test,
             // M19 Phase 3 — the intern cache holds the worker's own strings; they are this fiber's.
             str_intern: worker.str_intern,
             task: worker.task,

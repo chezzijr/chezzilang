@@ -893,7 +893,7 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
         Ty::result(Ty::Nil)
     );
     // --- fs.stat/fs.walk (gaps §6 metadata READ + recursive walk): 15 + stat + walk = 17, plus
-    // S1's 8 system wrappers (remove_dir_all/symlink/readlink/link/tempfile/tempdir/truncate/utime)
+    // S1's 8 system wrappers (remove_dir_all/symlink/readlink/link/make_temp_file/make_temp_dir/truncate/utime)
     // = 25, plus copy_dir = 26. (FileInfo is a native struct, not a function — not counted here.)
     // The `_` byte-seam natives and `_wrap_many` are internal to std and not exported (TICKET-243).
     assert_eq!(fs.fns().count(), 26);
@@ -951,7 +951,7 @@ fn math_io_os_rand_fs_runtime_tables_unchanged() {
     assert_eq!(crate::native::native_members("std.os").len(), 19);
     assert_eq!(crate::native::native_members("std.rand").len(), 4);
     // --- fs.stat/fs.walk (gaps §6): 15 original + stat + walk = 17 runtime members; S1 adds 8
-    // system natives (remove_dir_all/symlink/readlink/link/tempfile/tempdir/truncate/utime) = 25;
+    // system natives (remove_dir_all/symlink/readlink/link/make_temp_file/make_temp_dir/truncate/utime) = 25;
     // copy_dir = 26.
     assert_eq!(crate::native::native_members("std.fs").len(), 26);
     let math_sig = native_module_sig_via_graph("math");

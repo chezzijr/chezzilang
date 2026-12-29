@@ -2305,3 +2305,13 @@ fn reexport_dir(name: &str) -> std::path::PathBuf {
     std::fs::write(dir.join("front.chz"), REEXPORT_FRONT).unwrap();
     dir
 }
+
+/// A nested `test "name" { }` is a call in the tree, but the hidden callee shows nowhere: the
+/// keyword has no hover, and a name in the body has its type.
+#[test]
+fn a_test_block_reads_as_written() {
+    let src =
+        "test \"outer\" {\n    test \"inner\" {\n        n := 1\n        assert n == 1\n    }\n}\n";
+    assert!(hov(src, 1, 5).is_none());
+    assert_eq!(hov(src, 3, 15).expect("hover on n").display, "int");
+}

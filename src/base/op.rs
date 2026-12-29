@@ -115,6 +115,9 @@ impl AssertCmp {
 pub enum DrainStep {
     Call,
     Next,
+    /// The one step of a nested test's step frame, no part of a drain: run the next cleanup, or end
+    /// the test.
+    Test,
 }
 
 /// What `Op::Json` does with its operand: the runtime half of the `std.json` fn of the same name.
@@ -1007,6 +1010,39 @@ pub struct Program {
     /// `chezzi test` discovery — every test suite (a struct with ≥1 `test fn` method) in the entry
     /// module, with its zero-arg constructor thunk + test methods + present lifecycle hooks.
     pub suites: Vec<SuiteInfo>,
+    /// The tests nested directly in the body of a test, by the proto of that body, in source order.
+    pub nested_tests: HashMap<ProtoId, Vec<NestedTest>>,
+}
+
+/// One `test "name" { }` in the body of another test.
+#[derive(Debug, Clone)]
+pub struct NestedTest {
+    /// `None` for a name built at run time (`"case {x}"`).
+    pub name: Option<String>,
+    pub proto: ProtoId,
+}
+
+impl Program {
+    /// May a test nested in `proto`'s body, at any depth, have a joined name that contains
+    /// `filter`? `path` is the joined name of the test `proto` is the body of. A name built at run
+    /// time may be any.
+    pub fn may_hold_test(&self, path: &str, proto: ProtoId, filter: &str) -> bool {
+        self.nested_tests
+            .get(&proto)
+            .into_iter()
+            .flatten()
+            .any(|t| {
+                t.name.as_deref().is_none_or(|name| {
+                    let path = join_test_names(path, name);
+                    path.contains(filter) || self.may_hold_test(&path, t.proto, filter)
+                })
+            })
+    }
+}
+
+/// The joined name of the test `name` nested in `outer`, as `--filter` and `--errors=json` have it.
+pub fn join_test_names(outer: &str, name: &str) -> String {
+    format!("{outer} > {name}")
 }
 
 /// Discovery metadata for one test suite (a struct containing `test fn` methods). The runner builds

@@ -103,6 +103,9 @@ pub struct RuntimeError {
     pub is_over_memory: bool,
     pub is_timed_out: bool,
     pub is_panic: bool,
+    /// `std.testing.skip`: not a failure, but the end of the test's body, with `message` the
+    /// reason. No `recover` binds it, as no `recover` binds a hard halt ([`escapes_recover`]).
+    pub is_skip: bool,
 }
 
 impl RuntimeError {
@@ -174,6 +177,11 @@ impl RuntimeError {
 /// this fault a hard halt", not "is this an Executor".
 pub(super) fn hard_halt(err: &RuntimeError) -> bool {
     err.is_over_memory || err.is_timed_out
+}
+
+/// Does `err` pass every `recover`? A hard halt does, and a test's `skip`.
+fn escapes_recover(err: &RuntimeError) -> bool {
+    hard_halt(err) || err.is_skip
 }
 
 impl std::fmt::Display for RuntimeError {
@@ -1039,6 +1047,8 @@ pub struct Vm {
     /// `Some` while a daemon runs: a buffered run keeps what it prints in its group's streams, at the
     /// print. `out` and `stderr` reach a reader only at the task's end, and `main` can end first.
     daemon_streams: Option<DaemonStreams>,
+    /// The test the running task belongs to (`vm/test_run.rs`); `None` but under `chezzi test`.
+    test: Option<Arc<test_run::TestRec>>,
     /// Runtime configuration the native std modules read (args/env/stdin). Default = inert.
     host: crate::native::HostConfig,
     call_depth: usize,
@@ -1580,6 +1590,8 @@ mod sched;
 mod shared_methods;
 mod step;
 mod stmt;
+mod test_run;
+pub use test_run::{NestedRow, NestedRows, TestFault};
 mod worker_loop;
 mod worker_vm;
 use crate::base::words::{MAX_STRUCTURAL_DEPTH, OPTION_VALUE_WORD, RESULT_VALUE_WORD};

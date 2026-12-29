@@ -23,6 +23,8 @@ pub enum Builtin {
     RwShared,
     Atomic,
     AtomicInt,
+    /// The call a nested `test "name" { }` parses to. No program can write its name.
+    Test,
 }
 
 /// How a direct call of a builtin lowers.
@@ -32,12 +34,13 @@ pub enum Lowering {
     Print,
     /// `Op::CallBuiltin`, run by the VM's `do_builtin`.
     Call,
-    /// An allocation opcode of its own (`Op::NewChannel`, `Op::NewShared`, …).
+    /// An allocation opcode of its own (`Op::NewChannel`, `Op::NewShared`, …), or the hidden
+    /// [`Builtin::Test`]: no prelude declaration has it.
     Opcode,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 18] = [
+    pub const ALL: [Builtin; 19] = [
         Builtin::Print,
         Builtin::Ord,
         Builtin::Chr,
@@ -56,6 +59,7 @@ impl Builtin {
         Builtin::RwShared,
         Builtin::Atomic,
         Builtin::AtomicInt,
+        Builtin::Test,
     ];
 
     /// The name a program writes.
@@ -79,6 +83,7 @@ impl Builtin {
             Builtin::RwShared => "RwShared",
             Builtin::Atomic => "Atomic",
             Builtin::AtomicInt => "AtomicInt",
+            Builtin::Test => crate::ast::NESTED_TEST,
         }
     }
 
@@ -105,7 +110,8 @@ impl Builtin {
             | Builtin::Shared
             | Builtin::RwShared
             | Builtin::Atomic
-            | Builtin::AtomicInt => Lowering::Opcode,
+            | Builtin::AtomicInt
+            | Builtin::Test => Lowering::Opcode,
         }
     }
 
@@ -127,7 +133,8 @@ impl Builtin {
             | Builtin::Shared
             | Builtin::RwShared
             | Builtin::Atomic
-            | Builtin::AtomicInt => false,
+            | Builtin::AtomicInt
+            | Builtin::Test => false,
         }
     }
 }

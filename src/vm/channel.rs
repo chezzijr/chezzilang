@@ -451,7 +451,7 @@ impl Vm {
                     // wake that ends this park exists on both. Off (`self.deadline == None`) this is
                     // byte-identical to the plain `submit_at(deadline, …)` it replaces: one job, one
                     // `inflight` add/sub, no re-arming.
-                    let fire_at = self.deadline.map_or(deadline, |rd| deadline.min(rd));
+                    let fire_at = self.live_deadline().map_or(deadline, |rd| deadline.min(rd));
                     let gap_cancel = self.cancel.clone();
                     // The timer is a task of the run's count while this fiber waits on it, so the
                     // parking fiber's sleep never reads as every task asleep.

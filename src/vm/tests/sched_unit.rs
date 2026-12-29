@@ -1191,6 +1191,7 @@ fn timer_offload_parks_then_requeues_fiber_with_nil() {
             deadline: std::time::Instant::now() + std::time::Duration::from_millis(40),
             wake: crate::vm::block::WakeSet::default(),
             run_deadline: None,
+            test: None,
             timeout_ms: 0,
         }),
     };

@@ -22,7 +22,8 @@ pub use expr_kind::{
 
 pub use carrier_temp::CarrierTemp;
 pub use names::{
-    bound_text, dotted_path, is_carrier_enum, is_private_name, private_name, type_param_text,
+    NESTED_TEST, bound_text, dotted_path, is_carrier_enum, is_private_name, private_name,
+    repeated_test_name, test_block_name, test_fn_name, test_name_error, type_param_text,
     type_source, unprivate,
 };
 pub use protocol::{Bound, ListedProtocol, MethodSig};

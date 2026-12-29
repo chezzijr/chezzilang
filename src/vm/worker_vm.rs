@@ -147,6 +147,7 @@ impl Vm {
         worker.task = self.task.child();
         worker.daemons = Arc::clone(&self.daemons);
         worker.daemon_streams = self.daemon_streams.clone();
+        worker.test = self.test.clone();
         Ok(ReadyWorker {
             worker,
             call: ReadyCall::Invoke { callee, args },
@@ -232,7 +233,7 @@ impl Vm {
                 let until = if settle.is_some() {
                     None
                 } else {
-                    self.deadline
+                    self.live_deadline()
                 };
                 self.wait_door(&[], |_| sched.join_tick(slack, until, &wake, seen));
             };
@@ -254,7 +255,7 @@ impl Vm {
             };
             // `shutdown()` raises no job fault (TICKET-289): an ordinary job fault, and the `defer`
             // fault of a cancelled job, are the job's `Task.get()` outcome, so the slot reduces as
-            // a cancelled job. A hard halt (`--max-heap`, `--timeout`), a deadlock and an exit still
+            // a cancelled job. A hard halt (`--max-heap`, `--timeout`), a `skip`, a deadlock and an exit still
             // raise: a hard abort is never a Task outcome.
             let cancelled = core.cancel.load(Ordering::Relaxed);
             let slots: Vec<_> = scope
@@ -269,7 +270,7 @@ impl Vm {
                         | TaskOutcome::CancelledFault {
                             err, out, stderr, ..
                         },
-                    ) if !hard_halt(&err) && !self.deadlocked() => {
+                    ) if !escapes_recover(&err) && !self.deadlocked() => {
                         Some(TaskOutcome::Cancelled { out, stderr })
                     }
                     // Cancel outranks a deadlock verdict (DEC-135): a job the verdict ended after

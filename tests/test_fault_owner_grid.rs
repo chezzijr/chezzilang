@@ -771,7 +771,7 @@ fn strip_durations(out: &str) -> String {
 fn c28_json_also() {
     let also =
         r#""also":[{"line":7,"status":"error","message":"after_each failed: teardown boom"}]"#;
-    let rest = r#"{"tests":[{"name":"S::body","file":"c14_test.chz","line":4,"status":"fail","message":"assertion failed: 1 == 2","duration_ms":N}],"file_errors":[],"totals":{"total":1,"passed":0,"failed":1,"errored":0,"over_memory":0,"timed_out":0,"filtered_out":0,"not_run":0,"file_errors":0}}
+    let rest = r#"{"tests":[{"name":"S::body","file":"c14_test.chz","line":4,"status":"fail","message":"assertion failed: 1 == 2","duration_ms":N}],"file_errors":[],"totals":{"total":1,"passed":0,"failed":1,"errored":0,"over_memory":0,"timed_out":0,"skipped":0,"cancelled":0,"filtered_out":0,"not_run":0,"file_errors":0}}
 "#;
     for threads in ["t1", "t2", "tdefault"] {
         let got = exec(

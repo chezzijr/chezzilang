@@ -61,6 +61,8 @@ pub(super) enum RetAction {
     /// A `Schema` type's `read` returned to a `json.decode`, whose slots are as for `JsonDefault`:
     /// `Ok(v)` is the node's value, an `Err` ends the decode ([`Vm::json_read_resume`]).
     JsonRead,
+    /// The step frame of a nested test (`vm/test_run.rs`): the boundary its body's faults stop at.
+    Test,
 }
 
 /// What a generator resume's `Option` result feeds.
@@ -171,6 +173,7 @@ impl Vm {
             RetAction::CmpWalk(then) => self.cmp_resume(then, span),
             RetAction::JsonDefault => self.json_default_resume(span),
             RetAction::JsonRead => self.json_read_resume(span),
+            RetAction::Test => unreachable!("a test's step frame ends itself (`Vm::test_step`)"),
         }
     }
 
@@ -182,6 +185,7 @@ impl Vm {
             RetAction::Gen(_) => self.gen_drop(base),
             RetAction::EqWalk(_) | RetAction::CmpWalk(_) => self.walk_drop(base),
             RetAction::StringifyWalk(_) => self.str_walk_drop(base),
+            RetAction::Test => self.leave_test(false),
             RetAction::Push
             | RetAction::Discard
             | RetAction::ToBool

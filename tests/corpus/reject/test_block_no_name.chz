@@ -1,0 +1,5 @@
+# rule: testDecl
+# expect: a test needs a name
+test {
+    assert true
+}

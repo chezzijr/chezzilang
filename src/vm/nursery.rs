@@ -99,6 +99,9 @@ impl Vm {
                         span,
                     ));
                 }
+                if self.test.as_ref().is_some_and(|t| t.starts_task()) {
+                    return self.run_test_task(callee, span);
+                }
                 self.invoke_value(callee, args, span)?;
                 Ok(())
             }
@@ -204,7 +207,7 @@ impl Vm {
             span,
         };
         let sched = match target {
-            SpawnTarget::Nursery => return self.register_task(task, span),
+            SpawnTarget::Nursery => return self.register_task(task, None, span),
             SpawnTarget::Daemon => self.daemon_sched(span),
         };
         let rw = self.prepare_worker(task)?;
@@ -317,9 +320,12 @@ impl Vm {
     /// rest of the body. The `task_index` is the scope's monotonic `next_index` (spawn order), so
     /// Decision-F output stays deterministic. The compiler routes only a `spawn` inside a
     /// `parallel` here; a `Vm` that is no worker shell has no scope to take it.
+    ///
+    /// `own`: the cancel flag of a parallel test, whose task gets a scope of its own in the family.
     pub(super) fn register_task(
         &mut self,
         task: PendingCall,
+        own: Option<&Arc<AtomicBool>>,
         span: Span,
     ) -> Result<(), RuntimeError> {
         // The innermost open nursery; every nursery
@@ -337,13 +343,19 @@ impl Vm {
         // TICKET-103 — every eager scope may have a later scope registered on its sched by a
         // fiber (`activate_fiber_owned_nursery`), so a spawn goes to the nursery's TAIL scope,
         // or opens a continuation scope when the tail is no longer the sched's last.
-        let tail = scope.more_scopes.last().copied().unwrap_or(scope.scope);
+        let tail = scope.tail;
         let fiber = self.prepare_worker(task)?.into_fiber(0, tail);
-        let (opened, wids) = sched.inject_or_extend(fiber, tail);
+        let (opened, wids) = match own {
+            None => sched.inject_or_extend(fiber, tail),
+            Some(own) => sched.inject_alone(fiber, tail, own),
+        };
         if let Some(n) = opened
             && let Some(Some(scope)) = self.eager_scheds.last_mut()
         {
             scope.more_scopes.push(n);
+            if own.is_none() {
+                scope.tail = n;
+            }
         }
         self.start_runners(&sched, wids);
         Ok(())
@@ -645,6 +657,7 @@ impl Vm {
             cancel,
             scope: 0,
             more_scopes: Vec::new(),
+            tail: 0,
         }
     }
 
@@ -677,6 +690,7 @@ impl Vm {
             cancel,
             scope,
             more_scopes: Vec::new(),
+            tail: scope,
         })
     }
 

@@ -1008,6 +1008,7 @@ fn eager_scope_round_trips_with_fiber_ctx() {
         cancel: Arc::new(AtomicBool::new(false)),
         scope: 0,
         more_scopes: Vec::new(),
+        tail: 0,
     }));
 
     let fiber_sched = Arc::new(mk_sched(0));
@@ -1017,6 +1018,7 @@ fn eager_scope_round_trips_with_fiber_ctx() {
             cancel: Arc::new(AtomicBool::new(false)),
             scope: 0,
             more_scopes: Vec::new(),
+            tail: 0,
         })],
         ..FiberCtx::default()
     };

@@ -838,7 +838,7 @@ fn create_new_file(path: &Path, private: bool) -> std::io::Result<std::fs::File>
 fn unique_temp(prefix: &str, suffix: &str, is_dir: bool) -> Result<std::path::PathBuf, String> {
     if !bare_name_piece(prefix) || !bare_name_piece(suffix) {
         return Err(
-            "a tempfile/tempdir prefix or suffix must be a bare filename piece \
+            "a make_temp_file/make_temp_dir prefix or suffix must be a bare filename piece \
                     (no path separator or \"..\")"
                 .into(),
         );
@@ -862,8 +862,8 @@ fn unique_temp(prefix: &str, suffix: &str, is_dir: bool) -> Result<std::path::Pa
 }
 
 /// Create a uniquely named empty file in the system temp dir and return its raw path bytes.
-fn tempfile(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "tempfile", 2)?;
+fn make_temp_file(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "make_temp_file", 2)?;
     let prefix = h.arg_str(0)?;
     let suffix = h.arg_str(1)?;
     match unique_temp(&prefix, &suffix, false) {
@@ -873,8 +873,8 @@ fn tempfile(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 }
 
 /// Create a uniquely named empty directory in the system temp dir and return its raw path bytes.
-fn tempdir(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "tempdir", 1)?;
+fn make_temp_dir(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "make_temp_dir", 1)?;
     let prefix = h.arg_str(0)?;
     match unique_temp(&prefix, "", true) {
         Ok(p) => Ok(NativeRet::Ok(Box::new(NativeRet::Bytes(path_bytes(&p))))),
@@ -1110,8 +1110,8 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("_symlink", symlink, Kind::Blocking),
     ("_readlink", readlink, Kind::Blocking),
     ("_link", link, Kind::Blocking),
-    ("_tempfile", tempfile, Kind::Blocking),
-    ("_tempdir", tempdir, Kind::Blocking),
+    ("_make_temp_file", make_temp_file, Kind::Blocking),
+    ("_make_temp_dir", make_temp_dir, Kind::Blocking),
     ("_truncate", truncate, Kind::Blocking),
     ("_utime", utime, Kind::Blocking),
     ("_rename", rename, Kind::Blocking),

@@ -4,6 +4,12 @@
 
 use super::*;
 
+/// What [`Checker::enter_own_frame`] set aside.
+pub(super) struct OwnFrame {
+    blocks: Vec<(boundary::Block, usize)>,
+    nested_tests: Option<HashMap<String, Span>>,
+}
+
 impl Checker {
     /// Mark `name` (already declared in the current scope) as an immutable `for`-loop variable.
     pub(super) fn mark_loop_var(&mut self, name: &str) {
@@ -18,13 +24,19 @@ impl Checker {
             .is_some_and(|i| self.loop_vars[i].contains(name))
     }
     /// A fn or closure body is its own frame: it has a caller, so the blocks around its
-    /// definition stop at its boundary. Returns the stack to restore.
-    pub(super) fn enter_own_frame(&mut self) -> Vec<(boundary::Block, usize)> {
-        std::mem::take(&mut self.blocks)
+    /// definition stop at its boundary, and it is no test's body but where `opens_test` says so.
+    /// Returns what to restore.
+    pub(super) fn enter_own_frame(&mut self) -> OwnFrame {
+        let tests = std::mem::take(&mut self.opens_test).then(HashMap::new);
+        OwnFrame {
+            blocks: std::mem::take(&mut self.blocks),
+            nested_tests: std::mem::replace(&mut self.nested_tests, tests),
+        }
     }
 
-    pub(super) fn exit_own_frame(&mut self, saved: Vec<(boundary::Block, usize)>) {
-        self.blocks = saved;
+    pub(super) fn exit_own_frame(&mut self, saved: OwnFrame) {
+        self.blocks = saved.blocks;
+        self.nested_tests = saved.nested_tests;
     }
     /// TICKET-189 — the source of each declaration slot of call `call_id`, read from the one binder's
     /// plan ([`Self::bind_call`], `call_plans`), so keyword arguments, default fills and a variadic

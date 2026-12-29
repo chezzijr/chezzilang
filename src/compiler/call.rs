@@ -132,6 +132,34 @@ impl Compiler {
                 let argc = self.compile_call_args(fc, call_id, callee, args, named, span)?;
                 fc.emit(Op::CallBuiltin(b, argc), span);
             }
+            // A nested `test "name" { }`: the VM runs the closure as a test of its own. The name goes
+            // into the program too, so `--filter` knows what a test holds before it runs.
+            Builtin::Test => {
+                let [
+                    name,
+                    Expr {
+                        kind: ExprKind::Closure { params, body, .. },
+                        span: body_span,
+                        ..
+                    },
+                ] = args
+                else {
+                    return Err(CompileError {
+                        message: "internal: a nested test is not a name and a body".to_string(),
+                        span,
+                    });
+                };
+                self.compile_expr(fc, name)?;
+                let proto = self.compile_closure(fc, params, body, *body_span)?;
+                let fixed = if let ExprKind::Str(text) = &name.kind {
+                    Some(text.clone())
+                } else {
+                    None
+                };
+                fc.nested_tests
+                    .push(crate::base::op::NestedTest { name: fixed, proto });
+                fc.emit(Op::CallBuiltin(b, 2), span);
+            }
             // `Channel[T](cap)` pops the optional capacity; `Channel[T]()` is unbounded.
             Builtin::Channel => {
                 let argc = self.compile_call_args(fc, call_id, callee, args, named, span)?;
@@ -1108,7 +1136,7 @@ impl Compiler {
         params: &[crate::ast::Param],
         body: &ClosureBody,
         span: Span,
-    ) -> Result<(), CompileError> {
+    ) -> Result<ProtoId, CompileError> {
         // Capture ONLY the names this body references from the enclosing frame (its free-variable
         // set), not every visible local. `free_names_closure_body` is a trusted
         // over-approximation (it also drives cell-boxing).
@@ -1155,7 +1183,7 @@ impl Compiler {
         let pid = self.finish(child);
 
         fc.emit(Op::MakeClosure(pid, entries), span);
-        Ok(())
+        Ok(pid)
     }
 
     /// Emit an interpolated literal ([`ExprKind::Interp`]): literal text and `{expr}` fragments,

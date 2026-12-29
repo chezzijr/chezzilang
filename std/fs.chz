@@ -106,9 +106,9 @@ native fn _readlink(path: bytes) -> bytes!
 # create a hard link at `dst` for `src` (`!e` on failure)
 native fn _link(src: bytes, dst: bytes) -> !
 # create a uniquely named file in the temp dir and return its path (`!e` on failure)
-native fn _tempfile(prefix: str, suffix: str) -> bytes!
+native fn _make_temp_file(prefix: str, suffix: str) -> bytes!
 # create a uniquely named directory in the temp dir and return its path (`!e` on failure)
-native fn _tempdir(prefix: str) -> bytes!
+native fn _make_temp_dir(prefix: str) -> bytes!
 # set the file length to `len` bytes, truncating or zero-extending (`!e` on failure)
 native fn _truncate(path: bytes, len: int) -> !
 # set the file's modification time to the UNIX-epoch second `mtime` (`!e` on failure)
@@ -229,17 +229,17 @@ fn link(src: PathLike, dst: PathLike) -> ! {
     return _link(src.as_path(), dst.as_path())
 }
 
-# tempfile creates a uniquely named empty file in the system temp dir and returns its path.
-fn tempfile(prefix: str = "chz-", suffix: str = "") -> path.Path! {
-    match _tempfile(prefix, suffix) {
+# make_temp_file creates a uniquely named empty file in the system temp dir and returns its path.
+fn make_temp_file(prefix: str = "chz-", suffix: str = "") -> path.Path! {
+    match _make_temp_file(prefix, suffix) {
         ?b { return ?path.Path(b) }
         !e { return !e }
     }
 }
 
-# tempdir creates a uniquely named empty directory in the system temp dir and returns its path.
-fn tempdir(prefix: str = "chz-") -> path.Path! {
-    match _tempdir(prefix) {
+# make_temp_dir creates a uniquely named empty directory in the system temp dir and returns its path.
+fn make_temp_dir(prefix: str = "chz-") -> path.Path! {
+    match _make_temp_dir(prefix) {
         ?b { return ?path.Path(b) }
         !e { return !e }
     }

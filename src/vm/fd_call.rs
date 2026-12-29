@@ -219,7 +219,11 @@ impl Vm {
     pub(super) fn poll_timeout_check(&mut self, span: Span) -> Result<bool, RuntimeError> {
         let fired = std::mem::take(&mut self.poll_timed_out);
         match self.deadline_halt(span) {
-            Ok(()) => Ok(fired),
+            // The run's deadline this fiber parked under can have moved on since
+            // ([`Vm::live_deadline`]): that wake is no timeout, and the op goes on.
+            Ok(()) => Ok(fired
+                && matches!(self.poll_limit, Some(Some(t))
+                    if t.poll_once || std::time::Instant::now() >= t.deadline)),
             Err(e) if !self.in_defer() => Err(e),
             Err(_) => Ok(false),
         }
@@ -291,7 +295,7 @@ impl Vm {
             // own budget and expiring it yields a CATCHABLE `Err("timeout")`, so folding the run
             // deadline into it would report a hard `--timeout` abort as an ordinary socket timeout.
             let target = PollPark {
-                deadline: match (target.deadline, self.deadline) {
+                deadline: match (target.deadline, self.live_deadline()) {
                     (Some(op), Some(run)) => Some(op.min(run)),
                     (op, run) => op.or(run),
                 },

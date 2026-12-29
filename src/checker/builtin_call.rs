@@ -275,6 +275,10 @@ impl Checker {
                 }
                 Some(made)
             }
+            Builtin::Test => {
+                self.infer_nested_test(args, span);
+                Some(Ty::Nil)
+            }
             Builtin::AtomicInt => {
                 // `AtomicInt(v)` — a fresh lock-free int atomic. Monomorphic (no `[T]`); the single arg
                 // must be an int.
@@ -394,9 +398,37 @@ impl Checker {
             | Builtin::Shared
             | Builtin::RwShared
             | Builtin::Atomic
-            | Builtin::AtomicInt => None,
+            | Builtin::AtomicInt
+            | Builtin::Test => None,
         };
         help.or_else(|| Some(format!("{aty} does not convert to {name}")))
+    }
+
+    /// A nested `test "name" { }`, as the parser wrote it: the name and a closure of the body. It
+    /// stands directly in the body of a test, and a name written twice there is an error.
+    fn infer_nested_test(&mut self, args: &[Expr], span: Span) {
+        let [name, body] = args else {
+            unreachable!("the parser writes a name and a body");
+        };
+        if !self.reject_in_block(boundary::Construct::Test, span) {
+            match &mut self.nested_tests {
+                None => self.error(
+                    span,
+                    "a `test` goes at the top level of a file or directly in the body of another `test`",
+                ),
+                // A body walked twice meets the same test at the same place.
+                Some(names) => {
+                    if let ExprKind::Str(text) = &name.kind
+                        && *names.entry(text.clone()).or_insert(name.span) != name.span
+                    {
+                        self.error(name.span, crate::ast::repeated_test_name(text));
+                    }
+                }
+            }
+        }
+        self.infer_value(name);
+        self.opens_test = true;
+        self.infer(body);
     }
 
     /// The comparison that tests `x` for a `bool(x)` help, read from the argument's type: a number

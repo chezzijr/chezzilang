@@ -972,6 +972,10 @@ impl Checker {
             "'?' used in a function whose return type is not declared; declare it to return \
              a `T?` or `T!E` value (e.g. `-> int?`)"
                 .to_string()
+        } else if self.nested_tests.is_some() {
+            "a test has no caller to propagate to with `?`: write `.unwrap()`, which fails the \
+             test, or handle the error"
+                .to_string()
         } else {
             format!("'?' used in a function that returns {ret}, not a `T?` or `T!E` value")
         }

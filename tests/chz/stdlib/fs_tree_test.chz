@@ -15,7 +15,7 @@ fn text(r: !) -> str {
 
 # A tree with a hidden directory and a symlink that points back up.
 fn tree() -> path.Path {
-    d := fs.tempdir("chz-tree-").unwrap()
+    d := fs.make_temp_dir("chz-tree-").unwrap()
     fs.mkdir(d.join("sub/deep")).unwrap()
     fs.mkdir(d.join(".hid")).unwrap()
     for f in ["a.chz", "note.txt", "sub/b.chz", "sub/deep/c.chz", ".hid/h.chz"] {
@@ -64,7 +64,7 @@ test fn a_final_double_star_lists_everything_below() {
 }
 
 test fn two_double_stars_list_a_path_once() {
-    d := fs.tempdir("chz-twice-").unwrap()
+    d := fs.make_temp_dir("chz-twice-").unwrap()
     defer drop_tree(d)
     fs.mkdir(d.join("b/b/b")).unwrap()
     io.write_file(d.join("b/b/b/c"), "").unwrap()
@@ -100,7 +100,7 @@ test fn walk_skips_what_it_cannot_read() {
 test fn copy_dir_copies_files_modes_and_links() {
     d := tree()
     defer drop_tree(d)
-    out := fs.tempdir("chz-copy-").unwrap()
+    out := fs.make_temp_dir("chz-copy-").unwrap()
     defer drop_tree(out)
     fs.chmod(d.join("a.chz"), 0o640).unwrap()
     # A read-only directory with a file in it.

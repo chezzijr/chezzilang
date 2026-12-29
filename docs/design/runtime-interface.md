@@ -62,7 +62,7 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 | `std.io` | `_read_file` `_write_file` `_read_bytes` `_write_bytes` | measure | open, read or write, close. They run on the pool now, a `File` on the worker |
 | `std.fs` | `_list_dir` `_stat` `_canonicalize` `_chmod` `_mkdir` `_remove_file` `_remove_dir` `_symlink` `_readlink` `_link` `_truncate` `_utime` `_rename` `_copy` | stays | OS, one operation each |
 | `std.fs` | `_remove_dir_all` | stays | a walk by path can be sent out of the tree by a symlink swap; the Rust one uses directory fds |
-| `std.fs` | `_tempfile` `_tempdir` | moves | a name and an open; needs an "only if absent" mode in `_fd.open` |
+| `std.fs` | `_make_temp_file` `_make_temp_dir` | moves | a name and an open; needs an "only if absent" mode in `_fd.open` |
 | `std.fs` | `_exists` `_is_file` `_is_dir` `_size` | moves | fields of `_stat` |
 | `std.fs` | `_append` `_atomic_write` | moves | open, write, close; the second also `_chmod` and `_rename` |
 | `std.fs` | `_walk` `_glob` `_copy_dir` | moves | `_list_dir` and `_stat` in a loop. `_list_dir` must say what each entry is, else it is one `_stat` more per entry |
@@ -82,6 +82,7 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 | `std.math` | `abs` `sign` `is_nan` `is_inf` `is_finite` `gcd` `lcm` `factorial` `comb` `perm` `parse_int_base` | measure | plain arithmetic |
 | `std.rand` | `seed` `float` `int` `bool` | measure | one shared state under a lock; the generator needs multiplication that wraps, and an `int` faults |
 | `std.uuid` | `v4` `uuid_seed` | moves | `secure_bytes` and a format; the seeded stream needs its own generator |
+| `std.testing` | `cleanup` `skip` | stays | they act on the running test, which only the engine knows |
 | `std.ffi` | `null` `is_null` `alloc` `alloc_zeroed` `free` | stays | raw memory |
 | `std.ffi` | `load_X` `load_X_at` `store_X` `store_X_at`, X one of `int` `int8` `int16` `int32` `int64` `uint8` `uint16` `uint32` `uint64` `float` `float32` `bool` `ptr`; `load_str` `load_str_at` `load_bytes` `load_bytes_at` `store_bytes` `store_bytes_at` | stays | raw memory |
 | `std.ffi` | `pin` `unpin` | stays | the GC's root table; the engine runs them |

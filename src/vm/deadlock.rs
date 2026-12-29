@@ -367,9 +367,9 @@ impl super::MnSched {
         // A `--timeout` deadline that passed is the halt of the tasks parked under it: requeued,
         // each returns the deadline at its wait (a task that hit it ended first, and its end took
         // the count to 0). Only a run whose deadline has not passed is a deadlock.
-        let mut due = self.deadline_drain();
+        let mut due = self.deadline_drain().0;
         for s in &scheds {
-            due |= s.deadline_drain();
+            due |= s.deadline_drain().0;
         }
         if due || !self.quiesce.awake.all_asleep() {
             return;

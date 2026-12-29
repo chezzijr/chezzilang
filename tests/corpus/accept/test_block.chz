@@ -1,0 +1,20 @@
+# rule: testDecl, nestedTest, testName
+test "parses ints" {
+    assert 1 + 1 == 2
+}
+
+test "cases" {
+    for x in [1, 2] {
+        test "case {x}" {
+            assert x > 0
+        }
+    }
+    parallel {
+        test "first" { assert true }
+        test "second" {
+            test "inner" {
+                return
+            }
+        }
+    }
+}

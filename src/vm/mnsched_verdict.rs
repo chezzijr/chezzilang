@@ -280,12 +280,13 @@ impl MnSched {
         let _ = self.drain_parked(c, wakes);
     }
 
-    /// TICKET-286 — arm the one [`MnSched::deadline_drain`] job for the run deadline `dl`, once per
-    /// deadline per sched. Called when a fiber parks on a channel under `--timeout`.
+    /// TICKET-286 — arm a [`MnSched::deadline_drain`] job for the run deadline `dl`, unless one runs
+    /// by then: that one arms the next. So tests with a deadline each keep one job, not one per
+    /// park. Called when a fiber parks on a channel under `--timeout`.
     pub(super) fn arm_deadline_wake(self: &Arc<Self>, dl: std::time::Instant) {
         {
             let mut c = self.lock();
-            if c.deadline_armed == Some(dl) {
+            if c.deadline_armed.is_some_and(|armed| armed <= dl) {
                 return;
             }
             c.deadline_armed = Some(dl);
@@ -295,10 +296,19 @@ impl MnSched {
             dl,
             Box::new(move || {
                 if let Some(s) = sched.upgrade() {
+                    let mut c = s.lock();
+                    if c.deadline_armed == Some(dl) {
+                        c.deadline_armed = None;
+                    }
+                    drop(c);
                     // A verdict that latched first lists the fibers this would requeue.
-                    let _gate = s.quiesce.verdict_gate();
+                    let gate = s.quiesce.verdict_gate();
                     if s.quiesce.run_halt() != crate::vm::quiesce::RunHalt::Deadlock {
-                        s.deadline_drain();
+                        let (_, next) = s.deadline_drain();
+                        drop(gate);
+                        if let Some(next) = next {
+                            s.arm_deadline_wake(next);
+                        }
                     }
                 }
             }),
@@ -308,13 +318,21 @@ impl MnSched {
     /// TICKET-286 — requeue every parked fiber whose `--timeout` deadline passed, so it re-runs its
     /// op and returns the hard halt at the op's deadline checkpoint. A stale job (a test that ended
     /// before its deadline) finds no due fiber: a later test's fibers park under a later deadline.
-    /// Returns whether it requeued any.
-    pub(super) fn deadline_drain(&self) -> bool {
+    /// Returns whether it requeued any, and the first deadline of those it left.
+    pub(super) fn deadline_drain(&self) -> (bool, Option<std::time::Instant>) {
         let c = self.lock();
         if c.parked_n == 0 {
-            return false;
+            return (false, None);
         }
-        self.drain_parked(c, Fiber::deadline_due) > 0
+        let next = std::cell::Cell::new(None);
+        let drained = self.drain_parked(c, |f| {
+            let due = f.deadline_due();
+            if !due {
+                next.set(block::sooner(next.get(), f.park_deadline));
+            }
+            due
+        });
+        (drained > 0, next.get())
     }
 
     /// The one parked-set drain: requeue every parked fiber `wake` selects, in every bucket shape.
@@ -665,6 +683,7 @@ impl MnSched {
                     is_over_memory: false,
                     is_timed_out: false,
                     is_panic: false,
+                    is_skip: false,
                 }),
                 Err(p) => Err(panic_to_fault(p, span)),
             };

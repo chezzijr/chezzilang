@@ -263,7 +263,7 @@ pub(super) struct OpenTest {
     /// daemon's fault trips ITS group's cancel, so a cleanup that spawns new daemons needs one
     /// whose scope is not already cancelled (owner, 2026-12-02).
     pub(super) group: super::DaemonGroup,
-    /// Groups this test no longer spawns into, still its own: cancelled and joined with `group` at
+    /// Groups this test no longer spawns into, and its nested tests' groups, still its own: cancelled and joined with `group` at
     /// the reap, and a fault from one is still this test's.
     pub(super) ended: Vec<super::DaemonGroup>,
     pub(super) ending: bool,
@@ -735,6 +735,23 @@ impl QuiesceState {
     /// The heap's sweep the invoke tripped at.
     pub(super) fn trip_sweep(&self) -> u32 {
         self.trip_sweep.load(Ordering::SeqCst)
+    }
+
+    /// `group` belongs to a nested test of the running top-level one: a fault from it is that test's,
+    /// and the reap ends what [`Self::drop_test_daemons`] did not take back.
+    pub(super) fn own_test_daemons(&self, group: &super::DaemonGroup) {
+        let mut groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(test) = groups.as_mut().and_then(|g| g.test.as_mut()) {
+            test.ended.push(Arc::clone(group));
+        }
+    }
+
+    /// The daemons of `group` ended with their nested test.
+    pub(super) fn drop_test_daemons(&self, group: &super::DaemonGroup) {
+        let mut groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(test) = groups.as_mut().and_then(|g| g.test.as_mut()) {
+            test.ended.retain(|g| !Arc::ptr_eq(g, group));
+        }
     }
 
     /// The daemon group a cleanup spawns into after a `--max-heap` trip, when its own is a group the

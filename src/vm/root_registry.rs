@@ -228,6 +228,9 @@ const _: fn() = || {
 struct Slots {
     ctxs: Vec<Option<CtxPtr>>,
     free: Vec<usize>,
+    /// The cleanups of the running tests, first registered first, each with its test. One list, so
+    /// what registered last runs first when a test ends with a nested one cut.
+    cleanups: Vec<(Arc<super::test_run::TestRec>, GcRef)>,
 }
 
 /// The run's registry of fiber contexts. Shared (not copied) with every worker `Vm` by
@@ -282,7 +285,37 @@ impl RootRegistry {
             // it is live here. The contract above rules out a concurrent `&mut`.
             unsafe { p.0.as_ref() }.root_view().walk(&mut out);
         }
+        out.extend(s.cleanups.iter().map(|(_, f)| *f));
         out
+    }
+
+    /// Register cleanup `f` of `test`, rooted here until it runs. `false`: the test's last cleanup
+    /// ran already.
+    pub(super) fn push_cleanup(&self, test: &Arc<super::test_run::TestRec>, f: GcRef) -> bool {
+        let mut s = super::heap_core::lock(&self.0);
+        if test.closed.load(Ordering::Relaxed) {
+            return false;
+        }
+        s.cleanups.push((Arc::clone(test), f));
+        true
+    }
+
+    /// Take the next cleanup `test` runs: the last registered one of it or of a test nested in it.
+    /// `None` closes the test, in the same hold of the lock, so no cleanup registers and never runs.
+    pub(super) fn pop_cleanup(&self, test: &Arc<super::test_run::TestRec>) -> Option<GcRef> {
+        let mut s = super::heap_core::lock(&self.0);
+        match s.cleanups.iter().rposition(|(t, _)| t.within(test)) {
+            Some(i) => Some(s.cleanups.remove(i).1),
+            None => {
+                test.closed.store(true, Ordering::Relaxed);
+                None
+            }
+        }
+    }
+
+    /// Does a cleanup of any test wait to run?
+    pub(super) fn owes_cleanup(&self) -> bool {
+        !super::heap_core::lock(&self.0).cleanups.is_empty()
     }
 
     /// How many slots the registry holds, listed or free.

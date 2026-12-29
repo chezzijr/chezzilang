@@ -70,6 +70,8 @@ impl Checker {
                 {
                     if super::tyvar::open_err(&ty) {
                         self.error(e.span, super::tyvar::ERR_VALUE_NEEDS_TYPE.to_string());
+                    } else if self.nested_tests.is_some() {
+                        self.error(e.span, "a test returns no value: use a plain `return`");
                     } else {
                         let owner = self.ret_owner.clone().unwrap_or_default();
                         let fix = if self.known_here(&ty) {
@@ -590,6 +592,7 @@ impl Checker {
         let saved_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
         // A nested fn is its own frame: a `?` or `return` in it targets it, whatever block holds
         // its definition.
+        self.opens_test = decl.is_test;
         let saved_frame = self.enter_own_frame();
         // M24 — the witness params whose `$w:T` binding this body can reach, and the name the
         // contract's fn-half keys them under. A MODULE-LEVEL FREE fn keys on its own name; a MEMBER

@@ -19,12 +19,20 @@ impl Vm {
     /// returns this same error under a host frame. Free when the cap is off: `Instant::now()` is
     /// read only when `self.deadline` is `Some`.
     pub(super) fn deadline_halt(&self, span: Span) -> Result<(), RuntimeError> {
-        if let Some(dl) = self.deadline
-            && std::time::Instant::now() >= dl
+        if self
+            .live_deadline()
+            .is_some_and(|dl| std::time::Instant::now() >= dl)
         {
             return Err(super::exec::timed_out_err(self.timeout_ms, span));
         }
         Ok(())
+    }
+
+    /// The `--timeout` deadline of this task now: its test's, which moves on while a nested test runs
+    /// ([`super::test_run::TestRec::deadline`]). `self.deadline` is that of the last switch.
+    pub(super) fn live_deadline(&self) -> Option<std::time::Instant> {
+        let armed = self.deadline?;
+        self.test.as_ref().map_or(Some(armed), |t| t.deadline())
     }
 
     /// W7-47 — a run-wide `os.exit` issued by SOMEBODY ELSE (typically an eager `Executor` job), for
@@ -399,7 +407,7 @@ impl Vm {
                     // is `deadline_gap_wake`, not a bare wake, because this job can fire BEFORE the
                     // fiber is parked and the CAS then forbids a second arm; see its doc. With
                     // `--timeout` off this is the plain `submit_at(deadline, …)`.
-                    let fire_at = self.deadline.map_or(deadline, |rd| deadline.min(rd));
+                    let fire_at = self.live_deadline().map_or(deadline, |rd| deadline.min(rd));
                     let gap_cancel = self.cancel.clone();
                     timer::submit_at(
                         fire_at,

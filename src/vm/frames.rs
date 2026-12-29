@@ -94,18 +94,6 @@ impl Unwind {
     pub(super) fn over_memory(&self) -> bool {
         self.rte.is_over_memory
     }
-
-    /// Does the unwind park at a fiber-owned nursery that is not done? Only at a fiber's outermost
-    /// loop.
-    fn parks(&self) -> bool {
-        match self.then {
-            UnwindThen::Fault { base_level, .. } | UnwindThen::AssertHook { base_level, .. } => {
-                base_level == 0
-            }
-            UnwindThen::Cancel => true,
-            UnwindThen::Bypass { .. } => false,
-        }
-    }
 }
 
 impl Vm {
@@ -673,7 +661,7 @@ impl Vm {
     /// A drain this loop owns is a loop boundary: a fault above its trampoline frame unwinds no
     /// lower than the `defer` body ([`Vm::fault_in`] at the frame above the trampoline), and one
     /// that reaches the trampoline is the drain's latest fault, so the drain goes on. An exit still
-    /// unwinds past it.
+    /// unwinds past it. A nested test's step frame is such a boundary too ([`Vm::owned_test`]).
     #[cold]
     #[inline(never)]
     pub(super) fn on_step_fault(
@@ -682,25 +670,34 @@ impl Vm {
         rte: RuntimeError,
     ) -> Result<(), RuntimeError> {
         let unwound = std::mem::take(&mut self.unwound);
-        let Some(t) = self
+        let drain = self
             .owned_drain(base_level)
-            .filter(|_| self.pending_exit.is_none())
-        else {
-            return if unwound {
-                Err(rte)
-            } else {
-                self.fault_in(base_level, rte)
-            };
-        };
-        let r = if unwound {
+            .filter(|_| self.pending_exit.is_none());
+        let test = self
+            .owned_test(base_level, &rte)
+            .filter(|&t| drain.is_none_or(|d| d < t));
+        let target = test.or(drain).map_or(base_level, |t| t + 1);
+        let r = if unwound && self.frames.len() <= target {
             Err(rte)
         } else {
-            self.fault_in(t + 1, rte)
+            self.fault_in(target, rte)
         };
-        if let Err(e) = r {
-            self.drain_fault(e);
+        match r {
+            Ok(()) => Ok(()),
+            Err(e) if test.is_some() => {
+                if self.owned_test(base_level, &e) == test {
+                    self.test_fault(e);
+                    return Ok(());
+                }
+                // A `defer` of the body met what ends the test around it too: unwind on.
+                self.on_step_fault(base_level, e)
+            }
+            Err(e) if drain.is_some() => {
+                self.drain_fault(e);
+                Ok(())
+            }
+            Err(e) => Err(e),
         }
-        Ok(())
     }
 
     /// [`Vm::on_step_fault`] for the frames above `base_level`: the dispatch loop's own, or a
@@ -778,7 +775,7 @@ impl Vm {
             (Some(Cut::Delivered { floor: Some(n) }), Some(h))
                 if caught_here && n < self.eager_scheds.len() && h.nursery_len > n
         );
-        if cancel_bypass || owner_bypass || rte.is_over_memory || rte.is_timed_out {
+        if cancel_bypass || owner_bypass || escapes_recover(&rte) {
             let over_mem = rte.is_over_memory;
             let timed = rte.is_timed_out;
             // TICKET-135 (W14-39): a cancelled task aborts and joins every nursery it unwinds
@@ -788,8 +785,10 @@ impl Vm {
             // TICKET-287 — an owner bypass aborts its nurseries too: with `false` the owner left
             // its cancelled family running, and a sleeping child's wake found no runner. At a
             // fiber's outermost loop both funnels park where the fault unwind parks. A hard halt
-            // still waits inline.
-            let report = cancel_bypass || owner_bypass;
+            // still waits inline. The task goes on after a nested test's hard halt, so that one
+            // aborts its nurseries; so does a `skip`, which is no halt.
+            let report =
+                cancel_bypass || owner_bypass || rte.is_skip || self.below_is_test(base_level);
             if report && base_level == 0 && !over_mem && !timed {
                 return self.cancel_unwind(rte);
             }
@@ -930,9 +929,22 @@ impl Vm {
     }
 
     /// A handled fault's own-fault stamp goes with its trace (root fiber only).
-    fn clear_root_stamp(&mut self) {
+    pub(super) fn clear_root_stamp(&mut self) {
         if self.on_root_fiber() {
             self.quiesce.clear_own_seq();
+        }
+    }
+
+    /// Does the unwind `u` park at a fiber-owned nursery that is not done? Only at a fiber's
+    /// outermost loop, which runs the body of a nested test too: `run_one_fiber` hands the fault
+    /// of a resumed unwind back to it.
+    fn unwind_parks(&self, u: &Unwind) -> bool {
+        match u.then {
+            UnwindThen::Fault { base_level, .. } | UnwindThen::AssertHook { base_level, .. } => {
+                base_level == 0 || self.below_is_test(base_level)
+            }
+            UnwindThen::Cancel => true,
+            UnwindThen::Bypass { .. } => self.below_is_test(u.target),
         }
     }
 
@@ -946,7 +958,7 @@ impl Vm {
     /// its records raised ranks as a `defer` fault of this unwind, and the drained frame's other
     /// `defer`s run next.
     pub(super) fn unwind_on(&mut self, mut u: Unwind) -> Result<(), RuntimeError> {
-        let park = u.parks();
+        let park = self.unwind_parks(&u);
         let joins = match u.then {
             UnwindThen::Fault { .. } | UnwindThen::AssertHook { .. } | UnwindThen::Cancel => true,
             UnwindThen::Bypass { report } => report,
@@ -1358,11 +1370,8 @@ impl Vm {
             // itself stays behind `Some(dl)`, so an uncapped run still reads no clock.
             self.back_edge_tick = self.back_edge_tick.wrapping_add(1);
             let sampled = self.back_edge_tick.is_multiple_of(1024);
-            if sampled
-                && let Some(dl) = self.deadline
-                && std::time::Instant::now() >= dl
-            {
-                return Err(super::exec::timed_out_err(self.timeout_ms, span));
+            if sampled {
+                self.deadline_halt(span)?;
             }
             // TICKET-188 — a cancel, or a child fault of a nursery this party owns: one predicate.
             // The owned half rides the 1-in-1024 sample (see `halt_read`).
@@ -1560,8 +1569,9 @@ impl Vm {
             self.unwind_no_defer(base_level);
             return Err(e);
         }
-        if hard_halt(&e) {
-            return self.unwind_halt(base_level, false, e);
+        if escapes_recover(&e) {
+            let report = e.is_skip || self.below_is_test(base_level);
+            return self.unwind_halt(base_level, report, e);
         }
         Err(e)
     }

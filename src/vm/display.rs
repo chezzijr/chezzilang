@@ -490,6 +490,7 @@ impl Vm {
             is_over_memory: false,
             is_timed_out: false,
             is_panic: false,
+            is_skip: false,
         }
     }
 

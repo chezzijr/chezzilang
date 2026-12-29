@@ -41,6 +41,7 @@ mod request_head;
 pub mod signal;
 pub mod socket_fd;
 pub mod std_embed;
+pub mod testing;
 pub mod time;
 pub mod uuid;
 
@@ -685,6 +686,10 @@ pub enum Kind {
     /// because they add/remove a rooted closure in the run-shared pin table, or read the task; the registered
     /// `ffi::intercepted` placeholder never executes.
     InterceptFfi(FfiOp),
+    /// `std.testing.cleanup`/`skip`, named by its [`TestOp`]. The engine runs them
+    /// (`Vm::test_native`): they change or end the running test. The registered
+    /// `testing::intercepted` placeholder never executes.
+    InterceptTest(TestOp),
 }
 
 impl Kind {
@@ -699,7 +704,11 @@ impl Kind {
     pub fn blocks(self) -> bool {
         match self {
             Kind::Blocking | Kind::TimedWait => true,
-            Kind::Inline | Kind::HostWait | Kind::Fd | Kind::InterceptFfi(_) => false,
+            Kind::Inline
+            | Kind::HostWait
+            | Kind::Fd
+            | Kind::InterceptFfi(_)
+            | Kind::InterceptTest(_) => false,
         }
     }
 
@@ -714,7 +723,9 @@ impl Kind {
     pub fn holds_host_thread(self) -> bool {
         match self {
             Kind::Blocking | Kind::HostWait | Kind::Fd => true,
-            Kind::Inline | Kind::TimedWait | Kind::InterceptFfi(_) => false,
+            Kind::Inline | Kind::TimedWait | Kind::InterceptFfi(_) | Kind::InterceptTest(_) => {
+                false
+            }
         }
     }
 }
@@ -729,6 +740,15 @@ pub enum FfiOp {
     Unpin,
     /// `errno()`: what the last C call of this task left in `errno`.
     Errno,
+}
+
+/// The `std.testing` call a [`Kind::InterceptTest`] member is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestOp {
+    /// `cleanup(f)`: run `f` when the running test ends.
+    Cleanup,
+    /// `skip(reason)`: end the running test without a failure.
+    Skip,
 }
 
 impl HostError {
@@ -793,6 +813,7 @@ pub const MODULES: &[(&str, &[Member])] = &[
     ("std.uuid", uuid::MEMBERS),
     ("std._signal", signal::MEMBERS),
     ("std._fd", fd::MEMBERS),
+    ("std.testing", testing::MEMBERS),
     ("std.concurrency", concurrency::MEMBERS),
 ];
 
@@ -1182,6 +1203,7 @@ mod tests {
         // TICKET-151: a stdin read waits on the host but must NOT reach the offload gate.
         assert!(!Kind::HostWait.blocks());
         assert!(!Kind::InterceptFfi(FfiOp::Pin).blocks());
+        assert!(!Kind::InterceptTest(TestOp::Skip).blocks());
     }
 
     /// TICKET-151: the kinds the engine runs on the worker thread while they wait on the host
@@ -1194,6 +1216,7 @@ mod tests {
         assert!(!Kind::Inline.holds_host_thread());
         assert!(!Kind::TimedWait.holds_host_thread());
         assert!(!Kind::InterceptFfi(FfiOp::Unpin).holds_host_thread());
+        assert!(!Kind::InterceptTest(TestOp::Cleanup).holds_host_thread());
     }
 
     /// D5 — every member of `std.fs` (filesystem syscalls) and `std._request` (HTTP via `ureq`), but
@@ -1375,6 +1398,9 @@ mod tests {
                     Kind::Fd if (*module, name) == ("std._request", "finish") => {}
                     Kind::Fd => assert_eq!(*module, "std._fd", "{module}.{name}"),
                     Kind::InterceptFfi(_) => assert_eq!(*module, "std.ffi", "{module}.{name}"),
+                    Kind::InterceptTest(_) => {
+                        assert_eq!(*module, "std.testing", "{module}.{name}");
+                    }
                     _ => {}
                 }
             }

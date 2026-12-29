@@ -100,8 +100,8 @@ impl Vm {
         //    wins over a spuriously-set `terminate`. Each exit path un-accounts under A. The wait
         //    sleeps until a value, a close, a kick (`Wake`: a cancel or the verdict cut) or the
         //    run's deadline (or a timer channel's own); never a poll.
-        let until = block::sooner(self.deadline, core.timer.get().copied());
         let exit = loop {
+            let until = block::sooner(self.live_deadline(), core.timer.get().copied());
             // Read before the halts, so a kick after it ends the sleep below (`Wake`).
             let seen = wake.seen();
             // TICKET-188 — read before core lock A: a child fault's `scope_fault` takes that lock.
@@ -224,8 +224,8 @@ impl Vm {
             "send",
             span,
         )?;
-        let until = self.deadline;
         let out = loop {
+            let until = self.live_deadline();
             // Read before the halts, so a kick after it ends the sleep below (`Wake`).
             let seen = wake.seen();
             // TICKET-188 — read before core lock A: a child fault's `scope_fault` takes that lock.
@@ -317,9 +317,9 @@ impl Vm {
         let on = Blocked::named(Wait::select(has_send), span);
         let mut reg =
             self.wait_begin_woken(spec, Some(on), Some(Arc::clone(&wake)), "wait", span)?;
-        // The timer arm's deadline, or the run's, whichever comes first.
-        let until = block::sooner(timer.map(|(_, d)| d), self.deadline);
         let out = loop {
+            // The timer arm's deadline, or the run's, whichever comes first.
+            let until = block::sooner(timer.map(|(_, d)| d), self.live_deadline());
             // Read before the arms and the halts, so a kick after it ends the sleep below (`Wake`).
             let seen = wake.seen();
             // TICKET-188 — read before core lock A: a child fault's `scope_fault` takes that lock.
@@ -394,8 +394,8 @@ impl Vm {
         let own = Arc::new((std::sync::Mutex::new(()), std::sync::Condvar::new()));
         let wake = block::Wake::new(WakeOn::Own(Arc::clone(&own)));
         let reg = self.wait_begin_woken(spec, None, Some(Arc::clone(&wake)), what, span)?;
-        let until = block::sooner(Some(deadline), self.deadline);
         loop {
+            let until = block::sooner(Some(deadline), self.live_deadline());
             // Read before the halts, so a kick after it ends the sleep below (`Wake`).
             let seen = wake.seen();
             // The one predicate for a run-wide halt (`run_halt_due`): it answers `false` wherever

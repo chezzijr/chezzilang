@@ -255,7 +255,7 @@ on 2026-12-12 with the reference chapters and tests in the same commit.
 
 | workstream | contents | size | why first |
 |---|---|---|---|
-| S1 | `std.fs` system core: `remove_dir_all`, `symlink`/`readlink`/`link`, `tempfile`/`tempdir`, `File.seek`/`tell`, `truncate`, `utime`, and the missing `FileInfo` fields | medium | stateless natives, no new engine concept; unblocks file tools |
+| S1 | `std.fs` system core: `remove_dir_all`, `symlink`/`readlink`/`link`, `make_temp_file`/`make_temp_dir`, `File.seek`/`tell`, `truncate`, `utime`, and the missing `FileInfo` fields | medium | stateless natives, no new engine concept; unblocks file tools |
 | S2 | `std.process` full control: `stdin`, `env`, `cwd`, `timeout_ms`, `kill`, and a `Child` with streaming pipes | large | the tool-runner case |
 | S3 | `std.os` queries: `cpu_count`, `which`, `getppid`, `uid`/`gid`, `setenv`/`unsetenv` (real or documented) | small | unblocks CLI tools; no VM change |
 

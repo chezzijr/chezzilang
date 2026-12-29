@@ -13,6 +13,7 @@ pub(super) fn plain_err(message: String, span: Span) -> RuntimeError {
         is_over_memory: false,
         is_timed_out: false,
         is_panic: false,
+        is_skip: false,
     }
 }
 
@@ -126,6 +127,7 @@ impl Vm {
             is_over_memory: false,
             is_timed_out: false,
             is_panic: false,
+            is_skip: false,
         })
     }
 
@@ -223,6 +225,7 @@ impl Vm {
             out: Vec::new(),
             stderr: Vec::new(),
             daemon_streams: None,
+            test: None,
             host: crate::native::HostConfig::default(),
             call_depth: 0,
             module_objs,
@@ -353,6 +356,7 @@ impl Vm {
         std::mem::swap(&mut self.stderr, &mut ctx.stderr);
         std::mem::swap(&mut self.daemon_streams, &mut ctx.daemon_streams);
         std::mem::swap(&mut self.task, &mut ctx.task);
+        std::mem::swap(&mut self.test, &mut ctx.test);
     }
 
     /// Swap the live per-execution `Vm` fields with `ctx` (B1). Used by the nursery scheduler to
@@ -939,6 +943,7 @@ impl Vm {
             module_objs: Arc::clone(&self.module_objs),
             daemons: Arc::clone(&self.daemons),
             task: self.task.child(),
+            test: self.test.clone(),
             root: Some(Box::new(RootPlan {
                 steps: steps.into(),
             })),
@@ -1064,6 +1069,17 @@ impl Vm {
                 self.push_frame_in_place(proto, home, None, 1, Span::RUNTIME)?;
                 self.run_until(0)
             }
+            RootStep::Cleanup => {
+                let f = self.stack[1];
+                plan.steps.push_front(RootStep::Ret {
+                    mark: 1,
+                    then: RootRet::Drop,
+                });
+                if self.push_callback_frame(f, &[], RetAction::Push, Span::RUNTIME)? {
+                    return self.run_until(0);
+                }
+                self.invoke_value(f, Vec::new(), Span::RUNTIME).map(|_| ())
+            }
             RootStep::JoinDaemons(core) => match self.join_daemons(&core, core.created_at) {
                 // The join parked: it re-runs on the resume, as the drain's does.
                 Err(_) if self.daemon_join_suspend.is_some() => {
@@ -1117,18 +1133,22 @@ impl Vm {
             "invoke_test called on a non-test proto"
         );
         self.open_test_daemons();
-        self.run_invoke(proto, Vec::new())?;
+        self.run_invoke(RootStep::Invoke(proto), Vec::new())?;
         Ok(())
     }
 
-    /// One `chezzi test` invoke: `proto` on `args`, as a root fiber of its own ([`Vm::run_root`]),
+    /// One `chezzi test` invoke: `step` on `args`, as a root fiber of its own ([`Vm::run_root`]),
     /// so a fault, a cut or a deadlock in one test ends only that fiber. Ranked
     /// ([`Vm::rank_sourced`]) before any reap, so a daemon or job fault that landed while it ran is
     /// this invoke's. The root's reduce leaves the job fault in its cell: a root a job fault cut
     /// ends `Ok`, so its `Err` is only ever its own fault.
-    fn run_invoke(&mut self, proto: ProtoId, args: Vec<Value>) -> Result<Value, Vec<Sourced>> {
+    pub(super) fn run_invoke(
+        &mut self,
+        step: RootStep,
+        args: Vec<Value>,
+    ) -> Result<Value, Vec<Sourced>> {
         self.reset_for_invoke();
-        let ran = self.run_root(vec![RootStep::Invoke(proto)], args, JobRung::Leave);
+        let ran = self.run_root(vec![step], args, JobRung::Leave);
         self.rank_sourced(ran)
     }
 
@@ -1147,7 +1167,7 @@ impl Vm {
     fn reset_for_invoke(&mut self) {
         self.reset_over_memory();
         self.quiesce.clear_exit();
-        self.arm_deadline();
+        self.arm_test_deadline();
         self.fault_trace = None;
         self.fault_trace_mark = TraceMark::default();
         self.quiesce.clear_invoke_stamps();
@@ -1274,7 +1294,7 @@ impl Vm {
         {
             self.mark_test_ending();
         }
-        self.run_invoke(proto, vec![recv])
+        self.run_invoke(RootStep::Invoke(proto), vec![recv])
     }
 
     /// A test's `spawn`s outside `parallel` start on a daemon group of its own, from its first
@@ -1320,7 +1340,9 @@ impl Vm {
         self.daemons = file;
         let mut err = None;
         for group in &groups {
+            let mark = (self.out.len(), self.stderr.len());
             let r = self.join_test_daemons(group);
+            self.keep_nested_output(group, mark);
             if err.is_none() {
                 err = r.err();
             }
@@ -1366,7 +1388,7 @@ impl Vm {
     /// cuts the running invoke ([`super::quiesce::OpenTest::ending`]), and a new `spawn` joins a
     /// fresh group, because a body daemon's fault already tripped the body group's cancel and a
     /// cleanup's daemons must still start (owner, 2026-12-02).
-    fn mark_test_ending(&mut self) {
+    pub(super) fn mark_test_ending(&mut self) {
         let mut groups = self
             .quiesce
             .file_daemons
@@ -1389,7 +1411,7 @@ impl Vm {
 
     /// `chezzi test` — construct a suite instance via its synthetic zero-arg `$new_<Suite>` thunk.
     pub fn build_suite_instance(&mut self, new_thunk: ProtoId) -> Result<Value, Vec<Sourced>> {
-        self.run_invoke(new_thunk, Vec::new())
+        self.run_invoke(RootStep::Invoke(new_thunk), Vec::new())
     }
 
     /// `chezzi test` — initialize all modules (run top-levels once) so globals/functions exist before
@@ -1480,7 +1502,7 @@ impl Vm {
     /// Arm the per-test wall-clock deadline for the test about to run: `now + timeout_ms`, or `None`
     /// when the cap is OFF (so the back-edge check reads no clock). Called at every invoke entry point
     /// beside [`Vm::reset_over_memory`].
-    fn arm_deadline(&mut self) {
+    pub(super) fn arm_deadline(&mut self) {
         self.deadline = if self.timeout_ms == 0 {
             None
         } else {
@@ -1612,7 +1634,7 @@ impl Vm {
     }
 
     /// `err`, met now, from `source`, with the trace latched for it.
-    fn sourced_now(&mut self, err: RuntimeError, source: FaultSource) -> Sourced {
+    pub(super) fn sourced_now(&mut self, err: RuntimeError, source: FaultSource) -> Sourced {
         Sourced {
             seq: self.quiesce.seq_of(&err),
             err,
@@ -1732,6 +1754,8 @@ pub(super) enum RootStep {
     Entry(Box<str>),
     /// `chezzi test`: call this zero-arg or suite proto on the args above the result cell
     Invoke(ProtoId),
+    /// `chezzi test`: call the cleanup above the result cell ([`Vm::run_cleanups`])
+    Cleanup,
     /// a test's end: join its daemon group, already cancelled ([`Vm::end_test_daemons`])
     JoinDaemons(Arc<DaemonCore>),
     /// the frame the step before pushed returned: its value sits at stack index `mark`

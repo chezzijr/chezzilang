@@ -190,6 +190,9 @@ pub fn display_fn_name(name: &str) -> std::borrow::Cow<'_, str> {
         std::borrow::Cow::Owned(format!("<default for {rest}>"))
     } else if name.starts_with(PROVIDER_PREFIX) {
         std::borrow::Cow::Owned(format!("<default for {}>", provider_label(name)))
+    } else if crate::ast::test_block_name(name).is_some() {
+        // The words of a test's name are the user's, a `$` in them too.
+        std::borrow::Cow::Borrowed(name)
     } else if let Some((base, _)) = name.split_once(OVERLOAD_SEP).filter(|(b, _)| !b.is_empty()) {
         // A name that STARTS with `$` is compiler-private (`$json.decode#3`), not an overload.
         std::borrow::Cow::Borrowed(base)

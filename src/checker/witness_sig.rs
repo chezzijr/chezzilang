@@ -74,6 +74,9 @@ impl Checker {
         {
             return Builtin::from_name(b.name());
         }
+        if n == crate::ast::NESTED_TEST {
+            return Some(Builtin::Test);
+        }
         prelude_fn(n).filter(|_| self.bound_builtin(n).is_none())
     }
 

@@ -53,6 +53,7 @@ fn dl_err() -> RuntimeError {
         is_over_memory: false,
         is_timed_out: false,
         is_panic: false,
+        is_skip: false,
     }
 }
 
@@ -94,6 +95,7 @@ pub(crate) fn empty_program() -> Program {
         cffi_defs: vec![],
         tests: vec![],
         suites: vec![],
+        nested_tests: Default::default(),
     }
 }
 

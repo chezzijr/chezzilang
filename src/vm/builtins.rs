@@ -176,6 +176,8 @@ impl Vm {
         let result = match b {
             // Unwinds instead of pushing a value.
             Builtin::Panic => return Err(self.builtin_panic(&args, span)),
+            // Its frame pushes the result when the test ends.
+            Builtin::Test => return self.start_test(&args, span),
             Builtin::Ord => self.builtin_ord(&args, span)?,
             Builtin::Chr => self.builtin_chr(&args, span)?,
             // A call on a builtin type's name makes the empty or zero value; the checker admits no

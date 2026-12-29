@@ -13,7 +13,7 @@ pub(super) enum Block {
 }
 
 /// A construct a block can limit. A `spawn`, `defer` or `recover` block limits a jump (`Break` to
-/// `Try`); a generator body limits the statements `Defer` to `Wait`. An `else` guard is none: its
+/// `Try`), a `spawn` or `defer` block a nested `Test`; a generator body limits the statements `Defer` to `Wait`. An `else` guard is none: its
 /// block leaves by one of these, and that statement's cell decides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Construct {
@@ -25,6 +25,7 @@ pub(super) enum Construct {
     Spawn,
     Parallel,
     Wait,
+    Test,
 }
 
 /// One cell of [`RULES`]. A construct with no cell in a block's row crosses it.
@@ -70,6 +71,7 @@ pub(super) const RULES: [Row; 4] = [
                 C::Try,
                 Rejected("a spawned task has no caller to propagate to"),
             ),
+            (C::Test, Rejected("put the test in a `parallel` block")),
         ],
     },
     Row {
@@ -87,6 +89,10 @@ pub(super) const RULES: [Row; 4] = [
                 Rejected(
                     "a deferred block has no caller to propagate to; handle the error in the block with `match` or `??`",
                 ),
+            ),
+            (
+                C::Test,
+                Rejected("it runs when the test around it has ended"),
             ),
         ],
     },
@@ -151,6 +157,7 @@ impl Construct {
             Construct::Spawn => "'spawn'",
             Construct::Parallel => "'parallel'",
             Construct::Wait => "'wait'",
+            Construct::Test => "'test'",
         }
     }
 

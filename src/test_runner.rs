@@ -38,7 +38,7 @@ pub enum Verbosity {
     /// One `PASS/FAIL/ERROR name (file[:line])` line per test, then the summary (today's output).
     #[default]
     Normal,
-    /// One char per test (`.`/`F`/`E`/`M`/`T`) then the summary line — no per-test lines.
+    /// One char per test (`.`/`F`/`E`/`M`/`T`/`S`/`C`) then the summary line — no per-test lines.
     Quiet,
     /// `Normal` plus per-test wall-clock timing (`… (Nms)`) and a total-duration summary line.
     Verbose,
@@ -161,12 +161,42 @@ enum Verdict {
     TimedOut {
         msg: String,
     },
+    /// `std.testing.skip` ended the test. Not a failure.
+    Skip {
+        reason: String,
+    },
+    /// A nested test that the end of the test around it, or `--fail-fast`, cut. Counts as failure.
+    Cancelled {
+        why: &'static str,
+    },
+    /// The test's own body and cleanups passed, but not every test nested in it did.
+    NestedFailed {
+        msg: String,
+    },
+}
+
+impl Verdict {
+    /// Does the run stay green? `--fail-fast` and a test's verdict over its nested ones ask too.
+    fn is_ok(&self) -> bool {
+        match self {
+            Verdict::Pass | Verdict::Skip { .. } => true,
+            Verdict::Fail { .. }
+            | Verdict::Error { .. }
+            | Verdict::OverMemory { .. }
+            | Verdict::TimedOut { .. }
+            | Verdict::Cancelled { .. }
+            | Verdict::NestedFailed { .. } => false,
+        }
+    }
 }
 
 /// One test's result (for the report + summary counts).
 struct Outcome {
-    /// The test's name (`fn_name` for a free test, `Suite::method` for a suite test).
+    /// The test's name (`fn_name` for a free test, `Suite::method` for a suite test, the joined
+    /// name for a nested one).
     name: String,
+    /// A nested test's own name and how deep it is nested: its row shows the name alone, indented.
+    nested: Option<(String, usize)>,
     /// The `*_test.chz` file the test came from (the `file` half of `file:line`).
     file: String,
     /// Pass / Fail (assert) / Error (any other fault): the row's first fault ([`RowFaults`]).
@@ -189,6 +219,9 @@ fn verdict_status(v: &Verdict) -> &'static str {
         Verdict::Error { .. } => "error",
         Verdict::OverMemory { .. } => "over_memory",
         Verdict::TimedOut { .. } => "timed_out",
+        Verdict::Skip { .. } => "skipped",
+        Verdict::Cancelled { .. } => "cancelled",
+        Verdict::NestedFailed { .. } => "fail",
     }
 }
 
@@ -196,18 +229,26 @@ fn verdict_status(v: &Verdict) -> &'static str {
 fn verdict_line(v: &Verdict) -> Option<usize> {
     match v {
         Verdict::Fail { site, .. } | Verdict::Error { site, .. } => Some(site.line),
-        Verdict::Pass | Verdict::OverMemory { .. } | Verdict::TimedOut { .. } => None,
+        Verdict::Pass
+        | Verdict::OverMemory { .. }
+        | Verdict::TimedOut { .. }
+        | Verdict::Skip { .. }
+        | Verdict::Cancelled { .. }
+        | Verdict::NestedFailed { .. } => None,
     }
 }
 
-/// The failure text for a verdict, if it has one (every non-`Pass` variant carries a `msg`).
+/// The text of a verdict: why the test failed, or why it was skipped. `None` for a `Pass`.
 fn verdict_msg(v: &Verdict) -> Option<&str> {
     match v {
         Verdict::Pass => None,
         Verdict::Fail { msg, .. }
         | Verdict::Error { msg, .. }
         | Verdict::OverMemory { msg, .. }
-        | Verdict::TimedOut { msg } => Some(msg),
+        | Verdict::TimedOut { msg }
+        | Verdict::NestedFailed { msg }
+        | Verdict::Skip { reason: msg } => Some(msg),
+        Verdict::Cancelled { why } => Some(why),
     }
 }
 
@@ -309,7 +350,9 @@ fn verdict_from_fault(mut e: crate::vm::RuntimeError, site: FaultSite) -> Verdic
     // `is_timed_out` checked FIRST. It is mutually exclusive with `is_over_memory` in practice (a
     // timeout trips at a loop back-edge, over-memory at a GC boundary — a single abort carries one
     // marker), so the order only fixes a nominal tie; either way the abort buckets, never FAIL/ERROR.
-    if e.is_timed_out {
+    if e.is_skip {
+        Verdict::Skip { reason: e.message }
+    } else if e.is_timed_out {
         Verdict::TimedOut { msg: e.message }
     } else if e.is_over_memory {
         let frames = if site.tasks.is_empty() {
@@ -441,9 +484,7 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
             Ok((mut file_outcomes, skipped, stopped)) => {
                 filtered_out += skipped;
                 not_run += stopped;
-                let hit_non_pass = file_outcomes
-                    .iter()
-                    .any(|o| !matches!(o.verdict, Verdict::Pass));
+                let hit_non_pass = file_outcomes.iter().any(|o| !o.verdict.is_ok());
                 outcomes.append(&mut file_outcomes);
                 // `--fail-fast`: after a file that produced a non-pass, don't start the next file.
                 if opts.fail_fast && hit_non_pass {
@@ -463,7 +504,12 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
     let total = outcomes.len();
     let failed = outcomes
         .iter()
-        .filter(|o| matches!(o.verdict, Verdict::Fail { .. }))
+        .filter(|o| {
+            matches!(
+                o.verdict,
+                Verdict::Fail { .. } | Verdict::NestedFailed { .. }
+            )
+        })
         .count();
     let errored = outcomes
         .iter()
@@ -477,7 +523,15 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
         .iter()
         .filter(|o| matches!(o.verdict, Verdict::TimedOut { .. }))
         .count();
-    let passed_count = total - failed - errored - over_memory - timed_out;
+    let skipped = outcomes
+        .iter()
+        .filter(|o| matches!(o.verdict, Verdict::Skip { .. }))
+        .count();
+    let cancelled = outcomes
+        .iter()
+        .filter(|o| matches!(o.verdict, Verdict::Cancelled { .. }))
+        .count();
+    let passed_count = total - failed - errored - over_memory - timed_out - skipped - cancelled;
     // A filter that matches nothing is NOT a silent "0 tests" — call it out and fail deterministically
     // (mirrors the zero-discovered rule). Only when the filter is what emptied the run.
     let filter_no_match = opts.filter.is_some() && total == 0 && file_errors == 0;
@@ -486,6 +540,7 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
         && errored == 0
         && over_memory == 0
         && timed_out == 0
+        && cancelled == 0
         && file_errors == 0
         && not_run == 0
         && !no_tests_discovered
@@ -502,6 +557,8 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
             errored,
             over_memory,
             timed_out,
+            skipped,
+            cancelled,
             filtered_out,
             not_run,
         );
@@ -531,6 +588,9 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
                     Verdict::Error { .. } => ('E', 31),
                     Verdict::OverMemory { .. } => ('M', 33),
                     Verdict::TimedOut { .. } => ('T', 33),
+                    Verdict::Skip { .. } => ('S', 33),
+                    Verdict::Cancelled { .. } => ('C', 33),
+                    Verdict::NestedFailed { .. } => ('F', 31),
                 };
                 dots.push_str(&paint(&ch.to_string(), code, opts.color));
             }
@@ -558,6 +618,12 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
     if timed_out > 0 {
         report.extend_from_slice(format!(", {timed_out} timed out").as_bytes());
     }
+    if skipped > 0 {
+        report.extend_from_slice(format!(", {skipped} skipped").as_bytes());
+    }
+    if cancelled > 0 {
+        report.extend_from_slice(format!(", {cancelled} cancelled").as_bytes());
+    }
     if file_errors > 0 {
         report.extend_from_slice(format!(", {file_errors} file error(s)").as_bytes());
     }
@@ -577,7 +643,12 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
     }
     // Total timing is `-v`-only (non-deterministic → never in default/quiet, which the gate compares).
     if opts.verbosity == Verbosity::Verbose {
-        let total_ms: u128 = outcomes.iter().map(|o| o.duration.as_millis()).sum();
+        // A nested test's time is part of the test's around it.
+        let total_ms: u128 = outcomes
+            .iter()
+            .filter(|o| o.nested.is_none())
+            .map(|o| o.duration.as_millis())
+            .sum();
         report.extend_from_slice(format!(" in {total_ms}ms").as_bytes());
     }
     report.push(b'\n');
@@ -603,9 +674,14 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
 
 /// Render one per-test line into `report` for `Normal`/`Verbose`. Colorizes the tag, appends `-v`
 /// timing, and (when `--show-output`) the indented captured stdout under a non-pass line.
-fn render_line(report: &mut Vec<u8>, o: &Outcome, opts: &RunOpts) {
+fn render_line(out: &mut Vec<u8>, o: &Outcome, opts: &RunOpts) {
+    let report = &mut Vec::new();
+    let (name, depth) = match &o.nested {
+        Some((name, depth)) => (name, *depth),
+        None => (&o.name, 0),
+    };
     let (tag, tail) = verdict_head(&o.verdict, &o.file, opts.color);
-    report.extend_from_slice(format!("{tag} {} {tail}", o.name).as_bytes());
+    report.extend_from_slice(format!("{tag} {name} {tail}").as_bytes());
     if opts.verbosity == Verbosity::Verbose {
         report.extend_from_slice(format!(" ({}ms)", o.duration.as_millis()).as_bytes());
     }
@@ -619,21 +695,25 @@ fn render_line(report: &mut Vec<u8>, o: &Outcome, opts: &RunOpts) {
     }
     // The captured stdout the outcome kept ([`kept_output`]), indented under its line.
     push_indented(report, &o.captured_out);
+    for line in report.split_inclusive(|&b| b == b'\n') {
+        out.extend_from_slice("  ".repeat(depth).as_bytes());
+        out.extend_from_slice(line);
+    }
 }
 
 /// A verdict's tag (painted when `color`) and the rest of its line: `(<site>) <msg>`, the site
 /// being the test file for a verdict with no source line, and `(<file>)` alone for a `Pass`.
 fn verdict_head(v: &Verdict, file: &str, color: bool) -> (String, String) {
+    let msg = verdict_msg(v).unwrap_or_default();
     match v {
         Verdict::Pass => (paint("PASS", 32, color), format!("({file})")),
-        Verdict::Fail { site, msg } => (paint("FAIL", 31, color), format!("({}) {msg}", site.pos)),
-        Verdict::Error { site, msg } => {
-            (paint("ERROR", 31, color), format!("({}) {msg}", site.pos))
-        }
-        Verdict::OverMemory { msg, .. } => {
-            (paint("OVER-MEMORY", 33, color), format!("({file}) {msg}"))
-        }
-        Verdict::TimedOut { msg } => (paint("TIMED-OUT", 33, color), format!("({file}) {msg}")),
+        Verdict::Fail { site, .. } => (paint("FAIL", 31, color), format!("({}) {msg}", site.pos)),
+        Verdict::Error { site, .. } => (paint("ERROR", 31, color), format!("({}) {msg}", site.pos)),
+        Verdict::OverMemory { .. } => (paint("OVER-MEMORY", 33, color), format!("({file}) {msg}")),
+        Verdict::TimedOut { .. } => (paint("TIMED-OUT", 33, color), format!("({file}) {msg}")),
+        Verdict::Skip { .. } => (paint("SKIP", 33, color), format!("({file}) {msg}")),
+        Verdict::Cancelled { .. } => (paint("CANCELLED", 33, color), format!("({file}) {msg}")),
+        Verdict::NestedFailed { .. } => (paint("FAIL", 31, color), format!("({file}) {msg}")),
     }
 }
 
@@ -642,7 +722,11 @@ fn push_frames(report: &mut Vec<u8>, v: &Verdict) {
     let frames: &[String] = match v {
         Verdict::Fail { site, .. } | Verdict::Error { site, .. } => &site.frames,
         Verdict::OverMemory { frames, .. } => frames,
-        Verdict::Pass | Verdict::TimedOut { .. } => &[],
+        Verdict::Pass
+        | Verdict::TimedOut { .. }
+        | Verdict::Skip { .. }
+        | Verdict::Cancelled { .. }
+        | Verdict::NestedFailed { .. } => &[],
     };
     for frame in frames {
         report.extend_from_slice(frame.as_bytes());
@@ -720,6 +804,8 @@ fn render_json(
     errored: usize,
     over_memory: usize,
     timed_out: usize,
+    skipped: usize,
+    cancelled: usize,
     filtered_out: usize,
     not_run: usize,
 ) -> String {
@@ -772,7 +858,8 @@ fn render_json(
     s.push_str("],\"totals\":{");
     s.push_str(&format!(
         "\"total\":{total},\"passed\":{passed},\"failed\":{failed},\"errored\":{errored},\
-         \"over_memory\":{over_memory},\"timed_out\":{timed_out},\"filtered_out\":{filtered_out},\
+         \"over_memory\":{over_memory},\"timed_out\":{timed_out},\"skipped\":{skipped},\
+         \"cancelled\":{cancelled},\"filtered_out\":{filtered_out},\
          \"not_run\":{not_run},\"file_errors\":{}}}}}\n",
         file_error_msgs.len()
     ));
@@ -951,7 +1038,7 @@ fn invoke_all(
 
     // Free tests, in declaration order.
     for (name, proto) in program.tests.iter() {
-        if filtered(opts, name) {
+        if skips_test(&program, opts, name, *proto) {
             filtered_out += 1;
             continue;
         }
@@ -959,19 +1046,21 @@ fn invoke_all(
             break;
         }
         let start = Instant::now();
+        vm.open_test(name, opts.filter.clone(), opts.fail_fast);
         // TICKET-200 — the invoke is ranked before the reap: the reap takes the slots it reads.
-        let ran = vm.invoke_test(*proto);
+        let mut ran = vm.invoke_test(*proto).err().unwrap_or_default();
+        let mut row = RowFaults::new();
+        // A cleanup is an invoke: it drops the deadlock listing the body's sites read.
+        if vm.owes_cleanup() {
+            let body = std::mem::take(&mut ran);
+            row.take(&mut vm, body, Phase::Body, &files, &fallback);
+        }
+        let cleaned = vm.run_cleanups();
         // Join this test's own daemons. The sites are read after the reap: a deadlock's listing
         // holds the reaped daemons too.
         let reaped = vm.reap_test_daemons();
-        let mut row = RowFaults::new();
-        row.take(
-            &mut vm,
-            ran.err().unwrap_or_default(),
-            Phase::Body,
-            &files,
-            &fallback,
-        );
+        row.take(&mut vm, ran, Phase::Body, &files, &fallback);
+        row.take(&mut vm, cleaned, Phase::Cleanup, &files, &fallback);
         row.take(
             &mut vm,
             reaped.err().unwrap_or_default(),
@@ -979,20 +1068,19 @@ fn invoke_all(
             &files,
             &fallback,
         );
-        let duration = start.elapsed();
-        let verdict = apply_timeout_overrun(row.verdict, duration, opts);
-        let (out, err) = row_output(&mut vm, &mut carried);
-        let (captured_out, captured_err) = kept_output(opts, &verdict, out, err);
-        let non_pass = !matches!(verdict, Verdict::Pass);
-        outcomes.push(Outcome {
-            name: name.clone(),
-            file: file_label.clone(),
-            verdict,
-            also: row.also,
-            duration,
-            captured_out,
-            captured_err,
-        });
+        let output = row_output(&mut vm, &mut carried);
+        let non_pass = push_test_rows(
+            &mut vm,
+            name,
+            row,
+            start.elapsed(),
+            output,
+            &mut outcomes,
+            opts,
+            &mut filtered_out,
+            &files,
+            &fallback,
+        );
         if opts.fail_fast && non_pass {
             fail_fast_stop = true;
             break;
@@ -1009,6 +1097,7 @@ fn invoke_all(
         let mark = (carried.0.len(), carried.1.len());
         run_suite(
             &mut vm,
+            &program,
             suite,
             &file_label,
             &mut outcomes,
@@ -1021,7 +1110,7 @@ fn invoke_all(
         carried.0.truncate(mark.0);
         carried.1.truncate(mark.1);
         // `--fail-fast`: stop launching further suites once one produced a non-pass.
-        if opts.fail_fast && outcomes.iter().any(|o| !matches!(o.verdict, Verdict::Pass)) {
+        if opts.fail_fast && outcomes.iter().any(|o| !o.verdict.is_ok()) {
             fail_fast_stop = true;
             break;
         }
@@ -1036,18 +1125,18 @@ fn invoke_all(
             suite
                 .tests
                 .iter()
-                .map(move |(tname, _)| suite_test_name(suite, tname))
+                .map(move |(tname, proto)| (suite_test_name(suite, tname), *proto))
         });
-        let names: Vec<String> = program
+        let (skipped, runs): (Vec<_>, Vec<_>) = program
             .tests
             .iter()
-            .map(|(name, _)| name.clone())
+            .cloned()
             .chain(suite_tests)
-            .collect();
-        filtered_out = names.iter().filter(|n| filtered(opts, n)).count();
-        not_run = names
+            .partition(|(n, proto)| skips_test(&program, opts, n, *proto));
+        filtered_out = skipped.len();
+        not_run = runs
             .iter()
-            .filter(|n| !filtered(opts, n) && !outcomes.iter().any(|o| o.name == **n))
+            .filter(|(n, _)| !outcomes.iter().any(|o| o.name == *n))
             .count();
     }
     reap_after_tests_row(&mut vm, &mut outcomes, &file_label, &files, &fallback);
@@ -1129,6 +1218,8 @@ enum Phase {
     Body,
     AfterEach,
     AfterAll,
+    /// A `std.testing.cleanup` function.
+    Cleanup,
     /// A test's (or a hook's) reap, or the file's last: it has no own fault.
     Reap,
 }
@@ -1143,6 +1234,7 @@ impl Phase {
             Phase::BeforeEach => Some("before_each failed"),
             Phase::AfterEach => Some("after_each failed"),
             Phase::AfterAll => Some("after_all failed"),
+            Phase::Cleanup => Some("cleanup failed"),
             Phase::Body | Phase::Reap => None,
         }
     }
@@ -1215,12 +1307,11 @@ impl RowFaults {
                     verdict_from_fault(f.err, site)
                 }
             };
-            match self.verdict {
-                Verdict::Pass => self.verdict = v,
-                Verdict::Fail { .. }
-                | Verdict::Error { .. }
-                | Verdict::OverMemory { .. }
-                | Verdict::TimedOut { .. } => self.also.push(v),
+            // A skipped test whose cleanup faults is no skipped test.
+            if self.verdict.is_ok() {
+                self.verdict = v;
+            } else {
+                self.also.push(v);
             }
         }
     }
@@ -1234,6 +1325,7 @@ impl RowFaults {
         };
         Outcome {
             name: name.to_string(),
+            nested: None,
             file: file_label.to_string(),
             verdict: self.verdict,
             also: self.also,
@@ -1251,12 +1343,139 @@ fn filtered(opts: &RunOpts, name: &str) -> bool {
         .is_some_and(|pat| !name.contains(pat))
 }
 
+/// True if `--filter` keeps the test `name` with the body `proto` from running: neither its name nor
+/// that of a test nested in it can match.
+fn skips_test(
+    program: &Program,
+    opts: &RunOpts,
+    name: &str,
+    proto: crate::base::op::ProtoId,
+) -> bool {
+    opts.filter
+        .as_deref()
+        .is_some_and(|pat| filtered(opts, name) && !program.may_hold_test(name, proto, pat))
+}
+
+/// Push the rows of the top-level test `name`, which ended: its own (`row` holds its faults), then
+/// one for each test nested in it, each under the test around it, in start order. Returns whether
+/// the test did not pass.
+///
+/// Under `--filter` a test whose joined name has no match ran only for what is nested in it: its
+/// row stays when one of those shows, or when it did not pass, and counts as filtered out else.
+#[allow(clippy::too_many_arguments)]
+fn push_test_rows(
+    vm: &mut Vm,
+    name: &str,
+    row: RowFaults,
+    duration: Duration,
+    output: (Vec<u8>, Vec<u8>),
+    outcomes: &mut Vec<Outcome>,
+    opts: &RunOpts,
+    filtered_out: &mut usize,
+    files: &[(u32, PathBuf)],
+    fallback: &Path,
+) -> bool {
+    let nested = vm.close_test();
+    *filtered_out += nested.filtered_out;
+    let file = fallback.display().to_string();
+    // `own`: the time of the test alone, which its `--timeout` counts.
+    let outcome = |name: String, row: RowFaults, duration, own, (out, err)| {
+        let verdict = apply_timeout_overrun(row.verdict, own, opts);
+        Outcome {
+            name,
+            nested: None,
+            file: file.clone(),
+            verdict,
+            also: row.also,
+            duration,
+            captured_out: out,
+            captured_err: err,
+        }
+    };
+    let own = duration.saturating_sub(nested.duration);
+    // Row 0 is the top-level test's; `outer[i]` is the row of the test around row `i`.
+    let mut rows = vec![outcome(name.to_string(), row, duration, own, output)];
+    let mut outer = vec![0];
+    for test in nested.rows {
+        let mut row = RowFaults::new();
+        if !test.ended {
+            let why = if test.fail_fast {
+                "another test failed, and --fail-fast is on"
+            } else {
+                "the test around it ended first"
+            };
+            row.verdict = Verdict::Cancelled { why };
+        }
+        for f in test.faults {
+            let phase = if f.cleanup {
+                Phase::Cleanup
+            } else {
+                Phase::Body
+            };
+            row.take(vm, vec![f.fault], phase, files, fallback);
+        }
+        let around = test.outer.map_or(0, |i| i + 1);
+        let depth = rows[around].nested.as_ref().map_or(0, |(_, d)| *d) + 1;
+        let own = test.duration.saturating_sub(test.nested);
+        rows.push(Outcome {
+            nested: Some((test.name, depth)),
+            ..outcome(test.path, row, test.duration, own, (test.out, test.stderr))
+        });
+        outer.push(around);
+    }
+    // Innermost first: a test starts before the ones nested in it.
+    let mut failed = vec![0; rows.len()];
+    let mut shown = vec![false; rows.len()];
+    for i in (0..rows.len()).rev() {
+        let o = &mut rows[i];
+        if failed[i] > 0 && o.verdict.is_ok() {
+            let tests = if failed[i] == 1 { "test" } else { "tests" };
+            let msg = format!("{} nested {tests} did not pass", failed[i]);
+            o.verdict = Verdict::NestedFailed { msg };
+        }
+        let (out, err) = (
+            std::mem::take(&mut o.captured_out),
+            std::mem::take(&mut o.captured_err),
+        );
+        (o.captured_out, o.captured_err) = kept_output(opts, &o.verdict, out, err);
+        let ok = o.verdict.is_ok();
+        shown[i] |= !ok || !filtered(opts, &o.name);
+        if i > 0 {
+            failed[outer[i]] += usize::from(!ok);
+            shown[outer[i]] |= shown[i];
+        }
+    }
+    let non_pass = !rows[0].verdict.is_ok();
+    *filtered_out += shown.iter().filter(|s| !**s).count();
+    // Each row right under its test's, after the rows of the tests that started there before it.
+    let mut order = vec![0];
+    for i in 1..rows.len() {
+        let within = |mut j: usize| {
+            while j != outer[i] && j > 0 {
+                j = outer[j];
+            }
+            j == outer[i]
+        };
+        let at = order.iter().rposition(|&j| within(j)).expect("row 0");
+        order.insert(at + 1, i);
+    }
+    let mut rows: Vec<Option<Outcome>> = rows.into_iter().map(Some).collect();
+    outcomes.extend(
+        order
+            .into_iter()
+            .filter(|&i| shown[i])
+            .filter_map(|i| rows[i].take()),
+    );
+    non_pass
+}
+
 /// Drive one suite: construct the instance once, then for each test method run
 /// `before_each?` → method → `after_each?` (always, even on failure, like `defer`), with
 /// `before_all?`/`after_all?` framing the whole suite.
 #[allow(clippy::too_many_arguments)]
 fn run_suite(
     vm: &mut Vm,
+    program: &Program,
     suite: &crate::base::op::SuiteInfo,
     file: &str,
     out: &mut Vec<Outcome>,
@@ -1274,9 +1493,9 @@ fn run_suite(
                           filtered_out: &mut usize,
                           carried: &mut (Vec<u8>, Vec<u8>),
                           row: &RowFaults| {
-        for (tname, _) in suite.tests.iter() {
+        for (tname, proto) in suite.tests.iter() {
             let name = suite_test_name(suite, tname);
-            if filtered(opts, &name) {
+            if skips_test(program, opts, &name, *proto) {
                 *filtered_out += 1;
                 continue;
             }
@@ -1285,6 +1504,7 @@ fn run_suite(
                 kept_output(opts, &row.verdict, out_bytes, err_bytes);
             out.push(Outcome {
                 name,
+                nested: None,
                 file: file.to_string(),
                 verdict: row.verdict.clone(),
                 also: row.also.clone(),
@@ -1326,7 +1546,7 @@ fn run_suite(
 
     for (tname, proto) in suite.tests.iter() {
         let name = suite_test_name(suite, tname);
-        if filtered(opts, &name) {
+        if skips_test(program, opts, &name, *proto) {
             *filtered_out += 1;
             continue;
         }
@@ -1335,6 +1555,7 @@ fn run_suite(
             break;
         }
         let start = Instant::now();
+        vm.open_test(&name, opts.filter.clone(), opts.fail_fast);
         // One owner takes every phase's faults: the first is the verdict, the rest `also` lines.
         let mut row = RowFaults::new();
         // before_each? — a failure is the test's failure (the method is skipped); after_each still
@@ -1358,6 +1579,8 @@ fn run_suite(
         {
             row.take(vm, faults, Phase::AfterEach, files, fallback);
         }
+        let cleaned = vm.run_cleanups();
+        row.take(vm, cleaned, Phase::Cleanup, files, fallback);
         // Join this test's own daemons, same policy as the free-test loop.
         if let Err(faults) = vm.reap_test_daemons() {
             row.take(vm, faults, Phase::Reap, files, fallback);
@@ -1365,20 +1588,19 @@ fn run_suite(
         // A reap whose fault this test does not report leaves its cut jobs in the run's listing:
         // drop them, so the next test's listing is its own.
         vm.take_listing();
-        let duration = start.elapsed();
-        let verdict = apply_timeout_overrun(row.verdict, duration, opts);
-        let (out_bytes, err_bytes) = row_output(vm, carried);
-        let (captured_out, captured_err) = kept_output(opts, &verdict, out_bytes, err_bytes);
-        let non_pass = !matches!(verdict, Verdict::Pass);
-        out.push(Outcome {
-            name,
-            file: file.to_string(),
-            verdict,
-            also: row.also,
-            duration,
-            captured_out,
-            captured_err,
-        });
+        let output = row_output(vm, carried);
+        let non_pass = push_test_rows(
+            vm,
+            &name,
+            row,
+            start.elapsed(),
+            output,
+            out,
+            opts,
+            filtered_out,
+            files,
+            fallback,
+        );
         // `--fail-fast`: skip the remaining methods of this suite (after_all still runs below).
         if opts.fail_fast && non_pass {
             break;
@@ -1423,6 +1645,7 @@ fn run_after_all(
             kept_output(opts, &row.verdict, captured, captured_stderr);
         out.push(Outcome {
             name: format!("{}::after_all", suite.name),
+            nested: None,
             file: file.to_string(),
             verdict: row.verdict,
             also: row.also,
@@ -1442,7 +1665,7 @@ fn kept_output(
     out: Vec<u8>,
     err: Vec<u8>,
 ) -> (Vec<u8>, Vec<u8>) {
-    if opts.show_output || !matches!(verdict, Verdict::Pass) {
+    if opts.show_output || !verdict.is_ok() {
         (out, err)
     } else {
         (Vec::new(), Vec::new())
@@ -1490,5 +1713,7 @@ fn is_test_file(path: &Path) -> bool {
         .is_some_and(|n| n.ends_with("_test.chz"))
 }
 
+#[cfg(test)]
+mod test_blocks;
 #[cfg(test)]
 mod tests;

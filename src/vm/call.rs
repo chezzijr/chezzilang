@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::base::builtin::Builtin;
-use crate::base::op::Proto;
+use crate::base::op::{DrainStep, Proto};
 use std::sync::LazyLock;
 
 /// The step trampoline's proto id, the one below the defer drain's ([`DRAIN_PROTO`]). It indexes no
@@ -12,6 +12,9 @@ pub(super) const STEP_PROTO: ProtoId = DRAIN_PROTO - 1;
 
 /// The step at which a step frame receives from the channel it holds (`Op::ChanRecvOrClosed`).
 pub(super) const RECV_STEP: usize = 8;
+
+/// The step of a nested test's step frame (`Vm::test_step`), which returns by itself.
+pub(super) const TEST_STEP: usize = 10;
 
 /// The step trampoline, built once per process: each step is the one op a native loop (a list HOF,
 /// a sort, a box method, a `from_iter` drain) hands the dispatch loop, then `Return`, whose
@@ -32,6 +35,7 @@ pub(super) fn step_proto() -> &'static Proto {
             Op::Return,
             Op::ChanRecvOrClosed,
             Op::Return,
+            Op::Drain(DrainStep::Test),
         ];
         Proto {
             name: "<native step>".to_string(),
@@ -432,7 +436,8 @@ impl Vm {
                 | Builtin::Shared
                 | Builtin::RwShared
                 | Builtin::Atomic
-                | Builtin::AtomicInt => {
+                | Builtin::AtomicInt
+                | Builtin::Test => {
                     unreachable!("non-first-class builtin {} reached invoke_value", b.name())
                 }
             },
@@ -503,6 +508,7 @@ impl Vm {
                     is_over_memory: false,
                     is_timed_out: false,
                     is_panic: false,
+                    is_skip: false,
                 })?;
                 self.lower_native(ret).map_err(|m| self.err(m, span))
             }
@@ -677,6 +683,7 @@ impl Vm {
         // does not compile — a catch-all would silently run a new variant inline.
         match kind {
             Kind::InterceptFfi(op) => return self.ffi_native(op, args, span),
+            Kind::InterceptTest(op) => return self.test_native(op, &args, span),
             Kind::Fd => return self.call_fd_native(callee, func, args, span),
             Kind::Inline | Kind::Blocking | Kind::TimedWait | Kind::HostWait => {}
         }
@@ -729,6 +736,7 @@ impl Vm {
                                 deadline,
                                 wake: self.wake_set(),
                                 run_deadline: self.deadline,
+                                test: self.test.clone(),
                                 timeout_ms: self.timeout_ms,
                             }),
                         }
@@ -738,7 +746,8 @@ impl Vm {
                 | Kind::Blocking
                 | Kind::Fd
                 | Kind::HostWait
-                | Kind::InterceptFfi(_) => Some(OffloadReq {
+                | Kind::InterceptFfi(_)
+                | Kind::InterceptTest(_) => Some(OffloadReq {
                     func,
                     args: nargs,
                     env_changes: self.host.env_changes.clone(),
@@ -776,7 +785,8 @@ impl Vm {
                 | Kind::Blocking
                 | Kind::Fd
                 | Kind::TimedWait
-                | Kind::InterceptFfi(_) => "a blocking call",
+                | Kind::InterceptFfi(_)
+                | Kind::InterceptTest(_) => "a blocking call",
             };
             // It waits detached and returns an off-heap `NativeRet`: it allocates nothing on the
             // heap. It reads the args copied out before the door opens, so the door pins nothing.
@@ -804,6 +814,7 @@ impl Vm {
             is_over_memory: false,
             is_timed_out: false,
             is_panic: false,
+            is_skip: false,
         })?;
         // A streamed `io.print`/`io.flush` whose stdout died emitted into a dead sink
         // ([`Vm::emit_out`], a no-op there) and still returned `Ok` — so the deterministic
@@ -1055,6 +1066,7 @@ impl Vm {
             | RetAction::Gen(_)
             | RetAction::EqWalk(_)
             | RetAction::CmpWalk(_)
+            | RetAction::Test
             | RetAction::JsonDefault
             | RetAction::JsonRead) => self.apply_ret(ret, frame.call_span),
         }

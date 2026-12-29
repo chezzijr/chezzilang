@@ -298,7 +298,7 @@ impl Vm {
             // handoff cost one GUARD_DEMOTE_BUDGET (T=2: 7172 timeouts, 18.9 s). The wait ends
             // at a free, a kick or the run's deadline.
             let budget = self
-                .deadline
+                .live_deadline()
                 .map(|d| d.saturating_duration_since(std::time::Instant::now()));
             match self.guard_free_then_take(
                 reg,

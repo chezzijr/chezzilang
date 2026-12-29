@@ -225,7 +225,11 @@ impl Parser {
             self.depth -= 1;
             return Ok(Stmt { kind, span });
         }
-        let Some((_, parse)) = Self::item_keyword(self.peek()) else {
+        let parse = if self.at_test_block() {
+            Parser::parse_test
+        } else if let Some((_, parse)) = Self::item_keyword(self.peek()) {
+            parse
+        } else {
             return self.parse_stmt();
         };
         self.depth += 1;
@@ -258,6 +262,7 @@ impl Parser {
             Token::Wait => Parser::parse_wait,
             Token::Defer => Parser::parse_defer,
             Token::Spawn if matches!(next, Token::Colon | Token::BlockOpen) => Parser::parse_spawn,
+            Token::Test if next != &Token::Fn => Parser::parse_nested_test,
             Token::Int(_)
             | Token::IntMinMagnitude
             | Token::Float(_)
@@ -381,6 +386,9 @@ impl Parser {
 
     /// A body never holds an item: `<stmts>` does not reach `<item>` (`docs/reference/grammar.bnf`).
     pub(super) fn reject_item(&self) -> PResult<()> {
+        if self.at_test_block() {
+            return Ok(());
+        }
         match Self::item_keyword(self.peek()) {
             Some((kind, _)) => Err(self.err(format!("{kind} must be a top-level declaration"))),
             None => Ok(()),

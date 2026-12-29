@@ -30,6 +30,100 @@ impl Parser {
         Ok(decl)
     }
 
+    /// Is this the start of a `test "name" { }`? The other `test` is `test fn`.
+    pub(super) fn at_test_block(&self) -> bool {
+        self.check(&Token::Test) && self.peek_at(1) != &Token::Fn
+    }
+
+    /// `test "name"`: the `test` keyword and the name, a `Str` or an `Interp`.
+    fn parse_test_name(&mut self) -> PResult<Expr> {
+        self.expect(&Token::Test)?;
+        if !matches!(self.peek(), Token::Str(_)) {
+            return Err(self.err("a test needs a name: write `test \"name\" { }`".to_string()));
+        }
+        let start = self.cur_start();
+        let name = self.parse_primary()?;
+        self.note_expr(name.id, start);
+        if let ExprKind::Str(text) = &name.kind
+            && let Some(why) = crate::ast::test_name_error(text)
+        {
+            return Err(ParseError {
+                message: why.to_string(),
+                span: name.span,
+            });
+        }
+        Ok(name)
+    }
+
+    /// A top-level `test "name" { }`: a `fn` with no parameters, tagged `is_test`, whose name no
+    /// identifier equals ([`crate::ast::test_fn_name`]).
+    pub(super) fn parse_test(&mut self) -> PResult<StmtKind> {
+        let doc = self.doc_above(self.cur_span().line);
+        let name = self.parse_test_name()?;
+        let ExprKind::Str(text) = &name.kind else {
+            return Err(ParseError {
+                message: "the name of a top-level test must be a plain string, without `{ }`"
+                    .to_string(),
+                span: name.span,
+            });
+        };
+        self.open_block()?;
+        let body = self.parse_block_rest()?;
+        Ok(StmtKind::Fn(FnDecl {
+            name: crate::ast::test_fn_name(text),
+            attrs: Vec::new(),
+            name_span: name.span,
+            type_params: Vec::new(),
+            where_bounds: Vec::new(),
+            params: Vec::new(),
+            ret: None,
+            // A test gives its caller nothing, so a `yield` in one is an error.
+            is_generator: false,
+            body,
+            body_source: None,
+            is_test: true,
+            inline_expr_body: false,
+            doc,
+        }))
+    }
+
+    /// A `test "name" { }` in a block: the call `$test(name, fn() { … })`
+    /// ([`crate::ast::NESTED_TEST`]), so every walk of the tree reads the body as a closure's. The
+    /// checker says where one may stand.
+    pub(super) fn parse_nested_test(&mut self) -> PResult<StmtKind> {
+        let (span, start) = (self.cur_span(), self.cur_start());
+        let name = self.parse_test_name()?;
+        let body_span = self.cur_span();
+        self.open_block()?;
+        let body = ClosureBody::Block(self.parse_block_rest()?);
+        let expr = |kind, span| Expr {
+            id: crate::ast::NodeId::fresh(),
+            kind,
+            span,
+        };
+        let body = expr(
+            ExprKind::Closure {
+                params: Vec::new(),
+                ret: None,
+                body,
+            },
+            body_span,
+        );
+        let callee = expr(ExprKind::Ident(crate::ast::NESTED_TEST.to_string()), span);
+        let call = expr(
+            ExprKind::Call {
+                callee: Box::new(callee),
+                args: vec![name, body],
+                named: Vec::new(),
+                type_args: Vec::new(),
+                bracket: None,
+            },
+            span,
+        );
+        self.note_expr(call.id, start);
+        Ok(StmtKind::Expr(call))
+    }
+
     /// A fn's body, whether it is `:` and one expression, which is what the fn returns (as in a
     /// closure `fn(x): expr`), and whether it is a generator's.
     fn parse_fn_body(&mut self) -> PResult<(Block, bool, bool)> {

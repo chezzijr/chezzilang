@@ -216,7 +216,8 @@ fn builtin_input(b: Builtin) -> Option<BuiltinInput> {
         | Builtin::Shared
         | Builtin::RwShared
         | Builtin::Atomic
-        | Builtin::AtomicInt => None,
+        | Builtin::AtomicInt
+        | Builtin::Test => None,
     }
 }
 
@@ -239,7 +240,8 @@ fn builtin_name(b: Builtin) -> &'static str {
         | Builtin::Shared
         | Builtin::RwShared
         | Builtin::Atomic
-        | Builtin::AtomicInt => "",
+        | Builtin::AtomicInt
+        | Builtin::Test => "",
     }
 }
 

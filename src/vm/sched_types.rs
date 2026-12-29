@@ -98,6 +98,8 @@ pub(super) struct FiberCtx {
     pub(super) stderr: Vec<u8>,
     /// See [`Vm::daemon_streams`]; moves with the output stream.
     pub(super) daemon_streams: Option<DaemonStreams>,
+    /// See [`Vm::test`]; moves with the task.
+    pub(super) test: Option<Arc<super::test_run::TestRec>>,
     /// This task's place in the spawn tree ([`Vm::task`]); a task switch moves it with the
     /// output stream.
     pub(super) task: super::deadlock::TaskPath,
@@ -586,6 +588,8 @@ pub(super) struct EagerScope {
     /// TICKET-103 — continuation scopes, spawn order, sharing `cancel`; see
     /// [`MnSched::inject_or_extend`].
     pub(super) more_scopes: Vec<usize>,
+    /// The scope the next `spawn` grows: the last of the family that is no parallel test's own.
+    pub(super) tail: usize,
 }
 
 impl EagerScope {
@@ -1024,7 +1028,7 @@ pub(super) struct SchedCore {
     /// sched (an `Executor`) alone: a nursery sched reports at the nursery.
     /// How much of the scopes' retained-output `bytes` [`MnSched::take_charge`] already reported.
     pub(super) charged: usize,
-    /// TICKET-286 — the run deadline whose [`MnSched::deadline_drain`] job is already armed.
+    /// TICKET-286 — when the next armed [`MnSched::deadline_drain`] job runs.
     pub(super) deadline_armed: Option<std::time::Instant>,
 }
 
@@ -1168,8 +1172,18 @@ pub(super) struct TimerSleep {
     /// `offload`: the latter is this scope's own flag only, and would miss an enclosing nursery's
     /// cancel and every owned child's fault.
     pub(super) wake: block::WakeSet,
-    /// The run's absolute `--timeout` deadline, if any.
+    /// The run's absolute `--timeout` deadline at the call, if any: read [`Self::live_deadline`].
     pub(super) run_deadline: Option<std::time::Instant>,
+    /// The test of the fiber, whose deadline can move.
+    pub(super) test: Option<Arc<super::test_run::TestRec>>,
     /// …and its configured value, for the fault message.
     pub(super) timeout_ms: u64,
+}
+
+impl TimerSleep {
+    /// [`Vm::live_deadline`] for the timer job, which has no `Vm` of the fiber.
+    pub(super) fn live_deadline(&self) -> Option<std::time::Instant> {
+        let armed = self.run_deadline?;
+        self.test.as_ref().map_or(Some(armed), |t| t.deadline())
+    }
 }

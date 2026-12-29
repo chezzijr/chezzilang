@@ -422,6 +422,7 @@ impl Checker {
                 || name.contains(['$', '.'])
                 || name == PROBE_BINDER
                 || crate::ast::CarrierTemp::of(name).is_some()
+                || crate::ast::test_block_name(name).is_some()
             {
                 return;
             }
@@ -523,7 +524,7 @@ pub(super) fn exports_of(sig: &ModuleSig) -> Vec<Member> {
 /// A module's published surface: every exported slot (fn / value / const) and type.
 fn module_members(sig: &ModuleSig, out: &mut Vec<Member>) {
     for (n, m) in &sig.members {
-        if is_module_private(n) {
+        if is_module_private(n) || crate::ast::test_block_name(n).is_some() {
             continue;
         }
         let kind = if m.certain_fn.is_some() {

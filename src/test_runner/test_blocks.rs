@@ -1,0 +1,807 @@
+//! `chezzi test` over `test "name" { }` blocks: nested tests, cleanups, `skip`, names and filters.
+//! `super::*` is `test_runner`.
+
+use super::*;
+use crate::test_support::TmpDir;
+
+/// The report of one test file that holds `src`.
+fn report_of(src: &str) -> TestReport {
+    report_with(src, RunOpts::default())
+}
+
+fn report_with(src: &str, opts: RunOpts) -> TestReport {
+    let d = TmpDir::new();
+    let f = d.write("blocks_test.chz", src);
+    run_tests_opts(&f, opts)
+}
+
+/// The report's lines with the temp directory cut out of each site.
+fn lines(report: &TestReport) -> Vec<String> {
+    let site = |line: &str| match line.find("blocks_test.chz") {
+        Some(file) => {
+            let dir = line[..file].rfind(['(', ' ']).map_or(0, |at| at + 1);
+            format!("{}{}", &line[..dir], &line[file..])
+        }
+        None => line.to_string(),
+    };
+    report
+        .text
+        .lines()
+        .map(site)
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+#[test]
+fn a_failed_nested_test_fails_the_outer_one_and_the_next_still_runs() {
+    let report = report_of(
+        "test \"users\" {\n    test \"first\" {\n        assert 1 == 2\n    }\n    test \"second\" {\n        assert true\n    }\n    print(\"after\")\n}\n",
+    );
+    assert!(!report.passed, "{}", report.text);
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL users (blocks_test.chz) 1 nested test did not pass",
+            "    after",
+            "  FAIL first (blocks_test.chz:3:9) assertion failed: 1 == 2",
+            "  PASS second (blocks_test.chz)",
+            "3 test(s): 1 passed, 2 failed, 0 errored",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+#[test]
+fn a_test_in_a_loop_is_one_row_per_case() {
+    let report = report_of(
+        "test \"cases\" {\n    for x in [1, 2, 3] {\n        test \"case {x}\" {\n            assert x != 2\n        }\n    }\n}\n",
+    );
+    assert_eq!(
+        lines(&report)[1..4],
+        [
+            "  PASS case 1 (blocks_test.chz)",
+            "  FAIL case 2 (blocks_test.chz:4:13) assertion failed: 2 != 2",
+            "  PASS case 3 (blocks_test.chz)",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+#[test]
+fn a_cleanup_runs_after_the_defers_and_the_last_one_first() {
+    let report = report_of(
+        "import cleanup from std.testing\n\nfn open() {\n    cleanup(fn(): print(\"cleanup 1\"))\n    cleanup(fn(): print(\"cleanup 2\"))\n}\n\ntest \"a\" {\n    open()\n    defer print(\"defer\")\n    assert false\n}\n\ntest \"b\" {\n    test \"nested\" {\n        open()\n        defer print(\"defer\")\n        assert false\n    }\n    print(\"b goes on\")\n}\n",
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL a (blocks_test.chz:11:5) assertion failed",
+            "    defer",
+            "    cleanup 2",
+            "    cleanup 1",
+            "FAIL b (blocks_test.chz) 1 nested test did not pass",
+            "    b goes on",
+            "  FAIL nested (blocks_test.chz:18:9) assertion failed",
+            "      defer",
+            "      cleanup 2",
+            "      cleanup 1",
+            "3 test(s): 0 passed, 3 failed, 0 errored",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+#[test]
+fn a_skipped_test_says_why_and_does_not_fail_the_run() {
+    let report = report_of(
+        "import skip from std.testing\n\ntest \"top\" {\n    skip(\"needs docker\")\n}\n\ntest \"outer\" {\n    test \"backup\" {\n        skip(\"no disk\")\n    }\n}\n",
+    );
+    assert!(report.passed, "{}", report.text);
+    assert_eq!(
+        lines(&report),
+        [
+            "SKIP top (blocks_test.chz) needs docker",
+            "PASS outer (blocks_test.chz)",
+            "  SKIP backup (blocks_test.chz) no disk",
+            "3 test(s): 1 passed, 0 failed, 0 errored, 2 skipped",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+#[test]
+fn a_name_written_twice_at_one_level_is_a_compile_error() {
+    for (src, line) in [
+        ("test \"a\" {\n}\ntest \"a\" {\n}\n", 3),
+        (
+            "test \"o\" {\n    test \"a\" {\n    }\n    test \"a\" {\n    }\n}\n",
+            4,
+        ),
+    ] {
+        let report = report_of(src);
+        assert!(!report.passed);
+        assert!(
+            report.text.contains(&format!("blocks_test.chz:{line}:"))
+                && report.text.contains(
+                    "two tests at one level are named \"a\": give each test its own name"
+                ),
+            "{}",
+            report.text
+        );
+    }
+}
+
+#[test]
+fn a_name_is_one_plain_line() {
+    for (src, want) in [
+        ("test \"\" {\n}\n", "a test name must not be empty"),
+        ("test \"a\\nb\" {\n}\n", "a test name must be one line"),
+        (
+            "x := 1\ntest \"a {x}\" {\n}\n",
+            "the name of a top-level test must be a plain string, without `{ }`",
+        ),
+        (
+            "test {\n}\n",
+            "a test needs a name: write `test \"name\" { }`",
+        ),
+    ] {
+        let report = report_of(src);
+        assert!(report.text.contains(want), "{src}\n{}", report.text);
+    }
+}
+
+#[test]
+fn a_test_inside_a_spawn_is_a_compile_error() {
+    let report = report_of(
+        "test \"a\" {\n    parallel {\n        spawn {\n            test \"b\" {\n            }\n        }\n    }\n}\n",
+    );
+    assert!(
+        report.text.contains("blocks_test.chz:4:13")
+            && report.text.contains("put the test in a `parallel` block"),
+        "{}",
+        report.text
+    );
+}
+
+/// The other places a `test` must not stand, and what a body must not do.
+#[test]
+fn a_test_in_a_wrong_place_is_a_compile_error() {
+    let place =
+        "a `test` goes at the top level of a file or directly in the body of another `test`";
+    for (src, want) in [
+        (
+            "fn f() {\n    test \"x\" { }\n}\ntest \"a\" { f() }\n",
+            place,
+        ),
+        (
+            "test \"a\" {\n    f := fn() {\n        test \"x\" { }\n    }\n    f()\n}\n",
+            place,
+        ),
+        ("if true {\n    test \"x\" { }\n}\n", place),
+        (
+            "test \"a\" {\n    defer {\n        test \"x\" { }\n    }\n}\n",
+            "it runs when the test around it has ended",
+        ),
+        ("test \"a\" { return 5 }\n", "a test returns no value"),
+        (
+            "test \"a\" {\n    test \"b\" { return 5 }\n}\n",
+            "a test returns no value",
+        ),
+        (
+            "fn f() -> int!: !\"x\"\ntest \"a\" {\n    test \"b\" { print(f()?) }\n}\n",
+            "a test has no caller to propagate to with `?`",
+        ),
+        (
+            "test \"a\" {\n    test \"b\" { yield 5 }\n}\n",
+            "`yield` can only appear inside a generator function",
+        ),
+    ] {
+        let report = report_of(src);
+        assert!(report.text.contains(want), "{src}\n{}", report.text);
+    }
+}
+
+#[test]
+fn a_test_and_a_function_may_have_one_name() {
+    let report = report_of("fn add() -> int: 1\ntest \"add\" { assert add() == 1 }\n");
+    assert_eq!(lines(&report)[0], "PASS add (blocks_test.chz)");
+}
+
+#[test]
+fn a_test_nests_in_a_nested_test_and_writes_to_outer_variables() {
+    let report = report_of(
+        "test \"a\" {\n    n := 0\n    test \"b\" {\n        n += 1\n        test \"c\" {\n            n += 1\n            defer print(\"defer of c\")\n            if n == 2 { return }\n            assert false\n        }\n    }\n    assert n == 2\n    r := recover {\n        test \"d\" { panic(\"boom\") }\n        print(\"d is done\")\n    }\n    r.unwrap()\n}\n",
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL a (blocks_test.chz) 1 nested test did not pass",
+            "    d is done",
+            "  PASS b (blocks_test.chz)",
+            "    PASS c (blocks_test.chz)",
+            "  ERROR d (blocks_test.chz:14:20) boom",
+            "4 test(s): 2 passed, 1 failed, 1 errored",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+#[test]
+fn a_name_built_at_run_time_must_be_new_and_one_line() {
+    let report = report_of(
+        "test \"a\" {\n    for x in [\"b\", \"b\", \"\", \"c\\nd\"] {\n        test \"{x}\" { }\n    }\n}\n",
+    );
+    assert_eq!(
+        lines(&report)[1..5],
+        [
+            "  PASS b (blocks_test.chz)",
+            "  ERROR b (blocks_test.chz:3:9) two tests at one level are named \"b\": give each test its own name",
+            "  ERROR \"\" (blocks_test.chz:3:9) a test name must not be empty",
+            "  ERROR \"c\\nd\" (blocks_test.chz:3:9) a test name must be one line",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// `skip` ends the test its task belongs to, below a `recover` and from a child task too; a nested
+/// failure outlives the skip of the test around it.
+#[test]
+fn no_recover_and_no_task_stops_a_skip() {
+    let report = report_of(
+        "import cleanup, skip from std.testing\n\nfn needs() {\n    skip(\"no docker\")\n}\n\ntest \"a\" {\n    test \"below a recover\" {\n        defer print(\"defer\")\n        cleanup(fn(): print(\"cleanup\"))\n        r := recover { needs() }\n        print(\"not here {r}\")\n    }\n    test \"in a task\" {\n        parallel { spawn needs() }\n    }\n    test \"bad\" { assert false }\n    r := recover { needs() }\n    print(\"not here {r}\")\n}\n",
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL a (blocks_test.chz) 1 nested test did not pass",
+            "  SKIP below a recover (blocks_test.chz) no docker",
+            "  SKIP in a task (blocks_test.chz) no docker",
+            "  FAIL bad (blocks_test.chz:17:18) assertion failed",
+            "4 test(s): 0 passed, 2 failed, 0 errored, 2 skipped",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+#[test]
+fn each_cleanup_runs_and_a_fault_in_one_is_reported() {
+    let report = report_of(
+        "import cleanup, skip from std.testing\n\ntest \"a\" {\n    test \"b\" {\n        cleanup(fn(): print(\"first\"))\n        cleanup(fn(): panic(\"two\"))\n        cleanup(fn(): panic(\"three\"))\n        assert false\n    }\n    test \"c\" { cleanup(fn(): panic(\"only\")) }\n    test \"d\" {\n        cleanup(fn(): skip(\"late\"))\n        skip(\"early\")\n    }\n    parallel {\n        spawn cleanup(fn(): print(\"from a task\"))\n    }\n    cleanup(fn(): panic(\"top\"))\n}\n",
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "ERROR a (blocks_test.chz:18:19) cleanup failed: top",
+            "    from a task",
+            "  FAIL b (blocks_test.chz:8:9) assertion failed",
+            "    also ERROR (blocks_test.chz:7:23) cleanup failed: three",
+            "    also ERROR (blocks_test.chz:6:23) cleanup failed: two",
+            "      first",
+            "  ERROR c (blocks_test.chz:10:30) cleanup failed: only",
+            "  ERROR d (blocks_test.chz:12:23) cleanup failed: skip() came too late: the body of the test \"d\" has ended",
+            "4 test(s): 0 passed, 1 failed, 3 errored",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+#[test]
+fn a_cleanup_or_a_skip_outside_a_test_faults() {
+    for call in ["cleanup(fn(): print(1))", "skip(\"x\")"] {
+        let name = &call[..call.find('(').unwrap()];
+        let report = report_of(&format!(
+            "import {name} from std.testing\n{call}\ntest \"a\" {{ }}\n"
+        ));
+        assert!(
+            report
+                .text
+                .contains(&format!("{name}() was called outside a test")),
+            "{}",
+            report.text
+        );
+    }
+}
+
+#[test]
+fn a_temp_dir_lives_as_long_as_its_test() {
+    let report = report_of(
+        "import std.fs\nimport make_temp_dir from std.testing\n\ntest \"a\" {\n    dirs: List[str] = []\n    test \"b\" {\n        d := make_temp_dir()\n        fs.append(d.join(\"x\"), \"hi\").unwrap()\n        dirs.push(d.str())\n        test \"c\" { assert fs.is_dir(d) }\n    }\n    assert not fs.exists(dirs[0])\n}\n",
+    );
+    assert!(report.passed, "{}", report.text);
+}
+
+/// Each test has its own `--timeout`: a cut nested test runs its `defer`s and cleanups, each
+/// cleanup has the time again, and what nested tests take is not the outer test's time.
+#[test]
+fn a_timeout_cuts_one_test() {
+    let opts = RunOpts {
+        timeout_ms: 300,
+        ..RunOpts::default()
+    };
+    let report = report_with(
+        "import std.time\nimport cleanup from std.testing\n\ntest \"a\" {\n    test \"spin\" {\n        cleanup(fn(): print(\"cleanup\"))\n        defer print(\"defer\")\n        r := recover {\n            while true { }\n        }\n        print(\"not here {r}\")\n    }\n    test \"sleep\" {\n        cleanup(fn(): time.sleep_ms(5000))\n        time.sleep_ms(5000)\n    }\n    test \"tasks\" {\n        parallel {\n            spawn time.sleep_ms(5000)\n            spawn {\n                while true { }\n            }\n        }\n    }\n    test \"one\" { time.sleep_ms(200) }\n    test \"two\" { time.sleep_ms(200) }\n    print(\"goes on\")\n}\n",
+        opts,
+    );
+    let cut = "test exceeded --timeout (300ms)";
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL a (blocks_test.chz) 3 nested tests did not pass".to_string(),
+            "    goes on".to_string(),
+            format!("  TIMED-OUT spin (blocks_test.chz) {cut}"),
+            "      defer".to_string(),
+            "      cleanup".to_string(),
+            format!("  TIMED-OUT sleep (blocks_test.chz) {cut}"),
+            format!("    also ERROR (blocks_test.chz:14:23) cleanup failed: {cut}"),
+            format!("  TIMED-OUT tasks (blocks_test.chz) {cut}"),
+            "  PASS one (blocks_test.chz)".to_string(),
+            "  PASS two (blocks_test.chz)".to_string(),
+            "6 test(s): 2 passed, 1 failed, 0 errored, 3 timed out".to_string(),
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// What ends the test around a nested one leaves the nested one `CANCELLED`, and its cleanups
+/// still run.
+#[test]
+fn a_nested_test_cut_by_the_end_of_its_outer_one_is_cancelled() {
+    let report = report_with(
+        "import std.os\nimport std.time\nimport cleanup from std.testing\n\ntest \"exit\" {\n    test \"cut\" {\n        cleanup(fn(): print(\"cleanup\"))\n        os.exit(3)\n    }\n}\ntest \"deadlock\" {\n    test \"cut\" {\n        cleanup(fn(): print(\"cleanup\"))\n        c := Channel[int]()\n        r := recover { c.recv() }\n        print(\"not here {r}\")\n    }\n}\ntest \"heap\" {\n    test \"cut\" {\n        cleanup(fn(): print(\"cleanup\"))\n        xs: List[str] = []\n        while true { xs.push(\"x\".repeat(100_000)) }\n    }\n}\ntest \"sibling\" {\n    parallel {\n        spawn {\n            time.sleep_ms(20)\n            panic(\"kid\")\n        }\n        test \"cut\" {\n            cleanup(fn(): print(\"cleanup\"))\n            time.sleep_ms(5000)\n        }\n        test \"ends\" { }\n    }\n}\ntest \"last\" { }\n",
+        RunOpts {
+            max_heap: 8_000_000,
+            ..RunOpts::default()
+        },
+    );
+    let rows = lines(&report);
+    let cut = "  CANCELLED cut (blocks_test.chz) the test around it ended first";
+    let heads = [
+        "ERROR exit ",
+        "ERROR deadlock ",
+        "OVER-MEMORY heap ",
+        "ERROR sibling ",
+    ];
+    for head in heads {
+        let at = rows.iter().position(|r| r.starts_with(head));
+        let at = at.unwrap_or_else(|| panic!("{head}\n{}", report.text));
+        let end = rows[at..].iter().position(|r| r == cut);
+        let end = end.unwrap_or_else(|| panic!("{head}\n{}", report.text));
+        assert_eq!(rows[at + end - 1], "    cleanup", "{}", report.text);
+    }
+    assert_eq!(
+        rows[rows.len() - 2..],
+        [
+            "PASS last (blocks_test.chz)",
+            "10 test(s): 2 passed, 0 failed, 3 errored, 1 over-memory, 4 cancelled",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// A fault of a child task of a nested test is that test's own, and so is a `parallel` of tests.
+#[test]
+fn a_child_fault_stays_in_the_nested_test() {
+    let report = report_of(
+        "import std.time\n\ntest \"a\" {\n    test \"b\" {\n        parallel {\n            spawn { panic(\"kid\") }\n            spawn time.sleep_ms(5000)\n        }\n    }\n    test \"c\" {\n        parallel {\n            test \"d\" { assert false }\n            test \"e\" { }\n        }\n    }\n    test \"f\" { }\n}\n",
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL a (blocks_test.chz) 2 nested tests did not pass",
+            "  ERROR b (blocks_test.chz:6:21) kid",
+            "    at <spawned task> (called at blocks_test.chz:6:13)",
+            "  FAIL c (blocks_test.chz) 1 nested test did not pass",
+            "    FAIL d (blocks_test.chz:12:24) assertion failed",
+            "    PASS e (blocks_test.chz)",
+            "  PASS f (blocks_test.chz)",
+            "6 test(s): 2 passed, 3 failed, 1 errored",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// Three tests with nested ones, two failures and one skip, for the option tests.
+const MIXED: &str = "import skip from std.testing\n\ntest \"alpha\" {\n    test \"one\" { }\n    test \"two\" { assert false }\n    test \"three\" { test \"leaf\" { } }\n}\ntest \"beta\" {\n    for i in [1, 2] {\n        test \"case {i}\" { }\n    }\n}\ntest \"gamma\" { skip(\"why\") }\n";
+
+/// The filter reads joined names. A test whose nested names cannot match does not run; `beta` runs
+/// for each filter, because a name built at run time may be any.
+#[test]
+fn a_filter_matches_joined_names() {
+    for (filter, want) in [
+        (
+            "leaf",
+            &[
+                "PASS alpha (blocks_test.chz)",
+                "  PASS three (blocks_test.chz)",
+                "    PASS leaf (blocks_test.chz)",
+                "3 test(s): 3 passed, 0 failed, 0 errored (6 filtered out)",
+            ][..],
+        ),
+        (
+            "case 2",
+            &[
+                "PASS beta (blocks_test.chz)",
+                "  PASS case 2 (blocks_test.chz)",
+                "2 test(s): 2 passed, 0 failed, 0 errored (3 filtered out)",
+            ],
+        ),
+        (
+            "alpha > three > leaf",
+            &[
+                "PASS alpha (blocks_test.chz)",
+                "  PASS three (blocks_test.chz)",
+                "    PASS leaf (blocks_test.chz)",
+                "3 test(s): 3 passed, 0 failed, 0 errored (6 filtered out)",
+            ],
+        ),
+        (
+            "nothing",
+            &[
+                "0 test(s): 0 passed, 0 failed, 0 errored (5 filtered out) — no tests matched 'nothing'",
+            ],
+        ),
+    ] {
+        let opts = RunOpts {
+            filter: Some(filter.to_string()),
+            ..RunOpts::default()
+        };
+        let report = report_with(MIXED, opts);
+        assert_eq!(lines(&report), want, "{filter}\n{}", report.text);
+    }
+}
+
+#[test]
+fn fail_fast_stops_nested_tests_and_a_skip_stops_nothing() {
+    let opts = RunOpts {
+        fail_fast: true,
+        ..RunOpts::default()
+    };
+    let report = report_with(MIXED, opts.clone());
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL alpha (blocks_test.chz) 1 nested test did not pass",
+            "  PASS one (blocks_test.chz)",
+            "  FAIL two (blocks_test.chz:5:18) assertion failed",
+            "3 test(s): 1 passed, 2 failed, 0 errored",
+        ],
+        "{}",
+        report.text
+    );
+    let skips = "import skip from std.testing\n\ntest \"a\" { skip(\"x\") }\ntest \"b\" { }\n";
+    let report = report_with(skips, opts);
+    assert_eq!(
+        lines(&report)[1],
+        "PASS b (blocks_test.chz)",
+        "{}",
+        report.text
+    );
+}
+
+#[test]
+fn json_and_quiet_show_nested_and_skipped_tests() {
+    let json = RunOpts {
+        json: true,
+        ..RunOpts::default()
+    };
+    let text = report_with(MIXED, json).text;
+    for part in [
+        "\"name\":\"alpha > three > leaf\"",
+        "\"name\":\"alpha\",",
+        "\"status\":\"fail\",\"message\":\"1 nested test did not pass\"",
+        "\"status\":\"skipped\",\"message\":\"why\"",
+        "\"skipped\":1,\"cancelled\":0",
+    ] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    let quiet = RunOpts {
+        verbosity: Verbosity::Quiet,
+        ..RunOpts::default()
+    };
+    let report = report_with(MIXED, quiet);
+    assert_eq!(report.text.lines().next(), Some("F.F.....S"));
+}
+
+/// The tests of a `parallel` block run at the same time, whatever one of them does, and the block
+/// waits for each. The report has the order of the source, each test's text under its own row.
+#[test]
+fn tests_in_a_parallel_block_run_at_the_same_time() {
+    let start = std::time::Instant::now();
+    let report = report_of(
+        "import std.time\n\ntest \"a\" {\n    parallel {\n        test \"slow\" {\n            time.sleep_ms(1000)\n        }\n        test \"early\" {\n            print(\"early 1\")\n            time.sleep_ms(20)\n            print(\"early 2\")\n            assert false\n        }\n        test \"bad\" {\n            print(\"bad 1\")\n            time.sleep_ms(1000)\n            print(\"bad 2\")\n            assert false\n        }\n    }\n    print(\"after\")\n}\n",
+    );
+    let took = start.elapsed();
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL a (blocks_test.chz) 2 nested tests did not pass",
+            "    after",
+            "  PASS slow (blocks_test.chz)",
+            "  FAIL early (blocks_test.chz:12:13) assertion failed",
+            "      early 1",
+            "      early 2",
+            "  FAIL bad (blocks_test.chz:18:13) assertion failed",
+            "      bad 1",
+            "      bad 2",
+            "4 test(s): 1 passed, 3 failed, 0 errored",
+        ],
+        "{}",
+        report.text
+    );
+    assert!(took.as_millis() < 1800, "the tests took {took:?}");
+}
+
+/// A failed, a skipped and a cut test leave the ones beside them alone: each ends by itself.
+#[test]
+fn a_failed_parallel_test_cancels_no_other() {
+    let report = report_with(
+        "import std.time\nimport skip from std.testing\n\ntest \"a\" {\n    parallel {\n        test \"asleep\" {\n            time.sleep_ms(300)\n        }\n        test \"fails\" { assert false }\n        test \"faults\" { panic(\"boom\") }\n        test \"skips\" { skip(\"why\") }\n        test \"spins\" {\n            defer print(\"defer\")\n            while true { }\n        }\n    }\n}\n",
+        RunOpts {
+            timeout_ms: 1000,
+            ..RunOpts::default()
+        },
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL a (blocks_test.chz) 3 nested tests did not pass",
+            "  PASS asleep (blocks_test.chz)",
+            "  FAIL fails (blocks_test.chz:9:24) assertion failed",
+            "  ERROR faults (blocks_test.chz:10:25) boom",
+            "  SKIP skips (blocks_test.chz) why",
+            "  TIMED-OUT spins (blocks_test.chz) test exceeded --timeout (1000ms)",
+            "      defer",
+            "6 test(s): 1 passed, 2 failed, 1 errored, 1 timed out, 1 skipped",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// `if`, `match`, `while` and a nested `parallel` are still the block; a test in it runs its own
+/// nested tests in order. A name is looked up among the siblings that run too.
+#[test]
+fn parallel_tests_nest_and_have_their_own_names() {
+    let report = report_of(
+        "import std.time\nimport cleanup from std.testing\n\ntest \"a\" {\n    parallel {\n        test \"p\" {\n            test \"x\" {\n                cleanup(fn(): print(\"cleanup x\"))\n                time.sleep_ms(30)\n                assert false\n            }\n            test \"y\" { }\n            print(\"p goes on\")\n            assert false\n        }\n        test \"q\" {\n            cleanup(fn(): print(\"cleanup q\"))\n            parallel {\n                test \"r\" {\n                    cleanup(fn(): print(\"cleanup r\"))\n                    time.sleep_ms(20)\n                    assert false\n                }\n                test \"s\" { time.sleep_ms(10) }\n            }\n            print(\"q goes on\")\n            assert false\n        }\n        if true { test \"in if\" { } }\n        match 3 {\n            3 { test \"in match\" { assert false } }\n            _ { }\n        }\n        k := 0\n        while k < 2 {\n            test \"w {k}\" { }\n            k += 1\n        }\n        parallel { test \"deeper\" { } }\n        test \"w 1\" { }\n    }\n}\n",
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL a (blocks_test.chz) 4 nested tests did not pass",
+            "  FAIL p (blocks_test.chz:14:13) assertion failed",
+            "      p goes on",
+            "    FAIL x (blocks_test.chz:10:17) assertion failed",
+            "        cleanup x",
+            "    PASS y (blocks_test.chz)",
+            "  FAIL q (blocks_test.chz:27:13) assertion failed",
+            "      q goes on",
+            "      cleanup q",
+            "    FAIL r (blocks_test.chz:22:21) assertion failed",
+            "        cleanup r",
+            "    PASS s (blocks_test.chz)",
+            "  PASS in if (blocks_test.chz)",
+            "  FAIL in match (blocks_test.chz:31:35) assertion failed",
+            "  PASS w 0 (blocks_test.chz)",
+            "  PASS w 1 (blocks_test.chz)",
+            "  PASS deeper (blocks_test.chz)",
+            "  ERROR w 1 (blocks_test.chz:40:9) two tests at one level are named \"w 1\": give each test its own name",
+            "13 test(s): 6 passed, 6 failed, 1 errored",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// A fault of a plain `spawn` in the block, or of the block's own code, cancels the tests that run;
+/// their `defer`s and cleanups run, and the fault is the outer test's to catch.
+#[test]
+fn a_fault_beside_parallel_tests_cancels_them() {
+    let report = report_of(
+        "import std.time\nimport cleanup from std.testing\n\ntest \"spawn\" {\n    r := recover {\n        parallel {\n            test \"cut\" {\n                cleanup(fn(): print(\"cleanup\"))\n                defer print(\"defer\")\n                print(\"text\")\n                time.sleep_ms(5000)\n            }\n            test \"bad\" { assert false }\n            spawn {\n                time.sleep_ms(50)\n                panic(\"kid\")\n            }\n        }\n    }\n    print(\"caught {r}\")\n}\ntest \"own\" {\n    parallel {\n        test \"cut\" {\n            defer print(\"defer\")\n            time.sleep_ms(5000)\n        }\n        time.sleep_ms(50)\n        assert false\n    }\n}\n",
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL spawn (blocks_test.chz) 2 nested tests did not pass",
+            "    caught !kid",
+            "    cleanup",
+            "  CANCELLED cut (blocks_test.chz) the test around it ended first",
+            "      text",
+            "      defer",
+            "  FAIL bad (blocks_test.chz:13:26) assertion failed",
+            "FAIL own (blocks_test.chz:29:9) assertion failed",
+            "  CANCELLED cut (blocks_test.chz) the test around it ended first",
+            "      defer",
+            "5 test(s): 0 passed, 3 failed, 0 errored, 2 cancelled",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// `--fail-fast` ends the parallel tests that run and starts no other. A plain task beside them, and
+/// the test around the one that failed, go on.
+#[test]
+fn fail_fast_cancels_parallel_tests() {
+    let report = report_with(
+        "import std.time\nimport cleanup from std.testing\n\ntest \"a\" {\n    parallel {\n        test \"cut\" {\n            cleanup(fn(): print(\"cleanup\"))\n            defer print(\"defer\")\n            time.sleep_ms(5000)\n        }\n        test \"around\" {\n            time.sleep_ms(50)\n            test \"bad\" { assert false }\n            print(\"goes on\")\n            test \"never\" { }\n        }\n        spawn {\n            time.sleep_ms(100)\n            print(\"task\")\n        }\n    }\n    print(\"after\")\n    test \"never\" { }\n}\ntest \"never\" { }\n",
+        RunOpts {
+            fail_fast: true,
+            ..RunOpts::default()
+        },
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "FAIL a (blocks_test.chz) 2 nested tests did not pass",
+            "    task",
+            "    after",
+            "    cleanup",
+            "  CANCELLED cut (blocks_test.chz) another test failed, and --fail-fast is on",
+            "      defer",
+            "  FAIL around (blocks_test.chz) 1 nested test did not pass",
+            "      goes on",
+            "    FAIL bad (blocks_test.chz:13:26) assertion failed",
+            "4 test(s): 0 passed, 3 failed, 0 errored, 1 cancelled",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// `os.exit` in one ends them all; what each printed is under its own row.
+#[test]
+fn an_exit_in_a_parallel_test_ends_all() {
+    let report = report_of(
+        "import std.os\nimport std.time\nimport cleanup from std.testing\n\ntest \"a\" {\n    parallel {\n        test \"sleeps\" {\n            cleanup(fn(): print(\"cleanup of sleeps\"))\n            print(\"sleeps\")\n            time.sleep_ms(5000)\n        }\n        test \"exits\" {\n            time.sleep_ms(50)\n            cleanup(fn(): print(\"cleanup of exits\"))\n            print(\"exits\")\n            os.exit(3)\n        }\n    }\n}\ntest \"b\" { }\n",
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "ERROR a (blocks_test.chz:1:1) exit",
+            "    cleanup of exits",
+            "    cleanup of sleeps",
+            "  CANCELLED sleeps (blocks_test.chz) the test around it ended first",
+            "      sleeps",
+            "  CANCELLED exits (blocks_test.chz) the test around it ended first",
+            "      exits",
+            "PASS b (blocks_test.chz)",
+            "4 test(s): 1 passed, 0 failed, 1 errored, 2 cancelled",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// Parallel tests that wait for each other are a deadlock of the test around them, once every task
+/// is blocked. The report lists each wait, a cleanup or not.
+#[test]
+fn parallel_tests_can_deadlock() {
+    let report = report_of(
+        "import std.time\nimport cleanup from std.testing\n\ntest \"a\" {\n    c := Channel[int]()\n    parallel {\n        test \"one\" {\n            cleanup(fn(): print(\"cleanup\"))\n            print(\"one\")\n            _ := c.recv()\n        }\n        test \"two\" {\n            time.sleep_ms(50)\n            _ := c.recv()\n        }\n        test \"ends\" { }\n    }\n}\ntest \"b\" { }\n",
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "ERROR a (blocks_test.chz:6:5) deadlock: every task is blocked",
+            "  task 1: waiting for a nursery join at blocks_test.chz:6:5",
+            "  task 2: recv() on an empty channel at blocks_test.chz:10:18",
+            "  task 3: recv() on an empty channel at blocks_test.chz:14:18",
+            "    cleanup",
+            "  CANCELLED one (blocks_test.chz) the test around it ended first",
+            "      one",
+            "  CANCELLED two (blocks_test.chz) the test around it ended first",
+            "  PASS ends (blocks_test.chz)",
+            "PASS b (blocks_test.chz)",
+            "5 test(s): 2 passed, 0 failed, 1 errored, 2 cancelled",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// A daemon ends with the test that started it, nested or not, and prints under its row.
+#[test]
+fn a_daemon_of_a_nested_test_ends_with_it() {
+    let report = report_of(
+        "import std.time\n\nfn serve(name: str, on: List[str]) {\n    on.push(name)\n    defer {\n        print(\"{name} stops\")\n        on.pop()\n    }\n    print(\"{name} starts\")\n    while true { time.sleep_ms(1) }\n}\n\ntest \"a\" {\n    on: List[str] = []\n    test \"in order\" {\n        spawn serve(\"s\", on)\n        time.sleep_ms(50)\n        assert on.len() == 0\n    }\n    assert on.len() == 0\n    parallel {\n        for i in 1..3 {\n            test \"p {i}\" {\n                mine: List[str] = []\n                spawn serve(\"p {i}\", mine)\n                time.sleep_ms(50)\n                assert false\n            }\n        }\n    }\n    r := recover {\n        parallel {\n            test \"cut\" {\n                spawn serve(\"c\", [])\n                time.sleep_ms(5000)\n            }\n            spawn {\n                time.sleep_ms(50)\n                panic(\"kid\")\n            }\n        }\n    }\n    spawn serve(\"own\", [])\n    time.sleep_ms(50)\n    r.unwrap()\n}\n",
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "ERROR a (std/prelude.chz:776:13) unwrap: kid",
+            "  at unwrap (called at blocks_test.chz:45:5)",
+            "    own starts",
+            "    own stops",
+            "  FAIL in order (blocks_test.chz:18:9) assertion failed: 1 == 0",
+            "      s starts",
+            "      s stops",
+            "  FAIL p 1 (blocks_test.chz:27:17) assertion failed",
+            "      p 1 starts",
+            "      p 1 stops",
+            "  FAIL p 2 (blocks_test.chz:27:17) assertion failed",
+            "      p 2 starts",
+            "      p 2 stops",
+            "  CANCELLED cut (blocks_test.chz) the test around it ended first",
+            "      c starts",
+            "      c stops",
+            "5 test(s): 0 passed, 3 failed, 1 errored, 1 cancelled",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// The clock of a test stands still while nested ones run, for its waiting tasks too, and by the wall
+/// time, not by the sum. A task that hangs is still cut once they ended, and so is a daemon that does
+/// not end with its nested test.
+#[test]
+fn the_clock_of_a_test_stops_while_parallel_ones_run() {
+    let report = report_with(
+        "import std.time\n\ntest \"waits\" {\n    c := Channel[int]()\n    parallel {\n        for i in 0..4 {\n            test \"t {i}\" {\n                time.sleep_ms(400)\n                test \"in\" { time.sleep_ms(500) }\n                c.send(i)\n            }\n        }\n        spawn { _ := c.recv() }\n        spawn time.sleep_ms(850)\n        spawn {\n            for _ in 0..500 { time.sleep_ms(1) }\n        }\n    }\n    time.sleep_ms(400)\n}\ntest \"hangs\" {\n    parallel {\n        spawn { while true { } }\n        spawn time.sleep_ms(5000)\n        for i in 0..10 {\n            test \"t {i}\" { time.sleep_ms(400) }\n        }\n    }\n}\ntest \"daemon\" {\n    test \"d\" {\n        spawn {\n            defer time.sleep_ms(5000)\n            time.sleep_ms(5000)\n        }\n        time.sleep_ms(50)\n    }\n}\n",
+        RunOpts {
+            timeout_ms: 800,
+            ..RunOpts::default()
+        },
+    );
+    assert_eq!(
+        lines(&report),
+        [
+            "PASS waits (blocks_test.chz)",
+            "  PASS t 0 (blocks_test.chz)",
+            "    PASS in (blocks_test.chz)",
+            "  PASS t 1 (blocks_test.chz)",
+            "    PASS in (blocks_test.chz)",
+            "  PASS t 2 (blocks_test.chz)",
+            "    PASS in (blocks_test.chz)",
+            "  PASS t 3 (blocks_test.chz)",
+            "    PASS in (blocks_test.chz)",
+            "TIMED-OUT hangs (blocks_test.chz) test exceeded --timeout (800ms)",
+            "  PASS t 0 (blocks_test.chz)",
+            "  PASS t 1 (blocks_test.chz)",
+            "  PASS t 2 (blocks_test.chz)",
+            "  PASS t 3 (blocks_test.chz)",
+            "  PASS t 4 (blocks_test.chz)",
+            "  PASS t 5 (blocks_test.chz)",
+            "  PASS t 6 (blocks_test.chz)",
+            "  PASS t 7 (blocks_test.chz)",
+            "  PASS t 8 (blocks_test.chz)",
+            "  PASS t 9 (blocks_test.chz)",
+            "FAIL daemon (blocks_test.chz) 1 nested test did not pass",
+            "  TIMED-OUT d (blocks_test.chz) test exceeded --timeout (800ms)",
+            "22 test(s): 19 passed, 1 failed, 0 errored, 2 timed out",
+        ],
+        "{}",
+        report.text
+    );
+}
+
+/// Each turn of a loop is a test with that turn's variable, and the rows keep the turns' order.
+#[test]
+fn a_hundred_parallel_tests() {
+    let report = report_of(
+        "import std.time\nimport cleanup from std.testing\n\ntest \"a\" {\n    parallel {\n        for i in 0..100 {\n            test \"case {i}\" {\n                cleanup(fn(): print(\"cleanup {i}\"))\n                time.sleep_ms((100 - i) % 7)\n                print(\"text {i}\")\n                assert i < 0\n            }\n        }\n    }\n}\n",
+    );
+    let mut want = vec!["FAIL a (blocks_test.chz) 100 nested tests did not pass".to_string()];
+    for i in 0..100 {
+        want.push(format!(
+            "  FAIL case {i} (blocks_test.chz:11:17) assertion failed: {i} < 0"
+        ));
+        want.push(format!("      text {i}"));
+        want.push(format!("      cleanup {i}"));
+    }
+    want.push("101 test(s): 0 passed, 101 failed, 0 errored".to_string());
+    assert_eq!(lines(&report), want, "{}", report.text);
+}

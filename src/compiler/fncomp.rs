@@ -52,6 +52,8 @@ pub(super) struct FnComp {
     /// This proto is a `test fn` body (free test or suite method). Stamped onto the [`Proto`] in
     /// `finish`; used only by `chezzi test` discovery.
     pub(super) is_test: bool,
+    /// The tests nested directly in this body, in source order ([`crate::base::op::NestedTest`]).
+    pub(super) nested_tests: Vec<crate::base::op::NestedTest>,
 }
 
 impl FnComp {
@@ -81,6 +83,7 @@ impl FnComp {
             nursery_defer_marks: Vec::new(),
             is_generator: false,
             is_test: false,
+            nested_tests: Vec::new(),
         }
     }
 

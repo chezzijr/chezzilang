@@ -11,7 +11,7 @@ prints one module page. In short:
 - **Native modules** bind Rust functions through the FFI seam (see [Native FFI](#native-ffi)):
   `std.math`, `std.io`, `std.os`, `std.fs`, `std.time`, `std.process`, `std.rand`, `std.regex`,
   `std.net`, `std.http`, `std.ffi`, `std.encoding`, `std.crypto`, `std.compression`,
-  `std.uuid`, `std.concurrency`.
+  `std.uuid`, `std.testing`, `std.concurrency`.
 - **Pure-Chezzi modules** are `.chz` files under `std/`: `std.string`, `std.signal`, `std.request`, `std.binary`, `std.csv`,
   `std.path`, `std.datetime`, `std.collections`, `std.codec`, `std.meta`, `std.ops`, `std.convert`,
   `std.concurrency.*`, `std.cmp`, `std.duration`, `std.flag`, `std.log`, `std.iter`, `std.json`, `std.cancel`.

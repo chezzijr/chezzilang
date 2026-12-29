@@ -61,7 +61,7 @@ fn fault_at(at: Channel[()]) {
 }
 
 test fn a_cancel_inside_a_line_loses_nothing() {
-    p := fs.tempfile("cut", ".txt").unwrap()
+    p := fs.make_temp_file("cut", ".txt").unwrap()
     defer fs.remove_file(p)
     a := "a".repeat(8000000)
     io.write_file(p, a + "\n" + a + "\n" + a + "\nend\n").unwrap()
@@ -85,7 +85,7 @@ fn close_at(f: io.File, at: Channel[()]) {
 }
 
 test fn a_close_during_read_line_is_the_error_of_a_closed_file() {
-    p := fs.tempfile("cut", ".txt").unwrap()
+    p := fs.make_temp_file("cut", ".txt").unwrap()
     defer fs.remove_file(p)
     io.write_file(p, "some words\n".repeat(400000)).unwrap()
     for i in 0..60 {

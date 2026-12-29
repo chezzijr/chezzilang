@@ -556,6 +556,24 @@ impl MnSched {
         (opened, wids)
     }
 
+    /// [`MnSched::inject_or_extend`] into a new continuation scope that ends when `own` trips too.
+    /// The caller must not make it its tail: a later `spawn` is not under `own`.
+    pub(super) fn inject_alone(
+        &self,
+        mut fiber: Fiber,
+        scope_id: usize,
+        own: &Arc<AtomicBool>,
+    ) -> (Option<usize>, Vec<usize>) {
+        let mut c = self.lock();
+        let id = self.reserve_continuation(&mut c, &mut fiber, scope_id);
+        c.scopes[id].ancestors.push(Arc::clone(own));
+        self.enqueue_locked(&mut c, fiber);
+        let wids = self.claim_runners(&mut c);
+        drop(c);
+        self.notify_new_work();
+        (Some(id), wids)
+    }
+
     /// Make a reserved fiber runnable (the second half of [`MnSched::inject_or_extend`]). It wakes
     /// no worker: the caller does, after it drops the lock (`finish` counts its started jobs into
     /// [`MnSched::notify_woken`]).
@@ -603,34 +621,41 @@ impl MnSched {
             matches!(fiber.state, FiberState::Pending) && fiber.ctx.start.is_some(),
             "an injected handler must be unstarted (Pending, task in `ctx.start`) so `run_one_fiber` runs its body via `start_task`"
         );
-        let base_index = c.slots.len(); // authoritative flat slot index — the slots END
-        let opened = if c.scopes.last_id() == Some(scope_id) {
-            c.scopes[scope_id].total += 1;
-            fiber.scope_id = scope_id;
-            None
-        } else {
-            let origin = &c.scopes[scope_id];
-            let cont = JoinScope {
-                base_index,
-                total: 1,
-                done: 0,
-                bytes: 0,
-                body_open: false,
-                owner_waits: false,
-                cancel: Arc::clone(&origin.cancel),
-                ancestors: origin.ancestors.clone(),
-                deadlock_err: origin.deadlock_err.clone(),
-                parent_scope: None,
-            };
-            let id = c.scopes.open(cont);
-            fiber.scope_id = id;
-            Some(id)
+        if c.scopes.last_id() != Some(scope_id) {
+            return Some(self.reserve_continuation(c, fiber, scope_id));
+        }
+        c.scopes[scope_id].total += 1;
+        fiber.scope_id = scope_id;
+        Self::take_slot(c, fiber);
+        None
+    }
+
+    /// Claim `fiber`'s outcome slot in a new continuation scope of `scope_id`; returns its id.
+    fn reserve_continuation(&self, c: &mut SchedCore, fiber: &mut Fiber, scope_id: usize) -> usize {
+        let origin = &c.scopes[scope_id];
+        let cont = JoinScope {
+            base_index: c.slots.len(),
+            total: 1,
+            done: 0,
+            bytes: 0,
+            body_open: false,
+            owner_waits: false,
+            cancel: Arc::clone(&origin.cancel),
+            ancestors: origin.ancestors.clone(),
+            deadlock_err: origin.deadlock_err.clone(),
+            parent_scope: None,
         };
-        fiber.task_index = base_index;
+        fiber.scope_id = c.scopes.open(cont);
+        Self::take_slot(c, fiber);
+        fiber.scope_id
+    }
+
+    /// Give `fiber` the next flat slot, at the slots' end.
+    fn take_slot(c: &mut SchedCore, fiber: &mut Fiber) {
+        fiber.task_index = c.slots.len();
         c.slots.push(None);
         // The task is alive from its slot on: a held job too, which ends through `task_done`.
         c.awake.task_started(1);
-        opened
     }
 
     /// [`MnSched::reserve_slot`] on a detached sched's own tail scope: its starters are many
@@ -876,7 +901,9 @@ pub(super) fn arm_timer_sleep(sched: Arc<MnSched>, fiber: Fiber, t: Arc<TimerSle
         return;
     }
     let t = &sp.sleep;
-    let due = t.run_deadline.map_or(t.deadline, |rd| t.deadline.min(rd));
+    let due = t
+        .live_deadline()
+        .map_or(t.deadline, |rd| t.deadline.min(rd));
     let stop = Arc::clone(&sp.timer);
     timer::submit_stoppable_at(
         due,
@@ -902,7 +929,7 @@ pub(super) fn arm_timer_sleep(sched: Arc<MnSched>, fiber: Fiber, t: Arc<TimerSle
 /// only the resume marker: the resume re-derives the halt through `Vm::take_halt`. A tripped flag
 /// with no recorded fault yet is no halt.
 fn sleep_halt(honours: bool, t: &TimerSleep, span: Span) -> Option<RuntimeError> {
-    if t.run_deadline
+    if t.live_deadline()
         .is_some_and(|rd| std::time::Instant::now() >= rd)
     {
         return Some(super::exec::timed_out_err(t.timeout_ms, span));
@@ -914,6 +941,7 @@ fn sleep_halt(honours: bool, t: &TimerSleep, span: Span) -> Option<RuntimeError>
         is_over_memory: false,
         is_timed_out: false,
         is_panic: false,
+        is_skip: false,
     })
 }
 

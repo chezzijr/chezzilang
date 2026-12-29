@@ -636,6 +636,7 @@ impl Compiler {
             cffi_defs: Vec::new(),
             tests: Vec::new(),
             suites: Vec::new(),
+            nested_tests: HashMap::new(),
         };
         // Built-in Result / Option variants, available without declaration. M19 lever #2 — these are
         // registered FIRST so they get the fixed dense ids `Ok`=VID_OK(0), `Err`=VID_ERR(1),
@@ -1218,7 +1219,8 @@ impl Compiler {
                 fc.emit(Op::DefineGlobalSlot(fn_slot), stmt.span);
                 // `chezzi test` discovery — a free `test fn` (entry module only).
                 if decl.is_test && is_entry {
-                    self.program.tests.push((decl.name.clone(), pid));
+                    let name = crate::ast::test_block_name(&decl.name).unwrap_or(&decl.name);
+                    self.program.tests.push((name.to_string(), pid));
                 }
             }
             // extern C fns: register a CffiDef and bind the name to a `Cffi` value at module init,

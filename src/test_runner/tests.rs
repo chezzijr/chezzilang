@@ -3245,6 +3245,7 @@ fn a_row_reports_one_over_memory_per_test() {
         err: RuntimeError {
             message: "daemon boom".into(),
             is_panic: true,
+            is_skip: false,
             ..RuntimeError::default()
         },
         trace: Vec::new(),
@@ -3258,6 +3259,9 @@ fn a_row_reports_one_over_memory_per_test() {
             Verdict::Error { .. } => "ERROR",
             Verdict::OverMemory { .. } => "OVER-MEMORY",
             Verdict::TimedOut { .. } => "TIMEOUT",
+            Verdict::Skip { .. } => "SKIP",
+            Verdict::Cancelled { .. } => "CANCELLED",
+            Verdict::NestedFailed { .. } => "NESTED",
         };
         format!("{kind} {}", verdict_msg(v).unwrap_or(""))
     };

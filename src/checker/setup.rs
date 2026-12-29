@@ -92,6 +92,8 @@ impl Checker {
             current_self_ty: None,
             yield_ty: None,
             blocks: Vec::new(),
+            nested_tests: None,
+            opens_test: false,
             generic_arg_prepass: false,
             solved_slots: HashMap::new(),
             refused_slots: HashMap::new(),

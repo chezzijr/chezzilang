@@ -440,7 +440,7 @@ impl Compiler {
                 self.compile_expr_node(fc, &c)?;
             }
             ExprKind::Closure { params, body, .. } => {
-                self.compile_closure(fc, params, body, expr.span)?
+                self.compile_closure(fc, params, body, expr.span)?;
             }
             ExprKind::Match { scrutinee, arms } => {
                 self.compile_match_expr(fc, scrutinee, arms, expr.span)?

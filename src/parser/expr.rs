@@ -841,7 +841,7 @@ impl Parser {
         }
     }
 
-    fn parse_primary(&mut self) -> PResult<Expr> {
+    pub(super) fn parse_primary(&mut self) -> PResult<Expr> {
         let tok = self.advance();
         let span = tok.span;
         let kind = match tok.kind {

@@ -268,6 +268,9 @@ impl Compiler {
             self.program.proto_home.resize(pid + 1, 0);
         }
         self.program.proto_home[pid] = self.current_module_idx;
+        if !fc.nested_tests.is_empty() {
+            self.program.nested_tests.insert(pid, fc.nested_tests);
+        }
         pid
     }
 

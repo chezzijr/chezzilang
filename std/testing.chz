@@ -1,0 +1,30 @@
+# std.testing — what a test body can do besides `assert`: clean up, skip itself, make a scratch
+# directory.
+#
+# A call acts on the running test: the innermost `test "name" { }` whose body runs it, directly or
+# through a function. A task belongs to the test that spawned it. Outside a test, `cleanup` and
+# `skip` fault.
+
+# Implementation notes (internal):
+#
+# `cleanup` and `skip` are bodyless natives that the engine runs itself (`Vm::test_native`).
+
+import std.fs
+import std.path
+
+# Run `f` when the running test ends, after its `defer`s: after a pass, a failure, a skip or a
+# timeout. The last registered one runs first. Each one runs, even when another faults; a fault is
+# reported as `cleanup failed: …` and fails the test.
+native fn cleanup(f: fn() -> ())
+# End the running test now and report it as `SKIP` with `reason`. Its `defer`s and cleanups still
+# run, no `recover` stops it, and a skipped test does not fail the run.
+native fn skip(reason: str) -> never
+
+# A new empty directory for the running test. A cleanup removes it, with everything in it.
+fn make_temp_dir() -> path.Path {
+    dir := fs.make_temp_dir().unwrap()
+    cleanup(fn() {
+        fs.remove_dir_all(dir).unwrap()
+    })
+    return dir
+}

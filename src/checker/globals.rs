@@ -109,6 +109,9 @@ impl GlobalBinding {
         };
         // The message names the FIRST binding: the one every later declaration collides with.
         all.map(|(_, span)| {
+            if let Some(test) = crate::ast::test_block_name(name) {
+                return (span, crate::ast::repeated_test_name(test));
+            }
             let msg = match first {
                 DeclKind::Import(_) => format!("'{name}' is already imported"),
                 DeclKind::Let

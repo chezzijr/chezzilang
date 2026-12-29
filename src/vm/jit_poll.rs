@@ -219,11 +219,8 @@ impl Vm {
     pub(super) fn jit_back_edge(&mut self, span: Span, target: usize, ip: usize) -> u64 {
         self.back_edge_tick = self.back_edge_tick.wrapping_add(1);
         let sampled = self.back_edge_tick.is_multiple_of(SAMPLE);
-        if sampled
-            && let Some(dl) = self.deadline
-            && std::time::Instant::now() >= dl
-        {
-            self.jit_halt = Some(exec::timed_out_err(self.timeout_ms, span));
+        if sampled && let Err(e) = self.deadline_halt(span) {
+            self.jit_halt = Some(e);
             return HALT;
         }
         if let Some(e) = self.take_halt_at(span, sampled) {

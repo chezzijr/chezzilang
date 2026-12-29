@@ -39,11 +39,11 @@
 <module>        ::= "EOF" | <topLevelStmts> "EOF"
 <topLevelStmts> ::= <topLevelStmt> | <topLevelStmt> <topLevelStmts>
 <topLevelStmt>  ::= <item> | <stmt> | <attributes> <fnDecl> | <attributes> <structDecl> | <attributes> <enumDecl>
-<item>          ::= <testFnDecl> | <structDecl> | <enumDecl> | <protocolDecl> | <typeAliasDecl> | <importStmt> | <externDecl> | <nativeDecl> | <nativeStructDecl> | <nativeEnumDecl> | <nativeTypeDecl>
+<item>          ::= <testFnDecl> | <testDecl> | <structDecl> | <enumDecl> | <protocolDecl> | <typeAliasDecl> | <importStmt> | <externDecl> | <nativeDecl> | <nativeStructDecl> | <nativeEnumDecl> | <nativeTypeDecl>
 <stmts>         ::= <stmt> | <stmt> <stmts>
 
 <stmt>         ::= <simpleStmt> | <compoundStmt>
-<compoundStmt> ::= <fnDecl> | <ifStmt> | <forStmt> | <whileStmt> | <matchStmt> | <parallelStmt> | <spawnStmt> | <waitStmt> | <deferStmt>
+<compoundStmt> ::= <fnDecl> | <ifStmt> | <forStmt> | <whileStmt> | <matchStmt> | <parallelStmt> | <spawnStmt> | <waitStmt> | <deferStmt> | <nestedTest>
 
 # Line-oriented statements each consume their terminating NEWLINE.
 <simpleStmt> ::= <letStmt> | <plainStmt> | <exprStmt>
@@ -216,6 +216,12 @@
 # independent test (no params, returns nothing); a `test fn name(self)` in a struct is a suite test.
 # The no-params/only-self + returns-nothing shape is enforced by the checker, not the grammar.
 <testFnDecl> ::= "TEST" <fnDecl>
+# A test is a `test`, its name and a block. The name is a one-line string, not empty; a top-level
+# one is plain, and only a nested one may hold `{x}`. The checker says where a nested test may
+# stand: directly in the body of another test, not in a `spawn` or `defer` block.
+<testDecl>   ::= "TEST" <testName> <braces> "NEWLINE"
+<nestedTest> ::= "TEST" <testName> <braces> "NEWLINE"
+<testName>   ::= "STR"
 <testMethodDecl> ::= "TEST" <methodDecl>
 
 # A parameter may carry a default value (`x: int = expr`). Free `fn` declarations and struct methods

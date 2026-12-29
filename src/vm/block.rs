@@ -109,7 +109,7 @@ impl WaitSpec {
             Kind::TimedWait => Some(WaitSpec::Sleep),
             Kind::Blocking => Some(WaitSpec::Offload),
             Kind::HostWait => Some(WaitSpec::HostFd),
-            Kind::Inline | Kind::Fd | Kind::InterceptFfi(_) => None,
+            Kind::Inline | Kind::Fd | Kind::InterceptFfi(_) | Kind::InterceptTest(_) => None,
         }
     }
 
@@ -1137,6 +1137,7 @@ mod tests {
             is_over_memory: false,
             is_timed_out: false,
             is_panic: false,
+            is_skip: false,
         }
     }
 

@@ -1,4 +1,4 @@
-# tests/chz/stdlib/fs_system_test.chz — P1 fs system core (symlink, remove_dir_all, tempfile,
+# tests/chz/stdlib/fs_system_test.chz — P1 fs system core (symlink, remove_dir_all, make_temp_file,
 # truncate, utime, File.seek/tell, the extended FileInfo).
 #
 # Run: `cargo run -- test tests/chz/stdlib/fs_system_test.chz`.
@@ -82,50 +82,50 @@ test fn remove_dir_all_removes_a_nested_tree() {
 test fn tempfile_and_tempdir_are_unique() {
     # A separator or `..` in the prefix would create the entry outside the temp dir; the name piece
     # must be bare (the API promises a path under the temp dir).
-    match fs.tempfile("../chz-escape-", "") {
+    match fs.make_temp_file("../chz-escape-", "") {
         ?p { assert false, "a separator in the prefix must be !e, got {p}" }
         !e {}
     }
-    match fs.tempdir("..") {
+    match fs.make_temp_dir("..") {
         ?p { assert false, "a `..` prefix must be !e, got {p}" }
         !e {}
     }
-    match fs.tempfile("chz-fs-", ".tmp") {
+    match fs.make_temp_file("chz-fs-", ".tmp") {
         ?f {
             defer fs.remove_file(f)
-            match fs.tempfile("chz-fs-", ".tmp") {
+            match fs.make_temp_file("chz-fs-", ".tmp") {
                 ?g {
                     defer fs.remove_file(g)
-                    assert f.str() != g.str(), "tempfile names must differ"
+                    assert f.str() != g.str(), "make_temp_file names must differ"
                     assert fs.exists(f)
                     assert not fs.is_dir(f)
                     match fs.size(f) {
-                        ?n { assert n == 0, "a fresh tempfile is empty" }
+                        ?n { assert n == 0, "a fresh make_temp_file is empty" }
                         !e { assert false, "size: " + e.error() }
                     }
                 }
-                !e { assert false, "second tempfile: " + e.error() }
+                !e { assert false, "second make_temp_file: " + e.error() }
             }
             # 0600: the path is for the caller's private data (mkstemp's rule).
             match fs.stat(f) {
-                ?info { assert info.mode & 0o777 == 0o600, "tempfile mode: {info.mode & 0o777}" }
+                ?info { assert info.mode & 0o777 == 0o600, "make_temp_file mode: {info.mode & 0o777}" }
                 !e { assert false, "stat: " + e.error() }
             }
         }
-        !e { assert false, "tempfile: " + e.error() }
+        !e { assert false, "make_temp_file: " + e.error() }
     }
-    match fs.tempdir("chz-fs-") {
+    match fs.make_temp_dir("chz-fs-") {
         ?d {
             defer fs.remove_dir_all(d)
             assert fs.is_dir(d)
             assert fs.exists(d)
             # 0700: only the caller may enter.
             match fs.stat(d) {
-                ?info { assert info.mode & 0o777 == 0o700, "tempdir mode: {info.mode & 0o777}" }
+                ?info { assert info.mode & 0o777 == 0o700, "make_temp_dir mode: {info.mode & 0o777}" }
                 !e { assert false, "stat: " + e.error() }
             }
         }
-        !e { assert false, "tempdir: " + e.error() }
+        !e { assert false, "make_temp_dir: " + e.error() }
     }
 }
 

@@ -1834,7 +1834,7 @@ fn a_deadlock_listing_is_a_tasks_array_in_errors_json() {
          {{\"wait\":\"waiting for the Shared guard\",{f},\"line\":19,\"col\":13,\"frames\":[\
          {{\"function\":\"<spawned task>\",{f},\"line\":17,\"col\":9}}]}}],\
          \"duration_ms\":N}}],\"file_errors\":[],\"totals\":{{\"total\":1,\"passed\":0,\
-         \"failed\":0,\"errored\":1,\"over_memory\":0,\"timed_out\":0,\"filtered_out\":0,\
+         \"failed\":0,\"errored\":1,\"over_memory\":0,\"timed_out\":0,\"skipped\":0,\"cancelled\":0,\"filtered_out\":0,\
          \"not_run\":0,\"file_errors\":0}}}}\n"
     );
     assert_eq!(out, want);

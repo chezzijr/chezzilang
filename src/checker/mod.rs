@@ -358,10 +358,13 @@ fn describe_extern_type(t: &Type) -> String {
     }
 }
 
-/// Every builtin callable name, from [`Builtin::ALL`] (test helper).
+/// Every builtin callable name a program can write, from [`Builtin::ALL`] (test helper).
 #[cfg(test)]
 fn builtin_callables() -> Vec<&'static str> {
-    Builtin::ALL.into_iter().map(Builtin::name).collect()
+    let names = Builtin::ALL.into_iter().map(Builtin::name);
+    names
+        .filter(|name| !crate::ast::is_private_name(name))
+        .collect()
 }
 
 /// A prelude builtin: a fn or a scalar / container ctor (every [`Builtin`] but the ones with an
@@ -1132,6 +1135,11 @@ struct Checker {
     /// `loop_depth` at its entry. A fn or closure body is its own frame: it saves and clears the
     /// stack. [`boundary::RULES`] says what may cross each block.
     blocks: Vec<(boundary::Block, usize)>,
+    /// The fixed names of the nested tests met so far in the test body the walk is in, each with
+    /// its span; `None` outside a test body. A fn or a closure in a test is not its body.
+    nested_tests: Option<HashMap<String, Span>>,
+    /// The next own frame ([`Checker::enter_own_frame`]) is the body of a test.
+    opens_test: bool,
     /// True while a walk is SPECULATIVE (an inline body or a global typed by `infer_returns`): its
     /// diagnostics are rolled back and the main walk re-reports them.
     inferring_ret: bool,

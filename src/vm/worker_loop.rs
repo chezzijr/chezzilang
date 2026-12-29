@@ -664,6 +664,11 @@ impl Vm {
     /// task `Fault` (keeps the loop alive + the slot filled — the join can't hang).
     pub(super) fn run_one_fiber(&mut self, fiber: &mut Fiber, span: Span, slice: Slice) -> Disp {
         self.swap_task(&mut fiber.ctx);
+        // The deadline of a task that belongs to a test is its test's ([`Vm::test`]).
+        let shell_deadline = self.deadline;
+        if let Some(test) = &self.test {
+            self.deadline = test.deadline();
+        }
         // Cross-nursery flat scheduler — RE-POINT the shell's `self.cancel` to THIS fiber's SCOPE cancel
         // on every swap-in. One shell runs fibers from MULTIPLE scopes off the global queue; the
         // back-edge cancel check (`run_until`), `finish_with` (on this fiber's fault/exit), the demote
@@ -768,15 +773,17 @@ impl Vm {
                         // documented no-defer behavior: it sets neither the cancel latch nor a marker.
                         // A hard halt and a cancelled task's fault both run their `defer`s on
                         // frames, so a wait in one parks: the hard halt through its own unwind, the
-                        // fault through `run_until`'s fault arm and its cancel funnel.
-                        if hard_halt(&rte) {
+                        // fault through `run_until`'s fault arm and its cancel funnel. A hard halt
+                        // that ends only a nested test goes through the fault arm too.
+                        let in_test = self.owned_test(0, &rte).is_some();
+                        if hard_halt(&rte) && !in_test {
                             // TICKET-135 (W14-39): as in `run_until`'s cancel bypass, abort
                             // the escaped nurseries of a task whose offloaded sleep a cancel
                             // ended.
                             if let Err(e) = self.unwind_halt(0, self.is_cancelled(), rte) {
                                 return Disp::Finish(self.classify_mn_outcome(Err(e)));
                             }
-                        } else if self.is_cancelled() {
+                        } else if self.is_cancelled() || in_test {
                             if let Err(e) = self.on_step_fault(0, rte) {
                                 return Disp::Finish(self.classify_mn_outcome(Err(e)));
                             }
@@ -794,7 +801,16 @@ impl Vm {
                 && let Some(p) = self.fault_park.take()
                 && let Err(e) = self.resume_fault_unwind(p)
             {
-                return Disp::Finish(self.classify_mn_outcome(Err(e)));
+                // It unwound to the task's end, or to a nested test, whose fault it is.
+                let in_test = self.owned_test(0, &e).is_some();
+                self.unwound = in_test;
+                let end = match in_test {
+                    true => self.on_step_fault(0, e),
+                    false => Err(e),
+                };
+                if let Err(e) = end {
+                    return Disp::Finish(self.classify_mn_outcome(Err(e)));
+                }
             }
             let res = match state {
                 _ if self.join_suspend.is_some() => Ok(()),
@@ -879,7 +895,8 @@ impl Vm {
         // A fiber that parks carries its site; one that runs on carries `None`.
         fiber.park_site = self.park_site.take();
         fiber.timer_wait = self.timer_wait.take();
-        fiber.park_deadline = self.deadline;
+        fiber.park_deadline = self.live_deadline();
+        self.deadline = shell_deadline;
         self.swap_task(&mut fiber.ctx);
         disp
     }
@@ -934,6 +951,12 @@ impl Vm {
     /// abort. The fiber's `out`/`stderr` are taken from the live (swapped-in) shell buffers.
     pub(super) fn classify_mn_outcome(&mut self, res: Result<(), RuntimeError>) -> TaskOutcome {
         if let Some(code) = self.pending_exit {
+            super::test_run::leave_open_tests(
+                &self.frames,
+                &mut self.test,
+                &mut self.out,
+                &mut self.stderr,
+            );
             TaskOutcome::Exit {
                 code,
                 out: std::mem::take(&mut self.out),
