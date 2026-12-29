@@ -223,6 +223,7 @@ fn a_closure_body_gets_the_wrap_note_at_every_slot() {
             "import Iterator from std.iter\nfn g() -> Iterator[{f}] {{\n    yield fn(x): 3\n}}\n"
         ),
         format!("cb: {f} = fn(x): 3\n"),
+        format!("xs: List[{f}] = []\nxs.push(fn(x): 3)\n"),
     ] {
         let errs = messages(&src);
         assert!(errs.iter().any(|e| e.contains("write ?x")), "{src}{errs:?}");
@@ -241,6 +242,13 @@ fn a_plain_value_at_an_unsolved_optional_slot_gets_the_wrap_note() {
         (format!("{f}f[int]([])\n"), true),
         (format!("{f}f(1)\n"), false),
         (format!("{g}g(1, [])\n"), false),
+        // `?` would not fix these: one `T` cannot be int and str, and the closure gives a str.
+        ("fn p[T](p: (T, T)?) {}\np((1, \"a\"))\n".to_string(), false),
+        ("fn p[T](p: (T, T)?) {}\np((1, 2))\n".to_string(), true),
+        (
+            "fn c[T](cb: (fn(T) -> int)?) {}\nc(fn(x: int): \"s\")\n".to_string(),
+            false,
+        ),
         // The caller's own `T` is a fixed type: a `List[int]` is no `List[U]?`.
         (
             format!(
