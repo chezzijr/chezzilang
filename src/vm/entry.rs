@@ -106,7 +106,8 @@ thread_local! {
     ///
     /// `Vm::elem_equal` calls (every element comparison a collection method makes).
     pub(crate) static ELEM_COMPARES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Characters a `str` subscript read to find its one character.
+    /// Letters walked to find positions in a `str`: a subscript, `get`, a slice, `len`, `index_of`, and
+    /// the build of the position table.
     pub(crate) static STR_INDEX_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Receiver bytes `Vm::core_method` cloned before dispatching a `str` method.
     pub(crate) static STR_RECV_CLONED_BYTES: std::cell::Cell<usize> =

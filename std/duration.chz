@@ -243,7 +243,7 @@ fn parse(input: str) -> Duration! {
     if input.len() == 0 {
         return !"empty duration string"
     }
-    cs := input.chars()      # O(n) index; never re-slice per char (the pure-Chezzi O(n^2) trap)
+    cs := input.chars()      # one list read per letter below, no new string
     n := cs.len()
     i := 0
     neg := false

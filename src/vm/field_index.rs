@@ -5,7 +5,7 @@ use super::chzstr::ChzStr;
 use super::rvec::RVec;
 use super::*;
 use crate::base::hooks::Hook;
-use crate::slice::norm_index;
+use crate::slice::{Picked, norm_index};
 
 // One element of a sequence by the `xs[i]` rule. `[]` and the safe methods (`get`, `set`) both call
 // these. `Err` holds the length the index missed. One snapshot answers the bound and the access:
@@ -42,22 +42,38 @@ pub(super) fn bytearray_put(b: &RVec<u8>, i: i64, v: u8) -> Result<(), usize> {
     norm_index(i, s.len()).map(|i| s.set(i, v)).ok_or(s.len())
 }
 
-/// ASCII arm: a byte index IS a codepoint index, so this is O(1) per subscript. The `None` arm stays
-/// O(n) per subscript.
-pub(super) fn char_at(s: &ChzStr, i: i64) -> Result<char, usize> {
-    match s.ascii_bytes() {
-        Some(b) => {
-            #[cfg(test)]
-            super::STR_INDEX_CHARS.with(|c| c.set(c.get() + 1));
-            norm_index(i, b.len()).map(|i| b[i] as char).ok_or(b.len())
-        }
-        None => {
-            let chars: Vec<char> = s.chars().collect();
-            #[cfg(test)]
-            super::STR_INDEX_CHARS.with(|c| c.set(c.get() + chars.len()));
-            norm_index(i, chars.len())
-                .map(|i| chars[i])
-                .ok_or(chars.len())
+/// The codepoint at `i`, or the string's length in codepoints when `i` is outside it.
+pub(super) fn char_at(heap: &Heap, s: &ChzStr, i: i64) -> Result<char, usize> {
+    if let Some(b) = s.ascii_bytes() {
+        #[cfg(test)]
+        super::STR_INDEX_CHARS.with(|c| c.set(c.get() + 1));
+        return norm_index(i, b.len()).map(|i| b[i] as char).ok_or(b.len());
+    }
+    heap.index_str(s);
+    let len = s.char_len();
+    norm_index(i, len)
+        .and_then(|i| s[s.byte_of(i)?..].chars().next())
+        .ok_or(len)
+}
+
+/// The text `picked` selects from `s`. A stepped slice reads only the letters between its first and
+/// its last position.
+fn picked_text(s: &ChzStr, picked: Picked) -> String {
+    let cut = |lo: usize, hi: usize| {
+        let byte = |cp| {
+            s.byte_of(cp)
+                .expect("a slice position is inside the string")
+        };
+        &s[byte(lo)..byte(hi)]
+    };
+    match picked {
+        Picked::Run(r) => cut(r.start, r.end).to_string(),
+        Picked::Each(at) => {
+            let (Some(&lo), Some(&hi)) = (at.iter().min(), at.iter().max()) else {
+                return String::new();
+            };
+            let letters: Vec<char> = cut(lo, hi + 1).chars().collect();
+            at.into_iter().map(|i| letters[i - lo]).collect()
         }
     }
 }
@@ -246,8 +262,7 @@ impl Vm {
                     .map_err(|m| self.err(m.to_string(), span))?;
                 Sliced::List(picked.collect(|i| v.get(i)))
             }
-            // ASCII arm: a byte index IS a codepoint index. The `None` arm stays O(n) per slice for
-            // non-ASCII text (DEC-072).
+            // ASCII arm: a byte index IS a codepoint index.
             Obj::Str(string) => match string.ascii_bytes() {
                 Some(b) => {
                     let picked = crate::slice::resolve_range(&parts, b.len())
@@ -255,10 +270,10 @@ impl Vm {
                     Sliced::Str(String::from_utf8(picked.bytes(b)).expect("ASCII bytes"))
                 }
                 None => {
-                    let chars: Vec<char> = string.chars().collect();
-                    let picked = crate::slice::resolve_range(&parts, chars.len())
+                    self.heap.index_str(string);
+                    let picked = crate::slice::resolve_range(&parts, string.char_len())
                         .map_err(|m| self.err(m.to_string(), span))?;
-                    Sliced::Str(picked.collect(|i| chars[i]).into_iter().collect())
+                    Sliced::Str(picked_text(string, picked))
                 }
             },
             // `bytes[r]` slices over BYTE offsets and yields a new `bytes`.
@@ -414,7 +429,8 @@ impl Vm {
             }
             Obj::Str(s) => {
                 let idx = int_idx(self)?;
-                let c = char_at(s, idx).map_err(|len| self.bad_index(idx, len, span))?;
+                let c =
+                    char_at(&self.heap, s, idx).map_err(|len| self.bad_index(idx, len, span))?;
                 let nh = self.alloc_char(c);
                 self.push(nh);
                 Ok(())

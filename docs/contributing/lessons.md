@@ -252,9 +252,10 @@ check-OK-then-broken program, and a JIT would trust the static type.
 - **A parallel reader of a live heap is proven by the type system** (TICKET-246). Every task reads
   the one heap through `&Heap` (M3.3). `Heap: Sync` is a `const _` assertion. A new `Cell`/`RefCell`
   in `Heap` or `Obj` must fail that build; never add `unsafe impl Sync`.
-- **A pure-Chezzi scanner over non-ASCII text must pre-collect its codepoints.** `text[i:i+1]` is O(1)
-  only for all-ASCII text; non-ASCII re-collects the `Vec<char>` per call (O(n²)). `field = field + c`
-  is O(k²). Check with a large-input timing test.
+- **A pure-Chezzi scanner must not build a field with `field = field + c`.** That is O(k²): push the
+  parts to a list and `join` once. Reading by position (`text[i]`, `text[i..j]`) is cheap for any text: a
+  non-ASCII string of 256 bytes or more keeps the byte position of every 64th letter (`src/vm/chzstr.rs`, `CpIndex`).
+  Check with a large-input count test.
 
 ## 5. Native surface and stdlib
 

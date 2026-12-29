@@ -56,3 +56,48 @@ test fn inline_to_heap_boundary_is_correct() {
     assert mixed.len() == 23
     assert mixed[0] == "é"
 }
+
+# A long non-ASCII string finds a letter through a table with one entry per 64 letters. Each answer is
+# compared with the same read of the list of its letters.
+test fn long_non_ascii_reads_match_the_list_of_letters() {
+    for n in [23, 63, 64, 65, 127, 128, 129, 300] {
+        letters := [["a", "é", "語", "😀", "b"][i % 5] for i in 0..n]
+        s := "".join(letters)
+        assert s.len() == n
+        for i in [0, 1, 62, 63, 64, 65, 127, 128, 129, n - 1, n, -1, -64, -65, -n, -n - 1] {
+            assert s.get(i) == letters.get(i), "get({i}) of {n}"
+        }
+        for i in 0..n {
+            assert s[i] == letters[i], "s[{i}] of {n}"
+            assert s[i - n] == letters[i], "s[{i - n}] of {n}"
+        }
+        for r in [0..0, 0..n, 1..n, 60..70, 63..65, 64..64, 0..=n, -70..-60, 5..2, n..n + 5] {
+            assert s[r] == "".join(letters[r]), "s[{r}] of {n}"
+        }
+        steps := [Range(None, None, 2), Range(None, None, -1), Range(?70, ?60, -3), Range(?n, None, 2)]
+        for r in steps {
+            assert s[r] == "".join(letters[r]), "s[{r}] of {n}"
+        }
+    }
+}
+
+test fn long_non_ascii_index_of_counts_letters() {
+    s := "é".repeat(100) + "x" + "語".repeat(100) + "x"
+    assert s.index_of("x") == 100
+    assert s.index_of("x", 100) == 100
+    assert s.index_of("x", 101) == 201
+    assert s.index_of("x", 202) == -1
+    assert s.index_of("x", 203) == -1
+    assert s.index_of("", 202) == 202
+    assert s.index_of("x", -1) == 201
+    assert s.index_of("é", -1000) == 0
+}
+
+test fn long_non_ascii_index_out_of_range_names_the_length() {
+    s := "é".repeat(100)
+    r := recover: s[100]
+    match r {
+        ?_ { assert false, "s[100] of 100 letters" }
+        !e { assert e.error() == "index 100 out of bounds (len 100)", e.error() }
+    }
+}

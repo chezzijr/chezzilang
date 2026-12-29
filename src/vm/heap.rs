@@ -585,7 +585,7 @@ impl Obj {
 #[inline]
 fn obj_bytes_shallow(obj: &Obj) -> usize {
     match obj {
-        Obj::Str(s) => s.as_str().len(),
+        Obj::Str(s) => s.owned_bytes(),
         Obj::Bytes(b) => b.len(),
         Obj::ByteArray(b) => b.capacity(),
         Obj::List(v) => v.capacity() * std::mem::size_of::<Value>(),
@@ -924,6 +924,16 @@ impl Heap {
         let charged = self.since_gc_bytes.load(Ordering::Relaxed);
         self.since_gc_bytes
             .store(charged.saturating_add(n), Ordering::Relaxed);
+    }
+
+    /// Make letter positions of `s`, a string of this heap, cheap to look up, and charge the memory
+    /// that takes. Every read by position goes through here first.
+    #[inline]
+    pub fn index_str(&self, s: &ChzStr) {
+        let added = s.build_index();
+        if added > 0 {
+            self.charge_bytes(added);
+        }
     }
 
     /// How many charged bytes force a sweep. Under a live cap: [`cap_step`]. With the cap off (M1.7,

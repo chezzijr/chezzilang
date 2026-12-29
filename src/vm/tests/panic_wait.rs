@@ -620,11 +620,11 @@ fn unique_is_not_quadratic() {
     );
 }
 
-/// TICKET-072: `s[i]` collects a fresh `Vec<char>` of the WHOLE string per subscript
-/// (`src/vm/stmt.rs:665`), so an index loop over a string is O(n^2) instead of O(n). Measured on
+/// TICKET-072: `s[i]` collected a fresh `Vec<char>` of the WHOLE string per subscript, so an index
+/// loop over a string was O(n^2) instead of O(n). Measured on
 /// the release binary at 86eb23dd: n=10000 took 0.142s vs CPython's 0.0019s, n=40000 took 1.678s
 /// (220x CPython) -- a clean 4x-per-doubling signature, not CPython's 2x. Pinned with a COUNT of
-/// the characters each subscript read (TICKET-233): one on the ASCII arm, `len(s)` on the scan.
+/// the characters each subscript read (TICKET-233): one on the ASCII arm.
 #[test]
 fn string_index_loop_is_not_quadratic() {
     let src = "fn main() {\n    n := 8000\n    s := \"a\".repeat(n)\n    c := 0\n    i := 0\n    while i < n {\n        if s[i] == \"a\" { c = c + 1 }\n        i = i + 1\n    }\n    print(c)\n}\nmain()\n";
@@ -635,6 +635,31 @@ fn string_index_loop_is_not_quadratic() {
         chars, 8000,
         "indexing an 8000-char string 8000 times read {chars} characters (want 8000) -- O(n^2) regression"
     );
+}
+
+/// The same loop over non-ASCII text, for each way to read by position. A lookup walks at most 64
+/// letters from the nearest entry of the string's position table, and the build walks each letter once.
+/// A scan of the whole string per read would walk 64,000,000.
+#[test]
+fn string_index_loop_is_not_quadratic_for_non_ascii() {
+    for (name, read) in [
+        ("index", "s[i] == \"é\""),
+        ("get", "s.get(i) == ?\"é\""),
+        ("slice", "s[i..i + 1] == \"é\""),
+        ("len", "i < s.len()"),
+        ("index_of", "s.index_of(\"é\", i) == i"),
+    ] {
+        let src = format!(
+            "fn main() {{\n    n := 8000\n    s := \"é\".repeat(n)\n    c := 0\n    i := 0\n    while i < n {{\n        if {read} {{ c = c + 1 }}\n        i = i + 1\n    }}\n    print(c)\n}}\nmain()\n"
+        );
+        let (out, letters) = run_capture_counting(&src, &STR_INDEX_CHARS);
+        let out = out.unwrap_or_else(|e| panic!("{name}: unexpected runtime error: {e}"));
+        assert_eq!(out, "8000\n", "{name}");
+        assert!(
+            (8000..=1_100_000).contains(&letters),
+            "{name}: 8000 reads of an 8000-letter string walked {letters} letters"
+        );
+    }
 }
 
 /// TICKET-072: `core_method`'s `Obj::Str` arm used to `to_string()` (clone) the whole receiver
