@@ -18,7 +18,17 @@ pub(crate) struct Fresh {
     /// How many nodes at each source position the program has so far. The checker's side tables key
     /// on spans, so each needs its own ([`Span::in_copy`]).
     copies: HashMap<Span, u32>,
+    /// By the id of its `std.meta.Code`: code of a `fn` that a macro rewrites, and its [`Owner`].
+    declared: HashMap<u32, (u32, Result<Quote, String>)>,
+    /// The owners whose code stands in the program already.
+    placed: HashSet<u32>,
+    /// How many further copies of declared code the program has.
+    declared_copies: u32,
 }
+
+/// One tree of the program that a macro gets whole. `body` and `run` of a `fn` share one.
+#[derive(Clone, Copy)]
+pub(super) struct Owner(u32);
 
 impl Fresh {
     /// Count the code in `stmts` that a macro result can be a copy of and that is compiled where it
@@ -43,6 +53,45 @@ impl Fresh {
             }
             true
         });
+    }
+
+    /// A tree that a macro gets. `stays` says that the program keeps it where it is; else a macro's
+    /// result takes its place.
+    pub(super) fn owner(&mut self, stays: bool) -> Owner {
+        let owner = NodeId::fresh().0;
+        if stays {
+            self.placed.insert(owner);
+        }
+        Owner(owner)
+    }
+
+    /// Keep `code` of `owner` for the splice, or the reason that no result may hold it. The answer is
+    /// its `std.meta.Code.id`.
+    pub(super) fn declare(&mut self, owner: Owner, code: Result<Quote, String>) -> u32 {
+        let id = NodeId::fresh().0;
+        self.declared.insert(id, (owner.0, code));
+        id
+    }
+
+    /// The declared code with that id. The first one is the tree itself, with the spans and ids it
+    /// has, so the editor finds it where the user wrote it.
+    pub(super) fn declared(&mut self, id: u32) -> Option<Result<Quote, String>> {
+        let (owner, code) = self.declared.get(&id)?;
+        Some(code.clone().map(|quote| {
+            if self.placed.insert(*owner) {
+                return quote;
+            }
+            // The tree can hold nodes of several macro results, each with a copy number of its own, so
+            // a further copy takes one from the other end.
+            self.declared_copies += 1;
+            let last = u32::MAX >> crate::lexer::SOURCE_FILE_BITS;
+            codec::copy_of(&quote, Some(last - self.declared_copies))
+        }))
+    }
+
+    /// Forget the declared code: the macros that got it have run.
+    pub(super) fn drop_declared(&mut self) {
+        self.declared.clear();
     }
 
     /// The number of the next copy of the node at `span`.

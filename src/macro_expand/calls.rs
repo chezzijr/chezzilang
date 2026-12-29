@@ -15,7 +15,7 @@ const MAX_RESULT_CALLS: usize = 10_000;
 
 /// How many calls one runner program serves. Each call runs in its own VM, whose start takes time in
 /// proportion to the program, so one program for thousands of calls costs the square of their number.
-const MAX_JOBS: usize = 256;
+pub(super) const MAX_JOBS: usize = 256;
 
 /// The macro use in the source that a call comes from.
 #[derive(Clone, Copy)]
@@ -46,9 +46,19 @@ impl Calls {
         }
     }
 
+    /// Record the calls that the source writes in `code`, which goes to a macro: they stay calls of
+    /// their own in its result.
+    pub(super) fn keep(&mut self, code: &Block) {
+        for call in outer_calls(&mut code.clone()) {
+            let origin = self.written(call.span);
+            self.origins.entry(call.id.0).or_insert(origin);
+        }
+    }
+
     /// Record the calls in `result`, which the use `from` expanded to.
     pub(super) fn enter(&mut self, from: Origin, result: &mut Block) -> Result<(), ResolveError> {
-        let calls = outer_calls(result);
+        let mut calls = outer_calls(result);
+        calls.retain(|call| !self.origins.contains_key(&call.id.0));
         let made = &mut self.made[from.use_id];
         *made += calls.len();
         let (made, depth) = (*made, from.depth + 1);
@@ -260,6 +270,14 @@ pub(super) fn expand_calls(
                     return Err(err(
                         span,
                         "a macro that returns an attribute can only decorate a declaration; an \
+                         expression call site needs one expression"
+                            .to_string(),
+                    ));
+                }
+                Decoded::Decls(_) => {
+                    return Err(err(
+                        span,
+                        "a macro that returns declarations can only stand above a `fn`; an \
                          expression call site needs one expression"
                             .to_string(),
                     ));

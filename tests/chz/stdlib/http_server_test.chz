@@ -216,7 +216,8 @@ test fn a_big_head_gets_its_400_before_the_budget_ends() {
     parallel {
         spawn _serve_checked(l, _never, 5000)
         spawn {
-            head := b"GET / HTTP/1.1\r\nX-Big: " + "a".repeat(600000).encode() + b"\r\n\r\n"
+            # So big that a search of the whole head after each read takes longer than the budget.
+            head := b"GET / HTTP/1.1\r\nX-Big: " + "a".repeat(1000000).encode() + b"\r\n\r\n"
             big := _roundtrip(addr, [head])
             assert bin.starts_with(big, b"HTTP/1.1 400 "), big.decode_lossy()
             assert _has(big, b"head too large"), big.decode_lossy()

@@ -135,6 +135,7 @@ impl Checker {
                     params: m.params.clone(),
                     ret: m.ret.clone(),
                     body: body.clone(),
+                    body_source: None,
                     is_generator: m.is_generator,
                     is_test: false,
                     inline_expr_body: m.inline_expr_body,

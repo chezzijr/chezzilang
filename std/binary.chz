@@ -271,9 +271,11 @@ fn _find_from(b: bytes, needle: bytes, start: int) -> int {
     if s + m > n {
         return -1
     }
+    # The first byte is tested alone, because a slice is a new object.
+    first := needle[0]
     i := s
     while i + m <= n {
-        if b[i..i + m] == needle {
+        if b[i] == first and b[i..i + m] == needle {
             return i
         }
         i += 1
@@ -297,9 +299,10 @@ fn _rfind_from(b: bytes, needle: bytes, end: int) -> int {
     if m > e {
         return -1
     }
+    first := needle[0]
     i := e - m
     while i >= 0 {
-        if b[i..i + m] == needle {
+        if b[i] == first and b[i..i + m] == needle {
             return i
         }
         i -= 1

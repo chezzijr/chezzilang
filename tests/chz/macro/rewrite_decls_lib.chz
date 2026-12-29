@@ -1,0 +1,27 @@
+# A cached `fn` in an imported module, for rewrite_decls_test.chz.
+
+import std.meta
+
+# The arguments that `tenfold` computed.
+far_runs: List[int] = []
+
+@macro
+fn cached(f: std.meta.Member) -> List[std.meta.Decl] {
+    cache := std.meta.gensym("cache")
+    n := std.meta.ident(f.params[0].name)
+    return [
+        std.meta.Decl.Let(cache, std.meta.TypeExpr("Map[int, int]", f.span), @quote: {}),
+        std.meta.Decl.Fn(f.with_body(@quote {
+            if not ($n in $cache) {
+                $cache[$n] = $(f.run)
+            }
+            return $cache[$n]
+        })),
+    ]
+}
+
+@cached
+fn tenfold(n: int) -> int {
+    far_runs.push(n)
+    return n * 10
+}

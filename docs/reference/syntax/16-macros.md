@@ -45,11 +45,12 @@ in the build classifies members by purity today.
 An attribute is a line `@name` or `@name(args)` that decorates the declaration below it. It is
 recognised by its own line end — `@twice(1 + 2)` on one line is a macro **call**, not an attribute.
 
-Every attribute is a macro call: `@name(args)` runs macro `name` and attaches what it returns to the
-declaration below. A macro called in declaration position must return `std.meta.Attr` or
-`List[std.meta.Attr]`; the expander replaces the written attribute with the returned list, and a
-derive reads the result through `Struct.attrs`, `Field.attrs` or `Variant.attrs`. The name resolves
-in the module that writes it, so a module imports the macro it uses:
+Every attribute is a macro call: `@name(args)` runs macro `name`. A macro whose first parameter is a
+`std.meta.Member` gets the `fn` below it and gives it a new body ([Macros that rewrite a
+function](18-function-macros.md)). Any other macro is a label: it must return
+`std.meta.Attr` or `List[std.meta.Attr]`, and the expander replaces the written attribute with the
+returned list. A derive reads the result through `Struct.attrs`, `Field.attrs` or `Variant.attrs`. The
+name resolves in the module that writes it, so a module imports the macro it uses:
 
 ```chezzi
 import Schema, Decoder, Encoder, rename, rename_all from std.codec
@@ -408,7 +409,8 @@ macro runs. Code that it only quotes runs in the program, and may use all of the
 ### Seeing an expansion
 
 `chezzi expand <file>` runs the macros and prints one line per expansion in `<file>` — one per spliced
-member, for a member-list result — in source order. An imported module's expansions are not printed:
+member, for a member-list result, and one per declaration that a macro above a `fn` returned
+(`12:1 @timed load -> fn load(…) …`) — in source order. An imported module's expansions are not printed:
 run `chezzi expand` on that module.
 
 ```chezzi
@@ -437,7 +439,7 @@ at its signature, as above.
 The syntax types and helpers a macro uses, imported from `std.meta`:
 
 - Views: `Expr`, `ExprKind`, `Span`, `Stmt`, `Pat`, `Arm`, `TypeExpr`, `Field`, `Param`, `Member`,
-  `Struct`, `Variant`, `Enum`, `Item`, `Attr`.
+  `Struct`, `Variant`, `Enum`, `Item`, `Attr`; and `Decl`, which a macro above a `fn` returns.
 - Helpers: `ident(name)`, `gensym(prefix)`, `with_span(e, span)`, `compile_error(msg, span)`.
 
 `compile_error(msg, span)` aborts compilation with `msg` at `span`; a `Span(0, 0)` falls back to
@@ -450,7 +452,8 @@ argument as its rendered source text; whether an attribute means anything is the
 `Struct.type_params` and `Enum.type_params` list the declaration's type-parameter names.
 `Field.default` is the field's default as an `Expr`, or `None` for a field without one. A macro can
 splice it into the code it returns. `Param.default` and `Param.variadic` are the default and the
-`...` of a returned member's parameter.
+`...` of a parameter; those of a protocol member's are `None` and `false`. `Member.attrs`, `Member.run`,
+`Member.code` and `Member.with_body` serve [macros that rewrite a function](18-function-macros.md).
 
 `ExprKind` has a variant for each kind of code that a macro can take apart: literals, names, lists,
 tuples, maps, calls with positional arguments, fields, `xs[0]`, operators, `e?`, `match` with
@@ -517,6 +520,8 @@ generated method and its Markdown.
 - A quotation cannot declare a macro. No nested quotations, and no statement macros: an expression call
   site takes one expression (a `Block` or `Member` result is refused there), and a `@generated_by`
   result is a body, one member, or a list of members — never a whole new item.
+- A macro above a declaration rewrites the body of a `fn` or a method, and can add functions and
+  bindings next to it. It cannot add a type or an import, and a type is no target.
 - A generated `read` cannot construct a value of a type-parameter type: generics are erased, so a
   `Holder[T]` value carries no witness for `T` whatever the bound. Write such a member yourself —
   a user-written member overrides derivation for that member only.

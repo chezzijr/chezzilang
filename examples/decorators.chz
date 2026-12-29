@@ -1,0 +1,66 @@
+# Macros above a `fn`, as Python decorators: one gives the function a new body, one also adds a
+# binding next to it.
+
+import std.meta
+import std.time
+
+times: List[float] = []
+
+# Keeps how long each call took. It prints only that it did, so that the output is the same each run.
+@macro
+fn timed(f: std.meta.Member) -> std.meta.Member {
+    name := std.meta.Expr(f.span, std.meta.ExprKind.Str(f.name))
+    return f.with_body(@quote {
+        start := time.monotonic()
+        defer {
+            times.push(time.monotonic() - start)
+            print("timed", $(name))
+        }
+        $(f.code)
+    })
+}
+
+# Keeps the results by the arguments, `self` included. Each use has a `Map` of its own.
+@macro
+fn cached(f: std.meta.Member) -> List[std.meta.Decl] {
+    cache := std.meta.gensym("cache")
+    args := [std.meta.ident(p.name) for p in f.params]
+    keys := ", ".join(["int"] + [p.ty.text for p in f.params])
+    ty := std.meta.TypeExpr("Map[({keys},), {f.ret.text}]", f.span)
+    return [
+        std.meta.Decl.Let(cache, ty, @quote: {}),
+        std.meta.Decl.Fn(f.with_body(@quote {
+            key := (0, $(args...))      # the 0 is for a `fn` with no parameters
+            if key in $cache {
+                return $cache[key]
+            }
+            value := $(f.run)
+            $cache[key] = value
+            return value
+        })),
+    ]
+}
+
+runs := 0
+
+@cached
+fn fib(n: int) -> int {
+    runs += 1
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+# The macro nearest the `fn` runs first: a call that the cache answers is timed too.
+@timed
+@cached
+fn greet(name: str, times: int) -> str {
+    print("greet runs")
+    return "hello " + name.repeat(times)
+}
+
+print(fib(50), "after", runs, "runs")
+print(greet("ann", 2))
+print(greet("ann", 2))
+print(times.len(), "times,", "none negative:", [t for t in times if t < 0.0].len() == 0)

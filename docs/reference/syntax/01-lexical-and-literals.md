@@ -22,6 +22,7 @@ Chapters (`chezzi docs syntax` prints them in this order):
 14. [FFI](15-ffi.md) (§12b)
 15. [Macros](16-macros.md) (§19)
 16. [Native declarations, stdlib, full example](17-native-decls.md) (§12c to §13)
+17. [Macros that rewrite a function](18-function-macros.md) (§19b)
 
 ---
 

@@ -111,6 +111,21 @@ pub fn is_uncopied_gensym(name: &str) -> bool {
         .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// The prefix of a `gensym` name that a splice numbered (`cache$1$3`); any other name as it is. For a name
+/// only, never for a whole message: text of the user can look the same.
+pub fn gensym_prefix(name: &str) -> &str {
+    match name.split_once('$') {
+        Some((prefix, numbers))
+            if !prefix.is_empty()
+                && numbers.contains('$')
+                && numbers.split('$').all(|n| n.parse::<u32>().is_ok()) =>
+        {
+            prefix
+        }
+        Some(_) | None => name,
+    }
+}
+
 /// The name as its author wrote it, for a parameter label or a message.
 pub fn written_name(name: &str) -> &str {
     name.split_once(HIDDEN_SEP).map_or(name, |(n, _)| n)
@@ -244,6 +259,8 @@ mod tests {
                 "'$m3$foo' '$m12$lib$.v' '$m12$lib$' $meta.x $m3 $m4$a.b",
                 "'foo' 'v' 'lib' $meta.x $m3 a.b",
             ),
+            // A user's text can look like a `gensym` name.
+            ("\"a$1$2\"", "\"a$1$2\""),
         ] {
             assert_eq!(written_text(raw.to_string()), shown);
         }

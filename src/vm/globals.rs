@@ -144,6 +144,7 @@ impl Vm {
             .global_slot_name(home, slot)
             .unwrap_or_else(|| format!("global#{slot}"));
         let line = v.uninit_line();
+        let name = crate::base::provider_name::gensym_prefix(&name);
         self.err(
             format!("'{name}' is read before its initialization at line {line}"),
             span,

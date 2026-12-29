@@ -408,10 +408,12 @@ fn parser_rules_match_fns() {
     let helper_fns: BTreeSet<&str> = [
         "parse_simple_stmt",
         // `parse_block_stmts` is the `<stmts>` loop of a block. `parse_colon_value` is the `<valueExpr>`
-        // after a `:`, and `parse_fn_body` a fn's `<block>` plus what its form means.
+        // after a `:`, and `parse_fn_body` a fn's `<block>` plus what its form means;
+        // `parse_fn_body_text` is that with the text of the body.
         "parse_block_stmts",
         "parse_colon_value",
         "parse_fn_body",
+        "parse_fn_body_text",
         // `parse_line_stmt` is the `<simpleStmt>` dispatch, and each alternative it reaches has its
         // own rule.
         "parse_line_stmt",

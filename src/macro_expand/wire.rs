@@ -53,6 +53,32 @@ pub(crate) enum Decoded {
     /// One wire `attr` line. Aggregated into `Attrs` by [`decode_lines`] before attachment.
     Attr(QuotedAttr),
     Attrs(Vec<QuotedAttr>),
+    /// The declarations of a macro that rewrites a `fn`. One wire `let` line is one of these with one
+    /// binding, until [`decode_lines`] aggregates them.
+    Decls(Vec<QuotedDecl>),
+}
+
+/// One `std.meta.Decl` that a macro returned.
+pub(crate) enum QuotedDecl {
+    Let { name: String, ty: Type, value: Expr },
+    Fn(QuotedMember),
+}
+
+impl QuotedDecl {
+    pub(super) fn name_mut(&mut self) -> &mut String {
+        match self {
+            QuotedDecl::Let { name, .. } => name,
+            QuotedDecl::Fn(m) => &mut m.name,
+        }
+    }
+
+    /// Run `f` on all code in the declaration, as [`QuotedMember::each_code`].
+    pub(super) fn each_code(&mut self, f: &mut dyn FnMut(&mut Block, &[Param])) {
+        match self {
+            QuotedDecl::Let { value, .. } => as_block(value, |code| f(code, &[])),
+            QuotedDecl::Fn(m) => m.each_code(f),
+        }
+    }
 }
 
 /// One `std.meta.Attr` a declaration-position macro returned (T2): the name the derive reads and
@@ -77,6 +103,18 @@ pub(crate) struct QuotedMember {
     pub(crate) doc: String,
 }
 
+impl QuotedMember {
+    /// Run `f` on each default and on the body, each with the parameters in its scope.
+    pub(super) fn each_code(&mut self, f: &mut dyn FnMut(&mut Block, &[Param])) {
+        for default in self.params.iter_mut().filter_map(|p| p.default.as_mut()) {
+            as_block(default, |code| f(code, &[]));
+        }
+        if let Some(body) = &mut self.body {
+            f(body, &self.params);
+        }
+    }
+}
+
 /// The driver form chosen at synthesis from the macro's DECLARED return type (plan D36/T33): the
 /// decoder then selects by the wire's own tag, never by the job.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -91,10 +129,12 @@ pub(crate) enum DriverShape {
     Attr,
     /// `-> List[std.meta.Attr]`: one (source, wire) pair per attribute.
     Attrs,
+    /// `-> List[std.meta.Decl]`: one (source, wire) pair per declaration.
+    Decls,
 }
 
-/// The driver form for a macro fn: a syntactic match on the module's own spelling of `Member` or
-/// `Attr` (the same spelling discipline `MetaNames` uses). Anything else keeps today's expression
+/// The driver form for a macro fn: a syntactic match on the module's own spelling of `Member`, `Attr` or
+/// `Decl` (the same spelling discipline `MetaNames` uses). Anything else keeps today's expression
 /// driver.
 pub(super) fn driver_shape(stmts: &[Stmt], decl: &FnDecl) -> DriverShape {
     let Some(ret) = &decl.ret else {
@@ -104,6 +144,8 @@ pub(super) fn driver_shape(stmts: &[Stmt], decl: &FnDecl) -> DriverShape {
     for (member, single, list) in [
         ("Member", DriverShape::Member, DriverShape::Members),
         ("Attr", DriverShape::Attr, DriverShape::Attrs),
+        // No macro may return one declaration alone.
+        ("Decl", DriverShape::Expr, DriverShape::Decls),
     ] {
         for spelling in crate::desugar::meta_member_names(stmts, member) {
             if text == spelling {
@@ -321,6 +363,7 @@ pub(super) fn decode_lines(
         match shape {
             DriverShape::Members => return Ok((Decoded::Members(Vec::new()), Vec::new())),
             DriverShape::Attrs => return Ok((Decoded::Attrs(Vec::new()), Vec::new())),
+            DriverShape::Decls => return Ok((Decoded::Decls(Vec::new()), Vec::new())),
             DriverShape::Expr | DriverShape::Member | DriverShape::Attr => {
                 return Err(format!("macro `@{macro_name}` returned no value"));
             }
@@ -328,10 +371,25 @@ pub(super) fn decode_lines(
     }
     let mut members = Vec::new();
     let mut attrs = Vec::new();
+    let mut decls = Vec::new();
     let mut sources = Vec::new();
     let mut single: Option<(Decoded, String)> = None;
     for (decoded, source) in pieces {
         match decoded {
+            Decoded::Member(m) if shape == DriverShape::Decls => {
+                decls.push(QuotedDecl::Fn(m));
+                sources.push(source);
+            }
+            Decoded::Decls(d) if shape == DriverShape::Decls => {
+                decls.extend(d);
+                sources.push(source);
+            }
+            Decoded::Decls(_) => {
+                return Err(format!(
+                    "macro `@{macro_name}` returns a declaration, which only a macro above a `fn` may \
+                     do, in a `List[std.meta.Decl]`"
+                ));
+            }
             Decoded::Member(m) => {
                 members.push(m);
                 sources.push(source);
@@ -355,6 +413,9 @@ pub(super) fn decode_lines(
             }
         }
     }
+    if !decls.is_empty() {
+        return Ok((Decoded::Decls(decls), sources));
+    }
     if !members.is_empty() && !attrs.is_empty() {
         return Err("a macro result cannot mix returned members with attributes".to_string());
     }
@@ -366,6 +427,11 @@ pub(super) fn decode_lines(
     }
     let (decoded, source) = single.expect("a non-empty result is members, attributes or one value");
     Ok((decoded, vec![source]))
+}
+
+/// Is `code` one expression, and no statement?
+fn is_expr(code: &Quote) -> bool {
+    matches!(code.body.as_slice(), [stmt] if matches!(stmt.kind, StmtKind::Expr(_)))
 }
 
 struct Wire<'a, 'b, 'c> {
@@ -484,8 +550,8 @@ impl<'a> Wire<'a, '_, '_> {
     }
 
     /// A macro result, selected by its wire tag: `block` is a statement list, `member` is one
-    /// returned member (plan D36), `attr` is one returned attribute (T2), anything else is one
-    /// expression.
+    /// returned member (plan D36), `attr` is one returned attribute (T2), `let` is one returned
+    /// binding, anything else is one expression.
     fn result(&mut self) -> Result<Decoded, String> {
         self.ws();
         let save = self.pos;
@@ -495,6 +561,7 @@ impl<'a> Wire<'a, '_, '_> {
         match tag.as_str() {
             "member" => self.member().map(Decoded::Member),
             "attr" => self.attr().map(Decoded::Attr),
+            "let" => self.binding().map(|d| Decoded::Decls(vec![d])),
             _ => self.value().map(|v| match v {
                 HoleValue::Expr(e) => Decoded::Expr(e),
                 HoleValue::Block(stmts) => Decoded::Block(stmts),
@@ -515,7 +582,7 @@ impl<'a> Wire<'a, '_, '_> {
             "code" => {
                 let code = self.code()?;
                 let span = code.span;
-                let is_expr = matches!(code.body[0].kind, StmtKind::Expr(_));
+                let is_expr = is_expr(&code);
                 let e = Expr::new(ExprKind::Quote(Box::new(code)), span);
                 Ok(match is_expr {
                     true => HoleValue::Expr(e),
@@ -547,18 +614,21 @@ impl<'a> Wire<'a, '_, '_> {
         // A binder that a hole brings is renamed here, while the holes stand apart from the code
         // around them: only they can hold a `$` name.
         freshen::freshen_values(&mut values, &mut self.splice.fresh.names);
-        let templates = self.splice.templates;
-        let Some(template) = u32::try_from(id).ok().and_then(|id| templates.get(&id)) else {
+        let id = u32::try_from(id).unwrap_or_default();
+        let mut code = if let Some(code) = self.splice.fresh.declared(id) {
+            code.map_err(|why| format!("macro `@{}`: {why}", self.macro_name))?
+        } else if let Some(template) = self.splice.templates.get(&id) {
+            if let Some(source) = &template.0.source {
+                self.splice.text.push_str(&source.text);
+            }
+            self.splice.text.push('\n');
+            fill(template, values, self.splice.fresh)?
+        } else {
             return Err(format!(
                 "macro `@{}` returned a `std.meta.Code` that no quoted code has",
                 self.macro_name
             ));
         };
-        if let Some(source) = &template.0.source {
-            self.splice.text.push_str(&source.text);
-        }
-        self.splice.text.push('\n');
-        let mut code = fill(template, values, self.splice.fresh)?;
         // `with_span` moves an expression.
         if let StmtKind::Expr(e) = &mut code.body[0].kind
             && span.in_copy(0) != e.span.in_copy(0)
@@ -588,6 +658,33 @@ impl<'a> Wire<'a, '_, '_> {
         self.ws();
         self.expect(b')')?;
         Ok(QuotedAttr { name, args })
+    }
+
+    /// `(let <name> |type| <type span> <value>)` — one binding next to a rewritten `fn`.
+    fn binding(&mut self) -> Result<QuotedDecl, String> {
+        self.ws();
+        self.expect(b'(')?;
+        self.word()?;
+        let ExprKind::Ident(name) = self.expr()?.kind else {
+            return Err(format!(
+                "macro `@{}` returns a `Decl.Let` whose first value is not a name",
+                self.macro_name
+            ));
+        };
+        let ty_text = self.wire()?;
+        let ty_span = self.span()?;
+        let ty = returned_type(&ty_text, ty_span, &[])
+            .map_err(|why| format!("macro `@{}`: {why}", self.macro_name))?;
+        let value = self.expr()?;
+        self.ws();
+        self.expect(b')')?;
+        // The module that gets the binding declares it, also when a quote wrote the name.
+        let name = split_module_name(&name).map_or(name.as_str(), |(_, name)| name);
+        Ok(QuotedDecl::Let {
+            name: name.to_string(),
+            ty,
+            value,
+        })
     }
 
     /// `(member <span> |name| |doc| <nparams> <param>… |ret| <ret span> <ntp> |tp|… <nwb> |wb|…
@@ -690,12 +787,12 @@ impl<'a> Wire<'a, '_, '_> {
         if tag == "code" {
             self.pos = save;
             let code = self.code()?;
-            let StmtKind::Expr(_) = &code.body[0].kind else {
+            if !is_expr(&code) {
                 return Err(format!(
                     "macro `@{}` puts a statement where an expression must stand",
                     self.macro_name
                 ));
-            };
+            }
             let span = code.span;
             return Ok(Expr::new(ExprKind::Quote(Box::new(code)), span));
         }

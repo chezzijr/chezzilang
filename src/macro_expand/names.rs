@@ -15,7 +15,7 @@ use crate::desugar::{ArmAt, ArmNames};
 
 /// What a module's top level binds a name to. The number is a module's index in the graph.
 #[derive(Clone)]
-enum Meaning {
+pub(super) enum Meaning {
     /// A declaration, or a binding that cannot change.
     Decl(usize, String),
     /// A binding that its module can assign.
@@ -29,10 +29,10 @@ type Table = HashMap<String, Meaning>;
 
 /// The tables of the modules read so far, by index.
 #[derive(Default)]
-struct Tables(HashMap<usize, Table>);
+pub(super) struct Tables(HashMap<usize, Table>);
 
 impl Tables {
-    fn get(&mut self, graph: &ModuleGraph, at: usize, name: &str) -> Option<Meaning> {
+    pub(super) fn get(&mut self, graph: &ModuleGraph, at: usize, name: &str) -> Option<Meaning> {
         if !self.0.contains_key(&at) {
             let table = self.build(graph, at);
             self.0.insert(at, table);
@@ -434,6 +434,7 @@ fn free_captured(stmts: &mut [Stmt], own: &HashSet<u32>, arm_names: &ArmNames) {
             params: std::mem::take(params),
             ret: None,
             body: std::mem::take(body),
+            body_source: None,
             is_generator: false,
             is_test: false,
             inline_expr_body: false,

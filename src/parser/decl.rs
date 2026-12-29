@@ -15,12 +15,17 @@ const EMPTY_PROTOCOL_LIST: &str =
 impl Parser {
     /// `test fn …` — consume the `test` modifier, parse the following `fn`, and tag it `is_test`.
     /// Shared by the free-fn site (`parse_stmt`) and the struct-method site (`parse_struct`).
-    pub(super) fn parse_test_fn(&mut self, allow_defaults: bool, member: bool) -> PResult<FnDecl> {
+    pub(super) fn parse_test_fn(
+        &mut self,
+        allow_defaults: bool,
+        member: bool,
+        has_attrs: bool,
+    ) -> PResult<FnDecl> {
         self.expect(&Token::Test)?;
         if !self.check(&Token::Fn) {
             return Err(self.err("`test` must be followed by `fn`".to_string()));
         }
-        let mut decl = self.parse_fn(allow_defaults, member)?;
+        let mut decl = self.parse_fn(allow_defaults, member, has_attrs)?;
         decl.is_test = true;
         Ok(decl)
     }
@@ -38,8 +43,28 @@ impl Parser {
         Ok((body, inline && !is_generator, is_generator))
     }
 
+    /// [`Self::parse_fn_body`], with the body as written.
+    fn parse_fn_body_text(&mut self) -> PResult<((Block, bool, bool), Option<String>)> {
+        if self.check(&Token::Colon) {
+            let (body, source) = self.with_source(Self::parse_fn_body)?;
+            let text = source.map(|s| s.text[1..].trim_start().to_string());
+            return Ok((body, text));
+        }
+        self.open_block()?;
+        let (body, source) = self.with_block_source(Self::parse_block_stmts)?;
+        self.expect(&Token::BlockClose)?;
+        let is_generator = body_contains_yield(&body);
+        Ok(((body, false, is_generator), source.map(|s| s.text)))
+    }
+
     /// `member` is true for a method in a struct, enum or native-struct body: its name may be `from`.
-    pub(super) fn parse_fn(&mut self, allow_defaults: bool, member: bool) -> PResult<FnDecl> {
+    /// `has_attrs` says that attributes stand above the `fn`: a macro may then ask for the body's text.
+    pub(super) fn parse_fn(
+        &mut self,
+        allow_defaults: bool,
+        member: bool,
+        has_attrs: bool,
+    ) -> PResult<FnDecl> {
         // doc = comment run immediately above the `fn` keyword line (covers methods too — they all
         // route through here). For `test fn` the modifier is on the same line, so the `fn` line works.
         let doc = self.doc_above(self.cur_span().line);
@@ -62,7 +87,11 @@ impl Parser {
         // Optional `where T: Bound, …` clause after the return type (before the body colon). The
         // checker merges these bounds into the matching `type_params` entry.
         let where_bounds = self.parse_where_bounds()?;
-        let (body, inline_expr_body, is_generator) = self.parse_fn_body()?;
+        let ((body, inline_expr_body, is_generator), body_source) = if has_attrs {
+            self.parse_fn_body_text()?
+        } else {
+            (self.parse_fn_body()?, None)
+        };
         Ok(FnDecl {
             name,
             attrs: Vec::new(),
@@ -72,6 +101,7 @@ impl Parser {
             params,
             ret,
             body,
+            body_source,
             is_generator,
             is_test: false,
             inline_expr_body,
@@ -493,7 +523,7 @@ impl Parser {
             // bytecode (routed via `Program::native_methods`), so `parse_fn` (which flags a generator
             // via a `yield` in the body) parses it into `bodied_methods`. A `test fn` stays rejected.
             if self.check(&Token::Fn) {
-                bodied_methods.push(self.parse_fn(true, true)?);
+                bodied_methods.push(self.parse_fn(true, true, false)?);
                 self.expect_stmt_end()?;
                 self.skip_newlines();
                 continue;
@@ -583,7 +613,7 @@ impl Parser {
             }
             // A bodied `fn name(self, …)` is a Chezzi method, compiled as a user enum's method is.
             if self.check(&Token::Fn) {
-                let decl = self.parse_fn(true, true)?;
+                let decl = self.parse_fn(true, true, false)?;
                 self.require_native_enum_self(&decl.params, decl.name_span)?;
                 bodied_methods.push(decl);
                 self.expect_stmt_end()?;
@@ -834,13 +864,13 @@ impl Parser {
             if self.check(&Token::Fn) {
                 // Methods accept default params (like free fns); the desugar pass fills omitted args
                 // / reorders named args at method call sites and rejects param-referencing defaults.
-                let mut method = self.parse_fn(true, true)?;
+                let mut method = self.parse_fn(true, true, !attrs.is_empty())?;
                 method.attrs = attrs;
                 methods.push(method);
                 self.expect_stmt_end()?;
             } else if self.check(&Token::Test) {
                 // `test fn name(self)` — a suite test method.
-                let mut method = self.parse_test_fn(true, true)?;
+                let mut method = self.parse_test_fn(true, true, !attrs.is_empty())?;
                 method.attrs = attrs;
                 methods.push(method);
                 self.expect_stmt_end()?;
@@ -944,7 +974,7 @@ impl Parser {
             if self.check(&Token::Fn) {
                 // Methods accept default params (like free fns / struct methods); the desugar pass
                 // fills omitted args / reorders named args at method call sites by method name.
-                let mut method = self.parse_fn(true, true)?;
+                let mut method = self.parse_fn(true, true, !attrs.is_empty())?;
                 method.attrs = attrs;
                 methods.push(method);
                 self.expect_stmt_end()?;
@@ -957,7 +987,7 @@ impl Parser {
                         "test methods are not supported on enums (only on structs)".to_string(),
                     ),
                 );
-                self.parse_test_fn(true, true)?;
+                self.parse_test_fn(true, true, false)?;
                 self.expect_stmt_end()?;
             } else {
                 // Variants must precede methods: a variant after a method is a structuring error.

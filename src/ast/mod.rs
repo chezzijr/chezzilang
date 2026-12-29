@@ -560,6 +560,9 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub ret: Option<Type>, // None ⇒ returns `()`
     pub body: Block,
+    /// The body as written, without its `{ }` or its `:`: a macro that rewrites this `fn` can print it.
+    /// `None` when no attribute stands above the `fn`.
+    pub body_source: Option<String>,
     /// True if the body contains a `yield` (computed by the parser). A generator function is not
     /// run on call — it allocates a suspendable generator object. Experimental, VM-only.
     pub is_generator: bool,

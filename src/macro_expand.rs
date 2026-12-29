@@ -133,8 +133,25 @@ fn expand_impl(
     // source order, and the contract is source order.
     let mut entries: Vec<(Span, String)> = Vec::new();
     let mut calls = Calls::default();
+    let rewrites = rewrite::sites(graph)?;
     // D5: attributes run BEFORE any derive reads them (and before generated members expand).
-    expand_attribute_macros(graph, &mut calls, &mut fresh, &mut entries, with_source)?;
+    let sites = rewrite::labels(collect_attr_sites(graph), &rewrites);
+    expand_attribute_macros(
+        graph,
+        sites,
+        &mut calls,
+        &mut fresh,
+        &mut entries,
+        with_source,
+    )?;
+    rewrite::expand_rewrites(
+        graph,
+        rewrites,
+        &mut calls,
+        &mut fresh,
+        &mut entries,
+        with_source,
+    )?;
     generated::expand_generated_members(
         graph,
         entry,
@@ -612,13 +629,27 @@ fn run_batch(
             Decoded::Members(ms) => {
                 for m in ms {
                     names::settle_signature(graph, m);
-                    for default in m.params.iter_mut().filter_map(|p| p.default.as_mut()) {
-                        as_block(default, |code| finish(code, &[], names));
-                    }
                     if let Some(body) = &mut m.body {
                         freshen::freshen_statements(body, names);
-                        finish(body, &m.params, names);
                     }
+                    m.each_code(&mut |code, params| finish(code, params, names));
+                }
+            }
+            Decoded::Decls(decls) => {
+                for decl in decls.iter_mut() {
+                    match decl {
+                        QuotedDecl::Let { value, .. } => freshen::freshen_binders(value, names),
+                        QuotedDecl::Fn(m) => {
+                            names::settle_signature(graph, m);
+                            if let Some(body) = &mut m.body {
+                                freshen::freshen_statements(body, names);
+                            }
+                        }
+                    }
+                }
+                freshen::number_decls(decls, names);
+                for decl in decls {
+                    decl.each_code(&mut |code, _| template::flatten(code));
                 }
             }
             Decoded::Member(_) => unreachable!("decode_lines aggregates a member into Members"),
@@ -781,7 +812,8 @@ fn attr_run_mut<'a>(
     }
 }
 
-/// Run every declaration-position attribute as a macro and attach what it returns (T2/D2/D5).
+/// Run each attribute in `sites` as a macro and attach what it returns (T2/D2/D5). One that takes the
+/// declaration below it is not among them ([`rewrite`]).
 ///
 /// One batch per (macro, written spelling): N fields carrying `@rename` cost one compile, not N.
 /// The results are attached in source order, each written attribute replaced by the returned
@@ -789,13 +821,13 @@ fn attr_run_mut<'a>(
 /// macro attaches attributes rather than rewriting the declaration.
 fn expand_attribute_macros(
     graph: &mut ModuleGraph,
+    sites: Vec<AttrSite>,
     calls: &mut Calls,
     fresh: &mut Fresh,
     entries: &mut Vec<(Span, String)>,
     with_source: bool,
 ) -> Result<(), ResolveError> {
     let entry = graph.modules.len().saturating_sub(1);
-    let sites = collect_attr_sites(graph);
     if sites.is_empty() {
         return Ok(());
     }
@@ -844,7 +876,8 @@ fn expand_attribute_macros(
                     format!("{}:{} @{spelling} -> {source}", span.line, span.col),
                 ));
             }
-            let expected = "an attribute macro returns `std.meta.Attr` or `List[std.meta.Attr]`";
+            let expected = "an attribute macro returns `std.meta.Attr` or `List[std.meta.Attr]`, or takes \
+                            the `fn` below it as a first parameter of type `std.meta.Member`";
             results[i] = Some(match value {
                 Decoded::Attr(a) => vec![a],
                 Decoded::Attrs(list) => list,
@@ -854,7 +887,10 @@ fn expand_attribute_macros(
                         format!("macro `@{spelling}` returns an expression; {expected}"),
                     ));
                 }
-                Decoded::Block(_) | Decoded::Member(_) | Decoded::Members(_) => {
+                Decoded::Block(_)
+                | Decoded::Member(_)
+                | Decoded::Members(_)
+                | Decoded::Decls(_) => {
                     return Err(err(
                         sites[i].span,
                         format!("macro `@{spelling}` does not return an attribute; {expected}"),
@@ -1709,8 +1745,8 @@ impl Kept {
 
 /// The macro's own body, its quotes' holes, and every kept helper/binding it reaches, by name.
 ///
-/// Over-approximating is deliberate and safe: a local that shadows a module-level name keeps one
-/// extra decl (never drops a needed one). Kept bindings are sandbox-scanned too, so a world-touching
+/// Over-approximating is deliberate and safe: a local (not a parameter) that shadows a module-level name
+/// keeps one extra decl (never drops a needed one). Kept bindings are sandbox-scanned too, so a world-touching
 /// initializer is still refused.
 fn reachable(stmts: &[Stmt], root: &str) -> Kept {
     let mut top_fns: HashMap<String, usize> = HashMap::new();
@@ -1740,10 +1776,22 @@ fn reachable(stmts: &[Stmt], root: &str) -> Kept {
             continue;
         };
         // The whole statement: a parameter default runs at macro time as the body does.
-        visit_exprs_in_block(&mut [stmts[idx].clone()], &mut |e| {
-            collect_refs(e, &top_fns, &top_lets, &mut work);
+        let mut refs = Vec::new();
+        let mut stmt = stmts[idx].clone();
+        if let StmtKind::Fn(decl) = &mut stmt.kind {
+            // In the body a parameter hides the declaration of its name: `f` is no use of the `fn f` that
+            // `fn timed(f: std.meta.Member)` rewrites.
+            visit_exprs_in_block(&mut std::mem::take(&mut decl.body), &mut |e| {
+                collect_refs(e, &top_fns, &top_lets, &mut refs);
+                true
+            });
+            refs.retain(|(_, name)| decl.params.iter().all(|p| p.name != *name));
+        }
+        visit_exprs_in_block(&mut [stmt], &mut |e| {
+            collect_refs(e, &top_fns, &top_lets, &mut refs);
             true
         });
+        work.append(&mut refs);
     }
     kept
 }
@@ -2037,8 +2085,11 @@ fn driver_stmts(
                 },
                 span,
             }];
-            if matches!(shape, DriverShape::Members | DriverShape::Attrs) {
-                // A returned LIST (`List[Member]`, `List[Attr]`): one (source, wire) pair per
+            if matches!(
+                shape,
+                DriverShape::Members | DriverShape::Attrs | DriverShape::Decls
+            ) {
+                // A returned LIST (`List[Member]`, `List[Attr]`, `List[Decl]`): one (source, wire) pair per
                 // element. The driver has no parameters, so its loop binder cannot collide.
                 let element = || Expr::new(ExprKind::Ident(ELEMENT_BINDING.to_string()), span);
                 let mut loop_body = Vec::new();
@@ -2082,6 +2133,7 @@ fn driver_stmts(
                     params: Vec::<Param>::new(),
                     ret: None,
                     body,
+                    body_source: None,
                     is_generator: false,
                     is_test: false,
                     inline_expr_body: false,
@@ -2187,6 +2239,7 @@ mod calls;
 mod freshen;
 mod generated;
 mod names;
+mod rewrite;
 mod template;
 mod wire;
 use calls::{Calls, expand_calls, outer_calls};

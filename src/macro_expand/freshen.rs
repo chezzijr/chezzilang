@@ -29,6 +29,7 @@
 //! numbers what is left in each result.
 
 use super::template::HoleValue;
+use super::wire::QuotedDecl;
 use crate::ast::{
     Binder, Block, Expr, ExprKind, Param, Pattern, Stmt, StmtKind, Visitor, visit_exprs,
     visit_exprs_in_block, walk_block,
@@ -71,21 +72,45 @@ pub(super) fn freshen_values(values: &mut [HoleValue], counter: &mut u32) {
 /// Give the hidden locals of one decoded block the number of this copy. The blocks inside it have
 /// theirs.
 pub(super) fn number_copy(stmts: &mut Block, counter: &mut u32) {
-    number(stmts, &is_uncopied_local, counter);
+    number(stmts, &is_uncopied_local, false, counter);
 }
 
 /// Give each hidden local and `gensym` name in one freshened result that has no number yet the number
 /// of this result. `params` are the parameters of a returned member, which are its signature.
 pub(super) fn number_rest(stmts: &mut Block, params: &[Param], counter: &mut u32) {
-    let is_rest = |name: &str| {
-        is_uncopied_local(name) || is_uncopied_gensym(name) && params.iter().all(|p| p.name != name)
-    };
-    number(stmts, &is_rest, counter);
+    number(stmts, &|name| is_rest(name, params), false, counter);
 }
 
-fn number(stmts: &mut Block, is_unnumbered: &dyn Fn(&str) -> bool, counter: &mut u32) {
+fn is_rest(name: &str, params: &[Param]) -> bool {
+    is_uncopied_local(name) || is_uncopied_gensym(name) && params.iter().all(|p| p.name != name)
+}
+
+/// [`number_rest`] for declarations that one macro returned: they get one number, so that a `gensym`
+/// name that one of them declares is the same name in the others, and in no other result.
+pub(super) fn number_decls(decls: &mut [QuotedDecl], counter: &mut u32) {
+    let n = *counter;
+    *counter += 1;
+    for decl in decls {
+        let name = decl.name_mut();
+        if is_uncopied_gensym(name) {
+            *name = format!("{name}${n}");
+        }
+        decl.each_code(&mut |code, params| {
+            number(code, &|name| is_rest(name, params), true, &mut n.clone());
+        });
+    }
+}
+
+/// `members` says that a `gensym` name after a `.` is numbered too: it is a helper method.
+fn number(
+    stmts: &mut Block,
+    is_unnumbered: &dyn Fn(&str) -> bool,
+    members: bool,
+    counter: &mut u32,
+) {
     struct Copy<'a> {
         is_unnumbered: &'a dyn Fn(&str) -> bool,
+        members: bool,
         n: u32,
         used: bool,
     }
@@ -101,6 +126,11 @@ fn number(stmts: &mut Block, is_unnumbered: &dyn Fn(&str) -> bool, counter: &mut
         fn expr(&mut self, e: &mut Expr) -> bool {
             if let ExprKind::Ident(name) = &mut e.kind {
                 self.number(name);
+            } else if let ExprKind::Field { name, .. } = &mut e.kind
+                && self.members
+                && is_uncopied_gensym(name)
+            {
+                self.number(name);
             }
             true
         }
@@ -112,6 +142,7 @@ fn number(stmts: &mut Block, is_unnumbered: &dyn Fn(&str) -> bool, counter: &mut
     }
     let mut copy = Copy {
         is_unnumbered,
+        members,
         n: *counter,
         used: false,
     };
