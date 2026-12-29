@@ -405,8 +405,7 @@ impl WakeSet {
 /// - a child's `Exit` end (`finish_with`);
 /// - the one `cancel`, for every other source: the run-wide exit (`All`, from `halt_all_scheds`),
 ///   an owner's abort of its nursery, an Executor join that timed out (`worker_vm.rs`),
-///   `Executor.cancel()` and `Task.cancel()` (`shared_methods.rs`) and a `--timeout` gap wake
-///   (`netio::deadline_gap_wake`).
+///   `Executor.cancel()` and `Task.cancel()` (`shared_methods.rs`).
 ///
 /// The `--max-heap` backlog trip in `finish_with` turns the outcome into a `Fault`. So a tripped
 /// flag with no recorded fault is not a halt.

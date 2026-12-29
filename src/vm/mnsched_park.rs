@@ -45,7 +45,7 @@ impl MnSched {
         // `close_wake`, which finds no parked fiber yet — so close the gap by re-checking the latch too
         // (a tripped done() channel is "ready", like `closed`), else a `wait`/`recv` on a manually
         // cancelled token's `done()` strands forever under the OS-thread engine.
-        let latched = core.done_latch.load(Ordering::Relaxed);
+        let latched = core.latched();
         // Cross-nursery flat scheduler — read the PARKING fiber's SCOPE cancel (not the sched's global
         // `cancel`), so an inner fault that tripped only its scope re-checks the right flag here.
         let cancelled =
@@ -433,7 +433,7 @@ impl MnSched {
                 // A tripped `done_latch` (a concurrent `trip()`) makes this arm ready, same as a queued
                 // value or a close — re-check it in the gap or a `wait { _ := tok.done().recv() { … } }` strands forever.
                 // (Timers/latches are recv-only channels, so this never applies to a send arm.)
-                if ready || core.done_latch.load(Ordering::Relaxed) {
+                if ready || core.latched() {
                     ready_now = true;
                     break;
                 }

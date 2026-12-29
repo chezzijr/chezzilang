@@ -649,12 +649,8 @@ pub struct ChannelCore {
     /// the deadline and synthesises `()`.
     /// Unset for an ordinary `Channel[T]`.
     pub timer: std::sync::OnceLock<std::time::Instant>,
-    /// `wait`-arm timed-park latch: set once (CAS false→true) when a `--parallel` `wait` arms the
-    /// background `send_wake(())` for this timer channel, so a re-park of the SAME wait (woken with
-    /// no consumable value, e.g. a sibling `close` on another arm) does NOT arm a redundant second
-    /// job. A fresh `timer(ms)` builds a fresh core (`armed=false`), so no reset is needed; a reused
-    /// timer handle is still served by its single job (it wakes whatever token sits in this bucket at
-    /// the deadline). Only the snapshot-park path arms a job; the single-`recv` and demote paths don't.
+    /// Set once, when the first fiber parks on this `timer(ms)` channel and arms its one wake job
+    /// ([`super::Vm::arm_timer`]): a later park needs no second one.
     pub timer_armed: AtomicBool,
     /// A `timer(ms)` channel's waiters: the tasks parked on it now, and whether its job fired. The
     /// timer is a task of the run's awake count while both say so (`waiters > 0 && !fired`), Go
@@ -800,6 +796,16 @@ impl ChannelCore {
         self.cv.notify_all();
     }
 
+    /// Is this channel ready for every receive from now on: a tripped `done()` latch, or a timer
+    /// whose deadline passed? Every ready check of a receive reads it, the re-check of a park too.
+    pub(super) fn latched(&self) -> bool {
+        self.done_latch.load(Ordering::Relaxed)
+            || self
+                .timer
+                .get()
+                .is_some_and(|d| std::time::Instant::now() >= *d)
+    }
+
     /// A task is about to park on this timer channel: while it waits and the timer has not fired,
     /// the timer is a task of `awake`. Called while the parking task is still awake, so the +1 is
     /// in before its own `asleep`. The wait ends when the [`TimerWait`] drops: at the task's next
@@ -813,9 +819,8 @@ impl ChannelCore {
         TimerWait(Arc::clone(self), Arc::clone(awake))
     }
 
-    /// This timer's deadline passed and its job made the wake: it is no longer a task of `awake`
-    /// (an early `--timeout` wake does not call this). True when that
-    /// took `awake` to 0 with tasks alive ([`super::quiesce::Awake::task_ended`]).
+    /// This timer's deadline passed and its job made the wake: it is no longer a task of `awake`.
+    /// True when that took `awake` to 0 with tasks alive ([`super::quiesce::Awake::task_ended`]).
     pub(super) fn timer_fired(&self, awake: &super::quiesce::Awake) -> bool {
         let mut w = self.timer_waits.lock().unwrap_or_else(|e| e.into_inner());
         let held = w.0 > 0 && !w.1;

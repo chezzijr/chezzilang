@@ -27,42 +27,6 @@ const GUARD_SPIN_LOOPS: usize = 64;
 /// blocked-sender loop must all emit byte-identical text. Go panics `send on closed channel` here.
 pub(super) const CLOSED_SEND: &str = "send on a closed channel";
 
-/// W7-17 — end a timer park EARLY, because the run's `--timeout` expired before the timer's own
-/// deadline. Used by both `timer(ms)` park sites ([`Vm::chan_recv_step`]'s timer branch and
-/// [`Vm::op_wait_poll`]'s timer arm), whose jobs are otherwise armed for their own deadline.
-///
-/// **This must leave STATE, not just a wake, and that is the whole reason it trips `cancel`.** The
-/// timer job is submitted BEFORE the fiber actually parks (`park_recv`/`wait_suspend` only mark it;
-/// [`MnSched::park`]/[`MnSched::park_wait`] do the parking, later, behind the core lock). A job that
-/// fires in that window finds an EMPTY bucket, so a bare wake is simply lost — and the fiber then
-/// parks with its one job already spent (`op_wait_poll`'s `timer_armed` CAS cannot re-arm it), i.e. a
-/// hang past the very deadline that exists to prevent hangs. The park-gap re-check reads exactly four
-/// things — a queued value, `closed`, `done_latch`, and the fiber's SCOPE CANCEL — and the first three
-/// all mean "the timer fired", which is a lie here. So the cancel flag is the one truthful state that
-/// closes the gap: set it, and a fiber still in flight requeues instead of parking, while one already
-/// parked is woken by the `close_wake` below (which delivers nothing — that is all `close_wake` does,
-/// it never sets `closed`; `recv_wake` already reuses it the same way).
-///
-/// Either way the fiber re-runs its op and faults at the op's own `--timeout` checkpoint, which is
-/// ordered ABOVE the cancel checkpoint — so the verdict is the honest `timed_out` hard halt, not
-/// `cancelled`. Ordering is safe in both directions: the store happens-before this thread takes the
-/// core lock in `close_wake`, so a `park_wait` that wins the lock either already sees the flag (and
-/// requeues) or parks and is then found by `close_wake`.
-pub(super) fn deadline_gap_wake(
-    sched: &Arc<MnSched>,
-    key: usize,
-    core: &Arc<ChannelCore>,
-    scope_cancel: &Option<Arc<AtomicBool>>,
-) {
-    if let Some(c) = scope_cancel {
-        super::mnsched_verdict::cancel(
-            &sched.sched_registry,
-            super::mnsched_verdict::CancelTarget::Flag(Some(c)),
-        );
-    }
-    sched.close_wake(key, core);
-}
-
 impl Vm {
     /// B3.1 — clone out the shared `Arc<ChannelCore>` behind a `Channel` handle (refcount bump). The
     /// `Arc` is held only for the duration of the calling method, so locking it does not borrow the

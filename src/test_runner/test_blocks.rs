@@ -351,6 +351,78 @@ fn a_timeout_cuts_one_test() {
     );
 }
 
+/// Under `--timeout`, a wait on a `timer(ms)` that outlives its test's time ends that test only. A
+/// timer nobody waits on any more ends nothing.
+#[test]
+fn a_timer_under_a_timeout_ends_only_the_test_that_waits_on_it() {
+    let opts = RunOpts {
+        timeout_ms: 400,
+        ..RunOpts::default()
+    };
+    let cut = "test exceeded --timeout (400ms)";
+    let table: [(&str, &str, Vec<String>); 5] = [
+        (
+            "a `wait` that got its answer, then more tests than one timeout",
+            "test \"suite\" {\n    test \"reply\" {\n        c := Channel[int](1)\n        spawn {\n            sleep_ms(20)\n            c.send(1)\n        }\n        wait {\n            v := c.recv() { assert v.unwrap() == 1 }\n            _ := timer(5000).recv() { assert false, \"no reply\" }\n        }\n    }\n    test \"s1\" { sleep_ms(200) }\n    test \"s2\" { sleep_ms(250) }\n    test \"s3\" { sleep_ms(200) }\n}\n",
+            vec![
+                "PASS suite (blocks_test.chz)".into(),
+                "  PASS reply (blocks_test.chz)".into(),
+                "  PASS s1 (blocks_test.chz)".into(),
+                "  PASS s2 (blocks_test.chz)".into(),
+                "  PASS s3 (blocks_test.chz)".into(),
+                "5 test(s): 5 passed, 0 failed, 0 errored".into(),
+            ],
+        ),
+        (
+            "a test cut in its `recv`, and one cut in its `wait`",
+            "test \"suite\" {\n    test \"slow recv\" { _ := timer(5000).recv() }\n    test \"slow wait\" {\n        wait {\n            _ := timer(5000).recv() { }\n        }\n    }\n    test \"s1\" { sleep_ms(20) }\n}\n",
+            vec![
+                "FAIL suite (blocks_test.chz) 2 nested tests did not pass".into(),
+                format!("  TIMED-OUT slow recv (blocks_test.chz) {cut}"),
+                format!("  TIMED-OUT slow wait (blocks_test.chz) {cut}"),
+                "  PASS s1 (blocks_test.chz)".into(),
+                "4 test(s): 1 passed, 1 failed, 0 errored, 2 timed out".into(),
+            ],
+        ),
+        (
+            "a task that waits beside a test, while the clock of the test around both stands still",
+            "test \"outer\" {\n    done := Channel[int](2)\n    parallel {\n        spawn {\n            _ := timer(900).recv()\n            done.send(1)\n        }\n        spawn {\n            wait {\n                _ := timer(900).recv() { done.send(1) }\n            }\n        }\n        test \"group\" {\n            for i in 0..6 {\n                test \"n {i}\" { sleep_ms(200) }\n            }\n        }\n    }\n    assert done.len() == 2\n}\n",
+            [
+                "PASS outer (blocks_test.chz)".into(),
+                "  PASS group (blocks_test.chz)".into(),
+            ]
+            .into_iter()
+            .chain((0..6).map(|i| format!("    PASS n {i} (blocks_test.chz)")))
+            .chain(["8 test(s): 8 passed, 0 failed, 0 errored".into()])
+            .collect(),
+        ),
+        (
+            "the clock goes on after the nested test, and then cuts the task",
+            "test \"outer\" {\n    parallel {\n        spawn { _ := timer(9000).recv() }\n        test \"n\" { sleep_ms(200) }\n    }\n}\ntest \"after\" { assert true }\n",
+            vec![
+                format!("TIMED-OUT outer (blocks_test.chz) {cut}"),
+                "  PASS n (blocks_test.chz)".into(),
+                "PASS after (blocks_test.chz)".into(),
+                "3 test(s): 2 passed, 0 failed, 0 errored, 1 timed out".into(),
+            ],
+        ),
+        (
+            "one timer that two tests wait on, the first of them in vain",
+            "t := timer(600)\ntest \"early\" { _ := t.recv() }\ntest \"late\" {\n    _ := t.recv()\n    _ := t.recv()\n}\n",
+            vec![
+                format!("TIMED-OUT early (blocks_test.chz) {cut}"),
+                "PASS late (blocks_test.chz)".into(),
+                "2 test(s): 1 passed, 0 failed, 0 errored, 1 timed out".into(),
+            ],
+        ),
+    ];
+    for (what, src, want) in table {
+        let src = format!("import sleep_ms, timer from std.time\n\n{src}");
+        let report = report_with(&src, opts.clone());
+        assert_eq!(lines(&report), want, "{what}\n{}", report.text);
+    }
+}
+
 /// What ends the test around a nested one leaves the nested one `CANCELLED`, and its cleanups
 /// still run.
 #[test]

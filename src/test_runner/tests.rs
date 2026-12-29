@@ -1560,15 +1560,7 @@ fn the_post_hoc_timeout_check_only_upgrades_an_over_cap_pass() {
     );
 }
 
-/// W7-17 companion — the OTHER direction of the same clamp: with the cap unexpired,
-/// `min(own deadline, run deadline)` must resolve to the timer's OWN deadline and the job must
-/// still deliver `true` there. A clamp that armed for the run deadline unconditionally, or that
-/// dropped the delivery, fails here.
-///
-/// **Scope, honestly:** these fixtures never execute the early-wake arm — `fire_at` is always the
-/// timer's own deadline, by construction. They fence the unclamped path, not the clamp's own gap
-/// handling; that gap is a sub-millisecond submit-to-park window (`deadline_gap_wake`'s doc) with
-/// no deterministic trigger, so it is argued and documented rather than timing-tested.
+/// W7-17 companion — with the cap unexpired, the timer still delivers at its own deadline.
 #[test]
 fn a_live_timer_still_delivers_under_a_generous_timeout() {
     for (name, body) in [
@@ -3111,6 +3103,7 @@ fn a_row_reports_one_over_memory_per_test() {
             message: "daemon boom".into(),
             is_panic: true,
             is_skip: false,
+            met_skip: None,
             ..RuntimeError::default()
         },
         trace: Vec::new(),

@@ -4,7 +4,6 @@
 use super::core::{Pending, PendingOp, SendOutcome, Settled};
 use super::deadlock::Wait;
 use super::netio::CLOSED_SEND;
-use super::netio::deadline_gap_wake;
 use super::*;
 
 impl Vm {
@@ -206,8 +205,7 @@ impl Vm {
         }
         // W7-17 — `--timeout` above the cancellation checkpoint and suppressed inside a `defer`, for
         // exactly the reasons `chan_recv_step` documents at the same seam: the deadline outranks a
-        // cancel (and ending a timer arm early trips this fiber's cancel to close the park gap), while
-        // a cleanup body's already-satisfiable `wait` must still complete.
+        // cancel, while a cleanup body's already-satisfiable `wait` must still complete.
         if !self.in_defer() {
             self.deadline_halt(span)?;
         }
@@ -330,8 +328,7 @@ impl Vm {
                 offered.push(h);
             } else if wait_mode != BlockMode::Park {
                 let mut g = core.q.lock().unwrap_or_else(|e| e.into_inner());
-                if g.closed || g.recv_ready_for(Some(&p)) || core.done_latch.load(Ordering::Relaxed)
-                {
+                if g.closed || g.recv_ready_for(Some(&p)) || core.latched() {
                     ready = true;
                     break;
                 }
@@ -373,61 +370,12 @@ impl Vm {
             if let Some((i, deadline)) = soonest {
                 // A fiber about to be cancelled must not arm a stray timer — the top-of-fn
                 // cancellation checkpoint already returned in that case.
-                let sched = self.mn.clone().unwrap();
                 // `i` is the timer's SOURCE arm index; an off arm is never `soonest`.
                 let &(_, _, h, _) = keys
                     .iter()
                     .find(|k| k.0 as usize == i)
                     .expect("the timer arm is enabled");
-                let key = self.channel_core_ptr(h);
-                let core_job = self.channel_core(h);
-                let sched_job = Arc::clone(&sched);
-                // The timer is a task of the run's count while this fiber waits on it: on every
-                // park, a re-park too, before the job below can fire.
-                self.timer_wait = Some(core_job.timer_wait(&sched.quiesce.awake));
-                // Arm ONCE per timer channel: a re-park of this same wait (woken with no consumable
-                // value — e.g. a sibling `close` on another arm) re-runs WaitPoll and re-enters this
-                // block, but the CAS fails the second time so we do NOT submit a redundant job. The
-                // first job survives the re-park (it captures the stable `key`+`core` and wakes
-                // whatever token is in this bucket at the deadline). Fresh `timer(ms)` ⇒ fresh core
-                // ⇒ `armed=false`, so no reset is needed.
-                if core_job
-                    .timer_armed
-                    .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
-                    .is_ok()
-                {
-                    // Account the pending timer `inflight` (gated STRICTLY on `soonest.is_some()`) so it
-                    // vetoes the deadlock predicate while a lone fiber waits; the job un-accounts it.
-                    sched.inflight.fetch_add(1, Ordering::Relaxed);
-                    // W7-17 — same clamp as `chan_recv_step`'s timer park: fire at the SOONER of this
-                    // arm's deadline and the run's `--timeout`, and deliver `()` ONLY if the arm's own
-                    // deadline really passed. An early fire requeues the `WaitPark` token with nothing
-                    // consumable — exactly the "woken with no consumable value" case the arm-once CAS
-                    // above already tolerates — and the re-poll faults at the top-of-fn checkpoint. It
-                    // is `deadline_gap_wake`, not a bare wake, because this job can fire BEFORE the
-                    // fiber is parked and the CAS then forbids a second arm; see its doc. With
-                    // `--timeout` off this is the plain `submit_at(deadline, …)`.
-                    let fire_at = self.live_deadline().map_or(deadline, |rd| deadline.min(rd));
-                    let gap_cancel = self.cancel.clone();
-                    timer::submit_at(
-                        fire_at,
-                        Box::new(move || {
-                            // Only the timer's own deadline fires it. An early wake (the run's
-                            // `--timeout` came first) leaves it pending: the woken task's resume
-                            // ends its wait, and a later wait on this timer counts it again.
-                            let fired = std::time::Instant::now() >= deadline;
-                            if fired {
-                                sched_job.send_wake(key, &core_job, Value::nil());
-                            } else {
-                                deadline_gap_wake(&sched_job, key, &core_job, &gap_cancel);
-                            }
-                            sched_job.leave_inflight();
-                            if fired && core_job.timer_fired(&sched_job.quiesce.awake) {
-                                sched_job.on_deadlock();
-                            }
-                        }),
-                    );
-                }
+                self.arm_timer(h, deadline);
             }
             self.pending = Some(op);
             self.rewind_op(); // re-run this WaitPoll on resume
@@ -454,6 +402,35 @@ impl Vm {
         self.pending = Some(op);
         self.rewind_op();
         Ok(())
+    }
+
+    /// This fiber is about to park on the timer channel `h`: arm the job that wakes its waiters at
+    /// `deadline`, once per timer. The job wakes whoever waits then, in every sched of the run, and
+    /// a waiter still on its way to its park sees the passed deadline there
+    /// ([`ChannelCore::latched`]). A test's `--timeout` is not this job's: every channel park has
+    /// its own wake for it ([`MnSched::arm_deadline_wake`]).
+    pub(super) fn arm_timer(&mut self, h: GcRef, deadline: std::time::Instant) {
+        let sched = self.mn.clone().unwrap();
+        let key = self.channel_core_ptr(h);
+        let core = self.channel_core(h);
+        // The timer is a task of the run's count while this fiber waits on it, so the parking
+        // fiber's sleep never reads as every task asleep: on every park, a re-park too, before the
+        // job below can fire.
+        self.timer_wait = Some(core.timer_wait(&sched.quiesce.awake));
+        if core.timer_armed.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        sched.inflight.fetch_add(1, Ordering::Relaxed);
+        timer::submit_at(
+            deadline,
+            Box::new(move || {
+                sched.send_wake(key, &core, Value::nil());
+                sched.leave_inflight();
+                if core.timer_fired(&sched.quiesce.awake) {
+                    sched.on_deadlock();
+                }
+            }),
+        );
     }
 
     /// TICKET-185 — act on a `wait`'s settled [`Pending`]: `Some` when it decided the `wait` (an

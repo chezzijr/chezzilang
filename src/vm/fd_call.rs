@@ -251,11 +251,8 @@ impl Vm {
     ///
     /// W7-18 — the park also observes the RUN's `--timeout` deadline, in two halves that are one fix:
     /// the halt below (a fiber must not park PAST a deadline that has already passed) and the clamp
-    /// further down (a park already under way wakes at the sooner of the two deadlines). There is
-    /// deliberately no [`deadline_gap_wake`] analogue here, and that is worth stating because W7-17
-    /// needed one three functions away: there `timer::submit_at` armed a *job* before `MnSched::park`
-    /// had filled the fiber's bucket, so an early fire found an empty bucket and was LOST. Here the
-    /// deadline is not a job but a FIELD IN THE REGISTRY ROW, and [`poller::register`] inserts the row
+    /// further down (a park already under way wakes at the sooner of the two deadlines). No
+    /// fire is lost before the park: the deadline is not a job but a FIELD IN THE REGISTRY ROW, and [`poller::register`] inserts the row
     /// and the fiber together under the registry lock — the wake is re-derived by re-reading the
     /// registry (`next_timeout` / `fire_due_socket_timeouts`), so no fire can precede the park. An
     /// already-expired row just makes `next_timeout` return `ZERO`, and `register`'s `notify()` covers

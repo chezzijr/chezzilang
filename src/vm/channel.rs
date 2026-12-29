@@ -4,7 +4,6 @@
 use super::core::{ChanState, Pending, PendingOp, RecvReady, SendOutcome, Settled};
 use super::deadlock::Wait;
 use super::netio::CLOSED_SEND;
-use super::netio::deadline_gap_wake;
 use super::*;
 use crate::base::builtin_method::ChannelMethod;
 
@@ -400,10 +399,8 @@ impl Vm {
         {
             return Ok(RecvStep::Filled(v));
         }
-        // W7-17 — `--timeout` ABOVE the cancellation checkpoint, because the deadline outranks a cancel
-        // and because ending a timer park early TRIPS this fiber's cancel to close the park gap
-        // ([`deadline_gap_wake`]): read in the other order, that fiber would report `cancelled` instead
-        // of the honest hard halt. Suppressed inside a `defer` by the SAME `in_defer()` term
+        // W7-17 — `--timeout` ABOVE the cancellation checkpoint, because the deadline outranks a
+        // cancel. Suppressed inside a `defer` by the SAME `in_defer()` term
         // `halt_requested` uses — a cleanup body's `ch.recv()` on an already-queued value must still
         // complete (measured: ungated, it silently truncated the defer at that `recv`, which is exactly
         // the "stopped promptly ≠ cleaned up" failure W7-16 was caught on). A defer that would PARK is
@@ -438,42 +435,8 @@ impl Vm {
                     // failure W7-16 was caught on. What must not happen post-deadline is a PARK, which
                     // reaches no loop back-edge and no `block_halts` at all.
                     self.deadline_halt(span)?;
-                    // --parallel, top level: schedule a one-shot background `send(())` at the deadline
-                    // (in THIS scheduler) and park. The pending timer is accounted `inflight` so it
-                    // vetoes the deadlock predicate while the lone fiber waits; the job un-accounts it.
                     // (Cancel was checked by `wait_halt` above — the engine-agnostic checkpoint.)
-                    let sched = self.mn.clone().unwrap();
-                    let key = self.channel_core_ptr(h);
-                    let core_job = Arc::clone(&core);
-                    let sched_job = Arc::clone(&sched);
-                    sched.inflight.fetch_add(1, Ordering::Relaxed);
-                    // W7-17 — fire at the SOONER of our deadline and the run's `--timeout`, so the
-                    // wake that ends this park exists on both. Off (`self.deadline == None`) this is
-                    // byte-identical to the plain `submit_at(deadline, …)` it replaces: one job, one
-                    // `inflight` add/sub, no re-arming.
-                    let fire_at = self.live_deadline().map_or(deadline, |rd| deadline.min(rd));
-                    let gap_cancel = self.cancel.clone();
-                    // The timer is a task of the run's count while this fiber waits on it, so the
-                    // parking fiber's sleep never reads as every task asleep.
-                    self.timer_wait = Some(core.timer_wait(&sched.quiesce.awake));
-                    timer::submit_at(
-                        fire_at,
-                        Box::new(move || {
-                            // Only the timer's own deadline fires it. An early wake (the run's
-                            // `--timeout` came first) leaves it pending: the woken task's resume
-                            // ends its wait, and a later wait on this timer counts it again.
-                            let fired = std::time::Instant::now() >= deadline;
-                            if fired {
-                                sched_job.send_wake(key, &core_job, Value::nil());
-                            } else {
-                                deadline_gap_wake(&sched_job, key, &core_job, &gap_cancel);
-                            }
-                            sched_job.leave_inflight();
-                            if fired && core_job.timer_fired(&sched_job.quiesce.awake) {
-                                sched_job.on_deadlock();
-                            }
-                        }),
-                    );
+                    self.arm_timer(h, deadline);
                     self.park_recv(h, span);
                     return Ok(RecvStep::Parked);
                 }
@@ -518,12 +481,7 @@ impl Vm {
         if let Some(v) = q.pop() {
             return RecvReady::Value(v);
         }
-        if core.done_latch.load(Ordering::Relaxed)
-            || core
-                .timer
-                .get()
-                .is_some_and(|d| std::time::Instant::now() >= *d)
-        {
+        if core.latched() {
             return RecvReady::Fired;
         }
         if q.closed {

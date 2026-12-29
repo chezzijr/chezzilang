@@ -13,7 +13,7 @@ fn recv_may_settle(
     g: &crate::vm::core::ChanState,
     p: &Arc<crate::vm::core::Pending>,
 ) -> bool {
-    g.closed || g.recv_ready_for(Some(p)) || core.done_latch.load(Ordering::Relaxed)
+    g.closed || g.recv_ready_for(Some(p)) || core.latched()
 }
 
 impl Vm {
