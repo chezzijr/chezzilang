@@ -77,8 +77,8 @@ mod map;
 mod virtuals;
 pub(super) use access::DIRECT;
 pub(super) use inline::inline_implementors;
-use inline::{Inlined, inline_callee, is_inlined};
-use virtuals::{Objects, is_get_read_at_once, virtual_objects};
+use inline::{Inlined, inline_callee, inlined_carrier, is_inlined};
+use virtuals::{Objects, read_at_once, virtual_objects};
 
 /// A compiled function closed successfully.
 pub(super) const OK: u64 = 0;
@@ -144,6 +144,8 @@ pub(super) struct Helpers {
     iter_init: FuncId,
     iter_next: FuncId,
     get_index: FuncId,
+    body_index: FuncId,
+    body_len: FuncId,
     contains: FuncId,
     const_str: FuncId,
     to_str: FuncId,
@@ -453,6 +455,14 @@ impl Cranelift {
             host_get_index as *const () as *const u8,
         );
         builder.symbol(
+            "chezzi_jit_body_index",
+            host_body_index as *const () as *const u8,
+        );
+        builder.symbol(
+            "chezzi_jit_body_len",
+            host_body_len as *const () as *const u8,
+        );
+        builder.symbol(
             "chezzi_jit_contains",
             host_contains as *const () as *const u8,
         );
@@ -512,6 +522,8 @@ impl Cranelift {
             iter_init: declare_helper(&mut module, "chezzi_jit_iter_init", 1),
             iter_next: declare_helper(&mut module, "chezzi_jit_iter_next", 3),
             get_index: declare_helper(&mut module, "chezzi_jit_get_index", 5),
+            body_index: declare_helper(&mut module, "chezzi_jit_body_index", 4),
+            body_len: declare_helper(&mut module, "chezzi_jit_body_len", 4),
             contains: declare_helper(&mut module, "chezzi_jit_contains", 5),
             const_str: declare_helper(&mut module, "chezzi_jit_const_str", 2),
             to_str: declare_helper(&mut module, "chezzi_jit_to_str", 4),
@@ -878,8 +890,8 @@ impl Jit {
 /// starts at entry, at every jump target, and after any op that calls a helper or
 /// returns; the ops between two starts never branch.
 ///
-/// The second list holds the other ips where the frame can go back in: after an inlined call, and after an
-/// `m.get(k)` that is read at once.
+/// The second list holds the other ips where the frame can go back in: after an inlined call, after an
+/// `m.get(k)` that is read at once, and after an `x.len()`.
 fn block_starts(
     program: &Program,
     proto: &crate::base::op::Proto,
@@ -891,11 +903,12 @@ fn block_starts(
     // when the interpreter made the call.
     let mut after_inlined = Vec::new();
     for &ip in reachable {
-        let read_at_once = is_get_read_at_once(program, &proto.code[ip], proto.code.get(ip + 1));
-        if read_at_once || is_inlined(program, &proto.code[ip]) {
+        let read_at_once = read_at_once(program, &proto.code[ip], proto.code.get(ip + 1)).is_some();
+        let len = map::is_len(program, &proto.code[ip]);
+        if read_at_once || len || is_inlined(program, &proto.code[ip]) {
             after_inlined.push(ip + 1);
         }
-        if inline_callee(program, &proto.code[ip]).is_some() {
+        if len || inline_callee(program, &proto.code[ip]).is_some() {
             continue;
         }
         proto.code[ip].jump_targets(|t| {
@@ -1383,13 +1396,11 @@ impl Lower<'_, '_> {
             Op::ConstStr(s) => {
                 // The literal's address keys the interpreter's interning table, so a compiled push
                 // reuses the same handle the interpreter would.
-                self.sync();
                 let f = declare(self.module, self.bcx, self.helpers.const_str);
                 let key = std::ptr::from_ref(s) as usize as i64;
                 let key = self.bcx.ins().iconst(types::I64, key);
                 let call = self.bcx.ins().call(f, &[self.vm, key]);
-                let status = self.bcx.inst_results(call)[0];
-                self.finish_synced_status(status, ip);
+                self.vst.push(self.bcx.inst_results(call)[0]);
             }
             Op::ToStr => {
                 // Renders the stack top in place. `sync` roots it and any operand below it; a value

@@ -296,6 +296,12 @@ impl Lower<'_, '_> {
             self.bcx.ins().jump(done, &[barg(word), base]);
             self.bcx.switch_to_block(slow);
         }
+        if self.inline.is_some() {
+            let word = self.call_out(self.helpers.body_index, &[obj, key], ip);
+            // The helper pushes, which can move the stack.
+            self.slot_base = self.derive_slot_base();
+            return self.finish_value(word, done);
+        }
         let out = self.out_slot();
         self.call_index(self.helpers.get_index, &[obj, key], Some(out), ip, span);
         let word = self.load(types::I64, (out, 0));

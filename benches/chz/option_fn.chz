@@ -1,0 +1,94 @@
+# Bench: a small function or method that gives a `T?` or a `T!`, read at once by its caller, one loop per
+# shape, 1M steps each: `??`, `?`, `match` on a `T!`, a parser's `peek`, and a hand-written iterator that
+# writes a field first. Prints 2000001000000.
+
+struct Toks {
+    items: List[int]
+    pos: int
+
+    fn peek(self) -> int? {
+        if self.pos >= self.items.len() { return None }
+        return ?self.items[self.pos]
+    }
+}
+
+struct Upto {
+    n: int
+    end: int
+
+    fn step(self) -> int? {
+        if self.n >= self.end { return None }
+        self.n += 1
+        return ?self.n
+    }
+}
+
+fn at_least_0(i: int) -> int? {
+    if i < 0 { return None }
+    return ?i
+}
+
+fn checked(i: int) -> int!str {
+    if i < 0 { return !"negative" }
+    return ?i
+}
+
+fn coalesce() -> int {
+    t := 0
+    i := 0
+    while i < 1000000 {
+        t += at_least_0(i) ?? 1
+        i += 1
+    }
+    return t
+}
+
+fn tried() -> int? {
+    t := 0
+    i := 0
+    while i < 1000000 {
+        t += at_least_0(i)?
+        i += 1
+    }
+    return ?t
+}
+
+fn arms() -> int {
+    t := 0
+    i := 0
+    while i < 1000000 {
+        match checked(i) {
+            ?v { t += v }
+            !e { t += 1 }
+        }
+        i += 1
+    }
+    return t
+}
+
+fn peeks(p: Toks) -> int {
+    t := 0
+    i := 0
+    while i < 1000000 {
+        t += p.peek() ?? 0
+        i += 1
+    }
+    return t
+}
+
+fn drained(it: Upto) -> int {
+    t := 0
+    while true {
+        v := it.step() else { return t }
+        t += v
+    }
+    return t
+}
+
+fn main() {
+    total := coalesce() + (tried() ?? 0) + arms()
+    total += peeks(Toks([1, 2, 3], 1)) + drained(Upto(0, 1000000))
+    print(total)
+}
+
+main()

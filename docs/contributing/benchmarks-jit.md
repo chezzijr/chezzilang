@@ -3,6 +3,34 @@
 Measurements of the JIT's coverage and of its compile rule. The rules to measure are in
 [`benchmarks.md`](benchmarks.md#measurement-rules).
 
+## Small functions that return `T?` or `T!` (2026-12-29)
+
+Base `b3e48016`, default release build (JIT on), pinned to one CPU, base and branch interleaved, median of 5. User
+cycles per loop step, 5M steps; an empty step with `t += i` takes 23. `f` is `if i < 0 { return None }; return ?i`.
+
+| loop step | base | now |
+|---|---:|---:|
+| `t += f(i)`, `f` returns an `int` | 37 | 37 |
+| `t += f(i)?` | 299 | 39 |
+| `match f(i)`, `f` returns `int!str` | 287 | 41 |
+| `t += f(i) ?? 0` | 333 | 76 |
+| `t += p.peek() ?? 0`, a method with `xs.len()` and `xs[i]` | 572 | 187 |
+| `if p.pos < p.items.len() { t += p.items[p.pos] }` | 226 | 87 |
+
+`??` costs more than `?`, because the `t` of `t +=` goes to `vm.stack` where a block ends. Of the 187 cycles of `p.peek()`,
+about 110 are the dispatch of any inlined method: `t += p.at()`, a method that returns a field, takes 132-139.
+
+The bench `option_fn` (new) takes 747 Mcycles, 1934 before (-61%). `str_scan` runs 16% fewer instructions (-9% cycles:
+its constant texts no longer go through `vm.stack`). No other bench runs over 1% more instructions, and none is over 5%
+slower.
+
+A body that leaves compiled code at every call costs more than the call did: `r[i]` on a type with its own `index` takes
+1220 cycles per step in a function (1137 before, +7%) and 1410 in a method (1153, +22%). A rule that refuses such a body,
+like the one for `len`, would also refuse `xs[i]` on lists in each program with such a type.
+
+Compile time, total cycles of the program with `CHEZZI_JIT_HOT=0`: a function with 300 calls of `f(i) ?? k` +4.8%, one with
+300 `xs.len()` +9.1%, one with 300 calls of an `int` function -2%.
+
 ## Enums, structs and tuples without an object (2026-12-28)
 
 Base `05c755ba`, default release build (JIT on), pinned to one CPU, base and branch interleaved, median of 5, load
