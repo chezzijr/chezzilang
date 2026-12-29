@@ -9,7 +9,7 @@
 //! golden-output gate applies.
 
 use crate::base::op::Program;
-use crate::vm::{FaultSource, Vm};
+use crate::vm::{FaultSource, TestStop, Vm};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -67,6 +67,9 @@ pub struct RunOpts {
     /// Colorize the verdict tag (resolved to a bool in `cmd_test` via `IsTerminal`; the runner never
     /// probes the tty itself so a captured (non-tty) test harness never sees ANSI unless forced).
     pub color: bool,
+    /// `--jobs`: how many files run at a time, each in a process of its own ([`jobs`]). `0` or `1`,
+    /// or a single file: one after the other in this process.
+    pub jobs: usize,
 }
 
 /// A fault's rendered position + call trace, shared by the `Fail`/`Error` verdicts.
@@ -439,8 +442,8 @@ pub fn run_tests_timed(root: &Path, max_heap: usize, timeout_ms: u64) -> TestRep
 /// clause is gated on its field being non-default, so the render path a no-flag run takes is unchanged
 /// and the `chz_suite_passes` regression gate stays green.
 ///
-/// **Determinism / ordering:** files run in sorted path order; within a file, tests run in
-/// declaration order. `--fail-fast` stops at the first non-pass in exactly that order (later tests simply don't run).
+/// **Determinism / ordering:** files are reported in sorted path order, whatever order `--jobs` ends
+/// them in; within a file, tests run in declaration order. `--fail-fast` stops at the first non-pass in exactly that order (later tests simply don't run).
 pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
     let files = match collect_test_files(root) {
         Ok(f) => f,
@@ -464,92 +467,69 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
         };
     }
 
-    let mut outcomes: Vec<Outcome> = Vec::new();
-    // A compile/type/resolve error fails a whole file before any test runs. Collected (not rendered
-    // inline) so the JSON path can suppress the human `ERROR <file>` lines.
-    let mut file_error_msgs: Vec<(String, FileError)> = Vec::new();
-    // Tests skipped by `--filter` (threaded up from the invoke sites — discovery of names happens
-    // inside the compiled program, not before).
-    let mut filtered_out = 0usize;
-    // Tests a file daemon's fault stopped before they started (`not_run`).
-    let mut not_run = 0usize;
-    // One `chezzi test` invocation prints each distinct checker warning ONCE — see `run_file`.
-    let mut seen_warnings: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-    for file in &files {
-        match run_file(file, &opts, &mut seen_warnings) {
-            Ok((mut file_outcomes, skipped, stopped)) => {
-                filtered_out += skipped;
-                not_run += stopped;
-                let hit_non_pass = file_outcomes.iter().any(|o| !o.verdict.is_ok());
-                outcomes.append(&mut file_outcomes);
-                // `--fail-fast`: after a file that produced a non-pass, don't start the next file.
-                if opts.fail_fast && hit_non_pass {
-                    break;
-                }
-            }
-            Err(fe) => {
-                file_error_msgs.push((file.display().to_string(), *fe));
-                if opts.fail_fast {
-                    break;
-                }
+    let mut report = Report::default();
+    // Under `--fail-fast` no file after the first one that is not ok is in the report.
+    let mut add = |part: FilePart| {
+        let go_on = !opts.fail_fast || part.ok();
+        report.add(part);
+        go_on
+    };
+    if opts.jobs > 1 && files.len() > 1 {
+        jobs::run_files(&files, &opts, &mut add);
+    } else {
+        for file in &files {
+            if !add(FilePart::run(file, &opts, &TestStop::default())) {
+                break;
             }
         }
     }
+    report.finish(&opts)
+}
 
-    let file_errors = file_error_msgs.len();
-    let total = outcomes.len();
-    let failed = outcomes
-        .iter()
-        .filter(|o| {
-            matches!(
-                o.verdict,
-                Verdict::Fail { .. } | Verdict::NestedFailed { .. }
-            )
-        })
-        .count();
-    let errored = outcomes
-        .iter()
-        .filter(|o| matches!(o.verdict, Verdict::Error { .. }))
-        .count();
-    let over_memory = outcomes
-        .iter()
-        .filter(|o| matches!(o.verdict, Verdict::OverMemory { .. }))
-        .count();
-    let timed_out = outcomes
-        .iter()
-        .filter(|o| matches!(o.verdict, Verdict::TimedOut { .. }))
-        .count();
-    let skipped = outcomes
-        .iter()
-        .filter(|o| matches!(o.verdict, Verdict::Skip { .. }))
-        .count();
-    let cancelled = outcomes
-        .iter()
-        .filter(|o| matches!(o.verdict, Verdict::Cancelled { .. }))
-        .count();
-    let passed_count = total - failed - errored - over_memory - timed_out - skipped - cancelled;
-    // A filter that matches nothing is NOT a silent "0 tests" — call it out and fail deterministically
-    // (mirrors the zero-discovered rule). Only when the filter is what emptied the run.
-    let filter_no_match = opts.filter.is_some() && total == 0 && file_errors == 0;
-    let no_tests_discovered = opts.filter.is_none() && total == 0 && file_errors == 0;
-    let passed = failed == 0
-        && errored == 0
-        && over_memory == 0
-        && timed_out == 0
-        && cancelled == 0
-        && file_errors == 0
-        && not_run == 0
-        && !no_tests_discovered
-        && !filter_no_match;
+/// The numbers of a report's summary.
+#[derive(Default)]
+struct Counts {
+    passed: usize,
+    failed: usize,
+    errored: usize,
+    over_memory: usize,
+    timed_out: usize,
+    skipped: usize,
+    cancelled: usize,
+    /// Tests that `--filter` kept from running.
+    filtered_out: usize,
+    /// Tests a file daemon's fault stopped before they started.
+    not_run: usize,
+    /// The time of the top-level tests; a nested one's is part of it.
+    ms: usize,
+}
 
-    // --- JSON machine output: emit ONLY the document, no human lines (like `check --errors=json`). ---
-    if opts.json {
-        let text = render_json(
-            &outcomes,
-            &file_error_msgs,
-            total,
-            passed_count,
+impl Counts {
+    fn count(&mut self, v: &Verdict) {
+        *match v {
+            Verdict::Pass => &mut self.passed,
+            Verdict::Fail { .. } | Verdict::NestedFailed { .. } => &mut self.failed,
+            Verdict::Error { .. } => &mut self.errored,
+            Verdict::OverMemory { .. } => &mut self.over_memory,
+            Verdict::TimedOut { .. } => &mut self.timed_out,
+            Verdict::Skip { .. } => &mut self.skipped,
+            Verdict::Cancelled { .. } => &mut self.cancelled,
+        } += 1;
+    }
+
+    /// The tests that did not pass.
+    fn bad(&self) -> usize {
+        self.failed + self.errored + self.over_memory + self.timed_out + self.cancelled
+    }
+
+    fn total(&self) -> usize {
+        self.passed + self.skipped + self.bad()
+    }
+
+    /// Every number, for the sum of two files and for the way between two processes.
+    fn all(&mut self) -> [&mut usize; 10] {
+        let Counts {
+            passed,
             failed,
             errored,
             over_memory,
@@ -558,115 +538,221 @@ pub fn run_tests_opts(root: &Path, opts: RunOpts) -> TestReport {
             cancelled,
             filtered_out,
             not_run,
-        );
-        return TestReport {
-            bytes: text.clone().into_bytes(),
-            text,
-            stderr_bytes: Vec::new(),
+            ms,
+        } = self;
+        [
             passed,
-        };
+            failed,
+            errored,
+            over_memory,
+            timed_out,
+            skipped,
+            cancelled,
+            filtered_out,
+            not_run,
+            ms,
+        ]
     }
+}
 
-    let mut report = Vec::new();
-    // File-level errors first (unchanged position + shape).
-    for (file, fe) in &file_error_msgs {
-        report.extend_from_slice(format!("ERROR {file}\n  {}\n", fe.rendered).as_bytes());
-        push_indented(&mut report, &fe.captured_out);
-    }
+/// What one file adds to the report, rendered: a file that ran in another process sends it whole
+/// ([`jobs`]), so the report is joined one way wherever a file ran.
+#[derive(Default)]
+struct FilePart {
+    /// The file failed before any test ran; `text` is then the error.
+    file_error: bool,
+    /// The rows, as `-q`, `-v` and `--errors=json` ask for them.
+    text: Vec<u8>,
+    /// The captured stderr, for fd 2.
+    stderr: Vec<u8>,
+    counts: Counts,
+    /// The checker's warnings: the key that tells two apart, and the text.
+    warnings: Vec<(String, String)>,
+}
 
-    match opts.verbosity {
-        Verbosity::Quiet => {
-            // One char per test, then the summary line. No per-test lines.
-            let mut dots = String::new();
-            for o in &outcomes {
-                let (ch, code) = match &o.verdict {
-                    Verdict::Pass => ('.', 32),
-                    Verdict::Fail { .. } => ('F', 31),
-                    Verdict::Error { .. } => ('E', 31),
-                    Verdict::OverMemory { .. } => ('M', 33),
-                    Verdict::TimedOut { .. } => ('T', 33),
-                    Verdict::Skip { .. } => ('S', 33),
-                    Verdict::Cancelled { .. } => ('C', 33),
-                    Verdict::NestedFailed { .. } => ('F', 31),
-                };
-                dots.push_str(&paint(&ch.to_string(), code, opts.color));
+impl FilePart {
+    /// Compile and run `file`.
+    fn run(file: &Path, opts: &RunOpts, stop: &TestStop) -> FilePart {
+        let mut warnings = Vec::new();
+        let mut part = match run_file(file, opts, stop, &mut warnings) {
+            Ok((outcomes, filtered_out, not_run)) => {
+                let mut part = FilePart::of_rows(&outcomes, opts);
+                part.counts.filtered_out = filtered_out;
+                part.counts.not_run = not_run;
+                part
             }
-            if !dots.is_empty() {
-                report.extend_from_slice(dots.as_bytes());
+            Err(fe) => FilePart::of_error(file, &fe, opts),
+        };
+        part.warnings = warnings;
+        part
+    }
+
+    fn of_rows(outcomes: &[Outcome], opts: &RunOpts) -> FilePart {
+        let mut part = FilePart::default();
+        for o in outcomes {
+            part.counts.count(&o.verdict);
+            if o.nested.is_none() {
+                part.counts.ms += o.duration.as_millis() as usize;
+            }
+            if opts.json {
+                push_json(&mut part.text, &outcome_json(o));
+                continue;
+            }
+            match opts.verbosity {
+                Verbosity::Quiet => part.text.extend(dot(&o.verdict, opts.color).as_bytes()),
+                Verbosity::Normal | Verbosity::Verbose => render_line(&mut part.text, o, opts),
+            }
+            push_stderr_block(&mut part.stderr, &o.name, &o.file, &o.captured_err);
+        }
+        part
+    }
+
+    fn of_error(file: &Path, fe: &FileError, opts: &RunOpts) -> FilePart {
+        let mut part = FilePart {
+            file_error: true,
+            ..Default::default()
+        };
+        if opts.json {
+            part.text = file_error_json(fe).into_bytes();
+        } else {
+            let file = file.display().to_string();
+            part.text = format!("ERROR {file}\n  {}\n", fe.rendered).into_bytes();
+            push_indented(&mut part.text, &fe.captured_out);
+            push_stderr_block(&mut part.stderr, "(module init)", &file, &fe.captured_err);
+        }
+        part
+    }
+
+    /// Does the run stay green after this file? `--fail-fast` asks.
+    fn ok(&self) -> bool {
+        !self.file_error && self.counts.bad() == 0
+    }
+}
+
+/// The parts of the files so far, joined in path order.
+#[derive(Default)]
+struct Report {
+    /// The files that failed whole: their texts, joined, and their stderr.
+    errors: (Vec<Vec<u8>>, Vec<u8>),
+    /// The same of the files whose tests ran.
+    rows: (Vec<Vec<u8>>, Vec<u8>),
+    counts: Counts,
+    seen_warnings: std::collections::HashSet<String>,
+}
+
+impl Report {
+    /// Add the next file, and print its warnings.
+    ///
+    /// They are advisory: they go to stderr and change no test outcome, so a `--errors=json` run's
+    /// stdout stays the machine-readable result document. Each distinct one is printed once per
+    /// `chezzi test`: every test file is its own entry graph, so a warning in a SHARED imported module
+    /// is found again by each importer.
+    fn add(&mut self, mut part: FilePart) {
+        for (key, text) in part.warnings {
+            if self.seen_warnings.insert(key) {
+                crate::errln!("{text}");
+            }
+        }
+        for (sum, n) in self.counts.all().into_iter().zip(part.counts.all()) {
+            *sum += *n;
+        }
+        let (texts, stderr) = if part.file_error {
+            &mut self.errors
+        } else {
+            &mut self.rows
+        };
+        texts.push(part.text);
+        stderr.extend(part.stderr);
+    }
+
+    /// The whole report: the file errors, the rows, the summary.
+    fn finish(self, opts: &RunOpts) -> TestReport {
+        let (errors, mut stderr_bytes) = self.errors;
+        let (rows, rows_stderr) = self.rows;
+        // The stderr of a failed module init comes first, as its `ERROR <file>` line does. fd 2 gets
+        // it apart: `text` and `bytes` stay the stdout document.
+        stderr_bytes.extend(rows_stderr);
+        let c = &self.counts;
+        let (total, file_errors) = (c.total(), errors.len());
+        // A filter that matches nothing is NOT a silent "0 tests" — call it out and fail deterministically
+        // (mirrors the zero-discovered rule). Only when the filter is what emptied the run.
+        let nothing_ran = total == 0 && file_errors == 0;
+        let passed = c.bad() == 0 && file_errors == 0 && c.not_run == 0 && !nothing_ran;
+
+        // JSON is machine output: ONLY the document, no human lines (like `check --errors=json`).
+        let bytes = if opts.json {
+            json_document(&rows, &errors, c)
+        } else {
+            let mut report = errors.concat();
+            let rows = rows.concat();
+            report.extend_from_slice(&rows);
+            if opts.verbosity == Verbosity::Quiet && !rows.is_empty() {
                 report.push(b'\n');
             }
-        }
-        Verbosity::Normal | Verbosity::Verbose => {
-            for o in &outcomes {
-                render_line(&mut report, o, &opts);
-            }
+            report.extend(summary(c, file_errors, nothing_ran, opts).as_bytes());
+            report
+        };
+        TestReport {
+            text: String::from_utf8_lossy(&bytes).into_owned(),
+            bytes,
+            stderr_bytes,
+            passed,
         }
     }
+}
 
-    report.extend_from_slice(
-        format!("\n{total} test(s): {passed_count} passed, {failed} failed, {errored} errored")
-            .as_bytes(),
+/// The human report's last line. A clause that is off by default is there only when its feature fired.
+fn summary(c: &Counts, file_errors: usize, nothing_ran: bool, opts: &RunOpts) -> String {
+    let mut s = format!(
+        "\n{} test(s): {} passed, {} failed, {} errored",
+        c.total(),
+        c.passed,
+        c.failed,
+        c.errored
     );
-    // Off-by-default clauses: each stays absent unless its feature fired, so the common output is
-    // byte-identical to the pre-wave runner.
-    if over_memory > 0 {
-        report.extend_from_slice(format!(", {over_memory} over-memory").as_bytes());
+    for (n, what) in [
+        (c.over_memory, "over-memory"),
+        (c.timed_out, "timed out"),
+        (c.skipped, "skipped"),
+        (c.cancelled, "cancelled"),
+        (file_errors, "file error(s)"),
+    ] {
+        if n > 0 {
+            s.push_str(&format!(", {n} {what}"));
+        }
     }
-    if timed_out > 0 {
-        report.extend_from_slice(format!(", {timed_out} timed out").as_bytes());
-    }
-    if skipped > 0 {
-        report.extend_from_slice(format!(", {skipped} skipped").as_bytes());
-    }
-    if cancelled > 0 {
-        report.extend_from_slice(format!(", {cancelled} cancelled").as_bytes());
-    }
-    if file_errors > 0 {
-        report.extend_from_slice(format!(", {file_errors} file error(s)").as_bytes());
-    }
-    if not_run > 0 {
-        report.extend_from_slice(format!(" ({not_run} not run: a file daemon faulted)").as_bytes());
+    if c.not_run > 0 {
+        s.push_str(&format!(" ({} not run: a file daemon faulted)", c.not_run));
     }
     if opts.filter.is_some() {
-        report.extend_from_slice(format!(" ({filtered_out} filtered out)").as_bytes());
+        s.push_str(&format!(" ({} filtered out)", c.filtered_out));
     }
-    if no_tests_discovered {
-        report.extend_from_slice(" — no tests discovered".as_bytes());
-    }
-    if filter_no_match {
-        // Safe: filter is Some here.
-        let pat = opts.filter.as_deref().unwrap_or("");
-        report.extend_from_slice(format!(" — no tests matched '{pat}'").as_bytes());
+    if nothing_ran {
+        match &opts.filter {
+            None => s.push_str(" — no tests discovered"),
+            Some(pat) => s.push_str(&format!(" — no tests matched '{pat}'")),
+        }
     }
     // Total timing is `-v`-only (non-deterministic → never in default/quiet, which the gate compares).
     if opts.verbosity == Verbosity::Verbose {
-        // A nested test's time is part of the test's around it.
-        let total_ms: u128 = outcomes
-            .iter()
-            .filter(|o| o.nested.is_none())
-            .map(|o| o.duration.as_millis())
-            .sum();
-        report.extend_from_slice(format!(" in {total_ms}ms").as_bytes());
+        s.push_str(&format!(" in {}ms", c.ms));
     }
-    report.push(b'\n');
+    s.push('\n');
+    s
+}
 
-    // The captured stderr the outcomes kept ([`kept_output`]): one block per test, appended to fd 2
-    // (never mixed into `report`/`bytes`, which stay the stdout document). A failed module init's
-    // stderr comes first, as its `ERROR <file>` line does.
-    let mut stderr_bytes = Vec::new();
-    for (file, fe) in &file_error_msgs {
-        push_stderr_block(&mut stderr_bytes, "(module init)", file, &fe.captured_err);
-    }
-    for o in &outcomes {
-        push_stderr_block(&mut stderr_bytes, &o.name, &o.file, &o.captured_err);
-    }
-
-    TestReport {
-        text: String::from_utf8_lossy(&report).into_owned(),
-        bytes: report,
-        stderr_bytes,
-        passed,
-    }
+/// A test's one character under `-q`.
+fn dot(v: &Verdict, color: bool) -> String {
+    let (ch, code) = match v {
+        Verdict::Pass => (".", 32),
+        Verdict::Fail { .. } | Verdict::NestedFailed { .. } => ("F", 31),
+        Verdict::Error { .. } => ("E", 31),
+        Verdict::OverMemory { .. } => ("M", 33),
+        Verdict::TimedOut { .. } => ("T", 33),
+        Verdict::Skip { .. } => ("S", 33),
+        Verdict::Cancelled { .. } => ("C", 33),
+    };
+    paint(ch, code, color)
 }
 
 /// Render one per-test line into `report` for `Normal`/`Verbose`. Colorizes the tag, appends `-v`
@@ -756,10 +842,6 @@ fn push_stderr_block(stderr_bytes: &mut Vec<u8>, name: &str, file: &str, err: &[
     }
 }
 
-/// Build the `--errors=json` document: `{"tests":[{name,file,line?,status,message?,tasks?,also?,duration_ms},…],"totals":{…}}` (`tasks`: a deadlock listing, [`tasks_json`]; `also`: the row's later faults, `[{line?,status,message,tasks?},…]`, only when there are any).
-/// Diverges from `check`/`run`'s bare array (it needs `totals`), but reuses the flag name + the
-/// suppress-all-human-output behavior for CLI consistency.
-#[allow(clippy::too_many_arguments)]
 /// One whole-file diagnostic (resolve/check/compile/init failure) that stopped a `*_test.chz` file
 /// before any test ran. Carries both renderings: `rendered` for the human `ERROR <file>` line,
 /// `message`/`file`/`line`/`col`/`help` for `--errors=json`'s `file_errors` array. `file`/`line`/`col`
@@ -774,6 +856,26 @@ struct FileError {
     help: Option<String>,
     captured_out: Vec<u8>,
     captured_err: Vec<u8>,
+}
+
+impl FileError {
+    /// An error with no place in the file.
+    fn of_file(file: &Path, message: String) -> FileError {
+        FileError {
+            rendered: message.clone(),
+            message,
+            file: Some(
+                crate::lexer::display_path(file)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            line: None,
+            col: None,
+            help: None,
+            captured_out: Vec::new(),
+            captured_err: Vec::new(),
+        }
+    }
 }
 
 /// Build a [`FileError`] from the checker's first error. `path` is the module the error is anchored
@@ -791,75 +893,93 @@ fn file_error_from_check(e: &crate::checker::CheckError, path: Option<&Path>) ->
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_json(
-    outcomes: &[Outcome],
-    file_error_msgs: &[(String, FileError)],
-    total: usize,
-    passed: usize,
-    failed: usize,
-    errored: usize,
-    over_memory: usize,
-    timed_out: usize,
-    skipped: usize,
-    cancelled: usize,
-    filtered_out: usize,
-    not_run: usize,
-) -> String {
-    let mut s = String::from("{\"tests\":[");
-    for (i, o) in outcomes.iter().enumerate() {
-        if i > 0 {
-            s.push(',');
+/// Build the `--errors=json` document: `{"tests":[{name,file,line?,status,message?,tasks?,also?,duration_ms},…],"file_errors":[…],"totals":{…}}` (`tasks`: a deadlock listing, [`tasks_json`]; `also`: the row's later faults, `[{line?,status,message,tasks?},…]`, only when there are any).
+/// Diverges from `check`/`run`'s bare array (it needs `totals`), but reuses the flag name + the
+/// suppress-all-human-output behavior for CLI consistency. `rows` and `errors` have one text per file,
+/// each a list of objects.
+fn json_document(rows: &[Vec<u8>], errors: &[Vec<u8>], c: &Counts) -> Vec<u8> {
+    let mut doc = b"{\"tests\":[".to_vec();
+    let objects = |texts: &[Vec<u8>]| {
+        let mut all = Vec::new();
+        for text in texts.iter().filter(|t| !t.is_empty()) {
+            push_json(&mut all, text);
         }
-        s.push_str(&format!(
-            "{{\"name\":{},\"file\":{},",
-            json_string(&o.name),
-            json_string(&o.file)
-        ));
-        push_verdict_json(&mut s, &o.verdict);
-        if !o.also.is_empty() {
-            s.push_str(",\"also\":[");
-            for (j, v) in o.also.iter().enumerate() {
-                if j > 0 {
-                    s.push(',');
-                }
-                s.push('{');
-                push_verdict_json(&mut s, v);
-                s.push('}');
+        all
+    };
+    doc.extend(objects(rows));
+    doc.extend_from_slice(b"],\"file_errors\":[");
+    doc.extend(objects(errors));
+    doc.extend(
+        format!(
+            "],\"totals\":{{\"total\":{},\"passed\":{},\"failed\":{},\"errored\":{},\
+             \"over_memory\":{},\"timed_out\":{},\"skipped\":{},\"cancelled\":{},\
+             \"filtered_out\":{},\"not_run\":{},\"file_errors\":{}}}}}\n",
+            c.total(),
+            c.passed,
+            c.failed,
+            c.errored,
+            c.over_memory,
+            c.timed_out,
+            c.skipped,
+            c.cancelled,
+            c.filtered_out,
+            c.not_run,
+            errors.len()
+        )
+        .as_bytes(),
+    );
+    doc
+}
+
+/// Append to a list of JSON objects.
+fn push_json(list: &mut Vec<u8>, objects: &[u8]) {
+    if !list.is_empty() {
+        list.push(b',');
+    }
+    list.extend_from_slice(objects);
+}
+
+/// A row as an object of `tests`.
+fn outcome_json(o: &Outcome) -> Vec<u8> {
+    let mut s = format!(
+        "{{\"name\":{},\"file\":{},",
+        json_string(&o.name),
+        json_string(&o.file)
+    );
+    push_verdict_json(&mut s, &o.verdict);
+    if !o.also.is_empty() {
+        s.push_str(",\"also\":[");
+        for (j, v) in o.also.iter().enumerate() {
+            if j > 0 {
+                s.push(',');
             }
-            s.push(']');
+            s.push('{');
+            push_verdict_json(&mut s, v);
+            s.push('}');
         }
-        s.push_str(&format!(",\"duration_ms\":{}}}", o.duration.as_millis()));
+        s.push(']');
     }
-    s.push_str("],\"file_errors\":[");
-    for (i, (_, fe)) in file_error_msgs.iter().enumerate() {
-        if i > 0 {
-            s.push(',');
-        }
-        s.push('{');
-        if let Some(file) = &fe.file {
-            s.push_str(&format!("\"file\":{},", json_string(file)));
-        }
-        if let (Some(line), Some(col)) = (fe.line, fe.col) {
-            s.push_str(&format!("\"line\":{line},\"col\":{col},"));
-        }
-        s.push_str(&format!(
-            "\"severity\":\"error\",\"message\":{}",
-            json_string(&fe.message)
-        ));
-        if let Some(help) = &fe.help {
-            s.push_str(&format!(",\"help\":{}", json_string(help)));
-        }
-        s.push('}');
+    s.push_str(&format!(",\"duration_ms\":{}}}", o.duration.as_millis()));
+    s.into_bytes()
+}
+
+/// A file's error as an object of `file_errors`.
+fn file_error_json(fe: &FileError) -> String {
+    let mut s = String::from("{");
+    if let Some(file) = &fe.file {
+        s.push_str(&format!("\"file\":{},", json_string(file)));
     }
-    s.push_str("],\"totals\":{");
+    if let (Some(line), Some(col)) = (fe.line, fe.col) {
+        s.push_str(&format!("\"line\":{line},\"col\":{col},"));
+    }
     s.push_str(&format!(
-        "\"total\":{total},\"passed\":{passed},\"failed\":{failed},\"errored\":{errored},\
-         \"over_memory\":{over_memory},\"timed_out\":{timed_out},\"skipped\":{skipped},\
-         \"cancelled\":{cancelled},\"filtered_out\":{filtered_out},\
-         \"not_run\":{not_run},\"file_errors\":{}}}}}\n",
-        file_error_msgs.len()
+        "\"severity\":\"error\",\"message\":{}",
+        json_string(&fe.message)
     ));
+    if let Some(help) = &fe.help {
+        s.push_str(&format!(",\"help\":{}", json_string(help)));
+    }
+    s.push('}');
     s
 }
 
@@ -886,11 +1006,12 @@ fn push_verdict_json(s: &mut String, v: &Verdict) {
 /// This matches `chezzi run` (which also runs on [`crate::run::run_file_with_entry`]'s VM-stack
 /// thread), so a `test` verdict mirrors a `run`.
 /// Returns `(per-test outcomes, count filtered out by `--filter`, count a file daemon's fault
-/// stopped)` or a whole-file [`FileError`].
+/// stopped)` or a whole-file [`FileError`]. `warnings` gets the checker's ([`FilePart::warnings`]).
 fn run_file(
     file: &Path,
     opts: &RunOpts,
-    seen_warnings: &mut std::collections::HashSet<String>,
+    stop: &TestStop,
+    warnings: &mut Vec<(String, String)>,
 ) -> Result<(Vec<Outcome>, usize, usize), Box<FileError>> {
     // A test file in a project sees the same dependencies `run` does; a standalone file keeps the
     // old single-root graph. `load` never fetches, so an unfetched dependency is a file error.
@@ -898,20 +1019,7 @@ fn run_file(
     let package_set = match crate::packages::load_project(&root) {
         Ok(set) => set,
         Err(msg) => {
-            return Err(Box::new(FileError {
-                rendered: msg.clone(),
-                message: msg,
-                file: Some(
-                    crate::lexer::display_path(file)
-                        .to_string_lossy()
-                        .into_owned(),
-                ),
-                line: None,
-                col: None,
-                help: None,
-                captured_out: Vec::new(),
-                captured_err: Vec::new(),
-            }));
+            return Err(Box::new(FileError::of_file(file, msg)));
         }
     };
     let build = crate::macro_expand::build_graph(file, None, Some(root), package_set);
@@ -929,21 +1037,13 @@ fn run_file(
         captured_err: Vec::new(),
     })?;
     let (res, warns) = crate::checker::check_graph_diags(&graph, None);
-    // Advisory only — they go to stderr and change no test outcome, so a `--errors=json` run's
-    // stdout stays the machine-readable result document.
-    //
-    // Deduplicated across the whole `chezzi test` invocation: every test file is its own entry
-    // graph, so a warning in a SHARED imported module is re-checked (and would be re-printed) once
-    // per importer. The key is the declaring module's path + span + message, not `Span::file` —
-    // that id is a per-graph sequence and so differs between two files' graphs — and not the
-    // rendered line alone, since two entry modules can collide on line/col/message.
+    // The key is the declaring module's path + span + message, not `Span::file` — that id is a
+    // per-graph sequence and so differs between two files' graphs — and not the rendered line alone,
+    // since two entry modules can collide on line/col/message.
     for w in &warns {
-        let module = graph_path(&graph, w.span.file)
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
-        if seen_warnings.insert(format!("{module}|{w}")) {
-            crate::errln!("{}", w.render(graph_path(&graph, w.span.file)));
-        }
+        let path = graph_path(&graph, w.span.file);
+        let module = path.map(|p| p.display().to_string()).unwrap_or_default();
+        warnings.push((format!("{module}|{w}"), w.render(path)));
     }
     if let Err(errs) = res {
         // Surface the first type error (matches `chezzi check`'s headline).
@@ -978,9 +1078,9 @@ fn run_file(
     })?;
     let program: Arc<Program> = Arc::new(program);
     let file_label = file.display().to_string();
-    let opts = opts.clone();
+    let (opts, stop) = (opts.clone(), stop.clone());
 
-    crate::vm::on_vm_stack(move || invoke_all(program, file_label, &opts))
+    crate::vm::on_vm_stack(move || invoke_all(program, file_label, &opts, stop))
 }
 
 /// The source path a `Span::file` id resolves to within `graph`'s module set — the same lookup the
@@ -1001,6 +1101,7 @@ fn invoke_all(
     program: Arc<Program>,
     file_label: String,
     opts: &RunOpts,
+    stop: TestStop,
 ) -> Result<(Vec<Outcome>, usize, usize), Box<FileError>> {
     let mut vm = Vm::for_program(Arc::clone(&program));
     let files = program.file_table();
@@ -1010,6 +1111,7 @@ fn invoke_all(
     // `--timeout` cap (0 = off). Like the heap cap it is VM config read at each invoke entry (which
     // arms a fresh deadline).
     vm.set_timeout(opts.timeout_ms);
+    vm.set_test_stop(stop.clone());
     let mut outcomes: Vec<Outcome> = Vec::new();
     let fallback = PathBuf::from(&file_label);
     // Initialize the module(s): run top-levels once so globals/functions/structs exist. A file
@@ -1039,7 +1141,7 @@ fn invoke_all(
             filtered_out += 1;
             continue;
         }
-        if vm.file_ended() {
+        if vm.file_ended() || stop.stopped() {
             break;
         }
         let start = Instant::now();
@@ -1467,6 +1569,7 @@ fn is_test_file(path: &Path) -> bool {
         .is_some_and(|n| n.ends_with("_test.chz"))
 }
 
+pub mod jobs;
 #[cfg(test)]
 mod test_blocks;
 #[cfg(test)]

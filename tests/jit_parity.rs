@@ -113,7 +113,13 @@ fn first_difference(a: &[u8], b: &[u8]) -> String {
 fn assert_suite(threads: Option<&str>) {
     let suite = root().join("tests/chz");
     let suite = suite.to_str().expect("utf-8 path");
-    let args = ["test", "--timeout=120000", "--show-output", suite];
+    let args = [
+        "test",
+        "--jobs=1",
+        "--timeout=120000",
+        "--show-output",
+        suite,
+    ];
     let interp = run_cli(&args, true, threads);
     let jit = run_cli(&args, false, threads);
     assert!(

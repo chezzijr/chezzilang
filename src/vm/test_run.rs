@@ -41,6 +41,57 @@ struct TestRun {
     failed: AtomicBool,
 }
 
+/// Ends the run of a test file from another thread. `chezzi test --jobs` runs files in processes of
+/// their own and ends one whose rows nobody waits for any more.
+#[derive(Clone, Default)]
+pub struct TestStop(Arc<Mutex<StopState>>);
+
+#[derive(Default)]
+struct StopState {
+    stopped: bool,
+    /// The run whose test body runs now; `None` between two tests and while a cleanup runs.
+    body: Option<(Arc<super::quiesce::QuiesceState>, SchedRegistry)>,
+}
+
+impl StopState {
+    /// End the running body as an `os.exit` in it does: its cleanups still run.
+    fn end_body(&self) {
+        if let Some((run, scheds)) = &self.body {
+            // The order of the host's `request_exit`: the code, the flag, the teardown.
+            run.request_exit(1);
+            run.mark_run_halt();
+            cancel(scheds, CancelTarget::All);
+        }
+    }
+}
+
+impl TestStop {
+    /// End the running test, but not a cleanup that runs. The runner starts no other test.
+    pub fn stop(&self) {
+        let mut s = super::heap_core::lock(&self.0);
+        s.stopped = true;
+        s.end_body();
+    }
+
+    pub fn stopped(&self) -> bool {
+        super::heap_core::lock(&self.0).stopped
+    }
+
+    /// The body of a test starts on `vm`, after the reset that drops an earlier exit: a stop from
+    /// before the reset is laid again.
+    pub(super) fn body_starts(&self, vm: &Vm) {
+        let mut s = super::heap_core::lock(&self.0);
+        s.body = Some((Arc::clone(&vm.quiesce), Arc::clone(&vm.sched_registry)));
+        if s.stopped {
+            s.end_body();
+        }
+    }
+
+    pub(super) fn body_ended(&self) {
+        super::heap_core::lock(&self.0).body = None;
+    }
+}
+
 /// One test that runs.
 pub(super) struct TestRec {
     run: Arc<TestRun>,

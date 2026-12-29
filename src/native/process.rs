@@ -221,6 +221,16 @@ pub fn raise_open_files() {
     }
 }
 
+/// Undo [`raise_open_files`] in the child of a `chezzi` that starts another one, between `fork` and
+/// `exec` (`Command::pre_exec`): that one raises the limit itself and has to see the old one.
+pub fn restore_open_files() {
+    #[cfg(target_os = "linux")]
+    if let Some((old, _)) = OPEN_FILES.get() {
+        // SAFETY: `old` is a valid `rlimit`; `setrlimit` is one system call and allocates nothing.
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, old) };
+    }
+}
+
 /// Start `cmd`, and give the child the limit on open files that the program was started with. A limit
 /// that the program changed since (through C) goes to the child as it is.
 ///

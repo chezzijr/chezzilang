@@ -20,7 +20,10 @@ fn assert_chz_dir(dir: &str) {
         .join("tests/chz")
         .join(dir);
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_chezzi"));
-    cmd.arg("test").arg(&path).env_remove("CHEZZI_THREADS");
+    // `--jobs=1`: the test runner beside it runs several of these at once.
+    cmd.args(["test", "--jobs=1"])
+        .arg(&path)
+        .env_remove("CHEZZI_THREADS");
     let out = chz_dirs::set_build_mode(&mut cmd)
         .output()
         .expect("run chezzi test");

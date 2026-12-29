@@ -74,7 +74,8 @@ fn run_chz_test(
     timeout_ms: Option<u64>,
 ) -> (bool, String, String, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
-    cmd.arg("test");
+    // `--jobs=1`: the test runner beside it runs several of these at once.
+    cmd.args(["test", "--jobs=1"]);
     if let Some(ms) = timeout_ms {
         cmd.arg(format!("--timeout={ms}"));
     }

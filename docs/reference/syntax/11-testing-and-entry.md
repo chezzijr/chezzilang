@@ -83,6 +83,17 @@ FAIL users (users_test.chz) 1 nested test did not pass
 
 - `path` defaults to the current directory. A `*_test.chz` file runs that file; a directory is walked
   recursively.
+- **Files run at the same time**, up to `--jobs=N` of them. The default is half of the cores, at most 16.
+  Each file has a process of its own, so it cannot change the environment, the current directory or the
+  workers of another; two files that use one port or one path outside the test still collide. With
+  `--jobs=1`, or for a single file, the files run one after the other in the `chezzi test` process.
+  - The report is the same for every N: the files in path order, printed when the last one has ended.
+  - A file whose process dies (a crash in C code, a signal) is an `ERROR` of that file, which names the
+    signal or the exit status. The other files go on.
+  - `--fail-fast` reports up to the first file, in path order, with a test that did not pass, and ends the
+    files after it. An ended file stops its running test as `os.exit` does (no `defer`s), runs
+    its cleanups, and is killed after 2 seconds. The same happens when `chezzi test` itself is killed. A
+    signal to the whole process group, as Ctrl-C in a terminal, ends every process at once.
 - One failed test does not stop the rest. The report is `PASS/FAIL name (file:line:col) msg` with
   nested tests indented below their outer test, plus a summary; the exit code is non-zero if a test failed.
   A test's first fault is its verdict; each later fault is listed under it, once, as
@@ -102,6 +113,7 @@ FAIL users (users_test.chz) 1 nested test did not pass
   test that passes it does not stop the others. `--max-heap` counts the whole file, so it ends the top-level test.
   A nested test that ends because the test around it ended is `CANCELLED`.
 - Tests run on the M:N scheduler like `chezzi run`; `CHEZZI_THREADS` sets the worker count.
+  Each file that runs at the same time has that many.
 - A test reads the real process env (`os.env`, `os.environ`), as under `chezzi run`. `os.args()` is
   empty and stdin is at EOF, so a test never waits on the terminal.
 

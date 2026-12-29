@@ -55,6 +55,8 @@ FLAGS:
     --threads=N      Worker threads for the engine (0 = all cores; env: CHEZZI_THREADS)
     --max-heap=N     (`test`) Hard-abort any test whose live heap (all its tasks together) exceeds
                      N bytes — a runaway-alloc guard, bucketed OVER-MEMORY (0/omitted = off)
+    --jobs=N         (`test`) Run up to N test files at the same time, each in a process of its own
+                     (default: half of the cores, at most 16). The report is the same for every N.
     --timeout=N      (`test`) Hard-abort any test running longer than N ms — a wall-clock guard,
                      bucketed TIMED-OUT (0/omitted = off)
 
@@ -391,9 +393,9 @@ fn cmd_run(args: &[String]) -> ExitCode {
     if let Some(n) = threads_flag {
         vm::set_worker_count(n);
     } else {
-        apply_env_worker_count("run");
+        apply_env_worker_count(Some("run"));
     }
-    apply_env_sched_seed("run");
+    apply_env_sched_seed(Some("run"));
 
     let Some(source) = read_source(&path) else {
         return ExitCode::FAILURE;
@@ -516,32 +518,40 @@ fn resolve_threads_env(raw: Option<&str>) -> Result<Option<usize>, String> {
 /// Apply `CHEZZI_THREADS`, if set, to the engine's worker count. Shared by `cmd_run` (which layers an
 /// explicit `--threads=N` flag on top — the flag wins, this is only the env fallback) and `cmd_test`
 /// (env-only; `test` takes no `--threads` flag). `cmd` names the caller in the warning so an invalid
-/// value is traceable to which subcommand read it.
+/// value is traceable to which subcommand read it; `None`: no warning.
 ///
 /// Before this, `chezzi test` silently ignored `CHEZZI_THREADS` — only `cmd_run` read it
 /// (`test_runner.rs`'s pre-M3.4 `over_memory_trips_on_an_all_native_task_body` test documented this
 /// gap: "`CHEZZI_THREADS=1` does NOT reproduce that — the env var is read by `main::cmd_run`, not by
 /// `run_tests_capped`"). That made a `CHEZZI_THREADS=2 chezzi test tests/chz` differential a no-op:
 /// both runs used the same (auto) worker count. This closes it for `test` too.
-fn apply_env_worker_count(cmd: &str) {
+fn apply_env_worker_count(cmd: Option<&str>) {
     match resolve_threads_env(std::env::var("CHEZZI_THREADS").ok().as_deref()) {
         Ok(Some(n)) => vm::set_worker_count(n),
         Ok(None) => {}
-        Err(bad) => chezzi::errln!(
-            "chezzi {cmd}: ignoring invalid CHEZZI_THREADS='{bad}' (expected a non-negative integer; 0 = all cores)"
-        ),
+        Err(bad) => {
+            if let Some(cmd) = cmd {
+                chezzi::errln!(
+                    "chezzi {cmd}: ignoring invalid CHEZZI_THREADS='{bad}' (expected a non-negative integer; 0 = all cores)"
+                );
+            }
+        }
     }
 }
 
 /// TICKET-167 — `CHEZZI_SCHED_SEED=<u64>` switches the M:N scheduler's free choices to a seeded PRNG
 /// (see `src/vm/sched_seed.rs`). Unset or blank leaves the engine unseeded.
-fn apply_env_sched_seed(cmd: &str) {
+fn apply_env_sched_seed(cmd: Option<&str>) {
     match vm::sched_seed::parse(std::env::var("CHEZZI_SCHED_SEED").ok().as_deref()) {
         Ok(Some(s)) => vm::sched_seed::init(s),
         Ok(None) => {}
-        Err(bad) => chezzi::errln!(
-            "chezzi {cmd}: ignoring invalid CHEZZI_SCHED_SEED='{bad}' (expected an unsigned 64-bit integer)"
-        ),
+        Err(bad) => {
+            if let Some(cmd) = cmd {
+                chezzi::errln!(
+                    "chezzi {cmd}: ignoring invalid CHEZZI_SCHED_SEED='{bad}' (expected an unsigned 64-bit integer)"
+                );
+            }
+        }
     }
 }
 
@@ -623,10 +633,17 @@ fn resolve_entrypoint() -> Result<(String, Option<String>, std::path::PathBuf), 
 /// cwd; a single `*_test.chz` file runs that file; a directory is walked recursively). Reports
 /// `PASS/FAIL name (file:line) msg` per test, a summary, and a non-zero exit if anything failed.
 /// Runs on the M:N engine, sized by `CHEZZI_THREADS` like `chezzi run` (no `--threads` flag here).
+///
+/// Files run up to `--jobs` at a time ([`jobs`](chezzi::test_runner::jobs)); with the hidden
+/// `--report-fd` this is the process of one of them.
 fn cmd_test(args: &[String]) -> ExitCode {
-    use chezzi::test_runner::{RunOpts, Verbosity};
+    use chezzi::test_runner::{RunOpts, Verbosity, jobs};
     let mut path: Option<String> = None;
-    let mut opts = RunOpts::default();
+    let mut opts = RunOpts {
+        jobs: jobs::default_jobs(),
+        ..Default::default()
+    };
+    let mut report_fd = None;
     let mut saw_quiet = false;
     let mut saw_verbose = false;
     // `auto` (default) resolves to isatty; `always`/`never` force it. Kept as an enum'd string so the
@@ -681,12 +698,32 @@ fn cmd_test(args: &[String]) -> ExitCode {
                     }
                 }
             }
+            other if other.starts_with("--jobs=") => {
+                let raw = &other["--jobs=".len()..];
+                match raw.parse::<usize>() {
+                    Ok(n) if n > 0 => opts.jobs = n,
+                    Ok(_) | Err(_) => {
+                        chezzi::errln!(
+                            "chezzi test: --jobs expects a number of files (an integer of at least 1), got '{raw}'"
+                        );
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            other
+                if let Some(fd) = other
+                    .strip_prefix(jobs::REPORT_FD)
+                    .and_then(|raw| raw.parse().ok()) =>
+            {
+                report_fd = Some(fd);
+            }
             other if other.starts_with("--") => {
                 chezzi::errln!("chezzi test: unknown flag '{other}'");
                 return ExitCode::FAILURE;
             }
             other if path.is_none() => {
-                if reject_lossy_path(other) {
+                // The parent hands over a path that it found, whatever its bytes.
+                if report_fd.is_none() && reject_lossy_path(other) {
                     return ExitCode::FAILURE;
                 }
                 path = Some(other.to_string())
@@ -725,8 +762,14 @@ fn cmd_test(args: &[String]) -> ExitCode {
     // The engine is the M:N OS-thread VM, matching `chezzi run` — the sole engine. Same worker-count
     // knob as `run`, minus the `--threads` flag (env only; see `apply_env_worker_count`'s doc for
     // why this wasn't wired before).
-    apply_env_worker_count("test");
-    apply_env_sched_seed("test");
+    if let (Some(fd), Some(file)) = (report_fd, std::env::args_os().next_back()) {
+        // The parent has said what is wrong with a variable.
+        apply_env_worker_count(None);
+        apply_env_sched_seed(None);
+        jobs::run_child(fd, std::path::Path::new(&file), &opts);
+    }
+    apply_env_worker_count(Some("test"));
+    apply_env_sched_seed(Some("test"));
     let report = test_runner::run_tests_opts(std::path::Path::new(&root), opts);
     // Byte-exact (W6-9r item 4): `report.bytes`, not `report.text`, so a test's `--show-output`
     // capture reaches fd 1 unchanged — matching `chezzi run` (W6-9) and `go test`. No explicit flush:

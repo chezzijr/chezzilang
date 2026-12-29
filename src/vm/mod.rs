@@ -658,6 +658,22 @@ pub fn deadlock_count() -> usize {
     DEADLOCKS.load(Ordering::Relaxed)
 }
 
+/// The four process-wide counts that `CHEZZI_SCHED_STATS=1` prints beside the worker count.
+static COUNTS: [&AtomicUsize; 4] = [&DEMOTES, &DEADLOCKS, &WAKES, &TICKS];
+
+/// This process's [`COUNTS`], for a parent that adds them to its own ([`add_counts`]).
+pub fn counts() -> [usize; 4] {
+    COUNTS.map(|c| c.load(Ordering::Relaxed))
+}
+
+/// Count what a process that ran a part of this one's work counted: `chezzi test --jobs` prints one
+/// line for all its files, as a run in one process does.
+pub fn add_counts(more: [usize; 4]) {
+    for (c, n) in COUNTS.iter().zip(more) {
+        c.fetch_add(n, Ordering::Relaxed);
+    }
+}
+
 /// [`CallFrame::jit_resume`] of a frame with no compiled entry waiting. No proto has this `ip`.
 const NO_RESUME: usize = usize::MAX;
 
@@ -1415,6 +1431,8 @@ pub struct Vm {
     /// [`Vm::spawn_worker`], and per-run rather than process-global for the same reason
     /// [`Vm::exec_registry`] is: the test harness runs many programs at once in one process.
     quiesce: Arc<quiesce::QuiesceState>,
+    /// What ends a running test from outside the VM ([`Vm::set_test_stop`]).
+    test_stop: TestStop,
     /// `chezzi test --timeout=<MS>` — the per-test wall-clock cap in ms (`0` = OFF, the default; the
     /// `chezzi run` engine never sets it). Kept only for the abort message. VM config, NOT part of
     /// [`FiberCtx`] (not swapped): armed once per invoke entry and threaded onto M:N workers.
@@ -1591,7 +1609,7 @@ mod shared_methods;
 mod step;
 mod stmt;
 mod test_run;
-pub use test_run::{NestedRow, NestedRows, TestFault};
+pub use test_run::{NestedRow, NestedRows, TestFault, TestStop};
 mod worker_loop;
 mod worker_vm;
 use crate::base::words::{MAX_STRUCTURAL_DEPTH, OPTION_VALUE_WORD, RESULT_VALUE_WORD};

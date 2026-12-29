@@ -325,6 +325,7 @@ impl Vm {
             cut: None,
             cancel_unwind_faulted: false,
             quiesce: Arc::new(crate::vm::quiesce::QuiesceState::default()),
+            test_stop: TestStop::default(),
             timeout_ms: 0,
             deadline: None,
             fuel: None,
@@ -1112,7 +1113,9 @@ impl Vm {
             "invoke_test called on a non-test proto"
         );
         self.open_test_daemons();
-        self.run_invoke(RootStep::Invoke(proto), Vec::new())
+        let ran = self.run_invoke(RootStep::Invoke(proto), Vec::new());
+        self.test_stop.body_ended();
+        ran
     }
 
     /// One `chezzi test` invoke: `step` on `args`, as a root fiber of its own ([`Vm::run_root`]),
@@ -1126,6 +1129,9 @@ impl Vm {
         args: Vec<Value>,
     ) -> Result<(), Vec<Sourced>> {
         self.reset_for_invoke();
+        if matches!(step, RootStep::Invoke(_)) {
+            self.test_stop.body_starts(self);
+        }
         let ran = self.run_root(vec![step], args, JobRung::Leave);
         self.rank_sourced(ran)
     }
@@ -1393,6 +1399,11 @@ impl Vm {
     /// `chan_recv_step` / `op_wait_poll`'s PARK, which is the only path to a parked fiber (W7-17).
     pub fn set_timeout(&mut self, ms: u64) {
         self.timeout_ms = ms;
+    }
+
+    /// `chezzi test --jobs`: let `stop` end the running test from another thread.
+    pub fn set_test_stop(&mut self, stop: TestStop) {
+        self.test_stop = stop;
     }
 
     /// Thread an already-armed absolute deadline onto this VM (an M:N worker inherits the parent's).
