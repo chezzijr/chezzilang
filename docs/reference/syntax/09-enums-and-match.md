@@ -86,7 +86,7 @@ print(Light.Red.next())      # Green
 protocol.
 
 - Printing and `==` by structure need nothing. A `fn str(self)` changes the printing, also when nothing is listed.
-- List `Hashable` (`hash` and `eq`) for a map key or a set element, `Comparable` (`compare`) for `<`, and `Add`, `Sub`,
+- List `Hashable` (write `hash`) for a map key or a set element, `Comparable` (`compare`) for `<`, and `Add`, `Sub`,
   `Mul`, `Div`, `Mod`, `Neg` for the operators. The enum then also fits a bound such as `[T: Add]`. There is no `derive`.
 
 ### Patterns
@@ -120,12 +120,12 @@ protocol.
 | `T!E` | `?v` and `!e` |
 | `bool` | `true` and `false`, also as `true \| false` |
 | a tuple | `(x, y)`, or arms that cover every combination of its elements: `(true, _)`, `(false, true)`, `(false, false)` |
-| a struct | one arm that only binds: `Point(x, y)` |
+| a struct | `Point(x, y)`, or arms that cover every combination of its fields: `S(true, _)`, `S(false, _)` |
 | `int`, `float`, `str` | only `_` or a name |
 
 - `_` or a bare name closes every match.
-- An arm with a guard closes nothing. A variant arm closes its variant only when its payload is all names and `_`: `?0` or
-  `Pair(0, y)` does not.
+- An arm with a guard closes nothing. A payload is covered like a tuple: `?v` closes `?`, and so do `?true` and `?false`
+  together for a `bool?`. `?0` or `Pair(0, y)` alone does not.
 - A missing case is an error that shows the pattern: ``pattern `?_` is not covered``, ``pattern `!_` is not covered``,
   ``pattern `E.B(_)` is not covered``, or ``add a `_` arm``.
 - The first arm that matches runs. A repeated arm is an error, `duplicate match arm '?_'`, also for a literal (`1` twice,
@@ -189,7 +189,8 @@ match Point(0, 2) {
 - After `import geo`, write `geo.Point(x, y)`.
 - Only your own structs work, not a struct of the standard library such as `regex.Match`.
 - These are errors: another struct's name, a wrong number of fields (`struct 'Point' binds 2 field(s), but 1 given`), a
-  prefix that is no module (`E.Point`), and a second arm with the same constructor.
+  prefix that is no module (`E.Point`), and an arm that repeats an earlier one
+  (`Point(x, y)`, then `Point(a, b)`).
 - They exist only in `match`: not in `Point(x, y) := p`, and not as a parameter. A group `(x)` of one name is that name at
   `:=`, in a `for`, in a comprehension and in a `wait` arm.
 

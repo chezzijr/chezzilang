@@ -440,7 +440,7 @@ fn first[C: Index[int, V], V](c: C) -> V {   # takes a List or a Ring, and finds
 - **`IndexSet` needs `Index` with the same type arguments**, also when you never read: `Index[int, str], IndexSet[int, int]`
   is `'S' lists IndexSet, which needs Index[int, int]: list (Index[int, int])`. With `V` = `int?` you store `?3`.
 - With `Index` alone the type is read-only: `cannot index-assign into S`.
-- `List` and `Map` satisfy `Index` and `IndexSet`, `List` and `str` satisfy `Slice`, and `str` has `Index` but not
-  `IndexSet`.
+- `List`, `Map` and `bytearray` satisfy `Index` and `IndexSet`; `str` and `bytes` satisfy `Index` but
+  not `IndexSet`. `List`, `str`, `bytes` and `bytearray` satisfy `Slice`.
 - Built-in `in`: an element of a `List` or `Set`, a key of a `Map`, a substring of a `str`, a byte or a subsequence of
   `bytes` and `bytearray`.

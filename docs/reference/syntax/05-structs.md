@@ -32,7 +32,8 @@ The list after the name and type parameters says which protocols the type satisf
 `struct Box[T](Comparable, m.Tagged)`, `struct Rat(From[int], From[str])`. An `enum` takes one too. **A type satisfies a
 protocol only when it lists it** (in Go, matching methods are enough). A trailing comma is allowed.
 
-The type must write the own methods of each listed protocol, with the same signature:
+The type must write the own methods of each listed protocol, with the same signature. (A struct may leave out those of
+`Comparable` and `Hashable`: it gets them from its fields.)
 
 ```chezzi fragment
 import Stringable from std.string

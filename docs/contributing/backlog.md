@@ -31,11 +31,18 @@ comment on generics or carriers are the rules of a finished design: `git log -- 
 - **W12-23 (P3, scheduler):** debug binary only: the 10k-fiber D3 program runs past 120 s at `CHEZZI_THREADS` = nproc while other
   builds use the box (0.3 s at 8 workers). The release binary takes 0.17 s beside 20 CPU hogs, and a 4-core `CPUQuota` did not
   stall it, so the trigger is contention on the whole box. Probable cause, not measured: a wait that spins instead of parking.
+- **An outer `recover` misses a child's fault (P1, scheduler):** when a child of a `parallel` faults while the block's owner is
+  inside another `recover`, the `recover` around the block is skipped and the program ends with the child's fault, at any worker
+  count. Repro: `r := recover { parallel { spawn { time.sleep_ms(50); panic("child") }; q := recover { time.sleep_ms(500) } } }`
+  (one statement per line). Without the inner `recover`, `r` is `!child`, as the [rule](../reference/concurrency/04-cancel.md) says.
 - **`chezzi test`, daemons (P2):** a panic in a `defer` of a daemon that the end of its test cancels is lost, and the test passes. The
   same `defer` in a `parallel` child is reported. Repro: `fn bad() { defer panic("x") … time.sleep_ms(5000) }`, and a test that does
   `spawn bad()`, then `time.sleep_ms(50)`.
 - **Wrong protocol in an overload error (P3, checker):** a `from` overload that returns `R!str` says `a fallible conversion is read`,
   not `is try_from`. `src/checker/from_overload.rs` takes the first protocol by name whose method returns a `T!`.
+- **A default blamed on a parameter that nobody passed (P3, checker):** with `fn f[T](a: T, xs: List[T] = mkq(), k: int = 9)`,
+  `f(1)` is `the default for 'xs' … but 'k' is supplied after it`. The literal default of `k` is filled at the call site, so it
+  counts as supplied (`src/checker/expr.rs`).
 - **W8-19 (P2, std):** no `path.abs` and no `path.rel`. Helpers for `T?` are declined.
 - **`std.http` (P2):** `serve` has no limit on open connections.
 - **`CHEZZI_GC_STRESS=1` (tests):** some files of `tests/chz` ran into the time limit in 2026-10. Not re-measured.

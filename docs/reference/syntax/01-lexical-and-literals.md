@@ -164,7 +164,8 @@ b"\x01\x02AB"  B'\xff'        # bytes
 - `encode` and `decode` are UTF-8 only. The errors are `!"decode: invalid UTF-8 at byte 2 (0xff)"` and, when the input ends
   inside a character, `!"decode: incomplete UTF-8 sequence at byte 0"`.
 - `from_iter` takes everything that `for x in it` takes: a list, a set, a `str` (its characters), bytes, a map (its pairs), a
-  range, a channel (until it is closed and empty), and a struct with `next(self) -> T?`.
+  range, a channel (until it is closed and empty), and a type that lists `Iterator[T]` or
+  `Iterable[T]`.
 - Elements of `Map.from_iter` must be 2-tuples; anything else is a type error.
 - Type arguments check the elements and never convert them: `List[int].from_iter(["a"])` and `List[int?].from_iter([5])` are
   errors (`iterator element type str does not match the declared element type int`); `List[int?].from_iter([?5])` is fine.

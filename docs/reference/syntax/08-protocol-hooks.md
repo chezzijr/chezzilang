@@ -72,7 +72,7 @@ c := W.parse[str]("ab")    # names the overload
 
 | Bound | Takes | In the body |
 |---|---|---|
-| `[S: Iterable[T], T]` | everything that `for` takes: `List`, `Set`, `Map` (gives `(key, value)`), `str` (gives `str`), `bytes`, `bytearray`, `Channel` (each received value), a cursor, a generator, your types | `for`, `.iter()` |
+| `[S: Iterable[T], T]` | everything that `for` takes: `List`, `Set`, `Map` (gives `(key, value)`), `str` (gives `str`), `bytes`, `bytearray`, a range, `Channel` (each received value), a cursor, a generator, your types | `for`, `.iter()` |
 | `[S: Iterator[T], T]` | a cursor, which has a position: `xs.iter()`, a generator, a type that lists `Iterator` | also `.next() -> T?` |
 
 Use `Iterable` unless you call `next()`.

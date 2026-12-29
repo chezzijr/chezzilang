@@ -279,7 +279,8 @@ json.encode(Team([User(1, "ann")], None))
 
 **Types of a field or payload:** `int`, `float`, `str`, `bool`, `List[T]`, `Map[str, T]`, `T?`, or a struct or enum with its
 own `read` and `write`, nested to any depth. Any other type is a compile error at the field, unless you write `read` and `write`
-by hand: a tuple, a `Set`, a generic type, a map with another key, a `type` alias, a type parameter.
+by hand: a tuple, a `Set`, a generic type, a map with another key, an alias of such a type or of a scalar (`type Id = int`),
+a type parameter.
 
 **Documents**
 

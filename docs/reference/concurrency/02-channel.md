@@ -194,7 +194,7 @@ The module also has the types `Receiver`, `BroadcastError` and `Lagged`.
 | `subscribe` | `subscribe(self) -> Receiver[T]` | gets every value sent after this call, in send order. After `close` the receiver is closed and empty |
 | `send` | `send(self, v: T)` | does not wait for receivers, only for another `send`, `subscribe` or `close` that runs now. A full receiver drops its oldest value; with no receiver the value is dropped. After `close` it faults `send on a closed Broadcast` |
 | `close` | `close(self)` | receivers still get the values already sent, then end. A second call does nothing |
-| `Receiver.recv` | `recv(self) -> T!BroadcastError` | waits. `?v`; `!BroadcastError.Lagged(l)` when `l.missed` values were lost before the next one; `!BroadcastError.Closed` every time once it is closed and empty (its `error()` is `receiving on a closed channel`) |
+| `Receiver.recv` | `recv(self) -> T!BroadcastError` | waits. `?v`; `!BroadcastError.Lagged(l)` when `l.missed` values were lost before the next one (its `error()` is `receiver lagged by 1 values`); `!BroadcastError.Closed` every time once it is closed and empty (its `error()` is `receiving on a closed channel`) |
 | `Receiver.try_recv` | `try_recv(self) -> (T!Lagged)?` | never waits. `None` when no value is there, when another task is in a receive on this receiver, or when it is closed and empty |
 | `for r in rx` | `r: T!Lagged` | `?v` or `!Lagged(missed)` until it is closed and empty. `Receiver[T]` is an `Iterable[T!Lagged]` |
 

@@ -12,10 +12,10 @@ import math from std             # a std module by name, like `import std.math`
 ```
 
 - **Every import starts with `import`.** Python's `from M import X` is `unexpected 'from' in expression`.
-- **Only at the top level of a file**: in a function or a block it is `import must be a top-level declaration`. It stands above
-  every use of its name, except a use as a type.
-- **A file binds each name once.** A second import of a module or a name is `'math' is already imported`. The one exception:
-  `import std.math` and `import math from std` together are accepted, because they bind the same module.
+- **Only at the top level of a file**: in a function or a block it is `import must be a top-level declaration`. A function,
+  a value or a module is used only below its import.
+- **A file binds each name once.** A second import that binds `math` is `'math' is already imported`; with another name
+  (`import std.math as m2`) it is accepted. So are `import std.math` and `import math from std` together, which bind one module.
 - **An import and a declaration cannot share a name** either, also an imported type and a `fn`. The later one is the error:
   `'f' is already imported`, `type 'f' is already defined`.
 

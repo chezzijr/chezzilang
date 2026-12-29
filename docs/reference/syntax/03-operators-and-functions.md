@@ -29,7 +29,7 @@ otherwise.
 
 - Each operand runs once, and the chain stops at the first false link: in `1 < f() < 0 < g()`, `g` never runs.
 - Parentheses stop a chain: `(a < b) == c` is two ordinary comparisons.
-- Every link must compare two values of one type. `1 < 2 == true` means `1 < 2 and 2 == true`, which is
+- Every link must compare two values that can be compared. `1 < 2 == true` means `1 < 2 and 2 == true`, which is
   `cannot compare int and bool for equality` (Python answers `False`).
 
 **A method chain may go on to the next line**, with a dot at the start of a line that is indented deeper than the line where
@@ -380,8 +380,9 @@ Holder(1)               # error: the default for field 'items' can only be fille
 - With a call as its default, such a field needs the written `Holder[int]`; an annotation on the binding is not enough. If
   the type parameter has a bound, the field stays required. A plain literal such as `[]` has neither limit.
 - Such a parameter of a function or method can be left out only at the end of the call: `the default for 'b' is filled by
-  the callee and can only be omitted from the END of a call, but 'c' is supplied after it — pass 'b' explicitly`. `Self` in
-  a struct with no type parameter has no such limit.
+  the callee and can only be omitted from the END of a call, but 'c' is supplied after it — pass 'b' explicitly`. A
+  later parameter with a literal default (`c: int = 9`) counts as supplied, also when the call leaves it out. `Self` in a
+  struct with no type parameter has no such limit.
 
 ### Variadic parameters (`...name: T`)
 
