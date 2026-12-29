@@ -294,11 +294,11 @@ fn str_empty_split_returns_single_empty_element_parity() {
 #[test]
 fn i64_min_literal_runs_parity() {
     let out = golden_entry(
-        "print(-9223372036854775808)\nprint(-9223372036854775808 + 1)\nprint(-9223372036854775807 - 1 == -9223372036854775808)\nmatch -9223372036854775808 {\n    -9223372036854775808: print(\"min\")\n    _: print(\"other\")\n}\n",
+        "print(-9223372036854775808)\nprint(-0x8000000000000000)\nprint(-9223372036854775808 + 1)\nprint(-9223372036854775807 - 1 == -9223372036854775808)\nmatch -9223372036854775808 {\n    -9223372036854775808: print(\"min\")\n    _: print(\"other\")\n}\n",
     );
     assert_eq!(
         out,
-        "-9223372036854775808\n-9223372036854775807\ntrue\nmin\n"
+        "-9223372036854775808\n-9223372036854775808\n-9223372036854775807\ntrue\nmin\n"
     );
 }
 
